@@ -88,37 +88,37 @@ speaker:
 # 16 kHz, so it cannot feed a 48 kHz mixer.
 audio_file:
   - id: sound_alarm
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/alarm.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/alarm.flac
   - id: sound_find_my
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/find_my.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/find_my.flac
   - id: sound_sfx_1
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_1.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_1.flac
   - id: sound_sfx_2
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_2.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_2.flac
   - id: sound_sfx_3
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_3.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_3.flac
   - id: sound_sfx_4
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_4.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_4.flac
   - id: sound_sfx_5
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_5.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_5.flac
   - id: sound_sfx_6
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_6.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_6.flac
   - id: sound_sfx_7
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_7.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_7.flac
   - id: sound_sfx_8
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_8.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_8.flac
   - id: sound_sfx_9
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_9.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_9.flac
   - id: sound_sfx_10
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_10.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_10.flac
   - id: sound_sfx_11
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_11.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_11.flac
   - id: sound_sfx_12
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_12.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_12.flac
   - id: sound_sfx_13
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_13.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_13.flac
   - id: sound_sfx_14
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_asset_ref}/sounds/${audio_out_rate}/sfx_14.flac
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_14.flac
 
 # Internal RAM is the scarce resource on the S3 boards (measured with System: Log Memory Report), so the
 # Sendspin hub's protocol, artwork and HTTP-server stacks live in PSRAM: they stay allocated whenever

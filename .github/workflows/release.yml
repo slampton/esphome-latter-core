@@ -57,7 +57,7 @@ jobs:
       - name: Board facts release gate (no L-confidence facts)
         run: python3 tools/check_boards.py --release --check-docs
 
-      - name: Resolve and verify release version & pin @main / ${latter_asset_ref} refs on releases
+      - name: Resolve and verify release version & pin @main / ${latter_ref} refs on releases
         id: rel_meta
         shell: bash
         run: |
@@ -72,7 +72,6 @@ jobs:
             find devices modules examples -name '*.yaml' -exec sed -i \
               -e "s/@main/@${TAG_NAME}/g" \
               -e "s/latter_ref:[[:space:]]*[\"']*main[\"']*/latter_ref: \"${TAG_NAME}\"/g" \
-              -e "s/latter_asset_ref:[[:space:]]*[\"']*main[\"']*/latter_asset_ref: \"${TAG_NAME}\"/g" \
               -e "s/ref:[[:space:]]*main$/ref: ${TAG_NAME}/g" \
               -e "s#/esphome-latter-core/main/#/esphome-latter-core/${TAG_NAME}/#g" {} +
           else

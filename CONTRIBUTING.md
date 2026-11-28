@@ -16,7 +16,7 @@ git commit -s -m "Short summary of your change"
 
 - Target all pull requests against the **`dev`** branch (never directly against `main`).
 - `main` is the branch ESPHome Device Builder packages pull from, and moves **only** by automated fast-forward after `validate` and all flagship device firmware compiles (`pocket-assistant`, `mobile-assistant`, `wrist-assist`, `remote-assistant`, and `desk-assistant` `rev1` + `rev3`) pass on `dev`.
-- CI rewrites `external_components`, `${latter_asset_ref}` sound/model URLs, and package includes to the checked-out worktree automatically via `.github/scripts/pin_to_checkout.sh`, so fork pull requests validate and compile out of the box.
+- CI rewrites `external_components`, `${latter_ref}` sound/model URLs, and package includes to the checked-out worktree automatically via `.github/scripts/pin_to_checkout.sh`, so fork pull requests validate and compile out of the box.
 
 ## Architectural Ground Rules
 

@@ -267,13 +267,13 @@ def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
         failures.append("[ESPHOME PIN LOCKSTEP] include/esphome_bridge.h must static_assert VERSION_CODE(2026, 11, 1)")
 
     sys_core_txt = (ROOT / "modules" / "system_core.yaml").read_text(encoding="utf-8")
-    if not re.search(r'(?m)^\s*latter_asset_ref:\s*"main"\s*$', sys_core_txt):
-        failures.append('[ASSET REF LOCKSTEP] modules/system_core.yaml must define `latter_asset_ref: "main"`')
+    if not re.search(r'(?m)^\s*latter_ref:\s*"main"\s*$', sys_core_txt):
+        failures.append('[ASSET REF LOCKSTEP] modules/system_core.yaml must define `latter_ref: "main"`')
     for mod_rel in ("modules/audio_pipeline.yaml", "modules/voice_assistant.yaml"):
         mod_txt = (ROOT / mod_rel).read_text(encoding="utf-8")
-        if "/esphome-latter-core/main/" in mod_txt:
+        if "/esphome-latter-core/main/" in mod_txt or "${latter_asset_ref}" in mod_txt:
             failures.append(
-                f"[ASSET REF LOCKSTEP] {mod_rel} hardcodes /esphome-latter-core/main/ (use ${{latter_asset_ref}})"
+                f"[ASSET REF LOCKSTEP] {mod_rel} must reference ${{latter_ref}} (not /main/ or retired ${{latter_asset_ref}})"
             )
     m_ver = re.search(r'(?m)^\s*version:\s*"([^"]+)"', sys_core_txt)
     if not m_ver:
