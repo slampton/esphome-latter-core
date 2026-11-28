@@ -1192,9 +1192,11 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
       const int y_hi = SCREEN_H - 13;
       const int inset = LATTER_ROUND_DISPLAY ? 5 : 0;
       const uint16_t kExtremes[8] = {0x0000U, 0xFFFFU, 0xF800U, 0x07E0U, 0x001FU, 0xF81FU, 0x07FFU, 0xFFE0U};
-      for (int x = 0; x < SCREEN_W; ++x) {
-        src[static_cast<size_t>(y_lo + 4) * SCREEN_W + static_cast<size_t>(x)] =
-            encode_hw_rgb565_raw(kExtremes[x & 7]);
+      for (int dy = 0; dy < 4; ++dy) {
+        const size_t y_row = static_cast<size_t>(y_lo + 4 + dy) * static_cast<size_t>(SCREEN_W);
+        for (int x = 0; x < SCREEN_W; ++x) {
+          src[y_row + static_cast<size_t>(x)] = encode_hw_rgb565_raw(kExtremes[(x + dy) & 7]);
+        }
       }
       std::vector<uint16_t> dst_fused(px_count, sentinel);
       std::vector<uint16_t> dst_inplace(px_count, sentinel);
@@ -1209,6 +1211,9 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
         LATTER_CHECK(dst_fused[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] == sentinel);
       }
 
+      // Exercise PSRAM cache eviction + retryable LUT reallocation between fused and in-place passes.
+      evict_registered_psram_caches();
+
       // Verify fused src->dst matches copy-then-inplace pixel-for-pixel across the active band.
       for (int y = y_lo; y <= y_hi; ++y) {
         const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
@@ -1217,10 +1222,8 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
       blend_psram_vertical_wash_fast(dst_inplace.data(), dst_inplace.data(), y_lo, y_hi,
                                      190U, 220U, 255U, 78, 152, inset, SCREEN_CX);
       const int span_h = std::max(1, SCREEN_H - 1 - 2 * inset);
-      const int check_y = y_lo + 4;
-      const int falloff_q8 = 256 - (((check_y - inset) * 152) / span_h);
-      const int check_a = (78 * std::clamp(falloff_q8, 0, 256)) >> 8;
-      const int check_inv = 256 - check_a;
+      const int check_y0 = y_lo + 4;
+      const int check_y1 = y_lo + 7;
       const int sr5 = 190 >> 3, sg6 = 220 >> 2, sb5 = 255 >> 3;
       for (int y = y_lo; y <= y_hi; ++y) {
         const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
@@ -1228,15 +1231,18 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
         if (hw > 0) {
           const int lx = std::max(0, SCREEN_CX - hw);
           const int rx = std::min(SCREEN_W - 1, SCREEN_CX + hw);
+          const int falloff_q8 = 256 - (((y - inset) * 152) / span_h);
+          const int row_a = (78 * std::clamp(falloff_q8, 0, 256)) >> 8;
+          const int row_inv = 256 - row_a;
           for (int x = lx; x <= rx; ++x) {
             LATTER_CHECK(dst_fused[row + static_cast<size_t>(x)] == dst_inplace[row + static_cast<size_t>(x)]);
-            if (y == check_y) {
+            if (y >= check_y0 && y <= check_y1) {
               const uint16_t p = decode_hw_rgb565_raw(src[row + static_cast<size_t>(x)]);
               const int dr = (p >> 11) & 0x1F, dg = (p >> 5) & 0x3F, db = p & 0x1F;
               const int d = kRefBayer4[y & 3][x & 3];
-              const uint16_t ref_raw = static_cast<uint16_t>((((sr5 * check_a + dr * check_inv + d) >> 8) << 11) |
-                                                             (((sg6 * check_a + dg * check_inv + d) >> 8) << 5) |
-                                                             ((sb5 * check_a + db * check_inv + d) >> 8));
+              const uint16_t ref_raw = static_cast<uint16_t>((((sr5 * row_a + dr * row_inv + d) >> 8) << 11) |
+                                                             (((sg6 * row_a + dg * row_inv + d) >> 8) << 5) |
+                                                             ((sb5 * row_a + db * row_inv + d) >> 8));
               LATTER_CHECK(dst_fused[row + static_cast<size_t>(x)] == encode_hw_rgb565_raw(ref_raw));
             }
           }

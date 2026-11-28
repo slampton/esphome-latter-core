@@ -806,6 +806,182 @@ void blend_linear_wash_edges_cpu(uint16_t *dst_fb, const uint16_t *src_bg, size_
 }
 #endif
 
+// PSRAM-backed pre-swapped 4-column Bayer channel LUT (~4 KiB total, 1 KiB active per row)
+// for vertical wash compositing: zero stack arrays, zero internal SRAM .bss, zero per-pixel
+// multiplies, and zero runtime bswap16 across all 4 display endian modes.
+struct VerticalWashColLut {
+  uint16_t r[32];
+  uint16_t g[64];
+  uint16_t b[32];
+};
+
+struct VerticalWashRowLut {
+  VerticalWashColLut col[4];
+};
+
+struct VerticalWashLut {
+  int mode{0};
+  int sr5{-1};
+  int sg6{-1};
+  int sb5{-1};
+  int a{-1};
+  uint8_t row_mask{0U};
+  VerticalWashRowLut row[4]{};
+};
+
+VerticalWashLut *&vertical_wash_lut_slot() noexcept {
+  static VerticalWashLut *ptr = nullptr;
+  return ptr;
+}
+
+void vertical_wash_lut_drop() noexcept {
+  VerticalWashLut *&ptr = vertical_wash_lut_slot();
+  if (ptr != nullptr) {
+    ui_psram_free(ptr);
+    ptr = nullptr;
+  }
+}
+
+// Retryable ~4 KiB PSRAM allocation; OOM-only eviction (heavy=false) keeps lightning LUT warm.
+VerticalWashLut *vertical_wash_lut_ptr() noexcept {
+  static const bool s_evictor_reg = register_psram_cache_evictor(&vertical_wash_lut_drop, false);
+  (void)s_evictor_reg;
+  VerticalWashLut *&ptr = vertical_wash_lut_slot();
+  if (ptr == nullptr) {
+    ptr = static_cast<VerticalWashLut *>(ui_psram_calloc(1U, sizeof(VerticalWashLut)));
+    if (ptr != nullptr) {
+      ptr->mode = 0;
+      ptr->sr5 = -1;
+      ptr->sg6 = -1;
+      ptr->sb5 = -1;
+      ptr->a = -1;
+      ptr->row_mask = 0U;
+    }
+  }
+  return ptr;
+}
+
+template <int Mode>
+const VerticalWashRowLut &ensure_vertical_wash_lut_row(VerticalWashLut &lut, int sr5, int sg6, int sb5,
+                                                      int a, int py) noexcept {
+  if (lut.mode != Mode || lut.sr5 != sr5 || lut.sg6 != sg6 || lut.sb5 != sb5 || lut.a != a) {
+    lut.mode = Mode;
+    lut.sr5 = sr5;
+    lut.sg6 = sg6;
+    lut.sb5 = sb5;
+    lut.a = a;
+    lut.row_mask = 0U;
+  }
+  const int ry = py & 3;
+  const uint8_t bit = static_cast<uint8_t>(1U << ry);
+  if ((lut.row_mask & bit) == 0U) {
+    const uint32_t inv = static_cast<uint32_t>(256 - a);
+    const uint32_t sr_a = static_cast<uint32_t>(sr5 * a);
+    const uint32_t sg_a = static_cast<uint32_t>(sg6 * a);
+    const uint32_t sb_a = static_cast<uint32_t>(sb5 * a);
+    const uint8_t *const bayer = kBayer4[ry];
+    for (int k = 0; k < 4; ++k) {
+      const uint32_t dk = static_cast<uint32_t>(bayer[k]) << 4;
+      VerticalWashColLut &col = lut.row[ry].col[k];
+      uint32_t acc_r = sr_a + dk;
+      uint32_t acc_b = sb_a + dk;
+      for (int v = 0; v < 32; ++v, acc_r += inv, acc_b += inv) {
+        col.r[v] = encode_hw_rgb565_mode<Mode>(static_cast<uint16_t>((acc_r >> 8) << 11));
+        col.b[v] = encode_hw_rgb565_mode<Mode>(static_cast<uint16_t>(acc_b >> 8));
+      }
+      uint32_t acc_g = sg_a + dk;
+      for (int v = 0; v < 64; ++v, acc_g += inv) {
+        col.g[v] = encode_hw_rgb565_mode<Mode>(static_cast<uint16_t>((acc_g >> 8) << 5));
+      }
+    }
+    lut.row_mask |= bit;
+  }
+  return lut.row[ry];
+}
+
+// Bit-exact direct hardware-endian channel extraction (hw MUST remain uint16_t so right shifts stay bounded).
+template <int Mode>
+inline uint16_t blend_vertical_wash_lut_px(uint16_t hw, const VerticalWashColLut &col) noexcept {
+  if constexpr (Mode == 1) {
+    return static_cast<uint16_t>(col.r[hw >> 11] | col.g[(hw >> 5) & 0x3FU] | col.b[hw & 0x1FU]);
+  } else if constexpr (Mode == 2) {
+    return static_cast<uint16_t>(col.r[(hw >> 3) & 0x1FU] | col.g[((hw & 7U) << 3) | (hw >> 13)] |
+                                 col.b[(hw >> 8) & 0x1FU]);
+  } else if constexpr (Mode == 3) {
+    return static_cast<uint16_t>(col.r[hw & 0x1FU] | col.g[(hw >> 5) & 0x3FU] | col.b[hw >> 11]);
+  } else {
+    return static_cast<uint16_t>(col.r[(hw >> 8) & 0x1FU] | col.g[((hw & 7U) << 3) | (hw >> 13)] |
+                                 col.b[(hw >> 3) & 0x1FU]);
+  }
+}
+
+template <int Mode>
+inline void blend_vertical_wash_lut_span(uint16_t *dst_row, const uint16_t *src_row, int x0, int x1,
+                                         const VerticalWashRowLut &row_lut) noexcept {
+  if (x1 < x0) return;
+
+  int px = x0;
+  if (px <= x1 && (reinterpret_cast<uintptr_t>(dst_row + px) & 2U) != 0U) {
+    dst_row[px] = blend_vertical_wash_lut_px<Mode>(src_row[px], row_lut.col[px & 3]);
+    ++px;
+  }
+  const int phase = px & 3;
+  const VerticalWashColLut &c0 = row_lut.col[phase];
+  const VerticalWashColLut &c1 = row_lut.col[(phase + 1) & 3];
+  const VerticalWashColLut &c2 = row_lut.col[(phase + 2) & 3];
+  const VerticalWashColLut &c3 = row_lut.col[(phase + 3) & 3];
+  const bool src_aligned4 = ((reinterpret_cast<uintptr_t>(src_row + px) & 2U) == 0U);
+  const int x_end4 = x1 - 3;
+  if (src_aligned4) {
+    auto *dst32 = std::assume_aligned<4>(reinterpret_cast<uint8_t *>(dst_row + px));
+    const auto *src32 = std::assume_aligned<4>(reinterpret_cast<const uint8_t *>(src_row + px));
+    bool has_cache = false;
+    uint32_t c_in01 = 0U, c_in23 = 0U, c_p01 = 0U, c_p23 = 0U;
+    for (; px <= x_end4; px += 4, dst32 += 8, src32 += 8) {
+      uint32_t in01 = 0U, in23 = 0U;
+      std::memcpy(&in01, src32, 4U);
+      std::memcpy(&in23, src32 + 4, 4U);
+      if (has_cache && in01 == c_in01 && in23 == c_in23) {
+        std::memcpy(dst32, &c_p01, 4U);
+        std::memcpy(dst32 + 4, &c_p23, 4U);
+        continue;
+      }
+      const uint32_t out0 = blend_vertical_wash_lut_px<Mode>(static_cast<uint16_t>(in01), c0);
+      const uint32_t out1 = blend_vertical_wash_lut_px<Mode>(static_cast<uint16_t>(in01 >> 16), c1);
+      const uint32_t out2 = blend_vertical_wash_lut_px<Mode>(static_cast<uint16_t>(in23), c2);
+      const uint32_t out3 = blend_vertical_wash_lut_px<Mode>(static_cast<uint16_t>(in23 >> 16), c3);
+      const uint32_t p01 = out0 | (out1 << 16);
+      const uint32_t p23 = out2 | (out3 << 16);
+      c_in01 = in01;
+      c_in23 = in23;
+      c_p01 = p01;
+      c_p23 = p23;
+      has_cache = true;
+      std::memcpy(dst32, &p01, 4U);
+      std::memcpy(dst32 + 4, &p23, 4U);
+    }
+  } else {
+    auto *dst32 = std::assume_aligned<4>(reinterpret_cast<uint8_t *>(dst_row + px));
+    for (; px <= x_end4; px += 4, dst32 += 8) {
+      const uint16_t s0 = src_row[px + 0];
+      const uint16_t s1 = src_row[px + 1];
+      const uint16_t s2 = src_row[px + 2];
+      const uint16_t s3 = src_row[px + 3];
+      const uint32_t out0 = blend_vertical_wash_lut_px<Mode>(s0, c0);
+      const uint32_t out1 = blend_vertical_wash_lut_px<Mode>(s1, c1);
+      const uint32_t out2 = blend_vertical_wash_lut_px<Mode>(s2, c2);
+      const uint32_t out3 = blend_vertical_wash_lut_px<Mode>(s3, c3);
+      const uint32_t p01 = out0 | (out1 << 16);
+      const uint32_t p23 = out2 | (out3 << 16);
+      std::memcpy(dst32, &p01, 4U);
+      std::memcpy(dst32 + 4, &p23, 4U);
+    }
+  }
+  for (; px <= x1; ++px) {
+    dst_row[px] = blend_vertical_wash_lut_px<Mode>(src_row[px], row_lut.col[px & 3]);
+  }
+}
+
 template <int Mode>
 void blend_vertical_wash_cpu_mode(uint16_t *dst_fb, const uint16_t *src_bg, int lo_y, int hi_y,
                                   int sr5, int sg6, int sb5, int sheet_q8, int falloff_drop,
@@ -813,6 +989,7 @@ void blend_vertical_wash_cpu_mode(uint16_t *dst_fb, const uint16_t *src_bg, int 
   const int inset = std::max(0, round_inset);
   const int span_h = std::max(1, SCREEN_H - 1 - 2 * inset);
   const bool fused_copy = (src_bg != dst_fb);
+  VerticalWashLut *const lut = vertical_wash_lut_ptr();
   for (int py = lo_y; py <= hi_y; ++py) {
     uint16_t *const dst_row = dst_fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
     const uint16_t *const src_row = src_bg + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
@@ -863,18 +1040,23 @@ void blend_vertical_wash_cpu_mode(uint16_t *dst_fb, const uint16_t *src_bg, int 
       }
       continue;
     }
-    const uint32_t inv = static_cast<uint32_t>(256 - a);
-    const uint32_t sr_a = static_cast<uint32_t>(sr5 * a);
-    const uint32_t sg_a = static_cast<uint32_t>(sg6 * a);
-    const uint32_t sb_a = static_cast<uint32_t>(sb5 * a);
-    const uint8_t *const bayer = kBayer4[py & 3];
-    uint32_t base_rb[4], base_g_s5[4];
-    for (int k = 0; k < 4; ++k) {
-      const uint32_t dk = static_cast<uint32_t>(bayer[k]) << 4;
-      base_rb[k] = ((sr_a + dk) << 16) | (sb_a + dk);
-      base_g_s5[k] = (sg_a + dk) << 5;
+    if (lut != nullptr) {
+      const VerticalWashRowLut &row_lut = ensure_vertical_wash_lut_row<Mode>(*lut, sr5, sg6, sb5, a, py);
+      blend_vertical_wash_lut_span<Mode>(dst_row, src_row, x0, x1, row_lut);
+    } else {
+      const uint32_t inv = static_cast<uint32_t>(256 - a);
+      const uint32_t sr_a = static_cast<uint32_t>(sr5 * a);
+      const uint32_t sg_a = static_cast<uint32_t>(sg6 * a);
+      const uint32_t sb_a = static_cast<uint32_t>(sb5 * a);
+      const uint8_t *const bayer = kBayer4[py & 3];
+      uint32_t base_rb[4], base_g_s5[4];
+      for (int k = 0; k < 4; ++k) {
+        const uint32_t dk = static_cast<uint32_t>(bayer[k]) << 4;
+        base_rb[k] = ((sr_a + dk) << 16) | (sb_a + dk);
+        base_g_s5[k] = (sg_a + dk) << 5;
+      }
+      blend_swar_q8_span<Mode>(dst_row, src_row, x0, x1, inv, base_rb, base_g_s5);
     }
-    blend_swar_q8_span<Mode>(dst_row, src_row, x0, x1, inv, base_rb, base_g_s5);
   }
 }
 
