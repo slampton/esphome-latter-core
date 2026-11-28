@@ -608,7 +608,9 @@ void test_sram_psram_budget_and_http_stall_guards() {
   }
   LATTER_CHECK(cal_src.find("temp_store") == std::string::npos);
   LATTER_CHECK(cal_src.find("populate_calendar_summary_preview(") != std::string::npos);
-  LATTER_CHECK(s3_yaml.find("CONFIG_ESP_MAIN_TASK_STACK_SIZE: \"16384\"") != std::string::npos);
+  LATTER_CHECK(s3_yaml.find("compiler_optimization: PERF") != std::string::npos);
+  LATTER_CHECK(s3_yaml.find("CONFIG_SPIRAM_USE_CAPS_ALLOC: \"n\"") != std::string::npos);
+  LATTER_CHECK(s3_yaml.find("CONFIG_ESP_MAIN_TASK_STACK_SIZE") == std::string::npos);
   LATTER_CHECK(th_src.find("IRAM_ATTR") != std::string::npos);
   LATTER_CHECK(mdi_src.find("DecodedMdiEntry g_mdi_cache[") == std::string::npos);
   LATTER_CHECK(mdi_src.find("uint8_t g_bucket_scratch[") == std::string::npos);

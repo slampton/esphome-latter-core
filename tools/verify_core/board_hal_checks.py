@@ -301,8 +301,16 @@ def _check_single_board_target(bf: Path, sound_refs: list[str], beacon_init_py: 
         for flag in REQUIRED_BOARD_FLAGS
         if flag not in flags
     )
-    if 'CONFIG_COMPILER_OPTIMIZATION_PERF: "y"' not in uncommented:
-        failures.append(f'[BOARD TRAITS] {bf.name} missing CONFIG_COMPILER_OPTIMIZATION_PERF: "y" (-O2)')
+    if not re.search(r"(?m)^\s*compiler_optimization:\s*PERF\b", uncommented):
+        failures.append(f"[BOARD TRAITS] {bf.name} missing compiler_optimization: PERF (-O2)")
+    if "CONFIG_COMPILER_OPTIMIZATION_PERF" in uncommented:
+        failures.append(
+            f"[BOARD TRAITS] {bf.name} sets raw CONFIG_COMPILER_OPTIMIZATION_PERF (use advanced.compiler_optimization: PERF)"
+        )
+    if 'CONFIG_SPIRAM_USE_MALLOC: "y"' in uncommented and 'CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"' not in uncommented:
+        failures.append(
+            f'[BOARD TRAITS] {bf.name} sets CONFIG_SPIRAM_USE_MALLOC: "y" without CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"'
+        )
     expected_always_internal = "128" if flags.get("LATTER_CHIP_P4") == "1" else "64"
     if f'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "{expected_always_internal}"' not in uncommented:
         failures.append(
@@ -532,7 +540,9 @@ def verify_board_hal_and_security(failures: list[str]) -> None:
         if p.name.startswith(("audio_", "voice_assistant"))
     ]
     audio_combined = "\n".join(p.read_text(encoding="utf-8") for p in audio_yamls)
-    sound_refs = sorted(set(re.findall(r"sounds/\$\{audio_out_rate\}/([a-z0-9_]+\.wav)", audio_combined)))
+    sound_refs = sorted(set(re.findall(r"sounds/\$\{audio_out_rate\}/([a-z0-9_]+\.flac)", audio_combined)))
+    if not sound_refs or re.search(r"sounds/\$\{audio_out_rate\}/[a-z0-9_]+\.wav", audio_combined):
+        failures.append("[SOUND FILES] modules/audio_*.yaml must reference sounds/${audio_out_rate}/*.flac (no .wav)")
     if "rtttl:" in audio_combined:
         failures.append("[NO RTTTL] modules/audio_*.yaml + voice_assistant.yaml must not declare rtttl")
     if "play_alarm_sound" not in audio_combined or "resume_music_after_va" not in audio_combined:

@@ -104,6 +104,8 @@ esp32:
     # erases on both ESP-IDF 5.5 and 6.1+ (CONFIG_GDMA_ISR_IRAM_SAFE was removed in ESP-IDF 6.0).
     sdkconfig_options:
       CONFIG_DW_GDMA_ISR_IRAM_SAFE: "y"
+    advanced:
+      enable_idf_experimental_features: true  # Required by ESP-IDF for 32-bit flash addressing on 32 MB OTA builds
 
 i2c:
   - id: bus_internal

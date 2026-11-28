@@ -101,6 +101,7 @@ esp32:
   flash_size: 32MB  # esptool flash_id on hardware (2026-11-09): GigaDevice c8/4019 (GD25Q256), 32 MB; the schematic's 16 MB part is not what ships
   framework:
     advanced:
+      enable_idf_experimental_features: true  # Required by ESP-IDF for 32-bit flash addressing on 32 MB OTA builds
       flash_chip: gd
 
 i2c:

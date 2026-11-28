@@ -645,13 +645,23 @@ def render_board(facts: dict[str, Any]) -> str:
     imu_pin = pin_of(facts, "imu_int1")
     if imu_pin is not None:
         body.append(f"  imu_int1_pin: GPIO{imu_pin}")
+    flash_mb = int(facts["silicon"].get("flash_mb", 16))
+    esp32_override = [
+        # chip_esp32*.yaml owns esp32.variant/board, framework, and psram; only override flash_size here.
+        "esp32:",
+        f"  flash_size: {flash_mb}MB",
+    ]
+    if flash_mb >= 32:
+        esp32_override += [
+            "  framework:",
+            "    advanced:",
+            "      enable_idf_experimental_features: true  # Required by ESP-IDF for 32-bit flash addressing on 32 MB OTA builds",
+        ]
     body += [
         "",
         *_render_latter_core_block(facts, drivers),
         "",
-        # chip_esp32*.yaml owns esp32.variant/board, framework, and psram; only override flash_size here.
-        "esp32:",
-        f"  flash_size: {facts['silicon'].get('flash_mb', 16)}MB",
+        *esp32_override,
         "",
     ]
     sda, scl = pin_of(facts, "i2c_sda"), pin_of(facts, "i2c_scl")

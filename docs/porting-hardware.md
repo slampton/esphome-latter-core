@@ -39,7 +39,7 @@ The core modules invoke board/chip hooks through `DeviceRuntimeState` callbacks 
 **Audio bus (when `capabilities.audio: true`, full duplex at 48 kHz is required):**
 - **One full-duplex I2S bus**: set `full_duplex: true` on the bus and run the codecs, `physical_speaker`, and `latter_mic_i2s` at `audio_out_rate` (`"48000"`). `latter_mic` is a `resampler` microphone converting to `audio_in_rate` (`"16000"`) inside the I2S reader callback for wake word and voice assistant. Boards without speakers or mics simply use `modules/latter_display_only_firmware.yaml` with `capabilities.audio: false`.
 - **Single-codec vs dual-codec boards**: include `modules/hal/audio_es8311_duplex.yaml` (single ES8311 DAC+ADC, as on `waveshare_p4_35.yaml`) or `modules/hal/audio_es8311_es7210_duplex.yaml` (ES8311 DAC + ES7210 ADC sharing BCLK/WS/MCLK, as on S3 boards and `waveshare_p4_86_panel.yaml`).
-- **Never add a `resampler` speaker**: every output source arrives at `audio_out_rate`, and local WAV chimes/alarms come from `sounds/<audio_out_rate>/` (`python tools/gen_sounds.py`).
+- **Never add a `resampler` speaker**: every output source arrives at `audio_out_rate`, and local FLAC chimes/alarms come from `sounds/<audio_out_rate>/` (`python tools/gen_sounds.py`).
 
 ## 3. Shared `modules/hal/` YAML & `components/latter_core/` C++ HAL drivers
 
@@ -149,7 +149,7 @@ In screen-off quiet on battery, `apply_power_policy` releases `latter_awake` via
 ## 5. Substitutions and sdkconfig
 
 - **Substitutions:** auto-computed font sizes (`size: 1` in `guis/universal/gui.yaml`, derived deterministically from `(W, H, PPI, view_scale, stationary)` by `latter_core::compute_auto_font_sizes()` to satisfy `[FONT MM]` and `[FONT PARITY]` with zero per-board `font_*_size` substitutions), image resize bounds (`art_resize`, `sendspin_art_resize`), Native API watchdog (`api_reboot_timeout`: `"15min"` stationary, `"0s"` battery), audio rates (`audio_out_rate: "48000"`, `audio_out_channels: "1"`, `audio_out_bits: "16"`, `audio_in_rate: "16000"`), buffer sizes (`sendspin_buffer_size`, `announcement_buffer_size`), and `mww_internal_ram`. Display dimensions, roundness, initial device preferences (including round vs. rectangular `clock_face`), and sleep/wake policies come strictly from `latter_core:` traits in C++ (`seed_default_prefs_if_needed()` — zero `default_*` or `screen_w`/`screen_h`/`art_shape` YAML substitutions).
-- **sdkconfig (via `modules/hal/chip_esp32*.yaml`):** `CONFIG_COMPILER_OPTIMIZATION_PERF: "y"` (`-O2`) and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "128"` on every board.
+- **sdkconfig (via `modules/hal/chip_esp32*.yaml`):** `esp32.framework.advanced.compiler_optimization: PERF` (`-O2`), `flash_mode: qio`, `CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"` + `CONFIG_SPIRAM_USE_MALLOC: "y"`, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (`"64"` S3 / `"128"` P4) on every board (32 MB flash boards add `enable_idf_experimental_features: true` under `esp32.framework.advanced:`).
 
 ## 6. ESP32-P4
 
