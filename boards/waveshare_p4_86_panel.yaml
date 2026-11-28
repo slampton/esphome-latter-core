@@ -34,8 +34,9 @@ substitutions:
   # Mains-powered stationary panel: reboot after 15 min without an HA API client to recover stalled Wi-Fi/TCP.
   api_reboot_timeout: "15min"
   sendspin_buffer_size: "1048576"
-  # micro_wake_word arena + weights in internal RAM (~70% faster inference); boards with internal-RAM headroom only
-  mww_internal_ram: "true"
+  # Keep micro_wake_word in 200 MHz PSRAM behind the 256 KB unified L2 cache so internal/DMA SRAM
+  # keeps ~176 KB+ contiguous headroom across rev1.3/rev3 and multi-wake-word configurations.
+  mww_internal_ram: "false"
   announcement_buffer_size: "131072"
   # Full-duplex I2S at 48 kHz: the speaker, ES8311 and ES7210 share one bus clock at audio_out_rate;
   # latter_mic converts the mic to audio_in_rate (16 kHz) for micro_wake_word and voice_assistant.

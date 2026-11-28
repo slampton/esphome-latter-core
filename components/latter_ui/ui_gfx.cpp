@@ -471,6 +471,8 @@ struct PpaBlendWashState {
   bool init_tried = false;
   bool ok = false;
   bool verified = false;
+  bool copy_ok = true;
+  bool copy_verified = false;
   bool uniform_ok = true;
   bool uniform_verified = false;
   bool uniform_warned = false;
@@ -527,10 +529,10 @@ bool ppa_blend_wash_init() noexcept {
   return st.ok;
 }
 
-uint8_t *ppa_blend_wash_ensure_mask(int falloff_drop) noexcept {
+uint8_t *ppa_blend_ensure_raw_mask() noexcept {
   auto &st = ppa_blend_wash_state();
-  const size_t mask_bytes = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
   if (st.alpha_mask == nullptr) {
+    const size_t mask_bytes = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
     st.alpha_mask = static_cast<uint8_t *>(ui_psram_aligned_alloc(mask_bytes));
     if (st.alpha_mask == nullptr) return nullptr;
     st.cached_falloff_drop = -1;
@@ -538,17 +540,25 @@ uint8_t *ppa_blend_wash_ensure_mask(int falloff_drop) noexcept {
       st.evictor_registered = register_psram_cache_evictor(&ppa_blend_wash_evict, true);
     }
   }
+  return st.alpha_mask;
+}
+
+uint8_t *ppa_blend_wash_ensure_mask(int falloff_drop) noexcept {
+  auto &st = ppa_blend_wash_state();
+  uint8_t *const mask = ppa_blend_ensure_raw_mask();
+  if (mask == nullptr) return nullptr;
+  const size_t mask_bytes = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
   if (st.cached_falloff_drop != falloff_drop) {
     const int span_h = std::max(1, SCREEN_H - 1);
     for (int py = 0; py < SCREEN_H; ++py) {
       const int val = std::clamp(255 - ((py * falloff_drop) / span_h), 0, 255);
-      std::memset(st.alpha_mask + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W), val,
+      std::memset(mask + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W), val,
                   static_cast<size_t>(SCREEN_W));
     }
-    ui_psram_cache_writeback(st.alpha_mask, mask_bytes);
+    ui_psram_cache_writeback(mask, mask_bytes);
     st.cached_falloff_drop = falloff_drop;
   }
-  return st.alpha_mask;
+  return mask;
 }
 
 uint8_t *ppa_blend_glass_ensure_mask(int core_w, int core_h, int core_y0, int rect_y0,
@@ -1065,8 +1075,7 @@ void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t tot
 #if LATTER_FB_PPA
   constexpr size_t kMinPpaBytes = 32768U;
   constexpr uintptr_t kAlignMask = static_cast<uintptr_t>(kPpaSrmBufAlign - 1U);
-  if (total_bytes >= kMinPpaBytes && dst_ptr != src_ptr && ppa_srm_blit_init()) {
-    auto &st = ppa_srm_blit_state();
+  if (total_bytes >= kMinPpaBytes && dst_ptr != src_ptr) {
     const uintptr_t dst_addr = reinterpret_cast<uintptr_t>(dst_ptr);
     const uintptr_t lo = (dst_addr + kAlignMask) & ~kAlignMask;
     const uintptr_t hi = (dst_addr + total_bytes) & ~kAlignMask;
@@ -1079,74 +1088,166 @@ void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t tot
         uint8_t *const dst_lo = dst_ptr + head;
         const uint8_t *const src_lo = src_ptr + head;
 
-        ppa_srm_oper_config_t cfg = {};
-        cfg.in.buffer = src_lo;
-        cfg.in.pic_w = kPpaCopyRowPx;
-        cfg.in.pic_h = static_cast<uint32_t>(rows);
-        cfg.in.block_w = kPpaCopyRowPx;
-        cfg.in.block_h = static_cast<uint32_t>(rows);
-        cfg.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-        cfg.out.buffer = dst_lo;
-        cfg.out.buffer_size = static_cast<uint32_t>(interior_len);
-        cfg.out.pic_w = kPpaCopyRowPx;
-        cfg.out.pic_h = static_cast<uint32_t>(rows);
-        cfg.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-        cfg.rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
-        cfg.scale_x = 1.0f;
-        cfg.scale_y = 1.0f;
-        cfg.alpha_update_mode = PPA_ALPHA_NO_CHANGE;
-        cfg.mode = PPA_TRANS_MODE_BLOCKING;
+        // Prefer linear raster-scan PPA Blend (A4 fixed-alpha fg=0, bg=255) over tiled 16x16 PPA SRM:
+        // on 720x720 MIPI-DSI, SRM thrashes PSRAM rows (~22 ms) while Blend saturates the bus (~10-11 ms).
+        auto &bld = ppa_blend_wash_state();
+        const size_t max_mask_px = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
+        if (bld.copy_ok && (rows * kPpaCopyRowPx) <= max_mask_px && ppa_blend_wash_init()) {
+          uint8_t *const dummy_mask = ppa_blend_ensure_raw_mask();
+          if (dummy_mask != nullptr) {
+            ppa_blend_oper_config_t bcfg = {};
+            bcfg.in_bg.buffer = src_lo;
+            bcfg.in_bg.pic_w = kPpaCopyRowPx;
+            bcfg.in_bg.pic_h = static_cast<uint32_t>(rows);
+            bcfg.in_bg.block_w = kPpaCopyRowPx;
+            bcfg.in_bg.block_h = static_cast<uint32_t>(rows);
+            bcfg.in_bg.blend_cm = PPA_BLEND_COLOR_MODE_RGB565;
 
-        const int64_t t0_us = esp_timer_get_time();
-        const esp_err_t srm_err = ppa_do_scale_rotate_mirror(st.ppa, &cfg);
-        const int64_t t_srm_us = esp_timer_get_time();
-        if (srm_err == ESP_OK) {
-          const esp_err_t post_err = esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
-          const int64_t t_post_us = esp_timer_get_time();
-          if (post_err == ESP_OK) {
-            if (head > 0U) std::memcpy(dst_ptr, src_ptr, head);
-            if (tail > 0U) std::memcpy(dst_lo + interior_len, src_lo + interior_len, tail);
-            st.blits++;
-            if (!st.verified) {
-              st.verified = true;
-              const uint16_t *const dpx = reinterpret_cast<const uint16_t *>(dst_lo);
-              const uint16_t *const spx = reinterpret_cast<const uint16_t *>(src_lo);
-              const size_t n = interior_len / sizeof(uint16_t);
-              bool match = true;
-              for (size_t i = 0U; i < 8U && n > 0U; ++i) {
-                const size_t idx = (n > 1U) ? ((i * (n - 1U)) / 7U) : 0U;
-                if (dpx[idx] != spx[idx]) {
-                  ESP_LOGW("disp_fb",
-                           "PSRAM PPA SRM blit mismatch at %u: expected 0x%04X, got 0x%04X; disabling",
-                           static_cast<unsigned>(idx), static_cast<unsigned>(spx[idx]),
-                           static_cast<unsigned>(dpx[idx]));
-                  st.ok = false;
-                  match = false;
-                  break;
+            bcfg.in_fg.buffer = dummy_mask;
+            bcfg.in_fg.pic_w = kPpaCopyRowPx;
+            bcfg.in_fg.pic_h = static_cast<uint32_t>(rows);
+            bcfg.in_fg.block_w = kPpaCopyRowPx;
+            bcfg.in_fg.block_h = static_cast<uint32_t>(rows);
+            bcfg.in_fg.blend_cm = PPA_BLEND_COLOR_MODE_A4;
+
+            bcfg.out.buffer = dst_lo;
+            bcfg.out.buffer_size = static_cast<uint32_t>(interior_len);
+            bcfg.out.pic_w = kPpaCopyRowPx;
+            bcfg.out.pic_h = static_cast<uint32_t>(rows);
+            bcfg.out.blend_cm = PPA_BLEND_COLOR_MODE_RGB565;
+
+            bcfg.bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+            bcfg.bg_alpha_fix_val = 255U;
+            bcfg.fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+            bcfg.fg_alpha_fix_val = 0U;
+            bcfg.mode = PPA_TRANS_MODE_BLOCKING;
+
+            const int64_t t0_us = esp_timer_get_time();
+            const esp_err_t blend_err = ppa_do_blend(bld.ppa, &bcfg);
+            const int64_t t_blend_us = esp_timer_get_time();
+            if (blend_err == ESP_OK) {
+              const esp_err_t post_err = esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+              const int64_t t_post_us = esp_timer_get_time();
+              if (post_err == ESP_OK) {
+                bool match = true;
+                if (!bld.copy_verified) {
+                  bld.copy_verified = true;
+                  const uint16_t *const dpx = reinterpret_cast<const uint16_t *>(dst_lo);
+                  const uint16_t *const spx = reinterpret_cast<const uint16_t *>(src_lo);
+                  const size_t n = interior_len / sizeof(uint16_t);
+                  for (size_t i = 0U; i < 16U && n > 0U; ++i) {
+                    const size_t idx = (n > 1U) ? ((i * (n - 1U)) / 15U) : 0U;
+                    if (dpx[idx] != spx[idx]) {
+                      ESP_LOGW("disp_fb",
+                               "PSRAM PPA Blend band blit mismatch at %u: expected 0x%04X, got 0x%04X; falling back to SRM",
+                               static_cast<unsigned>(idx), static_cast<unsigned>(spx[idx]),
+                               static_cast<unsigned>(dpx[idx]));
+                      bld.copy_ok = false;
+                      match = false;
+                      break;
+                    }
+                  }
+                  if (match) {
+                    ESP_LOGI("disp_fb",
+                             "PSRAM PPA Blend band blit verified: %u KB (%u x %u px, A4) in %ld us (blend=%ldus post=%ldus)",
+                             static_cast<unsigned>(interior_len / 1024U),
+                             static_cast<unsigned>(kPpaCopyRowPx),
+                             static_cast<unsigned>(rows),
+                             static_cast<long>(t_post_us - t0_us),
+                             static_cast<long>(t_blend_us - t0_us),
+                             static_cast<long>(t_post_us - t_blend_us));
+                  }
                 }
+                if (match) {
+                  if (head > 0U) std::memcpy(dst_ptr, src_ptr, head);
+                  if (tail > 0U) std::memcpy(dst_lo + interior_len, src_lo + interior_len, tail);
+                  ppa_srm_blit_state().blits++;
+                  return;
+                }
+              } else {
+                bld.copy_ok = false;
+                ESP_LOGW("disp_fb", "PSRAM PPA Blend band post-msync failed (err=%d); falling back to SRM",
+                         static_cast<int>(post_err));
               }
-              if (!match) {
-                std::memcpy(dst_ptr, src_ptr, total_bytes);
-                return;
-              }
-              ESP_LOGI("disp_fb",
-                       "PSRAM PPA SRM band blit verified: %u KB (%u x %u px) in %ld us (srm=%ldus post=%ldus)",
-                       static_cast<unsigned>(interior_len / 1024U),
-                       static_cast<unsigned>(kPpaCopyRowPx),
-                       static_cast<unsigned>(rows),
-                       static_cast<long>(t_post_us - t0_us),
-                       static_cast<long>(t_srm_us - t0_us),
-                       static_cast<long>(t_post_us - t_srm_us));
+            } else {
+              bld.copy_ok = false;
+              ESP_LOGW("disp_fb", "PSRAM PPA Blend band blit failed (err=%d); falling back to SRM",
+                       static_cast<int>(blend_err));
             }
-            return;
           }
-          st.ok = false;
-          ESP_LOGW("disp_fb", "PSRAM PPA SRM post-msync failed (err=%d); disabling",
-                   static_cast<int>(post_err));
-        } else {
-          st.ok = false;
-          ESP_LOGW("disp_fb", "PSRAM PPA SRM blit failed (err=%d); disabling",
-                   static_cast<int>(srm_err));
+        }
+
+        if (ppa_srm_blit_init()) {
+          auto &st = ppa_srm_blit_state();
+          ppa_srm_oper_config_t cfg = {};
+          cfg.in.buffer = src_lo;
+          cfg.in.pic_w = kPpaCopyRowPx;
+          cfg.in.pic_h = static_cast<uint32_t>(rows);
+          cfg.in.block_w = kPpaCopyRowPx;
+          cfg.in.block_h = static_cast<uint32_t>(rows);
+          cfg.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+          cfg.out.buffer = dst_lo;
+          cfg.out.buffer_size = static_cast<uint32_t>(interior_len);
+          cfg.out.pic_w = kPpaCopyRowPx;
+          cfg.out.pic_h = static_cast<uint32_t>(rows);
+          cfg.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+          cfg.rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
+          cfg.scale_x = 1.0f;
+          cfg.scale_y = 1.0f;
+          cfg.alpha_update_mode = PPA_ALPHA_NO_CHANGE;
+          cfg.mode = PPA_TRANS_MODE_BLOCKING;
+
+          const int64_t t0_us = esp_timer_get_time();
+          const esp_err_t srm_err = ppa_do_scale_rotate_mirror(st.ppa, &cfg);
+          const int64_t t_srm_us = esp_timer_get_time();
+          if (srm_err == ESP_OK) {
+            const esp_err_t post_err = esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+            const int64_t t_post_us = esp_timer_get_time();
+            if (post_err == ESP_OK) {
+              if (head > 0U) std::memcpy(dst_ptr, src_ptr, head);
+              if (tail > 0U) std::memcpy(dst_lo + interior_len, src_lo + interior_len, tail);
+              st.blits++;
+              if (!st.verified) {
+                st.verified = true;
+                const uint16_t *const dpx = reinterpret_cast<const uint16_t *>(dst_lo);
+                const uint16_t *const spx = reinterpret_cast<const uint16_t *>(src_lo);
+                const size_t n = interior_len / sizeof(uint16_t);
+                bool match = true;
+                for (size_t i = 0U; i < 8U && n > 0U; ++i) {
+                  const size_t idx = (n > 1U) ? ((i * (n - 1U)) / 7U) : 0U;
+                  if (dpx[idx] != spx[idx]) {
+                    ESP_LOGW("disp_fb",
+                             "PSRAM PPA SRM blit mismatch at %u: expected 0x%04X, got 0x%04X; disabling",
+                             static_cast<unsigned>(idx), static_cast<unsigned>(spx[idx]),
+                             static_cast<unsigned>(dpx[idx]));
+                    st.ok = false;
+                    match = false;
+                    break;
+                  }
+                }
+                if (!match) {
+                  std::memcpy(dst_ptr, src_ptr, total_bytes);
+                  return;
+                }
+                ESP_LOGI("disp_fb",
+                         "PSRAM PPA SRM band blit verified: %u KB (%u x %u px) in %ld us (srm=%ldus post=%ldus)",
+                         static_cast<unsigned>(interior_len / 1024U),
+                         static_cast<unsigned>(kPpaCopyRowPx),
+                         static_cast<unsigned>(rows),
+                         static_cast<long>(t_post_us - t0_us),
+                         static_cast<long>(t_srm_us - t0_us),
+                         static_cast<long>(t_post_us - t_srm_us));
+              }
+              return;
+            }
+            st.ok = false;
+            ESP_LOGW("disp_fb", "PSRAM PPA SRM post-msync failed (err=%d); disabling",
+                     static_cast<int>(post_err));
+          } else {
+            st.ok = false;
+            ESP_LOGW("disp_fb", "PSRAM PPA SRM blit failed (err=%d); disabling",
+                     static_cast<int>(srm_err));
+          }
         }
       }
     }
@@ -1416,7 +1517,7 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   const size_t rows = total_bytes / kPpaCopyRowBytes;
   if (rows == 0U || rows > kFbPpaMaxRows) return false;
 
-  uint8_t *const alpha_mask = (st.alpha_mask != nullptr) ? st.alpha_mask : ppa_blend_wash_ensure_mask(0);
+  uint8_t *const alpha_mask = ppa_blend_ensure_raw_mask();
   if (alpha_mask == nullptr) return false;
 
   ppa_blend_oper_config_t bcfg = {};
@@ -1432,7 +1533,7 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   bcfg.in_fg.pic_h = static_cast<uint32_t>(rows);
   bcfg.in_fg.block_w = kPpaCopyRowPx;
   bcfg.in_fg.block_h = static_cast<uint32_t>(rows);
-  bcfg.in_fg.blend_cm = PPA_BLEND_COLOR_MODE_A8;
+  bcfg.in_fg.blend_cm = PPA_BLEND_COLOR_MODE_A4;
 
   bcfg.out.buffer = dst_buf;
   bcfg.out.buffer_size = static_cast<uint32_t>(total_bytes);

@@ -451,6 +451,7 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "typedef enum {\n"
         "  PPA_BLEND_COLOR_MODE_RGB565 = 1,\n"
         "  PPA_BLEND_COLOR_MODE_A8 = 2,\n"
+        "  PPA_BLEND_COLOR_MODE_A4 = 3,\n"
         "} ppa_blend_color_mode_t;\n"
         "typedef enum { PPA_FILL_COLOR_MODE_RGB565 = 1 } ppa_fill_color_mode_t;\n"
         "typedef enum {\n"

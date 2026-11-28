@@ -23,8 +23,9 @@ substitutions:
   # Portable battery device: disable Native API watchdog reboot so off-site / HA-restart outages never reboot-loop.
   api_reboot_timeout: "0s"
   sendspin_buffer_size: "1048576"
-  # micro_wake_word arena + weights in internal RAM (~70% faster inference); boards with internal-RAM headroom only
-  mww_internal_ram: "true"
+  # Keep micro_wake_word in 200 MHz PSRAM behind the 256 KB unified L2 cache so internal/DMA SRAM
+  # keeps ~208 KB+ contiguous headroom across multi-wake-word configurations with zero LOWWATER dips.
+  mww_internal_ram: "false"
   announcement_buffer_size: "131072"
   # Full-duplex I2S at 48 kHz: the ES8311's DAC and ADC share one bus clock at audio_out_rate;
   # latter_mic converts the mic to audio_in_rate (16 kHz) for micro_wake_word and voice_assistant.

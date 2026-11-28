@@ -1378,6 +1378,7 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
                                /*sync_m2c=*/(uni_mul < 0))) {
         ppa_scaled = true;
         if (uni_mul == 256) {
+          if (out_path_tag != nullptr) *out_path_tag = "ppa_scale";
           ui_psram_cache_invalidate(fb_tgt, frame_bytes);
           if (out_psram_coherent != nullptr) {
             *out_psram_coherent = true;
@@ -1390,6 +1391,7 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
           return;
         }
         if (uni_mul >= 0 && ppa_blend_uniform_dim_rgb565(fb_tgt, fb_tgt, SCREEN_W, SCREEN_H, uni_mul)) {
+          if (out_path_tag != nullptr) *out_path_tag = "ppa_scale_dim";
           if (out_psram_coherent != nullptr) {
             *out_psram_coherent = true;
           } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
@@ -1418,7 +1420,7 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
     }
 #endif
     if (ppa_scaled) {
-      if (out_path_tag != nullptr) *out_path_tag = "ppa_scale";
+      if (out_path_tag != nullptr) *out_path_tag = "ppa_scale_cpu_dim";
     } else {
       uint16_t *const direct_fb = active_frame_buf16();
       const int endian_mode = active_frame_endian_mode();
