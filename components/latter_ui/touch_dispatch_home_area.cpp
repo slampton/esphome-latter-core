@@ -591,9 +591,9 @@ bool TouchGestureEngine::handle_tap_home_area_(
           light_insp_name() = strip_trailing_paren_state(sl.name);
           light_insp_domain() = "light";
           light_insp_slot() = idx;
-          light_insp_active() = sl.active;
           light_insp_mode() = 0;
-          if (sl.level > 0) light_insp_bri_pct() = sl.level;
+          rs.area.light_insp_local_edit_ms = 0U;
+          (void)sync_light_inspector_from_slot(sl, rs.area, true);
           rs.nav.area_subpage = AreaSubpage::LIGHT_DETAIL;
           mark_dirty_full();
           rt_.schedule_disp();
@@ -613,7 +613,10 @@ bool TouchGestureEngine::handle_tap_home_area_(
             light_insp_slot() = idx;
             light_insp_active() = sl.active;
             light_insp_mode() = 1;
-            if (sl.type == "climate") {
+            rs.area.light_insp_local_edit_ms = 0U;
+            if (sl.type == "light") {
+              (void)sync_light_inspector_from_slot(sl, rs.area, true);
+            } else if (sl.type == "climate") {
               const ThermostatZoneItem *ci = find_climate_item_by_id_const(sl.id);
               light_insp_bri_pct() = (ci != nullptr && ci->target_temp > 0)
                                          ? ci->target_temp
@@ -621,7 +624,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
             } else if (sl.level >= 0) {
               light_insp_bri_pct() = sl.level;
             } else {
-              light_insp_bri_pct() = sl.active ? 100 : ((sl.type == "light") ? 50 : 0);
+              light_insp_bri_pct() = sl.active ? 100 : 0;
             }
             rs.nav.area_subpage = AreaSubpage::LIGHT_DETAIL;
             mark_dirty_full();

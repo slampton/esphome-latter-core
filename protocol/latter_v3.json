@@ -1256,7 +1256,7 @@
       }
     },
     "latter_set_slots": {
-      "description": "Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined name\\x1fid\\x1ftype\\x1factive\\x1flevel[\\x1fqueue_item_id\\x1fis_current] records)",
+      "description": "Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined name\\x1fid\\x1ftype\\x1factive\\x1flevel[\\x1fqueue_item_id\\x1fis_current[\\x1fcolor_hex\\x1fkelvin]] records; light color_hex is uppercase #RRGGBB and kelvin is integer color_temp_kelvin when active)",
       "variables": {
         "is_area_slots": "bool",
         "req_id": "int",

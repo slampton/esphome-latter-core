@@ -37,6 +37,15 @@ inline void update_light_inspector_hex(float hue_deg, float sat) {
   area_color_hex_param() = hex_buf;
 }
 
+BrowseSlotItem *find_area_entity_slot_by_id(DeviceRuntimeState &rs, std::string_view entity_id) {
+  if (entity_id.empty()) return nullptr;
+  BrowseSlotItem *slots = rs.area_entity_slots();
+  for (size_t i = 0; i < DeviceRuntimeState::kCardSlotsPerPage; ++i) {
+    if (slots[i].id == entity_id) return &slots[i];
+  }
+  return nullptr;
+}
+
 void do_execute_alarm_action() {
   auto &ar = runtime_state().area;
   latter_core::emit_alarm_action(ar.alarm_service, ar.target_code);
@@ -705,7 +714,10 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
       if (wid == WidgetId::COLOR_WHEEL_RING) {
         float hue = 0.0f, sat = 1.0f;
         if (ui::hsv_wheel_pick(touch.x, touch.y, ui::area_color_wheel_geom(), hue, sat)) {
+          gest.axis_lock = GestureAxisLock::Slider;
+          gest.tap_cancelled = true;
           wheel_drag_dirty_ = true;
+          rs.area.light_insp_local_edit_ms = (now_touch == 0U) ? 1U : now_touch;
           light_insp_hue_deg() = hue;
           light_insp_sat() = sat;
           update_light_inspector_hex(hue, sat);
@@ -714,6 +726,7 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
         return;
       }
       if (wid == WidgetId::LIGHT_TEMP_SLIDER) {
+        rs.area.light_insp_local_edit_ms = (now_touch == 0U) ? 1U : now_touch;
         const int raw_k = kLightKelvinMin +
             static_cast<int>(hit->norm_x(touch.x) * static_cast<float>(kLightKelvinMax - kLightKelvinMin));
         light_insp_kelvin() = std::clamp(((raw_k + 50) / 100) * 100, kLightKelvinMin, kLightKelvinMax);
@@ -721,6 +734,7 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
         return;
       }
       if (wid == WidgetId::LIGHT_BRI_SLIDER) {
+        rs.area.light_insp_local_edit_ms = (now_touch == 0U) ? 1U : now_touch;
         const int raw_b = static_cast<int>(hit->norm_x(touch.x) * 100.0f);
         const int min_b = (idom == "cover") ? 0 : 5;
         light_insp_bri_pct() = std::clamp(((raw_b + 2) / 5) * 5, min_b, 100);
@@ -814,9 +828,16 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
         const int raw_k = kLightKelvinMin +
             static_cast<int>(start_slider->norm_x(tp.x) * static_cast<float>(kLightKelvinMax - kLightKelvinMin));
         light_insp_kelvin() = std::clamp(((raw_k + 50) / 100) * 100, kLightKelvinMin, kLightKelvinMax);
+        rs.area.light_insp_local_edit_ms = (now_rel == 0U) ? 1U : now_rel;
+        light_insp_active() = true;
+        if (BrowseSlotItem *sl = find_area_entity_slot_by_id(rs, light_insp_entity_id())) {
+          sl->kelvin = light_insp_kelvin();
+          sl->active = true;
+        }
         rs.area.target_entity_id = light_insp_entity_id();
         rs.area.target_action = "set_kelvin";
         rs.area.target_level = light_insp_kelvin();
+        rs.area.target_code.clear();
         rs.area.feedback_timer = now_rel;
         TouchGestureEngine::do_execute_area_action_();
         gest.tap_cancelled = true;
@@ -828,11 +849,17 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
         const int min_b = (idom == "cover") ? 0 : 5;
         const int pct = std::clamp(((raw_b + 2) / 5) * 5, min_b, 100);
         light_insp_bri_pct() = pct;
-        if (idom == "cover" || idom == "fan") light_insp_active() = (pct > 0);
-        const int sl_i = light_insp_slot();
-        if (sl_i >= 0 && sl_i < 3) {
-          rs.area_entity_slots()[sl_i].level = pct;
-          rs.area_entity_slots()[sl_i].active = (pct > 0);
+        if (idom == "light" || idom == "cover" || idom == "fan") light_insp_active() = (pct > 0);
+        if (idom == "light") rs.area.light_insp_local_edit_ms = (now_rel == 0U) ? 1U : now_rel;
+        if (BrowseSlotItem *sl = find_area_entity_slot_by_id(rs, light_insp_entity_id())) {
+          sl->level = pct;
+          sl->active = (pct > 0);
+        } else {
+          const int sl_i = light_insp_slot();
+          if (sl_i >= 0 && sl_i < 3) {
+            rs.area_entity_slots()[sl_i].level = pct;
+            rs.area_entity_slots()[sl_i].active = (pct > 0);
+          }
         }
         rs.area.target_entity_id = light_insp_entity_id();
         if (pct == 0 && (idom == "cover" || idom == "fan")) {
@@ -845,6 +872,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
           rs.area.target_action = "set_level";
           rs.area.target_level = pct;
         }
+        rs.area.target_code.clear();
         rs.area.feedback_timer = now_rel;
         TouchGestureEngine::do_execute_area_action_();
         gest.tap_cancelled = true;
@@ -890,9 +918,20 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
       if (picked || wheel_drag_dirty_) {
         wheel_drag_dirty_ = false;
         gest.tap_cancelled = true;
+        rs.area.light_insp_local_edit_ms = (now_rel == 0U) ? 1U : now_rel;
+        light_insp_active() = true;
+        if (BrowseSlotItem *sl = find_area_entity_slot_by_id(rs, light_insp_entity_id())) {
+          sl->active = true;
+          const uint32_t parsed_rgb = parse_hex_rgb_u24(area_color_hex_param(), 0xFFFFFFFFU);
+          if (parsed_rgb != 0xFFFFFFFFU) {
+            sl->has_color = true;
+            sl->color_rgb = parsed_rgb;
+          }
+        }
         rs.area.target_entity_id = light_insp_entity_id();
         rs.area.target_action = "set_color";
-        rs.area.target_level = light_insp_bri_pct();
+        rs.area.target_level = -1;
+        rs.area.target_code = area_color_hex_param();
         rs.area.feedback_timer = now_rel;
         TouchGestureEngine::do_execute_area_action_();
         rt_.schedule_disp();
@@ -933,6 +972,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
   cancel_core_timeout(kTimeoutTouchLongPressId);
   const uint16_t lp_wid = gest.long_press_wid;
   snake_drag_active_ = false;
+  wheel_drag_dirty_ = false;
   gest.active = false;
   gest.long_press_armed = false;
   if (lp_wid != 0U) {
@@ -1778,6 +1818,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     }
     if (sl_hit->widget_id == WidgetId::LIGHT_TEMP_SLIDER &&
         rs.nav.gui_page == PageId::AREA && rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL) {
+      rs.area.light_insp_local_edit_ms = (now_u == 0U) ? 1U : now_u;
       const int raw_k = kLightKelvinMin +
           static_cast<int>(sl_hit->norm_x(tx) * static_cast<float>(kLightKelvinMax - kLightKelvinMin));
       const int next_k = std::clamp(((raw_k + 50) / 100) * 100, kLightKelvinMin, kLightKelvinMax);
@@ -1789,6 +1830,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     }
     if (sl_hit->widget_id == WidgetId::LIGHT_BRI_SLIDER &&
         rs.nav.gui_page == PageId::AREA && rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL) {
+      rs.area.light_insp_local_edit_ms = (now_u == 0U) ? 1U : now_u;
       const int raw_b = static_cast<int>(sl_hit->norm_x(tx) * 100.0f);
       const int min_b = (light_insp_domain() == "cover") ? 0 : 5;
       const int next_b = std::clamp(((raw_b + 2) / 5) * 5, min_b, 100);
@@ -1829,6 +1871,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
       wheel_drag_dirty_ = true;
       gest.axis_lock = GestureAxisLock::Slider;
       gest.tap_cancelled = true;
+      rs.area.light_insp_local_edit_ms = (now_u == 0U) ? 1U : now_u;
       light_insp_hue_deg() = hue;
       light_insp_sat() = sat;
       update_light_inspector_hex(hue, sat);

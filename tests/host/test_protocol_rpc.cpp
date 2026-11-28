@@ -774,7 +774,7 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026112501L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026112801L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -979,6 +979,125 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
   }
 }
 
+void test_area_light_color_slots_and_rpc() {
+  using namespace latter_core;
+
+  // 1. rgb24_to_hsv and format_hex_rgb_u24 accuracy
+  float hue = -1.0f, sat = -1.0f;
+  rgb24_to_hsv(0xFF0000U, hue, sat);
+  LATTER_CHECK(std::fabs(hue - 0.0f) < 0.5f && std::fabs(sat - 1.0f) < 0.01f);
+  rgb24_to_hsv(0x00FF00U, hue, sat);
+  LATTER_CHECK(std::fabs(hue - 120.0f) < 0.5f && std::fabs(sat - 1.0f) < 0.01f);
+  rgb24_to_hsv(0x0000FFU, hue, sat);
+  LATTER_CHECK(std::fabs(hue - 240.0f) < 0.5f && std::fabs(sat - 1.0f) < 0.01f);
+  rgb24_to_hsv(0xFF00FFU, hue, sat);
+  LATTER_CHECK(std::fabs(hue - 300.0f) < 0.5f && std::fabs(sat - 1.0f) < 0.01f);
+  rgb24_to_hsv(0x00AAFFU, hue, sat);
+  LATTER_CHECK(std::fabs(hue - 200.0f) < 0.5f && std::fabs(sat - 1.0f) < 0.01f);
+  rgb24_to_hsv(0xFFFFFFU, hue, sat);
+  LATTER_CHECK(std::fabs(sat) < 0.01f);
+  LATTER_CHECK(format_hex_rgb_u24(0x3388FFU) == "#3388FF");
+
+  // 2. 9-column latter_set_slots parsing & live LIGHT_DETAIL sync outside local edit guard
+  reset_runtime_state();
+  reset_all_v3_rev_guards();
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  auto &rt = runtime_state();
+  const std::string rec_on =
+      "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "1\x1f" "72\x1f\x1f" "0\x1f" "#00FF80\x1f" "3100";
+  const std::string rec_off =
+      "Floor Lamp\x1f" "light.floor_lamp\x1f" "light\x1f" "0\x1f" "0";
+  bool changed = false;
+  LATTER_CHECK(apply_slots_action(
+      1, "entities", 1, 1, rec_on + "\x1e" + rec_off, 1000U, true, rt, &changed));
+  LATTER_CHECK(changed);
+  LATTER_CHECK(rt.area_entity_slots()[0].has_color);
+  LATTER_CHECK(rt.area_entity_slots()[0].color_rgb == 0x00FF80U);
+  LATTER_CHECK(rt.area_entity_slots()[0].kelvin == 3100);
+  LATTER_CHECK(!rt.area_entity_slots()[1].has_color && rt.area_entity_slots()[1].kelvin == 0);
+
+  // Open Light Inspector on Desk Lamp, then simulate remote HA change while outside guard (>1500 ms)
+  rt.nav.gui_page = PageId::AREA;
+  rt.nav.area_subpage = 2;  // AreaSubpage::LIGHT_DETAIL
+  rt.area.light_insp_domain = "light";
+  rt.area.light_insp_entity_id = "light.desk_lamp";
+  rt.area.light_insp_local_edit_ms = 2000U;
+  LATTER_CHECK(sync_light_inspector_from_slot(rt.area_entity_slots()[0], rt.area, true));
+
+  // Push inside 1500 ms guard window (now = 2500 ms) keeps local state untouched
+  const std::string rec_stale =
+      "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "1\x1f" "40\x1f\x1f" "0\x1f" "#FF0000\x1f" "4200";
+  LATTER_CHECK(apply_slots_action(2, "entities", 1, 1, rec_stale, 2500U, true, rt, &changed));
+  LATTER_CHECK(rt.area.color_hex_param == "#00FF80");
+  LATTER_CHECK(rt.area.light_insp_kelvin == 3100);
+
+  // Push outside 1500 ms guard window (now = 4000 ms) live-syncs inspector
+  LATTER_CHECK(apply_slots_action(3, "entities", 1, 1, rec_stale, 4000U, true, rt, &changed));
+  LATTER_CHECK(changed);
+  LATTER_CHECK(rt.area.color_hex_param == "#FF0000");
+  LATTER_CHECK(std::fabs(rt.area.light_insp_hue_deg - 0.0f) < 0.5f);
+  LATTER_CHECK(std::fabs(rt.area.light_insp_sat - 1.0f) < 0.01f);
+  LATTER_CHECK(rt.area.light_insp_kelvin == 4200);
+  LATTER_CHECK(rt.area.light_insp_bri_pct == 40);
+
+  // Turning light off clears color/kelvin in slot via 5-col payload
+  LATTER_CHECK(apply_slots_action(
+      4, "entities", 1, 1, "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "0\x1f" "0",
+      4500U, true, rt, &changed));
+  LATTER_CHECK(changed);
+  LATTER_CHECK(!rt.area_entity_slots()[0].has_color && rt.area_entity_slots()[0].kelvin == 0);
+
+  // 3. emit_area_action allows validated #RRGGBB for set_color without PIN key,
+  //    rejects invalid hex for set_color, and still enforces PIN wrapping for security actions.
+  struct FakeOutbox {
+    std::vector<std::string> frames;
+    void publish_state(const std::string &s) { frames.push_back(s); }
+  } box;
+  latter_rpc::clear_pin_session_key();
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  latter_rpc::rpc_state().boot_id = 0x12345678U;
+  latter_rpc::bind_sensor_sink(&box);
+
+  emit_area_action("light.desk_lamp", "set_color", -1, "office", "#3388FF");
+  uint32_t t_drain = 1000U;
+  while (latter_rpc::has_pending_frames()) {
+    t_drain += 50U;
+    latter_rpc::step_outbox_loop(t_drain);
+  }
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"action\":\"set_color\"") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"code\":\"#3388FF\"") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"level\":\"-1\"") != std::string::npos);
+
+  box.frames.clear();
+  emit_area_action("light.desk_lamp", "set_color", -1, "office", "123456");
+  while (latter_rpc::has_pending_frames()) {
+    t_drain += 50U;
+    latter_rpc::step_outbox_loop(t_drain);
+  }
+  LATTER_CHECK(box.frames.empty());  // non-hex rejected
+
+  emit_area_action("lock.front_door", "unlock", -1, "entry", "123456");
+  while (latter_rpc::has_pending_frames()) {
+    t_drain += 50U;
+    latter_rpc::step_outbox_loop(t_drain);
+  }
+  LATTER_CHECK(box.frames.empty());  // security PIN blocked without session key
+
+  LATTER_CHECK(latter_rpc::set_pin_session_key(
+      "a1b2c3d4", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+  emit_area_action("lock.front_door", "unlock", -1, "entry", "123456");
+  while (latter_rpc::has_pending_frames()) {
+    t_drain += 50U;
+    latter_rpc::step_outbox_loop(t_drain);
+  }
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"code\":\"v1:a1b2c3d4:") != std::string::npos);
+
+  latter_rpc::clear_pin_session_key();
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+}
+
 }  // namespace
 
 void run_protocol_rpc_tests() {
@@ -987,6 +1106,7 @@ void run_protocol_rpc_tests() {
   test_phase4_security_dnd_hit_targets_and_iso_tz();
   test_sram_psram_budget_and_http_stall_guards();
   test_wave2_v3_wire_escaping_and_base_fold();
+  test_area_light_color_slots_and_rpc();
 }
 
 }  // namespace latter_test

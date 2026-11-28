@@ -178,7 +178,74 @@ struct AreaRuntimeState {
   int light_insp_kelvin = 3500;
   int light_insp_bri_pct = 80;
   std::string color_hex_param = "#FFAA55";
+  uint32_t light_insp_local_edit_ms = 0U;
 };
+
+inline bool sync_light_inspector_from_slot(const BrowseSlotItem &slot,
+                                           AreaRuntimeState &area,
+                                           bool is_initial_open) {
+  bool changed = false;
+  if (area.light_insp_active != slot.active) {
+    area.light_insp_active = slot.active;
+    changed = true;
+  }
+  if (slot.level >= 0) {
+    const int clamped_lvl = std::clamp(slot.level, 0, 100);
+    if (area.light_insp_bri_pct != clamped_lvl) {
+      area.light_insp_bri_pct = clamped_lvl;
+      changed = true;
+    }
+  } else if (is_initial_open) {
+    const int def_lvl = slot.active ? 100 : 50;
+    if (area.light_insp_bri_pct != def_lvl) {
+      area.light_insp_bri_pct = def_lvl;
+      changed = true;
+    }
+  }
+  if (slot.has_color) {
+    float hue = 0.0f;
+    float sat = 0.0f;
+    rgb24_to_hsv(slot.color_rgb, hue, sat);
+    const std::string hex = format_hex_rgb_u24(slot.color_rgb);
+    if (std::fabs(area.light_insp_hue_deg - hue) > 0.1f) {
+      area.light_insp_hue_deg = hue;
+      changed = true;
+    }
+    if (std::fabs(area.light_insp_sat - sat) > 0.002f) {
+      area.light_insp_sat = sat;
+      changed = true;
+    }
+    if (area.color_hex_param != hex) {
+      area.color_hex_param = hex;
+      changed = true;
+    }
+  } else if (is_initial_open) {
+    if (std::fabs(area.light_insp_hue_deg - 35.0f) > 0.1f) {
+      area.light_insp_hue_deg = 35.0f;
+      changed = true;
+    }
+    if (std::fabs(area.light_insp_sat - 0.85f) > 0.002f) {
+      area.light_insp_sat = 0.85f;
+      changed = true;
+    }
+    if (area.color_hex_param != "#FFAA55") {
+      area.color_hex_param = "#FFAA55";
+      changed = true;
+    }
+  }
+  if (slot.kelvin > 0) {
+    if (area.light_insp_kelvin != slot.kelvin) {
+      area.light_insp_kelvin = slot.kelvin;
+      changed = true;
+    }
+  } else if (is_initial_open) {
+    if (area.light_insp_kelvin != 3500) {
+      area.light_insp_kelvin = 3500;
+      changed = true;
+    }
+  }
+  return changed;
+}
 
 struct RemoteRuntimeState {
   static constexpr int kMaxSlots = 10;

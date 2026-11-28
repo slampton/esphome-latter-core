@@ -1358,6 +1358,122 @@ void test_phase1_touch_unification_and_bugfixes() {
   eng.runtime().exec_cmd = nullptr;
 }
 
+void test_area_light_inspector_color_sync_and_wheel_dispatch() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  reset_all_v3_rev_guards();
+  latter_rpc::clear_pin_session_key();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  prefs = PersistedDevicePrefs{};
+  auto &eng = touch_engine();
+  eng.runtime().panel_is_on = true;
+  eng.runtime().usb_connected = true;
+
+  struct FakeOutbox {
+    std::vector<std::string> frames;
+    void publish_state(const std::string &s) { frames.push_back(s); }
+  } box;
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  latter_rpc::rpc_state().boot_id = 0xCAFEBABEU;
+  latter_rpc::bind_sensor_sink(&box);
+
+  rs.nav.display_power_state = 0;
+  rs.nav.gui_page = PageId::AREA;
+  rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+  rs.area.active_area_id = "office";
+  rs.area.active_area_name = "Office";
+  rs.area.domain_filter = "light";
+
+  // Populate two bulbs: slot 0 active with #00AAFF (hue 200, sat 1.0), bri 65%, 2700K; slot 1 off.
+  const std::string slots_blob =
+      "Office Lamp\x1f" "light.office_lamp\x1f" "light\x1f" "1\x1f" "65\x1f\x1f" "0\x1f" "#00AAFF\x1f" "2700"
+      "\x1e"
+      "Accent Light\x1f" "light.accent_light\x1f" "light\x1f" "0\x1f" "0";
+  LATTER_CHECK(apply_slots_action(1, "entities", 1, 1, slots_blob, 1000U, true, rs, nullptr));
+
+  HostSurfaceFixture fix{};
+  auto render_area = [&](uint32_t now_ms) {
+    frame_hits().clear();
+    fix.ctx.now_ms = now_ms;
+    dirty_band() = DirtyBandTracker{};
+    reset_clip_y_band();
+    fix.fill(0U);
+    render_active_page(fix.surf, fix.ctx);
+  };
+
+  // 1. Tapping LIGHT_ORB_BTN hydrates Light Inspector with bulb's current color, kelvin & level
+  render_area(1100U);
+  const HitRegion *orb_hit = frame_hits().find_by_id_param(WidgetId::LIGHT_ORB_BTN, 0);
+  LATTER_CHECK(orb_hit != nullptr);
+  eng.on_touch_down(orb_hit->cx(), orb_hit->cy(), 1200U);
+  eng.on_touch_up(1240U);
+  LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
+  LATTER_CHECK(rs.area.light_insp_mode == 0);
+  LATTER_CHECK(rs.area.light_insp_entity_id == "light.office_lamp");
+  LATTER_CHECK(std::fabs(rs.area.light_insp_hue_deg - 200.0f) < 0.5f);
+  LATTER_CHECK(std::fabs(rs.area.light_insp_sat - 1.0f) < 0.01f);
+  LATTER_CHECK(rs.area.color_hex_param == "#00AAFF");
+  LATTER_CHECK(rs.area.light_insp_kelvin == 2700);
+  LATTER_CHECK(rs.area.light_insp_bri_pct == 65);
+
+  // 2. Picking on the color wheel ring dispatches set_color with plaintext #RRGGBB code and level=-1
+  render_area(1300U);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::COLOR_WHEEL_RING) != nullptr);
+  const auto wg = ui::area_color_wheel_geom();
+  int pick_y = -1;
+  for (int dy = 10; dy <= SCREEN_H / 2; ++dy) {
+    float h_p = 0.0f, s_p = 0.0f;
+    if (ui::hsv_wheel_pick(wg.cx, wg.cy + dy, wg, h_p, s_p)) {
+      pick_y = wg.cy + dy;
+      break;
+    }
+  }
+  LATTER_CHECK(pick_y >= 0);
+  box.frames.clear();
+  eng.on_touch_down(wg.cx, pick_y, 1400U);
+  eng.on_touch_up(1450U);
+  uint32_t t_drain = 1500U;
+  while (latter_rpc::has_pending_frames()) {
+    t_drain += 50U;
+    latter_rpc::step_outbox_loop(t_drain);
+  }
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"s\":\"area_action\"") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"entity_id\":\"light.office_lamp\"") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"action\":\"set_color\"") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"level\":\"-1\"") != std::string::npos);
+  const std::string expected_code = "\"code\":\"" + rs.area.color_hex_param + "\"";
+  LATTER_CHECK(box.frames[0].find(expected_code) != std::string::npos);
+  LATTER_CHECK(rs.area.color_hex_param != "#00AAFF");
+  LATTER_CHECK(rs.area_entity_slots()[0].has_color);
+  LATTER_CHECK(format_hex_rgb_u24(rs.area_entity_slots()[0].color_rgb) == rs.area.color_hex_param);
+
+  // 3. Back -> open off light resets inspector instead of leaking first bulb's color/kelvin/brightness
+  render_area(1500U);
+  const HitRegion *back_hit = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+  LATTER_CHECK(back_hit != nullptr);
+  eng.on_touch_down(back_hit->cx(), back_hit->cy(), 1700U);
+  eng.on_touch_up(1740U);
+  LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
+
+  render_area(1800U);
+  const HitRegion *orb_hit_off = frame_hits().find_by_id_param(WidgetId::LIGHT_ORB_BTN, 1);
+  LATTER_CHECK(orb_hit_off != nullptr);
+  eng.on_touch_down(orb_hit_off->cx(), orb_hit_off->cy(), 2000U);
+  eng.on_touch_up(2040U);
+  LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
+  LATTER_CHECK(rs.area.light_insp_entity_id == "light.accent_light");
+  LATTER_CHECK(!rs.area.light_insp_active);
+  LATTER_CHECK(rs.area.color_hex_param == "#FFAA55");
+  LATTER_CHECK(rs.area.light_insp_kelvin == 3500);
+  LATTER_CHECK(rs.area.light_insp_bri_pct == 0);
+
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -1369,6 +1485,7 @@ void run_touch_engine_tests() {
   test_area_media_player_switches_active_speaker();
   test_home_screen_customizability_and_settings();
   test_phase1_touch_unification_and_bugfixes();
+  test_area_light_inspector_color_sync_and_wheel_dispatch();
 }
 
 }  // namespace latter_test

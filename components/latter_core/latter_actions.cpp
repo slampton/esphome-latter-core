@@ -364,6 +364,22 @@ void emit_area_action_impl(std::string_view entity_id,
     });
     return;
   }
+  if (action == "set_color") {
+    if (parse_hex_rgb_u24(code, 0xFFFFFFFFU) == 0xFFFFFFFFU) {
+#ifdef ESP_LOGW
+      ESP_LOGW("latter_rpc", "Blocked area_action set_color: invalid hex color");
+#endif
+      return;
+    }
+    latter_rpc::emit(nullptr, "area_action", {
+      {"entity_id", entity_id},
+      {"action", action},
+      {"level", lvl_str},
+      {"area_id", eff_area},
+      {"code", code},
+    });
+    return;
+  }
   std::string wrapped = latter_rpc::wrap_pin_code(entity_id, action, code);
   if (wrapped.empty()) {
 #ifdef ESP_LOGW

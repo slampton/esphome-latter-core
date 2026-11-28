@@ -649,6 +649,12 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     ar_sig = (ar_sig ^ static_cast<uint32_t>(qt)) * 16777619U;
     ar_sig = (ar_sig ^ static_cast<uint32_t>(qh)) * 16777619U;
     ar_sig = (ar_sig ^ home_hub_state().local_mutation_seq) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_mode + 1)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_active ? 1 : 0)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_kelvin)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(rs.area.light_insp_hue_deg * 10.0f))) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(rs.area.light_insp_sat * 100.0f))) * 16777619U;
+    hash_ar(rs.area.light_insp_entity_id);
     ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_bri_pct + 10)) * 16777619U;
     ar_sig = (ar_sig ^ static_cast<uint32_t>(area_cat_dock_page() + 1)) * 16777619U;
     if (!rs.area.action_feedback.empty() && (ctx.now_ms - rs.area.feedback_timer < 3200U)) {
@@ -667,6 +673,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       hash_ar(slots[si].type);
       ar_sig = (ar_sig ^ static_cast<uint32_t>((slots[si].active ? 1 : 0) | ((slots[si].level + 2) << 1))) *
                16777619U;
+      ar_sig = (ar_sig ^ (slots[si].has_color ? (slots[si].color_rgb | (1U << 24)) : 0U)) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(slots[si].kelvin)) * 16777619U;
     }
     sig ^= (ar_sig | 1U);
   } else if (rs.nav.gui_page == PageId::TOOLS) {

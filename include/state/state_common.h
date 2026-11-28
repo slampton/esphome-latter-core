@@ -257,6 +257,9 @@ struct BrowseSlotItem {
   int level = -1;
   std::string queue_item_id = "";
   bool is_current = false;
+  uint32_t color_rgb = 0U;
+  bool has_color = false;
+  int kelvin = 0;
 };
 
 
@@ -503,6 +506,41 @@ inline uint32_t parse_hex_rgb_u24(std::string_view sv, uint32_t fallback) {
     rgb = (rgb << 4) | static_cast<uint32_t>(n);
   }
   return rgb;
+}
+
+inline std::string format_hex_rgb_u24(uint32_t rgb24) {
+  char buf[8];
+  std::snprintf(buf, sizeof(buf), "#%02X%02X%02X",
+                static_cast<unsigned>((rgb24 >> 16) & 0xFFU),
+                static_cast<unsigned>((rgb24 >> 8) & 0xFFU),
+                static_cast<unsigned>(rgb24 & 0xFFU));
+  return std::string(buf);
+}
+
+inline void rgb24_to_hsv(uint32_t rgb24, float &out_hue_deg, float &out_sat) noexcept {
+  const float r = static_cast<float>((rgb24 >> 16) & 0xFFU) / 255.0f;
+  const float g = static_cast<float>((rgb24 >> 8) & 0xFFU) / 255.0f;
+  const float b = static_cast<float>(rgb24 & 0xFFU) / 255.0f;
+  const float mx = std::max(r, std::max(g, b));
+  const float mn = std::min(r, std::min(g, b));
+  const float delta = mx - mn;
+  if (mx <= 1e-6f || delta <= 1e-6f) {
+    out_hue_deg = 0.0f;
+    out_sat = 0.0f;
+    return;
+  }
+  out_sat = std::clamp(delta / mx, 0.0f, 1.0f);
+  float hue = 0.0f;
+  if (mx == r) {
+    hue = 60.0f * ((g - b) / delta);
+  } else if (mx == g) {
+    hue = 60.0f * (((b - r) / delta) + 2.0f);
+  } else {
+    hue = 60.0f * (((r - g) / delta) + 4.0f);
+  }
+  while (hue < 0.0f) hue += 360.0f;
+  while (hue >= 360.0f) hue -= 360.0f;
+  out_hue_deg = hue;
 }
 
 

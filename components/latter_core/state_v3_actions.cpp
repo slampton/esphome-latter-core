@@ -233,8 +233,8 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
     const size_t rec_cnt = v3_split_fields(slots_blob, recs, (max_slots < 16U) ? max_slots : 16U, '\x1e');
     for (size_t i = 0; i < rec_cnt && valid_cnt < max_slots; ++i) {
       if (recs[i].empty()) continue;
-      std::string_view cols[8];
-      const size_t col_cnt = v3_split_fields(recs[i], cols, 8, '\x1f');
+      std::string_view cols[10];
+      const size_t col_cnt = v3_split_fields(recs[i], cols, 10, '\x1f');
       if (col_cnt < 2U) continue;
       const std::string_view name = cols[0];
       const std::string_view id = cols[1];
@@ -243,6 +243,12 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
       const int level = (col_cnt >= 5U) ? v3_parse_int(cols[4], -1) : -1;
       const std::string_view queue_item_id = (col_cnt >= 6U) ? cols[5] : std::string_view{};
       const bool is_current = (col_cnt >= 7U) ? v3_parse_bool(cols[6]) : false;
+      const uint32_t parsed_rgb =
+          (col_cnt >= 8U) ? parse_hex_rgb_u24(cols[7], 0xFFFFFFFFU) : 0xFFFFFFFFU;
+      const bool has_color = (parsed_rgb != 0xFFFFFFFFU);
+      const uint32_t color_rgb = has_color ? parsed_rgb : 0U;
+      const int raw_kelvin = (col_cnt >= 9U) ? v3_parse_int(cols[8], 0) : 0;
+      const int kelvin = (raw_kelvin > 0) ? raw_kelvin : 0;
 
       BrowseSlotItem &dst = out_slots[valid_cnt];
       if (dst.active != active) {
@@ -255,6 +261,18 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
       }
       if (dst.is_current != is_current) {
         dst.is_current = is_current;
+        changed = true;
+      }
+      if (dst.has_color != has_color) {
+        dst.has_color = has_color;
+        changed = true;
+      }
+      if (dst.color_rgb != color_rgb) {
+        dst.color_rgb = color_rgb;
+        changed = true;
+      }
+      if (dst.kelvin != kelvin) {
+        dst.kelvin = kelvin;
         changed = true;
       }
       if (dst.name != name) {
@@ -278,8 +296,9 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
   }
   for (size_t i = valid_cnt; i < max_slots; ++i) {
     BrowseSlotItem &dst = out_slots[i];
-    if (dst.active || dst.level != -1 || dst.is_current ||
-        !dst.name.empty() || !dst.id.empty() || !dst.type.empty() || !dst.queue_item_id.empty()) {
+    if (dst.active || dst.level != -1 || dst.is_current || dst.has_color || dst.color_rgb != 0U ||
+        dst.kelvin != 0 || !dst.name.empty() || !dst.id.empty() || !dst.type.empty() ||
+        !dst.queue_item_id.empty()) {
       dst = BrowseSlotItem{};
       changed = true;
     }
@@ -290,7 +309,7 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
 
 }  // namespace
 
-// Parse Contract v3 packed browse/area slots ("name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current]\x1e...")
+// Parse Contract v3 packed browse/area slots ("name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current[\x1fcolor_hex\x1fkelvin]]\x1e...")
 size_t parse_v3_slots_payload(std::string_view slots_blob, BrowseSlotItem *out_slots, size_t max_slots) {
   size_t valid_cnt = 0U;
   parse_v3_slots_payload_into(slots_blob, out_slots, max_slots, &valid_cnt);
@@ -427,6 +446,23 @@ bool apply_slots_action(int req_id, std::string_view mode,
   rt.slot_total_pages_for(ch) = total_pages;
   if (ch == latter_rpc::SlotChannel::AREA_ENTITIES) {
     rt.area.browse_mode = new_browse_mode;
+    if (rt.nav.gui_page == PageId::AREA &&
+        rt.nav.area_subpage == 2 /* AreaSubpage::LIGHT_DETAIL */ &&
+        rt.area.light_insp_domain == "light" &&
+        !rt.area.light_insp_entity_id.empty()) {
+      const bool local_edit_guard =
+          (rt.area.light_insp_local_edit_ms != 0U) && (now_ms != 0U) &&
+          ((now_ms - rt.area.light_insp_local_edit_ms) < 1500U);
+      for (size_t i = 0; i < max_items; ++i) {
+        if (cur[i].id == rt.area.light_insp_entity_id) {
+          rt.area.light_insp_slot = static_cast<int>(i);
+          if (!local_edit_guard && sync_light_inspector_from_slot(cur[i], rt.area, false)) {
+            changed = true;
+          }
+          break;
+        }
+      }
+    }
   }
   if (out_changed != nullptr) *out_changed = changed;
   return true;
