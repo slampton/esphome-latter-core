@@ -1083,6 +1083,10 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     }
     ui_psram_phase_free(src_buf);
     LATTER_CHECK(src_buf.px == nullptr && src_buf.raw == nullptr);
+    uint8_t row_alpha[SCREEN_H]{};
+    LATTER_CHECK(!ppa_blend_row_dim_rgb565(nullptr, nullptr, SCREEN_W, SCREEN_H, row_alpha, 1U));
+    LATTER_CHECK(!ppa_blend_row_dim_rgb565(dst, dst, SCREEN_W, SCREEN_H, nullptr, 1U));
+    LATTER_CHECK(!ppa_blend_row_dim_rgb565(dst, dst, SCREEN_W, SCREEN_H, row_alpha, 1U));
     ui_psram_free(dst);
   }
 

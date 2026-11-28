@@ -836,6 +836,7 @@ struct ArtScaleScratch {
   uint16_t row_buf[SCREEN_W];
   uint16_t sx_lut[SCREEN_W];
   uint16_t scaled_row[SCREEN_W];
+  uint8_t row_alpha[SCREEN_H];
   // Calloc-safe per-(mul_q8, endian_mode) 4x4 Bayer channel LUT (4 KiB + 4 KiB packed pairs in PSRAM).
   // lut_row_mask bit (y & 3) tracks which Bayer rows are populated so uniform dim modes build once per frame
   // and ramp rows build only their 4 active columns.
@@ -1336,6 +1337,27 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
         }
         return;
       }
+      if (uni_mul < 0) {
+        for (int y = 0; y < SCREEN_H; ++y) {
+          const int mul_q8 = compute_art_row_scale_q8(y, apply_scrim, show_metadata, dim_level);
+          scratch.row_alpha[y] = static_cast<uint8_t>(std::clamp(256 - mul_q8, 0, 255));
+        }
+        const uint32_t scrim_key =
+            (static_cast<uint32_t>(dim_level & 0xFF) << 4) |
+            (apply_scrim ? 2U : 0U) | (show_metadata ? 1U : 0U);
+        if (ppa_blend_row_dim_rgb565(fb_tgt, src_data, SCREEN_W, SCREEN_H, scratch.row_alpha, scrim_key)) {
+          if (out_path_tag != nullptr) *out_path_tag = "1x_ppa_scrim";
+          if (out_psram_coherent != nullptr) {
+            *out_psram_coherent = true;
+          } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
+            for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
+              const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+              std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
+            }
+          }
+          return;
+        }
+      }
     }
 #endif
     if (out_path_tag != nullptr) *out_path_tag = "1x_cpu";
@@ -1375,7 +1397,7 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
       const size_t frame_bytes = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) * sizeof(uint16_t);
       if (ppa_srm_scale_rgb565(fb_tgt, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
                                src_data, src_w, src_h, crop_x0, crop_y0, crop_w, crop_h,
-                               /*sync_m2c=*/(uni_mul < 0))) {
+                               /*sync_m2c=*/false)) {
         ppa_scaled = true;
         if (uni_mul == 256) {
           if (out_path_tag != nullptr) *out_path_tag = "ppa_scale";
@@ -1402,9 +1424,28 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
           }
           return;
         }
-        if (uni_mul >= 0) {
-          ui_psram_cache_invalidate(fb_tgt, frame_bytes);
+        if (uni_mul < 0) {
+          for (int y = 0; y < SCREEN_H; ++y) {
+            const int mul_q8 = compute_art_row_scale_q8(y, apply_scrim, show_metadata, dim_level);
+            scratch.row_alpha[y] = static_cast<uint8_t>(std::clamp(256 - mul_q8, 0, 255));
+          }
+          const uint32_t scrim_key =
+              (static_cast<uint32_t>(dim_level & 0xFF) << 4) |
+              (apply_scrim ? 2U : 0U) | (show_metadata ? 1U : 0U);
+          if (ppa_blend_row_dim_rgb565(fb_tgt, fb_tgt, SCREEN_W, SCREEN_H, scratch.row_alpha, scrim_key)) {
+            if (out_path_tag != nullptr) *out_path_tag = "ppa_scale_scrim";
+            if (out_psram_coherent != nullptr) {
+              *out_psram_coherent = true;
+            } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
+              for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
+                const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+                std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
+              }
+            }
+            return;
+          }
         }
+        ui_psram_cache_invalidate(fb_tgt, frame_bytes);
         for (int y = 0; y < SCREEN_H; ++y) {
           const int mul_q8 = compute_art_row_scale_q8(y, apply_scrim, show_metadata, dim_level);
           uint16_t *const dst_row = fb_tgt + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
