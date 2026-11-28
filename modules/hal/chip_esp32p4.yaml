@@ -18,6 +18,9 @@ esp32:
   framework:
     type: esp-idf
     sdkconfig_options:
+      # ESP32-P4 boots at 0x2000 (24 KB max before 0x8000 partition table); QIO + 32-bit flash
+      # addressing on rev3 pushes INFO-level bootloader logs 336 B over 0x6000. Keep WARN/ERROR logs.
+      CONFIG_BOOTLOADER_LOG_LEVEL_WARN: "y"
       CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM: "y"
       # Explicitly clear CAPS_ALLOC (psram: default) so SPIRAM_USE has a single active Kconfig choice.
       CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"
