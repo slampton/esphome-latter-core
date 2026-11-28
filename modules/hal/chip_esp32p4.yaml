@@ -26,6 +26,13 @@ esp32:
       CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"
       CONFIG_SPIRAM_USE_MALLOC: "y"
       CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "128"
+      # Double unified L2 cache (128 KB -> 256 KB) out of P4's abundant HP SRAM (~428-495 KB free),
+      # keeping 64-byte lines (never 128B, which breaks esp_hosted 64-byte SDIO DMA alignment).
+      CONFIG_CACHE_L2_CACHE_256KB: "y"
+      CONFIG_CACHE_L2_CACHE_LINE_64B: "y"
+      # Slice large framebuffer cache writebacks (307 KB Remote / 1.03 MB Desk) so I2S/touch/SDIO
+      # ISRs do not wait for a single full-frame critical section.
+      CONFIG_ESP_MM_CACHE_MSYNC_C2M_CHUNKED_OPS: "y"
       CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
       CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY: "y"
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"

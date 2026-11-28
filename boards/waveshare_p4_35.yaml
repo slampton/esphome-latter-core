@@ -95,6 +95,11 @@ latter_core:
 
 esp32:
   flash_size: 16MB
+  framework:
+    advanced:
+      # SPI display (no continuous MIPI-DSI PSRAM scanout): execute 4.65 MB code/rodata from 200 MHz
+      # 32 MB Hex PSRAM (~10x faster L2 miss fills than 80 MHz QIO Flash, zero flash-cache stalls).
+      execute_from_psram: true
 
 # ESP32-P4 has no intermediate PLL CPU frequency below 360/400 MHz (only 40 MHz XTAL).
 # Never enable esp32_power_management here: 40 MHz <-> CPLL transitions retune 200 MHz PSRAM
