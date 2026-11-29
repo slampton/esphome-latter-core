@@ -2450,6 +2450,7 @@ void UiTouchRuntime::set_num_val(UiNumberId nid, float val) const {
       schedule_persisted_prefs_save(now_ms);
     }
     local_mp_volume = static_cast<float>(cl_pct) * 0.01f;
+    last_local_vol_tap_ms() = now_ms;
     cmd(UiHostCmd::SET_LOCAL_SPEAKER_VOL_PCT, cl_pct);
     return;
   }

@@ -421,8 +421,9 @@ void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
       fill_round_rect_glass(it, inner_x0, inner_y0, fill_w, inner_h, inner_r, fill_c, 96, 68);
     }
     if (widget_id != WidgetId::NONE) {
+      const int sl_pad = std::clamp(dp_px(6), 4, 8);
       frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id,
-                                     kHitTap | kHitHorizSlider | kHitFocusSlot, param);
+                                     kHitTap | kHitHorizSlider | kHitFocusSlot, param, sl_pad);
     }
   }
 

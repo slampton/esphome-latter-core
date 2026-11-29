@@ -1297,11 +1297,19 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
                      qa_base[static_cast<size_t>(y) * SCREEN_W + x]);
       }
     }
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_VOL_SLIDER) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE) != nullptr);
+    const HitRegion *qa_vol_hit = frame_hits().find_by_id(WidgetId::QUICK_VOL_SLIDER);
+    const HitRegion *qa_bri_hit = frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER);
+    const HitRegion *qa_bed_hit = frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE);
+    LATTER_CHECK(qa_vol_hit != nullptr && qa_vol_hit->hit_pad >= 4U);
+    LATTER_CHECK(qa_bri_hit != nullptr && qa_bri_hit->hit_pad >= 4U);
+    LATTER_CHECK(qa_bed_hit != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+    // Ergonomic vertical cushion catches drags in the dead gap just below Row 1 without stealing Row 2 taps.
+    const HitRegion *gap_hit = frame_hits().hit_test(qa_bri_hit->cx(), qa_bri_hit->y1 + 3, kHitHorizSlider);
+    LATTER_CHECK(gap_hit != nullptr && gap_hit->widget_id == WidgetId::QUICK_BRI_SLIDER);
+    const HitRegion *bed_exact = frame_hits().hit_test(qa_bed_hit->cx(), qa_bed_hit->y0 + 1, kHitTap);
+    LATTER_CHECK(bed_exact != nullptr && bed_exact->widget_id == WidgetId::QUICK_BEDTIME_TOGGLE);
     const std::vector<uint16_t> qa_vol_band = fix.pixels;
     LATTER_CHECK(qa_vol_band != qa_base);
 

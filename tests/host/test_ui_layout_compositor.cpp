@@ -1881,6 +1881,37 @@ void test_horizontal_slider_dirty_bands() {
     const auto dnd_plan = evaluate_device_prefs_effects(8200U, 8000U, true);
     LATTER_CHECK(dnd_plan.schedule_disp && !dnd_plan.brightness_only_redraw);
 
+    // Occluded background V3 domain updates (active_media, calendar_agenda) must not force
+    // full-screen redraws while Quick Actions covers the page; closing Quick Actions restores them.
+    {
+      auto &ms_qa = media_state();
+      const auto saved_ms_qa = ms_qa;
+      v3_domain_reducer().reset();
+      V3ReduceContext rctx{};
+      rctx.now_ms = 8300U;
+      ms_qa = MediaState{};
+      ms_qa.title = "Track A";
+      ms_qa.state = "playing";
+      rs.nav.display_power_state = 0;
+      rs.nav.is_hibernating = false;
+      rs.nav.gui_page = PageId::HOME;
+      rs.nav.quick_actions_open = true;
+      (void)v3_domain_reducer().reduce("active_media", rctx);
+
+      ms_qa.title = "Track B";
+      const auto eff_qa_media = v3_domain_reducer().reduce("active_media", rctx);
+      LATTER_CHECK(!eff_qa_media.throttled_disp_update && !eff_qa_media.schedule_disp_update);
+      const auto eff_qa_cal = v3_domain_reducer().reduce("calendar_agenda", rctx);
+      LATTER_CHECK(!eff_qa_cal.schedule_disp_update);
+
+      rs.nav.quick_actions_open = false;
+      ms_qa.title = "Track C";
+      const auto eff_home_media = v3_domain_reducer().reduce("active_media", rctx);
+      LATTER_CHECK(eff_home_media.throttled_disp_update);
+      ms_qa = saved_ms_qa;
+      v3_domain_reducer().reset();
+    }
+
     rs.nav.quick_actions_open = false;
     (void)compute_live_sec_active(ctx);
   }

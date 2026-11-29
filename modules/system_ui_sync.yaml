@@ -88,6 +88,12 @@ script:
           }
           if (eff.sync_local_volume) {
             au.sync_local_volume(eff.local_volume_0_to_1, /*update_player=*/false, /*un_duck=*/false);
+            const auto &rs_qa = latter_core::runtime_state();
+            if (rs_qa.nav.quick_actions_open && rs_qa.nav.display_power_state == 0 && !rs_qa.nav.is_hibernating) {
+              int qy0 = 0, qy1 = 0;
+              latter_ui::quick_actions_row_dirty_band(0, qy0, qy1);
+              latter_ui::schedule_band_disp_update(&id(disp1), qy0, qy1);
+            }
           }
           if (eff.stop_remote_art_fetch) {
             id(fetch_remote_art_debounced).stop();

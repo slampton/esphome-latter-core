@@ -223,8 +223,10 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       const int k_bar_x0  = cx - (k_bar_w / 2);
       render_card_box(it, cx - sl_card_w / 2, k_cy - k_h / 2, sl_card_w, k_h,
                       card_bg_on, theme_primary, kRadiusCardPx());
+      const int k_pad = std::clamp(dp_px(6), 4, 8);
       frame_hits().add_centered_rect(cx, k_cy, sl_card_w, k_h,
-                                     WidgetId::LIGHT_TEMP_SLIDER, kHitTap | kHitHorizSlider | kHitFocusSlot);
+                                     WidgetId::LIGHT_TEMP_SLIDER, kHitTap | kHitHorizSlider | kHitFocusSlot,
+                                     0, k_pad);
       const int bar_h = std::max(12, dp_px(16));
       const int bar_y = k_cy + dp_px(6);
       for (int b = 0; b < 24; b++) {

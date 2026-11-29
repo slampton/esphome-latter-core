@@ -436,11 +436,12 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       if (wallpaper_cleared || wallpaper_changed || first_area_ctx) {
         eff.mark_dirty_full = true;
       }
-      if (wallpaper_cleared || wallpaper_changed || first_area_ctx || r.alert.active || gp == 1 || gp == 4 ||
-          (gp == 6 && area_page_changed) || gp == 7 || gp == 9 ||
-          (gp == 10 && r.nav.time_subpage == 0) ||
-          gp == PageId::PINNED || gp == PageId::CALENDAR || gp == PageId::CAMERAS || gp == PageId::WEATHER) {
-        if (gp == 1 && r.nav.home_subpage == 0) {
+      if (wallpaper_cleared || wallpaper_changed || first_area_ctx || r.alert.active ||
+          (!r.nav.quick_actions_open &&
+           (gp == 1 || gp == 4 || (gp == 6 && area_page_changed) || gp == 7 || gp == 9 ||
+            (gp == 10 && r.nav.time_subpage == 0) ||
+            gp == PageId::PINNED || gp == PageId::CALENDAR || gp == PageId::CAMERAS || gp == PageId::WEATHER))) {
+        if (!r.nav.quick_actions_open && gp == 1 && r.nav.home_subpage == 0) {
           eff.ensure_anim_poller = true;
         }
         eff.schedule_disp_update = true;
@@ -646,7 +647,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     prev_queue_count_ = ms.queue_count;
     prev_media_caps_ = ms.media_caps;
 
-    if (media_ui_changed && r.nav.display_power_state == 0 &&
+    if (media_ui_changed && !r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
         (r.nav.gui_page == 1 || r.nav.gui_page == 2)) {
       if (r.nav.gui_page == 1 && r.nav.home_subpage == 0) {
         eff.ensure_anim_poller = true;
@@ -668,13 +669,14 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       eff.navigate_start_screen_remote = true;
     }
 
-    if (r.nav.display_power_state == 0 &&
+    if (!r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
         (r.nav.gui_page == 1 || r.nav.gui_page == 7) &&
         ctx.now_ms > 3000U) {
       eff.schedule_disp_update = true;
     }
   } else if (sv_dom == "weather_forecast") {
-    if (weather_state().sun_state != prev_sun_) {
+    const bool sun_changed = (weather_state().sun_state != prev_sun_);
+    if (sun_changed) {
       prev_sun_ = weather_state().sun_state;
       eff.sync_display_brightness = true;
       eff.sync_display_brightness_smooth = (r.nav.display_power_state == 0);
@@ -682,13 +684,16 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     }
     eff.weather_sim_dirty = true;
     eff.reset_ambient_frame_ms = true;
-    if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
+    if (r.nav.display_power_state == 0 && !r.nav.is_hibernating &&
+        (!r.nav.quick_actions_open || sun_changed)) {
       eff.mark_dirty_full = true;
-      eff.ensure_anim_poller = true;
+      if (!r.nav.quick_actions_open) {
+        eff.ensure_anim_poller = true;
+      }
       eff.schedule_disp_update = true;
     }
   } else if (sv_dom == "calendar_agenda") {
-    if (r.nav.display_power_state == 0 &&
+    if (!r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
         (r.nav.gui_page == 1 || r.nav.gui_page == PageId::CALENDAR)) {
       if (r.nav.gui_page == 1 && r.nav.home_subpage == 0) {
         eff.ensure_anim_poller = true;
@@ -718,7 +723,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     if (r.nav.pinned_menu_page < 0 || r.nav.pinned_menu_page >= tot_pinned_pages) {
       r.nav.pinned_menu_page = std::max(0, tot_pinned_pages - 1);
     }
-    if (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::PINNED) {
+    if (!r.nav.quick_actions_open && (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::PINNED)) {
       eff.mark_dirty_full = true;
       if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
         if (r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
