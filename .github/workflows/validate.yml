@@ -14,15 +14,15 @@ on:
 permissions:
   contents: read
 
-# A running build is never cancelled: it finishes and promotes, then only the newest queued push runs.
-# (Cancelling on every push would starve main whenever pushes come faster than a build.)
+# dev pushes are never cancelled (avoiding main starvation when pushes arrive quickly);
+# superseded pull_request runs cancel immediately to save runner time.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  validate:
-    name: Validate Latter Core Modules, Probes & Devices
+  preflight:
+    name: Preflight Static, Tools & Config Validation
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -33,8 +33,15 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: devices/*.yaml
+          cache-suffix: esphome-2026.11.1
+
       - name: Install ESPHome 2026.11.1
-        run: pip install --upgrade pip esphome==2026.11.1
+        run: uv pip install --system esphome==2026.11.1
 
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -50,8 +57,11 @@ jobs:
           restore-keys: |
             external-files-esphome-2026.11.1-
 
-      - name: Verify static architecture, DAG, protocol, sounds, trait matrices, and 9-geometry C++20 host tests
-        run: python tools/verify_core.py
+      - name: Verify static architecture, Tarjan DAG, HAL, UI, and YAML/C++ contracts
+        run: python tools/verify_core.py --fast
+
+      - name: Verify protocol codegen, usage, board facts, bring-up probes, sounds, and MDI pack
+        run: python tools/verify_core.py --py-tools-only
 
       - name: Check board facts release ledger (zero L-confidence nets)
         run: python tools/check_boards.py --release --check-docs
@@ -86,11 +96,75 @@ jobs:
             ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome config ${base_name} (mac suffix)" -s name_add_mac_suffix true config "${dev}"
           done
 
+  host_tests:
+    name: Host C++20 ASan/UBSan Tests (Shard ${{ matrix.shard }})
+    needs: preflight
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/3", "2/3", "3/3"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+
+      - name: Install ccache
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
+
+      - name: Restore host ccache
+        id: host_ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/latter-host-ccache
+          key: host-ccache-${{ runner.os }}-shard-${{ matrix.shard }}-${{ hashFiles('include/**', 'components/**', 'tests/host/**') }}
+          restore-keys: |
+            host-ccache-${{ runner.os }}-shard-${{ matrix.shard }}-
+
+      - name: Compile and run 9-geometry C++20 ASan/UBSan host tests (shard ${{ matrix.shard }})
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/latter-host-ccache
+          CCACHE_MAXSIZE: 250M
+          CCACHE_COMPRESS: "1"
+          CCACHE_NOHASHDIR: "true"
+        run: |
+          mkdir -p "${CCACHE_DIR}"
+          ccache -z
+          python tools/verify_core.py --host-tests-only --geom-shard "${{ matrix.shard }}"
+          ccache -s
+
+      - name: Save host ccache on dev pushes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.host_ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/latter-host-ccache
+          key: host-ccache-${{ runner.os }}-shard-${{ matrix.shard }}-${{ hashFiles('include/**', 'components/**', 'tests/host/**') }}
+
+  cpp_syntax:
+    name: Core/UI C++20 Trait Matrices, Beacon & YAML Lambdas
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+
+      - name: Verify Core/UI trait matrices, Beacon VHCI/Hosted, and YAML C++ lambdas
+        run: python tools/verify_core.py --syntax-only
+
   compile:
     name: Compile ${{ matrix.target.slug }}
     # Full firmware builds gate dev -> main (C++ lambdas and headers only fail at compile time).
     if: github.ref == 'refs/heads/dev' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    needs: validate
+    needs: preflight
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -98,21 +172,27 @@ jobs:
         target:
           - slug: pocket-assistant
             file: pocket-assistant
+            chip: esp32s3
             subs: "-s name_add_mac_suffix true"
           - slug: mobile-assistant
             file: mobile-assistant
+            chip: esp32s3
             subs: "-s name_add_mac_suffix true"
           - slug: wrist-assist
             file: wrist-assist
+            chip: esp32s3
             subs: "-s name_add_mac_suffix true"
           - slug: remote-assistant
             file: remote-assistant
+            chip: esp32p4
             subs: "-s name_add_mac_suffix true"
           - slug: desk-assistant-rev1
             file: desk-assistant
+            chip: esp32p4
             subs: "-s name_add_mac_suffix true -s p4_silicon rev1 -s p4_engineering_sample true -s p4_cpu_frequency 360MHz"
           - slug: desk-assistant-rev3
             file: desk-assistant
+            chip: esp32p4
             subs: "-s name_add_mac_suffix true -s p4_silicon rev3 -s p4_engineering_sample false -s p4_cpu_frequency 400MHz"
     steps:
       - name: Checkout repository
@@ -124,18 +204,40 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: devices/*.yaml
+          cache-suffix: esphome-2026.11.1
+
       - name: Install ESPHome 2026.11.1
-        run: pip install --upgrade pip esphome==2026.11.1
+        run: uv pip install --system esphome==2026.11.1
+
+      - name: Install ccache
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
 
       # ESP-IDF framework, toolchains, component mirror and its Python environment (~/.cache/esphome/idf),
-      # shared by every device. The key carries the exact Python build because that environment points
-      # at it. Build directories are never cached: CMake stores absolute tool paths that a later runner
-      # does not have (a cached build dir failed with "ninja --version: no such file or directory").
+      # keyed per chip so ESP32-P4 managed components (esp_hosted, esp_wifi_remote) stay cached alongside S3.
+      # Build directories are never cached: CMake stores absolute tool paths across runners.
       - name: Restore ESP-IDF toolchain cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/esphome
-          key: idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-esphome-2026.11.1
+          key: idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-esphome-2026.11.1
+          restore-keys: |
+            idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-esphome-2026.11.1
+
+      # Dedicated rolling ccache kept outside ~/.cache/esphome so ESP-IDF/TFLite/ESPHome objects stay warm
+      # without polluting the static toolchain cache; ESPHome 2026.11 automatically wires depend mode + PCH sloppiness.
+      - name: Restore firmware ccache
+        id: fw_ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/latter-fw-ccache
+          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.1-${{ github.sha }}
+          restore-keys: |
+            fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.1-
 
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -149,12 +251,28 @@ jobs:
             external-files-esphome-2026.11.1-
 
       - name: Compile
-        run: bash .github/scripts/esphome_run.sh "esphome compile ${{ matrix.target.slug }}" ${{ matrix.target.subs }} compile devices/${{ matrix.target.file }}.yaml
+        env:
+          IDF_CCACHE_ENABLE: "1"
+          CCACHE_DIR: ${{ runner.temp }}/latter-fw-ccache
+          CCACHE_MAXSIZE: 400M
+          CCACHE_COMPRESS: "1"
+        run: |
+          mkdir -p "${CCACHE_DIR}"
+          ccache -z
+          bash .github/scripts/esphome_run.sh "esphome compile ${{ matrix.target.slug }}" ${{ matrix.target.subs }} compile devices/${{ matrix.target.file }}.yaml
+          ccache -s
+
+      - name: Save firmware ccache on dev pushes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.fw_ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/latter-fw-ccache
+          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.1-${{ github.sha }}
 
   promote:
     name: Fast-forward main to this commit
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-    needs: [validate, compile]
+    needs: [preflight, host_tests, cpp_syntax, compile]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -296,7 +296,13 @@ def collect_namespace_symbols(paths: list[Path] | None = None) -> tuple[dict[str
         file_list = [p for p in paths if p.is_file()]
 
     for path in file_list:
-        clean = strip_cpp_strings_and_comments(path.read_text(encoding="utf-8"))
+        raw_cpp = path.read_text(encoding="utf-8")
+        if path.name == "ui_mdi.cpp":
+            marker = "// Runtime LZSS Bucket Decoder"
+            idx = raw_cpp.find(marker)
+            if idx != -1:
+                raw_cpp = "namespace latter_ui {\n" + raw_cpp[idx:]
+        clean = strip_cpp_strings_and_comments(raw_cpp)
         all_syms.update(ident_re.findall(clean))
         _scan_namespaces_in_file(clean, ns_open_re, ident_re, ns_syms)
     return ns_syms, all_syms
@@ -326,17 +332,26 @@ def _scan_namespaces_in_file(
     n = len(clean)
     stack: list[tuple[str | None, int]] = []
     depth = 0
+    m_ns = ns_open_re.search(clean, 0)
     while pos < n:
-        m_ns = ns_open_re.search(clean, pos)
-        candidates = [x for x in (clean.find("{", pos), clean.find("}", pos)) if x != -1]
-        if not candidates:
+        if m_ns is not None and m_ns.end() - 1 < pos:
+            m_ns = ns_open_re.search(clean, pos)
+        open_idx = clean.find("{", pos)
+        close_idx = clean.find("}", pos)
+        if open_idx == -1 and close_idx == -1:
             _record_ns_tokens(clean[pos:], ident_re, stack, ns_syms)
             break
-        nxt = min(candidates)
+        if open_idx == -1:
+            nxt = close_idx
+        elif close_idx == -1:
+            nxt = open_idx
+        else:
+            nxt = min(open_idx, close_idx)
         _record_ns_tokens(clean[pos:nxt], ident_re, stack, ns_syms)
-        if m_ns and m_ns.end() - 1 == nxt:
+        if m_ns is not None and m_ns.end() - 1 == nxt:
             depth += 1
             stack.extend((p, depth) for p in m_ns.group(1).split("::") if p)
+            m_ns = ns_open_re.search(clean, nxt + 1)
         elif clean[nxt] == "{":
             depth += 1
         else:

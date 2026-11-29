@@ -79,8 +79,30 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
+      # Cache only the downloaded ESP-IDF framework, toolchains, and component mirror (never object ccache),
+      # skipping ~70-85 s of toolchain/mirror downloads while keeping release binaries 100% compiled from scratch.
+      - name: Restore release ESP-IDF toolchain cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .esphome/idf-cache
+          key: idf-release-docker-${{ matrix.device.chip }}-esphome-2026.11.1
+
+      - name: Restore downloaded remote files
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: '**/.esphome/external_files'
+          key: external-files-esphome-2026.11.1-${{ hashFiles('modules/**/*.yaml', 'guis/**/*.yaml', 'examples/**/*.yaml') }}
+          restore-keys: |
+            external-files-esphome-2026.11.1-
+
+      - name: Prepare release ESP-IDF cache directory
+        run: mkdir -p .esphome/idf-cache
+
       - name: Compile ${{ matrix.device.slug }} with ESPHome
         uses: docker://ghcr.io/esphome/esphome:2026.11.1@sha256:eb1a5383cb1ce62df8683d7d728deaa5d8d78f0de0c6dccc9e3215cda53a1c6f
+        env:
+          ESPHOME_ESP_IDF_PREFIX: /github/workspace/.esphome/idf-cache
+          IDF_CCACHE_ENABLE: "0"
         with:
           args: ${{ matrix.device.subs }} compile devices/${{ matrix.device.file }}.yaml
 
