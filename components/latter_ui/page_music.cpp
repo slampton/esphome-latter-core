@@ -1217,9 +1217,18 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   const auto &rs = runtime_state();
   const auto &ms = media_state();
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
-  const MusicVolumeGeom g = compute_music_volume_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
-  register_music_volume_hits(frame_hits(), g);
+  const VolumeControlGeom g = compute_volume_control_geom(
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      true, true);
+  register_volume_control_hits(
+      frame_hits(), g,
+      VolumeControlWidgetIds{
+          WidgetId::MUSIC_SPEAKER_PICKER_BTN,
+          WidgetId::MUSIC_VOL_SLIDER,
+          WidgetId::MUSIC_VOL_UP_STEP,
+          WidgetId::MUSIC_VOL_DOWN_STEP,
+          WidgetId::MUSIC_VOL_MUTE_BTN,
+      });
 
   const int scale_m = layout().base.scale_milli;
   const int pct_w = std::min(g.hdr_max_w, dp_px_for(190, scale_m));
@@ -1353,9 +1362,10 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
 }  // namespace
 
 void music_volume_dirty_band(int &out_y0, int &out_y1) noexcept {
-  const MusicVolumeGeom g = compute_music_volume_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
-  compute_music_volume_dirty_band(g, layout().base.scale_milli, out_y0, out_y1);
+  const VolumeControlGeom g = compute_volume_control_geom(
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      true, true);
+  compute_volume_control_dirty_band(g, layout().base.scale_milli, out_y0, out_y1);
 }
 
 void render_music_page(Rgb565Surface &it, const UiFrameContext &ctx) {

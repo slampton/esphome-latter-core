@@ -5,6 +5,12 @@ namespace latter_test {
 namespace {
 
 void test_protocol_v3_and_rpc() {
+  static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_TARGET_NAME) == 6U);
+  static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_PCT) == 7U);
+  static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_MUTED) == 8U);
+  static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_CAPS) == 9U);
+  static_assert(static_cast<size_t>(latter_core::RemoteField::COUNT) == 10U);
+
   latter_core::reset_all_v3_rev_guards();
   auto &rem = latter_core::remote_state();
   LATTER_CHECK(rem.epoch == 0 && rem.rev == 0);
@@ -13,19 +19,36 @@ void test_protocol_v3_and_rpc() {
   r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "2";
   r_tok[static_cast<size_t>(latter_core::RemoteField::CONFIGURED_COUNT)] = "2";
   r_tok[static_cast<size_t>(latter_core::RemoteField::SLOTS_SUMMARY)] = "Apple TV\x1e" "remote.apple_tv";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_TARGET_NAME)] = "Marantz AVR";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "42";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "1";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "15";
 
   LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 1, r_tok)));
   LATTER_CHECK(rem.epoch == 100 && rem.rev == 1 && rem.active_slot == 1 && rem.configured_count == 2);
+  LATTER_CHECK(rem.vol_target_name == "Marantz AVR" && rem.vol_pct == 42 && rem.vol_muted &&
+               rem.vol_caps == 15U);
+
+  // Nullable/empty vol_pct -> -1; out-of-range vol_pct clamps to 0..100
+  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "0";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "2";
+  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 2, r_tok)));
+  LATTER_CHECK(rem.vol_pct == -1 && !rem.vol_muted && rem.vol_caps == 2U);
+
+  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "135";
+  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 3, r_tok)));
+  LATTER_CHECK(rem.vol_pct == 100);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "9";
-  LATTER_CHECK(!latter_core::parse_v3_remote_payload(build_v3_packet(100, 1, r_tok)));
+  LATTER_CHECK(!latter_core::parse_v3_remote_payload(build_v3_packet(100, 3, r_tok)));
   LATTER_CHECK(rem.active_slot == 1);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "3";
-  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 2, r_tok)));
-  LATTER_CHECK(rem.epoch == 100 && rem.rev == 2 && rem.active_slot == 2);
+  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 4, r_tok)));
+  LATTER_CHECK(rem.epoch == 100 && rem.rev == 4 && rem.active_slot == 2);
 
-  LATTER_CHECK(!latter_core::parse_v3_remote_payload(build_v3_packet(100, 1, r_tok)));
+  LATTER_CHECK(!latter_core::parse_v3_remote_payload(build_v3_packet(100, 3, r_tok)));
   LATTER_CHECK(rem.active_slot == 2);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "1";
@@ -779,7 +802,7 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026112801L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026112901L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1101,6 +1124,167 @@ void test_area_light_color_slots_and_rpc() {
 
   latter_rpc::clear_pin_session_key();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+
+  // 4. Remote volume RPC (emit_remote_action volume_set vs command) + 3000ms optimistic drag/mute guard
+  {
+    static_assert(RemoteSubpage::DPAD == 0 && RemoteSubpage::DEVICES == 1 && RemoteSubpage::VOLUME == 2);
+    static_assert(kRemVolSet == 0x01U && kRemVolStep == 0x02U &&
+                  kRemVolMute == 0x04U && kRemVolHasLevel == 0x08U);
+
+    box.frames.clear();
+    latter_rpc::rpc_state().boot_id = 0x12345678U;
+    latter_rpc::bind_sensor_sink(&box);
+
+    emit_remote_action(2, "volume_set", "", nullptr, 0.0f, 118);
+    while (latter_rpc::has_pending_frames()) {
+      t_drain += 50U;
+      latter_rpc::step_outbox_loop(t_drain);
+    }
+    LATTER_CHECK(box.frames.size() == 1U);
+    LATTER_CHECK(box.frames[0].find("\"action\":\"volume_set\"") != std::string::npos);
+    LATTER_CHECK(box.frames[0].find("\"volume_level\":\"100\"") != std::string::npos);
+
+    box.frames.clear();
+    emit_remote_action(2, "command", "up");
+    while (latter_rpc::has_pending_frames()) {
+      t_drain += 50U;
+      latter_rpc::step_outbox_loop(t_drain);
+    }
+    LATTER_CHECK(box.frames.size() == 1U);
+    LATTER_CHECK(box.frames[0].find("\"command\":\"up\"") != std::string::npos);
+    LATTER_CHECK(box.frames[0].find("volume_level") == std::string::npos);
+
+    reset_runtime_state();
+    reset_all_v3_rev_guards();
+    v3_domain_reducer().reset();
+
+    auto &rem_st = remote_state();
+    rem_st.epoch = 1U;
+    rem_st.rev = 1U;
+    rem_st.active_slot = 0;
+    rem_st.configured_count = 2;
+    rem_st.slots_summary = "1|Shield TV|remote.shield|remote|living|on\x1e"
+                           "2|Primary Area TV|media_player.bed|media_player|bed|on";
+    rem_st.vol_target_name = "Marantz AVR";
+    rem_st.vol_pct = 35;
+    rem_st.vol_muted = false;
+    rem_st.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel;
+
+    V3ReduceContext rem_ctx{};
+    rem_ctx.now_ms = 5000U;
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_vol_target_name() == "Marantz AVR");
+    LATTER_CHECK(remote_target_vol_pct() == 35);
+    LATTER_CHECK(!remote_vol_muted());
+    LATTER_CHECK(remote_vol_caps() == (kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel));
+
+    // now_ms == 0U is preserved faithfully and protected by has_local_vol_tap
+    set_remote_local_volume(50, 0U);
+    LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
+    LATTER_CHECK(remote_has_local_vol_tap());
+    set_remote_local_mute(true, 0U);
+    LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
+    LATTER_CHECK(remote_has_local_vol_tap());
+
+    // Optimistic guard remains active at ctx.now_ms = 0U and up to 3000U, then syncs at 3001U
+    rem_st.vol_pct = 35;
+    rem_st.vol_muted = false;
+    rem_ctx.now_ms = 0U;
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 50);
+    LATTER_CHECK(remote_vol_muted());
+    LATTER_CHECK(remote_has_local_vol_tap());
+
+    rem_ctx.now_ms = 3000U;  // 3000 - 0 == 3000 <= 3000 -> protected
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 50);
+    LATTER_CHECK(remote_vol_muted());
+    LATTER_CHECK(remote_has_local_vol_tap());
+
+    rem_ctx.now_ms = 3001U;  // 3001 - 0 == 3001 > 3000 -> synced and guard disarmed
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 35);
+    LATTER_CHECK(!remote_vol_muted());
+    LATTER_CHECK(!remote_has_local_vol_tap());
+
+    // Pre-rollover tap at 0xFFFFFF00U remains protected across uint32_t rollover at 0U and 2744U
+    set_remote_local_volume(66, 0xFFFFFF00U);
+    set_remote_local_mute(true, 0xFFFFFF00U);
+    LATTER_CHECK(remote_last_local_vol_tap_ms() == 0xFFFFFF00U);
+    LATTER_CHECK(remote_has_local_vol_tap());
+
+    rem_ctx.now_ms = 0U;  // 0U - 0xFFFFFF00U == 256U <= 3000U -> protected
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 66);
+    LATTER_CHECK(remote_vol_muted());
+    LATTER_CHECK(remote_has_local_vol_tap());
+
+    rem_ctx.now_ms = 2744U;  // 2744U - 0xFFFFFF00U == 3000U <= 3000U -> protected
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 66);
+    LATTER_CHECK(remote_vol_muted());
+    LATTER_CHECK(remote_has_local_vol_tap());
+
+    rem_ctx.now_ms = 2745U;  // 2745U - 0xFFFFFF00U == 3001U > 3000U -> synced and guard disarmed
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 35);
+    LATTER_CHECK(!remote_vol_muted());
+    LATTER_CHECK(!remote_has_local_vol_tap());
+
+    // Optimistic local drag/mute protection within 3000ms window
+    set_remote_local_volume(72, 5200U);
+    set_remote_local_mute(true, 5200U);
+    LATTER_CHECK(remote_last_local_vol_tap_ms() == 5200U);
+    LATTER_CHECK(remote_has_local_vol_tap());
+
+    rem_st.vol_pct = 35;
+    rem_st.vol_muted = false;
+    rem_ctx.now_ms = 8200U;  // 8200 - 5200 == 3000 <= 3000 -> protected
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 72);
+    LATTER_CHECK(remote_vol_muted());
+
+    // After > 3000ms, server state resumes
+    rem_ctx.now_ms = 8201U;  // 8201 - 5200 == 3001 > 3000 -> synced
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 35);
+    LATTER_CHECK(!remote_vol_muted());
+    LATTER_CHECK(!remote_has_local_vol_tap());
+
+    // Switching active_slot overrides the 3000ms guard immediately and clears prior slot tap timestamp
+    set_remote_local_volume(88, 9000U);
+    set_remote_local_mute(true, 9000U);
+    rem_st.active_slot = 1;
+    rem_st.vol_target_name = "Primary Area TV";
+    rem_st.vol_pct = 20;
+    rem_st.vol_muted = false;
+    rem_ctx.now_ms = 9100U;
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_vol_target_name() == "Primary Area TV");
+    LATTER_CHECK(remote_target_vol_pct() == 20);
+    LATTER_CHECK(!remote_vol_muted());
+    LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
+    LATTER_CHECK(!remote_has_local_vol_tap());
+
+    // Follow-up remote_config push on the new slot within 3000ms of prior slot's tap is NOT suppressed
+    rem_st.vol_pct = 28;
+    rem_st.vol_muted = true;
+    rem_ctx.now_ms = 9400U;
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(remote_target_vol_pct() == 28);
+    LATTER_CHECK(remote_vol_muted());
+    LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
+    LATTER_CHECK(!remote_has_local_vol_tap());
+
+    // reset_runtime_state() clears remote_has_local_vol_tap()
+    set_remote_local_volume(44, 9500U);
+    LATTER_CHECK(remote_has_local_vol_tap());
+    reset_runtime_state();
+    LATTER_CHECK(!remote_has_local_vol_tap());
+    LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
+
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  }
 }
 
 }  // namespace

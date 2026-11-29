@@ -1,5 +1,11 @@
 #include "test_harness.h"
 
+#include <limits>
+
+namespace latter_ui {
+int &remote_mode_bar_win_start() noexcept;
+}
+
 namespace latter_test {
 
 namespace {
@@ -524,11 +530,14 @@ void test_custom_icon_tiers_and_d051() {
   LATTER_CHECK(g.long_press_fired && !g.long_press_armed && g.tap_cancelled);
 
   const RemoteDpadGeom pk = compute_remote_dpad_geom(466, 466, true);
-  LATTER_CHECK(resolve_remote_dpad_widget(233, 233, pk) == WidgetId::NONE);
-  LATTER_CHECK(resolve_remote_dpad_widget(233, 233 - 52, pk) == WidgetId::REMOTE_DPAD_UP);
-  LATTER_CHECK(resolve_remote_dpad_widget(233 - 55, 233 + 115, pk) == WidgetId::REMOTE_DPAD_DOWN);
-  LATTER_CHECK(resolve_remote_dpad_widget(233 - 140, 233 + 35, pk) == WidgetId::REMOTE_DPAD_LEFT);
-  LATTER_CHECK(resolve_remote_dpad_widget(233 + 150, 233 - 20, pk) == WidgetId::REMOTE_DPAD_RIGHT);
+  LATTER_CHECK(pk.cx == 233 && pk.cy < 233);
+  LATTER_CHECK(pk.cy + pk.r_out + pk.outer_pad <= pk.mode_bar_top);
+  LATTER_CHECK(resolve_remote_dpad_widget(pk.cx, pk.cy, pk) == WidgetId::NONE);
+  LATTER_CHECK(resolve_remote_dpad_widget(pk.cx, pk.cy - (pk.r_in + 4), pk) == WidgetId::REMOTE_DPAD_UP);
+  LATTER_CHECK(resolve_remote_dpad_widget(pk.cx - (pk.r_in / 2), pk.cy + pk.arr_mid, pk) == WidgetId::REMOTE_DPAD_DOWN);
+  LATTER_CHECK(resolve_remote_dpad_widget(pk.cx - pk.arr_mid, pk.cy + (pk.r_in / 2), pk) == WidgetId::REMOTE_DPAD_LEFT);
+  LATTER_CHECK(resolve_remote_dpad_widget(pk.cx + pk.r_out, pk.cy - (pk.r_in / 3), pk) == WidgetId::REMOTE_DPAD_RIGHT);
+  LATTER_CHECK(resolve_remote_dpad_widget(pk.cx, pk.cy + pk.r_out + pk.outer_pad + 2, pk) == WidgetId::NONE);
 }
 
 void test_gui_standardization_d070() {
@@ -551,7 +560,7 @@ void test_gui_standardization_d070() {
     LATTER_CHECK(stack_w <= dp_px_for(460, ly.scale_milli));
   }
 
-  const std::string mode_bar_families[7] = {
+  const std::string mode_bar_families[8] = {
       read_repo_file("../../components/latter_ui/page_area_hub.cpp"),
       read_repo_file("../../components/latter_ui/page_weather.cpp"),
       read_repo_file("../../components/latter_ui/page_home_hub.cpp"),
@@ -559,6 +568,7 @@ void test_gui_standardization_d070() {
       read_repo_file("../../components/latter_ui/page_calendar.cpp"),
       read_repo_file("../../components/latter_ui/page_music.cpp"),
       read_repo_file("../../components/latter_ui/page_cameras.cpp"),
+      read_repo_file("../../components/latter_ui/page_remote.cpp"),
   };
   for (const auto &src : mode_bar_families) {
     LATTER_CHECK(src.find("ui::mode_bar(") != std::string::npos);
@@ -570,7 +580,9 @@ void test_gui_standardization_d070() {
            "mdi:bullhorn", "mdi:thermostat", "mdi:lock", "mdi:garage", "mdi:robot-vacuum",
            "mdi:cctv", "mdi:view-grid", "mdi:video", "mdi:view-carousel", "mdi:cog",
            "mdi:sofa", "mdi:lightbulb", "mdi:remote-tv", "mdi:weather-partly-cloudy",
-           "mdi:clock", "mdi:calendar", "mdi:controller", "mdi:play-pause", "mdi:menu"}) {
+           "mdi:clock", "mdi:calendar", "mdi:controller", "mdi:play-pause", "mdi:menu",
+           "mdi:arrow-left", "mdi:power", "mdi:volume-high", "mdi:volume-off",
+           "mdi:volume-plus", "mdi:volume-minus", "mdi:volume-mute"}) {
     LATTER_CHECK(has_mdi_icon(slug));
   }
 
@@ -698,7 +710,7 @@ void test_landscape_geoms_psram_budget_and_utf8_probing() {
     LATTER_CHECK(xs[ly.dock_slot_count - 1] + ly.dock_r < lc.w);
     LATTER_CHECK((xs[1] - xs[0]) > 2 * ly.dock_r);
 
-    const auto dp = compute_remote_dpad_geom(lc.w, lc.h, false);
+    const auto dp = compute_remote_dpad_geom(lc.w, lc.h, false, lc.ppi, 0, 0, true);
     LATTER_CHECK(dp.cy - dp.r_out - dp.outer_pad > 0);
     LATTER_CHECK(dp.cy + dp.r_out + dp.outer_pad < lc.h);
     LATTER_CHECK(dp.r_out > dp.r_in && dp.r_in >= 36);
@@ -2002,6 +2014,532 @@ void test_horizontal_slider_dirty_bands() {
   dirty_band() = DirtyBandTracker{};
 }
 
+void test_remote_mode_bar_and_shared_geoms_m2() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. Remote WidgetId additions stay inside Remote 200..299 block without disturbing legacy IDs.
+  LATTER_CHECK(WidgetId::REMOTE_MENU == 238);
+  LATTER_CHECK(WidgetId::REMOTE_VOL_DOWN == 240);
+  LATTER_CHECK(WidgetId::REMOTE_VOL_UP == 241);
+  LATTER_CHECK(WidgetId::REMOTE_VOL_SLIDER == 242);
+  LATTER_CHECK(WidgetId::REMOTE_VOL_MUTE == 243);
+  LATTER_CHECK(WidgetId::REMOTE_VOL_TARGET_HDR == 244);
+
+  // 2. DockSlideAnimator::snap(-2 default vs -1 no-capsule) and PageId::REMOTE anim retention.
+  {
+    DockSlideAnimator da{};
+    da.snap(0, -1);
+    LATTER_CHECK(da.target_start == 0 && da.cur_start == 0.0f);
+    LATTER_CHECK(da.target_active == -1 && da.from_active == -1.0f && da.cur_active == -1.0f);
+    LATTER_CHECK(!da.is_animating());
+
+    da.snap(1, -1);
+    LATTER_CHECK(da.target_start == 1 && da.cur_start == 1.0f);
+    LATTER_CHECK(da.target_active == -1 && da.cur_active == -1.0f && !da.is_animating());
+
+    LATTER_CHECK(da.step_active(3, 1000U) == 3.0f);
+    LATTER_CHECK(da.target_active == 3 && !da.act_animating);
+    LATTER_CHECK(da.step_active(-1, 1050U) == -1.0f);
+    LATTER_CHECK(da.target_active == -1 && !da.act_animating);
+
+    da.snap(1);
+    LATTER_CHECK(da.target_start == 1 && da.target_active == 1 && da.cur_active == 1.0f);
+    LATTER_CHECK(!da.is_animating());
+
+    const auto saved_mode_anim = mode_bar_anim();
+    const auto saved_nav = runtime_state().nav;
+    mode_bar_anim() = DockSlideAnimator{};
+    mode_bar_anim().snap(0, -1);
+    mode_bar_anim().win_animating = true;
+    LATTER_CHECK(any_dock_anim_active(PageId::REMOTE, 0, 1000U));
+    LATTER_CHECK(mode_bar_anim().win_animating);
+
+    runtime_state().nav.gui_page = PageId::REMOTE;
+    UiFrameContext ctx{};
+    ctx.now_ms = 1000U;
+    FrameRenderPlan plan{};
+    plan.dock_anim_now = false;
+    const PostFrameSchedule sched = compute_post_frame_schedule(ctx, plan);
+    LATTER_CHECK(!sched.anim_full && sched.anim_band && sched.anim_band_y0 == dock_dirty_band_y0());
+
+    runtime_state().nav = saved_nav;
+    mode_bar_anim() = saved_mode_anim;
+  }
+
+  // 3. ui::mode_bar with active_global_idx < 0, global-indexed long_press_mask, and hold-progress rim.
+  {
+    const auto saved_mode_anim = mode_bar_anim();
+    const auto saved_gest = touch_gesture();
+    const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
+    const int max_ws = std::max(0, 5 - vis_cap);
+    constexpr uint32_t kMask = (1U << 0) | (1U << 1) | (1U << 2) | (1U << 4);
+    const UiColor theme_p = UiColor{0x6B, 0x8E, 0x9E};
+    auto noop_icon = [](Rgb565Surface &, int, int, int, int, UiColor, bool, void *) {};
+
+    HostSurfaceFixture fix{};
+    fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
+
+    for (int ws = 0; ws <= max_ws; ++ws) {
+      mode_bar_anim() = DockSlideAnimator{};
+      mode_bar_anim().snap(ws, -1);
+      touch_gesture() = TouchGestureState{};
+      fix.fill(0U);
+      frame_hits().clear();
+      ui::mode_bar(fix.surf, SCREEN_CX, 5, -1, ws, theme_p, UiColor::WHITE,
+                   noop_icon, nullptr, kMask, 1000U);
+      LATTER_CHECK(mode_bar_anim().target_active == -1);
+      LATTER_CHECK(mode_bar_anim().cur_active == -1.0f);
+      LATTER_CHECK(!mode_bar_anim().act_animating);
+
+      const int start_idx = get_mode_bar_start_index(5, ws, vis_cap);
+      const int vis_count = std::min(vis_cap, 5 - start_idx);
+      for (int i = 0; i < vis_count; ++i) {
+        const HitRegion *r = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + i));
+        LATTER_CHECK(r != nullptr && r->param == start_idx + i);
+        const bool exp_lp = ((kMask & (1U << (start_idx + i))) != 0U);
+        LATTER_CHECK(((r->flags & kHitLongPress) != 0U) == exp_lp);
+        if (start_idx + i == 3) {
+          LATTER_CHECK((r->flags & kHitLongPress) == 0U);
+        }
+      }
+    }
+
+    // Verify no capsule is drawn when active_global_idx == -1 vs drawn when active_global_idx == 0.
+    mode_bar_anim() = DockSlideAnimator{};
+    mode_bar_anim().snap(0, -1);
+    touch_gesture() = TouchGestureState{};
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::mode_bar(fix.surf, SCREEN_CX, 5, -1, 0, theme_p, UiColor::WHITE,
+                 noop_icon, nullptr, kMask, 1000U);
+    const std::vector<uint16_t> fb_no_cap = fix.pixels;
+
+    mode_bar_anim().snap(0, 0);
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::mode_bar(fix.surf, SCREEN_CX, 5, 0, 0, theme_p, UiColor::WHITE,
+                 noop_icon, nullptr, kMask, 1000U);
+    int win_xs[kMaxDockSlots] = {};
+    bool has_l = false, has_r = false;
+    get_mode_bar_window_xs(5, 0, SCREEN_CX, win_xs, has_l, has_r);
+    const int by = layout().app_dock_y;
+    const int dr = layout().dock_r;
+    int cap_diff = 0;
+    for (int y = by - dr; y <= by + dr; ++y) {
+      for (int x = win_xs[0] - dr; x <= win_xs[0] + dr; ++x) {
+        if (fb_no_cap[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] !=
+            fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)]) {
+          ++cap_diff;
+        }
+      }
+    }
+    LATTER_CHECK(cap_diff > 50);
+
+    // Verify hold-progress rim pixels on held slot 2 (50% progress via explicit now_ms, host fallback now_ms==0, and fired).
+    mode_bar_anim() = DockSlideAnimator{};
+    mode_bar_anim().snap(0, -1);
+    touch_gesture() = TouchGestureState{};
+    touch_gesture().begin(win_xs[2], by, 1000U, PageId::REMOTE, 0);
+    touch_gesture().arm_long_press(WidgetId::MODE_BAR_SLOT_BASE + 2, 2);
+
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::mode_bar(fix.surf, SCREEN_CX, 5, -1, 0, theme_p, UiColor::WHITE,
+                 noop_icon, nullptr, kMask, 1240U);
+    const std::vector<uint16_t> fb_hold_50 = fix.pixels;
+
+    int slot2_diff = 0;
+    for (int y = by - dr - 2; y <= by + dr + 2; ++y) {
+      for (int x = win_xs[2] - dr - 2; x <= win_xs[2] + dr + 2; ++x) {
+        if (fb_hold_50[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] !=
+            fb_no_cap[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)]) {
+          ++slot2_diff;
+        }
+      }
+    }
+    LATTER_CHECK(slot2_diff > 20);
+
+    int slot0_diff = 0;
+    for (int y = by - dr - 2; y <= by + dr + 2; ++y) {
+      for (int x = win_xs[0] - dr - 2; x <= win_xs[0] + dr + 2; ++x) {
+        if (fb_hold_50[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] !=
+            fb_no_cap[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)]) {
+          ++slot0_diff;
+        }
+      }
+    }
+    LATTER_CHECK(slot0_diff == 0);
+
+    // Host fallback when now_ms == 0U uses touch_gesture().last_touch_ms (1240U).
+    touch_gesture().last_touch_ms = 1240U;
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::mode_bar(fix.surf, SCREEN_CX, 5, -1, 0, theme_p, UiColor::WHITE,
+                 noop_icon, nullptr, kMask, 0U);
+    LATTER_CHECK(fix.pixels == fb_hold_50);
+
+    // uint32_t millis() wraparound mid-hold: 0xFFFFFF80U -> 0x00000070U (elapsed=240ms) matches 1000U -> 1240U.
+    touch_gesture() = TouchGestureState{};
+    touch_gesture().begin(win_xs[2], by, 0xFFFFFF80U, PageId::REMOTE, 0);
+    touch_gesture().arm_long_press(WidgetId::MODE_BAR_SLOT_BASE + 2, 2);
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::mode_bar(fix.surf, SCREEN_CX, 5, -1, 0, theme_p, UiColor::WHITE,
+                 noop_icon, nullptr, kMask, 0x00000070U);
+    LATTER_CHECK(fix.pixels == fb_hold_50);
+
+    // uint32_t millis() wraparound past hold threshold: 0xFFFFFF00U -> 0x00000100U (elapsed=512ms) matches 1000U -> 1512U.
+    touch_gesture() = TouchGestureState{};
+    touch_gesture().begin(win_xs[2], by, 1000U, PageId::REMOTE, 0);
+    touch_gesture().arm_long_press(WidgetId::MODE_BAR_SLOT_BASE + 2, 2);
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::mode_bar(fix.surf, SCREEN_CX, 5, -1, 0, theme_p, UiColor::WHITE,
+                 noop_icon, nullptr, kMask, 1512U);
+    const std::vector<uint16_t> fb_hold_wrap_ref = fix.pixels;
+
+    touch_gesture() = TouchGestureState{};
+    touch_gesture().begin(win_xs[2], by, 0xFFFFFF00U, PageId::REMOTE, 0);
+    touch_gesture().arm_long_press(WidgetId::MODE_BAR_SLOT_BASE + 2, 2);
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::mode_bar(fix.surf, SCREEN_CX, 5, -1, 0, theme_p, UiColor::WHITE,
+                 noop_icon, nullptr, kMask, 0x00000100U);
+    LATTER_CHECK(fix.pixels == fb_hold_wrap_ref);
+
+    // Long-press fired turns full rim white.
+    touch_gesture().mark_long_press_fired();
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::mode_bar(fix.surf, SCREEN_CX, 5, -1, 0, theme_p, UiColor::WHITE,
+                 noop_icon, nullptr, kMask, 1500U);
+    LATTER_CHECK(fix.pixels != fb_hold_50);
+
+    // ui::draw_aa_arc rejects NaN in prog/r/thick/center with 0 pixels drawn.
+    {
+      const float qnan = std::numeric_limits<float>::quiet_NaN();
+      fix.fill(0U);
+      ui::draw_aa_arc(fix.surf, static_cast<float>(SCREEN_CX), static_cast<float>(SCREEN_CY),
+                      30.0f, 3.0f, qnan, UiColor::WHITE, 255);
+      ui::draw_aa_arc(fix.surf, static_cast<float>(SCREEN_CX), static_cast<float>(SCREEN_CY),
+                      qnan, 3.0f, 0.5f, UiColor::WHITE, 255);
+      ui::draw_aa_arc(fix.surf, static_cast<float>(SCREEN_CX), static_cast<float>(SCREEN_CY),
+                      30.0f, qnan, 0.5f, UiColor::WHITE, 255);
+      ui::draw_aa_arc(fix.surf, qnan, static_cast<float>(SCREEN_CY),
+                      30.0f, 3.0f, 0.5f, UiColor::WHITE, 255);
+      for (uint16_t px : fix.pixels) {
+        LATTER_CHECK(px == 0U);
+      }
+    }
+
+    touch_gesture() = saved_gest;
+    mode_bar_anim() = saved_mode_anim;
+  }
+
+  // 4. VolumeControlGeom parity & capability modes + RemoteDpadGeom across all 9 geometries.
+  for (const auto &p : kAllNinePanels) {
+    const int min_hit = mm_to_px_for(7.0f, p.ppi);
+    const int dense_hit = min_row_hit_px_for(p.ppi);
+    const auto ly = compute_panel_layout(
+        p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+
+    // 4a. Music parity check.
+    const auto mv = compute_music_volume_geom(p.w, p.h, p.round, p.wearable, p.ppi);
+    const auto vc_full = compute_volume_control_geom(p.w, p.h, p.round, p.wearable, p.ppi, true, true);
+    LATTER_CHECK(vc_full.w == mv.w && vc_full.h == mv.h && vc_full.cx == mv.cx);
+    LATTER_CHECK(vc_full.slider_x0 == mv.slider_x0 && vc_full.slider_y0 == mv.slider_y0 &&
+                 vc_full.slider_w == mv.slider_w && vc_full.slider_h == mv.slider_h);
+    LATTER_CHECK(vc_full.btn_x0 == mv.btn_x0 && vc_full.btn_w == mv.btn_w && vc_full.btn_h == mv.btn_h);
+    LATTER_CHECK(vc_full.up_y0 == mv.up_y0 && vc_full.down_y0 == mv.down_y0 && vc_full.mute_y0 == mv.mute_y0);
+
+    // 4b. All 4 (has_slider, has_mute) combinations.
+    for (bool has_sl : {true, false}) {
+      for (bool has_mt : {true, false}) {
+        const auto vg = compute_volume_control_geom(
+            p.w, p.h, p.round, p.wearable, p.ppi, has_sl, has_mt,
+            p.corner_r, p.view_scale_pct, p.stationary ? 1 : 0);
+        LATTER_CHECK(vg.has_slider == has_sl && vg.has_mute == has_mt);
+        LATTER_CHECK(vg.btn_x0 >= 0 && vg.btn_x0 + vg.btn_w <= p.w);
+        LATTER_CHECK(vg.btn_w >= min_hit && vg.btn_h >= dense_hit);
+        LATTER_CHECK(vg.btn_h + 2 * vg.btn_hit_pad >= min_hit);
+        if (!(p.w == 360 && p.h == 360)) {
+          LATTER_CHECK(vg.btn_h >= min_hit && vg.btn_hit_pad == 0);
+        }
+        LATTER_CHECK(vg.up_y0 + vg.btn_h <= vg.down_y0);
+        if (has_mt) {
+          LATTER_CHECK(vg.down_y0 + vg.btn_h <= vg.mute_y0);
+        }
+        if (has_sl) {
+          LATTER_CHECK(vg.slider_w >= min_hit);
+          LATTER_CHECK(vg.btn_x0 + vg.btn_w < vg.slider_x0);
+          LATTER_CHECK(vg.slider_x0 + vg.slider_w <= p.w);
+        } else {
+          LATTER_CHECK(vg.slider_w == 0);
+          const int btn_cx = vg.btn_x0 + vg.btn_w / 2;
+          LATTER_CHECK(std::abs(btn_cx - p.w / 2) <= 1);
+        }
+
+        const int btn_bot = (has_mt ? vg.mute_y0 : vg.down_y0) + vg.btn_h;
+        const int sl_bot = has_sl ? (vg.slider_y0 + vg.slider_h) : 0;
+        const int content_bot = std::max(sl_bot, btn_bot) + 4;
+        LATTER_CHECK(content_bot <= vg.mode_bar_top);
+
+        int vy0 = -1, vy1 = -1;
+        compute_volume_control_dirty_band(vg, ly.scale_milli, vy0, vy1);
+        LATTER_CHECK(vy0 >= 0 && vy0 < vy1 && vy1 < vg.mode_bar_top);
+        LATTER_CHECK(vy0 <= vg.hdr_pct_y);
+        LATTER_CHECK(vy1 >= content_bot);
+
+        FrameHitTable ht{};
+        const VolumeControlWidgetIds wids{
+            WidgetId::REMOTE_VOL_TARGET_HDR,
+            WidgetId::REMOTE_VOL_SLIDER,
+            WidgetId::REMOTE_VOL_UP,
+            WidgetId::REMOTE_VOL_DOWN,
+            WidgetId::REMOTE_VOL_MUTE,
+        };
+        register_volume_control_hits(ht, vg, wids);
+
+        const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
+        int win_xs[kMaxDockSlots] = {};
+        compute_mode_bar_slot_xs(vis_cap, p.w, p.round, win_xs,
+                                 p.h, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+        const int mode_pad = std::max(dp_px_for(8, ly.scale_milli), ly.dock_hit_r - ly.dock_r);
+        for (int s_i = 0; s_i < vis_cap; ++s_i) {
+          ht.add_circle(win_xs[s_i], ly.app_dock_y, ly.dock_r,
+                        static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + s_i),
+                        kHitTap | kHitFocusSlot | kHitFocusCircle,
+                        static_cast<int16_t>(s_i), mode_pad);
+        }
+
+        auto is_mode_slot = [](uint16_t wid) -> bool {
+          return wid >= WidgetId::MODE_BAR_SLOT_BASE &&
+                 wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots;
+        };
+
+        for (uint8_t i = 0; i < ht.count; ++i) {
+          const auto &a = ht.regions[i];
+          LATTER_CHECK(a.x0 >= 0 && a.y0 >= 0 && a.x1 < p.w && a.y1 < p.h);
+          LATTER_CHECK(a.width() + 2 * static_cast<int>(a.hit_pad) >= min_hit);
+          LATTER_CHECK(a.height() + 2 * static_cast<int>(a.hit_pad) >= min_hit);
+          for (uint8_t j = static_cast<uint8_t>(i + 1U); j < ht.count; ++j) {
+            const auto &b = ht.regions[j];
+            const bool xo = (a.x0 <= b.x1) && (b.x0 <= a.x1);
+            const bool yo = (a.y0 <= b.y1) && (b.y0 <= a.y1);
+            LATTER_CHECK(!(xo && yo));
+
+            const bool a_mb = is_mode_slot(a.widget_id);
+            const bool b_mb = is_mode_slot(b.widget_id);
+            if (a_mb != b_mb || (!(a_mb && b_mb) && !(p.w == 360 && p.h == 360))) {
+              const int ap = static_cast<int>(a.hit_pad);
+              const int bp = static_cast<int>(b.hit_pad);
+              const bool pxo = (a.x0 - ap <= b.x1 + bp) && (b.x0 - bp <= a.x1 + ap);
+              const bool pyo = (a.y0 - ap <= b.y1 + bp) && (b.y0 - bp <= a.y1 + ap);
+              LATTER_CHECK(!(pxo && pyo));
+            }
+          }
+        }
+        LATTER_CHECK((ht.find_by_id(WidgetId::REMOTE_VOL_SLIDER) != nullptr) == has_sl);
+        LATTER_CHECK((ht.find_by_id(WidgetId::REMOTE_VOL_MUTE) != nullptr) == has_mt);
+      }
+    }
+
+    // 4c. Canonical compute_remote_dpad_geom(UiDisplaySpec) across all 9 geometries.
+    const UiDisplaySpec spec{p.w, p.h, p.ppi, p.round, p.corner_r, p.view_scale_pct, p.stationary};
+    const RemoteDpadGeom dp = compute_remote_dpad_geom(spec);
+    LATTER_CHECK(dp.cx == p.w / 2);
+    LATTER_CHECK(dp.cy - dp.r_out - dp.outer_pad >= 0);
+    LATTER_CHECK(dp.cy + dp.r_out + dp.outer_pad <= dp.mode_bar_top);
+    LATTER_CHECK(dp.mode_bar_top <= ly.app_dock_y - ly.dock_hit_r);
+    LATTER_CHECK(dp.r_out > dp.r_in && dp.r_in >= 34 && dp.ok_r >= 26);
+    LATTER_CHECK(dp.show_header == (p.w == 320 && p.h == 480));
+    if (dp.show_header) {
+      LATTER_CHECK(dp.hdr_y > 0 && dp.hdr_y < dp.cy - dp.r_out - dp.outer_pad);
+    }
+
+    // 8-point rim bezel clearance check (every 45 deg at r_out).
+    const int diag_r = (dp.r_out * 707 + 500) / 1000;
+    const int rim_pts[8][2] = {
+        {dp.cx, dp.cy - dp.r_out},
+        {dp.cx + diag_r, dp.cy - diag_r},
+        {dp.cx + dp.r_out, dp.cy},
+        {dp.cx + diag_r, dp.cy + diag_r},
+        {dp.cx, dp.cy + dp.r_out},
+        {dp.cx - diag_r, dp.cy + diag_r},
+        {dp.cx - dp.r_out, dp.cy},
+        {dp.cx - diag_r, dp.cy - diag_r},
+    };
+    for (const auto &pt : rim_pts) {
+      LATTER_CHECK(is_inside_bezel_for(pt[0], pt[1], p.w, p.h, p.round, p.wearable, 4, p.corner_r));
+    }
+
+    LATTER_CHECK(resolve_remote_dpad_widget(dp.cx, dp.cy, dp) == WidgetId::NONE);
+    LATTER_CHECK(resolve_remote_dpad_widget(dp.cx, dp.cy - dp.arr_mid, dp) == WidgetId::REMOTE_DPAD_UP);
+    LATTER_CHECK(resolve_remote_dpad_widget(dp.cx, dp.cy + dp.arr_mid, dp) == WidgetId::REMOTE_DPAD_DOWN);
+    LATTER_CHECK(resolve_remote_dpad_widget(dp.cx - dp.arr_mid, dp.cy, dp) == WidgetId::REMOTE_DPAD_LEFT);
+    LATTER_CHECK(resolve_remote_dpad_widget(dp.cx + dp.arr_mid, dp.cy, dp) == WidgetId::REMOTE_DPAD_RIGHT);
+    LATTER_CHECK(resolve_remote_dpad_widget(dp.cx, dp.cy + dp.r_out + dp.outer_pad + 2, dp) == WidgetId::NONE);
+  }
+
+  // 4d. Edge-spec hardening for compute_remote_dpad_geom (tiny panels & header threshold).
+  {
+    const UiDisplaySpec tiny_spec{240, 240, 315, true, 120, 100, false};
+    const RemoteDpadGeom tiny_dp = compute_remote_dpad_geom(tiny_spec);
+    LATTER_CHECK(tiny_dp.r_out >= 1 && tiny_dp.r_in < tiny_dp.r_out && tiny_dp.ok_r < tiny_dp.r_in);
+    LATTER_CHECK(tiny_dp.cy - tiny_dp.r_out - tiny_dp.outer_pad >= 0);
+    LATTER_CHECK(tiny_dp.cy + tiny_dp.r_out + tiny_dp.outer_pad <= tiny_dp.mode_bar_top);
+
+    const UiDisplaySpec thr_spec{240, 332, 165, false, 0, 100, false};
+    const RemoteDpadGeom thr_dp = compute_remote_dpad_geom(thr_spec);
+    const AutoFontSizes thr_fonts = compute_auto_font_sizes(thr_spec);
+    if (thr_dp.show_header) {
+      LATTER_CHECK(thr_dp.hdr_y + (thr_fonts.small + 1) / 2 <= thr_dp.cy - thr_dp.r_out - thr_dp.outer_pad);
+    }
+  }
+}
+
+void test_remote_compositor_invalidation_and_5s_auto_return() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  auto &rem = remote_state();
+  rs.nav.gui_page = PageId::REMOTE;
+  rs.nav.remote_subpage = RemoteSubpage::DPAD;
+  rs.remote.active_slot = 0;
+  rem = RemoteState{};
+  rem.configured_count = 2;
+  rem.vol_target_name = "Sonos Arc";
+  rem.vol_pct = 42;
+  rem.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute;
+  rem.vol_muted = false;
+  rs.remote.slot_ents[0] = "remote.apple_tv";
+  rs.remote.slot_names[0] = "Apple TV";
+  rs.remote.slot_ents[1] = "media_player.tv";
+  rs.remote.slot_names[1] = "Living Area TV";
+  rs.remote.vol_target_name = "Sonos Arc";
+  rs.remote.vol_pct = 42;
+  rs.remote.vol_caps = rem.vol_caps;
+  rs.remote.vol_muted = false;
+
+  UiFrameContext ctx{};
+  ctx.now_ms = 10000U;
+
+  // 1. 1800ms action_feedback boundary in compute_idle_state_signature
+  rs.remote.action_feedback = "Up";
+  rs.remote.feedback_timer = 10000U;
+  ctx.now_ms = 11799U;
+  const uint32_t sig_fb_on = compute_idle_state_signature(ctx);
+  ctx.now_ms = 11800U;
+  const uint32_t sig_fb_off = compute_idle_state_signature(ctx);
+  LATTER_CHECK(sig_fb_on != sig_fb_off);
+
+  // 2. pressed_wid, vol_pct, vol_muted, and win_start all mutate idle signature
+  rs.remote.action_feedback.clear();
+  touch_gesture() = TouchGestureState{};
+  const uint32_t sig_idle = compute_idle_state_signature(ctx);
+  touch_gesture().pressed_wid = WidgetId::REMOTE_DPAD_UP;
+  LATTER_CHECK(compute_idle_state_signature(ctx) != sig_idle);
+  touch_gesture().pressed_wid = WidgetId::NONE;
+  LATTER_CHECK(compute_idle_state_signature(ctx) == sig_idle);
+
+  rs.nav.remote_subpage = RemoteSubpage::VOLUME;
+  rs.remote.vol_subpage_enter_ms = 20000U;
+  const int sub_vol = compute_active_subpage_id(rs);
+  const uint32_t sig_vol_42 = compute_idle_state_signature(ctx);
+  rs.remote.vol_pct = 55;
+  LATTER_CHECK(compute_idle_state_signature(ctx) == sig_vol_42);
+  rs.remote.vol_muted = true;
+  const uint32_t sig_vol_muted = compute_idle_state_signature(ctx);
+  rs.remote.vol_muted = false;
+  LATTER_CHECK(sig_vol_muted != compute_idle_state_signature(ctx));
+
+  // 2b. DirtyBandTracker uses partial remote_volume_dirty_band (!is_full()) on vol_pct updates
+  dirty_band() = DirtyBandTracker{};
+  rs.remote.vol_pct = 42;
+  LATTER_CHECK(dirty_band().begin_frame(
+      PageId::REMOTE, sub_vol, 0U, true, 1200, compute_idle_state_signature(ctx), 100,
+      compute_live_sec_active(ctx)));
+  LATTER_CHECK(dirty_band().is_full());
+  rs.remote.vol_pct = 55;
+  LATTER_CHECK(dirty_band().begin_frame(
+      PageId::REMOTE, sub_vol, 0U, false, 1200, compute_idle_state_signature(ctx), 100,
+      compute_live_sec_active(ctx)));
+  LATTER_CHECK(!dirty_band().is_full());
+
+  // Also check -1 -> 0 availability transition triggers live update & subsequent 0 -> 15 stays partial
+  dirty_band() = DirtyBandTracker{};
+  rs.remote.vol_pct = -1;
+  const uint32_t sig_vol_unk = compute_idle_state_signature(ctx);
+  (void)dirty_band().begin_frame(
+      PageId::REMOTE, sub_vol, 0U, true, 1200, sig_vol_unk, 100,
+      compute_live_sec_active(ctx));
+  rs.remote.vol_pct = 0;
+  LATTER_CHECK(compute_idle_state_signature(ctx) != sig_vol_unk);
+  const bool live_neg_to_0 = compute_live_sec_active(ctx);
+  LATTER_CHECK(!live_neg_to_0);
+  LATTER_CHECK(dirty_band().has_pending_band);
+  const uint32_t sig_vol_0 = compute_idle_state_signature(ctx);
+  LATTER_CHECK(dirty_band().begin_frame(
+      PageId::REMOTE, sub_vol, 0U, false, 1200, sig_vol_0, 100, live_neg_to_0));
+  rs.remote.vol_pct = 15;
+  LATTER_CHECK(compute_idle_state_signature(ctx) == sig_vol_0);
+  LATTER_CHECK(dirty_band().begin_frame(
+      PageId::REMOTE, sub_vol, 0U, false, 1200, sig_vol_0, 100,
+      compute_live_sec_active(ctx)));
+  LATTER_CHECK(!dirty_band().is_full());
+
+  // 3. step_250ms auto-returns VOLUME -> DPAD after 5000ms idle when !touch_gesture().active
+  frame_cadence().reset();
+  touch_gesture() = TouchGestureState{};
+  touch_gesture().active = true;
+  touch_gesture().start_page = PageId::REMOTE;
+  touch_gesture().last_touch_ms = 24900U;
+  rs.remote.vol_subpage_enter_ms = 20000U;
+  auto out_held = frame_cadence().step_250ms(26000U, false, false, "", 0U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  (void)out_held;
+
+  touch_gesture().active = false;
+  touch_gesture().last_touch_ms = 25000U;
+  rs.remote.vol_subpage_enter_ms = 25000U;
+  auto out_4999 = frame_cadence().step_250ms(29999U, false, false, "", 0U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  LATTER_CHECK(!out_4999.schedule_disp_now);
+
+  auto out_5000 = frame_cadence().step_250ms(30000U, false, false, "", 0U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(out_5000.schedule_disp_now);
+
+  // 3b. step_250ms wraparound across 0xFFFFF800U -> 0x00000100U -> 0x00000B88U extends timer cleanly
+  rs.nav.remote_subpage = RemoteSubpage::VOLUME;
+  rs.remote.vol_subpage_enter_ms = 0xFFFFF800U;
+  touch_gesture().active = false;
+  touch_gesture().start_page = PageId::REMOTE;
+  touch_gesture().last_touch_ms = 0x00000100U;
+  auto out_wrap_ext = frame_cadence().step_250ms(0x00000B88U, false, false, "", 0U);
+  LATTER_CHECK(rs.remote.vol_subpage_enter_ms == 0x00000100U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  LATTER_CHECK(!out_wrap_ext.schedule_disp_now);
+  auto out_wrap_4999 = frame_cadence().step_250ms(0x00000100U + 4999U, false, false, "", 0U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  LATTER_CHECK(!out_wrap_4999.schedule_disp_now);
+  auto out_wrap_5000 = frame_cadence().step_250ms(0x00000100U + 5000U, false, false, "", 0U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(out_wrap_5000.schedule_disp_now);
+
+  // 4. remote_mode_bar_win_start() clears after reset_runtime_state()
+  rs.nav.gui_page = PageId::REMOTE;
+  remote_mode_bar_win_start() = 1;
+  LATTER_CHECK(remote_mode_bar_win_start() == 1);
+  reset_runtime_state();
+  LATTER_CHECK(remote_mode_bar_win_start() == 0);
+  touch_gesture() = TouchGestureState{};
+  dirty_band() = DirtyBandTracker{};
+}
+
 }  // namespace
 
 void run_ui_layout_compositor_tests() {
@@ -2017,6 +2555,8 @@ void run_ui_layout_compositor_tests() {
   test_clean_sheet_scaling_9geom();
   test_aa_font_live_fb_blending_no_halo();
   test_horizontal_slider_dirty_bands();
+  test_remote_mode_bar_and_shared_geoms_m2();
+  test_remote_compositor_invalidation_and_5s_auto_return();
 }
 
 }  // namespace latter_test

@@ -115,7 +115,7 @@ Active media player state, metadata, playback progress, artwork URL, and speaker
 | `22` | `media_caps` | `MediaField::MEDIA_CAPS` | `u16` | Active speaker capability bitmask (1=pause, 2=seek, 4=volume_set, 8=volume_mute, 16=previous_track, 32=next_track, 64=shuffle_set, 128=repeat_set, 256=grouping, 512=music_assistant, 1024=favorite) |
 | `23` | `is_default_speaker` | `MediaField::IS_DEFAULT_SPEAKER` | `bool` | 1 if active_speaker is this device's configured default speaker (or its own local speaker when unset), else 0 |
 
-### `remote_config` (`RemoteField`, `6` total fields)
+### `remote_config` (`RemoteField`, `10` total fields)
 
 Universal TV/AV remote slot directory and active remote selection.
 
@@ -124,6 +124,10 @@ Universal TV/AV remote slot directory and active remote selection.
 | `3` | `active_slot` | `RemoteField::ACTIVE_SLOT` | `u16` | Currently selected 1-based remote slot index |
 | `4` | `configured_count` | `RemoteField::CONFIGURED_COUNT` | `u16` | Number of configured remotes in active group |
 | `5` | `slots_summary` | `RemoteField::SLOTS_SUMMARY` | `records` | 0x1E-joined index|label|entity_id|kind|area_id|state remote records (configured slots only, up to 10; index is the 1-based slot; kind is remote or media_player, the domain of entity_id) |
+| `6` | `vol_target_name` | `RemoteField::VOL_TARGET_NAME` | `string` | Friendly name of the resolved volume target for the active remote slot (override target if active, else active device); empty when unassigned |
+| `7` | `vol_pct` | `RemoteField::VOL_PCT` | `u16` | Resolved remote volume target percentage (0..100); empty when unknown or unsupported |
+| `8` | `vol_muted` | `RemoteField::VOL_MUTED` | `bool` | 1 if the resolved remote volume target is muted, else 0 |
+| `9` | `vol_caps` | `RemoteField::VOL_CAPS` | `u16` | Resolved remote volume capability bitmask (1=volume_set, 2=volume_step, 4=volume_mute, 8=has_level) |
 
 ### `weather_forecast` (`WeatherField`, `18` total fields)
 
@@ -281,7 +285,7 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `area_browse` | `req_id`, `mode`, `area_id`, `domain_filter`, `page`, `page_size` | Browse Areas, Area domains, or paginated controllable entities |
 | `area_action` | `entity_id`, `action`, `level`, `area_id`, `code` | Execute an explicit domain action on an Area or specific entity |
 | `set_active_area` | `area_id` | Set the active Area context for a Latter device (an on-device Area pick). Whether media follows is the Device's Latter setting |
-| `remote_action` | `slot`, `action`, `command`, `hold_secs` | Send a TV/AV remote command or select active remote slot |
+| `remote_action` | `slot`, `action`, `command`, `hold_secs`, `volume_level` | Send a TV/AV remote command or select active remote slot |
 | `calendar_fetch` | `req_id`, `mode`, `start_date`, `end_date`, `days` | Fetch windowed calendar events for a date range |
 | `calendar_create_event` | `calendar_entity`, `summary`, `start_date_time`, `end_date_time`, `all_day`, `start_date`, `end_date`, `location`, `rrule` | Create a timed, all-day, or recurring event on a writable Home Assistant calendar |
 | `calendar_delete_event` | `calendar_entity`, `uid`, `recurrence_id` | Delete an event or recurring instance from a writable Home Assistant calendar |

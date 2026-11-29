@@ -660,6 +660,23 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     r.remote.active_slot = resolve_active_remote_slot(rem.active_slot);
     home_dock_page() = 0;
 
+    const bool slot_changed = (r.remote.active_slot != prev_remote_slot_);
+    prev_remote_slot_ = r.remote.active_slot;
+    r.remote.vol_target_name = rem.vol_target_name;
+    r.remote.vol_caps = rem.vol_caps;
+    if (slot_changed) {
+      r.remote.has_local_vol_tap = false;
+      r.remote.last_local_vol_tap_ms = 0U;
+    }
+    const bool guard_open =
+        !r.remote.has_local_vol_tap ||
+        (static_cast<uint32_t>(ctx.now_ms - r.remote.last_local_vol_tap_ms) > 3000U);
+    if (slot_changed || guard_open) {
+      r.remote.has_local_vol_tap = false;
+      r.remote.vol_pct = rem.vol_pct;
+      r.remote.vol_muted = rem.vol_muted;
+    }
+
     if (!has_any_configured_remote() && r.nav.gui_page == 7) {
       eff.navigate_home_from_remote = true;
     } else if (has_any_configured_remote() &&

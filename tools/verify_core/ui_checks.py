@@ -48,12 +48,12 @@ LOW_LEVEL_GFX_FILES: Final[frozenset[str]] = frozenset(
     }
 )
 MODE_BAR_FAMILIES: Final[frozenset[str]] = frozenset(
-    {"area_hub", "weather", "home_hub", "time", "calendar", "music", "cameras"}
+    {"area_hub", "weather", "home_hub", "time", "calendar", "music", "cameras", "remote"}
 )
 CHROME_TOKEN_FAMILIES: Final[frozenset[str]] = frozenset(
     {"cameras", "area_hub", "home_hub", "calendar", "music", "time", "system", "remote", "pinned"}
 )
-LIST_SLOT5_FAMILIES: Final[frozenset[str]] = frozenset({"music", "cameras", "home_hub"})
+LIST_SLOT5_FAMILIES: Final[frozenset[str]] = frozenset({"music", "cameras", "home_hub", "remote"})
 RETIRED_UI_TOKENS: Final[tuple[str, ...]] = (
     "MUSIC_HEADER_ENQUEUE_BTN",
     "compute_music_bento_tile_geom",

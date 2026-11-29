@@ -431,23 +431,23 @@ void emit_set_active_area_impl(std::string_view area_id) {
 void emit_remote_action_impl(int slot_1based,
                              std::string_view action,
                              std::string_view command,
-                             float hold_secs) {
+                             float hold_secs,
+                             int volume_level) {
   const std::string slot_str = std::to_string(std::max(1, slot_1based));
-  if (hold_secs > 0.0f) {
-    char hold_buf[16];
+  char hold_buf[16]{};
+  const bool has_hold = (hold_secs > 0.0f);
+  if (has_hold) {
     std::snprintf(hold_buf, sizeof(hold_buf), "%.2f", static_cast<double>(hold_secs));
-    latter_rpc::emit(nullptr, "remote_action", {
-      {"slot", slot_str},
-      {"action", action},
-      {"command", command},
-      {"hold_secs", hold_buf},
-    });
-    return;
   }
+  const bool has_vol = (volume_level >= 0);
+  const std::string vol_str =
+      has_vol ? std::to_string(std::clamp(volume_level, 0, 100)) : std::string{};
   latter_rpc::emit(nullptr, "remote_action", {
     {"slot", slot_str},
     {"action", action},
     {"command", command},
+    {"hold_secs", hold_buf, has_hold},
+    {"volume_level", vol_str, has_vol},
   });
 }
 

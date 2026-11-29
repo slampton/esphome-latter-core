@@ -299,6 +299,12 @@ bool parse_v3_remote_payload(std::string_view payload, RemoteState &st) {
   st.active_slot      = (slot_1based > 0) ? (slot_1based - 1) : 0;
   st.configured_count = v3_parse_int(f[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)], 0);
   st.slots_summary    = std::string(f[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)]);
+  st.vol_target_name  = std::string(f[static_cast<size_t>(RemoteField::VOL_TARGET_NAME)]);
+  const int raw_vol_pct = v3_parse_int(f[static_cast<size_t>(RemoteField::VOL_PCT)], -1);
+  st.vol_pct          = (raw_vol_pct >= 0) ? std::clamp(raw_vol_pct, 0, 100) : -1;
+  st.vol_muted        = v3_parse_bool(f[static_cast<size_t>(RemoteField::VOL_MUTED)]);
+  const uint32_t raw_vcaps = v3_parse_u32(f[static_cast<size_t>(RemoteField::VOL_CAPS)], 0U);
+  st.vol_caps         = static_cast<uint16_t>(raw_vcaps & 0xFFFFU);
   return true;
 }
 

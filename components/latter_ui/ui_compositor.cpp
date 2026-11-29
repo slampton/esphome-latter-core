@@ -27,6 +27,11 @@ bool is_music_playing_for_compositor(const MediaState &ms, bool local_media_play
 
 }  // namespace
 
+int &remote_mode_bar_win_start() noexcept;
+void remote_dpad_feedback_dirty_band(int &y0, int &y1) noexcept;
+void remote_volume_dirty_band(int &y0, int &y1) noexcept;
+bool step_remote_volume_auto_return(uint32_t now_ms, bool touch_active) noexcept;
+
 bool parse_iso_timestamp_components(
     std::string_view raw, ParsedIsoTimestamp &out) noexcept {
   while (!raw.empty() && (raw.front() == ' ' || raw.front() == '\t')) raw.remove_prefix(1);
@@ -513,7 +518,10 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       (rs.music.drilldown == MusicDrilldown::NONE) && (rs.music.takeover == MusicTakeover::NONE);
   if (music_shows_action_fb && !rs.music.action_feedback.empty() && (ctx.now_ms - rs.music.feedback_timer < 3200U)) sig |= (1U << 14);
   if (!rs.area.action_feedback.empty() && (ctx.now_ms - rs.area.feedback_timer < 3200U)) sig |= (1U << 15);
-  if (!rs.remote.action_feedback.empty() && (ctx.now_ms - rs.remote.feedback_timer < 3200U)) sig |= (1U << 16);
+  if (rs.nav.gui_page == PageId::REMOTE && !rs.remote.action_feedback.empty() &&
+      ((ctx.now_ms - rs.remote.feedback_timer) < 1800U)) {
+    sig |= (1U << 16);
+  }
   if (!rs.intercom.broadcast_feedback.empty() && (ctx.now_ms - rs.intercom.broadcast_feedback_ms < 2200U)) sig |= (1U << 17);
   if (rs.music.hud_active) sig |= (1U << 18);
   if (ctx.ble_active) sig |= (1U << 19);
@@ -855,6 +863,38 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.music.settings_page)) * 16777619U;
     sy_sig = (sy_sig ^ device_prefs_state().rev ^ prefs.prefs_seq) * 16777619U;
     sig ^= (sy_sig | 1U);
+  } else if (rs.nav.gui_page == PageId::REMOTE) {
+    const auto &rem = remote_state();
+    const auto &tg = touch_gesture();
+    uint32_t rm_sig = 2166136261U;
+    auto hash_rm_sv = [&](std::string_view sv) {
+      for (unsigned char c : sv) rm_sig = (rm_sig ^ c) * 16777619U;
+      rm_sig = (rm_sig ^ 0xFFU) * 16777619U;
+    };
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.nav.remote_subpage)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.active_slot)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.control_page)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(remote_mode_bar_win_start())) * 16777619U;
+    rm_sig = (rm_sig ^ rem.rev ^ static_cast<uint32_t>(rem.configured_count)) * 16777619U;
+    const uint32_t vol_sig_val = (rs.nav.remote_subpage == RemoteSubpage::VOLUME)
+                                     ? ((remote_target_vol_pct() >= 0) ? 1U : 0U)
+                                     : static_cast<uint32_t>(remote_target_vol_pct());
+    rm_sig = (rm_sig ^ vol_sig_val) * 16777619U;
+    rm_sig = (rm_sig ^ (rs.remote.vol_muted ? 1U : 0U)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.vol_caps)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.pressed_wid)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.long_press_wid)) * 16777619U;
+    const bool fb_vis = !rs.remote.action_feedback.empty() &&
+                        ((ctx.now_ms - rs.remote.feedback_timer) < 1800U);
+    rm_sig = (rm_sig ^ (fb_vis ? 1U : 0U)) * 16777619U;
+    if (fb_vis) hash_rm_sv(rs.remote.action_feedback);
+    hash_rm_sv(rs.remote.vol_target_name);
+    for (int si = 0; si < MAX_REMOTE_SLOTS; ++si) {
+      hash_rm_sv(rs.remote.slot_ents[si]);
+      hash_rm_sv(rs.remote.slot_names[si]);
+      rm_sig = (rm_sig ^ (rs.remote.slot_states_on[si] ? 1U : 0U)) * 16777619U;
+    }
+    sig ^= (rm_sig | 1U);
   }
   return sig;
 }
@@ -900,7 +940,24 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   static uint32_t s_last_music_np_pos_sec = 0xFFFFFFFFU;
   static int s_last_music_np_dur_sec = -1;
   static int s_last_music_audio_vol_pct = -1;
+  static int s_last_remote_vol_pct = -1;
+  static bool s_has_remote_vol_pct = false;
+  static bool s_last_remote_fb_vis = false;
   static uint32_t s_last_home_live_sec_sig = 0xFFFFFFFFU;
+  if (rs.nav.gui_page != PageId::REMOTE) {
+    remote_mode_bar_win_start() = 0;
+    s_last_remote_vol_pct = -1;
+    s_has_remote_vol_pct = false;
+    s_last_remote_fb_vis = false;
+  } else {
+    if (rs.nav.remote_subpage != RemoteSubpage::VOLUME) {
+      s_last_remote_vol_pct = -1;
+      s_has_remote_vol_pct = false;
+    }
+    if (rs.nav.remote_subpage != RemoteSubpage::DPAD) {
+      s_last_remote_fb_vis = false;
+    }
+  }
   if (rs.nav.gui_page != PageId::SYSTEM || rs.nav.system_menu_mode != SystemMenuMode::SOUND) {
     s_last_sys_vol_pct = -1;
   }
@@ -1122,6 +1179,46 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
         rs.intercom.broadcast_dictation_active) {
       return true;
     }
+  }
+  if (rs.nav.gui_page == PageId::REMOTE) {
+    const int cur_sub = compute_active_subpage_id(rs);
+    if (rs.nav.remote_subpage == RemoteSubpage::DPAD) {
+      const bool fb_vis = !rs.remote.action_feedback.empty() &&
+                          ((ctx.now_ms - rs.remote.feedback_timer) < 1800U);
+      if (dirty_band().last_page != PageId::REMOTE || dirty_band().last_subpage != cur_sub) {
+        s_last_remote_fb_vis = fb_vis;
+      } else if (fb_vis != s_last_remote_fb_vis) {
+        s_last_remote_fb_vis = fb_vis;
+        if (!fb_vis) {
+          int fy0 = 0, fy1 = SCREEN_H - 1;
+          remote_dpad_feedback_dirty_band(fy0, fy1);
+          mark_dirty_band(fy0, fy1);
+        }
+      }
+      return false;
+    }
+    if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+      const int cur_vol = std::clamp(remote_target_vol_pct(), -1, 100);
+      if (dirty_band().last_page != PageId::REMOTE || dirty_band().last_subpage != cur_sub ||
+          !s_has_remote_vol_pct) {
+        s_last_remote_vol_pct = cur_vol;
+        s_has_remote_vol_pct = true;
+        return false;
+      }
+      if (cur_vol != s_last_remote_vol_pct) {
+        s_last_remote_vol_pct = cur_vol;
+        const bool dock_or_scroll =
+            rs.nav.menu_scroll_active ||
+            any_dock_anim_active(PageId::REMOTE, 0, ctx.now_ms) ||
+            any_vert_bounce_active(PageId::REMOTE, ctx.now_ms);
+        if (dock_or_scroll) return true;
+        int vy0 = 0, vy1 = SCREEN_H - 1;
+        remote_volume_dirty_band(vy0, vy1);
+        mark_dirty_band(vy0, vy1);
+      }
+      return false;
+    }
+    return false;
   }
   if (rs.nav.gui_page == PageId::TOOLS) {
     const int ts = rs.nav.tools_subpage;
@@ -1680,6 +1777,23 @@ Cadence250msActions FrameCadenceController::step_250ms(
   const bool motion_power = rs.hw_usb_connected || sc_on;
   const bool va_visible = rs.voice.active || !rs.voice.status_text.empty() || rs.showcase.has_va_preview(now_ms);
   bool music_hud_changed = false;
+  bool remote_vol_auto_returned = false;
+  if (rs.nav.gui_page != PageId::REMOTE) {
+    remote_mode_bar_win_start() = 0;
+  } else if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating && !va_visible &&
+             rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+    const uint32_t touch_ms = touch_gesture().last_touch_ms;
+    const uint32_t touch_age = static_cast<uint32_t>(now_ms - touch_ms);
+    const uint32_t since_enter = static_cast<uint32_t>(touch_ms - rs.remote.vol_subpage_enter_ms);
+    if (touch_gesture().start_page == PageId::REMOTE &&
+        rs.remote.vol_subpage_enter_ms != 0U &&
+        touch_age < 0x80000000U &&
+        since_enter > 0U &&
+        since_enter < 0x80000000U) {
+      rs.remote.vol_subpage_enter_ms = (touch_ms == 0U) ? 1U : touch_ms;
+    }
+    remote_vol_auto_returned = step_remote_volume_auto_return(now_ms, touch_gesture().active);
+  }
   if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating && !va_visible &&
       rs.nav.gui_page == PageId::MUSIC) {
     if (rs.music.hud_active &&
@@ -1758,7 +1872,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
   in.latest_fw_version = latest_fw_version;
 
   auto out = evaluate_250ms(in);
-  if (music_hud_changed) {
+  if (music_hud_changed || remote_vol_auto_returned) {
     out.schedule_disp_now = true;
   }
   if (out.bump_user_touch_ms) {

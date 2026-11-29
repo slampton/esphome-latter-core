@@ -875,6 +875,29 @@ inline std::string *remote_slots_ent() { return runtime_state().remote.slot_ents
 inline std::string *remote_slots_name() { return runtime_state().remote.slot_names; }
 inline bool *remote_slot_states_on() { return runtime_state().remote.slot_states_on; }
 inline int &remote_control_page() { return runtime_state().remote.control_page; }
+inline std::string &remote_vol_target_name() { return runtime_state().remote.vol_target_name; }
+inline int &remote_target_vol_pct() { return runtime_state().remote.vol_pct; }
+inline bool &remote_vol_muted() { return runtime_state().remote.vol_muted; }
+inline uint16_t &remote_vol_caps() { return runtime_state().remote.vol_caps; }
+inline uint32_t &remote_last_local_vol_tap_ms() { return runtime_state().remote.last_local_vol_tap_ms; }
+inline bool &remote_has_local_vol_tap() { return runtime_state().remote.has_local_vol_tap; }
+inline uint32_t &remote_vol_subpage_enter_ms() { return runtime_state().remote.vol_subpage_enter_ms; }
+
+inline void set_remote_local_volume(int pct,
+                                    uint32_t now_ms,
+                                    RemoteRuntimeState &rem = runtime_state().remote) {
+  rem.vol_pct = std::clamp(pct, 0, 100);
+  rem.last_local_vol_tap_ms = now_ms;
+  rem.has_local_vol_tap = true;
+}
+
+inline void set_remote_local_mute(bool muted,
+                                  uint32_t now_ms,
+                                  RemoteRuntimeState &rem = runtime_state().remote) {
+  rem.vol_muted = muted;
+  rem.last_local_vol_tap_ms = now_ms;
+  rem.has_local_vol_tap = true;
+}
 
 inline bool is_configured_remote_slot(const std::string &ent) {
   return !ent.empty();
@@ -1059,6 +1082,7 @@ class V3DomainReducer {
   float prev_area_temp_{NAN};
   float prev_area_humidity_{NAN};
   std::string prev_climates_summary_{};
+  int prev_remote_slot_{-1};
 };
 
 V3DomainReducer &v3_domain_reducer() noexcept;

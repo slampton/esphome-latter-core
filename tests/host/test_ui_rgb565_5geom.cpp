@@ -115,8 +115,29 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   rem.epoch = 1U;
   rem.rev = 1U;
   rem.active_slot = 0;
-  rem.configured_count = 1;
-  rem.slots_summary = "Apple TV\x1e" "remote.apple_tv";
+  rem.configured_count = 3;
+  rem.slots_summary = "Apple TV\x1e" "remote.apple_tv\x1f"
+                      "Living Area TV\x1e" "media_player.living_tv\x1f"
+                      "Shield TV\x1e" "media_player.shield_tv";
+  rem.vol_target_name = "Sonos Arc";
+  rem.vol_pct = 55;
+  rem.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute;
+  rem.vol_muted = false;
+  auto &rs_rem = runtime_state().remote;
+  rs_rem.active_slot = 0;
+  rs_rem.slot_ents[0] = "remote.apple_tv";
+  rs_rem.slot_names[0] = "Apple TV";
+  rs_rem.slot_states_on[0] = true;
+  rs_rem.slot_ents[1] = "media_player.living_tv";
+  rs_rem.slot_names[1] = "Living Area TV";
+  rs_rem.slot_states_on[1] = false;
+  rs_rem.slot_ents[2] = "media_player.shield_tv";
+  rs_rem.slot_names[2] = "Shield TV";
+  rs_rem.slot_states_on[2] = true;
+  rs_rem.vol_target_name = "Sonos Arc";
+  rs_rem.vol_pct = 55;
+  rs_rem.vol_caps = rem.vol_caps;
+  rs_rem.vol_muted = false;
 
   auto &sc = shortcuts_state();
   sc = ShortcutsState{};
@@ -551,12 +572,176 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   rs.nav.area_subpage = AreaSubpage::OVERVIEW;
   verify_scissor_band_isolation(fix, PageId::AREA, 110, 269);
 
-  // 7. PageId::REMOTE
-  for (int sub : {0, 1}) {
+  // 7. PageId::REMOTE (DPAD, DEVICES, VOLUME across all 9 geometries & vol_caps modes)
+  for (int sub : {RemoteSubpage::DPAD, RemoteSubpage::DEVICES, RemoteSubpage::VOLUME}) {
     rs.nav.remote_subpage = sub;
     render_page_full_and_check(fix, PageId::REMOTE, "PageId::REMOTE");
   }
-  rs.nav.remote_subpage = 0;
+  {
+    rs.nav.remote_subpage = RemoteSubpage::DPAD;
+    const auto dp = compute_remote_dpad_geom(current_display_spec());
+    LATTER_CHECK(dp.show_header == (SCREEN_W == 320 && SCREEN_H == 480));
+    const int diag = (dp.r_out * 707) / 1000;
+    const int ring_pts[8][2] = {
+        {dp.cx - dp.r_out, dp.cy}, {dp.cx + dp.r_out, dp.cy},
+        {dp.cx, dp.cy - dp.r_out}, {dp.cx, dp.cy + dp.r_out},
+        {dp.cx - diag, dp.cy - diag}, {dp.cx + diag, dp.cy - diag},
+        {dp.cx - diag, dp.cy + diag}, {dp.cx + diag, dp.cy + diag},
+    };
+    for (const auto &pt : ring_pts) {
+      LATTER_CHECK(is_inside_bezel_for(pt[0], pt[1], SCREEN_W, SCREEN_H,
+                                       LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 0, LATTER_CORNER_R));
+    }
+    touch_gesture() = TouchGestureState{};
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    reset_clip_y_band();
+    render_active_page(fix.surf, fix.ctx);
+    const std::vector<uint16_t> idle_fb = fix.pixels;
+
+    touch_gesture() = TouchGestureState{};
+    touch_gesture().active = true;
+    touch_gesture().start_page = PageId::REMOTE;
+    touch_gesture().start_context = compute_touch_context(rs);
+    touch_gesture().pressed_wid = WidgetId::REMOTE_DPAD_UP;
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    reset_clip_y_band();
+    render_active_page(fix.surf, fix.ctx);
+    bool pressed_delta = false;
+    for (size_t i = 0; i < fix.pixels.size(); ++i) {
+      if (fix.pixels[i] != idle_fb[i]) {
+        pressed_delta = true;
+        break;
+      }
+    }
+    LATTER_CHECK(pressed_delta);
+    touch_gesture() = TouchGestureState{};
+
+    if (dp.show_header) {
+      const HitRegion *pill = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_PILL);
+      LATTER_CHECK(pill != nullptr);
+      const int pill_pad_y1 = static_cast<int>(pill->y1) + static_cast<int>(pill->hit_pad);
+      const int dpad_outer_top = dp.cy - (dp.r_out + dp.outer_pad);
+      LATTER_CHECK(pill_pad_y1 < dpad_outer_top);
+      const int pill_pad_x0 = static_cast<int>(pill->x0) - static_cast<int>(pill->hit_pad);
+      const int pill_pad_x1 = static_cast<int>(pill->x1) + static_cast<int>(pill->hit_pad);
+      const int pill_pad_y0 = static_cast<int>(pill->y0) - static_cast<int>(pill->hit_pad);
+      for (int py = std::max(0, pill_pad_y0); py <= std::min(SCREEN_H - 1, pill_pad_y1); ++py) {
+        for (int px = std::max(0, pill_pad_x0); px <= std::min(SCREEN_W - 1, pill_pad_x1); ++px) {
+          LATTER_CHECK(resolve_remote_dpad_widget(px, py, dp) == WidgetId::NONE);
+        }
+      }
+    }
+  }
+  {
+    // DEVICES regression across configured_count = 3, 5, 8 (all pages):
+    // zero raw AABB overlap among all regions and zero Pass-2 hit_pad overlap
+    // between row/power regions and CHEVRON_UP/CHEVRON_DOWN/MODE_BAR_*.
+    auto &rem_cfg = remote_state();
+    const RemoteState orig_rem = rem_cfg;
+    std::string orig_slots_ent[MAX_REMOTE_SLOTS];
+    std::string orig_slots_name[MAX_REMOTE_SLOTS];
+    for (int i = 0; i < MAX_REMOTE_SLOTS; ++i) {
+      orig_slots_ent[i] = rs.remote.slot_ents[i];
+      orig_slots_name[i] = rs.remote.slot_names[i];
+    }
+    const int orig_slot = rs.remote.active_slot;
+    const int orig_cpage = rs.remote.control_page;
+
+    auto is_dev_row_or_pwr = [](uint16_t wid) -> bool {
+      return wid == WidgetId::REMOTE_PRIMARY_PWR ||
+             (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 4) ||
+             (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 4);
+    };
+    auto is_chev_or_mode = [](uint16_t wid) -> bool {
+      return wid == WidgetId::CHEVRON_UP ||
+             wid == WidgetId::CHEVRON_DOWN ||
+             wid == WidgetId::MODE_BAR_LEFT ||
+             wid == WidgetId::MODE_BAR_RIGHT ||
+             (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots);
+    };
+
+    rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+    const int per_pg = std::clamp(layout().peer_list_rows - 1, 3, 4);
+    for (int cnt : {3, 5, 8}) {
+      rem_cfg.configured_count = cnt;
+      rem_cfg.slots_summary.clear();
+      for (int i = 0; i < MAX_REMOTE_SLOTS; ++i) {
+        if (i < cnt) {
+          rs.remote.slot_ents[i] = "media_player.tv_" + std::to_string(i + 1);
+          rs.remote.slot_names[i] = "TV " + std::to_string(i + 1);
+          rs.remote.slot_states_on[i] = ((i % 2) == 0);
+          if (!rem_cfg.slots_summary.empty()) rem_cfg.slots_summary.push_back('\x1f');
+          rem_cfg.slots_summary += rs.remote.slot_names[i] + "\x1e" + rs.remote.slot_ents[i];
+        } else {
+          rs.remote.slot_ents[i].clear();
+          rs.remote.slot_names[i].clear();
+        }
+      }
+      rs.remote.active_slot = 0;
+      const int total_pages = std::max(1, (cnt + per_pg - 1) / per_pg);
+      for (int pg = 0; pg < total_pages; ++pg) {
+        rs.remote.control_page = pg;
+        render_page_full_and_check(fix, PageId::REMOTE, "PageId::REMOTE DEVICES 9-geom");
+        const auto &ht = frame_hits();
+        for (uint8_t i = 0; i < ht.count; ++i) {
+          const auto &a = ht.regions[i];
+          for (uint8_t j = static_cast<uint8_t>(i + 1U); j < ht.count; ++j) {
+            const auto &b = ht.regions[j];
+            const bool xo = (a.x0 <= b.x1) && (b.x0 <= a.x1);
+            const bool yo = (a.y0 <= b.y1) && (b.y0 <= a.y1);
+            LATTER_CHECK(!(xo && yo));
+            const bool dev_vs_chrome =
+                (is_dev_row_or_pwr(a.widget_id) && is_chev_or_mode(b.widget_id)) ||
+                (is_dev_row_or_pwr(b.widget_id) && is_chev_or_mode(a.widget_id));
+            const bool chev_vs_mode =
+                ((a.widget_id == WidgetId::CHEVRON_UP || a.widget_id == WidgetId::CHEVRON_DOWN) &&
+                 is_chev_or_mode(b.widget_id) &&
+                 b.widget_id != WidgetId::CHEVRON_UP && b.widget_id != WidgetId::CHEVRON_DOWN) ||
+                ((b.widget_id == WidgetId::CHEVRON_UP || b.widget_id == WidgetId::CHEVRON_DOWN) &&
+                 is_chev_or_mode(a.widget_id) &&
+                 a.widget_id != WidgetId::CHEVRON_UP && a.widget_id != WidgetId::CHEVRON_DOWN);
+            if (dev_vs_chrome || chev_vs_mode) {
+              const int ap = static_cast<int>(a.hit_pad);
+              const int bp = static_cast<int>(b.hit_pad);
+              const bool pxo = (a.x0 - ap <= b.x1 + bp) && (b.x0 - bp <= a.x1 + ap);
+              const bool pyo = (a.y0 - ap <= b.y1 + bp) && (b.y0 - bp <= a.y1 + ap);
+              LATTER_CHECK(!(pxo && pyo));
+            }
+          }
+        }
+      }
+    }
+
+    rem_cfg = orig_rem;
+    for (int i = 0; i < MAX_REMOTE_SLOTS; ++i) {
+      rs.remote.slot_ents[i] = orig_slots_ent[i];
+      rs.remote.slot_names[i] = orig_slots_name[i];
+    }
+    rs.remote.active_slot = orig_slot;
+    rs.remote.control_page = orig_cpage;
+  }
+  {
+    auto &rem_mut = rs.remote;
+    const uint16_t orig_caps = rem_mut.vol_caps;
+    rs.nav.remote_subpage = RemoteSubpage::VOLUME;
+    for (uint16_t caps : {static_cast<uint16_t>(kRemVolSet | kRemVolStep | kRemVolMute),
+                          static_cast<uint16_t>(kRemVolStep | kRemVolMute),
+                          static_cast<uint16_t>(kRemVolMute),
+                          static_cast<uint16_t>(0U)}) {
+      rem_mut.vol_caps = caps;
+      render_page_full_and_check(fix, PageId::REMOTE, "PageId::REMOTE volume caps");
+      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_SLIDER) != nullptr) ==
+                   ((caps & kRemVolSet) != 0U));
+      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_MUTE) != nullptr) ==
+                   ((caps & kRemVolMute) != 0U));
+      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_UP) != nullptr) ==
+                   ((caps & (kRemVolSet | kRemVolStep)) != 0U));
+    }
+    rem_mut.vol_caps = orig_caps;
+  }
+  rs.nav.remote_subpage = RemoteSubpage::DPAD;
   verify_scissor_band_isolation(fix, PageId::REMOTE, 110, 269);
 
   // 8. PageId::TOOLS (Launcher + Stopwatch, Level, Flashlight, Calculator, Dice, Coin Flip)
@@ -697,7 +882,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026112801L, "LATTER_CORE_REV must match 2026112801L");
+  static_assert(LATTER_CORE_REV == 2026112901L, "LATTER_CORE_REV must match 2026112901L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);

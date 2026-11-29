@@ -1474,6 +1474,373 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
 }
 
+void test_remote_overhaul_m3_touch_and_mode_bar() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  reset_all_v3_rev_guards();
+  latter_rpc::clear_pin_session_key();
+  auto &rs = runtime_state();
+  auto &rem = remote_state();
+  auto &prefs = persisted_prefs();
+  prefs = PersistedDevicePrefs{};
+  auto &eng = touch_engine();
+  eng.runtime().panel_is_on = true;
+  eng.runtime().usb_connected = true;
+  touch_router().clear_tap();
+
+  struct FakeOutbox {
+    std::vector<std::string> frames;
+    void publish_state(const std::string &s) { frames.push_back(s); }
+  } box;
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  latter_rpc::rpc_state().boot_id = 0xCAFEBABEU;
+  latter_rpc::bind_sensor_sink(&box);
+  auto drain_rpc = [&](uint32_t t0) {
+    uint32_t t = t0;
+    while (latter_rpc::has_pending_frames()) {
+      t += 50U;
+      latter_rpc::step_outbox_loop(t);
+    }
+  };
+
+  rem = RemoteState{};
+  rem.epoch = 1U;
+  rem.rev = 1U;
+  rem.active_slot = 0;
+  rem.configured_count = 3;
+  rem.slots_summary = "Apple TV\x1e" "remote.apple_tv\x1f"
+                      "Living Area TV\x1e" "media_player.living_tv\x1f"
+                      "Shield TV\x1e" "media_player.shield_tv";
+  rem.vol_target_name = "Sonos Arc";
+  rem.vol_pct = 40;
+  rem.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute;
+  rem.vol_muted = false;
+  rs.remote.active_slot = 0;
+  rs.remote.slot_ents[0] = "remote.apple_tv";
+  rs.remote.slot_names[0] = "Apple TV";
+  rs.remote.slot_states_on[0] = true;
+  rs.remote.slot_ents[1] = "media_player.living_tv";
+  rs.remote.slot_names[1] = "Living Area TV";
+  rs.remote.slot_states_on[1] = false;
+  rs.remote.slot_ents[2] = "media_player.shield_tv";
+  rs.remote.slot_names[2] = "Shield TV";
+  rs.remote.slot_states_on[2] = true;
+  rs.remote.vol_target_name = "Sonos Arc";
+  rs.remote.vol_pct = 40;
+  rs.remote.vol_caps = rem.vol_caps;
+  rs.remote.vol_muted = false;
+
+  // 1. uint32_t wraparound safety in TouchGestureState::should_fire_long_press
+  {
+    TouchGestureState wrap_g{};
+    wrap_g.active = true;
+    wrap_g.long_press_armed = true;
+    wrap_g.start_ms = 0xFFFFFF00U;
+    LATTER_CHECK(!wrap_g.should_fire_long_press(0xFFFFFFFFU));
+    LATTER_CHECK(wrap_g.should_fire_long_press(0x00000100U));
+  }
+
+  HostSurfaceFixture fix{};
+  auto render_remote = [&](uint32_t now_ms) {
+    frame_hits().clear();
+    fix.ctx.now_ms = now_ms;
+    dirty_band() = DirtyBandTracker{};
+    reset_clip_y_band();
+    fix.fill(0U);
+    render_active_page(fix.surf, fix.ctx);
+  };
+
+  rs.nav.display_power_state = 0;
+  rs.nav.gui_page = PageId::REMOTE;
+  rs.nav.remote_subpage = RemoteSubpage::DPAD;
+  rs.remote.active_slot = 0;
+
+  // 2. Bottom mode-bar slot inside home_zone_y (when overlapping) still arms kHitLongPress, then swipe-up home cancels it cleanly
+  render_remote(1000U);
+  const HitRegion *back_slot = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+  LATTER_CHECK(back_slot != nullptr);
+  const int hz_y = layout().home_zone_y();
+  const int sw_up_px = std::max(layout().swipe_min(), layout().flick_min()) + 12;
+  const bool overlaps_hz = (static_cast<int>(back_slot->y1) + static_cast<int>(back_slot->hit_pad) >= hz_y);
+  const int lp_test_y = overlaps_hz ? std::max(back_slot->cy(), hz_y) : back_slot->cy();
+  eng.on_touch_down(back_slot->cx(), lp_test_y, 1100U);
+  LATTER_CHECK(touch_gesture().long_press_armed);
+  LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::MODE_BAR_SLOT_BASE + 0);
+  eng.on_touch_move(back_slot->cx(), lp_test_y - sw_up_px, 1140U);
+  LATTER_CHECK(!touch_gesture().long_press_armed);
+  LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::NONE);
+  eng.on_touch_up(1170U);
+  if (overlaps_hz) {
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+  } else {
+    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE);
+    eng.on_touch_down(SCREEN_CX, hz_y, 1250U);
+    eng.on_touch_move(SCREEN_CX, hz_y - sw_up_px, 1290U);
+    eng.on_touch_up(1320U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+  }
+
+  // Return to Remote DPAD
+  rs.nav.gui_page = PageId::REMOTE;
+  rs.nav.remote_subpage = RemoteSubpage::DPAD;
+  render_remote(2000U);
+
+  // 3. D-pad 0ms touch-down + 320ms/140ms hold-to-repeat + pressed_wid highlight clear + no duplicate up-tap
+  const RemoteDpadGeom dp = compute_remote_dpad_geom(current_display_spec());
+  box.frames.clear();
+  eng.on_touch_down(dp.cx, dp.cy - dp.arr_mid, 3000U);
+  drain_rpc(3050U);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"remote_action\"") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"up\"") != std::string::npos);
+  LATTER_CHECK(touch_gesture().active);
+  LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::REMOTE_DPAD_UP);
+  LATTER_CHECK(touch_gesture().repeat_armed);
+
+  eng.tick(3319U);
+  drain_rpc(3320U);
+  LATTER_CHECK(box.frames.size() == 1U);
+
+  eng.tick(3320U);
+  drain_rpc(3350U);
+  LATTER_CHECK(box.frames.size() == 2U);
+
+  eng.tick(3459U);
+  drain_rpc(3460U);
+  LATTER_CHECK(box.frames.size() == 2U);
+
+  eng.tick(3460U);
+  drain_rpc(3480U);
+  LATTER_CHECK(box.frames.size() == 3U);
+
+  eng.on_touch_up(3490U);
+  drain_rpc(3500U);
+  LATTER_CHECK(box.frames.size() == 3U);
+  LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::NONE);
+  LATTER_CHECK(!touch_gesture().repeat_armed);
+
+  // Dragging off D-pad arrow cancels repeat and clears pressed_wid without duplicate up-fire
+  box.frames.clear();
+  eng.on_touch_down(dp.cx + dp.arr_mid, dp.cy, 4000U);
+  drain_rpc(4010U);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::REMOTE_DPAD_RIGHT);
+  eng.on_touch_move(dp.cx + dp.arr_mid + KinematicMetrics::for_ppi(LATTER_PANEL_PPI).tap_slop_px + 8, dp.cy, 4030U);
+  LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::NONE);
+  LATTER_CHECK(!touch_gesture().repeat_armed);
+  eng.on_touch_up(4060U);
+  drain_rpc(4070U);
+  LATTER_CHECK(box.frames.size() == 1U);
+
+  // 4. Option A1 slot mapping (dock_slot_count >= 5 vs == 4), mode-bar swipe paging, Power long-press & local Back
+  const bool five_plus = (layout().dock_slot_count >= 5);
+  const int pwr_slot_idx = five_plus ? 3 : 2;
+  const int vol_slot_idx = five_plus ? 4 : 3;
+  const int menu_slot_idx = five_plus ? 2 : 4;
+
+  auto find_mode_slot = [&](int g_idx) -> const HitRegion * {
+    const auto &ht = frame_hits();
+    for (uint8_t i = 0; i < ht.count; ++i) {
+      const auto &r = ht.regions[i];
+      if (r.widget_id >= WidgetId::MODE_BAR_SLOT_BASE &&
+          r.widget_id < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
+          r.param == g_idx) {
+        return &r;
+      }
+    }
+    return nullptr;
+  };
+
+  render_remote(5000U);
+  if (!five_plus) {
+    const HitRegion *mb_r = frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT);
+    LATTER_CHECK(mb_r != nullptr);
+    eng.on_touch_down(mb_r->cx(), mb_r->cy(), 5100U);
+    eng.on_touch_up(5130U);
+    render_remote(5200U);
+  }
+  const HitRegion *menu_hit = find_mode_slot(menu_slot_idx);
+  LATTER_CHECK(menu_hit != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(menu_hit->cx(), menu_hit->cy(), 5300U);
+  eng.on_touch_up(5340U);
+  drain_rpc(5350U);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"menu\"") != std::string::npos);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+
+  if (!five_plus) {
+    const HitRegion *mb_l = frame_hits().find_by_id(WidgetId::MODE_BAR_LEFT);
+    LATTER_CHECK(mb_l != nullptr);
+    eng.on_touch_down(mb_l->cx(), mb_l->cy(), 5500U);
+    eng.on_touch_up(5530U);
+    render_remote(5600U);
+  }
+
+  // Power long-press (480ms) on Power/Devices slot toggles active device power without leaving DPAD
+  const HitRegion *pwr_hit = find_mode_slot(pwr_slot_idx);
+  LATTER_CHECK(pwr_hit != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 6000U);
+  eng.tick(6490U);
+  drain_rpc(6500U);
+  eng.on_touch_up(6520U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"toggle\"") != std::string::npos);
+  LATTER_CHECK(rs.remote.action_feedback == "Power: Apple TV");
+
+  // Short-tap Power/Devices -> DEVICES; re-tap closes locally without TV Back; Back slot also closes locally
+  eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 7000U);
+  eng.on_touch_up(7040U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
+  render_remote(7100U);
+  const HitRegion *pwr_hit_dev = find_mode_slot(pwr_slot_idx);
+  LATTER_CHECK(pwr_hit_dev != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(pwr_hit_dev->cx(), pwr_hit_dev->cy(), 7200U);
+  eng.on_touch_up(7240U);
+  drain_rpc(7250U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(box.frames.empty());
+
+  render_remote(7400U);
+  pwr_hit = find_mode_slot(pwr_slot_idx);
+  LATTER_CHECK(pwr_hit != nullptr);
+  eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 7500U);
+  eng.on_touch_up(7540U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
+  render_remote(7600U);
+  const HitRegion *dev_back = find_mode_slot(0);
+  LATTER_CHECK(dev_back != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(dev_back->cx(), dev_back->cy(), 7700U);
+  eng.on_touch_up(7740U);
+  drain_rpc(7750U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(box.frames.empty());
+
+  // DEVICES: REMOTE_SEC_PWR toggles power and stays; REMOTE_SLOT_CARD switches active slot and returns to DPAD
+  render_remote(7900U);
+  pwr_hit = find_mode_slot(pwr_slot_idx);
+  LATTER_CHECK(pwr_hit != nullptr);
+  eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 8000U);
+  eng.on_touch_up(8040U);
+  render_remote(8100U);
+  const HitRegion *sec_pwr_1 = frame_hits().find_by_id(WidgetId::REMOTE_SEC_PWR + 1);
+  LATTER_CHECK(sec_pwr_1 != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(sec_pwr_1->cx(), sec_pwr_1->cy(), 8200U);
+  eng.on_touch_up(8240U);
+  drain_rpc(8250U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"toggle\"") != std::string::npos);
+
+  const HitRegion *card_1 = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_CARD + 1);
+  LATTER_CHECK(card_1 != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(card_1->cx(), card_1->cy(), 8500U);
+  eng.on_touch_up(8540U);
+  drain_rpc(8550U);
+  LATTER_CHECK(rs.remote.active_slot == 1);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"select_slot\"") != std::string::npos);
+
+  // 5. VOLUME subpage: 120ms slider drag throttle + release flush + step/mute/target-hdr + 5000ms auto-return
+  render_remote(9000U);
+  const HitRegion *vol_hit = find_mode_slot(vol_slot_idx);
+  LATTER_CHECK(vol_hit != nullptr);
+  eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), 9100U);
+  eng.on_touch_up(9140U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  render_remote(9200U);
+
+  const HitRegion *slider = frame_hits().find_by_id(WidgetId::REMOTE_VOL_SLIDER);
+  LATTER_CHECK(slider != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(slider->cx(), slider->cy(), 9300U);
+  eng.on_touch_move(slider->cx(), slider->y0 + 2, 9350U);   // throttled (<120ms)
+  eng.on_touch_move(slider->cx(), slider->y0 + 1, 9430U);   // >=120ms emits intermediate set_volume
+  drain_rpc(9440U);
+  LATTER_CHECK(box.frames.size() == 1U);
+  eng.on_touch_move(slider->cx(), slider->y0, 9460U);       // throttled (<120ms)
+  eng.on_touch_up(9470U);                                   // unconditional release flush
+  drain_rpc(9480U);
+  LATTER_CHECK(box.frames.size() == 2U);
+  LATTER_CHECK(box.frames.back().find("\"volume_set\"") != std::string::npos);
+  LATTER_CHECK(remote_target_vol_pct() == 100);
+
+  // 5b. now_ms == 0U drag throttle starts at exact 0U (119U throttled, 120U fires)
+  // Simulate 32-bit millis() wraparound after prior wake at 0xFFFFF000U
+  last_screen_wake_ms() = 0xFFFFF000U;
+  box.frames.clear();
+  eng.on_touch_down(slider->cx(), slider->cy(), 0U);
+  eng.on_touch_move(slider->cx(), slider->y0 + 3, 119U);
+  drain_rpc(119U);
+  LATTER_CHECK(box.frames.empty());
+  eng.on_touch_move(slider->cx(), slider->y0 + 2, 120U);
+  drain_rpc(120U);
+  LATTER_CHECK(box.frames.size() == 1U);
+  eng.on_touch_up(130U);
+  drain_rpc(140U);
+  LATTER_CHECK(box.frames.size() == 2U);
+
+  // 5c. DPAD top-rim touch-down fires REMOTE_DPAD_UP and is never stolen by REMOTE_SLOT_PILL
+  rs.nav.remote_subpage = RemoteSubpage::DPAD;
+  render_remote(200U);
+  box.frames.clear();
+  eng.on_touch_down(dp.cx, dp.cy - (dp.r_out + dp.outer_pad), 300U);
+  drain_rpc(310U);
+  LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::REMOTE_DPAD_UP);
+  LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"up\"") != std::string::npos);
+  eng.on_touch_up(330U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+
+  // Restore VOLUME subpage and pre-wrap wake/activity timestamps before mute & auto-return checks
+  last_screen_wake_ms() = 0U;
+  rs.nav.remote_subpage = RemoteSubpage::VOLUME;
+  rs.remote.vol_subpage_enter_ms = 9470U;
+  render_remote(9500U);
+
+  const HitRegion *mute_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_MUTE);
+  LATTER_CHECK(mute_hit != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(mute_hit->cx(), mute_hit->cy(), 9700U);
+  eng.on_touch_up(9730U);
+  drain_rpc(9740U);
+  LATTER_CHECK(box.frames.size() == 1U &&
+               box.frames[0].find("\"action\":\"volume_mute\"") != std::string::npos &&
+               box.frames[0].find("\"command\":\"mute\"") == std::string::npos);
+
+  const uint32_t enter_t = rs.remote.vol_subpage_enter_ms;
+  eng.tick(enter_t + 4999U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  eng.tick(enter_t + 5000U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+
+  // Re-open VOLUME and tap REMOTE_VOL_TARGET_HDR -> jumps to DEVICES
+  render_remote(enter_t + 5100U);
+  vol_hit = find_mode_slot(vol_slot_idx);
+  LATTER_CHECK(vol_hit != nullptr);
+  eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), enter_t + 5300U);
+  eng.on_touch_up(enter_t + 5340U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  render_remote(enter_t + 5400U);
+  const HitRegion *hdr_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_TARGET_HDR);
+  LATTER_CHECK(hdr_hit != nullptr);
+  eng.on_touch_down(hdr_hit->cx(), hdr_hit->cy(), enter_t + 5600U);
+  eng.on_touch_up(enter_t + 5640U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
+
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  reset_runtime_state();
+  touch_gesture() = TouchGestureState{};
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -1486,6 +1853,7 @@ void run_touch_engine_tests() {
   test_home_screen_customizability_and_settings();
   test_phase1_touch_unification_and_bugfixes();
   test_area_light_inspector_color_sync_and_wheel_dispatch();
+  test_remote_overhaul_m3_touch_and_mode_bar();
 }
 
 }  // namespace latter_test

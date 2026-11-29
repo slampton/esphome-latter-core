@@ -499,6 +499,34 @@
           "cpp_enum": "SLOTS_SUMMARY",
           "type": "records",
           "description": "0x1E-joined index|label|entity_id|kind|area_id|state remote records (configured slots only, up to 10; index is the 1-based slot; kind is remote or media_player, the domain of entity_id)"
+        },
+        {
+          "index": 6,
+          "name": "vol_target_name",
+          "cpp_enum": "VOL_TARGET_NAME",
+          "type": "string",
+          "description": "Friendly name of the resolved volume target for the active remote slot (override target if active, else active device); empty when unassigned"
+        },
+        {
+          "index": 7,
+          "name": "vol_pct",
+          "cpp_enum": "VOL_PCT",
+          "type": "u16",
+          "description": "Resolved remote volume target percentage (0..100); empty when unknown or unsupported"
+        },
+        {
+          "index": 8,
+          "name": "vol_muted",
+          "cpp_enum": "VOL_MUTED",
+          "type": "bool",
+          "description": "1 if the resolved remote volume target is muted, else 0"
+        },
+        {
+          "index": 9,
+          "name": "vol_caps",
+          "cpp_enum": "VOL_CAPS",
+          "type": "u16",
+          "description": "Resolved remote volume capability bitmask (1=volume_set, 2=volume_step, 4=volume_mute, 8=has_level)"
         }
       ]
     },
@@ -1855,7 +1883,8 @@
         "slot",
         "action",
         "command",
-        "hold_secs"
+        "hold_secs",
+        "volume_level"
       ]
     },
     "calendar_fetch": {

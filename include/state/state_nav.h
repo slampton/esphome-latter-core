@@ -163,6 +163,13 @@ struct VoiceSessionState {
 };
 
 
+namespace RemoteSubpage {
+static constexpr int DPAD = 0;
+static constexpr int DEVICES = 1;
+static constexpr int VOLUME = 2;
+}  // namespace RemoteSubpage
+
+
 struct NavRuntimeState {
   int gui_page = 1;
   int home_subpage = 0;

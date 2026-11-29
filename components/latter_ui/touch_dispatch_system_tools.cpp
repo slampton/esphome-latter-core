@@ -25,7 +25,57 @@ namespace latter_ui {
 using namespace latter_core;
 using namespace touch_detail;
 
+int &remote_mode_bar_win_start() noexcept;
+void remote_dpad_feedback_dirty_band(int &out_y0, int &out_y1) noexcept;
+void remote_dpad_ring_dirty_band(int &out_y0, int &out_y1) noexcept;
+void remote_volume_dirty_band(int &out_y0, int &out_y1) noexcept;
+void arm_remote_dpad_repeat_timeout() noexcept;
+void note_remote_vol_slider_down(uint32_t now_ms) noexcept;
+
 namespace {
+
+enum class RemModeSlot : uint8_t {
+  BACK = 0,
+  HOME = 1,
+  MENU = 2,
+  DEVICES = 3,
+  VOLUME = 4,
+};
+
+inline RemModeSlot map_remote_mode_bar_slot(int global_idx, int dock_slot_count) noexcept {
+  if (dock_slot_count >= 5) {
+    switch (global_idx) {
+      case 0: return RemModeSlot::BACK;
+      case 1: return RemModeSlot::HOME;
+      case 2: return RemModeSlot::MENU;
+      case 3: return RemModeSlot::DEVICES;
+      case 4:
+      default: return RemModeSlot::VOLUME;
+    }
+  }
+  switch (global_idx) {
+    case 0: return RemModeSlot::BACK;
+    case 1: return RemModeSlot::HOME;
+    case 2: return RemModeSlot::DEVICES;
+    case 3: return RemModeSlot::VOLUME;
+    case 4:
+    default: return RemModeSlot::MENU;
+  }
+}
+
+inline void schedule_remote_feedback_band(const UiTouchRuntime &rt) noexcept {
+  int fy0 = 0, fy1 = SCREEN_H - 1;
+  remote_dpad_feedback_dirty_band(fy0, fy1);
+  rt.schedule_band_disp(fy0, fy1);
+}
+
+inline void schedule_remote_dpad_and_feedback_band(const UiTouchRuntime &rt) noexcept {
+  int fy0 = 0, fy1 = SCREEN_H - 1;
+  int ry0 = 0, ry1 = SCREEN_H - 1;
+  remote_dpad_feedback_dirty_band(fy0, fy1);
+  remote_dpad_ring_dirty_band(ry0, ry1);
+  rt.schedule_band_disp(std::min(fy0, ry0), std::max(fy1, ry1));
+}
 
 inline void do_save_custom_color_to_latter() {
   save_persisted_prefs();
@@ -68,6 +118,7 @@ int TouchGestureEngine::remote_key_for_widget_(uint16_t wid) noexcept {
     case WidgetId::REMOTE_NAV_HOME:   return 6;
     case WidgetId::REMOTE_VOL_UP:     return 7;
     case WidgetId::REMOTE_VOL_DOWN:   return 8;
+    case WidgetId::REMOTE_MENU:       return 10;
     default: return -1;
   }
 }
@@ -78,16 +129,16 @@ void TouchGestureEngine::do_remote_send_key_(int key_idx, int target_slot, bool 
                                            : resolve_active_remote_slot(target_slot);
   const int slot_1based = res_slot + 1;
 
-  static constexpr const char *kCanonicalCmds[10] = {
+  static constexpr const char *kCanonicalCmds[11] = {
       "up", "down", "left", "right", "select",
-      "back", "home", "volume_up", "volume_down", "toggle"};
-  static constexpr const char *kFeedback[10] = {
+      "back", "home", "volume_up", "volume_down", "toggle", "menu"};
+  static constexpr const char *kFeedback[11] = {
       "Up", "Down", "Left", "Right", "Select",
-      "Back", "Home", "Vol +", "Vol -", "Toggle Power"};
-  static constexpr const char *kHoldFeedback[10] = {
+      "Back", "Home", "Vol +", "Vol -", "Toggle Power", "Menu"};
+  static constexpr const char *kHoldFeedback[11] = {
       "Hold Up", "Hold Down", "Hold Left", "Hold Right", "Hold OK",
-      "Hold Back", "Hold Home", "Vol +", "Vol -", "Toggle Power"};
-  const int k = (key_idx >= 0 && key_idx < 10) ? key_idx : 0;
+      "Hold Back", "Hold Home", "Vol +", "Vol -", "Toggle Power", "Hold Menu"};
+  const int k = (key_idx >= 0 && key_idx < 11) ? key_idx : 0;
   const char *act = long_press
                         ? "long_press"
                         : ((k == 7) ? "volume_up"
@@ -337,21 +388,34 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
   }
 
   if (rs.nav.gui_page == PageId::REMOTE) {
-    if (rs.nav.remote_subpage == 1) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        rs.remote.action_feedback.clear();
-        rs.nav.remote_subpage = 0;
-        if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) return true;
-        mark_dirty_full();
-        rt.schedule_disp();
-        return true;
+    const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
+    rs.remote.active_slot = act_slot;
+
+    if (hit != nullptr && (hit->flags & kHitLongPress) != 0U) {
+      gest.arm_long_press(wid, hit->param);
+      gest.pressed_wid = wid;
+      schedule_core_timeout(kTimeoutTouchLongPressId, kinematics::kLongPressHoldMs, []() {
+        touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
+      });
+      if (wid == WidgetId::REMOTE_DPAD_OK) {
+        int ry0 = 0, ry1 = SCREEN_H - 1;
+        remote_dpad_ring_dirty_band(ry0, ry1);
+        rt.schedule_band_disp(ry0, ry1);
+      } else {
+        rt.schedule_band_disp(std::max(0, static_cast<int>(hit->y0) - 6),
+                              std::min(SCREEN_H - 1, static_cast<int>(hit->y1) + 6));
       }
+      return true;
+    }
+
+    if (rs.nav.remote_subpage == RemoteSubpage::DEVICES) {
       if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
           touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
         gest.active = false;
         int valid_slots[MAX_REMOTE_SLOTS] = {0};
         const int valid_count = collect_configured_remote_slots(valid_slots);
-        const int total_pages = std::max(1, (valid_count + 3) / 4);
+        const int per_pg = std::clamp(ly.peer_list_rows - 1, 3, 4);
+        const int total_pages = std::max(1, (valid_count + per_pg - 1) / per_pg);
         const int next_pg = std::clamp(
             remote_control_page() + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, total_pages - 1);
         if (next_pg != remote_control_page()) {
@@ -362,45 +426,36 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
       return true;
     }
 
-    const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
-    rs.remote.active_slot = act_slot;
-
-    if (wid == WidgetId::REMOTE_SLOT_PILL) {
-      if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        gest.active = false;
-        rs.remote.action_feedback.clear();
-        rs.nav.remote_subpage = 1;
-        mark_dirty_full();
-        rt.schedule_disp();
+    if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+      if (wid == WidgetId::REMOTE_VOL_SLIDER) {
+        rs.remote.vol_subpage_enter_ms = (now_ms == 0U) ? 1U : now_ms;
+        note_remote_vol_slider_down(now_ms);
       }
       return true;
     }
 
-    if (hit != nullptr && (hit->flags & kHitLongPress) != 0U) {
-      gest.arm_long_press(wid, hit->param);
-      schedule_core_timeout(kTimeoutTouchLongPressId, kinematics::kLongPressHoldMs, []() {
-        touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
-      });
-      rt.schedule_band_disp(std::max(0, static_cast<int>(hit->y0) - 6),
-                            std::min(SCREEN_H - 1, static_cast<int>(hit->y1) + 6));
-      return true;
-    }
-
+    // RemoteSubpage::DPAD — 0 ms arrow press + pressed highlight + 320/140 ms repeat
     uint16_t eff_wid = wid;
     uint32_t eff_tkey = tkey;
-    if (eff_wid == WidgetId::NONE) {
-      const RemoteDpadGeom dp = compute_remote_dpad_geom(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-      eff_wid = resolve_remote_dpad_widget(tx, ty, dp);
-      if (eff_wid != WidgetId::NONE) {
+    if (eff_wid == WidgetId::NONE ||
+        (eff_wid == WidgetId::REMOTE_SLOT_PILL && (hit == nullptr || !hit->contains(tx, ty)))) {
+      const RemoteDpadGeom dp = compute_remote_dpad_geom(current_display_spec());
+      const uint16_t dpad_wid = resolve_remote_dpad_widget(tx, ty, dp);
+      if (dpad_wid != WidgetId::NONE) {
+        eff_wid = dpad_wid;
         eff_tkey = make_tap_target_key(rs.nav.gui_page, eff_wid, 0);
       }
     }
 
-    const int remote_key = TouchGestureEngine::remote_key_for_widget_(eff_wid);
-    if (remote_key >= 0 && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, eff_tkey)) {
-      gest.active = false;
-      TouchGestureEngine::do_remote_send_key_(remote_key, act_slot, false, now_ms);
-      rt.schedule_band_disp(0, std::min(SCREEN_H - 1, ly.hdr_y + dp_px(24)));
+    if (eff_wid >= WidgetId::REMOTE_DPAD_UP && eff_wid <= WidgetId::REMOTE_DPAD_RIGHT) {
+      const int remote_key = TouchGestureEngine::remote_key_for_widget_(eff_wid);
+      gest.pressed_wid = eff_wid;
+      gest.arm_repeat(eff_wid);
+      arm_remote_dpad_repeat_timeout();
+      if (remote_key >= 0 && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, eff_tkey)) {
+        TouchGestureEngine::do_remote_send_key_(remote_key, act_slot, false, now_ms);
+      }
+      schedule_remote_dpad_and_feedback_band(rt);
     }
     return true;
   }
@@ -722,29 +777,186 @@ bool TouchGestureEngine::handle_tap_system_tools_(
   }
 
   if (rs.nav.gui_page == PageId::REMOTE) {
-    if (rs.nav.remote_subpage == 0) {
-      const int remote_key = TouchGestureEngine::remote_key_for_widget_(wid);
-      if (remote_key >= 0 && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
-        rs.remote.active_slot = act_slot;
-        TouchGestureEngine::do_remote_send_key_(remote_key, act_slot, false, now_rel);
-        rt_.schedule_band_disp(0, std::min(SCREEN_H - 1, layout().hdr_y + dp_px(24)));
+    const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
+    rs.remote.active_slot = act_slot;
+    const auto return_to_dpad = [&]() {
+      rs.nav.remote_subpage = RemoteSubpage::DPAD;
+      rs.remote.vol_subpage_enter_ms = 0U;
+      const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
+      if (vis_cap < 5) {
+        remote_mode_bar_win_start() = 0;
+      } else {
+        remote_mode_bar_win_start() =
+            get_mode_bar_start_index(5, remote_mode_bar_win_start(), vis_cap);
       }
-    } else if (rs.nav.remote_subpage == 1) {
+      mode_bar_anim().snap(remote_mode_bar_win_start(), -1);
+      mark_dirty_full();
+      rt_.schedule_disp();
+    };
+
+    if (wid == WidgetId::MODE_BAR_LEFT || wid == WidgetId::MODE_BAR_RIGHT) {
+      if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
+        if (step_mode_bar_window_page(remote_mode_bar_win_start(),
+                                      (wid == WidgetId::MODE_BAR_RIGHT) ? 1 : -1,
+                                      5, vis_cap)) {
+          if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+            rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
+          }
+          rt_.schedule_disp();
+        }
+      }
+      return true;
+    }
+
+    if (hit != nullptr &&
+        wid >= WidgetId::MODE_BAR_SLOT_BASE &&
+        wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) {
+      const RemModeSlot slot_kind = map_remote_mode_bar_slot(hit->param, layout().dock_slot_count);
+      switch (slot_kind) {
+        case RemModeSlot::BACK:
+          if (rs.nav.remote_subpage != RemoteSubpage::DPAD) {
+            if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+              return_to_dpad();
+            }
+          } else if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+            TouchGestureEngine::do_remote_send_key_(5, act_slot, false, now_rel);
+            schedule_remote_feedback_band(rt_);
+          }
+          break;
+        case RemModeSlot::HOME:
+          if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+            TouchGestureEngine::do_remote_send_key_(6, act_slot, false, now_rel);
+            if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+              rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
+              rt_.schedule_disp();
+            } else if (rs.nav.remote_subpage == RemoteSubpage::DPAD) {
+              schedule_remote_feedback_band(rt_);
+            } else {
+              rt_.schedule_disp();
+            }
+          }
+          break;
+        case RemModeSlot::MENU:
+          if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+            TouchGestureEngine::do_remote_send_key_(10, act_slot, false, now_rel);
+            if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+              rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
+              rt_.schedule_disp();
+            } else if (rs.nav.remote_subpage == RemoteSubpage::DPAD) {
+              schedule_remote_feedback_band(rt_);
+            } else {
+              rt_.schedule_disp();
+            }
+          }
+          break;
+        case RemModeSlot::DEVICES:
+          if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+            if (rs.nav.remote_subpage == RemoteSubpage::DEVICES) {
+              return_to_dpad();
+            } else {
+              rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+              rs.remote.vol_subpage_enter_ms = 0U;
+              rs.remote.action_feedback.clear();
+              mark_dirty_full();
+              rt_.schedule_disp();
+            }
+          }
+          break;
+        case RemModeSlot::VOLUME:
+          if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+            if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+              return_to_dpad();
+            } else {
+              rs.nav.remote_subpage = RemoteSubpage::VOLUME;
+              rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
+              rs.remote.action_feedback.clear();
+              mark_dirty_full();
+              rt_.schedule_disp();
+            }
+          }
+          break;
+      }
+      return true;
+    }
+
+    if (rs.nav.remote_subpage == RemoteSubpage::DPAD) {
+      if (wid == WidgetId::REMOTE_SLOT_PILL &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+        rs.remote.vol_subpage_enter_ms = 0U;
+        rs.remote.action_feedback.clear();
+        mark_dirty_full();
+        rt_.schedule_disp();
+      } else if (wid == WidgetId::REMOTE_DPAD_OK &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        TouchGestureEngine::do_remote_send_key_(4, act_slot, false, now_rel);
+        schedule_remote_feedback_band(rt_);
+      }
+    } else if (rs.nav.remote_subpage == RemoteSubpage::DEVICES) {
       if (wid == WidgetId::REMOTE_PRIMARY_PWR &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         TouchGestureEngine::do_remote_send_key_(9, -1, false, now_rel);
         rt_.schedule_disp();
-      } else if (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 4 &&
+      } else if (hit != nullptr &&
+                 wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 4 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         TouchGestureEngine::do_remote_send_key_(9, hit->param, false, now_rel);
         rt_.schedule_disp();
-      } else if (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 4 &&
+      } else if (hit != nullptr &&
+                 wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 4 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         rs.remote.active_slot = hit->param;
         rs.remote.action_feedback.clear();
-        rs.nav.remote_subpage = 0;
         do_remote_select_slot(hit->param + 1);
+        return_to_dpad();
+      }
+    } else if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+      if (wid == WidgetId::REMOTE_VOL_TARGET_HDR &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+        rs.remote.vol_subpage_enter_ms = 0U;
+        rs.remote.action_feedback.clear();
+        mark_dirty_full();
+        rt_.schedule_disp();
+      } else if ((wid == WidgetId::REMOTE_VOL_UP || wid == WidgetId::REMOTE_VOL_DOWN) &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
+        const uint16_t caps = remote_vol_caps();
+        const int dir = (wid == WidgetId::REMOTE_VOL_UP) ? 1 : -1;
+        if ((caps & kRemVolSet) != 0U && remote_target_vol_pct() >= 0) {
+          const int step_sz = std::clamp(static_cast<int>(std::round(rt_.num_val(UiNumberId::VOLUME_STEP_SIZE))), 1, 10);
+          const int next_pct = std::clamp(remote_target_vol_pct() + dir * step_sz, 0, 100);
+          const bool was_muted = remote_vol_muted();
+          set_remote_local_volume(next_pct, now_rel);
+          if (was_muted && dir > 0 && next_pct > 0) {
+            set_remote_local_mute(false, now_rel);
+          }
+          if (!remote_state().slots_summary.empty()) {
+            latter_core::emit_remote_action(act_slot + 1, "volume_set", "", nullptr, 0.0f, next_pct);
+          }
+          if (!was_muted) {
+            int vy0 = 0, vy1 = SCREEN_H - 1;
+            remote_volume_dirty_band(vy0, vy1);
+            rt_.schedule_band_disp(vy0, vy1);
+          } else {
+            mark_dirty_full();
+            rt_.schedule_disp();
+          }
+        } else {
+          TouchGestureEngine::do_remote_send_key_((dir > 0) ? 7 : 8, act_slot, false, now_rel);
+          int vy0 = 0, vy1 = SCREEN_H - 1;
+          remote_volume_dirty_band(vy0, vy1);
+          rt_.schedule_band_disp(vy0, vy1);
+        }
+      } else if (wid == WidgetId::REMOTE_VOL_MUTE &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
+        const bool next_m = !remote_vol_muted();
+        set_remote_local_mute(next_m, now_rel);
+        if (!remote_state().slots_summary.empty()) {
+          latter_core::emit_remote_action(act_slot + 1, "volume_mute");
+        }
         mark_dirty_full();
         rt_.schedule_disp();
       }

@@ -434,15 +434,16 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
                                   int vis_count, int active_vis_idx, bool has_left_arrow,
                                   bool has_right_arrow, int total_count, int active_global_idx,
                                   UiColor theme_primary, UiColor col_white,
-                                  int explicit_win_start) {
+                                  int explicit_win_start, uint32_t long_press_mask,
+                                  uint32_t now_ms) {
   if (vis_count <= 0 || win_xs == nullptr) return;
 
-  const uint32_t now_ms = hal_millis_now();
+  const uint32_t eff_now = (now_ms != 0U) ? now_ms : hal_millis_now();
   const int win_start_idx = (explicit_win_start >= 0)
                                 ? explicit_win_start
                                 : ((active_vis_idx >= 0) ? (active_global_idx - active_vis_idx) : 0);
-  const float anim_start = mode_bar_anim().step_window(win_start_idx, now_ms);
-  const float anim_active = mode_bar_anim().step_active(active_global_idx, now_ms);
+  const float anim_start = mode_bar_anim().step_window(win_start_idx, eff_now);
+  const float anim_active = mode_bar_anim().step_active(active_global_idx, eff_now);
 
   const int by = layout().app_dock_y;
   const int dr = layout().dock_r;
@@ -457,7 +458,9 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
   render_glass_card(it, tx0, by - r_track, tw, th, r_track, kChromeGlassTint, -1, GlassVariant::Clear);
 
   const float rel_active = anim_active - anim_start;
-  if (rel_active >= -0.55f && rel_active <= static_cast<float>(vis_count - 1) + 0.55f) {
+  if (anim_active >= 0.0f &&
+      rel_active >= -0.55f &&
+      rel_active <= static_cast<float>(vis_count - 1) + 0.55f) {
     const int abx = left_cx + static_cast<int>(std::round(rel_active * static_cast<float>(stride)));
     if (abx >= left_cx - dp_px(16) && abx <= right_cx + dp_px(16)) {
       float ring_alpha = 1.0f;
@@ -481,10 +484,15 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
 
   const int mode_pad = std::max(dp_px(8), layout().dock_hit_r() - dr);
   for (int i = 0; i < vis_count && i < kMaxDockSlots; i++) {
+    const int g_idx = win_start_idx + i;
+    uint8_t flags = kHitTap | kHitFocusSlot | kHitFocusCircle;
+    if (g_idx >= 0 && g_idx < 32 && (long_press_mask & (1U << g_idx)) != 0U) {
+      flags |= kHitLongPress;
+    }
     frame_hits().add_circle(win_xs[i], by, dr,
                             static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + i),
-                            kHitTap | kHitFocusSlot | kHitFocusCircle,
-                            static_cast<int16_t>(win_start_idx + i),
+                            flags,
+                            static_cast<int16_t>(g_idx),
                             mode_pad);
   }
 
@@ -669,7 +677,8 @@ namespace ui {
 void mode_bar(Rgb565Surface &it, int cx,
               int total_count, int active_global_idx, int win_start,
               UiColor theme_primary, UiColor col_white,
-              ModeBarDrawIconFn draw_icon_fn, void *user_ctx) {
+              ModeBarDrawIconFn draw_icon_fn, void *user_ctx,
+              uint32_t long_press_mask, uint32_t now_ms) {
   if (total_count <= 0) return;
   const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
   const int start_idx = get_mode_bar_start_index(total_count, win_start, vis_cap);
@@ -687,15 +696,21 @@ void mode_bar(Rgb565Surface &it, int cx,
           : -1;
   render_in_app_mode_bar_track(it, cx, win_xs, vis_count, active_vis_idx,
                                has_l, has_r, total_count, active_global_idx,
-                               theme_primary, col_white, start_idx);
+                               theme_primary, col_white, start_idx,
+                               long_press_mask, now_ms);
 
   if (draw_icon_fn == nullptr) return;
   const int by = layout().app_dock_y;
-  const int ir = dock_icon_r(layout().dock_r);
+  const int dr = layout().dock_r;
+  const int ir = dock_icon_r(dr);
   const int left_cx = win_xs[0];
   const int right_cx = win_xs[vis_count - 1];
   const int stride = get_dock_slot_stride(win_xs, vis_count);
   const float anim_start = mode_bar_anim().cur_start;
+  const auto &gest = touch_gesture();
+  const uint32_t hold_now =
+      (now_ms != 0U) ? now_ms
+                     : ((hal_millis_now() != 0U) ? hal_millis_now() : gest.last_touch_ms);
 
   for (int g_idx = 0; g_idx < total_count; ++g_idx) {
     const float rel_slot = static_cast<float>(g_idx) - anim_start;
@@ -703,7 +718,7 @@ void mode_bar(Rgb565Surface &it, int cx,
     const int bx = left_cx + static_cast<int>(std::lround(rel_slot * static_cast<float>(stride)));
     if (bx < left_cx - dp_px(16) || bx > right_cx + dp_px(16)) continue;
 
-    const bool is_act = (g_idx == active_global_idx);
+    const bool is_act = (active_global_idx >= 0 && g_idx == active_global_idx);
     const UiColor raw_c = is_act ? theme_primary : col_white;
     float alpha = 1.0f;
     if (rel_slot < 0.0f) {
@@ -714,6 +729,30 @@ void mode_bar(Rgb565Surface &it, int cx,
     const int alpha_q8 = std::clamp(static_cast<int>(std::lround(alpha * 256.0f)), 0, 256);
     const UiColor fg_c = mix_color_q8(kChromeBarTrack, raw_c, alpha_q8);
     draw_icon_fn(it, g_idx, bx, by, ir, fg_c, (alpha > 0.65f), user_ctx);
+
+    const bool slot_held =
+        gest.active &&
+        gest.long_press_wid >= WidgetId::MODE_BAR_SLOT_BASE &&
+        gest.long_press_wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
+        gest.long_press_param == g_idx &&
+        (gest.long_press_armed || gest.long_press_fired);
+    if (slot_held) {
+      const float rim_thick = std::max(2.0f, dp_f(2.5f));
+      const int base_alpha = std::clamp(static_cast<int>(std::lround(96.0f * alpha)), 0, 255);
+      draw_aa_ring(it, static_cast<float>(bx), static_cast<float>(by),
+                   static_cast<float>(dr), rim_thick, theme_primary, base_alpha);
+      const uint32_t diff = static_cast<uint32_t>(hold_now - gest.start_ms);
+      const uint32_t elapsed = (diff < 0x80000000U) ? diff : 0U;
+      const float prog = gest.long_press_fired
+                             ? 1.0f
+                             : std::clamp(static_cast<float>(elapsed) /
+                                              static_cast<float>(kinematics::kLongPressHoldMs),
+                                          0.0f, 1.0f);
+      const int arc_alpha = std::clamp(static_cast<int>(std::lround(240.0f * alpha)), 0, 255);
+      const UiColor arc_col = gest.long_press_fired ? col_white : theme_primary;
+      draw_aa_arc(it, static_cast<float>(bx), static_cast<float>(by),
+                  static_cast<float>(dr), rim_thick, prog, arc_col, arc_alpha);
+    }
   }
 }
 
@@ -864,6 +903,45 @@ void draw_aa_ring(Rgb565Surface &it, float cx, float cy, float r, float thick, U
       const float dist = std::sqrt(dx * dx + dy2);
       const float cov = half_t + 0.5f - std::fabs(dist - r);
       if (cov > 0.0f) {
+        const int a = (cov >= 1.0f) ? alpha_max
+                                    : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
+        fast_pixel_blend(it, px, py, col, a);
+      }
+    }
+  }
+}
+
+void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r, float thick,
+                 float prog, UiColor col, int alpha_max) {
+  if (!(r > 0.25f) || !(thick > 0.05f) || !(prog > 0.002f) || alpha_max <= 0 ||
+      std::isnan(cx) || std::isnan(cy)) {
+    return;
+  }
+  if (prog >= 0.995f) {
+    draw_aa_ring(it, cx, cy, r, thick, col, alpha_max);
+    return;
+  }
+  const float half_t = 0.5f * thick;
+  const float pad = r + half_t + 1.0f;
+  const int min_y = std::max(clip_y0(), static_cast<int>(std::floor(cy - pad)));
+  const int max_y = std::min(clip_y1(), static_cast<int>(std::ceil(cy + pad)));
+  if (min_y > max_y) return;
+  const int min_x = std::max(0, static_cast<int>(std::floor(cx - pad)));
+  const int max_x = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(cx + pad)));
+  if (min_x > max_x) return;
+
+  const float theta = std::clamp(prog, 0.0f, 1.0f) * (2.0f * PI_F);
+  for (int py = min_y; py <= max_y; ++py) {
+    const float dy = (static_cast<float>(py) + 0.5f) - cy;
+    const float dy2 = dy * dy;
+    for (int px = min_x; px <= max_x; ++px) {
+      const float dx = (static_cast<float>(px) + 0.5f) - cx;
+      const float dist = std::sqrt(dx * dx + dy2);
+      const float cov = half_t + 0.5f - std::fabs(dist - r);
+      if (cov > 0.0f) {
+        float ang = std::atan2(dx, -dy);
+        if (ang < 0.0f) ang += 2.0f * PI_F;
+        if (ang > theta) continue;
         const int a = (cov >= 1.0f) ? alpha_max
                                     : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
         fast_pixel_blend(it, px, py, col, a);

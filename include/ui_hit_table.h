@@ -146,11 +146,16 @@ struct TouchGestureState {
   int start_context = 0;
   uint16_t long_press_wid = 0;
   int16_t long_press_param = 0;
+  uint16_t pressed_wid = 0;
+  uint16_t repeat_wid = 0;
+  uint32_t last_repeat_ms = 0;
   bool active = false;
   bool swipe_committed = false;
   bool tap_cancelled = false;
   bool long_press_armed = false;
   bool long_press_fired = false;
+  bool repeat_armed = false;
+  bool repeat_fired = false;
   GestureAxisLock axis_lock = GestureAxisLock::None;
 
   void begin(int tx, int ty, uint32_t now_ms, int page_id, int ctx_id) noexcept {
@@ -166,11 +171,16 @@ struct TouchGestureState {
     start_context = ctx_id;
     long_press_wid = 0;
     long_press_param = 0;
+    pressed_wid = 0;
+    repeat_wid = 0;
+    last_repeat_ms = 0;
     active = true;
     swipe_committed = false;
     tap_cancelled = false;
     long_press_armed = false;
     long_press_fired = false;
+    repeat_armed = false;
+    repeat_fired = false;
     axis_lock = GestureAxisLock::None;
   }
 
@@ -182,14 +192,47 @@ struct TouchGestureState {
   }
 
   bool should_fire_long_press(uint32_t now_ms) const noexcept {
-    return active && long_press_armed && !long_press_fired && !tap_cancelled && !swipe_committed &&
-           (now_ms >= start_ms) && ((now_ms - start_ms) >= kinematics::kLongPressHoldMs);
+    if (!active || !long_press_armed || long_press_fired || tap_cancelled || swipe_committed) {
+      return false;
+    }
+    const uint32_t elapsed = static_cast<uint32_t>(now_ms - start_ms);
+    return (elapsed < 0x80000000U) && (elapsed >= kinematics::kLongPressHoldMs);
   }
 
   void mark_long_press_fired() noexcept {
     long_press_fired = true;
     long_press_armed = false;
     tap_cancelled = true;
+  }
+
+  void arm_repeat(uint16_t wid) noexcept {
+    repeat_wid = wid;
+    last_repeat_ms = 0U;
+    repeat_armed = (wid != 0U);
+    repeat_fired = false;
+  }
+
+  void clear_repeat() noexcept {
+    repeat_wid = 0U;
+    last_repeat_ms = 0U;
+    repeat_armed = false;
+    repeat_fired = false;
+  }
+
+  bool should_fire_repeat(uint32_t now_ms, uint32_t initial_delay_ms,
+                          uint32_t interval_ms) const noexcept {
+    if (!active || !repeat_armed || tap_cancelled || swipe_committed || repeat_wid == 0U) {
+      return false;
+    }
+    const uint32_t anchor = repeat_fired ? last_repeat_ms : start_ms;
+    const uint32_t thresh = repeat_fired ? interval_ms : initial_delay_ms;
+    const uint32_t elapsed = static_cast<uint32_t>(now_ms - anchor);
+    return (elapsed < 0x80000000U) && (elapsed >= thresh);
+  }
+
+  void mark_repeat_fired(uint32_t now_ms) noexcept {
+    repeat_fired = true;
+    last_repeat_ms = now_ms;
   }
 
   void record_move(int tx, int ty, uint32_t now_ms, int ppi) noexcept {
@@ -209,6 +252,8 @@ struct TouchGestureState {
     if (max_travel > km.tap_slop_px) {
       tap_cancelled = true;
       long_press_armed = false;
+      repeat_armed = false;
+      pressed_wid = 0U;
     }
     if (axis_lock == GestureAxisLock::None && cur_dist >= km.axis_lock_px) {
       if (is_axis_dominant(dx, dy)) {

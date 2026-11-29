@@ -283,7 +283,11 @@ enum class RemoteField : size_t {
   ACTIVE_SLOT = 3,  // active_slot (u16)
   CONFIGURED_COUNT = 4,  // configured_count (u16)
   SLOTS_SUMMARY = 5,  // slots_summary (records)
-  COUNT = 6
+  VOL_TARGET_NAME = 6,  // vol_target_name (string)
+  VOL_PCT = 7,  // vol_pct (u16)
+  VOL_MUTED = 8,  // vol_muted (bool)
+  VOL_CAPS = 9,  // vol_caps (u16)
+  COUNT = 10
 };
 
 // Domain: weather_forecast

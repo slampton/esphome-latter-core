@@ -37,6 +37,11 @@ inline constexpr uint16_t kVacuumCapLocate     = 0x20U;
 inline constexpr uint16_t kVacuumCapDefault    =
     kVacuumCapStart | kVacuumCapPause | kVacuumCapReturnHome;
 
+inline constexpr uint16_t kRemVolSet      = 0x01U;
+inline constexpr uint16_t kRemVolStep     = 0x02U;
+inline constexpr uint16_t kRemVolMute     = 0x04U;
+inline constexpr uint16_t kRemVolHasLevel = 0x08U;
+
 
 inline constexpr int kMaxThermostatZones  = 8;
 inline constexpr int kMaxEntryLockItems   = 8;
@@ -146,6 +151,10 @@ struct RemoteState {
   int active_slot = 0;
   int configured_count = 0;
   std::string slots_summary = "";
+  std::string vol_target_name = "";
+  int vol_pct = -1;
+  bool vol_muted = false;
+  uint16_t vol_caps = 0;
 };
 
 
@@ -256,6 +265,13 @@ struct RemoteRuntimeState {
   bool slot_states_on[kMaxSlots] = {false};
   std::string action_feedback = "";
   uint32_t feedback_timer = 0;
+  std::string vol_target_name = "";
+  int vol_pct = -1;
+  bool vol_muted = false;
+  uint16_t vol_caps = 0;
+  uint32_t last_local_vol_tap_ms = 0U;
+  bool has_local_vol_tap = false;
+  uint32_t vol_subpage_enter_ms = 0U;
 };
 
 

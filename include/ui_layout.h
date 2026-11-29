@@ -424,12 +424,12 @@ struct DockSlideAnimator {
     act_animating = false;
   }
 
-  void snap(int win_start = 0, int active_idx = -1) noexcept {
+  void snap(int win_start = 0, int active_idx = -2) noexcept {
     target_start = win_start;
     from_start = static_cast<float>(win_start);
     cur_start = from_start;
     win_animating = false;
-    const int eff_active = (active_idx >= 0) ? active_idx : win_start;
+    const int eff_active = (active_idx == -2) ? win_start : ((active_idx < 0) ? -1 : active_idx);
     target_active = eff_active;
     from_active = static_cast<float>(eff_active);
     cur_active = from_active;
@@ -525,7 +525,7 @@ inline bool any_dock_anim_active(int gui_page = -1, int home_subpage = 0, uint32
       home_dock_anim().win_animating = false;
       home_dock_anim().act_animating = false;
     }
-    if (gui_page != 2 && gui_page != 5 && gui_page != 6 && gui_page != 9 && gui_page != 10 && gui_page != 12 && gui_page != 13) {
+    if (gui_page != 2 && gui_page != 5 && gui_page != 6 && gui_page != 7 && gui_page != 9 && gui_page != 10 && gui_page != 12 && gui_page != 13) {
       mode_bar_anim().win_animating = false;
       mode_bar_anim().act_animating = false;
     }

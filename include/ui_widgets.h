@@ -97,7 +97,9 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
                                   int vis_count, int active_vis_idx, bool has_left_arrow,
                                   bool has_right_arrow, int total_count, int active_global_idx,
                                   UiColor theme_primary, UiColor col_white,
-                                  int explicit_win_start = -1);
+                                  int explicit_win_start = -1,
+                                  uint32_t long_press_mask = 0U,
+                                  uint32_t now_ms = 0U);
 
 void render_progress_arc_r224(Rgb565Surface &it, int cx, int cy, float prog,
                               UiColor col);
@@ -203,7 +205,9 @@ using ModeBarDrawIconFn = void (*)(Rgb565Surface &it, int global_idx,
 void mode_bar(Rgb565Surface &it, int cx,
               int total_count, int active_global_idx, int win_start,
               UiColor theme_primary, UiColor col_white,
-              ModeBarDrawIconFn draw_icon_fn, void *user_ctx = nullptr);
+              ModeBarDrawIconFn draw_icon_fn, void *user_ctx = nullptr,
+              uint32_t long_press_mask = 0U,
+              uint32_t now_ms = 0U);
 
 void header_pager_bar(Rgb565Surface &it, int cx, int cy,
                       const std::string &title, UiFontView font,
@@ -437,6 +441,9 @@ void draw_aa_disc(Rgb565Surface &it, float cx, float cy, float r,
 
 void draw_aa_ring(Rgb565Surface &it, float cx, float cy, float r,
                   float thick, UiColor col, int alpha_max = 255);
+
+void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r,
+                 float thick, float prog, UiColor col, int alpha_max = 255);
 
 void draw_aa_tapered_hand(Rgb565Surface &it, float cx, float cy, float angle_rad,
                           float tail_len, float tip_len, float root_w, float tip_w,
