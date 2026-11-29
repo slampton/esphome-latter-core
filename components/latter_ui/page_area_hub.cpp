@@ -148,9 +148,9 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       }
       render_sub_header(it, cx, sub_st, font_small, is_on_st ? theme_secondary : col_slate);
 
-      const int sl_card_w = ly.light_slider_card_w();
       const int b_h = std::max(44, dp_px(64));
       const int b_cy = ly.sub_hdr_y + dp_px(24) + b_h / 2;
+      const int sl_card_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(b_cy, b_h, dp_px(12)));
       char b_buf[48];
       std::snprintf(b_buf, sizeof(b_buf), "%s: %d%%", is_cov ? "Position" : "Speed", cur_pct);
       ui::slider_card_row(it, cx, b_cy, sl_card_w, b_h,
@@ -211,17 +211,16 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       ui::hsv_color_wheel(it, ui::area_color_wheel_geom(), light_insp_hue_deg(), light_insp_sat(),
                           col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
     } else {
-      const int sl_card_w = ly.light_slider_card_w();
-      const int k_bar_w   = ly.light_kelvin_bar_w();
-      const int k_bar_x0  = ly.light_kelvin_bar_x0();
-      const int top_y = seg_cy + seg_h / 2 + dp_px(16);
-      const int bot_y = ly.back_y - dp_px(24);
-      const int avail_h = std::max(100, bot_y - top_y);
-      const int gap = dp_px(16);
-      const int k_h = std::clamp((avail_h - gap) / 2, 46, dp_px(68));
-      const int b_h = std::clamp((avail_h - gap) / 2, 44, dp_px(64));
-      const int k_cy = top_y + (avail_h - (k_h + gap + b_h)) / 2 + k_h / 2;
-      const int b_cy = k_cy + k_h / 2 + gap + b_h / 2;
+      const LightDetailSliderGeom sg = compute_light_detail_slider_geom();
+      const int k_h = sg.k_h;
+      const int b_h = sg.b_h;
+      const int k_cy = sg.k_cy;
+      const int b_cy = sg.b_cy;
+      const int sl_card_w = std::min({ly.light_slider_card_w(),
+                                      ly.band_safe_span(k_cy, k_h, dp_px(12)),
+                                      ly.band_safe_span(b_cy, b_h, dp_px(12))});
+      const int k_bar_w   = std::max(80, sl_card_w - dp_px(32));
+      const int k_bar_x0  = cx - (k_bar_w / 2);
       render_card_box(it, cx - sl_card_w / 2, k_cy - k_h / 2, sl_card_w, k_h,
                       card_bg_on, theme_primary, kRadiusCardPx());
       frame_hits().add_centered_rect(cx, k_cy, sl_card_w, k_h,

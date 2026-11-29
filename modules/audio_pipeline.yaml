@@ -265,15 +265,29 @@ media_player:
             if (state_changed || vol_changed) {
               last_mp_state = cur_st;
               if (vol_valid) last_mp_vol = v;
-              if ((rs.nav.gui_page == 2 || (state_changed && rs.nav.gui_page == 1)) &&
+              if ((rs.nav.gui_page == 2 || rs.nav.quick_actions_open ||
+                   (state_changed && rs.nav.gui_page == 1) ||
+                   (!state_changed && vol_changed &&
+                    rs.nav.gui_page == latter_core::PageId::SYSTEM &&
+                    rs.nav.system_menu_mode == latter_ui::SystemMenuMode::SOUND)) &&
                   rs.nav.display_power_state == 0 && !rs.voice.active) {
-                if (!state_changed && vol_changed && !rs.nav.quick_actions_open &&
-                    rs.nav.gui_page == latter_core::PageId::MUSIC &&
-                    rs.music.view == latter_core::MusicView::AUDIO &&
-                    rs.music.drilldown == latter_core::MusicDrilldown::NONE &&
-                    rs.music.takeover == latter_core::MusicTakeover::NONE) {
+                if (!state_changed && vol_changed && rs.nav.quick_actions_open) {
+                  int qy0 = 0, qy1 = 0;
+                  latter_ui::quick_actions_row_dirty_band(0, qy0, qy1);
+                  latter_ui::schedule_anim_band_disp_update(&id(disp1), qy0, qy1);
+                } else if (!state_changed && vol_changed && !rs.nav.quick_actions_open &&
+                           rs.nav.gui_page == latter_core::PageId::MUSIC &&
+                           rs.music.view == latter_core::MusicView::AUDIO &&
+                           rs.music.drilldown == latter_core::MusicDrilldown::NONE &&
+                           rs.music.takeover == latter_core::MusicTakeover::NONE) {
                   int vy0 = 0, vy1 = 0;
                   latter_ui::music_volume_dirty_band(vy0, vy1);
+                  latter_ui::schedule_anim_band_disp_update(&id(disp1), vy0, vy1);
+                } else if (!state_changed && vol_changed && !rs.nav.quick_actions_open &&
+                           rs.nav.gui_page == latter_core::PageId::SYSTEM &&
+                           rs.nav.system_menu_mode == latter_ui::SystemMenuMode::SOUND) {
+                  int vy0 = 0, vy1 = 0;
+                  latter_ui::system_sound_vol_dirty_band(vy0, vy1);
                   latter_ui::schedule_anim_band_disp_update(&id(disp1), vy0, vy1);
                 } else {
                   id(throttled_disp_update).execute();

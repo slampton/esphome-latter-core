@@ -271,6 +271,10 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
     if (rs.nav.display_power_state == 0) {
       plan.ensure_anim_poller = true;
     }
+    plan.brightness_only_redraw =
+        ((eff & ~(kPrefEffectBrightness | kPrefEffectRedraw)) == 0U) &&
+        ((eff & kPrefEffectBrightness) != 0U) &&
+        !plan.mark_dirty_full;
     plan.schedule_disp = true;
   }
 

@@ -1788,6 +1788,189 @@ void test_aa_font_live_fb_blending_no_halo() {
   }
 }
 
+void test_horizontal_slider_dirty_bands() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  auto &ac = area_ctx_state();
+  const auto saved_nav = rs.nav;
+  const auto saved_area = rs.area;
+  const auto saved_prefs = prefs;
+  const auto saved_ac = ac;
+
+  // 1. Quick Actions volume & brightness drags stay single-row dirty bands; Ambient -> Override invalidates full frame.
+  {
+    rs.nav = std::decay_t<decltype(rs.nav)>{};
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.quick_actions_open = true;
+    rs.nav.ambient_bri_override_pct = -1;
+    prefs = PersistedDevicePrefs{};
+    prefs.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
+    prefs.manual_brightness = 40U;
+    ac = AreaContextState{};
+
+    UiFrameContext ctx{};
+    ctx.now_ms = 8000U;
+    ctx.spk_vol_pct = 35;
+
+    const uint32_t qa_sig = compute_idle_state_signature(ctx);
+    dirty_band() = DirtyBandTracker{};
+    LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, qa_sig, 100,
+                                          compute_live_sec_active(ctx)));
+    LATTER_CHECK(dirty_band().is_full());
+
+    // Volume change -> Row 0 dirty band only.
+    ctx.spk_vol_pct = 75;
+    LATTER_CHECK(compute_idle_state_signature(ctx) == qa_sig);
+    LATTER_CHECK(!compute_live_sec_active(ctx));
+    LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, qa_sig, 100, false));
+    LATTER_CHECK(!dirty_band().is_full());
+    int r0_y0 = 0, r0_y1 = 0, a0_y0 = 0, a0_y1 = 0;
+    quick_actions_row_dirty_band(0, r0_y0, r0_y1);
+    DirtyBandTracker::align_band(r0_y0, r0_y1, SCREEN_H, a0_y0, a0_y1);
+    LATTER_CHECK(dirty_band().band_y0() == a0_y0 && dirty_band().band_y1() == a0_y1);
+
+    // Brightness change in Manual mode -> Row 1 dirty band only.
+    prefs.manual_brightness = 80U;
+    LATTER_CHECK(compute_idle_state_signature(ctx) == qa_sig);
+    LATTER_CHECK(!compute_live_sec_active(ctx));
+    LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, qa_sig, 100, false));
+    LATTER_CHECK(!dirty_band().is_full());
+    int r1_y0 = 0, r1_y1 = 0, a1_y0 = 0, a1_y1 = 0;
+    quick_actions_row_dirty_band(1, r1_y0, r1_y1);
+    DirtyBandTracker::align_band(r1_y0, r1_y1, SCREEN_H, a1_y0, a1_y1);
+    LATTER_CHECK(dirty_band().band_y0() == a1_y0 && dirty_band().band_y1() == a1_y1);
+
+    // Ambient mode -> first drag changes bri.kind (AMBIENT -> AMBIENT_OVERRIDE) -> full-frame for sub-header;
+    // subsequent drags stay Row 1 band-only.
+    prefs.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::AmbientLight);
+    ac.area_ambient_pct = 35;
+    rs.nav.ambient_bri_override_pct = -1;
+    const uint32_t sig_amb = compute_idle_state_signature(ctx);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, sig_amb, 100,
+                                   compute_live_sec_active(ctx));
+    rs.nav.ambient_bri_override_pct = 65;
+    const uint32_t sig_ovr = compute_idle_state_signature(ctx);
+    LATTER_CHECK(sig_ovr != sig_amb);
+    LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, sig_ovr, 100,
+                                          compute_live_sec_active(ctx)));
+    LATTER_CHECK(dirty_band().is_full());
+
+    rs.nav.ambient_bri_override_pct = 82;
+    LATTER_CHECK(compute_idle_state_signature(ctx) == sig_ovr);
+    LATTER_CHECK(!compute_live_sec_active(ctx));
+    LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, sig_ovr, 100, false));
+    LATTER_CHECK(!dirty_band().is_full());
+    LATTER_CHECK(dirty_band().band_y0() == a1_y0 && dirty_band().band_y1() == a1_y1);
+
+    // evaluate_device_prefs_effects marks brightness-only redraw vs non-brightness prefs.
+    uint32_t eff = 0U;
+    device_prefs_state().last_effects = 0U;
+    LATTER_CHECK(record_local_pref_edit(PrefKey::MANUAL_BRIGHTNESS, "55", 8100U, eff));
+    device_prefs_state().last_effects |= eff;
+    const auto bri_plan = evaluate_device_prefs_effects(8100U, 8000U, true);
+    LATTER_CHECK(bri_plan.schedule_disp && bri_plan.brightness_only_redraw);
+
+    eff = 0U;
+    device_prefs_state().last_effects = 0U;
+    LATTER_CHECK(record_local_pref_edit(PrefKey::DO_NOT_DISTURB, "true", 8200U, eff));
+    device_prefs_state().last_effects |= eff;
+    const auto dnd_plan = evaluate_device_prefs_effects(8200U, 8000U, true);
+    LATTER_CHECK(dnd_plan.schedule_disp && !dnd_plan.brightness_only_redraw);
+
+    rs.nav.quick_actions_open = false;
+    (void)compute_live_sec_active(ctx);
+  }
+
+  // 2. Settings -> Sound speaker volume slider stays Row 0 dirty band.
+  {
+    rs.nav = std::decay_t<decltype(rs.nav)>{};
+    rs.nav.gui_page = PageId::SYSTEM;
+    rs.nav.system_menu_mode = SystemMenuMode::SOUND;
+    UiFrameContext ctx{};
+    ctx.now_ms = 9000U;
+    ctx.spk_vol_pct = 40;
+    const int sub_snd = compute_active_subpage_id(rs);
+    const uint32_t sig_snd = compute_idle_state_signature(ctx);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::SYSTEM, sub_snd, 0U, false, 1200, sig_snd, 100,
+                                   compute_live_sec_active(ctx));
+
+    ctx.spk_vol_pct = 65;
+    LATTER_CHECK(compute_idle_state_signature(ctx) == sig_snd);
+    LATTER_CHECK(!compute_live_sec_active(ctx));
+    LATTER_CHECK(dirty_band().begin_frame(PageId::SYSTEM, sub_snd, 0U, false, 1200, sig_snd, 100, false));
+    LATTER_CHECK(!dirty_band().is_full());
+    int vy0 = 0, vy1 = 0, av0 = 0, av1 = 0;
+    system_sound_vol_dirty_band(vy0, vy1);
+    DirtyBandTracker::align_band(vy0, vy1, SCREEN_H, av0, av1);
+    LATTER_CHECK(dirty_band().band_y0() == av0 && dirty_band().band_y1() == av1);
+  }
+
+  // 3. Area -> Light Inspector White Temp & Brightness sliders stay single-card dirty bands for "light",
+  // while "cover"/"fan" retain full-screen invalidation for sub-header & preset pills.
+  {
+    rs.nav = std::decay_t<decltype(rs.nav)>{};
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = AreaSubpage::LIGHT_DETAIL;
+    rs.area.light_insp_domain = "light";
+    rs.area.light_insp_entity_id = "light.desk";
+    rs.area.light_insp_mode = 1;
+    rs.area.light_insp_active = true;
+    rs.area.light_insp_kelvin = 3200;
+    rs.area.light_insp_bri_pct = 45;
+
+    UiFrameContext ctx{};
+    ctx.now_ms = 9500U;
+    const int sub_ld = compute_active_subpage_id(rs);
+    const uint32_t sig_ld = compute_idle_state_signature(ctx);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::AREA, sub_ld, 0U, false, 1200, sig_ld, 100,
+                                   compute_live_sec_active(ctx));
+
+    rs.area.light_insp_kelvin = 5000;
+    LATTER_CHECK(compute_idle_state_signature(ctx) == sig_ld);
+    LATTER_CHECK(!compute_live_sec_active(ctx));
+    LATTER_CHECK(dirty_band().begin_frame(PageId::AREA, sub_ld, 0U, false, 1200, sig_ld, 100, false));
+    LATTER_CHECK(!dirty_band().is_full());
+    int ky0 = 0, ky1 = 0, ak0 = 0, ak1 = 0;
+    light_detail_slider_dirty_band(true, ky0, ky1);
+    DirtyBandTracker::align_band(ky0, ky1, SCREEN_H, ak0, ak1);
+    LATTER_CHECK(dirty_band().band_y0() == ak0 && dirty_band().band_y1() == ak1);
+
+    rs.area.light_insp_bri_pct = 85;
+    LATTER_CHECK(compute_idle_state_signature(ctx) == sig_ld);
+    LATTER_CHECK(!compute_live_sec_active(ctx));
+    LATTER_CHECK(dirty_band().begin_frame(PageId::AREA, sub_ld, 0U, false, 1200, sig_ld, 100, false));
+    LATTER_CHECK(!dirty_band().is_full());
+    int by0 = 0, by1 = 0, ab0 = 0, ab1 = 0;
+    light_detail_slider_dirty_band(false, by0, by1);
+    DirtyBandTracker::align_band(by0, by1, SCREEN_H, ab0, ab1);
+    LATTER_CHECK(dirty_band().band_y0() == ab0 && dirty_band().band_y1() == ab1);
+
+    rs.area.light_insp_domain = "cover";
+    const uint32_t sig_cov = compute_idle_state_signature(ctx);
+    rs.area.light_insp_bri_pct = 50;
+    LATTER_CHECK(compute_idle_state_signature(ctx) != sig_cov);
+  }
+
+  ac = saved_ac;
+  prefs = saved_prefs;
+  rs.area = saved_area;
+  rs.nav = saved_nav;
+  rs.nav.gui_page = PageId::HOME;
+  rs.nav.quick_actions_open = false;
+  {
+    UiFrameContext rst_ctx{};
+    (void)compute_live_sec_active(rst_ctx);
+  }
+  rs.nav = saved_nav;
+  dirty_band() = DirtyBandTracker{};
+}
+
 }  // namespace
 
 void run_ui_layout_compositor_tests() {
@@ -1802,6 +1985,7 @@ void run_ui_layout_compositor_tests() {
   test_optical_text_centering_and_bezel_safety();
   test_clean_sheet_scaling_9geom();
   test_aa_font_live_fb_blending_no_halo();
+  test_horizontal_slider_dirty_bands();
 }
 
 }  // namespace latter_test

@@ -374,6 +374,47 @@ void mark_dirty_band(int y0, int y1) { dirty_band().mark_band(y0, y1); }
 void mark_dirty_full() { dirty_band().mark_full(); }
 void mark_music_progress_dirty_band(int y0, int y1) { dirty_band().mark_band(y0, y1); }
 
+namespace {
+
+inline void card_row_dirty_band(int cy, int h, int &out_y0, int &out_y1) noexcept {
+  const int eff_h = std::max(28, h);
+  const int y0 = cy - eff_h / 2;
+  out_y0 = std::max(0, y0 - 2);
+  out_y1 = std::min(SCREEN_H - 1, y0 + eff_h + 1);
+}
+
+}  // namespace
+
+void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcept {
+  const auto &ly = layout();
+  card_row_dirty_band(ly.slot5_y(row_idx), ly.slot5_h, out_y0, out_y1);
+}
+
+void system_sound_vol_dirty_band(int &out_y0, int &out_y1) noexcept {
+  const auto &ly = layout();
+  card_row_dirty_band(ly.slot5_y(0), ly.slot5_h, out_y0, out_y1);
+}
+
+LightDetailSliderGeom compute_light_detail_slider_geom() noexcept {
+  const auto &ly = layout();
+  const int seg_h = std::max(28, dp_px(30));
+  const int seg_cy = ly.sub_hdr_y + dp_px(8);
+  const int top_y = seg_cy + seg_h / 2 + dp_px(16);
+  const int bot_y = ly.back_y - dp_px(24);
+  const int avail_h = std::max(100, bot_y - top_y);
+  const int gap = dp_px(16);
+  const int k_h = std::clamp((avail_h - gap) / 2, 46, dp_px(68));
+  const int b_h = std::clamp((avail_h - gap) / 2, 44, dp_px(64));
+  const int k_cy = top_y + (avail_h - (k_h + gap + b_h)) / 2 + k_h / 2;
+  const int b_cy = k_cy + k_h / 2 + gap + b_h / 2;
+  return LightDetailSliderGeom{k_cy, k_h, b_cy, b_h};
+}
+
+void light_detail_slider_dirty_band(bool is_kelvin, int &out_y0, int &out_y1) noexcept {
+  const LightDetailSliderGeom sg = compute_light_detail_slider_geom();
+  card_row_dirty_band(is_kelvin ? sg.k_cy : sg.b_cy, is_kelvin ? sg.k_h : sg.b_h, out_y0, out_y1);
+}
+
 bool is_music_lyrics_anim_active(uint32_t now_ms, bool local_media_playing) {
   const auto &rs = runtime_state();
   if (rs.nav.gui_page != PageId::MUSIC ||
@@ -424,8 +465,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     uint32_t qa_sig = 2166136261U;
     qa_sig = (qa_sig ^ batt_u8) * 16777619U;
     qa_sig = (qa_sig ^ (rs.hw_batt_charging ? 1U : 0U) ^ (rs.hw_usb_connected ? 2U : 0U)) * 16777619U;
-    qa_sig = (qa_sig ^ static_cast<uint32_t>(std::clamp(ctx.spk_vol_pct, 0, 100))) * 16777619U;
-    qa_sig = (qa_sig ^ static_cast<uint32_t>(bri.pct)) * 16777619U;
+    // Volume & brightness percentages are tracked via single-row dirty bands in compute_live_sec_active()
+    // so slider drags never force full-screen invalidation; bri.kind stays here because sub-header changes.
     qa_sig = (qa_sig ^ static_cast<uint32_t>(bri.kind)) * 16777619U;
     for (unsigned char c : ac_qa.area_ambient_light) qa_sig = (qa_sig ^ c) * 16777619U;
     qa_sig = (qa_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
@@ -649,13 +690,19 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     ar_sig = (ar_sig ^ static_cast<uint32_t>(qt)) * 16777619U;
     ar_sig = (ar_sig ^ static_cast<uint32_t>(qh)) * 16777619U;
     ar_sig = (ar_sig ^ home_hub_state().local_mutation_seq) * 16777619U;
+    const bool is_light_sliders =
+        (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL) &&
+        (rs.area.light_insp_domain == "light") &&
+        (rs.area.light_insp_mode == 1);
     ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_mode + 1)) * 16777619U;
     ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_active ? 1 : 0)) * 16777619U;
-    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_kelvin)) * 16777619U;
+    if (!is_light_sliders) {
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_kelvin)) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_bri_pct + 10)) * 16777619U;
+    }
     ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(rs.area.light_insp_hue_deg * 10.0f))) * 16777619U;
     ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(rs.area.light_insp_sat * 100.0f))) * 16777619U;
     hash_ar(rs.area.light_insp_entity_id);
-    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_bri_pct + 10)) * 16777619U;
     ar_sig = (ar_sig ^ static_cast<uint32_t>(area_cat_dock_page() + 1)) * 16777619U;
     if (!rs.area.action_feedback.empty() && (ctx.now_ms - rs.area.feedback_timer < 3200U)) {
       hash_ar(rs.area.action_feedback);
@@ -814,11 +861,58 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
 
 bool compute_live_sec_active(const UiFrameContext &ctx) {
   const auto &rs = ctx.state();
-  if (rs.nav.quick_actions_open) return false;
+  static int s_last_qa_vol_pct = -1;
+  static int s_last_qa_bri_pct = -1;
+  static int s_last_sys_vol_pct = -1;
+  static int s_last_light_kelvin = -1;
+  static int s_last_light_bri_pct = -1;
+  if (!rs.nav.quick_actions_open) {
+    s_last_qa_vol_pct = -1;
+    s_last_qa_bri_pct = -1;
+  } else {
+    const auto &prefs = ctx.prefs();
+    const auto &ac_qa = area_ctx_state();
+    const auto bri = resolve_active_brightness_target(
+        prefs, weather_state().sun_state, ctx.now.is_valid(),
+        ctx.now.is_valid() ? ctx.now.hour : 12,
+        ac_qa.area_ambient_pct, rs.nav.ambient_bri_override_pct);
+    const int cur_vol = std::clamp(ctx.spk_vol_pct, 10, 100);
+    const int cur_bri = std::clamp(static_cast<int>(bri.pct), 1, 100);
+    if (dirty_band().last_overlay_sig != (1U << 11) || s_last_qa_vol_pct < 0 || s_last_qa_bri_pct < 0) {
+      s_last_qa_vol_pct = cur_vol;
+      s_last_qa_bri_pct = cur_bri;
+      return false;
+    }
+    if (cur_vol != s_last_qa_vol_pct) {
+      s_last_qa_vol_pct = cur_vol;
+      int qy0 = 0, qy1 = SCREEN_H - 1;
+      quick_actions_row_dirty_band(0, qy0, qy1);
+      mark_dirty_band(qy0, qy1);
+    }
+    if (cur_bri != s_last_qa_bri_pct) {
+      s_last_qa_bri_pct = cur_bri;
+      int qy0 = 0, qy1 = SCREEN_H - 1;
+      quick_actions_row_dirty_band(1, qy0, qy1);
+      mark_dirty_band(qy0, qy1);
+    }
+    return false;
+  }
   static uint32_t s_last_music_np_pos_sec = 0xFFFFFFFFU;
   static int s_last_music_np_dur_sec = -1;
   static int s_last_music_audio_vol_pct = -1;
   static uint32_t s_last_home_live_sec_sig = 0xFFFFFFFFU;
+  if (rs.nav.gui_page != PageId::SYSTEM || rs.nav.system_menu_mode != SystemMenuMode::SOUND) {
+    s_last_sys_vol_pct = -1;
+  }
+  const bool on_light_sliders =
+      (rs.nav.gui_page == PageId::AREA &&
+       rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL &&
+       rs.area.light_insp_domain == "light" &&
+       rs.area.light_insp_mode == 1);
+  if (!on_light_sliders) {
+    s_last_light_kelvin = -1;
+    s_last_light_bri_pct = -1;
+  }
   if (rs.nav.gui_page != PageId::HOME || rs.nav.home_subpage != HomeSubpage::MAIN) {
     s_last_home_live_sec_sig = 0xFFFFFFFFU;
   }
@@ -963,6 +1057,47 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
         mark_dirty_band(vy0, vy1);
       }
       return false;
+    }
+    return false;
+  }
+  if (rs.nav.gui_page == PageId::SYSTEM &&
+      rs.nav.system_menu_mode == SystemMenuMode::SOUND) {
+    const int cur_vol = std::clamp(ctx.spk_vol_pct, 10, 100);
+    const int cur_sub = compute_active_subpage_id(rs);
+    if (dirty_band().last_page != PageId::SYSTEM || dirty_band().last_subpage != cur_sub ||
+        s_last_sys_vol_pct < 0) {
+      s_last_sys_vol_pct = cur_vol;
+      return false;
+    }
+    if (cur_vol != s_last_sys_vol_pct) {
+      s_last_sys_vol_pct = cur_vol;
+      int vy0 = 0, vy1 = SCREEN_H - 1;
+      system_sound_vol_dirty_band(vy0, vy1);
+      mark_dirty_band(vy0, vy1);
+    }
+    return false;
+  }
+  if (on_light_sliders) {
+    const int cur_k = std::clamp(rs.area.light_insp_kelvin, kLightKelvinMin, kLightKelvinMax);
+    const int cur_b = std::clamp(rs.area.light_insp_bri_pct, 5, 100);
+    const int cur_sub = compute_active_subpage_id(rs);
+    if (dirty_band().last_page != PageId::AREA || dirty_band().last_subpage != cur_sub ||
+        s_last_light_kelvin < 0 || s_last_light_bri_pct < 0) {
+      s_last_light_kelvin = cur_k;
+      s_last_light_bri_pct = cur_b;
+      return false;
+    }
+    if (cur_k != s_last_light_kelvin) {
+      s_last_light_kelvin = cur_k;
+      int ly0 = 0, ly1 = SCREEN_H - 1;
+      light_detail_slider_dirty_band(true, ly0, ly1);
+      mark_dirty_band(ly0, ly1);
+    }
+    if (cur_b != s_last_light_bri_pct) {
+      s_last_light_bri_pct = cur_b;
+      int ly0 = 0, ly1 = SCREEN_H - 1;
+      light_detail_slider_dirty_band(false, ly0, ly1);
+      mark_dirty_band(ly0, ly1);
     }
     return false;
   }

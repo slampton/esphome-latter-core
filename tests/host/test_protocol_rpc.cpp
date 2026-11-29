@@ -608,7 +608,10 @@ void test_sram_psram_budget_and_http_stall_guards() {
   }
   LATTER_CHECK(cal_src.find("temp_store") == std::string::npos);
   LATTER_CHECK(cal_src.find("populate_calendar_summary_preview(") != std::string::npos);
-  LATTER_CHECK(s3_yaml.find("compiler_optimization: PERF") != std::string::npos);
+  LATTER_CHECK(s3_yaml.find("compiler_optimization: SIZE") != std::string::npos);
+  const std::string ui_init_py = read_repo_file("../../components/latter_ui/__init__.py");
+  LATTER_CHECK(ui_init_py.find("CONFIG_COMPILER_OPTIMIZATION_SIZE") != std::string::npos);
+  LATTER_CHECK(ui_init_py.find("COMPILE_OPTIONS \"-O2\"") != std::string::npos);
   LATTER_CHECK(s3_yaml.find("CONFIG_SPIRAM_USE_CAPS_ALLOC: \"n\"") != std::string::npos);
   LATTER_CHECK(s3_yaml.find("CONFIG_ESP_MAIN_TASK_STACK_SIZE") == std::string::npos);
   LATTER_CHECK(th_src.find("IRAM_ATTR") != std::string::npos);

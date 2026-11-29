@@ -67,7 +67,10 @@ esp32:
       CONFIG_ESP_TIMER_PROFILING: ${wake_profiling}
       CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: ${wake_profiling}
     advanced:
-      compiler_optimization: PERF
+      # Keep global ESP-IDF/ESPHome .text compact (~600 KB reclaimed in 8 MB Octal PSRAM XIP so
+      # Sky + 2-slot Art caches coexist without eviction thrash); components/latter_ui/__init__.py
+      # selectively compiles the 4 hot UI pixel/raster TUs at -O2 (esp-nn/tflite stay at -O3).
+      compiler_optimization: SIZE
       execute_from_psram: true
 
 psram:

@@ -753,13 +753,14 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       const int next_pct = std::clamp(
           10 + static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 90.0f)), 10, 100);
       rt.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
-      rt.schedule_disp();
+      rt.schedule_slider_band_disp(*start_slider);
       gest.tap_cancelled = true;
     } else if (start_slider->widget_id == WidgetId::QUICK_BRI_SLIDER) {
       const auto bri = resolve_active_brightness_target(
           prefs, weather_state().sun_state, rt.time_valid,
           rt.time_valid ? rt.time_hour : 12,
           area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+      const bool entering_override = (bri.kind == ActiveBrightnessTargetKind::AMBIENT);
       const int next_pct = std::clamp(
           1 + static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 99.0f)), 1, 100);
       if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
@@ -770,7 +771,11 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
         rt.set_num_val(nid, static_cast<float>(next_pct));
       }
       rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
-      rt.schedule_disp();
+      if (entering_override) {
+        rt.schedule_disp();
+      } else {
+        rt.schedule_slider_band_disp(*start_slider);
+      }
       gest.tap_cancelled = true;
     }
   } else {
@@ -793,13 +798,16 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
     const float new_vol = step_wrap_range(rt.local_mp_volume, 0.10f, 0.10f, 1.00f);
     rt.set_num_val(UiNumberId::SPEAKER_VOLUME, std::round(new_vol * 100.0f));
-    rt.schedule_disp();
+    int qy0 = 0, qy1 = SCREEN_H - 1;
+    quick_actions_row_dirty_band(0, qy0, qy1);
+    rt.schedule_band_disp(qy0, qy1);
   } else if (wid == WidgetId::QUICK_BRI_SLIDER &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
     const auto bri = resolve_active_brightness_target(
         prefs, weather_state().sun_state, rt.time_valid,
         rt.time_valid ? rt.time_hour : 12,
         area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+    const bool entering_override = (bri.kind == ActiveBrightnessTargetKind::AMBIENT);
     if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
         bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
       rs.nav.ambient_bri_override_pct = static_cast<int8_t>(
@@ -810,7 +818,13 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       rt.set_num_val(nid, static_cast<float>(step_brightness_tap_10pct(cur_pct)));
     }
     rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
-    rt.schedule_disp();
+    if (entering_override) {
+      rt.schedule_disp();
+    } else {
+      int qy0 = 0, qy1 = SCREEN_H - 1;
+      quick_actions_row_dirty_band(1, qy0, qy1);
+      rt.schedule_band_disp(qy0, qy1);
+    }
   } else if (wid == WidgetId::QUICK_BEDTIME_TOGGLE &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rs.nav.ambient_bri_override_pct = -1;

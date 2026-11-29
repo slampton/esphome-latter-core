@@ -543,6 +543,11 @@ struct UiTouchRuntime {
   }
   void schedule_disp() const { cmd(UiHostCmd::SCHEDULE_DISP_UPDATE); }
   void schedule_band_disp(int y0, int y1) const { cmd(UiHostCmd::SCHEDULE_BAND_DISP_UPDATE, y0, y1); }
+  void schedule_slider_band_disp(const HitRegion &sl) const {
+    const int by0 = std::max(0, static_cast<int>(sl.y0) - 2);
+    const int by1 = std::min(SCREEN_H - 1, static_cast<int>(sl.y1) + 2);
+    schedule_band_disp(by0, by1);
+  }
   void apply_power_policy() const { cmd(UiHostCmd::APPLY_POWER_POLICY); }
 
   std::string_view select_opt(UiSelectId id) const noexcept;

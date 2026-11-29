@@ -714,7 +714,9 @@ bool TouchGestureEngine::handle_tap_system_tools_(
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       const float new_vol = step_wrap_range(rt_.local_mp_volume, 0.10f, 0.10f, 1.00f);
       rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, std::round(new_vol * 100.0f));
-      rt_.schedule_disp();
+      int vy0 = 0, vy1 = SCREEN_H - 1;
+      system_sound_vol_dirty_band(vy0, vy1);
+      rt_.schedule_band_disp(vy0, vy1);
     }
     return true;
   }

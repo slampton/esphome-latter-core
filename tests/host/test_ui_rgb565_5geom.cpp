@@ -1244,6 +1244,161 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     art_canvas_drop_all();
   }
 
+  // End-to-end Quick Actions & Light Inspector single-row dirty-band pixel parity across all geometries:
+  // partial-band redraws must produce bit-identical framebuffers to full-frame renders while leaving
+  // every row outside [band_y0, band_y1] untouched and keeping full-screen hit tables registered.
+  {
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    auto &ac = area_ctx_state();
+    const auto saved_nav = rs.nav;
+    const auto saved_area = rs.area;
+    const auto saved_prefs = prefs;
+    const auto saved_ac = ac;
+
+    // A. Quick Actions Volume (Row 0) & Brightness (Row 1)
+    rs.nav = std::decay_t<decltype(rs.nav)>{};
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.quick_actions_open = true;
+    rs.nav.ambient_bri_override_pct = -1;
+    prefs = PersistedDevicePrefs{};
+    prefs.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
+    prefs.manual_brightness = 40U;
+    ac = AreaContextState{};
+    fix.ctx.now_ms = 12000U;
+    fix.ctx.spk_vol_pct = 35;
+
+    auto render_qa_pass = [&](bool force_full_pass) {
+      const uint32_t sig = compute_idle_state_signature(fix.ctx);
+      LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), force_full_pass, -1, sig, 100,
+                                            compute_live_sec_active(fix.ctx)));
+      set_clip_y_band(dirty_band().band_y0(), dirty_band().band_y1());
+      frame_base_begin();
+      const SystemTakeoverState st = SystemTakeoverState::from_context(fix.ctx);
+      LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, st));
+      reset_clip_y_band();
+    };
+
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    render_qa_pass(true);
+    const std::vector<uint16_t> qa_base = fix.pixels;
+
+    // Partial-band Volume 35 -> 80
+    fix.ctx.spk_vol_pct = 80;
+    render_qa_pass(false);
+    LATTER_CHECK(!dirty_band().is_full());
+    const int vol_by0 = dirty_band().band_y0();
+    const int vol_by1 = dirty_band().band_y1();
+    for (int y = 0; y < SCREEN_H; ++y) {
+      if (y >= vol_by0 && y <= vol_by1) continue;
+      for (int x = 0; x < SCREEN_W; ++x) {
+        LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + x] ==
+                     qa_base[static_cast<size_t>(y) * SCREEN_W + x]);
+      }
+    }
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_VOL_SLIDER) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+    const std::vector<uint16_t> qa_vol_band = fix.pixels;
+    LATTER_CHECK(qa_vol_band != qa_base);
+
+    // Compare against a clean full-frame render at vol=80, bri=40
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    render_qa_pass(true);
+    LATTER_CHECK(qa_vol_band == fix.pixels);
+
+    // Partial-band Brightness 40 -> 85
+    const std::vector<uint16_t> qa_pre_bri = fix.pixels;
+    prefs.manual_brightness = 85U;
+    render_qa_pass(false);
+    LATTER_CHECK(!dirty_band().is_full());
+    const int bri_by0 = dirty_band().band_y0();
+    const int bri_by1 = dirty_band().band_y1();
+    for (int y = 0; y < SCREEN_H; ++y) {
+      if (y >= bri_by0 && y <= bri_by1) continue;
+      for (int x = 0; x < SCREEN_W; ++x) {
+        LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + x] ==
+                     qa_pre_bri[static_cast<size_t>(y) * SCREEN_W + x]);
+      }
+    }
+    const std::vector<uint16_t> qa_bri_band = fix.pixels;
+    LATTER_CHECK(qa_bri_band != qa_pre_bri);
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    render_qa_pass(true);
+    LATTER_CHECK(qa_bri_band == fix.pixels);
+
+    // B. Light Inspector White Temp & Brightness sliders (light domain, mode 1)
+    rs.nav.quick_actions_open = false;
+    (void)compute_live_sec_active(fix.ctx);
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = AreaSubpage::LIGHT_DETAIL;
+    rs.area.light_insp_domain = "light";
+    rs.area.light_insp_entity_id = "light.lamp";
+    rs.area.light_insp_name = "Desk Lamp";
+    rs.area.light_insp_mode = 1;
+    rs.area.light_insp_active = true;
+    rs.area.light_insp_kelvin = 3200;
+    rs.area.light_insp_bri_pct = 40;
+    const int sub_ld = compute_active_subpage_id(rs);
+
+    auto render_ld_pass = [&](bool force_full_pass) {
+      const uint32_t sig = compute_idle_state_signature(fix.ctx);
+      LATTER_CHECK(dirty_band().begin_frame(PageId::AREA, sub_ld, 0U, force_full_pass, 1200, sig, 100,
+                                            compute_live_sec_active(fix.ctx)));
+      set_clip_y_band(dirty_band().band_y0(), dirty_band().band_y1());
+      frame_base_begin();
+      frame_base(fix.surf, fix.ctx.col_bg);
+      render_active_page(fix.surf, fix.ctx);
+      reset_clip_y_band();
+    };
+
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    render_ld_pass(true);
+    const std::vector<uint16_t> ld_base = fix.pixels;
+
+    // Partial-band Kelvin 3200 -> 5500
+    rs.area.light_insp_kelvin = 5500;
+    render_ld_pass(false);
+    LATTER_CHECK(!dirty_band().is_full());
+    const std::vector<uint16_t> ld_k_band = fix.pixels;
+    LATTER_CHECK(ld_k_band != ld_base);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIGHT_TEMP_SLIDER) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIGHT_BRI_SLIDER) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    render_ld_pass(true);
+    LATTER_CHECK(ld_k_band == fix.pixels);
+
+    // Partial-band Brightness 40 -> 85
+    const std::vector<uint16_t> ld_pre_b = fix.pixels;
+    rs.area.light_insp_bri_pct = 85;
+    render_ld_pass(false);
+    LATTER_CHECK(!dirty_band().is_full());
+    const std::vector<uint16_t> ld_b_band = fix.pixels;
+    LATTER_CHECK(ld_b_band != ld_pre_b);
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    render_ld_pass(true);
+    LATTER_CHECK(ld_b_band == fix.pixels);
+
+    ac = saved_ac;
+    prefs = saved_prefs;
+    rs.area = saved_area;
+    rs.nav = saved_nav;
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.quick_actions_open = false;
+    (void)compute_live_sec_active(fix.ctx);
+    rs.nav = saved_nav;
+    dirty_band() = DirtyBandTracker{};
+  }
+
   // Verify hsv_color_wheel() optimized 4-quadrant cache & endian parity plus stack-buffered
   // fill_round_rect_glass() bit-exact parity (including period-4 hit & non-repeating noisy inputs).
   {

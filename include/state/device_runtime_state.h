@@ -1260,6 +1260,7 @@ struct DevicePrefsEffectsPlan {
   bool weather_sim_dirty{false};
   bool ensure_anim_poller{false};
   bool mark_dirty_full{false};
+  bool brightness_only_redraw{false};
   bool schedule_disp{false};
 };
 

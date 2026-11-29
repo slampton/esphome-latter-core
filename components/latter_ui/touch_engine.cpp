@@ -841,7 +841,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
         rs.area.feedback_timer = now_rel;
         TouchGestureEngine::do_execute_area_action_();
         gest.tap_cancelled = true;
-        rt_.schedule_disp();
+        rt_.schedule_slider_band_disp(*start_slider);
       } else if (start_slider->widget_id == WidgetId::LIGHT_BRI_SLIDER &&
                  rs.nav.gui_page == PageId::AREA && rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL) {
         const std::string &idom = light_insp_domain();
@@ -876,7 +876,11 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
         rs.area.feedback_timer = now_rel;
         TouchGestureEngine::do_execute_area_action_();
         gest.tap_cancelled = true;
-        rt_.schedule_disp();
+        if (idom == "light") {
+          rt_.schedule_slider_band_disp(*start_slider);
+        } else {
+          rt_.schedule_disp();
+        }
       } else if (start_slider->widget_id == WidgetId::SYS_BRI_SLIDER &&
                  rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 2) {
         if (gest.axis_lock == GestureAxisLock::Slider) {
@@ -899,7 +903,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
           const int next_pct = std::clamp(
               10 + static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 90.0f)), 10, 100);
           rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
-          rt_.schedule_disp();
+          rt_.schedule_slider_band_disp(*start_slider);
           gest.tap_cancelled = true;
         } else {
           (void)try_commit_kinematic_swipe_(true, now_rel);
@@ -1655,7 +1659,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     const int cur_pct = static_cast<int>(std::lround(rt_.num_val(UiNumberId::SPEAKER_VOLUME)));
     if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
       rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
-      rt_.schedule_disp();
+      rt_.schedule_slider_band_disp(*sl);
     }
   };
 
@@ -1665,7 +1669,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
       rt_.set_num_val(nid, static_cast<float>(next_pct));
       rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
-      rt_.schedule_disp();
+      rt_.schedule_slider_band_disp(*sl);
     }
   };
 
@@ -1689,9 +1693,14 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
             bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
           const int next_pct = std::clamp(1 + static_cast<int>(std::lround(qa_sl->norm_x(tx) * 99.0f)), 1, 100);
           if (next_pct != static_cast<int>(bri.pct) && (now_u - last_disp_update_ms() >= 42U)) {
+            const bool entering_override = (bri.kind == ActiveBrightnessTargetKind::AMBIENT);
             rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
             rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
-            rt_.schedule_disp();
+            if (entering_override) {
+              rt_.schedule_disp();
+            } else {
+              rt_.schedule_slider_band_disp(*qa_sl);
+            }
           }
           return;
         }
@@ -1824,7 +1833,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
       const int next_k = std::clamp(((raw_k + 50) / 100) * 100, kLightKelvinMin, kLightKelvinMax);
       if (next_k != light_insp_kelvin() && (now_u - last_disp_update_ms() >= 42U)) {
         light_insp_kelvin() = next_k;
-        rt_.schedule_disp();
+        rt_.schedule_slider_band_disp(*sl_hit);
       }
       return;
     }
@@ -1838,8 +1847,10 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
         light_insp_bri_pct() = next_b;
         if (light_insp_domain() == "cover" || light_insp_domain() == "fan") {
           light_insp_active() = (next_b > 0);
+          rt_.schedule_disp();
+        } else {
+          rt_.schedule_slider_band_disp(*sl_hit);
         }
-        rt_.schedule_disp();
       }
       return;
     }

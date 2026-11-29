@@ -301,11 +301,12 @@ def _check_single_board_target(bf: Path, sound_refs: list[str], beacon_init_py: 
         for flag in REQUIRED_BOARD_FLAGS
         if flag not in flags
     )
-    if not re.search(r"(?m)^\s*compiler_optimization:\s*PERF\b", uncommented):
-        failures.append(f"[BOARD TRAITS] {bf.name} missing compiler_optimization: PERF (-O2)")
-    if "CONFIG_COMPILER_OPTIMIZATION_PERF" in uncommented:
+    expected_opt = "PERF" if flags.get("LATTER_CHIP_P4") == "1" else "SIZE"
+    if not re.search(rf"(?m)^\s*compiler_optimization:\s*{expected_opt}\b", uncommented):
+        failures.append(f"[BOARD TRAITS] {bf.name} missing compiler_optimization: {expected_opt}")
+    if "CONFIG_COMPILER_OPTIMIZATION_PERF" in uncommented or "CONFIG_COMPILER_OPTIMIZATION_SIZE" in uncommented:
         failures.append(
-            f"[BOARD TRAITS] {bf.name} sets raw CONFIG_COMPILER_OPTIMIZATION_PERF (use advanced.compiler_optimization: PERF)"
+            f"[BOARD TRAITS] {bf.name} sets raw CONFIG_COMPILER_OPTIMIZATION_* (use advanced.compiler_optimization: {expected_opt})"
         )
     if 'CONFIG_SPIRAM_USE_MALLOC: "y"' in uncommented and 'CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"' not in uncommented:
         failures.append(
