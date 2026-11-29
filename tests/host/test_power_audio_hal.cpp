@@ -310,18 +310,66 @@ void test_battery_model_and_power_policy() {
 }
 
 void test_beacon_boot_gate_and_touch_reboot_safety() {
-  LATTER_CHECK(!latter_core::beacon_boot_gate_open(false, true, 4000U, 8000U));
-  LATTER_CHECK(!latter_core::beacon_boot_gate_open(true, false, 0U, 8000U));
-  LATTER_CHECK(!latter_core::beacon_boot_gate_open(true, true, 4500U, 6000U));
-  LATTER_CHECK(latter_core::beacon_boot_gate_open(true, true, 4500U, 6500U));
-  LATTER_CHECK(latter_core::beacon_boot_gate_open(true, false, 0U, 12500U));
+  // HA connect-wait anchor & settling window (cold boot + mid-session HA disconnect while Wi-Fi stays up).
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 0U) == 2000U);
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(0U, 5000U) == 5000U);
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 600000U) == 600000U);
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(650000U, 600000U) == 650000U);
+
+  LATTER_CHECK(!latter_core::ha_connect_wait_active(false, false, 2000U, 0U, 5000U));
+  LATTER_CHECK(latter_core::ha_connect_wait_active(true, false, 2000U, 0U, 8000U));
+  LATTER_CHECK(!latter_core::ha_connect_wait_active(true, false, 2000U, 0U, 32000U));
+  LATTER_CHECK(!latter_core::ha_connect_wait_active(true, true, 2000U, 0U, 8000U));
+  // Mid-session HA drop 20 min after boot re-arms the 30 s reconnect wait without a Wi-Fi drop.
+  LATTER_CHECK(latter_core::ha_connect_wait_active(true, false, 2000U, 1200000U, 1215000U));
+  LATTER_CHECK(!latter_core::ha_connect_wait_active(true, false, 2000U, 1200000U, 1230000U));
+
+  LATTER_CHECK(latter_core::ha_link_settling_active(true, false, false, 2000U, 0U, 0U, 10000U));
+  LATTER_CHECK(!latter_core::ha_link_settling_active(true, true, false, 2000U, 0U, 0U, 10000U));
+  LATTER_CHECK(latter_core::ha_link_settling_active(true, false, true, 2000U, 6000U, 0U, 25000U));
+  LATTER_CHECK(!latter_core::ha_link_settling_active(true, false, true, 2000U, 6000U, 0U, 26000U));
+  LATTER_CHECK(latter_core::ha_link_settling_active(true, false, false, 2000U, 6000U, 1200000U, 1205000U));
+
+  LATTER_CHECK(latter_core::hello_sync_in_progress(true, 6000U, 15000U));
+  LATTER_CHECK(!latter_core::hello_sync_in_progress(true, 6000U, 37000U));
+  LATTER_CHECK(!latter_core::hello_sync_in_progress(false, 6000U, 7000U));
+
+  // BLE sync yield: held through HA handshake, device_hello, and 3 s post-hello v3 hydration;
+  // expires cleanly after 30 s off-site when HA is unreachable, and re-yields on mid-session drops.
+  LATTER_CHECK(!latter_core::beacon_yield_for_ha_sync(false, false, false, 0U, 0U, false, 0U, 0U, 5000U));
+  LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, false, false, 2000U, 0U, false, 0U, 0U, 12500U));
+  LATTER_CHECK(!latter_core::beacon_yield_for_ha_sync(true, false, false, 2000U, 0U, false, 0U, 0U, 32500U));
+  LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, true, true, 2000U, 0U, true, 6000U, 0U, 8000U));
+  LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, true, true, 2000U, 0U, false, 0U, 8000U, 10500U));
+  LATTER_CHECK(!latter_core::beacon_yield_for_ha_sync(true, true, true, 2000U, 0U, false, 0U, 8000U, 11000U));
+  LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, false, false, 2000U, 600000U, false, 0U, 8000U, 605000U));
 
   MockBleCtrl ble{};
   MockWifiCtrl wifi{};
-  latter_core::evaluate_radio_policy(&ble, &wifi, true, true, 0, false, false, false, 0, true, 5500U, true, 4500U);
+  // Held off while ble_link_yield is true, enables once hydration settles, warm-pauses on reconnect.
+  latter_core::evaluate_radio_policy(&ble, &wifi, true, true, 0, false, false, false, 0, true, 5500U, true, false, true);
   LATTER_CHECK(!ble.is_active() && ble.enables == 0);
-  latter_core::evaluate_radio_policy(&ble, &wifi, true, true, 0, false, false, false, 0, true, 6600U, true, 4500U);
+  latter_core::evaluate_radio_policy(&ble, &wifi, true, true, 0, false, false, false, 0, true, 11000U, true, false, false);
   LATTER_CHECK(ble.is_active() && ble.enables == 1);
+  latter_core::evaluate_radio_policy(&ble, &wifi, true, true, 0, false, false, false, 0, true, 605000U, false, false, true);
+  LATTER_CHECK(!ble.is_active() && ble.is_paused() && ble.pauses == 1);
+  latter_core::evaluate_radio_policy(&ble, &wifi, true, true, 0, false, false, false, 0, true, 610000U, true, false, false);
+  LATTER_CHECK(ble.is_active() && !ble.is_paused() && ble.enables == 2);
+
+  // Structural policy invariants: active screen, HA link settling, hello sync, and weak_link all hold WIFI_PS_NONE,
+  // and apply_wifi_power_policy() is never blocked behind the 6 s off-site scan gate.
+  {
+    const std::string pwr_policy_yaml = read_repo_file("../../modules/power_policy.yaml");
+    const std::string radio_policy_h = read_repo_file("../../include/hal_radio_policy.h");
+    LATTER_CHECK(pwr_policy_yaml.find("ha_link_settling_active(") != std::string::npos);
+    LATTER_CHECK(pwr_policy_yaml.find("beacon_yield_for_ha_sync(") != std::string::npos);
+    LATTER_CHECK(pwr_policy_yaml.find("ha_link_settling ||") != std::string::npos);
+    LATTER_CHECK(pwr_policy_yaml.find("hello_sync_active ||") != std::string::npos);
+    LATTER_CHECK(pwr_policy_yaml.find("weak_link ||") != std::string::npos);
+    LATTER_CHECK(pwr_policy_yaml.find("(rs.nav.display_power_state == 0) ||") != std::string::npos);
+    LATTER_CHECK(radio_policy_h.find("now_ms > 6000U") == std::string::npos);
+    LATTER_CHECK(radio_policy_h.find("if (now_ms > kOffsiteScanGateMs)") != std::string::npos);
+  }
 
   // First-party LatterTouchscreen recovery policy & TouchControlBridge dispatch (replaces retired hal_panel_power touch helpers).
   {
@@ -653,50 +701,50 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   MockWifiCtrl wifi{};
 
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 0, false, false, false, 0, true, 7000U, true, 4000U, false);
+      &ble, &wifi, true, true, 0, false, false, false, 0, true, 7000U, true, false, false);
   LATTER_CHECK(ble.is_active() && !ble.is_paused() && ble.is_transport_up());
 
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 0, false, false, false, 0, true, 7500U, true, 4000U, true);
+      &ble, &wifi, true, true, 0, false, false, false, 0, true, 7500U, true, true, false);
   LATTER_CHECK(!ble.is_active() && ble.is_paused() && ble.is_transport_up());
 
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 0, false, false, false, 0, true, 8000U, true, 4000U, false);
+      &ble, &wifi, true, true, 0, false, false, false, 0, true, 8000U, true, false, false);
   LATTER_CHECK(ble.is_active() && !ble.is_paused() && ble.is_transport_up());
 
 #if LATTER_HAS_BATTERY
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 0, false, false, false, 2, false, 9000U, true, 4000U, false);
+      &ble, &wifi, true, true, 0, false, false, false, 2, false, 9000U, true, false, false);
   LATTER_CHECK(!ble.is_active() && ble.is_paused() && ble.is_transport_up());
 
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 0, true, false, false, 2, false, 9250U, true, 4000U, false);
+      &ble, &wifi, true, true, 0, true, false, false, 2, false, 9250U, true, false, false);
   LATTER_CHECK(ble.is_active() && !ble.is_paused() && ble.is_transport_up());
 
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 0, false, false, false, 2, false, 9400U, true, 4000U, false);
+      &ble, &wifi, true, true, 0, false, false, false, 2, false, 9400U, true, false, false);
   LATTER_CHECK(!ble.is_active() && ble.is_paused() && ble.is_transport_up());
 
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 1, false, false, false, 2, false, 9500U, true, 4000U, false);
+      &ble, &wifi, true, true, 1, false, false, false, 2, false, 9500U, true, false, false);
   LATTER_CHECK(ble.is_active() && !ble.is_paused() && ble.is_transport_up());
 #endif
 
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 1, true, false, false, 0, true, 10250U, true, 4000U, true);
+      &ble, &wifi, true, true, 1, true, false, false, 0, true, 10250U, true, true, false);
   LATTER_CHECK(!ble.is_active() && ble.is_paused());
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, false, 1, true, false, false, 0, true, 10500U, true, 4000U, false);
+      &ble, &wifi, true, false, 1, true, false, false, 0, true, 10500U, true, false, false);
   LATTER_CHECK(!ble.is_active() && !ble.is_paused() && !ble.is_transport_up());
 
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, true, true, 1, false, false, false, 2, false, 11000U, true, 4000U, false);
+      &ble, &wifi, true, true, 1, false, false, false, 2, false, 11000U, true, false, false);
   LATTER_CHECK(ble.is_active());
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, false, true, 1, false, false, false, 2, false, 11500U, false, 4000U, false);
+      &ble, &wifi, false, true, 1, false, false, false, 2, false, 11500U, false, false, false);
   LATTER_CHECK(!ble.is_active() && ble.is_paused());
   latter_core::evaluate_radio_policy(
-      &ble, &wifi, false, true, 1, false, true, false, 2, false, 12000U, false, 4000U, false);
+      &ble, &wifi, false, true, 1, false, true, false, 2, false, 12000U, false, false, false);
   LATTER_CHECK(!ble.is_active() && !ble.is_paused() && !ble.is_transport_up());
 
   auto &r2w = latter_core::raise_to_wake();

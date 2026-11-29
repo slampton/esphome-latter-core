@@ -162,11 +162,55 @@ script:
       - lambda: |-
           const uint32_t now_p = millis();
           auto &rs = latter_core::runtime_state();
+          const auto &prefs = latter_core::persisted_prefs();
+          auto &link = latter_core::link_state();
+
+          // Wi-Fi & Home Assistant link state: evaluated once and shared by radio policy
+          // (WIFI_PS_NONE / BLE sync yield) and automatic light sleep (latter_awake).
+          #ifdef USE_WIFI
+          auto *const wifi_ptr = id(wifi_ctrl);
+          const bool wifi_up = id(wifi_ctrl).is_connected();
+          #else
+          struct NoWifiCtrl {};
+          NoWifiCtrl no_wifi{};
+          auto *const wifi_ptr = &no_wifi;
+          const bool wifi_up = false;
+          #endif
+          if (wifi_up != link.wifi_connected) {
+            link.wifi_connected = wifi_up;
+            if (wifi_up) {
+              link.last_wifi_connect_ms = (now_p == 0U) ? 1U : now_p;
+            } else {
+              #if defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
+              latter_core::weak_link_note_disconnect(now_p);
+              #endif
+            }
+          }
+          const bool api_connected = esphome::api::global_api_server != nullptr &&
+                                     esphome::api::global_api_server->is_connected_with_state_subscription();
+          const auto &hs = latter_core::hello_sync_state();
+          const bool hello_sync_active =
+              wifi_up && latter_core::hello_sync_in_progress(hs.in_flight, hs.started_ms, now_p);
+          // Home Assistant link: stay out of modem sleep and light sleep while Wi-Fi is up and HA API is
+          // connecting/reconnecting (<=30 s from Wi-Fi connect or HA disconnect) or settling (<=20 s post-connect),
+          // so off-site battery carry never stays pinned awake waiting for an unreachable AP or server.
+          const bool ha_link_settling = latter_core::ha_link_settling_active(
+              wifi_up, rs.nav.ota_in_progress, api_connected,
+              link.last_wifi_connect_ms, link.last_ha_connect_ms, link.last_ha_disconnect_ms, now_p);
+          const bool ble_link_yield = latter_core::beacon_yield_for_ha_sync(
+              wifi_up, api_connected, link.ha_connected,
+              link.last_wifi_connect_ms, link.last_ha_disconnect_ms,
+              hs.in_flight, hs.started_ms, hs.last_sent_ms, now_p);
+          // Weak Wi-Fi: sustained weak RSSI destabilizes both automatic light sleep and WIFI_PS_MIN_MODEM
+          // (hal_link_report.h, kWeakLinkEnterDbm), so weak_link holds both stay_awake and high_tput_needed.
+          #if defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
+          const bool weak_link =
+              wifi_up && latter_core::weak_link_update(now_p, link.last_wifi_connect_ms);
+          #else
+          const bool weak_link = false;
+          #endif
 
           // Radio: BLE presence beacon and Wi-Fi modem sleep.
-          const uint32_t last_interact_ms = std::max({latter_core::last_screen_wake_ms(),
-                                                      latter_ui::touch_gesture().last_touch_ms,
-                                                      latter_ui::ui_focus_last_ms()});
           const bool sc_active_p = rs.showcase.is_active(now_p);
           const bool va_radio_priority =
               latter_core::radio_boost_active(now_p) ||
@@ -175,13 +219,14 @@ script:
               rs.hw_usb_connected ||
               sc_active_p ||
               va_radio_priority ||
+              ha_link_settling ||
+              hello_sync_active ||
+              weak_link ||
+              (rs.nav.display_power_state == 0) ||
               rs.audio.announcement_running() ||
               rs.audio.local_mp_playing() ||
               rs.audio.local_mp_announcing() ||
-              (rs.nav.display_power_state == 0 && (latter_core::is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active))) ||
-              latter_core::cam_call_active() || latter_core::cam_listen_active() ||
-              (rs.nav.display_power_state == 0 && (now_p - last_interact_ms < 8000U));
-          const auto &prefs = latter_core::persisted_prefs();
+              latter_core::cam_call_active() || latter_core::cam_listen_active();
           #ifdef USE_LATTER_BEACON
           auto *const ble_ptr = id(ble_ctrl);
           const bool ble_sw = prefs.ble_beacon_enabled;
@@ -196,28 +241,18 @@ script:
           auto *const ble_ptr = &no_ble;
           const bool ble_sw = false;
           #endif
-          #ifdef USE_WIFI
-          auto *const wifi_ptr = id(wifi_ctrl);
-          const bool wifi_up_p = id(wifi_ctrl).is_connected();
-          #else
-          struct NoWifiCtrl {};
-          NoWifiCtrl no_wifi{};
-          auto *const wifi_ptr = &no_wifi;
-          const bool wifi_up_p = false;
-          #endif
           latter_core::evaluate_radio_policy(
-              ble_ptr, wifi_ptr, wifi_up_p, ble_sw,
+              ble_ptr, wifi_ptr, wifi_up, ble_sw,
               latter_core::beacon_mode_index(latter_core::pref_ble_beacon_mode_cstr(prefs)), rs.hw_usb_connected,
               rs.nav.is_hibernating, rs.nav.ota_in_progress, rs.nav.display_power_state,
               high_tput_needed, now_p,
-              latter_core::link_state().ha_connected, latter_core::link_state().last_ha_connect_ms,
-              va_radio_priority);
+              link.ha_connected, va_radio_priority, ble_link_yield);
           #ifdef USE_LATTER_BEACON
           static int8_t s_prev_ble_active = -1;
           const int8_t cur_ble_active = id(ble_ctrl).is_active() ? 1 : 0;
           if (s_prev_ble_active != cur_ble_active) {
             s_prev_ble_active = cur_ble_active;
-            if (latter_core::link_state().ha_connected) {
+            if (link.ha_connected) {
               id(publish_device_telemetry).execute();
             }
           }
@@ -313,39 +348,8 @@ script:
           // quiet on battery; while it is released the light-sleep wake pins below arm and the main loop
           // interval stretches. latter_core::pm_apply is called only here (latter-verify enforces).
           const bool audio_busy = rs.audio.busy_for_pm();
-          // Home Assistant link: awake only while Wi-Fi is up and HA API is connecting (<=30 s) or settling (<=20 s),
-          // so off-site battery carry never stays pinned awake waiting for an unreachable AP.
-          #ifdef USE_WIFI
-          const bool wifi_up = id(wifi_ctrl).is_connected();
-          #else
-          const bool wifi_up = false;
-          #endif
-          if (wifi_up != latter_core::link_state().wifi_connected) {
-            latter_core::link_state().wifi_connected = wifi_up;
-            if (wifi_up) {
-              latter_core::link_state().last_wifi_connect_ms = (now_p == 0) ? 1U : now_p;
-            } else {
-              #if defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
-              latter_core::weak_link_note_disconnect(now_p);
-              #endif
-            }
-          }
-          const bool api_connected = esphome::api::global_api_server != nullptr &&
-                                     esphome::api::global_api_server->is_connected_with_state_subscription();
-          const bool ha_link_settling =
-              wifi_up && !rs.nav.ota_in_progress &&
-              ((!api_connected && (now_p - latter_core::link_state().last_wifi_connect_ms < 30000U)) ||
-               (api_connected && (now_p - latter_core::link_state().last_ha_connect_ms < 20000U)));
-          // Weak Wi-Fi: Home Assistant's link drops in automatic light sleep at weak RSSI (hal_link_report.h,
-          // kWeakLinkEnterDbm), so a sustained weak link keeps tickless-sleep chips awake after AGC settle.
-          #if defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
-          const bool weak_link =
-              wifi_up && latter_core::weak_link_update(now_p, latter_core::link_state().last_wifi_connect_ms);
-          #else
-          const bool weak_link = false;
-          #endif
           const bool stay_awake =
-              ha_link_settling || weak_link || sc_active_p ||
+              ha_link_settling || hello_sync_active || weak_link || sc_active_p ||
               latter_core::imu_wom_qualifying(now_p) ||
               rs.nav.display_power_state != 2 || rs.hw_usb_connected || rs.nav.is_hibernating ||
               rs.nav.ota_in_progress || audio_busy || va_busy || rs.audio.va_running() || rs.voice.tts_received ||

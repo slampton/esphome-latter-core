@@ -128,16 +128,69 @@ inline int beacon_mode_index(const std::string &opt) {
   return 0;  // "Handheld Only"
 }
 
-inline constexpr uint32_t kBeaconHaSettleMs = 2000U;
-inline constexpr uint32_t kBeaconWifiFallbackMs = 12000U;
+inline constexpr uint32_t kHaConnectWaitMs = 30000U;
+inline constexpr uint32_t kHaPostConnectSettleMs = 20000U;
+inline constexpr uint32_t kHelloInFlightCapMs = 31000U;
+inline constexpr uint32_t kBeaconPostHelloSettleMs = 3000U;
+inline constexpr uint32_t kOffsiteScanGateMs = 6000U;
 
-// Opens once the Home Assistant API stream has had 2 s to finish its post-connect replay, or after 12 s on Wi-Fi
-// when HA has not connected yet (instead of holding BLE off for a blind 20 s after boot or hibernate wake).
-inline constexpr bool beacon_boot_gate_open(bool wifi_connected, bool ha_connected, uint32_t last_ha_connect_ms,
-                                            uint32_t now_ms) {
+// Latest anchor (Wi-Fi connect or HA disconnect) for the bounded 30 s HA reconnect-wait window.
+inline constexpr uint32_t ha_connect_wait_anchor_ms(uint32_t last_wifi_connect_ms,
+                                                    uint32_t last_ha_disconnect_ms) {
+  if (last_ha_disconnect_ms == 0U) return last_wifi_connect_ms;
+  if (last_wifi_connect_ms == 0U) return last_ha_disconnect_ms;
+  return (static_cast<int32_t>(last_ha_disconnect_ms - last_wifi_connect_ms) > 0)
+             ? last_ha_disconnect_ms
+             : last_wifi_connect_ms;
+}
+
+inline constexpr bool ha_connect_wait_active(bool wifi_connected, bool api_subscribed,
+                                             uint32_t last_wifi_connect_ms,
+                                             uint32_t last_ha_disconnect_ms,
+                                             uint32_t now_ms) {
+  if (!wifi_connected || api_subscribed) return false;
+  const uint32_t anchor = ha_connect_wait_anchor_ms(last_wifi_connect_ms, last_ha_disconnect_ms);
+  return static_cast<uint32_t>(now_ms - anchor) < kHaConnectWaitMs;
+}
+
+inline constexpr bool ha_link_settling_active(bool wifi_connected, bool ota_in_progress,
+                                              bool api_subscribed,
+                                              uint32_t last_wifi_connect_ms,
+                                              uint32_t last_ha_connect_ms,
+                                              uint32_t last_ha_disconnect_ms,
+                                              uint32_t now_ms) {
+  if (!wifi_connected || ota_in_progress) return false;
+  if (!api_subscribed) {
+    return ha_connect_wait_active(wifi_connected, false, last_wifi_connect_ms, last_ha_disconnect_ms, now_ms);
+  }
+  return last_ha_connect_ms != 0U &&
+         static_cast<uint32_t>(now_ms - last_ha_connect_ms) < kHaPostConnectSettleMs;
+}
+
+inline constexpr bool hello_sync_in_progress(bool hello_in_flight, uint32_t hello_started_ms,
+                                             uint32_t now_ms) {
+  return hello_in_flight &&
+         (hello_started_ms == 0U || static_cast<uint32_t>(now_ms - hello_started_ms) < kHelloInFlightCapMs);
+}
+
+// Yield 2.4 GHz BLE advertising during HA TCP/Noise handshakes, device_hello drain, and 3 s post-hello
+// Protocol v3 hydration on both cold boots and mid-session reconnects. Expires after kHaConnectWaitMs
+// when HA is unreachable so off-site carry still advertises normally.
+inline constexpr bool beacon_yield_for_ha_sync(bool wifi_connected, bool api_subscribed,
+                                               bool ha_connected,
+                                               uint32_t last_wifi_connect_ms,
+                                               uint32_t last_ha_disconnect_ms,
+                                               bool hello_in_flight, uint32_t hello_started_ms,
+                                               uint32_t hello_sent_ms, uint32_t now_ms) {
   if (!wifi_connected) return false;
-  if (ha_connected && last_ha_connect_ms > 0U && (now_ms - last_ha_connect_ms) >= kBeaconHaSettleMs) return true;
-  return now_ms > kBeaconWifiFallbackMs;
+  if (ha_connect_wait_active(wifi_connected, api_subscribed, last_wifi_connect_ms, last_ha_disconnect_ms, now_ms)) {
+    return true;
+  }
+  if (hello_sync_in_progress(hello_in_flight, hello_started_ms, now_ms)) {
+    return true;
+  }
+  return ha_connected && hello_sent_ms != 0U &&
+         static_cast<uint32_t>(now_ms - hello_sent_ms) < kBeaconPostHelloSettleMs;
 }
 
 template <typename BleCtrlT, typename WifiT>
@@ -145,8 +198,8 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
                                   int beacon_mode, bool usb_powered,
                                   bool is_hibernating, bool ota_in_progress, int display_power_state,
                                   bool high_tput_needed, uint32_t now_ms,
-                                  bool ha_connected = false, uint32_t last_ha_connect_ms = 0U,
-                                  bool va_radio_priority = false) {
+                                  bool ha_connected = false, bool va_radio_priority = false,
+                                  bool ble_link_yield = false) {
   auto ble_is_up = [&]() -> bool {
     if (ble_ctrl == nullptr) return false;
     if (ble_ctrl->is_active()) return true;
@@ -185,23 +238,22 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
     const bool beacon_context_ok = true;
 #endif
     const bool beacon_paused = !beacon_context_ok || !wifi_connected;
-    const bool beacon_wanted =
-        !beacon_paused && beacon_boot_gate_open(wifi_connected, ha_connected, last_ha_connect_ms, now_ms);
     if (ble_ctrl != nullptr) {
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
       const bool radio_ready = wifi_connected && (ha_connected || now_ms > 8000U);
 #else
+      (void)ha_connected;
       const bool radio_ready = wifi_connected;
 #endif
-      const bool want_ble = beacon_wanted && radio_ready && !va_radio_priority;
+      const bool want_ble = !beacon_paused && radio_ready && !va_radio_priority && !ble_link_yield;
       if (want_ble && !ble_ctrl->is_active() && !ble_ctrl->is_failed()) {
         ESP_LOGD("ble", "Enabling BLE radio (Area Presence Beacon)");
         ble_ctrl->enable();
       } else if (!want_ble && ble_ctrl->is_active()) {
         ESP_LOGD("ble", "Pausing BLE radio (beacon %s)",
                  va_radio_priority ? "yielded for voice session"
-                                   : (!wifi_connected ? "paused off-site"
-                                                      : (!beacon_paused ? "boot gate"
+                                   : (ble_link_yield ? "yielded for HA sync"
+                                                     : (!wifi_connected ? "paused off-site"
                                                                         : "paused for screen-off on battery")));
         if constexpr (requires { ble_ctrl->pause(); }) {
           ble_ctrl->pause();
@@ -213,61 +265,69 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
   }
 
 #ifdef USE_WIFI
-  if (wifi != nullptr && now_ms > 6000U) {
+  if (wifi != nullptr) {
+    bool wifi_paused_offsite = false;
 #if LATTER_HAS_BATTERY && !LATTER_IS_STATIONARY
-    if constexpr (requires { wifi->enable(); wifi->disable(); wifi->is_disabled(); }) {
-      auto &ws = wifi_power_state();
-      if (wifi_connected || usb_powered || display_power_state != 2) {
-        ws.offsite_since_ms = 0;
-        ws.scan_window_start_ms = 0;
-        ws.pause_until_ms = 0;
-        ws.backoff_stage = 0;
-        if (wifi->is_disabled()) {
-          ESP_LOGD("power", "Wake / USB: resuming Wi-Fi station scan immediately");
-          ws.base_valid = false;
-          wifi->enable();
-        }
-      } else {
-        if (ws.offsite_since_ms == 0) {
-          ws.offsite_since_ms = now_ms | 1U;
-          ws.scan_window_start_ms = now_ms | 1U;
-        }
-        if (wifi->is_disabled()) {
-          if (ws.pause_until_ms != 0 && static_cast<int32_t>(now_ms - ws.pause_until_ms) >= 0) {
-            ws.pause_until_ms = 0;
-            ws.scan_window_start_ms = now_ms | 1U;
+    if (now_ms > kOffsiteScanGateMs) {
+      if constexpr (requires { wifi->enable(); wifi->disable(); wifi->is_disabled(); }) {
+        auto &ws = wifi_power_state();
+        if (wifi_connected || usb_powered || display_power_state != 2) {
+          ws.offsite_since_ms = 0;
+          ws.scan_window_start_ms = 0;
+          ws.pause_until_ms = 0;
+          ws.backoff_stage = 0;
+          if (wifi->is_disabled()) {
+            ESP_LOGD("power", "Wake / USB: resuming Wi-Fi station scan immediately");
             ws.base_valid = false;
             wifi->enable();
           }
         } else {
-          const uint32_t active_limit_ms = (ws.backoff_stage == 0 && (now_ms - ws.offsite_since_ms) < 32000U)
-                                               ? 30000U
-                                               : 12000U;
-          if (ws.scan_window_start_ms != 0 && (now_ms - ws.scan_window_start_ms) >= active_limit_ms) {
-            static constexpr uint32_t kBackoffMs[3] = {15000U, 60000U, 300000U};
-            const uint32_t pause_ms = kBackoffMs[ws.backoff_stage < 3 ? ws.backoff_stage : 2];
-            if (ws.backoff_stage < 2) ws.backoff_stage++;
-            ws.pause_until_ms = (now_ms + pause_ms) | 1U;
-            ESP_LOGD("power", "Off-site standby: pausing Wi-Fi scan for %lus",
-                     static_cast<unsigned long>(pause_ms / 1000U));
-            if (ws.hp_held) {
-              wifi->release_high_performance();
-              ws.hp_held = false;
+          if (ws.offsite_since_ms == 0) {
+            ws.offsite_since_ms = now_ms | 1U;
+            ws.scan_window_start_ms = now_ms | 1U;
+          }
+          if (wifi->is_disabled()) {
+            if (ws.pause_until_ms != 0 && static_cast<int32_t>(now_ms - ws.pause_until_ms) >= 0) {
+              ws.pause_until_ms = 0;
+              ws.scan_window_start_ms = now_ms | 1U;
+              ws.base_valid = false;
+              wifi->enable();
+            } else {
+              wifi_paused_offsite = true;
             }
-            ws.base_valid = false;
-            wifi->disable();
-            return;
+          } else {
+            const uint32_t active_limit_ms = (ws.backoff_stage == 0 && (now_ms - ws.offsite_since_ms) < 32000U)
+                                                 ? 30000U
+                                                 : 12000U;
+            if (ws.scan_window_start_ms != 0 && (now_ms - ws.scan_window_start_ms) >= active_limit_ms) {
+              static constexpr uint32_t kBackoffMs[3] = {15000U, 60000U, 300000U};
+              const uint32_t pause_ms = kBackoffMs[ws.backoff_stage < 3 ? ws.backoff_stage : 2];
+              if (ws.backoff_stage < 2) ws.backoff_stage++;
+              ws.pause_until_ms = (now_ms + pause_ms) | 1U;
+              ESP_LOGD("power", "Off-site standby: pausing Wi-Fi scan for %lus",
+                       static_cast<unsigned long>(pause_ms / 1000U));
+              if (ws.hp_held) {
+                wifi->release_high_performance();
+                ws.hp_held = false;
+              }
+              ws.base_valid = false;
+              wifi->disable();
+              return;
+            }
           }
         }
       }
     }
 #endif
-    apply_wifi_power_policy(wifi, high_tput_needed, display_power_state);
+    if (!wifi_paused_offsite) {
+      apply_wifi_power_policy(wifi, high_tput_needed, display_power_state);
+    }
   }
 #else
   (void)wifi;
   (void)display_power_state;
   (void)high_tput_needed;
+  (void)now_ms;
 #endif
 }
 
