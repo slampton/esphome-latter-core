@@ -1369,11 +1369,11 @@ void test_clean_sheet_scaling_9geom() {
     SizeClass size_class;
   };
   static constexpr ExpectedPanel kExpected[5] = {
-      {0,  900, 13, 19, 22, 24, 34,  68, 25, 2, SizeClass::Compact},  // Remote 320x480
-      {1, 1184, 21, 25, 29, 32, 44,  76, 31, 1, SizeClass::Compact},  // Wrist 410x502
+      {0,  900, 13, 19, 22, 24, 34,  80, 25, 2, SizeClass::Compact},  // Remote 320x480
+      {1, 1184, 21, 25, 29, 32, 44,  78, 31, 1, SizeClass::Compact},  // Wrist 410x502
       {2, 1000, 18, 21, 25, 28, 38,  76, 29, 1, SizeClass::Regular},  // Pocket 466x466R
       {3, 1177, 21, 25, 29, 33, 45,  89, 35, 1, SizeClass::Regular},  // Mobile 480x480
-      {4, 1385, 19, 29, 35, 39, 53, 105, 46, 2, SizeClass::Regular},  // Desk 720x720
+      {4, 1385, 19, 29, 35, 39, 53, 135, 46, 2, SizeClass::Regular},  // Desk 720x720
   };
   for (const auto &e : kExpected) {
     const auto &p = kAllNinePanels[e.idx];
@@ -1416,8 +1416,8 @@ void test_clean_sheet_scaling_9geom() {
     // Universal dock spacing parity: every flagship converges to >= 40% diameter gap.
     const int gap_px = dm.slot_stride - 2 * dm.dock_r;
     LATTER_CHECK(gap_px * 100 >= 40 * (2 * dm.dock_r));
-    if (!p.round) {
-      // Top-right corner-hugging battery: square corners tuck tightly (cr == 0), rounded corners clear bezel & Date.
+    if (!p.round && !p.stationary) {
+      // Top-right corner-hugging battery on non-round battery boards: clears bezel & Date.
       const int batt_half_h = std::max(6, (af.micro + 1) / 2);
       const int batt_half_w = std::max(20, (af.micro * 155) / 100);
       const int batt_top = ly.battery_y - batt_half_h;
@@ -1428,24 +1428,50 @@ void test_clean_sheet_scaling_9geom() {
         LATTER_CHECK(batt_top <= dp_px_for(10, s));
       }
       const int est_date_hw = (af.date * 34) / 10;
+      const int date_cap_hh = (af.date * 38) / 100;
       const bool horiz_clear = (ly.cx + est_date_hw) < batt_left;
-      const bool vert_clear = (ly.home_date_y - af.date / 2) >= (ly.battery_y + batt_half_h + dp_px_for(12, s));
+      const bool vert_clear = (ly.home_date_y - date_cap_hh) >= (ly.battery_y + batt_half_h + dp_px_for(12, s));
       LATTER_CHECK(horiz_clear || vert_clear);
-      // Celestial orb sits cleanly below Date and balanced left of Date left edge without crowding.
-      const int min_d = (p.w < p.h) ? p.w : p.h;
-      const int orb_r = std::max(22, (min_d * 32 + 233) / 466);
-      LATTER_CHECK(ly.celestial_y >= ly.home_date_y + dp_px_for(20, s));
-      LATTER_CHECK(ly.celestial_x + orb_r < (ly.cx - est_date_hw) - dp_px_for(10, s));
     }
+    // Single-source Home hero & celestial orb clearance (D-092):
+    const int est_date_hw = (af.date * 34) / 10;
+    const int est_time_hw = (af.time * 126) / 100;
+    const int time_cap_hh = (af.time * 37) / 100;
+    const int date_cap_hh = (af.date * 38) / 100;
+    const int date_desc_h = (af.date * 52) / 100;
+    LATTER_CHECK(ly.celestial_r >= 24 && ly.celestial_inner_r < ly.celestial_r && ly.lunar_r <= ly.celestial_r);
+    LATTER_CHECK(ly.celestial_hit_r >= ly.celestial_r && ly.celestial_star_excl_r > ly.celestial_r);
+    LATTER_CHECK(ly.celestial_y <= ly.home_clock_y);
+    LATTER_CHECK(circle_bezel_margin_px(ly.celestial_x, ly.celestial_y, ly.celestial_r, p.w, p.h, p.corner_r, p.round) >= 7);
+    LATTER_CHECK(circle_box_clearance_px(ly.celestial_x, ly.celestial_y, ly.celestial_r,
+                                         ly.cx - est_time_hw, ly.home_clock_y - time_cap_hh,
+                                         ly.cx + est_time_hw, ly.home_clock_y + time_cap_hh) >= 8);
+    LATTER_CHECK(circle_box_clearance_px(ly.celestial_x, ly.celestial_y, ly.celestial_r,
+                                         ly.cx - est_date_hw, ly.home_date_y - date_cap_hh,
+                                         ly.cx + est_date_hw, ly.home_date_y + date_desc_h) >= 8);
+    if (e.idx == 4) {
+      LATTER_CHECK(ly.celestial_r == 61 && ly.lunar_r == 56);  // Desk ~+25% celestial upgrade
+    } else if (e.idx == 0) {
+      LATTER_CHECK(ly.celestial_r == 28);  // Remote ~+27% celestial upgrade
+    } else if (e.idx == 2) {
+      LATTER_CHECK(ly.celestial_r >= 30 && ly.celestial_r <= 33);  // Pocket curve-safe celestial upgrade
+    }
+    // Protected middle zone: Weather strictly clears both Activity Card & a future 2nd dock row.
+    const int weather_bot = ly.home_weather_y + date_desc_h + dp_px_for(10, s);
+    const int dock_top = ly.dock_y - ly.dock_r;
+    const int future_row2_top = dock_top - dp_px_for(16, s) - 2 * ly.dock_r;
+    LATTER_CHECK(weather_bot < future_row2_top);
+    LATTER_CHECK((dock_top - act.dock_gap - weather_bot) >= ((act.max_rows >= 2) ? act.row2_h : act.row1_h));
   }
 
-  // Verify future panels (360x360R, 800x480, 1024x600, 1280x800) hit physical minimums & bezel safety.
+  // Verify future panels (360x360R, 800x480, 1024x600, 1280x800) hit physical minimums, bezel safety & D-092 clearances.
   for (int idx = 5; idx < 9; ++idx) {
     const auto &p = kAllNinePanels[idx];
     const UiDisplaySpec spec{p.w, p.h, p.ppi, p.round, p.corner_r, p.view_scale_pct, p.stationary};
     const auto af = compute_auto_font_sizes(spec);
     const auto dm = compute_dock_metrics(spec);
     const auto ly = compute_panel_layout(p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+    const auto act = compute_home_activity_metrics(spec, ly.home_weather_y, ly.dock_y - ly.dock_r, af.small, af.date);
     LATTER_CHECK(af.small * 25.4 / p.ppi >= 1.95);
     LATTER_CHECK(af.micro * 25.4 / p.ppi >= 1.64);
     LATTER_CHECK(af.micro < af.small && af.small < af.btn_bold &&
@@ -1454,10 +1480,25 @@ void test_clean_sheet_scaling_9geom() {
     LATTER_CHECK(dm.slot_xs[0] - dm.dock_r >= 0 && dm.slot_xs[dm.slot_count - 1] + dm.dock_r < p.w);
     LATTER_CHECK((dm.slot_stride - 2 * dm.dock_r) * 100 >= 40 * (2 * dm.dock_r));
     LATTER_CHECK(ly.home_date_y < ly.home_clock_y && ly.home_clock_y < ly.home_weather_y);
+    const int est_date_hw = (af.date * 34) / 10;
+    const int est_time_hw = (af.time * 126) / 100;
+    const int time_cap_hh = (af.time * 37) / 100;
+    const int date_cap_hh = (af.date * 38) / 100;
+    const int date_desc_h = (af.date * 52) / 100;
+    LATTER_CHECK(circle_bezel_margin_px(ly.celestial_x, ly.celestial_y, ly.celestial_r, p.w, p.h, p.corner_r, p.round) >= 7);
+    LATTER_CHECK(circle_box_clearance_px(ly.celestial_x, ly.celestial_y, ly.celestial_r,
+                                         ly.cx - est_time_hw, ly.home_clock_y - time_cap_hh,
+                                         ly.cx + est_time_hw, ly.home_clock_y + time_cap_hh) >= 8);
+    LATTER_CHECK(circle_box_clearance_px(ly.celestial_x, ly.celestial_y, ly.celestial_r,
+                                         ly.cx - est_date_hw, ly.home_date_y - date_cap_hh,
+                                         ly.cx + est_date_hw, ly.home_date_y + date_desc_h) >= 8);
+    const int weather_bot = ly.home_weather_y + date_desc_h + dp_px_for(10, ly.scale_milli);
+    const int dock_top = ly.dock_y - ly.dock_r;
+    LATTER_CHECK((dock_top - act.dock_gap - weather_bot) >= ((act.max_rows >= 2) ? act.row2_h : act.row1_h));
     if (idx == 5) {
-      LATTER_CHECK(ly.size_class == SizeClass::Compact && dm.slot_count == 4);
+      LATTER_CHECK(ly.size_class == SizeClass::Compact && dm.slot_count == 4 && act.max_rows == 1);
     } else {
-      LATTER_CHECK(ly.size_class == SizeClass::Expanded && dm.slot_count == 6);
+      LATTER_CHECK(ly.size_class == SizeClass::Expanded && dm.slot_count == 6 && act.max_rows == 2);
       LATTER_CHECK(dm.max_slots_capable == 6);
     }
   }

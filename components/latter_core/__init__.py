@@ -218,10 +218,11 @@ def compute_auto_font_sizes(
     *,
     view_scale_pct: int = 0,
     is_stationary: bool = False,
+    is_round: bool = False,
 ) -> dict[str, int]:
     """Deterministic integer 7-font ramp mirroring include/ui_scale.h compute_auto_font_sizes()."""
-    del height
     eff_w = width if width > 120 else 466
+    eff_h = height if height > 120 else 466
     eff_ppi = ppi if ppi > 50 else 266
     if view_scale_pct > 0:
         eff_vs = max(75, min(200, int(view_scale_pct)))
@@ -241,8 +242,16 @@ def compute_auto_font_sizes(
     btn_bold = max(small + 1, min(_dp(25), (eff_w * 71) // 1000))
     date = max(btn_bold + 1, min(_dp(28), (eff_w * 78 + 20) // 1000))
     chrono = max(date + 4, min(_dp(38), (eff_w * 108) // 1000))
-    clock_pm = 215 if eff_vs >= 120 else 185
-    time_px = max(chrono + 10, min(_dp(76), (eff_w * clock_pm + 200) // 1000))
+
+    glanceable = eff_vs >= 120
+    time_dp = 96 if glanceable else 76
+    raw_time_dp = _dp(time_dp)
+    raw_time_h = (eff_h * 188) // 1000 if glanceable else 0
+    raw_time = max(raw_time_dp, raw_time_h)
+    clock_w_pm = 250 if glanceable else (172 if is_round else 190)
+    clock_h_pm = 195 if glanceable else 190
+    cap_time = min((eff_w * clock_w_pm + 200) // 1000, (eff_h * clock_h_pm) // 1000)
+    time_px = max(chrono + 10, min(raw_time, cap_time))
     return {
         "font_time": time_px,
         "font_chrono_time": chrono,
@@ -270,6 +279,7 @@ def _final_validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
         int(disp.get(CONF_PPI, 266)),
         view_scale_pct=vs_pct,
         is_stationary=bool(caps.get(CONF_STATIONARY, False)),
+        is_round=bool(disp.get(CONF_ROUND, False)),
     )
     full_cfg = fv.full_config.get(None) or CORE.config or {}
     for font_entry in full_cfg.get("font") or ():

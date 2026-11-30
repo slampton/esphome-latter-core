@@ -359,6 +359,7 @@ def _collect_board_font_metrics(failures: list[str]) -> dict[str, dict[str, int]
             ppi,
             view_scale_pct=int(bflags.get("LATTER_VIEW_SCALE_PCT", "0")),
             is_stationary=int(bflags.get("LATTER_IS_STATIONARY", "0")) != 0,
+            is_round=is_rnd,
         )
         f_small = int(sizes["font_small"])
         f_micro = int(sizes["font_micro"])
@@ -455,10 +456,15 @@ def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None
         "chrono_cap_pm": r"cap_chrono\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
         "chrono_dp": r"raw_chrono\s*=\s*dp_px_for\((\d+),\s*s\);",
         "chrono_step": r"chrono\s*=\s*std::max\(date\s*\+\s*(\d+),",
-        "time_pm_stat": r"clock_pm\s*=\s*\(eff_vs\s*>=\s*120\)\s*\?\s*(\d+)\s*:",
-        "time_pm_hand": r"clock_pm\s*=\s*\(eff_vs\s*>=\s*120\)\s*\?\s*\d+\s*:\s*(\d+);",
-        "time_cap_bias": r"cap_time\s*=\s*\(eff_w\s*\*\s*clock_pm\s*\+\s*(\d+)\)\s*/\s*1000;",
-        "time_dp": r"raw_time\s*=\s*dp_px_for\((\d+),\s*s\);",
+        "time_dp_glance": r"time_dp\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
+        "time_dp_hand": r"time_dp\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
+        "time_h_pm": r"raw_time_h\s*=\s*glanceable\s*\?\s*\(\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000\)\s*:\s*0;",
+        "time_w_pm_glance": r"clock_w_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
+        "time_w_pm_round": r"clock_w_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*\(spec\.is_round\s*\?\s*(\d+)\s*:",
+        "time_w_pm_rect": r"clock_w_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*\(spec\.is_round\s*\?\s*\d+\s*:\s*(\d+)\);",
+        "time_h_cap_glance": r"clock_h_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
+        "time_h_cap_hand": r"clock_h_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
+        "time_cap_bias": r"cap_time_w\s*=\s*\(eff_w\s*\*\s*clock_w_pm\s*\+\s*(\d+)\)\s*/\s*1000;",
         "time_step": r"time_px\s*=\s*std::max\(chrono\s*\+\s*(\d+),",
     }
     out: dict[str, int] = {}
@@ -474,11 +480,14 @@ def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None
 def _eval_cpp_auto_font_sizes(
     c: dict[str, int],
     width: int,
+    height: int,
     ppi: int,
     view_scale_pct: int,
     is_stationary: bool,
+    is_round: bool,
 ) -> dict[str, int]:
     eff_w = width if width > 120 else 466
+    eff_h = height if height > 120 else 466
     eff_ppi = ppi if ppi > 50 else 266
     eff_vs = max(75, min(200, view_scale_pct)) if view_scale_pct > 0 else (145 if is_stationary else 100)
     s_min = c["s_min_stat"] if (is_stationary or eff_vs >= 120) else c["s_min_hand"]
@@ -492,8 +501,14 @@ def _eval_cpp_auto_font_sizes(
     btn_bold = max(small + c["btn_step"], min(_dp(c["btn_dp"]), (eff_w * c["btn_cap_pm"]) // 1000))
     date = max(btn_bold + c["date_step"], min(_dp(c["date_dp"]), (eff_w * c["date_cap_pm"] + c["date_cap_bias"]) // 1000))
     chrono = max(date + c["chrono_step"], min(_dp(c["chrono_dp"]), (eff_w * c["chrono_cap_pm"]) // 1000))
-    clock_pm = c["time_pm_stat"] if eff_vs >= 120 else c["time_pm_hand"]
-    time_px = max(chrono + c["time_step"], min(_dp(c["time_dp"]), (eff_w * clock_pm + c["time_cap_bias"]) // 1000))
+    glanceable = eff_vs >= 120
+    time_dp = c["time_dp_glance"] if glanceable else c["time_dp_hand"]
+    raw_time_h = (eff_h * c["time_h_pm"]) // 1000 if glanceable else 0
+    raw_time = max(_dp(time_dp), raw_time_h)
+    clock_w_pm = c["time_w_pm_glance"] if glanceable else (c["time_w_pm_round"] if is_round else c["time_w_pm_rect"])
+    clock_h_pm = c["time_h_cap_glance"] if glanceable else c["time_h_cap_hand"]
+    cap_time = min((eff_w * clock_w_pm + c["time_cap_bias"]) // 1000, (eff_h * clock_h_pm) // 1000)
+    time_px = max(chrono + c["time_step"], min(raw_time, cap_time))
     return {
         "font_time": time_px,
         "font_chrono_time": chrono,
@@ -534,6 +549,7 @@ def _check_board_auto_font_parity(
             int(bflags["LATTER_PANEL_PPI"]),
             view_scale_pct=int(bflags.get("LATTER_VIEW_SCALE_PCT", "0")),
             is_stationary=int(bflags.get("LATTER_IS_STATIONARY", "0")) != 0,
+            is_round=int(bflags.get("LATTER_ROUND_DISPLAY", "0")) != 0,
         )
         for _sub_key, fn_key in FONT_SUB_MAP:
             if fn_key not in want or want[fn_key] <= 0:
@@ -552,8 +568,9 @@ def _check_geom_auto_font_parity(
         ppi = int(kv["LATTER_PANEL_PPI"])
         vs = int(kv.get("LATTER_VIEW_SCALE_PCT", "0"))
         stat = int(kv.get("LATTER_IS_STATIONARY", "0")) != 0
-        py_res = auto_font_fn(w, h, ppi, view_scale_pct=vs, is_stationary=stat)
-        cpp_res = _eval_cpp_auto_font_sizes(cpp_consts, w, ppi, vs, stat)
+        is_round = int(kv.get("LATTER_ROUND_DISPLAY", "0")) != 0
+        py_res = auto_font_fn(w, h, ppi, view_scale_pct=vs, is_stationary=stat, is_round=is_round)
+        cpp_res = _eval_cpp_auto_font_sizes(cpp_consts, w, h, ppi, vs, stat, is_round)
         if py_res != cpp_res:
             failures.append(f"[FONT PARITY] {geom_lbl}: Python {py_res} != C++ ui_scale.h {cpp_res}")
 

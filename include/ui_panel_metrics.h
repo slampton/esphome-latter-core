@@ -158,6 +158,67 @@ inline constexpr bool is_inside_bezel_for(int x, int y, int screen_w, int screen
   return true;
 }
 
+inline constexpr int isqrt_floor_int(int n) noexcept {
+  if (n <= 0) return 0;
+  int x = n;
+  int y = (x + 1) >> 1;
+  while (y < x) {
+    x = y;
+    y = (x + n / x) >> 1;
+  }
+  return x;
+}
+
+inline constexpr int isqrt_ceil_int(int n) noexcept {
+  if (n <= 0) return 0;
+  const int f = isqrt_floor_int(n);
+  return (f * f < n) ? (f + 1) : f;
+}
+
+// Exact minimum pixel clearance between circle (cx_o, cy_o, r_o) and the active bezel edge.
+inline constexpr int circle_bezel_margin_px(int cx_o, int cy_o, int r_o,
+                                            int w, int h, int corner_r,
+                                            bool is_round) noexcept {
+  if (is_round) {
+    const int min_d = (w < h) ? w : h;
+    const int dx = cx_o - (w / 2);
+    const int dy = cy_o - (h / 2);
+    return (min_d / 2) - isqrt_ceil_int(dx * dx + dy * dy) - r_o;
+  }
+  int edge_min = cx_o - r_o;
+  const int r_edge = (w - 1) - (cx_o + r_o);
+  const int t_edge = cy_o - r_o;
+  const int b_edge = (h - 1) - (cy_o + r_o);
+  if (r_edge < edge_min) edge_min = r_edge;
+  if (t_edge < edge_min) edge_min = t_edge;
+  if (b_edge < edge_min) edge_min = b_edge;
+  const int cr = (corner_r > 0) ? corner_r : 0;
+  if (cr <= 0) return edge_min;
+  int dx = 0;
+  if (cx_o < cr) dx = cr - cx_o;
+  else if (cx_o > (w - 1 - cr)) dx = cx_o - (w - 1 - cr);
+  int dy = 0;
+  if (cy_o < cr) dy = cr - cy_o;
+  else if (cy_o > (h - 1 - cr)) dy = cy_o - (h - 1 - cr);
+  if (dx > 0 && dy > 0) {
+    const int corner_m = cr - isqrt_ceil_int(dx * dx + dy * dy) - r_o;
+    if (corner_m < edge_min) edge_min = corner_m;
+  }
+  return edge_min;
+}
+
+// Exact minimum pixel clearance between circle (cx_o, cy_o, r_o) and axis-aligned box [x0..x1] x [y0..y1].
+inline constexpr int circle_box_clearance_px(int cx_o, int cy_o, int r_o,
+                                             int x0, int y0, int x1, int y1) noexcept {
+  int dx = 0;
+  if (cx_o < x0) dx = x0 - cx_o;
+  else if (cx_o > x1) dx = cx_o - x1;
+  int dy = 0;
+  if (cy_o < y0) dy = y0 - cy_o;
+  else if (cy_o > y1) dy = cy_o - y1;
+  return isqrt_floor_int(dx * dx + dy * dy) - r_o;
+}
+
 struct UiPanelLayout {
   int w{466};
   int h{466};
@@ -173,8 +234,13 @@ struct UiPanelLayout {
   int dock_pips_y{404};
   int app_dock_pips_y{408};
   int dock_r{27};
-  int celestial_x{100};
-  int celestial_y{92};
+  int celestial_x{93};
+  int celestial_y{102};
+  int celestial_r{32};
+  int celestial_inner_r{29};
+  int lunar_r{29};
+  int celestial_hit_r{36};
+  int celestial_star_excl_r{38};
   int battery_cx{233};
   int battery_y{435};
   int list_card_w{276};
@@ -188,8 +254,8 @@ struct UiPanelLayout {
   int area_card3_cy{208};
   int tool_card3_stride{100};
   int home_date_y{52};
-  int home_clock_y{128};
-  int home_weather_y{200};
+  int home_clock_y{116};
+  int home_weather_y{174};
   int dock_hit_r{41};
   int dock_stride{84};
   int dock_slot_count{4};
@@ -232,6 +298,17 @@ inline constexpr bool resolve_is_stationary_for(int w, int h, int ppi, bool is_r
   return !is_round && (w >= 600 && h >= 400);
 }
 
+inline constexpr bool resolve_has_battery_for(int w, int h, int ppi, bool is_stationary,
+                                              int has_battery_override) noexcept {
+  if (has_battery_override >= 0) return has_battery_override != 0;
+#if defined(LATTER_HAS_BATTERY) && defined(LATTER_SCREEN_W) && defined(LATTER_SCREEN_H) && defined(LATTER_PANEL_PPI)
+  if (w == LATTER_SCREEN_W && h == LATTER_SCREEN_H && ppi == LATTER_PANEL_PPI) {
+    return LATTER_HAS_BATTERY != 0;
+  }
+#endif
+  return !is_stationary;
+}
+
 inline constexpr int resolve_view_scale_pct_for(int w, int h, int ppi, bool is_round,
                                                 int view_scale_pct, bool is_stationary) noexcept {
   if (view_scale_pct > 0) return effective_view_scale_pct(view_scale_pct, is_stationary);
@@ -252,10 +329,12 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
                                                     bool is_wearable, int ppi,
                                                     int corner_r = -1,
                                                     int view_scale_pct = 0,
-                                                    int is_stationary_override = -1) {
+                                                    int is_stationary_override = -1,
+                                                    int has_battery_override = -1) {
   UiPanelLayout L{};
   const int cr = (corner_r >= 0) ? corner_r : default_corner_r_for(w, is_round, is_wearable);
   const bool is_stationary = resolve_is_stationary_for(w, h, ppi, is_round, is_stationary_override);
+  const bool has_battery = resolve_has_battery_for(w, h, ppi, is_stationary, has_battery_override);
   const int eff_vs = resolve_view_scale_pct_for(w, h, ppi, is_round, view_scale_pct, is_stationary);
   const UiDisplaySpec spec{w, h, ppi, is_round, cr, eff_vs, is_stationary};
   const SafeFrame sf = SafeFrame::for_spec(spec);
@@ -295,18 +374,22 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
   L.dock_stride = dm.slot_stride;
   L.dock_slot_count = dm.slot_count;
 
-  // Home Dashboard hero typography, top-right battery, and celestial orb (pure geometry math):
-  // - Round panels keep battery centered in the bottom chin and sun/moon in the upper-left circular arc.
-  // - Non-round panels tuck top-right battery strictly into the corner curve (cr=0 sharp -> symmetric edge pad;
-  //   cr>0 rounded -> exact bezel_x_inset_for at batt_top), push Date below Battery ONLY when horizontal extents
-  //   would crowd, and balance the celestial orb midway between the left bezel at celestial_y and Date left edge.
-  const int est_date_hw = (fonts.date * 34) / 10;  // "Wed, Nov 25" ~= 6.8x font_date height
+  // Home Dashboard hero typography, top-right battery, and single-source celestial orb (D-092):
+  // - Vertical rhythm uses actual Roboto 400 ink bounds (cap/baseline/descender) rather than full
+  //   em/2 so enlarged glanceable clocks preserve generous middle-zone clearance for the Activity
+  //   Card and a future 2nd dock row.
+  // - Celestial orb targets R_sun = 0.45 * font_time and runs an exact pure-integer 2D bezel SDF
+  //   + Date + 4-digit "12:34" clearance solver so curved/narrow panels never collide.
+  const int est_date_hw = (fonts.date * 34) / 10;    // "Wed, Nov 25" half-width (~3.4x font_date)
+  const int est_time_hw = (fonts.time * 126) / 100;  // "12:34" half-width (~1.26x font_time)
+  const int time_cap_hh = (fonts.time * 37) / 100;   // visible digit half cap-height (~0.37x font_time)
+  const int date_cap_hh = (fonts.date * 38) / 100;   // visible date cap half-height
+  const int date_desc_h = (fonts.date * 52) / 100;   // bottom including descenders (p, y, g)
+
   if (is_round) {
-    L.home_date_y = std::max(38, (h * 112) / 1000);
-    L.home_clock_y = L.home_date_y + (fonts.date / 2) + (fonts.time / 2) + dp_px_for(22, s);
-    L.home_weather_y = L.home_clock_y + (fonts.time / 2) + (fonts.date / 2) + dp_px_for(20, s);
-    L.celestial_x = (w * 215) / 1000;
-    L.celestial_y = (h * 197) / 1000;
+    L.home_date_y = std::max(36, (h * 112) / 1000);
+    L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + dp_px_for(22, s);
+    L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + dp_px_for(20, s);
     L.battery_cx = L.cx;
     L.battery_y = std::min(h - std::max(20, dp_px_for(24, s)),
                            std::max(L.dock_pips_y + dp_px_for(22, s), (h * 935) / 1000));
@@ -320,30 +403,130 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
     const int b_in = bezel_x_inset_for(batt_top, w, h, cr, false, pad_edge);
     L.battery_cx = w - b_in - batt_half_w;
 
-    const int base_date_y = std::max(36, (h * 104) / 1000);
+    const int base_date_y = std::max(32, (h * 96) / 1000);
     const int batt_left = L.battery_cx - batt_half_w;
     const int batt_bot = L.battery_y + batt_half_h;
-    const bool batt_crowds_date = (L.cx + est_date_hw + dp_px_for(12, s)) > batt_left;
+    const bool batt_crowds_date = has_battery && ((L.cx + est_date_hw + dp_px_for(10, s)) > batt_left);
     if (batt_crowds_date) {
-      L.home_date_y = std::max(base_date_y, batt_bot + dp_px_for(14, s) + fonts.date / 2);
-      L.home_clock_y = L.home_date_y + (fonts.date / 2) + (fonts.time / 2) + dp_px_for(14, s);
-      L.home_weather_y = L.home_clock_y + (fonts.time / 2) + (fonts.date / 2) + dp_px_for(14, s);
+      L.home_date_y = std::max(base_date_y, batt_bot + dp_px_for(14, s) + date_cap_hh);
+      L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + dp_px_for(18, s);
+      L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + dp_px_for(16, s);
     } else {
       L.home_date_y = base_date_y;
-      L.home_clock_y = L.home_date_y + (fonts.date / 2) + (fonts.time / 2) + dp_px_for(18, s);
-      L.home_weather_y = L.home_clock_y + (fonts.time / 2) + (fonts.date / 2) + dp_px_for(16, s);
+      L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + dp_px_for(20, s);
+      L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + dp_px_for(18, s);
     }
-
-    const int min_d = (w < h) ? w : h;
-    const int orb_r = std::max(22, (min_d * 32 + 233) / 466);
-    L.celestial_y = std::max({dp_px_for(68, s), (h * 162) / 1000, L.home_date_y + dp_px_for(24, s)});
-    const int cel_left = bezel_x_inset_for(L.celestial_y, w, h, cr, false, dp_px_for(4, s));
-    const int date_left = L.cx - est_date_hw;
-    const int cel_mid_x = (cel_left + date_left) / 2;
-    const int cel_min_x = std::max(cel_left + orb_r + dp_px_for(4, s), dp_px_for(34, s) + 2);
-    const int cel_max_x = std::max(cel_min_x, (w * 155) / 1000);
-    L.celestial_x = std::clamp(cel_mid_x, cel_min_x, cel_max_x);
   }
+
+  // Exact 2D bezel + Date + 4-digit Time clearance solver for the upper-left celestial orb.
+  const int target_sun_r = std::max(18, (fonts.time * 45 + 50) / 100);
+  const int cel_bez_pad = is_round ? std::max(7, dp_px_for(9, s)) : std::max(8, dp_px_for(10, s));
+  const int cel_min_gap = std::max(8, dp_px_for(10, s));
+  const int t_x0 = L.cx - est_time_hw;
+  const int t_x1 = L.cx + est_time_hw;
+  const int t_y0 = L.home_clock_y - time_cap_hh;
+  const int t_y1 = L.home_clock_y + time_cap_hh;
+  const int d_x0 = L.cx - est_date_hw;
+  const int d_x1 = L.cx + est_date_hw;
+  const int d_y0 = L.home_date_y - date_cap_hh;
+  const int d_y1 = L.home_date_y + date_desc_h;
+
+  int solved_r = 16;
+  int solved_x = is_round ? ((w * 215) / 1000) : (cel_bez_pad + 18);
+  int solved_y = is_round ? ((h * 197) / 1000) : (cel_bez_pad + 18);
+
+  if (is_round) {
+    // Upper-left sky arc 122..140 deg (cos_milli, sin_milli): stays cleanly in upper-left sky wedge.
+    constexpr int kArcCos[19] = {
+        -530, -545, -559, -574, -588, -602, -616, -629, -643, -656,
+        -669, -682, -695, -707, -719, -731, -743, -755, -766};
+    constexpr int kArcSin[19] = {
+        848, 839, 829, 819, 809, 799, 788, 777, 766, 755,
+        743, 731, 719, 707, 695, 682, 669, 656, 643};
+    const int r_bez = ((w < h) ? w : h) / 2;
+    const int max_cel_y = L.home_clock_y - (time_cap_hh / 2);
+    for (int cand_r = target_sun_r; cand_r >= 16; --cand_r) {
+      const int r_orbit = r_bez - cel_bez_pad - cand_r;
+      if (r_orbit <= 0) continue;
+      int best_gap = -9999;
+      int best_px = solved_x;
+      int best_py = solved_y;
+      bool found = false;
+      for (int i = 0; i < 19; ++i) {
+        const int px = L.cx + (r_orbit * kArcCos[i] - 500) / 1000;
+        const int py = L.cy - (r_orbit * kArcSin[i] + 500) / 1000;
+        if (py > max_cel_y) continue;
+        if (circle_bezel_margin_px(px, py, cand_r, w, h, cr, true) < cel_bez_pad - 1) continue;
+        const int gt = circle_box_clearance_px(px, py, cand_r, t_x0, t_y0, t_x1, t_y1);
+        const int gd = circle_box_clearance_px(px, py, cand_r, d_x0, d_y0, d_x1, d_y1);
+        const int gm = (gt < gd) ? gt : gd;
+        if (gm > best_gap) {
+          best_gap = gm;
+          best_px = px;
+          best_py = py;
+          found = true;
+        }
+      }
+      if (found && best_gap >= cel_min_gap) {
+        solved_r = cand_r;
+        solved_x = best_px;
+        solved_y = best_py;
+        break;
+      }
+    }
+  } else {
+    int pref_y = std::max(cel_bez_pad + target_sun_r,
+                          (L.home_date_y + t_y0) / 2 + dp_px_for(12, s));
+    if (cr > 0) pref_y = std::max(pref_y, L.home_date_y + dp_px_for(18, s));
+    for (int cand_r = target_sun_r; cand_r >= 16; --cand_r) {
+      const int y_lo = std::max(cel_bez_pad + cand_r, L.home_date_y);
+      const int y_hi = std::min(L.home_clock_y - dp_px_for(8, s),
+                                std::max(y_lo, (L.home_date_y + L.home_clock_y) / 2 + dp_px_for(4, s)));
+      int best_score = -999999;
+      int best_px = solved_x;
+      int best_py = solved_y;
+      bool found = false;
+      for (int py = y_lo; py <= y_hi; py += 2) {
+        const int in_top = bezel_x_inset_for(py - cand_r, w, h, cr, false, cel_bez_pad);
+        const int in_mid = bezel_x_inset_for(py, w, h, cr, false, cel_bez_pad);
+        const int left_in = (in_top > in_mid) ? in_top : in_mid;
+        const int x_min = left_in + cand_r;
+        const int x_max = std::max(x_min, (w * 170) / 1000);
+        const int ideal_x = std::min(x_max, (left_in + t_x0) / 2);
+        for (int px = x_min; px <= x_max; px += 2) {
+          if (circle_bezel_margin_px(px, py, cand_r, w, h, cr, false) < cel_bez_pad - 1) continue;
+          const int gt = circle_box_clearance_px(px, py, cand_r, t_x0, t_y0, t_x1, t_y1);
+          const int gd = circle_box_clearance_px(px, py, cand_r, d_x0, d_y0, d_x1, d_y1);
+          const int gm = (gt < gd) ? gt : gd;
+          if (gm >= cel_min_gap) {
+            const int dy_p = (py >= pref_y) ? (py - pref_y) : (pref_y - py);
+            const int dx_i = (px >= ideal_x) ? (px - ideal_x) : (ideal_x - px);
+            const int score = 10000 - dy_p * 2 - dx_i;
+            if (score > best_score) {
+              best_score = score;
+              best_px = px;
+              best_py = py;
+              found = true;
+            }
+          }
+        }
+      }
+      if (found) {
+        solved_r = cand_r;
+        solved_x = best_px;
+        solved_y = best_py;
+        break;
+      }
+    }
+  }
+
+  L.celestial_x = solved_x;
+  L.celestial_y = solved_y;
+  L.celestial_r = solved_r;
+  L.celestial_inner_r = std::max(14, (solved_r * 90 + 50) / 100);
+  L.lunar_r = std::max(14, (solved_r * 92 + 50) / 100);
+  L.celestial_hit_r = std::max(solved_r + dp_px_for(4, s), mm_to_px_for(kHitFloorPrimaryMm, ppi) / 2);
+  L.celestial_star_excl_r = solved_r + dp_px_for(6, s);
 
   // Dynamic viewport-solved list geometry (full-height hdr..back, mode-bar hdr..mode_bar, and Queue w/ control strip)
   const int dyn_list_top = L.hdr_y + dp_px_for(24, s);

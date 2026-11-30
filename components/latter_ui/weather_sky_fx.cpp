@@ -593,7 +593,7 @@ bool compute_night_star_pos(int idx, int cx, int cy, int cel_cx, int cel_cy, boo
   const int sx = cx + static_cast<int>(ca * r_px);
   const int sy = cy + static_cast<int>(sa * r_px);
   if (!is_inside_bezel(sx, sy, 6)) return false;
-  const int excl_r = LATTER_ROUND_DISPLAY ? 30 : std::max(24, (SCREEN_MIN_DIM * 36 + 233) / 466);
+  const int excl_r = layout().celestial_star_excl_r;
   if (show_celestial && cel_cx > 0 && cel_cy > 0 &&
       (sx - cel_cx) * (sx - cel_cx) + (sy - cel_cy) * (sy - cel_cy) <= excl_r * excl_r) {
     return false;
@@ -638,8 +638,8 @@ void render_solar_orb_disc(Rgb565Surface &it, int cel_cx, int cel_cy, bool is_fo
   const UiColor c_body = is_fog_mist ? UiColor(174, 160, 102) : UiColor(248, 188, 18);
   const UiColor c_core = is_fog_mist ? UiColor(198, 186, 128) : UiColor(255, 214, 52);
 
-  const int s_r_out = LATTER_ROUND_DISPLAY ? 27 : std::max(22, (SCREEN_MIN_DIM * 32 + 233) / 466);
-  const int s_r_in  = LATTER_ROUND_DISPLAY ? 23 : std::max(19, (SCREEN_MIN_DIM * 29 + 233) / 466);
+  const int s_r_out = layout().celestial_r;
+  const int s_r_in  = layout().celestial_inner_r;
   const int r2_out  = s_r_out * s_r_out;
   const int r2_in   = s_r_in * s_r_in;
   const float r2_span = static_cast<float>(std::max(1, r2_out - r2_in));
@@ -1411,7 +1411,7 @@ void bake_static_sky_base(Rgb565Surface &it, int cx, int cy, std::string_view co
 
   if (is_clear_or_partly_night) render_night_starfield_dome(it, cx, cy, cel_cx, cel_cy, show_celestial);
   if (show_celestial && cel_cx > 0 && cel_cy > 0 && weather_condition_shows_celestial(cond, is_night)) {
-    if (is_night) render_lunar_disc(it, cel_cx, cel_cy, LATTER_ROUND_DISPLAY ? 24 : std::max(20, (SCREEN_MIN_DIM * 30 + 233) / 466), moon_cycle);
+    if (is_night) render_lunar_disc(it, cel_cx, cel_cy, layout().lunar_r, moon_cycle);
     else render_solar_orb_disc(it, cel_cx, cel_cy, is_fog_mist);
   }
 

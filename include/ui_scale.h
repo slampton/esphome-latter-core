@@ -181,6 +181,7 @@ struct AutoFontSizes {
 
 inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec) noexcept {
   const int eff_w = (spec.w > 120) ? spec.w : 466;
+  const int eff_h = (spec.h > 120) ? spec.h : 466;
   const int eff_ppi = (spec.ppi > 50) ? spec.ppi : 266;
   const int eff_vs = effective_view_scale_pct(spec.view_scale_pct, spec.is_stationary);
   const int s = compute_ui_scale_milli(eff_ppi, eff_vs, spec.is_stationary);
@@ -205,9 +206,19 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   const int raw_chrono = dp_px_for(38, s);
   const int chrono = std::max(date + 4, (raw_chrono < cap_chrono) ? raw_chrono : cap_chrono);
 
-  const int clock_pm = (eff_vs >= 120) ? 215 : 185;
-  const int cap_time = (eff_w * clock_pm + 200) / 1000;
-  const int raw_time = dp_px_for(76, s);
+  // Glanceable across-Area displays (view_scale >= 120) scale hero clock digits from both dp and
+  // screen height so Desk, Remote, and 5"-10" wall panels stay readable from several feet away,
+  // while handheld and curved displays keep compact bezel-safe proportions (D-092).
+  const bool glanceable = (eff_vs >= 120);
+  const int time_dp = glanceable ? 96 : 76;
+  const int raw_time_dp = dp_px_for(time_dp, s);
+  const int raw_time_h = glanceable ? ((eff_h * 188) / 1000) : 0;
+  const int raw_time = (raw_time_dp > raw_time_h) ? raw_time_dp : raw_time_h;
+  const int clock_w_pm = glanceable ? 250 : (spec.is_round ? 172 : 190);
+  const int clock_h_pm = glanceable ? 195 : 190;
+  const int cap_time_w = (eff_w * clock_w_pm + 200) / 1000;
+  const int cap_time_h = (eff_h * clock_h_pm) / 1000;
+  const int cap_time = (cap_time_w < cap_time_h) ? cap_time_w : cap_time_h;
   const int time_px = std::max(chrono + 10, (raw_time < cap_time) ? raw_time : cap_time);
 
   return AutoFontSizes{micro, small, btn_bold, date, chrono, chrono, time_px};

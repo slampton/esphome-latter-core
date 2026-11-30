@@ -2099,8 +2099,11 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
                            : compute_hhmm_key(ctx.now);
   const uint32_t idle_state_sig = compute_idle_state_signature(ctx);
   const bool live_sec_active = compute_live_sec_active(ctx);
+  const auto &ly_band = layout();
+  const int clk_ink_bot = ly_band.home_clock_y + (kAutoFonts.time * 38) / 100 + 4;
+  const int weather_ink_top = ly_band.home_weather_y - (kAutoFonts.date * 42) / 100 - 2;
   const int home_clock_band_y1 =
-      (layout().home_clock_y + layout().home_weather_y) / 2 + dp_px(10);
+      (clk_ink_bot < weather_ink_top) ? clk_ink_bot : std::max(ly_band.home_clock_y, weather_ink_top);
   if (!dirty_band().begin_frame(
           rs.nav.gui_page, prof_sub, out.takeover_sig, anim_or_scroll,
           hhmm_key, idle_state_sig, home_clock_band_y1, live_sec_active)) {

@@ -79,15 +79,19 @@ void render_time_clock_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int avail_h = std::max(dp_px(150), bot_y - top_y);
 
   // 1. Optional user-defined Local Clock Label above the local time readout
+  const int time_cap_hh = (kAutoFonts.time * 38) / 100;
   const int time_y = local_only
       ? (top_y + (avail_h * (has_label ? 38 : 34)) / 100)
       : (top_y + (avail_h * (has_label ? 24 : 21)) / 100);
-  const int tz_y = time_y + dp_px(local_only ? 52 : 46);
+  const int tz_y = time_y + std::max(dp_px(local_only ? 52 : 46),
+                                     time_cap_hh + (kAutoFonts.small / 2) + dp_px(local_only ? 18 : 12));
 
   if (has_label) {
+    const int lbl_clear = std::max(dp_px(local_only ? 48 : 42),
+                                   time_cap_hh + (kAutoFonts.date / 2) + dp_px(local_only ? 14 : 10));
     const int label_y = local_only
-        ? (time_y - dp_px(48))
-        : std::max(ly.hdr_y + dp_px(24), time_y - dp_px(42));
+        ? (time_y - lbl_clear)
+        : std::max(ly.hdr_y + dp_px(24), time_y - lbl_clear);
     const UiFontView lbl_font = (local_only && ly.size_class != SizeClass::Compact) ? ctx.font_date : ctx.font_small;
     const std::string lbl_fit = fit_text_to_width_font(
         prefs.local_clock_label, ly.safe_span(label_y, dp_px(18)), lbl_font);
@@ -615,7 +619,8 @@ void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   if (total_laps > 0) {
     const int vis_laps = std::min(2, std::min(total_laps, static_cast<int>(StopwatchRuntimeState::kMaxLapSplits)));
     const int lap_y0 = top_y + dp_px(10);
-    const int lap_step = std::min(dp_px(26), std::max(dp_px(18), (sw_y - dp_px(36) - lap_y0) / 2));
+    const int sw_clear = std::max(dp_px(36), (kAutoFonts.time * 40) / 100 + dp_px(10));
+    const int lap_step = std::min(dp_px(26), std::max(dp_px(18), (sw_y - sw_clear - lap_y0) / 2));
     const int span_w = std::min(dp_px(216), ly.safe_span(lap_y0, dp_px(24)));
     const int left_x = cx - (span_w / 2);
     const int right_x = cx + (span_w / 2);

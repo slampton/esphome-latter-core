@@ -34,7 +34,8 @@ struct UiLayout {
   SafeFrame frame = SafeFrame::for_spec(spec);
   PanelLayoutMetrics base = compute_panel_layout(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
-      LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+      LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT,
+      LATTER_IS_STATIONARY != 0, LATTER_HAS_BATTERY != 0);
   HomeActivityMetrics home_act = compute_home_activity_metrics(
       spec, base.home_weather_y, base.dock_y - base.dock_r, kAutoFonts.small, kAutoFonts.date);
 
@@ -78,6 +79,11 @@ struct UiLayout {
 
   int celestial_x = base.celestial_x;
   int celestial_y = base.celestial_y;
+  int celestial_r = base.celestial_r;
+  int celestial_inner_r = base.celestial_inner_r;
+  int lunar_r = base.lunar_r;
+  int celestial_hit_r = base.celestial_hit_r;
+  int celestial_star_excl_r = base.celestial_star_excl_r;
   int battery_cx = base.battery_cx;
   int battery_y = base.battery_y;
 
