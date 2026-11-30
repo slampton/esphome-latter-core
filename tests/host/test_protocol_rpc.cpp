@@ -802,7 +802,7 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026112901L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026112902L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1283,6 +1283,44 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(!remote_has_local_vol_tap());
     LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
 
+    // Early boot (< 3000 ms) remote_config arrival redraws Home immediately & steady-state
+    // volume updates do not clobber home_dock_page() or force redundant Home redraws.
+    reset_hibernate_snapshot_for_test();
+    auto &rs_boot = runtime_state();
+    rs_boot.nav.gui_page = PageId::HOME;
+    rs_boot.nav.home_subpage = 0;
+    rs_boot.nav.display_power_state = 0;
+    auto &rem_boot = remote_state();
+    rem_boot.epoch = 1U;
+    rem_boot.rev = 1U;
+    rem_boot.active_slot = 0;
+    rem_boot.configured_count = 1;
+    rem_boot.slots_summary = "1|Apple TV|remote.apple_tv|remote|living_area|on";
+    V3ReduceContext early_ctx{};
+    early_ctx.now_ms = 500U;
+    const auto eff_early = v3_domain_reducer().reduce("remote_config", early_ctx);
+    LATTER_CHECK(eff_early.mark_dirty_full);
+    LATTER_CHECK(eff_early.schedule_disp_update);
+    LATTER_CHECK(eff_early.ensure_anim_poller);
+    LATTER_CHECK(hibernate_snapshot_sync_state().dirty);
+
+    // Steady-state remote volume change on Home keeps home_dock_page intact without redundant redraw
+    home_dock_page() = 1;
+    rem_boot.vol_pct = 55;
+    early_ctx.now_ms = 4500U;
+    const auto eff_steady = v3_domain_reducer().reduce("remote_config", early_ctx);
+    LATTER_CHECK(home_dock_page() == 1);
+    LATTER_CHECK(!eff_steady.mark_dirty_full);
+    LATTER_CHECK(!eff_steady.schedule_disp_update);
+
+    // On PageId::REMOTE, steady-state updates still redraw immediately even at now_ms < 3000
+    rs_boot.nav.gui_page = PageId::REMOTE;
+    early_ctx.now_ms = 1200U;
+    const auto eff_rem_pg = v3_domain_reducer().reduce("remote_config", early_ctx);
+    LATTER_CHECK(eff_rem_pg.mark_dirty_full);
+    LATTER_CHECK(eff_rem_pg.schedule_disp_update);
+
+    reset_hibernate_snapshot_for_test();
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   }
 }

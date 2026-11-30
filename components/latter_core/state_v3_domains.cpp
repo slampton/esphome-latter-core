@@ -119,6 +119,7 @@ bool parse_v3_area_ctx_payload(std::string_view payload,
   uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
   v3_check_field_count("area_context", payload, kCount);
+  st.cold_has_cameras = false;
 
   const std::string prev_area_id = st.area_id;
   const std::string prev_therm_ent =
@@ -294,6 +295,7 @@ bool parse_v3_remote_payload(std::string_view payload, RemoteState &st) {
   uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(RemoteField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
   v3_check_field_count("remote_config", payload, kCount);
+  st.cold_has_remote = false;
 
   int slot_1based     = v3_parse_int(f[static_cast<size_t>(RemoteField::ACTIVE_SLOT)], 1);
   st.active_slot      = (slot_1based > 0) ? (slot_1based - 1) : 0;
@@ -718,8 +720,8 @@ int collect_effective_dock_items(ShortcutItem *out_items,
                                  const ShortcutsState &st) {
   if (out_items == nullptr || max_items <= 0) return 0;
   const bool has_pinned = !st.pinned_items.empty() || (!st.live_received && st.cold_pinned_total > 0U);
-  const bool has_remote = has_any_configured_remote();
-  const bool has_cameras = count_configured_cameras() > 0;
+  const bool has_remote = has_effective_remote_available();
+  const bool has_cameras = has_effective_cameras_available();
   int count = 0;
 
   auto push_item = [&](const ShortcutItem &src) {

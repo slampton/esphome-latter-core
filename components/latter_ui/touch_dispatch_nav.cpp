@@ -218,7 +218,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
     }
 
     case RouteId::APP_REMOTE:
-      if (has_any_configured_remote()) TouchGestureEngine::launch_dock_app_(PageId::REMOTE, rs, rt, now_ms);
+      if (has_effective_remote_available()) TouchGestureEngine::launch_dock_app_(PageId::REMOTE, rs, rt, now_ms);
       return;
 
     case RouteId::APP_WEATHER:
@@ -368,7 +368,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
     }
 
     case RouteId::REMOTE_DEVICES:
-      if (has_any_configured_remote()) {
+      if (has_effective_remote_available()) {
         TouchGestureEngine::launch_dock_app_(PageId::REMOTE, rs, rt, now_ms);
         save_origin();
         rs.nav.remote_subpage = 1;
@@ -504,7 +504,7 @@ void TouchGestureEngine::navigate_to_start_screen(uint32_t now_ms) {
     rt_.schedule_disp();
     return;
   }
-  if (anchor == PageId::REMOTE && !has_any_configured_remote()) {
+  if (anchor == PageId::REMOTE && !has_effective_remote_available()) {
     rs.nav.gui_page = prefs.home_screen_enabled ? PageId::HOME : PageId::CLOCK;
     rs.nav.home_subpage = 0;
     mark_dirty_full();

@@ -2605,6 +2605,21 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   LATTER_CHECK(remote_mode_bar_win_start() == 1);
   reset_runtime_state();
   LATTER_CHECK(remote_mode_bar_win_start() == 0);
+
+  // 5. Home idle signature tracks remote & cameras dock availability (live and cold-boot)
+  rs.nav.gui_page = PageId::HOME;
+  rs.nav.home_subpage = HomeSubpage::MAIN;
+  ctx.now_ms = 5000U;
+  const uint32_t sig_home_none = compute_idle_state_signature(ctx);
+  remote_state().cold_has_remote = true;
+  const uint32_t sig_home_cold_rem = compute_idle_state_signature(ctx);
+  LATTER_CHECK(sig_home_cold_rem != sig_home_none);
+  area_ctx_state().cold_has_cameras = true;
+  const uint32_t sig_home_both = compute_idle_state_signature(ctx);
+  LATTER_CHECK(sig_home_both != sig_home_cold_rem);
+  LATTER_CHECK(sig_home_both != sig_home_none);
+
+  reset_runtime_state();
   touch_gesture() = TouchGestureState{};
   dirty_band() = DirtyBandTracker{};
 }

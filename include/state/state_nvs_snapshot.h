@@ -34,7 +34,7 @@ namespace latter_core {
 // Hibernate Snapshot POD & Cold-Boot Hydration (NVS-backed Frame #1 Seed)
 // ==============================================================================
 static constexpr uint32_t kHibernateSnapshotMagic   = 0x4C485350U;  // "LHSP"
-static constexpr uint16_t kHibernateSnapshotVersion = 3U;
+static constexpr uint16_t kHibernateSnapshotVersion = 4U;
 static constexpr uint32_t kHibernateSnapshotHash    = 0x4C484942U;  // "LHIB"
 static constexpr size_t kHibernateDockSlots         = 10U;
 static constexpr size_t kHibernatePinnedPage1Slots  = 12U;
@@ -59,6 +59,8 @@ struct HibernateSnapshot {
   uint16_t version = kHibernateSnapshotVersion;
   bool wallpaper_is_day_night_sky = false;
   bool dock_configured = false;
+  bool has_remote = false;
+  bool has_cameras = false;
   uint16_t dock_count = 0;
   uint16_t pinned_total = 0;
   DockSnapshotSlot dock_slots[kHibernateDockSlots]{};
@@ -214,22 +216,54 @@ inline std::string &hydrated_posix_tz() {
   return tz;
 }
 
+struct HibernateSnapshotSyncState {
+  bool dirty = false;
+  uint32_t dirty_since_ms = 0U;
+  bool has_saved_hash = false;
+  uint32_t saved_hash = 0U;
+  uint32_t write_count = 0U;
+};
+
+inline HibernateSnapshotSyncState &hibernate_snapshot_sync_state() noexcept {
+  static HibernateSnapshotSyncState st{};
+  return st;
+}
+
+inline uint32_t hash_hibernate_snapshot(const HibernateSnapshot &snap) noexcept {
+  const auto *bytes = reinterpret_cast<const uint8_t *>(&snap);
+  uint32_t h = 2166136261U;
+  for (size_t i = 0; i < sizeof(HibernateSnapshot); ++i) {
+    h = (h ^ bytes[i]) * 16777619U;
+  }
+  return h;
+}
+
+inline void schedule_hibernate_snapshot_save(uint32_t now_ms) noexcept {
+  auto &sync = hibernate_snapshot_sync_state();
+  sync.dirty = true;
+  sync.dirty_since_ms = now_ms;
+}
+
 #if !LATTER_HAS_ESP_PREFS
 inline void reset_hibernate_snapshot_for_test() {
   host_hibernate_snapshot_store() = HostHibernateSnapshotStore{};
+  hibernate_snapshot_sync_state() = HibernateSnapshotSyncState{};
   hydrated_posix_tz().clear();
 }
 #endif
 
 #if LATTER_HAS_ESP_PREFS
 inline void reset_hibernate_snapshot_for_test() {
+  hibernate_snapshot_sync_state() = HibernateSnapshotSyncState{};
   hydrated_posix_tz().clear();
 }
 #endif
 
-inline bool save_hibernate_snapshot(const char *tz_override = nullptr) {
+inline bool save_hibernate_snapshot(const char *tz_override = nullptr, bool *out_written = nullptr) {
+  if (out_written != nullptr) *out_written = false;
   auto snap_ptr = std::make_unique<HibernateSnapshot>();
   HibernateSnapshot &snap = *snap_ptr;
+  std::memset(&snap, 0, sizeof(HibernateSnapshot));
   snap.magic = kHibernateSnapshotMagic;
   snap.version = kHibernateSnapshotVersion;
   const auto &ac = area_ctx_state();
@@ -237,6 +271,8 @@ inline bool save_hibernate_snapshot(const char *tz_override = nullptr) {
 
   snap.wallpaper_is_day_night_sky = is_day_night_sky_wallpaper_url(ac.wallpaper_url);
   snap.dock_configured = sc.dock_configured;
+  snap.has_remote = has_effective_remote_available();
+  snap.has_cameras = has_effective_cameras_available();
   const size_t dcnt = std::min<size_t>(sc.dock_items.size(), kHibernateDockSlots);
   snap.dock_count = static_cast<uint16_t>(dcnt);
   for (size_t i = 0; i < dcnt; ++i) {
@@ -283,25 +319,57 @@ inline bool save_hibernate_snapshot(const char *tz_override = nullptr) {
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
+  if ((tz_env == nullptr || tz_env[0] == '\0') && !hydrated_posix_tz().empty()) {
+    tz_env = hydrated_posix_tz().c_str();
+  }
   if (tz_env != nullptr && tz_env[0] != '\0') {
     copy_bounded_cstr(snap.posix_tz, tz_env);
+  }
+
+  auto &sync = hibernate_snapshot_sync_state();
+  const uint32_t snap_hash = hash_hibernate_snapshot(snap);
+  if (sync.has_saved_hash && sync.saved_hash == snap_hash) {
+    sync.dirty = false;
+    return true;
   }
 #if LATTER_HAS_ESP_PREFS
   if (esphome::global_preferences == nullptr) return false;
   const bool ok = hibernate_snapshot_handle().save(&snap);
   esphome::global_preferences->sync();
+  if (ok) {
+    sync.has_saved_hash = true;
+    sync.saved_hash = snap_hash;
+    sync.dirty = false;
+    sync.write_count++;
+    if (out_written != nullptr) *out_written = true;
+  }
   return ok;
 #else
   auto &store = host_hibernate_snapshot_store();
   store.blob = snap;
   store.has_saved = true;
+  sync.has_saved_hash = true;
+  sync.saved_hash = snap_hash;
+  sync.dirty = false;
+  sync.write_count++;
+  if (out_written != nullptr) *out_written = true;
   return true;
 #endif
+}
+
+inline bool tick_hibernate_snapshot_flush(uint32_t now_ms, uint32_t debounce_ms = 10000U) {
+  const auto &sync = hibernate_snapshot_sync_state();
+  if (!sync.dirty) return false;
+  if (static_cast<uint32_t>(now_ms - sync.dirty_since_ms) < debounce_ms) return false;
+  bool written = false;
+  (void)save_hibernate_snapshot(nullptr, &written);
+  return written;
 }
 
 inline bool load_hibernate_snapshot_if_cold() {
   auto snap_ptr = std::make_unique<HibernateSnapshot>();
   HibernateSnapshot &snap = *snap_ptr;
+  std::memset(&snap, 0, sizeof(HibernateSnapshot));
 #if LATTER_HAS_ESP_PREFS
   if (esphome::global_preferences == nullptr) return false;
   if (!hibernate_snapshot_handle().load(&snap)) return false;
@@ -317,6 +385,12 @@ inline bool load_hibernate_snapshot_if_cold() {
   snap.area_name[sizeof(snap.area_name) - 1] = '\0';
   snap.area_icon[sizeof(snap.area_icon) - 1] = '\0';
   snap.posix_tz[sizeof(snap.posix_tz) - 1] = '\0';
+  {
+    auto &sync = hibernate_snapshot_sync_state();
+    sync.has_saved_hash = true;
+    sync.saved_hash = hash_hibernate_snapshot(snap);
+    sync.dirty = false;
+  }
 
   if (snap.posix_tz[0] != '\0') {
     hydrated_posix_tz() = snap.posix_tz;
@@ -352,7 +426,15 @@ inline bool load_hibernate_snapshot_if_cold() {
     }
   }
 
+  auto &rem = remote_state();
+  if (rem.epoch == 0U && !has_any_configured_remote()) {
+    rem.cold_has_remote = snap.has_remote;
+  }
+
   auto &ac = area_ctx_state();
+  if (ac.epoch == 0U && count_configured_cameras(ac) == 0) {
+    ac.cold_has_cameras = snap.has_cameras;
+  }
   if (ac.area_name.empty() && snap.area_name[0] != '\0') {
     ac.area_name = snap.area_name;
     if (runtime_state().area.active_area_name.empty() ||

@@ -911,6 +911,18 @@ inline bool has_any_configured_remote() {
   return false;
 }
 
+inline bool has_effective_remote_available() {
+  if (has_any_configured_remote()) return true;
+  const auto &rem = remote_state();
+  return rem.epoch == 0U && rem.cold_has_remote;
+}
+
+inline bool has_effective_cameras_available() noexcept {
+  const auto &ac = area_ctx_state();
+  if (count_configured_cameras(ac) > 0) return true;
+  return ac.epoch == 0U && ac.cold_has_cameras;
+}
+
 inline std::string format_remote_entity_fallback(const std::string &ent) {
   if (!is_configured_remote_slot(ent)) return "";
   std::string s = ent;
@@ -1083,6 +1095,10 @@ class V3DomainReducer {
   float prev_area_humidity_{NAN};
   std::string prev_climates_summary_{};
   int prev_remote_slot_{-1};
+  bool remote_cfg_primed_{false};
+  bool prev_has_remote_{false};
+  bool prev_has_cameras_{false};
+  bool prev_dns_wallpaper_{false};
 };
 
 V3DomainReducer &v3_domain_reducer() noexcept;

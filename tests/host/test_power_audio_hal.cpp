@@ -522,8 +522,8 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026112901L);
-  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 3U);
+  LATTER_CHECK(LATTER_CORE_REV == 2026112902L);
+  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
 
   latter_core::reset_hibernate_snapshot_for_test();
   latter_core::reset_all_v3_rev_guards();
@@ -634,6 +634,93 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
   LATTER_CHECK(sys_core_yaml.find("latter_core::save_hibernate_snapshot();") != std::string::npos);
   LATTER_CHECK(sys_core_yaml.find("bedtime_schedule_tracker().evaluate_hour(") != std::string::npos);
+
+  // HibernateSnapshot v4: cold-boot Remote & Cameras dock hydration, offline re-hibernate
+  // preservation, live override, hash-deduped writes, and debounced flush.
+  {
+    latter_core::reset_hibernate_snapshot_for_test();
+    latter_core::reset_runtime_state();
+    auto &ac = latter_core::area_ctx_state();
+    auto &rem = latter_core::remote_state();
+    auto &sc = latter_core::shortcuts_state();
+    ac.epoch = 5U;
+    ac.rev = 1U;
+    ac.cameras_summary = "camera.front_door|Front Door|0|1|";
+    rem.epoch = 5U;
+    rem.rev = 1U;
+    rem.configured_count = 1;
+    rem.slots_summary = "1|Apple TV|remote.apple_tv|remote|living_area|on";
+    latter_core::parse_latter_remote_slots_summary(rem.slots_summary);
+    sc.epoch = 5U;
+    sc.rev = 1U;
+    sc.dock_configured = true;
+    sc.live_received = true;
+    sc.dock_items.push_back(latter_core::ShortcutItem{
+        latter_core::ShortcutKind::ROUTE, latter_core::RouteId::APP_REMOTE, "app:remote", "", "Remote", "", false, -1});
+    sc.dock_items.push_back(latter_core::ShortcutItem{
+        latter_core::ShortcutKind::ROUTE, latter_core::RouteId::APP_CAMERAS, "app:cameras", "", "Cameras", "", false, -1});
+
+    bool wrote_first = false;
+    LATTER_CHECK(latter_core::save_hibernate_snapshot("PST8PDT,M3.2.0,M11.1.0/2", &wrote_first));
+    LATTER_CHECK(wrote_first);
+    const uint32_t writes_after_first = latter_core::hibernate_snapshot_sync_state().write_count;
+    bool wrote_dup = true;
+    LATTER_CHECK(latter_core::save_hibernate_snapshot("PST8PDT,M3.2.0,M11.1.0/2", &wrote_dup));
+    LATTER_CHECK(!wrote_dup);
+    LATTER_CHECK(latter_core::hibernate_snapshot_sync_state().write_count == writes_after_first);
+
+    auto simulate_cold_reboot = []() {
+      latter_core::area_ctx_state() = latter_core::AreaContextState{};
+      latter_core::remote_state() = latter_core::RemoteState{};
+      latter_core::shortcuts_state() = latter_core::ShortcutsState{};
+      latter_core::runtime_state().area = latter_core::AreaRuntimeState{};
+      latter_core::runtime_state().remote = latter_core::RemoteRuntimeState{};
+      latter_core::hibernate_snapshot_sync_state() = latter_core::HibernateSnapshotSyncState{};
+      latter_core::hydrated_posix_tz().clear();
+      latter_core::reset_all_v3_rev_guards();
+    };
+
+    // Cold boot hydrates has_remote & has_cameras immediately before HA connects
+    simulate_cold_reboot();
+    LATTER_CHECK(!latter_core::has_effective_remote_available());
+    LATTER_CHECK(!latter_core::has_effective_cameras_available());
+    LATTER_CHECK(latter_core::load_hibernate_snapshot_if_cold());
+    LATTER_CHECK(latter_core::has_effective_remote_available());
+    LATTER_CHECK(latter_core::has_effective_cameras_available());
+    latter_core::ShortcutItem cold_dock[latter_core::kMaxEffectiveDockItems]{};
+    const int cold_cnt = latter_core::collect_effective_dock_items(cold_dock, latter_core::kMaxEffectiveDockItems);
+    LATTER_CHECK(cold_cnt == 3);
+    LATTER_CHECK(cold_dock[0].route_id == latter_core::RouteId::APP_REMOTE);
+    LATTER_CHECK(cold_dock[1].route_id == latter_core::RouteId::APP_CAMERAS);
+    LATTER_CHECK(cold_dock[2].route_id == latter_core::RouteId::SETTINGS_ROOT);
+
+    // Offline wake -> re-hibernate preserves cold hints while epoch == 0 (and dedups NVS write)
+    bool wrote_offline = true;
+    LATTER_CHECK(latter_core::save_hibernate_snapshot("PST8PDT,M3.2.0,M11.1.0/2", &wrote_offline));
+    LATTER_CHECK(!wrote_offline);
+    simulate_cold_reboot();
+    LATTER_CHECK(latter_core::load_hibernate_snapshot_if_cold());
+    LATTER_CHECK(latter_core::has_effective_remote_available());
+    LATTER_CHECK(latter_core::has_effective_cameras_available());
+
+    // Live empty remote_config & area_context immediately clear cold hints
+    std::vector<std::string> empty_rem(static_cast<size_t>(latter_core::RemoteField::COUNT), "");
+    empty_rem[static_cast<size_t>(latter_core::RemoteField::CONFIGURED_COUNT)] = "0";
+    LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(9, 1, empty_rem)));
+    latter_core::parse_latter_remote_slots_summary(latter_core::remote_state().slots_summary);
+    LATTER_CHECK(!latter_core::has_effective_remote_available());
+
+    std::vector<std::string> empty_ac(static_cast<size_t>(latter_core::AreaCtxField::COUNT), "");
+    LATTER_CHECK(latter_core::parse_v3_area_ctx_payload(build_v3_packet(9, 1, empty_ac)));
+    LATTER_CHECK(!latter_core::has_effective_cameras_available());
+
+    // Debounced flush writes once after 10s debounce
+    latter_core::schedule_hibernate_snapshot_save(1000U);
+    LATTER_CHECK(!latter_core::tick_hibernate_snapshot_flush(10999U, 10000U));
+    LATTER_CHECK(latter_core::tick_hibernate_snapshot_flush(11000U, 10000U));
+    LATTER_CHECK(!latter_core::tick_hibernate_snapshot_flush(25000U, 10000U));
+    latter_core::reset_hibernate_snapshot_for_test();
+  }
 
   {
     latter_core::PersistedDevicePrefs p_wall{};

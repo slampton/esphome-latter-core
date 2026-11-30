@@ -428,12 +428,32 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       eff.fetch_screensaver_photo = true;
     }
 
+    const bool now_has_cameras = (count_configured_cameras(st) > 0);
+    const bool cameras_avail_changed = first_area_ctx || (now_has_cameras != prev_has_cameras_);
+    prev_has_cameras_ = now_has_cameras;
+    const bool now_dns_wp = is_day_night_sky_wallpaper_url(st.wallpaper_url);
+    const bool dns_wp_changed = first_area_ctx || (now_dns_wp != prev_dns_wallpaper_);
+    prev_dns_wallpaper_ = now_dns_wp;
+    if (cameras_avail_changed) {
+      ShortcutItem *dock_buf = dock_items_scratch();
+      const int dock_cnt = collect_effective_dock_items(dock_buf, kMaxEffectiveDockItems);
+      const int max_dock_pages = std::max(1, (dock_cnt + 3) / 4);
+      if (home_dock_page() < 0 || home_dock_page() >= max_dock_pages) {
+        home_dock_page() = std::max(0, max_dock_pages - 1);
+      }
+    }
+    if (first_area_ctx || cameras_avail_changed || dns_wp_changed ||
+        ((LATTER_IS_STATIONARY != 0) && (area_name_changed || area_icon_changed))) {
+      schedule_hibernate_snapshot_save(ctx.now_ms);
+    }
+
     if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
       const int gp = r.nav.gui_page;
       const bool area_page_changed =
           area_changed || area_cleared || domains_changed || area_name_changed ||
           area_temp_changed || area_humidity_changed || climates_changed;
-      if (wallpaper_cleared || wallpaper_changed || first_area_ctx) {
+      if (wallpaper_cleared || wallpaper_changed || first_area_ctx ||
+          (cameras_avail_changed && gp == PageId::HOME)) {
         eff.mark_dirty_full = true;
       }
       if (wallpaper_cleared || wallpaper_changed || first_area_ctx || r.alert.active ||
@@ -657,8 +677,21 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
   } else if (sv_dom == "remote_config") {
     const auto &rem = remote_state();
     parse_latter_remote_slots_summary(rem.slots_summary);
+    const bool now_has_remote = has_any_configured_remote();
+    const bool first_remote_cfg = !remote_cfg_primed_;
+    const bool remote_avail_changed = first_remote_cfg || (now_has_remote != prev_has_remote_);
+    remote_cfg_primed_ = true;
+    prev_has_remote_ = now_has_remote;
     r.remote.active_slot = resolve_active_remote_slot(rem.active_slot);
-    home_dock_page() = 0;
+    if (remote_avail_changed) {
+      ShortcutItem *dock_buf = dock_items_scratch();
+      const int dock_cnt = collect_effective_dock_items(dock_buf, kMaxEffectiveDockItems);
+      const int max_dock_pages = std::max(1, (dock_cnt + 3) / 4);
+      if (home_dock_page() < 0 || home_dock_page() >= max_dock_pages) {
+        home_dock_page() = std::max(0, max_dock_pages - 1);
+      }
+      schedule_hibernate_snapshot_save(ctx.now_ms);
+    }
 
     const bool slot_changed = (r.remote.active_slot != prev_remote_slot_);
     prev_remote_slot_ = r.remote.active_slot;
@@ -677,19 +710,25 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       r.remote.vol_muted = rem.vol_muted;
     }
 
-    if (!has_any_configured_remote() && r.nav.gui_page == 7) {
+    if (!now_has_remote && r.nav.gui_page == PageId::REMOTE) {
       eff.navigate_home_from_remote = true;
-    } else if (has_any_configured_remote() &&
+    } else if (now_has_remote &&
                std::string_view(pref_start_screen_cstr(prefs)) == "Remote" &&
                ctx.last_touch_ms == 0U &&
-               r.nav.gui_page != 7) {
+               r.nav.gui_page != PageId::REMOTE) {
       eff.navigate_start_screen_remote = true;
     }
 
-    if (!r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
-        (r.nav.gui_page == 1 || r.nav.gui_page == 7) &&
-        ctx.now_ms > 3000U) {
-      eff.schedule_disp_update = true;
+    if (!r.nav.quick_actions_open &&
+        (r.nav.gui_page == PageId::REMOTE ||
+         (r.nav.gui_page == PageId::HOME && remote_avail_changed))) {
+      eff.mark_dirty_full = true;
+      if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
+        if (r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
+          eff.ensure_anim_poller = true;
+        }
+        eff.schedule_disp_update = true;
+      }
     }
   } else if (sv_dom == "weather_forecast") {
     const bool sun_changed = (weather_state().sun_state != prev_sun_);
@@ -740,6 +779,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     if (r.nav.pinned_menu_page < 0 || r.nav.pinned_menu_page >= tot_pinned_pages) {
       r.nav.pinned_menu_page = std::max(0, tot_pinned_pages - 1);
     }
+    schedule_hibernate_snapshot_save(ctx.now_ms);
     if (!r.nav.quick_actions_open && (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::PINNED)) {
       eff.mark_dirty_full = true;
       if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {

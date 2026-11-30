@@ -142,6 +142,7 @@ struct AreaContextState {
   std::string area_ambient_light = "";   // "<norm_pct_0_100>|<formatted_lux>" (empty when unavailable)
   int8_t area_ambient_pct = -1;          // 0..100 parsed calibrated ambient light; -1 when unavailable
   std::string area_lux_display = "";     // formatted lux string (e.g. "5.6") for UI readouts
+  bool cold_has_cameras = false;         // Cold-boot structural hint from HibernateSnapshot until live area_context arrives
 };
 
 
@@ -155,6 +156,7 @@ struct RemoteState {
   int vol_pct = -1;
   bool vol_muted = false;
   uint16_t vol_caps = 0;
+  bool cold_has_remote = false;          // Cold-boot structural hint from HibernateSnapshot until live remote_config arrives
 };
 
 

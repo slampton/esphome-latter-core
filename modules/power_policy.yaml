@@ -12,6 +12,9 @@ interval:
           // 0. Alarm engine (timers_and_fetchers.yaml) shares this tick: one wake a second for both.
           id(alarm_engine_tick).execute();
           latter_core::tick_persisted_prefs_flush(millis());
+          if (!rs.audio.local_mp_playing() && !rs.voice.active) {
+            latter_core::tick_hibernate_snapshot_flush(millis());
+          }
           latter_core::check_and_emit_timer_alarm_state(millis());
 
           // 1. Poll Board PMU Telemetry (AXP2101 VBUS & Battery Charging when present)

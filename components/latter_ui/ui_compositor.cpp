@@ -611,6 +611,10 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       }
       sig ^= (act_mask * 0x27D4EB2FU);
       sig ^= (compute_shortcuts_ui_sig() | 1U);
+      const uint32_t dock_vis_bits =
+          (has_effective_remote_available() ? 1U : 0U) |
+          (has_effective_cameras_available() ? 2U : 0U);
+      sig ^= (dock_vis_bits * 0x85EBCA6BU);
     }
   } else if (rs.nav.gui_page == PageId::PINNED) {
     sig ^= (compute_shortcuts_ui_sig() | 1U);
