@@ -263,7 +263,7 @@ inline bool save_hibernate_snapshot(const char *tz_override = nullptr, bool *out
   if (out_written != nullptr) *out_written = false;
   auto snap_ptr = std::make_unique<HibernateSnapshot>();
   HibernateSnapshot &snap = *snap_ptr;
-  std::memset(&snap, 0, sizeof(HibernateSnapshot));
+  std::memset(static_cast<void *>(&snap), 0, sizeof(HibernateSnapshot));
   snap.magic = kHibernateSnapshotMagic;
   snap.version = kHibernateSnapshotVersion;
   const auto &ac = area_ctx_state();
@@ -369,7 +369,7 @@ inline bool tick_hibernate_snapshot_flush(uint32_t now_ms, uint32_t debounce_ms 
 inline bool load_hibernate_snapshot_if_cold() {
   auto snap_ptr = std::make_unique<HibernateSnapshot>();
   HibernateSnapshot &snap = *snap_ptr;
-  std::memset(&snap, 0, sizeof(HibernateSnapshot));
+  std::memset(static_cast<void *>(&snap), 0, sizeof(HibernateSnapshot));
 #if LATTER_HAS_ESP_PREFS
   if (esphome::global_preferences == nullptr) return false;
   if (!hibernate_snapshot_handle().load(&snap)) return false;
