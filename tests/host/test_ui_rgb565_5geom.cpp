@@ -2279,9 +2279,12 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
     const int bot_y = (ly.app_dock_y - ly.dock_r - dp_px_for(14, ly.scale_milli));
     const auto fg = compute_weather_forecast_geom(
         p.w, p.h, p.round, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+    const auto af = compute_auto_font_sizes(
+        UiDisplaySpec{p.w, p.h, p.ppi, p.round, p.corner_r, p.view_scale_pct, p.stationary});
+    const int row_fh = fg.large_font ? af.date : af.small;
     const int x_left = p.w / 2 - fg.row_hw;
     const int x_right = p.w / 2 + fg.row_hw;
-    LATTER_CHECK(fg.fc_step_y > 0 && fg.row_hw > 60 && fg.cond_max_w >= 28);
+    LATTER_CHECK(fg.fc_step_y >= row_fh + 6 && fg.row_hw > 60 && fg.cond_max_w >= 28);
     LATTER_CHECK(x_left < fg.x_day && fg.x_day < fg.x_glyph);
     LATTER_CHECK(fg.x_glyph < fg.x_cond);
     LATTER_CHECK(fg.x_cond + fg.cond_max_w < fg.x_slash - fg.slash_gap - fg.temp_half_w);

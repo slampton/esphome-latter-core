@@ -1369,11 +1369,11 @@ void test_clean_sheet_scaling_9geom() {
     SizeClass size_class;
   };
   static constexpr ExpectedPanel kExpected[5] = {
-      {0,  900, 13, 19, 22, 24, 34,  80, 25, 2, SizeClass::Compact},  // Remote 320x480
+      {0,  900, 13, 19, 22, 27, 34,  80, 25, 2, SizeClass::Compact},  // Remote 320x480
       {1, 1184, 21, 25, 29, 32, 44,  78, 31, 1, SizeClass::Compact},  // Wrist 410x502
       {2, 1000, 18, 21, 25, 28, 38,  76, 29, 1, SizeClass::Regular},  // Pocket 466x466R
       {3, 1177, 21, 25, 29, 33, 45,  89, 35, 1, SizeClass::Regular},  // Mobile 480x480
-      {4, 1385, 19, 29, 35, 39, 53, 135, 46, 2, SizeClass::Regular},  // Desk 720x720
+      {4, 1385, 19, 29, 35, 43, 53, 135, 46, 2, SizeClass::Regular},  // Desk 720x720
   };
   for (const auto &e : kExpected) {
     const auto &p = kAllNinePanels[e.idx];
@@ -1452,7 +1452,7 @@ void test_clean_sheet_scaling_9geom() {
     if (e.idx == 4) {
       LATTER_CHECK(ly.celestial_r == 61 && ly.lunar_r == 56);  // Desk ~+25% celestial upgrade
     } else if (e.idx == 0) {
-      LATTER_CHECK(ly.celestial_r == 28);  // Remote ~+27% celestial upgrade
+      LATTER_CHECK(ly.celestial_r == 25);  // Remote +14% celestial upgrade clearing 27 px Date & 80 px Time
     } else if (e.idx == 2) {
       LATTER_CHECK(ly.celestial_r >= 30 && ly.celestial_r <= 33);  // Pocket curve-safe celestial upgrade
     }
@@ -1497,9 +1497,18 @@ void test_clean_sheet_scaling_9geom() {
     LATTER_CHECK((dock_top - act.dock_gap - weather_bot) >= ((act.max_rows >= 2) ? act.row2_h : act.row1_h));
     if (idx == 5) {
       LATTER_CHECK(ly.size_class == SizeClass::Compact && dm.slot_count == 4 && act.max_rows == 1);
+      LATTER_CHECK(af.date == 27 && af.time == 62);
     } else {
       LATTER_CHECK(ly.size_class == SizeClass::Expanded && dm.slot_count == 6 && act.max_rows == 2);
       LATTER_CHECK(dm.max_slots_capable == 6);
+      // Glanceable 5"/7"/10" wall panels scale Date/Weather proportionally with screen height (D-092 Phase 2).
+      if (idx == 6) {
+        LATTER_CHECK(af.date == 29 && af.time == 91);
+      } else if (idx == 7) {
+        LATTER_CHECK(af.date == 33 && af.time == 112);
+      } else if (idx == 8) {
+        LATTER_CHECK(af.date == 44 && af.time == 150);
+      }
     }
   }
 }

@@ -867,28 +867,36 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
     int view_scale_pct = 0, bool is_stationary = false) noexcept {
   WeatherForecastGeom g{};
   const auto ly = compute_panel_layout(w, h, round, false, ppi, corner_r, view_scale_pct, is_stationary);
+  const int eff_cr = (corner_r >= 0) ? corner_r : ly.corner_r;
+  const int eff_vs = resolve_view_scale_pct_for(w, h, ppi, round, view_scale_pct, is_stationary);
+  const AutoFontSizes fonts = compute_auto_font_sizes(
+      UiDisplaySpec{w, h, ppi, round, eff_cr, eff_vs, is_stationary});
   const int s = ly.scale_milli;
   const int cx = w / 2;
   const int content_top = ly.hdr_y + dp_px_for(24, s);
   const int content_bot = (ly.app_dock_y - ly.dock_r - dp_px_for(14, s)) - dp_px_for(10, s);
   const int avail_h = std::max(120, content_bot - content_top);
-  g.fc_step_y = std::clamp(avail_h / 5, dp_px_for(34, s), dp_px_for(62, s));
+  const int max_step = std::max(dp_px_for(62, s), fonts.date + dp_px_for(24, s));
+  g.fc_step_y = std::clamp(avail_h / 5, dp_px_for(34, s), max_step);
   g.fc_top_y = content_top + (avail_h - 4 * g.fc_step_y) / 2;
   const int bot_row_y = g.fc_top_y + 4 * g.fc_step_y;
 
-  const int eff_cr = (corner_r >= 0) ? corner_r : ly.corner_r;
+  g.large_font = (!round && ly.size_class != SizeClass::Compact &&
+                  g.fc_step_y >= std::max(dp_px_for(48, s), fonts.date + dp_px_for(10, s)));
+  const int row_fh = g.large_font ? fonts.date : fonts.small;
+
   const int margin = dp_px_for(14, s);
   const int span_top = safe_span_for(g.fc_top_y, w, h, round, false, margin, eff_cr);
   const int span_bot = safe_span_for(bot_row_y, w, h, round, false, margin, eff_cr);
-  const int max_col = dp_px_for(400, s);
+  const int max_col = std::max(dp_px_for(400, s), std::min(dp_px_for(560, s), row_fh * 14));
   const int row_w = std::max(180, std::min({max_col, span_top, span_bot}));
   g.row_hw = row_w / 2;
 
   const int left = cx - g.row_hw;
   const int right = cx + g.row_hw;
-  const int day_w = std::min(dp_px_for(52, s), (row_w * 20) / 100);
+  const int day_w = std::min(std::max(dp_px_for(52, s), (row_fh * 21) / 10), (row_w * 20) / 100);
   const int glyph_w = std::min(dp_px_for(28, s), (row_w * 12) / 100);
-  g.temp_half_w = std::min(dp_px_for(42, s), (row_w * 15) / 100);
+  g.temp_half_w = std::min(std::max(dp_px_for(42, s), (row_fh * 17) / 10), (row_w * 17) / 100);
   g.slash_gap = std::max(5, dp_px_for(8, s));
 
   g.x_day = left + day_w / 2;
@@ -897,7 +905,6 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
   g.x_slash = right - g.temp_half_w - g.slash_gap;
   const int cond_right = g.x_slash - g.slash_gap - g.temp_half_w - dp_px_for(4, s);
   g.cond_max_w = std::max(28, cond_right - g.x_cond);
-  g.large_font = (!round && ly.size_class != SizeClass::Compact && g.fc_step_y >= dp_px_for(48, s));
   return g;
 }
 

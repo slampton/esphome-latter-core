@@ -190,15 +190,18 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
         fill_rect_row_major(it, ota_bx, bar_y, ota_fill, bar_h, st.theme_primary);
       }
     }
-    fast_print(it, st.cx, st.cy - dp_px(60), ctx.font_date, st.col_white, UiTextAlign::CENTER, "FIRMWARE UPDATE");
+    const int ota_prog_y = st.cy + dp_px(8);
+    const int ota_title_y = ota_prog_y - std::max(dp_px(68), (kAutoFonts.time * 40) / 100 + (kAutoFonts.date / 2) + dp_px(18));
+    const int ota_status_y = ota_prog_y + std::max(dp_px(57), (kAutoFonts.time * 40) / 100 + (kAutoFonts.small / 2) + dp_px(18));
+    fast_print(it, st.cx, ota_title_y, ctx.font_date, st.col_white, UiTextAlign::CENTER, "FIRMWARE UPDATE");
     char prog_buf[32];
     std::snprintf(prog_buf, sizeof(prog_buf), "%d%%", pct);
-    fast_print(it, st.cx, st.cy + dp_px(8), ctx.font_time, st.col_white, UiTextAlign::CENTER, prog_buf);
+    fast_print(it, st.cx, ota_prog_y, ctx.font_time, st.col_white, UiTextAlign::CENTER, prog_buf);
     const char *status_msg = "Preparing flash...";
     if (pct >= 99) status_msg = "Rebooting device...";
     else if (pct >= 85) status_msg = "Verifying image...";
     else if (pct >= 10) status_msg = "Writing flash memory...";
-    fast_print(it, st.cx, st.cy + dp_px(65), ctx.font_small, st.col_slate, UiTextAlign::CENTER, status_msg);
+    fast_print(it, st.cx, ota_status_y, ctx.font_small, st.col_slate, UiTextAlign::CENTER, status_msg);
     return true;
   }
 

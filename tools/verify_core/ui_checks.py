@@ -449,9 +449,12 @@ def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None
         "btn_cap_pm": r"cap_btn\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
         "btn_dp": r"raw_btn\s*=\s*dp_px_for\((\d+),\s*s\);",
         "btn_step": r"btn_bold\s*=\s*std::max\(small\s*\+\s*(\d+),",
-        "date_cap_pm": r"cap_date\s*=\s*\(eff_w\s*\*\s*(\d+)\s*\+",
-        "date_cap_bias": r"cap_date\s*=\s*\(eff_w\s*\*\s*\d+\s*\+\s*(\d+)\)\s*/\s*1000;",
-        "date_dp": r"raw_date\s*=\s*dp_px_for\((\d+),\s*s\);",
+        "date_dp_glance": r"date_dp\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
+        "date_dp_hand": r"date_dp\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
+        "date_h_pm": r"raw_date_h\s*=\s*glanceable\s*\?\s*\(\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000\)\s*:\s*0;",
+        "date_w_pm_glance": r"date_w_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
+        "date_w_pm_hand": r"date_w_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
+        "date_cap_bias": r"cap_date\s*=\s*\(eff_w\s*\*\s*date_w_pm\s*\+\s*(\d+)\)\s*/\s*1000;",
         "date_step": r"date\s*=\s*std::max\(btn_bold\s*\+\s*(\d+),",
         "chrono_cap_pm": r"cap_chrono\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
         "chrono_dp": r"raw_chrono\s*=\s*dp_px_for\((\d+),\s*s\);",
@@ -499,9 +502,13 @@ def _eval_cpp_auto_font_sizes(
     micro = max(c["micro_min"], (c["micro_mm_num"] * eff_ppi + c["micro_mm_bias"]) // c["micro_mm_den"], _dp(c["micro_dp"]))
     small = max(c["small_min"], (c["small_mm"] * eff_ppi + 253) // 254, _dp(c["small_dp"]))
     btn_bold = max(small + c["btn_step"], min(_dp(c["btn_dp"]), (eff_w * c["btn_cap_pm"]) // 1000))
-    date = max(btn_bold + c["date_step"], min(_dp(c["date_dp"]), (eff_w * c["date_cap_pm"] + c["date_cap_bias"]) // 1000))
-    chrono = max(date + c["chrono_step"], min(_dp(c["chrono_dp"]), (eff_w * c["chrono_cap_pm"]) // 1000))
     glanceable = eff_vs >= 120
+    date_dp = c["date_dp_glance"] if glanceable else c["date_dp_hand"]
+    raw_date_h = (eff_h * c["date_h_pm"]) // 1000 if glanceable else 0
+    raw_date = max(_dp(date_dp), raw_date_h)
+    date_w_pm = c["date_w_pm_glance"] if glanceable else c["date_w_pm_hand"]
+    date = max(btn_bold + c["date_step"], min(raw_date, (eff_w * date_w_pm + c["date_cap_bias"]) // 1000))
+    chrono = max(date + c["chrono_step"], min(_dp(c["chrono_dp"]), (eff_w * c["chrono_cap_pm"]) // 1000))
     time_dp = c["time_dp_glance"] if glanceable else c["time_dp_hand"]
     raw_time_h = (eff_h * c["time_h_pm"]) // 1000 if glanceable else 0
     raw_time = max(_dp(time_dp), raw_time_h)

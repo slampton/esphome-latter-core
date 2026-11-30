@@ -240,10 +240,15 @@ def compute_auto_font_sizes(
     micro = max(12, (165 * eff_ppi + 2539) // 2540, _dp(14))
     small = max(15, _mm_ceil(20), _dp(21))
     btn_bold = max(small + 1, min(_dp(25), (eff_w * 71) // 1000))
-    date = max(btn_bold + 1, min(_dp(28), (eff_w * 78 + 20) // 1000))
+    glanceable = eff_vs >= 120
+    date_dp = 31 if glanceable else 28
+    raw_date_dp = _dp(date_dp)
+    raw_date_h = (eff_h * 56) // 1000 if glanceable else 0
+    raw_date = max(raw_date_dp, raw_date_h)
+    date_w_pm = 85 if glanceable else 78
+    date = max(btn_bold + 1, min(raw_date, (eff_w * date_w_pm + 20) // 1000))
     chrono = max(date + 4, min(_dp(38), (eff_w * 108) // 1000))
 
-    glanceable = eff_vs >= 120
     time_dp = 96 if glanceable else 76
     raw_time_dp = _dp(time_dp)
     raw_time_h = (eff_h * 188) // 1000 if glanceable else 0

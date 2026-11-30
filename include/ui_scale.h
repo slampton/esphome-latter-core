@@ -198,8 +198,17 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   const int raw_btn = dp_px_for(25, s);
   const int btn_bold = std::max(small + 1, (raw_btn < cap_btn) ? raw_btn : cap_btn);
 
-  const int cap_date = (eff_w * 78 + 20) / 1000;
-  const int raw_date = dp_px_for(28, s);
+  const bool glanceable = (eff_vs >= 120);
+
+  // Glanceable displays (view_scale >= 120) also lift Date/Weather typography slightly from both
+  // dp and screen height so Desk, Remote, and 5"-10" wall panels stay balanced (~3.0-3.4:1) under
+  // the enlarged clock hero without crowding compact handhelds (D-092 Phase 2).
+  const int date_dp = glanceable ? 31 : 28;
+  const int raw_date_dp = dp_px_for(date_dp, s);
+  const int raw_date_h = glanceable ? ((eff_h * 56) / 1000) : 0;
+  const int raw_date = (raw_date_dp > raw_date_h) ? raw_date_dp : raw_date_h;
+  const int date_w_pm = glanceable ? 85 : 78;
+  const int cap_date = (eff_w * date_w_pm + 20) / 1000;
   const int date = std::max(btn_bold + 1, (raw_date < cap_date) ? raw_date : cap_date);
 
   const int cap_chrono = (eff_w * 108) / 1000;
@@ -209,7 +218,6 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   // Glanceable across-Area displays (view_scale >= 120) scale hero clock digits from both dp and
   // screen height so Desk, Remote, and 5"-10" wall panels stay readable from several feet away,
   // while handheld and curved displays keep compact bezel-safe proportions (D-092).
-  const bool glanceable = (eff_vs >= 120);
   const int time_dp = glanceable ? 96 : 76;
   const int raw_time_dp = dp_px_for(time_dp, s);
   const int raw_time_h = glanceable ? ((eff_h * 188) / 1000) : 0;
