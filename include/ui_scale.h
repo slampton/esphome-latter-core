@@ -216,16 +216,14 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   const int chrono = std::max(date + 4, (raw_chrono < cap_chrono) ? raw_chrono : cap_chrono);
 
   // Glanceable across-Area displays (view_scale >= 120) scale hero clock digits from both dp and
-  // screen height so Desk, Remote, and 5"-10" wall panels stay readable from several feet away;
-  // tall stationary displays (is_stationary && !is_round && h >= 600) step up to 116 dp (~11.6+ mm
-  // visible digit cap height) for 5-6 ft viewing, while handheld/curved panels stay compact (D-092).
-  const bool tall_stationary = spec.is_stationary && !spec.is_round && (eff_h >= 600);
-  const int time_dp = tall_stationary ? 116 : (glanceable ? 96 : 76);
+  // screen height so Desk, Remote, and 5"-10" wall panels stay readable from several feet away,
+  // while handheld and curved displays keep compact bezel-safe proportions (D-092).
+  const int time_dp = glanceable ? 96 : 76;
   const int raw_time_dp = dp_px_for(time_dp, s);
   const int raw_time_h = glanceable ? ((eff_h * 188) / 1000) : 0;
   const int raw_time = (raw_time_dp > raw_time_h) ? raw_time_dp : raw_time_h;
   const int clock_w_pm = glanceable ? 250 : (spec.is_round ? 172 : 190);
-  const int clock_h_pm = tall_stationary ? 225 : (glanceable ? 195 : 190);
+  const int clock_h_pm = glanceable ? 195 : 190;
   const int cap_time_w = (eff_w * clock_w_pm + 200) / 1000;
   const int cap_time_h = (eff_h * clock_h_pm) / 1000;
   const int cap_time = (cap_time_w < cap_time_h) ? cap_time_w : cap_time_h;

@@ -424,8 +424,10 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
   }
 
   // Exact 2D bezel + Date + 4-digit Time clearance solver for the upper-left celestial orb.
-  // Cap target radius at 8.8% of canvas height so enlarged tall-stationary clocks keep a balanced orb.
-  const int target_sun_r = std::min((h * 88) / 1000, std::max(18, (fonts.time * 45 + 50) / 100));
+  // Portrait canvases (w < h) target 45% of font_time; square/landscape canvases (w >= h) trim ~5%
+  // (42.5%) so the orb stays balanced in visual weight next to the clock, Date, and Weather lines.
+  const int sun_ratio_pm = (w >= h) ? 425 : 450;
+  const int target_sun_r = std::max(18, (fonts.time * sun_ratio_pm + 500) / 1000);
   const int cel_bez_pad = is_round ? std::max(7, dp_px_for(9, s)) : std::max(8, dp_px_for(10, s));
   const int cel_min_gap = std::max(8, dp_px_for(10, s));
   const int t_x0 = L.cx - est_time_hw;

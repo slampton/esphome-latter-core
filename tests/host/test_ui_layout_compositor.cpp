@@ -1373,7 +1373,7 @@ void test_clean_sheet_scaling_9geom() {
       {1, 1184, 21, 25, 29, 32, 44,  78, 31, 1, SizeClass::Compact},  // Wrist 410x502
       {2, 1000, 18, 21, 25, 28, 38,  76, 29, 1, SizeClass::Regular},  // Pocket 466x466R
       {3, 1177, 21, 25, 29, 33, 45,  89, 35, 1, SizeClass::Regular},  // Mobile 480x480
-      {4, 1385, 19, 29, 35, 43, 53, 161, 46, 2, SizeClass::Regular},  // Desk 720x720
+      {4, 1385, 19, 29, 35, 43, 53, 135, 46, 2, SizeClass::Regular},  // Desk 720x720
   };
   for (const auto &e : kExpected) {
     const auto &p = kAllNinePanels[e.idx];
@@ -1450,11 +1450,15 @@ void test_clean_sheet_scaling_9geom() {
                                          ly.cx - est_date_hw, ly.home_date_y - date_cap_hh,
                                          ly.cx + est_date_hw, ly.home_date_y + date_desc_h) >= 8);
     if (e.idx == 4) {
-      LATTER_CHECK(ly.celestial_r == 63 && ly.lunar_r == 58);  // Desk ~+28% celestial upgrade clearing 161 px Time
+      LATTER_CHECK(ly.celestial_r == 57 && ly.lunar_r == 52);  // Desk 42.5% balanced celestial orb
+    } else if (e.idx == 3) {
+      LATTER_CHECK(ly.celestial_r == 38);  // Mobile 42.5% balanced celestial orb
+    } else if (e.idx == 2) {
+      LATTER_CHECK(ly.celestial_r == 32);  // Pocket curve-safe 42.5% celestial orb
+    } else if (e.idx == 1) {
+      LATTER_CHECK(ly.celestial_r == 35);  // Wrist portrait 45% celestial orb
     } else if (e.idx == 0) {
       LATTER_CHECK(ly.celestial_r == 25);  // Remote +14% celestial upgrade clearing 27 px Date & 80 px Time
-    } else if (e.idx == 2) {
-      LATTER_CHECK(ly.celestial_r >= 30 && ly.celestial_r <= 34);  // Pocket curve-safe celestial upgrade
     }
     // Generous visual & touch separation between clickable Home hero rows (Date <-> Time <-> Weather).
     const int clk_hit_hh = std::max(dp_px_for(64, s), (af.time * 82) / 100) / 2;
