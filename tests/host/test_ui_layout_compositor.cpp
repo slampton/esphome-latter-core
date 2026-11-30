@@ -1373,7 +1373,7 @@ void test_clean_sheet_scaling_9geom() {
       {1, 1184, 21, 25, 29, 32, 44,  78, 31, 1, SizeClass::Compact},  // Wrist 410x502
       {2, 1000, 18, 21, 25, 28, 38,  76, 29, 1, SizeClass::Regular},  // Pocket 466x466R
       {3, 1177, 21, 25, 29, 33, 45,  89, 35, 1, SizeClass::Regular},  // Mobile 480x480
-      {4, 1385, 19, 29, 35, 43, 53, 135, 46, 2, SizeClass::Regular},  // Desk 720x720
+      {4, 1385, 19, 29, 35, 43, 53, 161, 46, 2, SizeClass::Regular},  // Desk 720x720
   };
   for (const auto &e : kExpected) {
     const auto &p = kAllNinePanels[e.idx];
@@ -1450,12 +1450,17 @@ void test_clean_sheet_scaling_9geom() {
                                          ly.cx - est_date_hw, ly.home_date_y - date_cap_hh,
                                          ly.cx + est_date_hw, ly.home_date_y + date_desc_h) >= 8);
     if (e.idx == 4) {
-      LATTER_CHECK(ly.celestial_r == 61 && ly.lunar_r == 56);  // Desk ~+25% celestial upgrade
+      LATTER_CHECK(ly.celestial_r == 63 && ly.lunar_r == 58);  // Desk ~+28% celestial upgrade clearing 161 px Time
     } else if (e.idx == 0) {
       LATTER_CHECK(ly.celestial_r == 25);  // Remote +14% celestial upgrade clearing 27 px Date & 80 px Time
     } else if (e.idx == 2) {
-      LATTER_CHECK(ly.celestial_r >= 30 && ly.celestial_r <= 33);  // Pocket curve-safe celestial upgrade
+      LATTER_CHECK(ly.celestial_r >= 30 && ly.celestial_r <= 34);  // Pocket curve-safe celestial upgrade
     }
+    // Generous visual & touch separation between clickable Home hero rows (Date <-> Time <-> Weather).
+    const int clk_hit_hh = std::max(dp_px_for(64, s), (af.time * 82) / 100) / 2;
+    const int hero_hit_hh = std::max(dp_px_for(38, s), af.date + dp_px_for(12, s)) / 2;
+    LATTER_CHECK((ly.home_clock_y - clk_hit_hh) - (ly.home_date_y + hero_hit_hh) >= dp_px_for(14, s));
+    LATTER_CHECK((ly.home_weather_y - hero_hit_hh) - (ly.home_clock_y + clk_hit_hh) >= dp_px_for(12, s));
     // Protected middle zone: Weather strictly clears both Activity Card & a future 2nd dock row.
     const int weather_bot = ly.home_weather_y + date_desc_h + dp_px_for(10, s);
     const int dock_top = ly.dock_y - ly.dock_r;
@@ -1501,6 +1506,10 @@ void test_clean_sheet_scaling_9geom() {
     } else {
       LATTER_CHECK(ly.size_class == SizeClass::Expanded && dm.slot_count == 6 && act.max_rows == 2);
       LATTER_CHECK(dm.max_slots_capable == 6);
+      const int clk_hit_hh = std::max(dp_px_for(64, ly.scale_milli), (af.time * 82) / 100) / 2;
+      const int hero_hit_hh = std::max(dp_px_for(38, ly.scale_milli), af.date + dp_px_for(12, ly.scale_milli)) / 2;
+      LATTER_CHECK((ly.home_clock_y - clk_hit_hh) - (ly.home_date_y + hero_hit_hh) >= dp_px_for(14, ly.scale_milli));
+      LATTER_CHECK((ly.home_weather_y - hero_hit_hh) - (ly.home_clock_y + clk_hit_hh) >= dp_px_for(12, ly.scale_milli));
       // Glanceable 5"/7"/10" wall panels scale Date/Weather proportionally with screen height (D-092 Phase 2).
       if (idx == 6) {
         LATTER_CHECK(af.date == 29 && af.time == 91);

@@ -1100,6 +1100,11 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const UiColor fg_home_cond = (!live_sky_drawn || is_night) ? ctx.theme_secondary : kChromeDayGold;
   const int z_date_y = ly_hero.home_date_y, z_clock_y = ly_hero.home_clock_y, z_weath_y = ly_hero.home_weather_y;
 
+  const int clk_hit_h = std::max(dp_px(64), (kAutoFonts.time * 82) / 100);
+  const int clk_hit_top = z_clock_y - clk_hit_h / 2;
+  const int clk_hit_bot = z_clock_y + clk_hit_h / 2;
+  const int hero_hit_buf = dp_px(10);
+
   ProfLap home_lap;
   if (prefs.home_show_date && ctx.now.is_valid()) {
     char date_bar[32];
@@ -1108,9 +1113,8 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (prefs.home_date_tap_action != 2U) {
       const int est_date_w = (kAutoFonts.date * 68) / 10;
       const int date_hit_w = std::min(std::max(dp_px(230), est_date_w), safe_span(z_date_y, 16));
-      const int date_hit_h = std::min(
-          std::max(dp_px(34), kAutoFonts.date + dp_px(8)),
-          std::max(24, (z_clock_y - (kAutoFonts.time * 37) / 100 - z_date_y) * 2));
+      const int max_date_h = std::max(24, (clk_hit_top - hero_hit_buf - z_date_y) * 2);
+      const int date_hit_h = std::min(std::max(dp_px(38), kAutoFonts.date + dp_px(12)), max_date_h);
       frame_hits().add_centered_rect(cx, z_date_y, date_hit_w, date_hit_h, WidgetId::HOME_DATE_HERO, kHitTap | kHitFocusSlot);
     }
   }
@@ -1123,7 +1127,6 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (prefs.home_clock_tap_action != 2U) {
       const int est_time_w = (kAutoFonts.time * 260) / 100;
       const int clk_hit_w = std::min(std::max(dp_px(260), est_time_w), safe_span(z_clock_y, 16));
-      const int clk_hit_h = std::max(dp_px(64), (kAutoFonts.time * 82) / 100);
       frame_hits().add_centered_rect(cx, z_clock_y, clk_hit_w, clk_hit_h,
                                      WidgetId::HOME_TIME_READOUT, kHitTap | kHitFocusSlot);
     }
@@ -1138,8 +1141,10 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     ui::shadow_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond, UiTextAlign::CENTER, fit_w.c_str(),
                      /*double_shadow=*/(live_sky_drawn && !is_night));
     if (prefs.home_weather_tap_action != 2U) {
+      const int max_weath_h = std::max(24, (z_weath_y - clk_hit_bot - hero_hit_buf) * 2);
+      const int weath_hit_h = std::min(std::max(dp_px(38), kAutoFonts.date + dp_px(12)), max_weath_h);
       frame_hits().add_centered_rect(cx, z_weath_y, std::min(std::max(dp_px(300), (kAutoFonts.date * 85) / 10), max_w_span),
-                                     std::max(dp_px(36), kAutoFonts.date + dp_px(8)),
+                                     weath_hit_h,
                                      WidgetId::HOME_WEATHER_HERO, kHitTap | kHitFocusSlot);
     }
   }

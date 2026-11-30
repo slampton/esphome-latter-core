@@ -249,12 +249,13 @@ def compute_auto_font_sizes(
     date = max(btn_bold + 1, min(raw_date, (eff_w * date_w_pm + 20) // 1000))
     chrono = max(date + 4, min(_dp(38), (eff_w * 108) // 1000))
 
-    time_dp = 96 if glanceable else 76
+    tall_stationary = is_stationary and not is_round and eff_h >= 600
+    time_dp = 116 if tall_stationary else (96 if glanceable else 76)
     raw_time_dp = _dp(time_dp)
     raw_time_h = (eff_h * 188) // 1000 if glanceable else 0
     raw_time = max(raw_time_dp, raw_time_h)
     clock_w_pm = 250 if glanceable else (172 if is_round else 190)
-    clock_h_pm = 195 if glanceable else 190
+    clock_h_pm = 225 if tall_stationary else (195 if glanceable else 190)
     cap_time = min((eff_w * clock_w_pm + 200) // 1000, (eff_h * clock_h_pm) // 1000)
     time_px = max(chrono + 10, min(raw_time, cap_time))
     return {

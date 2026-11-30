@@ -387,9 +387,13 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
   const int date_desc_h = (fonts.date * 52) / 100;   // bottom including descenders (p, y, g)
 
   if (is_round) {
-    L.home_date_y = std::max(36, (h * 112) / 1000);
-    L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + dp_px_for(22, s);
-    L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + dp_px_for(20, s);
+    L.home_date_y = std::max(36, (h * 106) / 1000);
+    // Larger round panels (h >= 420) get roomier clickable hero row buffers while ultra-compact
+    // round displays preserve guaranteed >= 1 Activity Card row.
+    const int gap_dt = (h >= 420) ? dp_px_for(30, s) : dp_px_for(22, s);
+    const int gap_tw = (h >= 420) ? dp_px_for(30, s) : dp_px_for(20, s);
+    L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + gap_dt;
+    L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + gap_tw;
     L.battery_cx = L.cx;
     L.battery_y = std::min(h - std::max(20, dp_px_for(24, s)),
                            std::max(L.dock_pips_y + dp_px_for(22, s), (h * 935) / 1000));
@@ -403,23 +407,25 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
     const int b_in = bezel_x_inset_for(batt_top, w, h, cr, false, pad_edge);
     L.battery_cx = w - b_in - batt_half_w;
 
-    const int base_date_y = std::max(32, (h * 96) / 1000);
+    const int base_date_y = std::max(32, (h * 84) / 1000);
     const int batt_left = L.battery_cx - batt_half_w;
     const int batt_bot = L.battery_y + batt_half_h;
     const bool batt_crowds_date = has_battery && ((L.cx + est_date_hw + dp_px_for(10, s)) > batt_left);
-    if (batt_crowds_date) {
-      L.home_date_y = std::max(base_date_y, batt_bot + dp_px_for(14, s) + date_cap_hh);
-      L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + dp_px_for(18, s);
-      L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + dp_px_for(16, s);
-    } else {
-      L.home_date_y = base_date_y;
-      L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + dp_px_for(20, s);
-      L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + dp_px_for(18, s);
-    }
+    // Symmetric visual & touch separation above and below the clock keeps Date, Time, and Weather
+    // effortless to tap without accidental cross-row hits while preserving 2 Activity rows on large panels.
+    const int hero_gap = is_stationary
+                             ? std::max(dp_px_for(33, s), (h * 58) / 1000)
+                             : dp_px_for(31, s);
+    L.home_date_y = batt_crowds_date
+                        ? std::max(base_date_y, batt_bot + dp_px_for(14, s) + date_cap_hh)
+                        : base_date_y;
+    L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + hero_gap;
+    L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + hero_gap;
   }
 
   // Exact 2D bezel + Date + 4-digit Time clearance solver for the upper-left celestial orb.
-  const int target_sun_r = std::max(18, (fonts.time * 45 + 50) / 100);
+  // Cap target radius at 8.8% of canvas height so enlarged tall-stationary clocks keep a balanced orb.
+  const int target_sun_r = std::min((h * 88) / 1000, std::max(18, (fonts.time * 45 + 50) / 100));
   const int cel_bez_pad = is_round ? std::max(7, dp_px_for(9, s)) : std::max(8, dp_px_for(10, s));
   const int cel_min_gap = std::max(8, dp_px_for(10, s));
   const int t_x0 = L.cx - est_time_hw;

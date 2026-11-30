@@ -459,14 +459,17 @@ def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None
         "chrono_cap_pm": r"cap_chrono\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
         "chrono_dp": r"raw_chrono\s*=\s*dp_px_for\((\d+),\s*s\);",
         "chrono_step": r"chrono\s*=\s*std::max\(date\s*\+\s*(\d+),",
-        "time_dp_glance": r"time_dp\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
-        "time_dp_hand": r"time_dp\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
+        "tall_stat_h": r"tall_stationary\s*=\s*spec\.is_stationary\s*&&\s*!spec\.is_round\s*&&\s*\(eff_h\s*>=\s*(\d+)\);",
+        "time_dp_stat": r"time_dp\s*=\s*tall_stationary\s*\?\s*(\d+)\s*:",
+        "time_dp_glance": r"time_dp\s*=\s*tall_stationary\s*\?\s*\d+\s*:\s*\(glanceable\s*\?\s*(\d+)\s*:",
+        "time_dp_hand": r"time_dp\s*=\s*tall_stationary\s*\?\s*\d+\s*:\s*\(glanceable\s*\?\s*\d+\s*:\s*(\d+)\);",
         "time_h_pm": r"raw_time_h\s*=\s*glanceable\s*\?\s*\(\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000\)\s*:\s*0;",
         "time_w_pm_glance": r"clock_w_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
         "time_w_pm_round": r"clock_w_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*\(spec\.is_round\s*\?\s*(\d+)\s*:",
         "time_w_pm_rect": r"clock_w_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*\(spec\.is_round\s*\?\s*\d+\s*:\s*(\d+)\);",
-        "time_h_cap_glance": r"clock_h_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
-        "time_h_cap_hand": r"clock_h_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
+        "time_h_cap_stat": r"clock_h_pm\s*=\s*tall_stationary\s*\?\s*(\d+)\s*:",
+        "time_h_cap_glance": r"clock_h_pm\s*=\s*tall_stationary\s*\?\s*\d+\s*:\s*\(glanceable\s*\?\s*(\d+)\s*:",
+        "time_h_cap_hand": r"clock_h_pm\s*=\s*tall_stationary\s*\?\s*\d+\s*:\s*\(glanceable\s*\?\s*\d+\s*:\s*(\d+)\);",
         "time_cap_bias": r"cap_time_w\s*=\s*\(eff_w\s*\*\s*clock_w_pm\s*\+\s*(\d+)\)\s*/\s*1000;",
         "time_step": r"time_px\s*=\s*std::max\(chrono\s*\+\s*(\d+),",
     }
@@ -509,11 +512,12 @@ def _eval_cpp_auto_font_sizes(
     date_w_pm = c["date_w_pm_glance"] if glanceable else c["date_w_pm_hand"]
     date = max(btn_bold + c["date_step"], min(raw_date, (eff_w * date_w_pm + c["date_cap_bias"]) // 1000))
     chrono = max(date + c["chrono_step"], min(_dp(c["chrono_dp"]), (eff_w * c["chrono_cap_pm"]) // 1000))
-    time_dp = c["time_dp_glance"] if glanceable else c["time_dp_hand"]
+    tall_stationary = is_stationary and not is_round and eff_h >= c["tall_stat_h"]
+    time_dp = c["time_dp_stat"] if tall_stationary else (c["time_dp_glance"] if glanceable else c["time_dp_hand"])
     raw_time_h = (eff_h * c["time_h_pm"]) // 1000 if glanceable else 0
     raw_time = max(_dp(time_dp), raw_time_h)
     clock_w_pm = c["time_w_pm_glance"] if glanceable else (c["time_w_pm_round"] if is_round else c["time_w_pm_rect"])
-    clock_h_pm = c["time_h_cap_glance"] if glanceable else c["time_h_cap_hand"]
+    clock_h_pm = c["time_h_cap_stat"] if tall_stationary else (c["time_h_cap_glance"] if glanceable else c["time_h_cap_hand"])
     cap_time = min((eff_w * clock_w_pm + c["time_cap_bias"]) // 1000, (eff_h * clock_h_pm) // 1000)
     time_px = max(chrono + c["time_step"], min(raw_time, cap_time))
     return {
