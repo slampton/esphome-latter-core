@@ -144,7 +144,9 @@ void render_weather_moon_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   char illum_buf[32];
   std::snprintf(illum_buf, sizeof(illum_buf), "%d%% Illumination", illum_pct);
   const UiFontView illum_font = large_moon_txt ? ctx.font_date : ctx.font_small;
-  ui::shadow_print(it, cx, phase_y, ctx.font_date, ctx.col_slate, UiTextAlign::CENTER, mp_label.c_str());
+  const bool has_bd_shadow = backdrop_active();
+  ui::shadow_print(it, cx, phase_y, ctx.font_date, kChromeNightViolet, UiTextAlign::CENTER, mp_label.c_str(),
+                   /*double_shadow=*/has_bd_shadow);
   ui::shadow_print(it, cx, illum_y, illum_font, ctx.col_white, UiTextAlign::CENTER, illum_buf);
 }
 

@@ -1097,7 +1097,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                             static_cast<int16_t>(is_night ? 1 : 0), cel_pad);
   }
 
-  const UiColor fg_home_cond = (!live_sky_drawn || is_night) ? ctx.theme_secondary : kChromeDayGold;
+  const UiColor fg_home_cond = is_night ? kChromeNightViolet : kChromeDayGold;
   const int z_date_y = ly_hero.home_date_y, z_clock_y = ly_hero.home_clock_y, z_weath_y = ly_hero.home_weather_y;
 
   const int clk_hit_h = std::max(dp_px(64), (kAutoFonts.time * 82) / 100);
@@ -1139,7 +1139,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int max_w_span = std::min(std::max(dp_px(340), ly_hero.max_content_w(420)), safe_span(z_weath_y));
     const std::string fit_w = fit_text_to_width_font(std::string(w_line), max_w_span, ctx.font_date);
     ui::shadow_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond, UiTextAlign::CENTER, fit_w.c_str(),
-                     /*double_shadow=*/(live_sky_drawn && !is_night));
+                     /*double_shadow=*/backdrop_active());
     if (prefs.home_weather_tap_action != 2U) {
       const int max_weath_h = std::max(24, (z_weath_y - clk_hit_bot - hero_hit_buf) * 2);
       const int weath_hit_h = std::min(std::max(dp_px(38), kAutoFonts.date + dp_px(12)), max_weath_h);

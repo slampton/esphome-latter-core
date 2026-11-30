@@ -168,6 +168,7 @@ inline constexpr UiColor kChromeWarmKelvin{255, 168, 72};
 inline constexpr UiColor kChromeCoolKelvin{185, 222, 255};
 inline constexpr UiColor kChromeDegSilver{204, 214, 228};
 inline constexpr UiColor kChromeDayGold{255, 198, 58};
+inline constexpr UiColor kChromeNightViolet{206, 162, 255};
 inline constexpr UiColor kChromeRgbRed{255, 95, 95};
 inline constexpr UiColor kChromeRgbGreen{90, 225, 135};
 inline constexpr UiColor kChromeRgbBlue{95, 165, 255};

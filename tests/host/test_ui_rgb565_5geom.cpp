@@ -1030,6 +1030,7 @@ void test_wcag_palette_and_surface_contrast_5geom() {
       kChromeDegSilver,
       kChromeTeleIce,
       kChromeDayGold,
+      kChromeNightViolet,
       kChromeWarmKelvin,
       kChromeCoolKelvin,
       kChromeRgbRed,
@@ -2713,6 +2714,10 @@ void test_ips_color_compensation_and_bake_lut_d091() {
   LATTER_CHECK(day_gold_ips.r == 255U);
   LATTER_CHECK(day_gold_ips.g < kChromeDayGold.g);
   LATTER_CHECK(day_gold_ips.b < kChromeDayGold.b);
+  const UiColor night_violet_ips = map_panel_color_ips(kChromeNightViolet);
+  LATTER_CHECK(night_violet_ips.b == 255U);
+  LATTER_CHECK(night_violet_ips.r > kChromeNightViolet.r);
+  LATTER_CHECK(night_violet_ips.g < kChromeNightViolet.g);
   {
     uint32_t r88 = static_cast<uint32_t>(kChromeDayGold.r) << 8;
     uint32_t g88 = static_cast<uint32_t>(kChromeDayGold.g) << 8;
