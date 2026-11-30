@@ -1421,9 +1421,15 @@ void test_clean_sheet_scaling_9geom() {
       const int batt_half_h = std::max(6, (af.micro + 1) / 2);
       const int batt_half_w = std::max(20, (af.micro * 155) / 100);
       const int batt_top = ly.battery_y - batt_half_h;
+      const int batt_ink_top = ly.battery_y - std::max(4, (af.micro * 36) / 100);
       const int batt_right = ly.battery_cx + batt_half_w;
       const int batt_left = ly.battery_cx - batt_half_w;
+      LATTER_CHECK(ly.battery_right_x == batt_right);
       LATTER_CHECK(is_inside_bezel_for(batt_right, batt_top, p.w, p.h, false, p.wearable, 1, p.corner_r));
+      LATTER_CHECK(is_inside_bezel_for(batt_right, batt_ink_top, p.w, p.h, false, p.wearable, 4, p.corner_r));
+      if (e.idx == 3) {
+        LATTER_CHECK(ly.battery_y == 27 && (p.w - ly.battery_right_x) <= 36);  // Mobile tucked right w/o vertical shift
+      }
       if (p.corner_r == 0) {
         LATTER_CHECK(batt_top <= dp_px_for(10, s));
       }

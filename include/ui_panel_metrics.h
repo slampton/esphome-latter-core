@@ -242,6 +242,7 @@ struct UiPanelLayout {
   int celestial_hit_r{36};
   int celestial_star_excl_r{38};
   int battery_cx{233};
+  int battery_right_x{0};
   int battery_y{435};
   int list_card_w{276};
   int list_card_left{95};
@@ -395,6 +396,7 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
     L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + gap_dt;
     L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + gap_tw;
     L.battery_cx = L.cx;
+    L.battery_right_x = 0;
     L.battery_y = std::min(h - std::max(20, dp_px_for(24, s)),
                            std::max(L.dock_pips_y + dp_px_for(22, s), (h * 935) / 1000));
   } else {
@@ -404,8 +406,13 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
     const int pad_edge = std::max(6, dp_px_for(8, s));
     const int batt_top = std::max(pad_edge, (cr * 22) / 100);
     L.battery_y = batt_top + batt_half_h;
-    const int b_in = bezel_x_inset_for(batt_top, w, h, cr, false, pad_edge);
-    L.battery_cx = w - b_in - batt_half_w;
+    // Sample curved-corner x-inset at the actual visible cap-top of the "%" glyph (not the taller
+    // em-box top) so curved corners tuck cleanly to the right without moving battery_y vertically.
+    const int batt_ink_top = L.battery_y - std::max(4, (batt_fh * 36) / 100);
+    const int pad_x = (cr > 0) ? std::max(5, dp_px_for(5, s)) : pad_edge;
+    const int b_in = bezel_x_inset_for(batt_ink_top, w, h, cr, false, pad_x);
+    L.battery_right_x = w - b_in;
+    L.battery_cx = L.battery_right_x - batt_half_w;
 
     const int base_date_y = std::max(32, (h * 84) / 1000);
     const int batt_left = L.battery_cx - batt_half_w;

@@ -85,6 +85,7 @@ struct UiLayout {
   int celestial_hit_r = base.celestial_hit_r;
   int celestial_star_excl_r = base.celestial_star_excl_r;
   int battery_cx = base.battery_cx;
+  int battery_right_x = base.battery_right_x;
   int battery_y = base.battery_y;
 
   int list_card_w = base.list_card_w;

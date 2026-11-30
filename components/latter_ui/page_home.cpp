@@ -592,9 +592,9 @@ const HomeActivityItem *collect_home_activities_cached(
 
 #if LATTER_HAS_BATTERY
 void render_battery_indicator(
-    Rgb565Surface &it, int cx, int by, float batt, bool is_charging,
+    Rgb565Surface &it, int anchor_x, int by, float batt, bool is_charging,
     UiFontView font_batt, const UiColor &theme_primary,
-    const UiColor &col_gold, const UiColor &col_green) {
+    const UiColor &col_gold, const UiColor &col_green, bool right_align = false) {
   if (std::isnan(batt) || font_batt == nullptr) return;
   char batt_str[16];
   std::snprintf(batt_str, sizeof(batt_str), "%.0f%%", batt);
@@ -607,7 +607,7 @@ void render_battery_indicator(
   const int cap_h = (body_h >= 14) ? 2 : 1;
   const int gap = std::max(4, body_w / 2);
   const int total_w = body_w + gap + tw;
-  const int left_x = cx - total_w / 2;
+  const int left_x = right_align ? (anchor_x - total_w) : (anchor_x - total_w / 2);
   const int bx = left_x + body_w / 2;
   const int text_cx = left_x + body_w + gap + tw / 2;
   ui::shadow_print(it, text_cx, by, font_batt, theme_primary, UiTextAlign::CENTER, batt_str);
@@ -1475,9 +1475,11 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
 #if LATTER_HAS_BATTERY
   if (prefs.home_show_battery) {
-    render_battery_indicator(it, ly.battery_cx, ly.battery_y, rs.hw_batt_level, rs.hw_batt_charging,
+    const bool batt_right = !LATTER_ROUND_DISPLAY && (ly.battery_right_x > 0);
+    render_battery_indicator(it, batt_right ? ly.battery_right_x : ly.battery_cx, ly.battery_y,
+                             rs.hw_batt_level, rs.hw_batt_charging,
                              (!LATTER_ROUND_DISPLAY && ctx.font_micro != nullptr) ? ctx.font_micro : ctx.font_small,
-                             ctx.theme_secondary, ctx.col_gold, ctx.col_green);
+                             ctx.theme_secondary, ctx.col_gold, ctx.col_green, batt_right);
   }
 #endif
   home_lap.mark(ProfSect::HOME_DOCK);
