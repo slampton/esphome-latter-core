@@ -167,6 +167,13 @@
 #ifndef LATTER_BLE_MINOR
 #define LATTER_BLE_MINOR 1
 #endif
+#ifndef LATTER_HAS_BLE_BEACON
+#if defined(USE_LATTER_BEACON) || (!defined(USE_ESP32) && !LATTER_IS_STATIONARY)
+#define LATTER_HAS_BLE_BEACON 1
+#else
+#define LATTER_HAS_BLE_BEACON 0
+#endif
+#endif
 
 // ------------------------------------------------------------------------------
 // Audio, Backlight & Power Hardware Traits

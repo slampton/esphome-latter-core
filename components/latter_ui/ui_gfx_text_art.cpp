@@ -1,6 +1,7 @@
 #include "ui_gfx.h"
 #include "ui_dirty_band.h"
 #include "ui_mdi.h"
+#include "state/state_prefs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -803,6 +804,8 @@ int compute_art_row_scale_q8(int y, bool show_controls, bool show_metadata, int 
     if (yy >= y_b) return v_b;
     return v_a + ((v_b - v_a) * (yy - y_a)) / (y_b - y_a);
   };
+  if (dim_level == kArtDimWallLight) return 184;
+  if (dim_level == kArtDimWallDark) return 84;
   if (dim_level == kArtDimLyricsHud) return 64;
   if (dim_level == kArtDimLyrics) {
     const int top_y0 = dp_px(52);
@@ -1039,6 +1042,8 @@ void art_row_span(int y, int cx, int &start_x, int &end_x) {
 
 #if defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4) && !LATTER_ROUND_DISPLAY
 int uniform_art_dim_q8(bool show_controls, bool show_metadata, int dim_level) noexcept {
+  if (dim_level == kArtDimWallLight) return 184;
+  if (dim_level == kArtDimWallDark) return 84;
   if (dim_level == kArtDimLyricsHud) return 64;
   if (dim_level == kArtDimLyrics) return -1;
   if (dim_level >= kArtDimMenu) return 64;
@@ -1847,11 +1852,15 @@ void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint16_t *lut,
 inline int compute_art_max_mul_q8(bool is_standard, bool apply_scrim, bool show_metadata,
                                   int dim_level) noexcept {
   if (is_standard) {
+    if (dim_level == kArtDimWallLight) return 184;
+    if (dim_level == kArtDimWallDark) return 84;
     if (dim_level == kArtDimLyricsHud || dim_level >= kArtDimMenu) return 64;
     if (dim_level == kArtDimLyrics) return 84;
     if (dim_level == kArtDimMusicHud) return apply_scrim ? 96 : 256;
     return apply_scrim ? 140 : 256;
   }
+  if (dim_level == kArtDimWallLight) return 184;
+  if (dim_level == kArtDimWallDark) return 84;
   if (dim_level == kArtDimLyrics) return 84;
   if (dim_level == kArtDimMenu || dim_level >= kArtDimLyricsHud) return 64;
   if (dim_level == kArtDimMusicHud) {
@@ -1869,7 +1878,11 @@ inline uint32_t build_art_cache_mode_key(bool is_standard, bool is_letterbox, bo
   const uint32_t cx_bits = static_cast<uint32_t>(cx & 0xFFFF) << 8;
   if (!is_standard && !is_letterbox) {
     uint32_t prof = 0U;
-    if (dim_level == kArtDimLyrics) {
+    if (dim_level == kArtDimWallLight) {
+      prof = 7U;
+    } else if (dim_level == kArtDimWallDark) {
+      prof = 8U;
+    } else if (dim_level == kArtDimLyrics) {
       prof = 1U;
     } else if (dim_level == kArtDimMenu || dim_level >= kArtDimLyricsHud) {
       prof = 2U;
@@ -2151,7 +2164,13 @@ bool render_lyrics_art_backdrop_view(Rgb565Surface &it, ArtImageView target_art,
 
 bool render_page_wallpaper_base_view(Rgb565Surface &it, ArtImageView wallpaper_img,
                                      bool has_wallpaper, int cx, UiColor col_bg, int dim_level) {
-  if (has_wallpaper && render_album_art_canvas_view(it, wallpaper_img, cx, false, false, true, false, dim_level)) {
+  int eff_dim = dim_level;
+  if (eff_dim == 0) {
+    const auto scrim = latter_core::persisted_prefs().wallpaper_scrim_enum();
+    if (scrim == latter_core::WallpaperScrim::Light) eff_dim = kArtDimWallLight;
+    else if (scrim == latter_core::WallpaperScrim::Dark) eff_dim = kArtDimWallDark;
+  }
+  if (has_wallpaper && render_album_art_canvas_view(it, wallpaper_img, cx, false, false, true, false, eff_dim)) {
     return true;
   }
   frame_base(it, col_bg);

@@ -122,6 +122,7 @@ struct AreaContextState {
   std::string cameras_summary = "";
   std::string doorbell_talk_state = "";
   std::string broadcast_phrases = "";
+  std::string doorbell_reply_phrases = "";
   int alert_id = -1;
   std::string alert_title = "";
   std::string alert_message = "";

@@ -83,34 +83,6 @@ void reset_music_to_now_playing(DeviceRuntimeState &rs, uint32_t now_ms, bool sh
   rs.music.hud_timer = now_ms;
 }
 
-void cycle_music_pref_slot(const UiTouchRuntime &rt, int slot) {
-  if (slot == 0) {
-    rt.set_select_opt(UiSelectId::MUSIC_FULLSCREEN_ART_MODE,
-                      cycle_option(rt.select_opt(UiSelectId::MUSIC_FULLSCREEN_ART_MODE),
-                                   {"Full Screen", "Letterbox", "Standard", "None"}));
-  } else if (slot == 1) {
-    rt.set_select_opt(UiSelectId::MUSIC_OVERLAY_STYLE,
-                      cycle_option(rt.select_opt(UiSelectId::MUSIC_OVERLAY_STYLE),
-                                   {"Art Only", "Art + Metadata", "Always Visible"}));
-  } else if (slot == 2) {
-    rt.set_select_opt(UiSelectId::MUSIC_AUTO_OPEN,
-                      cycle_option(rt.select_opt(UiSelectId::MUSIC_AUTO_OPEN),
-                                   {"Now Playing", "Lyrics", "Off"}));
-  } else if (slot == 3) {
-    rt.set_select_opt(UiSelectId::MUSIC_ALBUM_SORT_ORDER,
-                      cycle_option(rt.select_opt(UiSelectId::MUSIC_ALBUM_SORT_ORDER),
-                                   {"Alphabetical", "Newest on Top", "Oldest on Top"}));
-  } else if (slot == 4) {
-    rt.set_select_opt(UiSelectId::MUSIC_ARTIST_ALBUM_SORT_ORDER,
-                      cycle_option(rt.select_opt(UiSelectId::MUSIC_ARTIST_ALBUM_SORT_ORDER),
-                                   {"Oldest on Top", "Newest on Top", "Alphabetical"}));
-  } else if (slot == 5) {
-    rt.set_select_opt(UiSelectId::MUSIC_PODCAST_SORT_ORDER,
-                      cycle_option(rt.select_opt(UiSelectId::MUSIC_PODCAST_SORT_ORDER),
-                                   {"Newest on Top", "Oldest on Top"}));
-  }
-}
-
 }  // namespace touch_detail
 
 void TouchGestureEngine::dispatch_music_play_item_(const std::string &media_id, const std::string &media_type,

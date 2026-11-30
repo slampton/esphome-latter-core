@@ -407,7 +407,6 @@ script:
                                  !rs.timers.ringing && !rs.alarms.find_my_active;
           const bool live_popup = rs.alert.active && rs.cameras.doorbell_live_popup_active;
           const bool app_live = latter_core::is_camera_view_active(rs) &&
-                                (rs.cameras.tab != latter_core::CamerasTab::SETTINGS) &&
                                 !rs.cameras.quick_reply_open &&
                                 (prefs.camera_stream_mode != 2U);
 

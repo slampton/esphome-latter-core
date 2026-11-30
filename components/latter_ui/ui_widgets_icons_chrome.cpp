@@ -169,7 +169,6 @@ const char *route_icon_slug(RouteId route) noexcept {
     case RouteId::CAMERAS_GRID:        return "mdi:view-grid";
     case RouteId::CAMERAS_SINGLE:      return "mdi:video";
     case RouteId::CAMERAS_CAROUSEL:    return "mdi:view-carousel";
-    case RouteId::CAMERAS_SETTINGS:    return "mdi:cog";
     case RouteId::HOME_HUB_INTERCOM:   return "mdi:bullhorn";
     case RouteId::HOME_HUB_THERMOSTAT: return "mdi:thermostat";
     case RouteId::AREA_CLIMATE:        return "mdi:thermometer";
@@ -217,12 +216,11 @@ const char *route_icon_slug(RouteId route) noexcept {
     case RouteId::GAMES_SNAKE:         return "mdi:snake";
     case RouteId::GAMES_DROP_FOUR:     return "mdi:dots-grid";
     case RouteId::SETTINGS_DISPLAY:    return "mdi:brightness-6";
-    case RouteId::SETTINGS_SLEEP:      return "mdi:power-sleep";
-    case RouteId::SETTINGS_SOUND:      return "mdi:volume-high";
-    case RouteId::SETTINGS_VOICE:      return "mdi:microphone";
-    case RouteId::SETTINGS_MUSIC:      return "mdi:music-box";
-    case RouteId::SETTINGS_HOME:       return "mdi:home";
-    case RouteId::SETTINGS_ACTIONS:    return "mdi:gesture-tap-button";
+    case RouteId::SETTINGS_INTERFACE:  return "mdi:apps";
+    case RouteId::SETTINGS_AUDIO:      return "mdi:volume-high";
+    case RouteId::SETTINGS_POWER:      return "mdi:power-sleep";
+    case RouteId::SETTINGS_PRESENCE:   return "mdi:bluetooth-connect";
+    case RouteId::SETTINGS_SYSTEM:     return "mdi:cog";
     case RouteId::SETTINGS_UPDATE:     return "mdi:cellphone-arrow-down";
     case RouteId::SETTINGS_INFO:       return "mdi:information";
     case RouteId::SETTINGS_ROOT:
@@ -260,7 +258,6 @@ void draw_route_icon(Rgb565Surface &it, RouteId route, int cx, int cy, int r,
     case RouteId::CAMERAS_GRID:
     case RouteId::CAMERAS_SINGLE:
     case RouteId::CAMERAS_CAROUSEL:    fb = "mdi:cctv"; break;
-    case RouteId::CAMERAS_SETTINGS:    fb = "mdi:cog"; break;
     case RouteId::HOME_HUB_THERMOSTAT: fb = "mdi:thermometer"; break;
     case RouteId::AREA_CLIMATE:        fb = "mdi:thermostat"; break;
     case RouteId::AREA_PICKER:         fb = "mdi:map-marker"; break;

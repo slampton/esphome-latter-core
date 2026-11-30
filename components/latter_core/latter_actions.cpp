@@ -573,6 +573,22 @@ void emit_shortcut_action_impl(std::string_view entity_id,
   latter_rpc::secure_zero_string(wrapped);
 }
 
+// 15b. verify_settings_pin (Settings PIN unlock round-trip)
+void emit_verify_settings_pin_impl(std::string_view code) {
+  if (code.empty()) return;
+  std::string wrapped = latter_rpc::wrap_pin_code("system.settings", "unlock", code);
+  if (wrapped.empty()) {
+#ifdef ESP_LOGW
+    ESP_LOGW("latter_rpc", "Blocked verify_settings_pin dispatch: session key unavailable or invalid PIN");
+#endif
+    return;
+  }
+  latter_rpc::emit(nullptr, "verify_settings_pin", {
+    {"code", wrapped},
+  });
+  latter_rpc::secure_zero_string(wrapped);
+}
+
 // 16. set_device_prefs (outbound local touchscreen/rotary preference edits)
 void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes) {
   if (changes.empty()) return;

@@ -395,11 +395,6 @@ void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcep
   card_row_dirty_band(ly.slot5_y(row_idx), ly.slot5_h, out_y0, out_y1);
 }
 
-void system_sound_vol_dirty_band(int &out_y0, int &out_y1) noexcept {
-  const auto &ly = layout();
-  card_row_dirty_band(ly.slot5_y(0), ly.slot5_h, out_y0, out_y1);
-}
-
 LightDetailSliderGeom compute_light_detail_slider_geom() noexcept {
   const auto &ly = layout();
   const int seg_h = std::max(28, dp_px(30));
@@ -538,8 +533,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     sig ^= static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF));
     sig ^= static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
                                  (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28));
-  } else if (rs.nav.gui_page == PageId::HOME &&
-             (rs.nav.home_subpage == HomeSubpage::MAIN || rs.nav.home_subpage == HomeSubpage::SETTINGS)) {
+  } else if (rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == HomeSubpage::MAIN) {
     const uint32_t home_prefs_bits =
         (prefs.home_show_date ? (1U << 0) : 0U) |
         (prefs.home_show_time ? (1U << 1) : 0U) |
@@ -915,7 +909,6 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   const auto &rs = ctx.state();
   static int s_last_qa_vol_pct = -1;
   static int s_last_qa_bri_pct = -1;
-  static int s_last_sys_vol_pct = -1;
   static int s_last_light_kelvin = -1;
   static int s_last_light_bri_pct = -1;
   if (!rs.nav.quick_actions_open) {
@@ -928,7 +921,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
         prefs, weather_state().sun_state, ctx.now.is_valid(),
         ctx.now.is_valid() ? ctx.now.hour : 12,
         ac_qa.area_ambient_pct, rs.nav.ambient_bri_override_pct);
-    const int cur_vol = std::clamp(ctx.spk_vol_pct, 10, 100);
+    const int cur_vol = std::clamp(ctx.spk_vol_pct, 0, 100);
     const int cur_bri = std::clamp(static_cast<int>(bri.pct), 1, 100);
     if (dirty_band().last_overlay_sig != (1U << 11) || s_last_qa_vol_pct < 0 || s_last_qa_bri_pct < 0) {
       s_last_qa_vol_pct = cur_vol;
@@ -970,9 +963,6 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
       s_last_remote_fb_vis = false;
     }
   }
-  if (rs.nav.gui_page != PageId::SYSTEM || rs.nav.system_menu_mode != SystemMenuMode::SOUND) {
-    s_last_sys_vol_pct = -1;
-  }
   const bool on_light_sliders =
       (rs.nav.gui_page == PageId::AREA &&
        rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL &&
@@ -998,7 +988,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
       rs.music.takeover != MusicTakeover::NONE) {
     s_last_music_audio_vol_pct = -1;
   }
-  if (rs.nav.gui_page == PageId::CLOCK) return true;
+  if (rs.nav.gui_page == PageId::CLOCK) return ctx.prefs().show_clock_seconds;
   if (rs.nav.gui_page == PageId::TIME) {
     if (rs.nav.time_subpage == TimeSubpage::CLOCK) return true;
     if (rs.nav.time_subpage == TimeSubpage::TIMERS) {
@@ -1126,23 +1116,6 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
         mark_dirty_band(vy0, vy1);
       }
       return false;
-    }
-    return false;
-  }
-  if (rs.nav.gui_page == PageId::SYSTEM &&
-      rs.nav.system_menu_mode == SystemMenuMode::SOUND) {
-    const int cur_vol = std::clamp(ctx.spk_vol_pct, 10, 100);
-    const int cur_sub = compute_active_subpage_id(rs);
-    if (dirty_band().last_page != PageId::SYSTEM || dirty_band().last_subpage != cur_sub ||
-        s_last_sys_vol_pct < 0) {
-      s_last_sys_vol_pct = cur_vol;
-      return false;
-    }
-    if (cur_vol != s_last_sys_vol_pct) {
-      s_last_sys_vol_pct = cur_vol;
-      int vy0 = 0, vy1 = SCREEN_H - 1;
-      system_sound_vol_dirty_band(vy0, vy1);
-      mark_dirty_band(vy0, vy1);
     }
     return false;
   }
@@ -1652,7 +1625,8 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.clock_smooth_sweep =
       (rs.nav.gui_page == PageId::CLOCK) &&
       clock_smooth_sweep_active(motion_power, now_ms, latest_in_20ms,
-                                effective_clock_face(prefs, rs, now_ms));
+                                effective_clock_face(prefs, rs, now_ms),
+                                prefs.show_clock_seconds);
   in.interactive_slide =
       rs.nav.menu_scroll_active ||
       any_vert_bounce_active(rs.nav.gui_page, now_ms) ||
@@ -1857,7 +1831,8 @@ Cadence250msActions FrameCadenceController::step_250ms(
     in.clock_sweep_due =
         (rs.nav.gui_page == PageId::CLOCK) &&
         clock_smooth_sweep_active(motion_power, now_ms, latest_in_clock,
-                                  effective_clock_face(prefs, rs, now_ms));
+                                  effective_clock_face(prefs, rs, now_ms),
+                                  prefs.show_clock_seconds);
     in.home_overlay_motion_due =
         home_activity_slide_active(now_ms) ||
         has_pending_home_activity_fade_settle(now_ms) ||
@@ -1994,7 +1969,6 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
                               ctx.home_wallpaper_art.width > 0);
   out.cam_live_canvas =
       (rs.nav.gui_page == PageId::CAMERAS &&
-       rs.cameras.tab != CamerasTab::SETTINGS &&
        !rs.cameras.quick_reply_open);
   const bool tools_full_bleed =
       (rs.nav.gui_page == PageId::TOOLS &&
@@ -2038,7 +2012,8 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       (rs.nav.gui_page == PageId::CLOCK) &&
       clock_smooth_sweep_active(
           motion_power_gui, ctx.now_ms, latest_input_ms,
-          effective_clock_face(prefs, rs, ctx.now_ms));
+          effective_clock_face(prefs, rs, ctx.now_ms),
+          prefs.show_clock_seconds);
   const bool time_sw_hint =
       ((rs.nav.gui_page == PageId::TIME &&
         rs.nav.time_subpage == TimeSubpage::STOPWATCH) ||

@@ -165,8 +165,7 @@ inline bool is_camera_route_id(RouteId rid) noexcept {
   return rid == RouteId::APP_CAMERAS ||
          rid == RouteId::CAMERAS_GRID ||
          rid == RouteId::CAMERAS_SINGLE ||
-         rid == RouteId::CAMERAS_CAROUSEL ||
-         rid == RouteId::CAMERAS_SETTINGS;
+         rid == RouteId::CAMERAS_CAROUSEL;
 }
 
 static constexpr uint8_t kShowcaseReelStepCount = 15U;
@@ -567,6 +566,37 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
       eff.ensure_anim_poller = true;
     }
     eff.apply_power = true;
+    return eff;
+  }
+
+  // 1b. Settings PIN unlock response: settings_unlock:<ok|denied|locked|no_pin>
+  if (starts_with(cmd, "settings_unlock:")) {
+    const std::string_view status = trim_ascii_ws(cmd.substr(16U));
+    eff.handled = true;
+    if (status == "ok") {
+      rs.nav.settings_pin_unlocked = true;
+      const RouteId target = (rs.nav.pending_settings_route != RouteId::NONE)
+                                 ? rs.nav.pending_settings_route
+                                 : RouteId::SETTINGS_ROOT;
+      const ShortcutOrigin origin = rs.nav.pending_settings_origin;
+      rs.nav.pending_settings_route = RouteId::NONE;
+      rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
+      ui::pin_pad_scrub();
+      TouchGestureEngine::enter_settings_route_(target, origin, rs, rt_, now_ms);
+      eff.mark_dirty_full = true;
+      eff.schedule_disp = true;
+      return eff;
+    }
+    const char *err = "Incorrect PIN";
+    if (status == "locked") err = "Too many attempts";
+    else if (status == "no_pin") err = "No PIN set in Studio";
+    ui::pin_pad_open(ui::PinPadTargetKind::SETTINGS_UNLOCK, "SETTINGS PIN", now_ms);
+    auto &pp = ui::pin_pad_state();
+    std::snprintf(pp.error_msg, sizeof(pp.error_msg), "%s", err);
+    pp.error_ms = (now_ms == 0U) ? 1U : now_ms;
+    pp.last_activity_ms = (now_ms == 0U) ? 1U : now_ms;
+    eff.mark_dirty_full = true;
+    eff.schedule_disp = true;
     return eff;
   }
 

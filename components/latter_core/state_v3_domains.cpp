@@ -203,6 +203,7 @@ bool parse_v3_area_ctx_payload(std::string_view payload,
   st.cameras_summary          = std::string(f[static_cast<size_t>(AreaCtxField::CAMERAS_SUMMARY)]);
   st.doorbell_talk_state      = std::string(f[static_cast<size_t>(AreaCtxField::DOORBELL_TALK_STATE)]);
   st.broadcast_phrases        = std::string(f[static_cast<size_t>(AreaCtxField::BROADCAST_PHRASES)]);
+  st.doorbell_reply_phrases   = std::string(f[static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES)]);
   st.alert_id                 = v3_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_ID)], 0);
   st.alert_title              = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_TITLE)]);
   st.alert_message            = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_MESSAGE)]);
@@ -733,8 +734,8 @@ int collect_effective_dock_items(ShortcutItem *out_items,
         return;
       }
       if ((src.route_id == RouteId::APP_CAMERAS || src.route_id == RouteId::CAMERAS_GRID ||
-           src.route_id == RouteId::CAMERAS_SINGLE || src.route_id == RouteId::CAMERAS_CAROUSEL ||
-           src.route_id == RouteId::CAMERAS_SETTINGS) && !has_cameras) {
+           src.route_id == RouteId::CAMERAS_SINGLE || src.route_id == RouteId::CAMERAS_CAROUSEL) &&
+          !has_cameras) {
         return;
       }
       for (int i = 0; i < count; ++i) {

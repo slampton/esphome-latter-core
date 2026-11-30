@@ -232,7 +232,7 @@ media_player:
             static float last_mp_vol = -1.0f;
             int cur_st = static_cast<int>(id(latter_media_player).state);
             float v = id(latter_media_player).volume;
-            bool vol_valid = !std::isnan(v) && v > 0.0f;
+            bool vol_valid = !std::isnan(v) && v >= 0.0f;
             bool state_changed = (cur_st != last_mp_state);
             bool vol_changed = vol_valid && (last_mp_vol < 0.0f || std::fabs(v - last_mp_vol) >= 0.005f);
             if (!rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active &&
@@ -243,16 +243,21 @@ media_player:
               }
             }
             if (vol_changed && latter_core::speaker_volume_boot_synced()) {
-              float pct = std::clamp(std::round(v * 100.0f), 10.0f, 100.0f);
+              float pct = std::clamp(std::round(v * 100.0f), 0.0f, 100.0f);
               const uint8_t pct_u8 = static_cast<uint8_t>(std::lround(pct));
               if (latter_core::persisted_prefs().speaker_volume_pct != pct_u8) {
                 latter_core::persisted_prefs().speaker_volume_pct = pct_u8;
                 latter_core::schedule_persisted_prefs_save(millis());
               }
+              if (pct_u8 > 0U) {
+                rs.nav.pre_mute_volume_pct = pct_u8;
+              }
               const uint32_t now_v_ms = millis();
               if (last_mp_vol >= 0.0f && latter_core::media_state().is_local &&
                   (now_v_ms - rs.music.feedback_timer > 150U)) {
-                rs.music.action_feedback = "Volume: " + std::to_string(static_cast<int>(std::lround(pct))) + "%";
+                rs.music.action_feedback = (pct_u8 == 0U)
+                    ? std::string("Volume: Muted")
+                    : ("Volume: " + std::to_string(static_cast<int>(pct_u8)) + "%");
                 rs.music.feedback_timer = now_v_ms;
               }
             }
@@ -266,10 +271,7 @@ media_player:
               last_mp_state = cur_st;
               if (vol_valid) last_mp_vol = v;
               if ((rs.nav.gui_page == 2 || rs.nav.quick_actions_open ||
-                   (state_changed && rs.nav.gui_page == 1) ||
-                   (!state_changed && vol_changed &&
-                    rs.nav.gui_page == latter_core::PageId::SYSTEM &&
-                    rs.nav.system_menu_mode == latter_ui::SystemMenuMode::SOUND)) &&
+                   (state_changed && rs.nav.gui_page == 1)) &&
                   rs.nav.display_power_state == 0 && !rs.voice.active) {
                 if (!state_changed && vol_changed && rs.nav.quick_actions_open) {
                   int qy0 = 0, qy1 = 0;
@@ -282,12 +284,6 @@ media_player:
                            rs.music.takeover == latter_core::MusicTakeover::NONE) {
                   int vy0 = 0, vy1 = 0;
                   latter_ui::music_volume_dirty_band(vy0, vy1);
-                  latter_ui::schedule_anim_band_disp_update(&id(disp1), vy0, vy1);
-                } else if (!state_changed && vol_changed && !rs.nav.quick_actions_open &&
-                           rs.nav.gui_page == latter_core::PageId::SYSTEM &&
-                           rs.nav.system_menu_mode == latter_ui::SystemMenuMode::SOUND) {
-                  int vy0 = 0, vy1 = 0;
-                  latter_ui::system_sound_vol_dirty_band(vy0, vy1);
                   latter_ui::schedule_anim_band_disp_update(&id(disp1), vy0, vy1);
                 } else {
                   id(throttled_disp_update).execute();

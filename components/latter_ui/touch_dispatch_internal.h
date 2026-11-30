@@ -45,7 +45,6 @@ void resolve_music_track_strings(const latter_core::DeviceRuntimeState &rs,
 void reset_music_to_now_playing(latter_core::DeviceRuntimeState &rs,
                                 uint32_t now_ms,
                                 bool show_hud = true);
-void cycle_music_pref_slot(const UiTouchRuntime &rt, int slot);
 
 // Cameras & Games helpers (touch_dispatch_cameras_games.cpp)
 void leave_home_hub_cameras_if_active(latter_core::DeviceRuntimeState &rs,

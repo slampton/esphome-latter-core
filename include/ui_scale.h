@@ -177,7 +177,7 @@ struct AutoFontSizes {
   int chrono{38};
   int games{38};
   int time{76};
-  int ambient_date{44};
+  int ambient_date{41};
   int ambient_time{111};
 };
 
@@ -239,7 +239,7 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   const int amb_t_h = (eff_h * 275) / 1000;
   const int ambient_time = std::max(time_px + 10, (amb_t_w < amb_t_h) ? amb_t_w : amb_t_h);
 
-  const int amb_d_t_pm = glanceable ? 310 : 405;
+  const int amb_d_t_pm = glanceable ? 310 : 370;
   const int amb_d_rel = (ambient_time * amb_d_t_pm) / 1000;
   const int amb_d_w = (eff_w * 105) / 1000;
   const int amb_d_h = (eff_h * 100) / 1000;

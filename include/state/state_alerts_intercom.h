@@ -197,6 +197,33 @@ inline int parse_broadcast_phrases(const std::string &raw, std::vector<std::stri
   return static_cast<int>(out.size());
 }
 
+inline int parse_doorbell_reply_phrases(const std::string &raw, std::vector<std::string> &out) {
+  out.clear();
+  size_t start = 0;
+  while (start < raw.size() && out.size() < 6U) {
+    const size_t sep = raw.find(kProtocolRecordSep, start);
+    const std::string_view rec =
+        (sep == std::string::npos) ? std::string_view(raw).substr(start)
+                                   : std::string_view(raw).substr(start, sep - start);
+    const std::string_view trimmed = trim_ascii_ws(rec);
+    if (!trimmed.empty()) {
+      const std::string unescaped = v3_unescape_subfield(trimmed);
+      const std::string_view cleaned = trim_ascii_ws(unescaped);
+      if (!cleaned.empty()) {
+        out.emplace_back(utf8_safe_prefix(cleaned, 64U));
+      }
+    }
+    if (sep == std::string::npos) break;
+    start = sep + 1;
+  }
+  if (out.empty()) {
+    out.emplace_back("Be right there.");
+    out.emplace_back("Leave it at the door.");
+    out.emplace_back("Not interested, thanks.");
+  }
+  return static_cast<int>(out.size());
+}
+
 
 inline int find_camera_index_by_entity(const CameraRecord *cams, int cam_cnt,
                                        std::string_view entity_id) noexcept {

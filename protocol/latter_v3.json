@@ -319,6 +319,13 @@
           "cpp_enum": "AREA_AMBIENT_LIGHT",
           "type": "string",
           "description": "Calibrated active Area ambient light level ('<norm_pct_0_100>|<formatted_lux>', e.g. '57|5.6'); empty when no illuminance sensor is available for the active Area"
+        },
+        {
+          "index": 43,
+          "name": "doorbell_reply_phrases",
+          "cpp_enum": "DOORBELL_REPLY_PHRASES",
+          "type": "records",
+          "description": "0x1E-joined ordered doorbell quick reply phrases (up to 6 phrases, max 64 chars each) configured in Latter Studio; empty uses built-in defaults"
         }
       ]
     },
@@ -1203,6 +1210,76 @@
           "cpp_enum": "HOME_SHOW_BATTERY",
           "type": "bool",
           "description": "1 = show battery indicator on Home screen on battery-powered devices, else 0"
+        },
+        {
+          "index": 78,
+          "name": "settings_access_policy",
+          "cpp_enum": "SETTINGS_ACCESS_POLICY",
+          "type": "string",
+          "description": "On-device Settings access policy (Open|Require PIN|Studio Only)"
+        },
+        {
+          "index": 79,
+          "name": "bedtime_mute_wake_word",
+          "cpp_enum": "BEDTIME_MUTE_WAKE_WORD",
+          "type": "bool",
+          "description": "1 = suppress wake-word listening automatically while Bedtime Mode is active, else 0"
+        },
+        {
+          "index": 80,
+          "name": "notify_wake_policy",
+          "cpp_enum": "NOTIFY_WAKE_POLICY",
+          "type": "string",
+          "description": "Notification display wake policy (Always|Warning & Critical|Critical Only|Never)"
+        },
+        {
+          "index": 81,
+          "name": "dnd_allow_critical",
+          "cpp_enum": "DND_ALLOW_CRITICAL",
+          "type": "bool",
+          "description": "1 = allow critical-priority notifications to bypass Do Not Disturb, else 0"
+        },
+        {
+          "index": 82,
+          "name": "screensaver_brightness",
+          "cpp_enum": "SCREENSAVER_BRIGHTNESS",
+          "type": "u16",
+          "description": "Dedicated screensaver brightness percentage (0 = match active brightness, 5..100 = override %)"
+        },
+        {
+          "index": 83,
+          "name": "wallpaper_scrim",
+          "cpp_enum": "WALLPAPER_SCRIM",
+          "type": "string",
+          "description": "Backdrop contrast scrim strength over wallpapers (Light|Medium|Dark)"
+        },
+        {
+          "index": 84,
+          "name": "calendar_default_tab",
+          "cpp_enum": "CALENDAR_DEFAULT_TAB",
+          "type": "string",
+          "description": "Default tab opened by the Calendar app (Overview|Day|Week|Month)"
+        },
+        {
+          "index": 85,
+          "name": "music_default_tab",
+          "cpp_enum": "MUSIC_DEFAULT_TAB",
+          "type": "string",
+          "description": "Default view opened by the Music app (Now Playing|Library|Queue)"
+        },
+        {
+          "index": 86,
+          "name": "camera_hud_timeout",
+          "cpp_enum": "CAMERA_HUD_TIMEOUT",
+          "type": "string",
+          "description": "Auto-hide timeout for the Single camera overlay HUD (3s|6s|10s|Always On)"
+        },
+        {
+          "index": 87,
+          "name": "show_clock_seconds",
+          "cpp_enum": "SHOW_CLOCK_SECONDS",
+          "type": "bool",
+          "description": "1 = show seconds readout/hand on Clock Face, else 0"
         }
       ]
     },
@@ -1278,7 +1355,7 @@
       "variables": {}
     },
     "latter_device_command": {
-      "description": "Execute a typed Device lifecycle, display, telemetry, security, remote navigation, or volatile showcase command (restart|find_my|activate_screensaver|deactivate_screensaver|wake_screen|screen_off|set_screen_bri:<1..100>|set_profiler_on|set_profiler_off|request_telemetry|set_pin_key:<key_id>:<hex_key>|trigger_va|dismiss_ringing|cancel_timer|reset_stopwatch|nav:<route>|nav_silent:<route>|showcase:<on[:sec]|off|va:<stage>[:profile]|screensaver:<style>|weather:<cond>|clock:<style>|theme:<preset|#RRGGBB>|brightness:<0..100>|timer:<sec|off>|stopwatch:<start|stop|reset>|roll|find_my:<on|off>|alarm:<on|off>|reel[:sec]>)",
+      "description": "Execute a typed Device lifecycle, display, telemetry, security, remote navigation, or volatile showcase command (restart|find_my|activate_screensaver|deactivate_screensaver|wake_screen|screen_off|set_screen_bri:<1..100>|set_profiler_on|set_profiler_off|request_telemetry|set_pin_key:<key_id>:<hex_key>|settings_unlock:<ok|denied|locked|no_pin>|trigger_va|dismiss_ringing|cancel_timer|reset_stopwatch|nav:<route>|nav_silent:<route>|showcase:<on[:sec]|off|va:<stage>[:profile]|screensaver:<style>|weather:<cond>|clock:<style>|theme:<preset|#RRGGBB>|brightness:<0..100>|timer:<sec|off>|stopwatch:<start|stop|reset>|roll|find_my:<on|off>|alarm:<on|off>|reel[:sec]>)",
       "variables": {
         "command": "string"
       }
@@ -1412,10 +1489,6 @@
       {
         "token": "cameras:carousel",
         "label": "Cameras: Carousel"
-      },
-      {
-        "token": "cameras:settings",
-        "label": "Cameras: Settings"
       },
       {
         "token": "area:picker",
@@ -1599,31 +1672,27 @@
       },
       {
         "token": "settings:display",
-        "label": "Display Settings"
+        "label": "Display"
       },
       {
-        "token": "settings:sleep",
-        "label": "Sleep & Wake"
+        "token": "settings:interface",
+        "label": "Interface"
       },
       {
-        "token": "settings:sound",
-        "label": "Sound Settings"
+        "token": "settings:audio",
+        "label": "Audio"
       },
       {
-        "token": "settings:voice",
-        "label": "Voice Settings"
+        "token": "settings:power",
+        "label": "Power"
       },
       {
-        "token": "settings:music",
-        "label": "Music Settings"
+        "token": "settings:presence",
+        "label": "Presence"
       },
       {
-        "token": "settings:home",
-        "label": "Home Settings"
-      },
-      {
-        "token": "settings:actions",
-        "label": "Device Actions"
+        "token": "settings:system",
+        "label": "System"
       },
       {
         "token": "settings:update",
@@ -1631,7 +1700,7 @@
       },
       {
         "token": "settings:info",
-        "label": "System Info"
+        "label": "Device Info"
       }
     ],
     "activity_sources": [
@@ -1966,6 +2035,12 @@
         "stopwatch_running",
         "stopwatch_paused",
         "stopwatch_elapsed_sec"
+      ]
+    },
+    "verify_settings_pin": {
+      "description": "Verify a wrapped Device/System Security PIN to unlock on-device Settings when settings_access_policy is Require PIN",
+      "fields": [
+        "code"
       ]
     }
   },
@@ -2503,7 +2578,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "display_speaker"
     },
     {
       "key": "ble_beacon_mode",
@@ -2869,6 +2944,133 @@
       "max": null,
       "step": null,
       "capability": "display_battery"
+    },
+    {
+      "key": "settings_access_policy",
+      "domain": "select",
+      "default": "Open",
+      "options": [
+        "Open",
+        "Require PIN",
+        "Studio Only"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "bedtime_mute_wake_word",
+      "domain": "switch",
+      "default": false,
+      "options": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "mic"
+    },
+    {
+      "key": "notify_wake_policy",
+      "domain": "select",
+      "default": "Always",
+      "options": [
+        "Always",
+        "Warning & Critical",
+        "Critical Only",
+        "Never"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "dnd_allow_critical",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display_or_audio"
+    },
+    {
+      "key": "screensaver_brightness",
+      "domain": "number",
+      "default": 0,
+      "options": [],
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "capability": "display"
+    },
+    {
+      "key": "wallpaper_scrim",
+      "domain": "select",
+      "default": "Medium",
+      "options": [
+        "Light",
+        "Medium",
+        "Dark"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "calendar_default_tab",
+      "domain": "select",
+      "default": "Overview",
+      "options": [
+        "Overview",
+        "Day",
+        "Week",
+        "Month"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "music_default_tab",
+      "domain": "select",
+      "default": "Now Playing",
+      "options": [
+        "Now Playing",
+        "Library",
+        "Queue"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "camera_hud_timeout",
+      "domain": "select",
+      "default": "6s",
+      "options": [
+        "3s",
+        "6s",
+        "10s",
+        "Always On"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "show_clock_seconds",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
     }
   ]
 }

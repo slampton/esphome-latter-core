@@ -12,22 +12,6 @@ using namespace latter_core;
 
 namespace {
 
-struct SysDashboardTileSpec {
-  const char *label;
-  RouteId route;
-};
-
-static constexpr SysDashboardTileSpec kSysDashboardTiles[kSystemDashboardItemCount] = {
-    {"Display",      RouteId::SETTINGS_DISPLAY},
-    {"Sleep & Wake", RouteId::SETTINGS_SLEEP},
-    {"Sound",        RouteId::SETTINGS_SOUND},
-    {"Voice",        RouteId::SETTINGS_VOICE},
-    {"Music",        RouteId::SETTINGS_MUSIC},
-    {"Home",         RouteId::SETTINGS_HOME},
-    {"Actions",      RouteId::SETTINGS_ACTIONS},
-    {"Info",         RouteId::SETTINGS_INFO},
-};
-
 void draw_system_tile_icon(Rgb565Surface &it, int ix, int iy, int ir,
                            UiColor col, bool shadow, void *user_ctx) {
   const auto route = static_cast<RouteId>(static_cast<uint8_t>(reinterpret_cast<uintptr_t>(user_ctx)));
@@ -35,6 +19,70 @@ void draw_system_tile_icon(Rgb565Surface &it, int ix, int iy, int ir,
 }
 
 }  // namespace
+
+int collect_system_dashboard_tiles(SysDashboardTileSpec out[kMaxSystemDashboardItems]) noexcept {
+  int n = 0;
+  out[n++] = {"Display", RouteId::SETTINGS_DISPLAY};
+  out[n++] = {"Interface", RouteId::SETTINGS_INTERFACE};
+#if LATTER_HAS_MIC || LATTER_HAS_SPEAKER
+  out[n++] = {"Audio", RouteId::SETTINGS_AUDIO};
+#endif
+  out[n++] = {"Power", RouteId::SETTINGS_POWER};
+#if LATTER_HAS_BLE_BEACON && !LATTER_IS_STATIONARY
+  out[n++] = {"Presence", RouteId::SETTINGS_PRESENCE};
+#endif
+  out[n++] = {"System", RouteId::SETTINGS_SYSTEM};
+  return n;
+}
+
+int collect_system_display_rows(const PersistedDevicePrefs &prefs,
+                                SysDisplayRowId out[6]) noexcept {
+  int n = 0;
+  out[n++] = SysDisplayRowId::AUTO_BRIGHT;
+  out[n++] = SysDisplayRowId::BRIGHTNESS;
+  out[n++] = SysDisplayRowId::COLOR;
+  out[n++] = SysDisplayRowId::GLASS_STYLE;
+  out[n++] = SysDisplayRowId::SAVER_MODE;
+  if (prefs.screensaver_mode != static_cast<uint8_t>(ScreensaverMode::Never)) {
+    out[n++] = SysDisplayRowId::SAVER_STYLE;
+  }
+  return n;
+}
+
+int collect_system_audio_rows(SysAudioRowId out[4]) noexcept {
+  (void)out;
+  int n = 0;
+#if LATTER_HAS_MIC
+  out[n++] = SysAudioRowId::WAKE_MODE;
+  out[n++] = SysAudioRowId::WAKE_WORD;
+#endif
+#if LATTER_HAS_SPEAKER
+  out[n++] = SysAudioRowId::ALERT_VOL;
+#endif
+#if LATTER_HAS_MIC
+  out[n++] = SysAudioRowId::WAKE_SCREEN;
+#endif
+  return n;
+}
+
+int collect_system_power_rows(SysPowerRowId out[6]) noexcept {
+  int n = 0;
+#if LATTER_HAS_IMU
+  out[n++] = SysPowerRowId::PICKUP_WAKE;
+#endif
+#if LATTER_HAS_TOUCH
+  out[n++] = SysPowerRowId::TAP_WAKE;
+#endif
+#if LATTER_HAS_BATTERY
+  out[n++] = SysPowerRowId::BATTERY_TIMEOUT;
+#endif
+  out[n++] = SysPowerRowId::DOCKED_TIMEOUT;
+#if LATTER_HAS_BATTERY
+  out[n++] = SysPowerRowId::HIBERNATE;
+#endif
+  out[n++] = SysPowerRowId::BEDTIME_SCREEN;
+  return n;
+}
 
 void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   auto &rs = runtime_state();
@@ -64,7 +112,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const char *version_str = (ctx.fw_version != nullptr) ? ctx.fw_version : "0.0.0";
   const int system_menu_mode = rs.nav.system_menu_mode;
   const int system_dashboard_page = rs.nav.system_dashboard_page;
-  const int sleep_menu_page = rs.nav.sleep_menu_page;
+  const int power_menu_page = rs.nav.power_menu_page;
   const int display_menu_page = rs.nav.display_menu_page;
   const bool menu_scroll_active = rs.nav.menu_scroll_active;
   const int menu_scroll_target_page = rs.nav.menu_scroll_target_page;
@@ -79,9 +127,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const UiColor col_red = ctx.col_red;
 
   const UiColor card_bg_on = kChromeGlassTint;
-  const UiColor card_bg_off = kChromeGlassTint;
   const UiColor card_brd_on = kChromeCardBrdOn;
-  const UiColor card_brd_off = kChromeCardBrdOff;
 
   const auto &ly = layout();
   const int row_w = ly.list_card_w;
@@ -107,10 +153,9 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                           menu_scroll_active ? WidgetId::NONE : wid, flags, param);
   };
 
-  auto draw_slider_card_y = [&](int y_mid, const char *label, int pct, bool enabled,
-                                uint16_t wid = WidgetId::NONE,
-                                int16_t param = 0) {
-    ui::slider_card_row(it, cx, y_mid, row_w, row_h, label, pct, 1, 100, enabled,
+  auto draw_slider_card_y = [&](int y_mid, const char *label, int pct, int min_pct, int max_pct,
+                                bool enabled, uint16_t wid = WidgetId::NONE, int16_t param = 0) {
+    ui::slider_card_row(it, cx, y_mid, row_w, row_h, label, pct, min_pct, max_pct, enabled,
                         theme_primary, card_brd_on, font_small,
                         enabled ? col_white : col_slate,
                         menu_scroll_active ? WidgetId::NONE : wid, param);
@@ -163,33 +208,34 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   char buf[64];
 
-  if (system_menu_mode == 0) {
+  if (system_menu_mode == SystemMenuMode::DASHBOARD) {
     const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
     const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
     const int per_page = std::max(1, cols * rows);
-    const int total_pages = system_dashboard_page_count();
+    SysDashboardTileSpec tiles[kMaxSystemDashboardItems]{};
+    const int tile_cnt = collect_system_dashboard_tiles(tiles);
+    const int total_pages = std::max(1, (tile_cnt + per_page - 1) / per_page);
     const int cur_pg = std::clamp(system_dashboard_page, 0, total_pages - 1);
     if (rs.nav.system_dashboard_page != cur_pg) {
       rs.nav.system_dashboard_page = cur_pg;
     }
 
-    ui::TileGridEntry entries[kSystemDashboardItemCount]{};
-    for (int i = 0; i < kSystemDashboardItemCount; ++i) {
+    ui::TileGridEntry entries[kMaxSystemDashboardItems]{};
+    for (int i = 0; i < tile_cnt; ++i) {
       const int pg = i / per_page;
       const int local = i % per_page;
-      const bool row_en = (i != 5) || prefs.home_screen_enabled;
       ui::TileGridEntry e{};
-      e.label = kSysDashboardTiles[i].label;
+      e.label = tiles[i].label;
       e.active = false;
-      e.disabled = !row_en;
+      e.disabled = false;
       e.state = -1;
       e.inverted_badge = false;
       e.has_accent = false;
       e.accent_c = theme_primary;
-      e.text_c = row_en ? col_white : col_slate;
+      e.text_c = col_white;
       e.draw_icon_fn = draw_system_tile_icon;
-      e.icon_ctx = reinterpret_cast<void *>(static_cast<uintptr_t>(static_cast<uint8_t>(kSysDashboardTiles[i].route)));
-      e.widget_param = static_cast<int16_t>(i);
+      e.icon_ctx = reinterpret_cast<void *>(static_cast<uintptr_t>(static_cast<uint8_t>(tiles[i].route)));
+      e.widget_param = static_cast<int16_t>(static_cast<uint8_t>(tiles[i].route));
       e.col_span = 1U;
       e.row_span = 1U;
       e.col = static_cast<int8_t>(local % cols);
@@ -203,128 +249,24 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     spec.card_widget_base = WidgetId::SYSTEM_CARD_BASE;
     spec.cur_page = cur_pg;
     spec.total_pages = total_pages;
-    spec.page_title_upper = "SYSTEM";
+    spec.page_title_upper = "SETTINGS";
     spec.entries = entries;
-    spec.entry_count = kSystemDashboardItemCount;
+    spec.entry_count = tile_cnt;
     ui::render_tile_grid_page(it, ctx, spec);
 
-  } else if (system_menu_mode == SystemMenuMode::SLEEP_WAKE) {
-    const int total_pages = std::max(1, (10 + per_pg - 1) / per_pg);
-    const int clamped_pg = std::clamp(sleep_menu_page, 1, total_pages);
-    const int current_offset = compute_scroll_offset(clamped_pg, per_pg);
-    char sleep_labels[10][36]{};
-#if LATTER_HAS_IMU
-    std::snprintf(sleep_labels[0], sizeof(sleep_labels[0]), "Pickup Wake: %s", ctx.pickup_wake_opt.c_str());
-#else
-    std::snprintf(sleep_labels[0], sizeof(sleep_labels[0]), "Pickup Wake: N/A");
-#endif
-#if LATTER_HAS_TOUCH
-    std::snprintf(sleep_labels[1], sizeof(sleep_labels[1]), "Tap Wake: %s", ctx.tap_wake_opt.c_str());
-#else
-    std::snprintf(sleep_labels[1], sizeof(sleep_labels[1]), "Tap Wake: N/A");
-#endif
-#if LATTER_HAS_BATTERY
-    std::snprintf(sleep_labels[2], sizeof(sleep_labels[2]), "Battery Timeout: %s", ctx.display_off_timeout_opt.c_str());
-#else
-    std::snprintf(sleep_labels[2], sizeof(sleep_labels[2]), "Battery Timeout: N/A");
-#endif
-    const char *short_m = (ctx.screensaver_mode_opt == "Docked Only") ? "Docked" : ctx.screensaver_mode_opt.c_str();
-    std::snprintf(sleep_labels[3], sizeof(sleep_labels[3]), "Saver: %s", short_m);
-    const char *short_s = (ctx.screensaver_style_opt == "Digital Rain")
-                              ? "Rain"
-                              : ((ctx.screensaver_style_opt == "Photo Frame")
-                                     ? "Photo"
-                                     : ctx.screensaver_style_opt.c_str());
-    std::snprintf(sleep_labels[4], sizeof(sleep_labels[4]), "Saver Style: %s", short_s);
-    std::snprintf(sleep_labels[5], sizeof(sleep_labels[5]), "Docked Timeout: %s", ctx.screensaver_docked_timeout_opt.c_str());
-#if LATTER_HAS_BATTERY
-    std::snprintf(sleep_labels[6], sizeof(sleep_labels[6]), "Hibernate: %s", ctx.hibernate_timeout_opt.c_str());
-#else
-    std::snprintf(sleep_labels[6], sizeof(sleep_labels[6]), "Hibernate: N/A");
-#endif
-    const char *short_bt = (ctx.bedtime_display_opt == "Ambient Clock") ? "Clock" : "Off";
-    std::snprintf(sleep_labels[8], sizeof(sleep_labels[8]), "Bedtime Screen: %s", short_bt);
-
-    const bool saver_enabled = (ctx.screensaver_mode_opt != "Never");
-    const int page_base = (clamped_pg - 1) * per_pg;
-    const int prev_clip_y0 = clip_y0();
-    const int prev_clip_y1 = clip_y1();
-    const int row_clip_y0 = menu_scroll_active ? std::max(prev_clip_y0, mask_top_h) : prev_clip_y0;
-    const int row_clip_y1 = menu_scroll_active ? std::min(prev_clip_y1, mask_btm_y - 1) : prev_clip_y1;
-    if (row_clip_y0 <= row_clip_y1) {
-      if (menu_scroll_active) set_clip_y_band(row_clip_y0, row_clip_y1);
-      for (int i = 0; i < 10; i++) {
-        const int y = row0_y + i * row_s - current_offset;
-        if (y >= min_vis_y && y <= max_vis_y) {
-          const int row_slot = (!menu_scroll_active && i >= page_base && i < page_base + per_pg) ? (i - page_base) : -1;
-          if (i == 7) {
-            draw_toggle_card_y(y, "Bedtime Mode", ctx.bedtime_active, row_slot, i);
-          } else if (i == 9) {
-            draw_toggle_card_y(y, "Do Not Disturb", ctx.do_not_disturb, row_slot, i);
-          } else {
-            const bool en = (i == 0) ? (LATTER_HAS_IMU != 0)
-                          : (i == 1) ? (LATTER_HAS_TOUCH != 0)
-                          : (i == 2) ? (LATTER_HAS_BATTERY != 0)
-                          : (i == 4) ? saver_enabled
-                          : (i == 6) ? (LATTER_HAS_BATTERY != 0)
-                                     : true;
-            const uint16_t wid = (row_slot >= 0)
-                                     ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + row_slot)
-                                     : WidgetId::NONE;
-            draw_cycle_card_y(y, sleep_labels[i], en, wid, kHitTap | kHitFocusSlot, static_cast<int16_t>(i));
-          }
-        }
-      }
-      if (menu_scroll_active) set_clip_y_band(prev_clip_y0, prev_clip_y1);
-    }
-
-    render_page_header(it, cx, "SLEEP & WAKE", font_small);
-    draw_back();
-    if (total_pages > 1) {
-      const int active_page = menu_scroll_active ? std::clamp(menu_scroll_target_page, 1, total_pages) : clamped_pg;
-      draw_right_chevrons(active_page > 1, active_page < total_pages);
-    }
-
   } else if (system_menu_mode == SystemMenuMode::DISPLAY) {
-    const int total_pages = std::max(1, (11 + per_pg - 1) / per_pg);
+    SysDisplayRowId d_rows[6]{};
+    const int row_cnt = collect_system_display_rows(prefs, d_rows);
+    const int total_pages = std::max(1, (row_cnt + per_pg - 1) / per_pg);
     const int clamped_pg = std::clamp(display_menu_page, 1, total_pages);
+    rs.nav.display_menu_page = clamped_pg;
     const int current_offset = compute_scroll_offset(clamped_pg, per_pg);
-    char disp_labels[11][36]{};
-    const char *start_lbl =
-        (ctx.default_start_app_opt == "Area Controls") ? "Area"
-        : ((ctx.default_start_app_opt == "Time App") ? "Time"
-        : ((ctx.default_start_app_opt == "Clock Face") ? "Clock"
-        : (ctx.default_start_app_opt.empty() ? "Home" : ctx.default_start_app_opt.c_str())));
-    std::snprintf(disp_labels[0], sizeof(disp_labels[0]), "Start Screen: %s", start_lbl);
-    const char *face_lbl =
-        (ctx.clock_face_style_opt == "Modern Analog") ? "Analog"
-        : ((ctx.clock_face_style_opt == "Hybrid Digital") ? "Hybrid" : "Minimal");
-    std::snprintf(disp_labels[1], sizeof(disp_labels[1]), "Clock Face: %s", face_lbl);
-    std::snprintf(disp_labels[2], sizeof(disp_labels[2]), "Format: %s",
-                  prefs.is_24h_format ? "24-Hour" : "12-Hour");
-    std::snprintf(disp_labels[3], sizeof(disp_labels[3]), "Color: %s", ctx.theme_palette_opt.c_str());
-    const char *glass_lbl = ctx.glass_style_opt.empty()
-                                ? pref_glass_style_cstr(prefs)
-                                : ctx.glass_style_opt.c_str();
-    std::snprintf(disp_labels[4], sizeof(disp_labels[4]), "Glass Style: %s", glass_lbl);
-    const char *ab_s = (ctx.auto_brightness_opt == "Sun Synchronized") ? "Sun"
-                       : ((ctx.auto_brightness_opt == "Time Schedule") ? "Sched"
-                       : ((ctx.auto_brightness_opt == "Ambient Light") ? "Ambient" : "Off"));
-    std::snprintf(disp_labels[5], sizeof(disp_labels[5]), "Auto Bright: %s", ab_s);
-    std::snprintf(disp_labels[6], sizeof(disp_labels[6]), "Brightness: %d%%",
-                  std::clamp(ctx.manual_brightness_pct, 1, 100));
-    format_schedule_range_label(ctx.day_start_hr, ctx.night_start_hr, prefs.is_24h_format,
-                                disp_labels[7], sizeof(disp_labels[7]));
-    const bool ab_amb = (ctx.auto_brightness_opt == "Ambient Light");
-    std::snprintf(disp_labels[8], sizeof(disp_labels[8]), "%s: %d%%",
-                  ab_amb ? "Bright Bri" : "Day Bri",
-                  std::clamp(ctx.day_brightness_pct, 1, 100));
-    std::snprintf(disp_labels[9], sizeof(disp_labels[9]), "%s: %d%%",
-                  ab_amb ? "Dark Bri" : "Night Bri",
-                  std::clamp(ctx.night_brightness_pct, 1, 100));
 
-    const bool ab_off = (ctx.auto_brightness_opt == "Disabled" || ctx.auto_brightness_opt.empty());
-    const bool ab_sched = (ctx.auto_brightness_opt == "Time Schedule");
+    const auto bri = resolve_active_brightness_target(
+        prefs, weather_state().sun_state, ctx.now.is_valid(),
+        ctx.now.is_valid() ? ctx.now.hour : 12,
+        ac.area_ambient_pct, rs.nav.ambient_bri_override_pct);
+
     const int page_base = (clamped_pg - 1) * per_pg;
     const int prev_clip_y0 = clip_y0();
     const int prev_clip_y1 = clip_y1();
@@ -332,40 +274,73 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int row_clip_y1 = menu_scroll_active ? std::min(prev_clip_y1, mask_btm_y - 1) : prev_clip_y1;
     if (row_clip_y0 <= row_clip_y1) {
       if (menu_scroll_active) set_clip_y_band(row_clip_y0, row_clip_y1);
-      for (int i = 0; i < 11; i++) {
+      for (int i = 0; i < row_cnt; ++i) {
         const int y = row0_y + i * row_s - current_offset;
-        if (y >= min_vis_y && y <= max_vis_y) {
-          const int row_slot = (!menu_scroll_active && i >= page_base && i < page_base + per_pg) ? (i - page_base) : -1;
-          if (i == 10) {
-            draw_toggle_card_y(y, "Photo Clock", ctx.screensaver_photo_clock, row_slot, i);
-          } else if (i <= 2 || i == 4) {
-            const uint16_t wid = (row_slot >= 0)
-                                     ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + row_slot)
-                                     : WidgetId::NONE;
-            draw_cycle_card_y(y, disp_labels[i], true, wid, kHitTap | kHitFocusSlot, static_cast<int16_t>(i));
-          } else if (i == 6 || i == 8 || i == 9) {
-            const bool active = (i == 6) ? ab_off : !ab_off;
-            const int pct = (i == 6) ? ctx.manual_brightness_pct
-                                     : ((i == 8) ? ctx.day_brightness_pct : ctx.night_brightness_pct);
-            const uint16_t wid = (active && row_slot >= 0) ? WidgetId::SYS_BRI_SLIDER : WidgetId::NONE;
-            draw_slider_card_y(y, disp_labels[i], pct, active, wid, static_cast<int16_t>(i));
-          } else {
-            const bool active = !(i == 7 && !ab_sched);
-            const uint16_t wid = (row_slot >= 0)
-                                     ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + row_slot)
-                                     : WidgetId::NONE;
-            draw_cycle_card_y(y, disp_labels[i], active, wid, kHitTap | kHitFocusSlot, static_cast<int16_t>(i));
-            if (i == 3) {
-              const int swatch_x = ly.sys_color_swatch_x();
-              const int sw_r = dp_px(9);
-              fast_filled_circle(it, swatch_x, y, sw_r, theme_primary);
-              fast_circle(it, swatch_x, y, sw_r, col_white);
-              if (!menu_scroll_active && row_slot >= 0) {
-                frame_hits().add_circle(swatch_x, y, sw_r + dp_px(8),
-                                        static_cast<uint16_t>(WidgetId::COLOR_SWATCH_BASE + 0),
-                                        kHitTap, 0);
-              }
+        if (y < min_vis_y || y > max_vis_y) continue;
+        const int row_slot = (!menu_scroll_active && i >= page_base && i < page_base + per_pg) ? (i - page_base) : -1;
+        const uint16_t cycle_wid = (row_slot >= 0)
+                                       ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + row_slot)
+                                       : WidgetId::NONE;
+        const SysDisplayRowId rid = d_rows[i];
+        const int16_t rparam = static_cast<int16_t>(rid);
+        switch (rid) {
+          case SysDisplayRowId::AUTO_BRIGHT: {
+            const char *ab_s = (ctx.auto_brightness_opt == "Sun Synchronized") ? "Sun"
+                               : ((ctx.auto_brightness_opt == "Time Schedule") ? "Sched"
+                               : ((ctx.auto_brightness_opt == "Ambient Light") ? "Ambient" : "Off"));
+            std::snprintf(buf, sizeof(buf), "Auto Bright: %s", ab_s);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            break;
+          }
+          case SysDisplayRowId::BRIGHTNESS: {
+            if (bri.kind == ActiveBrightnessTargetKind::BEDTIME) {
+              std::snprintf(buf, sizeof(buf), "Bedtime Bri: %d%%", static_cast<int>(bri.pct));
+            } else {
+              std::snprintf(buf, sizeof(buf), "Brightness: %d%%", static_cast<int>(bri.pct));
             }
+            const uint16_t sl_wid = (row_slot >= 0) ? WidgetId::SYS_BRI_SLIDER : WidgetId::NONE;
+            draw_slider_card_y(y, buf, static_cast<int>(bri.pct), 1, 100, true, sl_wid,
+                               static_cast<int16_t>(bri.kind));
+            break;
+          }
+          case SysDisplayRowId::COLOR: {
+            std::snprintf(buf, sizeof(buf), "Color: %s", ctx.theme_palette_opt.c_str());
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            const int swatch_x = ly.sys_color_swatch_x();
+            const int sw_r = dp_px(9);
+            fast_filled_circle(it, swatch_x, y, sw_r, theme_primary);
+            fast_circle(it, swatch_x, y, sw_r, col_white);
+            if (!menu_scroll_active && row_slot >= 0) {
+              frame_hits().add_circle(swatch_x, y, sw_r + dp_px(8),
+                                      static_cast<uint16_t>(WidgetId::COLOR_SWATCH_BASE + 0),
+                                      kHitTap, 0);
+            }
+            break;
+          }
+          case SysDisplayRowId::GLASS_STYLE: {
+            const char *glass_lbl = ctx.glass_style_opt.empty()
+                                        ? pref_glass_style_cstr(prefs)
+                                        : ctx.glass_style_opt.c_str();
+            std::snprintf(buf, sizeof(buf), "Glass Style: %s", glass_lbl);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            break;
+          }
+          case SysDisplayRowId::SAVER_MODE: {
+            const char *short_m = (ctx.screensaver_mode_opt == "Docked Only") ? "Docked"
+                                                                              : ctx.screensaver_mode_opt.c_str();
+            std::snprintf(buf, sizeof(buf), "Saver: %s", short_m);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            break;
+          }
+          case SysDisplayRowId::SAVER_STYLE: {
+            const char *short_s = (ctx.screensaver_style_opt == "Digital Rain")
+                                      ? "Rain"
+                                      : ((ctx.screensaver_style_opt == "Photo Frame")
+                                             ? "Photo"
+                                             : ctx.screensaver_style_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Saver Style: %s", short_s);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            break;
           }
         }
       }
@@ -379,22 +354,136 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       draw_right_chevrons(active_page > 1, active_page < total_pages);
     }
 
-  } else if (system_menu_mode == SystemMenuMode::ACTIONS) {
-    render_page_header(it, cx, "ACTIONS", font_small);
-    draw_action_card_y(layout().slot5_y(0), "Activate Screensaver", card_brd_on, col_white, card_bg_on,
-                       static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 0), 0);
-#if LATTER_HAS_BATTERY
-    draw_action_card_y(layout().slot5_y(1), "Hibernate Device", card_brd_on, col_white, card_bg_on,
-                       static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), 1);
+  } else if (system_menu_mode == SystemMenuMode::INTERFACE) {
+    render_page_header(it, cx, "INTERFACE", font_small);
+    std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h_format ? "24-Hour" : "12-Hour");
+    draw_cycle_card_y(ly.list_row_y(0), buf, true,
+                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 0), kHitTap | kHitFocusSlot, 0);
+    const char *face_lbl =
+        (ctx.clock_face_style_opt == "Modern Analog") ? "Analog"
+        : ((ctx.clock_face_style_opt == "Hybrid Digital") ? "Hybrid" : "Minimal");
+    std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);
+    draw_cycle_card_y(ly.list_row_y(1), buf, true,
+                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), kHitTap | kHitFocusSlot, 1);
+    draw_toggle_card_y(ly.list_row_y(2), "Weather Sky", ctx.home_weather_bg, 2, 2);
+    std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s", ctx.music_auto_open_opt.c_str());
+    draw_cycle_card_y(ly.list_row_y(3), buf, true,
+                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 3), kHitTap | kHitFocusSlot, 3);
+    draw_back();
+
+  } else if (system_menu_mode == SystemMenuMode::AUDIO) {
+    render_page_header(it, cx, "AUDIO", font_small);
+    SysAudioRowId a_rows[4]{};
+    const int row_cnt = collect_system_audio_rows(a_rows);
+    const bool ww_en = (ctx.va_wake_word_mode_opt != "Disabled");
+    for (int i = 0; i < row_cnt; ++i) {
+      const int y = ly.list_row_y(i);
+      const SysAudioRowId rid = a_rows[i];
+      const int16_t rparam = static_cast<int16_t>(rid);
+      const uint16_t wid = static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + i);
+      switch (rid) {
+        case SysAudioRowId::WAKE_MODE:
+          std::snprintf(buf, sizeof(buf), "Wake Mode: %s", ctx.va_wake_word_mode_opt.c_str());
+          draw_cycle_card_y(y, buf, true, wid, kHitTap | kHitFocusSlot, rparam);
+          break;
+        case SysAudioRowId::WAKE_WORD:
+          std::snprintf(buf, sizeof(buf), "Wake Word: %s", ctx.primary_wake_word.c_str());
+          draw_cycle_card_y(y, buf, ww_en, ww_en ? wid : WidgetId::NONE, kHitTap | kHitFocusSlot, rparam);
+          break;
+        case SysAudioRowId::ALERT_VOL: {
+          const int av = std::clamp(ctx.alert_vol_pct, 20, 100);
+          std::snprintf(buf, sizeof(buf), "Alert Vol: %d%%", av);
+          draw_slider_card_y(y, buf, av, 20, 100, true, WidgetId::SYS_ALERT_VOL_SLIDER, 0);
+          break;
+        }
+        case SysAudioRowId::WAKE_SCREEN:
+          draw_toggle_card_y(y, "Wake Screen", ctx.va_wake_screen, i, rparam);
+          break;
+      }
+    }
+    draw_back();
+
+  } else if (system_menu_mode == SystemMenuMode::POWER) {
+    SysPowerRowId p_rows[6]{};
+    const int row_cnt = collect_system_power_rows(p_rows);
+    const int total_pages = std::max(1, (row_cnt + per_pg - 1) / per_pg);
+    const int clamped_pg = std::clamp(power_menu_page, 1, total_pages);
+    rs.nav.power_menu_page = clamped_pg;
+    const int current_offset = compute_scroll_offset(clamped_pg, per_pg);
+
+    const int page_base = (clamped_pg - 1) * per_pg;
+    const int prev_clip_y0 = clip_y0();
+    const int prev_clip_y1 = clip_y1();
+    const int row_clip_y0 = menu_scroll_active ? std::max(prev_clip_y0, mask_top_h) : prev_clip_y0;
+    const int row_clip_y1 = menu_scroll_active ? std::min(prev_clip_y1, mask_btm_y - 1) : prev_clip_y1;
+    if (row_clip_y0 <= row_clip_y1) {
+      if (menu_scroll_active) set_clip_y_band(row_clip_y0, row_clip_y1);
+      for (int i = 0; i < row_cnt; ++i) {
+        const int y = row0_y + i * row_s - current_offset;
+        if (y < min_vis_y || y > max_vis_y) continue;
+        const int row_slot = (!menu_scroll_active && i >= page_base && i < page_base + per_pg) ? (i - page_base) : -1;
+        const uint16_t wid = (row_slot >= 0)
+                                 ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + row_slot)
+                                 : WidgetId::NONE;
+        const SysPowerRowId rid = p_rows[i];
+        const int16_t rparam = static_cast<int16_t>(rid);
+        switch (rid) {
+          case SysPowerRowId::PICKUP_WAKE:
+            std::snprintf(buf, sizeof(buf), "Pickup Wake: %s", ctx.pickup_wake_opt.c_str());
+            break;
+          case SysPowerRowId::TAP_WAKE:
+            std::snprintf(buf, sizeof(buf), "Tap Wake: %s", ctx.tap_wake_opt.c_str());
+            break;
+          case SysPowerRowId::BATTERY_TIMEOUT:
+            std::snprintf(buf, sizeof(buf), "Battery Timeout: %s", ctx.display_off_timeout_opt.c_str());
+            break;
+          case SysPowerRowId::DOCKED_TIMEOUT:
+#if LATTER_IS_STATIONARY
+            std::snprintf(buf, sizeof(buf), "Idle Timeout: %s", ctx.screensaver_docked_timeout_opt.c_str());
 #else
-    draw_action_card_y(layout().slot5_y(1), "Turn Screen Off", card_brd_on, col_white, card_bg_on,
-                       static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), 1);
+            std::snprintf(buf, sizeof(buf), "Docked Timeout: %s", ctx.screensaver_docked_timeout_opt.c_str());
 #endif
-    draw_action_card_y(layout().slot5_y(2), "Software Update >", card_brd_on, col_white, card_bg_on,
-                       static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 2), 2);
-    draw_toggle_card_y(layout().slot5_y(3), "BLE Beacon", ctx.ble_active, 3, 3);
-    draw_action_card_y(layout().slot5_y(4), "Restart Device", col_red, col_white, card_bg_on,
-                       WidgetId::SYS_SECONDARY_BTN, 4);
+            break;
+          case SysPowerRowId::HIBERNATE:
+            std::snprintf(buf, sizeof(buf), "Hibernate: %s", ctx.hibernate_timeout_opt.c_str());
+            break;
+          case SysPowerRowId::BEDTIME_SCREEN: {
+            const char *short_bt = (ctx.bedtime_display_opt == "Ambient Clock") ? "Clock" : "Off";
+            std::snprintf(buf, sizeof(buf), "Bedtime Screen: %s", short_bt);
+            break;
+          }
+        }
+        draw_cycle_card_y(y, buf, true, wid, kHitTap | kHitFocusSlot, rparam);
+      }
+      if (menu_scroll_active) set_clip_y_band(prev_clip_y0, prev_clip_y1);
+    }
+
+    render_page_header(it, cx, "POWER", font_small);
+    draw_back();
+    if (total_pages > 1) {
+      const int active_page = menu_scroll_active ? std::clamp(menu_scroll_target_page, 1, total_pages) : clamped_pg;
+      draw_right_chevrons(active_page > 1, active_page < total_pages);
+    }
+
+  } else if (system_menu_mode == SystemMenuMode::PRESENCE) {
+    render_page_header(it, cx, "PRESENCE", font_small);
+    draw_toggle_card_y(ly.list_row_y(0), "BLE Tracking", ctx.ble_active, 0, 0);
+#if LATTER_HAS_BATTERY
+    std::snprintf(buf, sizeof(buf), "Beacon Mode: %s", pref_ble_beacon_mode_cstr(prefs));
+    draw_cycle_card_y(ly.list_row_y(1), buf, ctx.ble_active,
+                      ctx.ble_active ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1) : WidgetId::NONE,
+                      kHitTap | kHitFocusSlot, 1);
+#endif
+    draw_back();
+
+  } else if (system_menu_mode == SystemMenuMode::SYSTEM) {
+    render_page_header(it, cx, "SYSTEM", font_small);
+    draw_action_card_y(ly.list_row_y(0), "Device Info >", card_brd_on, col_white, card_bg_on,
+                       static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 0), 0);
+    draw_action_card_y(ly.list_row_y(1), "Software Update >", card_brd_on, col_white, card_bg_on,
+                       static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), 1);
+    draw_action_card_y(ly.list_row_y(2), "Restart Device", col_red, col_white, card_bg_on,
+                       WidgetId::SYS_SECONDARY_BTN, 2);
     draw_back();
 
   } else if (system_menu_mode == SystemMenuMode::CONFIRM_RESTART) {
@@ -471,30 +560,15 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                       "Cancel", "Install", theme_primary, card_bg_on,
                       font_small, font_small, col_white, theme_secondary);
 
-  } else if (system_menu_mode == SystemMenuMode::SOUND) {
-    render_page_header(it, cx, "SOUND", font_small);
-    const int spk_vol = std::clamp(ctx.spk_vol_pct, 10, 100);
-    std::snprintf(buf, sizeof(buf), "Speaker Vol: %d%%", spk_vol);
-    ui::slider_card_row(it, cx, layout().slot5_y(0), row_w, row_h, buf, spk_vol, 10, 100, true,
-                        theme_primary, card_brd_on, font_small, col_white,
-                        WidgetId::SYS_VOL_SLIDER, 0);
-    std::snprintf(buf, sizeof(buf), "Alert Vol: %d%%", ctx.alert_vol_pct);
-    draw_cycle_card_y(layout().slot5_y(1), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), kHitTap | kHitFocusSlot, 1);
-    std::snprintf(buf, sizeof(buf), "Vol Step: %d%%", ctx.vol_step_pct);
-    draw_cycle_card_y(layout().slot5_y(2), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 2), kHitTap | kHitFocusSlot, 2);
-    draw_toggle_card_y(layout().slot5_y(3), "Game Sound", ctx.game_sound_enabled, 3, 3);
-    draw_back();
-
   } else if (system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
     // D-048 / D-070: Passive read-only telemetry renders cleanly on canvas with shadow (ZERO passive glass card!).
-    render_page_header(it, cx, "SYSTEM INFO", font_small);
+    render_page_header(it, cx, "DEVICE INFO", font_small);
+    const bool studio_only = (prefs.settings_access_policy_enum() == SettingsAccessPolicy::StudioOnly);
     const int info_x = ly.sys_info_x();
     const int info_right = SCREEN_W - info_x;
     const int info_top = ly.hdr_y + dp_px(32);
-    const int info_bot = ly.back_y - dp_px(30);
-    const int row_step = safe_clamp((info_bot - info_top) / 8, dp_px(22), dp_px(34));
+    const int info_bot = ly.back_y - dp_px(studio_only ? 46 : 30);
+    const int row_step = safe_clamp((info_bot - info_top) / 8, dp_px(20), dp_px(34));
     const int start_y = info_top + std::max(0, (info_bot - info_top - row_step * 8) / 2);
     auto print_info_row = [&](int row_idx, const char *lbl, const char *val, UiColor val_col) {
       const int ey = start_y + row_idx * row_step;
@@ -549,6 +623,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
     print_info_row(5, "Area:", area_str.c_str(), col_slate);
 
+#if LATTER_HAS_BATTERY
     if (std::isnan(rs.hw_batt_level) || std::isnan(rs.hw_batt_voltage)) {
       std::snprintf(buf, sizeof(buf), "%s", kUnknownGlyph);
     } else {
@@ -556,6 +631,9 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                     rs.hw_batt_level, rs.hw_batt_voltage, rs.hw_batt_charging ? " • Chg" : "");
     }
     print_info_row(6, "Battery:", buf, col_slate);
+#else
+    print_info_row(6, "Power:", "Plugged in", col_slate);
+#endif
 
     if (std::isnan(rs.hw_imu_temp)) {
       std::snprintf(buf, sizeof(buf), "%s • %dKB", kUnknownGlyph, ctx.free_heap_kb);
@@ -566,74 +644,12 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
     print_info_row(7, "HW / RAM:", buf, col_slate);
 
-    draw_back();
-
-  } else if (system_menu_mode == SystemMenuMode::MUSIC) {
-    const int total_pages = std::max(1, (6 + per_pg - 1) / per_pg);
-    const int pg = std::clamp(rs.music.settings_page, 1, total_pages);
-    const int by = edge_bounce().offset_px(PageId::SYSTEM, GestureAxisLock::Vertical, now_ms, LATTER_PANEL_PPI);
-    render_page_header(it, cx, "MUSIC", font_small);
-    const char *prefixes[6] = {"Art", "Overlay", "Auto-Open", "Album Sort", "Artist Discog", "Podcast Sort"};
-    const UiStrView vals[6] = {
-        ctx.music_fullscreen_art_opt, ctx.music_overlay_style_opt, ctx.music_auto_open_opt,
-        ctx.music_album_sort_opt, ctx.music_artist_album_sort_opt, ctx.music_podcast_sort_opt,
-    };
-    const int start_i = (pg - 1) * per_pg;
-    const int vis_cnt = std::min(per_pg, 6 - start_i);
-    for (int row = 0; row < vis_cnt; ++row) {
-      const int g_idx = start_i + row;
-      std::snprintf(buf, sizeof(buf), "%s: %s", prefixes[g_idx], vals[g_idx].c_str());
-      draw_cycle_card_y(ly.list_row_y(row) + by, buf, true,
-                        static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + row),
-                        kHitTap | kHitFocusSlot, static_cast<int16_t>(g_idx));
-    }
-    draw_back();
-    if (total_pages > 1) {
-      draw_right_chevrons(pg > 1, pg < total_pages);
+    if (studio_only) {
+      const UiFontView foot_font = (ctx.font_micro != nullptr) ? ctx.font_micro : font_small;
+      ui::shadow_print(it, cx, ly.back_y - dp_px(24), foot_font, col_slate, TextAlign::CENTER,
+                       "Settings managed in Studio");
     }
 
-  } else if (system_menu_mode == SystemMenuMode::VOICE) {
-    render_page_header(it, cx, "VOICE", font_small);
-    const bool ww_en = (ctx.va_wake_word_mode_opt != "Disabled");
-    std::snprintf(buf, sizeof(buf), "Wake Mode: %s", ctx.va_wake_word_mode_opt.c_str());
-    draw_cycle_card_y(layout().slot5_y(0), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 0), kHitTap | kHitFocusSlot, 0);
-    std::snprintf(buf, sizeof(buf), "Wake Word: %s", ctx.primary_wake_word.c_str());
-    draw_cycle_card_y(layout().slot5_y(1), buf, ww_en,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), kHitTap | kHitFocusSlot, 1);
-    draw_action_card_y(layout().slot5_y(2), "Sensitivity (Per Model) >",
-                       ww_en ? card_brd_on : card_brd_off,
-                       ww_en ? col_white : col_slate,
-                       ww_en ? card_bg_on : card_bg_off,
-                       ww_en ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 2) : WidgetId::NONE, 2);
-    std::snprintf(buf, sizeof(buf), "Profile: %s", ctx.va_visual_profile_opt.c_str());
-    draw_cycle_card_y(layout().slot5_y(3), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 3), kHitTap | kHitFocusSlot, 3);
-    draw_toggle_card_y(layout().slot5_y(4), "Wake Screen", ctx.va_wake_screen, 4, 4);
-    draw_back();
-
-  } else if (system_menu_mode == SystemMenuMode::WW_SENSITIVITY) {
-    render_page_header(it, cx, "SENSITIVITY", font_small);
-    auto short_sens = [](UiStrView s) -> const char * {
-      if (s == "Slightly sensitive") return "Low";
-      if (s == "Very sensitive") return "High";
-      return "Medium";
-    };
-    std::snprintf(buf, sizeof(buf), "Okay Nabu: %s", short_sens(ctx.ww_sens_okay_nabu_opt));
-    draw_cycle_card_y(layout().slot5_y(0), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 0), kHitTap | kHitFocusSlot, 0);
-    std::snprintf(buf, sizeof(buf), "Hey Luna: %s", short_sens(ctx.ww_sens_hey_luna_opt));
-    draw_cycle_card_y(layout().slot5_y(1), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), kHitTap | kHitFocusSlot, 1);
-    std::snprintf(buf, sizeof(buf), "Hey Jarvis: %s", short_sens(ctx.ww_sens_hey_jarvis_opt));
-    draw_cycle_card_y(layout().slot5_y(2), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 2), kHitTap | kHitFocusSlot, 2);
-    std::snprintf(buf, sizeof(buf), "Hey Mycroft: %s", short_sens(ctx.ww_sens_hey_mycroft_opt));
-    draw_cycle_card_y(layout().slot5_y(3), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 3), kHitTap | kHitFocusSlot, 3);
-    std::snprintf(buf, sizeof(buf), "Alexa: %s", short_sens(ctx.ww_sens_alexa_opt));
-    draw_cycle_card_y(layout().slot5_y(4), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 4), kHitTap | kHitFocusSlot, 4);
     draw_back();
 
   } else if (system_menu_mode == SystemMenuMode::COLOR_WHEEL) {

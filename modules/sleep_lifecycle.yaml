@@ -37,6 +37,8 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           rs.nav.quick_actions_open = false;
+          rs.nav.settings_pin_unlocked = false;
+          rs.nav.pending_settings_route = latter_core::RouteId::NONE;
           const uint32_t now_ss_ms = millis();
           const auto &prefs = latter_core::persisted_prefs();
           const bool sc_ss_override =
@@ -86,6 +88,8 @@ script:
           auto &rs = latter_core::runtime_state();
           const uint32_t now_off_ms = millis();
           rs.nav.quick_actions_open = false;
+          rs.nav.settings_pin_unlocked = false;
+          rs.nav.pending_settings_route = latter_core::RouteId::NONE;
           rs.nav.active_game = 0;
           rs.nav.ambient_bri_override_pct = -1;
           rs.nav.ambient_bri_ramp_pending = false;
@@ -119,6 +123,8 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           rs.nav.quick_actions_open = false;
+          rs.nav.settings_pin_unlocked = false;
+          rs.nav.pending_settings_route = latter_core::RouteId::NONE;
           const uint32_t now_sb_ms = millis();
           const auto &prefs = latter_core::persisted_prefs();
           latter_core::video_client().stop();

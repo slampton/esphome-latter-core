@@ -400,6 +400,7 @@ enum class PinPadTargetKind : uint8_t {
   AREA_ACTION = 1,
   ALARM_ACTION = 2,
   SHORTCUT_ACTION = 3,
+  SETTINGS_UNLOCK = 4,
 };
 
 struct PinPadModalState {

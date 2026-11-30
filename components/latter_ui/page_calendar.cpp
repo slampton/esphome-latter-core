@@ -756,7 +756,10 @@ void render_overview_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                          DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs,
                          int32_t today_ymd, int now_min, const CalendarWindowStore &store,
                          const CalendarSourceMeta *sources, int source_cnt) {
-  const int lookahead = static_cast<int>(snap_calendar_lookahead_days(prefs.calendar_lookahead_days));
+  const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
+                               ? rs.nav.session_calendar_lookahead_days
+                               : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+  const int lookahead = static_cast<int>(eff_days);
   char period_buf[32];
   std::snprintf(period_buf, sizeof(period_buf), "Next %d Days", lookahead);
   const auto geom = render_calendar_subheader(it, ctx, "UPCOMING", period_buf, false);

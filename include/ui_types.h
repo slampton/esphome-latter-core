@@ -36,24 +36,22 @@ static constexpr int kHomeBarY = compute_dock_metrics(current_display_spec()).ho
 
 namespace HomeSubpage {
   static constexpr int MAIN             = 0;
-  static constexpr int SETTINGS         = 1;
   static constexpr int ACTIVITY_OVERLAY = 2;
 }  // namespace HomeSubpage
 
 namespace SystemMenuMode {
   static constexpr int DASHBOARD       = 0;
-  static constexpr int SLEEP_WAKE      = 1;
-  static constexpr int DISPLAY         = 2;
-  static constexpr int ACTIONS         = 3;
-  static constexpr int CONFIRM_RESTART = 4;
-  static constexpr int UPDATE          = 5;
-  static constexpr int CONFIRM_UPDATE  = 6;
-  static constexpr int SOUND           = 7;
-  static constexpr int SYSTEM_INFO     = 8;
-  static constexpr int MUSIC           = 9;
-  static constexpr int VOICE           = 10;
-  static constexpr int WW_SENSITIVITY  = 11;
-  static constexpr int COLOR_WHEEL     = 12;
+  static constexpr int DISPLAY         = 1;
+  static constexpr int INTERFACE       = 2;
+  static constexpr int AUDIO           = 3;
+  static constexpr int POWER           = 4;
+  static constexpr int PRESENCE        = 5;
+  static constexpr int SYSTEM          = 6;
+  static constexpr int SYSTEM_INFO     = 7;
+  static constexpr int UPDATE          = 8;
+  static constexpr int CONFIRM_RESTART = 9;
+  static constexpr int CONFIRM_UPDATE  = 10;
+  static constexpr int COLOR_WHEEL     = 11;
 }  // namespace SystemMenuMode
 
 namespace TimeSubpage {
@@ -311,8 +309,9 @@ inline void format_time_hhmm(int hour, int minute, bool is_24h, char *out_buf,
 }
 
 inline bool clock_smooth_sweep_active(bool usb_connected, uint32_t now_ms,
-                                      uint32_t latest_input_ms, uint8_t clock_face) noexcept {
-  if (clock_face == 0U) return false;
+                                      uint32_t latest_input_ms, uint8_t clock_face,
+                                      bool show_seconds = true) noexcept {
+  if (!show_seconds || clock_face == 0U) return false;
   if (usb_connected || LATTER_IS_STATIONARY || !LATTER_HAS_BATTERY) return true;
   return (latest_input_ms != 0U) && ((now_ms - latest_input_ms) < 15000U);
 }

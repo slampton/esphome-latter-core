@@ -40,7 +40,7 @@ Used by both the firmware (`latter_protocol.h`) and Home Assistant until a value
 
 ## 2. Domain Payloads
 
-### `area_context` (`AreaCtxField`, `43` total fields)
+### `area_context` (`AreaCtxField`, `44` total fields)
 
 Active Area state, climate/security/cover summaries, camera/intercom directories, and alert banner.
 
@@ -86,6 +86,7 @@ Active Area state, climate/security/cover summaries, camera/intercom directories
 | `40` | `alert_camera_entity` | `AreaCtxField::ALERT_CAMERA_ENTITY` | `entity_id` | Camera entity ID associated with the active alert or doorbell notification |
 | `41` | `screensaver_photo_url` | `AreaCtxField::SCREENSAVER_PHOTO_URL` | `url` | Signed HTTP URL for the active Photo Frame screensaver image (un-dimmed, darken=1.0); empty when screensaver_style is not Photo Frame or the photo pool is empty |
 | `42` | `area_ambient_light` | `AreaCtxField::AREA_AMBIENT_LIGHT` | `string` | Calibrated active Area ambient light level ('<norm_pct_0_100>|<formatted_lux>', e.g. '57|5.6'); empty when no illuminance sensor is available for the active Area |
+| `43` | `doorbell_reply_phrases` | `AreaCtxField::DOORBELL_REPLY_PHRASES` | `records` | 0x1E-joined ordered doorbell quick reply phrases (up to 6 phrases, max 64 chars each) configured in Latter Studio; empty uses built-in defaults |
 
 ### `active_media` (`MediaField`, `24` total fields)
 
@@ -162,7 +163,7 @@ Upcoming calendar agenda events and next-event headline.
 | `5` | `calendars_meta` | `CalendarField::CALENDARS_META` | `records` | 0x1E-joined entity_id|label|color_idx|can_create|can_delete calendar source records (up to 8; color_idx 0..5, can_create and can_delete 1 or 0) |
 | `6` | `locations_catalog` | `CalendarField::LOCATIONS_CATALOG` | `records` | 0x1E-joined Home Assistant Zone friendly names and recent calendar locations (up to 12) for Add Event location selection |
 
-### `device_prefs` (`DevicePrefsField`, `78` total fields)
+### `device_prefs` (`DevicePrefsField`, `88` total fields)
 
 Authoritative Device preferences, power/sleep policies, audio/wake-word tunables, and UI personalization synced between Latter and NVS.
 
@@ -243,6 +244,16 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `75` | `home_show_weather` | `DevicePrefsField::HOME_SHOW_WEATHER` | `bool` | 1 = show current weather summary text on Home screen, else 0 |
 | `76` | `home_weather_tap_action` | `DevicePrefsField::HOME_WEATHER_TAP_ACTION` | `string` | Action when tapping the weather summary on the Home Screen (Current Weather|5-Day Forecast|None) |
 | `77` | `home_show_battery` | `DevicePrefsField::HOME_SHOW_BATTERY` | `bool` | 1 = show battery indicator on Home screen on battery-powered devices, else 0 |
+| `78` | `settings_access_policy` | `DevicePrefsField::SETTINGS_ACCESS_POLICY` | `string` | On-device Settings access policy (Open|Require PIN|Studio Only) |
+| `79` | `bedtime_mute_wake_word` | `DevicePrefsField::BEDTIME_MUTE_WAKE_WORD` | `bool` | 1 = suppress wake-word listening automatically while Bedtime Mode is active, else 0 |
+| `80` | `notify_wake_policy` | `DevicePrefsField::NOTIFY_WAKE_POLICY` | `string` | Notification display wake policy (Always|Warning & Critical|Critical Only|Never) |
+| `81` | `dnd_allow_critical` | `DevicePrefsField::DND_ALLOW_CRITICAL` | `bool` | 1 = allow critical-priority notifications to bypass Do Not Disturb, else 0 |
+| `82` | `screensaver_brightness` | `DevicePrefsField::SCREENSAVER_BRIGHTNESS` | `u16` | Dedicated screensaver brightness percentage (0 = match active brightness, 5..100 = override %) |
+| `83` | `wallpaper_scrim` | `DevicePrefsField::WALLPAPER_SCRIM` | `string` | Backdrop contrast scrim strength over wallpapers (Light|Medium|Dark) |
+| `84` | `calendar_default_tab` | `DevicePrefsField::CALENDAR_DEFAULT_TAB` | `string` | Default tab opened by the Calendar app (Overview|Day|Week|Month) |
+| `85` | `music_default_tab` | `DevicePrefsField::MUSIC_DEFAULT_TAB` | `string` | Default view opened by the Music app (Now Playing|Library|Queue) |
+| `86` | `camera_hud_timeout` | `DevicePrefsField::CAMERA_HUD_TIMEOUT` | `string` | Auto-hide timeout for the Single camera overlay HUD (3s|6s|10s|Always On) |
+| `87` | `show_clock_seconds` | `DevicePrefsField::SHOW_CLOCK_SECONDS` | `bool` | 1 = show seconds readout/hand on Clock Face, else 0 |
 
 ### `shortcuts` (`ShortcutsField`, `9` total fields)
 
@@ -265,7 +276,7 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `latter_push_v3` | `domain: string`, `payload: string` | Push a revision-guarded Protocol v3 domain payload directly to the bound Device over the ESPHome Native API |
 | `latter_set_beacon_uuid` | `uuid: string` | Provision the System's random 128-bit BLE iBeacon UUID into NVS and restart advertising if active |
 | `latter_factory_reset` | *(none)* | Reset to defaults: erases every saved setting (the whole NVS partition, including the Wi-Fi driver's cached network data and RF calibration) and reboots. Compiled-in Wi-Fi credentials and the API key are kept, so the device rejoins Home Assistant unchanged |
-| `latter_device_command` | `command: string` | Execute a typed Device lifecycle, display, telemetry, security, remote navigation, or volatile showcase command (restart|find_my|activate_screensaver|deactivate_screensaver|wake_screen|screen_off|set_screen_bri:<1..100>|set_profiler_on|set_profiler_off|request_telemetry|set_pin_key:<key_id>:<hex_key>|trigger_va|dismiss_ringing|cancel_timer|reset_stopwatch|nav:<route>|nav_silent:<route>|showcase:<on[:sec]|off|va:<stage>[:profile]|screensaver:<style>|weather:<cond>|clock:<style>|theme:<preset|#RRGGBB>|brightness:<0..100>|timer:<sec|off>|stopwatch:<start|stop|reset>|roll|find_my:<on|off>|alarm:<on|off>|reel[:sec]>) |
+| `latter_device_command` | `command: string` | Execute a typed Device lifecycle, display, telemetry, security, remote navigation, or volatile showcase command (restart|find_my|activate_screensaver|deactivate_screensaver|wake_screen|screen_off|set_screen_bri:<1..100>|set_profiler_on|set_profiler_off|request_telemetry|set_pin_key:<key_id>:<hex_key>|settings_unlock:<ok|denied|locked|no_pin>|trigger_va|dismiss_ringing|cancel_timer|reset_stopwatch|nav:<route>|nav_silent:<route>|showcase:<on[:sec]|off|va:<stage>[:profile]|screensaver:<style>|weather:<cond>|clock:<style>|theme:<preset|#RRGGBB>|brightness:<0..100>|timer:<sec|off>|stopwatch:<start|stop|reset>|roll|find_my:<on|off>|alarm:<on|off>|reel[:sec]>) |
 | `latter_set_slots` | `is_area_slots: bool`, `req_id: int`, `mode: string`, `page: int`, `total_pages: int`, `slots: string` | Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current[\x1fcolor_hex\x1fkelvin]] records; light color_hex is uppercase #RRGGBB and kelvin is integer color_temp_kelvin when active) |
 | `latter_set_music_lyrics` | `req_id: int`, `chunk_index: int`, `chunk_count: int`, `track_key: string`, `synced: bool`, `lines: string` | Push full-track LRC timestamp-synced or plain lyrics (up to 128 lines across multi-chunk frames; lines is 0x1E-joined '<t_ms>\x1f<text>' records where t_ms >= 0 for synced LRC lines and -1 for plain unsynced lines) |
 | `latter_set_calendar_view` | `req_id: int`, `chunk_index: int`, `chunk_count: int`, `window_start: string`, `window_end: string`, `events: string` | Push chunked windowed calendar events (up to 64 events across multi-chunk frames) to the device |
@@ -295,8 +306,9 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `shortcut_action` | `entity_id`, `action`, `code` | Execute an allowlisted Home Assistant entity action from a configured App Dock or Pinned shortcut |
 | `set_device_prefs` | `base_seq`, `changes` | Persist on-device settings edits back to the Device subentry and increment prefs_seq |
 | `timer_alarm_state` | `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, `stopwatch_running`, `stopwatch_paused`, `stopwatch_elapsed_sec` | Report on-device countdown timer, stopwatch, and alarm ringing state transitions to Home Assistant |
+| `verify_settings_pin` | `code` | Verify a wrapped Device/System Security PIN to unlock on-device Settings when settings_access_policy is Require PIN |
 
-## 5. Declarative Device Preferences (`device_pref_specs`, `70` entries)
+## 5. Declarative Device Preferences (`device_pref_specs`, `80` entries)
 
 Pure wire and behavioral preference contracts compiled into `include/latter_protocol.h` (`kPrefContractSpecs`). Studio/HA presentation metadata lives in `ha-latter/custom_components/latter/studio_contract.json`.
 
@@ -341,7 +353,7 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `wake_screen_on_assist` | `switch` | `true` | `0` \| `1` | `display` |
 | `alert_volume` | `number` | `80` | `20..100` (step `5`) | `speaker` |
 | `volume_step_size` | `number` | `5` | `1..10` (step `1`) | `speaker` |
-| `game_sound_effects` | `switch` | `true` | `0` \| `1` | `display` |
+| `game_sound_effects` | `switch` | `true` | `0` \| `1` | `display_speaker` |
 | `ble_beacon_mode` | `select` | `Handheld Only` | `Handheld Only` \| `Handheld + Screen Off` \| `Always` | `beacon_battery` |
 | `weather_sim_condition` | `select` | `Live (Home Assistant)` | `Live (Home Assistant)` \| `Clear Night` \| `Sunny / Clear Day` \| `Partly Cloudy (Day)` \| `Partly Cloudy (Night)` \| `Cloudy / Overcast (Day)` \| `Cloudy / Overcast (Night)` \| `Fog / Mist (Day)` \| `Fog / Mist (Night)` \| `Rainy (Day)` \| `Rainy (Night)` \| `Pouring / Heavy Rain (Day)` \| `Pouring / Heavy Rain (Night)` \| `Snow (Day)` \| `Snow (Night)` \| `Thunderstorm (Day)` \| `Thunderstorm (Night)` \| `Windy (Day)` \| `Windy (Night)` | `display` |
 | `home_clock_tap_action` | `select` | `Time App` | `Time App` \| `Clock Face` \| `None` | `display` |
@@ -372,3 +384,13 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `home_show_weather` | `switch` | `true` | `0` \| `1` | `display` |
 | `home_weather_tap_action` | `select` | `Current Weather` | `Current Weather` \| `5-Day Forecast` \| `None` | `display` |
 | `home_show_battery` | `switch` | `true` | `0` \| `1` | `display_battery` |
+| `settings_access_policy` | `select` | `Open` | `Open` \| `Require PIN` \| `Studio Only` | `display` |
+| `bedtime_mute_wake_word` | `switch` | `false` | `0` \| `1` | `mic` |
+| `notify_wake_policy` | `select` | `Always` | `Always` \| `Warning & Critical` \| `Critical Only` \| `Never` | `display` |
+| `dnd_allow_critical` | `switch` | `true` | `0` \| `1` | `display_or_audio` |
+| `screensaver_brightness` | `number` | `0` | `0..100` (step `5`) | `display` |
+| `wallpaper_scrim` | `select` | `Medium` | `Light` \| `Medium` \| `Dark` | `display` |
+| `calendar_default_tab` | `select` | `Overview` | `Overview` \| `Day` \| `Week` \| `Month` | `display` |
+| `music_default_tab` | `select` | `Now Playing` | `Now Playing` \| `Library` \| `Queue` | `display` |
+| `camera_hud_timeout` | `select` | `6s` | `3s` \| `6s` \| `10s` \| `Always On` | `display` |
+| `show_clock_seconds` | `switch` | `true` | `0` \| `1` | `display` |

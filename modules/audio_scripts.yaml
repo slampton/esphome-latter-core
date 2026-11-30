@@ -68,8 +68,8 @@ esphome:
               });
               id(latter_media_player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_PAUSE).perform();
               const float sv = static_cast<float>(latter_core::persisted_prefs().speaker_volume_pct);
-              if (sv >= 10.0f && sv <= 100.0f) {
-                const float target_v = std::clamp(sv / 100.0f, 0.10f, 1.00f);
+              if (sv >= 0.0f && sv <= 100.0f) {
+                const float target_v = std::clamp(sv / 100.0f, 0.0f, 1.00f);
                 id(latter_media_player).volume = target_v;
                 id(latter_media_player).make_call().set_volume(target_v).perform();
               }

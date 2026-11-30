@@ -54,7 +54,6 @@ namespace CamerasTab {
   static constexpr int GRID     = 0;
   static constexpr int SINGLE   = 1;
   static constexpr int CAROUSEL = 2;
-  static constexpr int SETTINGS = 3;
 }  // namespace CamerasTab
 
 inline constexpr uint8_t kCamCapAudio    = 0x01U;
@@ -199,7 +198,8 @@ enum class MediaPlaybackState : uint8_t {
 
 enum class AlertPriority : uint8_t {
   Normal   = 0,
-  Critical = 1,
+  Warning  = 1,
+  Critical = 2,
 };
 
 enum class UpdateCheckState : uint8_t {
@@ -217,7 +217,9 @@ inline constexpr MediaPlaybackState parse_media_playback_state(std::string_view 
 }
 
 inline constexpr AlertPriority parse_alert_priority(std::string_view sv) noexcept {
-  return (sv == "critical") ? AlertPriority::Critical : AlertPriority::Normal;
+  if (sv == "critical") return AlertPriority::Critical;
+  if (sv == "warning") return AlertPriority::Warning;
+  return AlertPriority::Normal;
 }
 
 struct LinkState {

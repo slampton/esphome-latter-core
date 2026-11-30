@@ -176,45 +176,31 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
 
   if (rs.nav.gui_page == PageId::SYSTEM) {
     const int mode = rs.nav.system_menu_mode;
-    if (mode == SystemMenuMode::SLEEP_WAKE || mode == SystemMenuMode::DISPLAY ||
-        mode == SystemMenuMode::SYSTEM_INFO) {
+    if (mode == SystemMenuMode::DISPLAY || mode == SystemMenuMode::INTERFACE ||
+        mode == SystemMenuMode::AUDIO || mode == SystemMenuMode::POWER ||
+        mode == SystemMenuMode::PRESENCE || mode == SystemMenuMode::SYSTEM) {
       if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         back_to_sys_root();
       }
       return true;
     }
-    if (mode == SystemMenuMode::ACTIONS) {
-      if (wid == WidgetId::BACK_BUTTON) {
-        if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) back_to_sys_root();
-        return true;
-      }
-      if (wid == WidgetId::SYS_SECONDARY_BTN) {
-        if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-          rs.nav.system_menu_mode = SystemMenuMode::CONFIRM_RESTART;
-          mark_dirty_full();
-          rt.schedule_disp();
+    if (mode == SystemMenuMode::SYSTEM_INFO) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto pol = prefs.settings_access_policy_enum();
+        const bool locked_to_info =
+            (pol == SettingsAccessPolicy::StudioOnly) ||
+            (pol == SettingsAccessPolicy::RequirePin && !rs.nav.settings_pin_unlocked);
+        if (locked_to_info) {
+          rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+          if (!TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) {
+            touch_engine().navigate_home(now_ms);
+          }
+          return true;
         }
-        return true;
-      }
-      if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + 5 &&
-          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int slot = hit->param;
-        if (slot == 0) {
-          rt.cmd(UiHostCmd::TRIGGER_SCREENSAVER_NOW);
-        } else if (slot == 1) {
-#if LATTER_HAS_BATTERY
-          rt.cmd(UiHostCmd::START_HIBERNATION_COUNTDOWN);
-#else
-          rt.cmd(UiHostCmd::TURN_SCREEN_OFF);
-#endif
-        } else if (slot == 2) {
-          rs.nav.system_menu_mode = SystemMenuMode::UPDATE;
-          mark_dirty_full();
-          rt.schedule_disp();
-        } else if (slot == 3) {
-          rt.sw_toggle(UiSwitchId::BLE_AREA_BEACON);
-          rt.schedule_disp();
-        }
+        if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) return true;
+        rs.nav.system_menu_mode = SystemMenuMode::SYSTEM;
+        mark_dirty_full();
+        rt.schedule_disp();
       }
       return true;
     }
@@ -224,7 +210,10 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
     if (mode == SystemMenuMode::UPDATE) {
       if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         rs.nav.update_check_state = 0;
-        back_to_sys_root();
+        if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) return true;
+        rs.nav.system_menu_mode = SystemMenuMode::SYSTEM;
+        mark_dirty_full();
+        rt.schedule_disp();
         return true;
       }
       if (wid == WidgetId::SYS_PRIMARY_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
@@ -240,111 +229,6 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
           rt.cmd(UiHostCmd::CHECK_FIRMWARE_UPDATE);
           rt.schedule_disp();
         }
-      }
-      return true;
-    }
-    if (mode == SystemMenuMode::SOUND) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        back_to_sys_root();
-        return true;
-      }
-      if (wid == WidgetId::SYS_VOL_SLIDER) return true;
-      if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + 5) {
-        const int slot = hit->param;
-        if (slot == 1 && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-          const float cur_a_f = rt.num_val(UiNumberId::ALERT_VOLUME);
-          const int cur_a = (std::isnan(cur_a_f) || cur_a_f < 20.0f) ? 70 : static_cast<int>(std::round(cur_a_f));
-          const int nxt_a = static_cast<int>(step_wrap_range(static_cast<float>(cur_a), 10.0f, 50.0f, 100.0f));
-          rt.set_num_val(UiNumberId::ALERT_VOLUME, static_cast<float>(nxt_a));
-          rt.schedule_disp();
-        } else if (slot == 2 && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-          const int cur_sz = static_cast<int>(std::round(rt.num_val(UiNumberId::VOLUME_STEP_SIZE)));
-          const int nxt_sz = (cur_sz < 5) ? 5 : ((cur_sz < 10) ? 10 : 2);
-          rt.set_num_val(UiNumberId::VOLUME_STEP_SIZE, static_cast<float>(nxt_sz));
-          rt.schedule_disp();
-        } else if (slot == 3 && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-          rt.sw_toggle(UiSwitchId::GAME_SOUND);
-          rt.schedule_disp();
-        }
-      }
-      return true;
-    }
-    if (mode == SystemMenuMode::MUSIC) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        back_to_sys_root();
-        return true;
-      }
-      const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
-      const int max_pg = std::max(1, (6 + per_pg - 1) / per_pg);
-      if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
-          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        rs.music.settings_page = std::clamp(
-            rs.music.settings_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 1, max_pg);
-        mark_dirty_full();
-        rt.schedule_disp();
-        return true;
-      }
-      if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
-          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        cycle_music_pref_slot(rt, hit->param);
-        rt.schedule_disp();
-      }
-      return true;
-    }
-    if (mode == SystemMenuMode::VOICE) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        back_to_sys_root();
-        return true;
-      }
-      if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + 5 &&
-          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int slot = hit->param;
-        if (slot == 0) {
-          rt.set_select_opt(UiSelectId::VA_WAKE_WORD_MODE,
-                            cycle_option(rt.select_opt(UiSelectId::VA_WAKE_WORD_MODE),
-                                         {"Docked Only", "Always On", "Disabled"}));
-          rt.schedule_disp();
-        } else if (slot == 1) {
-          if (rt.select_opt(UiSelectId::VA_WAKE_WORD_MODE) != "Disabled") {
-            rt.cmd(UiHostCmd::CYCLE_PRIMARY_WAKE_WORD);
-            rt.schedule_disp();
-          }
-        } else if (slot == 2) {
-          if (rt.select_opt(UiSelectId::VA_WAKE_WORD_MODE) != "Disabled") {
-            rs.nav.system_menu_mode = SystemMenuMode::WW_SENSITIVITY;
-            mark_dirty_full();
-            rt.schedule_disp();
-          }
-        } else if (slot == 3) {
-          rt.set_select_opt(UiSelectId::VA_VISUAL_PROFILE,
-                            cycle_option(rt.select_opt(UiSelectId::VA_VISUAL_PROFILE),
-                                         {"Nebula", "Solaris", "Rings", "Light Bar", "Dot Wave"}));
-          rt.schedule_disp();
-        } else if (slot == 4) {
-          rt.sw_toggle(UiSwitchId::VA_WAKE_SCREEN);
-          rt.schedule_disp();
-        }
-      }
-      return true;
-    }
-    if (mode == SystemMenuMode::WW_SENSITIVITY) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        rs.nav.system_menu_mode = SystemMenuMode::VOICE;
-        mark_dirty_full();
-        rt.schedule_disp();
-        return true;
-      }
-      if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + 5 &&
-          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int slot = std::clamp(static_cast<int>(hit->param), 0, 4);
-        static constexpr UiSelectId kSensIds[5] = {
-            UiSelectId::WW_SENS_OKAY_NABU, UiSelectId::WW_SENS_HEY_LUNA,
-            UiSelectId::WW_SENS_HEY_JARVIS, UiSelectId::WW_SENS_HEY_MYCROFT,
-            UiSelectId::WW_SENS_ALEXA};
-        rt.set_select_opt(kSensIds[slot],
-                          cycle_option(rt.select_opt(kSensIds[slot]),
-                                       {"Slightly sensitive", "Moderately sensitive", "Very sensitive"}));
-        rt.schedule_disp();
       }
       return true;
     }
@@ -574,7 +458,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
 
   if (rs.nav.gui_page == PageId::SYSTEM) {
     const int mode = rs.nav.system_menu_mode;
-    if (!rs.nav.menu_scroll_active && mode == 0) {
+    if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::DASHBOARD) {
       const int total_pages = std::max(1, system_dashboard_page_count());
       if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
@@ -592,30 +476,49 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         }
       } else if (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int item_idx = hit->param;
-        if (item_idx == 0) { rs.nav.system_menu_mode = SystemMenuMode::DISPLAY; rs.nav.display_menu_page = 1; }
-        else if (item_idx == 1) { rs.nav.system_menu_mode = SystemMenuMode::SLEEP_WAKE; rs.nav.sleep_menu_page = 1; }
-        else if (item_idx == 2) { rs.nav.system_menu_mode = SystemMenuMode::SOUND; }
-        else if (item_idx == 3) { rs.nav.system_menu_mode = SystemMenuMode::VOICE; }
-        else if (item_idx == 4) { rs.nav.system_menu_mode = SystemMenuMode::MUSIC; rs.music.settings_page = 1; }
-        else if (item_idx == 5 && prefs.home_screen_enabled) {
-          rs.nav.gui_page = PageId::HOME;
-          rs.nav.home_subpage = 1;
-          rs.nav.home_settings_page = 1;
+        const auto route = static_cast<RouteId>(static_cast<uint8_t>(hit->param));
+        switch (route) {
+          case RouteId::SETTINGS_DISPLAY:
+            rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
+            rs.nav.display_menu_page = 1;
+            break;
+          case RouteId::SETTINGS_INTERFACE:
+            rs.nav.system_menu_mode = SystemMenuMode::INTERFACE;
+            break;
+          case RouteId::SETTINGS_AUDIO:
+            rs.nav.system_menu_mode = SystemMenuMode::AUDIO;
+            break;
+          case RouteId::SETTINGS_POWER:
+            rs.nav.system_menu_mode = SystemMenuMode::POWER;
+            rs.nav.power_menu_page = 1;
+            break;
+          case RouteId::SETTINGS_PRESENCE:
+            rs.nav.system_menu_mode = SystemMenuMode::PRESENCE;
+            break;
+          case RouteId::SETTINGS_SYSTEM:
+            rs.nav.system_menu_mode = SystemMenuMode::SYSTEM;
+            break;
+          default:
+            break;
         }
-        else if (item_idx == 6) { rs.nav.system_menu_mode = SystemMenuMode::ACTIONS; }
-        else if (item_idx == 7) { rs.nav.system_menu_mode = SystemMenuMode::SYSTEM_INFO; }
         mark_dirty_full();
         rt_.schedule_disp();
       }
     } else if (!rs.nav.menu_scroll_active &&
-               (mode == SystemMenuMode::SLEEP_WAKE || mode == SystemMenuMode::DISPLAY)) {
+               (mode == SystemMenuMode::DISPLAY || mode == SystemMenuMode::POWER)) {
       const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
-      const int cur_pg = (mode == SystemMenuMode::SLEEP_WAKE) ? rs.nav.sleep_menu_page : rs.nav.display_menu_page;
+      const int cur_pg = (mode == SystemMenuMode::POWER) ? rs.nav.power_menu_page : rs.nav.display_menu_page;
       if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int max_pg = (mode == SystemMenuMode::SLEEP_WAKE) ? std::max(1, (10 + per_pg - 1) / per_pg)
-                                                                : std::max(1, (11 + per_pg - 1) / per_pg);
+        int total_rows = 0;
+        if (mode == SystemMenuMode::POWER) {
+          SysPowerRowId p_rows[6]{};
+          total_rows = collect_system_power_rows(p_rows);
+        } else {
+          SysDisplayRowId d_rows[6]{};
+          total_rows = collect_system_display_rows(prefs, d_rows);
+        }
+        const int max_pg = std::max(1, (total_rows + per_pg - 1) / per_pg);
         const int target_pg = (wid == WidgetId::CHEVRON_DOWN)
                                   ? std::min(max_pg, cur_pg + 1)
                                   : std::max(1, cur_pg - 1);
@@ -625,54 +528,47 @@ bool TouchGestureEngine::handle_tap_system_tools_(
           rs.nav.menu_scroll_target_page = target_pg;
           rt_.cmd(UiHostCmd::MENU_SCROLL_TRANSITION);
         }
-      } else if (mode == SystemMenuMode::SLEEP_WAKE &&
+      } else if (mode == SystemMenuMode::POWER &&
                  wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int idx = hit->param;
-        if (idx == 0) {
+        const auto row_id = static_cast<SysPowerRowId>(hit->param);
+        switch (row_id) {
+          case SysPowerRowId::PICKUP_WAKE:
 #if LATTER_HAS_IMU
-          rt_.set_select_opt(UiSelectId::PICKUP_WAKE_MODE,
-                             cycle_option(rt_.select_opt(UiSelectId::PICKUP_WAKE_MODE),
-                                          {"Always On", "Docked Only", "Disabled"}));
+            rt_.set_select_opt(UiSelectId::PICKUP_WAKE_MODE,
+                               cycle_option(rt_.select_opt(UiSelectId::PICKUP_WAKE_MODE),
+                                            {"Always On", "Docked Only", "Disabled"}));
 #endif
-        } else if (idx == 1) {
-          rt_.set_select_opt(UiSelectId::TAP_WAKE_MODE,
-                             cycle_option(rt_.select_opt(UiSelectId::TAP_WAKE_MODE),
-                                          {"Single Tap", "Double Tap", "Docked Only", "Disabled"}));
-        } else if (idx == 2) {
+            break;
+          case SysPowerRowId::TAP_WAKE:
+            rt_.set_select_opt(UiSelectId::TAP_WAKE_MODE,
+                               cycle_option(rt_.select_opt(UiSelectId::TAP_WAKE_MODE),
+                                            {"Single Tap", "Double Tap", "Docked Only", "Disabled"}));
+            break;
+          case SysPowerRowId::BATTERY_TIMEOUT:
 #if LATTER_HAS_BATTERY
-          rt_.set_select_opt(UiSelectId::DISPLAY_OFF_TIMEOUT,
-                             cycle_option(rt_.select_opt(UiSelectId::DISPLAY_OFF_TIMEOUT),
-                                          {"10s", "15s", "30s", "1 min", "2 min", "Never"}));
+            rt_.set_select_opt(UiSelectId::DISPLAY_OFF_TIMEOUT,
+                               cycle_option(rt_.select_opt(UiSelectId::DISPLAY_OFF_TIMEOUT),
+                                            {"10s", "15s", "30s", "1 min", "2 min", "Never"}));
 #endif
-        } else if (idx == 3) {
-          rt_.set_select_opt(UiSelectId::SCREENSAVER_MODE,
-                             cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_MODE),
-                                          {"Docked Only", "Always", "Never"}));
-        } else if (idx == 4 && rt_.select_opt(UiSelectId::SCREENSAVER_MODE) != "Never") {
-          rt_.set_select_opt(UiSelectId::SCREENSAVER_STYLE,
-                             cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_STYLE),
-                                          {"Ambient Clock", "Photo Frame", "Aurora",
-                                           "Starfield", "Digital Rain", "Fireworks"}));
-        } else if (idx == 5) {
-          rt_.set_select_opt(UiSelectId::SCREENSAVER_DOCKED_TIMEOUT,
-                             cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_DOCKED_TIMEOUT),
-                                          {"10s", "15s", "30s", "1 min", "2 min", "5 min", "Never"}));
-        } else if (idx == 6) {
+            break;
+          case SysPowerRowId::DOCKED_TIMEOUT:
+            rt_.set_select_opt(UiSelectId::SCREENSAVER_DOCKED_TIMEOUT,
+                               cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_DOCKED_TIMEOUT),
+                                            {"10s", "15s", "30s", "1 min", "2 min", "5 min", "Never"}));
+            break;
+          case SysPowerRowId::HIBERNATE:
 #if LATTER_HAS_BATTERY
-          rt_.set_select_opt(UiSelectId::HIBERNATE_TIMEOUT_MODE,
-                             cycle_option(rt_.select_opt(UiSelectId::HIBERNATE_TIMEOUT_MODE),
-                                          {"5 min", "10 min", "15 min", "30 min", "Disabled"}));
+            rt_.set_select_opt(UiSelectId::HIBERNATE_TIMEOUT_MODE,
+                               cycle_option(rt_.select_opt(UiSelectId::HIBERNATE_TIMEOUT_MODE),
+                                            {"5 min", "10 min", "15 min", "30 min", "Disabled"}));
 #endif
-        } else if (idx == 7) {
-          rs.nav.ambient_bri_override_pct = -1;
-          rt_.sw_toggle(UiSwitchId::BEDTIME_MODE);
-        } else if (idx == 8) {
-          rt_.set_select_opt(UiSelectId::BEDTIME_DISPLAY,
-                             cycle_option(rt_.select_opt(UiSelectId::BEDTIME_DISPLAY),
-                                          {"Screen Off", "Ambient Clock"}));
-        } else if (idx == 9) {
-          rt_.sw_toggle(UiSwitchId::DO_NOT_DISTURB);
+            break;
+          case SysPowerRowId::BEDTIME_SCREEN:
+            rt_.set_select_opt(UiSelectId::BEDTIME_DISPLAY,
+                               cycle_option(rt_.select_opt(UiSelectId::BEDTIME_DISPLAY),
+                                            {"Screen Off", "Ambient Clock"}));
+            break;
         }
         rt_.schedule_disp();
       } else if (mode == SystemMenuMode::DISPLAY && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
@@ -681,97 +577,179 @@ bool TouchGestureEngine::handle_tap_system_tools_(
           mark_dirty_full();
           rt_.schedule_disp();
         } else if (wid == WidgetId::SYS_BRI_SLIDER) {
-          UiNumberId nid = UiNumberId::MANUAL_BRIGHTNESS;
-          if (TouchGestureEngine::resolve_sys_bri_slider_id_(
-                  hit->param, rt_.select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE), nid)) {
+          const auto bri = resolve_active_brightness_target(
+              prefs, weather_state().sun_state, rt_.time_valid,
+              rt_.time_valid ? rt_.time_hour : 12,
+              area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+          if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
+              bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
+            rs.nav.ambient_bri_override_pct = static_cast<int8_t>(
+                step_brightness_tap_10pct(static_cast<int>(bri.pct)));
+          } else {
+            const UiNumberId nid = TouchGestureEngine::brightness_number_id_for_kind_(bri.kind);
             const int cur_pct = static_cast<int>(std::lround(rt_.num_val(nid)));
             rt_.set_num_val(nid, static_cast<float>(step_brightness_tap_10pct(cur_pct)));
-            rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
-            rt_.schedule_disp();
           }
+          rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+          rt_.schedule_disp();
         } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots) {
-          const int item_idx = hit->param;
-          const std::string_view ab = rt_.select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE);
-          if (item_idx == 0) {
-            if (prefs.home_screen_enabled) {
-              rt_.set_select_opt(UiSelectId::DEFAULT_START_APP,
-                                 cycle_option(rt_.select_opt(UiSelectId::DEFAULT_START_APP),
-                                              {"Home", "Pinned", "Time App", "Calendar", "Clock Face",
-                                               "Media", "Home Hub", "Area Controls", "Remote",
-                                               "Weather", "Cameras", "Games", "Tools"}));
-            } else {
-              rt_.set_select_opt(UiSelectId::DEFAULT_START_APP,
-                                 cycle_option(rt_.select_opt(UiSelectId::DEFAULT_START_APP),
-                                              {"Pinned", "Time App", "Calendar", "Clock Face",
-                                               "Media", "Home Hub", "Area Controls", "Remote",
-                                               "Weather", "Cameras", "Games", "Tools"}));
+          const auto row_id = static_cast<SysDisplayRowId>(hit->param);
+          switch (row_id) {
+            case SysDisplayRowId::AUTO_BRIGHT: {
+              const std::string next_m = cycle_option(
+                  rt_.select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE),
+                  {"Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"});
+              rs.nav.ambient_bri_override_pct = -1;
+              rt_.set_select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE, next_m, true);
+              rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+              break;
             }
-          } else if (item_idx == 1) {
-#if LATTER_ROUND_DISPLAY
-            const std::string next_cf = cycle_option(
-                rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE),
-                {"Minimal Digital", "Modern Analog", "Hybrid Digital"});
-#else
-            const std::string next_cf = cycle_option(
-                rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE),
-                {"Minimal Digital", "Hybrid Digital"});
-#endif
-            rt_.set_select_opt(UiSelectId::CLOCK_FACE_STYLE, next_cf);
-          } else if (item_idx == 2) {
-            rt_.set_select_opt(UiSelectId::TIME_FORMAT,
-                               prefs.is_24h_format ? "12-Hour (AM/PM)" : "24-Hour");
-          } else if (item_idx == 3) {
-            const std::string next_pal = cycle_option(
-                rt_.select_opt(UiSelectId::THEME_PALETTE),
-                {"Steel Blue", "Pink", "Blue", "Green", "Custom"});
-            rt_.set_select_opt(UiSelectId::THEME_PALETTE, next_pal);
-            if (next_pal == "Custom") {
-              rs.nav.system_menu_mode = SystemMenuMode::COLOR_WHEEL;
+            case SysDisplayRowId::BRIGHTNESS:
+              break;
+            case SysDisplayRowId::COLOR: {
+              const std::string next_pal = cycle_option(
+                  rt_.select_opt(UiSelectId::THEME_PALETTE),
+                  {"Steel Blue", "Pink", "Blue", "Green", "Custom"});
+              rt_.set_select_opt(UiSelectId::THEME_PALETTE, next_pal);
+              if (next_pal == "Custom") {
+                rs.nav.system_menu_mode = SystemMenuMode::COLOR_WHEEL;
+                mark_dirty_full();
+              }
+              break;
+            }
+            case SysDisplayRowId::GLASS_STYLE: {
+              const std::string next_gs = cycle_option(
+                  rt_.select_opt(UiSelectId::GLASS_STYLE),
+                  {"Auto", "Clear", "Dark"});
+              rt_.set_select_opt(UiSelectId::GLASS_STYLE, next_gs);
               mark_dirty_full();
+              break;
             }
-          } else if (item_idx == 4) {
-            const std::string next_gs = cycle_option(
-                rt_.select_opt(UiSelectId::GLASS_STYLE),
-                {"Auto", "Clear", "Dark"});
-            rt_.set_select_opt(UiSelectId::GLASS_STYLE, next_gs);
-            mark_dirty_full();
-          } else if (item_idx == 5) {
-            const std::string next_m =
-                cycle_option(ab, {"Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"});
-            rs.nav.ambient_bri_override_pct = -1;
-            rt_.set_select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE, next_m, true);
-            rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
-          } else if (item_idx == 7 && ab == "Time Schedule") {
-            const int dh = static_cast<int>(rt_.num_val(UiNumberId::DAY_START_HOUR));
-            const int nh = static_cast<int>(rt_.num_val(UiNumberId::NIGHT_START_HOUR));
-            int nxt_dh = 7, nxt_nh = 22;
-            if (dh == 7 && nh == 22) { nxt_dh = 6; nxt_nh = 23; }
-            else if (dh == 6 && nh == 23) { nxt_dh = 8; nxt_nh = 22; }
-            else if (dh == 8 && nh == 22) { nxt_dh = 7; nxt_nh = 21; }
-            rt_.set_num_val(UiNumberId::DAY_START_HOUR, static_cast<float>(nxt_dh));
-            rt_.set_num_val(UiNumberId::NIGHT_START_HOUR, static_cast<float>(nxt_nh));
-            rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
-          } else if (item_idx == 10) {
-            rt_.sw_toggle(UiSwitchId::SCREENSAVER_PHOTO_CLOCK);
+            case SysDisplayRowId::SAVER_MODE: {
+              rt_.set_select_opt(UiSelectId::SCREENSAVER_MODE,
+                                 cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_MODE),
+                                              {"Docked Only", "Always", "Never"}));
+              SysDisplayRowId d_rows[6]{};
+              const int new_rows = collect_system_display_rows(persisted_prefs(), d_rows);
+              const int new_max_pg = std::max(1, (new_rows + per_pg - 1) / per_pg);
+              rs.nav.display_menu_page = std::clamp(rs.nav.display_menu_page, 1, new_max_pg);
+              mark_dirty_full();
+              break;
+            }
+            case SysDisplayRowId::SAVER_STYLE:
+              if (rt_.select_opt(UiSelectId::SCREENSAVER_MODE) != "Never") {
+                rt_.set_select_opt(UiSelectId::SCREENSAVER_STYLE,
+                                   cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_STYLE),
+                                                {"Ambient Clock", "Photo Frame", "Aurora",
+                                                 "Starfield", "Digital Rain", "Fireworks"}));
+              }
+              break;
           }
           rt_.schedule_disp();
         }
       }
-    } else if (!rs.nav.menu_scroll_active && (mode == 4 || mode == 6)) {
+    } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::INTERFACE &&
+               wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const int slot = hit->param;
+      if (slot == 0) {
+        rt_.set_select_opt(UiSelectId::TIME_FORMAT,
+                           prefs.is_24h_format ? "12-Hour (AM/PM)" : "24-Hour");
+      } else if (slot == 1) {
+#if LATTER_ROUND_DISPLAY
+        const std::string next_cf = cycle_option(
+            rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE),
+            {"Minimal Digital", "Modern Analog", "Hybrid Digital"});
+#else
+        const std::string next_cf = cycle_option(
+            rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE),
+            {"Minimal Digital", "Hybrid Digital"});
+#endif
+        rt_.set_select_opt(UiSelectId::CLOCK_FACE_STYLE, next_cf);
+      } else if (slot == 2) {
+        rt_.sw_toggle(UiSwitchId::HOME_WEATHER_BG);
+      } else if (slot == 3) {
+        rt_.set_select_opt(UiSelectId::MUSIC_AUTO_OPEN,
+                           cycle_option(rt_.select_opt(UiSelectId::MUSIC_AUTO_OPEN),
+                                        {"Now Playing", "Lyrics", "Off"}));
+      }
+      rt_.schedule_disp();
+    } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::AUDIO) {
+      if (wid == WidgetId::SYS_ALERT_VOL_SLIDER &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const float cur_a_f = rt_.num_val(UiNumberId::ALERT_VOLUME);
+        const int cur_a = (std::isnan(cur_a_f) || cur_a_f < 20.0f) ? 70 : static_cast<int>(std::round(cur_a_f));
+        const int nxt_a = static_cast<int>(step_wrap_range(static_cast<float>(cur_a), 10.0f, 20.0f, 100.0f));
+        rt_.set_num_val(UiNumberId::ALERT_VOLUME, static_cast<float>(nxt_a));
+        rt_.schedule_disp();
+      } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto row_id = static_cast<SysAudioRowId>(hit->param);
+        switch (row_id) {
+          case SysAudioRowId::WAKE_MODE:
+            rt_.set_select_opt(UiSelectId::VA_WAKE_WORD_MODE,
+                               cycle_option(rt_.select_opt(UiSelectId::VA_WAKE_WORD_MODE),
+                                            {"Docked Only", "Always On", "Disabled"}));
+            break;
+          case SysAudioRowId::WAKE_WORD:
+            if (rt_.select_opt(UiSelectId::VA_WAKE_WORD_MODE) != "Disabled") {
+              rt_.cmd(UiHostCmd::CYCLE_PRIMARY_WAKE_WORD);
+            }
+            break;
+          case SysAudioRowId::ALERT_VOL:
+            break;
+          case SysAudioRowId::WAKE_SCREEN:
+            rt_.sw_toggle(UiSwitchId::VA_WAKE_SCREEN);
+            break;
+        }
+        rt_.schedule_disp();
+      }
+    } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::PRESENCE &&
+               wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const int slot = hit->param;
+      if (slot == 0) {
+        rt_.sw_toggle(UiSwitchId::BLE_AREA_BEACON);
+      } else if (slot == 1 && rt_.sw_state(UiSwitchId::BLE_AREA_BEACON)) {
+#if LATTER_HAS_BATTERY
+        const size_t next_i = (static_cast<size_t>(prefs.ble_beacon_mode) + 1U) % kPrefOptsBleBeaconMode.size();
+        rt_.set_select_opt(UiSelectId::BLE_BEACON_MODE, kPrefOptsBleBeaconMode[next_i]);
+#endif
+      }
+      rt_.schedule_disp();
+    } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::SYSTEM) {
+      if (wid == WidgetId::SYS_SECONDARY_BTN &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.system_menu_mode = SystemMenuMode::CONFIRM_RESTART;
+        mark_dirty_full();
+        rt_.schedule_disp();
+      } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int slot = hit->param;
+        if (slot == 0) {
+          rs.nav.system_menu_mode = SystemMenuMode::SYSTEM_INFO;
+          mark_dirty_full();
+          rt_.schedule_disp();
+        } else if (slot == 1) {
+          rs.nav.system_menu_mode = SystemMenuMode::UPDATE;
+          rs.nav.update_check_state = 0;
+          mark_dirty_full();
+          rt_.schedule_disp();
+        }
+      }
+    } else if (!rs.nav.menu_scroll_active &&
+               (mode == SystemMenuMode::CONFIRM_RESTART || mode == SystemMenuMode::CONFIRM_UPDATE)) {
       if (wid == WidgetId::CONFIRM_CANCEL && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        rs.nav.system_menu_mode = (mode == 4) ? 3 : 5;
+        rs.nav.system_menu_mode = (mode == SystemMenuMode::CONFIRM_RESTART)
+                                      ? SystemMenuMode::SYSTEM
+                                      : SystemMenuMode::UPDATE;
         mark_dirty_full();
         rt_.schedule_disp();
       } else if (wid == WidgetId::CONFIRM_ACCEPT && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        rt_.cmd((mode == 4) ? UiHostCmd::RESTART_DEVICE : UiHostCmd::TRIGGER_FIRMWARE_UPDATE);
+        rt_.cmd((mode == SystemMenuMode::CONFIRM_RESTART)
+                    ? UiHostCmd::RESTART_DEVICE
+                    : UiHostCmd::TRIGGER_FIRMWARE_UPDATE);
       }
-    } else if (mode == 7 && wid == WidgetId::SYS_VOL_SLIDER &&
-               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      const float new_vol = step_wrap_range(rt_.local_mp_volume, 0.10f, 0.10f, 1.00f);
-      rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, std::round(new_vol * 100.0f));
-      int vy0 = 0, vy1 = SCREEN_H - 1;
-      system_sound_vol_dirty_band(vy0, vy1);
-      rt_.schedule_band_disp(vy0, vy1);
     }
     return true;
   }

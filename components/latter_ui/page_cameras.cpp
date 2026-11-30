@@ -71,10 +71,8 @@ void draw_cameras_mode_icon(Rgb565Surface &it, int global_idx,
     ui::draw_icon_grid_2x2(it, bx, by, icon_r, fg_col, shadow);
   } else if (global_idx == CamerasTab::SINGLE) {
     ui::draw_icon_camera(it, bx, by, icon_r, fg_col, shadow);
-  } else if (global_idx == CamerasTab::CAROUSEL) {
-    ui::draw_icon_carousel(it, bx, by, icon_r, fg_col, shadow);
   } else {
-    ui::draw_icon_gear(it, bx, by, icon_r, fg_col, shadow);
+    ui::draw_icon_carousel(it, bx, by, icon_r, fg_col, shadow);
   }
 }
 
@@ -89,14 +87,14 @@ void draw_cam_chev_right(Rgb565Surface &it, int cx, int cy, int r,
 }
 
 void render_cameras_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx, int active_tab) {
-  ui::mode_bar(it, ctx.cx, 4, std::clamp(active_tab, 0, 3), 0,
+  ui::mode_bar(it, ctx.cx, 3, std::clamp(active_tab, 0, 2), 0,
                ctx.theme_primary, ctx.col_white, draw_cameras_mode_icon);
 }
 
 void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ctx,
                                      const CameraRecord *cam) {
   const auto &ly = layout();
-  const auto &rs = runtime_state();
+  auto &rs = runtime_state();
 
   render_page_header(it, ctx.cx, "QUICK REPLY", ctx.font_small);
   if (!rs.intercom.cam_intercom_status.empty() &&
@@ -104,26 +102,40 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
     render_sub_header(it, ctx.cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.theme_secondary);
   }
 
+  std::vector<std::string> replies;
+  const int reply_cnt = parse_doorbell_reply_phrases(area_ctx_state().doorbell_reply_phrases, replies);
   const bool can_unlock = (cam != nullptr) && cam->has_unlock();
-  static constexpr const char *kReplies[3] = {
-      "On my way!",
-      "Leave it at the door.",
-      "One moment, please!",
-  };
+  const int total_rows = reply_cnt + (can_unlock ? 1 : 0);
+  constexpr int per_pg = 5;
+  const int total_pages = std::max(1, (total_rows + per_pg - 1) / per_pg);
+  rs.cameras.settings_page = std::clamp(rs.cameras.settings_page, 0, total_pages - 1);
+  const int start_i = rs.cameras.settings_page * per_pg;
+  const int vis_cnt = std::min(per_pg, std::max(0, total_rows - start_i));
+  const int bounce_y = edge_bounce().offset_px(PageId::CAMERAS, GestureAxisLock::Vertical,
+                                               ctx.now_ms, LATTER_PANEL_PPI);
+
   // D-072: Standard slot5_* list geometry (list_card_w x slot5_h, slot5_stride)
-  for (int i = 0; i < 3; ++i) {
-    ui::list_row(it, ctx.cx, ly.slot5_y(i), ly.list_card_w, ly.slot5_h, kReplies[i], nullptr,
-                 ui::chrome_card_bg_off(), ui::chrome_card_brd_on(),
-                 ctx.col_white, ctx.col_slate, ctx.font_small,
-                 static_cast<uint16_t>(WidgetId::CAM_REPLY_BASE + i),
-                 kHitTap | kHitFocusSlot, static_cast<int16_t>(i));
+  for (int slot = 0; slot < vis_cnt; ++slot) {
+    const int idx = start_i + slot;
+    const int y = ly.slot5_y(slot) + bounce_y;
+    if (idx < reply_cnt) {
+      ui::list_row(it, ctx.cx, y, ly.list_card_w, ly.slot5_h, replies[static_cast<size_t>(idx)].c_str(), nullptr,
+                   ui::chrome_card_bg_off(), ui::chrome_card_brd_on(),
+                   ctx.col_white, ctx.col_slate, ctx.font_small,
+                   static_cast<uint16_t>(WidgetId::CAM_REPLY_BASE + slot),
+                   kHitTap | kHitFocusSlot, static_cast<int16_t>(idx));
+    } else if (can_unlock) {
+      const char *lbl = cam->unlock_is_lock() ? "Unlock Door" : "Open Garage";
+      ui::list_row(it, ctx.cx, y, ly.list_card_w, ly.slot5_h, lbl, nullptr,
+                   ui::chrome_card_bg_on(), ctx.col_gold,
+                   ctx.col_white, ctx.col_slate, ctx.font_small,
+                   WidgetId::CAM_UNLOCK_BTN, kHitTap | kHitFocusSlot, 0);
+    }
   }
-  if (can_unlock) {
-    const char *lbl = cam->unlock_is_lock() ? "Unlock Door" : "Open Garage";
-    ui::list_row(it, ctx.cx, ly.slot5_y(3), ly.list_card_w, ly.slot5_h, lbl, nullptr,
-                 ui::chrome_card_bg_on(), ctx.col_gold,
-                 ctx.col_white, ctx.col_slate, ctx.font_small,
-                 WidgetId::CAM_UNLOCK_BTN, kHitTap | kHitFocusSlot, 0);
+  if (total_pages > 1) {
+    render_vertical_page_pips(it, rs.cameras.settings_page > 0,
+                              rs.cameras.settings_page + 1 < total_pages,
+                              ctx.col_bg, ctx.theme_secondary);
   }
 
   render_back_button(it, ctx.cx, ctx.font_small, ly.back_y);
@@ -474,55 +486,6 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   render_cameras_mode_bar(it, ctx, CamerasTab::CAROUSEL);
 }
 
-void render_cameras_settings_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
-  const auto &ly = layout();
-  const auto &prefs = persisted_prefs();
-
-  render_page_header(it, ctx.cx, "CAMERA SETTINGS", ctx.font_small);
-
-  char labels[5][44]{};
-  int ids[5]{};
-  int row_cnt = 0;
-  std::snprintf(labels[row_cnt], sizeof(labels[row_cnt]), "Default View: %s", pref_camera_default_view_cstr(prefs));
-  ids[row_cnt++] = 0;
-  std::snprintf(labels[row_cnt], sizeof(labels[row_cnt]), "Carousel: %s", pref_camera_carousel_interval_cstr(prefs));
-  ids[row_cnt++] = 1;
-  std::snprintf(labels[row_cnt], sizeof(labels[row_cnt]), "Framing: %s", pref_camera_framing_cstr(prefs));
-  ids[row_cnt++] = 2;
-  std::snprintf(labels[row_cnt], sizeof(labels[row_cnt]), "Stream: %s", pref_camera_stream_mode_cstr(prefs));
-  ids[row_cnt++] = 3;
-#if LATTER_HAS_HW_JPEG
-  std::snprintf(labels[row_cnt], sizeof(labels[row_cnt]), "Doorbell: %s", pref_camera_doorbell_popup_cstr(prefs));
-  ids[row_cnt++] = 4;
-#endif
-
-  // Dynamic viewport-solved list above Mode Bar (fits all 5 settings on 1 page on Desk/Remote/Wrist!)
-  auto &rs = runtime_state();
-  const int per_pg = std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
-  const int total_pages = std::max(1, (row_cnt + per_pg - 1) / per_pg);
-  rs.cameras.settings_page = std::clamp(rs.cameras.settings_page, 0, total_pages - 1);
-  const int start_i = rs.cameras.settings_page * per_pg;
-  const int vis_cnt = std::min(per_pg, row_cnt - start_i);
-
-  const int bounce_y = edge_bounce().offset_px(PageId::CAMERAS, GestureAxisLock::Vertical,
-                                               ctx.now_ms, LATTER_PANEL_PPI);
-  for (int i = 0; i < vis_cnt; ++i) {
-    const int idx = start_i + i;
-    ui::setting_cycle_row(it, ctx.cx, ly.peer_list_row_y(i) + bounce_y, ly.list_card_w, ly.list_h, labels[idx], true,
-                          ctx.font_small, ctx.col_white, ctx.col_slate, ctx.theme_secondary,
-                          static_cast<uint16_t>(WidgetId::CAM_SETTINGS_ROW_BASE + ids[idx]),
-                          kHitTap | kHitFocusSlot, static_cast<int16_t>(ids[idx]));
-  }
-  if (total_pages > 1) {
-    render_vertical_page_pips(it, rs.cameras.settings_page > 0,
-                              rs.cameras.settings_page + 1 < total_pages,
-                              ctx.col_bg, ctx.theme_primary,
-                              ly.mode_bar_zone_top());
-  }
-
-  render_cameras_mode_bar(it, ctx, CamerasTab::SETTINGS);
-}
-
 }  // namespace
 
 void render_camera_video_placeholder(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -719,7 +682,7 @@ void render_doorbell_ptt_banner(Rgb565Surface &it, const UiFrameContext &ctx,
 }
 
 // ==============================================================================
-// Page 13: Dedicated 4-Tab Cameras App (Grid / Single / Carousel / Settings)
+// Page 13: Dedicated 3-Tab Cameras App (Grid / Single / Carousel)
 // ==============================================================================
 
 void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx) {
@@ -736,8 +699,8 @@ void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int cam_count = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
   const bool has_fallback_src = !ac.camera_stream_url.empty() || !ac.camera_snapshot_url.empty();
 
-  // Empty state (0 cameras configured) on non-Settings tabs
-  if (cam_count == 0 && !has_fallback_src && rs.cameras.tab != CamerasTab::SETTINGS) {
+  // Empty state (0 cameras configured)
+  if (cam_count == 0 && !has_fallback_src) {
     fill_rect_row_major(it, 0, 0, SCREEN_W, SCREEN_H, ctx.col_black);
     render_page_header(it, ctx.cx, "CAMERAS", ctx.font_small);
     render_empty_state(it, ctx.cx, ctx.cy, "No cameras configured. Add cameras in Latter Studio.",
@@ -747,10 +710,8 @@ void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   // Effective view: Grid auto-falls back to Single when <= 1 camera configured
-  const int tab = std::clamp(rs.cameras.tab, CamerasTab::GRID, CamerasTab::SETTINGS);
-  if (tab == CamerasTab::SETTINGS) {
-    render_cameras_settings_tab(it, ctx);
-  } else if (tab == CamerasTab::CAROUSEL) {
+  const int tab = std::clamp(rs.cameras.tab, CamerasTab::GRID, CamerasTab::CAROUSEL);
+  if (tab == CamerasTab::CAROUSEL) {
     render_cameras_carousel_tab(it, ctx, cams, cam_count);
   } else if (tab == CamerasTab::GRID && cam_count > 1) {
     render_cameras_grid_tab(it, ctx, cams, cam_count);

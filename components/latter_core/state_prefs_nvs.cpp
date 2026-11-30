@@ -264,6 +264,16 @@ std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p) {
     case PrefKey::HOME_SHOW_WEATHER: return p.home_show_weather ? "1" : "0";
     case PrefKey::HOME_WEATHER_TAP_ACTION: return pref_home_weather_tap_cstr(p);
     case PrefKey::HOME_SHOW_BATTERY: return p.home_show_battery ? "1" : "0";
+    case PrefKey::SETTINGS_ACCESS_POLICY: return pref_settings_access_policy_cstr(p);
+    case PrefKey::BEDTIME_MUTE_WAKE_WORD: return p.bedtime_mute_wake_word ? "1" : "0";
+    case PrefKey::NOTIFY_WAKE_POLICY: return pref_notify_wake_policy_cstr(p);
+    case PrefKey::DND_ALLOW_CRITICAL: return p.dnd_allow_critical ? "1" : "0";
+    case PrefKey::SCREENSAVER_BRIGHTNESS: return std::to_string(p.screensaver_brightness_pct());
+    case PrefKey::WALLPAPER_SCRIM: return pref_wallpaper_scrim_cstr(p);
+    case PrefKey::CALENDAR_DEFAULT_TAB: return pref_calendar_default_tab_cstr(p);
+    case PrefKey::MUSIC_DEFAULT_TAB: return pref_music_default_tab_cstr(p);
+    case PrefKey::CAMERA_HUD_TIMEOUT: return pref_camera_hud_timeout_cstr(p);
+    case PrefKey::SHOW_CLOCK_SECONDS: return p.show_clock_seconds ? "1" : "0";
     case PrefKey::COUNT: break;
   }
   return "";
@@ -517,6 +527,37 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       return apply_enum(p.home_weather_tap_action, kPrefOptsHomeWeatherTapAction, 0);
     case PrefKey::HOME_SHOW_BATTERY:
       return apply_bool(p.home_show_battery, 0);
+    case PrefKey::SETTINGS_ACCESS_POLICY:
+      return apply_enum(p.settings_access_policy, kPrefOptsSettingsAccessPolicy, kPrefEffectNavPolicy);
+    case PrefKey::BEDTIME_MUTE_WAKE_WORD:
+      return apply_bool(p.bedtime_mute_wake_word, kPrefEffectWakeWordSync);
+    case PrefKey::NOTIFY_WAKE_POLICY:
+      return apply_enum(p.notify_wake_policy, kPrefOptsNotifyWakePolicy, kPrefEffectNone);
+    case PrefKey::DND_ALLOW_CRITICAL:
+      return apply_bool(p.dnd_allow_critical, kPrefEffectNone);
+    case PrefKey::SCREENSAVER_BRIGHTNESS: {
+      const int parsed = v3_parse_int(sv, -9999);
+      if (parsed == -9999) return false;
+      uint8_t cl = 0U;
+      if (parsed > 0) {
+        cl = static_cast<uint8_t>(std::clamp<int32_t>(parsed, 5, 100));
+      }
+      if (p.screensaver_brightness == cl) return false;
+      p.screensaver_brightness = cl;
+      changed_mask |= pref_key_bit(key);
+      effects_mask |= (kPrefEffectBrightness | kPrefEffectRedraw);
+      return true;
+    }
+    case PrefKey::WALLPAPER_SCRIM:
+      return apply_enum(p.wallpaper_scrim, kPrefOptsWallpaperScrim, kPrefEffectRedraw);
+    case PrefKey::CALENDAR_DEFAULT_TAB:
+      return apply_enum(p.calendar_default_tab, kPrefOptsCalendarDefaultTab, kPrefEffectNone);
+    case PrefKey::MUSIC_DEFAULT_TAB:
+      return apply_enum(p.music_default_tab, kPrefOptsMusicDefaultTab, kPrefEffectNone);
+    case PrefKey::CAMERA_HUD_TIMEOUT:
+      return apply_enum(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefEffectNone);
+    case PrefKey::SHOW_CLOCK_SECONDS:
+      return apply_bool(p.show_clock_seconds, kPrefEffectRedraw);
     case PrefKey::COUNT:
       break;
   }
@@ -646,6 +687,16 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
   apply_f(DevicePrefsField::HOME_SHOW_WEATHER, PrefKey::HOME_SHOW_WEATHER);
   apply_f(DevicePrefsField::HOME_WEATHER_TAP_ACTION, PrefKey::HOME_WEATHER_TAP_ACTION);
   apply_f(DevicePrefsField::HOME_SHOW_BATTERY, PrefKey::HOME_SHOW_BATTERY);
+  apply_f(DevicePrefsField::SETTINGS_ACCESS_POLICY, PrefKey::SETTINGS_ACCESS_POLICY);
+  apply_f(DevicePrefsField::BEDTIME_MUTE_WAKE_WORD, PrefKey::BEDTIME_MUTE_WAKE_WORD);
+  apply_f(DevicePrefsField::NOTIFY_WAKE_POLICY, PrefKey::NOTIFY_WAKE_POLICY);
+  apply_f(DevicePrefsField::DND_ALLOW_CRITICAL, PrefKey::DND_ALLOW_CRITICAL);
+  apply_f(DevicePrefsField::SCREENSAVER_BRIGHTNESS, PrefKey::SCREENSAVER_BRIGHTNESS);
+  apply_f(DevicePrefsField::WALLPAPER_SCRIM, PrefKey::WALLPAPER_SCRIM);
+  apply_f(DevicePrefsField::CALENDAR_DEFAULT_TAB, PrefKey::CALENDAR_DEFAULT_TAB);
+  apply_f(DevicePrefsField::MUSIC_DEFAULT_TAB, PrefKey::MUSIC_DEFAULT_TAB);
+  apply_f(DevicePrefsField::CAMERA_HUD_TIMEOUT, PrefKey::CAMERA_HUD_TIMEOUT);
+  apply_f(DevicePrefsField::SHOW_CLOCK_SECONDS, PrefKey::SHOW_CLOCK_SECONDS);
 
   const std::string_view sim_sv = f[static_cast<size_t>(DevicePrefsField::WEATHER_SIM_CONDITION)];
   if (!sim_sv.empty()) {
@@ -676,6 +727,14 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
       p.dirty_mask.clear();
     }
     meta_changed = true;
+  }
+
+  if ((changed_mask & pref_key_bit(PrefKey::CALENDAR_LOOKAHEAD_DAYS)).any()) {
+    runtime_state().nav.session_calendar_lookahead_days = 0U;
+  }
+  if ((changed_mask & pref_key_bit(PrefKey::SETTINGS_ACCESS_POLICY)).any()) {
+    runtime_state().nav.settings_pin_unlocked = false;
+    runtime_state().nav.pending_settings_route = RouteId::NONE;
   }
 
   if (changed_mask.any() || theme_rgb_changed || meta_changed) {

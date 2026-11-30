@@ -54,6 +54,7 @@ namespace WidgetId {
   static constexpr uint16_t QUICK_SCREEN_OFF_BTN  = 74;
   static constexpr uint16_t QUICK_SCREENSAVER_BTN = 75;
   static constexpr uint16_t QUICK_DND_TOGGLE      = 76;
+  static constexpr uint16_t QUICK_VOL_MUTE_BTN    = 77;
 
   static constexpr uint16_t CONFIRM_CANCEL     = 100;
   static constexpr uint16_t CONFIRM_ACCEPT     = 101;
@@ -109,11 +110,11 @@ namespace WidgetId {
   static constexpr uint16_t PIN_PAD_CANCEL     = 312;
 
   // System Settings (Page 4)
-  static constexpr uint16_t SYS_TOGGLE_ROW     = 400;  // + slot_idx (0..4)
-  static constexpr uint16_t SYS_BRI_SLIDER     = 410;
-  static constexpr uint16_t SYS_VOL_SLIDER     = 411;
-  static constexpr uint16_t SYS_PRIMARY_BTN    = 412;
-  static constexpr uint16_t SYS_SECONDARY_BTN  = 413;
+  static constexpr uint16_t SYS_TOGGLE_ROW       = 400;  // + slot_idx (0..7)
+  static constexpr uint16_t SYS_BRI_SLIDER       = 410;
+  static constexpr uint16_t SYS_PRIMARY_BTN      = 412;
+  static constexpr uint16_t SYS_SECONDARY_BTN    = 413;
+  static constexpr uint16_t SYS_ALERT_VOL_SLIDER = 414;
 
   // Clock & Home Dashboard (Page 0 / Page 1)
   static constexpr uint16_t HOME_WEATHER_HERO  = 500;
@@ -180,7 +181,7 @@ namespace WidgetId {
   static constexpr uint16_t CAM_REPLY_MENU_BTN  = 824;
   static constexpr uint16_t CAM_ORIENT_BTN      = 826;
   static constexpr uint16_t CAM_UNLOCK_BTN      = 828;
-  static constexpr uint16_t CAM_REPLY_BASE      = 830;  // 830..833 (param = reply idx)
+  static constexpr uint16_t CAM_REPLY_BASE      = 830;  // 830..835 (param = reply idx)
 
   // Dedicated Calendar App (Page 12)
   static constexpr uint16_t CAL_WEEK_DAY_BASE    = 850;  // 850..856 (param = day offset 0..6)
@@ -230,13 +231,12 @@ namespace WidgetId {
   static constexpr uint16_t MUSIC_LYRIC_SYNC_BTN       = 979;
   static constexpr uint16_t MUSIC_LYRIC_LINE_BASE      = 980;  // 980..987 (param = lyric line index)
 
-  // Dedicated 4-Tab Cameras App (Page 13)
+  // Dedicated 3-Tab Cameras App (Page 13)
   static constexpr uint16_t CAM_GRID_TILE_BASE         = 990;  // 990..993 (param = global camera idx)
   static constexpr uint16_t CAM_GRID_PREV_BTN          = 994;
   static constexpr uint16_t CAM_GRID_NEXT_BTN          = 995;
   static constexpr uint16_t CAM_CAROUSEL_PAUSE_BTN     = 997;
   static constexpr uint16_t CAM_VIDEO_TAP              = 998;
-  static constexpr uint16_t CAM_SETTINGS_ROW_BASE      = 1000; // 1000..1004 (param = setting index)
 
   // Non-IMU touch arcade controls (Blocks, Snake, Drop Four — D-081)
   static constexpr uint16_t GAME_CTRL_LEFT             = 1010;

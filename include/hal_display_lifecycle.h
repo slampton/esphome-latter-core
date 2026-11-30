@@ -40,18 +40,17 @@ constexpr uint32_t resolve_idle_screen_timeout_ms(bool is_stationary, bool usb_c
                                                   std::string_view docked_opt,
                                                   std::string_view battery_opt,
                                                   bool bedtime_active = false) noexcept {
+  (void)screensaver_mode;
   uint32_t normal_ms = 0U;
-  if (!(is_stationary && screensaver_mode == 2U)) {
-    const std::string_view opt = (is_stationary || usb_connected) ? docked_opt : battery_opt;
-    if (opt == "10s") normal_ms = 10000U;
-    else if (opt == "15s") normal_ms = 15000U;
-    else if (opt == "30s") normal_ms = 30000U;
-    else if (opt == "1 min") normal_ms = 60000U;
-    else if (opt == "2 min") normal_ms = 120000U;
-    else if (opt == "5 min") normal_ms = 300000U;
-    else if (opt == "Never") normal_ms = 0U;
-    else normal_ms = (is_stationary || usb_connected) ? 60000U : 30000U;
-  }
+  const std::string_view opt = (is_stationary || usb_connected) ? docked_opt : battery_opt;
+  if (opt == "10s") normal_ms = 10000U;
+  else if (opt == "15s") normal_ms = 15000U;
+  else if (opt == "30s") normal_ms = 30000U;
+  else if (opt == "1 min") normal_ms = 60000U;
+  else if (opt == "2 min") normal_ms = 120000U;
+  else if (opt == "5 min") normal_ms = 300000U;
+  else if (opt == "Never") normal_ms = 0U;
+  else normal_ms = (is_stationary || usb_connected) ? 60000U : 30000U;
   if (bedtime_active) {
     return (normal_ms > 0U && normal_ms < kBedtimeIdleTimeoutMs) ? normal_ms : kBedtimeIdleTimeoutMs;
   }

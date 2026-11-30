@@ -52,14 +52,19 @@ void render_clock_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     fast_print(it, cx, time_cy, ctx.font_time, ctx.col_white,
                UiTextAlign::CENTER, sq_dig);
 
-    char sq_sec[32];
-    if (is_24h_format) {
-      std::snprintf(sq_sec, sizeof(sq_sec), "SEC  •  %02ds", ctx.now.second);
-    } else {
-      std::snprintf(sq_sec, sizeof(sq_sec), "%s  •  %02ds", sq_ap, ctx.now.second);
+    if (prefs.show_clock_seconds) {
+      char sq_sec[32];
+      if (is_24h_format) {
+        std::snprintf(sq_sec, sizeof(sq_sec), "SEC  •  %02ds", ctx.now.second);
+      } else {
+        std::snprintf(sq_sec, sizeof(sq_sec), "%s  •  %02ds", sq_ap, ctx.now.second);
+      }
+      fast_print(it, cx, sec_cy, ctx.font_small, ctx.theme_secondary,
+                 UiTextAlign::CENTER, sq_sec);
+    } else if (!is_24h_format && sq_ap[0] != '\0') {
+      fast_print(it, cx, sec_cy, ctx.font_small, ctx.theme_secondary,
+                 UiTextAlign::CENTER, sq_ap);
     }
-    fast_print(it, cx, sec_cy, ctx.font_small, ctx.theme_secondary,
-               UiTextAlign::CENTER, sq_sec);
     return;
   }
 
@@ -87,7 +92,7 @@ void render_clock_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const uint32_t latest_in = std::max(last_user_touch_ms(), last_screen_wake_ms());
   const bool smooth_on =
       clock_smooth_sweep_active(rs.hw_usb_connected || rs.showcase.is_active(ctx.now_ms),
-                                ctx.now_ms, latest_in, eff_clock_face);
+                                ctx.now_ms, latest_in, eff_clock_face, prefs.show_clock_seconds);
   const float sec_f = smooth_second_with_frac(sec, ctx.now_ms, smooth_on);
   const float s_angle = (sec_f / 60.0f) * (2.0f * PI_F);
 
@@ -95,16 +100,18 @@ void render_clock_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   ctx.now.strftime(date_buf, sizeof(date_buf), "%a, %b %d");
 
   if (is_ring_digital) {
-    const float sin_s = std::sin(s_angle);
-    const float cos_s = std::cos(s_angle);
-    const float r_s_in  = canvas_f(200.0f);
-    const float r_s_out = canvas_f(219.0f);
-    const float cx_f = static_cast<float>(cx) + 0.5f;
-    const float cy_f = static_cast<float>(cy) + 0.5f;
-    ui::draw_aa_line(it,
-                     cx_f + r_s_in * sin_s, cy_f - r_s_in * cos_s,
-                     cx_f + r_s_out * sin_s, cy_f - r_s_out * cos_s,
-                     std::max(2.4f, canvas_f(3.0f)), ctx.theme_primary);
+    if (prefs.show_clock_seconds) {
+      const float sin_s = std::sin(s_angle);
+      const float cos_s = std::cos(s_angle);
+      const float r_s_in  = canvas_f(200.0f);
+      const float r_s_out = canvas_f(219.0f);
+      const float cx_f = static_cast<float>(cx) + 0.5f;
+      const float cy_f = static_cast<float>(cy) + 0.5f;
+      ui::draw_aa_line(it,
+                       cx_f + r_s_in * sin_s, cy_f - r_s_in * cos_s,
+                       cx_f + r_s_out * sin_s, cy_f - r_s_out * cos_s,
+                       std::max(2.4f, canvas_f(3.0f)), ctx.theme_primary);
+    }
 
     fast_print(it, cx, cy - canvas_px(86), ctx.font_date, ctx.theme_primary,
                UiTextAlign::CENTER, date_buf);
@@ -115,14 +122,19 @@ void render_clock_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     fast_print(it, cx, cy - canvas_px(8), ctx.font_time, ctx.col_white,
                UiTextAlign::CENTER, dig_buf);
 
-    char sec_buf[32];
-    if (is_24h_format) {
-      std::snprintf(sec_buf, sizeof(sec_buf), "SEC  •  %02ds", sec);
-    } else {
-      std::snprintf(sec_buf, sizeof(sec_buf), "%s  •  %02ds", ap_str, sec);
+    if (prefs.show_clock_seconds) {
+      char sec_buf[32];
+      if (is_24h_format) {
+        std::snprintf(sec_buf, sizeof(sec_buf), "SEC  •  %02ds", sec);
+      } else {
+        std::snprintf(sec_buf, sizeof(sec_buf), "%s  •  %02ds", ap_str, sec);
+      }
+      fast_print(it, cx, cy + canvas_px(52), ctx.font_small, ctx.theme_secondary,
+                 UiTextAlign::CENTER, sec_buf);
+    } else if (!is_24h_format && ap_str[0] != '\0') {
+      fast_print(it, cx, cy + canvas_px(52), ctx.font_small, ctx.theme_secondary,
+                 UiTextAlign::CENTER, ap_str);
     }
-    fast_print(it, cx, cy + canvas_px(52), ctx.font_small, ctx.theme_secondary,
-               UiTextAlign::CENTER, sec_buf);
   } else {
     fast_print(it, cx, cy - canvas_px(118), ctx.font_date, ctx.theme_primary,
                UiTextAlign::CENTER, date_buf);
@@ -153,7 +165,7 @@ void render_clock_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                              std::max(5.0f, canvas_f(6.2f)), std::max(2.0f, canvas_f(2.5f)),
                              ctx.col_slate, ctx.col_white, true, true);
 
-    {
+    if (prefs.show_clock_seconds) {
       const float sin_s = std::sin(s_angle);
       const float cos_s = std::cos(s_angle);
       const float tip_x  = cx_f + canvas_f(174.0f) * sin_s;

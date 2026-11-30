@@ -1373,7 +1373,7 @@ void test_clean_sheet_scaling_9geom() {
   static constexpr ExpectedPanel kExpected[5] = {
       {0,  900, 13, 19, 22, 27, 34,  80, 31,  92, 25, 2, SizeClass::Compact},  // Remote 320x480
       {1, 1184, 21, 25, 29, 32, 44,  78, 43, 118, 31, 1, SizeClass::Compact},  // Wrist 410x502
-      {2, 1000, 18, 21, 25, 28, 38,  76, 44, 111, 29, 1, SizeClass::Regular},  // Pocket 466x466R
+      {2, 1000, 18, 21, 25, 28, 38,  76, 41, 111, 29, 1, SizeClass::Regular},  // Pocket 466x466R
       {3, 1177, 21, 25, 29, 33, 45,  89, 48, 132, 35, 1, SizeClass::Regular},  // Mobile 480x480
       {4, 1385, 19, 29, 35, 43, 53, 135, 61, 198, 46, 2, SizeClass::Regular},  // Desk 720x720
   };
@@ -2018,29 +2018,29 @@ void test_horizontal_slider_dirty_bands() {
     (void)compute_live_sec_active(ctx);
   }
 
-  // 2. Settings -> Sound speaker volume slider stays Row 0 dirty band.
+  // 2. Quick Actions Row 0 volume mute (0%) transition stays on Row 0 dirty band (Settings Sound vol retired).
   {
     rs.nav = std::decay_t<decltype(rs.nav)>{};
-    rs.nav.gui_page = PageId::SYSTEM;
-    rs.nav.system_menu_mode = SystemMenuMode::SOUND;
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.quick_actions_open = true;
     UiFrameContext ctx{};
     ctx.now_ms = 9000U;
     ctx.spk_vol_pct = 40;
-    const int sub_snd = compute_active_subpage_id(rs);
-    const uint32_t sig_snd = compute_idle_state_signature(ctx);
+    const uint32_t sig_qa = compute_idle_state_signature(ctx);
     dirty_band() = DirtyBandTracker{};
-    (void)dirty_band().begin_frame(PageId::SYSTEM, sub_snd, 0U, false, 1200, sig_snd, 100,
+    (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, sig_qa, 100,
                                    compute_live_sec_active(ctx));
 
-    ctx.spk_vol_pct = 65;
-    LATTER_CHECK(compute_idle_state_signature(ctx) == sig_snd);
+    ctx.spk_vol_pct = 0;  // 1-tap mute floor (0%)
+    LATTER_CHECK(compute_idle_state_signature(ctx) == sig_qa);
     LATTER_CHECK(!compute_live_sec_active(ctx));
-    LATTER_CHECK(dirty_band().begin_frame(PageId::SYSTEM, sub_snd, 0U, false, 1200, sig_snd, 100, false));
+    LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, sig_qa, 100, false));
     LATTER_CHECK(!dirty_band().is_full());
     int vy0 = 0, vy1 = 0, av0 = 0, av1 = 0;
-    system_sound_vol_dirty_band(vy0, vy1);
+    quick_actions_row_dirty_band(0, vy0, vy1);
     DirtyBandTracker::align_band(vy0, vy1, SCREEN_H, av0, av1);
     LATTER_CHECK(dirty_band().band_y0() == av0 && dirty_band().band_y1() == av1);
+    rs.nav.quick_actions_open = false;
   }
 
   // 3. Area -> Light Inspector White Temp & Brightness sliders stay single-card dirty bands for "light",

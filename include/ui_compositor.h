@@ -86,12 +86,12 @@ inline int compute_active_subpage_id(
       rs.nav.gui_page, rs.nav.home_subpage, latter_core::home_dock_page(),
       music_sub_id, rs.nav.active_game,
       rs.nav.system_menu_mode, rs.nav.system_dashboard_page,
-      rs.nav.sleep_menu_page, rs.nav.display_menu_page,
+      rs.nav.power_menu_page, rs.nav.display_menu_page,
       rs.nav.sky_weather_subpage, rs.nav.area_subpage, rs.nav.remote_subpage,
       rs.nav.tools_subpage, rs.nav.tools_menu_page,
       latter_core::timer_view_slot(), latter_core::home_hub_tab(),
       rs.nav.time_subpage, rs.nav.world_clock_page,
-      rs.alarms.edit_idx, rs.nav.home_settings_page,
+      rs.alarms.edit_idx, 0,
       latter_core::home_hub_mode_bar_page(), hub_drill, rs.nav.pinned_menu_page,
       cal_sub_id, cam_sub_id);
 }
@@ -173,7 +173,6 @@ struct LightDetailSliderGeom {
 void populate_frame_context_state(UiFrameContext &ctx);
 void music_volume_dirty_band(int &out_y0, int &out_y1) noexcept;
 void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcept;
-void system_sound_vol_dirty_band(int &out_y0, int &out_y1) noexcept;
 LightDetailSliderGeom compute_light_detail_slider_geom() noexcept;
 void light_detail_slider_dirty_band(bool is_kelvin, int &out_y0, int &out_y1) noexcept;
 bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out);

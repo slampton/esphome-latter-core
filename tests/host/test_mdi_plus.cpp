@@ -132,15 +132,19 @@ void test_all_builtin_route_icons_solid() {
   // Verify exact Studio ROUTE_PREVIEW_ICONS 1:1 solid parity for all unified routes.
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::MUSIC_LIBRARY)) == "mdi:music-box");
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::MUSIC_INFO)) == "mdi:information");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::CAMERAS_SETTINGS)) == "mdi:cog");
+  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::CAMERAS_GRID)) == "mdi:view-grid");
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::APP_TIME)) == "mdi:clock");
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::APP_CLOCK)) == "mdi:clock");
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::TIME_CLOCK)) == "mdi:clock");
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::TIME_STOPWATCH)) == "mdi:timer");
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::TOOLS_STOPWATCH)) == "mdi:timer");
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::APP_TOOLS)) == "mdi:view-grid");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_MUSIC)) == "mdi:music-box");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_HOME)) == "mdi:home");
+  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_DISPLAY)) == "mdi:brightness-6");
+  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_INTERFACE)) == "mdi:apps");
+  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_AUDIO)) == "mdi:volume-high");
+  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_POWER)) == "mdi:power-sleep");
+  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_PRESENCE)) == "mdi:bluetooth-connect");
+  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_SYSTEM)) == "mdi:cog");
   LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_INFO)) == "mdi:information");
 
   // Verify solid fallback icons exist in the baked catalog.

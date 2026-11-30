@@ -7,9 +7,9 @@ namespace {
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 72U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 78U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 43U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 82U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 88U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 44U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 9U);
 
   LATTER_CHECK(latter_core::PageId::HOME_HUB == 9);
@@ -93,7 +93,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026112903") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026113001") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -380,14 +380,18 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<size_t>(DevicePrefsField::MUSIC_AUTO_OPEN) == 71U);
   static_assert(static_cast<size_t>(DevicePrefsField::GLASS_STYLE) == 72U);
   static_assert(static_cast<size_t>(DevicePrefsField::HOME_SHOW_BATTERY) == 77U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 78U);
+  static_assert(static_cast<size_t>(DevicePrefsField::SETTINGS_ACCESS_POLICY) == 78U);
+  static_assert(static_cast<size_t>(DevicePrefsField::SHOW_CLOCK_SECONDS) == 87U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 88U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 46U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 47U);
   static_assert(static_cast<uint8_t>(PrefKey::DO_NOT_DISTURB) == 64U);
   static_assert(static_cast<uint8_t>(PrefKey::MUSIC_AUTO_OPEN) == 65U);
   static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 66U);
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
-  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 72U);
+  static_assert(static_cast<uint8_t>(PrefKey::SETTINGS_ACCESS_POLICY) == 72U);
+  static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
+  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 82U);
 
   LATTER_CHECK(std::string_view(kDefaultToolsItems) ==
                "stopwatch,level,flashlight,calculator,dice,coin_flip");
@@ -1181,10 +1185,11 @@ void test_wave2_overhaul_contracts() {
   // 1. Static schema & limit invariants
   static_assert(latter_rpc::kMaxRpcSlices == 32U);
   static_assert(FrameHitTable::kMaxRegions == 128U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 78U);
-  static_assert(static_cast<size_t>(PrefKey::COUNT) == 72U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 88U);
+  static_assert(static_cast<size_t>(PrefKey::COUNT) == 82U);
   static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 66U);
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
+  static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
   static_assert(kHibernateSnapshotVersion == 4U);
   static_assert(kPersistedPrefsMinSize == offsetof(PersistedDevicePrefs, glass_style) + sizeof(PersistedDevicePrefs::glass_style));
 
@@ -1370,7 +1375,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
       ++contract_matched;
     }
   }
-  LATTER_CHECK(contract_matched == 69U);
+  LATTER_CHECK(contract_matched == 79U);
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::GAMES_ITEMS)) == "games_items");
@@ -1381,8 +1386,10 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_SHOW_WEATHER)) == "home_show_weather");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_WEATHER_TAP_ACTION)) == "home_weather_tap_action");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_SHOW_BATTERY)) == "home_show_battery");
+  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SETTINGS_ACCESS_POLICY)) == "settings_access_policy");
+  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SHOW_CLOCK_SECONDS)) == "show_clock_seconds");
   // The single non-PersistedDevicePrefs contract spec is volatile weather_sim_condition.
-  LATTER_CHECK(kPrefContractSpecs.size() == 70U);
+  LATTER_CHECK(kPrefContractSpecs.size() == 80U);
   LATTER_CHECK(find_pref_contract("weather_sim_condition") != nullptr);
 
   // Generated default & clamp wiring on PersistedDevicePrefs.
@@ -1539,6 +1546,122 @@ void test_core_store_consolidation() {
   LATTER_CHECK(&latter_core::runtime_state() == &latter_core::g_runtime_state);
 }
 
+void test_settings_audit_v3_prefs_policies_and_ui() {
+  using namespace latter_core;
+  using namespace latter_ui;
+
+  reset_runtime_state();
+  reset_all_v3_rev_guards();
+
+  // 1. All 10 new prefs parse, clamp, and serialize cleanly
+  auto &p = persisted_prefs();
+  p = PersistedDevicePrefs{};
+  PrefMask chg{};
+  uint32_t eff = 0U;
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SETTINGS_ACCESS_POLICY, "Require PIN", chg, eff));
+  LATTER_CHECK(p.settings_access_policy_enum() == SettingsAccessPolicy::RequirePin);
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SETTINGS_ACCESS_POLICY, "Studio Only", chg, eff));
+  LATTER_CHECK(p.settings_access_policy_enum() == SettingsAccessPolicy::StudioOnly);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::BEDTIME_MUTE_WAKE_WORD, "true", chg, eff));
+  LATTER_CHECK(p.bedtime_mute_wake_word);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::NOTIFY_WAKE_POLICY, "Critical Only", chg, eff));
+  LATTER_CHECK(p.notify_wake_policy_enum() == NotifyWakePolicy::CriticalOnly);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::DND_ALLOW_CRITICAL, "false", chg, eff));
+  LATTER_CHECK(!p.dnd_allow_critical);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SCREENSAVER_BRIGHTNESS, "3", chg, eff));
+  LATTER_CHECK(p.screensaver_brightness == 5U);
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SCREENSAVER_BRIGHTNESS, "25", chg, eff));
+  LATTER_CHECK(p.screensaver_brightness == 25U);
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SCREENSAVER_BRIGHTNESS, "0", chg, eff));
+  LATTER_CHECK(p.screensaver_brightness == 0U);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::WALLPAPER_SCRIM, "Dark", chg, eff));
+  LATTER_CHECK(p.wallpaper_scrim_enum() == WallpaperScrim::Dark);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::CALENDAR_DEFAULT_TAB, "Week", chg, eff));
+  LATTER_CHECK(p.calendar_default_tab_enum() == CalendarDefaultTab::Week);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_DEFAULT_TAB, "Queue", chg, eff));
+  LATTER_CHECK(p.music_default_tab_enum() == MusicDefaultTab::Queue);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::CAMERA_HUD_TIMEOUT, "Always On", chg, eff));
+  LATTER_CHECK(p.camera_hud_timeout_ms() == 0U);
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::CAMERA_HUD_TIMEOUT, "10s", chg, eff));
+  LATTER_CHECK(p.camera_hud_timeout_ms() == 10000U);
+
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SHOW_CLOCK_SECONDS, "false", chg, eff));
+  LATTER_CHECK(!p.show_clock_seconds);
+
+  // 2. Stationary display idle screen-off when screensaver_mode == Never + docked_idle_timeout != Never
+  static_assert(resolve_idle_screen_timeout_ms(true, true, 2U, "1 min", "30s") == 60000U);
+  static_assert(resolve_idle_screen_timeout_ms(true, true, 2U, "Never", "30s") == 0U);
+
+  // 3. Notify wake policy & DND critical bypass policy
+  p = PersistedDevicePrefs{};
+  p.do_not_disturb = true;
+  p.dnd_allow_critical = false;
+  LATTER_CHECK(should_suppress_alert_in_dnd(p.do_not_disturb, AlertPriority::Normal, false, p.dnd_allow_critical));
+  LATTER_CHECK(should_suppress_alert_in_dnd(p.do_not_disturb, AlertPriority::Warning, false, p.dnd_allow_critical));
+  LATTER_CHECK(should_suppress_alert_in_dnd(p.do_not_disturb, AlertPriority::Critical, false, p.dnd_allow_critical));
+  p.dnd_allow_critical = true;
+  LATTER_CHECK(!should_suppress_alert_in_dnd(p.do_not_disturb, AlertPriority::Critical, false, p.dnd_allow_critical));
+  LATTER_CHECK(should_suppress_alert_in_dnd(p.do_not_disturb, AlertPriority::Warning, false, p.dnd_allow_critical));
+
+  p.do_not_disturb = false;
+  p.notify_wake_policy = static_cast<uint8_t>(NotifyWakePolicy::WarningAndCritical);
+  LATTER_CHECK(!should_wake_display_for_alert(p.notify_wake_policy, AlertPriority::Normal, false));
+  LATTER_CHECK(should_wake_display_for_alert(p.notify_wake_policy, AlertPriority::Warning, false));
+  LATTER_CHECK(should_wake_display_for_alert(p.notify_wake_policy, AlertPriority::Critical, false));
+  p.notify_wake_policy = static_cast<uint8_t>(NotifyWakePolicy::CriticalOnly);
+  LATTER_CHECK(!should_wake_display_for_alert(p.notify_wake_policy, AlertPriority::Warning, false));
+  LATTER_CHECK(should_wake_display_for_alert(p.notify_wake_policy, AlertPriority::Critical, false));
+  p.notify_wake_policy = static_cast<uint8_t>(NotifyWakePolicy::Never);
+  LATTER_CHECK(!should_wake_display_for_alert(p.notify_wake_policy, AlertPriority::Critical, false));
+
+  // 4. Settings dashboard tile count across hardware trait combinations
+  static_assert(system_dashboard_item_count_for(true, true, false) == 6);
+  static_assert(system_dashboard_item_count_for(true, true, true) == 5);
+  static_assert(system_dashboard_item_count_for(false, false, true) == 4);
+
+  // 5. Doorbell reply phrases unpacked from area_context[43]
+  std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
+  ac_tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "front";
+  ac_tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Front Entry";
+  ac_tok[static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES)] =
+      std::string("Coming out!") + '\x1E' + "Leave at door";
+  LATTER_CHECK(parse_v3_area_ctx_payload(build_v3_packet(77, 1, ac_tok)));
+  LATTER_CHECK(area_ctx_state().doorbell_reply_phrases.find("Coming out!") != std::string::npos);
+
+  // 6. Settings access policy: StudioOnly routes to SYSTEM_INFO; RequirePin unlocks on settings_unlock:ok
+  auto &rs = runtime_state();
+  auto &eng = touch_engine();
+  p = PersistedDevicePrefs{};
+  p.settings_access_policy = static_cast<uint8_t>(SettingsAccessPolicy::StudioOnly);
+  rs.nav.gui_page = PageId::HOME;
+  rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+  (void)eng.execute_device_ui_command("nav:app:settings", 50000U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO);
+
+  p.settings_access_policy = static_cast<uint8_t>(SettingsAccessPolicy::RequirePin);
+  rs.nav.settings_pin_unlocked = false;
+  link_state().ha_connected = true;
+  (void)eng.execute_device_ui_command("nav:settings:power", 50100U);
+  LATTER_CHECK(ui::pin_pad_state().open);
+  (void)eng.execute_device_ui_command("settings_unlock:ok", 50200U);
+  LATTER_CHECK(rs.nav.settings_pin_unlocked);
+  LATTER_CHECK(rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::POWER);
+  ui::pin_pad_scrub();
+  home_dock_anim() = {};
+  mode_bar_anim() = {};
+  edge_bounce().clear();
+  reset_runtime_state(true);
+}
+
 }  // namespace
 
 void run_state_prefs_nvs_tests() {
@@ -1552,6 +1675,7 @@ void run_state_prefs_nvs_tests() {
   test_wave2_overhaul_contracts();
   test_wave2_reconnect_dirty_prefs_and_contract_wiring();
   test_core_store_consolidation();
+  test_settings_audit_v3_prefs_policies_and_ui();
 }
 
 }  // namespace latter_test

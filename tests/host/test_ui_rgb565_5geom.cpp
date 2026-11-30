@@ -192,14 +192,14 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
   return (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots) ||
          (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots) ||
          wid == WidgetId::SYS_BRI_SLIDER ||
-         wid == WidgetId::SYS_VOL_SLIDER ||
+         wid == WidgetId::SYS_ALERT_VOL_SLIDER ||
          wid == WidgetId::SYS_SECONDARY_BTN ||
          wid == WidgetId::QUICK_VOL_SLIDER ||
+         wid == WidgetId::QUICK_VOL_MUTE_BTN ||
          wid == WidgetId::QUICK_BRI_SLIDER ||
          wid == WidgetId::QUICK_BEDTIME_TOGGLE ||
          wid == WidgetId::QUICK_DND_TOGGLE ||
          (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxListSlots) ||
-         (wid >= WidgetId::CAM_SETTINGS_ROW_BASE && wid < WidgetId::CAM_SETTINGS_ROW_BASE + kMaxListSlots) ||
          wid == WidgetId::REMOTE_PRIMARY_PWR ||
          (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 3) ||
          (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 3) ||
@@ -495,8 +495,8 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   }
   verify_scissor_band_isolation(fix, PageId::CLOCK, 110, 249);
 
-  // 1. PageId::HOME (Main, Settings, Activity Overlay)
-  for (int sub : {HomeSubpage::MAIN, HomeSubpage::SETTINGS, HomeSubpage::ACTIVITY_OVERLAY}) {
+  // 1. PageId::HOME (Main, Activity Overlay — Home Settings retired in D-096)
+  for (int sub : {HomeSubpage::MAIN, HomeSubpage::ACTIVITY_OVERLAY}) {
     rs.nav.home_subpage = sub;
     render_page_full_and_check(fix, PageId::HOME, "PageId::HOME");
   }
@@ -544,10 +544,11 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   game_arena_drop();
   verify_scissor_band_isolation(fix, PageId::GAMES, 120, 279);
 
-  // 4. PageId::SYSTEM (Dashboard, Sleep, Display, Sound, Voice, Info, Confirm Restart)
-  for (int mode : {SystemMenuMode::DASHBOARD, SystemMenuMode::SLEEP_WAKE, SystemMenuMode::DISPLAY,
-                   SystemMenuMode::SOUND, SystemMenuMode::SYSTEM_INFO, SystemMenuMode::CONFIRM_RESTART,
-                   SystemMenuMode::COLOR_WHEEL}) {
+  // 4. PageId::SYSTEM (Dashboard + 6 aligned categories + Update, Info, Confirm Restart, Color Wheel)
+  for (int mode : {SystemMenuMode::DASHBOARD, SystemMenuMode::DISPLAY, SystemMenuMode::INTERFACE,
+                   SystemMenuMode::AUDIO, SystemMenuMode::POWER, SystemMenuMode::PRESENCE,
+                   SystemMenuMode::SYSTEM, SystemMenuMode::UPDATE, SystemMenuMode::SYSTEM_INFO,
+                   SystemMenuMode::CONFIRM_RESTART, SystemMenuMode::COLOR_WHEEL}) {
     rs.nav.system_menu_mode = mode;
     render_page_full_and_check(fix, PageId::SYSTEM, "PageId::SYSTEM");
   }
@@ -802,7 +803,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   video_client().start("http://ha.local/api/latter/camera_stream/dev?sig=test", 384U, 224U);
   video_client().inject_host_frame_for_test(cam_px, 4, 4);
   rs.cameras.hud_active = true;
-  for (int tab : {CamerasTab::SINGLE, CamerasTab::GRID, CamerasTab::CAROUSEL, CamerasTab::SETTINGS}) {
+  for (int tab : {CamerasTab::SINGLE, CamerasTab::GRID, CamerasTab::CAROUSEL}) {
     rs.cameras.tab = tab;
     render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS");
   }
@@ -882,11 +883,12 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026112903L, "LATTER_CORE_REV must match 2026112903L");
+  static_assert(LATTER_CORE_REV == 2026113001L, "LATTER_CORE_REV must match 2026113001L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
-  static_assert(static_cast<size_t>(AreaCtxField::COUNT) == 43U);
+  static_assert(static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES) == 43U);
+  static_assert(static_cast<size_t>(AreaCtxField::COUNT) == 44U);
 
   reset_runtime_state();
 
@@ -1030,7 +1032,7 @@ void test_wcag_palette_and_surface_contrast_5geom() {
       kChromeDegSilver,
       kChromeTeleIce,
       kChromeDayGold,
-      kChromeNightViolet,
+      kChromeNightBlue,
       kChromeWarmKelvin,
       kChromeCoolKelvin,
       kChromeRgbRed,
@@ -2714,10 +2716,10 @@ void test_ips_color_compensation_and_bake_lut_d091() {
   LATTER_CHECK(day_gold_ips.r == 255U);
   LATTER_CHECK(day_gold_ips.g < kChromeDayGold.g);
   LATTER_CHECK(day_gold_ips.b < kChromeDayGold.b);
-  const UiColor night_violet_ips = map_panel_color_ips(kChromeNightViolet);
-  LATTER_CHECK(night_violet_ips.b == 255U);
-  LATTER_CHECK(night_violet_ips.r > kChromeNightViolet.r);
-  LATTER_CHECK(night_violet_ips.g < kChromeNightViolet.g);
+  const UiColor night_blue_ips = map_panel_color_ips(kChromeNightBlue);
+  LATTER_CHECK(night_blue_ips.b == 255U);
+  LATTER_CHECK(night_blue_ips.r < kChromeNightBlue.r);
+  LATTER_CHECK(night_blue_ips.g <= kChromeNightBlue.g);
   {
     uint32_t r88 = static_cast<uint32_t>(kChromeDayGold.r) << 8;
     uint32_t g88 = static_cast<uint32_t>(kChromeDayGold.g) << 8;

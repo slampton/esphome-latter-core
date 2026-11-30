@@ -873,6 +873,8 @@ inline constexpr int kArtDimMusicHud = 1;
 inline constexpr int kArtDimMenu = 2;
 inline constexpr int kArtDimLyrics = 3;
 inline constexpr int kArtDimLyricsHud = 4;
+inline constexpr int kArtDimWallLight = 5;
+inline constexpr int kArtDimWallDark = 6;
 inline constexpr int kArtCacheEntries = LATTER_ART_CACHE_ENTRIES;
 
 // PSRAM byte-budgeted cache sizing so large landscape displays (e.g. 1280x800 = 2 MB/frame)

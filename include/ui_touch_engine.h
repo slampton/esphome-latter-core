@@ -480,6 +480,7 @@ enum class UiSelectId : uint8_t {
   CAMERA_FRAMING,
   CAMERA_STREAM_MODE,
   CAMERA_DOORBELL_POPUP,
+  BLE_BEACON_MODE,
 };
 
 enum class UiSwitchId : uint8_t {
@@ -678,24 +679,6 @@ class TouchGestureEngine {
     return (h != 0U) ? h : fallback_ms;
   }
 
-  static bool resolve_sys_bri_slider_id_(int16_t param, std::string_view auto_bri_mode,
-                                         UiNumberId &out_id) noexcept {
-    const bool ab_off = (auto_bri_mode == "Disabled" || auto_bri_mode.empty());
-    if (param == 6 && ab_off) {
-      out_id = UiNumberId::MANUAL_BRIGHTNESS;
-      return true;
-    }
-    if (param == 8 && !ab_off) {
-      out_id = UiNumberId::DAY_BRIGHTNESS;
-      return true;
-    }
-    if (param == 9 && !ab_off) {
-      out_id = UiNumberId::NIGHT_BRIGHTNESS;
-      return true;
-    }
-    return false;
-  }
-
   static UiNumberId brightness_number_id_for_kind_(latter_core::ActiveBrightnessTargetKind kind) noexcept {
     switch (kind) {
       case latter_core::ActiveBrightnessTargetKind::DAY:     return UiNumberId::DAY_BRIGHTNESS;
@@ -740,6 +723,11 @@ class TouchGestureEngine {
                                       uint32_t now_ms);
   static void launch_dock_app_(int chosen_app, latter_core::DeviceRuntimeState &rs,
                                const UiTouchRuntime &rt, uint32_t now_ms);
+  static void enter_settings_route_(latter_core::RouteId route_id,
+                                    latter_core::ShortcutOrigin origin,
+                                    latter_core::DeviceRuntimeState &rs,
+                                    const UiTouchRuntime &rt,
+                                    uint32_t now_ms);
   static void launch_shortcut_route_(latter_core::RouteId route_id,
                                      latter_core::ShortcutOrigin origin,
                                      latter_core::DeviceRuntimeState &rs,

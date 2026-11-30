@@ -21,7 +21,7 @@ void test_music_remote_override_and_volume_feedback() {
   LATTER_CHECK(touch_cpp.find("step_music_volume_feedback(") != std::string::npos);
   LATTER_CHECK(touch_cpp.find("touch_router().note_tap(") == std::string::npos);
   LATTER_CHECK(touch_cpp.find(".last_tap_ms") == std::string::npos);
-  LATTER_CHECK(touch_cpp.find("{\"Full Screen\", \"Letterbox\", \"Standard\", \"None\"}") != std::string::npos);
+  LATTER_CHECK(touch_cpp.find("QUICK_VOL_MUTE_BTN") != std::string::npos);
 
   const std::string music_cpp = read_repo_file("../../components/latter_ui/page_music.cpp");
   const std::string remote_cpp = read_repo_file("../../components/latter_ui/page_remote.cpp");
@@ -56,17 +56,19 @@ void test_music_remote_override_and_volume_feedback() {
   latter_core::MusicRuntimeState m{};
   LATTER_CHECK(latter_core::step_music_volume_feedback(1, 5.0f, true, 0.55f, 5000U, m) == 60);
   LATTER_CHECK(m.action_feedback == "Volume: 60%" && m.feedback_timer == 5000U);
-  LATTER_CHECK(latter_core::step_music_volume_feedback(-1, 5.0f, true, 0.12f, 5200U, m) == 10);
-  LATTER_CHECK(m.action_feedback == "Volume: 10%");
+  LATTER_CHECK(latter_core::step_music_volume_feedback(-1, 5.0f, true, 0.12f, 5200U, m) == 7);
+  LATTER_CHECK(m.action_feedback == "Volume: 7%");
+  LATTER_CHECK(latter_core::step_music_volume_feedback(-1, 5.0f, true, 0.03f, 5300U, m) == 0);
+  LATTER_CHECK(m.action_feedback == "Volume: Muted");
 
   latter_core::remote_vol_pct() = 55;
   LATTER_CHECK(latter_core::step_music_volume_feedback(1, 5.0f, false, 0.55f, 6000U, m) == -1);
   LATTER_CHECK(latter_core::remote_vol_pct() == 55 &&
-               latter_core::last_local_vol_tap_ms() == 5200U &&
+               latter_core::last_local_vol_tap_ms() == 5300U &&
                m.action_feedback == "Volume +" && m.feedback_timer == 6000U);
   LATTER_CHECK(latter_core::step_music_volume_feedback(-1, 5.0f, false, 0.55f, 6200U, m) == -1);
   LATTER_CHECK(latter_core::remote_vol_pct() == 55 &&
-               latter_core::last_local_vol_tap_ms() == 5200U &&
+               latter_core::last_local_vol_tap_ms() == 5300U &&
                m.action_feedback == "Volume -" && m.feedback_timer == 6200U);
 }
 

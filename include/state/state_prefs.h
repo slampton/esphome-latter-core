@@ -90,7 +90,17 @@ enum class PrefKey : uint8_t {
   HOME_SHOW_WEATHER = 69,
   HOME_WEATHER_TAP_ACTION = 70,
   HOME_SHOW_BATTERY = 71,
-  COUNT = 72,
+  SETTINGS_ACCESS_POLICY = 72,
+  BEDTIME_MUTE_WAKE_WORD = 73,
+  NOTIFY_WAKE_POLICY = 74,
+  DND_ALLOW_CRITICAL = 75,
+  SCREENSAVER_BRIGHTNESS = 76,
+  WALLPAPER_SCRIM = 77,
+  CALENDAR_DEFAULT_TAB = 78,
+  MUSIC_DEFAULT_TAB = 79,
+  CAMERA_HUD_TIMEOUT = 80,
+  SHOW_CLOCK_SECONDS = 81,
+  COUNT = 82,
 };
 static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 128U,
               "PrefKey::COUNT must remain < 128 to fit in 128-bit PrefMask.");
@@ -164,6 +174,38 @@ enum class MusicAutoOpenMode : uint8_t {
   NowPlaying = 0,
   Lyrics = 1,
   Off = 2,
+};
+
+enum class SettingsAccessPolicy : uint8_t {
+  Open = 0,
+  RequirePin = 1,
+  StudioOnly = 2,
+};
+
+enum class NotifyWakePolicy : uint8_t {
+  Always = 0,
+  WarningAndCritical = 1,
+  CriticalOnly = 2,
+  Never = 3,
+};
+
+enum class WallpaperScrim : uint8_t {
+  Light = 0,
+  Medium = 1,
+  Dark = 2,
+};
+
+enum class CalendarDefaultTab : uint8_t {
+  Overview = 0,
+  Day = 1,
+  Week = 2,
+  Month = 3,
+};
+
+enum class MusicDefaultTab : uint8_t {
+  NowPlaying = 0,
+  Library = 1,
+  Queue = 2,
 };
 
 struct PersistedAlarmPref {
@@ -271,8 +313,61 @@ struct PersistedDevicePrefs {
   bool home_show_weather = kPrefDefaultHomeShowWeather;
   uint8_t home_weather_tap_action = kPrefDefaultHomeWeatherTapActionIdx;
   bool home_show_battery = kPrefDefaultHomeShowBattery;
+  // Append-only tail fields (v3.0 settings overhaul)
+  uint8_t settings_access_policy = kPrefDefaultSettingsAccessPolicyIdx;
+  bool bedtime_mute_wake_word = kPrefDefaultBedtimeMuteWakeWord;
+  uint8_t notify_wake_policy = kPrefDefaultNotifyWakePolicyIdx;
+  bool dnd_allow_critical = kPrefDefaultDndAllowCritical;
+  uint8_t screensaver_brightness = static_cast<uint8_t>(kPrefDefaultScreensaverBrightness);
+  uint8_t wallpaper_scrim = kPrefDefaultWallpaperScrimIdx;
+  uint8_t calendar_default_tab = kPrefDefaultCalendarDefaultTabIdx;
+  uint8_t music_default_tab = kPrefDefaultMusicDefaultTabIdx;
+  uint8_t camera_hud_timeout = kPrefDefaultCameraHudTimeoutIdx;
+  bool show_clock_seconds = kPrefDefaultShowClockSeconds;
 
   // Zero-size constexpr typed preference accessors (preserves exact NVS POD layout)
+  constexpr SettingsAccessPolicy settings_access_policy_enum() const noexcept {
+    return static_cast<SettingsAccessPolicy>(
+        (settings_access_policy < kPrefOptsSettingsAccessPolicy.size())
+            ? settings_access_policy
+            : kPrefDefaultSettingsAccessPolicyIdx);
+  }
+  constexpr NotifyWakePolicy notify_wake_policy_enum() const noexcept {
+    return static_cast<NotifyWakePolicy>(
+        (notify_wake_policy < kPrefOptsNotifyWakePolicy.size())
+            ? notify_wake_policy
+            : kPrefDefaultNotifyWakePolicyIdx);
+  }
+  constexpr WallpaperScrim wallpaper_scrim_enum() const noexcept {
+    return static_cast<WallpaperScrim>(
+        (wallpaper_scrim < kPrefOptsWallpaperScrim.size())
+            ? wallpaper_scrim
+            : kPrefDefaultWallpaperScrimIdx);
+  }
+  constexpr CalendarDefaultTab calendar_default_tab_enum() const noexcept {
+    return static_cast<CalendarDefaultTab>(
+        (calendar_default_tab < kPrefOptsCalendarDefaultTab.size())
+            ? calendar_default_tab
+            : kPrefDefaultCalendarDefaultTabIdx);
+  }
+  constexpr MusicDefaultTab music_default_tab_enum() const noexcept {
+    return static_cast<MusicDefaultTab>(
+        (music_default_tab < kPrefOptsMusicDefaultTab.size())
+            ? music_default_tab
+            : kPrefDefaultMusicDefaultTabIdx);
+  }
+  constexpr uint32_t camera_hud_timeout_ms() const noexcept {
+    constexpr uint32_t kMs[4] = {3000U, 6000U, 10000U, 0U};
+    static_assert(kPrefOptsCameraHudTimeout.size() == 4U);
+    return kMs[(camera_hud_timeout < kPrefOptsCameraHudTimeout.size())
+                   ? camera_hud_timeout
+                   : kPrefDefaultCameraHudTimeoutIdx];
+  }
+  constexpr uint8_t screensaver_brightness_pct() const noexcept {
+    if (screensaver_brightness == 0U) return 0U;
+    if (screensaver_brightness < 5U) return 5U;
+    return (screensaver_brightness <= 100U) ? screensaver_brightness : 100U;
+  }
   constexpr GlassStyle glass_style_enum() const noexcept {
     return static_cast<GlassStyle>((glass_style < kPrefOptsGlassStyle.size()) ? glass_style : kPrefDefaultGlassStyleIdx);
   }
@@ -450,27 +545,48 @@ inline constexpr bool should_suppress_alert_in_bedtime(bool bedtime_active,
 // Under Do Not Disturb, suppress normal/warning notifications & chimes;
 // doorbell rings (!camera_entity.empty() / !camera_url.empty()) still show the silent
 // visual popup (chime = false), while true critical non-doorbell security/safety alerts
-// break through with both visual popup and audible chime.
+// break through when dnd_allow_critical is true.
 inline constexpr bool should_suppress_alert_in_dnd(bool dnd_active,
                                                    int priority_level,
-                                                   bool is_doorbell) noexcept {
+                                                   bool is_doorbell,
+                                                   bool dnd_allow_critical = true) noexcept {
   if (!dnd_active) return false;
   if (is_doorbell) return false;
-  return priority_level != static_cast<int>(AlertPriority::Critical);
+  if (priority_level == static_cast<int>(AlertPriority::Critical)) {
+    return !dnd_allow_critical;
+  }
+  return true;
 }
 
 inline constexpr bool should_suppress_alert_in_dnd(bool dnd_active,
                                                    AlertPriority prio,
-                                                   bool is_doorbell = false) noexcept {
-  return should_suppress_alert_in_dnd(dnd_active, static_cast<int>(prio), is_doorbell);
+                                                   bool is_doorbell = false,
+                                                   bool dnd_allow_critical = true) noexcept {
+  return should_suppress_alert_in_dnd(dnd_active, static_cast<int>(prio), is_doorbell, dnd_allow_critical);
 }
 
 inline constexpr bool should_suppress_alert_chime_in_dnd(bool dnd_active,
                                                          int priority_level,
-                                                         bool is_doorbell) noexcept {
+                                                         bool is_doorbell,
+                                                         bool dnd_allow_critical = true) noexcept {
   if (!dnd_active) return false;
   if (is_doorbell) return true;
-  return priority_level != static_cast<int>(AlertPriority::Critical);
+  if (priority_level == static_cast<int>(AlertPriority::Critical)) {
+    return !dnd_allow_critical;
+  }
+  return true;
+}
+
+inline constexpr bool should_wake_display_for_alert(uint8_t notify_wake_policy_idx,
+                                                    AlertPriority prio,
+                                                    bool is_doorbell = false) noexcept {
+  switch (notify_wake_policy_idx) {
+    case 0U: return true;  // Always
+    case 1U: return is_doorbell || (static_cast<int>(prio) >= static_cast<int>(AlertPriority::Warning));
+    case 2U: return is_doorbell || (static_cast<int>(prio) >= static_cast<int>(AlertPriority::Critical));
+    case 3U: return false;  // Never
+    default: return true;
+  }
 }
 
 struct BedtimeScheduleTracker {
@@ -642,6 +758,12 @@ inline const char *pref_camera_carousel_interval_cstr(const PersistedDevicePrefs
 inline const char *pref_camera_framing_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraFraming, p.camera_framing, kPrefDefaultCameraFramingIdx); }
 inline const char *pref_camera_stream_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraStreamMode, p.camera_stream_mode, kPrefDefaultCameraStreamModeIdx); }
 inline const char *pref_camera_doorbell_popup_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraDoorbellPopup, p.camera_doorbell_popup, kPrefDefaultCameraDoorbellPopupIdx); }
+inline const char *pref_settings_access_policy_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsSettingsAccessPolicy, p.settings_access_policy, kPrefDefaultSettingsAccessPolicyIdx); }
+inline const char *pref_notify_wake_policy_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsNotifyWakePolicy, p.notify_wake_policy, kPrefDefaultNotifyWakePolicyIdx); }
+inline const char *pref_wallpaper_scrim_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsWallpaperScrim, p.wallpaper_scrim, kPrefDefaultWallpaperScrimIdx); }
+inline const char *pref_calendar_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCalendarDefaultTab, p.calendar_default_tab, kPrefDefaultCalendarDefaultTabIdx); }
+inline const char *pref_music_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicDefaultTab, p.music_default_tab, kPrefDefaultMusicDefaultTabIdx); }
+inline const char *pref_camera_hud_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraHudTimeout, p.camera_hud_timeout, kPrefDefaultCameraHudTimeoutIdx); }
 
 
 inline constexpr const char *const kCanonicalToolsItemTokens[6] = {
@@ -772,7 +894,7 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
   clamp_opt(p.ww_sens_alexa, kPrefOptsWwSensAlexa, kPrefDefaultWwSensAlexaIdx);
   clamp_num(p.alert_volume, DevicePrefsField::ALERT_VOLUME, kPrefMinAlertVolume, kPrefMaxAlertVolume);
   clamp_num(p.volume_step_size, DevicePrefsField::VOLUME_STEP_SIZE, kPrefMinVolumeStepSize, kPrefMaxVolumeStepSize);
-  p.speaker_volume_pct = static_cast<uint8_t>(std::clamp<int>(p.speaker_volume_pct, 10, 100));
+  p.speaker_volume_pct = static_cast<uint8_t>(std::clamp<int>(p.speaker_volume_pct, 0, 100));
   clamp_opt(p.ble_beacon_mode, kPrefOptsBleBeaconMode, kPrefDefaultBleBeaconModeIdx);
   clamp_opt(p.camera_default_view, kPrefOptsCameraDefaultView, kPrefDefaultCameraDefaultViewIdx);
   clamp_opt(p.camera_carousel_interval, kPrefOptsCameraCarouselInterval, kPrefDefaultCameraCarouselIntervalIdx);
@@ -780,6 +902,13 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
   clamp_opt(p.camera_stream_mode, kPrefOptsCameraStreamMode, kPrefDefaultCameraStreamModeIdx);
   clamp_opt(p.camera_doorbell_popup, kPrefOptsCameraDoorbellPopup, kPrefDefaultCameraDoorbellPopupIdx);
   clamp_opt(p.glass_style, kPrefOptsGlassStyle, kPrefDefaultGlassStyleIdx);
+  clamp_opt(p.settings_access_policy, kPrefOptsSettingsAccessPolicy, kPrefDefaultSettingsAccessPolicyIdx);
+  clamp_opt(p.notify_wake_policy, kPrefOptsNotifyWakePolicy, kPrefDefaultNotifyWakePolicyIdx);
+  p.screensaver_brightness = p.screensaver_brightness_pct();
+  clamp_opt(p.wallpaper_scrim, kPrefOptsWallpaperScrim, kPrefDefaultWallpaperScrimIdx);
+  clamp_opt(p.calendar_default_tab, kPrefOptsCalendarDefaultTab, kPrefDefaultCalendarDefaultTabIdx);
+  clamp_opt(p.music_default_tab, kPrefOptsMusicDefaultTab, kPrefDefaultMusicDefaultTabIdx);
+  clamp_opt(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefDefaultCameraHudTimeoutIdx);
 #if !LATTER_HAS_HW_JPEG
   constexpr uint8_t kDoorbellSnapshotIdx = static_cast<uint8_t>(
       find_pref_option_index(std::span<const std::string_view>{kPrefOptsCameraDoorbellPopup}, "Snapshot"));
@@ -981,6 +1110,16 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::HOME_SHOW_WEATHER,
     DevicePrefsField::HOME_WEATHER_TAP_ACTION,
     DevicePrefsField::HOME_SHOW_BATTERY,
+    DevicePrefsField::SETTINGS_ACCESS_POLICY,
+    DevicePrefsField::BEDTIME_MUTE_WAKE_WORD,
+    DevicePrefsField::NOTIFY_WAKE_POLICY,
+    DevicePrefsField::DND_ALLOW_CRITICAL,
+    DevicePrefsField::SCREENSAVER_BRIGHTNESS,
+    DevicePrefsField::WALLPAPER_SCRIM,
+    DevicePrefsField::CALENDAR_DEFAULT_TAB,
+    DevicePrefsField::MUSIC_DEFAULT_TAB,
+    DevicePrefsField::CAMERA_HUD_TIMEOUT,
+    DevicePrefsField::SHOW_CLOCK_SECONDS,
 }};
 
 inline constexpr const char *pref_key_name(PrefKey key) noexcept {

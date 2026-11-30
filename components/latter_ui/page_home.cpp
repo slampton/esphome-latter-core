@@ -803,35 +803,6 @@ bool draw_glass_activity_surface(
 
 }  // namespace
 
-int collect_home_settings_items(const PersistedDevicePrefs &prefs,
-                                HomeSettingsItemId out[12]) noexcept {
-  int n = 0;
-  out[n++] = HomeSettingsItemId::SHOW_TIME;
-  if (prefs.home_show_time) out[n++] = HomeSettingsItemId::TIME_TAP;
-  out[n++] = HomeSettingsItemId::SHOW_DATE;
-  if (prefs.home_show_date) out[n++] = HomeSettingsItemId::DATE_TAP;
-  out[n++] = HomeSettingsItemId::SHOW_WEATHER;
-  if (prefs.home_show_weather) out[n++] = HomeSettingsItemId::WEATHER_TAP;
-#if LATTER_HAS_BATTERY
-  out[n++] = HomeSettingsItemId::SHOW_BATTERY;
-#endif
-  out[n++] = HomeSettingsItemId::WAKE_GREETING;
-  out[n++] = HomeSettingsItemId::WEATHER_BG;
-  if (prefs.weather_background) {
-    out[n++] = HomeSettingsItemId::HOME_SUN;
-    out[n++] = HomeSettingsItemId::HOME_MOON;
-  }
-  out[n++] = HomeSettingsItemId::WEATHER_APP_BG;
-  return n;
-}
-
-int home_settings_page_count(const PersistedDevicePrefs &prefs) noexcept {
-  HomeSettingsItemId items[12]{};
-  const int n = collect_home_settings_items(prefs, items);
-  const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
-  return std::max(1, (n + per_pg - 1) / per_pg);
-}
-
 void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   sync_home_activity_away_sentinel();
 
@@ -863,103 +834,6 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const BackdropMode bd_mode = resolve_backdrop_mode(
       PageId::HOME, home_subpage, show_weather_bg, prefs.weather_app_background,
       sim_override_on, has_custom_wallpaper, has_day_night_sky);
-
-  if (home_subpage == 1) {
-    set_home_activity_deck_rotates(false);
-    home_activity_card_shown() = false;
-    home_act_state().was_visible = false;
-    home_act_state().fade_out_start_ms = 0U;
-    if (bd_mode == BackdropMode::DayNightSky) {
-      if (dns_known) render_static_day_night_sky_base(it, cx, cy, dns_night);
-      else frame_base(it, ctx.col_bg);
-    } else {
-      render_page_wallpaper_base(it, ctx.home_wallpaper_art, bd_mode == BackdropMode::CustomWallpaper, cx, ctx.col_bg);
-    }
-    render_page_header(it, cx, "HOME SETTINGS", ctx.font_small);
-
-    HomeSettingsItemId items[12]{};
-    const int item_count = collect_home_settings_items(prefs, items);
-    const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
-    const int total_pages = std::max(1, (item_count + per_pg - 1) / per_pg);
-    const int hs_pg = std::clamp(rs.nav.home_settings_page, 1, total_pages);
-    rs.nav.home_settings_page = hs_pg;
-    const int hs_w = layout().list_card_w, hs_h = layout().list_h;
-    const int hs_bounce_y = edge_bounce().offset_px(PageId::HOME, GestureAxisLock::Vertical, now_ms, LATTER_PANEL_PPI);
-    const int start_idx = (hs_pg - 1) * per_pg;
-    const int vis_cnt = std::min(per_pg, std::max(0, item_count - start_idx));
-    for (int row = 0; row < vis_cnt; ++row) {
-      const HomeSettingsItemId item = items[start_idx + row];
-      const int row_y = layout().list_row_y(row) + hs_bounce_y;
-      const uint16_t wid = static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + row);
-      const int16_t param = static_cast<int16_t>(item);
-      char buf[48];
-      switch (item) {
-        case HomeSettingsItemId::SHOW_TIME:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Show Time", prefs.home_show_time,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-        case HomeSettingsItemId::TIME_TAP:
-          std::snprintf(buf, sizeof(buf), "Time Tap: %s", pref_home_clock_tap_cstr(prefs));
-          ui::setting_cycle_row(it, cx, row_y, hs_w, hs_h, buf, true,
-                                ctx.font_small, ctx.col_white, ctx.col_slate, ctx.theme_secondary,
-                                wid, kHitTap | kHitFocusSlot, param);
-          break;
-        case HomeSettingsItemId::SHOW_DATE:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Show Date", prefs.home_show_date,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-        case HomeSettingsItemId::DATE_TAP:
-          std::snprintf(buf, sizeof(buf), "Date Tap: %s", pref_home_date_tap_cstr(prefs));
-          ui::setting_cycle_row(it, cx, row_y, hs_w, hs_h, buf, true,
-                                ctx.font_small, ctx.col_white, ctx.col_slate, ctx.theme_secondary,
-                                wid, kHitTap | kHitFocusSlot, param);
-          break;
-        case HomeSettingsItemId::SHOW_WEATHER:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Show Weather", prefs.home_show_weather,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-        case HomeSettingsItemId::WEATHER_TAP: {
-          const char *wt_short = (prefs.home_weather_tap_action == 0U)
-                                     ? "Current"
-                                     : ((prefs.home_weather_tap_action == 1U) ? "Forecast" : "None");
-          std::snprintf(buf, sizeof(buf), "Weather Tap: %s", wt_short);
-          ui::setting_cycle_row(it, cx, row_y, hs_w, hs_h, buf, true,
-                                ctx.font_small, ctx.col_white, ctx.col_slate, ctx.theme_secondary,
-                                wid, kHitTap | kHitFocusSlot, param);
-          break;
-        }
-        case HomeSettingsItemId::SHOW_BATTERY:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Show Battery", prefs.home_show_battery,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-        case HomeSettingsItemId::WAKE_GREETING:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Wake Greeting", prefs.wake_greeting,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-        case HomeSettingsItemId::WEATHER_BG:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Weather Sky", prefs.weather_background,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-        case HomeSettingsItemId::HOME_SUN:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Sun Indicator", prefs.home_sun,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-        case HomeSettingsItemId::HOME_MOON:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Moon Indicator", prefs.home_moon,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-        case HomeSettingsItemId::WEATHER_APP_BG:
-          ui::toggle_card_row(it, cx, row_y, hs_w, hs_h, "Weather App Sky", prefs.weather_app_background,
-                              ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate, wid, param);
-          break;
-      }
-    }
-    if (total_pages > 1) {
-      render_vertical_page_pips(it, hs_pg > 1, hs_pg < total_pages, ctx.col_bg, ctx.theme_secondary);
-    }
-    render_back_button(it, cx, ctx.font_small, layout().back_y, "< Back");
-    return;
-  }
 
   int act_count = 0;
   const HomeActivityItem *act_items = collect_home_activities_cached(ctx, music_playing, music_title, music_artist, act_count);
@@ -1038,7 +912,11 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       frame_base(it, ctx.col_bg);
     }
   } else if (bd_mode == BackdropMode::CustomWallpaper) {
-    render_album_art_canvas(it, ctx.home_wallpaper_art, cx, false, false, true, false, 0);
+    int scrim_dim = 0;
+    const auto scrim = prefs.wallpaper_scrim_enum();
+    if (scrim == WallpaperScrim::Light) scrim_dim = kArtDimWallLight;
+    else if (scrim == WallpaperScrim::Dark) scrim_dim = kArtDimWallDark;
+    render_album_art_canvas(it, ctx.home_wallpaper_art, cx, false, false, true, false, scrim_dim);
   } else {
     frame_base(it, ctx.col_bg);
   }
@@ -1097,7 +975,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                             static_cast<int16_t>(is_night ? 1 : 0), cel_pad);
   }
 
-  const UiColor fg_home_cond = is_night ? kChromeNightViolet : kChromeDayGold;
+  const UiColor fg_home_cond = is_night ? kChromeNightBlue : kChromeDayGold;
   const int z_date_y = ly_hero.home_date_y, z_clock_y = ly_hero.home_clock_y, z_weath_y = ly_hero.home_weather_y;
 
   const int clk_hit_h = std::max(dp_px(64), (kAutoFonts.time * 82) / 100);

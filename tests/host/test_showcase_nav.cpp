@@ -97,8 +97,9 @@ void test_nav_all_routes_and_trait_gating() {
       LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
     } else {
       LATTER_CHECK(eff.wake_display);
-      if (spec.id == RouteId::SETTINGS_HOME) {
-        LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == 1);
+      if (spec.id == RouteId::SETTINGS_SYSTEM) {
+        LATTER_CHECK(rs.nav.gui_page == PageId::SYSTEM &&
+                     rs.nav.system_menu_mode == SystemMenuMode::SYSTEM);
       } else if (spec.id == RouteId::APP_CLOCK) {
         LATTER_CHECK(rs.nav.gui_page == PageId::CLOCK);
       } else if (spec.id == RouteId::TOOLS_STOPWATCH) {

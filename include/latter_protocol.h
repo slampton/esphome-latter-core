@@ -51,59 +51,57 @@ enum class RouteId : uint8_t {
   CAMERAS_GRID = 18,
   CAMERAS_SINGLE = 19,
   CAMERAS_CAROUSEL = 20,
-  CAMERAS_SETTINGS = 21,
-  AREA_PICKER = 22,
-  AREA_SCENE = 23,
-  AREA_LIGHT = 24,
-  AREA_COVER = 25,
-  AREA_FAN = 26,
-  AREA_SWITCH = 27,
-  AREA_CLIMATE = 28,
-  AREA_MEDIA = 29,
-  AREA_ALL = 30,
-  WEATHER_CURRENT = 31,
-  WEATHER_FORECAST = 32,
-  WEATHER_SUN = 33,
-  WEATHER_MOON = 34,
-  TIME_CLOCK = 35,
-  TIME_TIMERS = 36,
-  TIME_ALARMS = 37,
-  TIME_STOPWATCH = 38,
-  CALENDAR_OVERVIEW = 39,
-  CALENDAR_DAY = 40,
-  CALENDAR_WEEK = 41,
-  CALENDAR_MONTH = 42,
-  MUSIC_SPEAKERS = 43,
-  MUSIC_LIBRARY = 44,
-  MUSIC_FAVORITES = 45,
-  MUSIC_PLAYLISTS = 46,
-  MUSIC_QUEUE = 47,
-  MUSIC_ALBUM_TRACKS = 48,
-  MUSIC_LYRICS = 49,
-  MUSIC_INFO = 50,
-  REMOTE_DEVICES = 51,
-  TOOLS_STOPWATCH = 52,
-  TOOLS_LEVEL = 53,
-  TOOLS_FLASHLIGHT = 54,
-  TOOLS_CALCULATOR = 55,
-  TOOLS_DICE = 56,
-  TOOLS_COIN_FLIP = 57,
-  GAMES_MARBLES = 58,
-  GAMES_ARCHERY = 59,
-  GAMES_BRICKS = 60,
-  GAMES_CHOMP = 61,
-  GAMES_BLOCKS = 62,
-  GAMES_SNAKE = 63,
-  GAMES_DROP_FOUR = 64,
-  SETTINGS_DISPLAY = 65,
-  SETTINGS_SLEEP = 66,
-  SETTINGS_SOUND = 67,
-  SETTINGS_VOICE = 68,
-  SETTINGS_MUSIC = 69,
-  SETTINGS_HOME = 70,
-  SETTINGS_ACTIONS = 71,
-  SETTINGS_UPDATE = 72,
-  SETTINGS_INFO = 73,
+  AREA_PICKER = 21,
+  AREA_SCENE = 22,
+  AREA_LIGHT = 23,
+  AREA_COVER = 24,
+  AREA_FAN = 25,
+  AREA_SWITCH = 26,
+  AREA_CLIMATE = 27,
+  AREA_MEDIA = 28,
+  AREA_ALL = 29,
+  WEATHER_CURRENT = 30,
+  WEATHER_FORECAST = 31,
+  WEATHER_SUN = 32,
+  WEATHER_MOON = 33,
+  TIME_CLOCK = 34,
+  TIME_TIMERS = 35,
+  TIME_ALARMS = 36,
+  TIME_STOPWATCH = 37,
+  CALENDAR_OVERVIEW = 38,
+  CALENDAR_DAY = 39,
+  CALENDAR_WEEK = 40,
+  CALENDAR_MONTH = 41,
+  MUSIC_SPEAKERS = 42,
+  MUSIC_LIBRARY = 43,
+  MUSIC_FAVORITES = 44,
+  MUSIC_PLAYLISTS = 45,
+  MUSIC_QUEUE = 46,
+  MUSIC_ALBUM_TRACKS = 47,
+  MUSIC_LYRICS = 48,
+  MUSIC_INFO = 49,
+  REMOTE_DEVICES = 50,
+  TOOLS_STOPWATCH = 51,
+  TOOLS_LEVEL = 52,
+  TOOLS_FLASHLIGHT = 53,
+  TOOLS_CALCULATOR = 54,
+  TOOLS_DICE = 55,
+  TOOLS_COIN_FLIP = 56,
+  GAMES_MARBLES = 57,
+  GAMES_ARCHERY = 58,
+  GAMES_BRICKS = 59,
+  GAMES_CHOMP = 60,
+  GAMES_BLOCKS = 61,
+  GAMES_SNAKE = 62,
+  GAMES_DROP_FOUR = 63,
+  SETTINGS_DISPLAY = 64,
+  SETTINGS_INTERFACE = 65,
+  SETTINGS_AUDIO = 66,
+  SETTINGS_POWER = 67,
+  SETTINGS_PRESENCE = 68,
+  SETTINGS_SYSTEM = 69,
+  SETTINGS_UPDATE = 70,
+  SETTINGS_INFO = 71,
   SETTINGS_ROOT = 250,
 };
 
@@ -136,7 +134,6 @@ inline constexpr ShortcutRouteSpec kShortcutRoutes[] = {
     {RouteId::CAMERAS_GRID, "cameras:grid", "Cameras: Grid", false, ShortcutRouteCap::NONE},
     {RouteId::CAMERAS_SINGLE, "cameras:single", "Cameras: Live", false, ShortcutRouteCap::NONE},
     {RouteId::CAMERAS_CAROUSEL, "cameras:carousel", "Cameras: Carousel", false, ShortcutRouteCap::NONE},
-    {RouteId::CAMERAS_SETTINGS, "cameras:settings", "Cameras: Settings", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_PICKER, "area:picker", "Switch Area", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_SCENE, "area:scene", "Area: Scenes", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_LIGHT, "area:light", "Area: Lights", false, ShortcutRouteCap::NONE},
@@ -180,15 +177,14 @@ inline constexpr ShortcutRouteSpec kShortcutRoutes[] = {
     {RouteId::GAMES_BLOCKS, "games:blocks", "Blocks", false, ShortcutRouteCap::NO_IMU},
     {RouteId::GAMES_SNAKE, "games:snake", "Snake", false, ShortcutRouteCap::NO_IMU},
     {RouteId::GAMES_DROP_FOUR, "games:drop_four", "Drop Four", false, ShortcutRouteCap::NO_IMU},
-    {RouteId::SETTINGS_DISPLAY, "settings:display", "Display Settings", false, ShortcutRouteCap::NONE},
-    {RouteId::SETTINGS_SLEEP, "settings:sleep", "Sleep & Wake", false, ShortcutRouteCap::NONE},
-    {RouteId::SETTINGS_SOUND, "settings:sound", "Sound Settings", false, ShortcutRouteCap::NONE},
-    {RouteId::SETTINGS_VOICE, "settings:voice", "Voice Settings", false, ShortcutRouteCap::NONE},
-    {RouteId::SETTINGS_MUSIC, "settings:music", "Music Settings", false, ShortcutRouteCap::NONE},
-    {RouteId::SETTINGS_HOME, "settings:home", "Home Settings", false, ShortcutRouteCap::NONE},
-    {RouteId::SETTINGS_ACTIONS, "settings:actions", "Device Actions", false, ShortcutRouteCap::NONE},
+    {RouteId::SETTINGS_DISPLAY, "settings:display", "Display", false, ShortcutRouteCap::NONE},
+    {RouteId::SETTINGS_INTERFACE, "settings:interface", "Interface", false, ShortcutRouteCap::NONE},
+    {RouteId::SETTINGS_AUDIO, "settings:audio", "Audio", false, ShortcutRouteCap::NONE},
+    {RouteId::SETTINGS_POWER, "settings:power", "Power", false, ShortcutRouteCap::NONE},
+    {RouteId::SETTINGS_PRESENCE, "settings:presence", "Presence", false, ShortcutRouteCap::NONE},
+    {RouteId::SETTINGS_SYSTEM, "settings:system", "System", false, ShortcutRouteCap::NONE},
     {RouteId::SETTINGS_UPDATE, "settings:update", "Software Update", false, ShortcutRouteCap::NONE},
-    {RouteId::SETTINGS_INFO, "settings:info", "System Info", false, ShortcutRouteCap::NONE},
+    {RouteId::SETTINGS_INFO, "settings:info", "Device Info", false, ShortcutRouteCap::NONE},
 };
 
 enum class ProtocolHeaderField : size_t {
@@ -243,7 +239,8 @@ enum class AreaCtxField : size_t {
   ALERT_CAMERA_ENTITY = 40,  // alert_camera_entity (entity_id)
   SCREENSAVER_PHOTO_URL = 41,  // screensaver_photo_url (url)
   AREA_AMBIENT_LIGHT = 42,  // area_ambient_light (string)
-  COUNT = 43
+  DOORBELL_REPLY_PHRASES = 43,  // doorbell_reply_phrases (records)
+  COUNT = 44
 };
 
 // Domain: active_media
@@ -405,7 +402,17 @@ enum class DevicePrefsField : size_t {
   HOME_SHOW_WEATHER = 75,  // home_show_weather (bool)
   HOME_WEATHER_TAP_ACTION = 76,  // home_weather_tap_action (string)
   HOME_SHOW_BATTERY = 77,  // home_show_battery (bool)
-  COUNT = 78
+  SETTINGS_ACCESS_POLICY = 78,  // settings_access_policy (string)
+  BEDTIME_MUTE_WAKE_WORD = 79,  // bedtime_mute_wake_word (bool)
+  NOTIFY_WAKE_POLICY = 80,  // notify_wake_policy (string)
+  DND_ALLOW_CRITICAL = 81,  // dnd_allow_critical (bool)
+  SCREENSAVER_BRIGHTNESS = 82,  // screensaver_brightness (u16)
+  WALLPAPER_SCRIM = 83,  // wallpaper_scrim (string)
+  CALENDAR_DEFAULT_TAB = 84,  // calendar_default_tab (string)
+  MUSIC_DEFAULT_TAB = 85,  // music_default_tab (string)
+  CAMERA_HUD_TIMEOUT = 86,  // camera_hud_timeout (string)
+  SHOW_CLOCK_SECONDS = 87,  // show_clock_seconds (bool)
+  COUNT = 88
 };
 
 // Domain: shortcuts
@@ -440,6 +447,7 @@ enum class PrefContractCap : uint8_t {
   BEACON = 7,
   BEACON_BATTERY = 8,
   TOUCH = 9,
+  DISPLAY_SPEAKER = 10,
 };
 
 inline constexpr std::array<std::string_view, 3> kPrefOptsWakeWordMode = {{"Docked Only", "Always On", "Disabled"}};
@@ -623,6 +631,31 @@ inline constexpr std::array<std::string_view, 3> kPrefOptsHomeWeatherTapAction =
 inline constexpr uint8_t kPrefDefaultHomeWeatherTapActionIdx = 0U;
 inline constexpr std::string_view kPrefDefaultHomeWeatherTapAction = "Current Weather";
 inline constexpr bool kPrefDefaultHomeShowBattery = true;
+inline constexpr std::array<std::string_view, 3> kPrefOptsSettingsAccessPolicy = {{"Open", "Require PIN", "Studio Only"}};
+inline constexpr uint8_t kPrefDefaultSettingsAccessPolicyIdx = 0U;
+inline constexpr std::string_view kPrefDefaultSettingsAccessPolicy = "Open";
+inline constexpr bool kPrefDefaultBedtimeMuteWakeWord = false;
+inline constexpr std::array<std::string_view, 4> kPrefOptsNotifyWakePolicy = {{"Always", "Warning & Critical", "Critical Only", "Never"}};
+inline constexpr uint8_t kPrefDefaultNotifyWakePolicyIdx = 0U;
+inline constexpr std::string_view kPrefDefaultNotifyWakePolicy = "Always";
+inline constexpr bool kPrefDefaultDndAllowCritical = true;
+inline constexpr int32_t kPrefDefaultScreensaverBrightness = 0;  // [0..100, step 5]
+inline constexpr int32_t kPrefMinScreensaverBrightness = 0;
+inline constexpr int32_t kPrefMaxScreensaverBrightness = 100;
+inline constexpr int32_t kPrefStepScreensaverBrightness = 5;
+inline constexpr std::array<std::string_view, 3> kPrefOptsWallpaperScrim = {{"Light", "Medium", "Dark"}};
+inline constexpr uint8_t kPrefDefaultWallpaperScrimIdx = 1U;
+inline constexpr std::string_view kPrefDefaultWallpaperScrim = "Medium";
+inline constexpr std::array<std::string_view, 4> kPrefOptsCalendarDefaultTab = {{"Overview", "Day", "Week", "Month"}};
+inline constexpr uint8_t kPrefDefaultCalendarDefaultTabIdx = 0U;
+inline constexpr std::string_view kPrefDefaultCalendarDefaultTab = "Overview";
+inline constexpr std::array<std::string_view, 3> kPrefOptsMusicDefaultTab = {{"Now Playing", "Library", "Queue"}};
+inline constexpr uint8_t kPrefDefaultMusicDefaultTabIdx = 0U;
+inline constexpr std::string_view kPrefDefaultMusicDefaultTab = "Now Playing";
+inline constexpr std::array<std::string_view, 4> kPrefOptsCameraHudTimeout = {{"3s", "6s", "10s", "Always On"}};
+inline constexpr uint8_t kPrefDefaultCameraHudTimeoutIdx = 1U;
+inline constexpr std::string_view kPrefDefaultCameraHudTimeout = "6s";
+inline constexpr bool kPrefDefaultShowClockSeconds = true;
 
 struct PrefContractSpec {
   DevicePrefsField field;
@@ -640,7 +673,7 @@ struct PrefContractSpec {
   int32_t step;
 };
 
-inline constexpr std::array<PrefContractSpec, 70> kPrefContractSpecs = {{
+inline constexpr std::array<PrefContractSpec, 80> kPrefContractSpecs = {{
     {DevicePrefsField::WAKE_WORD_MODE, "wake_word_mode", PrefContractDomain::SELECT, PrefContractCap::MIC, std::span<const std::string_view>{kPrefOptsWakeWordMode}, kPrefDefaultWakeWordMode, false, 0, kPrefDefaultWakeWordModeIdx, false, 0, 0, 0},
     {DevicePrefsField::TAP_TO_WAKE, "tap_to_wake", PrefContractDomain::SELECT, PrefContractCap::TOUCH, std::span<const std::string_view>{kPrefOptsTapToWake}, kPrefDefaultTapToWake, false, 2, kPrefDefaultTapToWakeIdx, false, 0, 0, 0},
     {DevicePrefsField::PICKUP_TO_WAKE, "pickup_to_wake", PrefContractDomain::SELECT, PrefContractCap::DISPLAY_IMU, std::span<const std::string_view>{kPrefOptsPickupToWake}, kPrefDefaultPickupToWake, false, 1, kPrefDefaultPickupToWakeIdx, false, 0, 0, 0},
@@ -680,7 +713,7 @@ inline constexpr std::array<PrefContractSpec, 70> kPrefContractSpecs = {{
     {DevicePrefsField::WAKE_SCREEN_ON_ASSIST, "wake_screen_on_assist", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultWakeScreenOnAssist, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::ALERT_VOLUME, "alert_volume", PrefContractDomain::NUMBER, PrefContractCap::SPEAKER, std::span<const std::string_view>{}, "80", false, kPrefDefaultAlertVolume, 0U, true, kPrefMinAlertVolume, kPrefMaxAlertVolume, kPrefStepAlertVolume},
     {DevicePrefsField::VOLUME_STEP_SIZE, "volume_step_size", PrefContractDomain::NUMBER, PrefContractCap::SPEAKER, std::span<const std::string_view>{}, "5", false, kPrefDefaultVolumeStepSize, 0U, true, kPrefMinVolumeStepSize, kPrefMaxVolumeStepSize, kPrefStepVolumeStepSize},
-    {DevicePrefsField::GAME_SOUND_EFFECTS, "game_sound_effects", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultGameSoundEffects, 1, 0U, false, 0, 0, 0},
+    {DevicePrefsField::GAME_SOUND_EFFECTS, "game_sound_effects", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY_SPEAKER, std::span<const std::string_view>{}, "1", kPrefDefaultGameSoundEffects, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::BLE_BEACON_MODE, "ble_beacon_mode", PrefContractDomain::SELECT, PrefContractCap::BEACON_BATTERY, std::span<const std::string_view>{kPrefOptsBleBeaconMode}, kPrefDefaultBleBeaconMode, false, 0, kPrefDefaultBleBeaconModeIdx, false, 0, 0, 0},
     {DevicePrefsField::WEATHER_SIM_CONDITION, "weather_sim_condition", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsWeatherSimCondition}, kPrefDefaultWeatherSimCondition, false, 0, kPrefDefaultWeatherSimConditionIdx, false, 0, 0, 0},
     {DevicePrefsField::HOME_CLOCK_TAP_ACTION, "home_clock_tap_action", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsHomeClockTapAction}, kPrefDefaultHomeClockTapAction, false, 0, kPrefDefaultHomeClockTapActionIdx, false, 0, 0, 0},
@@ -711,6 +744,16 @@ inline constexpr std::array<PrefContractSpec, 70> kPrefContractSpecs = {{
     {DevicePrefsField::HOME_SHOW_WEATHER, "home_show_weather", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultHomeShowWeather, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::HOME_WEATHER_TAP_ACTION, "home_weather_tap_action", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsHomeWeatherTapAction}, kPrefDefaultHomeWeatherTapAction, false, 0, kPrefDefaultHomeWeatherTapActionIdx, false, 0, 0, 0},
     {DevicePrefsField::HOME_SHOW_BATTERY, "home_show_battery", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY_BATTERY, std::span<const std::string_view>{}, "1", kPrefDefaultHomeShowBattery, 1, 0U, false, 0, 0, 0},
+    {DevicePrefsField::SETTINGS_ACCESS_POLICY, "settings_access_policy", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsSettingsAccessPolicy}, kPrefDefaultSettingsAccessPolicy, false, 0, kPrefDefaultSettingsAccessPolicyIdx, false, 0, 0, 0},
+    {DevicePrefsField::BEDTIME_MUTE_WAKE_WORD, "bedtime_mute_wake_word", PrefContractDomain::SWITCH, PrefContractCap::MIC, std::span<const std::string_view>{}, "0", kPrefDefaultBedtimeMuteWakeWord, 0, 0U, false, 0, 0, 0},
+    {DevicePrefsField::NOTIFY_WAKE_POLICY, "notify_wake_policy", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsNotifyWakePolicy}, kPrefDefaultNotifyWakePolicy, false, 0, kPrefDefaultNotifyWakePolicyIdx, false, 0, 0, 0},
+    {DevicePrefsField::DND_ALLOW_CRITICAL, "dnd_allow_critical", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY_OR_AUDIO, std::span<const std::string_view>{}, "1", kPrefDefaultDndAllowCritical, 1, 0U, false, 0, 0, 0},
+    {DevicePrefsField::SCREENSAVER_BRIGHTNESS, "screensaver_brightness", PrefContractDomain::NUMBER, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "0", false, kPrefDefaultScreensaverBrightness, 0U, true, kPrefMinScreensaverBrightness, kPrefMaxScreensaverBrightness, kPrefStepScreensaverBrightness},
+    {DevicePrefsField::WALLPAPER_SCRIM, "wallpaper_scrim", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsWallpaperScrim}, kPrefDefaultWallpaperScrim, false, 1, kPrefDefaultWallpaperScrimIdx, false, 0, 0, 0},
+    {DevicePrefsField::CALENDAR_DEFAULT_TAB, "calendar_default_tab", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsCalendarDefaultTab}, kPrefDefaultCalendarDefaultTab, false, 0, kPrefDefaultCalendarDefaultTabIdx, false, 0, 0, 0},
+    {DevicePrefsField::MUSIC_DEFAULT_TAB, "music_default_tab", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsMusicDefaultTab}, kPrefDefaultMusicDefaultTab, false, 0, kPrefDefaultMusicDefaultTabIdx, false, 0, 0, 0},
+    {DevicePrefsField::CAMERA_HUD_TIMEOUT, "camera_hud_timeout", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsCameraHudTimeout}, kPrefDefaultCameraHudTimeout, false, 1, kPrefDefaultCameraHudTimeoutIdx, false, 0, 0, 0},
+    {DevicePrefsField::SHOW_CLOCK_SECONDS, "show_clock_seconds", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultShowClockSeconds, 1, 0U, false, 0, 0, 0},
 }};
 
 inline constexpr const PrefContractSpec *find_pref_contract(std::string_view key) noexcept {

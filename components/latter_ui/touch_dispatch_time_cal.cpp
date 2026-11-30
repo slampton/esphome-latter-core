@@ -144,7 +144,11 @@ void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
                                     const PersistedDevicePrefs &prefs,
                                     bool force) {
   auto &store = calendar_window_store();
-  const int lookahead = static_cast<int>(snap_calendar_lookahead_days(prefs.calendar_lookahead_days));
+  const auto &rs = runtime_state();
+  const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
+                               ? rs.nav.session_calendar_lookahead_days
+                               : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+  const int lookahead = static_cast<int>(eff_days);
   const bool out_of_bounds =
       (store.window_start_ymd == 0) ||
       (anchor_ymd < add_days_ymd(store.window_start_ymd, 14)) ||
@@ -377,20 +381,16 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
     const int dir = (wid == WidgetId::CAL_NAV_NEXT) ? 1 : -1;
     if (rs.cal.subpage == CalendarSubpage::OVERVIEW) {
       static constexpr uint8_t kHorizons[4] = {7U, 14U, 30U, 60U};
-      const uint8_t cur_d = snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+      const uint8_t cur_d = (rs.nav.session_calendar_lookahead_days > 0U)
+                                ? rs.nav.session_calendar_lookahead_days
+                                : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
       int idx = 2;
       for (int i = 0; i < 4; ++i) {
         if (kHorizons[i] == cur_d) { idx = i; break; }
       }
       const uint8_t next_d = kHorizons[std::clamp(idx + dir, 0, 3)];
       if (next_d != cur_d) {
-        char d_str[8];
-        std::snprintf(d_str, sizeof(d_str), "%u", static_cast<unsigned>(next_d));
-        uint32_t eff = 0U;
-        if (latter_core::record_local_pref_edit(PrefKey::CALENDAR_LOOKAHEAD_DAYS, d_str, now_ms, eff)) {
-          device_prefs_state().last_effects |= eff;
-          rt.cmd(UiHostCmd::APPLY_DEVICE_PREFS_EFFECTS);
-        }
+        rs.nav.session_calendar_lookahead_days = next_d;
         rs.cal.overview_page = 0;
         ensure_calendar_window_for_ymd(today_ymd, prefs);
       }

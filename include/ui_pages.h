@@ -53,26 +53,44 @@ void render_camera_video_placeholder(Rgb565Surface &it, const UiFrameContext &ct
                                      UiColor icon_col);
 
 // ------------------------------------------------------------------------------
-// 2. Shared Home Settings & Activity Collector / Weather / Area / Tools / Games Helpers
+// 2. Shared Settings Row Builders & Activity Collector / Weather / Area / Tools / Games Helpers
 // ------------------------------------------------------------------------------
-enum class HomeSettingsItemId : uint8_t {
-  SHOW_TIME = 0,
-  TIME_TAP = 1,
-  SHOW_DATE = 2,
-  DATE_TAP = 3,
-  SHOW_WEATHER = 4,
-  WEATHER_TAP = 5,
-  SHOW_BATTERY = 6,
-  WAKE_GREETING = 7,
-  WEATHER_BG = 8,
-  HOME_SUN = 9,
-  HOME_MOON = 10,
-  WEATHER_APP_BG = 11,
+struct SysDashboardTileSpec {
+  const char *label;
+  latter_core::RouteId route;
 };
 
-int collect_home_settings_items(const latter_core::PersistedDevicePrefs &prefs,
-                                HomeSettingsItemId out[12]) noexcept;
-int home_settings_page_count(const latter_core::PersistedDevicePrefs &prefs) noexcept;
+int collect_system_dashboard_tiles(SysDashboardTileSpec out[latter_core::kMaxSystemDashboardItems]) noexcept;
+
+enum class SysDisplayRowId : uint8_t {
+  AUTO_BRIGHT = 0,
+  BRIGHTNESS = 1,
+  COLOR = 2,
+  GLASS_STYLE = 3,
+  SAVER_MODE = 4,
+  SAVER_STYLE = 5,
+};
+
+enum class SysAudioRowId : uint8_t {
+  WAKE_MODE = 0,
+  WAKE_WORD = 1,
+  ALERT_VOL = 2,
+  WAKE_SCREEN = 3,
+};
+
+enum class SysPowerRowId : uint8_t {
+  PICKUP_WAKE = 0,
+  TAP_WAKE = 1,
+  BATTERY_TIMEOUT = 2,
+  DOCKED_TIMEOUT = 3,
+  HIBERNATE = 4,
+  BEDTIME_SCREEN = 5,
+};
+
+int collect_system_display_rows(const latter_core::PersistedDevicePrefs &prefs,
+                                SysDisplayRowId out[6]) noexcept;
+int collect_system_audio_rows(SysAudioRowId out[4]) noexcept;
+int collect_system_power_rows(SysPowerRowId out[6]) noexcept;
 
 int collect_home_activities(
     uint32_t now_ms, bool is_24h_format,

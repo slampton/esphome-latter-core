@@ -136,7 +136,8 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
     }
   } else if ((sv_cmd.size() > 4U && sv_cmd.starts_with("nav:")) ||
              (sv_cmd.size() > 11U && sv_cmd.starts_with("nav_silent:")) ||
-             (sv_cmd.size() > 9U && sv_cmd.starts_with("showcase:"))) {
+             (sv_cmd.size() > 9U && sv_cmd.starts_with("showcase:")) ||
+             (sv_cmd.size() > 16U && sv_cmd.starts_with("settings_unlock:"))) {
     out.forward_ui_cmd = true;
   }
 
@@ -192,6 +193,7 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
     }
   }
   if (eff & kPrefEffectBedtime) {
+    plan.sync_wake_word = true;
     if (p.bedtime_active) {
       if (rs.nav.display_power_state == 1) {
         if (std::string_view(pref_bedtime_display_cstr(p)) == "Screen Off") {
@@ -253,6 +255,9 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
     plan.apply_power_policy = true;
   }
   if (eff & kPrefEffectNavPolicy) {
+    if (p.settings_access_policy_enum() != SettingsAccessPolicy::Open) {
+      rs.nav.settings_pin_unlocked = false;
+    }
     const bool cam_busy =
         cam_call_active() || cam_listen_active() || cam_intercom_ptt_active();
     if (!p.home_screen_enabled && !cam_busy && !on_anchor_root) {
@@ -359,9 +364,9 @@ void commit_menu_scroll_target() {
   auto &rs = runtime_state();
   rs.nav.menu_scroll_active = false;
   if (rs.nav.gui_page == 4 && rs.nav.system_menu_mode == 1) {
-    rs.nav.sleep_menu_page = rs.nav.menu_scroll_target_page;
-  } else if (rs.nav.gui_page == 4 && rs.nav.system_menu_mode == 2) {
     rs.nav.display_menu_page = rs.nav.menu_scroll_target_page;
+  } else if (rs.nav.gui_page == 4 && rs.nav.system_menu_mode == 4) {
+    rs.nav.power_menu_page = rs.nav.menu_scroll_target_page;
   } else if (rs.nav.gui_page == 4 && rs.nav.system_menu_mode == 0) {
     const int s_pgs = std::max(1, system_dashboard_page_count());
     rs.nav.system_dashboard_page = std::clamp(rs.nav.menu_scroll_target_page, 0, s_pgs - 1);

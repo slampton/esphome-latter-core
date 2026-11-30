@@ -136,6 +136,7 @@ void emit_save_custom_color_rgb_impl(uint32_t rgb24);
 void emit_shortcut_action_impl(std::string_view entity_id,
                                std::string_view action,
                                std::string_view code);
+void emit_verify_settings_pin_impl(std::string_view code);
 void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes);
 bool record_local_pref_edit_impl(PrefKey key,
                                  std::string_view val,
@@ -471,6 +472,13 @@ inline void emit_shortcut_action(std::string_view entity_id,
                                  OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
   detail::emit_shortcut_action_impl(entity_id, action, code);
+}
+
+// 15b. verify_settings_pin (Settings PIN unlock round-trip)
+template <typename OutboxT = std::nullptr_t>
+inline void emit_verify_settings_pin(std::string_view code, OutboxT outbox = nullptr) {
+  detail::bind_outbox_if_present(outbox);
+  detail::emit_verify_settings_pin_impl(code);
 }
 
 // 16. set_device_prefs (outbound local touchscreen/rotary preference edits)

@@ -362,17 +362,22 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
                              st.alert_camera_entity)) {
       const bool is_doorbell = !r.alert.camera_entity.empty() || !r.alert.camera_url.empty();
       const bool dnd_suppressed = should_suppress_alert_in_dnd(
-          prefs.do_not_disturb, static_cast<int>(r.alert.priority_level), is_doorbell);
+          prefs.do_not_disturb, static_cast<int>(r.alert.priority_level), is_doorbell,
+          prefs.dnd_allow_critical);
       const bool bedtime_suppressed =
           should_suppress_alert_in_bedtime(prefs.bedtime_active, r.alert.priority_level);
-      if (dnd_suppressed || bedtime_suppressed) {
-        if (dnd_suppressed || r.nav.display_power_state != 0) {
+      const bool wake_blocked =
+          (r.nav.display_power_state != 0) &&
+          !should_wake_display_for_alert(prefs.notify_wake_policy, r.alert.priority_level, is_doorbell);
+      if (dnd_suppressed || bedtime_suppressed || wake_blocked) {
+        if (dnd_suppressed || wake_blocked || r.nav.display_power_state != 0) {
           r.alert.active = false;
         }
       } else {
         eff.alert_triggered = true;
         const bool chime_suppressed = should_suppress_alert_chime_in_dnd(
-            prefs.do_not_disturb, static_cast<int>(r.alert.priority_level), is_doorbell);
+            prefs.do_not_disturb, static_cast<int>(r.alert.priority_level), is_doorbell,
+            prefs.dnd_allow_critical);
         if (st.alert_chime && !chime_suppressed && !r.voice.active && !r.voice.tts_received) {
           eff.alert_sfx_id =
               (r.alert.priority == "critical" || r.alert.priority == "warning") ? 9 : 6;
@@ -1269,13 +1274,15 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
       act.schedule_disp = true;
     }
 
-    // 6 s auto-hide HUD on Single / Carousel (never hides while talking, listening, or quick-reply open)
-    if ((rs.cameras.tab == CamerasTab::SINGLE ||
+    // Configurable auto-hide HUD on Single / Carousel (0 = Always On; never hides while talking, listening, or quick-reply open)
+    const uint32_t cam_hud_ms = prefs.camera_hud_timeout_ms();
+    if (cam_hud_ms > 0U &&
+        (rs.cameras.tab == CamerasTab::SINGLE ||
          rs.cameras.tab == CamerasTab::CAROUSEL) &&
         rs.cameras.hud_active && !rs.cameras.quick_reply_open &&
         !cam_call_active() && !cam_listen_active() &&
         !rs.voice.intercom_turn && !touch_active &&
-        (now_ms - rs.cameras.hud_timer >= 6000U)) {
+        (now_ms - rs.cameras.hud_timer >= cam_hud_ms)) {
       rs.cameras.hud_active = false;
       act.mark_dirty_full = true;
       act.schedule_disp = true;
@@ -1328,11 +1335,11 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
 
     // Keep live video stream synced (or fall back to paced snapshots ONLY in Snapshots mode)
     const bool snap_only = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
-    if (!snap_only && rs.cameras.tab != CamerasTab::SETTINGS && !rs.cameras.quick_reply_open) {
+    if (!snap_only && !rs.cameras.quick_reply_open) {
       if (!video_client().is_active() && (now_ms - rs.cameras.last_stream_sync_ms >= 1000U)) {
         act.sync_stream = true;
       }
-    } else if (snap_only && rs.cameras.tab != CamerasTab::SETTINGS && !rs.cameras.quick_reply_open) {
+    } else if (snap_only && !rs.cameras.quick_reply_open) {
 #if LATTER_HAS_HW_JPEG
       constexpr uint32_t kCamRefreshMs = 500U;
 #else

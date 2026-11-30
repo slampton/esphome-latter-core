@@ -52,7 +52,7 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026112903L;
+            constexpr long LATTER_YAML_REV = 2026113001L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
@@ -333,10 +333,15 @@ api:
             const auto &prefs = latter_core::persisted_prefs();
             const bool is_doorbell = !rs.alert.camera_entity.empty() || !rs.alert.camera_url.empty();
             const bool dnd_suppress = latter_core::should_suppress_alert_in_dnd(
-                prefs.do_not_disturb, static_cast<int>(rs.alert.priority_level), is_doorbell);
+                prefs.do_not_disturb, static_cast<int>(rs.alert.priority_level), is_doorbell,
+                prefs.dnd_allow_critical);
             const bool bt_suppress = latter_core::should_suppress_alert_in_bedtime(
                 prefs.bedtime_active, rs.alert.priority_level);
-            if (dnd_suppress || (bt_suppress && rs.nav.display_power_state != 0)) {
+            const bool wake_blocked =
+                (rs.nav.display_power_state != 0) &&
+                !latter_core::should_wake_display_for_alert(
+                    prefs.notify_wake_policy, rs.alert.priority_level, is_doorbell);
+            if (dnd_suppress || wake_blocked || (bt_suppress && rs.nav.display_power_state != 0)) {
               rs.alert.active = false;
               return;
             }
@@ -344,7 +349,8 @@ api:
             latter_core::note_wake_reason(latter_core::WakeReason::NOTIFY);
             id(wake_to_active_state).execute();
             const bool dnd_chime_suppress = latter_core::should_suppress_alert_chime_in_dnd(
-                prefs.do_not_disturb, static_cast<int>(rs.alert.priority_level), is_doorbell);
+                prefs.do_not_disturb, static_cast<int>(rs.alert.priority_level), is_doorbell,
+                prefs.dnd_allow_critical);
             if (chime && !bt_suppress && !dnd_chime_suppress && !rs.voice.active && !rs.voice.tts_received) {
               int sfx = (rs.alert.priority == "critical" || rs.alert.priority == "warning") ? 9 : 6;
               rs.audio.play_sfx(sfx);

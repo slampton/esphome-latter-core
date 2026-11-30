@@ -499,9 +499,9 @@ void test_tile_grid_render_and_horizontal_touch() {
   render_active_page(fix.surf, fix.ctx);
 
   const HitRegion *sys0 = frame_hits().find_by_id(WidgetId::SYSTEM_CARD_BASE + 0);
-  LATTER_CHECK(sys0 != nullptr && sys0->param == 0);
+  LATTER_CHECK(sys0 != nullptr && sys0->param == static_cast<int16_t>(RouteId::SETTINGS_DISPLAY));
   const int sys_total_pages = system_dashboard_page_count();
-  if (cols * rows >= kSystemDashboardItemCount) {
+  if (cols * rows >= system_dashboard_item_count()) {
     LATTER_CHECK(sys_total_pages == 1);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) == nullptr);
   } else {
@@ -548,7 +548,7 @@ void test_tile_grid_render_and_horizontal_touch() {
     frame_hits().clear();
     render_active_page(fix.surf, fix.ctx);
     sys0 = frame_hits().find_by_id(WidgetId::SYSTEM_CARD_BASE + 0);
-    LATTER_CHECK(sys0 != nullptr && sys0->param == 0);
+    LATTER_CHECK(sys0 != nullptr && sys0->param == static_cast<int16_t>(RouteId::SETTINGS_DISPLAY));
   }
 
   // Tapping Display tile launches SystemMenuMode::DISPLAY

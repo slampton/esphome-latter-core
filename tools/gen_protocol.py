@@ -36,6 +36,7 @@ _PREF_CAP_ENUM: Final[dict[str, str]] = {
     "display_imu": "DISPLAY_IMU",
     "display_battery": "DISPLAY_BATTERY",
     "display_or_audio": "DISPLAY_OR_AUDIO",
+    "display_speaker": "DISPLAY_SPEAKER",
     "hw_jpeg": "HW_JPEG",
     "mic": "MIC",
     "speaker": "SPEAKER",
@@ -293,6 +294,7 @@ def _append_pref_contracts_cpp(
             "  BEACON = 7,",
             "  BEACON_BATTERY = 8,",
             "  TOUCH = 9,",
+            "  DISPLAY_SPEAKER = 10,",
             "};",
             "",
         ]

@@ -260,7 +260,7 @@ def compute_auto_font_sizes(
 
     amb_t_w_pm = 240 if is_round else 290
     ambient_time = max(time_px + 10, min((eff_w * amb_t_w_pm) // 1000, (eff_h * 275) // 1000))
-    amb_d_t_pm = 310 if glanceable else 405
+    amb_d_t_pm = 310 if glanceable else 370
     ambient_date = max(date + 4, min((ambient_time * amb_d_t_pm) // 1000, (eff_w * 105) // 1000, (eff_h * 100) // 1000))
     return {
         "font_time": time_px,

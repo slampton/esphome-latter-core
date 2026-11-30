@@ -77,7 +77,7 @@ void enter_cameras_app(int target_tab, std::string_view focus_entity, bool start
   if (chosen_tab == CamerasTab::GRID && cam_cnt <= 1) {
     chosen_tab = CamerasTab::SINGLE;
   }
-  rs.cameras.tab = std::clamp(chosen_tab, CamerasTab::GRID, CamerasTab::SETTINGS);
+  rs.cameras.tab = std::clamp(chosen_tab, CamerasTab::GRID, CamerasTab::CAROUSEL);
   mode_bar_anim().snap(0, rs.cameras.tab);
 
   if (start_listen) {
@@ -86,13 +86,9 @@ void enter_cameras_app(int target_tab, std::string_view focus_entity, bool start
 
   cam_error_backoff_until_ms() = 0;
   last_cam_live_fetch_ms() = now_ms;
-  if (rs.cameras.tab == CamerasTab::SETTINGS) {
-    rt.cmd(UiHostCmd::STOP_CAMERA_STREAM);
-  } else {
-    rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
-    if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
-      rt.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
-    }
+  rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+  if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
+    rt.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
   }
 }
 
@@ -300,39 +296,46 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
   const bool snap_only = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
 
   auto trigger_cam_refresh = [&]() {
-    if (rs.cameras.tab == CamerasTab::SETTINGS) {
-      rt_.cmd(UiHostCmd::STOP_CAMERA_STREAM);
-    } else {
-      rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
-      if (snap_only) {
-        rt_.cmd(UiHostCmd::RELEASE_CAMERA_ART);
-        rs.alert.loaded_camera_url.clear();
-        cam_error_backoff_until_ms() = 0;
-        last_cam_live_fetch_ms() = now_rel;
-        rt_.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
-      }
+    rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+    if (snap_only) {
+      rt_.cmd(UiHostCmd::RELEASE_CAMERA_ART);
+      rs.alert.loaded_camera_url.clear();
+      cam_error_backoff_until_ms() = 0;
+      last_cam_live_fetch_ms() = now_rel;
+      rt_.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
     }
   };
 
   if (rs.cameras.quick_reply_open) {
-    if (wid >= WidgetId::CAM_REPLY_BASE && wid < WidgetId::CAM_REPLY_BASE + 3 &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      static constexpr const char *kDoorbellReplies[3] = {
-          "On my way!",
-          "Please leave it at the door.",
-          "One moment, please!",
-      };
-      const int r_idx = static_cast<int>(wid - WidgetId::CAM_REPLY_BASE);
-      rs.cameras.quick_reply_open = false;
-      rs.cameras.hud_active = true;
-      rs.cameras.hud_timer = now_rel;
-      rs.intercom.cam_action = "quick_reply";
-      rs.intercom.cam_message = kDoorbellReplies[r_idx];
-      cam_intercom_status() = "REPLY SENT";
-      rs.intercom.cam_status_ms = now_rel;
-      intercom_session().emit_current_cmd();
+    std::vector<std::string> replies;
+    const int reply_cnt = parse_doorbell_reply_phrases(ac.doorbell_reply_phrases, replies);
+    const CameraRecord *cur_cam =
+        (c_total > 0) ? &cams[std::clamp(rs.cameras.selected_idx, 0, c_total - 1)] : nullptr;
+    const int total_rows = reply_cnt + ((cur_cam != nullptr && cur_cam->has_unlock()) ? 1 : 0);
+    constexpr int per_pg = 5;
+    const int max_pg = std::max(0, (total_rows - 1) / per_pg);
+    if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+      rs.cameras.settings_page = std::clamp(
+          rs.cameras.settings_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
       mark_dirty_full();
       rt_.schedule_disp();
+    } else if (wid >= WidgetId::CAM_REPLY_BASE && wid < WidgetId::CAM_REPLY_BASE + kMaxListSlots &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const int r_idx = (hit != nullptr) ? static_cast<int>(hit->param)
+                                         : static_cast<int>(wid - WidgetId::CAM_REPLY_BASE);
+      if (r_idx >= 0 && r_idx < reply_cnt) {
+        rs.cameras.quick_reply_open = false;
+        rs.cameras.hud_active = true;
+        rs.cameras.hud_timer = now_rel;
+        rs.intercom.cam_action = "quick_reply";
+        rs.intercom.cam_message = replies[static_cast<size_t>(r_idx)];
+        cam_intercom_status() = "REPLY SENT";
+        rs.intercom.cam_status_ms = now_rel;
+        intercom_session().emit_current_cmd();
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
     } else if (wid == WidgetId::CAM_UNLOCK_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.quick_reply_open = false;
@@ -343,7 +346,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
     }
   } else if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    int target_tab = std::clamp(static_cast<int>(hit->param), CamerasTab::GRID, CamerasTab::SETTINGS);
+    int target_tab = std::clamp(static_cast<int>(hit->param), CamerasTab::GRID, CamerasTab::CAROUSEL);
     if (target_tab == CamerasTab::GRID && c_total <= 1) {
       target_tab = CamerasTab::SINGLE;
     }
@@ -377,36 +380,6 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
         mark_dirty_full();
         rt_.schedule_disp();
       }
-    }
-  } else if (rs.cameras.tab == CamerasTab::SETTINGS) {
-#if LATTER_HAS_HW_JPEG
-    if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      const int cam_per_pg = std::clamp(layout().peer_list_rows, 4, kMaxListSlots);
-      const int cam_max_pg = std::max(0, (5 - 1) / cam_per_pg);
-      rs.cameras.settings_page = std::clamp(
-          rs.cameras.settings_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, cam_max_pg);
-      mark_dirty_full();
-      rt_.schedule_disp();
-      return true;
-    }
-#endif
-    if (wid >= WidgetId::CAM_SETTINGS_ROW_BASE && wid < WidgetId::CAM_SETTINGS_ROW_BASE + 5 &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      const int r_idx = static_cast<int>(wid - WidgetId::CAM_SETTINGS_ROW_BASE);
-      auto cycle_opt = [&]<size_t N>(UiSelectId sid, const std::array<std::string_view, N> &opts, uint8_t cur_val) {
-        const uint8_t next_v = static_cast<uint8_t>((cur_val + 1U) % static_cast<uint8_t>(N));
-        rt_.set_select_opt(sid, opts[next_v], true);
-      };
-      if (r_idx == 0) cycle_opt(UiSelectId::CAMERA_DEFAULT_VIEW, kPrefOptsCameraDefaultView, prefs.camera_default_view);
-      else if (r_idx == 1) cycle_opt(UiSelectId::CAMERA_CAROUSEL_INTERVAL, kPrefOptsCameraCarouselInterval, prefs.camera_carousel_interval);
-      else if (r_idx == 2) cycle_opt(UiSelectId::CAMERA_FRAMING, kPrefOptsCameraFraming, prefs.camera_framing);
-      else if (r_idx == 3) cycle_opt(UiSelectId::CAMERA_STREAM_MODE, kPrefOptsCameraStreamMode, prefs.camera_stream_mode);
-#if LATTER_HAS_HW_JPEG
-      else if (r_idx == 4) cycle_opt(UiSelectId::CAMERA_DOORBELL_POPUP, kPrefOptsCameraDoorbellPopup, prefs.camera_doorbell_popup);
-#endif
-      mark_dirty_full();
-      rt_.schedule_disp();
     }
   } else if (rs.cameras.tab == CamerasTab::CAROUSEL) {
     int car[MAX_CAMERA_SLOTS]{};
@@ -498,6 +471,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
     } else if (wid == WidgetId::CAM_REPLY_MENU_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.quick_reply_open = true;
+      rs.cameras.settings_page = 0;
       mark_dirty_full();
       rt_.schedule_disp();
     } else if (wid == WidgetId::CAM_UNLOCK_BTN &&

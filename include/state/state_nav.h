@@ -78,16 +78,31 @@ inline int active_tools_launcher_page_count(const PersistedDevicePrefs &p = pers
   return (cnt <= per_page) ? 1 : ((cnt + per_page - 1) / per_page);
 }
 
-inline constexpr int kSystemDashboardItemCount = 8;
+inline constexpr int kMaxSystemDashboardItems = 6;
+
+inline constexpr int system_dashboard_item_count_for(bool has_audio,
+                                                     bool has_ble_beacon,
+                                                     bool is_stationary) noexcept {
+  int n = 4;  // Display, Interface, Power, System
+  if (has_audio) ++n;
+  if (has_ble_beacon && !is_stationary) ++n;
+  return n;
+}
+
+inline constexpr int system_dashboard_item_count() noexcept {
+  return system_dashboard_item_count_for(
+      (LATTER_HAS_MIC != 0) || (LATTER_HAS_SPEAKER != 0),
+      LATTER_HAS_BLE_BEACON != 0,
+      LATTER_IS_STATIONARY != 0);
+}
 
 inline constexpr int system_dashboard_page_count() noexcept {
+  const int cnt = system_dashboard_item_count();
   const int per_page = std::max(
       1,
       tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0) *
           tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0));
-  return (kSystemDashboardItemCount <= per_page)
-             ? 1
-             : ((kSystemDashboardItemCount + per_page - 1) / per_page);
+  return (cnt <= per_page) ? 1 : ((cnt + per_page - 1) / per_page);
 }
 
 inline int collect_enabled_games_for(std::string_view csv,
@@ -173,7 +188,6 @@ static constexpr int VOLUME = 2;
 struct NavRuntimeState {
   int gui_page = 1;
   int home_subpage = 0;
-  int home_settings_page = 1;
   int home_dock_page = 0;
   int time_subpage = 0;
   int world_clock_page = 0;
@@ -196,7 +210,12 @@ struct NavRuntimeState {
   int display_menu_page = 1;
   int system_dashboard_page = 0;
   int system_menu_mode = 0;
-  int sleep_menu_page = 1;
+  int power_menu_page = 1;
+  bool settings_pin_unlocked = false;
+  RouteId pending_settings_route = RouteId::NONE;
+  ShortcutOrigin pending_settings_origin = ShortcutOrigin::NONE;
+  uint8_t session_calendar_lookahead_days = 0U;
+  uint8_t pre_mute_volume_pct = 50U;
   bool menu_scroll_active = false;
   int menu_scroll_dir = 1;
   int menu_scroll_target_page = 1;

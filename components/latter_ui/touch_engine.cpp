@@ -200,6 +200,8 @@ void TouchGestureEngine::scrub_pin_and_pending_(TouchGestureEngine &eng, DeviceR
     rs.nav.pending_shortcut_entity_id.clear();
     rs.nav.pending_shortcut_action.clear();
     rs.nav.pending_shortcut_label.clear();
+    rs.nav.pending_settings_route = RouteId::NONE;
+    rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
   }
 }
 
@@ -283,6 +285,8 @@ bool TouchGestureEngine::handle_pin_pad_tap(int tx, int ty, uint32_t now_ms) {
         rs.nav.pending_shortcut_entity_id.clear();
         rs.nav.pending_shortcut_action.clear();
         rs.nav.pending_shortcut_label.clear();
+      } else if (target == ui::PinPadTargetKind::SETTINGS_UNLOCK) {
+        latter_core::emit_verify_settings_pin(pin_str);
       }
       latter_rpc::secure_zero_string(pin_str);
       pin_str.clear();
@@ -462,7 +466,7 @@ int compute_touch_context(const DeviceRuntimeState &rs) noexcept {
       sub = rs.cameras.tab;
       drill = (rs.cameras.hud_active ? 1 : 0) |
               (rs.cameras.quick_reply_open ? 2 : 0) |
-              (((sub == CamerasTab::SETTINGS ? rs.cameras.settings_page
+              (((rs.cameras.quick_reply_open ? rs.cameras.settings_page
                                              : rs.cameras.grid_page) & 0x07) << 2);
       break;
     default:
@@ -580,29 +584,6 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
     if (wake_greeting_latched() || rs.nav.wake_greeting_pending) {
       dismiss_wake_greeting();
       rt_.schedule_disp();
-    }
-    if (rs.nav.home_subpage == 1) {
-      if (wid == WidgetId::BACK_BUTTON) {
-        if (touch_router().allow_tap(now_touch, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-          rs.nav.home_subpage = 0;
-          rs.nav.home_settings_page = 1;
-          if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt_, now_touch)) return;
-          rs.nav.gui_page = PageId::SYSTEM;
-          rs.nav.system_menu_mode = 0;
-          mark_dirty_full();
-          rt_.schedule_disp();
-        }
-        return;
-      }
-      if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
-          touch_router().allow_tap(now_touch, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        gest.active = false;
-        const int total_pages = home_settings_page_count(prefs);
-        rs.nav.home_settings_page = std::clamp(
-            rs.nav.home_settings_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 1, total_pages);
-        rt_.schedule_disp();
-      }
-      return;
     }
     if (rs.nav.home_subpage == 2) {
       int act_count = 0;
@@ -839,7 +820,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
       rs.music.hud_timer = now_rel;
       rs.music.takeover_interacted_ms = (now_rel == 0U) ? 1U : now_rel;
       auto &ms = media_state();
-      const int min_v = ms.is_local ? 10 : 0;
+      const int min_v = 0;
       const int next_pct = std::clamp(
           static_cast<int>(std::lround((1.0f - start_vslider->norm_y(tp.y)) * 100.0f)), min_v, 100);
       const bool was_muted = ms.muted;
@@ -965,27 +946,34 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
           rt_.schedule_disp();
         }
       } else if (start_slider->widget_id == WidgetId::SYS_BRI_SLIDER &&
-                 rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 2) {
+                 rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::DISPLAY) {
         if (gest.axis_lock == GestureAxisLock::Slider) {
-          UiNumberId nid = UiNumberId::MANUAL_BRIGHTNESS;
-          if (TouchGestureEngine::resolve_sys_bri_slider_id_(
-                  start_slider->param, rt_.select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE), nid)) {
-            const int next_pct = std::clamp(
-                1 + static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 99.0f)), 1, 100);
+          const auto &prefs = persisted_prefs();
+          const auto bri = resolve_active_brightness_target(
+              prefs, weather_state().sun_state, rt_.time_valid,
+              rt_.time_valid ? rt_.time_hour : 12,
+              area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+          const int next_pct = std::clamp(
+              1 + static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 99.0f)), 1, 100);
+          if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
+              bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
+            rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
+          } else {
+            const UiNumberId nid = TouchGestureEngine::brightness_number_id_for_kind_(bri.kind);
             rt_.set_num_val(nid, static_cast<float>(next_pct));
-            rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
-            rt_.schedule_disp();
           }
+          rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+          rt_.schedule_disp();
           gest.tap_cancelled = true;
         } else {
           (void)try_commit_kinematic_swipe_(true, now_rel);
         }
-      } else if (start_slider->widget_id == WidgetId::SYS_VOL_SLIDER &&
-                 rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 7) {
+      } else if (start_slider->widget_id == WidgetId::SYS_ALERT_VOL_SLIDER &&
+                 rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::AUDIO) {
         if (gest.axis_lock == GestureAxisLock::Slider) {
-          const int next_pct = std::clamp(
-              10 + static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 90.0f)), 10, 100);
-          rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
+          const int raw = static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 80.0f));
+          const int next_pct = std::clamp(20 + ((raw + 2) / 5) * 5, 20, 100);
+          rt_.set_num_val(UiNumberId::ALERT_VOLUME, static_cast<float>(next_pct));
           rt_.schedule_slider_band_disp(*start_slider);
           gest.tap_cancelled = true;
         } else {
@@ -1211,14 +1199,6 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       return false;
     }
-    if (rs.nav.home_subpage == 1 && v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-      const int total_pages = home_settings_page_count(persisted_prefs());
-      bool changed = false;
-      rs.nav.home_settings_page = step_v_pager(
-          std::clamp(rs.nav.home_settings_page, 1, total_pages), 1, total_pages, false, PageId::HOME, changed);
-      rt_.schedule_disp();
-      return true;
-    }
     if (rs.nav.home_subpage == 2 && v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
       int act_cnt = 0;
       (void)home_activity_rendered_items(act_cnt);
@@ -1354,32 +1334,30 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     return false;
   }
 
-  // 5. Page 4: System Root Tile-Grid Horizontal Paging (Mode 0, D-086) & Animated Vertical Submenus (Modes 1, 2, 9)
+  // 5. Page 4: Settings Root Tile-Grid Horizontal Paging & Animated Vertical Submenus (Display, Power)
   if (rs.nav.gui_page == PageId::SYSTEM && !rs.nav.menu_scroll_active &&
-      rs.nav.system_menu_mode == 0 && h_dir != 0) {
+      rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD && h_dir != 0) {
     const int total_pages = std::max(1, system_dashboard_page_count());
     rs.nav.system_dashboard_page = std::clamp(rs.nav.system_dashboard_page, 0, total_pages - 1);
     return step_anim_h_pager(rs.nav.system_dashboard_page, 0, total_pages - 1, PageId::SYSTEM);
   }
   if (rs.nav.gui_page == PageId::SYSTEM && !rs.nav.menu_scroll_active &&
-      (rs.nav.system_menu_mode == 1 || rs.nav.system_menu_mode == 2) &&
+      (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY || rs.nav.system_menu_mode == SystemMenuMode::POWER) &&
       v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
     const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
-    const int cur_pg = (rs.nav.system_menu_mode == 1) ? rs.nav.sleep_menu_page : rs.nav.display_menu_page;
-    const int max_pg = (rs.nav.system_menu_mode == 1)
-                           ? std::max(1, (10 + per_pg - 1) / per_pg)
-                           : std::max(1, (11 + per_pg - 1) / per_pg);
+    int total_rows = 0;
+    if (rs.nav.system_menu_mode == SystemMenuMode::POWER) {
+      SysPowerRowId p_rows[6]{};
+      total_rows = collect_system_power_rows(p_rows);
+    } else {
+      SysDisplayRowId d_rows[6]{};
+      total_rows = collect_system_display_rows(prefs, d_rows);
+    }
+    const int cur_pg = (rs.nav.system_menu_mode == SystemMenuMode::POWER)
+                           ? rs.nav.power_menu_page
+                           : rs.nav.display_menu_page;
+    const int max_pg = std::max(1, (total_rows + per_pg - 1) / per_pg);
     return step_anim_v_pager(cur_pg, 1, max_pg, PageId::SYSTEM);
-  }
-  if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 9 &&
-      v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-    const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
-    const int max_pg = std::max(1, (6 + per_pg - 1) / per_pg);
-    bool changed = false;
-    rs.music.settings_page = step_v_pager(
-        std::clamp(rs.music.settings_page, 1, max_pg), 1, max_pg, false, PageId::SYSTEM, changed);
-    rt_.schedule_disp();
-    return true;
   }
 
   // 6. Page 5: Weather & Sky (Unified Canvas + Mode Bar Horizontal Wrapping Swipe)
@@ -1522,11 +1500,28 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     return false;
   }
 
-  // 10b. Page 13: Dedicated 4-Tab Cameras App
+  // 10b. Page 13: Dedicated 3-Tab Cameras App
   if (rs.nav.gui_page == PageId::CAMERAS) {
-    if (rs.cameras.quick_reply_open || rs.voice.intercom_turn) return false;
+    if (rs.voice.intercom_turn) return false;
     CameraRecord cams[MAX_CAMERA_SLOTS]{};
     const int c_total = parse_cameras_records(area_ctx_state().cameras_summary, cams, MAX_CAMERA_SLOTS);
+    if (rs.cameras.quick_reply_open) {
+      if (v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
+        std::vector<std::string> replies;
+        const int reply_cnt = parse_doorbell_reply_phrases(area_ctx_state().doorbell_reply_phrases, replies);
+        const CameraRecord *cur_cam =
+            (c_total > 0) ? &cams[std::clamp(rs.cameras.selected_idx, 0, c_total - 1)] : nullptr;
+        const int total_rows = reply_cnt + ((cur_cam != nullptr && cur_cam->has_unlock()) ? 1 : 0);
+        constexpr int per_pg = 5;
+        const int max_pg = std::max(0, (total_rows - 1) / per_pg);
+        bool changed = false;
+        rs.cameras.settings_page = step_v_pager(rs.cameras.settings_page, 0, max_pg, false, PageId::CAMERAS, changed);
+        if (changed) mark_dirty_full();
+        rt_.schedule_disp();
+        return true;
+      }
+      return false;
+    }
     if (rs.cameras.tab == CamerasTab::GRID && v_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
       const int total_pg = std::max(1, (c_total + 3) / 4);
       bool changed = false;
@@ -1537,19 +1532,6 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       rt_.schedule_disp();
       return true;
-    }
-    if (rs.cameras.tab == CamerasTab::SETTINGS && v_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
-#if LATTER_HAS_HW_JPEG
-      const int cam_per_pg = std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
-      const int cam_max_pg = std::max(0, (5 - 1) / cam_per_pg);
-      bool changed = false;
-      rs.cameras.settings_page = step_v_pager(rs.cameras.settings_page, 0, cam_max_pg, false, PageId::CAMERAS, changed);
-      if (changed) mark_dirty_full();
-      rt_.schedule_disp();
-      return true;
-#else
-      return false;
-#endif
     }
     if (h_dir != 0) {
       commit_swipe();
@@ -1577,13 +1559,13 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           return true;
         }
       }
-      int next_tab = step_wrap(rs.cameras.tab, h_dir, 4);
-      if (next_tab == CamerasTab::GRID && c_total <= 1) next_tab = step_wrap(next_tab, h_dir, 4);
+      int next_tab = step_wrap(rs.cameras.tab, h_dir, 3);
+      if (next_tab == CamerasTab::GRID && c_total <= 1) next_tab = step_wrap(next_tab, h_dir, 3);
       rs.cameras.tab = next_tab;
       rs.cameras.hud_active = true;
       rs.cameras.hud_timer = now_ms;
       rs.cameras.carousel_last_advance_ms = now_ms;
-      rt_.cmd((next_tab == CamerasTab::SETTINGS) ? UiHostCmd::STOP_CAMERA_STREAM : UiHostCmd::SYNC_CAMERA_STREAM);
+      rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
       mark_dirty_full();
       rt_.schedule_disp();
       return true;
@@ -1669,8 +1651,11 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         return true;
       };
       if (rs.cal.subpage == CalendarSubpage::OVERVIEW) {
+        const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
+                                     ? rs.nav.session_calendar_lookahead_days
+                                     : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
         return step_cal_pg(rs.cal.overview_page, collect_calendar_overview_events(
-            today_ymd, now_min, snap_calendar_lookahead_days(prefs.calendar_lookahead_days),
+            today_ymd, now_min, eff_days,
             idxs, kMaxCalendarWindowEvents, store));
       }
       if (rs.cal.subpage == CalendarSubpage::DAY) {
@@ -1796,11 +1781,17 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
   const int dy = ty - gest.start_y;
 
   auto drag_local_spk_vol = [&](const HitRegion *sl) {
-    const int next_pct = std::clamp(10 + static_cast<int>(std::lround(sl->norm_x(tx) * 90.0f)), 10, 100);
+    const int next_pct = std::clamp(static_cast<int>(std::lround(sl->norm_x(tx) * 100.0f)), 0, 100);
     const int cur_pct = static_cast<int>(std::lround(rt_.num_val(UiNumberId::SPEAKER_VOLUME)));
     if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
       rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
-      rt_.schedule_slider_band_disp(*sl);
+      if (rs.nav.quick_actions_open) {
+        int qy0 = 0, qy1 = SCREEN_H - 1;
+        quick_actions_row_dirty_band(0, qy0, qy1);
+        rt_.schedule_band_disp(qy0, qy1);
+      } else {
+        rt_.schedule_slider_band_disp(*sl);
+      }
     }
   };
 
@@ -1867,7 +1858,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     rs.music.hud_timer = now_u;
     rs.music.takeover_interacted_ms = (now_u == 0U) ? 1U : now_u;
     auto &ms = media_state();
-    const int min_v = ms.is_local ? 10 : 0;
+    const int min_v = 0;
     const int next_pct = std::clamp(
         static_cast<int>(std::lround((1.0f - vsl_hit->norm_y(ty)) * 100.0f)), min_v, 100);
     const bool was_muted = ms.muted;
@@ -2035,17 +2026,32 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
       return;
     }
     if (sl_hit->widget_id == WidgetId::SYS_BRI_SLIDER &&
-        rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 2) {
-      UiNumberId nid = UiNumberId::MANUAL_BRIGHTNESS;
-      if (TouchGestureEngine::resolve_sys_bri_slider_id_(
-              sl_hit->param, rt_.select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE), nid)) {
-        drag_bri_num(nid, sl_hit);
+        rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::DISPLAY) {
+      const auto bri = resolve_active_brightness_target(
+          prefs, weather_state().sun_state, rt_.time_valid, rt_.time_valid ? rt_.time_hour : 12,
+          area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+      if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
+          bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
+        const int next_pct = std::clamp(1 + static_cast<int>(std::lround(sl_hit->norm_x(tx) * 99.0f)), 1, 100);
+        if (next_pct != static_cast<int>(bri.pct) && (now_u - last_disp_update_ms() >= 42U)) {
+          rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
+          rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+          rt_.schedule_slider_band_disp(*sl_hit);
+        }
+        return;
       }
+      drag_bri_num(TouchGestureEngine::brightness_number_id_for_kind_(bri.kind), sl_hit);
       return;
     }
-    if (sl_hit->widget_id == WidgetId::SYS_VOL_SLIDER &&
-        rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 7) {
-      drag_local_spk_vol(sl_hit);
+    if (sl_hit->widget_id == WidgetId::SYS_ALERT_VOL_SLIDER &&
+        rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::AUDIO) {
+      const int raw = static_cast<int>(std::lround(sl_hit->norm_x(tx) * 80.0f));
+      const int next_pct = std::clamp(20 + ((raw + 2) / 5) * 5, 20, 100);
+      const int cur_pct = static_cast<int>(std::lround(rt_.num_val(UiNumberId::ALERT_VOLUME)));
+      if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
+        rt_.set_num_val(UiNumberId::ALERT_VOLUME, static_cast<float>(next_pct));
+        rt_.schedule_slider_band_disp(*sl_hit);
+      }
       return;
     }
   }
@@ -2556,6 +2562,7 @@ std::string_view UiTouchRuntime::select_opt(UiSelectId sid) const noexcept {
     case S::CAMERA_FRAMING: return pref_camera_framing_cstr(p);
     case S::CAMERA_STREAM_MODE: return pref_camera_stream_mode_cstr(p);
     case S::CAMERA_DOORBELL_POPUP: return pref_camera_doorbell_popup_cstr(p);
+    case S::BLE_BEACON_MODE: return pref_ble_beacon_mode_cstr(p);
   }
   return {};
 }
@@ -2600,6 +2607,7 @@ void UiTouchRuntime::set_select_opt(UiSelectId sid, std::string_view opt, bool /
     case S::CAMERA_FRAMING: pk = K::CAMERA_FRAMING; break;
     case S::CAMERA_STREAM_MODE: pk = K::CAMERA_STREAM_MODE; break;
     case S::CAMERA_DOORBELL_POPUP: pk = K::CAMERA_DOORBELL_POPUP; break;
+    case S::BLE_BEACON_MODE: pk = K::BLE_BEACON_MODE; break;
   }
   if (pk == K::COUNT) return;
   const uint32_t now_ms = TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms());
@@ -2687,8 +2695,11 @@ void UiTouchRuntime::set_num_val(UiNumberId nid, float val) const {
   using K = PrefKey;
   const uint32_t now_ms = TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms());
   if (nid == N::SPEAKER_VOLUME) {
-    const int cl_pct = std::clamp(static_cast<int>(std::lround(val)), 10, 100);
+    const int cl_pct = std::clamp(static_cast<int>(std::lround(val)), 0, 100);
     auto &p = persisted_prefs();
+    if (cl_pct > 0) {
+      runtime_state().nav.pre_mute_volume_pct = static_cast<uint8_t>(std::clamp(cl_pct, 10, 100));
+    }
     if (p.speaker_volume_pct != static_cast<uint8_t>(cl_pct)) {
       p.speaker_volume_pct = static_cast<uint8_t>(cl_pct);
       schedule_persisted_prefs_save(now_ms);

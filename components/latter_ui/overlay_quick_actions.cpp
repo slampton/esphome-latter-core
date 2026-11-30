@@ -9,6 +9,16 @@
 namespace latter_ui {
 using namespace latter_core;
 
+namespace {
+
+void draw_qa_mute_icon(Rgb565Surface &it, int ix, int iy, int ir,
+                       UiColor col, bool shadow, void *user_ctx) {
+  const bool muted = (user_ctx != nullptr);
+  ui::draw_icon_speaker(it, ix, iy, ir, col, !muted, shadow, muted);
+}
+
+}  // namespace
+
 void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                   const SystemTakeoverState &st) {
   const auto &rs = runtime_state();
@@ -68,36 +78,66 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const int row_w = ly.list_card_w;
   const int row_h = ly.slot5_h;
   char buf[48];
+  int slot_idx = 0;
 
-  // Row 0: Speaker Volume slider (10..100%)
-  const int vol_pct = std::clamp(ctx.spk_vol_pct, 10, 100);
-  std::snprintf(buf, sizeof(buf), "Volume: %d%%", vol_pct);
-  ui::slider_card_row(it, cx, ly.slot5_y(0), row_w, row_h, buf, vol_pct, 10, 100, true,
-                      st.theme_primary, ui::chrome_card_brd_on(), ctx.font_small, st.col_white,
-                      WidgetId::QUICK_VOL_SLIDER, 0);
+#if LATTER_HAS_SPEAKER
+  // Row 0: 1-tap Mute circle + Speaker Volume slider (0..100%)
+  {
+    const int vol_pct = std::clamp(ctx.spk_vol_pct, 0, 100);
+    const bool muted = (vol_pct == 0);
+    const int vol_y = ly.slot5_y(slot_idx++);
+    const int mute_r = std::max(16, row_h / 2);
+    const int mute_d = 2 * mute_r + 1;
+    const int gap = std::max(6, dp_px(8));
+    const int x0 = cx - row_w / 2;
+    const int mute_cx = x0 + mute_r;
+    const int sl_x0 = x0 + mute_d + gap;
+    const int sl_w = std::max(dp_px(80), row_w - mute_d - gap);
+    const int sl_cx = sl_x0 + sl_w / 2;
 
-  // Row 1: Context-Aware Brightness slider (1..100%)
+    ui::icon_circle_button(
+        it, mute_cx, vol_y, mute_r,
+        muted ? ui::chrome_danger_bg() : ui::chrome_card_bg_off(),
+        muted ? st.col_red : ui::chrome_card_brd_on(),
+        muted ? st.col_red : st.col_white,
+        draw_qa_mute_icon, muted ? reinterpret_cast<void *>(1) : nullptr,
+        WidgetId::QUICK_VOL_MUTE_BTN,
+        kHitTap | kHitFocusSlot | kHitFocusCircle, 0, 0);
+
+    if (muted) {
+      std::snprintf(buf, sizeof(buf), "Volume: Muted");
+    } else {
+      std::snprintf(buf, sizeof(buf), "Volume: %d%%", vol_pct);
+    }
+    ui::slider_card_row(it, sl_cx, vol_y, sl_w, row_h, buf, vol_pct, 0, 100, true,
+                        st.theme_primary, ui::chrome_card_brd_on(), ctx.font_small,
+                        muted ? st.col_slate : st.col_white,
+                        WidgetId::QUICK_VOL_SLIDER, 0);
+  }
+#endif
+
+  // Context-Aware Brightness slider (1..100%)
   if (bri.kind == ActiveBrightnessTargetKind::BEDTIME) {
     std::snprintf(buf, sizeof(buf), "Bedtime Bri: %d%%", static_cast<int>(bri.pct));
   } else {
     std::snprintf(buf, sizeof(buf), "Brightness: %d%%", static_cast<int>(bri.pct));
   }
-  ui::slider_card_row(it, cx, ly.slot5_y(1), row_w, row_h, buf, static_cast<int>(bri.pct), 1, 100, true,
+  ui::slider_card_row(it, cx, ly.slot5_y(slot_idx++), row_w, row_h, buf, static_cast<int>(bri.pct), 1, 100, true,
                       st.theme_primary, ui::chrome_card_brd_on(), ctx.font_small, st.col_white,
                       WidgetId::QUICK_BRI_SLIDER, static_cast<int16_t>(bri.kind));
 
-  // Row 2: Bedtime Mode toggle
-  ui::toggle_card_row(it, cx, ly.slot5_y(2), row_w, row_h, "Bedtime Mode", prefs.bedtime_active,
+  // Bedtime Mode toggle
+  ui::toggle_card_row(it, cx, ly.slot5_y(slot_idx++), row_w, row_h, "Bedtime Mode", prefs.bedtime_active,
                       ctx.font_small, st.theme_primary, st.col_white, st.col_slate,
                       WidgetId::QUICK_BEDTIME_TOGGLE, 0);
 
-  // Row 3: Do Not Disturb toggle (D-074)
-  ui::toggle_card_row(it, cx, ly.slot5_y(3), row_w, row_h, "Do Not Disturb", prefs.do_not_disturb,
+  // Do Not Disturb toggle (D-074)
+  ui::toggle_card_row(it, cx, ly.slot5_y(slot_idx++), row_w, row_h, "Do Not Disturb", prefs.do_not_disturb,
                       ctx.font_small, st.theme_primary, st.col_white, st.col_slate,
                       WidgetId::QUICK_DND_TOGGLE, 0);
 
-  // Row 4: Power Action CTA (full stadium pill)
-  const int cta_y = ly.slot5_y(4);
+  // Power Action CTA (full stadium pill)
+  const int cta_y = ly.slot5_y(slot_idx);
 #if LATTER_HAS_BATTERY
   ui::action_pill_centered(it, cx, std::min(row_w, dp_px(220)), cta_y, row_h,
                            st.col_red, ui::chrome_danger_bg(), "Hibernate", st.col_white,

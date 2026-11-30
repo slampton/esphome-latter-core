@@ -455,11 +455,11 @@ float media_step_volume(int dir,
     if (std::isnan(step) || step <= 0.0f) step = 0.05f;
     last_local_vol_tap_ms() = now_ms;
     float cur = current_local_vol;
-    if (std::isnan(cur) || cur <= 0.0f) cur = 0.70f;
+    if (std::isnan(cur) || cur < 0.0f) cur = 0.70f;
     const float new_vol = (step_dir > 0) ? std::min(1.00f, cur + step)
-                                         : std::max(0.10f, cur - step);
-    m.action_feedback =
-        "Volume: " + std::to_string(static_cast<int>(std::lround(new_vol * 100.0f))) + "%";
+                                         : std::max(0.00f, cur - step);
+    const int new_pct = static_cast<int>(std::lround(new_vol * 100.0f));
+    m.action_feedback = (new_pct == 0) ? "Volume: Muted" : ("Volume: " + std::to_string(new_pct) + "%");
     m.feedback_timer = now_ms;
     return new_vol;
   }
@@ -807,6 +807,8 @@ WakeWordCutoffs resolve_wake_word_cutoffs() noexcept {
 
 bool should_wake_word_run(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept {
   const auto &rs = runtime_state();
+  const auto &p = persisted_prefs();
+  if (p.bedtime_active && p.bedtime_mute_wake_word) return false;
   const bool va_busy = rs.voice.active || hw.va_running || !rs.voice.status_text.empty() ||
                        rs.voice.tts_received || hw.ann_mix_running;
   const bool media_busy = is_media_busy_for_ww(hw);
@@ -838,9 +840,11 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
     const bool media_busy = is_media_busy_for_ww(hw);
     const bool alert_or_tool_busy = is_alert_or_tool_busy_for_ww(false);
     const bool sys_busy = rs.nav.is_hibernating || rs.nav.ota_in_progress || !hw.wifi_connected;
-    const bool should_ww_run = wake_word_should_run(
-        pref_wake_word_mode_cstr(), rs.hw_usb_connected, va_busy, media_busy,
-        alert_or_tool_busy, sys_busy);
+    const auto &p = persisted_prefs();
+    const bool should_ww_run = !(p.bedtime_active && p.bedtime_mute_wake_word) &&
+        wake_word_should_run(
+            pref_wake_word_mode_cstr(), rs.hw_usb_connected, va_busy, media_busy,
+            alert_or_tool_busy, sys_busy);
     if (should_ww_run != hw.mww_running) {
       act.sync_ww = true;
     }

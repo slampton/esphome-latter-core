@@ -305,7 +305,7 @@ script:
                 case C::START_BROADCAST_DICTATION: au.start_broadcast_dictation_now(); break;
                 case C::APPLY_DEVICE_PREFS_EFFECTS: id(apply_device_prefs_effects).execute(); break;
                 case C::SET_LOCAL_SPEAKER_VOL_PCT: {
-                  const float target_v = static_cast<float>(std::clamp(arg0, 10, 100)) * 0.01f;
+                  const float target_v = static_cast<float>(std::clamp(arg0, 0, 100)) * 0.01f;
                   au.sync_local_volume(target_v, /*update_player=*/true, /*un_duck=*/false);
                   const auto &rs_v = latter_core::runtime_state();
                   if (rs_v.nav.display_power_state == 0) {
@@ -319,11 +319,6 @@ script:
                                rs_v.music.takeover == latter_core::MusicTakeover::NONE) {
                       int vy0 = 0, vy1 = 0;
                       latter_ui::music_volume_dirty_band(vy0, vy1);
-                      latter_ui::schedule_band_disp_update(&id(disp1), vy0, vy1);
-                    } else if (rs_v.nav.gui_page == latter_core::PageId::SYSTEM &&
-                               rs_v.nav.system_menu_mode == latter_ui::SystemMenuMode::SOUND) {
-                      int vy0 = 0, vy1 = 0;
-                      latter_ui::system_sound_vol_dirty_band(vy0, vy1);
                       latter_ui::schedule_band_disp_update(&id(disp1), vy0, vy1);
                     } else {
                       latter_ui::schedule_disp_update(&id(disp1));
