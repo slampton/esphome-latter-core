@@ -448,6 +448,7 @@ inline void fast_hline_dither(DisplayT &it, int x, int y, int w, uint32_t r88, u
     fast_hline(it, x, y, w, c);
     return;
   }
+  map_panel_color_q88(r88, g88, b88);
   const uint8_t *th = kBayer4[y & 3];
   uint16_t pat[4];
   for (int k = 0; k < 4; k++) pat[k] = encode_hw_rgb565_raw(dither_rgb565(r88, g88, b88, th[k]));
@@ -490,8 +491,9 @@ inline void fast_pixel_blend(DisplayT &it, int x, int y, UiColor c, int a) {
     return;
   }
   uint16_t &dst = fb[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
+  const UiColor fg = map_panel_color(c);
   if (a >= 255) {
-    dst = encode_hw_rgb565(c);
+    dst = encode_hw_rgb565_unmapped(fg);
     return;
   }
   const uint16_t bg = decode_hw_rgb565_raw(dst);
@@ -499,11 +501,11 @@ inline void fast_pixel_blend(DisplayT &it, int x, int y, UiColor c, int a) {
   const int br = (r5 << 3) | (r5 >> 2), bgc = (g6 << 2) | (g6 >> 4), bb = (b5 << 3) | (b5 >> 2);
   const int a_q8 = a + (a >> 7);
   const int ia = 256 - a_q8;
-  const int rr = std::min(255, (br * ia + static_cast<int>(c.r) * a_q8 + 128) >> 8);
-  const int rg = std::min(255, (bgc * ia + static_cast<int>(c.g) * a_q8 + 128) >> 8);
-  const int rb = std::min(255, (bb * ia + static_cast<int>(c.b) * a_q8 + 128) >> 8);
+  const int rr = std::min(255, (br * ia + static_cast<int>(fg.r) * a_q8 + 128) >> 8);
+  const int rg = std::min(255, (bgc * ia + static_cast<int>(fg.g) * a_q8 + 128) >> 8);
+  const int rb = std::min(255, (bb * ia + static_cast<int>(fg.b) * a_q8 + 128) >> 8);
   const UiColor blended{static_cast<uint8_t>(rr), static_cast<uint8_t>(rg), static_cast<uint8_t>(rb)};
-  dst = encode_hw_rgb565(blended);
+  dst = encode_hw_rgb565_unmapped(blended);
 }
 
 inline int aa_coverage_8(float a) {

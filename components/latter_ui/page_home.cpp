@@ -1128,8 +1128,8 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     else std::snprintf(w_line, sizeof(w_line), "%s", cond_title.c_str());
     const int max_w_span = std::min(dp_px(340), safe_span(z_weath_y));
     const std::string fit_w = fit_text_to_width_font(std::string(w_line), max_w_span, ctx.font_date);
-    fast_print(it, cx + 1, z_weath_y + 1, ctx.font_date, ctx.col_black, UiTextAlign::CENTER, fit_w.c_str());
-    fast_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond, UiTextAlign::CENTER, fit_w.c_str());
+    ui::shadow_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond, UiTextAlign::CENTER, fit_w.c_str(),
+                     /*double_shadow=*/(live_sky_drawn && !is_night));
     if (prefs.home_weather_tap_action != 2U) {
       frame_hits().add_centered_rect(cx, z_weath_y, std::min(dp_px(300), max_w_span),
                                      std::max(dp_px(36), kAutoFonts.date + dp_px(8)),

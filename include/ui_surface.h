@@ -572,11 +572,15 @@ inline uint16_t encode_hw_rgb565_raw(uint16_t p) noexcept {
   return (mode == 4) ? encode_hw_rgb565_mode<4>(p) : encode_hw_rgb565_mode<3>(p);
 }
 
-inline uint16_t encode_hw_rgb565(UiColor c) noexcept {
+inline uint16_t encode_hw_rgb565_unmapped(UiColor c) noexcept {
   const uint16_t p = static_cast<uint16_t>(((static_cast<uint16_t>(c.r) & 0xF8U) << 8) |
                                            ((static_cast<uint16_t>(c.g) & 0xFCU) << 3) |
                                            (static_cast<uint16_t>(c.b) >> 3));
   return encode_hw_rgb565_raw(p);
+}
+
+inline uint16_t encode_hw_rgb565(UiColor c) noexcept {
+  return encode_hw_rgb565_unmapped(map_panel_color(c));
 }
 
 inline uint16_t decode_hw_rgb565_raw(uint16_t hw) noexcept {
@@ -650,7 +654,7 @@ struct Rgb565Surface {
     if (data != nullptr) {
       data[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] = encode_hw_rgb565(c);
     } else if (fallback_pixel_fn != nullptr && native_display != nullptr) {
-      fallback_pixel_fn(native_display, x, y, c);
+      fallback_pixel_fn(native_display, x, y, map_panel_color(c));
     }
   }
 
@@ -667,7 +671,7 @@ struct Rgb565Surface {
       uint16_t *dst = data + static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
       for (int i = 0; i < w; ++i) dst[i] = px;
     } else if (fallback_hline_fn != nullptr && native_display != nullptr) {
-      fallback_hline_fn(native_display, x, y, w, c);
+      fallback_hline_fn(native_display, x, y, w, map_panel_color(c));
     }
   }
 
@@ -684,7 +688,7 @@ struct Rgb565Surface {
       uint16_t *dst = data + static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
       for (int i = 0; i < h; ++i, dst += width) *dst = px;
     } else if (fallback_vline_fn != nullptr && native_display != nullptr) {
-      fallback_vline_fn(native_display, x, y, h, c);
+      fallback_vline_fn(native_display, x, y, h, map_panel_color(c));
     }
   }
 

@@ -1040,14 +1040,22 @@ void test_wcag_palette_and_surface_contrast_5geom() {
 
   for (UiColor bg : surfaces) {
     const UiColor bg565 = quantize_rgb565(bg);
+    const UiColor bg_ips = map_panel_color_ips(bg);
+    const UiColor bg_ips565 = quantize_rgb565(bg_ips);
     for (UiColor fg : text_tokens) {
       LATTER_CHECK(contrast_ratio(fg, bg) >= 4.5);
       LATTER_CHECK(contrast_ratio(quantize_rgb565(fg), bg565) >= 4.5);
+      const UiColor fg_ips = map_panel_color_ips(fg);
+      LATTER_CHECK(contrast_ratio(fg_ips, bg_ips) >= 4.5);
+      LATTER_CHECK(contrast_ratio(quantize_rgb565(fg_ips), bg_ips565) >= 4.5);
     }
   }
   LATTER_CHECK(contrast_ratio(ctx.col_white, kChromeDangerBg) >= 4.5);
   LATTER_CHECK(contrast_ratio(ctx.col_red, kChromeDangerBg) >= 4.5);
   LATTER_CHECK(contrast_ratio(quantize_rgb565(ctx.col_red), quantize_rgb565(kChromeDangerBg)) >= 4.5);
+  LATTER_CHECK(contrast_ratio(map_panel_color_ips(ctx.col_red), map_panel_color_ips(kChromeDangerBg)) >= 4.5);
+  LATTER_CHECK(contrast_ratio(quantize_rgb565(map_panel_color_ips(ctx.col_red)),
+                              quantize_rgb565(map_panel_color_ips(kChromeDangerBg))) >= 4.5);
 }
 
 void test_art_canvas_lut_and_dual_sink_parity_5geom() {
@@ -1079,6 +1087,7 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
       const uint32_t b = ((static_cast<uint32_t>(p) & 0x1FU) * m + t) >> 8;
       out = static_cast<uint16_t>((r << 11) | (g << 5) | b);
     }
+    out = map_panel_rgb565(out);
     if (endian_mode == 2) {
       out = static_cast<uint16_t>((out >> 8) | (out << 8));
     }
@@ -1643,6 +1652,7 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
       const int gw = std::min(220, SCREEN_W - 32);
       const int gh = 40;
       const UiColor tint{22, 30, 44};
+      const UiColor mtint = map_panel_color(tint);
       const int alpha_q8 = 128;
       std::vector<uint16_t> orig(static_cast<size_t>(SCREEN_W) * SCREEN_H);
       for (int y = 0; y < SCREEN_H; ++y) {
@@ -1664,9 +1674,9 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
           const uint16_t bg_raw = (endian_mode == 2)
                                       ? static_cast<uint16_t>((orig[idx] >> 8) | (orig[idx] << 8))
                                       : orig[idx];
-          const uint32_t tr = (static_cast<uint32_t>(tint.r) * 31U * 256U + 127U) / 255U;
-          const uint32_t tg = (static_cast<uint32_t>(tint.g) * 63U * 256U + 127U) / 255U;
-          const uint32_t tb = (static_cast<uint32_t>(tint.b) * 31U * 256U + 127U) / 255U;
+          const uint32_t tr = (static_cast<uint32_t>(mtint.r) * 31U * 256U + 127U) / 255U;
+          const uint32_t tg = (static_cast<uint32_t>(mtint.g) * 63U * 256U + 127U) / 255U;
+          const uint32_t tb = (static_cast<uint32_t>(mtint.b) * 31U * 256U + 127U) / 255U;
           const uint32_t tr_a = (tr * static_cast<uint32_t>(alpha_q8)) >> 8;
           const uint32_t tg_a = (tg * static_cast<uint32_t>(alpha_q8)) >> 8;
           const uint32_t tb_a = (tb * static_cast<uint32_t>(alpha_q8)) >> 8;
@@ -2362,8 +2372,10 @@ void test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill() {
         LATTER_CHECK(fix.pixels[row + static_cast<size_t>(x0 - 1)] == bg_hw);
         LATTER_CHECK(fix.pixels[row + static_cast<size_t>(x0 + w)] == bg_hw);
         const uint8_t *th = kBayer4[y & 3];
+        uint32_t mr88 = 180U << 8, mg88 = 90U << 8, mb88 = 220U << 8;
+        map_panel_color_q88(mr88, mg88, mb88);
         for (int x = x0; x < x0 + w; ++x) {
-          const uint16_t ref_px = encode_hw_rgb565_raw(dither_rgb565(180U << 8, 90U << 8, 220U << 8, th[x & 3]));
+          const uint16_t ref_px = encode_hw_rgb565_raw(dither_rgb565(mr88, mg88, mb88, th[x & 3]));
           LATTER_CHECK(fix.pixels[row + static_cast<size_t>(x)] == ref_px);
         }
       }
@@ -2374,6 +2386,7 @@ void test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill() {
   {
     const UiColor bg{40, 100, 200};
     const UiColor fg{220, 40, 90};
+    const UiColor mfg = map_panel_color(fg);
     const uint16_t bg_hw = encode_hw_rgb565(bg);
     const int saved_endian = active_frame_endian_mode();
     active_frame_endian_mode() = 1;
@@ -2388,12 +2401,12 @@ void test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill() {
       int bdr = 0, bdg = 0, bdb = 0;
       decode_ch(decode_hw_rgb565_raw(bg_hw), bdr, bdg, bdb);
       const UiColor ref{
-          static_cast<uint8_t>(bdr + (((static_cast<int>(fg.r) - bdr) * a + 127) / 255)),
-          static_cast<uint8_t>(bdg + (((static_cast<int>(fg.g) - bdg) * a + 127) / 255)),
-          static_cast<uint8_t>(bdb + (((static_cast<int>(fg.b) - bdb) * a + 127) / 255)),
+          static_cast<uint8_t>(bdr + (((static_cast<int>(mfg.r) - bdr) * a + 127) / 255)),
+          static_cast<uint8_t>(bdg + (((static_cast<int>(mfg.g) - bdg) * a + 127) / 255)),
+          static_cast<uint8_t>(bdb + (((static_cast<int>(mfg.b) - bdb) * a + 127) / 255)),
       };
       int rr = 0, rg = 0, rb = 0;
-      decode_ch(decode_hw_rgb565_raw(encode_hw_rgb565(ref)), rr, rg, rb);
+      decode_ch(decode_hw_rgb565_raw(encode_hw_rgb565_unmapped(ref)), rr, rg, rb);
       LATTER_CHECK(std::abs(gr - rr) <= 8);
       LATTER_CHECK(std::abs(gg - rg) <= 4);
       LATTER_CHECK(std::abs(gb - rb) <= 8);
@@ -2656,6 +2669,121 @@ void test_tiered_psram_evictor_and_lunar_disc_shading() {
   LATTER_CHECK(wane_left > wane_right * 2ULL && wane_right >= 4ULL);
 }
 
+void test_ips_color_compensation_and_bake_lut_d091() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. Neutral invariance across all 256 8-bit grays and all 32 RGB565 gray levels.
+  for (int v = 0; v < 256; ++v) {
+    const UiColor g{static_cast<uint8_t>(v), static_cast<uint8_t>(v), static_cast<uint8_t>(v)};
+    LATTER_CHECK(map_panel_color_ips(g) == g);
+    uint32_t r88 = static_cast<uint32_t>(v) << 8;
+    uint32_t g88 = static_cast<uint32_t>(v) << 8;
+    uint32_t b88 = static_cast<uint32_t>(v) << 8;
+    map_panel_color_ips_q88(r88, g88, b88);
+    LATTER_CHECK(r88 == (static_cast<uint32_t>(v) << 8));
+    LATTER_CHECK(g88 == (static_cast<uint32_t>(v) << 8));
+    LATTER_CHECK(b88 == (static_cast<uint32_t>(v) << 8));
+  }
+  for (int k = 0; k < 32; ++k) {
+    const uint16_t raw_a = static_cast<uint16_t>((k << 11) | ((k * 2) << 5) | k);
+    const uint16_t raw_b = static_cast<uint16_t>((k << 11) | (std::min(63, k * 2 + (k >= 16 ? 1 : 0)) << 5) | k);
+    LATTER_CHECK(map_panel_rgb565_ips(raw_a) == raw_a);
+    LATTER_CHECK(map_panel_rgb565_ips(raw_b) == raw_b);
+  }
+  LATTER_CHECK(map_panel_rgb565_ips(0x0000U) == 0x0000U);
+  LATTER_CHECK(map_panel_rgb565_ips(0xFFFFU) == 0xFFFFU);
+  LATTER_CHECK(map_panel_rgb565_ips(0xF800U) == 0xF800U);
+  LATTER_CHECK(map_panel_rgb565_ips(0x07E0U) == 0x07E0U);
+  LATTER_CHECK(map_panel_rgb565_ips(0x001FU) == 0x001FU);
+
+  // 2. Low-chroma IPS dark glass/card surfaces stay within +/-2 LSB (no backlight-bleed crush).
+  for (UiColor surf : {UiColor{27, 33, 44}, UiColor{26, 33, 42}, UiColor{19, 24, 31}}) {
+    const UiColor m = map_panel_color_ips(surf);
+    LATTER_CHECK(std::abs(static_cast<int>(m.r) - static_cast<int>(surf.r)) <= 2);
+    LATTER_CHECK(std::abs(static_cast<int>(m.g) - static_cast<int>(surf.g)) <= 2);
+    LATTER_CHECK(std::abs(static_cast<int>(m.b) - static_cast<int>(surf.b)) <= 2);
+  }
+
+  // 3. Daytime gold gains chroma and trims pale-lemon green/blue on IPS; AMOLED build is exact identity.
+  const UiColor day_gold_ips = map_panel_color_ips(kChromeDayGold);
+  LATTER_CHECK(day_gold_ips.r == 255U);
+  LATTER_CHECK(day_gold_ips.g < kChromeDayGold.g);
+  LATTER_CHECK(day_gold_ips.b < kChromeDayGold.b);
+  {
+    uint32_t r88 = static_cast<uint32_t>(kChromeDayGold.r) << 8;
+    uint32_t g88 = static_cast<uint32_t>(kChromeDayGold.g) << 8;
+    uint32_t b88 = static_cast<uint32_t>(kChromeDayGold.b) << 8;
+    map_panel_color_ips_q88(r88, g88, b88);
+    LATTER_CHECK(static_cast<int>(r88 >> 8) == static_cast<int>(day_gold_ips.r));
+    LATTER_CHECK(std::abs(static_cast<int>(g88 >> 8) - static_cast<int>(day_gold_ips.g)) <= 1);
+    LATTER_CHECK(std::abs(static_cast<int>(b88 >> 8) - static_cast<int>(day_gold_ips.b)) <= 1);
+  }
+#if LATTER_PANEL_IPS
+  LATTER_CHECK(map_panel_color(kChromeDayGold) == day_gold_ips);
+  LATTER_CHECK(map_panel_rgb565(0xFDA7U) == map_panel_rgb565_ips(0xFDA7U));
+#else
+  LATTER_CHECK(map_panel_color(kChromeDayGold) == kChromeDayGold);
+  LATTER_CHECK(map_panel_rgb565(0xFDA7U) == 0xFDA7U);
+#endif
+
+  // 4. AA-edge / solid-fill parity across fast_hline, fast_pixel_blend(a=255), and fast_print.
+  {
+    HostSurfaceFixture fix{};
+    const UiColor fg = kChromeDayGold;
+    const uint16_t want_hw = encode_hw_rgb565(fg);
+    fix.fill(0U);
+    fast_hline(fix.surf, 20, 20, 8, fg);
+    fast_pixel_blend(fix.surf, 20, 21, fg, 255);
+    static constexpr uint8_t kSolid2x2[1] = {0xFFU};
+    static int kDummyFont = 0;
+    UiFontView fv{};
+    fv.handle = &kDummyFont;
+    fv.bpp = 2U;
+    fv.height = 2;
+    fv.baseline = 2;
+    fv.find_glyph_fn = +[](const void *, uint32_t, UiGlyphData &g) -> bool {
+      g = {kSolid2x2, 0, 0, 2, 2, 2};
+      return true;
+    };
+    fast_print(fix.surf, 20, 22, fv, fg, UiTextAlign::TOP_LEFT, "X");
+    LATTER_CHECK(fix.pixels[20U * static_cast<size_t>(SCREEN_W) + 20U] == want_hw);
+    LATTER_CHECK(fix.pixels[21U * static_cast<size_t>(SCREEN_W) + 20U] == want_hw);
+    LATTER_CHECK(fix.pixels[22U * static_cast<size_t>(SCREEN_W) + 20U] == want_hw);
+  }
+
+  // 5. Standard-framed album art grades interior via bake-time LUT without double-mapping 1 px borders,
+  //    and survives PSRAM eviction + lazy LUT rebuild cleanly across endian modes.
+  {
+    HostSurfaceFixture fix{};
+    const uint16_t raw_gold = static_cast<uint16_t>(((255U & 0xF8U) << 8) | ((198U & 0xFCU) << 3) | (58U >> 3));
+    std::vector<uint16_t> src(64U * 64U, raw_gold);
+    const ArtImageView view{src.data(), 64, 64};
+    const ArtRect r = art_standard_rect(SCREEN_CX, 64, 64, false, false);
+    for (int mode : {1, 2, 3, 4}) {
+      fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
+      art_canvas_drop_all();
+      evict_registered_psram_caches();
+      fix.fill(0U);
+      dirty_band() = DirtyBandTracker{};
+      (void)dirty_band().begin_frame(PageId::MUSIC, 0, 0U, true);
+      frame_base_begin();
+      LATTER_CHECK(render_album_art_canvas_view(
+          fix.surf, view, SCREEN_CX, /*is_standard=*/true, /*is_letterbox=*/false,
+          /*apply_scrim=*/false, /*show_metadata=*/false, /*dim_level=*/0));
+      const size_t mid_idx = static_cast<size_t>(r.y0 + r.h / 2) * static_cast<size_t>(SCREEN_W) +
+                             static_cast<size_t>(r.x0 + r.w / 2);
+      const uint16_t want_art = encode_hw_rgb565_raw(map_panel_rgb565(raw_gold));
+      LATTER_CHECK(fix.pixels[mid_idx] == want_art);
+      const size_t top_brd_idx = static_cast<size_t>(r.y0 - 1) * static_cast<size_t>(SCREEN_W) +
+                                 static_cast<size_t>(r.x0 + r.w / 2);
+      LATTER_CHECK(fix.pixels[top_brd_idx] == encode_hw_rgb565(UiColor{88, 102, 124}));
+    }
+    art_canvas_drop_all();
+    evict_registered_psram_caches();
+  }
+}
+
 }  // namespace
 
 void run_ui_rgb565_5geom_tests() {
@@ -2668,6 +2796,7 @@ void run_ui_rgb565_5geom_tests() {
   test_weather_forecast_and_music_lyrics_invariants_9geom();
   test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill();
   test_tiered_psram_evictor_and_lunar_disc_shading();
+  test_ips_color_compensation_and_bake_lut_d091();
 }
 
 }  // namespace latter_test

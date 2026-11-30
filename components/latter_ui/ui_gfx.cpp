@@ -2993,17 +2993,18 @@ void fast_hline_blend_impl(Rgb565Surface &it, int x0, int w, int y, UiColor colo
     }
     return;
   }
+  const UiColor fg = map_panel_color(color);
   uint16_t *const row = fb + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
   const int x1 = x0 + w - 1;
   const int mode = active_frame_endian_mode();
   if (mode == 1 || mode < 0) {
-    blend_solid_span_q8_mode<1>(row, x0, x1, color, alpha_255);
+    blend_solid_span_q8_mode<1>(row, x0, x1, fg, alpha_255);
   } else if (mode == 2) {
-    blend_solid_span_q8_mode<2>(row, x0, x1, color, alpha_255);
+    blend_solid_span_q8_mode<2>(row, x0, x1, fg, alpha_255);
   } else if (mode == 4) {
-    blend_solid_span_q8_mode<4>(row, x0, x1, color, alpha_255);
+    blend_solid_span_q8_mode<4>(row, x0, x1, fg, alpha_255);
   } else {
-    blend_solid_span_q8_mode<3>(row, x0, x1, color, alpha_255);
+    blend_solid_span_q8_mode<3>(row, x0, x1, fg, alpha_255);
   }
 }
 
@@ -3037,18 +3038,19 @@ void render_mdi_icon_impl(Rgb565Surface &it, std::string_view name, int cx, int 
     return;
   }
 
-  const uint16_t full_hw = encode_hw_rgb565(color);
+  const UiColor fg = map_panel_color(color);
+  const uint16_t full_hw = encode_hw_rgb565_unmapped(fg);
   const int mode = active_frame_endian_mode();
   MdiSpanListView sv = get_mdi_raster_spans(name, size_px);
   if (sv.spans != nullptr) {
     if (mode == 1 || mode < 0) {
-      render_mdi_icon_spans_mode<1>(fb, sv, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+      render_mdi_icon_spans_mode<1>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
     } else if (mode == 2) {
-      render_mdi_icon_spans_mode<2>(fb, sv, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+      render_mdi_icon_spans_mode<2>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
     } else if (mode == 4) {
-      render_mdi_icon_spans_mode<4>(fb, sv, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+      render_mdi_icon_spans_mode<4>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
     } else {
-      render_mdi_icon_spans_mode<3>(fb, sv, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+      render_mdi_icon_spans_mode<3>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
     }
     return;
   }
@@ -3059,25 +3061,25 @@ void render_mdi_icon_impl(Rgb565Surface &it, std::string_view name, int cx, int 
     sv = get_mdi_raster_spans(eff_name, size_px);
     if (sv.spans != nullptr) {
       if (mode == 1 || mode < 0) {
-        render_mdi_icon_spans_mode<1>(fb, sv, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+        render_mdi_icon_spans_mode<1>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
       } else if (mode == 2) {
-        render_mdi_icon_spans_mode<2>(fb, sv, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+        render_mdi_icon_spans_mode<2>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
       } else if (mode == 4) {
-        render_mdi_icon_spans_mode<4>(fb, sv, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+        render_mdi_icon_spans_mode<4>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
       } else {
-        render_mdi_icon_spans_mode<3>(fb, sv, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+        render_mdi_icon_spans_mode<3>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
       }
       return;
     }
   }
   if (mode == 1 || mode < 0) {
-    render_mdi_icon_mode<1>(fb, eff_name, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+    render_mdi_icon_mode<1>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
   } else if (mode == 2) {
-    render_mdi_icon_mode<2>(fb, eff_name, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+    render_mdi_icon_mode<2>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
   } else if (mode == 4) {
-    render_mdi_icon_mode<4>(fb, eff_name, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+    render_mdi_icon_mode<4>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
   } else {
-    render_mdi_icon_mode<3>(fb, eff_name, cx, cy, size_px, cy0, cy1, color, full_hw, drop_shadow);
+    render_mdi_icon_mode<3>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
   }
 }
 
@@ -3090,15 +3092,16 @@ void fill_round_rect_glass_impl(Rgb565Surface &it, int x0, int y0, int w, int h,
     fill_round_rect_aa_impl(it, x0, y0, w, h, rad, tint, tint, hole);
     return;
   }
+  const UiColor m_tint = map_panel_color(tint);
   const int mode = active_frame_endian_mode();
   if (mode == 1 || mode < 0) {
-    fill_round_rect_glass_mode<1>(fb, x0, y0, w, h, rad, tint, a_top, a_bot, hole);
+    fill_round_rect_glass_mode<1>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
   } else if (mode == 2) {
-    fill_round_rect_glass_mode<2>(fb, x0, y0, w, h, rad, tint, a_top, a_bot, hole);
+    fill_round_rect_glass_mode<2>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
   } else if (mode == 4) {
-    fill_round_rect_glass_mode<4>(fb, x0, y0, w, h, rad, tint, a_top, a_bot, hole);
+    fill_round_rect_glass_mode<4>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
   } else {
-    fill_round_rect_glass_mode<3>(fb, x0, y0, w, h, rad, tint, a_top, a_bot, hole);
+    fill_round_rect_glass_mode<3>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
   }
 }
 
@@ -3117,19 +3120,21 @@ void fill_round_rect_glass_rimmed_impl(Rgb565Surface &it, int x0, int y0, int w,
     }
     return;
   }
+  const UiColor m_rim = map_panel_color(rim_tint);
+  const UiColor m_fill = map_panel_color(fill_tint);
   const int mode = active_frame_endian_mode();
   if (mode == 1 || mode < 0) {
-    fill_round_rect_glass_rimmed_mode<1>(fb, x0, y0, w, h, rad, rim_tint, rim_top, rim_bot,
-                                         fill_tint, fill_top, fill_bot, rad_in);
+    fill_round_rect_glass_rimmed_mode<1>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
+                                         m_fill, fill_top, fill_bot, rad_in);
   } else if (mode == 2) {
-    fill_round_rect_glass_rimmed_mode<2>(fb, x0, y0, w, h, rad, rim_tint, rim_top, rim_bot,
-                                         fill_tint, fill_top, fill_bot, rad_in);
+    fill_round_rect_glass_rimmed_mode<2>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
+                                         m_fill, fill_top, fill_bot, rad_in);
   } else if (mode == 4) {
-    fill_round_rect_glass_rimmed_mode<4>(fb, x0, y0, w, h, rad, rim_tint, rim_top, rim_bot,
-                                         fill_tint, fill_top, fill_bot, rad_in);
+    fill_round_rect_glass_rimmed_mode<4>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
+                                         m_fill, fill_top, fill_bot, rad_in);
   } else {
-    fill_round_rect_glass_rimmed_mode<3>(fb, x0, y0, w, h, rad, rim_tint, rim_top, rim_bot,
-                                         fill_tint, fill_top, fill_bot, rad_in);
+    fill_round_rect_glass_rimmed_mode<3>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
+                                         m_fill, fill_top, fill_bot, rad_in);
   }
 }
 

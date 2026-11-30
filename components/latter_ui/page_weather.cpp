@@ -19,7 +19,7 @@ namespace {
 void format_iso_time_to(const std::string &iso_str, bool is_24h, char *out, size_t out_sz);
 const char *wind_bearing_to_cardinal(float deg);
 std::string format_forecast_short_name(const std::string &c);
-void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx, UiColor col_warm_gold);
+void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_weather_moon_subpage(Rgb565Surface &it, const UiFrameContext &ctx);
 
 void portable_localtime(const time_t *t, struct tm *out) {
@@ -30,7 +30,7 @@ void portable_localtime(const time_t *t, struct tm *out) {
 #endif
 }
 
-void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx, UiColor col_warm_gold) {
+void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const auto &ws = weather_state();
   const auto &prefs = persisted_prefs();
   const auto ly = layout();
@@ -45,6 +45,7 @@ void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx, Ui
   const int arc_ry = arc_rx;
   const int arc_cy = sun_top_y + arc_ry;
   const bool has_bd_shadow = backdrop_active();
+  const UiColor col_sun_gold = has_bd_shadow ? kChromeDayGold : ctx.col_warm_gold;
 
   for (int hx = cx - arc_rx; hx <= cx + arc_rx - 4; hx += 8) {
     fast_line(it, hx, arc_cy, hx + 4, arc_cy, ctx.col_gray);
@@ -68,7 +69,8 @@ void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx, Ui
   if (!std::isnan(ws.sun_elevation)) {
     const char *sol_st = (ws.sun_elevation > 0.0f) ? "Above Horizon" : "Below Horizon";
     ui::shadow_print(it, cx, arc_cy + dp_px(18), ctx.font_small,
-                     ws.sun_elevation > 0.0f ? col_warm_gold : ctx.col_slate, UiTextAlign::CENTER, sol_st);
+                     ws.sun_elevation > 0.0f ? col_sun_gold : ctx.col_slate, UiTextAlign::CENTER, sol_st,
+                     /*double_shadow=*/has_bd_shadow);
   }
 
   if (!std::isnan(ws.sun_elevation) && ws.sun_elevation >= 0.0f) {
@@ -83,8 +85,8 @@ void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx, Ui
     const int sx = cx - static_cast<int>(static_cast<float>(arc_rx) * c_th);
     const int sy = arc_cy - static_cast<int>(static_cast<float>(arc_ry) * s_th);
 
-    fast_filled_circle(it, sx, sy, 9, UiColor(255, 160, 20));
-    fast_filled_circle(it, sx, sy, 5, UiColor(255, 230, 110));
+    fast_filled_circle(it, sx, sy, 9, UiColor(248, 160, 18));
+    fast_filled_circle(it, sx, sy, 5, UiColor(255, 214, 52));
     fast_filled_circle(it, sx, sy, 2, ctx.col_white);
     fast_line(it, sx - 13, sy, sx + 13, sy, UiColor(255, 185, 35));
     fast_line(it, sx, sy - 13, sx, sy + 13, UiColor(255, 185, 35));
@@ -99,15 +101,16 @@ void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx, Ui
   const int val_y  = std::min(bot_y - dp_px(8), lbl_y + std::max(dp_px(26), kAutoFonts.date + dp_px(4)));
 
   if (has_bd_shadow) {
-    fast_print(it, cx - col_dx + 1, lbl_y + 1, ctx.font_small, kChromeShadow, UiTextAlign::CENTER, "SUNRISE");
-    fast_print(it, cx - col_dx + 1, val_y + 1, ctx.font_date,  kChromeShadow, UiTextAlign::CENTER, s_rise);
-    fast_print(it, cx + col_dx + 1, lbl_y + 1, ctx.font_small, kChromeShadow, UiTextAlign::CENTER, "SUNSET");
-    fast_print(it, cx + col_dx + 1, val_y + 1, ctx.font_date,  kChromeShadow, UiTextAlign::CENTER, s_set);
+    ui::shadow_print(it, cx - col_dx, lbl_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SUNRISE");
+    ui::shadow_print(it, cx - col_dx, val_y, ctx.font_date,  col_sun_gold,  UiTextAlign::CENTER, s_rise, /*double_shadow=*/true);
+    ui::shadow_print(it, cx + col_dx, lbl_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SUNSET");
+    ui::shadow_print(it, cx + col_dx, val_y, ctx.font_date,  col_sun_gold,  UiTextAlign::CENTER, s_set,  /*double_shadow=*/true);
+  } else {
+    fast_print(it, cx - col_dx, lbl_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SUNRISE");
+    fast_print(it, cx - col_dx, val_y, ctx.font_date,  col_sun_gold,  UiTextAlign::CENTER, s_rise);
+    fast_print(it, cx + col_dx, lbl_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SUNSET");
+    fast_print(it, cx + col_dx, val_y, ctx.font_date,  col_sun_gold,  UiTextAlign::CENTER, s_set);
   }
-  fast_print(it, cx - col_dx, lbl_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SUNRISE");
-  fast_print(it, cx - col_dx, val_y, ctx.font_date,  col_warm_gold, UiTextAlign::CENTER, s_rise);
-  fast_print(it, cx + col_dx, lbl_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SUNSET");
-  fast_print(it, cx + col_dx, val_y, ctx.font_date,  col_warm_gold, UiTextAlign::CENTER, s_set);
 }
 
 void render_weather_moon_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
@@ -249,9 +252,9 @@ void render_forecast_glyph(Rgb565Surface &it, int gx, int gy, const std::string 
   const int thick = (kUiScaleMilli >= 1200) ? 2 : 1;
 
   if (c_name == "sunny" || c_name == "clear-day" || c_name == "clear" || c_name == "clearday") {
-    fast_filled_circle_aa(it, gx, gy, SR(7), UiColor(250, 185, 30));
-    fast_circle_aa(it, gx, gy, static_cast<float>(SR(10)), UiColor(255, 215, 80), static_cast<float>(thick));
-    const UiColor ray_c(255, 225, 100);
+    fast_filled_circle_aa(it, gx, gy, SR(7), UiColor(248, 180, 22));
+    fast_circle_aa(it, gx, gy, static_cast<float>(SR(10)), UiColor(255, 198, 52), static_cast<float>(thick));
+    const UiColor ray_c = kChromeDayGold;
     for (int t = 0; t < thick; ++t) {
       fast_line(it, gx + t, gy - S(12), gx + t, gy - S(10), ray_c);
       fast_line(it, gx + t, gy + S(10), gx + t, gy + S(12), ray_c);
@@ -361,11 +364,6 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const UiColor theme_secondary = ctx.theme_secondary;
   const UiColor col_white = ctx.col_white;
   const UiColor col_slate = ctx.col_slate;
-#if LATTER_PANEL_IPS
-  const UiColor col_warm_gold(255, 178, 28);
-#else
-  const UiColor col_warm_gold = ctx.col_warm_gold;
-#endif
 
   // Authoritative backdrop precedence (resolve_backdrop_mode, D-067)
   std::string sky_cond = ws.condition;
@@ -572,7 +570,7 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   } else if (sky_weather_subpage == 2) {
     // SUBPAGE 2: SUN
     render_page_header(it, cx, "SUN", font_small);
-    render_weather_sun_subpage(it, ctx, col_warm_gold);
+    render_weather_sun_subpage(it, ctx);
 
   } else if (sky_weather_subpage == 3) {
     // SUBPAGE 3: MOON

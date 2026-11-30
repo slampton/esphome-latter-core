@@ -55,13 +55,14 @@ inline void blend_sky_pixel_q8(Rgb565Surface &it, uint16_t *fb, int x, int y,
     return;
   }
   uint16_t &dst_hw = fb[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
+  const UiColor mfg = map_panel_color(fg);
   if (alpha_q8 >= 256) {
-    dst_hw = encode_hw_rgb565(fg);
+    dst_hw = encode_hw_rgb565_unmapped(mfg);
     return;
   }
   const uint16_t dst = decode_hw_rgb565_raw(dst_hw);
   const int dr = (dst >> 11) & 0x1F, dg = (dst >> 5) & 0x3F, db = dst & 0x1F;
-  const int sr = fg.r >> 3, sg = fg.g >> 2, sb = fg.b >> 3, inv = 256 - alpha_q8;
+  const int sr = mfg.r >> 3, sg = mfg.g >> 2, sb = mfg.b >> 3, inv = 256 - alpha_q8;
   dst_hw = encode_hw_rgb565_raw(static_cast<uint16_t>((((sr * alpha_q8 + dr * inv) >> 8) << 11) |
                                                       (((sg * alpha_q8 + dg * inv) >> 8) << 5) |
                                                       ((sb * alpha_q8 + db * inv) >> 8)));
@@ -632,10 +633,10 @@ void render_night_starfield_dome(Rgb565Surface &it, int cx, int cy,
 
 void render_solar_orb_disc(Rgb565Surface &it, int cel_cx, int cel_cy, bool is_fog_mist) {
   const UiColor sky_c  = is_fog_mist ? UiColor(32, 46, 60)    : UiColor(26, 52, 84);
-  const UiColor c_haze = is_fog_mist ? UiColor(108, 108, 78)  : UiColor(158, 134, 34);
-  const UiColor c_limb = is_fog_mist ? UiColor(144, 132, 82)  : UiColor(232, 168, 14);
-  const UiColor c_body = is_fog_mist ? UiColor(174, 160, 102) : UiColor(250, 204, 24);
-  const UiColor c_core = is_fog_mist ? UiColor(198, 186, 128) : UiColor(255, 228, 72);
+  const UiColor c_haze = is_fog_mist ? UiColor(108, 108, 78)  : UiColor(162, 126, 26);
+  const UiColor c_limb = is_fog_mist ? UiColor(144, 132, 82)  : UiColor(232, 158, 12);
+  const UiColor c_body = is_fog_mist ? UiColor(174, 160, 102) : UiColor(248, 188, 18);
+  const UiColor c_core = is_fog_mist ? UiColor(198, 186, 128) : UiColor(255, 214, 52);
 
   const int s_r_out = LATTER_ROUND_DISPLAY ? 27 : std::max(22, (SCREEN_MIN_DIM * 32 + 233) / 466);
   const int s_r_in  = LATTER_ROUND_DISPLAY ? 23 : std::max(19, (SCREEN_MIN_DIM * 29 + 233) / 466);
@@ -1003,8 +1004,8 @@ void render_cumulus_cloud(Rgb565Surface &it, int bx, int by, float scale,
   const int half_w = static_cast<int>(84.0f * scale);
   if (bx + half_w < 5 || bx - half_w >= SCREEN_W - 5 || by + 45 < 5 || by - 65 >= SCREEN_H - 5) return;
 
-  const UiColor col_rim    = is_night ? UiColor(86, 108, 138) : (overcast_mode ? UiColor(124, 154, 188) : UiColor(172, 204, 236));
-  const UiColor col_crest  = is_night ? UiColor(60,  78, 102) : (overcast_mode ? UiColor( 90, 118, 150) : UiColor(126, 160, 198));
+  const UiColor col_rim    = is_night ? UiColor(86, 108, 138) : (overcast_mode ? UiColor(116, 146, 180) : UiColor(148, 180, 214));
+  const UiColor col_crest  = is_night ? UiColor(60,  78, 102) : (overcast_mode ? UiColor( 86, 114, 146) : UiColor(112, 146, 184));
   const UiColor col_high   = is_night ? UiColor(40,  54,  72) : (overcast_mode ? UiColor( 62,  86, 114) : UiColor( 88, 118, 154));
   const UiColor col_body   = is_night ? UiColor(24,  34,  46) : (overcast_mode ? UiColor( 42,  60,  82) : UiColor( 58,  82, 112));
   const UiColor col_shadow = is_night ? UiColor(14,  20,  28) : (overcast_mode ? UiColor( 24,  38,  56) : UiColor( 36,  54,  76));
@@ -1581,7 +1582,8 @@ void blit_or_bake_sky_base(Rgb565Surface &it, int cx, int cy, std::string_view c
     if (y0 <= y1) {
       if (wash_sheet_q8 > 0) {
         static constexpr int kFlashInset = LATTER_ROUND_DISPLAY ? 5 : 0;
-        blend_psram_vertical_wash_fast(fb, hit->buf.px, y0, y1, 190U, 220U, 255U,
+        static constexpr UiColor kFlashCol = map_panel_color(UiColor{190, 220, 255});
+        blend_psram_vertical_wash_fast(fb, hit->buf.px, y0, y1, kFlashCol.r, kFlashCol.g, kFlashCol.b,
                                        wash_sheet_q8, 152, kFlashInset, cx);
       } else {
 #if LATTER_ROUND_DISPLAY
@@ -1603,7 +1605,8 @@ void blit_or_bake_sky_base(Rgb565Surface &it, int cx, int cy, std::string_view c
     bake_static_sky_base(it, cx, cy, cond, is_night, moon_cycle, cel_cx, cel_cy, show_celestial);
     if (wash_sheet_q8 > 0 && fb != nullptr) {
       static constexpr int kFlashInset = LATTER_ROUND_DISPLAY ? 5 : 0;
-      blend_psram_vertical_wash_fast(fb, fb, clip_y0(), clip_y1(), 190U, 220U, 255U,
+      static constexpr UiColor kFlashCol = map_panel_color(UiColor{190, 220, 255});
+      blend_psram_vertical_wash_fast(fb, fb, clip_y0(), clip_y1(), kFlashCol.r, kFlashCol.g, kFlashCol.b,
                                      wash_sheet_q8, 152, kFlashInset, cx);
     }
   }

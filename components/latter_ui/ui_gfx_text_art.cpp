@@ -596,7 +596,9 @@ void fast_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
   const int bpp = font.get_bpp();
   if (fb == nullptr || bpp <= 0 || bpp > 4 || font.find_glyph_fn == nullptr) {
     if (it.fallback_print_fn != nullptr) {
-      it.fallback_print_fn(it.native_display, x, y, font, color, align, text, background, cy0, cy1);
+      const UiColor fg_fb = map_panel_color(color);
+      const UiColor bg_fb = background.is_on() ? map_panel_color(background) : background;
+      it.fallback_print_fn(it.native_display, x, y, font, fg_fb, align, text, bg_fb, cy0, cy1);
     }
     return;
   }
@@ -607,22 +609,24 @@ void fast_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
 
   const int bpp_max = (1 << bpp) - 1;
   const int mode = active_frame_endian_mode();
-  const uint16_t full_hw = encode_hw_rgb565(color);
+  const UiColor fg = map_panel_color(color);
+  const uint16_t full_hw = encode_hw_rgb565_unmapped(fg);
   const bool solid_bg = background.is_on();
   uint16_t lut[16]{};
   if (solid_bg) {
-    const float diff_r = static_cast<float>(color.r) - static_cast<float>(background.r);
-    const float diff_g = static_cast<float>(color.g) - static_cast<float>(background.g);
-    const float diff_b = static_cast<float>(color.b) - static_cast<float>(background.b);
+    const UiColor bg_m = map_panel_color(background);
+    const float diff_r = static_cast<float>(fg.r) - static_cast<float>(bg_m.r);
+    const float diff_g = static_cast<float>(fg.g) - static_cast<float>(bg_m.g);
+    const float diff_b = static_cast<float>(fg.b) - static_cast<float>(bg_m.b);
     for (int lv = 1; lv <= bpp_max; lv++) {
       if (lv == bpp_max) {
         lut[lv] = full_hw;
       } else {
         const float on = static_cast<float>(lv) / static_cast<float>(bpp_max);
-        lut[lv] = encode_hw_rgb565(UiColor{
-            static_cast<uint8_t>(diff_r * on + static_cast<float>(background.r)),
-            static_cast<uint8_t>(diff_g * on + static_cast<float>(background.g)),
-            static_cast<uint8_t>(diff_b * on + static_cast<float>(background.b)),
+        lut[lv] = encode_hw_rgb565_unmapped(UiColor{
+            static_cast<uint8_t>(diff_r * on + static_cast<float>(bg_m.r)),
+            static_cast<uint8_t>(diff_g * on + static_cast<float>(bg_m.g)),
+            static_cast<uint8_t>(diff_b * on + static_cast<float>(bg_m.b)),
         });
       }
     }
@@ -634,16 +638,16 @@ void fast_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
                          entry->text_h, entry->baseline, x_start, y_start);
     if (entry->text_h > 0 && (y_start + entry->text_h <= cy0 || y_start > cy1)) return;
     dispatch_blit_text_spans(mode, fb, entry->spans, entry->count, x_start, y_start,
-                             eff_cy0, eff_cy1, color, full_hw, 256, solid_bg, bpp_max, lut);
+                             eff_cy0, eff_cy1, fg, full_hw, 256, solid_bg, bpp_max, lut);
     return;
   }
 
   compute_text_pen_origin(x, y, text, font, align, &x_start, &y_start, nullptr, nullptr, &text_h);
   if (text_h > 0 && (y_start + text_h <= cy0 || y_start > cy1)) return;
 
-  const uint32_t cr5 = (static_cast<uint32_t>(color.r) * 31U + 127U) / 255U;
-  const uint32_t cg6 = (static_cast<uint32_t>(color.g) * 63U + 127U) / 255U;
-  const uint32_t cb5 = (static_cast<uint32_t>(color.b) * 31U + 127U) / 255U;
+  const uint32_t cr5 = (static_cast<uint32_t>(fg.r) * 31U + 127U) / 255U;
+  const uint32_t cg6 = (static_cast<uint32_t>(fg.g) * 63U + 127U) / 255U;
+  const uint32_t cb5 = (static_cast<uint32_t>(fg.b) * 31U + 127U) / 255U;
   auto blend_live = [&](uint16_t &dst, uint8_t alpha) {
     if (alpha >= 255U) {
       dst = full_hw;
@@ -699,8 +703,9 @@ void shadow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
       const int eff_cy1 = std::min(SCREEN_H - 1, cy1);
       if (eff_cy1 < eff_cy0) return;
       const int mode = active_frame_endian_mode();
-      const uint16_t sh_hw = encode_hw_rgb565(kChromeShadow);
-      const uint16_t fg_hw = encode_hw_rgb565(color);
+      const UiColor fg = map_panel_color(color);
+      const uint16_t sh_hw = encode_hw_rgb565_unmapped(kChromeShadow);
+      const uint16_t fg_hw = encode_hw_rgb565_unmapped(fg);
       static constexpr uint16_t kEmptyLut[16]{};
       if (double_shadow) {
         dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
@@ -712,7 +717,7 @@ void shadow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
                                kChromeShadow, sh_hw, 256, false, 1, kEmptyLut);
       dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
                                x_start, y_start, eff_cy0, eff_cy1,
-                               color, fg_hw, 256, false, 1, kEmptyLut);
+                               fg, fg_hw, 256, false, 1, kEmptyLut);
       return;
     }
   }
@@ -745,7 +750,8 @@ void fast_print_alpha_impl(Rgb565Surface &it, int x, int y, UiFontView font,
   const int bpp_max = (1 << bpp) - 1;
   const int a_clamped = std::min(256, alpha_q8);
   const int mode = active_frame_endian_mode();
-  const uint16_t full_hw = encode_hw_rgb565(color);
+  const UiColor fg = map_panel_color(color);
+  const uint16_t full_hw = encode_hw_rgb565_unmapped(fg);
 
   int x_start = 0, y_start = 0, text_h = 0;
   if (const TextCacheEntry *entry = text_cache_get_entry(font, text)) {
@@ -754,16 +760,16 @@ void fast_print_alpha_impl(Rgb565Surface &it, int x, int y, UiFontView font,
     if (entry->text_h > 0 && (y_start + entry->text_h <= cy0 || y_start > cy1)) return;
     static constexpr uint16_t kEmptyLut[16]{};
     dispatch_blit_text_spans(mode, fb, entry->spans, entry->count, x_start, y_start,
-                             eff_cy0, eff_cy1, color, full_hw, a_clamped, false, bpp_max, kEmptyLut);
+                             eff_cy0, eff_cy1, fg, full_hw, a_clamped, false, bpp_max, kEmptyLut);
     return;
   }
 
   compute_text_pen_origin(x, y, text, font, align, &x_start, &y_start, nullptr, nullptr, &text_h);
   if (text_h > 0 && (y_start + text_h <= cy0 || y_start > cy1)) return;
 
-  const uint32_t cr5 = (static_cast<uint32_t>(color.r) * 31U + 127U) / 255U;
-  const uint32_t cg6 = (static_cast<uint32_t>(color.g) * 63U + 127U) / 255U;
-  const uint32_t cb5 = (static_cast<uint32_t>(color.b) * 31U + 127U) / 255U;
+  const uint32_t cr5 = (static_cast<uint32_t>(fg.r) * 31U + 127U) / 255U;
+  const uint32_t cg6 = (static_cast<uint32_t>(fg.g) * 63U + 127U) / 255U;
+  const uint32_t cb5 = (static_cast<uint32_t>(fg.b) * 31U + 127U) / 255U;
   auto blend_px = [&](uint16_t &dst, int a) {
     if (a <= 0) return;
     if (a >= 256) { dst = full_hw; return; }
@@ -1712,6 +1718,132 @@ void evict_registered_psram_caches() noexcept {
   }
 }
 
+#if LATTER_PANEL_IPS
+namespace {
+
+struct IpsRgb565Lut {
+  uint16_t *table{nullptr};
+  int built_mode{0};
+};
+
+IpsRgb565Lut &ips_rgb565_lut_state() noexcept {
+  static IpsRgb565Lut st{};
+  return st;
+}
+
+void ips_rgb565_lut_drop() noexcept {
+  auto &st = ips_rgb565_lut_state();
+  if (st.table != nullptr) {
+    ui_psram_free(st.table);
+    st.table = nullptr;
+    st.built_mode = 0;
+  }
+}
+
+template <int Mode>
+void fill_ips_rgb565_lut_mode(uint16_t *table) noexcept {
+  for (uint32_t hw = 0U; hw < 65536U; ++hw) {
+    const uint16_t raw = decode_hw_rgb565_mode<Mode>(static_cast<uint16_t>(hw));
+    const uint16_t mapped = map_panel_rgb565_ips(raw);
+    table[hw] = encode_hw_rgb565_mode<Mode>(mapped);
+  }
+}
+
+// Retryable 128 KiB PSRAM RGB565->RGB565 LUT for IPS bake-time art/wallpaper color grading (D-091).
+// Indexed directly by hardware-endian RGB565 pixels (O(1) lookup, zero per-frame hit cost, OOM-evictable).
+const uint16_t *ensure_ips_rgb565_lut(int endian_mode) noexcept {
+  if constexpr (LATTER_PSRAM_MB < 4) {
+    (void)endian_mode;
+    return nullptr;
+  }
+  static const bool s_evictor_reg = register_psram_cache_evictor(&ips_rgb565_lut_drop, false);
+  (void)s_evictor_reg;
+  const int eff_mode = (endian_mode == 2 || endian_mode == 3 || endian_mode == 4) ? endian_mode : 1;
+  auto &st = ips_rgb565_lut_state();
+  if (st.table == nullptr) {
+    st.table = static_cast<uint16_t *>(ui_psram_calloc(65536U, sizeof(uint16_t)));
+    st.built_mode = 0;
+    if (st.table == nullptr) return nullptr;
+  }
+  if (st.built_mode != eff_mode) {
+    if (eff_mode == 1) fill_ips_rgb565_lut_mode<1>(st.table);
+    else if (eff_mode == 2) fill_ips_rgb565_lut_mode<2>(st.table);
+    else if (eff_mode == 4) fill_ips_rgb565_lut_mode<4>(st.table);
+    else fill_ips_rgb565_lut_mode<3>(st.table);
+    st.built_mode = eff_mode;
+  }
+  return st.table;
+}
+
+void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint16_t *lut,
+                                     const ArtCanvasCache *spans, int cx, int src_w, int src_h,
+                                     bool is_standard, bool is_letterbox, bool apply_scrim,
+                                     bool show_metadata, int clip_lo, int clip_hi,
+                                     uint16_t *mirror_fb = nullptr,
+                                     int mirror_lo = 0, int mirror_hi = -1) noexcept {
+  if (buf == nullptr || lut == nullptr) return;
+  const int y_min = std::max(0, clip_lo);
+  const int y_max = std::min(SCREEN_H - 1, clip_hi);
+  if (y_min > y_max) return;
+
+  if (is_standard) {
+    const ArtRect r = art_standard_rect(cx, src_w, src_h, show_metadata, apply_scrim);
+    const int x0 = std::max(0, r.x0);
+    const int x1 = std::min(SCREEN_W - 1, r.x0 + r.w - 1);
+    const int ys = std::max(y_min, r.y0);
+    const int ye = std::min(y_max, r.y0 + r.h - 1);
+    if (x0 > x1 || ys > ye) return;
+    for (int y = ys; y <= ye; ++y) {
+      uint16_t *const row = buf + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+      for (int x = x0; x <= x1; ++x) row[x] = lut[row[x]];
+    }
+    return;
+  }
+
+  int ys = y_min;
+  int ye = y_max;
+  if (is_letterbox) {
+    int lb_y0 = 0, lb_y1 = SCREEN_H;
+    art_letterbox_bounds(show_metadata, apply_scrim, lb_y0, lb_y1);
+    // Stay strictly inside top/bottom 1 px letterbox border lines (already mapped by fast_hline).
+    ys = std::max(ys, lb_y0 + 1);
+    ye = std::min(ye, lb_y1 - 2);
+  }
+  if (ys > ye) return;
+
+  for (int y = ys; y <= ye; ++y) {
+    int x0 = 0;
+    int x1 = SCREEN_W - 1;
+    if (spans != nullptr) {
+      const int len = static_cast<int>(spans->row_len[y]);
+      if (len <= 0) continue;
+      x0 = static_cast<int>(spans->row_x0[y]);
+      x1 = x0 + len - 1;
+    } else {
+      art_row_span(y, cx, x0, x1);
+      if (x0 > x1) continue;
+    }
+    const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+    uint16_t *const row = buf + row_off;
+    uint16_t *const mrow =
+        (mirror_fb != nullptr && y >= mirror_lo && y <= mirror_hi) ? (mirror_fb + row_off) : nullptr;
+    if (mrow != nullptr) {
+      for (int x = x0; x <= x1; ++x) {
+        const uint16_t px = lut[row[x]];
+        row[x] = px;
+        mrow[x] = px;
+      }
+    } else {
+      for (int x = x0; x <= x1; ++x) {
+        row[x] = lut[row[x]];
+      }
+    }
+  }
+}
+
+}  // namespace
+#endif
+
 inline int compute_art_max_mul_q8(bool is_standard, bool apply_scrim, bool show_metadata,
                                   int dim_level) noexcept {
   if (is_standard) {
@@ -1778,6 +1910,15 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
   if (fb == nullptr || entries == nullptr) {
     if (full_bleed) fill_rect_row_major(it, 0, 0, SCREEN_W, SCREEN_H, kChromeShadow);
     draw_album_art(it, src_data, src_w, src_h, cx, is_standard, is_letterbox, apply_scrim, show_metadata, dim_level);
+#if LATTER_PANEL_IPS
+    if (fb != nullptr) {
+      if (const uint16_t *ips_lut = ensure_ips_rgb565_lut(active_frame_endian_mode())) {
+        apply_ips_rgb565_lut_art_region(fb, ips_lut, nullptr, cx, src_w, src_h,
+                                        is_standard, is_letterbox, apply_scrim, show_metadata,
+                                        clip_y0(), clip_y1());
+      }
+    }
+#endif
     backdrop_active() = true;
     backdrop_max_lum_q8() = max_mul_q8;
     return true;
@@ -1843,6 +1984,13 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
     if (victim->px == nullptr) {
       if (full_bleed) fill_rect_row_major(it, 0, 0, SCREEN_W, SCREEN_H, kChromeShadow);
       draw_album_art(it, src_data, src_w, src_h, cx, is_standard, is_letterbox, apply_scrim, show_metadata, dim_level);
+#if LATTER_PANEL_IPS
+      if (const uint16_t *ips_lut = ensure_ips_rgb565_lut(active_frame_endian_mode())) {
+        apply_ips_rgb565_lut_art_region(fb, ips_lut, nullptr, cx, src_w, src_h,
+                                        is_standard, is_letterbox, apply_scrim, show_metadata,
+                                        clip_y0(), clip_y1());
+      }
+#endif
       backdrop_active() = true;
       backdrop_max_lum_q8() = max_mul_q8;
       return true;
@@ -1852,8 +2000,13 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
     reset_clip_y_band();
     active_frame_buf16() = victim->px;
     // On a full-bleed miss, mirror each L1-hot scanline directly to fb to avoid a cold PSRAM read-back
-    // unless P4 PPA hardware wrote the scaled/dimmed target directly into PSRAM.
+    // unless P4 PPA hardware wrote the scaled/dimmed target directly into PSRAM (or IPS bake-time LUT mirrors).
+#if LATTER_PANEL_IPS
+    const uint16_t *const ips_lut = ensure_ips_rgb565_lut(active_frame_endian_mode());
+    uint16_t *const mirror_dst = (ips_lut == nullptr && full_bleed && y_hi >= y_lo) ? fb : nullptr;
+#else
     uint16_t *const mirror_dst = (full_bleed && y_hi >= y_lo) ? fb : nullptr;
+#endif
     bool psram_coherent = false;
     const uint64_t miss_t0_us = profiler_enabled() ? prof_now_us() : 0ULL;
     const char *path_tag = "other";
@@ -1861,10 +2014,21 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
                    mirror_dst, y_lo, y_hi, &psram_coherent, &path_tag);
     active_frame_buf16() = fb;
     set_clip_y_band(saved_cy0, saved_cy1);
+    art_canvas_spans(*victim, cx, src_w, src_h, is_standard, is_letterbox, apply_scrim, show_metadata);
+    bool lut_mirrored = false;
+#if LATTER_PANEL_IPS
+    if (ips_lut != nullptr) {
+      uint16_t *const lut_mirror = (full_bleed && y_hi >= y_lo) ? fb : nullptr;
+      apply_ips_rgb565_lut_art_region(victim->px, ips_lut, victim, cx, src_w, src_h,
+                                      is_standard, is_letterbox, apply_scrim, show_metadata,
+                                      0, SCREEN_H - 1, lut_mirror, y_lo, y_hi);
+      psram_coherent = false;
+      lut_mirrored = (lut_mirror != nullptr);
+    }
+#endif
     if (full_rect_overwrite && !psram_coherent) {
       ui_psram_cache_writeback(victim->px, frame_bytes);
     }
-    art_canvas_spans(*victim, cx, src_w, src_h, is_standard, is_letterbox, apply_scrim, show_metadata);
     victim->data = src_data;
     victim->w = static_cast<int16_t>(src_w);
     victim->h = static_cast<int16_t>(src_h);
@@ -1872,7 +2036,7 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
     victim->sample = sample;
     victim->mode = mode;
     hit = victim;
-    mirrored_to_fb = (mirror_dst != nullptr) && !psram_coherent;
+    mirrored_to_fb = lut_mirrored || ((mirror_dst != nullptr) && !psram_coherent);
     if (miss_t0_us != 0ULL) {
       const uint32_t miss_ms = static_cast<uint32_t>((prof_now_us() - miss_t0_us) / 1000ULL);
       LATTER_PROF_LOGI("[PROF:ART] cache_miss %dx%d->%dx%d path=%s dim=%d ms=%u",

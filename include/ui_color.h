@@ -167,7 +167,7 @@ inline constexpr UiColor kChromeTeleIce{185, 225, 255};
 inline constexpr UiColor kChromeWarmKelvin{255, 168, 72};
 inline constexpr UiColor kChromeCoolKelvin{185, 222, 255};
 inline constexpr UiColor kChromeDegSilver{204, 214, 228};
-inline constexpr UiColor kChromeDayGold{255, 225, 110};
+inline constexpr UiColor kChromeDayGold{255, 198, 58};
 inline constexpr UiColor kChromeRgbRed{255, 95, 95};
 inline constexpr UiColor kChromeRgbGreen{90, 225, 135};
 inline constexpr UiColor kChromeRgbBlue{95, 165, 255};
@@ -218,6 +218,131 @@ inline UiColor scale_color(UiColor c, float scale) noexcept {
   return {static_cast<uint8_t>(c.r * scale),
           static_cast<uint8_t>(c.g * scale),
           static_cast<uint8_t>(c.b * scale)};
+}
+
+// Trait-gated IPS panel color compensation (D-091):
+// WLED-backlit IPS panels (~65-72% NTSC, blue phosphor spike, backlight floor) render
+// unmanaged sRGB visibly paler and lemon-shifted compared to wide-gamut (~DCI-P3) AMOLED.
+// Rec.709-luma-preserving vibrance + warm-highlight overflow redistribution keeps pure
+// neutrals (R==G==B) bit-identical, preserves low-chroma dark slate chrome lifted above
+// for IPS backlight bleed, and maintains >= 4.5:1 WCAG AA contrast across all 24 UI tokens.
+inline constexpr UiColor map_panel_color_ips(UiColor c) noexcept {
+  const int r = static_cast<int>(c.r);
+  const int g = static_cast<int>(c.g);
+  const int b = static_cast<int>(c.b);
+  const int mx = (r >= g) ? ((r >= b) ? r : b) : ((g >= b) ? g : b);
+  const int mn = (r <= g) ? ((r <= b) ? r : b) : ((g <= b) ? g : b);
+  const int delta = mx - mn;
+  if (delta <= 0) return c;
+
+  constexpr int kBoostQ8 = 72;   // +28% peak vibrance at low-to-mid saturation
+  constexpr int kRolloffQ8 = 72; // gentle taper near full saturation to preserve smooth gradients
+  constexpr int kWarmQ4 = 12;    // warm-overflow G trim when saturated R clips >255
+  constexpr int kLowChromaFloor = 24;
+
+  const int sat_q8 = (delta << 8) / mx;
+  const int chroma_ramp = (delta >= kLowChromaFloor) ? 256 : ((delta << 8) / kLowChromaFloor);
+  int eff_q8 = (kBoostQ8 * (256 - ((sat_q8 * kRolloffQ8) >> 8))) >> 8;
+  eff_q8 = (eff_q8 * chroma_ramp) >> 8;
+  const int scale_q8 = 256 + eff_q8;
+
+  const int y = (54 * r + 183 * g + 19 * b + 128) >> 8;
+  auto scale_ch = [&](int ch) constexpr noexcept -> int {
+    const int d = ch - y;
+    const int s = d * scale_q8;
+    return y + ((s >= 0 ? (s + 128) : (s - 128)) / 256);
+  };
+  int ro = scale_ch(r);
+  int go = scale_ch(g);
+  int bo = scale_ch(b);
+  if (ro > 255 && r >= g && g > b) {
+    go -= ((ro - 255) * kWarmQ4) >> 4;
+  }
+  auto clamp_u8 = [](int v) constexpr noexcept -> uint8_t {
+    return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+  };
+  return UiColor{clamp_u8(ro), clamp_u8(go), clamp_u8(bo), c.w};
+}
+
+inline constexpr UiColor map_panel_color(UiColor c) noexcept {
+#if LATTER_PANEL_IPS
+  return map_panel_color_ips(c);
+#else
+  return c;
+#endif
+}
+
+inline constexpr void map_panel_color_ips_q88(uint32_t &r88, uint32_t &g88, uint32_t &b88) noexcept {
+  const int r = static_cast<int>(r88);
+  const int g = static_cast<int>(g88);
+  const int b = static_cast<int>(b88);
+  const int mx = (r >= g) ? ((r >= b) ? r : b) : ((g >= b) ? g : b);
+  const int mn = (r <= g) ? ((r <= b) ? r : b) : ((g <= b) ? g : b);
+  const int delta = mx - mn;
+  if (delta <= 0) return;
+
+  constexpr int kMaxQ88 = 255 << 8;
+  constexpr int kBoostQ8 = 72;
+  constexpr int kRolloffQ8 = 72;
+  constexpr int kWarmQ4 = 12;
+  constexpr int kLowChromaFloorQ88 = 24 << 8;
+
+  const int sat_q8 = (delta << 8) / mx;
+  const int chroma_ramp = (delta >= kLowChromaFloorQ88) ? 256 : ((delta << 8) / kLowChromaFloorQ88);
+  int eff_q8 = (kBoostQ8 * (256 - ((sat_q8 * kRolloffQ8) >> 8))) >> 8;
+  eff_q8 = (eff_q8 * chroma_ramp) >> 8;
+  const int scale_q8 = 256 + eff_q8;
+
+  const int y = (54 * r + 183 * g + 19 * b + 128) >> 8;
+  auto scale_ch = [&](int ch) constexpr noexcept -> int {
+    const int d = ch - y;
+    const int s = d * scale_q8;
+    return y + ((s >= 0 ? (s + 128) : (s - 128)) / 256);
+  };
+  int ro = scale_ch(r);
+  int go = scale_ch(g);
+  int bo = scale_ch(b);
+  if (ro > kMaxQ88 && r >= g && g > b) {
+    go -= ((ro - kMaxQ88) * kWarmQ4) >> 4;
+  }
+  auto clamp_q88 = [](int v) constexpr noexcept -> uint32_t {
+    return static_cast<uint32_t>(v < 0 ? 0 : (v > kMaxQ88 ? kMaxQ88 : v));
+  };
+  r88 = clamp_q88(ro);
+  g88 = clamp_q88(go);
+  b88 = clamp_q88(bo);
+}
+
+inline constexpr void map_panel_color_q88(uint32_t &r88, uint32_t &g88, uint32_t &b88) noexcept {
+#if LATTER_PANEL_IPS
+  map_panel_color_ips_q88(r88, g88, b88);
+#else
+  (void)r88;
+  (void)g88;
+  (void)b88;
+#endif
+}
+
+inline constexpr uint16_t map_panel_rgb565_ips(uint16_t raw565) noexcept {
+  const uint8_t r5 = static_cast<uint8_t>((raw565 >> 11) & 0x1FU);
+  const uint8_t g6 = static_cast<uint8_t>((raw565 >> 5) & 0x3FU);
+  const uint8_t b5 = static_cast<uint8_t>(raw565 & 0x1FU);
+  const UiColor m = map_panel_color_ips(UiColor{
+      static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
+      static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
+      static_cast<uint8_t>((b5 << 3) | (b5 >> 2)),
+  });
+  return static_cast<uint16_t>(((static_cast<uint16_t>(m.r) & 0xF8U) << 8) |
+                               ((static_cast<uint16_t>(m.g) & 0xFCU) << 3) |
+                               (static_cast<uint16_t>(m.b) >> 3));
+}
+
+inline constexpr uint16_t map_panel_rgb565(uint16_t raw565) noexcept {
+#if LATTER_PANEL_IPS
+  return map_panel_rgb565_ips(raw565);
+#else
+  return raw565;
+#endif
 }
 
 template <typename ColorT>
