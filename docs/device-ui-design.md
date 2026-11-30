@@ -53,10 +53,10 @@ Every font is a Google font fetched at build time: Roboto, plus Orbitron 700 for
 
 | ID | Weight | Glyphs | Pocket (`466R`) | Mobile (`480`) | Wrist (`410×502`) | Remote (`320×480`) | Desk (`720`) | Use |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `font_ambient_time` | 400 | digits, `:-—` | 121 | 132 | 118 | 92 | 198 | Ambient Clock screensaver digits |
+| `font_ambient_time` | 400 | digits, `:-—` | 111 | 132 | 118 | 92 | 198 | Ambient Clock screensaver digits |
 | `font_time` | 400 | digits, `:.-°%—` | 76 | 89 | 78 | 80 | 135 | Home & app clock, big numbers |
 | `font_chrono_time` | 400 | digits, `sAMP°%—` | 38 | 45 | 44 | 34 | 53 | Secondary clocks, countdowns |
-| `font_ambient_date` | 400 | ASCII letters, digits, `, —` | 40 | 42 | 38 | 27 | 51 | Ambient Clock screensaver date |
+| `font_ambient_date` | 400 | ASCII letters, digits, `, —` | 44 | 48 | 43 | 31 | 61 | Ambient Clock screensaver date |
 | `font_date` | 400 | Latin-1 + Latin Extended-A subset | 28 | 33 | 32 | 27 | 43 | Titles, large labels |
 | `font_btn_bold` | 700 | same as `font_date` | 25 | 29 | 29 | 22 | 35 | Buttons, keypad |
 | `font_small` | 400 | same | 21 | 25 | 25 | 19 | 29 | Body text, headers, list rows |
@@ -1049,7 +1049,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 ### D-094: Full-Canvas Ambient Clock Auto-Fonts & Active-Theme Date Color
 - **Date:** 2026-11-29
 - **Decision:** (`guis/universal/gui.yaml`, `include/{ui_scale,ui_frame_context}.h`, `components/latter_core/__init__.py`, `components/latter_ui/{screensaver_fx,ui_compositor}.cpp`, `tools/verify_core/ui_checks.py`, `tests/host/{test_harness.h,test_ui_layout_compositor.cpp,test_ui_rgb565_5geom.cpp}`, `docs/device-ui-design.md`)
-  1. **Dedicated Ambient Clock Auto-Fonts (`font_ambient_time`, `font_ambient_date`)**: Extend `compute_auto_font_sizes()` (C++, Python, and `ui_checks.py` parity) with minimal-glyph `font_ambient_time` (`4 bpp`, `'0123456789:-—'`) and `font_ambient_date` (`2 bpp`, ASCII letters/digits/`, —`) scaled for full-canvas screensaver occupancy without altering Home screen fonts: `ambient_time = max(time + 10, min((is_round ? 26.0% : 29.0%) × W, 27.5% × H))` (Remote `80 -> 92 px`, Wrist `78 -> 118 px`, Pocket `76 -> 121 px`, Mobile `89 -> 132 px`, Desk `135 -> 198 px`) and `ambient_date = max(date, min((glanceable ? 26.0% : 33.5%) × ambient_time, 9.4% × W, 8.8% × H))` (Remote `27 px` unchanged, Desk `43 -> 51 px`, Wrist `32 -> 38 px`, Pocket `28 -> 40 px`, Mobile `33 -> 42 px`).
+  1. **Dedicated Ambient Clock Auto-Fonts (`font_ambient_time`, `font_ambient_date`)**: Extend `compute_auto_font_sizes()` (C++, Python, and `ui_checks.py` parity) with minimal-glyph `font_ambient_time` (`4 bpp`, `'0123456789:-—'`) and `font_ambient_date` (`2 bpp`, ASCII letters/digits/`, —`) scaled for full-canvas screensaver occupancy without altering Home screen fonts: `ambient_time = max(time + 10, min((is_round ? 24.0% : 29.0%) × W, 27.5% × H))` (Remote `80 -> 92 px`, Wrist `78 -> 118 px`, Pocket `76 -> 111 px` matching Mobile's `7.6–7.7 mm` physical cap height, Mobile `89 -> 132 px`, Desk `135 -> 198 px`) and `ambient_date = max(date + 4, min((glanceable ? 31.0% : 40.5%) × ambient_time, 10.5% × W, 10.0% × H))` (Remote `27 -> 31 px`, Wrist `32 -> 43 px`, Pocket `28 -> 44 px`, Mobile `33 -> 48 px`, Desk `43 -> 61 px`).
   2. **Ink-Height Optical Centering & Active-Theme Date Color (`screensaver_fx.cpp`, `ui_compositor.cpp`)**: Center the `(ambient_time + gap + ambient_date)` stack optically via Roboto 400 ink bounds (`±0.37 × ambient_time`, `-0.38 / +0.52 × ambient_date`) with `±3 px` burn-in micro-orbit drift, render the Ambient Clock date line in `st.theme_primary` instead of hardcoded `kChromePipInactive` so it reflects the user's chosen preset or custom RGB color, and hash `ctx.theme_primary` into `compute_idle_state_signature()` so remote theme updates repaint immediately. Amends D-087.
 - **Why:** Reusing Home's `font_time`/`font_date` on the full-canvas Ambient Clock screensaver left digits occupying only `44–51%` of width on Pocket, Mobile, Wrist, and Desk (vs `68%` on Remote), while hardcoding `kChromePipInactive` forced a steel-blue date tint regardless of the user's selected theme or custom color.
 - **Status:** Accepted; implemented 2026-11-29.

@@ -479,6 +479,7 @@ def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None
         "amb_d_t_hand": r"amb_d_t_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
         "amb_d_w_pm": r"amb_d_w\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
         "amb_d_h_pm": r"amb_d_h\s*=\s*\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000;",
+        "amb_d_step": r"ambient_date\s*=\s*std::max\(date\s*\+\s*(\d+),",
     }
     out: dict[str, int] = {}
     for key, pat in pats.items():
@@ -530,7 +531,7 @@ def _eval_cpp_auto_font_sizes(
     ambient_time = max(time_px + c["amb_t_step"], min((eff_w * amb_t_w_pm) // 1000, (eff_h * c["amb_t_h_pm"]) // 1000))
     amb_d_t_pm = c["amb_d_t_glance"] if glanceable else c["amb_d_t_hand"]
     ambient_date = max(
-        date,
+        date + c["amb_d_step"],
         min((ambient_time * amb_d_t_pm) // 1000, (eff_w * c["amb_d_w_pm"]) // 1000, (eff_h * c["amb_d_h_pm"]) // 1000),
     )
     return {

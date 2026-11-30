@@ -1371,11 +1371,11 @@ void test_clean_sheet_scaling_9geom() {
     SizeClass size_class;
   };
   static constexpr ExpectedPanel kExpected[5] = {
-      {0,  900, 13, 19, 22, 27, 34,  80, 27,  92, 25, 2, SizeClass::Compact},  // Remote 320x480
-      {1, 1184, 21, 25, 29, 32, 44,  78, 38, 118, 31, 1, SizeClass::Compact},  // Wrist 410x502
-      {2, 1000, 18, 21, 25, 28, 38,  76, 40, 121, 29, 1, SizeClass::Regular},  // Pocket 466x466R
-      {3, 1177, 21, 25, 29, 33, 45,  89, 42, 132, 35, 1, SizeClass::Regular},  // Mobile 480x480
-      {4, 1385, 19, 29, 35, 43, 53, 135, 51, 198, 46, 2, SizeClass::Regular},  // Desk 720x720
+      {0,  900, 13, 19, 22, 27, 34,  80, 31,  92, 25, 2, SizeClass::Compact},  // Remote 320x480
+      {1, 1184, 21, 25, 29, 32, 44,  78, 43, 118, 31, 1, SizeClass::Compact},  // Wrist 410x502
+      {2, 1000, 18, 21, 25, 28, 38,  76, 44, 111, 29, 1, SizeClass::Regular},  // Pocket 466x466R
+      {3, 1177, 21, 25, 29, 33, 45,  89, 48, 132, 35, 1, SizeClass::Regular},  // Mobile 480x480
+      {4, 1385, 19, 29, 35, 43, 53, 135, 61, 198, 46, 2, SizeClass::Regular},  // Desk 720x720
   };
   for (const auto &e : kExpected) {
     const auto &p = kAllNinePanels[e.idx];
@@ -1511,7 +1511,7 @@ void test_clean_sheet_scaling_9geom() {
     LATTER_CHECK(af.micro < af.small && af.small < af.btn_bold &&
                  af.btn_bold < af.date && af.date < af.chrono &&
                  af.chrono == af.games && af.chrono < af.time &&
-                 af.time < af.ambient_time && af.date <= af.ambient_date &&
+                 af.time < af.ambient_time && af.date < af.ambient_date &&
                  af.ambient_date < af.ambient_time);
     LATTER_CHECK(dm.slot_xs[0] - dm.dock_r >= 0 && dm.slot_xs[dm.slot_count - 1] + dm.dock_r < p.w);
     LATTER_CHECK((dm.slot_stride - 2 * dm.dock_r) * 100 >= 40 * (2 * dm.dock_r));

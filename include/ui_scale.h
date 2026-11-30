@@ -167,7 +167,7 @@ inline constexpr SizeClass current_size_class() noexcept {
 }
 
 // ==============================================================================
-// Auto-Derived 7-Font Typography Ramp (mirrored 1:1 in latter_core/__init__.py)
+// Auto-Derived 9-Font Typography Ramp (mirrored 1:1 in latter_core/__init__.py)
 // ==============================================================================
 struct AutoFontSizes {
   int micro{18};
@@ -177,8 +177,8 @@ struct AutoFontSizes {
   int chrono{38};
   int games{38};
   int time{76};
-  int ambient_date{40};
-  int ambient_time{121};
+  int ambient_date{44};
+  int ambient_time{111};
 };
 
 inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec) noexcept {
@@ -232,18 +232,19 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   const int time_px = std::max(chrono + 10, (raw_time < cap_time) ? raw_time : cap_time);
 
   // Full-canvas Ambient Clock screensaver fonts (no orb/dock/activity card): scale digits to
-  // fill ~71-78% of center safe width across displays, with proportional theme-colored date below.
-  const int amb_t_w_pm = spec.is_round ? 260 : 290;
+  // fill ~64-78% of center safe width (round displays tuned to match square physical cap height),
+  // with a bold proportional theme-colored date line below.
+  const int amb_t_w_pm = spec.is_round ? 240 : 290;
   const int amb_t_w = (eff_w * amb_t_w_pm) / 1000;
   const int amb_t_h = (eff_h * 275) / 1000;
   const int ambient_time = std::max(time_px + 10, (amb_t_w < amb_t_h) ? amb_t_w : amb_t_h);
 
-  const int amb_d_t_pm = glanceable ? 260 : 335;
+  const int amb_d_t_pm = glanceable ? 310 : 405;
   const int amb_d_rel = (ambient_time * amb_d_t_pm) / 1000;
-  const int amb_d_w = (eff_w * 94) / 1000;
-  const int amb_d_h = (eff_h * 88) / 1000;
+  const int amb_d_w = (eff_w * 105) / 1000;
+  const int amb_d_h = (eff_h * 100) / 1000;
   const int amb_d_cap = (amb_d_w < amb_d_h) ? amb_d_w : amb_d_h;
-  const int ambient_date = std::max(date, (amb_d_rel < amb_d_cap) ? amb_d_rel : amb_d_cap);
+  const int ambient_date = std::max(date + 4, (amb_d_rel < amb_d_cap) ? amb_d_rel : amb_d_cap);
 
   return AutoFontSizes{micro, small, btn_bold, date, chrono, chrono, time_px, ambient_date, ambient_time};
 }
