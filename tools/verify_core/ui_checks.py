@@ -37,6 +37,8 @@ FONT_SUB_MAP: Final[tuple[tuple[str, str], ...]] = (
     ("font_small_size", "font_small"),
     ("font_micro_size", "font_micro"),
     ("font_games_size", "font_games_title"),
+    ("font_ambient_time_size", "font_ambient_time"),
+    ("font_ambient_date_size", "font_ambient_date"),
 )
 
 LOW_LEVEL_GFX_FILES: Final[frozenset[str]] = frozenset(
@@ -469,6 +471,14 @@ def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None
         "time_h_cap_hand": r"clock_h_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
         "time_cap_bias": r"cap_time_w\s*=\s*\(eff_w\s*\*\s*clock_w_pm\s*\+\s*(\d+)\)\s*/\s*1000;",
         "time_step": r"time_px\s*=\s*std::max\(chrono\s*\+\s*(\d+),",
+        "amb_t_w_round": r"amb_t_w_pm\s*=\s*spec\.is_round\s*\?\s*(\d+)\s*:",
+        "amb_t_w_rect": r"amb_t_w_pm\s*=\s*spec\.is_round\s*\?\s*\d+\s*:\s*(\d+);",
+        "amb_t_h_pm": r"amb_t_h\s*=\s*\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000;",
+        "amb_t_step": r"ambient_time\s*=\s*std::max\(time_px\s*\+\s*(\d+),",
+        "amb_d_t_glance": r"amb_d_t_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
+        "amb_d_t_hand": r"amb_d_t_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
+        "amb_d_w_pm": r"amb_d_w\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
+        "amb_d_h_pm": r"amb_d_h\s*=\s*\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000;",
     }
     out: dict[str, int] = {}
     for key, pat in pats.items():
@@ -516,6 +526,13 @@ def _eval_cpp_auto_font_sizes(
     clock_h_pm = c["time_h_cap_glance"] if glanceable else c["time_h_cap_hand"]
     cap_time = min((eff_w * clock_w_pm + c["time_cap_bias"]) // 1000, (eff_h * clock_h_pm) // 1000)
     time_px = max(chrono + c["time_step"], min(raw_time, cap_time))
+    amb_t_w_pm = c["amb_t_w_round"] if is_round else c["amb_t_w_rect"]
+    ambient_time = max(time_px + c["amb_t_step"], min((eff_w * amb_t_w_pm) // 1000, (eff_h * c["amb_t_h_pm"]) // 1000))
+    amb_d_t_pm = c["amb_d_t_glance"] if glanceable else c["amb_d_t_hand"]
+    ambient_date = max(
+        date,
+        min((ambient_time * amb_d_t_pm) // 1000, (eff_w * c["amb_d_w_pm"]) // 1000, (eff_h * c["amb_d_h_pm"]) // 1000),
+    )
     return {
         "font_time": time_px,
         "font_chrono_time": chrono,
@@ -524,6 +541,8 @@ def _eval_cpp_auto_font_sizes(
         "font_small": small,
         "font_micro": micro,
         "font_games_title": chrono,
+        "font_ambient_time": ambient_time,
+        "font_ambient_date": ambient_date,
     }
 
 

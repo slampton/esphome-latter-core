@@ -455,6 +455,10 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       const auto &ac = area_ctx_state();
       uint32_t uh = 2166136261U;
       for (unsigned char c : ac.screensaver_photo_url) uh = (uh ^ c) * 16777619U;
+      const uint32_t theme_rgb = (static_cast<uint32_t>(ctx.theme_primary.r) << 16) |
+                                 (static_cast<uint32_t>(ctx.theme_primary.g) << 8) |
+                                 static_cast<uint32_t>(ctx.theme_primary.b);
+      uh = (uh ^ theme_rgb) * 16777619U;
       return ss_sig ^ (uh << 5);
     }
   }
@@ -849,13 +853,17 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.action_sheet_slot + 2)) * 16777619U;
       hash_sv(rs.music.target_speaker_id);
       hash_sv(rs.music.target_speaker_name);
+      mu_sig = (mu_sig ^ ((rs.music.target_speaker_grouped ? 1U : 0U) |
+                          (rs.music.target_speaker_can_group ? 2U : 0U))) * 16777619U;
       mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.slot_page_for(latter_rpc::SlotChannel::MUSIC))) * 16777619U;
       mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC))) * 16777619U;
       const BrowseSlotItem *slots = rs.music_slots();
       for (size_t si = 0; si < DeviceRuntimeState::kSlotsPerPage; ++si) {
         hash_sv(slots[si].name);
         hash_sv(slots[si].id);
+        hash_sv(slots[si].type);
         hash_sv(slots[si].queue_item_id);
+        mu_sig = (mu_sig ^ static_cast<uint32_t>(slots[si].level + 2)) * 16777619U;
         mu_sig = (mu_sig ^ ((slots[si].active ? 1U : 0U) | (slots[si].is_current ? 2U : 0U))) * 16777619U;
       }
     }

@@ -164,7 +164,6 @@ struct MediaState {
   bool is_default_speaker = false;
   bool shuffle = false;
   uint8_t repeat_mode = 0;  // 0 = off, 1 = all, 2 = one
-  std::string repeat = "off";
   bool muted = false;
   bool favorite = false;
   int queue_count = 0;
@@ -292,6 +291,8 @@ struct MusicRuntimeState {
   std::string active_speaker_name = "";
   std::string target_speaker_id = "";
   std::string target_speaker_name = "";
+  bool target_speaker_grouped = false;
+  bool target_speaker_can_group = true;
   std::string selected_slot_name = "";
   std::string selected_slot_id = "";
   std::string selected_slot_type = "";
@@ -341,6 +342,8 @@ struct MusicRuntimeState {
     takeover_interacted_ms = 0U;
     target_speaker_id.clear();
     target_speaker_name.clear();
+    target_speaker_grouped = false;
+    target_speaker_can_group = true;
     action_sheet_slot = -1;
     action_sheet_is_queue = false;
     action_sheet_is_container = false;

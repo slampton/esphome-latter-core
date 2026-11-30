@@ -709,6 +709,18 @@ void render_music_action_sheet_takeover(Rgb565Surface &it, const UiFrameContext 
   const auto &m = runtime_state().music;
   const auto &ly = layout();
 
+  static constexpr uint16_t kContainerWids[5] = {
+      WidgetId::MUSIC_ACTION_PLAY_NOW,
+      WidgetId::MUSIC_ACTION_PLAY_SHUFFLED,
+      WidgetId::MUSIC_ACTION_PLAY_NEXT,
+      WidgetId::MUSIC_ACTION_ADD_QUEUE,
+      WidgetId::MUSIC_ACTION_START_RADIO,
+  };
+  static constexpr const char *kContainerLabels[5] = {
+      "Play Now", "Play Shuffled", "Play Next", "Add to Queue", "Start Radio"};
+  static constexpr const char *kContainerIcons[5] = {
+      "mdi:play", "mdi:shuffle-variant", "mdi:playlist-play", "mdi:playlist-plus", "mdi:radio-tower"};
+
   static constexpr uint16_t kLibWids[5] = {
       WidgetId::MUSIC_ACTION_PLAY_NOW,
       WidgetId::MUSIC_ACTION_PLAY_NEXT,
@@ -734,9 +746,12 @@ void render_music_action_sheet_takeover(Rgb565Surface &it, const UiFrameContext 
       "mdi:play", "mdi:skip-next-circle", "mdi:arrow-up", "mdi:arrow-down", "mdi:playlist-remove"};
 
   const bool is_q = m.action_sheet_is_queue;
-  const uint16_t *wids = is_q ? kQueueWids : kLibWids;
-  const char *const *labels = is_q ? kQueueLabels : kLibLabels;
-  const char *const *icons = is_q ? kQueueIcons : kLibIcons;
+  const bool is_shuffleable =
+      !is_q && (m.action_sheet_type == "playlist" || m.action_sheet_type == "artist" ||
+                m.action_sheet_type == "album");
+  const uint16_t *wids = is_q ? kQueueWids : (is_shuffleable ? kContainerWids : kLibWids);
+  const char *const *labels = is_q ? kQueueLabels : (is_shuffleable ? kContainerLabels : kLibLabels);
+  const char *const *icons = is_q ? kQueueIcons : (is_shuffleable ? kContainerIcons : kLibIcons);
 
   const MusicActionSheetGeom g = compute_music_action_sheet_geom(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, 5);
@@ -823,18 +838,36 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (m.drilldown == MusicDrilldown::SPEAKER_ACTIONS && !m.target_speaker_id.empty()) {
       render_page_header(it, ctx.cx, m.target_speaker_name.empty() ? "SPEAKER" : m.target_speaker_name,
                          ctx.font_small);
-      const char *labels[3] = {
-          "Control Speaker",
-          "Transfer Queue Here",
-          (m.target_speaker_id == trk.speaker_entity) ? "Leave Speaker Group" : "Join Active Group",
-      };
-      const char *icons[3] = {"mdi:speaker-wireless", "mdi:swap-horizontal", "mdi:speaker-multiple"};
-      const uint16_t wids[3] = {
-          WidgetId::MUSIC_SPK_CONTROL_BTN,
-          WidgetId::MUSIC_SPK_TRANSFER_BTN,
-          WidgetId::MUSIC_SPK_GROUP_BTN,
-      };
-      for (int i = 0; i < 3; ++i) {
+      const bool is_active_spk =
+          !trk.speaker_entity.empty() && (m.target_speaker_id == trk.speaker_entity);
+      const bool can_grp =
+          m.target_speaker_can_group && ((ms.media_caps & kMediaCapGrouping) != 0U);
+      const char *labels[3] = {};
+      const char *icons[3] = {};
+      uint16_t wids[3] = {};
+      int row_cnt = 0;
+      labels[row_cnt] = "Control Speaker";
+      icons[row_cnt] = "mdi:speaker-wireless";
+      wids[row_cnt] = WidgetId::MUSIC_SPK_CONTROL_BTN;
+      ++row_cnt;
+      if (!is_active_spk) {
+        labels[row_cnt] = "Transfer Queue Here";
+        icons[row_cnt] = "mdi:swap-horizontal";
+        wids[row_cnt] = WidgetId::MUSIC_SPK_TRANSFER_BTN;
+        ++row_cnt;
+      }
+      if (m.target_speaker_grouped) {
+        labels[row_cnt] = "Leave Speaker Group";
+        icons[row_cnt] = "mdi:speaker-multiple";
+        wids[row_cnt] = WidgetId::MUSIC_SPK_GROUP_BTN;
+        ++row_cnt;
+      } else if (!is_active_spk && can_grp) {
+        labels[row_cnt] = "Join Active Group";
+        icons[row_cnt] = "mdi:speaker-multiple";
+        wids[row_cnt] = WidgetId::MUSIC_SPK_GROUP_BTN;
+        ++row_cnt;
+      }
+      for (int i = 0; i < row_cnt; ++i) {
         const int ym = ly.slot5_y(i);
         ui::list_row(it, ctx.cx, ym, ly.list_card_w, ly.slot5_h, labels[i], nullptr,
                      (i == 0) ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
@@ -948,18 +981,20 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
   if (m.view == MusicView::LIBRARY && m.drilldown == MusicDrilldown::NONE) {
     render_page_header(it, ctx.cx, "LIBRARY", ctx.font_small);
 
-    static constexpr const char *kCatLabels[7] = {
-        "Favorites", "Playlists", "Artists", "Albums", "Podcasts", "Radio", "Audiobooks"};
-    static constexpr const char *kCatIcons[7] = {
-        "mdi:heart", "mdi:playlist-music", "mdi:account-music",
+    static constexpr int kLibCatCount = 8;
+    static constexpr const char *kCatLabels[kLibCatCount] = {
+        "Favorites", "Recently Played", "Playlists", "Artists",
+        "Albums", "Podcasts", "Radio", "Audiobooks"};
+    static constexpr const char *kCatIcons[kLibCatCount] = {
+        "mdi:heart", "mdi:history", "mdi:playlist-music", "mdi:account-music",
         "mdi:album", "mdi:podcast", "mdi:radio-tower", "mdi:book-open-variant"};
 
     const int per_pg = std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
-    const int total_pages = std::max(1, (7 + per_pg - 1) / per_pg);
+    const int total_pages = std::max(1, (kLibCatCount + per_pg - 1) / per_pg);
     const int cat_pg = std::clamp(m.category_page, 1, total_pages);
     m.category_page = cat_pg;
     const int start_i = (cat_pg - 1) * per_pg;
-    const int page_cnt = std::min(per_pg, 7 - start_i);
+    const int page_cnt = std::min(per_pg, kLibCatCount - start_i);
 
     for (int local_i = 0; local_i < page_cnt; ++local_i) {
       const int cat_idx = start_i + local_i;

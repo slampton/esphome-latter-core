@@ -233,6 +233,8 @@ struct HostSurfaceFixture {
     ctx.font_small = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.small);
     ctx.font_micro = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.micro);
     ctx.font_games_title = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.games);
+    ctx.font_ambient_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.ambient_time);
+    ctx.font_ambient_date = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.ambient_date);
   }
 
   ~HostSurfaceFixture() {

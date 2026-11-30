@@ -257,6 +257,11 @@ def compute_auto_font_sizes(
     clock_h_pm = 195 if glanceable else 190
     cap_time = min((eff_w * clock_w_pm + 200) // 1000, (eff_h * clock_h_pm) // 1000)
     time_px = max(chrono + 10, min(raw_time, cap_time))
+
+    amb_t_w_pm = 260 if is_round else 290
+    ambient_time = max(time_px + 10, min((eff_w * amb_t_w_pm) // 1000, (eff_h * 275) // 1000))
+    amb_d_t_pm = 260 if glanceable else 335
+    ambient_date = max(date, min((ambient_time * amb_d_t_pm) // 1000, (eff_w * 94) // 1000, (eff_h * 88) // 1000))
     return {
         "font_time": time_px,
         "font_chrono_time": chrono,
@@ -265,6 +270,8 @@ def compute_auto_font_sizes(
         "font_small": small,
         "font_micro": micro,
         "font_games_title": chrono,
+        "font_ambient_time": ambient_time,
+        "font_ambient_date": ambient_date,
     }
 
 

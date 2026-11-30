@@ -49,12 +49,14 @@ Palette colors are ESPHome `color:` IDs in [`gui.yaml`](../guis/universal/gui.ya
 
 ### 1.2 Typography
 
-Every font is a Google font fetched at build time: Roboto, plus Orbitron 700 for game titles. [`gui.yaml`](../guis/universal/gui.yaml) declares `size: 1`, and `components/latter_core/__init__.py` (`compute_auto_font_sizes()`, mirrored 1:1 in `include/ui_scale.h`) derives all 7 font pixel sizes deterministically from `(W, H, PPI, view_scale, stationary)` with zero per-board `font_*_size` substitutions.
+Every font is a Google font fetched at build time: Roboto, plus Orbitron 700 for game titles. [`gui.yaml`](../guis/universal/gui.yaml) declares `size: 1`, and `components/latter_core/__init__.py` (`compute_auto_font_sizes()`, mirrored 1:1 in `include/ui_scale.h`) derives all 9 font pixel sizes deterministically from `(W, H, PPI, view_scale, stationary)` with zero per-board `font_*_size` substitutions.
 
 | ID | Weight | Glyphs | Pocket (`466R`) | Mobile (`480`) | Wrist (`410×502`) | Remote (`320×480`) | Desk (`720`) | Use |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `font_time` | 400 | digits, `:.-°%—` | 76 | 89 | 78 | 80 | 135 | Clock and big numbers |
+| `font_ambient_time` | 400 | digits, `:-—` | 121 | 132 | 118 | 92 | 198 | Ambient Clock screensaver digits |
+| `font_time` | 400 | digits, `:.-°%—` | 76 | 89 | 78 | 80 | 135 | Home & app clock, big numbers |
 | `font_chrono_time` | 400 | digits, `sAMP°%—` | 38 | 45 | 44 | 34 | 53 | Secondary clocks, countdowns |
+| `font_ambient_date` | 400 | ASCII letters, digits, `, —` | 40 | 42 | 38 | 27 | 51 | Ambient Clock screensaver date |
 | `font_date` | 400 | Latin-1 + Latin Extended-A subset | 28 | 33 | 32 | 27 | 43 | Titles, large labels |
 | `font_btn_bold` | 700 | same as `font_date` | 25 | 29 | 29 | 22 | 35 | Buttons, keypad |
 | `font_small` | 400 | same | 21 | 25 | 25 | 19 | 29 | Body text, headers, list rows |
@@ -1038,10 +1040,18 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 ### D-093: Nighttime Amethyst Weather & Moon Accent (`kChromeNightViolet`) Across All Wallpapers
 - **Date:** 2026-11-29
 - **Decision:** (`include/ui_color.h`, `components/latter_ui/{page_home,page_weather}.cpp`, `tests/host/test_ui_rgb565_5geom.cpp`, `docs/device-ui-design.md`)
-  1. Add named chrome token `kChromeNightViolet` `#C898FF` `(200, 152, 255)` (hue `268°`, IPS-mapped `#D093FF` at `274°`) — `50°+` warmer than nighttime blue sky/cloud palettes (`213°–220°`) while keeping strong legibility (`>= 7.2:1` WCAG AA on dark IPS glass and `>= 3.8:1` on night cloud crests).
+  1. Add named chrome token `kChromeNightViolet` `#9A74FF` `(154, 116, 255)` (hue `256°`, 55% sat; IPS-mapped `#9F70FF` at `260°`) — `12°` cooler than `268°` lavender to prevent wide-gamut DCI-P3 AMOLED red-primary pink drift while remaining `41°` warmer than nighttime blue sky/cloud palettes (`213°–220°`) and passing `>= 4.87:1` WCAG AA on dark IPS glass.
   2. Apply day/night weather accent (`kChromeDayGold` by day, `kChromeNightViolet` at night) across **all** Home wallpaper modes (Live Weather Sky, Static Day/Night Sky, Custom Photo Wallpaper, and solid dark) with `double_shadow = backdrop_active()` for consistent legibility over clouds, fog, and custom artwork.
   3. Apply `kChromeNightViolet` with `double_shadow = backdrop_active()` to the `Weather -> Moon` phase label (`render_weather_moon_subpage()`), mirroring `Weather -> Sun`'s `kChromeDayGold` treatment. Extend the `D-091` 4.5:1 AMOLED/IPS contrast and vibrance test suite with `kChromeNightViolet`. Amends D-021 and D-091.
-- **Why:** Flat `#C0C0C0` gray made nighttime Home weather read muted compared to daytime gold, while `268°` luminous amethyst separates cleanly from `215°` blue night clouds without drifting pink under IPS compensation.
+- **Why:** Flat `#C0C0C0` gray made nighttime Home weather read muted compared to daytime gold, while `256°` deep cool violet reads unmistakably purple on wide-gamut AMOLED (zero pink cast) and IPS alike.
+- **Status:** Accepted; implemented 2026-11-29.
+
+### D-094: Full-Canvas Ambient Clock Auto-Fonts & Active-Theme Date Color
+- **Date:** 2026-11-29
+- **Decision:** (`guis/universal/gui.yaml`, `include/{ui_scale,ui_frame_context}.h`, `components/latter_core/__init__.py`, `components/latter_ui/{screensaver_fx,ui_compositor}.cpp`, `tools/verify_core/ui_checks.py`, `tests/host/{test_harness.h,test_ui_layout_compositor.cpp,test_ui_rgb565_5geom.cpp}`, `docs/device-ui-design.md`)
+  1. **Dedicated Ambient Clock Auto-Fonts (`font_ambient_time`, `font_ambient_date`)**: Extend `compute_auto_font_sizes()` (C++, Python, and `ui_checks.py` parity) with minimal-glyph `font_ambient_time` (`4 bpp`, `'0123456789:-—'`) and `font_ambient_date` (`2 bpp`, ASCII letters/digits/`, —`) scaled for full-canvas screensaver occupancy without altering Home screen fonts: `ambient_time = max(time + 10, min((is_round ? 26.0% : 29.0%) × W, 27.5% × H))` (Remote `80 -> 92 px`, Wrist `78 -> 118 px`, Pocket `76 -> 121 px`, Mobile `89 -> 132 px`, Desk `135 -> 198 px`) and `ambient_date = max(date, min((glanceable ? 26.0% : 33.5%) × ambient_time, 9.4% × W, 8.8% × H))` (Remote `27 px` unchanged, Desk `43 -> 51 px`, Wrist `32 -> 38 px`, Pocket `28 -> 40 px`, Mobile `33 -> 42 px`).
+  2. **Ink-Height Optical Centering & Active-Theme Date Color (`screensaver_fx.cpp`, `ui_compositor.cpp`)**: Center the `(ambient_time + gap + ambient_date)` stack optically via Roboto 400 ink bounds (`±0.37 × ambient_time`, `-0.38 / +0.52 × ambient_date`) with `±3 px` burn-in micro-orbit drift, render the Ambient Clock date line in `st.theme_primary` instead of hardcoded `kChromePipInactive` so it reflects the user's chosen preset or custom RGB color, and hash `ctx.theme_primary` into `compute_idle_state_signature()` so remote theme updates repaint immediately. Amends D-087.
+- **Why:** Reusing Home's `font_time`/`font_date` on the full-canvas Ambient Clock screensaver left digits occupying only `44–51%` of width on Pocket, Mobile, Wrist, and Desk (vs `68%` on Remote), while hardcoding `kChromePipInactive` forced a steel-blue date tint regardless of the user's selected theme or custom color.
 - **Status:** Accepted; implemented 2026-11-29.
 
 ### D-093: Zero-Pop-In Cold-Boot Dock Hydration (`HibernateSnapshot` v4), Immediate `remote_config` Reduction & Structural-First Protocol v3 Sync
@@ -1051,6 +1061,19 @@ A standing decision stays in force until a new entry supersedes it. Changing one
   2. **Immediate `remote_config` Boot Reduction & Home Idle-Signature Parity (`runtime_controllers.cpp`, `ui_compositor.cpp`)**: Remove the stale `ctx.now_ms > 3000U` suppression in `V3DomainReducer::reduce("remote_config")`, emit `mark_dirty_full` + `schedule_disp_update` immediately when remote availability changes on `PageId::HOME` or on any update on `PageId::REMOTE`, preserve `home_dock_page()` on steady-state remote volume/power ticks, and hash `has_effective_remote_available()` and `has_effective_cameras_available()` into Home's `compute_idle_state_signature()`.
   3. **Structural-First HA Push Ordering (`ha-latter/coordinator/core.py`)**: Push `device_prefs`, `remote_config`, `area_context`, and `shortcuts` ahead of `weather_forecast`, `calendar_agenda`, and `active_media` so even un-snapshotted first boots receive `remote_config` before the first live Home dock repaint. Amends D-085 and D-090.
 - **Why:** `HibernateSnapshot` v3 hydrated `dock_slots` and `pinned_total` on Frame #1 while omitting `has_remote` and `has_cameras`, leaving the Remote icon missing throughout Wi-Fi/API connect and initial telemetry sync (and suppressed if `remote_config` arrived within `3 s` of boot or missed by Home's idle signature). Persisting both structural dock flags, removing the `3 s` reducer gate, hashing dock visibility on Home, and prioritizing structural domains in HA eliminates dock pop-in on every boot path.
+- **Status:** Accepted; implemented 2026-11-29.
+
+### D-095: Music Assistant Full-Stack Audit — Recently Played, Type-Aware `Play Shuffled`, Native Container `start_item`, & `B-2`–`B-6` Hardening
+- **Date:** 2026-11-29
+- **Decision:** (`include/{esphome_bridge,hal_manifest,ui_widget_ids,state/state_media}.h`, `components/latter_core/{audio_session,runtime_controllers,state_v3_domains}.cpp`, `components/latter_ui/{page_music,touch_dispatch_music,touch_engine,ui_compositor}.cpp`, `modules/system_core.yaml`, `tests/host/{test_power_audio_hal,test_protocol_rpc,test_state_prefs_nvs,test_touch_engine,test_ui_rgb565_5geom}.cpp`, `LATTER_CORE_REV = 2026112903`)
+  1. **8-Category Library with `Recently Played` (`page_music.cpp`, `touch_dispatch_music.cpp`)**: Insert `Recently Played` (`mdi:history`, `mode="recently_played"`) at Library position #2 immediately after `Favorites`, giving 8 categories (`2 × 4` balanced pages on compact/round displays) with `"Recently Played"` `< Back` parent breadcrumbs and zero Protocol v3 wire-schema changes.
+  2. **Type-Aware 5-Slot Action Sheet & `Play Shuffled` (`ui_widget_ids.h`, `page_music.cpp`, `touch_dispatch_music.cpp`)**: Add `WidgetId::MUSIC_ACTION_PLAY_SHUFFLED = 973` (`mdi:shuffle-variant`, `enqueue="shuffle"`). Shuffleable containers (`playlist`, `artist`, `album`) render `[Play Now, Play Shuffled, Play Next, Add to Queue, Start Radio]`; single-item types (`track`, `radio`, `audiobook`, `podcast`, `podcast_episode`) retain `[Play Now, Replace Queue, Play Next, Add to Queue, Start Radio]`. Container `Play Now`, row leading play buttons, and track taps emit `enqueue="replace"` to align with native MA `start_item` container playback (`B-2`).
+  3. **Music State, Transport & Speaker Hardening (`B-3`–`B-6`) (`state_media.h`, `state_v3_domains.cpp`, `runtime_controllers.cpp`, `audio_session.cpp`, `touch_dispatch_music.cpp`, `page_music.cpp`, `ui_compositor.cpp`)**:
+     - `B-3`: Delete unused `MediaState::repeat` (and its dead parser write in `state_v3_domains.cpp`), keeping `MediaState::repeat_mode` as the sole canonical repeat state.
+     - `B-4`: Escape artist/album/title subfields via `v3_escape_subfield()` when dispatching `TRACK_INFO` (`track_info` browse RPC) so pipe characters in metadata never corrupt subfield framing.
+     - `B-5`: Remove redundant `r.music.view == MusicView::LYRICS ||` branches in `runtime_controllers.cpp` so Lyrics and Now Playing share identical playback-start and auto-home-return handling.
+     - `B-6`: Populate `target_speaker_grouped` and `target_speaker_can_group` from speaker slot `type` (`speaker_grouped` / `speaker` / `speaker_nogroup`), render live speaker volume `%` (`slots[si].level`) and accurate Join/Unjoin rows in `SPEAKER_ACTIONS`, preserve the active speaker in `speaker_unjoin_target` when unjoining a peer, and hash `slots[si].level`, `slots[si].type`, `target_speaker_grouped`, and `target_speaker_can_group` in `ui_compositor.cpp`. Bump `LATTER_CORE_REV` / `LATTER_YAML_REV` / `MIN_FIRMWARE_CORE_REV` to `2026112903`. Amends D-059, D-060, and D-089.
+- **Why:** Ground-up audit of the Music Assistant stack ahead of `v3.0.0` surfaced unescaped `TRACK_INFO` subfields, dead `MediaState::repeat` state, speaker-action grouping/volume inaccuracies, container-vs-track queue-replacement gaps, and high-value native wins (`Recently Played`, `Play Shuffled`) achievable cleanly with zero Protocol v3 wire-schema churn.
 - **Status:** Accepted; implemented 2026-11-29.
 
 ## Known gaps

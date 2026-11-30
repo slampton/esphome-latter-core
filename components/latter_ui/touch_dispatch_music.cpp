@@ -124,7 +124,8 @@ void TouchGestureEngine::dispatch_music_play_item_(const std::string &media_id, 
     ms.is_local = !ms.local_speaker.empty() && (m.active_speaker_entity == ms.local_speaker);
   }
   const std::string spk = TouchGestureEngine::resolve_music_speaker_entity_(rs);
-  const bool immediate = (enqueue == "play" || enqueue == "replace" || radio_mode);
+  const bool immediate =
+      (enqueue == "play" || enqueue == "replace" || enqueue == "shuffle" || radio_mode);
   if (immediate) {
     audio_session().set_play_intent(MusicPlayIntent::ExternalOrUserExplicit, now_ms);
     music_queue_cleared() = false;
@@ -137,6 +138,7 @@ void TouchGestureEngine::dispatch_music_play_item_(const std::string &media_id, 
     }
   }
   if (radio_mode) m.action_feedback = "Radio: " + item_name;
+  else if (enqueue == "shuffle") m.action_feedback = "Shuffling: " + item_name;
   else if (enqueue == "next") m.action_feedback = "Play Next: " + item_name;
   else if (enqueue == "add") m.action_feedback = "Added to Queue";
   else m.action_feedback = "Playing: " + item_name;
@@ -161,7 +163,7 @@ int TouchGestureEngine::fetch_music_browse_for_current_view_(const DeviceRuntime
   if (mode_s == "artist_albums") {
     search_sv = rs.music.drilldown_artist_name;
   } else if (mode_s == "current_album_tracks" || mode_s == "album_tracks" ||
-             mode_s == "podcast_episodes" || mode_s == "lyrics" || mode_s == "bio") {
+             mode_s == "podcast_episodes" || mode_s == "bio") {
     search_sv = rs.music.drilldown_album_id;
   }
   const std::string_view alb_opt(pref_album_sort_order_cstr());
@@ -215,6 +217,8 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
     m.drilldown = MusicDrilldown::SPEAKER_PICKER;
     m.target_speaker_id.clear();
     m.target_speaker_name.clear();
+    m.target_speaker_grouped = false;
+    m.target_speaker_can_group = true;
     m.hud_active = true;
     m.hud_timer = now_ms;
     mark_dirty_full();
@@ -237,6 +241,8 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
     m.drilldown = MusicDrilldown::NONE;
     m.target_speaker_id.clear();
     m.target_speaker_name.clear();
+    m.target_speaker_grouped = false;
+    m.target_speaker_can_group = true;
     if (m.view == MusicView::AUDIO) {
       m.takeover_interacted_ms = (now_ms == 0U) ? 1U : now_ms;
     } else {
@@ -255,6 +261,8 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
       m.selected_category_mode = m.drilldown_parent_mode.empty() ? "album" : m.drilldown_parent_mode;
       if (m.selected_category_mode == "podcast") m.selected_category_title = "PODCASTS";
       else if (m.selected_category_mode == "playlist") m.selected_category_title = "PLAYLISTS";
+      else if (m.selected_category_mode == "favorites") m.selected_category_title = "FAVORITES";
+      else if (m.selected_category_mode == "recently_played") m.selected_category_title = "RECENTLY PLAYED";
       else if (m.selected_category_mode == "artist_albums") m.selected_category_title = m.drilldown_artist_name;
       else m.selected_category_title = "ALBUMS";
       b_page = std::max(1, m.drilldown_album_page);
@@ -265,8 +273,16 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
       return true;
     }
     if (m.selected_category_mode == "artist_albums") {
-      m.selected_category_mode = "artist";
-      m.selected_category_title = "ARTISTS";
+      if (m.drilldown_parent_mode == "favorites") {
+        m.selected_category_mode = "favorites";
+        m.selected_category_title = "FAVORITES";
+      } else if (m.drilldown_parent_mode == "recently_played") {
+        m.selected_category_mode = "recently_played";
+        m.selected_category_title = "RECENTLY PLAYED";
+      } else {
+        m.selected_category_mode = "artist";
+        m.selected_category_title = "ARTISTS";
+      }
       b_page = std::max(1, m.drilldown_artist_page);
       reset_music_loading_slots(rs, "Loading...");
       TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_ms);
@@ -354,7 +370,9 @@ void enter_music_drilldown(MusicView tab, MusicDrilldown drill, uint32_t now_ms)
       break;
     case MusicDrilldown::TRACK_INFO:
       m.info_scroll_px = 0;
-      m.drilldown_album_id = t_title + "|" + t_artist + "|" + t_album;
+      m.drilldown_album_id = v3_escape_subfield(t_title) + "|" +
+                             v3_escape_subfield(t_artist) + "|" +
+                             v3_escape_subfield(t_album);
       fetch_now("bio", "TRACK INFO", "Loading...");
       break;
     default:
@@ -485,7 +503,6 @@ bool TouchGestureEngine::handle_tap_music_(
                  (ms.media_caps & kMediaCapRepeatSet) != 0U &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         ms.repeat_mode = static_cast<uint8_t>((ms.repeat_mode + 1U) % 3U);
-        ms.repeat = (ms.repeat_mode != 0U);
         latter_core::emit_media_repeat_cycle(spk);
         rt_.schedule_disp();
       } else if (wid == WidgetId::MUSIC_FAVORITE_BTN &&
@@ -537,15 +554,22 @@ bool TouchGestureEngine::handle_tap_music_(
         }
       } else {
         const bool is_play_now = (wid == WidgetId::MUSIC_ACTION_PLAY_NOW);
+        const bool is_shuf = (wid == WidgetId::MUSIC_ACTION_PLAY_SHUFFLED);
         const bool is_next = (wid == WidgetId::MUSIC_ACTION_PLAY_NEXT);
         const bool is_add = (wid == WidgetId::MUSIC_ACTION_ADD_QUEUE);
         const bool is_rep = (wid == WidgetId::MUSIC_ACTION_REPLACE_QUEUE);
         const bool is_rad = (wid == WidgetId::MUSIC_ACTION_START_RADIO);
-        if (is_play_now || is_next || is_add || is_rep || is_rad) {
-          const char *enq = is_next ? "next" : (is_add ? "add" : (is_rep ? "replace" : "play"));
+        if (is_play_now || is_shuf || is_next || is_add || is_rep || is_rad) {
+          const bool is_container =
+              (m.action_sheet_type == "playlist" || m.action_sheet_type == "artist" ||
+               m.action_sheet_type == "album");
+          const char *enq = is_shuf ? "shuffle"
+                                    : (is_next ? "next"
+                                               : (is_add ? "add"
+                                                         : ((is_rep || (is_play_now && is_container)) ? "replace" : "play")));
           TouchGestureEngine::dispatch_music_play_item_(m.action_sheet_id, m.action_sheet_type,
                                    m.action_sheet_name, enq, is_rad, rs, now_rel);
-          if (is_play_now || is_rep || is_rad) {
+          if (is_play_now || is_shuf || is_rep || is_rad) {
             return_now_playing_dirty();
           } else {
             m.takeover = MusicTakeover::NONE;
@@ -785,8 +809,8 @@ bool TouchGestureEngine::handle_tap_music_(
           rt_.cmd(UiHostCmd::SPEAKER_TRANSFER_TO_TARGET);
           return_now_playing_dirty();
         } else if (wid == WidgetId::MUSIC_SPK_GROUP_BTN) {
-          rt_.cmd((m.target_speaker_id == spk) ? UiHostCmd::SPEAKER_UNJOIN_TARGET
-                                               : UiHostCmd::SPEAKER_JOIN_TARGET);
+          rt_.cmd(m.target_speaker_grouped ? UiHostCmd::SPEAKER_UNJOIN_TARGET
+                                           : UiHostCmd::SPEAKER_JOIN_TARGET);
           return_now_playing_dirty();
         }
       }
@@ -802,6 +826,8 @@ bool TouchGestureEngine::handle_tap_music_(
       if (!sl.name.empty() && !sl.id.empty() && sl.type != "text") {
         m.target_speaker_id = sl.id;
         m.target_speaker_name = sl.name;
+        m.target_speaker_grouped = (sl.type == "speaker_grouped");
+        m.target_speaker_can_group = (sl.type != "speaker_nogroup");
         m.drilldown = MusicDrilldown::SPEAKER_ACTIONS;
         mark_dirty_full();
         rt_.schedule_disp();
@@ -820,7 +846,6 @@ bool TouchGestureEngine::handle_tap_music_(
     } else if (wid == WidgetId::MUSIC_REPEAT_BTN && (ms.media_caps & kMediaCapRepeatSet) != 0U &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       ms.repeat_mode = static_cast<uint8_t>((ms.repeat_mode + 1U) % 3U);
-      ms.repeat = (ms.repeat_mode != 0U);
       m.hud_timer = now_rel;
       latter_core::emit_media_repeat_cycle(spk);
       rt_.schedule_disp();
@@ -864,7 +889,7 @@ bool TouchGestureEngine::handle_tap_music_(
       m.hud_timer = now_rel;
       if (on_cat_root) {
         const int cat_per_pg = std::clamp(layout().peer_list_rows, 4, kMaxListSlots);
-        const int cat_max_pg = std::max(1, (7 + cat_per_pg - 1) / cat_per_pg);
+        const int cat_max_pg = std::max(1, (8 + cat_per_pg - 1) / cat_per_pg);
         m.category_page = std::clamp(m.category_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 1, cat_max_pg);
         rt_.schedule_disp();
       } else if (b_tot > 1) {
@@ -886,13 +911,14 @@ bool TouchGestureEngine::handle_tap_music_(
       const int idx = static_cast<int>(hit->param);
       m.drilldown_parent_mode.clear();
       if (idx == 0) { m.selected_category_mode = "favorites"; m.selected_category_title = "FAVORITES"; }
-      else if (idx == 1) { m.selected_category_mode = "playlist"; m.selected_category_title = "PLAYLISTS"; }
-      else if (idx == 2) { m.selected_category_mode = "artist"; m.selected_category_title = "ARTISTS"; m.drilldown_artist_page = 1; }
-      else if (idx == 3) { m.selected_category_mode = "album"; m.selected_category_title = "ALBUMS"; m.drilldown_album_page = 1; }
-      else if (idx == 4) { m.selected_category_mode = "podcast"; m.selected_category_title = "PODCASTS"; }
-      else if (idx == 5) { m.selected_category_mode = "radio"; m.selected_category_title = "RADIO"; }
-      else if (idx == 6) { m.selected_category_mode = "audiobook"; m.selected_category_title = "AUDIOBOOKS"; }
-      if (idx >= 0 && idx <= 6) {
+      else if (idx == 1) { m.selected_category_mode = "recently_played"; m.selected_category_title = "RECENTLY PLAYED"; }
+      else if (idx == 2) { m.selected_category_mode = "playlist"; m.selected_category_title = "PLAYLISTS"; }
+      else if (idx == 3) { m.selected_category_mode = "artist"; m.selected_category_title = "ARTISTS"; m.drilldown_artist_page = 1; }
+      else if (idx == 4) { m.selected_category_mode = "album"; m.selected_category_title = "ALBUMS"; m.drilldown_album_page = 1; }
+      else if (idx == 5) { m.selected_category_mode = "podcast"; m.selected_category_title = "PODCASTS"; }
+      else if (idx == 6) { m.selected_category_mode = "radio"; m.selected_category_title = "RADIO"; }
+      else if (idx == 7) { m.selected_category_mode = "audiobook"; m.selected_category_title = "AUDIOBOOKS"; }
+      if (idx >= 0 && idx <= 7) {
         m.drilldown = MusicDrilldown::LIB_LIST;
         reset_music_loading_slots(rs, "Loading...");
         b_page = 1;
@@ -907,7 +933,7 @@ bool TouchGestureEngine::handle_tap_music_(
       const int si = std::clamp(static_cast<int>(hit->param), 0, kMaxListSlots - 1);
       const auto &sl = rs.music_slots()[si];
       if (!sl.id.empty() && sl.type != "text") {
-        TouchGestureEngine::dispatch_music_play_item_(sl.id, resolve_browse_item_media_type(rs, sl), sl.name, "play", false, rs, now_rel);
+        TouchGestureEngine::dispatch_music_play_item_(sl.id, resolve_browse_item_media_type(rs, sl), sl.name, "replace", false, rs, now_rel);
         return_now_playing_dirty();
       }
     } else if (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots &&
@@ -935,6 +961,7 @@ bool TouchGestureEngine::handle_tap_music_(
         } else if (m.selected_category_mode == "artist" || mtype == "artist") {
           m.drilldown_artist_name = sl.name;
           m.drilldown_artist_page = b_page;
+          m.drilldown_parent_mode = m.selected_category_mode;
           enter_lib_sub("artist_albums", "Loading albums...");
         } else if (m.selected_category_mode == "album" ||
                    m.selected_category_mode == "artist_albums" ||
@@ -945,7 +972,7 @@ bool TouchGestureEngine::handle_tap_music_(
           m.drilldown_parent_mode = m.selected_category_mode;
           enter_lib_sub("album_tracks", "Loading tracks...");
         } else {
-          TouchGestureEngine::dispatch_music_play_item_(sl.id, mtype, sl.name, "play", false, rs, now_rel);
+          TouchGestureEngine::dispatch_music_play_item_(sl.id, mtype, sl.name, "replace", false, rs, now_rel);
           return_now_playing_dirty();
         }
       }

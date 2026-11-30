@@ -1841,6 +1841,160 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   touch_gesture() = TouchGestureState{};
 }
 
+void test_music_assistant_audit_behaviors() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  struct CaptureBox {
+    std::vector<std::string> frames;
+    void publish_state(const std::string &s) { frames.push_back(s); }
+  } box;
+  auto drain_rpc = [&](uint32_t t0) {
+    uint32_t t = t0;
+    while (latter_rpc::has_pending_frames()) {
+      t += 50U;
+      latter_rpc::step_outbox_loop(t);
+    }
+  };
+  HostSurfaceFixture fix{};
+  auto render_music = [&](uint32_t t_ms) {
+    frame_hits().clear();
+    fix.ctx.now_ms = t_ms;
+    dirty_band() = DirtyBandTracker{};
+    reset_clip_y_band();
+    fix.fill(0U);
+    render_active_page(fix.surf, fix.ctx);
+  };
+
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  auto &ms = media_state();
+  auto &prefs = persisted_prefs();
+  auto &eng = touch_engine();
+  prefs = PersistedDevicePrefs{};
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  latter_rpc::rpc_state().boot_id = 0xCAFEBABEU;
+  latter_rpc::bind_sensor_sink(&box);
+  touch_router().clear_tap();
+  touch_gesture() = TouchGestureState{};
+
+  ms.local_speaker = "media_player.office_assistant_music";
+  ms.active_speaker = ms.local_speaker;
+  ms.speaker_name = "Office";
+  ms.is_local = true;
+  ms.is_default_speaker = true;
+  ms.media_caps = kMediaCapDefault;
+  ms.title = "Song | Part 1";
+  ms.artist = "Artist | Live";
+  ms.album = "Album | Deluxe";
+  rs.nav.gui_page = PageId::MUSIC;
+  rs.nav.display_power_state = 0;
+
+  // 1. B-4: TRACK_INFO escapes literal '|' delimiters in drilldown_album_id
+  enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_INFO, 100U);
+  LATTER_CHECK(rs.music.drilldown_album_id ==
+               v3_escape_subfield(ms.title) + "|" + v3_escape_subfield(ms.artist) + "|" +
+                   v3_escape_subfield(ms.album));
+
+  // 2. B-5: album_art_style == "None" skips remote art fetch even when auto-opening into MusicView::LYRICS
+  ms.art_url = "https://ha.local/api/latter/art/1";
+  ms.is_local = false;
+  ms.playing = true;
+  rs.music.loaded_art_url.clear();
+  prefs.album_art_style = 3U;  // "None"
+  prefs.music_auto_open = 1U;  // "Lyrics"
+  LATTER_CHECK(std::string_view(pref_album_art_style_cstr(prefs)) == "None");
+  rs.nav.gui_page = PageId::HOME;
+  const auto ao_res = try_auto_open_music_on_playback_start(
+      rs, ms, prefs, /*now_ms=*/200U, /*pin_pad_open=*/false,
+      /*local_album_art_w=*/0, /*is_local_play_event=*/false, /*last_touch_ms=*/0U);
+  LATTER_CHECK(ao_res.opened);
+  LATTER_CHECK(rs.music.view == MusicView::LYRICS);
+  LATTER_CHECK(!ao_res.fetch_remote_art);
+  rs.nav.gui_page = PageId::MUSIC;
+
+  // 3. Recently Played sits at index 1 in the 8-category Library root
+  rs.music.view = MusicView::LIBRARY;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  rs.music.takeover = MusicTakeover::NONE;
+  rs.music.category_page = 1;
+  render_music(500U);
+  const HitRegion *recent_hit = frame_hits().find_by_id(WidgetId::LIST_SLOT_BASE + 1);
+  LATTER_CHECK(recent_hit != nullptr && recent_hit->param == 1);
+  box.frames.clear();
+  eng.on_touch_down(recent_hit->cx(), recent_hit->cy(), 600U);
+  eng.on_touch_up(640U);
+  drain_rpc(650U);
+  LATTER_CHECK(rs.music.drilldown == MusicDrilldown::LIB_LIST);
+  LATTER_CHECK(rs.music.selected_category_mode == "recently_played");
+  LATTER_CHECK(rs.music.selected_category_title == "RECENTLY PLAYED");
+
+  // 4. Type-aware 5-slot Action Sheet: Play Shuffled on containers, Replace Queue on single tracks
+  rs.music.takeover = MusicTakeover::ACTION_SHEET;
+  rs.music.action_sheet_is_queue = false;
+  rs.music.action_sheet_id = "library://playlist/4";
+  rs.music.action_sheet_name = "500 Random Tracks";
+  rs.music.action_sheet_type = "playlist";
+  render_music(900U);
+  const HitRegion *shuf_hit = frame_hits().find_by_id(WidgetId::MUSIC_ACTION_PLAY_SHUFFLED);
+  LATTER_CHECK(shuf_hit != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ACTION_REPLACE_QUEUE) == nullptr);
+  box.frames.clear();
+  eng.on_touch_down(shuf_hit->cx(), shuf_hit->cy(), 1000U);
+  eng.on_touch_up(1040U);
+  drain_rpc(1050U);
+  std::string shuf_wire;
+  for (const auto &f : box.frames) shuf_wire += f;
+  LATTER_CHECK(shuf_wire.find("\"enqueue\":\"shuffle\"") != std::string::npos);
+
+  rs.music.takeover = MusicTakeover::ACTION_SHEET;
+  rs.music.action_sheet_is_queue = false;
+  rs.music.action_sheet_id = "library://track/99";
+  rs.music.action_sheet_name = "Single Track";
+  rs.music.action_sheet_type = "track";
+  render_music(1300U);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ACTION_PLAY_SHUFFLED) == nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ACTION_REPLACE_QUEUE) != nullptr);
+
+  // 5. B-6: SPEAKER_ACTIONS respects target_speaker_grouped/can_group and peer unjoin keeps active speaker
+  rs.music.takeover = MusicTakeover::NONE;
+  rs.music.view = MusicView::AUDIO;
+  rs.music.drilldown = MusicDrilldown::SPEAKER_ACTIONS;
+  ms.active_speaker = ms.local_speaker;
+  rs.music.active_speaker_entity = ms.local_speaker;
+  ms.is_local = true;
+  rs.music.target_speaker_id = "media_player.kitchen";
+  rs.music.target_speaker_name = "Kitchen";
+  rs.music.target_speaker_grouped = true;
+  rs.music.target_speaker_can_group = true;
+  render_music(1600U);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPK_GROUP_BTN) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPK_TRANSFER_BTN) != nullptr);
+
+  rs.music.target_speaker_grouped = false;
+  rs.music.target_speaker_can_group = false;
+  render_music(1700U);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPK_GROUP_BTN) == nullptr);
+
+  // Unjoining a grouped peer must NOT emit set_active_speaker or switch active speaker
+  box.frames.clear();
+  rs.music.target_speaker_id = "media_player.kitchen";
+  rs.music.target_speaker_name = "Kitchen";
+  rs.music.target_speaker_grouped = true;
+  speaker_unjoin_target("Office", 1800U);
+  drain_rpc(1810U);
+  std::string unjoin_wire;
+  for (const auto &f : box.frames) unjoin_wire += f;
+  LATTER_CHECK(unjoin_wire.find("\"command\":\"unjoin\"") != std::string::npos);
+  LATTER_CHECK(unjoin_wire.find("\"s\":\"set_active_speaker\"") == std::string::npos);
+  LATTER_CHECK(rs.music.active_speaker_entity == ms.local_speaker);
+
+  latter_rpc::bind_sensor_sink(static_cast<CaptureBox *>(nullptr));
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  reset_runtime_state();
+  touch_gesture() = TouchGestureState{};
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -1854,6 +2008,7 @@ void run_touch_engine_tests() {
   test_phase1_touch_unification_and_bugfixes();
   test_area_light_inspector_color_sync_and_wheel_dispatch();
   test_remote_overhaul_m3_touch_and_mode_bar();
+  test_music_assistant_audit_behaviors();
 }
 
 }  // namespace latter_test

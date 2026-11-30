@@ -744,14 +744,18 @@ void speaker_unjoin_target(std::string_view friendly_name, uint32_t now_ms) {
   m.feedback_timer = now_ms;
   latter_core::emit_speaker_unjoin(m.target_speaker_id);
   const std::string &loc_spk = ms.local_speaker;
-  if (m.target_speaker_id == m.active_speaker_entity ||
-      (!loc_spk.empty() && m.target_speaker_id == loc_spk)) {
+  const bool unjoining_active_remote =
+      !m.target_speaker_id.empty() &&
+      m.target_speaker_id == m.active_speaker_entity &&
+      !loc_spk.empty() &&
+      m.active_speaker_entity != loc_spk;
+  if (unjoining_active_remote) {
     m.active_speaker_entity = loc_spk;
     m.active_speaker_name.assign(friendly_name.data(), friendly_name.size());
-    ms.is_local = !loc_spk.empty();
+    ms.is_local = true;
     m.loaded_art_url.clear();
+    latter_core::emit_set_active_speaker(m.active_speaker_entity, false);
   }
-  latter_core::emit_set_active_speaker(m.active_speaker_entity, false);
 }
 
 // ==============================================================================

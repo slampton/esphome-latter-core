@@ -1364,16 +1364,18 @@ void test_clean_sheet_scaling_9geom() {
     int f_date;
     int f_chrono;
     int f_time;
+    int f_amb_date;
+    int f_amb_time;
     int dock_r;
     int act_rows;
     SizeClass size_class;
   };
   static constexpr ExpectedPanel kExpected[5] = {
-      {0,  900, 13, 19, 22, 27, 34,  80, 25, 2, SizeClass::Compact},  // Remote 320x480
-      {1, 1184, 21, 25, 29, 32, 44,  78, 31, 1, SizeClass::Compact},  // Wrist 410x502
-      {2, 1000, 18, 21, 25, 28, 38,  76, 29, 1, SizeClass::Regular},  // Pocket 466x466R
-      {3, 1177, 21, 25, 29, 33, 45,  89, 35, 1, SizeClass::Regular},  // Mobile 480x480
-      {4, 1385, 19, 29, 35, 43, 53, 135, 46, 2, SizeClass::Regular},  // Desk 720x720
+      {0,  900, 13, 19, 22, 27, 34,  80, 27,  92, 25, 2, SizeClass::Compact},  // Remote 320x480
+      {1, 1184, 21, 25, 29, 32, 44,  78, 38, 118, 31, 1, SizeClass::Compact},  // Wrist 410x502
+      {2, 1000, 18, 21, 25, 28, 38,  76, 40, 121, 29, 1, SizeClass::Regular},  // Pocket 466x466R
+      {3, 1177, 21, 25, 29, 33, 45,  89, 42, 132, 35, 1, SizeClass::Regular},  // Mobile 480x480
+      {4, 1385, 19, 29, 35, 43, 53, 135, 51, 198, 46, 2, SizeClass::Regular},  // Desk 720x720
   };
   for (const auto &e : kExpected) {
     const auto &p = kAllNinePanels[e.idx];
@@ -1386,6 +1388,23 @@ void test_clean_sheet_scaling_9geom() {
     LATTER_CHECK(s == e.s_ui);
     LATTER_CHECK(af.micro == e.f_micro && af.small == e.f_small && af.btn_bold == e.f_btn);
     LATTER_CHECK(af.date == e.f_date && af.chrono == e.f_chrono && af.games == e.f_chrono && af.time == e.f_time);
+    LATTER_CHECK(af.ambient_date == e.f_amb_date && af.ambient_time == e.f_amb_time);
+    // Ambient Clock full-canvas typography clears curved bezels (including +-3 px micro-orbit drift).
+    {
+      const int amb_t_hh = (af.ambient_time * 37) / 100;
+      const int amb_d_cap = (af.ambient_date * 38) / 100;
+      const int amb_d_desc = (af.ambient_date * 52) / 100;
+      const int amb_gap = std::max(dp_px_for(22, s), (p.h * 55) / 1000);
+      const int amb_blk_h = 2 * amb_t_hh + amb_gap + amb_d_cap + amb_d_desc;
+      const int amb_ty = ((p.h - amb_blk_h) / 2) + amb_t_hh;
+      const int amb_dy = amb_ty + amb_t_hh + amb_gap + amb_d_cap;
+      const int t_span = std::min(safe_span_for(amb_ty - amb_t_hh - 3, p.w, p.h, p.round, p.wearable, 10, p.corner_r),
+                                  safe_span_for(amb_ty + amb_t_hh + 3, p.w, p.h, p.round, p.wearable, 10, p.corner_r)) - 6;
+      const int d_span = std::min(safe_span_for(amb_dy - amb_d_cap - 3, p.w, p.h, p.round, p.wearable, 10, p.corner_r),
+                                  safe_span_for(amb_dy + amb_d_desc + 3, p.w, p.h, p.round, p.wearable, 10, p.corner_r)) - 6;
+      LATTER_CHECK((af.ambient_time * 252) / 100 + 24 <= t_span);
+      LATTER_CHECK((af.ambient_date * 68) / 10 + 48 <= d_span);
+    }
     LATTER_CHECK(dm.dock_r == e.dock_r);
     LATTER_CHECK(act.max_rows == e.act_rows);
     LATTER_CHECK(ly.size_class == e.size_class);
@@ -1491,7 +1510,9 @@ void test_clean_sheet_scaling_9geom() {
     LATTER_CHECK(af.micro * 25.4 / p.ppi >= 1.64);
     LATTER_CHECK(af.micro < af.small && af.small < af.btn_bold &&
                  af.btn_bold < af.date && af.date < af.chrono &&
-                 af.chrono == af.games && af.chrono < af.time);
+                 af.chrono == af.games && af.chrono < af.time &&
+                 af.time < af.ambient_time && af.date <= af.ambient_date &&
+                 af.ambient_date < af.ambient_time);
     LATTER_CHECK(dm.slot_xs[0] - dm.dock_r >= 0 && dm.slot_xs[dm.slot_count - 1] + dm.dock_r < p.w);
     LATTER_CHECK((dm.slot_stride - 2 * dm.dock_r) * 100 >= 40 * (2 * dm.dock_r));
     LATTER_CHECK(ly.home_date_y < ly.home_clock_y && ly.home_clock_y < ly.home_weather_y);

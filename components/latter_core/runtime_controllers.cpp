@@ -151,8 +151,7 @@ MusicAutoOpenResult try_auto_open_music_on_playback_start(
   if (will_be_awake) {
     res.mark_dirty_full = true;
     if (!ms.art_url.empty() &&
-        (rs.music.view == MusicView::LYRICS ||
-         std::string_view(pref_album_art_style_cstr(prefs)) != "None") &&
+        std::string_view(pref_album_art_style_cstr(prefs)) != "None" &&
         (!ms.is_local || local_album_art_w == 0) &&
         ms.art_url != rs.music.loaded_art_url) {
       res.fetch_remote_art = true;
@@ -623,8 +622,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
         eff.release_remote_art = true;
       }
     } else if (r.nav.display_power_state == 0 && r.nav.gui_page == 2 &&
-               (r.music.view == MusicView::LYRICS ||
-                std::string_view(pref_album_art_style_cstr(prefs)) != "None") &&
+               std::string_view(pref_album_art_style_cstr(prefs)) != "None" &&
                (!ms.is_local || ctx.local_album_art_w == 0) &&
                ms.art_url != r.music.loaded_art_url) {
       if (ms.art_url != prev_art_ || !ctx.remote_art_fetch_running) {

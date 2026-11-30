@@ -211,7 +211,7 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          (wid >= WidgetId::CAL_ADD_ALLDAY_BTN && wid <= WidgetId::CAL_ADD_END_BTN) ||
          (wid >= WidgetId::MUSIC_ROW_PLAY_BASE && wid < WidgetId::MUSIC_ROW_PLAY_BASE + kMaxListSlots) ||
          (wid >= WidgetId::HOME_ACT_OVERLAY_ACTION_BASE && wid < WidgetId::HOME_ACT_OVERLAY_ACTION_BASE + kMaxListSlots) ||
-         (wid >= WidgetId::MUSIC_ACTION_PLAY_NOW && wid <= WidgetId::MUSIC_ACTION_REMOVE_QUEUE) ||
+         (wid >= WidgetId::MUSIC_ACTION_PLAY_NOW && wid <= WidgetId::MUSIC_ACTION_PLAY_SHUFFLED) ||
          (wid >= WidgetId::MUSIC_SPK_CONTROL_BTN && wid <= WidgetId::MUSIC_SPK_GROUP_BTN) ||
          wid == WidgetId::MUSIC_QUEUE_CLEAR ||
          wid == WidgetId::MUSIC_SHUFFLE_BTN ||
@@ -268,7 +268,7 @@ int sibling_family_key(uint16_t wid) noexcept {
   if (wid >= WidgetId::TOOLS_CARD_BASE && wid < WidgetId::TOOLS_CARD_BASE + 16) return 11;
   if (wid >= WidgetId::CALC_KEY_BASE && wid < WidgetId::CALC_KEY_BASE + 20) return 12;
   if (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16) return 13;
-  if (wid >= WidgetId::MUSIC_ACTION_PLAY_NOW && wid <= WidgetId::MUSIC_ACTION_REMOVE_QUEUE) return 14;
+  if (wid >= WidgetId::MUSIC_ACTION_PLAY_NOW && wid <= WidgetId::MUSIC_ACTION_PLAY_SHUFFLED) return 14;
   if (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16) return 15;
   return 0;
 }
@@ -882,7 +882,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026112902L, "LATTER_CORE_REV must match 2026112902L");
+  static_assert(LATTER_CORE_REV == 2026112903L, "LATTER_CORE_REV must match 2026112903L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -2789,6 +2789,63 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     }
     art_canvas_drop_all();
     evict_registered_psram_caches();
+  }
+
+  // 6. Ambient Clock screensaver renders enlarged digits in col_slate and date line in active
+  //    theme_primary (not hardcoded steel blue), and invalidates idle signature on theme change.
+  {
+    HostSurfaceFixture fix{};
+    static constexpr uint8_t kSolid2x2[1] = {0xFFU};
+    static int kAmbDummyFont = 0;
+    UiFontView fv{};
+    fv.handle = &kAmbDummyFont;
+    fv.bpp = 2U;
+    fv.height = 2;
+    fv.baseline = 2;
+    fv.find_glyph_fn = +[](const void *, uint32_t, UiGlyphData &g) -> bool {
+      g = {kSolid2x2, 0, 0, 2, 2, 2};
+      return true;
+    };
+    fix.ctx.font_ambient_time = fv;
+    fix.ctx.font_ambient_date = fv;
+    const UiColor custom_green{66, 116, 83};
+    const UiColor custom_amber{232, 130, 58};
+    fix.ctx.theme_primary = custom_green;
+
+    auto &rs = runtime_state();
+    const int prev_pwr = rs.nav.display_power_state;
+    rs.nav.display_power_state = 1;
+    fix.ctx.screensaver_style_opt = "Ambient Clock";
+    const uint32_t sig_green = compute_idle_state_signature(fix.ctx);
+    fix.ctx.theme_primary = custom_amber;
+    const uint32_t sig_amber = compute_idle_state_signature(fix.ctx);
+    LATTER_CHECK(sig_green != sig_amber);
+
+    SystemTakeoverState st{};
+    st.cx = fix.ctx.cx;
+    st.cy = fix.ctx.cy;
+    st.now_ms = fix.ctx.now_ms;
+    st.col_white = fix.ctx.col_white;
+    st.col_slate = fix.ctx.col_slate;
+    st.theme_primary = custom_amber;
+    st.screensaver_style_opt = "Ambient Clock";
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 3), true);
+    frame_base_begin();
+    render_docked_screensaver(fix.surf, fix.ctx, st);
+
+    const uint16_t want_time = encode_hw_rgb565(st.col_slate);
+    const uint16_t want_date = encode_hw_rgb565(custom_amber);
+    const uint16_t banned_steel = encode_hw_rgb565(kChromePipInactive);
+    int time_px_cnt = 0, date_px_cnt = 0, steel_px_cnt = 0;
+    for (uint16_t px : fix.pixels) {
+      if (px == want_time) ++time_px_cnt;
+      if (px == want_date) ++date_px_cnt;
+      if (px == banned_steel) ++steel_px_cnt;
+    }
+    LATTER_CHECK(time_px_cnt > 0 && date_px_cnt > 0 && steel_px_cnt == 0);
+    rs.nav.display_power_state = prev_pwr;
   }
 }
 

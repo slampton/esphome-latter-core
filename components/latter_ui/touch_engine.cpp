@@ -1275,7 +1275,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           rs.music.view == MusicView::LIBRARY) {
         music_scroll_tap_lockout_until_ms() = now_ms + 160U;
         const int peer_per_pg = std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
-        const int max_pg = std::max(1, (7 + peer_per_pg - 1) / peer_per_pg);
+        const int max_pg = std::max(1, (8 + peer_per_pg - 1) / peer_per_pg);
         bool changed = false;
         rs.music.category_page = step_v_pager(
             std::clamp(rs.music.category_page, 1, max_pg), 1, max_pg, false, PageId::MUSIC, changed);

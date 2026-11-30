@@ -221,6 +221,7 @@ namespace WidgetId {
   static constexpr uint16_t MUSIC_ACTION_MOVE_UP       = 970;
   static constexpr uint16_t MUSIC_ACTION_MOVE_DOWN     = 971;
   static constexpr uint16_t MUSIC_ACTION_REMOVE_QUEUE  = 972;
+  static constexpr uint16_t MUSIC_ACTION_PLAY_SHUFFLED = 973;
 
   static constexpr uint16_t MUSIC_SPK_CONTROL_BTN      = 975;
   static constexpr uint16_t MUSIC_SPK_TRANSFER_BTN     = 976;

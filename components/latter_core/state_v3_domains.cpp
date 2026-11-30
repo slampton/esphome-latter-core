@@ -272,7 +272,6 @@ bool parse_v3_media_payload(std::string_view payload,
   st.shuffle        = v3_parse_bool(f[static_cast<size_t>(MediaField::SHUFFLE)]);
   const std::string_view rep_sv = f[static_cast<size_t>(MediaField::REPEAT)];
   st.repeat_mode    = parse_music_repeat_mode(rep_sv);
-  st.repeat         = music_repeat_mode_cstr(st.repeat_mode);
   st.muted          = v3_parse_bool(f[static_cast<size_t>(MediaField::MUTED)]);
   st.favorite       = v3_parse_bool(f[static_cast<size_t>(MediaField::FAVORITE)]);
   st.queue_count    = std::max(0, v3_parse_int(f[static_cast<size_t>(MediaField::QUEUE_COUNT)], 0));

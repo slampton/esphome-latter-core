@@ -705,19 +705,28 @@ void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 
   if (ss_style == "Ambient Clock" || ss_style == "Photo Frame") {
-    const int amb_time_y = cy - dp_px(18) + drift_y;
+    const UiFontView amb_time_font = (ctx.font_ambient_time != nullptr) ? ctx.font_ambient_time : ctx.font_time;
+    const UiFontView amb_date_font = (ctx.font_ambient_date != nullptr) ? ctx.font_ambient_date : ctx.font_date;
+    const int amb_t_px = (ctx.font_ambient_time != nullptr) ? kAutoFonts.ambient_time : kAutoFonts.time;
+    const int amb_d_px = (ctx.font_ambient_date != nullptr) ? kAutoFonts.ambient_date : kAutoFonts.date;
+    const int t_cap_hh = (amb_t_px * 37) / 100;
+    const int d_cap_hh = (amb_d_px * 38) / 100;
+    const int d_desc_h = (amb_d_px * 52) / 100;
+    const int amb_gap = std::max(dp_px(22), (SCREEN_H * 55) / 1000);
+    const int block_h = 2 * t_cap_hh + amb_gap + d_cap_hh + d_desc_h;
+    const int amb_time_y = ((SCREEN_H - block_h) / 2) + t_cap_hh + drift_y;
     if (ctx.now.is_valid()) {
       char amb_time[16];
       format_time_hhmm(ctx.now.hour, ctx.now.minute, st.is_24h_format, amb_time, sizeof(amb_time));
-      fast_print(it, cx + drift_x, amb_time_y, ctx.font_time, st.col_slate,
+      fast_print(it, cx + drift_x, amb_time_y, amb_time_font, st.col_slate,
                  UiTextAlign::CENTER, amb_time);
       char date_buf[24];
       ctx.now.strftime(date_buf, sizeof(date_buf), "%a, %b %d");
-      const int amb_date_y = amb_time_y + (kAutoFonts.time / 2) + (kAutoFonts.date / 2) + dp_px(12);
-      fast_print(it, cx + drift_x, amb_date_y, ctx.font_date, kChromePipInactive,
+      const int amb_date_y = amb_time_y + t_cap_hh + amb_gap + d_cap_hh;
+      fast_print(it, cx + drift_x, amb_date_y, amb_date_font, st.theme_primary,
                  UiTextAlign::CENTER, date_buf);
     } else {
-      fast_print(it, cx + drift_x, amb_time_y, ctx.font_time, st.col_slate,
+      fast_print(it, cx + drift_x, cy + drift_y, amb_time_font, st.col_slate,
                  UiTextAlign::CENTER, kUnknownGlyph);
     }
     return;
