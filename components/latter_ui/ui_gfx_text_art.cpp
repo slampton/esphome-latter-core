@@ -730,6 +730,67 @@ void shadow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
   fast_print_impl(it, x, y, font, color, align, text, kColorOff);
 }
 
+void glow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
+                     UiColor color, UiColor glow_color, int glow_alpha_q8,
+                     UiTextAlign align, const char *text,
+                     bool backdrop_shadow) {
+  if (font == nullptr || text == nullptr || text[0] == '\0') return;
+  const int cy0 = clip_y0();
+  const int cy1 = clip_y1();
+  if (cy1 < cy0) return;
+
+  const int g_alpha = std::clamp(glow_alpha_q8, 0, 256);
+  uint16_t *fb = resolve_surface_fb(it);
+  const int bpp = font.get_bpp();
+  if (fb != nullptr && bpp > 0 && bpp <= 4 && font.find_glyph_fn != nullptr) {
+    if (const TextCacheEntry *entry = text_cache_get_entry(font, text)) {
+      int x_start = 0, y_start = 0;
+      compute_pen_from_ink(x, y, align, entry->ink_x0, entry->ink_x1,
+                           entry->text_h, entry->baseline, x_start, y_start);
+      const int sh_max = backdrop_shadow ? 2 : 1;
+      if (entry->text_h > 0 && (y_start + entry->text_h + sh_max <= cy0 || y_start - 1 > cy1)) return;
+      const int eff_cy0 = std::max(0, cy0);
+      const int eff_cy1 = std::min(SCREEN_H - 1, cy1);
+      if (eff_cy1 < eff_cy0) return;
+      const int mode = active_frame_endian_mode();
+      const UiColor fg = map_panel_color(color);
+      const UiColor gw = map_panel_color(glow_color);
+      const uint16_t sh_hw = encode_hw_rgb565_unmapped(kChromeShadow);
+      const uint16_t gw_hw = encode_hw_rgb565_unmapped(gw);
+      const uint16_t fg_hw = encode_hw_rgb565_unmapped(fg);
+      static constexpr uint16_t kEmptyLut[16]{};
+      if (backdrop_shadow) {
+        dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
+                                 x_start + 2, y_start + 2, eff_cy0, eff_cy1,
+                                 kChromeShadow, sh_hw, 256, false, 1, kEmptyLut);
+      }
+      if (g_alpha > 0) {
+        static constexpr int kGlowOffsets[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+        for (const auto &ofs : kGlowOffsets) {
+          dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
+                                   x_start + ofs[0], y_start + ofs[1], eff_cy0, eff_cy1,
+                                   gw, gw_hw, g_alpha, false, 1, kEmptyLut);
+        }
+      }
+      dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
+                               x_start, y_start, eff_cy0, eff_cy1,
+                               fg, fg_hw, 256, false, 1, kEmptyLut);
+      return;
+    }
+  }
+
+  if (backdrop_shadow) {
+    fast_print_impl(it, x + 2, y + 2, font, kChromeShadow, align, text, kColorOff);
+  }
+  if (g_alpha > 0) {
+    static constexpr int kGlowOffsets[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+    for (const auto &ofs : kGlowOffsets) {
+      fast_print_alpha_impl(it, x + ofs[0], y + ofs[1], font, glow_color, align, text, g_alpha);
+    }
+  }
+  fast_print_impl(it, x, y, font, color, align, text, kColorOff);
+}
+
 void fast_print_alpha_impl(Rgb565Surface &it, int x, int y, UiFontView font,
                            UiColor color, UiTextAlign align, const char *text,
                            int alpha_q8) {

@@ -188,6 +188,12 @@ void shadow_print(Rgb565Surface &it, int x, int y,
                   UiTextAlign align, const char *text,
                   bool double_shadow = false);
 
+void glow_print(Rgb565Surface &it, int x, int y,
+                UiFontView font, UiColor col,
+                UiColor glow_col, int glow_alpha_q8,
+                UiTextAlign align, const char *text,
+                bool backdrop_shadow = false);
+
 int wrap_text_lines(const std::string &text, int max_w, UiFontView font,
                     std::string *out_lines, int max_lines);
 

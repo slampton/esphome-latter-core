@@ -1372,6 +1372,14 @@ void shadow_print(Rgb565Surface &it, int x, int y,
   shadow_print_impl(it, x, y, font, col, align, text, double_shadow);
 }
 
+void glow_print(Rgb565Surface &it, int x, int y,
+                UiFontView font, UiColor col,
+                UiColor glow_col, int glow_alpha_q8,
+                UiTextAlign align, const char *text,
+                bool backdrop_shadow) {
+  glow_print_impl(it, x, y, font, col, glow_col, glow_alpha_q8, align, text, backdrop_shadow);
+}
+
 int wrap_text_lines(const std::string &text, int max_w, UiFontView font,
                     std::string *out_lines, int max_lines) {
   if (text.empty() || font == nullptr || out_lines == nullptr || max_lines <= 0 || max_w <= 12) {

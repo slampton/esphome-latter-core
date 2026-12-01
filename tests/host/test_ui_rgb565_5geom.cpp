@@ -2572,6 +2572,27 @@ void test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill() {
       fast_print_alpha(fix.surf, SCREEN_CX, 96, fix.ctx.font_small, fix.ctx.col_white, UiTextAlign::CENTER,
                        "Dimmed Subline S3", 180);
       LATTER_CHECK(fix.pixels == alpha_miss);
+
+      // glow_print (symmetrical flat lunar halo + backdrop shadow) miss->hit parity across endian modes
+      fix.fill(bg_hw);
+      ui::glow_print(fix.surf, SCREEN_CX, 128, fix.ctx.font_small, kChromeNightBlue, kChromeNightGlow, 72,
+                     UiTextAlign::CENTER, "54 Clear Night", true);
+      const std::vector<uint16_t> glow_miss = fix.pixels;
+      LATTER_CHECK(glow_miss != std::vector<uint16_t>(glow_miss.size(), bg_hw));
+      fix.fill(bg_hw);
+      ui::glow_print(fix.surf, SCREEN_CX, 128, fix.ctx.font_small, kChromeNightBlue, kChromeNightGlow, 72,
+                     UiTextAlign::CENTER, "54 Clear Night", true);
+      LATTER_CHECK(fix.pixels == glow_miss);
+
+      // On solid black, glow_print illuminates surrounding halo pixels beyond shadow_print.
+      fix.fill(0U);
+      ui::shadow_print(fix.surf, SCREEN_CX, 128, fix.ctx.font_small, kChromeNightBlue, UiTextAlign::CENTER,
+                       "54 Clear Night", false);
+      const std::vector<uint16_t> black_shadow = fix.pixels;
+      fix.fill(0U);
+      ui::glow_print(fix.surf, SCREEN_CX, 128, fix.ctx.font_small, kChromeNightBlue, kChromeNightGlow, 72,
+                     UiTextAlign::CENTER, "54 Clear Night", false);
+      LATTER_CHECK(fix.pixels != black_shadow);
     }
     active_frame_endian_mode() = saved_endian;
     fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);

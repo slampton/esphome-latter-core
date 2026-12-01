@@ -773,6 +773,10 @@ void fast_print_alpha_impl(Rgb565Surface &it, int x, int y, UiFontView font,
 void shadow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
                        UiColor color, UiTextAlign align, const char *text,
                        bool double_shadow = false);
+void glow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
+                     UiColor color, UiColor glow_color, int glow_alpha_q8,
+                     UiTextAlign align, const char *text,
+                     bool backdrop_shadow = false);
 
 template <typename FontT>
 inline int text_ink_right_edge(FontT font, const char *text) {

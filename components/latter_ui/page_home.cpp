@@ -1016,8 +1016,14 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     else std::snprintf(w_line, sizeof(w_line), "%s", cond_title.c_str());
     const int max_w_span = std::min(std::max(dp_px(340), ly_hero.max_content_w(420)), safe_span(z_weath_y));
     const std::string fit_w = fit_text_to_width_font(std::string(w_line), max_w_span, ctx.font_date);
-    ui::shadow_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond, UiTextAlign::CENTER, fit_w.c_str(),
-                     /*double_shadow=*/backdrop_active());
+    if (is_night) {
+      ui::glow_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond,
+                     kChromeNightGlow, 72, UiTextAlign::CENTER, fit_w.c_str(),
+                     /*backdrop_shadow=*/backdrop_active());
+    } else {
+      ui::shadow_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond, UiTextAlign::CENTER, fit_w.c_str(),
+                       /*double_shadow=*/backdrop_active());
+    }
     if (prefs.home_weather_tap_action != 2U) {
       const int max_weath_h = std::max(24, (z_weath_y - clk_hit_bot - hero_hit_buf) * 2);
       const int weath_hit_h = std::min(std::max(dp_px(38), kAutoFonts.date + dp_px(12)), max_weath_h);
