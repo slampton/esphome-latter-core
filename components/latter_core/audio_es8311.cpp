@@ -23,21 +23,10 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
   if (bus == nullptr) return;
 
 #if defined(LATTER_IS_STATIONARY) && LATTER_IS_STATIONARY
-  if (standby) return;
-  if (has_es7210) {
-    const uint8_t adc_wake_seq[][2] = {
-        {0x01, 0x00},
-        {0x06, 0x00},
-        {0x40, 0x43},
-        {0x4B, 0x00},
-        {0x4C, 0x00},
-        {0x00, 0x71},
-        {0x00, 0x41},
-    };
-    for (const auto &reg : adc_wake_seq) {
-      bus->write(0x40, reg, 2);
-    }
-  }
+  (void)standby;
+  (void)has_es7210;
+  audio_codecs_just_woke() = false;
+  return;
 #else
   static int last_stby = -1;
   static constexpr uint8_t kEs8311SnapRegs[] = {0x01, 0x02, 0x0D, 0x0E, 0x12, 0x14, 0x15, 0x17, 0x45};
@@ -55,6 +44,7 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
   };
   const int target = standby ? 1 : 0;
   if (standby) {
+    audio_codecs_just_woke() = false;
     if (target == last_stby) return;
     last_stby = target;
     es8311_snap_valid = snapshot(0x18, kEs8311SnapRegs, sizeof(kEs8311SnapRegs), es8311_snap);
@@ -100,49 +90,75 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
       }
     }
   } else {
-    if (last_stby != 0) {
-      last_stby = 0;
-      if (es8311_snap_valid) {
-        for (size_t i = 0; i < sizeof(kEs8311SnapRegs); i++) {
-          const uint8_t reg[2] = {kEs8311SnapRegs[i], es8311_snap[i]};
-          bus->write(0x18, reg, 2);
-        }
-        es8311_snap_valid = false;
-      } else {
-        const uint8_t dac_wake[2] = {0x0D, 0x01};
-        bus->write(0x18, dac_wake, 2);
+    if (last_stby == 0) {
+      audio_codecs_just_woke() = false;
+      return;
+    }
+    last_stby = 0;
+    if (es8311_snap_valid) {
+      for (size_t i = 0; i < sizeof(kEs8311SnapRegs); i++) {
+        const uint8_t reg[2] = {kEs8311SnapRegs[i], es8311_snap[i]};
+        bus->write(0x18, reg, 2);
       }
-      if (has_es7210) {
-        if (es7210_snap_valid) {
-          for (size_t i = 0; i < sizeof(kEs7210SnapRegs); i++) {
-            const uint8_t reg[2] = {kEs7210SnapRegs[i], es7210_snap[i]};
-            bus->write(0x40, reg, 2);
-          }
-          es7210_snap_valid = false;
-        }
-        const uint8_t adc_wake_seq[][2] = {
-            {0x01, 0x00},
-            {0x06, 0x00},
-            {0x40, 0x43},
-            {0x4B, 0x00},
-            {0x4C, 0x00},
-        };
-        for (const auto &reg : adc_wake_seq) {
-          bus->write(0x40, reg, 2);
-        }
-      }
+      es8311_snap_valid = false;
+    } else {
+      const uint8_t dac_wake[2] = {0x0D, 0x01};
+      bus->write(0x18, dac_wake, 2);
     }
     if (has_es7210) {
-      const uint8_t adc_csm_rst[2] = {0x00, 0x71};
-      const uint8_t adc_csm_en[2] = {0x00, 0x41};
-      bus->write(0x40, adc_csm_rst, 2);
-      bus->write(0x40, adc_csm_en, 2);
+      if (es7210_snap_valid) {
+        for (size_t i = 0; i < sizeof(kEs7210SnapRegs); i++) {
+          const uint8_t reg[2] = {kEs7210SnapRegs[i], es7210_snap[i]};
+          bus->write(0x40, reg, 2);
+        }
+        es7210_snap_valid = false;
+      }
+      const uint8_t adc_wake_seq[][2] = {
+          {0x01, 0x00},
+          {0x06, 0x00},
+          {0x40, 0x43},
+          {0x4B, 0x00},
+          {0x4C, 0x00},
+      };
+      for (const auto &reg : adc_wake_seq) {
+        bus->write(0x40, reg, 2);
+      }
     }
+    audio_codecs_just_woke() = true;
   }
 #endif
 #else
   (void)bus;
   (void)standby;
+  (void)has_es7210;
+  audio_codecs_just_woke() = false;
+#endif  // LATTER_DRV_CODEC_ES8311
+}
+
+void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210) {
+#if LATTER_DRV_CODEC_ES8311
+  if (bus == nullptr || !has_es7210) return;
+#if defined(LATTER_IS_STATIONARY) && LATTER_IS_STATIONARY
+  const uint8_t adc_wake_seq[][2] = {
+      {0x01, 0x00},
+      {0x06, 0x00},
+      {0x40, 0x43},
+      {0x4B, 0x00},
+      {0x4C, 0x00},
+      {0x00, 0x71},
+      {0x00, 0x41},
+  };
+  for (const auto &reg : adc_wake_seq) {
+    bus->write(0x40, reg, 2);
+  }
+#else
+  const uint8_t adc_csm_rst[2] = {0x00, 0x71};
+  const uint8_t adc_csm_en[2] = {0x00, 0x41};
+  bus->write(0x40, adc_csm_rst, 2);
+  bus->write(0x40, adc_csm_en, 2);
+#endif
+#else
+  (void)bus;
   (void)has_es7210;
 #endif  // LATTER_DRV_CODEC_ES8311
 }

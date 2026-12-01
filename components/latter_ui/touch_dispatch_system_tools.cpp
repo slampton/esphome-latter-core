@@ -106,18 +106,6 @@ int step_brightness_tap_10pct(int cur_pct) noexcept {
   return std::min(100, ((cur_pct / 10) + 1) * 10);
 }
 
-void stop_remote_dictation_if_active(DeviceRuntimeState &rs,
-                                     const UiTouchRuntime &rt,
-                                     uint32_t now_ms,
-                                     const char *msg) {
-  if (!remote_dictation_active(rs)) return;
-  cancel_remote_dictation(msg, now_ms, rs);
-  rs.voice.intercom_turn = false;
-  rt.cmd(UiHostCmd::ABORT_VOICE_ASSISTANT);
-  rt.apply_power_policy();
-  rt.cmd(UiHostCmd::SYNC_WAKE_WORD_STATE);
-}
-
 }  // namespace touch_detail
 
 int TouchGestureEngine::remote_key_for_widget_(uint16_t wid) noexcept {

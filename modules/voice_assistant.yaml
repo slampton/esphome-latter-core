@@ -56,7 +56,7 @@ voice_assistant:
     then:
       - delay: 200ms
       - script.execute: apply_wake_word_sensitivities
-      - script.execute: sync_wake_word_state
+      - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintNone);'
   on_listening:
     then:
       - lambda: |-
@@ -78,12 +78,7 @@ voice_assistant:
           }
           #endif
           id(apply_power_policy).execute();  // va.is_running(): full-throughput Wi-Fi while streaming
-          const bool is_dictation_turn =
-              latter_core::cam_intercom_ptt_active() ||
-              latter_core::cal_dictation_active() ||
-              latter_core::broadcast_dictation_active() ||
-              latter_core::remote_dictation_active();
-          if (!is_dictation_turn) {
+          if (!latter_core::is_any_dictation_or_ptt_active()) {
             rs.voice.intercom_turn = false;
             if (!rs.voice.active) {
               rs.voice.return_page = rs.nav.gui_page;
@@ -93,81 +88,41 @@ voice_assistant:
       - if:
           condition:
             lambda: |-
-              const auto &rs = latter_core::runtime_state();
-              return !latter_core::cam_intercom_ptt_active() &&
-                     !latter_core::cal_dictation_active() &&
-                     !latter_core::broadcast_dictation_active() &&
-                     !latter_core::remote_dictation_active() &&
-                     !rs.voice.resume_music_after &&
-                     ((id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) ||
-                      (!rs.music.active_speaker_entity.empty() && latter_core::media_state().state == "playing"));
+              return latter_core::should_pause_music_for_va(
+                  id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
           then:
             - script.execute: pause_all_music
             - delay: 150ms
       - lambda: |-
           latter_core::audio_arbitrator().cancel_media_idle_debounce();
           latter_core::display_lifecycle().disarm_idle();
-      - if:
-          condition:
-            lambda: |-
-              return id(latter_mic).get_mute_state() || id(announcement_mixing_input).is_running() ||
-                     id(sound_mixing_input).is_running() || id(physical_speaker).has_buffered_data();
-          then:
-            - lambda: |-
-                id(latter_mic).set_mute_state(true);
-                latter_core::audio_arbitrator().arm_echo_gate(
-                    millis(), static_cast<uint32_t>(${announcement_buffer_s}) * 1000U + 500U);
-          else:
-            - script.execute: mute_speaker_path
-      - lambda: |-
-          auto &rs = latter_core::runtime_state();
-          if (!id(mww).is_running()) {
-            id(hal_set_audio_codecs_standby).execute(false);
+          if (id(latter_mic).get_mute_state() || id(announcement_mixing_input).is_running() ||
+              id(sound_mixing_input).is_running() || id(physical_speaker).has_buffered_data()) {
+            latter_core::audio_arbitrator().arm_echo_gate(
+                millis(), static_cast<uint32_t>(${announcement_buffer_s}) * 1000U + 500U);
           }
+          id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);
+          if (!id(mww).is_running()) {
+            id(hal_latch_adc_csm).execute();
+          }
+          auto &rs = latter_core::runtime_state();
           rs.voice.was_cancelled = false;
           rs.voice.vad_active = false;
           rs.voice.tts_received = false;
-          if (latter_core::cam_intercom_ptt_active()) {
-            rs.voice.intercom_turn = true;
-            latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::DoorbellIntercom);
-            rs.voice.status_text = "";
-            latter_core::cam_intercom_status() = "CALL • SPEAK NOW";
-            id(sync_camera_stream).execute();
-            latter_ui::schedule_disp_update(&id(disp1));
-            return;
-          }
-          if (latter_core::cal_dictation_active()) {
-            rs.voice.status_text = "";
-            rs.cal.feedback_text = "Listening — speak now...";
-            rs.cal.feedback_ms = millis();
-            latter_ui::schedule_disp_update(&id(disp1));
-            return;
-          }
-          if (latter_core::broadcast_dictation_active()) {
-            rs.voice.status_text = "";
-            rs.intercom.broadcast_feedback = "Listening...";
-            rs.intercom.broadcast_feedback_ms = millis();
-            latter_ui::schedule_disp_update(&id(disp1));
-            return;
-          }
-          if (latter_core::remote_dictation_active()) {
-            rs.voice.status_text = "";
-            rs.remote.action_feedback = "Listening...";
-            rs.remote.feedback_timer = millis();
+          const auto dict = latter_core::handle_va_listening_dictation_ui(millis());
+          if (dict.handled) {
+            if (dict.sync_camera) id(sync_camera_stream).execute();
             latter_ui::schedule_disp_update(&id(disp1));
             return;
           }
           latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaListening);
           id(va_restore_display).stop();
           const bool wake_scr = latter_core::persisted_prefs().wake_screen_on_assist;
-          latter_core::va_display_restore().capture(rs.nav.display_power_state,
-              id(display_brightness).current_values.is_on(), millis(), false);
+          latter_core::va_display_restore().capture(
+              rs.nav.display_power_state, id(display_brightness).current_values.is_on(), millis(), false);
           if (rs.nav.display_power_state != 0 && wake_scr) {
-            latter_core::screen_is_off_standby() = false;
-            rs.nav.display_power_state = 0;
-            id(disp1).start_poller();
-            id(apply_power_policy).execute();
-            id(sync_display_brightness).execute();
+            latter_core::note_wake_reason(latter_core::WakeReason::VOICE);
+            id(wake_to_active_state).execute();
           }
           rs.voice.status_text = "Listening...";
           ESP_LOGD("va", "Status: Listening...");
@@ -175,226 +130,71 @@ voice_assistant:
             id(display_brightness).turn_on().perform();
             latter_ui::schedule_disp_update(&id(disp1));
           }
-      - script.execute: sync_wake_word_state
   on_stt_vad_start:
     then:
       - lambda: |-
-          auto &rs = latter_core::runtime_state();
           latter_core::display_lifecycle().disarm_idle();
           latter_core::log_audio_profile("VA_VAD_START");
-          rs.voice.vad_active = true;
-          if (latter_core::cam_intercom_ptt_active()) {
-            latter_core::cam_intercom_status() = "CAPTURING VOICE...";
-          } else if (latter_core::cal_dictation_active()) {
-            rs.cal.feedback_text = "Capturing voice...";
-            rs.cal.feedback_ms = millis();
-          } else if (latter_core::broadcast_dictation_active()) {
-            rs.intercom.broadcast_feedback = "Capturing voice...";
-            rs.intercom.broadcast_feedback_ms = millis();
-          } else if (latter_core::remote_dictation_active()) {
-            rs.remote.action_feedback = "Capturing voice...";
-            rs.remote.feedback_timer = millis();
-          } else {
-            rs.voice.status_text = "Listening...";
-          }
+          (void)latter_core::handle_va_vad_dictation_ui(true, millis());
           ESP_LOGD("va", "Status: Listening (VAD active)...");
-      - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
+          latter_ui::schedule_disp_update(&id(disp1));
   on_stt_vad_end:
     then:
       - lambda: |-
-          auto &rs = latter_core::runtime_state();
           latter_core::display_lifecycle().disarm_idle();
           latter_core::log_audio_profile("VA_VAD_END");
-          rs.voice.vad_active = false;
-          if (latter_core::cam_intercom_ptt_active()) {
-            latter_core::cam_intercom_status() = "PROCESSING AUDIO...";
-          } else if (latter_core::cal_dictation_active()) {
-            rs.cal.feedback_text = "Transcribing...";
-            rs.cal.feedback_ms = millis();
-          } else if (latter_core::broadcast_dictation_active()) {
-            rs.intercom.broadcast_feedback = "Transcribing...";
-            rs.intercom.broadcast_feedback_ms = millis();
-          } else if (latter_core::remote_dictation_active()) {
-            rs.remote.action_feedback = "Transcribing...";
-            rs.remote.feedback_timer = millis();
-          } else {
-            latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaThinking);
-            rs.voice.status_text = "Thinking...";
-          }
+          (void)latter_core::handle_va_vad_dictation_ui(false, millis());
           ESP_LOGD("va", "Status: Thinking...");
-      - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
+          latter_ui::schedule_disp_update(&id(disp1));
   on_stt_end:
     then:
-      - lambda: 'latter_core::display_lifecycle().disarm_idle();'
-      - if:
-          condition:
-            lambda: |-
-              return !latter_core::cam_intercom_ptt_active() &&
-                     !latter_core::cam_call_active() &&
-                     !latter_core::cal_dictation_active() &&
-                     !latter_core::broadcast_dictation_active() &&
-                     !latter_core::remote_dictation_active();
-          then:
-            - script.execute: enable_speaker_path
       - lambda: |-
-          auto &rs = latter_core::runtime_state();
+          latter_core::display_lifecycle().disarm_idle();
           const uint32_t now_stt_ms = millis();
           latter_core::log_audio_profile("VA_STT_END", x.c_str());
-          rs.voice.vad_active = false;
-          if (latter_core::cal_dictation_active()) {
-            id(latter_mic).set_mute_state(false);
-            rs.voice.intercom_turn = false;
+          const auto dict = latter_core::handle_va_stt_end_dictation(x, now_stt_ms);
+          if (dict.handled) {
             latter_core::abort_voice_assistant(id(va));
-            latter_core::finish_calendar_dictation(x, now_stt_ms);
-            id(apply_power_policy).execute();
-            id(sync_wake_word_state).execute();
-            latter_ui::schedule_disp_update(&id(disp1));
-            return;
-          }
-          if (latter_core::broadcast_dictation_active()) {
-            id(latter_mic).set_mute_state(false);
-            rs.voice.intercom_turn = false;
-            latter_core::abort_voice_assistant(id(va));
-            if (latter_core::finish_broadcast_dictation(x, now_stt_ms)) {
-              latter_core::emit_intercom_broadcast(rs.intercom.broadcast_message);
-            }
-            id(apply_power_policy).execute();
-            id(sync_wake_word_state).execute();
-            latter_ui::schedule_disp_update(&id(disp1));
-            return;
-          }
-          if (latter_core::remote_dictation_active()) {
-            id(latter_mic).set_mute_state(false);
-            rs.voice.intercom_turn = false;
-            latter_core::abort_voice_assistant(id(va));
-            if (latter_core::finish_remote_dictation(x, now_stt_ms)) {
-              const int act_slot = latter_core::resolve_active_remote_slot(rs.remote.active_slot);
-              if (!latter_core::remote_state().slots_summary.empty()) {
-                latter_core::emit_remote_action(act_slot + 1, "send_text", "", nullptr, 0.0f, -1,
-                                                rs.remote.dictation_text);
-              }
-            }
-            id(apply_power_policy).execute();
-            id(sync_wake_word_state).execute();
-            latter_ui::schedule_disp_update(&id(disp1));
-            return;
-          }
-          if (latter_core::cam_intercom_ptt_active() || latter_core::cam_call_active()) {
-            id(latter_mic).set_mute_state(false);
-            latter_core::abort_voice_assistant(id(va));
-            latter_core::intercom_session().finish_ptt_stt(x, now_stt_ms);
-            rs.voice.intercom_turn = false;
-            id(sync_camera_stream).execute();
+            if (dict.sync_camera) id(sync_camera_stream).execute();
+            id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
             id(apply_power_policy).execute();
             latter_ui::schedule_disp_update(&id(disp1));
             return;
           }
+          auto &rs = latter_core::runtime_state();
           rs.voice.status_text = "Thinking...";
           if (latter_core::match_local_media_voice_cmd(x) == latter_core::LocalVoiceMediaCmd::PauseOrStop) {
             rs.voice.resume_music_after = false;
             latter_core::audio_session().set_paused_for_va(false, now_stt_ms);
             ESP_LOGD("va", "Stop/Pause media intent detected: clearing va_resume_music_after");
           }
+          // Pre-start I2S speaker silently while waiting for TTS audio so first syllable is instant.
+          id(sync_audio_hw_state).execute(
+              latter_core::kHwHintForceSpeaker | latter_core::kHwHintVoiceVol | latter_core::kHwHintDmaMute);
           ESP_LOGD("va", "STT End (hidden): %s", x.c_str());
   on_intent_progress:
     then:
       - if:
           condition:
-            lambda: 'return latter_core::runtime_state().voice.intercom_turn;'
+            lambda: 'return !x.empty();'
           then:
             - if:
                 condition:
-                  lambda: 'return !x.empty();'
+                  lambda: 'return latter_core::runtime_state().voice.intercom_turn;'
                 then:
                   - media_player.stop:
                       id: latter_media_player
                       announcement: true
-          else:
-            - if:
-                condition:
-                  lambda: 'return !x.empty();'
-                then:
-                  - mixer_speaker.apply_ducking:
-                      id: media_mixing_input
-                      decibel_reduction: 50
-                      duration: 0.1s
-                  - lambda: 'latter_core::display_lifecycle().disarm_idle();'
-                  - script.execute: enable_speaker_path
-                  - script.wait: enable_speaker_path
-                  - lambda: |-
-                      auto &rs = latter_core::runtime_state();
-                      if (!rs.voice.active) {
-                        rs.voice.return_page = rs.nav.gui_page;
-                        rs.voice.active = true;
-                        id(va_restore_display).stop();
-                        latter_core::va_display_restore().capture(rs.nav.display_power_state,
-                            id(display_brightness).current_values.is_on(), millis(), false);
-                        if (rs.nav.display_power_state != 0 && latter_core::persisted_prefs().wake_screen_on_assist) {
-                          latter_core::screen_is_off_standby() = false;
-                          rs.nav.display_power_state = 0;
-                          id(disp1).start_poller();
-                          id(apply_power_policy).execute();
-                          id(sync_display_brightness).execute();
-                        }
-                      }
-                      rs.voice.vad_active = false;
-                      rs.voice.tts_received = true;
-                      rs.voice.status_text = "Responding...";
-                      id(sync_output_volume).execute(0);
-                      id(hal_set_dac_mute).execute(false);
-                      latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaSpeaking);
-                      ESP_LOGD("va", "Status: Responding (Streaming TTS)...");
-                  - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
+                else:
+                  - script.execute: begin_va_tts_response
   on_tts_start:
     then:
       - if:
           condition:
             lambda: 'return !latter_core::runtime_state().voice.intercom_turn;'
           then:
-            - lambda: |-
-                latter_core::log_audio_profile("VA_TTS_START");
-                #if !LATTER_CHIP_P4
-                if (latter_ui::psram_headroom_below(900U * 1024U, 512U * 1024U)) {
-                  latter_ui::art_canvas_trim_to_one();
-                }
-                if (latter_ui::psram_headroom_below(640U * 1024U, 384U * 1024U)) {
-                  latter_ui::art_canvas_drop_all();
-                }
-                if (latter_ui::psram_headroom_below(480U * 1024U, 256U * 1024U)) {
-                  latter_ui::evict_registered_psram_caches();
-                }
-                #endif
-            - mixer_speaker.apply_ducking:
-                id: media_mixing_input
-                decibel_reduction: 50
-                duration: 0.1s
-            - lambda: 'latter_core::display_lifecycle().disarm_idle();'
-            - script.execute: enable_speaker_path
-            - script.wait: enable_speaker_path
-            - lambda: |-
-                auto &rs = latter_core::runtime_state();
-                if (!rs.voice.active) {
-                  rs.voice.return_page = rs.nav.gui_page;
-                  rs.voice.active = true;
-                  id(va_restore_display).stop();
-                  latter_core::va_display_restore().capture(rs.nav.display_power_state,
-                      id(display_brightness).current_values.is_on(), millis(), false);
-                  if (rs.nav.display_power_state != 0 && latter_core::persisted_prefs().wake_screen_on_assist) {
-                    latter_core::screen_is_off_standby() = false;
-                    rs.nav.display_power_state = 0;
-                    id(disp1).start_poller();
-                    id(apply_power_policy).execute();
-                    id(sync_display_brightness).execute();
-                  }
-                }
-                rs.voice.vad_active = false;
-                rs.voice.tts_received = true;
-                rs.voice.status_text = "Responding...";
-                id(sync_output_volume).execute(0);
-                id(hal_set_dac_mute).execute(false);
-                latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaSpeaking);
-                ESP_LOGD("va", "Status: Responding (TTS)...");
-            - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
+            - lambda: 'latter_core::log_audio_profile("VA_TTS_START");'
+            - script.execute: begin_va_tts_response
   on_tts_end:
     then:
       - if:
@@ -405,54 +205,25 @@ voice_assistant:
                 id: latter_media_player
                 announcement: true
           else:
-            - lambda: 'latter_core::display_lifecycle().disarm_idle();'
-            - script.execute: enable_speaker_path
-            - script.wait: enable_speaker_path
-            - lambda: |-
-                auto &rs = latter_core::runtime_state();
-                if (!rs.voice.active) {
-                  rs.voice.return_page = rs.nav.gui_page;
-                  rs.voice.active = true;
-                }
-                rs.voice.vad_active = false;
-                rs.voice.tts_received = true;
-                rs.voice.status_text = "Responding...";
-                id(sync_output_volume).execute(0);
-                id(hal_set_dac_mute).execute(false);
-                latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaSpeaking);
-                ESP_LOGD("va", "TTS URL ready: %s", x.c_str());
-            - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
+            - lambda: 'ESP_LOGD("va", "TTS URL ready: %s", x.c_str());'
+            - script.execute: begin_va_tts_response
   on_error:
     then:
+      - script.stop: begin_va_tts_response
+      - script.stop: finish_announcement
       - script.stop: va_tts_drain_and_finish
-      - lambda: 'latter_core::audio_arbitrator().cancel_echo_gate();'
       - if:
           condition:
-            lambda: 'return latter_core::cam_intercom_ptt_active() || latter_core::cal_dictation_active() || latter_core::broadcast_dictation_active() || latter_core::remote_dictation_active();'
+            lambda: 'return latter_core::is_any_dictation_or_ptt_active();'
           then:
             - lambda: |-
-                auto &rs = latter_core::runtime_state();
-                const bool was_cal_dict = latter_core::cal_dictation_active();
-                const bool was_bcast_dict = latter_core::broadcast_dictation_active();
-                const bool was_rem_dict = latter_core::remote_dictation_active();
-                id(latter_mic).set_mute_state(false);
-                rs.voice.intercom_turn = false;
                 latter_core::abort_voice_assistant(id(va));
-                rs.voice.vad_active = false;
-                if (was_cal_dict) {
-                  latter_core::cancel_calendar_dictation("Voice capture failed", millis());
-                  id(sync_wake_word_state).execute();
-                } else if (was_bcast_dict) {
-                  latter_core::cancel_broadcast_dictation("Voice capture failed", millis());
-                  id(sync_wake_word_state).execute();
-                } else if (was_rem_dict) {
-                  latter_core::cancel_remote_dictation("Voice capture failed", millis());
-                  id(sync_wake_word_state).execute();
-                } else {
+                const auto err_out = latter_core::handle_va_error_state(millis());
+                if (err_out.sync_camera) {
                   ESP_LOGW("va", "Intercom turn error: %s - %s", code.c_str(), message.c_str());
-                  latter_core::intercom_session().resume_listen(millis());
                   id(sync_camera_stream).execute();
                 }
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
                 id(apply_power_policy).execute();
                 latter_ui::schedule_disp_update(&id(disp1));
           else:
@@ -467,18 +238,9 @@ voice_assistant:
                       announcement: true
                   - speaker.stop: announcement_mixing_input
             - lambda: |-
-                auto &rs = latter_core::runtime_state();
-                latter_core::echo_meter_active().store(false, std::memory_order_relaxed);
-                id(latter_mic).set_mute_state(false);
-                rs.voice.intercom_turn = false;
                 latter_core::abort_voice_assistant(id(va));
-                rs.voice.vad_active = false;
-                rs.voice.tts_received = false;
-                rs.voice.active = false;
-                rs.voice.status_text = "";
-                latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::Idle);
-                if (rs.voice.return_page >= 0) rs.nav.gui_page = rs.voice.return_page;
-                latter_core::radio_boost_until_ms() = 0;
+                (void)latter_core::handle_va_error_state(millis());
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
                 id(apply_power_policy).execute();
                 ESP_LOGE("va", "Error: %s - %s", code.c_str(), message.c_str());
             - script.execute: resume_music_after_va
@@ -538,43 +300,12 @@ voice_assistant:
           timeout: 25s
       - lambda: |-
           if (!id(va).is_running()) {
-            latter_core::runtime_state().voice.intercom_turn = false;
+            if (latter_core::handle_va_end_dictation_cleanup(millis())) {
+              id(apply_power_policy).execute();
+              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
+              latter_ui::schedule_disp_update(&id(disp1));
+            }
           }
-      - if:
-          condition:
-            lambda: 'return latter_core::cal_dictation_active() && !id(va).is_running();'
-          then:
-            - lambda: |-
-                latter_core::cancel_calendar_dictation("Didn't catch that", millis());
-                id(apply_power_policy).execute();
-                id(sync_wake_word_state).execute();
-                latter_ui::schedule_disp_update(&id(disp1));
-      - if:
-          condition:
-            lambda: 'return latter_core::broadcast_dictation_active() && !id(va).is_running();'
-          then:
-            - lambda: |-
-                latter_core::cancel_broadcast_dictation("Didn't catch that", millis());
-                id(apply_power_policy).execute();
-                id(sync_wake_word_state).execute();
-                latter_ui::schedule_disp_update(&id(disp1));
-      - if:
-          condition:
-            lambda: 'return latter_core::remote_dictation_active() && !id(va).is_running();'
-          then:
-            - lambda: |-
-                latter_core::cancel_remote_dictation("Didn't catch that", millis());
-                id(apply_power_policy).execute();
-                id(sync_wake_word_state).execute();
-                latter_ui::schedule_disp_update(&id(disp1));
-      - if:
-          condition:
-            lambda: 'return latter_core::cam_intercom_ptt_active() && !id(va).is_running();'
-          then:
-            - lambda: |-
-                latter_core::intercom_session().resume_listen(millis());
-                id(apply_power_policy).execute();
-                latter_ui::schedule_disp_update(&id(disp1));
       - if:
           condition:
             lambda: |-

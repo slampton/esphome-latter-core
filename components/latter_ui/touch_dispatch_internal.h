@@ -7,6 +7,7 @@
 // ==============================================================================
 
 #include "ui_touch_engine.h"
+#include "audio_router.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -137,29 +138,50 @@ inline bool handle_tile_grid_chevron_tap(uint16_t wid,
   return true;
 }
 
+inline void stop_dictation_common_(latter_core::DeviceRuntimeState &rs,
+                                   const UiTouchRuntime &rt) {
+  latter_core::audio_arbitrator().cancel_echo_gate();
+  rs.voice.intercom_turn = false;
+  rt.cmd(UiHostCmd::ABORT_VOICE_ASSISTANT);
+  rt.apply_power_policy();
+  rt.cmd(UiHostCmd::SYNC_WAKE_WORD_STATE);
+}
+
 // System & Tools helpers (touch_dispatch_system_tools.cpp)
 int step_brightness_tap_10pct(int cur_pct) noexcept;
-void stop_remote_dictation_if_active(latter_core::DeviceRuntimeState &rs,
-                                     const UiTouchRuntime &rt,
-                                     uint32_t now_ms,
-                                     const char *msg = "");
+inline void stop_remote_dictation_if_active(latter_core::DeviceRuntimeState &rs,
+                                            const UiTouchRuntime &rt,
+                                            uint32_t now_ms,
+                                            const char *msg = "") {
+  if (!latter_core::remote_dictation_active(rs)) return;
+  latter_core::cancel_remote_dictation(msg, now_ms, rs);
+  stop_dictation_common_(rs, rt);
+}
 
 // Time & Calendar helpers (touch_dispatch_time_cal.cpp)
 void record_stopwatch_lap(latter_core::StopwatchRuntimeState &sw, uint32_t cur_ms) noexcept;
 void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
                                     const latter_core::PersistedDevicePrefs &prefs,
                                     bool force = false);
-void stop_calendar_dictation_if_active(latter_core::DeviceRuntimeState &rs,
-                                       const UiTouchRuntime &rt,
-                                       uint32_t now_ms,
-                                       const char *msg = "");
+inline void stop_calendar_dictation_if_active(latter_core::DeviceRuntimeState &rs,
+                                              const UiTouchRuntime &rt,
+                                              uint32_t now_ms,
+                                              const char *msg = "") {
+  if (!latter_core::cal_dictation_active(rs)) return;
+  latter_core::cancel_calendar_dictation(msg, now_ms, rs);
+  stop_dictation_common_(rs, rt);
+}
 
 // Home & Area helpers (touch_dispatch_home_area.cpp)
 void do_select_active_area_latter();
-void stop_broadcast_dictation_if_active(latter_core::DeviceRuntimeState &rs,
-                                        const UiTouchRuntime &rt,
-                                        uint32_t now_ms,
-                                        const char *msg = "");
+inline void stop_broadcast_dictation_if_active(latter_core::DeviceRuntimeState &rs,
+                                               const UiTouchRuntime &rt,
+                                               uint32_t now_ms,
+                                               const char *msg = "") {
+  if (!latter_core::broadcast_dictation_active(rs)) return;
+  latter_core::cancel_broadcast_dictation(msg, now_ms, rs);
+  stop_dictation_common_(rs, rt);
+}
 
 // Music helpers (touch_dispatch_music.cpp)
 void reset_music_loading_slots(latter_core::DeviceRuntimeState &rs, const char *msg);

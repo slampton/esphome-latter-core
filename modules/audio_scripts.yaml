@@ -1,10 +1,10 @@
 # ==============================================================================
 # Latter Core Module: Audio Arbitration, Voice, Alarm/SFX & Dictation Scripts
 # (modules/audio_scripts.yaml)
-# Binds latter_core::runtime_state().audio hooks at boot priority 850 and runs
-# ESPHome hardware/delay/wait_until sequences backed by compiled controllers
-# in components/latter_core/audio_session.cpp (zero entity IDs on audio-less
-# LATTER_HAS_AUDIO=0 builds).
+# Binds latter_core::runtime_state().audio hooks at boot priority 850 and owns
+# the single canonical hardware actuator script (sync_audio_hw_state) and DAC
+# volume script (sync_output_volume), backed by compiled C++20 controllers in
+# components/latter_core/audio_session.cpp (zero entity IDs on LATTER_HAS_AUDIO=0).
 # ==============================================================================
 
 esphome:
@@ -58,6 +58,32 @@ esphome:
               return av.valid();
             };
             au.primary_wake_word = +[]() -> std::string { return latter_core::primary_wake_word_name(id(mww)); };
+            au.fill_hw_snapshot = +[](void *out_ptr) {
+              auto &hw = *static_cast<latter_core::AudioHwSnapshot *>(out_ptr);
+              hw.va_running = id(va).is_running();
+              hw.mww_running = id(mww).is_running();
+              const auto st = id(latter_media_player).state;
+              hw.mp_playing = (st == media_player::MEDIA_PLAYER_STATE_PLAYING);
+              hw.mp_paused = (st == media_player::MEDIA_PLAYER_STATE_PAUSED);
+              hw.mp_announcing = (st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+              hw.sendspin_playing =
+                  (id(sendspin_group_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
+              hw.media_mix_running = id(media_mixing_input).is_running();
+              hw.ann_mix_running = id(announcement_mixing_input).is_running();
+              hw.snd_mix_running = id(sound_mixing_input).is_running();
+              hw.sound_player_playing =
+                  (id(latter_sound_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
+              hw.phys_spk_running = id(physical_speaker).is_running();
+              hw.phys_spk_buffered = id(physical_speaker).has_buffered_data();
+              hw.mic_running = id(latter_mic).is_running();
+              hw.speaker_enabled = id(speaker_enable).state;
+              #ifdef USE_WIFI
+              hw.wifi_connected = id(wifi_ctrl).is_connected();
+              #else
+              hw.wifi_connected = latter_core::link_state().ha_connected;
+              #endif
+            };
+            au.sync_audio_hw = +[](int flags) { id(sync_audio_hw_state).execute(flags); };
             au.on_api_client_authenticated = +[](std::string_view ci, std::string_view ca) {
               latter_core::on_api_client_authenticated(id(va), ci, ca);
             };
@@ -74,44 +100,32 @@ esphome:
                 id(latter_media_player).make_call().set_volume(target_v).perform();
               }
               latter_core::speaker_volume_boot_synced() = true;
-              id(mute_speaker_path).execute();
               id(apply_wake_word_sensitivities).execute();
+              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
             };
             au.on_prepare_hibernate = +[]() {
               if (id(mww).is_running()) id(mww).stop();
               latter_core::abort_voice_assistant(id(va));
               id(latter_media_player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_PAUSE).perform();
-              id(hal_set_dac_mute).execute(true);
-              id(speaker_enable).turn_off();
+              id(sync_audio_hw_state).execute(latter_core::kHwHintForceMute);
             };
-            au.on_turn_screen_off = +[](bool usb_connected) {
-              const bool playing = (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              id(sync_wake_word_state).execute();
-              if (!playing) {
-                id(mute_speaker_path).execute();
-                if (latter_core::should_audio_codecs_standby(usb_connected, false)) {
-                  id(hal_set_audio_codecs_standby).execute(true);
-                }
-              }
+            au.on_turn_screen_off = +[](bool /*usb_connected*/) {
+              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
             };
             au.on_wake_active = +[]() {
-              if (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING &&
-                  !id(speaker_enable).state) {
-                id(enable_speaker_path).execute();
-              }
+              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
             };
             au.on_usb_unplugged_screen_off = +[]() {
-              const bool local_audio_busy =
-                  id(speaker_enable).state || id(announcement_mixing_input).is_running() ||
-                  (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) ||
-                  (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
-              if (latter_core::should_audio_codecs_standby(false, local_audio_busy)) {
-                id(hal_set_audio_codecs_standby).execute(true);
-              }
+              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
             };
             au.apply_wake_word_sensitivities = +[]() { id(apply_wake_word_sensitivities).execute(); };
-            au.sync_wake_word_state = +[]() { id(sync_wake_word_state).execute(); };
-            au.stop_mww = +[]() { if (id(mww).is_running()) id(mww).stop(); };
+            au.sync_wake_word_state = +[]() { id(sync_audio_hw_state).execute(latter_core::kHwHintNone); };
+            au.stop_mww = +[]() {
+              if (id(mww).is_running()) id(mww).stop();
+              if (latter_core::audio_session().phase() == latter_core::AudioSessionPhase::WakeWordArmed) {
+                latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::Idle);
+              }
+            };
             au.cycle_primary_wake_word = +[]() { latter_core::cycle_primary_wake_word(id(va), id(mww)); };
             au.start_va = +[]() { id(start_voice_assistant).execute(); };
             au.toggle_va = +[]() { id(toggle_voice_assistant).execute(); };
@@ -122,12 +136,10 @@ esphome:
             au.stop_alarm_sound = +[]() { id(stop_alarm_sound).execute(); };
             au.play_game_sfx = +[](int sfx_id) { id(play_game_sfx).execute(sfx_id); };
             au.enable_speaker_for_game = +[]() {
-              id(enable_speaker_path).execute();
-              id(hal_set_dac_mute).execute(false);
+              id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker | latter_core::kHwHintSfxVol);
             };
             au.mute_speaker_path = +[]() {
-              id(hal_set_dac_mute).execute(true);
-              id(speaker_enable).turn_off();
+              id(sync_audio_hw_state).execute(latter_core::kHwHintForceMute);
             };
             au.resume_music_after_va = +[]() { id(resume_music_after_va).execute(); };
             au.media_idle_finish = +[]() { id(media_idle_finish).execute(); };
@@ -136,12 +148,7 @@ esphome:
               if (update_player) id(latter_media_player).make_call().set_volume(vol_0_to_1).perform();
               id(sync_output_volume).execute(0);
               if (un_duck) {
-                const auto &rs = latter_core::runtime_state();
-                if (!rs.voice.active && !rs.voice.tts_received &&
-                    !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active &&
-                    id(latter_media_player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
-                  id(media_mixing_input).apply_ducking(0.0f, 0);
-                }
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
               }
             };
             au.pause_local_mp = +[]() {
@@ -161,26 +168,24 @@ esphome:
             };
             au.stop_doorbell_audio = +[]() { id(stop_doorbell_audio).execute(); };
             au.start_doorbell_ptt = +[]() { id(start_doorbell_ptt).execute(); };
-            au.start_calendar_dictation = +[]() { id(start_calendar_dictation).execute(); };
-            au.start_broadcast_dictation = +[]() { id(start_broadcast_dictation).execute(); };
-            au.start_remote_dictation = +[]() { id(start_remote_dictation).execute(); };
+            au.start_calendar_dictation = +[]() {
+              id(start_dictation).execute(static_cast<int>(latter_core::DictationTarget::Calendar));
+            };
+            au.start_broadcast_dictation = +[]() {
+              id(start_dictation).execute(static_cast<int>(latter_core::DictationTarget::Broadcast));
+            };
+            au.start_remote_dictation = +[]() {
+              id(start_dictation).execute(static_cast<int>(latter_core::DictationTarget::Remote));
+            };
             au.tick_1s_supervisor = +[](uint32_t now_ms, bool wifi_connected) {
-              latter_core::AudioHwSnapshot hw{};
-              hw.va_running = id(va).is_running();
-              hw.mww_running = id(mww).is_running();
-              const auto st = id(latter_media_player).state;
-              hw.mp_playing = (st == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              hw.mp_announcing = (st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
-              hw.sendspin_playing = (id(sendspin_group_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              hw.media_mix_running = id(media_mixing_input).is_running();
-              hw.ann_mix_running = id(announcement_mixing_input).is_running();
+              auto hw = latter_core::capture_audio_hw_snapshot();
               hw.wifi_connected = wifi_connected;
               const auto act = latter_core::audio_1s_supervisor().step_1s(now_ms, hw);
               if (act.init_ww) {
                 id(apply_wake_word_sensitivities).execute();
-                id(sync_wake_word_state).execute();
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
               } else if (act.sync_ww) {
-                id(sync_wake_word_state).execute();
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
               }
               if (act.cancel_va_watchdog) {
                 id(cancel_voice_assistant).execute();
@@ -188,6 +193,7 @@ esphome:
             };
 
 script:
+  # Fast synchronous DAC output-volume owner (single caller of physical_speaker.set_volume).
   - id: sync_output_volume
     mode: restart
     parameters:
@@ -215,6 +221,182 @@ script:
                                      id(announcement_mixing_input).is_running()));
           id(physical_speaker).set_volume(latter_core::resolve_output_dac_volume(in));
 
+  # Single canonical owner for DAC mute, Class-D PA speaker_enable, media ducking,
+  # codec standby, mic mute, and micro_wake_word state (backed by resolve_audio_hw_state).
+  - id: sync_audio_hw_state
+    mode: restart
+    parameters:
+      flags: int
+    then:
+      - lambda: |-
+          auto &sc = latter_core::audio_hw_sync_scratch();
+          const auto hw = latter_core::capture_audio_hw_snapshot();
+          const auto d = latter_core::resolve_audio_hw_state(millis(), hw, flags);
+          sc.desired = d;
+          sc.duck_cmd = 0U;
+          const int8_t want_duck = d.media_ducked ? 1 : 0;
+          if (sc.last_ducked != want_duck ||
+              (!d.media_ducked && (flags & latter_core::kHwHintSlowUnduck) != 0)) {
+            sc.last_ducked = want_duck;
+            if (d.media_ducked) {
+              sc.duck_cmd = (d.duck_duration_ms <= 50U) ? 1U : 2U;
+            } else {
+              sc.duck_cmd = (d.duck_duration_ms >= 1000U) ? 4U : 3U;
+            }
+          }
+          id(latter_mic).set_mute_state(d.mic_muted);
+          if (!d.mww_should_run && id(mww).is_running()) {
+            id(mww).stop();
+            if (latter_core::audio_session().phase() == latter_core::AudioSessionPhase::WakeWordArmed) {
+              latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::Idle);
+            }
+            ESP_LOGD("mww", "Wake word detection PAUSED (mode='%s', usb=%d)",
+                     latter_core::pref_wake_word_mode_cstr(),
+                     (int)latter_core::runtime_state().hw_usb_connected);
+          }
+          if (d.dac_muted) {
+            id(hal_set_dac_mute).execute(true);
+          }
+          if (!d.speaker_path_on) {
+            id(speaker_enable).turn_off();
+          }
+          id(hal_set_audio_codecs_standby).execute(d.codecs_standby);
+      - if:
+          condition:
+            lambda: 'return latter_core::audio_hw_sync_scratch().duck_cmd == 1U;'
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixing_input
+                decibel_reduction: 50
+                duration: 0.05s
+      - if:
+          condition:
+            lambda: 'return latter_core::audio_hw_sync_scratch().duck_cmd == 2U;'
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixing_input
+                decibel_reduction: 50
+                duration: 0.1s
+      - if:
+          condition:
+            lambda: 'return latter_core::audio_hw_sync_scratch().duck_cmd == 3U;'
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixing_input
+                decibel_reduction: 0
+                duration: 0.2s
+      - if:
+          condition:
+            lambda: 'return latter_core::audio_hw_sync_scratch().duck_cmd == 4U;'
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixing_input
+                decibel_reduction: 0
+                duration: 1s
+      - if:
+          condition:
+            lambda: 'return latter_core::audio_hw_sync_scratch().desired.speaker_path_on;'
+          then:
+            - if:
+                condition:
+                  lambda: 'return !id(physical_speaker).is_running();'
+                then:
+                  - lambda: |-
+                      id(speaker_enable).turn_off();
+                      id(physical_speaker).set_audio_stream_info(
+                          audio::AudioStreamInfo(${audio_out_bits}, ${audio_out_channels}, ${audio_out_rate}));
+                      id(physical_speaker).start();
+                  - wait_until:
+                      condition:
+                        lambda: 'return id(physical_speaker).is_running();'
+                      timeout: 200ms
+                  # Hardware PA pop-suppression: let ES8311 analog bias settle after I2S clocks lock.
+                  - delay: 30ms
+                  - lambda: |-
+                      auto &sc = latter_core::audio_hw_sync_scratch();
+                      sc.desired = latter_core::resolve_audio_hw_state(
+                          millis(), latter_core::capture_audio_hw_snapshot(), flags);
+            - if:
+                condition:
+                  lambda: 'return latter_core::audio_hw_sync_scratch().desired.speaker_path_on;'
+                then:
+                  - switch.turn_on: speaker_enable
+                  - lambda: |-
+                      const auto &d = latter_core::audio_hw_sync_scratch().desired;
+                      if (!d.dac_muted) {
+                        id(sync_output_volume).execute(d.volume_mode_hint);
+                        id(hal_set_dac_mute).execute(false);
+                      }
+      - if:
+          condition:
+            lambda: 'return latter_core::audio_hw_sync_scratch().desired.mww_should_run && !id(mww).is_running();'
+          then:
+            - if:
+                condition:
+                  lambda: |-
+                    const bool woke = latter_core::audio_codecs_just_woke();
+                    latter_core::audio_codecs_just_woke() = false;
+                    return woke;
+                then:
+                  # Hardware ADC analog-bias settle only when codecs actually woke from standby.
+                  - delay: 25ms
+            - script.execute: apply_wake_word_sensitivities
+            - if:
+                condition:
+                  lambda: |-
+                    return !id(mww).is_running() &&
+                           latter_core::should_wake_word_run(millis(), latter_core::capture_audio_hw_snapshot());
+                then:
+                  - micro_wake_word.start:
+                  - wait_until:
+                      condition:
+                        lambda: 'return id(latter_mic).is_running();'
+                      timeout: 100ms
+                  - script.execute: hal_latch_adc_csm
+                  - lambda: |-
+                      if (latter_core::audio_session().phase() == latter_core::AudioSessionPhase::Idle) {
+                        latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::WakeWordArmed);
+                      }
+                      ESP_LOGD("mww", "Wake word detection ARMED (primary='%s', mode='%s')",
+                               latter_core::primary_wake_word_name(id(mww)).c_str(),
+                               latter_core::pref_wake_word_mode_cstr());
+
+  - id: apply_wake_word_sensitivities
+    mode: restart
+    then:
+      - lambda: |-
+          const auto c = latter_core::resolve_wake_word_cutoffs();
+          id(okay_nabu).set_probability_cutoff(c.okay_nabu);
+          id(hey_luna).set_probability_cutoff(c.hey_luna);
+          id(hey_jarvis).set_probability_cutoff(c.hey_jarvis);
+          id(hey_mycroft).set_probability_cutoff(c.hey_mycroft);
+          id(alexa).set_probability_cutoff(c.alexa);
+
+  # Unified TTS-response entry for on_intent_progress, on_tts_start, and on_tts_end.
+  - id: begin_va_tts_response
+    mode: restart
+    then:
+      - lambda: |-
+          #if !LATTER_CHIP_P4
+          if (latter_ui::psram_headroom_below(900U * 1024U, 512U * 1024U)) {
+            latter_ui::art_canvas_trim_to_one();
+          }
+          if (latter_ui::psram_headroom_below(640U * 1024U, 384U * 1024U)) {
+            latter_ui::art_canvas_drop_all();
+          }
+          if (latter_ui::psram_headroom_below(480U * 1024U, 256U * 1024U)) {
+            latter_ui::evict_registered_psram_caches();
+          }
+          #endif
+          if (latter_core::begin_va_tts_response_state(
+                  millis(), id(display_brightness).current_values.is_on())) {
+            id(va_restore_display).stop();
+            id(wake_to_active_state).execute();
+          }
+          id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker | latter_core::kHwHintVoiceVol);
+      - script.wait: sync_audio_hw_state
+      - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
+
   - id: va_tts_drain_and_finish
     mode: restart
     then:
@@ -231,131 +413,25 @@ script:
               const auto &v = latter_core::runtime_state().voice;
               return !id(announcement_mixing_input).is_running() || (!v.active && !v.tts_received);
           timeout: !lambda 'return (${announcement_buffer_s} + 2) * 1000;'
-      - delay: 150ms
+      - wait_until:
+          condition:
+            lambda: 'return !id(physical_speaker).has_buffered_data();'
+          timeout: 350ms
       - if:
           condition:
             lambda: 'return id(va).is_running();'
           then:
-            - script.execute: mute_speaker_path
+            - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
             - script.stop: va_tts_drain_and_finish
       - lambda: |-
-          id(latter_mic).set_mute_state(false);
           if (latter_core::finish_va_tts_drain_state()) id(fetch_remote_art_debounced).execute();
           id(sync_output_volume).execute(0);
+          id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
           id(apply_power_policy).execute();
           latter_ui::schedule_disp_update(&id(disp1));
-      - delay: 160ms
+      - delay: 40ms
       - script.execute: resume_music_after_va
       - script.execute: va_restore_display
-
-  - id: enable_speaker_path
-    mode: restart
-    then:
-      - script.stop: mute_speaker_path
-      - lambda: |-
-          if (!id(latter_mic).is_running() && !id(physical_speaker).is_running()) {
-            id(hal_set_audio_codecs_standby).execute(false);
-          }
-      - if:
-          condition:
-            lambda: 'return !id(physical_speaker).is_running();'
-          then:
-            - lambda: |-
-                id(speaker_enable).turn_off();
-                id(physical_speaker).set_audio_stream_info(
-                    audio::AudioStreamInfo(${audio_out_bits}, ${audio_out_channels}, ${audio_out_rate}));
-                id(physical_speaker).start();
-            - wait_until:
-                condition:
-                  lambda: 'return id(physical_speaker).is_running();'
-                timeout: 200ms
-            - delay: 30ms
-      - switch.turn_on: speaker_enable
-
-  - id: mute_speaker_path
-    mode: restart
-    then:
-      - lambda: 'id(hal_set_dac_mute).execute(true);'
-      - switch.turn_off: speaker_enable
-
-  - id: apply_wake_word_sensitivities
-    mode: restart
-    then:
-      - lambda: |-
-          const auto c = latter_core::resolve_wake_word_cutoffs();
-          id(okay_nabu).set_probability_cutoff(c.okay_nabu);
-          id(hey_luna).set_probability_cutoff(c.hey_luna);
-          id(hey_jarvis).set_probability_cutoff(c.hey_jarvis);
-          id(hey_mycroft).set_probability_cutoff(c.hey_mycroft);
-          id(alexa).set_probability_cutoff(c.alexa);
-
-  - id: sync_wake_word_state
-    mode: restart
-    then:
-      - if:
-          condition:
-            lambda: |-
-              latter_core::AudioHwSnapshot hw{};
-              hw.va_running = id(va).is_running();
-              const auto st = id(latter_media_player).state;
-              hw.mp_playing = (st == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              hw.mp_announcing = (st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
-              hw.sendspin_playing = (id(sendspin_group_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              hw.media_mix_running = id(media_mixing_input).is_running();
-              hw.ann_mix_running = id(announcement_mixing_input).is_running();
-              #ifdef USE_WIFI
-              hw.wifi_connected = id(wifi_ctrl).is_connected();
-              #else
-              hw.wifi_connected = latter_core::link_state().ha_connected;
-              #endif
-              return latter_core::should_wake_word_run(millis(), hw);
-          then:
-            - if:
-                condition:
-                  not:
-                    micro_wake_word.is_running:
-                then:
-                  - lambda: |-
-                      id(hal_set_audio_codecs_standby).execute(false);
-                      id(latter_mic).set_mute_state(false);
-                  - delay: 25ms
-                  - script.execute: apply_wake_word_sensitivities
-                  - if:
-                      condition:
-                        lambda: |-
-                          const auto &rs = latter_core::runtime_state();
-                          return !id(mww).is_running() && !rs.voice.active && !id(va).is_running() &&
-                                 !id(media_mixing_input).is_running() &&
-                                 (id(sendspin_group_media_player).state != media_player::MEDIA_PLAYER_STATE_PLAYING) &&
-                                 (id(latter_media_player).state != media_player::MEDIA_PLAYER_STATE_PLAYING) &&
-                                 (id(latter_media_player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
-                      then:
-                        - micro_wake_word.start:
-                        - wait_until:
-                            condition:
-                              lambda: 'return id(latter_mic).is_running();'
-                            timeout: 100ms
-                        - lambda: |-
-                            id(hal_set_audio_codecs_standby).execute(false);
-                            if (latter_core::audio_session().phase() == latter_core::AudioSessionPhase::Idle) {
-                              latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::WakeWordArmed);
-                            }
-                            ESP_LOGD("mww", "Wake word detection ARMED (primary='%s', mode='%s')",
-                                     latter_core::primary_wake_word_name(id(mww)).c_str(),
-                                     latter_core::pref_wake_word_mode_cstr());
-          else:
-            - if:
-                condition:
-                  micro_wake_word.is_running:
-                then:
-                  - micro_wake_word.stop:
-                  - lambda: |-
-                      if (latter_core::audio_session().phase() == latter_core::AudioSessionPhase::WakeWordArmed) {
-                        latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::Idle);
-                      }
-                      ESP_LOGD("mww", "Wake word detection PAUSED (mode='%s', usb=%d)",
-                               latter_core::pref_wake_word_mode_cstr(),
-                               (int)latter_core::runtime_state().hw_usb_connected);
 
   - id: trigger_va_from_wake_word
     mode: restart
@@ -364,24 +440,35 @@ script:
           const bool wake = latter_core::begin_va_session_state(
               millis(), id(display_brightness).current_values.is_on(), false);
           id(apply_power_policy).execute();
-          id(hal_set_audio_codecs_standby).execute(false);
-          id(latter_mic).set_mute_state(false);
           id(va_restore_display).stop();
           if (wake) id(wake_to_active_state).execute();
-      - script.execute: mute_speaker_path
-      - script.wait: mute_speaker_path
+      - if:
+          condition:
+            lambda: |-
+              return latter_core::should_pause_music_for_va(
+                  id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
+          then:
+            - script.execute: pause_all_music
+            - delay: 150ms
+      - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
+      - script.wait: sync_audio_hw_state
       - voice_assistant.start:
           wake_word: !lambda 'return latter_core::runtime_state().voice.last_detected_wake_word;'
 
   - id: preempt_va_for_alert
     mode: restart
     then:
+      - script.stop: start_voice_assistant
+      - script.stop: trigger_va_from_wake_word
+      - script.stop: start_dictation
+      - script.stop: start_doorbell_ptt
+      - script.stop: begin_va_tts_response
+      - script.stop: finish_announcement
       - script.stop: va_tts_drain_and_finish
       - script.stop: cancel_voice_assistant
       - script.stop: va_restore_display
       - script.stop: resume_music_after_va
       - lambda: |-
-          id(latter_mic).set_mute_state(false);
           if (latter_core::preempt_va_for_alert_state(millis(), id(va).is_running())) {
             latter_core::abort_voice_assistant(id(va));
           }
@@ -393,6 +480,7 @@ script:
                 id: latter_media_player
                 announcement: true
       - speaker.stop: announcement_mixing_input
+      - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintNone);'
 
   - id: play_alarm_sound
     mode: restart
@@ -403,20 +491,14 @@ script:
           condition:
             media_player.is_playing: latter_media_player
           then:
-            - mixer_speaker.apply_ducking:
-                id: media_mixing_input
-                decibel_reduction: 50
-                duration: 0.05s
-            - delay: 400ms
-      - if:
-          condition:
-            lambda: 'return !id(speaker_enable).state || !id(physical_speaker).is_running();'
-          then:
-            - script.execute: enable_speaker_path
-            - script.wait: enable_speaker_path
-      - lambda: |-
-          id(sync_output_volume).execute(0);
-          id(hal_set_dac_mute).execute(false);
+            - lambda: |-
+                latter_core::audio_arbitrator().set_dma_drain_mute(true);
+                id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);
+            # Drain 250 ms I2S DMA buffer of full-volume music before raising DAC to alert level.
+            - delay: 300ms
+            - lambda: 'latter_core::audio_arbitrator().set_dma_drain_mute(false);'
+      - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);'
+      - script.wait: sync_audio_hw_state
       - while:
           condition:
             lambda: |-
@@ -450,16 +532,10 @@ script:
     parameters:
       sfx_id: int
     then:
-      - lambda: 'latter_core::audio_arbitrator().cancel_media_idle_debounce();'
-      - if:
-          condition:
-            lambda: 'return !id(speaker_enable).state || !id(physical_speaker).is_running();'
-          then:
-            - script.execute: enable_speaker_path
-            - script.wait: enable_speaker_path
       - lambda: |-
-          id(sync_output_volume).execute(2);
-          id(hal_set_dac_mute).execute(false);
+          latter_core::audio_arbitrator().cancel_media_idle_debounce();
+          id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker | latter_core::kHwHintSfxVol);
+      - script.wait: sync_audio_hw_state
       - media_player.play_media:
           id: latter_sound_player
           media_url: !lambda |-
@@ -491,9 +567,14 @@ script:
           condition:
             media_player.is_playing: latter_media_player
           then:
-            - lambda: 'id(hal_set_dac_mute).execute(true);'
+            - lambda: |-
+                latter_core::audio_arbitrator().set_dma_drain_mute(true);
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
       - media_player.stop: latter_sound_player
       - script.stop: play_alarm_sound
+      - lambda: |-
+          latter_core::finish_alarm_sound_state(
+              id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
       - if:
           condition:
             media_player.is_playing: latter_media_player
@@ -502,16 +583,13 @@ script:
                 condition:
                   lambda: 'return !id(sound_mixing_input).is_running();'
                 timeout: 1500ms
+            # Drain 250 ms I2S DMA buffer of alert audio before dropping DAC gain and un-ducking music.
             - delay: 300ms
             - lambda: |-
-                id(sync_output_volume).execute(0);
-                id(hal_set_dac_mute).execute(false);
-            - mixer_speaker.apply_ducking:
-                id: media_mixing_input
-                decibel_reduction: 0
-                duration: 0.2s
-            - script.execute: sync_wake_word_state
+                latter_core::audio_arbitrator().set_dma_drain_mute(false);
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
           else:
+            - lambda: 'latter_core::audio_arbitrator().set_dma_drain_mute(false);'
             - if:
                 condition:
                   lambda: |-
@@ -520,41 +598,18 @@ script:
                 then:
                   - script.execute: resume_music_after_va
                 else:
-                  - if:
-                      condition:
-                        lambda: |-
-                          const auto &rs = latter_core::runtime_state();
-                          return !rs.voice.active && !rs.voice.tts_received &&
-                                 !id(va).is_running() && !id(announcement_mixing_input).is_running() &&
-                                 !latter_core::cam_call_active() && !latter_core::cam_listen_active() &&
-                                 (rs.nav.active_game == 0);
-                      then:
-                        - script.execute: mute_speaker_path
-                        - script.wait: mute_speaker_path
-                        - script.execute: sync_wake_word_state
+                  - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintNone);'
 
   - id: media_idle_finish
     mode: restart
     then:
       - if:
           condition:
-            lambda: |-
-              latter_core::AudioHwSnapshot hw{};
-              const auto st = id(latter_media_player).state;
-              hw.mp_playing = (st == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              hw.mp_announcing = (st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
-              hw.sendspin_playing = (id(sendspin_group_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              hw.media_mix_running = id(media_mixing_input).is_running();
-              hw.va_running = id(va).is_running();
-              hw.ann_mix_running = id(announcement_mixing_input).is_running();
-              return latter_core::can_finish_media_idle(hw);
+            lambda: 'return latter_core::can_finish_media_idle(latter_core::capture_audio_hw_snapshot());'
           then:
-            - script.execute: mute_speaker_path
-            - script.wait: mute_speaker_path
-            - script.execute: sync_wake_word_state
             - lambda: |-
                 const auto act = latter_core::apply_media_idle_finish_state(millis());
-                if (act.codecs_standby) id(hal_set_audio_codecs_standby).execute(true);
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
                 if (act.fetch_wallpaper) id(fetch_wallpaper_debounced).execute();
                 id(apply_power_policy).execute();
 
@@ -580,22 +635,18 @@ script:
           const bool wake = latter_core::begin_va_session_state(
               millis(), id(display_brightness).current_values.is_on(), true);
           id(apply_power_policy).execute();
-          id(hal_set_audio_codecs_standby).execute(false);
-          id(latter_mic).set_mute_state(false);
           id(va_restore_display).stop();
           if (wake) id(wake_to_active_state).execute();
       - if:
           condition:
             lambda: |-
-              const auto &rs = latter_core::runtime_state();
-              return !rs.voice.resume_music_after &&
-                     ((id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) ||
-                      (!rs.music.active_speaker_entity.empty() && latter_core::media_state().state == "playing"));
+              return latter_core::should_pause_music_for_va(
+                  id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
           then:
             - script.execute: pause_all_music
-            - delay: 160ms
-      - script.execute: mute_speaker_path
-      - script.wait: mute_speaker_path
+            - delay: 150ms
+      - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
+      - script.wait: sync_audio_hw_state
       - voice_assistant.start:
 
   - id: toggle_voice_assistant
@@ -614,13 +665,16 @@ script:
   - id: cancel_voice_assistant
     mode: restart
     then:
+      - script.stop: start_voice_assistant
+      - script.stop: trigger_va_from_wake_word
+      - script.stop: begin_va_tts_response
+      - script.stop: finish_announcement
       - script.stop: va_tts_drain_and_finish
       - lambda: |-
           latter_core::abort_voice_assistant(id(va));
-          id(latter_mic).set_mute_state(false);
           latter_core::cancel_va_session_state(false);
           latter_ui::schedule_disp_update(&id(disp1));
-          id(hal_set_dac_mute).execute(true);
+          id(sync_audio_hw_state).execute(latter_core::kHwHintForceMute);
       - if:
           condition:
             lambda: |-
@@ -638,13 +692,12 @@ script:
           timeout: 450ms
       - lambda: |-
           latter_core::abort_voice_assistant(id(va));
-          id(latter_mic).set_mute_state(false);
           latter_core::cancel_va_session_state(true);
           id(sync_output_volume).execute(0);
+          id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
           id(apply_power_policy).execute();
-      - delay: 25ms
-      - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
-      - delay: 160ms
+          latter_ui::schedule_disp_update(&id(disp1));
+      - delay: 40ms
       - script.execute: resume_music_after_va
       - script.execute: va_restore_display
 
@@ -659,11 +712,9 @@ script:
           then:
             - media_player.pause: latter_media_player
             - speaker.stop: media_mixing_input
-            - mixer_speaker.apply_ducking:
-                id: media_mixing_input
-                decibel_reduction: 50
-                duration: 0.1s
-            - lambda: 'latter_core::emit_media_command("pause");'
+            - lambda: |-
+                id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);
+                latter_core::emit_media_command("pause");
 
   - id: resume_music_after_va
     mode: restart
@@ -682,54 +733,38 @@ script:
           then:
             - lambda: |-
                 id(apply_power_policy).execute();
-                id(hal_set_dac_mute).execute(true);
-            - script.execute: mute_speaker_path
-            - script.execute: sync_wake_word_state
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
       - if:
           condition:
             lambda: 'return latter_core::audio_session().last_resume_branch() == latter_core::ResumeMusicBranch::ResumeLocal;'
           then:
-            - script.execute: enable_speaker_path
-            - script.wait: enable_speaker_path
-            - if:
-                condition:
-                  lambda: |-
-                    const auto &rs = latter_core::runtime_state();
-                    return !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active;
-                then:
-                  - mixer_speaker.apply_ducking:
-                      id: media_mixing_input
-                      decibel_reduction: 0
-                      duration: 0.2s
-                  - lambda: 'id(sync_output_volume).execute(0);'
-            - lambda: 'latter_core::emit_media_command("play");'
             - if:
                 condition:
                   lambda: 'return latter_core::runtime_state().voice.was_cancelled;'
                 then:
                   - lambda: 'latter_core::runtime_state().voice.was_cancelled = false;'
-                  - delay: 700ms
-            - lambda: 'id(hal_set_dac_mute).execute(false);'
+                  - wait_until:
+                      condition:
+                        lambda: 'return !id(physical_speaker).has_buffered_data();'
+                      timeout: 350ms
+            - lambda: |-
+                latter_core::emit_media_command("play");
+                id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);
+            - script.wait: sync_audio_hw_state
       - if:
           condition:
             lambda: 'return latter_core::audio_session().last_resume_branch() == latter_core::ResumeMusicBranch::RestoreActiveLocal;'
           then:
             - lambda: |-
                 id(apply_power_policy).execute();
-                id(sync_output_volume).execute(0);
-                id(hal_set_dac_mute).execute(false);
-            - mixer_speaker.apply_ducking:
-                id: media_mixing_input
-                decibel_reduction: 0
-                duration: 1s
-            - script.execute: sync_wake_word_state
+                id(sync_audio_hw_state).execute(latter_core::kHwHintSlowUnduck);
       - if:
           condition:
             lambda: 'return latter_core::audio_session().last_resume_branch() == latter_core::ResumeMusicBranch::IdleMute;'
           then:
-            - lambda: 'id(apply_power_policy).execute();'
-            - script.execute: mute_speaker_path
-            - script.execute: sync_wake_word_state
+            - lambda: |-
+                id(apply_power_policy).execute();
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
       - if:
           condition:
             lambda: 'return latter_core::audio_session().last_resume_branch() == latter_core::ResumeMusicBranch::IdleNoMute;'
@@ -772,95 +807,45 @@ script:
               return !ok;
           then:
             - script.stop: start_doorbell_ptt
+      - script.stop: start_voice_assistant
+      - script.stop: trigger_va_from_wake_word
+      - script.stop: begin_va_tts_response
       - script.stop: finish_announcement
       - script.stop: va_tts_drain_and_finish
+      - lambda: |-
+          if (id(va).is_running()) {
+            latter_core::abort_voice_assistant(id(va));
+            latter_core::cancel_va_session_state(true);
+          }
       - script.execute: stop_doorbell_audio
       - lambda: |-
           latter_core::runtime_state().voice.intercom_turn = true;
           id(sync_camera_stream).execute();
-          id(hal_set_audio_codecs_standby).execute(false);
-          id(latter_mic).set_mute_state(false);
-      - script.execute: mute_speaker_path
-      - script.wait: mute_speaker_path
+          id(apply_power_policy).execute();
+          id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);
+      - script.wait: sync_audio_hw_state
       - voice_assistant.start:
 
-  - id: start_calendar_dictation
+  # Unified parameterized inline STT dictation launcher (Calendar=0, Broadcast=1, Remote=2).
+  - id: start_dictation
     mode: restart
+    parameters:
+      target: int
     then:
       - if:
           condition:
             lambda: |-
               const bool ready = (id(va).get_api_connection() != nullptr) && !id(va).is_running();
-              if (!latter_core::begin_dictation_session_state(latter_core::DictationTarget::Calendar, ready, millis())) {
+              const auto tgt = static_cast<latter_core::DictationTarget>(target);
+              if (!latter_core::begin_dictation_session_state(tgt, ready, millis())) {
                 latter_ui::schedule_disp_update(&id(disp1));
                 return true;
               }
               return false;
           then:
-            - script.stop: start_calendar_dictation
-      - if:
-          condition:
-            micro_wake_word.is_running:
-          then:
-            - micro_wake_word.stop:
+            - script.stop: start_dictation
       - lambda: |-
           id(apply_power_policy).execute();
-          id(hal_set_audio_codecs_standby).execute(false);
-          id(latter_mic).set_mute_state(false);
-      - script.execute: mute_speaker_path
-      - script.wait: mute_speaker_path
-      - voice_assistant.start:
-
-  - id: start_broadcast_dictation
-    mode: restart
-    then:
-      - if:
-          condition:
-            lambda: |-
-              const bool ready = (id(va).get_api_connection() != nullptr) && !id(va).is_running();
-              if (!latter_core::begin_dictation_session_state(latter_core::DictationTarget::Broadcast, ready, millis())) {
-                latter_ui::schedule_disp_update(&id(disp1));
-                return true;
-              }
-              return false;
-          then:
-            - script.stop: start_broadcast_dictation
-      - if:
-          condition:
-            micro_wake_word.is_running:
-          then:
-            - micro_wake_word.stop:
-      - lambda: |-
-          id(apply_power_policy).execute();
-          id(hal_set_audio_codecs_standby).execute(false);
-          id(latter_mic).set_mute_state(false);
-      - script.execute: mute_speaker_path
-      - script.wait: mute_speaker_path
-      - voice_assistant.start:
-
-  - id: start_remote_dictation
-    mode: restart
-    then:
-      - if:
-          condition:
-            lambda: |-
-              const bool ready = (id(va).get_api_connection() != nullptr) && !id(va).is_running();
-              if (!latter_core::begin_dictation_session_state(latter_core::DictationTarget::Remote, ready, millis())) {
-                latter_ui::schedule_disp_update(&id(disp1));
-                return true;
-              }
-              return false;
-          then:
-            - script.stop: start_remote_dictation
-      - if:
-          condition:
-            micro_wake_word.is_running:
-          then:
-            - micro_wake_word.stop:
-      - lambda: |-
-          id(apply_power_policy).execute();
-          id(hal_set_audio_codecs_standby).execute(false);
-          id(latter_mic).set_mute_state(false);
-      - script.execute: mute_speaker_path
-      - script.wait: mute_speaker_path
+          id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);
+      - script.wait: sync_audio_hw_state
       - voice_assistant.start:

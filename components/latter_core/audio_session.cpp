@@ -273,6 +273,10 @@ AudioArbitratorActions AudioPathArbitrator::step(uint32_t now_ms,
       echo_stage_ = EchoGateStage::Inactive;
       echo_stage_start_ms_ = 0U;
       echo_meter_active().store(false, std::memory_order_relaxed);
+      if (runtime_state().voice.active &&
+          audio_session().phase() == AudioSessionPhase::VaEchoCooldown) {
+        audio_session().note_va_phase(AudioSessionPhase::VaListening);
+      }
       out.unmute_mic = true;
     }
   }
@@ -410,7 +414,7 @@ bool IntercomSessionController::begin_ptt(uint32_t now_ms, bool api_connected) {
 bool IntercomSessionController::finish_ptt_stt(std::string_view stt_text, uint32_t now_ms) {
   auto &rs = runtime_state();
   audio_arbitrator().cancel_echo_gate();
-  rs.voice.intercom_turn = true;
+  rs.voice.intercom_turn = false;
   rs.voice.active = false;
   rs.voice.status_text.clear();
   if (stt_text.empty()) {
@@ -822,9 +826,70 @@ bool should_wake_word_run(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept {
 
 bool should_audio_codecs_standby(bool usb_connected, bool local_audio_busy) noexcept {
   if (local_audio_busy) return false;
-  const std::string_view ww_mode = pref_wake_word_mode_cstr();
+  const auto &p = persisted_prefs();
+  if (p.bedtime_active && p.bedtime_mute_wake_word) return true;
+  const std::string_view ww_mode = pref_wake_word_mode_cstr(p);
   const bool ww_active = (ww_mode == "Always On") || (ww_mode == "Docked Only" && usb_connected);
   return !ww_active;
+}
+
+AudioHwSnapshot capture_audio_hw_snapshot() noexcept {
+  AudioHwSnapshot hw{};
+  if (runtime_state().audio.fill_hw_snapshot != nullptr) {
+    runtime_state().audio.fill_hw_snapshot(&hw);
+  }
+  return hw;
+}
+
+AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
+                                           const AudioHwSnapshot &hw,
+                                           int hint_flags) noexcept {
+  const auto &rs = runtime_state();
+  const bool hibernating = rs.nav.is_hibernating;
+  const bool alert_ringing = rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active;
+  const bool any_dictation = cal_dictation_active(rs) || broadcast_dictation_active(rs) ||
+                             remote_dictation_active(rs);
+  const bool cam_ptt = cam_intercom_ptt_active();
+  const bool cam_listen = cam_call_active() || cam_listen_active();
+  const bool force_capture = (hint_flags & kHwHintCaptureMute) != 0;
+  const bool force_speaker = (hint_flags & kHwHintForceSpeaker) != 0;
+  const bool sfx_hint = (hint_flags & kHwHintSfxVol) != 0;
+  const bool voice_hint = (hint_flags & kHwHintVoiceVol) != 0;
+  const bool slow_unduck = (hint_flags & kHwHintSlowUnduck) != 0;
+  const bool force_mute = (hint_flags & kHwHintForceMute) != 0;
+  const bool force_dma_mute =
+      ((hint_flags & kHwHintDmaMute) != 0) || audio_arbitrator().dma_drain_mute_active();
+
+  const bool tts_or_ann =
+      rs.voice.tts_received || hw.mp_announcing || hw.ann_mix_running || voice_hint;
+  const bool sfx_or_sound = hw.sound_player_playing || hw.snd_mix_running || sfx_hint;
+  const bool va_capturing =
+      !alert_ringing &&
+      (force_capture || ((rs.voice.active || hw.va_running || any_dictation || cam_ptt) && !tts_or_ann));
+  const bool speaker_needed =
+      alert_ringing || sfx_or_sound || tts_or_ann || hw.mp_playing || hw.media_mix_running ||
+      cam_listen || (rs.nav.active_game > 0) || force_speaker;
+
+  AudioHwDesiredState out{};
+  out.speaker_path_on = !hibernating && !force_mute && !va_capturing && speaker_needed;
+  out.dac_muted = hibernating || !out.speaker_path_on || force_dma_mute;
+  out.media_ducked =
+      !hibernating && (alert_ringing || rs.voice.active || tts_or_ann || cam_listen || va_capturing);
+  out.duck_duration_ms =
+      out.media_ducked ? (alert_ringing ? 50U : 100U) : (slow_unduck ? 1000U : 200U);
+  out.mic_muted = !hibernating && (audio_arbitrator().echo_gate_active() ||
+                                   (rs.voice.active && (hw.mp_announcing || hw.ann_mix_running)));
+  out.mww_should_run =
+      !hibernating && !force_capture && !force_speaker && should_wake_word_run(now_ms, hw);
+
+  const bool local_audio_busy =
+      out.speaker_path_on || out.mww_should_run || va_capturing || alert_ringing ||
+      sfx_or_sound || tts_or_ann || hw.va_running || hw.mww_running || hw.mic_running ||
+      hw.mp_playing || hw.sendspin_playing || hw.media_mix_running || cam_listen || cam_ptt ||
+      any_dictation || (rs.nav.active_game > 0);
+  out.codecs_standby = !hibernating && should_audio_codecs_standby(rs.hw_usb_connected, local_audio_busy);
+  out.volume_mode_hint = sfx_hint ? 2 : (voice_hint ? 1 : 0);
+  return out;
 }
 
 Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
@@ -836,16 +901,7 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
     ww_model_initialized_ = true;
     act.init_ww = true;
   } else if (now_ms > 12500U && !rs.voice.active && !rs.voice.tts_received) {
-    const bool va_busy = hw.va_running || !rs.voice.status_text.empty() || hw.ann_mix_running;
-    const bool media_busy = is_media_busy_for_ww(hw);
-    const bool alert_or_tool_busy = is_alert_or_tool_busy_for_ww(false);
-    const bool sys_busy = rs.nav.is_hibernating || rs.nav.ota_in_progress || !hw.wifi_connected;
-    const auto &p = persisted_prefs();
-    const bool should_ww_run = !(p.bedtime_active && p.bedtime_mute_wake_word) &&
-        wake_word_should_run(
-            pref_wake_word_mode_cstr(), rs.hw_usb_connected, va_busy, media_busy,
-            alert_or_tool_busy, sys_busy);
-    if (should_ww_run != hw.mww_running) {
+    if (should_wake_word_run(now_ms, hw) != hw.mww_running) {
       act.sync_ww = true;
     }
   }
@@ -870,6 +926,198 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
 Audio1sSupervisorController &audio_1s_supervisor() noexcept {
   static Audio1sSupervisorController inst{};
   return inst;
+}
+
+bool is_any_dictation_or_ptt_active() noexcept {
+  const auto &rs = runtime_state();
+  return cam_intercom_ptt_active() || cal_dictation_active(rs) ||
+         broadcast_dictation_active(rs) || remote_dictation_active(rs);
+}
+
+bool should_pause_music_for_va(bool local_mp_playing) noexcept {
+  const auto &rs = runtime_state();
+  if (is_any_dictation_or_ptt_active() || rs.voice.resume_music_after) return false;
+  return local_mp_playing ||
+         (!rs.music.active_speaker_entity.empty() && media_state().state == "playing");
+}
+
+VaListeningDictationOutcome handle_va_listening_dictation_ui(uint32_t now_ms) {
+  auto &rs = runtime_state();
+  if (cam_intercom_ptt_active()) {
+    rs.voice.intercom_turn = true;
+    audio_session().note_va_phase(AudioSessionPhase::DoorbellIntercom);
+    rs.voice.status_text.clear();
+    cam_intercom_status() = "CALL • SPEAK NOW";
+    return {true, true};
+  }
+  if (cal_dictation_active(rs)) {
+    rs.voice.status_text.clear();
+    rs.cal.feedback_text = "Listening — speak now...";
+    rs.cal.feedback_ms = now_ms;
+    return {true, false};
+  }
+  if (broadcast_dictation_active(rs)) {
+    rs.voice.status_text.clear();
+    rs.intercom.broadcast_feedback = "Listening...";
+    rs.intercom.broadcast_feedback_ms = now_ms;
+    return {true, false};
+  }
+  if (remote_dictation_active(rs)) {
+    rs.voice.status_text.clear();
+    rs.remote.action_feedback = "Listening...";
+    rs.remote.feedback_timer = now_ms;
+    return {true, false};
+  }
+  return {false, false};
+}
+
+bool handle_va_vad_dictation_ui(bool vad_start, uint32_t now_ms) {
+  auto &rs = runtime_state();
+  rs.voice.vad_active = vad_start;
+  if (cam_intercom_ptt_active()) {
+    cam_intercom_status() = vad_start ? "CAPTURING VOICE..." : "PROCESSING AUDIO...";
+    return true;
+  }
+  if (cal_dictation_active(rs)) {
+    rs.cal.feedback_text = vad_start ? "Capturing voice..." : "Transcribing...";
+    rs.cal.feedback_ms = now_ms;
+    return true;
+  }
+  if (broadcast_dictation_active(rs)) {
+    rs.intercom.broadcast_feedback = vad_start ? "Capturing voice..." : "Transcribing...";
+    rs.intercom.broadcast_feedback_ms = now_ms;
+    return true;
+  }
+  if (remote_dictation_active(rs)) {
+    rs.remote.action_feedback = vad_start ? "Capturing voice..." : "Transcribing...";
+    rs.remote.feedback_timer = now_ms;
+    return true;
+  }
+  if (vad_start) {
+    rs.voice.status_text = "Listening...";
+  } else {
+    audio_session().note_va_phase(AudioSessionPhase::VaThinking);
+    rs.voice.status_text = "Thinking...";
+  }
+  return false;
+}
+
+DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint32_t now_ms) {
+  auto &rs = runtime_state();
+  rs.voice.vad_active = false;
+  if (cal_dictation_active(rs)) {
+    rs.voice.intercom_turn = false;
+    audio_arbitrator().cancel_echo_gate();
+    finish_calendar_dictation(stt_text, now_ms);
+    return {true, false};
+  }
+  if (broadcast_dictation_active(rs)) {
+    rs.voice.intercom_turn = false;
+    audio_arbitrator().cancel_echo_gate();
+    if (finish_broadcast_dictation(stt_text, now_ms)) {
+      emit_intercom_broadcast(rs.intercom.broadcast_message);
+    }
+    return {true, false};
+  }
+  if (remote_dictation_active(rs)) {
+    rs.voice.intercom_turn = false;
+    audio_arbitrator().cancel_echo_gate();
+    if (finish_remote_dictation(stt_text, now_ms)) {
+      const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
+      if (!remote_state().slots_summary.empty()) {
+        emit_remote_action(act_slot + 1, "send_text", "", nullptr, 0.0f, -1,
+                           rs.remote.dictation_text);
+      }
+    }
+    return {true, false};
+  }
+  if (cam_intercom_ptt_active() || cam_call_active()) {
+    intercom_session().finish_ptt_stt(stt_text, now_ms);
+    rs.voice.intercom_turn = false;
+    return {true, true};
+  }
+  return {false, false};
+}
+
+VaErrorOutcome handle_va_error_state(uint32_t now_ms) {
+  auto &rs = runtime_state();
+  audio_arbitrator().cancel_echo_gate();
+  if (is_any_dictation_or_ptt_active()) {
+    rs.voice.intercom_turn = false;
+    rs.voice.vad_active = false;
+    if (cal_dictation_active(rs)) {
+      cancel_calendar_dictation("Voice capture failed", now_ms);
+      return {true, false};
+    }
+    if (broadcast_dictation_active(rs)) {
+      cancel_broadcast_dictation("Voice capture failed", now_ms);
+      return {true, false};
+    }
+    if (remote_dictation_active(rs)) {
+      cancel_remote_dictation("Voice capture failed", now_ms);
+      return {true, false};
+    }
+    intercom_session().resume_listen(now_ms);
+    return {true, true};
+  }
+  cancel_va_session_state(true);
+  audio_session().note_va_phase(AudioSessionPhase::Idle);
+  audio_session().set_paused_for_va(false, now_ms);
+  rs.voice.was_cancelled = false;
+  return {false, false};
+}
+
+bool handle_va_end_dictation_cleanup(uint32_t now_ms) {
+  auto &rs = runtime_state();
+  rs.voice.intercom_turn = false;
+  bool cleaned = false;
+  if (cal_dictation_active(rs)) {
+    cancel_calendar_dictation("Didn't catch that", now_ms);
+    cleaned = true;
+  }
+  if (broadcast_dictation_active(rs)) {
+    cancel_broadcast_dictation("Didn't catch that", now_ms);
+    cleaned = true;
+  }
+  if (remote_dictation_active(rs)) {
+    cancel_remote_dictation("Didn't catch that", now_ms);
+    cleaned = true;
+  }
+  if (cam_intercom_ptt_active()) {
+    intercom_session().resume_listen(now_ms);
+    cleaned = true;
+  }
+  if (cleaned) {
+    audio_arbitrator().cancel_echo_gate();
+  }
+  return cleaned;
+}
+
+bool begin_va_tts_response_state(uint32_t now_ms, bool panel_is_on) noexcept {
+  auto &rs = runtime_state();
+  display_lifecycle().disarm_idle();
+  bool wake_screen = false;
+  if (!rs.voice.active) {
+    rs.voice.return_page = rs.nav.gui_page;
+    rs.voice.active = true;
+    va_display_restore().capture(rs.nav.display_power_state, panel_is_on, now_ms, false);
+    if (rs.nav.display_power_state != 0 && persisted_prefs().wake_screen_on_assist) {
+      note_wake_reason(WakeReason::VOICE);
+      wake_screen = true;
+    }
+  }
+  rs.voice.vad_active = false;
+  rs.voice.tts_received = true;
+  rs.voice.status_text = "Responding...";
+  audio_session().note_va_phase(AudioSessionPhase::VaSpeaking);
+  return wake_screen;
+}
+
+void finish_alarm_sound_state(bool local_mp_playing) noexcept {
+  if (audio_session().phase() == AudioSessionPhase::AlertRinging) {
+    audio_session().note_va_phase(local_mp_playing ? AudioSessionPhase::MusicPlaying
+                                                   : AudioSessionPhase::Idle);
+  }
 }
 
 bool begin_va_session_state(uint32_t now_ms, bool panel_is_on, bool mark_active) noexcept {
@@ -917,6 +1165,7 @@ bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept {
   audio_arbitrator().cancel_echo_gate();
   audio_arbitrator().cancel_media_idle_debounce();
   audio_arbitrator().cancel_announce_stall_check();
+  audio_arbitrator().set_dma_drain_mute(false);
   audio_session().preempt_for_alert(now_ms);
   audio_session().set_paused_for_va(false, now_ms);
   va_display_restore().armed = false;
@@ -948,6 +1197,7 @@ void cancel_va_session_state(bool clear_radio_boost) noexcept {
   audio_arbitrator().cancel_echo_gate();
   audio_arbitrator().cancel_media_idle_debounce();
   audio_arbitrator().cancel_announce_stall_check();
+  audio_arbitrator().set_dma_drain_mute(false);
   if (!clear_radio_boost) {
     audio_session().note_va_phase(AudioSessionPhase::Idle);
   }
@@ -957,7 +1207,9 @@ void cancel_va_session_state(bool clear_radio_boost) noexcept {
   rs.voice.tts_received = false;
   rs.voice.vad_active = false;
   rs.voice.active = false;
-  rs.nav.gui_page = rs.voice.return_page;
+  if (rs.voice.return_page >= 0) {
+    rs.nav.gui_page = rs.voice.return_page;
+  }
   if (clear_radio_boost) {
     radio_boost_until_ms() = 0U;
   }

@@ -83,6 +83,8 @@ struct AudioRuntimeHooks {
   void (*start_broadcast_dictation)() = nullptr;
   void (*start_remote_dictation)() = nullptr;
   void (*tick_1s_supervisor)(uint32_t now_ms, bool wifi_connected) = nullptr;
+  void (*fill_hw_snapshot)(void *out_snap) = nullptr;
+  void (*sync_audio_hw)(int flags) = nullptr;
 
   bool mww_running() const { return is_mww_running != nullptr && is_mww_running(); }
   bool va_running() const { return is_va_running != nullptr && is_va_running(); }
@@ -212,6 +214,9 @@ struct AudioRuntimeHooks {
   }
   void tick_1s(uint32_t now_ms, bool wifi_connected) const {
     if (tick_1s_supervisor != nullptr) tick_1s_supervisor(now_ms, wifi_connected);
+  }
+  void sync_audio_hw_now(int flags = 0) const {
+    if (sync_audio_hw != nullptr) sync_audio_hw(flags);
   }
 };
 

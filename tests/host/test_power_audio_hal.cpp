@@ -519,10 +519,12 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(disp_only_pkgs.find("audio_scripts.yaml") == std::string::npos);
   LATTER_CHECK(disp_only_pkgs.find("gui_touch.yaml") == std::string::npos);
 
-  // Single-owner DAC output volume & zero announcement_mixing_input ducking invariants
+  // Single-owner DAC output volume, audio hardware arbiter & zero announcement_mixing_input ducking invariants
   const std::string audio_pipe_yaml = read_repo_file("../../modules/audio_pipeline.yaml");
   const std::string audio_scr_yaml = read_repo_file("../../modules/audio_scripts.yaml");
   const std::string va_yaml = read_repo_file("../../modules/voice_assistant.yaml");
+  const std::string disp_pipe_yaml = read_repo_file("../../modules/display_pipeline.yaml");
+  const std::string audio_sess_cpp = read_repo_file("../../components/latter_core/audio_session.cpp");
   auto count_substr = [](const std::string &hay, const std::string &needle) -> size_t {
     size_t count = 0;
     size_t pos = 0;
@@ -543,7 +545,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(va_yaml.find("safe_media_dac_volume") == std::string::npos);
   LATTER_CHECK(audio_pipe_yaml.find("sync_output_volume") != std::string::npos);
   LATTER_CHECK(audio_scr_yaml.find("sync_output_volume") != std::string::npos);
-  LATTER_CHECK(va_yaml.find("sync_output_volume") != std::string::npos);
+  LATTER_CHECK(va_yaml.find("begin_va_tts_response") != std::string::npos);
   for (const std::string *mod : {&audio_pipe_yaml, &audio_scr_yaml, &va_yaml}) {
     size_t duck_pos = 0;
     while ((duck_pos = mod->find("mixer_speaker.apply_ducking:", duck_pos)) != std::string::npos) {
@@ -552,6 +554,33 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
       duck_pos += 28U;
     }
   }
+  // Wave 1 single-owner audio hardware invariants (sync_audio_hw_state + resolve_audio_hw_state)
+  LATTER_CHECK(audio_scr_yaml.find("- id: sync_audio_hw_state") != std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("resolve_audio_hw_state(") != std::string::npos);
+  LATTER_CHECK(count_substr(audio_scr_yaml, "hal_set_dac_mute") <= 2U);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "hal_set_dac_mute") == 0U);
+  LATTER_CHECK(count_substr(va_yaml, "hal_set_dac_mute") == 0U);
+  LATTER_CHECK(count_substr(audio_scr_yaml, "switch.turn_on: speaker_enable") == 1U);
+  LATTER_CHECK(count_substr(audio_scr_yaml, "speaker_enable).turn_off()") <= 2U);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "speaker_enable") == 0U);
+  LATTER_CHECK(count_substr(va_yaml, "speaker_enable") == 0U);
+  LATTER_CHECK(count_substr(audio_scr_yaml, "hal_set_audio_codecs_standby") == 1U);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "hal_set_audio_codecs_standby") == 0U);
+  LATTER_CHECK(count_substr(va_yaml, "hal_set_audio_codecs_standby") == 0U);
+  LATTER_CHECK(count_substr(audio_scr_yaml, "latter_mic).set_mute_state(") == 1U);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "latter_mic).set_mute_state(") == 1U);
+  LATTER_CHECK(count_substr(va_yaml, "latter_mic).set_mute_state(") == 0U);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "apply_ducking") == 0U);
+  LATTER_CHECK(count_substr(va_yaml, "apply_ducking") == 0U);
+  LATTER_CHECK(count_substr(va_yaml, "screen_is_off_standby() =") == 0U);
+  LATTER_CHECK(count_substr(disp_pipe_yaml, "sync_wake_word") == 0U);
+  LATTER_CHECK(audio_scr_yaml.find("- id: start_dictation") != std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("- id: start_calendar_dictation") == std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("- id: start_broadcast_dictation") == std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("- id: start_remote_dictation") == std::string::npos);
+  const size_t step1s_pos = audio_sess_cpp.find("Audio1sSupervisorController::step_1s(");
+  LATTER_CHECK(step1s_pos != std::string::npos);
+  LATTER_CHECK(audio_sess_cpp.find("should_wake_word_run(now_ms, hw)", step1s_pos) != std::string::npos);
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
@@ -1525,6 +1554,139 @@ void test_compiled_camera_and_power_supervisors() {
   LATTER_CHECK(r_au.remote.dictation_active && r_au.remote.action_feedback == "Listening...");
   LATTER_CHECK(preempt_va_for_alert_state(70500U, true));
   LATTER_CHECK(!r_au.remote.dictation_active);
+
+  // Wave 1: Single-owner resolve_audio_hw_state() matrix & regression checks
+  {
+    reset_runtime_state();
+    audio_arbitrator().reset();
+    audio_session().reset();
+    audio_1s_supervisor().reset();
+    auto &rs_hw = runtime_state();
+    auto &p_hw = persisted_prefs();
+    p_hw = PersistedDevicePrefs{};
+    uint32_t eff = 0U;
+    PrefMask cm{};
+
+    // 1. Battery idle: Docked Only unplugged -> codecs standby, MWW off; plugged -> MWW on, codecs awake
+    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "Docked Only", cm, eff);
+    AudioHwSnapshot hw{};
+    hw.wifi_connected = true;
+    rs_hw.hw_usb_connected = false;
+    auto d = resolve_audio_hw_state(20000U, hw);
+    LATTER_CHECK(!d.speaker_path_on && d.dac_muted && !d.mww_should_run && d.codecs_standby && !d.mic_muted);
+    rs_hw.hw_usb_connected = true;
+    d = resolve_audio_hw_state(20000U, hw);
+    LATTER_CHECK(!d.speaker_path_on && d.dac_muted && d.mww_should_run && !d.codecs_standby);
+
+    // 2. Bedtime + bedtime_mute_wake_word on battery with Always On -> MWW paused AND codecs standby!
+    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "Always On", cm, eff);
+    rs_hw.hw_usb_connected = false;
+    p_hw.bedtime_active = true;
+    p_hw.bedtime_mute_wake_word = true;
+    d = resolve_audio_hw_state(21000U, hw);
+    LATTER_CHECK(!d.mww_should_run && d.codecs_standby);
+    p_hw.bedtime_active = false;
+    d = resolve_audio_hw_state(21000U, hw);
+    LATTER_CHECK(d.mww_should_run && !d.codecs_standby);
+
+    // 3. BUG-7 regression: local music playing -> inline dictation mutes speaker -> dictation ends -> music unmutes!
+    hw.mp_playing = true;
+    d = resolve_audio_hw_state(22000U, hw);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && !d.media_ducked && !d.mww_should_run && !d.codecs_standby);
+    start_remote_dictation(22100U);
+    (void)begin_dictation_session_state(DictationTarget::Remote, true, 22100U);
+    d = resolve_audio_hw_state(22100U, hw, kHwHintCaptureMute);
+    LATTER_CHECK(!d.speaker_path_on && d.dac_muted && d.media_ducked && !d.mww_should_run);
+    // step_1s also suppresses MWW during active dictation (BUG-5 fix)
+    AudioHwSnapshot dict_hw{};
+    dict_hw.wifi_connected = true;
+    dict_hw.mww_running = false;
+    (void)audio_1s_supervisor().step_1s(22200U, dict_hw);  // init_ww
+    LATTER_CHECK(!audio_1s_supervisor().step_1s(23200U, dict_hw).sync_ww);
+    // Finish dictation -> speaker path & DAC immediately recover for playing local music
+    (void)handle_va_stt_end_dictation("hello", 23300U);
+    d = resolve_audio_hw_state(23300U, hw);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && !d.media_ducked);
+    hw.mp_playing = false;
+
+    // 4. BUG-1 regression: screen-off while announcement or sound is active keeps speaker ON & codecs awake
+    rs_hw.nav.display_power_state = 2;
+    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "Disabled", cm, eff);
+    hw.mp_announcing = true;
+    d = resolve_audio_hw_state(24000U, hw);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && !d.codecs_standby && d.media_ducked);
+    hw.mp_announcing = false;
+
+    // 5. D-006: Alarm ringing preempts VA/dictation and ducks music with 50ms ramp
+    rs_hw.voice.active = true;
+    rs_hw.alarms.ringing = true;
+    d = resolve_audio_hw_state(25000U, hw);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked && d.duck_duration_ms == 50U);
+    rs_hw.alarms.ringing = false;
+    rs_hw.voice.active = false;
+
+    // 6. Multi-turn echo gate mutes mic & restores AudioSessionPhase::VaListening after SettleUnmute
+    rs_hw.voice.active = true;
+    audio_arbitrator().arm_echo_gate(26000U, 500U);
+    d = resolve_audio_hw_state(26050U, hw, kHwHintCaptureMute);
+    LATTER_CHECK(d.mic_muted && !d.speaker_path_on && d.dac_muted);
+    AudioArbitratorInputs a_in{};
+    (void)audio_arbitrator().step(26100U, a_in);
+    (void)audio_arbitrator().step(26250U, a_in);
+    LATTER_CHECK(audio_session().phase() == AudioSessionPhase::VaListening);
+    d = resolve_audio_hw_state(26300U, hw, kHwHintCaptureMute);
+    LATTER_CHECK(!d.mic_muted);
+    // Active VA TTS mutes mic to avoid self-triggering continue_conversation_
+    hw.mp_announcing = true;
+    d = resolve_audio_hw_state(26400U, hw);
+    LATTER_CHECK(d.mic_muted && d.speaker_path_on && !d.dac_muted);
+    hw.mp_announcing = false;
+    rs_hw.voice.active = false;
+
+    // 7. D-066: Doorbell live listen keeps speaker ON + ducks music; PTT mutes speaker
+    cam_call_active() = true;
+    cam_listen_active() = true;
+    d = resolve_audio_hw_state(27000U, hw);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked);
+    cam_intercom_ptt_active() = true;
+    d = resolve_audio_hw_state(27100U, hw, kHwHintCaptureMute);
+    LATTER_CHECK(!d.speaker_path_on && d.dac_muted);
+    cam_intercom_ptt_active() = false;
+    cam_listen_active() = false;
+    cam_call_active() = false;
+
+    // 8. dma_drain_mute holds DAC muted while speaker path remains enabled
+    hw.mp_playing = true;
+    audio_arbitrator().set_dma_drain_mute(true);
+    d = resolve_audio_hw_state(28000U, hw);
+    LATTER_CHECK(d.speaker_path_on && d.dac_muted);
+    audio_arbitrator().set_dma_drain_mute(false);
+    d = resolve_audio_hw_state(28100U, hw);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted);
+
+    // 9. Hibernation forces all audio actuators off
+    rs_hw.nav.is_hibernating = true;
+    d = resolve_audio_hw_state(29000U, hw);
+    LATTER_CHECK(!d.speaker_path_on && d.dac_muted && !d.mww_should_run && !d.mic_muted);
+    rs_hw.nav.is_hibernating = false;
+
+    // 10. begin_va_tts_response_state & finish_alarm_sound_state
+    rs_hw.nav.gui_page = PageId::WEATHER;
+    rs_hw.nav.display_power_state = 2;
+    p_hw.wake_screen_on_assist = true;
+    LATTER_CHECK(begin_va_tts_response_state(30000U, false));
+    LATTER_CHECK(rs_hw.voice.active && rs_hw.voice.tts_received && rs_hw.voice.return_page == PageId::WEATHER);
+    LATTER_CHECK(audio_session().phase() == AudioSessionPhase::VaSpeaking);
+    audio_session().preempt_for_alert(30100U);
+    LATTER_CHECK(audio_session().phase() == AudioSessionPhase::AlertRinging);
+    finish_alarm_sound_state(false);
+    LATTER_CHECK(audio_session().phase() == AudioSessionPhase::Idle);
+
+    reset_runtime_state();
+    audio_arbitrator().reset();
+    audio_session().reset();
+    audio_1s_supervisor().reset();
+  }
 }
 
 }  // namespace

@@ -69,3 +69,9 @@ script:
     then:
       - lambda: |-
           latter_core::hal_set_es8311_es7210_standby(id(bus_internal), standby, false);
+
+  - id: hal_latch_adc_csm
+    mode: restart
+    then:
+      - lambda: |-
+          latter_core::hal_latch_es7210_adc_csm(id(bus_internal), false);

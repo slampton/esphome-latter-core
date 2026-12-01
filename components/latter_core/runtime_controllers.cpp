@@ -741,6 +741,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     r.remote.remote_caps = rem.remote_caps;
     if (r.remote.dictation_active && (slot_changed || !remote_has_mic_slot(r))) {
       cancel_remote_dictation("", ctx.now_ms, r);
+      audio_arbitrator().cancel_echo_gate();
       r.voice.intercom_turn = false;
       r.audio.abort_va_now();
       r.audio.sync_wake_word();

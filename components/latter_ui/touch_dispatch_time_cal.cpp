@@ -183,18 +183,6 @@ void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
   latter_core::emit_calendar_fetch_window(s_iso, e_iso, lookahead);
 }
 
-void stop_calendar_dictation_if_active(DeviceRuntimeState &rs,
-                                       const UiTouchRuntime &rt,
-                                       uint32_t now_ms,
-                                       const char *msg) {
-  if (!cal_dictation_active(rs)) return;
-  cancel_calendar_dictation(msg, now_ms, rs);
-  rs.voice.intercom_turn = false;
-  rt.cmd(UiHostCmd::ABORT_VOICE_ASSISTANT);
-  rt.apply_power_policy();
-  rt.cmd(UiHostCmd::SYNC_WAKE_WORD_STATE);
-}
-
 }  // namespace touch_detail
 
 bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx*/, int /*ty*/,

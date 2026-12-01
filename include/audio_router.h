@@ -350,6 +350,9 @@ class AudioPathArbitrator {
   void cancel_announce_stall_check() noexcept;
   bool announce_stall_check_active() const noexcept { return stall_check_start_ms_ != 0U; }
 
+  void set_dma_drain_mute(bool v) noexcept { dma_drain_mute_ = v; }
+  bool dma_drain_mute_active() const noexcept { return dma_drain_mute_; }
+
   bool has_pending_work() const noexcept {
     return echo_stage_ != EchoGateStage::Inactive || idle_debounce_start_ms_ != 0U ||
            pause_settle_start_ms_ != 0U || stall_check_start_ms_ != 0U;
@@ -379,6 +382,7 @@ class AudioPathArbitrator {
   uint32_t pause_settle_start_ms_{0U};
   uint32_t explicit_pause_ms_{0U};
   uint32_t stall_check_start_ms_{0U};
+  bool dma_drain_mute_{false};
 };
 
 AudioPathArbitrator &audio_arbitrator() noexcept;
@@ -467,9 +471,49 @@ struct AudioHwSnapshot {
   bool media_mix_running{false};
   bool ann_mix_running{false};
   bool snd_mix_running{false};
+  bool sound_player_playing{false};
+  bool phys_spk_running{false};
+  bool phys_spk_buffered{false};
+  bool mic_running{false};
   bool speaker_enabled{false};
   bool wifi_connected{false};
 };
+
+inline constexpr int kHwHintNone = 0;
+inline constexpr int kHwHintCaptureMute = 1 << 0;   // VA / dictation / PTT capture starting
+inline constexpr int kHwHintForceSpeaker = 1 << 1;  // Playback / alert / SFX starting
+inline constexpr int kHwHintSfxVol = 1 << 2;        // Force alert/SFX DAC level before player starts
+inline constexpr int kHwHintVoiceVol = 1 << 3;      // Force voice DAC level before player announces
+inline constexpr int kHwHintSlowUnduck = 1 << 4;    // 1000 ms post-announcement un-duck ramp
+inline constexpr int kHwHintForceMute = 1 << 5;     // Explicit speaker mute (remote transfer / cancel)
+inline constexpr int kHwHintDmaMute = 1 << 6;       // Hold DAC muted while I2S DMA drains
+
+struct AudioHwDesiredState {
+  bool speaker_path_on{false};
+  bool dac_muted{true};
+  bool media_ducked{false};
+  uint16_t duck_duration_ms{100U};  // 50 alarm, 100 VA/ann, 200 normal un-duck, 1000 slow restore
+  bool mic_muted{false};
+  bool mww_should_run{false};
+  bool codecs_standby{false};
+  int volume_mode_hint{0};  // 0=auto, 1=voice, 2=sfx
+};
+
+struct AudioHwSyncScratch {
+  AudioHwDesiredState desired{};
+  uint8_t duck_cmd{0U};
+  int8_t last_ducked{-1};
+};
+
+inline AudioHwSyncScratch &audio_hw_sync_scratch() noexcept {
+  static AudioHwSyncScratch s{};
+  return s;
+}
+
+AudioHwSnapshot capture_audio_hw_snapshot() noexcept;
+AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
+                                           const AudioHwSnapshot &hw,
+                                           int hint_flags = kHwHintNone) noexcept;
 
 struct WakeWordCutoffs {
   uint8_t okay_nabu{237U};
@@ -501,6 +545,31 @@ class Audio1sSupervisorController {
 
 Audio1sSupervisorController &audio_1s_supervisor() noexcept;
 
+bool is_any_dictation_or_ptt_active() noexcept;
+bool should_pause_music_for_va(bool local_mp_playing) noexcept;
+
+struct VaListeningDictationOutcome {
+  bool handled{false};
+  bool sync_camera{false};
+};
+VaListeningDictationOutcome handle_va_listening_dictation_ui(uint32_t now_ms);
+bool handle_va_vad_dictation_ui(bool vad_start, uint32_t now_ms);
+
+struct DictationSttOutcome {
+  bool handled{false};
+  bool sync_camera{false};
+};
+DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint32_t now_ms);
+
+struct VaErrorOutcome {
+  bool was_dictation_or_ptt{false};
+  bool sync_camera{false};
+};
+VaErrorOutcome handle_va_error_state(uint32_t now_ms);
+bool handle_va_end_dictation_cleanup(uint32_t now_ms);
+bool begin_va_tts_response_state(uint32_t now_ms, bool panel_is_on) noexcept;
+void finish_alarm_sound_state(bool local_mp_playing) noexcept;
+
 bool begin_va_session_state(uint32_t now_ms, bool panel_is_on, bool mark_active) noexcept;
 bool finish_va_tts_drain_state() noexcept;
 bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept;
@@ -523,8 +592,14 @@ enum class DictationTarget : uint8_t {
 
 bool begin_dictation_session_state(DictationTarget target, bool va_ready, uint32_t now_ms);
 
+inline bool &audio_codecs_just_woke() noexcept {
+  static bool woke{false};
+  return woke;
+}
+
 #ifdef USE_I2C
 void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool has_es7210 = true);
+void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210 = true);
 void hal_power_down_audio_and_imu_for_hibernate(esphome::i2c::I2CBus *bus, bool has_imu, bool has_es7210 = true);
 #endif  // USE_I2C
 

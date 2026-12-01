@@ -33,12 +33,9 @@ image:
             latter_ui::mark_dirty_full();
             latter_ui::schedule_anim_disp_update(&id(disp1));
           }
-          rs.audio.sync_wake_word();
     on_error:
       - lambda: |-
-          auto &rs = latter_core::runtime_state();
-          rs.music.loaded_art_url = "";
-          rs.audio.sync_wake_word();
+          latter_core::runtime_state().music.loaded_art_url = "";
 
   - platform: online_image
     id: home_wallpaper_art
@@ -55,12 +52,9 @@ image:
             latter_ui::mark_dirty_full();
             latter_ui::schedule_disp_update(&id(disp1));
           }
-          rs.audio.sync_wake_word();
     on_error:
       - lambda: |-
-          auto &rs = latter_core::runtime_state();
-          rs.music.loaded_wallpaper_url = "";
-          rs.audio.sync_wake_word();
+          latter_core::runtime_state().music.loaded_wallpaper_url = "";
 
   - platform: online_image
     id: screensaver_photo_art
@@ -80,7 +74,6 @@ image:
             latter_ui::schedule_disp_update(&id(disp1));
           }
       - script.execute: release_hidden_screensaver_photo
-      - lambda: 'latter_core::runtime_state().audio.sync_wake_word();'
     on_error:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
@@ -91,7 +84,6 @@ image:
             latter_ui::mark_dirty_full();
             latter_ui::schedule_disp_update(&id(disp1));
           }
-          rs.audio.sync_wake_word();
 
   - platform: online_image
     id: camera_snapshot_art
@@ -113,7 +105,6 @@ image:
             latter_ui::schedule_disp_update(&id(disp1));
           }
       - script.execute: release_hidden_camera
-      - lambda: 'latter_core::runtime_state().audio.sync_wake_word();'
     on_error:
       - lambda: |-
           const uint32_t now_err_ms = millis();
@@ -123,7 +114,6 @@ image:
           auto &rs = latter_core::runtime_state();
           rs.alert.loaded_camera_url = "";
           rs.cameras.loaded_snapshot_entity.clear();
-          rs.audio.sync_wake_word();
 
 output:
   - platform: template

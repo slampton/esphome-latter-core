@@ -33,18 +33,6 @@ void do_select_active_area_latter() {
   latter_core::emit_set_active_area(runtime_state().area.active_area_id);
 }
 
-void stop_broadcast_dictation_if_active(DeviceRuntimeState &rs,
-                                        const UiTouchRuntime &rt,
-                                        uint32_t now_ms,
-                                        const char *msg) {
-  if (!broadcast_dictation_active(rs)) return;
-  cancel_broadcast_dictation(msg, now_ms, rs);
-  rs.voice.intercom_turn = false;
-  rt.cmd(UiHostCmd::ABORT_VOICE_ASSISTANT);
-  rt.apply_power_policy();
-  rt.cmd(UiHostCmd::SYNC_WAKE_WORD_STATE);
-}
-
 }  // namespace touch_detail
 
 void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *items, int count, int item_idx,
