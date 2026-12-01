@@ -940,6 +940,31 @@ using PsramCacheEvictorFn = void (*)() noexcept;
 bool register_psram_cache_evictor(PsramCacheEvictorFn fn, bool heavy = false) noexcept;
 void evict_heavy_psram_caches() noexcept;
 void evict_registered_psram_caches() noexcept;
+
+inline void prepare_online_art_psram_if_cold(bool already_loaded) noexcept {
+#if !LATTER_CHIP_P4
+  if (!already_loaded) {
+    art_canvas_drop_all();
+    evict_registered_psram_caches();
+  }
+#else
+  (void)already_loaded;
+#endif
+}
+
+inline void trim_psram_for_va_session() noexcept {
+#if !LATTER_CHIP_P4
+  if (psram_headroom_below(900U * 1024U, 512U * 1024U)) {
+    art_canvas_trim_to_one();
+  }
+  if (psram_headroom_below(640U * 1024U, 384U * 1024U)) {
+    art_canvas_drop_all();
+  }
+  if (psram_headroom_below(480U * 1024U, 256U * 1024U)) {
+    evict_registered_psram_caches();
+  }
+#endif
+}
 bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, int cx,
                                   bool is_standard, bool is_letterbox, bool apply_scrim,
                                   bool show_metadata, int dim_level = 0);

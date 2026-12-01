@@ -1239,11 +1239,8 @@ MediaIdleFinishActions apply_media_idle_finish_state(uint32_t now_ms) noexcept {
   audio_session().note_local_playback_stopped();
   MediaIdleFinishActions act{};
   act.codecs_standby = should_audio_codecs_standby(rs.hw_usb_connected, false);
-  if (rs.nav.display_power_state == 2 && !rs.hw_usb_connected) {
-    if (rs.nav.sleep_start_time == 0U) {
-      rs.nav.sleep_start_time = now_ms;
-    }
-  }
+  display_lifecycle().on_standby_idle_anchor(
+      now_ms, rs.nav.display_power_state, rs.hw_usb_connected, rs.nav.sleep_start_time);
   const auto &ac = area_ctx_state();
   if (rs.nav.display_power_state == 0 &&
       !ac.wallpaper_url.empty() &&

@@ -312,7 +312,6 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
           rs.stopwatch.running = true;
           rs.stopwatch.started_in_analog = false;
           rs.stopwatch.start_time_ms = now_ms - rs.stopwatch.elapsed_ms;
-          rs.nav.sleep_start_time = 0;
         } else {
           rs.stopwatch.running = false;
           rs.stopwatch.elapsed_ms = now_ms - rs.stopwatch.start_time_ms;

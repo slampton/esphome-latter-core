@@ -467,17 +467,11 @@ inline void sync_disp_poller_for_anim(DispT *disp, bool anim_active) {
   if (disp == nullptr) return;
   if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) {
     latter_core::anim_poller_suppressed() = false;
+    latter_core::sync_display_poller(disp);
     return;
   }
-  if (anim_active) {
-    if (!latter_core::anim_poller_suppressed()) {
-      latter_core::anim_poller_suppressed() = true;
-      disp->stop_poller();
-    }
-  } else if (latter_core::anim_poller_suppressed()) {
-    latter_core::anim_poller_suppressed() = false;
-    disp->start_poller();
-  }
+  latter_core::anim_poller_suppressed() = anim_active;
+  latter_core::sync_display_poller(disp);
 }
 
 template <typename DispT>

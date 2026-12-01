@@ -66,17 +66,7 @@ voice_assistant:
             rs.showcase.reel_active = false;
           }
           latter_core::log_audio_profile("VA_LISTEN_START");
-          #if !LATTER_CHIP_P4
-          if (latter_ui::psram_headroom_below(900U * 1024U, 512U * 1024U)) {
-            latter_ui::art_canvas_trim_to_one();
-          }
-          if (latter_ui::psram_headroom_below(640U * 1024U, 384U * 1024U)) {
-            latter_ui::art_canvas_drop_all();
-          }
-          if (latter_ui::psram_headroom_below(480U * 1024U, 256U * 1024U)) {
-            latter_ui::evict_registered_psram_caches();
-          }
-          #endif
+          latter_ui::trim_psram_for_va_session();
           id(apply_power_policy).execute();  // va.is_running(): full-throughput Wi-Fi while streaming
           if (!latter_core::is_any_dictation_or_ptt_active()) {
             rs.voice.intercom_turn = false;
@@ -118,16 +108,16 @@ voice_assistant:
           latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaListening);
           id(va_restore_display).stop();
           const bool wake_scr = latter_core::persisted_prefs().wake_screen_on_assist;
+          const bool panel_on = id(display_brightness).current_values.is_on();
           latter_core::va_display_restore().capture(
-              rs.nav.display_power_state, id(display_brightness).current_values.is_on(), millis(), false);
-          if (rs.nav.display_power_state != 0 && wake_scr) {
+              rs.nav.display_power_state, panel_on, millis(), false);
+          if ((rs.nav.display_power_state != 0 || !panel_on) && wake_scr) {
             latter_core::note_wake_reason(latter_core::WakeReason::VOICE);
             id(wake_to_active_state).execute();
           }
           rs.voice.status_text = "Listening...";
           ESP_LOGD("va", "Status: Listening...");
           if (rs.nav.display_power_state == 0 || wake_scr) {
-            id(display_brightness).turn_on().perform();
             latter_ui::schedule_disp_update(&id(disp1));
           }
   on_stt_vad_start:

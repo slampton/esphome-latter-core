@@ -89,21 +89,9 @@ interval:
           if (!now_bt.is_valid()) {
             now_bt = id(sntp_time).now();
           }
-          if (now_bt.is_valid()) {
-            const int bt_edge = latter_core::bedtime_schedule_tracker().evaluate_hour(
-                latter_core::persisted_prefs().bedtime_schedule,
-                latter_core::persisted_prefs().bedtime_start_hour,
-                latter_core::persisted_prefs().bedtime_end_hour,
-                now_bt.hour);
-            if (bt_edge >= 0 && (bt_edge == 1) != latter_core::persisted_prefs().bedtime_active) {
-              uint32_t bt_eff = 0U;
-              if (latter_core::record_local_pref_edit(
-                      latter_core::PrefKey::BEDTIME_ACTIVE, (bt_edge == 1) ? "1" : "0",
-                      now_1s_ms, bt_eff)) {
-                latter_core::device_prefs_state().last_effects |= bt_eff;
-                id(apply_device_prefs_effects).execute();
-              }
-            }
+          if (latter_core::reconcile_bedtime_schedule_hour(
+                  now_bt.is_valid(), now_bt.is_valid() ? now_bt.hour : 0, now_1s_ms)) {
+            id(apply_device_prefs_effects).execute();
           }
           // 11. 1 s Power & DisplayLifecycle supervisor: forgotten games/tools/cameras,
           // Return-to-Home idle check, DisplayLifecycleController, and battery hibernate descent.
@@ -305,7 +293,6 @@ script:
             }
           };
           static int8_t ss_anim_on = -1;
-          static int8_t ss_static_on = -1;
           const std::string_view eff_ss_style = latter_core::effective_screensaver_style_cstr(prefs, rs, now_p);
           const bool want_ss_anim = (rs.nav.display_power_state == 1) &&
                                     !eff_ss_style.empty() &&
@@ -314,13 +301,8 @@ script:
           gate(id(screensaver_anim_tick), want_ss_anim, ss_anim_on);
           const bool want_ss_static = !want_ss_anim && (rs.nav.display_power_state == 1);
           if (want_ss_static) {
-            const bool was_suppressed = latter_core::anim_poller_suppressed();
             latter_ui::sync_disp_poller_for_anim(&id(disp1), false);
-            if (ss_static_on != 1 && !was_suppressed) {
-              id(disp1).start_poller();
-            }
           }
-          ss_static_on = want_ss_static ? 1 : 0;
           // ui_anim_tick (20 ms) self-stops when no active animation is running; stop immediately when
           // leaving active display (unless VA is busy) and start whenever VA or active-screen animation needs it.
           if (va_busy || sc_va_preview_p) {

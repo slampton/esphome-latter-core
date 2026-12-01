@@ -361,9 +361,6 @@ media_player:
                       rs, latter_core::media_state(), latter_core::persisted_prefs(), now_play_ms,
                       latter_ui::ui::pin_pad_state().open, id(album_art).get_width(),
                       /*is_local_play_event=*/true, latter_ui::touch_gesture().last_touch_ms);
-                  if (ao.opened) {
-                    rs.nav.sleep_start_time = 0;
-                  }
                   if (ao.wake_from_screensaver) {
                     latter_core::note_wake_reason(latter_core::WakeReason::MEDIA);
                     id(wake_to_active_state).execute();

@@ -1239,8 +1239,7 @@ void apply_api_ha_connected_state(uint32_t now_ms) {
   link_state().last_ha_connect_ms = (now_ms == 0U) ? 1U : now_ms;
   r.alert.last_seen_alert_id = -1;
   if (!was_connected) {
-    r.nav.last_pub_display_power_state = -1;
-    r.nav.last_pub_display_bri_pct = -1;
+    invalidate_published_display_state(r);
   }
 }
 
@@ -1287,8 +1286,7 @@ bool apply_remote_screen_brightness_cmd(std::string_view sv_cmd,
   } else {
     r.nav.ambient_bri_override_pct = static_cast<int8_t>(pct);
   }
-  r.nav.last_pub_display_power_state = -1;
-  r.nav.last_pub_display_bri_pct = -1;
+  invalidate_published_display_state(r);
   out_need_wake = (r.nav.display_power_state != 0) || !panel_is_on;
   return true;
 }

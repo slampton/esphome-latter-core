@@ -39,9 +39,10 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
   } else if (sv_cmd == "find_my") {
     out.toggle_find_my = true;
   } else if (sv_cmd == "activate_screensaver") {
+    invalidate_published_display_state(r);
     out.activate_screensaver = true;
   } else if (sv_cmd == "deactivate_screensaver") {
-    r.nav.last_pub_display_power_state = -1;
+    invalidate_published_display_state(r);
     if (r.nav.display_power_state != 0) {
       note_wake_reason(WakeReason::NOTIFY);
       out.wake_to_active = true;
@@ -49,7 +50,7 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
       out.publish_display_state = true;
     }
   } else if (sv_cmd == "wake_screen") {
-    r.nav.last_pub_display_power_state = -1;
+    invalidate_published_display_state(r);
     if (r.nav.display_power_state != 0 || !panel_is_on) {
       note_wake_reason(WakeReason::NOTIFY);
       out.wake_to_active = true;
@@ -58,7 +59,7 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
       out.publish_display_state = true;
     }
   } else if (sv_cmd == "screen_off") {
-    r.nav.last_pub_display_power_state = -1;
+    invalidate_published_display_state(r);
     out.turn_screen_off = true;
   } else if (sv_cmd.starts_with("set_screen_bri:")) {
     bool need_wake = false;
@@ -99,8 +100,7 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
     out.ble_prof_log_val = false;
     out.publish_device_telemetry = true;
   } else if (sv_cmd == "request_telemetry") {
-    r.nav.last_pub_display_power_state = -1;
-    r.nav.last_pub_display_bri_pct = -1;
+    invalidate_published_display_state(r);
     out.publish_device_telemetry = true;
     out.publish_display_state = true;
   } else if (sv_cmd == "trigger_va") {
@@ -295,15 +295,19 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
                                                        float cur_panel_bri) {
   DisplayBrightnessPlan plan{};
   auto &rs = runtime_state();
-  if (rs.nav.display_power_state == 0 && rs.nav.standby_entered_ms != 0U) {
-    note_wake_from_standby(now_ms);
-  } else if (rs.nav.display_power_state == 1 && rs.nav.standby_entered_ms == 0U) {
-    rs.nav.standby_entered_ms = (now_ms != 0U) ? now_ms : 1U;
-  }
   const auto &prefs = persisted_prefs();
   const auto &ac = area_ctx_state();
   const bool smooth_ramp = rs.nav.ambient_bri_ramp_pending;
   rs.nav.ambient_bri_ramp_pending = false;
+  if (rs.nav.ota_in_progress) {
+    constexpr float kOtaPanelBri = 0.90f;
+    if (!cur_panel_on || std::fabs(cur_panel_bri - kOtaPanelBri) >= 0.005f) {
+      plan.apply_call = true;
+      plan.target_bri = kOtaPanelBri;
+      plan.transition_ms = 0U;
+    }
+    return plan;
+  }
   const auto bri_tgt = resolve_active_brightness_target(
       prefs, weather_state().sun_state, time_valid, time_valid ? hour : 12,
       ac.area_ambient_pct, rs.nav.ambient_bri_override_pct);
@@ -322,6 +326,29 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
     }
   }
   return plan;
+}
+
+bool reconcile_bedtime_schedule_hour(bool time_valid,
+                                     int hour,
+                                     uint32_t now_ms,
+                                     bool queue_prefs_effects) {
+  if (!time_valid) return false;
+  const auto &p = persisted_prefs();
+  const int bt_edge = bedtime_schedule_tracker().evaluate_hour(
+      p.bedtime_schedule, p.bedtime_start_hour, p.bedtime_end_hour, hour);
+  if (bt_edge < 0 || (bt_edge == 1) == p.bedtime_active) {
+    return false;
+  }
+  uint32_t bt_eff = 0U;
+  if (!record_local_pref_edit(
+          PrefKey::BEDTIME_ACTIVE, (bt_edge == 1) ? "1" : "0", now_ms, bt_eff)) {
+    return false;
+  }
+  if (queue_prefs_effects) {
+    device_prefs_state().last_effects |= bt_eff;
+    return true;
+  }
+  return false;
 }
 
 bool publish_display_state_if_changed(bool time_valid, int hour) {

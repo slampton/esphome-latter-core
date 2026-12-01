@@ -545,7 +545,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       else if (route_id == RouteId::TOOLS_DICE) sub = ToolsSubpage::DICE;
       else if (route_id == RouteId::TOOLS_COIN_FLIP) sub = ToolsSubpage::COIN_FLIP;
       rs.nav.tools_subpage = sub;
-      if (sub == ToolsSubpage::FLASHLIGHT) rt.cmd(UiHostCmd::FLASHLIGHT_FULL_BRIGHTNESS);
+      if (sub == ToolsSubpage::FLASHLIGHT) rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
       else if (sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
       rt.apply_power_policy();
       mark_dirty_full();

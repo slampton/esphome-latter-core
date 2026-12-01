@@ -37,12 +37,10 @@ esphome:
                 +[](uint32_t now_ms) { latter_core::pm_wake_grace_arm(now_ms); },
                 &latter_core::pm_wake_loop_from_isr);
             latter_core::hal_release_pwr_key_wake_pad();
-            rs.nav.sleep_start_time = millis();
-            rs.nav.standby_entered_ms = 0;
+            latter_core::display_lifecycle().on_boot_active(
+                millis(), rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
             rs.nav.wake_greeting_pending = true;
-            latter_core::last_screen_wake_ms() = rs.nav.sleep_start_time;
             rs.nav.is_hibernating = false;
-            rs.nav.display_power_state = 0; // ACTIVE
             rs.music.active_speaker_name = "${friendly_name}";
             rs.music_slots()[0].name = "${friendly_name}";
 
@@ -79,16 +77,8 @@ esphome:
               if (!now_boot.is_valid()) {
                 now_boot = id(sntp_time).now();
               }
-              if (now_boot.is_valid()) {
-                const auto &p_bt = latter_core::persisted_prefs();
-                const int bt_edge = latter_core::bedtime_schedule_tracker().evaluate_hour(
-                    p_bt.bedtime_schedule, p_bt.bedtime_start_hour, p_bt.bedtime_end_hour, now_boot.hour);
-                if (bt_edge >= 0 && (bt_edge == 1) != p_bt.bedtime_active) {
-                  uint32_t bt_eff = 0U;
-                  (void)latter_core::record_local_pref_edit(
-                      latter_core::PrefKey::BEDTIME_ACTIVE, (bt_edge == 1) ? "1" : "0", millis(), bt_eff);
-                }
-              }
+              (void)latter_core::reconcile_bedtime_schedule_hour(
+                  now_boot.is_valid(), now_boot.is_valid() ? now_boot.hour : 0, millis(), false);
               if (latter_core::persisted_prefs().bedtime_active) {
                 rs.nav.wake_greeting_pending = false;
               }
@@ -216,9 +206,10 @@ api:
         - logger.log:
             level: WARN
             format: "Reset to defaults requested by Latter: erasing saved settings and rebooting"
-        - light.turn_off: display_brightness
-        - component.update: disp1
-        - delay: 100ms
+        - script.execute:
+            id: panel_prepare_power_down
+            update_lifecycle: false
+            wait_dcs_sleep: true
         - button.press: internal_factory_reset
 
     - action: latter_set_beacon_uuid
@@ -451,9 +442,10 @@ button:
           latter_core::flush_persisted_prefs_if_dirty();
           latter_core::save_hibernate_snapshot();
           latter_core::hal_rtc_sync_from_system_clock(id(bus_internal));
-      - light.turn_off: display_brightness
-      - component.update: disp1
-      - delay: 150ms
+      - script.execute:
+          id: panel_prepare_power_down
+          update_lifecycle: false
+          wait_dcs_sleep: true
       - lambda: 'latter_core::hal_touch_prepare_for_restart();'
       - delay: 20ms
       - button.press: internal_restart
@@ -573,26 +565,23 @@ script:
   - id: ota_on_begin
     mode: restart
     then:
-      - light.turn_on: display_brightness
       - lambda: |-
           auto &rs = latter_core::runtime_state();
+          latter_core::reset_transient_display_ui_state(rs);
           latter_core::video_client().stop();
           latter_ui::release_art(id(remote_album_art));
           latter_ui::release_art(id(home_wallpaper_art));
-          id(fetch_screensaver_photo_now).stop();
-          id(fetch_screensaver_photo_debounced).stop();
-          latter_ui::release_art(id(screensaver_photo_art));
+          id(release_screensaver_photo_art).execute();
           latter_ui::release_art(id(camera_snapshot_art));
           latter_ui::art_canvas_drop_all();
           latter_ui::evict_registered_psram_caches();
           rs.music.loaded_art_url = "";
           rs.music.loaded_wallpaper_url = "";
-          rs.music.loaded_screensaver_photo_url = "";
-          rs.music.screensaver_photo_failed = false;
           rs.alert.loaded_camera_url = "";
           latter_core::flush_persisted_prefs_if_dirty();
           latter_core::save_hibernate_snapshot();
           latter_core::handle_ota_begin(&id(disp1), rs);
+      - script.execute: sync_display_brightness
       - script.execute: apply_power_policy
       - component.update: disp1
 
@@ -613,18 +602,9 @@ script:
           if (!now_ts.is_valid()) {
             now_ts = id(sntp_time).now();
           }
-          if (now_ts.is_valid()) {
-            const auto &p_bt = latter_core::persisted_prefs();
-            const int bt_edge = latter_core::bedtime_schedule_tracker().evaluate_hour(
-                p_bt.bedtime_schedule, p_bt.bedtime_start_hour, p_bt.bedtime_end_hour, now_ts.hour);
-            if (bt_edge >= 0 && (bt_edge == 1) != p_bt.bedtime_active) {
-              uint32_t bt_eff = 0U;
-              if (latter_core::record_local_pref_edit(
-                      latter_core::PrefKey::BEDTIME_ACTIVE, (bt_edge == 1) ? "1" : "0", millis(), bt_eff)) {
-                latter_core::device_prefs_state().last_effects |= bt_eff;
-                id(apply_device_prefs_effects).execute();
-              }
-            }
+          if (latter_core::reconcile_bedtime_schedule_hour(
+                  now_ts.is_valid(), now_ts.is_valid() ? now_ts.hour : 0, millis())) {
+            id(apply_device_prefs_effects).execute();
           }
           auto &n = latter_core::runtime_state().nav;
           n.ambient_bri_ramp_pending = (n.display_power_state == 0);

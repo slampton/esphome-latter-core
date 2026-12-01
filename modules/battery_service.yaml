@@ -79,13 +79,22 @@ esphome:
               if (s.nav.display_power_state == 0) {
                 latter_core::display_lifecycle().note_activity(millis());
               }
-              // If unplugged while Docked Screensaver is running, transition immediately to Screen Off
-              // so the screensaver never stays awake draining the battery.
+              // Re-evaluate screensaver eligibility on USB unplug (honors Always vs Docked Only vs Bedtime).
               if (!vbus && s.nav.display_power_state == 1) {
-                id(turn_screen_off).execute();
+                const auto &p_usb = latter_core::persisted_prefs();
+                const uint32_t now_usb_ms = millis();
+                const auto usb_plan = latter_core::plan_standby_transition(
+                    latter_core::StandbyTrigger::UsbUnplug, LATTER_IS_STATIONARY != 0, false,
+                    p_usb.screensaver_mode, p_usb.bedtime_active,
+                    latter_core::pref_bedtime_display_cstr(p_usb),
+                    latter_core::effective_screensaver_style_cstr(p_usb, s, now_usb_ms));
+                if (usb_plan.outcome == latter_core::StandbyOutcome::TurnScreenOff) {
+                  id(turn_screen_off).execute();
+                }
               } else if (s.nav.display_power_state == 2) {
                 if (!vbus) {
-                  s.nav.sleep_start_time = millis();
+                  latter_core::display_lifecycle().on_usb_unplugged_standby(
+                      millis(), s.nav.display_power_state, s.nav.sleep_start_time);
                   s.audio.usb_unplugged_screen_off();
                 }
                 s.audio.sync_wake_word();
@@ -329,8 +338,6 @@ script:
               rs.stopwatch.running = true;
               rs.stopwatch.started_in_analog = (rs.nav.gui_page == latter_core::PageId::TOOLS);
               rs.stopwatch.start_time_ms = millis() - rs.stopwatch.elapsed_ms;
-              rs.nav.sleep_start_time = 0;
-              id(display_brightness).turn_on().perform();
               latter_core::ensure_ui_anim_poller(id(ui_anim_tick));
             } else {
               rs.stopwatch.running = false;

@@ -21,6 +21,11 @@
 #include "state/state_weather_cal.h"
 #include "state/state_time_alarms.h"
 #include "state/state_alerts_intercom.h"
+#if __has_include("hal_display_lifecycle.h")
+#include "hal_display_lifecycle.h"
+#else
+#include "../hal_display_lifecycle.h"
+#endif
 
 #include <cmath>
 
@@ -371,13 +376,21 @@ inline bool &ui_dirty_full() noexcept {
 
 inline void note_wake_from_standby(uint32_t now_ms) {
   auto &nav = runtime_state().nav;
-  const uint32_t start_ms = (nav.sleep_start_time != 0) ? nav.sleep_start_time : nav.standby_entered_ms;
-  nav.standby_entered_ms = 0;
-  if (persisted_prefs().wake_greeting &&
-      start_ms != 0 &&
-      static_cast<uint32_t>(now_ms - start_ms) >= kStandbyGreetingIdleMs) {
-    nav.wake_greeting_pending = true;
-  }
+  const auto &prefs = persisted_prefs();
+  DisplayLifecycleController::resolve_standby_wake_greeting(
+      now_ms, nav.sleep_start_time, nav.standby_entered_ms,
+      prefs.wake_greeting && !prefs.bedtime_active, nav.wake_greeting_pending);
+}
+
+inline void invalidate_published_display_state(DeviceRuntimeState &rs = runtime_state()) noexcept {
+  rs.nav.last_pub_display_power_state = -1;
+  rs.nav.last_pub_display_bri_pct = -1;
+}
+
+inline void reset_transient_display_ui_state(DeviceRuntimeState &rs = runtime_state()) noexcept {
+  rs.nav.quick_actions_open = false;
+  rs.nav.settings_pin_unlocked = false;
+  rs.nav.pending_settings_route = RouteId::NONE;
 }
 
 
@@ -1408,6 +1421,8 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
                                                        float cur_panel_bri);
 
 bool publish_display_state_if_changed(bool time_valid, int hour);
+bool reconcile_bedtime_schedule_hour(bool time_valid, int hour, uint32_t now_ms,
+                                     bool queue_prefs_effects = true);
 bool dismiss_active_alert_banner(uint32_t now_ms);
 void commit_menu_scroll_target();
 

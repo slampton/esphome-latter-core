@@ -125,8 +125,57 @@ inline bool &speaker_volume_boot_synced() {
 }
 
 // ==============================================================================
-// Unified OTA Firmware Update Display & Poller Lifecycle Helpers
+// Unified Display Poller, Panel Cut-Off & OTA Lifecycle Helpers
 // ==============================================================================
+template <typename DispT>
+  requires(!std::is_pointer_v<DispT>)
+inline void sync_display_poller(DispT *disp, bool force = false) {
+  if (disp == nullptr) return;
+  auto &dl = display_lifecycle();
+  const bool want = dl.want_disp_poller();
+  if (!force && dl.disp_poller_running == want) return;
+  dl.disp_poller_running = want;
+  if (want) {
+    disp->start_poller();
+  } else {
+    disp->stop_poller();
+  }
+}
+
+template <typename DispT>
+inline void sync_display_poller(DispT *const *disp_ptr, bool force = false) {
+  if (disp_ptr != nullptr) sync_display_poller(*disp_ptr, force);
+}
+
+template <typename DispT>
+  requires(!std::is_pointer_v<DispT>)
+inline void hal_panel_cut_off(DispT *disp, bool wait_dcs_sleep = false) {
+  if (disp == nullptr) return;
+#if defined(USE_ESP32) && defined(LATTER_PANEL_DCS_SLEEP) && LATTER_PANEL_DCS_SLEEP
+  const bool was_not_asleep = (panel_dcs_state().phase != PanelDcsState::ASLEEP);
+#else
+  const bool was_not_asleep = false;
+#endif
+  hal_set_display_brightness_f(disp, 0.0f);
+  if (wait_dcs_sleep) {
+    hal_panel_dcs_flush(disp);
+#if defined(USE_ESP32) && defined(LATTER_PANEL_DCS_SLEEP) && LATTER_PANEL_DCS_SLEEP
+    if (was_not_asleep) {
+      esphome::delay(kPanelDcsSlpoutMs);
+    }
+#else
+    (void)was_not_asleep;
+#endif
+  } else {
+    (void)was_not_asleep;
+  }
+}
+
+template <typename DispT>
+inline void hal_panel_cut_off(DispT *const *disp_ptr, bool wait_dcs_sleep = false) {
+  if (disp_ptr != nullptr) hal_panel_cut_off(*disp_ptr, wait_dcs_sleep);
+}
+
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void handle_ota_begin(DispT *disp, bool &ota_in_progress, int &ota_progress_pct,
@@ -137,8 +186,8 @@ inline void handle_ota_begin(DispT *disp, bool &ota_in_progress, int &ota_progre
   ota_progress_pct = 0;
   display_lifecycle().on_ota_begin(display_power_state, sleep_start_time);
   if (disp != nullptr) {
-    disp->stop_poller();
-    hal_set_display_brightness(disp, 230);
+    sync_display_poller(disp, /*force=*/true);
+    hal_set_display_brightness_f(disp, 0.90f);
     hal_panel_dcs_flush(disp);
   }
 }
@@ -198,9 +247,9 @@ inline void handle_ota_end(DispT *disp, bool &ota_in_progress, int &ota_progress
   display_lifecycle().on_ota_end(hal_millis_now());
   if (disp != nullptr) {
     disp->update();
-    disp->start_poller();
-    hal_set_display_brightness(disp, 0);
-    hal_panel_dcs_flush(disp);
+    display_lifecycle().poller_held = true;
+    sync_display_poller(disp, /*force=*/true);
+    hal_panel_cut_off(disp, /*wait_dcs_sleep=*/true);
   }
   ota_in_progress = false;
   stall_guard_pause(false);
@@ -235,7 +284,7 @@ inline void handle_ota_error(DispT *disp, bool &ota_in_progress, int &ota_progre
   stall_guard_pause(false);
   wifi_power_ota_end();
   if (disp != nullptr) {
-    disp->start_poller();
+    sync_display_poller(disp, /*force=*/true);
     disp->update();
   }
 }
@@ -255,8 +304,7 @@ inline void handle_ota_error(DispT *const *disp_ptr, bool &ota_in_progress, int 
 template <typename DispT>
 inline void handle_ota_error(DispT *disp_or_ptr, uint32_t now_m, DeviceRuntimeState &rt = runtime_state()) {
   rt.alert.priority_level = AlertPriority::Normal;
-  rt.nav.display_power_state = 0;
-  rt.nav.sleep_start_time = now_m;
+  display_lifecycle().on_ota_end(now_m, rt.nav.display_power_state, rt.nav.sleep_start_time);
   handle_ota_error(disp_or_ptr, rt.nav.ota_in_progress, rt.nav.ota_progress_pct,
                    rt.alert.active, rt.alert.title, rt.alert.message,
                    rt.alert.priority, rt.alert.duration_ms, rt.alert.start_ms, now_m);

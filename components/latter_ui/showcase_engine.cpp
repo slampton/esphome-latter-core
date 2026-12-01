@@ -492,7 +492,7 @@ DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms) {
     } else {
       eff.refresh_screensaver_in_place = true;
       if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) == "Photo Frame") {
-        rs.nav.standby_entered_ms = (now_ms != 0U) ? now_ms : 1U;
+        display_lifecycle().refresh_standby_entered_ms(now_ms, rs.nav.standby_entered_ms);
         if (!area_ctx_state().screensaver_photo_url.empty()) {
           rs.music.screensaver_photo_failed = false;
           eff.fetch_screensaver_photo = true;
@@ -698,7 +698,7 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     if (rs.nav.display_power_state == 1) {
       eff.refresh_screensaver_in_place = true;
       if (is_photo) {
-        rs.nav.standby_entered_ms = (now_ms != 0U) ? now_ms : 1U;
+        display_lifecycle().refresh_standby_entered_ms(now_ms, rs.nav.standby_entered_ms);
       }
     } else {
       display_lifecycle().on_enter_screensaver(

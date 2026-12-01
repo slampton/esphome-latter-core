@@ -377,17 +377,7 @@ script:
     mode: restart
     then:
       - lambda: |-
-          #if !LATTER_CHIP_P4
-          if (latter_ui::psram_headroom_below(900U * 1024U, 512U * 1024U)) {
-            latter_ui::art_canvas_trim_to_one();
-          }
-          if (latter_ui::psram_headroom_below(640U * 1024U, 384U * 1024U)) {
-            latter_ui::art_canvas_drop_all();
-          }
-          if (latter_ui::psram_headroom_below(480U * 1024U, 256U * 1024U)) {
-            latter_ui::evict_registered_psram_caches();
-          }
-          #endif
+          latter_ui::trim_psram_for_va_session();
           if (latter_core::begin_va_tts_response_state(
                   millis(), id(display_brightness).current_values.is_on())) {
             id(va_restore_display).stop();

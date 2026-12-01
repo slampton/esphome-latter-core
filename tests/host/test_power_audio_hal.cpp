@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "../../include/esphome_bridge.h"
 #include "../../include/hal_imu_qmi8658.h"
 
 namespace latter_test {
@@ -301,7 +302,9 @@ void test_battery_model_and_power_policy() {
   const std::string axp_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
   LATTER_CHECK(axp_yaml.find("latter_core::kBattCapacityMah") != std::string::npos);
   const std::string va_yaml = read_repo_file("../../modules/voice_assistant.yaml");
-  LATTER_CHECK(va_yaml.find("art_canvas_drop_all()") != std::string::npos);
+  const std::string gfx_h = read_repo_file("../../include/ui_gfx.h");
+  LATTER_CHECK(va_yaml.find("trim_psram_for_va_session()") != std::string::npos);
+  LATTER_CHECK(gfx_h.find("art_canvas_drop_all()") != std::string::npos);
   LATTER_CHECK(timers_yaml.find("art_canvas_drop_all()") != std::string::npos);
   LATTER_CHECK(latter_core::kWeakLinkEnterDbm == -78);
   LATTER_CHECK(latter_core::kWeakLinkClearDbm == -74);
@@ -695,8 +698,12 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   LATTER_CHECK(latter_core::weather_state().sun_state.empty());
 
   const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
+  const std::string pwr_pol_yaml = read_repo_file("../../modules/power_policy.yaml");
   LATTER_CHECK(sys_core_yaml.find("latter_core::save_hibernate_snapshot();") != std::string::npos);
-  LATTER_CHECK(sys_core_yaml.find("bedtime_schedule_tracker().evaluate_hour(") != std::string::npos);
+  LATTER_CHECK(sys_core_yaml.find("reconcile_bedtime_schedule_hour(") != std::string::npos);
+  LATTER_CHECK(pwr_pol_yaml.find("reconcile_bedtime_schedule_hour(") != std::string::npos);
+  LATTER_CHECK(sys_core_yaml.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
+  LATTER_CHECK(pwr_pol_yaml.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
 
   // HibernateSnapshot v4: cold-boot Remote & Cameras dock hydration, offline re-hibernate
   // preservation, live override, hash-deduped writes, and debounced flush.
@@ -1167,6 +1174,223 @@ void test_display_lifecycle_controller() {
   dl.on_ota_end(1910000U);
   LATTER_CHECK(dl.state == DisplayPowerState::Active && !disp_poller_held());
   dl.reset();
+
+  // Wave 2: Single-owner standby transition planner truth-table matrix
+  {
+    // Bug #1 (D-096): Stationary + screensaver_mode=Never + Daytime Idle -> TurnScreenOff
+    constexpr auto p_stat_idle = plan_standby_transition(
+        StandbyTrigger::Idle, /*is_stationary=*/true, /*usb_connected=*/true,
+        /*screensaver_mode=*/2U, /*bedtime_active=*/false, "Screen Off", "Ambient Clock");
+    static_assert(p_stat_idle.outcome == StandbyOutcome::TurnScreenOff);
+
+    // Stationary + DockedOnly + Daytime Idle -> EnterScreensaver
+    constexpr auto p_stat_docked = plan_standby_transition(
+        StandbyTrigger::Idle, true, true, 0U, false, "Screen Off", "Photo Frame");
+    static_assert(p_stat_docked.outcome == StandbyOutcome::EnterScreensaver && !p_stat_docked.clear_non_photo_art);
+
+    // Bug #2 (D-067): Portable battery + screensaver_mode=Always + Daytime UsbUnplug -> KeepCurrent
+    constexpr auto p_usb_always = plan_standby_transition(
+        StandbyTrigger::UsbUnplug, false, false, 1U, false, "Screen Off", "Aurora");
+    static_assert(p_usb_always.outcome == StandbyOutcome::KeepCurrent);
+
+    // Portable battery + DockedOnly + UsbUnplug -> TurnScreenOff
+    constexpr auto p_usb_docked = plan_standby_transition(
+        StandbyTrigger::UsbUnplug, false, false, 0U, false, "Screen Off", "Aurora");
+    static_assert(p_usb_docked.outcome == StandbyOutcome::TurnScreenOff);
+
+    // Portable battery + Always + Bedtime (Ambient Clock) + UsbUnplug -> TurnScreenOff
+    constexpr auto p_usb_bt = plan_standby_transition(
+        StandbyTrigger::UsbUnplug, false, false, 1U, true, "Ambient Clock", "Ambient Clock");
+    static_assert(p_usb_bt.outcome == StandbyOutcome::TurnScreenOff);
+
+    // Decision #1: Portable battery + Bedtime (Ambient Clock) + Manual -> TurnScreenOff
+    constexpr auto p_man_bt_batt = plan_standby_transition(
+        StandbyTrigger::Manual, false, false, 1U, true, "Ambient Clock", "Ambient Clock");
+    static_assert(p_man_bt_batt.outcome == StandbyOutcome::TurnScreenOff);
+
+    // Docked / Stationary + Bedtime (Ambient Clock) + Manual/Idle -> EnterScreensaver & clear non-photo art
+    constexpr auto p_man_bt_dock = plan_standby_transition(
+        StandbyTrigger::Manual, false, true, 0U, true, "Ambient Clock", "Ambient Clock");
+    static_assert(p_man_bt_dock.outcome == StandbyOutcome::EnterScreensaver && p_man_bt_dock.clear_non_photo_art);
+    constexpr auto p_idle_bt_stat = plan_standby_transition(
+        StandbyTrigger::Idle, true, true, 2U, true, "Ambient Clock", "Ambient Clock");
+    static_assert(p_idle_bt_stat.outcome == StandbyOutcome::EnterScreensaver && p_idle_bt_stat.clear_non_photo_art);
+
+    // D-077: Showcase filming override enters screensaver even during Bedtime Screen Off on battery
+    constexpr auto p_sc_bt = plan_standby_transition(
+        StandbyTrigger::Showcase, false, false, 2U, true, "Screen Off", "Aurora", true);
+    static_assert(p_sc_bt.outcome == StandbyOutcome::EnterScreensaver && p_sc_bt.clear_non_photo_art);
+
+    // Photo Frame vs non-Photo Frame clear_non_photo_art accuracy
+    constexpr auto p_man_pf = plan_standby_transition(
+        StandbyTrigger::Manual, true, true, 2U, false, "Screen Off", "Photo Frame");
+    static_assert(p_man_pf.outcome == StandbyOutcome::EnterScreensaver && !p_man_pf.clear_non_photo_art);
+    constexpr auto p_man_clk = plan_standby_transition(
+        StandbyTrigger::Manual, true, true, 2U, false, "Screen Off", "Ambient Clock");
+    static_assert(p_man_clk.outcome == StandbyOutcome::EnterScreensaver && p_man_clk.clear_non_photo_art);
+  }
+
+  // Wave 2: Bug #3 (activate_screensaver invalidates published display state) & Bug #4 (brightness purity & Bedtime greeting)
+  {
+    reset_runtime_state();
+    persisted_prefs() = PersistedDevicePrefs{};
+    auto &rs_w2 = runtime_state();
+    auto &p_w2 = persisted_prefs();
+    link_state().ha_connected = true;
+    rs_w2.nav.display_power_state = 2;
+    rs_w2.nav.last_pub_display_power_state = 2;
+    rs_w2.nav.last_pub_display_bri_pct = 80;
+    const auto cmd_act = evaluate_device_command("activate_screensaver", 5000U, false, false, "Desk", 480, 480);
+    LATTER_CHECK(cmd_act.activate_screensaver);
+    LATTER_CHECK(rs_w2.nav.last_pub_display_power_state == -1 && rs_w2.nav.last_pub_display_bri_pct == -1);
+    LATTER_CHECK(publish_display_state_if_changed(true, 12));
+    link_state().ha_connected = false;
+
+    // Brightness sync is pure wrt lifecycle timestamps (never mutates standby_entered_ms or wake_greeting_pending)
+    p_w2.wake_greeting = true;
+    p_w2.bedtime_active = false;
+    rs_w2.nav.display_power_state = 0;
+    rs_w2.nav.standby_entered_ms = 1000U;
+    rs_w2.nav.wake_greeting_pending = false;
+    (void)evaluate_display_brightness_sync(1000U + kStandbyGreetingIdleMs + 5000U, true, 12, false, true, 0.5f);
+    LATTER_CHECK(rs_w2.nav.standby_entered_ms == 1000U);
+    LATTER_CHECK(!rs_w2.nav.wake_greeting_pending);
+
+    // OTA in progress resolves to 0.90f and Tools/Flashlight resolves to 1.00f
+    rs_w2.nav.ota_in_progress = true;
+    const auto ota_bri = evaluate_display_brightness_sync(5000U, true, 12, false, false, 0.0f);
+    LATTER_CHECK(ota_bri.apply_call && std::fabs(ota_bri.target_bri - 0.90f) < 0.001f);
+    rs_w2.nav.ota_in_progress = false;
+    rs_w2.nav.gui_page = PageId::TOOLS;
+    rs_w2.nav.tools_subpage = ToolsSubpage::FLASHLIGHT;
+    const auto fl_bri = evaluate_display_brightness_sync(5000U, true, 12, false, true, 0.5f);
+    LATTER_CHECK(fl_bri.apply_call && std::fabs(fl_bri.target_bri - 1.00f) < 0.001f);
+
+    // Bedtime suppresses wake_greeting in BOTH note_wake_from_standby and on_wake_active
+    p_w2.wake_greeting = true;
+    p_w2.bedtime_active = true;
+    rs_w2.nav.sleep_start_time = 1000U;
+    rs_w2.nav.standby_entered_ms = 1000U;
+    rs_w2.nav.wake_greeting_pending = false;
+    note_wake_from_standby(1000U + kStandbyGreetingIdleMs + 1000U);
+    LATTER_CHECK(!rs_w2.nav.wake_greeting_pending);
+    p_w2.bedtime_active = false;
+    rs_w2.nav.sleep_start_time = 1000U;
+    rs_w2.nav.standby_entered_ms = 1000U;
+    note_wake_from_standby(1000U + kStandbyGreetingIdleMs + 1000U);
+    LATTER_CHECK(rs_w2.nav.wake_greeting_pending);
+
+    // Poller single-owner invariant via sync_display_poller
+    dl.reset();
+    MockAnimPoller mock_disp{};
+    int pwr_w2 = 0;
+    uint32_t slp_w2 = 0U, sb_w2 = 0U;
+    dl.on_boot_active(2000U, pwr_w2, slp_w2, sb_w2);
+    LATTER_CHECK(pwr_w2 == 0 && slp_w2 == 0U && sb_w2 == 0U && dl.want_disp_poller());
+    dl.on_enter_standby_off(5000U, pwr_w2, slp_w2, sb_w2);
+    LATTER_CHECK(!dl.want_disp_poller());
+    sync_display_poller(&mock_disp);
+    LATTER_CHECK(mock_disp.stops == 1 && mock_disp.starts == 0);
+    dl.on_wake_active(8000U, pwr_w2, slp_w2, sb_w2, false, rs_w2.nav.wake_greeting_pending);
+    LATTER_CHECK(dl.want_disp_poller());
+    sync_display_poller(&mock_disp);
+    LATTER_CHECK(mock_disp.starts == 1);
+    anim_poller_suppressed() = true;
+    sync_display_poller(&mock_disp);
+    LATTER_CHECK(mock_disp.stops == 2);
+    anim_poller_suppressed() = false;
+    sync_display_poller(&mock_disp);
+    LATTER_CHECK(mock_disp.starts == 2);
+    dl.on_ota_begin(pwr_w2, slp_w2);
+    sync_display_poller(&mock_disp);
+    LATTER_CHECK(mock_disp.stops == 3);
+    dl.on_ota_end(9000U, pwr_w2, slp_w2);
+    LATTER_CHECK(pwr_w2 == 0 && slp_w2 == 0U && dl.want_disp_poller());
+    sync_display_poller(&mock_disp);
+    LATTER_CHECK(mock_disp.starts == 3);
+    dl.reset();
+
+    // Bedtime schedule edge reconciler
+    bedtime_schedule_tracker().reset();
+    p_w2 = PersistedDevicePrefs{};
+    p_w2.bedtime_schedule = true;
+    p_w2.bedtime_start_hour = 22U;
+    p_w2.bedtime_end_hour = 7U;
+    p_w2.bedtime_active = false;
+    device_prefs_state().last_effects = 0U;
+    LATTER_CHECK(!reconcile_bedtime_schedule_hour(false, 22, 10000U, true));
+    LATTER_CHECK(!reconcile_bedtime_schedule_hour(true, 21, 11000U, true));
+    LATTER_CHECK(reconcile_bedtime_schedule_hour(true, 22, 12000U, true));
+    LATTER_CHECK(p_w2.bedtime_active && (device_prefs_state().last_effects != 0U));
+    bedtime_schedule_tracker().reset();
+    device_prefs_state().last_effects = 0U;
+    reset_runtime_state();
+    persisted_prefs() = PersistedDevicePrefs{};
+  }
+
+  // Wave 2: Permanent static YAML/C++ single-owner guardrails
+  {
+    auto count_substr = [](const std::string &hay, std::string_view needle) -> size_t {
+      size_t cnt = 0U, pos = 0U;
+      while ((pos = hay.find(needle, pos)) != std::string::npos) {
+        ++cnt;
+        pos += needle.size();
+      }
+      return cnt;
+    };
+    const std::string w2_sleep = read_repo_file("../../modules/sleep_lifecycle.yaml");
+    const std::string w2_sys = read_repo_file("../../modules/system_core.yaml");
+    const std::string w2_sync = read_repo_file("../../modules/system_ui_sync.yaml");
+    const std::string w2_pwr = read_repo_file("../../modules/power_policy.yaml");
+    const std::string w2_batt = read_repo_file("../../modules/battery_service.yaml");
+    const std::string w2_va = read_repo_file("../../modules/voice_assistant.yaml");
+    const std::string w2_ap = read_repo_file("../../modules/audio_pipeline.yaml");
+    const std::string w2_as = read_repo_file("../../modules/audio_scripts.yaml");
+    const std::string w2_tf = read_repo_file("../../modules/timers_and_fetchers.yaml");
+    const std::string w2_bridge = read_repo_file("../../include/esphome_bridge.h");
+    const std::string w2_touch_h = read_repo_file("../../include/ui_touch_engine.h");
+    const std::string w2_all_mods =
+        w2_sleep + w2_sys + w2_sync + w2_pwr + w2_batt + w2_va + w2_ap + w2_as + w2_tf;
+
+    // Sole display_brightness turn_on() owner: sync_display_brightness in system_ui_sync.yaml
+    LATTER_CHECK(count_substr(w2_sync, "id(display_brightness).turn_on()") == 1U);
+    LATTER_CHECK(count_substr(w2_all_mods, "id(display_brightness).turn_on()") == 1U);
+    LATTER_CHECK(w2_all_mods.find("light.turn_on: display_brightness") == std::string::npos);
+
+    // Sole display_brightness turn_off() owner: panel_prepare_power_down in sleep_lifecycle.yaml
+    LATTER_CHECK(count_substr(w2_sleep, "id(display_brightness).turn_off()") == 1U);
+    LATTER_CHECK(count_substr(w2_all_mods, "id(display_brightness).turn_off()") == 1U);
+    LATTER_CHECK(w2_all_mods.find("light.turn_off: display_brightness") == std::string::npos);
+
+    // Zero direct display_power_state / sleep_start_time mutations in YAML modules, esphome_bridge, or audio_session
+    const std::string w2_audio_sess = read_repo_file("../../components/latter_core/audio_session.cpp");
+    LATTER_CHECK(w2_all_mods.find(".display_power_state = ") == std::string::npos);
+    LATTER_CHECK(w2_all_mods.find(".sleep_start_time = ") == std::string::npos);
+    LATTER_CHECK(w2_bridge.find(".display_power_state = ") == std::string::npos);
+    LATTER_CHECK(w2_bridge.find(".sleep_start_time = ") == std::string::npos);
+    LATTER_CHECK(w2_audio_sess.find(".sleep_start_time = ") == std::string::npos);
+
+    // Bug #1 (D-096) stationary guard removed from sleep_lifecycle.yaml
+    LATTER_CHECK(w2_sleep.find("#if !LATTER_IS_STATIONARY") == std::string::npos);
+
+    // FLASHLIGHT_FULL_BRIGHTNESS retired cleanly
+    LATTER_CHECK(w2_touch_h.find("FLASHLIGHT_FULL_BRIGHTNESS") == std::string::npos);
+    LATTER_CHECK(w2_sync.find("FLASHLIGHT_FULL_BRIGHTNESS") == std::string::npos);
+
+    // Single bedtime schedule evaluator across all YAML modules
+    LATTER_CHECK(w2_all_mods.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
+
+    // screensaver_photo_art teardown consolidated to release_screensaver_photo_art (+ boot & hidden async guard)
+    LATTER_CHECK(count_substr(w2_sleep, "release_art(id(screensaver_photo_art))") == 1U);
+    LATTER_CHECK(count_substr(w2_sys, "release_art(id(screensaver_photo_art))") == 1U);
+    LATTER_CHECK(count_substr(w2_tf, "release_art(id(screensaver_photo_art))") == 1U);
+    LATTER_CHECK(w2_sync.find("release_art(id(screensaver_photo_art))") == std::string::npos);
+
+    // PSRAM eviction ladders consolidated to ui_gfx helpers
+    LATTER_CHECK(count_substr(w2_tf, "prepare_online_art_psram_if_cold(") == 5U);
+    LATTER_CHECK(w2_va.find("trim_psram_for_va_session()") != std::string::npos);
+    LATTER_CHECK(w2_as.find("trim_psram_for_va_session()") != std::string::npos);
+  }
 }
 
 void test_audio_path_and_intercom_arbitrator() {

@@ -247,12 +247,7 @@ script:
                   (ms.art_url == rs.music.loaded_art_url)) {
                 return false;
               }
-              #if !LATTER_CHIP_P4
-              if (id(remote_album_art).get_width() == 0) {
-                latter_ui::art_canvas_drop_all();
-                latter_ui::evict_registered_psram_caches();
-              }
-              #endif
+              latter_ui::prepare_online_art_psram_if_cold(id(remote_album_art).get_width() > 0);
               return latter_core::can_start_online_art_fetch(id(remote_album_art).get_width() > 0);
           then:
             - lambda: 'latter_core::runtime_state().music.loaded_art_url = latter_core::media_state().art_url;'
@@ -277,12 +272,7 @@ script:
                   (ac.wallpaper_url == rs.music.loaded_wallpaper_url)) {
                 return false;
               }
-              #if !LATTER_CHIP_P4
-              if (id(home_wallpaper_art).get_width() == 0) {
-                latter_ui::art_canvas_drop_all();
-                latter_ui::evict_registered_psram_caches();
-              }
-              #endif
+              latter_ui::prepare_online_art_psram_if_cold(id(home_wallpaper_art).get_width() > 0);
               return latter_core::can_start_online_art_fetch(id(home_wallpaper_art).get_width() > 0);
           then:
             - online_image.set_url:
@@ -310,12 +300,7 @@ script:
                       id(home_wallpaper_art).get_width() > 0)) {
                 return false;
               }
-              #if !LATTER_CHIP_P4
-              if (id(screensaver_photo_art).get_width() == 0) {
-                latter_ui::art_canvas_drop_all();
-                latter_ui::evict_registered_psram_caches();
-              }
-              #endif
+              latter_ui::prepare_online_art_psram_if_cold(id(screensaver_photo_art).get_width() > 0);
               if (!latter_core::can_start_online_art_fetch(id(screensaver_photo_art).get_width() > 0)) {
                 if (id(screensaver_photo_art).get_width() == 0) {
                   rs.music.screensaver_photo_failed = true;
@@ -375,12 +360,7 @@ script:
             lambda: |-
               const auto &ab = latter_core::runtime_state().alert;
               if (!ab.active || ab.camera_url.empty()) return false;
-              #if !LATTER_CHIP_P4
-              if (id(camera_snapshot_art).get_width() == 0) {
-                latter_ui::art_canvas_drop_all();
-                latter_ui::evict_registered_psram_caches();
-              }
-              #endif
+              latter_ui::prepare_online_art_psram_if_cold(id(camera_snapshot_art).get_width() > 0);
               return latter_core::can_start_online_art_fetch(id(camera_snapshot_art).get_width() > 0);
           then:
             - online_image.set_url:
@@ -510,12 +490,7 @@ script:
               if (rs.nav.display_power_state != 0 || rs.alert.camera_url.empty() || !latter_core::is_camera_view_active(rs)) {
                 return false;
               }
-              #if !LATTER_CHIP_P4
-              if (id(camera_snapshot_art).get_width() == 0) {
-                latter_ui::art_canvas_drop_all();
-                latter_ui::evict_registered_psram_caches();
-              }
-              #endif
+              latter_ui::prepare_online_art_psram_if_cold(id(camera_snapshot_art).get_width() > 0);
               if (!latter_core::can_start_online_art_fetch(id(camera_snapshot_art).get_width() > 0)) {
                 latter_core::cam_download_in_progress() = false;
                 latter_core::cam_error_backoff_until_ms() = millis() + 3000U;

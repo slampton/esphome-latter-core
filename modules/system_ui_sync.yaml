@@ -72,13 +72,17 @@ script:
           if (eff.fetch_wallpaper) {
             id(fetch_wallpaper_debounced).execute();
           }
-          if (eff.stop_screensaver_photo_fetch) {
-            id(fetch_screensaver_photo_now).stop();
-            id(fetch_screensaver_photo_debounced).stop();
-            latter_core::runtime_state().music.screensaver_photo_failed = false;
-          }
-          if (eff.release_screensaver_photo_art) {
-            latter_ui::release_art(id(screensaver_photo_art));
+          if (eff.stop_screensaver_photo_fetch && eff.release_screensaver_photo_art) {
+            id(release_screensaver_photo_art).execute();
+          } else {
+            if (eff.stop_screensaver_photo_fetch) {
+              id(fetch_screensaver_photo_now).stop();
+              id(fetch_screensaver_photo_debounced).stop();
+              latter_core::runtime_state().music.screensaver_photo_failed = false;
+            }
+            if (eff.release_screensaver_photo_art) {
+              id(release_screensaver_photo_art).execute();
+            }
           }
           if (eff.fetch_screensaver_photo) {
             latter_core::runtime_state().music.screensaver_photo_failed = false;
@@ -210,15 +214,6 @@ script:
                 case C::DISMISS_NOTIFICATION: id(dismiss_notification).execute(); break;
                 case C::STOP_ALARM_SOUND: au.stop_alarm(); break;
                 case C::SYNC_DISPLAY_BRIGHTNESS: id(sync_display_brightness).execute(); break;
-                case C::FLASHLIGHT_FULL_BRIGHTNESS: {
-                  const auto &rs_fl = latter_core::runtime_state();
-                  if (rs_fl.showcase.is_active(millis()) && rs_fl.showcase.brightness_override_pct > 0U) {
-                    id(sync_display_brightness).execute();
-                  } else {
-                    id(display_brightness).turn_on().set_brightness(1.0f).perform();
-                  }
-                  break;
-                }
                 case C::PAUSE_LOCAL_MEDIA_PLAYER: au.pause_local_mp_now(); break;
                 case C::TOGGLE_HA_MUSIC: {
                   const auto hw_act = latter_core::media_toggle_playback(au.local_mp_playing(), millis());
@@ -371,23 +366,7 @@ script:
             latter_core::note_wake_reason(latter_core::WakeReason::NOTIFY);
             id(wake_to_active_state).execute();
           } else if (eff.refresh_screensaver_in_place && rs_eff.nav.display_power_state == 1) {
-            if (eff.apply_power) id(apply_power_policy).execute();
-            const auto &ac_ss = latter_core::area_ctx_state();
-            const std::string_view ss_st =
-                latter_core::effective_screensaver_style_cstr(latter_core::persisted_prefs(), rs_eff, now_eff_ms);
-            const bool ss_has_art = latter_ui::has_screensaver_photo_frame_art(
-                id(screensaver_photo_art).get_width() > 0, id(home_wallpaper_art).get_width() > 0,
-                rs_eff, ac_ss);
-            const bool defer_photo_frame =
-                (ss_st == "Photo Frame") && !ac_ss.screensaver_photo_url.empty() && !ss_has_art;
-            if (defer_photo_frame) {
-              id(publish_display_state).execute();
-              id(fetch_screensaver_photo_now).execute();
-            } else {
-              if (eff.sync_brightness) id(sync_display_brightness).execute();
-              if (eff.fetch_screensaver_photo) id(fetch_screensaver_photo_now).execute();
-              if (eff.schedule_disp) latter_ui::schedule_disp_update(&id(disp1));
-            }
+            id(enter_screensaver_mode).execute(true, true);
           } else {
             if (eff.apply_power) id(apply_power_policy).execute();
             if (eff.sync_brightness) id(sync_display_brightness).execute();

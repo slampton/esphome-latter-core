@@ -369,7 +369,6 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
         rs.stopwatch.running = true;
         rs.stopwatch.started_in_analog = true;
         rs.stopwatch.start_time_ms = now_ms - rs.stopwatch.elapsed_ms;
-        rs.nav.sleep_start_time = 0;
       } else {
         rs.stopwatch.running = false;
         rs.stopwatch.elapsed_ms = now_ms - rs.stopwatch.start_time_ms;
@@ -971,7 +970,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
       const int target_sub = hit->param;
       if (target_sub > 0) {
         rs.nav.tools_subpage = target_sub;
-        if (target_sub == ToolsSubpage::FLASHLIGHT) rt_.cmd(UiHostCmd::FLASHLIGHT_FULL_BRIGHTNESS);
+        if (target_sub == ToolsSubpage::FLASHLIGHT) rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
         else if (target_sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
         rt_.apply_power_policy();
         mark_dirty_full();

@@ -15,17 +15,59 @@ DisplayLifecycleController &display_lifecycle() noexcept {
   return ctrl;
 }
 
-void DisplayLifecycleController::on_wake_active(uint32_t now_ms, int &nav_power_state,
-                                                uint32_t &sleep_start_time,
-                                                uint32_t &standby_entered_ms,
-                                                bool wake_greeting_enabled,
-                                                bool &wake_greeting_pending) noexcept {
+void DisplayLifecycleController::resolve_standby_wake_greeting(
+    uint32_t now_ms, uint32_t sleep_start_time, uint32_t &standby_entered_ms,
+    bool wake_greeting_enabled, bool &wake_greeting_pending) noexcept {
   const uint32_t start_ms = (sleep_start_time != 0U) ? sleep_start_time : standby_entered_ms;
   standby_entered_ms = 0U;
   if (wake_greeting_enabled && start_ms != 0U &&
       static_cast<uint32_t>(now_ms - start_ms) >= kStandbyGreetingMinMs) {
     wake_greeting_pending = true;
   }
+}
+
+void DisplayLifecycleController::on_boot_active(uint32_t now_ms, int &nav_power_state,
+                                                uint32_t &sleep_start_time,
+                                                uint32_t &standby_entered_ms) noexcept {
+  hibernate_prepared = false;
+  screen_off_standby = false;
+  poller_held = false;
+  anim_suppressed = false;
+  state = DisplayPowerState::Active;
+  last_wake_ms = (now_ms != 0U) ? now_ms : 1U;
+  sleep_start_time = 0U;
+  standby_entered_ms = 0U;
+  nav_power_state = 0;
+  note_activity(now_ms);
+}
+
+void DisplayLifecycleController::on_usb_unplugged_standby(uint32_t now_ms, int nav_power_state,
+                                                          uint32_t &sleep_start_time) noexcept {
+  if (nav_power_state == 2) {
+    sleep_start_time = (now_ms != 0U) ? now_ms : 1U;
+  }
+}
+
+void DisplayLifecycleController::on_standby_idle_anchor(uint32_t now_ms, int nav_power_state,
+                                                        bool usb_connected,
+                                                        uint32_t &sleep_start_time) noexcept {
+  if (nav_power_state == 2 && !usb_connected && sleep_start_time == 0U) {
+    sleep_start_time = (now_ms != 0U) ? now_ms : 1U;
+  }
+}
+
+void DisplayLifecycleController::refresh_standby_entered_ms(
+    uint32_t now_ms, uint32_t &standby_entered_ms) noexcept {
+  standby_entered_ms = (now_ms != 0U) ? now_ms : 1U;
+}
+
+void DisplayLifecycleController::on_wake_active(uint32_t now_ms, int &nav_power_state,
+                                                uint32_t &sleep_start_time,
+                                                uint32_t &standby_entered_ms,
+                                                bool wake_greeting_enabled,
+                                                bool &wake_greeting_pending) noexcept {
+  resolve_standby_wake_greeting(
+      now_ms, sleep_start_time, standby_entered_ms, wake_greeting_enabled, wake_greeting_pending);
   hibernate_prepared = false;
   screen_off_standby = false;
   anim_suppressed = false;
@@ -95,6 +137,13 @@ void DisplayLifecycleController::on_ota_end(uint32_t now_ms) noexcept {
   note_activity(now_ms);
 }
 
+void DisplayLifecycleController::on_ota_end(uint32_t now_ms, int &nav_power_state,
+                                            uint32_t &sleep_start_time) noexcept {
+  nav_power_state = 0;
+  sleep_start_time = 0U;
+  on_ota_end(now_ms);
+}
+
 DisplaySupervisorActions DisplayLifecycleController::evaluate_1s(
     uint32_t now_ms, const DisplaySupervisorInputs &in, int &nav_power_state,
     uint32_t &sleep_start_time, uint32_t &standby_entered_ms,
@@ -106,12 +155,9 @@ DisplaySupervisorActions DisplayLifecycleController::evaluate_1s(
       standby_entered_ms = (sleep_start_time != 0U) ? sleep_start_time : ((now_ms != 0U) ? now_ms : 1U);
     }
   } else if (standby_entered_ms != 0U) {
-    const uint32_t start_ms = (sleep_start_time != 0U) ? sleep_start_time : standby_entered_ms;
-    standby_entered_ms = 0U;
-    if (in.wake_greeting_enabled && !in.bedtime_active && start_ms != 0U &&
-        static_cast<uint32_t>(now_ms - start_ms) >= kStandbyGreetingMinMs) {
-      wake_greeting_pending = true;
-    }
+    resolve_standby_wake_greeting(
+        now_ms, sleep_start_time, standby_entered_ms,
+        in.wake_greeting_enabled && !in.bedtime_active, wake_greeting_pending);
   }
 
   if (nav_power_state == 0 && !in.panel_brightness_on && !in.is_hibernating &&

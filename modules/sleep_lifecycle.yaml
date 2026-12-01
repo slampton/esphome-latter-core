@@ -31,55 +31,109 @@ script:
             id(turn_screen_off).execute();
           }
 
-  - id: trigger_screensaver_now
+  - id: release_screensaver_photo_art
     mode: restart
     then:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
-          rs.nav.quick_actions_open = false;
-          rs.nav.settings_pin_unlocked = false;
-          rs.nav.pending_settings_route = latter_core::RouteId::NONE;
+          id(fetch_screensaver_photo_now).stop();
+          id(fetch_screensaver_photo_debounced).stop();
+          latter_ui::release_art(id(screensaver_photo_art));
+          rs.music.loaded_screensaver_photo_url = "";
+          rs.music.screensaver_photo_failed = false;
+
+  # Single owner for display_brightness.turn_off() and synchronous panel/DCS cut-off.
+  - id: panel_prepare_power_down
+    mode: restart
+    parameters:
+      update_lifecycle: bool
+      wait_dcs_sleep: bool
+    then:
+      - lambda: |-
+          auto &rs = latter_core::runtime_state();
+          if (update_lifecycle) {
+            latter_core::display_lifecycle().on_enter_standby_off(
+                millis(), rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
+          } else {
+            latter_core::disp_poller_held() = true;
+          }
+          latter_core::sync_display_poller(&id(disp1), true);
+          latter_core::hal_panel_cut_off(&id(disp1), wait_dcs_sleep);
+          id(display_brightness).turn_off().perform();
+
+  # Single owner for screensaver entry, idle standby routing, and in-place Photo Frame refresh.
+  - id: enter_screensaver_mode
+    mode: restart
+    parameters:
+      manual: bool
+      refresh_only: bool
+    then:
+      - lambda: |-
+          auto &rs = latter_core::runtime_state();
           const uint32_t now_ss_ms = millis();
           const auto &prefs = latter_core::persisted_prefs();
-          const bool sc_ss_override =
-              rs.showcase.is_active(now_ss_ms) && rs.showcase.screensaver_style_override >= 0;
-          const std::string_view s_style =
-              sc_ss_override
-                  ? std::string_view(latter_core::effective_screensaver_style_cstr(prefs, rs, now_ss_ms))
-                  : (prefs.bedtime_active
-                         ? std::string_view(latter_core::pref_bedtime_display_cstr(prefs))
-                         : std::string_view(latter_core::pref_screensaver_style_cstr(prefs)));
-          if (s_style == "Screen Off") {
-            id(turn_screen_off).execute();
-            return;
+          const std::string_view ss_style =
+              latter_core::effective_screensaver_style_cstr(prefs, rs, now_ss_ms);
+          if (!refresh_only) {
+            id(va_restore_display).stop();
+            latter_core::reset_transient_display_ui_state(rs);
+            const bool sc_ss_override =
+                rs.showcase.is_active(now_ss_ms) && rs.showcase.screensaver_style_override >= 0;
+            const auto trig = sc_ss_override
+                                  ? latter_core::StandbyTrigger::Showcase
+                                  : (manual ? latter_core::StandbyTrigger::Manual
+                                            : latter_core::StandbyTrigger::Idle);
+            const auto plan = latter_core::plan_standby_transition(
+                trig, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected,
+                prefs.screensaver_mode, prefs.bedtime_active,
+                latter_core::pref_bedtime_display_cstr(prefs), ss_style, sc_ss_override);
+            if (plan.outcome == latter_core::StandbyOutcome::TurnScreenOff) {
+              id(turn_screen_off).execute();
+              return;
+            }
+            if (plan.outcome == latter_core::StandbyOutcome::KeepCurrent) {
+              return;
+            }
+            rs.nav.active_game = 0;
+            latter_core::video_client().stop();
+            latter_ui::release_art(id(camera_snapshot_art));
+            rs.alert.loaded_camera_url = "";
+            if (plan.clear_non_photo_art) {
+              id(release_screensaver_photo_art).execute();
+            }
+            latter_core::display_lifecycle().on_enter_screensaver(
+                now_ss_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
+            latter_core::sync_display_poller(&id(disp1), true);
+            latter_ui::record_ambient_frame_ms(now_ss_ms);
+            id(apply_power_policy).execute();
+          } else {
+            if (ss_style != "Photo Frame") {
+              id(release_screensaver_photo_art).execute();
+            }
+            id(apply_power_policy).execute();
           }
-          latter_core::video_client().stop();
-          latter_ui::release_art(id(camera_snapshot_art));
-          rs.alert.loaded_camera_url = "";
-          latter_core::display_lifecycle().on_enter_screensaver(
-              now_ss_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
-          id(disp1).start_poller();
-          latter_ui::record_ambient_frame_ms(now_ss_ms);
-          id(apply_power_policy).execute();
           const auto &ac_ss = latter_core::area_ctx_state();
-          const bool ss_has_art =
-              (id(screensaver_photo_art).get_width() > 0 && !ac_ss.screensaver_photo_url.empty()) ||
-              latter_ui::can_reuse_wallpaper_for_photo_frame(
-                  ac_ss.screensaver_photo_url, rs.music.loaded_wallpaper_url,
-                  id(home_wallpaper_art).get_width() > 0);
+          const bool ss_has_art = latter_ui::has_screensaver_photo_frame_art(
+              id(screensaver_photo_art).get_width() > 0, id(home_wallpaper_art).get_width() > 0,
+              rs, ac_ss);
           const bool defer_photo_frame =
-              (s_style == "Photo Frame") && !ac_ss.screensaver_photo_url.empty() && !ss_has_art;
+              (ss_style == "Photo Frame") && !ac_ss.screensaver_photo_url.empty() && !ss_has_art;
           rs.music.screensaver_photo_failed = false;
           if (defer_photo_frame) {
             id(publish_display_state).execute();
             id(fetch_screensaver_photo_now).execute();
           } else {
             id(sync_display_brightness).execute();
-            if (s_style == "Photo Frame" && !ac_ss.screensaver_photo_url.empty()) {
+            if (ss_style == "Photo Frame" && !ac_ss.screensaver_photo_url.empty()) {
               id(fetch_screensaver_photo_now).execute();
             }
             latter_ui::schedule_disp_update(&id(disp1));
           }
+
+  - id: trigger_screensaver_now
+    mode: restart
+    then:
+      - lambda: 'id(enter_screensaver_mode).execute(true, false);'
 
   - id: turn_screen_off
     mode: restart
@@ -87,32 +141,23 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           const uint32_t now_off_ms = millis();
-          rs.nav.quick_actions_open = false;
-          rs.nav.settings_pin_unlocked = false;
-          rs.nav.pending_settings_route = latter_core::RouteId::NONE;
+          id(va_restore_display).stop();
+          latter_core::reset_transient_display_ui_state(rs);
           rs.nav.active_game = 0;
           rs.nav.ambient_bri_override_pct = -1;
           rs.nav.ambient_bri_ramp_pending = false;
           // Cut panel/backlight synchronously before audio/IMU I2C and pm_apply() so LightState::loop()
           // is never delayed by the quiet-loop interval (250/1000 ms), and skip a wasted full-frame blit
           // (render_system_takeovers skips buffer writes when display_power_state == 2).
-          latter_core::display_lifecycle().on_enter_standby_off(
-              now_off_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
           latter_ui::mark_dirty_full();
-          id(disp1).stop_poller();
-          latter_core::hal_set_display_brightness_f(&id(disp1), 0.0f);
-          id(display_brightness).turn_off().perform();
+          id(panel_prepare_power_down).execute(true, false);
           id(publish_display_state).execute();
 
           if (latter_core::cam_call_active() || latter_core::cam_intercom_ptt_active() || latter_core::cam_listen_active()) {
             latter_core::intercom_session().stop_call_with_hw(now_off_ms);
           }
           latter_core::video_client().stop();
-          id(fetch_screensaver_photo_now).stop();
-          id(fetch_screensaver_photo_debounced).stop();
-          latter_ui::release_art(id(screensaver_photo_art));
-          rs.music.loaded_screensaver_photo_url = "";
-          rs.music.screensaver_photo_failed = false;
+          id(release_screensaver_photo_art).execute();
 
           rs.audio.turn_screen_off_audio(rs.hw_usb_connected);
           id(apply_power_policy).execute();
@@ -120,68 +165,7 @@ script:
   - id: enter_standby_state
     mode: restart
     then:
-      - lambda: |-
-          auto &rs = latter_core::runtime_state();
-          rs.nav.quick_actions_open = false;
-          rs.nav.settings_pin_unlocked = false;
-          rs.nav.pending_settings_route = latter_core::RouteId::NONE;
-          const uint32_t now_sb_ms = millis();
-          const auto &prefs = latter_core::persisted_prefs();
-          latter_core::video_client().stop();
-          latter_ui::release_art(id(camera_snapshot_art));
-          rs.alert.loaded_camera_url = "";
-          if (prefs.bedtime_active) {
-            const bool bt_clock = (LATTER_IS_STATIONARY != 0 || rs.hw_usb_connected) &&
-                                  (std::string_view(latter_core::pref_bedtime_display_cstr(prefs)) == "Ambient Clock");
-            if (bt_clock) {
-              latter_core::display_lifecycle().on_enter_screensaver(
-                  now_sb_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
-              id(disp1).start_poller();
-              latter_ui::record_ambient_frame_ms(now_sb_ms);
-              id(apply_power_policy).execute();
-              id(sync_display_brightness).execute();
-              latter_ui::schedule_disp_update(&id(disp1));
-            } else {
-              id(turn_screen_off).execute();
-            }
-            return;
-          }
-          const std::string_view s_style = latter_core::pref_screensaver_style_cstr(prefs);
-          const bool screensaver_allowed =
-              latter_core::screensaver_allowed_for_power(
-                  prefs.screensaver_mode, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected);
-          if (screensaver_allowed) {
-            latter_core::display_lifecycle().on_enter_screensaver(
-                now_sb_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
-            id(disp1).start_poller();
-            latter_ui::record_ambient_frame_ms(now_sb_ms);
-            id(apply_power_policy).execute();
-            const auto &ac_sb = latter_core::area_ctx_state();
-            const bool sb_has_art =
-                (id(screensaver_photo_art).get_width() > 0 && !ac_sb.screensaver_photo_url.empty()) ||
-                latter_ui::can_reuse_wallpaper_for_photo_frame(
-                    ac_sb.screensaver_photo_url, rs.music.loaded_wallpaper_url,
-                    id(home_wallpaper_art).get_width() > 0);
-            const bool defer_photo_frame =
-                (s_style == "Photo Frame") && !ac_sb.screensaver_photo_url.empty() && !sb_has_art;
-            rs.music.screensaver_photo_failed = false;
-            if (defer_photo_frame) {
-              id(publish_display_state).execute();
-              id(fetch_screensaver_photo_now).execute();
-            } else {
-              id(sync_display_brightness).execute();
-              if (s_style == "Photo Frame" && !ac_sb.screensaver_photo_url.empty()) {
-                id(fetch_screensaver_photo_now).execute();
-              }
-              if (s_style == "Ambient Clock" || s_style == "Photo Frame") {
-                latter_ui::schedule_disp_update(&id(disp1));
-              }
-            }
-          } else {
-            #if !LATTER_IS_STATIONARY
-            id(turn_screen_off).execute();
-            #endif
-          }
+      - lambda: 'id(enter_screensaver_mode).execute(false, false);'
 
   - id: wake_to_active_state
     mode: restart
@@ -209,18 +193,14 @@ script:
           if (rs.nav.display_power_state != 0 || !id(display_brightness).current_values.is_on()) {
             latter_core::record_screen_wake();
           }
-          id(fetch_screensaver_photo_now).stop();
-          id(fetch_screensaver_photo_debounced).stop();
-          latter_ui::release_art(id(screensaver_photo_art));
-          rs.music.loaded_screensaver_photo_url = "";
-          rs.music.screensaver_photo_failed = false;
+          id(release_screensaver_photo_art).execute();
           latter_core::display_lifecycle().on_wake_active(
               wake_now_ms, rs.nav.display_power_state, rs.nav.sleep_start_time,
               rs.nav.standby_entered_ms,
               latter_core::persisted_prefs().wake_greeting && !latter_core::persisted_prefs().bedtime_active,
               rs.nav.wake_greeting_pending);
           latter_core::raise_to_wake().reset();
-          id(disp1).start_poller();
+          latter_core::sync_display_poller(&id(disp1), true);
           latter_core::ensure_ui_anim_poller(id(ui_anim_tick));
       # Pixel wake runs BEFORE radio/IMU I2C work in apply_power_policy so Frame #1 lights up immediately.
       - script.execute: sync_display_brightness
@@ -272,20 +252,16 @@ script:
     then:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
-          rs.nav.quick_actions_open = false;
+          latter_core::reset_transient_display_ui_state(rs);
           latter_core::display_lifecycle().on_prepare_hibernate(
               rs.nav.display_power_state, rs.nav.sleep_start_time);
           latter_core::set_ui_anim_poller(id(ui_anim_tick), false);
-          id(disp1).start_poller();
+          latter_core::sync_display_poller(&id(disp1), true);
           rs.nav.hibernate_countdown_val = countdown_sec;
           rs.nav.is_hibernating = true;
           rs.nav.active_game = 0;
           latter_core::video_client().stop();
-          id(fetch_screensaver_photo_now).stop();
-          id(fetch_screensaver_photo_debounced).stop();
-          latter_ui::release_art(id(screensaver_photo_art));
-          rs.music.loaded_screensaver_photo_url = "";
-          rs.music.screensaver_photo_failed = false;
+          id(release_screensaver_photo_art).execute();
           rs.audio.prepare_hibernate_audio();
       - script.execute: sync_display_brightness
       - if:
@@ -372,11 +348,8 @@ script:
                     return rs.hw_pwr_key_pressed == nullptr || !rs.hw_pwr_key_pressed();
                 timeout: 3s
             - lambda: |-
-                auto &rs = latter_core::runtime_state();
-                rs.nav.is_hibernating = false;
-                rs.nav.display_power_state = 2;
-            - light.turn_off: display_brightness
-            - component.update: disp1
+                latter_core::runtime_state().nav.is_hibernating = false;
+                id(panel_prepare_power_down).execute(true, true);
             - lambda: |-
                 latter_core::flush_persisted_prefs_if_dirty();
                 latter_core::save_hibernate_snapshot();

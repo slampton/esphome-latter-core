@@ -35,6 +35,70 @@ constexpr bool screensaver_allowed_for_power(uint8_t screensaver_mode,
   return is_stationary || usb_connected;     // 0 = "Docked Only"
 }
 
+enum class StandbyTrigger : uint8_t {
+  Idle = 0,       // enter_standby_state (1 s idle timeout, bedtime activation, VA restore)
+  Manual = 1,     // trigger_screensaver_now (Quick Actions, HA activate_screensaver)
+  Showcase = 2,   // showcase:screensaver:<style>
+  UsbUnplug = 3,  // battery_service on_usb_power_changed (!vbus while in screensaver)
+};
+
+enum class StandbyOutcome : uint8_t {
+  KeepCurrent = 0,
+  EnterScreensaver = 1,
+  TurnScreenOff = 2,
+};
+
+struct StandbyTransitionPlan {
+  StandbyOutcome outcome{StandbyOutcome::TurnScreenOff};
+  bool clear_non_photo_art{false};
+};
+
+constexpr StandbyTransitionPlan plan_standby_transition(
+    StandbyTrigger trigger,
+    bool is_stationary,
+    bool usb_connected,
+    uint8_t screensaver_mode,
+    bool bedtime_active,
+    std::string_view bedtime_display_opt,
+    std::string_view effective_ss_style,
+    bool showcase_ss_override = false) noexcept {
+  if (trigger == StandbyTrigger::Showcase || showcase_ss_override) {
+    if (effective_ss_style == "Screen Off") {
+      return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
+    }
+    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "Photo Frame"};
+  }
+  if (trigger == StandbyTrigger::UsbUnplug) {
+    if (bedtime_active) {
+      const bool bt_clock = is_stationary && (bedtime_display_opt == "Ambient Clock");
+      return StandbyTransitionPlan{
+          bt_clock ? StandbyOutcome::KeepCurrent : StandbyOutcome::TurnScreenOff, false};
+    }
+    if (screensaver_allowed_for_power(screensaver_mode, is_stationary, false)) {
+      return StandbyTransitionPlan{StandbyOutcome::KeepCurrent, false};
+    }
+    return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
+  }
+  if (bedtime_active) {
+    const bool bt_clock = (is_stationary || usb_connected) && (bedtime_display_opt == "Ambient Clock");
+    if (bt_clock) {
+      return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, true};
+    }
+    return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
+  }
+  if (trigger == StandbyTrigger::Manual) {
+    if (effective_ss_style == "Screen Off") {
+      return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
+    }
+    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "Photo Frame"};
+  }
+  // StandbyTrigger::Idle
+  if (screensaver_allowed_for_power(screensaver_mode, is_stationary, usb_connected)) {
+    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "Photo Frame"};
+  }
+  return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
+}
+
 constexpr uint32_t resolve_idle_screen_timeout_ms(bool is_stationary, bool usb_connected,
                                                   uint8_t screensaver_mode,
                                                   std::string_view docked_opt,
@@ -99,6 +163,7 @@ struct DisplayLifecycleController {
   bool screen_off_standby{false};
   bool poller_held{false};
   bool anim_suppressed{false};
+  bool disp_poller_running{true};
   bool hibernate_prepared{false};
   uint32_t last_wake_ms{0U};
   uint32_t last_touch_ms{0U};
@@ -106,6 +171,10 @@ struct DisplayLifecycleController {
   uint32_t idle_retry_after_ms{0U};
 
   void reset() noexcept { *this = DisplayLifecycleController{}; }
+
+  constexpr bool want_disp_poller() const noexcept {
+    return !screen_off_standby && !poller_held && !anim_suppressed;
+  }
 
   void note_activity(uint32_t now_ms) noexcept {
     idle_anchor_ms = (now_ms != 0U) ? now_ms : 1U;
@@ -118,6 +187,22 @@ struct DisplayLifecycleController {
   }
 
   constexpr bool idle_armed() const noexcept { return idle_anchor_ms != 0U; }
+
+  static void resolve_standby_wake_greeting(uint32_t now_ms, uint32_t sleep_start_time,
+                                            uint32_t &standby_entered_ms,
+                                            bool wake_greeting_enabled,
+                                            bool &wake_greeting_pending) noexcept;
+
+  void on_boot_active(uint32_t now_ms, int &nav_power_state, uint32_t &sleep_start_time,
+                      uint32_t &standby_entered_ms) noexcept;
+
+  void on_usb_unplugged_standby(uint32_t now_ms, int nav_power_state,
+                                uint32_t &sleep_start_time) noexcept;
+
+  void on_standby_idle_anchor(uint32_t now_ms, int nav_power_state, bool usb_connected,
+                              uint32_t &sleep_start_time) noexcept;
+
+  void refresh_standby_entered_ms(uint32_t now_ms, uint32_t &standby_entered_ms) noexcept;
 
   void on_wake_active(uint32_t now_ms, int &nav_power_state, uint32_t &sleep_start_time,
                       uint32_t &standby_entered_ms, bool wake_greeting_enabled,
@@ -134,6 +219,8 @@ struct DisplayLifecycleController {
   void on_ota_begin(int &nav_power_state, uint32_t &sleep_start_time) noexcept;
 
   void on_ota_end(uint32_t now_ms) noexcept;
+
+  void on_ota_end(uint32_t now_ms, int &nav_power_state, uint32_t &sleep_start_time) noexcept;
 
   DisplaySupervisorActions evaluate_1s(uint32_t now_ms, const DisplaySupervisorInputs &in,
                                        int &nav_power_state, uint32_t &sleep_start_time,
