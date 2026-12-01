@@ -111,7 +111,7 @@ bool previous_boot_stalled() { return stall_guard().previous_boot.magic == kStal
 void stall_guard_pause(bool paused) {
   auto &g = stall_guard();
   if (!paused) g.resumed_ms.store(esphome::millis() | 1U, std::memory_order_relaxed);
-  g.paused.store(paused, std::memory_order_relaxed);
+  g.paused.store(paused, std::memory_order_release);
 }
 
 void stall_guard_notify_chip_awake(bool stay_awake) noexcept {
@@ -169,7 +169,7 @@ static void stall_guard_task(void *) {
       continue;
     }
     vTaskDelay(pdMS_TO_TICKS(2000));
-    if (g.paused.load(std::memory_order_relaxed) || !g_stall_chip_awake.load(std::memory_order_relaxed)) {
+    if (g.paused.load(std::memory_order_acquire) || !g_stall_chip_awake.load(std::memory_order_relaxed)) {
       stall_clear_live();
       continue;
     }
@@ -193,9 +193,12 @@ static void stall_guard_task(void *) {
     portENTER_CRITICAL(&g.mux);
     if (blocked > g.longest.blocked_ms) g.longest = rec;
     portEXIT_CRITICAL(&g.mux);
-    if (blocked >= kStallAbortMs) {
+    if (blocked >= stall_abort_threshold_ms(rec.source)) {
       s_stall_rtc_record = rec;
-      esp_system_abort("Latter stall guard: main loop blocked");
+      char msg[96];
+      std::snprintf(msg, sizeof(msg), "Latter stall guard: main loop blocked %lums in %s",
+                    static_cast<unsigned long>(blocked), rec.source);
+      esp_system_abort(msg);
     }
     rec.magic = kStallLiveMagic;
     s_stall_rtc_record = rec;
@@ -205,6 +208,7 @@ static void stall_guard_task(void *) {
 void start_stall_guard() {
   auto &g = stall_guard();
   if (g.started) return;
+  log_stall_summary();
   g_stall_loop_task = xTaskGetCurrentTaskHandle();
 #if LATTER_HAS_STATIC_TASK
   static esphome::StaticTask s_stall_task;

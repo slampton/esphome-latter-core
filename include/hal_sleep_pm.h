@@ -29,10 +29,25 @@ namespace latter_core {
 // 1. Main-loop Stall Guard (compiled in components/latter_core/pm_telemetry_stall.cpp)
 // ------------------------------------------------------------------------------
 constexpr uint32_t kStallAbortMs = 30000U;
+// ESPHome's esphome.ota handle_data_() enters blocking socket I/O immediately after the Noise
+// handshake (AUTH_OK, UDP request/token, 80 s udp_start_() commit wait, OTA type/size reads, each
+// bounded by OTA_SOCKET_TIMEOUT_DATA = 105 s) before emitting OTA_STARTED (ota: on_begin: ->
+// stall_guard_pause(true)). Allow ESPHome's own OTA socket/UDP timeouts to complete while still
+// aborting a genuinely wedged OTA loop.
+constexpr uint32_t kStallOtaAbortMs = 150000U;
 constexpr uint32_t kStallReportMs = 2000U;
 constexpr uint32_t kStallRecordMagic = 0x5354414CU;  // "STAL"
 constexpr uint32_t kStallLiveMagic = 0x53544C56U;    // "STLV"
 constexpr uint32_t kTwdtRecordMagic = 0x54574454U;   // "TWDT"
+
+inline constexpr bool stall_source_is_ota(std::string_view source) noexcept {
+  return source == "esphome.ota" || source.starts_with("esphome.ota/") ||
+         source == "http_request.ota" || source.starts_with("http_request.ota/");
+}
+
+inline constexpr uint32_t stall_abort_threshold_ms(std::string_view source) noexcept {
+  return stall_source_is_ota(source) ? kStallOtaAbortMs : kStallAbortMs;
+}
 
 struct StallRecord {
   uint32_t magic;
@@ -73,7 +88,7 @@ inline StallGuardState &stall_guard() {
   return s;
 }
 inline bool previous_boot_stalled() { return false; }
-inline void stall_guard_pause(bool p) { stall_guard().paused.store(p, std::memory_order_relaxed); }
+inline void stall_guard_pause(bool p) { stall_guard().paused.store(p, std::memory_order_release); }
 inline void stall_guard_notify_chip_awake(bool /*stay_awake*/) noexcept {}
 inline void start_stall_guard() {}
 inline void log_stall_summary() {}

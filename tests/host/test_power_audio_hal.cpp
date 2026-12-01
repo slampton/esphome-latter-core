@@ -1339,6 +1339,36 @@ void test_profiler_timer_and_logging_policy() {
   LATTER_CHECK(sys_core_yaml.find("delta: 2.0") != std::string::npos);
   LATTER_CHECK(batt_svc_yaml.find("delta: 0.01") != std::string::npos);
   LATTER_CHECK(axp_yaml.find("!bm.fault && latter_core::profiler_enabled()") != std::string::npos);
+
+  // Main-loop stall guard OTA pre-begin threshold & cross-core ordering invariants.
+  static_assert(kStallAbortMs == 30000U);
+  static_assert(kStallOtaAbortMs == 150000U);
+  LATTER_CHECK(stall_source_is_ota("esphome.ota"));
+  LATTER_CHECK(stall_source_is_ota("esphome.ota/ota_on_begin"));
+  LATTER_CHECK(stall_source_is_ota("http_request.ota"));
+  LATTER_CHECK(stall_source_is_ota("http_request.ota/flash"));
+  LATTER_CHECK(!stall_source_is_ota("esphome.ota_other"));
+  LATTER_CHECK(!stall_source_is_ota("api"));
+  LATTER_CHECK(!stall_source_is_ota("wifi"));
+  LATTER_CHECK(!stall_source_is_ota(""));
+  LATTER_CHECK(stall_abort_threshold_ms("esphome.ota") == kStallOtaAbortMs);
+  LATTER_CHECK(stall_abort_threshold_ms("esphome.ota/ota_on_begin") == kStallOtaAbortMs);
+  LATTER_CHECK(stall_abort_threshold_ms("http_request.ota") == kStallOtaAbortMs);
+  LATTER_CHECK(stall_abort_threshold_ms("http_request.ota/flash") == kStallOtaAbortMs);
+  LATTER_CHECK(stall_abort_threshold_ms("esphome.ota_other") == kStallAbortMs);
+  LATTER_CHECK(stall_abort_threshold_ms("api") == kStallAbortMs);
+  LATTER_CHECK(stall_abort_threshold_ms("wifi") == kStallAbortMs);
+  LATTER_CHECK(stall_abort_threshold_ms("") == kStallAbortMs);
+
+  const std::string stall_cpp = read_repo_file("../../components/latter_core/pm_telemetry_stall.cpp");
+  LATTER_CHECK(stall_cpp.find("stall_abort_threshold_ms(rec.source)") != std::string::npos);
+  LATTER_CHECK(stall_cpp.find("g.paused.store(paused, std::memory_order_release)") != std::string::npos);
+  LATTER_CHECK(stall_cpp.find("g.paused.load(std::memory_order_acquire)") != std::string::npos);
+  const size_t start_fn_pos = stall_cpp.find("void start_stall_guard()");
+  const size_t loop_task_pos = stall_cpp.find("g_stall_loop_task = xTaskGetCurrentTaskHandle();", start_fn_pos);
+  const size_t boot_log_pos = stall_cpp.find("log_stall_summary();", start_fn_pos);
+  LATTER_CHECK(start_fn_pos != std::string::npos && loop_task_pos != std::string::npos &&
+               boot_log_pos != std::string::npos && boot_log_pos < loop_task_pos);
 }
 
 void test_compiled_camera_and_power_supervisors() {
