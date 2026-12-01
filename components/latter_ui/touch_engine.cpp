@@ -2306,6 +2306,14 @@ void TouchGestureEngine::on_input_event(const std::string &action, int delta, ui
       activate_ui_focus(now_in);
       return;
     }
+    if (rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage != RemoteSubpage::DPAD) {
+      rs.nav.remote_subpage = RemoteSubpage::DPAD;
+      ui_focus_index() = 0;
+      activate_ui_focus(now_in);
+      mark_dirty_full();
+      rt_.schedule_disp();
+      return;
+    }
     const HitRegion *back_reg = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
     if (back_reg != nullptr) {
       on_touch_down(back_reg->cx(), back_reg->cy(), now_in);

@@ -251,7 +251,10 @@ inline bool is_on_anchor_root(int gui_page, int system_menu_mode, int active_gam
     }
     return gui_page == latter_core::PageId::AREA && area_subpage == AreaSubpage::OVERVIEW && !area_picker;
   }
-  if (anchor == latter_core::PageId::REMOTE) return gui_page == latter_core::PageId::REMOTE && remote_subpage == 0;
+  if (anchor == latter_core::PageId::REMOTE) {
+    (void)remote_subpage;
+    return gui_page == latter_core::PageId::REMOTE;
+  }
   if (anchor == latter_core::PageId::WEATHER) return gui_page == latter_core::PageId::WEATHER;
   if (anchor == latter_core::PageId::GAMES) return gui_page == latter_core::PageId::GAMES && active_game == 0;
   if (anchor == latter_core::PageId::TOOLS) {
@@ -307,7 +310,8 @@ inline bool can_go_home(int gui_page, int system_menu_mode, int active_game,
                              area_subpage == AreaSubpage::PICKER;
     if (!root_picker) return false;
   }
-  if (gui_page == latter_core::PageId::REMOTE && remote_subpage > 0) return false;
+  // All Remote mode-bar views (DPAD, DEVICES, VOLUME) are peer views like Music/Weather/Home Hub (D-090).
+  (void)remote_subpage;
   if (gui_page == latter_core::PageId::TOOLS && tools_subpage > 0) {
     return false;
   }
@@ -352,7 +356,6 @@ inline bool can_go_home(const latter_core::DeviceRuntimeState &rt = latter_core:
                              rt.nav.area_subpage == AreaSubpage::PICKER;
     if (!root_picker) return false;
   }
-  if (rt.nav.gui_page == latter_core::PageId::REMOTE && rt.nav.remote_subpage > 0) return false;
   if (rt.nav.gui_page == latter_core::PageId::TOOLS && rt.nav.tools_subpage > 0) return false;
   if (rt.nav.gui_page == latter_core::PageId::CALENDAR &&
       (rt.cal.drilldown != latter_core::CalDrilldown::NONE || rt.cal.delete_confirm_open)) {

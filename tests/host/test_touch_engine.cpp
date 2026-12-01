@@ -1867,6 +1867,39 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   eng.on_touch_up(enter_t + 5640U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
 
+  // 5d. Bottom-edge swipe-up-to-Home works from BOTH DEVICES and VOLUME peer views (matching Music/Weather)
+  {
+    rs.nav.gui_page = PageId::REMOTE;
+    rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+    LATTER_CHECK(can_go_home(rs));
+    render_remote(enter_t + 5700U);
+    eng.on_touch_down(SCREEN_CX, hz_y, enter_t + 5720U);
+    eng.on_touch_move(SCREEN_CX, hz_y - sw_up_px, enter_t + 5760U);
+    eng.on_touch_up(enter_t + 5790U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+    LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+
+    rs.nav.gui_page = PageId::REMOTE;
+    rs.nav.remote_subpage = RemoteSubpage::VOLUME;
+    rs.remote.vol_subpage_enter_ms = enter_t + 5800U;
+    LATTER_CHECK(can_go_home(rs));
+    render_remote(enter_t + 5810U);
+    eng.on_touch_down(SCREEN_CX, hz_y, enter_t + 5830U);
+    eng.on_touch_move(SCREEN_CX, hz_y - sw_up_px, enter_t + 5870U);
+    eng.on_touch_up(enter_t + 5900U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+    LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+
+    // Hardware "back" from DEVICES/VOLUME steps back to DPAD locally before going Home
+    rs.nav.gui_page = PageId::REMOTE;
+    rs.nav.remote_subpage = RemoteSubpage::VOLUME;
+    eng.on_input_event("back", 0, enter_t + 5920U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
+    rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+    eng.on_input_event("back", 0, enter_t + 5940U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  }
+
   // 6. Dynamic 6th Mic mode-bar slot (kRemCapTextInput & LATTER_HAS_MIC), dictation start/cancel, VA preemption
   {
     static std::vector<UiHostCmd> s_rem_cmds;
