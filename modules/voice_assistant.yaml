@@ -119,10 +119,6 @@ voice_assistant:
                     millis(), static_cast<uint32_t>(${announcement_buffer_s}) * 1000U + 500U);
           else:
             - script.execute: mute_speaker_path
-      - mixer_speaker.apply_ducking:
-          id: announcement_mixing_input
-          decibel_reduction: 0
-          duration: 0.1s
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           if (!id(mww).is_running()) {
@@ -322,16 +318,11 @@ voice_assistant:
                       id: media_mixing_input
                       decibel_reduction: 50
                       duration: 0.1s
-                  - mixer_speaker.apply_ducking:
-                      id: announcement_mixing_input
-                      decibel_reduction: 0
-                      duration: 0.05s
                   - lambda: 'latter_core::display_lifecycle().disarm_idle();'
                   - script.execute: enable_speaker_path
                   - script.wait: enable_speaker_path
                   - lambda: |-
                       auto &rs = latter_core::runtime_state();
-                      id(hal_set_dac_mute).execute(false);
                       if (!rs.voice.active) {
                         rs.voice.return_page = rs.nav.gui_page;
                         rs.voice.active = true;
@@ -349,6 +340,8 @@ voice_assistant:
                       rs.voice.vad_active = false;
                       rs.voice.tts_received = true;
                       rs.voice.status_text = "Responding...";
+                      id(sync_output_volume).execute(0);
+                      id(hal_set_dac_mute).execute(false);
                       latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaSpeaking);
                       ESP_LOGD("va", "Status: Responding (Streaming TTS)...");
                   - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
@@ -375,16 +368,11 @@ voice_assistant:
                 id: media_mixing_input
                 decibel_reduction: 50
                 duration: 0.1s
-            - mixer_speaker.apply_ducking:
-                id: announcement_mixing_input
-                decibel_reduction: 0
-                duration: 0.05s
             - lambda: 'latter_core::display_lifecycle().disarm_idle();'
             - script.execute: enable_speaker_path
             - script.wait: enable_speaker_path
             - lambda: |-
                 auto &rs = latter_core::runtime_state();
-                id(hal_set_dac_mute).execute(false);
                 if (!rs.voice.active) {
                   rs.voice.return_page = rs.nav.gui_page;
                   rs.voice.active = true;
@@ -402,6 +390,8 @@ voice_assistant:
                 rs.voice.vad_active = false;
                 rs.voice.tts_received = true;
                 rs.voice.status_text = "Responding...";
+                id(sync_output_volume).execute(0);
+                id(hal_set_dac_mute).execute(false);
                 latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaSpeaking);
                 ESP_LOGD("va", "Status: Responding (TTS)...");
             - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
@@ -418,7 +408,6 @@ voice_assistant:
             - lambda: 'latter_core::display_lifecycle().disarm_idle();'
             - script.execute: enable_speaker_path
             - script.wait: enable_speaker_path
-            - lambda: 'id(hal_set_dac_mute).execute(false);'
             - lambda: |-
                 auto &rs = latter_core::runtime_state();
                 if (!rs.voice.active) {
@@ -428,6 +417,8 @@ voice_assistant:
                 rs.voice.vad_active = false;
                 rs.voice.tts_received = true;
                 rs.voice.status_text = "Responding...";
+                id(sync_output_volume).execute(0);
+                id(hal_set_dac_mute).execute(false);
                 latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::VaSpeaking);
                 ESP_LOGD("va", "TTS URL ready: %s", x.c_str());
             - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'

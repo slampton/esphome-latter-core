@@ -544,7 +544,9 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     if (ms.has_volume && ms.volume >= 0.0f && ms.volume <= 1.0f) {
       if (ctx.now_ms - last_local_vol_tap_ms() > 3000U || ms.active_speaker != prev_spk_) {
         remote_vol_pct() = static_cast<int>(std::round(ms.volume * 100.0f));
-        if (ms.is_local) {
+        const bool local_vol_differs =
+            std::isnan(ctx.local_mp_volume) || std::fabs(ms.volume - ctx.local_mp_volume) >= 0.005f;
+        if (ms.is_local && local_vol_differs) {
           eff.sync_local_volume = true;
           eff.local_volume_0_to_1 = ms.volume;
         }

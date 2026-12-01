@@ -183,6 +183,12 @@ media_player:
       speaker: sound_mixing_input
       sources:
         - sound_file_source
+    on_play:
+      then:
+        - lambda: 'id(sync_output_volume).execute(0);'
+    on_idle:
+      then:
+        - lambda: 'id(sync_output_volume).execute(0);'
 
   - platform: sendspin
     id: sendspin_group_media_player
@@ -235,12 +241,8 @@ media_player:
             bool vol_valid = !std::isnan(v) && v >= 0.0f;
             bool state_changed = (cur_st != last_mp_state);
             bool vol_changed = vol_valid && (last_mp_vol < 0.0f || std::fabs(v - last_mp_vol) >= 0.005f);
-            if (!rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active &&
-                !rs.voice.active && !rs.voice.tts_received &&
-                id(latter_media_player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
-              if (vol_valid && (vol_changed || state_changed)) {
-                id(physical_speaker).set_volume(latter_core::media_dac_volume(v));
-              }
+            if (vol_valid) {
+              id(sync_output_volume).execute(0);
             }
             if (vol_changed && latter_core::speaker_volume_boot_synced()) {
               float pct = std::clamp(std::round(v * 100.0f), 0.0f, 100.0f);
@@ -310,29 +312,30 @@ media_player:
                   id: media_mixing_input
                   decibel_reduction: 50
                   duration: 0.1s
-              - mixer_speaker.apply_ducking:
-                  id: announcement_mixing_input
-                  decibel_reduction: 0
-                  duration: 0.05s
               - script.execute: enable_speaker_path
               - script.wait: enable_speaker_path
               - lambda: |-
                   auto &rs = latter_core::runtime_state();
-                  if (!latter_core::cam_call_active() && !latter_core::cam_listen_active()) {
-                    rs.voice.tts_received = true;
-                  }
                   if (rs.voice.active) {
+                    if (!latter_core::cam_call_active() && !latter_core::cam_listen_active()) {
+                      rs.voice.tts_received = true;
+                    }
                     id(latter_mic).set_mute_state(true);
                     rs.voice.vad_active = false;
                     rs.voice.status_text = "Responding...";
                   }
               - if:
                   condition:
-                    lambda: 'return id(media_mixing_input).is_running();'
+                    lambda: |-
+                      return !latter_core::runtime_state().voice.active &&
+                             id(media_mixing_input).is_running();
                   then:
-                    - delay: 500ms
+                    - delay: 300ms
               - lambda: |-
-                  id(physical_speaker).set_volume(latter_core::voice_output_volume(id(latter_media_player).volume));
+                  if (!latter_core::cam_call_active() && !latter_core::cam_listen_active()) {
+                    latter_core::runtime_state().voice.tts_received = true;
+                  }
+                  id(sync_output_volume).execute(0);
                   id(hal_set_dac_mute).execute(false);
                   latter_core::audio_arbitrator().arm_announce_stall_check(millis());
               - script.execute: throttled_disp_update
@@ -394,14 +397,7 @@ media_player:
                         id: media_mixing_input
                         decibel_reduction: 0
                         duration: 0.2s
-                    - mixer_speaker.apply_ducking:
-                        id: announcement_mixing_input
-                        decibel_reduction: 50
-                        duration: 0.1s
-                    - lambda: |-
-                        float v = id(latter_media_player).volume;
-                        if (std::isnan(v) || v <= 0.0f) v = 0.60f;
-                        id(physical_speaker).set_volume(latter_core::media_dac_volume(v));
+                    - lambda: 'id(sync_output_volume).execute(0);'
               - if:
                   condition:
                     lambda: 'return !id(speaker_enable).state || !id(physical_speaker).is_running();'

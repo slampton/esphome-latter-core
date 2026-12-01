@@ -152,16 +152,19 @@ inline bool wake_word_should_run(std::string_view ww_mode,
 // Must match volume_min / volume_max of latter_media_player in modules/audio_pipeline.yaml.
 inline constexpr float kMediaVolumeMin = 0.10f;
 inline constexpr float kMediaVolumeMax = 1.00f;
+// ES8311 REG32 is 0.5 dB/step linear-in-dB (0x00=-95.5 dB, 0xBF=0.0 dB, 0xFF=+32.0 dB).
+// Cloud/Neural TTS (-21..-24 LUFS) sits ~10-14 dB below mastered music (-10..-14 LUFS);
+// +24 steps (+12.0 dB) puts Assist/announcements cleanly ~2-4 dB above music while keeping
+// typical 40-62% speaker levels at or below 0 dB full-scale.
+inline constexpr float kVoiceBoostDacDelta = 24.0f / 255.0f;
+inline constexpr float kVoiceFloorDacVolume = 0.50f;
+inline constexpr float kFindMyDacVolume = 0.90f;
 
 inline float media_dac_volume(float player_volume) noexcept {
   if (std::isnan(player_volume)) player_volume = 0.60f;
   if (player_volume < 0.001f) return 0.0f;
   const float v = std::clamp(player_volume, 0.0f, 1.0f);
   return kMediaVolumeMin + v * (kMediaVolumeMax - kMediaVolumeMin);
-}
-
-inline float safe_media_dac_volume(float player_volume) noexcept {
-  return media_dac_volume((std::isnan(player_volume) || player_volume <= 0.0f) ? 0.60f : player_volume);
 }
 
 inline float alarm_output_volume(float alert_vol_pct, float media_volume) noexcept {
@@ -173,7 +176,29 @@ inline float alarm_output_volume(float alert_vol_pct, float media_volume) noexce
 }
 
 inline float voice_output_volume(float media_volume) noexcept {
-  return std::clamp(media_dac_volume(media_volume) + (18.0f / 255.0f), 0.50f, 1.0f);
+  return std::clamp(media_dac_volume(media_volume) + kVoiceBoostDacDelta, kVoiceFloorDacVolume, 1.0f);
+}
+
+struct AudioOutputVolumeInputs {
+  float media_volume{0.60f};
+  float alert_volume_pct{80.0f};
+  bool find_my_active{false};
+  bool alarm_or_timer_ringing{false};
+  bool sfx_active{false};
+  bool voice_output_active{false};
+};
+
+// Single canonical hardware DAC output-volume resolver:
+//   Find My (0.90) > Alarm/Timer/SFX (alert_volume floor) > Voice/Announcement (+12 dB) > Media.
+inline float resolve_output_dac_volume(const AudioOutputVolumeInputs &in) noexcept {
+  if (in.find_my_active) return kFindMyDacVolume;
+  if (in.alarm_or_timer_ringing || in.sfx_active) {
+    return alarm_output_volume(in.alert_volume_pct, in.media_volume);
+  }
+  if (in.voice_output_active) {
+    return voice_output_volume(in.media_volume);
+  }
+  return media_dac_volume(in.media_volume);
 }
 
 // ------------------------------------------------------------------------------

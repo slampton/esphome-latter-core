@@ -1070,6 +1070,7 @@ struct V3ReduceContext {
   const char *friendly_name{""};
   bool local_mp_playing{false};
   bool local_mp_paused{false};
+  float local_mp_volume{NAN};
   int local_album_art_w{0};
   bool remote_art_fetch_running{false};
   uint32_t last_touch_ms{0U};

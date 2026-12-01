@@ -134,8 +134,15 @@ esphome:
             au.set_local_volume = +[](float vol_0_to_1, bool update_player, bool un_duck) {
               id(latter_media_player).volume = vol_0_to_1;
               if (update_player) id(latter_media_player).make_call().set_volume(vol_0_to_1).perform();
-              id(physical_speaker).set_volume(latter_core::media_dac_volume(vol_0_to_1));
-              if (un_duck) id(media_mixing_input).apply_ducking(0.0f, 0);
+              id(sync_output_volume).execute(0);
+              if (un_duck) {
+                const auto &rs = latter_core::runtime_state();
+                if (!rs.voice.active && !rs.voice.tts_received &&
+                    !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active &&
+                    id(latter_media_player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+                  id(media_mixing_input).apply_ducking(0.0f, 0);
+                }
+              }
             };
             au.pause_local_mp = +[]() {
               id(latter_media_player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_PAUSE).perform();
@@ -181,6 +188,33 @@ esphome:
             };
 
 script:
+  - id: sync_output_volume
+    mode: restart
+    parameters:
+      mode_hint: int
+    then:
+      - lambda: |-
+          const auto &rs = latter_core::runtime_state();
+          const auto mp_st = id(latter_media_player).state;
+          const bool mp_announcing = (mp_st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+          const bool media_draining_for_unsolicited_ann =
+              !rs.voice.active && mp_announcing && !rs.voice.tts_received &&
+              !latter_core::cam_call_active() && !latter_core::cam_listen_active() &&
+              id(media_mixing_input).is_running();
+          latter_core::AudioOutputVolumeInputs in{};
+          in.media_volume = id(latter_media_player).volume;
+          in.alert_volume_pct = static_cast<float>(latter_core::persisted_prefs().alert_volume);
+          in.find_my_active = rs.alarms.find_my_active;
+          in.alarm_or_timer_ringing = rs.alarms.ringing || rs.timers.ringing;
+          in.sfx_active = (mode_hint == 2) ||
+                          (id(latter_sound_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) ||
+                          id(sound_mixing_input).is_running();
+          in.voice_output_active = (mode_hint == 1) ||
+                                   (!media_draining_for_unsolicited_ann &&
+                                    (rs.voice.tts_received || mp_announcing ||
+                                     id(announcement_mixing_input).is_running()));
+          id(physical_speaker).set_volume(latter_core::resolve_output_dac_volume(in));
+
   - id: va_tts_drain_and_finish
     mode: restart
     then:
@@ -207,6 +241,7 @@ script:
       - lambda: |-
           id(latter_mic).set_mute_state(false);
           if (latter_core::finish_va_tts_drain_state()) id(fetch_remote_art_debounced).execute();
+          id(sync_output_volume).execute(0);
           id(apply_power_policy).execute();
           latter_ui::schedule_disp_update(&id(disp1));
       - delay: 160ms
@@ -380,12 +415,7 @@ script:
             - script.execute: enable_speaker_path
             - script.wait: enable_speaker_path
       - lambda: |-
-          const auto &rs = latter_core::runtime_state();
-          const float alert_pct = static_cast<float>(latter_core::persisted_prefs().alert_volume);
-          const float alert_v = rs.alarms.find_my_active
-              ? 0.90f
-              : latter_core::alarm_output_volume(alert_pct, id(latter_media_player).volume);
-          id(physical_speaker).set_volume(alert_v);
+          id(sync_output_volume).execute(0);
           id(hal_set_dac_mute).execute(false);
       - while:
           condition:
@@ -428,9 +458,7 @@ script:
             - script.execute: enable_speaker_path
             - script.wait: enable_speaker_path
       - lambda: |-
-          const float alert_pct = static_cast<float>(latter_core::persisted_prefs().alert_volume);
-          id(physical_speaker).set_volume(
-              latter_core::alarm_output_volume(alert_pct, id(latter_media_player).volume));
+          id(sync_output_volume).execute(2);
           id(hal_set_dac_mute).execute(false);
       - media_player.play_media:
           id: latter_sound_player
@@ -449,13 +477,7 @@ script:
                 condition:
                   lambda: 'return !id(sound_mixing_input).is_running();'
                 timeout: 4s
-            - lambda: |-
-                const auto &rs = latter_core::runtime_state();
-                if (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING &&
-                    !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active) {
-                  id(physical_speaker).set_volume(
-                      latter_core::safe_media_dac_volume(id(latter_media_player).volume));
-                }
+            - lambda: 'id(sync_output_volume).execute(0);'
       - if:
           condition:
             lambda: 'return latter_core::runtime_state().nav.active_game == 0;'
@@ -482,8 +504,7 @@ script:
                 timeout: 1500ms
             - delay: 300ms
             - lambda: |-
-                id(physical_speaker).set_volume(
-                    latter_core::safe_media_dac_volume(id(latter_media_player).volume));
+                id(sync_output_volume).execute(0);
                 id(hal_set_dac_mute).execute(false);
             - mixer_speaker.apply_ducking:
                 id: media_mixing_input
@@ -600,10 +621,6 @@ script:
           latter_core::cancel_va_session_state(false);
           latter_ui::schedule_disp_update(&id(disp1));
           id(hal_set_dac_mute).execute(true);
-      - mixer_speaker.apply_ducking:
-          id: announcement_mixing_input
-          decibel_reduction: 50
-          duration: 0.05s
       - if:
           condition:
             lambda: |-
@@ -623,6 +640,7 @@ script:
           latter_core::abort_voice_assistant(id(va));
           id(latter_mic).set_mute_state(false);
           latter_core::cancel_va_session_state(true);
+          id(sync_output_volume).execute(0);
           id(apply_power_policy).execute();
       - delay: 25ms
       - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
@@ -683,13 +701,7 @@ script:
                       id: media_mixing_input
                       decibel_reduction: 0
                       duration: 0.2s
-                  - mixer_speaker.apply_ducking:
-                      id: announcement_mixing_input
-                      decibel_reduction: 50
-                      duration: 0.1s
-                  - lambda: |-
-                      id(physical_speaker).set_volume(
-                          latter_core::safe_media_dac_volume(id(latter_media_player).volume));
+                  - lambda: 'id(sync_output_volume).execute(0);'
             - lambda: 'latter_core::emit_media_command("play");'
             - if:
                 condition:
@@ -704,17 +716,12 @@ script:
           then:
             - lambda: |-
                 id(apply_power_policy).execute();
-                id(physical_speaker).set_volume(
-                    latter_core::safe_media_dac_volume(id(latter_media_player).volume));
+                id(sync_output_volume).execute(0);
                 id(hal_set_dac_mute).execute(false);
             - mixer_speaker.apply_ducking:
                 id: media_mixing_input
                 decibel_reduction: 0
                 duration: 1s
-            - mixer_speaker.apply_ducking:
-                id: announcement_mixing_input
-                decibel_reduction: 50
-                duration: 0.1s
             - script.execute: sync_wake_word_state
       - if:
           condition:

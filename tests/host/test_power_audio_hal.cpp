@@ -518,6 +518,40 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(disp_only_pkgs.find("voice_assistant.yaml") == std::string::npos);
   LATTER_CHECK(disp_only_pkgs.find("audio_scripts.yaml") == std::string::npos);
   LATTER_CHECK(disp_only_pkgs.find("gui_touch.yaml") == std::string::npos);
+
+  // Single-owner DAC output volume & zero announcement_mixing_input ducking invariants
+  const std::string audio_pipe_yaml = read_repo_file("../../modules/audio_pipeline.yaml");
+  const std::string audio_scr_yaml = read_repo_file("../../modules/audio_scripts.yaml");
+  const std::string va_yaml = read_repo_file("../../modules/voice_assistant.yaml");
+  auto count_substr = [](const std::string &hay, const std::string &needle) -> size_t {
+    size_t count = 0;
+    size_t pos = 0;
+    while ((pos = hay.find(needle, pos)) != std::string::npos) {
+      ++count;
+      pos += needle.size();
+    }
+    return count;
+  };
+  const size_t phys_set_vol_count =
+      count_substr(audio_pipe_yaml, "physical_speaker).set_volume(") +
+      count_substr(audio_scr_yaml, "physical_speaker).set_volume(") +
+      count_substr(va_yaml, "physical_speaker).set_volume(");
+  LATTER_CHECK(phys_set_vol_count == 1U);
+  LATTER_CHECK(audio_scr_yaml.find("resolve_output_dac_volume(") != std::string::npos);
+  LATTER_CHECK(audio_pipe_yaml.find("safe_media_dac_volume") == std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("safe_media_dac_volume") == std::string::npos);
+  LATTER_CHECK(va_yaml.find("safe_media_dac_volume") == std::string::npos);
+  LATTER_CHECK(audio_pipe_yaml.find("sync_output_volume") != std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("sync_output_volume") != std::string::npos);
+  LATTER_CHECK(va_yaml.find("sync_output_volume") != std::string::npos);
+  for (const std::string *mod : {&audio_pipe_yaml, &audio_scr_yaml, &va_yaml}) {
+    size_t duck_pos = 0;
+    while ((duck_pos = mod->find("mixer_speaker.apply_ducking:", duck_pos)) != std::string::npos) {
+      const std::string window = mod->substr(duck_pos, 120U);
+      LATTER_CHECK(window.find("announcement_mixing_input") == std::string::npos);
+      duck_pos += 28U;
+    }
+  }
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {

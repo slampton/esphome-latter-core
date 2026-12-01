@@ -20,6 +20,7 @@ script:
           ctx.friendly_name = "${friendly_name}";
           ctx.local_mp_playing = au.local_mp_playing();
           ctx.local_mp_paused = au.local_mp_paused();
+          ctx.local_mp_volume = au.local_mp_volume_or(NAN);
           ctx.local_album_art_w = au.local_album_art_w();
           ctx.remote_art_fetch_running = id(fetch_remote_art_debounced).is_running();
           ctx.last_touch_ms = latter_ui::touch_gesture().last_touch_ms;

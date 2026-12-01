@@ -474,6 +474,56 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     vp.alert_volume = 100U;
     LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume), 0.0f) - 1.00f) < 0.001f);
     LATTER_CHECK(std::fabs(alarm_output_volume(20.0f, 0.80f) - media_dac_volume(0.80f)) < 0.001f);
+
+    // Media DAC mute/NaN + Voice boost (+12 dB / +24/255, 0.50 floor, 1.00 cap)
+    LATTER_CHECK(std::fabs(media_dac_volume(0.0f) - 0.0f) < 0.0001f);
+    LATTER_CHECK(std::fabs(media_dac_volume(NAN) - media_dac_volume(0.60f)) < 0.0001f);
+    LATTER_CHECK(std::fabs(voice_output_volume(0.0f) - kVoiceFloorDacVolume) < 0.0001f);
+    LATTER_CHECK(std::fabs(voice_output_volume(0.10f) - kVoiceFloorDacVolume) < 0.0001f);
+    LATTER_CHECK(std::fabs(voice_output_volume(0.58f) - (media_dac_volume(0.58f) + kVoiceBoostDacDelta)) < 0.0001f);
+    LATTER_CHECK(voice_output_volume(0.58f) > media_dac_volume(0.58f) + 0.09f);
+    LATTER_CHECK(std::fabs(voice_output_volume(1.00f) - 1.00f) < 0.0001f);
+
+    // Single canonical output DAC volume priority: Find My > Alarm/Timer/SFX > Voice > Media
+    AudioOutputVolumeInputs v_in{};
+    v_in.media_volume = 0.58f;
+    v_in.alert_volume_pct = 80.0f;
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - media_dac_volume(0.58f)) < 0.0001f);
+    v_in.voice_output_active = true;
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - voice_output_volume(0.58f)) < 0.0001f);
+    v_in.sfx_active = true;
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f, 0.58f)) < 0.0001f);
+    v_in.sfx_active = false;
+    v_in.alarm_or_timer_ringing = true;
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f, 0.58f)) < 0.0001f);
+    v_in.find_my_active = true;
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - kFindMyDacVolume) < 0.0001f);
+
+    // V3DomainReducer active_media: skip redundant local volume sync when volume is unchanged
+    auto saved_ms = media_state();
+    const uint32_t saved_tap_ms = last_local_vol_tap_ms();
+    last_local_vol_tap_ms() = 0U;
+    V3DomainReducer vol_red{};
+    auto &ms_v = media_state();
+    ms_v = MediaState{};
+    ms_v.is_local = true;
+    ms_v.active_speaker = "media_player.test_music";
+    ms_v.has_volume = true;
+    ms_v.volume = 0.58f;
+    V3ReduceContext vctx{};
+    vctx.now_ms = 10000U;
+    vctx.local_mp_volume = 0.58f;
+    auto veff = vol_red.reduce("active_media", vctx);
+    LATTER_CHECK(!veff.sync_local_volume);
+    ms_v.volume = 0.72f;
+    veff = vol_red.reduce("active_media", vctx);
+    LATTER_CHECK(veff.sync_local_volume);
+    LATTER_CHECK(std::fabs(veff.local_volume_0_to_1 - 0.72f) < 0.0001f);
+    vctx.local_mp_volume = NAN;
+    veff = vol_red.reduce("active_media", vctx);
+    LATTER_CHECK(veff.sync_local_volume);
+    media_state() = saved_ms;
+    last_local_vol_tap_ms() = saved_tap_ms;
   }
 
   {
