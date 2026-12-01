@@ -68,7 +68,8 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       drew_live = blit_rgb565_fitted_frame(it, v_px, v_w, v_h, vp, /*fill=*/false, false);
       video_client().release_frame();
     }
-    if (!drew_live && ctx.camera_snapshot_art.valid()) {
+    if (!drew_live && has_cam_url && st.notif_camera_url == st.current_loaded_camera_url &&
+        ctx.camera_snapshot_art.valid()) {
       drew_live = blit_rgb565_fitted_frame(it, ctx.camera_snapshot_art.data,
                                            ctx.camera_snapshot_art.width, ctx.camera_snapshot_art.height,
                                            vp, /*fill=*/false, false);

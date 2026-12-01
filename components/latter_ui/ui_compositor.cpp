@@ -658,9 +658,11 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.broadcast_page + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.vacuum_idx + 1)) * 16777619U;
     hh_sig = (hh_sig ^ hh.local_mutation_seq) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.cameras.tab + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.cameras.selected_idx + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.cameras.carousel_idx + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.cameras.grid_page + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.cameras.quick_reply_page + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(video_client().state())) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(ctx.camera_snapshot_art.width)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(ctx.camera_snapshot_art.height)) * 16777619U;
@@ -679,7 +681,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         (static_cast<uint32_t>(prefs.camera_framing & 1U) << 13) |
         (static_cast<uint32_t>(prefs.camera_stream_mode & 3U) << 14) |
         (static_cast<uint32_t>(prefs.camera_doorbell_popup & 1U) << 16) |
-        (rs.intercom.broadcast_dictation_active ? (1U << 17) : 0U);
+        (rs.intercom.broadcast_dictation_active ? (1U << 17) : 0U) |
+        (static_cast<uint32_t>(prefs.camera_hud_timeout & 3U) << 18);
     hh_sig = (hh_sig ^ flags) * 16777619U;
     sig ^= (hh_sig | 1U);
   } else if (rs.nav.gui_page == PageId::AREA) {
@@ -2136,8 +2139,10 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
   const bool cam_hud_hidden =
       (rs.nav.gui_page == PageId::CAMERAS &&
        (rs.cameras.tab == CamerasTab::SINGLE ||
-        rs.cameras.tab == CamerasTab::CAROUSEL) &&
-       (!rs.cameras.hud_active || rs.voice.intercom_turn) &&
+        rs.cameras.tab == CamerasTab::CAROUSEL ||
+        rs.cameras.tab == CamerasTab::PINNED) &&
+       ((!rs.cameras.hud_active && persisted_prefs().camera_hud_timeout_ms() != 0U) ||
+        rs.voice.intercom_turn) &&
        !rs.intercom.cam_call_active && !rs.intercom.cam_listen_active);
   const bool show_home_pill =
       !rs.nav.is_hibernating && !rs.nav.ota_in_progress && !plan.va_visible &&

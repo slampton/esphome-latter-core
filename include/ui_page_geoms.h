@@ -770,7 +770,6 @@ struct CameraGridGeom {
   int pager_y{34};
   int mode_bar_cy{398};
   int mode_bar_r{28};
-  int mode_slot_xs[kMaxDockSlots]{143, 203, 263, 323, 0, 0};
 };
 
 inline constexpr CameraRect compute_video_display_rect(
@@ -820,7 +819,6 @@ inline constexpr CameraGridGeom compute_camera_grid_geom(
   g.title_y = ly.hdr_y;
   g.mode_bar_cy = ly.app_dock_y;
   g.mode_bar_r = ly.dock_r;
-  compute_mode_bar_slot_xs(4, w, round, g.mode_slot_xs);
 
   const int s = ly.scale_milli;
   const int top_y = ly.hdr_y + dp_px_for(24, s);

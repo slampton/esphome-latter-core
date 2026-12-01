@@ -58,7 +58,7 @@ struct CamerasRuntimeState {
   int tab = CamerasTab::GRID;
   int selected_idx = 0;
   int grid_page = 0;
-  int settings_page = 0;
+  int quick_reply_page = 0;
   int carousel_idx = 0;
   uint32_t carousel_last_advance_ms = 0;
   bool carousel_paused = false;
@@ -67,6 +67,9 @@ struct CamerasRuntimeState {
   bool quick_reply_open = false;
   bool landscape_mode = false;
   bool doorbell_live_popup_active = false;
+  std::string loaded_snapshot_entity{};
+  bool loaded_snapshot_fill = false;
+  bool loaded_snapshot_rot90 = false;
   int video_y0 = 0;
   int video_y1 = LATTER_SCREEN_H - 1;
   uint32_t last_stream_sync_ms = 0;
@@ -91,6 +94,7 @@ struct CameraRecord {
   constexpr bool is_doorbell() const noexcept { return (caps & kCamCapDoorbell) != 0U; }
   constexpr bool in_carousel() const noexcept { return (caps & kCamCapCarousel) != 0U; }
   constexpr bool show_reply() const noexcept { return (caps & kCamCapReply) != 0U; }
+  constexpr bool is_pinned() const noexcept { return (caps & kCamCapPinned) != 0U; }
   bool has_unlock() const noexcept { return ((caps & kCamCapUnlock) != 0U) && !unlock_entity.empty(); }
   bool unlock_is_lock() const noexcept { return unlock_entity.rfind("lock.", 0) == 0; }
 };
@@ -234,6 +238,14 @@ inline int find_camera_index_by_entity(const CameraRecord *cams, int cam_cnt,
   return -1;
 }
 
+inline int find_pinned_camera_index(const CameraRecord *cams, int cam_cnt) noexcept {
+  if (cams == nullptr || cam_cnt <= 0) return -1;
+  for (int i = 0; i < cam_cnt; ++i) {
+    if (cams[i].is_pinned()) return i;
+  }
+  return -1;
+}
+
 inline int collect_carousel_camera_indices(const CameraRecord *cams, int cam_cnt,
                                            int *out_indices, int max_out) noexcept {
   if (cams == nullptr || cam_cnt <= 0 || out_indices == nullptr || max_out <= 0) return 0;
@@ -258,37 +270,62 @@ inline constexpr int cam_align16_floor(int px) noexcept {
 inline void resolve_camera_stream_dims(int panel_w, int panel_h, bool is_round,
                                        bool is_grid, bool is_p4, bool low_bw,
                                        uint16_t &out_w, uint16_t &out_h,
-                                       bool rot90 = false) noexcept {
+                                       bool rot90 = false, bool fill = false,
+                                       int grid_frame_w = 0, int grid_frame_h = 0) noexcept {
   const int max_dim = is_p4 ? (low_bw ? 512 : 768) : (low_bw ? 320 : 480);
+  auto scale_box = [&](int src_w, int src_h) {
+    src_w = std::max(64, src_w);
+    src_h = std::max(64, src_h);
+    const int long_edge = std::max(src_w, src_h);
+    if (long_edge > max_dim) {
+      src_w = (src_w * max_dim) / long_edge;
+      src_h = (src_h * max_dim) / long_edge;
+    }
+    out_w = static_cast<uint16_t>(std::max(64, cam_align16_floor(src_w)));
+    out_h = static_cast<uint16_t>(std::max(64, cam_align16_floor(src_h)));
+  };
+
   if (is_round) {
     const int min_dim = std::max(128, std::min(panel_w, panel_h));
     if (is_grid) {
-      const int w = cam_align16_floor(std::min(max_dim, (min_dim * (low_bw ? 56 : 70)) / 100));
-      const int h = cam_align16_floor((w * 4) / 5);
-      out_w = static_cast<uint16_t>(w);
-      out_h = static_cast<uint16_t>(h);
-    } else {
-      const int w = cam_align16_floor(std::min(max_dim, (min_dim * (low_bw ? 70 : 84)) / 100));
-      const int h = cam_align16_floor((w * 7) / 12);
-      out_w = static_cast<uint16_t>(w);
-      out_h = static_cast<uint16_t>(h);
+      if (grid_frame_w > 0 && grid_frame_h > 0) {
+        scale_box(grid_frame_w, grid_frame_h);
+      } else {
+        const int side = std::max(64, cam_align16_floor(
+            std::min(max_dim, (min_dim * (low_bw ? 56 : 68)) / 100)));
+        out_w = static_cast<uint16_t>(side);
+        out_h = static_cast<uint16_t>(side);
+      }
+      return;
     }
+    if (fill) {
+      const int pct = low_bw ? 70 : (is_p4 ? 100 : 84);
+      const int side = std::max(64, cam_align16_floor(
+          std::min(max_dim, (min_dim * pct) / 100)));
+      out_w = static_cast<uint16_t>(side);
+      out_h = static_cast<uint16_t>(side);
+      return;
+    }
+    int w = std::max(64, cam_align16_floor(
+        std::min(max_dim, (min_dim * (low_bw ? 70 : 84)) / 100)));
+    int h = std::max(64, cam_align16_floor((w * 7) / 12));
+    if (rot90) std::swap(w, h);
+    out_w = static_cast<uint16_t>(w);
+    out_h = static_cast<uint16_t>(h);
     return;
   }
-  if (rot90 && !is_grid && panel_h > panel_w) {
-    const int h = std::min(panel_h, max_dim);
-    int w = std::min(panel_w, (h * 9) / 16);
-    if (w < 128) w = std::min(panel_w, 192);
-    out_w = static_cast<uint16_t>(cam_align16_floor(w));
-    out_h = static_cast<uint16_t>(cam_align16_floor(h));
-    return;
+
+  int src_w = panel_w;
+  int src_h = panel_h;
+  if (is_grid) {
+    if (grid_frame_w > 0 && grid_frame_h > 0) {
+      src_w = grid_frame_w;
+      src_h = grid_frame_h;
+    } else {
+      src_h = std::max(128, panel_h - 96);
+    }
   }
-  int w = std::min(panel_w, max_dim);
-  int h = is_grid ? std::min(panel_h - 96, (w * 3) / 4)
-                  : std::min(panel_h, (w * 9) / 16);
-  if (h < 128) h = std::min(panel_h, 192);
-  out_w = static_cast<uint16_t>(cam_align16_floor(w));
-  out_h = static_cast<uint16_t>(cam_align16_floor(h));
+  scale_box(src_w, src_h);
 }
 
 inline constexpr uint8_t resolve_camera_stream_fps(bool is_p4, bool is_grid,
@@ -358,7 +395,8 @@ inline std::string build_camera_single_stream_url(std::string_view base_stream_u
 
 inline std::string build_camera_grid_stream_url(std::string_view base_stream_url,
                                                 const std::string *entities, int count,
-                                                uint16_t w, uint16_t h, uint8_t fps) {
+                                                uint16_t w, uint16_t h, uint8_t fps,
+                                                bool fill = false) {
   if (base_stream_url.empty() || entities == nullptr || count <= 0) return "";
   std::string base = strip_query_param(base_stream_url, "entity_id");
   const size_t pos = base.find("/camera_stream/");
@@ -383,6 +421,7 @@ inline std::string build_camera_grid_stream_url(std::string_view base_stream_url
   append_kv("w", std::to_string(w));
   append_kv("h", std::to_string(h));
   append_kv("fps", std::to_string(fps));
+  append_kv("fit", fill ? "fill" : "contain");
   return base;
 }
 

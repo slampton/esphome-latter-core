@@ -555,7 +555,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     case PrefKey::MUSIC_DEFAULT_TAB:
       return apply_enum(p.music_default_tab, kPrefOptsMusicDefaultTab, kPrefEffectNone);
     case PrefKey::CAMERA_HUD_TIMEOUT:
-      return apply_enum(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefEffectNone);
+      return apply_enum(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefEffectRedraw);
     case PrefKey::SHOW_CLOCK_SECONDS:
       return apply_bool(p.show_clock_seconds, kPrefEffectRedraw);
     case PrefKey::COUNT:

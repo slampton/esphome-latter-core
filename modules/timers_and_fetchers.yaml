@@ -435,8 +435,12 @@ script:
                                         : latter_core::resolve_active_carousel_camera_id(ac.cameras_summary, rs.alert.camera_url);
             url = latter_core::build_camera_single_stream_url(ac.camera_stream_url, ent, req_w, req_h, fps, false, false);
           } else if (rs.cameras.tab == latter_core::CamerasTab::GRID && cam_cnt > 1) {
+            const auto g = latter_ui::compute_camera_grid_geom(
+                latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
+            const bool eff_fill = rs.cameras.effective_fill(prefs);
             latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
-                                                  /*is_grid=*/true, is_hw_jpeg, low_bw, req_w, req_h);
+                                                  /*is_grid=*/true, is_hw_jpeg, low_bw, req_w, req_h,
+                                                  /*rot90=*/false, eff_fill, g.frame.w, g.frame.h);
             const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy);
             const int total_pg = std::max(1, (cam_cnt + 3) / 4);
             rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pg - 1);
@@ -446,22 +450,29 @@ script:
             for (int q = 0; q < 4 && (pg_start + q) < cam_cnt; ++q) {
               ents[vis_cnt++] = cams[pg_start + q].entity_id;
             }
-            url = latter_core::build_camera_grid_stream_url(ac.camera_stream_url, ents, vis_cnt, req_w, req_h, fps);
+            url = latter_core::build_camera_grid_stream_url(
+                ac.camera_stream_url, ents, vis_cnt, req_w, req_h, fps, eff_fill);
           } else {
+            const bool eff_fill = rs.cameras.effective_fill(prefs);
             latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
                                                   /*is_grid=*/false, is_hw_jpeg, low_bw, req_w, req_h,
-                                                  rs.cameras.landscape_mode);
+                                                  rs.cameras.landscape_mode, eff_fill);
             const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy);
             const std::string ent = latter_core::resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
             url = latter_core::build_camera_single_stream_url(
                 ac.camera_stream_url, ent, req_w, req_h, fps,
-                rs.cameras.effective_fill(prefs), rs.cameras.landscape_mode);
+                eff_fill, rs.cameras.landscape_mode);
           }
 
           if (url.empty()) {
             latter_core::video_client().stop();
             return;
           }
+          if (id(camera_snapshot_art).get_width() > 0) {
+            latter_ui::release_art(id(camera_snapshot_art));
+          }
+          rs.alert.loaded_camera_url.clear();
+          rs.cameras.loaded_snapshot_entity.clear();
           #if !LATTER_CHIP_P4
           const size_t cam_need_bytes =
               static_cast<size_t>(req_w) * static_cast<size_t>(req_h) * 4U + 320U * 1024U;
@@ -482,9 +493,15 @@ script:
     then:
       - delay: 15ms
       - lambda: |-
+          auto &rs = latter_core::runtime_state();
           latter_core::last_cam_live_fetch_ms() = millis();
           const auto &ac = latter_core::area_ctx_state();
-          latter_core::runtime_state().alert.camera_url = latter_core::build_carousel_camera_url(
+          const auto &prefs = latter_core::persisted_prefs();
+          rs.cameras.loaded_snapshot_entity = latter_core::resolve_active_carousel_camera_id(
+              ac.cameras_summary, ac.camera_snapshot_url);
+          rs.cameras.loaded_snapshot_fill = rs.cameras.effective_fill(prefs);
+          rs.cameras.loaded_snapshot_rot90 = latter_core::cam_landscape_mode();
+          rs.alert.camera_url = latter_core::build_carousel_camera_url(
               ac.camera_snapshot_url, ac.cameras_summary, millis());
       - if:
           condition:
@@ -527,4 +544,5 @@ script:
                 auto &rs = latter_core::runtime_state();
                 latter_core::cam_download_in_progress() = false;
                 rs.alert.loaded_camera_url = "";
+                rs.cameras.loaded_snapshot_entity.clear();
                 latter_ui::release_art(id(camera_snapshot_art));

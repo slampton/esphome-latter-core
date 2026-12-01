@@ -109,6 +109,7 @@ image:
           rs.alert.loaded_camera_url = rs.alert.camera_url;
           if (rs.nav.display_power_state == 0 &&
               (rs.alert.active || latter_core::is_camera_view_active(rs))) {
+            latter_ui::mark_dirty_full();
             latter_ui::schedule_disp_update(&id(disp1));
           }
       - script.execute: release_hidden_camera
@@ -121,6 +122,7 @@ image:
           latter_core::cam_error_backoff_until_ms() = now_err_ms + 3000U;
           auto &rs = latter_core::runtime_state();
           rs.alert.loaded_camera_url = "";
+          rs.cameras.loaded_snapshot_entity.clear();
           rs.audio.sync_wake_word();
 
 output:

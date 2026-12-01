@@ -165,7 +165,8 @@ inline bool is_camera_route_id(RouteId rid) noexcept {
   return rid == RouteId::APP_CAMERAS ||
          rid == RouteId::CAMERAS_GRID ||
          rid == RouteId::CAMERAS_SINGLE ||
-         rid == RouteId::CAMERAS_CAROUSEL;
+         rid == RouteId::CAMERAS_CAROUSEL ||
+         rid == RouteId::CAMERAS_PINNED;
 }
 
 static constexpr uint8_t kShowcaseReelStepCount = 15U;

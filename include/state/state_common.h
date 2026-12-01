@@ -54,6 +54,7 @@ namespace CamerasTab {
   static constexpr int GRID     = 0;
   static constexpr int SINGLE   = 1;
   static constexpr int CAROUSEL = 2;
+  static constexpr int PINNED   = 3;
 }  // namespace CamerasTab
 
 inline constexpr uint8_t kCamCapAudio    = 0x01U;
@@ -62,6 +63,7 @@ inline constexpr uint8_t kCamCapDoorbell = 0x04U;
 inline constexpr uint8_t kCamCapCarousel = 0x08U;
 inline constexpr uint8_t kCamCapReply    = 0x10U;
 inline constexpr uint8_t kCamCapUnlock   = 0x20U;
+inline constexpr uint8_t kCamCapPinned   = 0x40U;
 
 namespace CalendarSubpage {
   static constexpr int OVERVIEW = 0;

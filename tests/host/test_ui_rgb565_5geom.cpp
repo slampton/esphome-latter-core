@@ -792,7 +792,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   rs.cal.drilldown = CalDrilldown::NONE;
   verify_scissor_band_isolation(fix, PageId::CALENDAR, 110, 269);
 
-  // 13. PageId::CAMERAS (Single w/ injected live RGB565 frame, Grid, Carousel, Settings)
+  // 13. PageId::CAMERAS (Single, Grid, Carousel, Pinned, Paused hidden-HUD Carousel, and 1-camera Single)
   const uint16_t cam_px[16] = {
       0xF800U, 0xF800U, 0x07E0U, 0x07E0U,
       0xF800U, 0xF800U, 0x07E0U, 0x07E0U,
@@ -802,11 +802,29 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   video_client().reset_for_test();
   video_client().start("http://ha.local/api/latter/camera_stream/dev?sig=test", 384U, 224U);
   video_client().inject_host_frame_for_test(cam_px, 4, 4);
+  const std::string saved_cams_summary = area_ctx_state().cameras_summary;
+  area_ctx_state().cameras_summary =
+      "camera.front|Front Door|entry|63|lock.front_door\x1e"
+      "camera.nursery|Nursery|bedroom|73|";
   rs.cameras.hud_active = true;
-  for (int tab : {CamerasTab::SINGLE, CamerasTab::GRID, CamerasTab::CAROUSEL}) {
+  for (int tab : {CamerasTab::SINGLE, CamerasTab::GRID, CamerasTab::CAROUSEL, CamerasTab::PINNED}) {
     rs.cameras.tab = tab;
     render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS");
   }
+  // Paused Carousel with hidden HUD (no live dot, "• Paused" caption, dwell track hidden)
+  rs.cameras.tab = CamerasTab::CAROUSEL;
+  rs.cameras.carousel_paused = true;
+  rs.cameras.hud_active = false;
+  render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS::CarouselPausedHidden");
+  rs.cameras.carousel_paused = false;
+  rs.cameras.hud_active = true;
+
+  // 1-camera setup hides mode bar completely and positions action pills cleanly
+  area_ctx_state().cameras_summary = "camera.front|Front Door|entry|63|lock.front_door";
+  rs.cameras.tab = CamerasTab::SINGLE;
+  render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS::SingleCamOnly");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) == nullptr);
+  area_ctx_state().cameras_summary = saved_cams_summary;
   video_client().stop();
   verify_scissor_band_isolation(fix, PageId::CAMERAS, 110, 269);
 
@@ -883,7 +901,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026113001L, "LATTER_CORE_REV must match 2026113001L");
+  static_assert(LATTER_CORE_REV == 2026113002L, "LATTER_CORE_REV must match 2026113002L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);

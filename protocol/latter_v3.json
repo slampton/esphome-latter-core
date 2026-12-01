@@ -171,7 +171,7 @@
           "name": "cameras_summary",
           "cpp_enum": "CAMERAS_SUMMARY",
           "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|caps|unlock_entity camera records (up to 10, in configured order; name uses custom label when configured; area_id and unlock_entity empty when unassigned; caps u16 bitmask: 1=show_listen, 2=show_talk, 4=is_doorbell, 8=in_carousel, 16=show_reply, 32=show_unlock)"
+          "description": "0x1E-joined entity_id|name|area_id|caps|unlock_entity camera records (up to 10, in configured order; name uses custom label when configured; area_id and unlock_entity empty when unassigned; caps u16 bitmask: 1=show_listen, 2=show_talk, 4=is_doorbell, 8=in_carousel, 16=show_reply, 32=show_unlock, 64=pinned)"
         },
         {
           "index": 22,
@@ -1111,7 +1111,7 @@
           "name": "camera_default_view",
           "cpp_enum": "CAMERA_DEFAULT_VIEW",
           "type": "string",
-          "description": "Default view when opening the Cameras app (Grid|Single|Carousel)"
+          "description": "Default view when opening the Cameras app (Grid|Single|Carousel|Pinned)"
         },
         {
           "index": 64,
@@ -1489,6 +1489,10 @@
       {
         "token": "cameras:carousel",
         "label": "Cameras: Carousel"
+      },
+      {
+        "token": "cameras:pinned",
+        "label": "Cameras: Pinned"
       },
       {
         "token": "area:picker",
@@ -2785,7 +2789,8 @@
       "options": [
         "Grid",
         "Single",
-        "Carousel"
+        "Carousel",
+        "Pinned"
       ],
       "min": null,
       "max": null,

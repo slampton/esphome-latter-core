@@ -49,21 +49,6 @@ void fill_black_around_rect(Rgb565Surface &it, const CameraRect &inner, UiColor 
   }
 }
 
-void draw_live_dot(Rgb565Surface &it, const UiFrameContext &ctx,
-                   bool streaming, bool paused) {
-  const int r = std::max(4, dp_px(5));
-  int dy = std::max(dp_px(26), r + 8);
-  const int corner_in = bezel_x_inset_for(dy, SCREEN_W, SCREEN_H, LATTER_CORNER_R, false, r + 6);
-  int dx = SCREEN_W - std::max(dp_px(26), corner_in);
-#if LATTER_ROUND_DISPLAY
-  dx = ctx.cx + dp_px(72);
-  dy = layout().hdr_y;
-#endif
-  const UiColor dot_col = paused ? ctx.col_gold : (streaming ? ctx.col_green : ctx.col_slate);
-  fast_filled_circle(it, dx, dy, r + 2, ctx.col_black);
-  fast_filled_circle(it, dx, dy, r, dot_col);
-}
-
 void draw_cameras_mode_icon(Rgb565Surface &it, int global_idx,
                             int bx, int by, int icon_r,
                             UiColor fg_col, bool shadow, void *) {
@@ -71,6 +56,8 @@ void draw_cameras_mode_icon(Rgb565Surface &it, int global_idx,
     ui::draw_icon_grid_2x2(it, bx, by, icon_r, fg_col, shadow);
   } else if (global_idx == CamerasTab::SINGLE) {
     ui::draw_icon_camera(it, bx, by, icon_r, fg_col, shadow);
+  } else if (global_idx == CamerasTab::PINNED) {
+    render_mdi_icon(it, "mdi:pin", bx, by, std::max(14, 2 * icon_r), fg_col, shadow, "mdi:pin");
   } else {
     ui::draw_icon_carousel(it, bx, by, icon_r, fg_col, shadow);
   }
@@ -86,9 +73,25 @@ void draw_cam_chev_right(Rgb565Surface &it, int cx, int cy, int r,
   ui::draw_icon_chevron(it, cx, cy, r, true, col, shadow);
 }
 
-void render_cameras_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx, int active_tab) {
-  ui::mode_bar(it, ctx.cx, 3, std::clamp(active_tab, 0, 2), 0,
+void render_cameras_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
+                             int active_tab, int cam_count, bool has_pinned) {
+  if (cam_count <= 1) return;
+  const int slot_cnt = has_pinned ? 4 : 3;
+  ui::mode_bar(it, ctx.cx, slot_cnt, std::clamp(active_tab, 0, slot_cnt - 1), 0,
                ctx.theme_primary, ctx.col_white, draw_cameras_mode_icon);
+}
+
+bool can_draw_camera_snapshot(const UiFrameContext &ctx, const CamerasRuntimeState &cams_rt,
+                              const CameraRecord *cam, bool snapshot_mode, bool want_fill) noexcept {
+  if (!snapshot_mode || !ctx.camera_snapshot_art.valid()) return false;
+  if (!cams_rt.loaded_snapshot_entity.empty()) {
+    if (cam != nullptr && cams_rt.loaded_snapshot_entity != cam->entity_id) return false;
+    if (cams_rt.loaded_snapshot_fill != want_fill ||
+        cams_rt.loaded_snapshot_rot90 != cams_rt.landscape_mode) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -108,8 +111,8 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
   const int total_rows = reply_cnt + (can_unlock ? 1 : 0);
   constexpr int per_pg = 5;
   const int total_pages = std::max(1, (total_rows + per_pg - 1) / per_pg);
-  rs.cameras.settings_page = std::clamp(rs.cameras.settings_page, 0, total_pages - 1);
-  const int start_i = rs.cameras.settings_page * per_pg;
+  rs.cameras.quick_reply_page = std::clamp(rs.cameras.quick_reply_page, 0, total_pages - 1);
+  const int start_i = rs.cameras.quick_reply_page * per_pg;
   const int vis_cnt = std::min(per_pg, std::max(0, total_rows - start_i));
   const int bounce_y = edge_bounce().offset_px(PageId::CAMERAS, GestureAxisLock::Vertical,
                                                ctx.now_ms, LATTER_PANEL_PPI);
@@ -133,8 +136,8 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
     }
   }
   if (total_pages > 1) {
-    render_vertical_page_pips(it, rs.cameras.settings_page > 0,
-                              rs.cameras.settings_page + 1 < total_pages,
+    render_vertical_page_pips(it, rs.cameras.quick_reply_page > 0,
+                              rs.cameras.quick_reply_page + 1 < total_pages,
                               ctx.col_bg, ctx.theme_secondary);
   }
 
@@ -142,7 +145,7 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
 }
 
 void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
-                             const CameraRecord *cams, int cam_count) {
+                             const CameraRecord *cams, int cam_count, int pinned_idx) {
   auto &rs = runtime_state();
   const auto &ly = layout();
   CameraGridGeom g = compute_camera_grid_geom(
@@ -217,23 +220,28 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                           kHitTap | kHitFocusSlot, static_cast<int16_t>(cam_idx));
   }
 
-  draw_live_dot(it, ctx, drew_live, false);
-  render_cameras_mode_bar(it, ctx, CamerasTab::GRID);
+  render_cameras_mode_bar(it, ctx, CamerasTab::GRID, cam_count, pinned_idx >= 0);
 }
 
-void render_cameras_single_tab(Rgb565Surface &it, const UiFrameContext &ctx,
-                               const CameraRecord *cams, int cam_count) {
+void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+                                         const CameraRecord *cams, int cam_count,
+                                         int pinned_idx, bool is_pinned_tab) {
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto &ly = layout();
   const auto &ac = area_ctx_state();
 
-  if (cam_count > 0) {
-    rs.cameras.selected_idx = std::clamp(rs.cameras.selected_idx, 0, cam_count - 1);
+  const CameraRecord *cam = nullptr;
+  if (is_pinned_tab && pinned_idx >= 0 && pinned_idx < cam_count) {
+    cam = &cams[pinned_idx];
   } else {
-    rs.cameras.selected_idx = 0;
+    if (cam_count > 0) {
+      rs.cameras.selected_idx = std::clamp(rs.cameras.selected_idx, 0, cam_count - 1);
+      cam = &cams[rs.cameras.selected_idx];
+    } else {
+      rs.cameras.selected_idx = 0;
+    }
   }
-  const CameraRecord *cam = (cam_count > 0) ? &cams[rs.cameras.selected_idx] : nullptr;
 
   if (rs.cameras.quick_reply_open) {
     render_camera_quick_reply_sheet(it, ctx, cam);
@@ -249,18 +257,16 @@ void render_cameras_single_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   fill_black_around_rect(it, vp, ctx.col_black);
 
   bool drew_frame = false;
-  bool is_live_stream = false;
   const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
   if (!snapshot_mode) {
     const uint16_t *v_px = nullptr;
     int v_w = 0, v_h = 0;
     if (video_client().acquire_frame(v_px, v_w, v_h)) {
       drew_frame = blit_rgb565_fitted_frame(it, v_px, v_w, v_h, vp, want_fill, want_fill);
-      is_live_stream = drew_frame;
       video_client().release_frame();
     }
   }
-  if (!drew_frame && ctx.camera_snapshot_art.valid()) {
+  if (!drew_frame && can_draw_camera_snapshot(ctx, rs.cameras, cam, snapshot_mode, want_fill)) {
     drew_frame = blit_rgb565_fitted_frame(
         it, ctx.camera_snapshot_art.data, ctx.camera_snapshot_art.width,
         ctx.camera_snapshot_art.height, vp, want_fill, want_fill);
@@ -273,8 +279,6 @@ void render_cameras_single_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     render_camera_video_placeholder(it, ctx, vp, cam_title, sub, ctx.col_slate);
   }
 
-  draw_live_dot(it, ctx, is_live_stream, false);
-
   // Live Doorbell PTT Banner (D-066): NEVER hide live video during talk!
   if (rs.voice.intercom_turn) {
     const int banner_y = SCREEN_H - dp_px(LATTER_ROUND_DISPLAY ? 76 : 60);
@@ -284,20 +288,22 @@ void render_cameras_single_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     return;
   }
 
-  // 6 s auto-hiding HUD (keep HUD visible while talking/listening)
-  const bool show_hud = rs.cameras.hud_active || cam_call_active() || cam_listen_active();
+  // Configurable auto-hiding HUD (0 = Always On; keep HUD visible while talking/listening)
+  const bool show_hud = rs.cameras.hud_active || (prefs.camera_hud_timeout_ms() == 0U) ||
+                        cam_call_active() || cam_listen_active();
   if (!show_hud) {
     frame_hits().add_rect(0, 0, SCREEN_W, SCREEN_H, WidgetId::CAM_VIDEO_TAP, kHitTap);
     return;
   }
 
-  // D-048 / D-070: Bare shadowed camera title (zero glass behind title text) + [‹]/[›] when > 1 camera.
+  // D-048 / D-070 / D-097: Bare shadowed camera title + [‹]/[›] on Single when > 1 camera (locked on Pinned).
+  const bool show_pager = !is_pinned_tab && (cam_count > 1);
   const std::string title_raw = (cam != nullptr) ? cam->name : std::string("Camera");
   ui::header_pager_bar(it, ctx.cx, ly.hdr_y, title_raw, ctx.font_small, ctx.col_white,
-                       cam_count > 1, WidgetId::CAM_PREV_BTN, WidgetId::CAM_NEXT_BTN);
+                       show_pager, WidgetId::CAM_PREV_BTN, WidgetId::CAM_NEXT_BTN);
 
   // Portrait-only 90° rotate pill (Framing Fit/Fill lives exclusively in Settings so Single & Carousel match)
-  int top_hud_bot = (cam_count > 1) ? (ly.hdr_y + ly.min_hit_px() / 2 + 1) : 0;
+  int top_hud_bot = show_pager ? (ly.hdr_y + ly.min_hit_px() / 2 + 1) : 0;
   if (SCREEN_H > SCREEN_W) {
     const int sub_y = ly.sub_hdr_y + dp_px(10);
     const int rot_h = std::max(34, dp_px(36));
@@ -311,7 +317,7 @@ void render_cameras_single_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                              WidgetId::CAM_ORIENT_BTN, kHitTap | kHitFocusSlot);
   }
 
-  // Per-camera configured action pills row above the 4-slot mode bar (D-070 canonical action_pill_row)
+  // Per-camera configured action pills row above the mode bar (or at dock slot when 1 camera hides mode bar)
   const bool can_listen = (LATTER_HAS_SPEAKER != 0) && (cam != nullptr) && cam->has_audio();
   const bool can_talk = (LATTER_HAS_MIC && LATTER_HAS_SPEAKER) && (cam != nullptr) && cam->has_talkback();
   const bool can_reply = (cam != nullptr) && cam->show_reply();
@@ -346,19 +352,24 @@ void render_cameras_single_tab(Rgb565Surface &it, const UiFrameContext &ctx,
         ctx.col_gold, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr};
   }
 
+  const bool show_mode_bar = (cam_count > 1);
   const int act_h = std::max(38, dp_px(40));
   const int mode_bar_top = ly.app_dock_y - ly.dock_r - std::max(2, dp_px(3));
-  const int act_y = mode_bar_top - dp_px(14) - act_h / 2;
+  const int act_y = show_mode_bar
+      ? (mode_bar_top - dp_px(14) - act_h / 2)
+      : (LATTER_ROUND_DISPLAY ? (ly.app_dock_y - dp_px(24)) : ly.app_dock_y);
   const int act_pad = std::max(0, (ly.min_hit_px() - act_h + 1) / 2);
   const int bot_hud_top = (btn_cnt > 0)
       ? (act_y - act_h / 2 - act_pad - 1)
-      : (ly.app_dock_y - ly.dock_hit_r() - 1);
+      : (show_mode_bar ? (ly.app_dock_y - ly.dock_hit_r() - 1) : SCREEN_H);
   if (bot_hud_top > top_hud_bot) {
     frame_hits().add_rect(0, top_hud_bot, SCREEN_W, bot_hud_top - top_hud_bot,
                           WidgetId::CAM_VIDEO_TAP, kHitTap);
   }
   if (btn_cnt > 0) {
-    ui::action_pill_row(it, act_y, act_h, std::min(ly.max_content_w(380), dp_px(376)),
+    const int row_max_w = std::min({ly.max_content_w(380), dp_px(376),
+                                    ly.safe_span(act_y, dp_px(14))});
+    ui::action_pill_row(it, act_y, act_h, row_max_w,
                         dp_px(104), dp_px(8), btns, btn_cnt, ctx.font_small, dp_px(12));
   }
 
@@ -369,11 +380,12 @@ void render_cameras_single_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                      rs.intercom.cam_intercom_status.c_str());
   }
 
-  render_cameras_mode_bar(it, ctx, CamerasTab::SINGLE);
+  render_cameras_mode_bar(it, ctx, is_pinned_tab ? CamerasTab::PINNED : CamerasTab::SINGLE,
+                          cam_count, pinned_idx >= 0);
 }
 
 void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
-                                 const CameraRecord *cams, int cam_count) {
+                                 const CameraRecord *cams, int cam_count, int pinned_idx) {
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto &ly = layout();
@@ -396,18 +408,16 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   fill_black_around_rect(it, vp, ctx.col_black);
 
   bool drew_frame = false;
-  bool is_live = false;
   const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
   if (!snapshot_mode) {
     const uint16_t *v_px = nullptr;
     int v_w = 0, v_h = 0;
     if (video_client().acquire_frame(v_px, v_w, v_h)) {
       drew_frame = blit_rgb565_fitted_frame(it, v_px, v_w, v_h, vp, want_fill, want_fill);
-      is_live = drew_frame;
       video_client().release_frame();
     }
   }
-  if (!drew_frame && ctx.camera_snapshot_art.valid()) {
+  if (!drew_frame && can_draw_camera_snapshot(ctx, rs.cameras, cam, snapshot_mode, want_fill)) {
     drew_frame = blit_rgb565_fitted_frame(
         it, ctx.camera_snapshot_art.data, ctx.camera_snapshot_art.width,
         ctx.camera_snapshot_art.height, vp, want_fill, want_fill);
@@ -418,9 +428,10 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                                     "Connecting to live feed...", ctx.col_slate);
   }
 
-  draw_live_dot(it, ctx, is_live, rs.cameras.carousel_paused);
+  const bool show_hud = rs.cameras.hud_active || (prefs.camera_hud_timeout_ms() == 0U);
+  const bool paused_hidden = rs.cameras.carousel_paused && !show_hud;
 
-  // Bare shadowed camera name + thin dwell progress bar (always visible in Carousel)
+  // Bare shadowed camera name + thin dwell progress bar (when paused + HUD hidden, append "• Paused" and hide track)
   const int cap_y = ly.hdr_y;
   std::string cap_txt = (cam != nullptr) ? cam->name : std::string("Cameras");
   if (car_cnt > 1) {
@@ -428,12 +439,15 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     std::snprintf(idx_buf, sizeof(idx_buf), " (%d/%d)", rs.cameras.carousel_idx + 1, car_cnt);
     cap_txt += idx_buf;
   }
+  if (paused_hidden) {
+    cap_txt += " \xE2\x80\xA2 Paused";
+  }
   const int cap_w = std::min(ly.max_content_w(), ly.safe_span(cap_y, dp_px(24)));
   const std::string fit_cap = fit_text_to_width_font(cap_txt, cap_w - 18, ctx.font_small);
   ui::shadow_print(it, ctx.cx, cap_y, ctx.font_small, ctx.col_white,
                    TextAlign::CENTER, fit_cap.c_str());
 
-  if (car_cnt > 1) {
+  if (car_cnt > 1 && !paused_hidden) {
     const uint32_t dwell_ms = prefs.camera_carousel_interval_ms();
     const uint32_t elapsed = (rs.cameras.carousel_last_advance_ms > 0U &&
                               ctx.now_ms >= rs.cameras.carousel_last_advance_ms)
@@ -453,12 +467,12 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     }
   }
 
-  if (!rs.cameras.hud_active) {
+  if (!show_hud) {
     frame_hits().add_rect(0, 0, SCREEN_W, SCREEN_H, WidgetId::CAM_VIDEO_TAP, kHitTap);
     return;
   }
 
-  // HUD controls: [‹] | Pause/Resume | [›] above 4-slot mode bar
+  // HUD controls: [‹] | Pause/Resume | [›] above mode bar
   const int ctrl_h = std::max(38, dp_px(40));
   const int mode_bar_top = ly.app_dock_y - ly.dock_r - std::max(2, dp_px(3));
   const int ctrl_y = mode_bar_top - dp_px(14) - ctrl_h / 2;
@@ -483,7 +497,7 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                            draw_cam_chev_right, nullptr, WidgetId::CAM_NEXT_BTN);
   }
 
-  render_cameras_mode_bar(it, ctx, CamerasTab::CAROUSEL);
+  render_cameras_mode_bar(it, ctx, CamerasTab::CAROUSEL, cam_count, pinned_idx >= 0);
 }
 
 }  // namespace
@@ -682,7 +696,7 @@ void render_doorbell_ptt_banner(Rgb565Surface &it, const UiFrameContext &ctx,
 }
 
 // ==============================================================================
-// Page 13: Dedicated 3-Tab Cameras App (Grid / Single / Carousel)
+// Page 13: Dedicated Cameras App (Grid / Single / Carousel / Optional Pinned)
 // ==============================================================================
 
 void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx) {
@@ -697,6 +711,7 @@ void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   CameraRecord *cams = camera_records_scratch();
   const int cam_count = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
+  const int pinned_idx = find_pinned_camera_index(cams, cam_count);
   const bool has_fallback_src = !ac.camera_stream_url.empty() || !ac.camera_snapshot_url.empty();
 
   // Empty state (0 cameras configured)
@@ -705,18 +720,24 @@ void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     render_page_header(it, ctx.cx, "CAMERAS", ctx.font_small);
     render_empty_state(it, ctx.cx, ctx.cy, "No cameras configured. Add cameras in Latter Studio.",
                        ctx.font_small, ctx.col_slate);
-    render_cameras_mode_bar(it, ctx, rs.cameras.tab);
     return;
   }
 
-  // Effective view: Grid auto-falls back to Single when <= 1 camera configured
-  const int tab = std::clamp(rs.cameras.tab, CamerasTab::GRID, CamerasTab::CAROUSEL);
+  // Effective view: 1 camera always renders Single (mode bar hidden); Pinned requires pinned_idx >= 0
+  int tab = std::clamp(rs.cameras.tab, CamerasTab::GRID, CamerasTab::PINNED);
+  if (cam_count <= 1) {
+    tab = CamerasTab::SINGLE;
+  } else if (tab == CamerasTab::PINNED && pinned_idx < 0) {
+    tab = CamerasTab::SINGLE;
+  }
   if (tab == CamerasTab::CAROUSEL) {
-    render_cameras_carousel_tab(it, ctx, cams, cam_count);
-  } else if (tab == CamerasTab::GRID && cam_count > 1) {
-    render_cameras_grid_tab(it, ctx, cams, cam_count);
+    render_cameras_carousel_tab(it, ctx, cams, cam_count, pinned_idx);
+  } else if (tab == CamerasTab::GRID) {
+    render_cameras_grid_tab(it, ctx, cams, cam_count, pinned_idx);
+  } else if (tab == CamerasTab::PINNED) {
+    render_cameras_single_or_pinned_tab(it, ctx, cams, cam_count, pinned_idx, true);
   } else {
-    render_cameras_single_tab(it, ctx, cams, cam_count);
+    render_cameras_single_or_pinned_tab(it, ctx, cams, cam_count, pinned_idx, false);
   }
 }
 

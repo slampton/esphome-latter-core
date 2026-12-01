@@ -177,14 +177,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
                          ac.doorbell_talk_state != "unknown";
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     if (db_live || cam_call_active() || cam_listen_active()) {
-      rs.nav.gui_page = PageId::CAMERAS;
-      rs.cameras.tab = CamerasTab::SINGLE;
-      rs.cameras.quick_reply_open = false;
-      rs.cameras.hud_active = true;
-      rs.cameras.hud_timer = now_ms;
-      rs.cameras.doorbell_live_popup_active = false;
-      mode_bar_anim().snap(CamerasTab::SINGLE);
-      rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+      enter_cameras_app(CamerasTab::SINGLE, "", false, rs, rt, now_ms);
     } else {
       TouchGestureEngine::enter_home_hub_tab_(HomeHubTab::INTERCOM, rs, rt, now_ms);
     }

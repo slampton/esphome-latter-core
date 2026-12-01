@@ -298,10 +298,12 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
 
     case RouteId::CAMERAS_GRID:
     case RouteId::CAMERAS_SINGLE:
-    case RouteId::CAMERAS_CAROUSEL: {
+    case RouteId::CAMERAS_CAROUSEL:
+    case RouteId::CAMERAS_PINNED: {
       int ctab = CamerasTab::GRID;
       if (route_id == RouteId::CAMERAS_SINGLE) ctab = CamerasTab::SINGLE;
       else if (route_id == RouteId::CAMERAS_CAROUSEL) ctab = CamerasTab::CAROUSEL;
+      else if (route_id == RouteId::CAMERAS_PINNED) ctab = CamerasTab::PINNED;
       enter_cameras_app(ctab, "", false, rs, rt, now_ms);
       save_origin();
       mark_dirty_full();
@@ -999,7 +1001,7 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
       rs.cameras.quick_reply_open = true;
-      rs.cameras.settings_page = 0;
+      rs.cameras.quick_reply_page = 0;
       mark_dirty_full();
       rt.schedule_disp();
       return;

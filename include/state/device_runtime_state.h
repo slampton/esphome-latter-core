@@ -779,7 +779,10 @@ inline bool should_return_to_home_on_idle(const DeviceRuntimeState &rt,
   }
   if (rt.nav.gui_page == PageId::CAMERAS) {
     if (is_stationary &&
-        (rt.cameras.tab == CamerasTab::CAROUSEL || rt.cameras.tab == CamerasTab::GRID)) {
+        (rt.cameras.tab == CamerasTab::CAROUSEL ||
+         rt.cameras.tab == CamerasTab::GRID ||
+         rt.cameras.tab == CamerasTab::PINNED ||
+         (rt.cameras.tab == CamerasTab::SINGLE && count_configured_cameras() <= 1))) {
       return false;
     }
   }
@@ -1009,6 +1012,7 @@ struct V3DomainEffects {
   bool mark_dirty_full{false};
   bool fetch_area_browse{false};
   bool fetch_on_demand_camera{false};
+  bool sync_camera_stream{false};
   bool apply_theme_preset{false};
   bool alert_triggered{false};
   int alert_sfx_id{0};
@@ -1103,6 +1107,8 @@ class V3DomainReducer {
   bool remote_cfg_primed_{false};
   bool prev_has_remote_{false};
   bool prev_has_cameras_{false};
+  std::string prev_cameras_summary_{};
+  std::string prev_camera_stream_url_{};
   bool prev_dns_wallpaper_{false};
 };
 

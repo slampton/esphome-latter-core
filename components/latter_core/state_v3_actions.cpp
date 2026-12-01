@@ -612,7 +612,10 @@ std::string resolve_active_carousel_camera_id(const std::string &cameras_summary
   const int cnt = parse_cameras_records(cameras_summary, cams, MAX_CAMERA_SLOTS);
   if (cnt > 0) {
     int idx = cam_carousel_idx();
-    if (rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::CAROUSEL) {
+    if (rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::PINNED) {
+      const int pidx = find_pinned_camera_index(cams, cnt);
+      if (pidx >= 0) idx = pidx;
+    } else if (rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::CAROUSEL) {
       int car[MAX_CAMERA_SLOTS]{};
       const int cc = collect_carousel_camera_indices(cams, cnt, car, MAX_CAMERA_SLOTS);
       if (cc > 0) idx = car[std::clamp(rs.cameras.carousel_idx, 0, cc - 1)];

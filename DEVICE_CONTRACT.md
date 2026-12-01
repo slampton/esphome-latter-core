@@ -64,7 +64,7 @@ Active Area state, climate/security/cover summaries, camera/intercom directories
 | `18` | `vacuums_summary` | `AreaCtxField::VACUUMS_SUMMARY` | `records` | 0x1E-joined entity_id|name|area_id|state|caps robot vacuum records (up to 6, in configured order; caps is the u16 VacuumEntityFeature bitmask: 1=start, 2=pause, 4=stop, 8=return_home, 16=clean_spot, 32=locate) |
 | `19` | `area_climates_summary` | `AreaCtxField::AREA_CLIMATES_SUMMARY` | `records` | 0x1E-joined entity_id|name|state|target_temp|current_temp|caps climate records for the active Area (up to 6) |
 | `20` | `camera_snapshot_url` | `AreaCtxField::CAMERA_SNAPSHOT_URL` | `url` | Signed HTTP URL for primary camera snapshot |
-| `21` | `cameras_summary` | `AreaCtxField::CAMERAS_SUMMARY` | `records` | 0x1E-joined entity_id|name|area_id|caps|unlock_entity camera records (up to 10, in configured order; name uses custom label when configured; area_id and unlock_entity empty when unassigned; caps u16 bitmask: 1=show_listen, 2=show_talk, 4=is_doorbell, 8=in_carousel, 16=show_reply, 32=show_unlock) |
+| `21` | `cameras_summary` | `AreaCtxField::CAMERAS_SUMMARY` | `records` | 0x1E-joined entity_id|name|area_id|caps|unlock_entity camera records (up to 10, in configured order; name uses custom label when configured; area_id and unlock_entity empty when unassigned; caps u16 bitmask: 1=show_listen, 2=show_talk, 4=is_doorbell, 8=in_carousel, 16=show_reply, 32=show_unlock, 64=pinned) |
 | `22` | `doorbell_talk_state` | `AreaCtxField::DOORBELL_TALK_STATE` | `string` | Doorbell talkback state |
 | `23` | `broadcast_phrases` | `AreaCtxField::BROADCAST_PHRASES` | `records` | 0x1E-joined ordered quick broadcast phrases (up to 12 phrases, max 64 chars each) configured in Latter Studio; empty when no quick phrases are configured |
 | `24` | `alert_id` | `AreaCtxField::ALERT_ID` | `u32` | Monotonic alert/notification identifier |
@@ -229,7 +229,7 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `60` | `bedtime_start_hour` | `DevicePrefsField::BEDTIME_START_HOUR` | `u16` | Bedtime Mode schedule start hour in local 24h time (0..23) |
 | `61` | `bedtime_end_hour` | `DevicePrefsField::BEDTIME_END_HOUR` | `u16` | Bedtime Mode schedule end hour in local 24h time (0..23) |
 | `62` | `bedtime_brightness` | `DevicePrefsField::BEDTIME_BRIGHTNESS` | `u16` | Bedtime Mode active wake brightness percentage (1..100%) |
-| `63` | `camera_default_view` | `DevicePrefsField::CAMERA_DEFAULT_VIEW` | `string` | Default view when opening the Cameras app (Grid|Single|Carousel) |
+| `63` | `camera_default_view` | `DevicePrefsField::CAMERA_DEFAULT_VIEW` | `string` | Default view when opening the Cameras app (Grid|Single|Carousel|Pinned) |
 | `64` | `camera_carousel_interval` | `DevicePrefsField::CAMERA_CAROUSEL_INTERVAL` | `string` | Auto-cycle interval in Cameras Carousel view (10s|15s|30s|60s) |
 | `65` | `camera_framing` | `DevicePrefsField::CAMERA_FRAMING` | `string` | Camera video framing mode (Uncropped|Fill) |
 | `66` | `camera_stream_mode` | `DevicePrefsField::CAMERA_STREAM_MODE` | `string` | Camera live streaming quality and bandwidth mode (Auto|Low Bandwidth|Snapshots) |
@@ -370,7 +370,7 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `bedtime_start_hour` | `number` | `22` | `0..23` (step `1`) | `display` |
 | `bedtime_end_hour` | `number` | `7` | `0..23` (step `1`) | `display` |
 | `bedtime_brightness` | `number` | `15` | `1..100` (step `1`) | `display` |
-| `camera_default_view` | `select` | `Grid` | `Grid` \| `Single` \| `Carousel` | `display` |
+| `camera_default_view` | `select` | `Grid` | `Grid` \| `Single` \| `Carousel` \| `Pinned` | `display` |
 | `camera_carousel_interval` | `select` | `15s` | `10s` \| `15s` \| `30s` \| `60s` | `display` |
 | `camera_framing` | `select` | `Uncropped` | `Uncropped` \| `Fill` | `display` |
 | `camera_stream_mode` | `select` | `Auto` | `Auto` \| `Low Bandwidth` \| `Snapshots` | `display` |

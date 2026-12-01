@@ -324,18 +324,62 @@ void test_cameras_app_and_live_video_d066() {
 
   {
     uint16_t rw = 0, rh = 0;
+    // Round Uncropped (inscribed) vs Fill (square) vs Grid (square)
     resolve_camera_stream_dims(466, 466, true, false, false, false, rw, rh);
     LATTER_CHECK(rw == 384U && rh == 224U);
+    resolve_camera_stream_dims(466, 466, true, false, false, false, rw, rh, false, true);
+    LATTER_CHECK(rw == 384U && rh == 384U);
+    resolve_camera_stream_dims(466, 466, true, false, true, false, rw, rh, false, true);
+    LATTER_CHECK(rw == 464U && rh == 464U);
     resolve_camera_stream_dims(466, 466, true, true, false, false, rw, rh);
-    LATTER_CHECK(rw == 320U && rh == 256U);
+    LATTER_CHECK(rw == 304U && rh == 304U);
     resolve_camera_stream_dims(360, 360, true, false, false, false, rw, rh);
     LATTER_CHECK(rw == 288U && rh == 160U);
     resolve_camera_stream_dims(360, 360, true, true, false, false, rw, rh);
-    LATTER_CHECK(rw == 240U && rh == 192U);
+    LATTER_CHECK(rw == 240U && rh == 240U);
+    // Non-round proportional bounding boxes (1280x800 P4 -> 768x480, 800x480 S3 -> 480x288, 320x480 S3 -> 320x480)
+    resolve_camera_stream_dims(1280, 800, false, false, true, false, rw, rh);
+    LATTER_CHECK(rw == 768U && rh == 480U);
+    resolve_camera_stream_dims(800, 480, false, false, false, false, rw, rh);
+    LATTER_CHECK(rw == 480U && rh == 288U);
     resolve_camera_stream_dims(320, 480, false, false, false, false, rw, rh, true);
-    LATTER_CHECK(rw == 256U && rh == 480U);
+    LATTER_CHECK(rw == 320U && rh == 480U);
     LATTER_CHECK(resolve_camera_stream_fps(false, false, false, true) == 2U);
     LATTER_CHECK(resolve_camera_stream_fps(true, false, false, true) == 12U);
+
+    // Grid URL includes &fit=fill / &fit=contain
+    const std::string ents[2] = {"camera.front", "camera.back"};
+    const std::string grid_fill = build_camera_grid_stream_url(
+        "http://ha.local/api/latter/camera_stream/dev?sig=x", ents, 2, 480, 288, 6, true);
+    LATTER_CHECK(grid_fill.find("/camera_grid/") != std::string::npos);
+    LATTER_CHECK(grid_fill.find("&fit=fill") != std::string::npos);
+    const std::string grid_contain = build_camera_grid_stream_url(
+        "http://ha.local/api/latter/camera_stream/dev?sig=x", ents, 2, 480, 288, 6, false);
+    LATTER_CHECK(grid_contain.find("&fit=contain") != std::string::npos);
+
+    // kCamCapPinned & find_pinned_camera_index + stationary RTH exemptions (PINNED & 1-camera SINGLE)
+    CameraRecord recs[2]{};
+    const std::string wire =
+        "camera.front|Front||9|\x1e"
+        "camera.nursery|Nursery||72|";
+    const int n = parse_cameras_records(wire, recs, 2);
+    LATTER_CHECK(n == 2);
+    LATTER_CHECK(!recs[0].is_pinned() && recs[1].is_pinned());
+    LATTER_CHECK(find_pinned_camera_index(recs, n) == 1);
+
+    DeviceRuntimeState rth_rs{};
+    PersistedDevicePrefs rth_p{};
+    rth_p.home_screen_enabled = true;
+    rth_p.return_to_home_timeout = 1U;
+    rth_rs.nav.gui_page = PageId::CAMERAS;
+    rth_rs.cameras.tab = CamerasTab::PINNED;
+    area_ctx_state().cameras_summary = wire;
+    LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
+    LATTER_CHECK(should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/false));
+    rth_rs.cameras.tab = CamerasTab::SINGLE;
+    LATTER_CHECK(should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
+    area_ctx_state().cameras_summary = "camera.front|Front||9|";
+    LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
   }
 
   LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::CAMERAS, false));

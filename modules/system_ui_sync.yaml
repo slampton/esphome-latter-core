@@ -41,6 +41,9 @@ script:
           if (eff.fetch_on_demand_camera) {
             id(fetch_on_demand_camera).execute();
           }
+          if (eff.sync_camera_stream) {
+            id(sync_camera_stream).execute();
+          }
           if (eff.apply_theme_preset) {
             id(apply_theme_preset).execute();
           }

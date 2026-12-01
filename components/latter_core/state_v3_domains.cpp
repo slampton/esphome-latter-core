@@ -734,7 +734,8 @@ int collect_effective_dock_items(ShortcutItem *out_items,
         return;
       }
       if ((src.route_id == RouteId::APP_CAMERAS || src.route_id == RouteId::CAMERAS_GRID ||
-           src.route_id == RouteId::CAMERAS_SINGLE || src.route_id == RouteId::CAMERAS_CAROUSEL) &&
+           src.route_id == RouteId::CAMERAS_SINGLE || src.route_id == RouteId::CAMERAS_CAROUSEL ||
+           src.route_id == RouteId::CAMERAS_PINNED) &&
           !has_cameras) {
         return;
       }

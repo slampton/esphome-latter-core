@@ -343,10 +343,33 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       }
     }
 
-    if (is_camera_view_active(r) &&
-        prefs.camera_stream_mode == 2U &&
-        r.alert.loaded_camera_url.empty() &&
-        (!st.camera_snapshot_url.empty() || !st.cameras_summary.empty())) {
+    const bool cams_changed =
+        (st.cameras_summary != prev_cameras_summary_) ||
+        (st.camera_stream_url != prev_camera_stream_url_);
+    prev_cameras_summary_ = st.cameras_summary;
+    prev_camera_stream_url_ = st.camera_stream_url;
+    if (cams_changed && is_camera_view_active(r)) {
+      CameraRecord cams[MAX_CAMERA_SLOTS]{};
+      const int c_cnt = parse_cameras_records(st.cameras_summary, cams, MAX_CAMERA_SLOTS);
+      if (r.cameras.tab == CamerasTab::PINNED &&
+          find_pinned_camera_index(cams, c_cnt) < 0) {
+        r.cameras.tab = CamerasTab::SINGLE;
+      }
+      if (c_cnt <= 1) {
+        r.cameras.tab = CamerasTab::SINGLE;
+      }
+      if (prefs.camera_stream_mode == 2U || st.camera_stream_url.empty()) {
+        r.alert.loaded_camera_url.clear();
+        r.cameras.loaded_snapshot_entity.clear();
+        eff.fetch_on_demand_camera = true;
+      } else {
+        eff.sync_camera_stream = true;
+      }
+      eff.mark_dirty_full = true;
+    } else if (is_camera_view_active(r) &&
+               prefs.camera_stream_mode == 2U &&
+               r.alert.loaded_camera_url.empty() &&
+               (!st.camera_snapshot_url.empty() || !st.cameras_summary.empty())) {
       eff.fetch_on_demand_camera = true;
     }
 
@@ -1274,18 +1297,26 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
       act.schedule_disp = true;
     }
 
-    // Configurable auto-hide HUD on Single / Carousel (0 = Always On; never hides while talking, listening, or quick-reply open)
+    // Configurable auto-hide HUD on Single / Carousel / Pinned (0 = Always On; never hides while talking, listening, or quick-reply open)
     const uint32_t cam_hud_ms = prefs.camera_hud_timeout_ms();
-    if (cam_hud_ms > 0U &&
-        (rs.cameras.tab == CamerasTab::SINGLE ||
-         rs.cameras.tab == CamerasTab::CAROUSEL) &&
-        rs.cameras.hud_active && !rs.cameras.quick_reply_open &&
-        !cam_call_active() && !cam_listen_active() &&
-        !rs.voice.intercom_turn && !touch_active &&
-        (now_ms - rs.cameras.hud_timer >= cam_hud_ms)) {
-      rs.cameras.hud_active = false;
-      act.mark_dirty_full = true;
-      act.schedule_disp = true;
+    const bool hud_tab = (rs.cameras.tab == CamerasTab::SINGLE ||
+                          rs.cameras.tab == CamerasTab::CAROUSEL ||
+                          rs.cameras.tab == CamerasTab::PINNED);
+    if (hud_tab) {
+      if (cam_hud_ms == 0U) {
+        if (!rs.cameras.hud_active) {
+          rs.cameras.hud_active = true;
+          act.mark_dirty_full = true;
+          act.schedule_disp = true;
+        }
+      } else if (rs.cameras.hud_active && !rs.cameras.quick_reply_open &&
+                 !cam_call_active() && !cam_listen_active() &&
+                 !rs.voice.intercom_turn && !touch_active &&
+                 (now_ms - rs.cameras.hud_timer >= cam_hud_ms)) {
+        rs.cameras.hud_active = false;
+        act.mark_dirty_full = true;
+        act.schedule_disp = true;
+      }
     }
 
     // Automatic Carousel dwell rotation
@@ -1312,7 +1343,8 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
 
     // IMU landscape auto-rotate on non-square rectangular panels
     if constexpr (!LATTER_ROUND_DISPLAY && LATTER_HAS_IMU && (LATTER_SCREEN_W != LATTER_SCREEN_H)) {
-      if (rs.cameras.tab == CamerasTab::SINGLE && !rs.cameras.quick_reply_open) {
+      if ((rs.cameras.tab == CamerasTab::SINGLE || rs.cameras.tab == CamerasTab::PINNED) &&
+          !rs.cameras.quick_reply_open) {
         const float ax = rs.hw_accel_x;
         const float ay = rs.hw_accel_y;
         if (!std::isnan(ax) && !std::isnan(ay) && (std::abs(ax) > 0.15f || std::abs(ay) > 0.15f)) {

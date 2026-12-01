@@ -549,9 +549,7 @@ void test_gui_standardization_d070() {
     int mode_xs[kMaxDockSlots] = {};
     compute_mode_bar_slot_xs(ly.dock_slot_count, b.w, b.round, mode_xs, b.h, b.ppi, b.corner_r, b.view_scale_pct, b.stationary);
     const auto cam_g = compute_camera_grid_geom(b.w, b.h, b.round, b.wearable, b.ppi);
-    int cam_mode_xs[kMaxDockSlots] = {};
-    compute_mode_bar_slot_xs(4, b.w, b.round, cam_mode_xs);
-    for (int i = 0; i < 4; ++i) LATTER_CHECK(cam_g.mode_slot_xs[i] == cam_mode_xs[i]);
+    LATTER_CHECK(cam_g.mode_bar_cy == ly.app_dock_y && cam_g.mode_bar_r == ly.dock_r);
     for (int i = 1; i < ly.dock_slot_count; ++i) LATTER_CHECK(mode_xs[i - 1] < mode_xs[i]);
     LATTER_CHECK(radius_card_for() > radius_key_for());
     const int stack_w = compute_uniform_stack_w_for(

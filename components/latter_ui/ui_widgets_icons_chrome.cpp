@@ -169,6 +169,7 @@ const char *route_icon_slug(RouteId route) noexcept {
     case RouteId::CAMERAS_GRID:        return "mdi:view-grid";
     case RouteId::CAMERAS_SINGLE:      return "mdi:video";
     case RouteId::CAMERAS_CAROUSEL:    return "mdi:view-carousel";
+    case RouteId::CAMERAS_PINNED:      return "mdi:pin";
     case RouteId::HOME_HUB_INTERCOM:   return "mdi:bullhorn";
     case RouteId::HOME_HUB_THERMOSTAT: return "mdi:thermostat";
     case RouteId::AREA_CLIMATE:        return "mdi:thermometer";
@@ -257,7 +258,8 @@ void draw_route_icon(Rgb565Surface &it, RouteId route, int cx, int cy, int r,
     case RouteId::APP_CAMERAS:         fb = "mdi:video"; break;
     case RouteId::CAMERAS_GRID:
     case RouteId::CAMERAS_SINGLE:
-    case RouteId::CAMERAS_CAROUSEL:    fb = "mdi:cctv"; break;
+    case RouteId::CAMERAS_CAROUSEL:
+    case RouteId::CAMERAS_PINNED:      fb = "mdi:cctv"; break;
     case RouteId::HOME_HUB_THERMOSTAT: fb = "mdi:thermometer"; break;
     case RouteId::AREA_CLIMATE:        fb = "mdi:thermostat"; break;
     case RouteId::AREA_PICKER:         fb = "mdi:map-marker"; break;

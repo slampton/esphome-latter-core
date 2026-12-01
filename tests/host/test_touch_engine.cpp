@@ -1945,6 +1945,79 @@ void test_music_assistant_audit_behaviors() {
   touch_gesture() = TouchGestureState{};
 }
 
+void test_cameras_overhaul_d097() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  auto &ac = area_ctx_state();
+  prefs = PersistedDevicePrefs{};
+  ac = AreaContextState{};
+  ac.cameras_summary =
+      "camera.front|Front Door|entry|63|lock.front_door\x1e"
+      "camera.nursery|Nursery|bedroom|73|";
+  ac.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=abc";
+  ac.camera_snapshot_url = "http://ha.local/api/latter/camera_snapshot/dev?sig=abc";
+  rs.nav.display_power_state = 0;
+
+  TouchGestureEngine eng{};
+  static int s_sync_stream_calls = 0;
+  s_sync_stream_calls = 0;
+  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
+    if (cmd == UiHostCmd::SYNC_CAMERA_STREAM) {
+      ++s_sync_stream_calls;
+    }
+  };
+
+  // 1. cameras:pinned route enters CamerasTab::PINNED and resolves pinned camera without mutating selected_idx
+  rs.cameras.selected_idx = 0;
+  LATTER_CHECK(eng.navigate_route("cameras:pinned", 1000U));
+  LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS);
+  LATTER_CHECK(rs.cameras.tab == CamerasTab::PINNED);
+  LATTER_CHECK(rs.cameras.selected_idx == 0);
+  LATTER_CHECK(s_sync_stream_calls >= 1);
+  LATTER_CHECK(resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url) == "camera.nursery");
+
+  // 2. Hidden-HUD horizontal swipe on PINNED is ignored (stays locked on PINNED)
+  rs.cameras.hud_active = false;
+  touch_gesture() = TouchGestureState{};
+  frame_hits().clear();
+  eng.on_touch_down(SCREEN_W / 2, SCREEN_H / 2, 1200U);
+  eng.on_touch_move(SCREEN_W / 2 - 120, SCREEN_H / 2, 1240U);
+  eng.on_touch_up(1260U);
+  LATTER_CHECK(rs.cameras.tab == CamerasTab::PINNED);
+
+  // 3. Rotary select wakes hidden Cameras HUD
+  frame_hits().clear();
+  eng.on_input_event("select", 0, 1500U);
+  LATTER_CHECK(rs.cameras.hud_active);
+
+  // 4. CameraSupervisorController wakes hidden HUD when camera_hud_timeout switches to Always On (3)
+  rs.cameras.hud_active = false;
+  prefs.camera_hud_timeout = 3U;  // Always On -> 0ms
+  const auto sup_act = camera_supervisor_controller().step_250ms(2000U, false);
+  LATTER_CHECK(rs.cameras.hud_active);
+  LATTER_CHECK(sup_act.mark_dirty_full && sup_act.schedule_disp);
+
+  // 5. V3DomainReducer::reduce("area_context") triggers sync_camera_stream on live summary change & clamps removed pin
+  v3_domain_reducer().reset();
+  V3ReduceContext vctx{};
+  vctx.now_ms = 2500U;
+  (void)v3_domain_reducer().reduce("area_context", vctx);
+  ac.cameras_summary =
+      "camera.front|Front Door|entry|63|lock.front_door\x1e"
+      "camera.nursery|Nursery|bedroom|9|";  // pin cleared
+  const auto eff = v3_domain_reducer().reduce("area_context", vctx);
+  LATTER_CHECK(eff.sync_camera_stream);
+  LATTER_CHECK(eff.mark_dirty_full);
+  LATTER_CHECK(rs.cameras.tab == CamerasTab::SINGLE);
+
+  reset_runtime_state();
+  touch_gesture() = TouchGestureState{};
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -1959,6 +2032,7 @@ void run_touch_engine_tests() {
   test_area_light_inspector_color_sync_and_wheel_dispatch();
   test_remote_overhaul_m3_touch_and_mode_bar();
   test_music_assistant_audit_behaviors();
+  test_cameras_overhaul_d097();
 }
 
 }  // namespace latter_test
