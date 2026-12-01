@@ -522,7 +522,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026113003L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026113004L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1451,8 +1451,16 @@ void test_compiled_camera_and_power_supervisors() {
   r_au.nav.sleep_start_time = 0U;
   (void)apply_media_idle_finish_state(67000U);
   LATTER_CHECK(r_au.nav.sleep_start_time == 67000U);
-  LATTER_CHECK(!begin_dictation_session_state(true, false, 68000U));
-  LATTER_CHECK(begin_dictation_session_state(true, true, 69000U) && r_au.voice.intercom_turn);
+  LATTER_CHECK(!begin_dictation_session_state(DictationTarget::Broadcast, false, 68000U));
+  LATTER_CHECK(begin_dictation_session_state(DictationTarget::Broadcast, true, 69000U) && r_au.voice.intercom_turn);
+  start_remote_dictation(69500U);
+  LATTER_CHECK(!begin_dictation_session_state(DictationTarget::Remote, false, 69500U));
+  LATTER_CHECK(!r_au.remote.dictation_active && r_au.remote.action_feedback == "Assist pipeline offline");
+  start_remote_dictation(70000U);
+  LATTER_CHECK(begin_dictation_session_state(DictationTarget::Remote, true, 70000U) && r_au.voice.intercom_turn);
+  LATTER_CHECK(r_au.remote.dictation_active && r_au.remote.action_feedback == "Listening...");
+  LATTER_CHECK(preempt_va_for_alert_state(70500U, true));
+  LATTER_CHECK(!r_au.remote.dictation_active);
 }
 
 }  // namespace

@@ -9,7 +9,8 @@ void test_protocol_v3_and_rpc() {
   static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_PCT) == 7U);
   static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_MUTED) == 8U);
   static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_CAPS) == 9U);
-  static_assert(static_cast<size_t>(latter_core::RemoteField::COUNT) == 10U);
+  static_assert(static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS) == 10U);
+  static_assert(static_cast<size_t>(latter_core::RemoteField::COUNT) == 11U);
 
   latter_core::reset_all_v3_rev_guards();
   auto &rem = latter_core::remote_state();
@@ -23,18 +24,20 @@ void test_protocol_v3_and_rpc() {
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "42";
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "1";
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "15";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS)] = "1";
 
   LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 1, r_tok)));
   LATTER_CHECK(rem.epoch == 100 && rem.rev == 1 && rem.active_slot == 1 && rem.configured_count == 2);
   LATTER_CHECK(rem.vol_target_name == "Marantz AVR" && rem.vol_pct == 42 && rem.vol_muted &&
-               rem.vol_caps == 15U);
+               rem.vol_caps == 15U && rem.remote_caps == latter_core::kRemCapTextInput);
 
   // Nullable/empty vol_pct -> -1; out-of-range vol_pct clamps to 0..100
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "";
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "0";
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "2";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS)] = "0";
   LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 2, r_tok)));
-  LATTER_CHECK(rem.vol_pct == -1 && !rem.vol_muted && rem.vol_caps == 2U);
+  LATTER_CHECK(rem.vol_pct == -1 && !rem.vol_muted && rem.vol_caps == 2U && rem.remote_caps == 0U);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "135";
   LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 3, r_tok)));
@@ -802,7 +805,7 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026113003L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026113004L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1153,6 +1156,45 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(box.frames.size() == 1U);
     LATTER_CHECK(box.frames[0].find("\"command\":\"up\"") != std::string::npos);
     LATTER_CHECK(box.frames[0].find("volume_level") == std::string::npos);
+    LATTER_CHECK(box.frames[0].find("\"text\"") == std::string::npos);
+
+    // 4b. Remote voice dictation RPC (send_text) + STT trailing punctuation / UTF-8 cap + slot/cap cancellation
+    box.frames.clear();
+    emit_remote_action(1, "send_text", "", nullptr, 0.0f, -1, "latter test");
+    while (latter_rpc::has_pending_frames()) {
+      t_drain += 50U;
+      latter_rpc::step_outbox_loop(t_drain);
+    }
+    LATTER_CHECK(box.frames.size() == 1U);
+    LATTER_CHECK(box.frames[0].find("\"action\":\"send_text\"") != std::string::npos);
+    LATTER_CHECK(box.frames[0].find("\"text\":\"latter test\"") != std::string::npos);
+    LATTER_CHECK(box.frames[0].find("\"command\":\"\"") != std::string::npos);
+    LATTER_CHECK(box.frames[0].find("volume_level") == std::string::npos);
+
+    reset_runtime_state();
+    start_remote_dictation(1000U);
+    LATTER_CHECK(remote_dictation_active() && runtime_state().remote.action_feedback == "Listening...");
+    LATTER_CHECK(finish_remote_dictation("  Latter test...!? ", 1500U));
+    LATTER_CHECK(!remote_dictation_active());
+    LATTER_CHECK(runtime_state().remote.dictation_text == "Latter test");
+    LATTER_CHECK(runtime_state().remote.action_feedback == "Sent: Latter test");
+    LATTER_CHECK(runtime_state().remote.feedback_timer == 1500U);
+
+    start_remote_dictation(2000U);
+    LATTER_CHECK(!finish_remote_dictation("   ...?!  ", 2200U));
+    LATTER_CHECK(!remote_dictation_active() && runtime_state().remote.dictation_text.empty());
+    LATTER_CHECK(runtime_state().remote.action_feedback == "Didn't catch that");
+
+    // 41 x 3-byte UTF-8 euro signs -> cleanly truncated to 40 (120 bytes)
+    std::string utf8_long;
+    for (int i = 0; i < 41; ++i) utf8_long += "\xE2\x82\xAC";
+    start_remote_dictation(2500U);
+    LATTER_CHECK(finish_remote_dictation(utf8_long, 2600U));
+    LATTER_CHECK(runtime_state().remote.dictation_text.size() == 120U);
+
+    start_remote_dictation(3000U);
+    cancel_remote_dictation("Cancelled", 3100U);
+    LATTER_CHECK(!remote_dictation_active() && runtime_state().remote.action_feedback == "Cancelled");
 
     reset_runtime_state();
     reset_all_v3_rev_guards();
@@ -1169,6 +1211,7 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_pct = 35;
     rem_st.vol_muted = false;
     rem_st.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel;
+    rem_st.remote_caps = kRemCapTextInput;
 
     V3ReduceContext rem_ctx{};
     rem_ctx.now_ms = 5000U;
@@ -1177,6 +1220,20 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(remote_vol_caps() == (kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel));
+    LATTER_CHECK(remote_caps() == kRemCapTextInput);
+    LATTER_CHECK(remote_has_mic_slot() == (LATTER_HAS_MIC != 0));
+    LATTER_CHECK(remote_mode_bar_count() == ((LATTER_HAS_MIC != 0) ? 6 : 5));
+
+    // Active remote dictation cancels automatically when capability drops
+    start_remote_dictation(5050U);
+    runtime_state().voice.intercom_turn = true;
+    rem_st.remote_caps = 0U;
+    rem_ctx.now_ms = 5100U;
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    LATTER_CHECK(!remote_dictation_active() && !runtime_state().voice.intercom_turn);
+    LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 5);
+    rem_st.remote_caps = kRemCapTextInput;
+    v3_domain_reducer().reduce("remote_config", rem_ctx);
 
     // now_ms == 0U is preserved faithfully and protected by has_local_vol_tap
     set_remote_local_volume(50, 0U);

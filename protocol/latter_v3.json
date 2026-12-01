@@ -534,6 +534,13 @@
           "cpp_enum": "VOL_CAPS",
           "type": "u16",
           "description": "Resolved remote volume capability bitmask (1=volume_set, 2=volume_step, 4=volume_mute, 8=has_level)"
+        },
+        {
+          "index": 10,
+          "name": "remote_caps",
+          "cpp_enum": "REMOTE_CAPS",
+          "type": "u16",
+          "description": "Active remote control capability bitmask (1=text_input)"
         }
       ]
     },
@@ -1951,13 +1958,14 @@
       ]
     },
     "remote_action": {
-      "description": "Send a TV/AV remote command or select active remote slot",
+      "description": "Send a TV/AV remote command, text dictation input, or select active remote slot",
       "fields": [
         "slot",
         "action",
         "command",
         "hold_secs",
-        "volume_level"
+        "volume_level",
+        "text"
       ]
     },
     "calendar_fetch": {

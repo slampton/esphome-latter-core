@@ -64,6 +64,7 @@ void TouchGestureEngine::enter_settings_route_(RouteId route_id, ShortcutOrigin 
   }
   stop_calendar_dictation_if_active(rs, rt, now_ms);
   stop_broadcast_dictation_if_active(rs, rt, now_ms);
+  stop_remote_dictation_if_active(rs, rt, now_ms);
   shortcut_confirm_state().clear();
   rs.nav.quick_actions_open = false;
   home_dock_page() = 0;
@@ -149,6 +150,7 @@ void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs
   } else if (chosen_app == PageId::CAMERAS) {
     stop_calendar_dictation_if_active(rs, rt, now_ms);
     stop_broadcast_dictation_if_active(rs, rt, now_ms);
+    stop_remote_dictation_if_active(rs, rt, now_ms);
     enter_cameras_app(-1, "", false, rs, rt, now_ms);
   } else {
     if (is_camera_view_active(rs)) {
@@ -156,6 +158,7 @@ void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs
     }
     stop_calendar_dictation_if_active(rs, rt, now_ms);
     stop_broadcast_dictation_if_active(rs, rt, now_ms);
+    stop_remote_dictation_if_active(rs, rt, now_ms);
     rs.nav.gui_page = chosen_app;
     rs.nav.home_subpage = 0;
   }
@@ -567,6 +570,7 @@ void TouchGestureEngine::navigate_to_start_screen(uint32_t now_ms) {
   cancel_core_timeout(kTimeoutMusicPeerBrowseId);
   stop_calendar_dictation_if_active(rs, rt_, now_ms);
   stop_broadcast_dictation_if_active(rs, rt_, now_ms);
+  stop_remote_dictation_if_active(rs, rt_, now_ms);
   TouchGestureEngine::scrub_pin_and_pending_(*this, rs, false);
   reset_common_nav_fields(rs, now_ms);
   rs.nav.time_subpage = TimeSubpage::CLOCK;
@@ -613,6 +617,7 @@ void TouchGestureEngine::teardown_before_remote_nav_(DeviceRuntimeState &rs,
   cancel_core_timeout(kTimeoutMusicPeerBrowseId);
   stop_calendar_dictation_if_active(rs, rt_, now_ms);
   stop_broadcast_dictation_if_active(rs, rt_, now_ms);
+  stop_remote_dictation_if_active(rs, rt_, now_ms);
   TouchGestureEngine::scrub_pin_and_pending_(*this, rs, false);
   rs.showcase.va_stage = 0U;
   rs.showcase.silent_find_my = false;
@@ -646,6 +651,7 @@ void TouchGestureEngine::navigate_home(uint32_t now_ms) {
   cancel_core_timeout(kTimeoutMusicPeerBrowseId);
   stop_calendar_dictation_if_active(rs, rt_, now_ms);
   stop_broadcast_dictation_if_active(rs, rt_, now_ms);
+  stop_remote_dictation_if_active(rs, rt_, now_ms);
   TouchGestureEngine::scrub_pin_and_pending_(*this, rs, false);
   rs.nav.gui_page = PageId::HOME;
   rs.nav.home_subpage = 0;

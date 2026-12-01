@@ -16,6 +16,10 @@ namespace latter_ui::touch_detail {
 
 // System & Tools helpers (touch_dispatch_system_tools.cpp)
 int step_brightness_tap_10pct(int cur_pct) noexcept;
+void stop_remote_dictation_if_active(latter_core::DeviceRuntimeState &rs,
+                                     const UiTouchRuntime &rt,
+                                     uint32_t now_ms,
+                                     const char *msg = "");
 
 // Time & Calendar helpers (touch_dispatch_time_cal.cpp)
 void record_stopwatch_lap(latter_core::StopwatchRuntimeState &sw, uint32_t cur_ms) noexcept;

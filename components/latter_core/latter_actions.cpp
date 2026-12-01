@@ -432,7 +432,8 @@ void emit_remote_action_impl(int slot_1based,
                              std::string_view action,
                              std::string_view command,
                              float hold_secs,
-                             int volume_level) {
+                             int volume_level,
+                             std::string_view text) {
   const std::string slot_str = std::to_string(std::max(1, slot_1based));
   char hold_buf[16]{};
   const bool has_hold = (hold_secs > 0.0f);
@@ -448,6 +449,7 @@ void emit_remote_action_impl(int slot_1based,
     {"command", command},
     {"hold_secs", hold_buf, has_hold},
     {"volume_level", vol_str, has_vol},
+    {"text", text, !text.empty()},
   });
 }
 

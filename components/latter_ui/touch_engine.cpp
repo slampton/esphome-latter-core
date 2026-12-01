@@ -509,11 +509,12 @@ bool step_remote_volume_auto_return(uint32_t now_ms, bool touch_active) noexcept
   rs.nav.remote_subpage = RemoteSubpage::DPAD;
   rs.remote.vol_subpage_enter_ms = 0U;
   const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
-  if (vis_cap < 5) {
+  const int bar_count = remote_mode_bar_count(rs);
+  if (vis_cap < bar_count) {
     remote_mode_bar_win_start() = 0;
   } else {
     remote_mode_bar_win_start() =
-        latter_core::get_mode_bar_start_index(5, remote_mode_bar_win_start(), vis_cap);
+        latter_core::get_mode_bar_start_index(bar_count, remote_mode_bar_win_start(), vis_cap);
   }
   mode_bar_anim().snap(remote_mode_bar_win_start(), -1);
   mark_dirty_full();
@@ -1429,9 +1430,10 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
   // 8. Page 7: Remote Mode-Bar Horizontal Paging & Devices Vertical List
   if (rs.nav.gui_page == PageId::REMOTE) {
     const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-    if (h_dir != 0 && 5 > vis_cap && gest.start_y >= ly.mode_bar_zone_top()) {
+    const int bar_count = remote_mode_bar_count(rs);
+    if (h_dir != 0 && bar_count > vis_cap && gest.start_y >= ly.mode_bar_zone_top()) {
       commit_swipe();
-      step_mode_bar_window_page(remote_mode_bar_win_start(), h_dir, 5, vis_cap);
+      step_mode_bar_window_page(remote_mode_bar_win_start(), h_dir, bar_count, vis_cap);
       if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
         rs.remote.vol_subpage_enter_ms = (now_ms == 0U) ? 1U : now_ms;
       }

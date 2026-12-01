@@ -786,7 +786,7 @@ bool is_alert_or_tool_busy_for_ww(bool include_dictation) noexcept {
       cam_call_active() || cam_listen_active() || cam_intercom_ptt_active()) {
     return true;
   }
-  if (include_dictation && (cal_dictation_active() || broadcast_dictation_active())) {
+  if (include_dictation && (cal_dictation_active() || broadcast_dictation_active() || remote_dictation_active())) {
     return true;
   }
   return false;
@@ -923,6 +923,9 @@ bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept {
   if (broadcast_dictation_active()) {
     cancel_broadcast_dictation("", now_ms);
   }
+  if (remote_dictation_active()) {
+    cancel_remote_dictation("", now_ms);
+  }
   if (rs.voice.active || va_running || rs.voice.tts_received || !rs.voice.status_text.empty()) {
     rs.voice.intercom_turn = false;
     rs.voice.was_cancelled = true;
@@ -1043,10 +1046,12 @@ ResumeMusicBranch prepare_resume_music_after_va(bool local_mp_playing, uint32_t 
   return set_res(ResumeMusicBranch::IdleNoMute);
 }
 
-bool begin_dictation_session_state(bool is_broadcast, bool va_ready, uint32_t now_ms) {
+bool begin_dictation_session_state(DictationTarget target, bool va_ready, uint32_t now_ms) {
   if (!va_ready) {
-    if (is_broadcast) {
+    if (target == DictationTarget::Broadcast) {
       cancel_broadcast_dictation("Assist pipeline offline", now_ms);
+    } else if (target == DictationTarget::Remote) {
+      cancel_remote_dictation("Assist pipeline offline", now_ms);
     } else {
       cancel_calendar_dictation("Assist pipeline offline", now_ms);
     }

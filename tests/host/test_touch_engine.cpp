@@ -1867,6 +1867,101 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   eng.on_touch_up(enter_t + 5640U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
 
+  // 6. Dynamic 6th Mic mode-bar slot (kRemCapTextInput & LATTER_HAS_MIC), dictation start/cancel, VA preemption
+  {
+    static std::vector<UiHostCmd> s_rem_cmds;
+    s_rem_cmds.clear();
+    const auto prev_exec = eng.runtime().exec_cmd;
+    eng.runtime().exec_cmd = [](UiHostCmd c, int, int) { s_rem_cmds.push_back(c); };
+
+    rs.nav.gui_page = PageId::REMOTE;
+    rs.nav.remote_subpage = RemoteSubpage::DPAD;
+    rs.remote.remote_caps = 0U;
+    LATTER_CHECK(remote_mode_bar_count(rs) == 5);
+    LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::REMOTE, false));
+    LATTER_CHECK(should_va_takeover_preempt(true, true, false, PageId::REMOTE, false));
+
+    rs.remote.remote_caps = kRemCapTextInput;
+    LATTER_CHECK(remote_has_mic_slot(rs) == (LATTER_HAS_MIC != 0));
+    LATTER_CHECK(remote_mode_bar_count(rs) == ((LATTER_HAS_MIC != 0) ? 6 : 5));
+
+#if LATTER_HAS_MIC
+    render_remote(enter_t + 6000U);
+    int page_guard = 0;
+    while (find_mode_slot(5) == nullptr && page_guard++ < 4) {
+      const HitRegion *mb_r = frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT);
+      LATTER_CHECK(mb_r != nullptr);
+      eng.on_touch_down(mb_r->cx(), mb_r->cy(), enter_t + 6100U + static_cast<uint32_t>(page_guard) * 100U);
+      eng.on_touch_up(enter_t + 6130U + static_cast<uint32_t>(page_guard) * 100U);
+      render_remote(enter_t + 6150U + static_cast<uint32_t>(page_guard) * 100U);
+    }
+    const HitRegion *mic_hit = find_mode_slot(5);
+    LATTER_CHECK(mic_hit != nullptr);
+
+    // Tapping Mic starts remote dictation on DPAD and emits START_REMOTE_DICTATION
+    s_rem_cmds.clear();
+    box.frames.clear();
+    eng.on_touch_down(mic_hit->cx(), mic_hit->cy(), enter_t + 7000U);
+    eng.on_touch_up(enter_t + 7040U);
+    LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+    LATTER_CHECK(rs.remote.dictation_active);
+    LATTER_CHECK(rs.remote.action_feedback == "Listening...");
+    LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::START_REMOTE_DICTATION) !=
+                 s_rem_cmds.end());
+
+    // Re-tapping Mic cancels dictation locally (no RPC) and emits ABORT_VOICE_ASSISTANT
+    render_remote(enter_t + 7100U);
+    mic_hit = find_mode_slot(5);
+    LATTER_CHECK(mic_hit != nullptr);
+    s_rem_cmds.clear();
+    box.frames.clear();
+    eng.on_touch_down(mic_hit->cx(), mic_hit->cy(), enter_t + 7200U);
+    eng.on_touch_up(enter_t + 7240U);
+    drain_rpc(enter_t + 7250U);
+    LATTER_CHECK(!rs.remote.dictation_active);
+    LATTER_CHECK(rs.remote.action_feedback == "Cancelled");
+    LATTER_CHECK(box.frames.empty());
+    LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::ABORT_VOICE_ASSISTANT) !=
+                 s_rem_cmds.end());
+
+    // Tapping Back while dictating cancels dictation locally without sending TV-Back RPC
+    eng.on_touch_down(mic_hit->cx(), mic_hit->cy(), enter_t + 7500U);
+    eng.on_touch_up(enter_t + 7540U);
+    LATTER_CHECK(rs.remote.dictation_active);
+    render_remote(enter_t + 7600U);
+    int back_guard = 0;
+    while (find_mode_slot(0) == nullptr && back_guard++ < 4) {
+      const HitRegion *mb_l = frame_hits().find_by_id(WidgetId::MODE_BAR_LEFT);
+      LATTER_CHECK(mb_l != nullptr);
+      eng.on_touch_down(mb_l->cx(), mb_l->cy(), enter_t + 7620U + static_cast<uint32_t>(back_guard) * 40U);
+      eng.on_touch_up(enter_t + 7640U + static_cast<uint32_t>(back_guard) * 40U);
+      render_remote(enter_t + 7650U + static_cast<uint32_t>(back_guard) * 40U);
+    }
+    const HitRegion *back_cancel = find_mode_slot(0);
+    LATTER_CHECK(back_cancel != nullptr);
+    box.frames.clear();
+    s_rem_cmds.clear();
+    eng.on_touch_down(back_cancel->cx(), back_cancel->cy(), enter_t + 7900U);
+    eng.on_touch_up(enter_t + 7940U);
+    drain_rpc(enter_t + 7950U);
+    LATTER_CHECK(!rs.remote.dictation_active);
+    LATTER_CHECK(rs.remote.action_feedback == "Cancelled");
+    LATTER_CHECK(box.frames.empty());
+    LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::ABORT_VOICE_ASSISTANT) !=
+                 s_rem_cmds.end());
+
+    // Navigating Home while dictating stops dictation cleanly
+    start_remote_dictation(enter_t + 8000U);
+    s_rem_cmds.clear();
+    eng.navigate_home(enter_t + 8100U);
+    LATTER_CHECK(!rs.remote.dictation_active);
+    LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::ABORT_VOICE_ASSISTANT) !=
+                 s_rem_cmds.end());
+#endif
+
+    eng.runtime().exec_cmd = prev_exec;
+  }
+
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   reset_runtime_state();
   touch_gesture() = TouchGestureState{};

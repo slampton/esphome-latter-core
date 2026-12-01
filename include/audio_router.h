@@ -490,7 +490,13 @@ MediaIdleFinishActions apply_media_idle_finish_state(uint32_t now_ms) noexcept;
 
 bool prepare_pause_all_music_for_va(bool local_mp_playing, uint32_t now_ms) noexcept;
 ResumeMusicBranch prepare_resume_music_after_va(bool local_mp_playing, uint32_t now_ms) noexcept;
-bool begin_dictation_session_state(bool is_broadcast, bool va_ready, uint32_t now_ms);
+enum class DictationTarget : uint8_t {
+  Calendar = 0,
+  Broadcast = 1,
+  Remote = 2,
+};
+
+bool begin_dictation_session_state(DictationTarget target, bool va_ready, uint32_t now_ms);
 
 #ifdef USE_I2C
 void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool has_es7210 = true);

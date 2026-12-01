@@ -111,7 +111,8 @@ void emit_remote_action_impl(int slot_1based,
                              std::string_view action,
                              std::string_view command,
                              float hold_secs,
-                             int volume_level = -1);
+                             int volume_level = -1,
+                             std::string_view text = "");
 int emit_calendar_fetch_window_impl(std::string_view start_date,
                                     std::string_view end_date,
                                     int days);
@@ -391,9 +392,10 @@ inline void emit_remote_action(int slot_1based,
                                std::string_view command = "",
                                OutboxT outbox = nullptr,
                                float hold_secs = 0.0f,
-                               int volume_level = -1) {
+                               int volume_level = -1,
+                               std::string_view text = "") {
   detail::bind_outbox_if_present(outbox);
-  detail::emit_remote_action_impl(slot_1based, action, command, hold_secs, volume_level);
+  detail::emit_remote_action_impl(slot_1based, action, command, hold_secs, volume_level, text);
 }
 
 // 10. calendar_fetch (windowed events)

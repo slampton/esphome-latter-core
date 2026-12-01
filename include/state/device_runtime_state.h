@@ -81,6 +81,7 @@ struct AudioRuntimeHooks {
   void (*start_doorbell_ptt)() = nullptr;
   void (*start_calendar_dictation)() = nullptr;
   void (*start_broadcast_dictation)() = nullptr;
+  void (*start_remote_dictation)() = nullptr;
   void (*tick_1s_supervisor)(uint32_t now_ms, bool wifi_connected) = nullptr;
 
   bool mww_running() const { return is_mww_running != nullptr && is_mww_running(); }
@@ -205,6 +206,9 @@ struct AudioRuntimeHooks {
   }
   void start_broadcast_dictation_now() const {
     if (start_broadcast_dictation != nullptr) start_broadcast_dictation();
+  }
+  void start_remote_dictation_now() const {
+    if (start_remote_dictation != nullptr) start_remote_dictation();
   }
   void tick_1s(uint32_t now_ms, bool wifi_connected) const {
     if (tick_1s_supervisor != nullptr) tick_1s_supervisor(now_ms, wifi_connected);
@@ -495,6 +499,69 @@ inline void cancel_broadcast_dictation(const char *msg,
   if (msg != nullptr && msg[0] != '\0') {
     rs.intercom.broadcast_feedback = msg;
     rs.intercom.broadcast_feedback_ms = now_ms;
+  }
+}
+
+inline bool remote_has_mic_slot(const DeviceRuntimeState &rs = runtime_state()) noexcept {
+#if LATTER_HAS_MIC
+  return (rs.remote.remote_caps & kRemCapTextInput) != 0U;
+#else
+  (void)rs;
+  return false;
+#endif
+}
+
+inline int remote_mode_bar_count(const DeviceRuntimeState &rs = runtime_state()) noexcept {
+  return remote_has_mic_slot(rs) ? 6 : 5;
+}
+
+inline bool remote_dictation_active(const DeviceRuntimeState &rs = runtime_state()) noexcept {
+  return rs.remote.dictation_active;
+}
+
+inline void start_remote_dictation(uint32_t now_ms,
+                                   DeviceRuntimeState &rs = runtime_state()) {
+  rs.remote.dictation_active = true;
+  rs.remote.dictation_text.clear();
+  rs.remote.action_feedback = "Listening...";
+  rs.remote.feedback_timer = now_ms;
+}
+
+inline bool finish_remote_dictation(std::string_view stt_text,
+                                    uint32_t now_ms,
+                                    DeviceRuntimeState &rs = runtime_state()) {
+  rs.remote.dictation_active = false;
+  std::string_view sv = trim_ascii_ws(stt_text);
+  while (!sv.empty()) {
+    const char last = sv.back();
+    if (last == '.' || last == ',' || last == '!' || last == '?' ||
+        last == ' ' || last == '\t' || last == '\r' || last == '\n') {
+      sv.remove_suffix(1U);
+    } else {
+      break;
+    }
+  }
+  sv = trim_ascii_ws(sv);
+  if (sv.empty()) {
+    rs.remote.dictation_text.clear();
+    rs.remote.action_feedback = "Didn't catch that";
+    rs.remote.feedback_timer = now_ms;
+    return false;
+  }
+  rs.remote.dictation_text = std::string(utf8_safe_prefix(sv, 120U));
+  rs.remote.action_feedback = "Sent: " + rs.remote.dictation_text;
+  rs.remote.feedback_timer = now_ms;
+  return true;
+}
+
+inline void cancel_remote_dictation(const char *msg,
+                                    uint32_t now_ms,
+                                    DeviceRuntimeState &rs = runtime_state()) {
+  rs.remote.dictation_active = false;
+  rs.remote.dictation_text.clear();
+  if (msg != nullptr && msg[0] != '\0') {
+    rs.remote.action_feedback = msg;
+    rs.remote.feedback_timer = now_ms;
   }
 }
 
@@ -887,6 +954,7 @@ inline std::string &remote_vol_target_name() { return runtime_state().remote.vol
 inline int &remote_target_vol_pct() { return runtime_state().remote.vol_pct; }
 inline bool &remote_vol_muted() { return runtime_state().remote.vol_muted; }
 inline uint16_t &remote_vol_caps() { return runtime_state().remote.vol_caps; }
+inline uint16_t &remote_caps() { return runtime_state().remote.remote_caps; }
 inline uint32_t &remote_last_local_vol_tap_ms() { return runtime_state().remote.last_local_vol_tap_ms; }
 inline bool &remote_has_local_vol_tap() { return runtime_state().remote.has_local_vol_tap; }
 inline uint32_t &remote_vol_subpage_enter_ms() { return runtime_state().remote.vol_subpage_enter_ms; }

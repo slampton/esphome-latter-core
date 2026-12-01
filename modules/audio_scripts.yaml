@@ -156,6 +156,7 @@ esphome:
             au.start_doorbell_ptt = +[]() { id(start_doorbell_ptt).execute(); };
             au.start_calendar_dictation = +[]() { id(start_calendar_dictation).execute(); };
             au.start_broadcast_dictation = +[]() { id(start_broadcast_dictation).execute(); };
+            au.start_remote_dictation = +[]() { id(start_remote_dictation).execute(); };
             au.tick_1s_supervisor = +[](uint32_t now_ms, bool wifi_connected) {
               latter_core::AudioHwSnapshot hw{};
               hw.va_running = id(va).is_running();
@@ -783,7 +784,7 @@ script:
           condition:
             lambda: |-
               const bool ready = (id(va).get_api_connection() != nullptr) && !id(va).is_running();
-              if (!latter_core::begin_dictation_session_state(false, ready, millis())) {
+              if (!latter_core::begin_dictation_session_state(latter_core::DictationTarget::Calendar, ready, millis())) {
                 latter_ui::schedule_disp_update(&id(disp1));
                 return true;
               }
@@ -810,13 +811,40 @@ script:
           condition:
             lambda: |-
               const bool ready = (id(va).get_api_connection() != nullptr) && !id(va).is_running();
-              if (!latter_core::begin_dictation_session_state(true, ready, millis())) {
+              if (!latter_core::begin_dictation_session_state(latter_core::DictationTarget::Broadcast, ready, millis())) {
                 latter_ui::schedule_disp_update(&id(disp1));
                 return true;
               }
               return false;
           then:
             - script.stop: start_broadcast_dictation
+      - if:
+          condition:
+            micro_wake_word.is_running:
+          then:
+            - micro_wake_word.stop:
+      - lambda: |-
+          id(apply_power_policy).execute();
+          id(hal_set_audio_codecs_standby).execute(false);
+          id(latter_mic).set_mute_state(false);
+      - script.execute: mute_speaker_path
+      - script.wait: mute_speaker_path
+      - voice_assistant.start:
+
+  - id: start_remote_dictation
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: |-
+              const bool ready = (id(va).get_api_connection() != nullptr) && !id(va).is_running();
+              if (!latter_core::begin_dictation_session_state(latter_core::DictationTarget::Remote, ready, millis())) {
+                latter_ui::schedule_disp_update(&id(disp1));
+                return true;
+              }
+              return false;
+          then:
+            - script.stop: start_remote_dictation
       - if:
           condition:
             micro_wake_word.is_running:

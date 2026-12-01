@@ -307,6 +307,8 @@ bool parse_v3_remote_payload(std::string_view payload, RemoteState &st) {
   st.vol_muted        = v3_parse_bool(f[static_cast<size_t>(RemoteField::VOL_MUTED)]);
   const uint32_t raw_vcaps = v3_parse_u32(f[static_cast<size_t>(RemoteField::VOL_CAPS)], 0U);
   st.vol_caps         = static_cast<uint16_t>(raw_vcaps & 0xFFFFU);
+  const uint32_t raw_rcaps = v3_parse_u32(f[static_cast<size_t>(RemoteField::REMOTE_CAPS)], 0U);
+  st.remote_caps      = static_cast<uint16_t>(raw_rcaps & 0xFFFFU);
   return true;
 }
 

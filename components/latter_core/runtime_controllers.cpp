@@ -736,6 +736,13 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     prev_remote_slot_ = r.remote.active_slot;
     r.remote.vol_target_name = rem.vol_target_name;
     r.remote.vol_caps = rem.vol_caps;
+    r.remote.remote_caps = rem.remote_caps;
+    if (r.remote.dictation_active && (slot_changed || !remote_has_mic_slot(r))) {
+      cancel_remote_dictation("", ctx.now_ms, r);
+      r.voice.intercom_turn = false;
+      r.audio.abort_va_now();
+      r.audio.sync_wake_word();
+    }
     if (slot_changed) {
       r.remote.has_local_vol_tap = false;
       r.remote.last_local_vol_tap_ms = 0U;

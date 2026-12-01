@@ -306,6 +306,7 @@ script:
                 case C::START_DOORBELL_PTT: au.start_doorbell_ptt_now(); break;
                 case C::START_CALENDAR_DICTATION: au.start_calendar_dictation_now(); break;
                 case C::START_BROADCAST_DICTATION: au.start_broadcast_dictation_now(); break;
+                case C::START_REMOTE_DICTATION: au.start_remote_dictation_now(); break;
                 case C::APPLY_DEVICE_PREFS_EFFECTS: id(apply_device_prefs_effects).execute(); break;
                 case C::SET_LOCAL_SPEAKER_VOL_PCT: {
                   const float target_v = static_cast<float>(std::clamp(arg0, 0, 100)) * 0.01f;

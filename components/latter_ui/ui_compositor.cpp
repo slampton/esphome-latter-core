@@ -517,8 +517,9 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       (rs.music.drilldown == MusicDrilldown::NONE) && (rs.music.takeover == MusicTakeover::NONE);
   if (music_shows_action_fb && !rs.music.action_feedback.empty() && (ctx.now_ms - rs.music.feedback_timer < 2500U)) sig |= (1U << 14);
   if (!rs.area.action_feedback.empty() && (ctx.now_ms - rs.area.feedback_timer < 3200U)) sig |= (1U << 15);
-  if (rs.nav.gui_page == PageId::REMOTE && !rs.remote.action_feedback.empty() &&
-      ((ctx.now_ms - rs.remote.feedback_timer) < 1800U)) {
+  if (rs.nav.gui_page == PageId::REMOTE &&
+      (rs.remote.dictation_active ||
+       (!rs.remote.action_feedback.empty() && ((ctx.now_ms - rs.remote.feedback_timer) < 1800U)))) {
     sig |= (1U << 16);
   }
   if (!rs.intercom.broadcast_feedback.empty() && (ctx.now_ms - rs.intercom.broadcast_feedback_ms < 2200U)) sig |= (1U << 17);
@@ -892,10 +893,13 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     rm_sig = (rm_sig ^ vol_sig_val) * 16777619U;
     rm_sig = (rm_sig ^ (rs.remote.vol_muted ? 1U : 0U)) * 16777619U;
     rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.vol_caps)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.remote_caps)) * 16777619U;
+    rm_sig = (rm_sig ^ (rs.remote.dictation_active ? 1U : 0U)) * 16777619U;
     rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.pressed_wid)) * 16777619U;
     rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.long_press_wid)) * 16777619U;
     const bool fb_vis = !rs.remote.action_feedback.empty() &&
-                        ((ctx.now_ms - rs.remote.feedback_timer) < 1800U);
+                        (rs.remote.dictation_active ||
+                         ((ctx.now_ms - rs.remote.feedback_timer) < 1800U));
     rm_sig = (rm_sig ^ (fb_vis ? 1U : 0U)) * 16777619U;
     if (fb_vis) hash_rm_sv(rs.remote.action_feedback);
     hash_rm_sv(rs.remote.vol_target_name);
@@ -1170,10 +1174,12 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     }
   }
   if (rs.nav.gui_page == PageId::REMOTE) {
+    if (rs.remote.dictation_active) return true;
     const int cur_sub = compute_active_subpage_id(rs);
     if (rs.nav.remote_subpage == RemoteSubpage::DPAD) {
       const bool fb_vis = !rs.remote.action_feedback.empty() &&
-                          ((ctx.now_ms - rs.remote.feedback_timer) < 1800U);
+                          (rs.remote.dictation_active ||
+                           ((ctx.now_ms - rs.remote.feedback_timer) < 1800U));
       if (dirty_band().last_page != PageId::REMOTE || dirty_band().last_subpage != cur_sub) {
         s_last_remote_fb_vis = fb_vis;
       } else if (fb_vis != s_last_remote_fb_vis) {

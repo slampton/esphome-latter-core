@@ -294,7 +294,7 @@ media_player:
       then:
         - if:
             condition:
-              lambda: 'return latter_core::cam_intercom_ptt_active() || latter_core::cal_dictation_active() || latter_core::broadcast_dictation_active();'
+              lambda: 'return latter_core::cam_intercom_ptt_active() || latter_core::cal_dictation_active() || latter_core::broadcast_dictation_active() || latter_core::remote_dictation_active();'
             then:
               - media_player.stop:
                   id: latter_media_player

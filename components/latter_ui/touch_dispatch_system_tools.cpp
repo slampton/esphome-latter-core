@@ -40,9 +40,11 @@ enum class RemModeSlot : uint8_t {
   MENU = 2,
   DEVICES = 3,
   VOLUME = 4,
+  MIC = 5,
 };
 
 inline RemModeSlot map_remote_mode_bar_slot(int global_idx, int dock_slot_count) noexcept {
+  if (global_idx == 5) return RemModeSlot::MIC;
   if (dock_slot_count >= 5) {
     switch (global_idx) {
       case 0: return RemModeSlot::BACK;
@@ -103,6 +105,18 @@ namespace touch_detail {
 int step_brightness_tap_10pct(int cur_pct) noexcept {
   if (cur_pct < 10 || cur_pct >= 100) return 10;
   return std::min(100, ((cur_pct / 10) + 1) * 10);
+}
+
+void stop_remote_dictation_if_active(DeviceRuntimeState &rs,
+                                     const UiTouchRuntime &rt,
+                                     uint32_t now_ms,
+                                     const char *msg) {
+  if (!remote_dictation_active(rs)) return;
+  cancel_remote_dictation(msg, now_ms, rs);
+  rs.voice.intercom_turn = false;
+  rt.cmd(UiHostCmd::ABORT_VOICE_ASSISTANT);
+  rt.apply_power_policy();
+  rt.cmd(UiHostCmd::SYNC_WAKE_WORD_STATE);
 }
 
 }  // namespace touch_detail
@@ -757,15 +771,16 @@ bool TouchGestureEngine::handle_tap_system_tools_(
   if (rs.nav.gui_page == PageId::REMOTE) {
     const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
     rs.remote.active_slot = act_slot;
+    const int bar_count = remote_mode_bar_count(rs);
     const auto return_to_dpad = [&]() {
       rs.nav.remote_subpage = RemoteSubpage::DPAD;
       rs.remote.vol_subpage_enter_ms = 0U;
       const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
-      if (vis_cap < 5) {
+      if (vis_cap < bar_count) {
         remote_mode_bar_win_start() = 0;
       } else {
         remote_mode_bar_win_start() =
-            get_mode_bar_start_index(5, remote_mode_bar_win_start(), vis_cap);
+            get_mode_bar_start_index(bar_count, remote_mode_bar_win_start(), vis_cap);
       }
       mode_bar_anim().snap(remote_mode_bar_win_start(), -1);
       mark_dirty_full();
@@ -777,7 +792,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
         if (step_mode_bar_window_page(remote_mode_bar_win_start(),
                                       (wid == WidgetId::MODE_BAR_RIGHT) ? 1 : -1,
-                                      5, vis_cap)) {
+                                      bar_count, vis_cap)) {
           if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
             rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
           }
@@ -793,7 +808,14 @@ bool TouchGestureEngine::handle_tap_system_tools_(
       const RemModeSlot slot_kind = map_remote_mode_bar_slot(hit->param, layout().dock_slot_count);
       switch (slot_kind) {
         case RemModeSlot::BACK:
-          if (rs.nav.remote_subpage != RemoteSubpage::DPAD) {
+          if (remote_dictation_active(rs)) {
+            if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+              stop_remote_dictation_if_active(rs, rt_, now_rel, "Cancelled");
+              mode_bar_anim().snap(remote_mode_bar_win_start(), -1);
+              mark_dirty_full();
+              rt_.schedule_disp();
+            }
+          } else if (rs.nav.remote_subpage != RemoteSubpage::DPAD) {
             if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
               return_to_dpad();
             }
@@ -830,6 +852,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
           break;
         case RemModeSlot::DEVICES:
           if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+            stop_remote_dictation_if_active(rs, rt_, now_rel);
             if (rs.nav.remote_subpage == RemoteSubpage::DEVICES) {
               return_to_dpad();
             } else {
@@ -843,12 +866,31 @@ bool TouchGestureEngine::handle_tap_system_tools_(
           break;
         case RemModeSlot::VOLUME:
           if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+            stop_remote_dictation_if_active(rs, rt_, now_rel);
             if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
               return_to_dpad();
             } else {
               rs.nav.remote_subpage = RemoteSubpage::VOLUME;
               rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
               rs.remote.action_feedback.clear();
+              mark_dirty_full();
+              rt_.schedule_disp();
+            }
+          }
+          break;
+        case RemModeSlot::MIC:
+          if (remote_has_mic_slot(rs) &&
+              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+            if (remote_dictation_active(rs)) {
+              stop_remote_dictation_if_active(rs, rt_, now_rel, "Cancelled");
+              mode_bar_anim().snap(remote_mode_bar_win_start(), -1);
+              mark_dirty_full();
+              rt_.schedule_disp();
+            } else {
+              rs.nav.remote_subpage = RemoteSubpage::DPAD;
+              rs.remote.vol_subpage_enter_ms = 0U;
+              start_remote_dictation(now_rel, rs);
+              rt_.cmd(UiHostCmd::START_REMOTE_DICTATION);
               mark_dirty_full();
               rt_.schedule_disp();
             }
@@ -861,6 +903,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
     if (rs.nav.remote_subpage == RemoteSubpage::DPAD) {
       if (wid == WidgetId::REMOTE_SLOT_PILL &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        stop_remote_dictation_if_active(rs, rt_, now_rel);
         rs.nav.remote_subpage = RemoteSubpage::DEVICES;
         rs.remote.vol_subpage_enter_ms = 0U;
         rs.remote.action_feedback.clear();
@@ -884,6 +927,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
       } else if (hit != nullptr &&
                  wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 4 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        stop_remote_dictation_if_active(rs, rt_, now_rel);
         rs.remote.active_slot = hit->param;
         rs.remote.action_feedback.clear();
         do_remote_select_slot(hit->param + 1);

@@ -203,6 +203,7 @@ void TouchGestureEngine::enter_home_hub_tab_(int target_tab, DeviceRuntimeState 
                         const UiTouchRuntime &rt, uint32_t now_ms) {
   const bool was_hub = (rs.nav.gui_page == PageId::HOME_HUB);
   stop_broadcast_dictation_if_active(rs, rt, now_ms);
+  stop_remote_dictation_if_active(rs, rt, now_ms);
   if (is_camera_view_active(rs)) {
     leave_home_hub_cameras_if_active(rs, rt, now_ms);
   }

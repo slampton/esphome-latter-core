@@ -286,7 +286,8 @@ enum class RemoteField : size_t {
   VOL_PCT = 7,  // vol_pct (u16)
   VOL_MUTED = 8,  // vol_muted (bool)
   VOL_CAPS = 9,  // vol_caps (u16)
-  COUNT = 10
+  REMOTE_CAPS = 10,  // remote_caps (u16)
+  COUNT = 11
 };
 
 // Domain: weather_forecast

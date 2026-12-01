@@ -51,7 +51,6 @@ void remote_volume_dirty_band(int &out_y0, int &out_y1) noexcept {
 
 namespace {
 
-inline constexpr int kRemoteModeBarCount = 5;
 inline constexpr uint32_t kRemoteFeedbackDurationMs = 1800U;
 
 struct RemoteModeBarIconCtx {
@@ -72,7 +71,9 @@ void draw_remote_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, int ir,
   const int mdi_sz = std::max(16, 2 * ir);
   const char *vol_slug = muted ? "mdi:volume-off" : "mdi:volume-high";
   const char *slug = "mdi:arrow-left";
-  if (wide) {
+  if (g_idx == 5) {
+    slug = "mdi:microphone";
+  } else if (wide) {
     switch (g_idx) {
       case 0: slug = "mdi:arrow-left"; break;
       case 1: slug = "mdi:home"; break;
@@ -96,22 +97,24 @@ void draw_remote_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, int ir,
 
 void render_remote_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
                             int active_global_idx, int remote_subpage) {
+  const auto &rs = runtime_state();
   const auto ly = layout();
   const bool wide = (ly.dock_slot_count >= 5);
+  const int bar_count = remote_mode_bar_count(rs);
   int &win_start = remote_mode_bar_win_start();
-  win_start = get_mode_bar_start_index(kRemoteModeBarCount, win_start, ly.dock_slot_count);
+  win_start = get_mode_bar_start_index(bar_count, win_start, ly.dock_slot_count);
   if (active_global_idx < 0 && mode_bar_anim().target_active != -1) {
     mode_bar_anim().snap(win_start, -1);
   }
   const uint32_t base_lp_mask = wide
                                     ? ((1U << 0) | (1U << 1) | (1U << 2) | (1U << 3))
                                     : ((1U << 0) | (1U << 1) | (1U << 2) | (1U << 4));
-  const uint32_t eff_lp_mask = (remote_subpage == RemoteSubpage::DPAD)
+  const uint32_t eff_lp_mask = (remote_subpage == RemoteSubpage::DPAD && !remote_dictation_active(rs))
                                    ? base_lp_mask
                                    : (base_lp_mask & ~1U);
   const uint16_t caps = remote_vol_caps();
   RemoteModeBarIconCtx ic{wide, ((caps & kRemVolMute) != 0U) && remote_vol_muted()};
-  ui::mode_bar(it, ctx.cx, kRemoteModeBarCount, active_global_idx, win_start,
+  ui::mode_bar(it, ctx.cx, bar_count, active_global_idx, win_start,
                ctx.theme_primary, ctx.col_white, draw_remote_mode_icon, &ic,
                eff_lp_mask, ctx.now_ms);
 }
@@ -170,8 +173,10 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (rem_name.empty()) rem_name = "TV Remote";
   }
 
+  const bool is_dictating = remote_dictation_active(rs);
   const bool is_fb = !remote_action_feedback.empty() &&
-                     (static_cast<uint32_t>(now_ms - remote_feedback_timer) < kRemoteFeedbackDurationMs);
+                     (is_dictating ||
+                      (static_cast<uint32_t>(now_ms - remote_feedback_timer) < kRemoteFeedbackDurationMs));
   const bool wide_mode_bar = (ly.dock_slot_count >= 5);
 
   const UiDisplaySpec spec = current_display_spec();
@@ -569,7 +574,8 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     ui::shadow_print(it, cx, pill_cy, font_small, col_white, TextAlign::CENTER, fit_fb.c_str());
   }
 
-  render_remote_mode_bar(it, ctx, -1, remote_subpage);
+  const int dpad_active_idx = (is_dictating && remote_has_mic_slot(rs)) ? 5 : -1;
+  render_remote_mode_bar(it, ctx, dpad_active_idx, remote_subpage);
 }
 
 }  // namespace latter_ui

@@ -42,6 +42,8 @@ inline constexpr uint16_t kRemVolStep     = 0x02U;
 inline constexpr uint16_t kRemVolMute     = 0x04U;
 inline constexpr uint16_t kRemVolHasLevel = 0x08U;
 
+inline constexpr uint16_t kRemCapTextInput = 0x01U;
+
 
 inline constexpr int kMaxThermostatZones  = 8;
 inline constexpr int kMaxEntryLockItems   = 8;
@@ -157,6 +159,7 @@ struct RemoteState {
   int vol_pct = -1;
   bool vol_muted = false;
   uint16_t vol_caps = 0;
+  uint16_t remote_caps = 0;
   bool cold_has_remote = false;          // Cold-boot structural hint from HibernateSnapshot until live remote_config arrives
 };
 
@@ -272,6 +275,9 @@ struct RemoteRuntimeState {
   int vol_pct = -1;
   bool vol_muted = false;
   uint16_t vol_caps = 0;
+  uint16_t remote_caps = 0;
+  bool dictation_active = false;
+  std::string dictation_text = "";
   uint32_t last_local_vol_tap_ms = 0U;
   bool has_local_vol_tap = false;
   uint32_t vol_subpage_enter_ms = 0U;
