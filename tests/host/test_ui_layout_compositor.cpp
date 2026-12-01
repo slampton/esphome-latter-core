@@ -2,10 +2,6 @@
 
 #include <limits>
 
-namespace latter_ui {
-int &remote_mode_bar_win_start() noexcept;
-}
-
 namespace latter_test {
 
 namespace {
@@ -2618,12 +2614,12 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
   LATTER_CHECK(out_wrap_5000.schedule_disp_now);
 
-  // 4. remote_mode_bar_win_start() clears after reset_runtime_state()
+  // 4. rs.remote.mode_bar_win_start clears after reset_runtime_state()
   rs.nav.gui_page = PageId::REMOTE;
-  remote_mode_bar_win_start() = 1;
-  LATTER_CHECK(remote_mode_bar_win_start() == 1);
+  rs.remote.mode_bar_win_start = 1;
+  LATTER_CHECK(rs.remote.mode_bar_win_start == 1);
   reset_runtime_state();
-  LATTER_CHECK(remote_mode_bar_win_start() == 0);
+  LATTER_CHECK(rs.remote.mode_bar_win_start == 0);
 
   // 5. Home idle signature tracks remote & cameras dock availability (live and cold-boot)
   rs.nav.gui_page = PageId::HOME;

@@ -2227,6 +2227,208 @@ void test_cameras_overhaul_d097() {
   touch_gesture() = TouchGestureState{};
 }
 
+void test_app_architecture_unification_d101() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  reset_all_v3_rev_guards();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  auto &ac = area_ctx_state();
+  prefs = PersistedDevicePrefs{};
+  ac = AreaContextState{};
+  remote_state() = RemoteState{};
+  shortcuts_state() = ShortcutsState{};
+  touch_gesture() = TouchGestureState{};
+  touch_router() = TouchRouter{};
+  auto &eng = touch_engine();
+  eng.runtime().exec_cmd = [](UiHostCmd, int, int) {};
+
+  // 1. kAppDescriptors covers every PageId 0..13 with consistent traits & single can_go_home/is_on_anchor_root
+  LATTER_CHECK(kAppDescriptors.size() == 14U);
+  for (int p = 0; p < 14; ++p) {
+    LATTER_CHECK(is_valid_page_id(p));
+    LATTER_CHECK(app_descriptor(p).page_id == p);
+  }
+  LATTER_CHECK(!is_valid_page_id(-1) && !is_valid_page_id(14));
+  LATTER_CHECK(app_descriptor(PageId::WEATHER).has_mode_bar);
+  LATTER_CHECK(app_descriptor(PageId::TIME).has_mode_bar);
+  LATTER_CHECK(app_descriptor(PageId::CALENDAR).has_mode_bar);
+  LATTER_CHECK(app_descriptor(PageId::AREA).has_mode_bar);
+  LATTER_CHECK(app_descriptor(PageId::HOME_HUB).has_mode_bar);
+  LATTER_CHECK(app_descriptor(PageId::MUSIC).has_mode_bar);
+  LATTER_CHECK(app_descriptor(PageId::CAMERAS).has_mode_bar);
+  LATTER_CHECK(app_descriptor(PageId::REMOTE).has_mode_bar);
+  LATTER_CHECK(!app_descriptor(PageId::HOME).has_mode_bar);
+  LATTER_CHECK(!app_descriptor(PageId::PINNED).has_mode_bar);
+  LATTER_CHECK(!app_descriptor(PageId::TOOLS).has_mode_bar);
+  LATTER_CHECK(!app_descriptor(PageId::SYSTEM).has_mode_bar);
+  LATTER_CHECK(!app_descriptor(PageId::HOME).compositor_paints_backdrop);
+  LATTER_CHECK(!app_descriptor(PageId::MUSIC).compositor_paints_backdrop);
+  LATTER_CHECK(app_descriptor(PageId::WEATHER).owns_live_backdrop);
+
+  // AREA unassigned anchor-root picker edge case
+  prefs.home_screen_enabled = false;
+  prefs.start_screen = static_cast<uint8_t>(
+      find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "Area Controls"));
+  rs.nav.gui_page = PageId::AREA;
+  rs.area.active_area_id.clear();
+  rs.nav.area_subpage = AreaSubpage::PICKER;
+  LATTER_CHECK(is_on_anchor_root(rs, prefs));
+  LATTER_CHECK(!can_go_home(rs, prefs));
+
+  prefs.home_screen_enabled = true;
+  LATTER_CHECK(!can_go_home(rs, prefs));  // Picker is a drilldown when Home is enabled
+  rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+  rs.area.browse_mode = "entities";
+  LATTER_CHECK(can_go_home(rs, prefs));
+  LATTER_CHECK(!can_go_home(rs, prefs, /*extra_alert_ringing=*/true));
+
+  // 2. mode_bar_anim().snap() runs cleanly on entry for Weather, Time, Area, Home Hub, and Remote
+  ac.area_id = "office";
+  ac.available_domains = "scene,light,switch";
+  area_available_domains_csv() = ac.available_domains;
+  ac.alarm_entity = "alarm_control_panel.home";
+  ac.thermostats_summary = "climate.main|Main|heat|70|72|1";
+  ac.cameras_summary = "camera.front|Front|entry|31|\x1e" "camera.back|Back|yard|9|";
+  remote_state().slots_summary = "1|TV|remote.tv|remote|office|on";
+  remote_state().configured_count = 1;
+  parse_latter_remote_slots_summary(remote_state().slots_summary);
+  rs.area.active_area_id = "office";
+
+  const auto saved_anim = mode_bar_anim();
+  mode_bar_anim().snap(0, 3);
+  LATTER_CHECK(eng.navigate_route("weather:forecast", 1000U));
+  LATTER_CHECK(rs.nav.gui_page == PageId::WEATHER && rs.nav.sky_weather_subpage == 1);
+  LATTER_CHECK(mode_bar_anim().target_active == 1 && !mode_bar_anim().act_animating);
+
+  mode_bar_anim().snap(0, 3);
+  LATTER_CHECK(eng.navigate_route("time:timers", 1200U));
+  LATTER_CHECK(rs.nav.gui_page == PageId::TIME && rs.nav.time_subpage == TimeSubpage::TIMERS);
+  LATTER_CHECK(mode_bar_anim().target_active == TimeSubpage::TIMERS && !mode_bar_anim().act_animating);
+
+  mode_bar_anim().snap(0, 3);
+  LATTER_CHECK(eng.navigate_route("area:light", 1400U));
+  LATTER_CHECK(rs.nav.gui_page == PageId::AREA && rs.area.domain_filter == "light");
+  LATTER_CHECK(mode_bar_anim().target_active == 1 && !mode_bar_anim().act_animating);
+
+  mode_bar_anim().snap(0, 3);
+  LATTER_CHECK(eng.navigate_route("home_hub:thermostat", 1600U));
+  LATTER_CHECK(rs.nav.gui_page == PageId::HOME_HUB && home_hub_tab() == HomeHubTab::THERMOSTAT);
+  LATTER_CHECK(!mode_bar_anim().act_animating);
+
+  mode_bar_anim().snap(0, 3);
+  LATTER_CHECK(eng.navigate_route("app:remote", 1800U));
+  LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.remote.mode_bar_win_start == 0);
+  LATTER_CHECK(mode_bar_anim().target_active == -1 && !mode_bar_anim().act_animating);
+  mode_bar_anim() = saved_anim;
+
+  // 3. leave_active_app() stops active dictations and cancels music peer browse timeout across all routes
+  static bool s_saw_music_timeout_cancel = false;
+  CoreTimeoutBridge saved_tb = core_timeout_bridge();
+  core_timeout_bridge().cancel_fn = [](void *, uint32_t id) {
+    if (id == kTimeoutMusicPeerBrowseId) s_saw_music_timeout_cancel = true;
+  };
+
+  auto check_dictation_stopped_by_route = [&](std::string_view route, uint32_t t_ms) {
+    start_calendar_dictation(1U, t_ms, rs);
+    start_broadcast_dictation(t_ms, rs);
+    start_remote_dictation(t_ms, rs);
+    s_saw_music_timeout_cancel = false;
+    LATTER_CHECK(eng.navigate_route(route, t_ms + 50U));
+    LATTER_CHECK(!cal_dictation_active(rs));
+    LATTER_CHECK(!broadcast_dictation_active(rs));
+    LATTER_CHECK(!remote_dictation_active(rs));
+    LATTER_CHECK(s_saw_music_timeout_cancel);
+  };
+  check_dictation_stopped_by_route("app:clock", 2000U);
+  check_dictation_stopped_by_route("area:picker", 2400U);
+  check_dictation_stopped_by_route("area:light", 2800U);
+  check_dictation_stopped_by_route("cameras:single", 3200U);
+  check_dictation_stopped_by_route("home_hub:alarm", 3600U);
+  core_timeout_bridge() = saved_tb;
+
+  // 4. Calendar & Cameras root shortcuts from Pinned clear shortcut_origin; drilldowns keep PINNED_APP
+  shortcuts_state().pinned_items.clear();
+  auto add_pinned_route = [&](RouteId rid, const char *lbl) {
+    ShortcutItem it{};
+    it.kind = ShortcutKind::ROUTE;
+    it.route_id = rid;
+    it.label = lbl;
+    shortcuts_state().pinned_items.push_back(it);
+  };
+  add_pinned_route(RouteId::CALENDAR_MONTH, "Month");
+  add_pinned_route(RouteId::CAMERAS_GRID, "Grid");
+  add_pinned_route(RouteId::TOOLS_CALCULATOR, "Calc");
+  add_pinned_route(RouteId::AREA_PICKER, "Areas");
+
+  std::vector<uint16_t> fb(static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H), 0U);
+  Rgb565Surface surf = bind_host_surface(fb.data(), SCREEN_W, SCREEN_H, 1);
+  UiFrameContext ctx{};
+  ctx.now_ms = 5000U;
+  ctx.now.year = 2026;
+  ctx.now.month = 12;
+  ctx.now.day_of_month = 1;
+  ctx.now.hour = 10;
+  ctx.now.minute = 15;
+  ctx.font_time = UiFontView::make_host_font(48);
+  ctx.font_chrono_time = UiFontView::make_host_font(42);
+  ctx.font_date = UiFontView::make_host_font(22);
+  ctx.font_btn_bold = UiFontView::make_host_font(20);
+  ctx.font_small = UiFontView::make_host_font(16);
+  ctx.font_micro = UiFontView::make_host_font(12);
+  ctx.font_games_title = UiFontView::make_host_font(26);
+
+  auto tap_pinned_slot = [&](int slot_idx, uint32_t t_ms) {
+    rs.nav.gui_page = PageId::PINNED;
+    rs.nav.pinned_menu_page = 0;
+    rs.nav.menu_scroll_active = false;
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
+    const HitRegion *tile = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::PINNED_CARD_BASE + slot_idx));
+    LATTER_CHECK(tile != nullptr);
+    eng.on_touch_down(tile->cx(), tile->cy(), t_ms);
+    eng.on_touch_up(t_ms + 40U);
+  };
+
+  tap_pinned_slot(0, 5200U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::CALENDAR && rs.cal.subpage == CalendarSubpage::MONTH);
+  LATTER_CHECK(rs.nav.shortcut_origin == ShortcutOrigin::NONE);
+
+  tap_pinned_slot(1, 5600U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::GRID);
+  LATTER_CHECK(rs.nav.shortcut_origin == ShortcutOrigin::NONE);
+
+  tap_pinned_slot(2, 6000U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::CALCULATOR);
+  LATTER_CHECK(rs.nav.shortcut_origin == ShortcutOrigin::PINNED_APP);
+
+  tap_pinned_slot(3, 6400U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::AREA && rs.nav.area_subpage == AreaSubpage::PICKER);
+  LATTER_CHECK(rs.nav.shortcut_origin == ShortcutOrigin::PINNED_APP);
+
+  // 5. Uniform Weather rotary focus traversal: next focuses mode-bar slot; select activates it
+  rs.nav.gui_page = PageId::WEATHER;
+  rs.nav.sky_weather_subpage = 0;
+  ui_focus_index() = 0;
+  frame_hits().clear();
+  frame_base_begin();
+  render_active_page(surf, ctx);
+  LATTER_CHECK(frame_hits().focus_count() == 4);
+  eng.on_input_event("next", 0, 7000U);
+  LATTER_CHECK(rs.nav.sky_weather_subpage == 0);
+  LATTER_CHECK(ui_focus_index() == 1);
+  eng.on_input_event("select", 0, 7200U);
+  LATTER_CHECK(rs.nav.sky_weather_subpage == 1);
+
+  reset_runtime_state();
+  touch_gesture() = TouchGestureState{};
+  touch_router() = TouchRouter{};
+  eng.runtime().exec_cmd = nullptr;
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -2242,6 +2444,7 @@ void run_touch_engine_tests() {
   test_remote_overhaul_m3_touch_and_mode_bar();
   test_music_assistant_audit_behaviors();
   test_cameras_overhaul_d097();
+  test_app_architecture_unification_d101();
 }
 
 }  // namespace latter_test

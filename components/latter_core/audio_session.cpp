@@ -71,9 +71,9 @@ bool AudioSessionController::should_auto_open_music_page(int current_gui_page,
   session_active_playback_ = true;
   phase_ = AudioSessionPhase::MusicPlaying;
 
-  if (!home_screen_enabled && start_screen_page != 2) return false;
+  if (!home_screen_enabled && start_screen_page != PageId::MUSIC) return false;
   if (eff_intent != MusicPlayIntent::ExternalOrUserExplicit) return false;
-  if (was_continuous_session && current_gui_page != 2) return false;
+  if (was_continuous_session && current_gui_page != PageId::MUSIC) return false;
   return true;
 }
 

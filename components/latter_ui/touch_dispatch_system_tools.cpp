@@ -25,7 +25,6 @@ namespace latter_ui {
 using namespace latter_core;
 using namespace touch_detail;
 
-int &remote_mode_bar_win_start() noexcept;
 void remote_dpad_feedback_dirty_band(int &out_y0, int &out_y1) noexcept;
 void remote_dpad_ring_dirty_band(int &out_y0, int &out_y1) noexcept;
 void remote_volume_dirty_band(int &out_y0, int &out_y1) noexcept;
@@ -474,21 +473,11 @@ bool TouchGestureEngine::handle_tap_system_tools_(
     const int mode = rs.nav.system_menu_mode;
     if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::DASHBOARD) {
       const int total_pages = std::max(1, system_dashboard_page_count());
-      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
-          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        if (total_pages > 1) {
-          const int cur_pg = std::clamp(rs.nav.system_dashboard_page, 0, total_pages - 1);
-          rs.nav.system_dashboard_page = cur_pg;
-          const int target_pg =
-              std::clamp(cur_pg + ((wid == WidgetId::CHEVRON_RIGHT) ? 1 : -1), 0, total_pages - 1);
-          if (target_pg != cur_pg) {
-            rs.nav.menu_scroll_active = true;
-            rs.nav.menu_scroll_dir = (target_pg > cur_pg) ? 1 : -1;
-            rs.nav.menu_scroll_target_page = target_pg;
-            rt_.cmd(UiHostCmd::MENU_SCROLL_TRANSITION);
-          }
-        }
-      } else if (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16 &&
+      if (handle_tile_grid_chevron_tap(wid, hit, now_rel, PageId::SYSTEM,
+                                       rs.nav.system_dashboard_page, total_pages, rs, rt_)) {
+        return true;
+      }
+      if (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         const auto route = static_cast<RouteId>(static_cast<uint8_t>(hit->param));
         switch (route) {
@@ -777,28 +766,23 @@ bool TouchGestureEngine::handle_tap_system_tools_(
       rs.remote.vol_subpage_enter_ms = 0U;
       const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
       if (vis_cap < bar_count) {
-        remote_mode_bar_win_start() = 0;
+        rs.remote.mode_bar_win_start = 0;
       } else {
-        remote_mode_bar_win_start() =
-            get_mode_bar_start_index(bar_count, remote_mode_bar_win_start(), vis_cap);
+        rs.remote.mode_bar_win_start =
+            get_mode_bar_start_index(bar_count, rs.remote.mode_bar_win_start, vis_cap);
       }
-      mode_bar_anim().snap(remote_mode_bar_win_start(), -1);
+      mode_bar_anim().snap(rs.remote.mode_bar_win_start, -1);
       mark_dirty_full();
       rt_.schedule_disp();
     };
 
-    if (wid == WidgetId::MODE_BAR_LEFT || wid == WidgetId::MODE_BAR_RIGHT) {
-      if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
-        if (step_mode_bar_window_page(remote_mode_bar_win_start(),
-                                      (wid == WidgetId::MODE_BAR_RIGHT) ? 1 : -1,
-                                      bar_count, vis_cap)) {
-          if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
-            rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
-          }
-          rt_.schedule_disp();
-        }
-      }
+    if (handle_mode_bar_window_tap(wid, hit, now_rel, PageId::REMOTE, bar_count,
+                                   rs.remote.mode_bar_win_start, rt_,
+                                   [&]() {
+                                     if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+                                       rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
+                                     }
+                                   })) {
       return true;
     }
 
@@ -811,7 +795,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
           if (remote_dictation_active(rs)) {
             if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
               stop_remote_dictation_if_active(rs, rt_, now_rel, "Cancelled");
-              mode_bar_anim().snap(remote_mode_bar_win_start(), -1);
+              mode_bar_anim().snap(rs.remote.mode_bar_win_start, -1);
               mark_dirty_full();
               rt_.schedule_disp();
             }
@@ -883,7 +867,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
             if (remote_dictation_active(rs)) {
               stop_remote_dictation_if_active(rs, rt_, now_rel, "Cancelled");
-              mode_bar_anim().snap(remote_mode_bar_win_start(), -1);
+              mode_bar_anim().snap(rs.remote.mode_bar_win_start, -1);
               mark_dirty_full();
               rt_.schedule_disp();
             } else {
@@ -990,21 +974,11 @@ bool TouchGestureEngine::handle_tap_system_tools_(
 
   if (rs.nav.tools_subpage == ToolsSubpage::LAUNCHER && !rs.nav.menu_scroll_active) {
     const int total_pages = active_tools_launcher_page_count(persisted_prefs());
-    if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      if (total_pages > 1) {
-        const int cur_pg = std::clamp(rs.nav.tools_menu_page, 0, total_pages - 1);
-        rs.nav.tools_menu_page = cur_pg;
-        const int target_pg =
-            std::clamp(cur_pg + ((wid == WidgetId::CHEVRON_RIGHT) ? 1 : -1), 0, total_pages - 1);
-        if (target_pg != cur_pg) {
-          rs.nav.menu_scroll_active = true;
-          rs.nav.menu_scroll_dir = (target_pg > cur_pg) ? 1 : -1;
-          rs.nav.menu_scroll_target_page = target_pg;
-          rt_.cmd(UiHostCmd::MENU_SCROLL_TRANSITION);
-        }
-      }
-    } else if (wid >= WidgetId::TOOLS_CARD_BASE && wid < WidgetId::TOOLS_CARD_BASE + 16 &&
+    if (handle_tile_grid_chevron_tap(wid, hit, now_rel, PageId::TOOLS,
+                                     rs.nav.tools_menu_page, total_pages, rs, rt_)) {
+      return true;
+    }
+    if (wid >= WidgetId::TOOLS_CARD_BASE && wid < WidgetId::TOOLS_CARD_BASE + 16 &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       const int target_sub = hit->param;
       if (target_sub > 0) {

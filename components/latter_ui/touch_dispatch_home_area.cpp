@@ -133,6 +133,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
     rs.nav.time_subpage = TimeSubpage::TIMERS;
     rs.alarms.edit_idx = 0;
     timer_view_slot() = (s_idx >= 0 && s_idx < 3) ? (s_idx + 1) : 0;
+    snap_mode_bar_entry(0, rs.nav.time_subpage);
   } else if (kind == 2) {
 #if LATTER_ROUND_DISPLAY
     if (rs.stopwatch.started_in_analog) {
@@ -147,11 +148,13 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
       rs.nav.time_subpage = TimeSubpage::STOPWATCH;
       timer_view_slot() = 0;
       rs.alarms.edit_idx = 0;
+      snap_mode_bar_entry(0, rs.nav.time_subpage);
     }
   } else if (kind == 3) {
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     rs.nav.gui_page = PageId::MUSIC;
     reset_music_to_now_playing(rs, now_ms, true);
+    snap_mode_bar_entry(0, 0);
     const auto &ms = media_state();
     if (rt.select_opt(UiSelectId::MUSIC_FULLSCREEN_ART_MODE) != "None" &&
         (!ms.is_local || rt.album_art_w == 0) && ms.art_url != rs.music.loaded_art_url) {
@@ -164,6 +167,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
     timer_view_slot() = 0;
     rs.alarms.edit_idx = (s_idx >= 1 && s_idx <= 3) ? s_idx : 0;
     rs.nav.alarm_edit_field = 1;
+    snap_mode_bar_entry(0, rs.nav.time_subpage);
   } else if (kind == 5) {
     TouchGestureEngine::launch_dock_app_(PageId::CALENDAR, rs, rt, now_ms);
     rs.cal.subpage = CalendarSubpage::DAY;
@@ -203,11 +207,7 @@ void TouchGestureEngine::do_fetch_area_list_browse_() {
 void TouchGestureEngine::enter_home_hub_tab_(int target_tab, DeviceRuntimeState &rs,
                         const UiTouchRuntime &rt, uint32_t now_ms) {
   const bool was_hub = (rs.nav.gui_page == PageId::HOME_HUB);
-  stop_broadcast_dictation_if_active(rs, rt, now_ms);
-  stop_remote_dictation_if_active(rs, rt, now_ms);
-  if (is_camera_view_active(rs)) {
-    leave_home_hub_cameras_if_active(rs, rt, now_ms);
-  }
+  leave_active_app(rs, rt, now_ms, PageId::HOME_HUB);
   rs.nav.gui_page = PageId::HOME_HUB;
   rs.nav.home_subpage = 0;
   rs.nav.tools_subpage = 0;
@@ -239,6 +239,9 @@ void TouchGestureEngine::enter_home_hub_tab_(int target_tab, DeviceRuntimeState 
   } else {
     home_hub_mode_bar_page() = 0;
     home_hub_tab() = (target_tab >= 0) ? target_tab : HomeHubTab::ALARM;
+  }
+  if (!was_hub) {
+    snap_mode_bar_entry(home_hub_mode_bar_page(), std::max(0, slot));
   }
 }
 
@@ -295,13 +298,14 @@ bool TouchGestureEngine::handle_tap_home_area_(
         const bool tapped_moon = (hit != nullptr) ? (hit->param != 0)
                                                   : (weather_state().sun_state == "below_horizon");
         rs.nav.sky_weather_subpage = tapped_moon ? 3 : 2;
+        snap_mode_bar_entry(0, rs.nav.sky_weather_subpage);
         mark_dirty_full();
         rt_.schedule_disp();
       } else if (wid == WidgetId::HOME_DATE_HERO && prefs.home_show_date && prefs.home_date_tap_action != 2U &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         TouchGestureEngine::launch_dock_app_(PageId::CALENDAR, rs, rt_, now_rel);
         rs.cal.subpage = (prefs.home_date_tap_action == 0U) ? CalendarSubpage::DAY : CalendarSubpage::OVERVIEW;
-        mode_bar_anim().snap(0, rs.cal.subpage);
+        snap_mode_bar_entry(0, rs.cal.subpage);
         mark_dirty_full();
         rt_.schedule_disp();
       } else if (wid == WidgetId::HOME_TIME_READOUT && prefs.home_show_time && prefs.home_clock_tap_action != 2U &&
@@ -317,6 +321,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         rs.nav.gui_page = PageId::WEATHER;
         rs.nav.sky_weather_subpage = (prefs.home_weather_tap_action == 1U) ? 1 : 0;
+        snap_mode_bar_entry(0, rs.nav.sky_weather_subpage);
         mark_dirty_full();
         rt_.schedule_disp();
       } else if (wid == WidgetId::HOME_ACT_EXPAND && act_count > 0 &&
@@ -359,22 +364,12 @@ bool TouchGestureEngine::handle_tap_home_area_(
   if (rs.nav.gui_page == PageId::PINNED) {
     if (!rs.nav.menu_scroll_active) {
       const int total_pages = pinned_total_pages();
-      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
-          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        if (total_pages > 1) {
-          const int cur_pg = std::clamp(rs.nav.pinned_menu_page, 0, total_pages - 1);
-          rs.nav.pinned_menu_page = cur_pg;
-          const int target_pg =
-              std::clamp(cur_pg + ((wid == WidgetId::CHEVRON_RIGHT) ? 1 : -1), 0, total_pages - 1);
-          if (target_pg != cur_pg) {
-            rs.nav.menu_scroll_active = true;
-            rs.nav.menu_scroll_dir = (target_pg > cur_pg) ? 1 : -1;
-            rs.nav.menu_scroll_target_page = target_pg;
-            rt_.cmd(UiHostCmd::MENU_SCROLL_TRANSITION);
-          }
-        }
-      } else if (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16 &&
-                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (handle_tile_grid_chevron_tap(wid, hit, now_rel, PageId::PINNED,
+                                       rs.nav.pinned_menu_page, total_pages, rs, rt_)) {
+        return true;
+      }
+      if (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16 &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         const auto &sc = shortcuts_state();
         const int idx = hit->param;
         if (idx >= 0 && static_cast<size_t>(idx) < sc.pinned_items.size()) {
@@ -480,28 +475,22 @@ bool TouchGestureEngine::handle_tap_home_area_(
     if (rs.nav.area_subpage == AreaSubpage::OVERVIEW) {
       std::string cats[8];
       const int cat_cnt = collect_area_categories(cats);
-      const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
-      if ((wid == WidgetId::MODE_BAR_LEFT || wid == WidgetId::MODE_BAR_RIGHT) &&
-          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        if (step_mode_bar_window_page(
-                area_cat_dock_page(), (wid == WidgetId::MODE_BAR_RIGHT) ? 1 : -1,
-                cat_cnt, vis_cap)) {
-          rt_.schedule_disp();
-        }
-      } else if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
-                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        if (cat_cnt > 0) {
-          const int c_idx = std::clamp(static_cast<int>(hit->param), 0, cat_cnt - 1);
-          if (cats[c_idx] != rs.area.domain_filter) {
-            rs.area.domain_filter = cats[c_idx];
-            sync_mode_bar_window(area_cat_dock_page(), c_idx, cat_cnt, vis_cap);
-            rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-            TouchGestureEngine::do_fetch_area_browse_();
-            mark_dirty_full();
-            rt_.schedule_disp();
-          }
-        }
-      } else if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+      int cur_cat_idx = -1;
+      for (int i = 0; i < cat_cnt; ++i) {
+        if (cats[i] == rs.area.domain_filter) { cur_cat_idx = i; break; }
+      }
+      if (handle_mode_bar_tap(wid, hit, now_rel, PageId::AREA, cat_cnt, cur_cat_idx,
+                              &area_cat_dock_page(), rt_,
+                              [&](int c_idx) {
+                                rs.area.domain_filter = cats[c_idx];
+                                rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+                                TouchGestureEngine::do_fetch_area_browse_();
+                                mark_dirty_full();
+                                rt_.schedule_disp();
+                              })) {
+        return true;
+      }
+      if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
         int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
         const int tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES);
@@ -601,24 +590,20 @@ bool TouchGestureEngine::handle_tap_home_area_(
   const int hh_tab_cnt = collect_home_hub_tabs(hh_tabs);
   if (hh_tab_cnt <= 0) return true;
 
-  const int hh_vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
-  if ((wid == WidgetId::MODE_BAR_LEFT || wid == WidgetId::MODE_BAR_RIGHT) &&
-      touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-    if (step_mode_bar_window_page(
-            home_hub_mode_bar_page(), (wid == WidgetId::MODE_BAR_RIGHT) ? 1 : -1,
-            hh_tab_cnt, hh_vis_cap)) {
-      rt_.schedule_disp();
-    }
-  } else if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    const int slot = std::clamp(static_cast<int>(hit->param), 0, hh_tab_cnt - 1);
-    const int target_tab = hh_tabs[slot];
-    if (target_tab != home_hub_tab()) {
-      TouchGestureEngine::enter_home_hub_tab_(target_tab, rs, rt_, now_rel);
-      mark_dirty_full();
-      rt_.schedule_disp();
-    }
-  } else if (home_hub_tab() == HomeHubTab::ALARM &&
+  int cur_hh_slot = -1;
+  for (int i = 0; i < hh_tab_cnt; ++i) {
+    if (hh_tabs[i] == home_hub_tab()) { cur_hh_slot = i; break; }
+  }
+  if (handle_mode_bar_tap(wid, hit, now_rel, PageId::HOME_HUB, hh_tab_cnt, cur_hh_slot,
+                          &home_hub_mode_bar_page(), rt_,
+                          [&](int slot) {
+                            TouchGestureEngine::enter_home_hub_tab_(hh_tabs[slot], rs, rt_, now_rel);
+                            mark_dirty_full();
+                            rt_.schedule_disp();
+                          })) {
+    return true;
+  }
+  if (home_hub_tab() == HomeHubTab::ALARM &&
              !area_ctx_state().alarm_entity.empty() &&
              wid >= WidgetId::ALARM_MODE_BASE && wid < WidgetId::ALARM_MODE_BASE + 5 &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {

@@ -33,6 +33,7 @@ STAGED_HEADERS: tuple[str, ...] = (
     "ui_mdi.h",
     "ui_touch_recognizer.h",
     "ui_dirty_band.h",
+    "ui_app_registry.h",
     "ui_frame_context.h",
     "ui_cadence.h",
     "ui_gfx.h",

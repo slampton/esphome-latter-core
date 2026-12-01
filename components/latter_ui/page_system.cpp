@@ -90,21 +90,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const auto &ac = area_ctx_state();
 
   if (!frame_base_state().painted) {
-    if (is_day_night_sky_wallpaper_url(ac.wallpaper_url)) {
-      const auto &ws_sy = weather_state();
-      if (has_known_day_night_phase(ws_sy.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
-        render_static_day_night_sky_base(
-            it, ctx.cx, ctx.cy,
-            resolve_day_night_sky_is_night(ws_sy.sun_state, ctx.now.is_valid(), ctx.now.hour));
-      } else {
-        frame_base(it, ctx.col_bg);
-      }
-    } else {
-      const bool has_wall = (!ac.wallpaper_url.empty() &&
-                             ac.wallpaper_url == rs.music.loaded_wallpaper_url &&
-                             ctx.home_wallpaper_art.valid());
-      render_page_wallpaper_base(it, ctx.home_wallpaper_art, has_wall, ctx.cx, ctx.col_bg);
-    }
+    ui::render_non_art_backdrop(it, ctx);
   }
 
   const int cx = ctx.cx;

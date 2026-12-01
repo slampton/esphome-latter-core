@@ -219,7 +219,6 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
         rt.schedule_disp();
         return true;
       }
-      (void)TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms);
     }
     return true;
   }
@@ -354,20 +353,19 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
       mark_dirty_full();
       gate_or_dispatch_doorbell_unlock(now_rel);
     }
-  } else if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    if (c_total <= 1) return true;
-    const int max_tab = (pinned_idx >= 0) ? CamerasTab::PINNED : CamerasTab::CAROUSEL;
-    const int target_tab = std::clamp(static_cast<int>(hit->param), CamerasTab::GRID, max_tab);
-    if (target_tab != rs.cameras.tab) {
-      rs.cameras.tab = target_tab;
-      rs.cameras.hud_active = true;
-      rs.cameras.hud_timer = now_rel;
-      rs.cameras.carousel_last_advance_ms = now_rel;
-      trigger_cam_refresh();
-      mark_dirty_full();
-      rt_.schedule_disp();
-    }
+  } else if (c_total > 1 &&
+             handle_mode_bar_tap(wid, hit, now_rel, PageId::CAMERAS,
+                                 (pinned_idx >= 0) ? 4 : 3, rs.cameras.tab, nullptr, rt_,
+                                 [&](int target_tab) {
+                                   rs.cameras.tab = target_tab;
+                                   rs.cameras.hud_active = true;
+                                   rs.cameras.hud_timer = now_rel;
+                                   rs.cameras.carousel_last_advance_ms = now_rel;
+                                   trigger_cam_refresh();
+                                   mark_dirty_full();
+                                   rt_.schedule_disp();
+                                 })) {
+    return true;
   } else if (rs.cameras.tab == CamerasTab::GRID && c_total > 1) {
     if (wid >= WidgetId::CAM_GRID_TILE_BASE && wid < WidgetId::CAM_GRID_TILE_BASE + 4 &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {

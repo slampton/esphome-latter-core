@@ -86,25 +86,9 @@ inline ArtImageView select_music_art(const UiFrameContext &ctx) {
 inline void render_music_art_or_wallpaper_base(Rgb565Surface &it, const UiFrameContext &ctx,
                                                bool has_controls_scrim, bool has_metadata_scrim,
                                                int dim_level) {
-  const auto &rs = runtime_state();
-  const auto &ac = area_ctx_state();
   const UiStrView art_mode = ctx.music_fullscreen_art_opt;
   if (art_mode == "None") {
-    if (is_day_night_sky_wallpaper_url(ac.wallpaper_url)) {
-      const auto &ws_m = weather_state();
-      if (has_known_day_night_phase(ws_m.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
-        render_static_day_night_sky_base(
-            it, ctx.cx, ctx.cy,
-            resolve_day_night_sky_is_night(ws_m.sun_state, ctx.now.is_valid(), ctx.now.hour));
-      } else {
-        frame_base(it, ctx.col_bg);
-      }
-    } else {
-      const bool has_wall = (!ac.wallpaper_url.empty() &&
-                             ac.wallpaper_url == rs.music.loaded_wallpaper_url &&
-                             ctx.home_wallpaper_art.valid());
-      render_page_wallpaper_base(it, ctx.home_wallpaper_art, has_wall, ctx.cx, ctx.col_bg, dim_level);
-    }
+    ui::render_non_art_backdrop(it, ctx, dim_level);
   } else {
     const bool is_standard = (art_mode == "Standard") && (dim_level < kArtDimMenu);
     const bool is_letterbox = (art_mode == "Letterbox") && (dim_level < kArtDimMenu);
@@ -278,28 +262,13 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx) {
   auto &rs = runtime_state();
   auto &lyr = rs.music.lyrics;
   const auto &ms = media_state();
-  const auto &ac = area_ctx_state();
   const auto &ly = layout();
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
   const bool show_hud = rs.music.hud_active;
   const int lyrics_dim = show_hud ? kArtDimLyricsHud : kArtDimLyrics;
 
   if (ctx.music_fullscreen_art_opt == "None") {
-    if (is_day_night_sky_wallpaper_url(ac.wallpaper_url)) {
-      const auto &ws_m = weather_state();
-      if (has_known_day_night_phase(ws_m.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
-        render_static_day_night_sky_base(
-            it, ctx.cx, ctx.cy,
-            resolve_day_night_sky_is_night(ws_m.sun_state, ctx.now.is_valid(), ctx.now.hour));
-      } else {
-        frame_base(it, ctx.col_bg);
-      }
-    } else {
-      const bool has_wall = (!ac.wallpaper_url.empty() &&
-                             ac.wallpaper_url == rs.music.loaded_wallpaper_url &&
-                             ctx.home_wallpaper_art.valid());
-      render_page_wallpaper_base(it, ctx.home_wallpaper_art, has_wall, ctx.cx, ctx.col_bg, lyrics_dim);
-    }
+    ui::render_non_art_backdrop(it, ctx, lyrics_dim);
   } else {
     render_lyrics_art_backdrop(it, select_music_art(ctx), ctx.cx, ctx.theme_primary, ctx.col_bg, lyrics_dim);
   }
@@ -582,26 +551,11 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx) {
 void render_music_info_view(Rgb565Surface &it, const UiFrameContext &ctx) {
   auto &rs = runtime_state();
   const auto &ms = media_state();
-  const auto &ac = area_ctx_state();
   const auto &ly = layout();
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
 
   if (ctx.music_fullscreen_art_opt == "None") {
-    if (is_day_night_sky_wallpaper_url(ac.wallpaper_url)) {
-      const auto &ws_m = weather_state();
-      if (has_known_day_night_phase(ws_m.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
-        render_static_day_night_sky_base(
-            it, ctx.cx, ctx.cy,
-            resolve_day_night_sky_is_night(ws_m.sun_state, ctx.now.is_valid(), ctx.now.hour));
-      } else {
-        frame_base(it, ctx.col_bg);
-      }
-    } else {
-      const bool has_wall = (!ac.wallpaper_url.empty() &&
-                             ac.wallpaper_url == rs.music.loaded_wallpaper_url &&
-                             ctx.home_wallpaper_art.valid());
-      render_page_wallpaper_base(it, ctx.home_wallpaper_art, has_wall, ctx.cx, ctx.col_bg, kArtDimLyrics);
-    }
+    ui::render_non_art_backdrop(it, ctx, kArtDimLyrics);
   } else {
     render_lyrics_art_backdrop(it, select_music_art(ctx), ctx.cx, ctx.theme_primary, ctx.col_bg);
   }
@@ -1381,60 +1335,26 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
                      TextAlign::CENTER_LEFT, spk_fit.c_str(), true);
   }
 
-  char pct_buf[24];
-  if (ms.muted) {
-    std::snprintf(pct_buf, sizeof(pct_buf), "Muted (%d%%)", vol_pct);
+  const int step_v = std::clamp(ctx.vol_step_pct, 1, 25);
+  char up_lbl[16], dn_lbl[16];
+  if (ms.is_local) {
+    std::snprintf(up_lbl, sizeof(up_lbl), "+%d%%", step_v);
+    std::snprintf(dn_lbl, sizeof(dn_lbl), "-%d%%", step_v);
   } else {
-    std::snprintf(pct_buf, sizeof(pct_buf), "Volume %d%%", vol_pct);
+    std::snprintf(up_lbl, sizeof(up_lbl), "Vol +");
+    std::snprintf(dn_lbl, sizeof(dn_lbl), "Vol -");
   }
-  ui::shadow_print(it, g.cx, g.hdr_pct_y, ctx.font_small,
-                   ms.muted ? ctx.col_gold : ctx.col_white, TextAlign::CENTER, pct_buf, true);
-
-  const int sl_r = std::min(g.slider_w / 2, dp_px(24));
-  render_card_box(it, g.slider_x0, g.slider_y0, g.slider_w, g.slider_h,
-                  kChromeTrack, kChromeTrackBorder, sl_r, GlassVariant::Clear, ctx.col_white);
-  const float frac = ms.muted ? 0.0f : (static_cast<float>(vol_pct) * 0.01f);
-  const int fill_h = static_cast<int>(std::lround(frac * static_cast<float>(g.slider_h - 8)));
-  if (fill_h >= 6) {
-    const int fy0 = g.slider_y0 + g.slider_h - 4 - fill_h;
-    const UiColor fill_c = mix_color_q8(ctx.theme_primary, ctx.col_white, 48);
-    fill_round_rect_aa(it, g.slider_x0 + 4, fy0, g.slider_w - 8, fill_h,
-                       static_cast<float>(std::min((g.slider_w - 8) / 2, sl_r - 2)),
-                       fill_c, ctx.theme_primary);
-  }
-  const int thumb_y = std::clamp(
-      g.slider_y0 + g.slider_h - 6 - static_cast<int>(std::lround(frac * static_cast<float>(g.slider_h - 12))),
-      g.slider_y0 + 8, g.slider_y0 + g.slider_h - 8);
-  fill_round_rect_aa(it, g.slider_x0 + 8, thumb_y - 3, g.slider_w - 16, 6, 3.0f,
-                     ctx.col_white, ctx.col_white);
-  ui::draw_icon_speaker(it, g.slider_x0 + g.slider_w / 2, g.slider_y0 + g.slider_h - dp_px(20),
-                        std::max(7, dp_px(9)), ctx.col_white, !ms.muted, true, ms.muted);
-
-  if (!fast_vol_redraw) {
-    const int step_v = std::clamp(ctx.vol_step_pct, 1, 25);
-    char up_lbl[16], dn_lbl[16];
-    if (ms.is_local) {
-      std::snprintf(up_lbl, sizeof(up_lbl), "+%d%%", step_v);
-      std::snprintf(dn_lbl, sizeof(dn_lbl), "-%d%%", step_v);
-    } else {
-      std::snprintf(up_lbl, sizeof(up_lbl), "Vol +");
-      std::snprintf(dn_lbl, sizeof(dn_lbl), "Vol -");
-    }
-    const int btn_eh = std::clamp(g.btn_vis_h, 26, g.btn_h);
-
-    ui::action_pill(it, g.btn_x0, g.btn_w, g.up_y0 + g.btn_h / 2, btn_eh,
-                    ui::chrome_card_brd_off(), ui::chrome_card_bg_off(),
-                    up_lbl, ctx.col_white, ctx.font_small, WidgetId::NONE, 0, 0, -1, "mdi:volume-plus");
-    ui::action_pill(it, g.btn_x0, g.btn_w, g.down_y0 + g.btn_h / 2, btn_eh,
-                    ui::chrome_card_brd_off(), ui::chrome_card_bg_off(),
-                    dn_lbl, ctx.col_white, ctx.font_small, WidgetId::NONE, 0, 0, -1, "mdi:volume-minus");
-    ui::action_pill(it, g.btn_x0, g.btn_w, g.mute_y0 + g.btn_h / 2, btn_eh,
-                    ms.muted ? ctx.col_gold : ui::chrome_card_brd_off(),
-                    ms.muted ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
-                    ms.muted ? "Unmute" : "Mute", ms.muted ? ctx.col_gold : ctx.col_white,
-                    ctx.font_small, WidgetId::NONE, 0, 0, -1,
-                    ms.muted ? "mdi:volume-off" : "mdi:volume-mute");
-  }
+  ui::VolumeControlViewSpec vol_spec{};
+  vol_spec.vol_pct = vol_pct;
+  vol_spec.has_pct = true;
+  vol_spec.muted = ms.muted;
+  vol_spec.has_set = true;
+  vol_spec.has_step = true;
+  vol_spec.has_mute = true;
+  vol_spec.fast_vol_redraw = fast_vol_redraw;
+  vol_spec.up_label = up_lbl;
+  vol_spec.down_label = dn_lbl;
+  ui::render_volume_control_body(it, ctx, g, vol_spec);
 
   render_music_stadium_mode_bar(it, ctx);
 }

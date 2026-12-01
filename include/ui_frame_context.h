@@ -7,6 +7,7 @@
 // ==============================================================================
 
 #include "state/device_runtime_state.h"
+#include "ui_app_registry.h"
 #include "ui_color.h"
 #include "ui_panel_traits.h"
 #include "ui_surface.h"
@@ -105,28 +106,32 @@ constexpr BackdropMode resolve_backdrop_mode(int gui_page, int home_subpage,
       has_day_night_sky
           ? BackdropMode::DayNightSky
           : (has_custom_wallpaper ? BackdropMode::CustomWallpaper : BackdropMode::SolidBlack);
-  if (gui_page == 1 && home_subpage == 0) {
+  if (gui_page == latter_core::PageId::HOME && home_subpage == HomeSubpage::MAIN) {
     if (home_weather_bg || weather_sim_active) {
       return BackdropMode::LiveWeatherSky;
     }
     return fallback_wall;
   }
-  if (gui_page == 5) {
+  if (gui_page == latter_core::PageId::WEATHER) {
     if (weather_app_bg || weather_sim_active) {
       return BackdropMode::LiveWeatherSky;
     }
     return fallback_wall;
   }
-  if (gui_page == 1) {
+  if (gui_page == latter_core::PageId::HOME) {
     return fallback_wall;
   }
-  if (gui_page == 2) {
+  if (gui_page == latter_core::PageId::MUSIC) {
     return music_art_none ? fallback_wall : BackdropMode::SolidBlack;
   }
-  if (gui_page == 4 || gui_page == 6 || gui_page == 7 ||
-      ((gui_page == 8 || gui_page == 9 || gui_page == 12 || gui_page == 13) && !tools_full_bleed) ||
-      gui_page == 10 || gui_page == 11) {
-    return fallback_wall;
+  if (is_valid_page_id(gui_page) && app_descriptor(gui_page).uses_wallpaper_backdrop) {
+    const bool suppress_for_full_bleed =
+        tools_full_bleed &&
+        (gui_page == latter_core::PageId::TOOLS || gui_page == latter_core::PageId::HOME_HUB ||
+         gui_page == latter_core::PageId::CALENDAR || gui_page == latter_core::PageId::CAMERAS);
+    if (!suppress_for_full_bleed) {
+      return fallback_wall;
+    }
   }
   return BackdropMode::SolidBlack;
 }

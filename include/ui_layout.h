@@ -6,6 +6,7 @@
 // ==============================================================================
 
 #include "state/device_runtime_state.h"
+#include "ui_app_registry.h"
 #include "ui_gfx.h"
 #include "ui_hit_table.h"
 #include "ui_touch_recognizer.h"
@@ -220,151 +221,26 @@ inline int &home_weather_text_h() {
   return h;
 }
 
-inline bool is_on_anchor_root(int gui_page, int system_menu_mode, int active_game,
-                              int area_subpage, bool area_picker,
-                              int remote_subpage, int tools_subpage,
-                              const latter_core::PersistedDevicePrefs &p = latter_core::persisted_prefs()) {
-  const int anchor = latter_core::resolve_anchor_dock_app(p);
-  if (anchor == latter_core::PageId::HOME) return gui_page == latter_core::PageId::HOME;
-  if (anchor == latter_core::PageId::PINNED) return gui_page == latter_core::PageId::PINNED;
-  if (anchor == latter_core::PageId::CLOCK) return gui_page == latter_core::PageId::CLOCK;
-  if (anchor == latter_core::PageId::TIME) {
-    return gui_page == latter_core::PageId::TIME &&
-           latter_core::timer_view_slot() == 0 &&
-           latter_core::runtime_state().alarms.edit_idx == 0;
-  }
-  if (anchor == latter_core::PageId::MUSIC) {
-    return gui_page == latter_core::PageId::MUSIC &&
-           latter_core::runtime_state().music.drilldown == latter_core::MusicDrilldown::NONE &&
-           latter_core::runtime_state().music.takeover == latter_core::MusicTakeover::NONE;
-  }
-  if (anchor == latter_core::PageId::HOME_HUB) {
-    return gui_page == latter_core::PageId::HOME_HUB;
-  }
-  if (anchor == latter_core::PageId::CAMERAS) {
-    return gui_page == latter_core::PageId::CAMERAS && !latter_core::runtime_state().cameras.quick_reply_open;
-  }
-  if (anchor == latter_core::PageId::AREA) {
-    if (latter_core::runtime_state().area.active_area_id.empty()) {
-      return gui_page == latter_core::PageId::AREA &&
-             (area_subpage == AreaSubpage::OVERVIEW || area_subpage == AreaSubpage::PICKER);
-    }
-    return gui_page == latter_core::PageId::AREA && area_subpage == AreaSubpage::OVERVIEW && !area_picker;
-  }
-  if (anchor == latter_core::PageId::REMOTE) {
-    (void)remote_subpage;
-    return gui_page == latter_core::PageId::REMOTE;
-  }
-  if (anchor == latter_core::PageId::WEATHER) return gui_page == latter_core::PageId::WEATHER;
-  if (anchor == latter_core::PageId::GAMES) return gui_page == latter_core::PageId::GAMES && active_game == 0;
-  if (anchor == latter_core::PageId::TOOLS) {
-    return gui_page == latter_core::PageId::TOOLS && tools_subpage == latter_core::ToolsSubpage::LAUNCHER;
-  }
-  if (anchor == latter_core::PageId::CALENDAR) {
-    return gui_page == latter_core::PageId::CALENDAR &&
-           latter_core::runtime_state().cal.drilldown == latter_core::CalDrilldown::NONE &&
-           !latter_core::runtime_state().cal.delete_confirm_open;
-  }
-  if (anchor == latter_core::PageId::SYSTEM) return gui_page == latter_core::PageId::SYSTEM && system_menu_mode == 0;
-  return false;
-}
-
 inline bool is_on_anchor_root(const latter_core::DeviceRuntimeState &rt = latter_core::runtime_state(),
                               const latter_core::PersistedDevicePrefs &p = latter_core::persisted_prefs()) {
-  if (latter_core::resolve_anchor_dock_app(p) == latter_core::PageId::MUSIC) {
-    return rt.nav.gui_page == latter_core::PageId::MUSIC &&
-           rt.music.drilldown == latter_core::MusicDrilldown::NONE &&
-           rt.music.takeover == latter_core::MusicTakeover::NONE;
-  }
-  return is_on_anchor_root(rt.nav.gui_page, rt.nav.system_menu_mode, rt.nav.active_game,
-                           rt.nav.area_subpage,
-                           rt.area.browse_mode == "areas", rt.nav.remote_subpage,
-                           rt.nav.tools_subpage, p);
+  const int anchor = latter_core::resolve_anchor_dock_app(p);
+  if (rt.nav.gui_page != anchor || !is_valid_page_id(anchor)) return false;
+  return app_descriptor(anchor).is_at_root(rt, p);
 }
 
-// Single go-home predicate shared by gui.yaml and TouchGestureEngine ([HOME PREDICATE]).
-inline bool can_go_home(int gui_page, int system_menu_mode, int active_game,
-                        int area_subpage, bool area_picker, int remote_subpage, int tools_subpage,
-                        int alarm_edit_idx, bool alert_ringing) {
-  if (gui_page == latter_core::PageId::HOME || gui_page == latter_core::PageId::CLOCK || alert_ringing) return false;
-  if (latter_core::runtime_state().nav.shortcut_confirm.open || latter_core::runtime_state().nav.quick_actions_open) {
-    return false;
-  }
-  if (gui_page == latter_core::PageId::TIME && (latter_core::timer_view_slot() > 0 || alarm_edit_idx > 0)) {
-    return false;
-  }
-  if (gui_page == latter_core::PageId::CAMERAS && latter_core::runtime_state().cameras.quick_reply_open) {
-    return false;
-  }
-  if (gui_page == latter_core::PageId::SYSTEM && system_menu_mode > 0) return false;
-  if (gui_page == latter_core::PageId::GAMES && active_game > 0) return false;
-  if (gui_page == latter_core::PageId::MUSIC &&
-      (latter_core::runtime_state().music.drilldown != latter_core::MusicDrilldown::NONE ||
-       latter_core::runtime_state().music.takeover != latter_core::MusicTakeover::NONE)) {
-    return false;
-  }
-  if (gui_page == latter_core::PageId::AREA && (area_subpage > 0 || area_picker)) {
-    const bool root_picker = !latter_core::persisted_prefs().home_screen_enabled &&
-                             latter_core::resolve_anchor_dock_app() == latter_core::PageId::AREA &&
-                             latter_core::runtime_state().area.active_area_id.empty() &&
-                             area_subpage == AreaSubpage::PICKER;
-    if (!root_picker) return false;
-  }
-  // All Remote mode-bar views (DPAD, DEVICES, VOLUME) are peer views like Music/Weather/Home Hub (D-090).
-  (void)remote_subpage;
-  if (gui_page == latter_core::PageId::TOOLS && tools_subpage > 0) {
-    return false;
-  }
-  if (gui_page == latter_core::PageId::CALENDAR &&
-      (latter_core::runtime_state().cal.drilldown != latter_core::CalDrilldown::NONE ||
-       latter_core::runtime_state().cal.delete_confirm_open)) {
-    return false;
-  }
-  if (!latter_core::persisted_prefs().home_screen_enabled &&
-      is_on_anchor_root(gui_page, system_menu_mode, active_game,
-                        area_subpage, area_picker, remote_subpage, tools_subpage,
-                        latter_core::persisted_prefs())) {
-    return false;
-  }
-  return true;
-}
-
-inline bool can_go_home(const latter_core::DeviceRuntimeState &rt = latter_core::runtime_state()) {
-  if (rt.nav.gui_page == latter_core::PageId::HOME || rt.nav.gui_page == latter_core::PageId::CLOCK ||
-      rt.alarms.ringing || rt.timers.ringing || rt.alarms.find_my_active) {
+// Single go-home predicate shared by compositor and TouchGestureEngine ([HOME PREDICATE]).
+inline bool can_go_home(const latter_core::DeviceRuntimeState &rt = latter_core::runtime_state(),
+                        const latter_core::PersistedDevicePrefs &p = latter_core::persisted_prefs(),
+                        bool extra_alert_ringing = false) {
+  if (rt.nav.gui_page == latter_core::PageId::HOME ||
+      rt.nav.gui_page == latter_core::PageId::CLOCK ||
+      extra_alert_ringing || rt.alarms.ringing || rt.timers.ringing || rt.alarms.find_my_active) {
     return false;
   }
   if (rt.nav.shortcut_confirm.open || rt.nav.quick_actions_open) return false;
-  if (rt.nav.gui_page == latter_core::PageId::TIME && (rt.timers.view_slot > 0 || rt.alarms.edit_idx > 0)) {
-    return false;
-  }
-  if (rt.nav.gui_page == latter_core::PageId::CAMERAS && rt.cameras.quick_reply_open) {
-    return false;
-  }
-  if (rt.nav.gui_page == latter_core::PageId::SYSTEM && rt.nav.system_menu_mode > 0) return false;
-  if (rt.nav.gui_page == latter_core::PageId::GAMES && rt.nav.active_game > 0) return false;
-  if (rt.nav.gui_page == latter_core::PageId::MUSIC &&
-      (rt.music.drilldown != latter_core::MusicDrilldown::NONE ||
-       rt.music.takeover != latter_core::MusicTakeover::NONE)) {
-    return false;
-  }
-  const bool area_picker = (rt.area.browse_mode == "areas");
-  if (rt.nav.gui_page == latter_core::PageId::AREA && (rt.nav.area_subpage > 0 || area_picker)) {
-    const bool root_picker = !latter_core::persisted_prefs().home_screen_enabled &&
-                             latter_core::resolve_anchor_dock_app() == latter_core::PageId::AREA &&
-                             rt.area.active_area_id.empty() &&
-                             rt.nav.area_subpage == AreaSubpage::PICKER;
-    if (!root_picker) return false;
-  }
-  if (rt.nav.gui_page == latter_core::PageId::TOOLS && rt.nav.tools_subpage > 0) return false;
-  if (rt.nav.gui_page == latter_core::PageId::CALENDAR &&
-      (rt.cal.drilldown != latter_core::CalDrilldown::NONE || rt.cal.delete_confirm_open)) {
-    return false;
-  }
-  if (!latter_core::persisted_prefs().home_screen_enabled &&
-      is_on_anchor_root(rt, latter_core::persisted_prefs())) {
-    return false;
-  }
+  if (!is_valid_page_id(rt.nav.gui_page)) return false;
+  if (!app_descriptor(rt.nav.gui_page).is_at_root(rt, p)) return false;
+  if (!p.home_screen_enabled && is_on_anchor_root(rt, p)) return false;
   return true;
 }
 
@@ -531,22 +407,24 @@ inline int dock_dirty_band_y0() {
 
 inline bool any_dock_anim_active(int gui_page = -1, int home_subpage = 0, uint32_t now_ms = 0U) {
   if (gui_page >= 0) {
-    if (gui_page != 1 || home_subpage != 0) {
+    if (gui_page != latter_core::PageId::HOME || home_subpage != HomeSubpage::MAIN) {
       home_dock_anim().win_animating = false;
       home_dock_anim().act_animating = false;
     }
-    if (gui_page != 2 && gui_page != 5 && gui_page != 6 && gui_page != 7 && gui_page != 9 && gui_page != 10 && gui_page != 12 && gui_page != 13) {
+    if (!is_valid_page_id(gui_page) || !app_descriptor(gui_page).has_mode_bar) {
       mode_bar_anim().win_animating = false;
       mode_bar_anim().act_animating = false;
     }
   }
-  const bool dock_horiz_bounce = (now_ms != 0U && gui_page == 1 && home_subpage == 0) &&
+  const bool dock_horiz_bounce = (now_ms != 0U && gui_page == latter_core::PageId::HOME &&
+                                  home_subpage == HomeSubpage::MAIN) &&
                                  edge_bounce().is_active(gui_page, GestureAxisLock::Horizontal, now_ms);
   return home_dock_anim().is_animating() || mode_bar_anim().is_animating() || dock_horiz_bounce;
 }
 
 inline bool any_page_horiz_bounce_active(int gui_page, int home_subpage, uint32_t now_ms) {
-  return (now_ms != 0U && gui_page >= 0 && !(gui_page == 1 && home_subpage == 0)) &&
+  return (now_ms != 0U && gui_page >= 0 &&
+          !(gui_page == latter_core::PageId::HOME && home_subpage == HomeSubpage::MAIN)) &&
          edge_bounce().is_active(gui_page, GestureAxisLock::Horizontal, now_ms);
 }
 

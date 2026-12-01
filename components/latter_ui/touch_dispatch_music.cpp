@@ -571,16 +571,9 @@ bool TouchGestureEngine::handle_tap_music_(
   }
 
   if (m.drilldown == MusicDrilldown::NONE &&
-      (wid == WidgetId::MODE_BAR_LEFT || wid == WidgetId::MODE_BAR_RIGHT)) {
-    if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
-      if (step_mode_bar_window_page(
-              m.mode_bar_win_start, (wid == WidgetId::MODE_BAR_RIGHT) ? 1 : -1,
-              kMusicPeerTabCount, vis_cap)) {
-        m.hud_timer = now_rel;
-        rt_.schedule_disp();
-      }
-    }
+      handle_mode_bar_window_tap(wid, hit, now_rel, PageId::MUSIC, kMusicPeerTabCount,
+                                 m.mode_bar_win_start, rt_,
+                                 [&]() { m.hud_timer = now_rel; })) {
     return true;
   }
   if (m.drilldown == MusicDrilldown::NONE &&

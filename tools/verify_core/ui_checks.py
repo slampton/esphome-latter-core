@@ -70,6 +70,7 @@ RETIRED_UI_TOKENS: Final[tuple[str, ...]] = (
     "game_2048_pending_dir",
     "MusicDrilldown::SETTINGS",
     "MUSIC_ROW_MORE_BASE",
+    "remote_mode_bar_win_start",
 )
 RETIRED_SCALE_CALL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<!\.)\bscale_(?:x|y|s|w|min|min_f)(?:_for)?\s*\("
@@ -612,8 +613,59 @@ def _check_auto_font_python_parity(failures: list[str]) -> None:
         _check_geom_auto_font_parity(auto_font_fn, cpp_consts, failures)
 
 
+RAW_NUMERIC_PAGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:gui_page|current_gui_page|start_screen_page)\s*[!=]=\s*\d+\b"
+)
+
+
+def _check_app_registry_entries(failures: list[str]) -> None:
+    common_h = ROOT / "include" / "state" / "state_common.h"
+    reg_h = ROOT / "include" / "ui_app_registry.h"
+    if not reg_h.is_file():
+        failures.append("[APP REGISTRY D-101] include/ui_app_registry.h missing")
+        return
+    common_clean = strip_cpp_comments(_read_opt(common_h))
+    m_ns = re.search(r"\bnamespace\s+PageId\s*\{([^}]+)\}", common_clean)
+    page_names = re.findall(r"\bstatic\s+constexpr\s+int\s+([A-Z0-9_]+)\s*=\s*\d+\s*;", m_ns.group(1)) if m_ns else []
+    reg_clean = strip_cpp_comments(reg_h.read_text(encoding="utf-8"))
+    if "kAppDescriptors" not in reg_clean:
+        failures.append("[APP REGISTRY D-101] include/ui_app_registry.h missing kAppDescriptors")
+        return
+    failures.extend(
+        f"[APP REGISTRY D-101] include/ui_app_registry.h missing descriptor for PageId::{pname}"
+        for pname in page_names
+        if f"PageId::{pname}" not in reg_clean
+    )
+
+
+def _check_app_registry_and_page_ids(failures: list[str]) -> None:
+    _check_app_registry_entries(failures)
+    scan_paths = (
+        sorted((ROOT / "include" / "state").glob("*.h"))
+        + sorted((ROOT / "include").glob("ui_*.h"))
+        + sorted((ROOT / "components" / "latter_core").glob("*.cpp"))
+        + sorted((ROOT / "components" / "latter_ui").glob("*.cpp"))
+    )
+    for path in scan_paths:
+        rel = path.relative_to(ROOT).as_posix()
+        masked = strip_cpp_strings_and_comments(path.read_text(encoding="utf-8"))
+        m_num = RAW_NUMERIC_PAGE_RE.search(masked)
+        if m_num:
+            failures.append(
+                f"[PAGE ID LITERAL D-101] {rel} uses raw numeric page check {m_num.group(0)!r} (use PageId::*)"
+            )
+    tile_grid_cpp = ROOT / "components" / "latter_ui" / "ui_tile_grid.cpp"
+    if tile_grid_cpp.is_file():
+        tg_clean = strip_cpp_strings_and_comments(tile_grid_cpp.read_text(encoding="utf-8"))
+        if "render_home_indicator_bar(" in tg_clean:
+            failures.append(
+                "[HOME PILL OWNER D-101] components/latter_ui/ui_tile_grid.cpp must not call "
+                "render_home_indicator_bar() (owned solely by ui_compositor.cpp)"
+            )
+
+
 def verify_device_ui_and_accessibility(failures: list[str]) -> None:
-    """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073 tokens, contrast, and mm sizing."""
+    """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073/D-101 tokens, contrast, and mm sizing."""
     gui_yaml_path = ROOT / "guis" / "universal" / "gui.yaml"
     if not gui_yaml_path.is_file():
         failures.append("[GUI] guis/universal/gui.yaml missing")
@@ -622,5 +674,6 @@ def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     _check_gui_yaml_and_fast_primitives(gui_uncommented, failures)
     _check_takeover_and_touch_tokens(gui_uncommented, failures)
     _check_pages_d070_d072(failures)
+    _check_app_registry_and_page_ids(failures)
     _check_contrast_fonts_and_ui_doc(gui_uncommented, failures)
     _check_auto_font_python_parity(failures)

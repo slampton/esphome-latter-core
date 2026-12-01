@@ -212,7 +212,8 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
             rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
             rs.alert.active || rs.stopwatch.running || (rs.nav.active_game != 0) ||
             is_camera_view_active(rs) ||
-            (rs.nav.gui_page == 8 && (rs.nav.tools_subpage == 5 || rs.nav.tools_subpage == 7));
+            (rs.nav.gui_page == PageId::TOOLS &&
+             (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rs.nav.tools_subpage == ToolsSubpage::LEVEL));
         if (untouched_15s && !busy_now) {
           plan.enter_standby = true;
         } else {
@@ -307,7 +308,8 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
       prefs, weather_state().sun_state, time_valid, time_valid ? hour : 12,
       ac.area_ambient_pct, rs.nav.ambient_bri_override_pct);
   float b_target = static_cast<float>(bri_tgt.pct) * 0.01f;
-  if ((rs.nav.gui_page == 8 && rs.nav.tools_subpage == 5) || rs.alarms.find_my_active) {
+  if ((rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT) ||
+      rs.alarms.find_my_active) {
     b_target = 1.00f;
   }
   if (rs.nav.display_power_state == 0 || rs.nav.display_power_state == 1) {
@@ -363,18 +365,18 @@ bool dismiss_active_alert_banner(uint32_t now_ms) {
 void commit_menu_scroll_target() {
   auto &rs = runtime_state();
   rs.nav.menu_scroll_active = false;
-  if (rs.nav.gui_page == 4 && rs.nav.system_menu_mode == 1) {
+  if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 1) {
     rs.nav.display_menu_page = rs.nav.menu_scroll_target_page;
-  } else if (rs.nav.gui_page == 4 && rs.nav.system_menu_mode == 4) {
+  } else if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 4) {
     rs.nav.power_menu_page = rs.nav.menu_scroll_target_page;
-  } else if (rs.nav.gui_page == 4 && rs.nav.system_menu_mode == 0) {
+  } else if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 0) {
     const int s_pgs = std::max(1, system_dashboard_page_count());
     rs.nav.system_dashboard_page = std::clamp(rs.nav.menu_scroll_target_page, 0, s_pgs - 1);
-  } else if (rs.nav.gui_page == 3 && rs.nav.active_game == 0) {
+  } else if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game == 0) {
     const int g_cnt = active_games_launcher_count(persisted_prefs());
     rs.nav.game_carousel_idx =
         (g_cnt > 0) ? std::clamp(rs.nav.menu_scroll_target_page, 0, g_cnt - 1) : 0;
-  } else if (rs.nav.gui_page == 8 && rs.nav.tools_subpage == 0) {
+  } else if (rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::LAUNCHER) {
     const int t_pgs = std::max(1, active_tools_launcher_page_count(persisted_prefs()));
     rs.nav.tools_menu_page = std::clamp(rs.nav.menu_scroll_target_page, 0, t_pgs - 1);
   } else if (rs.nav.gui_page == PageId::PINNED) {

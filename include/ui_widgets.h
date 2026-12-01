@@ -474,5 +474,24 @@ void split_action_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                            bool action_is_toggle, bool action_on,
                            uint16_t left_wid, uint16_t right_wid, int16_t param = 0);
 
+struct VolumeControlViewSpec {
+  int vol_pct{-1};
+  bool has_pct{false};
+  bool muted{false};
+  bool has_set{true};
+  bool has_step{true};
+  bool has_mute{true};
+  bool fast_vol_redraw{false};
+  const char *up_label{"Vol +"};
+  const char *down_label{"Vol -"};
+};
+
+void render_volume_control_body(Rgb565Surface &it, const UiFrameContext &ctx,
+                                const VolumeControlGeom &g,
+                                const VolumeControlViewSpec &spec);
+
+void render_non_art_backdrop(Rgb565Surface &it, const UiFrameContext &ctx,
+                             int dim_level = 0);
+
 }  // namespace ui
 }  // namespace latter_ui

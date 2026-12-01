@@ -9,14 +9,6 @@
 namespace latter_ui {
 using namespace latter_core;
 
-int &remote_mode_bar_win_start() noexcept {
-  static int s_win_start = 0;
-  if (runtime_state().nav.gui_page != PageId::REMOTE) {
-    s_win_start = 0;
-  }
-  return s_win_start;
-}
-
 void remote_dpad_feedback_dirty_band(int &out_y0, int &out_y1) noexcept {
   const UiDisplaySpec spec = current_display_spec();
   const RemoteDpadGeom dp = compute_remote_dpad_geom(spec);
@@ -97,11 +89,11 @@ void draw_remote_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, int ir,
 
 void render_remote_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
                             int active_global_idx, int remote_subpage) {
-  const auto &rs = runtime_state();
+  auto &rs = runtime_state();
   const auto ly = layout();
   const bool wide = (ly.dock_slot_count >= 5);
   const int bar_count = remote_mode_bar_count(rs);
-  int &win_start = remote_mode_bar_win_start();
+  int &win_start = rs.remote.mode_bar_win_start;
   win_start = get_mode_bar_start_index(bar_count, win_start, ly.dock_slot_count);
   if (active_global_idx < 0 && mode_bar_anim().target_active != -1) {
     mode_bar_anim().snap(win_start, -1);
@@ -159,7 +151,6 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const Color &col_white = ctx.col_white;
   const Color &col_slate = ctx.col_slate;
   const Color &col_red = ctx.col_red;
-  const Color &col_gold = ctx.col_gold;
 
   const std::string *t_ents = remote_slots_ent();
   const std::string *t_names = remote_slots_name();
@@ -381,62 +372,17 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     // Always draw target header & side pills (let ui_gfx scissor clip scanlines on banded redraws).
     render_volume_target_header(it, ctx, g, target_name);
 
-    if (has_set || muted || has_pct) {
-      char pct_buf[28];
-      if (muted) {
-        if (has_pct) {
-          std::snprintf(pct_buf, sizeof(pct_buf), "Muted (%d%%)", vol_pct);
-        } else {
-          std::snprintf(pct_buf, sizeof(pct_buf), "Muted");
-        }
-      } else if (has_pct) {
-        std::snprintf(pct_buf, sizeof(pct_buf), "Volume %d%%", vol_pct);
-      } else {
-        std::snprintf(pct_buf, sizeof(pct_buf), "Volume");
-      }
-      ui::shadow_print(it, g.cx, g.hdr_pct_y, font_small,
-                       muted ? col_gold : col_white, TextAlign::CENTER, pct_buf, true);
-    }
-
-    if (has_set) {
-      const int sl_r = std::min(g.slider_w / 2, dp_px(24));
-      render_card_box(it, g.slider_x0, g.slider_y0, g.slider_w, g.slider_h,
-                      kChromeTrack, kChromeTrackBorder, sl_r, GlassVariant::Clear, col_white);
-      const float frac = (muted || !has_pct) ? 0.0f : (static_cast<float>(vol_pct) * 0.01f);
-      const int fill_h = static_cast<int>(std::lround(frac * static_cast<float>(g.slider_h - 8)));
-      if (fill_h >= 6) {
-        const int fy0 = g.slider_y0 + g.slider_h - 4 - fill_h;
-        const UiColor fill_c = mix_color_q8(theme_primary, col_white, 48);
-        fill_round_rect_aa(it, g.slider_x0 + 4, fy0, g.slider_w - 8, fill_h,
-                           static_cast<float>(std::min((g.slider_w - 8) / 2, sl_r - 2)),
-                           fill_c, theme_primary);
-      }
-      const int thumb_y = std::clamp(
-          g.slider_y0 + g.slider_h - 6 - static_cast<int>(std::lround(frac * static_cast<float>(g.slider_h - 12))),
-          g.slider_y0 + 8, g.slider_y0 + g.slider_h - 8);
-      fill_round_rect_aa(it, g.slider_x0 + 8, thumb_y - 3, g.slider_w - 16, 6, 3.0f,
-                         col_white, col_white);
-      ui::draw_icon_speaker(it, g.slider_x0 + g.slider_w / 2, g.slider_y0 + g.slider_h - dp_px(20),
-                            std::max(7, dp_px(9)), col_white, !muted, true, muted);
-    }
-
-    const int btn_eh = std::clamp(g.btn_vis_h, 26, g.btn_h);
-    if (has_set || has_step) {
-      ui::action_pill(it, g.btn_x0, g.btn_w, g.up_y0 + g.btn_h / 2, btn_eh,
-                      ui::chrome_card_brd_off(), ui::chrome_card_bg_off(),
-                      "Vol +", col_white, font_small, WidgetId::NONE, 0, 0, -1, "mdi:volume-plus");
-      ui::action_pill(it, g.btn_x0, g.btn_w, g.down_y0 + g.btn_h / 2, btn_eh,
-                      ui::chrome_card_brd_off(), ui::chrome_card_bg_off(),
-                      "Vol -", col_white, font_small, WidgetId::NONE, 0, 0, -1, "mdi:volume-minus");
-    }
-    if (has_mute) {
-      ui::action_pill(it, g.btn_x0, g.btn_w, g.mute_y0 + g.btn_h / 2, btn_eh,
-                      muted ? col_gold : ui::chrome_card_brd_off(),
-                      muted ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
-                      muted ? "Unmute" : "Mute", muted ? col_gold : col_white,
-                      font_small, WidgetId::NONE, 0, 0, -1,
-                      muted ? "mdi:volume-off" : "mdi:volume-mute");
-    }
+    ui::VolumeControlViewSpec vol_spec{};
+    vol_spec.vol_pct = vol_pct;
+    vol_spec.has_pct = has_pct;
+    vol_spec.muted = muted;
+    vol_spec.has_set = has_set;
+    vol_spec.has_step = has_step;
+    vol_spec.has_mute = has_mute;
+    vol_spec.fast_vol_redraw = false;
+    vol_spec.up_label = "Vol +";
+    vol_spec.down_label = "Vol -";
+    ui::render_volume_control_body(it, ctx, g, vol_spec);
 
     render_remote_mode_bar(it, ctx, wide_mode_bar ? 4 : 3, remote_subpage);
     return;
@@ -535,7 +481,7 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   const bool ok_pressed = (pressed_wid == WidgetId::REMOTE_DPAD_OK);
   const Color ok_bg = ok_pressed ? ui::chrome_card_bg_on() : kChromeGlassTint;
-  const Color ok_brd = hold_brd(WidgetId::REMOTE_DPAD_OK, ok_pressed ? theme_primary : theme_primary);
+  const Color ok_brd = hold_brd(WidgetId::REMOTE_DPAD_OK, theme_primary);
   render_glass_circle(it, cx, dpad_cy, ok_r, ok_bg, ok_brd);
   if (gest.active && gest.long_press_wid == WidgetId::REMOTE_DPAD_OK &&
       (gest.long_press_armed || gest.long_press_fired)) {

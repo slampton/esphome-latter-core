@@ -22,9 +22,6 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
     if (spec.empty_message != nullptr && spec.empty_message[0] != '\0') {
       render_empty_state(it, ctx.cx, ctx.cy, spec.empty_message, ctx.font_small, ctx.col_slate);
     }
-    if (can_go_home(rs)) {
-      render_home_indicator_bar(it, ctx.cx, ly.home_bar_y);
-    }
     return;
   }
 
@@ -95,10 +92,6 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
   } else if (total_pages > 1) {
     render_dock_page_pips(it, ctx.cx, ly.sub_hdr_y, total_pages, active_pg,
                           ctx.col_white, kChromePipInactive);
-  }
-
-  if (can_go_home(rs)) {
-    render_home_indicator_bar(it, ctx.cx, ly.home_bar_y);
   }
 }
 

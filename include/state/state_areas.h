@@ -266,6 +266,7 @@ struct RemoteRuntimeState {
   static constexpr int kMaxSlots = 10;
   int active_slot = 0;
   int control_page = 0;
+  int mode_bar_win_start = 0;
   std::string slot_ents[kMaxSlots]{};
   std::string slot_names[kMaxSlots]{};
   bool slot_states_on[kMaxSlots] = {false};

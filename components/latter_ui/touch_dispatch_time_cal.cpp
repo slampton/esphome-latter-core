@@ -370,8 +370,6 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
     } else if (rs.cal.drilldown == CalDrilldown::ADD_STEP1) {
       stop_calendar_dictation_if_active(rs, rt, now_ms);
       rs.cal.drilldown = CalDrilldown::NONE;
-    } else if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) {
-      return true;
     }
     mark_dirty_full();
     rt.schedule_disp();
@@ -453,15 +451,15 @@ bool TouchGestureEngine::handle_tap_time_cal_(
 
   if (rs.nav.gui_page == PageId::TIME) {
     const int sub = std::clamp(rs.nav.time_subpage, 0, 3);
-    if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      const int target_sub = std::clamp(static_cast<int>(hit->param), 0, 3);
-      if (target_sub != sub) {
-        rs.nav.time_subpage = target_sub;
-        mark_dirty_full();
-        rt_.schedule_disp();
-      }
-    } else if (sub == TimeSubpage::CLOCK) {
+    if (handle_mode_bar_tap(wid, hit, now_rel, PageId::TIME, 4, sub, nullptr, rt_,
+                            [&](int target_sub) {
+                              rs.nav.time_subpage = target_sub;
+                              mark_dirty_full();
+                              rt_.schedule_disp();
+                            })) {
+      return true;
+    }
+    if (sub == TimeSubpage::CLOCK) {
       if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
         WorldClockEntry wc_entries[kMaxWorldClocks + 1]{};
@@ -633,14 +631,14 @@ bool TouchGestureEngine::handle_tap_time_cal_(
       mark_dirty_full();
       rt_.schedule_disp();
     }
-  } else if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    const int target_sub = std::clamp(static_cast<int>(hit->param), 0, 3);
-    if (target_sub != rs.cal.subpage) {
-      rs.cal.subpage = target_sub;
-      mark_dirty_full();
-      rt_.schedule_disp();
-    }
+  } else if (handle_mode_bar_tap(wid, hit, now_rel, PageId::CALENDAR, 4,
+                                 std::clamp(rs.cal.subpage, 0, 3), nullptr, rt_,
+                                 [&](int target_sub) {
+                                   rs.cal.subpage = target_sub;
+                                   mark_dirty_full();
+                                   rt_.schedule_disp();
+                                 })) {
+    return true;
   } else if (wid == WidgetId::CAL_ADD_BTN &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     if (collect_writable_calendar_sources(calendar_state().calendars_meta, nullptr, nullptr) > 0) {

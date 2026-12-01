@@ -826,7 +826,7 @@ inline bool should_return_to_home_on_idle(const DeviceRuntimeState &rt,
   if (rt.showcase.active && (now_ms == 0U || rt.showcase.is_active(now_ms))) return false;
   if (!p.home_screen_enabled) return false;
   if (return_to_home_timeout_ms(p) == 0U) return false;
-  if (rt.nav.gui_page == 1 && rt.nav.home_subpage == 0) return false;
+  if (rt.nav.gui_page == PageId::HOME && rt.nav.home_subpage == 0) return false;
   if (rt.nav.is_hibernating || rt.nav.ota_in_progress) return false;
   if (rt.alarms.ringing || rt.timers.ringing || rt.alarms.find_my_active || rt.alert.active) {
     return false;
@@ -835,7 +835,7 @@ inline bool should_return_to_home_on_idle(const DeviceRuntimeState &rt,
       cam_session_active || rt.nav.shortcut_confirm.open || rt.nav.quick_actions_open) {
     return false;
   }
-  if (rt.nav.gui_page == 3 && rt.nav.active_game > 0) return false;
+  if (rt.nav.gui_page == PageId::GAMES && rt.nav.active_game > 0) return false;
   if (rt.nav.gui_page == PageId::REMOTE) return false;
   if (rt.nav.gui_page == PageId::MUSIC &&
       is_music_ambient_tab(rt.music.view) &&
@@ -853,13 +853,13 @@ inline bool should_return_to_home_on_idle(const DeviceRuntimeState &rt,
       return false;
     }
   }
-  if (rt.nav.gui_page == 10) {
+  if (rt.nav.gui_page == PageId::TIME) {
     if (rt.nav.time_subpage == 1 && rt.timers.running) return false;
     if (rt.nav.time_subpage == 3 && rt.stopwatch.running) return false;
   }
-  if (rt.nav.gui_page == 8) {
-    if (rt.nav.tools_subpage == 3 && rt.stopwatch.running) return false;
-    if (rt.nav.tools_subpage == 5 || rt.nav.tools_subpage == 7) {
+  if (rt.nav.gui_page == PageId::TOOLS) {
+    if (rt.nav.tools_subpage == ToolsSubpage::STOPWATCH && rt.stopwatch.running) return false;
+    if (rt.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rt.nav.tools_subpage == ToolsSubpage::LEVEL) {
       return false;
     }
   }

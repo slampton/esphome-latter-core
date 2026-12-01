@@ -249,7 +249,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     if (area_changed) {
       r.area.active_area_id = st.area_id;
       r.nav.ambient_bri_override_pct = -1;
-      if (was_unassigned && r.nav.gui_page == 6 && r.nav.area_subpage == 1) {
+      if (was_unassigned && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 1) {
         r.nav.area_subpage = 0;
         r.area.browse_mode = "entities";
       }
@@ -260,7 +260,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       r.area.active_area_id.clear();
       r.nav.ambient_bri_override_pct = -1;
       eff.mark_dirty_full = true;
-    } else if (area_icon_changed && r.nav.gui_page == 1) {
+    } else if (area_icon_changed && r.nav.gui_page == PageId::HOME) {
       eff.mark_dirty_full = true;
     }
 
@@ -290,7 +290,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
         r.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
         r.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
         area_cat_dock_page() = 0;
-        if (domains_changed && r.nav.gui_page == 6 && r.nav.area_subpage == 0) {
+        if (domains_changed && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
           eff.mark_dirty_full = true;
         }
       } else {
@@ -307,11 +307,11 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
           r.area.domain_filter = cats[0];
           act_idx = 0;
         }
-        if ((area_changed || !cur_ok) && r.nav.gui_page == 6 && r.nav.area_subpage == 0) {
+        if ((area_changed || !cur_ok) && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
           r.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
           eff.fetch_area_browse = true;
         }
-        if (domains_changed && r.nav.gui_page == 6 && r.nav.area_subpage == 0) {
+        if (domains_changed && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
           eff.mark_dirty_full = true;
         }
         sync_mode_bar_window(area_cat_dock_page(), act_idx, cnt);
@@ -664,7 +664,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
         eff.stop_remote_art_fetch = true;
         eff.release_remote_art = true;
       }
-    } else if (r.nav.display_power_state == 0 && r.nav.gui_page == 2 &&
+    } else if (r.nav.display_power_state == 0 && r.nav.gui_page == PageId::MUSIC &&
                std::string_view(pref_album_art_style_cstr(prefs)) != "None" &&
                (!ms.is_local || ctx.local_album_art_w == 0) &&
                ms.art_url != r.music.loaded_art_url) {
@@ -709,8 +709,8 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     prev_media_caps_ = ms.media_caps;
 
     if (media_ui_changed && !r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
-        (r.nav.gui_page == 1 || r.nav.gui_page == 2)) {
-      if (r.nav.gui_page == 1 && r.nav.home_subpage == 0) {
+        (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::MUSIC)) {
+      if (r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
         eff.ensure_anim_poller = true;
       }
       eff.throttled_disp_update = true;
@@ -807,8 +807,8 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       }
     }
     if (!r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
-        (r.nav.gui_page == 1 || r.nav.gui_page == PageId::CALENDAR)) {
-      if (r.nav.gui_page == 1 && r.nav.home_subpage == 0) {
+        (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::CALENDAR)) {
+      if (r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
         eff.ensure_anim_poller = true;
       }
       if (r.nav.gui_page == PageId::CALENDAR && meta_changed) {
@@ -886,8 +886,8 @@ bool TimerAlarmController::should_redraw_va_timer_(const DeviceRuntimeState &rs)
   if (rs.voice.active || !rs.voice.status_text.empty() || rs.nav.display_power_state != 0) {
     return false;
   }
-  return (rs.nav.gui_page == 10 && rs.nav.time_subpage == 1) ||
-         (rs.nav.gui_page == 1 && (rs.nav.home_subpage == 0 || rs.nav.home_subpage == 2));
+  return (rs.nav.gui_page == PageId::TIME && rs.nav.time_subpage == 1) ||
+         (rs.nav.gui_page == PageId::HOME && (rs.nav.home_subpage == 0 || rs.nav.home_subpage == 2));
 }
 
 TimerTickEffects TimerAlarmController::tick_timers_250ms(uint32_t now_ms) {
@@ -1458,7 +1458,8 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
       act.note_activity = true;
     }
     if (!rs.hw_usb_connected &&
-        ((rs.nav.gui_page == 8 && (rs.nav.tools_subpage == 5 || rs.nav.tools_subpage == 7)) ||
+        ((rs.nav.gui_page == PageId::TOOLS &&
+          (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rs.nav.tools_subpage == ToolsSubpage::LEVEL)) ||
          is_camera_view_active(rs)) &&
         touch_idle_ms >= 300000U) {
       ESP_LOGD("power", "Tool/Camera untouched on battery for 5 min: exiting to idle");
@@ -1496,7 +1497,8 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
 
   const bool active_tool_awake =
       !act.exit_camera_home && !act.navigate_home &&
-      ((rs.nav.gui_page == 8 && (rs.nav.tools_subpage == 5 || rs.nav.tools_subpage == 7)) ||
+      ((rs.nav.gui_page == PageId::TOOLS &&
+        (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rs.nav.tools_subpage == ToolsSubpage::LEVEL)) ||
        is_camera_view_active(rs));
   const uint32_t since_touch_ms =
       now_ms - std::max<uint32_t>(last_screen_wake_ms(), in.last_touch_ms);

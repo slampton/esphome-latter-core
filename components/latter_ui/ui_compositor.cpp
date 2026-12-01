@@ -27,7 +27,6 @@ bool is_music_playing_for_compositor(const MediaState &ms, bool local_media_play
 
 }  // namespace
 
-int &remote_mode_bar_win_start() noexcept;
 void remote_dpad_feedback_dirty_band(int &y0, int &y1) noexcept;
 void remote_volume_dirty_band(int &y0, int &y1) noexcept;
 bool step_remote_volume_auto_return(uint32_t now_ms, bool touch_active) noexcept;
@@ -327,7 +326,8 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
     return true;
   }
 
-  const bool is_home_clock_sub = (overlay_sig == 0U) && (page == 1) && ((subpage & 0xFF) == 0);
+  const bool is_home_clock_sub =
+      (overlay_sig == 0U) && (page == PageId::HOME) && ((subpage & 0xFF) == HomeSubpage::MAIN);
   if (has_pending_band) {
     int py0 = pending_y0;
     int py1 = pending_y1;
@@ -335,7 +335,7 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
       if (is_home_clock_sub) {
         py0 = 0;
         py1 = std::max(py1, home_clock_band_y1);
-      } else if (overlay_sig != 0U || page != 2) {
+      } else if (overlay_sig != 0U || page != PageId::MUSIC) {
         py0 = 0;
         py1 = SCREEN_H - 1;
       }
@@ -358,9 +358,7 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
       return true;
     }
     const bool page_shows_hhmm =
-        (overlay_sig == 0U) &&
-        (page == 0 || (page == 1 && (subpage & 0xFF) == 2) || page == 4 || page == 12 ||
-         (page == 10 && (subpage & 0x0F) == 2));
+        (overlay_sig == 0U) && is_valid_page_id(page) && app_descriptor(page).shows_hhmm(subpage);
     if (overlay_sig == (1U << 3) || page_shows_hhmm) {
       active_y0 = 0;
       active_y1 = SCREEN_H - 1;
@@ -890,7 +888,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.nav.remote_subpage)) * 16777619U;
     rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.active_slot)) * 16777619U;
     rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.control_page)) * 16777619U;
-    rm_sig = (rm_sig ^ static_cast<uint32_t>(remote_mode_bar_win_start())) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.mode_bar_win_start)) * 16777619U;
     rm_sig = (rm_sig ^ rem.rev ^ static_cast<uint32_t>(rem.configured_count)) * 16777619U;
     const uint32_t vol_sig_val = (rs.nav.remote_subpage == RemoteSubpage::VOLUME)
                                      ? ((remote_target_vol_pct() >= 0) ? 1U : 0U)
@@ -983,7 +981,6 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     s_last_cal_loading = false;
   }
   if (rs.nav.gui_page != PageId::REMOTE) {
-    remote_mode_bar_win_start() = 0;
     s_last_remote_vol_pct = -1;
     s_has_remote_vol_pct = false;
     s_last_remote_fb_vis = false;
@@ -1319,7 +1316,8 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
 
   // 1. Tools Suite (Stopwatch, Dice, Bubble Level, Coin Flip) & Time App Digital Stopwatch
   if (in.panel_on && in.display_power_state == 0 && !in.va_visible &&
-      ((in.gui_page == 8 && in.tools_anim_active) || (in.gui_page == 10 && in.time_anim_active))) {
+      ((in.gui_page == PageId::TOOLS && in.tools_anim_active) ||
+       (in.gui_page == PageId::TIME && in.time_anim_active))) {
     out.anim_driving_disp = true;
     if (!in.render_in_flight && (in.now_ms - in.last_ambient_ms >= interactive_gap)) {
       out.record_ambient_ms = true;
@@ -1328,7 +1326,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
   }
 
   // 1b. Standalone Clock Face smooth ~20 FPS mechanical second-hand sweep (power-aware)
-  if (in.panel_on && in.display_power_state == 0 && in.gui_page == 0 &&
+  if (in.panel_on && in.display_power_state == 0 && in.gui_page == PageId::CLOCK &&
       in.clock_smooth_sweep && !in.va_visible) {
     out.anim_driving_disp = true;
     if (ambient_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
@@ -1341,7 +1339,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
   }
 
   // 2. Games audio & physics loop
-  const int cur_audio_game = (in.gui_page == 3) ? in.active_game : 0;
+  const int cur_audio_game = (in.gui_page == PageId::GAMES) ? in.active_game : 0;
   if (cur_audio_game != prev_audio_game_) {
     prev_audio_game_ = cur_audio_game;
     if (cur_audio_game > 0 && in.game_sfx_enabled) {
@@ -1402,7 +1400,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
   }
 
   // 5. Home paused-music expiry & Atmospheric Motion Wallpaper (Home & Sky/Weather)
-  const bool on_home_main = (in.gui_page == 1 && in.home_subpage == 0);
+  const bool on_home_main = (in.gui_page == PageId::HOME && in.home_subpage == HomeSubpage::MAIN);
   const bool pause_exp_imminent = (in.pause_exp_due_ms > 0U && in.pause_exp_due_ms <= 120U);
   const bool pause_exp_crossed =
       (on_home_main && prev_pause_exp_pending_20ms_ && in.pause_exp_due_ms == 0U);
@@ -1432,7 +1430,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
       in.greet_fading || in.act_sliding || in.act_fade_settle || home_card_rotate_window ||
       pause_exp_imminent || pause_exp_crossed;
   const bool home_weather_active = on_home_main && (in.sky_enabled || ui_overlay_animating);
-  const bool app_weather_active = (in.gui_page == 5 && in.sky_enabled);
+  const bool app_weather_active = (in.gui_page == PageId::WEATHER && in.sky_enabled);
 
   if (in.panel_on && in.display_power_state == 0 &&
       (home_weather_active || app_weather_active) && !in.va_visible) {
@@ -1500,7 +1498,7 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
   if (in.display_power_state == 0 && !in.is_hibernating) {
     const uint32_t period = (in.rotate_period_ms > 0U) ? in.rotate_period_ms : 8000U;
     const uint32_t cur_home_slot = in.now_ms / period;
-    const bool on_home_main = (in.gui_page == 1 && in.home_subpage == 0);
+    const bool on_home_main = (in.gui_page == PageId::HOME && in.home_subpage == HomeSubpage::MAIN);
     const bool home_slot_rotated = (on_home_main && cur_home_slot != prev_home_slot_);
     const bool deck_rotates = (in.activity_mask != 0U) && (in.home_rotate_due_ms > 0U);
     const bool home_rotate_imminent =
@@ -1552,7 +1550,7 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
     if (!in.anim_poller_running) {
       const bool need_anim_wake =
           in.va_busy || in.alert_or_critical_busy || in.video_stream_active ||
-          (in.gui_page == 3 && in.active_game > 0) ||
+          (in.gui_page == PageId::GAMES && in.active_game > 0) ||
           in.tool_anim_due || in.time_anim_due || in.clock_sweep_due ||
           in.greet_fade_due || home_rotate_imminent || in.sky_motion_due ||
           pause_exp_imminent || pause_exp_crossed ||
@@ -1573,7 +1571,8 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
     }
   }
 
-  if (in.gui_page == 4 && (in.system_menu_mode == 5 || in.system_menu_mode == 6) &&
+  if (in.gui_page == PageId::SYSTEM &&
+      (in.system_menu_mode == SystemMenuMode::UPDATE || in.system_menu_mode == SystemMenuMode::CONFIRM_UPDATE) &&
       in.display_power_state == 0 && !in.is_hibernating) {
     if (in.latest_fw_version != prev_fw_ver_) {
       prev_fw_ver_.assign(in.latest_fw_version.data(), in.latest_fw_version.size());
@@ -1829,7 +1828,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
   bool music_hud_changed = false;
   bool remote_vol_auto_returned = false;
   if (rs.nav.gui_page != PageId::REMOTE) {
-    remote_mode_bar_win_start() = 0;
+    rs.remote.mode_bar_win_start = 0;
   } else if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating && !va_visible &&
              rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
     const uint32_t touch_ms = touch_gesture().last_touch_ms;
@@ -2135,7 +2134,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
         out.vert_bounce_now ||
         out.page_horiz_bounce_now ||
         rs.nav.menu_scroll_active ||
-        (rs.nav.gui_page == 3 && rs.nav.active_game > 0)));
+        (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0)));
   const bool photo_frame_no_clock =
       static_screensaver_only &&
       (out.takeover_st.screensaver_style_opt == "Photo Frame") &&
@@ -2173,9 +2172,9 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
   }
 
   const auto &rs = ctx.state();
-  if (rs.nav.gui_page != 1 && rs.nav.gui_page != 2) {
-    // Unified BackdropMode across System (4), Weather (5), Area (6), Remote (7), Tools (8),
-    // Home Hub (9), Time (10), Pinned (11), Calendar (12), Cameras (13)
+  const auto &app_desc = app_descriptor(rs.nav.gui_page);
+  if (app_desc.compositor_paints_backdrop) {
+    // Unified BackdropMode across all compositor-backed pages via kAppDescriptors (D-101)
     // Skip P4 between-frames PPA clear while full-screen live video is active so DPI scanout keeps full PSRAM bandwidth!
     if (plan.cam_live_canvas) {
       frame_base_skip();
@@ -2190,7 +2189,7 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
       }
     } else {
       const bool use_page_wallpaper = (plan.bd_mode == BackdropMode::CustomWallpaper);
-      if (rs.nav.gui_page != 5 || use_page_wallpaper) {
+      if (!app_desc.owns_live_backdrop || use_page_wallpaper) {
         render_page_wallpaper_base(it, ctx.home_wallpaper_art, use_page_wallpaper, ctx.cx, ctx.col_bg);
       }
     }
@@ -2210,10 +2209,7 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
       !rs.nav.is_hibernating && !rs.nav.ota_in_progress && !plan.va_visible &&
       !cam_hud_hidden && !rs.voice.intercom_turn &&
       rs.nav.display_power_state == 0 &&
-      can_go_home(
-          rs.nav.gui_page, rs.nav.system_menu_mode, rs.nav.active_game,
-          rs.nav.area_subpage, rs.area.browse_mode == "areas", rs.nav.remote_subpage, rs.nav.tools_subpage,
-          rs.alarms.edit_idx, plan.alert_ringing) &&
+      can_go_home(rs, persisted_prefs(), plan.alert_ringing) &&
       !music_art_only(rs.nav.gui_page, ctx.music_overlay_style_opt == "Always Visible",
                       rs.music.hud_active);
 

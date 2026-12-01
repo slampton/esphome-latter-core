@@ -1,4 +1,5 @@
 #include "ui_widgets.h"
+#include "ui_pages.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1564,6 +1565,91 @@ void split_action_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
   const int card_pad = std::min(max_gap_pad, std::max(0, (ly.min_hit_px() - h + 1) / 2));
   frame_hits().add_rect(x0, y0, split_w, h, left_wid, kHitTap | kHitFocusSlot, param, card_pad);
   frame_hits().add_rect(div_x, y0, right_w, h, right_wid, kHitTap | kHitFocusSlot, param, card_pad);
+}
+
+void render_volume_control_body(Rgb565Surface &it, const UiFrameContext &ctx,
+                                const VolumeControlGeom &g,
+                                const VolumeControlViewSpec &spec) {
+  if (spec.has_set || spec.muted || spec.has_pct) {
+    char pct_buf[28];
+    if (spec.muted) {
+      if (spec.has_pct) {
+        std::snprintf(pct_buf, sizeof(pct_buf), "Muted (%d%%)", spec.vol_pct);
+      } else {
+        std::snprintf(pct_buf, sizeof(pct_buf), "Muted");
+      }
+    } else if (spec.has_pct) {
+      std::snprintf(pct_buf, sizeof(pct_buf), "Volume %d%%", spec.vol_pct);
+    } else {
+      std::snprintf(pct_buf, sizeof(pct_buf), "Volume");
+    }
+    shadow_print(it, g.cx, g.hdr_pct_y, ctx.font_small,
+                 spec.muted ? ctx.col_gold : ctx.col_white, UiTextAlign::CENTER, pct_buf, true);
+  }
+
+  if (spec.has_set) {
+    const int sl_r = std::min(g.slider_w / 2, dp_px(24));
+    render_card_box(it, g.slider_x0, g.slider_y0, g.slider_w, g.slider_h,
+                    kChromeTrack, kChromeTrackBorder, sl_r, GlassVariant::Clear, ctx.col_white);
+    const float frac = (spec.muted || !spec.has_pct) ? 0.0f : (static_cast<float>(spec.vol_pct) * 0.01f);
+    const int fill_h = static_cast<int>(std::lround(frac * static_cast<float>(g.slider_h - 8)));
+    if (fill_h >= 6) {
+      const int fy0 = g.slider_y0 + g.slider_h - 4 - fill_h;
+      const UiColor fill_c = mix_color_q8(ctx.theme_primary, ctx.col_white, 48);
+      fill_round_rect_aa(it, g.slider_x0 + 4, fy0, g.slider_w - 8, fill_h,
+                         static_cast<float>(std::min((g.slider_w - 8) / 2, sl_r - 2)),
+                         fill_c, ctx.theme_primary);
+    }
+    const int thumb_y = std::clamp(
+        g.slider_y0 + g.slider_h - 6 - static_cast<int>(std::lround(frac * static_cast<float>(g.slider_h - 12))),
+        g.slider_y0 + 8, g.slider_y0 + g.slider_h - 8);
+    fill_round_rect_aa(it, g.slider_x0 + 8, thumb_y - 3, g.slider_w - 16, 6, 3.0f,
+                       ctx.col_white, ctx.col_white);
+    draw_icon_speaker(it, g.slider_x0 + g.slider_w / 2, g.slider_y0 + g.slider_h - dp_px(20),
+                      std::max(7, dp_px(9)), ctx.col_white, !spec.muted, true, spec.muted);
+  }
+
+  if (!spec.fast_vol_redraw) {
+    const int btn_eh = std::clamp(g.btn_vis_h, 26, g.btn_h);
+    const char *up_lbl = (spec.up_label != nullptr) ? spec.up_label : "Vol +";
+    const char *dn_lbl = (spec.down_label != nullptr) ? spec.down_label : "Vol -";
+    if (spec.has_set || spec.has_step) {
+      action_pill(it, g.btn_x0, g.btn_w, g.up_y0 + g.btn_h / 2, btn_eh,
+                  chrome_card_brd_off(), chrome_card_bg_off(),
+                  up_lbl, ctx.col_white, ctx.font_small, WidgetId::NONE, 0, 0, -1, "mdi:volume-plus");
+      action_pill(it, g.btn_x0, g.btn_w, g.down_y0 + g.btn_h / 2, btn_eh,
+                  chrome_card_brd_off(), chrome_card_bg_off(),
+                  dn_lbl, ctx.col_white, ctx.font_small, WidgetId::NONE, 0, 0, -1, "mdi:volume-minus");
+    }
+    if (spec.has_mute) {
+      action_pill(it, g.btn_x0, g.btn_w, g.mute_y0 + g.btn_h / 2, btn_eh,
+                  spec.muted ? ctx.col_gold : chrome_card_brd_off(),
+                  spec.muted ? chrome_card_bg_on() : chrome_card_bg_off(),
+                  spec.muted ? "Unmute" : "Mute", spec.muted ? ctx.col_gold : ctx.col_white,
+                  ctx.font_small, WidgetId::NONE, 0, 0, -1,
+                  spec.muted ? "mdi:volume-off" : "mdi:volume-mute");
+    }
+  }
+}
+
+void render_non_art_backdrop(Rgb565Surface &it, const UiFrameContext &ctx, int dim_level) {
+  const auto &rs = runtime_state();
+  const auto &ac = area_ctx_state();
+  if (is_day_night_sky_wallpaper_url(ac.wallpaper_url)) {
+    const auto &ws = weather_state();
+    if (has_known_day_night_phase(ws.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
+      render_static_day_night_sky_base(
+          it, ctx.cx, ctx.cy,
+          resolve_day_night_sky_is_night(ws.sun_state, ctx.now.is_valid(), ctx.now.hour));
+    } else {
+      frame_base(it, ctx.col_bg);
+    }
+  } else {
+    const bool has_wall = (!ac.wallpaper_url.empty() &&
+                           ac.wallpaper_url == rs.music.loaded_wallpaper_url &&
+                           ctx.home_wallpaper_art.valid());
+    render_page_wallpaper_base(it, ctx.home_wallpaper_art, has_wall, ctx.cx, ctx.col_bg, dim_level);
+  }
 }
 
 }  // namespace ui
