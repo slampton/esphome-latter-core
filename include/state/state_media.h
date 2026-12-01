@@ -11,20 +11,20 @@ namespace latter_core {
 
 enum class MusicView : uint8_t {
   NOW_PLAYING = 0,
-  LYRICS      = 1,
-  LIBRARY     = 2,
-  AUDIO       = 3,
-  TRACK       = 4,
+  LIBRARY     = 1,
+  TRACK       = 2,
+  SPEAKERS    = 3,
+  AUDIO       = 4,
+  LYRICS      = 5,
 };
 
 enum class MusicDrilldown : uint8_t {
   NONE            = 0,
   LIB_LIST        = 1,
-  SPEAKER_PICKER  = 2,
-  SPEAKER_ACTIONS = 3,
-  TRACK_QUEUE     = 4,
-  TRACK_ALBUM     = 5,
-  TRACK_INFO      = 6,
+  SPEAKER_ACTIONS = 2,
+  TRACK_QUEUE     = 3,
+  TRACK_ALBUM     = 4,
+  TRACK_INFO      = 5,
 };
 
 enum class MusicTakeover : uint8_t {
@@ -37,6 +37,42 @@ inline constexpr int kMusicPeerTabCount = 5;
 
 inline constexpr bool is_music_ambient_tab(MusicView v) noexcept {
   return v == MusicView::NOW_PLAYING || v == MusicView::LYRICS;
+}
+
+inline constexpr MusicView music_view_for_mode_bar_slot(int global_idx, int dock_slot_count) noexcept {
+  const bool wide = (dock_slot_count >= 5);
+  if (wide) {
+    switch (global_idx) {
+      case 0: return MusicView::NOW_PLAYING;
+      case 1: return MusicView::LIBRARY;
+      case 2: return MusicView::TRACK;
+      case 3: return MusicView::SPEAKERS;
+      case 4:
+      default: return MusicView::AUDIO;
+    }
+  }
+  switch (global_idx) {
+    case 0: return MusicView::NOW_PLAYING;
+    case 1: return MusicView::LIBRARY;
+    case 2: return MusicView::TRACK;
+    case 3: return MusicView::AUDIO;
+    case 4:
+    default: return MusicView::SPEAKERS;
+  }
+}
+
+inline constexpr int mode_bar_slot_for_music_view(MusicView view, int dock_slot_count) noexcept {
+  if (view == MusicView::LYRICS) return -1;
+  const bool wide = (dock_slot_count >= 5);
+  switch (view) {
+    case MusicView::NOW_PLAYING: return 0;
+    case MusicView::LIBRARY:     return 1;
+    case MusicView::TRACK:       return 2;
+    case MusicView::SPEAKERS:    return wide ? 3 : 4;
+    case MusicView::AUDIO:       return wide ? 4 : 3;
+    case MusicView::LYRICS:
+    default:                     return -1;
+  }
 }
 
 inline constexpr bool resolve_music_route_target(
@@ -53,8 +89,7 @@ inline constexpr bool resolve_music_route_target(
       out_view = MusicView::LIBRARY;
       return true;
     case RouteId::MUSIC_SPEAKERS:
-      out_view = MusicView::AUDIO;
-      out_drilldown = MusicDrilldown::SPEAKER_PICKER;
+      out_view = MusicView::SPEAKERS;
       return true;
     case RouteId::MUSIC_QUEUE:
       out_view = MusicView::TRACK;
@@ -273,6 +308,7 @@ struct MusicRuntimeState {
   int settings_page = 1;
   bool lyrics_auto_managed = false;
   bool lyrics_auto_fallback = false;
+  bool return_to_lyrics = false;
   MusicLyricsState lyrics{};
 
   bool direct_nav = false;
@@ -319,7 +355,11 @@ struct MusicRuntimeState {
   void sync_carousel_for_view(int vis_slots = 4) noexcept {
     const int cap = std::clamp(vis_slots, 1, kMusicPeerTabCount);
     const int max_start = std::max(0, kMusicPeerTabCount - cap);
-    const int idx = std::clamp(static_cast<int>(view), 0, kMusicPeerTabCount - 1);
+    const int idx = mode_bar_slot_for_music_view(view, vis_slots);
+    if (idx < 0) {
+      mode_bar_win_start = 0;
+      return;
+    }
     if (mode_bar_win_start < 0 || mode_bar_win_start > max_start) {
       mode_bar_win_start = 0;
     }
@@ -353,7 +393,7 @@ struct MusicRuntimeState {
     action_sheet_queue_item_id.clear();
   }
 
-  bool apply_route(RouteId route_id) {
+  bool apply_route(RouteId route_id, int vis_slots = 4) {
     MusicView next_view = MusicView::NOW_PLAYING;
     MusicDrilldown next_drill = MusicDrilldown::NONE;
     if (!resolve_music_route_target(route_id, next_view, next_drill)) {
@@ -361,13 +401,18 @@ struct MusicRuntimeState {
     }
     reset_overlays();
     clear_lyrics_auto_state();
+    return_to_lyrics = false;
     view = next_view;
     drilldown = next_drill;
-    sync_carousel_for_view();
+    sync_carousel_for_view(vis_slots);
     if (route_id == RouteId::MUSIC_LIBRARY) {
       selected_category_mode = "categories";
       selected_category_title = "LIBRARY";
       category_page = 1;
+      drilldown_parent_mode.clear();
+    } else if (route_id == RouteId::MUSIC_SPEAKERS) {
+      selected_category_mode = "speakers";
+      selected_category_title = "SPEAKERS";
       drilldown_parent_mode.clear();
     } else if (route_id == RouteId::MUSIC_FAVORITES) {
       selected_category_mode = "favorites";

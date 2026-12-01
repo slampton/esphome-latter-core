@@ -241,7 +241,7 @@ script:
                 }
                 case C::MUSIC_STEP_VOLUME: {
                   const float new_vol = latter_core::media_step_volume(arg0, au.local_mp_volume_or(0.0f), millis(), true);
-                  if (new_vol > 0.0f) {
+                  if (new_vol >= 0.0f) {
                     au.sync_local_volume(new_vol, /*update_player=*/true, /*un_duck=*/true);
                   }
                   break;

@@ -515,7 +515,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   const bool music_shows_action_fb =
       (rs.nav.gui_page == PageId::MUSIC) && (rs.music.view == MusicView::NOW_PLAYING) &&
       (rs.music.drilldown == MusicDrilldown::NONE) && (rs.music.takeover == MusicTakeover::NONE);
-  if (music_shows_action_fb && !rs.music.action_feedback.empty() && (ctx.now_ms - rs.music.feedback_timer < 3200U)) sig |= (1U << 14);
+  if (music_shows_action_fb && !rs.music.action_feedback.empty() && (ctx.now_ms - rs.music.feedback_timer < 2500U)) sig |= (1U << 14);
   if (!rs.area.action_feedback.empty() && (ctx.now_ms - rs.area.feedback_timer < 3200U)) sig |= (1U << 15);
   if (rs.nav.gui_page == PageId::REMOTE && !rs.remote.action_feedback.empty() &&
       ((ctx.now_ms - rs.remote.feedback_timer) < 1800U)) {
@@ -797,6 +797,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         (static_cast<uint32_t>(prefs.podcast_sort_order & 0x03U) << 17) |
         (static_cast<uint32_t>(prefs.music_auto_open & 0x03U) << 19);
     mu_sig = (mu_sig ^ mu_flags) * 16777619U;
+    mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.mode_bar_win_start + 1)) * 16777619U;
     mu_sig = (mu_sig ^ static_cast<uint32_t>(ms.queue_count)) * 16777619U;
     mu_sig = (mu_sig ^ static_cast<uint32_t>(ms.media_caps)) * 16777619U;
     hash_sv(ms.title);
@@ -825,7 +826,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     };
     hash_art(ctx.album_art);
     hash_art(ctx.remote_album_art);
-    if (music_shows_action_fb && !rs.music.action_feedback.empty() && (ctx.now_ms - rs.music.feedback_timer < 3200U)) {
+    if (music_shows_action_fb && !rs.music.action_feedback.empty() && (ctx.now_ms - rs.music.feedback_timer < 2500U)) {
       hash_sv(rs.music.action_feedback);
     }
     if (rs.music.view == MusicView::LYRICS && rs.music.drilldown == MusicDrilldown::NONE) {
@@ -1588,9 +1589,16 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
   const uint32_t timeout_ms = (m.view == MusicView::AUDIO) ? 5000U : 10000U;
   if (elapsed_ms >= timeout_ms) {
     m.drilldown = MusicDrilldown::NONE;
-    m.view = MusicView::NOW_PLAYING;
     m.mode_bar_win_start = 0;
-    m.hud_active = always_vis;
+    if (m.return_to_lyrics) {
+      m.view = MusicView::LYRICS;
+      m.return_to_lyrics = false;
+      m.hud_active = false;
+      m.hud_timer = 0U;
+    } else {
+      m.view = MusicView::NOW_PLAYING;
+      m.hud_active = always_vis;
+    }
     return {true, true};
   }
   return {};
@@ -1796,7 +1804,8 @@ Cadence250msActions FrameCadenceController::step_250ms(
       const auto fade_res = step_music_hud_auto_fade(
           rs.music, now_ms, ov_opt, touch_gesture().active);
       if (fade_res.sprung_back_to_now_playing) {
-        mode_bar_anim().snap(0);
+        mode_bar_anim().snap(
+            0, mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
       }
       music_hud_changed = fade_res.changed;
     }
@@ -1844,8 +1853,8 @@ Cadence250msActions FrameCadenceController::step_250ms(
         any_dock_anim_active(rs.nav.gui_page, rs.nav.home_subpage, now_ms) ||
         any_vert_bounce_active(rs.nav.gui_page, now_ms) ||
         any_page_horiz_bounce_active(rs.nav.gui_page, rs.nav.home_subpage, now_ms) ||
-        is_music_lyrics_anim_active(now_ms, false) ||
-        is_music_lyrics_sync_imminent(now_ms, false) ||
+        is_music_lyrics_anim_active(now_ms, rs.audio.local_mp_playing()) ||
+        is_music_lyrics_sync_imminent(now_ms, rs.audio.local_mp_playing()) ||
         rs.nav.menu_scroll_active || weather_sim_dirty();
   }
 

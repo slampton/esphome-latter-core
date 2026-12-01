@@ -487,7 +487,7 @@ inline void register_music_volume_hits(FrameHitTable &ht, const VolumeControlGeo
   register_volume_control_hits(
       ht, g,
       VolumeControlWidgetIds{
-          WidgetId::MUSIC_SPEAKER_PICKER_BTN,
+          WidgetId::NONE,
           WidgetId::MUSIC_VOL_SLIDER,
           WidgetId::MUSIC_VOL_UP_STEP,
           WidgetId::MUSIC_VOL_DOWN_STEP,

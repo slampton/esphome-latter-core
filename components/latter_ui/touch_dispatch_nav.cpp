@@ -187,11 +187,13 @@ void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs
     mode_bar_anim().snap(0, 0);
     const auto &prefs = persisted_prefs();
     if (prefs.music_default_tab_enum() == MusicDefaultTab::Library) {
-      activate_music_peer_tab(MusicView::LIBRARY, now_ms);
-      mode_bar_anim().snap(rs.music.mode_bar_win_start, static_cast<int>(rs.music.view));
+      activate_music_peer_tab(MusicView::LIBRARY, now_ms, /*immediate_fetch=*/true);
+      mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                           mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
     } else if (prefs.music_default_tab_enum() == MusicDefaultTab::Queue) {
       enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_QUEUE, now_ms);
-      mode_bar_anim().snap(rs.music.mode_bar_win_start, static_cast<int>(rs.music.view));
+      mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                           mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
     }
     const auto &ms = media_state();
     if (rt.select_opt(UiSelectId::MUSIC_FULLSCREEN_ART_MODE) != "None" &&
@@ -435,26 +437,32 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       rs.slot_page_for(latter_rpc::SlotChannel::MUSIC) = 1;
       rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC) = 1;
       if (route_id == RouteId::MUSIC_FAVORITES || route_id == RouteId::MUSIC_PLAYLISTS) {
-        rs.music.apply_route(route_id);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start, static_cast<int>(rs.music.view));
+        rs.music.apply_route(route_id, layout().dock_slot_count);
+        mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
         reset_music_loading_slots(rs, "Loading...");
         TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_ms);
       } else if (route_id == RouteId::MUSIC_SPEAKERS) {
-        enter_music_drilldown(MusicView::AUDIO, MusicDrilldown::SPEAKER_PICKER, now_ms);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start, static_cast<int>(rs.music.view));
+        activate_music_peer_tab(MusicView::SPEAKERS, now_ms, /*immediate_fetch=*/true);
+        mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
       } else if (route_id == RouteId::MUSIC_QUEUE) {
         enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_QUEUE, now_ms);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start, static_cast<int>(rs.music.view));
+        mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
       } else if (route_id == RouteId::MUSIC_ALBUM_TRACKS) {
         enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_ALBUM, now_ms);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start, static_cast<int>(rs.music.view));
+        mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
       } else if (route_id == RouteId::MUSIC_INFO) {
         enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_INFO, now_ms);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start, static_cast<int>(rs.music.view));
+        mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
       } else {
         const MusicView mv = (route_id == RouteId::MUSIC_LYRICS) ? MusicView::LYRICS : MusicView::LIBRARY;
-        activate_music_peer_tab(mv, now_ms);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start, static_cast<int>(rs.music.view));
+        activate_music_peer_tab(mv, now_ms, /*immediate_fetch=*/true);
+        mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
       }
       mark_dirty_full();
       rt.schedule_disp();

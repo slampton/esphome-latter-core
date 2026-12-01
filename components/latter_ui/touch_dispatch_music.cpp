@@ -76,6 +76,7 @@ void reset_music_to_now_playing(DeviceRuntimeState &rs, uint32_t now_ms, bool sh
   cancel_core_timeout(kTimeoutMusicPeerBrowseId);
   rs.music.reset_overlays();
   rs.music.clear_lyrics_auto_state();
+  rs.music.return_to_lyrics = false;
   rs.music.view = MusicView::NOW_PLAYING;
   rs.music.sync_carousel_for_view(layout().dock_slot_count);
   mode_bar_anim().snap(0, 0);
@@ -186,7 +187,7 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
     return true;
   }
   if (m.drilldown == MusicDrilldown::SPEAKER_ACTIONS) {
-    m.drilldown = MusicDrilldown::SPEAKER_PICKER;
+    m.drilldown = MusicDrilldown::NONE;
     m.target_speaker_id.clear();
     m.target_speaker_name.clear();
     m.target_speaker_grouped = false;
@@ -197,8 +198,7 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
     rt.schedule_disp();
     return true;
   }
-  if (m.drilldown == MusicDrilldown::SPEAKER_PICKER ||
-      m.drilldown == MusicDrilldown::TRACK_QUEUE ||
+  if (m.drilldown == MusicDrilldown::TRACK_QUEUE ||
       m.drilldown == MusicDrilldown::TRACK_ALBUM ||
       m.drilldown == MusicDrilldown::TRACK_INFO) {
     cancel_core_timeout(kTimeoutMusicPeerBrowseId);
@@ -215,12 +215,8 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
     m.target_speaker_name.clear();
     m.target_speaker_grouped = false;
     m.target_speaker_can_group = true;
-    if (m.view == MusicView::AUDIO) {
-      m.takeover_interacted_ms = (now_ms == 0U) ? 1U : now_ms;
-    } else {
-      m.selected_category_mode = "track_menu";
-      m.selected_category_title = "TRACK";
-    }
+    m.selected_category_mode = "track_menu";
+    m.selected_category_title = "TRACK";
     m.hud_active = true;
     m.hud_timer = now_ms;
     mark_dirty_full();
@@ -327,9 +323,6 @@ void enter_music_drilldown(MusicView tab, MusicDrilldown drill, uint32_t now_ms)
   };
 
   switch (drill) {
-    case MusicDrilldown::SPEAKER_PICKER:
-      fetch_now("speakers", "SPEAKERS", "Loading...");
-      break;
     case MusicDrilldown::TRACK_QUEUE:
       fetch_now("active_queue", "PLAYBACK QUEUE", "Loading queue...");
       break;
@@ -352,17 +345,24 @@ void enter_music_drilldown(MusicView tab, MusicDrilldown drill, uint32_t now_ms)
   }
 }
 
-void activate_music_peer_tab(MusicView target, uint32_t now_ms) {
+void activate_music_peer_tab(MusicView target, uint32_t now_ms, bool immediate_fetch) {
   static constexpr uint32_t kMusicPeerBrowseDebounceMs = 380U;
   cancel_core_timeout(kTimeoutMusicPeerBrowseId);
   auto &rs = runtime_state();
   const auto &rt = touch_engine().runtime();
   auto &m = rs.music;
 
+  const bool from_lyrics = (m.view == MusicView::LYRICS);
+  const bool prev_ret = m.return_to_lyrics;
   m.reset_overlays();
   m.clear_lyrics_auto_state();
-  m.hud_active = true;
-  m.hud_timer = now_ms;
+  if (target == MusicView::NOW_PLAYING || target == MusicView::LYRICS) {
+    m.return_to_lyrics = false;
+  } else {
+    m.return_to_lyrics = from_lyrics || prev_ret;
+  }
+  m.hud_active = (target != MusicView::LYRICS);
+  m.hud_timer = m.hud_active ? now_ms : 0U;
   rs.nav.menu_scroll_active = false;
   m.view = target;
   m.sync_carousel_for_view(layout().dock_slot_count);
@@ -375,33 +375,27 @@ void activate_music_peer_tab(MusicView target, uint32_t now_ms) {
     case MusicView::NOW_PLAYING:
       break;
     case MusicView::LYRICS: {
+      mode_bar_anim().snap(0, -1);
       auto &lyr = m.lyrics;
       lyr.manual_override_until_ms = 0U;
       const std::string key = build_music_track_key(t_title, t_artist);
       if (!key.empty() && lyr.track_key != key) {
-        lyr.track_key.clear();
-        lyr.loading = true;
-        lyr.lines.clear();
-        lyr.active_line_idx = -1;
-        lyr.scroll_px = 0;
-        lyr.target_scroll_px = 0;
-        lyr.scroll_anim_start_ms = 0U;
-        if (core_timeout_bridge().schedule_fn != nullptr) {
-          schedule_core_timeout(kTimeoutMusicPeerBrowseId, kMusicPeerBrowseDebounceMs, [key]() {
-            auto &rs_now = runtime_state();
-            if (rs_now.nav.gui_page != PageId::MUSIC ||
-                rs_now.music.view != MusicView::LYRICS ||
-                rs_now.music.drilldown != MusicDrilldown::NONE ||
-                rs_now.music.takeover != MusicTakeover::NONE) {
-              return;
-            }
-            rs_now.music.lyrics.track_key = key;
-            request_music_lyrics_refresh(
-                key, TouchGestureEngine::resolve_music_speaker_entity_(rs_now),
-                TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
-          });
+        if (is_speech) {
+          lyr.track_key = key;
+          lyr.loading = false;
+          lyr.lines.clear();
+          lyr.active_line_idx = -1;
+          lyr.scroll_px = 0;
+          lyr.target_scroll_px = 0;
+          lyr.scroll_anim_start_ms = 0U;
         } else {
           lyr.track_key = key;
+          lyr.loading = true;
+          lyr.lines.clear();
+          lyr.active_line_idx = -1;
+          lyr.scroll_px = 0;
+          lyr.target_scroll_px = 0;
+          lyr.scroll_anim_start_ms = 0U;
           request_music_lyrics_refresh(key, TouchGestureEngine::resolve_music_speaker_entity_(rs), now_ms);
         }
       }
@@ -412,6 +406,28 @@ void activate_music_peer_tab(MusicView target, uint32_t now_ms) {
       m.selected_category_title = "LIBRARY";
       m.category_page = 1;
       m.drilldown_parent_mode.clear();
+      break;
+    case MusicView::SPEAKERS:
+      m.selected_category_mode = "speakers";
+      m.selected_category_title = "SPEAKERS";
+      rs.slot_page_for(latter_rpc::SlotChannel::MUSIC) = 1;
+      rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC) = 1;
+      reset_music_loading_slots(rs, "Loading...");
+      if (immediate_fetch || core_timeout_bridge().schedule_fn == nullptr) {
+        TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_ms);
+      } else {
+        schedule_core_timeout(kTimeoutMusicPeerBrowseId, kMusicPeerBrowseDebounceMs, []() {
+          auto &rs_now = runtime_state();
+          if (rs_now.nav.gui_page != PageId::MUSIC ||
+              rs_now.music.view != MusicView::SPEAKERS ||
+              rs_now.music.drilldown != MusicDrilldown::NONE ||
+              rs_now.music.takeover != MusicTakeover::NONE) {
+            return;
+          }
+          TouchGestureEngine::fetch_music_browse_for_current_view_(
+              rs_now, TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
+        });
+      }
       break;
     case MusicView::AUDIO:
       m.takeover_interacted_ms = (now_ms == 0U) ? 1U : now_ms;
@@ -570,9 +586,35 @@ bool TouchGestureEngine::handle_tap_music_(
   if (m.drilldown == MusicDrilldown::NONE &&
       wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) {
     if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const int g_slot = std::clamp(static_cast<int>(hit->param), 0, kMusicPeerTabCount - 1);
+      const MusicView target = music_view_for_mode_bar_slot(g_slot, layout().dock_slot_count);
       m.direct_nav = false;
-      activate_music_peer_tab(
-          static_cast<MusicView>(std::clamp(static_cast<int>(hit->param), 0, kMusicPeerTabCount - 1)), now_rel);
+      if (target == m.view && m.view != MusicView::NOW_PLAYING) {
+        cancel_core_timeout(kTimeoutMusicPeerBrowseId);
+        m.reset_overlays();
+        m.clear_lyrics_auto_state();
+        if (m.return_to_lyrics) {
+          m.view = MusicView::LYRICS;
+          m.return_to_lyrics = false;
+          m.hud_active = false;
+          m.hud_timer = 0U;
+          m.mode_bar_win_start = 0;
+          mode_bar_anim().snap(0, -1);
+        } else {
+          m.view = MusicView::NOW_PLAYING;
+          m.hud_active = always_vis;
+          m.hud_timer = always_vis ? now_rel : 0U;
+          m.mode_bar_win_start = 0;
+          mode_bar_anim().snap(0, 0);
+        }
+      } else if (target == MusicView::NOW_PLAYING && m.view == MusicView::NOW_PLAYING &&
+                 !always_vis && m.hud_active) {
+        cancel_core_timeout(kTimeoutMusicPeerBrowseId);
+        m.hud_active = false;
+        m.hud_timer = 0U;
+      } else {
+        activate_music_peer_tab(target, now_rel, /*immediate_fetch=*/true);
+      }
       mark_dirty_full();
       rt_.schedule_disp();
     }
@@ -629,7 +671,7 @@ bool TouchGestureEngine::handle_tap_music_(
     } else if (controls_shown && wid == WidgetId::MUSIC_SPEAKER_PICKER_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       m.direct_nav = false;
-      enter_music_drilldown(MusicView::AUDIO, MusicDrilldown::SPEAKER_PICKER, now_rel);
+      activate_music_peer_tab(MusicView::SPEAKERS, now_rel, /*immediate_fetch=*/true);
       mark_dirty_full();
       rt_.schedule_disp();
     } else if (controls_shown && handle_transport_tap()) {
@@ -647,14 +689,8 @@ bool TouchGestureEngine::handle_tap_music_(
   }
 
   if (m.view == MusicView::AUDIO && m.drilldown == MusicDrilldown::NONE) {
-    if (wid == WidgetId::MUSIC_SPEAKER_PICKER_BTN &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      m.direct_nav = false;
-      enter_music_drilldown(MusicView::AUDIO, MusicDrilldown::SPEAKER_PICKER, now_rel);
-      mark_dirty_full();
-      rt_.schedule_disp();
-    } else if ((wid == WidgetId::MUSIC_VOL_UP_STEP || wid == WidgetId::MUSIC_VOL_DOWN_STEP) &&
-               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+    if ((wid == WidgetId::MUSIC_VOL_UP_STEP || wid == WidgetId::MUSIC_VOL_DOWN_STEP) &&
+        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       const int dir = (wid == WidgetId::MUSIC_VOL_UP_STEP) ? 1 : -1;
       const bool was_muted = ms.muted;
       if (ms.muted && dir > 0) ms.muted = false;
@@ -681,26 +717,31 @@ bool TouchGestureEngine::handle_tap_music_(
   }
 
   if (m.view == MusicView::LYRICS) {
-    if (!m.hud_active) {
-      if (wid == WidgetId::MUSIC_ART_TAP || wid == WidgetId::NONE) {
-        m.hud_active = true;
+    if (wid == WidgetId::MUSIC_LYRICS_HUD_BTN &&
+        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      m.hud_active = !m.hud_active;
+      if (m.hud_active) {
         m.hud_timer = now_rel;
         hud_just_woken_ms_ = now_rel;
-        mark_dirty_full();
-        rt_.schedule_disp();
+        m.mode_bar_win_start = 0;
+        mode_bar_anim().snap(0, -1);
+      } else {
+        m.hud_timer = 0U;
       }
+      mark_dirty_full();
+      rt_.schedule_disp();
       return true;
     }
-    if (handle_transport_tap()) return true;
     if (wid == WidgetId::MUSIC_LYRIC_SYNC_BTN &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       m.lyrics.manual_override_until_ms = 0U;
       m.lyrics.target_scroll_px = -1;
-      m.hud_timer = now_rel;
+      if (m.hud_active) m.hud_timer = now_rel;
       rt_.schedule_disp();
       return true;
     }
-    if (wid >= WidgetId::MUSIC_LYRIC_LINE_BASE && wid < WidgetId::MUSIC_LYRIC_LINE_BASE + 8 &&
+    if (wid >= WidgetId::MUSIC_LYRIC_LINE_BASE &&
+        wid < WidgetId::MUSIC_LYRIC_LINE_BASE + kMaxMusicLyricHitSlots &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       const int li = static_cast<int>(hit->param);
       if (li >= 0 && static_cast<size_t>(li) < m.lyrics.lines.size() &&
@@ -713,18 +754,23 @@ bool TouchGestureEngine::handle_tap_music_(
         m.pos_sync_time = now_rel;
         m.lyrics.manual_override_until_ms = 0U;
         m.lyrics.target_scroll_px = -1;
-        m.hud_timer = now_rel;
+        if (m.hud_active) m.hud_timer = now_rel;
         audio_session().set_play_intent(MusicPlayIntent::TrackAdvanceOrSeek, now_rel);
         latter_core::emit_media_seek(static_cast<int>(t_ms / 1000));
         rt_.schedule_disp();
       }
       return true;
     }
+    if (!m.hud_active) {
+      return true;
+    }
+    if (handle_transport_tap()) return true;
     if (wid == WidgetId::NONE && m.hud_active &&
         (now_rel - m.hud_timer >= TOUCH_GUARD_DISMISS) &&
         (now_rel - hud_just_woken_ms_ >= TOUCH_GUARD_DISMISS) &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_DISMISS, tkey)) {
       m.hud_active = false;
+      m.hud_timer = 0U;
       mark_dirty_full();
       rt_.schedule_disp();
     }
@@ -750,6 +796,11 @@ bool TouchGestureEngine::handle_tap_music_(
         enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_INFO, now_rel);
         mark_dirty_full();
         rt_.schedule_disp();
+      } else if (idx == 3) {
+        m.direct_nav = false;
+        activate_music_peer_tab(MusicView::LYRICS, now_rel, /*immediate_fetch=*/true);
+        mark_dirty_full();
+        rt_.schedule_disp();
       }
     }
     return true;
@@ -771,7 +822,7 @@ bool TouchGestureEngine::handle_tap_music_(
     }
   };
 
-  if (m.view == MusicView::AUDIO) {
+  if (m.view == MusicView::SPEAKERS) {
     if (m.drilldown == MusicDrilldown::SPEAKER_ACTIONS && !m.target_speaker_id.empty()) {
       if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         if (wid == WidgetId::MUSIC_SPK_CONTROL_BTN) {
@@ -792,7 +843,7 @@ bool TouchGestureEngine::handle_tap_music_(
     } else if (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots &&
                now_rel >= music_scroll_tap_lockout_until_ms() &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      const int spk_cap = std::clamp(layout().list_rows, 4, kMaxListSlots);
+      const int spk_cap = std::clamp(layout().peer_list_rows, 4, kMaxListSlots);
       const int si = std::clamp(static_cast<int>(hit->param), 0, spk_cap - 1);
       const auto &sl = rs.music_slots()[si];
       if (!sl.name.empty() && !sl.id.empty() && sl.type != "text") {

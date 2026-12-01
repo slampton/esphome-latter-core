@@ -422,45 +422,72 @@ void test_live_touch_engine_end_to_end_5geom() {
       render_active_page(fix.surf, fix.ctx);
     };
 
-    // Ambient mode: only MUSIC_ART_TAP is registered, no transport buttons yet
+    // Ambient mode (D-098): no MUSIC_ART_TAP, no transport yet, bottom-right menu circle + direct tap-to-seek lyrics active
     render_lyrics_frame(13000U);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ART_TAP) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ART_TAP) == nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) == nullptr);
+    const HitRegion *hud_btn = frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN);
+    const HitRegion *lyric_hit = frame_hits().find_by_id(WidgetId::MUSIC_LYRIC_LINE_BASE);
+    LATTER_CHECK(hud_btn != nullptr && lyric_hit != nullptr);
 
-    // Tap anywhere to wake Lyrics HUD -> exposes Prev, Play/Pause, Next
-    eng.on_touch_down(SCREEN_CX, SCREEN_CY, 13000U);
-    eng.on_touch_up(13030U);
+    // Tapping a synced lyric line while !hud_active seeks directly WITHOUT waking the HUD
+    eng.on_touch_down(lyric_hit->cx(), lyric_hit->cy(), 13000U);
+    eng.on_touch_up(13020U);
+    LATTER_CHECK(!rs.music.hud_active);
+    {
+      uint32_t seek_t = 13030U;
+      while (latter_rpc::has_pending_frames()) {
+        latter_rpc::step_outbox_loop(seek_t);
+        seek_t += 20U;
+      }
+      std::string seek_wire;
+      for (const auto &f : lyr_box.published) seek_wire += f;
+      LATTER_CHECK(seek_wire.find("\"command\":\"seek\"") != std::string::npos);
+      lyr_box.published.clear();
+    }
+
+    // Tapping blank space while !hud_active must NOT wake the HUD
+    eng.on_touch_down(4, 4, 13040U);
+    eng.on_touch_up(13055U);
+    LATTER_CHECK(!rs.music.hud_active);
+
+    // Tap bottom-right menu circle to open Lyrics HUD -> exposes Prev, Play/Pause, Next & unselected mode bar
+    eng.on_touch_down(hud_btn->cx(), hud_btn->cy(), 13180U);
+    eng.on_touch_up(13200U);
     LATTER_CHECK(rs.music.hud_active);
+    LATTER_CHECK(mode_bar_anim().target_active == -1);
 
-    render_lyrics_frame(13050U);
+    render_lyrics_frame(13220U);
     const HitRegion *prev_r = frame_hits().find_by_id(WidgetId::MUSIC_PREV_BTN);
     const HitRegion *play_r = frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE);
     const HitRegion *next_r = frame_hits().find_by_id(WidgetId::MUSIC_NEXT_BTN);
-    const auto np_chk = compute_music_now_playing_geom(
-        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
-    LATTER_CHECK(prev_r != nullptr && play_r != nullptr && next_r != nullptr);
-    LATTER_CHECK(play_r->cx() == np_chk.play_cx && play_r->cy() == np_chk.transport_cy);
-    LATTER_CHECK(prev_r->cx() == np_chk.prev_cx && prev_r->cy() == np_chk.transport_cy);
-    LATTER_CHECK(next_r->cx() == np_chk.next_cx && next_r->cy() == np_chk.transport_cy);
+    const HitRegion *hud_btn_open = frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN);
+    const auto lg_chk = compute_music_lyrics_transport_geom(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+        LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    LATTER_CHECK(prev_r != nullptr && play_r != nullptr && next_r != nullptr && hud_btn_open != nullptr);
+    LATTER_CHECK(play_r->cx() == lg_chk.play_cx && play_r->cy() == lg_chk.transport_cy);
+    LATTER_CHECK(prev_r->cx() == lg_chk.prev_cx && prev_r->cy() == lg_chk.transport_cy);
+    LATTER_CHECK(next_r->cx() == lg_chk.next_cx && next_r->cy() == lg_chk.transport_cy);
 
     // Tap Play/Pause with a small vertical finger wobble (> drag_start, < tap_max):
     // must NOT start lyrics scroll and must fire TOGGLE_HA_MUSIC cleanly.
     const int wobble_dy = std::min(layout().tap_max() - 1, layout().drag_start() + 2);
     const int scroll_before = rs.music.lyrics.scroll_px;
-    eng.on_touch_down(play_r->cx(), play_r->cy(), 13080U);
-    eng.on_touch_move(play_r->cx(), play_r->cy() + wobble_dy, 13100U);
-    eng.on_touch_up(13120U);
+    eng.on_touch_down(play_r->cx(), play_r->cy(), 13260U);
+    eng.on_touch_move(play_r->cx(), play_r->cy() + wobble_dy, 13280U);
+    eng.on_touch_up(13300U);
     LATTER_CHECK(rs.music.hud_active);
     LATTER_CHECK(rs.music.lyrics.scroll_px == scroll_before);
     LATTER_CHECK(!s_cmds.empty() &&
                  std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::TOGGLE_HA_MUSIC) != s_cmds.end());
 
     // Tap Next Track and Previous Track -> emit canonical media_command RPCs
-    eng.on_touch_down(next_r->cx(), next_r->cy(), 13300U);
-    eng.on_touch_up(13330U);
-    eng.on_touch_down(prev_r->cx(), prev_r->cy(), 13500U);
-    eng.on_touch_up(13530U);
-    uint32_t rpc_t = 13600U;
+    eng.on_touch_down(next_r->cx(), next_r->cy(), 13440U);
+    eng.on_touch_up(13460U);
+    eng.on_touch_down(prev_r->cx(), prev_r->cy(), 13600U);
+    eng.on_touch_up(13620U);
+    uint32_t rpc_t = 13660U;
     while (latter_rpc::has_pending_frames()) {
       latter_rpc::step_outbox_loop(rpc_t);
       rpc_t += 30U;
@@ -471,9 +498,7 @@ void test_live_touch_engine_end_to_end_5geom() {
     LATTER_CHECK(lyr_wire.find("\"command\":\"previous\"") != std::string::npos);
 
     // Vertical drag inside lyrics viewport (above tg.vp_bot) still scrolls lyrics
-    const auto tg = compute_music_lyrics_transport_geom(
-        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
-    const int drag_start_y = std::max(layout().top_edge_zone_y() + 12, tg.vp_bot - 20);
+    const int drag_start_y = std::max(layout().top_edge_zone_y() + 12, lg_chk.vp_bot - 20);
     const int drag_dy = layout().drag_start() + 24;
     const int pre_scroll = rs.music.lyrics.scroll_px;
     eng.on_touch_down(SCREEN_CX, drag_start_y, 13800U);
@@ -481,11 +506,9 @@ void test_live_touch_engine_end_to_end_5geom() {
     eng.on_touch_up(13860U);
     LATTER_CHECK(rs.music.lyrics.scroll_px > pre_scroll);
 
-    // Blank-area tap after TOUCH_GUARD_DISMISS dismisses HUD back to ambient full-bleed lyrics
-    const int blank_x = 12;
-    const int blank_y = std::max(layout().hdr_y + 24, tg.vp_bot - 12);
-    eng.on_touch_down(blank_x, blank_y, 14300U);
-    eng.on_touch_up(14330U);
+    // Tap bottom-right menu circle again to dismiss HUD cleanly back to ambient full-bleed lyrics
+    eng.on_touch_down(hud_btn_open->cx(), hud_btn_open->cy(), 14100U);
+    eng.on_touch_up(14120U);
     LATTER_CHECK(!rs.music.hud_active);
 
     // 6. Mode-bar horizontal swipe vs canvas swipe + MODE_BAR_RIGHT/LEFT chevrons across Music, Area & Home Hub
@@ -495,9 +518,9 @@ void test_live_touch_engine_end_to_end_5geom() {
       const int canvas_y = std::max(layout().hdr_y + 40, layout().mode_bar_zone_top() - 40);
       const int start_x = std::min(SCREEN_W - 24, SCREEN_CX + km_cur.swipe_live_px * 2);
 
-      // Music: canvas swipe advances active tab 1-by-1 (LYRICS -> LIBRARY)
+      // Music: canvas swipe advances active peer tab 1-by-1 (NOW_PLAYING -> LIBRARY)
       rs.nav.gui_page = PageId::MUSIC;
-      rs.music.view = MusicView::LYRICS;
+      rs.music.view = MusicView::NOW_PLAYING;
       rs.music.drilldown = MusicDrilldown::NONE;
       rs.music.takeover = MusicTakeover::NONE;
       rs.music.hud_active = true;
@@ -518,7 +541,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       // page mode_bar_win_start without changing rs.music.view.
       const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
       if (kMusicPeerTabCount > vis_cap) {
-        rs.music.view = MusicView::LYRICS;
+        rs.music.view = MusicView::LIBRARY;
         rs.music.mode_bar_win_start = 0;
         rs.music.hud_active = true;
         rs.music.hud_timer = 15200U;
@@ -529,7 +552,7 @@ void test_live_touch_engine_end_to_end_5geom() {
         eng.on_touch_move(start_x - 2, mb_y - km_cur.axis_lock_px - 2, 15225U);
         eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), mb_y, 15310U);
         eng.on_touch_up(15340U);
-        LATTER_CHECK(rs.music.view == MusicView::LYRICS);
+        LATTER_CHECK(rs.music.view == MusicView::LIBRARY);
         LATTER_CHECK(rs.music.mode_bar_win_start == kMusicPeerTabCount - vis_cap);
 
         frame_hits().clear();
@@ -538,32 +561,57 @@ void test_live_touch_engine_end_to_end_5geom() {
         LATTER_CHECK(mb_l != nullptr);
         eng.on_touch_down(mb_l->cx(), mb_l->cy(), 15500U);
         eng.on_touch_up(15520U);
-        LATTER_CHECK(rs.music.view == MusicView::LYRICS);
+        LATTER_CHECK(rs.music.view == MusicView::LIBRARY);
         LATTER_CHECK(rs.music.mode_bar_win_start == 0);
       }
 
-      // Music AUDIO header speaker pill -> SPEAKER_PICKER -> Back -> AUDIO; TRACK hub -> TRACK_INFO -> Back -> TRACK
-      activate_music_peer_tab(MusicView::AUDIO, 15600U);
+      // Music AUDIO header is static (no speaker picker hit); NOW_PLAYING speaker caption opens SPEAKERS peer tab;
+      // tapping active mode-bar button again dismisses immediately back to NOW_PLAYING (or LYRICS when opened from LYRICS).
+      activate_music_peer_tab(MusicView::AUDIO, 15600U, true);
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
-      const HitRegion *spk_btn = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN);
-      LATTER_CHECK(spk_btn != nullptr);
-      eng.on_touch_down(spk_btn->cx(), spk_btn->cy(), 15650U);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) == nullptr);
+      const int vol_slot = mode_bar_slot_for_music_view(MusicView::AUDIO, layout().dock_slot_count);
+      const HitRegion *vol_mb = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + (vol_slot - rs.music.mode_bar_win_start)),
+          static_cast<int16_t>(vol_slot));
+      LATTER_CHECK(vol_mb != nullptr);
+      eng.on_touch_down(vol_mb->cx(), vol_mb->cy(), 15650U);
       eng.on_touch_up(15670U);
-      LATTER_CHECK(rs.music.view == MusicView::AUDIO && rs.music.drilldown == MusicDrilldown::SPEAKER_PICKER);
+      LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING && rs.music.drilldown == MusicDrilldown::NONE);
+
+      // Re-tapping Now Playing while HUD is open (non-Always-Visible) dismisses HUD immediately
+      rs.music.hud_active = true;
+      rs.music.hud_timer = 15680U;
+      rs.music.action_feedback.clear();
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
-      const HitRegion *back_spk = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
-      LATTER_CHECK(back_spk != nullptr);
-      eng.on_touch_down(back_spk->cx(), back_spk->cy(), 15800U);
-      eng.on_touch_up(15820U);
-      LATTER_CHECK(rs.music.view == MusicView::AUDIO && rs.music.drilldown == MusicDrilldown::NONE);
+      const HitRegion *np_mb = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE), static_cast<int16_t>(0));
+      LATTER_CHECK(np_mb != nullptr);
+      eng.on_touch_down(np_mb->cx(), np_mb->cy(), 15695U);
+      eng.on_touch_up(15700U);
+      LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING && !rs.music.hud_active);
 
-      activate_music_peer_tab(MusicView::TRACK, 15900U);
+      // NOW_PLAYING speaker caption opens SPEAKERS peer tab directly
+      rs.music.hud_active = true;
+      rs.music.hud_timer = 15710U;
+      rs.music.action_feedback.clear();
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *np_spk = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN);
+      LATTER_CHECK(np_spk != nullptr);
+      eng.on_touch_down(np_spk->cx(), np_spk->cy(), 15760U);
+      eng.on_touch_up(15780U);
+      LATTER_CHECK(rs.music.view == MusicView::SPEAKERS && rs.music.drilldown == MusicDrilldown::NONE);
+
+      // TRACK hub -> TRACK_INFO -> Back -> TRACK, and TRACK row 3 -> LYRICS -> HUD -> Volume -> tap Volume -> returns to LYRICS
+      activate_music_peer_tab(MusicView::TRACK, 15900U, true);
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
       const HitRegion *info_row = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + 2));
-      LATTER_CHECK(info_row != nullptr);
+      const HitRegion *lyr_row = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + 3));
+      LATTER_CHECK(info_row != nullptr && lyr_row != nullptr);
       eng.on_touch_down(info_row->cx(), info_row->cy(), 15950U);
       eng.on_touch_up(15970U);
       LATTER_CHECK(rs.music.view == MusicView::TRACK && rs.music.drilldown == MusicDrilldown::TRACK_INFO);
@@ -571,9 +619,44 @@ void test_live_touch_engine_end_to_end_5geom() {
       render_active_page(fix.surf, fix.ctx);
       const HitRegion *back_trk = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
       LATTER_CHECK(back_trk != nullptr);
-      eng.on_touch_down(back_trk->cx(), back_trk->cy(), 16100U);
-      eng.on_touch_up(16120U);
+      eng.on_touch_down(back_trk->cx(), back_trk->cy(), 16020U);
+      eng.on_touch_up(16040U);
       LATTER_CHECK(rs.music.view == MusicView::TRACK && rs.music.drilldown == MusicDrilldown::NONE);
+
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *lyr_row2 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + 3));
+      LATTER_CHECK(lyr_row2 != nullptr);
+      eng.on_touch_down(lyr_row2->cx(), lyr_row2->cy(), 16080U);
+      eng.on_touch_up(16100U);
+      LATTER_CHECK(rs.music.view == MusicView::LYRICS && !rs.music.hud_active);
+
+      // From LYRICS -> open HUD -> tap Volume -> tap Volume again -> returns cleanly to LYRICS
+      activate_music_peer_tab(MusicView::AUDIO, 16120U, true);
+      LATTER_CHECK(rs.music.view == MusicView::AUDIO && rs.music.return_to_lyrics);
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *vol_mb2 = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + (vol_slot - rs.music.mode_bar_win_start)),
+          static_cast<int16_t>(vol_slot));
+      LATTER_CHECK(vol_mb2 != nullptr);
+      eng.on_touch_down(vol_mb2->cx(), vol_mb2->cy(), 16150U);
+      eng.on_touch_up(16170U);
+      LATTER_CHECK(rs.music.view == MusicView::LYRICS && !rs.music.hud_active && !rs.music.return_to_lyrics);
+
+      // Rotary select wakes hidden NOW_PLAYING HUD in Art Only mode (where focus_at(0) is null)
+      const auto saved_music_ov = fix.ctx.music_overlay_style_opt;
+      fix.ctx.music_overlay_style_opt = UiStrView("Art Only");
+      rs.music.view = MusicView::NOW_PLAYING;
+      rs.music.drilldown = MusicDrilldown::NONE;
+      rs.music.takeover = MusicTakeover::NONE;
+      rs.music.hud_active = false;
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      LATTER_CHECK(frame_hits().focus_count() == 0);
+      eng.on_input_event("select", 0, 16180U);
+      LATTER_CHECK(rs.music.hud_active);
+      fix.ctx.music_overlay_style_opt = saved_music_ov;
 
       // Area Control: mode-bar swipe pages window without switching active category (7 categories > max 6 slots)
       area_ctx_state().epoch = 1U;
@@ -656,22 +739,21 @@ void test_live_touch_engine_end_to_end_5geom() {
       media_state().active_speaker = "media_player.pocket_assistant_music";
 
       activate_music_peer_tab(MusicView::NOW_PLAYING, 16500U);
-      activate_music_peer_tab(MusicView::LYRICS, 16550U);
-      activate_music_peer_tab(MusicView::LIBRARY, 16600U);
-      activate_music_peer_tab(MusicView::AUDIO, 16650U);
-      activate_music_peer_tab(MusicView::TRACK, 16700U);
+      activate_music_peer_tab(MusicView::LIBRARY, 16550U);
+      activate_music_peer_tab(MusicView::TRACK, 16600U);
+      activate_music_peer_tab(MusicView::SPEAKERS, 16650U);
+      activate_music_peer_tab(MusicView::AUDIO, 16700U);
 
-      // Zero RPCs emitted during rapid traversal; lyrics.track_key stayed empty on pass-through.
+      // Zero RPCs emitted during rapid traversal across SPEAKERS.
       uint32_t pump_t = 16750U;
       while (latter_rpc::has_pending_frames()) {
         latter_rpc::step_outbox_loop(pump_t += 40U);
       }
       LATTER_CHECK(deb_box.published.empty());
-      LATTER_CHECK(rs.music.lyrics.track_key.empty());
       LATTER_CHECK(!d_sink.pending);
 
-      // Returning to LYRICS and settling must still fetch lyrics cleanly (not stuck from pass-through).
-      activate_music_peer_tab(MusicView::LYRICS, 16900U);
+      // Settling on SPEAKERS arms the 380ms debounce and emits music_browse(speakers) cleanly.
+      activate_music_peer_tab(MusicView::SPEAKERS, 16900U);
       LATTER_CHECK(d_sink.armed_id == kTimeoutMusicPeerBrowseId && d_sink.armed_delay == 380U && d_sink.pending);
       auto cb = std::move(d_sink.pending);
       cb();
@@ -680,8 +762,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       }
       LATTER_CHECK(deb_box.published.size() == 1U);
       LATTER_CHECK(deb_box.published[0].find(":1/1|") != std::string::npos);
-      LATTER_CHECK(deb_box.published[0].find("\"mode\":\"lyrics_fetch\"") != std::string::npos);
-      LATTER_CHECK(rs.music.lyrics.track_key == "Waiting Room|Fugazi");
+      LATTER_CHECK(deb_box.published[0].find("\"mode\":\"speakers\"") != std::string::npos);
 
       core_timeout_bridge().reset();
       latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
@@ -1908,7 +1989,7 @@ void test_music_assistant_audit_behaviors() {
 
   // 5. B-6: SPEAKER_ACTIONS respects target_speaker_grouped/can_group and peer unjoin keeps active speaker
   rs.music.takeover = MusicTakeover::NONE;
-  rs.music.view = MusicView::AUDIO;
+  rs.music.view = MusicView::SPEAKERS;
   rs.music.drilldown = MusicDrilldown::SPEAKER_ACTIONS;
   ms.active_speaker = ms.local_speaker;
   rs.music.active_speaker_entity = ms.local_speaker;

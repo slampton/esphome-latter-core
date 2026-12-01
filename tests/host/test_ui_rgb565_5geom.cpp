@@ -249,7 +249,7 @@ bool is_dense_grid_or_gutter_widget(uint16_t wid) noexcept {
          (wid >= WidgetId::CAL_WEEK_DAY_BASE && wid < WidgetId::CAL_WEEK_DAY_BASE + 7) ||
          (wid >= WidgetId::CAL_MONTH_WEEK_BASE && wid < WidgetId::CAL_MONTH_WEEK_BASE + 6) ||
          (wid >= WidgetId::CAL_MONTH_CELL_BASE && wid < WidgetId::CAL_MONTH_CELL_BASE + 42) ||
-         (wid >= WidgetId::MUSIC_LYRIC_LINE_BASE && wid < WidgetId::MUSIC_LYRIC_LINE_BASE + 8);
+         (wid >= WidgetId::MUSIC_LYRIC_LINE_BASE && wid < WidgetId::MUSIC_LYRIC_LINE_BASE + kMaxMusicLyricHitSlots);
 }
 
 int sibling_family_key(uint16_t wid) noexcept {
@@ -503,22 +503,27 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   rs.nav.home_subpage = HomeSubpage::MAIN;
   verify_scissor_band_isolation(fix, PageId::HOME, 80, 219);
 
-  // 2. PageId::MUSIC (5 Peer Tabs + Audio/Track/Library Drilldowns + Scrub & Action Sheet)
+  // 2. PageId::MUSIC (5 Peer Tabs + Lyrics ambient/HUD + Speakers/Track/Library Drilldowns + Scrub & Action Sheet)
   rs.music.hud_active = true;
   rs.music.hud_timer = fix.ctx.now_ms;
   rs.music.takeover = MusicTakeover::NONE;
-  for (MusicView v : {MusicView::NOW_PLAYING, MusicView::LYRICS, MusicView::LIBRARY,
-                      MusicView::AUDIO, MusicView::TRACK}) {
+  for (MusicView v : {MusicView::NOW_PLAYING, MusicView::LIBRARY, MusicView::TRACK,
+                      MusicView::SPEAKERS, MusicView::AUDIO, MusicView::LYRICS}) {
     rs.music.view = v;
     rs.music.drilldown = MusicDrilldown::NONE;
     render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC");
   }
-  rs.music.view = MusicView::AUDIO;
-  for (MusicDrilldown dd : {MusicDrilldown::SPEAKER_PICKER, MusicDrilldown::SPEAKER_ACTIONS}) {
-    rs.music.drilldown = dd;
-    rs.music.target_speaker_id = "media_player.office";
-    render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC audio drilldown");
-  }
+  rs.music.view = MusicView::LYRICS;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  rs.music.hud_active = false;
+  render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC lyrics ambient");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ART_TAP) == nullptr);
+  rs.music.hud_active = true;
+  rs.music.view = MusicView::SPEAKERS;
+  rs.music.drilldown = MusicDrilldown::SPEAKER_ACTIONS;
+  rs.music.target_speaker_id = "media_player.office";
+  render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC speaker actions");
   rs.music.view = MusicView::TRACK;
   for (MusicDrilldown dd : {MusicDrilldown::TRACK_QUEUE, MusicDrilldown::TRACK_ALBUM, MusicDrilldown::TRACK_INFO}) {
     rs.music.drilldown = dd;
@@ -901,7 +906,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026113002L, "LATTER_CORE_REV must match 2026113002L");
+  static_assert(LATTER_CORE_REV == 2026113003L, "LATTER_CORE_REV must match 2026113003L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -1441,8 +1446,8 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     }
     LATTER_CHECK(pct_diff > 5);
 
-    // Hit table remains complete after partial redraw.
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) != nullptr);
+    // Hit table remains complete after partial redraw (Volume top title is static per D-098).
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) == nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_SLIDER) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
@@ -2327,25 +2332,29 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
     rs.music.view = MusicView::LYRICS;
     rs.music.drilldown = MusicDrilldown::NONE;
     rs.music.takeover = MusicTakeover::NONE;
-    rs.music.hud_active = true;
-    fix.fill(0U);
-    frame_base_begin();
-    frame_hits().clear();
-    render_music_page(fix.surf, fix.ctx);
-    int prev_y1 = -1;
-    int lyric_cnt = 0;
-    for (uint8_t i = 0; i < frame_hits().count; ++i) {
-      const auto &r = frame_hits().regions[i];
-      if (r.widget_id >= WidgetId::MUSIC_LYRIC_LINE_BASE && r.widget_id < WidgetId::MUSIC_LYRIC_LINE_BASE + 8) {
-        LATTER_CHECK(r.height() >= fix.ctx.font_small->height);
-        if (prev_y1 >= 0) {
-          LATTER_CHECK(r.y0 > prev_y1);
+    for (bool hud_on : {false, true}) {
+      rs.music.hud_active = hud_on;
+      fix.fill(0U);
+      frame_base_begin();
+      frame_hits().clear();
+      render_music_page(fix.surf, fix.ctx);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) != nullptr);
+      int prev_y1 = -1;
+      int lyric_cnt = 0;
+      for (uint8_t i = 0; i < frame_hits().count; ++i) {
+        const auto &r = frame_hits().regions[i];
+        if (r.widget_id >= WidgetId::MUSIC_LYRIC_LINE_BASE &&
+            r.widget_id < WidgetId::MUSIC_LYRIC_LINE_BASE + kMaxMusicLyricHitSlots) {
+          LATTER_CHECK(r.height() >= fix.ctx.font_small->height);
+          if (prev_y1 >= 0) {
+            LATTER_CHECK(r.y0 > prev_y1);
+          }
+          prev_y1 = r.y1;
+          ++lyric_cnt;
         }
-        prev_y1 = r.y1;
-        ++lyric_cnt;
       }
+      LATTER_CHECK(lyric_cnt >= 2);
     }
-    LATTER_CHECK(lyric_cnt >= 2);
   }
 }
 

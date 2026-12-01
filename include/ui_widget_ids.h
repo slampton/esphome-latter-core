@@ -228,8 +228,9 @@ namespace WidgetId {
   static constexpr uint16_t MUSIC_SPK_TRANSFER_BTN     = 976;
   static constexpr uint16_t MUSIC_SPK_GROUP_BTN        = 977;
 
+  static constexpr uint16_t MUSIC_LYRICS_HUD_BTN       = 978;
   static constexpr uint16_t MUSIC_LYRIC_SYNC_BTN       = 979;
-  static constexpr uint16_t MUSIC_LYRIC_LINE_BASE      = 980;  // 980..987 (param = lyric line index)
+  static constexpr uint16_t MUSIC_LYRIC_LINE_BASE      = 1110; // 1110..1125 (16 slots; param = lyric line index)
 
   // Dedicated 3-Tab Cameras App (Page 13)
   static constexpr uint16_t CAM_GRID_TILE_BASE         = 990;  // 990..993 (param = global camera idx)
@@ -254,5 +255,7 @@ namespace WidgetId {
   static constexpr uint16_t TOOLS_CARD_BASE            = 1060; // 1060..1075 (16 slots; param = tool subpage)
   static constexpr uint16_t SYSTEM_CARD_BASE           = 1090; // 1090..1105 (16 slots; param = system menu item idx 0..7)
 }  // namespace WidgetId
+
+inline constexpr int kMaxMusicLyricHitSlots = 16;
 
 }  // namespace latter_ui

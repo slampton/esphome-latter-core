@@ -1232,7 +1232,6 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     };
     if (rs.music.drilldown == MusicDrilldown::NONE) {
       if (h_dir != 0) {
-        commit_swipe();
         const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
         const bool always_vis = (rt_.select_opt(UiSelectId::MUSIC_OVERLAY_STYLE) == "Always Visible");
         const bool mode_bar_visible =
@@ -1240,13 +1239,19 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
             rs.music.hud_active ||
             (rs.music.view == MusicView::NOW_PLAYING && always_vis);
         if (mode_bar_visible && kMusicPeerTabCount > vis_cap && gest.start_y >= ly.mode_bar_zone_top()) {
+          commit_swipe();
           step_mode_bar_window_page(rs.music.mode_bar_win_start, h_dir, kMusicPeerTabCount, vis_cap);
           rs.music.hud_timer = now_ms;
           rt_.schedule_disp();
           return true;
         }
+        if (rs.music.view == MusicView::LYRICS) {
+          return false;
+        }
+        commit_swipe();
         rs.music.direct_nav = false;
-        activate_music_peer_tab(step_music_peer_tab(rs.music.view, h_dir), now_ms);
+        activate_music_peer_tab(
+            step_music_peer_tab(rs.music.view, h_dir, ly.dock_slot_count), now_ms, /*immediate_fetch=*/false);
         mark_dirty_full();
         rt_.schedule_disp();
         return true;
@@ -1263,10 +1268,13 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         rt_.schedule_disp();
         return true;
       }
+      if (v_dir != 0 && gest.start_y < ly.mode_bar_zone_top() &&
+          rs.music.view == MusicView::SPEAKERS) {
+        return step_music_slots(false, true);
+      }
       return false;
     }
-    if ((rs.music.drilldown == MusicDrilldown::SPEAKER_PICKER ||
-         rs.music.drilldown == MusicDrilldown::TRACK_QUEUE ||
+    if ((rs.music.drilldown == MusicDrilldown::TRACK_QUEUE ||
          rs.music.drilldown == MusicDrilldown::TRACK_ALBUM) &&
         v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
       return step_music_slots(false, false);
@@ -1948,23 +1956,26 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
   }
 
   const HitRegion *lyr_start_hit =
-      (rs.nav.gui_page == PageId::MUSIC && rs.music.view == MusicView::LYRICS && rs.music.hud_active)
+      (rs.nav.gui_page == PageId::MUSIC && rs.music.view == MusicView::LYRICS)
           ? frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap)
           : nullptr;
   const bool started_on_lyrics_ctrl =
       (lyr_start_hit != nullptr &&
-       (lyr_start_hit->widget_id == WidgetId::MUSIC_PREV_BTN ||
+       (lyr_start_hit->widget_id == WidgetId::MUSIC_LYRICS_HUD_BTN ||
+        lyr_start_hit->widget_id == WidgetId::MUSIC_PREV_BTN ||
         lyr_start_hit->widget_id == WidgetId::MUSIC_PLAY_PAUSE ||
         lyr_start_hit->widget_id == WidgetId::MUSIC_NEXT_BTN ||
         lyr_start_hit->widget_id == WidgetId::MUSIC_LYRIC_SYNC_BTN));
 
   const bool is_lyrics_scroll =
       (rs.music.view == MusicView::LYRICS && rs.music.drilldown == MusicDrilldown::NONE &&
-       (!rs.music.hud_active ||
-        gest.start_y < compute_music_lyrics_transport_geom(
-                           SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                           LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI)
-                           .vp_bot));
+       (!rs.music.hud_active
+            ? (gest.start_y < ly.home_zone_y())
+            : (gest.start_y < compute_music_lyrics_transport_geom(
+                                  SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                  LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+                                  LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0)
+                                  .vp_bot)));
   const bool is_info_scroll =
       (rs.music.view == MusicView::TRACK && rs.music.drilldown == MusicDrilldown::TRACK_INFO &&
        gest.start_y < ly.chin_guard_y());
@@ -2413,6 +2424,18 @@ void TouchGestureEngine::on_input_event(const std::string &action, int delta, ui
                 rs.cameras.tab == CamerasTab::PINNED)) {
       rs.cameras.hud_active = true;
       rs.cameras.hud_timer = now_in;
+      mark_dirty_full();
+      rt_.schedule_disp();
+      activate_ui_focus(now_in);
+    } else if (rs.nav.gui_page == PageId::MUSIC &&
+               rs.music.view == MusicView::NOW_PLAYING &&
+               rs.music.drilldown == MusicDrilldown::NONE &&
+               rs.music.takeover == MusicTakeover::NONE &&
+               !rs.music.hud_active &&
+               rt_.select_opt(UiSelectId::MUSIC_OVERLAY_STYLE) != "Always Visible") {
+      rs.music.hud_active = true;
+      rs.music.hud_timer = now_in;
+      hud_just_woken_ms_ = now_in;
       mark_dirty_full();
       rt_.schedule_disp();
       activate_ui_focus(now_in);

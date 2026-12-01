@@ -74,16 +74,21 @@ struct MusicNowPlayingGeom {
 };
 
 inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
-    int w, int h, bool round, bool wearable, int ppi) noexcept {
+    int w, int h, bool round, bool wearable, int ppi,
+    int corner_r = -1, int view_scale_pct = 0,
+    int is_stationary_override = -1) noexcept {
   MusicNowPlayingGeom g{};
   g.w = w;
   g.h = h;
   g.cx = w / 2;
   g.min_hit = mm_to_px_for(7.0f, ppi);
-  const auto ly = compute_panel_layout(w, h, round, wearable, ppi);
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
   const int s = ly.scale_milli;
-  const int eff_vs = resolve_view_scale_pct_for(w, h, ppi, round, 0, false);
-  const AutoFontSizes fonts = compute_auto_font_sizes(UiDisplaySpec{w, h, ppi, round, ly.corner_r, eff_vs, false});
+  const bool eff_stat = resolve_is_stationary_for(w, h, ppi, round, is_stationary_override);
+  const int eff_vs = resolve_view_scale_pct_for(w, h, ppi, round, view_scale_pct, eff_stat);
+  const AutoFontSizes fonts = compute_auto_font_sizes(
+      UiDisplaySpec{w, h, ppi, round, ly.corner_r, eff_vs, eff_stat});
 
   g.title_y = round ? ly.hdr_y : (ly.hdr_y + dp_px_for(6, s));
   g.sub_y = g.title_y + std::max(fonts.small + dp_px_for(3, s), dp_px_for(24, s));
@@ -91,9 +96,9 @@ inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
   g.prog_h = std::max(4, dp_px_for(4, s));
   g.time_y = g.prog_y + g.prog_h + std::max((fonts.small / 2) + dp_px_for(6, s), dp_px_for(14, s));
 
-  const int prog_safe = safe_span_for(g.prog_y, w, h, round, wearable, 20, ly.corner_r);
-  const int max_prog_w = dp_px_for(296, s);
-  g.prog_w = std::clamp(std::min(max_prog_w, prog_safe), 96, std::max(96, w - 32));
+  const int prog_margin = std::max(16, dp_px_for(20, s));
+  const int prog_safe = safe_span_for(g.prog_y, w, h, round, wearable, prog_margin, ly.corner_r);
+  g.prog_w = std::clamp(prog_safe, 96, std::max(96, w - 32));
   g.prog_x0 = g.cx - g.prog_w / 2;
 
   g.scrub_open_y0 = std::max(8, g.title_y - dp_px_for(12, s));
@@ -103,8 +108,7 @@ inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
   g.scrub_open_h = clamped_y1 - g.scrub_open_y0;
   const int scrub_safe = band_safe_span_for(
       g.scrub_open_y0 + g.scrub_open_h / 2, g.scrub_open_h, w, h, round, wearable, 14, ly.corner_r);
-  g.scrub_open_w = std::max(g.min_hit, std::min(dp_px_for(460, s), scrub_safe));
-  if (g.scrub_open_w > w - 8) g.scrub_open_w = w - 8;
+  g.scrub_open_w = std::max(g.min_hit, std::min(scrub_safe, w - 8));
   g.scrub_open_x0 = g.cx - g.scrub_open_w / 2;
 
   g.mode_bar_cy = ly.app_dock_y;
@@ -128,7 +132,8 @@ inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
   g.next_cx = g.cx + dx;
 
   g.mode_slot_count = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-  compute_mode_bar_slot_xs(g.mode_slot_count, w, round, g.mode_slot_xs, h, ppi, ly.corner_r);
+  compute_mode_bar_slot_xs(
+      g.mode_slot_count, w, round, g.mode_slot_xs, h, ppi, ly.corner_r, view_scale_pct, is_stationary_override);
 
   const int spk_top_min = g.transport_cy + g.play_hit_r + 2;
   const int spk_bot_max = (g.mode_bar_cy - g.mode_bar_r - dp_px_for(12, s)) - 2;
@@ -183,7 +188,6 @@ inline constexpr int music_browse_page_size_for(
   (void)view;
   if (mode == "bio" || mode == "track_info" ||
       drilldown == latter_core::MusicDrilldown::LIB_LIST ||
-      drilldown == latter_core::MusicDrilldown::SPEAKER_PICKER ||
       drilldown == latter_core::MusicDrilldown::TRACK_ALBUM ||
       drilldown == latter_core::MusicDrilldown::TRACK_INFO) {
     return std::clamp(ly.list_rows, 4, kMaxListSlots);
@@ -194,10 +198,13 @@ inline constexpr int music_browse_page_size_for(
   return std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
 }
 
-inline constexpr latter_core::MusicView step_music_peer_tab(latter_core::MusicView cur, int h_dir) noexcept {
-  int idx = (static_cast<int>(cur) + h_dir) % latter_core::kMusicPeerTabCount;
-  if (idx < 0) idx += latter_core::kMusicPeerTabCount;
-  return static_cast<latter_core::MusicView>(idx);
+inline constexpr latter_core::MusicView step_music_peer_tab(
+    latter_core::MusicView cur, int h_dir, int dock_slot_count = 4) noexcept {
+  const int slot = latter_core::mode_bar_slot_for_music_view(cur, dock_slot_count);
+  if (slot < 0) return cur;
+  int next = (slot + h_dir) % latter_core::kMusicPeerTabCount;
+  if (next < 0) next += latter_core::kMusicPeerTabCount;
+  return latter_core::music_view_for_mode_bar_slot(next, dock_slot_count);
 }
 
 inline constexpr bool is_music_playable_container_type(std::string_view media_type) noexcept {
@@ -301,13 +308,22 @@ struct MusicLyricsTransportGeom {
   int play_hit_r{36};
   int side_hit_r{36};
   int vp_bot{248};
+  int menu_cx{417};
+  int menu_cy{289};
+  int menu_vis_r{22};
+  int menu_hit_r{37};
+  int menu_hit_pad{15};
 };
 
 inline constexpr MusicLyricsTransportGeom compute_music_lyrics_transport_geom(
-    int w, int h, bool round, bool wearable, int ppi) noexcept {
+    int w, int h, bool round, bool wearable, int ppi,
+    int corner_r = -1, int view_scale_pct = 0,
+    int is_stationary_override = -1) noexcept {
   MusicLyricsTransportGeom g{};
-  const auto ly = compute_panel_layout(w, h, round, wearable, ppi);
-  const auto np = compute_music_now_playing_geom(w, h, round, wearable, ppi);
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
+  const auto np = compute_music_now_playing_geom(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
   const int s = ly.scale_milli;
   g.cx = np.cx;
   g.min_hit = np.min_hit;
@@ -324,6 +340,71 @@ inline constexpr MusicLyricsTransportGeom compute_music_lyrics_transport_geom(
 
   const int mode_bar_top = ly.app_dock_y - ly.dock_r - dp_px_for(14, s);
   g.vp_bot = std::max(ly.hdr_y + dp_px_for(84, s), mode_bar_top - dp_px_for(8, s));
+
+  const int min_hit_r = (np.min_hit + 1) / 2;
+  g.menu_vis_r = std::clamp(dp_px_for(22, s), 18, 34);
+  g.menu_hit_r = std::max(g.menu_vis_r, min_hit_r);
+  g.menu_hit_pad = std::max(0, g.menu_hit_r - g.menu_vis_r);
+
+  auto chk_circle_bezel = [&](int cx, int cy, int r, int margin) constexpr -> bool {
+    const int rad = std::max(1, r);
+    const int diag = (rad * 707) / 1000;
+    if (!is_inside_bezel_for(cx, cy, w, h, round, wearable, margin + 1, ly.corner_r)) return false;
+    const int pts[8][2] = {
+        {cx - rad, cy}, {cx + rad, cy},
+        {cx, cy - rad}, {cx, cy + rad},
+        {cx - diag, cy - diag}, {cx + diag, cy - diag},
+        {cx - diag, cy + diag}, {cx + diag, cy + diag},
+    };
+    for (int k = 0; k < 8; ++k) {
+      if (!is_inside_bezel_for(pts[k][0], pts[k][1], w, h, round, wearable, margin, ly.corner_r)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const int margin = std::max(10, dp_px_for(12, s));
+  const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
+  const int right_slot_edge = np.mode_slot_xs[vis_cap - 1] + np.mode_bar_r + np.mode_bar_pad;
+
+  bool placed_beside = false;
+  {
+    const int cy_d = ly.app_dock_y;
+    const int span_d = band_safe_span_for(
+        cy_d, 2 * g.menu_vis_r, w, h, round, wearable, margin, ly.corner_r);
+    const int cx_d = (w / 2) + (span_d / 2) - g.menu_vis_r;
+    if ((cx_d - g.menu_hit_r) >= right_slot_edge + std::max(8, dp_px_for(10, s)) &&
+        chk_circle_bezel(cx_d, cy_d, g.menu_vis_r, 4)) {
+      g.menu_cx = cx_d;
+      g.menu_cy = cy_d;
+      placed_beside = true;
+    }
+  }
+  if (!placed_beside) {
+    const int mb_hit_top = std::min(ly.app_dock_y - ly.dock_r - np.mode_bar_pad,
+                                    ly.app_dock_y - ly.dock_r - dp_px_for(12, s));
+    g.menu_cy = mb_hit_top - g.menu_hit_r - std::max(2, dp_px_for(4, s));
+    const int span_a = band_safe_span_for(
+        g.menu_cy, 2 * g.menu_vis_r, w, h, round, wearable, margin, ly.corner_r);
+    g.menu_cx = (w / 2) + (span_a / 2) - g.menu_vis_r;
+    while (g.menu_cx > w / 2 && !chk_circle_bezel(g.menu_cx, g.menu_cy, g.menu_vis_r, 4)) {
+      --g.menu_cx;
+    }
+  }
+
+  const int req_dist = g.menu_hit_r + g.side_hit_r + 6;
+  const int req_dist_sq = req_dist * req_dist;
+  const int min_tr_cy = ly.hdr_y + dp_px_for(34, s) + g.play_hit_r;
+  while (g.transport_cy > min_tr_cy) {
+    const int dx = g.menu_cx - g.next_cx;
+    const int dy = g.menu_cy - g.transport_cy;
+    const bool dist_ok = (dx * dx + dy * dy) >= req_dist_sq;
+    const bool aabb_ok = ((g.menu_cx - g.menu_vis_r) > (g.next_cx + g.side_hit_r + 2)) ||
+                         ((g.menu_cy - g.menu_vis_r) > (g.transport_cy + g.side_hit_r + 2));
+    if (dist_ok && aabb_ok) break;
+    --g.transport_cy;
+  }
   return g;
 }
 
@@ -335,6 +416,13 @@ inline void register_music_lyrics_transport_hits(
                 WidgetId::MUSIC_PLAY_PAUSE, kHitTap | kHitFocusSlot | kHitFocusCircle);
   ht.add_circle(g.next_cx, g.transport_cy, g.side_hit_r,
                 WidgetId::MUSIC_NEXT_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+}
+
+inline void register_music_lyrics_menu_btn_hit(
+    FrameHitTable &ht, const MusicLyricsTransportGeom &g) {
+  ht.add_circle(g.menu_cx, g.menu_cy, g.menu_vis_r,
+                WidgetId::MUSIC_LYRICS_HUD_BTN,
+                kHitTap | kHitFocusSlot | kHitFocusCircle, 0, g.menu_hit_pad);
 }
 
 inline void step_music_lyrics_auto_scroll(
@@ -628,7 +716,7 @@ struct DeviceUiCommandEffects {
   bool mark_dirty_full{false};
 };
 
-void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms);
+void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms, bool immediate_fetch = false);
 void enter_music_drilldown(latter_core::MusicView tab, latter_core::MusicDrilldown drill, uint32_t now_ms);
 
 class TouchGestureEngine {
@@ -671,7 +759,7 @@ class TouchGestureEngine {
 
  private:
   friend struct UiTouchRuntime;
-  friend void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms);
+  friend void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms, bool immediate_fetch);
   friend void enter_music_drilldown(latter_core::MusicView tab, latter_core::MusicDrilldown drill, uint32_t now_ms);
 
   static uint32_t now_or_hal_ms_(uint32_t fallback_ms = 0U) noexcept {
@@ -778,7 +866,7 @@ class TouchGestureEngine {
 };
 
 TouchGestureEngine &touch_engine();
-void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms);
+void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms, bool immediate_fetch);
 void enter_music_drilldown(latter_core::MusicView tab, latter_core::MusicDrilldown drill, uint32_t now_ms);
 void request_music_lyrics_refresh(const std::string &track_key, const std::string &speaker_entity,
                                   uint32_t now_ms);

@@ -115,31 +115,46 @@ inline void render_music_art_or_wallpaper_base(Rgb565Surface &it, const UiFrameC
 }
 
 struct MusicModeBarIconCtx {
+  bool wide{false};
   bool muted{false};
 };
 
 inline void draw_music_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, int ir,
                                  UiColor fg_c, bool sh, void *user_ctx) {
   const auto *mc = static_cast<const MusicModeBarIconCtx *>(user_ctx);
-  const bool muted = (mc != nullptr) ? mc->muted : false;
+  const bool wide = (mc != nullptr) && mc->wide;
+  const bool muted = (mc != nullptr) && mc->muted;
   const int mdi_sz = std::max(16, 2 * ir);
-  switch (g_idx) {
-    case 0: ui::draw_icon_play_pause(it, bx, by, ir, fg_c, sh); break;
-    case 1: render_mdi_icon(it, "mdi:script-text", bx, by, mdi_sz, fg_c, sh); break;
-    case 2: ui::draw_icon_hamburger(it, bx, by, ir, fg_c, sh); break;
-    case 3: ui::draw_icon_speaker(it, bx, by, ir, fg_c, !muted, sh, muted); break;
-    case 4:
-    default: render_mdi_icon(it, "mdi:playlist-play", bx, by, mdi_sz, fg_c, sh); break;
+  switch (music_view_for_mode_bar_slot(g_idx, wide ? 5 : 4)) {
+    case MusicView::NOW_PLAYING:
+      ui::draw_icon_play_pause(it, bx, by, ir, fg_c, sh);
+      break;
+    case MusicView::LIBRARY:
+      ui::draw_icon_hamburger(it, bx, by, ir, fg_c, sh);
+      break;
+    case MusicView::TRACK:
+      render_mdi_icon(it, "mdi:playlist-play", bx, by, mdi_sz, fg_c, sh);
+      break;
+    case MusicView::SPEAKERS:
+      render_mdi_icon(it, "mdi:speaker-multiple", bx, by, mdi_sz, fg_c, sh);
+      break;
+    case MusicView::AUDIO:
+    default:
+      render_mdi_icon(it, muted ? "mdi:volume-off" : "mdi:volume-high", bx, by, mdi_sz, fg_c, sh);
+      break;
   }
 }
 
 inline void render_music_stadium_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx) {
   auto &m = runtime_state().music;
   const auto &ms = media_state();
-  m.mode_bar_win_start = get_mode_bar_start_index(
-      kMusicPeerTabCount, m.mode_bar_win_start, layout().dock_slot_count);
-  const int active_global = std::clamp(static_cast<int>(m.view), 0, kMusicPeerTabCount - 1);
-  MusicModeBarIconCtx ic{ms.muted};
+  const int slots = layout().dock_slot_count;
+  m.mode_bar_win_start = get_mode_bar_start_index(kMusicPeerTabCount, m.mode_bar_win_start, slots);
+  const int active_global = mode_bar_slot_for_music_view(m.view, slots);
+  if (active_global < 0 && mode_bar_anim().target_active != -1) {
+    mode_bar_anim().snap(m.mode_bar_win_start, -1);
+  }
+  MusicModeBarIconCtx ic{slots >= 5, ms.muted};
   ui::mode_bar(it, ctx.cx, kMusicPeerTabCount, active_global, m.mode_bar_win_start,
                ctx.theme_primary, ctx.col_white, draw_music_mode_icon, &ic);
 }
@@ -291,48 +306,63 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   const std::string cur_key = build_music_track_key(trk.title, trk.artist);
   static uint32_t s_last_auto_lyrics_ms = 0U;
-  if (!cur_key.empty() && lyr.track_key != cur_key && !lyr.loading &&
-      (s_last_auto_lyrics_ms == 0U || (ctx.now_ms - s_last_auto_lyrics_ms) > 1500U)) {
-    s_last_auto_lyrics_ms = (ctx.now_ms == 0U) ? 1U : ctx.now_ms;
-    lyr.track_key = cur_key;
-    lyr.loading = true;
-    lyr.lines.clear();
-    lyr.active_line_idx = -1;
-    lyr.scroll_px = 0;
-    lyr.target_scroll_px = 0;
-    lyr.scroll_anim_start_ms = 0U;
-    request_music_lyrics_refresh(cur_key, trk.speaker_entity, ctx.now_ms);
+  if (!cur_key.empty() && lyr.track_key != cur_key) {
+    if (trk.is_speech) {
+      lyr.track_key = cur_key;
+      lyr.loading = false;
+      lyr.lines.clear();
+      lyr.active_line_idx = -1;
+      lyr.scroll_px = 0;
+      lyr.target_scroll_px = 0;
+      lyr.scroll_anim_start_ms = 0U;
+      lyr.manual_override_until_ms = 0U;
+    } else if (!lyr.loading &&
+               (s_last_auto_lyrics_ms == 0U || (ctx.now_ms - s_last_auto_lyrics_ms) > 1500U)) {
+      s_last_auto_lyrics_ms = (ctx.now_ms == 0U) ? 1U : ctx.now_ms;
+      lyr.track_key = cur_key;
+      lyr.loading = true;
+      lyr.lines.clear();
+      lyr.active_line_idx = -1;
+      lyr.scroll_px = 0;
+      lyr.target_scroll_px = 0;
+      lyr.scroll_anim_start_ms = 0U;
+      lyr.manual_override_until_ms = 0U;
+      request_music_lyrics_refresh(cur_key, trk.speaker_entity, ctx.now_ms);
+    }
   }
 
   const MusicLyricsTransportGeom tg = compute_music_lyrics_transport_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
   const int min_hit = mm_to_px(7.0f);
   int vp_top = LATTER_ROUND_DISPLAY ? dp_px(28) : dp_px(20);
   int vp_bot = SCREEN_H - (LATTER_ROUND_DISPLAY ? dp_px(28) : dp_px(20));
 
+  const bool manual_override = lyr.synced && !lyr.lines.empty() && (ctx.now_ms < lyr.manual_override_until_ms);
+  int sync_hit_bottom = 0;
   if (show_hud) {
     std::string hdr_txt = trk.title.empty() ? std::string("Lyrics") : trk.title;
     if (!trk.artist.empty()) hdr_txt += " • " + trk.artist;
     const std::string fit_hdr = fit_text_to_width_font(hdr_txt, safe_span(ly.hdr_y, 24), ctx.font_small);
     ui::shadow_print(it, ctx.cx, ly.hdr_y, ctx.font_small, ctx.col_white,
                      TextAlign::CENTER, fit_hdr.c_str(), true);
-
-    const bool manual_override = lyr.synced && !lyr.lines.empty() && (ctx.now_ms < lyr.manual_override_until_ms);
-    int sync_hit_bottom = 0;
-    if (manual_override) {
-      const int sync_vis_h = std::clamp(dp_px(32), 28, 46);
-      const int sync_hit_h = std::max(sync_vis_h, std::min(min_hit, dp_px(54)));
-      const int sync_cy = ly.hdr_y + dp_px(30);
-      const int span_w = std::min(ly.max_content_w(), safe_span(sync_cy, 16));
-      const int sync_vis_w = std::clamp(dp_px(86), 72, 132);
-      const int right_edge = ctx.cx + span_w / 2;
-      const int sync_x0 = right_edge - sync_vis_w;
-      ui::action_pill(it, sync_x0, sync_vis_w, sync_cy, sync_vis_h,
-                      ctx.theme_primary, ui::chrome_card_bg_on(), "Sync",
-                      ctx.theme_primary, ctx.font_small,
-                      WidgetId::MUSIC_LYRIC_SYNC_BTN, kHitTap | kHitFocusSlot, 0, sync_hit_h);
-      sync_hit_bottom = sync_cy + sync_hit_h / 2 + 2;
-    }
+  }
+  if (manual_override) {
+    const int sync_vis_h = std::clamp(dp_px(32), 28, 46);
+    const int sync_hit_h = std::max(sync_vis_h, std::min(min_hit, dp_px(54)));
+    const int sync_cy = show_hud ? (ly.hdr_y + dp_px(30))
+                                 : std::max(ly.hdr_y + dp_px(12), vp_top + sync_vis_h / 2 + dp_px(2));
+    const int span_w = std::min(ly.max_content_w(), ly.band_safe_span(sync_cy, sync_vis_h, 16));
+    const int sync_vis_w = std::clamp(dp_px(86), 72, 132);
+    const int right_edge = ctx.cx + span_w / 2;
+    const int sync_x0 = right_edge - sync_vis_w;
+    ui::action_pill(it, sync_x0, sync_vis_w, sync_cy, sync_vis_h,
+                    ctx.theme_primary, ui::chrome_card_bg_on(), "Sync",
+                    ctx.theme_primary, ctx.font_small,
+                    WidgetId::MUSIC_LYRIC_SYNC_BTN, kHitTap | kHitFocusSlot, 0, sync_hit_h);
+    sync_hit_bottom = sync_cy + sync_hit_h / 2 + 2;
+  }
+  if (show_hud) {
     vp_top = std::max(ly.hdr_y + dp_px(24), sync_hit_bottom);
     vp_bot = std::max(vp_top + 60, tg.vp_bot);
   }
@@ -345,9 +375,15 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx) {
                                  tg.transport_cy, tg.side_r, tg.play_r);
       register_music_lyrics_transport_hits(frame_hits(), tg);
       render_music_stadium_mode_bar(it, ctx);
-    } else {
-      frame_hits().add_rect(0, 0, SCREEN_W, SCREEN_H, WidgetId::MUSIC_ART_TAP, kHitTap);
     }
+    render_glass_circle(it, tg.menu_cx, tg.menu_cy, tg.menu_vis_r,
+                        show_hud ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
+                        show_hud ? ctx.theme_primary : ui::chrome_card_brd_off(),
+                        GlassVariant::Clear, ctx.col_white);
+    const int menu_ic_sz = std::max(16, (tg.menu_vis_r * 11) / 10);
+    render_mdi_icon(it, show_hud ? "mdi:close" : "mdi:menu",
+                    tg.menu_cx, tg.menu_cy, menu_ic_sz, ctx.col_white, true);
+    register_music_lyrics_menu_btn_hit(frame_hits(), tg);
   };
 
   if (cur_key.empty()) {
@@ -518,16 +554,24 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx) {
                               clamped_line.c_str(), alpha_q8);
     }
 
-    if (show_hud && lyr.synced && lyr.lines[static_cast<size_t>(i)].t_ms >= 0 && hit_slot < 8) {
-      const int hy0 = std::max(scr_y0 - 2, last_hit_y1 + 1);
+    if (lyr.synced && lyr.lines[static_cast<size_t>(i)].t_ms >= 0 && hit_slot < kMaxMusicLyricHitSlots) {
+      const int hy0 = std::max({scr_y0 - 2, last_hit_y1 + 1, sync_hit_bottom});
       const int hy1 = std::min(scr_y1 + 2, vp_bot - 2);
       if (hy1 - hy0 >= 16) {
         const int hw = std::max(80, ly.band_safe_span((hy0 + hy1) / 2, hy1 - hy0, 20));
-        frame_hits().add_rect(ctx.cx - hw / 2, hy0, hw, hy1 - hy0,
-                              static_cast<uint16_t>(WidgetId::MUSIC_LYRIC_LINE_BASE + hit_slot),
-                              kHitTap | kHitFocusSlot, static_cast<int16_t>(i));
-        last_hit_y1 = hy1;
-        ++hit_slot;
+        const int hx0 = ctx.cx - hw / 2;
+        int hx1 = hx0 + hw - 1;
+        if (hy1 >= (tg.menu_cy - tg.menu_hit_r - 2) && hy0 <= (tg.menu_cy + tg.menu_hit_r + 2)) {
+          hx1 = std::min(hx1, tg.menu_cx - tg.menu_hit_r - 2);
+        }
+        const int eff_w = hx1 - hx0 + 1;
+        if (eff_w >= 40) {
+          frame_hits().add_rect(hx0, hy0, eff_w, hy1 - hy0,
+                                static_cast<uint16_t>(WidgetId::MUSIC_LYRIC_LINE_BASE + hit_slot),
+                                kHitTap | kHitFocusSlot, static_cast<int16_t>(i));
+          last_hit_y1 = hy1;
+          ++hit_slot;
+        }
       }
     }
   }
@@ -799,17 +843,19 @@ void render_music_track_root_view(Rgb565Surface &it, const UiFrameContext &ctx) 
                                      /*has_metadata_scrim=*/true, kArtDimMenu);
   render_page_header(it, ctx.cx, "TRACK", ctx.font_small);
 
-  const char *labels[3] = {
+  const char *labels[4] = {
       "Playback Queue",
       trk.is_speech ? "Episodes" : "Album Tracks",
       "Track Info",
+      "Lyrics",
   };
-  const char *icons[3] = {
+  const char *icons[4] = {
       "mdi:playlist-play",
       trk.is_speech ? "mdi:podcast" : "mdi:album",
       "mdi:information",
+      "mdi:script-text",
   };
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 4; ++i) {
     ui::list_row(it, ctx.cx, ly.peer_list_row_y(i), ly.list_card_w, ly.list_h,
                  labels[i], nullptr,
                  ui::chrome_card_bg_off(), ui::chrome_card_brd_off(),
@@ -834,7 +880,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
   render_music_art_or_wallpaper_base(it, ctx, /*has_controls_scrim=*/true,
                                      /*has_metadata_scrim=*/true, kArtDimMenu);
 
-  if (m.view == MusicView::AUDIO) {
+  if (m.view == MusicView::SPEAKERS) {
     if (m.drilldown == MusicDrilldown::SPEAKER_ACTIONS && !m.target_speaker_id.empty()) {
       render_page_header(it, ctx.cx, m.target_speaker_name.empty() ? "SPEAKER" : m.target_speaker_name,
                          ctx.font_small);
@@ -881,7 +927,8 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
 
     render_page_header(it, ctx.cx, "SPEAKERS", ctx.font_small);
     const int content_top = ly.hdr_y + dp_px(24);
-    const int vis_rows = std::clamp(ly.list_rows, 4, kMaxListSlots);
+    const int content_bot = ly.mode_bar_zone_top() - dp_px(8);
+    const int vis_rows = std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
     const int pg = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
     const int tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC);
     const bool has_pips = (pg > 1) || (pg < tot);
@@ -892,18 +939,21 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
       char lvl_buf[16] = "";
       if (slots[r].level >= 0) std::snprintf(lvl_buf, sizeof(lvl_buf), "%d%%", slots[r].level);
       const bool is_cur = slots[r].active || (!slots[r].id.empty() && slots[r].id == trk.speaker_entity);
-      render_slot_list_row(it, ctx, r, vis_rows, content_top, full_list_bot_limit,
+      render_slot_list_row(it, ctx, r, vis_rows, content_top, content_bot,
                            slots[r].name.c_str(), lvl_buf, is_cur,
                            /*has_leading_play=*/false, /*enable_long_press=*/false,
                            has_pips, /*register_hits=*/true);
       ++drawn;
     }
     if (drawn == 0) {
-      render_empty_state(it, ctx.cx, (content_top + full_list_bot_limit) / 2, "No speakers found",
+      render_empty_state(it, ctx.cx, (content_top + content_bot) / 2, "No speakers found",
                          ctx.font_small, ctx.col_slate);
     }
-    render_vertical_page_pips(it, pg > 1, pg < tot, ctx.col_bg, ctx.theme_primary);
-    render_back_button(it, ctx.cx, ctx.font_small, ly.back_y);
+    if (has_pips) {
+      render_vertical_page_pips(it, pg > 1, pg < tot, ctx.col_bg, ctx.theme_primary,
+                                ly.mode_bar_zone_top());
+    }
+    render_music_stadium_mode_bar(it, ctx);
     return;
   }
 
@@ -1164,7 +1214,8 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   const MusicNowPlayingGeom g = compute_music_now_playing_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
   if (show_metadata) {
     const int title_span = safe_span(g.title_y, 20);
@@ -1254,11 +1305,11 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
   const VolumeControlGeom g = compute_volume_control_geom(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      true, true);
+      true, true, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
   register_volume_control_hits(
       frame_hits(), g,
       VolumeControlWidgetIds{
-          WidgetId::MUSIC_SPEAKER_PICKER_BTN,
+          WidgetId::NONE,
           WidgetId::MUSIC_VOL_SLIDER,
           WidgetId::MUSIC_VOL_UP_STEP,
           WidgetId::MUSIC_VOL_DOWN_STEP,
@@ -1317,22 +1368,17 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
 
     const int spk_ic = std::clamp(dp_px(16), 14, 24);
     const int ic_gap = dp_px(6);
-    const int chev_gap = dp_px(6);
-    int chev_w = 0, cxo = 0, cb = 0, cth = 0;
-    if (ctx.font_small != nullptr) ctx.font_small->measure(">", &chev_w, &cxo, &cb, &cth);
-    const int name_max_w = std::max(40, g.spk_hdr_w - spk_ic - ic_gap - chev_gap - chev_w - dp_px(8));
+    const int name_max_w = std::max(40, g.hdr_max_w - spk_ic - ic_gap - dp_px(8));
     const std::string spk_fit = fit_text_to_width_font(trk.speaker_name, name_max_w, ctx.font_small);
     int tw = 0, txo = 0, tb = 0, th = 0;
     if (ctx.font_small != nullptr) ctx.font_small->measure(spk_fit.c_str(), &tw, &txo, &tb, &th);
-    const int tot_w = spk_ic + ic_gap + tw + chev_gap + chev_w;
+    const int tot_w = spk_ic + ic_gap + tw;
     const int sx0 = g.cx - tot_w / 2;
     const UiColor hdr_ic_c = ms.is_local ? ctx.col_slate : ctx.theme_secondary;
     render_mdi_icon(it, ms.is_local ? "mdi:speaker" : "mdi:speaker-wireless",
                     sx0 + spk_ic / 2, g.hdr_title_y, spk_ic, hdr_ic_c, true);
     ui::shadow_print(it, sx0 + spk_ic + ic_gap, g.hdr_title_y, ctx.font_small, ctx.col_white,
                      TextAlign::CENTER_LEFT, spk_fit.c_str(), true);
-    ui::shadow_print(it, sx0 + spk_ic + ic_gap + tw + chev_gap, g.hdr_title_y, ctx.font_small,
-                     ctx.theme_secondary, TextAlign::CENTER_LEFT, ">", true);
   }
 
   char pct_buf[24];
@@ -1399,7 +1445,7 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
 void music_volume_dirty_band(int &out_y0, int &out_y1) noexcept {
   const VolumeControlGeom g = compute_volume_control_geom(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      true, true);
+      true, true, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
   compute_volume_control_dirty_band(g, layout().base.scale_milli, out_y0, out_y1);
 }
 
@@ -1421,11 +1467,10 @@ void render_music_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       render_music_lyrics_view(it, ctx);
       return;
     case MusicView::AUDIO:
-      if (m.drilldown == MusicDrilldown::NONE) {
-        render_audio_peer_tab(it, ctx);
-      } else {
-        render_music_browse_views(it, ctx);
-      }
+      render_audio_peer_tab(it, ctx);
+      return;
+    case MusicView::SPEAKERS:
+      render_music_browse_views(it, ctx);
       return;
     case MusicView::TRACK:
       if (m.drilldown == MusicDrilldown::NONE) {

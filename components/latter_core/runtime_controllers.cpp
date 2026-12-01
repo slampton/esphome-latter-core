@@ -166,6 +166,7 @@ MusicAutoOpenResult try_auto_open_music_on_playback_start(
       lyr.scroll_px = 0;
       lyr.target_scroll_px = 0;
       lyr.scroll_anim_start_ms = 0U;
+      lyr.manual_override_until_ms = 0U;
       res.fetch_music_lyrics = true;
     }
   }
@@ -589,16 +590,27 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       const bool is_speech = is_speech_media_type(ms.media_type);
       const std::string cur_key = build_music_track_key(ms.title, ms.artist);
       if (r.music.view == MusicView::LYRICS) {
-        if (is_speech && r.music.lyrics_auto_managed &&
-            prefs.music_auto_open_enum() == MusicAutoOpenMode::Lyrics) {
-          r.music.view = MusicView::NOW_PLAYING;
-          r.music.lyrics_auto_fallback = true;
-          r.music.sync_carousel_for_view();
-          eff.mark_dirty_full = true;
+        if (is_speech) {
+          auto &lyr = r.music.lyrics;
+          lyr.track_key = cur_key;
+          lyr.loading = false;
+          lyr.lines.clear();
+          lyr.active_line_idx = -1;
+          lyr.scroll_px = 0;
+          lyr.target_scroll_px = 0;
+          lyr.scroll_anim_start_ms = 0U;
+          lyr.manual_override_until_ms = 0U;
+          if (r.music.lyrics_auto_managed &&
+              prefs.music_auto_open_enum() == MusicAutoOpenMode::Lyrics) {
+            r.music.view = MusicView::NOW_PLAYING;
+            r.music.lyrics_auto_fallback = true;
+            r.music.sync_carousel_for_view();
+            eff.mark_dirty_full = true;
+          }
           if (r.nav.display_power_state == 0) {
             eff.schedule_disp_update = true;
           }
-        } else if (!is_speech && r.music.lyrics.track_key == cur_key && !r.music.lyrics.loading) {
+        } else if (r.music.lyrics.track_key == cur_key && !r.music.lyrics.loading) {
           if (r.music.lyrics.lines.empty() && r.music.lyrics_auto_managed &&
               prefs.music_auto_open_enum() == MusicAutoOpenMode::Lyrics) {
             r.music.view = MusicView::NOW_PLAYING;
@@ -609,7 +621,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
               eff.schedule_disp_update = true;
             }
           }
-        } else if (r.nav.display_power_state == 0 && !is_speech) {
+        } else if (r.nav.display_power_state == 0) {
           auto &lyr = r.music.lyrics;
           lyr.track_key = cur_key;
           lyr.loading = true;
@@ -618,6 +630,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
           lyr.scroll_px = 0;
           lyr.target_scroll_px = 0;
           lyr.scroll_anim_start_ms = 0U;
+          lyr.manual_override_until_ms = 0U;
           eff.fetch_music_lyrics = true;
         }
       } else if (r.music.view == MusicView::NOW_PLAYING &&

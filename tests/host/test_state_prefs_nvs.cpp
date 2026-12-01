@@ -93,7 +93,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026113002") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026113003") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -233,7 +233,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
     latter_core::MusicView rv = latter_core::MusicView::NOW_PLAYING;
     latter_core::MusicDrilldown rd = latter_core::MusicDrilldown::NONE;
     LATTER_CHECK(latter_core::resolve_music_route_target(latter_core::RouteId::MUSIC_SPEAKERS, rv, rd) &&
-                 rv == latter_core::MusicView::AUDIO && rd == latter_core::MusicDrilldown::SPEAKER_PICKER);
+                 rv == latter_core::MusicView::SPEAKERS && rd == latter_core::MusicDrilldown::NONE);
     LATTER_CHECK(latter_core::resolve_music_route_target(latter_core::RouteId::MUSIC_QUEUE, rv, rd) &&
                  rv == latter_core::MusicView::TRACK && rd == latter_core::MusicDrilldown::TRACK_QUEUE);
     LATTER_CHECK(latter_core::resolve_music_route_target(latter_core::RouteId::MUSIC_ALBUM_TRACKS, rv, rd) &&
