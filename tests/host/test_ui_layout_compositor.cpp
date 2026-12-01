@@ -2643,6 +2643,228 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   dirty_band() = DirtyBandTracker{};
 }
 
+void test_screensaver_and_clock_minute_rollover() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. DirtyBandTracker::begin_frame screensaver over Home Main promotes minute rollovers to full screen.
+  {
+    auto &db = dirty_band();
+    db = DirtyBandTracker{};
+    const int home_sub = compute_subpage_id(PageId::HOME, HomeSubpage::MAIN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    constexpr uint32_t kSsSig = (1U << 3);
+    constexpr int kHomeBandY1 = 160;
+    constexpr int kMin55 = 21 * 60 + 55;
+    constexpr int kMin56 = 21 * 60 + 56;
+    constexpr int kMin57 = 21 * 60 + 57;
+    constexpr int kMin58 = 21 * 60 + 58;
+
+    LATTER_CHECK(db.begin_frame(PageId::HOME, home_sub, kSsSig, false, kMin55, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_full() && db.band_y0() == 0 && db.band_y1() == SCREEN_H - 1);
+
+    LATTER_CHECK(!db.begin_frame(PageId::HOME, home_sub, kSsSig, false, kMin55, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_idle_skip());
+
+    LATTER_CHECK(db.begin_frame(PageId::HOME, home_sub, kSsSig, false, kMin56, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_full() && db.band_y0() == 0 && db.band_y1() == SCREEN_H - 1);
+
+    // Pending band + minute rollover under screensaver over Home Main promotes to full screen.
+    mark_dirty_band(10, 40);
+    LATTER_CHECK(db.begin_frame(PageId::HOME, home_sub, kSsSig, false, kMin57, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_full() && db.band_y0() == 0 && db.band_y1() == SCREEN_H - 1);
+
+    // Pending band + minute rollover under screensaver over Music also promotes to full screen.
+    LATTER_CHECK(db.begin_frame(PageId::MUSIC, 0, kSsSig, false, kMin57, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_full());
+    mark_dirty_band(10, 40);
+    LATTER_CHECK(db.begin_frame(PageId::MUSIC, 0, kSsSig, false, kMin58, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_full() && db.band_y0() == 0 && db.band_y1() == SCREEN_H - 1);
+
+    // 2. Active Home Main (overlay_sig == 0U) keeps the localized [0 .. home_clock_band_y1] dirty band.
+    db = DirtyBandTracker{};
+    int exp_y0 = 0, exp_y1 = 0;
+    DirtyBandTracker::align_band(0, kHomeBandY1, SCREEN_H, exp_y0, exp_y1);
+    LATTER_CHECK(db.begin_frame(PageId::HOME, home_sub, 0U, false, kMin55, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_full());
+    LATTER_CHECK(db.begin_frame(PageId::HOME, home_sub, 0U, false, kMin56, 1U, kHomeBandY1, false));
+    LATTER_CHECK(!db.is_full() && db.band_y0() == exp_y0 && db.band_y1() == exp_y1);
+
+    // 3. Standalone Clock (PageId::CLOCK == 0) with live_sec_active == false updates full screen on minute rollover.
+    db = DirtyBandTracker{};
+    LATTER_CHECK(db.begin_frame(PageId::CLOCK, 0, 0U, false, kMin55, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_full());
+    LATTER_CHECK(!db.begin_frame(PageId::CLOCK, 0, 0U, false, kMin55, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_idle_skip());
+    LATTER_CHECK(db.begin_frame(PageId::CLOCK, 0, 0U, false, kMin56, 1U, kHomeBandY1, false));
+    LATTER_CHECK(db.is_full() && db.band_y0() == 0 && db.band_y1() == SCREEN_H - 1);
+  }
+
+  // 4. End-to-end prepare_frame_plan + render_composed_frame pixel parity on Ambient Clock & Photo Frame.
+  {
+    reset_runtime_state();
+    persisted_prefs() = PersistedDevicePrefs{};
+    area_ctx_state() = AreaContextState{};
+    weather_state() = WeatherState{};
+    dirty_band() = DirtyBandTracker{};
+
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    auto &ws = weather_state();
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.home_subpage = HomeSubpage::MAIN;
+    rs.nav.display_power_state = 1;
+    rs.hw_usb_connected = true;
+    rs.timers.slots[0].running = true;
+    rs.timers.slots[0].remaining_sec = 45;
+    prefs.weather_background = true;
+    prefs.screensaver_style = 0U;  // "Ambient Clock"
+    ws.temperature = 64.0f;
+    ws.condition = "rainy";
+    ws.sun_state = "below_horizon";
+
+    std::vector<uint16_t> rolled_pixels;
+    {
+      HostSurfaceFixture fx{};
+      fx.fill(0U);
+      fx.ctx.panel_is_on = true;
+      fx.ctx.now.year = 2026;
+      fx.ctx.now.month = 11;
+      fx.ctx.now.day_of_month = 30;
+      fx.ctx.now.day_of_week = 2;
+      fx.ctx.now.day_of_year = 334;
+      fx.ctx.now.hour = 21;
+      fx.ctx.now.minute = 55;
+      fx.ctx.now.second = 0;
+      fx.ctx.now.timestamp = 1796104500LL;
+      fx.ctx.now_ms = 100000U;
+      populate_frame_context_state(fx.ctx);
+
+      FrameRenderPlan plan{};
+      LATTER_CHECK(prepare_frame_plan(fx.ctx, plan));
+      LATTER_CHECK(dirty_band().is_full() && plan.band_y0 == 0 && plan.band_y1 == SCREEN_H - 1);
+      set_clip_y_band(plan.band_y0, plan.band_y1);
+      frame_base_begin();
+      render_composed_frame(fx.surf, fx.ctx, plan);
+      reset_clip_y_band();
+
+      // Same minute with active rainy weather + running timer on underlying Home must idle-skip cleanly.
+      fx.ctx.now_ms += 1000U;
+      fx.ctx.now.second = 1;
+      fx.ctx.now.timestamp += 1;
+      rs.timers.slots[0].remaining_sec = 44;
+      populate_frame_context_state(fx.ctx);
+      LATTER_CHECK(!prepare_frame_plan(fx.ctx, plan));
+      LATTER_CHECK(!dirty_band().has_pending_band);
+
+      // Underlying Clock (with seconds enabled) and Time Clock must not leak 1 Hz redraws into screensaver.
+      rs.nav.gui_page = PageId::CLOCK;
+      prefs.show_clock_seconds = true;
+      LATTER_CHECK(!compute_live_sec_active(fx.ctx));
+      rs.nav.gui_page = PageId::TIME;
+      rs.nav.time_subpage = TimeSubpage::CLOCK;
+      LATTER_CHECK(!compute_live_sec_active(fx.ctx));
+      rs.nav.gui_page = PageId::HOME;
+      rs.nav.home_subpage = HomeSubpage::MAIN;
+
+      // Minute rollover 21:55 -> 21:56 must plan full screen and overwrite cleanly without top-edge distortion.
+      fx.ctx.now_ms += 59000U;
+      fx.ctx.now.minute = 56;
+      fx.ctx.now.second = 0;
+      fx.ctx.now.timestamp += 59;
+      populate_frame_context_state(fx.ctx);
+      LATTER_CHECK(prepare_frame_plan(fx.ctx, plan));
+      LATTER_CHECK(dirty_band().is_full() && plan.band_y0 == 0 && plan.band_y1 == SCREEN_H - 1);
+      set_clip_y_band(plan.band_y0, plan.band_y1);
+      frame_base_begin();
+      render_composed_frame(fx.surf, fx.ctx, plan);
+      reset_clip_y_band();
+
+      rolled_pixels = fx.pixels;
+    }
+
+    // Compare against a clean full-screen 21:56 render from a zeroed framebuffer.
+    {
+      HostSurfaceFixture ref{};
+      ref.fill(0U);
+      ref.ctx.panel_is_on = true;
+      ref.ctx.now.year = 2026;
+      ref.ctx.now.month = 11;
+      ref.ctx.now.day_of_month = 30;
+      ref.ctx.now.day_of_week = 2;
+      ref.ctx.now.day_of_year = 334;
+      ref.ctx.now.hour = 21;
+      ref.ctx.now.minute = 56;
+      ref.ctx.now.second = 0;
+      ref.ctx.now.timestamp = 1796104560LL;
+      ref.ctx.now_ms = 160000U;
+      populate_frame_context_state(ref.ctx);
+      dirty_band() = DirtyBandTracker{};
+      FrameRenderPlan ref_plan{};
+      LATTER_CHECK(prepare_frame_plan(ref.ctx, ref_plan));
+      LATTER_CHECK(dirty_band().is_full() && ref_plan.band_y0 == 0 && ref_plan.band_y1 == SCREEN_H - 1);
+      set_clip_y_band(ref_plan.band_y0, ref_plan.band_y1);
+      frame_base_begin();
+      render_composed_frame(ref.surf, ref.ctx, ref_plan);
+      reset_clip_y_band();
+      LATTER_CHECK(rolled_pixels == ref.pixels);
+    }
+
+    // Photo Frame with clock enabled updates full screen on minute rollover; with clock disabled idle-skips.
+    {
+      HostSurfaceFixture pf{};
+      std::vector<uint16_t> photo_art(16U * 16U, encode_hw_rgb565(UiColor{40, 80, 120}));
+      prefs.screensaver_style = 1U;  // "Photo Frame"
+      prefs.screensaver_photo_clock = true;
+      area_ctx_state().screensaver_photo_url = "http://ha.local/p.jpg";
+      pf.ctx.panel_is_on = true;
+      pf.ctx.screensaver_photo_art = ArtImageView{photo_art.data(), 16, 16};
+      pf.ctx.now.year = 2026;
+      pf.ctx.now.month = 11;
+      pf.ctx.now.day_of_month = 30;
+      pf.ctx.now.day_of_week = 2;
+      pf.ctx.now.day_of_year = 334;
+      pf.ctx.now.hour = 21;
+      pf.ctx.now.minute = 55;
+      pf.ctx.now.second = 0;
+      pf.ctx.now.timestamp = 1796104500LL;
+      pf.ctx.now_ms = 200000U;
+      populate_frame_context_state(pf.ctx);
+      dirty_band() = DirtyBandTracker{};
+
+      FrameRenderPlan plan{};
+      LATTER_CHECK(prepare_frame_plan(pf.ctx, plan));
+      LATTER_CHECK(dirty_band().is_full());
+
+      pf.ctx.now_ms += 1000U;
+      pf.ctx.now.second = 1;
+      populate_frame_context_state(pf.ctx);
+      LATTER_CHECK(!prepare_frame_plan(pf.ctx, plan));
+
+      pf.ctx.now_ms += 59000U;
+      pf.ctx.now.minute = 56;
+      pf.ctx.now.second = 0;
+      populate_frame_context_state(pf.ctx);
+      LATTER_CHECK(prepare_frame_plan(pf.ctx, plan));
+      LATTER_CHECK(dirty_band().is_full() && plan.band_y0 == 0 && plan.band_y1 == SCREEN_H - 1);
+
+      prefs.screensaver_photo_clock = false;
+      populate_frame_context_state(pf.ctx);
+      LATTER_CHECK(prepare_frame_plan(pf.ctx, plan));  // state_changed redraws once to hide clock
+      pf.ctx.now_ms += 60000U;
+      pf.ctx.now.minute = 57;
+      populate_frame_context_state(pf.ctx);
+      LATTER_CHECK(!prepare_frame_plan(pf.ctx, plan));  // minute rollover idle-skips when photo clock is off
+    }
+
+    reset_runtime_state();
+    persisted_prefs() = PersistedDevicePrefs{};
+    area_ctx_state() = AreaContextState{};
+    weather_state() = WeatherState{};
+    touch_gesture() = TouchGestureState{};
+    dirty_band() = DirtyBandTracker{};
+  }
+}
+
 }  // namespace
 
 void run_ui_layout_compositor_tests() {
@@ -2660,6 +2882,7 @@ void run_ui_layout_compositor_tests() {
   test_horizontal_slider_dirty_bands();
   test_remote_mode_bar_and_shared_geoms_m2();
   test_remote_compositor_invalidation_and_5s_auto_return();
+  test_screensaver_and_clock_minute_rollover();
 }
 
 }  // namespace latter_test

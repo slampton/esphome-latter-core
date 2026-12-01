@@ -418,6 +418,65 @@ inline void register_music_lyrics_transport_hits(
                 WidgetId::MUSIC_NEXT_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
 }
 
+// Floating "+" Add Event FAB geometry for PageId::CALENDAR (D-100).
+// Always placed bottom-right strictly above the in-app mode bar on every panel geometry,
+// with 8-point bezel containment and a >= 7.0 mm padded circular hit target.
+struct CalendarAddFabGeom {
+  int cx{0};
+  int cy{0};
+  int vis_r{22};
+  int hit_r{34};
+  int hit_pad{12};
+};
+
+inline constexpr CalendarAddFabGeom compute_calendar_add_fab_geom(
+    int w, int h, bool round, bool wearable, int ppi,
+    int corner_r = -1, int view_scale_pct = 0,
+    int is_stationary_override = -1) noexcept {
+  CalendarAddFabGeom g{};
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
+  const int s = ly.scale_milli;
+  const int min_hit = mm_to_px_for(kHitFloorPrimaryMm, ppi);
+  const int min_hit_r = (min_hit + 1) / 2;
+
+  g.vis_r = std::clamp(dp_px_for(22, s), 18, 34);
+  g.hit_r = std::max(g.vis_r, min_hit_r);
+  g.hit_pad = std::max(0, g.hit_r - g.vis_r);
+
+  const int mode_bar_pad = std::max(dp_px_for(8, s), ly.dock_hit_r - ly.dock_r);
+  const int mb_hit_top = std::min(ly.app_dock_y - ly.dock_r - mode_bar_pad,
+                                  ly.app_dock_y - ly.dock_r - dp_px_for(12, s));
+  g.cy = mb_hit_top - g.hit_r - std::max(2, dp_px_for(4, s));
+
+  auto chk_circle_bezel = [&](int cx, int cy, int r, int margin) constexpr -> bool {
+    const int rad = std::max(1, r);
+    const int diag = (rad * 707) / 1000;
+    if (!is_inside_bezel_for(cx, cy, w, h, round, wearable, margin + 1, ly.corner_r)) return false;
+    const int pts[8][2] = {
+        {cx - rad, cy}, {cx + rad, cy},
+        {cx, cy - rad}, {cx, cy + rad},
+        {cx - diag, cy - diag}, {cx + diag, cy - diag},
+        {cx - diag, cy + diag}, {cx + diag, cy + diag},
+    };
+    for (int k = 0; k < 8; ++k) {
+      if (!is_inside_bezel_for(pts[k][0], pts[k][1], w, h, round, wearable, margin, ly.corner_r)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const int margin = std::max(10, dp_px_for(12, s));
+  const int span_a = band_safe_span_for(
+      g.cy, 2 * g.vis_r, w, h, round, wearable, margin, ly.corner_r);
+  g.cx = (w / 2) + (span_a / 2) - g.vis_r;
+  while (g.cx > w / 2 && !chk_circle_bezel(g.cx, g.cy, g.vis_r, 4)) {
+    --g.cx;
+  }
+  return g;
+}
+
 inline void register_music_lyrics_menu_btn_hit(
     FrameHitTable &ht, const MusicLyricsTransportGeom &g) {
   ht.add_circle(g.menu_cx, g.menu_cy, g.menu_vis_r,

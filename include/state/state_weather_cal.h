@@ -66,6 +66,7 @@ struct CalendarUiState {
   int subpage = CalendarSubpage::OVERVIEW;
   int drilldown = CalDrilldown::NONE;
   int32_t selected_ymd = 0;  // YYYYMMDD (0 = seed from current local date)
+  int32_t last_today_ymd = 0;  // Tracks last valid local today for cold-boot & midnight rollover
   int overview_page = 0;
   int day_page = 0;
   int week_page = 0;
@@ -87,6 +88,34 @@ struct CalendarUiState {
   bool draft_all_day = false;
   uint8_t draft_time_field = 0;  // 0 = Start focused, 1 = End focused
 };
+
+// Synchronizes Calendar selected_ymd/draft_ymd with valid local time across cold-boot NTP sync
+// (20260101 -> real today) and midnight rollover (previous today -> new today) without clobbering
+// an explicitly browsed date or an open Add Event composer draft.
+inline void sync_calendar_today_anchor(CalendarUiState &cal,
+                                       int32_t today_ymd,
+                                       bool time_ok) noexcept {
+  if (!time_ok) {
+    if (cal.selected_ymd <= 0) cal.selected_ymd = today_ymd;
+    if (cal.draft_ymd <= 0) cal.draft_ymd = today_ymd;
+    return;
+  }
+  if (cal.last_today_ymd != today_ymd) {
+    if (cal.selected_ymd <= 0 || cal.selected_ymd == 20260101 ||
+        (cal.last_today_ymd > 0 && cal.selected_ymd == cal.last_today_ymd)) {
+      cal.selected_ymd = today_ymd;
+    }
+    const bool composer_open =
+        (cal.drilldown == CalDrilldown::ADD_STEP1 || cal.drilldown == CalDrilldown::ADD_STEP2);
+    if (cal.draft_ymd <= 0 || cal.draft_ymd == 20260101 ||
+        (!composer_open && cal.last_today_ymd > 0 && cal.draft_ymd == cal.last_today_ymd)) {
+      cal.draft_ymd = today_ymd;
+    }
+    cal.last_today_ymd = today_ymd;
+  }
+  if (cal.selected_ymd <= 0) cal.selected_ymd = today_ymd;
+  if (cal.draft_ymd <= 0) cal.draft_ymd = today_ymd;
+}
 
 
 inline constexpr const char *normalize_weather_temp_unit(std::string_view sv) noexcept {
@@ -254,8 +283,9 @@ inline int32_t parse_ymd_iso(std::string_view sv) noexcept {
 
 inline constexpr int kMaxCalendarSources = 8;
 inline constexpr int kMaxCalendarLocations = 12;
-inline constexpr int kMaxCalendarWindowEvents = 64;
+inline constexpr int kMaxCalendarWindowEvents = 128;
 inline constexpr int kMaxCalendarSummaryPreviewEvents = 5;
+inline constexpr uint32_t kCalendarLoadingTimeoutMs = 10000U;
 
 inline constexpr const char *const kCalTitlePresets[10] = {
     "Reminder", "Meeting", "Appointment", "Errand", "Dinner",
@@ -331,6 +361,7 @@ struct CalendarWindowStore {
   int32_t window_end_ymd = 0;
   int count = 0;
   bool loading = false;
+  uint32_t loading_started_ms = 0;
   CalendarWindowEvent events[kMaxCalendarWindowEvents]{};
 
   int last_applied_req_id = 0;
@@ -353,6 +384,7 @@ struct CalendarWindowStore {
     window_end_ymd = 0;
     count = 0;
     loading = false;
+    loading_started_ms = 0;
     for (auto &ev : events) {
       ev.reset_in_place();
     }
@@ -373,6 +405,14 @@ struct CalendarWindowStore {
   friend CalendarWindowStore &calendar_window_store() noexcept;
 };
 
+inline bool is_calendar_window_loading_active(const CalendarWindowStore &store,
+                                              uint32_t now_ms) noexcept {
+  if (!store.loading) return false;
+  if (store.loading_started_ms == 0U) return true;
+  return (now_ms >= store.loading_started_ms) &&
+         ((now_ms - store.loading_started_ms) < kCalendarLoadingTimeoutMs);
+}
+
 static_assert(std::is_standard_layout_v<CalendarWindowStore>,
               "CalendarWindowStore must remain standard-layout for PSRAM calloc.");
 static_assert(!std::is_default_constructible_v<CalendarWindowStore> &&
@@ -380,7 +420,7 @@ static_assert(!std::is_default_constructible_v<CalendarWindowStore> &&
                   !std::is_copy_assignable_v<CalendarWindowStore> &&
                   !std::is_move_constructible_v<CalendarWindowStore> &&
                   !std::is_move_assignable_v<CalendarWindowStore>,
-              "CalendarWindowStore (~51 KB) must never be constructed on the stack or copied by value.");
+              "CalendarWindowStore (~102 KB) must never be constructed on the stack or copied by value.");
 
 inline CalendarWindowStore &calendar_window_store() noexcept {
 #if LATTER_HAS_SPIRAM_ALLOC

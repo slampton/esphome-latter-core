@@ -183,6 +183,7 @@ void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs
     rs.cal.day_page = 0;
     rs.cal.week_page = 0;
     rs.cal.picker_page = 0;
+    mode_bar_anim().snap(0, rs.cal.subpage);
     ensure_calendar_window_for_ymd(today_ymd, prefs,
                                    calendar_window_store().window_start_ymd == 0);
   } else if (chosen_app == PageId::MUSIC) {
@@ -349,9 +350,11 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
     case RouteId::CALENDAR_MONTH:
       TouchGestureEngine::launch_dock_app_(PageId::CALENDAR, rs, rt, now_ms);
       save_origin();
-      if (route_id == RouteId::CALENDAR_DAY) rs.cal.subpage = CalendarSubpage::DAY;
+      if (route_id == RouteId::CALENDAR_OVERVIEW) rs.cal.subpage = CalendarSubpage::OVERVIEW;
+      else if (route_id == RouteId::CALENDAR_DAY) rs.cal.subpage = CalendarSubpage::DAY;
       else if (route_id == RouteId::CALENDAR_WEEK) rs.cal.subpage = CalendarSubpage::WEEK;
       else if (route_id == RouteId::CALENDAR_MONTH) rs.cal.subpage = CalendarSubpage::MONTH;
+      mode_bar_anim().snap(0, rs.cal.subpage);
       return;
 
     case RouteId::APP_CLOCK:

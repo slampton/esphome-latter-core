@@ -305,16 +305,22 @@ script:
             }
           };
           static int8_t ss_anim_on = -1;
+          static int8_t ss_static_on = -1;
           const std::string_view eff_ss_style = latter_core::effective_screensaver_style_cstr(prefs, rs, now_p);
           const bool want_ss_anim = (rs.nav.display_power_state == 1) &&
                                     !eff_ss_style.empty() &&
                                     (eff_ss_style != "Ambient Clock") &&
                                     (eff_ss_style != "Photo Frame");
           gate(id(screensaver_anim_tick), want_ss_anim, ss_anim_on);
-          if (!want_ss_anim && rs.nav.display_power_state == 1) {
+          const bool want_ss_static = !want_ss_anim && (rs.nav.display_power_state == 1);
+          if (want_ss_static) {
+            const bool was_suppressed = latter_core::anim_poller_suppressed();
             latter_ui::sync_disp_poller_for_anim(&id(disp1), false);
-            id(disp1).start_poller();
+            if (ss_static_on != 1 && !was_suppressed) {
+              id(disp1).start_poller();
+            }
           }
+          ss_static_on = want_ss_static ? 1 : 0;
           // ui_anim_tick (20 ms) self-stops when no active animation is running; stop immediately when
           // leaving active display (unless VA is busy) and start whenever VA or active-screen animation needs it.
           if (va_busy || sc_va_preview_p) {

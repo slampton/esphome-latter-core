@@ -795,10 +795,22 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       eff.schedule_disp_update = true;
     }
   } else if (sv_dom == "calendar_agenda") {
+    const bool meta_changed =
+        !prev_calendars_meta_.empty() && (calendar_state().calendars_meta != prev_calendars_meta_);
+    prev_calendars_meta_ = calendar_state().calendars_meta;
+    if (meta_changed) {
+      r.cal.draft_cal_idx = 0U;
+      if (r.nav.gui_page != PageId::CALENDAR) {
+        calendar_window_store().window_start_ymd = 0;
+      }
+    }
     if (!r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
         (r.nav.gui_page == 1 || r.nav.gui_page == PageId::CALENDAR)) {
       if (r.nav.gui_page == 1 && r.nav.home_subpage == 0) {
         eff.ensure_anim_poller = true;
+      }
+      if (r.nav.gui_page == PageId::CALENDAR && meta_changed) {
+        eff.mark_dirty_full = true;
       }
       eff.schedule_disp_update = true;
     }

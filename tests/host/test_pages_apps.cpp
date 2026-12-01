@@ -281,8 +281,116 @@ void test_calendar_app_d058() {
   rt.cal.drilldown = CalDrilldown::ADD_STEP1;
   start_calendar_dictation(1U, 5000U, rt);
   LATTER_CHECK(cal_dictation_active(rt));
+  LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::CALENDAR, false));
   LATTER_CHECK(finish_calendar_dictation("  dentist appointment. ", 5800U, rt));
   LATTER_CHECK(rt.cal.draft_title == "Dentist appointment");
+
+  // Alert preemption cancels active calendar dictation cleanly (D-100).
+  start_calendar_dictation(2U, 6000U, rt);
+  LATTER_CHECK(cal_dictation_active(rt));
+  (void)preempt_va_for_alert_state(6500U, true);
+  LATTER_CHECK(!cal_dictation_active(rt));
+
+  // 128-event PSRAM window across 11 chunks of 12 events (D-100).
+  static_assert(kMaxCalendarWindowEvents == 128);
+  reset_calendar_window_store();
+  constexpr int kChunkSize = 12;
+  constexpr int kTotalEv = 128;
+  constexpr int kNumChunks = (kTotalEv + kChunkSize - 1) / kChunkSize;
+  for (int ci = 0; ci < kNumChunks; ++ci) {
+    std::string chunk;
+    const int base = ci * kChunkSize;
+    const int end = std::min(kTotalEv, base + kChunkSize);
+    for (int ei = base; ei < end; ++ei) {
+      if (ei > base) chunk.push_back(kProtocolRecordSep);
+      const std::string uid = "u" + std::to_string(ei);
+      const std::string ttl = "Event " + std::to_string(ei);
+      chunk += make_ev_rec("2026-11-21", "2026-11-21", 480 + (ei % 12) * 30, 510 + (ei % 12) * 30,
+                           0, ei % 2, uid.c_str(), "", ttl.c_str(), "", "");
+    }
+    const bool committed = apply_calendar_view_action(20, ci, kNumChunks, "2026-10-15", "2027-01-20", chunk);
+    LATTER_CHECK(committed == (ci + 1 == kNumChunks));
+  }
+  LATTER_CHECK(store.count == kMaxCalendarWindowEvents);
+  LATTER_CHECK(!store.loading && store.loading_started_ms == 0U);
+
+  // Summary preview parses relative dates, weekdays, month/day, and HH:MM cleanly.
+  CalendarWindowEvent prev_buf[kMaxCalendarSummaryPreviewEvents]{};
+  const std::string summary_sample =
+      std::string("TODAY 14:30|Standup|HQ|0") + kProtocolRecordSep +
+      "TOM ALL DAY|Offsite||1" + kProtocolRecordSep +
+      "FRI 09:15|Review||0" + kProtocolRecordSep +
+      "DEC 05 18:00|Dinner|Downtown|0";
+  // 2026-11-17 is Tuesday (wd=2); FRI (wd=5) is +3 days -> 2026-11-20.
+  const int pcnt = populate_calendar_summary_preview(summary_sample, 20261117, prev_buf, kMaxCalendarSummaryPreviewEvents);
+  LATTER_CHECK(pcnt == 4);
+  LATTER_CHECK(prev_buf[0].start_ymd == 20261117 && prev_buf[0].start_min == 14 * 60 + 30 && prev_buf[0].all_day == 0U);
+  LATTER_CHECK(prev_buf[1].start_ymd == 20261118 && prev_buf[1].all_day == 1U && prev_buf[1].start_min == -1);
+  LATTER_CHECK(prev_buf[2].start_ymd == 20261120 && prev_buf[2].start_min == 9 * 60 + 15);
+  LATTER_CHECK(prev_buf[3].start_ymd == 20261205 && prev_buf[3].start_min == 18 * 60);
+
+  // sync_calendar_today_anchor handles cold-boot NTP sync, midnight rollover, and explicit browse preservation.
+  CalendarUiState anchor_cal{};
+  sync_calendar_today_anchor(anchor_cal, 20260101, false);
+  LATTER_CHECK(anchor_cal.selected_ymd == 20260101 && anchor_cal.last_today_ymd == 0);
+  sync_calendar_today_anchor(anchor_cal, 20261117, true);
+  LATTER_CHECK(anchor_cal.selected_ymd == 20261117 && anchor_cal.draft_ymd == 20261117 && anchor_cal.last_today_ymd == 20261117);
+  // Midnight rollover advances when anchored on yesterday.
+  sync_calendar_today_anchor(anchor_cal, 20261118, true);
+  LATTER_CHECK(anchor_cal.selected_ymd == 20261118 && anchor_cal.draft_ymd == 20261118);
+  // Explicit user-browsed date + active composer draft are preserved across midnight.
+  anchor_cal.selected_ymd = 20261225;
+  anchor_cal.drilldown = CalDrilldown::ADD_STEP1;
+  anchor_cal.draft_ymd = 20261118;
+  sync_calendar_today_anchor(anchor_cal, 20261119, true);
+  LATTER_CHECK(anchor_cal.selected_ymd == 20261225 && anchor_cal.draft_ymd == 20261118);
+
+  // RouteId::CALENDAR_OVERVIEW overrides calendar_default_tab=Month, and read-only blocks CAL_ADD_BTN.
+  auto &prefs = persisted_prefs();
+  prefs.calendar_default_tab = static_cast<uint8_t>(CalendarDefaultTab::Month);
+  TouchGestureEngine engine;
+  auto &touch_rt = engine.runtime();
+  touch_rt.time_valid = true;
+  touch_rt.time_year = 2026;
+  touch_rt.time_month = 11;
+  touch_rt.time_day = 21;
+  touch_rt.time_hour = 23;
+  touch_rt.time_minute = 15;
+  LATTER_CHECK(engine.navigate_route("calendar:overview", 10000U));
+  LATTER_CHECK(rt.nav.gui_page == PageId::CALENDAR && rt.cal.subpage == CalendarSubpage::OVERVIEW);
+
+  // Composer fresh reset + 23:xx time clamp on CAL_ADD_BTN tap.
+  rt.cal.draft_title = "Stale Title";
+  rt.cal.draft_location = "Stale Place";
+  rt.cal.draft_rrule_idx = 3U;
+  rt.cal.draft_all_day = true;
+  frame_hits().clear();
+  frame_hits().add_circle(300, 300, 24, WidgetId::CAL_ADD_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+  engine.on_touch_down(300, 300, 11000U);
+  engine.on_touch_up(11050U);
+  LATTER_CHECK(rt.cal.drilldown == CalDrilldown::ADD_STEP1);
+  LATTER_CHECK(rt.cal.draft_title == "Reminder" && rt.cal.draft_location.empty());
+  LATTER_CHECK(rt.cal.draft_rrule_idx == 0U && !rt.cal.draft_all_day);
+  LATTER_CHECK(rt.cal.draft_start_min == 23 * 60 && rt.cal.draft_end_min == 24 * 60);
+
+  // Read-only calendars ignore CAL_ADD_BTN tap.
+  rt.cal.drilldown = CalDrilldown::NONE;
+  calendar_state().calendars_meta = "calendar.holidays|US Holidays|3|0|0";
+  frame_hits().clear();
+  frame_hits().add_circle(300, 300, 24, WidgetId::CAL_ADD_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+  engine.on_touch_down(300, 300, 12000U);
+  engine.on_touch_up(12050U);
+  LATTER_CHECK(rt.cal.drilldown == CalDrilldown::NONE);
+
+  // CHEVRON_DOWN clamps to filtered per-tab event count (0 events on selected day -> stays page 0).
+  rt.cal.subpage = CalendarSubpage::DAY;
+  rt.cal.selected_ymd = 20261230;
+  rt.cal.day_page = 0;
+  frame_hits().clear();
+  frame_hits().add_rect(320, 200, 40, 40, WidgetId::CHEVRON_DOWN, kHitTap | kHitFocusSlot);
+  engine.on_touch_down(340, 220, 13000U);
+  engine.on_touch_up(13050U);
+  LATTER_CHECK(rt.cal.day_page == 0);
 }
 
 void test_cameras_app_and_live_video_d066() {

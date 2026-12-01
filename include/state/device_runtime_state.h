@@ -1177,6 +1177,7 @@ class V3DomainReducer {
   bool prev_has_cameras_{false};
   std::string prev_cameras_summary_{};
   std::string prev_camera_stream_url_{};
+  std::string prev_calendars_meta_{};
   bool prev_dns_wallpaper_{false};
 };
 

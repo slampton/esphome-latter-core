@@ -920,6 +920,9 @@ bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept {
   audio_session().preempt_for_alert(now_ms);
   audio_session().set_paused_for_va(false, now_ms);
   va_display_restore().armed = false;
+  if (cal_dictation_active()) {
+    cancel_calendar_dictation("", now_ms);
+  }
   if (broadcast_dictation_active()) {
     cancel_broadcast_dictation("", now_ms);
   }

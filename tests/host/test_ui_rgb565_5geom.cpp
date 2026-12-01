@@ -779,12 +779,80 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   render_page_full_and_check(fix, PageId::PINNED, "PageId::PINNED");
   verify_scissor_band_isolation(fix, PageId::PINNED, 110, 269);
 
-  // 12. PageId::CALENDAR (Overview, Day, Week, Month, Detail, Add Step 1)
-  for (int sub : {CalendarSubpage::OVERVIEW, CalendarSubpage::DAY,
-                  CalendarSubpage::WEEK, CalendarSubpage::MONTH}) {
-    rs.cal.subpage = sub;
+  // 12. PageId::CALENDAR (Overview, Day, Week, Month, Detail, Add Step 1 & 2, D-100 floating + FAB)
+  {
+    const auto &ly_cal = layout();
+    const std::string saved_cal_meta = calendar_state().calendars_meta;
+    // Populate 9 events on today + upcoming days to exercise multi-page chevrons & Wide Week "+N more".
+    std::string bulk_ev;
+    for (int i = 0; i < 9; ++i) {
+      if (i > 0) bulk_ev.push_back(kProtocolRecordSep);
+      bulk_ev += "2026-11-21\x1f" "2026-11-21\x1f" + std::to_string(540 + i * 30) + "\x1f" +
+                 std::to_string(570 + i * 30) + "\x1f" "0\x1f" "0\x1f" "u" + std::to_string(i) +
+                 "\x1f\x1f" "Standup " + std::to_string(i + 1) + "\x1f" "Main\x1f" "Notes";
+    }
+    reset_calendar_window_store();
+    LATTER_CHECK(apply_calendar_view_action(2, 0, 1, "2026-11-01", "2026-12-31", bulk_ev));
+
+    for (int sub : {CalendarSubpage::OVERVIEW, CalendarSubpage::DAY,
+                    CalendarSubpage::WEEK, CalendarSubpage::MONTH}) {
+      rs.cal.subpage = sub;
+      rs.cal.selected_ymd = 20261121;
+      rs.cal.overview_page = 0;
+      rs.cal.day_page = 0;
+      rs.cal.week_page = 0;
+      rs.cal.drilldown = CalDrilldown::NONE;
+      render_page_full_and_check(fix, PageId::CALENDAR, "PageId::CALENDAR");
+
+      const auto &ht = frame_hits();
+      const HitRegion *prev_r = nullptr;
+      const HitRegion *next_r = nullptr;
+      const HitRegion *fab_r = nullptr;
+      for (uint8_t hi = 0; hi < ht.count; ++hi) {
+        const auto &r = ht.regions[hi];
+        if (r.widget_id == WidgetId::CAL_NAV_PREV) prev_r = &r;
+        else if (r.widget_id == WidgetId::CAL_NAV_NEXT) next_r = &r;
+        else if (r.widget_id == WidgetId::CAL_ADD_BTN) fab_r = &r;
+      }
+      LATTER_CHECK(prev_r != nullptr && next_r != nullptr && fab_r != nullptr);
+      // Symmetric subheader arrows around screen center.
+      LATTER_CHECK(std::abs(((prev_r->cx() + next_r->cx()) / 2) - (SCREEN_W / 2)) <= 1);
+      // Floating "+" FAB strictly bottom-right above the mode bar on every panel.
+      LATTER_CHECK(fab_r->cx() > (SCREEN_W / 2));
+      LATTER_CHECK((fab_r->y1 + static_cast<int>(fab_r->hit_pad)) < ly_cal.mode_bar_zone_top());
+      // Zero padded AABB overlap between FAB and CHEVRON_DOWN / underlying list/week/month hits.
+      const int fx0 = fab_r->x0 - static_cast<int>(fab_r->hit_pad);
+      const int fx1 = fab_r->x1 + static_cast<int>(fab_r->hit_pad);
+      const int fy0 = fab_r->y0 - static_cast<int>(fab_r->hit_pad);
+      const int fy1 = fab_r->y1 + static_cast<int>(fab_r->hit_pad);
+      for (uint8_t hi = 0; hi < ht.count; ++hi) {
+        const auto &r = ht.regions[hi];
+        if (r.widget_id == WidgetId::CAL_ADD_BTN) continue;
+        const bool check_ov =
+            (r.widget_id == WidgetId::CHEVRON_DOWN) ||
+            (r.widget_id >= WidgetId::CAL_EVENT_BASE && r.widget_id < WidgetId::CAL_EVENT_BASE + 5) ||
+            (r.widget_id >= WidgetId::CAL_WEEK_DAY_BASE && r.widget_id < WidgetId::CAL_WEEK_DAY_BASE + 7) ||
+            (r.widget_id >= WidgetId::CAL_MONTH_WEEK_BASE && r.widget_id < WidgetId::CAL_MONTH_WEEK_BASE + 6) ||
+            (r.widget_id >= WidgetId::CAL_MONTH_CELL_BASE && r.widget_id < WidgetId::CAL_MONTH_CELL_BASE + 42);
+        if (!check_ov) continue;
+        const int rx0 = r.x0 - static_cast<int>(r.hit_pad);
+        const int rx1 = r.x1 + static_cast<int>(r.hit_pad);
+        const int ry0 = r.y0 - static_cast<int>(r.hit_pad);
+        const int ry1 = r.y1 + static_cast<int>(r.hit_pad);
+        const bool ov = (rx0 <= fx1) && (fx0 <= rx1) && (ry0 <= fy1) && (fy0 <= ry1);
+        LATTER_CHECK(!ov);
+      }
+    }
+
+    // Read-only calendars hide CAL_ADD_BTN completely.
+    calendar_state().calendars_meta = "calendar.holidays|Holidays|3|0|0";
+    rs.cal.subpage = CalendarSubpage::OVERVIEW;
     rs.cal.drilldown = CalDrilldown::NONE;
-    render_page_full_and_check(fix, PageId::CALENDAR, "PageId::CALENDAR");
+    render_page_full_and_check(fix, PageId::CALENDAR, "PageId::CALENDAR_READONLY");
+    for (uint8_t hi = 0; hi < frame_hits().count; ++hi) {
+      LATTER_CHECK(frame_hits().regions[hi].widget_id != WidgetId::CAL_ADD_BTN);
+    }
+    calendar_state().calendars_meta = saved_cal_meta;
   }
   rs.cal.selected_ymd = 20261121;
   rs.cal.selected_event_idx = 0;

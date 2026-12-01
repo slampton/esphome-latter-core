@@ -24,6 +24,7 @@ inline constexpr bool should_va_takeover_preempt(bool va_active, bool has_status
   if (!va_active && !has_status_text) return false;
   if (intercom_turn && (gui_page == latter_core::PageId::CAMERAS ||
                         gui_page == latter_core::PageId::HOME_HUB ||
+                        gui_page == latter_core::PageId::CALENDAR ||
                         gui_page == latter_core::PageId::REMOTE ||
                         live_popup_active)) {
     return false;

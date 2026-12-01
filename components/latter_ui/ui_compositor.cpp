@@ -327,7 +327,7 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
     return true;
   }
 
-  const bool is_home_clock_sub = (page == 1) && ((subpage & 0xFF) == 0);
+  const bool is_home_clock_sub = (overlay_sig == 0U) && (page == 1) && ((subpage & 0xFF) == 0);
   if (has_pending_band) {
     int py0 = pending_y0;
     int py1 = pending_y1;
@@ -335,7 +335,7 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
       if (is_home_clock_sub) {
         py0 = 0;
         py1 = std::max(py1, home_clock_band_y1);
-      } else if (page != 2) {
+      } else if (overlay_sig != 0U || page != 2) {
         py0 = 0;
         py1 = SCREEN_H - 1;
       }
@@ -357,8 +357,11 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
       frame_hits().clear();
       return true;
     }
-    if ((page == 1 && (subpage & 0xFF) == 2) || page == 4 || page == 12 ||
-        (page == 10 && (subpage & 0x0F) == 2) || (overlay_sig == (1U << 3))) {
+    const bool page_shows_hhmm =
+        (overlay_sig == 0U) &&
+        (page == 0 || (page == 1 && (subpage & 0xFF) == 2) || page == 4 || page == 12 ||
+         (page == 10 && (subpage & 0x0F) == 2));
+    if (overlay_sig == (1U << 3) || page_shows_hhmm) {
       active_y0 = 0;
       active_y1 = SCREEN_H - 1;
       active_full = true;
@@ -753,7 +756,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     uint32_t cl_sig = 2166136261U;
     cl_sig = (cl_sig ^ calendar_state().rev) * 16777619U;
     cl_sig = (cl_sig ^ calendar_window_store().rev) * 16777619U;
-    cl_sig = (cl_sig ^ (calendar_window_store().loading ? 1U : 0U)) * 16777619U;
+    cl_sig = (cl_sig ^ (is_calendar_window_loading_active(calendar_window_store(), ctx.now_ms) ? 1U : 0U)) * 16777619U;
     cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.selected_ymd)) * 16777619U;
     cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.selected_event_idx + 2)) * 16777619U;
     cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.dictation_field)) * 16777619U;
@@ -765,7 +768,9 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_cal_idx)) * 16777619U;
     cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_rrule_idx)) * 16777619U;
     cl_sig = (cl_sig ^ static_cast<uint32_t>(prefs.calendar_lookahead_days)) * 16777619U;
+    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.nav.session_calendar_lookahead_days)) * 16777619U;
     cl_sig = (cl_sig ^ static_cast<uint32_t>(prefs.calendar_week_start)) * 16777619U;
+    cl_sig = (cl_sig ^ (prefs.is_24h_format ? 1U : 0U)) * 16777619U;
     const bool fb_vis = !rs.cal.feedback_text.empty() &&
                         (ctx.now_ms >= rs.cal.feedback_ms) &&
                         ((ctx.now_ms - rs.cal.feedback_ms) < 2400U);
@@ -956,7 +961,27 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   static int s_last_remote_vol_pct = -1;
   static bool s_has_remote_vol_pct = false;
   static bool s_last_remote_fb_vis = false;
+  static bool s_last_cal_fb_vis = false;
+  static bool s_last_cal_loading = false;
   static uint32_t s_last_home_live_sec_sig = 0xFFFFFFFFU;
+  if (rs.nav.display_power_state != 0) {
+    s_last_light_kelvin = -1;
+    s_last_light_bri_pct = -1;
+    s_last_music_np_pos_sec = 0xFFFFFFFFU;
+    s_last_music_np_dur_sec = -1;
+    s_last_music_audio_vol_pct = -1;
+    s_last_remote_vol_pct = -1;
+    s_has_remote_vol_pct = false;
+    s_last_remote_fb_vis = false;
+    s_last_cal_fb_vis = false;
+    s_last_cal_loading = false;
+    s_last_home_live_sec_sig = 0xFFFFFFFFU;
+    return false;
+  }
+  if (rs.nav.gui_page != PageId::CALENDAR) {
+    s_last_cal_fb_vis = false;
+    s_last_cal_loading = false;
+  }
   if (rs.nav.gui_page != PageId::REMOTE) {
     remote_mode_bar_win_start() = 0;
     s_last_remote_vol_pct = -1;
@@ -1172,6 +1197,28 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
         rs.intercom.broadcast_dictation_active) {
       return true;
     }
+  }
+  if (rs.nav.gui_page == PageId::CALENDAR) {
+    if (cal_dictation_active(rs)) return true;
+    const int cur_sub = compute_active_subpage_id(rs);
+    const bool fb_vis = !rs.cal.feedback_text.empty() &&
+                        (ctx.now_ms >= rs.cal.feedback_ms) &&
+                        ((ctx.now_ms - rs.cal.feedback_ms) < 2400U);
+    const bool loading_vis = is_calendar_window_loading_active(calendar_window_store(), ctx.now_ms);
+    if (dirty_band().last_page != PageId::CALENDAR || dirty_band().last_subpage != cur_sub) {
+      s_last_cal_fb_vis = fb_vis;
+      s_last_cal_loading = loading_vis;
+    } else {
+      if (fb_vis != s_last_cal_fb_vis) {
+        s_last_cal_fb_vis = fb_vis;
+        if (!fb_vis) mark_dirty_full();
+      }
+      if (loading_vis != s_last_cal_loading) {
+        s_last_cal_loading = loading_vis;
+        if (!loading_vis) mark_dirty_full();
+      }
+    }
+    return false;
   }
   if (rs.nav.gui_page == PageId::REMOTE) {
     if (rs.remote.dictation_active) return true;
@@ -2079,7 +2126,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
   const bool quick_actions_only = (out.takeover_sig == (1U << 11));
   const bool anim_or_scroll =
       ((out.takeover_sig != 0U) && !static_screensaver_only && !quick_actions_only) ||
-      (!quick_actions_only &&
+      (!static_screensaver_only && !quick_actions_only &&
        (weather_sky_full_hint ||
         clock_sweep_hint ||
         time_sw_hint ||

@@ -167,6 +167,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
   } else if (kind == 5) {
     TouchGestureEngine::launch_dock_app_(PageId::CALENDAR, rs, rt, now_ms);
     rs.cal.subpage = CalendarSubpage::DAY;
+    mode_bar_anim().snap(0, rs.cal.subpage);
     return;
   } else if (kind == 6) {
     const auto &ac = area_ctx_state();
@@ -300,6 +301,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         TouchGestureEngine::launch_dock_app_(PageId::CALENDAR, rs, rt_, now_rel);
         rs.cal.subpage = (prefs.home_date_tap_action == 0U) ? CalendarSubpage::DAY : CalendarSubpage::OVERVIEW;
+        mode_bar_anim().snap(0, rs.cal.subpage);
         mark_dirty_full();
         rt_.schedule_disp();
       } else if (wid == WidgetId::HOME_TIME_READOUT && prefs.home_show_time && prefs.home_clock_tap_action != 2U &&

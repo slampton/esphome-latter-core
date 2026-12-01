@@ -90,6 +90,115 @@ int parse_calendar_locations_catalog(std::string_view raw,
   return count;
 }
 
+namespace {
+
+bool eq_ascii_icase(std::string_view a, std::string_view b) noexcept {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    unsigned char ca = static_cast<unsigned char>(a[i]);
+    unsigned char cb = static_cast<unsigned char>(b[i]);
+    if (ca >= 'a' && ca <= 'z') ca = static_cast<unsigned char>(ca - 'a' + 'A');
+    if (cb >= 'a' && cb <= 'z') cb = static_cast<unsigned char>(cb - 'a' + 'A');
+    if (ca != cb) return false;
+  }
+  return true;
+}
+
+int parse_summary_weekday_sun0(std::string_view tok) noexcept {
+  static constexpr const char *kDays[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+  for (int i = 0; i < 7; ++i) {
+    if (eq_ascii_icase(tok, kDays[i])) return i;
+  }
+  return -1;
+}
+
+int parse_summary_month_1to12(std::string_view tok) noexcept {
+  static constexpr const char *kMonths[12] = {
+      "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+      "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+  for (int i = 0; i < 12; ++i) {
+    if (eq_ascii_icase(tok, kMonths[i])) return i + 1;
+  }
+  return 0;
+}
+
+int16_t parse_summary_hhmm(std::string_view tok) noexcept {
+  const size_t colon = tok.find(':');
+  if (colon == std::string_view::npos || colon == 0U || colon + 2U > tok.size()) return -1;
+  const int hh = v3_parse_int(tok.substr(0, colon), -1);
+  const int mm = v3_parse_int(tok.substr(colon + 1U, 2U), -1);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return -1;
+  return static_cast<int16_t>(hh * 60 + mm);
+}
+
+void parse_summary_time_label(std::string_view raw_time,
+                              int32_t today_ymd,
+                              bool is_all_day,
+                              int32_t &out_ymd,
+                              int16_t &out_start_min) noexcept {
+  out_ymd = today_ymd;
+  out_start_min = -1;
+  std::string_view sv = trim_ascii_ws(raw_time);
+  if (sv.empty()) return;
+
+  std::string_view toks[4]{};
+  size_t ntok = 0U;
+  size_t pos = 0U;
+  while (pos < sv.size() && ntok < 4U) {
+    while (pos < sv.size() && (sv[pos] == ' ' || sv[pos] == '\t')) ++pos;
+    if (pos >= sv.size()) break;
+    const size_t start = pos;
+    while (pos < sv.size() && sv[pos] != ' ' && sv[pos] != '\t') ++pos;
+    toks[ntok++] = sv.substr(start, pos - start);
+  }
+  if (ntok == 0U) return;
+
+  size_t time_idx = 1U;
+  if (eq_ascii_icase(toks[0], "TODAY")) {
+    out_ymd = today_ymd;
+  } else if (eq_ascii_icase(toks[0], "TOM") || eq_ascii_icase(toks[0], "TOMORROW")) {
+    out_ymd = add_days_ymd(today_ymd, 1);
+  } else {
+    const int wd = parse_summary_weekday_sun0(toks[0]);
+    if (wd >= 0) {
+      const int today_wd = weekday_sun0_from_ymd(today_ymd);
+      const int delta = (wd - today_wd + 7) % 7;
+      out_ymd = add_days_ymd(today_ymd, delta);
+    } else {
+      const int mo = parse_summary_month_1to12(toks[0]);
+      if (mo >= 1 && ntok >= 2U) {
+        const int dy = v3_parse_int(toks[1], 0);
+        int ty = 2026, tm = 1, td = 1;
+        (void)split_ymd(today_ymd, ty, tm, td);
+        if (dy >= 1 && dy <= days_in_month(ty, mo)) {
+          int32_t cand = make_ymd(ty, mo, dy);
+          if (days_between_ymd(today_ymd, cand) < -60) {
+            const int ny = ty + 1;
+            const int ndy = std::min(dy, days_in_month(ny, mo));
+            cand = make_ymd(ny, mo, ndy);
+          }
+          out_ymd = cand;
+        }
+        time_idx = 2U;
+      } else {
+        time_idx = 0U;
+      }
+    }
+  }
+
+  if (!is_all_day) {
+    for (size_t i = time_idx; i < ntok; ++i) {
+      const int16_t mins = parse_summary_hhmm(toks[i]);
+      if (mins >= 0) {
+        out_start_min = mins;
+        break;
+      }
+    }
+  }
+}
+
+}  // namespace
+
 // Populates up to `kMaxCalendarSummaryPreviewEvents` preview cards from `calendar_state().summary`
 // into PSRAM/heap scratch (`< 256 B` stack, zero mutation of `calendar_window_store()`).
 int populate_calendar_summary_preview(
@@ -107,9 +216,16 @@ int populate_calendar_summary_preview(
     if (v3_split_fields(recs[i], f, 4, '|') != 4) continue;
     auto &dst = out_events[count];
     dst.reset_in_place();
-    dst.start_ymd = today_ymd;
-    dst.end_ymd = today_ymd;
-    dst.all_day = (f[3] == "1") ? 1U : 0U;
+    const bool all_day = (f[3] == "1");
+    int32_t ev_ymd = today_ymd;
+    int16_t ev_min = -1;
+    const std::string time_str = v3_unescape_subfield(f[0]);
+    parse_summary_time_label(time_str, today_ymd, all_day, ev_ymd, ev_min);
+    dst.start_ymd = ev_ymd;
+    dst.end_ymd = ev_ymd;
+    dst.start_min = ev_min;
+    dst.end_min = -1;
+    dst.all_day = all_day ? 1U : 0U;
     copy_bounded_cstr(dst.title, f[1].empty() ? std::string("Event") : v3_unescape_subfield(f[1]));
     copy_bounded_cstr(dst.location, v3_unescape_subfield(f[2]));
     ++count;
@@ -204,6 +320,7 @@ bool apply_calendar_view_action(int req_id,
   if (store.staging_start_ymd > 0) store.window_start_ymd = store.staging_start_ymd;
   if (store.staging_end_ymd > 0) store.window_end_ymd = store.staging_end_ymd;
   store.loading = false;
+  store.loading_started_ms = 0U;
   store.staging_expected_chunks = 0;
   store.staging_next_chunk = 0;
   if (rs.cal.selected_event_idx >= store.count) {
