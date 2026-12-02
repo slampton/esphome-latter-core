@@ -52,9 +52,30 @@ inline int wifi_ps_mode_now() {
   return -1;
 }
 
+inline void wifi_sync_ps_none_now() {
+#if defined(USE_ESP32) && defined(USE_WIFI)
+  (void)esp_wifi_set_ps(WIFI_PS_NONE);
+#endif
+}
+
 #ifdef USE_WIFI
+inline void wifi_sync_ps_base_now(esphome::wifi::WiFiPowerSaveMode base) {
+#if defined(USE_ESP32)
+  wifi_ps_type_t ps = WIFI_PS_NONE;
+  if (base == esphome::wifi::WIFI_POWER_SAVE_HIGH) {
+    ps = WIFI_PS_MAX_MODEM;
+  } else if (base == esphome::wifi::WIFI_POWER_SAVE_LIGHT) {
+    ps = WIFI_PS_MIN_MODEM;
+  }
+  (void)esp_wifi_set_ps(ps);
+#else
+  (void)base;
+#endif
+}
+
 template <typename WifiT>
-inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int display_power_state) {
+inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int display_power_state,
+                                    bool force_ps_sync = false) {
   if (wifi == nullptr) return;
   auto &st = wifi_power_state();
 #if !LATTER_IS_STATIONARY
@@ -68,31 +89,49 @@ inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int disp
   const auto base = (display_power_state == 2) ? esphome::wifi::WIFI_POWER_SAVE_HIGH
                                                : esphome::wifi::WIFI_POWER_SAVE_LIGHT;
 #endif
-  bool want_hp = high_tput_needed || st.ota_active;
+  const bool want_hp = high_tput_needed || st.ota_active;
+  const bool base_changed = !st.base_valid || st.base != static_cast<int>(base);
+  const bool need_hw_sync = force_ps_sync || !st.base_valid;
   if (st.pulse) {
     st.pulse = false;
   }
-  if (!st.base_valid || st.base != static_cast<int>(base)) {
+  if (!want_hp && st.hp_held) {
+    wifi->release_high_performance();
+    st.hp_held = false;
+  }
+  // Never call set_power_save_mode(base) while hp_held is true: WiFiComponent::set_power_save_mode()
+  // overwrites power_save_ directly while leaving is_high_performance_mode_ true.
+  if (base_changed && !st.hp_held) {
     wifi->set_power_save_mode(base);
     st.base = static_cast<int>(base);
     st.base_valid = true;
-    st.pulse = true;
-    want_hp = true;
   }
+  if (want_hp) {
+    if (!st.hp_held) {
+      st.hp_held = wifi->request_high_performance();
+    }
+    if (need_hw_sync) {
+      wifi_sync_ps_none_now();
+      if (st.base == static_cast<int>(base)) {
+        st.base_valid = true;
+      }
+    }
+  } else if (need_hw_sync) {
+    wifi_sync_ps_base_now(base);
+  }
+#else
+  (void)high_tput_needed;
+  (void)display_power_state;
+  const bool want_hp = st.ota_active;
   if (want_hp && !st.hp_held) {
     st.hp_held = wifi->request_high_performance();
   } else if (!want_hp && st.hp_held) {
     wifi->release_high_performance();
     st.hp_held = false;
   }
-#else
-  (void)high_tput_needed;
-  (void)display_power_state;
-  if (st.ota_active && !st.hp_held) {
-    st.hp_held = wifi->request_high_performance();
-  } else if (!st.ota_active && st.hp_held) {
-    wifi->release_high_performance();
-    st.hp_held = false;
+  if (want_hp && (force_ps_sync || !st.base_valid)) {
+    wifi_sync_ps_none_now();
+    st.base_valid = true;
   }
 #endif
 }
@@ -103,15 +142,13 @@ inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int disp
 // UDP fallback probe have already completed. On battery screen-off devices in automatic light
 // sleep + WIFI_PS_MIN_MODEM, letting the chip re-sleep between handshake packets stretches
 // replies past espota2.py's 0.75 s UDP_SLOW_EXCHANGE threshold and forces the entire transfer
-// onto slower UDP. Watching ota_esphome->is_in_loop_state() on the first wake tick switches
-// the modem out of power save synchronously and invokes apply_power_policy (acquiring
-// latter_awake and warm-pausing BLE) before ESPHomeOTAComponent::loop() even accepts.
+// onto slower UDP. Watching ota_esphome->is_in_loop_state() on the first wake tick invokes
+// apply_policy (acquiring latter_awake and tearing down BLE via ble_ctrl->disable() so ESP-IDF
+// coex stops forcing WIFI_PS_MIN_MODEM) before synchronously applying WIFI_PS_NONE.
 inline constexpr uint32_t kOtaHandshakeBoostCapMs = 15000U;
 
 inline void wifi_power_ota_handshake_wake() {
-#if defined(USE_ESP32) && defined(USE_WIFI)
-  (void)esp_wifi_set_ps(WIFI_PS_NONE);
-#endif
+  wifi_sync_ps_none_now();
 }
 
 struct OtaHandshakeWakeGuard {
@@ -168,8 +205,8 @@ struct OtaHandshakeWakeGuard {
       boost_active = true;
       const uint32_t target = now_ms + kOtaHandshakeBoostCapMs;
       boost_until_ms = (target == 0U) ? 1U : target;
-      wifi_power_ota_handshake_wake();
       if (apply_policy != nullptr) apply_policy();
+      wifi_power_ota_handshake_wake();
       return true;
     }
     if (boost_active && !active(now_ms)) {
@@ -377,68 +414,85 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
     }
 #ifdef USE_WIFI
     if (ota_in_progress && !is_hibernating && wifi != nullptr) {
-      apply_wifi_power_policy(wifi, true, display_power_state);
+      apply_wifi_power_policy(wifi, true, display_power_state, /*force_ps_sync=*/true);
     }
 #endif
     return;
   }
 
+  bool ble_torn_down = false;
   if (!ble_beacon_switch_on) {
     reset_ble_burst_state();
     if (ble_is_up()) {
       ESP_LOGD("ble", "Disabling BLE radio (beacon switch off)");
       ble_ctrl->disable();
+      ble_torn_down = true;
     }
   } else {
-#if LATTER_HAS_BATTERY
+#if LATTER_HAS_BATTERY && !LATTER_IS_STATIONARY
+    const bool docked_ble_off = usb_powered && (beacon_mode < 2);
+    const bool beacon_context_ok = !docked_ble_off && ((beacon_mode >= 1) || (display_power_state != 2));
+#elif LATTER_HAS_BATTERY
+    const bool docked_ble_off = false;
     const bool beacon_context_ok = usb_powered || (beacon_mode >= 1) || (display_power_state != 2);
 #else
     (void)beacon_mode;
     (void)usb_powered;
+    const bool docked_ble_off = false;
     const bool beacon_context_ok = true;
 #endif
-    const bool beacon_paused = !beacon_context_ok || !wifi_connected;
-    if (ble_ctrl == nullptr) {
+    if (docked_ble_off) {
       reset_ble_burst_state();
+      if (ble_is_up()) {
+        ESP_LOGD("ble", "Disabling BLE radio (docked on USB)");
+        ble_ctrl->disable();
+        ble_torn_down = true;
+      }
     } else {
+      const bool beacon_paused = !beacon_context_ok || !wifi_connected;
+      if (ble_ctrl == nullptr) {
+        reset_ble_burst_state();
+      } else {
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-      const bool radio_ready = wifi_connected && (ha_connected || now_ms > 8000U);
+        const bool radio_ready = wifi_connected && (ha_connected || now_ms > 8000U);
 #else
-      (void)ha_connected;
-      const bool radio_ready = wifi_connected;
+        (void)ha_connected;
+        const bool radio_ready = wifi_connected;
 #endif
-      const bool want_ble_logical = !beacon_paused && radio_ready && !va_radio_priority && !ble_link_yield;
+        const bool want_ble_logical = !beacon_paused && radio_ready && !va_radio_priority && !ble_link_yield;
 #if LATTER_HAS_BATTERY && !LATTER_IS_STATIONARY
-      constexpr bool kHasWarmPause = requires(BleCtrlT *b) { b->pause(); };
-      const bool burst_eligible =
-          kHasWarmPause && want_ble_logical && !usb_powered && (display_power_state == 2) &&
-          (beacon_mode == 1) && !ble_ctrl->is_failed();
+        constexpr bool kHasWarmPause = requires(BleCtrlT *b) { b->pause(); };
+        const bool burst_eligible =
+            kHasWarmPause && want_ble_logical && !usb_powered && (display_power_state == 2) &&
+            (beacon_mode == 1) && !ble_ctrl->is_failed();
 #else
-      const bool burst_eligible = false;
+        const bool burst_eligible = false;
 #endif
-      const bool was_burst_paused = ble_burst_state().burst_paused;
-      const bool burst_paused = step_ble_standby_burst(burst_eligible, now_ms, ble_burst_state());
-      const bool want_ble = want_ble_logical && !burst_paused;
-      if (want_ble && !ble_ctrl->is_active() && !ble_ctrl->is_failed()) {
-        if (!was_burst_paused) {
-          ESP_LOGD("ble", "Enabling BLE radio (Area Presence Beacon)");
-        }
-        ble_ctrl->enable();
-      } else if (!want_ble && ble_ctrl->is_active()) {
-        if (!burst_paused) {
-          ESP_LOGD("ble", "Pausing BLE radio (beacon %s)",
-                   va_radio_priority ? "yielded for voice session"
-                                     : (ble_link_yield ? "yielded for HA sync"
-                                                       : (!wifi_connected ? "paused off-site"
-                                                                          : "paused for screen-off on battery")));
-        }
-        if constexpr (requires { ble_ctrl->pause(); }) {
-          ble_ctrl->pause();
-        } else {
-          ble_ctrl->disable();
-        }
-        if (ble_ctrl->is_failed()) {
-          reset_ble_burst_state();
+        const bool was_burst_paused = ble_burst_state().burst_paused;
+        const bool burst_paused = step_ble_standby_burst(burst_eligible, now_ms, ble_burst_state());
+        const bool want_ble = want_ble_logical && !burst_paused;
+        if (want_ble && !ble_ctrl->is_active() && !ble_ctrl->is_failed()) {
+          if (!was_burst_paused) {
+            ESP_LOGD("ble", "Enabling BLE radio (Area Presence Beacon)");
+          }
+          ble_ctrl->enable();
+        } else if (!want_ble && ble_ctrl->is_active()) {
+          if (!burst_paused) {
+            ESP_LOGD("ble", "Pausing BLE radio (beacon %s)",
+                     va_radio_priority ? "yielded for voice session"
+                                       : (ble_link_yield ? "yielded for HA sync"
+                                                         : (!wifi_connected ? "paused off-site"
+                                                                            : "paused for screen-off on battery")));
+          }
+          if constexpr (requires { ble_ctrl->pause(); }) {
+            ble_ctrl->pause();
+          } else {
+            ble_ctrl->disable();
+            ble_torn_down = true;
+          }
+          if (ble_ctrl->is_failed()) {
+            reset_ble_burst_state();
+          }
         }
       }
     }
@@ -500,7 +554,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
     }
 #endif
     if (!wifi_paused_offsite) {
-      apply_wifi_power_policy(wifi, high_tput_needed, display_power_state);
+      apply_wifi_power_policy(wifi, high_tput_needed, display_power_state, ble_torn_down);
     }
   }
 #else
@@ -508,6 +562,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
   (void)display_power_state;
   (void)high_tput_needed;
   (void)now_ms;
+  (void)ble_torn_down;
 #endif
 }
 

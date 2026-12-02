@@ -237,7 +237,7 @@ script:
           latter_core::evaluate_radio_policy(
               ble_ptr, wifi_ptr, wifi_up, ble_sw,
               latter_core::beacon_mode_index(latter_core::pref_ble_beacon_mode_cstr(prefs)), rs.hw_usb_connected,
-              rs.nav.is_hibernating, rs.nav.ota_in_progress, rs.nav.display_power_state,
+              rs.nav.is_hibernating, rs.nav.ota_in_progress || ota_hs_wake, rs.nav.display_power_state,
               high_tput_needed, now_p,
               link.ha_connected, va_radio_priority, ble_link_yield);
           #ifdef USE_LATTER_BEACON

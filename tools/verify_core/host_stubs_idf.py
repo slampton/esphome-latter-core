@@ -195,6 +195,7 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "typedef int wifi_ps_type_t;\n"
         "#define WIFI_PS_NONE 0\n"
         "#define WIFI_PS_MIN_MODEM 1\n"
+        "#define WIFI_PS_MAX_MODEM 2\n"
         "inline esp_err_t esp_wifi_set_ps(wifi_ps_type_t) { return ESP_OK; }\n"
         "inline esp_err_t esp_wifi_get_ps(wifi_ps_type_t *ps) {\n"
         "  if (ps) *ps = WIFI_PS_MIN_MODEM;\n"
