@@ -11,7 +11,7 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 import esphome.final_validate as fv
 from esphome.const import CONF_HEIGHT, CONF_ID, CONF_PIN, CONF_WIDTH, Framework
-from esphome.core import CORE
+from esphome.core import CORE, CoroPriority, coroutine_with_priority
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -639,6 +639,32 @@ def _stage_core_headers(config: dict[str, Any]) -> None:
         cg.add_global(cg.RawStatement(f'#include "{hdr}"'))
 
 
+@coroutine_with_priority(CoroPriority.WORKAROUNDS)
+async def _reapply_user_sdkconfig_options() -> None:
+    """Re-apply YAML esp32.framework.sdkconfig_options after priority-0 components.
+
+    ESPHome 2026.11 runs esp32.to_code, psram.to_code, and esp32_power_management.to_code
+    at default priority 0.0 in CORE.config key order. Because esp32: precedes psram: and
+    power_management:, those components unconditionally overwrite user sdkconfig_options
+    (such as CONFIG_SPIRAM_USE_CAPS_ALLOC="n" and CONFIG_ESP_PHY_MAC_BB_PD="n") via
+    add_idf_sdkconfig_option(). Re-applying YAML options at CoroPriority.WORKAROUNDS (-999)
+    restores user precedence after every component to_code() and before FINAL (-1000)
+    reconcile jobs.
+    """
+    from esphome.components import esp32
+
+    sdk_opts = (
+        (CORE.config or {})
+        .get("esp32", {})
+        .get("framework", {})
+        .get("sdkconfig_options", {})
+    )
+    if not isinstance(sdk_opts, dict):
+        return
+    for name, value in sdk_opts.items():
+        esp32.add_idf_sdkconfig_option(name, esp32.RawSdkconfigValue(str(value)))
+
+
 async def to_code(config: dict[str, Any]) -> None:
     """Stage Latter Core headers and register ESP32 linker/sdkconfig/power hooks."""
     _stage_core_headers(config)
@@ -651,6 +677,7 @@ async def to_code(config: dict[str, Any]) -> None:
 
         # Required by pm_telemetry_stall.cpp (eTaskGetState in stall_loop_state).
         esp32.add_idf_sdkconfig_option("CONFIG_FREERTOS_USE_TRACE_FACILITY", True)
+        CORE.add_job(_reapply_user_sdkconfig_options)
 
         # Boards with a PWM backlight pin use ESP-IDF LEDC directly in hal_panel_power.h;
         # re-include esp_driver_ledc explicitly since ESPHome excludes it by default.

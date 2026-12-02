@@ -49,6 +49,9 @@
 #if !LATTER_SOC_S3
 #error "Latter's light-sleep wake path is written for the ESP32-S3 GPIO block (bench-validate before enabling on another SoC)"
 #endif
+#if defined(CONFIG_ESP_PHY_MAC_BB_PD) && CONFIG_ESP_PHY_MAC_BB_PD
+#error "ESP32-S3 automatic light sleep must build with CONFIG_ESP_PHY_MAC_BB_PD=n (esp32_power_management clobbered sdkconfig_options)"
+#endif
 #endif
 
 // Isolate ESP32-S3 private LL/register headers strictly behind #if LATTER_SOC_S3.

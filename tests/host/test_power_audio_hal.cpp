@@ -531,6 +531,14 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_RX_IRAM_OPT: \"n\"") == std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_PHY_MAC_BB_PD: \"n\"") != std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_PHY_MAC_BB_PD: \"y\"") == std::string::npos);
+    const std::string latter_core_init = read_repo_file("../../components/latter_core/__init__.py");
+    LATTER_CHECK(latter_core_init.find("CoroPriority.WORKAROUNDS") != std::string::npos);
+    LATTER_CHECK(latter_core_init.find("def _reapply_user_sdkconfig_options") != std::string::npos);
+    LATTER_CHECK(latter_core_init.find("CORE.add_job(_reapply_user_sdkconfig_options)") != std::string::npos);
+    LATTER_CHECK(latter_core_init.find("esp32.RawSdkconfigValue(str(value))") != std::string::npos);
+    const std::string pm_light_sleep_cpp = read_repo_file("../../components/latter_core/pm_light_sleep.cpp");
+    LATTER_CHECK(pm_light_sleep_cpp.find("#if defined(CONFIG_ESP_PHY_MAC_BB_PD) && CONFIG_ESP_PHY_MAC_BB_PD") !=
+                 std::string::npos);
 
     // apply_wifi_power_policy() must never overwrite set_power_save_mode(base) while hp_held is true,
     // must synchronously re-apply WIFI_PS_NONE via wifi_sync_ps_none_now() after BT teardown / OTA,
