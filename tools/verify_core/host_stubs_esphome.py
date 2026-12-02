@@ -162,6 +162,7 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
         "  virtual float get_setup_priority() const { return 0.0f; }\n"
         "  void disable_loop() {}\n"
         "  void enable_loop() {}\n"
+        "  bool is_in_loop_state() const { return false; }\n"
         "  void mark_failed() {}\n"
         "  bool is_failed() const { return false; }\n"
         "  const LogString *get_component_log_str() const { return nullptr; }\n"

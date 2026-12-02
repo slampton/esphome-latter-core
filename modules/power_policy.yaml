@@ -188,7 +188,8 @@ script:
           const bool ha_link_settling = latter_core::ha_link_settling_active(
               wifi_up, rs.nav.ota_in_progress, api_connected,
               link.last_wifi_connect_ms, link.last_ha_connect_ms, link.last_ha_disconnect_ms, now_p);
-          const bool ble_link_yield = latter_core::beacon_yield_for_ha_sync(
+          const bool ota_hs_wake = latter_core::ota_handshake_wake().active(now_p);
+          const bool ble_link_yield = ota_hs_wake || latter_core::beacon_yield_for_ha_sync(
               wifi_up, api_connected, link.ha_connected,
               link.last_wifi_connect_ms, link.last_ha_disconnect_ms,
               hs.in_flight, hs.started_ms, hs.last_sent_ms, now_p);
@@ -207,6 +208,7 @@ script:
               latter_core::radio_boost_active(now_p) ||
               rs.voice.active || rs.audio.va_running() || rs.voice.tts_received;
           const bool high_tput_needed =
+              ota_hs_wake ||
               rs.hw_usb_connected ||
               sc_active_p ||
               va_radio_priority ||
@@ -244,7 +246,7 @@ script:
               latter_core::ble_beacon_logically_active(id(ble_ctrl).is_active()) ? 1 : 0;
           if (s_prev_ble_active != cur_ble_active) {
             s_prev_ble_active = cur_ble_active;
-            if (link.ha_connected) {
+            if (link.ha_connected && !ota_hs_wake) {
               id(publish_device_telemetry).execute();
             }
           }
@@ -341,7 +343,7 @@ script:
           // interval stretches. latter_core::pm_apply is called only here (latter-verify enforces).
           const bool audio_busy = rs.audio.busy_for_pm();
           const bool stay_awake =
-              ha_link_settling || hello_sync_active || weak_link || sc_active_p ||
+              ota_hs_wake || ha_link_settling || hello_sync_active || weak_link || sc_active_p ||
               latter_core::imu_wom_qualifying(now_p) ||
               rs.nav.display_power_state != 2 || rs.hw_usb_connected || rs.nav.is_hibernating ||
               rs.nav.ota_in_progress || audio_busy || va_busy || rs.audio.va_running() || rs.voice.tts_received ||

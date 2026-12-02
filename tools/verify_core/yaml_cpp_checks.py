@@ -197,6 +197,7 @@ struct AnyId : esphome::display::Display, esphome::display::BaseImage, esphome::
   void call() {}
   void disable_loop() {}
   void enable_loop() {}
+  bool is_in_loop_state() const { return false; }
   void release() {}
   void enable() {}
   void pause() {}

@@ -8,6 +8,7 @@
 #include "esphome/core/helpers.h"
 #include "audio_router.h"
 #include "hal_panel_power.h"
+#include "hal_radio_policy.h"
 #include "hal_sleep_pm.h"
 #include "hal_touch.h"
 #include "latter_prof.h"
@@ -36,6 +37,7 @@ class LatterLoopProbe : public ::esphome::Component {
   void loop() override {
     LoopProbeStats &s = loop_probe_stats();
     const uint32_t now = ::esphome::millis();
+    ota_handshake_wake().poll(now);
     pm_poll_loop(now);
     if (s.last_ms != 0) {
       const uint32_t gap = now - s.last_ms;

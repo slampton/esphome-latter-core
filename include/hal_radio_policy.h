@@ -98,12 +98,102 @@ inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int disp
 }
 #endif
 
+// Pre-OTA handshake wake window: ESPHome's ESPHomeOTAComponent does not emit OTA_STARTED
+// (ota: on_begin:) until after TCP accept, MAGIC_BYTES, features, Noise handshake, and any
+// UDP fallback probe have already completed. On battery screen-off devices in automatic light
+// sleep + WIFI_PS_MIN_MODEM, letting the chip re-sleep between handshake packets stretches
+// replies past espota2.py's 0.75 s UDP_SLOW_EXCHANGE threshold and forces the entire transfer
+// onto slower UDP. Watching ota_esphome->is_in_loop_state() on the first wake tick switches
+// the modem out of power save synchronously and invokes apply_power_policy (acquiring
+// latter_awake and warm-pausing BLE) before ESPHomeOTAComponent::loop() even accepts.
+inline constexpr uint32_t kOtaHandshakeBoostCapMs = 15000U;
+
+inline void wifi_power_ota_handshake_wake() {
+#if defined(USE_ESP32) && defined(USE_WIFI)
+  (void)esp_wifi_set_ps(WIFI_PS_NONE);
+#endif
+}
+
+struct OtaHandshakeWakeGuard {
+  using IsActiveFn = bool (*)();
+  using ApplyPolicyFn = void (*)();
+
+  IsActiveFn is_ota_active{nullptr};
+  ApplyPolicyFn apply_policy{nullptr};
+  bool saw_idle{false};
+  bool boost_active{false};
+  uint32_t boost_until_ms{0U};
+
+  void bind(IsActiveFn active_fn, ApplyPolicyFn policy_fn) noexcept {
+    is_ota_active = active_fn;
+    apply_policy = policy_fn;
+    saw_idle = false;
+    boost_active = false;
+    boost_until_ms = 0U;
+  }
+
+  void reset() noexcept {
+    saw_idle = false;
+    boost_active = false;
+    boost_until_ms = 0U;
+  }
+
+  bool active(uint32_t now_ms) const noexcept {
+    return boost_active && boost_until_ms != 0U &&
+           static_cast<int32_t>(boost_until_ms - now_ms) > 0;
+  }
+
+  void clear() noexcept {
+    boost_active = false;
+    boost_until_ms = 0U;
+  }
+
+  // Returns true whenever radio/PM policy should be re-evaluated (rising edge into OTA
+  // handshake, falling edge back to idle, or hard 15 s cap expiry).
+  bool poll(uint32_t now_ms) {
+    if (is_ota_active == nullptr) return false;
+    const bool ota_loop_on = is_ota_active();
+    if (!ota_loop_on) {
+      saw_idle = true;
+      if (boost_active) {
+        clear();
+        wifi_power_state().base_valid = false;
+        if (apply_policy != nullptr) apply_policy();
+        return true;
+      }
+      return false;
+    }
+    if (saw_idle && !boost_active) {
+      saw_idle = false;
+      boost_active = true;
+      const uint32_t target = now_ms + kOtaHandshakeBoostCapMs;
+      boost_until_ms = (target == 0U) ? 1U : target;
+      wifi_power_ota_handshake_wake();
+      if (apply_policy != nullptr) apply_policy();
+      return true;
+    }
+    if (boost_active && !active(now_ms)) {
+      clear();
+      wifi_power_state().base_valid = false;
+      if (apply_policy != nullptr) apply_policy();
+      return true;
+    }
+    return false;
+  }
+};
+
+inline OtaHandshakeWakeGuard &ota_handshake_wake() noexcept {
+  static OtaHandshakeWakeGuard g{};
+  return g;
+}
+
 // OTA blocks the main loop inside ESPHomeOTAComponent::handle_data_() for the entire transfer, so
 // WiFiComponent::loop() never runs to apply request_high_performance(). Switch the modem out of
 // power save synchronously here while still latching ota_active so apply_wifi_power_policy() keeps
 // ESPHome's refcount in sync and restores the configured base mode if the OTA errors or aborts.
 inline void wifi_power_ota_begin() {
   wifi_power_state().ota_active = true;
+  ota_handshake_wake().clear();
 #if defined(USE_ESP32) && defined(USE_WIFI)
   (void)esp_wifi_set_ps(WIFI_PS_NONE);
 #endif

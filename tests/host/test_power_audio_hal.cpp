@@ -511,6 +511,85 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_RX_IRAM_OPT: \"y\"") != std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_IRAM_OPT: \"n\"") == std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_RX_IRAM_OPT: \"n\"") == std::string::npos);
+
+    // Pre-OTA handshake wake guard: wakes modem/CPU/BLE on idle->active rising edge of ota_esphome,
+    // ignores boot's initial active tick, clears + invalidates base on falling edge or 15 s cap,
+    // stays safe across UINT32_MAX wrap, and hands off cleanly to wifi_power_ota_begin().
+    {
+      static bool s_mock_ota_loop_on = true;
+      static int s_mock_policy_calls = 0;
+      s_mock_ota_loop_on = true;
+      s_mock_policy_calls = 0;
+      auto &guard = latter_core::ota_handshake_wake();
+      guard.bind(
+          +[]() -> bool { return s_mock_ota_loop_on; },
+          +[]() { ++s_mock_policy_calls; });
+
+      // Boot tick while ota_esphome is active before ever disabling its loop must not false-trigger.
+      LATTER_CHECK(!guard.poll(1000U));
+      LATTER_CHECK(!guard.active(1000U) && s_mock_policy_calls == 0);
+
+      // Arm once ota_esphome disables its idle loop.
+      s_mock_ota_loop_on = false;
+      LATTER_CHECK(!guard.poll(2000U));
+      LATTER_CHECK(guard.saw_idle && !guard.active(2000U) && s_mock_policy_calls == 0);
+
+      // Rising edge on TCP :3232 accept triggers immediate policy wake bounded by 15 s.
+      s_mock_ota_loop_on = true;
+      latter_core::wifi_power_state().base_valid = true;
+      LATTER_CHECK(guard.poll(3000U));
+      LATTER_CHECK(s_mock_policy_calls == 1);
+      LATTER_CHECK(guard.active(3000U) && guard.active(17999U) && !guard.active(18000U));
+      // Repeated ticks during the same handshake do not re-trigger.
+      LATTER_CHECK(!guard.poll(4000U));
+      LATTER_CHECK(s_mock_policy_calls == 1);
+
+      // Falling edge (key probe / scanner disconnect): clears boost, forces base_valid=false, re-runs policy.
+      s_mock_ota_loop_on = false;
+      LATTER_CHECK(guard.poll(5000U));
+      LATTER_CHECK(s_mock_policy_calls == 2);
+      LATTER_CHECK(!guard.active(5000U) && !latter_core::wifi_power_state().base_valid && guard.saw_idle);
+      LATTER_CHECK(!guard.poll(6000U));
+      LATTER_CHECK(s_mock_policy_calls == 2);
+
+      // Hard 15 s cap on a stalled half-open TCP connection: expires once and does not re-arm until idle.
+      s_mock_ota_loop_on = true;
+      latter_core::wifi_power_state().base_valid = true;
+      LATTER_CHECK(guard.poll(10000U));
+      LATTER_CHECK(s_mock_policy_calls == 3 && guard.active(10000U));
+      LATTER_CHECK(guard.poll(10000U + latter_core::kOtaHandshakeBoostCapMs));
+      LATTER_CHECK(s_mock_policy_calls == 4);
+      LATTER_CHECK(!guard.active(10000U + latter_core::kOtaHandshakeBoostCapMs));
+      LATTER_CHECK(!latter_core::wifi_power_state().base_valid);
+      LATTER_CHECK(!guard.poll(26000U));
+      LATTER_CHECK(s_mock_policy_calls == 4);
+
+      // UINT32_MAX rollover safety.
+      s_mock_ota_loop_on = false;
+      LATTER_CHECK(!guard.poll(0xFFFFE000U));
+      s_mock_ota_loop_on = true;
+      LATTER_CHECK(guard.poll(0xFFFFF000U));
+      LATTER_CHECK(guard.active(0xFFFFFFFFU) && guard.active(0x00000000U));
+      const uint32_t wrap_exp = static_cast<uint32_t>(0xFFFFF000U + latter_core::kOtaHandshakeBoostCapMs);
+      LATTER_CHECK(!guard.active(wrap_exp));
+
+      // Hand-off to wifi_power_ota_begin() clears handshake boost cleanly.
+      latter_core::wifi_power_ota_begin();
+      LATTER_CHECK(latter_core::wifi_power_state().ota_active && !guard.active(0xFFFFFFFFU));
+      latter_core::wifi_power_ota_end();
+      LATTER_CHECK(!latter_core::wifi_power_state().ota_active);
+      guard.bind(nullptr, nullptr);
+
+      // Structural wiring invariants across LatterLoopProbe, system_core.yaml, and power_policy.yaml.
+      const std::string loop_probe_h = read_repo_file("../../components/latter_core/latter_core.h");
+      LATTER_CHECK(loop_probe_h.find("ota_handshake_wake().poll(") != std::string::npos);
+      LATTER_CHECK(sys_core_yaml_pol.find("id(ota_esphome).is_in_loop_state()") != std::string::npos);
+      LATTER_CHECK(pwr_policy_yaml.find("const bool ota_hs_wake = latter_core::ota_handshake_wake().active(now_p);") !=
+                   std::string::npos);
+      LATTER_CHECK(pwr_policy_yaml.find("ota_hs_wake || latter_core::beacon_yield_for_ha_sync(") != std::string::npos);
+      LATTER_CHECK(pwr_policy_yaml.find("ota_hs_wake ||\n              rs.hw_usb_connected ||") != std::string::npos);
+      LATTER_CHECK(pwr_policy_yaml.find("ota_hs_wake || ha_link_settling ||") != std::string::npos);
+    }
   }
 
   // First-party LatterTouchscreen recovery policy & TouchControlBridge dispatch (replaces retired hal_panel_power touch helpers).

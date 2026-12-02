@@ -61,6 +61,9 @@ esphome:
                      latter_core::last_reset_reason());
             latter_core::start_stall_guard();
             latter_core::link_report_init();
+            latter_core::ota_handshake_wake().bind(
+                +[]() -> bool { return id(ota_esphome).is_in_loop_state(); },
+                +[]() { id(apply_power_policy).execute(); });
             auto &rs = latter_core::runtime_state();
             if (rs.hw_init_pmu != nullptr) {
               rs.hw_init_pmu();
