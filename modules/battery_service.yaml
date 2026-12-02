@@ -95,9 +95,8 @@ esphome:
                 if (!vbus) {
                   latter_core::display_lifecycle().on_usb_unplugged_standby(
                       millis(), s.nav.display_power_state, s.nav.sleep_start_time);
-                  s.audio.usb_unplugged_screen_off();
                 }
-                s.audio.sync_wake_word();
+                s.audio.sync_audio_hw_now(latter_core::kHwHintNone);
               }
               id(apply_power_policy).execute();  // docked vs battery changes radio, IMU and tick policy
             };

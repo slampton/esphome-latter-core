@@ -6,10 +6,6 @@
 
 namespace latter_core {
 
-namespace {
-constexpr uint32_t kStandbyGreetingMinMs = 1800000U;
-}  // namespace
-
 DisplayLifecycleController &display_lifecycle() noexcept {
   static DisplayLifecycleController ctrl{};
   return ctrl;
@@ -130,18 +126,14 @@ void DisplayLifecycleController::on_ota_begin(int &nav_power_state,
   nav_power_state = 0;
 }
 
-void DisplayLifecycleController::on_ota_end(uint32_t now_ms) noexcept {
-  poller_held = false;
-  anim_suppressed = false;
-  state = DisplayPowerState::Active;
-  note_activity(now_ms);
-}
-
 void DisplayLifecycleController::on_ota_end(uint32_t now_ms, int &nav_power_state,
                                             uint32_t &sleep_start_time) noexcept {
   nav_power_state = 0;
   sleep_start_time = 0U;
-  on_ota_end(now_ms);
+  poller_held = false;
+  anim_suppressed = false;
+  state = DisplayPowerState::Active;
+  note_activity(now_ms);
 }
 
 DisplaySupervisorActions DisplayLifecycleController::evaluate_1s(
@@ -166,7 +158,7 @@ DisplaySupervisorActions DisplayLifecycleController::evaluate_1s(
   }
 
   const uint32_t idle_timeout_ms = resolve_idle_screen_timeout_ms(
-      in.is_stationary, in.usb_connected, in.screensaver_mode,
+      in.is_stationary, in.usb_connected,
       in.docked_timeout_opt, in.battery_timeout_opt, in.bedtime_active);
 
   if (in.ota_in_progress) {

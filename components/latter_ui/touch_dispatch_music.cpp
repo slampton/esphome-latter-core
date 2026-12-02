@@ -475,27 +475,24 @@ bool TouchGestureEngine::handle_tap_music_(
         if (!std::isnan(ms.duration) && ms.duration > 0.0f) {
           next_s = std::min(ms.duration, next_s);
         }
-        ms.position = next_s;
-        ms.position_updated_ms = now_rel;
-        m.pos_base = next_s;
-        m.pos_sync_time = now_rel;
+        m.note_opt_position(ms, next_s, now_rel);
         media_seek_absolute(now_rel);
         rt_.schedule_disp();
       } else if (wid == WidgetId::MUSIC_SHUFFLE_BTN &&
                  (ms.media_caps & kMediaCapShuffleSet) != 0U &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        ms.shuffle = !ms.shuffle;
+        m.note_opt_shuffle(ms, !ms.shuffle, now_rel);
         latter_core::emit_media_shuffle_toggle(spk);
         rt_.schedule_disp();
       } else if (wid == WidgetId::MUSIC_REPEAT_BTN &&
                  (ms.media_caps & kMediaCapRepeatSet) != 0U &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        ms.repeat_mode = static_cast<uint8_t>((ms.repeat_mode + 1U) % 3U);
+        m.note_opt_repeat(ms, static_cast<uint8_t>((ms.repeat_mode + 1U) % 3U), now_rel);
         latter_core::emit_media_repeat_cycle(spk);
         rt_.schedule_disp();
       } else if (wid == WidgetId::MUSIC_FAVORITE_BTN &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        ms.favorite = !ms.favorite;
+        m.note_opt_favorite(ms, !ms.favorite, now_rel);
         latter_core::emit_media_favorite_toggle("", spk);
         m.action_feedback = ms.favorite ? "Saved to Favorites" : "Removed Favorite";
         m.feedback_timer = now_rel;
@@ -686,7 +683,7 @@ bool TouchGestureEngine::handle_tap_music_(
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       const int dir = (wid == WidgetId::MUSIC_VOL_UP_STEP) ? 1 : -1;
       const bool was_muted = ms.muted;
-      if (ms.muted && dir > 0) ms.muted = false;
+      if (ms.muted && dir > 0) m.note_opt_muted(ms, false, now_rel);
       step_music_volume_feedback(dir, rt_.num_val(UiNumberId::VOLUME_STEP_SIZE),
                                  ms.is_local, rt_.local_mp_volume, now_rel, m);
       m.hud_timer = now_rel;
@@ -701,7 +698,7 @@ bool TouchGestureEngine::handle_tap_music_(
       }
     } else if (wid == WidgetId::MUSIC_VOL_MUTE_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      ms.muted = !ms.muted;
+      m.note_opt_muted(ms, !ms.muted, now_rel);
       m.hud_timer = now_rel;
       latter_core::emit_media_mute_toggle(spk);
       rt_.schedule_disp();
@@ -741,10 +738,7 @@ bool TouchGestureEngine::handle_tap_music_(
           m.lyrics.lines[static_cast<size_t>(li)].t_ms >= 0) {
         const int32_t t_ms = m.lyrics.lines[static_cast<size_t>(li)].t_ms;
         const float seek_s = static_cast<float>(t_ms) * 0.001f;
-        ms.position = seek_s;
-        ms.position_updated_ms = now_rel;
-        m.pos_base = seek_s;
-        m.pos_sync_time = now_rel;
+        m.note_opt_position(ms, seek_s, now_rel);
         m.lyrics.manual_override_until_ms = 0U;
         m.lyrics.target_scroll_px = -1;
         if (m.hud_active) m.hud_timer = now_rel;
@@ -855,13 +849,13 @@ bool TouchGestureEngine::handle_tap_music_(
   if (m.view == MusicView::TRACK && m.drilldown == MusicDrilldown::TRACK_QUEUE) {
     if (wid == WidgetId::MUSIC_SHUFFLE_BTN && (ms.media_caps & kMediaCapShuffleSet) != 0U &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      ms.shuffle = !ms.shuffle;
+      m.note_opt_shuffle(ms, !ms.shuffle, now_rel);
       m.hud_timer = now_rel;
       latter_core::emit_media_shuffle_toggle(spk);
       rt_.schedule_disp();
     } else if (wid == WidgetId::MUSIC_REPEAT_BTN && (ms.media_caps & kMediaCapRepeatSet) != 0U &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      ms.repeat_mode = static_cast<uint8_t>((ms.repeat_mode + 1U) % 3U);
+      m.note_opt_repeat(ms, static_cast<uint8_t>((ms.repeat_mode + 1U) % 3U), now_rel);
       m.hud_timer = now_rel;
       latter_core::emit_media_repeat_cycle(spk);
       rt_.schedule_disp();

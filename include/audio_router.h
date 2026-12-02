@@ -577,7 +577,6 @@ void cancel_va_session_state(bool clear_radio_boost) noexcept;
 
 bool can_finish_media_idle(const AudioHwSnapshot &hw) noexcept;
 struct MediaIdleFinishActions {
-  bool codecs_standby{false};
   bool fetch_wallpaper{false};
 };
 MediaIdleFinishActions apply_media_idle_finish_state(uint32_t now_ms) noexcept;

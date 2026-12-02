@@ -109,17 +109,54 @@ int parse_vacuums_summary_records(std::string_view raw,
 // Parse Protocol v3 area_context payload ("v3\x1f<epoch>\x1f<rev>\x1f...")
 bool parse_v3_area_ctx_payload(std::string_view payload,
                                AreaContextState &st,
-                               HomeHubState &hub) {
+                               HomeHubState &hub,
+                               uint32_t now_ms) {
   constexpr size_t kCount = static_cast<size_t>(AreaCtxField::COUNT);
   std::string_view f[kCount]{};
   size_t n = v3_split_fields(payload, f, kCount, kProtocolFieldSep);
   if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(AreaCtxField::HEADER_VERSION)] != "v3") return false;
-  const uint32_t prev_epoch = st.epoch;
   uint32_t epoch = v3_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_EPOCH)], 0);
   uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
   v3_check_field_count("area_context", payload, kCount);
   st.cold_has_cameras = false;
+
+  const bool hub_edit_guard =
+      !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
+      static_cast<int32_t>(now_ms - hub.local_edit_ms) >= 0 &&
+      static_cast<uint32_t>(now_ms - hub.local_edit_ms) < 1500U;
+  bool saved_therm_opt = false;
+  std::string saved_therm_mode;
+  int saved_therm_target = -1;
+  bool saved_entry_opt = false;
+  LockState saved_lock_state = LockState::UNKNOWN;
+  GarageState saved_garage_state = GarageState::UNKNOWN;
+  bool saved_vac_opt = false;
+  std::string saved_vac_state;
+  const bool saved_alarm_opt = hub_edit_guard && (hub.local_edit_entity == "home_hub.alarm");
+  const std::string saved_alarm_state = saved_alarm_opt ? st.alarm_state : std::string{};
+  if (hub_edit_guard && !saved_alarm_opt) {
+    if (const auto *th = find_climate_item_by_id_const(hub.local_edit_entity, hub)) {
+      saved_therm_opt = true;
+      saved_therm_mode = th->mode;
+      saved_therm_target = th->target_temp;
+    }
+    for (int i = 0; i < hub.entry_count; ++i) {
+      if (hub.entries[i].entity_id == hub.local_edit_entity) {
+        saved_entry_opt = true;
+        saved_lock_state = hub.entries[i].lock_state;
+        saved_garage_state = hub.entries[i].garage_state;
+        break;
+      }
+    }
+    for (int i = 0; i < hub.vacuum_count; ++i) {
+      if (hub.vacuums[i].entity_id == hub.local_edit_entity) {
+        saved_vac_opt = true;
+        saved_vac_state = hub.vacuums[i].state;
+        break;
+      }
+    }
+  }
 
   const std::string prev_area_id = st.area_id;
   const std::string prev_therm_ent =
@@ -194,8 +231,79 @@ bool parse_v3_area_ctx_payload(std::string_view payload,
                          : std::clamp(hub.vacuum_idx, 0, hub.vacuum_count - 1);
   }
 
-  if (!st.area_id.empty() && (prev_epoch == 0U || st.area_id != prev_area_id)) {
+  if (!st.area_id.empty() && (!st.boot_synced || st.area_id != prev_area_id)) {
     sync_home_hub_for_active_area(st.area_id, hub);
+  }
+  if (!st.area_id.empty()) {
+    st.boot_synced = true;
+  }
+
+  if (hub_edit_guard) {
+    if (saved_alarm_opt && !saved_alarm_state.empty()) {
+      if (st.alarm_state == saved_alarm_state) {
+        hub.local_edit_entity.clear();
+        hub.local_edit_ms = 0U;
+      } else {
+        st.alarm_state = saved_alarm_state;
+      }
+    } else if (saved_therm_opt) {
+      bool matched_all = true;
+      for (int i = 0; i < hub.thermostat_count; ++i) {
+        if (hub.thermostats[i].entity_id == hub.local_edit_entity) {
+          if (hub.thermostats[i].mode != saved_therm_mode || hub.thermostats[i].target_temp != saved_therm_target) {
+            matched_all = false;
+            hub.thermostats[i].mode = saved_therm_mode;
+            hub.thermostats[i].target_temp = saved_therm_target;
+          }
+        }
+      }
+      for (int i = 0; i < hub.area_climate_count; ++i) {
+        if (hub.area_climates[i].entity_id == hub.local_edit_entity) {
+          if (hub.area_climates[i].mode != saved_therm_mode || hub.area_climates[i].target_temp != saved_therm_target) {
+            matched_all = false;
+            hub.area_climates[i].mode = saved_therm_mode;
+            hub.area_climates[i].target_temp = saved_therm_target;
+          }
+        }
+      }
+      if (matched_all) {
+        hub.local_edit_entity.clear();
+        hub.local_edit_ms = 0U;
+      }
+    } else if (saved_entry_opt) {
+      for (int i = 0; i < hub.entry_count; ++i) {
+        if (hub.entries[i].entity_id == hub.local_edit_entity) {
+          if (hub.entries[i].is_lock) {
+            if (hub.entries[i].lock_state == saved_lock_state) {
+              hub.local_edit_entity.clear();
+              hub.local_edit_ms = 0U;
+            } else {
+              hub.entries[i].lock_state = saved_lock_state;
+            }
+          } else {
+            if (hub.entries[i].garage_state == saved_garage_state) {
+              hub.local_edit_entity.clear();
+              hub.local_edit_ms = 0U;
+            } else {
+              hub.entries[i].garage_state = saved_garage_state;
+            }
+          }
+          break;
+        }
+      }
+    } else if (saved_vac_opt) {
+      for (int i = 0; i < hub.vacuum_count; ++i) {
+        if (hub.vacuums[i].entity_id == hub.local_edit_entity) {
+          if (hub.vacuums[i].state == saved_vac_state) {
+            hub.local_edit_entity.clear();
+            hub.local_edit_ms = 0U;
+          } else {
+            hub.vacuums[i].state = saved_vac_state;
+          }
+          break;
+        }
+      }
+    }
   }
 
   st.camera_snapshot_url      = std::string(f[static_cast<size_t>(AreaCtxField::CAMERA_SNAPSHOT_URL)]);
@@ -245,17 +353,18 @@ bool parse_v3_media_payload(std::string_view payload,
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
   v3_check_field_count("active_media", payload, kCount);
 
+  const std::string prev_spk = st.active_speaker;
+  const std::string prev_title = st.title;
+  const std::string prev_artist = st.artist;
+
   st.state          = std::string(f[static_cast<size_t>(MediaField::STATE)]);
   st.playback_state = parse_media_playback_state(st.state);
   st.playing        = (st.playback_state == MediaPlaybackState::Playing);
   st.title          = std::string(f[static_cast<size_t>(MediaField::TITLE)]);
   st.artist         = std::string(f[static_cast<size_t>(MediaField::ARTIST)]);
   st.album          = std::string(f[static_cast<size_t>(MediaField::ALBUM)]);
-  st.duration            = v3_parse_float(f[static_cast<size_t>(MediaField::DURATION)], 0.0f);
-  st.position            = v3_parse_float(f[static_cast<size_t>(MediaField::POSITION)], 0.0f);
-  if (now_ms != 0U) {
-    st.position_updated_ms = now_ms;
-  }
+  st.duration       = v3_parse_float(f[static_cast<size_t>(MediaField::DURATION)], 0.0f);
+  const float in_pos = v3_parse_float(f[static_cast<size_t>(MediaField::POSITION)], 0.0f);
   float raw_vol     = v3_parse_float(f[static_cast<size_t>(MediaField::VOLUME)], NAN);
   if (!std::isnan(raw_vol)) {
     st.volume     = std::max(0.0f, std::min(1.0f, raw_vol * 0.01f));
@@ -270,18 +379,83 @@ bool parse_v3_media_payload(std::string_view payload,
   st.last_speaker   = std::string(f[static_cast<size_t>(MediaField::LAST_SPEAKER)]);
   st.local_speaker  = std::string(f[static_cast<size_t>(MediaField::LOCAL_SPEAKER)]);
   st.is_local       = v3_parse_bool(f[static_cast<size_t>(MediaField::IS_LOCAL)]);
-  st.shuffle        = v3_parse_bool(f[static_cast<size_t>(MediaField::SHUFFLE)]);
+  const bool in_shuffle = v3_parse_bool(f[static_cast<size_t>(MediaField::SHUFFLE)]);
   const std::string_view rep_sv = f[static_cast<size_t>(MediaField::REPEAT)];
-  st.repeat_mode    = parse_music_repeat_mode(rep_sv);
-  st.muted          = v3_parse_bool(f[static_cast<size_t>(MediaField::MUTED)]);
-  st.favorite       = v3_parse_bool(f[static_cast<size_t>(MediaField::FAVORITE)]);
+  const uint8_t in_repeat = parse_music_repeat_mode(rep_sv);
+  const bool in_muted = v3_parse_bool(f[static_cast<size_t>(MediaField::MUTED)]);
+  const bool in_favorite = v3_parse_bool(f[static_cast<size_t>(MediaField::FAVORITE)]);
+
+  if (&st == &media_state()) {
+    auto &m = runtime_state().music;
+    if (!prev_spk.empty() && prev_spk != st.active_speaker) {
+      m.clear_optimistic_holdoffs();
+      m.has_local_vol_tap = false;
+      m.last_local_vol_tap_ms = 0U;
+    } else if (prev_title != st.title || prev_artist != st.artist) {
+      m.opt_pos_ms = 0U;
+      m.opt_favorite_ms = 0U;
+    }
+    auto holdoff_active = [now_ms](uint32_t ts) noexcept -> bool {
+      if (ts == 0U || now_ms == 0U) return false;
+      const uint32_t dt = static_cast<uint32_t>(now_ms - ts);
+      return dt < MusicRuntimeState::kOptimisticHoldoffMs;
+    };
+    if (holdoff_active(m.opt_pos_ms)) {
+      m.opt_pos_canonical = in_pos;
+      m.opt_pos_canonical_updated_ms = now_ms;
+      if (std::fabs(in_pos - st.position) <= 3.0f) {
+        st.position = in_pos;
+        st.position_updated_ms = now_ms;
+        m.opt_pos_ms = 0U;
+      }
+    } else {
+      st.position = in_pos;
+      if (now_ms != 0U) st.position_updated_ms = now_ms;
+      m.opt_pos_ms = 0U;
+    }
+    if (holdoff_active(m.opt_shuffle_ms)) {
+      m.opt_shuffle_canonical = in_shuffle;
+      if (in_shuffle == st.shuffle) m.opt_shuffle_ms = 0U;
+    } else {
+      st.shuffle = in_shuffle;
+      m.opt_shuffle_ms = 0U;
+    }
+    if (holdoff_active(m.opt_repeat_ms)) {
+      m.opt_repeat_canonical = in_repeat;
+      if (in_repeat == st.repeat_mode) m.opt_repeat_ms = 0U;
+    } else {
+      st.repeat_mode = in_repeat;
+      m.opt_repeat_ms = 0U;
+    }
+    if (holdoff_active(m.opt_muted_ms)) {
+      m.opt_muted_canonical = in_muted;
+      if (in_muted == st.muted) m.opt_muted_ms = 0U;
+    } else {
+      st.muted = in_muted;
+      m.opt_muted_ms = 0U;
+    }
+    if (holdoff_active(m.opt_favorite_ms)) {
+      m.opt_favorite_canonical = in_favorite;
+      if (in_favorite == st.favorite) m.opt_favorite_ms = 0U;
+    } else {
+      st.favorite = in_favorite;
+      m.opt_favorite_ms = 0U;
+    }
+  } else {
+    st.position = in_pos;
+    if (now_ms != 0U) st.position_updated_ms = now_ms;
+    st.shuffle = in_shuffle;
+    st.repeat_mode = in_repeat;
+    st.muted = in_muted;
+    st.favorite = in_favorite;
+  }
+
   st.queue_count    = std::max(0, v3_parse_int(f[static_cast<size_t>(MediaField::QUEUE_COUNT)], 0));
   const uint32_t raw_mcaps = v3_parse_u32(f[static_cast<size_t>(MediaField::MEDIA_CAPS)], 0U);
   st.media_caps     = (raw_mcaps != 0U)
                           ? static_cast<uint16_t>(raw_mcaps & 0xFFFFU)
                           : (st.active_speaker.empty() ? 0U : kMediaCapDefault);
-  const std::string_view def_spk_sv = f[static_cast<size_t>(MediaField::IS_DEFAULT_SPEAKER)];
-  st.is_default_speaker = def_spk_sv.empty() ? st.is_local : v3_parse_bool(def_spk_sv);
+  st.is_default_speaker = v3_parse_bool(f[static_cast<size_t>(MediaField::IS_DEFAULT_SPEAKER)]);
   return true;
 }
 
@@ -575,6 +749,9 @@ bool parse_v3_shortcuts_payload(std::string_view payload, ShortcutsState &st) {
       std::min<size_t>(static_cast<size_t>(raw_pinned_total), ShortcutsState::kMaxPinnedItems));
 
   if (chunk_idx == 0U) {
+    if (st.staging_chunk_count > 0U && st.staging_epoch == epoch && rev < st.staging_rev) {
+      return false;
+    }
     st.staging_epoch = epoch;
     st.staging_rev = rev;
     st.staging_chunk_count = chunk_cnt;
@@ -593,14 +770,15 @@ bool parse_v3_shortcuts_payload(std::string_view payload, ShortcutsState &st) {
     parse_pinned_page_titles_blob(f[static_cast<size_t>(ShortcutsField::PINNED_PAGE_TITLES)],
                                   st.staged_pinned_page_titles);
   } else {
-    if (st.staging_epoch != epoch ||
-        st.staging_rev != rev ||
-        st.staging_chunk_count != chunk_cnt ||
-        chunk_idx != st.staging_next_chunk) {
+    if (st.staging_epoch != epoch || st.staging_rev != rev) {
+      return false;
+    }
+    if (st.staging_chunk_count != chunk_cnt || chunk_idx != st.staging_next_chunk) {
       st.staging_epoch = 0;
       st.staging_rev = 0;
       st.staging_chunk_count = 0;
       st.staging_next_chunk = 0;
+      st.staging_pinned_total = 0;
       st.staging_dock_items.clear();
       st.staging_pinned_items.clear();
       st.staged_pinned_page_titles.clear();

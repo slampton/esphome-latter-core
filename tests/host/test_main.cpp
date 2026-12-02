@@ -166,7 +166,7 @@ void test_music_app_v3_d059() {
       const int dyn_rows = std::clamp(ly.list_rows, 4, kMaxListSlots);
       for (int r = 0; r < dyn_rows; ++r) {
         const auto rg = compute_music_list_row_geom(
-            r, dyn_rows, c_top, c_bot, true, false,
+            r, dyn_rows, c_top, c_bot, true,
             p.w, p.h, p.round, p.wearable, p.ppi);
         LATTER_CHECK(rg.card_w == ly.list_card_w && rg.card_h == ly.list_h);
         register_music_list_row_hits(ht, rg, r, true);
@@ -262,8 +262,8 @@ void test_music_app_v3_d059() {
     const std::string c0 = std::string("0") + kProtocolFieldSep + "Waiting in a car" +
                            kProtocolRecordSep + "10000" + kProtocolFieldSep + "Waiting for a ride";
     const std::string c1 = std::string("20000") + kProtocolFieldSep + "The night city grows";
-    LATTER_CHECK(!apply_music_lyrics_action(4, 0, 2, tkey, true, c0, lyr));
-    LATTER_CHECK(apply_music_lyrics_action(4, 1, 2, tkey, true, c1, lyr));
+    LATTER_CHECK(!apply_music_lyrics_action(4, 1, 0, 2, tkey, true, c0, lyr));
+    LATTER_CHECK(apply_music_lyrics_action(4, 1, 1, 2, tkey, true, c1, lyr));
     LATTER_CHECK(lyr.synced && lyr.lines.size() == 3U);
 
     const int doc_cys[3] = {40, 180, 320};
@@ -956,6 +956,9 @@ int run_verify_wire_cli() {
         }
       }
       const int req_id = static_cast<int>(json_get_int(line, "req_id", 0));
+      const int push_seq = static_cast<int>(json_get_int(line, "push_seq", 0));
+      std::string area_id;
+      (void)json_get_string(line, "area_id", area_id);
       const int page = static_cast<int>(json_get_int(line, "page", 1));
       const int total = static_cast<int>(
           json_get_int(line, "total_pages", json_get_int(line, "total", 1)));
@@ -964,7 +967,7 @@ int run_verify_wire_cli() {
            mode_str.rfind("area_", 0) == 0U);
       const bool is_area_slots = json_get_bool(line, "is_area_slots", default_area_slots);
       const bool accepted = apply_slots_action(
-          req_id, mode_str, page, total, slots_blob, 1000U, is_area_slots);
+          req_id, push_seq, area_id, mode_str, page, total, slots_blob, 1000U, is_area_slots);
       std::cout << "{\"ok\":true,\"accepted\":" << (accepted ? "true" : "false") << "}\n"
                 << std::flush;
     } else if (op == "set_calendar_view") {
@@ -975,9 +978,10 @@ int run_verify_wire_cli() {
       (void)json_get_string(line, "window_end", win_end);
       (void)json_get_string(line, "events", events);
       const int req_id = static_cast<int>(json_get_int(line, "req_id", 1));
+      const int push_seq = static_cast<int>(json_get_int(line, "push_seq", 0));
       const int cidx = static_cast<int>(json_get_int(line, "chunk_index", 0));
       const int ccnt = static_cast<int>(json_get_int(line, "chunk_count", 1));
-      const bool committed = apply_calendar_view_action(req_id, cidx, ccnt, win_start, win_end, events);
+      const bool committed = apply_calendar_view_action(req_id, push_seq, cidx, ccnt, win_start, win_end, events);
       std::cout << "{\"ok\":true,\"committed\":" << (committed ? "true" : "false")
                 << ",\"count\":" << calendar_window_store().count << "}\n"
                 << std::flush;
@@ -987,10 +991,11 @@ int run_verify_wire_cli() {
       (void)json_get_string(line, "track_key", track_key);
       (void)json_get_string(line, "lines", lines_blob);
       const int req_id = static_cast<int>(json_get_int(line, "req_id", 1));
+      const int push_seq = static_cast<int>(json_get_int(line, "push_seq", 0));
       const int cidx = static_cast<int>(json_get_int(line, "chunk_index", 0));
       const int ccnt = static_cast<int>(json_get_int(line, "chunk_count", 1));
       const bool synced = json_get_bool(line, "synced", true);
-      const bool committed = apply_music_lyrics_action(req_id, cidx, ccnt, track_key, synced, lines_blob);
+      const bool committed = apply_music_lyrics_action(req_id, push_seq, cidx, ccnt, track_key, synced, lines_blob);
       std::cout << "{\"ok\":true,\"committed\":" << (committed ? "true" : "false")
                 << ",\"line_count\":" << runtime_state().music.lyrics.lines.size() << "}\n"
                 << std::flush;

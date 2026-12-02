@@ -50,7 +50,7 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026113004L;
+            constexpr long LATTER_YAML_REV = 2026120101L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
@@ -168,7 +168,10 @@ api:
             condition:
               lambda: |-
                 const uint32_t now_ms = millis();
-                if (!latter_core::should_trigger_hello_on_ping(now_ms, latter_core::persisted_prefs().dirty_mask)) {
+                if (!latter_core::should_trigger_hello_on_ping(
+                        now_ms,
+                        latter_core::persisted_prefs().dirty_mask,
+                        latter_core::device_prefs_state().local_edit_seq)) {
                   return false;
                 }
                 latter_core::mark_hello_in_flight(true, now_ms);
@@ -228,6 +231,8 @@ api:
       variables:
         is_area_slots: bool
         req_id: int
+        push_seq: int
+        area_id: string
         mode: string
         page: int
         total_pages: int
@@ -236,7 +241,9 @@ api:
         - lambda: |-
             bool slots_changed = false;
             if (latter_core::apply_slots_action(
-                    req_id, std::string_view(mode.c_str(), mode.size()),
+                    req_id, push_seq,
+                    std::string_view(area_id.c_str(), area_id.size()),
+                    std::string_view(mode.c_str(), mode.size()),
                     page, total_pages, std::string_view(slots.c_str(), slots.size()),
                     millis(), is_area_slots, latter_core::runtime_state(), &slots_changed)) {
               const auto &rs = latter_core::runtime_state();
@@ -248,6 +255,7 @@ api:
     - action: latter_set_music_lyrics
       variables:
         req_id: int
+        push_seq: int
         chunk_index: int
         chunk_count: int
         track_key: string
@@ -256,7 +264,7 @@ api:
       then:
         - lambda: |-
             if (latter_core::apply_music_lyrics_action(
-                    req_id, chunk_index, chunk_count,
+                    req_id, push_seq, chunk_index, chunk_count,
                     std::string_view(track_key.c_str(), track_key.size()),
                     synced,
                     std::string_view(lines.c_str(), lines.size()))) {
@@ -279,6 +287,7 @@ api:
     - action: latter_set_calendar_view
       variables:
         req_id: int
+        push_seq: int
         chunk_index: int
         chunk_count: int
         window_start: string
@@ -287,7 +296,7 @@ api:
       then:
         - lambda: |-
             if (latter_core::apply_calendar_view_action(
-                    req_id, chunk_index, chunk_count,
+                    req_id, push_seq, chunk_index, chunk_count,
                     std::string_view(window_start.c_str(), window_start.size()),
                     std::string_view(window_end.c_str(), window_end.size()),
                     std::string_view(events.c_str(), events.size()))) {
@@ -554,11 +563,11 @@ script:
             - lambda: |-
                 const uint32_t now_ms = millis();
                 latter_rpc::bind_sensor_sink(&id(latter_rpc_outbox));
-                latter_core::emit_device_hello();
+                const uint32_t hello_seq = latter_core::emit_device_hello();
                 latter_core::check_and_emit_timer_alarm_state(now_ms, true);
                 id(publish_device_telemetry).execute();
                 id(publish_display_state).execute();
-                latter_core::mark_hello_sent(now_ms, latter_core::persisted_prefs().dirty_mask);
+                latter_core::mark_hello_sent(now_ms, latter_core::persisted_prefs().dirty_mask, hello_seq);
           else:
             - lambda: 'latter_core::mark_hello_in_flight(false);'
 
@@ -568,6 +577,7 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           latter_core::reset_transient_display_ui_state(rs);
+          latter_ui::ui::pin_pad_scrub();
           latter_core::video_client().stop();
           latter_ui::release_art(id(remote_album_art));
           latter_ui::release_art(id(home_wallpaper_art));

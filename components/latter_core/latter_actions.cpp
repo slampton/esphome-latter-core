@@ -35,20 +35,45 @@ TimerAlarmSyncTracker &timer_alarm_sync_tracker() {
 namespace detail {
 
 // 1. device_hello
-void emit_device_hello_impl() {
+uint32_t emit_device_hello_impl() {
   ensure_persisted_prefs_loaded();
   const auto &prefs = persisted_prefs();
+  auto &st = device_prefs_state();
+  uint32_t client_seq = 0U;
+  if (prefs.dirty_mask.any()) {
+    bool needs_stamp = false;
+    for (size_t i = 0; i < static_cast<size_t>(PrefKey::COUNT); ++i) {
+      if (!(prefs.dirty_mask & pref_key_bit(static_cast<PrefKey>(i))).empty() &&
+          st.key_edit_seq[i] == 0U) {
+        needs_stamp = true;
+        break;
+      }
+    }
+    if (needs_stamp) {
+      if (++st.local_edit_seq == 0U) st.local_edit_seq = 1U;
+      for (size_t i = 0; i < static_cast<size_t>(PrefKey::COUNT); ++i) {
+        if (!(prefs.dirty_mask & pref_key_bit(static_cast<PrefKey>(i))).empty() &&
+            st.key_edit_seq[i] == 0U) {
+          st.key_edit_seq[i] = st.local_edit_seq;
+        }
+      }
+    }
+    client_seq = st.local_edit_seq;
+  }
   const std::string boot_str = std::to_string(device_boot_id());
+  const std::string cseq_str = std::to_string(client_seq);
   const std::string manifest_str = build_hardware_manifest_json();
   const std::string seq_str = std::to_string(prefs.prefs_seq);
   const std::string dirty_str = build_hello_dirty_prefs(prefs);
   latter_rpc::emit(nullptr, "device_hello", {
     {"contract", "3"},
     {"boot_id", boot_str},
+    {"client_seq", cseq_str},
     {"manifest", manifest_str},
     {"prefs_seq", seq_str},
     {"dirty_prefs", dirty_str},
   });
+  return client_seq;
 }
 
 // 1b. device_telemetry (consolidated heap, link, BLE, and profiler telemetry)
@@ -462,7 +487,6 @@ int emit_calendar_fetch_window_impl(std::string_view start_date,
   const std::string days_str = std::to_string(std::max(1, days));
   latter_rpc::emit(nullptr, "calendar_fetch", {
     {"req_id", req_str},
-    {"mode", "window"},
     {"start_date", start_date},
     {"end_date", end_date},
     {"days", days_str},
@@ -536,16 +560,36 @@ void emit_doorbell_intercom_impl(std::string_view action,
 }
 
 // 14. save_custom_color
-void emit_save_custom_color_impl(std::string_view hex_color) {
+void emit_save_custom_color_impl(std::string_view hex_color, uint32_t client_seq) {
+  const std::string boot_str = std::to_string(device_boot_id());
+  const std::string cseq_str = std::to_string(client_seq);
   latter_rpc::emit(nullptr, "save_custom_color", {
+    {"boot_id", boot_str},
+    {"client_seq", cseq_str},
     {"hex_color", hex_color},
   });
 }
 
-void emit_save_custom_color_rgb_impl(uint32_t rgb24) {
+void emit_save_custom_color_rgb_impl(uint32_t rgb24, uint32_t client_seq) {
   char buf[12];
   std::snprintf(buf, sizeof(buf), "#%06lX", static_cast<unsigned long>(rgb24 & 0xFFFFFFUL));
-  emit_save_custom_color_impl(buf);
+  emit_save_custom_color_impl(buf, client_seq);
+}
+
+bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32_t &out_effects) {
+  (void)now_ms;
+  auto &p = persisted_prefs();
+  p.custom_theme_rgb = rgb24 & 0xFFFFFFUL;
+  p.color_profile = 4U;  // Custom
+  const PrefMask mask =
+      pref_key_bit(PrefKey::COLOR_PROFILE) | pref_key_bit(PrefKey::THEME_COLOR_HEX);
+  const uint32_t seq = stamp_local_pref_dirty(mask, p, device_prefs_state());
+  out_effects = kPrefEffectThemePreset | kPrefEffectRedraw;
+  save_persisted_prefs();
+  if (link_state().ha_connected) {
+    emit_save_custom_color_rgb_impl(p.custom_theme_rgb, seq);
+  }
+  return true;
 }
 
 // 15. shortcut_action (App Dock & Pinned App entity actions)
@@ -576,26 +620,31 @@ void emit_shortcut_action_impl(std::string_view entity_id,
 }
 
 // 15b. verify_settings_pin (Settings PIN unlock round-trip)
-void emit_verify_settings_pin_impl(std::string_view code) {
-  if (code.empty()) return;
+bool emit_verify_settings_pin_impl(std::string_view code) {
+  if (!link_state().ha_connected || code.empty()) return false;
   std::string wrapped = latter_rpc::wrap_pin_code("system.settings", "unlock", code);
   if (wrapped.empty()) {
 #ifdef ESP_LOGW
     ESP_LOGW("latter_rpc", "Blocked verify_settings_pin dispatch: session key unavailable or invalid PIN");
 #endif
-    return;
+    return false;
   }
   latter_rpc::emit(nullptr, "verify_settings_pin", {
     {"code", wrapped},
   });
   latter_rpc::secure_zero_string(wrapped);
+  return true;
 }
 
 // 16. set_device_prefs (outbound local touchscreen/rotary preference edits)
-void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes) {
+void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes, uint32_t client_seq) {
   if (changes.empty()) return;
+  const std::string boot_str = std::to_string(device_boot_id());
+  const std::string cseq_str = std::to_string(client_seq);
   const std::string seq_str = std::to_string(base_seq);
   latter_rpc::emit(nullptr, "set_device_prefs", {
+    {"boot_id", boot_str},
+    {"client_seq", cseq_str},
     {"base_seq", seq_str},
     {"changes", changes},
   });
@@ -611,11 +660,11 @@ bool record_local_pref_edit_impl(PrefKey key,
   if (!set_pref_by_key_str(p, key, val, changed_mask, out_effects)) {
     return false;
   }
-  p.dirty_mask |= changed_mask;
+  const uint32_t seq = stamp_local_pref_dirty(changed_mask, p, device_prefs_state());
   schedule_persisted_prefs_save(now_ms);
   if (link_state().ha_connected) {
     const std::string changes = encode_prefs_mask(changed_mask, p);
-    emit_set_device_prefs_impl(p.prefs_seq, changes);
+    emit_set_device_prefs_impl(p.prefs_seq, changes, seq);
   }
   return true;
 }
@@ -746,11 +795,11 @@ bool check_and_emit_timer_alarm_state_impl(uint32_t now_ms, bool force_if_active
 void sync_local_pref_key_edit_impl(PrefKey key) {
   auto &p = persisted_prefs();
   const PrefMask bit = pref_key_bit(key);
-  p.dirty_mask |= bit;
+  const uint32_t seq = stamp_local_pref_dirty(bit, p, device_prefs_state());
   save_persisted_prefs();
   if (link_state().ha_connected) {
     const std::string changes = encode_prefs_mask(bit, p);
-    emit_set_device_prefs_impl(p.prefs_seq, changes);
+    emit_set_device_prefs_impl(p.prefs_seq, changes, seq);
   }
 }
 

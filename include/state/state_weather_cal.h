@@ -365,7 +365,9 @@ struct CalendarWindowStore {
   CalendarWindowEvent events[kMaxCalendarWindowEvents]{};
 
   int last_applied_req_id = 0;
+  int last_applied_push_seq = 0;
   int staging_req_id = -1;
+  int staging_push_seq = -1;
   int staging_expected_chunks = 0;
   int staging_next_chunk = 0;
   int32_t staging_start_ymd = 0;
@@ -378,6 +380,16 @@ struct CalendarWindowStore {
   CalendarWindowStore(CalendarWindowStore &&) = delete;
   CalendarWindowStore &operator=(CalendarWindowStore &&) = delete;
 
+  void clear_staging() noexcept {
+    staging_req_id = -1;
+    staging_push_seq = -1;
+    staging_expected_chunks = 0;
+    staging_next_chunk = 0;
+    staging_start_ymd = 0;
+    staging_end_ymd = 0;
+    staging_count = 0;
+  }
+
   void reset_in_place() noexcept {
     rev = 0;
     window_start_ymd = 0;
@@ -389,12 +401,8 @@ struct CalendarWindowStore {
       ev.reset_in_place();
     }
     last_applied_req_id = 0;
-    staging_req_id = -1;
-    staging_expected_chunks = 0;
-    staging_next_chunk = 0;
-    staging_start_ymd = 0;
-    staging_end_ymd = 0;
-    staging_count = 0;
+    last_applied_push_seq = 0;
+    clear_staging();
     for (auto &ev : staging_events) {
       ev.reset_in_place();
     }

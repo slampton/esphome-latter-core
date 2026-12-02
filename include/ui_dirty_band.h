@@ -36,10 +36,10 @@ struct DirtyBandTracker {
 
   void mark_band(int y0, int y1);
   void mark_full();
-  void begin_frame(int page, int subpage, uint32_t overlay_sig, bool anim_or_scroll_active = false);
-  bool begin_frame(int page, int subpage, uint32_t overlay_sig, bool anim_or_scroll_active,
-                   int hhmm_key, uint32_t idle_state_sig, int home_clock_band_y1,
-                   bool live_sec_active = false);
+  bool begin_frame(int page, int subpage, uint32_t overlay_sig,
+                   bool anim_or_scroll_active = false,
+                   int hhmm_key = -1, uint32_t idle_state_sig = 0U,
+                   int home_clock_band_y1 = 0, bool live_sec_active = false);
 
   constexpr int band_y0() const { return active_y0; }
   constexpr int band_y1() const { return active_y1; }
@@ -65,13 +65,13 @@ constexpr int compute_subpage_id(int gui_page, int home_subpage, int home_dock_p
                                  int tools_sub, int tools_menu_pg, int timer_slot,
                                  int hub_tab,
                                  int time_sub = 0, int wc_pg = 0,
-                                 int alarm_edit = 0, int home_set_pg = 1,
+                                 int alarm_edit = 0,
                                  int hub_mode_pg = 0, int hub_drill = 0,
                                  int pinned_pg = 0, int cal_sub_id = 0,
                                  int cam_sub_id = 0) {
   switch (gui_page) {
     case 1:
-      return (home_subpage & 0xFF) | ((home_dock_pg & 0xFF) << 8) | ((home_set_pg & 0x0F) << 16);
+      return (home_subpage & 0xFF) | ((home_dock_pg & 0xFF) << 8);
     case 2:
       return music_mode;
     case 3:

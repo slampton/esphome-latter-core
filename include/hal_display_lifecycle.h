@@ -36,8 +36,8 @@ constexpr bool screensaver_allowed_for_power(uint8_t screensaver_mode,
 }
 
 enum class StandbyTrigger : uint8_t {
-  Idle = 0,       // enter_standby_state (1 s idle timeout, bedtime activation, VA restore)
-  Manual = 1,     // trigger_screensaver_now (Quick Actions, HA activate_screensaver)
+  Idle = 0,       // enter_screensaver_mode(false, false) (1 s idle timeout, bedtime activation, VA restore)
+  Manual = 1,     // enter_screensaver_mode(true, false) (Quick Actions, HA activate_screensaver)
   Showcase = 2,   // showcase:screensaver:<style>
   UsbUnplug = 3,  // battery_service on_usb_power_changed (!vbus while in screensaver)
 };
@@ -60,9 +60,8 @@ constexpr StandbyTransitionPlan plan_standby_transition(
     uint8_t screensaver_mode,
     bool bedtime_active,
     std::string_view bedtime_display_opt,
-    std::string_view effective_ss_style,
-    bool showcase_ss_override = false) noexcept {
-  if (trigger == StandbyTrigger::Showcase || showcase_ss_override) {
+    std::string_view effective_ss_style) noexcept {
+  if (trigger == StandbyTrigger::Showcase) {
     if (effective_ss_style == "Screen Off") {
       return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
     }
@@ -100,11 +99,9 @@ constexpr StandbyTransitionPlan plan_standby_transition(
 }
 
 constexpr uint32_t resolve_idle_screen_timeout_ms(bool is_stationary, bool usb_connected,
-                                                  uint8_t screensaver_mode,
                                                   std::string_view docked_opt,
                                                   std::string_view battery_opt,
                                                   bool bedtime_active = false) noexcept {
-  (void)screensaver_mode;
   uint32_t normal_ms = 0U;
   const std::string_view opt = (is_stationary || usb_connected) ? docked_opt : battery_opt;
   if (opt == "10s") normal_ms = 10000U;
@@ -126,7 +123,7 @@ constexpr uint32_t resolve_battery_hibernate_timeout_ms(std::string_view opt) no
   if (opt == "10 min") return 600000U;
   if (opt == "15 min") return 900000U;
   if (opt == "30 min") return 1800000U;
-  if (opt == "Disabled" || opt == "Never") return 0U;
+  if (opt == "Disabled") return 0U;
   return 900000U;
 }
 
@@ -159,6 +156,8 @@ struct DisplaySupervisorActions {
 };
 
 struct DisplayLifecycleController {
+  static constexpr uint32_t kStandbyGreetingMinMs = 1800000U;
+
   DisplayPowerState state{DisplayPowerState::Active};
   bool screen_off_standby{false};
   bool poller_held{false};
@@ -217,8 +216,6 @@ struct DisplayLifecycleController {
   void on_prepare_hibernate(int &nav_power_state, uint32_t &sleep_start_time) noexcept;
 
   void on_ota_begin(int &nav_power_state, uint32_t &sleep_start_time) noexcept;
-
-  void on_ota_end(uint32_t now_ms) noexcept;
 
   void on_ota_end(uint32_t now_ms, int &nav_power_state, uint32_t &sleep_start_time) noexcept;
 

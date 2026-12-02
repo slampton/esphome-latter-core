@@ -41,7 +41,7 @@ static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 1),
 #include "state/device_runtime_state.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026113004L
+#define LATTER_CORE_REV 2026120101L
 #endif
 
 namespace esphome {
@@ -178,13 +178,12 @@ inline void hal_panel_cut_off(DispT *const *disp_ptr, bool wait_dcs_sleep = fals
 
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
-inline void handle_ota_begin(DispT *disp, bool &ota_in_progress, int &ota_progress_pct,
-                             uint32_t &sleep_start_time, int &display_power_state) {
-  ota_in_progress = true;
+inline void handle_ota_begin(DispT *disp, DeviceRuntimeState &rt = runtime_state()) {
+  rt.nav.ota_in_progress = true;
   stall_guard_pause(true);
   wifi_power_ota_begin();
-  ota_progress_pct = 0;
-  display_lifecycle().on_ota_begin(display_power_state, sleep_start_time);
+  rt.nav.ota_progress_pct = 0;
+  display_lifecycle().on_ota_begin(rt.nav.display_power_state, rt.nav.sleep_start_time);
   if (disp != nullptr) {
     sync_display_poller(disp, /*force=*/true);
     hal_set_display_brightness_f(disp, 0.90f);
@@ -193,24 +192,16 @@ inline void handle_ota_begin(DispT *disp, bool &ota_in_progress, int &ota_progre
 }
 
 template <typename DispT>
-inline void handle_ota_begin(DispT *const *disp_ptr, bool &ota_in_progress, int &ota_progress_pct,
-                             uint32_t &sleep_start_time, int &display_power_state) {
-  if (disp_ptr != nullptr) {
-    handle_ota_begin(*disp_ptr, ota_in_progress, ota_progress_pct, sleep_start_time, display_power_state);
-  }
-}
-
-template <typename DispT>
-inline void handle_ota_begin(DispT *disp_or_ptr, DeviceRuntimeState &rt = runtime_state()) {
-  handle_ota_begin(disp_or_ptr, rt.nav.ota_in_progress, rt.nav.ota_progress_pct,
-                   rt.nav.sleep_start_time, rt.nav.display_power_state);
+inline void handle_ota_begin(DispT *const *disp_ptr, DeviceRuntimeState &rt = runtime_state()) {
+  if (disp_ptr != nullptr) handle_ota_begin(*disp_ptr, rt);
 }
 
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
-inline void handle_ota_progress(DispT *disp, float raw_pct, int &ota_progress_pct, uint32_t now_m) {
+inline void handle_ota_progress(DispT *disp, float raw_pct, uint32_t now_m,
+                                DeviceRuntimeState &rt = runtime_state()) {
   static uint32_t last_ota_draw_ms = 0;
-  int pct = static_cast<int>(raw_pct);
+  const int pct = static_cast<int>(raw_pct);
 #if defined(LATTER_DSI_IRAM_SAFE)
   constexpr int min_step_pct = 10;
   constexpr uint32_t min_step_ms = 800U;
@@ -218,69 +209,58 @@ inline void handle_ota_progress(DispT *disp, float raw_pct, int &ota_progress_pc
   constexpr int min_step_pct = 5;
   constexpr uint32_t min_step_ms = 400U;
 #endif
-  if (pct != ota_progress_pct &&
-      (pct == 100 || (pct - ota_progress_pct >= min_step_pct && (now_m - last_ota_draw_ms >= min_step_ms)) ||
-       pct < ota_progress_pct)) {
-    ota_progress_pct = pct;
+  if (pct != rt.nav.ota_progress_pct &&
+      (pct == 100 ||
+       (pct - rt.nav.ota_progress_pct >= min_step_pct && (now_m - last_ota_draw_ms >= min_step_ms)) ||
+       pct < rt.nav.ota_progress_pct)) {
+    rt.nav.ota_progress_pct = pct;
     last_ota_draw_ms = now_m;
     if (disp != nullptr) disp->update();
   }
 }
 
 template <typename DispT>
-inline void handle_ota_progress(DispT *const *disp_ptr, float raw_pct, int &ota_progress_pct, uint32_t now_m) {
-  if (disp_ptr != nullptr) handle_ota_progress(*disp_ptr, raw_pct, ota_progress_pct, now_m);
-}
-
-template <typename DispT>
-inline void handle_ota_progress(DispT *disp_or_ptr, float raw_pct, uint32_t now_m,
+inline void handle_ota_progress(DispT *const *disp_ptr, float raw_pct, uint32_t now_m,
                                 DeviceRuntimeState &rt = runtime_state()) {
-  handle_ota_progress(disp_or_ptr, raw_pct, rt.nav.ota_progress_pct, now_m);
+  if (disp_ptr != nullptr) handle_ota_progress(*disp_ptr, raw_pct, now_m, rt);
 }
 
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
-inline void handle_ota_end(DispT *disp, bool &ota_in_progress, int &ota_progress_pct) {
-  if (ota_in_progress) {
-    ota_progress_pct = 100;
+inline void handle_ota_end(DispT *disp, DeviceRuntimeState &rt = runtime_state()) {
+  if (rt.nav.ota_in_progress) {
+    rt.nav.ota_progress_pct = 100;
   }
-  display_lifecycle().on_ota_end(hal_millis_now());
+  display_lifecycle().on_ota_end(hal_millis_now(), rt.nav.display_power_state, rt.nav.sleep_start_time);
   if (disp != nullptr) {
     disp->update();
     display_lifecycle().poller_held = true;
     sync_display_poller(disp, /*force=*/true);
     hal_panel_cut_off(disp, /*wait_dcs_sleep=*/true);
   }
-  ota_in_progress = false;
+  rt.nav.ota_in_progress = false;
   stall_guard_pause(false);
   wifi_power_ota_end();
 }
 
 template <typename DispT>
-inline void handle_ota_end(DispT *const *disp_ptr, bool &ota_in_progress, int &ota_progress_pct) {
-  if (disp_ptr != nullptr) handle_ota_end(*disp_ptr, ota_in_progress, ota_progress_pct);
-}
-
-template <typename DispT>
-inline void handle_ota_end(DispT *disp_or_ptr, DeviceRuntimeState &rt = runtime_state()) {
-  handle_ota_end(disp_or_ptr, rt.nav.ota_in_progress, rt.nav.ota_progress_pct);
+inline void handle_ota_end(DispT *const *disp_ptr, DeviceRuntimeState &rt = runtime_state()) {
+  if (disp_ptr != nullptr) handle_ota_end(*disp_ptr, rt);
 }
 
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
-inline void handle_ota_error(DispT *disp, bool &ota_in_progress, int &ota_progress_pct,
-                             bool &notif_active, std::string &notif_title, std::string &notif_message,
-                             std::string &notif_priority, uint32_t &notif_duration_ms,
-                             uint32_t &notif_start_ms, uint32_t now_m) {
-  ota_in_progress = false;
-  ota_progress_pct = 0;
-  notif_title = "Update failed";
-  notif_message = "Firmware update interrupted";
-  notif_priority = "warning";
-  notif_duration_ms = 5000U;
-  notif_start_ms = now_m;
-  notif_active = true;
-  display_lifecycle().on_ota_end(now_m);
+inline void handle_ota_error(DispT *disp, uint32_t now_m, DeviceRuntimeState &rt = runtime_state()) {
+  rt.nav.ota_in_progress = false;
+  rt.nav.ota_progress_pct = 0;
+  rt.alert.title = "Update failed";
+  rt.alert.message = "Firmware update interrupted";
+  rt.alert.priority = "warning";
+  rt.alert.priority_level = AlertPriority::Warning;
+  rt.alert.duration_ms = 5000U;
+  rt.alert.start_ms = now_m;
+  rt.alert.active = true;
+  display_lifecycle().on_ota_end(now_m, rt.nav.display_power_state, rt.nav.sleep_start_time);
   stall_guard_pause(false);
   wifi_power_ota_end();
   if (disp != nullptr) {
@@ -290,24 +270,8 @@ inline void handle_ota_error(DispT *disp, bool &ota_in_progress, int &ota_progre
 }
 
 template <typename DispT>
-inline void handle_ota_error(DispT *const *disp_ptr, bool &ota_in_progress, int &ota_progress_pct,
-                             bool &notif_active, std::string &notif_title, std::string &notif_message,
-                             std::string &notif_priority, uint32_t &notif_duration_ms,
-                             uint32_t &notif_start_ms, uint32_t now_m) {
-  if (disp_ptr != nullptr) {
-    handle_ota_error(*disp_ptr, ota_in_progress, ota_progress_pct,
-                     notif_active, notif_title, notif_message,
-                     notif_priority, notif_duration_ms, notif_start_ms, now_m);
-  }
-}
-
-template <typename DispT>
-inline void handle_ota_error(DispT *disp_or_ptr, uint32_t now_m, DeviceRuntimeState &rt = runtime_state()) {
-  rt.alert.priority_level = AlertPriority::Normal;
-  display_lifecycle().on_ota_end(now_m, rt.nav.display_power_state, rt.nav.sleep_start_time);
-  handle_ota_error(disp_or_ptr, rt.nav.ota_in_progress, rt.nav.ota_progress_pct,
-                   rt.alert.active, rt.alert.title, rt.alert.message,
-                   rt.alert.priority, rt.alert.duration_ms, rt.alert.start_ms, now_m);
+inline void handle_ota_error(DispT *const *disp_ptr, uint32_t now_m, DeviceRuntimeState &rt = runtime_state()) {
+  if (disp_ptr != nullptr) handle_ota_error(*disp_ptr, now_m, rt);
 }
 
 }  // namespace latter_core

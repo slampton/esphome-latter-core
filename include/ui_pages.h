@@ -133,6 +133,7 @@ void render_climate_controls_deck(Rgb565Surface &it,
 void reset_calculator_state();
 void handle_calculator_key_index(int key_idx);
 const char *calculator_display_text() noexcept;
+uint32_t calculator_state_sig() noexcept;
 
 #if !LATTER_HAS_IMU
 bool blocks_can_place(const int8_t board[20][10], int kind, int rot, int px, int py) noexcept;

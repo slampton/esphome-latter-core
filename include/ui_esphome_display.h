@@ -567,7 +567,7 @@ template <typename DispT>
 inline void render_esphome_display_frame(DispT *disp, esphome::display::Display &it,
                                          UiFrameContext &ctx) {
   latter_core::hal_touch_pump();
-  touch_engine().tick(ctx.now_ms);
+  touch_engine().tick(ctx.now_ms, /*from_render_frame=*/true);
   {
     FrameProfileScope prof_frame_scope(
         ctx.state().nav.gui_page, compute_active_subpage_id(ctx.state()),

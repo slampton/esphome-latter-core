@@ -58,8 +58,8 @@ esphome:
               return av.valid();
             };
             au.primary_wake_word = +[]() -> std::string { return latter_core::primary_wake_word_name(id(mww)); };
-            au.fill_hw_snapshot = +[](void *out_ptr) {
-              auto &hw = *static_cast<latter_core::AudioHwSnapshot *>(out_ptr);
+            au.fill_hw_snapshot = +[](latter_core::AudioHwSnapshot *out_ptr) {
+              auto &hw = *out_ptr;
               hw.va_running = id(va).is_running();
               hw.mww_running = id(mww).is_running();
               const auto st = id(latter_media_player).state;
@@ -109,17 +109,7 @@ esphome:
               id(latter_media_player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_PAUSE).perform();
               id(sync_audio_hw_state).execute(latter_core::kHwHintForceMute);
             };
-            au.on_turn_screen_off = +[](bool /*usb_connected*/) {
-              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
-            };
-            au.on_wake_active = +[]() {
-              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
-            };
-            au.on_usb_unplugged_screen_off = +[]() {
-              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
-            };
             au.apply_wake_word_sensitivities = +[]() { id(apply_wake_word_sensitivities).execute(); };
-            au.sync_wake_word_state = +[]() { id(sync_audio_hw_state).execute(latter_core::kHwHintNone); };
             au.stop_mww = +[]() {
               if (id(mww).is_running()) id(mww).stop();
               if (latter_core::audio_session().phase() == latter_core::AudioSessionPhase::WakeWordArmed) {
@@ -135,12 +125,6 @@ esphome:
             au.play_alarm_sound = +[]() { id(play_alarm_sound).execute(); };
             au.stop_alarm_sound = +[]() { id(stop_alarm_sound).execute(); };
             au.play_game_sfx = +[](int sfx_id) { id(play_game_sfx).execute(sfx_id); };
-            au.enable_speaker_for_game = +[]() {
-              id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker | latter_core::kHwHintSfxVol);
-            };
-            au.mute_speaker_path = +[]() {
-              id(sync_audio_hw_state).execute(latter_core::kHwHintForceMute);
-            };
             au.resume_music_after_va = +[]() { id(resume_music_after_va).execute(); };
             au.media_idle_finish = +[]() { id(media_idle_finish).execute(); };
             au.set_local_volume = +[](float vol_0_to_1, bool update_player, bool un_duck) {
@@ -168,15 +152,7 @@ esphome:
             };
             au.stop_doorbell_audio = +[]() { id(stop_doorbell_audio).execute(); };
             au.start_doorbell_ptt = +[]() { id(start_doorbell_ptt).execute(); };
-            au.start_calendar_dictation = +[]() {
-              id(start_dictation).execute(static_cast<int>(latter_core::DictationTarget::Calendar));
-            };
-            au.start_broadcast_dictation = +[]() {
-              id(start_dictation).execute(static_cast<int>(latter_core::DictationTarget::Broadcast));
-            };
-            au.start_remote_dictation = +[]() {
-              id(start_dictation).execute(static_cast<int>(latter_core::DictationTarget::Remote));
-            };
+            au.start_dictation = +[](int target) { id(start_dictation).execute(target); };
             au.tick_1s_supervisor = +[](uint32_t now_ms, bool wifi_connected) {
               auto hw = latter_core::capture_audio_hw_snapshot();
               hw.wifi_connected = wifi_connected;

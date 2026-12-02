@@ -124,7 +124,7 @@ interval:
           if (pw_act.turn_screen_off) {
             id(turn_screen_off).execute();
           } else if (pw_act.enter_standby) {
-            id(enter_standby_state).execute();
+            id(enter_screensaver_mode).execute(false, false);
           }
           #if LATTER_HAS_BATTERY
           if (pw_act.start_hibernate_countdown) {

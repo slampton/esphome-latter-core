@@ -458,6 +458,7 @@ float media_step_volume(int dir,
     float step = step_pct / 100.0f;
     if (std::isnan(step) || step <= 0.0f) step = 0.05f;
     last_local_vol_tap_ms() = now_ms;
+    m.has_local_vol_tap = true;
     float cur = current_local_vol;
     if (std::isnan(cur) || cur < 0.0f) cur = 0.70f;
     const float new_vol = (step_dir > 0) ? std::min(1.00f, cur + step)
@@ -468,6 +469,16 @@ float media_step_volume(int dir,
     return new_vol;
   }
 
+  const int v_step = (std::isnan(step_pct) || step_pct <= 0.0f)
+                         ? 5
+                         : std::max(1, static_cast<int>(std::lround(step_pct)));
+  const int next_rem_pct = std::clamp(m.remote_vol_pct + (step_dir * v_step), 0, 100);
+  m.remote_vol_pct = next_rem_pct;
+  last_local_vol_tap_ms() = now_ms;
+  m.has_local_vol_tap = true;
+  m.action_feedback =
+      (next_rem_pct == 0) ? "Volume: Muted" : ("Volume: " + std::to_string(next_rem_pct) + "%");
+  m.feedback_timer = now_ms;
   latter_core::emit_media_volume(
       m.active_speaker_entity, (step_dir > 0) ? "up" : "down", -1);
   return -1.0f;
@@ -608,8 +619,7 @@ void media_seek_relative(int dir, uint32_t now_ms) {
     new_pos = (!std::isnan(dur) && dur > 0.0f) ? std::min(dur, cur_pos + step_sec)
                                                : (cur_pos + step_sec);
   }
-  m.pos_base = new_pos;
-  m.pos_sync_time = now_ms;
+  m.note_opt_position(media_state(), new_pos, now_ms);
   latter_core::emit_media_seek(static_cast<int>(std::max(0.0f, new_pos)));
 }
 
@@ -1238,7 +1248,6 @@ MediaIdleFinishActions apply_media_idle_finish_state(uint32_t now_ms) noexcept {
   audio_arbitrator().clear_explicit_pause();
   audio_session().note_local_playback_stopped();
   MediaIdleFinishActions act{};
-  act.codecs_standby = should_audio_codecs_standby(rs.hw_usb_connected, false);
   display_lifecycle().on_standby_idle_anchor(
       now_ms, rs.nav.display_power_state, rs.hw_usb_connected, rs.nav.sleep_start_time);
   const auto &ac = area_ctx_state();

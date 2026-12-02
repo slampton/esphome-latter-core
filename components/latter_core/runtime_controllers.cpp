@@ -269,7 +269,9 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
         !prefs.bedtime_active) {
       eff.sync_display_brightness = true;
       eff.sync_display_brightness_smooth = (r.nav.display_power_state == 0);
-      if (r.nav.quick_actions_open && r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
+      if ((r.nav.quick_actions_open ||
+           (r.nav.gui_page == PageId::SYSTEM && r.nav.system_menu_mode == 1 /* SystemMenuMode::DISPLAY */)) &&
+          r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
         eff.schedule_disp_update = true;
       }
     }
@@ -443,7 +445,6 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     if (st.screensaver_photo_url.empty()) {
       if (!r.music.loaded_screensaver_photo_url.empty()) {
         r.music.loaded_screensaver_photo_url.clear();
-        eff.stop_screensaver_photo_fetch = true;
         eff.release_screensaver_photo_art = true;
         if (r.nav.display_power_state == 1 && !r.nav.is_hibernating) {
           eff.mark_dirty_full = true;
@@ -504,7 +505,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
 
     ms.playing = (ms.playback_state == MediaPlaybackState::Playing || ms.state == "playing");
     r.music.active_playback_media_type = ms.media_type;
-    if (ms.position >= 0.0f) {
+    if (r.music.opt_pos_ms == 0U && ms.position >= 0.0f) {
       r.music.pos_base = ms.position;
       r.music.pos_sync_time = ctx.now_ms;
       ms.position_updated_ms = ctx.now_ms;
@@ -542,7 +543,12 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
     }
 
     if (ms.has_volume && ms.volume >= 0.0f && ms.volume <= 1.0f) {
-      if (ctx.now_ms - last_local_vol_tap_ms() > 3000U || ms.active_speaker != prev_spk_) {
+      const bool local_vol_holdoff =
+          r.music.has_local_vol_tap &&
+          (ms.active_speaker == prev_spk_) &&
+          (static_cast<uint32_t>(ctx.now_ms - last_local_vol_tap_ms()) <= 3000U);
+      if (!local_vol_holdoff) {
+        r.music.has_local_vol_tap = false;
         remote_vol_pct() = static_cast<int>(std::round(ms.volume * 100.0f));
         const bool local_vol_differs =
             std::isnan(ctx.local_mp_volume) || std::fabs(ms.volume - ctx.local_mp_volume) >= 0.005f;
@@ -744,7 +750,7 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
       audio_arbitrator().cancel_echo_gate();
       r.voice.intercom_turn = false;
       r.audio.abort_va_now();
-      r.audio.sync_wake_word();
+      r.audio.sync_audio_hw_now(kHwHintNone);
     }
     if (slot_changed) {
       r.remote.has_local_vol_tap = false;
@@ -1257,7 +1263,9 @@ void apply_api_ha_disconnected_state(bool is_ha, uint32_t now_ms) {
 bool apply_remote_screen_brightness_cmd(std::string_view sv_cmd,
                                         uint32_t now_ms,
                                         bool panel_is_on,
-                                        bool &out_need_wake) {
+                                        bool &out_need_wake,
+                                        bool time_valid,
+                                        int time_hour) {
   out_need_wake = false;
   static constexpr std::string_view kPrefix = "set_screen_bri:";
   if (sv_cmd.size() <= kPrefix.size() || !sv_cmd.starts_with(kPrefix)) {
@@ -1278,13 +1286,17 @@ bool apply_remote_screen_brightness_cmd(std::string_view sv_cmd,
   }
   const int pct = std::clamp(parsed_pct, 1, 100);
   auto &r = runtime_state();
-  if (persisted_prefs().auto_brightness_enum() == AutoBrightnessMode::Disabled) {
+  const auto &prefs = persisted_prefs();
+  const auto bri = resolve_active_brightness_target(
+      prefs, weather_state().sun_state, time_valid, time_hour,
+      area_ctx_state().area_ambient_pct, r.nav.ambient_bri_override_pct);
+  if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
+      bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
+    r.nav.ambient_bri_override_pct = static_cast<int8_t>(pct);
+  } else {
     r.nav.ambient_bri_override_pct = -1;
     uint32_t bri_eff = 0U;
-    (void)record_local_pref_edit(
-        PrefKey::MANUAL_BRIGHTNESS, std::to_string(pct), now_ms, bri_eff);
-  } else {
-    r.nav.ambient_bri_override_pct = static_cast<int8_t>(pct);
+    (void)record_local_pref_edit(bri.pref_key, std::to_string(pct), now_ms, bri_eff);
   }
   invalidate_published_display_state(r);
   out_need_wake = (r.nav.display_power_state != 0) || !panel_is_on;

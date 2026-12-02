@@ -23,11 +23,8 @@ esphome:
               in.mp_announcing =
                   (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
               const auto out = latter_core::audio_arbitrator().step(now_ms, in);
-              if (out.mute_speaker_path) {
+              if (out.mute_speaker_path || out.unmute_mic) {
                 id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);
-              }
-              if (out.unmute_mic) {
-                id(latter_mic).set_mute_state(false);
               }
               if (out.run_media_idle_finish) {
                 id(media_idle_finish).execute();

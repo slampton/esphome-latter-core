@@ -1,7 +1,9 @@
 #if __has_include("state/state_nvs_snapshot.h")
+#include "hal_manifest.h"
 #include "state/state_nvs_snapshot.h"
 #include "state/device_runtime_state.h"
 #else
+#include "../../include/hal_manifest.h"
 #include "../../include/state/state_nvs_snapshot.h"
 #include "../../include/state/device_runtime_state.h"
 #endif
@@ -16,10 +18,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <span>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace latter_core {
 
@@ -116,20 +118,11 @@ bool load_persisted_prefs() {
     size_t required_size = 0;
     const esp_err_t sz_err = nvs_get_blob(nvs, kPersistedPrefsNvsKey, nullptr, &required_size);
     bool ok = false;
-    if (sz_err == ESP_OK && required_size >= kPersistedPrefsMinSize && required_size <= 4096U) {
-      if (required_size <= sizeof(PersistedDevicePrefs)) {
-        alignas(PersistedDevicePrefs) uint8_t raw[sizeof(PersistedDevicePrefs)]{};
-        size_t read_len = required_size;
-        if (nvs_get_blob(nvs, kPersistedPrefsNvsKey, raw, &read_len) == ESP_OK) {
-          ok = load_persisted_prefs_from_buffer(raw, read_len, persisted_prefs());
-        }
-      } else {
-        std::vector<uint8_t> raw(required_size);
-        size_t read_len = required_size;
-        if (nvs_get_blob(nvs, kPersistedPrefsNvsKey, raw.data(), &read_len) == ESP_OK &&
-            read_len >= sizeof(PersistedDevicePrefs)) {
-          ok = load_persisted_prefs_from_buffer(raw.data(), sizeof(PersistedDevicePrefs), persisted_prefs());
-        }
+    if (sz_err == ESP_OK && required_size == sizeof(PersistedDevicePrefs)) {
+      alignas(PersistedDevicePrefs) uint8_t raw[sizeof(PersistedDevicePrefs)]{};
+      size_t read_len = sizeof(PersistedDevicePrefs);
+      if (nvs_get_blob(nvs, kPersistedPrefsNvsKey, raw, &read_len) == ESP_OK) {
+        ok = load_persisted_prefs_from_buffer(raw, read_len, persisted_prefs());
       }
     }
     nvs_close(nvs);
@@ -274,6 +267,11 @@ std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p) {
     case PrefKey::MUSIC_DEFAULT_TAB: return pref_music_default_tab_cstr(p);
     case PrefKey::CAMERA_HUD_TIMEOUT: return pref_camera_hud_timeout_cstr(p);
     case PrefKey::SHOW_CLOCK_SECONDS: return p.show_clock_seconds ? "1" : "0";
+    case PrefKey::THEME_COLOR_HEX: {
+      char buf[12];
+      std::snprintf(buf, sizeof(buf), "#%06lX", static_cast<unsigned long>(p.custom_theme_rgb & 0xFFFFFFUL));
+      return std::string(buf);
+    }
     case PrefKey::COUNT: break;
   }
   return "";
@@ -301,7 +299,6 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     slot = u;
     changed_mask |= pref_key_bit(key);
     effects_mask |= (eff | kPrefEffectRedraw);
-    if (key == PrefKey::CLOCK_FACE) p.clock_face_digital = (p.clock_face != 1);
     if (key == PrefKey::TIME_FORMAT) p.is_24h_format = (p.time_format == 1);
     return true;
   };
@@ -558,6 +555,17 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       return apply_enum(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefEffectRedraw);
     case PrefKey::SHOW_CLOCK_SECONDS:
       return apply_bool(p.show_clock_seconds, kPrefEffectRedraw);
+    case PrefKey::THEME_COLOR_HEX: {
+      if (sv.size() != 7 || sv[0] != '#') return false;
+      const uint32_t new_rgb = parse_hex_rgb_u24(sv, 0xFFFFFFFFU);
+      if (new_rgb == 0xFFFFFFFFU || new_rgb == p.custom_theme_rgb) return false;
+      p.custom_theme_rgb = new_rgb;
+      changed_mask |= pref_key_bit(key);
+      if (p.color_profile == 4) {
+        effects_mask |= (kPrefEffectThemePreset | kPrefEffectRedraw);
+      }
+      return true;
+    }
     case PrefKey::COUNT:
       break;
   }
@@ -604,12 +612,27 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
   v3_check_field_count("device_prefs", payload, kCount);
 
   const uint32_t in_seq = v3_parse_u32(f[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)], 0);
-  const bool hello_in_flight = hello_sync_state().in_flight;
-  const bool preserve_dirty = hello_in_flight || (in_seq <= p.prefs_seq);
+  const uint32_t acked_boot_id = v3_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)], 0);
+  const uint32_t acked_client_seq = v3_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)], 0);
+
+  bool ack_cleared_any = false;
+  const uint32_t my_boot = device_boot_id();
+  if (acked_boot_id != 0U && acked_boot_id == my_boot && acked_client_seq != 0U && p.dirty_mask.any()) {
+    for (size_t i = 0; i < static_cast<size_t>(PrefKey::COUNT); ++i) {
+      const PrefMask bit = pref_key_bit(static_cast<PrefKey>(i));
+      if ((p.dirty_mask & bit).empty()) continue;
+      const uint32_t kseq = st.key_edit_seq[i];
+      if (kseq != 0U && static_cast<int32_t>(acked_client_seq - kseq) >= 0) {
+        p.dirty_mask &= ~bit;
+        st.key_edit_seq[i] = 0U;
+        ack_cleared_any = true;
+      }
+    }
+  }
 
   PrefMask changed_mask{};
   auto apply_f = [&](DevicePrefsField df, PrefKey pk) {
-    if (preserve_dirty && !(p.dirty_mask & pref_key_bit(pk)).empty()) {
+    if (!(p.dirty_mask & pref_key_bit(pk)).empty()) {
       return;
     }
     set_pref_by_key_str(p, pk, f[static_cast<size_t>(df)], changed_mask, out_effects);
@@ -697,6 +720,7 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
   apply_f(DevicePrefsField::MUSIC_DEFAULT_TAB, PrefKey::MUSIC_DEFAULT_TAB);
   apply_f(DevicePrefsField::CAMERA_HUD_TIMEOUT, PrefKey::CAMERA_HUD_TIMEOUT);
   apply_f(DevicePrefsField::SHOW_CLOCK_SECONDS, PrefKey::SHOW_CLOCK_SECONDS);
+  apply_f(DevicePrefsField::THEME_COLOR_HEX, PrefKey::THEME_COLOR_HEX);
 
   const std::string_view sim_sv = f[static_cast<size_t>(DevicePrefsField::WEATHER_SIM_CONDITION)];
   if (!sim_sv.empty()) {
@@ -707,25 +731,9 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
     }
   }
 
-  bool theme_rgb_changed = false;
-  const std::string_view hex_sv = f[static_cast<size_t>(DevicePrefsField::THEME_COLOR_HEX)];
-  if (hex_sv.size() == 7 && hex_sv[0] == '#') {
-    uint32_t new_rgb = parse_hex_rgb_u24(hex_sv, p.custom_theme_rgb);
-    if (new_rgb != p.custom_theme_rgb) {
-      p.custom_theme_rgb = new_rgb;
-      theme_rgb_changed = true;
-      if (p.color_profile == 4) {
-        out_effects |= (kPrefEffectThemePreset | kPrefEffectRedraw);
-      }
-    }
-  }
-
-  bool meta_changed = false;
-  if (in_seq > p.prefs_seq && (!hello_in_flight || p.dirty_mask.empty())) {
+  bool meta_changed = ack_cleared_any;
+  if (in_seq > p.prefs_seq && p.dirty_mask.empty()) {
     p.prefs_seq = in_seq;
-    if (!hello_in_flight && p.dirty_mask.any()) {
-      p.dirty_mask.clear();
-    }
     meta_changed = true;
   }
 
@@ -733,11 +741,21 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
     runtime_state().nav.session_calendar_lookahead_days = 0U;
   }
   if ((changed_mask & pref_key_bit(PrefKey::SETTINGS_ACCESS_POLICY)).any()) {
-    runtime_state().nav.settings_pin_unlocked = false;
-    runtime_state().nav.pending_settings_route = RouteId::NONE;
+    auto &nav = runtime_state().nav;
+    nav.settings_pin_unlocked = false;
+    nav.pending_settings_route = RouteId::NONE;
+    nav.pending_settings_origin = ShortcutOrigin::NONE;
+    if (p.settings_access_policy_enum() != SettingsAccessPolicy::Open &&
+        nav.gui_page == PageId::SYSTEM &&
+        nav.system_menu_mode != 7 /* SystemMenuMode::SYSTEM_INFO */) {
+      nav.system_menu_mode = 0;  // SystemMenuMode::DASHBOARD
+      nav.gui_page = p.home_screen_enabled ? PageId::HOME : PageId::CLOCK;
+      nav.home_subpage = 0;      // HomeSubpage::MAIN
+      nav.ui_dirty_full = true;
+    }
   }
 
-  if (changed_mask.any() || theme_rgb_changed || meta_changed) {
+  if (changed_mask.any() || meta_changed) {
     schedule_persisted_prefs_save(now_ms);
   }
   return true;

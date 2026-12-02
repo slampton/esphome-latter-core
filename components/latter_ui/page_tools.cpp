@@ -291,6 +291,21 @@ void handle_calculator_key_index(int key_idx) {
   }
 }
 
+uint32_t calculator_state_sig() noexcept {
+  const auto &st = calc_state();
+  uint32_t h = 2166136261U;
+  for (const char *p = st.entry; *p != '\0'; ++p) {
+    h = (h ^ static_cast<unsigned char>(*p)) * 16777619U;
+  }
+  h = (h ^ 0xFFU) * 16777619U;
+  for (const char *p = st.history; *p != '\0'; ++p) {
+    h = (h ^ static_cast<unsigned char>(*p)) * 16777619U;
+  }
+  h = (h ^ static_cast<uint32_t>(st.op)) * 16777619U;
+  h = (h ^ ((st.new_entry ? 1U : 0U) | (st.error ? 2U : 0U))) * 16777619U;
+  return h;
+}
+
 
 DiceRollState &dice_state() { static DiceRollState st; return st; }
 

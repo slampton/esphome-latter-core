@@ -49,7 +49,7 @@ inline void bind_outbox_if_present(OutboxT outbox) {
   }
 }
 
-void emit_device_hello_impl();
+uint32_t emit_device_hello_impl();
 void emit_device_telemetry_impl(std::string_view link_json,
                                 int int_ram_free_kb,
                                 int int_ram_min_kb,
@@ -132,13 +132,14 @@ void emit_doorbell_intercom_impl(std::string_view action,
                                  int camera_index,
                                  std::string_view message,
                                  std::string_view noise_reduction);
-void emit_save_custom_color_impl(std::string_view hex_color);
-void emit_save_custom_color_rgb_impl(uint32_t rgb24);
+void emit_save_custom_color_impl(std::string_view hex_color, uint32_t client_seq = 0);
+void emit_save_custom_color_rgb_impl(uint32_t rgb24, uint32_t client_seq = 0);
+bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32_t &out_effects);
 void emit_shortcut_action_impl(std::string_view entity_id,
                                std::string_view action,
                                std::string_view code);
-void emit_verify_settings_pin_impl(std::string_view code);
-void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes);
+bool emit_verify_settings_pin_impl(std::string_view code);
+void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes, uint32_t client_seq = 0);
 bool record_local_pref_edit_impl(PrefKey key,
                                  std::string_view val,
                                  uint32_t now_ms,
@@ -160,9 +161,9 @@ DeviceCommandEffects handle_device_cmd_reset_stopwatch_impl(uint32_t now_ms);
 
 // 1. device_hello
 template <typename OutboxT = std::nullptr_t>
-inline void emit_device_hello(OutboxT outbox = nullptr) {
+inline uint32_t emit_device_hello(OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
-  detail::emit_device_hello_impl();
+  return detail::emit_device_hello_impl();
 }
 
 // 1b. device_telemetry (consolidated heap, link, BLE, and profiler telemetry)
@@ -455,15 +456,28 @@ inline void emit_doorbell_intercom(std::string_view action,
 
 // 14. save_custom_color
 template <typename OutboxT = std::nullptr_t>
-inline void emit_save_custom_color(std::string_view hex_color, OutboxT outbox = nullptr) {
+inline void emit_save_custom_color(std::string_view hex_color,
+                                   uint32_t client_seq = 0,
+                                   OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
-  detail::emit_save_custom_color_impl(hex_color);
+  detail::emit_save_custom_color_impl(hex_color, client_seq);
 }
 
 template <typename OutboxT = std::nullptr_t>
-inline void emit_save_custom_color_rgb(uint32_t rgb24, OutboxT outbox = nullptr) {
+inline void emit_save_custom_color_rgb(uint32_t rgb24,
+                                       uint32_t client_seq = 0,
+                                       OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
-  detail::emit_save_custom_color_rgb_impl(rgb24);
+  detail::emit_save_custom_color_rgb_impl(rgb24, client_seq);
+}
+
+template <typename OutboxT = std::nullptr_t>
+inline bool record_local_custom_color_save(uint32_t rgb24,
+                                           uint32_t now_ms,
+                                           uint32_t &out_effects,
+                                           OutboxT outbox = nullptr) {
+  detail::bind_outbox_if_present(outbox);
+  return detail::record_local_custom_color_save_impl(rgb24, now_ms, out_effects);
 }
 
 // 15. shortcut_action (App Dock & Pinned App entity actions)
@@ -478,16 +492,19 @@ inline void emit_shortcut_action(std::string_view entity_id,
 
 // 15b. verify_settings_pin (Settings PIN unlock round-trip)
 template <typename OutboxT = std::nullptr_t>
-inline void emit_verify_settings_pin(std::string_view code, OutboxT outbox = nullptr) {
+inline bool emit_verify_settings_pin(std::string_view code, OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
-  detail::emit_verify_settings_pin_impl(code);
+  return detail::emit_verify_settings_pin_impl(code);
 }
 
 // 16. set_device_prefs (outbound local touchscreen/rotary preference edits)
 template <typename OutboxT = std::nullptr_t>
-inline void emit_set_device_prefs(uint32_t base_seq, std::string_view changes, OutboxT outbox = nullptr) {
+inline void emit_set_device_prefs(uint32_t base_seq,
+                                  std::string_view changes,
+                                  uint32_t client_seq = 0,
+                                  OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
-  detail::emit_set_device_prefs_impl(base_seq, changes);
+  detail::emit_set_device_prefs_impl(base_seq, changes, client_seq);
 }
 
 template <typename OutboxT = std::nullptr_t>

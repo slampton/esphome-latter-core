@@ -37,7 +37,7 @@ void leave_home_hub_cameras_if_active(DeviceRuntimeState &rs, const UiTouchRunti
   rt.cmd(UiHostCmd::RELEASE_CAMERA_ART);
   rs.alert.loaded_camera_url.clear();
   rs.cameras.loaded_snapshot_entity.clear();
-  rt.cmd(UiHostCmd::SYNC_WAKE_WORD_STATE);
+  rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
 }
 
 void enter_cameras_app(int target_tab, std::string_view focus_entity, bool start_listen,

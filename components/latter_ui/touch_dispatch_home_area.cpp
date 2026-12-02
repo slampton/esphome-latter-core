@@ -424,8 +424,10 @@ bool TouchGestureEngine::handle_tap_home_area_(
           }
         }
         light_insp_bri_pct() = next_t;
-        if (sl_i >= 0 && sl_i < 3) rs.area_entity_slots()[sl_i].level = next_t;
-        ++hub.local_mutation_seq;
+        if (sl_i >= 0 && sl_i < static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage)) {
+          rs.area_entity_slots()[sl_i].level = next_t;
+        }
+        hub.note_local_edit(light_insp_entity_id(), now_rel);
         rs.area.target_entity_id = light_insp_entity_id();
         rs.area.target_action = "set_temperature";
         rs.area.target_level = next_t;
@@ -446,8 +448,10 @@ bool TouchGestureEngine::handle_tap_home_area_(
           }
         }
         light_insp_active() = next_on;
-        if (sl_i >= 0 && sl_i < 3) rs.area_entity_slots()[sl_i].active = next_on;
-        ++hub.local_mutation_seq;
+        if (sl_i >= 0 && sl_i < static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage)) {
+          rs.area_entity_slots()[sl_i].active = next_on;
+        }
+        hub.note_local_edit(light_insp_entity_id(), now_rel);
         rs.area.target_entity_id = light_insp_entity_id();
         rs.area.target_action = std::string("hvac_") + kClimModes[m_i];
         rs.area.target_level = (ci != nullptr && ci->target_temp > 0) ? ci->target_temp : light_insp_bri_pct();
@@ -658,7 +662,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
       for (int ai = 0; ai < hub.area_climate_count; ++ai) {
         if (hub.area_climates[ai].entity_id == z.entity_id) hub.area_climates[ai].target_temp = z.target_temp;
       }
-      ++hub.local_mutation_seq;
+      hub.note_local_edit(z.entity_id, now_rel);
       rs.area.target_entity_id = z.entity_id;
       rs.area.target_action = "set_temperature";
       rs.area.target_level = z.target_temp;
@@ -676,7 +680,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
       for (int ai = 0; ai < hub.area_climate_count; ++ai) {
         if (hub.area_climates[ai].entity_id == z.entity_id) hub.area_climates[ai].mode = kClimModes[m_i];
       }
-      ++hub.local_mutation_seq;
+      hub.note_local_edit(z.entity_id, now_rel);
       rs.area.target_entity_id = z.entity_id;
       rs.area.target_action = std::string("hvac_") + kClimModes[m_i];
       rs.area.target_level = z.target_temp;
@@ -742,10 +746,14 @@ bool TouchGestureEngine::handle_tap_home_area_(
       auto &v = hub.vacuums[v_idx];
       const int v_act = static_cast<int>(wid - WidgetId::VACUUM_ACTION_BASE);
       rs.area.target_entity_id = v.entity_id;
-      if (kVacStates[v_act] != nullptr) v.state = kVacStates[v_act];
+      if (kVacStates[v_act] != nullptr) {
+        v.state = kVacStates[v_act];
+        hub.note_local_edit(v.entity_id, now_rel);
+      } else {
+        ++hub.local_mutation_seq;
+      }
       rs.area.target_action = kVacActs[v_act];
       rs.area.action_feedback = kVacFb[v_act];
-      ++hub.local_mutation_seq;
       rs.area.feedback_timer = now_rel;
       mark_dirty_full();
       TouchGestureEngine::do_execute_area_action_();

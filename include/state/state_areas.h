@@ -95,6 +95,14 @@ struct HomeHubState {
   int area_climate_count = 0;
   ThermostatZoneItem area_climates[kMaxAreaClimates]{};
   uint32_t local_mutation_seq = 0;
+  std::string local_edit_entity = "";
+  uint32_t local_edit_ms = 0;
+
+  void note_local_edit(std::string_view entity_id, uint32_t now_ms) {
+    local_edit_entity = std::string(entity_id);
+    local_edit_ms = (now_ms != 0U) ? now_ms : 1U;
+    ++local_mutation_seq;
+  }
 };
 
 // Protocol v3 area_context state.
@@ -146,6 +154,7 @@ struct AreaContextState {
   int8_t area_ambient_pct = -1;          // 0..100 parsed calibrated ambient light; -1 when unavailable
   std::string area_lux_display = "";     // formatted lux string (e.g. "5.6") for UI readouts
   bool cold_has_cameras = false;         // Cold-boot structural hint from HibernateSnapshot until live area_context arrives
+  bool boot_synced = false;              // True once the first live area_context with a non-empty area_id has hydrated
 };
 
 
@@ -482,7 +491,8 @@ inline const ThermostatZoneItem *find_climate_item_by_id_const(
 
 bool parse_v3_area_ctx_payload(std::string_view payload,
                                AreaContextState &st = area_ctx_state(),
-                               HomeHubState &hub = home_hub_state());
+                               HomeHubState &hub = home_hub_state(),
+                               uint32_t now_ms = 0);
 bool parse_v3_remote_payload(std::string_view payload, RemoteState &st = remote_state());
 
 inline uint16_t effective_alarm_caps(const AreaContextState &ac = area_ctx_state()) noexcept {

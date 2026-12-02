@@ -224,9 +224,8 @@ struct MusicListRowGeom {
 
 inline constexpr MusicListRowGeom compute_music_list_row_geom(
     int row_idx, int visible_rows, int content_top, int content_bot,
-    bool has_leading_play, bool has_pips,
+    bool has_leading_play,
     int w, int h, bool round, bool wearable, int ppi) noexcept {
-  (void)has_pips;
   MusicListRowGeom g{};
   const auto ly = compute_panel_layout(w, h, round, wearable, ppi);
   g.min_hit = mm_to_px_for(7.0f, ppi);
@@ -554,7 +553,7 @@ enum class UiHostCmd : uint8_t {
   CANCEL_VOICE_ASSISTANT,
   ABORT_VOICE_ASSISTANT,
   CYCLE_PRIMARY_WAKE_WORD,
-  SYNC_WAKE_WORD_STATE,
+  SYNC_AUDIO_HW_STATE,
   DISMISS_NOTIFICATION,
   STOP_ALARM_SOUND,
   SYNC_DISPLAY_BRIGHTNESS,
@@ -786,7 +785,7 @@ class TouchGestureEngine {
   void on_touch_down(int tx, int ty, uint32_t now_ms);
   void on_touch_move(int tx, int ty, uint32_t now_ms);
   void on_touch_up(uint32_t now_ms);
-  void tick(uint32_t now_ms);
+  void tick(uint32_t now_ms, bool from_render_frame = false);
   void on_input_event(const std::string &action, int delta, uint32_t now_ms);
   void navigate_home(uint32_t now_ms);
   void navigate_to_start_screen(uint32_t now_ms);

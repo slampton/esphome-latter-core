@@ -7,8 +7,8 @@ namespace {
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 82U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 88U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 83U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 90U);
   LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 44U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 9U);
 
@@ -93,7 +93,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026113004") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120101") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -134,7 +134,11 @@ void test_device_prefs_v2_and_event_timer_sync() {
   dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::THEME_COLOR_HEX)] = "#2288FF";
   dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::WEATHER_SIM_CONDITION)] = "Thunderstorm (Day)";
 
+  dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::ACKED_BOOT_ID)] =
+      std::to_string(latter_core::device_boot_id());
+  dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::ACKED_CLIENT_SEQ)] = "1";
   p.dirty_mask = (1ULL << static_cast<uint8_t>(latter_core::PrefKey::ALERT_VOLUME));
+  latter_core::device_prefs_state().key_edit_seq[static_cast<size_t>(latter_core::PrefKey::ALERT_VOLUME)] = 1U;
   uint32_t eff = 0;
   LATTER_CHECK(latter_core::parse_v3_device_prefs_payload(build_v3_packet(300, 1, dp_tok), eff));
   LATTER_CHECK(p.prefs_seq == 7U);
@@ -382,7 +386,9 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<size_t>(DevicePrefsField::HOME_SHOW_BATTERY) == 77U);
   static_assert(static_cast<size_t>(DevicePrefsField::SETTINGS_ACCESS_POLICY) == 78U);
   static_assert(static_cast<size_t>(DevicePrefsField::SHOW_CLOCK_SECONDS) == 87U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 88U);
+  static_assert(static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID) == 88U);
+  static_assert(static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ) == 89U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 90U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 46U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 47U);
   static_assert(static_cast<uint8_t>(PrefKey::DO_NOT_DISTURB) == 64U);
@@ -391,7 +397,8 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
   static_assert(static_cast<uint8_t>(PrefKey::SETTINGS_ACCESS_POLICY) == 72U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
-  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 82U);
+  static_assert(static_cast<uint8_t>(PrefKey::THEME_COLOR_HEX) == 82U);
+  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 83U);
 
   LATTER_CHECK(std::string_view(kDefaultToolsItems) ==
                "stopwatch,level,flashlight,calculator,dice,coin_flip");
@@ -500,12 +507,12 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(restored.high_score_snake == 320);
   LATTER_CHECK(restored.high_score_drop_four == 890);
 
-  // Pre-v3.0 truncated prefix (before kPersistedPrefsMinSize) is cleanly rejected; v3.0 GA floor succeeds
+  // Truncated blob is cleanly rejected; exact sizeof(PersistedDevicePrefs) succeeds
   PersistedDevicePrefs prefix_dst{};
   prefix_dst.high_score_drop_four = 999;
   const size_t old_prefix_len = offsetof(PersistedDevicePrefs, high_score_drop_four);
   LATTER_CHECK(!load_persisted_prefs_from_buffer(raw_nvs, old_prefix_len, prefix_dst));
-  LATTER_CHECK(load_persisted_prefs_from_buffer(raw_nvs, kPersistedPrefsMinSize, prefix_dst));
+  LATTER_CHECK(load_persisted_prefs_from_buffer(raw_nvs, sizeof(PersistedDevicePrefs), prefix_dst));
   LATTER_CHECK(prefix_dst.high_score_blocks == 12400);
   LATTER_CHECK(prefix_dst.high_score_snake == 320);
   LATTER_CHECK(prefix_dst.high_score_drop_four == 890);
@@ -717,8 +724,8 @@ void test_bedtime_mode_d063() {
   LATTER_CHECK(tr.evaluate_hour(true, 22U, 7U, 12) == -1);
   LATTER_CHECK(tr.evaluate_hour(true, 22U, 7U, 22) == 1);
 
-  LATTER_CHECK(resolve_idle_screen_timeout_ms(true, true, 2U, "Never", "30s", false) == 0U);
-  LATTER_CHECK(resolve_idle_screen_timeout_ms(true, true, 2U, "Never", "30s", true) == kBedtimeIdleTimeoutMs);
+  LATTER_CHECK(resolve_idle_screen_timeout_ms(true, true, "Never", "30s", false) == 0U);
+  LATTER_CHECK(resolve_idle_screen_timeout_ms(true, true, "Never", "30s", true) == kBedtimeIdleTimeoutMs);
 
   DisplayLifecycleController dlc{};
   int nav_ps = 0;
@@ -1001,7 +1008,7 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
     LATTER_CHECK(!load_persisted_prefs_from_buffer(
         &legacy, offsetof(PersistedDevicePrefs, music_auto_open), restored));
     LATTER_CHECK(load_persisted_prefs_from_buffer(
-        &legacy, kPersistedPrefsMinSize, restored));
+        &legacy, sizeof(PersistedDevicePrefs), restored));
     LATTER_CHECK(restored.do_not_disturb);
     LATTER_CHECK(restored.music_auto_open == 2U);
     LATTER_CHECK(std::string_view(pref_music_auto_open_cstr(restored)) == "Off");
@@ -1095,7 +1102,7 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
 
   // 6. Lyrics -> Now Playing auto-fallback when empty lyrics arrive, then auto-return on next track with lyrics
   rs.nav.display_power_state = 0;  // Awake after wake_to_active_state
-  LATTER_CHECK(apply_music_lyrics_action(1, 0, 1, "Bohemian Rhapsody|Queen", false, ""));
+  LATTER_CHECK(apply_music_lyrics_action(1, 1, 0, 1, "Bohemian Rhapsody|Queen", false, ""));
   const auto fb_res = reconcile_lyrics_auto_view(rs, media_state(), prefs);
   LATTER_CHECK(fb_res.view_changed);
   LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING);
@@ -1109,7 +1116,7 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
 
   // Non-empty lyrics arrive -> auto-returns straight to Lyrics!
   LATTER_CHECK(apply_music_lyrics_action(
-      2, 0, 1, "Somebody To Love|Queen", true, "1000\x1f" "Can anybody find me"));
+      2, 2, 0, 1, "Somebody To Love|Queen", true, "1000\x1f" "Can anybody find me"));
   const auto ret_res = reconcile_lyrics_auto_view(rs, media_state(), prefs);
   LATTER_CHECK(ret_res.view_changed);
   LATTER_CHECK(rs.music.view == MusicView::LYRICS);
@@ -1124,7 +1131,7 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
   // Manual user override clears lyrics_auto_managed so future tracks stay on user's chosen view
   rs.music.clear_lyrics_auto_state();
   LATTER_CHECK(apply_music_lyrics_action(
-      3, 0, 1, "Next Song|Band", true, "500\x1f" "Line one"));
+      3, 3, 0, 1, "Next Song|Band", true, "500\x1f" "Line one"));
   (void)push_media(11U, "playing", "Next Song", "Band", "music",
                    "media_player.office_sonos", true, "http://ha/art/6", 11000U);
   LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING);
@@ -1185,13 +1192,13 @@ void test_wave2_overhaul_contracts() {
   // 1. Static schema & limit invariants
   static_assert(latter_rpc::kMaxRpcSlices == 32U);
   static_assert(FrameHitTable::kMaxRegions == 128U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 88U);
-  static_assert(static_cast<size_t>(PrefKey::COUNT) == 82U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 90U);
+  static_assert(static_cast<size_t>(PrefKey::COUNT) == 83U);
   static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 66U);
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
+  static_assert(static_cast<uint8_t>(PrefKey::THEME_COLOR_HEX) == 82U);
   static_assert(kHibernateSnapshotVersion == 4U);
-  static_assert(kPersistedPrefsMinSize == offsetof(PersistedDevicePrefs, glass_style) + sizeof(PersistedDevicePrefs::glass_style));
 
   // 2. device_hello clean-boot byte ceiling (zero unchanged defaults dumped; compact RPC payload)
   {
@@ -1244,7 +1251,7 @@ void test_wave2_overhaul_contracts() {
     LATTER_CHECK(v3_unescape_subfield("Caf\xC3\xA9\\pLive\\s2026\\\\OK") == "Caf\xC3\xA9|Live;2026\\OK");
   }
 
-  // 4. load_persisted_prefs_from_buffer() arbitrary prefix lengths & v3.1 rollback resilience
+  // 4. load_persisted_prefs_from_buffer() exact sizeof(PersistedDevicePrefs) validation (zero-legacy)
   {
     PersistedDevicePrefs src{};
     src.prefs_seq = 42U;
@@ -1252,11 +1259,11 @@ void test_wave2_overhaul_contracts() {
     src.do_not_disturb = true;
 
     PersistedDevicePrefs dst{};
-    // Reject truncated/under-floor buffers, bad magic, wrong version
+    // Reject truncated/undersized/oversized buffers, bad magic, wrong version
     LATTER_CHECK(!load_persisted_prefs_from_buffer(nullptr, sizeof(src), dst));
     LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, 0U, dst));
     LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, 8U, dst));
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, kPersistedPrefsMinSize - 1U, dst));
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, sizeof(PersistedDevicePrefs) - 1U, dst));
 
     PersistedDevicePrefs bad_magic = src;
     bad_magic.magic = 0xDEADBEEFU;
@@ -1266,18 +1273,11 @@ void test_wave2_overhaul_contracts() {
     bad_ver.version = kPersistedPrefsVersion + 1U;
     LATTER_CHECK(!load_persisted_prefs_from_buffer(&bad_ver, sizeof(bad_ver), dst));
 
-    // Accept exact v3.0 GA floor (kPersistedPrefsMinSize) and full sizeof:
-    // appended tail fields (home_show_date/time/weather/battery, home_weather_tap_action) auto-default cleanly
     src.home_show_date = false;
     src.home_show_time = false;
     src.home_show_weather = false;
     src.home_weather_tap_action = 2U;
     src.home_show_battery = false;
-    dst = PersistedDevicePrefs{};
-    LATTER_CHECK(load_persisted_prefs_from_buffer(&src, kPersistedPrefsMinSize, dst));
-    LATTER_CHECK(dst.prefs_seq == 42U && dst.glass_style == 2U && dst.do_not_disturb);
-    LATTER_CHECK(dst.home_show_date && dst.home_show_time && dst.home_show_weather &&
-                 dst.home_weather_tap_action == 0U && dst.home_show_battery);
 
     dst = PersistedDevicePrefs{};
     LATTER_CHECK(load_persisted_prefs_from_buffer(&src, sizeof(src), dst));
@@ -1285,12 +1285,11 @@ void test_wave2_overhaul_contracts() {
     LATTER_CHECK(!dst.home_show_date && !dst.home_show_time && !dst.home_show_weather &&
                  dst.home_weather_tap_action == 2U && !dst.home_show_battery);
 
-    // Accept future oversized v3.1+ append-only blob (rollback resilience: copies our prefix cleanly)
-    std::vector<uint8_t> future_blob(sizeof(PersistedDevicePrefs) + 32U, 0xA5U);
-    std::memcpy(future_blob.data(), &src, sizeof(src));
+    // Reject oversized blob (exact-size contract)
+    std::vector<uint8_t> oversized_blob(sizeof(PersistedDevicePrefs) + 32U, 0xA5U);
+    std::memcpy(oversized_blob.data(), &src, sizeof(src));
     dst = PersistedDevicePrefs{};
-    LATTER_CHECK(load_persisted_prefs_from_buffer(future_blob.data(), future_blob.size(), dst));
-    LATTER_CHECK(dst.prefs_seq == 42U && dst.glass_style == 2U && dst.do_not_disturb);
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(oversized_blob.data(), oversized_blob.size(), dst));
   }
 
   // 5. PrefKey::GLASS_STYLE wire round-trip, validation & clamping
@@ -1367,7 +1366,8 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
     const auto pk = static_cast<PrefKey>(k);
     const std::string_view nm = pref_key_name(pk);
     LATTER_CHECK(!nm.empty());
-    if (pk == PrefKey::BLE_BEACON_ENABLED || pk == PrefKey::TOOLS_ITEMS || pk == PrefKey::GAMES_ITEMS) {
+    if (pk == PrefKey::BLE_BEACON_ENABLED || pk == PrefKey::TOOLS_ITEMS ||
+        pk == PrefKey::GAMES_ITEMS || pk == PrefKey::THEME_COLOR_HEX) {
       LATTER_CHECK(find_pref_contract(nm) == nullptr);
     } else {
       const PrefContractSpec *spec = find_pref_contract(nm);
@@ -1376,6 +1376,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
     }
   }
   LATTER_CHECK(contract_matched == 79U);
+  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::GAMES_ITEMS)) == "games_items");
@@ -1430,8 +1431,9 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
   // Simulate offline on-device pref edits prior to reconnect.
   p.manual_brightness = 35U;
   p.time_format = 1U;  // 24-hour
-  p.dirty_mask |= pref_key_bit(PrefKey::MANUAL_BRIGHTNESS);
-  p.dirty_mask |= pref_key_bit(PrefKey::TIME_FORMAT);
+  const uint32_t off_seq = stamp_local_pref_dirty(
+      pref_key_bit(PrefKey::MANUAL_BRIGHTNESS) | pref_key_bit(PrefKey::TIME_FORMAT),
+      p, device_prefs_state());
 
   // Case A: device_hello is in-flight; HA pushes a pre-hello snapshot with higher in_seq=12.
   hello_sync_state().in_flight = true;
@@ -1486,13 +1488,15 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
     LATTER_CHECK(p.prefs_seq == 10U);
   }
 
-  // Case D: post-hello authoritative push arrives with in_seq=12 > p.prefs_seq (even matching Case A's in_seq!).
+  // Case D: post-hello authoritative push arrives with cumulative ACK (acked_boot_id + acked_client_seq).
   {
     std::vector<std::string> tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
     tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "12";
     tok[static_cast<size_t>(DevicePrefsField::MANUAL_BRIGHTNESS)] = "35";
     tok[static_cast<size_t>(DevicePrefsField::TIME_FORMAT)] = "24-hour";
     tok[static_cast<size_t>(DevicePrefsField::DAY_BRIGHTNESS)] = "65";
+    tok[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)] = std::to_string(device_boot_id());
+    tok[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)] = std::to_string(off_seq);
     uint32_t eff = 0U;
     LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(201, 4, tok), eff, 1300U));
     LATTER_CHECK(p.manual_brightness == 35U);
@@ -1597,9 +1601,9 @@ void test_settings_audit_v3_prefs_policies_and_ui() {
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SHOW_CLOCK_SECONDS, "false", chg, eff));
   LATTER_CHECK(!p.show_clock_seconds);
 
-  // 2. Stationary display idle screen-off when screensaver_mode == Never + docked_idle_timeout != Never
-  static_assert(resolve_idle_screen_timeout_ms(true, true, 2U, "1 min", "30s") == 60000U);
-  static_assert(resolve_idle_screen_timeout_ms(true, true, 2U, "Never", "30s") == 0U);
+  // 2. Stationary display idle screen-off when docked_idle_timeout != Never
+  static_assert(resolve_idle_screen_timeout_ms(true, true, "1 min", "30s") == 60000U);
+  static_assert(resolve_idle_screen_timeout_ms(true, true, "Never", "30s") == 0U);
 
   // 3. Notify wake policy & DND critical bypass policy
   p = PersistedDevicePrefs{};

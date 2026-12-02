@@ -93,7 +93,7 @@ inline int compute_active_subpage_id(
       rs.nav.tools_subpage, rs.nav.tools_menu_page,
       latter_core::timer_view_slot(), latter_core::home_hub_tab(),
       rs.nav.time_subpage, rs.nav.world_clock_page,
-      rs.alarms.edit_idx, 0,
+      rs.alarms.edit_idx,
       latter_core::home_hub_mode_bar_page(), hub_drill, rs.nav.pinned_menu_page,
       cal_sub_id, cam_sub_id);
 }
@@ -171,6 +171,8 @@ struct LightDetailSliderGeom {
   int b_cy{0};
   int b_h{0};
 };
+
+inline constexpr int kQuickActionsBriRowIdx = (LATTER_HAS_SPEAKER != 0) ? 1 : 0;
 
 void populate_frame_context_state(UiFrameContext &ctx);
 void music_volume_dirty_band(int &out_y0, int &out_y1) noexcept;

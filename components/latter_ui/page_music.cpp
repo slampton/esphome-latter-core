@@ -621,9 +621,9 @@ void render_slot_list_row(Rgb565Surface &it, const UiFrameContext &ctx,
                           int row_idx, int visible_rows, int content_top, int content_bot,
                           const char *primary_txt, const char *badge_txt,
                           bool is_highlighted, bool has_leading_play,
-                          bool enable_long_press, bool has_pips, bool register_hits) {
+                          bool enable_long_press, bool register_hits) {
   MusicListRowGeom g = compute_music_list_row_geom(
-      row_idx, visible_rows, content_top, content_bot, has_leading_play, has_pips,
+      row_idx, visible_rows, content_top, content_bot, has_leading_play,
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
   const int bounce_y = edge_bounce().offset_px(PageId::MUSIC, GestureAxisLock::Vertical,
                                                ctx.now_ms, LATTER_PANEL_PPI);
@@ -896,7 +896,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
       render_slot_list_row(it, ctx, r, vis_rows, content_top, content_bot,
                            slots[r].name.c_str(), lvl_buf, is_cur,
                            /*has_leading_play=*/false, /*enable_long_press=*/false,
-                           has_pips, /*register_hits=*/true);
+                           /*register_hits=*/true);
       ++drawn;
     }
     if (drawn == 0) {
@@ -961,7 +961,6 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int vis_rows = std::clamp(ly.queue_list_rows, 3, kMaxListSlots);
     const int pg = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
     const int tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC);
-    const bool has_pips = (pg > 1) || (pg < tot);
     const BrowseSlotItem *slots = rs.music_slots();
     int drawn = 0;
     for (int r = 0; r < vis_rows; ++r) {
@@ -970,7 +969,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
       const bool actionable = !slots[r].id.empty() || !slots[r].queue_item_id.empty();
       render_slot_list_row(it, ctx, r, vis_rows, content_top, full_list_bot_limit,
                            slots[r].name.c_str(), is_now ? "NOW" : "",
-                           is_now, /*has_leading_play=*/false, actionable, has_pips, actionable);
+                           is_now, /*has_leading_play=*/false, actionable, actionable);
       ++drawn;
     }
     if (drawn == 0) {
@@ -1033,7 +1032,6 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int content_top = ly.hdr_y + dp_px(24);
   const int pg = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
   const int tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC);
-  const bool has_pips = (pg > 1) || (pg < tot);
   const BrowseSlotItem *slots = rs.music_slots();
   int drawn = 0;
   for (int r = 0; r < vis_rows; ++r) {
@@ -1044,7 +1042,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
     render_slot_list_row(it, ctx, r, vis_rows, content_top, content_bot,
                          slots[r].name.c_str(), is_drilldown_only_podcast ? ">" : "",
                          slots[r].active || slots[r].is_current,
-                         has_leading_play, actionable, has_pips, actionable);
+                         has_leading_play, actionable, actionable);
     ++drawn;
   }
   if (drawn == 0) {

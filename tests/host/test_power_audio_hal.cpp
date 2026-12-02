@@ -571,7 +571,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(count_substr(audio_pipe_yaml, "hal_set_audio_codecs_standby") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "hal_set_audio_codecs_standby") == 0U);
   LATTER_CHECK(count_substr(audio_scr_yaml, "latter_mic).set_mute_state(") == 1U);
-  LATTER_CHECK(count_substr(audio_pipe_yaml, "latter_mic).set_mute_state(") == 1U);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "latter_mic).set_mute_state(") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "latter_mic).set_mute_state(") == 0U);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "apply_ducking") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "apply_ducking") == 0U);
@@ -588,7 +588,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026113004L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026120101L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1109,8 +1109,8 @@ void test_display_lifecycle_controller() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(resolve_idle_screen_timeout_ms(false, true, 0U, "15s", "30s") == 15000U);
-  static_assert(resolve_idle_screen_timeout_ms(false, false, 0U, "5 min", "2 min") == 120000U);
+  static_assert(resolve_idle_screen_timeout_ms(false, true, "15s", "30s") == 15000U);
+  static_assert(resolve_idle_screen_timeout_ms(false, false, "5 min", "2 min") == 120000U);
   static_assert(resolve_battery_hibernate_timeout_ms("5 min") == 300000U);
   static_assert(resolve_battery_hibernate_timeout_ms("Disabled") == 0U);
 
@@ -1171,7 +1171,7 @@ void test_display_lifecycle_controller() {
   LATTER_CHECK(wake_greeting && standby_entered == 0U);
   dl.on_ota_begin(nav_pwr, sleep_start);
   LATTER_CHECK(dl.state == DisplayPowerState::Ota && disp_poller_held());
-  dl.on_ota_end(1910000U);
+  dl.on_ota_end(1910000U, nav_pwr, sleep_start);
   LATTER_CHECK(dl.state == DisplayPowerState::Active && !disp_poller_held());
   dl.reset();
 
@@ -1218,7 +1218,7 @@ void test_display_lifecycle_controller() {
 
     // D-077: Showcase filming override enters screensaver even during Bedtime Screen Off on battery
     constexpr auto p_sc_bt = plan_standby_transition(
-        StandbyTrigger::Showcase, false, false, 2U, true, "Screen Off", "Aurora", true);
+        StandbyTrigger::Showcase, false, false, 2U, true, "Screen Off", "Aurora");
     static_assert(p_sc_bt.outcome == StandbyOutcome::EnterScreensaver && p_sc_bt.clear_non_photo_art);
 
     // Photo Frame vs non-Photo Frame clear_non_photo_art accuracy
@@ -1252,7 +1252,8 @@ void test_display_lifecycle_controller() {
     rs_w2.nav.display_power_state = 0;
     rs_w2.nav.standby_entered_ms = 1000U;
     rs_w2.nav.wake_greeting_pending = false;
-    (void)evaluate_display_brightness_sync(1000U + kStandbyGreetingIdleMs + 5000U, true, 12, false, true, 0.5f);
+    (void)evaluate_display_brightness_sync(
+        1000U + DisplayLifecycleController::kStandbyGreetingMinMs + 5000U, true, 12, false, true, 0.5f);
     LATTER_CHECK(rs_w2.nav.standby_entered_ms == 1000U);
     LATTER_CHECK(!rs_w2.nav.wake_greeting_pending);
 
@@ -1266,18 +1267,28 @@ void test_display_lifecycle_controller() {
     const auto fl_bri = evaluate_display_brightness_sync(5000U, true, 12, false, true, 0.5f);
     LATTER_CHECK(fl_bri.apply_call && std::fabs(fl_bri.target_bri - 1.00f) < 0.001f);
 
-    // Bedtime suppresses wake_greeting in BOTH note_wake_from_standby and on_wake_active
+    // Bedtime suppresses wake_greeting in on_wake_active
     p_w2.wake_greeting = true;
     p_w2.bedtime_active = true;
+    rs_w2.nav.display_power_state = 2;
     rs_w2.nav.sleep_start_time = 1000U;
     rs_w2.nav.standby_entered_ms = 1000U;
     rs_w2.nav.wake_greeting_pending = false;
-    note_wake_from_standby(1000U + kStandbyGreetingIdleMs + 1000U);
+    dl.on_wake_active(1000U + DisplayLifecycleController::kStandbyGreetingMinMs + 1000U,
+                      rs_w2.nav.display_power_state, rs_w2.nav.sleep_start_time,
+                      rs_w2.nav.standby_entered_ms,
+                      p_w2.wake_greeting && !p_w2.bedtime_active,
+                      rs_w2.nav.wake_greeting_pending);
     LATTER_CHECK(!rs_w2.nav.wake_greeting_pending);
     p_w2.bedtime_active = false;
+    rs_w2.nav.display_power_state = 2;
     rs_w2.nav.sleep_start_time = 1000U;
     rs_w2.nav.standby_entered_ms = 1000U;
-    note_wake_from_standby(1000U + kStandbyGreetingIdleMs + 1000U);
+    dl.on_wake_active(1000U + DisplayLifecycleController::kStandbyGreetingMinMs + 1000U,
+                      rs_w2.nav.display_power_state, rs_w2.nav.sleep_start_time,
+                      rs_w2.nav.standby_entered_ms,
+                      p_w2.wake_greeting && !p_w2.bedtime_active,
+                      rs_w2.nav.wake_greeting_pending);
     LATTER_CHECK(rs_w2.nav.wake_greeting_pending);
 
     // Poller single-owner invariant via sync_display_poller

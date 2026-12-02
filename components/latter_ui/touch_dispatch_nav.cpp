@@ -297,6 +297,7 @@ bool TouchGestureEngine::return_from_shortcut_origin_(DeviceRuntimeState &rs, co
   rs.nav.shortcut_origin = ShortcutOrigin::NONE;
   if (orig == ShortcutOrigin::PINNED_APP) {
     const int ret_pg = rs.nav.shortcut_origin_pinned_page;
+    leave_active_app(rs, rt, now_ms, PageId::PINNED);
     rs.nav.tools_subpage = 0;
     rs.nav.remote_subpage = 0;
     rs.nav.active_game = 0;
@@ -806,13 +807,11 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
 
   // Priority 5: Shortcut Entity Confirmation Modal (resolves on finger lift in on_touch_up)
   if (shortcut_confirm_state().open) {
-    gest.begin(tx, ty, now_ms, rs.nav.gui_page, compute_touch_context(rs));
     return true;
   }
 
   // Priority 6 (Compositor Priority 9): Quick Actions Overlay (D-074)
   if (rs.nav.quick_actions_open) {
-    gest.begin(tx, ty, now_ms, rs.nav.gui_page, compute_touch_context(rs));
     const HitRegion *qa_hit = frame_hits().hit_test(tx, ty, kHitTap);
     const uint16_t qwid = (qa_hit != nullptr) ? qa_hit->widget_id : WidgetId::NONE;
     if (qwid == WidgetId::BACK_BUTTON) {
@@ -844,6 +843,9 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
     if (start_slider->widget_id == WidgetId::QUICK_VOL_SLIDER) {
       const int next_pct = std::clamp(
           static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 100.0f)), 0, 100);
+      if (next_pct >= 10) {
+        rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(next_pct);
+      }
       rt.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
       int qy0 = 0, qy1 = SCREEN_H - 1;
       quick_actions_row_dirty_band(0, qy0, qy1);
@@ -904,7 +906,11 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
   } else if (wid == WidgetId::QUICK_VOL_SLIDER &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
     const float new_vol = step_wrap_range(rt.local_mp_volume, 0.10f, 0.0f, 1.00f);
-    rt.set_num_val(UiNumberId::SPEAKER_VOLUME, std::round(new_vol * 100.0f));
+    const int new_pct = std::clamp(static_cast<int>(std::lround(new_vol * 100.0f)), 0, 100);
+    if (new_pct >= 10) {
+      rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(new_pct);
+    }
+    rt.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(new_pct));
     int qy0 = 0, qy1 = SCREEN_H - 1;
     quick_actions_row_dirty_band(0, qy0, qy1);
     rt.schedule_band_disp(qy0, qy1);
@@ -929,7 +935,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       rt.schedule_disp();
     } else {
       int qy0 = 0, qy1 = SCREEN_H - 1;
-      quick_actions_row_dirty_band(1, qy0, qy1);
+      quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1);
       rt.schedule_band_disp(qy0, qy1);
     }
   } else if (wid == WidgetId::QUICK_BEDTIME_TOGGLE &&
@@ -1017,6 +1023,8 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       rs.alert.active = false;
       rs.cameras.doorbell_live_popup_active = false;
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
+      rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
       rs.cameras.quick_reply_open = true;
       rs.cameras.quick_reply_page = 0;
@@ -1033,6 +1041,8 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       rs.alert.active = false;
       rs.cameras.doorbell_live_popup_active = false;
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
+      rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
       mark_dirty_full();
       rt.schedule_disp();
@@ -1056,6 +1066,8 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
     rs.alert.active = false;
     rs.cameras.doorbell_live_popup_active = false;
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+    leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
+    rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
     enter_cameras_app(CamerasTab::SINGLE, focus_ent, want_listen, rs, rt, now_ms);
     mark_dirty_full();
     rt.schedule_disp();

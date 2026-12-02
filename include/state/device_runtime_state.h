@@ -38,6 +38,8 @@ enum class ImuPowerMode : uint8_t {
   WakeOnMotion = 3,
 };
 
+struct AudioHwSnapshot;
+
 struct AudioRuntimeHooks {
   bool (*is_mww_running)() = nullptr;
   bool (*is_va_running)() = nullptr;
@@ -59,11 +61,7 @@ struct AudioRuntimeHooks {
   void (*on_clean_disconnect_hibernate)() = nullptr;
   void (*on_boot_init)() = nullptr;
   void (*on_prepare_hibernate)() = nullptr;
-  void (*on_turn_screen_off)(bool usb_connected) = nullptr;
-  void (*on_wake_active)() = nullptr;
-  void (*on_usb_unplugged_screen_off)() = nullptr;
   void (*apply_wake_word_sensitivities)() = nullptr;
-  void (*sync_wake_word_state)() = nullptr;
   void (*stop_mww)() = nullptr;
   void (*cycle_primary_wake_word)() = nullptr;
   void (*start_va)() = nullptr;
@@ -74,8 +72,6 @@ struct AudioRuntimeHooks {
   void (*play_alarm_sound)() = nullptr;
   void (*stop_alarm_sound)() = nullptr;
   void (*play_game_sfx)(int sfx_id) = nullptr;
-  void (*enable_speaker_for_game)() = nullptr;
-  void (*mute_speaker_path)() = nullptr;
   void (*resume_music_after_va)() = nullptr;
   void (*media_idle_finish)() = nullptr;
   void (*set_local_volume)(float vol_0_to_1, bool update_player, bool un_duck) = nullptr;
@@ -84,11 +80,9 @@ struct AudioRuntimeHooks {
   void (*clear_local_track_meta)() = nullptr;
   void (*stop_doorbell_audio)() = nullptr;
   void (*start_doorbell_ptt)() = nullptr;
-  void (*start_calendar_dictation)() = nullptr;
-  void (*start_broadcast_dictation)() = nullptr;
-  void (*start_remote_dictation)() = nullptr;
+  void (*start_dictation)(int target) = nullptr;
   void (*tick_1s_supervisor)(uint32_t now_ms, bool wifi_connected) = nullptr;
-  void (*fill_hw_snapshot)(void *out_snap) = nullptr;
+  void (*fill_hw_snapshot)(AudioHwSnapshot *out_snap) = nullptr;
   void (*sync_audio_hw)(int flags) = nullptr;
 
   bool mww_running() const { return is_mww_running != nullptr && is_mww_running(); }
@@ -133,20 +127,8 @@ struct AudioRuntimeHooks {
   void prepare_hibernate_audio() const {
     if (on_prepare_hibernate != nullptr) on_prepare_hibernate();
   }
-  void turn_screen_off_audio(bool usb_connected) const {
-    if (on_turn_screen_off != nullptr) on_turn_screen_off(usb_connected);
-  }
-  void wake_active_audio() const {
-    if (on_wake_active != nullptr) on_wake_active();
-  }
-  void usb_unplugged_screen_off() const {
-    if (on_usb_unplugged_screen_off != nullptr) on_usb_unplugged_screen_off();
-  }
   void apply_ww_sensitivities() const {
     if (apply_wake_word_sensitivities != nullptr) apply_wake_word_sensitivities();
-  }
-  void sync_wake_word() const {
-    if (sync_wake_word_state != nullptr) sync_wake_word_state();
   }
   void stop_mww_now() const {
     if (stop_mww != nullptr) stop_mww();
@@ -178,12 +160,6 @@ struct AudioRuntimeHooks {
   void play_sfx(int sfx_id) const {
     if (play_game_sfx != nullptr) play_game_sfx(sfx_id);
   }
-  void enable_speaker_for_game_now() const {
-    if (enable_speaker_for_game != nullptr) enable_speaker_for_game();
-  }
-  void mute_speaker_now() const {
-    if (mute_speaker_path != nullptr) mute_speaker_path();
-  }
   void resume_music_after_va_now() const {
     if (resume_music_after_va != nullptr) resume_music_after_va();
   }
@@ -208,14 +184,8 @@ struct AudioRuntimeHooks {
   void start_doorbell_ptt_now() const {
     if (start_doorbell_ptt != nullptr) start_doorbell_ptt();
   }
-  void start_calendar_dictation_now() const {
-    if (start_calendar_dictation != nullptr) start_calendar_dictation();
-  }
-  void start_broadcast_dictation_now() const {
-    if (start_broadcast_dictation != nullptr) start_broadcast_dictation();
-  }
-  void start_remote_dictation_now() const {
-    if (start_remote_dictation != nullptr) start_remote_dictation();
+  void start_dictation_now(int target) const {
+    if (start_dictation != nullptr) start_dictation(target);
   }
   void tick_1s(uint32_t now_ms, bool wifi_connected) const {
     if (tick_1s_supervisor != nullptr) tick_1s_supervisor(now_ms, wifi_connected);
@@ -235,6 +205,7 @@ struct DeviceRuntimeState {
   BrowseSlotItem slots[kSlotChannelCount][kSlotsPerPage]{};
   int slot_page[kSlotChannelCount] = {1, 1, 1, 1};
   int slot_total_pages[kSlotChannelCount] = {1, 1, 1, 1};
+  int slot_last_push_seq[kSlotChannelCount] = {0, 0, 0, 0};
   uint32_t last_music_page_req_ms = 0;
 
   AlertBannerState alert{};
@@ -374,14 +345,6 @@ inline bool &ui_dirty_full() noexcept {
   return runtime_state().nav.ui_dirty_full;
 }
 
-inline void note_wake_from_standby(uint32_t now_ms) {
-  auto &nav = runtime_state().nav;
-  const auto &prefs = persisted_prefs();
-  DisplayLifecycleController::resolve_standby_wake_greeting(
-      now_ms, nav.sleep_start_time, nav.standby_entered_ms,
-      prefs.wake_greeting && !prefs.bedtime_active, nav.wake_greeting_pending);
-}
-
 inline void invalidate_published_display_state(DeviceRuntimeState &rs = runtime_state()) noexcept {
   rs.nav.last_pub_display_power_state = -1;
   rs.nav.last_pub_display_bri_pct = -1;
@@ -391,6 +354,19 @@ inline void reset_transient_display_ui_state(DeviceRuntimeState &rs = runtime_st
   rs.nav.quick_actions_open = false;
   rs.nav.settings_pin_unlocked = false;
   rs.nav.pending_settings_route = RouteId::NONE;
+  rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
+  const auto &prefs = persisted_prefs();
+  if (rs.nav.gui_page == PageId::SYSTEM &&
+      prefs.settings_access_policy_enum() != SettingsAccessPolicy::Open) {
+    rs.nav.system_menu_mode = 0;  // SystemMenuMode::DASHBOARD
+    int next_page = resolve_start_screen_page(prefs);
+    if (next_page == PageId::SYSTEM) {
+      next_page = prefs.home_screen_enabled ? PageId::HOME : PageId::TIME;
+    }
+    rs.nav.gui_page = next_page;
+    rs.nav.home_subpage = 0;
+    rs.nav.ui_dirty_full = true;
+  }
 }
 
 
@@ -415,13 +391,23 @@ inline void reset_all_v3_rev_guards() {
   shortcuts_state().staging_rev = 0;
   shortcuts_state().staging_chunk_count = 0;
   shortcuts_state().staging_next_chunk = 0;
+  shortcuts_state().staging_pinned_total = 0;
   shortcuts_state().staging_dock_items.clear();
   shortcuts_state().staging_pinned_items.clear();
+  shortcuts_state().staged_pinned_page_titles.clear();
+  runtime_state().music.lyrics.clear_staging();
+  runtime_state().music.lyrics.last_applied_push_seq = 0;
+  calendar_window_store().clear_staging();
+  calendar_window_store().last_applied_push_seq = 0;
+  for (int &seq : runtime_state().slot_last_push_seq) {
+    seq = 0;
+  }
   v3_mismatch_warn_count() = 0;
 }
 
 
 bool apply_calendar_view_action(int req_id,
+                                int push_seq,
                                 int chunk_index,
                                 int chunk_count,
                                 std::string_view window_start,
@@ -592,6 +578,7 @@ inline size_t parse_v3_slots_payload(const StrT &slots_blob, BrowseSlotItem *out
 }
 
 bool apply_music_lyrics_action(int req_id,
+                               int push_seq,
                                int chunk_index,
                                int chunk_count,
                                std::string_view track_key,
@@ -599,9 +586,15 @@ bool apply_music_lyrics_action(int req_id,
                                std::string_view lines_blob,
                                MusicLyricsState &st = runtime_state().music.lyrics);
 
-bool apply_slots_action(int req_id, std::string_view mode,
-                        int page, int total_pages, std::string_view slots_blob,
-                        uint32_t now_ms = 0, bool force_area_entities = false,
+bool apply_slots_action(int req_id,
+                        int push_seq,
+                        std::string_view area_id,
+                        std::string_view mode,
+                        int page,
+                        int total_pages,
+                        std::string_view slots_blob,
+                        uint32_t now_ms = 0,
+                        bool force_area_entities = false,
                         DeviceRuntimeState &rt = runtime_state(),
                         bool *out_changed = nullptr);
 
@@ -708,6 +701,7 @@ inline int step_music_volume_feedback(int dir, float step_pct_cfg, bool is_local
                            : std::max(1, static_cast<int>(std::lround(step_pct_cfg)));
     const int delta = (dir >= 0) ? v_step : -v_step;
     last_local_vol_tap_ms() = now_ms;
+    m.has_local_vol_tap = true;
     const int cur_pct = (std::isnan(local_mp_vol) || local_mp_vol < 0.0f)
                             ? 70
                             : static_cast<int>(std::lround(local_mp_vol * 100.0f));
@@ -901,6 +895,7 @@ inline void reset_hello_sync_on_connect() {
   st.in_flight = false;
   st.started_ms = 0;
   st.last_sent_ms = 0;
+  st.hello_client_seq = 0;
   st.last_sent_dirty_mask.clear();
 }
 
@@ -910,22 +905,26 @@ inline void mark_hello_in_flight(bool active, uint32_t now_ms = 0) {
   st.started_ms = active ? ((now_ms == 0U) ? 1U : now_ms) : 0U;
 }
 
-inline void mark_hello_sent(uint32_t now_ms, PrefMask dirty_mask) {
+inline void mark_hello_sent(uint32_t now_ms, PrefMask dirty_mask, uint32_t client_seq = 0) {
   auto &st = hello_sync_state();
   st.in_flight = false;
   st.started_ms = 0;
   st.last_sent_ms = (now_ms == 0U) ? 1U : now_ms;
+  st.hello_client_seq = client_seq;
   st.last_sent_dirty_mask = dirty_mask;
 }
 
-inline bool should_trigger_hello_on_ping(uint32_t now_ms, PrefMask dirty_mask) {
+inline bool should_trigger_hello_on_ping(uint32_t now_ms,
+                                         PrefMask dirty_mask,
+                                         uint32_t current_edit_seq = device_prefs_state().local_edit_seq) {
   const auto &st = hello_sync_state();
   if (st.in_flight && (st.started_ms == 0U || static_cast<uint32_t>(now_ms - st.started_ms) < 31000U)) {
     return false;
   }
   if (st.last_sent_ms != 0U &&
       static_cast<uint32_t>(now_ms - st.last_sent_ms) < 1500U &&
-      dirty_mask == st.last_sent_dirty_mask) {
+      dirty_mask == st.last_sent_dirty_mask &&
+      (dirty_mask.empty() || current_edit_seq == st.hello_client_seq)) {
     return false;
   }
   return true;
@@ -1100,7 +1099,6 @@ struct V3DomainEffects {
   bool fetch_area_browse{false};
   bool fetch_on_demand_camera{false};
   bool sync_camera_stream{false};
-  bool apply_theme_preset{false};
   bool alert_triggered{false};
   int alert_sfx_id{0};
   bool fetch_alert_camera{false};
@@ -1108,7 +1106,6 @@ struct V3DomainEffects {
   bool stop_wallpaper_fetch{false};
   bool release_wallpaper_art{false};
   bool fetch_wallpaper{false};
-  bool stop_screensaver_photo_fetch{false};
   bool release_screensaver_photo_art{false};
   bool fetch_screensaver_photo{false};
   bool weather_sim_dirty{false};
@@ -1307,7 +1304,9 @@ void apply_api_ha_disconnected_state(bool is_ha, uint32_t now_ms);
 bool apply_remote_screen_brightness_cmd(std::string_view sv_cmd,
                                         uint32_t now_ms,
                                         bool panel_is_on,
-                                        bool &out_need_wake);
+                                        bool &out_need_wake,
+                                        bool time_valid = false,
+                                        int time_hour = 12);
 
 // ==============================================================================
 // 250 ms Camera/Doorbell Supervisor & 1 s Power Supervisor Controllers
@@ -1381,7 +1380,9 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
                                               bool ble_active,
                                               const char *device_name,
                                               int screen_w,
-                                              int screen_h);
+                                              int screen_h,
+                                              bool time_valid = false,
+                                              int time_hour = 12);
 
 struct DevicePrefsEffectsPlan {
   bool sync_wake_word{false};

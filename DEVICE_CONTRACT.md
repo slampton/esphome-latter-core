@@ -164,7 +164,7 @@ Upcoming calendar agenda events and next-event headline.
 | `5` | `calendars_meta` | `CalendarField::CALENDARS_META` | `records` | 0x1E-joined entity_id|label|color_idx|can_create|can_delete calendar source records (up to 8; color_idx 0..5, can_create and can_delete 1 or 0) |
 | `6` | `locations_catalog` | `CalendarField::LOCATIONS_CATALOG` | `records` | 0x1E-joined Home Assistant Zone friendly names and recent calendar locations (up to 12) for Add Event location selection |
 
-### `device_prefs` (`DevicePrefsField`, `88` total fields)
+### `device_prefs` (`DevicePrefsField`, `90` total fields)
 
 Authoritative Device preferences, power/sleep policies, audio/wake-word tunables, and UI personalization synced between Latter and NVS.
 
@@ -255,6 +255,8 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `85` | `music_default_tab` | `DevicePrefsField::MUSIC_DEFAULT_TAB` | `string` | Default view opened by the Music app (Now Playing|Library|Queue) |
 | `86` | `camera_hud_timeout` | `DevicePrefsField::CAMERA_HUD_TIMEOUT` | `string` | Auto-hide timeout for the Single camera overlay HUD (3s|6s|10s|Always On) |
 | `87` | `show_clock_seconds` | `DevicePrefsField::SHOW_CLOCK_SECONDS` | `bool` | 1 = show seconds readout/hand on Clock Face, else 0 |
+| `88` | `acked_boot_id` | `DevicePrefsField::ACKED_BOOT_ID` | `u32` | Boot ID of the device whose client_seq is cumulatively acknowledged by Home Assistant |
+| `89` | `acked_client_seq` | `DevicePrefsField::ACKED_CLIENT_SEQ` | `u32` | Highest device-side client_seq from acked_boot_id cumulatively processed by Home Assistant |
 
 ### `shortcuts` (`ShortcutsField`, `9` total fields)
 
@@ -278,16 +280,16 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `latter_set_beacon_uuid` | `uuid: string` | Provision the System's random 128-bit BLE iBeacon UUID into NVS and restart advertising if active |
 | `latter_factory_reset` | *(none)* | Reset to defaults: erases every saved setting (the whole NVS partition, including the Wi-Fi driver's cached network data and RF calibration) and reboots. Compiled-in Wi-Fi credentials and the API key are kept, so the device rejoins Home Assistant unchanged |
 | `latter_device_command` | `command: string` | Execute a typed Device lifecycle, display, telemetry, security, remote navigation, or volatile showcase command (restart|find_my|activate_screensaver|deactivate_screensaver|wake_screen|screen_off|set_screen_bri:<1..100>|set_profiler_on|set_profiler_off|request_telemetry|set_pin_key:<key_id>:<hex_key>|settings_unlock:<ok|denied|locked|no_pin>|trigger_va|dismiss_ringing|cancel_timer|reset_stopwatch|nav:<route>|nav_silent:<route>|showcase:<on[:sec]|off|va:<stage>[:profile]|screensaver:<style>|weather:<cond>|clock:<style>|theme:<preset|#RRGGBB>|brightness:<0..100>|timer:<sec|off>|stopwatch:<start|stop|reset>|roll|find_my:<on|off>|alarm:<on|off>|reel[:sec]>) |
-| `latter_set_slots` | `is_area_slots: bool`, `req_id: int`, `mode: string`, `page: int`, `total_pages: int`, `slots: string` | Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current[\x1fcolor_hex\x1fkelvin]] records; light color_hex is uppercase #RRGGBB and kelvin is integer color_temp_kelvin when active) |
-| `latter_set_music_lyrics` | `req_id: int`, `chunk_index: int`, `chunk_count: int`, `track_key: string`, `synced: bool`, `lines: string` | Push full-track LRC timestamp-synced or plain lyrics (up to 128 lines across multi-chunk frames; lines is 0x1E-joined '<t_ms>\x1f<text>' records where t_ms >= 0 for synced LRC lines and -1 for plain unsynced lines) |
-| `latter_set_calendar_view` | `req_id: int`, `chunk_index: int`, `chunk_count: int`, `window_start: string`, `window_end: string`, `events: string` | Push chunked windowed calendar events (up to 64 events across multi-chunk frames) to the device |
+| `latter_set_slots` | `is_area_slots: bool`, `req_id: int`, `push_seq: int`, `area_id: string`, `mode: string`, `page: int`, `total_pages: int`, `slots: string` | Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current[\x1fcolor_hex\x1fkelvin]] records; light color_hex is uppercase #RRGGBB and kelvin is integer color_temp_kelvin when active) |
+| `latter_set_music_lyrics` | `req_id: int`, `push_seq: int`, `chunk_index: int`, `chunk_count: int`, `track_key: string`, `synced: bool`, `lines: string` | Push full-track LRC timestamp-synced or plain lyrics (up to 128 lines across multi-chunk frames; lines is 0x1E-joined '<t_ms>\x1f<text>' records where t_ms >= 0 for synced LRC lines and -1 for plain unsynced lines) |
+| `latter_set_calendar_view` | `req_id: int`, `push_seq: int`, `chunk_index: int`, `chunk_count: int`, `window_start: string`, `window_end: string`, `events: string` | Push chunked windowed calendar events (up to 128 events across multi-chunk frames) to the device |
 | `latter_show_notification` | `title: string`, `message: string`, `priority: string`, `duration: int`, `chime: bool`, `camera_url: string`, `camera_entity: string`, `alert_id: int` | Wake display, show an on-screen alert banner (priority normal|warning|critical, duration 3-60 s, default 10), optionally play the embedded WAV chime and show a camera snapshot or live doorbell video; alert_id > 0 deduplicates repeats |
 
 ## 4. Firmware RPC Outbox Methods (`latter_rpc_outbox`)
 
 | Method | Canonical Outbox Fields | Description |
 | :--- | :--- | :--- |
-| `device_hello` | `contract`, `boot_id`, `manifest`, `prefs_seq`, `dirty_prefs` | Device-initiated handshake sent when Home Assistant connects to the ESPHome API, carrying optional NVS preference sync state |
+| `device_hello` | `contract`, `boot_id`, `client_seq`, `manifest`, `prefs_seq`, `dirty_prefs` | Device-initiated handshake sent when Home Assistant connects to the ESPHome API, carrying optional NVS preference sync state |
 | `device_telemetry` | `link_json`, `int_ram_free_kb`, `int_ram_min_kb`, `int_ram_largest_kb`, `psram_min_kb`, `ble_active`, `profiler_on` | Periodic and on-demand device link, heap, PSRAM, BLE, and profiler telemetry reported to Home Assistant |
 | `display_state` | `power_state`, `brightness_pct`, `screensaver_active` | Report physical display power, perceptual brightness percentage, and screensaver transitions to Home Assistant |
 | `music_browse` | `req_id`, `mode`, `page`, `page_size`, `search`, `speaker`, `last_speaker`, `album_sort`, `artist_album_sort`, `podcast_sort` | Browse speakers, library, favorites, playlists, artists, albums, tracks, podcasts, active queue, artist/album bios, or fetch full-track lyrics (lyrics_fetch) |
@@ -298,14 +300,14 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `area_action` | `entity_id`, `action`, `level`, `area_id`, `code` | Execute an explicit domain action on an Area or specific entity |
 | `set_active_area` | `area_id` | Set the active Area context for a Latter device (an on-device Area pick). Whether media follows is the Device's Latter setting |
 | `remote_action` | `slot`, `action`, `command`, `hold_secs`, `volume_level`, `text` | Send a TV/AV remote command, text dictation input, or select active remote slot |
-| `calendar_fetch` | `req_id`, `mode`, `start_date`, `end_date`, `days` | Fetch windowed calendar events for a date range |
+| `calendar_fetch` | `req_id`, `start_date`, `end_date`, `days` | Fetch windowed calendar events for a date range |
 | `calendar_create_event` | `calendar_entity`, `summary`, `start_date_time`, `end_date_time`, `all_day`, `start_date`, `end_date`, `location`, `rrule` | Create a timed, all-day, or recurring event on a writable Home Assistant calendar |
 | `calendar_delete_event` | `calendar_entity`, `uid`, `recurrence_id` | Delete an event or recurring instance from a writable Home Assistant calendar |
 | `intercom_broadcast` | `message` | Broadcast a voice announcement to configured broadcast speakers, chosen speakers, or occupied Areas |
 | `doorbell_intercom` | `action`, `camera_entity`, `camera_index`, `message`, `noise_reduction` | Doorbell talkback and requests (talk_message, quick_reply, listen_start, listen_stop, set_noise_reduction) |
-| `save_custom_color` | `hex_color` | Save a custom RGB accent color from the on-device color wheel |
+| `save_custom_color` | `boot_id`, `client_seq`, `hex_color` | Save a custom RGB accent color from the on-device color wheel |
 | `shortcut_action` | `entity_id`, `action`, `code` | Execute an allowlisted Home Assistant entity action from a configured App Dock or Pinned shortcut |
-| `set_device_prefs` | `base_seq`, `changes` | Persist on-device settings edits back to the Device subentry and increment prefs_seq |
+| `set_device_prefs` | `boot_id`, `client_seq`, `base_seq`, `changes` | Persist on-device settings edits back to the Device subentry and increment prefs_seq |
 | `timer_alarm_state` | `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, `stopwatch_running`, `stopwatch_paused`, `stopwatch_elapsed_sec` | Report on-device countdown timer, stopwatch, and alarm ringing state transitions to Home Assistant |
 | `verify_settings_pin` | `code` | Verify a wrapped Device/System Security PIN to unlock on-device Settings when settings_access_policy is Require PIN |
 

@@ -142,6 +142,8 @@ inline constexpr const char *music_repeat_mode_label(uint8_t mode) noexcept {
 }
 
 inline std::string build_music_track_key(std::string_view title, std::string_view artist) {
+  title = trim_ascii_ws(title);
+  artist = trim_ascii_ws(artist);
   if (title.empty()) return "";
   const std::string esc_title = v3_escape_subfield(title);
   const std::string esc_artist = v3_escape_subfield(artist);
@@ -249,12 +251,24 @@ struct MusicLyricsState {
   uint32_t manual_override_until_ms = 0;
 
   // Multi-chunk assembly buffer for latter_set_music_lyrics
+  int last_applied_push_seq = 0;
   int staging_req_id = -1;
+  int staging_push_seq = -1;
   int staging_expected_chunks = 0;
   int staging_next_chunk = 0;
   std::string staging_track_key = "";
   bool staging_synced = false;
   std::vector<MusicLyricLine> staging_lines{};
+
+  void clear_staging() {
+    staging_req_id = -1;
+    staging_push_seq = -1;
+    staging_expected_chunks = 0;
+    staging_next_chunk = 0;
+    staging_track_key.clear();
+    staging_synced = false;
+    staging_lines.clear();
+  }
 
   void clear() {
     track_key.clear();
@@ -267,12 +281,8 @@ struct MusicLyricsState {
     from_scroll_px = 0;
     scroll_anim_start_ms = 0;
     manual_override_until_ms = 0;
-    staging_req_id = -1;
-    staging_expected_chunks = 0;
-    staging_next_chunk = 0;
-    staging_track_key.clear();
-    staging_synced = false;
-    staging_lines.clear();
+    last_applied_push_seq = 0;
+    clear_staging();
   }
 
   int find_active_line(uint32_t pos_ms) const noexcept {
@@ -304,8 +314,6 @@ struct MusicRuntimeState {
   std::string action_sheet_type = "";
   std::string action_sheet_queue_item_id = "";
   int info_scroll_px = 0;
-  int info_scroll_page = 1;
-  int settings_page = 1;
   bool lyrics_auto_managed = false;
   bool lyrics_auto_fallback = false;
   bool return_to_lyrics = false;
@@ -340,8 +348,114 @@ struct MusicRuntimeState {
   uint32_t skip_last_tap_ms = 0;
   int remote_vol_pct = 70;
   uint32_t last_local_vol_tap_ms = 0;
+  bool has_local_vol_tap = false;
   uint32_t remote_play_override_ms = 0;
   bool remote_play_override_state = false;
+
+  // 2500ms optimistic holdoffs for toggle/seek actions (reverts to HA canonical on timeout)
+  static constexpr uint32_t kOptimisticHoldoffMs = 2500U;
+  uint32_t opt_shuffle_ms = 0;
+  bool opt_shuffle_canonical = false;
+  uint32_t opt_repeat_ms = 0;
+  uint8_t opt_repeat_canonical = 0;
+  uint32_t opt_favorite_ms = 0;
+  bool opt_favorite_canonical = false;
+  uint32_t opt_muted_ms = 0;
+  bool opt_muted_canonical = false;
+  uint32_t opt_pos_ms = 0;
+  float opt_pos_canonical = 0.0f;
+  uint32_t opt_pos_canonical_updated_ms = 0;
+
+  void clear_optimistic_holdoffs() noexcept {
+    opt_shuffle_ms = 0U;
+    opt_repeat_ms = 0U;
+    opt_favorite_ms = 0U;
+    opt_muted_ms = 0U;
+    opt_pos_ms = 0U;
+  }
+
+  void note_opt_shuffle(MediaState &ms, bool next_val, uint32_t now_ms) noexcept {
+    if (opt_shuffle_ms == 0U) opt_shuffle_canonical = ms.shuffle;
+    ms.shuffle = next_val;
+    opt_shuffle_ms = (now_ms != 0U) ? now_ms : 1U;
+  }
+
+  void note_opt_repeat(MediaState &ms, uint8_t next_mode, uint32_t now_ms) noexcept {
+    if (opt_repeat_ms == 0U) opt_repeat_canonical = ms.repeat_mode;
+    ms.repeat_mode = next_mode;
+    opt_repeat_ms = (now_ms != 0U) ? now_ms : 1U;
+  }
+
+  void note_opt_favorite(MediaState &ms, bool next_val, uint32_t now_ms) noexcept {
+    if (opt_favorite_ms == 0U) opt_favorite_canonical = ms.favorite;
+    ms.favorite = next_val;
+    opt_favorite_ms = (now_ms != 0U) ? now_ms : 1U;
+  }
+
+  void note_opt_muted(MediaState &ms, bool next_val, uint32_t now_ms) noexcept {
+    if (opt_muted_ms == 0U) opt_muted_canonical = ms.muted;
+    ms.muted = next_val;
+    opt_muted_ms = (now_ms != 0U) ? now_ms : 1U;
+  }
+
+  void note_opt_position(MediaState &ms, float next_pos, uint32_t now_ms) noexcept {
+    if (opt_pos_ms == 0U) {
+      opt_pos_canonical = ms.position;
+      opt_pos_canonical_updated_ms = ms.position_updated_ms;
+    }
+    ms.position = next_pos;
+    ms.position_updated_ms = now_ms;
+    pos_base = next_pos;
+    pos_sync_time = now_ms;
+    opt_pos_ms = (now_ms != 0U) ? now_ms : 1U;
+  }
+
+  bool expire_optimistic_holdoffs(MediaState &ms, uint32_t now_ms) noexcept {
+    bool reverted = false;
+    auto is_expired = [now_ms](uint32_t ts) noexcept -> bool {
+      return ts != 0U && static_cast<uint32_t>(now_ms - ts) >= kOptimisticHoldoffMs &&
+             static_cast<uint32_t>(now_ms - ts) < 0x80000000U;
+    };
+    if (is_expired(opt_shuffle_ms)) {
+      opt_shuffle_ms = 0U;
+      if (ms.shuffle != opt_shuffle_canonical) {
+        ms.shuffle = opt_shuffle_canonical;
+        reverted = true;
+      }
+    }
+    if (is_expired(opt_repeat_ms)) {
+      opt_repeat_ms = 0U;
+      if (ms.repeat_mode != opt_repeat_canonical) {
+        ms.repeat_mode = opt_repeat_canonical;
+        reverted = true;
+      }
+    }
+    if (is_expired(opt_favorite_ms)) {
+      opt_favorite_ms = 0U;
+      if (ms.favorite != opt_favorite_canonical) {
+        ms.favorite = opt_favorite_canonical;
+        reverted = true;
+      }
+    }
+    if (is_expired(opt_muted_ms)) {
+      opt_muted_ms = 0U;
+      if (ms.muted != opt_muted_canonical) {
+        ms.muted = opt_muted_canonical;
+        reverted = true;
+      }
+    }
+    if (is_expired(opt_pos_ms)) {
+      opt_pos_ms = 0U;
+      if (std::fabs(ms.position - opt_pos_canonical) > 0.5f) {
+        ms.position = opt_pos_canonical;
+        ms.position_updated_ms = opt_pos_canonical_updated_ms;
+        pos_base = opt_pos_canonical;
+        pos_sync_time = opt_pos_canonical_updated_ms;
+        reverted = true;
+      }
+    }
+    return reverted;
+  }
   bool queue_cleared = false;
   uint32_t scroll_tap_lockout_until_ms = 0;
   std::string last_sendspin_artist = "";

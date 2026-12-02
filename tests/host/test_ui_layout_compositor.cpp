@@ -244,8 +244,7 @@ void test_phase2_glass_and_scissor_compositor() {
   db.begin_frame(1, home_sub, sig_idle, false);
   LATTER_CHECK(!db.is_full() && db.band_y0() == 92 && db.band_y1() == 169);
 
-  db.begin_frame(1, home_sub, sig_idle, false);
-  LATTER_CHECK(db.is_full());
+  LATTER_CHECK(!db.begin_frame(1, home_sub, sig_idle, false) && db.is_idle_skip());
 
   latter_ui::mark_dirty_band(93, 168);
   db.begin_frame(1, home_sub, sig_idle, true);
@@ -253,8 +252,7 @@ void test_phase2_glass_and_scissor_compositor() {
 
   latter_ui::mark_dirty_band(93, 168);
   latter_ui::mark_dirty_full();
-  db.begin_frame(1, home_sub, sig_idle, false);
-  LATTER_CHECK(db.is_full());
+  LATTER_CHECK(db.begin_frame(1, home_sub, sig_idle, false) && db.is_full());
 
   latter_ui::mark_dirty_band(93, 168);
   db.begin_frame(0, 0, sig_notif, false);
@@ -1829,16 +1827,16 @@ void test_aa_font_live_fb_blending_no_halo() {
       bool slot_changed = false;
       const std::string blob1 = "Light 1\x1flight.l1\x1flight\x1f" "1\x1f" "80";
       LATTER_CHECK(latter_core::apply_slots_action(
-          100, "entities", 1, 2, blob1, 6000U, true, rs, &slot_changed));
+          100, 1, "", "entities", 1, 2, blob1, 6000U, true, rs, &slot_changed));
       LATTER_CHECK(slot_changed);
 
       LATTER_CHECK(latter_core::apply_slots_action(
-          101, "entities", 1, 2, blob1, 6100U, true, rs, &slot_changed));
+          101, 2, "", "entities", 1, 2, blob1, 6100U, true, rs, &slot_changed));
       LATTER_CHECK(!slot_changed);
 
       const std::string blob2 = "Light 1\x1flight.l1\x1flight\x1f" "0\x1f" "0";
       LATTER_CHECK(latter_core::apply_slots_action(
-          102, "entities", 1, 2, blob2, 6200U, true, rs, &slot_changed));
+          102, 3, "", "entities", 1, 2, blob2, 6200U, true, rs, &slot_changed));
       LATTER_CHECK(slot_changed);
 
       latter_core::v3_domain_reducer().reset();
@@ -2102,8 +2100,8 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  // 1. Remote WidgetId additions stay inside Remote 200..299 block without disturbing legacy IDs.
-  LATTER_CHECK(WidgetId::REMOTE_MENU == 238);
+  // 1. Remote WidgetId additions stay inside Remote 200..299 block.
+  LATTER_CHECK(WidgetId::REMOTE_DPAD_OK == 235);
   LATTER_CHECK(WidgetId::REMOTE_VOL_DOWN == 240);
   LATTER_CHECK(WidgetId::REMOTE_VOL_UP == 241);
   LATTER_CHECK(WidgetId::REMOTE_VOL_SLIDER == 242);
@@ -2511,23 +2509,37 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   UiFrameContext ctx{};
   ctx.now_ms = 10000U;
 
-  // 1. 1800ms action_feedback boundary in compute_idle_state_signature
+  // 1. P1-FW11: On RemoteSubpage::DPAD (!dictation_active), feedback & pressed_wid stay banded
+  //    (stable idle_state_sig; compute_live_sec_active marks feedback band on 1800ms expiry),
+  //    while non-DPAD subpages (DEVICES) still mutate idle_state_sig.
+  rs.nav.remote_subpage = RemoteSubpage::DPAD;
   rs.remote.action_feedback = "Up";
   rs.remote.feedback_timer = 10000U;
+  ctx.now_ms = 11799U;
+  const uint32_t sig_dpad_on = compute_idle_state_signature(ctx);
+  ctx.now_ms = 11800U;
+  const uint32_t sig_dpad_off = compute_idle_state_signature(ctx);
+  LATTER_CHECK(sig_dpad_on == sig_dpad_off);
+  rs.nav.remote_subpage = RemoteSubpage::DEVICES;
   ctx.now_ms = 11799U;
   const uint32_t sig_fb_on = compute_idle_state_signature(ctx);
   ctx.now_ms = 11800U;
   const uint32_t sig_fb_off = compute_idle_state_signature(ctx);
   LATTER_CHECK(sig_fb_on != sig_fb_off);
 
-  // 2. pressed_wid, vol_pct, vol_muted, and win_start all mutate idle signature
+  // 2. pressed_wid mutates idle_state_sig on non-DPAD and stays banded-stable on DPAD
   rs.remote.action_feedback.clear();
   touch_gesture() = TouchGestureState{};
-  const uint32_t sig_idle = compute_idle_state_signature(ctx);
-  touch_gesture().pressed_wid = WidgetId::REMOTE_DPAD_UP;
-  LATTER_CHECK(compute_idle_state_signature(ctx) != sig_idle);
+  const uint32_t sig_dev_idle = compute_idle_state_signature(ctx);
+  touch_gesture().pressed_wid = WidgetId::REMOTE_SLOT_CARD;
+  LATTER_CHECK(compute_idle_state_signature(ctx) != sig_dev_idle);
   touch_gesture().pressed_wid = WidgetId::NONE;
-  LATTER_CHECK(compute_idle_state_signature(ctx) == sig_idle);
+  LATTER_CHECK(compute_idle_state_signature(ctx) == sig_dev_idle);
+  rs.nav.remote_subpage = RemoteSubpage::DPAD;
+  const uint32_t sig_dpad_idle = compute_idle_state_signature(ctx);
+  touch_gesture().pressed_wid = WidgetId::REMOTE_DPAD_UP;
+  LATTER_CHECK(compute_idle_state_signature(ctx) == sig_dpad_idle);
+  touch_gesture().pressed_wid = WidgetId::NONE;
 
   rs.nav.remote_subpage = RemoteSubpage::VOLUME;
   rs.remote.vol_subpage_enter_ms = 20000U;

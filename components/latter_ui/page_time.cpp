@@ -428,7 +428,10 @@ void render_time_alarms_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   const uint32_t now_epoch = ctx.now.is_valid()
       ? static_cast<uint32_t>(ctx.now.timestamp)
       : (ctx.now_ms / 1000U);
-  const bool is_snoozed = (rs.alarms.snooze_until > now_epoch);
+  const uint32_t rem_s = (rs.alarms.snooze_until > now_epoch)
+      ? (rs.alarms.snooze_until - now_epoch)
+      : 0U;
+  const bool is_snoozed = (rem_s > 0U && rem_s <= 86400U);
 
   const auto &ly = layout();
   if (edit_idx == 0) {
@@ -436,7 +439,6 @@ void render_time_alarms_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
 
     int y_shift = 0;
     if (is_snoozed) {
-      const uint32_t rem_s = rs.alarms.snooze_until - now_epoch;
       char snz_buf[40];
       std::snprintf(snz_buf, sizeof(snz_buf), "Snoozed %u:%02u \xE2\x80\xA2 Dismiss",
                     static_cast<unsigned>(rem_s / 60U), static_cast<unsigned>(rem_s % 60U));

@@ -30,7 +30,9 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
                                               bool ble_active,
                                               const char *device_name,
                                               int screen_w,
-                                              int screen_h) {
+                                              int screen_h,
+                                              bool time_valid,
+                                              int time_hour) {
   DeviceCommandDispatch out{};
   auto &r = runtime_state();
 
@@ -63,7 +65,7 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
     out.turn_screen_off = true;
   } else if (sv_cmd.starts_with("set_screen_bri:")) {
     bool need_wake = false;
-    if (apply_remote_screen_brightness_cmd(sv_cmd, now_ms, panel_is_on, need_wake)) {
+    if (apply_remote_screen_brightness_cmd(sv_cmd, now_ms, panel_is_on, need_wake, time_valid, time_hour)) {
       if (need_wake) {
         note_wake_reason(WakeReason::NOTIFY);
         out.wake_to_active = true;

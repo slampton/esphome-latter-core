@@ -410,7 +410,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       lrc_blob.push_back(kProtocolFieldSep);
       lrc_blob += "Lyric line " + std::to_string(i + 1) + " shining through the night";
     }
-    (void)apply_music_lyrics_action(2, 0, 1, tkey, true, lrc_blob, rs.music.lyrics);
+    (void)apply_music_lyrics_action(2, 1, 0, 1, tkey, true, lrc_blob, rs.music.lyrics);
     rs.music.lyrics.scroll_px = 0;
     rs.music.lyrics.target_scroll_px = 0;
 
@@ -1423,7 +1423,7 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
       "Office Lamp\x1f" "light.office_lamp\x1f" "light\x1f" "1\x1f" "65\x1f\x1f" "0\x1f" "#00AAFF\x1f" "2700"
       "\x1e"
       "Accent Light\x1f" "light.accent_light\x1f" "light\x1f" "0\x1f" "0";
-  LATTER_CHECK(apply_slots_action(1, "entities", 1, 1, slots_blob, 1000U, true, rs, nullptr));
+  LATTER_CHECK(apply_slots_action(1, 1, "", "entities", 1, 1, slots_blob, 1000U, true, rs, nullptr));
 
   HostSurfaceFixture fix{};
   auto render_area = [&](uint32_t now_ms) {
@@ -2429,6 +2429,152 @@ void test_app_architecture_unification_d101() {
   eng.runtime().exec_cmd = nullptr;
 }
 
+void test_wave5_security_touch_and_compositor() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. P0-FW1: standby reset & remote policy lock exit Settings, while SYSTEM_INFO remains allowed
+  {
+    reset_runtime_state();
+    reset_all_v3_rev_guards();
+    auto &rs = runtime_state();
+    auto &p = persisted_prefs();
+    p = PersistedDevicePrefs{};
+    p.home_screen_enabled = true;
+    p.settings_access_policy = static_cast<uint8_t>(SettingsAccessPolicy::RequirePin);
+    rs.nav.gui_page = PageId::SYSTEM;
+    rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
+    rs.nav.settings_pin_unlocked = true;
+    reset_transient_display_ui_state(rs);
+    LATTER_CHECK(!rs.nav.settings_pin_unlocked);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD);
+
+    // Remote SETTINGS_ACCESS_POLICY change while in SystemMenuMode::DISPLAY exits Settings immediately
+    p.settings_access_policy = static_cast<uint8_t>(SettingsAccessPolicy::Open);
+    rs.nav.gui_page = PageId::SYSTEM;
+    rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
+    std::vector<std::string> dp_tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
+    dp_tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "5";
+    dp_tok[static_cast<size_t>(DevicePrefsField::SETTINGS_ACCESS_POLICY)] = "Studio Only";
+    uint32_t eff = 0U;
+    LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(1U, 1U, dp_tok), eff, 1000U));
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD);
+    LATTER_CHECK(rs.nav.ui_dirty_full);
+  }
+
+  // 2. P1-FW1: compute_touch_context encodes takeover bits distinctly
+  {
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::HOME;
+    const int base_ctx = compute_touch_context(rs);
+    rs.nav.quick_actions_open = true;
+    LATTER_CHECK(compute_touch_context(rs) != base_ctx);
+    rs.nav.quick_actions_open = false;
+    rs.alert.active = true;
+    LATTER_CHECK(compute_touch_context(rs) != base_ctx);
+    rs.alert.active = false;
+    ui::pin_pad_open(ui::PinPadTargetKind::SETTINGS_UNLOCK, "PIN", 1000U);
+    LATTER_CHECK(compute_touch_context(rs) != base_ctx);
+    ui::pin_pad_scrub();
+  }
+
+  // 3. P1-FW3: Offline settings PIN verify keeps pad open & late settings_unlock:ok is ignored
+  {
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    auto &eng = touch_engine();
+    link_state().ha_connected = false;
+    rs.nav.pending_settings_route = RouteId::SETTINGS_DISPLAY;
+    ui::pin_pad_open(ui::PinPadTargetKind::SETTINGS_UNLOCK, "SETTINGS PIN", 1000U);
+    auto &pp = ui::pin_pad_state();
+    pp.digits[0] = '1'; pp.digits[1] = '2'; pp.digits[2] = '3'; pp.digits[3] = '4'; pp.digits[4] = '\0'; pp.len = 4;
+    frame_hits().clear();
+    frame_hits().add_centered_rect(100, 100, 60, 40, WidgetId::PIN_PAD_SUBMIT, kHitTap, 0);
+    LATTER_CHECK(eng.handle_pin_pad_tap(100, 100, 1500U));
+    LATTER_CHECK(pp.open && std::string_view(pp.error_msg) == "HA offline");
+
+    // Late settings_unlock:ok when pending_settings_route == NONE must not unlock Settings
+    ui::pin_pad_scrub();
+    rs.nav.pending_settings_route = RouteId::NONE;
+    rs.nav.settings_pin_unlocked = false;
+    rs.nav.gui_page = PageId::HOME;
+    (void)eng.execute_device_ui_command("settings_unlock:ok", 2000U);
+    LATTER_CHECK(!rs.nav.settings_pin_unlocked && rs.nav.gui_page == PageId::HOME);
+  }
+
+  // 4. P1-FW10: Rotary back & remote key send cancel active remote dictation
+  {
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    auto &eng = touch_engine();
+    eng.runtime().panel_is_on = true;
+    static int s_w5_abort_cnt = 0;
+    s_w5_abort_cnt = 0;
+    eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
+      if (cmd == UiHostCmd::ABORT_VOICE_ASSISTANT) ++s_w5_abort_cnt;
+    };
+    rs.nav.gui_page = PageId::REMOTE;
+    rs.nav.remote_subpage = RemoteSubpage::DPAD;
+    start_remote_dictation(1000U, rs);
+    LATTER_CHECK(remote_dictation_active(rs));
+    eng.on_input_event("back", 0, 1500U);
+    LATTER_CHECK(!remote_dictation_active(rs) && s_w5_abort_cnt == 1);
+    eng.runtime().exec_cmd = nullptr;
+  }
+
+  // 5. P1-FW11: Remote DPAD keeps idle_state_sig stable, ALARMS snooze ticks & guards >86400s,
+  //    kQuickActionsBriRowIdx matches LATTER_HAS_SPEAKER, rotary select prioritizes PIN pad over alert
+  {
+    static_assert(kQuickActionsBriRowIdx == ((LATTER_HAS_SPEAKER != 0) ? 1 : 0));
+
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    HostSurfaceFixture fix{};
+    fix.ctx.now_ms = 5000U;
+    rs.nav.gui_page = PageId::REMOTE;
+    rs.nav.remote_subpage = RemoteSubpage::DPAD;
+    rs.remote.dictation_active = false;
+    const uint32_t sig_before = compute_idle_state_signature(fix.ctx);
+    touch_gesture().pressed_wid = WidgetId::REMOTE_DPAD_UP;
+    rs.remote.action_feedback = "Up";
+    rs.remote.feedback_timer = 5000U;
+    LATTER_CHECK(compute_idle_state_signature(fix.ctx) == sig_before);
+    touch_gesture().pressed_wid = WidgetId::NONE;
+
+    // ALARMS snooze live tick & >86400s clock-mismatch guard
+    rs.nav.gui_page = PageId::TIME;
+    rs.nav.time_subpage = TimeSubpage::ALARMS;
+    fix.ctx.now.timestamp = 1700000000;
+    fix.ctx.now.year = 2026;
+    rs.alarms.snooze_until = 1700000200U;
+    LATTER_CHECK(compute_live_sec_active(fix.ctx));
+    fix.ctx.now.year = 0;  // invalid wall clock -> now_epoch falls back to now_ms/1000 (5s), diff > 86400s
+    LATTER_CHECK(!compute_live_sec_active(fix.ctx));
+
+    // Rotary select hits PIN pad before alert banner when both active
+    auto &eng = touch_engine();
+    eng.runtime().panel_is_on = true;
+    static int s_w5_dismiss_cnt = 0;
+    s_w5_dismiss_cnt = 0;
+    eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
+      if (cmd == UiHostCmd::DISMISS_NOTIFICATION) ++s_w5_dismiss_cnt;
+    };
+    rs.alert.active = true;
+    ui::pin_pad_open(ui::PinPadTargetKind::SETTINGS_UNLOCK, "PIN", 6000U);
+    frame_hits().clear();
+    frame_hits().add_centered_rect(120, 120, 48, 48, WidgetId::PIN_PAD_KEY_BASE + 5,
+                                   kHitTap | kHitFocusSlot, 5);
+    ui_focus_index() = 0;
+    eng.on_input_event("select", 0, 6200U);
+    LATTER_CHECK(s_w5_dismiss_cnt == 0);
+    LATTER_CHECK(ui::pin_pad_state().len == 1 && ui::pin_pad_state().digits[0] == '5');
+    ui::pin_pad_scrub();
+    eng.runtime().exec_cmd = nullptr;
+    reset_runtime_state();
+  }
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -2445,6 +2591,7 @@ void run_touch_engine_tests() {
   test_music_assistant_audit_behaviors();
   test_cameras_overhaul_d097();
   test_app_architecture_unification_d101();
+  test_wave5_security_touch_and_compositor();
 }
 
 }  // namespace latter_test

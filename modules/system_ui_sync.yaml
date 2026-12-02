@@ -45,9 +45,6 @@ script:
           if (eff.sync_camera_stream) {
             id(sync_camera_stream).execute();
           }
-          if (eff.apply_theme_preset) {
-            id(apply_theme_preset).execute();
-          }
           if (eff.alert_triggered) {
             au.preempt_va_for_alert_now();
             latter_core::note_wake_reason(latter_core::WakeReason::NOTIFY);
@@ -55,13 +52,14 @@ script:
             if (eff.alert_sfx_id > 0) {
               au.play_sfx(eff.alert_sfx_id);
             }
-            if (latter_core::runtime_state().cameras.doorbell_live_popup_active) {
-              id(sync_camera_stream).execute();
-            } else if (eff.fetch_alert_camera) {
-              id(fetch_camera_snapshot).execute();
-            } else if (eff.release_alert_camera_art) {
-              latter_ui::release_art(id(camera_snapshot_art));
-            }
+          }
+          if (latter_core::runtime_state().alert.active &&
+              latter_core::runtime_state().cameras.doorbell_live_popup_active) {
+            id(sync_camera_stream).execute();
+          } else if (eff.fetch_alert_camera) {
+            id(fetch_camera_snapshot).execute();
+          } else if (eff.release_alert_camera_art) {
+            latter_ui::release_art(id(camera_snapshot_art));
           }
           if (eff.stop_wallpaper_fetch) {
             id(fetch_wallpaper_debounced).stop();
@@ -72,17 +70,8 @@ script:
           if (eff.fetch_wallpaper) {
             id(fetch_wallpaper_debounced).execute();
           }
-          if (eff.stop_screensaver_photo_fetch && eff.release_screensaver_photo_art) {
+          if (eff.release_screensaver_photo_art) {
             id(release_screensaver_photo_art).execute();
-          } else {
-            if (eff.stop_screensaver_photo_fetch) {
-              id(fetch_screensaver_photo_now).stop();
-              id(fetch_screensaver_photo_debounced).stop();
-              latter_core::runtime_state().music.screensaver_photo_failed = false;
-            }
-            if (eff.release_screensaver_photo_art) {
-              id(release_screensaver_photo_art).execute();
-            }
           }
           if (eff.fetch_screensaver_photo) {
             latter_core::runtime_state().music.screensaver_photo_failed = false;
@@ -150,12 +139,17 @@ script:
           #else
           const bool ble_active = false;
           #endif
+          auto now_cmd = id(ha_time).now();
+          if (!now_cmd.is_valid()) {
+            now_cmd = id(sntp_time).now();
+          }
           const auto d = latter_core::evaluate_device_command(
               sv_cmd, millis(), id(display_brightness).current_values.is_on(),
-              ble_active, "${name}", latter_ui::SCREEN_W, latter_ui::SCREEN_H);
+              ble_active, "${name}", latter_ui::SCREEN_W, latter_ui::SCREEN_H,
+              now_cmd.is_valid(), now_cmd.is_valid() ? now_cmd.hour : 12);
           if (d.restart) id(restart_button).press();
           if (d.toggle_find_my) id(toggle_find_my_device).execute();
-          if (d.activate_screensaver) id(trigger_screensaver_now).execute();
+          if (d.activate_screensaver) id(enter_screensaver_mode).execute(true, false);
           if (d.dismiss_notification) id(dismiss_notification).execute();
           if (d.stop_alarm_sound) latter_core::runtime_state().audio.stop_alarm();
           if (d.wake_to_active) id(wake_to_active_state).execute();
@@ -210,7 +204,7 @@ script:
                 case C::CANCEL_VOICE_ASSISTANT: au.cancel_va_now(); break;
                 case C::ABORT_VOICE_ASSISTANT: au.abort_va_now(); break;
                 case C::CYCLE_PRIMARY_WAKE_WORD: au.cycle_primary_ww(); break;
-                case C::SYNC_WAKE_WORD_STATE: au.sync_wake_word(); break;
+                case C::SYNC_AUDIO_HW_STATE: au.sync_audio_hw_now(latter_core::kHwHintNone); break;
                 case C::DISMISS_NOTIFICATION: id(dismiss_notification).execute(); break;
                 case C::STOP_ALARM_SOUND: au.stop_alarm(); break;
                 case C::SYNC_DISPLAY_BRIGHTNESS: id(sync_display_brightness).execute(); break;
@@ -259,7 +253,7 @@ script:
                   const bool spk_changed =
                       !m_spk.target_speaker_id.empty() && (m_spk.target_speaker_id != cur_spk);
                   if (latter_core::speaker_activate_selected(xfer, au.local_mp_playing(), au.local_mp_paused(), millis())) {
-                    au.mute_speaker_now();
+                    au.sync_audio_hw_now(latter_core::kHwHintForceMute);
                   }
                   if (!xfer && spk_changed) {
                     id(fetch_remote_art_debounced).stop();
@@ -282,7 +276,7 @@ script:
                   latter_ui::release_art(id(remote_album_art));
                   latter_ui::schedule_disp_update(&id(disp1));
                   break;
-                case C::TRIGGER_SCREENSAVER_NOW: id(trigger_screensaver_now).execute(); break;
+                case C::TRIGGER_SCREENSAVER_NOW: id(enter_screensaver_mode).execute(true, false); break;
                 case C::START_HIBERNATION_COUNTDOWN: id(start_hibernation_countdown).execute(); break;
                 case C::START_INSTANT_HIBERNATION:
                   latter_core::battery_model().hib_reason = latter_core::HibernateReason::KEY;
@@ -300,9 +294,15 @@ script:
                 case C::STOP_CAMERA_STREAM: id(stop_camera_stream).execute(); break;
                 case C::STOP_DOORBELL_AUDIO: au.stop_doorbell_audio_now(); break;
                 case C::START_DOORBELL_PTT: au.start_doorbell_ptt_now(); break;
-                case C::START_CALENDAR_DICTATION: au.start_calendar_dictation_now(); break;
-                case C::START_BROADCAST_DICTATION: au.start_broadcast_dictation_now(); break;
-                case C::START_REMOTE_DICTATION: au.start_remote_dictation_now(); break;
+                case C::START_CALENDAR_DICTATION:
+                  au.start_dictation_now(static_cast<int>(latter_core::DictationTarget::Calendar));
+                  break;
+                case C::START_BROADCAST_DICTATION:
+                  au.start_dictation_now(static_cast<int>(latter_core::DictationTarget::Broadcast));
+                  break;
+                case C::START_REMOTE_DICTATION:
+                  au.start_dictation_now(static_cast<int>(latter_core::DictationTarget::Remote));
+                  break;
                 case C::APPLY_DEVICE_PREFS_EFFECTS: id(apply_device_prefs_effects).execute(); break;
                 case C::SET_LOCAL_SPEAKER_VOL_PCT: {
                   const float target_v = static_cast<float>(std::clamp(arg0, 0, 100)) * 0.01f;
@@ -361,7 +361,7 @@ script:
           if (eff.turn_screen_off) {
             id(turn_screen_off).execute();
           } else if (eff.enter_screensaver) {
-            id(trigger_screensaver_now).execute();
+            id(enter_screensaver_mode).execute(true, false);
           } else if (eff.wake_display) {
             latter_core::note_wake_reason(latter_core::WakeReason::NOTIFY);
             id(wake_to_active_state).execute();
@@ -404,13 +404,13 @@ script:
           const uint32_t now_ms = millis();
           const auto act = latter_core::evaluate_device_prefs_effects(
               now_ms, latter_ui::touch_gesture().last_touch_ms, latter_ui::is_on_anchor_root(rs, p));
-          if (act.sync_wake_word) rs.audio.sync_wake_word();
+          if (act.sync_wake_word) rs.audio.sync_audio_hw_now(latter_core::kHwHintNone);
           if (act.media_idle_finish) rs.audio.media_idle_finish_now();
           if (act.apply_ww_sens) rs.audio.apply_ww_sensitivities();
           if (act.apply_theme_preset) id(apply_theme_preset).execute();
           if (act.wake_to_active) id(wake_to_active_state).execute();
           if (act.turn_screen_off) id(turn_screen_off).execute();
-          if (act.enter_standby) id(enter_standby_state).execute();
+          if (act.enter_standby) id(enter_screensaver_mode).execute(false, false);
           if (act.apply_power_policy) id(apply_power_policy).execute();
           if (act.sync_display_brightness) id(sync_display_brightness).execute();
           if (act.fetch_screensaver_photo) id(fetch_screensaver_photo_now).execute();
@@ -428,7 +428,7 @@ script:
           if (act.schedule_disp) {
             if (act.brightness_only_redraw && rs.nav.quick_actions_open) {
               int qy0 = 0, qy1 = 0;
-              latter_ui::quick_actions_row_dirty_band(1, qy0, qy1);
+              latter_ui::quick_actions_row_dirty_band(latter_ui::kQuickActionsBriRowIdx, qy0, qy1);
               latter_ui::schedule_band_disp_update(&id(disp1), qy0, qy1);
             } else {
               latter_ui::schedule_disp_update(&id(disp1));
@@ -454,7 +454,7 @@ script:
             latter_core::runtime_state().audio.resume_music_after_va_now();
           }
           latter_ui::release_art(id(camera_snapshot_art));
-          latter_core::runtime_state().audio.sync_wake_word();
+          latter_core::runtime_state().audio.sync_audio_hw_now(latter_core::kHwHintNone);
           latter_ui::schedule_disp_update(&id(disp1));
 
   - id: throttled_disp_update

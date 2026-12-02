@@ -259,6 +259,7 @@ bool parse_calendar_window_event_record(std::string_view rec, CalendarWindowEven
 }
 
 bool apply_calendar_view_action(int req_id,
+                                int push_seq,
                                 int chunk_index,
                                 int chunk_count,
                                 std::string_view window_start,
@@ -272,23 +273,32 @@ bool apply_calendar_view_action(int req_id,
   if (req_id > 0 && store.last_applied_req_id > 0 && req_id < store.last_applied_req_id) {
     return false;
   }
+  if (push_seq > 0 && store.last_applied_push_seq > 0 && push_seq < store.last_applied_push_seq) {
+    return false;
+  }
   if (chunk_index < 0 || chunk_count <= 0 || chunk_index >= chunk_count || chunk_count > 16) {
     return false;
   }
   if (chunk_index == 0) {
+    if (store.staging_expected_chunks > 0 && push_seq > 0 && store.staging_push_seq > 0 &&
+        push_seq < store.staging_push_seq) {
+      return false;
+    }
     store.staging_req_id = req_id;
+    store.staging_push_seq = push_seq;
     store.staging_expected_chunks = chunk_count;
     store.staging_next_chunk = 0;
     store.staging_start_ymd = parse_ymd_iso(window_start);
     store.staging_end_ymd = parse_ymd_iso(window_end);
     store.staging_count = 0;
-  } else if (req_id != store.staging_req_id ||
-             chunk_index != store.staging_next_chunk ||
-             chunk_count != store.staging_expected_chunks) {
-    store.staging_expected_chunks = 0;
-    store.staging_next_chunk = 0;
-    store.staging_count = 0;
-    return false;
+  } else {
+    if (req_id != store.staging_req_id || push_seq != store.staging_push_seq) {
+      return false;
+    }
+    if (chunk_index != store.staging_next_chunk || chunk_count != store.staging_expected_chunks) {
+      store.clear_staging();
+      return false;
+    }
   }
 
   if (!events.empty()) {
@@ -313,6 +323,9 @@ bool apply_calendar_view_action(int req_id,
   if (req_id > store.last_applied_req_id) {
     store.last_applied_req_id = req_id;
   }
+  if (push_seq > store.last_applied_push_seq) {
+    store.last_applied_push_seq = push_seq;
+  }
   store.count = store.staging_count;
   for (int i = 0; i < store.count; ++i) {
     store.events[i] = store.staging_events[i];
@@ -321,8 +334,7 @@ bool apply_calendar_view_action(int req_id,
   if (store.staging_end_ymd > 0) store.window_end_ymd = store.staging_end_ymd;
   store.loading = false;
   store.loading_started_ms = 0U;
-  store.staging_expected_chunks = 0;
-  store.staging_next_chunk = 0;
+  store.clear_staging();
   if (rs.cal.selected_event_idx >= store.count) {
     rs.cal.selected_event_idx = -1;
     if (rs.cal.drilldown == CalDrilldown::DETAIL) {
@@ -460,6 +472,7 @@ void append_music_lyrics_records_blob(std::string_view blob,
 }
 
 bool apply_music_lyrics_action(int req_id,
+                               int push_seq,
                                int chunk_index,
                                int chunk_count,
                                std::string_view track_key,
@@ -469,6 +482,9 @@ bool apply_music_lyrics_action(int req_id,
   if (req_id > 0 && st.latest_req_id > 0 && req_id < st.latest_req_id) {
     return false;
   }
+  if (push_seq > 0 && st.last_applied_push_seq > 0 && push_seq < st.last_applied_push_seq) {
+    return false;
+  }
   const int eff_chunk_count = (chunk_count <= 0) ? 1 : chunk_count;
   const int eff_chunk_index = (chunk_count <= 0) ? 0 : chunk_index;
   if (eff_chunk_index < 0 || eff_chunk_index >= eff_chunk_count || eff_chunk_count > 16) {
@@ -476,20 +492,26 @@ bool apply_music_lyrics_action(int req_id,
   }
 
   if (eff_chunk_index == 0) {
+    if (st.staging_expected_chunks > 0 && push_seq > 0 && st.staging_push_seq > 0 &&
+        push_seq < st.staging_push_seq) {
+      return false;
+    }
     st.staging_req_id = req_id;
+    st.staging_push_seq = push_seq;
     st.staging_expected_chunks = eff_chunk_count;
     st.staging_next_chunk = 0;
     st.staging_track_key = std::string(track_key);
     st.staging_synced = synced;
     st.staging_lines.clear();
     st.staging_lines.reserve(std::min<size_t>(kMaxMusicLyricLines, 64U));
-  } else if (req_id != st.staging_req_id ||
-             eff_chunk_index != st.staging_next_chunk ||
-             eff_chunk_count != st.staging_expected_chunks) {
-    st.staging_expected_chunks = 0;
-    st.staging_next_chunk = 0;
-    st.staging_lines.clear();
-    return false;
+  } else {
+    if (req_id != st.staging_req_id || push_seq != st.staging_push_seq) {
+      return false;
+    }
+    if (eff_chunk_index != st.staging_next_chunk || eff_chunk_count != st.staging_expected_chunks) {
+      st.clear_staging();
+      return false;
+    }
   }
 
   append_music_lyrics_records_blob(lines_blob, st.staging_lines, kMaxMusicLyricLines);
@@ -498,6 +520,9 @@ bool apply_music_lyrics_action(int req_id,
     return false;
   }
 
+  if (push_seq > st.last_applied_push_seq) {
+    st.last_applied_push_seq = push_seq;
+  }
   st.track_key = std::move(st.staging_track_key);
   st.synced = st.staging_synced;
   st.lines = std::move(st.staging_lines);
@@ -514,22 +539,37 @@ bool apply_music_lyrics_action(int req_id,
   st.from_scroll_px = 0;
   st.scroll_anim_start_ms = 0;
   st.manual_override_until_ms = 0;
-  st.staging_expected_chunks = 0;
-  st.staging_next_chunk = 0;
-  st.staging_lines.clear();
+  st.clear_staging();
   st.rev++;
   return true;
 }
 
 // Shared slot-response applier for both set_browse_slots and set_area_slots.
-bool apply_slots_action(int req_id, std::string_view mode,
-                        int page, int total_pages, std::string_view slots_blob,
-                        uint32_t now_ms, bool force_area_entities,
-                        DeviceRuntimeState &rt, bool *out_changed) {
+bool apply_slots_action(int req_id,
+                        int push_seq,
+                        std::string_view area_id,
+                        std::string_view mode,
+                        int page,
+                        int total_pages,
+                        std::string_view slots_blob,
+                        uint32_t now_ms,
+                        bool force_area_entities,
+                        DeviceRuntimeState &rt,
+                        bool *out_changed) {
   const latter_rpc::SlotChannel ch =
       force_area_entities ? latter_rpc::SlotChannel::AREA_ENTITIES
                           : latter_rpc::classify_browse_mode(mode);
+  const size_t ch_idx = static_cast<size_t>(ch);
   if (!latter_rpc::accept_req_id(ch, req_id)) {
+    if (out_changed != nullptr) *out_changed = false;
+    return false;
+  }
+  if (push_seq > 0 && rt.slot_last_push_seq[ch_idx] > 0 && push_seq < rt.slot_last_push_seq[ch_idx]) {
+    if (out_changed != nullptr) *out_changed = false;
+    return false;
+  }
+  if (ch == latter_rpc::SlotChannel::AREA_ENTITIES && req_id == 0 && !area_id.empty() &&
+      !rt.area.active_area_id.empty() && area_id != rt.area.active_area_id) {
     if (out_changed != nullptr) *out_changed = false;
     return false;
   }
@@ -541,16 +581,15 @@ bool apply_slots_action(int req_id, std::string_view mode,
 
   int new_page = rt.slot_page_for(ch);
   if (ch == latter_rpc::SlotChannel::MUSIC) {
-    if (now_ms == 0 || (now_ms - rt.last_music_page_req_ms) > 350U || page == rt.slot_page_for(ch)) {
+    if (now_ms == 0 || static_cast<uint32_t>(now_ms - rt.last_music_page_req_ms) > 350U ||
+        page == rt.slot_page_for(ch)) {
       new_page = page;
     }
   } else {
     new_page = page;
   }
   const std::string new_browse_mode =
-      (ch == latter_rpc::SlotChannel::AREA_ENTITIES)
-          ? (force_area_entities ? std::string(mode) : std::string("entities"))
-          : rt.area.browse_mode;
+      (ch == latter_rpc::SlotChannel::AREA_ENTITIES) ? std::string("entities") : rt.area.browse_mode;
 
   BrowseSlotItem *cur = rt.slots_for(ch);
   bool changed = (new_page != rt.slot_page_for(ch)) ||
@@ -559,17 +598,23 @@ bool apply_slots_action(int req_id, std::string_view mode,
   if (parse_v3_slots_payload_into(slots_blob, cur, max_items)) {
     changed = true;
   }
+  if (push_seq > rt.slot_last_push_seq[ch_idx]) {
+    rt.slot_last_push_seq[ch_idx] = push_seq;
+  }
   rt.slot_page_for(ch) = new_page;
   rt.slot_total_pages_for(ch) = total_pages;
   if (ch == latter_rpc::SlotChannel::AREA_ENTITIES) {
     rt.area.browse_mode = new_browse_mode;
     if (rt.nav.gui_page == PageId::AREA &&
         rt.nav.area_subpage == 2 /* AreaSubpage::LIGHT_DETAIL */ &&
-        rt.area.light_insp_domain == "light" &&
+        (rt.area.light_insp_domain == "light" ||
+         rt.area.light_insp_domain == "cover" ||
+         rt.area.light_insp_domain == "fan") &&
         !rt.area.light_insp_entity_id.empty()) {
       const bool local_edit_guard =
           (rt.area.light_insp_local_edit_ms != 0U) && (now_ms != 0U) &&
-          ((now_ms - rt.area.light_insp_local_edit_ms) < 1500U);
+          static_cast<int32_t>(now_ms - rt.area.light_insp_local_edit_ms) >= 0 &&
+          static_cast<uint32_t>(now_ms - rt.area.light_insp_local_edit_ms) < 1500U;
       for (size_t i = 0; i < max_items; ++i) {
         if (cur[i].id == rt.area.light_insp_entity_id) {
           rt.area.light_insp_slot = static_cast<int>(i);
@@ -694,7 +739,6 @@ void parse_latter_remote_slots_summary(const std::string &summary) {
       t_names[idx] = f[1].empty() ? format_remote_entity_fallback(t_ents[idx]) : v3_unescape_subfield(f[1]);
     }
   }
-  remote_control_page() = 0;
 }
 
 int collect_configured_remote_slots(int out_slots[MAX_REMOTE_SLOTS]) {
@@ -766,7 +810,7 @@ std::string build_carousel_camera_url(const std::string &base_cam_url,
 
 bool dispatch_v3_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms) {
   if (domain == "area_context") {
-    return parse_v3_area_ctx_payload(payload, area_ctx_state(), home_hub_state());
+    return parse_v3_area_ctx_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
   }
   if (domain == "active_media") {
     return parse_v3_media_payload(payload, media_state(), now_ms);

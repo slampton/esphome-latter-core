@@ -271,7 +271,6 @@ void test_v3_domain_reducer_and_timer_alarm() {
   auto eff = v3_domain_reducer().reduce("area_context", rctx);
   LATTER_CHECK(eff.mark_dirty_full);
   LATTER_CHECK(eff.fetch_area_browse);
-  LATTER_CHECK(!eff.apply_theme_preset);
   LATTER_CHECK(eff.fetch_wallpaper);
   LATTER_CHECK(!eff.alert_triggered);
   LATTER_CHECK(rt.area.active_area_id == "kitchen");
@@ -311,6 +310,7 @@ void test_v3_domain_reducer_and_timer_alarm() {
 
   rt.music.loaded_art_url = ms.art_url;
   last_local_vol_tap_ms() = 5200U;
+  rt.music.has_local_vol_tap = true;
   remote_vol_pct() = 80;
   ms.volume = 0.40f;
   ms.position = 0.5f;
@@ -417,14 +417,12 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     dst.do_not_disturb = false;
     LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, sub_floor_len, dst));
 
-    LATTER_CHECK(load_persisted_prefs_from_buffer(&src, kPersistedPrefsMinSize, dst));
+    dst = PersistedDevicePrefs{};
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, sizeof(PersistedDevicePrefs) - 1U, dst));
+    LATTER_CHECK(load_persisted_prefs_from_buffer(&src, sizeof(PersistedDevicePrefs), dst));
     LATTER_CHECK(dst.day_brightness == 77U);
     LATTER_CHECK(dst.do_not_disturb);
     LATTER_CHECK(dst.glass_style == 2U);
-
-    dst = PersistedDevicePrefs{};
-    LATTER_CHECK(load_persisted_prefs_from_buffer(&src, sizeof(PersistedDevicePrefs), dst));
-    LATTER_CHECK(dst.do_not_disturb);
 
     PersistedDevicePrefs bad = src;
     bad.version = 17U;
@@ -855,7 +853,7 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026113004L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026120101L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -895,12 +893,19 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     LATTER_CHECK(latter_rpc::has_pin_session_key());
     latter_rpc::clear_pin_session_key();
 
-    // apply_remote_screen_brightness_cmd (both auto-brightness override and manual brightness)
+    // apply_remote_screen_brightness_cmd (Decision A1: mirrors Quick Actions Brightness)
     bool need_wake = false;
-    LATTER_CHECK(apply_remote_screen_brightness_cmd("set_screen_bri:64", 6000U, false, need_wake));
-    LATTER_CHECK(need_wake && runtime_state().nav.ambient_bri_override_pct == 64);
+    weather_state().sun_state = "above_horizon";
+    LATTER_CHECK(apply_remote_screen_brightness_cmd("set_screen_bri:64", 6000U, false, need_wake, true, 12));
+    LATTER_CHECK(need_wake && persisted_prefs().day_brightness == 64 &&
+                 runtime_state().nav.ambient_bri_override_pct == -1);
+    prefs.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::AmbientLight);
+    area_ctx_state().area_ambient_pct = 50;
+    LATTER_CHECK(apply_remote_screen_brightness_cmd("set_screen_bri:68", 6050U, false, need_wake, true, 12));
+    LATTER_CHECK(need_wake && runtime_state().nav.ambient_bri_override_pct == 68 &&
+                 persisted_prefs().day_brightness == 64);
     prefs.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
-    LATTER_CHECK(apply_remote_screen_brightness_cmd("set_screen_bri:72", 6100U, false, need_wake));
+    LATTER_CHECK(apply_remote_screen_brightness_cmd("set_screen_bri:72", 6100U, false, need_wake, true, 12));
     LATTER_CHECK(need_wake && persisted_prefs().manual_brightness == 72 &&
                  runtime_state().nav.ambient_bri_override_pct == -1);
     LATTER_CHECK(!apply_remote_screen_brightness_cmd("set_screen_bri:abc", 6200U, true, need_wake));
@@ -1090,7 +1095,7 @@ void test_area_light_color_slots_and_rpc() {
       "Floor Lamp\x1f" "light.floor_lamp\x1f" "light\x1f" "0\x1f" "0";
   bool changed = false;
   LATTER_CHECK(apply_slots_action(
-      1, "entities", 1, 1, rec_on + "\x1e" + rec_off, 1000U, true, rt, &changed));
+      1, 1, "", "entities", 1, 1, rec_on + "\x1e" + rec_off, 1000U, true, rt, &changed));
   LATTER_CHECK(changed);
   LATTER_CHECK(rt.area_entity_slots()[0].has_color);
   LATTER_CHECK(rt.area_entity_slots()[0].color_rgb == 0x00FF80U);
@@ -1108,12 +1113,12 @@ void test_area_light_color_slots_and_rpc() {
   // Push inside 1500 ms guard window (now = 2500 ms) keeps local state untouched
   const std::string rec_stale =
       "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "1\x1f" "40\x1f\x1f" "0\x1f" "#FF0000\x1f" "4200";
-  LATTER_CHECK(apply_slots_action(2, "entities", 1, 1, rec_stale, 2500U, true, rt, &changed));
+  LATTER_CHECK(apply_slots_action(2, 2, "", "entities", 1, 1, rec_stale, 2500U, true, rt, &changed));
   LATTER_CHECK(rt.area.color_hex_param == "#00FF80");
   LATTER_CHECK(rt.area.light_insp_kelvin == 3100);
 
   // Push outside 1500 ms guard window (now = 4000 ms) live-syncs inspector
-  LATTER_CHECK(apply_slots_action(3, "entities", 1, 1, rec_stale, 4000U, true, rt, &changed));
+  LATTER_CHECK(apply_slots_action(3, 3, "", "entities", 1, 1, rec_stale, 4000U, true, rt, &changed));
   LATTER_CHECK(changed);
   LATTER_CHECK(rt.area.color_hex_param == "#FF0000");
   LATTER_CHECK(std::fabs(rt.area.light_insp_hue_deg - 0.0f) < 0.5f);
@@ -1123,7 +1128,7 @@ void test_area_light_color_slots_and_rpc() {
 
   // Turning light off clears color/kelvin in slot via 5-col payload
   LATTER_CHECK(apply_slots_action(
-      4, "entities", 1, 1, "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "0\x1f" "0",
+      4, 4, "", "entities", 1, 1, "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "0\x1f" "0",
       4500U, true, rt, &changed));
   LATTER_CHECK(changed);
   LATTER_CHECK(!rt.area_entity_slots()[0].has_color && rt.area_entity_slots()[0].kelvin == 0);
@@ -1432,6 +1437,207 @@ void test_area_light_color_slots_and_rpc() {
   }
 }
 
+void test_wave5_protocol_and_optimistic_sync() {
+  using namespace latter_core;
+
+  // 1. Cumulative ACK (acked_boot_id + acked_client_seq): per-key clearing & prefs_seq gating
+  {
+    reset_runtime_state();
+    reset_all_v3_rev_guards();
+    auto &p = persisted_prefs();
+    auto &dp = device_prefs_state();
+    p = PersistedDevicePrefs{};
+    dp = DevicePrefsState{};
+    dp.loaded = true;
+    MockRpcOutbox box{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::rpc_state().boot_id = 0x55AA1234U;
+    latter_rpc::bind_sensor_sink(&box);
+
+    uint32_t eff = 0U;
+    LATTER_CHECK(record_local_pref_edit(PrefKey::DO_NOT_DISTURB, "1", 1000U, eff));
+    const uint32_t seq1 = dp.key_edit_seq[static_cast<size_t>(PrefKey::DO_NOT_DISTURB)];
+    LATTER_CHECK(seq1 >= 1U && (p.dirty_mask & pref_key_bit(PrefKey::DO_NOT_DISTURB)).any());
+
+    LATTER_CHECK(record_local_pref_edit(PrefKey::WAKE_GREETING, "0", 1100U, eff));
+    const uint32_t seq2 = dp.key_edit_seq[static_cast<size_t>(PrefKey::WAKE_GREETING)];
+    LATTER_CHECK(seq2 > seq1);
+
+    // Partial ACK for seq1 clears DO_NOT_DISTURB, preserves newer WAKE_GREETING, and does NOT advance prefs_seq yet
+    std::vector<std::string> tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
+    tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "10";
+    tok[static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB)] = "1";
+    tok[static_cast<size_t>(DevicePrefsField::WAKE_GREETING)] = "1";  // stale HA value before seq2
+    tok[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)] = std::to_string(device_boot_id());
+    tok[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)] = std::to_string(seq1);
+    LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(1U, 1U, tok), eff, 1200U));
+    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::DO_NOT_DISTURB)).empty());
+    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::WAKE_GREETING)).any());
+    LATTER_CHECK(!p.wake_greeting);  // preserved local edit
+    LATTER_CHECK(p.prefs_seq == 0U);  // still dirty -> did not advance prefs_seq
+
+    // Cumulative ACK for seq2 clears WAKE_GREETING and advances prefs_seq
+    tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "11";
+    tok[static_cast<size_t>(DevicePrefsField::WAKE_GREETING)] = "0";
+    tok[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)] = std::to_string(seq2);
+    LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(1U, 2U, tok), eff, 1300U));
+    LATTER_CHECK(p.dirty_mask.empty());
+    LATTER_CHECK(p.prefs_seq == 11U);
+
+    // NVS-loaded offline dirty key (key_edit_seq == 0) gets stamped by emit_device_hello
+    p.dirty_mask |= pref_key_bit(PrefKey::HOME_SUN);
+    dp.key_edit_seq[static_cast<size_t>(PrefKey::HOME_SUN)] = 0U;
+    const uint32_t hello_seq = emit_device_hello(&box);
+    LATTER_CHECK(hello_seq > seq2);
+    LATTER_CHECK(dp.key_edit_seq[static_cast<size_t>(PrefKey::HOME_SUN)] == hello_seq);
+
+    // Single-RPC record_local_custom_color_save marks THEME_COLOR_HEX + COLOR_PROFILE dirty
+    box.published.clear();
+    link_state().ha_connected = true;
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::rpc_state().boot_id = 0x55AA1234U;
+    latter_rpc::bind_sensor_sink(&box);
+    record_local_custom_color_save(0x112233U, 2000U, eff);
+    LATTER_CHECK(p.custom_theme_rgb == 0x112233U && p.color_profile == 4U);
+    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::THEME_COLOR_HEX)).any());
+    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::COLOR_PROFILE)).any());
+    uint32_t t = 2050U;
+    while (latter_rpc::has_pending_frames()) latter_rpc::step_outbox_loop(t += 40U);
+    std::string joined;
+    for (const auto &fr : box.published) joined += fr;
+    LATTER_CHECK(joined.find("save_custom_color") != std::string::npos);
+    LATTER_CHECK(joined.find("\"client_seq\":") != std::string::npos);
+    LATTER_CHECK(joined.find("set_device_prefs") == std::string::npos);
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  }
+
+  // 2. Direct actions: (req_id, push_seq), proactive area_id filter, cover/fan guard, stale chunk non-wipe
+  {
+    reset_runtime_state();
+    reset_all_v3_rev_guards();
+    auto &rs = runtime_state();
+    rs.area.active_area_id = "kitchen";
+    bool changed = false;
+    const std::string blob_k = "Kitchen Blinds\x1f" "cover.k_blinds\x1f" "cover\x1f" "1\x1f" "50";
+    LATTER_CHECK(apply_slots_action(0, 10, "kitchen", "entities", 1, 1, blob_k, 1000U, true, rs, &changed));
+    LATTER_CHECK(changed && rs.area_entity_slots()[0].id == "cover.k_blinds");
+    // Proactive push for another area is rejected
+    LATTER_CHECK(!apply_slots_action(0, 11, "bedroom", "entities", 1, 1,
+                                     "Bed Light\x1f" "light.bed\x1f" "light\x1f" "1\x1f" "90",
+                                     1100U, true, rs, &changed));
+    // Older push_seq on same channel is rejected
+    LATTER_CHECK(!apply_slots_action(0, 9, "kitchen", "entities", 1, 1, blob_k, 1200U, true, rs, &changed));
+    // Cover local edit guard protects inspector inside 1500ms window
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = 2;  // LIGHT_DETAIL
+    rs.area.light_insp_domain = "cover";
+    rs.area.light_insp_entity_id = "cover.k_blinds";
+    rs.area.light_insp_bri_pct = 80;
+    rs.area.light_insp_local_edit_ms = 2000U;
+    LATTER_CHECK(apply_slots_action(0, 12, "kitchen", "entities", 1, 1, blob_k, 2500U, true, rs, &changed));
+    LATTER_CHECK(rs.area.light_insp_bri_pct == 80);  // preserved during guard
+    LATTER_CHECK(apply_slots_action(0, 13, "kitchen", "entities", 1, 1, blob_k, 4000U, true, rs, &changed));
+    LATTER_CHECK(rs.area.light_insp_bri_pct == 50);  // synced after guard
+
+    // Calendar & Lyrics stale chunk must NOT wipe newer in-flight staging
+    reset_calendar_window_store();
+    const std::string ev1 = "2026-12-01\x1f" "2026-12-01\x1f" "600\x1f" "660\x1f" "0\x1f" "0\x1f" "u1\x1f\x1f" "New Ev\x1f\x1f";
+    LATTER_CHECK(!apply_calendar_view_action(5, 20, 0, 2, "2026-12-01", "2026-12-31", ev1));
+    LATTER_CHECK(!apply_calendar_view_action(4, 19, 0, 1, "2026-12-01", "2026-12-31", ev1));  // stale ignored
+    LATTER_CHECK(apply_calendar_view_action(5, 20, 1, 2, "2026-12-01", "2026-12-31", ev1));   // chunk 1 still commits!
+    LATTER_CHECK(calendar_window_store().count == 2);
+
+    auto &lyr = rs.music.lyrics;
+    lyr.clear();
+    LATTER_CHECK(!apply_music_lyrics_action(7, 30, 0, 2, "Song|Artist", true, "0\x1fLine 1", lyr));
+    LATTER_CHECK(!apply_music_lyrics_action(6, 29, 0, 1, "Song|Artist", true, "0\x1fStale", lyr));
+    LATTER_CHECK(apply_music_lyrics_action(7, 30, 1, 2, "Song|Artist", true, "1000\x1fLine 2", lyr));
+    LATTER_CHECK(lyr.lines.size() == 2U);
+  }
+
+  // 3. AreaContextState::boot_synced & HomeHubState::note_local_edit 1500ms guard
+  {
+    reset_runtime_state();
+    reset_all_v3_rev_guards();
+    auto &ac = area_ctx_state();
+    auto &hub = home_hub_state();
+    std::vector<std::string> tok(static_cast<size_t>(AreaCtxField::COUNT), "");
+    tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "office";
+    tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Office";
+    tok[static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY)] = "climate.office|Office|office|heat|72|70|0";
+    LATTER_CHECK(parse_v3_area_ctx_payload(build_v3_packet(1U, 1U, tok), ac, hub, 1000U));
+    LATTER_CHECK(ac.boot_synced);
+    LATTER_CHECK(hub.thermostat_count == 1 && hub.thermostats[0].target_temp == 72);
+
+    // Local thermostat edit + stale HA packet within 1500ms -> preserved!
+    hub.thermostats[0].target_temp = 75;
+    hub.note_local_edit("climate.office", 2000U);
+    LATTER_CHECK(parse_v3_area_ctx_payload(build_v3_packet(1U, 2U, tok), ac, hub, 2500U));
+    LATTER_CHECK(hub.thermostats[0].target_temp == 75);
+    // After 1500ms -> accepts HA canonical value
+    LATTER_CHECK(parse_v3_area_ctx_payload(build_v3_packet(1U, 3U, tok), ac, hub, 4000U));
+    LATTER_CHECK(hub.thermostats[0].target_temp == 72);
+  }
+
+  // 4. P1-FW5 set_screen_bri:<pct> mirrors QA Brightness (A1)
+  {
+    reset_runtime_state();
+    auto &p = persisted_prefs();
+    auto &rs = runtime_state();
+    auto &ac = area_ctx_state();
+    p = PersistedDevicePrefs{};
+    p.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
+    p.manual_brightness = 50U;
+    const auto cmd_m = evaluate_device_command("set_screen_bri:75", 1000U, true, false, "Desk", 480, 480, true, 14);
+    LATTER_CHECK(cmd_m.sync_brightness && p.manual_brightness == 75U);
+    LATTER_CHECK(rs.nav.ambient_bri_override_pct == -1);
+
+    // Ambient Light with active lux -> volatile override only (does not corrupt manual_brightness)
+    p.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::AmbientLight);
+    ac.area_ambient_pct = 40;
+    const auto cmd_a = evaluate_device_command("set_screen_bri:88", 2000U, true, false, "Desk", 480, 480, true, 14);
+    LATTER_CHECK(cmd_a.sync_brightness && rs.nav.ambient_bri_override_pct == 88);
+    LATTER_CHECK(p.manual_brightness == 75U);
+  }
+
+  // 5. P1-FW9 Music optimistic holdoffs + revert on expiry + remote volume optimistic step
+  {
+    reset_runtime_state();
+    reset_all_v3_rev_guards();
+    auto &rs = runtime_state();
+    auto &ms = media_state();
+    std::vector<std::string> mt(static_cast<size_t>(MediaField::COUNT), "");
+    mt[static_cast<size_t>(MediaField::STATE)] = "playing";
+    mt[static_cast<size_t>(MediaField::TITLE)] = "Track A";
+    mt[static_cast<size_t>(MediaField::ARTIST)] = "Artist A";
+    mt[static_cast<size_t>(MediaField::ACTIVE_SPEAKER)] = "media_player.office";
+    mt[static_cast<size_t>(MediaField::IS_LOCAL)] = "0";
+    mt[static_cast<size_t>(MediaField::SHUFFLE)] = "0";
+    mt[static_cast<size_t>(MediaField::VOLUME)] = "50";
+    LATTER_CHECK(parse_v3_media_payload(build_v3_packet(1U, 1U, mt), ms, 1000U));
+    LATTER_CHECK(!ms.shuffle);
+
+    // Optimistic toggle -> stale HA echo within 2500ms suppressed -> reverts after 2500ms if unconfirmed
+    rs.music.note_opt_shuffle(ms, true, 1200U);
+    LATTER_CHECK(ms.shuffle);
+    LATTER_CHECK(parse_v3_media_payload(build_v3_packet(1U, 2U, mt), ms, 2000U));
+    LATTER_CHECK(ms.shuffle);
+    LATTER_CHECK(rs.music.expire_optimistic_holdoffs(ms, 3800U));
+    LATTER_CHECK(!ms.shuffle);
+
+    // Remote volume step updates remote_vol_pct optimistically & sets has_local_vol_tap
+    rs.music.active_speaker_entity = "media_player.office";
+    rs.music.remote_vol_pct = 50;
+    persisted_prefs().volume_step_size = 5U;
+    MockRpcOutbox vbox{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::bind_sensor_sink(&vbox);
+    LATTER_CHECK(media_step_volume(+1, 0.5f, 4000U, false) < 0.0f);
+    LATTER_CHECK(rs.music.remote_vol_pct == 55 && rs.music.has_local_vol_tap);
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  }
+}
+
 }  // namespace
 
 void run_protocol_rpc_tests() {
@@ -1441,6 +1647,7 @@ void run_protocol_rpc_tests() {
   test_sram_psram_budget_and_http_stall_guards();
   test_wave2_v3_wire_escaping_and_base_fold();
   test_area_light_color_slots_and_rpc();
+  test_wave5_protocol_and_optimistic_sync();
 }
 
 }  // namespace latter_test

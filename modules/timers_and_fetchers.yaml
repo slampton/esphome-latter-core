@@ -22,7 +22,10 @@ interval:
               au.mww_running(), au.va_running(),
               au.tts_active(), au.speaker_busy(),
               latter_ui::kHomeActivityRotateMs,
-              []() { latter_core::runtime_state().audio.enable_speaker_for_game_now(); },
+              []() {
+                latter_core::runtime_state().audio.sync_audio_hw_now(
+                    latter_core::kHwHintForceSpeaker | latter_core::kHwHintSfxVol);
+              },
               [](int sfx) { latter_core::runtime_state().audio.play_sfx(sfx); });
 
           // Live MJPEG video dirty-frame consumption (D-066): main UI loop schedules banded update

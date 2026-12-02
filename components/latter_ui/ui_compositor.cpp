@@ -273,31 +273,6 @@ void DirtyBandTracker::mark_full() {
   has_pending_band = true;
 }
 
-void DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, bool anim_or_scroll_active) {
-  if (runtime_state().nav.ui_dirty_full) {
-    runtime_state().nav.ui_dirty_full = false;
-    force_full = true;
-  }
-  const bool nav_changed = (page != last_page) || (subpage != last_subpage) || (overlay_sig != last_overlay_sig);
-  last_page = page;
-  last_subpage = subpage;
-  last_overlay_sig = overlay_sig;
-
-  if (nav_changed || force_full || anim_or_scroll_active || !has_pending_band) {
-    active_y0 = 0;
-    active_y1 = SCREEN_H - 1;
-    active_full = true;
-  } else {
-    align_band(pending_y0, pending_y1, SCREEN_H, active_y0, active_y1);
-    active_full = (active_y0 == 0 && active_y1 == (SCREEN_H - 1));
-  }
-
-  active_idle_skip = false;
-  has_pending_band = false;
-  force_full = false;
-  frame_hits().clear();
-}
-
 bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, bool anim_or_scroll_active,
                                    int hhmm_key, uint32_t idle_state_sig, int home_clock_band_y1,
                                    bool live_sec_active) {
@@ -520,7 +495,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   if (!rs.area.action_feedback.empty() && (ctx.now_ms - rs.area.feedback_timer < 3200U)) sig |= (1U << 15);
   if (rs.nav.gui_page == PageId::REMOTE &&
       (rs.remote.dictation_active ||
-       (!rs.remote.action_feedback.empty() && ((ctx.now_ms - rs.remote.feedback_timer) < 1800U)))) {
+       (rs.nav.remote_subpage != RemoteSubpage::DPAD &&
+        !rs.remote.action_feedback.empty() && ((ctx.now_ms - rs.remote.feedback_timer) < 1800U)))) {
     sig |= (1U << 16);
   }
   if (!rs.intercom.broadcast_feedback.empty() && (ctx.now_ms - rs.intercom.broadcast_feedback_ms < 2200U)) sig |= (1U << 17);
@@ -528,14 +504,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   if (ctx.ble_active) sig |= (1U << 19);
   if (!rs.nav.pinned_feedback.empty() && (ctx.now_ms - rs.nav.pinned_feedback_ms < 1800U)) sig |= (1U << 27);
 
-  if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
-    const int rssi_i = std::isnan(ctx.wifi_rssi) ? 0 : static_cast<int>(std::round(ctx.wifi_rssi));
-    const int mv_c = std::isnan(rs.hw_batt_voltage) ? 0 : static_cast<int>(std::round(rs.hw_batt_voltage * 100.0f));
-    const int imu_t = std::isnan(rs.hw_imu_temp) ? 0 : static_cast<int>(std::round(rs.hw_imu_temp * 10.0f));
-    sig ^= static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF));
-    sig ^= static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
-                                 (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28));
-  } else if (rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == HomeSubpage::MAIN) {
+  if (rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == HomeSubpage::MAIN) {
     const uint32_t home_prefs_bits =
         (prefs.home_show_date ? (1U << 0) : 0U) |
         (prefs.home_show_time ? (1U << 1) : 0U) |
@@ -550,72 +519,70 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         ((static_cast<uint32_t>(prefs.home_date_tap_action) & 0x03U) << 11) |
         ((static_cast<uint32_t>(prefs.home_weather_tap_action) & 0x03U) << 13);
     sig ^= (home_prefs_bits * 0x9E3779B1U);
-    if (rs.nav.home_subpage == HomeSubpage::MAIN) {
-      if ((rs.nav.wake_greeting_pending && ctx.now.is_valid()) ||
-          is_wake_greeting_visible(ctx.now_ms, ctx.home_wake_greeting)) {
-        sig ^= 0x5A17C3E9U ^ (ctx.now_ms << 3);
-      }
-      {
-        const auto &ac = area_ctx_state();
-        uint32_t ah = 2166136261U;
-        for (unsigned char c : ac.area_id) ah = (ah ^ c) * 16777619U;
-        for (unsigned char c : ac.area_icon) ah = (ah ^ c) * 16777619U;
-        sig ^= (ah | 1U);
-      }
-      uint32_t act_mask = 0U;
-      if (is_doorbell_or_intercom_active()) act_mask |= (1U << 0);
-      const auto &ms = media_state();
-      const bool is_playing_eff =
-          is_music_playing_effective(!ms.is_local, ctx.local_media_playing, ms.state, ctx.now_ms);
-      const bool is_paused_st = is_music_paused_effective(is_playing_eff, ms.is_local, ms.state);
-      const bool has_track_title = !ms.title.empty() || !ctx.track_title.empty();
-      if ((is_playing_eff || !music_queue_cleared()) &&
-          audio_session().is_music_visible_on_home_activity(
-              is_playing_eff, is_paused_st, has_track_title, ctx.now_ms)) {
-        act_mask |= (1U << 1);
-      }
-      if (rs.timers.paused || rs.timers.slots[0].paused || rs.timers.slots[1].paused || rs.timers.slots[2].paused) {
-        act_mask |= (1U << 2);
-      }
-      if (rs.timers.running || rs.timers.slots[0].running || rs.timers.slots[1].running || rs.timers.slots[2].running) {
-        act_mask |= (1U << 13);
-      }
-      if (!rs.stopwatch.running && rs.stopwatch.elapsed_ms > 0U) {
-        act_mask |= (1U << 12);
-      }
-      if (rs.stopwatch.running) {
-        act_mask |= (1U << 14);
-      }
-      const int snoozed_slot = (rs.alarms.snooze_until > 0) ? snoozed_alarm_slot() : -1;
-      if (rs.alarms.snooze_until > 0) {
-        act_mask |= (1U << 3);
-      }
-      if (rs.alarms.snooze_until == 0 || snoozed_slot >= 1) {
-        const int cur_h = ctx.now.is_valid() ? ctx.now.hour : -1;
-        const int cur_m = ctx.now.is_valid() ? ctx.now.minute : -1;
-        const int cur_dow = ctx.now.is_valid() ? ctx.now.day_of_week : -1;
-        for (int ai = 0; ai < 3; ++ai) {
-          if (rs.alarms.snooze_until > 0 && (ai + 1) == snoozed_slot) continue;
-          const auto &ap = prefs.alarms[ai];
-          const int mins_u = next_alarm_minutes_until(
-              ap.hour, ap.minute, ap.enabled, ap.recurrence, cur_h, cur_m, cur_dow);
-          if (mins_u > 0 && mins_u <= kUpcomingAlarmDeckMinutes) act_mask |= (1U << (6 + ai * 2));
-          if (mins_u > 0 && mins_u <= kUpcomingAlarmPinMinutes) act_mask |= (1U << (7 + ai * 2));
-        }
-      }
-      if (calendar_state().count > 0 && !calendar_state().summary.empty()) act_mask |= (1U << 4);
-      if (is_home_activity_fading_out(ctx.now_ms) ||
-          home_activity_slide_active(ctx.now_ms) ||
-          has_pending_home_activity_fade_settle(ctx.now_ms)) {
-        act_mask |= (1U << 5);
-      }
-      sig ^= (act_mask * 0x27D4EB2FU);
-      sig ^= (compute_shortcuts_ui_sig() | 1U);
-      const uint32_t dock_vis_bits =
-          (has_effective_remote_available() ? 1U : 0U) |
-          (has_effective_cameras_available() ? 2U : 0U);
-      sig ^= (dock_vis_bits * 0x85EBCA6BU);
+    if ((rs.nav.wake_greeting_pending && ctx.now.is_valid()) ||
+        is_wake_greeting_visible(ctx.now_ms, ctx.home_wake_greeting)) {
+      sig ^= 0x5A17C3E9U ^ (ctx.now_ms << 3);
     }
+    {
+      const auto &ac = area_ctx_state();
+      uint32_t ah = 2166136261U;
+      for (unsigned char c : ac.area_id) ah = (ah ^ c) * 16777619U;
+      for (unsigned char c : ac.area_icon) ah = (ah ^ c) * 16777619U;
+      sig ^= (ah | 1U);
+    }
+    uint32_t act_mask = 0U;
+    if (is_doorbell_or_intercom_active()) act_mask |= (1U << 0);
+    const auto &ms = media_state();
+    const bool is_playing_eff =
+        is_music_playing_effective(!ms.is_local, ctx.local_media_playing, ms.state, ctx.now_ms);
+    const bool is_paused_st = is_music_paused_effective(is_playing_eff, ms.is_local, ms.state);
+    const bool has_track_title = !ms.title.empty() || !ctx.track_title.empty();
+    if ((is_playing_eff || !music_queue_cleared()) &&
+        audio_session().is_music_visible_on_home_activity(
+            is_playing_eff, is_paused_st, has_track_title, ctx.now_ms)) {
+      act_mask |= (1U << 1);
+    }
+    if (rs.timers.paused || rs.timers.slots[0].paused || rs.timers.slots[1].paused || rs.timers.slots[2].paused) {
+      act_mask |= (1U << 2);
+    }
+    if (rs.timers.running || rs.timers.slots[0].running || rs.timers.slots[1].running || rs.timers.slots[2].running) {
+      act_mask |= (1U << 13);
+    }
+    if (!rs.stopwatch.running && rs.stopwatch.elapsed_ms > 0U) {
+      act_mask |= (1U << 12);
+    }
+    if (rs.stopwatch.running) {
+      act_mask |= (1U << 14);
+    }
+    const int snoozed_slot = (rs.alarms.snooze_until > 0) ? snoozed_alarm_slot() : -1;
+    if (rs.alarms.snooze_until > 0) {
+      act_mask |= (1U << 3);
+    }
+    if (rs.alarms.snooze_until == 0 || snoozed_slot >= 1) {
+      const int cur_h = ctx.now.is_valid() ? ctx.now.hour : -1;
+      const int cur_m = ctx.now.is_valid() ? ctx.now.minute : -1;
+      const int cur_dow = ctx.now.is_valid() ? ctx.now.day_of_week : -1;
+      for (int ai = 0; ai < 3; ++ai) {
+        if (rs.alarms.snooze_until > 0 && (ai + 1) == snoozed_slot) continue;
+        const auto &ap = prefs.alarms[ai];
+        const int mins_u = next_alarm_minutes_until(
+            ap.hour, ap.minute, ap.enabled, ap.recurrence, cur_h, cur_m, cur_dow);
+        if (mins_u > 0 && mins_u <= kUpcomingAlarmDeckMinutes) act_mask |= (1U << (6 + ai * 2));
+        if (mins_u > 0 && mins_u <= kUpcomingAlarmPinMinutes) act_mask |= (1U << (7 + ai * 2));
+      }
+    }
+    if (calendar_state().count > 0 && !calendar_state().summary.empty()) act_mask |= (1U << 4);
+    if (is_home_activity_fading_out(ctx.now_ms) ||
+        home_activity_slide_active(ctx.now_ms) ||
+        has_pending_home_activity_fade_settle(ctx.now_ms)) {
+      act_mask |= (1U << 5);
+    }
+    sig ^= (act_mask * 0x27D4EB2FU);
+    sig ^= (compute_shortcuts_ui_sig() | 1U);
+    const uint32_t dock_vis_bits =
+        (has_effective_remote_available() ? 1U : 0U) |
+        (has_effective_cameras_available() ? 2U : 0U);
+    sig ^= (dock_vis_bits * 0x85EBCA6BU);
   } else if (rs.nav.gui_page == PageId::PINNED) {
     sig ^= (compute_shortcuts_ui_sig() | 1U);
     sig ^= (static_cast<uint32_t>(rs.nav.pinned_menu_page + 1) * 2654435761U);
@@ -628,6 +595,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       th = (th ^ prefs.alarms[i].recurrence) * 16777619U;
     }
     th = (th ^ static_cast<uint32_t>(rs.nav.alarm_edit_field)) * 16777619U;
+    th = (th ^ rs.alarms.snooze_until) * 16777619U;
     th = (th ^ (prefs.show_utc_clock ? 1U : 0U)) * 16777619U;
     for (const char *p = prefs.local_clock_label; *p != '\0'; ++p) th = (th ^ static_cast<unsigned char>(*p)) * 16777619U;
     th = (th ^ 0xFFU) * 16777619U;
@@ -742,8 +710,19 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   } else if (rs.nav.gui_page == PageId::TOOLS) {
     uint32_t tl_sig = 2166136261U;
     for (unsigned char c : effective_tools_items_sv(prefs)) tl_sig = (tl_sig ^ c) * 16777619U;
+    tl_sig = (tl_sig ^ static_cast<uint32_t>(rs.nav.tools_subpage + 1)) * 16777619U;
     tl_sig = (tl_sig ^ static_cast<uint32_t>(rs.nav.tools_menu_page + 1)) * 16777619U;
     tl_sig = (tl_sig ^ rs.stopwatch.elapsed_ms ^ (static_cast<uint32_t>(rs.stopwatch.lap_count) << 24)) * 16777619U;
+    if (rs.nav.tools_subpage == ToolsSubpage::CALCULATOR) {
+      tl_sig = (tl_sig ^ calculator_state_sig()) * 16777619U;
+    } else if (rs.nav.tools_subpage == ToolsSubpage::DICE) {
+      const auto &ds = dice_state();
+      tl_sig = (tl_sig ^ static_cast<uint32_t>((ds.val_1 & 0x0F) | ((ds.val_2 & 0x0F) << 4) |
+                                               (ds.anim_active ? 0x100 : 0))) * 16777619U;
+    } else if (rs.nav.tools_subpage == ToolsSubpage::COIN_FLIP) {
+      const auto &cs = coin_state();
+      tl_sig = (tl_sig ^ static_cast<uint32_t>((cs.side & 0x03) | (cs.anim_active ? 0x04 : 0))) * 16777619U;
+    }
     sig ^= (tl_sig | 1U);
   } else if (rs.nav.gui_page == PageId::GAMES) {
     uint32_t gm_sig = 2166136261U;
@@ -850,8 +829,6 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.drilldown_artist_page)) * 16777619U;
       mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.drilldown_album_page)) * 16777619U;
       mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.info_scroll_px)) * 16777619U;
-      mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.info_scroll_page)) * 16777619U;
-      mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.settings_page)) * 16777619U;
       mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.action_sheet_slot + 2)) * 16777619U;
       hash_sv(rs.music.target_speaker_id);
       hash_sv(rs.music.target_speaker_name);
@@ -874,8 +851,25 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     uint32_t sy_sig = 2166136261U;
     sy_sig = (sy_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
     sy_sig = (sy_sig ^ (prefs.do_not_disturb ? 2U : 0U)) * 16777619U;
-    sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.music.settings_page)) * 16777619U;
     sy_sig = (sy_sig ^ device_prefs_state().rev ^ prefs.prefs_seq) * 16777619U;
+    if (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY) {
+      const auto &ac_sys = area_ctx_state();
+      const auto bri = resolve_active_brightness_target(
+          prefs, weather_state().sun_state, ctx.now.is_valid(),
+          ctx.now.is_valid() ? ctx.now.hour : 12,
+          ac_sys.area_ambient_pct, rs.nav.ambient_bri_override_pct);
+      sy_sig = (sy_sig ^ static_cast<uint32_t>(ac_sys.area_ambient_pct + 2)) * 16777619U;
+      sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.nav.ambient_bri_override_pct + 2)) * 16777619U;
+      sy_sig = (sy_sig ^ static_cast<uint32_t>(bri.pct)) * 16777619U;
+      sy_sig = (sy_sig ^ static_cast<uint32_t>(bri.kind)) * 16777619U;
+    } else if (rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
+      const int rssi_i = std::isnan(ctx.wifi_rssi) ? 0 : static_cast<int>(std::round(ctx.wifi_rssi));
+      const int mv_c = std::isnan(rs.hw_batt_voltage) ? 0 : static_cast<int>(std::round(rs.hw_batt_voltage * 100.0f));
+      const int imu_t = std::isnan(rs.hw_imu_temp) ? 0 : static_cast<int>(std::round(rs.hw_imu_temp * 10.0f));
+      sy_sig = (sy_sig ^ static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF))) * 16777619U;
+      sy_sig = (sy_sig ^ static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
+                                               (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28))) * 16777619U;
+    }
     sig ^= (sy_sig | 1U);
   } else if (rs.nav.gui_page == PageId::REMOTE) {
     const auto &rem = remote_state();
@@ -898,13 +892,15 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.vol_caps)) * 16777619U;
     rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.remote_caps)) * 16777619U;
     rm_sig = (rm_sig ^ (rs.remote.dictation_active ? 1U : 0U)) * 16777619U;
-    rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.pressed_wid)) * 16777619U;
-    rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.long_press_wid)) * 16777619U;
-    const bool fb_vis = !rs.remote.action_feedback.empty() &&
-                        (rs.remote.dictation_active ||
-                         ((ctx.now_ms - rs.remote.feedback_timer) < 1800U));
-    rm_sig = (rm_sig ^ (fb_vis ? 1U : 0U)) * 16777619U;
-    if (fb_vis) hash_rm_sv(rs.remote.action_feedback);
+    if (rs.nav.remote_subpage != RemoteSubpage::DPAD || rs.remote.dictation_active) {
+      rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.pressed_wid)) * 16777619U;
+      rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.long_press_wid)) * 16777619U;
+      const bool fb_vis = !rs.remote.action_feedback.empty() &&
+                          (rs.remote.dictation_active ||
+                           ((ctx.now_ms - rs.remote.feedback_timer) < 1800U));
+      rm_sig = (rm_sig ^ (fb_vis ? 1U : 0U)) * 16777619U;
+      if (fb_vis) hash_rm_sv(rs.remote.action_feedback);
+    }
     hash_rm_sv(rs.remote.vol_target_name);
     for (int si = 0; si < MAX_REMOTE_SLOTS; ++si) {
       hash_rm_sv(rs.remote.slot_ents[si]);
@@ -948,7 +944,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     if (cur_bri != s_last_qa_bri_pct) {
       s_last_qa_bri_pct = cur_bri;
       int qy0 = 0, qy1 = SCREEN_H - 1;
-      quick_actions_row_dirty_band(1, qy0, qy1);
+      quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1);
       mark_dirty_band(qy0, qy1);
     }
     return false;
@@ -1021,6 +1017,13 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   if (rs.nav.gui_page == PageId::CLOCK) return ctx.prefs().show_clock_seconds;
   if (rs.nav.gui_page == PageId::TIME) {
     if (rs.nav.time_subpage == TimeSubpage::CLOCK) return true;
+    if (rs.nav.time_subpage == TimeSubpage::ALARMS) {
+      const uint32_t now_ep = ctx.now.is_valid()
+                                  ? static_cast<uint32_t>(ctx.now.timestamp)
+                                  : (ctx.now_ms / 1000U);
+      return rs.alarms.snooze_until > now_ep &&
+             (rs.alarms.snooze_until - now_ep) <= 86400U;
+    }
     if (rs.nav.time_subpage == TimeSubpage::TIMERS) {
       return rs.timers.running || rs.timers.slots[0].running ||
              rs.timers.slots[1].running || rs.timers.slots[2].running;

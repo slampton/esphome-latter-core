@@ -249,6 +249,7 @@ struct HelloSyncState {
   bool in_flight = false;
   uint32_t started_ms = 0;
   uint32_t last_sent_ms = 0;
+  uint32_t hello_client_seq = 0;
   PrefMask last_sent_dirty_mask{};
 };
 
@@ -363,8 +364,6 @@ static_assert(std::is_trivially_copyable_v<ShowcaseState> &&
                   std::is_standard_layout_v<ShowcaseState>,
               "ShowcaseState must remain a pure volatile POD struct.");
 
-
-inline constexpr uint32_t kStandbyGreetingIdleMs = 1800000U;
 
 inline bool is_cameras_start_screen(const PersistedDevicePrefs &p = persisted_prefs()) noexcept {
   return std::string_view(pref_start_screen_cstr(p)) == "Cameras";

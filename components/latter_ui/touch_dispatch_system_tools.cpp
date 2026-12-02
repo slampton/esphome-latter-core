@@ -33,37 +33,6 @@ void note_remote_vol_slider_down(uint32_t now_ms) noexcept;
 
 namespace {
 
-enum class RemModeSlot : uint8_t {
-  BACK = 0,
-  HOME = 1,
-  MENU = 2,
-  DEVICES = 3,
-  VOLUME = 4,
-  MIC = 5,
-};
-
-inline RemModeSlot map_remote_mode_bar_slot(int global_idx, int dock_slot_count) noexcept {
-  if (global_idx == 5) return RemModeSlot::MIC;
-  if (dock_slot_count >= 5) {
-    switch (global_idx) {
-      case 0: return RemModeSlot::BACK;
-      case 1: return RemModeSlot::HOME;
-      case 2: return RemModeSlot::MENU;
-      case 3: return RemModeSlot::DEVICES;
-      case 4:
-      default: return RemModeSlot::VOLUME;
-    }
-  }
-  switch (global_idx) {
-    case 0: return RemModeSlot::BACK;
-    case 1: return RemModeSlot::HOME;
-    case 2: return RemModeSlot::DEVICES;
-    case 3: return RemModeSlot::VOLUME;
-    case 4:
-    default: return RemModeSlot::MENU;
-  }
-}
-
 inline void schedule_remote_feedback_band(const UiTouchRuntime &rt) noexcept {
   int fy0 = 0, fy1 = SCREEN_H - 1;
   remote_dpad_feedback_dirty_band(fy0, fy1);
@@ -76,11 +45,6 @@ inline void schedule_remote_dpad_and_feedback_band(const UiTouchRuntime &rt) noe
   remote_dpad_feedback_dirty_band(fy0, fy1);
   remote_dpad_ring_dirty_band(ry0, ry1);
   rt.schedule_band_disp(std::min(fy0, ry0), std::max(fy1, ry1));
-}
-
-inline void do_save_custom_color_to_latter() {
-  save_persisted_prefs();
-  latter_core::emit_save_custom_color_rgb(persisted_prefs().custom_theme_rgb);
 }
 
 inline void do_remote_select_slot(int slot_num) {
@@ -115,17 +79,16 @@ int TouchGestureEngine::remote_key_for_widget_(uint16_t wid) noexcept {
     case WidgetId::REMOTE_DPAD_LEFT:  return 2;
     case WidgetId::REMOTE_DPAD_RIGHT: return 3;
     case WidgetId::REMOTE_DPAD_OK:    return 4;
-    case WidgetId::REMOTE_NAV_BACK:   return 5;
-    case WidgetId::REMOTE_NAV_HOME:   return 6;
     case WidgetId::REMOTE_VOL_UP:     return 7;
     case WidgetId::REMOTE_VOL_DOWN:   return 8;
-    case WidgetId::REMOTE_MENU:       return 10;
     default: return -1;
   }
 }
 
 void TouchGestureEngine::do_remote_send_key_(int key_idx, int target_slot, bool long_press, uint32_t now_override_ms) {
   auto &rs = runtime_state();
+  const uint32_t now_ms = TouchGestureEngine::now_or_hal_ms_(now_override_ms);
+  stop_remote_dictation_if_active(rs, touch_engine().rt_, now_ms);
   const int res_slot = (target_slot == -1) ? resolve_active_remote_slot(0)
                                            : resolve_active_remote_slot(target_slot);
   const int slot_1based = res_slot + 1;
@@ -177,6 +140,18 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
 
   if (rs.nav.gui_page == PageId::SYSTEM) {
     const int mode = rs.nav.system_menu_mode;
+    const auto pol = prefs.settings_access_policy_enum();
+    const bool locked_settings =
+        (pol == SettingsAccessPolicy::StudioOnly) ||
+        (pol == SettingsAccessPolicy::RequirePin && !rs.nav.settings_pin_unlocked);
+    if (locked_settings && mode != SystemMenuMode::SYSTEM_INFO) {
+      ui::pin_pad_scrub();
+      rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+      rs.nav.pending_settings_route = RouteId::NONE;
+      rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
+      eng.navigate_home(now_ms);
+      return true;
+    }
     if (mode == SystemMenuMode::DISPLAY || mode == SystemMenuMode::INTERFACE ||
         mode == SystemMenuMode::AUDIO || mode == SystemMenuMode::POWER ||
         mode == SystemMenuMode::PRESENCE || mode == SystemMenuMode::SYSTEM) {
@@ -187,11 +162,7 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
     }
     if (mode == SystemMenuMode::SYSTEM_INFO) {
       if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const auto pol = prefs.settings_access_policy_enum();
-        const bool locked_to_info =
-            (pol == SettingsAccessPolicy::StudioOnly) ||
-            (pol == SettingsAccessPolicy::RequirePin && !rs.nav.settings_pin_unlocked);
-        if (locked_to_info) {
+        if (locked_settings) {
           rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
           if (!TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) {
             touch_engine().navigate_home(now_ms);
@@ -242,9 +213,9 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
         return true;
       }
       if (wid == WidgetId::COLOR_WHEEL_SAVE && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        save_persisted_prefs();
-        rt.set_select_opt(UiSelectId::THEME_PALETTE, "Custom");
-        do_save_custom_color_to_latter();
+        uint32_t color_effects = 0;
+        latter_core::record_local_custom_color_save(prefs.custom_theme_rgb, now_ms, color_effects);
+        rt.cmd(UiHostCmd::APPLY_THEME_PRESET);
         rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
         mark_dirty_full();
         rt.schedule_disp();
@@ -458,6 +429,18 @@ bool TouchGestureEngine::handle_tap_system_tools_(
 
   if (rs.nav.gui_page == PageId::SYSTEM) {
     const int mode = rs.nav.system_menu_mode;
+    const auto pol = prefs.settings_access_policy_enum();
+    const bool locked_settings =
+        (pol == SettingsAccessPolicy::StudioOnly) ||
+        (pol == SettingsAccessPolicy::RequirePin && !rs.nav.settings_pin_unlocked);
+    if (locked_settings && mode != SystemMenuMode::SYSTEM_INFO) {
+      ui::pin_pad_scrub();
+      rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+      rs.nav.pending_settings_route = RouteId::NONE;
+      rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
+      navigate_home(now_rel);
+      return true;
+    }
     if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::DASHBOARD) {
       const int total_pages = std::max(1, system_dashboard_page_count());
       if (handle_tile_grid_chevron_tap(wid, hit, now_rel, PageId::SYSTEM,

@@ -89,7 +89,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
         std::string("0") + kProtocolFieldSep + "Waiting in a car" +
         kProtocolRecordSep + "45000" + kProtocolFieldSep + "Waiting for a ride in the dark" +
         kProtocolRecordSep + "90000" + kProtocolFieldSep + "The night city grows";
-    (void)apply_music_lyrics_action(1, 0, 1, tkey, true, lrc_blob, runtime_state().music.lyrics);
+    (void)apply_music_lyrics_action(1, 1, 0, 1, tkey, true, lrc_blob, runtime_state().music.lyrics);
   }
 
   auto &wx = weather_state();
@@ -161,7 +161,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
       "900" + kProtocolFieldSep + "960" + kProtocolFieldSep + "0" + kProtocolFieldSep +
       "0" + kProtocolFieldSep + "u1" + kProtocolFieldSep + "" + kProtocolFieldSep +
       "Design Review" + kProtocolFieldSep + "Lab" + kProtocolFieldSep + "Phase 5";
-  (void)apply_calendar_view_action(1, 0, 1, "2026-11-01", "2026-12-31", ev_chunk);
+  (void)apply_calendar_view_action(1, 1, 0, 1, "2026-11-01", "2026-12-31", ev_chunk);
 
   auto &rs = runtime_state();
   rs.area.active_area_id = "living_room";
@@ -792,7 +792,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
                  "\x1f\x1f" "Standup " + std::to_string(i + 1) + "\x1f" "Main\x1f" "Notes";
     }
     reset_calendar_window_store();
-    LATTER_CHECK(apply_calendar_view_action(2, 0, 1, "2026-11-01", "2026-12-31", bulk_ev));
+    LATTER_CHECK(apply_calendar_view_action(2, 1, 0, 1, "2026-11-01", "2026-12-31", bulk_ev));
 
     for (int sub : {CalendarSubpage::OVERVIEW, CalendarSubpage::DAY,
                     CalendarSubpage::WEEK, CalendarSubpage::MONTH}) {
@@ -974,7 +974,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026113004L, "LATTER_CORE_REV must match 2026113004L");
+  static_assert(LATTER_CORE_REV == 2026120101L, "LATTER_CORE_REV must match 2026120101L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);

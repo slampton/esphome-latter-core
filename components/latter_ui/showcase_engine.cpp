@@ -575,10 +575,11 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     const std::string_view status = trim_ascii_ws(cmd.substr(16U));
     eff.handled = true;
     if (status == "ok") {
+      if (rs.nav.pending_settings_route == RouteId::NONE) {
+        return eff;
+      }
       rs.nav.settings_pin_unlocked = true;
-      const RouteId target = (rs.nav.pending_settings_route != RouteId::NONE)
-                                 ? rs.nav.pending_settings_route
-                                 : RouteId::SETTINGS_ROOT;
+      const RouteId target = rs.nav.pending_settings_route;
       const ShortcutOrigin origin = rs.nav.pending_settings_origin;
       rs.nav.pending_settings_route = RouteId::NONE;
       rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
@@ -588,11 +589,19 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
       eff.schedule_disp = true;
       return eff;
     }
+    if (rs.nav.pending_settings_route == RouteId::NONE && !ui::pin_pad_state().open) {
+      return eff;
+    }
     const char *err = "Incorrect PIN";
     if (status == "locked") err = "Too many attempts";
     else if (status == "no_pin") err = "No PIN set in Studio";
-    ui::pin_pad_open(ui::PinPadTargetKind::SETTINGS_UNLOCK, "SETTINGS PIN", now_ms);
+    if (!ui::pin_pad_state().open ||
+        ui::pin_pad_state().target != ui::PinPadTargetKind::SETTINGS_UNLOCK) {
+      ui::pin_pad_open(ui::PinPadTargetKind::SETTINGS_UNLOCK, "SETTINGS PIN", now_ms);
+    }
     auto &pp = ui::pin_pad_state();
+    std::memset(pp.digits, 0, sizeof(pp.digits));
+    pp.len = 0;
     std::snprintf(pp.error_msg, sizeof(pp.error_msg), "%s", err);
     pp.error_ms = (now_ms == 0U) ? 1U : now_ms;
     pp.last_activity_ms = (now_ms == 0U) ? 1U : now_ms;

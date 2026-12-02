@@ -144,10 +144,41 @@ inline void stop_dictation_common_(latter_core::DeviceRuntimeState &rs,
   rs.voice.intercom_turn = false;
   rt.cmd(UiHostCmd::ABORT_VOICE_ASSISTANT);
   rt.apply_power_policy();
-  rt.cmd(UiHostCmd::SYNC_WAKE_WORD_STATE);
+  rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
 }
 
 // System & Tools helpers (touch_dispatch_system_tools.cpp)
+enum class RemModeSlot : uint8_t {
+  BACK = 0,
+  HOME = 1,
+  MENU = 2,
+  DEVICES = 3,
+  VOLUME = 4,
+  MIC = 5,
+};
+
+inline constexpr RemModeSlot map_remote_mode_bar_slot(int global_idx, int dock_slot_count) noexcept {
+  if (global_idx == 5) return RemModeSlot::MIC;
+  if (dock_slot_count >= 5) {
+    switch (global_idx) {
+      case 0: return RemModeSlot::BACK;
+      case 1: return RemModeSlot::HOME;
+      case 2: return RemModeSlot::MENU;
+      case 3: return RemModeSlot::DEVICES;
+      case 4:
+      default: return RemModeSlot::VOLUME;
+    }
+  }
+  switch (global_idx) {
+    case 0: return RemModeSlot::BACK;
+    case 1: return RemModeSlot::HOME;
+    case 2: return RemModeSlot::DEVICES;
+    case 3: return RemModeSlot::VOLUME;
+    case 4:
+    default: return RemModeSlot::MENU;
+  }
+}
+
 int step_brightness_tap_10pct(int cur_pct) noexcept;
 inline void stop_remote_dictation_if_active(latter_core::DeviceRuntimeState &rs,
                                             const UiTouchRuntime &rt,

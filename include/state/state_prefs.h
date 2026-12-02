@@ -100,7 +100,8 @@ enum class PrefKey : uint8_t {
   MUSIC_DEFAULT_TAB = 79,
   CAMERA_HUD_TIMEOUT = 80,
   SHOW_CLOCK_SECONDS = 81,
-  COUNT = 82,
+  THEME_COLOR_HEX = 82,
+  COUNT = 83,
 };
 static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 128U,
               "PrefKey::COUNT must remain < 128 to fit in 128-bit PrefMask.");
@@ -218,7 +219,6 @@ struct PersistedAlarmPref {
 struct PersistedDevicePrefs {
   uint32_t magic = kPersistedPrefsMagic;
   uint16_t version = kPersistedPrefsVersion;
-  bool clock_face_digital = (kPrefDefaultClockFaceIdx != 1U);
   bool is_24h_format = (kPrefDefaultTimeFormatIdx == 1U);
   bool defaults_seeded = false;
 
@@ -468,11 +468,6 @@ struct PersistedDevicePrefs {
 static_assert(std::is_trivially_copyable_v<PersistedDevicePrefs> &&
                   std::is_standard_layout_v<PersistedDevicePrefs>,
               "PersistedDevicePrefs must remain standard-layout and trivially copyable for NVS.");
-static constexpr size_t kPersistedPrefsMinSize =
-    offsetof(PersistedDevicePrefs, glass_style) + sizeof(PersistedDevicePrefs::glass_style);
-static_assert(kPersistedPrefsMinSize > offsetof(PersistedDevicePrefs, high_score_drop_four) &&
-                  kPersistedPrefsMinSize <= sizeof(PersistedDevicePrefs),
-              "Append-only NVS tail fields must be placed strictly at the end of PersistedDevicePrefs.");
 static_assert(std::char_traits<char>::length(kDefaultToolsItems) < sizeof(PersistedDevicePrefs::tools_items),
               "PersistedDevicePrefs::tools_items must fit kDefaultToolsItems.");
 static_assert(std::char_traits<char>::length(kDefaultGamesItems) < sizeof(PersistedDevicePrefs::games_items),
@@ -486,6 +481,8 @@ struct DevicePrefsState {
   bool loaded = false;
   bool nvs_save_pending = false;
   uint32_t nvs_dirty_since_ms = 0;
+  uint32_t local_edit_seq = 0;
+  std::array<uint32_t, static_cast<size_t>(PrefKey::COUNT)> key_edit_seq{};
 };
 
 extern constinit DevicePrefsState g_device_prefs_state;
@@ -938,8 +935,8 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
 #if !LATTER_ROUND_DISPLAY
   if (p.clock_face == kClockAnalogIdx) p.clock_face = kClockMinimalIdx;  // Rectangular panels clamp Modern Analog -> Minimal Digital
 #endif
+  (void)kClockAnalogIdx;
   (void)kClockMinimalIdx;
-  p.clock_face_digital = (p.clock_face != kClockAnalogIdx);
   p.is_24h_format = (p.time_format == kTime24hIdx);
 }
 
@@ -947,7 +944,6 @@ inline void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p, boo
                                                     bool is_wearable, bool is_round_display,
                                                     bool has_battery) noexcept {
   p.clock_face = is_round_display ? 1U : 0U;  // Modern Analog on round displays; Minimal Digital elsewhere
-  p.clock_face_digital = (p.clock_face != 1U);
   if (is_stationary) {
     p.wake_word_mode = 1;
     p.tap_to_wake = 0;
@@ -995,16 +991,14 @@ inline void seed_hardware_sleep_defaults(PersistedDevicePrefs &p) {
 }
 
 
-// Append-only prefix loader: accepts any NVS blob in [kPersistedPrefsMinSize, 4096]
-// (copies min(len, sizeof(PersistedDevicePrefs)), default-initializing newly appended tail fields
-// on v3.0 -> v3.1+ upgrades and safely reading the v3.0 prefix across OTA rollbacks).
+// Exact-size NVS POD loader: rejects mismatched sizes, invalid magic/version, or null buffers.
 inline bool load_persisted_prefs_from_buffer(const void *buf, size_t len,
                                              PersistedDevicePrefs &out = persisted_prefs()) {
-  if (buf == nullptr || len < kPersistedPrefsMinSize || len > 4096U) {
+  if (buf == nullptr || len != sizeof(PersistedDevicePrefs)) {
     return false;
   }
   PersistedDevicePrefs loaded{};
-  std::memcpy(&loaded, buf, std::min(len, sizeof(PersistedDevicePrefs)));
+  std::memcpy(&loaded, buf, sizeof(PersistedDevicePrefs));
   if (loaded.magic != kPersistedPrefsMagic || loaded.version != kPersistedPrefsVersion) {
     return false;
   }
@@ -1016,6 +1010,20 @@ inline bool load_persisted_prefs_from_buffer(const void *buf, size_t len,
   clamp_prefs_to_capabilities(loaded);
   out = loaded;
   return true;
+}
+
+inline uint32_t stamp_local_pref_dirty(PrefMask mask,
+                                       PersistedDevicePrefs &p = persisted_prefs(),
+                                       DevicePrefsState &st = device_prefs_state()) noexcept {
+  if (mask.empty()) return st.local_edit_seq;
+  if (++st.local_edit_seq == 0U) st.local_edit_seq = 1U;
+  p.dirty_mask |= mask;
+  for (size_t i = 0; i < static_cast<size_t>(PrefKey::COUNT); ++i) {
+    if (!(mask & pref_key_bit(static_cast<PrefKey>(i))).empty()) {
+      st.key_edit_seq[i] = st.local_edit_seq;
+    }
+  }
+  return st.local_edit_seq;
 }
 
 
@@ -1120,6 +1128,7 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::MUSIC_DEFAULT_TAB,
     DevicePrefsField::CAMERA_HUD_TIMEOUT,
     DevicePrefsField::SHOW_CLOCK_SECONDS,
+    DevicePrefsField::THEME_COLOR_HEX,
 }};
 
 inline constexpr const char *pref_key_name(PrefKey key) noexcept {
@@ -1128,6 +1137,7 @@ inline constexpr const char *pref_key_name(PrefKey key) noexcept {
   if (key == PrefKey::BLE_BEACON_ENABLED) return "ble_beacon_enabled";
   if (key == PrefKey::TOOLS_ITEMS) return "tools_items";
   if (key == PrefKey::GAMES_ITEMS) return "games_items";
+  if (key == PrefKey::THEME_COLOR_HEX) return "theme_color_hex";
   const DevicePrefsField field = kPrefKeyDeviceFields[idx];
   for (const auto &spec : kPrefContractSpecs) {
     if (spec.field == field) return spec.key.empty() ? "" : spec.key.data();
@@ -1138,6 +1148,7 @@ static_assert(std::string_view(pref_key_name(PrefKey::WAKE_WORD_MODE)) == "wake_
 static_assert(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
 static_assert(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
 static_assert(std::string_view(pref_key_name(PrefKey::GAMES_ITEMS)) == "games_items");
+static_assert(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
 static_assert(std::string_view(pref_key_name(PrefKey::GLASS_STYLE)) == "glass_style");
 static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_DATE)) == "home_show_date");
 static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_TIME)) == "home_show_time");

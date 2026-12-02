@@ -26,7 +26,7 @@ script:
             return;
           }
           if (prior == 1) {
-            id(enter_standby_state).execute();  // screensaver if still allowed (docked, style), else off
+            id(enter_screensaver_mode).execute(false, false);  // screensaver if still allowed (docked, style), else off
           } else {
             id(turn_screen_off).execute();
           }
@@ -77,6 +77,7 @@ script:
           if (!refresh_only) {
             id(va_restore_display).stop();
             latter_core::reset_transient_display_ui_state(rs);
+            latter_ui::ui::pin_pad_scrub();
             const bool sc_ss_override =
                 rs.showcase.is_active(now_ss_ms) && rs.showcase.screensaver_style_override >= 0;
             const auto trig = sc_ss_override
@@ -86,7 +87,7 @@ script:
             const auto plan = latter_core::plan_standby_transition(
                 trig, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected,
                 prefs.screensaver_mode, prefs.bedtime_active,
-                latter_core::pref_bedtime_display_cstr(prefs), ss_style, sc_ss_override);
+                latter_core::pref_bedtime_display_cstr(prefs), ss_style);
             if (plan.outcome == latter_core::StandbyOutcome::TurnScreenOff) {
               id(turn_screen_off).execute();
               return;
@@ -130,11 +131,6 @@ script:
             latter_ui::schedule_disp_update(&id(disp1));
           }
 
-  - id: trigger_screensaver_now
-    mode: restart
-    then:
-      - lambda: 'id(enter_screensaver_mode).execute(true, false);'
-
   - id: turn_screen_off
     mode: restart
     then:
@@ -143,6 +139,7 @@ script:
           const uint32_t now_off_ms = millis();
           id(va_restore_display).stop();
           latter_core::reset_transient_display_ui_state(rs);
+          latter_ui::ui::pin_pad_scrub();
           rs.nav.active_game = 0;
           rs.nav.ambient_bri_override_pct = -1;
           rs.nav.ambient_bri_ramp_pending = false;
@@ -159,13 +156,8 @@ script:
           latter_core::video_client().stop();
           id(release_screensaver_photo_art).execute();
 
-          rs.audio.turn_screen_off_audio(rs.hw_usb_connected);
+          rs.audio.sync_audio_hw_now(latter_core::kHwHintNone);
           id(apply_power_policy).execute();
-
-  - id: enter_standby_state
-    mode: restart
-    then:
-      - lambda: 'id(enter_screensaver_mode).execute(false, false);'
 
   - id: wake_to_active_state
     mode: restart
@@ -209,7 +201,7 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           // Codec power follows audio demand, not screen state: audio hooks wake codecs only when audio starts.
-          rs.audio.wake_active_audio();
+          rs.audio.sync_audio_hw_now(latter_core::kHwHintNone);
           const auto &ms = latter_core::media_state();
           const std::string &art_u = ms.art_url;
           if (rs.nav.gui_page == 2 &&
@@ -253,6 +245,7 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           latter_core::reset_transient_display_ui_state(rs);
+          latter_ui::ui::pin_pad_scrub();
           latter_core::display_lifecycle().on_prepare_hibernate(
               rs.nav.display_power_state, rs.nav.sleep_start_time);
           latter_core::set_ui_anim_poller(id(ui_anim_tick), false);

@@ -109,14 +109,20 @@ void test_phase3_weather_sky_backdrop_and_home_scene() {
 
   auto &prefs = latter_core::persisted_prefs();
   auto &rs = latter_core::runtime_state();
+  auto &dl_app = latter_core::display_lifecycle();
+  dl_app.reset();
   prefs.wake_greeting = true;
   rs.nav.wake_greeting_pending = false;
   rs.nav.display_power_state = 2;
   rs.nav.standby_entered_ms = 1000U;
-  latter_core::note_wake_from_standby(60000U);
+  dl_app.on_wake_active(60000U, rs.nav.display_power_state, rs.nav.sleep_start_time,
+                        rs.nav.standby_entered_ms, prefs.wake_greeting, rs.nav.wake_greeting_pending);
   LATTER_CHECK(!rs.nav.wake_greeting_pending);
+  rs.nav.display_power_state = 2;
   rs.nav.standby_entered_ms = 1000U;
-  latter_core::note_wake_from_standby(1000U + latter_core::kStandbyGreetingIdleMs);
+  dl_app.on_wake_active(1000U + latter_core::DisplayLifecycleController::kStandbyGreetingMinMs,
+                        rs.nav.display_power_state, rs.nav.sleep_start_time,
+                        rs.nav.standby_entered_ms, prefs.wake_greeting, rs.nav.wake_greeting_pending);
   LATTER_CHECK(rs.nav.wake_greeting_pending);
 
   const std::string comp_h = read_repo_files({
@@ -271,8 +277,8 @@ void test_calendar_app_d058() {
 
   auto &store = calendar_window_store();
   reset_calendar_window_store();
-  LATTER_CHECK(!apply_calendar_view_action(8, 0, 2, "2026-10-15", "2027-01-20", chunk0));
-  LATTER_CHECK(apply_calendar_view_action(8, 1, 2, "2026-10-15", "2027-01-20", chunk1));
+  LATTER_CHECK(!apply_calendar_view_action(8, 1, 0, 2, "2026-10-15", "2027-01-20", chunk0));
+  LATTER_CHECK(apply_calendar_view_action(8, 1, 1, 2, "2026-10-15", "2027-01-20", chunk1));
   LATTER_CHECK(store.count == 3);
   LATTER_CHECK(std::string_view(store.events[1].title) == "Morning Sync | Eng");
 
@@ -308,7 +314,7 @@ void test_calendar_app_d058() {
       chunk += make_ev_rec("2026-11-21", "2026-11-21", 480 + (ei % 12) * 30, 510 + (ei % 12) * 30,
                            0, ei % 2, uid.c_str(), "", ttl.c_str(), "", "");
     }
-    const bool committed = apply_calendar_view_action(20, ci, kNumChunks, "2026-10-15", "2027-01-20", chunk);
+    const bool committed = apply_calendar_view_action(20, 2, ci, kNumChunks, "2026-10-15", "2027-01-20", chunk);
     LATTER_CHECK(committed == (ci + 1 == kNumChunks));
   }
   LATTER_CHECK(store.count == kMaxCalendarWindowEvents);

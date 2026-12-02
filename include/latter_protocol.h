@@ -415,7 +415,9 @@ enum class DevicePrefsField : size_t {
   MUSIC_DEFAULT_TAB = 85,  // music_default_tab (string)
   CAMERA_HUD_TIMEOUT = 86,  // camera_hud_timeout (string)
   SHOW_CLOCK_SECONDS = 87,  // show_clock_seconds (bool)
-  COUNT = 88
+  ACKED_BOOT_ID = 88,  // acked_boot_id (u32)
+  ACKED_CLIENT_SEQ = 89,  // acked_client_seq (u32)
+  COUNT = 90
 };
 
 // Domain: shortcuts
