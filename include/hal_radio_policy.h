@@ -98,8 +98,15 @@ inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int disp
 }
 #endif
 
+// OTA blocks the main loop inside ESPHomeOTAComponent::handle_data_() for the entire transfer, so
+// WiFiComponent::loop() never runs to apply request_high_performance(). Switch the modem out of
+// power save synchronously here while still latching ota_active so apply_wifi_power_policy() keeps
+// ESPHome's refcount in sync and restores the configured base mode if the OTA errors or aborts.
 inline void wifi_power_ota_begin() {
   wifi_power_state().ota_active = true;
+#if defined(USE_ESP32) && defined(USE_WIFI)
+  (void)esp_wifi_set_ps(WIFI_PS_NONE);
+#endif
 }
 
 inline void wifi_power_ota_end() {

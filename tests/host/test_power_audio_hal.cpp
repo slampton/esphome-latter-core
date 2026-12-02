@@ -490,6 +490,27 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(pwr_policy_yaml.find("(rs.nav.display_power_state == 0) ||") != std::string::npos);
     LATTER_CHECK(radio_policy_h.find("now_ms > 6000U") == std::string::npos);
     LATTER_CHECK(radio_policy_h.find("if (now_ms > kOffsiteScanGateMs)") != std::string::npos);
+
+    // OTA begin must drop Wi-Fi out of modem sleep synchronously (blocking OTA loops starve
+    // WiFiComponent::loop()), and S3 must keep Wi-Fi MAC/RX IRAM-resident across flash sector erases.
+    latter_core::wifi_power_ota_begin();
+    LATTER_CHECK(latter_core::wifi_power_state().ota_active);
+    latter_core::wifi_power_ota_end();
+    LATTER_CHECK(!latter_core::wifi_power_state().ota_active);
+    LATTER_CHECK(!latter_core::wifi_power_state().base_valid);
+
+    const size_t ota_beg_pos = radio_policy_h.find("void wifi_power_ota_begin()");
+    const size_t ota_end_pos = radio_policy_h.find("void wifi_power_ota_end()");
+    LATTER_CHECK(ota_beg_pos != std::string::npos && ota_end_pos != std::string::npos && ota_end_pos > ota_beg_pos);
+    const std::string ota_beg_body = radio_policy_h.substr(ota_beg_pos, ota_end_pos - ota_beg_pos);
+    LATTER_CHECK(ota_beg_body.find("#if defined(USE_ESP32) && defined(USE_WIFI)") != std::string::npos);
+    LATTER_CHECK(ota_beg_body.find("esp_wifi_set_ps(WIFI_PS_NONE)") != std::string::npos);
+
+    const std::string chip_s3_yaml = read_repo_file("../../modules/hal/chip_esp32s3.yaml");
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_IRAM_OPT: \"y\"") != std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_RX_IRAM_OPT: \"y\"") != std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_IRAM_OPT: \"n\"") == std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_RX_IRAM_OPT: \"n\"") == std::string::npos);
   }
 
   // First-party LatterTouchscreen recovery policy & TouchControlBridge dispatch (replaces retired hal_panel_power touch helpers).
