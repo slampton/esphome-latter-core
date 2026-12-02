@@ -134,6 +134,67 @@ inline constexpr uint32_t kHelloInFlightCapMs = 31000U;
 inline constexpr uint32_t kBeaconPostHelloSettleMs = 3000U;
 inline constexpr uint32_t kOffsiteScanGateMs = 6000U;
 
+// Battery screen-off BLE burst duty-cycling ("Handheld + Screen Off" mode):
+// 2 s ON (2-3 multi-channel iBeacon events across ch 37/38/39) followed by 4 s PAUSED
+// (warm HCI LE_Set_Adv_Enable(0) shutting down esp_coex TDM 67% of standby). Packet gaps
+// stay ~4.5 s (even one missed burst is ~10.5 s < 12 s HA STALE_PROXY_SECONDS).
+inline constexpr uint32_t kBleStandbyBurstOnMs = 2000U;
+inline constexpr uint32_t kBleStandbyBurstPauseMs = 4000U;
+// Absorb up to 150 ms of 1 s supervisor tick / FreeRTOS tickless-idle wake jitter so
+// a 2 s ON window never shortens to 1 s and a 4 s pause never stretches to 5 s.
+inline constexpr uint32_t kBleStandbyBurstJitterMs = 150U;
+
+struct BleBurstState {
+  bool burst_mode{false};
+  bool burst_paused{false};
+  uint32_t phase_start_ms{0U};
+};
+
+inline BleBurstState &ble_burst_state() {
+  static BleBurstState s;
+  return s;
+}
+
+inline void reset_ble_burst_state() {
+  ble_burst_state() = BleBurstState{};
+}
+
+// Pure phase state machine for battery screen-off BLE burst duty-cycling.
+// Returns true when advertising should be warm-paused in the 4 s trough.
+inline bool step_ble_standby_burst(bool eligible, uint32_t now_ms, BleBurstState &st) {
+  if (!eligible) {
+    st = BleBurstState{};
+    return false;
+  }
+  if (!st.burst_mode) {
+    st.burst_mode = true;
+    st.burst_paused = false;
+    st.phase_start_ms = now_ms;
+    return false;
+  }
+  const int32_t delta = static_cast<int32_t>(now_ms - st.phase_start_ms);
+  if (delta < 0) {
+    st.phase_start_ms = now_ms;
+    return st.burst_paused;
+  }
+  const uint32_t elapsed = static_cast<uint32_t>(delta);
+  const uint32_t threshold = st.burst_paused
+                                 ? (kBleStandbyBurstPauseMs - kBleStandbyBurstJitterMs)
+                                 : (kBleStandbyBurstOnMs - kBleStandbyBurstJitterMs);
+  if (elapsed >= threshold) {
+    st.burst_paused = !st.burst_paused;
+    st.phase_start_ms = now_ms;
+  }
+  return st.burst_paused;
+}
+
+// True when BLE Area Presence tracking is logically active (either advertising or inside
+// a 4 s standby burst trough). Keeps device telemetry & HA away-tracking stable without
+// emitting publish_device_telemetry RPCs on every burst pulse.
+inline bool ble_beacon_logically_active(bool hw_active) {
+  return hw_active || ble_burst_state().burst_paused;
+}
+
 // Latest anchor (Wi-Fi connect or HA disconnect) for the bounded 30 s HA reconnect-wait window.
 inline constexpr uint32_t ha_connect_wait_anchor_ms(uint32_t last_wifi_connect_ms,
                                                     uint32_t last_ha_disconnect_ms) {
@@ -212,6 +273,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
     return false;
   };
   if (is_hibernating || ota_in_progress) {
+    reset_ble_burst_state();
     if (ble_is_up()) {
       ESP_LOGD("ble", "Disabling BLE radio (%s)", is_hibernating ? "hibernating" : "OTA in progress");
       ble_ctrl->disable();
@@ -225,6 +287,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
   }
 
   if (!ble_beacon_switch_on) {
+    reset_ble_burst_state();
     if (ble_is_up()) {
       ESP_LOGD("ble", "Disabling BLE radio (beacon switch off)");
       ble_ctrl->disable();
@@ -238,27 +301,47 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
     const bool beacon_context_ok = true;
 #endif
     const bool beacon_paused = !beacon_context_ok || !wifi_connected;
-    if (ble_ctrl != nullptr) {
+    if (ble_ctrl == nullptr) {
+      reset_ble_burst_state();
+    } else {
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
       const bool radio_ready = wifi_connected && (ha_connected || now_ms > 8000U);
 #else
       (void)ha_connected;
       const bool radio_ready = wifi_connected;
 #endif
-      const bool want_ble = !beacon_paused && radio_ready && !va_radio_priority && !ble_link_yield;
+      const bool want_ble_logical = !beacon_paused && radio_ready && !va_radio_priority && !ble_link_yield;
+#if LATTER_HAS_BATTERY && !LATTER_IS_STATIONARY
+      constexpr bool kHasWarmPause = requires(BleCtrlT *b) { b->pause(); };
+      const bool burst_eligible =
+          kHasWarmPause && want_ble_logical && !usb_powered && (display_power_state == 2) &&
+          (beacon_mode == 1) && !ble_ctrl->is_failed();
+#else
+      const bool burst_eligible = false;
+#endif
+      const bool was_burst_paused = ble_burst_state().burst_paused;
+      const bool burst_paused = step_ble_standby_burst(burst_eligible, now_ms, ble_burst_state());
+      const bool want_ble = want_ble_logical && !burst_paused;
       if (want_ble && !ble_ctrl->is_active() && !ble_ctrl->is_failed()) {
-        ESP_LOGD("ble", "Enabling BLE radio (Area Presence Beacon)");
+        if (!was_burst_paused) {
+          ESP_LOGD("ble", "Enabling BLE radio (Area Presence Beacon)");
+        }
         ble_ctrl->enable();
       } else if (!want_ble && ble_ctrl->is_active()) {
-        ESP_LOGD("ble", "Pausing BLE radio (beacon %s)",
-                 va_radio_priority ? "yielded for voice session"
-                                   : (ble_link_yield ? "yielded for HA sync"
-                                                     : (!wifi_connected ? "paused off-site"
-                                                                        : "paused for screen-off on battery")));
+        if (!burst_paused) {
+          ESP_LOGD("ble", "Pausing BLE radio (beacon %s)",
+                   va_radio_priority ? "yielded for voice session"
+                                     : (ble_link_yield ? "yielded for HA sync"
+                                                       : (!wifi_connected ? "paused off-site"
+                                                                          : "paused for screen-off on battery")));
+        }
         if constexpr (requires { ble_ctrl->pause(); }) {
           ble_ctrl->pause();
         } else {
           ble_ctrl->disable();
+        }
+        if (ble_ctrl->is_failed()) {
+          reset_ble_burst_state();
         }
       }
     }

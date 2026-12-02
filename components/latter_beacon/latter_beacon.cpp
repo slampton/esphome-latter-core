@@ -307,6 +307,7 @@ void LatterBeacon::enable() {
   this->paused_ = false;
   this->configured_ = false;
   this->adv_enabled_ = false;
+  this->log_adv_heap_once_ = true;
   this->step_ = 0;
   this->cmd_in_flight_ = false;
   this->cmd_opcode_ = 0;
@@ -385,6 +386,7 @@ void LatterBeacon::stop_(const char *log_what) {
   this->paused_ = false;
   this->configured_ = false;
   this->adv_enabled_ = false;
+  this->log_adv_heap_once_ = false;
   this->step_ = 0;
   this->cmd_in_flight_ = false;
   this->cmd_opcode_ = 0;
@@ -477,7 +479,10 @@ void LatterBeacon::loop() {
   this->fail_streak_ = 0;
   this->disable_loop();
   ESP_LOGD(TAG, "Advertising (major %u, minor %u)", this->major_, this->minor_);
-  this->log_internal_heap_("advertising");
+  if (this->log_adv_heap_once_) {
+    this->log_adv_heap_once_ = false;
+    this->log_internal_heap_("advertising");
+  }
 }
 
 bool LatterBeacon::send_step_(uint8_t step) {

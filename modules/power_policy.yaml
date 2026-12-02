@@ -240,7 +240,8 @@ script:
               link.ha_connected, va_radio_priority, ble_link_yield);
           #ifdef USE_LATTER_BEACON
           static int8_t s_prev_ble_active = -1;
-          const int8_t cur_ble_active = id(ble_ctrl).is_active() ? 1 : 0;
+          const int8_t cur_ble_active =
+              latter_core::ble_beacon_logically_active(id(ble_ctrl).is_active()) ? 1 : 0;
           if (s_prev_ble_active != cur_ble_active) {
             s_prev_ble_active = cur_ble_active;
             if (link.ha_connected) {

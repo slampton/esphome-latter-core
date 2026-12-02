@@ -94,6 +94,7 @@ class LatterBeacon : public Component {
   uint8_t fail_streak_{0};
   bool failed_{false};
   bool profile_logging_{false};
+  bool log_adv_heap_once_{false};
 };
 
 }  // namespace esphome::latter_beacon

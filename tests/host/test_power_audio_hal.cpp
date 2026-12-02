@@ -359,13 +359,131 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   latter_core::evaluate_radio_policy(&ble, &wifi, true, true, 0, false, false, false, 0, true, 610000U, true, false, false);
   LATTER_CHECK(ble.is_active() && !ble.is_paused() && ble.enables == 2);
 
+  // Battery screen-off BLE standby burst duty-cycling (2 s ON / 4 s PAUSED in "Handheld + Screen Off"):
+  // 1) Pure phase state machine (all 9 geometries, including 1 s tick jitter & UINT32_MAX rollover).
+  {
+    latter_core::BleBurstState st{};
+    LATTER_CHECK(!latter_core::step_ble_standby_burst(true, 100000U, st));
+    LATTER_CHECK(st.burst_mode && !st.burst_paused);
+    LATTER_CHECK(!latter_core::step_ble_standby_burst(true, 101000U, st));
+    LATTER_CHECK(latter_core::step_ble_standby_burst(true, 101990U, st));   // -10 ms jitter flips to 4 s PAUSED
+    LATTER_CHECK(latter_core::step_ble_standby_burst(true, 102995U, st));
+    LATTER_CHECK(latter_core::step_ble_standby_burst(true, 104000U, st));
+    LATTER_CHECK(latter_core::step_ble_standby_burst(true, 105000U, st));
+    LATTER_CHECK(!latter_core::step_ble_standby_burst(true, 105990U, st));  // -10 ms jitter resumes 2 s ON
+    LATTER_CHECK(!latter_core::step_ble_standby_burst(true, 106995U, st));
+    LATTER_CHECK(latter_core::step_ble_standby_burst(true, 107990U, st));   // pauses again after 2 s ON
+    LATTER_CHECK(!latter_core::step_ble_standby_burst(false, 108500U, st));
+    LATTER_CHECK(!st.burst_mode && !st.burst_paused);
+
+    // UINT32_MAX wrap-around safety across 49.7-day millis() rollover.
+    latter_core::BleBurstState wrap{};
+    LATTER_CHECK(!latter_core::step_ble_standby_burst(true, UINT32_MAX - 500U, wrap));
+    LATTER_CHECK(latter_core::step_ble_standby_burst(true, 1500U, wrap));
+  }
+
+  // 2) End-to-end evaluate_radio_policy() burst duty-cycling & logical telemetry gating.
+  {
+    latter_core::reset_ble_burst_state();
+    MockBleCtrl bble{};
+    // Start active with screen on.
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 0, true, 99000U, true, false, false);
+    LATTER_CHECK(bble.is_active() && latter_core::ble_beacon_logically_active(bble.is_active()));
+#if LATTER_HAS_BATTERY && !LATTER_IS_STATIONARY
+    // Enter screen-off on battery in "Handheld + Screen Off" (beacon_mode == 1): 2 s ON -> 4 s PAUSED -> 2 s ON.
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 100000U, true, false, false);
+    LATTER_CHECK(bble.is_active() && latter_core::ble_beacon_logically_active(bble.is_active()));
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 101000U, true, false, false);
+    LATTER_CHECK(bble.is_active() && latter_core::ble_beacon_logically_active(bble.is_active()));
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 102000U, true, false, false);
+    LATTER_CHECK(!bble.is_active() && bble.is_paused() && bble.disables == 0 && bble.pauses == 1);
+    LATTER_CHECK(latter_core::ble_beacon_logically_active(bble.is_active()));
+    for (uint32_t t_ms : {103000U, 104000U, 105000U}) {
+      latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, t_ms, true, false, false);
+      LATTER_CHECK(!bble.is_active() && bble.is_paused() && latter_core::ble_beacon_logically_active(bble.is_active()));
+    }
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 106000U, true, false, false);
+    LATTER_CHECK(bble.is_active() && !bble.is_paused() && bble.disables == 0);
+    LATTER_CHECK(latter_core::ble_beacon_logically_active(bble.is_active()));
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 108000U, true, false, false);
+    LATTER_CHECK(!bble.is_active() && bble.is_paused() && bble.pauses == 2);
+    LATTER_CHECK(latter_core::ble_beacon_logically_active(bble.is_active()));
+
+    // Immediate resume from 4 s pause trough on screen wake, USB plug-in, and "Always" mode (beacon_mode == 2).
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 0, true, 109000U, true, false, false);
+    LATTER_CHECK(bble.is_active() && !latter_core::ble_burst_state().burst_mode);
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 0, true, 120000U, true, false, false);
+    LATTER_CHECK(bble.is_active());
+
+    // Re-enter pause trough, then plug in USB -> resumes immediately and stays continuously active.
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 121000U, true, false, false);
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 123000U, true, false, false);
+    LATTER_CHECK(!bble.is_active() && bble.is_paused());
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, true, false, false, 2, true, 124000U, true, false, false);
+    LATTER_CHECK(bble.is_active() && !latter_core::ble_burst_state().burst_mode);
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, true, false, false, 2, true, 135000U, true, false, false);
+    LATTER_CHECK(bble.is_active());
+
+    // Re-enter pause trough, then switch to "Always" (beacon_mode == 2) -> resumes continuously ON.
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 136000U, true, false, false);
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 138000U, true, false, false);
+    LATTER_CHECK(!bble.is_active() && bble.is_paused());
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 2, false, false, false, 2, false, 139000U, true, false, false);
+    LATTER_CHECK(bble.is_active() && !latter_core::ble_burst_state().burst_mode);
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 2, false, false, false, 2, false, 150000U, true, false, false);
+    LATTER_CHECK(bble.is_active());
+
+    // Non-burst pauses/disables while in a pause trough clear burst_paused so telemetry reflects false.
+    auto enter_trough = [&](uint32_t t0) {
+      latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, t0, true, false, false);
+      latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, t0 + 2000U, true, false, false);
+      LATTER_CHECK(!bble.is_active() && bble.is_paused() && latter_core::ble_beacon_logically_active(bble.is_active()));
+    };
+    enter_trough(151000U);  // Handheld Only (beacon_mode == 0)
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 0, false, false, false, 2, false, 154000U, true, false, false);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+    enter_trough(160000U);  // VA radio priority
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, true, 163000U, true, true, false);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+    enter_trough(170000U);  // HA sync yield
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, true, 173000U, true, false, true);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+    enter_trough(180000U);  // Wi-Fi off-site disconnect
+    latter_core::evaluate_radio_policy(&bble, &wifi, false, true, 1, false, false, false, 2, false, 183000U, false, false, false);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+    enter_trough(190000U);  // Beacon switch off
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, false, 1, false, false, false, 2, false, 193000U, true, false, false);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+    enter_trough(200000U);  // Hibernating
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, true, false, 2, false, 203000U, true, false, false);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+    enter_trough(210000U);  // OTA in progress
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, true, 2, true, 213000U, true, false, false);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+    enter_trough(220000U);  // Controller failure clears burst_paused
+    bble.failed = true;
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, 223000U, true, false, false);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+#else
+    // Stationary / mains boards stay continuously active without standby burst pausing.
+    for (uint32_t t_ms = 100000U; t_ms <= 110000U; t_ms += 1000U) {
+      latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, false, t_ms, true, false, false);
+      LATTER_CHECK(bble.is_active() && bble.pauses == 0);
+    }
+#endif
+    latter_core::reset_ble_burst_state();
+  }
+
   // Structural policy invariants: active screen, HA link settling, hello sync, and weak_link all hold WIFI_PS_NONE,
   // and apply_wifi_power_policy() is never blocked behind the 6 s off-site scan gate.
   {
     const std::string pwr_policy_yaml = read_repo_file("../../modules/power_policy.yaml");
+    const std::string sys_core_yaml_pol = read_repo_file("../../modules/system_core.yaml");
     const std::string radio_policy_h = read_repo_file("../../include/hal_radio_policy.h");
     LATTER_CHECK(pwr_policy_yaml.find("ha_link_settling_active(") != std::string::npos);
     LATTER_CHECK(pwr_policy_yaml.find("beacon_yield_for_ha_sync(") != std::string::npos);
+    LATTER_CHECK(pwr_policy_yaml.find("ble_beacon_logically_active(") != std::string::npos);
+    LATTER_CHECK(sys_core_yaml_pol.find("ble_beacon_logically_active(") != std::string::npos);
     LATTER_CHECK(pwr_policy_yaml.find("ha_link_settling ||") != std::string::npos);
     LATTER_CHECK(pwr_policy_yaml.find("hello_sync_active ||") != std::string::npos);
     LATTER_CHECK(pwr_policy_yaml.find("weak_link ||") != std::string::npos);
