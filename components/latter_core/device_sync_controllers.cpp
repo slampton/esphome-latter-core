@@ -372,9 +372,11 @@ bool publish_display_state_if_changed(bool time_valid, int hour) {
   return true;
 }
 
-bool dismiss_active_alert_banner(uint32_t now_ms) {
+DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms) {
+  DismissAlertOutcome out{};
   auto &rs = runtime_state();
   auto &ab = rs.alert;
+  const bool was_live_popup = rs.cameras.doorbell_live_popup_active;
   ab.active = false;
   ab.camera_url.clear();
   ab.camera_entity.clear();
@@ -382,13 +384,15 @@ bool dismiss_active_alert_banner(uint32_t now_ms) {
   rs.cameras.doorbell_live_popup_active = false;
   if (!is_camera_view_active(rs)) {
     video_client().stop();
+  } else if (was_live_popup) {
+    out.resync_camera_stream = true;
   }
-  const bool resume_music =
+  out.resume_music =
       rs.voice.resume_music_after && !rs.voice.active && !rs.voice.tts_received &&
       !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active;
   audio_arbitrator().arm_media_idle_debounce(now_ms);
   display_lifecycle().note_activity(now_ms);
-  return resume_music;
+  return out;
 }
 
 void commit_menu_scroll_target() {

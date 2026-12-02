@@ -407,7 +407,9 @@ class IntercomSessionController {
   IntercomPhase phase() const noexcept { return phase_; }
 
   void emit_current_cmd();
+  void start_listen(uint32_t now_ms);
   void start_call(uint32_t now_ms);
+  void start_call_ptt(uint32_t now_ms);
   void stop_call(uint32_t now_ms);
   void stop_call_with_hw(uint32_t now_ms);
   bool resume_listen(uint32_t now_ms);

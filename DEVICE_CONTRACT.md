@@ -304,7 +304,7 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `calendar_create_event` | `calendar_entity`, `summary`, `start_date_time`, `end_date_time`, `all_day`, `start_date`, `end_date`, `location`, `rrule` | Create a timed, all-day, or recurring event on a writable Home Assistant calendar |
 | `calendar_delete_event` | `calendar_entity`, `uid`, `recurrence_id` | Delete an event or recurring instance from a writable Home Assistant calendar |
 | `intercom_broadcast` | `message` | Broadcast a voice announcement to configured broadcast speakers, chosen speakers, or occupied Areas |
-| `doorbell_intercom` | `action`, `camera_entity`, `camera_index`, `message`, `noise_reduction` | Doorbell talkback and requests (talk_message, quick_reply, listen_start, listen_stop, set_noise_reduction) |
+| `doorbell_intercom` | `action`, `camera_entity`, `camera_index`, `message`, `noise_reduction`, `resume_listen` | Doorbell talkback and requests (talk_message, quick_reply, listen_start, listen_stop, set_noise_reduction) |
 | `save_custom_color` | `boot_id`, `client_seq`, `hex_color` | Save a custom RGB accent color from the on-device color wheel |
 | `shortcut_action` | `entity_id`, `action`, `code` | Execute an allowlisted Home Assistant entity action from a configured App Dock or Pinned shortcut |
 | `set_device_prefs` | `boot_id`, `client_seq`, `base_seq`, `changes` | Persist on-device settings edits back to the Device subentry and increment prefs_seq |

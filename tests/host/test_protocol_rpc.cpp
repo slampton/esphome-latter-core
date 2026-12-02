@@ -853,7 +853,7 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026120101L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026120102L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1053,7 +1053,8 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
 
     rs.alert.active = true;
     rs.voice.resume_music_after = true;
-    LATTER_CHECK(dismiss_active_alert_banner(27000U));
+    const auto dismiss_out = dismiss_active_alert_banner(27000U);
+    LATTER_CHECK(dismiss_out.resume_music && !dismiss_out.resync_camera_stream);
     LATTER_CHECK(!rs.alert.active);
 
     rs.nav.gui_page = 4;

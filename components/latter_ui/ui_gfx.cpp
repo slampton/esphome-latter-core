@@ -1386,6 +1386,8 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
   }
 
   auto &st = ppa_srm_blit_state();
+  ui_psram_cache_writeback(src + static_cast<size_t>(crop_y0) * static_cast<size_t>(src_w),
+                           static_cast<size_t>(crop_h) * static_cast<size_t>(src_w) * sizeof(uint16_t));
   if (tmode == SrmTargetMode::OFFSET_FB || (tmode == SrmTargetMode::DIRECT_ALIGNED && dst_w < out_pic_w)) {
     ui_psram_cache_writeback(out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w),
                              static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t));

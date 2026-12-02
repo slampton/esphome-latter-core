@@ -93,7 +93,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120101") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120102") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);

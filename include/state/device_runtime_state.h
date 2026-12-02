@@ -1264,7 +1264,6 @@ TimerAlarmController &timer_alarm_controller() noexcept;
 void reset_runtime_state(bool preserve_hooks = false);
 
 
-inline int &cam_carousel_idx() { return runtime_state().cameras.selected_idx; }
 inline bool &cam_call_active() { return runtime_state().intercom.cam_call_active; }
 inline bool &cam_listen_active() { return runtime_state().intercom.cam_listen_active; }
 inline bool &cam_intercom_ptt_active() { return runtime_state().intercom.cam_intercom_ptt_active; }
@@ -1277,6 +1276,32 @@ inline bool &cam_download_in_progress() { return runtime_state().intercom.cam_do
 
 inline bool is_camera_view_active(const DeviceRuntimeState &rs = runtime_state()) noexcept {
   return rs.nav.gui_page == PageId::CAMERAS;
+}
+
+inline bool can_fetch_online_art_now(const DeviceRuntimeState &rs = runtime_state(),
+                                     bool require_screen_on = true) noexcept {
+  if (rs.nav.ota_in_progress || rs.nav.is_hibernating) return false;
+  if (require_screen_on && rs.nav.display_power_state != 0) return false;
+  return true;
+}
+
+inline bool is_camera_stream_visible(const DeviceRuntimeState &rs = runtime_state(),
+                                     bool pin_pad_open = false) noexcept {
+  const bool screen_ok = (rs.nav.display_power_state == 0) && !rs.nav.is_hibernating &&
+                         !rs.nav.ota_in_progress && !rs.alarms.ringing &&
+                         !rs.timers.ringing && !rs.alarms.find_my_active;
+  if (!screen_ok || pin_pad_open || rs.nav.quick_actions_open || rs.nav.shortcut_confirm.open) {
+    return false;
+  }
+  const bool live_popup_now = rs.alert.active && rs.cameras.doorbell_live_popup_active;
+  const bool cam_app_now = is_camera_view_active(rs) && !rs.cameras.quick_reply_open;
+  return live_popup_now || cam_app_now;
+}
+
+inline bool is_camera_hud_visible(const DeviceRuntimeState &rs = runtime_state(),
+                                  const PersistedDevicePrefs &prefs = persisted_prefs()) noexcept {
+  return rs.cameras.hud_active || (prefs.camera_hud_timeout_ms() == 0U) ||
+         rs.intercom.cam_call_active || rs.intercom.cam_listen_active;
 }
 
 inline bool is_p4_live_doorbell_popup_enabled(
@@ -1324,7 +1349,7 @@ struct CameraSupervisorActions {
 class CameraSupervisorController {
  public:
   void reset() noexcept {}
-  CameraSupervisorActions step_250ms(uint32_t now_ms, bool touch_active);
+  CameraSupervisorActions step_250ms(uint32_t now_ms, bool touch_active, bool pin_pad_open = false);
 };
 
 CameraSupervisorController &camera_supervisor_controller() noexcept;
@@ -1421,10 +1446,15 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
                                                        bool cur_panel_on,
                                                        float cur_panel_bri);
 
+struct DismissAlertOutcome {
+  bool resume_music{false};
+  bool resync_camera_stream{false};
+};
+
 bool publish_display_state_if_changed(bool time_valid, int hour);
 bool reconcile_bedtime_schedule_hour(bool time_valid, int hour, uint32_t now_ms,
                                      bool queue_prefs_effects = true);
-bool dismiss_active_alert_banner(uint32_t now_ms);
+DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms);
 void commit_menu_scroll_target();
 
 struct CoreStoreFootprint {

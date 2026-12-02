@@ -462,8 +462,11 @@ struct MusicRuntimeState {
   std::string last_sendspin_title = "";
   std::string last_sendspin_album = "";
   std::string loaded_art_url = "";
+  std::string inflight_art_url = "";
   std::string loaded_wallpaper_url = "";
+  std::string inflight_wallpaper_url = "";
   std::string loaded_screensaver_photo_url = "";
+  std::string inflight_screensaver_photo_url = "";
   bool screensaver_photo_failed = false;
 
   void sync_carousel_for_view(int vis_slots = 4) noexcept {

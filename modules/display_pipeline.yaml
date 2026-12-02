@@ -26,6 +26,18 @@ image:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           const auto &ms = latter_core::media_state();
+          if (!latter_core::can_fetch_online_art_now(rs, true)) {
+            rs.music.inflight_art_url.clear();
+            rs.music.loaded_art_url.clear();
+            latter_ui::release_art(id(remote_album_art));
+            return;
+          }
+          if (!rs.music.inflight_art_url.empty()) {
+            rs.music.loaded_art_url = rs.music.inflight_art_url;
+            rs.music.inflight_art_url.clear();
+          } else {
+            rs.music.loaded_art_url = ms.art_url;
+          }
           if (!ms.art_url.empty() && ms.art_url != rs.music.loaded_art_url) {
             id(fetch_remote_art_debounced).execute();
           }
@@ -35,7 +47,9 @@ image:
           }
     on_error:
       - lambda: |-
-          latter_core::runtime_state().music.loaded_art_url = "";
+          auto &rs = latter_core::runtime_state();
+          rs.music.inflight_art_url.clear();
+          rs.music.loaded_art_url.clear();
 
   - platform: online_image
     id: home_wallpaper_art
@@ -47,14 +61,25 @@ image:
     on_download_finished:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
-          rs.music.loaded_wallpaper_url = latter_core::area_ctx_state().wallpaper_url;
+          if (!latter_core::can_fetch_online_art_now(rs, false)) {
+            rs.music.inflight_wallpaper_url.clear();
+            rs.music.loaded_wallpaper_url.clear();
+            latter_ui::release_art(id(home_wallpaper_art));
+            return;
+          }
+          rs.music.loaded_wallpaper_url = !rs.music.inflight_wallpaper_url.empty()
+                                              ? rs.music.inflight_wallpaper_url
+                                              : latter_core::area_ctx_state().wallpaper_url;
+          rs.music.inflight_wallpaper_url.clear();
           if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
             latter_ui::mark_dirty_full();
             latter_ui::schedule_disp_update(&id(disp1));
           }
     on_error:
       - lambda: |-
-          latter_core::runtime_state().music.loaded_wallpaper_url = "";
+          auto &rs = latter_core::runtime_state();
+          rs.music.inflight_wallpaper_url.clear();
+          rs.music.loaded_wallpaper_url.clear();
 
   - platform: online_image
     id: screensaver_photo_art
@@ -66,7 +91,17 @@ image:
     on_download_finished:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
-          rs.music.loaded_screensaver_photo_url = latter_core::area_ctx_state().screensaver_photo_url;
+          if (!latter_core::can_fetch_online_art_now(rs, false)) {
+            rs.music.inflight_screensaver_photo_url.clear();
+            rs.music.loaded_screensaver_photo_url.clear();
+            latter_ui::release_art(id(screensaver_photo_art));
+            return;
+          }
+          rs.music.loaded_screensaver_photo_url =
+              !rs.music.inflight_screensaver_photo_url.empty()
+                  ? rs.music.inflight_screensaver_photo_url
+                  : latter_core::area_ctx_state().screensaver_photo_url;
+          rs.music.inflight_screensaver_photo_url.clear();
           rs.music.screensaver_photo_failed = false;
           if (rs.nav.display_power_state == 1 && !rs.nav.is_hibernating) {
             id(sync_display_brightness).execute();
@@ -77,7 +112,8 @@ image:
     on_error:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
-          rs.music.loaded_screensaver_photo_url = "";
+          rs.music.inflight_screensaver_photo_url.clear();
+          rs.music.loaded_screensaver_photo_url.clear();
           rs.music.screensaver_photo_failed = true;
           if (rs.nav.display_power_state == 1 && !rs.nav.is_hibernating) {
             id(sync_display_brightness).execute();
@@ -96,9 +132,28 @@ image:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           latter_core::cam_download_in_progress() = false;
+          if (!latter_core::can_fetch_online_art_now(rs, true)) {
+            rs.alert.loaded_camera_url.clear();
+            rs.cameras.inflight_snapshot_url.clear();
+            rs.cameras.inflight_snapshot_entity.clear();
+            rs.cameras.loaded_snapshot_entity.clear();
+            rs.cameras.loaded_snapshot_is_grid = false;
+            latter_ui::release_art(id(camera_snapshot_art));
+            return;
+          }
           latter_core::cam_error_backoff_until_ms() = 0;
           latter_core::last_cam_live_fetch_ms() = millis();
-          rs.alert.loaded_camera_url = rs.alert.camera_url;
+          if (!rs.cameras.inflight_snapshot_url.empty()) {
+            rs.cameras.loaded_snapshot_entity = rs.cameras.inflight_snapshot_entity;
+            rs.cameras.loaded_snapshot_fill = rs.cameras.inflight_snapshot_fill;
+            rs.cameras.loaded_snapshot_rot90 = rs.cameras.inflight_snapshot_rot90;
+            rs.cameras.loaded_snapshot_is_grid = rs.cameras.inflight_snapshot_is_grid;
+            rs.cameras.loaded_snapshot_grid_page = rs.cameras.inflight_snapshot_grid_page;
+            rs.cameras.inflight_snapshot_url.clear();
+          } else {
+            rs.alert.loaded_camera_url = rs.alert.camera_url;
+            rs.cameras.loaded_snapshot_is_grid = false;
+          }
           if (rs.nav.display_power_state == 0 &&
               (rs.alert.active || latter_core::is_camera_view_active(rs))) {
             latter_ui::mark_dirty_full();
@@ -112,8 +167,11 @@ image:
           latter_core::last_cam_live_fetch_ms() = now_err_ms;
           latter_core::cam_error_backoff_until_ms() = now_err_ms + 3000U;
           auto &rs = latter_core::runtime_state();
-          rs.alert.loaded_camera_url = "";
+          rs.alert.loaded_camera_url.clear();
+          rs.cameras.inflight_snapshot_url.clear();
+          rs.cameras.inflight_snapshot_entity.clear();
           rs.cameras.loaded_snapshot_entity.clear();
+          rs.cameras.loaded_snapshot_is_grid = false;
 
 output:
   - platform: template

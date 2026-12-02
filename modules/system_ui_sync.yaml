@@ -450,11 +450,15 @@ script:
     then:
       - script.stop: fetch_camera_snapshot
       - lambda: |-
-          if (latter_core::dismiss_active_alert_banner(millis())) {
+          const auto dismiss_out = latter_core::dismiss_active_alert_banner(millis());
+          if (dismiss_out.resume_music) {
             latter_core::runtime_state().audio.resume_music_after_va_now();
           }
           latter_ui::release_art(id(camera_snapshot_art));
           latter_core::runtime_state().audio.sync_audio_hw_now(latter_core::kHwHintNone);
+          if (dismiss_out.resync_camera_stream) {
+            id(sync_camera_stream).execute();
+          }
           latter_ui::schedule_disp_update(&id(disp1));
 
   - id: throttled_disp_update

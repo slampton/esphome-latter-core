@@ -88,19 +88,9 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
       }
     } else if (kind == 6) {
       auto &ac = area_ctx_state();
-      if (cam_call_active() || cam_intercom_ptt_active()) {
-        intercom_session().stop_call_with_hw(now_ms);
-      }
-      if (cam_listen_active()) {
-        cam_listen_active() = false;
-        rs.intercom.cam_action = "listen_stop";
-        intercom_session().emit_current_cmd();
-        rt.cmd(UiHostCmd::STOP_DOORBELL_AUDIO);
-      }
-      if (!ac.doorbell_talk_state.empty() && ac.doorbell_talk_state != "idle" &&
-          ac.doorbell_talk_state != "off") {
-        rs.intercom.cam_action = "hangup";
-        intercom_session().emit_current_cmd();
+      if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active() ||
+          (!ac.doorbell_talk_state.empty() && ac.doorbell_talk_state != "idle" &&
+           ac.doorbell_talk_state != "off")) {
         intercom_session().stop_call_with_hw(now_ms);
         ac.doorbell_talk_state = "idle";
       }
@@ -170,7 +160,10 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
                          ac.doorbell_talk_state != "unknown";
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     if (db_live || cam_call_active() || cam_listen_active()) {
-      enter_cameras_app(CamerasTab::SINGLE, "", false, rs, rt, now_ms);
+      const std::string focus_ent =
+          !rs.intercom.active_audio_cam_entity.empty() ? rs.intercom.active_audio_cam_entity
+                                                       : rs.alert.camera_entity;
+      enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
     } else {
       TouchGestureEngine::enter_home_hub_tab_(HomeHubTab::INTERCOM, rs, rt, now_ms);
     }

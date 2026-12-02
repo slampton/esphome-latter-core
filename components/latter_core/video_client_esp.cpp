@@ -41,8 +41,16 @@
 #define LATTER_VIDEO_HAS_CRT_BUNDLE 0
 #endif
 
+#if defined(USE_WIFI) && __has_include("esphome/components/wifi/wifi_component.h")
+#include "esphome/components/wifi/wifi_component.h"
+#define LATTER_VIDEO_HAS_WIFI_CHECK 1
+#else
+#define LATTER_VIDEO_HAS_WIFI_CHECK 0
+#endif
+
 #else
 #define LATTER_VIDEO_ESP32_NET 0
+#define LATTER_VIDEO_HAS_WIFI_CHECK 0
 #endif
 
 namespace latter_core {
@@ -55,10 +63,19 @@ constexpr const char *kVideoTag = "latter_video";
 constexpr size_t kVideoHttpRxBufBytes = 4096U;
 constexpr uint32_t kVideoTaskStackBytes = 8192U;
 #ifdef tskIDLE_PRIORITY
-constexpr UBaseType_t kVideoTaskPriority = tskIDLE_PRIORITY + 2U;
+constexpr UBaseType_t kVideoTaskPriority = tskIDLE_PRIORITY + 1U;
 #else
-constexpr UBaseType_t kVideoTaskPriority = 2U;
+constexpr UBaseType_t kVideoTaskPriority = 1U;
 #endif
+
+inline bool video_wifi_is_offline() noexcept {
+#if LATTER_VIDEO_HAS_WIFI_CHECK
+  return esphome::wifi::global_wifi_component != nullptr &&
+         !esphome::wifi::global_wifi_component->is_connected();
+#else
+  return false;
+#endif
+}
 
 inline uint32_t video_now_ms() noexcept {
   return static_cast<uint32_t>(esp_timer_get_time() / 1000LL);
@@ -202,7 +219,7 @@ struct LatterVideoClient::Impl {
     }
   }
 
-  void free_stream_buffers() noexcept {
+  void quiesce_and_invalidate_frames() noexcept {
     owner->has_frame_.store(false, std::memory_order_release);
     owner->frame_dirty_.store(false, std::memory_order_release);
 
@@ -217,8 +234,13 @@ struct LatterVideoClient::Impl {
       if (!busy) break;
       vTaskDelay(1);
     }
+  }
+
+  void free_stream_buffers() noexcept {
+    quiesce_and_invalidate_frames();
 
     video_detail::video_decoder_free(video_detail::video_decoder_instance());
+    portENTER_CRITICAL(&idx_mux);
     jpeg_buf = nullptr;
     buf[0] = nullptr;
     buf[1] = nullptr;
@@ -226,6 +248,7 @@ struct LatterVideoClient::Impl {
     buf_w[1] = 0;
     buf_h[0] = 0;
     buf_h[1] = 0;
+    portEXIT_CRITICAL(&idx_mux);
 
     if (http_rx_buf != nullptr) {
       heap_caps_free(http_rx_buf);
@@ -244,10 +267,23 @@ struct LatterVideoClient::Impl {
         return false;
       }
     }
-    if (!video_detail::video_decoder_ensure(video_detail::video_decoder_instance(), max_w, max_h, jpeg_buf, buf)) {
+    quiesce_and_invalidate_frames();
+    uint8_t *new_jpeg_buf = nullptr;
+    uint16_t *new_fb[2]{nullptr, nullptr};
+    if (!video_detail::video_decoder_ensure(
+            video_detail::video_decoder_instance(), max_w, max_h, new_jpeg_buf, new_fb)) {
       free_stream_buffers();
       return false;
     }
+    portENTER_CRITICAL(&idx_mux);
+    jpeg_buf = new_jpeg_buf;
+    buf[0] = new_fb[0];
+    buf[1] = new_fb[1];
+    buf_w[0] = 0;
+    buf_w[1] = 0;
+    buf_h[0] = 0;
+    buf_h[1] = 0;
+    portEXIT_CRITICAL(&idx_mux);
     return true;
   }
 
@@ -363,11 +399,17 @@ struct LatterVideoClient::Impl {
     }
     if (!published) return false;
     record_decoded_frame(decode_us, decoded_w, decoded_h, video_now_ms());
+#if !LATTER_HAS_HW_JPEG
+    taskYIELD();
+#endif
     return true;
   }
 
-  void run_stream_session(const std::string &url, uint16_t max_w, uint16_t max_h, uint32_t local_gen,
+  bool run_stream_session(const std::string &url, uint16_t max_w, uint16_t max_h, uint32_t local_gen,
                           uint32_t &reconnect_attempt) {
+    if (video_wifi_is_offline()) {
+      return true;
+    }
     if (!ensure_stream_buffers(max_w, max_h)) {
       if (ctrl_mtx != nullptr && xSemaphoreTake(ctrl_mtx, portMAX_DELAY) == pdTRUE) {
         if (!owner->stop_requested_.load(std::memory_order_acquire) &&
@@ -376,7 +418,7 @@ struct LatterVideoClient::Impl {
         }
         xSemaphoreGive(ctrl_mtx);
       }
-      return;
+      return false;
     }
 
     HttpHeaderCtx http_ctx{};
@@ -396,7 +438,7 @@ struct LatterVideoClient::Impl {
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (client == nullptr) {
       ESP_LOGW(kVideoTag, "esp_http_client_init failed");
-      return;
+      return false;
     }
 
     auto cleanup_client = [&]() {
@@ -407,14 +449,16 @@ struct LatterVideoClient::Impl {
     if (owner->stop_requested_.load(std::memory_order_acquire) ||
         owner->generation_.load(std::memory_order_acquire) != local_gen) {
       cleanup_client();
-      return;
+      return false;
     }
 
+    errno = 0;
     const esp_err_t open_err = esp_http_client_open(client, 0);
     if (open_err != ESP_OK) {
-      ESP_LOGW(kVideoTag, "HTTP open failed (err=%d)", static_cast<int>(open_err));
+      const int open_errno = errno;
+      ESP_LOGW(kVideoTag, "HTTP open failed (err=%d errno=%d)", static_cast<int>(open_err), open_errno);
       cleanup_client();
-      return;
+      return video_wifi_is_offline() || open_errno == EHOSTUNREACH || open_errno == ENETUNREACH;
     }
 
     const int64_t hdr_rc = esp_http_client_fetch_headers(client);
@@ -423,7 +467,7 @@ struct LatterVideoClient::Impl {
       ESP_LOGW(kVideoTag, "HTTP stream rejected (status=%d hdr_rc=%lld)", status_code,
                static_cast<long long>(hdr_rc));
       cleanup_client();
-      return;
+      return video_wifi_is_offline();
     }
 
     (void)esp_http_client_set_timeout_ms(client, static_cast<int>(kVideoHttpReadPollMs));
@@ -472,6 +516,7 @@ struct LatterVideoClient::Impl {
 
       const bool is_poll_timeout =
           (n == -ESP_ERR_HTTP_EAGAIN) || (n == ESP_ERR_HTTP_EAGAIN) ||
+          (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) ||
           (n == 0 && !esp_http_client_is_complete_data_received(client) &&
            (errno == EAGAIN || errno == EWOULDBLOCK ||
             (errno == 0 && read_elapsed_ms >= (kVideoHttpReadPollMs / 2U))));
@@ -490,6 +535,7 @@ struct LatterVideoClient::Impl {
     }
 
     cleanup_client();
+    return video_wifi_is_offline();
   }
 
   static void worker_entry(void *arg) {
@@ -521,9 +567,22 @@ struct LatterVideoClient::Impl {
         free_stream_buffers();
         reconnect_attempt = 0U;
         active_gen = gen;
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        bool still_idle = true;
+        if (ctrl_mtx != nullptr && xSemaphoreTake(ctrl_mtx, portMAX_DELAY) == pdTRUE) {
+          still_idle = owner->stop_requested_.load(std::memory_order_acquire) ||
+                       req_url.empty() || req_max_w == 0U || req_max_h == 0U;
+          if (still_idle) {
+            owner->worker_quiesced_.store(true, std::memory_order_release);
+          }
+          xSemaphoreGive(ctrl_mtx);
+        }
+        if (still_idle) {
+          ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        }
         continue;
       }
+
+      owner->worker_quiesced_.store(false, std::memory_order_release);
 
       if (gen != active_gen) {
         active_gen = gen;
@@ -531,7 +590,7 @@ struct LatterVideoClient::Impl {
         reset_stats_window(video_now_ms(), /*reset_totals=*/true);
       }
 
-      run_stream_session(url, max_w, max_h, gen, reconnect_attempt);
+      const bool offline_hint = run_stream_session(url, max_w, max_h, gen, reconnect_attempt);
 
       if (owner->stop_requested_.load(std::memory_order_acquire) ||
           owner->generation_.load(std::memory_order_acquire) != gen) {
@@ -540,11 +599,23 @@ struct LatterVideoClient::Impl {
 
       if (owner->state() == VideoStreamState::ERROR) {
         free_stream_buffers();
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        bool still_err = true;
+        if (ctrl_mtx != nullptr && xSemaphoreTake(ctrl_mtx, portMAX_DELAY) == pdTRUE) {
+          still_err = (owner->state() == VideoStreamState::ERROR) &&
+                      (owner->generation_.load(std::memory_order_acquire) == gen);
+          if (still_err) {
+            owner->worker_quiesced_.store(true, std::memory_order_release);
+          }
+          xSemaphoreGive(ctrl_mtx);
+        }
+        if (still_err) {
+          ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        }
         continue;
       }
 
-      const uint32_t backoff_ms = compute_reconnect_backoff_ms(reconnect_attempt);
+      const uint32_t backoff_ms =
+          offline_hint ? kVideoOfflineBackoffMs : compute_reconnect_backoff_ms(reconnect_attempt);
       if (reconnect_attempt < 10U) ++reconnect_attempt;
       if (stats_mtx != nullptr && xSemaphoreTake(stats_mtx, pdMS_TO_TICKS(5)) == pdTRUE) {
         ++stats.reconnects;
@@ -591,7 +662,7 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
     return;
   }
 
-  const bool url_changed = (active_url_ != url);
+  const bool config_changed = (active_url_ != url) || (target_w_ != max_w) || (target_h_ != max_h);
   active_url_.assign(url.data(), url.size());
   target_w_ = max_w;
   target_h_ = max_h;
@@ -600,8 +671,11 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
     impl_->req_url = active_url_;
     impl_->req_max_w = target_w_;
     impl_->req_max_h = target_h_;
-    if (url_changed) {
+    if (config_changed) {
       has_frame_.store(false, std::memory_order_release);
+      portENTER_CRITICAL(&impl_->idx_mux);
+      impl_->front_idx = -1;
+      portEXIT_CRITICAL(&impl_->idx_mux);
     }
     frame_dirty_.store(false, std::memory_order_release);
     stop_requested_.store(false, std::memory_order_release);
@@ -611,7 +685,10 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
   }
 
   impl_->ensure_worker_started();
-  impl_->wake_worker();
+  if (impl_->task_started) {
+    worker_quiesced_.store(false, std::memory_order_release);
+    impl_->wake_worker();
+  }
 }
 
 void LatterVideoClient::stop() {
@@ -626,6 +703,9 @@ void LatterVideoClient::stop() {
       impl_->req_max_h = 0U;
       has_frame_.store(false, std::memory_order_release);
       frame_dirty_.store(false, std::memory_order_release);
+      portENTER_CRITICAL(&impl_->idx_mux);
+      impl_->front_idx = -1;
+      portEXIT_CRITICAL(&impl_->idx_mux);
       stop_requested_.store(true, std::memory_order_release);
       generation_.fetch_add(1U, std::memory_order_acq_rel);
       state_.store(static_cast<uint8_t>(VideoStreamState::IDLE), std::memory_order_release);
@@ -638,14 +718,29 @@ void LatterVideoClient::stop() {
     stop_requested_.store(true, std::memory_order_release);
     generation_.fetch_add(1U, std::memory_order_acq_rel);
     state_.store(static_cast<uint8_t>(VideoStreamState::IDLE), std::memory_order_release);
+    worker_quiesced_.store(true, std::memory_order_release);
   }
 }
 
-void LatterVideoClient::poll_release_if_idle() {
-  if (state() == VideoStreamState::IDLE) {
-    frame_dirty_.store(false, std::memory_order_release);
-    has_frame_.store(false, std::memory_order_release);
+bool LatterVideoClient::stop_and_wait(uint32_t timeout_ms) noexcept {
+  stop();
+  if (impl_ == nullptr || !impl_->task_started) {
+    worker_quiesced_.store(true, std::memory_order_release);
+    return true;
   }
+  const uint32_t start_ms = video_now_ms();
+  const TickType_t step_ticks = (pdMS_TO_TICKS(10) > 0) ? pdMS_TO_TICKS(10) : 1;
+  while (!is_quiesced()) {
+    if (timeout_ms == 0U || (video_now_ms() - start_ms) >= timeout_ms) {
+      return false;
+    }
+    vTaskDelay(step_ticks);
+  }
+  return true;
+}
+
+bool LatterVideoClient::is_quiesced() const noexcept {
+  return worker_quiesced_.load(std::memory_order_acquire);
 }
 
 bool LatterVideoClient::is_active() const noexcept {
@@ -731,7 +826,7 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
       active_url_ == url && target_w_ == max_w && target_h_ == max_h) {
     return;
   }
-  if (active_url_ != url) {
+  if (active_url_ != url || target_w_ != max_w || target_h_ != max_h) {
     has_frame_.store(false, std::memory_order_release);
 #if !defined(USE_ESP32) || defined(LATTER_HOST_TEST)
     host_frame_data_ = nullptr;
@@ -744,6 +839,7 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
   target_h_ = max_h;
   stop_requested_.store(false, std::memory_order_release);
   frame_dirty_.store(false, std::memory_order_release);
+  worker_quiesced_.store(false, std::memory_order_release);
   generation_.fetch_add(1U, std::memory_order_acq_rel);
   state_.store(static_cast<uint8_t>(VideoStreamState::CONNECTING), std::memory_order_release);
 }
@@ -755,6 +851,7 @@ void LatterVideoClient::stop() {
   has_frame_.store(false, std::memory_order_release);
   frame_dirty_.store(false, std::memory_order_release);
   stop_requested_.store(true, std::memory_order_release);
+  worker_quiesced_.store(true, std::memory_order_release);
   generation_.fetch_add(1U, std::memory_order_acq_rel);
   state_.store(static_cast<uint8_t>(VideoStreamState::IDLE), std::memory_order_release);
 #if !defined(USE_ESP32) || defined(LATTER_HOST_TEST)
@@ -764,11 +861,13 @@ void LatterVideoClient::stop() {
 #endif
 }
 
-void LatterVideoClient::poll_release_if_idle() {
-  if (state() == VideoStreamState::IDLE) {
-    has_frame_.store(false, std::memory_order_release);
-    frame_dirty_.store(false, std::memory_order_release);
-  }
+bool LatterVideoClient::stop_and_wait(uint32_t /*timeout_ms*/) noexcept {
+  stop();
+  return true;
+}
+
+bool LatterVideoClient::is_quiesced() const noexcept {
+  return worker_quiesced_.load(std::memory_order_acquire);
 }
 
 bool LatterVideoClient::is_active() const noexcept {

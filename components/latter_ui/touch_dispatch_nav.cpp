@@ -964,6 +964,9 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
   } else if (wid == WidgetId::BACK_BUTTON &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rs.nav.quick_actions_open = false;
+    if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+      rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+    }
     mark_dirty_full();
     rt.schedule_disp();
   }
@@ -991,17 +994,10 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
 
   if (is_cam_notif && rs.cameras.doorbell_live_popup_active) {
     if (nwid == WidgetId::NOTIF_ANSWER_BTN) {
-      if (cam_call_active()) {
+      if (cam_call_active() || cam_listen_active()) {
         intercom_session().stop_call_with_hw(now_ms);
       } else {
-        cam_listen_active() = !cam_listen_active();
-        rs.intercom.cam_action = cam_listen_active() ? "listen_start" : "listen_stop";
-        cam_intercom_status() = cam_listen_active() ? "DOOR AUDIO ON" : "AUDIO MUTED";
-        rs.intercom.cam_status_ms = now_ms;
-        intercom_session().emit_current_cmd();
-        if (!cam_listen_active()) {
-          rt.cmd(UiHostCmd::STOP_DOORBELL_AUDIO);
-        }
+        intercom_session().start_listen(now_ms);
       }
       rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
       mark_dirty_full();
@@ -1010,7 +1006,7 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
     }
     if (nwid == WidgetId::NOTIF_TALK_BTN) {
       if (!cam_call_active()) {
-        intercom_session().start_call(now_ms);
+        intercom_session().start_call_ptt(now_ms);
       }
       rt.cmd(UiHostCmd::START_DOORBELL_PTT);
       rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
@@ -1028,6 +1024,7 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
       rs.cameras.quick_reply_open = true;
       rs.cameras.quick_reply_page = 0;
+      rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
       mark_dirty_full();
       rt.schedule_disp();
       return;

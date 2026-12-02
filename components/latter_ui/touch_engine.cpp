@@ -218,6 +218,9 @@ bool TouchGestureEngine::handle_pin_pad_tap(int tx, int ty, uint32_t now_ms) {
                          wid == WidgetId::BACK_BUTTON)) {
     if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       TouchGestureEngine::scrub_pin_and_pending_(*this, rs, true);
+      if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+        rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+      }
       mark_dirty_full();
       rt_.schedule_disp();
     }
@@ -278,11 +281,15 @@ bool TouchGestureEngine::handle_pin_pad_tap(int tx, int ty, uint32_t now_ms) {
         return true;
       }
       ui::pin_pad_scrub();
+      if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+        rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+      }
       if (target == ui::PinPadTargetKind::AREA_ACTION) {
         rs.area.target_code = pin_str;
         if (!ok_fb.empty()) rs.area.action_feedback = ok_fb;
         if (db_unlock) {
-          cam_intercom_status() = "UNLOCKING...";
+          cam_intercom_status() =
+              (rs.area.target_action == "open_cover") ? "OPENING GARAGE..." : "UNLOCKING...";
           rs.intercom.cam_status_ms = now_ms;
         }
         apply_optimistic_area_entity_dispatch(
@@ -324,9 +331,14 @@ bool TouchGestureEngine::gate_or_dispatch_area_action(const std::string &domain_
   const std::string &pol = area_ctx_state().security_pin_policy;
   if (ui::is_perimeter_action_blocked(pol, domain_or_entity, action, level)) {
     pending_pin_feedback_.clear();
+    const bool was_cam_unlock = pending_doorbell_unlock_ || is_camera_view_active(rs) || rs.alert.active;
     pending_doorbell_unlock_ = false;
     rs.area.action_feedback = "Blocked by Security Policy";
     rs.area.feedback_timer = now_ms;
+    if (was_cam_unlock) {
+      cam_intercom_status() = "Blocked by Security Policy";
+      rs.intercom.cam_status_ms = now_ms;
+    }
     rt_.schedule_disp();
     return false;
   }
@@ -337,6 +349,9 @@ bool TouchGestureEngine::gate_or_dispatch_area_action(const std::string &domain_
     rs.area.action_feedback.clear();
     ui::pin_pad_open(ui::PinPadTargetKind::AREA_ACTION, pin_prompt);
     ui::pin_pad_state().last_activity_ms = (now_ms == 0U) ? 1U : now_ms;
+    if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+      rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+    }
     mark_dirty_full();
     rt_.schedule_disp();
     return false;
@@ -346,7 +361,7 @@ bool TouchGestureEngine::gate_or_dispatch_area_action(const std::string &domain_
     rs.area.action_feedback = std::string(success_feedback);
   }
   if (pending_doorbell_unlock_) {
-    cam_intercom_status() = "UNLOCKING...";
+    cam_intercom_status() = (action == "open_cover") ? "OPENING GARAGE..." : "UNLOCKING...";
     rs.intercom.cam_status_ms = now_ms;
     pending_doorbell_unlock_ = false;
   }
@@ -405,12 +420,11 @@ bool TouchGestureEngine::gate_or_dispatch_doorbell_unlock(uint32_t now_ms) {
     return false;
   }
   rs.area.target_entity_id = cam->unlock_entity;
+  pending_doorbell_unlock_ = true;
   if (!cam->unlock_is_lock()) {
-    pending_doorbell_unlock_ = false;
     return gate_or_dispatch_area_action(
         cam->unlock_entity, "open_cover", 100, "GARAGE DOOR PIN", now_ms, "Opening Garage...");
   }
-  pending_doorbell_unlock_ = true;
   return gate_or_dispatch_area_action(
       cam->unlock_entity, "unlock", 100, "UNLOCK DOOR PIN", now_ms, "Unlocking...");
 }
@@ -1172,6 +1186,9 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     if (gest.start_y >= ly.home_zone_y() && v_dir > 0) {
       commit_swipe();
       rs.nav.quick_actions_open = false;
+      if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+        rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+      }
       mark_dirty_full();
       rt_.schedule_disp();
       return true;
@@ -1199,6 +1216,9 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       frame_hits().hit_test(gest.start_x, gest.start_y, kHitHorizSlider | kHitVertSlider) == nullptr) {
     commit_swipe();
     rs.nav.quick_actions_open = true;
+    if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+      rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+    }
     mark_dirty_full();
     rt_.schedule_disp();
     return true;
@@ -1581,10 +1601,14 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           rt_.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
         }
       };
-      if (rs.cameras.tab == CamerasTab::PINNED && !rs.cameras.hud_active) {
+      const bool hud_vis = is_camera_hud_visible(rs, persisted_prefs());
+      if (rs.cameras.tab == CamerasTab::PINNED && !hud_vis) {
         return true;
       }
-      if (rs.cameras.tab == CamerasTab::SINGLE && !rs.cameras.hud_active) {
+      if (rs.cameras.tab == CamerasTab::SINGLE && !hud_vis) {
+        if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+          intercom_session().stop_call_with_hw(now_ms);
+        }
         rs.cameras.selected_idx = step_wrap(rs.cameras.selected_idx, h_dir, c_total);
         rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
         trigger_swipe_snap_refresh();
@@ -1592,10 +1616,13 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         rt_.schedule_disp();
         return true;
       }
-      if (rs.cameras.tab == CamerasTab::CAROUSEL && !rs.cameras.hud_active) {
+      if (rs.cameras.tab == CamerasTab::CAROUSEL && !hud_vis) {
         int car[MAX_CAMERA_SLOTS]{};
         const int car_cnt = collect_carousel_camera_indices(cams, c_total, car, MAX_CAMERA_SLOTS);
         if (car_cnt > 1) {
+          if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+            intercom_session().stop_call_with_hw(now_ms);
+          }
           rs.cameras.carousel_idx = step_wrap(rs.cameras.carousel_idx, h_dir, car_cnt);
           rs.cameras.carousel_last_advance_ms = now_ms;
           rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
@@ -1604,6 +1631,9 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           rt_.schedule_disp();
           return true;
         }
+      }
+      if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+        intercom_session().stop_call_with_hw(now_ms);
       }
       const int tab_cnt = (pinned_idx >= 0) ? 4 : 3;
       const int next_tab = step_wrap(rs.cameras.tab, h_dir, tab_cnt);

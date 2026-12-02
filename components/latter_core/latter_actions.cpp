@@ -548,7 +548,8 @@ void emit_doorbell_intercom_impl(std::string_view action,
                                  std::string_view camera_entity,
                                  int camera_index,
                                  std::string_view message,
-                                 std::string_view noise_reduction) {
+                                 std::string_view noise_reduction,
+                                 bool resume_listen) {
   const std::string idx_str = std::to_string(std::max(0, camera_index));
   latter_rpc::emit(nullptr, "doorbell_intercom", {
     {"action", action},
@@ -556,6 +557,7 @@ void emit_doorbell_intercom_impl(std::string_view action,
     {"camera_index", idx_str},
     {"message", message},
     {"noise_reduction", noise_reduction},
+    {"resume_listen", "true", resume_listen},
   });
 }
 

@@ -82,12 +82,15 @@ void render_cameras_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
 }
 
 bool can_draw_camera_snapshot(const UiFrameContext &ctx, const CamerasRuntimeState &cams_rt,
-                              const CameraRecord *cam, bool snapshot_mode, bool want_fill) noexcept {
-  if (!snapshot_mode || !ctx.camera_snapshot_art.valid()) return false;
+                              const CameraRecord *cam, bool snapshot_mode, bool want_fill,
+                              bool want_rot90) noexcept {
+  if (!snapshot_mode || !ctx.camera_snapshot_art.valid() || cams_rt.loaded_snapshot_is_grid) {
+    return false;
+  }
   if (!cams_rt.loaded_snapshot_entity.empty()) {
     if (cam != nullptr && cams_rt.loaded_snapshot_entity != cam->entity_id) return false;
     if (cams_rt.loaded_snapshot_fill != want_fill ||
-        cams_rt.loaded_snapshot_rot90 != cams_rt.landscape_mode) {
+        cams_rt.loaded_snapshot_rot90 != want_rot90) {
       return false;
     }
   }
@@ -179,13 +182,24 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     render_page_header(it, ctx.cx, "CAMERAS", ctx.font_small);
   }
 
-  // Blit live 2x2 server-composited MJPEG grid frame (or clean placeholder while connecting)
+  // Blit live 2x2 server-composited MJPEG grid frame (or single-frame grid snapshot in Snapshots mode)
+  const auto &prefs = persisted_prefs();
+  const auto &ac = area_ctx_state();
+  const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
   bool drew_live = false;
-  const uint16_t *v_px = nullptr;
-  int v_w = 0, v_h = 0;
-  if (video_client().acquire_frame(v_px, v_w, v_h)) {
-    drew_live = blit_rgb565_fitted_frame(it, v_px, v_w, v_h, g.frame, /*fill=*/false, false);
-    video_client().release_frame();
+  if (!snapshot_mode) {
+    ScopedVideoFrame frame;
+    if (frame.valid()) {
+      drew_live = blit_rgb565_fitted_frame(it, frame.data(), frame.width(), frame.height(),
+                                           g.frame, /*fill=*/false, false);
+    }
+  }
+  if (!drew_live && snapshot_mode && ctx.camera_snapshot_art.valid() &&
+      rs.cameras.loaded_snapshot_is_grid &&
+      rs.cameras.loaded_snapshot_grid_page == rs.cameras.grid_page) {
+    drew_live = blit_rgb565_fitted_frame(
+        it, ctx.camera_snapshot_art.data, ctx.camera_snapshot_art.width,
+        ctx.camera_snapshot_art.height, g.frame, /*fill=*/false, false);
   }
   if (!drew_live) {
     fill_rect_row_major(it, g.frame.x0, g.frame.y0, g.frame.w, g.frame.h, kChromeGridBg);
@@ -193,7 +207,10 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     const int mid_y = g.frame.y0 + g.frame.h / 2;
     fast_vline(it, mid_x, g.frame.y0, g.frame.h, kChromeGridLine);
     fast_hline(it, g.frame.x0, mid_y, g.frame.w, kChromeGridLine);
-    const char *st_lbl = (video_client().state() == VideoStreamState::ERROR) ? "Stream unavailable" : "Connecting...";
+    const char *st_lbl =
+        snapshot_mode
+            ? (ac.camera_stream_url.empty() ? "Stream unavailable" : "Loading grid...")
+            : ((video_client().state() == VideoStreamState::ERROR) ? "Stream unavailable" : "Connecting...");
     for (int q = 0; q < vis_cnt; ++q) {
       const auto &tr = g.tiles[q];
       ui::draw_icon_camera(it, tr.cx(), tr.cy() - dp_px(8), dp_px(14), ctx.col_slate, false);
@@ -259,14 +276,14 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   bool drew_frame = false;
   const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
   if (!snapshot_mode) {
-    const uint16_t *v_px = nullptr;
-    int v_w = 0, v_h = 0;
-    if (video_client().acquire_frame(v_px, v_w, v_h)) {
-      drew_frame = blit_rgb565_fitted_frame(it, v_px, v_w, v_h, vp, want_fill, want_fill);
-      video_client().release_frame();
+    ScopedVideoFrame frame;
+    if (frame.valid()) {
+      drew_frame = blit_rgb565_fitted_frame(it, frame.data(), frame.width(), frame.height(),
+                                            vp, want_fill, want_fill);
     }
   }
-  if (!drew_frame && can_draw_camera_snapshot(ctx, rs.cameras, cam, snapshot_mode, want_fill)) {
+  if (!drew_frame &&
+      can_draw_camera_snapshot(ctx, rs.cameras, cam, snapshot_mode, want_fill, rs.cameras.landscape_mode)) {
     drew_frame = blit_rgb565_fitted_frame(
         it, ctx.camera_snapshot_art.data, ctx.camera_snapshot_art.width,
         ctx.camera_snapshot_art.height, vp, want_fill, want_fill);
@@ -289,8 +306,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   }
 
   // Configurable auto-hiding HUD (0 = Always On; keep HUD visible while talking/listening)
-  const bool show_hud = rs.cameras.hud_active || (prefs.camera_hud_timeout_ms() == 0U) ||
-                        cam_call_active() || cam_listen_active();
+  const bool show_hud = is_camera_hud_visible(rs, prefs);
   if (!show_hud) {
     frame_hits().add_rect(0, 0, SCREEN_W, SCREEN_H, WidgetId::CAM_VIDEO_TAP, kHitTap);
     return;
@@ -410,14 +426,13 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   bool drew_frame = false;
   const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
   if (!snapshot_mode) {
-    const uint16_t *v_px = nullptr;
-    int v_w = 0, v_h = 0;
-    if (video_client().acquire_frame(v_px, v_w, v_h)) {
-      drew_frame = blit_rgb565_fitted_frame(it, v_px, v_w, v_h, vp, want_fill, want_fill);
-      video_client().release_frame();
+    ScopedVideoFrame frame;
+    if (frame.valid()) {
+      drew_frame = blit_rgb565_fitted_frame(it, frame.data(), frame.width(), frame.height(),
+                                            vp, want_fill, want_fill);
     }
   }
-  if (!drew_frame && can_draw_camera_snapshot(ctx, rs.cameras, cam, snapshot_mode, want_fill)) {
+  if (!drew_frame && can_draw_camera_snapshot(ctx, rs.cameras, cam, snapshot_mode, want_fill, false)) {
     drew_frame = blit_rgb565_fitted_frame(
         it, ctx.camera_snapshot_art.data, ctx.camera_snapshot_art.width,
         ctx.camera_snapshot_art.height, vp, want_fill, want_fill);
@@ -428,7 +443,7 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                                     "Connecting to live feed...", ctx.col_slate);
   }
 
-  const bool show_hud = rs.cameras.hud_active || (prefs.camera_hud_timeout_ms() == 0U);
+  const bool show_hud = is_camera_hud_visible(rs, prefs);
   const bool paused_hidden = rs.cameras.carousel_paused && !show_hud;
 
   // Bare shadowed camera name + thin dwell progress bar (when paused + HUD hidden, append "• Paused" and hide track)

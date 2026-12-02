@@ -374,12 +374,10 @@ int collect_home_activities(
   if (is_doorbell_or_intercom_active() && count < kMaxHomeActivity) {
     const auto &ac = area_ctx_state();
     std::string lbl = "Intercom • Live";
-    if (ac.doorbell_talk_state == "ringing") {
-      lbl = "Doorbell • Ringing";
-    } else if (cam_call_active() || cam_listen_active() ||
-               (!ac.doorbell_talk_state.empty() && ac.doorbell_talk_state != "idle" &&
-                ac.doorbell_talk_state != "off" && ac.doorbell_talk_state != "unavailable" &&
-                ac.doorbell_talk_state != "unknown")) {
+    if (cam_call_active() || cam_listen_active() ||
+        (!ac.doorbell_talk_state.empty() && ac.doorbell_talk_state != "idle" &&
+         ac.doorbell_talk_state != "off" && ac.doorbell_talk_state != "unavailable" &&
+         ac.doorbell_talk_state != "unknown")) {
       lbl = "Doorbell • Live";
     }
     out_items[count++] = {6, 0, true, true, true, lbl};

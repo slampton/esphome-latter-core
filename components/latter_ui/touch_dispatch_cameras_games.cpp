@@ -24,19 +24,17 @@ void leave_home_hub_cameras_if_active(DeviceRuntimeState &rs, const UiTouchRunti
                                       uint32_t now_ms) {
   if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
     intercom_session().stop_call_with_hw(now_ms);
-    if (cam_listen_active()) {
-      cam_listen_active() = false;
-      rs.intercom.cam_action = "listen_stop";
-      intercom_session().emit_current_cmd();
-      rt.cmd(UiHostCmd::STOP_DOORBELL_AUDIO);
-    }
   }
   rs.cameras.quick_reply_open = false;
   rs.cameras.doorbell_live_popup_active = false;
+  rs.cameras.manual_orient_override = false;
   rt.cmd(UiHostCmd::STOP_CAMERA_STREAM);
   rt.cmd(UiHostCmd::RELEASE_CAMERA_ART);
   rs.alert.loaded_camera_url.clear();
   rs.cameras.loaded_snapshot_entity.clear();
+  rs.cameras.loaded_snapshot_is_grid = false;
+  rs.cameras.inflight_snapshot_url.clear();
+  rs.cameras.inflight_snapshot_entity.clear();
   rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
 }
 
@@ -300,12 +298,19 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
   const int pinned_idx = find_pinned_camera_index(cams, c_total);
   const bool snap_only = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
 
+  auto stop_active_audio_on_switch = [&]() {
+    if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+      intercom_session().stop_call_with_hw(now_rel);
+    }
+  };
+
   auto trigger_cam_refresh = [&]() {
     rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
     if (snap_only) {
       rt_.cmd(UiHostCmd::RELEASE_CAMERA_ART);
       rs.alert.loaded_camera_url.clear();
       rs.cameras.loaded_snapshot_entity.clear();
+      rs.cameras.loaded_snapshot_is_grid = false;
       cam_error_backoff_until_ms() = 0;
       last_cam_live_fetch_ms() = now_rel;
       rt_.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
@@ -342,6 +347,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
         cam_intercom_status() = "REPLY SENT";
         rs.intercom.cam_status_ms = now_rel;
         intercom_session().emit_current_cmd();
+        rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
         mark_dirty_full();
         rt_.schedule_disp();
       }
@@ -350,6 +356,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
       rs.cameras.quick_reply_open = false;
       rs.cameras.hud_active = true;
       rs.cameras.hud_timer = now_rel;
+      rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
       mark_dirty_full();
       gate_or_dispatch_doorbell_unlock(now_rel);
     }
@@ -357,6 +364,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
              handle_mode_bar_tap(wid, hit, now_rel, PageId::CAMERAS,
                                  (pinned_idx >= 0) ? 4 : 3, rs.cameras.tab, nullptr, rt_,
                                  [&](int target_tab) {
+                                   stop_active_audio_on_switch();
                                    rs.cameras.tab = target_tab;
                                    rs.cameras.hud_active = true;
                                    rs.cameras.hud_timer = now_rel;
@@ -369,6 +377,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
   } else if (rs.cameras.tab == CamerasTab::GRID && c_total > 1) {
     if (wid >= WidgetId::CAM_GRID_TILE_BASE && wid < WidgetId::CAM_GRID_TILE_BASE + 4 &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      stop_active_audio_on_switch();
       rs.cameras.selected_idx = std::clamp(static_cast<int>(hit->param), 0, c_total - 1);
       rs.cameras.tab = CamerasTab::SINGLE;
       rs.cameras.hud_active = true;
@@ -406,6 +415,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
       rt_.schedule_disp();
     } else if ((wid == WidgetId::CAM_PREV_BTN || wid == WidgetId::CAM_NEXT_BTN) && car_cnt > 1 &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+      stop_active_audio_on_switch();
       rs.cameras.carousel_idx = step_wrap(
           rs.cameras.carousel_idx, (wid == WidgetId::CAM_NEXT_BTN) ? 1 : -1, car_cnt);
       rs.cameras.carousel_last_advance_ms = now_rel;
@@ -424,6 +434,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
     } else if ((wid == WidgetId::CAM_PREV_BTN || wid == WidgetId::CAM_NEXT_BTN) &&
                rs.cameras.tab != CamerasTab::PINNED && c_total > 1 &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+      stop_active_audio_on_switch();
       rs.cameras.selected_idx = step_wrap(
           rs.cameras.selected_idx, (wid == WidgetId::CAM_NEXT_BTN) ? 1 : -1, c_total);
       rs.cameras.hud_timer = now_rel;
@@ -433,6 +444,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
     } else if (wid == WidgetId::CAM_ORIENT_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.landscape_mode = !rs.cameras.landscape_mode;
+      rs.cameras.manual_orient_override = true;
       cam_intercom_status() = rs.cameras.landscape_mode ? "90\xC2\xB0 LANDSCAPE" : "PORTRAIT VIEW";
       rs.intercom.cam_status_ms = now_rel;
       rs.cameras.hud_timer = now_rel;
@@ -442,17 +454,10 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
     } else if (wid == WidgetId::CAM_LISTEN_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.hud_timer = now_rel;
-      if (cam_call_active()) {
+      if (cam_call_active() || cam_listen_active()) {
         intercom_session().stop_call_with_hw(now_rel);
       } else {
-        cam_listen_active() = !cam_listen_active();
-        rs.intercom.cam_action = cam_listen_active() ? "listen_start" : "listen_stop";
-        cam_intercom_status() = cam_listen_active() ? "DOOR AUDIO ON" : "AUDIO MUTED";
-        rs.intercom.cam_status_ms = now_rel;
-        intercom_session().emit_current_cmd();
-        if (!cam_listen_active()) {
-          rt_.cmd(UiHostCmd::STOP_DOORBELL_AUDIO);
-        }
+        intercom_session().start_listen(now_rel);
       }
       rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
       mark_dirty_full();
@@ -461,7 +466,8 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.hud_timer = now_rel;
       if (!cam_call_active()) {
-        intercom_session().start_call(now_rel);
+        intercom_session().start_call_ptt(now_rel);
+        rt_.cmd(UiHostCmd::START_DOORBELL_PTT);
         rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
         mark_dirty_full();
         rt_.schedule_disp();
@@ -480,6 +486,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.quick_reply_open = true;
       rs.cameras.quick_reply_page = 0;
+      rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
       mark_dirty_full();
       rt_.schedule_disp();
     } else if (wid == WidgetId::CAM_UNLOCK_BTN &&

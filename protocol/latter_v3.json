@@ -2031,7 +2031,8 @@
         "camera_entity",
         "camera_index",
         "message",
-        "noise_reduction"
+        "noise_reduction",
+        "resume_listen"
       ]
     },
     "save_custom_color": {

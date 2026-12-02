@@ -172,6 +172,14 @@ def _check_cpp_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
             "(false on ESP32-S3 + PSRAM under ESP-IDF -mdisable-hardware-atomics; "
             "assert sizeof(...) <= 4 instead)"
         )
+    if re.search(r'"hangup"', clean_cpp):
+        failures.append(
+            f"[PHANTOM RPC] {rel} references retired 'hangup' doorbell action (use 'listen_stop')"
+        )
+    if rel == "include/ui_gfx.h" and re.search(r"#\s*if\s+!?\s*LATTER_CHIP_P4\b", clean_cpp):
+        failures.append(
+            f"[CAPABILITY TRAIT] {rel} branches PSRAM budgeting on LATTER_CHIP_P4 (use LATTER_PSRAM_MB < 16)"
+        )
 
 
 def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
@@ -202,6 +210,10 @@ def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
             failures.append(
                 f"[DANGLING HA SENSOR] {rel} subscribes {sec} via platform: homeassistant (use Protocol v3)"
             )
+    if rel == "modules/timers_and_fetchers.yaml" and re.search(r"#\s*if\s+!?\s*LATTER_CHIP_P4\b", yclean):
+        failures.append(
+            f"[CAPABILITY TRAIT] {rel} branches PSRAM budgeting on LATTER_CHIP_P4 (use LATTER_PSRAM_MB < 16)"
+        )
 
 
 def verify_terminology_and_yaml_globals(failures: list[str]) -> None:

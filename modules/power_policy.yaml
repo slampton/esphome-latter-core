@@ -346,7 +346,8 @@ script:
               rs.nav.ota_in_progress || audio_busy || va_busy || rs.audio.va_running() || rs.voice.tts_received ||
               latter_core::radio_boost_active(now_p) || (rs.nav.active_game > 0) ||
               rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active ||
-              latter_core::cam_call_active() || latter_core::cam_listen_active();
+              latter_core::cam_call_active() || latter_core::cam_listen_active() ||
+              !latter_core::video_client().is_quiesced();
           // PWR key and action button always wake; touch only where a screen-off tap wakes on battery;
           // IMU INT1 while hardware Wake-on-Motion is armed.
           uint32_t wake_mask = latter_core::pm_wake_bit(latter_core::PM_WAKE_PWR_KEY) |

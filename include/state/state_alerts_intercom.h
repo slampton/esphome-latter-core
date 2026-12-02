@@ -41,7 +41,8 @@ struct IntercomRuntimeState {
   std::string cam_action = "listen_start";
   std::string cam_message = "Please leave it at the door.";
   std::string cam_noise_reduction = "strong";
-  std::string cam_code = "";
+  std::string active_audio_cam_entity = "";
+  bool cam_resume_listen = false;
   uint32_t cam_status_ms = 0;
   bool broadcast_dictation_active = false;
   bool cam_call_active = false;
@@ -66,10 +67,21 @@ struct CamerasRuntimeState {
   uint32_t hud_timer = 0;
   bool quick_reply_open = false;
   bool landscape_mode = false;
+  bool manual_orient_override = false;
+  bool has_imu_orient = false;
+  bool last_imu_landscape = false;
   bool doorbell_live_popup_active = false;
+  std::string inflight_snapshot_url{};
+  std::string inflight_snapshot_entity{};
+  bool inflight_snapshot_fill = false;
+  bool inflight_snapshot_rot90 = false;
+  bool inflight_snapshot_is_grid = false;
+  int inflight_snapshot_grid_page = 0;
   std::string loaded_snapshot_entity{};
   bool loaded_snapshot_fill = false;
   bool loaded_snapshot_rot90 = false;
+  bool loaded_snapshot_is_grid = false;
+  int loaded_snapshot_grid_page = 0;
   int video_y0 = 0;
   int video_y1 = LATTER_SCREEN_H - 1;
   uint32_t last_stream_sync_ms = 0;
@@ -423,6 +435,17 @@ inline std::string build_camera_grid_stream_url(std::string_view base_stream_url
   append_kv("fps", std::to_string(fps));
   append_kv("fit", fill ? "fill" : "contain");
   return base;
+}
+
+inline std::string build_camera_grid_snapshot_url(std::string_view base_stream_url,
+                                                  const std::string *entities, int count,
+                                                  uint16_t w, uint16_t h, bool fill,
+                                                  uint32_t ts_ms) {
+  std::string url = build_camera_grid_stream_url(base_stream_url, entities, count, w, h, 1U, fill);
+  if (url.empty()) return "";
+  url.append("&single_frame=1&v=");
+  url.append(std::to_string(ts_ms));
+  return url;
 }
 
 inline std::string build_camera_snapshot_url(std::string_view base_snap_url,

@@ -25,19 +25,33 @@ std::string extract_multipart_boundary(std::string_view input) {
     }
   }
   if (found_pos != std::string_view::npos) {
-    sv = sv.substr(found_pos);
-    const size_t semi = sv.find(';');
-    if (semi != std::string_view::npos) {
-      sv = sv.substr(0, semi);
+    sv = video_trim_sv(sv.substr(found_pos));
+    if (!sv.empty() && (sv.front() == '"' || sv.front() == '\'')) {
+      const char quote = sv.front();
+      const size_t close_q = sv.find(quote, 1U);
+      if (close_q != std::string_view::npos) {
+        sv = sv.substr(1U, close_q - 1U);
+      } else {
+        sv.remove_prefix(1U);
+      }
+    } else {
+      const size_t semi = sv.find(';');
+      if (semi != std::string_view::npos) {
+        sv = sv.substr(0, semi);
+      }
     }
     sv = video_trim_sv(sv);
+  } else {
+    if (video_ascii_istarts_with(sv, "multipart/") || sv.find('/') != std::string_view::npos) {
+      return {};
+    }
+    if (sv.size() >= 2 && ((sv.front() == '"' && sv.back() == '"') || (sv.front() == '\'' && sv.back() == '\''))) {
+      sv.remove_prefix(1);
+      sv.remove_suffix(1);
+      sv = video_trim_sv(sv);
+    }
   }
 
-  if (sv.size() >= 2 && ((sv.front() == '"' && sv.back() == '"') || (sv.front() == '\'' && sv.back() == '\''))) {
-    sv.remove_prefix(1);
-    sv.remove_suffix(1);
-    sv = video_trim_sv(sv);
-  }
   if (sv.size() >= 2 && sv[0] == '-' && sv[1] == '-') {
     sv.remove_prefix(2);
   }
@@ -72,6 +86,9 @@ void MjpegFrameParser::reset() noexcept {
   skip_remaining_ = 0U;
   frame_len_ = 0U;
   prev_byte_ = 0U;
+  jpeg_phase_ = JpegScanPhase::MARKER_PREFIX;
+  jpeg_seg_rem_ = 0U;
+  jpeg_after_seg_is_entropy_ = false;
 }
 
 void MjpegFrameParser::reset_stats() noexcept {
@@ -116,11 +133,22 @@ void MjpegFrameParser::parse_part_header_line() noexcept {
   if (!video_ascii_istarts_with(line, kCl)) return;
   std::string_view val = video_trim_sv(line.substr(kCl.size()));
   if (val.empty()) return;
+  const int64_t max_skip_cl = static_cast<int64_t>(max_frame_bytes_) * 4LL;
   int64_t parsed = 0;
   for (char ch : val) {
-    if (ch < '0' || ch > '9') return;
-    if (parsed > 100000000LL) return;
+    if (ch < '0' || ch > '9') {
+      part_content_length_ = -2;
+      return;
+    }
+    if (parsed > (max_skip_cl / 10LL) + 1LL) {
+      part_content_length_ = -2;
+      return;
+    }
     parsed = parsed * 10LL + static_cast<int64_t>(ch - '0');
+    if (parsed > max_skip_cl) {
+      part_content_length_ = -2;
+      return;
+    }
   }
   part_content_length_ = parsed;
 }
@@ -187,7 +215,7 @@ size_t MjpegFrameParser::feed_impl_(const uint8_t *data, size_t len, FrameCallba
                 expected_len_ = cl;
                 state_ = State::READ_BODY_LEN;
               }
-            } else if (part_content_length_ == 0) {
+            } else if (part_content_length_ == 0 || part_content_length_ == -2) {
               ++frames_corrupt_;
               enter_seek_or_soi();
             } else {
@@ -252,6 +280,9 @@ size_t MjpegFrameParser::feed_impl_(const uint8_t *data, size_t len, FrameCallba
           prev_byte_ = 0xD8U;
           line_len_ = 0U;
           line_overflow_ = false;
+          jpeg_phase_ = JpegScanPhase::MARKER_PREFIX;
+          jpeg_seg_rem_ = 0U;
+          jpeg_after_seg_is_entropy_ = false;
           state_ = State::SCAN_EOI;
           break;
         }
@@ -284,7 +315,59 @@ size_t MjpegFrameParser::feed_impl_(const uint8_t *data, size_t len, FrameCallba
         const uint8_t b = data[pos++];
         if (frame_len_ < max_frame_bytes_) {
           buf[frame_len_++] = b;
-          if (prev_byte_ == 0xFFU && b == 0xD9U) {
+          bool frame_done = false;
+          switch (jpeg_phase_) {
+            case JpegScanPhase::MARKER_PREFIX:
+              if (b == 0xFFU) {
+                jpeg_phase_ = JpegScanPhase::MARKER_CODE;
+              } else {
+                jpeg_phase_ = JpegScanPhase::ENTROPY_DATA;
+              }
+              break;
+            case JpegScanPhase::MARKER_CODE:
+              if (b == 0xFFU) {
+                // Fill byte before marker code
+              } else if (b == 0xD9U) {
+                frame_done = true;
+              } else if (b == 0x00U || b == 0x01U || (b >= 0xD0U && b <= 0xD8U)) {
+                jpeg_phase_ = JpegScanPhase::MARKER_PREFIX;
+              } else {
+                jpeg_after_seg_is_entropy_ = (b == 0xDAU);
+                jpeg_phase_ = JpegScanPhase::SEG_LEN_HI;
+              }
+              break;
+            case JpegScanPhase::SEG_LEN_HI:
+              jpeg_seg_rem_ = static_cast<size_t>(b) << 8;
+              jpeg_phase_ = JpegScanPhase::SEG_LEN_LO;
+              break;
+            case JpegScanPhase::SEG_LEN_LO:
+              jpeg_seg_rem_ |= static_cast<size_t>(b);
+              if (jpeg_seg_rem_ < 2U) {
+                jpeg_phase_ = JpegScanPhase::ENTROPY_DATA;
+              } else {
+                jpeg_seg_rem_ -= 2U;
+                if (jpeg_seg_rem_ == 0U) {
+                  jpeg_phase_ = jpeg_after_seg_is_entropy_ ? JpegScanPhase::ENTROPY_DATA
+                                                           : JpegScanPhase::MARKER_PREFIX;
+                } else {
+                  jpeg_phase_ = JpegScanPhase::SEG_PAYLOAD;
+                }
+              }
+              break;
+            case JpegScanPhase::SEG_PAYLOAD:
+              if (jpeg_seg_rem_ > 0U) --jpeg_seg_rem_;
+              if (jpeg_seg_rem_ == 0U) {
+                jpeg_phase_ = jpeg_after_seg_is_entropy_ ? JpegScanPhase::ENTROPY_DATA
+                                                         : JpegScanPhase::MARKER_PREFIX;
+              }
+              break;
+            case JpegScanPhase::ENTROPY_DATA:
+              if (prev_byte_ == 0xFFU && b == 0xD9U) {
+                frame_done = true;
+              }
+              break;
+          }
+          if (frame_done) {
             ++frames_parsed_;
             ++delivered;
             cb(cb_ctx, static_cast<const uint8_t *>(buf), frame_len_);

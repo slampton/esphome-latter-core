@@ -942,7 +942,7 @@ void evict_heavy_psram_caches() noexcept;
 void evict_registered_psram_caches() noexcept;
 
 inline void prepare_online_art_psram_if_cold(bool already_loaded) noexcept {
-#if !LATTER_CHIP_P4
+#if LATTER_PSRAM_MB < 16
   if (!already_loaded) {
     art_canvas_drop_all();
     evict_registered_psram_caches();
@@ -953,7 +953,7 @@ inline void prepare_online_art_psram_if_cold(bool already_loaded) noexcept {
 }
 
 inline void trim_psram_for_va_session() noexcept {
-#if !LATTER_CHIP_P4
+#if LATTER_PSRAM_MB < 16
   if (psram_headroom_below(900U * 1024U, 512U * 1024U)) {
     art_canvas_trim_to_one();
   }

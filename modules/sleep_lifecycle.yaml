@@ -154,9 +154,11 @@ script:
             latter_core::intercom_session().stop_call_with_hw(now_off_ms);
           }
           latter_core::video_client().stop();
-          id(release_screensaver_photo_art).execute();
-
-          rs.audio.sync_audio_hw_now(latter_core::kHwHintNone);
+      - script.execute:
+          id: stop_and_release_all_fetchers
+          keep_wallpaper: true
+      - lambda: |-
+          latter_core::runtime_state().audio.sync_audio_hw_now(latter_core::kHwHintNone);
           id(apply_power_policy).execute();
 
   - id: wake_to_active_state
@@ -253,9 +255,12 @@ script:
           rs.nav.hibernate_countdown_val = countdown_sec;
           rs.nav.is_hibernating = true;
           rs.nav.active_game = 0;
-          latter_core::video_client().stop();
-          id(release_screensaver_photo_art).execute();
-          rs.audio.prepare_hibernate_audio();
+          (void)latter_core::video_client().stop_and_wait(2000U);
+      - script.execute:
+          id: stop_and_release_all_fetchers
+          keep_wallpaper: false
+      - lambda: |-
+          latter_core::runtime_state().audio.prepare_hibernate_audio();
       - script.execute: sync_display_brightness
       - if:
           condition:

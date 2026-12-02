@@ -50,7 +50,7 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026120101L;
+            constexpr long LATTER_YAML_REV = 2026120102L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
@@ -576,18 +576,17 @@ script:
     then:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
+          rs.nav.ota_in_progress = true;
           latter_core::reset_transient_display_ui_state(rs);
           latter_ui::ui::pin_pad_scrub();
-          latter_core::video_client().stop();
-          latter_ui::release_art(id(remote_album_art));
-          latter_ui::release_art(id(home_wallpaper_art));
-          id(release_screensaver_photo_art).execute();
-          latter_ui::release_art(id(camera_snapshot_art));
+          (void)latter_core::video_client().stop_and_wait(2000U);
+      - script.execute:
+          id: stop_and_release_all_fetchers
+          keep_wallpaper: false
+      - lambda: |-
+          auto &rs = latter_core::runtime_state();
           latter_ui::art_canvas_drop_all();
           latter_ui::evict_registered_psram_caches();
-          rs.music.loaded_art_url = "";
-          rs.music.loaded_wallpaper_url = "";
-          rs.alert.loaded_camera_url = "";
           latter_core::flush_persisted_prefs_if_dirty();
           latter_core::save_hibernate_snapshot();
           latter_core::handle_ota_begin(&id(disp1), rs);

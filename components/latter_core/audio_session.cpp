@@ -323,7 +323,8 @@ AudioPathArbitrator &audio_arbitrator() noexcept {
 // ==============================================================================
 
 void IntercomSessionController::reset() noexcept {
-  latter_rpc::secure_zero_string(runtime_state().intercom.cam_code);
+  runtime_state().intercom.active_audio_cam_entity.clear();
+  runtime_state().intercom.cam_resume_listen = false;
   const HostStopHwFn saved_stop = host_stop_hw_;
   *this = IntercomSessionController{};
   host_stop_hw_ = saved_stop;
@@ -333,18 +334,45 @@ void IntercomSessionController::emit_current_cmd() {
   auto &rs = runtime_state();
   auto &ic = rs.intercom;
   const auto &ac = area_ctx_state();
-  const std::string cam_ent =
+  const std::string fallback_ent =
       (rs.alert.active && !rs.alert.camera_entity.empty())
           ? rs.alert.camera_entity
           : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
+  const std::string &cam_ent =
+      (!ic.active_audio_cam_entity.empty() && ic.cam_action != "quick_reply")
+          ? ic.active_audio_cam_entity
+          : fallback_ent;
+  const bool resume_flag = ic.cam_resume_listen;
+  ic.cam_resume_listen = false;
   latter_core::emit_doorbell_intercom(
-      ic.cam_action, cam_ent, cam_carousel_idx(),
-      ic.cam_message, ic.cam_noise_reduction);
-  latter_rpc::secure_zero_string(ic.cam_code);
+      ic.cam_action, cam_ent, rs.cameras.selected_idx,
+      ic.cam_message, ic.cam_noise_reduction, resume_flag);
+}
+
+void IntercomSessionController::start_listen(uint32_t now_ms) {
+  auto &rs = runtime_state();
+  auto &ic = rs.intercom;
+  const auto &ac = area_ctx_state();
+  ic.active_audio_cam_entity =
+      (rs.alert.active && !rs.alert.camera_entity.empty())
+          ? rs.alert.camera_entity
+          : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
+  phase_ = IntercomPhase::LiveListenOnly;
+  cam_listen_active() = true;
+  cam_intercom_status() = "DOOR AUDIO ON";
+  ic.cam_status_ms = now_ms;
+  ic.cam_action = "listen_start";
+  emit_current_cmd();
 }
 
 void IntercomSessionController::start_call(uint32_t now_ms) {
-  auto &ic = runtime_state().intercom;
+  auto &rs = runtime_state();
+  auto &ic = rs.intercom;
+  const auto &ac = area_ctx_state();
+  ic.active_audio_cam_entity =
+      (rs.alert.active && !rs.alert.camera_entity.empty())
+          ? rs.alert.camera_entity
+          : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
   phase_ = IntercomPhase::TwoWayListening;
   cam_call_active() = true;
   cam_listen_active() = true;
@@ -353,6 +381,23 @@ void IntercomSessionController::start_call(uint32_t now_ms) {
   ic.cam_status_ms = now_ms;
   ic.cam_action = "listen_start";
   emit_current_cmd();
+}
+
+void IntercomSessionController::start_call_ptt(uint32_t now_ms) {
+  auto &rs = runtime_state();
+  auto &ic = rs.intercom;
+  const auto &ac = area_ctx_state();
+  ic.active_audio_cam_entity =
+      (rs.alert.active && !rs.alert.camera_entity.empty())
+          ? rs.alert.camera_entity
+          : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
+  phase_ = IntercomPhase::TwoWayPttTx;
+  cam_call_active() = true;
+  cam_listen_active() = false;
+  cam_intercom_ptt_active() = true;
+  cam_intercom_status() = "CALL \xE2\x80\xA2 SPEAK NOW";
+  ic.cam_status_ms = now_ms;
+  ic.cam_resume_listen = false;
 }
 
 void IntercomSessionController::stop_call(uint32_t now_ms) {
@@ -366,7 +411,9 @@ void IntercomSessionController::stop_call(uint32_t now_ms) {
   cam_intercom_status() = "CALL ENDED";
   rs.intercom.cam_status_ms = now_ms;
   rs.intercom.cam_action = "listen_stop";
+  rs.intercom.cam_resume_listen = false;
   emit_current_cmd();
+  rs.intercom.active_audio_cam_entity.clear();
   audio_arbitrator().arm_media_idle_debounce(now_ms);
 }
 
@@ -422,9 +469,14 @@ bool IntercomSessionController::finish_ptt_stt(std::string_view stt_text, uint32
     return false;
   }
   cam_intercom_ptt_active() = false;
-  phase_ = cam_call_active() ? IntercomPhase::TwoWayListening : IntercomPhase::Idle;
+  const bool should_resume = cam_call_active();
+  phase_ = should_resume ? IntercomPhase::TwoWayListening : IntercomPhase::Idle;
+  if (should_resume) {
+    cam_listen_active() = true;
+  }
   rs.intercom.cam_action = "talk_message";
   rs.intercom.cam_message.assign(stt_text.data(), stt_text.size());
+  rs.intercom.cam_resume_listen = should_resume;
   cam_intercom_status() = "SENT TO DOORBELL";
   rs.intercom.cam_status_ms = now_ms;
   emit_current_cmd();

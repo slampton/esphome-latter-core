@@ -765,14 +765,14 @@ int resolve_active_remote_slot(int active_slot) {
 
 std::string resolve_active_carousel_camera_id(const std::string &cameras_summary,
                                               const std::string &fallback_cam_url) {
-  const auto &rs = runtime_state();
+  auto &rs = runtime_state();
   if (rs.alert.active && !rs.alert.camera_entity.empty()) {
     return rs.alert.camera_entity;
   }
   CameraRecord *cams = camera_records_scratch();
   const int cnt = parse_cameras_records(cameras_summary, cams, MAX_CAMERA_SLOTS);
   if (cnt > 0) {
-    int idx = cam_carousel_idx();
+    int idx = rs.cameras.selected_idx;
     if (rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::PINNED) {
       const int pidx = find_pinned_camera_index(cams, cnt);
       if (pidx >= 0) idx = pidx;
@@ -782,7 +782,7 @@ std::string resolve_active_carousel_camera_id(const std::string &cameras_summary
       if (cc > 0) idx = car[std::clamp(rs.cameras.carousel_idx, 0, cc - 1)];
     }
     if (idx < 0 || idx >= cnt) {
-      cam_carousel_idx() = 0;
+      rs.cameras.selected_idx = 0;
       idx = 0;
     }
     return cams[idx].entity_id;
@@ -804,8 +804,9 @@ std::string build_carousel_camera_url(const std::string &base_cam_url,
   if (base_cam_url.empty()) return "";
   const auto &rs = runtime_state();
   const std::string ent = resolve_active_carousel_camera_id(cameras_summary, base_cam_url);
+  const bool eff_rot90 = (rs.cameras.tab == CamerasTab::CAROUSEL) ? false : cam_landscape_mode();
   return build_camera_snapshot_url(
-      base_cam_url, ent, rs.cameras.effective_fill(persisted_prefs()), cam_landscape_mode(), now_ms);
+      base_cam_url, ent, rs.cameras.effective_fill(persisted_prefs()), eff_rot90, now_ms);
 }
 
 bool dispatch_v3_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms) {

@@ -62,11 +62,12 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     }
 
     bool drew_live = false;
-    const uint16_t *v_px = nullptr;
-    int v_w = 0, v_h = 0;
-    if (video_client().acquire_frame(v_px, v_w, v_h)) {
-      drew_live = blit_rgb565_fitted_frame(it, v_px, v_w, v_h, vp, /*fill=*/false, false);
-      video_client().release_frame();
+    {
+      ScopedVideoFrame frame;
+      if (frame.valid()) {
+        drew_live = blit_rgb565_fitted_frame(it, frame.data(), frame.width(), frame.height(),
+                                             vp, /*fill=*/false, false);
+      }
     }
     if (!drew_live && has_cam_url && st.notif_camera_url == st.current_loaded_camera_url &&
         ctx.camera_snapshot_art.valid()) {
@@ -83,6 +84,10 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
 
     // Top title over live video (D-060 / D-070 canonical font_small col_white header)
     render_page_header(it, cx, fit_title, ctx.font_small);
+    if (!rs.intercom.cam_intercom_status.empty() && rs.intercom.cam_status_ms > 0U &&
+        (now_ms - rs.intercom.cam_status_ms < 3200U)) {
+      render_sub_header(it, cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.theme_secondary);
+    }
 
     // Live PTT talk banner keeps video 100% visible during talk!
     if (rs.voice.intercom_turn) {

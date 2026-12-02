@@ -1317,21 +1317,24 @@ void reset_flight_recorder_window(uint32_t now_ms) noexcept {
 // ==============================================================================
 
 CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
-                                                                 bool touch_active) {
+                                                                 bool touch_active,
+                                                                 bool pin_pad_open) {
   CameraSupervisorActions act{};
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto &ac = area_ctx_state();
   const bool cam_active_now = is_camera_view_active(rs);
   const bool live_popup_now = rs.alert.active && rs.cameras.doorbell_live_popup_active;
+  const bool stream_vis_now = is_camera_stream_visible(rs, pin_pad_open);
+
+  if (!stream_vis_now && video_client().is_active()) {
+    act.stop_video = true;
+  }
+
   const bool screen_ok = (rs.nav.display_power_state == 0) && !rs.nav.is_hibernating &&
                          !rs.nav.ota_in_progress && !rs.alarms.ringing &&
                          !rs.timers.ringing && !rs.alarms.find_my_active;
-
   if (!screen_ok || (!cam_active_now && !live_popup_now)) {
-    if (video_client().is_active()) {
-      act.stop_video = true;
-    }
     return act;
   }
 
@@ -1366,7 +1369,8 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
 
     // Automatic Carousel dwell rotation
     if (rs.cameras.tab == CamerasTab::CAROUSEL &&
-        !rs.cameras.carousel_paused && !rs.cameras.quick_reply_open) {
+        !rs.cameras.carousel_paused && !rs.cameras.quick_reply_open &&
+        !pin_pad_open && !rs.nav.quick_actions_open && !rs.nav.shortcut_confirm.open) {
       CameraRecord cams[MAX_CAMERA_SLOTS]{};
       const int c_cnt = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
       int car_idx[MAX_CAMERA_SLOTS]{};
@@ -1386,7 +1390,7 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
       }
     }
 
-    // IMU landscape auto-rotate on non-square rectangular panels
+    // IMU landscape auto-rotate on non-square rectangular panels (respects manual 90° override until gravity crosses)
     if constexpr (!LATTER_ROUND_DISPLAY && LATTER_HAS_IMU && (LATTER_SCREEN_W != LATTER_SCREEN_H)) {
       if ((rs.cameras.tab == CamerasTab::SINGLE || rs.cameras.tab == CamerasTab::PINNED) &&
           !rs.cameras.quick_reply_open) {
@@ -1395,16 +1399,24 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
         if (!std::isnan(ax) && !std::isnan(ay) && (std::abs(ax) > 0.15f || std::abs(ay) > 0.15f)) {
           const bool want_land = (std::abs(ax) > 0.68f && std::abs(ay) < 0.42f);
           const bool want_port = (std::abs(ay) > 0.68f && std::abs(ax) < 0.42f);
-          if ((want_land && !rs.cameras.landscape_mode) ||
-              (want_port && rs.cameras.landscape_mode)) {
-            rs.cameras.landscape_mode = want_land;
-            act.sync_stream = true;
-            if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
-              act.release_snapshot_art = true;
-              act.fetch_snapshot = true;
+          if (want_land || want_port) {
+            const bool imu_land = want_land;
+            const bool crossed = !rs.cameras.has_imu_orient || (imu_land != rs.cameras.last_imu_landscape);
+            rs.cameras.has_imu_orient = true;
+            rs.cameras.last_imu_landscape = imu_land;
+            if (crossed && rs.cameras.manual_orient_override) {
+              rs.cameras.manual_orient_override = false;
             }
-            act.mark_dirty_full = true;
-            act.schedule_disp = true;
+            if (!rs.cameras.manual_orient_override && (imu_land != rs.cameras.landscape_mode)) {
+              rs.cameras.landscape_mode = imu_land;
+              act.sync_stream = true;
+              if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
+                act.release_snapshot_art = true;
+                act.fetch_snapshot = true;
+              }
+              act.mark_dirty_full = true;
+              act.schedule_disp = true;
+            }
           }
         }
       }
@@ -1412,11 +1424,11 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
 
     // Keep live video stream synced (or fall back to paced snapshots ONLY in Snapshots mode)
     const bool snap_only = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
-    if (!snap_only && !rs.cameras.quick_reply_open) {
+    if (!snap_only && stream_vis_now) {
       if (!video_client().is_active() && (now_ms - rs.cameras.last_stream_sync_ms >= 1000U)) {
         act.sync_stream = true;
       }
-    } else if (snap_only && !rs.cameras.quick_reply_open) {
+    } else if (snap_only && stream_vis_now) {
 #if LATTER_HAS_HW_JPEG
       constexpr uint32_t kCamRefreshMs = 500U;
 #else
@@ -1433,7 +1445,7 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
         act.fetch_snapshot = true;
       }
     }
-  } else if (live_popup_now && !video_client().is_active() &&
+  } else if (live_popup_now && stream_vis_now && !video_client().is_active() &&
              (now_ms - rs.cameras.last_stream_sync_ms >= 1000U)) {
     act.sync_stream = true;
   }

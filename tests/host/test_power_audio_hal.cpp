@@ -588,7 +588,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026120101L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026120102L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1513,7 +1513,7 @@ void test_audio_path_and_intercom_arbitrator() {
   auto &ic = intercom_session();
   ic.reset();
   area_ctx_state().cameras_summary = "camera.front_door|Front Door|porch|0|";
-  cam_carousel_idx() = 0;
+  runtime_state().cameras.selected_idx = 0;
   ic.start_call(20000U);
   LATTER_CHECK(ic.phase() == IntercomPhase::TwoWayListening && cam_call_active());
   LATTER_CHECK(ic.begin_ptt(20200U, true));
@@ -1924,6 +1924,177 @@ void test_compiled_camera_and_power_supervisors() {
   }
 }
 
+void test_wave6_video_fetchers_and_intercom() {
+  using namespace latter_core;
+  using namespace latter_ui;
+  reset_runtime_state();
+
+  // 1. F4: MjpegFrameParser boundary extraction edge cases
+  LATTER_CHECK(extract_multipart_boundary("multipart/x-mixed-replace").empty());
+  LATTER_CHECK(extract_multipart_boundary("multipart/x-mixed-replace; boundary=\"frame;v=1\"").compare("frame;v=1") == 0);
+  LATTER_CHECK(extract_multipart_boundary("multipart/x-mixed-replace; boundary=--mybound; charset=utf-8") == "mybound");
+  LATTER_CHECK(extract_multipart_boundary("--rawbound") == "rawbound");
+
+  // 2. F4: Oversized Content-Length (> 4x max_frame_bytes) rejected immediately as corrupt (no 1 GB skip stall)
+  {
+    MjpegFrameParser parser(1024U);
+    parser.set_boundary("multipart/x-mixed-replace; boundary=frame");
+    std::vector<size_t> got;
+    const std::string bad_part =
+        "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 99999999\r\n\r\n"
+        "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 6\r\n\r\n"
+        "\xFF\xD8\x11\x22\xFF\xD9\r\n";
+    parser.feed(reinterpret_cast<const uint8_t *>(bad_part.data()), bad_part.size(),
+                [&](const uint8_t *, size_t n) { got.push_back(n); });
+    LATTER_CHECK(parser.frames_corrupt() == 1U);
+    LATTER_CHECK(got.size() == 1U && got[0] == 6U);
+  }
+
+  // 3. F4: Headerless SCAN_EOI skips embedded EXIF APP1 thumbnail FF D9 before SOS (0xFF 0xDA)
+  {
+    MjpegFrameParser parser(1024U);
+    parser.set_boundary("");
+    const uint8_t jpeg_with_exif[] = {
+        0xFF, 0xD8,              // SOI
+        0xFF, 0xE1, 0x00, 0x0A,  // APP1 length=10 (8 payload bytes)
+        0x45, 0x78, 0xFF, 0xD8, 0xAA, 0xBB, 0xFF, 0xD9,  // Embedded thumbnail EOI inside APP1!
+        0xFF, 0xDA, 0x00, 0x04, 0x01, 0x02,              // SOS header
+        0x55, 0x66,                                      // Entropy scan bytes
+        0xFF, 0xD9,                                      // Real outer EOI
+    };
+    std::vector<size_t> got;
+    parser.feed(jpeg_with_exif, sizeof(jpeg_with_exif),
+                [&](const uint8_t *, size_t n) { got.push_back(n); });
+    LATTER_CHECK(got.size() == 1U && got[0] == sizeof(jpeg_with_exif));
+  }
+
+  // 4. F2 & P2: ScopedVideoFrame RAII + is_quiesced / stop_and_wait
+  {
+    auto &vc = video_client();
+    vc.reset_for_test();
+    LATTER_CHECK(vc.is_quiesced());
+    vc.start("http://192.168.1.5:8123/api/latter/camera_stream/dev?w=320&h=240", 320, 240);
+    LATTER_CHECK(!vc.is_quiesced());
+    static const uint16_t kPx[4] = {0xFFFF, 0x0000, 0xF800, 0x001F};
+    vc.inject_host_frame_for_test(kPx, 2, 2);
+    {
+      ScopedVideoFrame frame;
+      LATTER_CHECK(frame.valid() && frame.width() == 2 && frame.height() == 2 && frame.data() == kPx);
+      ScopedVideoFrame moved(std::move(frame));
+      LATTER_CHECK(!frame.valid() && moved.valid() && moved.data() == kPx);
+    }
+    LATTER_CHECK(vc.stop_and_wait(500U));
+    LATTER_CHECK(vc.is_quiesced() && !vc.has_frame());
+    vc.reset_for_test();
+  }
+
+  // 5. F6, F9, F10, F15: Single-owner online art, camera visibility, HUD visibility, Grid snapshot URL
+  {
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    rs.nav.display_power_state = 0;
+    rs.nav.ota_in_progress = false;
+    rs.nav.is_hibernating = false;
+    LATTER_CHECK(can_fetch_online_art_now(rs, true));
+    rs.nav.ota_in_progress = true;
+    LATTER_CHECK(!can_fetch_online_art_now(rs, true));
+    LATTER_CHECK(!can_fetch_online_art_now(rs, false));
+    rs.nav.ota_in_progress = false;
+
+    rs.nav.gui_page = PageId::CAMERAS;
+    rs.cameras.quick_reply_open = false;
+    rs.nav.quick_actions_open = false;
+    rs.nav.shortcut_confirm.open = false;
+    LATTER_CHECK(is_camera_stream_visible(rs, false));
+    LATTER_CHECK(!is_camera_stream_visible(rs, /*pin_pad_open=*/true));
+    rs.nav.quick_actions_open = true;
+    LATTER_CHECK(!is_camera_stream_visible(rs, false));
+    rs.nav.quick_actions_open = false;
+    rs.nav.shortcut_confirm.open = true;
+    LATTER_CHECK(!is_camera_stream_visible(rs, false));
+    rs.nav.shortcut_confirm.open = false;
+    rs.cameras.quick_reply_open = true;
+    LATTER_CHECK(!is_camera_stream_visible(rs, false));
+    rs.cameras.quick_reply_open = false;
+
+    // F15: is_camera_hud_visible honors always-on HUD (timeout idx 3 -> 0 ms) & active call/listen
+    rs.cameras.hud_active = false;
+    prefs.camera_hud_timeout = 1U;  // 6s
+    LATTER_CHECK(!is_camera_hud_visible(rs, prefs));
+    prefs.camera_hud_timeout = 3U;  // Always On (0 ms)
+    LATTER_CHECK(is_camera_hud_visible(rs, prefs));
+    prefs.camera_hud_timeout = 1U;
+    cam_listen_active() = true;
+    LATTER_CHECK(is_camera_hud_visible(rs, prefs));
+    cam_listen_active() = false;
+
+    // F10: build_camera_grid_snapshot_url
+    const std::string ents[2] = {"camera.front", "camera.driveway"};
+    const std::string grid_url = build_camera_grid_snapshot_url(
+        "http://192.168.1.5:8123/api/latter/camera_stream/dev?sig=abc", ents, 2, 320, 320, false, 12345U);
+    LATTER_CHECK(grid_url.find("/camera_grid/dev") != std::string::npos);
+    LATTER_CHECK(grid_url.find("cameras=camera.front,camera.driveway") != std::string::npos);
+    LATTER_CHECK(grid_url.find("single_frame=1") != std::string::npos);
+    LATTER_CHECK(grid_url.find("v=12345") != std::string::npos);
+  }
+
+  // 6. F8: dismiss_active_alert_banner requests resync_camera_stream when live popup closes on CAMERAS
+  {
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::CAMERAS;
+    rs.alert.active = true;
+    rs.cameras.doorbell_live_popup_active = true;
+    const auto out = dismiss_active_alert_banner(5000U);
+    LATTER_CHECK(out.resync_camera_stream);
+    LATTER_CHECK(!rs.alert.active && !rs.cameras.doorbell_live_popup_active);
+  }
+
+  // 7. F11, F12, P1-5: 1-tap Talk (start_call_ptt -> finish_ptt_stt emits resume_listen=true without premature listen_start)
+  //    + active_audio_cam_entity pinned across camera switches
+  {
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    auto &ac = area_ctx_state();
+    ac.cameras_summary = "camera.front|Front|entry|0x1F|lock.front\x1E" "camera.back|Back|yard|0x01|";
+    rs.nav.gui_page = PageId::CAMERAS;
+    rs.cameras.tab = CamerasTab::SINGLE;
+    rs.cameras.selected_idx = 0;
+
+    struct Wave6FakeOutbox {
+      std::vector<std::string> frames;
+      void publish_state(const std::string &s) { frames.push_back(s); }
+    } outbox;
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::bind_sensor_sink(&outbox);
+
+    intercom_session().start_call_ptt(1000U);
+    LATTER_CHECK(outbox.frames.empty());  // No premature listen_start during active PTT mic capture!
+    LATTER_CHECK(cam_call_active() && cam_intercom_ptt_active() && !cam_listen_active());
+    LATTER_CHECK(rs.intercom.active_audio_cam_entity == "camera.front");
+
+    // Simulate camera switch before PTT finishes: active_audio_cam_entity stays pinned to camera.front
+    rs.cameras.selected_idx = 1;
+    LATTER_CHECK(intercom_session().finish_ptt_stt("Leave it at the door", 1500U));
+    LATTER_CHECK(outbox.frames.size() == 1U);
+    LATTER_CHECK(outbox.frames[0].find("\"doorbell_intercom\"") != std::string::npos);
+    LATTER_CHECK(outbox.frames[0].find("\"talk_message\"") != std::string::npos);
+    LATTER_CHECK(outbox.frames[0].find("\"camera.front\"") != std::string::npos);
+    LATTER_CHECK(outbox.frames[0].find("\"resume_listen\":\"true\"") != std::string::npos);
+
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::bind_sensor_sink(&outbox);
+    intercom_session().stop_call(2000U);
+    LATTER_CHECK(outbox.frames.size() == 2U);
+    LATTER_CHECK(outbox.frames[1].find("\"listen_stop\"") != std::string::npos);
+    LATTER_CHECK(outbox.frames[1].find("\"camera.front\"") != std::string::npos);
+    LATTER_CHECK(rs.intercom.active_audio_cam_entity.empty());
+
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    reset_runtime_state();
+  }
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -1936,6 +2107,7 @@ void run_power_audio_hal_tests() {
   test_audio_path_and_intercom_arbitrator();
   test_profiler_timer_and_logging_policy();
   test_compiled_camera_and_power_supervisors();
+  test_wave6_video_fetchers_and_intercom();
 }
 
 }  // namespace latter_test

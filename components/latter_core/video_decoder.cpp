@@ -25,8 +25,15 @@
 #if LATTER_HAS_HW_JPEG && __has_include(<driver/jpeg_decode.h>)
 #include <driver/jpeg_decode.h>
 #define LATTER_VIDEO_HW_JPEG 1
+#if __has_include(<esp_cache.h>)
+#include <esp_cache.h>
+#define LATTER_VIDEO_HAS_ESP_CACHE 1
+#else
+#define LATTER_VIDEO_HAS_ESP_CACHE 0
+#endif
 #else
 #define LATTER_VIDEO_HW_JPEG 0
+#define LATTER_VIDEO_HAS_ESP_CACHE 0
 #endif
 
 #if !LATTER_VIDEO_HW_JPEG && __has_include("JPEGDEC.h")
@@ -65,8 +72,6 @@ struct JpegDecDrawCtx {
   uint16_t *dst = nullptr;
   int img_w = 0;
   int img_h = 0;
-  int max_w = 0;
-  int max_h = 0;
 };
 
 // Accessed strictly from the single `latter_video` worker task.
@@ -347,8 +352,29 @@ bool video_decoder_decode_frame(VideoDecoderContext *dec,
       pic_info.width == 0U || pic_info.height == 0U) {
     return false;
   }
-  const uint32_t padded_w = (pic_info.width + 15U) & ~15U;
-  const uint32_t padded_h = (pic_info.height + 15U) & ~15U;
+  uint32_t mcu_w = 16U;
+  uint32_t mcu_h = 16U;
+  switch (pic_info.sample_method) {
+    case JPEG_DOWN_SAMPLING_YUV420:
+      mcu_w = 16U;
+      mcu_h = 16U;
+      break;
+    case JPEG_DOWN_SAMPLING_YUV422:
+      mcu_w = 16U;
+      mcu_h = 8U;
+      break;
+    case JPEG_DOWN_SAMPLING_YUV444:
+    case JPEG_DOWN_SAMPLING_GRAY:
+      mcu_w = 8U;
+      mcu_h = 8U;
+      break;
+    default:
+      mcu_w = 16U;
+      mcu_h = 16U;
+      break;
+  }
+  const uint32_t padded_w = (pic_info.width + mcu_w - 1U) & ~(mcu_w - 1U);
+  const uint32_t padded_h = (pic_info.height + mcu_h - 1U) & ~(mcu_h - 1U);
   const size_t needed_bytes = static_cast<size_t>(padded_w) * static_cast<size_t>(padded_h) * sizeof(uint16_t);
   if (padded_w > dec->alloc_w || padded_h > dec->alloc_h || needed_bytes > dec->buf_alloc_bytes) {
     return false;
@@ -376,6 +402,18 @@ bool video_decoder_decode_frame(VideoDecoderContext *dec,
                      px + static_cast<size_t>(row) * static_cast<size_t>(padded_w),
                      static_cast<size_t>(decoded_w) * sizeof(uint16_t));
       }
+#if LATTER_VIDEO_HAS_ESP_CACHE
+      constexpr uintptr_t kCacheMask = 63U;
+      const uintptr_t addr = reinterpret_cast<uintptr_t>(px);
+      const size_t repacked_bytes =
+          static_cast<size_t>(decoded_w) * static_cast<size_t>(decoded_h) * sizeof(uint16_t);
+      const uintptr_t lo = addr & ~kCacheMask;
+      const uintptr_t hi = (addr + repacked_bytes + kCacheMask) & ~kCacheMask;
+      if (hi > lo) {
+        (void)esp_cache_msync(reinterpret_cast<void *>(lo), static_cast<size_t>(hi - lo),
+                              ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+      }
+#endif
     }
     if (!is_cancelled_fn(cb_ctx)) {
       out_w = decoded_w;
@@ -418,7 +456,7 @@ bool video_decoder_decode_frame(VideoDecoderContext *dec,
 
   dec->jpegdec->setPixelType(RGB565_LITTLE_ENDIAN);
   if (!is_cancelled_fn(cb_ctx)) {
-    JpegDecDrawCtx ctx{dec->buf[back_idx], eff_w, eff_h, static_cast<int>(dec->alloc_w), static_cast<int>(dec->alloc_h)};
+    JpegDecDrawCtx ctx{dec->buf[back_idx], eff_w, eff_h};
     g_active_jpegdec_ctx = &ctx;
     const int dec_rc = dec->jpegdec->decode(0, 0, scale_opt);
     g_active_jpegdec_ctx = nullptr;

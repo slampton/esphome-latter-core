@@ -693,7 +693,8 @@ void test_showcase_verifier_regressions() {
     const std::string pp_yaml = read_repo_file("../../modules/power_policy.yaml");
     LATTER_CHECK(pp_yaml.find("sync_disp_poller_for_anim(&id(disp1), false)") != std::string::npos);
     const std::string tf_yaml = read_repo_file("../../modules/timers_and_fetchers.yaml");
-    LATTER_CHECK(tf_yaml.find("rs.nav.display_power_state != 0 || rs.alert.camera_url.empty()") != std::string::npos);
+    LATTER_CHECK(tf_yaml.find("!latter_core::can_fetch_online_art_now(rs, true)") != std::string::npos);
+    LATTER_CHECK(tf_yaml.find("rs.cameras.inflight_snapshot_url.empty()") != std::string::npos);
   }
 
   // Regression #2: Persisted screensaver eligibility matrix & clear_showcase() exit actions

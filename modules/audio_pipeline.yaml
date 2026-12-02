@@ -47,7 +47,10 @@ esphome:
               latter_core::abort_voice_assistant(id(va));
               id(stop_doorbell_audio).execute();
               id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
-              id(sync_camera_stream).execute();
+              if (latter_core::is_camera_stream_visible(
+                      latter_core::runtime_state(), latter_ui::ui::pin_pad_state().open)) {
+                id(sync_camera_stream).execute();
+              }
               latter_ui::schedule_disp_update(&id(disp1));
             });
 

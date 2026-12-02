@@ -6,10 +6,11 @@
 // Thread affinity:
 //   - Worker-task only: `MjpegFrameParser` and `LatterVideoClient` internal HTTP
 //     / JPEG decode callbacks (`video_detail::*`).
-//   - Main-loop only: `LatterVideoClient::start()`, `stop()`, `poll_release_if_idle()`,
+//   - Main-loop only: `LatterVideoClient::start()`, `stop()`, `stop_and_wait()`,
 //     `acquire_frame()`, `release_frame()`, `consume_frame_dirty()`, `active_url()`.
 //   - Worker-task/main-loop cross-thread atomics: `LatterVideoClient::state_`,
-//     `frame_seq_`, `has_frame_`, `frame_dirty_`, `stop_requested_`, `generation_`.
+//     `frame_seq_`, `has_frame_`, `frame_dirty_`, `stop_requested_`, `generation_`,
+//     `worker_quiesced_`.
 // ------------------------------------------------------------------------------
 // Hardware-tiered MJPEG-over-HTTP live camera streaming client (`LatterVideoClient`)
 // and pure C++20 incremental `MjpegFrameParser` (compiles standalone on host).
@@ -43,9 +44,10 @@ namespace latter_core {
 
 inline constexpr size_t kMaxJpegBytes = LATTER_HAS_HW_JPEG ? (192U * 1024U) : (96U * 1024U);
 // kVideoMaxViewportDim (768U with HW JPEG, 512U otherwise) is canonically exported by hal_manifest.h.
-inline constexpr uint32_t kVideoHttpConnectTimeoutMs = 8000U;
+inline constexpr uint32_t kVideoHttpConnectTimeoutMs = 3000U;
 inline constexpr uint32_t kVideoHttpReadPollMs = 150U;
 inline constexpr uint32_t kVideoStreamStallTimeoutMs = 4000U;
+inline constexpr uint32_t kVideoOfflineBackoffMs = 15000U;
 inline constexpr uint32_t kVideoProfIntervalMs = 5000U;
 
 // Reconnect backoff progression (0-based attempt index): 1000 -> 2000 -> 5000 ms (capped).
@@ -135,6 +137,15 @@ class MjpegFrameParser {
     SKIP_OVERSIZED_SCAN = 6,
   };
 
+  enum class JpegScanPhase : uint8_t {
+    MARKER_PREFIX = 0,
+    MARKER_CODE = 1,
+    SEG_LEN_HI = 2,
+    SEG_LEN_LO = 3,
+    SEG_PAYLOAD = 4,
+    ENTROPY_DATA = 5,
+  };
+
   size_t feed_impl_(const uint8_t *data, size_t len, FrameCallbackFn cb, void *cb_ctx);
   uint8_t *acquire_buf();
   void enter_seek_or_soi() noexcept;
@@ -157,6 +168,9 @@ class MjpegFrameParser {
   size_t skip_remaining_{0U};
   size_t frame_len_{0U};
   uint8_t prev_byte_{0U};
+  JpegScanPhase jpeg_phase_{JpegScanPhase::MARKER_PREFIX};
+  size_t jpeg_seg_rem_{0U};
+  bool jpeg_after_seg_is_entropy_{false};
 
   uint32_t frames_parsed_{0U};
   uint32_t frames_oversized_{0U};
@@ -196,9 +210,10 @@ class LatterVideoClient {
 
   void start(std::string_view url, uint16_t max_w, uint16_t max_h);
   void stop();
-  void poll_release_if_idle();
+  bool stop_and_wait(uint32_t timeout_ms = 2000U) noexcept;
 
   bool is_active() const noexcept;
+  bool is_quiesced() const noexcept;
   VideoStreamState state() const noexcept;
   uint32_t frame_seq() const noexcept;
   bool has_frame() const noexcept;
@@ -229,10 +244,11 @@ class LatterVideoClient {
   std::atomic<bool> frame_dirty_{false};
   std::atomic<bool> stop_requested_{true};
   std::atomic<uint32_t> generation_{0U};
+  std::atomic<bool> worker_quiesced_{true};
 
   static_assert(sizeof(state_) <= 4U && sizeof(frame_seq_) <= 4U && sizeof(has_frame_) <= 4U &&
                     sizeof(frame_dirty_) <= 4U && sizeof(stop_requested_) <= 4U &&
-                    sizeof(generation_) <= 4U,
+                    sizeof(generation_) <= 4U && sizeof(worker_quiesced_) <= 4U,
                 "LatterVideoClient cross-thread atomics must stay <=4 B for ESP-IDF stdatomic fast path");
 
 #if !defined(USE_ESP32) || defined(LATTER_HOST_TEST)
@@ -244,6 +260,67 @@ class LatterVideoClient {
 };
 
 LatterVideoClient &video_client() noexcept;
+
+// Move-only RAII frame guard ensuring `acquire_frame()` is always paired with `release_frame()`.
+class ScopedVideoFrame {
+ public:
+  explicit ScopedVideoFrame(LatterVideoClient &client = video_client()) noexcept : client_(&client) {
+    acquired_ = client_->acquire_frame(data_, w_, h_);
+  }
+  ~ScopedVideoFrame() noexcept { release(); }
+
+  ScopedVideoFrame(const ScopedVideoFrame &) = delete;
+  ScopedVideoFrame &operator=(const ScopedVideoFrame &) = delete;
+
+  ScopedVideoFrame(ScopedVideoFrame &&other) noexcept
+      : client_(other.client_), data_(other.data_), w_(other.w_), h_(other.h_), acquired_(other.acquired_) {
+    other.client_ = nullptr;
+    other.data_ = nullptr;
+    other.w_ = 0;
+    other.h_ = 0;
+    other.acquired_ = false;
+  }
+
+  ScopedVideoFrame &operator=(ScopedVideoFrame &&other) noexcept {
+    if (this != &other) {
+      release();
+      client_ = other.client_;
+      data_ = other.data_;
+      w_ = other.w_;
+      h_ = other.h_;
+      acquired_ = other.acquired_;
+      other.client_ = nullptr;
+      other.data_ = nullptr;
+      other.w_ = 0;
+      other.h_ = 0;
+      other.acquired_ = false;
+    }
+    return *this;
+  }
+
+  bool valid() const noexcept { return acquired_ && data_ != nullptr && w_ > 0 && h_ > 0; }
+  explicit operator bool() const noexcept { return valid(); }
+  const uint16_t *data() const noexcept { return data_; }
+  int width() const noexcept { return w_; }
+  int height() const noexcept { return h_; }
+
+  void release() noexcept {
+    if (acquired_ && client_ != nullptr) {
+      client_->release_frame();
+    }
+    acquired_ = false;
+    data_ = nullptr;
+    w_ = 0;
+    h_ = 0;
+  }
+
+ private:
+  LatterVideoClient *client_{nullptr};
+  const uint16_t *data_{nullptr};
+  int w_{0};
+  int h_{0};
+  bool acquired_{false};
+};
 
 namespace video_detail {
 

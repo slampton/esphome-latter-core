@@ -131,7 +131,8 @@ void emit_doorbell_intercom_impl(std::string_view action,
                                  std::string_view camera_entity,
                                  int camera_index,
                                  std::string_view message,
-                                 std::string_view noise_reduction);
+                                 std::string_view noise_reduction,
+                                 bool resume_listen = false);
 void emit_save_custom_color_impl(std::string_view hex_color, uint32_t client_seq = 0);
 void emit_save_custom_color_rgb_impl(uint32_t rgb24, uint32_t client_seq = 0);
 bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32_t &out_effects);
@@ -448,10 +449,11 @@ inline void emit_doorbell_intercom(std::string_view action,
                                    int camera_index = 0,
                                    std::string_view message = "",
                                    std::string_view noise_reduction = "strong",
+                                   bool resume_listen = false,
                                    OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
   detail::emit_doorbell_intercom_impl(
-      action, camera_entity, camera_index, message, noise_reduction);
+      action, camera_entity, camera_index, message, noise_reduction, resume_listen);
 }
 
 // 14. save_custom_color
