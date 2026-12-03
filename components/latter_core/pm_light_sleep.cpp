@@ -447,6 +447,17 @@ void pm_init() {
   st.awake_since_ms = esphome::millis();
   st.loop_interval_awake = esphome::App.get_loop_interval();
   st.lock = lock;
+  // Hold the 40 MHz XTAL power domain across ESP32-S3 automatic light sleep independently of
+  // the BLE controller. Without ESP_PD_DOMAIN_XTAL=ON, esp_bt_controller_deinit() drops its
+  // refcount to 0 (bt.c), powering down XTAL, sagging dig_dbias to ~0.6 V (rtc_sleep.c), and
+  // falling back to drifting 136 kHz RC_SLOW (~1.2 s spikes / 33% ping loss even with
+  // CONFIG_ESP_PHY_MAC_BB_PD=n). esp_sleep_pd_config() is refcounted (sleep_modes.c), and
+  // esp_deep_sleep_start() unconditionally forces RTC_SLEEP_PD_XTAL, so hibernation is
+  // unaffected.
+  const esp_err_t xtal_err = esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL, ESP_PD_OPTION_ON);
+  if (xtal_err != ESP_OK) {
+    ESP_LOGW("power", "Light sleep: failed to hold XTAL domain (%s)", esp_err_to_name(xtal_err));
+  }
   err = esp_sleep_enable_gpio_wakeup();
   esp_pm_sleep_cbs_register_config_t cbs = {};
   cbs.enter_cb = pm_light_sleep_enter_cb;

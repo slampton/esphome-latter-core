@@ -145,7 +145,9 @@ inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int disp
 // onto slower UDP. Watching ota_esphome->is_in_loop_state() on the first wake tick invokes
 // apply_policy (acquiring latter_awake and tearing down BLE via ble_ctrl->disable() so ESP-IDF
 // coex stops forcing WIFI_PS_MIN_MODEM) before synchronously applying WIFI_PS_NONE.
-inline constexpr uint32_t kOtaHandshakeBoostCapMs = 15000U;
+// Covers ESPHome's full 60 s OTA_SOCKET_TIMEOUT_HANDSHAKE (+5 s margin) so the wake guard
+// never drops back into light sleep + BLE mid-handshake or across OTA_HANDSHAKE_PREEMPT retries.
+inline constexpr uint32_t kOtaHandshakeBoostCapMs = 65000U;
 
 inline void wifi_power_ota_handshake_wake() {
   wifi_sync_ps_none_now();
@@ -186,7 +188,7 @@ struct OtaHandshakeWakeGuard {
   }
 
   // Returns true whenever radio/PM policy should be re-evaluated (rising edge into OTA
-  // handshake, falling edge back to idle, or hard 15 s cap expiry).
+  // handshake, falling edge back to idle, or hard 65 s cap expiry).
   bool poll(uint32_t now_ms) {
     if (is_ota_active == nullptr) return false;
     const bool ota_loop_on = is_ota_active();

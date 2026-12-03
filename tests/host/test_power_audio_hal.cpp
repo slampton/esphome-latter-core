@@ -539,6 +539,8 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     const std::string pm_light_sleep_cpp = read_repo_file("../../components/latter_core/pm_light_sleep.cpp");
     LATTER_CHECK(pm_light_sleep_cpp.find("#if defined(CONFIG_ESP_PHY_MAC_BB_PD) && CONFIG_ESP_PHY_MAC_BB_PD") !=
                  std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL, ESP_PD_OPTION_ON)") !=
+                 std::string::npos);
 
     // apply_wifi_power_policy() must never overwrite set_power_save_mode(base) while hp_held is true,
     // must synchronously re-apply WIFI_PS_NONE via wifi_sync_ps_none_now() after BT teardown / OTA,
@@ -552,9 +554,10 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(apply_pos != std::string::npos && wake_pos != std::string::npos && apply_pos < wake_pos);
 
     // Pre-OTA handshake wake guard: wakes modem/CPU/BLE on idle->active rising edge of ota_esphome,
-    // ignores boot's initial active tick, clears + invalidates base on falling edge or 15 s cap,
+    // ignores boot's initial active tick, clears + invalidates base on falling edge or 65 s cap,
     // stays safe across UINT32_MAX wrap, and hands off cleanly to wifi_power_ota_begin().
     {
+      LATTER_CHECK(latter_core::kOtaHandshakeBoostCapMs >= 60000U);
       static bool s_mock_ota_loop_on = true;
       static int s_mock_policy_calls = 0;
       s_mock_ota_loop_on = true;
@@ -573,12 +576,14 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
       LATTER_CHECK(!guard.poll(2000U));
       LATTER_CHECK(guard.saw_idle && !guard.active(2000U) && s_mock_policy_calls == 0);
 
-      // Rising edge on TCP :3232 accept triggers immediate policy wake bounded by 15 s.
+      // Rising edge on TCP :3232 accept triggers immediate policy wake bounded by 65 s.
       s_mock_ota_loop_on = true;
       latter_core::wifi_power_state().base_valid = true;
       LATTER_CHECK(guard.poll(3000U));
       LATTER_CHECK(s_mock_policy_calls == 1);
-      LATTER_CHECK(guard.active(3000U) && guard.active(17999U) && !guard.active(18000U));
+      LATTER_CHECK(guard.active(3000U) &&
+                   guard.active(3000U + latter_core::kOtaHandshakeBoostCapMs - 1U) &&
+                   !guard.active(3000U + latter_core::kOtaHandshakeBoostCapMs));
       // Repeated ticks during the same handshake do not re-trigger.
       LATTER_CHECK(!guard.poll(4000U));
       LATTER_CHECK(s_mock_policy_calls == 1);
@@ -591,7 +596,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
       LATTER_CHECK(!guard.poll(6000U));
       LATTER_CHECK(s_mock_policy_calls == 2);
 
-      // Hard 15 s cap on a stalled half-open TCP connection: expires once and does not re-arm until idle.
+      // Hard 65 s cap on a stalled half-open TCP connection: expires once and does not re-arm until idle.
       s_mock_ota_loop_on = true;
       latter_core::wifi_power_state().base_valid = true;
       LATTER_CHECK(guard.poll(10000U));
@@ -600,7 +605,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
       LATTER_CHECK(s_mock_policy_calls == 4);
       LATTER_CHECK(!guard.active(10000U + latter_core::kOtaHandshakeBoostCapMs));
       LATTER_CHECK(!latter_core::wifi_power_state().base_valid);
-      LATTER_CHECK(!guard.poll(26000U));
+      LATTER_CHECK(!guard.poll(10000U + latter_core::kOtaHandshakeBoostCapMs + 1000U));
       LATTER_CHECK(s_mock_policy_calls == 4);
 
       // UINT32_MAX rollover safety.
