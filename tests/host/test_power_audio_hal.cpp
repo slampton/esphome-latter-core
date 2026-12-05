@@ -492,9 +492,15 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     latter_core::reset_ble_burst_state();
   }
 
-  // Structural policy invariants: active screen, HA link settling, hello sync, and weak_link all hold WIFI_PS_NONE,
+  // Structural policy invariants: active screen, HA link settling, hello sync, and weak_link request high_tput_needed
+  // (which resolves to WIFI_PS_NONE when BLE is down, and WIFI_PS_MIN_MODEM while BLE is up for ESP-IDF SW Coex),
   // and apply_wifi_power_policy() is never blocked behind the 6 s off-site scan gate.
   {
+    LATTER_CHECK(latter_core::wifi_high_tput_allowed(true, false));
+    LATTER_CHECK(!latter_core::wifi_high_tput_allowed(true, true));
+    LATTER_CHECK(!latter_core::wifi_high_tput_allowed(false, false));
+    LATTER_CHECK(!latter_core::wifi_high_tput_allowed(false, true));
+    LATTER_CHECK(latter_core::pm_lpclk_is_xtal() == -1);
     const std::string pwr_policy_yaml = read_repo_file("../../modules/power_policy.yaml");
     const std::string sys_core_yaml_pol = read_repo_file("../../modules/system_core.yaml");
     const std::string radio_policy_h = read_repo_file("../../include/hal_radio_policy.h");
@@ -537,16 +543,38 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(latter_core_init.find("CORE.add_job(_reapply_user_sdkconfig_options)") != std::string::npos);
     LATTER_CHECK(latter_core_init.find("esp32.RawSdkconfigValue(str(value))") != std::string::npos);
     const std::string pm_light_sleep_cpp = read_repo_file("../../components/latter_core/pm_light_sleep.cpp");
+    const std::string pm_tel_cpp = read_repo_file("../../components/latter_core/pm_telemetry_stall.cpp");
     LATTER_CHECK(pm_light_sleep_cpp.find("#if defined(CONFIG_ESP_PHY_MAC_BB_PD) && CONFIG_ESP_PHY_MAC_BB_PD") !=
                  std::string::npos);
     LATTER_CHECK(pm_light_sleep_cpp.find("esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL, ESP_PD_OPTION_ON)") !=
                  std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("pm_ensure_s3_xtal_lpclk(/*notify_coex=*/false);") != std::string::npos);
+    const size_t pm_apply_pos = pm_light_sleep_cpp.find("void pm_apply(bool stay_awake, uint32_t wake_mask)");
+    const size_t ensure_true_pos = pm_light_sleep_cpp.find("pm_ensure_s3_xtal_lpclk(/*notify_coex=*/true);", pm_apply_pos);
+    const size_t same_awake_pos = pm_light_sleep_cpp.find("if (stay_awake == st.awake)", pm_apply_pos);
+    LATTER_CHECK(pm_apply_pos != std::string::npos && ensure_true_pos != std::string::npos &&
+                 same_awake_pos != std::string::npos && ensure_true_pos < same_awake_pos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("btdm_lpclk_select_src(kBtdmLpclkSelXtal)") != std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("btdm_lpclk_set_div(div_mhz)") != std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("coex_update_lpclk_interval();") != std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("int pm_lpclk_is_xtal() noexcept") != std::string::npos);
+    LATTER_CHECK(pm_tel_cpp.find("lpclk=%d") != std::string::npos);
+    LATTER_CHECK(pm_tel_cpp.find("pm_lpclk_is_xtal()") != std::string::npos);
 
     // apply_wifi_power_policy() must never overwrite set_power_save_mode(base) while hp_held is true,
     // must synchronously re-apply WIFI_PS_NONE via wifi_sync_ps_none_now() after BT teardown / OTA,
+    // must synchronously drop back to WIFI_PS_MIN_MODEM before cold BLE bring-up and while BLE is up,
     // and OtaHandshakeWakeGuard::poll() must invoke apply_policy() before wifi_power_ota_handshake_wake().
     LATTER_CHECK(radio_policy_h.find("if (base_changed && !st.hp_held)") != std::string::npos);
+    LATTER_CHECK(radio_policy_h.find("else if (need_hw_sync || was_hp_held)") != std::string::npos);
     LATTER_CHECK(radio_policy_h.find("wifi_sync_ps_none_now();") != std::string::npos);
+    LATTER_CHECK(radio_policy_h.find("wifi_high_tput_allowed(high_tput_needed, ble_up_now)") != std::string::npos);
+    const size_t ble_en_block = radio_policy_h.find("if (want_ble && !ble_ctrl->is_active() && !ble_ctrl->is_failed())");
+    const size_t drop_ps_pos = radio_policy_h.find(
+        "apply_wifi_power_policy(wifi, false, display_power_state, /*force_ps_sync=*/true);", ble_en_block);
+    const size_t ble_en_call = radio_policy_h.find("ble_ctrl->enable();", ble_en_block);
+    LATTER_CHECK(ble_en_block != std::string::npos && drop_ps_pos != std::string::npos &&
+                 ble_en_call != std::string::npos && drop_ps_pos < ble_en_call);
     const size_t poll_pos = radio_policy_h.find("if (saw_idle && !boost_active)");
     LATTER_CHECK(poll_pos != std::string::npos);
     const size_t apply_pos = radio_policy_h.find("if (apply_policy != nullptr) apply_policy();", poll_pos);

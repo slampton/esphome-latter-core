@@ -58,6 +58,15 @@ inline void wifi_sync_ps_none_now() {
 #endif
 }
 
+// ESP-IDF Software Coexistence (CONFIG_ESP_COEX_SW_COEXIST_ENABLE) requires Wi-Fi to stay in
+// WIFI_PS_MIN_MODEM whenever the shared 2.4 GHz BLE controller is up (enabled or warm-paused)
+// so the Wi-Fi MAC signals PM=1 to the AP before yielding the single radio to BLE channels
+// 37/38/39. Forcing WIFI_PS_NONE while ble_up==true causes AP frames to hit a deaf radio
+// (400-1118 ms ping spikes even on USB at 240 MHz with zero light sleep).
+inline constexpr bool wifi_high_tput_allowed(bool high_tput_needed, bool ble_up) noexcept {
+  return high_tput_needed && !ble_up;
+}
+
 #ifdef USE_WIFI
 inline void wifi_sync_ps_base_now(esphome::wifi::WiFiPowerSaveMode base) {
 #if defined(USE_ESP32)
@@ -92,6 +101,7 @@ inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int disp
   const bool want_hp = high_tput_needed || st.ota_active;
   const bool base_changed = !st.base_valid || st.base != static_cast<int>(base);
   const bool need_hw_sync = force_ps_sync || !st.base_valid;
+  const bool was_hp_held = st.hp_held;
   if (st.pulse) {
     st.pulse = false;
   }
@@ -116,7 +126,7 @@ inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int disp
         st.base_valid = true;
       }
     }
-  } else if (need_hw_sync) {
+  } else if (need_hw_sync || was_hp_held) {
     wifi_sync_ps_base_now(base);
   }
 #else
@@ -423,6 +433,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
   }
 
   bool ble_torn_down = false;
+  bool ble_brought_up = false;
   if (!ble_beacon_switch_on) {
     reset_ble_burst_state();
     if (ble_is_up()) {
@@ -474,10 +485,21 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
         const bool burst_paused = step_ble_standby_burst(burst_eligible, now_ms, ble_burst_state());
         const bool want_ble = want_ble_logical && !burst_paused;
         if (want_ble && !ble_ctrl->is_active() && !ble_ctrl->is_failed()) {
+          const bool cold_bring_up = !ble_is_up();
+#ifdef USE_WIFI
+          if (cold_bring_up && wifi != nullptr) {
+            // Put Wi-Fi into WIFI_PS_MIN_MODEM before enabling the shared 2.4 GHz BT controller
+            // so ESP-IDF SW Coex never starts while Wi-Fi is still advertising PM=0 (WIFI_PS_NONE).
+            apply_wifi_power_policy(wifi, false, display_power_state, /*force_ps_sync=*/true);
+          }
+#endif
           if (!was_burst_paused) {
             ESP_LOGD("ble", "Enabling BLE radio (Area Presence Beacon)");
           }
           ble_ctrl->enable();
+          if (cold_bring_up && ble_is_up()) {
+            ble_brought_up = true;
+          }
         } else if (!want_ble && ble_ctrl->is_active()) {
           if (!burst_paused) {
             ESP_LOGD("ble", "Pausing BLE radio (beacon %s)",
@@ -556,7 +578,9 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
     }
 #endif
     if (!wifi_paused_offsite) {
-      apply_wifi_power_policy(wifi, high_tput_needed, display_power_state, ble_torn_down);
+      const bool ble_up_now = ble_is_up();
+      apply_wifi_power_policy(wifi, wifi_high_tput_allowed(high_tput_needed, ble_up_now),
+                              display_power_state, ble_torn_down || ble_brought_up);
     }
   }
 #else
@@ -565,6 +589,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
   (void)high_tput_needed;
   (void)now_ms;
   (void)ble_torn_down;
+  (void)ble_brought_up;
 #endif
 }
 

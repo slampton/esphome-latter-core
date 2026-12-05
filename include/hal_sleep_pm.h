@@ -204,6 +204,7 @@ extern FlashWriteStats g_flash_write_stats;
 PmCrumb &pm_previous_crumb();
 void pm_init();
 void pm_apply(bool stay_awake, uint32_t wake_mask);
+int pm_lpclk_is_xtal() noexcept;
 void pm_poll_loop(uint32_t now_ms);
 void pm_wake_grace_arm(uint32_t now_ms);
 void pm_wake_loop_from_isr() noexcept;
@@ -221,6 +222,7 @@ inline PmCrumb &pm_previous_crumb() {
 }
 inline void pm_init() {}
 inline void pm_apply(bool /*stay_awake*/, uint32_t /*wake_mask*/) {}
+inline int pm_lpclk_is_xtal() noexcept { return -1; }
 inline void pm_poll_loop(uint32_t /*now_ms*/) {}
 inline void pm_wake_grace_arm(uint32_t /*now_ms*/) {}
 inline void pm_wake_loop_from_isr() noexcept {}
