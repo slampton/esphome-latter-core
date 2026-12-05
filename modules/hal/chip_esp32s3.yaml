@@ -59,15 +59,14 @@ esp32:
       # so esp32_power_management cannot silently overwrite this back to "y", and pm_light_sleep.cpp
       # enforces it at compile time.
       CONFIG_ESP_PHY_MAC_BB_PD: "n"
-      # Light-sleep Wi-Fi wake timing (never CONFIG_RTC_CLK_SRC_INT_8MD256)
-      CONFIG_ESP_WIFI_SLP_IRAM_OPT: "y"
+      # Light-sleep IRAM hooks & RTOS idle optimization (never CONFIG_RTC_CLK_SRC_INT_8MD256).
+      # Keep CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT and CONFIG_ESP_WIFI_SLP_IRAM_OPT at ESP-IDF's
+      # default (n) so WIFI_PS_MIN_MODEM waits out slightly late DTIM=3 beacons instead of
+      # shutting RF PHY off early or tightening modem-sleep defaults via PM_SLP_DEFAULT_PARAMS_OPT
+      # (CONFIG_ESP_WIFI_IRAM_OPT + CONFIG_ESP_WIFI_RX_IRAM_OPT already keep Wi-Fi MAC/RX in IRAM,
+      # and CONFIG_PM_SLP_IRAM_OPT keeps esp_timer/sleep hooks in IRAM).
       CONFIG_PM_SLP_IRAM_OPT: "y"
       CONFIG_PM_RTOS_IDLE_OPT: "y"
-      CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT: "y"
-      CONFIG_ESP_WIFI_SLP_BEACON_LOST_OVER_THRESHOLD_RECEIVE: "y"
-      CONFIG_ESP_WIFI_SLP_BEACON_LOST_THRESHOLD: "2"
-      CONFIG_ESP_WIFI_SLP_PHY_ON_DELTA_EARLY_TIME: "16"
-      CONFIG_ESP_WIFI_SLP_PHY_OFF_DELTA_TIMEOUT_TIME: "4"
       # Fewer periodic wakes in light sleep: lwIP DHCP coarse timer every 10 s (default 1 s) and
       # mDNS timer every 500 ms (default 100 ms).
       CONFIG_LWIP_DHCP_COARSE_TIMER_SECS: "10"
