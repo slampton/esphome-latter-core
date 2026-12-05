@@ -538,8 +538,8 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_PHY_MAC_BB_PD: \"n\"") != std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_PHY_MAC_BB_PD: \"y\"") == std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_PM_SLP_IRAM_OPT: \"y\"") != std::string::npos);
-    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT: \"y\"") == std::string::npos);
-    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_IRAM_OPT: \"y\"") == std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_IRAM_OPT: \"y\"") != std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT: \"y\"") != std::string::npos);
     const std::string latter_core_init = read_repo_file("../../components/latter_core/__init__.py");
     LATTER_CHECK(latter_core_init.find("CoroPriority.WORKAROUNDS") != std::string::npos);
     LATTER_CHECK(latter_core_init.find("def _reapply_user_sdkconfig_options") != std::string::npos);
