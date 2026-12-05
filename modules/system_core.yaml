@@ -41,6 +41,7 @@ esphome:
                 millis(), rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
             rs.nav.wake_greeting_pending = true;
             rs.nav.is_hibernating = false;
+            rs.nav.is_restarting = false;
             rs.music.active_speaker_name = "${friendly_name}";
             rs.music_slots()[0].name = "${friendly_name}";
 
@@ -212,6 +213,8 @@ api:
         - logger.log:
             level: WARN
             format: "Reset to defaults requested by Latter: erasing saved settings and rebooting"
+        - lambda: 'latter_core::runtime_state().nav.is_restarting = true;'
+        - script.execute: apply_power_policy
         - script.execute:
             id: panel_prepare_power_down
             update_lifecycle: false
@@ -451,9 +454,11 @@ button:
     entity_category: config
     on_press:
       - lambda: |-
+          latter_core::runtime_state().nav.is_restarting = true;
           latter_core::flush_persisted_prefs_if_dirty();
           latter_core::save_hibernate_snapshot();
           latter_core::hal_rtc_sync_from_system_clock(id(bus_internal));
+      - script.execute: apply_power_policy
       - script.execute:
           id: panel_prepare_power_down
           update_lifecycle: false

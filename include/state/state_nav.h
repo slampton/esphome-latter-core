@@ -227,6 +227,7 @@ struct NavRuntimeState {
   bool ambient_bri_ramp_pending = false; // true when sync_display_brightness should ramp smoothly (600 ms)
   bool wake_greeting_pending = true;
   bool is_hibernating = false;
+  bool is_restarting = false;
   int hibernate_countdown_val = 0;
   bool pwr_key_wake_consumed = false;
   bool ui_anim_poller_running = true;

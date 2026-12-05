@@ -501,6 +501,19 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(!latter_core::wifi_high_tput_allowed(false, false));
     LATTER_CHECK(!latter_core::wifi_high_tput_allowed(false, true));
     LATTER_CHECK(latter_core::pm_lpclk_is_xtal() == -1);
+    const auto lp_host = latter_core::pm_lpclk_regs();
+    LATTER_CHECK(lp_host.is_xtal == -1 && lp_host.div_int == 0U && lp_host.div_frac == 0U);
+    LATTER_CHECK(!latter_core::runtime_state().nav.is_restarting);
+    latter_core::log_wifi_ap_profile();
+    {
+      MockBleCtrl restart_ble{};
+      restart_ble.enable();
+      LATTER_CHECK(restart_ble.is_active() && restart_ble.is_transport_up());
+      const int dis_before = restart_ble.disables;
+      latter_core::evaluate_radio_policy(&restart_ble, &wifi, true, true, 2, false, /*is_hibernating=*/true, false, 2,
+                                         false, 250000U, true, false, false);
+      LATTER_CHECK(!restart_ble.is_active() && !restart_ble.is_transport_up() && restart_ble.disables == dis_before + 1);
+    }
     const std::string pwr_policy_yaml = read_repo_file("../../modules/power_policy.yaml");
     const std::string sys_core_yaml_pol = read_repo_file("../../modules/system_core.yaml");
     const std::string radio_policy_h = read_repo_file("../../include/hal_radio_policy.h");
@@ -561,8 +574,15 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(pm_light_sleep_cpp.find("btdm_lpclk_set_div(div_mhz)") != std::string::npos);
     LATTER_CHECK(pm_light_sleep_cpp.find("coex_update_lpclk_interval();") != std::string::npos);
     LATTER_CHECK(pm_light_sleep_cpp.find("int pm_lpclk_is_xtal() noexcept") != std::string::npos);
-    LATTER_CHECK(pm_tel_cpp.find("lpclk=%d") != std::string::npos);
-    LATTER_CHECK(pm_tel_cpp.find("pm_lpclk_is_xtal()") != std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("PmLpclkRegs pm_lpclk_regs() noexcept") != std::string::npos);
+    LATTER_CHECK(pm_tel_cpp.find("lpclk=%d lpdiv=0x%lx/0x%lx") != std::string::npos);
+    LATTER_CHECK(pm_tel_cpp.find("pm_lpclk_regs()") != std::string::npos);
+    LATTER_CHECK(pm_tel_cpp.find("log_wifi_ap_profile();") != std::string::npos);
+    const std::string weak_link_cpp = read_repo_file("../../components/latter_core/weak_link_policy.cpp");
+    LATTER_CHECK(weak_link_cpp.find("[PROF:WIFI]") != std::string::npos);
+    LATTER_CHECK(pwr_policy_yaml.find("rs.nav.is_hibernating || rs.nav.is_restarting") != std::string::npos);
+    LATTER_CHECK(pwr_policy_yaml.find("rs.nav.is_restarting ||") != std::string::npos);
+    LATTER_CHECK(sys_core_yaml_pol.find("nav.is_restarting = true;") != std::string::npos);
 
     // apply_wifi_power_policy() must never overwrite set_power_save_mode(base) while hp_held is true,
     // must synchronously re-apply WIFI_PS_NONE via wifi_sync_ps_none_now() after BT teardown / OTA,

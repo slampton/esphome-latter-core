@@ -201,7 +201,7 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "  if (ps) *ps = WIFI_PS_MIN_MODEM;\n"
         "  return ESP_OK;\n"
         "}\n"
-        "typedef struct { int8_t rssi; } wifi_ap_record_t;\n"
+        "typedef struct { uint8_t bssid[6]; uint8_t primary; int second; int8_t rssi; uint32_t phy_11b : 1; uint32_t phy_11g : 1; uint32_t phy_11n : 1; } wifi_ap_record_t;\n"
         "inline esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *) { return ESP_OK; }\n"
         "inline esp_err_t esp_wifi_disconnect() { return ESP_OK; }\n"
         "typedef struct { uint8_t reason; } wifi_event_sta_disconnected_t;\n"

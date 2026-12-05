@@ -73,6 +73,7 @@ void link_report_api_disconnected(bool home_assistant, uint32_t now_ms);
 uint32_t link_report_permille(uint64_t part, uint64_t whole);
 std::string link_report_line(uint32_t now_ms, const char *reset_reason);
 std::string link_report_log_line(uint32_t now_ms, const char *reset_reason);
+void log_wifi_ap_profile();
 std::string link_report_json(uint32_t now_ms, const char *reset_reason, bool hibernating = false);
 
 WeakLinkGate &weak_link_gate();

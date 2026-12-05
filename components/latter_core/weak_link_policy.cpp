@@ -221,10 +221,26 @@ std::string link_report_line(uint32_t now_ms, const char *reset_reason) {
   return std::string(line);
 }
 
+void log_wifi_ap_profile() {
+#if defined(USE_ESP32) && defined(USE_WIFI)
+  if (!profiler_enabled()) return;
+  wifi_ap_record_t ap{};
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return;
+  wifi_ps_type_t ps = WIFI_PS_NONE;
+  const int ps_i = (esp_wifi_get_ps(&ps) == ESP_OK) ? static_cast<int>(ps) : -1;
+  LATTER_PROF_LOGI("[PROF:WIFI] ch=%u/%u bssid=%02X:%02X:%02X:%02X:%02X:%02X phy=%u%u%u rssi=%d ps=%d",
+                   static_cast<unsigned>(ap.primary), static_cast<unsigned>(ap.second),
+                   ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5],
+                   static_cast<unsigned>(ap.phy_11b), static_cast<unsigned>(ap.phy_11g),
+                   static_cast<unsigned>(ap.phy_11n), static_cast<int>(ap.rssi), ps_i);
+#endif
+}
+
 std::string link_report_log_line(uint32_t now_ms, const char *reset_reason) {
   if (!profiler_enabled()) return {};
   std::string line = link_report_line(now_ms, reset_reason);
   LATTER_PROF_LOGI("[PROF:LINK] %s", line.c_str());
+  log_wifi_ap_profile();
   return line;
 }
 

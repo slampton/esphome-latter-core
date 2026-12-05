@@ -40,7 +40,7 @@ interval:
           rs.audio.tick_1s(now_1s_ms, wifi_conn_1s);
 
           // 4. Touch recovery (owned by LatterTouchscreen; no-op when touch-less), Flight Recorder & Telemetry
-          if (!rs.nav.is_hibernating && !rs.nav.ota_in_progress) {
+          if (!rs.nav.is_hibernating && !rs.nav.is_restarting && !rs.nav.ota_in_progress) {
             latter_core::hal_touch_recover_if_failed(now_1s_ms);
           }
           if (latter_core::profiler_enabled() && latter_core::profiler_is_expired(now_1s_ms)) {
@@ -237,7 +237,8 @@ script:
           latter_core::evaluate_radio_policy(
               ble_ptr, wifi_ptr, wifi_up, ble_sw,
               latter_core::beacon_mode_index(latter_core::pref_ble_beacon_mode_cstr(prefs)), rs.hw_usb_connected,
-              rs.nav.is_hibernating, rs.nav.ota_in_progress || ota_hs_wake, rs.nav.display_power_state,
+              rs.nav.is_hibernating || rs.nav.is_restarting, rs.nav.ota_in_progress || ota_hs_wake,
+              rs.nav.display_power_state,
               high_tput_needed, now_p,
               link.ha_connected, va_radio_priority, ble_link_yield);
           #ifdef USE_LATTER_BEACON
@@ -254,7 +255,7 @@ script:
 
           // IMU: polled modes with the screen on, hardware Wake-on-Motion with the screen off.
           #if LATTER_HAS_IMU
-          if (!rs.nav.is_hibernating && !rs.nav.ota_in_progress && (now_p > 6000U) && rs.hw_set_imu_power_mode != nullptr) {
+          if (!rs.nav.is_hibernating && !rs.nav.is_restarting && !rs.nav.ota_in_progress && (now_p > 6000U) && rs.hw_set_imu_power_mode != nullptr) {
             using Mode = latter_core::ImuPowerMode;
             const std::string_view pw_mode = latter_core::pref_pickup_to_wake_cstr(prefs);
             const bool pw_allowed = (pw_mode == "Always On") ||
@@ -346,6 +347,7 @@ script:
               ota_hs_wake || ha_link_settling || hello_sync_active || weak_link || sc_active_p ||
               latter_core::imu_wom_qualifying(now_p) ||
               rs.nav.display_power_state != 2 || rs.hw_usb_connected || rs.nav.is_hibernating ||
+              rs.nav.is_restarting ||
               rs.nav.ota_in_progress || audio_busy || va_busy || rs.audio.va_running() || rs.voice.tts_received ||
               latter_core::radio_boost_active(now_p) || (rs.nav.active_game > 0) ||
               rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active ||

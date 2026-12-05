@@ -2,11 +2,13 @@
 #include "hal_sleep_pm.h"
 #include "hal_battery.h"
 #include "hal_imu_qmi8658.h"
+#include "hal_link_report.h"
 #include "hal_radio_policy.h"
 #else
 #include "../../include/hal_sleep_pm.h"
 #include "../../include/hal_battery.h"
 #include "../../include/hal_imu_qmi8658.h"
+#include "../../include/hal_link_report.h"
 #include "../../include/hal_radio_policy.h"
 #endif
 
@@ -497,14 +499,16 @@ void log_power_and_mem_profile(const char *trigger, int pwr_state, bool usb, boo
   const uint32_t sleep_age_s = (sleep_start_ms > 0 && now_m >= sleep_start_ms)
                                    ? ((now_m - sleep_start_ms) / 1000U)
                                    : 0U;
+  const PmLpclkRegs lp = pm_lpclk_regs();
   LATTER_PROF_LOGI(
-      "[PROF:POWER] trig=%s pwr=%d usb=%d chg=%d batt=%.0f%%(%.2fV) gauge=%d%% spk_pa=%d mww=%d va=%d mp=%d ble=%d game=%d sleep_age=%lus wom=%d/%lu wifi_ps=%d lpclk=%d",
+      "[PROF:POWER] trig=%s pwr=%d usb=%d chg=%d batt=%.0f%%(%.2fV) gauge=%d%% spk_pa=%d mww=%d va=%d mp=%d ble=%d game=%d sleep_age=%lus wom=%d/%lu wifi_ps=%d lpclk=%d lpdiv=0x%lx/0x%lx",
       trigger, pwr_state, (int)usb, (int)chg,
       std::isnan(batt_pct) ? -1.0f : batt_pct,
       std::isnan(batt_v) ? 0.0f : batt_v, pmu_telemetry().gauge_raw,
       (int)spk_pa, (int)mww_run, (int)va_act, (int)mp_play, (int)ble_act, game_id,
       (unsigned long)sleep_age_s, (int)imu_wom().armed, (unsigned long)imu_wom().events,
-      wifi_ps_mode_now(), pm_lpclk_is_xtal());
+      wifi_ps_mode_now(), lp.is_xtal, static_cast<unsigned long>(lp.div_int),
+      static_cast<unsigned long>(lp.div_frac));
   battery_log_profile(now_m);
   pm_log_profile();
   pm_log_wake_profile();
@@ -553,6 +557,7 @@ void log_boot_summary() {
   if (!tel.boot_valid) {
     LATTER_PROF_LOGI("[PROF:BOOT] core_rev=%ld uptime=%lus reset=%s crash=%d rollback=%d pmu=none", (long)LATTER_CORE_REV,
                      (unsigned long)up_s, rr, crash, rollback);
+    log_wifi_ap_profile();
     return;
   }
   static const char *const kOff[8] = {"pwrkey-long", "software", "pwrkey-low", "vsys-undervolt",
@@ -588,6 +593,7 @@ void log_boot_summary() {
       "[PROF:BOOT] core_rev=%ld uptime=%lus reset=%s crash=%d rollback=%d last_off=0x%02X(%s) hib=%s on=0x%02X(%s) icc=%dmA cv=0x%02X",
       (long)LATTER_CORE_REV, (unsigned long)up_s, rr, crash, rollback, tel.off_src, off_s[0] ? off_s : "-", hib_s,
       tel.on_src, on_s[0] ? on_s : "-", tel.icc_ma, tel.cv_reg);
+  log_wifi_ap_profile();
 }
 
 }  // namespace latter_core

@@ -760,12 +760,18 @@ bool pm_take_profile_snapshot(PmProfileSnapshot &out, bool clear_dump_pending) n
 #endif
 }
 
-int pm_lpclk_is_xtal() noexcept {
+PmLpclkRegs pm_lpclk_regs() noexcept {
+  PmLpclkRegs r{};
 #if LATTER_SOC_S3 && LATTER_PM_AUTO_SLEEP
-  return (GET_PERI_REG_MASK(SYSTEM_BT_LPCK_DIV_FRAC_REG, SYSTEM_LPCLK_SEL_XTAL) != 0U) ? 1 : 0;
-#else
-  return -1;
+  r.div_int = READ_PERI_REG(SYSTEM_BT_LPCK_DIV_INT_REG);
+  r.div_frac = READ_PERI_REG(SYSTEM_BT_LPCK_DIV_FRAC_REG);
+  r.is_xtal = ((r.div_frac & SYSTEM_LPCLK_SEL_XTAL) != 0U) ? 1 : 0;
 #endif
+  return r;
+}
+
+int pm_lpclk_is_xtal() noexcept {
+  return pm_lpclk_regs().is_xtal;
 }
 
 }  // namespace latter_core
