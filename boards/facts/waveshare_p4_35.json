@@ -15,8 +15,8 @@
     "battery_mah": 500,
     "charge_ma": 200,
     "rails": [
-      {"rail": "DCDC1", "loads": "every 3V3 load (P4, C6, LCD, touch, backlight)", "confidence": "M"},
-      {"rail": "ALDO1", "loads": "codec analog A3V3", "confidence": "M", "note": "rails left at boot defaults; rail-map bench test pending"}
+      {"rail": "DCDC1", "loads": "every 3V3 load (P4, C6, LCD, touch, backlight)", "confidence": "H", "note": "LATTER_PMU_DCDC_KEEP_MASK=0x01 validated on hardware (all other DCDCs masked off at boot)"},
+      {"rail": "ALDO1", "loads": "codec analog A3V3", "confidence": "H", "note": "LATTER_PMU_LDO_KEEP_MASK=0x001 validated on hardware (ES8311 DAC/ADC wake and audio verified with all other LDOs masked off)"}
     ]
   },
   "display": {"bus": "spi", "controller": "ST7796", "width": 320, "height": 480, "shape": "rect", "ips": true},
@@ -70,5 +70,10 @@
   ],
   "known_doc_errata": [
     "The left USB-C port (CH343 UART) is the serial console; the right port is USB-Serial-JTAG and enumerates without a driver on some hosts."
-  ]
+  ],
+  "power_baseline": {
+    "screen_off_quiet_ma": 45,
+    "screen_off_mww_ma": 71,
+    "method": "back-to-back 45-min battery-slope runs on 500 mAh cell (log viewer closed, profiler off, C6 WIFI_PS_MIN_MODEM, rev 2026120102): Docked Only settled 28 min (~43-50 mA, -55 mV/hr, loop=250ms, I2S gated); Always On linear 42 min (~71 mA, -86 mV/hr, loop=16ms, mww=1)"
+  }
 }
