@@ -32,12 +32,13 @@ struct LinkReport {
   uint32_t ha_gap_max_ms{0};    // longest finished gap
 };
 
-// Light-sleep RSSI gate: keeps chip awake when smoothed RSSI stays below kWeakLinkEnterDbm (-78 dBm
-// default, validated with MAIN_XTAL_PU_DURING_LIGHT_SLEEP down to -72 avg / -80 dBm) across 2 samples
-// after post-association AGC settle (5 s), and clears after holding above kWeakLinkClearDbm (-74 dBm
-// default) for 2 minutes. Overridable via build_flags for RF bench tests.
+// Light-sleep RSSI gate: keeps chip awake (and disables BLE on S3 VHCI so WIFI_PS_NONE actually
+// engages) when smoothed RSSI stays below kWeakLinkEnterDbm (-82 dBm default; post-EMI clean-RF
+// bench validation confirmed -74..-75 dBm runs at 0% loss / 0 bto / 80-86.7% light sleep) across
+// 2 samples after post-association AGC settle (5 s), clearing after holding above kWeakLinkClearDbm
+// (-78 dBm default) for 2 minutes. Overridable via build_flags for RF bench tests.
 #ifndef LATTER_WEAK_LINK_ENTER_DBM
-#define LATTER_WEAK_LINK_ENTER_DBM (-78)
+#define LATTER_WEAK_LINK_ENTER_DBM (-82)
 #endif
 #ifndef LATTER_WEAK_LINK_CLEAR_DBM
 #define LATTER_WEAK_LINK_CLEAR_DBM ((LATTER_WEAK_LINK_ENTER_DBM) + 4)

@@ -39,9 +39,9 @@ esp32:
       CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"
       CONFIG_ESP_TIMER_IN_IRAM: "y"  # IRAM-safe touch GPIO ISR wake timer on battery quiet-loop P4 boards
       # Fewer periodic background timer wakes: lwIP DHCP coarse timer every 10 s (default 1 s) and
-      # mDNS timer every 500 ms (default 100 ms), matching chip_esp32s3.yaml.
+      # mDNS timer every 1,000 ms (default 100 ms), matching chip_esp32s3.yaml.
       CONFIG_LWIP_DHCP_COARSE_TIMER_SECS: "10"
-      CONFIG_MDNS_TIMER_PERIOD_MS: "500"
+      CONFIG_MDNS_TIMER_PERIOD_MS: "1000"
       CONFIG_ESP_TIMER_PROFILING: ${wake_profiling}
       CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: ${wake_profiling}
     advanced:

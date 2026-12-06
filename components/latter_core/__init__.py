@@ -646,7 +646,7 @@ async def _reapply_user_sdkconfig_options() -> None:
     ESPHome 2026.11 runs esp32.to_code, psram.to_code, and esp32_power_management.to_code
     at default priority 0.0 in CORE.config key order. Because esp32: precedes psram: and
     power_management:, those components unconditionally overwrite user sdkconfig_options
-    (such as CONFIG_SPIRAM_USE_CAPS_ALLOC="n" and CONFIG_ESP_PHY_MAC_BB_PD="n") via
+    (such as CONFIG_SPIRAM_USE_CAPS_ALLOC="n") via
     add_idf_sdkconfig_option(). Re-applying YAML options at CoroPriority.WORKAROUNDS (-999)
     restores user precedence after every component to_code() and before FINAL (-1000)
     reconcile jobs.
@@ -708,6 +708,7 @@ async def to_code(config: dict[str, Any]) -> None:
         from esphome.components import wifi
 
         wifi.enable_runtime_power_save_control()
+        wifi.request_wifi_power_save_listener()
 
     cg.add_global(
         cg.RawStatement('#include "esphome/components/latter_core/latter_core.h"')

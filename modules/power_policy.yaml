@@ -193,8 +193,9 @@ script:
               wifi_up, api_connected, link.ha_connected,
               link.last_wifi_connect_ms, link.last_ha_disconnect_ms,
               hs.in_flight, hs.started_ms, hs.last_sent_ms, now_p);
-          // Weak Wi-Fi: sustained weak RSSI destabilizes both automatic light sleep and WIFI_PS_MIN_MODEM
-          // (hal_link_report.h, kWeakLinkEnterDbm), so weak_link holds both stay_awake and high_tput_needed.
+          // Weak Wi-Fi: sustained fringe RSSI destabilizes both automatic light sleep and WIFI_PS_MIN_MODEM
+          // (hal_link_report.h, kWeakLinkEnterDbm), so weak_link holds stay_awake + high_tput_needed and
+          // disables BLE on S3 VHCI so ESP-IDF SW Coex actually releases WIFI_PS_MIN_MODEM.
           #if defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
           const bool weak_link =
               wifi_up && latter_core::weak_link_update(now_p, link.last_wifi_connect_ms);
@@ -240,7 +241,7 @@ script:
               rs.nav.is_hibernating || rs.nav.is_restarting, rs.nav.ota_in_progress || ota_hs_wake,
               rs.nav.display_power_state,
               high_tput_needed, now_p,
-              link.ha_connected, va_radio_priority, ble_link_yield);
+              link.ha_connected, va_radio_priority, ble_link_yield, weak_link);
           #ifdef USE_LATTER_BEACON
           static int8_t s_prev_ble_active = -1;
           const int8_t cur_ble_active =

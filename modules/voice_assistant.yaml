@@ -67,7 +67,7 @@ voice_assistant:
           }
           latter_core::log_audio_profile("VA_LISTEN_START");
           latter_ui::trim_psram_for_va_session();
-          id(apply_power_policy).execute();  // va.is_running(): full-throughput Wi-Fi while streaming
+          id(apply_power_policy).execute();  // va.is_running(): pause BLE and request high-throughput Wi-Fi (WIFI_PS_NONE when BLE is down, WIFI_PS_MIN_MODEM under SW coex)
           if (!latter_core::is_any_dictation_or_ptt_active()) {
             rs.voice.intercom_turn = false;
             if (!rs.voice.active) {

@@ -20,11 +20,30 @@
 
 namespace latter_core {
 
-class LatterLoopProbe : public ::esphome::Component {
+class LatterLoopProbe : public ::esphome::Component
+#if defined(USE_WIFI) && defined(USE_WIFI_POWER_SAVE_LISTENERS)
+                      ,
+                        public ::esphome::wifi::WiFiPowerSaveListener
+#endif
+{
  public:
   LatterLoopProbe() { this->bind_timeout_bridge_(); }
 
-  void setup() override { this->bind_timeout_bridge_(); }
+  void setup() override {
+    this->bind_timeout_bridge_();
+#if defined(USE_WIFI) && defined(USE_WIFI_POWER_SAVE_LISTENERS)
+    if (!this->ps_listener_registered_ && ::esphome::wifi::global_wifi_component != nullptr) {
+      ::esphome::wifi::global_wifi_component->add_power_save_listener(this);
+      this->ps_listener_registered_ = true;
+    }
+#endif
+  }
+
+#if defined(USE_WIFI) && defined(USE_WIFI_POWER_SAVE_LISTENERS)
+  void on_wifi_power_save(::esphome::wifi::WiFiPowerSaveMode mode) override {
+    handle_wifi_power_save_changed(mode);
+  }
+#endif
 
   void schedule_timeout(uint32_t id, uint32_t delay_ms, std::function<void()> &&fn) {
     this->set_timeout(id, delay_ms, std::move(fn));
@@ -87,6 +106,9 @@ class LatterLoopProbe : public ::esphome::Component {
   ::esphome::HighFrequencyLoopRequester rpc_hf_{};
   bool rpc_hf_held_{false};
   bool rpc_drain_armed_{false};
+#if defined(USE_WIFI) && defined(USE_WIFI_POWER_SAVE_LISTENERS)
+  bool ps_listener_registered_{false};
+#endif
 };
 
 }  // namespace latter_core

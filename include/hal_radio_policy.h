@@ -31,6 +31,7 @@ struct WifiPowerState {
   bool hp_held{false};
   bool base_valid{false};
   bool ota_active{false};
+  bool ble_coex_active{false};
   int base{-1};
   bool pulse{false};
   uint32_t offsite_since_ms{0};
@@ -67,6 +68,25 @@ inline constexpr bool wifi_high_tput_allowed(bool high_tput_needed, bool ble_up)
   return high_tput_needed && !ble_up;
 }
 
+// Re-clamp any upstream ESPHome caller (e.g., SendspinHub time-sync burst calling
+// WiFiComponent::request_high_performance()) back to WIFI_PS_MIN_MODEM whenever the shared
+// 2.4 GHz BLE controller is up.
+inline constexpr bool wifi_ps_needs_coex_clamp(bool requested_ps_none, bool ble_coex_active) noexcept {
+  return requested_ps_none && ble_coex_active;
+}
+
+// Native VHCI (ESP32-S3) can tear down the BT controller cleanly without P4's 2 s esp_hosted
+// RPC block. Tear down (disable()) for long-duration BLE-off states ("Handheld Only" screen-off,
+// off-site Wi-Fi disconnect, or weak_link rescue) to reclaim ~36 KB internal SRAM, release the
+// 40 MHz MAIN_XTAL light-sleep hold, and let ESP-IDF SW Coex release WIFI_PS_MIN_MODEM.
+// Keep <1 ms warm pause() for 4 s standby burst troughs, transient VA/HA-sync yields, and
+// esp_hosted co-processor targets.
+inline constexpr bool ble_should_disable_for_idle(bool hosted_transport, bool burst_paused,
+                                                  bool beacon_paused, bool weak_link) noexcept {
+  if (hosted_transport || burst_paused) return false;
+  return beacon_paused || weak_link;
+}
+
 #ifdef USE_WIFI
 inline void wifi_sync_ps_base_now(esphome::wifi::WiFiPowerSaveMode base) {
 #if defined(USE_ESP32)
@@ -80,6 +100,13 @@ inline void wifi_sync_ps_base_now(esphome::wifi::WiFiPowerSaveMode base) {
 #else
   (void)base;
 #endif
+}
+
+inline void handle_wifi_power_save_changed(esphome::wifi::WiFiPowerSaveMode mode) {
+  if (wifi_ps_needs_coex_clamp(mode == esphome::wifi::WIFI_POWER_SAVE_NONE,
+                               wifi_power_state().ble_coex_active)) {
+    wifi_sync_ps_base_now(esphome::wifi::WIFI_POWER_SAVE_LIGHT);
+  }
 }
 
 template <typename WifiT>
@@ -406,7 +433,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
                                   bool is_hibernating, bool ota_in_progress, int display_power_state,
                                   bool high_tput_needed, uint32_t now_ms,
                                   bool ha_connected = false, bool va_radio_priority = false,
-                                  bool ble_link_yield = false) {
+                                  bool ble_link_yield = false, bool weak_link = false) {
   auto ble_is_up = [&]() -> bool {
     if (ble_ctrl == nullptr) return false;
     if (ble_ctrl->is_active()) return true;
@@ -424,6 +451,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
       ESP_LOGD("ble", "Disabling BLE radio (%s)", is_hibernating ? "hibernating" : "OTA in progress");
       ble_ctrl->disable();
     }
+    wifi_power_state().ble_coex_active = ble_is_up();
 #ifdef USE_WIFI
     if (ota_in_progress && !is_hibernating && wifi != nullptr) {
       apply_wifi_power_policy(wifi, true, display_power_state, /*force_ps_sync=*/true);
@@ -472,7 +500,13 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
         (void)ha_connected;
         const bool radio_ready = wifi_connected;
 #endif
-        const bool want_ble_logical = !beacon_paused && radio_ready && !va_radio_priority && !ble_link_yield;
+        const bool want_ble_logical =
+            !beacon_paused && radio_ready && !va_radio_priority && !ble_link_yield && !weak_link;
+#if defined(USE_LATTER_BEACON_HOSTED) || (defined(LATTER_CHIP_P4) && LATTER_CHIP_P4)
+        constexpr bool kBleHostedTransport = true;
+#else
+        constexpr bool kBleHostedTransport = false;
+#endif
 #if LATTER_HAS_BATTERY && !LATTER_IS_STATIONARY
         constexpr bool kHasWarmPause = requires(BleCtrlT *b) { b->pause(); };
         const bool burst_eligible =
@@ -484,12 +518,15 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
         const bool was_burst_paused = ble_burst_state().burst_paused;
         const bool burst_paused = step_ble_standby_burst(burst_eligible, now_ms, ble_burst_state());
         const bool want_ble = want_ble_logical && !burst_paused;
+        const bool should_disable =
+            ble_should_disable_for_idle(kBleHostedTransport, burst_paused, beacon_paused, weak_link);
         if (want_ble && !ble_ctrl->is_active() && !ble_ctrl->is_failed()) {
           const bool cold_bring_up = !ble_is_up();
 #ifdef USE_WIFI
           if (cold_bring_up && wifi != nullptr) {
             // Put Wi-Fi into WIFI_PS_MIN_MODEM before enabling the shared 2.4 GHz BT controller
             // so ESP-IDF SW Coex never starts while Wi-Fi is still advertising PM=0 (WIFI_PS_NONE).
+            wifi_power_state().ble_coex_active = true;
             apply_wifi_power_policy(wifi, false, display_power_state, /*force_ps_sync=*/true);
           }
 #endif
@@ -500,13 +537,21 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
           if (cold_bring_up && ble_is_up()) {
             ble_brought_up = true;
           }
+        } else if (!want_ble && should_disable && ble_is_up()) {
+          reset_ble_burst_state();
+          ESP_LOGD("ble", "Disabling BLE radio (%s)",
+                   weak_link ? "weak Wi-Fi link"
+                             : (!wifi_connected ? "off-site" : "screen-off on battery"));
+          ble_ctrl->disable();
+          ble_torn_down = true;
         } else if (!want_ble && ble_ctrl->is_active()) {
           if (!burst_paused) {
             ESP_LOGD("ble", "Pausing BLE radio (beacon %s)",
                      va_radio_priority ? "yielded for voice session"
                                        : (ble_link_yield ? "yielded for HA sync"
-                                                         : (!wifi_connected ? "paused off-site"
-                                                                            : "paused for screen-off on battery")));
+                                                         : (weak_link ? "yielded for weak Wi-Fi link"
+                                                                      : (!wifi_connected ? "paused off-site"
+                                                                                         : "paused for screen-off on battery"))));
           }
           if constexpr (requires { ble_ctrl->pause(); }) {
             ble_ctrl->pause();
@@ -521,6 +566,9 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
       }
     }
   }
+
+  const bool ble_up_now = ble_is_up();
+  wifi_power_state().ble_coex_active = ble_up_now;
 
 #ifdef USE_WIFI
   if (wifi != nullptr) {
@@ -578,7 +626,6 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
     }
 #endif
     if (!wifi_paused_offsite) {
-      const bool ble_up_now = ble_is_up();
       apply_wifi_power_policy(wifi, wifi_high_tput_allowed(high_tput_needed, ble_up_now),
                               display_power_state, ble_torn_down || ble_brought_up);
     }

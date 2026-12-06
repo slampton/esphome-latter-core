@@ -201,7 +201,7 @@ void test_battery_model_and_power_policy() {
   LATTER_CHECK(latter_core::weak_link_can_sample(1000U, 0U));
 
   latter_core::WeakLinkGate transient_gate{};
-  LATTER_CHECK(!latter_core::weak_link_feed_rssi(-82, 10000U, transient_gate));
+  LATTER_CHECK(!latter_core::weak_link_feed_rssi(-84, 10000U, transient_gate));
   LATTER_CHECK(transient_gate.below_count == 1U);
   LATTER_CHECK(!latter_core::weak_link_feed_rssi(-60, 20000U, transient_gate));
   LATTER_CHECK(transient_gate.below_count == 0U && !transient_gate.weak);
@@ -220,7 +220,7 @@ void test_battery_model_and_power_policy() {
 
   for (int i = 0; i < 5; ++i) {
     t += 10000;
-    LATTER_CHECK(latter_core::weak_link_feed_rssi(-76, t, gate));
+    LATTER_CHECK(latter_core::weak_link_feed_rssi(-80, t, gate));
   }
   LATTER_CHECK(gate.above_since_ms == 0);
 
@@ -306,8 +306,8 @@ void test_battery_model_and_power_policy() {
   LATTER_CHECK(va_yaml.find("trim_psram_for_va_session()") != std::string::npos);
   LATTER_CHECK(gfx_h.find("art_canvas_drop_all()") != std::string::npos);
   LATTER_CHECK(timers_yaml.find("art_canvas_drop_all()") != std::string::npos);
-  LATTER_CHECK(latter_core::kWeakLinkEnterDbm == -78);
-  LATTER_CHECK(latter_core::kWeakLinkClearDbm == -74);
+  LATTER_CHECK(latter_core::kWeakLinkEnterDbm == -82);
+  LATTER_CHECK(latter_core::kWeakLinkClearDbm == -78);
   LATTER_CHECK(link_h.find("LATTER_WEAK_LINK_ENTER_DBM") != std::string::npos);
   LATTER_CHECK(link_h.find("kWeakLinkClearHoldMs = 120000U") != std::string::npos);
 }
@@ -457,6 +457,11 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     enter_trough(151000U);  // Handheld Only (beacon_mode == 0)
     latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 0, false, false, false, 2, false, 154000U, true, false, false);
     LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+#if !LATTER_CHIP_P4
+    LATTER_CHECK(!bble.is_paused() && !bble.is_transport_up() && !latter_core::wifi_power_state().ble_coex_active);
+#else
+    LATTER_CHECK(bble.is_paused() && bble.is_transport_up() && latter_core::wifi_power_state().ble_coex_active);
+#endif
     enter_trough(160000U);  // VA radio priority
     latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, true, 163000U, true, true, false);
     LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
@@ -466,6 +471,23 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     enter_trough(180000U);  // Wi-Fi off-site disconnect
     latter_core::evaluate_radio_policy(&bble, &wifi, false, true, 1, false, false, false, 2, false, 183000U, false, false, false);
     LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+#if !LATTER_CHIP_P4
+    LATTER_CHECK(!bble.is_paused() && !bble.is_transport_up() && !latter_core::wifi_power_state().ble_coex_active);
+#endif
+    enter_trough(185000U);  // Weak Wi-Fi link rescue disables warm-paused BT on S3 so WIFI_PS_NONE engages
+    const int disables_before_weak = bble.disables;
+    latter_core::evaluate_radio_policy(&bble, &wifi, true, true, 1, false, false, false, 2, true, 188000U, true, false, false, true);
+    LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
+#if !LATTER_CHIP_P4
+    LATTER_CHECK(!bble.is_active() && !bble.is_paused() && !bble.is_transport_up() &&
+                 bble.disables == disables_before_weak + 1 &&
+                 !latter_core::wifi_power_state().ble_coex_active &&
+                 latter_core::wifi_high_tput_allowed(true, latter_core::wifi_power_state().ble_coex_active));
+#else
+    LATTER_CHECK(!bble.is_active() && bble.is_paused() && bble.is_transport_up() &&
+                 bble.disables == disables_before_weak &&
+                 latter_core::wifi_power_state().ble_coex_active);
+#endif
     enter_trough(190000U);  // Beacon switch off
     latter_core::evaluate_radio_policy(&bble, &wifi, true, false, 1, false, false, false, 2, false, 193000U, true, false, false);
     LATTER_CHECK(!latter_core::ble_beacon_logically_active(bble.is_active()));
@@ -500,6 +522,19 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(!latter_core::wifi_high_tput_allowed(true, true));
     LATTER_CHECK(!latter_core::wifi_high_tput_allowed(false, false));
     LATTER_CHECK(!latter_core::wifi_high_tput_allowed(false, true));
+    LATTER_CHECK(latter_core::wifi_ps_needs_coex_clamp(true, true));
+    LATTER_CHECK(!latter_core::wifi_ps_needs_coex_clamp(true, false));
+    LATTER_CHECK(!latter_core::wifi_ps_needs_coex_clamp(false, true));
+    LATTER_CHECK(!latter_core::wifi_ps_needs_coex_clamp(false, false));
+    LATTER_CHECK(!latter_core::ble_should_disable_for_idle(true, false, true, true));
+    LATTER_CHECK(!latter_core::ble_should_disable_for_idle(false, true, true, true));
+    LATTER_CHECK(!latter_core::ble_should_disable_for_idle(false, false, false, false));
+    LATTER_CHECK(latter_core::ble_should_disable_for_idle(false, false, true, false));
+    LATTER_CHECK(latter_core::ble_should_disable_for_idle(false, false, false, true));
+#ifdef USE_WIFI
+    latter_core::handle_wifi_power_save_changed(esphome::wifi::WIFI_POWER_SAVE_NONE);
+    latter_core::handle_wifi_power_save_changed(esphome::wifi::WIFI_POWER_SAVE_LIGHT);
+#endif
     LATTER_CHECK(latter_core::pm_lpclk_is_xtal() == -1);
     const auto lp_host = latter_core::pm_lpclk_regs();
     LATTER_CHECK(lp_host.is_xtal == -1 && lp_host.div_int == 0U && lp_host.div_frac == 0U);
@@ -552,7 +587,11 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_PM_SLP_IRAM_OPT: \"y\"") != std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_IRAM_OPT: \"y\"") != std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT: \"y\"") != std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_PHY_ON_DELTA_EARLY_TIME") == std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_PHY_OFF_DELTA_TIMEOUT_TIME") == std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_MDNS_TIMER_PERIOD_MS: \"1000\"") != std::string::npos);
     const std::string latter_core_init = read_repo_file("../../components/latter_core/__init__.py");
+    LATTER_CHECK(latter_core_init.find("wifi.request_wifi_power_save_listener()") != std::string::npos);
     LATTER_CHECK(latter_core_init.find("CoroPriority.WORKAROUNDS") != std::string::npos);
     LATTER_CHECK(latter_core_init.find("def _reapply_user_sdkconfig_options") != std::string::npos);
     LATTER_CHECK(latter_core_init.find("CORE.add_job(_reapply_user_sdkconfig_options)") != std::string::npos);
@@ -667,6 +706,10 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
       // Structural wiring invariants across LatterLoopProbe, system_core.yaml, and power_policy.yaml.
       const std::string loop_probe_h = read_repo_file("../../components/latter_core/latter_core.h");
       LATTER_CHECK(loop_probe_h.find("ota_handshake_wake().poll(") != std::string::npos);
+      LATTER_CHECK(loop_probe_h.find("WiFiPowerSaveListener") != std::string::npos);
+      LATTER_CHECK(loop_probe_h.find("add_power_save_listener(this)") != std::string::npos);
+      LATTER_CHECK(loop_probe_h.find("handle_wifi_power_save_changed(mode)") != std::string::npos);
+      LATTER_CHECK(pwr_policy_yaml.find("ble_link_yield, weak_link);") != std::string::npos);
       LATTER_CHECK(sys_core_yaml_pol.find("id(ota_esphome).is_in_loop_state()") != std::string::npos);
       LATTER_CHECK(pwr_policy_yaml.find("const bool ota_hs_wake = latter_core::ota_handshake_wake().active(now_p);") !=
                    std::string::npos);
@@ -1184,7 +1227,11 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
 #if LATTER_HAS_BATTERY
   latter_core::evaluate_radio_policy(
       &ble, &wifi, true, true, 0, false, false, false, 2, false, 9000U, true, false, false);
+#if LATTER_CHIP_P4
   LATTER_CHECK(!ble.is_active() && ble.is_paused() && ble.is_transport_up());
+#else
+  LATTER_CHECK(!ble.is_active() && !ble.is_paused() && !ble.is_transport_up());
+#endif
 
 #if !LATTER_IS_STATIONARY
   // Docked on USB in "Handheld Only" (beacon_mode == 0) tears down BT so ESP-IDF coex releases WIFI_PS_MIN_MODEM;
@@ -1204,7 +1251,11 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
 
   latter_core::evaluate_radio_policy(
       &ble, &wifi, true, true, 0, false, false, false, 2, false, 9400U, true, false, false);
+#if LATTER_CHIP_P4
   LATTER_CHECK(!ble.is_active() && ble.is_paused() && ble.is_transport_up());
+#else
+  LATTER_CHECK(!ble.is_active() && !ble.is_paused() && !ble.is_transport_up());
+#endif
 
   latter_core::evaluate_radio_policy(
       &ble, &wifi, true, true, 1, false, false, false, 2, false, 9500U, true, false, false);
@@ -1223,7 +1274,11 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   LATTER_CHECK(ble.is_active());
   latter_core::evaluate_radio_policy(
       &ble, &wifi, false, true, 1, false, false, false, 2, false, 11500U, false, false, false);
-  LATTER_CHECK(!ble.is_active() && ble.is_paused());
+#if LATTER_CHIP_P4
+  LATTER_CHECK(!ble.is_active() && ble.is_paused() && ble.is_transport_up());
+#else
+  LATTER_CHECK(!ble.is_active() && !ble.is_paused() && !ble.is_transport_up());
+#endif
   latter_core::evaluate_radio_policy(
       &ble, &wifi, false, true, 1, false, true, false, 2, false, 12000U, false, false, false);
   LATTER_CHECK(!ble.is_active() && !ble.is_paused() && !ble.is_transport_up());
