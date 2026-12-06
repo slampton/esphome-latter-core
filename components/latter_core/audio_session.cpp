@@ -947,8 +947,8 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
   const bool local_audio_busy =
       out.speaker_path_on || out.mww_should_run || va_capturing || alert_ringing ||
       sfx_or_sound || tts_or_ann || hw.va_running || hw.mww_running || hw.mic_running ||
-      hw.mp_playing || hw.sendspin_playing || hw.media_mix_running || cam_listen || cam_ptt ||
-      any_dictation || (rs.nav.active_game > 0);
+      hw.phys_spk_running || hw.phys_spk_buffered || hw.mp_playing || hw.sendspin_playing ||
+      hw.media_mix_running || cam_listen || cam_ptt || any_dictation || (rs.nav.active_game > 0);
   out.codecs_standby = !hibernating && should_audio_codecs_standby(rs.hw_usb_connected, local_audio_busy);
   out.volume_mode_hint = sfx_hint ? 2 : (voice_hint ? 1 : 0);
   return out;
@@ -959,11 +959,16 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
   Audio1sSupervisorActions act{};
   const auto &rs = runtime_state();
 
+  const bool phys_audio_running = hw.phys_spk_running || hw.phys_spk_buffered || hw.mic_running;
+  const bool phys_audio_just_stopped = prev_phys_audio_running_ && !phys_audio_running;
+  prev_phys_audio_running_ = phys_audio_running;
+
   if (!ww_model_initialized_ && now_ms > 12000U && hw.wifi_connected) {
     ww_model_initialized_ = true;
     act.init_ww = true;
-  } else if (now_ms > 12500U && !rs.voice.active && !rs.voice.tts_received) {
-    if (should_wake_word_run(now_ms, hw) != hw.mww_running) {
+  } else if (!rs.voice.active && !rs.voice.tts_received) {
+    if (phys_audio_just_stopped ||
+        (now_ms > 12500U && (should_wake_word_run(now_ms, hw) != hw.mww_running))) {
       act.sync_ww = true;
     }
   }

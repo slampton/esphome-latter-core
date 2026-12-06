@@ -4,6 +4,17 @@
 # i2s_din_pin, i2s_dout_pin, audio_out_rate, audio_in_rate.
 # ==============================================================================
 
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            const auto pins = id(i2s_shared_bus).get_pin_config();
+            latter_core::hal_set_i2s_clock_pins_low_emi(
+                static_cast<int>(pins.mclk),
+                static_cast<int>(pins.bclk),
+                static_cast<int>(pins.ws));
+
 i2s_audio:
   - id: i2s_shared_bus
     i2s_lrclk_pin:
@@ -77,7 +88,8 @@ script:
       standby: bool
     then:
       - lambda: |-
-          latter_core::hal_set_es8311_es7210_standby(id(bus_internal), standby, true);
+          latter_core::hal_set_es8311_es7210_standby(
+              id(bus_internal), standby, true, static_cast<int>(id(i2s_shared_bus).get_port()));
 
   - id: hal_latch_adc_csm
     mode: restart

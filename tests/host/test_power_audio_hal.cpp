@@ -898,6 +898,15 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   const size_t step1s_pos = audio_sess_cpp.find("Audio1sSupervisorController::step_1s(");
   LATTER_CHECK(step1s_pos != std::string::npos);
   LATTER_CHECK(audio_sess_cpp.find("should_wake_word_run(now_ms, hw)", step1s_pos) != std::string::npos);
+  const std::string audio_hal_es7210_yaml = read_repo_file("../../modules/hal/audio_es8311_es7210_duplex.yaml");
+  const std::string audio_hal_es8311_yaml = read_repo_file("../../modules/hal/audio_es8311_duplex.yaml");
+  LATTER_CHECK(audio_hal_es7210_yaml.find("i2s_shared_bus).get_port()") != std::string::npos);
+  LATTER_CHECK(audio_hal_es8311_yaml.find("i2s_shared_bus).get_port()") != std::string::npos);
+  LATTER_CHECK(audio_hal_es7210_yaml.find("hal_set_i2s_clock_pins_low_emi(") != std::string::npos);
+  LATTER_CHECK(audio_hal_es8311_yaml.find("hal_set_i2s_clock_pins_low_emi(") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("GPIO_DRIVE_CAP_0") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("i2s_ll_tx_disable_clock") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("i2s_ll_rx_disable_clock") != std::string::npos);
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
@@ -2185,6 +2194,36 @@ void test_compiled_camera_and_power_supervisors() {
     LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked && d.duck_duration_ms == 50U);
     rs_hw.alarms.ringing = false;
     rs_hw.voice.active = false;
+
+    // 5b. Idle I2S MCLK gate protection: active physical_speaker DMA tail or buffered audio holds
+    // codecs awake, and Audio1sSupervisorController::step_1s triggers re-sync on DMA stop edge.
+    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "Docked Only", cm, eff);
+    rs_hw.hw_usb_connected = false;
+    hw.phys_spk_running = true;
+    d = resolve_audio_hw_state(25100U, hw);
+    LATTER_CHECK(!d.codecs_standby);
+    hw.phys_spk_running = false;
+    hw.phys_spk_buffered = true;
+    d = resolve_audio_hw_state(25200U, hw);
+    LATTER_CHECK(!d.codecs_standby);
+    hw.phys_spk_buffered = false;
+    d = resolve_audio_hw_state(25300U, hw);
+    LATTER_CHECK(d.codecs_standby);
+
+    Audio1sSupervisorController sup_dma{};
+    AudioHwSnapshot dma_hw{};
+    dma_hw.wifi_connected = true;
+    (void)sup_dma.step_1s(13000U, dma_hw);  // init_ww
+    dma_hw.phys_spk_running = true;
+    LATTER_CHECK(!sup_dma.step_1s(14000U, dma_hw).sync_ww);
+    dma_hw.phys_spk_running = false;
+    LATTER_CHECK(sup_dma.step_1s(15000U, dma_hw).sync_ww);
+    LATTER_CHECK(!sup_dma.step_1s(16000U, dma_hw).sync_ww);
+    dma_hw.mic_running = true;
+    LATTER_CHECK(!sup_dma.step_1s(17000U, dma_hw).sync_ww);
+    dma_hw.mic_running = false;
+    LATTER_CHECK(sup_dma.step_1s(18000U, dma_hw).sync_ww);
+    LATTER_CHECK(!sup_dma.step_1s(19000U, dma_hw).sync_ww);
 
     // 6. Multi-turn echo gate mutes mic & restores AudioSessionPhase::VaListening after SettleUnmute
     rs_hw.voice.active = true;

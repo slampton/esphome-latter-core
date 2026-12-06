@@ -167,6 +167,12 @@ struct AnyStateVal {
   bool operator!=(bool) const { return true; }
 };
 
+struct AnyI2sPinCfg {
+  int mclk{0};
+  int bclk{0};
+  int ws{0};
+};
+
 struct AnyId : esphome::display::Display, esphome::display::BaseImage, esphome::font::Font, speaker::Speaker {
   AnyStateVal state{};
   float volume{0.5f};
@@ -183,6 +189,8 @@ struct AnyId : esphome::display::Display, esphome::display::BaseImage, esphome::
   bool has_state() const { return true; }
   bool is_running() const { return false; }
   bool is_active() const { return false; }
+  int get_port() const { return 0; }
+  AnyI2sPinCfg get_pin_config() const { return {}; }
   bool is_connected() const { return true; }
   void set_profile_logging(bool) {}
   void set_uuid_hex(std::string_view) {}
