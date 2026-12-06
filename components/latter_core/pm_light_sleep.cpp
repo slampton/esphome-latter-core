@@ -49,31 +49,14 @@
 #if !LATTER_SOC_S3
 #error "Latter's light-sleep wake path is written for the ESP32-S3 GPIO block (bench-validate before enabling on another SoC)"
 #endif
-#if defined(CONFIG_ESP_PHY_MAC_BB_PD) && CONFIG_ESP_PHY_MAC_BB_PD
-#error "ESP32-S3 automatic light sleep must build with CONFIG_ESP_PHY_MAC_BB_PD=n (esp32_power_management clobbered sdkconfig_options)"
-#endif
 #endif
 
 // Isolate ESP32-S3 private LL/register headers strictly behind #if LATTER_SOC_S3.
 #if LATTER_SOC_S3 && LATTER_PM_AUTO_SLEEP
-#include <esp_private/esp_clk.h>
 #include <hal/gpio_ll.h>
 #include <hal/rtc_cntl_ll.h>
 #include <soc/gpio_reg.h>
 #include <soc/system_reg.h>
-#if defined(CONFIG_ESP_COEX_SW_COEXIST_ENABLE) || defined(CONFIG_SW_COEXIST_ENABLE) || \
-    defined(CONFIG_EXTERNAL_COEX_ENABLE)
-#include <private/esp_coexist_internal.h>
-#endif
-#if defined(USE_WIFI)
-#include <esp_private/wifi.h>
-#endif
-#if defined(CONFIG_BT_ENABLED)
-extern "C" {
-bool btdm_lpclk_select_src(uint32_t sel);
-bool btdm_lpclk_set_div(uint32_t div);
-}
-#endif
 #endif
 
 namespace latter_core {
@@ -129,51 +112,7 @@ static RTC_NOINIT_ATTR PmCrumb s_pm_crumb;
 static DRAM_ATTR esp_timer_handle_t s_pm_wake_loop_timer = nullptr;
 static DRAM_ATTR esp_timer_handle_t s_pm_grace_end_timer = nullptr;
 static std::atomic<uint8_t> s_pm_wake_grace_req{0U};
-static bool s_lpclk_coex_synced = false;
 
-// ESP32-S3 boots its shared Wi-Fi/BT low-power clock mux (SYSTEM_BT_LPCK_DIV_FRAC_REG) on
-// internal 136 kHz RC_SLOW (esp_system/port/soc/esp32s3/clk.c), and esp_bt_controller_deinit()
-// explicitly reverts it back to RC_SLOW + calls coex_update_lpclk_interval() (bt.c). Without
-// an external 32.768 kHz crystal, RC_SLOW drifts across temperature and dig_dbias shifts,
-// causing Wi-Fi's hardware TSF light-sleep timer to miss AP TIM/DTIM windows (33-75% packet
-// loss and multi-minute silent HA outages whenever BLE is off). Holding ESP_PD_DOMAIN_XTAL=ON
-// and keeping the LPCLK mux on 40 MHz XTAL / 40 = 1.000 MHz (plus notifying Wi-Fi TSF via
-// coex_update_lpclk_interval() -> esp_wifi_update_tsf_tick_interval()) gives Wi-Fi the same
-// crystal-accurate light-sleep clock whether BLE is on or off.
-static void pm_ensure_s3_xtal_lpclk(bool notify_coex) {
-#if LATTER_SOC_S3 && defined(CONFIG_BT_ENABLED)
-  constexpr uint32_t kBtdmLpclkSelXtal = 0U;  // BTDM_LPCLK_SEL_XTAL in ESP-IDF bt.c
-  const bool xtal_selected =
-      GET_PERI_REG_MASK(SYSTEM_BT_LPCK_DIV_FRAC_REG, SYSTEM_LPCLK_SEL_XTAL) != 0U;
-  bool changed = false;
-  if (!xtal_selected) {
-    const int xtal_hz = esp_clk_xtal_freq();
-    const uint32_t div_mhz = (xtal_hz > 0) ? static_cast<uint32_t>(xtal_hz / 1000000) : 40U;
-    const bool src_ok = btdm_lpclk_select_src(kBtdmLpclkSelXtal);
-    const bool div_ok = btdm_lpclk_set_div(div_mhz);
-    if (!src_ok || !div_ok) {
-      ESP_LOGW("power", "Light sleep: failed to select S3 XTAL LPCLK (div=%lu src=%d div_ok=%d)",
-               static_cast<unsigned long>(div_mhz), (int) src_ok, (int) div_ok);
-      return;
-    }
-    changed = true;
-  }
-  if (notify_coex && (changed || !s_lpclk_coex_synced)) {
-#if defined(CONFIG_ESP_COEX_SW_COEXIST_ENABLE) || defined(CONFIG_SW_COEXIST_ENABLE) || \
-    defined(CONFIG_EXTERNAL_COEX_ENABLE)
-    coex_update_lpclk_interval();
-#elif defined(USE_WIFI) && defined(SOC_WIFI_HW_TSF) && SOC_WIFI_HW_TSF
-    (void) esp_wifi_update_tsf_tick_interval();
-#endif
-    s_lpclk_coex_synced = true;
-    if (changed) {
-      ESP_LOGD("power", "Light sleep: restored S3 1 MHz XTAL LPCLK for Wi-Fi TSF");
-    }
-  }
-#else
-  (void) notify_coex;
-#endif
-}
 // ESP-IDF sets -mdisable-hardware-atomics when SPIRAM + S32C1I are active (is_always_lock_free == false);
 // 1/2/4-byte atomics stay IRAM-safe via noflash stdatomic helpers.
 static_assert(sizeof(s_pm_wake_grace_req) <= 4U,
@@ -507,18 +446,6 @@ void pm_init() {
   st.awake_since_ms = esphome::millis();
   st.loop_interval_awake = esphome::App.get_loop_interval();
   st.lock = lock;
-  // Hold the 40 MHz XTAL power domain across ESP32-S3 automatic light sleep and point the
-  // shared Wi-Fi/BT LPCLK mux at 40 MHz XTAL / 40 = 1.000 MHz independently of the BLE
-  // controller. Without both ESP_PD_DOMAIN_XTAL=ON and SYSTEM_LPCLK_SEL_XTAL, clk.c (at boot)
-  // and esp_bt_controller_deinit() (bt.c) leave Wi-Fi TSF clocked by drifting 136 kHz RC_SLOW,
-  // causing 33-75% packet loss and multi-minute HA outages even with CONFIG_ESP_PHY_MAC_BB_PD=n.
-  // esp_sleep_pd_config() is refcounted (sleep_modes.c), and esp_deep_sleep_start() forces
-  // RTC_SLEEP_PD_XTAL, so hibernation is unaffected.
-  const esp_err_t xtal_err = esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL, ESP_PD_OPTION_ON);
-  if (xtal_err != ESP_OK) {
-    ESP_LOGW("power", "Light sleep: failed to hold XTAL domain (%s)", esp_err_to_name(xtal_err));
-  }
-  pm_ensure_s3_xtal_lpclk(/*notify_coex=*/false);
   err = esp_sleep_enable_gpio_wakeup();
   esp_pm_sleep_cbs_register_config_t cbs = {};
   cbs.enter_cb = pm_light_sleep_enter_cb;
@@ -560,7 +487,6 @@ void pm_apply(bool stay_awake, uint32_t wake_mask) {
 #if LATTER_PM_AUTO_SLEEP
   PmState &st = g_pm_state;
   if (st.lock == nullptr) return;
-  pm_ensure_s3_xtal_lpclk(/*notify_coex=*/true);
   uint32_t valid = 0U;
   for (uint32_t i = 0; i < PM_WAKE_SLOTS; i++) {
     if (st.pins[i].gpio >= 0) valid |= 1UL << i;

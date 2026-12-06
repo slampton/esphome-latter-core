@@ -548,8 +548,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_RX_IRAM_OPT: \"y\"") != std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_IRAM_OPT: \"n\"") == std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_RX_IRAM_OPT: \"n\"") == std::string::npos);
-    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_PHY_MAC_BB_PD: \"n\"") != std::string::npos);
-    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_PHY_MAC_BB_PD: \"y\"") == std::string::npos);
+    LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_PHY_MAC_BB_PD") == std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_PM_SLP_IRAM_OPT: \"y\"") != std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_IRAM_OPT: \"y\"") != std::string::npos);
     LATTER_CHECK(chip_s3_yaml.find("CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT: \"y\"") != std::string::npos);
@@ -560,19 +559,9 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(latter_core_init.find("esp32.RawSdkconfigValue(str(value))") != std::string::npos);
     const std::string pm_light_sleep_cpp = read_repo_file("../../components/latter_core/pm_light_sleep.cpp");
     const std::string pm_tel_cpp = read_repo_file("../../components/latter_core/pm_telemetry_stall.cpp");
-    LATTER_CHECK(pm_light_sleep_cpp.find("#if defined(CONFIG_ESP_PHY_MAC_BB_PD) && CONFIG_ESP_PHY_MAC_BB_PD") !=
-                 std::string::npos);
-    LATTER_CHECK(pm_light_sleep_cpp.find("esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL, ESP_PD_OPTION_ON)") !=
-                 std::string::npos);
-    LATTER_CHECK(pm_light_sleep_cpp.find("pm_ensure_s3_xtal_lpclk(/*notify_coex=*/false);") != std::string::npos);
-    const size_t pm_apply_pos = pm_light_sleep_cpp.find("void pm_apply(bool stay_awake, uint32_t wake_mask)");
-    const size_t ensure_true_pos = pm_light_sleep_cpp.find("pm_ensure_s3_xtal_lpclk(/*notify_coex=*/true);", pm_apply_pos);
-    const size_t same_awake_pos = pm_light_sleep_cpp.find("if (stay_awake == st.awake)", pm_apply_pos);
-    LATTER_CHECK(pm_apply_pos != std::string::npos && ensure_true_pos != std::string::npos &&
-                 same_awake_pos != std::string::npos && ensure_true_pos < same_awake_pos);
-    LATTER_CHECK(pm_light_sleep_cpp.find("btdm_lpclk_select_src(kBtdmLpclkSelXtal)") != std::string::npos);
-    LATTER_CHECK(pm_light_sleep_cpp.find("btdm_lpclk_set_div(div_mhz)") != std::string::npos);
-    LATTER_CHECK(pm_light_sleep_cpp.find("coex_update_lpclk_interval();") != std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("btdm_lpclk_") == std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("pm_ensure_s3_xtal_lpclk") == std::string::npos);
+    LATTER_CHECK(pm_light_sleep_cpp.find("ESP_PD_DOMAIN_XTAL") == std::string::npos);
     LATTER_CHECK(pm_light_sleep_cpp.find("int pm_lpclk_is_xtal() noexcept") != std::string::npos);
     LATTER_CHECK(pm_light_sleep_cpp.find("PmLpclkRegs pm_lpclk_regs() noexcept") != std::string::npos);
     LATTER_CHECK(pm_tel_cpp.find("lpclk=%d lpdiv=0x%lx/0x%lx") != std::string::npos);

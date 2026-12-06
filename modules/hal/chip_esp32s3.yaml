@@ -51,20 +51,9 @@ esp32:
       # reclaims ~8.6 KB of internal SRAM otherwise reserved for CPU/tagmem retention DMA buffers.
       CONFIG_PM_LIGHT_SLEEP_CALLBACKS: "y"
       CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP: "n"
-      # Keep the Wi-Fi MAC/baseband domain powered during light sleep (~0.65 mA cost vs. ~50 mA saved
-      # by CPU/PLL clock-gating). ESPHome's esp32_power_management enables MAC_BB_PD by default, which
-      # forces full MAC/BB context restore on every 102.4 ms DTIM wake and causes ~40% packet loss and
-      # 1-3.4 s stalls on inbound 1200 B ICMP/TCP/OTA frames on crystal-less S3 handhelds.
-      # components/latter_core/__init__.py re-applies YAML sdkconfig_options at CoroPriority.WORKAROUNDS
-      # so esp32_power_management cannot silently overwrite this back to "y", and pm_light_sleep.cpp
-      # enforces it at compile time.
-      CONFIG_ESP_PHY_MAC_BB_PD: "n"
       # Light-sleep Wi-Fi wake timing (never CONFIG_RTC_CLK_SRC_INT_8MD256).
-      # Keep CONFIG_ESP_WIFI_SLP_IRAM_OPT (selects ESP_PHY_IRAM_OPT + PM_SLEEP_FUNC_IN_IRAM +
-      # RTC_CLK/TIME_FUNC_IN_IRAM so TBTT/beacon/PHY hooks stay out of 80 MHz PSRAM XIP) and
-      # CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT (prevents missed beacons from locking RF RX +
-      # wifi APB_FREQ_MAX awake continuously and stalling TCP/API). Live A/B removing them
-      # regressed WIFI_PS_MIN_MODEM from 0% loss (273 ms avg) to 66% loss / HA API drops.
+      # Keep TBTT/beacon/PHY sleep hooks in IRAM (out of 80 MHz PSRAM XIP) and enable
+      # beacon-lost recovery so missed beacons never lock RF RX awake in WIFI_PS_MIN_MODEM.
       CONFIG_ESP_WIFI_SLP_IRAM_OPT: "y"
       CONFIG_PM_SLP_IRAM_OPT: "y"
       CONFIG_PM_RTOS_IDLE_OPT: "y"
