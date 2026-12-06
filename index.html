@@ -59,7 +59,7 @@
       line-height: 1.45;
     }
 
-    :where(a:any-link, button, select, summary):focus-visible {
+    :where(a:any-link, button, input, select, summary):focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
@@ -312,27 +312,176 @@
       text-decoration: underline;
     }
 
-    .rev-disclosure:not([hidden]) {
-      margin-top: 10px;
+    .rev-panel:not([hidden]) {
+      margin-top: 14px;
+      display: grid;
+      gap: 10px;
+      max-width: 560px;
+    }
+
+    .rev-fieldset {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+      display: grid;
+      gap: 10px;
+    }
+
+    .rev-fieldset legend {
+      padding: 0 4px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-strong);
+    }
+
+    .rev-hint {
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .rev-options {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 8px;
+    }
+
+    .rev-option {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-block-size: 44px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .rev-option:has(input:checked) {
+      border-color: var(--accent);
+      background: var(--accent-subtle);
+    }
+
+    .rev-option:has(input:focus-visible) {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .rev-option input[type="radio"] {
+      margin: 2px 0 0;
+      flex: 0 0 auto;
+      inline-size: 16px;
+      block-size: 16px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .rev-option input[type="radio"]:focus-visible {
+      outline: none;
+    }
+
+    .rev-option label {
+      display: grid;
+      gap: 2px;
+      flex: 1 1 auto;
+      min-width: 0;
+      cursor: pointer;
+    }
+
+    .rev-opt-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-strong);
+    }
+
+    .rev-opt-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    @media (pointer: coarse) {
+      .rev-option {
+        min-block-size: 48px;
+      }
+    }
+
+    @supports not (accent-color: auto) {
+      .rev-option input[type="radio"] {
+        position: absolute !important;
+        clip-path: inset(50%) !important;
+        overflow: hidden !important;
+        width: 1px !important;
+        height: 1px !important;
+        margin: -1px !important;
+        padding: 0 !important;
+        border: 0 !important;
+        white-space: nowrap !important;
+      }
+
+      .rev-option label {
+        position: relative;
+        padding-inline-start: 26px;
+      }
+
+      .rev-option label::before {
+        content: "";
+        position: absolute;
+        inset-inline-start: 0;
+        inset-block-start: 2px;
+        inline-size: 16px;
+        block-size: 16px;
+        border-radius: 50%;
+        border: 2px solid var(--muted);
+        background: var(--card);
+      }
+
+      .rev-option input[type="radio"]:checked + label::before {
+        border-color: var(--accent);
+      }
+
+      .rev-option input[type="radio"]:checked + label::after {
+        content: "";
+        position: absolute;
+        inset-inline-start: 4px;
+        inset-block-start: 6px;
+        inline-size: 8px;
+        block-size: 8px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+
+      .rev-option input[type="radio"]:focus-visible + label::before {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+    }
+
+    .rev-help {
       font-size: 12.5px;
       color: var(--muted);
     }
 
-    .rev-disclosure summary {
+    .rev-help summary {
       cursor: pointer;
       display: inline-block;
       min-block-size: 24px;
       padding: 2px 0;
-      color: var(--muted);
+      color: var(--accent);
+      font-weight: 500;
       user-select: none;
     }
 
-    .rev-disclosure summary:hover,
-    .rev-disclosure[open] summary {
+    .rev-help summary:hover,
+    .rev-help[open] summary {
       color: var(--text-strong);
     }
 
-    .rev-body {
+    .rev-help-body {
       margin-top: 8px;
       padding: 10px 12px;
       border-radius: 8px;
@@ -340,30 +489,18 @@
       border: 1px solid var(--border);
       display: grid;
       gap: 6px;
-      max-width: 460px;
-    }
-
-    .rev-body label {
-      font-size: 12.5px;
-      font-weight: 500;
-      color: var(--text-strong);
-    }
-
-    .rev-body select {
-      max-width: 300px;
-      min-block-size: 32px;
-      padding: 6px 10px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      font-size: 13px;
-    }
-
-    .rev-body .rev-hint {
-      color: var(--muted);
       font-size: 12px;
-      line-height: 1.4;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+
+    .rev-help-body p {
+      margin: 0;
+      font-size: 12px;
+    }
+
+    .rev-help-body strong {
+      color: var(--text-strong);
     }
 
     .btn-install {
@@ -482,14 +619,21 @@
     <div class="installer-meta">
       <h2 id="sel-title">Pocket Assistant — 1.75" Round AMOLED Handheld (466×466)</h2>
       <p id="sel-desc"></p>
-      <details class="rev-disclosure" id="rev-disclosure" hidden>
-        <summary>Won't boot after flashing? Switch ESP32-P4 silicon batch</summary>
-        <div class="rev-body">
-          <label for="rev-select">ESP32-P4 chip revision</label>
-          <p class="rev-hint" id="rev-hint">Early 86-Panel / 4B units use revision <code>v1.x</code> (pre-selected); newer Waveshare batches ship with <code>v3.x</code>. If your board logs a chip revision mismatch at boot, select the other batch and flash again.</p>
-          <select id="rev-select" aria-describedby="rev-hint"></select>
-        </div>
-      </details>
+      <div class="rev-panel" id="rev-panel" hidden>
+        <fieldset class="rev-fieldset">
+          <legend>ESP32-P4 Silicon Revision</legend>
+          <p class="rev-hint" id="rev-hint">Waveshare ships 86-Panel / 4B units with either <code>rev1.x</code> (360&nbsp;MHz, default) or <code>rev3.x</code> (400&nbsp;MHz) silicon; binaries are not cross-compatible, and flashing the wrong batch cannot damage the board.</p>
+          <div class="rev-options" id="rev-options"></div>
+        </fieldset>
+        <details class="rev-help" id="rev-help">
+          <summary>How to check your revision &amp; recover if it won't boot</summary>
+          <div class="rev-help-body">
+            <p><strong>Check revision:</strong> Open <strong>Logs &amp; Console</strong> after connecting (or any USB serial monitor)&mdash;ESP-IDF prints <code>chip revision: v1.x</code> or <code>v3.x</code> (or an <code>esp_image</code> mismatch if the other build is needed).</p>
+            <p><strong>Safe to switch:</strong> Flashing the wrong revision is harmless and non-destructive.</p>
+            <p><strong>Boot-loop recovery:</strong> Unplug USB-C, hold the <strong>BOOT</strong> button while plugging USB-C back in to enter ROM download mode, choose the other revision above, and click <strong>Connect &amp; Install</strong> again.</p>
+          </div>
+        </details>
+      </div>
     </div>
     <esp-web-install-button id="install-btn" manifest="manifests/pocket-assistant.json">
       <button slot="activate" type="button" class="btn-install" id="install-btn-label">Connect &amp; Install Pocket Assistant</button>
@@ -558,8 +702,20 @@ const DEVICES = [
     hardware: "Waveshare ESP32-P4-86-Panel-ETH-2RO / WIFI6-Touch-LCD-4B (SKU 31570 / 31416)",
     buyUrl: "https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-4b.htm?&aff_id=140049",
     variants: [
-      { id: "rev1", label: "Chip revision 1.x — Default (360 MHz)", manifest: "manifests/desk-assistant-rev1.json" },
-      { id: "rev3", label: "Chip revision 3.x — Newer batches (400 MHz)", manifest: "manifests/desk-assistant-rev3.json" }
+      {
+        id: "rev1",
+        shortLabel: "rev1",
+        title: "Revision 1.x — 360 MHz (Default)",
+        sub: "Earlier Waveshare 86-Panel / 4B batches",
+        manifest: "manifests/desk-assistant-rev1.json"
+      },
+      {
+        id: "rev3",
+        shortLabel: "rev3",
+        title: "Revision 3.x — 400 MHz",
+        sub: "Newer Waveshare 86-Panel / 4B batches",
+        manifest: "manifests/desk-assistant-rev3.json"
+      }
     ]
   }
 ];
@@ -597,20 +753,29 @@ function selectDevice(slug) {
   buyAnchor.textContent = "Buy from Waveshare \u2197";
   descEl.appendChild(buyAnchor);
 
-  const disclosure = document.getElementById("rev-disclosure");
-  const sel = document.getElementById("rev-select");
+  const revPanel = document.getElementById("rev-panel");
+  const revHelp = document.getElementById("rev-help");
+  const revOptions = document.getElementById("rev-options");
   if (dev.variants) {
-    sel.innerHTML = dev.variants.map(v => `<option value="${v.id}">${v.label}</option>`).join("");
-    disclosure.hidden = false;
+    revOptions.innerHTML = dev.variants.map((v, idx) => `
+      <div class="rev-option">
+        <input type="radio" id="rev-opt-${v.id}" name="p4-silicon" value="${v.id}" aria-describedby="rev-hint"${idx === 0 ? " checked" : ""}>
+        <label for="rev-opt-${v.id}">
+          <span class="rev-opt-title">${v.title}</span>
+          <span class="rev-opt-sub">${v.sub}</span>
+        </label>
+      </div>`).join("");
+    revHelp.open = false;
+    revPanel.hidden = false;
     selectVariant(dev.variants[0].id);
   } else {
-    sel.innerHTML = "";
-    disclosure.open = false;
-    disclosure.hidden = true;
+    revOptions.innerHTML = "";
+    revHelp.open = false;
+    revPanel.hidden = true;
     document.getElementById("install-btn").setAttribute("manifest", dev.manifest);
+    document.getElementById("install-btn-label").textContent = `Connect & Install ${dev.title}`;
   }
 
-  document.getElementById("install-btn-label").textContent = `Connect & Install ${dev.title}`;
   renderCards();
 }
 
@@ -618,8 +783,10 @@ function selectVariant(variantId) {
   const dev = DEVICES.find(d => d.slug === SELECTED_SLUG);
   if (!dev || !dev.variants) return;
   const variant = dev.variants.find(v => v.id === variantId) || dev.variants[0];
-  document.getElementById("rev-select").value = variant.id;
+  const radio = document.getElementById(`rev-opt-${variant.id}`);
+  if (radio) radio.checked = true;
   document.getElementById("install-btn").setAttribute("manifest", variant.manifest);
+  document.getElementById("install-btn-label").textContent = `Connect & Install ${dev.title} (${variant.shortLabel})`;
 }
 
 function renderCards() {
@@ -650,8 +817,9 @@ document.getElementById("device-grid").addEventListener("click", evt => {
   if (btn) selectDevice(btn.getAttribute("data-device-slug"));
 });
 
-document.getElementById("rev-select").addEventListener("change", evt => {
-  selectVariant(evt.target.value);
+document.getElementById("rev-options").addEventListener("change", evt => {
+  const radio = evt.target.closest('input[name="p4-silicon"]');
+  if (radio) selectVariant(radio.value);
 });
 
 setTheme(THEME_PREF);

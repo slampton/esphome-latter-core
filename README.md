@@ -44,7 +44,7 @@ Turnkey firmware and an open-source compiled C++20 smart companion OS platform f
 | **Remote Assistant** | [ESP32-P4-WIFI6-Touch-LCD-3.5][ws-p4-35] | 3.5" IPS, 320×480 | Fast P4 couch remote for TVs, AV receivers, and whole-home control |
 | **Desk Assistant** | [ESP32-P4-86-Panel-ETH-2RO / WIFI6-Touch-LCD-4B][ws-p4-desk] | 4.0" IPS, 720×720 | Always-on desk or wall panel with sharp HD typography and wake word |
 
-<sub>Hardware links above are Waveshare affiliate links—buying through them supports Latter at no extra cost to you. (On the Desk Assistant page, both `ESP32-P4-86-Panel-ETH-2RO` and `ESP32-P4-WIFI6-Touch-LCD-4B` share the same mainboard and are validated.)</sub>
+<sub>Hardware links above are Waveshare affiliate links—buying through them supports Latter at no extra cost to you. (On the Desk Assistant page, both `ESP32-P4-86-Panel-ETH-2RO` and `ESP32-P4-WIFI6-Touch-LCD-4B` share the same mainboard and are validated; Desk Assistant ships in `rev1` and `rev3` ESP32-P4 silicon batches—pick yours in the Web Installer or see the [Flashing guide](docs/flashing.md).)</sub>
 
 All five boards run the **exact same firmware and universal GUI**. Each board file declares only pins, buses, and a validated `latter_core:` YAML board schema (display geometry, backlight, power, audio, `capabilities:`, and explicit `drivers:`); layout, slot counts, touch hit targets, and power policy adapt at compile time. → [Hardware specs & pin maps](docs/hardware.md)
 

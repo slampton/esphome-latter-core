@@ -2,7 +2,12 @@
 # Desk Assistant (v3.0 Modular Architecture)
 # Target: Waveshare ESP32-P4-86-Panel-ETH-2RO / ESP32-P4-WIFI6-Touch-LCD-4B (720x720, SKU 31570 / 31416)
 #         P4 silicon is selected by the p4_silicon profile in boards/waveshare_p4_86_panel.yaml
-#         (default rev1 = v1.x engineering silicon; CI also publishes a rev3 build).
+#         (default rev1 = v1.x 360 MHz; CI also publishes a rev3 = v3.x 400 MHz build).
+#         For rev3.x units in Device Builder (including after adopting a rev3 Web-Installer device),
+#         override these three keys in your device YAML's substitutions: block:
+#           p4_silicon: "rev3"
+#           p4_engineering_sample: "false"
+#           p4_cpu_frequency: "400MHz"
 # Framework: ESPHome 2026.11.1+ (ESP-IDF 5.5+)
 # Repository: https://github.com/slampton/esphome-latter-core
 # ==============================================================================

@@ -15,7 +15,7 @@ There are two ways to install Latter firmware:
 ## Option A: Web installer
 
 1. Open the [web installer](https://slampton.github.io/esphome-latter-core/) in Chrome or Edge on a desktop. Web Serial doesn't work on phones or in other browsers.
-2. Pick your device and plug it in over USB-C.
+2. Pick your device and plug it in over USB-C. For **Desk Assistant** (`ESP32-P4-86-Panel-ETH-2RO` / `4B`), also pick your **ESP32-P4 Silicon Revision** (`rev1` for `v1.x` 360 MHz batches, default; `rev3` for newer `v3.x` 400 MHz batches) directly in the installer panel—wrong-revision flashes are harmless and recoverable via **BOOT** + USB-C.
 3. Click **Connect & Install**, choose the serial port, and accept the prompt to erase the device. First installs always erase.
 4. Wait for the flash to finish, typically a minute or two. The device reboots into the Latter boot screen.
 
@@ -75,6 +75,15 @@ wifi:
 
 If the device was flashed with the web installer and paired with Home Assistant, `api.encryption` has already provisioned a runtime Noise key—Device Builder discovers it on your network and offers wireless 1-click **Adopt**. Adopting generates a short `github://` package line; replace it with the long form above (keeping the generated `api.encryption.key`, adding the 3-line `ota:` `encryption:` extension, and setting `refresh: 0s`).
 
+> [!IMPORTANT]
+> **Desk Assistant (`rev3` ESP32-P4 silicon) in Device Builder & 1-click Adopt.** `devices/desk-assistant.yaml` defaults to `rev1` (`v1.x`, 360 MHz). If your `ESP32-P4-86-Panel-ETH-2RO` or `4B` board has newer `v3.x` silicon—including when clicking **Adopt** in Device Builder on a unit flashed with the Web Installer's `rev3` build—add these three overrides to your `substitutions:` block before compiling or pushing OTA:
+> ```yaml
+> substitutions:
+>   p4_silicon: "rev3"
+>   p4_engineering_sample: "false"
+>   p4_cpu_frequency: "400MHz"
+> ```
+
 > [!WARNING]
 > **Use `refresh: 0s` on the package.** The firmware's C++ code always comes from `main`, but ESPHome caches `github://` packages for a day. Without `refresh: 0s` a build can combine new C++ code with day-old YAML. The build stops with a "different revisions" error when that happens.
 
@@ -94,7 +103,8 @@ The first build downloads the toolchain and compiles the 3-component Latter C++2
 ## Recovery
 
 If a device won't boot or won't show up as a serial port:
-1. Hold the **BOOT** button while plugging it in. This forces the ROM bootloader.
+1. Unplug USB-C, then hold the **BOOT** button while plugging it back in. This forces the ROM download bootloader.
 2. Flash again with either method, and let the installer erase the device.
+3. On **Desk Assistant (ESP32-P4)**, if the serial log prints a `chip revision` or `esp_image` mismatch (or the screen stays blank/boot-loops after a fresh flash), enter ROM bootloader mode as above, switch between `rev1` and `rev3`, and flash again—wrong-revision flashes are non-destructive.
 
 The firmware also includes ESPHome's safe mode. After repeated boot failures it starts with only Wi-Fi and OTA, so you can push a fixed build.

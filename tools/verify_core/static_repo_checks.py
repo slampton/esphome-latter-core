@@ -443,6 +443,13 @@ def _verify_ci_and_device_pins(failures: list[str]) -> None:
         failures.append("[DEV GATE] validate.yml still references retired single-file host test")
     _verify_workflow_mac_suffix_matrix(".github/workflows/release.yml", rel_txt, failures)
     _verify_workflow_mac_suffix_matrix(".github/workflows/validate.yml", val_txt, failures)
+    idx_txt = (ROOT / "index.html").read_text(encoding="utf-8")
+    for rel_slug in re.findall(r"(?m)^\s*-\s+slug:\s*(\S+)\s*$", strip_yaml_comments(rel_txt)):
+        manifest_ref = f"manifests/{rel_slug}.json"
+        if manifest_ref not in idx_txt:
+            failures.append(
+                f"[WEB INSTALLER PARITY] index.html missing {manifest_ref!r} published by release.yml"
+            )
     if not re.search(r"-s\s+name_add_mac_suffix\s+true\s+config\b", strip_yaml_comments(val_txt)):
         failures.append(
             "[MAC SUFFIX] validate.yml must validate devices/*.yaml with `-s name_add_mac_suffix true config`"
