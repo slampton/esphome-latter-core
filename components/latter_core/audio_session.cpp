@@ -966,6 +966,8 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
   if (!ww_model_initialized_ && now_ms > 12000U && hw.wifi_connected) {
     ww_model_initialized_ = true;
     act.init_ww = true;
+  } else if (audio_codec_wake_retry_pending()) {
+    act.sync_ww = true;
   } else if (!rs.voice.active && !rs.voice.tts_received) {
     if (phys_audio_just_stopped ||
         (now_ms > 12500U && (should_wake_word_run(now_ms, hw) != hw.mww_running))) {

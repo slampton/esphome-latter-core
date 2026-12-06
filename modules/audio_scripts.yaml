@@ -395,7 +395,7 @@ script:
           id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
           id(apply_power_policy).execute();
           latter_ui::schedule_disp_update(&id(disp1));
-      - delay: 40ms
+      - script.wait: sync_audio_hw_state
       - script.execute: resume_music_after_va
       - script.execute: va_restore_display
 
@@ -415,7 +415,7 @@ script:
                   id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
           then:
             - script.execute: pause_all_music
-            - delay: 150ms
+            - script.wait: pause_all_music
       - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
       - script.wait: sync_audio_hw_state
       - voice_assistant.start:
@@ -426,6 +426,7 @@ script:
     then:
       - script.stop: start_voice_assistant
       - script.stop: trigger_va_from_wake_word
+      - script.stop: pause_all_music
       - script.stop: start_dictation
       - script.stop: start_doorbell_ptt
       - script.stop: begin_va_tts_response
@@ -460,7 +461,7 @@ script:
             - lambda: |-
                 latter_core::audio_arbitrator().set_dma_drain_mute(true);
                 id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);
-            # Drain 250 ms I2S DMA buffer of full-volume music before raising DAC to alert level.
+            # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed (has_buffered_data stays true).
             - delay: 300ms
             - lambda: 'latter_core::audio_arbitrator().set_dma_drain_mute(false);'
       - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);'
@@ -549,7 +550,7 @@ script:
                 condition:
                   lambda: 'return !id(sound_mixing_input).is_running();'
                 timeout: 1500ms
-            # Drain 250 ms I2S DMA buffer of alert audio before dropping DAC gain and un-ducking music.
+            # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed (has_buffered_data stays true).
             - delay: 300ms
             - lambda: |-
                 latter_core::audio_arbitrator().set_dma_drain_mute(false);
@@ -610,7 +611,7 @@ script:
                   id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
           then:
             - script.execute: pause_all_music
-            - delay: 150ms
+            - script.wait: pause_all_music
       - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
       - script.wait: sync_audio_hw_state
       - voice_assistant.start:
@@ -633,6 +634,7 @@ script:
     then:
       - script.stop: start_voice_assistant
       - script.stop: trigger_va_from_wake_word
+      - script.stop: pause_all_music
       - script.stop: begin_va_tts_response
       - script.stop: finish_announcement
       - script.stop: va_tts_drain_and_finish
@@ -663,7 +665,7 @@ script:
           id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
           id(apply_power_policy).execute();
           latter_ui::schedule_disp_update(&id(disp1));
-      - delay: 40ms
+      - script.wait: sync_audio_hw_state
       - script.execute: resume_music_after_va
       - script.execute: va_restore_display
 
@@ -681,6 +683,22 @@ script:
             - lambda: |-
                 id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);
                 latter_core::emit_media_command("pause");
+            - if:
+                condition:
+                  lambda: 'return id(media_mixing_input).is_running();'
+                then:
+                  - wait_until:
+                      condition:
+                        lambda: 'return !id(media_mixing_input).is_running();'
+                      timeout: 200ms
+            - if:
+                condition:
+                  lambda: |-
+                    return !latter_core::media_state().is_local &&
+                           (latter_core::media_state().state == "playing");
+                then:
+                  # Let remote Area speaker silence acoustic echo before mic capture.
+                  - delay: 150ms
 
   - id: resume_music_after_va
     mode: restart

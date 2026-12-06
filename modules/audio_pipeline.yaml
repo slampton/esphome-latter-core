@@ -316,7 +316,7 @@ media_player:
                         latter_core::audio_arbitrator().set_dma_drain_mute(true);
                         id(sync_audio_hw_state).execute(
                             latter_core::kHwHintForceSpeaker | latter_core::kHwHintVoiceVol);
-                    # Drain 250 ms I2S DMA buffer of full-volume music before raising DAC for voice.
+                    # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed (has_buffered_data stays true).
                     - delay: 300ms
                     - lambda: 'latter_core::audio_arbitrator().set_dma_drain_mute(false);'
               - lambda: |-

@@ -2326,6 +2326,120 @@ void test_compiled_camera_and_power_supervisors() {
     finish_alarm_sound_state(false);
     LATTER_CHECK(audio_session().phase() == AudioSessionPhase::Idle);
 
+    // 11. Track 2.4: ES8311/ES7210 codec wake I2C inline retry, snapshot preservation & bounded 1s recovery
+#ifdef USE_I2C
+    {
+      struct MockAudioI2CBus : public esphome::i2c::I2CBus {
+        struct WriteRec {
+          uint8_t addr{0};
+          uint8_t reg{0};
+          uint8_t val{0};
+        };
+        std::vector<WriteRec> writes{};
+        int fail_next_writes{0};
+        bool fail_all_writes{false};
+
+        esphome::i2c::ErrorCode write_readv(uint8_t addr, const uint8_t *wbuf, size_t wlen,
+                                            uint8_t *rbuf, size_t rlen) override {
+          if (wbuf != nullptr && wlen >= 1 && rbuf != nullptr && rlen >= 1) {
+            rbuf[0] = static_cast<uint8_t>((addr == 0x18 ? 0xA0U : 0x50U) ^ wbuf[0]);
+          }
+          return esphome::i2c::ERROR_OK;
+        }
+        esphome::i2c::ErrorCode write(uint8_t addr, const uint8_t *buf, size_t len, bool = true) override {
+          if (fail_all_writes) return esphome::i2c::ERROR_UNKNOWN;
+          if (fail_next_writes > 0) {
+            --fail_next_writes;
+            return esphome::i2c::ERROR_UNKNOWN;
+          }
+          if (buf != nullptr && len >= 2) {
+            writes.push_back({addr, buf[0], buf[1]});
+          }
+          return esphome::i2c::ERROR_OK;
+        }
+      };
+
+      hal_reset_audio_codec_standby_state();
+      MockAudioI2CBus i2c_bus{};
+#if !LATTER_IS_STATIONARY && LATTER_DRV_CODEC_ES8311
+      // (a) Clean standby captures snapshots; single transient NACK on wake heals via inline retry.
+      hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);
+      LATTER_CHECK(!audio_codecs_just_woke() && !audio_codec_wake_retry_pending());
+      i2c_bus.writes.clear();
+      i2c_bus.fail_next_writes = 1;  // Transient NACK on first ES8311 restore register
+      hal_set_es8311_es7210_standby(&i2c_bus, false, true, 0);
+      LATTER_CHECK(audio_codecs_just_woke() && !audio_codec_wake_retry_pending());
+      LATTER_CHECK(i2c_bus.fail_next_writes == 0);
+      bool saw_es8311_snap_01 = false;
+      bool saw_es7210_snap_47 = false;
+      for (const auto &w : i2c_bus.writes) {
+        if (w.addr == 0x18 && w.reg == 0x01 && w.val == static_cast<uint8_t>(0xA0U ^ 0x01U)) saw_es8311_snap_01 = true;
+        if (w.addr == 0x40 && w.reg == 0x47 && w.val == static_cast<uint8_t>(0x50U ^ 0x47U)) saw_es7210_snap_47 = true;
+      }
+      LATTER_CHECK(saw_es8311_snap_01 && saw_es7210_snap_47);
+
+      // (b) Persistent wake I2C error retains standby state + snapshots and arms 1s supervisor retry (even during VA).
+      hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);
+      i2c_bus.writes.clear();
+      i2c_bus.fail_all_writes = true;
+      hal_set_es8311_es7210_standby(&i2c_bus, false, true, 0);  // attempt 1
+      LATTER_CHECK(!audio_codecs_just_woke() && audio_codec_wake_retry_pending());
+
+      Audio1sSupervisorController sup_retry{};
+      AudioHwSnapshot retry_hw{};
+      retry_hw.wifi_connected = true;
+      (void)sup_retry.step_1s(13000U, retry_hw);  // init_ww
+      rs_hw.voice.active = true;
+      LATTER_CHECK(sup_retry.step_1s(14000U, retry_hw).sync_ww);
+      rs_hw.voice.active = false;
+
+      // Subsequent standby call while failed wake retained last_stby==1 must NOT overwrite saved snapshots.
+      hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);
+      LATTER_CHECK(!audio_codec_wake_retry_pending() && i2c_bus.writes.empty());
+
+      // Bus clears -> wake restores the ORIGINAL snapshotted values cleanly!
+      i2c_bus.fail_all_writes = false;
+      hal_set_es8311_es7210_standby(&i2c_bus, false, true, 0);
+      LATTER_CHECK(audio_codecs_just_woke() && !audio_codec_wake_retry_pending());
+      saw_es8311_snap_01 = false;
+      saw_es7210_snap_47 = false;
+      for (const auto &w : i2c_bus.writes) {
+        if (w.addr == 0x18 && w.reg == 0x01 && w.val == static_cast<uint8_t>(0xA0U ^ 0x01U)) saw_es8311_snap_01 = true;
+        if (w.addr == 0x40 && w.reg == 0x47 && w.val == static_cast<uint8_t>(0x50U ^ 0x47U)) saw_es7210_snap_47 = true;
+      }
+      LATTER_CHECK(saw_es8311_snap_01 && saw_es7210_snap_47);
+
+      // (c) Bounded auto-retry cap: 3 consecutive failures clear pending retry flag so dead hardware won't log-spam.
+      hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);
+      i2c_bus.fail_all_writes = true;
+      hal_set_es8311_es7210_standby(&i2c_bus, false, true, 0);  // attempt 1 -> pending
+      LATTER_CHECK(audio_codec_wake_retry_pending());
+      hal_set_es8311_es7210_standby(&i2c_bus, false, true, 0);  // attempt 2 -> pending
+      LATTER_CHECK(audio_codec_wake_retry_pending());
+      hal_set_es8311_es7210_standby(&i2c_bus, false, true, 0);  // attempt 3 -> capped
+      LATTER_CHECK(!audio_codec_wake_retry_pending());
+#else
+      hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);
+      hal_set_es8311_es7210_standby(&i2c_bus, false, true, 0);
+      LATTER_CHECK(i2c_bus.writes.empty() && !audio_codecs_just_woke() && !audio_codec_wake_retry_pending());
+#endif
+      hal_reset_audio_codec_standby_state();
+    }
+#endif  // USE_I2C
+
+    // 12. Track 3.3: Event-driven audio script waits replace blind pause_all_music & sync_audio_hw_state sleeps
+    {
+      const std::string audio_scripts_yaml = read_repo_file("../../modules/audio_scripts.yaml");
+      const std::string va_yaml_chk = read_repo_file("../../modules/voice_assistant.yaml");
+      LATTER_CHECK(audio_scripts_yaml.find("script.wait: pause_all_music") != std::string::npos);
+      LATTER_CHECK(audio_scripts_yaml.find("script.stop: pause_all_music") != std::string::npos);
+      LATTER_CHECK(audio_scripts_yaml.find("!id(media_mixing_input).is_running()") != std::string::npos);
+      LATTER_CHECK(audio_scripts_yaml.find("script.wait: sync_audio_hw_state") != std::string::npos);
+      LATTER_CHECK(audio_scripts_yaml.find("delay: 40ms") == std::string::npos);
+      LATTER_CHECK(va_yaml_chk.find("script.wait: pause_all_music") != std::string::npos);
+      LATTER_CHECK(va_yaml_chk.find("delay: 150ms") == std::string::npos);
+    }
+
     reset_runtime_state();
     audio_arbitrator().reset();
     audio_session().reset();

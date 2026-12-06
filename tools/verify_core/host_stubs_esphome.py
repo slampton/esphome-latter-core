@@ -427,9 +427,10 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
         "enum ErrorCode { ERROR_OK = 0, ERROR_UNKNOWN = 1 };\n"
         "class I2CBus {\n"
         " public:\n"
-        "  ErrorCode write_readv(uint8_t, const uint8_t *, size_t, uint8_t *, size_t) { return ERROR_OK; }\n"
-        "  ErrorCode write(uint8_t, const uint8_t *, size_t, bool = true) { return ERROR_OK; }\n"
-        "  ErrorCode read(uint8_t, uint8_t *, size_t) { return ERROR_OK; }\n"
+        "  virtual ~I2CBus() = default;\n"
+        "  virtual ErrorCode write_readv(uint8_t, const uint8_t *, size_t, uint8_t *, size_t) { return ERROR_OK; }\n"
+        "  virtual ErrorCode write(uint8_t, const uint8_t *, size_t, bool = true) { return ERROR_OK; }\n"
+        "  virtual ErrorCode read(uint8_t, uint8_t *, size_t) { return ERROR_OK; }\n"
         "};\n"
         "}  // namespace esphome::i2c\n"
     ),

@@ -82,7 +82,7 @@ voice_assistant:
                   id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
           then:
             - script.execute: pause_all_music
-            - delay: 150ms
+            - script.wait: pause_all_music
       - lambda: |-
           latter_core::audio_arbitrator().cancel_media_idle_debounce();
           latter_core::display_lifecycle().disarm_idle();

@@ -2,6 +2,9 @@
 #include "hal_imu_qmi8658.h"
 
 #include "esphome/core/defines.h"
+#if __has_include("esphome/core/log.h")
+#include "esphome/core/log.h"
+#endif
 
 #ifdef USE_ESP32
 #include <driver/gpio.h>
@@ -69,6 +72,54 @@ void hal_set_i2s_clock_pins_low_emi(int mclk_pin, int bclk_pin, int lrclk_pin) n
 }
 
 #ifdef USE_I2C
+namespace {
+#if LATTER_DRV_CODEC_ES8311
+bool write_reg_with_retry(esphome::i2c::I2CBus *bus, uint8_t addr, const uint8_t *data, size_t len) {
+  if (bus->write(addr, data, len) == esphome::i2c::ERROR_OK) return true;
+#ifdef USE_ESP32
+  esp_rom_delay_us(500);
+#endif
+  return bus->write(addr, data, len) == esphome::i2c::ERROR_OK;
+}
+
+#if !defined(LATTER_IS_STATIONARY) || !LATTER_IS_STATIONARY
+bool read_reg_with_retry(esphome::i2c::I2CBus *bus, uint8_t addr, uint8_t reg, uint8_t &out) {
+  if (bus->write_readv(addr, &reg, 1, &out, 1) == esphome::i2c::ERROR_OK) return true;
+#ifdef USE_ESP32
+  esp_rom_delay_us(500);
+#endif
+  return bus->write_readv(addr, &reg, 1, &out, 1) == esphome::i2c::ERROR_OK;
+}
+
+struct CodecStandbyState {
+  static constexpr uint8_t kMaxAutoWakeRetries = 3U;
+  static constexpr uint8_t kEs8311SnapRegs[] = {0x01, 0x02, 0x0D, 0x0E, 0x12, 0x14, 0x15, 0x17, 0x45};
+  static constexpr uint8_t kEs7210SnapRegs[] = {0x47, 0x48, 0x49, 0x4A};
+
+  int last_stby{-1};
+  uint8_t es8311_snap[sizeof(kEs8311SnapRegs)]{};
+  bool es8311_snap_valid{false};
+  uint8_t es7210_snap[sizeof(kEs7210SnapRegs)]{};
+  bool es7210_snap_valid{false};
+  uint8_t consecutive_wake_failures{0U};
+};
+
+CodecStandbyState &codec_standby_state() noexcept {
+  static CodecStandbyState s{};
+  return s;
+}
+#endif
+#endif  // LATTER_DRV_CODEC_ES8311
+}  // namespace
+
+void hal_reset_audio_codec_standby_state() noexcept {
+#if LATTER_DRV_CODEC_ES8311 && (!defined(LATTER_IS_STATIONARY) || !LATTER_IS_STATIONARY)
+  codec_standby_state() = CodecStandbyState{};
+#endif
+  audio_codecs_just_woke() = false;
+  audio_codec_wake_retry_pending() = false;
+}
+
 void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool has_es7210, int i2s_port) {
 #if LATTER_DRV_CODEC_ES8311
   if (bus == nullptr) return;
@@ -78,29 +129,26 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
   (void)has_es7210;
   (void)i2s_port;
   audio_codecs_just_woke() = false;
+  audio_codec_wake_retry_pending() = false;
   return;
 #else
-  static int last_stby = -1;
-  static constexpr uint8_t kEs8311SnapRegs[] = {0x01, 0x02, 0x0D, 0x0E, 0x12, 0x14, 0x15, 0x17, 0x45};
-  static uint8_t es8311_snap[sizeof(kEs8311SnapRegs)] = {};
-  static bool es8311_snap_valid = false;
-  static constexpr uint8_t kEs7210SnapRegs[] = {0x47, 0x48, 0x49, 0x4A};
-  static uint8_t es7210_snap[sizeof(kEs7210SnapRegs)] = {};
-  static bool es7210_snap_valid = false;
+  auto &st = codec_standby_state();
   auto snapshot = [bus](uint8_t addr, const uint8_t *regs, size_t n, uint8_t *out) -> bool {
     for (size_t i = 0; i < n; i++) {
-      uint8_t reg = regs[i];
-      if (bus->write_readv(addr, &reg, 1, &out[i], 1) != esphome::i2c::ERROR_OK) return false;
+      if (!read_reg_with_retry(bus, addr, regs[i], out[i])) return false;
     }
     return true;
   };
   const int target = standby ? 1 : 0;
   if (standby) {
     audio_codecs_just_woke() = false;
-    if (target == last_stby) return;
-    last_stby = target;
-    es8311_snap_valid = snapshot(0x18, kEs8311SnapRegs, sizeof(kEs8311SnapRegs), es8311_snap);
-    if (es8311_snap_valid) {
+    audio_codec_wake_retry_pending() = false;
+    st.consecutive_wake_failures = 0U;
+    if (target == st.last_stby) return;
+    st.last_stby = target;
+    st.es8311_snap_valid = snapshot(0x18, CodecStandbyState::kEs8311SnapRegs,
+                                    sizeof(CodecStandbyState::kEs8311SnapRegs), st.es8311_snap);
+    if (st.es8311_snap_valid) {
       const uint8_t dac_suspend_seq[][2] = {
           {0x17, 0x00},
           {0x0E, 0xFF},
@@ -116,18 +164,19 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
           {0x02, 0x00},
       };
       for (const auto &reg : dac_suspend_seq) {
-        bus->write(0x18, reg, 2);
+        (void)write_reg_with_retry(bus, 0x18, reg, 2);
       }
     } else {
       const uint8_t dac_lp[2] = {0x0D, 0xFC};
-      bus->write(0x18, dac_lp, 2);
+      (void)write_reg_with_retry(bus, 0x18, dac_lp, 2);
     }
     if (has_es7210) {
-      es7210_snap_valid = snapshot(0x40, kEs7210SnapRegs, sizeof(kEs7210SnapRegs), es7210_snap);
-      if (es7210_snap_valid) {
+      st.es7210_snap_valid = snapshot(0x40, CodecStandbyState::kEs7210SnapRegs,
+                                      sizeof(CodecStandbyState::kEs7210SnapRegs), st.es7210_snap);
+      if (st.es7210_snap_valid) {
         for (uint8_t reg = 0x47; reg <= 0x4A; reg++) {
           const uint8_t lp[2] = {reg, 0xFF};
-          bus->write(0x40, lp, 2);
+          (void)write_reg_with_retry(bus, 0x40, lp, 2);
         }
       }
       const uint8_t adc_lp_seq[][2] = {
@@ -138,40 +187,42 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
           {0x06, 0x07},
       };
       for (const auto &reg : adc_lp_seq) {
-        bus->write(0x40, reg, 2);
+        (void)write_reg_with_retry(bus, 0x40, reg, 2);
       }
     }
     set_i2s_bus_clocks_enabled(i2s_port, false);
   } else {
-    if (last_stby == 0) {
+    if (st.last_stby == 0) {
       audio_codecs_just_woke() = false;
+      audio_codec_wake_retry_pending() = false;
+      st.consecutive_wake_failures = 0U;
       return;
     }
-    const bool waking_from_standby = (last_stby == 1);
-    last_stby = 0;
+    const int prev_stby = st.last_stby;
+    const bool waking_from_standby = (prev_stby == 1);
     set_i2s_bus_clocks_enabled(i2s_port, true);
     if (waking_from_standby) {
 #ifdef USE_ESP32
       esp_rom_delay_us(1000);
 #endif
     }
-    if (es8311_snap_valid) {
-      for (size_t i = 0; i < sizeof(kEs8311SnapRegs); i++) {
-        const uint8_t reg[2] = {kEs8311SnapRegs[i], es8311_snap[i]};
-        bus->write(0x18, reg, 2);
+    bool es8311_ok = true;
+    if (st.es8311_snap_valid) {
+      for (size_t i = 0; i < sizeof(CodecStandbyState::kEs8311SnapRegs); i++) {
+        const uint8_t reg[2] = {CodecStandbyState::kEs8311SnapRegs[i], st.es8311_snap[i]};
+        if (!write_reg_with_retry(bus, 0x18, reg, 2)) es8311_ok = false;
       }
-      es8311_snap_valid = false;
     } else {
       const uint8_t dac_wake[2] = {0x0D, 0x01};
-      bus->write(0x18, dac_wake, 2);
+      if (!write_reg_with_retry(bus, 0x18, dac_wake, 2)) es8311_ok = false;
     }
+    bool es7210_ok = true;
     if (has_es7210) {
-      if (es7210_snap_valid) {
-        for (size_t i = 0; i < sizeof(kEs7210SnapRegs); i++) {
-          const uint8_t reg[2] = {kEs7210SnapRegs[i], es7210_snap[i]};
-          bus->write(0x40, reg, 2);
+      if (st.es7210_snap_valid) {
+        for (size_t i = 0; i < sizeof(CodecStandbyState::kEs7210SnapRegs); i++) {
+          const uint8_t reg[2] = {CodecStandbyState::kEs7210SnapRegs[i], st.es7210_snap[i]};
+          if (!write_reg_with_retry(bus, 0x40, reg, 2)) es7210_ok = false;
         }
-        es7210_snap_valid = false;
       }
       const uint8_t adc_wake_seq[][2] = {
           {0x01, 0x00},
@@ -181,10 +232,32 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
           {0x4C, 0x00},
       };
       for (const auto &reg : adc_wake_seq) {
-        bus->write(0x40, reg, 2);
+        if (!write_reg_with_retry(bus, 0x40, reg, 2)) es7210_ok = false;
       }
     }
-    audio_codecs_just_woke() = true;
+    if (es8311_ok && es7210_ok) {
+      st.es8311_snap_valid = false;
+      if (has_es7210) st.es7210_snap_valid = false;
+      st.last_stby = 0;
+      st.consecutive_wake_failures = 0U;
+      audio_codec_wake_retry_pending() = false;
+      audio_codecs_just_woke() = true;
+    } else {
+      st.last_stby = prev_stby;
+      audio_codecs_just_woke() = false;
+      if (waking_from_standby) {
+        set_i2s_bus_clocks_enabled(i2s_port, false);
+      }
+      if (st.consecutive_wake_failures < 255U) {
+        st.consecutive_wake_failures++;
+      }
+      audio_codec_wake_retry_pending() =
+          (st.consecutive_wake_failures < CodecStandbyState::kMaxAutoWakeRetries);
+#ifdef ESP_LOGW
+      ESP_LOGW("PROF", "[PROF:AUDIO] codec wake I2C error (es8311=%d es7210=%d attempt=%u); retaining standby state",
+               es8311_ok ? 1 : 0, es7210_ok ? 1 : 0, static_cast<unsigned>(st.consecutive_wake_failures));
+#endif
+    }
   }
 #endif
 #else
@@ -193,6 +266,7 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
   (void)has_es7210;
   (void)i2s_port;
   audio_codecs_just_woke() = false;
+  audio_codec_wake_retry_pending() = false;
 #endif  // LATTER_DRV_CODEC_ES8311
 }
 
@@ -210,13 +284,13 @@ void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210) {
       {0x00, 0x41},
   };
   for (const auto &reg : adc_wake_seq) {
-    bus->write(0x40, reg, 2);
+    (void)write_reg_with_retry(bus, 0x40, reg, 2);
   }
 #else
   const uint8_t adc_csm_rst[2] = {0x00, 0x71};
   const uint8_t adc_csm_en[2] = {0x00, 0x41};
-  bus->write(0x40, adc_csm_rst, 2);
-  bus->write(0x40, adc_csm_en, 2);
+  (void)write_reg_with_retry(bus, 0x40, adc_csm_rst, 2);
+  (void)write_reg_with_retry(bus, 0x40, adc_csm_en, 2);
 #endif
 #else
   (void)bus;

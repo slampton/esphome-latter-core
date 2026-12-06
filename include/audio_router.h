@@ -599,11 +599,17 @@ inline bool &audio_codecs_just_woke() noexcept {
   return woke;
 }
 
+inline bool &audio_codec_wake_retry_pending() noexcept {
+  static bool pending{false};
+  return pending;
+}
+
 // Lower I2S clock pad drive strength (default 20 mA -> 5 mA) to suppress 2.4 GHz Wi-Fi Ch 11
 // harmonics from 12.288 MHz MCLK while full-duplex audio or wake word is actively running.
 void hal_set_i2s_clock_pins_low_emi(int mclk_pin, int bclk_pin, int lrclk_pin) noexcept;
 
 #ifdef USE_I2C
+void hal_reset_audio_codec_standby_state() noexcept;
 void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool has_es7210 = true, int i2s_port = -1);
 void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210 = true);
 void hal_power_down_audio_and_imu_for_hibernate(esphome::i2c::I2CBus *bus, bool has_imu, bool has_es7210 = true);
