@@ -63,7 +63,7 @@ HOST_GEOM_CONFIGS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_HAS_IMU=1",
             "LATTER_HAS_RTC=1",
             "LATTER_CHIP_P4=0",
-            "LATTER_CORNER_R=98",
+            "LATTER_CORNER_R=116",
             "LATTER_PANEL_PPI=315",
             "LATTER_VIEW_SCALE_PCT=100",
         ),

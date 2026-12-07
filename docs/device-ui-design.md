@@ -94,7 +94,7 @@ UiLayout also holds shared page anchors (steppers, mode-bar slot geometry) and t
 
 | Radius | Value | Source | Use |
 | :--- | :--- | :--- | :--- |
-| Panel corner (`LATTER_CORNER_R`) | `W/2` round, 98 wearable, 20 other rectangular (Mobile overrides to 76) | Derived in `ui_types.h` from `LATTER_ROUND_DISPLAY` and `LATTER_IS_WEARABLE`; a board can override it | Bezel / alert border |
+| Panel corner (`LATTER_CORNER_R`) | `W/2` round, 116 wearable, 20 other rectangular (Mobile overrides to 76) | Derived in `ui_types.h` from `LATTER_ROUND_DISPLAY` and `LATTER_IS_WEARABLE`; a board can override it | Bezel / alert border |
 | Standard card (`kRadiusCardPx()`) | `dp_px(12)` (`12` on `1.0×` `266 PPI`, `17` on Desk) | `ui_types.h` / `radius_card_for()` | Settings/config rows, list rows, toggles, sliders, 2×3 tiles, vertical action-sheet / quick-reply rows, segmented control outer frame |
 | Compact key / tile (`kRadiusKeyPx()`) | `dp_px(10)` (`10` on `1.0×` `266 PPI`, `14` on Desk) | `ui_types.h` / `radius_key_for()` | Calculator keys, PIN keypad keys, dense calendar day capsules & board tiles |
 | Full stadium action pill | `h / 2` | `ui::action_pill*` (`ui_widgets.h`) | Standalone or horizontal-row primary/secondary action buttons only (Start, Stop, Play, Answer, Dismiss, Talk, Listen, Unlock, Save) |
@@ -332,7 +332,7 @@ After the page, `gui.yaml` draws the chrome in order: the focus overlay (not dur
 | Shape | Round | Square | Rounded rectangle | Rectangle | Square |
 | Panel | AMOLED | AMOLED | AMOLED | IPS | IPS |
 | `LATTER_PANEL_PPI` | 266 | 313 | 315 | 165 | 254 |
-| `LATTER_CORNER_R` | 233 | 76 | 98 (wearable) | 0 | 0 |
+| `LATTER_CORNER_R` | 233 | 76 | 116 (wearable) | 0 | 0 |
 | `view_scale` / `s_ui` | 1.00 / 1.000× | 1.00 / 1.177× | 1.00 / 1.184× | 1.45 / 0.900× | 1.45 / 1.385× |
 | `SizeClass` (`W_dp × H_dp`) | Regular (`466 × 466`) | Regular (`408 × 408`) | Compact (`346 × 424`) | Compact (`356 × 533`) | Regular (`520 × 520`) |
 | `font_small` / `font_micro` | 21 / 18 | 25 / 21 | 25 / 21 | 19 / 13 | 29 / 19 |
@@ -342,7 +342,7 @@ After the page, `gui.yaml` draws the chrome in order: the focus overlay (not dur
 
 1. **Physical ergonomics (Layer 1)**: touch kinematics (`KinematicMetrics::for_ppi`) and the two-tier hit-target floor (`7.0 mm` primary controls via `min_hit_px()`, `5.5 mm` dense full-width rows via `min_row_hit_px()`) derive directly from `LATTER_PANEL_PPI`.
 2. **Isotropic logical dp & auto-typography (Layer 2)**: `ui_scale.h` derives one isotropic UI scale factor `s_ui = max(PPI / 266 × view_scale, s_min)` (`dp_px(v)`) where `266 PPI` handheld (`1.00`) is `1.000×` and couch/desk/wall viewing distances (`view_scale: 1.45`) enlarge comfortably. All 7 font sizes (`font_micro` through `font_time`) derive deterministically from `(W, H, PPI, view_scale)` in both C++ (`kAutoFonts`) and Python (`latter_core` / `new_board.py`).
-3. **Exact radial SDF `SafeFrame` & `SizeClass` (Layer 3)**: `SafeFrame` computes exact bezel-safe chords (`bezel_x_inset_for` / `safe_span`) for round (`corner_r = min(W,H)/2`), rounded-corner (`corner_r = 76/98`), and square-corner (`corner_r = 0`) panels, classifies logical canvas size into `Compact` / `Regular` / `Expanded` (`W_dp >= 800`), sizes the 4-icon Remote-proportioned dock (taking extra icon radius downward without stealing upward content space), switches the Home Activity Card between 1-line and 2-line purely from available vertical clearance (`avail_h >= 2-row height`), and sizes tile grids dynamically (`2×2` Mini Round, `2×3` flagships, `3×3` Desk, `4×2` `800×480`, `4×3` `1024×600`/`1280×800`).
+3. **Exact radial SDF `SafeFrame` & `SizeClass` (Layer 3)**: `SafeFrame` computes exact bezel-safe chords (`bezel_x_inset_for` / `safe_span`) for round (`corner_r = min(W,H)/2`), rounded-corner (`corner_r = 76/116`), and square-corner (`corner_r = 0`) panels, classifies logical canvas size into `Compact` / `Regular` / `Expanded` (`W_dp >= 800`), sizes the 4-icon Remote-proportioned dock (taking extra icon radius downward without stealing upward content space), switches the Home Activity Card between 1-line and 2-line purely from available vertical clearance (`avail_h >= 2-row height`), and sizes tile grids dynamically (`2×2` Mini Round, `2×3` flagships, `3×3` Desk, `4×2` `800×480`, `4×3` `1024×600`/`1280×800`).
 4. **9-geometry host test matrix**: native C++20 host verification renders and checks all 14 pages + takeovers across all 5 flagship panels plus `360×360R`, `800×480`, `1024×600`, and `1280×800` using real per-board `kAutoFonts` metrics.
 
 **PPI** is the diagonal of the panel's active area in pixels divided by that diagonal in inches (for a round panel, the diameter), from the panel drawing or datasheet (D-018). Mobile's 313 comes from Waveshare's outline drawing (38.99 × 38.99 mm for 480 × 480). The board facts checker (`tools/check_boards.py`) cross-checks the `LATTER_*` flags, including the PPI, against `boards/facts/<board>.json`, and latter-verify checks this table against the board files (**`[DEVICE UI DOC]`**).
@@ -422,9 +422,9 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 
 ### D-007: Concentric bezel border
 - **Date:** 2026-11-07
-- **Decision:** The alert border follows the panel's own corners: rings on round panels, and a single-pass anti-aliased scanline border (`stroke_round_rect_aa`) with `LATTER_CORNER_R` (98 on wearables, 76 on Mobile's rounded-corner square panel, 20 on other rectangular panels) elsewhere.
+- **Decision:** The alert border follows the panel's own corners: rings on round panels, and a single-pass anti-aliased scanline border (`stroke_round_rect_aa`) with `LATTER_CORNER_R` (116 on wearables, 76 on Mobile's rounded-corner square panel, 20 on other rectangular panels) elsewhere.
 - **Why:** A border that isn't concentric with the bezel looks misaligned.
-- **Status:** Accepted.
+- **Status:** Accepted; amended 2026-12-07 (Wrist Assist Waveshare 2.06" `corner_r` calibrated from 98 to 116 px / ~9.4 mm from physical panel measurement).
 
 ### D-008: Solid-filled, negative-space icons
 - **Date:** 2026-11-07

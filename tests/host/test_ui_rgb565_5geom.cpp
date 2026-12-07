@@ -318,7 +318,7 @@ void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char 
     LATTER_CHECK(r.x0 >= 0 && r.y0 >= 0 && r.x1 < SCREEN_W && r.y1 < SCREEN_H);
     LATTER_CHECK(r.x0 <= r.x1 && r.y0 <= r.y1);
 
-    // Bezel check across all 9 canonical geometries (round R=180/233 & rounded-rect R=0/76/98).
+    // Bezel check across all 9 canonical geometries (round R=180/233 & rounded-rect R=0/76/116).
     if (r.widget_id == WidgetId::MODE_BAR_LEFT) {
       LATTER_CHECK(is_inside_bezel_for(r.x1, r.y0, SCREEN_W, SCREEN_H,
                                        LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 1, LATTER_CORNER_R));

@@ -1364,7 +1364,7 @@ void test_clean_sheet_scaling_9geom() {
   };
   static constexpr ExpectedPanel kExpected[5] = {
       {0,  900, 13, 19, 22, 27, 34,  80, 31,  92, 25, 2, SizeClass::Compact},  // Remote 320x480
-      {1, 1184, 21, 25, 29, 32, 44,  78, 43, 118, 31, 1, SizeClass::Compact},  // Wrist 410x502
+      {1, 1184, 21, 25, 29, 32, 44,  78, 43, 118, 30, 1, SizeClass::Compact},  // Wrist 410x502
       {2, 1000, 18, 21, 25, 28, 38,  76, 41, 111, 29, 1, SizeClass::Regular},  // Pocket 466x466R
       {3, 1177, 21, 25, 29, 33, 45,  89, 48, 132, 35, 1, SizeClass::Regular},  // Mobile 480x480
       {4, 1385, 19, 29, 35, 43, 53, 135, 61, 198, 46, 2, SizeClass::Regular},  // Desk 720x720

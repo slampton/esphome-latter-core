@@ -27,7 +27,7 @@ MIN_CONTRAST_RATIO: Final[float] = 4.5
 MIN_SMALL_FONT_MM: Final[float] = 1.95
 MIN_MICRO_FONT_MM: Final[float] = 1.64
 SRGB_LINEAR_CUTOFF: Final[float] = 0.04045
-WEARABLE_DEFAULT_CORNER_R: Final[int] = 98
+WEARABLE_DEFAULT_CORNER_R: Final[int] = 116
 RECT_DEFAULT_CORNER_R: Final[int] = 0
 FONT_SUB_MAP: Final[tuple[tuple[str, str], ...]] = (
     ("font_time_size", "font_time"),

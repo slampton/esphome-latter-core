@@ -88,7 +88,7 @@ struct PanelSpec5 {
 
 inline constexpr PanelSpec5 kFlagshipPanels[5] = {
     {"p4_320x480_rect",   320, 480, false, false,   0, 165, true,  145, false},
-    {"s3_410x502_wrist",  410, 502, false, true,   98, 315, false, 100, false},
+    {"s3_410x502_wrist",  410, 502, false, true,  116, 315, false, 100, false},
     {"s3_466x466_pocket", 466, 466, true,  false, 233, 266, false, 100, false},
     {"s3_480x480_mobile", 480, 480, false, false,  76, 313, false, 100, false},
     {"p4_720x720_desk",   720, 720, false, false,   0, 254, true,  145, true},
@@ -96,7 +96,7 @@ inline constexpr PanelSpec5 kFlagshipPanels[5] = {
 
 inline constexpr PanelSpec5 kAllNinePanels[9] = {
     {"p4_320x480_rect",    320, 480, false, false,   0, 165, true,  145, false},
-    {"s3_410x502_wrist",   410, 502, false, true,   98, 315, false, 100, false},
+    {"s3_410x502_wrist",   410, 502, false, true,  116, 315, false, 100, false},
     {"s3_466x466_pocket",  466, 466, true,  false, 233, 266, false, 100, false},
     {"s3_480x480_mobile",  480, 480, false, false,  76, 313, false, 100, false},
     {"p4_720x720_desk",    720, 720, false, false,   0, 254, true,  145, true},

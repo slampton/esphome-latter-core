@@ -118,7 +118,7 @@ inline constexpr int default_corner_r_for(int screen_w, bool is_round, bool is_w
     return LATTER_CORNER_R;
   }
 #endif
-  return is_round ? (screen_w / 2) : (is_wearable ? 98 : 0);
+  return is_round ? (screen_w / 2) : (is_wearable ? 116 : 0);
 }
 
 inline constexpr int safe_span_for(int y, int screen_w, int screen_h, bool is_round,

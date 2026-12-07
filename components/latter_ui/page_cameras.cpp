@@ -373,7 +373,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   const int mode_bar_top = ly.app_dock_y - ly.dock_r - std::max(2, dp_px(3));
   const int act_y = show_mode_bar
       ? (mode_bar_top - dp_px(14) - act_h / 2)
-      : (LATTER_ROUND_DISPLAY ? (ly.app_dock_y - dp_px(24)) : ly.app_dock_y);
+      : ((LATTER_ROUND_DISPLAY || LATTER_CORNER_R >= 64) ? (ly.app_dock_y - dp_px(24)) : ly.app_dock_y);
   const int act_pad = std::max(0, (ly.min_hit_px() - act_h + 1) / 2);
   const int bot_hud_top = (btn_cnt > 0)
       ? (act_y - act_h / 2 - act_pad - 1)

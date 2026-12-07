@@ -23,7 +23,7 @@ void test_tile_grid_traits_and_6geom_bezel_invariants() {
   };
   static constexpr BoardGeomSpec kBoards[9] = {
       {"320x480_rect",      320, 480, false, false,   0, 165, 145, false, 2, 3},
-      {"410x502_wearable",  410, 502, false, true,   98, 315, 100, false, 2, 3},
+      {"410x502_wearable",  410, 502, false, true,  116, 315, 100, false, 2, 3},
       {"466x466_round",     466, 466, true,  false, 233, 266, 100, false, 2, 3},
       {"480x480_square",    480, 480, false, false,  76, 313, 100, false, 2, 3},
       {"720x720_square",    720, 720, false, false,   0, 254, 145, true,  3, 3},

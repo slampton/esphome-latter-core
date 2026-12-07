@@ -63,7 +63,8 @@ latter_core:
     round: false
     ips: false
     dcs_sleep: true
-    corner_r: 98
+    # Physical AMOLED corner cutout (~9.4 mm at 315 PPI; measured 34.3 px x/y cut at 45 deg)
+    corner_r: 116
     view_scale: 1.00
     touch_int_pin: 38
     touch_rst_pin: 9
