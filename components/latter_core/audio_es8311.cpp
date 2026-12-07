@@ -26,7 +26,14 @@ namespace {
 // waking the codecs.
 void set_i2s_bus_clocks_enabled(int i2s_port, bool enabled) noexcept {
 #if defined(USE_ESP32) && defined(SOC_I2S_HW_VERSION_2) && SOC_I2S_HW_VERSION_2
-  if (i2s_port < 0 || i2s_port >= SOC_I2S_NUM) return;
+#if defined(I2S_LL_INST_NUM)
+  constexpr int kI2sPortCount = I2S_LL_INST_NUM;
+#elif defined(SOC_I2S_NUM)
+  constexpr int kI2sPortCount = SOC_I2S_NUM;
+#else
+  constexpr int kI2sPortCount = 1;
+#endif
+  if (i2s_port < 0 || i2s_port >= kI2sPortCount) return;
   i2s_dev_t *hw = I2S_LL_GET_HW(i2s_port);
   PERIPH_RCC_ATOMIC() {
     if (enabled) {

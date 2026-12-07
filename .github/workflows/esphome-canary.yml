@@ -1,21 +1,37 @@
 name: ESPHome Upstream Dev Canary
 
-# Weekly forward-adoption canary against upstream esphome:dev.
-# Detects upstream VoiceAssistant, MipiDsi, or ESP-IDF header/ABI changes before
-# a new ESPHome release ships so esphome_bridge.cpp stays ahead of upstream cuts.
+# Weekly forward-adoption canary against upstream esphome:dev (or a custom branch/tag/SHA via dispatch).
+# Detects upstream VoiceAssistant, MipiDsi, YAML schema, or ESP-IDF header/ABI changes before a new
+# ESPHome release ships so latter_core/esphome_bridge.cpp stays ahead of upstream cuts.
 
 on:
   schedule:
     - cron: "0 9 * * 1"
   workflow_dispatch:
+    inputs:
+      esphome_ref:
+        description: "Upstream esphome/esphome git ref (branch, tag, or commit SHA)"
+        default: "dev"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  host_verify:
-    name: Host Architecture & 9-Geometry C++20 Suite
+  canary_preflight:
+    name: Upstream Preflight & 5-Device Config Sweep
     runs-on: ubuntu-latest
+    outputs:
+      esphome_spec: ${{ steps.meta.outputs.esphome_spec }}
+      esphome_ref: ${{ steps.meta.outputs.esphome_ref }}
+      esphome_sha: ${{ steps.meta.outputs.esphome_sha }}
+      esphome_ver: ${{ steps.meta.outputs.esphome_ver }}
+      idf_ver: ${{ steps.meta.outputs.idf_ver }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -25,34 +41,122 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install ccache
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: devices/*.yaml
+          cache-suffix: esphome-canary
 
-      - name: Restore host ccache
+      - name: Resolve and install upstream ESPHome
+        id: meta
+        env:
+          ESPHOME_REF: ${{ inputs.esphome_ref || 'dev' }}
+        run: |
+          if [[ ! "${ESPHOME_REF}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid esphome_ref '${ESPHOME_REF}'"
+            exit 1
+          fi
+          RESOLVED_SHA=$(git ls-remote https://github.com/esphome/esphome.git "refs/heads/${ESPHOME_REF}" "refs/tags/${ESPHOME_REF}" | head -n1 | awk '{print $1}')
+          if [[ -n "${RESOLVED_SHA}" ]]; then
+            TARGET_REF="${RESOLVED_SHA}"
+          else
+            TARGET_REF="${ESPHOME_REF}"
+            RESOLVED_SHA="${ESPHOME_REF}"
+          fi
+          ESPHOME_SPEC="git+https://github.com/esphome/esphome.git@${TARGET_REF}"
+          uv pip install --system --no-cache "${ESPHOME_SPEC}"
+          ESPHOME_VER=$(esphome version | tr -d '\r' | tail -n1)
+          IDF_VER=$(python3 - <<'PY'
+          try:
+              from esphome.components.esp32 import ESP_IDF_FRAMEWORK_VERSION_LOOKUP
+              print(ESP_IDF_FRAMEWORK_VERSION_LOOKUP.get("recommended", "unknown"))
+          except Exception:
+              print("unknown")
+          PY
+          )
+          echo "esphome_spec=${ESPHOME_SPEC}" >> "$GITHUB_OUTPUT"
+          echo "esphome_ref=${ESPHOME_REF}" >> "$GITHUB_OUTPUT"
+          echo "esphome_sha=${RESOLVED_SHA}" >> "$GITHUB_OUTPUT"
+          echo "esphome_ver=${ESPHOME_VER}" >> "$GITHUB_OUTPUT"
+          echo "idf_ver=${IDF_VER}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ESPHome Upstream Canary Target"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| **Requested ref** | \`${ESPHOME_REF}\` |"
+            echo "| **Resolved SHA** | \`${RESOLVED_SHA}\` |"
+            echo "| **ESPHome version** | \`${ESPHOME_VER}\` |"
+            echo "| **Default ESP-IDF** | \`${IDF_VER}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Point remote references at this checkout
+        run: bash .github/scripts/pin_to_checkout.sh "${GITHUB_SHA}"
+
+      - name: Restore downloaded remote files
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ${{ runner.temp }}/latter-canary-host-ccache
-          key: host-ccache-canary-${{ runner.os }}-${{ hashFiles('include/**', 'components/**', 'tests/host/**') }}
+          path: '**/.esphome/external_files'
+          key: external-files-canary-idf-${{ steps.meta.outputs.idf_ver }}-${{ hashFiles('modules/**/*.yaml', 'guis/**/*.yaml', 'examples/**/*.yaml') }}
           restore-keys: |
-            host-ccache-canary-${{ runner.os }}-
+            external-files-canary-idf-${{ steps.meta.outputs.idf_ver }}-
+            external-files-canary-
 
-      - name: Verify static architecture and C++20 host unit tests
-        env:
-          CCACHE_DIR: ${{ runner.temp }}/latter-canary-host-ccache
-          CCACHE_MAXSIZE: 500M
-          CCACHE_COMPRESS: "1"
-          CCACHE_NOHASHDIR: "true"
+      - name: Validate bring-up probes against upstream ESPHome
         run: |
-          mkdir -p "${CCACHE_DIR}"
-          python tools/verify_core.py
+          for probe in examples/bringup/*.yaml; do
+            echo "Validating $probe..."
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config $probe" config "$probe"
+          done
+
+      - name: Validate all 5 flagship device configs against upstream ESPHome
+        run: |
+          for dev in devices/*.yaml; do
+            echo "Validating $dev..."
+            base_name=$(basename "$dev")
+            cat <<EOF > "devices/.ci_${base_name}"
+          wifi:
+            ssid: "LatterCIWiFi"
+            password: "LatterCIPassword"
+          api:
+            encryption:
+              key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+          ota:
+            - id: !extend ota_esphome
+              encryption:
+          packages:
+            device_under_test: !include ${base_name}
+          EOF
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config ${base_name}" config "devices/.ci_${base_name}"
+            rm -f "devices/.ci_${base_name}"
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config ${base_name} (mac suffix)" -s name_add_mac_suffix true config "${dev}"
+          done
 
   canary:
-    name: Canary Compile (${{ matrix.device }}) on esphome:dev
+    name: Canary Compile (${{ matrix.target.slug }}) on ${{ needs.canary_preflight.outputs.esphome_ref }}
+    needs: canary_preflight
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        device: [pocket-assistant, remote-assistant, desk-assistant]
+        target:
+          - slug: pocket-assistant
+            file: pocket-assistant
+            chip: esp32s3
+            subs: "-s name_add_mac_suffix true"
+          - slug: remote-assistant
+            file: remote-assistant
+            chip: esp32p4
+            subs: "-s name_add_mac_suffix true"
+          - slug: desk-assistant-rev1
+            file: desk-assistant
+            chip: esp32p4
+            subs: "-s name_add_mac_suffix true -s p4_silicon rev1 -s p4_engineering_sample true -s p4_cpu_frequency 360MHz"
+          - slug: desk-assistant-rev3
+            file: desk-assistant
+            chip: esp32p4
+            subs: "-s name_add_mac_suffix true -s p4_silicon rev3 -s p4_engineering_sample false -s p4_cpu_frequency 400MHz"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -70,41 +174,67 @@ jobs:
           cache-dependency-glob: devices/*.yaml
           cache-suffix: esphome-canary
 
-      - name: Install upstream esphome@dev
-        run: uv pip install --system "git+https://github.com/esphome/esphome.git@dev"
+      - name: Install pinned upstream ESPHome
+        env:
+          ESPHOME_SPEC: ${{ needs.canary_preflight.outputs.esphome_spec }}
+        run: uv pip install --system --no-cache "${ESPHOME_SPEC}"
 
       - name: Install ccache
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
 
       - name: Restore ESP-IDF toolchain cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: idf_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/esphome
-          key: idf-canary-${{ runner.os }}-py${{ steps.py.outputs.python-version }}
+          key: idf-canary-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-idf-${{ needs.canary_preflight.outputs.idf_ver }}
           restore-keys: |
-            idf-canary-${{ runner.os }}-py${{ steps.py.outputs.python-version }}
-            idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-
+            idf-canary-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-idf-
 
       - name: Restore canary firmware ccache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: fw_ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/latter-canary-fw-ccache
-          key: fw-ccache-canary-${{ matrix.device }}-${{ github.run_id }}
+          key: fw-ccache-canary-${{ matrix.target.slug }}-idf-${{ needs.canary_preflight.outputs.idf_ver }}-${{ github.run_id }}
           restore-keys: |
-            fw-ccache-canary-${{ matrix.device }}-
-            fw-ccache-${{ matrix.device }}-
+            fw-ccache-canary-${{ matrix.target.slug }}-idf-${{ needs.canary_preflight.outputs.idf_ver }}-
+            fw-ccache-canary-${{ matrix.target.slug }}-
 
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh "${GITHUB_SHA}"
 
-      - name: Compile ${{ matrix.device }} against esphome:dev
+      - name: Restore downloaded remote files
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: '**/.esphome/external_files'
+          key: external-files-canary-idf-${{ needs.canary_preflight.outputs.idf_ver }}-${{ hashFiles('modules/**/*.yaml', 'guis/**/*.yaml', 'examples/**/*.yaml') }}
+          restore-keys: |
+            external-files-canary-idf-${{ needs.canary_preflight.outputs.idf_ver }}-
+            external-files-canary-
+
+      - name: Compile ${{ matrix.target.slug }} against upstream ESPHome
         env:
           IDF_CCACHE_ENABLE: "1"
           CCACHE_DIR: ${{ runner.temp }}/latter-canary-fw-ccache
           CCACHE_MAXSIZE: 400M
           CCACHE_COMPRESS: "1"
         run: |
-          mkdir -p "${CCACHE_DIR}"
+          mkdir -p ~/.cache/esphome "${CCACHE_DIR}"
           ccache -z
-          bash .github/scripts/esphome_run.sh "esphome canary ${{ matrix.device }}" -s name_add_mac_suffix true compile devices/${{ matrix.device }}.yaml
+          ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary ${{ matrix.target.slug }}" ${{ matrix.target.subs }} compile devices/${{ matrix.target.file }}.yaml
           ccache -s
+
+      - name: Save ESP-IDF toolchain cache (even on compile failure)
+        if: ${{ !cancelled() && steps.idf_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/esphome
+          key: idf-canary-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-idf-${{ needs.canary_preflight.outputs.idf_ver }}
+
+      - name: Save canary firmware ccache (even on compile failure)
+        if: ${{ !cancelled() && steps.fw_ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/latter-canary-fw-ccache
+          key: fw-ccache-canary-${{ matrix.target.slug }}-idf-${{ needs.canary_preflight.outputs.idf_ver }}-${{ github.run_id }}

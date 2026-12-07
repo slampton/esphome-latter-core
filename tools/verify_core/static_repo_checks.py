@@ -454,11 +454,18 @@ def _verify_ci_and_device_pins(failures: list[str]) -> None:
         failures.append(
             "[MAC SUFFIX] validate.yml must validate devices/*.yaml with `-s name_add_mac_suffix true config`"
         )
-    if canary_path.is_file() and not re.search(
-        r"-s\s+name_add_mac_suffix\s+true\s+compile\b",
-        strip_yaml_comments(canary_path.read_text(encoding="utf-8")),
-    ):
-        failures.append("[MAC SUFFIX] esphome-canary.yml must compile with `-s name_add_mac_suffix true`")
+    if canary_path.is_file():
+        canary_txt = canary_path.read_text(encoding="utf-8")
+        _verify_workflow_mac_suffix_matrix(".github/workflows/esphome-canary.yml", canary_txt, failures)
+        canary_clean = strip_yaml_comments(canary_txt)
+        if not re.search(r"-s\s+name_add_mac_suffix\s+true\s+config\b", canary_clean):
+            failures.append(
+                "[MAC SUFFIX] esphome-canary.yml must validate devices/*.yaml with `-s name_add_mac_suffix true config`"
+            )
+        if "desk-assistant-rev1" not in canary_clean or "desk-assistant-rev3" not in canary_clean:
+            failures.append(
+                "[CI CANARY] esphome-canary.yml must compile both desk-assistant-rev1 and desk-assistant-rev3"
+            )
 
 
 def verify_static_repo_invariants(failures: list[str]) -> None:
