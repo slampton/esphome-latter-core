@@ -310,7 +310,7 @@ inline constexpr uint32_t kOffsiteScanGateMs = 6000U;
 // Battery screen-off BLE burst duty-cycling ("Handheld + Screen Off" mode):
 // 2 s ON (2-3 multi-channel iBeacon events across ch 37/38/39) followed by 4 s PAUSED
 // (warm HCI LE_Set_Adv_Enable(0) shutting down esp_coex TDM 67% of standby). Packet gaps
-// stay ~4.5 s (even one missed burst is ~10.5 s < 12 s HA STALE_PROXY_SECONDS).
+// stay ~4.5 s (even one missed burst is ~12.5-13.5 s < 18 s HA STALE_PROXY_SECONDS).
 inline constexpr uint32_t kBleStandbyBurstOnMs = 2000U;
 inline constexpr uint32_t kBleStandbyBurstPauseMs = 4000U;
 // Absorb up to 150 ms of 1 s supervisor tick / FreeRTOS tickless-idle wake jitter so
@@ -330,6 +330,70 @@ inline BleBurstState &ble_burst_state() {
 
 inline void reset_ble_burst_state() {
   ble_burst_state() = BleBurstState{};
+}
+
+// Dock-settle / boot-locate BLE window for battery handhelds in "Handheld Only" or
+// "Handheld + Screen Off" mode: on cold boot while docked OR on an unplugged -> USB-docked
+// transition, keep BLE advertising active for 20 s (starting once Wi-Fi + HA sync yield
+// clear) so LatterBleFabric locks onto the docked Area (clearing MIN_HOLD_SECONDS and
+// Voice Follows Me dwell) before disabling BLE to restore full docked WIFI_PS_NONE throughput.
+inline constexpr uint32_t kBleDockSettleMs = 20000U;
+
+struct BleDockSettleState {
+  bool initialized{false};
+  bool prev_usb{false};
+  bool pending{false};
+  uint32_t active_start_ms{0U};
+};
+
+inline BleDockSettleState &ble_dock_settle_state() {
+  static BleDockSettleState s;
+  return s;
+}
+
+inline void reset_ble_dock_settle_state() {
+  ble_dock_settle_state() = BleDockSettleState{};
+}
+
+// Pure phase state machine for the bounded 20 s dock-settle / boot-locate BLE window.
+// Returns true while the dock-settle window should keep BLE eligible on USB power.
+inline bool step_ble_dock_settle(bool eligible_mode, bool usb_powered, bool can_advertise,
+                                 uint32_t now_ms, BleDockSettleState &st) {
+  const bool entering_dock =
+      (!st.initialized && usb_powered) || (st.initialized && !st.prev_usb && usb_powered);
+  st.initialized = true;
+  st.prev_usb = usb_powered;
+
+  if (!eligible_mode || !usb_powered) {
+    st.pending = false;
+    st.active_start_ms = 0U;
+    return false;
+  }
+  if (entering_dock) {
+    st.pending = true;
+    st.active_start_ms = 0U;
+  }
+  if (!st.pending) {
+    return false;
+  }
+  if (!can_advertise) {
+    return true;
+  }
+  if (st.active_start_ms == 0U) {
+    st.active_start_ms = (now_ms == 0U) ? 1U : now_ms;
+    return true;
+  }
+  const int32_t delta = static_cast<int32_t>(now_ms - st.active_start_ms);
+  if (delta < 0) {
+    st.active_start_ms = (now_ms == 0U) ? 1U : now_ms;
+    return true;
+  }
+  if (static_cast<uint32_t>(delta) >= kBleDockSettleMs) {
+    st.pending = false;
+    st.active_start_ms = 0U;
+    return false;
+  }
+  return true;
 }
 
 // Pure phase state machine for battery screen-off BLE burst duty-cycling.
@@ -447,6 +511,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
   };
   if (is_hibernating || ota_in_progress) {
     reset_ble_burst_state();
+    (void)step_ble_dock_settle(false, usb_powered, false, now_ms, ble_dock_settle_state());
     if (ble_is_up()) {
       ESP_LOGD("ble", "Disabling BLE radio (%s)", is_hibernating ? "hibernating" : "OTA in progress");
       ble_ctrl->disable();
@@ -464,6 +529,7 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
   bool ble_brought_up = false;
   if (!ble_beacon_switch_on) {
     reset_ble_burst_state();
+    (void)step_ble_dock_settle(false, usb_powered, false, now_ms, ble_dock_settle_state());
     if (ble_is_up()) {
       ESP_LOGD("ble", "Disabling BLE radio (beacon switch off)");
       ble_ctrl->disable();
@@ -471,8 +537,18 @@ inline void evaluate_radio_policy(BleCtrlT *ble_ctrl, WifiT *wifi, bool wifi_con
     }
   } else {
 #if LATTER_HAS_BATTERY && !LATTER_IS_STATIONARY
-    const bool docked_ble_off = usb_powered && (beacon_mode < 2);
-    const bool beacon_context_ok = !docked_ble_off && ((beacon_mode >= 1) || (display_power_state != 2));
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+    const bool dock_radio_ready = wifi_connected && (ha_connected || now_ms > 8000U);
+#else
+    const bool dock_radio_ready = wifi_connected;
+#endif
+    const bool can_adv_dock =
+        dock_radio_ready && !va_radio_priority && !ble_link_yield && !weak_link;
+    const bool dock_settle_active = step_ble_dock_settle(
+        beacon_mode < 2, usb_powered, can_adv_dock, now_ms, ble_dock_settle_state());
+    const bool docked_ble_off = usb_powered && (beacon_mode < 2) && !dock_settle_active;
+    const bool beacon_context_ok =
+        !docked_ble_off && (dock_settle_active || (beacon_mode >= 1) || (display_power_state != 2));
 #elif LATTER_HAS_BATTERY
     const bool docked_ble_off = false;
     const bool beacon_context_ok = usb_powered || (beacon_mode >= 1) || (display_power_state != 2);
