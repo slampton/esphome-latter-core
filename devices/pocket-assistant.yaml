@@ -66,6 +66,8 @@ latter_beacon:
 # Wi-Fi provisioning over the USB cable: the web installer asks for Wi-Fi right after flashing.
 improv_serial:
 
+# Native API (bare runtime Noise `encryption:` + `outgoing_connection:`) and OTA (`ota_http` +
+# `ota_esphome`) are defined in modules/system_core.yaml via latter_display_firmware.yaml.
 packages:
   hal: !include ../boards/waveshare_s3_175c.yaml
   latter_firmware: !include ../modules/latter_display_firmware.yaml
