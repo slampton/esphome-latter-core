@@ -301,8 +301,9 @@ script:
           const std::string_view eff_ss_style = latter_core::effective_screensaver_style_cstr(prefs, rs, now_p);
           const bool want_ss_anim = (rs.nav.display_power_state == 1) &&
                                     !eff_ss_style.empty() &&
-                                    (eff_ss_style != "Ambient Clock") &&
-                                    (eff_ss_style != "Photo Frame");
+                                    (eff_ss_style != "Photo Frame") &&
+                                    ((eff_ss_style != "Clock Face") ||
+                                     latter_ui::screensaver_clock_needs_anim_tick(prefs, rs, now_p));
           gate(id(screensaver_anim_tick), want_ss_anim, ss_anim_on);
           const bool want_ss_static = !want_ss_anim && (rs.nav.display_power_state == 1);
           if (want_ss_static) {
@@ -325,10 +326,17 @@ script:
                      rs.nav.menu_scroll_active) {
             latter_core::ensure_ui_anim_poller(id(ui_anim_tick));
           }
-          // ui_fast_tick: 250 ms with the screen on, a voice turn, or showcase active; 1 s with the screen off while
-          // a timer, stopwatch or alert is pending (a countdown still expires within a second); stopped otherwise.
+          // ui_fast_tick: 250 ms with active display, animated screensaver, voice turn, or showcase;
+          // 1 s during static screensaver (Clock Face / Photo Frame) or screen-off pending alert; stopped otherwise.
           static uint32_t ui_fast_ms = UINT32_MAX;
-          const uint32_t want_fast_ms = (rs.nav.display_power_state != 2 || va_busy || sc_active_p) ? 250U : (alerts_pending ? 1000U : 0U);
+          const bool static_ss_quiet =
+              (rs.nav.display_power_state == 1) && !want_ss_anim && !va_busy && !sc_active_p && !alerts_pending;
+          const uint32_t want_fast_ms =
+              static_ss_quiet
+                  ? 1000U
+                  : ((rs.nav.display_power_state != 2 || va_busy || sc_active_p)
+                         ? 250U
+                         : (alerts_pending ? 1000U : 0U));
           if (want_fast_ms != ui_fast_ms) {
             ui_fast_ms = want_fast_ms;
             if (want_fast_ms == 0U) {

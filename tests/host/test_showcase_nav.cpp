@@ -334,9 +334,9 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
     LATTER_CHECK(rs.showcase.weather_sim_override == 9);
     LATTER_CHECK(device_prefs_state().weather_sim_condition == 0U);
     LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 40300U)) == "Rainy (Day)");
-    (void)eng.execute_device_ui_command("showcase:clock:Modern Analog", 40400U);
+    (void)eng.execute_device_ui_command("showcase:clock:Chronograph", 40400U);
     LATTER_CHECK(rs.nav.gui_page == PageId::CLOCK);
-    LATTER_CHECK(std::string_view(effective_clock_face_cstr(prefs, rs, 40400U)) == "Modern Analog");
+    LATTER_CHECK(std::string_view(effective_clock_face_cstr(prefs, rs, 40400U)) == "Chronograph");
     (void)eng.execute_device_ui_command("showcase:timer:45", 40500U);
     LATTER_CHECK(rs.timers.running && rs.showcase.timer_owned);
     (void)eng.execute_device_ui_command("showcase:stopwatch:start", 40600U);
@@ -477,7 +477,7 @@ void test_showcase_brightness_and_cordless_motion() {
   touch_gesture().last_touch_ms = 1000U;
   const uint32_t stale_now = 60000U;
 
-  (void)eng.execute_device_ui_command("showcase:clock:Modern Analog", stale_now);
+  (void)eng.execute_device_ui_command("showcase:clock:Chronograph", stale_now);
   const bool sweep_with_showcase = clock_smooth_sweep_active(
       rs.hw_usb_connected || rs.showcase.is_active(stale_now), stale_now, 1000U,
       effective_clock_face(prefs, rs, stale_now));

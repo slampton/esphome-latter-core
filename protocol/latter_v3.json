@@ -754,7 +754,7 @@
           "name": "screensaver_style",
           "cpp_enum": "SCREENSAVER_STYLE",
           "type": "string",
-          "description": "Ambient screensaver style (Ambient Clock|Photo Frame|Aurora|Starfield|Digital Rain|Fireworks)"
+          "description": "Ambient screensaver style (Clock Face|Photo Frame|Aurora|Starfield|Digital Rain|Fireworks|Bioluminescent Reef|Orbital Orrery|Prism Silk|Rain on Glass)"
         },
         {
           "index": 12,
@@ -838,7 +838,7 @@
           "name": "clock_face",
           "cpp_enum": "CLOCK_FACE",
           "type": "string",
-          "description": "Clock face style (Minimal Digital|Modern Analog|Hybrid Digital)"
+          "description": "Clock face style (Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Glow|Word Clock|Live Weather)"
         },
         {
           "index": 24,
@@ -1336,6 +1336,27 @@
           "cpp_enum": "WW_CUTOFF_ALEXA",
           "type": "u16",
           "description": "Custom quantized probability cutoff for Alexa (77..254; 254 = 0.996 strictest; used when ww_sens_alexa is Custom)"
+        },
+        {
+          "index": 95,
+          "name": "screensaver_clock_face",
+          "cpp_enum": "SCREENSAVER_CLOCK_FACE",
+          "type": "string",
+          "description": "Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Glow|Word Clock|Live Weather)"
+        },
+        {
+          "index": 96,
+          "name": "clock_show_weather",
+          "cpp_enum": "CLOCK_SHOW_WEATHER",
+          "type": "bool",
+          "description": "1 = show compact live weather complication on eligible clock faces, else 0"
+        },
+        {
+          "index": 97,
+          "name": "clock_show_alarm",
+          "cpp_enum": "CLOCK_SHOW_ALARM",
+          "type": "bool",
+          "description": "1 = show next armed alarm complication on eligible clock faces, else 0"
         }
       ]
     },
@@ -2226,14 +2247,18 @@
     {
       "key": "screensaver_style",
       "domain": "select",
-      "default": "Ambient Clock",
+      "default": "Clock Face",
       "options": [
-        "Ambient Clock",
+        "Clock Face",
         "Photo Frame",
         "Aurora",
         "Starfield",
         "Digital Rain",
-        "Fireworks"
+        "Fireworks",
+        "Bioluminescent Reef",
+        "Orbital Orrery",
+        "Prism Silk",
+        "Rain on Glass"
       ],
       "min": null,
       "max": null,
@@ -2399,8 +2424,13 @@
       "default": "Minimal Digital",
       "options": [
         "Minimal Digital",
-        "Modern Analog",
-        "Hybrid Digital"
+        "Split-Flap",
+        "Hybrid Ring",
+        "Chronograph",
+        "Poster Stack",
+        "Nixie Glow",
+        "Word Clock",
+        "Live Weather"
       ],
       "min": null,
       "max": null,
@@ -3201,6 +3231,46 @@
       "max": 254,
       "step": 1,
       "capability": "mic"
+    },
+    {
+      "key": "screensaver_clock_face",
+      "domain": "select",
+      "default": "Match Clock Face",
+      "options": [
+        "Match Clock Face",
+        "Minimal Digital",
+        "Split-Flap",
+        "Hybrid Ring",
+        "Chronograph",
+        "Poster Stack",
+        "Nixie Glow",
+        "Word Clock",
+        "Live Weather"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "clock_show_weather",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "clock_show_alarm",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
     }
   ]
 }

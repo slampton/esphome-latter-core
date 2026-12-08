@@ -289,8 +289,8 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 
   // 10. DOCKED SCREENSAVER (Mode 1)
+  // Each screensaver style paints its own background via frame_base() or skips via frame_base_skip().
   if (st.display_power_state == 1) {
-    frame_base(it, st.col_bg);
     render_docked_screensaver(it, ctx, st);
     return true;
   }

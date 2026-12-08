@@ -164,7 +164,7 @@ Upcoming calendar agenda events and next-event headline.
 | `5` | `calendars_meta` | `CalendarField::CALENDARS_META` | `records` | 0x1E-joined entity_id|label|color_idx|can_create|can_delete calendar source records (up to 8; color_idx 0..5, can_create and can_delete 1 or 0) |
 | `6` | `locations_catalog` | `CalendarField::LOCATIONS_CATALOG` | `records` | 0x1E-joined Home Assistant Zone friendly names and recent calendar locations (up to 12) for Add Event location selection |
 
-### `device_prefs` (`DevicePrefsField`, `95` total fields)
+### `device_prefs` (`DevicePrefsField`, `98` total fields)
 
 Authoritative Device preferences, power/sleep policies, audio/wake-word tunables, and UI personalization synced between Latter and NVS.
 
@@ -178,7 +178,7 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `8` | `docked_idle_timeout` | `DevicePrefsField::DOCKED_IDLE_TIMEOUT` | `string` | Docked idle timeout before screensaver/sleep (10s|15s|30s|1 min|2 min|5 min|Never) |
 | `9` | `battery_hibernate_timeout` | `DevicePrefsField::BATTERY_HIBERNATE_TIMEOUT` | `string` | Battery deep sleep / hibernate timeout (5 min|10 min|15 min|30 min|Disabled) |
 | `10` | `screensaver_mode` | `DevicePrefsField::SCREENSAVER_MODE` | `string` | Screensaver activation policy when idle (Docked Only|Always|Never) |
-| `11` | `screensaver_style` | `DevicePrefsField::SCREENSAVER_STYLE` | `string` | Ambient screensaver style (Ambient Clock|Photo Frame|Aurora|Starfield|Digital Rain|Fireworks) |
+| `11` | `screensaver_style` | `DevicePrefsField::SCREENSAVER_STYLE` | `string` | Ambient screensaver style (Clock Face|Photo Frame|Aurora|Starfield|Digital Rain|Fireworks|Bioluminescent Reef|Orbital Orrery|Prism Silk|Rain on Glass) |
 | `12` | `auto_brightness_mode` | `DevicePrefsField::AUTO_BRIGHTNESS_MODE` | `string` | Automatic brightness mode (Disabled|Sun Synchronized|Time Schedule|Ambient Light) |
 | `13` | `manual_brightness` | `DevicePrefsField::MANUAL_BRIGHTNESS` | `u16` | Manual brightness target when auto brightness is Disabled (1..100%) |
 | `14` | `day_brightness` | `DevicePrefsField::DAY_BRIGHTNESS` | `u16` | Daytime brightness target (1..100%) |
@@ -190,7 +190,7 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `20` | `home_screen_enabled` | `DevicePrefsField::HOME_SCREEN_ENABLED` | `bool` | 1 = enable the Home Screen and App Dock, 0 = single-app mode locked to start_screen |
 | `21` | `start_screen` | `DevicePrefsField::START_SCREEN` | `string` | Boot / single-app start screen (Home|Pinned|Time App|Calendar|Clock Face|Media|Home Hub|Area Controls|Remote|Weather|Cameras|Games|Tools) |
 | `22` | `return_to_home_timeout` | `DevicePrefsField::RETURN_TO_HOME_TIMEOUT` | `string` | Idle timeout before resetting navigation back to the Home Screen (15s|30s|1 min|2 min|5 min|10 min|Never) |
-| `23` | `clock_face` | `DevicePrefsField::CLOCK_FACE` | `string` | Clock face style (Minimal Digital|Modern Analog|Hybrid Digital) |
+| `23` | `clock_face` | `DevicePrefsField::CLOCK_FACE` | `string` | Clock face style (Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Glow|Word Clock|Live Weather) |
 | `24` | `time_format` | `DevicePrefsField::TIME_FORMAT` | `string` | Clock time format (12-Hour (AM/PM)|24-Hour) |
 | `25` | `weather_background` | `DevicePrefsField::WEATHER_BACKGROUND` | `bool` | 1 = animate ambient weather particles on Home screen, else 0 |
 | `26` | `home_sun` | `DevicePrefsField::HOME_SUN` | `bool` | 1 = show daytime solar disc on Home screen, else 0 |
@@ -262,6 +262,9 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `92` | `ww_cutoff_hey_jarvis` | `DevicePrefsField::WW_CUTOFF_HEY_JARVIS` | `u16` | Custom quantized probability cutoff for Hey Jarvis (77..254; 254 = 0.996 strictest; used when ww_sens_hey_jarvis is Custom) |
 | `93` | `ww_cutoff_hey_mycroft` | `DevicePrefsField::WW_CUTOFF_HEY_MYCROFT` | `u16` | Custom quantized probability cutoff for Hey Mycroft (77..254; 254 = 0.996 strictest; used when ww_sens_hey_mycroft is Custom) |
 | `94` | `ww_cutoff_alexa` | `DevicePrefsField::WW_CUTOFF_ALEXA` | `u16` | Custom quantized probability cutoff for Alexa (77..254; 254 = 0.996 strictest; used when ww_sens_alexa is Custom) |
+| `95` | `screensaver_clock_face` | `DevicePrefsField::SCREENSAVER_CLOCK_FACE` | `string` | Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Glow|Word Clock|Live Weather) |
+| `96` | `clock_show_weather` | `DevicePrefsField::CLOCK_SHOW_WEATHER` | `bool` | 1 = show compact live weather complication on eligible clock faces, else 0 |
+| `97` | `clock_show_alarm` | `DevicePrefsField::CLOCK_SHOW_ALARM` | `bool` | 1 = show next armed alarm complication on eligible clock faces, else 0 |
 
 ### `shortcuts` (`ShortcutsField`, `9` total fields)
 
@@ -316,7 +319,7 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `timer_alarm_state` | `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, `stopwatch_running`, `stopwatch_paused`, `stopwatch_elapsed_sec` | Report on-device countdown timer, stopwatch, and alarm ringing state transitions to Home Assistant |
 | `verify_settings_pin` | `code` | Verify a wrapped Device/System Security PIN to unlock on-device Settings when settings_access_policy is Require PIN |
 
-## 5. Declarative Device Preferences (`device_pref_specs`, `85` entries)
+## 5. Declarative Device Preferences (`device_pref_specs`, `88` entries)
 
 Pure wire and behavioral preference contracts compiled into `include/latter_protocol.h` (`kPrefContractSpecs`). Studio/HA presentation metadata lives in `ha-latter/custom_components/latter/studio_contract.json`.
 
@@ -329,7 +332,7 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `docked_idle_timeout` | `select` | `1 min` | `10s` \| `15s` \| `30s` \| `1 min` \| `2 min` \| `5 min` \| `Never` | `display` |
 | `battery_hibernate_timeout` | `select` | `15 min` | `5 min` \| `10 min` \| `15 min` \| `30 min` \| `Disabled` | `display_battery` |
 | `screensaver_mode` | `select` | `Docked Only` | `Docked Only` \| `Always` \| `Never` | `display` |
-| `screensaver_style` | `select` | `Ambient Clock` | `Ambient Clock` \| `Photo Frame` \| `Aurora` \| `Starfield` \| `Digital Rain` \| `Fireworks` | `display` |
+| `screensaver_style` | `select` | `Clock Face` | `Clock Face` \| `Photo Frame` \| `Aurora` \| `Starfield` \| `Digital Rain` \| `Fireworks` \| `Bioluminescent Reef` \| `Orbital Orrery` \| `Prism Silk` \| `Rain on Glass` | `display` |
 | `auto_brightness_mode` | `select` | `Sun Synchronized` | `Disabled` \| `Sun Synchronized` \| `Time Schedule` \| `Ambient Light` | `display` |
 | `manual_brightness` | `number` | `80` | `1..100` (step `1`) | `display` |
 | `day_brightness` | `number` | `90` | `1..100` (step `1`) | `display` |
@@ -341,7 +344,7 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `home_screen_enabled` | `switch` | `true` | `0` \| `1` | `display` |
 | `start_screen` | `select` | `Home` | `Home` \| `Pinned` \| `Time App` \| `Calendar` \| `Clock Face` \| `Media` \| `Home Hub` \| `Area Controls` \| `Remote` \| `Weather` \| `Cameras` \| `Games` \| `Tools` | `display` |
 | `return_to_home_timeout` | `select` | `2 min` | `15s` \| `30s` \| `1 min` \| `2 min` \| `5 min` \| `10 min` \| `Never` | `display` |
-| `clock_face` | `select` | `Minimal Digital` | `Minimal Digital` \| `Modern Analog` \| `Hybrid Digital` | `display` |
+| `clock_face` | `select` | `Minimal Digital` | `Minimal Digital` \| `Split-Flap` \| `Hybrid Ring` \| `Chronograph` \| `Poster Stack` \| `Nixie Glow` \| `Word Clock` \| `Live Weather` | `display` |
 | `time_format` | `select` | `12-Hour (AM/PM)` | `12-Hour (AM/PM)` \| `24-Hour` | `display` |
 | `weather_background` | `switch` | `true` | `0` \| `1` | `display` |
 | `home_sun` | `switch` | `true` | `0` \| `1` | `display` |
@@ -407,3 +410,6 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `ww_cutoff_hey_jarvis` | `number` | `251` | `77..254` (step `1`) | `mic` |
 | `ww_cutoff_hey_mycroft` | `number` | `254` | `77..254` (step `1`) | `mic` |
 | `ww_cutoff_alexa` | `number` | `247` | `77..254` (step `1`) | `mic` |
+| `screensaver_clock_face` | `select` | `Match Clock Face` | `Match Clock Face` \| `Minimal Digital` \| `Split-Flap` \| `Hybrid Ring` \| `Chronograph` \| `Poster Stack` \| `Nixie Glow` \| `Word Clock` \| `Live Weather` | `display` |
+| `clock_show_weather` | `switch` | `true` | `0` \| `1` | `display` |
+| `clock_show_alarm` | `switch` | `true` | `0` \| `1` | `display` |

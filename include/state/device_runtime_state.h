@@ -743,6 +743,28 @@ inline const char *effective_clock_face_cstr(const PersistedDevicePrefs &p,
   return pref_opt_cstr(kPrefOptsClockFace, effective_clock_face(p, rs, now_ms), kPrefDefaultClockFaceIdx);
 }
 
+inline uint8_t effective_screensaver_clock_face(const PersistedDevicePrefs &p,
+                                                const DeviceRuntimeState &rs,
+                                                uint32_t now_ms) noexcept {
+  const bool sc_ss_override =
+      rs.showcase.is_active(now_ms) &&
+      rs.showcase.screensaver_style_override >= 0 &&
+      rs.showcase.screensaver_style_override < static_cast<int>(kPrefOptsScreensaverStyle.size());
+  if (p.bedtime_active && !sc_ss_override) {
+    return 0U;  // D-063: Bedtime Mode always renders dim 0-FPS Minimal Digital
+  }
+  if (p.screensaver_clock_face == 0U || p.screensaver_clock_face > kPrefOptsClockFace.size()) {
+    return effective_clock_face(p, rs, now_ms);
+  }
+  return static_cast<uint8_t>(p.screensaver_clock_face - 1U);
+}
+
+inline const char *effective_screensaver_clock_face_cstr(const PersistedDevicePrefs &p,
+                                                         const DeviceRuntimeState &rs,
+                                                         uint32_t now_ms) noexcept {
+  return pref_opt_cstr(kPrefOptsClockFace, effective_screensaver_clock_face(p, rs, now_ms), kPrefDefaultClockFaceIdx);
+}
+
 inline const char *effective_va_visual_profile_cstr(const PersistedDevicePrefs &p,
                                                     const DeviceRuntimeState &rs,
                                                     uint32_t now_ms) noexcept {

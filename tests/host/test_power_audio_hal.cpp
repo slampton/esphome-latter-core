@@ -1002,7 +1002,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026120703L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026120801L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1218,7 +1218,7 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     latter_core::seed_hardware_sleep_defaults_for_traits(p_pocket, false, false, true, true);
     LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr(p_pocket)) == "Docked Only");
     LATTER_CHECK(std::string_view(latter_core::pref_screensaver_mode_cstr(p_pocket)) == "Docked Only");
-    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_pocket)) == "Modern Analog");
+    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_pocket)) == "Minimal Digital");
 
     latter_core::PersistedDevicePrefs p_wear{};
     latter_core::seed_hardware_sleep_defaults_for_traits(p_wear, false, true, false, true);

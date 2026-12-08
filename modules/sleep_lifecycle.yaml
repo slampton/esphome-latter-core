@@ -154,6 +154,7 @@ script:
             latter_core::intercom_session().stop_call_with_hw(now_off_ms);
           }
           latter_core::video_client().stop();
+          latter_ui::release_screensaver_heavy_buffers();
       - script.execute:
           id: stop_and_release_all_fetchers
           keep_wallpaper: true
@@ -188,6 +189,7 @@ script:
             latter_core::record_screen_wake();
           }
           id(release_screensaver_photo_art).execute();
+          latter_ui::release_screensaver_heavy_buffers();
           latter_core::display_lifecycle().on_wake_active(
               wake_now_ms, rs.nav.display_power_state, rs.nav.sleep_start_time,
               rs.nav.standby_entered_ms,
@@ -256,6 +258,7 @@ script:
           rs.nav.is_hibernating = true;
           rs.nav.active_game = 0;
           (void)latter_core::video_client().stop_and_wait(2000U);
+          latter_ui::release_screensaver_heavy_buffers();
       - script.execute:
           id: stop_and_release_all_fetchers
           keep_wallpaper: false

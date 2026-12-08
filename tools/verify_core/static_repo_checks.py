@@ -25,8 +25,13 @@ MIN_CORE_REV: Final[int] = 2026112901
 MAX_MAC_SUFFIX_BASE_NAME_LEN: Final[int] = 24
 REQUIRED_PRODUCT_OPTIONS: Final[tuple[str, ...]] = (
     "Minimal Digital",
-    "Modern Analog",
-    "Hybrid Digital",
+    "Split-Flap",
+    "Hybrid Ring",
+    "Chronograph",
+    "Poster Stack",
+    "Nixie Glow",
+    "Word Clock",
+    "Live Weather",
     "Nebula",
     "Solaris",
     "Reticle",
@@ -36,11 +41,16 @@ REQUIRED_PRODUCT_OPTIONS: Final[tuple[str, ...]] = (
     "Ridge",
     "Bloom",
     "Rim Aura",
-    "Ambient Clock",
+    "Clock Face",
+    "Photo Frame",
     "Aurora",
     "Starfield",
     "Digital Rain",
     "Fireworks",
+    "Bioluminescent Reef",
+    "Orbital Orrery",
+    "Prism Silk",
+    "Rain on Glass",
 )
 
 

@@ -7,8 +7,8 @@ namespace {
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 88U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 95U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 91U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 98U);
   LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 44U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 9U);
 
@@ -93,7 +93,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120703") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120801") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -110,11 +110,12 @@ void test_device_prefs_v2_and_event_timer_sync() {
   latter_core::device_prefs_state() = latter_core::DevicePrefsState{};
   latter_core::seed_default_prefs_if_needed();
   const char *expected_ww_default = (LATTER_IS_STATIONARY != 0) ? "Always On" : "Docked Only";
-  const char *expected_clock_default = (LATTER_ROUND_DISPLAY != 0) ? "Modern Analog" : "Minimal Digital";
   LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr()) == expected_ww_default);
-  LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr()) == expected_clock_default);
+  LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr()) == "Minimal Digital");
   LATTER_CHECK(std::string_view(latter_core::pref_start_screen_cstr()) == "Home");
-  LATTER_CHECK(std::string_view(latter_core::pref_screensaver_style_cstr()) == "Ambient Clock");
+  LATTER_CHECK(std::string_view(latter_core::pref_screensaver_style_cstr()) == "Clock Face");
+  LATTER_CHECK(std::string_view(latter_core::pref_screensaver_clock_face_cstr()) == "Match Clock Face");
+  LATTER_CHECK(p.clock_show_weather && p.clock_show_alarm);
   LATTER_CHECK(std::string_view(latter_core::pref_album_art_style_cstr()) == "Full Screen");
   LATTER_CHECK(std::string_view(latter_core::pref_album_sort_order_cstr()) == "Alphabetical");
   LATTER_CHECK(std::string_view(latter_core::pref_artist_album_sort_order_cstr()) == "Oldest on Top");
@@ -393,7 +394,10 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_JARVIS) == 92U);
   static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_MYCROFT) == 93U);
   static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_ALEXA) == 94U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 95U);
+  static_assert(static_cast<size_t>(DevicePrefsField::SCREENSAVER_CLOCK_FACE) == 95U);
+  static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_WEATHER) == 96U);
+  static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_ALARM) == 97U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 98U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 46U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 47U);
   static_assert(static_cast<uint8_t>(PrefKey::DO_NOT_DISTURB) == 64U);
@@ -408,7 +412,10 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_HEY_JARVIS) == 85U);
   static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_HEY_MYCROFT) == 86U);
   static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_ALEXA) == 87U);
-  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 88U);
+  static_assert(static_cast<uint8_t>(PrefKey::SCREENSAVER_CLOCK_FACE) == 88U);
+  static_assert(static_cast<uint8_t>(PrefKey::CLOCK_SHOW_WEATHER) == 89U);
+  static_assert(static_cast<uint8_t>(PrefKey::CLOCK_SHOW_ALARM) == 90U);
+  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 91U);
 
   LATTER_CHECK(std::string_view(kDefaultToolsItems) ==
                "stopwatch,level,flashlight,calculator,dice,coin_flip");
@@ -816,9 +823,28 @@ void test_bedtime_mode_d063() {
   {
     PersistedDevicePrefs fp = p;
     fp.screensaver_style = 5U;
-    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(fp)) == "Ambient Clock");
+    fp.clock_face = static_cast<uint8_t>(ClockFaceStyle::Chronograph);
+    fp.screensaver_clock_face = 8U;  // Live Weather
+    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(fp)) == "Clock Face");
+    // D-063: Bedtime Mode forces dim 0-FPS Minimal Digital even when Live Weather is selected
+    LATTER_CHECK(effective_screensaver_clock_face(fp, runtime_state(), 3000U) ==
+                 static_cast<uint8_t>(ClockFaceStyle::MinimalDigital));
     fp.bedtime_active = false;
     LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(fp)) == "Fireworks");
+    LATTER_CHECK(effective_screensaver_clock_face(fp, runtime_state(), 3000U) ==
+                 static_cast<uint8_t>(ClockFaceStyle::LiveWeather));
+    // D-090 lifted: Chronograph persists cleanly on every display geometry
+    clamp_prefs_to_capabilities(fp);
+    LATTER_CHECK(fp.clock_face == static_cast<uint8_t>(ClockFaceStyle::Chronograph));
+    // New tail prefs round-trip via get/set string helpers
+    PrefMask ch{};
+    uint32_t fx = 0U;
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CLOCK_FACE, "Nixie Glow", ch, fx));
+    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CLOCK_FACE, fp) == "Nixie Glow");
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::CLOCK_SHOW_WEATHER, "0", ch, fx));
+    LATTER_CHECK(get_pref_value_str(PrefKey::CLOCK_SHOW_WEATHER, fp) == "0");
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::CLOCK_SHOW_ALARM, "0", ch, fx));
+    LATTER_CHECK(get_pref_value_str(PrefKey::CLOCK_SHOW_ALARM, fp) == "0");
   }
   LATTER_CHECK(format_agenda_time_label("TODAY 14:30", false) == "TODAY 2:30 PM");
   LATTER_CHECK(format_agenda_time_label("TODAY 14:30", true) == "TODAY 14:30");
@@ -1241,8 +1267,8 @@ void test_wave2_overhaul_contracts() {
   // 1. Static schema & limit invariants
   static_assert(latter_rpc::kMaxRpcSlices == 32U);
   static_assert(FrameHitTable::kMaxRegions == 128U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 95U);
-  static_assert(static_cast<size_t>(PrefKey::COUNT) == 88U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 98U);
+  static_assert(static_cast<size_t>(PrefKey::COUNT) == 91U);
   static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 66U);
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
@@ -1424,7 +1450,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
       ++contract_matched;
     }
   }
-  LATTER_CHECK(contract_matched == 84U);
+  LATTER_CHECK(contract_matched == 87U);
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
@@ -1439,7 +1465,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SETTINGS_ACCESS_POLICY)) == "settings_access_policy");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SHOW_CLOCK_SECONDS)) == "show_clock_seconds");
   // The single non-PersistedDevicePrefs contract spec is volatile weather_sim_condition.
-  LATTER_CHECK(kPrefContractSpecs.size() == 85U);
+  LATTER_CHECK(kPrefContractSpecs.size() == 88U);
   LATTER_CHECK(find_pref_contract("weather_sim_condition") != nullptr);
 
   // Generated default & clamp wiring on PersistedDevicePrefs.

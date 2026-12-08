@@ -294,6 +294,7 @@ struct UiFrameContext {
   UiStrView display_off_timeout_opt{latter_core::kPrefDefaultBatteryScreenTimeout.data(), latter_core::kPrefDefaultBatteryScreenTimeout.size()};
   UiStrView screensaver_mode_opt{latter_core::kPrefDefaultScreensaverMode.data(), latter_core::kPrefDefaultScreensaverMode.size()};
   UiStrView screensaver_style_opt{latter_core::kPrefDefaultScreensaverStyle.data(), latter_core::kPrefDefaultScreensaverStyle.size()};
+  UiStrView screensaver_clock_face_opt{latter_core::kPrefDefaultScreensaverClockFace.data(), latter_core::kPrefDefaultScreensaverClockFace.size()};
   UiStrView screensaver_docked_timeout_opt{latter_core::kPrefDefaultDockedIdleTimeout.data(), latter_core::kPrefDefaultDockedIdleTimeout.size()};
   UiStrView hibernate_timeout_opt{latter_core::kPrefDefaultBatteryHibernateTimeout.data(), latter_core::kPrefDefaultBatteryHibernateTimeout.size()};
   UiStrView bedtime_display_opt{latter_core::kPrefDefaultBedtimeDisplay.data(), latter_core::kPrefDefaultBedtimeDisplay.size()};
@@ -323,6 +324,8 @@ struct UiFrameContext {
   bool game_sound_enabled{true};
   bool va_wake_screen{true};
   bool screensaver_photo_clock{false};
+  bool clock_show_weather{true};
+  bool clock_show_alarm{true};
   bool bedtime_active{false};
   bool do_not_disturb{false};
 

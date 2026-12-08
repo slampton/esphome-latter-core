@@ -488,8 +488,9 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   populate_rich_host_state(fix.ctx);
   auto &rs = runtime_state();
 
-  // 0. PageId::CLOCK (all 3 clock faces)
-  for (const char *face : {"Minimal Digital", "Modern Analog", "Hybrid Digital"}) {
+  // 0. PageId::CLOCK (all 8 unified clock faces across all geometries; D-090 lifted)
+  for (const char *face : {"Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph",
+                           "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"}) {
     fix.ctx.clock_face_style_opt = face;
     render_page_full_and_check(fix, PageId::CLOCK, face);
   }
@@ -957,14 +958,16 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.quick_actions_open = true;
   });
 
-  for (const char *ss_style : {"Ambient Clock", "Aurora", "Starfield",
-                               "Digital Rain", "Fireworks", "Photo Frame"}) {
+  for (const char *ss_style : {"Clock Face", "Photo Frame", "Aurora", "Starfield",
+                               "Digital Rain", "Fireworks", "Bioluminescent Reef",
+                               "Orbital Orrery", "Prism Silk", "Rain on Glass"}) {
     run_takeover(ss_style, [&](SystemTakeoverState &st) {
       st.display_power_state = 1;
       st.screensaver_style_opt = ss_style;
     });
   }
 
+  release_screensaver_heavy_buffers();
   art_canvas_drop_all();
   weather_cloud_cache_drop();
   sky_base_cache_drop();
@@ -975,7 +978,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026120703L, "LATTER_CORE_REV must match 2026120703L");
+  static_assert(LATTER_CORE_REV == 2026120801L, "LATTER_CORE_REV must match 2026120801L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -2934,7 +2937,7 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     auto &rs = runtime_state();
     const int prev_pwr = rs.nav.display_power_state;
     rs.nav.display_power_state = 1;
-    fix.ctx.screensaver_style_opt = "Ambient Clock";
+    fix.ctx.screensaver_style_opt = "Clock Face";
     const uint32_t sig_green = compute_idle_state_signature(fix.ctx);
     fix.ctx.theme_primary = custom_amber;
     const uint32_t sig_amber = compute_idle_state_signature(fix.ctx);
@@ -2947,7 +2950,7 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     st.col_white = fix.ctx.col_white;
     st.col_slate = fix.ctx.col_slate;
     st.theme_primary = custom_amber;
-    st.screensaver_style_opt = "Ambient Clock";
+    st.screensaver_style_opt = "Clock Face";
     fix.fill(0U);
     dirty_band() = DirtyBandTracker{};
     (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 3), true);

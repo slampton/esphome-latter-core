@@ -322,6 +322,7 @@ script:
               if (!latter_core::can_fetch_online_art_now(rs, false) ||
                   (rs.nav.display_power_state != 1) ||
                   rs.voice.active || !rs.voice.status_text.empty() ||
+                  rs.audio.local_mp_playing() ||
                   (std::string_view(latter_core::effective_screensaver_style_cstr(
                        latter_core::persisted_prefs(), rs, millis())) != "Photo Frame") ||
                   ac.screensaver_photo_url.empty() ||

@@ -220,7 +220,7 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
           ? UiStrView(pref_opt_cstr(
                 kPrefOptsScreensaverStyle,
                 static_cast<uint8_t>(rs.showcase.screensaver_style_override)))
-          : (prefs.bedtime_active ? UiStrView("Ambient Clock") : ctx.screensaver_style_opt);
+          : (prefs.bedtime_active ? UiStrView("Clock Face") : ctx.screensaver_style_opt);
   st.screensaver_photo_clock = (!prefs.bedtime_active || sc_ss_override) && prefs.screensaver_photo_clock;
   st.quick_actions_open = rs.nav.quick_actions_open;
   st.theme_primary = ctx.theme_primary;
@@ -416,13 +416,14 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   const auto &prefs = ctx.prefs();
   if (rs.nav.display_power_state == 1) {
     const std::string_view ss_style(effective_screensaver_style_cstr(prefs, rs, ctx.now_ms));
-    if (ss_style == "Photo Frame" || ss_style == "Ambient Clock") {
+    if (ss_style == "Photo Frame" || ss_style == "Clock Face") {
       uint32_t ss_sig = (ss_style == "Photo Frame") ? 2U : 1U;
       const bool sc_ss_override =
           rs.showcase.is_active(ctx.now_ms) && rs.showcase.screensaver_style_override >= 0;
       if ((!prefs.bedtime_active || sc_ss_override) && prefs.screensaver_photo_clock) ss_sig |= (1U << 2);
       if (ctx.screensaver_photo_art.valid()) ss_sig |= (1U << 3);
       if (prefs.is_24h_format) ss_sig |= (1U << 4);
+      const uint8_t ss_face = effective_screensaver_clock_face(prefs, rs, ctx.now_ms);
       const auto &ac = area_ctx_state();
       uint32_t uh = 2166136261U;
       for (unsigned char c : ac.screensaver_photo_url) uh = (uh ^ c) * 16777619U;
@@ -430,6 +431,27 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
                                  (static_cast<uint32_t>(ctx.theme_primary.g) << 8) |
                                  static_cast<uint32_t>(ctx.theme_primary.b);
       uh = (uh ^ theme_rgb) * 16777619U;
+      uh = (uh ^ static_cast<uint32_t>(ss_face)) * 16777619U;
+      uh = (uh ^ ((prefs.bedtime_active ? 1U : 0U) |
+                  (prefs.clock_show_weather ? 2U : 0U) |
+                  (prefs.clock_show_alarm ? 4U : 0U) |
+                  (prefs.show_clock_seconds ? 8U : 0U))) * 16777619U;
+      if (ss_style == "Clock Face" && !prefs.bedtime_active) {
+        if (prefs.clock_show_weather || ss_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
+          const auto &ws_ss = weather_state();
+          const int t_int = std::isnan(ws_ss.temperature) ? -999 : static_cast<int>(std::lround(ws_ss.temperature));
+          uh = (uh ^ static_cast<uint32_t>(t_int + 1000)) * 16777619U;
+          for (unsigned char c : ws_ss.condition) uh = (uh ^ c) * 16777619U;
+          for (unsigned char c : ws_ss.sun_state) uh = (uh ^ c) * 16777619U;
+        }
+        if (prefs.clock_show_alarm) {
+          for (int ai = 0; ai < 3; ++ai) {
+            uh = (uh ^ (prefs.alarms[ai].enabled ? 1U : 0U) ^
+                  (static_cast<uint32_t>(prefs.alarms[ai].hour) << 1) ^
+                  (static_cast<uint32_t>(prefs.alarms[ai].minute) << 6)) * 16777619U;
+          }
+        }
+      }
       return ss_sig ^ (uh << 5);
     }
   }
@@ -1591,14 +1613,15 @@ CadenceScreensaverActions FrameCadenceController::evaluate_screensaver_20ms(
   CadenceScreensaverActions out{};
   bool driving = false;
   if (in.display_power_state == 1 && !in.va_visible && !in.is_hibernating) {
+    const bool is_clock_ss = (in.screensaver_style == "Clock Face");
     if (!in.screensaver_style.empty() &&
-        in.screensaver_style != "Ambient Clock" &&
-        in.screensaver_style != "Photo Frame") {
+        in.screensaver_style != "Photo Frame" &&
+        (!is_clock_ss || in.clock_face_anim)) {
       driving = true;
-      if (ambient_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
-                             in.render_in_flight, in.is_chip_p4, in.speaker_audio_busy,
-                             in.va_visible, in.alert_ringing,
-                             !in.speaker_audio_busy && !in.is_chip_p4 && in.mww_running)) {
+      if (screensaver_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
+                                 in.render_in_flight, in.is_chip_p4, in.usb_or_stationary,
+                                 in.speaker_audio_busy, in.va_visible, in.alert_ringing,
+                                 !in.speaker_audio_busy && !in.is_chip_p4 && in.mww_running)) {
         out.record_ambient_ms = true;
         out.schedule_anim_full = true;
       }
@@ -1689,11 +1712,12 @@ Cadence20msActions FrameCadenceController::step_20ms(
       (rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running);
   const uint32_t latest_in_20ms =
       std::max(touch_gesture().last_touch_ms, ui_focus_last_ms());
+  const uint8_t cur_clock_face_20 = effective_clock_face(prefs, rs, now_ms);
   in.clock_smooth_sweep =
       (rs.nav.gui_page == PageId::CLOCK) &&
-      clock_smooth_sweep_active(motion_power, now_ms, latest_in_20ms,
-                                effective_clock_face(prefs, rs, now_ms),
-                                prefs.show_clock_seconds);
+      (clock_smooth_sweep_active(motion_power, now_ms, latest_in_20ms,
+                                 cur_clock_face_20, prefs.show_clock_seconds) ||
+       clock_face_needs_live_anim(cur_clock_face_20, prefs, rs, now_ms, false));
   in.interactive_slide =
       rs.nav.menu_scroll_active ||
       any_vert_bounce_active(rs.nav.gui_page, now_ms) ||
@@ -1896,11 +1920,12 @@ Cadence250msActions FrameCadenceController::step_250ms(
         (rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running);
     const uint32_t latest_in_clock =
         std::max(touch_gesture().last_touch_ms, ui_focus_last_ms());
+    const uint8_t cur_clock_face_250 = effective_clock_face(prefs, rs, now_ms);
     in.clock_sweep_due =
         (rs.nav.gui_page == PageId::CLOCK) &&
-        clock_smooth_sweep_active(motion_power, now_ms, latest_in_clock,
-                                  effective_clock_face(prefs, rs, now_ms),
-                                  prefs.show_clock_seconds);
+        (clock_smooth_sweep_active(motion_power, now_ms, latest_in_clock,
+                                   cur_clock_face_250, prefs.show_clock_seconds) ||
+         clock_face_needs_live_anim(cur_clock_face_250, prefs, rs, now_ms, false));
     in.home_overlay_motion_due =
         home_activity_slide_active(now_ms) ||
         has_pending_home_activity_fade_settle(now_ms) ||
@@ -1942,13 +1967,16 @@ Cadence250msActions FrameCadenceController::step_250ms(
 CadenceScreensaverActions FrameCadenceController::step_screensaver_20ms(
     uint32_t now_ms, bool speaker_audio_busy, bool mww_running) const {
   const auto &rs = runtime_state();
+  const auto &prefs = persisted_prefs();
   const bool sc_on = rs.showcase.is_active(now_ms);
   CadenceScreensaverInputs in{};
   in.now_ms = now_ms;
   in.display_power_state = rs.nav.display_power_state;
   in.is_hibernating = rs.nav.is_hibernating;
   in.va_visible = rs.voice.active || !rs.voice.status_text.empty() || rs.showcase.has_va_preview(now_ms);
-  in.screensaver_style = effective_screensaver_style_cstr(persisted_prefs(), rs, now_ms);
+  in.screensaver_style = effective_screensaver_style_cstr(prefs, rs, now_ms);
+  in.clock_face_anim = screensaver_clock_needs_anim_tick(prefs, rs, now_ms);
+  in.usb_or_stationary = (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY || rs.hw_usb_connected || sc_on;
   in.speaker_audio_busy = speaker_audio_busy;
   in.alert_ringing = rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
                      (sc_on && (rs.showcase.silent_find_my || rs.showcase.silent_alarm));
@@ -1993,6 +2021,7 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.display_off_timeout_opt = pref_battery_screen_timeout_cstr(prefs);
   ctx.screensaver_mode_opt = pref_screensaver_mode_cstr(prefs);
   ctx.screensaver_style_opt = effective_screensaver_style_cstr(prefs, rs, ctx.now_ms);
+  ctx.screensaver_clock_face_opt = pref_screensaver_clock_face_cstr(prefs);
   ctx.screensaver_docked_timeout_opt = pref_docked_idle_timeout_cstr(prefs);
   ctx.hibernate_timeout_opt = pref_battery_hibernate_timeout_cstr(prefs);
   ctx.bedtime_display_opt = pref_bedtime_display_cstr(prefs);
@@ -2019,6 +2048,8 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.game_sound_enabled = prefs.game_sound_effects;
   ctx.va_wake_screen = prefs.wake_screen_on_assist;
   ctx.screensaver_photo_clock = prefs.screensaver_photo_clock;
+  ctx.clock_show_weather = prefs.clock_show_weather;
+  ctx.clock_show_alarm = prefs.clock_show_alarm;
   ctx.bedtime_active = prefs.bedtime_active;
   ctx.do_not_disturb = prefs.do_not_disturb;
 }
@@ -2076,12 +2107,13 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
   const bool weather_sky_full_hint =
       out.weather_sky_stepping && (out.w_has_fast_motion || !out.on_home_main);
 
+  const uint8_t cur_clock_face_plan = effective_clock_face(prefs, rs, ctx.now_ms);
   const bool clock_sweep_hint =
       (rs.nav.gui_page == PageId::CLOCK) &&
-      clock_smooth_sweep_active(
-          motion_power_gui, ctx.now_ms, latest_input_ms,
-          effective_clock_face(prefs, rs, ctx.now_ms),
-          prefs.show_clock_seconds);
+      (clock_smooth_sweep_active(
+           motion_power_gui, ctx.now_ms, latest_input_ms,
+           cur_clock_face_plan, prefs.show_clock_seconds) ||
+       clock_face_needs_live_anim(cur_clock_face_plan, prefs, rs, ctx.now_ms, false));
   const bool time_sw_hint =
       ((rs.nav.gui_page == PageId::TIME &&
         rs.nav.time_subpage == TimeSubpage::STOPWATCH) ||
@@ -2124,8 +2156,9 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
 
   const bool static_screensaver_only =
       (out.takeover_sig == (1U << 3)) &&
-      (out.takeover_st.screensaver_style_opt == "Ambient Clock" ||
-       out.takeover_st.screensaver_style_opt == "Photo Frame");
+      (out.takeover_st.screensaver_style_opt == "Photo Frame" ||
+       (out.takeover_st.screensaver_style_opt == "Clock Face" &&
+        !screensaver_clock_needs_anim_tick(prefs, rs, ctx.now_ms)));
   const bool quick_actions_only = (out.takeover_sig == (1U << 11));
   const bool anim_or_scroll =
       ((out.takeover_sig != 0U) && !static_screensaver_only && !quick_actions_only) ||
@@ -2244,7 +2277,8 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
   const bool act_sliding_now = home_activity_slide_active(ctx.now_ms);
 
   if (rs.nav.menu_scroll_active || plan.vert_bounce_now || plan.page_horiz_bounce_now ||
-      coin_toss_active || plan.greet_fading_now || plan.lyrics_anim_now) {
+      coin_toss_active || plan.greet_fading_now || plan.lyrics_anim_now ||
+      (rs.nav.gui_page == PageId::CLOCK && is_split_flap_animating(ctx.now_ms))) {
     out.anim_full = true;
   } else if (plan.dock_anim_now || any_dock_anim_active(rs.nav.gui_page, rs.nav.home_subpage, ctx.now_ms)) {
     out.anim_band = true;

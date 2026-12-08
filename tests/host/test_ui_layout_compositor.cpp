@@ -360,10 +360,15 @@ void test_frame_cadence_and_typed_prefs() {
   constexpr PersistedDevicePrefs kDefPrefs{};
   static_assert(std::is_trivially_copyable_v<PersistedDevicePrefs>);
   static_assert(kDefPrefs.wake_word_mode_enum() == WakeWordMode::DockedOnly);
-  static_assert(kDefPrefs.screensaver_style_enum() == ScreensaverStyle::AmbientClock);
+  static_assert(kDefPrefs.screensaver_style_enum() == ScreensaverStyle::ClockFace);
   static_assert(kDefPrefs.auto_brightness_enum() == AutoBrightnessMode::SunSynchronized);
   static_assert(kDefPrefs.battery_screen_timeout_ms() == 30000U);
   static_assert(kDefPrefs.return_to_home_ms() == 120000U);
+  static_assert(FrameCadenceController::screensaver_frame_gap_for(true, true, false, false) == 38U);
+  static_assert(FrameCadenceController::screensaver_frame_gap_for(false, true, false, false) == 54U);
+  static_assert(FrameCadenceController::screensaver_frame_gap_for(true, false, false, false) == 94U);
+  static_assert(FrameCadenceController::screensaver_frame_gap_for(true, true, true, false) == 74U);
+  static_assert(FrameCadenceController::screensaver_frame_gap_for(true, true, false, true) == 120U);
 
   PersistedDevicePrefs corrupt = kDefPrefs;
   corrupt.battery_screen_timeout = 99U;
@@ -2729,7 +2734,7 @@ void test_screensaver_and_clock_minute_rollover() {
     rs.timers.slots[0].running = true;
     rs.timers.slots[0].remaining_sec = 45;
     prefs.weather_background = true;
-    prefs.screensaver_style = 0U;  // "Ambient Clock"
+    prefs.screensaver_style = 0U;  // "Clock Face"
     ws.temperature = 64.0f;
     ws.condition = "rainy";
     ws.sun_state = "below_horizon";

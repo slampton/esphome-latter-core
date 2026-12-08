@@ -244,9 +244,11 @@ void test_time_app_world_clocks_alarms_and_horology() {
 
   const std::string time_cpp = read_repo_file("../../components/latter_ui/page_time.cpp");
   const std::string clock_cpp = read_repo_file("../../components/latter_ui/page_clock.cpp");
+  const std::string clock_faces_cpp = read_repo_file("../../components/latter_ui/clock_faces.cpp");
   const std::string hit_ids_h = read_repo_file("../../include/ui_widget_ids.h");
   LATTER_CHECK(time_cpp.find("render_time_page(") != std::string::npos);
-  LATTER_CHECK(clock_cpp.find("draw_aa_tapered_hand(") != std::string::npos);
+  LATTER_CHECK(clock_cpp.find("render_clock_face(") != std::string::npos);
+  LATTER_CHECK(clock_faces_cpp.find("draw_aa_tapered_hand(") != std::string::npos);
   LATTER_CHECK(hit_ids_h.find("HOME_BAR") == std::string::npos);
 }
 

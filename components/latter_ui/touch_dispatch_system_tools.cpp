@@ -611,10 +611,14 @@ bool TouchGestureEngine::handle_tap_system_tools_(
             }
             case SysDisplayRowId::SAVER_STYLE:
               if (rt_.select_opt(UiSelectId::SCREENSAVER_MODE) != "Never") {
+                const int cur_i = find_pref_option_index(
+                    std::span<const std::string_view>{kPrefOptsScreensaverStyle},
+                    rt_.select_opt(UiSelectId::SCREENSAVER_STYLE));
+                const size_t nxt_i = (cur_i >= 0)
+                                         ? ((static_cast<size_t>(cur_i) + 1U) % kPrefOptsScreensaverStyle.size())
+                                         : 0U;
                 rt_.set_select_opt(UiSelectId::SCREENSAVER_STYLE,
-                                   cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_STYLE),
-                                                {"Ambient Clock", "Photo Frame", "Aurora",
-                                                 "Starfield", "Digital Rain", "Fireworks"}));
+                                   std::string(kPrefOptsScreensaverStyle[nxt_i]));
               }
               break;
           }
@@ -629,16 +633,14 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         rt_.set_select_opt(UiSelectId::TIME_FORMAT,
                            prefs.is_24h_format ? "12-Hour (AM/PM)" : "24-Hour");
       } else if (slot == 1) {
-#if LATTER_ROUND_DISPLAY
-        const std::string next_cf = cycle_option(
-            rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE),
-            {"Minimal Digital", "Modern Analog", "Hybrid Digital"});
-#else
-        const std::string next_cf = cycle_option(
-            rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE),
-            {"Minimal Digital", "Hybrid Digital"});
-#endif
-        rt_.set_select_opt(UiSelectId::CLOCK_FACE_STYLE, next_cf);
+        const int cur_i = find_pref_option_index(
+            std::span<const std::string_view>{kPrefOptsClockFace},
+            rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE));
+        const size_t nxt_i = (cur_i >= 0)
+                                 ? ((static_cast<size_t>(cur_i) + 1U) % kPrefOptsClockFace.size())
+                                 : 0U;
+        rt_.set_select_opt(UiSelectId::CLOCK_FACE_STYLE,
+                           std::string(kPrefOptsClockFace[nxt_i]));
       } else if (slot == 2) {
         rt_.sw_toggle(UiSwitchId::HOME_WEATHER_BG);
       } else if (slot == 3) {

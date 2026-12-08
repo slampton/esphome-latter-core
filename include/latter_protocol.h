@@ -422,7 +422,10 @@ enum class DevicePrefsField : size_t {
   WW_CUTOFF_HEY_JARVIS = 92,  // ww_cutoff_hey_jarvis (u16)
   WW_CUTOFF_HEY_MYCROFT = 93,  // ww_cutoff_hey_mycroft (u16)
   WW_CUTOFF_ALEXA = 94,  // ww_cutoff_alexa (u16)
-  COUNT = 95
+  SCREENSAVER_CLOCK_FACE = 95,  // screensaver_clock_face (string)
+  CLOCK_SHOW_WEATHER = 96,  // clock_show_weather (bool)
+  CLOCK_SHOW_ALARM = 97,  // clock_show_alarm (bool)
+  COUNT = 98
 };
 
 // Domain: shortcuts
@@ -481,9 +484,9 @@ inline constexpr std::string_view kPrefDefaultBatteryHibernateTimeout = "15 min"
 inline constexpr std::array<std::string_view, 3> kPrefOptsScreensaverMode = {{"Docked Only", "Always", "Never"}};
 inline constexpr uint8_t kPrefDefaultScreensaverModeIdx = 0U;
 inline constexpr std::string_view kPrefDefaultScreensaverMode = "Docked Only";
-inline constexpr std::array<std::string_view, 6> kPrefOptsScreensaverStyle = {{"Ambient Clock", "Photo Frame", "Aurora", "Starfield", "Digital Rain", "Fireworks"}};
+inline constexpr std::array<std::string_view, 10> kPrefOptsScreensaverStyle = {{"Clock Face", "Photo Frame", "Aurora", "Starfield", "Digital Rain", "Fireworks", "Bioluminescent Reef", "Orbital Orrery", "Prism Silk", "Rain on Glass"}};
 inline constexpr uint8_t kPrefDefaultScreensaverStyleIdx = 0U;
-inline constexpr std::string_view kPrefDefaultScreensaverStyle = "Ambient Clock";
+inline constexpr std::string_view kPrefDefaultScreensaverStyle = "Clock Face";
 inline constexpr std::array<std::string_view, 4> kPrefOptsAutoBrightnessMode = {{"Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"}};
 inline constexpr uint8_t kPrefDefaultAutoBrightnessModeIdx = 1U;
 inline constexpr std::string_view kPrefDefaultAutoBrightnessMode = "Sun Synchronized";
@@ -520,7 +523,7 @@ inline constexpr std::string_view kPrefDefaultStartScreen = "Home";
 inline constexpr std::array<std::string_view, 7> kPrefOptsReturnToHomeTimeout = {{"15s", "30s", "1 min", "2 min", "5 min", "10 min", "Never"}};
 inline constexpr uint8_t kPrefDefaultReturnToHomeTimeoutIdx = 3U;
 inline constexpr std::string_view kPrefDefaultReturnToHomeTimeout = "2 min";
-inline constexpr std::array<std::string_view, 3> kPrefOptsClockFace = {{"Minimal Digital", "Modern Analog", "Hybrid Digital"}};
+inline constexpr std::array<std::string_view, 8> kPrefOptsClockFace = {{"Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"}};
 inline constexpr uint8_t kPrefDefaultClockFaceIdx = 0U;
 inline constexpr std::string_view kPrefDefaultClockFace = "Minimal Digital";
 inline constexpr std::array<std::string_view, 2> kPrefOptsTimeFormat = {{"12-Hour (AM/PM)", "24-Hour"}};
@@ -686,6 +689,11 @@ inline constexpr int32_t kPrefDefaultWwCutoffAlexa = 247;  // [77..254, step 1]
 inline constexpr int32_t kPrefMinWwCutoffAlexa = 77;
 inline constexpr int32_t kPrefMaxWwCutoffAlexa = 254;
 inline constexpr int32_t kPrefStepWwCutoffAlexa = 1;
+inline constexpr std::array<std::string_view, 9> kPrefOptsScreensaverClockFace = {{"Match Clock Face", "Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"}};
+inline constexpr uint8_t kPrefDefaultScreensaverClockFaceIdx = 0U;
+inline constexpr std::string_view kPrefDefaultScreensaverClockFace = "Match Clock Face";
+inline constexpr bool kPrefDefaultClockShowWeather = true;
+inline constexpr bool kPrefDefaultClockShowAlarm = true;
 
 struct PrefContractSpec {
   DevicePrefsField field;
@@ -703,7 +711,7 @@ struct PrefContractSpec {
   int32_t step;
 };
 
-inline constexpr std::array<PrefContractSpec, 85> kPrefContractSpecs = {{
+inline constexpr std::array<PrefContractSpec, 88> kPrefContractSpecs = {{
     {DevicePrefsField::WAKE_WORD_MODE, "wake_word_mode", PrefContractDomain::SELECT, PrefContractCap::MIC, std::span<const std::string_view>{kPrefOptsWakeWordMode}, kPrefDefaultWakeWordMode, false, 0, kPrefDefaultWakeWordModeIdx, false, 0, 0, 0},
     {DevicePrefsField::TAP_TO_WAKE, "tap_to_wake", PrefContractDomain::SELECT, PrefContractCap::TOUCH, std::span<const std::string_view>{kPrefOptsTapToWake}, kPrefDefaultTapToWake, false, 2, kPrefDefaultTapToWakeIdx, false, 0, 0, 0},
     {DevicePrefsField::PICKUP_TO_WAKE, "pickup_to_wake", PrefContractDomain::SELECT, PrefContractCap::DISPLAY_IMU, std::span<const std::string_view>{kPrefOptsPickupToWake}, kPrefDefaultPickupToWake, false, 1, kPrefDefaultPickupToWakeIdx, false, 0, 0, 0},
@@ -789,6 +797,9 @@ inline constexpr std::array<PrefContractSpec, 85> kPrefContractSpecs = {{
     {DevicePrefsField::WW_CUTOFF_HEY_JARVIS, "ww_cutoff_hey_jarvis", PrefContractDomain::NUMBER, PrefContractCap::MIC, std::span<const std::string_view>{}, "251", false, kPrefDefaultWwCutoffHeyJarvis, 0U, true, kPrefMinWwCutoffHeyJarvis, kPrefMaxWwCutoffHeyJarvis, kPrefStepWwCutoffHeyJarvis},
     {DevicePrefsField::WW_CUTOFF_HEY_MYCROFT, "ww_cutoff_hey_mycroft", PrefContractDomain::NUMBER, PrefContractCap::MIC, std::span<const std::string_view>{}, "254", false, kPrefDefaultWwCutoffHeyMycroft, 0U, true, kPrefMinWwCutoffHeyMycroft, kPrefMaxWwCutoffHeyMycroft, kPrefStepWwCutoffHeyMycroft},
     {DevicePrefsField::WW_CUTOFF_ALEXA, "ww_cutoff_alexa", PrefContractDomain::NUMBER, PrefContractCap::MIC, std::span<const std::string_view>{}, "247", false, kPrefDefaultWwCutoffAlexa, 0U, true, kPrefMinWwCutoffAlexa, kPrefMaxWwCutoffAlexa, kPrefStepWwCutoffAlexa},
+    {DevicePrefsField::SCREENSAVER_CLOCK_FACE, "screensaver_clock_face", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsScreensaverClockFace}, kPrefDefaultScreensaverClockFace, false, 0, kPrefDefaultScreensaverClockFaceIdx, false, 0, 0, 0},
+    {DevicePrefsField::CLOCK_SHOW_WEATHER, "clock_show_weather", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultClockShowWeather, 1, 0U, false, 0, 0, 0},
+    {DevicePrefsField::CLOCK_SHOW_ALARM, "clock_show_alarm", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultClockShowAlarm, 1, 0U, false, 0, 0, 0},
 }};
 
 inline constexpr const PrefContractSpec *find_pref_contract(std::string_view key) noexcept {

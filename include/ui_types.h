@@ -311,7 +311,9 @@ inline void format_time_hhmm(int hour, int minute, bool is_24h, char *out_buf,
 inline bool clock_smooth_sweep_active(bool usb_connected, uint32_t now_ms,
                                       uint32_t latest_input_ms, uint8_t clock_face,
                                       bool show_seconds = true) noexcept {
-  if (!show_seconds || clock_face == 0U) return false;
+  // Continuous sweep applies to horological faces with sweeping seconds: Hybrid Ring (2) & Chronograph (3).
+  const bool has_sweep_hand = (clock_face == 2U || clock_face == 3U);
+  if (!show_seconds || !has_sweep_hand) return false;
   if (usb_connected || LATTER_IS_STATIONARY || !LATTER_HAS_BATTERY) return true;
   return (latest_input_ms != 0U) && ((now_ms - latest_input_ms) < 15000U);
 }

@@ -319,11 +319,14 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           }
           case SysDisplayRowId::SAVER_STYLE: {
-            const char *short_s = (ctx.screensaver_style_opt == "Digital Rain")
-                                      ? "Rain"
-                                      : ((ctx.screensaver_style_opt == "Photo Frame")
-                                             ? "Photo"
-                                             : ctx.screensaver_style_opt.c_str());
+            const char *short_s = ctx.screensaver_style_opt.c_str();
+            if (ctx.screensaver_style_opt == "Clock Face") short_s = "Clock";
+            else if (ctx.screensaver_style_opt == "Photo Frame") short_s = "Photo";
+            else if (ctx.screensaver_style_opt == "Digital Rain") short_s = "Matrix";
+            else if (ctx.screensaver_style_opt == "Bioluminescent Reef") short_s = "Reef";
+            else if (ctx.screensaver_style_opt == "Orbital Orrery") short_s = "Orrery";
+            else if (ctx.screensaver_style_opt == "Prism Silk") short_s = "Silk";
+            else if (ctx.screensaver_style_opt == "Rain on Glass") short_s = "Glass";
             std::snprintf(buf, sizeof(buf), "Saver Style: %s", short_s);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
             break;
@@ -345,9 +348,14 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h_format ? "24-Hour" : "12-Hour");
     draw_cycle_card_y(ly.list_row_y(0), buf, true,
                       static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 0), kHitTap | kHitFocusSlot, 0);
-    const char *face_lbl =
-        (ctx.clock_face_style_opt == "Modern Analog") ? "Analog"
-        : ((ctx.clock_face_style_opt == "Hybrid Digital") ? "Hybrid" : "Minimal");
+    const char *face_lbl = "Minimal";
+    if (ctx.clock_face_style_opt == "Split-Flap") face_lbl = "Flap";
+    else if (ctx.clock_face_style_opt == "Hybrid Ring") face_lbl = "Hybrid";
+    else if (ctx.clock_face_style_opt == "Chronograph") face_lbl = "Chrono";
+    else if (ctx.clock_face_style_opt == "Poster Stack") face_lbl = "Poster";
+    else if (ctx.clock_face_style_opt == "Nixie Glow") face_lbl = "Nixie";
+    else if (ctx.clock_face_style_opt == "Word Clock") face_lbl = "Words";
+    else if (ctx.clock_face_style_opt == "Live Weather") face_lbl = "Weather";
     std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);
     draw_cycle_card_y(ly.list_row_y(1), buf, true,
                       static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), kHitTap | kHitFocusSlot, 1);

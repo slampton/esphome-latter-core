@@ -106,7 +106,10 @@ enum class PrefKey : uint8_t {
   WW_CUTOFF_HEY_JARVIS = 85,
   WW_CUTOFF_HEY_MYCROFT = 86,
   WW_CUTOFF_ALEXA = 87,
-  COUNT = 88,
+  SCREENSAVER_CLOCK_FACE = 88,
+  CLOCK_SHOW_WEATHER = 89,
+  CLOCK_SHOW_ALARM = 90,
+  COUNT = 91,
 };
 static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 128U,
               "PrefKey::COUNT must remain < 128 to fit in 128-bit PrefMask.");
@@ -334,6 +337,9 @@ struct PersistedDevicePrefs {
   uint8_t ww_cutoff_hey_jarvis = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyJarvis);
   uint8_t ww_cutoff_hey_mycroft = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyMycroft);
   uint8_t ww_cutoff_alexa = static_cast<uint8_t>(kPrefDefaultWwCutoffAlexa);
+  uint8_t screensaver_clock_face = kPrefDefaultScreensaverClockFaceIdx;
+  bool clock_show_weather = kPrefDefaultClockShowWeather;
+  bool clock_show_alarm = kPrefDefaultClockShowAlarm;
 
   // Zero-size constexpr typed preference accessors (preserves exact NVS POD layout)
   constexpr SettingsAccessPolicy settings_access_policy_enum() const noexcept {
@@ -532,10 +538,11 @@ inline const char *pref_docked_idle_timeout_cstr(const PersistedDevicePrefs &p =
 inline const char *pref_battery_hibernate_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBatteryHibernateTimeout, p.battery_hibernate_timeout, kPrefDefaultBatteryHibernateTimeoutIdx); }
 inline const char *pref_screensaver_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverMode, p.screensaver_mode, kPrefDefaultScreensaverModeIdx); }
 inline const char *pref_screensaver_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverStyle, p.screensaver_style, kPrefDefaultScreensaverStyleIdx); }
+inline const char *pref_screensaver_clock_face_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverClockFace, p.screensaver_clock_face, kPrefDefaultScreensaverClockFaceIdx); }
 inline const char *pref_bedtime_display_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBedtimeDisplay, p.bedtime_display, kPrefDefaultBedtimeDisplayIdx); }
 inline const char *pref_glass_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsGlassStyle, p.glass_style, kPrefDefaultGlassStyleIdx); }
 inline const char *effective_screensaver_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) {
-  return p.bedtime_active ? "Ambient Clock" : pref_screensaver_style_cstr(p);
+  return p.bedtime_active ? "Clock Face" : pref_screensaver_style_cstr(p);
 }
 
 inline constexpr bool is_hour_in_bedtime_window(uint8_t hour, uint8_t start_h, uint8_t end_h) noexcept {
@@ -858,6 +865,7 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
   clamp_opt(p.battery_hibernate_timeout, kPrefOptsBatteryHibernateTimeout, kPrefDefaultBatteryHibernateTimeoutIdx);
   clamp_opt(p.screensaver_mode, kPrefOptsScreensaverMode, kPrefDefaultScreensaverModeIdx);
   clamp_opt(p.screensaver_style, kPrefOptsScreensaverStyle, kPrefDefaultScreensaverStyleIdx);
+  clamp_opt(p.screensaver_clock_face, kPrefOptsScreensaverClockFace, kPrefDefaultScreensaverClockFaceIdx);
   clamp_opt(p.auto_brightness_mode, kPrefOptsAutoBrightnessMode, kPrefDefaultAutoBrightnessModeIdx);
   clamp_num(p.manual_brightness, DevicePrefsField::MANUAL_BRIGHTNESS, kPrefMinManualBrightness, kPrefMaxManualBrightness);
   clamp_num(p.day_brightness, DevicePrefsField::DAY_BRIGHTNESS, kPrefMinDayBrightness, kPrefMaxDayBrightness);
@@ -941,24 +949,15 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
       find_pref_option_index(std::span<const std::string_view>{kPrefOptsBatteryHibernateTimeout}, "Disabled"));
   p.battery_hibernate_timeout = kHibernateDisabledIdx;  // Disabled
 #endif
-  constexpr uint8_t kClockAnalogIdx = static_cast<uint8_t>(
-      find_pref_option_index(std::span<const std::string_view>{kPrefOptsClockFace}, "Modern Analog"));
-  constexpr uint8_t kClockMinimalIdx = static_cast<uint8_t>(
-      find_pref_option_index(std::span<const std::string_view>{kPrefOptsClockFace}, "Minimal Digital"));
   constexpr uint8_t kTime24hIdx = static_cast<uint8_t>(
       find_pref_option_index(std::span<const std::string_view>{kPrefOptsTimeFormat}, "24-Hour"));
-#if !LATTER_ROUND_DISPLAY
-  if (p.clock_face == kClockAnalogIdx) p.clock_face = kClockMinimalIdx;  // Rectangular panels clamp Modern Analog -> Minimal Digital
-#endif
-  (void)kClockAnalogIdx;
-  (void)kClockMinimalIdx;
   p.is_24h_format = (p.time_format == kTime24hIdx);
 }
 
 inline void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p, bool is_stationary,
                                                     bool is_wearable, bool is_round_display,
                                                     bool has_battery) noexcept {
-  p.clock_face = is_round_display ? 1U : 0U;  // Modern Analog on round displays; Minimal Digital elsewhere
+  p.clock_face = kPrefDefaultClockFaceIdx;  // Unified Clock Face Engine (D-090 lifted): all 8 faces supported on all panel shapes
   if (is_stationary) {
     p.wake_word_mode = 1;
     p.tap_to_wake = 0;
@@ -1149,6 +1148,9 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::WW_CUTOFF_HEY_JARVIS,
     DevicePrefsField::WW_CUTOFF_HEY_MYCROFT,
     DevicePrefsField::WW_CUTOFF_ALEXA,
+    DevicePrefsField::SCREENSAVER_CLOCK_FACE,
+    DevicePrefsField::CLOCK_SHOW_WEATHER,
+    DevicePrefsField::CLOCK_SHOW_ALARM,
 }};
 
 inline constexpr const char *pref_key_name(PrefKey key) noexcept {
@@ -1180,6 +1182,9 @@ static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_LUNA)) == "w
 static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_JARVIS)) == "ww_cutoff_hey_jarvis");
 static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_MYCROFT)) == "ww_cutoff_hey_mycroft");
 static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_ALEXA)) == "ww_cutoff_alexa");
+static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CLOCK_FACE)) == "screensaver_clock_face");
+static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_WEATHER)) == "clock_show_weather");
+static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_ALARM)) == "clock_show_alarm");
 std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p = persisted_prefs());
 bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view sv,
                          PrefMask &changed_mask, uint32_t &effects_mask);

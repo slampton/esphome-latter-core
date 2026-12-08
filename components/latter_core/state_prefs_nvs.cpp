@@ -272,6 +272,9 @@ std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p) {
     case PrefKey::MUSIC_DEFAULT_TAB: return pref_music_default_tab_cstr(p);
     case PrefKey::CAMERA_HUD_TIMEOUT: return pref_camera_hud_timeout_cstr(p);
     case PrefKey::SHOW_CLOCK_SECONDS: return p.show_clock_seconds ? "1" : "0";
+    case PrefKey::SCREENSAVER_CLOCK_FACE: return pref_screensaver_clock_face_cstr(p);
+    case PrefKey::CLOCK_SHOW_WEATHER: return p.clock_show_weather ? "1" : "0";
+    case PrefKey::CLOCK_SHOW_ALARM: return p.clock_show_alarm ? "1" : "0";
     case PrefKey::THEME_COLOR_HEX: {
       char buf[12];
       std::snprintf(buf, sizeof(buf), "#%06lX", static_cast<unsigned long>(p.custom_theme_rgb & 0xFFFFFFUL));
@@ -297,7 +300,6 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     uint8_t u = static_cast<uint8_t>(idx);
     if (key == PrefKey::PICKUP_TO_WAKE && (!LATTER_HAS_IMU || LATTER_IS_STATIONARY)) u = 2;
     if (key == PrefKey::BATTERY_HIBERNATE_TIMEOUT && (!LATTER_HAS_BATTERY || LATTER_IS_STATIONARY)) u = 4;
-    if (key == PrefKey::CLOCK_FACE && !LATTER_ROUND_DISPLAY && u == 1) u = 0;
     if (key == PrefKey::START_SCREEN && !p.home_screen_enabled && u == 0) u = kStartScreenTimeAppIdx;
     if (key == PrefKey::CAMERA_DOORBELL_POPUP && !LATTER_HAS_HW_JPEG) u = 0;
     if (slot == u) return false;
@@ -570,6 +572,12 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       return apply_enum(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefEffectRedraw);
     case PrefKey::SHOW_CLOCK_SECONDS:
       return apply_bool(p.show_clock_seconds, kPrefEffectRedraw);
+    case PrefKey::SCREENSAVER_CLOCK_FACE:
+      return apply_enum(p.screensaver_clock_face, kPrefOptsScreensaverClockFace, kPrefEffectScreensaverChange);
+    case PrefKey::CLOCK_SHOW_WEATHER:
+      return apply_bool(p.clock_show_weather, kPrefEffectRedraw);
+    case PrefKey::CLOCK_SHOW_ALARM:
+      return apply_bool(p.clock_show_alarm, kPrefEffectRedraw);
     case PrefKey::THEME_COLOR_HEX: {
       if (sv.size() != 7 || sv[0] != '#') return false;
       const uint32_t new_rgb = parse_hex_rgb_u24(sv, 0xFFFFFFFFU);
@@ -741,6 +749,9 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
   apply_f(DevicePrefsField::WW_CUTOFF_HEY_JARVIS, PrefKey::WW_CUTOFF_HEY_JARVIS);
   apply_f(DevicePrefsField::WW_CUTOFF_HEY_MYCROFT, PrefKey::WW_CUTOFF_HEY_MYCROFT);
   apply_f(DevicePrefsField::WW_CUTOFF_ALEXA, PrefKey::WW_CUTOFF_ALEXA);
+  apply_f(DevicePrefsField::SCREENSAVER_CLOCK_FACE, PrefKey::SCREENSAVER_CLOCK_FACE);
+  apply_f(DevicePrefsField::CLOCK_SHOW_WEATHER, PrefKey::CLOCK_SHOW_WEATHER);
+  apply_f(DevicePrefsField::CLOCK_SHOW_ALARM, PrefKey::CLOCK_SHOW_ALARM);
 
   const std::string_view sim_sv = f[static_cast<size_t>(DevicePrefsField::WEATHER_SIM_CONDITION)];
   if (!sim_sv.empty()) {

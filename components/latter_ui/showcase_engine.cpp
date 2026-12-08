@@ -103,14 +103,26 @@ inline int match_screensaver_style_idx(std::string_view sv) noexcept {
   for (size_t i = 0; i < kPrefOptsScreensaverStyle.size(); ++i) {
     if (ascii_ieq(sv, kPrefOptsScreensaverStyle[i])) return static_cast<int>(i);
   }
-  if (ascii_ieq(sv, "ambient_clock") || ascii_ieq(sv, "ambient")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Ambient Clock");
+  if (ascii_ieq(sv, "clock_face") || ascii_ieq(sv, "clock")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "Clock Face");
   }
   if (ascii_ieq(sv, "photo_frame") || ascii_ieq(sv, "photo")) {
     return find_pref_option_index(kPrefOptsScreensaverStyle, "Photo Frame");
   }
-  if (ascii_ieq(sv, "digital_rain") || ascii_ieq(sv, "rain")) {
+  if (ascii_ieq(sv, "digital_rain") || ascii_ieq(sv, "matrix")) {
     return find_pref_option_index(kPrefOptsScreensaverStyle, "Digital Rain");
+  }
+  if (ascii_ieq(sv, "bioluminescent_reef") || ascii_ieq(sv, "reef")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "Bioluminescent Reef");
+  }
+  if (ascii_ieq(sv, "orbital_orrery") || ascii_ieq(sv, "orrery")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "Orbital Orrery");
+  }
+  if (ascii_ieq(sv, "prism_silk") || ascii_ieq(sv, "silk")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "Prism Silk");
+  }
+  if (ascii_ieq(sv, "rain_on_glass") || ascii_ieq(sv, "glass")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "Rain on Glass");
   }
   return -1;
 }
@@ -124,11 +136,26 @@ inline int match_clock_face_idx(std::string_view sv) noexcept {
   if (ascii_ieq(sv, "minimal_digital") || ascii_ieq(sv, "minimal") || ascii_ieq(sv, "digital")) {
     return find_pref_option_index(kPrefOptsClockFace, "Minimal Digital");
   }
-  if (ascii_ieq(sv, "modern_analog") || ascii_ieq(sv, "analog")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Modern Analog");
+  if (ascii_ieq(sv, "split_flap") || ascii_ieq(sv, "flap")) {
+    return find_pref_option_index(kPrefOptsClockFace, "Split-Flap");
   }
-  if (ascii_ieq(sv, "hybrid_digital") || ascii_ieq(sv, "hybrid")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Hybrid Digital");
+  if (ascii_ieq(sv, "hybrid_ring") || ascii_ieq(sv, "hybrid")) {
+    return find_pref_option_index(kPrefOptsClockFace, "Hybrid Ring");
+  }
+  if (ascii_ieq(sv, "chrono") || ascii_ieq(sv, "analog")) {
+    return find_pref_option_index(kPrefOptsClockFace, "Chronograph");
+  }
+  if (ascii_ieq(sv, "poster_stack") || ascii_ieq(sv, "poster")) {
+    return find_pref_option_index(kPrefOptsClockFace, "Poster Stack");
+  }
+  if (ascii_ieq(sv, "nixie_glow") || ascii_ieq(sv, "nixie")) {
+    return find_pref_option_index(kPrefOptsClockFace, "Nixie Glow");
+  }
+  if (ascii_ieq(sv, "word_clock") || ascii_ieq(sv, "words")) {
+    return find_pref_option_index(kPrefOptsClockFace, "Word Clock");
+  }
+  if (ascii_ieq(sv, "live_weather") || ascii_ieq(sv, "weather")) {
+    return find_pref_option_index(kPrefOptsClockFace, "Live Weather");
   }
   return -1;
 }
@@ -177,7 +204,7 @@ inline bool is_reel_step_eligible(uint8_t step, const DeviceRuntimeState &rs, co
   switch (step) {
     case 0:   // Home + live weather
     case 1:   // Weather Forecast
-    case 2:   // Clock Modern Analog
+    case 2:   // Clock Chronograph
     case 3:   // VA Nebula cycle
       return true;
     case 4: { // Music Now Playing (only when media is configured/present)
@@ -259,7 +286,7 @@ inline DeviceUiCommandEffects apply_reel_step(TouchGestureEngine &eng,
       merge_effects(eff, eng.execute_device_ui_command_impl_("nav:weather:forecast", now_ms, true));
       break;
     case 2:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:clock:Modern Analog", now_ms, true));
+      merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:clock:Chronograph", now_ms, true));
       break;
     case 3:
       merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:va:cycle:Nebula", now_ms, true));

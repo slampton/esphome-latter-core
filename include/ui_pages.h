@@ -28,6 +28,26 @@ namespace latter_ui {
 void render_active_page(Rgb565Surface &it, const UiFrameContext &ctx);
 
 void render_clock_page(Rgb565Surface &it, const UiFrameContext &ctx);
+
+// Unified Clock Face Engine (implemented in clock_faces.cpp) & Screensaver Buffer Lifecycle
+enum class ClockRenderMode : uint8_t {
+  ActiveApp   = 0,
+  Screensaver = 1,
+  Bedtime     = 2,
+};
+
+void render_clock_face(Rgb565Surface &it, const UiFrameContext &ctx,
+                       uint8_t face_idx, ClockRenderMode mode);
+bool is_split_flap_animating(uint32_t now_ms) noexcept;
+bool clock_face_needs_live_anim(uint8_t face_idx,
+                                const latter_core::PersistedDevicePrefs &prefs,
+                                const latter_core::DeviceRuntimeState &rs,
+                                uint32_t now_ms,
+                                bool in_screensaver) noexcept;
+bool screensaver_clock_needs_anim_tick(const latter_core::PersistedDevicePrefs &prefs,
+                                       const latter_core::DeviceRuntimeState &rs,
+                                       uint32_t now_ms) noexcept;
+void release_screensaver_heavy_buffers() noexcept;
 void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_music_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx);

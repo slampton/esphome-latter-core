@@ -136,6 +136,8 @@ struct CadenceScreensaverInputs {
   bool is_hibernating = false;
   bool va_visible = false;
   std::string_view screensaver_style{};
+  bool clock_face_anim = false;
+  bool usb_or_stationary = true;
   bool speaker_audio_busy = false;
   bool alert_ringing = false;
   bool mww_running = false;
@@ -321,6 +323,36 @@ class FrameCadenceController {
 
   static constexpr uint32_t va_frame_gap_for(bool is_chip_p4, bool speaking_audio) noexcept {
     return is_chip_p4 ? (speaking_audio ? 38U : 34U) : (speaking_audio ? 94U : 54U);
+  }
+
+  static constexpr uint32_t screensaver_frame_gap_for(bool is_chip_p4,
+                                                      bool usb_or_stationary,
+                                                      bool speaker_audio_busy,
+                                                      bool alert_ringing) noexcept {
+    if (alert_ringing) return 120U;
+    if (speaker_audio_busy) return 74U;
+    if (!usb_or_stationary) return 94U;
+    return is_chip_p4 ? 38U : 54U;
+  }
+
+  static constexpr bool screensaver_step_ready(uint32_t now_ms, uint32_t last_ambient_ms,
+                                               uint32_t last_disp_end_ms, bool render_in_flight,
+                                               bool is_chip_p4, bool usb_or_stationary,
+                                               bool speaker_audio_busy, bool va_busy,
+                                               bool alert_busy, bool mww_running) noexcept {
+    if (va_busy || render_in_flight) return false;
+    uint32_t min_post_idle = 18U;
+    uint32_t min_period = screensaver_frame_gap_for(
+        is_chip_p4, usb_or_stationary, speaker_audio_busy, alert_busy);
+    if (is_chip_p4) {
+      min_post_idle = speaker_audio_busy ? 26U : 14U;
+    } else {
+      const bool audio_or_mww = speaker_audio_busy || mww_running;
+      min_post_idle = audio_or_mww ? 32U : 18U;
+      if (audio_or_mww && min_period < 74U) min_period = 74U;
+    }
+    if (now_ms - last_disp_end_ms < min_post_idle) return false;
+    return (now_ms - last_ambient_ms >= min_period);
   }
 
   static constexpr bool ambient_step_ready(uint32_t now_ms, uint32_t last_ambient_ms,
