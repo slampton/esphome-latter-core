@@ -41,7 +41,7 @@ On-device wake-word detection runs via [microWakeWord](https://github.com/kahren
 
 - **Wake words:** *Okay Nabu* (default), *Hey Jarvis*, *Hey Mycroft*, *Alexa*, and *Hey Luna* (up to two active simultaneously, selected on the device's Home Assistant Assist satellite or in **Studio → Devices → Audio**).
 - **Wake Word Mode:** `Docked Only` (default on battery boards), `Always On`, or `Disabled`. Wake-word listening pauses automatically during local speaker playback, ringing alarms/timers, active voice replies, games, doorbell streams, OTA updates, and Wi-Fi disconnects.
-- **Media preemption & visual styles:** music pauses synchronously when a voice turn begins and resumes once both Assist and announcement buffers drain (and fades out cleanly if left paused for 5 minutes). Choose from 10 reactive overlays: *Nebula*, *Solaris*, *Rings*, *Aether*, *Reticle*, *Filament*, *Mirage*, *Ridge*, *Bloom*, and *Rim Aura*.
+- **Media preemption & visual styles:** music pauses synchronously when a voice turn begins and resumes once both Assist and announcement buffers drain (and fades out cleanly if left paused for 5 minutes). Choose from 9 reactive overlays: *Nebula*, *Solaris*, *Reticle*, *Aether*, *Filament*, *Mirage*, *Ridge*, *Bloom*, and *Rim Aura*.
 
 ---
 

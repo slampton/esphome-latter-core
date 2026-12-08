@@ -173,14 +173,13 @@ enum class ColorProfilePref : uint8_t {
 enum class VaVisualStyle : uint8_t {
   Nebula   = 0,
   Solaris  = 1,
-  Rings    = 2,
+  Reticle  = 2,
   Aether   = 3,
-  Reticle  = 4,
-  Filament = 5,
-  Mirage   = 6,
-  Ridge    = 7,
-  Bloom    = 8,
-  RimAura  = 9,
+  Filament = 4,
+  Mirage   = 5,
+  Ridge    = 6,
+  Bloom    = 7,
+  RimAura  = 8,
 };
 
 enum class ClockFaceStyle : uint8_t {

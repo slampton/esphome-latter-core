@@ -186,7 +186,7 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `16` | `day_start_hour` | `DevicePrefsField::DAY_START_HOUR` | `u16` | Time schedule daytime start hour (0..23) |
 | `17` | `night_start_hour` | `DevicePrefsField::NIGHT_START_HOUR` | `u16` | Time schedule nighttime start hour (0..23) |
 | `18` | `color_profile` | `DevicePrefsField::COLOR_PROFILE` | `string` | Theme accent preset (Steel Blue|Pink|Blue|Green|Custom) |
-| `19` | `va_visual_profile` | `DevicePrefsField::VA_VISUAL_PROFILE` | `string` | Voice assistant visual overlay style (Nebula|Solaris|Rings|Aether|Reticle|Filament|Mirage|Ridge|Bloom|Rim Aura) |
+| `19` | `va_visual_profile` | `DevicePrefsField::VA_VISUAL_PROFILE` | `string` | Voice assistant visual overlay style (Nebula|Solaris|Reticle|Aether|Filament|Mirage|Ridge|Bloom|Rim Aura) |
 | `20` | `home_screen_enabled` | `DevicePrefsField::HOME_SCREEN_ENABLED` | `bool` | 1 = enable the Home Screen and App Dock, 0 = single-app mode locked to start_screen |
 | `21` | `start_screen` | `DevicePrefsField::START_SCREEN` | `string` | Boot / single-app start screen (Home|Pinned|Time App|Calendar|Clock Face|Media|Home Hub|Area Controls|Remote|Weather|Cameras|Games|Tools) |
 | `22` | `return_to_home_timeout` | `DevicePrefsField::RETURN_TO_HOME_TIMEOUT` | `string` | Idle timeout before resetting navigation back to the Home Screen (15s|30s|1 min|2 min|5 min|10 min|Never) |
@@ -337,7 +337,7 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `day_start_hour` | `number` | `7` | `0..23` (step `1`) | `display` |
 | `night_start_hour` | `number` | `20` | `0..23` (step `1`) | `display` |
 | `color_profile` | `select` | `Steel Blue` | `Steel Blue` \| `Pink` \| `Blue` \| `Green` \| `Custom` | `display` |
-| `va_visual_profile` | `select` | `Nebula` | `Nebula` \| `Solaris` \| `Rings` \| `Aether` \| `Reticle` \| `Filament` \| `Mirage` \| `Ridge` \| `Bloom` \| `Rim Aura` | `display` |
+| `va_visual_profile` | `select` | `Nebula` | `Nebula` \| `Solaris` \| `Reticle` \| `Aether` \| `Filament` \| `Mirage` \| `Ridge` \| `Bloom` \| `Rim Aura` | `display` |
 | `home_screen_enabled` | `switch` | `true` | `0` \| `1` | `display` |
 | `start_screen` | `select` | `Home` | `Home` \| `Pinned` \| `Time App` \| `Calendar` \| `Clock Face` \| `Media` \| `Home Hub` \| `Area Controls` \| `Remote` \| `Weather` \| `Cameras` \| `Games` \| `Tools` | `display` |
 | `return_to_home_timeout` | `select` | `2 min` | `15s` \| `30s` \| `1 min` \| `2 min` \| `5 min` \| `10 min` \| `Never` | `display` |

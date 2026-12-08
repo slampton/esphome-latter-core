@@ -1394,7 +1394,8 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
       idle_anim_ticks_ = 0U;
       return out;
     }
-    const uint32_t va_min_gap = (in.tts_received || in.tts_audio_active) ? 94U : 54U;
+    const uint32_t va_min_gap = FrameCadenceController::va_frame_gap_for(
+        in.is_chip_p4, in.tts_received || in.tts_audio_active);
     if (!in.render_in_flight && (in.now_ms - last_va_anim_ms_ >= va_min_gap)) {
       last_va_anim_ms_ = in.now_ms;
       out.record_ambient_ms = true;

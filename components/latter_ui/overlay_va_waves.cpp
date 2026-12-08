@@ -10,11 +10,29 @@ using namespace latter_core;
 
 namespace {
 
+constexpr int kRimDiv =
+    (SCREEN_MIN_DIM >= 600 && (SCREEN_W % 4 == 0) && (SCREEN_H % 4 == 0))
+        ? 4
+        : (((SCREEN_W % 2 == 0) && (SCREEN_H % 2 == 0)) ? 2 : 1);
+constexpr int kRimW = SCREEN_W / kRimDiv;
+constexpr int kRimH = SCREEN_H / kRimDiv;
+
+struct RimCell {
+  uint16_t d_q4;    // 0xFFFFU = outside bezel or center void
+  uint8_t s_idx;    // 0..255 smooth-corner perimeter arc-length index
+  uint8_t inv_k_q8; // round(256 / (1 + 0.16 * kappa)) for division-free corner pooling
+};
+
 struct VaWaveBuffers {
-  float *col_f = nullptr;     // SCREEN_W * 10 floats (shared column scratch for Filament/Mirage/Ridge)
-  uint8_t *col_u8 = nullptr;  // SCREEN_W bytes (active mask)
-  float *gauss_fil = nullptr; // 256-entry Filament Gaussian LUT
-  float *mirage_lobe = nullptr; // 128-entry Mirage lobe LUT
+  float *col_f = nullptr;        // SCREEN_W * 10 floats (shared column scratch for Filament/Mirage/Ridge)
+  uint8_t *col_u8 = nullptr;     // SCREEN_W bytes (active mask)
+  float *gauss_fil = nullptr;    // 256-entry Filament Gaussian LUT
+  float *mirage_lobe = nullptr;  // 128-entry Mirage lobe LUT
+  RimCell *rim_cells = nullptr;  // kRimW * kRimH cached HAL perimeter SDF geometry
+  int16_t *rim_skip_lo = nullptr; // kRimH interior void span start (-1 if none)
+  int16_t *rim_skip_hi = nullptr; // kRimH interior void span end (-1 if none)
+  uint16_t *rim_sprite_hw = nullptr; // 64-byte-aligned kRimW * kRimH hardware RGB565
+  uint8_t *rim_fall_lut = nullptr;   // 256-entry velvety (1 - u)^1.85 falloff LUT
 };
 
 VaWaveBuffers &va_wave_buffers() noexcept {
@@ -24,22 +42,21 @@ VaWaveBuffers &va_wave_buffers() noexcept {
 
 void va_waves_cache_drop() noexcept {
   auto &bufs = va_wave_buffers();
-  if (bufs.col_f != nullptr) {
-    ui_psram_free(bufs.col_f);
-    bufs.col_f = nullptr;
-  }
-  if (bufs.col_u8 != nullptr) {
-    ui_psram_free(bufs.col_u8);
-    bufs.col_u8 = nullptr;
-  }
-  if (bufs.gauss_fil != nullptr) {
-    ui_psram_free(bufs.gauss_fil);
-    bufs.gauss_fil = nullptr;
-  }
-  if (bufs.mirage_lobe != nullptr) {
-    ui_psram_free(bufs.mirage_lobe);
-    bufs.mirage_lobe = nullptr;
-  }
+  auto release = [](auto *&ptr) noexcept {
+    if (ptr != nullptr) {
+      ui_psram_free(ptr);
+      ptr = nullptr;
+    }
+  };
+  release(bufs.col_f);
+  release(bufs.col_u8);
+  release(bufs.gauss_fil);
+  release(bufs.mirage_lobe);
+  release(bufs.rim_cells);
+  release(bufs.rim_skip_lo);
+  release(bufs.rim_skip_hi);
+  release(bufs.rim_sprite_hw);
+  release(bufs.rim_fall_lut);
 }
 
 struct VaWavesPsramEvictorRegistrar {
@@ -72,6 +89,133 @@ bool ensure_va_wave_buffers(VaWaveBuffers &bufs) noexcept {
     for (int i = 0; i < 128; ++i) {
       const float u = static_cast<float>(i) * (1.0f / 127.0f);
       bufs.mirage_lobe[i] = std::exp(-u * u * 3.8f);
+    }
+  }
+  return true;
+}
+
+bool ensure_rim_aura_buffers(VaWaveBuffers &bufs) noexcept {
+  constexpr size_t kRimCells = static_cast<size_t>(kRimW) * static_cast<size_t>(kRimH);
+  if (bufs.rim_fall_lut == nullptr) {
+    bufs.rim_fall_lut = static_cast<uint8_t *>(ui_psram_calloc(256U, sizeof(uint8_t)));
+    if (bufs.rim_fall_lut == nullptr) return false;
+    for (int i = 0; i < 256; ++i) {
+      const float u = static_cast<float>(i) * (1.0f / 255.0f);
+      const float om = std::fmax(0.0f, 1.0f - u);
+      const float fall = std::pow(om, 1.85f);
+      bufs.rim_fall_lut[i] = static_cast<uint8_t>(std::clamp(static_cast<int>(fall * 255.0f + 0.5f), 0, 255));
+    }
+  }
+  if (bufs.rim_sprite_hw == nullptr) {
+    bufs.rim_sprite_hw = static_cast<uint16_t *>(ui_psram_aligned_calloc(kRimCells, sizeof(uint16_t)));
+    if (bufs.rim_sprite_hw == nullptr) return false;
+  }
+  if (bufs.rim_skip_lo == nullptr) {
+    bufs.rim_skip_lo = static_cast<int16_t *>(ui_psram_calloc(static_cast<size_t>(kRimH), sizeof(int16_t)));
+    if (bufs.rim_skip_lo == nullptr) return false;
+  }
+  if (bufs.rim_skip_hi == nullptr) {
+    bufs.rim_skip_hi = static_cast<int16_t *>(ui_psram_calloc(static_cast<size_t>(kRimH), sizeof(int16_t)));
+    if (bufs.rim_skip_hi == nullptr) return false;
+  }
+  if (bufs.rim_cells == nullptr) {
+    bufs.rim_cells = static_cast<RimCell *>(ui_psram_calloc(kRimCells, sizeof(RimCell)));
+    if (bufs.rim_cells == nullptr) return false;
+
+    constexpr float kWf = static_cast<float>(SCREEN_W);
+    constexpr float kHf = static_cast<float>(SCREEN_H);
+    constexpr float kHx = kWf * 0.5f;
+    constexpr float kHy = kHf * 0.5f;
+    constexpr float kMinDim = static_cast<float>(SCREEN_MIN_DIM);
+    constexpr float kRMax = kMinDim * 0.5f;
+    constexpr bool kIsRound = (LATTER_ROUND_DISPLAY != 0);
+    constexpr float kR = kIsRound
+                             ? kRMax
+                             : ((static_cast<float>(LATTER_CORNER_R) < kRMax) ? static_cast<float>(LATTER_CORNER_R) : kRMax);
+    constexpr float kMaxDepth = kMinDim * 0.315f;
+    constexpr float kBandNom = (kMinDim * 0.24f > 12.0f) ? (kMinDim * 0.24f) : 12.0f;
+    constexpr float kBx = (kHx - kR > 0.0f) ? (kHx - kR) : 0.0f;
+    constexpr float kBy = (kHy - kR > 0.0f) ? (kHy - kR) : 0.0f;
+    constexpr float kRs = ((kR > kBandNom ? kR : kBandNom) < kRMax) ? (kR > kBandNom ? kR : kBandNom) : kRMax;
+    constexpr float kBxs = (kHx - kRs > 0.0f) ? (kHx - kRs) : 0.0f;
+    constexpr float kBys = (kHy - kRs > 0.0f) ? (kHy - kRs) : 0.0f;
+    constexpr float kRightRunS = (kHf - 2.0f * kRs > 0.0f) ? (kHf - 2.0f * kRs) : 0.0f;
+    constexpr float kBotRunS = (kWf - 2.0f * kRs > 0.0f) ? (kWf - 2.0f * kRs) : 0.0f;
+    constexpr float kArcLenS = (PI_F * 0.5f) * kRs;
+    constexpr float kPs = (2.0f * (kWf + kHf) - (8.0f - 2.0f * PI_F) * kRs > 1.0f)
+                              ? (2.0f * (kWf + kHf) - (8.0f - 2.0f * PI_F) * kRs)
+                              : 1.0f;
+    constexpr float kInvPs = 1.0f / kPs;
+    constexpr float kSeg1 = kBxs;
+    constexpr float kSeg2 = kSeg1 + kArcLenS;
+    constexpr float kSeg3 = kSeg2 + kRightRunS;
+    constexpr float kSeg4 = kSeg3 + kArcLenS;
+    constexpr float kSeg5 = kSeg4 + kBotRunS;
+    constexpr float kSeg6 = kSeg5 + kArcLenS;
+    constexpr float kSeg7 = kSeg6 + kRightRunS;
+
+    for (int ty = 0; ty < kRimH; ++ty) {
+      const float yc = (static_cast<float>(ty) + 0.5f) * static_cast<float>(kRimDiv);
+      const float dy_c = yc - kHy;
+      const float ay = std::fabs(dy_c);
+      const float qy = ay - kBy;
+      const float qys = ay - kBys;
+      const size_t row_off = static_cast<size_t>(ty) * static_cast<size_t>(kRimW);
+
+      for (int tx = 0; tx < kRimW; ++tx) {
+        const float xc = (static_cast<float>(tx) + 0.5f) * static_cast<float>(kRimDiv);
+        const float dx_c = xc - kHx;
+        const float ax = std::fabs(dx_c);
+        const float qx = ax - kBx;
+        const float d = (qx > 0.0f && qy > 0.0f) ? (kR - std::sqrt(qx * qx + qy * qy)) : (kR - std::fmax(qx, qy));
+        if (d < 0.0f || d > kMaxDepth) {
+          bufs.rim_cells[row_off + static_cast<size_t>(tx)] = RimCell{0xFFFFU, 0U, 255U};
+          continue;
+        }
+
+        const float qxs = ax - kBxs;
+        float u_perim = 0.0f;
+        float kappa = 0.0f;
+        if (qxs > 0.0f && qys > 0.0f) {
+          const float ang = std::atan2(qys, qxs);
+          const float t_ts = (PI_F * 0.5f - ang) * (2.0f / PI_F);
+          if constexpr (kIsRound) {
+            const float s2a = fast_sin(2.0f * ang);
+            kappa = 0.30f * s2a * s2a;
+          } else {
+            kappa = std::fmax(0.0f, fast_sin(t_ts * PI_F));
+          }
+          if (dx_c >= 0.0f && dy_c < 0.0f) u_perim = kSeg1 + t_ts * kArcLenS;
+          else if (dx_c >= 0.0f && dy_c >= 0.0f) u_perim = kSeg3 + (1.0f - t_ts) * kArcLenS;
+          else if (dx_c < 0.0f && dy_c >= 0.0f) u_perim = kSeg5 + t_ts * kArcLenS;
+          else u_perim = kSeg7 + (1.0f - t_ts) * kArcLenS;
+        } else if (qxs <= 0.0f && qys >= qxs) {
+          u_perim = (dy_c < 0.0f) ? ((dx_c >= 0.0f) ? dx_c : (kPs + dx_c)) : (kSeg4 + (kBxs - dx_c));
+        } else {
+          u_perim = (dx_c >= 0.0f) ? (kSeg2 + (dy_c + kBys)) : (kSeg6 + (kBys - dy_c));
+        }
+        float s_norm = u_perim * kInvPs;
+        s_norm -= std::floor(s_norm);
+        const uint8_t s_idx = static_cast<uint8_t>(static_cast<int>(s_norm * 256.0f) & 255);
+        const uint16_t d_q4 = static_cast<uint16_t>(std::clamp(static_cast<int>(d * 16.0f + 0.5f), 0, 65534));
+        const uint8_t inv_k_q8 = static_cast<uint8_t>(
+            std::clamp(static_cast<int>(256.0f / (1.0f + 0.16f * kappa) + 0.5f), 192, 255));
+        bufs.rim_cells[row_off + static_cast<size_t>(tx)] = RimCell{d_q4, s_idx, inv_k_q8};
+      }
+
+      // Compute pure-black interior void skip span around kRimW / 2 for this low-res row
+      const int mid = kRimW >> 1;
+      if (bufs.rim_cells[row_off + static_cast<size_t>(mid)].d_q4 == 0xFFFFU) {
+        int lo = mid;
+        while (lo > 0 && bufs.rim_cells[row_off + static_cast<size_t>(lo - 1)].d_q4 == 0xFFFFU) --lo;
+        int hi = mid;
+        while (hi + 1 < kRimW && bufs.rim_cells[row_off + static_cast<size_t>(hi + 1)].d_q4 == 0xFFFFU) ++hi;
+        bufs.rim_skip_lo[ty] = static_cast<int16_t>(lo);
+        bufs.rim_skip_hi[ty] = static_cast<int16_t>(hi);
+      } else {
+        bufs.rim_skip_lo[ty] = -1;
+        bufs.rim_skip_hi[ty] = -1;
+      }
     }
   }
   return true;
@@ -295,7 +439,7 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
         const uint32_t g88 = static_cast<uint32_t>(std::fmin(255.0f, g) * 256.0f);
         const uint32_t b88 = static_cast<uint32_t>(std::fmin(255.0f, b) * 256.0f);
         if (row != nullptr) {
-          row[x] = encode_hw_rgb565_raw(dither_rgb565(r88, g88, b88, b_row[x & 3]));
+          row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r88, g88, b88, b_row[x & 3]));
         } else {
           fast_pixel(it, x, py, UiColor{static_cast<uint8_t>(r88 >> 8), static_cast<uint8_t>(g88 >> 8), static_cast<uint8_t>(b88 >> 8)});
         }
@@ -441,7 +585,7 @@ void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc) {
         const uint32_t g88 = static_cast<uint32_t>(std::clamp(g, 0.0f, 255.0f) * 256.0f);
         const uint32_t b88 = static_cast<uint32_t>(std::clamp(b, 0.0f, 255.0f) * 256.0f);
         if (row != nullptr) {
-          row[x] = encode_hw_rgb565_raw(dither_rgb565(r88, g88, b88, b_row[x & 3]));
+          row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r88, g88, b88, b_row[x & 3]));
         } else {
           fast_pixel(it, x, py, UiColor{static_cast<uint8_t>(r88 >> 8), static_cast<uint8_t>(g88 >> 8), static_cast<uint8_t>(b88 >> 8)});
         }
@@ -618,7 +762,7 @@ void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc) {
 
       if (has_col) {
         if (row != nullptr) {
-          row[x] = encode_hw_rgb565_raw(dither_rgb565(
+          row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(
               static_cast<uint32_t>(col.r) << 8,
               static_cast<uint32_t>(col.g) << 8,
               static_cast<uint32_t>(col.b) << 8,
@@ -632,9 +776,12 @@ void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc) {
 }
 
 // ==============================================================================
-// Profile 9: "Rim Aura" (Team 4 Universal HAL Perimeter SDF Engine · Trait-Only)
+// Profile 8: "Rim Aura" (Universal HAL Perimeter SDF · Dual-Tone Liquid Glass)
 // ==============================================================================
 void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc) {
+  auto &bufs = va_wave_buffers();
+  if (!ensure_rim_aura_buffers(bufs)) return;
+
   constexpr float kWf = static_cast<float>(SCREEN_W);
   constexpr float kHf = static_cast<float>(SCREEN_H);
   constexpr float kHx = kWf * 0.5f;
@@ -642,30 +789,11 @@ void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc) {
   constexpr float kMinDim = static_cast<float>(SCREEN_MIN_DIM);
   constexpr float kRMax = kMinDim * 0.5f;
   constexpr bool kIsRound = (LATTER_ROUND_DISPLAY != 0);
-  constexpr float kR = kIsRound ? kRMax : ((static_cast<float>(LATTER_CORNER_R) < kRMax) ? static_cast<float>(LATTER_CORNER_R) : kRMax);
-  constexpr float kBandNom = (kMinDim * 0.24f > 12.0f) ? (kMinDim * 0.24f) : 12.0f;
+  constexpr float kR = kIsRound
+                           ? kRMax
+                           : ((static_cast<float>(LATTER_CORNER_R) < kRMax) ? static_cast<float>(LATTER_CORNER_R) : kRMax);
   constexpr float kBx = (kHx - kR > 0.0f) ? (kHx - kR) : 0.0f;
   constexpr float kBy = (kHy - kR > 0.0f) ? (kHy - kR) : 0.0f;
-
-  // Smooth-corner arc-length radius R_s = min(min_dim*0.5, max(R, B)) eliminates 45° miter jump on R=0 sharp rects.
-  constexpr float kRs = ((kR > kBandNom ? kR : kBandNom) < kRMax) ? (kR > kBandNom ? kR : kBandNom) : kRMax;
-  constexpr float kBxs = (kHx - kRs > 0.0f) ? (kHx - kRs) : 0.0f;
-  constexpr float kBys = (kHy - kRs > 0.0f) ? (kHy - kRs) : 0.0f;
-  constexpr float kRightRunS = (kHf - 2.0f * kRs > 0.0f) ? (kHf - 2.0f * kRs) : 0.0f;
-  constexpr float kBotRunS = (kWf - 2.0f * kRs > 0.0f) ? (kWf - 2.0f * kRs) : 0.0f;
-  constexpr float kArcLenS = (PI_F * 0.5f) * kRs;
-  constexpr float kPs = (2.0f * (kWf + kHf) - (8.0f - 2.0f * PI_F) * kRs > 1.0f)
-                            ? (2.0f * (kWf + kHf) - (8.0f - 2.0f * PI_F) * kRs)
-                            : 1.0f;
-  constexpr float kInvPs = 1.0f / kPs;
-
-  constexpr float kSeg1 = kBxs;
-  constexpr float kSeg2 = kSeg1 + kArcLenS;
-  constexpr float kSeg3 = kSeg2 + kRightRunS;
-  constexpr float kSeg4 = kSeg3 + kArcLenS;
-  constexpr float kSeg5 = kSeg4 + kBotRunS;
-  constexpr float kSeg6 = kSeg5 + kArcLenS;
-  constexpr float kSeg7 = kSeg6 + kRightRunS;
 
   const float t = vc.va_t;
   const float v_core = vc.syl_smooth;
@@ -674,166 +802,278 @@ void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc) {
   const float w_think = vc.smooth_think;
   const float w_speak = vc.smooth_speak;
 
-  const UiColor theme_rgb = lift_theme_color(vc.theme_primary, 1.38f);
-  const UiColor c_sapphire = lerp_color(UiColor(42, 107, 255), theme_rgb, 0.58f);
-  const UiColor c_cyan(48, 232, 255);
-  const UiColor c_cobalt(78, 107, 255), c_violet(168, 85, 247), c_elec(34, 211, 238);
-  const UiColor c_gold(255, 190, 59), c_coral(255, 122, 89);
+  const UiColor theme_rgb = lift_theme_color(vc.theme_primary, 1.42f);
+  const UiColor c_sapphire = lerp_color(UiColor(36, 118, 255), theme_rgb, 0.45f);
+  const UiColor c_indigo = lerp_color(UiColor(28, 52, 198), theme_rgb, 0.35f);
+  const UiColor c_cyan(42, 236, 255);
+  const UiColor c_aqua_ice(140, 248, 255);
+  const UiColor c_cobalt(72, 102, 255), c_violet(176, 78, 255), c_elec(40, 224, 255);
+  const UiColor c_gold(255, 202, 66), c_coral(255, 96, 86), c_rose(224, 58, 134);
 
-  // Precompute 256-entry 1D perimeter LUT once per frame (single-mapped for IPS panels)
-  uint8_t lut_r[256], lut_g[256], lut_b[256];
-  float lut_d[256];
+  // Precompute 256-entry dual-tone prismatic LUTs once per frame (zero float/trig/div in texel loop)
+  UiColor lut_edge[256];
+  UiColor lut_veil[256];
+  uint16_t lut_d_q4[256];
+  uint32_t lut_inv_d_q16[256];
+
   const float base_depth = kMinDim * (
-      0.135f * w_listen * (1.0f + 0.14f * fast_sin(t * 1.14f)) +
-      0.215f * w_vad +
-      0.155f * w_think +
-      (0.145f + 0.082f * v_core) * w_speak);
+      0.185f * w_listen * (1.0f + 0.14f * fast_sin(t * 1.14f)) +
+      0.255f * w_vad +
+      0.205f * w_think +
+      (0.205f + 0.090f * v_core) * w_speak);
 
-  float max_band = 10.0f;
+#if LATTER_PANEL_IPS
+  constexpr float kIpsLift = 1.14f;
+#else
+  constexpr float kIpsLift = 1.00f;
+#endif
+
   for (int i = 0; i < 256; ++i) {
     const float s = static_cast<float>(i) * (1.0f / 256.0f);
-    const float w_idle_h = 0.20f * fast_sin(2.0f * PI_F * (2.0f * s - t * 0.08f)) +
-                           0.12f * fast_sin(2.0f * PI_F * (3.0f * s + t * 0.06f));
-    const float w_vad_h = 0.26f * fast_sin(2.0f * PI_F * (5.0f * s - t * 0.35f)) +
-                          0.14f * fast_cos(2.0f * PI_F * (3.0f * s + t * 0.28f));
-    const float w_spk_h = 0.22f * fast_cos(2.0f * PI_F * (4.0f * s)) * (0.5f + 0.5f * fast_sin(t * 5.6f)) +
-                          0.12f * fast_sin(2.0f * PI_F * (2.0f * s - t * 0.22f));
-    const float pl_raw = 0.5f + 0.5f * fast_cos(2.0f * PI_F * (2.0f * s - t * 0.42f));
+    const float w_idle_h = 0.22f * fast_sin(2.0f * PI_F * (2.0f * s - t * 0.09f)) +
+                           0.13f * fast_sin(2.0f * PI_F * (3.0f * s + t * 0.07f));
+    const float w_vad_h = 0.26f * fast_sin(2.0f * PI_F * (5.0f * s - t * 0.36f)) +
+                          0.14f * fast_cos(2.0f * PI_F * (3.0f * s + t * 0.29f));
+    const float w_spk_h = 0.24f * fast_cos(2.0f * PI_F * (4.0f * s)) * (0.5f + 0.5f * fast_sin(t * 5.6f)) +
+                          0.13f * fast_sin(2.0f * PI_F * (2.0f * s - t * 0.24f));
+    const float pl_raw = 0.5f + 0.5f * fast_cos(2.0f * PI_F * (2.0f * s - t * 0.44f));
     const float plume_orb = pl_raw * pl_raw * std::sqrt(std::fmax(0.0f, pl_raw));
 
     const float undul = 1.0f + w_idle_h * w_listen + w_vad_h * w_vad +
-                        (plume_orb * 0.65f - 0.18f) * w_think + w_spk_h * w_speak;
-    const float depth = std::clamp(base_depth * undul, kMinDim * 0.06f, kMinDim * 0.265f);
-    lut_d[i] = depth;
-    if (depth > max_band) max_band = depth;
+                        (plume_orb * 0.62f - 0.16f) * w_think + w_spk_h * w_speak;
+    const float depth = std::clamp(base_depth * undul, kMinDim * 0.095f, kMinDim * 0.305f);
+    const uint16_t dq4 = static_cast<uint16_t>(std::max(16, static_cast<int>(depth * 16.0f + 0.5f)));
+    lut_d_q4[i] = dq4;
+    lut_inv_d_q16[i] = (255U << 16) / static_cast<uint32_t>(dq4);
 
-    const UiColor col_idle = lerp_color(c_sapphire, UiColor(56, 198, 255), 0.5f + 0.5f * fast_sin(2.0f * PI_F * (2.0f * s - t * 0.08f)));
-    const UiColor col_vad = lerp_color(theme_rgb, c_cyan, std::clamp(0.62f + 0.32f * fast_sin(2.0f * PI_F * (5.0f * s - t * 0.35f)), 0.0f, 1.0f));
-    const UiColor col_thk = lerp_color(lerp_color(c_cobalt, c_violet, 0.5f + 0.5f * fast_sin(2.0f * PI_F * (s - t * 0.42f))), c_elec, plume_orb * 0.72f);
-    const UiColor col_spk = lerp_color(lerp_color(c_gold, c_coral, 0.5f + 0.5f * fast_sin(2.0f * PI_F * (2.0f * s + t * 0.18f))), theme_rgb, 0.14f);
+    // Outer luminous edge colors (crisp, jewel-bright at bezel)
+    const float ph_i = 0.5f + 0.5f * fast_sin(2.0f * PI_F * (2.0f * s - t * 0.09f));
+    const UiColor edge_idle = lerp_color(c_sapphire, c_cyan, 0.38f + 0.52f * ph_i);
+    const UiColor veil_idle = lerp_color(c_indigo, c_violet, 0.28f + 0.45f * (1.0f - ph_i));
 
-    const float g_idle = 0.62f * w_listen;
-    const float g_vad = 1.00f * w_vad;
-    const float g_thk = (0.42f + 0.68f * plume_orb) * w_think;
-    const float g_spk = (0.78f + 0.28f * v_core) * w_speak;
+    const float ph_v = 0.5f + 0.5f * fast_sin(2.0f * PI_F * (5.0f * s - t * 0.36f));
+    const UiColor edge_vad = lerp_color(c_cyan, c_aqua_ice, 0.35f + 0.55f * ph_v);
+    const UiColor veil_vad = lerp_color(theme_rgb, c_sapphire, 0.45f + 0.35f * ph_v);
 
-    const UiColor raw_c{
-        static_cast<uint8_t>(std::clamp(col_idle.r * g_idle + col_vad.r * g_vad + col_thk.r * g_thk + col_spk.r * g_spk, 0.0f, 255.0f)),
-        static_cast<uint8_t>(std::clamp(col_idle.g * g_idle + col_vad.g * g_vad + col_thk.g * g_thk + col_spk.g * g_spk, 0.0f, 255.0f)),
-        static_cast<uint8_t>(std::clamp(col_idle.b * g_idle + col_vad.b * g_vad + col_thk.b * g_thk + col_spk.b * g_spk, 0.0f, 255.0f)),
+    const float ph_t = 0.5f + 0.5f * fast_sin(2.0f * PI_F * (s - t * 0.44f));
+    const UiColor edge_thk = lerp_color(lerp_color(c_violet, c_elec, ph_t), c_aqua_ice, plume_orb * 0.62f);
+    const UiColor veil_thk = lerp_color(c_cobalt, c_violet, 0.42f + 0.52f * (1.0f - ph_t));
+
+    const float ph_s = 0.5f + 0.5f * fast_sin(2.0f * PI_F * (2.0f * s + t * 0.20f));
+    const UiColor edge_spk = lerp_color(c_gold, UiColor(255, 232, 168), 0.25f + 0.50f * v_core * ph_s);
+    const UiColor veil_spk = lerp_color(c_coral, c_rose, 0.32f + 0.50f * (1.0f - ph_s));
+
+    const float g_idle = 0.86f * w_listen * kIpsLift;
+    const float g_vad = 1.00f * w_vad * kIpsLift;
+    const float g_thk = (0.58f + 0.52f * plume_orb) * w_think * kIpsLift;
+    const float g_spk = (0.88f + 0.24f * v_core) * w_speak * kIpsLift;
+
+    const UiColor raw_edge{
+        static_cast<uint8_t>(std::clamp(edge_idle.r * g_idle + edge_vad.r * g_vad + edge_thk.r * g_thk + edge_spk.r * g_spk, 0.0f, 255.0f)),
+        static_cast<uint8_t>(std::clamp(edge_idle.g * g_idle + edge_vad.g * g_vad + edge_thk.g * g_thk + edge_spk.g * g_spk, 0.0f, 255.0f)),
+        static_cast<uint8_t>(std::clamp(edge_idle.b * g_idle + edge_vad.b * g_vad + edge_thk.b * g_thk + edge_spk.b * g_spk, 0.0f, 255.0f)),
     };
-    const UiColor mapped = map_panel_color(raw_c);
-    lut_r[i] = mapped.r;
-    lut_g[i] = mapped.g;
-    lut_b[i] = mapped.b;
+    const UiColor raw_veil{
+        static_cast<uint8_t>(std::clamp(veil_idle.r * g_idle + veil_vad.r * g_vad + veil_thk.r * g_thk + veil_spk.r * g_spk, 0.0f, 255.0f)),
+        static_cast<uint8_t>(std::clamp(veil_idle.g * g_idle + veil_vad.g * g_vad + veil_thk.g * g_thk + veil_spk.g * g_spk, 0.0f, 255.0f)),
+        static_cast<uint8_t>(std::clamp(veil_idle.b * g_idle + veil_vad.b * g_vad + veil_thk.b * g_thk + veil_spk.b * g_spk, 0.0f, 255.0f)),
+    };
+    lut_edge[i] = map_panel_color(raw_edge);
+    lut_veil[i] = map_panel_color(raw_veil);
   }
 
-  const float max_band_eff = std::fmin(kMinDim * 0.30f, max_band * 1.15f);
-  const UiColor spec_rim = map_panel_color(lerp_color(lerp_color(UiColor(184, 220, 255), UiColor(232, 251, 255), w_vad),
-                                                      UiColor(255, 232, 176), w_speak));
-  const float kiss_gain = 0.42f + 0.42f * w_vad + 0.32f * w_speak;
-
-  // Inner skip contour geometry (guarantees pure #000000 center void skipped completely!)
-  const float in_hy = kHy - max_band_eff;
-  const float in_r = std::fmax(0.0f, kR - max_band_eff);
-  const float in_by = std::fmax(0.0f, in_hy - in_r);
-  const float in_bx = std::fmax(0.0f, (kHx - max_band_eff) - in_r);
-  const int flat_skip_half = std::max(0, static_cast<int>(std::floor(kHx - max_band_eff)) - 1);
-
-  const int cy0 = clip_y0(), cy1 = clip_y1();
+  // Pass 1: Low-res perimeter texel fill (pure integer, zero float/trig/div, skips pure-black center)
+  const RimCell *const cells = bufs.rim_cells;
+  const int16_t *const skip_lo_arr = bufs.rim_skip_lo;
+  const int16_t *const skip_hi_arr = bufs.rim_skip_hi;
+  const uint8_t *const fall_lut = bufs.rim_fall_lut;
+  uint16_t *const sprite = bufs.rim_sprite_hw;
   uint16_t *const fb = active_frame_buf16();
+  const uint16_t black_hw = encode_hw_rgb565_raw(0U);
 
-  for (int y = cy0; y <= cy1; ++y) {
-    const float yc = static_cast<float>(y) + 0.5f;
-    const float dy_c = yc - kHy;
-    const float ay = std::fabs(dy_c);
+  const bool can_ppa = kVaHasHwPpa && (kRimDiv > 1) && (fb != nullptr) &&
+                       (clip_y0() == 0) && (clip_y1() == SCREEN_H - 1);
 
-    bool has_skip = false;
-    int skip_lo = 0, skip_hi = -1;
-    if (ay < in_hy) {
-      if (ay <= in_by || in_r <= 0.5f) {
-        if (flat_skip_half > 0) {
-          skip_lo = static_cast<int>(std::ceil(kHx - static_cast<float>(flat_skip_half)));
-          skip_hi = static_cast<int>(std::floor(kHx + static_cast<float>(flat_skip_half)));
-          has_skip = (skip_hi >= skip_lo);
+  for (int ty = 0; ty < kRimH; ++ty) {
+    const size_t row_off = static_cast<size_t>(ty) * static_cast<size_t>(kRimW);
+    uint16_t *const s_row = sprite + row_off;
+    const RimCell *const c_row = cells + row_off;
+    const uint8_t *const b_row = kBayer4[ty & 3];
+    const int slo = skip_lo_arr[ty];
+    const int shi = skip_hi_arr[ty];
+
+    auto render_span = [&](int x0, int x1) noexcept {
+      for (int tx = x0; tx <= x1; ++tx) {
+        const RimCell cell = c_row[tx];
+        if (cell.d_q4 == 0xFFFFU) {
+          s_row[tx] = black_hw;
+          continue;
         }
-      } else {
-        const float dy_in = ay - in_by;
-        if (dy_in < in_r) {
-          const float xo = std::sqrt(std::fmax(0.0f, in_r * in_r - dy_in * dy_in));
-          const int half = std::max(0, static_cast<int>(std::floor(in_bx + xo)) - 1);
-          if (half > 0) {
-            skip_lo = static_cast<int>(std::ceil(kHx - static_cast<float>(half)));
-            skip_hi = static_cast<int>(std::floor(kHx + static_cast<float>(half)));
-            has_skip = (skip_hi >= skip_lo);
+        const uint8_t si = cell.s_idx;
+        const uint32_t d_eff = (static_cast<uint32_t>(cell.d_q4) * static_cast<uint32_t>(cell.inv_k_q8)) >> 8;
+        if (d_eff >= static_cast<uint32_t>(lut_d_q4[si])) {
+          s_row[tx] = black_hw;
+          continue;
+        }
+        const uint32_t u_idx = std::min<uint32_t>(255U, (d_eff * lut_inv_d_q16[si]) >> 16);
+        const uint32_t fall = fall_lut[u_idx];
+        if (fall == 0U) {
+          s_row[tx] = black_hw;
+          continue;
+        }
+        const uint32_t inv_u = 255U - u_idx;
+        const UiColor &ce = lut_edge[si];
+        const UiColor &cv = lut_veil[si];
+        const uint32_t r88 = ((static_cast<uint32_t>(ce.r) * inv_u + static_cast<uint32_t>(cv.r) * u_idx) * fall) >> 8;
+        const uint32_t g88 = ((static_cast<uint32_t>(ce.g) * inv_u + static_cast<uint32_t>(cv.g) * u_idx) * fall) >> 8;
+        const uint32_t b88 = ((static_cast<uint32_t>(ce.b) * inv_u + static_cast<uint32_t>(cv.b) * u_idx) * fall) >> 8;
+        s_row[tx] = encode_hw_rgb565_raw(dither_rgb565_fast(r88, g88, b88, b_row[tx & 3]));
+      }
+    };
+
+    if (slo >= 0 && shi >= slo) {
+      if (slo > 0) render_span(0, slo - 1);
+      if (can_ppa) {
+        fill_hw16_span(s_row + slo, shi - slo + 1, black_hw);
+      }
+      if (shi + 1 < kRimW) render_span(shi + 1, kRimW - 1);
+    } else {
+      render_span(0, kRimW - 1);
+    }
+  }
+
+  // Pass 2: Hardware 2D PPA 4x/2x scale on P4, or fast integer row-major expand on S3/host
+  bool used_ppa = false;
+  if (can_ppa) {
+    used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
+                                    sprite, kRimW, kRimH, 0, 0, kRimW, kRimH, true);
+  }
+  if (!used_ppa) {
+    const int cy0 = clip_y0();
+    const int cy1 = clip_y1();
+    for (int ty = 0; ty < kRimH; ++ty) {
+      const int py0 = ty * kRimDiv;
+      const int py1 = py0 + kRimDiv - 1;
+      if (py1 < cy0 || py0 > cy1) continue;
+      const uint16_t *const s_row = sprite + static_cast<size_t>(ty) * static_cast<size_t>(kRimW);
+      const int slo = skip_lo_arr[ty];
+      const int shi = skip_hi_arr[ty];
+      const int n_spans = (slo >= 0 && shi >= slo) ? 2 : 1;
+      const int sp_x0[2] = {0, (n_spans == 2) ? (shi + 1) : 0};
+      const int sp_x1[2] = {(n_spans == 2) ? (slo - 1) : (kRimW - 1), kRimW - 1};
+      const int lo_y = std::max(py0, cy0);
+      const int hi_y = std::min(py1, cy1);
+
+      for (int py = lo_y; py <= hi_y; ++py) {
+        uint16_t *const dst_row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
+        for (int sp = 0; sp < n_spans; ++sp) {
+          for (int tx = sp_x0[sp]; tx <= sp_x1[sp]; ++tx) {
+            const uint16_t hw = s_row[tx];
+            if (hw == black_hw) continue;
+            const int px0 = tx * kRimDiv;
+            if (dst_row != nullptr) {
+              if constexpr (kRimDiv == 1) {
+                dst_row[px0] = hw;
+              } else if constexpr (kRimDiv == 2) {
+                dst_row[px0] = hw;
+                dst_row[px0 + 1] = hw;
+              } else {
+                dst_row[px0] = hw;
+                dst_row[px0 + 1] = hw;
+                dst_row[px0 + 2] = hw;
+                dst_row[px0 + 3] = hw;
+              }
+            } else {
+              const uint16_t raw = decode_hw_rgb565_raw(hw);
+              const uint8_t r5 = static_cast<uint8_t>((raw >> 11) & 0x1FU);
+              const uint8_t g6 = static_cast<uint8_t>((raw >> 5) & 0x3FU);
+              const uint8_t b5 = static_cast<uint8_t>(raw & 0x1FU);
+              const UiColor uc{static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
+                               static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
+                               static_cast<uint8_t>((b5 << 3) | (b5 >> 2))};
+              for (int dx = 0; dx < kRimDiv; ++dx) fast_pixel(it, px0 + dx, py, uc);
+            }
           }
         }
       }
     }
+  }
 
-    const int n_spans = has_skip ? 2 : 1;
-    const int sp_x0[2] = {0, has_skip ? std::max(0, skip_hi) : 0};
-    const int sp_x1[2] = {has_skip ? std::min(SCREEN_W - 1, skip_lo) : (SCREEN_W - 1), SCREEN_W - 1};
-    const float qy = ay - kBy;
-    const float qys = ay - kBys;
-    uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(y) * SCREEN_W) : nullptr;
-    const uint8_t *const b_row = kBayer4[y & 3];
+  // Pass 3: Native-resolution va_scale-scaled specular glass-edge kiss (3-5 px outer bezel sheen)
+  {
+    const float kiss_f = std::fmax(3.0f, 3.6f * vc.va_scale);
+    const float inv_kiss = 1.0f / kiss_f;
+    const int kiss_pad = static_cast<int>(std::ceil(kiss_f)) + 2;
+    const UiColor spec_raw = lerp_color(
+        lerp_color(lerp_color(UiColor(196, 232, 255), UiColor(238, 252, 255), w_vad),
+                   UiColor(210, 198, 255), w_think * 0.72f),
+        UiColor(255, 236, 186), w_speak);
+    const UiColor spec_m = map_panel_color(spec_raw);
+    const float kiss_gain = std::fmin(1.0f, 0.56f + 0.36f * w_vad + 0.24f * w_think + 0.34f * w_speak);
+    const int cy0 = clip_y0();
+    const int cy1 = clip_y1();
 
-    for (int sp = 0; sp < n_spans; ++sp) {
-      const int x0 = sp_x0[sp];
-      const int x1 = sp_x1[sp];
-      for (int x = x0; x <= x1; ++x) {
-        const float xc = static_cast<float>(x) + 0.5f;
-        const float dx_c = xc - kHx;
-        const float ax = std::fabs(dx_c);
-        const float qx = ax - kBx;
-        const float d = (qx > 0.0f && qy > 0.0f) ? (kR - std::sqrt(qx * qx + qy * qy)) : (kR - std::fmax(qx, qy));
-        if (d < 0.0f || d > max_band_eff) continue;
+    auto add_kiss_px = [&](uint16_t *row, int x, int y, float d) noexcept {
+      const float u = 1.0f - d * inv_kiss;
+      if (u <= 0.0f) return;
+      const float fall = u * std::sqrt(u) * kiss_gain;
+      const uint16_t fg_raw = static_cast<uint16_t>(
+          ((static_cast<uint16_t>(std::min(255, static_cast<int>(static_cast<float>(spec_m.r) * fall + 0.5f))) & 0xF8U) << 8) |
+          ((static_cast<uint16_t>(std::min(255, static_cast<int>(static_cast<float>(spec_m.g) * fall + 0.5f))) & 0xFCU) << 3) |
+          (static_cast<uint16_t>(std::min(255, static_cast<int>(static_cast<float>(spec_m.b) * fall + 0.5f))) >> 3));
+      if (fg_raw == 0U) return;
+      if (row != nullptr) {
+        row[x] = encode_hw_rgb565_raw(add_rgb565_raw(decode_hw_rgb565_raw(row[x]), fg_raw));
+      } else {
+        fast_pixel_add(it, x, y, scale_color(spec_raw, fall));
+      }
+    };
 
-        // Smooth-corner arc-length projector (C0-continuous on R=0 sharp rects and round panels)
-        const float qxs = ax - kBxs;
-        float u_perim = 0.0f;
-        float kappa = 0.0f;
-        if (qxs > 0.0f && qys > 0.0f) {
-          const float ang = std::atan2(qys, qxs);
-          const float t_ts = (PI_F * 0.5f - ang) * (2.0f / PI_F);
-          if constexpr (kIsRound) {
-            const float s2a = fast_sin(2.0f * ang);
-            kappa = 0.30f * s2a * s2a;
-          } else {
-            kappa = fast_sin(t_ts * PI_F);
-          }
-          if (dx_c >= 0.0f && dy_c < 0.0f) u_perim = kSeg1 + t_ts * kArcLenS;
-          else if (dx_c >= 0.0f && dy_c >= 0.0f) u_perim = kSeg3 + (1.0f - t_ts) * kArcLenS;
-          else if (dx_c < 0.0f && dy_c >= 0.0f) u_perim = kSeg5 + t_ts * kArcLenS;
-          else u_perim = kSeg7 + (1.0f - t_ts) * kArcLenS;
-        } else if (qxs <= 0.0f && qys >= qxs) {
-          u_perim = (dy_c < 0.0f) ? ((dx_c >= 0.0f) ? dx_c : (kPs + dx_c)) : (kSeg4 + (kBxs - dx_c));
-        } else {
-          u_perim = (dx_c >= 0.0f) ? (kSeg2 + (dy_c + kBys)) : (kSeg6 + (kBys - dy_c));
+    for (int y = cy0; y <= cy1; ++y) {
+      const float yc = static_cast<float>(y) + 0.5f;
+      const float ay = std::fabs(yc - kHy);
+      const float qy = ay - kBy;
+      uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(y) * SCREEN_W) : nullptr;
+      const int xin = bezel_x_inset_for(y, SCREEN_W, SCREEN_H, LATTER_CORNER_R, kIsRound, 0);
+      const int rx0 = std::max(0, xin);
+      const int rx1 = std::min(SCREEN_W - 1, SCREEN_W - 1 - xin);
+      if (rx0 > rx1) continue;
+
+      const bool full_edge_row = (!kIsRound && (y < kiss_pad || y >= SCREEN_H - kiss_pad)) ||
+                                 (kIsRound && (ay >= kRMax - kiss_f - 3.0f));
+      if (full_edge_row) {
+        for (int x = rx0; x <= rx1; ++x) {
+          const float ax = std::fabs(static_cast<float>(x) + 0.5f - kHx);
+          const float qx = ax - kBx;
+          const float d = (qx > 0.0f && qy > 0.0f) ? (kR - std::sqrt(qx * qx + qy * qy)) : (kR - std::fmax(qx, qy));
+          if (d >= 0.0f && d < kiss_f) add_kiss_px(row, x, y, d);
         }
-        float s_norm = u_perim * kInvPs;
-        s_norm -= std::floor(s_norm);
-        const int idx = static_cast<int>(s_norm * 256.0f) & 255;
-
-        const float local_b = lut_d[idx] * (1.0f + 0.14f * kappa);  // +14% corner pooling
-        if (d > local_b) continue;
-
-        const float u_d = 1.0f - (d / local_b);
-        const float fall = u_d * u_d * std::sqrt(std::fmax(0.0f, u_d));
-        const float kiss = (d < 3.2f) ? ((1.0f - d * (1.0f / 3.2f)) * kiss_gain) : 0.0f;
-
-        const float rf = std::fmin(255.0f, static_cast<float>(lut_r[idx]) * fall + static_cast<float>(spec_rim.r) * kiss);
-        const float gf = std::fmin(255.0f, static_cast<float>(lut_g[idx]) * fall + static_cast<float>(spec_rim.g) * kiss);
-        const float bf = std::fmin(255.0f, static_cast<float>(lut_b[idx]) * fall + static_cast<float>(spec_rim.b) * kiss);
-        const uint32_t r88 = static_cast<uint32_t>(rf * 256.0f);
-        const uint32_t g88 = static_cast<uint32_t>(gf * 256.0f);
-        const uint32_t b88 = static_cast<uint32_t>(bf * 256.0f);
-
-        if (row != nullptr) {
-          row[x] = encode_hw_rgb565_raw(dither_rgb565(r88, g88, b88, b_row[x & 3]));
-        } else {
-          fast_pixel(it, x, y, UiColor{static_cast<uint8_t>(r88 >> 8), static_cast<uint8_t>(g88 >> 8), static_cast<uint8_t>(b88 >> 8)});
+      } else {
+        int band = kiss_pad;
+        if (kIsRound) {
+          const float r_in = std::fmax(0.0f, kRMax - kiss_f - 1.5f);
+          const float x_in = (ay < r_in) ? std::sqrt(std::fmax(0.0f, r_in * r_in - ay * ay)) : 0.0f;
+          const int x_out = static_cast<int>(std::ceil(kHx - static_cast<float>(rx0)));
+          band = std::max(kiss_pad, x_out - static_cast<int>(std::floor(x_in)) + 2);
+        } else if (qy > 0.0f && kR > 1.0f) {
+          const float r_in = std::fmax(0.0f, kR - kiss_f - 1.5f);
+          const float x_in = (qy < r_in) ? std::sqrt(std::fmax(0.0f, r_in * r_in - qy * qy)) : 0.0f;
+          const int x_out = static_cast<int>(std::ceil(kHx - static_cast<float>(rx0)));
+          band = std::max(kiss_pad, x_out - static_cast<int>(std::floor(kBx + x_in)) + 2);
+        }
+        const int l_end = std::min(rx1, rx0 + band);
+        const int r_start = std::max(l_end + 1, rx1 - band);
+        for (int x = rx0; x <= l_end; ++x) {
+          const float ax = std::fabs(static_cast<float>(x) + 0.5f - kHx);
+          const float qx = ax - kBx;
+          const float d = (qx > 0.0f && qy > 0.0f) ? (kR - std::sqrt(qx * qx + qy * qy)) : (kR - std::fmax(qx, qy));
+          if (d >= 0.0f && d < kiss_f) add_kiss_px(row, x, y, d);
+        }
+        for (int x = r_start; x <= rx1; ++x) {
+          const float ax = std::fabs(static_cast<float>(x) + 0.5f - kHx);
+          const float qx = ax - kBx;
+          const float d = (qx > 0.0f && qy > 0.0f) ? (kR - std::sqrt(qx * qx + qy * qy)) : (kR - std::fmax(qx, qy));
+          if (d >= 0.0f && d < kiss_f) add_kiss_px(row, x, y, d);
         }
       }
     }

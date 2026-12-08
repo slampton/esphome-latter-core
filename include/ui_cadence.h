@@ -319,6 +319,10 @@ class FrameCadenceController {
     return is_chip_p4 ? 36U : (mww_running ? 54U : 36U);
   }
 
+  static constexpr uint32_t va_frame_gap_for(bool is_chip_p4, bool speaking_audio) noexcept {
+    return is_chip_p4 ? (speaking_audio ? 38U : 34U) : (speaking_audio ? 94U : 54U);
+  }
+
   static constexpr bool ambient_step_ready(uint32_t now_ms, uint32_t last_ambient_ms,
                                            uint32_t last_disp_end_ms, bool render_in_flight,
                                            bool is_chip_p4, bool speaker_audio_busy,

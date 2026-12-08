@@ -926,7 +926,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.timer_ringing = true;
     st.va_timer_name = "Pasta";
   });
-  for (const char *va_style : {"Nebula", "Solaris", "Rings", "Aether", "Reticle",
+  for (const char *va_style : {"Nebula", "Solaris", "Reticle", "Aether",
                                "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura"}) {
     run_takeover(va_style, [&](SystemTakeoverState &st) {
       st.va_active = true;
@@ -975,7 +975,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026120702L, "LATTER_CORE_REV must match 2026120702L");
+  static_assert(LATTER_CORE_REV == 2026120703L, "LATTER_CORE_REV must match 2026120703L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -2968,13 +2968,13 @@ void test_ips_color_compensation_and_bake_lut_d091() {
   }
 }
 
-void test_va_10_profiles_stages_rim_aura_and_psram_eviction() {
+void test_va_9_profiles_stages_rim_aura_and_psram_eviction() {
   using namespace latter_ui;
   using namespace latter_core;
 
   HostSurfaceFixture fix{};
-  static constexpr const char *kProfiles[10] = {
-      "Nebula", "Solaris", "Rings", "Aether", "Reticle",
+  static constexpr const char *kProfiles[9] = {
+      "Nebula", "Solaris", "Reticle", "Aether",
       "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura",
   };
   struct StageSpec {
@@ -3033,9 +3033,9 @@ void test_va_10_profiles_stages_rim_aura_and_psram_eviction() {
     }
   }
 
-  // Verify PSRAM eviction & lazy rebuild for wave & volumetric VA caches
+  // Verify PSRAM eviction & lazy rebuild for wave, perimeter & volumetric VA caches
   evict_registered_psram_caches();
-  for (const char *prof : {"Filament", "Mirage", "Ridge", "Aether", "Solaris"}) {
+  for (const char *prof : {"Rim Aura", "Filament", "Mirage", "Ridge", "Aether", "Solaris"}) {
     now_ms += 60U;
     fix.fill(0U);
     dirty_band() = DirtyBandTracker{};
@@ -3071,7 +3071,7 @@ void run_ui_rgb565_5geom_tests() {
   test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill();
   test_tiered_psram_evictor_and_lunar_disc_shading();
   test_ips_color_compensation_and_bake_lut_d091();
-  test_va_10_profiles_stages_rim_aura_and_psram_eviction();
+  test_va_9_profiles_stages_rim_aura_and_psram_eviction();
 }
 
 }  // namespace latter_test

@@ -429,6 +429,7 @@ void test_showcase_va_cycle_and_rendering() {
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19000U)) == "Aether");
   (void)eng.execute_device_ui_command("showcase:va:thinking:Reticle", 19100U);
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19100U)) == "Reticle");
+  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Rings", 19150U).handled);
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Light Bar", 19200U).handled);
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Dot Wave", 19300U).handled);
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19300U)) == "Reticle");

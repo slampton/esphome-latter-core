@@ -14,6 +14,12 @@
 
 namespace latter_ui::va_detail {
 
+#if defined(USE_ESP32) && (LATTER_CHIP_P4 != 0)
+inline constexpr bool kVaHasHwPpa = true;
+#else
+inline constexpr bool kVaHasHwPpa = false;
+#endif
+
 struct VaRenderCtx {
   int cx{SCREEN_CX};
   int cy{SCREEN_CY};
@@ -97,6 +103,21 @@ inline UiColor lift_theme_color(UiColor c, float boost = 1.38f) noexcept {
   };
 }
 
+// Division-free 4x4 Bayer RGB565 dither (8.8 fixed-point RGB channels in 0..65280).
+inline uint16_t dither_rgb565_fast(uint32_t r88, uint32_t g88, uint32_t b88, int bayer) noexcept {
+  const uint32_t th = static_cast<uint32_t>(bayer & 15) * 16U + 8U;
+  const uint32_t rc = (r88 > 65280U) ? 65280U : r88;
+  const uint32_t gc = (g88 > 65280U) ? 65280U : g88;
+  const uint32_t bc = (b88 > 65280U) ? 65280U : b88;
+  uint32_t r = (((rc * (31U * 257U) + 0x8000U) >> 16) + th) >> 8;
+  uint32_t g = (((gc * (63U * 257U) + 0x8000U) >> 16) + th) >> 8;
+  uint32_t b = (((bc * (31U * 257U) + 0x8000U) >> 16) + th) >> 8;
+  if (r > 31U) r = 31U;
+  if (g > 63U) g = 63U;
+  if (b > 31U) b = 31U;
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
+}
+
 // Branchless saturating RGB565 additive helper (raw little-endian RGB565 inputs).
 inline uint16_t add_rgb565_raw(uint16_t a, uint16_t b) noexcept {
   const uint32_t r = ((a >> 11) & 0x1FU) + ((b >> 11) & 0x1FU);
@@ -133,13 +154,28 @@ inline void fast_line_add(Rgb565Surface &it, int x0, int y0, int x1, int y1, UiC
       x1 < -kMaxCoord || x1 > kMaxCoord * 2 || y1 < -kMaxCoord || y1 > kMaxCoord * 2) {
     return;
   }
+  uint16_t *fb = active_frame_buf16();
+  const UiColor fg = map_panel_color(c);
+  const uint16_t fg_raw = static_cast<uint16_t>(((static_cast<uint16_t>(fg.r) & 0xF8U) << 8) |
+                                                ((static_cast<uint16_t>(fg.g) & 0xFCU) << 3) |
+                                                (static_cast<uint16_t>(fg.b) >> 3));
+  if (fb != nullptr && fg_raw == 0U) return;
+  const int cy0 = clip_y0();
+  const int cy1 = clip_y1();
   int dx = std::abs(x1 - x0);
   int dy = -std::abs(y1 - y0);
   const int sx = (x0 < x1) ? 1 : -1;
   const int sy = (y0 < y1) ? 1 : -1;
   int err = dx + dy;
   for (;;) {
-    fast_pixel_add(it, x0, y0, c);
+    if (x0 >= 0 && x0 < SCREEN_W && y0 >= cy0 && y0 <= cy1) {
+      if (fb != nullptr) {
+        uint16_t &dst = fb[static_cast<size_t>(y0) * SCREEN_W + static_cast<size_t>(x0)];
+        dst = encode_hw_rgb565_raw(add_rgb565_raw(decode_hw_rgb565_raw(dst), fg_raw));
+      } else {
+        fast_pixel(it, x0, y0, c);
+      }
+    }
     if (x0 == x1 && y0 == y1) break;
     const int e2 = 2 * err;
     if (e2 >= dy) {
@@ -162,28 +198,78 @@ inline void fast_thick_line_add(Rgb565Surface &it, int x0, int y0, int x1, int y
   }
 }
 
-inline void fast_filled_circle_add(Rgb565Surface &it, int cx, int cy, int r, UiColor c) noexcept {
-  if (r <= 0) {
-    fast_pixel_add(it, cx, cy, c);
+// Feathered perpendicular-offset additive plasma ribbon (half_w in px, scaled by va_scale).
+inline void fast_ribbon_add(Rgb565Surface &it, int x0, int y0, int x1, int y1, int half_w, UiColor c) noexcept {
+  if (c.r == 0 && c.g == 0 && c.b == 0) return;
+  constexpr int kMaxCoord = SCREEN_W + SCREEN_H;
+  if (x0 < -kMaxCoord || x0 > kMaxCoord * 2 || y0 < -kMaxCoord || y0 > kMaxCoord * 2 ||
+      x1 < -kMaxCoord || x1 > kMaxCoord * 2 || y1 < -kMaxCoord || y1 > kMaxCoord * 2) {
     return;
   }
-  const int r2 = r * r;
+  fast_line_add(it, x0, y0, x1, y1, c);
+  const int hw = std::min(half_w, 8);
+  if (hw <= 0) return;
+  const bool horiz = std::abs(x1 - x0) >= std::abs(y1 - y0);
+  const int ox = horiz ? 0 : 1;
+  const int oy = horiz ? 1 : 0;
+  const float inv_span = 1.0f / static_cast<float>(hw + 1);
+  for (int d = 1; d <= hw; ++d) {
+    const float u = 1.0f - static_cast<float>(d) * inv_span;
+    const UiColor sc = scale_color(c, u * u * 0.85f);
+    if (sc.r == 0 && sc.g == 0 && sc.b == 0) break;
+    fast_line_add(it, x0 + ox * d, y0 + oy * d, x1 + ox * d, y1 + oy * d, sc);
+    fast_line_add(it, x0 - ox * d, y0 - oy * d, x1 - ox * d, y1 - oy * d, sc);
+  }
+}
+
+// Smooth quartic (1 - r^2/R^2)^2 additive glow disc (zero sqrt, single-mapped outside loop).
+inline void fast_glow_disc_add(Rgb565Surface &it, int cx, int cy, int r, UiColor c_core, UiColor c_halo) noexcept {
+  if (r <= 0) {
+    fast_pixel_add(it, cx, cy, c_core);
+    return;
+  }
+  if (!c_core.is_on() && !c_halo.is_on()) return;
+  const UiColor mc = map_panel_color(c_core);
+  const UiColor mh = map_panel_color(c_halo);
+  const int r2 = std::max(1, r * r);
+  const float inv_r2 = 1.0f / static_cast<float>(r2);
   const int y0 = std::max(clip_y0(), cy - r);
   const int y1 = std::min(clip_y1(), cy + r);
+  uint16_t *const fb = active_frame_buf16();
   for (int py = y0; py <= y1; ++py) {
     const int dy = py - cy;
     const int hw = chord_half_span_int(r, dy);
     const int x0 = std::max(0, cx - hw);
     const int x1 = std::min(SCREEN_W - 1, cx + hw);
     const int dy2 = dy * dy;
+    uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
     for (int px = x0; px <= x1; ++px) {
       const int dx = px - cx;
-      const float u = 1.0f - static_cast<float>(dx * dx + dy2) / static_cast<float>(std::max(1, r2));
-      if (u > 0.0f) {
-        fast_pixel_add(it, px, py, scale_color(c, std::fmin(1.0f, u * 1.2f)));
+      const float u2 = static_cast<float>(dx * dx + dy2) * inv_r2;
+      if (u2 >= 1.0f) continue;
+      const float om = 1.0f - u2;
+      const float fall = om * om;
+      const float cr = (static_cast<float>(mc.r) * om + static_cast<float>(mh.r) * u2) * fall;
+      const float cg = (static_cast<float>(mc.g) * om + static_cast<float>(mh.g) * u2) * fall;
+      const float cb = (static_cast<float>(mc.b) * om + static_cast<float>(mh.b) * u2) * fall;
+      const uint16_t fg_raw = static_cast<uint16_t>(
+          ((static_cast<uint16_t>(std::min(255, static_cast<int>(cr + 0.5f))) & 0xF8U) << 8) |
+          ((static_cast<uint16_t>(std::min(255, static_cast<int>(cg + 0.5f))) & 0xFCU) << 3) |
+          (static_cast<uint16_t>(std::min(255, static_cast<int>(cb + 0.5f))) >> 3));
+      if (fg_raw == 0U) continue;
+      if (row != nullptr) {
+        row[px] = encode_hw_rgb565_raw(add_rgb565_raw(decode_hw_rgb565_raw(row[px]), fg_raw));
+      } else {
+        fast_pixel(it, px, py, UiColor{static_cast<uint8_t>(std::min(255, static_cast<int>(cr + 0.5f))),
+                                       static_cast<uint8_t>(std::min(255, static_cast<int>(cg + 0.5f))),
+                                       static_cast<uint8_t>(std::min(255, static_cast<int>(cb + 0.5f)))});
       }
     }
   }
+}
+
+inline void fast_filled_circle_add(Rgb565Surface &it, int cx, int cy, int r, UiColor c) noexcept {
+  fast_glow_disc_add(it, cx, cy, r, c, c);
 }
 
 // Sibling TU renderers (components/latter_ui/overlay_va_waves.cpp & overlay_va_volumetric.cpp)

@@ -372,6 +372,10 @@ void test_frame_cadence_and_typed_prefs() {
 
   static_assert(FrameCadenceController::interactive_gap_for(true, true) == 36U);
   static_assert(FrameCadenceController::interactive_gap_for(false, true) == 54U);
+  static_assert(FrameCadenceController::va_frame_gap_for(true, false) == 34U);
+  static_assert(FrameCadenceController::va_frame_gap_for(true, true) == 38U);
+  static_assert(FrameCadenceController::va_frame_gap_for(false, false) == 54U);
+  static_assert(FrameCadenceController::va_frame_gap_for(false, true) == 94U);
 
   LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, false, false, false, true));
   LATTER_CHECK(FrameCadenceController::ambient_step_ready(1080U, 1000U, 1020U, false, false, false, false, false, true));

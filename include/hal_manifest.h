@@ -16,7 +16,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026120702L
+#define LATTER_CORE_REV 2026120703L
 #endif
 
 namespace latter_core {

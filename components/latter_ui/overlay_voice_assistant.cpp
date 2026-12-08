@@ -11,134 +11,7 @@ using namespace latter_ui::va_detail;
 namespace {
 
 // ==============================================================================
-// Profile 2: "Rings" (Classic Monochrome Cyan HUD Dial — Preserved Untouched)
-// ==============================================================================
-void render_va_rings_classic(Rgb565Surface &it, const VaRenderCtx &vc) {
-  const int cx = vc.cx, cy = vc.cy;
-  const uint32_t now_ms = vc.now_ms;
-  const float va_scale = vc.va_scale;
-  const UiColor c_cyan_bright(28, 214, 255), c_cyan_ice(195, 248, 255);
-  const UiColor c_cyan_mid(16, 128, 165), c_cyan_dim(8, 62, 84), c_cyan_glow(5, 34, 48);
-  static float ring_angle = 0.0f;
-  if (vc.gap_reset) ring_angle = 0.0f;
-
-  const float t_sec = static_cast<float>(now_ms % 60000U) * 0.001f;
-  const float syl_env = vc.is_speaking
-      ? ((0.50f + 0.30f * fast_sin(t_sec * 10.5f) + 0.20f * fast_cos(t_sec * 16.8f)) * vc.smooth_speak) : 0.0f;
-  const float energy = std::fmin(1.0f, vc.smooth_vad * 0.85f + syl_env);
-  const float rot_speed = vc.is_thinking ? 1.85f : (vc.is_speaking ? 0.85f : (0.48f + 0.45f * vc.smooth_vad));
-  ring_angle = std::fmod(ring_angle + vc.dt_sec * rot_speed, 2.0f * PI_F);
-
-  auto draw_hud_arc = [&](float r_in, float r_out, float ang_start, float ang_span, UiColor col, int step_deg = 3) {
-    const int steps = std::max(2, static_cast<int>((ang_span * (180.0f / PI_F)) / static_cast<float>(step_deg)));
-    const float d_ang = ang_span / static_cast<float>(steps);
-    float s0 = 0.0f, c0 = 1.0f;
-    fast_sincos(ang_start, s0, c0);
-    for (int s = 0; s < steps; s++) {
-      float s1 = 0.0f, c1 = 1.0f;
-      fast_sincos(ang_start + static_cast<float>(s + 1) * d_ang, s1, c1);
-      for (float r = r_in * va_scale; r <= r_out * va_scale; r += 1.5f) {
-        fast_line(it, cx + static_cast<int>(r * s0), cy - static_cast<int>(r * c0),
-                  cx + static_cast<int>(r * s1), cy - static_cast<int>(r * c1), col);
-      }
-      s0 = s1;
-      c0 = c1;
-    }
-  };
-
-  const float a_cw1 = ring_angle;
-  fast_circle(it, cx, cy, static_cast<int>(198.0f * va_scale), c_cyan_glow);
-  fast_circle(it, cx, cy, static_cast<int>(188.0f * va_scale), c_cyan_mid);
-  fast_circle(it, cx, cy, static_cast<int>(182.0f * va_scale), c_cyan_dim);
-  draw_hud_arc(189.0f, 195.0f, a_cw1 - 0.18f, 0.36f, c_cyan_bright);
-  draw_hud_arc(189.0f, 194.0f, a_cw1 + 1.75f, 1.05f, c_cyan_bright);
-  draw_hud_arc(189.0f, 195.0f, a_cw1 + 2.92f, 0.42f, c_cyan_ice);
-  draw_hud_arc(189.0f, 194.0f, a_cw1 + 5.25f, 0.32f, c_cyan_bright);
-  for (int n = 0; n < 3; n++) draw_hud_arc(189.0f, 194.0f, a_cw1 + 0.52f + static_cast<float>(n) * 0.13f, 0.08f, c_cyan_bright, 2);
-  draw_hud_arc(173.0f, 177.0f, a_cw1 + 3.45f, 0.85f, c_cyan_bright);
-  for (int i = 0; i < 60; i += 2) {
-    if ((i >= 8 && i <= 22) || (i >= 34 && i <= 48)) {
-      float ds = 0.0f, dc = 1.0f;
-      fast_sincos(a_cw1 + static_cast<float>(i) * (2.0f * PI_F / 60.0f), ds, dc);
-      fast_filled_circle(it, cx + static_cast<int>(175.0f * va_scale * ds),
-                         cy - static_cast<int>(175.0f * va_scale * dc), (i % 6 == 0) ? 2 : 1, c_cyan_mid);
-    }
-  }
-
-  const float a_ccw2 = -ring_angle * 1.15f;
-  fast_circle(it, cx, cy, vc.va_px(160), c_cyan_dim);
-  fast_circle(it, cx, cy, vc.va_px(134), c_cyan_dim);
-  draw_hud_arc(155.0f, 160.0f, a_ccw2 - 0.35f, 0.55f, c_cyan_bright);
-  draw_hud_arc(146.0f, 148.0f, a_ccw2 - 0.65f, 2.25f, c_cyan_mid);
-
-  for (int b = 0; b < 14; b++) {
-    float bs = 0.0f, bc = 1.0f;
-    fast_sincos(a_ccw2 - 0.10f + static_cast<float>(b) * 0.125f, bs, bc);
-    const float px = bc * va_scale, py = bs * va_scale, r_in_b = 120.0f * va_scale;
-    const float r_out_b = (129.0f + energy * 6.0f * (0.5f + 0.5f * DIAL_SIN[(b * 5 + static_cast<int>(now_ms / 40U)) % 60])) * va_scale;
-    const int x0 = cx + static_cast<int>(r_in_b * bs - 2.5f * px), y0 = cy - static_cast<int>(r_in_b * bc - 2.5f * py);
-    const int x1 = cx + static_cast<int>(r_out_b * bs - 2.5f * px), y1 = cy - static_cast<int>(r_out_b * bc - 2.5f * py);
-    const int x2 = cx + static_cast<int>(r_out_b * bs + 2.5f * px), y2 = cy - static_cast<int>(r_out_b * bc + 2.5f * py);
-    const int x3 = cx + static_cast<int>(r_in_b * bs + 2.5f * px), y3 = cy - static_cast<int>(r_in_b * bc + 2.5f * py);
-    const UiColor cell_c = (vc.is_thinking ? (((static_cast<int>(now_ms / 45U) - b) & 3) == 0) : (energy > 0.15f && (b % 2 == 0)))
-                               ? c_cyan_ice : c_cyan_bright;
-    fast_line(it, x0, y0, x1, y1, cell_c);
-    fast_line(it, x1, y1, x2, y2, cell_c);
-    fast_line(it, x2, y2, x3, y3, cell_c);
-    fast_line(it, x3, y3, x0, y0, cell_c);
-  }
-
-  for (int d = 0; d < 12; d++) {
-    float ds = 0.0f, dc = 1.0f;
-    fast_sincos(a_ccw2 + 0.55f + static_cast<float>(d) * 0.13f, ds, dc);
-    fast_filled_circle(it, cx + static_cast<int>(140.0f * va_scale * ds), cy - static_cast<int>(140.0f * va_scale * dc),
-                       (d >= 3 && d <= 8) ? 3 : 2, (d % 3 == 0 && energy > 0.2f) ? c_cyan_ice : c_cyan_bright);
-    if (d >= 4 && d <= 9) {
-      fast_filled_circle(it, cx + static_cast<int>(151.0f * va_scale * ds), cy - static_cast<int>(151.0f * va_scale * dc), 2, c_cyan_mid);
-    }
-  }
-  for (int k = 0; k < 13; k++) {
-    float ks = 0.0f, kc = 1.0f;
-    fast_sincos(a_ccw2 + 2.85f + static_cast<float>(k) * 0.095f, ks, kc);
-    fast_line(it, cx + static_cast<int>(122.0f * va_scale * ks), cy - static_cast<int>(122.0f * va_scale * kc),
-              cx + static_cast<int>(132.0f * va_scale * ks), cy - static_cast<int>(132.0f * va_scale * kc), c_cyan_bright);
-  }
-
-  const float a_cw3 = ring_angle * 0.85f;
-  fast_circle(it, cx, cy, vc.va_px(102), c_cyan_mid);
-  for (int i = 0; i < 60; i++) {
-    float ts = 0.0f, tc = 1.0f;
-    fast_sincos(a_cw3 + static_cast<float>(i) * (2.0f * PI_F / 60.0f), ts, tc);
-    const float r0 = 102.0f * va_scale, r1 = ((i % 5 == 0) ? 108.0f : 105.0f) * va_scale;
-    fast_line(it, cx + static_cast<int>(r0 * ts), cy - static_cast<int>(r0 * tc),
-              cx + static_cast<int>(r1 * ts), cy - static_cast<int>(r1 * tc), (i % 5 == 0) ? c_cyan_bright : c_cyan_dim);
-  }
-  draw_hud_arc(97.0f, 101.0f, a_cw3 + 0.85f, 1.10f, c_cyan_bright);
-  draw_hud_arc(97.0f, 101.0f, a_cw3 + 3.90f, 0.95f, c_cyan_bright);
-
-  fast_circle(it, cx, cy, vc.va_px(82), c_cyan_mid);
-  fast_circle(it, cx, cy, vc.va_px(74), c_cyan_bright);
-  fast_circle(it, cx, cy, vc.va_px(73), c_cyan_mid);
-  if (energy > 0.08f || vc.is_thinking) {
-    fast_circle(it, cx, cy, vc.va_px(64 - static_cast<int>(energy * 5.0f)), scale_color(c_cyan_bright, 0.45f + 0.55f * energy));
-  }
-  draw_hud_arc(74.0f, 79.0f, 0.35f, 1.35f, (energy > 0.3f) ? c_cyan_ice : c_cyan_bright);
-  draw_hud_arc(74.0f, 79.0f, 2.35f, 1.15f, (energy > 0.3f) ? c_cyan_ice : c_cyan_bright);
-  draw_hud_arc(74.0f, 79.0f, 4.25f, 1.25f, c_cyan_bright);
-
-  const int r_ret_out = vc.va_px(88), r_ret_mid = vc.va_px(82), r_ret_in = vc.va_px(68), ret_tick = vc.va_px(4);
-  fast_line(it, cx, cy - r_ret_out, cx, cy - r_ret_in, c_cyan_ice);
-  fast_line(it, cx - ret_tick, cy - r_ret_mid, cx + ret_tick, cy - r_ret_mid, c_cyan_bright);
-  fast_line(it, cx, cy + r_ret_in, cx, cy + r_ret_out, c_cyan_ice);
-  fast_line(it, cx - ret_tick, cy + r_ret_mid, cx + ret_tick, cy + r_ret_mid, c_cyan_bright);
-  fast_line(it, cx - r_ret_out, cy, cx - r_ret_in, cy, c_cyan_ice);
-  fast_line(it, cx - r_ret_mid, cy - ret_tick, cx - r_ret_mid, cy + ret_tick, c_cyan_bright);
-  fast_line(it, cx + r_ret_in, cy, cx + r_ret_out, cy, c_cyan_ice);
-  fast_line(it, cx + r_ret_mid, cy - ret_tick, cx + r_ret_mid, cy + ret_tick, c_cyan_bright);
-}
-
-// ==============================================================================
-// Profile 4: "Reticle" (Track A Kinetic HUD Upgrade · Balanced Glow Speaking Red)
+// Profile 2: "Reticle" (Kinetic HUD · Balanced Glow Speaking Red)
 // ==============================================================================
 void render_va_reticle(Rgb565Surface &it, const VaRenderCtx &vc) {
   const int cx = vc.cx, cy = vc.cy;
@@ -196,25 +69,8 @@ void render_va_reticle(Rgb565Surface &it, const VaRenderCtx &vc) {
 
   auto draw_radial_glow = [&](int r_px, UiColor c_in, UiColor c_mid_g, UiColor c_out, float gain) {
     if (r_px <= 1 || gain <= 0.02f) return;
-    const int y0 = std::max(clip_y0(), cy - r_px);
-    const int y1 = std::min(clip_y1(), cy + r_px);
-    const float inv_r2 = 1.0f / static_cast<float>(std::max(1, r_px * r_px));
-    for (int py = y0; py <= y1; ++py) {
-      const int dy = py - cy;
-      const int hw = chord_half_span_int(r_px, dy);
-      const int x0 = std::max(0, cx - hw);
-      const int x1 = std::min(SCREEN_W - 1, cx + hw);
-      const int dy2 = dy * dy;
-      for (int px = x0; px <= x1; ++px) {
-        const int dx = px - cx;
-        const float u = std::sqrt(static_cast<float>(dx * dx + dy2) * inv_r2);
-        if (u >= 1.0f) continue;
-        const float fall = (1.0f - u) * (1.0f - u);
-        const UiColor c = (u < 0.42f) ? lerp_color(c_in, c_mid_g, u / 0.42f)
-                                      : lerp_color(c_mid_g, c_out, (u - 0.42f) / 0.58f);
-        fast_pixel_add(it, px, py, scale_color(c, fall * gain));
-      }
-    }
+    fast_glow_disc_add(it, cx, cy, r_px, scale_color(c_mid_g, gain), scale_color(c_out, gain * 0.72f));
+    fast_glow_disc_add(it, cx, cy, std::max(2, (r_px * 3) / 5), scale_color(c_in, gain), scale_color(c_mid_g, gain * 0.55f));
   };
 
   // Layer 0: Subtle non-round hardware datum framing (trait-only)
@@ -554,7 +410,7 @@ void render_va_reticle(Rgb565Surface &it, const VaRenderCtx &vc) {
 }
 
 // ==============================================================================
-// Profile 8: "Bloom" (Nocturnal Bioluminescent Coral-Rose Blossom)
+// Profile 7: "Bloom" (Nocturnal Bioluminescent Coral-Rose Blossom)
 // ==============================================================================
 void render_va_bloom(Rgb565Surface &it, const VaRenderCtx &vc) {
   const int cx = vc.cx, cy = vc.cy;
@@ -599,7 +455,7 @@ void render_va_bloom(Rgb565Surface &it, const VaRenderCtx &vc) {
           uint32_t mr = r88, mg = g88, mb = b88;
           map_panel_color_q88(mr, mg, mb);
           fb[static_cast<size_t>(py) * SCREEN_W + static_cast<size_t>(px)] =
-              encode_hw_rgb565_raw(dither_rgb565(mr, mg, mb, b_row[px & 3]));
+              encode_hw_rgb565_raw(dither_rgb565_fast(mr, mg, mb, b_row[px & 3]));
         } else {
           fast_pixel(it, px, py, scale_color(base_a, fall));
         }
@@ -728,8 +584,9 @@ void render_va_bloom(Rgb565Surface &it, const VaRenderCtx &vc) {
 
   // 3. Bioluminescent Pearl Pistil Heart + 5 Stamen Tips
   const float heart_r = min_dim * (0.062f + 0.012f * vc.smooth_vad + 0.015f * vc.smooth_speak * v_inner);
-  fast_filled_circle_add(it, cx, cy, std::max(4, static_cast<int>(heart_r * 1.4f)), scale_color(c_vein, 0.72f));
-  fast_filled_circle(it, cx, cy, std::max(3, static_cast<int>(heart_r * 0.78f)), c_pearl);
+  fast_glow_disc_add(it, cx, cy, std::max(4, static_cast<int>(heart_r * 1.55f)),
+                     scale_color(c_pearl, 0.85f), scale_color(c_vein, 0.65f));
+  fast_filled_circle(it, cx, cy, std::max(3, static_cast<int>(heart_r * 0.72f)), c_pearl);
   for (int st_i = 0; st_i < 5; ++st_i) {
     float ss = 0.0f, sc = 1.0f;
     fast_sincos(static_cast<float>(st_i) * (2.0f * PI_F / 5.0f) + t * 0.25f, ss, sc);
@@ -864,7 +721,8 @@ void render_va_nebula_t1(Rgb565Surface &it, const VaRenderCtx &vc) {
           }
           const UiColor sc = scale_color(col, s_alpha * (0.78f + 0.22f * lobes[i]));
           if (is_crest) {
-            fast_thick_line_add(it, x0, y0, x1, y1, sc);
+            const int crest_hw = std::max(1, static_cast<int>((si == 3 ? 2.0f : 1.25f) * s + 0.5f));
+            fast_ribbon_add(it, x0, y0, x1, y1, crest_hw, sc);
           } else {
             fast_line_add(it, x0, y0, x1, y1, sc);
             if (u > 0.25f) fast_line_add(it, x0, y0 + 1, x1, y1 + 1, scale_color(sc, 0.52f));
@@ -1044,7 +902,7 @@ void render_va_nebula_t1(Rgb565Surface &it, const VaRenderCtx &vc) {
             uint32_t b88 = static_cast<uint32_t>(oc.b) << 8;
             map_panel_color_q88(r88, g88, b88);
             fb[static_cast<size_t>(py) * SCREEN_W + static_cast<size_t>(px)] =
-                encode_hw_rgb565_raw(dither_rgb565(r88, g88, b88, b_row[px & 3]));
+                encode_hw_rgb565_raw(dither_rgb565_fast(r88, g88, b88, b_row[px & 3]));
           } else {
             fast_pixel(it, px, py, oc);
           }
@@ -1139,9 +997,7 @@ void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState
   vc.col_white = st.col_white;
   vc.col_solaris_gold = st.col_solaris_gold;
 
-  if (profile_opt == "Rings") {
-    render_va_rings_classic(it, vc);
-  } else if (profile_opt == "Reticle") {
+  if (profile_opt == "Reticle") {
     render_va_reticle(it, vc);
   } else if (profile_opt == "Filament") {
     render_va_filament(it, vc);
