@@ -252,7 +252,7 @@ def verify_terminology_and_yaml_globals(failures: list[str]) -> None:
 
 
 def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
-    """Verify LATTER_CORE_REV == LATTER_YAML_REV, ESPHome version pins, and v3.0.0 lockstep."""
+    """Verify LATTER_CORE_REV == LATTER_YAML_REV, ESPHome version pins, and version lockstep."""
     core_revs: list[int] = []
     yaml_revs: list[int] = []
     scan_files = (

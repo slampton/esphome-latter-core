@@ -5,7 +5,7 @@ There are two ways to install Latter firmware:
 | | Web installer | ESPHome Device Builder |
 | :--- | :--- | :--- |
 | **Best for** | Getting started quickly | Customizing, or local network push-OTA |
-| **Needs** | Chrome or Edge on a desktop, and a USB-C cable | The [ESPHome Device Builder](https://esphome.io/guides/getting_started_hassio) add-on, version 2026.11.1 or newer |
+| **Needs** | A desktop browser with Web Serial support, and a USB-C cable | The [ESPHome Device Builder](https://esphome.io/guides/getting_started_hassio) add-on, version 2026.11.1 or newer |
 | **Wi-Fi setup** | Over the USB cable (Improv Serial), all five devices | Your `secrets.yaml` |
 | **Hostname** | Unique `<name>-<mac6>` (6-character MAC suffix), preserved across **Project Firmware** HTTPS pull-OTA | Clean custom `name:` (`name_add_mac_suffix` defaults to `"false"`) |
 | **Updates** | HTTPS pull-OTA via the **Project Firmware** update entity in Home Assistant, plus wireless 1-click **Adopt** in Device Builder (runtime Noise PSK) | Noise-encrypted push-OTA (`ota_esphome` using `api.encryption.key`) alongside HTTPS pull-OTA |
@@ -14,7 +14,7 @@ There are two ways to install Latter firmware:
 
 ## Option A: Web installer
 
-1. Open the [web installer](https://slampton.github.io/esphome-latter-core/) in Chrome or Edge on a desktop. Web Serial doesn't work on phones or in other browsers.
+1. Open the [web installer](https://slampton.github.io/esphome-latter-core/) in a desktop browser that supports Web Serial (such as Chrome, Edge, Brave, or Opera). Web Serial doesn't work on phones or in unsupported browsers.
 2. Pick your device and plug it in over USB-C. For **Desk Assistant** (`ESP32-P4-86-Panel-ETH-2RO` / `4B`), also pick your **ESP32-P4 Silicon Revision** (`rev1` for `v1.x` 360 MHz batches, default; `rev3` for newer `v3.x` 400 MHz batches) directly in the installer panel—wrong-revision flashes are harmless and recoverable via **BOOT** + USB-C.
 3. Click **Connect & Install**, choose the serial port, and accept the prompt to erase the device. First installs always erase.
 4. Wait for the flash to finish, typically a minute or two. The device reboots into the Latter boot screen.
@@ -100,7 +100,7 @@ The first build downloads the toolchain and compiles the 3-component Latter C++2
 ## Updates
 
 - **Web-installer Devices:** Home Assistant shows a **Project Firmware** update entity backed by HTTPS `http_request` pull-OTA, and each Device checks for updates in the background every 6 hours while on USB power and idle, keeping its `<name>-<mac6>` hostname across updates. Once paired with Home Assistant, the runtime-provisioned `api.encryption` Noise PSK secures the Native API, offers Noise-encrypted OTA, and carries over cleanly through wireless 1-click **Take Control** (*Adopt*) in Device Builder.
-- **Device Builder devices:** `system_core.yaml` includes both `ota: - platform: http_request` and `ota: - platform: esphome` (`id: ota_esphome`), and extending `ota_esphome` with `encryption:` locks push-OTA down to `Encryption: required` using `api.encryption.key` alongside HTTPS pull-OTA. With `refresh: 0s` on the package, each build pulls the latest `main`. The boot log line `Latter v3.0.0 ready (core_rev …, reset: …)` shows which firmware core revision is running.
+- **Device Builder devices:** `system_core.yaml` includes both `ota: - platform: http_request` and `ota: - platform: esphome` (`id: ota_esphome`), and extending `ota_esphome` with `encryption:` locks push-OTA down to `Encryption: required` using `api.encryption.key` alongside HTTPS pull-OTA. With `refresh: 0s` on the package, each build pulls the latest `main`. The boot log line `Latter v0.9.0 ready (core_rev …, reset: …)` shows which firmware core revision is running.
 - **Placement:** wireless updates need a good link. Keep docked devices at least 30 cm apart (neighbouring devices detune each other's antennas) and check the **Wi-Fi Signal** sensor: below about -70 dBm an update can slow to several minutes or stall. Update one device at a time.
 
 ## Recovery

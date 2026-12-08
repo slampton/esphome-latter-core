@@ -216,7 +216,7 @@ struct HostSurfaceFixture {
     ctx.cy = latter_ui::SCREEN_CY;
     ctx.now_ms = 25000U;
     ctx.friendly_name = "Host Verify Display";
-    ctx.fw_version = "3.0.0";
+    ctx.fw_version = "0.9.0";
     ctx.now.year = 2026;
     ctx.now.month = 11;
     ctx.now.day_of_month = 21;

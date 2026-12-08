@@ -592,7 +592,7 @@
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M1.047 19.011L7.016 9.448A0.969 0.969 0 0 1 8.663 10.476L5.908 14.89L12.724 14.89A2.28 2.28 0 0 1 14.659 18.377L13.621 20.039A0.969 0.969 0 0 1 11.974 19.011L13.012 17.349A0.339 0.339 0 0 0 12.724 16.831L4.697 16.831L2.694 20.039A0.969 0.969 0 0 1 1.047 19.011ZM22.953 4.989L16.984 14.552A0.969 0.969 0 0 1 15.337 13.524L18.092 9.11L11.276 9.11A2.28 2.28 0 0 1 9.341 5.623L10.379 3.961A0.969 0.969 0 0 1 12.026 4.989L10.988 6.651A0.339 0.339 0 0 0 11.276 7.169L19.303 7.169L21.306 3.961A0.969 0.969 0 0 1 22.953 4.989Z"/></svg>
     </div>
     <strong class="brand-title">Latter Web Installer</strong>
-    <span class="nav-badge">v3.0.0</span>
+    <span class="nav-badge">v0.9.0</span>
   </div>
   <div class="theme-icon-group" role="group" aria-label="Color Theme">
     <button type="button" class="theme-icon-btn" data-theme-btn="light" aria-label="Light Theme" aria-pressed="false">
@@ -610,14 +610,14 @@
 <main class="container">
   <div class="hero">
     <h1>Select Your Hardware</h1>
-    <p>Choose your Waveshare display below and connect it via USB-C to flash Latter OS directly from Chrome or Edge.</p>
+    <p>Choose your Waveshare display below and connect it via USB-C to flash Latter OS directly from your browser.</p>
   </div>
 
   <div class="device-grid" id="device-grid"></div>
 
   <div class="installer-panel">
     <div class="installer-meta">
-      <h2 id="sel-title">Pocket Assistant — 1.75" Round AMOLED Handheld (466×466)</h2>
+      <h2 id="sel-title">Desk Assistant — 4.0" Stationary HD Panel (720×720)</h2>
       <p id="sel-desc"></p>
       <div class="rev-panel" id="rev-panel" hidden>
         <fieldset class="rev-fieldset">
@@ -635,15 +635,15 @@
         </details>
       </div>
     </div>
-    <esp-web-install-button id="install-btn" manifest="manifests/pocket-assistant.json">
-      <button slot="activate" type="button" class="btn-install" id="install-btn-label">Connect &amp; Install Pocket Assistant</button>
+    <esp-web-install-button id="install-btn" manifest="manifests/desk-assistant-rev1.json">
+      <button slot="activate" type="button" class="btn-install" id="install-btn-label">Connect &amp; Install Desk Assistant (rev1)</button>
     </esp-web-install-button>
   </div>
 
   <div class="steps-card">
     <h2>Onboarding Steps</h2>
     <ol>
-      <li>Click <strong>Connect &amp; Install</strong> above and select your board's USB serial port in Chrome or Edge.</li>
+      <li>Click <strong>Connect &amp; Install</strong> above and select your board's USB serial port in your browser (requires a desktop browser with Web Serial support).</li>
       <li>Once flashing completes, configure Wi-Fi directly in the browser dialog (Improv Serial over the same USB cable).</li>
       <li>Add the discovered ESPHome device in Home Assistant—each unit gets a unique <code>&lt;name&gt;-&lt;mac6&gt;</code> hostname so multiple identical Devices onboard cleanly side-by-side (leave <em>Allow the device to perform Home Assistant actions</em> off)—then install <a href="https://github.com/slampton/ha-latter" target="_blank" rel="noopener">Latter (<code>ha-latter</code>)</a> via the Home Assistant Marketplace and accept <strong>Discovered: Latter</strong>.</li>
       <li>Prefer compiling in <strong>ESPHome Device Builder</strong>? Browse the turnkey YAML configs in <a href="https://github.com/slampton/esphome-latter-core/tree/main/devices" target="_blank" rel="noopener"><code>esphome-latter-core/devices/</code></a>.</li>
@@ -658,42 +658,6 @@
 
 <script>
 const DEVICES = [
-  {
-    slug: "pocket-assistant",
-    title: "Pocket Assistant",
-    chip: "ESP32-S3",
-    subtitle: "1.75\" Round AMOLED Handheld (466×466)",
-    hardware: "Waveshare ESP32-S3-Touch-AMOLED-1.75C",
-    buyUrl: "https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm?&aff_id=140049",
-    manifest: "manifests/pocket-assistant.json"
-  },
-  {
-    slug: "mobile-assistant",
-    title: "Mobile Assistant",
-    chip: "ESP32-S3",
-    subtitle: "2.16\" Square AMOLED Handheld (480×480)",
-    hardware: "Waveshare ESP32-S3-Touch-AMOLED-2.16 (SKU 33969)",
-    buyUrl: "https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm?&aff_id=140049",
-    manifest: "manifests/mobile-assistant.json"
-  },
-  {
-    slug: "wrist-assist",
-    title: "Wrist Assist",
-    chip: "ESP32-S3",
-    subtitle: "2.06\" Rectangular Smartwatch (410×502)",
-    hardware: "Waveshare ESP32-S3-Touch-AMOLED-2.06",
-    buyUrl: "https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm?&aff_id=140049",
-    manifest: "manifests/wrist-assist.json"
-  },
-  {
-    slug: "remote-assistant",
-    title: "Remote Assistant",
-    chip: "ESP32-P4 + C6",
-    subtitle: "3.5\" Widescreen Handheld (320×480)",
-    hardware: "Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 (SKU 33360)",
-    buyUrl: "https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.5.htm?&aff_id=140049",
-    manifest: "manifests/remote-assistant.json"
-  },
   {
     slug: "desk-assistant",
     title: "Desk Assistant",
@@ -717,10 +681,46 @@ const DEVICES = [
         manifest: "manifests/desk-assistant-rev3.json"
       }
     ]
+  },
+  {
+    slug: "remote-assistant",
+    title: "Remote Assistant",
+    chip: "ESP32-P4 + C6",
+    subtitle: "3.5\" Widescreen Handheld (320×480)",
+    hardware: "Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 (SKU 33360)",
+    buyUrl: "https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.5.htm?&aff_id=140049",
+    manifest: "manifests/remote-assistant.json"
+  },
+  {
+    slug: "mobile-assistant",
+    title: "Mobile Assistant",
+    chip: "ESP32-S3",
+    subtitle: "2.16\" Square AMOLED Handheld (480×480)",
+    hardware: "Waveshare ESP32-S3-Touch-AMOLED-2.16 (SKU 33969)",
+    buyUrl: "https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm?&aff_id=140049",
+    manifest: "manifests/mobile-assistant.json"
+  },
+  {
+    slug: "pocket-assistant",
+    title: "Pocket Assistant",
+    chip: "ESP32-S3",
+    subtitle: "1.75\" Round AMOLED Handheld (466×466)",
+    hardware: "Waveshare ESP32-S3-Touch-AMOLED-1.75C",
+    buyUrl: "https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm?&aff_id=140049",
+    manifest: "manifests/pocket-assistant.json"
+  },
+  {
+    slug: "wrist-assist",
+    title: "Wrist Assist",
+    chip: "ESP32-S3",
+    subtitle: "2.06\" Rectangular Smartwatch (410×502)",
+    hardware: "Waveshare ESP32-S3-Touch-AMOLED-2.06",
+    buyUrl: "https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm?&aff_id=140049",
+    manifest: "manifests/wrist-assist.json"
   }
 ];
 
-let SELECTED_SLUG = "pocket-assistant";
+let SELECTED_SLUG = "desk-assistant";
 let THEME_PREF = localStorage.getItem("latter_installer_theme") || "auto";
 const sysDark = window.matchMedia("(prefers-color-scheme: dark)");
 sysDark.addEventListener("change", () => {

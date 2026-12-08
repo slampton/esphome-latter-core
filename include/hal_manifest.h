@@ -132,7 +132,7 @@ inline std::string build_hardware_manifest_json() {
   char buf[1024];
   const int len = std::snprintf(
       buf, sizeof(buf),
-      "{\"v\":2,\"contract\":%d,\"fw\":\"3.0.0\",\"board\":\"%s\",\"boot_id\":%lu,"
+      "{\"v\":2,\"contract\":%d,\"fw\":\"0.9.0\",\"board\":\"%s\",\"boot_id\":%lu,"
       "\"w\":%d,\"h\":%d,\"shape\":\"%s\",\"ppi\":%d,\"corner_r\":%d,\"art_edge\":%d,"
       "\"display\":%d,\"touch\":%d,\"audio\":%s,\"mic\":%d,\"spk\":%d,"
       "\"imu\":%d,\"battery\":%d,\"has_rtc\":%d,\"stationary\":%d,\"wearable\":%d,"

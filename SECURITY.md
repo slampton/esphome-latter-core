@@ -6,8 +6,8 @@ Latter follows a lockstep release cadence across [`esphome-latter-core`](https:/
 
 | Version | Supported |
 | :--- | :--- |
-| `3.0.x` (latest release & `main`) | Yes |
-| `< 3.0.0` | No |
+| `0.9.x` (latest release & `main`) | Yes |
+| `< 0.9.0` | No |
 
 ## Reporting a Vulnerability
 
