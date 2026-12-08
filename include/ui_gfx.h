@@ -337,6 +337,25 @@ inline void draw_glow_line(DisplayT &it, int x0, int y0, int x1, int y1,
 template <typename DisplayT>
 inline void fast_filled_flat_side_triangle(DisplayT &it, int x1, int y1, int x2, int y2, int x3, int y3,
                                            UiColor c) {
+  uint16_t *const fb = active_frame_buf16();
+  const uint16_t px = (fb != nullptr) ? encode_hw_rgb565(c) : 0U;
+  const int cy0 = clip_y0();
+  const int cy1 = clip_y1();
+  auto draw_span = [&](int x_a, int x_b, int y) noexcept {
+    if (y < cy0 || y > cy1) return;
+    int lx = (x_a <= x_b) ? x_a : x_b;
+    int rx = (x_a <= x_b) ? x_b : x_a;
+    if (fb != nullptr) {
+      if (lx < 0) lx = 0;
+      if (rx >= SCREEN_W) rx = SCREEN_W - 1;
+      if (lx <= rx) {
+        fill_hw16_span(fb + static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(lx), rx - lx + 1, px);
+      }
+    } else {
+      fast_hline(it, lx, y, rx - lx + 1, c);
+    }
+  };
+
   int s1_x = x1, s1_y = y1;
   bool s1_swap = false;
   int s1_dx = std::abs(x2 - x1), s1_dy = std::abs(y2 - y1);
@@ -360,11 +379,7 @@ inline void fast_filled_flat_side_triangle(DisplayT &it, int x1, int y1, int x2,
   int s2_err = 2 * s2_dy - s2_dx;
 
   for (int i = 0; i <= s1_dx; i++) {
-    if (s1_x <= s2_x) {
-      fast_hline(it, s1_x, s1_y, s2_x - s1_x + 1, c);
-    } else {
-      fast_hline(it, s2_x, s2_y, s1_x - s2_x + 1, c);
-    }
+    draw_span(s1_x, s2_x, s1_y);
     while (s1_err >= 0) {
       if (s1_swap) s1_x += s1_sx;
       else s1_y += s1_sy;

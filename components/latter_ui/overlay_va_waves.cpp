@@ -1,6 +1,7 @@
 #include "overlay_va_internal.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -9,6 +10,17 @@ namespace latter_ui::va_detail {
 using namespace latter_core;
 
 namespace {
+
+// Flash .rodata reciprocal LUT for Mirage overlapping-lobe compression (w_sum in [1..768]).
+static constexpr std::array<uint16_t, 769> kMirageRecipQ16 = []() constexpr {
+  std::array<uint16_t, 769> lut{};
+  lut[0] = 0U;
+  lut[1] = 65535U;
+  for (uint32_t s = 2U; s <= 768U; ++s) {
+    lut[s] = static_cast<uint16_t>(((1U << 16) + (s >> 1)) / s);
+  }
+  return lut;
+}();
 
 constexpr int kRimDiv =
     (SCREEN_MIN_DIM >= 600 && (SCREEN_W % 4 == 0) && (SCREEN_H % 4 == 0))
@@ -24,13 +36,14 @@ struct RimCell {
 };
 
 struct VaWaveBuffers {
-  float *col_f = nullptr;        // SCREEN_W * 10 floats (shared column scratch for Filament/Mirage/Ridge)
-  uint8_t *col_u8 = nullptr;     // SCREEN_W bytes (active mask)
-  float *gauss_fil = nullptr;    // 256-entry Filament Gaussian LUT
-  float *mirage_lobe = nullptr;  // 128-entry Mirage lobe LUT
-  RimCell *rim_cells = nullptr;  // kRimW * kRimH cached HAL perimeter SDF geometry
-  int16_t *rim_skip_lo = nullptr; // kRimH interior void span start (-1 if none)
-  int16_t *rim_skip_hi = nullptr; // kRimH interior void span end (-1 if none)
+  int16_t *col_i16 = nullptr;        // SCREEN_W * 8 int16_t shared column scratch (Filament/Mirage/Ridge)
+  uint32_t *col_u32 = nullptr;       // SCREEN_W * 6 uint32_t Q16 reciprocals & packed crest colors
+  uint8_t *col_u8 = nullptr;         // SCREEN_W * 5 bytes (Filament z_q8)
+  uint8_t *gauss_fil_u8 = nullptr;   // 256-entry integer Filament Gaussian LUT (0..255)
+  uint8_t *mirage_lobe_u8 = nullptr; // 128-entry integer Mirage lobe LUT (0..255)
+  RimCell *rim_cells = nullptr;      // kRimW * kRimH cached HAL perimeter SDF geometry
+  int16_t *rim_skip_lo = nullptr;    // kRimH interior void span start (-1 if none)
+  int16_t *rim_skip_hi = nullptr;    // kRimH interior void span end (-1 if none)
   uint16_t *rim_sprite_hw = nullptr; // 64-byte-aligned kRimW * kRimH hardware RGB565
   uint8_t *rim_fall_lut = nullptr;   // 256-entry velvety (1 - u)^1.85 falloff LUT
 };
@@ -48,10 +61,11 @@ void va_waves_cache_drop() noexcept {
       ptr = nullptr;
     }
   };
-  release(bufs.col_f);
+  release(bufs.col_i16);
+  release(bufs.col_u32);
   release(bufs.col_u8);
-  release(bufs.gauss_fil);
-  release(bufs.mirage_lobe);
+  release(bufs.gauss_fil_u8);
+  release(bufs.mirage_lobe_u8);
   release(bufs.rim_cells);
   release(bufs.rim_skip_lo);
   release(bufs.rim_skip_hi);
@@ -67,28 +81,34 @@ struct VaWavesPsramEvictorRegistrar {
 const VaWavesPsramEvictorRegistrar kVaWavesPsramEvictorRegistrar{};
 
 bool ensure_va_wave_buffers(VaWaveBuffers &bufs) noexcept {
-  if (bufs.col_f == nullptr) {
-    bufs.col_f = static_cast<float *>(ui_psram_calloc(static_cast<size_t>(SCREEN_W) * 10U, sizeof(float)));
-    if (bufs.col_f == nullptr) return false;
+  if (bufs.col_i16 == nullptr) {
+    bufs.col_i16 = static_cast<int16_t *>(ui_psram_calloc(static_cast<size_t>(SCREEN_W) * 8U, sizeof(int16_t)));
+    if (bufs.col_i16 == nullptr) return false;
+  }
+  if (bufs.col_u32 == nullptr) {
+    bufs.col_u32 = static_cast<uint32_t *>(ui_psram_calloc(static_cast<size_t>(SCREEN_W) * 6U, sizeof(uint32_t)));
+    if (bufs.col_u32 == nullptr) return false;
   }
   if (bufs.col_u8 == nullptr) {
-    bufs.col_u8 = static_cast<uint8_t *>(ui_psram_calloc(static_cast<size_t>(SCREEN_W), sizeof(uint8_t)));
+    bufs.col_u8 = static_cast<uint8_t *>(ui_psram_calloc(static_cast<size_t>(SCREEN_W) * 5U, sizeof(uint8_t)));
     if (bufs.col_u8 == nullptr) return false;
   }
-  if (bufs.gauss_fil == nullptr) {
-    bufs.gauss_fil = static_cast<float *>(ui_psram_calloc(256U, sizeof(float)));
-    if (bufs.gauss_fil == nullptr) return false;
+  if (bufs.gauss_fil_u8 == nullptr) {
+    bufs.gauss_fil_u8 = static_cast<uint8_t *>(ui_psram_calloc(256U, sizeof(uint8_t)));
+    if (bufs.gauss_fil_u8 == nullptr) return false;
     for (int i = 0; i < 256; ++i) {
       const float d = static_cast<float>(i) * (1.0f / 255.0f);
-      bufs.gauss_fil[i] = std::exp(-d * d * 9.5f) * 0.72f + std::exp(-d * d * 2.6f) * 0.28f;
+      const float g = std::exp(-d * d * 9.5f) * 0.72f + std::exp(-d * d * 2.6f) * 0.28f;
+      bufs.gauss_fil_u8[i] = static_cast<uint8_t>(std::clamp(static_cast<int>(g * 255.0f + 0.5f), 0, 255));
     }
   }
-  if (bufs.mirage_lobe == nullptr) {
-    bufs.mirage_lobe = static_cast<float *>(ui_psram_calloc(128U, sizeof(float)));
-    if (bufs.mirage_lobe == nullptr) return false;
+  if (bufs.mirage_lobe_u8 == nullptr) {
+    bufs.mirage_lobe_u8 = static_cast<uint8_t *>(ui_psram_calloc(128U, sizeof(uint8_t)));
+    if (bufs.mirage_lobe_u8 == nullptr) return false;
     for (int i = 0; i < 128; ++i) {
       const float u = static_cast<float>(i) * (1.0f / 127.0f);
-      bufs.mirage_lobe[i] = std::exp(-u * u * 3.8f);
+      const float lv = std::exp(-u * u * 3.8f);
+      bufs.mirage_lobe_u8[i] = static_cast<uint8_t>(std::clamp(static_cast<int>(lv * 255.0f + 0.5f), 0, 255));
     }
   }
   return true;
@@ -349,26 +369,33 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
     str_cols[k] = map_panel_color(lerp_color(c_lvt, kSpkCols[k], w_speak));
   }
 
-  float *const col_y = bufs.col_f;
-  float *const col_z = bufs.col_f + static_cast<size_t>(SCREEN_W) * 5U;
-  uint8_t *const col_act = bufs.col_u8;
-  std::memset(col_act, 0, static_cast<size_t>(SCREEN_W));
+  int16_t *const col_y_q4 = bufs.col_i16;
+  int16_t *const col_min_y = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 5U;
+  int16_t *const col_max_y = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 6U;
+  uint8_t *const col_z_q8 = bufs.col_u8;
 
   const float glow_r = std::fmax(5.5f, static_cast<float>(SCREEN_MIN_DIM) * 0.036f);
-  const float inv_glow_r = 1.0f / glow_r;
+  const int glow_r_i = static_cast<int>(std::ceil(glow_r));
+  const int glow_r_q4 = std::max(16, static_cast<int>(glow_r * 16.0f + 0.5f));
+  const uint32_t inv_glow_q16 = (255U << 16) / static_cast<uint32_t>(glow_r_q4);
   const float kx_helix = (2.0f * PI_F) * (1.5f + 1.35f * (aspect - 0.65f));
   static constexpr float kSpkModes[5] = {1.0f, 2.0f, 3.0f, 2.0f, 4.0f};
   static constexpr float kSpkPhases[5] = {0.0f, 1.1f, 2.3f, 3.7f, 0.6f};
 
   int global_min_y = SCREEN_H;
-  int global_max_y = 0;
+  int global_max_y = -1;
 
   for (int x = x_start; x <= x_end; ++x) {
     const float u = static_cast<float>(x - x_start) / span_w;
     const float env = fast_sin(PI_F * u);
-    if (env <= 0.002f) continue;
-    col_act[x] = 1U;
+    if (env <= 0.002f) {
+      col_min_y[x] = static_cast<int16_t>(SCREEN_H);
+      col_max_y[x] = -1;
+      continue;
+    }
     const float env_pin = std::pow(env, 0.85f);
+    int cmin = SCREEN_H;
+    int cmax = -1;
 
     for (int k = 0; k < 5; ++k) {
       const float fk = static_cast<float>(k - 2);
@@ -391,57 +418,60 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float py = cyf + (y_idle * w_idle + y_vad * w_vad + y_think * w_think + y_speak * w_speak);
       const float zb = (1.0f - w_think) + z_think * w_think;
       const size_t idx = static_cast<size_t>(x) * 5U + static_cast<size_t>(k);
-      col_y[idx] = py;
-      col_z[idx] = zb;
-      const int lo = static_cast<int>(std::floor(py - glow_r));
-      const int hi = static_cast<int>(std::ceil(py + glow_r));
-      if (lo < global_min_y) global_min_y = lo;
-      if (hi > global_max_y) global_max_y = hi;
+      col_y_q4[idx] = static_cast<int16_t>(std::clamp(static_cast<int>(py * 16.0f + 0.5f), -16000, 32000));
+      col_z_q8[idx] = static_cast<uint8_t>(std::clamp(static_cast<int>(zb * 255.0f + 0.5f), 0, 255));
+      const int py_i = static_cast<int>(py + 0.5f);
+      if (py_i - glow_r_i < cmin) cmin = py_i - glow_r_i;
+      if (py_i + glow_r_i > cmax) cmax = py_i + glow_r_i;
     }
+    col_min_y[x] = static_cast<int16_t>(cmin);
+    col_max_y[x] = static_cast<int16_t>(cmax);
+    if (cmin < global_min_y) global_min_y = cmin;
+    if (cmax > global_max_y) global_max_y = cmax;
   }
 
   const int y0 = std::max(std::max(margin, clip_y0()), global_min_y);
   const int y1 = std::min(std::min(SCREEN_H - 1 - margin, clip_y1()), global_max_y);
-  const float *const gauss = bufs.gauss_fil;
+  const uint8_t *const gauss_u8 = bufs.gauss_fil_u8;
   uint16_t *const fb = active_frame_buf16();
 
   for (int py = y0; py <= y1; ++py) {
     const int xin = bezel_x_inset_for(py, SCREEN_W, SCREEN_H, LATTER_CORNER_R, is_round, margin);
     const int rx0 = std::max(x_start, xin);
     const int rx1 = std::min(x_end, SCREEN_W - 1 - xin);
-    const float pyf = static_cast<float>(py);
+    const int py_q4 = py << 4;
     uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
     const uint8_t *const b_row = kBayer4[py & 3];
 
     for (int x = rx0; x <= rx1; ++x) {
-      if (col_act[x] == 0U) continue;
+      if (py < static_cast<int>(col_min_y[x]) || py > static_cast<int>(col_max_y[x])) continue;
       const size_t base = static_cast<size_t>(x) * 5U;
-      float r = 0.0f, g = 0.0f, b = 0.0f, energy = 0.0f;
+      uint32_t r_q8 = 0U, g_q8 = 0U, b_q8 = 0U, energy_q8 = 0U;
       for (int k = 0; k < 5; ++k) {
-        const float dist = std::fabs(pyf - col_y[base + static_cast<size_t>(k)]);
-        if (dist >= glow_r) continue;
-        const int lut_i = std::min(255, static_cast<int>(dist * inv_glow_r * 255.0f));
-        const float wt = gauss[lut_i] * col_z[base + static_cast<size_t>(k)];
+        const int dist_q4 = std::abs(py_q4 - static_cast<int>(col_y_q4[base + static_cast<size_t>(k)]));
+        if (dist_q4 >= glow_r_q4) continue;
+        const uint32_t lut_i = std::min<uint32_t>(255U, (static_cast<uint32_t>(dist_q4) * inv_glow_q16) >> 16);
+        const uint32_t wt = (static_cast<uint32_t>(gauss_u8[lut_i]) *
+                             static_cast<uint32_t>(col_z_q8[base + static_cast<size_t>(k)])) >> 8;
         const UiColor &c = str_cols[k];
-        r += static_cast<float>(c.r) * wt;
-        g += static_cast<float>(c.g) * wt;
-        b += static_cast<float>(c.b) * wt;
-        energy += wt;
+        r_q8 += static_cast<uint32_t>(c.r) * wt;
+        g_q8 += static_cast<uint32_t>(c.g) * wt;
+        b_q8 += static_cast<uint32_t>(c.b) * wt;
+        energy_q8 += wt;
       }
-      if (r > 4.0f || g > 4.0f || b > 4.0f) {
-        if (energy > 0.92f) {
-          const float caustic = (energy - 0.92f) * 155.0f;
-          r += caustic;
-          g += caustic * 0.98f;
-          b += caustic * 0.94f;
+      if ((r_q8 | g_q8 | b_q8) > 1024U) {
+        if (energy_q8 > 235U) {
+          const uint32_t caust = (energy_q8 - 235U) * 155U;
+          r_q8 += caust;
+          g_q8 += (caust * 251U) >> 8;
+          b_q8 += (caust * 241U) >> 8;
         }
-        const uint32_t r88 = static_cast<uint32_t>(std::fmin(255.0f, r) * 256.0f);
-        const uint32_t g88 = static_cast<uint32_t>(std::fmin(255.0f, g) * 256.0f);
-        const uint32_t b88 = static_cast<uint32_t>(std::fmin(255.0f, b) * 256.0f);
         if (row != nullptr) {
-          row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r88, g88, b88, b_row[x & 3]));
+          row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r_q8, g_q8, b_q8, b_row[x & 3]));
         } else {
-          fast_pixel(it, x, py, UiColor{static_cast<uint8_t>(r88 >> 8), static_cast<uint8_t>(g88 >> 8), static_cast<uint8_t>(b88 >> 8)});
+          fast_pixel(it, x, py, UiColor{static_cast<uint8_t>(std::min<uint32_t>(255U, r_q8 >> 8)),
+                                        static_cast<uint8_t>(std::min<uint32_t>(255U, g_q8 >> 8)),
+                                        static_cast<uint8_t>(std::min<uint32_t>(255U, b_q8 >> 8))});
         }
       }
     }
@@ -484,17 +514,22 @@ void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc) {
                                                      UiColor(255, 244, 232), w_speak));
   const UiColor c_mid3 = lerp_color(c_mid, c_spine, 0.45f);
 
-  float *const h1_arr = bufs.col_f;
-  float *const h2_arr = bufs.col_f + static_cast<size_t>(SCREEN_W);
-  float *const h3_arr = bufs.col_f + static_cast<size_t>(SCREEN_W) * 2U;
-  float *const sp_arr = bufs.col_f + static_cast<size_t>(SCREEN_W) * 3U;
-  float *const sol_arr = bufs.col_f + static_cast<size_t>(SCREEN_W) * 4U;
+  int16_t *const h1_i = bufs.col_i16;
+  int16_t *const h2_i = bufs.col_i16 + static_cast<size_t>(SCREEN_W);
+  int16_t *const h3_i = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 2U;
+  int16_t *const sp_i = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 3U;
+  int16_t *const max_h_i = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 4U;
+  int16_t *const sol_boost_q8 = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 5U;
+  uint32_t *const inv_h1_q16 = bufs.col_u32;
+  uint32_t *const inv_h2_q16 = bufs.col_u32 + static_cast<size_t>(SCREEN_W);
+  uint32_t *const inv_h3_q16 = bufs.col_u32 + static_cast<size_t>(SCREEN_W) * 2U;
+  uint32_t *const inv_sp_q16 = bufs.col_u32 + static_cast<size_t>(SCREEN_W) * 3U;
 
   const float soliton_u = 0.5f + 0.39f * fast_sin(wp.p_think_sweep * 0.92f);
   const float inv_sol_w = std::sqrt(aspect) / 0.13f;
   const float ribbon_open = std::clamp(1.0f - w_think * 0.88f, 0.08f, 1.0f);
 
-  float max_half = 4.0f;
+  int max_dy = 4;
   for (int x = x_start; x <= x_end; ++x) {
     const float u = static_cast<float>(x - x_start) / span_w;
     const float sin_u = std::fmax(0.0f, fast_sin(PI_F * u));
@@ -507,87 +542,132 @@ void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc) {
 
     const float du = (u - soliton_u) * inv_sol_w;
     const float sol = std::exp(-du * du * 2.2f) * w_think * std::pow(sin_u, 0.4f);
-    sol_arr[x] = sol;
 
     const float h1 = amp * (0.55f + 0.55f * w1) + sol * (0.16f * hf);
     const float h2 = amp * (0.45f + 0.55f * w2) * (0.72f + 0.35f * w_vad + 0.25f * w_speak) + sol * (0.11f * hf);
     const float h3 = amp * (0.35f + 0.65f * w3) * (0.55f + 0.45f * w_speak) + sol * (0.06f * hf);
     const float sp = std::fmax(1.2f, (1.8f + 1.2f * w_vad + 1.6f * w_speak * syl + 3.2f * sol) * (hf * (1.0f / 240.0f))) * std::sqrt(sin_u);
 
-    h1_arr[x] = h1;
-    h2_arr[x] = h2;
-    h3_arr[x] = h3;
-    sp_arr[x] = sp;
-    const float lm = std::fmax(std::fmax(h1, h2), std::fmax(h3, sp + 2.0f));
-    if (lm > max_half) max_half = lm;
+    const int i1 = static_cast<int>(h1 + 0.5f);
+    const int i2 = static_cast<int>(h2 + 0.5f);
+    const int i3 = static_cast<int>(h3 + 0.5f);
+    const int isp = static_cast<int>(sp + 1.5f);
+    const int lm = std::max({i1, i2, i3, isp});
+
+    h1_i[x] = static_cast<int16_t>(i1);
+    h2_i[x] = static_cast<int16_t>(i2);
+    h3_i[x] = static_cast<int16_t>(i3);
+    sp_i[x] = static_cast<int16_t>(isp);
+    max_h_i[x] = static_cast<int16_t>(lm);
+    sol_boost_q8[x] = static_cast<int16_t>(
+        std::clamp(static_cast<int>((0.78f + 0.32f * sol + 0.22f * w_vad) * 256.0f + 0.5f), 0, 256));
+    inv_h1_q16[x] = (i1 > 0) ? ((127U << 16) / static_cast<uint32_t>(i1)) : 0U;
+    inv_h2_q16[x] = (i2 > 0) ? ((127U << 16) / static_cast<uint32_t>(i2)) : 0U;
+    inv_h3_q16[x] = (i3 > 0) ? ((127U << 16) / static_cast<uint32_t>(i3)) : 0U;
+    inv_sp_q16[x] = static_cast<uint32_t>(static_cast<float>(256U << 16) / std::fmax(0.8f, sp + 1.2f));
+    if (lm > max_dy) max_dy = lm;
   }
 
-  const int y0 = std::max(std::max(margin, clip_y0()), static_cast<int>(std::floor(cyf - max_half - 2.0f)));
-  const int y1 = std::min(std::min(SCREEN_H - 1 - margin, clip_y1()), static_cast<int>(std::ceil(cyf + max_half + 2.0f)));
-  const float *const lobe = bufs.mirage_lobe;
+  (void)cyf;
+  const int cy_i = vc.cy;
+  const int lo_clip = std::max(margin, clip_y0());
+  const int hi_clip = std::min(SCREEN_H - 1 - margin, clip_y1());
+  const uint8_t *const lobe_u8 = bufs.mirage_lobe_u8;
   uint16_t *const fb = active_frame_buf16();
 
-  for (int py = y0; py <= y1; ++py) {
-    const int xin = bezel_x_inset_for(py, SCREEN_W, SCREEN_H, LATTER_CORNER_R, is_round, margin);
-    const int rx0 = std::max(x_start, xin);
-    const int rx1 = std::min(x_end, SCREEN_W - 1 - xin);
-    const float dy = std::fabs(static_cast<float>(py) - cyf);
-    uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
-    const uint8_t *const b_row = kBayer4[py & 3];
+  // Exact vertical symmetry around cy: compute each (dy, x) once and emit both cy - dy and cy + dy.
+  for (int dy = 0; dy <= max_dy; ++dy) {
+    const int py_top = cy_i - dy;
+    const int py_bot = cy_i + dy;
+    const bool draw_top = (py_top >= lo_clip && py_top <= hi_clip);
+    const bool draw_bot = (dy > 0 && py_bot >= lo_clip && py_bot <= hi_clip);
+    if (!draw_top && !draw_bot) continue;
+
+    const int xin_t = draw_top ? bezel_x_inset_for(py_top, SCREEN_W, SCREEN_H, LATTER_CORNER_R, is_round, margin) : SCREEN_W;
+    const int xin_b = draw_bot ? bezel_x_inset_for(py_bot, SCREEN_W, SCREEN_H, LATTER_CORNER_R, is_round, margin) : SCREEN_W;
+    const int rx0_t = std::max(x_start, xin_t);
+    const int rx1_t = std::min(x_end, SCREEN_W - 1 - xin_t);
+    const int rx0_b = std::max(x_start, xin_b);
+    const int rx1_b = std::min(x_end, SCREEN_W - 1 - xin_b);
+    const int rx0 = draw_top ? (draw_bot ? std::min(rx0_t, rx0_b) : rx0_t) : rx0_b;
+    const int rx1 = draw_top ? (draw_bot ? std::max(rx1_t, rx1_b) : rx1_t) : rx1_b;
+    if (rx0 > rx1) continue;
+
+    uint16_t *const row_t = (fb != nullptr && draw_top) ? (fb + static_cast<size_t>(py_top) * SCREEN_W) : nullptr;
+    uint16_t *const row_b = (fb != nullptr && draw_bot) ? (fb + static_cast<size_t>(py_bot) * SCREEN_W) : nullptr;
+    const uint8_t *const b_row_t = kBayer4[py_top & 3];
+    const uint8_t *const b_row_b = kBayer4[py_bot & 3];
 
     for (int x = rx0; x <= rx1; ++x) {
-      const float h1 = h1_arr[x], h2 = h2_arr[x], h3 = h3_arr[x], sp = sp_arr[x];
-      if (dy > h1 && dy > h2 && dy > h3 && dy > sp + 1.5f) continue;
+      if (dy > static_cast<int>(max_h_i[x])) continue;
 
-      float r = 0.0f, g = 0.0f, b = 0.0f, w_sum = 0.0f, w_max = 0.0f;
-      if (h1 > 0.5f && dy <= h1) {
-        const float wt = lobe[std::min(127, static_cast<int>((dy / h1) * 127.0f))] * 0.85f;
-        r += static_cast<float>(c_outer.r) * wt;
-        g += static_cast<float>(c_outer.g) * wt;
-        b += static_cast<float>(c_outer.b) * wt;
+      uint32_t r_q8 = 0U, g_q8 = 0U, b_q8 = 0U, w_sum = 0U, w_max = 0U;
+      if (dy <= static_cast<int>(h1_i[x]) && h1_i[x] > 0) {
+        const uint32_t li = std::min<uint32_t>(127U, (static_cast<uint32_t>(dy) * inv_h1_q16[x]) >> 16);
+        const uint32_t wt = (static_cast<uint32_t>(lobe_u8[li]) * 218U) >> 8;
+        r_q8 += static_cast<uint32_t>(c_outer.r) * wt;
+        g_q8 += static_cast<uint32_t>(c_outer.g) * wt;
+        b_q8 += static_cast<uint32_t>(c_outer.b) * wt;
+        w_sum += wt;
+        w_max = wt;
+      }
+      if (dy <= static_cast<int>(h2_i[x]) && h2_i[x] > 0) {
+        const uint32_t li = std::min<uint32_t>(127U, (static_cast<uint32_t>(dy) * inv_h2_q16[x]) >> 16);
+        const uint32_t wt = (static_cast<uint32_t>(lobe_u8[li]) * 236U) >> 8;
+        r_q8 += static_cast<uint32_t>(c_mid.r) * wt;
+        g_q8 += static_cast<uint32_t>(c_mid.g) * wt;
+        b_q8 += static_cast<uint32_t>(c_mid.b) * wt;
         w_sum += wt;
         if (wt > w_max) w_max = wt;
       }
-      if (h2 > 0.5f && dy <= h2) {
-        const float wt = lobe[std::min(127, static_cast<int>((dy / h2) * 127.0f))] * 0.92f;
-        r += static_cast<float>(c_mid.r) * wt;
-        g += static_cast<float>(c_mid.g) * wt;
-        b += static_cast<float>(c_mid.b) * wt;
-        w_sum += wt;
-        if (wt > w_max) w_max = wt;
-      }
-      if (h3 > 0.5f && dy <= h3) {
-        const float wt = lobe[std::min(127, static_cast<int>((dy / h3) * 127.0f))] * 0.78f;
-        r += static_cast<float>(c_mid3.r) * wt;
-        g += static_cast<float>(c_mid3.g) * wt;
-        b += static_cast<float>(c_mid3.b) * wt;
+      if (dy <= static_cast<int>(h3_i[x]) && h3_i[x] > 0) {
+        const uint32_t li = std::min<uint32_t>(127U, (static_cast<uint32_t>(dy) * inv_h3_q16[x]) >> 16);
+        const uint32_t wt = (static_cast<uint32_t>(lobe_u8[li]) * 200U) >> 8;
+        r_q8 += static_cast<uint32_t>(c_mid3.r) * wt;
+        g_q8 += static_cast<uint32_t>(c_mid3.g) * wt;
+        b_q8 += static_cast<uint32_t>(c_mid3.b) * wt;
         w_sum += wt;
         if (wt > w_max) w_max = wt;
       }
 
-      if (w_sum > w_max && w_sum > 0.01f) {
-        const float sc = (w_max + (w_sum - w_max) * 0.28f) / w_sum;
-        r *= sc;
-        g *= sc;
-        b *= sc;
+      if (w_sum > w_max && w_sum > 2U) {
+        const uint32_t w_cl = std::min<uint32_t>(768U, w_sum);
+        const uint32_t w_target = w_max + (((w_sum - w_max) * 72U) >> 8);
+        const uint32_t sc_q8 = (w_target * static_cast<uint32_t>(kMirageRecipQ16[w_cl]) + 128U) >> 8;
+        r_q8 = (r_q8 * sc_q8) >> 8;
+        g_q8 = (g_q8 * sc_q8) >> 8;
+        b_q8 = (b_q8 * sc_q8) >> 8;
       }
 
-      if (dy <= sp + 1.5f) {
-        const float sw = std::clamp(1.0f - dy / std::fmax(0.8f, sp + 1.2f), 0.0f, 1.0f);
-        const float boost = std::clamp(sw * sw * (0.78f + 0.32f * sol_arr[x] + 0.22f * w_vad), 0.0f, 1.0f);
-        r = va_lerp(r, static_cast<float>(c_spine.r), boost);
-        g = va_lerp(g, static_cast<float>(c_spine.g), boost);
-        b = va_lerp(b, static_cast<float>(c_spine.b), boost);
+      if (dy <= static_cast<int>(sp_i[x])) {
+        const uint32_t u_sp = std::min<uint32_t>(256U, (static_cast<uint32_t>(dy) * inv_sp_q16[x]) >> 16);
+        const uint32_t sw = 256U - u_sp;
+        const uint32_t sw2 = (sw * sw) >> 8;
+        const uint32_t boost = std::min<uint32_t>(256U, (sw2 * static_cast<uint32_t>(sol_boost_q8[x])) >> 8);
+        const uint32_t inv_b = 256U - boost;
+        r_q8 = ((r_q8 * inv_b) >> 8) + static_cast<uint32_t>(c_spine.r) * boost;
+        g_q8 = ((g_q8 * inv_b) >> 8) + static_cast<uint32_t>(c_spine.g) * boost;
+        b_q8 = ((b_q8 * inv_b) >> 8) + static_cast<uint32_t>(c_spine.b) * boost;
       }
 
-      if (r > 3.0f || g > 3.0f || b > 3.0f) {
-        const uint32_t r88 = static_cast<uint32_t>(std::clamp(r, 0.0f, 255.0f) * 256.0f);
-        const uint32_t g88 = static_cast<uint32_t>(std::clamp(g, 0.0f, 255.0f) * 256.0f);
-        const uint32_t b88 = static_cast<uint32_t>(std::clamp(b, 0.0f, 255.0f) * 256.0f);
-        if (row != nullptr) {
-          row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r88, g88, b88, b_row[x & 3]));
-        } else {
-          fast_pixel(it, x, py, UiColor{static_cast<uint8_t>(r88 >> 8), static_cast<uint8_t>(g88 >> 8), static_cast<uint8_t>(b88 >> 8)});
+      if ((r_q8 | g_q8 | b_q8) > 768U) {
+        if (draw_top && x >= rx0_t && x <= rx1_t) {
+          if (row_t != nullptr) {
+            row_t[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r_q8, g_q8, b_q8, b_row_t[x & 3]));
+          } else {
+            fast_pixel(it, x, py_top, UiColor{static_cast<uint8_t>(std::min<uint32_t>(255U, r_q8 >> 8)),
+                                              static_cast<uint8_t>(std::min<uint32_t>(255U, g_q8 >> 8)),
+                                              static_cast<uint8_t>(std::min<uint32_t>(255U, b_q8 >> 8))});
+          }
+        }
+        if (draw_bot && x >= rx0_b && x <= rx1_b) {
+          if (row_b != nullptr) {
+            row_b[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r_q8, g_q8, b_q8, b_row_b[x & 3]));
+          } else {
+            fast_pixel(it, x, py_bot, UiColor{static_cast<uint8_t>(std::min<uint32_t>(255U, r_q8 >> 8)),
+                                              static_cast<uint8_t>(std::min<uint32_t>(255U, g_q8 >> 8)),
+                                              static_cast<uint8_t>(std::min<uint32_t>(255U, b_q8 >> 8))});
+          }
         }
       }
     }
@@ -636,21 +716,32 @@ void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc) {
   const float aspect = std::clamp(wf / std::fmax(1.0f, hf), 0.65f, 1.85f);
   const float peak_sc = 0.65f + 0.65f * aspect;
 
-  float *const up0 = bufs.col_f;
-  float *const up1 = bufs.col_f + static_cast<size_t>(SCREEN_W);
-  float *const up2 = bufs.col_f + static_cast<size_t>(SCREEN_W) * 2U;
-  float *const dn0 = bufs.col_f + static_cast<size_t>(SCREEN_W) * 3U;
-  float *const dn1 = bufs.col_f + static_cast<size_t>(SCREEN_W) * 4U;
-  float *const lit_arr = bufs.col_f + static_cast<size_t>(SCREEN_W) * 5U;
-  float *const crest_mix = bufs.col_f + static_cast<size_t>(SCREEN_W) * 6U;
+  int16_t *const up0_i = bufs.col_i16;
+  int16_t *const up1_i = bufs.col_i16 + static_cast<size_t>(SCREEN_W);
+  int16_t *const up2_i = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 2U;
+  int16_t *const dn0_i = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 3U;
+  int16_t *const dn1_i = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 4U;
+  int16_t *const lit_q8 = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 5U;
+  int16_t *const col_min_y = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 6U;
+  int16_t *const col_max_y = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 7U;
+  uint32_t *const inv_up0_q16 = bufs.col_u32;
+  uint32_t *const inv_up1_q16 = bufs.col_u32 + static_cast<size_t>(SCREEN_W);
+  uint32_t *const inv_up2_q16 = bufs.col_u32 + static_cast<size_t>(SCREEN_W) * 2U;
+  uint32_t *const inv_dn0_q16 = bufs.col_u32 + static_cast<size_t>(SCREEN_W) * 3U;
+  uint32_t *const inv_dn1_q16 = bufs.col_u32 + static_cast<size_t>(SCREEN_W) * 4U;
+  uint32_t *const col_crx = bufs.col_u32 + static_cast<size_t>(SCREEN_W) * 5U;
 
   // Approved Variant A (Trace Scan) Gaussian analysis window
   const float scan_u = 0.5f + 0.38f * fast_sin(wp.p_think_sweep * 0.85f);
   const float inv_scan_sig = std::sqrt(aspect) / 0.17f;
 
-  int min_y = static_cast<int>(std::floor(datum_y - 4.0f));
-  int max_y = static_cast<int>(std::ceil(datum_y + 4.0f));
+  const int datum_i = static_cast<int>(datum_y + 0.5f);
+  int min_y = datum_i - 4;
+  int max_y = datum_i + 4;
   const float live_w = std::fmax(0.0001f, 1.0f - w_think);
+  const uint32_t spk_q8 = static_cast<uint32_t>(std::clamp(static_cast<int>(w_speak * 256.0f + 0.5f), 0, 256));
+  const uint32_t spk_refl_q8 = (spk_q8 * 166U) >> 8;
+  const uint32_t spk_rc0_q8 = (spk_q8 * 141U) >> 8;
 
   for (int x = x_start; x <= x_end; ++x) {
     const float u = static_cast<float>(x - x_start) / span_w;
@@ -680,95 +771,157 @@ void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc) {
       t_crest = scan_w;
     }
 
-    up0[x] = datum_y - (h0_l * (1.0f - w_think) + h0_t * w_think);
-    up1[x] = datum_y - (h1_l * (1.0f - w_think) + h1_t * w_think);
-    up2[x] = datum_y - (h2_l * (1.0f - w_think) + h2_t * w_think);
-    lit_arr[x] = (1.0f - w_think) + t_lit * w_think;
-    crest_mix[x] = w_think * t_crest;
-
+    const int u0 = static_cast<int>(datum_y - (h0_l * (1.0f - w_think) + h0_t * w_think) + 0.5f);
+    const int u1 = static_cast<int>(datum_y - (h1_l * (1.0f - w_think) + h1_t * w_think) + 0.5f);
+    const int u2 = static_cast<int>(datum_y - (h2_l * (1.0f - w_think) + h2_t * w_think) + 0.5f);
     const float spk_refl = w_speak * env * (0.14f + 0.19f * syl) * hf;
-    dn0[x] = datum_y + spk_refl * s1;
-    dn1[x] = datum_y + spk_refl * 0.72f * s2;
+    const int d0 = static_cast<int>(datum_y + spk_refl * s1 + 0.5f);
+    const int d1 = static_cast<int>(datum_y + spk_refl * 0.72f * s2 + 0.5f);
 
-    const int lo = static_cast<int>(std::floor(std::fmin(up0[x], std::fmin(up1[x], up2[x])) - 2.0f));
-    const int hi = static_cast<int>(std::ceil(std::fmax(dn0[x], dn1[x]) + 2.0f));
+    up0_i[x] = static_cast<int16_t>(u0);
+    up1_i[x] = static_cast<int16_t>(u1);
+    up2_i[x] = static_cast<int16_t>(u2);
+    dn0_i[x] = static_cast<int16_t>(d0);
+    dn1_i[x] = static_cast<int16_t>(d1);
+    inv_up0_q16[x] = (datum_i - u0 > 1) ? ((256U << 16) / static_cast<uint32_t>(datum_i - u0)) : (256U << 16);
+    inv_up1_q16[x] = (datum_i - u1 > 1) ? ((256U << 16) / static_cast<uint32_t>(datum_i - u1)) : (256U << 16);
+    inv_up2_q16[x] = (datum_i - u2 > 1) ? ((256U << 16) / static_cast<uint32_t>(datum_i - u2)) : (256U << 16);
+    inv_dn0_q16[x] = (d0 - datum_i > 1) ? ((256U << 16) / static_cast<uint32_t>(d0 - datum_i)) : (256U << 16);
+    inv_dn1_q16[x] = (d1 - datum_i > 1) ? ((256U << 16) / static_cast<uint32_t>(d1 - datum_i)) : (256U << 16);
+
+    const float lit_f = (1.0f - w_think) + t_lit * w_think;
+    lit_q8[x] = static_cast<int16_t>(std::clamp(static_cast<int>(lit_f * 256.0f + 0.5f), 0, 320));
+    const float cmix = w_think * t_crest;
+    const UiColor crx = (cmix > 0.01f) ? lerp_color(c_crest, c_white_m, cmix) : c_crest;
+    col_crx[x] = (static_cast<uint32_t>(crx.r) << 16) | (static_cast<uint32_t>(crx.g) << 8) | static_cast<uint32_t>(crx.b);
+
+    const int lo = std::min({u0, u1, u2, datum_i - 1}) - 1;
+    const int hi = std::max({d0, d1, datum_i + 1}) + 1;
+    col_min_y[x] = static_cast<int16_t>(lo);
+    col_max_y[x] = static_cast<int16_t>(hi);
     if (lo < min_y) min_y = lo;
     if (hi > max_y) max_y = hi;
   }
 
   const int y0 = std::max(std::max(margin, clip_y0()), min_y);
   const int y1 = std::min(std::min(SCREEN_H - 1 - margin, clip_y1()), max_y);
-  const float crest_px = std::fmax(1.6f, hf * 0.0065f);
+  const int crest_i = std::max(2, static_cast<int>(std::fmax(1.6f, hf * 0.0065f) + 0.5f));
   uint16_t *const fb = active_frame_buf16();
 
   for (int py = y0; py <= y1; ++py) {
     const int xin = bezel_x_inset_for(py, SCREEN_W, SCREEN_H, LATTER_CORNER_R, is_round, margin);
     const int rx0 = std::max(x_start, xin);
     const int rx1 = std::min(x_end, SCREEN_W - 1 - xin);
-    const float pyf = static_cast<float>(py);
-    const bool on_datum = std::fabs(pyf - datum_y) <= 1.05f;
+    const bool on_datum = (std::abs(py - datum_i) <= 1);
     uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
     const uint8_t *const b_row = kBayer4[py & 3];
 
     for (int x = rx0; x <= rx1; ++x) {
+      if (!on_datum && (py < static_cast<int>(col_min_y[x]) || py > static_cast<int>(col_max_y[x]))) continue;
+
       bool has_col = false;
-      UiColor col{};
+      uint32_t r88 = 0U, g88 = 0U, b88 = 0U;
       if (on_datum) {
         has_col = true;
-        col = c_datum;
+        r88 = static_cast<uint32_t>(c_datum.r) << 8;
+        g88 = static_cast<uint32_t>(c_datum.g) << 8;
+        b88 = static_cast<uint32_t>(c_datum.b) << 8;
       }
-      if (pyf <= datum_y) {
-        const float lit = lit_arr[x];
-        const UiColor c_crx = (crest_mix[x] > 0.01f) ? lerp_color(c_crest, c_white_m, crest_mix[x]) : c_crest;
-        if (pyf >= up2[x] && up2[x] < datum_y - 1.5f) {
-          const float span = std::fmax(1.0f, datum_y - up2[x]);
-          const float d_top = pyf - up2[x];
-          col = (d_top <= crest_px)
-                    ? scale_color(c_crx, std::fmin(1.1f, 0.50f + 0.55f * lit))
-                    : scale_color(c_front_base, (1.0f - (d_top / span) * 0.85f) * lit);
+      if (py <= datum_i) {
+        const uint32_t lit = static_cast<uint32_t>(lit_q8[x]);
+        const int u2 = up2_i[x];
+        const int u1 = up1_i[x];
+        const int u0 = up0_i[x];
+        if (py >= u2 && u2 < datum_i - 1) {
+          const int d_top = py - u2;
+          if (d_top <= crest_i) {
+            const uint32_t k_q8 = std::min<uint32_t>(282U, 128U + ((lit * 141U) >> 8));
+            const uint32_t crx = col_crx[x];
+            r88 = ((crx >> 16) & 0xFFU) * k_q8;
+            g88 = ((crx >> 8) & 0xFFU) * k_q8;
+            b88 = (crx & 0xFFU) * k_q8;
+          } else {
+            const uint32_t frac_q8 = std::min<uint32_t>(256U, (static_cast<uint32_t>(d_top) * inv_up2_q16[x]) >> 16);
+            const uint32_t k_q8 = ((256U - ((frac_q8 * 218U) >> 8)) * lit) >> 8;
+            r88 = static_cast<uint32_t>(c_front_base.r) * k_q8;
+            g88 = static_cast<uint32_t>(c_front_base.g) * k_q8;
+            b88 = static_cast<uint32_t>(c_front_base.b) * k_q8;
+          }
           has_col = true;
-        } else if (pyf >= up1[x] && up1[x] < datum_y - 1.5f) {
-          const float span = std::fmax(1.0f, datum_y - up1[x]);
-          const float d_top = pyf - up1[x];
-          col = (d_top <= crest_px)
-                    ? scale_color(c_crx, std::fmin(1.0f, 0.40f + 0.42f * lit))
-                    : scale_color(c_mid_base, (1.0f - (d_top / span) * 0.88f) * lit);
+        } else if (py >= u1 && u1 < datum_i - 1) {
+          const int d_top = py - u1;
+          if (d_top <= crest_i) {
+            const uint32_t k_q8 = std::min<uint32_t>(256U, 102U + ((lit * 108U) >> 8));
+            const uint32_t crx = col_crx[x];
+            r88 = ((crx >> 16) & 0xFFU) * k_q8;
+            g88 = ((crx >> 8) & 0xFFU) * k_q8;
+            b88 = (crx & 0xFFU) * k_q8;
+          } else {
+            const uint32_t frac_q8 = std::min<uint32_t>(256U, (static_cast<uint32_t>(d_top) * inv_up1_q16[x]) >> 16);
+            const uint32_t k_q8 = ((256U - ((frac_q8 * 225U) >> 8)) * lit) >> 8;
+            r88 = static_cast<uint32_t>(c_mid_base.r) * k_q8;
+            g88 = static_cast<uint32_t>(c_mid_base.g) * k_q8;
+            b88 = static_cast<uint32_t>(c_mid_base.b) * k_q8;
+          }
           has_col = true;
-        } else if (pyf >= up0[x] && up0[x] < datum_y - 1.5f) {
-          const float span = std::fmax(1.0f, datum_y - up0[x]);
-          const float d_top = pyf - up0[x];
-          col = (d_top <= crest_px)
-                    ? scale_color(c_crx, std::fmin(0.85f, 0.28f + 0.30f * lit))
-                    : scale_color(c_back_base, (1.0f - (d_top / span) * 0.92f) * lit);
+        } else if (py >= u0 && u0 < datum_i - 1) {
+          const int d_top = py - u0;
+          if (d_top <= crest_i) {
+            const uint32_t k_q8 = std::min<uint32_t>(218U, 72U + ((lit * 77U) >> 8));
+            const uint32_t crx = col_crx[x];
+            r88 = ((crx >> 16) & 0xFFU) * k_q8;
+            g88 = ((crx >> 8) & 0xFFU) * k_q8;
+            b88 = (crx & 0xFFU) * k_q8;
+          } else {
+            const uint32_t frac_q8 = std::min<uint32_t>(256U, (static_cast<uint32_t>(d_top) * inv_up0_q16[x]) >> 16);
+            const uint32_t k_q8 = ((256U - ((frac_q8 * 236U) >> 8)) * lit) >> 8;
+            r88 = static_cast<uint32_t>(c_back_base.r) * k_q8;
+            g88 = static_cast<uint32_t>(c_back_base.g) * k_q8;
+            b88 = static_cast<uint32_t>(c_back_base.b) * k_q8;
+          }
           has_col = true;
         }
-      } else if (w_speak > 0.02f) {
-        if (pyf <= dn1[x] && dn1[x] > datum_y + 1.5f) {
-          const float span = std::fmax(1.0f, dn1[x] - datum_y);
-          const float d_bot = dn1[x] - pyf;
-          col = (d_bot <= crest_px)
-                    ? scale_color(c_refl_crest, w_speak)
-                    : scale_color(c_refl_fill, (1.0f - (d_bot / span) * 0.84f) * w_speak);
+      } else if (spk_q8 > 5U) {
+        const int d1 = dn1_i[x];
+        const int d0 = dn0_i[x];
+        if (py <= d1 && d1 > datum_i + 1) {
+          const int d_bot = d1 - py;
+          if (d_bot <= crest_i) {
+            r88 = static_cast<uint32_t>(c_refl_crest.r) * spk_q8;
+            g88 = static_cast<uint32_t>(c_refl_crest.g) * spk_q8;
+            b88 = static_cast<uint32_t>(c_refl_crest.b) * spk_q8;
+          } else {
+            const uint32_t frac_q8 = std::min<uint32_t>(256U, (static_cast<uint32_t>(d_bot) * inv_dn1_q16[x]) >> 16);
+            const uint32_t k_q8 = ((256U - ((frac_q8 * 215U) >> 8)) * spk_q8) >> 8;
+            r88 = static_cast<uint32_t>(c_refl_fill.r) * k_q8;
+            g88 = static_cast<uint32_t>(c_refl_fill.g) * k_q8;
+            b88 = static_cast<uint32_t>(c_refl_fill.b) * k_q8;
+          }
           has_col = true;
-        } else if (pyf <= dn0[x] && dn0[x] > datum_y + 1.5f) {
-          const float span = std::fmax(1.0f, dn0[x] - datum_y);
-          const float d_bot = dn0[x] - pyf;
-          col = (d_bot <= crest_px)
-                    ? scale_color(c_refl_crest, 0.55f * w_speak)
-                    : scale_color(c_refl_fill, (1.0f - (d_bot / span) * 0.90f) * 0.65f * w_speak);
+        } else if (py <= d0 && d0 > datum_i + 1) {
+          const int d_bot = d0 - py;
+          if (d_bot <= crest_i) {
+            r88 = static_cast<uint32_t>(c_refl_crest.r) * spk_rc0_q8;
+            g88 = static_cast<uint32_t>(c_refl_crest.g) * spk_rc0_q8;
+            b88 = static_cast<uint32_t>(c_refl_crest.b) * spk_rc0_q8;
+          } else {
+            const uint32_t frac_q8 = std::min<uint32_t>(256U, (static_cast<uint32_t>(d_bot) * inv_dn0_q16[x]) >> 16);
+            const uint32_t k_q8 = ((256U - ((frac_q8 * 230U) >> 8)) * spk_refl_q8) >> 8;
+            r88 = static_cast<uint32_t>(c_refl_fill.r) * k_q8;
+            g88 = static_cast<uint32_t>(c_refl_fill.g) * k_q8;
+            b88 = static_cast<uint32_t>(c_refl_fill.b) * k_q8;
+          }
           has_col = true;
         }
       }
 
       if (has_col) {
         if (row != nullptr) {
-          row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(
-              static_cast<uint32_t>(col.r) << 8,
-              static_cast<uint32_t>(col.g) << 8,
-              static_cast<uint32_t>(col.b) << 8,
-              b_row[x & 3]));
+          row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r88, g88, b88, b_row[x & 3]));
         } else {
-          fast_pixel(it, x, py, col);
+          fast_pixel(it, x, py, UiColor{static_cast<uint8_t>(std::min<uint32_t>(255U, r88 >> 8)),
+                                        static_cast<uint8_t>(std::min<uint32_t>(255U, g88 >> 8)),
+                                        static_cast<uint8_t>(std::min<uint32_t>(255U, b88 >> 8))});
         }
       }
     }

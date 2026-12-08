@@ -427,37 +427,47 @@ void render_va_bloom(Rgb565Surface &it, const VaRenderCtx &vc) {
   const float v_outer = voice_at_radius(t, 0.44f);
   const float breath = fast_sin(t * 2.4f);
 
-  // 1. Subsurface Deep Wine-Garnet Velvet Aura (Bayer4 dithered scanlines)
+  // 1. Subsurface Deep Wine-Garnet Velvet Aura (256-entry pre-mapped radial LUT, zero per-pixel float/map)
   {
     const int aura_r = static_cast<int>(min_dim * (0.34f + 0.06f * vc.smooth_vad + 0.05f * vc.smooth_speak * v_outer));
     const float gain = 0.85f + 0.35f * vc.smooth_vad + 0.35f * vc.smooth_speak;
     const UiColor base_a = scale_color(c_aura, gain);
+    uint32_t aura_r88[256], aura_g88[256], aura_b88[256];
+    for (int i = 0; i < 256; ++i) {
+      const float om = 1.0f - static_cast<float>(i) * (1.0f / 255.0f);
+      const float fall = om * om;
+      uint32_t mr = static_cast<uint32_t>(static_cast<float>(base_a.r) * fall * 256.0f);
+      uint32_t mg = static_cast<uint32_t>(static_cast<float>(base_a.g) * fall * 256.0f);
+      uint32_t mb = static_cast<uint32_t>(static_cast<float>(base_a.b) * fall * 256.0f);
+      map_panel_color_q88(mr, mg, mb);
+      aura_r88[i] = mr;
+      aura_g88[i] = mg;
+      aura_b88[i] = mb;
+    }
     const int y0 = std::max(clip_y0(), cy - aura_r);
     const int y1 = std::min(clip_y1(), cy + aura_r);
-    const float inv_r2 = 1.0f / static_cast<float>(std::max(1, aura_r * aura_r));
+    const uint32_t r2_max = static_cast<uint32_t>(std::max(1, aura_r * aura_r));
+    const uint64_t inv_r2_q16 = (255ULL << 16) / static_cast<uint64_t>(r2_max);
     uint16_t *const fb = active_frame_buf16();
     for (int py = y0; py <= y1; ++py) {
       const int dy = py - cy;
       const int hw = chord_half_span_int(aura_r, dy);
       const int x0 = std::max(0, cx - hw);
       const int x1 = std::min(SCREEN_W - 1, cx + hw);
-      const int dy2 = dy * dy;
-      const uint8_t *b_row = kBayer4[py & 3];
+      const uint32_t dy2 = static_cast<uint32_t>(dy * dy);
+      const uint8_t *const b_row = kBayer4[py & 3];
+      uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
       for (int px = x0; px <= x1; ++px) {
         const int dx = px - cx;
-        const float u2 = static_cast<float>(dx * dx + dy2) * inv_r2;
-        if (u2 >= 1.0f) continue;
-        const float fall = (1.0f - u2) * (1.0f - u2);
-        const uint32_t r88 = static_cast<uint32_t>(static_cast<float>(base_a.r) * fall * 256.0f);
-        const uint32_t g88 = static_cast<uint32_t>(static_cast<float>(base_a.g) * fall * 256.0f);
-        const uint32_t b88 = static_cast<uint32_t>(static_cast<float>(base_a.b) * fall * 256.0f);
-        if (fb != nullptr) {
-          uint32_t mr = r88, mg = g88, mb = b88;
-          map_panel_color_q88(mr, mg, mb);
-          fb[static_cast<size_t>(py) * SCREEN_W + static_cast<size_t>(px)] =
-              encode_hw_rgb565_raw(dither_rgb565_fast(mr, mg, mb, b_row[px & 3]));
+        const uint32_t d2 = static_cast<uint32_t>(dx * dx) + dy2;
+        if (d2 >= r2_max) continue;
+        const uint32_t idx = std::min<uint32_t>(255U, static_cast<uint32_t>((static_cast<uint64_t>(d2) * inv_r2_q16) >> 16));
+        if (row != nullptr) {
+          row[px] = encode_hw_rgb565_raw(dither_rgb565_fast(aura_r88[idx], aura_g88[idx], aura_b88[idx], b_row[px & 3]));
         } else {
-          fast_pixel(it, px, py, scale_color(base_a, fall));
+          fast_pixel(it, px, py, UiColor{static_cast<uint8_t>(aura_r88[idx] >> 8),
+                                         static_cast<uint8_t>(aura_g88[idx] >> 8),
+                                         static_cast<uint8_t>(aura_b88[idx] >> 8)});
         }
       }
     }
@@ -851,7 +861,7 @@ void render_va_nebula_t1(Rgb565Surface &it, const VaRenderCtx &vc) {
     }
   }
 
-  // 4. CAUSTIC-LIT PURPLE ORB + SMOOTH INTEGRATED HALO (Bayer4 Dithered Scanline Pass)
+  // 4. CAUSTIC-LIT PURPLE ORB + SMOOTH INTEGRATED HALO (Pre-mapped r^2 LUTs, zero per-pixel sqrt/map)
   {
     const float breath = fast_sin(t * PI_F);
     const float energy = std::clamp(vc.smooth_vad * 0.8f + vc.smooth_think * 0.75f + vc.smooth_speak * v_core, 0.0f, 1.0f);
@@ -859,8 +869,9 @@ void render_va_nebula_t1(Rgb565Surface &it, const VaRenderCtx &vc) {
     const float halo_rf = core_rf + 17.0f * s;
     const int halo_ri = std::max(4, static_cast<int>(std::ceil(halo_rf)));
     const float core_r2 = std::fmax(1.0f, core_rf * core_rf);
-    const float inv_core_r = 1.0f / std::fmax(1.0f, core_rf);
-    const float inv_halo_span = 1.0f / std::fmax(1.0f, halo_rf - core_rf);
+    const float halo_r2 = std::fmax(core_r2 + 1.0f, halo_rf * halo_rf);
+    const float inv_core_r2_63 = 63.0f / core_r2;
+    const float inv_halo_span_r2_31 = 31.0f / (halo_r2 - core_r2);
 
     // Lissajous-drifting internal plasma caustic hotspot
     const float hx = fast_sin(t * 1.15f) * core_rf * 0.24f;
@@ -870,6 +881,38 @@ void render_va_nebula_t1(Rgb565Surface &it, const VaRenderCtx &vc) {
     const UiColor c_mid = lerp_color(c_amethyst, c_magenta, 0.45f + 0.40f * energy);
     const UiColor c_edge(52, 16, 108);
     const UiColor c_halo_col = lerp_color(c_purple, c_magenta, energy * 0.55f);
+
+    uint32_t core_r88[64], core_g88[64], core_b88[64];
+    for (int i = 0; i < 64; ++i) {
+      const float cu = std::sqrt(static_cast<float>(i) * (1.0f / 63.0f));
+      const UiColor oc = (cu < 0.45f)
+                             ? lerp_color(c_hot, c_mid, cu * (1.0f / 0.45f))
+                             : ((cu < 0.85f) ? lerp_color(c_mid, c_purple, (cu - 0.45f) * (1.0f / 0.40f))
+                                             : lerp_color(c_purple, c_edge, (cu - 0.85f) * (1.0f / 0.15f)));
+      uint32_t mr = static_cast<uint32_t>(oc.r) << 8;
+      uint32_t mg = static_cast<uint32_t>(oc.g) << 8;
+      uint32_t mb = static_cast<uint32_t>(oc.b) << 8;
+      map_panel_color_q88(mr, mg, mb);
+      core_r88[i] = mr;
+      core_g88[i] = mg;
+      core_b88[i] = mb;
+    }
+
+    uint16_t halo_raw_lut[32];
+    UiColor halo_col_lut[32];
+    const float inv_halo_span = 1.0f / std::fmax(1.0f, halo_rf - core_rf);
+    for (int i = 0; i < 32; ++i) {
+      const float frac = static_cast<float>(i) * (1.0f / 31.0f);
+      const float dist = std::sqrt(core_r2 + frac * (halo_r2 - core_r2));
+      const float hu = std::clamp((dist - core_rf) * inv_halo_span, 0.0f, 1.0f);
+      const float fall = (1.0f - hu) * (1.0f - hu) * 0.70f;
+      const UiColor hc = scale_color(c_halo_col, fall);
+      halo_col_lut[i] = hc;
+      const UiColor hm = map_panel_color(hc);
+      halo_raw_lut[i] = static_cast<uint16_t>(((static_cast<uint16_t>(hm.r) & 0xF8U) << 8) |
+                                              ((static_cast<uint16_t>(hm.g) & 0xFCU) << 3) |
+                                              (static_cast<uint16_t>(hm.b) >> 3));
+    }
 
     const int y0 = std::max(clip_y0(), cy - halo_ri);
     const int y1 = std::min(clip_y1(), cy + halo_ri);
@@ -884,35 +927,31 @@ void render_va_nebula_t1(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float dy2 = dyf * dyf;
       const float chy = dyf - hy;
       const float chy2 = chy * chy;
-      const uint8_t *b_row = kBayer4[py & 3];
+      const uint8_t *const b_row = kBayer4[py & 3];
+      uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
 
       for (int px = x0; px <= x1; ++px) {
         const float dxf = static_cast<float>(px - cx);
         const float d2 = dxf * dxf + dy2;
         if (d2 <= core_r2) {
           const float chx = dxf - hx;
-          const float cu = std::clamp(std::sqrt(chx * chx + chy2) * inv_core_r, 0.0f, 1.0f);
-          const UiColor oc = (cu < 0.45f)
-                                 ? lerp_color(c_hot, c_mid, cu * (1.0f / 0.45f))
-                                 : ((cu < 0.85f) ? lerp_color(c_mid, c_purple, (cu - 0.45f) * (1.0f / 0.40f))
-                                                 : lerp_color(c_purple, c_edge, (cu - 0.85f) * (1.0f / 0.15f)));
-          if (fb != nullptr) {
-            uint32_t r88 = static_cast<uint32_t>(oc.r) << 8;
-            uint32_t g88 = static_cast<uint32_t>(oc.g) << 8;
-            uint32_t b88 = static_cast<uint32_t>(oc.b) << 8;
-            map_panel_color_q88(r88, g88, b88);
-            fb[static_cast<size_t>(py) * SCREEN_W + static_cast<size_t>(px)] =
-                encode_hw_rgb565_raw(dither_rgb565_fast(r88, g88, b88, b_row[px & 3]));
+          const int ci = std::clamp(static_cast<int>((chx * chx + chy2) * inv_core_r2_63 + 0.5f), 0, 63);
+          if (row != nullptr) {
+            row[px] = encode_hw_rgb565_raw(dither_rgb565_fast(core_r88[ci], core_g88[ci], core_b88[ci], b_row[px & 3]));
           } else {
-            fast_pixel(it, px, py, oc);
+            fast_pixel(it, px, py, UiColor{static_cast<uint8_t>(core_r88[ci] >> 8),
+                                           static_cast<uint8_t>(core_g88[ci] >> 8),
+                                           static_cast<uint8_t>(core_b88[ci] >> 8)});
           }
-        } else {
-          const float dist = std::sqrt(d2);
-          if (dist >= halo_rf) continue;
-          const float hu = (dist - core_rf) * inv_halo_span;
-          const float fall = (1.0f - hu) * (1.0f - hu) * 0.70f;
-          if (fall > 0.02f) {
-            fast_pixel_add(it, px, py, scale_color(c_halo_col, fall));
+        } else if (d2 < halo_r2) {
+          const int hi = std::clamp(static_cast<int>((d2 - core_r2) * inv_halo_span_r2_31 + 0.5f), 0, 31);
+          const uint16_t fg_raw = halo_raw_lut[hi];
+          if (fg_raw != 0U) {
+            if (row != nullptr) {
+              row[px] = encode_hw_rgb565_raw(add_rgb565_raw(decode_hw_rgb565_raw(row[px]), fg_raw));
+            } else {
+              fast_pixel_add(it, px, py, halo_col_lut[hi]);
+            }
           }
         }
       }

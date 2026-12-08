@@ -31,6 +31,7 @@ struct VaVolumetricBuffers {
   float *gran_tile = nullptr;         // 64 * 64 seamless solar granulation tile
   float *sphere_warp = nullptr;       // 256-entry arcsin(rho)/rho LUT
   float *limb_lut = nullptr;          // 256-entry photosphere limb-darkening LUT
+  float *exp_neg_lut = nullptr;       // 256-entry exp(-x) LUT for x in [0..8]
   UiColor *solar_core_rgb = nullptr;  // 256-entry mapped photosphere palette
   uint16_t *solar_halo_raw = nullptr; // 64-entry mapped raw RGB565 corona LUT
   uint16_t *emerald_raw = nullptr;    // 64-entry mapped raw RGB565 aurora LUT
@@ -59,6 +60,7 @@ void va_volumetric_cache_drop() noexcept {
   release(b.gran_tile);
   release(b.sphere_warp);
   release(b.limb_lut);
+  release(b.exp_neg_lut);
   release(b.solar_core_rgb);
   release(b.solar_halo_raw);
   release(b.emerald_raw);
@@ -110,7 +112,21 @@ bool ensure_vol_grids(VaVolumetricBuffers &b) noexcept {
     b.grid_b_u8 = static_cast<uint8_t *>(ui_psram_calloc(kCells, sizeof(uint8_t)));
     if (b.grid_b_u8 == nullptr) return false;
   }
+  if (b.exp_neg_lut == nullptr) {
+    b.exp_neg_lut = static_cast<float *>(ui_psram_calloc(256U, sizeof(float)));
+    if (b.exp_neg_lut == nullptr) return false;
+    for (int i = 0; i < 256; ++i) {
+      const float x = static_cast<float>(i) * (8.0f / 255.0f);
+      b.exp_neg_lut[i] = std::exp(-x);
+    }
+  }
   return true;
+}
+
+inline float fast_exp_neg(const float *lut, float x) noexcept {
+  if (x <= 0.0f) return 1.0f;
+  if (x >= 8.0f) return 0.0f;
+  return lut[static_cast<int>(x * (255.0f / 8.0f) + 0.5f)];
 }
 
 bool ensure_aether_luts(VaVolumetricBuffers &b) noexcept {
@@ -325,6 +341,7 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
   // Pass 1: Volumetric grid using cached VolPolarCell (zero sqrt / atan2 / pow)
   constexpr int N = kVolGridN;
   const VolPolarCell *const polar = b.polar;
+  const float *const exp_lut = b.exp_neg_lut;
   uint8_t *const g_lum = b.grid_a_u8;
   uint8_t *const g_chr = b.grid_b_u8;
   uint16_t *const sprite_hw = b.vol_sprite_hw;
@@ -398,7 +415,7 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
       if (w_think > 0.02f) {
         const float arm_sp = 0.5f + 0.5f * fast_cos(2.0f * (ang - r * 3.4f + t * 1.5f));
         const float dr_arm = (r - 0.42f) * (1.0f / 0.28f);
-        const float arm_env = std::exp(-(dr_arm * dr_arm)) * w_think;
+        const float arm_env = fast_exp_neg(exp_lut, dr_arm * dr_arm) * w_think;
         cool_arm = arm_env * arm_sp * arm_sp;
         warm_arm = arm_env * (1.0f - arm_sp) * (1.0f - arm_sp);
       }
@@ -407,18 +424,18 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
       if (w_vad > 0.04f) {
         const float d1 = (r - p_in1 * 0.92f) * (1.0f / 0.11f);
         const float d2 = (r - p_in2 * 0.92f) * (1.0f / 0.11f);
-        vad_wave = w_vad * 0.55f * (std::exp(-(d1 * d1)) + std::exp(-(d2 * d2)));
+        vad_wave = w_vad * 0.55f * (fast_exp_neg(exp_lut, d1 * d1) + fast_exp_neg(exp_lut, d2 * d2));
       }
 
       // Foreground dark cosmic dust rifts (slower parallax velocity -> 3D depth)
       const float dust_ph = fast_sin(u * 3.1f - v * 2.7f + t * 0.18f + fast_sin(v * 2.4f - t * 0.14f) * 0.9f);
       const float dp_s = dust_ph * (1.0f / 0.26f);
-      const float dust_mask = 1.0f - (0.50f - 0.12f * w_speak) * std::exp(-(dp_s * dp_s)) *
+      const float dust_mask = 1.0f - (0.50f - 0.12f * w_speak) * fast_exp_neg(exp_lut, dp_s * dp_s) *
                                          va_smoothstep(0.14f, 0.42f, r) * (1.0f - va_smoothstep(0.75f, 0.98f, r));
 
       const float om_rn = std::clamp(1.0f - rn, 0.0f, 1.0f);
       const float env = om_rn * (0.78f + 0.22f * om_rn);
-      const float core_glow = std::exp(-r2 * (9.5f + 6.0f * w_think)) * (0.48f + 0.45f * w_think + 0.30f * w_speak);
+      const float core_glow = fast_exp_neg(exp_lut, r2 * (9.5f + 6.0f * w_think)) * (0.48f + 0.45f * w_think + 0.30f * w_speak);
 
       const float cool_d = (ridge_cool * env * 0.80f + cool_arm + vad_wave * 0.8f) * cool_gain;
       const float warm_d = (ridge_warm * env * 0.78f + warm_arm) * warm_gain;
@@ -683,6 +700,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   // Pass 1: Dual-Channel Coarse Grid — Parker-Spiral Coronal Plumes + Additive Aurora Emerald
   constexpr int N = kVolGridN;
   const VolPolarCell *const polar = b.polar;
+  const float *const exp_lut = b.exp_neg_lut;
   uint8_t *const g_solar = b.grid_a_u8;
   uint8_t *const g_aurora = b.grid_b_u8;
   uint16_t *const sprite_hw = b.vol_sprite_hw;
@@ -739,13 +757,13 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float tv1 = (u * st1 + v * ct1) * tv1_sc;
       const float rt1 = std::sqrt(tu1 * tu1 + tv1 * tv1);
       const float db1 = (rt1 - 0.68f) * (1.0f / 0.15f);
-      const float band1 = std::exp(-(db1 * db1));
+      const float band1 = fast_exp_neg(exp_lut, db1 * db1);
 
       const float tu2 = u * ct2 - v * st2;
       const float tv2 = (u * st2 + v * ct2) * 1.18f;
       const float rt2 = std::sqrt(tu2 * tu2 + tv2 * tv2);
       const float db2 = (rt2 - 0.80f) * (1.0f / 0.13f);
-      const float band2 = std::exp(-(db2 * db2)) * 0.75f;
+      const float band2 = fast_exp_neg(exp_lut, db2 * db2) * 0.75f;
 
       const float flutes = 0.48f + 0.52f * fast_sin(9.0f * ang + 3.0f * fast_sin(2.0f * ang - t * 1.05f) - t * (1.5f + 1.2f * w_vad));
       const float p_rat = std::fabs(tv1) / std::fmax(0.05f, rt1);
