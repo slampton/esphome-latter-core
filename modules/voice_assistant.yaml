@@ -14,9 +14,10 @@ micro_wake_word:
   ring_buffer_duration: 500ms
   stop_after_detection: true
   # Every model is vendored byte-for-byte in models/ (see models/README.md) from upstream
-  # esphome/micro-wake-word-models and loaded via https URL so ESPHome re-validates newly added models
+  # kahrendt/microWakeWord (okay_nabu@20241226.3, matching Home Assistant Voice PE) and
+  # esphome/micro-wake-word-models, loaded via https URL so ESPHome re-validates newly added models
   # without stale github:// clone cache hits.
-  # SHA-256 (first 32 hex): okay_nabu json=6DD65604F70FE5EA9D1AF73A7BF23952 tflite=0689ABE1912A95A3318A0D8CB2E67BAD,
+  # SHA-256 (first 32 hex): okay_nabu (20241226.3) json=F8026E2CE93A0855CA23483036FD2D74 tflite=D89128C4D16A72DE429119FB2254CE46,
   # hey_jarvis json=B153867D818675D8ABCC9DACE474AFE7 tflite=21A7976ADD39EE24EC96C63D96B7AAA1,
   # hey_mycroft json=57B2B06FE5FDBBE834A242FABC7AF31E tflite=C2A9B6ED51182DB72E014781D5A4ECE1,
   # alexa json=1D999798B35B1FE2606465B75AB840BE tflite=9011A8155B04DE858C48038529235CBC,

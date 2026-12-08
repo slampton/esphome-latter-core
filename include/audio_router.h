@@ -517,12 +517,19 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
                                            const AudioHwSnapshot &hw,
                                            int hint_flags = kHwHintNone) noexcept;
 
+// Quantized micro_wake_word probability_cutoff bounds (uint8_t):
+// - 77 (0.302) floor prepares for future two-stage server verification proposers.
+// - 254 (0.996) hard ceiling because ESPHome checks `sum > probability_cutoff_ * 5`
+//   (255 makes `sum > 1275` unreachable and disables detection).
+inline constexpr uint8_t kMinWakeWordCutoff = 77U;
+inline constexpr uint8_t kMaxWakeWordCutoff = 254U;
+
 struct WakeWordCutoffs {
-  uint8_t okay_nabu{237U};
-  uint8_t hey_luna{239U};
-  uint8_t hey_jarvis{237U};
-  uint8_t hey_mycroft{239U};
-  uint8_t alexa{237U};
+  uint8_t okay_nabu{217U};
+  uint8_t hey_luna{247U};
+  uint8_t hey_jarvis{247U};
+  uint8_t hey_mycroft{253U};
+  uint8_t alexa{230U};
 };
 
 WakeWordCutoffs resolve_wake_word_cutoffs() noexcept;

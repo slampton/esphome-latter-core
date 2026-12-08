@@ -101,7 +101,12 @@ enum class PrefKey : uint8_t {
   CAMERA_HUD_TIMEOUT = 80,
   SHOW_CLOCK_SECONDS = 81,
   THEME_COLOR_HEX = 82,
-  COUNT = 83,
+  WW_CUTOFF_OKAY_NABU = 83,
+  WW_CUTOFF_HEY_LUNA = 84,
+  WW_CUTOFF_HEY_JARVIS = 85,
+  WW_CUTOFF_HEY_MYCROFT = 86,
+  WW_CUTOFF_ALEXA = 87,
+  COUNT = 88,
 };
 static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 128U,
               "PrefKey::COUNT must remain < 128 to fit in 128-bit PrefMask.");
@@ -324,6 +329,11 @@ struct PersistedDevicePrefs {
   uint8_t music_default_tab = kPrefDefaultMusicDefaultTabIdx;
   uint8_t camera_hud_timeout = kPrefDefaultCameraHudTimeoutIdx;
   bool show_clock_seconds = kPrefDefaultShowClockSeconds;
+  uint8_t ww_cutoff_okay_nabu = static_cast<uint8_t>(kPrefDefaultWwCutoffOkayNabu);
+  uint8_t ww_cutoff_hey_luna = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyLuna);
+  uint8_t ww_cutoff_hey_jarvis = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyJarvis);
+  uint8_t ww_cutoff_hey_mycroft = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyMycroft);
+  uint8_t ww_cutoff_alexa = static_cast<uint8_t>(kPrefDefaultWwCutoffAlexa);
 
   // Zero-size constexpr typed preference accessors (preserves exact NVS POD layout)
   constexpr SettingsAccessPolicy settings_access_policy_enum() const noexcept {
@@ -889,6 +899,11 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
   clamp_opt(p.ww_sens_hey_jarvis, kPrefOptsWwSensHeyJarvis, kPrefDefaultWwSensHeyJarvisIdx);
   clamp_opt(p.ww_sens_hey_mycroft, kPrefOptsWwSensHeyMycroft, kPrefDefaultWwSensHeyMycroftIdx);
   clamp_opt(p.ww_sens_alexa, kPrefOptsWwSensAlexa, kPrefDefaultWwSensAlexaIdx);
+  clamp_num(p.ww_cutoff_okay_nabu, DevicePrefsField::WW_CUTOFF_OKAY_NABU, kPrefMinWwCutoffOkayNabu, kPrefMaxWwCutoffOkayNabu);
+  clamp_num(p.ww_cutoff_hey_luna, DevicePrefsField::WW_CUTOFF_HEY_LUNA, kPrefMinWwCutoffHeyLuna, kPrefMaxWwCutoffHeyLuna);
+  clamp_num(p.ww_cutoff_hey_jarvis, DevicePrefsField::WW_CUTOFF_HEY_JARVIS, kPrefMinWwCutoffHeyJarvis, kPrefMaxWwCutoffHeyJarvis);
+  clamp_num(p.ww_cutoff_hey_mycroft, DevicePrefsField::WW_CUTOFF_HEY_MYCROFT, kPrefMinWwCutoffHeyMycroft, kPrefMaxWwCutoffHeyMycroft);
+  clamp_num(p.ww_cutoff_alexa, DevicePrefsField::WW_CUTOFF_ALEXA, kPrefMinWwCutoffAlexa, kPrefMaxWwCutoffAlexa);
   clamp_num(p.alert_volume, DevicePrefsField::ALERT_VOLUME, kPrefMinAlertVolume, kPrefMaxAlertVolume);
   clamp_num(p.volume_step_size, DevicePrefsField::VOLUME_STEP_SIZE, kPrefMinVolumeStepSize, kPrefMaxVolumeStepSize);
   p.speaker_volume_pct = static_cast<uint8_t>(std::clamp<int>(p.speaker_volume_pct, 0, 100));
@@ -1129,6 +1144,11 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::CAMERA_HUD_TIMEOUT,
     DevicePrefsField::SHOW_CLOCK_SECONDS,
     DevicePrefsField::THEME_COLOR_HEX,
+    DevicePrefsField::WW_CUTOFF_OKAY_NABU,
+    DevicePrefsField::WW_CUTOFF_HEY_LUNA,
+    DevicePrefsField::WW_CUTOFF_HEY_JARVIS,
+    DevicePrefsField::WW_CUTOFF_HEY_MYCROFT,
+    DevicePrefsField::WW_CUTOFF_ALEXA,
 }};
 
 inline constexpr const char *pref_key_name(PrefKey key) noexcept {
@@ -1155,6 +1175,11 @@ static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_TIME)) == "home_
 static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_WEATHER)) == "home_show_weather");
 static_assert(std::string_view(pref_key_name(PrefKey::HOME_WEATHER_TAP_ACTION)) == "home_weather_tap_action");
 static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_BATTERY)) == "home_show_battery");
+static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_OKAY_NABU)) == "ww_cutoff_okay_nabu");
+static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_LUNA)) == "ww_cutoff_hey_luna");
+static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_JARVIS)) == "ww_cutoff_hey_jarvis");
+static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_MYCROFT)) == "ww_cutoff_hey_mycroft");
+static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_ALEXA)) == "ww_cutoff_alexa");
 std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p = persisted_prefs());
 bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view sv,
                          PrefMask &changed_mask, uint32_t &effects_mask);

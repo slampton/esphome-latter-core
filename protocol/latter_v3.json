@@ -915,35 +915,35 @@
           "name": "ww_sens_okay_nabu",
           "cpp_enum": "WW_SENS_OKAY_NABU",
           "type": "string",
-          "description": "Okay Nabu wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive)"
+          "description": "Okay Nabu wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
           "index": 35,
           "name": "ww_sens_hey_luna",
           "cpp_enum": "WW_SENS_HEY_LUNA",
           "type": "string",
-          "description": "Hey Luna wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive)"
+          "description": "Hey Luna wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
           "index": 36,
           "name": "ww_sens_hey_jarvis",
           "cpp_enum": "WW_SENS_HEY_JARVIS",
           "type": "string",
-          "description": "Hey Jarvis wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive)"
+          "description": "Hey Jarvis wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
           "index": 37,
           "name": "ww_sens_hey_mycroft",
           "cpp_enum": "WW_SENS_HEY_MYCROFT",
           "type": "string",
-          "description": "Hey Mycroft wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive)"
+          "description": "Hey Mycroft wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
           "index": 38,
           "name": "ww_sens_alexa",
           "cpp_enum": "WW_SENS_ALEXA",
           "type": "string",
-          "description": "Alexa wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive)"
+          "description": "Alexa wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
           "index": 39,
@@ -1301,6 +1301,41 @@
           "cpp_enum": "ACKED_CLIENT_SEQ",
           "type": "u32",
           "description": "Highest device-side client_seq from acked_boot_id cumulatively processed by Home Assistant"
+        },
+        {
+          "index": 90,
+          "name": "ww_cutoff_okay_nabu",
+          "cpp_enum": "WW_CUTOFF_OKAY_NABU",
+          "type": "u16",
+          "description": "Custom quantized probability cutoff for Okay Nabu (77..254; 254 = 0.996 strictest; used when ww_sens_okay_nabu is Custom)"
+        },
+        {
+          "index": 91,
+          "name": "ww_cutoff_hey_luna",
+          "cpp_enum": "WW_CUTOFF_HEY_LUNA",
+          "type": "u16",
+          "description": "Custom quantized probability cutoff for Hey Luna (77..254; 254 = 0.996 strictest; used when ww_sens_hey_luna is Custom)"
+        },
+        {
+          "index": 92,
+          "name": "ww_cutoff_hey_jarvis",
+          "cpp_enum": "WW_CUTOFF_HEY_JARVIS",
+          "type": "u16",
+          "description": "Custom quantized probability cutoff for Hey Jarvis (77..254; 254 = 0.996 strictest; used when ww_sens_hey_jarvis is Custom)"
+        },
+        {
+          "index": 93,
+          "name": "ww_cutoff_hey_mycroft",
+          "cpp_enum": "WW_CUTOFF_HEY_MYCROFT",
+          "type": "u16",
+          "description": "Custom quantized probability cutoff for Hey Mycroft (77..254; 254 = 0.996 strictest; used when ww_sens_hey_mycroft is Custom)"
+        },
+        {
+          "index": 94,
+          "name": "ww_cutoff_alexa",
+          "cpp_enum": "WW_CUTOFF_ALEXA",
+          "type": "u16",
+          "description": "Custom quantized probability cutoff for Alexa (77..254; 254 = 0.996 strictest; used when ww_sens_alexa is Custom)"
         }
       ]
     },
@@ -2513,11 +2548,12 @@
     {
       "key": "ww_sens_okay_nabu",
       "domain": "select",
-      "default": "Moderately sensitive",
+      "default": "Slightly sensitive",
       "options": [
         "Slightly sensitive",
         "Moderately sensitive",
-        "Very sensitive"
+        "Very sensitive",
+        "Custom"
       ],
       "min": null,
       "max": null,
@@ -2527,11 +2563,12 @@
     {
       "key": "ww_sens_hey_luna",
       "domain": "select",
-      "default": "Moderately sensitive",
+      "default": "Slightly sensitive",
       "options": [
         "Slightly sensitive",
         "Moderately sensitive",
-        "Very sensitive"
+        "Very sensitive",
+        "Custom"
       ],
       "min": null,
       "max": null,
@@ -2541,11 +2578,12 @@
     {
       "key": "ww_sens_hey_jarvis",
       "domain": "select",
-      "default": "Moderately sensitive",
+      "default": "Slightly sensitive",
       "options": [
         "Slightly sensitive",
         "Moderately sensitive",
-        "Very sensitive"
+        "Very sensitive",
+        "Custom"
       ],
       "min": null,
       "max": null,
@@ -2555,11 +2593,12 @@
     {
       "key": "ww_sens_hey_mycroft",
       "domain": "select",
-      "default": "Moderately sensitive",
+      "default": "Slightly sensitive",
       "options": [
         "Slightly sensitive",
         "Moderately sensitive",
-        "Very sensitive"
+        "Very sensitive",
+        "Custom"
       ],
       "min": null,
       "max": null,
@@ -2569,11 +2608,12 @@
     {
       "key": "ww_sens_alexa",
       "domain": "select",
-      "default": "Moderately sensitive",
+      "default": "Slightly sensitive",
       "options": [
         "Slightly sensitive",
         "Moderately sensitive",
-        "Very sensitive"
+        "Very sensitive",
+        "Custom"
       ],
       "min": null,
       "max": null,
@@ -3112,6 +3152,56 @@
       "max": null,
       "step": null,
       "capability": "display"
+    },
+    {
+      "key": "ww_cutoff_okay_nabu",
+      "domain": "number",
+      "default": 230,
+      "options": [],
+      "min": 77,
+      "max": 254,
+      "step": 1,
+      "capability": "mic"
+    },
+    {
+      "key": "ww_cutoff_hey_luna",
+      "domain": "number",
+      "default": 251,
+      "options": [],
+      "min": 77,
+      "max": 254,
+      "step": 1,
+      "capability": "mic"
+    },
+    {
+      "key": "ww_cutoff_hey_jarvis",
+      "domain": "number",
+      "default": 251,
+      "options": [],
+      "min": 77,
+      "max": 254,
+      "step": 1,
+      "capability": "mic"
+    },
+    {
+      "key": "ww_cutoff_hey_mycroft",
+      "domain": "number",
+      "default": 254,
+      "options": [],
+      "min": 77,
+      "max": 254,
+      "step": 1,
+      "capability": "mic"
+    },
+    {
+      "key": "ww_cutoff_alexa",
+      "domain": "number",
+      "default": 247,
+      "options": [],
+      "min": 77,
+      "max": 254,
+      "step": 1,
+      "capability": "mic"
     }
   ]
 }

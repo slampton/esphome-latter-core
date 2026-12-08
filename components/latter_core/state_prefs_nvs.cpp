@@ -219,6 +219,11 @@ std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p) {
     case PrefKey::WW_SENS_HEY_JARVIS: return pref_ww_sens_cstr(p.ww_sens_hey_jarvis);
     case PrefKey::WW_SENS_HEY_MYCROFT: return pref_ww_sens_cstr(p.ww_sens_hey_mycroft);
     case PrefKey::WW_SENS_ALEXA: return pref_ww_sens_cstr(p.ww_sens_alexa);
+    case PrefKey::WW_CUTOFF_OKAY_NABU: return std::to_string(p.ww_cutoff_okay_nabu);
+    case PrefKey::WW_CUTOFF_HEY_LUNA: return std::to_string(p.ww_cutoff_hey_luna);
+    case PrefKey::WW_CUTOFF_HEY_JARVIS: return std::to_string(p.ww_cutoff_hey_jarvis);
+    case PrefKey::WW_CUTOFF_HEY_MYCROFT: return std::to_string(p.ww_cutoff_hey_mycroft);
+    case PrefKey::WW_CUTOFF_ALEXA: return std::to_string(p.ww_cutoff_alexa);
     case PrefKey::WAKE_SCREEN_ON_ASSIST: return p.wake_screen_on_assist ? "1" : "0";
     case PrefKey::ALERT_VOLUME: return std::to_string(p.alert_volume);
     case PrefKey::VOLUME_STEP_SIZE: return std::to_string(p.volume_step_size);
@@ -391,6 +396,16 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       return apply_enum(p.ww_sens_hey_mycroft, kPrefOptsWwSensHeyMycroft, kPrefEffectWakeWordSens);
     case PrefKey::WW_SENS_ALEXA:
       return apply_enum(p.ww_sens_alexa, kPrefOptsWwSensAlexa, kPrefEffectWakeWordSens);
+    case PrefKey::WW_CUTOFF_OKAY_NABU:
+      return apply_num(p.ww_cutoff_okay_nabu, kPrefMinWwCutoffOkayNabu, kPrefMaxWwCutoffOkayNabu, kPrefEffectWakeWordSens);
+    case PrefKey::WW_CUTOFF_HEY_LUNA:
+      return apply_num(p.ww_cutoff_hey_luna, kPrefMinWwCutoffHeyLuna, kPrefMaxWwCutoffHeyLuna, kPrefEffectWakeWordSens);
+    case PrefKey::WW_CUTOFF_HEY_JARVIS:
+      return apply_num(p.ww_cutoff_hey_jarvis, kPrefMinWwCutoffHeyJarvis, kPrefMaxWwCutoffHeyJarvis, kPrefEffectWakeWordSens);
+    case PrefKey::WW_CUTOFF_HEY_MYCROFT:
+      return apply_num(p.ww_cutoff_hey_mycroft, kPrefMinWwCutoffHeyMycroft, kPrefMaxWwCutoffHeyMycroft, kPrefEffectWakeWordSens);
+    case PrefKey::WW_CUTOFF_ALEXA:
+      return apply_num(p.ww_cutoff_alexa, kPrefMinWwCutoffAlexa, kPrefMaxWwCutoffAlexa, kPrefEffectWakeWordSens);
     case PrefKey::WAKE_SCREEN_ON_ASSIST:
       return apply_bool(p.wake_screen_on_assist, 0);
     case PrefKey::ALERT_VOLUME:
@@ -721,6 +736,11 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
   apply_f(DevicePrefsField::CAMERA_HUD_TIMEOUT, PrefKey::CAMERA_HUD_TIMEOUT);
   apply_f(DevicePrefsField::SHOW_CLOCK_SECONDS, PrefKey::SHOW_CLOCK_SECONDS);
   apply_f(DevicePrefsField::THEME_COLOR_HEX, PrefKey::THEME_COLOR_HEX);
+  apply_f(DevicePrefsField::WW_CUTOFF_OKAY_NABU, PrefKey::WW_CUTOFF_OKAY_NABU);
+  apply_f(DevicePrefsField::WW_CUTOFF_HEY_LUNA, PrefKey::WW_CUTOFF_HEY_LUNA);
+  apply_f(DevicePrefsField::WW_CUTOFF_HEY_JARVIS, PrefKey::WW_CUTOFF_HEY_JARVIS);
+  apply_f(DevicePrefsField::WW_CUTOFF_HEY_MYCROFT, PrefKey::WW_CUTOFF_HEY_MYCROFT);
+  apply_f(DevicePrefsField::WW_CUTOFF_ALEXA, PrefKey::WW_CUTOFF_ALEXA);
 
   const std::string_view sim_sv = f[static_cast<size_t>(DevicePrefsField::WEATHER_SIM_CONDITION)];
   if (!sim_sv.empty()) {

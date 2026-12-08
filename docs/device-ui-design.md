@@ -1161,6 +1161,15 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Retiring uninspiring legacy overlays in favor of a curated 10-profile suite spanning celestial center-originating, kinetic HUD, horizontal wave, botanical, and geometry-adaptive perimeter styles gives every round, square, portrait, and landscape display a signature voice experience while maintaining single-mapped IPS fidelity, bounded stack/PSRAM budgets, and smooth stage transitions.
 - **Status:** Accepted; implemented 2026-12-07.
 
+### D-103: Voice PE `okay_nabu@20241226.3` Model Upgrade, Calibrated Sensitivity Defaults & Per-Model Custom Cutoffs (`LATTER_CORE_REV = 2026120702`)
+- **Date:** 2026-12-07
+- **Decision:** (`models/okay_nabu.{json,tflite}`, `models/README.md`, `modules/voice_assistant.yaml`, `modules/system_core.yaml`, `protocol/latter_v3.json`, `include/{esphome_bridge,hal_manifest,audio_router,state/state_prefs}.h`, `components/latter_core/{audio_session,state_prefs_nvs}.cpp`, `tests/host/{test_state_prefs_nvs,test_power_audio_hal}.cpp`, `LATTER_CORE_REV = 2026120702`)
+  1. **Vendored `okay_nabu@20241226.3` Upgrade**: Upgrade vendored `models/okay_nabu.json` and `models/okay_nabu.tflite` to `kahrendt/microWakeWord` release `okay_nabu_20241226.3` (matching Home Assistant Voice PE: 7 trained languages, `probability_cutoff: 0.85`, `sliding_window_size: 5`, `tensor_arena_size: 37000`, `80,824`-byte `.tflite`).
+  2. **Voice PE & Manifest Preset Calibration + `"Slightly sensitive"` Default**: Switch default `ww_sens_*` across all 5 models from `"Moderately sensitive"` to `"Slightly sensitive"` (matching Voice PE) and align `resolve_wake_word_cutoffs()` to Voice PE's DipCo-calibrated cutoffs (`okay_nabu`: `217/176/143`; `hey_jarvis` & `hey_luna`: `247/235/212`; `hey_mycroft`: `253/242/237`) and `alexa`'s manifest baseline (`230/217/199`).
+  3. **Per-Model `Custom` Cutoff Weights (`77..254`)**: Add `"Custom"` to all 5 `ww_sens_*` selects and append 5 Protocol v3 `device_prefs` fields (`indices 90..94`, `PrefKey` `83..87`, `PersistedDevicePrefs` tail) `ww_cutoff_{okay_nabu,hey_luna,hey_jarvis,hey_mycroft,alexa}` (`77..254`, defaults `230/251/251/254/247`). Ceiling `254` (`0.996`) enforces ESPHome's strict `sum > probability_cutoff_ * 5` detection invariant (never `255`); floor `77` (`0.302`) keeps the protocol seam ready for future two-stage server verification proposers without adding HA Labs dependencies. Editing any `ww_cutoff_*` fires `kPrefEffectWakeWordSens` so cutoffs apply live.
+- **Why:** Previously vendored `okay_nabu` v2 lagged behind Voice PE's multilingual `20241226.3` release, custom hardcoded preset offsets diverged from upstream expectations, and users experiencing false positives in noisy media environments had no way to dial a specific wake word stricter than `Slightly sensitive` without editing firmware.
+- **Status:** Accepted; implemented 2026-12-07.
+
 ## Known gaps
 
 Nothing here contradicts a standing decision; these are the places the code doesn't fully reach it yet.

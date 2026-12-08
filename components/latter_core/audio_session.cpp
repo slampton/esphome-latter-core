@@ -830,7 +830,11 @@ void speaker_unjoin_target(std::string_view friendly_name, uint32_t now_ms) {
 
 namespace {
 
-uint8_t map_ww_cutoff(std::string_view opt, uint8_t low_c, uint8_t med_c, uint8_t high_c) noexcept {
+uint8_t map_ww_cutoff(std::string_view opt, uint8_t low_c, uint8_t med_c, uint8_t high_c,
+                      uint8_t custom_c) noexcept {
+  if (opt == "Custom") {
+    return std::clamp<uint8_t>(custom_c, kMinWakeWordCutoff, kMaxWakeWordCutoff);
+  }
   if (opt == "Slightly sensitive") return low_c;
   if (opt == "Very sensitive") return high_c;
   return med_c;
@@ -863,11 +867,18 @@ bool is_alert_or_tool_busy_for_ww(bool include_dictation) noexcept {
 WakeWordCutoffs resolve_wake_word_cutoffs() noexcept {
   const auto &prefs = persisted_prefs();
   WakeWordCutoffs out{};
-  out.okay_nabu = map_ww_cutoff(pref_ww_sens_cstr(prefs.ww_sens_okay_nabu), 247U, 237U, 224U);
-  out.hey_luna = map_ww_cutoff(pref_ww_sens_cstr(prefs.ww_sens_hey_luna), 248U, 239U, 226U);
-  out.hey_jarvis = map_ww_cutoff(pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis), 247U, 237U, 224U);
-  out.hey_mycroft = map_ww_cutoff(pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft), 248U, 239U, 226U);
-  out.alexa = map_ww_cutoff(pref_ww_sens_cstr(prefs.ww_sens_alexa), 247U, 237U, 224U);
+  // Calibrated to Home Assistant Voice PE (okay_nabu@20241226.3, hey_jarvis@v2, hey_mycroft@v2)
+  // and manifest baselines (hey_luna@v2, alexa@v2).
+  out.okay_nabu = map_ww_cutoff(
+      pref_ww_sens_cstr(prefs.ww_sens_okay_nabu), 217U, 176U, 143U, prefs.ww_cutoff_okay_nabu);
+  out.hey_luna = map_ww_cutoff(
+      pref_ww_sens_cstr(prefs.ww_sens_hey_luna), 247U, 235U, 212U, prefs.ww_cutoff_hey_luna);
+  out.hey_jarvis = map_ww_cutoff(
+      pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis), 247U, 235U, 212U, prefs.ww_cutoff_hey_jarvis);
+  out.hey_mycroft = map_ww_cutoff(
+      pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft), 253U, 242U, 237U, prefs.ww_cutoff_hey_mycroft);
+  out.alexa = map_ww_cutoff(
+      pref_ww_sens_cstr(prefs.ww_sens_alexa), 230U, 217U, 199U, prefs.ww_cutoff_alexa);
   return out;
 }
 

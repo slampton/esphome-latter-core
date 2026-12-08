@@ -1002,7 +1002,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026120701L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026120702L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -2148,10 +2148,46 @@ void test_compiled_camera_and_power_supervisors() {
   auto &r_au = runtime_state();
   auto &p_au = persisted_prefs();
   p_au = PersistedDevicePrefs{};
-  p_au.ww_sens_okay_nabu = 2;  // Very sensitive
-  p_au.ww_sens_hey_luna = 0;   // Slightly sensitive
-  const auto cutoffs = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs.okay_nabu == 224U && cutoffs.hey_luna == 248U && cutoffs.hey_jarvis == 237U);
+  // Default Slightly sensitive cutoffs (Voice PE / manifest baselines)
+  const auto cutoffs_def = resolve_wake_word_cutoffs();
+  LATTER_CHECK(cutoffs_def.okay_nabu == 217U && cutoffs_def.hey_luna == 247U &&
+               cutoffs_def.hey_jarvis == 247U && cutoffs_def.hey_mycroft == 253U &&
+               cutoffs_def.alexa == 230U);
+  // Moderately sensitive cutoffs
+  p_au.ww_sens_okay_nabu = 1;
+  p_au.ww_sens_hey_luna = 1;
+  p_au.ww_sens_hey_jarvis = 1;
+  p_au.ww_sens_hey_mycroft = 1;
+  p_au.ww_sens_alexa = 1;
+  const auto cutoffs_mod = resolve_wake_word_cutoffs();
+  LATTER_CHECK(cutoffs_mod.okay_nabu == 176U && cutoffs_mod.hey_luna == 235U &&
+               cutoffs_mod.hey_jarvis == 235U && cutoffs_mod.hey_mycroft == 242U &&
+               cutoffs_mod.alexa == 217U);
+  // Very sensitive cutoffs
+  p_au.ww_sens_okay_nabu = 2;
+  p_au.ww_sens_hey_luna = 2;
+  p_au.ww_sens_hey_jarvis = 2;
+  p_au.ww_sens_hey_mycroft = 2;
+  p_au.ww_sens_alexa = 2;
+  const auto cutoffs_very = resolve_wake_word_cutoffs();
+  LATTER_CHECK(cutoffs_very.okay_nabu == 143U && cutoffs_very.hey_luna == 212U &&
+               cutoffs_very.hey_jarvis == 212U && cutoffs_very.hey_mycroft == 237U &&
+               cutoffs_very.alexa == 199U);
+  // Custom cutoffs with [77..254] defensive clamping
+  p_au.ww_sens_okay_nabu = 3;
+  p_au.ww_cutoff_okay_nabu = 230U;
+  p_au.ww_sens_hey_luna = 3;
+  p_au.ww_cutoff_hey_luna = 0U;    // clamps to 77
+  p_au.ww_sens_hey_jarvis = 3;
+  p_au.ww_cutoff_hey_jarvis = 255U;  // clamps to 254
+  p_au.ww_sens_hey_mycroft = 3;
+  p_au.ww_cutoff_hey_mycroft = 254U;
+  p_au.ww_sens_alexa = 3;
+  p_au.ww_cutoff_alexa = 247U;
+  const auto cutoffs_custom = resolve_wake_word_cutoffs();
+  LATTER_CHECK(cutoffs_custom.okay_nabu == 230U && cutoffs_custom.hey_luna == 77U &&
+               cutoffs_custom.hey_jarvis == 254U && cutoffs_custom.hey_mycroft == 254U &&
+               cutoffs_custom.alexa == 247U);
 
   p_au.wake_word_mode = 1;  // Docked Only (opts: Disabled=0, Docked Only=1, Always On=2 -> check helper with explicit strings via pref index)
   // Verify should_audio_codecs_standby & should_wake_word_run under active wake word mode

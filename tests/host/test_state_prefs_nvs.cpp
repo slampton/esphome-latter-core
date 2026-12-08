@@ -7,8 +7,8 @@ namespace {
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 83U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 90U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 88U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 95U);
   LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 44U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 9U);
 
@@ -93,7 +93,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120701") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120702") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -388,7 +388,12 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<size_t>(DevicePrefsField::SHOW_CLOCK_SECONDS) == 87U);
   static_assert(static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID) == 88U);
   static_assert(static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ) == 89U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 90U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_OKAY_NABU) == 90U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_LUNA) == 91U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_JARVIS) == 92U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_MYCROFT) == 93U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_ALEXA) == 94U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 95U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 46U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 47U);
   static_assert(static_cast<uint8_t>(PrefKey::DO_NOT_DISTURB) == 64U);
@@ -398,7 +403,12 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<uint8_t>(PrefKey::SETTINGS_ACCESS_POLICY) == 72U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
   static_assert(static_cast<uint8_t>(PrefKey::THEME_COLOR_HEX) == 82U);
-  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 83U);
+  static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_OKAY_NABU) == 83U);
+  static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_HEY_LUNA) == 84U);
+  static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_HEY_JARVIS) == 85U);
+  static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_HEY_MYCROFT) == 86U);
+  static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_ALEXA) == 87U);
+  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 88U);
 
   LATTER_CHECK(std::string_view(kDefaultToolsItems) ==
                "stopwatch,level,flashlight,calculator,dice,coin_flip");
@@ -531,6 +541,45 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(90, 2, dp_tok), eff, 1500U));
   LATTER_CHECK(std::string_view(persisted_prefs().tools_items) == kDefaultToolsItems);
   LATTER_CHECK(std::string_view(persisted_prefs().games_items) == kDefaultGamesItems);
+
+  // Wake-word Custom sensitivity & per-model quantized cutoffs (77..254) clamp, emit kPrefEffectWakeWordSens,
+  // and round-trip cleanly through Protocol v3 device_prefs payloads.
+  {
+    PersistedDevicePrefs ww_p{};
+    PrefMask ww_chg{};
+    uint32_t ww_eff = 0U;
+    LATTER_CHECK(std::string_view(pref_ww_sens_cstr(ww_p.ww_sens_okay_nabu)) == "Slightly sensitive");
+    LATTER_CHECK(ww_p.ww_cutoff_okay_nabu == 230U);
+    LATTER_CHECK(ww_p.ww_cutoff_hey_luna == 251U);
+    LATTER_CHECK(ww_p.ww_cutoff_hey_jarvis == 251U);
+    LATTER_CHECK(ww_p.ww_cutoff_hey_mycroft == 254U);
+    LATTER_CHECK(ww_p.ww_cutoff_alexa == 247U);
+
+    LATTER_CHECK(set_pref_by_key_str(ww_p, PrefKey::WW_SENS_OKAY_NABU, "Custom", ww_chg, ww_eff));
+    LATTER_CHECK((ww_eff & kPrefEffectWakeWordSens) != 0U);
+    LATTER_CHECK(get_pref_value_str(PrefKey::WW_SENS_OKAY_NABU, ww_p) == "Custom");
+
+    ww_eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(ww_p, PrefKey::WW_CUTOFF_OKAY_NABU, "50", ww_chg, ww_eff));
+    LATTER_CHECK(ww_p.ww_cutoff_okay_nabu == 77U && (ww_eff & kPrefEffectWakeWordSens) != 0U);
+
+    ww_eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(ww_p, PrefKey::WW_CUTOFF_OKAY_NABU, "255", ww_chg, ww_eff));
+    LATTER_CHECK(ww_p.ww_cutoff_okay_nabu == 254U && (ww_eff & kPrefEffectWakeWordSens) != 0U);
+    LATTER_CHECK(get_pref_value_str(PrefKey::WW_CUTOFF_OKAY_NABU, ww_p) == "254");
+
+    std::vector<std::string> ww_tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
+    ww_tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "23";
+    ww_tok[static_cast<size_t>(DevicePrefsField::WW_SENS_HEY_JARVIS)] = "Custom";
+    ww_tok[static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_JARVIS)] = "252";
+    ww_tok[static_cast<size_t>(DevicePrefsField::WW_CUTOFF_ALEXA)] = "240";
+    uint32_t parse_eff = 0U;
+    LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(90, 3, ww_tok), parse_eff, 1600U));
+    LATTER_CHECK((parse_eff & kPrefEffectWakeWordSens) != 0U);
+    LATTER_CHECK(std::string_view(pref_ww_sens_cstr(persisted_prefs().ww_sens_hey_jarvis)) == "Custom");
+    LATTER_CHECK(persisted_prefs().ww_cutoff_hey_jarvis == 252U);
+    LATTER_CHECK(persisted_prefs().ww_cutoff_alexa == 240U);
+  }
 
   {
     ToolsLauncherItemSpec items[kMaxToolsLauncherItems]{};
@@ -1192,8 +1241,8 @@ void test_wave2_overhaul_contracts() {
   // 1. Static schema & limit invariants
   static_assert(latter_rpc::kMaxRpcSlices == 32U);
   static_assert(FrameHitTable::kMaxRegions == 128U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 90U);
-  static_assert(static_cast<size_t>(PrefKey::COUNT) == 83U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 95U);
+  static_assert(static_cast<size_t>(PrefKey::COUNT) == 88U);
   static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 66U);
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
@@ -1375,7 +1424,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
       ++contract_matched;
     }
   }
-  LATTER_CHECK(contract_matched == 79U);
+  LATTER_CHECK(contract_matched == 84U);
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
@@ -1390,7 +1439,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SETTINGS_ACCESS_POLICY)) == "settings_access_policy");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SHOW_CLOCK_SECONDS)) == "show_clock_seconds");
   // The single non-PersistedDevicePrefs contract spec is volatile weather_sim_condition.
-  LATTER_CHECK(kPrefContractSpecs.size() == 80U);
+  LATTER_CHECK(kPrefContractSpecs.size() == 85U);
   LATTER_CHECK(find_pref_contract("weather_sim_condition") != nullptr);
 
   // Generated default & clamp wiring on PersistedDevicePrefs.

@@ -164,7 +164,7 @@ Upcoming calendar agenda events and next-event headline.
 | `5` | `calendars_meta` | `CalendarField::CALENDARS_META` | `records` | 0x1E-joined entity_id|label|color_idx|can_create|can_delete calendar source records (up to 8; color_idx 0..5, can_create and can_delete 1 or 0) |
 | `6` | `locations_catalog` | `CalendarField::LOCATIONS_CATALOG` | `records` | 0x1E-joined Home Assistant Zone friendly names and recent calendar locations (up to 12) for Add Event location selection |
 
-### `device_prefs` (`DevicePrefsField`, `90` total fields)
+### `device_prefs` (`DevicePrefsField`, `95` total fields)
 
 Authoritative Device preferences, power/sleep policies, audio/wake-word tunables, and UI personalization synced between Latter and NVS.
 
@@ -201,11 +201,11 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `31` | `album_sort_order` | `DevicePrefsField::ALBUM_SORT_ORDER` | `string` | Album browser sort order (Alphabetical|Newest on Top|Oldest on Top) |
 | `32` | `artist_album_sort_order` | `DevicePrefsField::ARTIST_ALBUM_SORT_ORDER` | `string` | Artist discography sort order (Oldest on Top|Newest on Top|Alphabetical) |
 | `33` | `podcast_sort_order` | `DevicePrefsField::PODCAST_SORT_ORDER` | `string` | Podcast episode sort order (Newest on Top|Oldest on Top) |
-| `34` | `ww_sens_okay_nabu` | `DevicePrefsField::WW_SENS_OKAY_NABU` | `string` | Okay Nabu wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive) |
-| `35` | `ww_sens_hey_luna` | `DevicePrefsField::WW_SENS_HEY_LUNA` | `string` | Hey Luna wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive) |
-| `36` | `ww_sens_hey_jarvis` | `DevicePrefsField::WW_SENS_HEY_JARVIS` | `string` | Hey Jarvis wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive) |
-| `37` | `ww_sens_hey_mycroft` | `DevicePrefsField::WW_SENS_HEY_MYCROFT` | `string` | Hey Mycroft wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive) |
-| `38` | `ww_sens_alexa` | `DevicePrefsField::WW_SENS_ALEXA` | `string` | Alexa wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive) |
+| `34` | `ww_sens_okay_nabu` | `DevicePrefsField::WW_SENS_OKAY_NABU` | `string` | Okay Nabu wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `35` | `ww_sens_hey_luna` | `DevicePrefsField::WW_SENS_HEY_LUNA` | `string` | Hey Luna wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `36` | `ww_sens_hey_jarvis` | `DevicePrefsField::WW_SENS_HEY_JARVIS` | `string` | Hey Jarvis wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `37` | `ww_sens_hey_mycroft` | `DevicePrefsField::WW_SENS_HEY_MYCROFT` | `string` | Hey Mycroft wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `38` | `ww_sens_alexa` | `DevicePrefsField::WW_SENS_ALEXA` | `string` | Alexa wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
 | `39` | `wake_screen_on_assist` | `DevicePrefsField::WAKE_SCREEN_ON_ASSIST` | `bool` | 1 = wake display automatically when voice assistant triggers, else 0 |
 | `40` | `alert_volume` | `DevicePrefsField::ALERT_VOLUME` | `u16` | Timer, alarm, and notification chime volume percentage (20..100) |
 | `41` | `volume_step_size` | `DevicePrefsField::VOLUME_STEP_SIZE` | `u16` | Local built-in speaker volume increment step percentage (1..10); remote speakers use native volume_up/volume_down |
@@ -257,6 +257,11 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `87` | `show_clock_seconds` | `DevicePrefsField::SHOW_CLOCK_SECONDS` | `bool` | 1 = show seconds readout/hand on Clock Face, else 0 |
 | `88` | `acked_boot_id` | `DevicePrefsField::ACKED_BOOT_ID` | `u32` | Boot ID of the device whose client_seq is cumulatively acknowledged by Home Assistant |
 | `89` | `acked_client_seq` | `DevicePrefsField::ACKED_CLIENT_SEQ` | `u32` | Highest device-side client_seq from acked_boot_id cumulatively processed by Home Assistant |
+| `90` | `ww_cutoff_okay_nabu` | `DevicePrefsField::WW_CUTOFF_OKAY_NABU` | `u16` | Custom quantized probability cutoff for Okay Nabu (77..254; 254 = 0.996 strictest; used when ww_sens_okay_nabu is Custom) |
+| `91` | `ww_cutoff_hey_luna` | `DevicePrefsField::WW_CUTOFF_HEY_LUNA` | `u16` | Custom quantized probability cutoff for Hey Luna (77..254; 254 = 0.996 strictest; used when ww_sens_hey_luna is Custom) |
+| `92` | `ww_cutoff_hey_jarvis` | `DevicePrefsField::WW_CUTOFF_HEY_JARVIS` | `u16` | Custom quantized probability cutoff for Hey Jarvis (77..254; 254 = 0.996 strictest; used when ww_sens_hey_jarvis is Custom) |
+| `93` | `ww_cutoff_hey_mycroft` | `DevicePrefsField::WW_CUTOFF_HEY_MYCROFT` | `u16` | Custom quantized probability cutoff for Hey Mycroft (77..254; 254 = 0.996 strictest; used when ww_sens_hey_mycroft is Custom) |
+| `94` | `ww_cutoff_alexa` | `DevicePrefsField::WW_CUTOFF_ALEXA` | `u16` | Custom quantized probability cutoff for Alexa (77..254; 254 = 0.996 strictest; used when ww_sens_alexa is Custom) |
 
 ### `shortcuts` (`ShortcutsField`, `9` total fields)
 
@@ -311,7 +316,7 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `timer_alarm_state` | `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, `stopwatch_running`, `stopwatch_paused`, `stopwatch_elapsed_sec` | Report on-device countdown timer, stopwatch, and alarm ringing state transitions to Home Assistant |
 | `verify_settings_pin` | `code` | Verify a wrapped Device/System Security PIN to unlock on-device Settings when settings_access_policy is Require PIN |
 
-## 5. Declarative Device Preferences (`device_pref_specs`, `80` entries)
+## 5. Declarative Device Preferences (`device_pref_specs`, `85` entries)
 
 Pure wire and behavioral preference contracts compiled into `include/latter_protocol.h` (`kPrefContractSpecs`). Studio/HA presentation metadata lives in `ha-latter/custom_components/latter/studio_contract.json`.
 
@@ -348,11 +353,11 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `album_sort_order` | `select` | `Alphabetical` | `Alphabetical` \| `Newest on Top` \| `Oldest on Top` | `display` |
 | `artist_album_sort_order` | `select` | `Oldest on Top` | `Oldest on Top` \| `Newest on Top` \| `Alphabetical` | `display` |
 | `podcast_sort_order` | `select` | `Newest on Top` | `Newest on Top` \| `Oldest on Top` | `display` |
-| `ww_sens_okay_nabu` | `select` | `Moderately sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` | `mic` |
-| `ww_sens_hey_luna` | `select` | `Moderately sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` | `mic` |
-| `ww_sens_hey_jarvis` | `select` | `Moderately sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` | `mic` |
-| `ww_sens_hey_mycroft` | `select` | `Moderately sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` | `mic` |
-| `ww_sens_alexa` | `select` | `Moderately sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` | `mic` |
+| `ww_sens_okay_nabu` | `select` | `Slightly sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` \| `Custom` | `mic` |
+| `ww_sens_hey_luna` | `select` | `Slightly sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` \| `Custom` | `mic` |
+| `ww_sens_hey_jarvis` | `select` | `Slightly sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` \| `Custom` | `mic` |
+| `ww_sens_hey_mycroft` | `select` | `Slightly sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` \| `Custom` | `mic` |
+| `ww_sens_alexa` | `select` | `Slightly sensitive` | `Slightly sensitive` \| `Moderately sensitive` \| `Very sensitive` \| `Custom` | `mic` |
 | `wake_screen_on_assist` | `switch` | `true` | `0` \| `1` | `display` |
 | `alert_volume` | `number` | `80` | `20..100` (step `5`) | `speaker` |
 | `volume_step_size` | `number` | `5` | `1..10` (step `1`) | `speaker` |
@@ -397,3 +402,8 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `music_default_tab` | `select` | `Now Playing` | `Now Playing` \| `Library` \| `Queue` | `display` |
 | `camera_hud_timeout` | `select` | `6s` | `3s` \| `6s` \| `10s` \| `Always On` | `display` |
 | `show_clock_seconds` | `switch` | `true` | `0` \| `1` | `display` |
+| `ww_cutoff_okay_nabu` | `number` | `230` | `77..254` (step `1`) | `mic` |
+| `ww_cutoff_hey_luna` | `number` | `251` | `77..254` (step `1`) | `mic` |
+| `ww_cutoff_hey_jarvis` | `number` | `251` | `77..254` (step `1`) | `mic` |
+| `ww_cutoff_hey_mycroft` | `number` | `254` | `77..254` (step `1`) | `mic` |
+| `ww_cutoff_alexa` | `number` | `247` | `77..254` (step `1`) | `mic` |
