@@ -63,7 +63,9 @@ inline float voice_at_radius(float va_t, float u_norm) noexcept {
 inline ProjectedPoint va_project_3d(Vec3 v, int cx, int cy, float va_scale) noexcept {
   const float denom = std::fmax(40.0f, v.z + 320.0f);
   const float k = (260.0f * va_scale) / denom;
-  return {cx + static_cast<int>(v.x * k), cy + static_cast<int>(v.y * k)};
+  const int sx = cx + static_cast<int>(v.x * k);
+  const int sy = cy + static_cast<int>(v.y * k);
+  return {sx, sy, k, is_inside_bezel(sx, sy, 4)};
 }
 
 inline UiColor get_va_radiation_color(bool is_solaris, float t) noexcept {
