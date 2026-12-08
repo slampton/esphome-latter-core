@@ -290,7 +290,7 @@ struct ShowcaseState {
 
   // Voice Assistant visual preview (rendered via SystemTakeoverState; never mutates rs.voice.active)
   uint8_t va_stage = 0U;              // ShowcaseVaStage (0=off..5=cycle)
-  int8_t va_profile_override = -1;    // -1=none, 0..4 (kVaVisualProfileOpts)
+  int8_t va_profile_override = -1;    // -1=none, 0..9 (kPrefOptsVaVisualProfile)
   uint32_t va_stage_start_ms = 0U;
 
   // Volatile visual overrides (cleared atomically on showcase:off / expiry)

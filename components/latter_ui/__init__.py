@@ -54,7 +54,7 @@ GLOBAL_YAML_INCLUDES: tuple[str, ...] = (
 )
 
 # On 8 MB PSRAM ESP32-S3 builds (`compiler_optimization: SIZE`), reclaim ~600 KB of XIP PSRAM
-# globally with -Os while keeping the 4 self-contained hot pixel/raster TUs at -O2.
+# globally with -Os while keeping the 7 self-contained hot pixel/raster TUs at -O2.
 _HOT_UI_OPT_CMAKE = r"""function(_latter_ui_optimize_hot_tus)
   if(CONFIG_COMPILER_OPTIMIZATION_SIZE)
     set(_latter_lib "${COMPONENT_LIB}")
@@ -65,7 +65,7 @@ _HOT_UI_OPT_CMAKE = r"""function(_latter_ui_optimize_hot_tus)
       get_target_property(_latter_ui_srcs ${_latter_lib} SOURCES)
       set(_latter_ui_o2_count 0)
       foreach(_latter_s IN LISTS _latter_ui_srcs)
-        if(_latter_s MATCHES "(^|/)latter_ui/(ui_gfx|ui_gfx_text_art|weather_sky_fx|ui_mdi)\\.cpp$")
+        if(_latter_s MATCHES "(^|/)latter_ui/(ui_gfx|ui_gfx_text_art|weather_sky_fx|ui_mdi|overlay_voice_assistant|overlay_va_waves|overlay_va_volumetric)\\.cpp$")
           set_property(SOURCE "${_latter_s}" APPEND PROPERTY COMPILE_OPTIONS "-O2")
           set_property(SOURCE "${_latter_s}" PROPERTY SKIP_PRECOMPILE_HEADERS ON)
           math(EXPR _latter_ui_o2_count "${_latter_ui_o2_count} + 1")

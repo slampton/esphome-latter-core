@@ -27,7 +27,7 @@ Turnkey firmware and an open-source compiled C++20 smart companion OS platform f
 | **Remote** | Tactile D-pad (with `480 ms` hold-in-place `OK`/`Home`/`Back` long-press), transport, volume, and power for up to 10 TVs, streaming boxes, or AV receivers |
 | **Sky & Weather** | Current conditions, 5-day forecast, solar arc, and real-albedo 3D lunar phase over animated clouds, fog, rain, snow, plasma-bolt storms, tumbling leaves, and night meteors |
 | **Calendar & Tools** | Dedicated **Calendar** app (`Overview`, `Day`, `Week`, `Month` + `+ Add Event` composer & `zone.*` location picker), plus **Tools** (Calculator, Dice, Coin Flip, Flashlight, Bubble Level on IMU boards, and Analog Chronograph on round displays) |
-| **Voice** | On-device [microWakeWord](https://github.com/kahrendt/microWakeWord) (*Okay Nabu*, *Hey Jarvis*, *Hey Mycroft*, *Alexa*, *Hey Luna*) into Home Assistant Assist with 5 reactive visual overlays |
+| **Voice** | On-device [microWakeWord](https://github.com/kahrendt/microWakeWord) (*Okay Nabu*, *Hey Jarvis*, *Hey Mycroft*, *Alexa*, *Hey Luna*) into Home Assistant Assist with 10 reactive visual overlays |
 | **Games** | Optional hardware-matched mini-games: Marbles (all displays), Archery, Bricks, and Chomp (IMU displays), plus touch-native Blocks, Snake, and Drop Four with 1P AI & 2P (non-IMU displays) |
 
 → [Using your device](docs/using-your-device.md)

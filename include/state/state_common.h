@@ -174,8 +174,13 @@ enum class VaVisualStyle : uint8_t {
   Nebula   = 0,
   Solaris  = 1,
   Rings    = 2,
-  LightBar = 3,
-  DotWave  = 4,
+  Aether   = 3,
+  Reticle  = 4,
+  Filament = 5,
+  Mirage   = 6,
+  Ridge    = 7,
+  Bloom    = 8,
+  RimAura  = 9,
 };
 
 enum class ClockFaceStyle : uint8_t {

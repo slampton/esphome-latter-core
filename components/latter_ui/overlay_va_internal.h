@@ -1,0 +1,195 @@
+#pragma once
+
+// ==============================================================================
+// Latter Voice Assistant Overlay Internal Helpers & Cross-TU Declarations
+// (components/latter_ui/overlay_va_internal.h)
+// Component-local internal header; NOT part of staged include/ public API.
+// ==============================================================================
+
+#include "ui_compositor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace latter_ui::va_detail {
+
+struct VaRenderCtx {
+  int cx{SCREEN_CX};
+  int cy{SCREEN_CY};
+  uint32_t now_ms{0U};
+  uint32_t speak_start_ms{0U};
+  float dt_sec{0.06f};
+  float va_t{0.0f};
+  float va_scale{1.0f};
+  float smooth_vad{0.0f};
+  float smooth_think{0.0f};
+  float smooth_speak{0.0f};
+  float w_listen{1.0f};
+  float think_exit_hold{0.0f};
+  float syl_smooth{0.35f};
+  bool is_speaking{false};
+  bool is_thinking{false};
+  bool va_vad_active{false};
+  bool gap_reset{false};
+  UiColor theme_primary{0x6B8E9EU};
+  UiColor col_white{0xFFFFFFU};
+  UiColor col_solaris_gold{0xFFDC1EU};
+
+  inline int va_px(int v466) const noexcept {
+    return static_cast<int>(static_cast<float>(v466) * va_scale + 0.5f);
+  }
+};
+
+inline float va_smoothstep(float e0, float e1, float x) noexcept {
+  const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+  return t * t * (3.0f - 2.0f * t);
+}
+
+inline float va_lerp(float a, float b, float t) noexcept {
+  return a + (b - a) * t;
+}
+
+// Nyquist-safe traveling vocal envelope (<= 8.9 rad/s, >= 7 samples/cycle at 10 FPS)
+// with 550 ms core-to-bezel propagation lag.
+inline float voice_at_radius(float va_t, float u_norm) noexcept {
+  const float tr = va_t - u_norm * 0.55f;
+  return std::clamp(0.48f + 0.24f * fast_sin(tr * 3.1f) +
+                        0.18f * fast_sin(tr * 6.2f + 0.9f) +
+                        0.10f * fast_cos(tr * 8.9f + 2.1f),
+                    0.16f, 1.0f);
+}
+
+inline ProjectedPoint va_project_3d(Vec3 v, int cx, int cy, float va_scale) noexcept {
+  const float denom = std::fmax(40.0f, v.z + 320.0f);
+  const float k = (260.0f * va_scale) / denom;
+  return {cx + static_cast<int>(v.x * k), cy + static_cast<int>(v.y * k)};
+}
+
+inline UiColor get_va_radiation_color(bool is_solaris, float t) noexcept {
+  t = t - std::floor(t);
+  if (is_solaris) {
+    const UiColor c0(35, 210, 110), c1(255, 220, 30), c2(250, 100, 15);
+    if (t < 0.333f) return lerp_color(c0, c1, t / 0.333f);
+    if (t < 0.667f) return lerp_color(c1, c2, (t - 0.333f) / 0.334f);
+    return lerp_color(c2, c0, (t - 0.667f) / 0.333f);
+  }
+  const UiColor n0(0, 229, 255), n1(138, 43, 226), n2(224, 64, 251), n3(0, 229, 255);
+  if (t < 0.333f) return lerp_color(n0, n1, t / 0.333f);
+  if (t < 0.667f) return lerp_color(n1, n2, (t - 0.333f) / 0.334f);
+  return lerp_color(n2, n3, (t - 0.667f) / 0.333f);
+}
+
+// Rec.709 chroma + luma lift so muted theme_primary values stay vivid on #000000.
+inline UiColor lift_theme_color(UiColor c, float boost = 1.38f) noexcept {
+  const float mx = static_cast<float>(std::max({c.r, c.g, c.b, static_cast<uint8_t>(1)}));
+  const float sc = std::fmin(242.0f / mx, boost);
+  const float r = std::clamp(static_cast<float>(c.r) * sc, 0.0f, 255.0f);
+  const float g = std::clamp(static_cast<float>(c.g) * sc, 0.0f, 255.0f);
+  const float b = std::clamp(static_cast<float>(c.b) * sc, 0.0f, 255.0f);
+  const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+  return UiColor{
+      static_cast<uint8_t>(std::clamp(y + (r - y) * 1.28f, 0.0f, 255.0f)),
+      static_cast<uint8_t>(std::clamp(y + (g - y) * 1.28f, 0.0f, 255.0f)),
+      static_cast<uint8_t>(std::clamp(y + (b - y) * 1.28f, 0.0f, 255.0f)),
+  };
+}
+
+// Branchless saturating RGB565 additive helper (raw little-endian RGB565 inputs).
+inline uint16_t add_rgb565_raw(uint16_t a, uint16_t b) noexcept {
+  const uint32_t r = ((a >> 11) & 0x1FU) + ((b >> 11) & 0x1FU);
+  const uint32_t g = ((a >> 5) & 0x3FU) + ((b >> 5) & 0x3FU);
+  const uint32_t bl = (a & 0x1FU) + (b & 0x1FU);
+  const uint32_t rc = (r > 31U) ? 31U : r;
+  const uint32_t gc = (g > 63U) ? 63U : g;
+  const uint32_t bc = (bl > 31U) ? 31U : bl;
+  return static_cast<uint16_t>((rc << 11) | (gc << 5) | bc);
+}
+
+// D-091 IPS-safe single-map saturating additive pixel blend over active_frame_buf16().
+inline void fast_pixel_add(Rgb565Surface &it, int x, int y, UiColor c) noexcept {
+  if (x < 0 || x >= SCREEN_W || !row_in_clip_band(y)) return;
+  if (c.r == 0 && c.g == 0 && c.b == 0) return;
+  uint16_t *fb = active_frame_buf16();
+  if (fb == nullptr) {
+    fast_pixel(it, x, y, c);
+    return;
+  }
+  const UiColor fg = map_panel_color(c);
+  uint16_t &dst = fb[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
+  const uint16_t bg_raw = decode_hw_rgb565_raw(dst);
+  const uint16_t fg_raw = static_cast<uint16_t>(((static_cast<uint16_t>(fg.r) & 0xF8U) << 8) |
+                                                ((static_cast<uint16_t>(fg.g) & 0xFCU) << 3) |
+                                                (static_cast<uint16_t>(fg.b) >> 3));
+  dst = encode_hw_rgb565_raw(add_rgb565_raw(bg_raw, fg_raw));
+}
+
+inline void fast_line_add(Rgb565Surface &it, int x0, int y0, int x1, int y1, UiColor c) noexcept {
+  if (c.r == 0 && c.g == 0 && c.b == 0) return;
+  constexpr int kMaxCoord = SCREEN_W + SCREEN_H;
+  if (x0 < -kMaxCoord || x0 > kMaxCoord * 2 || y0 < -kMaxCoord || y0 > kMaxCoord * 2 ||
+      x1 < -kMaxCoord || x1 > kMaxCoord * 2 || y1 < -kMaxCoord || y1 > kMaxCoord * 2) {
+    return;
+  }
+  int dx = std::abs(x1 - x0);
+  int dy = -std::abs(y1 - y0);
+  const int sx = (x0 < x1) ? 1 : -1;
+  const int sy = (y0 < y1) ? 1 : -1;
+  int err = dx + dy;
+  for (;;) {
+    fast_pixel_add(it, x0, y0, c);
+    if (x0 == x1 && y0 == y1) break;
+    const int e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x0 += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y0 += sy;
+    }
+  }
+}
+
+inline void fast_thick_line_add(Rgb565Surface &it, int x0, int y0, int x1, int y1, UiColor c) noexcept {
+  fast_line_add(it, x0, y0, x1, y1, c);
+  if (std::abs(x1 - x0) >= std::abs(y1 - y0)) {
+    fast_line_add(it, x0, y0 + 1, x1, y1 + 1, scale_color(c, 0.55f));
+  } else {
+    fast_line_add(it, x0 + 1, y0, x1 + 1, y1, scale_color(c, 0.55f));
+  }
+}
+
+inline void fast_filled_circle_add(Rgb565Surface &it, int cx, int cy, int r, UiColor c) noexcept {
+  if (r <= 0) {
+    fast_pixel_add(it, cx, cy, c);
+    return;
+  }
+  const int r2 = r * r;
+  const int y0 = std::max(clip_y0(), cy - r);
+  const int y1 = std::min(clip_y1(), cy + r);
+  for (int py = y0; py <= y1; ++py) {
+    const int dy = py - cy;
+    const int hw = chord_half_span_int(r, dy);
+    const int x0 = std::max(0, cx - hw);
+    const int x1 = std::min(SCREEN_W - 1, cx + hw);
+    const int dy2 = dy * dy;
+    for (int px = x0; px <= x1; ++px) {
+      const int dx = px - cx;
+      const float u = 1.0f - static_cast<float>(dx * dx + dy2) / static_cast<float>(std::max(1, r2));
+      if (u > 0.0f) {
+        fast_pixel_add(it, px, py, scale_color(c, std::fmin(1.0f, u * 1.2f)));
+      }
+    }
+  }
+}
+
+// Sibling TU renderers (components/latter_ui/overlay_va_waves.cpp & overlay_va_volumetric.cpp)
+void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc);
+void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc);
+void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc);
+void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc);
+void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc);
+void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc);
+
+}  // namespace latter_ui::va_detail

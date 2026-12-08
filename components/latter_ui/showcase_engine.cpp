@@ -91,11 +91,8 @@ inline int match_va_profile_idx(std::string_view sv) noexcept {
   for (size_t i = 0; i < kPrefOptsVaVisualProfile.size(); ++i) {
     if (ascii_ieq(sv, kPrefOptsVaVisualProfile[i])) return static_cast<int>(i);
   }
-  if (ascii_ieq(sv, "light_bar") || ascii_ieq(sv, "lightbar")) {
-    return find_pref_option_index(kPrefOptsVaVisualProfile, "Light Bar");
-  }
-  if (ascii_ieq(sv, "dot_wave") || ascii_ieq(sv, "dotwave")) {
-    return find_pref_option_index(kPrefOptsVaVisualProfile, "Dot Wave");
+  if (ascii_ieq(sv, "rim_aura") || ascii_ieq(sv, "rimaura")) {
+    return find_pref_option_index(kPrefOptsVaVisualProfile, "Rim Aura");
   }
   return -1;
 }

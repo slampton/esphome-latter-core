@@ -926,7 +926,8 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.timer_ringing = true;
     st.va_timer_name = "Pasta";
   });
-  for (const char *va_style : {"Nebula", "Solaris", "Rings", "Light Bar", "Dot Wave"}) {
+  for (const char *va_style : {"Nebula", "Solaris", "Rings", "Aether", "Reticle",
+                               "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura"}) {
     run_takeover(va_style, [&](SystemTakeoverState &st) {
       st.va_active = true;
       st.va_vad_active = true;
@@ -974,7 +975,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026120102L, "LATTER_CORE_REV must match 2026120102L");
+  static_assert(LATTER_CORE_REV == 2026120701L, "LATTER_CORE_REV must match 2026120701L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -2967,6 +2968,96 @@ void test_ips_color_compensation_and_bake_lut_d091() {
   }
 }
 
+void test_va_10_profiles_stages_rim_aura_and_psram_eviction() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  static constexpr const char *kProfiles[10] = {
+      "Nebula", "Solaris", "Rings", "Aether", "Reticle",
+      "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura",
+  };
+  struct StageSpec {
+    bool vad;
+    bool tts;
+    const char *status;
+  };
+  static constexpr StageSpec kStages[4] = {
+      {false, false, "Listening..."},
+      {true, false, "Listening..."},
+      {false, false, "Thinking..."},
+      {false, true, "Responding..."},
+  };
+
+  auto count_non_zero = [&]() -> size_t {
+    size_t nz = 0U;
+    for (uint16_t px : fix.pixels) {
+      if (px != 0U) ++nz;
+    }
+    return nz;
+  };
+
+  uint32_t now_ms = 50000U;
+  for (const char *prof : kProfiles) {
+    now_ms += 1000U;  // Trigger clean gap_reset between profiles
+    for (const auto &stg : kStages) {
+      for (int f = 0; f < 4; ++f) {
+        now_ms += 60U;
+        fix.fill(0U);
+        dirty_band() = DirtyBandTracker{};
+        (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 5), true);
+        frame_base_begin();
+        frame_hits().clear();
+        SystemTakeoverState st{};
+        st.cx = SCREEN_CX;
+        st.cy = SCREEN_CY;
+        st.now_ms = now_ms;
+        st.va_active = true;
+        st.va_vad_active = stg.vad;
+        st.va_tts_received = stg.tts;
+        st.va_status_text = stg.status;
+        st.va_visual_profile_opt = prof;
+        st.theme_primary = UiColor{66, 116, 83};
+        st.col_white = UiColor{255, 255, 255};
+        st.col_solaris_gold = UiColor{255, 220, 30};
+        render_voice_assistant_overlay(fix.surf, st);
+      }
+      LATTER_CHECK(count_non_zero() > 0U);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::VA_CANCEL_BTN) != nullptr);
+      if (std::string_view(prof) == "Rim Aura") {
+        // Universal HAL Perimeter SDF center-skip invariant across all 9 geometries
+        const size_t center_idx = static_cast<size_t>(SCREEN_CY) * static_cast<size_t>(SCREEN_W) +
+                                  static_cast<size_t>(SCREEN_CX);
+        LATTER_CHECK(fix.pixels[center_idx] == 0x0000U);
+      }
+    }
+  }
+
+  // Verify PSRAM eviction & lazy rebuild for wave & volumetric VA caches
+  evict_registered_psram_caches();
+  for (const char *prof : {"Filament", "Mirage", "Ridge", "Aether", "Solaris"}) {
+    now_ms += 60U;
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 5), true);
+    frame_base_begin();
+    SystemTakeoverState st{};
+    st.cx = SCREEN_CX;
+    st.cy = SCREEN_CY;
+    st.now_ms = now_ms;
+    st.va_active = true;
+    st.va_tts_received = true;
+    st.va_status_text = "Responding...";
+    st.va_visual_profile_opt = prof;
+    st.theme_primary = UiColor{107, 142, 158};
+    st.col_white = UiColor{255, 255, 255};
+    st.col_solaris_gold = UiColor{255, 220, 30};
+    render_voice_assistant_overlay(fix.surf, st);
+    LATTER_CHECK(count_non_zero() > 0U);
+  }
+  evict_registered_psram_caches();
+}
+
 }  // namespace
 
 void run_ui_rgb565_5geom_tests() {
@@ -2980,6 +3071,7 @@ void run_ui_rgb565_5geom_tests() {
   test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill();
   test_tiered_psram_evictor_and_lunar_disc_shading();
   test_ips_color_compensation_and_bake_lut_d091();
+  test_va_10_profiles_stages_rim_aura_and_psram_eviction();
 }
 
 }  // namespace latter_test

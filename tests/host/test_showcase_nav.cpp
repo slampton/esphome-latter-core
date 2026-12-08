@@ -391,7 +391,7 @@ void test_showcase_va_cycle_and_rendering() {
   bind_showcase_test_runtime(eng, pri, sec);
   auto &rs = runtime_state();
 
-  const auto eff = eng.execute_device_ui_command("showcase:va:cycle:dot wave", 10000U);
+  const auto eff = eng.execute_device_ui_command("showcase:va:cycle:rim_aura", 10000U);
   LATTER_CHECK(eff.handled && eff.ensure_anim_poller);
   // Zero real voice session mutation!
   LATTER_CHECK(!rs.voice.active);
@@ -409,7 +409,7 @@ void test_showcase_va_cycle_and_rendering() {
     LATTER_CHECK(st.va_vad_active == exp_vad);
     LATTER_CHECK(st.va_tts_received == exp_tts);
     LATTER_CHECK(st.va_status_text == exp_status);
-    LATTER_CHECK(st.va_visual_profile_opt == "Dot Wave");
+    LATTER_CHECK(st.va_visual_profile_opt == "Rim Aura");
     LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, st));
   };
 
@@ -423,6 +423,15 @@ void test_showcase_va_cycle_and_rendering() {
   check_phase(5600U, false, true, "Responding...");
   check_phase(8399U, false, true, "Responding...");
   check_phase(8400U, false, false, "Listening...");
+
+  // Verify new profiles resolve cleanly and retired profiles have zero legacy aliases
+  (void)eng.execute_device_ui_command("showcase:va:speaking:Aether", 19000U);
+  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19000U)) == "Aether");
+  (void)eng.execute_device_ui_command("showcase:va:thinking:Reticle", 19100U);
+  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19100U)) == "Reticle");
+  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Light Bar", 19200U).handled);
+  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Dot Wave", 19300U).handled);
+  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19300U)) == "Reticle");
 
   // Cadence controller keeps 20ms anim poller alive for VA preview
   const auto c20 = frame_cadence().step_20ms(15800U, true, false, false, false, false, false, 8000U);
