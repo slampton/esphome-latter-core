@@ -499,7 +499,7 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
       const int hw = chord_half_span_int(span_r, dy);
       const int x0 = std::max(0, cx - hw);
       const int x1 = std::min(SCREEN_W - 1, cx + hw);
-      const int32_t fy_q16 = std::clamp(
+      const int32_t fy_q16 = std::clamp<int32_t>(
           static_cast<int32_t>(((static_cast<float>(dy) * inv_eff_r + 1.0f) * kHalfN) * 65536.0f),
           0, kMaxQ16);
       const int gy0 = fy_q16 >> 16;
@@ -512,7 +512,7 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
 
       int32_t fx_q16 = static_cast<int32_t>(((static_cast<float>(x0 - cx) * inv_eff_r + 1.0f) * kHalfN) * 65536.0f);
       for (int px = x0; px <= x1; ++px, fx_q16 += fx_step) {
-        const int32_t fx_c = std::clamp(fx_q16, 0, kMaxQ16);
+        const int32_t fx_c = std::clamp<int32_t>(fx_q16, 0, kMaxQ16);
         const int gx0 = fx_c >> 16;
         const uint32_t tx8 = static_cast<uint32_t>((fx_c >> 8) & 255);
         const uint32_t itx8 = 256U - tx8;
@@ -534,8 +534,8 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
                                  static_cast<uint32_t>(g_chr[i01]) * w01 +
                                  static_cast<uint32_t>(g_chr[i01 + 1U]) * w11;
         const int32_t dith = (static_cast<int32_t>(b_row[px & 3]) - 7) * 56;
-        const int li = std::clamp((static_cast<int32_t>(lum_q10) + dith + 512) >> 10, 0, 63);
-        const int ci = std::clamp((static_cast<int32_t>(chr_q10) + (dith >> 1) + 512) >> 10, 0, 63);
+        const int li = static_cast<int>(std::clamp<int32_t>((static_cast<int32_t>(lum_q10) + dith + 512) >> 10, 0, 63));
+        const int ci = static_cast<int>(std::clamp<int32_t>((static_cast<int32_t>(chr_q10) + (dith >> 1) + 512) >> 10, 0, 63));
         const uint16_t hw_px = pal_hw[static_cast<size_t>(li) * 64U + static_cast<size_t>(ci)];
         if (row != nullptr) {
           row[px] = hw_px;
@@ -813,7 +813,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       const int hw = chord_half_span_int(span_r, dy);
       const int x0 = std::max(0, cx - hw);
       const int x1 = std::min(SCREEN_W - 1, cx + hw);
-      const int32_t fy_q16 = std::clamp(
+      const int32_t fy_q16 = std::clamp<int32_t>(
           static_cast<int32_t>(((static_cast<float>(dy) * inv_r_outer + 1.0f) * kHalfN) * 65536.0f),
           0, kMaxQ16);
       const int gy0 = fy_q16 >> 16;
@@ -828,7 +828,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       for (int px = x0; px <= x1; ++px, fx_q16 += fx_step) {
         const int dx = px - cx;
         if (dx * dx + dy2 <= opaque_r2) continue;
-        const int32_t fx_c = std::clamp(fx_q16, 0, kMaxQ16);
+        const int32_t fx_c = std::clamp<int32_t>(fx_q16, 0, kMaxQ16);
         const int gx0 = fx_c >> 16;
         const uint32_t tx8 = static_cast<uint32_t>((fx_c >> 8) & 255);
         const uint32_t itx8 = 256U - tx8;
@@ -849,8 +849,8 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
                                  static_cast<uint32_t>(g_aurora[i01 + 1U]) * w11;
         if (sol_q10 < 256U && aur_q10 < 256U) continue;
         const int32_t dith = (static_cast<int32_t>(b_row[px & 3]) - 7) * 56;
-        const int si = std::clamp((static_cast<int32_t>(sol_q10) + dith + 512) >> 10, 0, 63);
-        const int ai = std::clamp((static_cast<int32_t>(aur_q10) + dith + 512) >> 10, 0, 63);
+        const int si = static_cast<int>(std::clamp<int32_t>((static_cast<int32_t>(sol_q10) + dith + 512) >> 10, 0, 63));
+        const int ai = static_cast<int>(std::clamp<int32_t>((static_cast<int32_t>(aur_q10) + dith + 512) >> 10, 0, 63));
         if (si > 0 || ai > 0) {
           const uint16_t raw_px = add_rgb565_raw(halo_raw[si], em_raw[ai]);
           const uint16_t hw_px = encode_hw_rgb565_raw(raw_px);
