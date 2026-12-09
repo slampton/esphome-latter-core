@@ -3113,6 +3113,23 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
     LATTER_CHECK(solaris_idle_luma > 0U && solaris_idle_luma < solaris_speak_luma);
   }
 
+  render_steady_va("Filament", false, "Listening...", 12);
+  {
+    uint64_t lit_count = 0U, sum_r = 0U, sum_b = 0U, white_clip = 0U;
+    for (uint16_t hw : fix.pixels) {
+      if (hw == 0U) continue;
+      int r = 0, g = 0, b = 0;
+      decode_px(hw, r, g, b);
+      ++lit_count;
+      sum_r += static_cast<uint64_t>(r);
+      sum_b += static_cast<uint64_t>(b);
+      if (r >= 248 && g >= 248 && b >= 248) ++white_clip;
+    }
+    LATTER_CHECK(lit_count > 0U);
+    LATTER_CHECK(sum_b > sum_r + lit_count * 45U);
+    LATTER_CHECK(white_clip == 0U);
+  }
+
   // Verify PSRAM eviction & lazy rebuild for wave, perimeter & volumetric VA caches
   evict_registered_psram_caches();
   for (const char *prof : {"Rim Aura", "Filament", "Mirage", "Ridge", "Nebula", "Solaris"}) {

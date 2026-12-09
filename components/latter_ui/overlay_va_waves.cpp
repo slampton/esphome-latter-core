@@ -357,10 +357,10 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
   const float span_w = static_cast<float>(std::max(8, x_end - x_start));
   const float aspect = std::clamp(wf / std::fmax(1.0f, hf), 0.65f, 1.85f);
 
-  static constexpr UiColor kIdleCols[5] = {{36, 84, 214}, {28, 162, 232}, {34, 206, 186}, {112, 208, 232}, {198, 236, 248}};
-  static constexpr UiColor kVadCols[5]  = {{44, 118, 238}, {26, 198, 246}, {42, 232, 214}, {148, 236, 250}, {196, 252, 255}};
-  static constexpr UiColor kThkCols[5]  = {{48, 92, 242}, {114, 108, 252}, {56, 212, 248}, {136, 168, 255}, {220, 244, 255}};
-  static constexpr UiColor kSpkCols[5]  = {{92, 84, 238}, {28, 202, 212}, {242, 86, 112}, {248, 178, 68}, {255, 248, 236}};
+  static constexpr UiColor kIdleCols[5] = {{28, 66, 212}, {18, 132, 232}, {16, 188, 178}, {72, 134, 242}, {122, 82, 232}};
+  static constexpr UiColor kVadCols[5]  = {{36, 98, 238}, {20, 176, 244}, {26, 216, 198}, {96, 152, 252}, {152, 108, 246}};
+  static constexpr UiColor kThkCols[5]  = {{44, 84, 238}, {108, 92, 248}, {38, 196, 242}, {126, 148, 252}, {178, 156, 255}};
+  static constexpr UiColor kSpkCols[5]  = {{92, 84, 238}, {28, 202, 212}, {242, 86, 112}, {248, 178, 68}, {238, 148, 214}};
 
   UiColor str_cols[5];
   for (int k = 0; k < 5; ++k) {
@@ -374,7 +374,7 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
   int16_t *const col_max_y = bufs.col_i16 + static_cast<size_t>(SCREEN_W) * 6U;
   uint8_t *const col_z_q8 = bufs.col_u8;
 
-  const float glow_r = std::fmax(5.5f, static_cast<float>(SCREEN_MIN_DIM) * 0.036f);
+  const float glow_r = std::fmax(4.5f, static_cast<float>(SCREEN_MIN_DIM) * 0.026f);
   const int glow_r_i = static_cast<int>(std::ceil(glow_r));
   const int glow_r_q4 = std::max(16, static_cast<int>(glow_r * 16.0f + 0.5f));
   const uint32_t inv_glow_q16 = (255U << 16) / static_cast<uint32_t>(glow_r_q4);
@@ -399,8 +399,9 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
 
     for (int k = 0; k < 5; ++k) {
       const float fk = static_cast<float>(k - 2);
-      const float y_idle = (fast_sin(u * PI_F * (2.0f * aspect) - wp.p_wave * 0.9f + static_cast<float>(k) * 0.36f) * 0.095f +
-                            fast_sin(u * PI_F * 3.2f + wp.p_wave2 * 0.65f + fk * 0.5f) * 0.035f) * hf * env_pin;
+      const float y_idle = (fast_sin(u * PI_F * (2.0f * aspect) - wp.p_wave * 0.9f + static_cast<float>(k) * 0.72f) * 0.110f +
+                            fast_sin(u * PI_F * 3.2f + wp.p_wave2 * 0.65f + fk * 0.85f) * 0.036f +
+                            fk * 0.022f * fast_sin(u * PI_F + wp.p_wave2 * 0.45f)) * hf * env_pin;
       const float y_vad = (fast_sin(u * PI_F * (2.6f * aspect) - wp.p_wave * 1.35f + fk * 0.62f) * (0.16f + 0.045f * std::fabs(fk)) +
                            fk * 0.036f * fast_sin(u * PI_F + wp.p_wave2 * 1.2f)) * hf * env_pin;
       const float h_ph = u * kx_helix - wp.p_wave * 1.45f + static_cast<float>(k) * (2.0f * PI_F / 5.0f);
@@ -416,10 +417,10 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
                             amp_spk * hf * env_pin;
 
       const float py = cyf + (y_idle * w_idle + y_vad * w_vad + y_think * w_think + y_speak * w_speak);
-      const float zb = (1.0f - w_think) + z_think * w_think;
+      const float zb = ((1.0f - w_think) + z_think * w_think) * (1.0f - 0.26f * w_idle);
       const size_t idx = static_cast<size_t>(x) * 5U + static_cast<size_t>(k);
-      col_y_q4[idx] = static_cast<int16_t>(std::clamp(static_cast<int>(py * 16.0f + 0.5f), -16000, 32000));
-      col_z_q8[idx] = static_cast<uint8_t>(std::clamp(static_cast<int>(zb * 255.0f + 0.5f), 0, 255));
+      col_y_q4[idx] = static_cast<int16_t>(std::clamp<int>(static_cast<int>(py * 16.0f + 0.5f), -16000, 32000));
+      col_z_q8[idx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(zb * 255.0f + 0.5f), 0, 255));
       const int py_i = static_cast<int>(py + 0.5f);
       if (py_i - glow_r_i < cmin) cmin = py_i - glow_r_i;
       if (py_i + glow_r_i > cmax) cmax = py_i + glow_r_i;
@@ -460,11 +461,21 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
         energy_q8 += wt;
       }
       if ((r_q8 | g_q8 | b_q8) > 1024U) {
-        if (energy_q8 > 235U) {
-          const uint32_t caust = (energy_q8 - 235U) * 155U;
+        // Hue-preserving integer filmic shoulder prevents overlapping fibers from clipping to flat white
+        const uint32_t max_c = std::max(r_q8, std::max(g_q8, b_q8));
+        if (max_c > 36864U) {
+          const uint32_t over = max_c - 36864U;
+          const uint32_t target = 36864U + (over * 25600U) / (over + 36864U);
+          const uint32_t sc_q15 = (target << 15) / max_c;
+          r_q8 = (r_q8 * sc_q15) >> 15;
+          g_q8 = (g_q8 * sc_q15) >> 15;
+          b_q8 = (b_q8 * sc_q15) >> 15;
+        }
+        if (energy_q8 > 340U) {
+          const uint32_t caust = std::min<uint32_t>(14336U, (energy_q8 - 340U) * 24U);
           r_q8 += caust;
-          g_q8 += (caust * 251U) >> 8;
-          b_q8 += (caust * 241U) >> 8;
+          g_q8 += (caust * 248U) >> 8;
+          b_q8 += (caust * 240U) >> 8;
         }
         if (row != nullptr) {
           row[x] = encode_hw_rgb565_raw(dither_rgb565_fast(r_q8, g_q8, b_q8, b_row[x & 3]));

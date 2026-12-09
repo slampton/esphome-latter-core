@@ -673,9 +673,10 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   swirl_acc = std::fmod(swirl_acc + vc.dt_sec * (0.28f * w_idle + 0.55f * w_vad + 1.05f * w_think + 0.80f * w_speak), 1000.0f);
   prec_acc = std::fmod(prec_acc + vc.dt_sec * (0.10f * w_idle + 0.22f * w_vad + 0.82f * w_think + 0.28f * w_speak), 2.0f * PI_F);
 
-  // Compact, velvety jewel core sun (0.114..0.142 * min_dim)
+  // Refined jewel-like core sun: subtle at rest (0.076 * min_dim), swelling organically when active (up to 0.110)
   const float r_star = min_dim * (
-      0.120f + 0.0025f * fast_sin(t * 0.95f) + 0.006f * w_vad - 0.008f * w_think + (0.006f + 0.014f * v_core) * w_speak);
+      0.076f + 0.0022f * fast_sin(t * 0.95f) + 0.014f * w_vad +
+      (0.010f + 0.003f * fast_sin(t * 3.8f)) * w_think + (0.016f + 0.018f * v_core) * w_speak);
   const float r_outer = min_dim * 0.475f;
   const float r_star_norm = r_star / r_outer;
 
@@ -739,6 +740,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
 
   const float base_aur_gain = std::clamp<float>(0.16f * w_idle + 0.62f * w_vad + 0.56f * w_think + 0.36f * w_speak, 0.14f, 0.78f);
   const float state_corona_k = 0.42f * w_idle + 0.64f * w_vad + 0.72f * w_think + (0.70f + 0.24f * v_core) * w_speak;
+  const float reach_scale = 0.78f * w_idle + 0.92f * w_vad + 0.96f * w_think + 1.00f * w_speak;
   const float r_star_inner_skip = r_star_norm * r_star_norm * 0.45f;
   const float inv_annulus = 1.0f / std::fmax(0.05f, 1.0f - r_star_norm);
 
@@ -778,7 +780,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
               0.12f * fast_cos(8.0f * th_tw - swirl_acc * 0.88f - 2.0f * rn),
           0.0f, 1.0f);
       // Organic plume-warped exponential falloff dissolves into space with zero circular outer rim
-      const float reach = 0.64f + 0.28f * plume + 0.08f * fast_sin(2.0f * ang - swirl_acc * 0.25f);
+      const float reach = (0.64f + 0.28f * plume + 0.08f * fast_sin(2.0f * ang - swirl_acc * 0.25f)) * reach_scale;
       const float rn_org = rn / reach;
       const float edge_fade = 1.0f - va_smoothstep(0.76f, 1.00f, rn);
       const float radial_fall = fast_exp_neg(exp_lut, rn_org * rn_org * 3.4f) * edge_fade;
@@ -897,7 +899,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
 
   // Pass 2b: 3D Boiling Jewel Photosphere (crisp granulation & limb darkening across all states)
   {
-    const float warp_k = 22.0f / std::fmax(1.0f, r_star);
+    const float warp_k = 19.0f / std::fmax(1.0f, r_star);
     const float spin_x = boil_acc * 4.0f, spin_y = boil_acc * 1.2f;
     const float boil_x = -boil_acc * 2.8f, boil_y = boil_acc * 3.3f;
     const float core_warmth = 0.78f * w_idle + 0.84f * w_vad + 0.88f * w_think + (0.84f + 0.12f * v_core) * w_speak;
@@ -963,7 +965,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   const UiColor c_crimson(172, 28, 8), c_emerald(32, 198, 108);
 
   // 3A. 5 Localized Asymmetric Breathing Magnetic Prominence Loops (zero enclosing sphere cage)
-  const float arch_h_base = r_star * (0.26f * w_idle + 0.56f * w_vad + 0.92f * w_think + (0.82f + 0.42f * v_core) * w_speak);
+  const float arch_h_base = r_star * (0.28f * w_idle + 0.68f * w_vad + 1.12f * w_think + (1.05f + 0.52f * v_core) * w_speak);
   const Mat3 prec = Mat3::from_euler(0.42f * fast_sin(swirl_acc * 0.35f), prec_acc, 0.30f * fast_cos(swirl_acc * 0.30f));
   const float r_occ2 = r_star * r_star * 0.92f;
   static constexpr float kLatCenter[5] = {-0.62f, 0.48f, -0.18f, 0.72f, -0.44f};
@@ -1028,7 +1030,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   // 3B. 6 Dynamic Erupting Open Solar Flare Whips (quiet in Ready/Listening; sculpted un-blown fire)
   const float whip_gain = 0.34f * w_vad + 0.24f * w_think + 0.62f * w_speak;
   if (whip_gain > 0.03f) {
-    const float whip_max_l = r_star * (0.92f * w_vad + 0.68f * w_think + (1.28f + 0.72f * v_core) * w_speak);
+    const float whip_max_l = r_star * (1.15f * w_vad + 0.85f * w_think + (1.55f + 0.85f * v_core) * w_speak);
     for (int f = 0; f < 6; ++f) {
       const float ep = std::fmod(swirl_acc * (0.42f + 0.11f * static_cast<float>(f % 3)) + static_cast<float>(f) * 0.173f, 1.0f);
       const float env = std::pow(std::fmax(0.0f, fast_sin(ep * PI_F)), 0.72f);
