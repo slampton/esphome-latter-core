@@ -1016,7 +1016,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const std::string fit_w = fit_text_to_width_font(std::string(w_line), max_w_span, ctx.font_date);
     if (is_night) {
       ui::glow_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond,
-                     kChromeNightGlow, 72, UiTextAlign::CENTER, fit_w.c_str(),
+                     kChromeNightGlow, 48, UiTextAlign::CENTER, fit_w.c_str(),
                      /*backdrop_shadow=*/backdrop_active());
     } else {
       ui::shadow_print(it, cx, z_weath_y, ctx.font_date, fg_home_cond, UiTextAlign::CENTER, fit_w.c_str(),

@@ -139,6 +139,7 @@ void render_weather_moon_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
       std::min({dp_px(110), ly.safe_span(moon_cy, dp_px(24)) / 2, disc_span / 2}),
       34, dp_px(110));
 
+  render_lunar_halo(it, cx, moon_cy, moon_r, false);
   render_lunar_disc(it, cx, moon_cy, moon_r, cycle);
 
   char illum_buf[32];
@@ -146,7 +147,7 @@ void render_weather_moon_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const UiFontView illum_font = large_moon_txt ? ctx.font_date : ctx.font_small;
   const bool has_bd_shadow = backdrop_active();
   ui::glow_print(it, cx, phase_y, ctx.font_date, kChromeNightBlue,
-                 kChromeNightGlow, 72, UiTextAlign::CENTER, mp_label.c_str(),
+                 kChromeNightGlow, 48, UiTextAlign::CENTER, mp_label.c_str(),
                  /*backdrop_shadow=*/has_bd_shadow);
   ui::shadow_print(it, cx, illum_y, illum_font, ctx.col_white, UiTextAlign::CENTER, illum_buf);
 }

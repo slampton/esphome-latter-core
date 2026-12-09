@@ -887,15 +887,14 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     evict_registered_psram_caches();
   }
 
-  // 2. Calm-sky cadence (240 ms) + Home dock band clipping vs fast full-screen weather
+  // 2. Calm-sky cadence (120 ms) + Home dock band clipping vs fast full-screen weather
   const int dock_y0 = dock_dirty_band_y0();
   const int calm_y1 = calm_home_sky_band_y1(dock_y0);
   LATTER_CHECK(calm_y1 > 0 && calm_y1 < dock_y0 && (calm_y1 & 1) == 1);
-  // Calm haze drift bands (3 bands max for fog: center_y <= 254 * wy_s + 5, hh = 8 * wy_s)
-  // stay strictly inside [0, calm_y1] across all compiled geometries.
+  // Calm upper-sky cloud/ray region stays strictly inside [0, calm_y1] across all compiled geometries.
   const float wy_s = static_cast<float>(SCREEN_H) / 466.0f;
-  const int max_calm_haze_y = static_cast<int>(254.0f * wy_s) + static_cast<int>(8.0f * wy_s) + 5;
-  LATTER_CHECK(max_calm_haze_y <= calm_y1);
+  const int max_calm_sky_y = (SCREEN_H * 45) / 100;
+  LATTER_CHECK(max_calm_sky_y <= calm_y1);
 
   FrameCadenceController ctrl{};
   ctrl.reset();
@@ -913,19 +912,18 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
   in.last_ambient_ms = 1000U;
   in.last_disp_end_ms = 1020U;
 
-  // Before kCalmSkyFrameGapMs (240 ms): calm sky stays warm without triggering an early frame.
+  // Before kCalmSkyFrameGapMs (120 ms): calm sky stays warm without triggering an early frame.
   in.now_ms = 1100U;
   const auto calm_early = ctrl.evaluate_20ms(in);
   LATTER_CHECK(calm_early.anim_driving_disp);
   LATTER_CHECK(!calm_early.schedule_anim_band && !calm_early.schedule_anim_full);
 
-  // At >= kCalmSkyFrameGapMs: calm non-fog Home sky schedules tight drift-haze band strictly above Dock,
-  // while fog keeps [0, calm_y1].
+  // At >= kCalmSkyFrameGapMs: calm non-fog Home sky schedules upper-sky band [0, calm_y1] strictly above Dock.
   int exp_y0 = -1, exp_y1 = -1;
   calm_home_sky_band(dock_y0, 0, false, false, SCREEN_H, exp_y0, exp_y1);
   const int cy_haze = (118 * SCREEN_H + 233) / 466;
   const int hh_haze = std::max(5, (8 * SCREEN_H) / 466);
-  LATTER_CHECK(exp_y0 >= 0 && (exp_y0 & 1) == 0 && (exp_y1 & 1) == 1 && exp_y0 < exp_y1 && exp_y1 <= calm_y1);
+  LATTER_CHECK(exp_y0 == 0 && (exp_y1 & 1) == 1 && exp_y0 < exp_y1 && exp_y1 <= calm_y1);
   LATTER_CHECK(exp_y0 <= (cy_haze - hh_haze - 4) && exp_y1 >= (cy_haze + hh_haze + 4));
 
   in.now_ms = 1000U + kCalmSkyFrameGapMs;
@@ -1017,7 +1015,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
   }
 
   // Weather app page (gui_page == 5) with calm sky still renders full frame (no Home Dock),
-  // and its scheduled post-render cadence gap uses kCalmSkyFrameGapMs (240 ms) instead of 60-74 ms.
+  // and its scheduled post-render cadence gap uses kCalmSkyFrameGapMs (120 ms) instead of 60-74 ms.
   in.gui_page = 5;
   const auto wx_app_due = ctrl.evaluate_20ms(in);
   LATTER_CHECK(wx_app_due.schedule_anim_full && !wx_app_due.schedule_anim_band);

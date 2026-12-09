@@ -286,7 +286,7 @@ void test_battery_model_and_power_policy() {
   LATTER_CHECK(timers_yaml.find("au.speaker_busy()") != std::string::npos);
   LATTER_CHECK(comp_cpp.find("app_weather_active") != std::string::npos);
   LATTER_CHECK(comp_cpp.find("mww_running") != std::string::npos);
-  LATTER_CHECK(weather_cpp.find("cloud_shape_get(") != std::string::npos);
+  LATTER_CHECK(weather_cpp.find("ensure_volumetric_cloud_bank(") != std::string::npos);
   LATTER_CHECK(weather_cpp.find("weather_cloud_cache_drop()") != std::string::npos);
   LATTER_CHECK(weather_cpp.find("last_rain_ms") == std::string::npos);
   LATTER_CHECK(weather_cpp.find("AnimeRainDrop") == std::string::npos);

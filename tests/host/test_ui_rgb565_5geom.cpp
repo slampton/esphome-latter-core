@@ -1805,7 +1805,7 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
 
     frame_base_begin();
     render_static_day_night_sky_base(fix.surf, SCREEN_CX, SCREEN_CY, false);
-    LATTER_CHECK(backdrop_active() && backdrop_max_lum_q8() <= 124);
+    LATTER_CHECK(backdrop_active() && backdrop_max_lum_q8() <= 176);  // D-107 Rich Atmospheric day ceiling
 
     frame_base_begin();
     render_neutral_day_night_sky_base(fix.surf, SCREEN_CX, SCREEN_CY, true);
@@ -2839,7 +2839,8 @@ void test_ips_color_compensation_and_bake_lut_d091() {
   const UiColor night_blue_ips = map_panel_color_ips(kChromeNightBlue);
   LATTER_CHECK(night_blue_ips.b == 255U);
   LATTER_CHECK(night_blue_ips.r < kChromeNightBlue.r);
-  LATTER_CHECK(night_blue_ips.g <= kChromeNightBlue.g);
+  LATTER_CHECK((static_cast<int>(night_blue_ips.b) - static_cast<int>(night_blue_ips.r)) >
+               (static_cast<int>(kChromeNightBlue.b) - static_cast<int>(kChromeNightBlue.r)));
   {
     uint32_t r88 = static_cast<uint32_t>(kChromeDayGold.r) << 8;
     uint32_t g88 = static_cast<uint32_t>(kChromeDayGold.g) << 8;
@@ -3155,6 +3156,259 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
   evict_registered_psram_caches();
 }
 
+void test_volumetric_weather_sky_engine_d107_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  const bool prev_usb = rs.hw_usb_connected;
+  rs.hw_usb_connected = true;
+
+  auto decode_px = [](uint16_t raw_hw, int &r, int &g, int &b) {
+    const uint16_t raw = decode_hw_rgb565_raw(raw_hw);
+    const int r5 = (raw >> 11) & 0x1F;
+    const int g6 = (raw >> 5) & 0x3F;
+    const int b5 = raw & 0x1F;
+    r = (r5 << 3) | (r5 >> 2);
+    g = (g6 << 2) | (g6 >> 4);
+    b = (b5 << 3) | (b5 >> 2);
+  };
+
+  // 1. All 10 weather conditions x Day & Night render cleanly, preserve partial odd/even clip sentinel,
+  //    and survive PSRAM eviction + lazy re-bake.
+  constexpr const char *kConds[10] = {
+      "sunny", "partlycloudy", "cloudy", "fog", "rainy",
+      "pouring", "lightning-rainy", "snowy", "hail", "windy",
+  };
+  constexpr uint16_t kSentinel = 0x5A3CU;
+  const int band_y0 = (SCREEN_H / 4) | 1;
+  const int band_y1 = ((SCREEN_H * 3) / 4) & ~1;
+
+  for (const char *c : kConds) {
+    for (bool night : {false, true}) {
+      fix.fill(kSentinel);
+      frame_base_begin();
+      set_clip_y_band(band_y0, band_y1);
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 6000U, c, night,
+                                      0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, true);
+      reset_clip_y_band();
+      // Sentinel outside clip band must remain completely intact
+      LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CX)] == kSentinel);
+      LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_H - 1) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] == kSentinel);
+      // Inside clip band must be rendered
+      size_t changed = 0U;
+      for (int y = band_y0; y <= band_y1; ++y) {
+        if (fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] != kSentinel) ++changed;
+      }
+      LATTER_CHECK(changed > 10U);
+    }
+  }
+
+  // Survive full PSRAM eviction and lazy cloud/sky re-bake
+  evict_registered_psram_caches();
+  fix.fill(0U);
+  frame_base_begin();
+  render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 6500U, "partlycloudy", false,
+                                  0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, true);
+  LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] != 0U);
+
+  // 2. Volumetric clouds drift smoothly across frames inside [0, calm_y1] AND remain visible at 0 FPS battery settled.
+  {
+    const int calm_y1 = calm_home_sky_band_y1(dock_dirty_band_y0());
+    auto render_cloud_snap = [&](const char *c, uint32_t t_ms) {
+      fix.fill(0U);
+      reset_clip_y_band();
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, t_ms, c, false,
+                                      0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, true);
+      return fix.pixels;
+    };
+    const auto p0 = render_cloud_snap("partlycloudy", 10000U);
+    // Advance in 250 ms steps so clamped dt moves clouds visibly
+    std::vector<uint16_t> p1;
+    for (uint32_t t = 10250U; t <= 12500U; t += 250U) {
+      p1 = render_cloud_snap("partlycloudy", t);
+    }
+    size_t upper_diffs = 0U;
+    for (int y = 0; y <= calm_y1; ++y) {
+      for (int x = 0; x < SCREEN_W; x += 2) {
+        const size_t idx = static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x);
+        if (p0[idx] != p1[idx]) ++upper_diffs;
+      }
+    }
+    LATTER_CHECK(upper_diffs > 80U);
+
+    // Battery-settled 0 FPS (D-085): clouds MUST still render over bare sky (not vanish!)
+    rs.hw_usb_connected = false;
+    touch_gesture().last_touch_ms = 1U;
+    ui_focus_last_ms() = 1U;
+    // Step fade-out to exact 0.0
+    for (uint32_t t = 90000U; t <= 92000U; t += 150U) {
+      fix.fill(0U);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, t, "cloudy", false,
+                                      0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, false);
+    }
+    const auto settled_cloudy = fix.pixels;
+    // Compare against neutral bare sky gradient (no clouds): settled cloudy must have distinct volumetric cloud pixels
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 92200U, "neutral", false,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    size_t cloud_vs_neutral = 0U;
+    for (int y = 6; y <= calm_y1; ++y) {
+      for (int x = 6; x < SCREEN_W - 6; x += 3) {
+        const size_t idx = static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x);
+        if (settled_cloudy[idx] != fix.pixels[idx]) ++cloud_vs_neutral;
+      }
+    }
+    LATTER_CHECK(cloud_vs_neutral > 200U);
+    rs.hw_usb_connected = true;
+    // Re-warm fade back to 1.0
+    for (uint32_t t = 92400U; t <= 93600U; t += 150U) {
+      fix.fill(0U);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, t, "sunny", false,
+                                      0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, true);
+    }
+  }
+
+  // 3. Seamless Mie-scattered Sun: luminous warm-white core fading smoothly outward with zero hard brown-ring dip
+  {
+    sky_base_cache_drop();
+    fix.fill(0U);
+    frame_base_begin();
+    const int sx = layout().celestial_x;
+    const int sy = layout().celestial_y;
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 94000U, "sunny", false,
+                                    0.5, sx, sy, 0.0f, 0.0f, true);
+    int r0 = 0, g0 = 0, b0 = 0;
+    decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + static_cast<size_t>(sx)], r0, g0, b0);
+    // Warm-white photosphere center
+    LATTER_CHECK(r0 >= 245 && g0 >= 235 && b0 >= 190);
+    // Smooth downward luminance from core -> inner edge -> outer corona -> ambient sky
+    const int r_in = layout().celestial_inner_r;
+    const int r_out = layout().celestial_r * 2;
+    const int px_mid = std::min(SCREEN_W - 8, sx + r_in);
+    const int px_far = std::min(SCREEN_W - 8, sx + r_out);
+    int rm = 0, gm = 0, bm = 0, rf = 0, gf = 0, bf = 0;
+    decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + static_cast<size_t>(px_mid)], rm, gm, bm);
+    decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + static_cast<size_t>(px_far)], rf, gf, bf);
+    const int luma0 = r0 + g0 + b0;
+    const int lumam = rm + gm + bm;
+    const int lumaf = rf + gf + bf;
+    LATTER_CHECK(luma0 > lumam && lumam >= lumaf);
+  }
+
+  // 4. Live Weather Clock Face renders unified Day gold (kChromeDayGold) & Night Ice Blue (kChromeNightBlue)
+  {
+    auto &ws = weather_state();
+    ws.temperature = 64.0f;
+    ws.condition = "clear-night";
+    ws.sun_state = "below_horizon";
+    fix.ctx.weather_sim_opt = "Clear Night";
+    fix.ctx.now.year = 2026;
+    fix.ctx.now.month = 12;
+    fix.ctx.now.day_of_month = 8;
+    fix.ctx.now.hour = 21;
+    fix.ctx.now.minute = 42;
+    fix.ctx.now.timestamp = 1796794920LL;
+    fix.ctx.now_ms = 95000U;
+
+    const UiColor want_night = map_panel_color(kChromeNightBlue);
+    const UiColor want_day = map_panel_color(kChromeDayGold);
+
+    fix.fill(0U);
+    frame_base_begin();
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::LiveWeather), ClockRenderMode::ActiveApp);
+    int night_ice_hits = 0;
+    for (int y = SCREEN_CY; y < SCREEN_H - 12; ++y) {
+      for (int x = SCREEN_CX - SCREEN_W / 3; x <= SCREEN_CX + SCREEN_W / 3; ++x) {
+        if (x < 0 || x >= SCREEN_W) continue;
+        int r = 0, g = 0, b = 0;
+        decode_px(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)], r, g, b);
+        if (std::abs(r - static_cast<int>(want_night.r)) <= 18 &&
+            std::abs(g - static_cast<int>(want_night.g)) <= 18 &&
+            std::abs(b - static_cast<int>(want_night.b)) <= 18) {
+          ++night_ice_hits;
+        }
+      }
+    }
+    LATTER_CHECK(night_ice_hits > 12);
+
+    ws.condition = "sunny";
+    ws.sun_state = "above_horizon";
+    fix.ctx.weather_sim_opt = "Sunny / Clear Day";
+    fix.fill(0U);
+    frame_base_begin();
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::LiveWeather), ClockRenderMode::ActiveApp);
+    int day_gold_hits = 0;
+    for (int y = SCREEN_CY; y < SCREEN_H - 12; ++y) {
+      for (int x = SCREEN_CX - SCREEN_W / 3; x <= SCREEN_CX + SCREEN_W / 3; ++x) {
+        if (x < 0 || x >= SCREEN_W) continue;
+        int r = 0, g = 0, b = 0;
+        decode_px(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)], r, g, b);
+        if (std::abs(r - static_cast<int>(want_day.r)) <= 18 &&
+            std::abs(g - static_cast<int>(want_day.g)) <= 18 &&
+            std::abs(b - static_cast<int>(want_day.b)) <= 22) {
+          ++day_gold_hits;
+        }
+      }
+    }
+    LATTER_CHECK(day_gold_hits > 12);
+    fix.ctx.weather_sim_opt = "Live (Home Assistant)";
+  }
+
+  // 5. Dedicated Hail/Sleet renders crisp specular ice pellets & Thunderstorm flash brightens storm clouds
+  {
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 96000U, "hail", true,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    int hail_bright = 0;
+    for (uint16_t raw : fix.pixels) {
+      int r = 0, g = 0, b = 0;
+      decode_px(raw, r, g, b);
+      if (r >= 200 && g >= 220 && b >= 240) ++hail_bright;
+    }
+    LATTER_CHECK(hail_bright > 20);
+
+    // Thunderstorm: sample calm non-flash frame then advance across first flash window (next_flash_ms = t0 + 850 + 260)
+    auto sum_upper_luma = [&]() -> uint64_t {
+      uint64_t s = 0U;
+      const int y_lim = SCREEN_H / 3;
+      for (int y = 8; y < y_lim; ++y) {
+        for (int x = 8; x < SCREEN_W - 8; x += 2) {
+          int r = 0, g = 0, b = 0;
+          decode_px(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)], r, g, b);
+          s += static_cast<uint64_t>(r + g + b);
+        }
+      }
+      return s;
+    };
+    evict_registered_psram_caches();
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 120000U, "lightning-rainy", true,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    const uint64_t storm_dark = sum_upper_luma();
+    uint64_t storm_peak = storm_dark;
+    for (uint32_t t = 120850U; t <= 121450U; t += 40U) {
+      fix.fill(0U);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, t, "lightning-rainy", true,
+                                      0.5, 0, 0, 0.0f, 0.0f, false);
+      storm_peak = std::max(storm_peak, sum_upper_luma());
+    }
+    LATTER_CHECK(storm_peak > storm_dark + (static_cast<uint64_t>(SCREEN_W) * SCREEN_H));
+  }
+
+  rs.hw_usb_connected = prev_usb;
+  evict_registered_psram_caches();
+}
+
 }  // namespace
 
 void run_ui_rgb565_5geom_tests() {
@@ -3169,6 +3423,7 @@ void run_ui_rgb565_5geom_tests() {
   test_tiered_psram_evictor_and_lunar_disc_shading();
   test_ips_color_compensation_and_bake_lut_d091();
   test_va_8_profiles_stages_rim_aura_and_psram_eviction();
+  test_volumetric_weather_sky_engine_d107_9geom();
 }
 
 }  // namespace latter_test

@@ -993,13 +993,9 @@ LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFram
   const UiFontView time_font = (mode == ClockRenderMode::Screensaver) ? ctx.font_ambient_time : ctx.font_time;
   const int time_h = (mode == ClockRenderMode::Screensaver) ? kAutoFonts.ambient_time : kAutoFonts.time;
 
-  auto shadow_print = [&](int x, int y, UiFontView font, UiColor col, const char *txt) {
-    fast_print(it, x + 2, y + 2, font, UiColor(0, 0, 0), UiTextAlign::CENTER, txt);
-    fast_print(it, x, y, font, col, UiTextAlign::CENTER, txt);
-  };
-
+  const bool has_bd = backdrop_active();
   if (!ctx.now.is_valid()) {
-    shadow_print(cx, cy, time_font, ctx.col_white, kUnknownGlyph);
+    ui::shadow_print(it, cx, cy, time_font, ctx.col_white, UiTextAlign::CENTER, kUnknownGlyph, has_bd);
     return;
   }
 
@@ -1007,20 +1003,28 @@ LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFram
   const int date_cy = time_cy - (time_h / 2) - (kAutoFonts.date / 2) - dp_px(14);
   char date_buf[32];
   ctx.now.strftime(date_buf, sizeof(date_buf), "%a, %b %d");
-  shadow_print(cx, date_cy, ctx.font_date, UiColor(236, 242, 248), date_buf);
+  ui::shadow_print(it, cx, date_cy, ctx.font_date, UiColor(236, 242, 248), UiTextAlign::CENTER, date_buf, has_bd);
 
   char dig_buf[16], ap_str[8] = "";
   format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
                    dig_buf, sizeof(dig_buf), ap_str);
-  shadow_print(cx, time_cy, time_font, ctx.col_white, dig_buf);
+  ui::shadow_print(it, cx, time_cy, time_font, ctx.col_white, UiTextAlign::CENTER, dig_buf, has_bd);
 
-  // Weather readout pill below time (clean menu-less Home readout)
+  // Weather readout below time (unified Home Day gold / Night Ice Blue D-107 / D-093)
   int next_y = time_cy + (time_h / 2) + dp_px(26);
   if (weather_ready) {
     char w_buf[48];
     const int temp_i = !std::isnan(ws.temperature) ? static_cast<int>(std::lround(ws.temperature)) : 72;
     std::snprintf(w_buf, sizeof(w_buf), "%d°  •  %s", temp_i, cond_title.c_str());
-    shadow_print(cx, next_y, ctx.font_date, UiColor(242, 246, 250), w_buf);
+    const UiColor fg_wx = is_night ? kChromeNightBlue : kChromeDayGold;
+    if (is_night) {
+      ui::glow_print(it, cx, next_y, ctx.font_date, fg_wx,
+                     kChromeNightGlow, 48, UiTextAlign::CENTER, w_buf,
+                     /*backdrop_shadow=*/has_bd);
+    } else {
+      ui::shadow_print(it, cx, next_y, ctx.font_date, fg_wx,
+                       UiTextAlign::CENTER, w_buf, /*double_shadow=*/has_bd);
+    }
     next_y += dp_px(30);
   }
 
