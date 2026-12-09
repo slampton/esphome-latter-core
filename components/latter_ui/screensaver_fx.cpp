@@ -27,12 +27,20 @@ using namespace latter_core;
 
 namespace {
 
+#if defined(__GNUC__) || defined(__clang__)
+#define LATTER_SS_NOINLINE __attribute__((noinline))
+#else
+#define LATTER_SS_NOINLINE
+#endif
+
 // 16-multiple coarse field resolution -> exact Q4 scale factors for P4 2D PPA.
 constexpr int kSsFieldW = (LATTER_PSRAM_MB >= 16 && SCREEN_W >= 600) ? 160 : 96;
 constexpr int kSsFieldH = (LATTER_PSRAM_MB >= 16 && SCREEN_H >= 600) ? 120 : 72;
 
 struct SsHeavyBuffers {
-  uint16_t *field_hw{nullptr};  // 64-byte aligned kSsFieldW * kSsFieldH hardware RGB565
+  uint16_t *field_hw{nullptr};     // 64-byte aligned kSsFieldW * kSsFieldH hardware RGB565
+  float *aurora_cols{nullptr};     // 6 * kSsFieldW floats (ridge1..3, ray_col1..2, mountain_y)
+  uint8_t *bilinear_rows{nullptr}; // 6 * kSsFieldW bytes (r/g/b top & bot for SW bilinear fallback)
 };
 
 SsHeavyBuffers &ss_heavy_buffers() noexcept {
@@ -47,6 +55,24 @@ uint16_t *acquire_ss_field_buf() noexcept {
     b.field_hw = static_cast<uint16_t *>(ui_psram_aligned_calloc(kCells, sizeof(uint16_t)));
   }
   return b.field_hw;
+}
+
+float *acquire_ss_aurora_cols() noexcept {
+  auto &b = ss_heavy_buffers();
+  if (b.aurora_cols == nullptr) {
+    b.aurora_cols = static_cast<float *>(
+        ui_psram_calloc(6U * static_cast<size_t>(kSsFieldW), sizeof(float)));
+  }
+  return b.aurora_cols;
+}
+
+uint8_t *acquire_ss_bilinear_rows() noexcept {
+  auto &b = ss_heavy_buffers();
+  if (b.bilinear_rows == nullptr) {
+    b.bilinear_rows = static_cast<uint8_t *>(
+        ui_psram_calloc(6U * static_cast<size_t>(kSsFieldW), sizeof(uint8_t)));
+  }
+  return b.bilinear_rows;
 }
 
 struct SsPsramEvictorRegistrar {
@@ -83,9 +109,10 @@ inline const float *ss_exp_neg_lut() noexcept {
 }
 
 inline float ss_fast_exp_neg(const float *lut, float x) noexcept {
-  if (x <= 0.0f) return 1.0f;
+  if (!(x > 0.0f)) return 1.0f;
   if (x >= 8.0f) return 0.0f;
-  return lut[static_cast<int>(x * (255.0f / 8.0f) + 0.5f)];
+  const int idx = std::clamp<int>(static_cast<int>(x * (255.0f / 8.0f) + 0.5f), 0, 255);
+  return lut[idx];
 }
 
 inline uint16_t encode_dithered_hw_rgb565(float r_f, float g_f, float b_f, int gx, int gy) noexcept {
@@ -98,56 +125,39 @@ inline uint16_t encode_dithered_hw_rgb565(float r_f, float g_f, float b_f, int g
   return encode_hw_rgb565_raw(dither_rgb565(mr, mg, mb, t));
 }
 
-// Blits full-screen coarse RGB565 field buffer using ESP32-P4 2D PPA hardware bilinear scale
-// (or fast integer Q8 bilinear RGB565 upscaler on ESP32-S3 / host). Calls frame_base_skip() when
-// overwriting the full framebuffer directly.
-void blit_ss_field_fullscreen(Rgb565Surface &it, const uint16_t *src, int fw, int fh) noexcept {
-  uint16_t *fb = active_frame_buf16();
-  if (fb == nullptr) {
-    frame_base(it, UiColor(0, 0, 0));
-    const int y0 = clip_y0();
-    const int y1 = clip_y1();
+// Fast integer Q8 bilinear RGB565 upscaler for S3 / host / partial bands (zero blocky cells,
+// PSRAM row scratch kept off the 8 KB loopTask stack).
+LATTER_SS_NOINLINE void blit_ss_field_sw_bilinear(uint16_t *fb, const uint16_t *src, int fw, int fh) noexcept {
+  const int y0 = clip_y0();
+  const int y1 = clip_y1();
+  uint8_t *const rows = (fw <= kSsFieldW) ? acquire_ss_bilinear_rows() : nullptr;
+  if (rows == nullptr) {
+    // OOM / oversize safe nearest-neighbor fallback
     for (int y = y0; y <= y1; ++y) {
       const int sy = std::clamp<int>((y * fh) / SCREEN_H, 0, fh - 1);
-      const uint16_t *srow = src + static_cast<size_t>(sy) * static_cast<size_t>(fw);
+      const uint16_t *const srow = src + static_cast<size_t>(sy) * static_cast<size_t>(fw);
+      uint16_t *const drow = fb + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
       for (int x = 0; x < SCREEN_W; ++x) {
         const int sx = std::clamp<int>((x * fw) / SCREEN_W, 0, fw - 1);
-        const uint16_t raw = decode_hw_rgb565_raw(srow[sx]);
-        const uint8_t r = static_cast<uint8_t>(((raw >> 11) & 0x1FU) << 3);
-        const uint8_t g = static_cast<uint8_t>(((raw >> 5) & 0x3FU) << 2);
-        const uint8_t b = static_cast<uint8_t>((raw & 0x1FU) << 3);
-        fast_pixel(it, x, y, UiColor(r, g, b));
+        drow[x] = srow[sx];
       }
     }
     return;
   }
 
-  frame_base_skip();
-  if constexpr (LATTER_CHIP_P4 != 0) {
-    if (clip_y0() == 0 && clip_y1() == SCREEN_H - 1) {
-      if (ppa_srm_scale_rgb565(fb, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
-                               src, fw, fh, 0, 0, fw, fh, true)) {
-        return;
-      }
-    }
-  }
+  uint8_t *const r_top = rows + static_cast<size_t>(0) * static_cast<size_t>(kSsFieldW);
+  uint8_t *const g_top = rows + static_cast<size_t>(1) * static_cast<size_t>(kSsFieldW);
+  uint8_t *const b_top = rows + static_cast<size_t>(2) * static_cast<size_t>(kSsFieldW);
+  uint8_t *const r_bot = rows + static_cast<size_t>(3) * static_cast<size_t>(kSsFieldW);
+  uint8_t *const g_bot = rows + static_cast<size_t>(4) * static_cast<size_t>(kSsFieldW);
+  uint8_t *const b_bot = rows + static_cast<size_t>(5) * static_cast<size_t>(kSsFieldW);
 
-  // Fast integer Q8 bilinear RGB565 upscaler for S3 / host / partial bands (zero blocky cells).
   const uint32_t x_step = (SCREEN_W > 1)
                               ? ((static_cast<uint32_t>(fw - 1) << 16) / static_cast<uint32_t>(SCREEN_W - 1))
                               : 0U;
   const uint32_t y_step = (SCREEN_H > 1)
                               ? ((static_cast<uint32_t>(fh - 1) << 16) / static_cast<uint32_t>(SCREEN_H - 1))
                               : 0U;
-  const int y0 = clip_y0();
-  const int y1 = clip_y1();
-  // Scratch unpacked RGB565 row buffers (small: fw <= 160 -> 320 bytes on stack)
-  uint8_t r_top[kSsFieldW];
-  uint8_t g_top[kSsFieldW];
-  uint8_t b_top[kSsFieldW];
-  uint8_t r_bot[kSsFieldW];
-  uint8_t g_bot[kSsFieldW];
-  uint8_t b_bot[kSsFieldW];
   int cached_sy = -1;
 
   for (int y = y0; y <= y1; ++y) {
@@ -200,6 +210,43 @@ void blit_ss_field_fullscreen(Rgb565Surface &it, const uint16_t *src, int fw, in
   }
 }
 
+// Blits full-screen coarse RGB565 field buffer using ESP32-P4 2D PPA hardware bilinear scale
+// (or fast integer Q8 bilinear RGB565 upscaler on ESP32-S3 / host). Calls frame_base_skip() when
+// overwriting the full framebuffer directly.
+void blit_ss_field_fullscreen(Rgb565Surface &it, const uint16_t *src, int fw, int fh) noexcept {
+  uint16_t *fb = active_frame_buf16();
+  if (fb == nullptr) {
+    frame_base(it, UiColor(0, 0, 0));
+    const int y0 = clip_y0();
+    const int y1 = clip_y1();
+    for (int y = y0; y <= y1; ++y) {
+      const int sy = std::clamp<int>((y * fh) / SCREEN_H, 0, fh - 1);
+      const uint16_t *srow = src + static_cast<size_t>(sy) * static_cast<size_t>(fw);
+      for (int x = 0; x < SCREEN_W; ++x) {
+        const int sx = std::clamp<int>((x * fw) / SCREEN_W, 0, fw - 1);
+        const uint16_t raw = decode_hw_rgb565_raw(srow[sx]);
+        const uint8_t r = static_cast<uint8_t>(((raw >> 11) & 0x1FU) << 3);
+        const uint8_t g = static_cast<uint8_t>(((raw >> 5) & 0x3FU) << 2);
+        const uint8_t b = static_cast<uint8_t>((raw & 0x1FU) << 3);
+        fast_pixel(it, x, y, UiColor(r, g, b));
+      }
+    }
+    return;
+  }
+
+  frame_base_skip();
+  if constexpr (LATTER_CHIP_P4 != 0) {
+    if (clip_y0() == 0 && clip_y1() == SCREEN_H - 1) {
+      if (ppa_srm_scale_rgb565(fb, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
+                               src, fw, fh, 0, 0, fw, fh, true)) {
+        return;
+      }
+    }
+  }
+
+  blit_ss_field_sw_bilinear(fb, src, fw, fh);
+}
+
 inline int safe_margin_x_at(int y, int extra_pad = 12) noexcept {
   return bezel_x_inset_for(y, SCREEN_W, SCREEN_H, LATTER_CORNER_R, LATTER_ROUND_DISPLAY) + extra_pad;
 }
@@ -208,9 +255,10 @@ inline int safe_margin_x_at(int y, int extra_pad = 12) noexcept {
 // 1. AURORA — Balanced 3-color (cyan-blue, emerald, alive purple) volumetric
 //    curtains with soft upward radiating light shafts + polar stars + alpine ridge
 // ==============================================================================
-void render_screensaver_aurora(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_SS_NOINLINE void render_screensaver_aurora(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
-  if (field == nullptr) {
+  float *cols = acquire_ss_aurora_cols();
+  if (field == nullptr || cols == nullptr) {
     frame_base(it, UiColor(3, 6, 14));
     return;
   }
@@ -225,13 +273,13 @@ void render_screensaver_aurora(Rgb565Surface &it, uint32_t now_ms) {
   const float n_cy = w_cyan * inv_wsum * 1.65f;
   const float n_pu = w_purple * inv_wsum * 1.75f;
 
-  // Precompute per-column curtain waves & alpine horizon height
-  float ridge1[kSsFieldW];
-  float ridge2[kSsFieldW];
-  float ridge3[kSsFieldW];
-  float ray_col1[kSsFieldW];
-  float ray_col2[kSsFieldW];
-  float mountain_y[kSsFieldW];
+  // Precompute per-column curtain waves & alpine horizon height in PSRAM scratch (0 stack bytes)
+  float *const ridge1     = cols + static_cast<size_t>(0) * static_cast<size_t>(kSsFieldW);
+  float *const ridge2     = cols + static_cast<size_t>(1) * static_cast<size_t>(kSsFieldW);
+  float *const ridge3     = cols + static_cast<size_t>(2) * static_cast<size_t>(kSsFieldW);
+  float *const ray_col1   = cols + static_cast<size_t>(3) * static_cast<size_t>(kSsFieldW);
+  float *const ray_col2   = cols + static_cast<size_t>(4) * static_cast<size_t>(kSsFieldW);
+  float *const mountain_y = cols + static_cast<size_t>(5) * static_cast<size_t>(kSsFieldW);
 
   for (int gx = 0; gx < kSsFieldW; ++gx) {
     const float u = static_cast<float>(gx) / static_cast<float>(kSsFieldW - 1);
@@ -343,7 +391,7 @@ void render_screensaver_aurora(Rgb565Surface &it, uint32_t now_ms) {
 // 2. STARFIELD — Restrained silver-white / slate-gray / subtle ice-blue warp
 //    with area-scaled star count (135..260) and brisk plugged-in drift
 // ==============================================================================
-void render_screensaver_starfield(Rgb565Surface &it, int cx, int cy,
+LATTER_SS_NOINLINE void render_screensaver_starfield(Rgb565Surface &it, int cx, int cy,
                                   uint32_t now_ms, bool plugged_in) {
   frame_base(it, UiColor(2, 3, 6));
   const int area_k = (SCREEN_W * SCREEN_H) / 1000;
@@ -403,7 +451,7 @@ void render_screensaver_starfield(Rgb565Surface &it, int cx, int cy,
 // 3. DIGITAL RAIN — Classic Matrix phosphor cascades with pure bright white
 //    leading digit/glyph (NO enclosing circle!) and organic bezel-safe columns
 // ==============================================================================
-void render_screensaver_digital_rain(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const UiFrameContext &ctx,
                                      uint32_t now_ms) {
   frame_base(it, UiColor(1, 5, 2));
   static constexpr const char kGlyphs[] = "0123456789ABCDEFZXYK7391582460";
@@ -457,7 +505,7 @@ void render_screensaver_digital_rain(Rgb565Surface &it, const UiFrameContext &ct
 //    telephoto 3D projection, cohesive +-4.5% spherical Peony / Golden Willow /
 //    3D Fibonacci Pistil (NO flat inner ring), wispy fading trails & glowing embers
 // ==============================================================================
-void render_screensaver_fireworks(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_SS_NOINLINE void render_screensaver_fireworks(Rgb565Surface &it, uint32_t now_ms) {
   frame_base(it, UiColor(3, 5, 11));
 
   static constexpr UiColor kPalettes[6][2] = {
@@ -639,7 +687,7 @@ void render_screensaver_fireworks(Rgb565Surface &it, uint32_t now_ms) {
 // 5. BIOLUMINESCENT REEF — Deep abyssal caustics (PPA field) + glowing jellyfish
 //    + drifting bioluminescent plankton motes
 // ==============================================================================
-void render_screensaver_reef(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_SS_NOINLINE void render_screensaver_reef(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
     frame_base(it, UiColor(2, 10, 22));
@@ -722,7 +770,7 @@ void render_screensaver_reef(Rgb565Surface &it, uint32_t now_ms) {
 // 6. ORBITAL ORRERY — Solar system kinetic timepiece with radiant sun, subtle
 //    orbit ellipses, 6 orbiting planets (incl. ringed Saturn & Earth's moon)
 // ==============================================================================
-void render_screensaver_orrery(Rgb565Surface &it, int cx, int cy, uint32_t now_ms) {
+LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int cy, uint32_t now_ms) {
   frame_base(it, UiColor(3, 4, 9));
   const float t = static_cast<float>(now_ms) * 0.001f;
 
@@ -830,7 +878,7 @@ void render_screensaver_orrery(Rgb565Surface &it, int cx, int cy, uint32_t now_m
 // ==============================================================================
 // 7. PRISM SILK — Flowing luminous iridescent silk interference ribbons (PPA field)
 // ==============================================================================
-void render_screensaver_prism_silk(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_SS_NOINLINE void render_screensaver_prism_silk(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
     frame_base(it, UiColor(6, 8, 18));
@@ -871,7 +919,7 @@ void render_screensaver_prism_silk(Rgb565Surface &it, uint32_t now_ms) {
 // 8. RAIN ON GLASS — Nocturnal city-bokeh windowpane (PPA field) + sliding
 //    translucent glass droplets & luminous meniscus crescents
 // ==============================================================================
-void render_screensaver_rain_glass(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
     frame_base(it, UiColor(6, 10, 18));
@@ -956,14 +1004,21 @@ void render_screensaver_rain_glass(Rgb565Surface &it, uint32_t now_ms) {
   }
 }
 
+#undef LATTER_SS_NOINLINE
+
 }  // namespace
 
 void release_screensaver_heavy_buffers() noexcept {
   auto &b = ss_heavy_buffers();
-  if (b.field_hw != nullptr) {
-    ui_psram_free(b.field_hw);
-    b.field_hw = nullptr;
-  }
+  auto release = [](auto *&ptr) noexcept {
+    if (ptr != nullptr) {
+      ui_psram_free(ptr);
+      ptr = nullptr;
+    }
+  };
+  release(b.field_hw);
+  release(b.aurora_cols);
+  release(b.bilinear_rows);
 }
 
 void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,

@@ -20,6 +20,12 @@ using namespace latter_core;
 
 namespace {
 
+#if defined(__GNUC__) || defined(__clang__)
+#define LATTER_CF_NOINLINE __attribute__((noinline))
+#else
+#define LATTER_CF_NOINLINE
+#endif
+
 constexpr uint32_t kSplitFlapFlipMs = 340U;
 
 struct SplitFlapState {
@@ -245,7 +251,7 @@ inline void format_clock_sec_subline(int sec, bool is_24h, bool show_seconds,
 // ==============================================================================
 // FACE 0: Minimal Digital (also serves D-063 Bedtime Mode at 0 FPS)
 // ==============================================================================
-void render_face_minimal_digital(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiFrameContext &ctx,
                                  ClockRenderMode mode, int ox, int oy,
                                  const ClockComplicationData &comp) {
   frame_base(it, ctx.col_bg);
@@ -309,7 +315,7 @@ void render_face_minimal_digital(Rgb565Surface &it, const UiFrameContext &ctx,
 // ==============================================================================
 // FACE 1: Split-Flap (Solari departure board; 340 ms mechanical fold on minute change)
 // ==============================================================================
-void render_face_split_flap(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameContext &ctx,
                             ClockRenderMode mode, int ox, int oy,
                             const ClockComplicationData &comp) {
   frame_base(it, UiColor(8, 10, 14));
@@ -438,7 +444,7 @@ void render_face_split_flap(Rgb565Surface &it, const UiFrameContext &ctx,
 // ==============================================================================
 // FACE 2: Hybrid Ring (Chapter ring + smooth sweeping seconds arc + digital readout)
 // ==============================================================================
-void render_face_hybrid_ring(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrameContext &ctx,
                              ClockRenderMode mode, int ox, int oy,
                              const ClockComplicationData &comp) {
   frame_base(it, ctx.col_bg);
@@ -517,7 +523,7 @@ void render_face_hybrid_ring(Rgb565Surface &it, const UiFrameContext &ctx,
 // ==============================================================================
 // FACE 3: Chronograph (Precision SDF horology on ALL panel shapes; D-090 lifted)
 // ==============================================================================
-void render_face_chronograph(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_chronograph(Rgb565Surface &it, const UiFrameContext &ctx,
                              ClockRenderMode /*mode*/, int ox, int oy,
                              const ClockComplicationData &comp) {
   frame_base(it, ctx.col_bg);
@@ -630,7 +636,7 @@ void render_face_chronograph(Rgb565Surface &it, const UiFrameContext &ctx,
 // ==============================================================================
 // FACE 4: Poster Stack (Editorial two-line stacked HH / MM with accent rule)
 // ==============================================================================
-void render_face_poster_stack(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_poster_stack(Rgb565Surface &it, const UiFrameContext &ctx,
                               ClockRenderMode mode, int ox, int oy,
                               const ClockComplicationData &comp) {
   frame_base(it, UiColor(6, 8, 12));
@@ -691,7 +697,7 @@ void render_face_poster_stack(Rgb565Surface &it, const UiFrameContext &ctx,
 // ==============================================================================
 // FACE 5: Nixie Glow (Warm amber vacuum-tube cathodes + glass capsule highlights)
 // ==============================================================================
-void render_face_nixie_glow(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_nixie_glow(Rgb565Surface &it, const UiFrameContext &ctx,
                             ClockRenderMode mode, int ox, int oy,
                             const ClockComplicationData &comp) {
   frame_base(it, UiColor(9, 6, 4));
@@ -816,7 +822,7 @@ void render_face_nixie_glow(Rgb565Surface &it, const UiFrameContext &ctx,
 // ==============================================================================
 // FACE 6: Word Clock (11x10 illuminated letter matrix + 4 minute pips; 0 FPS)
 // ==============================================================================
-void render_face_word_clock(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_word_clock(Rgb565Surface &it, const UiFrameContext &ctx,
                             ClockRenderMode /*mode*/, int ox, int oy,
                             const ClockComplicationData &comp) {
   frame_base(it, UiColor(7, 9, 13));
@@ -941,7 +947,7 @@ void render_face_word_clock(Rgb565Surface &it, const UiFrameContext &ctx,
 // ==============================================================================
 // FACE 7: Live Weather (Menu-less Home Screen with real weather_sky_fx wallpaper)
 // ==============================================================================
-void render_face_live_weather(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFrameContext &ctx,
                               ClockRenderMode mode, int ox, int oy,
                               const ClockComplicationData &comp) {
   const auto &rs = ctx.state();
@@ -1026,6 +1032,8 @@ void render_face_live_weather(Rgb565Surface &it, const UiFrameContext &ctx,
     draw_complication_strip(it, ctx, cx, next_y, a_only, ctx.col_white, ctx.col_gold, true);
   }
 }
+
+#undef LATTER_CF_NOINLINE
 
 }  // namespace
 
