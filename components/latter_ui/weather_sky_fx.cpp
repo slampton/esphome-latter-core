@@ -676,16 +676,31 @@ void render_lunar_disc(Rgb565Surface &it, int moon_cx, int moon_cy, int moon_r, 
 
 namespace {
 
+static constexpr int kNightStarCount = 84;
+
 bool compute_night_star_pos(int idx, int cx, int cy, int cel_cx, int cel_cy, bool show_celestial,
                             int &out_sx, int &out_sy) noexcept {
-  const float r_norm = std::sqrt((static_cast<float>(idx) + 0.5f) * (1.0f / 72.0f));
-  const float max_star_r = static_cast<float>(std::max(SCREEN_W, SCREEN_H)) * 0.65f;
-  const float r_px = 18.0f + r_norm * max_star_r;
-  const float ang = static_cast<float>(idx) * 2.39996323f + (hash2d_01(idx, 19) - 0.5f) * 0.18f;
+  int sx = 0, sy = 0;
+#if LATTER_ROUND_DISPLAY
+  const float r_norm = std::sqrt((static_cast<float>(idx) + 0.5f) * (1.0f / static_cast<float>(kNightStarCount)));
+  const float max_star_r = static_cast<float>(std::max(32, SCREEN_MIN_R - 14));
+  const float r_px = 14.0f + r_norm * (max_star_r - 14.0f);
+  const float ang = static_cast<float>(idx) * 2.39996323f + (hash2d_01(idx, 19) - 0.5f) * 0.22f;
   float sa = 0.0f, ca = 1.0f;
   fast_sincos(ang, sa, ca);
-  const int sx = cx + static_cast<int>(ca * r_px);
-  const int sy = cy + static_cast<int>(sa * r_px);
+  sx = cx + static_cast<int>(ca * r_px);
+  sy = (cy - (SCREEN_MIN_R * 10) / 100) + static_cast<int>(sa * r_px * 0.90f);
+#else
+  (void)cx;
+  (void)cy;
+  const float ux = std::fmod(static_cast<float>(idx) * 0.61803399f + hash2d_01(idx, 19) * 0.09f, 1.0f);
+  const float raw_y = (static_cast<float>(idx) + 0.35f + hash2d_01(idx, 31) * 0.30f) *
+                      (1.0f / static_cast<float>(kNightStarCount));
+  // Upward-biased density so the upper night sky dome is richly populated
+  const float uy = std::pow(std::clamp(raw_y, 0.0f, 1.0f), 1.32f);
+  sx = 8 + static_cast<int>(ux * static_cast<float>(std::max(16, SCREEN_W - 16)));
+  sy = 8 + static_cast<int>(uy * static_cast<float>(std::max(16, (SCREEN_H * 78) / 100 - 8)));
+#endif
   if (!is_inside_bezel(sx, sy, 6)) return false;
   const int excl_r = layout().celestial_star_excl_r;
   if (show_celestial && cel_cx > 0 && cel_cy > 0 &&
@@ -717,28 +732,27 @@ LATTER_WX_NOINLINE void render_lunar_fog_veil(Rgb565Surface &it, int moon_cx, in
 LATTER_WX_NOINLINE void render_night_starfield_dome(Rgb565Surface &it, int cx, int cy,
                                                     int cel_cx, int cel_cy, bool show_celestial) {
   static constexpr UiColor kStarPalette[4] = {
-      UiColor(255, 252, 245),  // crisp white
-      UiColor(212, 232, 255),  // B/A blue-white
-      UiColor(255, 236, 204),  // G/K warm amber-white
-      UiColor(188, 218, 255),  // sapphire tint
+      UiColor(255, 253, 246),  // crisp white
+      UiColor(220, 236, 255),  // B/A blue-white
+      UiColor(255, 240, 210),  // G/K warm amber-white
+      UiColor(196, 224, 255),  // bright sapphire tint
   };
   uint16_t *fb = active_frame_buf16();
   const float inv_h = 1.0f / static_cast<float>(std::max(1, SCREEN_H));
 
-  for (int k = 0; k < 72; k++) {
+  for (int k = 0; k < kNightStarCount; k++) {
     int sx = 0, sy = 0;
     if (!compute_night_star_pos(k, cx, cy, cel_cx, cel_cy, show_celestial, sx, sy)) continue;
     const float depth_u = hash2d_01(k * 23 + 5, 41);
     const float y_norm = static_cast<float>(sy) * inv_h;
-    const float h_fade = std::clamp((0.86f - y_norm) * (1.0f / 0.78f), 0.35f, 1.0f);
+    const float h_fade = std::clamp((0.94f - y_norm) * 1.15f, 0.52f, 1.0f);
     const UiColor base_c = kStarPalette[k & 3];
-    const float peak = (0.58f + 0.42f * depth_u) * h_fade;
-    const int core_q8 = std::clamp(static_cast<int>(peak * 256.0f), 48, 256);
 
-    if (depth_u >= 0.84f) {
-      // Soft diffraction halo around hero stars
-      const int h1_q8 = core_q8 / 2;
-      const int h2_q8 = core_q8 / 4;
+    if (depth_u >= 0.78f) {
+      // Hero 1st-magnitude star: bright luminous center + crisp soft diffraction sparkle
+      const int core_q8 = std::clamp(static_cast<int>(256.0f * h_fade), 170, 256);
+      const int h1_q8 = (core_q8 * 3) / 4;
+      const int h2_q8 = (core_q8 * 3) / 8;
       blend_sky_pixel_q8(it, fb, sx - 1, sy, base_c, h1_q8);
       blend_sky_pixel_q8(it, fb, sx + 1, sy, base_c, h1_q8);
       blend_sky_pixel_q8(it, fb, sx, sy - 1, base_c, h1_q8);
@@ -747,52 +761,53 @@ LATTER_WX_NOINLINE void render_night_starfield_dome(Rgb565Surface &it, int cx, i
       blend_sky_pixel_q8(it, fb, sx + 1, sy - 1, base_c, h2_q8);
       blend_sky_pixel_q8(it, fb, sx - 1, sy + 1, base_c, h2_q8);
       blend_sky_pixel_q8(it, fb, sx + 1, sy + 1, base_c, h2_q8);
-      if (SCREEN_MIN_DIM >= 600) {
-        const int h3_q8 = core_q8 / 6;
+      if (SCREEN_MIN_DIM >= 460) {
+        const int h3_q8 = core_q8 / 4;
         blend_sky_pixel_q8(it, fb, sx - 2, sy, base_c, h3_q8);
         blend_sky_pixel_q8(it, fb, sx + 2, sy, base_c, h3_q8);
         blend_sky_pixel_q8(it, fb, sx, sy - 2, base_c, h3_q8);
         blend_sky_pixel_q8(it, fb, sx, sy + 2, base_c, h3_q8);
       }
+      blend_sky_pixel_q8(it, fb, sx, sy, UiColor(255, 255, 255), core_q8);
+    } else if (depth_u >= 0.38f) {
+      // Mid-magnitude star: clear luminous core with soft 4-neighbor anti-aliased bloom
+      const int core_q8 = std::clamp(static_cast<int>((228.0f + 28.0f * depth_u) * h_fade), 145, 256);
+      const int halo_q8 = (core_q8 * 7) / 16;
+      blend_sky_pixel_q8(it, fb, sx - 1, sy, base_c, halo_q8);
+      blend_sky_pixel_q8(it, fb, sx + 1, sy, base_c, halo_q8);
+      blend_sky_pixel_q8(it, fb, sx, sy - 1, base_c, halo_q8);
+      blend_sky_pixel_q8(it, fb, sx, sy + 1, base_c, halo_q8);
       blend_sky_pixel_q8(it, fb, sx, sy, base_c, core_q8);
-    } else if (depth_u >= 0.50f) {
-      blend_sky_pixel_q8(it, fb, sx, sy, base_c, core_q8);
-      blend_sky_pixel_q8(it, fb, sx + 1, sy, base_c, core_q8 / 3);
-      blend_sky_pixel_q8(it, fb, sx, sy + 1, base_c, core_q8 / 4);
     } else {
+      // Faint background pinpoint star
+      const int core_q8 = std::clamp(static_cast<int>((152.0f + 72.0f * depth_u) * h_fade), 96, 232);
       blend_sky_pixel_q8(it, fb, sx, sy, base_c, core_q8);
     }
   }
 }
 
-// Seamless atmospheric Mie-scattered Sun (D-107):
-// Alpha-blends directly onto the live sky gradient in fb with smooth radial corona falloff
-// fading to exact 0 (zero hard yellow disc outline, zero outer halo ring seam).
+// Borderless radiating atmospheric Sun (D-107 hardware polish):
+// Single continuous C-infinity radial radiance curve (Gaussian heart + golden corona +
+// cubic Mie scatter) with 2x2 Bayer dither — brightest at exact center, radiating smoothly
+// outward with ZERO circular disc border and ZERO RGB565 concentric banding.
 LATTER_WX_NOINLINE void render_atmospheric_sun_base(Rgb565Surface &it, int cel_cx, int cel_cy,
                                                     bool is_fog_mist, bool is_partly) {
   uint16_t *fb = active_frame_buf16();
   const int base_r = std::max(layout().celestial_r, 18);
-  const int r_out_raw = std::max(base_r * 3, (SCREEN_MIN_DIM * 24) / 100);
+  const int r_out_raw = std::max(base_r * 3 + base_r / 3, (SCREEN_MIN_DIM * 28) / 100);
   const int r_out = is_fog_mist ? ((r_out_raw * 11) / 10) : r_out_raw;
   const float inv_r_out = 1.0f / static_cast<float>(std::max(1, r_out));
-  const float core_r = static_cast<float>(std::max(layout().celestial_inner_r, 12)) * 1.04f;
-  const float inv_core_r = 1.0f / core_r;
   const float a_mul = is_partly ? 0.90f : 1.0f;
   static constexpr int kSkyInset = LATTER_ROUND_DISPLAY ? 5 : 0;
+  static constexpr int8_t kBayer2x2[4] = {-2, 2, 1, -1};
 
-  const UiColor w_c0(255, 253, 240);
-  const UiColor w_c1(255, 245, 198);
-  const UiColor w_c2(255, 218, 118);
-  const UiColor w_c3(255, 192, 92);
-  const UiColor w_c4(255, 184, 110);
+  const UiColor c_heart(255, 255, 248);
+  const UiColor c_gold(255, 232, 146);
+  const UiColor c_amber(255, 198, 102);
 
   const UiColor f_c0(255, 248, 224);
-  const UiColor f_c1(255, 232, 184);
-  const UiColor f_c2(232, 226, 212);
-
-  const UiColor k_c0(255, 255, 248);
-  const UiColor k_c1(255, 250, 224);
-  const UiColor k_c2(255, 232, 152);
+  const UiColor f_c1(242, 228, 194);
+  const UiColor f_c2(224, 220, 210);
 
   const int y_lo = std::max(clip_y0(), cel_cy - r_out);
   const int y_hi = std::min(clip_y1(), cel_cy + r_out);
@@ -802,6 +817,7 @@ LATTER_WX_NOINLINE void render_atmospheric_sun_base(Rgb565Surface &it, int cel_c
     const int dy2 = dy * dy;
     const int x_lo = std::max(0, cel_cx - hw);
     const int x_hi = std::min(SCREEN_W - 1, cel_cx + hw);
+    const int by_idx = (py & 1) << 1;
     for (int px = x_lo; px <= x_hi; ++px) {
       if (!is_inside_bezel(px, py, kSkyInset)) continue;
       const int dx = px - cel_cx;
@@ -809,73 +825,33 @@ LATTER_WX_NOINLINE void render_atmospheric_sun_base(Rgb565Surface &it, int cel_c
       const float u = dist * inv_r_out;
       if (u >= 1.0f) continue;
 
+      const float u2 = u * u;
+      const float omt = 1.0f - u;
+      const float g_halo = omt * omt * omt;
+      const int dither = kBayer2x2[by_idx | (px & 1)];
+
       if (is_fog_mist) {
-        UiColor col = f_c2;
-        float af = 0.0f;
-        if (u < 0.26f) {
-          const float t = u * (1.0f / 0.26f);
-          col = lerp_color(f_c0, f_c1, t);
-          af = 143.0f + (72.0f - 143.0f) * t;
-        } else if (u < 0.62f) {
-          const float t = (u - 0.26f) * (1.0f / 0.36f);
-          col = lerp_color(f_c1, f_c2, t);
-          af = 72.0f + (26.0f - 72.0f) * t;
-        } else {
-          const float t = (u - 0.62f) * (1.0f / 0.38f);
-          const float omt = 1.0f - t;
-          af = 26.0f * omt * omt;
-        }
-        const int a_q8 = static_cast<int>(af);
+        const float g_fog = std::exp(-u2 * 5.2f);
+        const float af = std::clamp(g_fog * 0.54f + g_halo * 0.14f, 0.0f, 1.0f) * 256.0f;
+        const UiColor col = (g_fog > 0.35f)
+            ? lerp_color(f_c1, f_c0, (g_fog - 0.35f) * (1.0f / 0.65f))
+            : lerp_color(f_c2, f_c1, g_fog * (1.0f / 0.35f));
+        const int a_q8 = std::clamp(static_cast<int>(af) + dither, 0, 256);
         if (a_q8 > 1) blend_sky_pixel_q8(it, fb, px, py, col, a_q8);
         continue;
       }
 
-      // 1. Wide Rayleigh/Mie atmospheric scatter wash
-      UiColor w_col = w_c4;
-      float waf = 0.0f;
-      if (u < 0.16f) {
-        const float t = u * (1.0f / 0.16f);
-        w_col = lerp_color(w_c0, w_c1, t);
-        waf = 250.0f + (224.0f - 250.0f) * t;
-      } else if (u < 0.32f) {
-        const float t = (u - 0.16f) * (1.0f / 0.16f);
-        w_col = lerp_color(w_c1, w_c2, t);
-        waf = 224.0f + (122.0f - 224.0f) * t;
-      } else if (u < 0.58f) {
-        const float t = (u - 0.32f) * (1.0f / 0.26f);
-        w_col = lerp_color(w_c2, w_c3, t);
-        waf = 122.0f + (44.0f - 122.0f) * t;
-      } else {
-        const float t = (u - 0.58f) * (1.0f / 0.42f);
-        const float omt = 1.0f - t;
-        w_col = lerp_color(w_c3, w_c4, t);
-        waf = 44.0f * omt * omt;
-      }
-      const int wa_q8 = static_cast<int>(waf * a_mul);
-      if (wa_q8 > 1) blend_sky_pixel_q8(it, fb, px, py, w_col, wa_q8);
+      // Single continuous radiating light curve (zero disc edge, zero step discontinuity)
+      const float g_core = std::exp(-u2 * (1.0f / (0.145f * 0.145f)));
+      const float g_inner = std::exp(-u2 * (1.0f / (0.31f * 0.31f)));
+      const float alpha_f = std::clamp(0.98f * g_core + 0.62f * g_inner + 0.26f * g_halo, 0.0f, 1.0f) * a_mul;
 
-      // 2. Feathered luminous photosphere core (smooth blend to 0 at core_r)
-      if (dist < core_r) {
-        const float uc = dist * inv_core_r;
-        UiColor k_col = k_c2;
-        float kaf = 0.0f;
-        if (uc < 0.42f) {
-          const float t = uc * (1.0f / 0.42f);
-          k_col = lerp_color(k_c0, k_c1, t);
-          kaf = 256.0f + (248.0f - 256.0f) * t;
-        } else if (uc < 0.72f) {
-          const float t = (uc - 0.42f) * (1.0f / 0.30f);
-          k_col = lerp_color(k_c1, k_c2, t);
-          kaf = 248.0f + (192.0f - 248.0f) * t;
-        } else {
-          const float t = (uc - 0.72f) * (1.0f / 0.28f);
-          const float omt = 1.0f - t;
-          k_col = k_c2;
-          kaf = 192.0f * omt * omt;
-        }
-        const int ka_q8 = static_cast<int>(kaf);
-        if (ka_q8 > 1) blend_sky_pixel_q8(it, fb, px, py, k_col, ka_q8);
-      }
+      // Smooth radial color temperature from incandescent white heart -> warm gold -> honey glow
+      UiColor col = lerp_color(c_amber, c_gold, std::clamp(g_inner * 1.15f, 0.0f, 1.0f));
+      col = lerp_color(col, c_heart, std::clamp(g_core * 1.12f, 0.0f, 1.0f));
+
+      const int a_q8 = std::clamp(static_cast<int>(alpha_f * 256.0f) + dither, 0, 256);
+      if (a_q8 > 1) blend_sky_pixel_q8(it, fb, px, py, col, a_q8);
     }
   }
 }
@@ -1031,8 +1007,8 @@ void apply_weather_sim_override(std::string_view sim_opt, std::string &cond, boo
 namespace {
 
 // ============================================================================
-// Pre-Baked Procedural Volumetric Cloud & Cirrus Sprite Bank (D-107)
-// Exact [alpha_u8, light_u8] texel format in a single 80 KB evictable PSRAM slab.
+// Pre-Baked Domain-Warped Ray-Marched Volumetric Cloud & Cirrus Bank (D-107)
+// Exact [alpha_u8, light_u8] texel format in a single 100 KB evictable PSRAM slab.
 // ============================================================================
 struct CloudTexel {
   uint8_t alpha;
@@ -1040,11 +1016,11 @@ struct CloudTexel {
 };
 
 static constexpr int kCumulusCount = 4;
-static constexpr int kCumulusW = 128;
+static constexpr int kCumulusW = 160;
 static constexpr int kCumulusH = 64;
 static constexpr int kCumulusPx = kCumulusW * kCumulusH;
 static constexpr int kCirrusCount = 2;
-static constexpr int kCirrusW = 128;
+static constexpr int kCirrusW = 160;
 static constexpr int kCirrusH = 32;
 static constexpr int kCirrusPx = kCirrusW * kCirrusH;
 static constexpr size_t kCloudSlabTexels =
@@ -1118,102 +1094,113 @@ inline float wx_fbm_2d(float x, float y, int seed) noexcept {
          0.17f * wx_value_noise_2d(x * 4.11f + 29.7f, y * 4.05f + 19.2f, seed + 41);
 }
 
-struct CloudLobe {
-  float cx, cy, inv_rx, inv_ry, w;
-};
+inline float wx_fbm4_2d(float x, float y, int seed) noexcept {
+  return 0.50f * wx_value_noise_2d(x, y, seed) +
+         0.26f * wx_value_noise_2d(x * 2.07f + 13.1f, y * 2.03f + 7.4f, seed + 17) +
+         0.15f * wx_value_noise_2d(x * 4.19f + 29.7f, y * 4.11f + 19.2f, seed + 41) +
+         0.09f * wx_value_noise_2d(x * 8.31f + 51.3f, y * 8.17f + 37.8f, seed + 73);
+}
 
-static constexpr CloudLobe kCumulusLobes[4][6] = {
-    // 0: Classic fair-weather tower cumulus
-    {{-0.52f,  0.18f, 1.0f / 0.34f, 1.0f / 0.36f, 0.82f},
-     {-0.22f, -0.08f, 1.0f / 0.38f, 1.0f / 0.48f, 1.02f},
-     { 0.12f, -0.24f, 1.0f / 0.40f, 1.0f / 0.56f, 1.15f},
-     { 0.44f,  0.02f, 1.0f / 0.36f, 1.0f / 0.42f, 0.92f},
-     { 0.66f,  0.22f, 1.0f / 0.26f, 1.0f / 0.30f, 0.68f},
-     { 0.04f,  0.24f, 1.0f / 0.68f, 1.0f / 0.28f, 0.84f}},
-    // 1: Wide billowing stratocumulus shelf
-    {{-0.64f,  0.16f, 1.0f / 0.32f, 1.0f / 0.34f, 0.78f},
-     {-0.34f, -0.14f, 1.0f / 0.40f, 1.0f / 0.48f, 1.05f},
-     { 0.02f, -0.06f, 1.0f / 0.42f, 1.0f / 0.46f, 1.00f},
-     { 0.34f, -0.18f, 1.0f / 0.38f, 1.0f / 0.50f, 1.08f},
-     { 0.64f,  0.14f, 1.0f / 0.30f, 1.0f / 0.34f, 0.80f},
-     { 0.00f,  0.22f, 1.0f / 0.76f, 1.0f / 0.28f, 0.88f}},
-    // 2: Swept asymmetric cumulus with tall left shoulder
-    {{-0.44f, -0.18f, 1.0f / 0.38f, 1.0f / 0.54f, 1.12f},
-     {-0.08f, -0.06f, 1.0f / 0.42f, 1.0f / 0.48f, 1.02f},
-     { 0.28f,  0.06f, 1.0f / 0.38f, 1.0f / 0.40f, 0.88f},
-     { 0.58f,  0.20f, 1.0f / 0.30f, 1.0f / 0.30f, 0.72f},
-     {-0.68f,  0.16f, 1.0f / 0.26f, 1.0f / 0.32f, 0.74f},
-     {-0.06f,  0.24f, 1.0f / 0.72f, 1.0f / 0.27f, 0.86f}},
-    // 3: Compact puffy cumulus tuft
-    {{-0.38f,  0.12f, 1.0f / 0.36f, 1.0f / 0.38f, 0.88f},
-     {-0.04f, -0.18f, 1.0f / 0.42f, 1.0f / 0.52f, 1.12f},
-     { 0.34f,  0.04f, 1.0f / 0.36f, 1.0f / 0.42f, 0.94f},
-     { 0.00f,  0.20f, 1.0f / 0.58f, 1.0f / 0.28f, 0.82f},
-     { 0.00f,  0.00f, 1.0f,         1.0f,         0.00f},
-     { 0.00f,  0.00f, 1.0f,         1.0f,         0.00f}},
-};
+// Evaluates domain-warped 4-octave FBM eroded volumetric cloud density (0..1)
+// across 4 wide asymmetric atmospheric cloud archetypes (zero cartoon bubble silhouettes).
+float eval_cumulus_density(float nx, float ny, int arch, int seed) noexcept {
+  const float ax = std::fabs(nx);
+  const float ay = std::fabs(ny);
+  if (ax >= 0.99f || ay >= 0.99f) return 0.0f;
 
+  // Domain warp twists regular shapes into natural wind-sculpted turbulent billows
+  const float wx = (wx_fbm_2d(nx * 1.9f + 3.1f, ny * 2.1f + 1.7f, seed + 7) - 0.5f) * 0.34f;
+  const float wy = (wx_fbm_2d(nx * 1.8f + 9.4f, ny * 2.2f + 5.3f, seed + 23) - 0.5f) * 0.24f;
+  const float px = nx + wx;
+  const float py = ny + wy;
+
+  auto gauss2 = [](float x, float y, float cx, float cy, float inv_rx, float inv_ry, float w) noexcept -> float {
+    const float dx = (x - cx) * inv_rx;
+    const float dy = (y - cy) * inv_ry;
+    const float d2 = dx * dx + dy * dy;
+    return (d2 < 3.5f) ? (std::exp(-d2 * 1.65f) * w) : 0.0f;
+  };
+
+  float env = 0.0f;
+  switch (arch & 3) {
+    case 0:
+      // Swept fair-weather cumulus bank: broad atmospheric shelf + off-center wind-sheared ridge
+      env = gauss2(px, py,  0.04f,  0.18f, 1.38f, 2.55f, 0.72f) +
+            gauss2(px, py, -0.22f, -0.06f, 2.10f, 1.95f, 0.68f) +
+            gauss2(px, py,  0.20f, -0.14f, 1.95f, 1.85f, 0.62f) +
+            gauss2(px, py,  0.54f,  0.14f, 2.50f, 3.10f, 0.42f);
+      break;
+    case 1:
+      // Layered stratocumulus sheet: elongated horizontal deck with subtle natural thinning
+      env = gauss2(px, py, -0.36f,  0.04f, 1.85f, 2.35f, 0.68f) +
+            gauss2(px, py,  0.10f,  0.10f, 1.45f, 2.65f, 0.72f) +
+            gauss2(px, py,  0.46f, -0.04f, 2.05f, 2.20f, 0.62f) +
+            gauss2(px, py, -0.08f, -0.14f, 2.40f, 2.30f, 0.48f);
+      break;
+    case 2:
+      // Soft broken altocumulus cluster: asymmetric main puff + drifting wispy tail
+      env = gauss2(px, py, -0.28f, -0.08f, 2.05f, 1.90f, 0.76f) +
+            gauss2(px, py,  0.06f,  0.08f, 1.90f, 2.35f, 0.62f) +
+            gauss2(px, py,  0.44f,  0.16f, 2.35f, 2.95f, 0.46f) +
+            gauss2(px, py, -0.58f,  0.16f, 2.90f, 3.20f, 0.36f);
+      break;
+    default:
+      // Broad storm / overcast undulatus canopy: deep continuous billow bank
+      env = gauss2(px, py,  0.00f,  0.08f, 1.24f, 2.15f, 0.86f) +
+            gauss2(px, py, -0.38f, -0.10f, 1.95f, 2.05f, 0.58f) +
+            gauss2(px, py,  0.34f, -0.12f, 1.90f, 2.00f, 0.60f);
+      break;
+  }
+  env = std::min(1.0f, env);
+  if (env <= 0.08f) return 0.0f;
+
+  // 4-octave FBM edge erosion carves organic wispy tendrils & ragged sunlit crests
+  const float n4 = wx_fbm4_2d(px * 3.4f + 5.2f, py * 3.2f + 2.7f, seed + 59);
+  const float base_fade = wx_smoothstep(0.36f, 0.86f, ny);
+  const float eroded = env - (1.0f - n4) * (0.44f + 0.34f * (1.0f - env)) - base_fade * 0.48f;
+  const float edge_x = wx_smoothstep(0.98f, 0.76f, ax);
+  const float edge_y = wx_smoothstep(0.98f, 0.74f, ay);
+  return std::clamp(eroded * 1.45f, 0.0f, 1.0f) * edge_x * edge_y;
+}
+
+// One-time PSRAM sprite bake using 6-step Beer-Lambert directional light ray-marching.
 LATTER_WX_NOINLINE void bake_cumulus_sprite(CloudTexel *dst, int archetype_idx, int seed) noexcept {
-  const auto &lobes = kCumulusLobes[archetype_idx & 3];
-  static constexpr float kLx = -0.45f, kLy = -0.78f, kLz = 0.43f;
   static constexpr float kInvWm1 = 2.0f / static_cast<float>(kCumulusW - 1);
   static constexpr float kInvHm1 = 2.0f / static_cast<float>(kCumulusH - 1);
+  // Ray march toward upper-left celestial light source
+  static constexpr float kStepX = -0.055f;
+  static constexpr float kStepY = -0.092f;
 
   for (int y = 0; y < kCumulusH; ++y) {
     const float ny = static_cast<float>(y) * kInvHm1 - 1.0f;
-    const float base_flat = wx_smoothstep(0.24f, 0.72f, ny);
-    const float edge_y = wx_smoothstep(0.98f, 0.76f, std::fabs(ny));
-    const float crown_lift = wx_smoothstep(0.58f, -0.68f, ny);
-
+    const float amb_y = 0.22f + 0.34f * wx_smoothstep(0.58f, -0.68f, ny);
     for (int x = 0; x < kCumulusW; ++x) {
       const float nx = static_cast<float>(x) * kInvWm1 - 1.0f;
-      float density = 0.0f;
-      float grad_x = 0.0f;
-      float grad_y = 0.0f;
-
-      for (int i = 0; i < 6; ++i) {
-        const CloudLobe &L = lobes[i];
-        if (L.w <= 0.0f) continue;
-        const float dx = (nx - L.cx) * L.inv_rx;
-        const float dy = (ny - L.cy) * L.inv_ry;
-        const float d2 = dx * dx + dy * dy;
-        if (d2 < 1.35f) {
-          const float fall = std::exp(-d2 * 2.15f) * L.w;
-          density += fall;
-          grad_x += -dx * fall * 1.4f;
-          grad_y += -dy * fall * 1.4f;
-        }
-      }
-
-      if (density <= 0.04f) {
+      const float d = eval_cumulus_density(nx, ny, archetype_idx, seed);
+      if (d <= 0.015f) {
         dst[y * kCumulusW + x] = {0U, 0U};
         continue;
       }
 
-      const float n_billow = wx_fbm_2d(nx * 3.1f + 4.5f, ny * 2.9f + 2.3f, seed);
-      const float n_fine = wx_value_noise_2d(nx * 7.2f + 11.0f, ny * 6.8f + 5.1f, seed + 99);
-      const float billow_off = (n_billow - 0.48f) * 0.46f + (n_fine - 0.50f) * 0.14f;
-      const float eff_density =
-          density + billow_off * wx_smoothstep(0.10f, 0.45f, density) - base_flat * 0.62f;
-
-      const float edge_x = wx_smoothstep(0.98f, 0.78f, std::fabs(nx));
-      const float a = wx_smoothstep(0.20f, 0.74f, eff_density) * edge_x * edge_y;
-      if (a <= 0.008f) {
-        dst[y * kCumulusW + x] = {0U, 0U};
-        continue;
+      // 6-step volumetric optical-depth ray march toward Sun/Moon
+      float tau = 0.0f;
+      float rx = nx;
+      float ry = ny;
+      for (int s = 1; s <= 6; ++s) {
+        rx += kStepX;
+        ry += kStepY;
+        const float sd = eval_cumulus_density(rx, ry, archetype_idx, seed);
+        tau += sd * (0.36f + static_cast<float>(s) * 0.04f);
       }
 
-      const float inv_len = 1.0f / std::sqrt(grad_x * grad_x + grad_y * grad_y + 1.25f);
-      const float normal_x = grad_x * inv_len;
-      const float normal_y = grad_y * inv_len - 0.25f;
-      const float normal_z = 1.1f * inv_len;
-      const float ndotl = std::clamp(normal_x * kLx + normal_y * kLy + normal_z * kLz, -0.35f, 1.0f);
-      const float edge_scatter = (1.0f - wx_smoothstep(0.35f, 0.92f, a)) * 0.22f * crown_lift;
-      const float billow_shade = (n_billow - 0.50f) * 0.22f;
-      const float lum = std::clamp(
-          0.16f + 0.50f * crown_lift + 0.34f * (ndotl * 0.5f + 0.5f) +
-              edge_scatter + billow_shade - base_flat * 0.22f,
-          0.0f, 1.0f);
+      // Beer-Lambert transmission + multi-scattering powder effect + sky-bounce ambient
+      const float beer = std::exp(-tau * 1.50f);
+      const float powder = 1.0f - 0.46f * std::exp(-d * 2.8f);
+      const float direct = beer * (0.64f + 0.36f * powder);
+      // Thin wispy fringes catch subtle silver-lining forward scatter
+      const float wisp_glow = (1.0f - wx_smoothstep(0.18f, 0.72f, d)) * 0.16f * beer;
+      const float lum = std::clamp(amb_y * 0.44f + direct * 0.74f + wisp_glow, 0.0f, 1.0f);
+      const float a = wx_smoothstep(0.015f, 0.68f, d);
 
       dst[y * kCumulusW + x] = {
           static_cast<uint8_t>(std::clamp(static_cast<int>(a * 255.0f + 0.5f), 0, 255)),
@@ -1229,24 +1216,25 @@ LATTER_WX_NOINLINE void bake_cirrus_sprite(CloudTexel *dst, int seed, float tilt
 
   for (int y = 0; y < kCirrusH; ++y) {
     const float ny = static_cast<float>(y) * kInvHm1 - 1.0f;
-    const float top_lift = wx_smoothstep(0.40f, -0.50f, ny);
+    const float top_lift = wx_smoothstep(0.45f, -0.55f, ny);
     for (int x = 0; x < kCirrusW; ++x) {
       const float nx = static_cast<float>(x) * kInvWm1 - 1.0f;
-      const float spine = fast_sin(nx * 2.4f + static_cast<float>(seed)) * 0.24f + nx * tilt;
-      const float dy = (ny - spine) / (0.36f + 0.16f * fast_cos(nx * 2.1f));
-      const float env = std::exp(-(nx * nx * 1.45f + dy * dy * 2.6f));
+      const float warp = (wx_fbm_2d(nx * 2.0f + 1.5f, ny * 3.0f + 4.0f, seed + 13) - 0.5f) * 0.32f;
+      const float spine = fast_sin(nx * 2.2f + static_cast<float>(seed)) * 0.22f + nx * tilt + warp;
+      const float dy = (ny - spine) / (0.34f + 0.14f * fast_cos(nx * 2.1f));
+      const float env = std::exp(-(nx * nx * 1.40f + dy * dy * 2.8f));
       if (env <= 0.015f) {
         dst[y * kCirrusW + x] = {0U, 0U};
         continue;
       }
-      const float streak = wx_fbm_2d(nx * 2.4f + 3.0f, ny * 6.5f + 2.0f, seed);
-      const float wisp = wx_fbm_2d(nx * 5.2f + 9.0f, ny * 10.0f + 4.0f, seed + 31);
-      const float a = std::clamp(env * wx_smoothstep(0.28f, 0.78f, streak * 0.72f + wisp * 0.28f) * 1.15f, 0.0f, 1.0f);
+      const float streak = wx_fbm_2d(nx * 2.2f + 3.0f, ny * 7.5f + 2.0f, seed);
+      const float wisp = wx_fbm_2d(nx * 5.0f + 9.0f, ny * 11.5f + 4.0f, seed + 31);
+      const float a = std::clamp(env * wx_smoothstep(0.32f, 0.80f, streak * 0.70f + wisp * 0.30f) * 1.08f, 0.0f, 1.0f);
       if (a <= 0.008f) {
         dst[y * kCirrusW + x] = {0U, 0U};
         continue;
       }
-      const float lum = std::clamp(0.62f + 0.32f * top_lift + (wisp - 0.50f) * 0.16f, 0.0f, 1.0f);
+      const float lum = std::clamp(0.68f + 0.28f * top_lift + (wisp - 0.50f) * 0.14f, 0.0f, 1.0f);
       dst[y * kCirrusW + x] = {
           static_cast<uint8_t>(std::clamp(static_cast<int>(a * 255.0f + 0.5f), 0, 255)),
           static_cast<uint8_t>(std::clamp(static_cast<int>(lum * 255.0f + 0.5f), 0, 255)),
@@ -1279,7 +1267,8 @@ struct CloudTintSpec {
   uint8_t rim_q8;
 };
 
-// Q8 integer runtime sprite blitter (160 B stack LUT, zero float per pixel).
+// Q4 bilinear-filtered Q8 integer runtime sprite blitter (320 B stack LUT, zero float per pixel).
+// Eliminates nearest-neighbor blockiness on 720x720 / 1024x600 displays and adds 2x2 Bayer dither.
 LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
     Rgb565Surface &it, uint16_t *fb,
     const CloudTexel *src, int src_w, int src_h,
@@ -1290,19 +1279,19 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
   const int y_hi = std::min(clip_y1(), dst_y + dst_h - 1);
   if (y_lo > y_hi || dst_x + dst_w <= 0 || dst_x >= SCREEN_W) return;
 
-  // Build 32-entry panel-compensated RGB565 tint LUT on stack (160 B total)
-  uint16_t lut_hw[32];
-  uint8_t lut_r5[32];
-  uint8_t lut_g6[32];
-  uint8_t lut_b5[32];
+  // Build 64-entry panel-compensated RGB565 tint LUT on stack (320 B total)
+  uint16_t lut_hw[64];
+  uint8_t lut_r5[64];
+  uint8_t lut_g6[64];
+  uint8_t lut_b5[64];
   const float rim_str = static_cast<float>(tint.rim_q8) * (1.0f / 256.0f);
-  for (int i = 0; i < 32; ++i) {
-    const float l = static_cast<float>(i) * (1.0f / 31.0f);
-    UiColor c = (l < 0.52f)
-        ? lerp_color(tint.base, tint.mid, l * (1.0f / 0.52f))
-        : lerp_color(tint.mid, tint.top, (l - 0.52f) * (1.0f / 0.48f));
-    if (rim_str > 0.01f && l > 0.62f) {
-      const float rt = wx_smoothstep(0.62f, 0.96f, l) * rim_str;
+  for (int i = 0; i < 64; ++i) {
+    const float l = static_cast<float>(i) * (1.0f / 63.0f);
+    UiColor c = (l < 0.50f)
+        ? lerp_color(tint.base, tint.mid, l * 2.0f)
+        : lerp_color(tint.mid, tint.top, (l - 0.50f) * 2.0f);
+    if (rim_str > 0.01f && l > 0.64f) {
+      const float rt = wx_smoothstep(0.64f, 0.96f, l) * rim_str;
       c = lerp_color(c, tint.rim, rt);
     }
     const UiColor mc = map_panel_color(c);
@@ -1312,8 +1301,11 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
     lut_b5[i] = static_cast<uint8_t>(mc.b >> 3);
   }
 
-  const int32_t dx_fp = (src_w << 16) / dst_w;
-  const int32_t dy_fp = (src_h << 16) / dst_h;
+  static constexpr int8_t kBayer2x2[4] = {-2, 2, 1, -1};
+  const int32_t max_sx_fp = static_cast<int32_t>(src_w - 1) << 16;
+  const int32_t max_sy_fp = static_cast<int32_t>(src_h - 1) << 16;
+  const int32_t dx_fp = (dst_w > 1) ? (max_sx_fp / (dst_w - 1)) : 0;
+  const int32_t dy_fp = (dst_h > 1) ? (max_sy_fp / (dst_h - 1)) : 0;
 
   for (int py = y_lo; py <= y_hi; ++py) {
     int x0 = std::max(0, dst_x);
@@ -1326,24 +1318,46 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
 #endif
     if (x0 > x1) continue;
 
-    const int sy = std::min<int>(src_h - 1, static_cast<int>(((py - dst_y) * dy_fp) >> 16));
-    const CloudTexel *src_row = src + static_cast<size_t>(sy) * static_cast<size_t>(src_w);
+    const int32_t sy_fp = std::clamp<int32_t>(static_cast<int32_t>(py - dst_y) * dy_fp, 0, max_sy_fp);
+    const int sy0 = static_cast<int>(sy_fp >> 16);
+    const int sy1 = std::min<int>(src_h - 1, sy0 + 1);
+    const int wy = static_cast<int>((sy_fp >> 12) & 15);
+    const int iwy = 16 - wy;
+    const CloudTexel *row0 = src + static_cast<size_t>(sy0) * static_cast<size_t>(src_w);
+    const CloudTexel *row1 = src + static_cast<size_t>(sy1) * static_cast<size_t>(src_w);
+
     const int32_t sx_step = flip_x ? -dx_fp : dx_fp;
     int32_t sx_fp = flip_x
-        ? (((src_w << 16) - 1) - (x0 - dst_x) * dx_fp)
-        : ((x0 - dst_x) * dx_fp);
+        ? (max_sx_fp - static_cast<int32_t>(x0 - dst_x) * dx_fp)
+        : (static_cast<int32_t>(x0 - dst_x) * dx_fp);
+    const int by_idx = (py & 1) << 1;
 
     if (fb != nullptr) {
       uint16_t *dst_row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
       for (int px = x0; px <= x1; ++px) {
-        const int sx = sx_fp >> 16;
+        const int32_t c_sx = std::clamp<int32_t>(sx_fp, 0, max_sx_fp);
         sx_fp += sx_step;
-        if (sx < 0 || sx >= src_w) continue;
-        const CloudTexel t = src_row[sx];
-        if (t.alpha <= 2U) continue;
-        const int a = (static_cast<int>(t.alpha) * opacity_q8) >> 8;
+        const int sx0 = static_cast<int>(c_sx >> 16);
+        const int sx1 = std::min<int>(src_w - 1, sx0 + 1);
+        const CloudTexel t00 = row0[sx0];
+        const CloudTexel t01 = row0[sx1];
+        const CloudTexel t10 = row1[sx0];
+        const CloudTexel t11 = row1[sx1];
+        if ((t00.alpha | t01.alpha | t10.alpha | t11.alpha) <= 2U) continue;
+
+        const int wx = static_cast<int>((c_sx >> 12) & 15);
+        const int iwx = 16 - wx;
+        const int w00 = iwx * iwy;
+        const int w01 = wx * iwy;
+        const int w10 = iwx * wy;
+        const int w11 = wx * wy;
+
+        const int a_tex = (t00.alpha * w00 + t01.alpha * w01 + t10.alpha * w10 + t11.alpha * w11) >> 8;
+        const int a = ((a_tex * opacity_q8) >> 8) + kBayer2x2[by_idx | (px & 1)];
         if (a <= 2) continue;
-        const int li = t.light >> 3;
+
+        const int l_tex = (t00.light * w00 + t01.light * w01 + t10.light * w10 + t11.light * w11) >> 8;
+        const int li = std::clamp<int>(l_tex >> 2, 0, 63);
         if (a >= 250) {
           dst_row[px] = lut_hw[li];
         } else {
@@ -1361,14 +1375,14 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
       }
     } else {
       for (int px = x0; px <= x1; ++px) {
-        const int sx = sx_fp >> 16;
+        const int32_t c_sx = std::clamp<int32_t>(sx_fp, 0, max_sx_fp);
         sx_fp += sx_step;
-        if (sx < 0 || sx >= src_w) continue;
-        const CloudTexel t = src_row[sx];
+        const int sx0 = static_cast<int>(c_sx >> 16);
+        const CloudTexel t = row0[sx0];
         if (t.alpha <= 2U) continue;
         const int a = (static_cast<int>(t.alpha) * opacity_q8) >> 8;
         if (a <= 2) continue;
-        const int li = t.light >> 3;
+        const int li = t.light >> 2;
         const UiColor c(static_cast<uint8_t>((lut_r5[li] << 3) | (lut_r5[li] >> 2)),
                         static_cast<uint8_t>((lut_g6[li] << 2) | (lut_g6[li] >> 4)),
                         static_cast<uint8_t>((lut_b5[li] << 3) | (lut_b5[li] >> 2)));
@@ -1459,27 +1473,28 @@ CloudTintSpec resolve_cloud_tint(const WeatherCondFlags &f, bool is_night, float
   CloudTintSpec t{};
   if (is_night) {
     if (f.is_partly || f.is_clear_day || f.is_clear_sky_night || f.is_windy) {
-      t = {UiColor(24, 38, 62), UiColor(48, 68, 98), UiColor(96, 124, 162), UiColor(196, 220, 255), 184U};
+      t = {UiColor(10, 18, 34), UiColor(26, 40, 64), UiColor(72, 96, 130), UiColor(172, 202, 240), 160U};
     } else if (f.is_snow_precip) {
-      t = {UiColor(30, 46, 70), UiColor(58, 78, 108), UiColor(102, 126, 158), UiColor(178, 204, 236), 102U};
+      t = {UiColor(18, 30, 48), UiColor(38, 56, 82), UiColor(84, 108, 138), UiColor(162, 190, 224), 96U};
     } else if (f.is_rain_precip || f.is_storm || f.is_hail_precip) {
-      t = {UiColor(14, 20, 32), UiColor(28, 38, 56), UiColor(50, 64, 88), UiColor(118, 142, 178), 56U};
+      t = {UiColor(9, 14, 24), UiColor(20, 28, 44), UiColor(42, 54, 76), UiColor(108, 132, 168), 52U};
     } else {
-      t = {UiColor(24, 34, 50), UiColor(44, 58, 78), UiColor(76, 94, 118), UiColor(148, 174, 206), 76U};
+      t = {UiColor(14, 22, 36), UiColor(30, 42, 60), UiColor(60, 76, 98), UiColor(132, 156, 188), 70U};
     }
   } else {
     if (f.is_partly || f.is_clear_day || f.is_windy) {
-      t = {UiColor(104, 134, 168), UiColor(184, 204, 226), UiColor(250, 252, 255), UiColor(255, 240, 200), 174U};
+      // Sky-infused luminous ambient shadows (no heavy slate-gray cardboard bottoms)
+      t = {UiColor(52, 86, 124), UiColor(148, 174, 202), UiColor(242, 248, 255), UiColor(255, 244, 214), 148U};
     } else if (f.is_snow_precip) {
-      t = {UiColor(76, 98, 126), UiColor(126, 148, 176), UiColor(194, 210, 228), UiColor(236, 244, 255), 90U};
+      t = {UiColor(56, 78, 106), UiColor(108, 132, 160), UiColor(184, 202, 222), UiColor(232, 242, 255), 88U};
     } else if (f.is_storm || f.is_pouring_precip || f.is_hail_precip) {
-      t = {UiColor(22, 32, 46), UiColor(44, 58, 76), UiColor(76, 92, 114), UiColor(142, 166, 198), 52U};
+      t = {UiColor(18, 26, 40), UiColor(36, 48, 66), UiColor(68, 84, 106), UiColor(136, 160, 192), 50U};
     } else if (f.is_rain_precip) {
-      t = {UiColor(36, 50, 68), UiColor(66, 84, 106), UiColor(108, 128, 150), UiColor(166, 188, 212), 62U};
+      t = {UiColor(28, 40, 58), UiColor(56, 74, 96), UiColor(98, 118, 142), UiColor(160, 182, 208), 60U};
     } else if (f.is_fog_mist) {
-      t = {UiColor(96, 114, 132), UiColor(138, 154, 170), UiColor(184, 196, 208), UiColor(232, 238, 244), 64U};
+      t = {UiColor(70, 86, 104), UiColor(112, 128, 146), UiColor(162, 176, 190), UiColor(216, 226, 236), 60U};
     } else {
-      t = {UiColor(70, 86, 106), UiColor(116, 132, 152), UiColor(174, 188, 204), UiColor(224, 234, 246), 90U};
+      t = {UiColor(48, 64, 84), UiColor(94, 110, 130), UiColor(156, 172, 190), UiColor(214, 226, 240), 82U};
     }
   }
 
@@ -1490,7 +1505,7 @@ CloudTintSpec resolve_cloud_tint(const WeatherCondFlags &f, bool is_night, float
     t.mid  = lerp_color(t.mid,  UiColor(154, 194, 250), g * 0.72f);
     t.top  = lerp_color(t.top,  UiColor(218, 236, 255), g * 0.65f);
     t.rim  = lerp_color(t.rim,  UiColor(224, 242, 255), g * 0.90f);
-    t.rim_q8 = static_cast<uint8_t>(std::min(255, static_cast<int>(t.rim_q8) + static_cast<int>(g * 165.0f)));
+    t.rim_q8 = static_cast<uint8_t>(std::min<int>(255, static_cast<int>(t.rim_q8) + static_cast<int>(g * 165.0f)));
   }
   return t;
 }
@@ -1516,14 +1531,14 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_fx(Rgb565Surface &it, uint16_t 
   const float dp_s = static_cast<float>(SCREEN_MIN_DIM) * (1.0f / 480.0f);
   const int calm_max_y = (SCREEN_H * 45) / 100;
 
-  // 1. High-altitude wispy cirrus ribbons (Clear Day / Partly Cloudy / Windy)
+  // 1. Delicate high-altitude wispy cirrus ribbons (Clear Day / Partly Cloudy / Windy)
   if ((f.is_clear_day || f.is_partly || f.is_windy) && !f.is_rain_precip && !f.is_storm && !f.is_snow_precip && !f.is_hail_precip) {
     const int cirrus_n = f.is_windy ? 3 : 2;
     const float speed_mul = f.is_windy ? 3.2f : 1.0f;
-    const CloudTintSpec c_tint = {pal.mid, pal.top, pal.top, pal.rim, 140U};
-    const int c_op = f.is_clear_day ? 92 : (f.is_windy ? 108 : (is_night ? 64 : 78));
+    const CloudTintSpec c_tint = {pal.mid, pal.top, pal.top, pal.rim, 128U};
+    const int c_op = f.is_clear_day ? 74 : (f.is_windy ? 92 : (is_night ? 52 : 66));
     for (int i = 0; i < cirrus_n; ++i) {
-      const int cw = std::max(64, static_cast<int>(static_cast<float>(SCREEN_W) * (0.46f + 0.16f * hash2d_01(i * 41 + 9, 13))));
+      const int cw = std::max(72, static_cast<int>(static_cast<float>(SCREEN_W) * (0.50f + 0.16f * hash2d_01(i * 41 + 9, 13))));
       int ch = std::max(18, (cw * kCirrusH) / kCirrusW);
       if (f.is_windy) ch = (ch * 4) / 5;
       const float span = static_cast<float>(SCREEN_W) + static_cast<float>(cw) * 1.25f;
@@ -1535,34 +1550,34 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_fx(Rgb565Surface &it, uint16_t 
     }
   }
 
-  // 2. Parallax volumetric cumulus / stratocumulus decks
+  // 2. Parallax volumetric cumulus / stratocumulus decks (wide natural atmospheric proportions)
   static constexpr CloudDeckLayer kPartlyLayers[4] = {
-      {1, false, 0.56f, 0.05f, 0.46f,  6.5f, 184, 180},
-      {3, true,  0.08f, 0.13f, 0.38f,  7.8f, 168, 190},
-      {0, false, 0.62f, 0.17f, 0.54f, 12.0f, 236, 255},
-      {2, false, 0.18f, 0.24f, 0.48f, 14.5f, 224, 245},
+      {1, false, 0.56f, 0.04f, 0.58f,  6.2f, 146, 178},
+      {2, true,  0.08f, 0.12f, 0.50f,  7.6f, 138, 192},
+      {0, false, 0.62f, 0.17f, 0.66f, 11.5f, 198, 255},
+      {2, false, 0.18f, 0.24f, 0.58f, 13.8f, 182, 242},
   };
   static constexpr CloudDeckLayer kCloudyLayers[5] = {
-      {1, false, 0.10f, -0.02f, 0.68f,  5.5f, 210, 192},
-      {2, true,  0.60f,  0.03f, 0.66f,  6.4f, 215, 204},
-      {0, false, 0.30f,  0.11f, 0.66f,  9.5f, 236, 235},
-      {1, false, 0.80f,  0.17f, 0.68f, 11.2f, 240, 250},
-      {2, true,  0.04f,  0.22f, 0.62f, 13.8f, 230, 255},
+      {3, false, 0.10f, -0.02f, 0.78f,  5.2f, 184, 190},
+      {1, true,  0.58f,  0.03f, 0.76f,  6.2f, 190, 206},
+      {0, false, 0.28f,  0.11f, 0.76f,  9.0f, 212, 235},
+      {3, false, 0.78f,  0.17f, 0.80f, 10.8f, 218, 250},
+      {1, true,  0.04f,  0.22f, 0.74f, 13.2f, 204, 255},
   };
   static constexpr CloudDeckLayer kStormLayers[4] = {
-      {1, false, 0.08f, -0.04f, 0.76f,  9.0f, 232, 194},
-      {2, true,  0.56f,  0.00f, 0.74f, 11.0f, 236, 214},
-      {0, false, 0.28f,  0.09f, 0.72f, 14.5f, 246, 242},
-      {1, false, 0.78f,  0.15f, 0.76f, 17.0f, 242, 255},
+      {3, false, 0.08f, -0.04f, 0.84f,  8.5f, 208, 194},
+      {1, true,  0.56f,  0.01f, 0.82f, 10.5f, 214, 214},
+      {3, false, 0.28f,  0.09f, 0.80f, 14.0f, 224, 242},
+      {0, false, 0.78f,  0.15f, 0.84f, 16.5f, 220, 255},
   };
   static constexpr CloudDeckLayer kSnowLayers[3] = {
-      {1, false, 0.16f, -0.01f, 0.68f,  5.5f, 200, 210},
-      {0, true,  0.66f,  0.08f, 0.64f,  8.2f, 220, 240},
-      {2, false, 0.06f,  0.16f, 0.62f, 10.4f, 212, 255},
+      {1, false, 0.16f, -0.01f, 0.76f,  5.2f, 174, 210},
+      {3, true,  0.66f,  0.08f, 0.74f,  7.8f, 196, 240},
+      {0, false, 0.06f,  0.16f, 0.72f, 10.0f, 186, 255},
   };
   static constexpr CloudDeckLayer kWindyLayers[2] = {
-      {2, false, 0.54f, 0.10f, 0.50f, 28.0f, 198, 235},
-      {3, true,  0.12f, 0.22f, 0.42f, 34.0f, 184, 250},
+      {2, false, 0.54f, 0.10f, 0.62f, 26.0f, 168, 235},
+      {1, true,  0.12f, 0.22f, 0.56f, 32.0f, 154, 250},
   };
 
   const CloudDeckLayer *deck = nullptr;
@@ -1598,10 +1613,11 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_fx(Rgb565Surface &it, uint16_t 
     lt.base = lerp_color(pal.base, pal.mid, (1.0f - depth_f) * 0.45f);
     lt.top  = lerp_color(pal.mid, pal.top, depth_f);
 
-    const int cw = std::max(72, static_cast<int>(static_cast<float>(SCREEN_W) * L.w_frac));
-    int ch = std::max(32, (cw * kCumulusH) / kCumulusW);
+    const int cw = std::max(84, static_cast<int>(static_cast<float>(SCREEN_W) * L.w_frac));
+    // Natural wide cloud aspect (approx 2.8:1 -> 3.4:1, never tall puffy emoji domes)
+    int ch = std::max(28, (cw * 36) / 100);
     if (f.is_windy) ch = (ch * 4) / 5;
-    if (clamp_to_calm && ch > (SCREEN_H * 24) / 100) ch = (SCREEN_H * 24) / 100;
+    if (clamp_to_calm && ch > (SCREEN_H * 23) / 100) ch = (SCREEN_H * 23) / 100;
 
     const float span = static_cast<float>(SCREEN_W) + static_cast<float>(cw) * 1.25f;
     const float raw_x = L.x0_frac * span + phase_s * (L.speed_dp * speed_mul * dp_s) + par_x * (0.20f + 0.45f * depth_f);
@@ -1611,8 +1627,9 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_fx(Rgb565Surface &it, uint16_t 
     int y = static_cast<int>(static_cast<float>(SCREEN_H) * L.y_frac + par_y * (0.15f + 0.30f * depth_f));
     if (clamp_to_calm && (y + ch > calm_max_y)) y = calm_max_y - ch;
 
+    const int op = is_night ? ((static_cast<int>(L.opacity_q8) * 7) / 8) : static_cast<int>(L.opacity_q8);
     blit_volumetric_cloud_sprite(it, fb, bank.cumulus(L.sprite_idx), kCumulusW, kCumulusH,
-                                 x, y, cw, ch, L.flip_x, L.opacity_q8, lt);
+                                 x, y, cw, ch, L.flip_x, op, lt);
   }
 }
 
@@ -1805,7 +1822,7 @@ int compute_sky_base_max_lum_q8(std::string_view cond, bool is_night, bool show_
     return (!f.is_fog_mist && !f.is_overcast_canopy && !f.is_storm && !f.is_partly) ? 44 : 138;
   }
   if (f.is_clear_day && !f.is_fog_mist && !f.is_overcast_canopy && !f.is_storm && !f.is_partly) {
-    return 172;  // Provable Rec.709 ceiling for Rich Atmospheric clear-day horizon (98, 176, 226)
+    return 116;  // Provable Rec.709 ceiling for glare-free sapphire clear-day horizon (48, 112, 166)
   }
   return 256;
 }
@@ -1821,122 +1838,122 @@ LATTER_WX_NOINLINE void bake_static_sky_base(Rgb565Surface &it, int cx, int cy, 
   const bool is_neutral = (cond.empty() || cond == "neutral");
 
   SkyStop stops[4] = {
-      {0,   UiColor(13, 66, 124)},
-      {108, UiColor(27, 104, 174)},
-      {200, UiColor(56, 142, 206)},
-      {256, UiColor(98, 176, 226)},
+      {0,   UiColor(10, 44, 92)},
+      {108, UiColor(19, 68, 126)},
+      {200, UiColor(32, 92, 148)},
+      {256, UiColor(48, 112, 166)},
   };
   int n_stops = 4;
 
   if (is_night) {
     if (is_neutral) {
-      stops[0] = {0, UiColor(5, 11, 26)};
-      stops[1] = {132, UiColor(10, 22, 46)};
-      stops[2] = {256, UiColor(18, 36, 66)};
+      stops[0] = {0, UiColor(2, 4, 11)};
+      stops[1] = {132, UiColor(5, 11, 24)};
+      stops[2] = {256, UiColor(10, 20, 40)};
       n_stops = 3;
     } else if (f.is_fog_mist) {
-      stops[0] = {0, UiColor(15, 22, 34)};
-      stops[1] = {133, UiColor(26, 37, 52)};
-      stops[2] = {256, UiColor(40, 54, 72)};
+      stops[0] = {0, UiColor(9, 14, 23)};
+      stops[1] = {133, UiColor(16, 23, 35)};
+      stops[2] = {256, UiColor(24, 34, 48)};
       n_stops = 3;
     } else if (f.is_storm) {
-      stops[0] = {0, UiColor(6, 9, 18)};
-      stops[1] = {133, UiColor(12, 18, 32)};
-      stops[2] = {256, UiColor(22, 29, 46)};
+      stops[0] = {0, UiColor(4, 6, 12)};
+      stops[1] = {133, UiColor(8, 12, 22)};
+      stops[2] = {256, UiColor(14, 19, 32)};
       n_stops = 3;
     } else if (f.is_pouring_precip) {
-      stops[0] = {0, UiColor(6, 11, 20)};
-      stops[1] = {140, UiColor(12, 20, 34)};
-      stops[2] = {256, UiColor(21, 31, 48)};
+      stops[0] = {0, UiColor(4, 7, 14)};
+      stops[1] = {140, UiColor(8, 13, 23)};
+      stops[2] = {256, UiColor(13, 20, 33)};
       n_stops = 3;
     } else if (f.is_rain_precip) {
-      stops[0] = {0, UiColor(9, 15, 26)};
-      stops[1] = {140, UiColor(16, 26, 42)};
-      stops[2] = {256, UiColor(26, 39, 58)};
+      stops[0] = {0, UiColor(5, 9, 17)};
+      stops[1] = {140, UiColor(10, 16, 28)};
+      stops[2] = {256, UiColor(16, 24, 38)};
       n_stops = 3;
     } else if (f.is_hail_precip) {
-      stops[0] = {0, UiColor(10, 16, 28)};
-      stops[1] = {140, UiColor(20, 30, 46)};
-      stops[2] = {256, UiColor(31, 44, 62)};
+      stops[0] = {0, UiColor(6, 10, 19)};
+      stops[1] = {140, UiColor(12, 19, 32)};
+      stops[2] = {256, UiColor(19, 28, 44)};
       n_stops = 3;
     } else if (f.is_snow_precip) {
-      stops[0] = {0, UiColor(12, 21, 38)};
-      stops[1] = {140, UiColor(22, 36, 60)};
-      stops[2] = {256, UiColor(36, 54, 80)};
+      stops[0] = {0, UiColor(7, 13, 25)};
+      stops[1] = {140, UiColor(14, 23, 40)};
+      stops[2] = {256, UiColor(22, 34, 54)};
       n_stops = 3;
     } else if (f.is_overcast_canopy) {
-      stops[0] = {0, UiColor(11, 17, 28)};
-      stops[1] = {140, UiColor(19, 28, 44)};
-      stops[2] = {256, UiColor(28, 39, 58)};
+      stops[0] = {0, UiColor(6, 10, 18)};
+      stops[1] = {140, UiColor(11, 17, 28)};
+      stops[2] = {256, UiColor(17, 25, 38)};
       n_stops = 3;
     } else if (f.is_partly) {
-      stops[0] = {0, UiColor(7, 14, 30)};
-      stops[1] = {128, UiColor(13, 26, 52)};
-      stops[2] = {256, UiColor(24, 44, 74)};
+      stops[0] = {0, UiColor(3, 6, 14)};
+      stops[1] = {128, UiColor(7, 14, 28)};
+      stops[2] = {256, UiColor(12, 23, 44)};
       n_stops = 3;
     } else if (f.is_windy) {
-      stops[0] = {0, UiColor(6, 14, 32)};
-      stops[1] = {133, UiColor(13, 27, 56)};
-      stops[2] = {256, UiColor(24, 46, 80)};
+      stops[0] = {0, UiColor(2, 6, 15)};
+      stops[1] = {133, UiColor(6, 14, 30)};
+      stops[2] = {256, UiColor(12, 24, 46)};
       n_stops = 3;
     } else {
-      stops[0] = {0, UiColor(5, 11, 26)};
-      stops[1] = {123, UiColor(10, 22, 48)};
-      stops[2] = {210, UiColor(17, 36, 70)};
-      stops[3] = {256, UiColor(22, 44, 78)};
+      stops[0] = {0, UiColor(2, 4, 11)};
+      stops[1] = {123, UiColor(4, 9, 21)};
+      stops[2] = {210, UiColor(7, 15, 32)};
+      stops[3] = {256, UiColor(11, 22, 44)};
       n_stops = 4;
     }
   } else if (is_neutral) {
-    stops[0] = {0, UiColor(18, 56, 104)};
-    stops[1] = {128, UiColor(32, 86, 144)};
-    stops[2] = {256, UiColor(54, 112, 166)};
+    stops[0] = {0, UiColor(12, 42, 84)};
+    stops[1] = {128, UiColor(24, 66, 118)};
+    stops[2] = {256, UiColor(40, 88, 138)};
     n_stops = 3;
   } else if (f.is_fog_mist) {
-    stops[0] = {0, UiColor(48, 66, 84)};
-    stops[1] = {133, UiColor(74, 94, 112)};
-    stops[2] = {256, UiColor(108, 126, 142)};
+    stops[0] = {0, UiColor(34, 48, 64)};
+    stops[1] = {133, UiColor(50, 66, 82)};
+    stops[2] = {256, UiColor(66, 82, 98)};
     n_stops = 3;
   } else if (f.is_storm) {
-    stops[0] = {0, UiColor(14, 20, 34)};
-    stops[1] = {128, UiColor(24, 34, 52)};
-    stops[2] = {256, UiColor(36, 48, 68)};
+    stops[0] = {0, UiColor(11, 16, 28)};
+    stops[1] = {128, UiColor(19, 27, 42)};
+    stops[2] = {256, UiColor(28, 38, 56)};
     n_stops = 3;
   } else if (f.is_pouring_precip) {
-    stops[0] = {0, UiColor(14, 24, 38)};
-    stops[1] = {140, UiColor(24, 38, 56)};
-    stops[2] = {256, UiColor(38, 54, 74)};
+    stops[0] = {0, UiColor(11, 19, 32)};
+    stops[1] = {140, UiColor(19, 30, 46)};
+    stops[2] = {256, UiColor(28, 42, 60)};
     n_stops = 3;
   } else if (f.is_rain_precip) {
-    stops[0] = {0, UiColor(20, 34, 54)};
-    stops[1] = {133, UiColor(34, 54, 78)};
-    stops[2] = {256, UiColor(54, 76, 102)};
+    stops[0] = {0, UiColor(15, 26, 42)};
+    stops[1] = {133, UiColor(24, 40, 60)};
+    stops[2] = {256, UiColor(36, 54, 76)};
     n_stops = 3;
   } else if (f.is_hail_precip) {
-    stops[0] = {0, UiColor(22, 34, 52)};
-    stops[1] = {133, UiColor(38, 54, 74)};
-    stops[2] = {256, UiColor(58, 76, 98)};
+    stops[0] = {0, UiColor(17, 28, 44)};
+    stops[1] = {133, UiColor(28, 42, 62)};
+    stops[2] = {256, UiColor(42, 58, 80)};
     n_stops = 3;
   } else if (f.is_snow_precip) {
-    stops[0] = {0, UiColor(28, 50, 80)};
-    stops[1] = {133, UiColor(48, 76, 110)};
-    stops[2] = {256, UiColor(80, 110, 142)};
+    stops[0] = {0, UiColor(20, 38, 64)};
+    stops[1] = {133, UiColor(34, 56, 86)};
+    stops[2] = {256, UiColor(52, 76, 108)};
     n_stops = 3;
   } else if (f.is_overcast_canopy) {
-    stops[0] = {0, UiColor(36, 52, 72)};
-    stops[1] = {128, UiColor(56, 74, 96)};
-    stops[2] = {256, UiColor(82, 100, 122)};
+    stops[0] = {0, UiColor(26, 38, 56)};
+    stops[1] = {128, UiColor(38, 54, 74)};
+    stops[2] = {256, UiColor(52, 68, 88)};
     n_stops = 3;
   } else if (f.is_partly) {
-    stops[0] = {0, UiColor(18, 62, 114)};
-    stops[1] = {118, UiColor(34, 94, 154)};
-    stops[2] = {210, UiColor(64, 126, 182)};
-    stops[3] = {256, UiColor(98, 154, 202)};
+    stops[0] = {0, UiColor(14, 44, 88)};
+    stops[1] = {118, UiColor(24, 68, 118)};
+    stops[2] = {210, UiColor(38, 88, 138)};
+    stops[3] = {256, UiColor(52, 104, 152)};
     n_stops = 4;
   } else if (f.is_windy) {
-    stops[0] = {0, UiColor(16, 66, 118)};
-    stops[1] = {118, UiColor(34, 102, 164)};
-    stops[2] = {210, UiColor(66, 136, 194)};
-    stops[3] = {256, UiColor(104, 168, 214)};
+    stops[0] = {0, UiColor(12, 46, 90)};
+    stops[1] = {118, UiColor(22, 70, 122)};
+    stops[2] = {210, UiColor(36, 92, 142)};
+    stops[3] = {256, UiColor(52, 110, 158)};
     n_stops = 4;
   }
 
@@ -1964,34 +1981,6 @@ LATTER_WX_NOINLINE void bake_static_sky_base(Rgb565Surface &it, int cx, int cy, 
 #else
     fast_hline_dither(it, 0, y, SCREEN_W, r88, g88, b88);
 #endif
-  }
-
-  // Subtle upper-center readability scrim on bright Rich Atmospheric daytime skies (D-091 >= 4.5:1)
-  if (!is_night && !is_neutral && (f.is_clear_day || f.is_partly || f.is_windy)) {
-    uint16_t *fb = active_frame_buf16();
-    const int sc_cy = (SCREEN_H * 26) / 100;
-    const int sc_r = std::max(48, (SCREEN_MIN_DIM * 44) / 100);
-    const float inv_r2 = 1.0f / static_cast<float>(sc_r * sc_r);
-    static constexpr int kSkyInset = LATTER_ROUND_DISPLAY ? 5 : 0;
-    const UiColor c_scrim(8, 22, 46);
-    const int y_lo = std::max(clip_y0(), sc_cy - sc_r);
-    const int y_hi = std::min(clip_y1(), sc_cy + sc_r);
-    for (int py = y_lo; py <= y_hi; ++py) {
-      const int dy = py - sc_cy;
-      const int hw = chord_half_span_int(sc_r, dy);
-      const int dy2 = dy * dy;
-      const int x_lo = std::max(0, cx - hw);
-      const int x_hi = std::min(SCREEN_W - 1, cx + hw);
-      for (int px = x_lo; px <= x_hi; ++px) {
-        if (!is_inside_bezel(px, py, kSkyInset)) continue;
-        const int dx = px - cx;
-        const float d2 = static_cast<float>(dx * dx + dy2) * inv_r2;
-        if (d2 >= 1.0f) continue;
-        const float w = 1.0f - d2;
-        const int a = static_cast<int>(38.0f * w * w);
-        if (a > 1) blend_sky_pixel_q8(it, fb, px, py, c_scrim, a);
-      }
-    }
   }
 
   if (f.is_starry_night) render_night_starfield_dome(it, cx, cy, cel_cx, cel_cy, show_celestial);
@@ -2383,13 +2372,13 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
   if (eng.phase_s > 62831.853f) eng.phase_s -= 62831.853f;
 
   if (is_clear_or_partly_night) {
-    for (int k = 0; k < 24; k++) {
+    for (int k = 0; k < 28; k++) {
       const int idx = k * 3;
       const float tw = 0.5f + 0.5f * fast_sin(eng.phase_s * 2.4f + static_cast<float>(idx) * 0.9f);
-      if (tw < 0.55f) continue;
+      if (tw < 0.52f) continue;
       int sx = 0, sy = 0;
       if (!compute_night_star_pos(idx, cx, cy, cel_cx, cel_cy, show_celestial, sx, sy)) continue;
-      blend_sky_pixel_q8(it, fb, sx, sy, UiColor(255, 255, 255), static_cast<int>((tw - 0.5f) * 220.0f * precip_alpha));
+      blend_sky_pixel_q8(it, fb, sx, sy, UiColor(255, 255, 255), static_cast<int>((tw - 0.5f) * 240.0f * precip_alpha));
     }
     if (precip_alpha > 0.35f) render_night_shooting_star(it, fb, now_ms);
   }

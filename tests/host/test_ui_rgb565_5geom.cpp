@@ -1805,7 +1805,7 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
 
     frame_base_begin();
     render_static_day_night_sky_base(fix.surf, SCREEN_CX, SCREEN_CY, false);
-    LATTER_CHECK(backdrop_active() && backdrop_max_lum_q8() <= 176);  // D-107 Rich Atmospheric day ceiling
+    LATTER_CHECK(backdrop_active() && backdrop_max_lum_q8() <= 124);  // D-107 glare-free sapphire day ceiling
 
     frame_base_begin();
     render_neutral_day_night_sky_base(fix.surf, SCREEN_CX, SCREEN_CY, true);
@@ -3288,18 +3288,25 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + static_cast<size_t>(sx)], r0, g0, b0);
     // Warm-white photosphere center
     LATTER_CHECK(r0 >= 245 && g0 >= 235 && b0 >= 190);
-    // Smooth downward luminance from core -> inner edge -> outer corona -> ambient sky
+    // Smooth continuous downward luminance across core -> 0.6*r_in -> 1.0*r_in -> 1.5*r_in -> outer corona
+    // (verifies borderless C-infinity radiating falloff without a hard disc plateau/cliff at r_in)
     const int r_in = layout().celestial_inner_r;
     const int r_out = layout().celestial_r * 2;
+    const int px_q1 = std::min(SCREEN_W - 8, sx + (r_in * 6) / 10);
     const int px_mid = std::min(SCREEN_W - 8, sx + r_in);
+    const int px_q3 = std::min(SCREEN_W - 8, sx + (r_in * 15) / 10);
     const int px_far = std::min(SCREEN_W - 8, sx + r_out);
-    int rm = 0, gm = 0, bm = 0, rf = 0, gf = 0, bf = 0;
+    int r1 = 0, g1 = 0, b1 = 0, rm = 0, gm = 0, bm = 0, r3 = 0, g3 = 0, b3 = 0, rf = 0, gf = 0, bf = 0;
+    decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + static_cast<size_t>(px_q1)], r1, g1, b1);
     decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + static_cast<size_t>(px_mid)], rm, gm, bm);
+    decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + static_cast<size_t>(px_q3)], r3, g3, b3);
     decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + static_cast<size_t>(px_far)], rf, gf, bf);
     const int luma0 = r0 + g0 + b0;
+    const int luma1 = r1 + g1 + b1;
     const int lumam = rm + gm + bm;
+    const int luma3 = r3 + g3 + b3;
     const int lumaf = rf + gf + bf;
-    LATTER_CHECK(luma0 > lumam && lumam >= lumaf);
+    LATTER_CHECK(luma0 > luma1 && luma1 > lumam && lumam >= luma3 && luma3 >= lumaf);
   }
 
   // 4. Live Weather Clock Face renders unified Day gold (kChromeDayGold) & Night Ice Blue (kChromeNightBlue)
