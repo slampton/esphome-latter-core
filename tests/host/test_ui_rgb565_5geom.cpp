@@ -3309,6 +3309,21 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     LATTER_CHECK(luma0 > luma1 && luma1 > lumam && lumam >= luma3 && luma3 >= lumaf);
   }
 
+  // 3b. Crisp Alpine Clear Night starfield: visible optical pinpoints without crowded 5x5 cross over-bloom
+  {
+    sky_base_cache_drop();
+    fix.fill(0U);
+    frame_base_begin();
+    render_static_day_night_sky_base(fix.surf, fix.ctx.cx, fix.ctx.cy, true);
+    int bright_star_px = 0;
+    for (uint16_t raw : fix.pixels) {
+      int r = 0, g = 0, b = 0;
+      decode_px(raw, r, g, b);
+      if (r > 110 && g > 110 && b > 110) ++bright_star_px;
+    }
+    LATTER_CHECK(bright_star_px >= 12 && bright_star_px <= 160);
+  }
+
   // 4. Live Weather Clock Face renders unified Day gold (kChromeDayGold) & Night Ice Blue (kChromeNightBlue)
   {
     auto &ws = weather_state();
