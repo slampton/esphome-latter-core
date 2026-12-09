@@ -381,9 +381,70 @@ void render_va_reticle(Rgb565Surface &it, const VaRenderCtx &vc) {
 
   // Layer 5d: Speaking — 18-Bar Cyan Vocal Crown Powered by Balanced-Glow Crimson Heart
   if (w_speak > 0.02f) {
-    draw_radial_glow(static_cast<int>((24.0f + 6.0f * syl) * s), c_aqua, c_cyan, c_dim, w_speak * 0.44f);
-    draw_radial_glow(static_cast<int>((13.5f + 3.5f * syl) * s * 1.25f), c_red_spec, c_red_ember, c_red_sig, w_speak * kRedK);
-    fast_circle(it, cx, cy, static_cast<int>((16.5f + 1.2f * syl) * s), scale_color(c_red_ember, w_speak * 0.58f * kRedK));
+    // Annular cyan acoustic halo cradling the vocal crown (strictly zero inside r <= 15*s
+    // so additive cyan never cancels the crimson center orb into neutral white).
+    {
+      const float r_halo_in = 15.0f * s;
+      const float r_halo_peak = 21.0f * s;
+      const float r_halo_out = (28.0f + 6.0f * syl) * s;
+      const int r_out_i = std::max(4, static_cast<int>(std::ceil(r_halo_out)));
+      const float r_in2 = r_halo_in * r_halo_in;
+      const float r_out2 = r_halo_out * r_halo_out;
+      const float inv_rise = 1.0f / std::fmax(1.0f, r_halo_peak - r_halo_in);
+      const float inv_fall = 1.0f / std::fmax(1.0f, r_halo_out - r_halo_peak);
+      const UiColor m_aqua = map_panel_color(scale_color(c_aqua, w_speak * 0.34f));
+      const UiColor m_cyan = map_panel_color(scale_color(c_cyan, w_speak * 0.24f));
+      const int y0 = std::max(clip_y0(), cy - r_out_i);
+      const int y1 = std::min(clip_y1(), cy + r_out_i);
+      uint16_t *const fb = active_frame_buf16();
+      for (int py = y0; py <= y1; ++py) {
+        const int dy = py - cy;
+        const int hw = chord_half_span_int(r_out_i, dy);
+        const int x0 = std::max(0, cx - hw);
+        const int x1 = std::min(SCREEN_W - 1, cx + hw);
+        const float dy2 = static_cast<float>(dy * dy);
+        uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
+        for (int px = x0; px <= x1; ++px) {
+          const int dx = px - cx;
+          const float d2 = static_cast<float>(dx * dx) + dy2;
+          if (d2 <= r_in2 || d2 >= r_out2) continue;
+          const float dist = std::sqrt(d2);
+          float env = 0.0f;
+          float outer_t = 0.0f;
+          if (dist < r_halo_peak) {
+            const float u = (dist - r_halo_in) * inv_rise;
+            env = u * u * (3.0f - 2.0f * u);
+          } else {
+            const float u = (dist - r_halo_peak) * inv_fall;
+            const float om = 1.0f - u;
+            env = om * om;
+            outer_t = u;
+          }
+          const float cr = va_lerp(static_cast<float>(m_aqua.r), static_cast<float>(m_cyan.r), outer_t) * env;
+          const float cg = va_lerp(static_cast<float>(m_aqua.g), static_cast<float>(m_cyan.g), outer_t) * env;
+          const float cb = va_lerp(static_cast<float>(m_aqua.b), static_cast<float>(m_cyan.b), outer_t) * env;
+          const uint16_t fg_raw = static_cast<uint16_t>(
+              ((static_cast<uint16_t>(std::min(255, static_cast<int>(cr + 0.5f))) & 0xF8U) << 8) |
+              ((static_cast<uint16_t>(std::min(255, static_cast<int>(cg + 0.5f))) & 0xFCU) << 3) |
+              (static_cast<uint16_t>(std::min(255, static_cast<int>(cb + 0.5f))) >> 3));
+          if (fg_raw == 0U) continue;
+          if (row != nullptr) {
+            row[px] = encode_hw_rgb565_raw(add_rgb565_raw(decode_hw_rgb565_raw(row[px]), fg_raw));
+          } else {
+            fast_pixel(it, px, py, UiColor{static_cast<uint8_t>(std::min(255, static_cast<int>(cr + 0.5f))),
+                                           static_cast<uint8_t>(std::min(255, static_cast<int>(cg + 0.5f))),
+                                           static_cast<uint8_t>(std::min(255, static_cast<int>(cb + 0.5f)))});
+          }
+        }
+      }
+    }
+
+    // Balanced-Glow subtle crimson-ruby center orb rendered cleanly in the dark heart chamber
+    const int r_heart = std::max(4, static_cast<int>((14.5f + 2.8f * syl) * s));
+    fast_glow_disc_add(it, cx, cy, r_heart,
+                       scale_color(lerp_color(c_red_ember, c_red_spec, 0.28f), w_speak * 0.80f),
+                       scale_color(c_red_sig, w_speak * kRedK * 0.90f));
+    fast_circle(it, cx, cy, static_cast<int>((16.5f + 1.2f * syl) * s), scale_color(c_red_sig, w_speak * 0.62f * kRedK));
 
     for (int i = 0; i < 18; ++i) {
       const float ang = static_cast<float>(i) * (2.0f * PI_F / 18.0f);
@@ -393,18 +454,21 @@ void render_va_reticle(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float harm = 0.55f + 0.30f * fast_sin(3.0f * ang + vc.va_t * 3.4f) +
                          0.15f * fast_cos(5.0f * ang - vc.va_t * 2.4f);
       const float len = (10.0f + 30.0f * syl * harm) * w_speak;
-      const float r0 = 20.0f * s, r1 = (20.0f + len) * s;
-      const UiColor bar_c = scale_color(lerp_color(c_aqua, c_ice, harm * syl), w_speak);
-      fast_thick_line_add(it, cx + static_cast<int>(r0 * ux), cy + static_cast<int>(r0 * uy),
-                          cx + static_cast<int>(r1 * ux), cy + static_cast<int>(r1 * uy), bar_c);
+      const float r1 = (20.0f + len) * s;
 
       const bool is_major = (i % 3 == 0);
-      const float r_root_in = 18.5f * s;
-      const float r_root_out = std::fmin(r1, (22.5f + (is_major ? 4.2f * syl : 1.5f * syl)) * s);
-      const UiColor root_c = scale_color(lerp_color(c_red_sig, c_red_ember, is_major ? (0.65f + 0.35f * syl) : 0.45f),
-                                         w_speak * (is_major ? 0.92f : 0.55f) * kRedK);
+      const float r_root_in = 17.8f * s;
+      const float r_root_out = std::fmin(r1, (21.8f + (is_major ? 3.8f * syl : 1.4f * syl)) * s);
+      const UiColor root_c = scale_color(lerp_color(c_red_sig, c_red_ember, is_major ? (0.55f + 0.35f * syl) : 0.40f),
+                                         w_speak * (is_major ? 0.85f : 0.52f) * kRedK);
       fast_thick_line_add(it, cx + static_cast<int>(r_root_in * ux), cy + static_cast<int>(r_root_in * uy),
                           cx + static_cast<int>(r_root_out * ux), cy + static_cast<int>(r_root_out * uy), root_c);
+
+      if (r1 > r_root_out + 0.5f) {
+        const UiColor bar_c = scale_color(lerp_color(c_aqua, c_ice, harm * syl), w_speak);
+        fast_thick_line_add(it, cx + static_cast<int>(r_root_out * ux), cy + static_cast<int>(r_root_out * uy),
+                            cx + static_cast<int>(r1 * ux), cy + static_cast<int>(r1 * uy), bar_c);
+      }
     }
   }
 }
@@ -624,341 +688,6 @@ void render_va_bloom(Rgb565Surface &it, const VaRenderCtx &vc) {
   }
 }
 
-// ==============================================================================
-// Profile 0: "Nebula" (Team 1 Informed Refinement · Organic Harmonic Ripples)
-// ==============================================================================
-void render_va_nebula_t1(Rgb565Surface &it, const VaRenderCtx &vc) {
-  const int cx = vc.cx, cy = vc.cy;
-  const float s = vc.va_scale;
-  const float t = vc.va_t;
-  const float v_core = voice_at_radius(t, 0.0f);
-
-  const UiColor c_cyan(0, 229, 255), c_azure(28, 110, 225);
-  const UiColor c_purple(124, 42, 208), c_amethyst(168, 72, 242);
-  const UiColor c_magenta(255, 45, 155), c_pink_hi(255, 130, 205), c_pink_spec(255, 185, 232);
-
-  auto draw_ribbon_60 = [&](float base_r, float a2, float a3, float a5,
-                            float ph2, float ph3, float ph5,
-                            float rx, float ry, float rz,
-                            UiColor col_core, UiColor col_aura, float alpha, bool additive_core) {
-    if (alpha <= 0.03f) return;
-    const Mat3 rot = Mat3::from_euler(rx, ry, rz);
-    ProjectedPoint pts[60];
-    float zs[60];
-    for (int i = 0; i < 60; ++i) {
-      const float ang = static_cast<float>(i) * (2.0f * PI_F / 60.0f);
-      const float r = base_r + a2 * fast_sin(2.0f * ang + ph2) + a3 * fast_cos(3.0f * ang + ph3);
-      const float z_l = a5 * fast_sin(5.0f * ang + ph5) * 3.1f;
-      const Vec3 v = rot.transform({r * DIAL_SIN[i], -r * DIAL_COS[i], z_l});
-      pts[i] = va_project_3d(v, cx, cy, s);
-      zs[i] = v.z;
-    }
-    const float inv_r_norm = 1.0f / (base_r + 20.0f);
-    for (int i = 0; i < 60; ++i) {
-      const int j = (i + 1) % 60;
-      const float dk = std::clamp(0.92f - (0.5f * (zs[i] + zs[j]) * inv_r_norm) * 0.26f, 0.58f, 1.0f);
-      const UiColor c_h = scale_color(col_aura, dk * 0.58f * alpha);
-      const UiColor c_c = scale_color(col_core, dk * 0.92f * alpha);
-      if (additive_core) {
-        fast_thick_line_add(it, pts[i].x, pts[i].y, pts[j].x, pts[j].y, c_h);
-        fast_line_add(it, pts[i].x, pts[i].y, pts[j].x, pts[j].y, c_c);
-      } else {
-        draw_glow_line(it, pts[i].x, pts[i].y, pts[j].x, pts[j].y, c_c, c_h);
-      }
-    }
-  };
-
-  // 1. SPEAKING LAYER: 4 Pre-Seeded Undulating 60-Seg Harmonic Wave-Rings + 5 Contiguous Strands
-  float active_wave_r[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-  float active_wave_a[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-  if (vc.smooth_speak > 0.03f) {
-    const uint32_t elapsed = (vc.now_ms >= vc.speak_start_ms) ? (vc.now_ms - vc.speak_start_ms) : 0U;
-    constexpr uint32_t kCycleMs = 2080U;
-    static constexpr float kStrandOff[5] = {-3.2f, -1.8f, -0.6f, 0.0f, 1.1f};
-    static constexpr float kStrandAlpha[5] = {0.16f, 0.36f, 0.62f, 0.92f, 0.58f};
-
-    float rads[60];
-    float lobes[60];
-    for (int wave = 0; wave < 4; ++wave) {
-      const uint32_t age = elapsed + 125U + static_cast<uint32_t>(3 - wave) * 520U;
-      const float p = static_cast<float>(age % kCycleMs) * (1.0f / static_cast<float>(kCycleMs));
-      const float u = 1.0f - std::pow(1.0f - p, 1.55f);
-      const float v_rad = voice_at_radius(t, u);
-      const float r_base = (32.0f + 186.0f * u) * s;
-      const float birth = std::fmin(1.0f, p * 10.0f);
-      active_wave_r[wave] = r_base;
-      active_wave_a[wave] = vc.smooth_speak * birth * std::pow(1.0f - p, 1.25f);
-
-      const float dir = (wave & 1) ? -1.0f : 1.0f;
-      const float ph2 = t * 0.72f * dir + static_cast<float>(wave) * 1.57f;
-      const float ph3 = t * 0.95f * -dir + static_cast<float>(wave) * 2.11f;
-      const float ph5 = t * 1.12f * dir + static_cast<float>(wave) * 0.83f;
-      const float ox = fast_sin(t * 0.65f + static_cast<float>(wave) * 1.9f) * (2.6f + 1.8f * u) * s;
-      const float oy = fast_cos(t * 0.55f + static_cast<float>(wave) * 2.4f) * (2.6f + 1.8f * u) * s;
-
-      const float def_sc = (0.28f + 0.72f * u) * (0.70f + 0.35f * v_rad) * s;
-      const float a2 = 5.4f * def_sc, a3 = 3.8f * def_sc, a5 = 2.1f * def_sc;
-      const float wave_a = birth * std::pow(1.0f - p, 1.35f) * (0.58f + 0.42f * v_rad) * vc.smooth_speak;
-      if (wave_a <= 0.02f) continue;
-
-      const float width_k = (0.95f + 1.45f * u * (1.1f - 0.25f * u)) * (0.85f + 0.25f * v_rad) * s;
-      const float inv_a_sum = 1.0f / std::fmax(1.0f, a2 + a3 + a5);
-      for (int i = 0; i < 60; ++i) {
-        const float ang = static_cast<float>(i) * (2.0f * PI_F / 60.0f);
-        const float d_lobe = a2 * fast_sin(2.0f * ang + ph2) + a3 * fast_cos(3.0f * ang - ph3) + a5 * fast_sin(5.0f * ang + ph5);
-        rads[i] = r_base + d_lobe;
-        lobes[i] = std::clamp(0.5f + d_lobe * inv_a_sum, 0.0f, 1.0f);
-      }
-
-      for (int si = 0; si < 5; ++si) {
-        const bool is_crest = (si >= 3);
-        const float d_off = kStrandOff[si] * width_k;
-        const float s_alpha = wave_a * kStrandAlpha[si];
-        for (int i = 0; i < 60; ++i) {
-          const int j = (i + 1) % 60;
-          const float r0 = std::fmax(16.0f * s, rads[i] + d_off);
-          const float r1 = std::fmax(16.0f * s, rads[j] + d_off);
-          if (r0 > 228.0f * s && r1 > 228.0f * s) continue;
-          const int x0 = cx + static_cast<int>(ox + r0 * DIAL_SIN[i]);
-          const int y0 = cy + static_cast<int>(oy - r0 * DIAL_COS[i]);
-          const int x1 = cx + static_cast<int>(ox + r1 * DIAL_SIN[j]);
-          const int y1 = cy + static_cast<int>(oy - r1 * DIAL_COS[j]);
-
-          const float hue_t = static_cast<float>(wave) * 0.23f + p * 0.30f + t * 0.14f + static_cast<float>(i) * (0.55f / 60.0f);
-          UiColor col = get_va_radiation_color(false, hue_t);
-          if (is_crest) {
-            col = lerp_color(col, (lobes[i] > 0.55f) ? c_pink_spec : c_cyan, (si == 3 ? 0.38f : 0.24f) * (1.0f - p * 0.35f));
-          }
-          const UiColor sc = scale_color(col, s_alpha * (0.78f + 0.22f * lobes[i]));
-          if (is_crest) {
-            const int crest_hw = std::max(1, static_cast<int>((si == 3 ? 2.0f : 1.25f) * s + 0.5f));
-            fast_ribbon_add(it, x0, y0, x1, y1, crest_hw, sc);
-          } else {
-            fast_line_add(it, x0, y0, x1, y1, sc);
-            if (u > 0.25f) fast_line_add(it, x0, y0 + 1, x1, y1 + 1, scale_color(sc, 0.52f));
-          }
-        }
-      }
-    }
-
-    // 12 Wave-Lit Starlight Micro-Embers
-    for (int m = 0; m < 12; ++m) {
-      const float seed = static_cast<float>(m) * 2.399963f;
-      const float m_prog = std::fmod(t * (0.14f + static_cast<float>(m % 3) * 0.03f) + static_cast<float>(m) * 0.083f, 1.0f);
-      const float mr = (38.0f + 168.0f * m_prog) * s;
-      const float ang = seed + t * (0.18f + static_cast<float>(m % 4) * 0.04f) * ((m & 1) ? 1.0f : -1.0f) + m_prog * 0.9f;
-      float ms = 0.0f, mc = 1.0f;
-      fast_sincos(ang, ms, mc);
-      const int mx = cx + static_cast<int>(mc * mr);
-      const int my = cy + static_cast<int>(ms * mr);
-      float flare = 0.0f;
-      for (int k = 0; k < 4; ++k) {
-        const float dist = std::fabs(mr - active_wave_r[k]);
-        if (dist < 16.0f * s) {
-          flare = std::fmax(flare, (1.0f - dist / (16.0f * s)) * active_wave_a[k]);
-        }
-      }
-      const float alpha = fast_sin(m_prog * PI_F) * vc.smooth_speak * (0.28f + 0.65f * flare);
-      const UiColor col = (m % 3 == 0) ? c_cyan : ((m % 3 == 1) ? c_pink_spec : c_amethyst);
-      fast_filled_circle_add(it, mx, my, std::max(1, static_cast<int>((1.3f + 1.4f * flare) * s)), scale_color(col, alpha));
-    }
-
-    // 2 Compact Living Inner 3D Silk Collar Ribbons
-    const float collar_r = 37.0f + 6.5f * v_core;
-    draw_ribbon_60(collar_r + 4.0f, 3.2f, 2.2f, 1.8f, t * 1.4f, -t * 1.1f, t * 1.7f,
-                   0.42f * fast_sin(t * 0.8f), 0.38f * fast_cos(t * 0.7f), t * 0.45f,
-                   c_pink_hi, c_amethyst, 0.72f * vc.smooth_speak, true);
-    draw_ribbon_60(collar_r, -2.8f, 2.5f, -1.6f, -t * 1.2f + 1.4f, t * 1.3f, -t * 1.4f,
-                   -0.38f * fast_cos(t * 0.75f), 0.44f * fast_sin(t * 0.85f), -t * 0.40f,
-                   c_cyan, c_azure, 0.66f * vc.smooth_speak, true);
-  }
-
-  // 2. LISTENING + THINKING SILK RIBBONS (Continuous-Phase Smooth Cross-Morph)
-  const float silk_w = std::clamp(vc.w_listen + vc.smooth_think, 0.0f, 1.0f);
-  if (silk_w > 0.03f) {
-    const float breath = fast_sin(t * PI_F);
-    const float base_r = va_lerp(82.0f + 5.0f * breath + 18.0f * vc.smooth_vad, 66.0f + 3.0f * fast_sin(t * 9.5f), vc.smooth_think);
-    const float a2 = va_lerp(5.5f + 10.0f * vc.smooth_vad, 5.8f, vc.smooth_think);
-    const float a3 = va_lerp(4.2f + 8.0f * vc.smooth_vad, 5.2f, vc.smooth_think);
-    const float a5 = va_lerp(2.8f + 5.5f * vc.smooth_vad, 3.3f, vc.smooth_think);
-    const float spd = va_lerp(1.0f, 1.9f, vc.smooth_think);
-
-    draw_ribbon_60(base_r + 5.0f, a2, a3, a5, t * 1.6f * spd, t * 1.2f * spd + 1.0f, t * 1.4f * spd + 2.0f,
-                   0.52f * fast_sin(t * 0.72f * spd), 0.45f * fast_cos(t * 0.62f * spd), t * 0.35f * spd,
-                   c_amethyst, c_purple, silk_w, false);
-    draw_ribbon_60(base_r, -a2, a3 * 0.9f, -a5, t * 1.5f * spd + 1.6f, t * 2.1f * spd, t * 1.3f * spd + 0.8f,
-                   -0.52f * fast_cos(t * 0.68f * spd), 0.48f * fast_sin(t * 0.82f * spd), -t * 0.30f * spd,
-                   c_pink_hi, c_magenta, silk_w, false);
-    draw_ribbon_60(base_r - 4.0f, a2 * 0.8f, -a3, a5, t * 1.7f * spd + 3.1f, t * 1.4f * spd + 1.1f, t * 1.8f * spd,
-                   0.40f * fast_cos(t * 0.85f * spd), -0.44f * fast_sin(t * 0.68f * spd), t * 0.38f * spd,
-                   c_cyan, c_azure, silk_w, true);
-    if (vc.w_listen > 0.05f) {
-      draw_ribbon_60(base_r - 8.0f, a2 * 0.45f, a3 * 0.45f, a5 * 0.5f, t * 1.4f + 4.8f, t * 1.1f + 2.5f, t * 1.6f,
-                     0.26f * fast_sin(t * 0.95f), 0.26f * fast_cos(t * 0.95f), -t * 0.22f,
-                     c_pink_spec, c_magenta, vc.w_listen * 0.9f, true);
-      // 8 Ambient Listening Dust Motes gently drawn inward on VAD
-      for (int m = 0; m < 8; ++m) {
-        const float ang = static_cast<float>(m) * (2.0f * PI_F / 8.0f) + t * 0.22f * ((m & 1) ? 1.0f : -1.0f);
-        const float pull = 1.0f - 0.34f * vc.smooth_vad;
-        const float mr = (128.0f + 38.0f * fast_sin(t * 0.8f + static_cast<float>(m) * 1.7f)) * pull * s;
-        float ms = 0.0f, mc = 1.0f;
-        fast_sincos(ang, ms, mc);
-        fast_filled_circle_add(it, cx + static_cast<int>(mc * mr), cy + static_cast<int>(ms * mr),
-                               std::max(1, static_cast<int>((1.4f + 0.8f * vc.smooth_vad) * s)),
-                               scale_color((m & 1) ? c_cyan : c_pink_spec, (0.28f + 0.45f * vc.smooth_vad) * vc.w_listen));
-      }
-    }
-  }
-
-  // 3. THINKING TRUE 3D ORBITAL GUIDE TRACKS + COMETS (+ Outward Comet-Burst Exit!)
-  const float comet_w = std::fmax(vc.smooth_think, vc.think_exit_hold * 0.85f);
-  if (comet_w > 0.03f) {
-    const float expand_out = (1.0f - vc.smooth_think) * 85.0f;
-    const Mat3 rot_cw = Mat3::from_euler(0.36f * fast_sin(t * 0.9f), 0.32f * fast_cos(t * 0.8f), 0.0f);
-    const Mat3 rot_ccw = Mat3::from_euler(-0.34f * fast_cos(t * 0.85f), 0.36f * fast_sin(t * 0.95f), 0.0f);
-
-    auto draw_track_3d = [&](float rad, const Mat3 &rot, UiColor col, float alpha) {
-      if (alpha <= 0.02f) return;
-      const UiColor sc = scale_color(col, alpha);
-      ProjectedPoint prev{}, first{};
-      for (int i = 0; i < 60; i += 2) {
-        const ProjectedPoint p = va_project_3d(rot.transform({rad * DIAL_SIN[i], -rad * DIAL_COS[i], 0.0f}), cx, cy, s);
-        if (i == 0) first = p;
-        else fast_line(it, prev.x, prev.y, p.x, p.y, sc);
-        prev = p;
-      }
-      fast_line(it, prev.x, prev.y, first.x, first.y, sc);
-    };
-    draw_track_3d(74.0f + expand_out * 0.5f, rot_cw, UiColor(58, 42, 118), 0.48f * vc.smooth_think);
-    draw_track_3d(118.0f + expand_out * 0.6f, rot_ccw, UiColor(76, 36, 110), 0.42f * vc.smooth_think);
-
-    const float spin_cw = t * 5.2f;
-    auto draw_comet_3d = [&](float ang, float step, float rad, const Mat3 &rot,
-                             UiColor c_head, UiColor c_spec, float cr, float hr) {
-      for (int tail = 5; tail >= 0; --tail) {
-        float ts = 0.0f, tc = 1.0f;
-        fast_sincos(ang + static_cast<float>(tail) * step, ts, tc);
-        const Vec3 v = rot.transform({rad * tc, rad * ts, 0.0f});
-        const ProjectedPoint p = va_project_3d(v, cx, cy, s);
-        const float zk = std::clamp(1.0f - v.z * (1.0f / 260.0f), 0.55f, 1.25f);
-        if (tail == 0) {
-          const int cs = std::max(2, static_cast<int>(cr * s * zk));
-          const UiColor cc = scale_color(c_head, 0.82f * comet_w * zk);
-          fast_line_add(it, p.x - cs, p.y, p.x + cs, p.y, cc);
-          fast_line_add(it, p.x, p.y - cs, p.x, p.y + cs, cc);
-          fast_filled_circle_add(it, p.x, p.y, std::max(2, static_cast<int>(hr * s * zk)), scale_color(c_head, comet_w));
-          fast_filled_circle(it, p.x, p.y, std::max(1, static_cast<int>(hr * 0.45f * s * zk)), scale_color(c_spec, comet_w));
-        } else {
-          const float tf = static_cast<float>(6 - tail) * (1.0f / 6.0f);
-          fast_filled_circle_add(it, p.x, p.y, std::max(1, static_cast<int>(hr * tf * 0.72f * s)),
-                                 scale_color(c_head, tf * tf * 0.72f * comet_w * zk));
-        }
-      }
-    };
-    for (int i = 0; i < 4; ++i) {
-      draw_comet_3d(spin_cw + static_cast<float>(i) * (PI_F * 0.5f), -0.11f, 74.0f + expand_out, rot_cw, c_cyan, c_pink_spec, 5.5f, 3.2f);
-      draw_comet_3d(-spin_cw + (PI_F * 0.25f) + static_cast<float>(i) * (PI_F * 0.5f), 0.11f, 118.0f + expand_out, rot_ccw, c_magenta, c_pink_hi, 6.5f, 3.8f);
-    }
-  }
-
-  // 4. CAUSTIC-LIT PURPLE ORB + SMOOTH INTEGRATED HALO (Pre-mapped r^2 LUTs, zero per-pixel sqrt/map)
-  {
-    const float breath = fast_sin(t * PI_F);
-    const float energy = std::clamp(vc.smooth_vad * 0.8f + vc.smooth_think * 0.75f + vc.smooth_speak * v_core, 0.0f, 1.0f);
-    const float core_rf = (25.0f + 3.5f * breath * vc.w_listen + 6.5f * vc.smooth_vad + 4.5f * vc.smooth_speak * v_core) * s;
-    const float halo_rf = core_rf + 17.0f * s;
-    const int halo_ri = std::max(4, static_cast<int>(std::ceil(halo_rf)));
-    const float core_r2 = std::fmax(1.0f, core_rf * core_rf);
-    const float halo_r2 = std::fmax(core_r2 + 1.0f, halo_rf * halo_rf);
-    const float inv_core_r2_63 = 63.0f / core_r2;
-    const float inv_halo_span_r2_31 = 31.0f / (halo_r2 - core_r2);
-
-    // Lissajous-drifting internal plasma caustic hotspot
-    const float hx = fast_sin(t * 1.15f) * core_rf * 0.24f;
-    const float hy = fast_cos(t * 0.88f) * core_rf * 0.24f;
-
-    const UiColor c_hot = lerp_color(c_pink_hi, c_pink_spec, 0.35f + 0.55f * energy);
-    const UiColor c_mid = lerp_color(c_amethyst, c_magenta, 0.45f + 0.40f * energy);
-    const UiColor c_edge(52, 16, 108);
-    const UiColor c_halo_col = lerp_color(c_purple, c_magenta, energy * 0.55f);
-
-    uint32_t core_r88[64], core_g88[64], core_b88[64];
-    for (int i = 0; i < 64; ++i) {
-      const float cu = std::sqrt(static_cast<float>(i) * (1.0f / 63.0f));
-      const UiColor oc = (cu < 0.45f)
-                             ? lerp_color(c_hot, c_mid, cu * (1.0f / 0.45f))
-                             : ((cu < 0.85f) ? lerp_color(c_mid, c_purple, (cu - 0.45f) * (1.0f / 0.40f))
-                                             : lerp_color(c_purple, c_edge, (cu - 0.85f) * (1.0f / 0.15f)));
-      uint32_t mr = static_cast<uint32_t>(oc.r) << 8;
-      uint32_t mg = static_cast<uint32_t>(oc.g) << 8;
-      uint32_t mb = static_cast<uint32_t>(oc.b) << 8;
-      map_panel_color_q88(mr, mg, mb);
-      core_r88[i] = mr;
-      core_g88[i] = mg;
-      core_b88[i] = mb;
-    }
-
-    uint16_t halo_raw_lut[32];
-    UiColor halo_col_lut[32];
-    const float inv_halo_span = 1.0f / std::fmax(1.0f, halo_rf - core_rf);
-    for (int i = 0; i < 32; ++i) {
-      const float frac = static_cast<float>(i) * (1.0f / 31.0f);
-      const float dist = std::sqrt(core_r2 + frac * (halo_r2 - core_r2));
-      const float hu = std::clamp((dist - core_rf) * inv_halo_span, 0.0f, 1.0f);
-      const float fall = (1.0f - hu) * (1.0f - hu) * 0.70f;
-      const UiColor hc = scale_color(c_halo_col, fall);
-      halo_col_lut[i] = hc;
-      const UiColor hm = map_panel_color(hc);
-      halo_raw_lut[i] = static_cast<uint16_t>(((static_cast<uint16_t>(hm.r) & 0xF8U) << 8) |
-                                              ((static_cast<uint16_t>(hm.g) & 0xFCU) << 3) |
-                                              (static_cast<uint16_t>(hm.b) >> 3));
-    }
-
-    const int y0 = std::max(clip_y0(), cy - halo_ri);
-    const int y1 = std::min(clip_y1(), cy + halo_ri);
-    uint16_t *const fb = active_frame_buf16();
-
-    for (int py = y0; py <= y1; ++py) {
-      const int dy = py - cy;
-      const int hw = chord_half_span_int(halo_ri, dy);
-      const int x0 = std::max(0, cx - hw);
-      const int x1 = std::min(SCREEN_W - 1, cx + hw);
-      const float dyf = static_cast<float>(dy);
-      const float dy2 = dyf * dyf;
-      const float chy = dyf - hy;
-      const float chy2 = chy * chy;
-      const uint8_t *const b_row = kBayer4[py & 3];
-      uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
-
-      for (int px = x0; px <= x1; ++px) {
-        const float dxf = static_cast<float>(px - cx);
-        const float d2 = dxf * dxf + dy2;
-        if (d2 <= core_r2) {
-          const float chx = dxf - hx;
-          const int ci = std::clamp(static_cast<int>((chx * chx + chy2) * inv_core_r2_63 + 0.5f), 0, 63);
-          if (row != nullptr) {
-            row[px] = encode_hw_rgb565_raw(dither_rgb565_fast(core_r88[ci], core_g88[ci], core_b88[ci], b_row[px & 3]));
-          } else {
-            fast_pixel(it, px, py, UiColor{static_cast<uint8_t>(core_r88[ci] >> 8),
-                                           static_cast<uint8_t>(core_g88[ci] >> 8),
-                                           static_cast<uint8_t>(core_b88[ci] >> 8)});
-          }
-        } else if (d2 < halo_r2) {
-          const int hi = std::clamp(static_cast<int>((d2 - core_r2) * inv_halo_span_r2_31 + 0.5f), 0, 31);
-          const uint16_t fg_raw = halo_raw_lut[hi];
-          if (fg_raw != 0U) {
-            if (row != nullptr) {
-              row[px] = encode_hw_rgb565_raw(add_rgb565_raw(decode_hw_rgb565_raw(row[px]), fg_raw));
-            } else {
-              fast_pixel_add(it, px, py, halo_col_lut[hi]);
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
 }  // namespace
 
 void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState &st) {
@@ -1046,14 +775,12 @@ void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState
     render_va_ridge(it, vc);
   } else if (profile_opt == "Rim Aura") {
     render_va_rim_aura(it, vc);
-  } else if (profile_opt == "Aether") {
-    render_va_aether(it, vc);
   } else if (profile_opt == "Solaris") {
     render_va_solaris(it, vc);
   } else if (profile_opt == "Bloom") {
     render_va_bloom(it, vc);
   } else {
-    render_va_nebula_t1(it, vc);
+    render_va_nebula(it, vc);
   }
 }
 

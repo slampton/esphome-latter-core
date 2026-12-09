@@ -810,7 +810,7 @@
           "name": "va_visual_profile",
           "cpp_enum": "VA_VISUAL_PROFILE",
           "type": "string",
-          "description": "Voice assistant visual overlay style (Nebula|Solaris|Reticle|Aether|Filament|Mirage|Ridge|Bloom|Rim Aura)"
+          "description": "Voice assistant visual overlay style (Nebula|Solaris|Reticle|Filament|Mirage|Ridge|Bloom|Rim Aura)"
         },
         {
           "index": 20,
@@ -2354,7 +2354,6 @@
         "Nebula",
         "Solaris",
         "Reticle",
-        "Aether",
         "Filament",
         "Mirage",
         "Ridge",

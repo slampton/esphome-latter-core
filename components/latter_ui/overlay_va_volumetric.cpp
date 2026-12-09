@@ -37,6 +37,8 @@ struct VaVolumetricBuffers {
   uint16_t *emerald_raw = nullptr;    // 64-entry mapped raw RGB565 aurora LUT
   UiColor *solar_halo_rgb = nullptr;  // 64-entry mapped RGB for feather blend
   UiColor *emerald_rgb = nullptr;     // 64-entry mapped RGB for feather blend
+  float *scratch_lut_a = nullptr;     // 128-entry PSRAM 1D radial LUT A (off loopTask stack)
+  float *scratch_lut_b = nullptr;     // 128-entry PSRAM 1D radial LUT B (off loopTask stack)
 };
 
 VaVolumetricBuffers &va_vol_buffers() noexcept {
@@ -66,6 +68,8 @@ void va_volumetric_cache_drop() noexcept {
   release(b.emerald_raw);
   release(b.solar_halo_rgb);
   release(b.emerald_rgb);
+  release(b.scratch_lut_a);
+  release(b.scratch_lut_b);
 }
 
 struct VaVolumetricPsramEvictorRegistrar {
@@ -120,6 +124,14 @@ bool ensure_vol_grids(VaVolumetricBuffers &b) noexcept {
       b.exp_neg_lut[i] = std::exp(-x);
     }
   }
+  if (b.scratch_lut_a == nullptr) {
+    b.scratch_lut_a = static_cast<float *>(ui_psram_calloc(128U, sizeof(float)));
+    if (b.scratch_lut_a == nullptr) return false;
+  }
+  if (b.scratch_lut_b == nullptr) {
+    b.scratch_lut_b = static_cast<float *>(ui_psram_calloc(128U, sizeof(float)));
+    if (b.scratch_lut_b == nullptr) return false;
+  }
   return true;
 }
 
@@ -129,7 +141,7 @@ inline float fast_exp_neg(const float *lut, float x) noexcept {
   return lut[static_cast<int>(x * (255.0f / 8.0f) + 0.5f)];
 }
 
-bool ensure_aether_luts(VaVolumetricBuffers &b) noexcept {
+bool ensure_nebula_luts(VaVolumetricBuffers &b) noexcept {
   if (!ensure_vol_grids(b)) return false;
   if (b.nebula_pal_hw == nullptr) {
     b.nebula_pal_hw = static_cast<uint16_t *>(ui_psram_calloc(64U * 64U, sizeof(uint16_t)));
@@ -145,8 +157,8 @@ bool ensure_aether_luts(VaVolumetricBuffers &b) noexcept {
     static constexpr UiColor kOrchid(255, 185, 232);
     for (int l = 0; l < 64; ++l) {
       const float lf = static_cast<float>(l) * (1.0f / 63.0f);
-      const float gain = std::pow(lf, 1.18f);
-      const float bloom = va_smoothstep(0.68f, 1.0f, lf) * 0.82f;
+      const float gain = std::pow(lf, 1.32f);
+      const float bloom = va_smoothstep(0.84f, 1.0f, lf) * 0.38f;
       for (int c = 0; c < 64; ++c) {
         const float cf = static_cast<float>(c) * (5.0f / 63.0f);
         const int i0 = std::min(4, static_cast<int>(cf));
@@ -155,9 +167,9 @@ bool ensure_aether_luts(VaVolumetricBuffers &b) noexcept {
         const float lg = static_cast<float>(base.g) * gain;
         const float lb = static_cast<float>(base.b) * gain;
         const UiColor col{
-            static_cast<uint8_t>(std::clamp(va_lerp(lr, static_cast<float>(kOrchid.r), bloom) + 0.5f, 0.0f, 255.0f)),
-            static_cast<uint8_t>(std::clamp(va_lerp(lg, static_cast<float>(kOrchid.g), bloom) + 0.5f, 0.0f, 255.0f)),
-            static_cast<uint8_t>(std::clamp(va_lerp(lb, static_cast<float>(kOrchid.b), bloom) + 0.5f, 0.0f, 255.0f)),
+            static_cast<uint8_t>(std::clamp<float>(va_lerp(lr, static_cast<float>(kOrchid.r), bloom) + 0.5f, 0.0f, 255.0f)),
+            static_cast<uint8_t>(std::clamp<float>(va_lerp(lg, static_cast<float>(kOrchid.g), bloom) + 0.5f, 0.0f, 255.0f)),
+            static_cast<uint8_t>(std::clamp<float>(va_lerp(lb, static_cast<float>(kOrchid.b), bloom) + 0.5f, 0.0f, 255.0f)),
         };
         b.nebula_pal_hw[static_cast<size_t>(l) * 64U + static_cast<size_t>(c)] = encode_hw_rgb565(col);
       }
@@ -198,20 +210,20 @@ bool ensure_solaris_luts(VaVolumetricBuffers &b) noexcept {
     for (int i = 0; i < 256; ++i) {
       const float rho2 = static_cast<float>(i) * (1.0f / 255.0f);
       const float z = std::sqrt(std::fmax(0.0f, 1.0f - rho2));
-      b.limb_lut[i] = 0.56f + 0.44f * std::sqrt(z);
+      b.limb_lut[i] = 0.34f + 0.66f * std::pow(z, 0.62f);
     }
   }
   if (b.solar_core_rgb == nullptr) {
     b.solar_core_rgb = static_cast<UiColor *>(ui_psram_calloc(256U, sizeof(UiColor)));
     if (b.solar_core_rgb == nullptr) return false;
-    static constexpr UiColor s0(115, 14, 4), s1(185, 35, 10), s2(255, 105, 15), s3(255, 220, 30), s4(255, 248, 215);
+    static constexpr UiColor s0(72, 10, 4), s1(168, 30, 8), s2(235, 86, 12), s3(255, 168, 22), s4(255, 226, 118);
     for (int i = 0; i < 256; ++i) {
       const float t = static_cast<float>(i) * (1.0f / 255.0f);
       UiColor c;
-      if (t < 0.22f) c = lerp_color(s0, s1, t / 0.22f);
-      else if (t < 0.50f) c = lerp_color(s1, s2, (t - 0.22f) / 0.28f);
-      else if (t < 0.80f) c = lerp_color(s2, s3, (t - 0.50f) / 0.30f);
-      else c = lerp_color(s3, s4, (t - 0.80f) / 0.20f);
+      if (t < 0.24f) c = lerp_color(s0, s1, t / 0.24f);
+      else if (t < 0.54f) c = lerp_color(s1, s2, (t - 0.24f) / 0.30f);
+      else if (t < 0.82f) c = lerp_color(s2, s3, (t - 0.54f) / 0.28f);
+      else c = lerp_color(s3, s4, (t - 0.82f) / 0.18f);
       b.solar_core_rgb[i] = map_panel_color(c);
     }
   }
@@ -223,15 +235,15 @@ bool ensure_solaris_luts(VaVolumetricBuffers &b) noexcept {
     if (b.solar_halo_raw == nullptr || b.emerald_raw == nullptr || b.solar_halo_rgb == nullptr || b.emerald_rgb == nullptr) {
       return false;
     }
-    static constexpr UiColor h0(0, 0, 0), h1(185, 35, 10), h2(255, 105, 15), h3(255, 220, 30), h4(255, 248, 215);
-    static constexpr UiColor e0(0, 0, 0), e1(10, 82, 46), e2(35, 215, 115), e3(155, 255, 210);
+    static constexpr UiColor h0(0, 0, 0), h1(135, 20, 4), h2(220, 74, 10), h3(252, 160, 20), h4(255, 212, 92);
+    static constexpr UiColor e0(0, 0, 0), e1(10, 72, 42), e2(28, 185, 102), e3(110, 232, 178);
     for (int i = 0; i < 64; ++i) {
       const float t = static_cast<float>(i) * (1.0f / 63.0f);
       UiColor hc;
-      if (t < 0.30f) hc = lerp_color(h0, h1, t / 0.30f);
-      else if (t < 0.62f) hc = lerp_color(h1, h2, (t - 0.30f) / 0.32f);
-      else if (t < 0.86f) hc = lerp_color(h2, h3, (t - 0.62f) / 0.24f);
-      else hc = lerp_color(h3, h4, (t - 0.86f) / 0.14f);
+      if (t < 0.34f) hc = lerp_color(h0, h1, t / 0.34f);
+      else if (t < 0.68f) hc = lerp_color(h1, h2, (t - 0.34f) / 0.34f);
+      else if (t < 0.90f) hc = lerp_color(h2, h3, (t - 0.68f) / 0.22f);
+      else hc = lerp_color(h3, h4, (t - 0.90f) / 0.10f);
       const UiColor hm = map_panel_color(hc);
       b.solar_halo_rgb[i] = hm;
       b.solar_halo_raw[i] = pack_raw_rgb565(hm);
@@ -278,11 +290,11 @@ inline bool compute_vol_ppa_rect(int cx, int cy, float eff_r,
 }  // namespace
 
 // ==============================================================================
-// Profile 3: "Aether" (Next-Gen Nebula · 360° Light-Echo Speaking · PPA/Q16)
+// Profile 0: "Nebula" (Volumetric Ionization Nursery · 360° Light-Echo · PPA/Q16)
 // ==============================================================================
-void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
+void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
   auto &b = va_vol_buffers();
-  if (!ensure_aether_luts(b)) return;
+  if (!ensure_nebula_luts(b)) return;
 
   const int cx = vc.cx, cy = vc.cy;
   const float min_dim = static_cast<float>(SCREEN_MIN_DIM);
@@ -295,30 +307,30 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
 
   static float swirl_acc = 0.0f;
   if (vc.gap_reset) swirl_acc = 0.0f;
-  const float swirl_spd = 0.25f + 0.40f * w_vad + 1.15f * w_think - 0.14f * w_speak;
+  const float swirl_spd = 0.25f + 0.40f * w_vad + 1.15f * w_think - 0.04f * w_speak;
   swirl_acc = std::fmod(swirl_acc + vc.dt_sec * swirl_spd, 1000.0f);
 
   const float radius_sc = va_lerp(0.82f + 0.045f * fast_sin(t * 1.15f), 0.96f, w_vad) *
                               (1.0f - 0.28f * w_think) +
                           (0.14f + 0.12f * v_core) * w_speak;
-  const float eff_r = R * std::clamp(radius_sc, 0.56f, 1.06f);
+  const float eff_r = R * std::clamp<float>(radius_sc, 0.56f, 1.06f);
 
-  // Precompute 1D 360° Light-Echo Wave LUT (3 decelerating shells + continuous core aureole)
-  float wave_lut[128];
+  // Precompute 1D 360° Light-Echo Wave LUT in PSRAM (3 sculpted shells + soft core aureole)
+  float *const wave_lut = b.scratch_lut_a;
   constexpr float kInvMaxR = 1.0f / 1.12f;
   if (w_speak > 0.01f) {
     float rs[3], amps[3], inv2s2[3];
     for (int k = 0; k < 3; ++k) {
       const float pk = std::fmod(t * 0.62f + static_cast<float>(k) * (1.0f / 3.0f), 1.0f);
       const float rk = 0.14f + 0.94f * (1.0f - std::pow(std::fmax(0.0f, 1.0f - pk), 1.42f));
-      const float sig = 0.095f + 0.095f * rk;
+      const float sig = 0.058f + 0.050f * rk;
       rs[k] = rk;
-      amps[k] = std::fmin(1.0f, pk * 10.0f) * std::pow(std::fmax(0.0f, 1.0f - pk), 0.82f) *
-                (0.56f + 0.54f * voice_at_radius(t, std::clamp(rk, 0.0f, 1.0f)));
+      amps[k] = std::fmin(1.0f, pk * 10.0f) * std::pow(std::fmax(0.0f, 1.0f - pk), 0.90f) *
+                (0.42f + 0.48f * voice_at_radius(t, std::clamp<float>(rk, 0.0f, 1.0f)));
       inv2s2[k] = 1.0f / (2.0f * sig * sig);
     }
-    const float inv_aur_den = 1.0f / (0.14f + 0.18f * v_core);
-    const float aur_gain = 0.30f + 0.70f * v_core;
+    const float inv_aur_den = 1.0f / (0.070f + 0.080f * v_core);
+    const float aur_gain = 0.14f + 0.28f * v_core;
     for (int i = 0; i < 128; ++i) {
       const float rb = static_cast<float>(i) * (1.12f / 127.0f);
       float sum = aur_gain * std::exp(-(rb * rb) * inv_aur_den);
@@ -326,10 +338,10 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
         const float dr = rb - rs[k];
         sum += amps[k] * std::exp(-(dr * dr) * inv2s2[k]);
       }
-      wave_lut[i] = std::fmin(1.35f, sum * w_speak);
+      wave_lut[i] = std::fmin(0.95f, sum * w_speak);
     }
   } else {
-    std::memset(wave_lut, 0, sizeof(wave_lut));
+    std::memset(wave_lut, 0, 128U * sizeof(float));
   }
 
   uint16_t *const fb = active_frame_buf16();
@@ -349,8 +361,11 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
 
   const float p_in1 = 1.0f - std::fmod(t * 0.95f, 1.0f);
   const float p_in2 = 1.0f - std::fmod(t * 0.95f + 0.5f, 1.0f);
-  const float cool_gain = 0.68f + 0.78f * w_vad + 0.38f * w_think - 0.12f * w_speak;
-  const float warm_gain = 0.60f + 0.36f * w_vad + 0.48f * w_think + 0.38f * w_speak;
+  const float cool_gain = 0.68f + 0.78f * w_vad + 0.38f * w_think + 0.06f * w_speak;
+  const float warm_gain = 0.60f + 0.36f * w_vad + 0.48f * w_think + 0.16f * w_speak;
+  const float spk_base_k = 1.0f - 0.22f * w_speak;
+  const float lum_scale = 0.88f - 0.06f * w_speak;
+  const float shoulder = 0.14f + 0.44f * w_speak;
   const uint16_t black_hw = encode_hw_rgb565_raw(0U);
 
   for (int gy = 0; gy < N; ++gy) {
@@ -427,44 +442,44 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
         vad_wave = w_vad * 0.55f * (fast_exp_neg(exp_lut, d1 * d1) + fast_exp_neg(exp_lut, d2 * d2));
       }
 
-      // Foreground dark cosmic dust rifts (slower parallax velocity -> 3D depth)
+      // Foreground dark cosmic dust rifts (deepened slightly during Speaking for 3D contrast)
       const float dust_ph = fast_sin(u * 3.1f - v * 2.7f + t * 0.18f + fast_sin(v * 2.4f - t * 0.14f) * 0.9f);
       const float dp_s = dust_ph * (1.0f / 0.26f);
-      const float dust_mask = 1.0f - (0.50f - 0.12f * w_speak) * fast_exp_neg(exp_lut, dp_s * dp_s) *
+      const float dust_mask = 1.0f - (0.52f + 0.12f * w_speak) * fast_exp_neg(exp_lut, dp_s * dp_s) *
                                          va_smoothstep(0.14f, 0.42f, r) * (1.0f - va_smoothstep(0.75f, 0.98f, r));
 
-      const float om_rn = std::clamp(1.0f - rn, 0.0f, 1.0f);
+      const float om_rn = std::clamp<float>(1.0f - rn, 0.0f, 1.0f);
       const float env = om_rn * (0.78f + 0.22f * om_rn);
-      const float core_glow = fast_exp_neg(exp_lut, r2 * (9.5f + 6.0f * w_think)) * (0.48f + 0.45f * w_think + 0.30f * w_speak);
+      const float core_glow = fast_exp_neg(exp_lut, r2 * (9.5f + 6.0f * w_think)) * (0.48f + 0.45f * w_think + 0.12f * w_speak);
 
       const float cool_d = (ridge_cool * env * 0.80f + cool_arm + vad_wave * 0.8f) * cool_gain;
       const float warm_d = (ridge_warm * env * 0.78f + warm_arm) * warm_gain;
       const float base_cloud = cool_d + warm_d + core_glow;
 
-      const int w_idx = std::clamp(static_cast<int>(r_eff * kInvMaxR * 127.0f + 0.5f), 0, 127);
+      const int w_idx = std::clamp<int>(static_cast<int>(r_eff * kInvMaxR * 127.0f + 0.5f), 0, 127);
       const float wave_sum = wave_lut[w_idx];
-      const float r_fade = std::clamp(1.0f - (r_eff * r_eff) * (1.0f / 1.1025f), 0.0f, 1.0f);
-      const float lum_raw = (w_speak > 0.01f) ? (base_cloud * (1.0f + 1.18f * wave_sum) + 0.40f * wave_sum * r_fade) : base_cloud;
-      const float total_lum = std::clamp(lum_raw * dust_mask * 0.88f, 0.0f, 1.0f);
+      const float lum_raw = base_cloud * (spk_base_k + 0.76f * wave_sum) + 0.05f * wave_sum * env;
+      const float lum_in = std::fmax(0.0f, lum_raw * dust_mask * lum_scale);
+      const float total_lum = std::clamp<float>(lum_in / (1.0f + lum_in * shoulder), 0.0f, 0.96f);
 
       const float dipole = 0.5f + 0.28f * fast_cos(ang - t * 0.22f);
-      float chroma = std::clamp((warm_d + core_glow * 0.75f) / std::fmax(0.001f, base_cloud) * 0.78f + dipole * 0.22f - w_vad * 0.16f, 0.0f, 1.0f);
+      float chroma = std::clamp<float>((warm_d + core_glow * 0.75f) / std::fmax(0.001f, base_cloud) * 0.78f + dipole * 0.22f - w_vad * 0.16f, 0.0f, 1.0f);
       if (wave_sum > 0.02f) {
         float echo_chr;
         if (r_eff < 0.36f) echo_chr = va_lerp(0.96f, 0.84f, r_eff * (1.0f / 0.36f));
         else if (r_eff < 0.74f) echo_chr = va_lerp(0.84f, 0.58f, (r_eff - 0.36f) * (1.0f / 0.38f));
-        else echo_chr = va_lerp(0.58f, 0.15f, std::clamp((r_eff - 0.74f) * (1.0f / 0.31f), 0.0f, 1.0f));
-        chroma = va_lerp(chroma, echo_chr, std::clamp(wave_sum * 0.75f, 0.0f, 0.88f));
+        else echo_chr = va_lerp(0.58f, 0.15f, std::clamp<float>((r_eff - 0.74f) * (1.0f / 0.31f), 0.0f, 1.0f));
+        chroma = va_lerp(chroma, echo_chr, std::clamp<float>(wave_sum * 0.32f, 0.0f, 0.38f));
       }
 
       if (can_ppa) {
         const float dith = (static_cast<float>(b_row[gx & 3]) - 7.5f) * 0.07f;
-        const int li = std::clamp(static_cast<int>(total_lum * 63.0f + dith + 0.5f), 0, 63);
-        const int ci = std::clamp(static_cast<int>(chroma * 63.0f + dith * 0.5f + 0.5f), 0, 63);
+        const int li = std::clamp<int>(static_cast<int>(total_lum * 63.0f + dith + 0.5f), 0, 63);
+        const int ci = std::clamp<int>(static_cast<int>(chroma * 63.0f + dith * 0.5f + 0.5f), 0, 63);
         sprite_hw[idx] = pal_hw[static_cast<size_t>(li) * 64U + static_cast<size_t>(ci)];
       } else {
-        g_lum[idx] = static_cast<uint8_t>(std::clamp(static_cast<int>(total_lum * 252.0f + 0.5f), 0, 252));
-        g_chr[idx] = static_cast<uint8_t>(std::clamp(static_cast<int>(chroma * 252.0f + 0.5f), 0, 252));
+        g_lum[idx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(total_lum * 252.0f + 0.5f), 0, 252));
+        g_chr[idx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(chroma * 252.0f + 0.5f), 0, 252));
       }
     }
   }
@@ -555,7 +570,7 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
   const int fil_hw = std::max(1, static_cast<int>(1.55f * s + 0.5f));
   for (int f = 0; f < 6; ++f) {
     const bool is_warm = ((f & 1) == 1);
-    const UiColor col = is_warm ? lerp_color(c_magenta, c_orchid, w_speak * 0.52f) : c_cyan;
+    const UiColor col = is_warm ? lerp_color(c_magenta, c_pink_hi, w_speak * 0.35f) : c_cyan;
     const float base_ang = static_cast<float>(f) * (2.0f * PI_F / 6.0f) + t * fil_spin * (is_warm ? 1.0f : -1.0f);
     const float arc_span = 1.25f + 0.55f * w_think;
     const float r_in = eff_r * (0.22f + 0.05f * static_cast<float>(f % 3)) * fil_breath;
@@ -570,7 +585,7 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float rad0 = va_lerp(r_in, r_out, u0) + fast_sin(u0 * 2.0f * PI_F + t + static_cast<float>(f)) * 7.0f * s;
       const float rad1 = va_lerp(r_in, r_out, u1) + fast_sin(u1 * 2.0f * PI_F + t + static_cast<float>(f)) * 7.0f * s;
       const float taper = fast_sin(((u0 + u1) * 0.5f) * PI_F);
-      const float alpha = taper * taper * (0.38f + 0.26f * w_vad + 0.36f * w_think + 0.34f * w_speak);
+      const float alpha = taper * taper * (0.36f + 0.24f * w_vad + 0.32f * w_think + 0.08f * w_speak);
       if (alpha > 0.04f) {
         fast_ribbon_add(it, cx + static_cast<int>(c0 * rad0), cy + static_cast<int>(s0 * rad0),
                         cx + static_cast<int>(c1 * rad1), cy + static_cast<int>(s1 * rad1),
@@ -579,11 +594,13 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
     }
   }
 
-  // Veiled Protostellar Orchid Heart (smooth quartic glow disc, zero hard ring edge)
-  const int heart_r = std::max(5, static_cast<int>(eff_r * (0.23f + 0.08f * w_speak * v_core + 0.05f * w_think)));
+  // Veiled Protostellar Orchid Heart (smooth quartic glow disc, controlled dynamic range in Speaking)
+  const int heart_r = std::max(5, static_cast<int>(eff_r * (0.20f + 0.04f * w_speak * v_core + 0.05f * w_think)));
   fast_glow_disc_add(it, cx, cy, heart_r,
-                     scale_color(c_orchid, std::fmin(1.0f, 0.58f + 0.34f * w_think + 0.34f * w_speak * v_core)),
-                     scale_color(c_pink_hi, std::fmin(1.0f, 0.34f + 0.28f * w_speak)));
+                     scale_color(lerp_color(c_orchid, c_pink_hi, w_speak * 0.55f),
+                                 std::fmin(0.88f, 0.50f + 0.28f * w_think + 0.10f * w_speak * v_core)),
+                     scale_color(lerp_color(c_pink_hi, c_magenta, w_speak * 0.45f),
+                                 std::fmin(0.62f, 0.28f + 0.08f * w_speak)));
 
   // 36 Scintillating Nursery Stars with 360° Light-Echo Wave Glints (+ margin stars on wide/tall panels)
   const float wide_ratio = static_cast<float>(std::max(SCREEN_W, SCREEN_H)) / min_dim;
@@ -612,15 +629,15 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
       sx = cx + static_cast<int>(sc * eff_r * r_norm);
       sy = cy + static_cast<int>(ss * eff_r * r_norm);
     }
-    const float echo_glint = is_margin ? 0.0f : (wave_lut[std::clamp(static_cast<int>(r_norm * kInvMaxR * 127.0f + 0.5f), 0, 127)] * 0.85f);
-    const float twk = std::clamp(0.42f + 0.58f * fast_sin(t * (1.8f + static_cast<float>(i % 7) * 0.35f) + static_cast<float>(i) * 1.9f) + echo_glint, 0.0f, 1.4f);
-    const float alpha = std::clamp((is_margin ? 0.32f : 0.78f) * twk, 0.0f, 1.0f);
+    const float echo_glint = is_margin ? 0.0f : (wave_lut[std::clamp<int>(static_cast<int>(r_norm * kInvMaxR * 127.0f + 0.5f), 0, 127)] * 0.65f);
+    const float twk = std::clamp<float>(0.42f + 0.58f * fast_sin(t * (1.8f + static_cast<float>(i % 7) * 0.35f) + static_cast<float>(i) * 1.9f) + echo_glint, 0.0f, 1.35f);
+    const float alpha = std::clamp<float>((is_margin ? 0.32f : 0.74f) * twk, 0.0f, 0.95f);
     const UiColor col = (i % 3 == 0) ? c_cyan : ((i % 3 == 1) ? c_orchid : UiColor(255, 225, 245));
-    const int sr = std::max(1, static_cast<int>((is_margin ? 1.1f : (1.3f + 1.05f * std::fmin(1.2f, twk))) * s));
+    const int sr = std::max(1, static_cast<int>((is_margin ? 1.1f : (1.3f + 1.0f * std::fmin(1.2f, twk))) * s));
     fast_glow_disc_add(it, sx, sy, sr, scale_color(col, alpha), scale_color(col, alpha * 0.55f));
     if (!is_margin && twk > 0.85f) {
-      const int gl = std::max(2, static_cast<int>((4.0f + 2.8f * echo_glint) * s));
-      const UiColor gc = scale_color(c_orchid, std::clamp((twk - 0.85f) * 4.5f, 0.0f, 0.95f));
+      const int gl = std::max(2, static_cast<int>((4.0f + 2.4f * echo_glint) * s));
+      const UiColor gc = scale_color(c_orchid, std::clamp<float>((twk - 0.85f) * 4.2f, 0.0f, 0.90f));
       fast_line_add(it, sx - gl, sy, sx + gl, sy, gc);
       fast_line_add(it, sx, sy - gl, sx, sy + gl, gc);
     }
@@ -628,7 +645,7 @@ void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc) {
 }
 
 // ==============================================================================
-// Profile 1: "Solaris" (Jewel Core + Vibrant Feathered Flares · PPA/Q16)
+// Profile 1: "Solaris" (Jewel Core + Organic Plumes + Localized Flares · PPA/Q16)
 // ==============================================================================
 void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   auto &b = va_vol_buffers();
@@ -643,16 +660,28 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   const float w_vad = vc.smooth_vad;
   const float w_think = vc.smooth_think;
   const float w_speak = vc.smooth_speak;
+  const float w_idle = std::clamp<float>(w_listen * (1.0f - w_vad), 0.0f, 1.0f);
+
+  // Continuous state-paced phase accumulators (serene Ready/Listening -> dynamic Thinking/Speaking)
+  static float boil_acc = 0.0f, swirl_acc = 0.0f, prec_acc = 0.0f;
+  if (vc.gap_reset) {
+    boil_acc = 0.0f;
+    swirl_acc = 0.0f;
+    prec_acc = 0.0f;
+  }
+  boil_acc = std::fmod(boil_acc + vc.dt_sec * (0.32f * w_idle + 0.62f * w_vad + 1.15f * w_think + 0.85f * w_speak), 1000.0f);
+  swirl_acc = std::fmod(swirl_acc + vc.dt_sec * (0.28f * w_idle + 0.55f * w_vad + 1.05f * w_think + 0.80f * w_speak), 1000.0f);
+  prec_acc = std::fmod(prec_acc + vc.dt_sec * (0.10f * w_idle + 0.22f * w_vad + 0.82f * w_think + 0.28f * w_speak), 2.0f * PI_F);
 
   // Compact, velvety jewel core sun (0.114..0.142 * min_dim)
   const float r_star = min_dim * (
-      0.120f + 0.004f * fast_sin(t * 1.05f) + 0.006f * w_vad - 0.008f * w_think + (0.006f + 0.015f * v_core) * w_speak);
+      0.120f + 0.0025f * fast_sin(t * 0.95f) + 0.006f * w_vad - 0.008f * w_think + (0.006f + 0.014f * v_core) * w_speak);
   const float r_outer = min_dim * 0.475f;
   const float r_star_norm = r_star / r_outer;
 
-  // Precompute 1D Radiation Cascade LUT (solar thermal waves + Aurora Emerald ignition)
-  float rad_lut[128];
-  float aur_lut[128];
+  // Precompute 1D Radiation Cascade LUT in PSRAM (sculpted thermal waves + Aurora Emerald ignition)
+  float *const rad_lut = b.scratch_lut_a;
+  float *const aur_lut = b.scratch_lut_b;
   constexpr float kInvRnMax = 1.0f / 1.08f;
   for (int i = 0; i < 128; ++i) {
     const float rn = static_cast<float>(i) * (1.08f / 127.0f);
@@ -660,12 +689,12 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
     float a_wave = 0.0f;
     if (w_speak > 0.02f) {
       for (int k = 0; k < 3; ++k) {
-        const float pk = std::fmod(t * 0.68f + static_cast<float>(k) * (1.0f / 3.0f), 1.0f);
-        const float wrn = 1.05f * (1.0f - std::pow(std::fmax(0.0f, 1.0f - pk), 1.35f));
-        const float sig = 0.11f + 0.11f * wrn;
+        const float pk = std::fmod(t * 0.66f + static_cast<float>(k) * (1.0f / 3.0f), 1.0f);
+        const float wrn = 1.02f * (1.0f - std::pow(std::fmax(0.0f, 1.0f - pk), 1.38f));
+        const float sig = 0.068f + 0.060f * wrn;
         const float dr = rn - wrn;
-        const float amp = std::fmin(1.0f, pk * 10.0f) * std::pow(std::fmax(0.0f, 1.0f - pk), 0.72f) *
-                          (0.60f + 0.55f * voice_at_radius(t, std::clamp(wrn, 0.0f, 1.0f)));
+        const float amp = std::fmin(1.0f, pk * 10.0f) * std::pow(std::fmax(0.0f, 1.0f - pk), 0.80f) *
+                          (0.42f + 0.42f * voice_at_radius(t, std::clamp<float>(wrn, 0.0f, 1.0f)));
         const float shell = amp * std::exp(-(dr * dr) / (2.0f * sig * sig));
         s_wave += shell * w_speak;
         if (wrn > 0.25f) a_wave += shell * w_speak * va_smoothstep(0.24f, 0.52f, rn);
@@ -675,20 +704,20 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       for (int k = 0; k < 2; ++k) {
         const float pk = 1.0f - std::fmod(t * 0.85f + static_cast<float>(k) * 0.5f, 1.0f);
         const float dr = rn - pk * 0.94f;
-        const float shell = fast_sin(pk * PI_F) * std::exp(-(dr * dr) * (1.0f / (2.0f * 0.095f * 0.095f)));
-        s_wave += shell * 0.42f * w_vad;
-        a_wave += shell * 0.72f * w_vad;
+        const float shell = fast_sin(pk * PI_F) * std::exp(-(dr * dr) * (1.0f / (2.0f * 0.090f * 0.090f)));
+        s_wave += shell * 0.34f * w_vad;
+        a_wave += shell * 0.62f * w_vad;
       }
     }
     if (w_think > 0.02f) {
       const float pk = 1.0f - std::fmod(t * 0.71f, 1.0f);
       const float dr = rn - pk * 0.88f;
-      const float shell = fast_sin(pk * PI_F) * std::exp(-(dr * dr) * (1.0f / (2.0f * 0.09f * 0.09f)));
-      s_wave += shell * 0.35f * w_think;
-      a_wave += shell * 0.40f * w_think;
+      const float shell = fast_sin(pk * PI_F) * std::exp(-(dr * dr) * (1.0f / (2.0f * 0.088f * 0.088f)));
+      s_wave += shell * 0.30f * w_think;
+      a_wave += shell * 0.36f * w_think;
     }
-    rad_lut[i] = std::fmin(1.45f, s_wave);
-    aur_lut[i] = std::fmin(1.35f, a_wave);
+    rad_lut[i] = std::fmin(0.88f, s_wave);
+    aur_lut[i] = std::fmin(0.78f, a_wave);
   }
 
   uint16_t *const fb = active_frame_buf16();
@@ -697,7 +726,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
                        (clip_y0() == 0) && (clip_y1() == SCREEN_H - 1) &&
                        compute_vol_ppa_rect(cx, cy, r_outer, ppa_x0, ppa_y0, ppa_side);
 
-  // Pass 1: Dual-Channel Coarse Grid — Parker-Spiral Coronal Plumes + Additive Aurora Emerald
+  // Pass 1: Dual-Channel Coarse Grid — Organic Parker-Spiral Plumes + Aurora Emerald
   constexpr int N = kVolGridN;
   const VolPolarCell *const polar = b.polar;
   const float *const exp_lut = b.exp_neg_lut;
@@ -708,14 +737,14 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   const uint16_t *const em_raw = b.emerald_raw;
   const uint16_t black_hw = encode_hw_rgb565_raw(0U);
 
-  const float base_aur_gain = std::clamp(0.30f + 0.70f * w_vad + 0.52f * w_think + 0.50f * w_speak, 0.26f, 1.08f);
-  const float state_corona_k = 0.76f + 0.38f * w_vad + 0.16f * w_think + (0.52f + 0.40f * v_core) * w_speak;
+  const float base_aur_gain = std::clamp<float>(0.16f * w_idle + 0.62f * w_vad + 0.56f * w_think + 0.36f * w_speak, 0.14f, 0.78f);
+  const float state_corona_k = 0.42f * w_idle + 0.64f * w_vad + 0.72f * w_think + (0.70f + 0.24f * v_core) * w_speak;
   const float r_star_inner_skip = r_star_norm * r_star_norm * 0.45f;
   const float inv_annulus = 1.0f / std::fmax(0.05f, 1.0f - r_star_norm);
 
   float st1 = 0.0f, ct1 = 1.0f, st2 = 0.0f, ct2 = 1.0f;
-  fast_sincos(0.42f + 0.10f * fast_sin(t * 0.32f), st1, ct1);
-  fast_sincos(-0.32f + 0.09f * fast_cos(t * 0.28f), st2, ct2);
+  fast_sincos(0.42f + 0.10f * fast_sin(swirl_acc * 0.32f), st1, ct1);
+  fast_sincos(-0.32f + 0.09f * fast_cos(swirl_acc * 0.28f), st2, ct2);
   const float tv1_sc = 1.22f + 0.18f * w_think;
 
   for (int gy = 0; gy < N; ++gy) {
@@ -737,21 +766,25 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float v = pc.v;
       const float r = pc.r;
       const float ang = pc.ang;
-      const float rn = std::clamp((r - r_star_norm) * inv_annulus, 0.0f, 1.06f);
-      const int lut_i = std::clamp(static_cast<int>(rn * kInvRnMax * 127.0f + 0.5f), 0, 127);
+      const float rn = std::clamp<float>((r - r_star_norm) * inv_annulus, 0.0f, 1.06f);
+      const int lut_i = std::clamp<int>(static_cast<int>(rn * kInvRnMax * 127.0f + 0.5f), 0, 127);
       const float wave_val = rad_lut[lut_i];
       const float aur_boost = aur_lut[lut_i];
 
       const float th_tw = ang + 0.85f * rn * rn;
-      const float plume = std::clamp(
-          0.50f + 0.28f * fast_sin(5.0f * th_tw - t * 0.62f) +
-              0.18f * fast_sin(3.0f * th_tw + t * 0.42f + 1.2f * rn) +
-              0.12f * fast_cos(8.0f * th_tw - t * 0.88f - 2.0f * rn),
+      const float plume = std::clamp<float>(
+          0.50f + 0.30f * fast_sin(5.0f * th_tw - swirl_acc * 0.62f) +
+              0.20f * fast_sin(3.0f * th_tw + swirl_acc * 0.42f + 1.2f * rn) +
+              0.12f * fast_cos(8.0f * th_tw - swirl_acc * 0.88f - 2.0f * rn),
           0.0f, 1.0f);
-      const float edge_fade = 1.0f - va_smoothstep(0.84f, 1.02f, rn);
-      const float om = std::clamp(1.0f - rn, 0.0f, 1.0f);
-      const float base_corona = om * (0.35f + 0.65f * om) * (0.42f + 0.98f * plume * plume) * state_corona_k;
-      const float solar_dens = base_corona + wave_val * (0.66f + 0.88f * plume) * edge_fade;
+      // Organic plume-warped exponential falloff dissolves into space with zero circular outer rim
+      const float reach = 0.64f + 0.28f * plume + 0.08f * fast_sin(2.0f * ang - swirl_acc * 0.25f);
+      const float rn_org = rn / reach;
+      const float edge_fade = 1.0f - va_smoothstep(0.76f, 1.00f, rn);
+      const float radial_fall = fast_exp_neg(exp_lut, rn_org * rn_org * 3.4f) * edge_fade;
+      const float base_corona = radial_fall * (0.20f + 0.95f * plume * plume) * state_corona_k;
+      const float solar_raw = base_corona + wave_val * (0.24f + 0.68f * plume) * radial_fall;
+      const float solar_dens = solar_raw / (1.0f + solar_raw * 0.72f);
 
       const float tu1 = u * ct1 - v * st1;
       const float tv1 = (u * st1 + v * ct1) * tv1_sc;
@@ -765,19 +798,20 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float db2 = (rt2 - 0.80f) * (1.0f / 0.13f);
       const float band2 = fast_exp_neg(exp_lut, db2 * db2) * 0.75f;
 
-      const float flutes = 0.48f + 0.52f * fast_sin(9.0f * ang + 3.0f * fast_sin(2.0f * ang - t * 1.05f) - t * (1.5f + 1.2f * w_vad));
+      const float flutes = 0.42f + 0.58f * fast_sin(9.0f * ang + 3.0f * fast_sin(2.0f * ang - swirl_acc * 1.05f) - swirl_acc * (1.35f + 0.95f * w_vad));
       const float p_rat = std::fabs(tv1) / std::fmax(0.05f, rt1);
-      const float polar_crown = va_lerp(0.62f + 0.38f * fast_sin(2.0f * ang + t * 0.35f), p_rat * p_rat * 1.25f, w_think * 0.9f);
-      const float aur_dens = (band1 + band2) * flutes * polar_crown * edge_fade * (base_aur_gain + 0.95f * aur_boost);
+      const float polar_crown = va_lerp(0.62f + 0.38f * fast_sin(2.0f * ang + swirl_acc * 0.35f), p_rat * p_rat * 1.25f, w_think * 0.9f);
+      const float aur_raw = (band1 + band2) * flutes * polar_crown * edge_fade * (base_aur_gain + 0.80f * aur_boost);
+      const float aur_dens = aur_raw / (1.0f + aur_raw * 0.65f);
 
       if (can_ppa) {
         const float dith = (static_cast<float>(b_row[gx & 3]) - 7.5f) * 0.07f;
-        const int si = std::clamp(static_cast<int>(solar_dens * 63.0f + dith + 0.5f), 0, 63);
-        const int ai = std::clamp(static_cast<int>(aur_dens * 63.0f + dith + 0.5f), 0, 63);
+        const int si = std::clamp<int>(static_cast<int>(solar_dens * 63.0f + dith + 0.5f), 0, 63);
+        const int ai = std::clamp<int>(static_cast<int>(aur_dens * 63.0f + dith + 0.5f), 0, 63);
         sprite_hw[idx] = encode_hw_rgb565_raw(add_rgb565_raw(halo_raw[si], em_raw[ai]));
       } else {
-        g_solar[idx] = static_cast<uint8_t>(std::clamp(static_cast<int>(solar_dens * 252.0f + 0.5f), 0, 252));
-        g_aurora[idx] = static_cast<uint8_t>(std::clamp(static_cast<int>(aur_dens * 252.0f + 0.5f), 0, 252));
+        g_solar[idx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(solar_dens * 252.0f + 0.5f), 0, 252));
+        g_aurora[idx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(aur_dens * 252.0f + 0.5f), 0, 252));
       }
     }
   }
@@ -861,18 +895,18 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
     }
   }
 
-  // Pass 2b: 3D Boiling Jewel Photosphere (zero sqrt via limb_lut; zero readback for rho2 <= 0.72)
+  // Pass 2b: 3D Boiling Jewel Photosphere (crisp granulation & limb darkening across all states)
   {
     const float warp_k = 22.0f / std::fmax(1.0f, r_star);
-    const float spin_x = t * 4.2f, spin_y = t * 1.3f;
-    const float boil_x = -t * 3.1f, boil_y = t * 3.6f;
-    const float core_warmth = 0.92f + 0.12f * w_vad + 0.22f * w_think + (0.14f + 0.22f * v_core) * w_speak;
+    const float spin_x = boil_acc * 4.0f, spin_y = boil_acc * 1.2f;
+    const float boil_x = -boil_acc * 2.8f, boil_y = boil_acc * 3.3f;
+    const float core_warmth = 0.78f * w_idle + 0.84f * w_vad + 0.88f * w_think + (0.84f + 0.12f * v_core) * w_speak;
     const UiColor *const core_rgb = b.solar_core_rgb;
     const float *const gran = b.gran_tile;
     const float *const swarp = b.sphere_warp;
     const float *const limb_lut = b.limb_lut;
 
-    const int star_r_pad = static_cast<int>(std::ceil(r_star * 1.07f));
+    const int star_r_pad = static_cast<int>(std::ceil(r_star * 1.05f));
     const int sy0 = std::max(clip_y0(), cy - star_r_pad);
     const int sy1 = std::min(clip_y1(), cy + star_r_pad);
     for (int py = sy0; py <= sy1; ++py) {
@@ -886,10 +920,10 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       for (int px = sx0; px <= sx1; ++px) {
         const int dx = px - cx;
         const float rho2 = static_cast<float>(dx * dx + dy2) * inv_r_star2;
-        if (rho2 > 1.12f) continue;
+        if (rho2 > 1.08f) continue;
 
         const float rho_cl = std::fmin(1.0f, rho2);
-        const int lut_i = std::clamp(static_cast<int>(rho_cl * 255.0f), 0, 255);
+        const int lut_i = std::clamp<int>(static_cast<int>(rho_cl * 255.0f), 0, 255);
         const float warp = swarp[lut_i] * warp_k;
         const float su = static_cast<float>(dx) * warp;
         const float sv = static_cast<float>(dy) * warp;
@@ -899,25 +933,23 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
         const int ty2 = static_cast<int>(std::floor(su * 0.52f + sv * 0.85f + boil_y)) & 63;
 
         const float g_mix = 0.58f * gran[(ty1 << 6) | tx1] + 0.42f * gran[(ty2 << 6) | tx2];
-        const float gran_v = 0.78f + 0.22f * g_mix;
-        const float lum = std::clamp(0.38f + 0.62f * gran_v * limb_lut[lut_i] * core_warmth, 0.36f, 1.0f);
-        const int ci = std::clamp(
+        const float gran_v = 0.42f + 0.58f * g_mix;
+        const float raw_l = 0.14f + 0.86f * gran_v * limb_lut[lut_i] * core_warmth;
+        const float lum = std::clamp<float>(raw_l / (1.0f + std::fmax(0.0f, raw_l - 0.65f) * 0.75f), 0.14f, 0.96f);
+        const int ci = std::clamp<int>(
             static_cast<int>(lum * 255.0f + (static_cast<float>(b_row[px & 3]) - 7.5f) * 0.30f + 0.5f), 0, 255);
         const UiColor sc = core_rgb[ci];
 
-        if (rho2 <= 0.72f) {
+        if (rho2 <= 0.78f) {
           if (row != nullptr) row[px] = encode_hw_rgb565_unmapped(sc);
           else fast_pixel(it, px, py, sc);
         } else {
-          const float feather = va_smoothstep(1.12f, 0.72f, rho2);
+          const float feather = va_smoothstep(1.08f, 0.78f, rho2);
           const UiColor bg = (row != nullptr) ? rgb565_hw_to_uicolor(row[px]) : UiColor(0, 0, 0);
           const UiColor out{
-              static_cast<uint8_t>(std::clamp(va_lerp(static_cast<float>(bg.r), static_cast<float>(sc.r), feather) +
-                                                  static_cast<float>(bg.r) * 0.22f * feather, 0.0f, 255.0f)),
-              static_cast<uint8_t>(std::clamp(va_lerp(static_cast<float>(bg.g), static_cast<float>(sc.g), feather) +
-                                                  static_cast<float>(bg.g) * 0.22f * feather, 0.0f, 255.0f)),
-              static_cast<uint8_t>(std::clamp(va_lerp(static_cast<float>(bg.b), static_cast<float>(sc.b), feather) +
-                                                  static_cast<float>(bg.b) * 0.22f * feather, 0.0f, 255.0f)),
+              static_cast<uint8_t>(std::clamp<float>(va_lerp(static_cast<float>(bg.r), static_cast<float>(sc.r), feather), 0.0f, 255.0f)),
+              static_cast<uint8_t>(std::clamp<float>(va_lerp(static_cast<float>(bg.g), static_cast<float>(sc.g), feather), 0.0f, 255.0f)),
+              static_cast<uint8_t>(std::clamp<float>(va_lerp(static_cast<float>(bg.b), static_cast<float>(sc.b), feather), 0.0f, 255.0f)),
           };
           if (row != nullptr) row[px] = encode_hw_rgb565_unmapped(out);
           else fast_pixel(it, px, py, out);
@@ -926,14 +958,16 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
     }
   }
 
-  // Pass 3: Native Full-Res Vibrant Feathered Plasma Ribbons
-  const UiColor c_warm_w(255, 248, 215), c_gold(255, 220, 30), c_amber(255, 105, 15);
-  const UiColor c_crimson(185, 35, 10), c_emerald(35, 215, 115);
+  // Pass 3: Native Full-Res Sculpted Solar Plasma Ribbons (controlled fire, zero white blowout)
+  const UiColor c_warm_gold(255, 214, 118), c_gold(255, 186, 28), c_amber(245, 96, 14);
+  const UiColor c_crimson(172, 28, 8), c_emerald(32, 198, 108);
 
-  // 3A. 6 Tall 3D Magnetic Prominence Arches with True Sphere Z-Occlusion + Sliding Plasma Knots
-  const float arch_h_base = r_star * (1.28f * w_listen + 1.82f * w_vad + 2.02f * w_think + (2.14f + 0.80f * v_core) * w_speak);
-  const Mat3 prec = Mat3::from_euler(0.46f * fast_sin(t * 0.42f), t * (0.26f + 0.92f * w_think + 0.14f * w_speak), 0.34f * fast_cos(t * 0.36f));
+  // 3A. 5 Localized Asymmetric Breathing Magnetic Prominence Loops (zero enclosing sphere cage)
+  const float arch_h_base = r_star * (0.26f * w_idle + 0.56f * w_vad + 0.92f * w_think + (0.82f + 0.42f * v_core) * w_speak);
+  const Mat3 prec = Mat3::from_euler(0.42f * fast_sin(swirl_acc * 0.35f), prec_acc, 0.30f * fast_cos(swirl_acc * 0.30f));
   const float r_occ2 = r_star * r_star * 0.92f;
+  static constexpr float kLatCenter[5] = {-0.62f, 0.48f, -0.18f, 0.72f, -0.44f};
+  static constexpr float kTilt[5] = {0.42f, -0.50f, 0.36f, -0.40f, 0.54f};
 
   struct ArchPt {
     int x;
@@ -942,123 +976,139 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
     float dist2;
   };
   ArchPt pts[21];
-  for (int a = 0; a < 6; ++a) {
-    float s_az = 0.0f, c_az = 1.0f;
-    fast_sincos(static_cast<float>(a) * (2.0f * PI_F / 6.0f) + 0.25f, s_az, c_az);
-    const float h_arch = arch_h_base * (0.86f + 0.26f * fast_sin(t * 0.9f + static_cast<float>(a) * 1.7f));
+  for (int a = 0; a < 5; ++a) {
+    const float lp = std::fmod(swirl_acc * (0.14f + 0.035f * static_cast<float>(a % 3)) + static_cast<float>(a) * 0.213f, 1.0f);
+    const float life = std::pow(std::fmax(0.0f, fast_sin(lp * PI_F)), 0.75f);
+    if (life < 0.06f) continue;
+
+    const float az_c = static_cast<float>(a) * (2.0f * PI_F / 5.0f) + 0.35f;
+    const float span_phi = 0.62f + 0.08f * static_cast<float>(a % 4);
+    float s_tilt = 0.0f, c_tilt = 1.0f;
+    fast_sincos(kTilt[a], s_tilt, c_tilt);
+    const float h_arch = arch_h_base * (0.76f + 0.36f * life);
     for (int sg = 0; sg <= 20; ++sg) {
       const float u = static_cast<float>(sg) * 0.05f;
-      const float phi = 0.24f + u * (PI_F - 0.48f);
-      float sp = 0.0f, cp = 1.0f;
-      fast_sincos(phi, sp, cp);
+      const float du = (u - 0.5f) * span_phi;
+      const float lat = std::clamp<float>(kLatCenter[a] + du * c_tilt, -1.25f, 1.25f);
+      float s_lat = 0.0f, c_lat = 1.0f;
+      fast_sincos(lat, s_lat, c_lat);
+      const float lon = az_c + (du * s_tilt) / std::fmax(0.35f, c_lat);
+      float s_lon = 0.0f, c_lon = 1.0f;
+      fast_sincos(lon, s_lon, c_lon);
       const float rr = r_star + h_arch * std::pow(std::fmax(0.0f, fast_sin(u * PI_F)), 1.32f);
-      const Vec3 v3 = prec.transform({rr * sp * c_az, rr * cp, rr * sp * s_az});
+      const Vec3 v3 = prec.transform({rr * c_lat * c_lon, rr * s_lat, rr * c_lat * s_lon});
       pts[sg] = ArchPt{cx + static_cast<int>(v3.x), cy + static_cast<int>(v3.y), v3.z, v3.x * v3.x + v3.y * v3.y};
     }
 
-    const float knot_u = std::fmod(t * (0.45f + 0.48f * w_think + 0.25f * w_speak) + static_cast<float>(a) * 0.19f, 1.0f);
+    const float knot_u = std::fmod(swirl_acc * (0.40f + 0.45f * w_think + 0.25f * w_speak) + static_cast<float>(a) * 0.19f, 1.0f);
     for (int sg = 0; sg < 20; ++sg) {
       const ArchPt &p0 = pts[sg], &p1 = pts[sg + 1];
       const float z_mid = 0.5f * (p0.z + p1.z);
       if (z_mid > 0.0f && p0.dist2 < r_occ2 && p1.dist2 < r_occ2) continue;
       const float u_mid = (static_cast<float>(sg) + 0.5f) * 0.05f;
       const float arch_env = std::fmax(0.0f, fast_sin(u_mid * PI_F));
-      const float front_k = (z_mid <= 0.0f) ? 1.0f : 0.48f;
+      const float front_k = (z_mid <= 0.0f) ? 1.0f : 0.45f;
       float dk = std::fabs(u_mid - knot_u);
       dk = std::fmin(dk, 1.0f - dk);
-      const float knot_g = std::exp(-(dk * dk) * (1.0f / (0.14f * 0.14f))) * (0.45f + 0.65f * w_think + 0.55f * w_speak);
-      const float bright_k = (0.76f + 0.36f * w_vad + 0.46f * w_speak * v_core) * front_k;
+      const float knot_g = std::exp(-(dk * dk) * (1.0f / (0.14f * 0.14f))) * (0.28f + 0.62f * w_think + 0.52f * w_speak);
+      const float bright_k = (0.46f * w_idle + 0.74f * w_vad + 0.90f * w_think + (0.80f + 0.22f * v_core) * w_speak) * front_k;
 
-      const int outer_hw = std::max(1, static_cast<int>((2.4f + 1.6f * arch_env * (0.55f + 0.45f * w_speak)) * s + 0.5f));
-      const int inner_hw = std::max(0, static_cast<int>((0.9f + 0.8f * knot_g) * s + 0.5f));
-      const UiColor sheath_c = lerp_color(c_crimson, c_amber, 0.50f + 0.50f * arch_env);
+      const int outer_hw = std::max(1, static_cast<int>((1.4f + 1.0f * arch_env * (0.45f + 0.45f * w_speak)) * s + 0.5f));
+      const int inner_hw = (knot_g > 0.45f) ? std::max(1, static_cast<int>(0.85f * s + 0.5f)) : 0;
+      const UiColor sheath_c = lerp_color(c_crimson, c_amber, 0.45f + 0.55f * arch_env);
       fast_ribbon_add(it, p0.x, p0.y, p1.x, p1.y, outer_hw,
-                      scale_color(sheath_c, std::clamp(0.46f * arch_env * bright_k, 0.0f, 0.95f)));
-      const UiColor spine_c = lerp_color(c_gold, c_warm_w, std::clamp(0.32f + knot_g, 0.0f, 1.0f));
+                      scale_color(sheath_c, std::clamp<float>(0.22f * arch_env * life * bright_k, 0.0f, 0.38f)));
+      const UiColor spine_base = lerp_color(c_amber, c_gold, std::clamp<float>(0.35f + 0.65f * knot_g, 0.0f, 1.0f));
+      const UiColor spine_c = lerp_color(spine_base, c_warm_gold, std::clamp<float>(knot_g * 0.42f, 0.0f, 0.48f));
       fast_ribbon_add(it, p0.x, p0.y, p1.x, p1.y, inner_hw,
-                      scale_color(spine_c, std::clamp((0.72f + 0.40f * knot_g) * arch_env * bright_k, 0.0f, 1.0f)));
+                      scale_color(spine_c, std::clamp<float>((0.28f + 0.24f * knot_g) * arch_env * life * bright_k, 0.0f, 0.54f)));
     }
   }
 
-  // 3B. 6 Dynamic Erupting Open Solar Flare Whips (Tapered Feathered Plasma Ribbons)
-  const float whip_gain = 0.44f * w_listen + 0.88f * w_vad + 0.28f * w_think + 1.08f * w_speak;
-  const float whip_max_l = r_star * (0.82f * w_listen + 1.54f * w_vad + 0.76f * w_think + (1.68f + 1.08f * v_core) * w_speak);
-  for (int f = 0; f < 6; ++f) {
-    const float ep = std::fmod(t * (0.46f + 0.11f * static_cast<float>(f % 3)) + static_cast<float>(f) * 0.173f, 1.0f);
-    const float env = std::pow(std::fmax(0.0f, fast_sin(ep * PI_F)), 0.70f);
-    if (env < 0.05f) continue;
+  // 3B. 6 Dynamic Erupting Open Solar Flare Whips (quiet in Ready/Listening; sculpted un-blown fire)
+  const float whip_gain = 0.34f * w_vad + 0.24f * w_think + 0.62f * w_speak;
+  if (whip_gain > 0.03f) {
+    const float whip_max_l = r_star * (0.92f * w_vad + 0.68f * w_think + (1.28f + 0.72f * v_core) * w_speak);
+    for (int f = 0; f < 6; ++f) {
+      const float ep = std::fmod(swirl_acc * (0.42f + 0.11f * static_cast<float>(f % 3)) + static_cast<float>(f) * 0.173f, 1.0f);
+      const float env = std::pow(std::fmax(0.0f, fast_sin(ep * PI_F)), 0.72f);
+      if (env < 0.05f) continue;
 
-    const float L = std::fmin(r_outer - r_star * 1.05f, whip_max_l * env * ((f & 1) ? 1.10f : 1.03f));
-    if (L < 6.0f) continue;
+      const float reach_var = 0.72f + 0.34f * (static_cast<float>((f * 37) % 10) * (1.0f / 9.0f));
+      const float L = std::fmin(r_outer - r_star * 1.10f, whip_max_l * env * reach_var);
+      if (L < 6.0f) continue;
 
-    const float th0 = static_cast<float>(f) * (2.0f * PI_F / 6.0f) + t * 0.16f + fast_sin(t * 0.55f + static_cast<float>(f) * 1.4f) * 0.16f;
-    const float bend = ((f & 1) ? 1.0f : -1.0f) * (0.58f + 0.28f * ep);
-    float s0 = 0.0f, c0 = 1.0f, sm = 0.0f, cm = 1.0f, se = 0.0f, ce = 1.0f;
-    fast_sincos(th0, s0, c0);
-    fast_sincos(th0 + 0.30f * bend, sm, cm);
-    fast_sincos(th0 + 0.68f * bend, se, ce);
-    const float ax = static_cast<float>(cx) + c0 * (r_star * 0.94f), ay = static_cast<float>(cy) + s0 * (r_star * 0.94f);
-    const float mx = static_cast<float>(cx) + cm * (r_star + 0.56f * L), my = static_cast<float>(cy) + sm * (r_star + 0.56f * L);
-    const float ex = static_cast<float>(cx) + ce * (r_star + L), ey = static_cast<float>(cy) + se * (r_star + L);
+      const float th0 = static_cast<float>(f) * (2.0f * PI_F / 6.0f) + swirl_acc * 0.16f + fast_sin(swirl_acc * 0.55f + static_cast<float>(f) * 1.4f) * 0.18f;
+      const float bend = ((f & 1) ? 1.0f : -1.0f) * (0.58f + 0.28f * ep);
+      float s0 = 0.0f, c0 = 1.0f, sm = 0.0f, cm = 1.0f, se = 0.0f, ce = 1.0f;
+      fast_sincos(th0, s0, c0);
+      fast_sincos(th0 + 0.30f * bend, sm, cm);
+      fast_sincos(th0 + 0.68f * bend, se, ce);
+      const float ax = static_cast<float>(cx) + c0 * (r_star * 0.94f), ay = static_cast<float>(cy) + s0 * (r_star * 0.94f);
+      const float mx = static_cast<float>(cx) + cm * (r_star + 0.56f * L), my = static_cast<float>(cy) + sm * (r_star + 0.56f * L);
+      const float ex = static_cast<float>(cx) + ce * (r_star + L), ey = static_cast<float>(cy) + se * (r_star + L);
 
-    int px_i = static_cast<int>(ax), py_i = static_cast<int>(ay);
-    for (int sg = 1; sg <= 12; ++sg) {
-      const float u = static_cast<float>(sg) * (1.0f / 12.0f);
-      const float iu = 1.0f - u;
-      const int nx_i = static_cast<int>(iu * iu * ax + 2.0f * iu * u * mx + u * u * ex);
-      const int ny_i = static_cast<int>(iu * iu * ay + 2.0f * iu * u * my + u * u * ey);
-      const float taper = std::pow(std::fmax(0.0f, 1.0f - u), 0.85f) * env * whip_gain;
-      UiColor col;
-      if (u < 0.28f) col = lerp_color(c_warm_w, c_gold, u / 0.28f);
-      else if (u < 0.65f) col = lerp_color(c_gold, c_amber, (u - 0.28f) / 0.37f);
-      else col = lerp_color(c_amber, c_crimson, (u - 0.65f) / 0.35f);
-      const int sheath_hw = std::max(1, static_cast<int>((3.0f * (1.0f - 0.72f * u)) * s + 0.5f));
-      const int core_hw = std::max(0, static_cast<int>((1.25f * (1.0f - 0.75f * u)) * s + 0.5f));
-      fast_ribbon_add(it, px_i, py_i, nx_i, ny_i, sheath_hw,
-                      scale_color(lerp_color(c_amber, c_crimson, u), std::clamp(taper * 0.44f, 0.0f, 0.90f)));
-      fast_ribbon_add(it, px_i, py_i, nx_i, ny_i, core_hw,
-                      scale_color(col, std::clamp(taper * 0.95f, 0.0f, 1.0f)));
-      px_i = nx_i;
-      py_i = ny_i;
+      int px_i = static_cast<int>(ax), py_i = static_cast<int>(ay);
+      for (int sg = 1; sg <= 12; ++sg) {
+        const float u = static_cast<float>(sg) * (1.0f / 12.0f);
+        const float iu = 1.0f - u;
+        const int nx_i = static_cast<int>(iu * iu * ax + 2.0f * iu * u * mx + u * u * ex);
+        const int ny_i = static_cast<int>(iu * iu * ay + 2.0f * iu * u * my + u * u * ey);
+        const float taper = std::pow(std::fmax(0.0f, 1.0f - u), 0.85f) * env * whip_gain;
+        UiColor col;
+        if (u < 0.26f) col = lerp_color(c_warm_gold, c_gold, u / 0.26f);
+        else if (u < 0.64f) col = lerp_color(c_gold, c_amber, (u - 0.26f) / 0.38f);
+        else col = lerp_color(c_amber, c_crimson, (u - 0.64f) / 0.36f);
+        const int sheath_hw = std::max(1, static_cast<int>((1.85f * (1.0f - 0.72f * u)) * s + 0.5f));
+        const int core_hw = std::max(0, static_cast<int>((0.80f * (1.0f - 0.75f * u)) * s + 0.5f));
+        fast_ribbon_add(it, px_i, py_i, nx_i, ny_i, sheath_hw,
+                        scale_color(lerp_color(c_amber, c_crimson, u), std::clamp<float>(taper * 0.22f, 0.0f, 0.36f)));
+        fast_ribbon_add(it, px_i, py_i, nx_i, ny_i, core_hw,
+                        scale_color(col, std::clamp<float>(taper * 0.50f, 0.0f, 0.60f)));
+        px_i = nx_i;
+        py_i = ny_i;
+      }
     }
   }
 
-  // 3C. 50 Coronal Embers & Aurora Emerald Glimmers (Velocity-Streaked along Parker-Spiral Tangents in Speaking)
-  const int streak_hw = std::max(1, static_cast<int>(1.05f * s + 0.5f));
+  // 3C. Coronal Embers & Aurora Emerald Glimmers (serene in Ready/Listening; fiery streaks in Speaking)
+  const int streak_hw = std::max(1, static_cast<int>(0.90f * s + 0.5f));
+  const float ember_alpha_k = 0.24f * w_idle + 0.50f * w_vad + 0.54f * w_think + 0.58f * w_speak;
   for (int i = 0; i < 50; ++i) {
     if (i >= 34) {
-      const float ang = static_cast<float>(i) * 2.3999f - t * (0.16f + 0.14f * w_vad);
-      const float rn = 0.42f + static_cast<float>((i * 37) % 100) * 0.0052f;
+      const float ang = static_cast<float>(i) * 2.3999f - swirl_acc * (0.14f + 0.14f * w_vad);
+      const float rn = 0.42f + static_cast<float>((i * 37) % 100) * 0.0050f;
       const float rr = r_star + rn * (r_outer - r_star);
-      const float twk = 0.42f + 0.58f * fast_sin(t * (2.2f + static_cast<float>(i % 5) * 0.4f) + static_cast<float>(i) * 1.9f);
-      const float alpha = std::clamp((0.38f + 0.65f * w_vad + 0.58f * w_speak) * twk, 0.0f, 0.96f);
+      const float twk = 0.42f + 0.58f * fast_sin(swirl_acc * (2.0f + static_cast<float>(i % 5) * 0.35f) + static_cast<float>(i) * 1.9f);
+      const float alpha = std::clamp<float>((0.20f * w_idle + 0.60f * w_vad + 0.48f * w_think + 0.44f * w_speak) * twk, 0.0f, 0.78f);
       float es = 0.0f, ec = 1.0f;
       fast_sincos(ang, es, ec);
-      const int er = std::max(1, static_cast<int>((1.3f + 0.95f * twk) * s));
+      const int er = std::max(1, static_cast<int>((1.2f + 0.85f * twk) * s));
       fast_glow_disc_add(it, cx + static_cast<int>(ec * rr), cy + static_cast<int>(es * rr),
-                         er, scale_color(c_emerald, alpha), scale_color(c_emerald, alpha * 0.55f));
+                         er, scale_color(c_emerald, alpha), scale_color(c_emerald, alpha * 0.52f));
     } else {
-      const float mp = std::fmod(t * (0.28f + 0.24f * w_speak + static_cast<float>(i % 4) * 0.05f) + static_cast<float>(i) * 0.0294f, 1.0f);
-      const float rr = r_star * 1.06f + mp * (r_outer * 0.96f - r_star * 1.06f);
-      const float ang = static_cast<float>(i) * 2.3999f + t * 0.15f + 0.78f * mp * mp;
+      if (w_idle > 0.55f && (i & 1) == 1) continue;
+      const float mp = std::fmod(swirl_acc * (0.28f + 0.16f * w_speak + static_cast<float>(i % 4) * 0.04f) + static_cast<float>(i) * 0.0294f, 1.0f);
+      const float rr = r_star * 1.08f + mp * (r_outer * 0.92f - r_star * 1.08f);
+      const float ang = static_cast<float>(i) * 2.3999f + swirl_acc * 0.14f + 0.78f * mp * mp;
       float ms = 0.0f, mc = 1.0f;
       fast_sincos(ang, ms, mc);
       const int sx = cx + static_cast<int>(mc * rr);
       const int sy = cy + static_cast<int>(ms * rr);
-      const float env = std::fmax(0.0f, fast_sin(mp * PI_F)) * (0.52f + 0.35f * w_vad + 0.52f * w_speak);
-      const UiColor col = (mp < 0.35f) ? c_warm_w : ((mp < 0.72f) ? c_gold : c_amber);
+      const float env = std::fmax(0.0f, fast_sin(mp * PI_F)) * ember_alpha_k;
+      const UiColor col = (mp < 0.35f) ? c_gold : ((mp < 0.72f) ? c_amber : c_crimson);
       if (w_speak > 0.25f) {
-        const float p_mp = std::fmax(0.0f, mp - 0.055f);
-        const float p_r = r_star * 1.06f + p_mp * (r_outer * 0.96f - r_star * 1.06f);
-        const float p_ang = static_cast<float>(i) * 2.3999f + t * 0.15f + 0.78f * p_mp * p_mp;
+        const float p_mp = std::fmax(0.0f, mp - 0.050f);
+        const float p_r = r_star * 1.08f + p_mp * (r_outer * 0.92f - r_star * 1.08f);
+        const float p_ang = static_cast<float>(i) * 2.3999f + swirl_acc * 0.14f + 0.78f * p_mp * p_mp;
         float ps = 0.0f, pc = 1.0f;
         fast_sincos(p_ang, ps, pc);
         fast_ribbon_add(it, cx + static_cast<int>(pc * p_r), cy + static_cast<int>(ps * p_r),
-                        sx, sy, streak_hw, scale_color(col, std::clamp(env * 0.92f, 0.0f, 1.0f)));
+                        sx, sy, streak_hw, scale_color(col, std::clamp<float>(env * 0.75f, 0.0f, 0.65f)));
       } else {
-        const int mr = std::max(1, static_cast<int>((1.4f + 1.05f * (1.0f - mp)) * s));
-        fast_glow_disc_add(it, sx, sy, mr, scale_color(col, std::clamp(env * 0.94f, 0.0f, 1.0f)),
-                           scale_color(col, std::clamp(env * 0.50f, 0.0f, 1.0f)));
+        const int mr = std::max(1, static_cast<int>((1.25f + 0.90f * (1.0f - mp)) * s));
+        fast_glow_disc_add(it, sx, sy, mr, scale_color(col, std::clamp<float>(env * 0.80f, 0.0f, 0.72f)),
+                           scale_color(col, std::clamp<float>(env * 0.42f, 0.0f, 0.42f)));
       }
     }
   }

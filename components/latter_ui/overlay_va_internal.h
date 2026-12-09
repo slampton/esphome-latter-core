@@ -74,20 +74,6 @@ inline ProjectedPoint va_project_3d(Vec3 v, int cx, int cy, float va_scale) noex
   return {sx, sy, k, is_inside_bezel(sx, sy, 4)};
 }
 
-inline UiColor get_va_radiation_color(bool is_solaris, float t) noexcept {
-  t = t - std::floor(t);
-  if (is_solaris) {
-    const UiColor c0(35, 210, 110), c1(255, 220, 30), c2(250, 100, 15);
-    if (t < 0.333f) return lerp_color(c0, c1, t / 0.333f);
-    if (t < 0.667f) return lerp_color(c1, c2, (t - 0.333f) / 0.334f);
-    return lerp_color(c2, c0, (t - 0.667f) / 0.333f);
-  }
-  const UiColor n0(0, 229, 255), n1(138, 43, 226), n2(224, 64, 251), n3(0, 229, 255);
-  if (t < 0.333f) return lerp_color(n0, n1, t / 0.333f);
-  if (t < 0.667f) return lerp_color(n1, n2, (t - 0.333f) / 0.334f);
-  return lerp_color(n2, n3, (t - 0.667f) / 0.333f);
-}
-
 // Rec.709 chroma + luma lift so muted theme_primary values stay vivid on #000000.
 inline UiColor lift_theme_color(UiColor c, float boost = 1.38f) noexcept {
   const float mx = static_cast<float>(std::max({c.r, c.g, c.b, static_cast<uint8_t>(1)}));
@@ -277,7 +263,7 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc);
-void render_va_aether(Rgb565Surface &it, const VaRenderCtx &vc);
+void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc);
 
 }  // namespace latter_ui::va_detail

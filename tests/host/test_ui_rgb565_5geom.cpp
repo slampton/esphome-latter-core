@@ -927,7 +927,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.timer_ringing = true;
     st.va_timer_name = "Pasta";
   });
-  for (const char *va_style : {"Nebula", "Solaris", "Reticle", "Aether",
+  for (const char *va_style : {"Nebula", "Solaris", "Reticle",
                                "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura"}) {
     run_takeover(va_style, [&](SystemTakeoverState &st) {
       st.va_active = true;
@@ -978,7 +978,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026120801L, "LATTER_CORE_REV must match 2026120801L");
+  static_assert(LATTER_CORE_REV == 2026120802L, "LATTER_CORE_REV must match 2026120802L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -2971,13 +2971,13 @@ void test_ips_color_compensation_and_bake_lut_d091() {
   }
 }
 
-void test_va_9_profiles_stages_rim_aura_and_psram_eviction() {
+void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
   using namespace latter_ui;
   using namespace latter_core;
 
   HostSurfaceFixture fix{};
-  static constexpr const char *kProfiles[9] = {
-      "Nebula", "Solaris", "Reticle", "Aether",
+  static constexpr const char *kProfiles[8] = {
+      "Nebula", "Solaris", "Reticle",
       "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura",
   };
   struct StageSpec {
@@ -3036,9 +3036,86 @@ void test_va_9_profiles_stages_rim_aura_and_psram_eviction() {
     }
   }
 
+  // Verify D-106 steady-state visual invariants across all 9 geometries:
+  // (1) Reticle Speaking preserves subtle crimson-ruby center orb (zero cyan+red white cancellation),
+  // (2) Promoted Nebula Speaking avoids flat white blowout at center,
+  // (3) Solaris Ready/Listening is calmer than Speaking and Speaking center stays fiery non-white.
+  auto render_steady_va = [&](const char *prof, bool tts, const char *status, int frames) {
+    now_ms += 1000U;  // Clean gap_reset
+    for (int f = 0; f < frames; ++f) {
+      now_ms += 60U;
+      fix.fill(0U);
+      dirty_band() = DirtyBandTracker{};
+      (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 5), true);
+      frame_base_begin();
+      frame_hits().clear();
+      SystemTakeoverState st{};
+      st.cx = SCREEN_CX;
+      st.cy = SCREEN_CY;
+      st.now_ms = now_ms;
+      st.va_active = true;
+      st.va_vad_active = false;
+      st.va_tts_received = tts;
+      st.va_status_text = status;
+      st.va_visual_profile_opt = prof;
+      st.theme_primary = UiColor{66, 116, 83};
+      st.col_white = UiColor{255, 255, 255};
+      st.col_solaris_gold = UiColor{255, 220, 30};
+      render_voice_assistant_overlay(fix.surf, st);
+    }
+  };
+  auto decode_px = [](uint16_t hw, int &r8, int &g8, int &b8) {
+    const uint16_t raw = decode_hw_rgb565_raw(hw);
+    const int r5 = static_cast<int>((raw >> 11) & 0x1FU);
+    const int g6 = static_cast<int>((raw >> 5) & 0x3FU);
+    const int b5 = static_cast<int>(raw & 0x1FU);
+    r8 = (r5 << 3) | (r5 >> 2);
+    g8 = (g6 << 2) | (g6 >> 4);
+    b8 = (b5 << 3) | (b5 >> 2);
+  };
+  auto frame_luma_sum = [&]() -> uint64_t {
+    uint64_t sum = 0U;
+    for (uint16_t hw : fix.pixels) {
+      if (hw == 0U) continue;
+      int r = 0, g = 0, b = 0;
+      decode_px(hw, r, g, b);
+      sum += static_cast<uint64_t>(r + g + b);
+    }
+    return sum;
+  };
+  const size_t center_px_idx = static_cast<size_t>(SCREEN_CY) * static_cast<size_t>(SCREEN_W) +
+                               static_cast<size_t>(SCREEN_CX);
+
+  render_steady_va("Reticle", true, "Responding...", 12);
+  {
+    int r = 0, g = 0, b = 0;
+    decode_px(fix.pixels[center_px_idx], r, g, b);
+    LATTER_CHECK(r >= 120 && r > g + 40 && r > b + 40 && g <= 155);
+  }
+
+  render_steady_va("Nebula", true, "Responding...", 12);
+  {
+    int r = 0, g = 0, b = 0;
+    decode_px(fix.pixels[center_px_idx], r, g, b);
+    LATTER_CHECK((r + g + b) > 40);
+    LATTER_CHECK(!(r >= 245 && g >= 240 && b >= 240));
+  }
+
+  render_steady_va("Solaris", false, "Listening...", 12);
+  const uint64_t solaris_idle_luma = frame_luma_sum();
+  render_steady_va("Solaris", true, "Responding...", 12);
+  const uint64_t solaris_speak_luma = frame_luma_sum();
+  {
+    int r = 0, g = 0, b = 0;
+    decode_px(fix.pixels[center_px_idx], r, g, b);
+    LATTER_CHECK(r >= 120);
+    LATTER_CHECK(!(r >= 248 && g >= 240 && b >= 200));
+    LATTER_CHECK(solaris_idle_luma > 0U && solaris_idle_luma < solaris_speak_luma);
+  }
+
   // Verify PSRAM eviction & lazy rebuild for wave, perimeter & volumetric VA caches
   evict_registered_psram_caches();
-  for (const char *prof : {"Rim Aura", "Filament", "Mirage", "Ridge", "Aether", "Solaris"}) {
+  for (const char *prof : {"Rim Aura", "Filament", "Mirage", "Ridge", "Nebula", "Solaris"}) {
     now_ms += 60U;
     fix.fill(0U);
     dirty_band() = DirtyBandTracker{};
@@ -3074,7 +3151,7 @@ void run_ui_rgb565_5geom_tests() {
   test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill();
   test_tiered_psram_evictor_and_lunar_disc_shading();
   test_ips_color_compensation_and_bake_lut_d091();
-  test_va_9_profiles_stages_rim_aura_and_psram_eviction();
+  test_va_8_profiles_stages_rim_aura_and_psram_eviction();
 }
 
 }  // namespace latter_test

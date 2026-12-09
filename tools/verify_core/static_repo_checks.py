@@ -35,7 +35,6 @@ REQUIRED_PRODUCT_OPTIONS: Final[tuple[str, ...]] = (
     "Nebula",
     "Solaris",
     "Reticle",
-    "Aether",
     "Filament",
     "Mirage",
     "Ridge",

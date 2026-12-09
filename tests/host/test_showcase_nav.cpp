@@ -424,11 +424,12 @@ void test_showcase_va_cycle_and_rendering() {
   check_phase(8399U, false, true, "Responding...");
   check_phase(8400U, false, false, "Listening...");
 
-  // Verify new profiles resolve cleanly and retired profiles have zero legacy aliases
-  (void)eng.execute_device_ui_command("showcase:va:speaking:Aether", 19000U);
-  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19000U)) == "Aether");
+  // Verify canonical profiles resolve cleanly and retired profiles have zero legacy aliases
+  (void)eng.execute_device_ui_command("showcase:va:speaking:Solaris", 19000U);
+  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19000U)) == "Solaris");
   (void)eng.execute_device_ui_command("showcase:va:thinking:Reticle", 19100U);
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19100U)) == "Reticle");
+  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Aether", 19125U).handled);
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Rings", 19150U).handled);
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Light Bar", 19200U).handled);
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Dot Wave", 19300U).handled);
