@@ -894,10 +894,13 @@ void draw_aa_ring(Rgb565Surface &it, float cx, float cy, float r, float thick, U
   const int max_x = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(cx + pad)));
   if (min_x > max_x) return;
 
-  for (int py = min_y; py <= max_y; ++py) {
-    const float dy = (static_cast<float>(py) + 0.5f) - cy;
-    const float dy2 = dy * dy;
-    for (int px = min_x; px <= max_x; ++px) {
+  const float r_out = r + half_t + 0.75f;
+  const float r_in = std::max<float>(0.0f, r - half_t - 0.75f);
+  const float r_out2 = r_out * r_out;
+  const float r_in2 = r_in * r_in;
+
+  auto scan_span = [&](int py, float dy2, int sx0, int sx1) {
+    for (int px = sx0; px <= sx1; ++px) {
       const float dx = (static_cast<float>(px) + 0.5f) - cx;
       const float dist = std::sqrt(dx * dx + dy2);
       const float cov = half_t + 0.5f - std::fabs(dist - r);
@@ -906,6 +909,26 @@ void draw_aa_ring(Rgb565Surface &it, float cx, float cy, float r, float thick, U
                                     : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
         fast_pixel_blend(it, px, py, col, a);
       }
+    }
+  };
+
+  for (int py = min_y; py <= max_y; ++py) {
+    const float dy = (static_cast<float>(py) + 0.5f) - cy;
+    const float dy2 = dy * dy;
+    if (dy2 >= r_out2) continue;
+    const float x_out = std::sqrt(r_out2 - dy2);
+    const int lx0 = std::max(min_x, static_cast<int>(std::floor(cx - x_out - 0.5f)));
+    const int rx1 = std::min(max_x, static_cast<int>(std::ceil(cx + x_out - 0.5f)));
+    if (lx0 > rx1) continue;
+    if (r_in > 0.0f && dy2 < r_in2) {
+      const float x_in = std::sqrt(r_in2 - dy2);
+      const int lx1 = std::min(rx1, static_cast<int>(std::ceil(cx - x_in - 0.5f)));
+      const int rx0 = std::max(lx0, static_cast<int>(std::floor(cx + x_in - 0.5f)));
+      if (lx0 <= lx1) scan_span(py, dy2, lx0, lx1);
+      const int right_start = std::max(lx1 + 1, rx0);
+      if (right_start <= rx1) scan_span(py, dy2, right_start, rx1);
+    } else {
+      scan_span(py, dy2, lx0, rx1);
     }
   }
 }
@@ -930,10 +953,13 @@ void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r, float thick,
   if (min_x > max_x) return;
 
   const float theta = std::clamp(prog, 0.0f, 1.0f) * (2.0f * PI_F);
-  for (int py = min_y; py <= max_y; ++py) {
-    const float dy = (static_cast<float>(py) + 0.5f) - cy;
-    const float dy2 = dy * dy;
-    for (int px = min_x; px <= max_x; ++px) {
+  const float r_out = r + half_t + 0.75f;
+  const float r_in = std::max<float>(0.0f, r - half_t - 0.75f);
+  const float r_out2 = r_out * r_out;
+  const float r_in2 = r_in * r_in;
+
+  auto scan_arc_span = [&](int py, float dy, float dy2, int sx0, int sx1) {
+    for (int px = sx0; px <= sx1; ++px) {
       const float dx = (static_cast<float>(px) + 0.5f) - cx;
       const float dist = std::sqrt(dx * dx + dy2);
       const float cov = half_t + 0.5f - std::fabs(dist - r);
@@ -945,6 +971,26 @@ void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r, float thick,
                                     : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
         fast_pixel_blend(it, px, py, col, a);
       }
+    }
+  };
+
+  for (int py = min_y; py <= max_y; ++py) {
+    const float dy = (static_cast<float>(py) + 0.5f) - cy;
+    const float dy2 = dy * dy;
+    if (dy2 >= r_out2) continue;
+    const float x_out = std::sqrt(r_out2 - dy2);
+    const int lx0 = std::max(min_x, static_cast<int>(std::floor(cx - x_out - 0.5f)));
+    const int rx1 = std::min(max_x, static_cast<int>(std::ceil(cx + x_out - 0.5f)));
+    if (lx0 > rx1) continue;
+    if (r_in > 0.0f && dy2 < r_in2) {
+      const float x_in = std::sqrt(r_in2 - dy2);
+      const int lx1 = std::min(rx1, static_cast<int>(std::ceil(cx - x_in - 0.5f)));
+      const int rx0 = std::max(lx0, static_cast<int>(std::floor(cx + x_in - 0.5f)));
+      if (lx0 <= lx1) scan_arc_span(py, dy, dy2, lx0, lx1);
+      const int right_start = std::max(lx1 + 1, rx0);
+      if (right_start <= rx1) scan_arc_span(py, dy, dy2, right_start, rx1);
+    } else {
+      scan_arc_span(py, dy, dy2, lx0, rx1);
     }
   }
 }

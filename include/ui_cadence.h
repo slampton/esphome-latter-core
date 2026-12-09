@@ -347,9 +347,8 @@ class FrameCadenceController {
     if (is_chip_p4) {
       min_post_idle = speaker_audio_busy ? 26U : 14U;
     } else {
-      const bool audio_or_mww = speaker_audio_busy || mww_running;
-      min_post_idle = audio_or_mww ? 32U : 18U;
-      if (audio_or_mww && min_period < 74U) min_period = 74U;
+      min_post_idle = speaker_audio_busy ? 32U : (mww_running ? 20U : 16U);
+      if (speaker_audio_busy && min_period < 74U) min_period = 74U;
     }
     if (now_ms - last_disp_end_ms < min_post_idle) return false;
     return (now_ms - last_ambient_ms >= min_period);

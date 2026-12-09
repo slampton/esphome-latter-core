@@ -39,7 +39,7 @@ constexpr int kSsFieldH = (LATTER_PSRAM_MB >= 16 && SCREEN_H >= 600) ? 120 : 72;
 
 struct SsHeavyBuffers {
   uint16_t *field_hw{nullptr};     // 64-byte aligned kSsFieldW * kSsFieldH hardware RGB565
-  float *aurora_cols{nullptr};     // 6 * kSsFieldW floats (ridge1..3, ray_col1..2, mountain_y)
+  float *aurora_cols{nullptr};     // 9 * kSsFieldW floats (wave1..3, fold1..2, swell1..3, mountain_y)
   uint8_t *bilinear_rows{nullptr}; // 6 * kSsFieldW bytes (r/g/b top & bot for SW bilinear fallback)
 };
 
@@ -61,7 +61,7 @@ float *acquire_ss_aurora_cols() noexcept {
   auto &b = ss_heavy_buffers();
   if (b.aurora_cols == nullptr) {
     b.aurora_cols = static_cast<float *>(
-        ui_psram_calloc(6U * static_cast<size_t>(kSsFieldW), sizeof(float)));
+        ui_psram_calloc(9U * static_cast<size_t>(kSsFieldW), sizeof(float)));
   }
   return b.aurora_cols;
 }
@@ -252,8 +252,8 @@ inline int safe_margin_x_at(int y, int extra_pad = 12) noexcept {
 }
 
 // ==============================================================================
-// 1. AURORA — Balanced 3-color (cyan-blue, emerald, alive purple) volumetric
-//    curtains with soft upward radiating light shafts + polar stars + alpine ridge
+// 1. AURORA — Filmic tone-mapped 3-color (emerald, ice-cyan, alive violet)
+//    asymmetric curtains with 2D slanted light shafts, polar stars & alpine ridge
 // ==============================================================================
 LATTER_SS_NOINLINE void render_screensaver_aurora(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
@@ -263,193 +263,230 @@ LATTER_SS_NOINLINE void render_screensaver_aurora(Rgb565Surface &it, uint32_t no
     return;
   }
 
-  const float t = static_cast<float>(now_ms) * 0.001f;
-  // Balanced slow 3-color ebb-and-flow so emerald, light cyan-blue, and violet-purple all shine
-  const float w_emerald = 0.54f + 0.34f * std::sin(t * 0.19f + 0.3f);
-  const float w_cyan    = 0.56f + 0.36f * std::sin(t * 0.23f + 2.3f);
-  const float w_purple  = 0.58f + 0.38f * std::sin(t * 0.17f + 4.3f);
-  const float inv_wsum  = 1.0f / (w_emerald + w_cyan + w_purple);
-  const float n_em = w_emerald * inv_wsum * 1.65f;
-  const float n_cy = w_cyan * inv_wsum * 1.65f;
-  const float n_pu = w_purple * inv_wsum * 1.75f;
+  const float t = static_cast<float>(now_ms) * 0.00058f;
+  // Calm slow 3-color prominence ebb & flow (emerald, light cyan-blue, alive violet-purple)
+  const float w_green  = 0.56f + 0.34f * std::sin(t * 0.38f);
+  const float w_cyan   = 0.60f + 0.34f * std::sin(t * 0.33f + 2.1f);
+  const float w_purple = 0.54f + 0.40f * std::sin(t * 0.29f + 4.15f);
 
-  // Precompute per-column curtain waves & alpine horizon height in PSRAM scratch (0 stack bytes)
-  float *const ridge1     = cols + static_cast<size_t>(0) * static_cast<size_t>(kSsFieldW);
-  float *const ridge2     = cols + static_cast<size_t>(1) * static_cast<size_t>(kSsFieldW);
-  float *const ridge3     = cols + static_cast<size_t>(2) * static_cast<size_t>(kSsFieldW);
-  float *const ray_col1   = cols + static_cast<size_t>(3) * static_cast<size_t>(kSsFieldW);
-  float *const ray_col2   = cols + static_cast<size_t>(4) * static_cast<size_t>(kSsFieldW);
-  float *const mountain_y = cols + static_cast<size_t>(5) * static_cast<size_t>(kSsFieldW);
+  // Precompute per-column curtain geometry in PSRAM scratch (0 stack bytes)
+  const size_t fw_sz = static_cast<size_t>(kSsFieldW);
+  float *const wave1      = cols + static_cast<size_t>(0) * fw_sz;
+  float *const wave2      = cols + static_cast<size_t>(1) * fw_sz;
+  float *const wave3      = cols + static_cast<size_t>(2) * fw_sz;
+  float *const fold1      = cols + static_cast<size_t>(3) * fw_sz;
+  float *const swell1     = cols + static_cast<size_t>(4) * fw_sz;
+  float *const fold2      = cols + static_cast<size_t>(5) * fw_sz;
+  float *const swell2     = cols + static_cast<size_t>(6) * fw_sz;
+  float *const swell3     = cols + static_cast<size_t>(7) * fw_sz;
+  float *const mountain_y = cols + static_cast<size_t>(8) * fw_sz;
 
   for (int gx = 0; gx < kSsFieldW; ++gx) {
     const float u = static_cast<float>(gx) / static_cast<float>(kSsFieldW - 1);
     const float x = u * 2.0f - 1.0f;
 
-    ridge1[gx] = 0.44f + 0.11f * std::sin(x * 2.6f + t * 0.34f) +
-                 0.06f * std::cos(x * 4.9f - t * 0.22f);
-    ridge2[gx] = 0.34f + 0.10f * std::sin(x * 3.1f - t * 0.27f + 1.4f) +
-                 0.05f * std::sin(x * 5.7f + t * 0.31f);
-    ridge3[gx] = 0.27f + 0.08f * std::cos(x * 2.2f + t * 0.18f + 2.6f) +
-                 0.04f * std::sin(x * 6.4f - t * 0.19f);
+    wave1[gx] = 0.38f + 0.12f * std::sin(u * 4.1f + t * 1.05f) +
+                0.055f * std::cos(u * 7.8f - t * 0.78f);
+    wave2[gx] = 0.51f + 0.10f * std::sin(u * 3.0f - t * 0.85f + 1.5f) +
+                0.045f * std::sin(u * 6.2f + t * 1.25f);
+    wave3[gx] = 0.28f + 0.10f * std::cos(u * 4.5f + t * 0.65f + 2.6f);
 
-    // Goldilocks softly radiating vertical light shafts over continuous floor (0.48..1.16)
-    const float sh1 = 0.5f + 0.5f * std::sin(x * 7.8f + t * 0.42f + std::sin(x * 2.4f - t * 0.18f) * 1.4f);
-    const float sh2 = 0.5f + 0.5f * std::sin(x * 11.4f - t * 0.35f + 1.7f);
-    ray_col1[gx] = 0.48f + 0.48f * sh1 + 0.20f * sh2;
+    fold1[gx]  = std::sin(u * 3.8f + t * 0.75f) * 1.55f;
+    swell1[gx] = 0.52f + 0.18f * std::sin(u * 3.4f + t * 0.80f) +
+                 0.08f * std::cos(u * 6.5f - t * 0.60f);
 
-    const float sh3 = 0.5f + 0.5f * std::sin(x * 6.6f - t * 0.29f + 0.9f);
-    const float sh4 = 0.5f + 0.5f * std::cos(x * 10.2f + t * 0.24f);
-    ray_col2[gx] = 0.50f + 0.44f * sh3 + 0.20f * sh4;
+    fold2[gx]  = std::cos(u * 3.2f - t * 0.68f + 1.2f) * 1.35f;
+    swell2[gx] = 0.48f + 0.18f * std::cos(u * 2.9f - t * 0.70f + 1.1f);
+    swell3[gx] = 0.46f + 0.20f * std::sin(u * 2.6f + t * 0.55f + 2.2f);
 
-    // Gentle distant alpine horizon along bottom 16%
-    mountain_y[gx] = 0.85f + 0.055f * std::sin(x * 2.9f + 0.7f) +
-                     0.028f * std::cos(x * 7.1f - 0.4f) +
-                     0.014f * std::sin(x * 14.3f + 1.2f);
+    // Gentle distant alpine horizon along bottom 14%
+    mountain_y[gx] = 0.86f + 0.048f * std::sin(x * 2.9f + 0.7f) +
+                     0.024f * std::cos(x * 7.1f - 0.4f) +
+                     0.012f * std::sin(x * 14.3f + 1.2f);
   }
 
+  auto tone_map = [](float x) noexcept -> float {
+    // Smooth filmic highlight shoulder: keeps fine vertical shafts rich & textured even at 70% panel brightness
+    if (x <= 0.0f) return 0.0f;
+    return (x * 228.0f) / (x + 215.0f);
+  };
+
   const float *exp_lut = ss_exp_neg_lut();
+  const float inv_fw = 1.0f / static_cast<float>(kSsFieldW - 1);
   for (int gy = 0; gy < kSsFieldH; ++gy) {
     const float v = static_cast<float>(gy) / static_cast<float>(kSsFieldH - 1);
-    // Deep arctic midnight gradient
-    const float sky_r = 2.0f + 6.0f * (1.0f - v) * 0.4f + 4.0f * v;
-    const float sky_g = 5.0f + 10.0f * v;
-    const float sky_b = 14.0f + 22.0f * (1.0f - v * 0.65f);
-    uint16_t *row = field + static_cast<size_t>(gy) * static_cast<size_t>(kSsFieldW);
+    // Deep arctic midnight gradient (high contrast so subtle filaments read cleanly)
+    const float sky_r = 2.0f + 4.0f * v;
+    const float sky_g = 4.0f + 6.0f * v;
+    const float sky_b = 11.0f + 11.0f * (1.0f - v * 0.55f);
+    uint16_t *row = field + static_cast<size_t>(gy) * fw_sz;
 
     for (int gx = 0; gx < kSsFieldW; ++gx) {
       if (v >= mountain_y[gx]) {
-        // Dark alpine silhouette with subtle cool horizon rim
-        const float depth = std::clamp<float>((v - mountain_y[gx]) * 9.0f, 0.0f, 1.0f);
-        const float mr = 4.0f - 2.0f * depth;
-        const float mg = 8.0f - 5.0f * depth;
-        const float mb = 14.0f - 9.0f * depth;
-        row[gx] = encode_dithered_hw_rgb565(mr, mg, mb, gx, gy);
+        const float depth = std::clamp<float>((v - mountain_y[gx]) * 10.0f, 0.0f, 1.0f);
+        row[gx] = encode_dithered_hw_rgb565(3.0f - 2.0f * depth, 6.0f - 4.0f * depth,
+                                            11.0f - 7.0f * depth, gx, gy);
         continue;
       }
 
-      // Curtain 1 (primary luminous ribbon, upward radiating tail)
-      const float d1 = v - ridge1[gx];
-      const float env1 = (d1 < 0.0f)
-                             ? ss_fast_exp_neg(exp_lut, (d1 * d1) * 14.5f)
-                             : ss_fast_exp_neg(exp_lut, (d1 * d1) * 76.0f);
-      const float i1 = env1 * ray_col1[gx] * 0.82f;
+      const float u = static_cast<float>(gx) * inv_fw;
 
-      // Curtain 2 (overlapping mid-high veil)
-      const float d2 = v - ridge2[gx];
-      const float env2 = (d2 < 0.0f)
-                             ? ss_fast_exp_neg(exp_lut, (d2 * d2) * 12.0f)
-                             : ss_fast_exp_neg(exp_lut, (d2 * d2) * 58.0f);
-      const float i2 = env2 * ray_col2[gx] * 0.68f;
+      // 2D upward-slanted fine radiating light shafts over continuous silky floor
+      const float rw1 = 0.5f + 0.5f * fast_sin(u * 15.5f + fold1[gx] - v * 2.4f + t * 1.15f);
+      const float rf1 = 0.5f + 0.5f * fast_cos(u * 25.0f - fold1[gx] * 0.7f - v * 3.2f - t * 0.85f);
+      const float rb1 = rw1 * 0.66f + rf1 * 0.34f;
+      const float ray1 = std::clamp<float>(swell1[gx] * 0.76f + (rb1 * rb1) * 0.52f, 0.34f, 1.12f);
 
-      // Curtain 3 (subtle high violet-cyan upper crown)
-      const float d3 = v - ridge3[gx];
-      const float env3 = (d3 < 0.0f)
-                             ? ss_fast_exp_neg(exp_lut, (d3 * d3) * 10.0f)
-                             : ss_fast_exp_neg(exp_lut, (d3 * d3) * 44.0f);
-      const float i3 = env3 * (0.55f + 0.45f * ray_col2[gx]) * 0.48f;
+      const float rw2 = 0.5f + 0.5f * fast_cos(u * 13.5f + fold2[gx] - v * 2.0f - t * 0.95f);
+      const float ray2 = std::clamp<float>(swell2[gx] * 0.74f + (rw2 * rw2) * 0.46f, 0.30f, 1.08f);
 
-      const float u = static_cast<float>(gx) / static_cast<float>(kSsFieldW - 1);
-      // Altitude + spatial drift color blend across cyan-blue, emerald, and alive violet-purple
-      const float h_mix = std::clamp<float>((ridge1[gx] - v) * 2.6f + 0.25f * fast_sin(u * 4.2f + t * 0.21f), 0.0f, 1.0f);
+      const float rw3 = 0.5f + 0.5f * fast_sin(u * 11.5f - v * 2.2f + t * 0.75f + 0.9f);
+      const float ray3 = std::clamp<float>(swell3[gx] * 0.72f + (rw3 * rw3) * 0.44f, 0.28f, 1.06f);
 
-      const float c1_r = (18.0f * n_em + 32.0f * n_cy + 148.0f * h_mix * n_pu) * i1;
-      const float c1_g = (224.0f * n_em + 216.0f * n_cy + 70.0f * h_mix * n_pu) * i1;
-      const float c1_b = (124.0f * n_em + 245.0f * n_cy + 230.0f * h_mix * n_pu) * i1;
+      // Asymmetric vertical curtain profile: crisp luminous lower hem, silky tall fading upper veil
+      const float d1 = v - wave1[gx];
+      const float env1 = (d1 < 0.0f) ? ss_fast_exp_neg(exp_lut, -d1 * 4.4f)
+                                     : ss_fast_exp_neg(exp_lut, d1 * 13.0f);
+      const float c1 = env1 * ray1 * (0.48f + 0.36f * w_green);
 
-      const float c2_r = (36.0f * n_cy + 166.0f * n_pu + 16.0f * n_em) * i2;
-      const float c2_g = (196.0f * n_cy + 78.0f * n_pu + 188.0f * n_em) * i2;
-      const float c2_b = (242.0f * n_cy + 248.0f * n_pu + 128.0f * n_em) * i2;
+      const float d2 = v - wave2[gx];
+      const float env2 = (d2 < 0.0f) ? ss_fast_exp_neg(exp_lut, -d2 * 4.8f)
+                                     : ss_fast_exp_neg(exp_lut, d2 * 12.0f);
+      const float c2 = env2 * ray2 * (0.40f + 0.36f * w_cyan);
 
-      const float c3_r = (176.0f * n_pu + 46.0f * n_cy) * i3;
-      const float c3_g = (68.0f * n_pu + 184.0f * n_cy) * i3;
-      const float c3_b = (252.0f * n_pu + 236.0f * n_cy) * i3;
+      const float d3 = v - wave3[gx];
+      const float env3 = (d3 < 0.0f) ? ss_fast_exp_neg(exp_lut, -d3 * 4.0f)
+                                     : ss_fast_exp_neg(exp_lut, d3 * 10.5f);
+      const float c3 = env3 * ray3 * (0.34f + 0.42f * w_purple);
 
-      const float r = std::min<float>(255.0f, sky_r + (c1_r + c2_r + c3_r) * 0.72f);
-      const float g = std::min<float>(255.0f, sky_g + (c1_g + c2_g + c3_g) * 0.72f);
-      const float b = std::min<float>(255.0f, sky_b + (c1_b + c2_b + c3_b) * 0.72f);
-      row[gx] = encode_dithered_hw_rgb565(r, g, b, gx, gy);
+      // Distinct per-curtain color separation (emerald <-> cyan hem rising into violet upper crown)
+      const float hue_shift = 0.5f + 0.5f * fast_sin(u * 2.8f - t * 0.32f);
+      const float alt1 = std::clamp<float>((wave1[gx] - v) * 3.1f, 0.0f, 1.0f);
+      const float alt2 = std::clamp<float>((wave2[gx] - v) * 2.8f, 0.0f, 1.0f);
+      const float alt3 = std::clamp<float>((wave3[gx] - v) * 2.5f, 0.0f, 1.0f);
+
+      const float b1_r = 16.0f + 26.0f * hue_shift;
+      const float b1_g = 198.0f - 8.0f * hue_shift;
+      const float b1_b = 122.0f + 108.0f * hue_shift;
+
+      const float a1 = alt1 * 0.82f;
+      const float hr = sky_r
+                     + c1 * (b1_r + (152.0f - b1_r) * a1)
+                     + c2 * (34.0f + 64.0f * alt2)
+                     + c3 * (162.0f + 36.0f * alt3);
+      const float hg = sky_g
+                     + c1 * (b1_g + (62.0f - b1_g) * a1)
+                     + c2 * (186.0f - 68.0f * alt2)
+                     + c3 * (54.0f + 34.0f * alt3);
+      const float hb = sky_b
+                     + c1 * (b1_b + (236.0f - b1_b) * a1)
+                     + c2 * (238.0f - 6.0f * alt2)
+                     + c3 * (238.0f - 8.0f * alt3);
+
+      row[gx] = encode_dithered_hw_rgb565(tone_map(hr), tone_map(hg), tone_map(hb), gx, gy);
     }
   }
 
   blit_ss_field_fullscreen(it, field, kSsFieldW, kSsFieldH);
 
   // Subtle twinkling polar stars in the upper 74% sky
-  const int star_cnt = std::clamp<int>((SCREEN_W * SCREEN_H) / 7000, 26, 72);
+  const int star_cnt = std::clamp<int>((SCREEN_W * SCREEN_H) / 6800, 28, 76);
+  const float t_star = static_cast<float>(now_ms) * 0.001f;
   for (int i = 0; i < star_cnt; ++i) {
     const uint32_t h1 = ss_hash_u32(0xA101U + static_cast<uint32_t>(i) * 73U);
     const int sx = static_cast<int>(h1 % static_cast<uint32_t>(SCREEN_W));
     const int sy = static_cast<int>((h1 >> 16) % static_cast<uint32_t>((SCREEN_H * 72) / 100));
     const int inset = safe_margin_x_at(sy, 4);
     if (sx < inset || sx >= SCREEN_W - inset) continue;
-    const float tw = 0.45f + 0.55f * std::sin(t * (1.2f + ss_hash_f01(h1 ^ 0x55U) * 1.8f) + static_cast<float>(i));
-    const int a = static_cast<int>(tw * 165.0f);
+    const float tw = 0.42f + 0.58f * std::sin(t_star * (1.1f + ss_hash_f01(h1 ^ 0x55U) * 1.6f) + static_cast<float>(i));
+    const int a = static_cast<int>(tw * 155.0f);
     fast_pixel_blend(it, sx, sy, UiColor(220, 234, 252), a);
   }
 }
 
 // ==============================================================================
-// 2. STARFIELD — Restrained silver-white / slate-gray / subtle ice-blue warp
-//    with area-scaled star count (135..260) and brisk plugged-in drift
+// 2. STARFIELD — Annular frustum warp (clean quiet center, focus on stars
+//    sweeping outward off-screen) with crisp dp-scaled silver/slate/ice-blue stars
 // ==============================================================================
 LATTER_SS_NOINLINE void render_screensaver_starfield(Rgb565Surface &it, int cx, int cy,
                                   uint32_t now_ms, bool plugged_in) {
   frame_base(it, UiColor(2, 3, 6));
   const int area_k = (SCREEN_W * SCREEN_H) / 1000;
-  const int count = std::clamp<int>(125 + (area_k / 8), 135, 260);
-  const float speed = plugged_in ? 0.48f : 0.24f;
+  const int count = std::clamp<int>(155 + (area_k / 6), 160, 280);
+  const float speed = plugged_in ? 0.44f : 0.22f;
   const float t = static_cast<float>(now_ms) * 0.001f * speed;
-  const float focal = static_cast<float>(std::max(SCREEN_W, SCREEN_H)) * 0.56f;
+  const float focal = static_cast<float>(SCREEN_MIN_DIM) * 0.52f;
+  const float aspect_x = static_cast<float>(SCREEN_W) / static_cast<float>(SCREEN_MIN_DIM);
+  const float aspect_y = static_cast<float>(SCREEN_H) / static_cast<float>(SCREEN_MIN_DIM);
+  const float max_trail_px = std::max<float>(10.0f, dp_f(26.0f));
+  const float max_trail_px2 = max_trail_px * max_trail_px;
 
   for (int i = 0; i < count; ++i) {
     const uint32_t seed = 0x57A400U + static_cast<uint32_t>(i) * 2654435761U;
-    const float sx0 = (ss_hash_f01(seed) * 2.0f - 1.0f) * 1.38f;
-    const float sy0 = (ss_hash_f01(seed ^ 0x9E37U) * 2.0f - 1.0f) * 1.38f;
+    // Annular polar spawn with clean center exclusion zone (r0 >= 0.28): stars emerge around
+    // a calm center and streak smoothly outward off the edges instead of shooting from dead center.
+    const float ang = ss_hash_f01(seed) * 6.2831853f;
+    const float r0  = 0.28f + 1.15f * std::sqrt(ss_hash_f01(seed ^ 0x9E37U));
+    const float sx0 = r0 * std::cos(ang) * aspect_x;
+    const float sy0 = r0 * std::sin(ang) * aspect_y;
     const float z0  = ss_hash_f01(seed ^ 0x3C6EF3U);
 
     float z = 1.0f - std::fmod(z0 + t * (0.28f + 0.22f * ss_hash_f01(seed ^ 0x77U)), 1.0f);
-    if (z < 0.04f) z = 0.04f;
-    const float z_prev = std::min<float>(1.0f, z + (plugged_in ? 0.036f : 0.022f));
+    if (z < 0.05f) z = 0.05f;
+    const float z_prev = std::min<float>(1.0f, z + (plugged_in ? 0.030f : 0.018f));
 
     const float px = static_cast<float>(cx) + (sx0 / z) * focal;
     const float py = static_cast<float>(cy) + (sy0 / z) * focal;
-    if (px < -4.0f || px >= static_cast<float>(SCREEN_W + 4) ||
-        py < -4.0f || py >= static_cast<float>(SCREEN_H + 4)) {
+    if (px < -8.0f || px >= static_cast<float>(SCREEN_W + 8) ||
+        py < -8.0f || py >= static_cast<float>(SCREEN_H + 8)) {
       continue;
     }
-    const float qx = static_cast<float>(cx) + (sx0 / z_prev) * focal;
-    const float qy = static_cast<float>(cy) + (sy0 / z_prev) * focal;
+    float qx = static_cast<float>(cx) + (sx0 / z_prev) * focal;
+    float qy = static_cast<float>(cy) + (sy0 / z_prev) * focal;
+
+    // Cap maximum trail length so no star ever produces an overly long laser line
+    const float tdx = qx - px;
+    const float tdy = qy - py;
+    const float tlen2 = tdx * tdx + tdy * tdy;
+    if (tlen2 > max_trail_px2) {
+      const float sc = max_trail_px / std::sqrt(tlen2);
+      qx = px + tdx * sc;
+      qy = py + tdy * sc;
+    }
 
     const float near = std::clamp<float>(1.0f - z, 0.0f, 1.0f);
-    const float bright = near * near;
+    const float entry_fade = std::clamp<float>(near / 0.14f, 0.0f, 1.0f);
+    const float vis = std::pow(near, 0.85f) * entry_fade;
 
-    // Restrained palette: silver-white, slate-gray, and subtle ice-blue (no warm rainbow colors)
+    // Restrained cool palette: crisp silver-white, slate-gray, and subtle ice-blue
     const uint32_t tint = seed & 7U;
-    uint8_t cr = 228, cg = 234, cb = 242;
+    uint8_t cr = 236, cg = 242, cb = 250;
     if (tint < 3U) {
-      cr = 180; cg = 208; cb = 246;  // subtle ice-blue
+      cr = 186; cg = 214; cb = 252;  // subtle ice-blue
     } else if (tint < 5U) {
-      cr = 176; cg = 186; cb = 200;  // cool slate-gray
+      cr = 188; cg = 198; cb = 214;  // cool slate-gray
     }
 
-    const int head_a = std::clamp<int>(static_cast<int>(58.0f + 197.0f * bright), 40, 255);
-    const int tail_a = std::clamp<int>(static_cast<int>(24.0f + 110.0f * bright), 18, 136);
+    const int head_a = std::clamp<int>(static_cast<int>((105.0f + 150.0f * vis) * entry_fade), 45, 255);
+    const int tail_a = std::clamp<int>(static_cast<int>((42.0f + 125.0f * vis) * entry_fade), 24, 170);
     const UiColor head_c(cr, cg, cb);
 
-    if (near > 0.25f) {
-      ui::draw_aa_line(it, qx, qy, px, py, std::max(1.0f, 1.0f + 1.2f * bright), head_c, tail_a);
+    const float sz_var = 0.80f + 0.42f * ss_hash_f01(seed ^ 0xA5A5U);
+    const float rad = std::max<float>(0.95f, dp_f(0.85f + 1.55f * vis) * sz_var);
+
+    if (near > 0.16f && tlen2 > 1.5f) {
+      ui::draw_aa_line(it, qx, qy, px, py, std::max<float>(1.0f, rad * 0.72f), head_c, tail_a);
     }
-    const float rad = 0.85f + 1.35f * bright;
-    if (rad > 1.2f) {
-      ui::draw_aa_disc(it, px, py, rad, head_c, head_a);
-    } else {
-      fast_pixel_blend(it, static_cast<int>(px), static_cast<int>(py), head_c, head_a);
+    if (vis > 0.55f) {
+      ui::draw_aa_disc(it, px, py, rad * 1.9f, head_c, head_a / 5);
     }
+    ui::draw_aa_disc(it, px, py, rad, head_c, head_a);
   }
 }
 
 // ==============================================================================
-// 3. DIGITAL RAIN — Classic Matrix phosphor cascades with pure bright white
-//    leading digit/glyph (NO enclosing circle!) and organic bezel-safe columns
+// 3. DIGITAL RAIN — Calm height-normalized Matrix phosphor cascades with pure
+//    bright white leading digit/glyph (NO enclosing circle!) & bezel-safe columns
 // ==============================================================================
 LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const UiFrameContext &ctx,
                                      uint32_t now_ms) {
@@ -464,10 +501,12 @@ LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const
   const int rows = std::max(8, SCREEN_H / cell_h + 2);
   const int x_off = (SCREEN_W - cols * cell_w) / 2 + cell_w / 2;
   const float t = static_cast<float>(now_ms) * 0.001f;
+  // Normalize crossing duration across S3/P4 screen heights (~7..12 s per screen)
+  const float height_norm = std::clamp<float>(static_cast<float>(rows) / 26.0f, 0.80f, 1.25f);
 
   for (int c = 0; c < cols; ++c) {
     const uint32_t h = ss_hash_u32(0xD16100U + static_cast<uint32_t>(c) * 193U);
-    const float speed = 4.2f + ss_hash_f01(h) * 6.4f;
+    const float speed = (1.85f + ss_hash_f01(h) * 2.55f) * height_norm;
     const int tail_len = 7 + static_cast<int>((h >> 8) % 10U);
     const int cycle = rows + tail_len + 6;
     const float phase = ss_hash_f01(h ^ 0x55AAU) * static_cast<float>(cycle);
@@ -481,7 +520,7 @@ LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const
       const int inset = safe_margin_x_at(py, 4);
       if (px < inset || px >= SCREEN_W - inset) continue;
 
-      const uint32_t glyph_tick = (k == 0) ? (now_ms / 110U) : ((now_ms / 420U) + static_cast<uint32_t>(k));
+      const uint32_t glyph_tick = (k == 0) ? (now_ms / 185U) : ((now_ms / 620U) + static_cast<uint32_t>(k));
       const char ch = kGlyphs[ss_hash_u32(h + static_cast<uint32_t>(r) * 31U + glyph_tick * 17U) % kGlyphCount];
       char s[2] = {ch, '\0'};
 
@@ -687,6 +726,125 @@ LATTER_SS_NOINLINE void render_screensaver_fireworks(Rgb565Surface &it, uint32_t
 // 5. BIOLUMINESCENT REEF — Deep abyssal caustics (PPA field) + glowing jellyfish
 //    + drifting bioluminescent plankton motes
 // ==============================================================================
+// Direct -O2 translucent pulsing umbrella jellyfish renderer (zero draw_aa_ring overhead)
+LATTER_SS_NOINLINE void draw_biolum_jellyfish(Rgb565Surface &it, float cx, float cy,
+                                              float base_r, float pulse, float tilt,
+                                              float t, float ph,
+                                              UiColor bell_col, UiColor rim_col, UiColor tent_col) {
+  const float rx = base_r * (1.0f + 0.19f * pulse);
+  const float ry = base_r * (0.76f - 0.14f * pulse);
+  const float ct = std::cos(tilt);
+  const float st = std::sin(tilt);
+
+  // 1) Trailing sinuous tentacles & central oral arms (drawn behind the umbrella dome)
+  constexpr int kTentCount = 7;
+  constexpr int kSegs = 6;
+  for (int k = 0; k < kTentCount; ++k) {
+    const float u = (static_cast<float>(k) / static_cast<float>(kTentCount - 1)) * 2.0f - 1.0f;
+    const float lx0 = u * rx * 0.72f;
+    const float ly0 = ry * (0.08f + 0.08f * fast_cos(u * 3.14159f));
+    const float len = base_r * (2.05f + (1.0f - std::fabs(u)) * 1.05f);
+    const bool center_arm = (k == 3);
+    const float line_w = std::max<float>(1.1f, dp_f(center_arm ? 2.0f : 1.3f));
+
+    float px = cx + lx0 * ct - ly0 * st;
+    float py = cy + lx0 * st + ly0 * ct;
+    for (int s = 1; s <= kSegs; ++s) {
+      const float frac = static_cast<float>(s) / static_cast<float>(kSegs);
+      const float wave = std::sin(t * 2.7f - frac * 4.8f + ph + static_cast<float>(k) * 0.85f);
+      const float lx = lx0 + wave * rx * 0.28f * frac;
+      const float ly = ly0 + frac * len;
+      const float nx = cx + lx * ct - ly * st;
+      const float ny = cy + lx * st + ly * ct;
+
+      const float fade = (1.0f - frac) * (1.0f - frac * 0.35f);
+      const int alpha = static_cast<int>((center_arm ? 185.0f : 148.0f) * fade);
+      if (alpha > 8) {
+        const UiColor seg_c(
+            static_cast<uint8_t>(static_cast<float>(tent_col.r) +
+                                 (static_cast<float>(rim_col.r) - static_cast<float>(tent_col.r)) * (1.0f - frac) * 0.65f),
+            static_cast<uint8_t>(static_cast<float>(tent_col.g) +
+                                 (static_cast<float>(rim_col.g) - static_cast<float>(tent_col.g)) * (1.0f - frac) * 0.65f),
+            static_cast<uint8_t>(static_cast<float>(tent_col.b) +
+                                 (static_cast<float>(rim_col.b) - static_cast<float>(tent_col.b)) * (1.0f - frac) * 0.65f));
+        ui::draw_aa_line(it, px, py, nx, ny, line_w * (1.0f - 0.35f * frac), seg_c, alpha);
+      }
+      px = nx;
+      py = ny;
+    }
+  }
+
+  // 2) Single-pass translucent umbrella dome + scalloped bell skirt + internal radial ribs + soft halo
+  const float pad = std::max(rx, ry) * 1.48f + 2.0f;
+  const int min_y = std::max(clip_y0(), static_cast<int>(std::floor(cy - pad)));
+  const int max_y = std::min(clip_y1(), static_cast<int>(std::ceil(cy + pad * 0.62f)));
+  const int min_x = std::max(0, static_cast<int>(std::floor(cx - pad)));
+  const int max_x = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(cx + pad)));
+  if (min_y > max_y || min_x > max_x) return;
+
+  const float inv_rx = 1.0f / std::max<float>(1.0f, rx);
+  const float inv_ry = 1.0f / std::max<float>(1.0f, ry);
+  const float *exp_lut = ss_exp_neg_lut();
+
+  for (int py = min_y; py <= max_y; ++py) {
+    const float dy = (static_cast<float>(py) + 0.5f) - cy;
+    for (int px = min_x; px <= max_x; ++px) {
+      const float dx = (static_cast<float>(px) + 0.5f) - cx;
+      // Rotate into local jelly dome space (-tilt)
+      const float lx = dx * ct + dy * st;
+      const float ly = -dx * st + dy * ct;
+      const float nx = lx * inv_rx;
+      const float ny = ly * inv_ry;
+
+      if (ny > 0.42f || std::fabs(nx) > 1.48f) continue;
+
+      const float d2 = nx * nx + ny * ny;
+      const float skirt_y = 0.14f + 0.11f * fast_cos(nx * 6.283185f);
+
+      if (ny <= skirt_y && d2 <= 1.04f) {
+        // Inside translucent umbrella dome
+        const float dome_edge = (ny <= 0.0f) ? (1.0f - std::sqrt(d2))
+                                             : std::min<float>(1.0f - std::fabs(nx), skirt_y - ny);
+        const float aa = std::clamp<float>(dome_edge * 9.5f, 0.0f, 1.0f);
+        if (aa <= 0.01f) continue;
+
+        // Luminous apex core + delicate radial glowing ribs + crisp upper & lower rim highlights
+        const float apex_d2 = nx * nx * 1.4f + (ny + 0.36f) * (ny + 0.36f) * 1.8f;
+        const float apex_glow = ss_fast_exp_neg(exp_lut, apex_d2 * 2.4f);
+        const float rib = 0.5f + 0.5f * fast_cos(nx * 12.56637f);
+        const float upper_rim = (ny <= 0.04f)
+                                    ? std::clamp<float>(1.0f - std::fabs(std::sqrt(d2) - 0.94f) * 7.5f, 0.0f, 1.0f)
+                                    : 0.0f;
+        const float skirt_rim = (ny > -0.04f)
+                                    ? std::clamp<float>(1.0f - std::fabs(ny - skirt_y) * 9.0f, 0.0f, 1.0f)
+                                    : 0.0f;
+        const float rim_w = std::min<float>(1.0f, upper_rim * 0.92f + skirt_rim * 0.72f + apex_glow * 0.52f);
+
+        const uint8_t cr = static_cast<uint8_t>(
+            static_cast<float>(bell_col.r) + (static_cast<float>(rim_col.r) - static_cast<float>(bell_col.r)) * rim_w);
+        const uint8_t cg = static_cast<uint8_t>(
+            static_cast<float>(bell_col.g) + (static_cast<float>(rim_col.g) - static_cast<float>(bell_col.g)) * rim_w);
+        const uint8_t cb = static_cast<uint8_t>(
+            static_cast<float>(bell_col.b) + (static_cast<float>(rim_col.b) - static_cast<float>(bell_col.b)) * rim_w);
+
+        const float body_a = 68.0f + 56.0f * apex_glow + 24.0f * rib * (1.0f - std::fabs(nx) * 0.5f) +
+                             118.0f * upper_rim + 84.0f * skirt_rim;
+        const int alpha = std::clamp<int>(static_cast<int>(body_a * aa), 0, 240);
+        if (alpha > 4) {
+          fast_pixel_blend(it, px, py, UiColor(cr, cg, cb), alpha);
+        }
+      } else if (ny <= 0.35f && d2 < 2.15f) {
+        // Soft volumetric outer bioluminescent aura around the umbrella
+        const float halo = ss_fast_exp_neg(exp_lut, std::max<float>(0.0f, d2 - 0.85f) * 2.1f);
+        const int ha = static_cast<int>(halo * (34.0f + 14.0f * (pulse * 0.5f + 0.5f)));
+        if (ha > 4) {
+          fast_pixel_blend(it, px, py, bell_col, ha);
+        }
+      }
+    }
+  }
+}
+
 LATTER_SS_NOINLINE void render_screensaver_reef(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
@@ -718,58 +876,100 @@ LATTER_SS_NOINLINE void render_screensaver_reef(Rgb565Surface &it, uint32_t now_
   }
   blit_ss_field_fullscreen(it, field, kSsFieldW, kSsFieldH);
 
-  // Drifting bioluminescent jellyfish (3..4 scaled to viewport)
-  const int j_cnt = (SCREEN_W >= 700) ? 4 : 3;
-  static constexpr UiColor kJellyCol[4] = {
-      UiColor(68, 242, 232),
-      UiColor(156, 118, 255),
-      UiColor(92, 210, 255),
-      UiColor(255, 118, 212),
-  };
-  for (int j = 0; j < j_cnt; ++j) {
-    const float phase = t * (0.42f + 0.12f * static_cast<float>(j)) + static_cast<float>(j) * 2.1f;
-    const float jx = static_cast<float>(SCREEN_W) * (0.22f + 0.56f * (static_cast<float>(j) / static_cast<float>(std::max(1, j_cnt - 1)))) +
-                     std::sin(phase * 0.65f) * static_cast<float>(SCREEN_W) * 0.08f;
-    const float jy = static_cast<float>(SCREEN_H) * (0.34f + 0.18f * std::sin(phase * 0.48f + static_cast<float>(j)));
-    const float pulse = 0.88f + 0.14f * std::sin(phase * 2.2f);
-    const float bell_r = std::max<float>(14.0f, canvas_f(24.0f + 6.0f * static_cast<float>(j & 1))) * pulse;
-    const UiColor jc = kJellyCol[j & 3];
-
-    // Translucent luminous bell halo + dome
-    ui::draw_aa_disc(it, jx, jy, bell_r * 1.45f, jc, 36);
-    ui::draw_aa_disc(it, jx, jy, bell_r, jc, 96);
-    ui::draw_aa_ring(it, jx, jy, bell_r, 1.8f, UiColor(220, 252, 255), 175);
-
-    // Undulating bioluminescent tentacles
-    for (int k = -2; k <= 2; ++k) {
-      float px = jx + static_cast<float>(k) * bell_r * 0.34f;
-      float py = jy + bell_r * 0.55f;
-      for (int seg = 1; seg <= 4; ++seg) {
-        const float nx = px + std::sin(phase * 2.4f + static_cast<float>(seg) * 0.9f + static_cast<float>(k)) * bell_r * 0.24f;
-        const float ny = py + bell_r * 0.56f;
-        ui::draw_aa_line(it, px, py, nx, ny, 1.4f, jc, 165 - seg * 30);
-        px = nx;
-        py = ny;
-      }
-    }
-  }
-
-  // Drifting glowing plankton motes
-  const int motes = std::clamp<int>((SCREEN_W * SCREEN_H) / 5500, 32, 84);
+  // Drifting glowing plankton motes (behind jellyfish)
+  const int motes = std::clamp<int>((SCREEN_W * SCREEN_H) / 6000, 28, 72);
   for (int i = 0; i < motes; ++i) {
     const uint32_t h = ss_hash_u32(0xBEEF00U + static_cast<uint32_t>(i) * 431U);
     const float mx = std::fmod(ss_hash_f01(h) + t * (0.015f + 0.02f * ss_hash_f01(h ^ 7U)), 1.0f) * static_cast<float>(SCREEN_W);
     const float my = std::fmod(ss_hash_f01(h ^ 0x33U) + 1.0f - std::fmod(t * (0.022f + 0.018f * ss_hash_f01(h ^ 9U)), 1.0f), 1.0f) * static_cast<float>(SCREEN_H);
     const float glow = 0.4f + 0.6f * std::sin(t * 2.1f + static_cast<float>(i));
     const UiColor mc = ((i & 3) == 0) ? UiColor(168, 134, 255) : UiColor(90, 248, 232);
-    ui::draw_aa_disc(it, mx, my, 1.4f + 1.0f * glow, mc, static_cast<int>(glow * 185.0f));
+    ui::draw_aa_disc(it, mx, my, 1.3f + 0.9f * glow, mc, static_cast<int>(glow * 165.0f));
+  }
+
+  // Pulsing animated bioluminescent umbrella jellyfish (2..4 scaled to viewport area)
+  const int area = SCREEN_W * SCREEN_H;
+  const int j_cnt = (area >= 480000) ? 4 : ((area >= 220000) ? 3 : 2);
+  struct JellyPalette {
+    UiColor bell;
+    UiColor rim;
+    UiColor tent;
+  };
+  static constexpr JellyPalette kJellyPal[4] = {
+      {UiColor(36, 215, 255),  UiColor(175, 248, 255), UiColor(102, 128, 255)},
+      {UiColor(208, 78, 255),  UiColor(255, 182, 250), UiColor(85, 210, 255)},
+      {UiColor(55, 240, 195),  UiColor(192, 255, 236), UiColor(64, 175, 255)},
+      {UiColor(252, 108, 186), UiColor(255, 206, 232), UiColor(165, 98, 255)},
+  };
+  for (int j = 0; j < j_cnt; ++j) {
+    const float ph = static_cast<float>(j) * 2.15f + 0.6f;
+    const float lane_x = (static_cast<float>(j) + 0.5f) / static_cast<float>(j_cnt);
+    const float sway_x = std::sin(t * (0.28f + 0.05f * static_cast<float>(j)) + ph) *
+                         static_cast<float>(SCREEN_W) * 0.11f;
+    const float jx = static_cast<float>(SCREEN_W) * (0.18f + 0.64f * lane_x) + sway_x;
+    const float pulse = std::sin(t * (1.55f + 0.16f * static_cast<float>(j)) + ph);
+    const float base_r = std::max<float>(18.0f, canvas_f(((j_cnt == 2) ? 38.0f : 31.0f) + 6.0f * static_cast<float>(j & 1)));
+    const float drift_y = std::cos(t * (0.22f + 0.04f * static_cast<float>(j)) + ph * 1.3f) *
+                          static_cast<float>(SCREEN_H) * 0.14f;
+    const float jy = static_cast<float>(SCREEN_H) * (0.40f + ((j & 1) == 0 ? -0.05f : 0.07f)) +
+                     drift_y - pulse * base_r * 0.24f;
+    const float tilt = std::cos(t * (0.28f + 0.05f * static_cast<float>(j)) + ph) * 0.24f;
+    const auto &pal = kJellyPal[j & 3];
+
+    draw_biolum_jellyfish(it, jx, jy, base_r, pulse, tilt, t, ph, pal.bell, pal.rim, pal.tent);
   }
 }
 
 // ==============================================================================
-// 6. ORBITAL ORRERY — Solar system kinetic timepiece with radiant sun, subtle
-//    orbit ellipses, 6 orbiting planets (incl. ringed Saturn & Earth's moon)
+// 6. ORBITAL ORRERY — Solar system kinetic timepiece with smooth radial golden
+//    sun, fast annulus orbit rings, 6 orbiting planets (Saturn's ring & Moon)
 // ==============================================================================
+LATTER_SS_NOINLINE void draw_solar_disc(Rgb565Surface &it, float cx, float cy,
+                                        float sun_r, float pulse) {
+  const float corona_r = sun_r * 2.15f * pulse;
+  const int min_y = std::max(clip_y0(), static_cast<int>(std::floor(cy - corona_r - 1.0f)));
+  const int max_y = std::min(clip_y1(), static_cast<int>(std::ceil(cy + corona_r + 1.0f)));
+  const int min_x = std::max(0, static_cast<int>(std::floor(cx - corona_r - 1.0f)));
+  const int max_x = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(cx + corona_r + 1.0f)));
+  if (min_y > max_y || min_x > max_x) return;
+
+  const float corona_r2 = corona_r * corona_r;
+  const float inv_sun_r = 1.0f / std::max<float>(1.0f, sun_r);
+  const float *exp_lut = ss_exp_neg_lut();
+
+  for (int py = min_y; py <= max_y; ++py) {
+    const float dy = (static_cast<float>(py) + 0.5f) - cy;
+    const float dy2 = dy * dy;
+    if (dy2 >= corona_r2) continue;
+    const float span = std::sqrt(corona_r2 - dy2);
+    const int sx0 = std::max(min_x, static_cast<int>(std::floor(cx - span - 0.5f)));
+    const int sx1 = std::min(max_x, static_cast<int>(std::ceil(cx + span - 0.5f)));
+    for (int px = sx0; px <= sx1; ++px) {
+      const float dx = (static_cast<float>(px) + 0.5f) - cx;
+      const float dist = std::sqrt(dx * dx + dy2);
+      const float u = dist * inv_sun_r;
+      if (u <= 1.03f) {
+        // Golden-amber photosphere with natural limb darkening & restrained warm cream-gold core (no harsh white)
+        const float aa = std::clamp<float>((1.03f - u) * sun_r * 0.9f, 0.0f, 1.0f);
+        const float core = std::max<float>(0.0f, 1.0f - u * u);
+        const float warm_c = core * core;
+        const uint8_t cr = static_cast<uint8_t>(218.0f + 37.0f * core);
+        const uint8_t cg = static_cast<uint8_t>(118.0f + 86.0f * core + 24.0f * warm_c);
+        const uint8_t cb = static_cast<uint8_t>(22.0f + 64.0f * core + 58.0f * warm_c);
+        const int a = std::clamp<int>(static_cast<int>(aa * 255.0f), 0, 255);
+        fast_pixel_blend(it, px, py, UiColor(cr, cg, cb), a);
+      } else {
+        // Soft exponential amber-orange corona halo
+        const float halo = ss_fast_exp_neg(exp_lut, (u - 1.0f) * 2.55f);
+        const int ha = static_cast<int>(halo * 64.0f);
+        if (ha > 3) {
+          fast_pixel_blend(it, px, py, UiColor(232, 128, 26), ha);
+        }
+      }
+    }
+  }
+}
+
 LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int cy, uint32_t now_ms) {
   frame_base(it, UiColor(3, 4, 9));
   const float t = static_cast<float>(now_ms) * 0.001f;
@@ -810,7 +1010,7 @@ LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int
       {0.94f, 0.10f, 3.1f,  7.2f, UiColor(236, 212, 152), true,  false},  // Saturn
   };
 
-  // Subtle orbital paths
+  // Subtle orbital paths (uses 2-span annulus draw_aa_ring -> ~100x faster!)
   for (int i = 0; i < 6; ++i) {
     const float rx = max_rx * kPlanets[i].orbit_frac;
     const float ry = max_ry * kPlanets[i].orbit_frac;
@@ -829,13 +1029,10 @@ LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int
     }
   }
 
-  // Radiant Sun with layered corona
+  // Radiant golden-amber Sun with natural limb darkening and restrained core glow
   const float sun_r = std::max<float>(11.0f, std::min<float>(max_rx, max_ry) * 0.105f);
-  const float pulse = 1.0f + 0.04f * std::sin(t * 2.1f);
-  ui::draw_aa_disc(it, cxf, cyf, sun_r * 2.2f * pulse, UiColor(255, 138, 28), 38);
-  ui::draw_aa_disc(it, cxf, cyf, sun_r * 1.45f * pulse, UiColor(255, 184, 52), 84);
-  ui::draw_aa_disc(it, cxf, cyf, sun_r, UiColor(255, 224, 118), 255);
-  ui::draw_aa_disc(it, cxf - sun_r * 0.18f, cyf - sun_r * 0.18f, sun_r * 0.56f, UiColor(255, 250, 212), 210);
+  const float pulse = 1.0f + 0.035f * std::sin(t * 1.9f);
+  draw_solar_disc(it, cxf, cyf, sun_r, pulse);
 
   // Planets + wakes + moons/rings
   const float p_scale = std::clamp<float>(static_cast<float>(SCREEN_MIN_DIM) / 466.0f, 0.78f, 1.75f);
@@ -862,9 +1059,9 @@ LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int
       ui::draw_aa_line(it, px - pr * 2.0f, py + pr * 0.55f, px + pr * 2.0f, py - pr * 0.55f,
                        std::max(1.8f, pr * 0.28f), UiColor(220, 198, 152), 185);
     }
-    ui::draw_aa_disc(it, px, py, pr * 1.45f, pl.col, 48);
+    ui::draw_aa_disc(it, px, py, pr * 1.45f, pl.col, 44);
     ui::draw_aa_disc(it, px, py, pr, pl.col, 255);
-    ui::draw_aa_disc(it, px - pr * 0.25f, py - pr * 0.25f, pr * 0.36f, UiColor(255, 255, 255), 115);
+    ui::draw_aa_disc(it, px - pr * 0.24f, py - pr * 0.24f, pr * 0.34f, UiColor(255, 252, 242), 82);
 
     if (pl.has_moon) {
       const float ma = t * 2.1f;
@@ -916,9 +1113,94 @@ LATTER_SS_NOINLINE void render_screensaver_prism_silk(Rgb565Surface &it, uint32_
 }
 
 // ==============================================================================
-// 8. RAIN ON GLASS — Nocturnal city-bokeh windowpane (PPA field) + sliding
-//    translucent glass droplets & luminous meniscus crescents
+// 8. RAIN ON GLASS — Subtle 2-color slowly shifting bokeh windowpane (PPA field)
+//    + organic gravity-pulled teardrop raindrops & evaporating micro-bead trails
 // ==============================================================================
+// Direct -O2 refractive water teardrop / glass bead rasterizer (single tight pass per drop)
+LATTER_SS_NOINLINE void draw_glass_raindrop(Rgb565Surface &it, float cx, float cy,
+                                            float rx, float ry, bool is_teardrop,
+                                            UiColor tint_warm, UiColor tint_cool) {
+  const float pad_x = rx * 1.28f + 1.5f;
+  const float pad_y = ry * 1.18f + 1.5f;
+  const int min_y = std::max(clip_y0(), static_cast<int>(std::floor(cy - pad_y)));
+  const int max_y = std::min(clip_y1(), static_cast<int>(std::ceil(cy + pad_y)));
+  const int min_x = std::max(0, static_cast<int>(std::floor(cx - pad_x)));
+  const int max_x = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(cx + pad_x)));
+  if (min_y > max_y || min_x > max_x) return;
+
+  const float inv_ry = 1.0f / std::max<float>(1.0f, ry);
+
+  for (int py = min_y; py <= max_y; ++py) {
+    const float dy = (static_cast<float>(py) + 0.5f) - cy;
+    const float u = dy * inv_ry;  // -1 (top) .. +1 (bottom)
+    if (u < -1.08f || u > 1.12f) continue;
+
+    // Teardrop contour: tapered narrower upper neck, heavier gravity-sagged lower belly
+    const float u_cl = std::clamp<float>(u, -0.999f, 0.999f);
+    const float profile = std::sqrt(std::max<float>(0.0f, 1.0f - u_cl * u_cl));
+    const float taper = is_teardrop ? (0.86f + 0.34f * u_cl) : (0.98f + 0.06f * u_cl);
+    const float hw = std::max<float>(0.35f, rx * profile * taper);
+    const float inv_hw = 1.0f / hw;
+
+    const int sx0 = std::max(min_x, static_cast<int>(std::floor(cx - hw - 1.5f)));
+    const int sx1 = std::min(max_x, static_cast<int>(std::ceil(cx + hw + 1.5f)));
+
+    for (int px = sx0; px <= sx1; ++px) {
+      const float dx = (static_cast<float>(px) + 0.5f) - cx;
+      const float nx = dx * inv_hw;
+      const float edge_dist = (1.0f - std::fabs(nx)) * hw;
+
+      // Subtle dark contact shadow right under the lower belly of the drop
+      if (u > 0.25f && u <= 1.12f && (edge_dist <= 0.0f || u > 0.98f)) {
+        const float sd = std::sqrt(nx * nx + (u - 0.10f) * (u - 0.10f));
+        if (sd > 0.96f && sd < 1.18f) {
+          const int sa = static_cast<int>((1.18f - sd) * 260.0f);
+          if (sa > 5) fast_pixel_blend(it, px, py, UiColor(4, 7, 14), sa);
+        }
+        continue;
+      }
+      if (u < -1.0f || u > 1.0f || edge_dist <= -0.5f) continue;
+
+      const float aa = std::clamp<float>(edge_dist + 0.65f, 0.0f, 1.0f);
+      if (aa <= 0.02f) continue;
+
+      // Physical glass-lens shading:
+      // - Upper crown slightly darker (sky/glass occlusion)
+      // - Bright curved lower-belly refracted caustic (convex water lens focuses backdrop light)
+      // - Crisp pinpoint specular highlight at upper-left
+      const float rim_mask = std::clamp<float>(1.0f - edge_dist * 0.58f, 0.0f, 1.0f);
+      const float belly = std::clamp<float>((u - 0.15f) * 1.25f, 0.0f, 1.0f) * (1.0f - nx * nx * 0.55f);
+      const float spec_dx = nx + 0.34f;
+      const float spec_dy = u + 0.34f;
+      const float spec_d2 = spec_dx * spec_dx + spec_dy * spec_dy;
+      const float spec = (spec_d2 < 0.14f) ? (1.0f - spec_d2 / 0.14f) : 0.0f;
+
+      if (spec > 0.28f) {
+        const int a = std::clamp<int>(static_cast<int>((140.0f + 110.0f * spec) * aa), 0, 248);
+        fast_pixel_blend(it, px, py, UiColor(246, 250, 255), a);
+      } else if (belly > 0.18f) {
+        // Warm/cool refracted lower meniscus glow
+        const uint8_t mr = static_cast<uint8_t>(std::min<int>(255, 130 + static_cast<int>(tint_warm.r) / 2));
+        const uint8_t mg = static_cast<uint8_t>(std::min<int>(255, 152 + static_cast<int>(tint_warm.g) / 3));
+        const uint8_t mb = static_cast<uint8_t>(std::min<int>(255, 178 + static_cast<int>(tint_cool.b) / 4));
+        const int a = std::clamp<int>(static_cast<int>((52.0f + 115.0f * belly + 38.0f * rim_mask) * aa), 0, 210);
+        fast_pixel_blend(it, px, py, UiColor(mr, mg, mb), a);
+      } else if (u < -0.15f && rim_mask > 0.35f) {
+        // Subtle dark upper refraction edge
+        const int a = std::clamp<int>(static_cast<int>(78.0f * rim_mask * aa), 0, 120);
+        fast_pixel_blend(it, px, py, UiColor(6, 10, 18), a);
+      } else {
+        // Translucent cool glass interior + soft meniscus rim
+        const uint8_t gr = static_cast<uint8_t>(118 + static_cast<int>(tint_cool.r) / 4);
+        const uint8_t gg = static_cast<uint8_t>(148 + static_cast<int>(tint_cool.g) / 4);
+        const uint8_t gb = static_cast<uint8_t>(182 + static_cast<int>(tint_cool.b) / 4);
+        const int a = std::clamp<int>(static_cast<int>((36.0f + 68.0f * rim_mask) * aa), 0, 145);
+        fast_pixel_blend(it, px, py, UiColor(gr, gg, gb), a);
+      }
+    }
+  }
+}
+
 LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
@@ -927,21 +1209,47 @@ LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_
   }
 
   const float t = static_cast<float>(now_ms) * 0.001f;
+
+  // Subtle 2-color nocturnal bokeh palette that slowly drifts across 4 harmonious 2-color moods
+  // (never more than 2 colors visible at once)
+  struct MoodPair {
+    float ar, ag, ab;
+    float br, bg, bb;
+  };
+  static constexpr MoodPair kMoods[4] = {
+      {210.0f, 142.0f, 72.0f,   56.0f, 114.0f, 178.0f},  // Warm Streetlamp Amber + Deep Slate-Blue
+      { 60.0f, 148.0f, 188.0f,  98.0f,  90.0f, 168.0f},  // Cool Rain Cyan + Soft Dusk Indigo
+      {214.0f, 162.0f, 88.0f,   52.0f, 128.0f, 148.0f},  // Distant Gold + Muted Midnight Teal
+      {168.0f,  92.0f, 128.0f,  58.0f, 118.0f, 182.0f},  // Soft Dusk Rose-Mauve + Cool Night Blue
+  };
+  const float mood_pos = std::fmod(t * 0.022f, 4.0f);
+  const int m0 = static_cast<int>(mood_pos) & 3;
+  const int m1 = (m0 + 1) & 3;
+  const float frac = mood_pos - std::floor(mood_pos);
+  const float blend = 0.5f - 0.5f * std::cos(frac * 3.1415926f);
+
+  const float colA_r = kMoods[m0].ar + (kMoods[m1].ar - kMoods[m0].ar) * blend;
+  const float colA_g = kMoods[m0].ag + (kMoods[m1].ag - kMoods[m0].ag) * blend;
+  const float colA_b = kMoods[m0].ab + (kMoods[m1].ab - kMoods[m0].ab) * blend;
+  const float colB_r = kMoods[m0].br + (kMoods[m1].br - kMoods[m0].br) * blend;
+  const float colB_g = kMoods[m0].bg + (kMoods[m1].bg - kMoods[m0].bg) * blend;
+  const float colB_b = kMoods[m0].bb + (kMoods[m1].bb - kMoods[m0].bb) * blend;
+
   struct BokehOrb {
     float x;
     float y;
     float r;
+    float gain;
     float cr;
     float cg;
     float cb;
   };
-  const BokehOrb orbs[6] = {
-      {0.20f + 0.02f * std::sin(t * 0.25f), 0.34f, 0.26f, 235.0f, 152.0f, 64.0f},   // warm streetlamp amber
-      {0.76f + 0.02f * std::cos(t * 0.21f), 0.28f, 0.28f, 52.0f,  178.0f, 224.0f},  // cool neon cyan
-      {0.48f,                               0.64f, 0.30f, 212.0f, 82.0f,  148.0f},  // distant city rose
-      {0.84f,                               0.74f, 0.24f, 245.0f, 186.0f, 92.0f},   // warm headlight gold
-      {0.18f,                               0.78f, 0.25f, 64.0f,  136.0f, 218.0f},  // blue mist
-      {0.52f + 0.03f * std::sin(t * 0.18f), 0.22f, 0.22f, 118.0f, 168.0f, 235.0f},  // cool window glow
+  // Only 4 large, ultra-soft, low-contrast out-of-focus bokeh pools (2 of Color A, 2 of Color B)
+  const BokehOrb orbs[4] = {
+      {0.22f + 0.03f * std::sin(t * 0.11f),       0.32f + 0.02f * std::cos(t * 0.09f), 0.34f, 0.27f, colA_r, colA_g, colA_b},
+      {0.78f + 0.03f * std::cos(t * 0.10f + 1.1f), 0.28f + 0.02f * std::sin(t * 0.08f), 0.36f, 0.26f, colB_r, colB_g, colB_b},
+      {0.72f + 0.02f * std::sin(t * 0.09f + 2.4f), 0.74f + 0.02f * std::cos(t * 0.07f), 0.32f, 0.22f, colA_r, colA_g, colA_b},
+      {0.26f + 0.02f * std::cos(t * 0.12f + 0.7f), 0.76f + 0.02f * std::sin(t * 0.09f), 0.34f, 0.23f, colB_r, colB_g, colB_b},
   };
 
   const float *exp_lut = ss_exp_neg_lut();
@@ -950,15 +1258,15 @@ LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_
     uint16_t *row = field + static_cast<size_t>(gy) * static_cast<size_t>(kSsFieldW);
     for (int gx = 0; gx < kSsFieldW; ++gx) {
       const float u = static_cast<float>(gx) / static_cast<float>(kSsFieldW - 1);
-      float r = 6.0f + 6.0f * (1.0f - v);
-      float g = 10.0f + 10.0f * (1.0f - v);
-      float b = 18.0f + 18.0f * (1.0f - v);
-      for (int k = 0; k < 6; ++k) {
+      float r = 5.0f + 6.0f * (1.0f - v);
+      float g = 8.0f + 7.0f * (1.0f - v);
+      float b = 14.0f + 10.0f * (1.0f - v);
+      for (int k = 0; k < 4; ++k) {
         const float dx = u - orbs[k].x;
         const float dy = v - orbs[k].y;
         const float d2 = (dx * dx + dy * dy) / (orbs[k].r * orbs[k].r);
-        if (d2 < 2.2f) {
-          const float w = ss_fast_exp_neg(exp_lut, d2 * 1.85f) * 0.36f;
+        if (d2 < 2.6f) {
+          const float w = ss_fast_exp_neg(exp_lut, d2 * 1.55f) * orbs[k].gain;
           r += orbs[k].cr * w;
           g += orbs[k].cg * w;
           b += orbs[k].cb * w;
@@ -971,36 +1279,65 @@ LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_
   }
   blit_ss_field_fullscreen(it, field, kSsFieldW, kSsFieldH);
 
-  // Sliding glass raindrops + subtle wet trails + specular meniscus
-  const int drop_cnt = std::clamp<int>((SCREEN_W * SCREEN_H) / 7200, 26, 72);
-  const float d_scale = std::clamp<float>(static_cast<float>(SCREEN_MIN_DIM) / 466.0f, 0.78f, 1.55f);
+  const UiColor tint_a(static_cast<uint8_t>(std::clamp<float>(colA_r, 0.0f, 255.0f)),
+                       static_cast<uint8_t>(std::clamp<float>(colA_g, 0.0f, 255.0f)),
+                       static_cast<uint8_t>(std::clamp<float>(colA_b, 0.0f, 255.0f)));
+  const UiColor tint_b(static_cast<uint8_t>(std::clamp<float>(colB_r, 0.0f, 255.0f)),
+                       static_cast<uint8_t>(std::clamp<float>(colB_g, 0.0f, 255.0f)),
+                       static_cast<uint8_t>(std::clamp<float>(colB_b, 0.0f, 255.0f)));
+
+  // Organic gravity-pulled rain droplets + evaporating residual micro-bead trails (zero stick lines!)
+  const int drop_cnt = std::clamp<int>((SCREEN_W * SCREEN_H) / 8400, 22, 54);
+  const float d_scale = std::clamp<float>(static_cast<float>(SCREEN_MIN_DIM) / 466.0f, 0.78f, 1.50f);
+
   for (int i = 0; i < drop_cnt; ++i) {
     const uint32_t h = ss_hash_u32(0x9A1400U + static_cast<uint32_t>(i) * 613U);
     const bool runner = ((i % 4) == 0);
-    const float speed = runner ? (0.085f + 0.095f * ss_hash_f01(h)) : (0.012f + 0.018f * ss_hash_f01(h));
-    const float y_norm = std::fmod(ss_hash_f01(h ^ 0x19U) + t * speed, 1.12f) - 0.06f;
-    const float y = y_norm * static_cast<float>(SCREEN_H);
-    const float sway = runner ? (std::sin(y * 0.045f + static_cast<float>(i)) * 3.5f * d_scale) : 0.0f;
-    const float x = (0.06f + 0.88f * ss_hash_f01(h ^ 0x42U)) * static_cast<float>(SCREEN_W) + sway;
-    const float r = (runner ? (3.6f + 2.8f * ss_hash_f01(h ^ 0x77U))
-                            : (1.8f + 2.2f * ss_hash_f01(h ^ 0x77U))) * d_scale;
+    const float ph = ss_hash_f01(h ^ 0x2DU) * 6.283185f;
+    const float base_x = (0.06f + 0.88f * ss_hash_f01(h ^ 0x42U)) * static_cast<float>(SCREEN_W);
 
-    if (y < -r * 2.0f || y > static_cast<float>(SCREEN_H) + r * 2.0f) continue;
-
-    if (runner) {
-      const float tr_len = r * 7.5f;
-      ui::draw_aa_line(it, x - sway * 0.35f, y - tr_len, x, y - r,
-                       std::max(1.2f, r * 0.36f), UiColor(170, 206, 232), 48);
+    if (!runner) {
+      // Stationary condensation micro-beads clinging to the glass
+      const float sy = (0.06f + 0.88f * ss_hash_f01(h ^ 0x19U)) * static_cast<float>(SCREEN_H);
+      const float rx = (1.5f + 1.8f * ss_hash_f01(h ^ 0x77U)) * d_scale;
+      const float ry = rx * (1.04f + 0.14f * ss_hash_f01(h ^ 0x91U));
+      draw_glass_raindrop(it, base_x, sy, rx, ry, false, tint_a, tint_b);
+      continue;
     }
 
-    // Refracted dark top rim + bright translucent glass body + lower meniscus highlight
-    ui::draw_aa_disc(it, x, y + 1.0f, r * 1.10f, UiColor(8, 12, 22), 95);
-    ui::draw_aa_disc(it, x, y, r, UiColor(154, 194, 224), 76);
-    ui::draw_aa_ring(it, x, y, r, 1.1f, UiColor(214, 236, 252), 140);
-    ui::draw_aa_disc(it, x - r * 0.28f, y - r * 0.28f, std::max(0.9f, r * 0.28f),
-                     UiColor(255, 255, 255), 215);
-    ui::draw_aa_disc(it, x + r * 0.16f, y + r * 0.38f, std::max(0.8f, r * 0.24f),
-                     UiColor(255, 232, 188), 160);
+    // Strictly monotonic downward gravity stick-slip slide (base_speed >= 0.048 > 0.036 -> pauses/surges, never climbs!)
+    const float base_speed = 0.048f + 0.062f * ss_hash_f01(h);
+    const float y_prog = ss_hash_f01(h ^ 0x19U) + t * base_speed + 0.040f * std::sin(t * 0.85f + ph);
+    const float y_norm = std::fmod(y_prog + 100.0f, 1.18f) - 0.09f;
+    const float y = y_norm * static_cast<float>(SCREEN_H);
+    // Nearly vertical gravity path (at most +/-1.5 px gentle gradual drift over the entire screen)
+    const float drift_x = std::sin(y_norm * 3.1f + ph) * 1.5f * d_scale;
+    const float x = base_x + drift_x;
+
+    const float rx = (3.1f + 2.0f * ss_hash_f01(h ^ 0x77U)) * d_scale;
+    const float ry = rx * (1.65f + 0.25f * ss_hash_f01(h ^ 0xA3U));
+    if (y < -ry * 2.0f || y > static_cast<float>(SCREEN_H) + ry * 2.0f) continue;
+
+    // 5..6 tiny evaporating residual micro-beads left behind on the wet path (zero straight lines!)
+    for (int b = 1; b <= 6; ++b) {
+      const uint32_t bh = ss_hash_u32(h ^ (static_cast<uint32_t>(b) * 131U));
+      const float gap_n = (static_cast<float>(b) * 0.022f + 0.011f * ss_hash_f01(bh));
+      const float by_norm = y_norm - gap_n;
+      if (by_norm < -0.02f) continue;
+      const float by = by_norm * static_cast<float>(SCREEN_H);
+      const float bx = base_x + std::sin(by_norm * 3.1f + ph) * 1.5f * d_scale +
+                       (ss_hash_f01(bh ^ 0x17U) - 0.5f) * 1.2f * d_scale;
+      const float fade = std::clamp<float>(1.0f - static_cast<float>(b) / 7.2f, 0.12f, 1.0f);
+      const float br = std::max<float>(0.85f, rx * (0.20f + 0.16f * ss_hash_f01(bh ^ 0x51U)) * (0.55f + 0.45f * fade));
+      const int ba = static_cast<int>(fade * 98.0f);
+      ui::draw_aa_disc(it, bx, by, br, UiColor(186, 214, 238), ba);
+      if (br >= 1.2f) {
+        fast_pixel_blend(it, static_cast<int>(bx), static_cast<int>(by + br * 0.4f),
+                         UiColor(242, 248, 255), static_cast<int>(fade * 125.0f));
+      }
+    }
+
+    draw_glass_raindrop(it, x, y, rx, ry, true, tint_a, tint_b);
   }
 }
 
