@@ -413,12 +413,12 @@ LATTER_SS_NOINLINE void render_screensaver_starfield(Rgb565Surface &it, int cx, 
   frame_base(it, UiColor(2, 3, 6));
   const int area_k = (SCREEN_W * SCREEN_H) / 1000;
   const int count = std::clamp<int>(155 + (area_k / 6), 160, 280);
-  const float speed = plugged_in ? 0.44f : 0.22f;
+  const float speed = plugged_in ? 0.72f : 0.36f;
   const float t = static_cast<float>(now_ms) * 0.001f * speed;
   const float focal = static_cast<float>(SCREEN_MIN_DIM) * 0.52f;
   const float aspect_x = static_cast<float>(SCREEN_W) / static_cast<float>(SCREEN_MIN_DIM);
   const float aspect_y = static_cast<float>(SCREEN_H) / static_cast<float>(SCREEN_MIN_DIM);
-  const float max_trail_px = std::max<float>(10.0f, dp_f(26.0f));
+  const float max_trail_px = std::max<float>(10.0f, dp_f(28.0f));
   const float max_trail_px2 = max_trail_px * max_trail_px;
 
   for (int i = 0; i < count; ++i) {
@@ -431,9 +431,9 @@ LATTER_SS_NOINLINE void render_screensaver_starfield(Rgb565Surface &it, int cx, 
     const float sy0 = r0 * std::sin(ang) * aspect_y;
     const float z0  = ss_hash_f01(seed ^ 0x3C6EF3U);
 
-    float z = 1.0f - std::fmod(z0 + t * (0.28f + 0.22f * ss_hash_f01(seed ^ 0x77U)), 1.0f);
+    float z = 1.0f - std::fmod(z0 + t * (0.34f + 0.26f * ss_hash_f01(seed ^ 0x77U)), 1.0f);
     if (z < 0.05f) z = 0.05f;
-    const float z_prev = std::min<float>(1.0f, z + (plugged_in ? 0.030f : 0.018f));
+    const float z_prev = std::min<float>(1.0f, z + (plugged_in ? 0.042f : 0.024f));
 
     const float px = static_cast<float>(cx) + (sx0 / z) * focal;
     const float py = static_cast<float>(cy) + (sy0 / z) * focal;
@@ -485,12 +485,13 @@ LATTER_SS_NOINLINE void render_screensaver_starfield(Rgb565Surface &it, int cx, 
 }
 
 // ==============================================================================
-// 3. DIGITAL RAIN — Calm height-normalized Matrix phosphor cascades with pure
-//    bright white leading digit/glyph (NO enclosing circle!) & bezel-safe columns
+// 3. DIGITAL RAIN — Mysterious low-luminance Matrix phosphor cascades with
+//    sub-row continuous fractional light flow (organic glide on fixed digital grid)
+//    & 3D depth parallax (pure leading glyph, NO enclosing circle!)
 // ==============================================================================
 LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const UiFrameContext &ctx,
                                      uint32_t now_ms) {
-  frame_base(it, UiColor(1, 5, 2));
+  frame_base(it, UiColor(0, 2, 1));
   static constexpr const char kGlyphs[] = "0123456789ABCDEFZXYK7391582460";
   constexpr uint32_t kGlyphCount = sizeof(kGlyphs) - 1U;
 
@@ -501,40 +502,78 @@ LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const
   const int rows = std::max(8, SCREEN_H / cell_h + 2);
   const int x_off = (SCREEN_W - cols * cell_w) / 2 + cell_w / 2;
   const float t = static_cast<float>(now_ms) * 0.001f;
-  // Normalize crossing duration across S3/P4 screen heights (~7..12 s per screen)
+  // Normalize crossing duration across S3/P4 screen heights (~8..13 s per screen)
   const float height_norm = std::clamp<float>(static_cast<float>(rows) / 26.0f, 0.80f, 1.25f);
 
   for (int c = 0; c < cols; ++c) {
     const uint32_t h = ss_hash_u32(0xD16100U + static_cast<uint32_t>(c) * 193U);
-    const float speed = (1.85f + ss_hash_f01(h) * 2.55f) * height_norm;
-    const int tail_len = 7 + static_cast<int>((h >> 8) % 10U);
-    const int cycle = rows + tail_len + 6;
+    // Depth plane per column: deeper background columns drift slightly slower & dimmer in dark emerald mist
+    const float depth = 0.44f + 0.56f * ss_hash_f01(h ^ 0x3C3CU);
+    const float speed = (1.55f + ss_hash_f01(h) * 2.25f) * (0.72f + 0.34f * depth) * height_norm;
+    const int tail_len = 8 + static_cast<int>((h >> 8) % 10U);
+    const float tail_f = static_cast<float>(tail_len);
+    const int cycle = rows + tail_len + 7;
     const float phase = ss_hash_f01(h ^ 0x55AAU) * static_cast<float>(cycle);
-    const int head_row = static_cast<int>(std::fmod(phase + t * speed, static_cast<float>(cycle))) - 2;
+
+    // Continuous sub-row head position for organic liquid phosphor flow down the fixed character grid
+    const float head_f = std::fmod(phase + t * speed, static_cast<float>(cycle)) - 2.0f;
+    const int head_floor = static_cast<int>(std::floor(head_f));
+    const float frac = head_f - static_cast<float>(head_floor);  // 0..1 smooth progress into next row
     const int px = x_off + c * cell_w;
 
-    for (int k = 0; k < tail_len; ++k) {
-      const int r = head_row - k;
+    for (int k = -1; k <= tail_len; ++k) {
+      const int r = head_floor - k;
       if (r < 0 || r >= rows) continue;
       const int py = r * cell_h + cell_h / 2;
       const int inset = safe_margin_x_at(py, 4);
       if (px < inset || px >= SCREEN_W - inset) continue;
 
-      const uint32_t glyph_tick = (k == 0) ? (now_ms / 185U) : ((now_ms / 620U) + static_cast<uint32_t>(k));
-      const char ch = kGlyphs[ss_hash_u32(h + static_cast<uint32_t>(r) * 31U + glyph_tick * 17U) % kGlyphCount];
+      const uint32_t cell_seed = h + static_cast<uint32_t>(r) * 31U;
+      const bool is_head_zone = (k <= 0);
+      const uint32_t glyph_tick = is_head_zone
+                                      ? (now_ms / 195U)
+                                      : ((now_ms / 720U) + (cell_seed & 7U));
+      const uint32_t gh = ss_hash_u32(cell_seed + glyph_tick * 17U);
+      const char ch = kGlyphs[gh % kGlyphCount];
       char s[2] = {ch, '\0'};
 
-      if (k == 0) {
-        // Pure luminous phosphor-white leading digit — NO enclosing circle!
-        fast_print(it, px, py, font, UiColor(225, 255, 232), UiTextAlign::CENTER, s);
+      float cr_f = 0.0f;
+      float cg_f = 0.0f;
+      float cb_f = 0.0f;
+
+      if (k == -1) {
+        // Emerging leading glyph fading in smoothly with frac^2 (eliminates discrete row-snap jerk)
+        const float emerge = frac * frac;
+        if (emerge < 0.05f) continue;
+        const float lum = emerge * depth;
+        cr_f = 138.0f * lum;
+        cg_f = 202.0f * lum;
+        cb_f = 156.0f * lum;
+      } else if (k == 0) {
+        // Active head glyph smoothly cooling from pale jade-mint into mysterious Matrix emerald across frac
+        const float cool = frac;
+        const float head_w = 1.0f - cool * 0.85f;
+        cr_f = (14.0f + 132.0f * head_w) * depth;
+        cg_f = (146.0f + 60.0f * head_w) * depth;
+        cb_f = (58.0f + 106.0f * head_w) * depth;
       } else {
-        const float fade = std::clamp<float>(1.0f - static_cast<float>(k) / static_cast<float>(tail_len), 0.0f, 1.0f);
-        const float f2 = fade * fade;
-        const uint8_t cr = static_cast<uint8_t>(10.0f * f2);
-        const uint8_t cg = static_cast<uint8_t>(26.0f + 208.0f * fade);
-        const uint8_t cb = static_cast<uint8_t>(16.0f + 92.0f * f2);
-        fast_print(it, px, py, font, UiColor(cr, cg, cb), UiTextAlign::CENTER, s);
+        // Continuous fractional distance behind head -> silky frame-to-frame phosphor decay
+        const float dist = head_f - static_cast<float>(r);
+        const float norm = std::clamp<float>(1.0f - dist / tail_f, 0.0f, 1.0f);
+        const float fade = std::pow(norm, 1.55f);
+        // Subtle organic mid-tail phosphor shimmer on occasional mutating characters
+        const float pulse_shimmer = (((gh & 15U) == 0U) && norm > 0.25f) ? 1.24f : 1.0f;
+        const float lum = fade * depth * pulse_shimmer;
+        cr_f = 9.0f * lum * norm;
+        cg_f = (8.0f + 136.0f * lum);
+        cb_f = 52.0f * lum * norm + 5.0f * lum;
       }
+
+      const uint8_t cr = static_cast<uint8_t>(std::clamp<float>(cr_f, 0.0f, 220.0f));
+      const uint8_t cg = static_cast<uint8_t>(std::clamp<float>(cg_f, 0.0f, 224.0f));
+      const uint8_t cb = static_cast<uint8_t>(std::clamp<float>(cb_f, 0.0f, 200.0f));
+      if (cg < 10U) continue;
+      fast_print(it, px, py, font, UiColor(cr, cg, cb), UiTextAlign::CENTER, s);
     }
   }
 }
@@ -1073,16 +1112,54 @@ LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int
 }
 
 // ==============================================================================
-// 7. PRISM SILK — Flowing luminous iridescent silk interference ribbons (PPA field)
+// 7. PRISM SILK — Deep jewel-toned iridescent silk interference ribbons (PPA field)
+//    slowly evolving across 5 complementary 2-color palettes with filmic highlight roll-off
 // ==============================================================================
 LATTER_SS_NOINLINE void render_screensaver_prism_silk(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
-    frame_base(it, UiColor(6, 8, 18));
+    frame_base(it, UiColor(4, 5, 12));
     return;
   }
 
   const float t = static_cast<float>(now_ms) * 0.001f;
+
+  // 5 rich complementary 2-color silk duos smoothly evolving over ~3.3 min full cycle
+  struct SilkPair {
+    float ar, ag, ab;
+    float br, bg, bb;
+  };
+  static constexpr SilkPair kSilkPalettes[5] = {
+      { 28.0f, 178.0f, 224.0f,  208.0f,  56.0f, 152.0f},  // Electric Cyan + Deep Rose-Magenta
+      { 24.0f, 186.0f, 146.0f,  218.0f, 112.0f,  54.0f},  // Deep Emerald-Teal + Warm Coral-Amber
+      {124.0f,  72.0f, 228.0f,  216.0f, 168.0f,  58.0f},  // Royal Indigo-Violet + Warm Gold
+      { 36.0f, 118.0f, 226.0f,  206.0f,  92.0f, 112.0f},  // Ocean Sapphire + Copper Rose
+      {176.0f,  68.0f, 214.0f,   34.0f, 192.0f, 198.0f},  // Vivid Orchid + Arctic Aqua
+  };
+  const float pal_pos = std::fmod(t * 0.025f, 5.0f);
+  const int p0 = static_cast<int>(pal_pos) % 5;
+  const int p1 = (p0 + 1) % 5;
+  const float frac = pal_pos - std::floor(pal_pos);
+  const float blend = 0.5f - 0.5f * std::cos(frac * 3.1415926f);
+
+  const float colA_r = kSilkPalettes[p0].ar + (kSilkPalettes[p1].ar - kSilkPalettes[p0].ar) * blend;
+  const float colA_g = kSilkPalettes[p0].ag + (kSilkPalettes[p1].ag - kSilkPalettes[p0].ag) * blend;
+  const float colA_b = kSilkPalettes[p0].ab + (kSilkPalettes[p1].ab - kSilkPalettes[p0].ab) * blend;
+  const float colB_r = kSilkPalettes[p0].br + (kSilkPalettes[p1].br - kSilkPalettes[p0].br) * blend;
+  const float colB_g = kSilkPalettes[p0].bg + (kSilkPalettes[p1].bg - kSilkPalettes[p0].bg) * blend;
+  const float colB_b = kSilkPalettes[p0].bb + (kSilkPalettes[p1].bb - kSilkPalettes[p0].bb) * blend;
+
+  // Muted third iridescent harmonic (blends the 2 active hues without washing overlaps to flat white)
+  const float colM_r = (colA_r + colB_r) * 0.19f;
+  const float colM_g = (colA_g + colB_g) * 0.19f;
+  const float colM_b = (colA_b + colB_b) * 0.19f;
+
+  auto tone_silk = [](float x) noexcept -> float {
+    // Filmic Reinhard shoulder: preserves deep jewel color saturation even where ribbons cross
+    if (x <= 0.0f) return 0.0f;
+    return (x * 218.0f) / (x + 215.0f);
+  };
+
   const float *exp_lut = ss_exp_neg_lut();
   for (int gy = 0; gy < kSsFieldH; ++gy) {
     const float v = static_cast<float>(gy) / static_cast<float>(kSsFieldH - 1) * 2.0f - 1.0f;
@@ -1096,17 +1173,14 @@ LATTER_SS_NOINLINE void render_screensaver_prism_silk(Rgb565Surface &it, uint32_
       const float s2 = fast_sin(v * 5.2f - u * 2.3f - warp * 1.8f - t * 0.36f);
       const float s3 = fast_cos(u * 3.1f + v * 2.7f + warp * 1.4f + t * 0.29f);
 
-      const float f1 = ss_fast_exp_neg(exp_lut, s1 * s1 * 5.2f);
-      const float f2 = ss_fast_exp_neg(exp_lut, s2 * s2 * 6.0f);
-      const float f3 = ss_fast_exp_neg(exp_lut, s3 * s3 * 4.5f);
+      const float f1 = ss_fast_exp_neg(exp_lut, s1 * s1 * 6.2f) * 0.88f;
+      const float f2 = ss_fast_exp_neg(exp_lut, s2 * s2 * 7.0f) * 0.88f;
+      const float f3 = ss_fast_exp_neg(exp_lut, s3 * s3 * 5.4f);
 
-      // Iridescent sapphire + electric cyan + rose-magenta + warm pearl sheen
-      const float r = 6.0f + 46.0f * f1 + 216.0f * f2 + 168.0f * f3;
-      const float g = 8.0f + 194.0f * f1 + 78.0f * f2 + 154.0f * f3;
-      const float b = 18.0f + 242.0f * f1 + 214.0f * f2 + 210.0f * f3;
-      row[gx] = encode_dithered_hw_rgb565(std::min<float>(255.0f, r * 0.84f),
-                                         std::min<float>(255.0f, g * 0.84f),
-                                         std::min<float>(255.0f, b * 0.86f), gx, gy);
+      const float hr = 4.0f + colA_r * f1 + colB_r * f2 + colM_r * f3;
+      const float hg = 5.0f + colA_g * f1 + colB_g * f2 + colM_g * f3;
+      const float hb = 11.0f + colA_b * f1 + colB_b * f2 + colM_b * f3;
+      row[gx] = encode_dithered_hw_rgb565(tone_silk(hr), tone_silk(hg), tone_silk(hb), gx, gy);
     }
   }
   blit_ss_field_fullscreen(it, field, kSsFieldW, kSsFieldH);
