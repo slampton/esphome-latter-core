@@ -1326,7 +1326,7 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
 #endif
     if (x0 > x1) continue;
 
-    const int sy = std::min(src_h - 1, ((py - dst_y) * dy_fp) >> 16);
+    const int sy = std::min<int>(src_h - 1, static_cast<int>(((py - dst_y) * dy_fp) >> 16));
     const CloudTexel *src_row = src + static_cast<size_t>(sy) * static_cast<size_t>(src_w);
     const int32_t sx_step = flip_x ? -dx_fp : dx_fp;
     int32_t sx_fp = flip_x
