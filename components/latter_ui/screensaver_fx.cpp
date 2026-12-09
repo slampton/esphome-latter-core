@@ -1238,19 +1238,75 @@ LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_
   struct BokehOrb {
     float x;
     float y;
-    float r;
+    float inv_r2;
     float gain;
     float cr;
     float cg;
     float cb;
   };
-  // Only 4 large, ultra-soft, low-contrast out-of-focus bokeh pools (2 of Color A, 2 of Color B)
-  const BokehOrb orbs[4] = {
-      {0.22f + 0.03f * std::sin(t * 0.11f),       0.32f + 0.02f * std::cos(t * 0.09f), 0.34f, 0.27f, colA_r, colA_g, colA_b},
-      {0.78f + 0.03f * std::cos(t * 0.10f + 1.1f), 0.28f + 0.02f * std::sin(t * 0.08f), 0.36f, 0.26f, colB_r, colB_g, colB_b},
-      {0.72f + 0.02f * std::sin(t * 0.09f + 2.4f), 0.74f + 0.02f * std::cos(t * 0.07f), 0.32f, 0.22f, colA_r, colA_g, colA_b},
-      {0.26f + 0.02f * std::cos(t * 0.12f + 0.7f), 0.76f + 0.02f * std::sin(t * 0.09f), 0.34f, 0.23f, colB_r, colB_g, colB_b},
-  };
+  // 6 organic frosty-window streetlights (strictly 2 active hues, zero quadrant symmetry):
+  //   0..3 = varied-size ambient/streetlamp pools (large diffuse wash -> tighter distant lamp)
+  //          that slowly breathe and gently re-seed placement/size/hue over 46..74 s cycles
+  //   4..5 = slow distant passing lights drifting softly across the lower/mid street horizon
+  BokehOrb orbs[6]{};
+  static constexpr float kLampPeriod[4] = {48.0f, 59.0f, 67.0f, 74.0f};
+  static constexpr float kLampRMin[4]   = {0.32f, 0.20f, 0.16f, 0.12f};
+  static constexpr float kLampRSpan[4]  = {0.10f, 0.08f, 0.07f, 0.05f};
+  static constexpr float kLampGain[4]   = {0.22f, 0.25f, 0.26f, 0.28f};
+
+  for (int k = 0; k < 4; ++k) {
+    const float phase_off = ss_hash_f01(0xB0C400U + static_cast<uint32_t>(k) * 197U);
+    const float cyc_f = t / kLampPeriod[k] + phase_off;
+    const uint32_t cyc_id = static_cast<uint32_t>(std::floor(cyc_f));
+    const float u_c = cyc_f - std::floor(cyc_f);
+    // Smooth fade-in/out across each long cycle so lights organically evolve without snapping
+    const float env = std::sin(u_c * 3.1415926f);
+    const float smooth_env = env * env;
+
+    const uint32_t h = ss_hash_u32(0x7A3100U + static_cast<uint32_t>(k) * 997U + cyc_id * 7919U);
+    const float bx = 0.08f + 0.84f * ss_hash_f01(h ^ 0x11U) +
+                     0.025f * std::sin(t * (0.08f + 0.03f * static_cast<float>(k)) + static_cast<float>(k));
+    const float by = 0.14f + 0.72f * ss_hash_f01(h ^ 0x29U) +
+                     0.018f * std::cos(t * (0.07f + 0.02f * static_cast<float>(k)) + static_cast<float>(k) * 1.7f);
+    const float rad = kLampRMin[k] + kLampRSpan[k] * ss_hash_f01(h ^ 0x43U);
+    const float breath = 0.80f + 0.20f * std::sin(t * (0.28f + 0.09f * static_cast<float>(k)) +
+                                                  ss_hash_f01(h ^ 0x61U) * 6.283185f);
+    // Pick strictly from the 2 active mood colors (non-alternating hashed assignment)
+    const bool use_a = (k == 0) ? true : ((k == 1) ? false : ((h & 1U) == 0U));
+    orbs[k] = {
+        bx,
+        by,
+        1.0f / (rad * rad),
+        kLampGain[k] * (0.18f + 0.82f * smooth_env) * breath,
+        use_a ? colA_r : colB_r,
+        use_a ? colA_g : colB_g,
+        use_a ? colA_b : colB_b,
+    };
+  }
+
+  for (int p = 0; p < 2; ++p) {
+    const float period = (p == 0) ? 29.0f : 41.0f;
+    const float cyc_f = t / period + (p == 0 ? 0.17f : 0.63f);
+    const uint32_t cyc_id = static_cast<uint32_t>(std::floor(cyc_f));
+    const float u_c = cyc_f - std::floor(cyc_f);
+    const float env = std::sin(u_c * 3.1415926f);
+
+    const uint32_t h = ss_hash_u32(0xC52000U + static_cast<uint32_t>(p) * 613U + cyc_id * 5381U);
+    const bool go_right = ((h & 2U) == 0U);
+    const float px = go_right ? (-0.08f + 1.16f * u_c) : (1.08f - 1.16f * u_c);
+    const float py = 0.36f + 0.44f * ss_hash_f01(h ^ 0x35U);
+    const float rad = 0.11f + 0.08f * ss_hash_f01(h ^ 0x57U);
+    const bool use_a = ((h & 1U) == 0U);
+    orbs[4 + p] = {
+        px,
+        py,
+        1.0f / (rad * rad),
+        0.24f * env * env,
+        use_a ? colA_r : colB_r,
+        use_a ? colA_g : colB_g,
+        use_a ? colA_b : colB_b,
+    };
+  }
 
   const float *exp_lut = ss_exp_neg_lut();
   for (int gy = 0; gy < kSsFieldH; ++gy) {
@@ -1258,23 +1314,26 @@ LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_
     uint16_t *row = field + static_cast<size_t>(gy) * static_cast<size_t>(kSsFieldW);
     for (int gx = 0; gx < kSsFieldW; ++gx) {
       const float u = static_cast<float>(gx) / static_cast<float>(kSsFieldW - 1);
-      float r = 5.0f + 6.0f * (1.0f - v);
-      float g = 8.0f + 7.0f * (1.0f - v);
-      float b = 14.0f + 10.0f * (1.0f - v);
-      for (int k = 0; k < 4; ++k) {
+      // Subtle static frosty-glass diffusion micro-grain
+      const float frost = (ss_hash_f01(static_cast<uint32_t>(gx) * 73U + static_cast<uint32_t>(gy) * 197U) - 0.5f) * 4.5f;
+      float r = 5.0f + 5.5f * (1.0f - v) + frost * 0.6f;
+      float g = 8.0f + 6.5f * (1.0f - v) + frost * 0.8f;
+      float b = 14.0f + 9.5f * (1.0f - v) + frost;
+      for (int k = 0; k < 6; ++k) {
+        if (orbs[k].gain <= 0.01f) continue;
         const float dx = u - orbs[k].x;
         const float dy = v - orbs[k].y;
-        const float d2 = (dx * dx + dy * dy) / (orbs[k].r * orbs[k].r);
-        if (d2 < 2.6f) {
-          const float w = ss_fast_exp_neg(exp_lut, d2 * 1.55f) * orbs[k].gain;
+        const float d2 = (dx * dx + dy * dy) * orbs[k].inv_r2;
+        if (d2 < 2.8f) {
+          const float w = ss_fast_exp_neg(exp_lut, d2 * 1.48f) * orbs[k].gain;
           r += orbs[k].cr * w;
           g += orbs[k].cg * w;
           b += orbs[k].cb * w;
         }
       }
-      row[gx] = encode_dithered_hw_rgb565(std::min<float>(255.0f, r),
-                                         std::min<float>(255.0f, g),
-                                         std::min<float>(255.0f, b), gx, gy);
+      row[gx] = encode_dithered_hw_rgb565(std::clamp<float>(r, 0.0f, 255.0f),
+                                         std::clamp<float>(g, 0.0f, 255.0f),
+                                         std::clamp<float>(b, 0.0f, 255.0f), gx, gy);
     }
   }
   blit_ss_field_fullscreen(it, field, kSsFieldW, kSsFieldH);
