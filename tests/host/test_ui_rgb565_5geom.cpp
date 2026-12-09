@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "../../components/latter_ui/weather_sky_internal.h"
 
 namespace latter_test {
 
@@ -3322,6 +3323,44 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
       if (r > 110 && g > 110 && b > 110) ++bright_star_px;
     }
     LATTER_CHECK(bright_star_px >= 12 && bright_star_px <= 160);
+  }
+
+  // 3c. Annular 4x4 Bayer-dithered lunar halo: skips opaque Moon interior, fades smoothly with zero outer ring
+  {
+    const int hero_r = std::min<int>(80, SCREEN_MIN_DIM / 4);
+    const int halo_reach = std::min<int>(std::max<int>(18, (hero_r * 16) / 10),
+                                         std::max<int>(44, (SCREEN_MIN_DIM * 12) / 100));
+    fix.fill(0U);
+    frame_base_begin();
+    render_lunar_halo(fix.surf, fix.ctx.cx, fix.ctx.cy, hero_r, false);
+    // Opaque disc interior must remain untouched by annular halo skip
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(fix.ctx.cy) * SCREEN_W + static_cast<size_t>(fix.ctx.cx)] == 0U);
+    auto block_rgb = [&](int bx, int by, int &sum_r, int &sum_g, int &sum_b) {
+      sum_r = 0; sum_g = 0; sum_b = 0;
+      for (int oy = 0; oy < 4; ++oy) {
+        for (int ox = 0; ox < 4; ++ox) {
+          int r = 0, g = 0, b = 0;
+          decode_px(fix.pixels[static_cast<size_t>(by + oy) * SCREEN_W + static_cast<size_t>(bx + ox)], r, g, b);
+          sum_r += r; sum_g += g; sum_b += b;
+        }
+      }
+    };
+    int nr = 0, ng = 0, nb = 0, mr = 0, mg = 0, mb = 0, or_ = 0, og = 0, ob = 0;
+    block_rgb(fix.ctx.cx + hero_r + 2, fix.ctx.cy - 2, nr, ng, nb);
+    block_rgb(fix.ctx.cx + hero_r + halo_reach / 2, fix.ctx.cy - 2, mr, mg, mb);
+    block_rgb(fix.ctx.cx + hero_r + halo_reach + 4, fix.ctx.cy - 2, or_, og, ob);
+    LATTER_CHECK(nb > nr && nb >= 16 * 24);
+    LATTER_CHECK((nr + ng + nb) > (mr + mg + mb) && (mr + mg + mb) > 0);
+    LATTER_CHECK((or_ + og + ob) == 0);
+
+    // Clip-band sentinel preservation outside [band_y0, band_y1]
+    fix.fill(kSentinel);
+    frame_base_begin();
+    set_clip_y_band(band_y0, band_y1);
+    render_lunar_halo(fix.surf, fix.ctx.cx, fix.ctx.cy, hero_r, false);
+    reset_clip_y_band();
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CX)] == kSentinel);
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_H - 1) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] == kSentinel);
   }
 
   // 4. Live Weather Clock Face renders unified Day gold (kChromeDayGold) & Night Ice Blue (kChromeNightBlue)

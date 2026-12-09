@@ -543,62 +543,124 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
                                           int moon_r, bool is_fog_mist) {
   if (moon_r <= 0) return;
   uint16_t *fb = active_frame_buf16();
-  const int r_halo = std::max(moon_r + 6, static_cast<int>(static_cast<float>(moon_r) * (is_fog_mist ? 3.6f : 3.0f)));
-  const float inv_r_halo = 1.0f / static_cast<float>(r_halo);
-  const float ring_r = static_cast<float>(moon_r) * 1.95f;
-  const float ring_hw = std::max(1.5f, static_cast<float>(moon_r) * 0.085f);
-  const float inv_ring_hw = 1.0f / ring_hw;
-  static constexpr int kSkyInset = LATTER_ROUND_DISPLAY ? 5 : 0;
 
-  const UiColor c_inner(224, 238, 255);
-  const UiColor c_mid(164, 198, 244);
-  const UiColor c_outer(130, 170, 226);
-  const UiColor c_ring(186, 214, 252);
+  // Keep sky Moons at ~2.6x corona while capping large Weather -> Moon hero halos to a refined limb aura
+  const int raw_reach = std::max<int>(18, (moon_r * (is_fog_mist ? 22 : 16)) / 10);
+  const int max_reach = std::max<int>(44, (SCREEN_MIN_DIM * (is_fog_mist ? 16 : 12)) / 100);
+  const int halo_reach = std::min<int>(raw_reach, max_reach);
+  const int r_halo = moon_r + halo_reach;
+  // Tuck 2 px under the antialiased lunar limb and skip the opaque disc interior completely
+  const int r_in = std::max<int>(0, moon_r - 2);
+  const int r_in2 = r_in * r_in;
+  const int r_out2 = r_halo * r_halo;
+  const uint32_t span_d2 = std::max<uint32_t>(1U, static_cast<uint32_t>(r_out2 - r_in2));
+  const uint32_t inv_span_q20 = static_cast<uint32_t>((127ULL << 20) / span_d2);
 
-  const int y_lo = std::max(clip_y0(), moon_cy - r_halo);
-  const int y_hi = std::min(clip_y1(), moon_cy + r_halo);
+  // 128-entry squared-distance LUT (512 B stack): single continuous C-infinity falloff, zero float in pixel loop
+  struct LunarHaloLut {
+    uint8_t r5;
+    uint8_t g6;
+    uint8_t b5;
+    uint8_t a_q8;
+  };
+  LunarHaloLut lut[128];
+  const UiColor c_inner(214, 234, 255);
+  const UiColor c_outer(132, 174, 232);
+  const float peak_a = is_fog_mist ? 108.0f : 78.0f;
+  const float r_in2_f = static_cast<float>(r_in2);
+  const float span_d2_f = static_cast<float>(span_d2);
+  const float moon_r_f = static_cast<float>(moon_r);
+  const float inv_reach_f = 1.0f / static_cast<float>(std::max<int>(1, halo_reach));
+  for (int i = 0; i < 127; ++i) {
+    const float d2_f = r_in2_f + (static_cast<float>(i) * (1.0f / 127.0f)) * span_d2_f;
+    const float dist_f = std::sqrt(d2_f);
+    const float u = std::clamp((dist_f - moon_r_f) * inv_reach_f, 0.0f, 1.0f);
+    const float g = std::exp(-u * u * 4.2f) * (1.0f - u);
+    const UiColor mc = map_panel_color(lerp_color(c_outer, c_inner, g));
+    lut[i] = {
+        static_cast<uint8_t>(mc.r >> 3),
+        static_cast<uint8_t>(mc.g >> 2),
+        static_cast<uint8_t>(mc.b >> 3),
+        static_cast<uint8_t>(std::clamp<int>(static_cast<int>(peak_a * g + 0.5f), 0, 255)),
+    };
+  }
+  lut[127] = {0U, 0U, 0U, 0U};
+
+  // 4x4 ordered Bayer thresholds (0..240 in Q8) applied directly to RGB565 blend channels to eliminate rings
+  static constexpr uint8_t kBayer4x4_q8[16] = {
+        0U, 128U,  32U, 160U,
+      192U,  64U, 224U,  96U,
+       48U, 176U,  16U, 144U,
+      240U, 112U, 208U,  80U,
+  };
+
+  const int y_lo = std::max<int>(clip_y0(), moon_cy - r_halo);
+  const int y_hi = std::min<int>(clip_y1(), moon_cy + r_halo);
   for (int py = y_lo; py <= y_hi; ++py) {
     const int dy = py - moon_cy;
     const int hw = chord_half_span_int(r_halo, dy);
+    int row_x0 = std::max<int>(0, moon_cx - hw);
+    int row_x1 = std::min<int>(SCREEN_W - 1, moon_cx + hw);
+#if LATTER_ROUND_DISPLAY
+    const int b_hw = circle_half_span(py, 5);
+    if (b_hw <= 0) continue;
+    row_x0 = std::max<int>(row_x0, SCREEN_CX - b_hw);
+    row_x1 = std::min<int>(row_x1, SCREEN_CX + b_hw);
+#endif
+    if (row_x0 > row_x1) continue;
+
     const int dy2 = dy * dy;
-    const int x_lo = std::max(0, moon_cx - hw);
-    const int x_hi = std::min(SCREEN_W - 1, moon_cx + hw);
-    for (int px = x_lo; px <= x_hi; ++px) {
-      if (!is_inside_bezel(px, py, kSkyInset)) continue;
-      const int dx = px - moon_cx;
-      const float dist = fast_sqrtf_lunar(static_cast<float>(dx * dx + dy2));
-      const float u = dist * inv_r_halo;
-      if (u >= 1.0f) continue;
+    const int by_idx = (py & 3) << 2;
+    uint16_t *dst_row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W)) : nullptr;
 
-      UiColor col = c_outer;
-      float alpha_f = 0.0f;
-      if (u < 0.34f) {
-        const float t = u * (1.0f / 0.34f);
-        col = lerp_color(c_inner, c_mid, t);
-        alpha_f = (is_fog_mist ? 114.0f : 108.0f) + (42.0f - (is_fog_mist ? 114.0f : 108.0f)) * t;
+    auto draw_span = [&](int sx0, int sx1) {
+      if (sx0 > sx1) return;
+      if (dst_row != nullptr) {
+        for (int px = sx0; px <= sx1; ++px) {
+          const int dx = px - moon_cx;
+          const int d2 = dx * dx + dy2;
+          if (d2 >= r_out2) continue;
+          const uint32_t li = (d2 <= r_in2)
+              ? 0U
+              : std::min<uint32_t>(127U, (static_cast<uint32_t>(d2 - r_in2) * inv_span_q20) >> 20);
+          const LunarHaloLut e = lut[li];
+          if (e.a_q8 == 0U) continue;
+          const uint16_t dst = decode_hw_rgb565_raw(dst_row[px]);
+          const int dr = (dst >> 11) & 0x1F;
+          const int dg = (dst >> 5) & 0x3F;
+          const int db = dst & 0x1F;
+          const int a = static_cast<int>(e.a_q8);
+          const int inv = 256 - a;
+          const int dth = static_cast<int>(kBayer4x4_q8[by_idx | (px & 3)]);
+          const int r5 = (static_cast<int>(e.r5) * a + dr * inv + dth) >> 8;
+          const int g6 = (static_cast<int>(e.g6) * a + dg * inv + dth) >> 8;
+          const int b5 = (static_cast<int>(e.b5) * a + db * inv + dth) >> 8;
+          dst_row[px] = encode_hw_rgb565_raw(static_cast<uint16_t>((r5 << 11) | (g6 << 5) | b5));
+        }
       } else {
-        const float t = (u - 0.34f) * (1.0f / 0.66f);
-        const float omt = 1.0f - t;
-        col = lerp_color(c_mid, c_outer, t);
-        alpha_f = 42.0f * omt * omt;
-      }
-
-      if (!is_fog_mist) {
-        const float rd = std::fabs(dist - ring_r) * inv_ring_hw;
-        if (rd < 1.0f) {
-          const float rw = (1.0f - rd) * (1.0f - rd);
-          const float ra = 20.0f * rw;
-          if (ra > alpha_f) {
-            col = c_ring;
-            alpha_f = ra;
-          } else {
-            alpha_f = std::min(255.0f, alpha_f + ra * 0.65f);
-          }
+        for (int px = sx0; px <= sx1; ++px) {
+          const int dx = px - moon_cx;
+          const int d2 = dx * dx + dy2;
+          if (d2 >= r_out2) continue;
+          const uint32_t li = (d2 <= r_in2)
+              ? 0U
+              : std::min<uint32_t>(127U, (static_cast<uint32_t>(d2 - r_in2) * inv_span_q20) >> 20);
+          const LunarHaloLut e = lut[li];
+          if (e.a_q8 == 0U) continue;
+          const UiColor col(static_cast<uint8_t>((e.r5 << 3) | (e.r5 >> 2)),
+                            static_cast<uint8_t>((e.g6 << 2) | (e.g6 >> 4)),
+                            static_cast<uint8_t>((e.b5 << 3) | (e.b5 >> 2)));
+          blend_sky_pixel_q8(it, nullptr, px, py, col, static_cast<int>(e.a_q8));
         }
       }
+    };
 
-      const int a_q8 = static_cast<int>(alpha_f);
-      if (a_q8 > 1) blend_sky_pixel_q8(it, fb, px, py, col, a_q8);
+    if (std::abs(dy) < r_in) {
+      const int in_hw = chord_half_span_int(r_in, dy);
+      draw_span(row_x0, std::min<int>(row_x1, moon_cx - in_hw));
+      draw_span(std::max<int>(row_x0, moon_cx + in_hw), row_x1);
+    } else {
+      draw_span(row_x0, row_x1);
     }
   }
 }
