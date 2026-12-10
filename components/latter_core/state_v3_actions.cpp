@@ -362,8 +362,8 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
     const size_t rec_cnt = v3_split_fields(slots_blob, recs, (max_slots < 16U) ? max_slots : 16U, '\x1e');
     for (size_t i = 0; i < rec_cnt && valid_cnt < max_slots; ++i) {
       if (recs[i].empty()) continue;
-      std::string_view cols[10];
-      const size_t col_cnt = v3_split_fields(recs[i], cols, 10, '\x1f');
+      std::string_view cols[13];
+      const size_t col_cnt = v3_split_fields(recs[i], cols, 13, '\x1f');
       if (col_cnt < 2U) continue;
       const std::string_view name = cols[0];
       const std::string_view id = cols[1];
@@ -378,6 +378,12 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
       const uint32_t color_rgb = has_color ? parsed_rgb : 0U;
       const int raw_kelvin = (col_cnt >= 9U) ? v3_parse_int(cols[8], 0) : 0;
       const int kelvin = (raw_kelvin > 0) ? raw_kelvin : 0;
+      const uint16_t caps = static_cast<uint16_t>(
+          (col_cnt >= 10U) ? std::clamp(v3_parse_int(cols[9], 0), 0, 65535) : 0);
+      const uint16_t min_kelvin = static_cast<uint16_t>(
+          (col_cnt >= 11U) ? std::clamp(v3_parse_int(cols[10], 0), 0, 65535) : 0);
+      const uint16_t max_kelvin = static_cast<uint16_t>(
+          (col_cnt >= 12U) ? std::clamp(v3_parse_int(cols[11], 0), 0, 65535) : 0);
 
       BrowseSlotItem &dst = out_slots[valid_cnt];
       if (dst.active != active) {
@@ -404,6 +410,18 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
         dst.kelvin = kelvin;
         changed = true;
       }
+      if (dst.caps != caps) {
+        dst.caps = caps;
+        changed = true;
+      }
+      if (dst.min_kelvin != min_kelvin) {
+        dst.min_kelvin = min_kelvin;
+        changed = true;
+      }
+      if (dst.max_kelvin != max_kelvin) {
+        dst.max_kelvin = max_kelvin;
+        changed = true;
+      }
       if (dst.name != name) {
         dst.name.assign(name);
         changed = true;
@@ -426,7 +444,8 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
   for (size_t i = valid_cnt; i < max_slots; ++i) {
     BrowseSlotItem &dst = out_slots[i];
     if (dst.active || dst.level != -1 || dst.is_current || dst.has_color || dst.color_rgb != 0U ||
-        dst.kelvin != 0 || !dst.name.empty() || !dst.id.empty() || !dst.type.empty() ||
+        dst.kelvin != 0 || dst.caps != 0U || dst.min_kelvin != 0U || dst.max_kelvin != 0U ||
+        !dst.name.empty() || !dst.id.empty() || !dst.type.empty() ||
         !dst.queue_item_id.empty()) {
       dst = BrowseSlotItem{};
       changed = true;

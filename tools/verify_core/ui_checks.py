@@ -71,6 +71,7 @@ RETIRED_UI_TOKENS: Final[tuple[str, ...]] = (
     "MusicDrilldown::SETTINGS",
     "MUSIC_ROW_MORE_BASE",
     "remote_mode_bar_win_start",
+    "LIGHT_ORB_BTN",
 )
 RETIRED_SCALE_CALL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<!\.)\bscale_(?:x|y|s|w|min|min_f)(?:_for)?\s*\("
@@ -441,6 +442,8 @@ def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None
         "s_num": r"raw\s*=\s*\(eff_ppi\s*\*\s*eff_vs\s*\*\s*(\d+)\s*\+",
         "s_bias": r"raw\s*=\s*\(eff_ppi\s*\*\s*eff_vs\s*\*\s*\d+\s*\+\s*(\d+)\)\s*/",
         "s_den": r"raw\s*=\s*\(eff_ppi\s*\*\s*eff_vs\s*\*\s*\d+\s*\+\s*\d+\)\s*/\s*(\d+);",
+        "vp_bias": r"vp_floor\s*=\s*\(is_stationary\s*&&\s*min_dim\s*>\s*0\)\s*\?\s*\(\(min_dim\s*\*\s*1000\s*\+\s*(\d+)\)\s*/",
+        "vp_den": r"vp_floor\s*=\s*\(is_stationary\s*&&\s*min_dim\s*>\s*0\)\s*\?\s*\(\(min_dim\s*\*\s*1000\s*\+\s*\d+\)\s*/\s*(\d+)\)",
         "micro_dp": r"raw_micro\s*=\s*dp_px_for\((\d+),\s*s\);",
         "micro_mm_num": r"floor_micro\s*=\s*\((\d+)\s*\*\s*eff_ppi\s*\+",
         "micro_mm_bias": r"floor_micro\s*=\s*\(\d+\s*\*\s*eff_ppi\s*\+\s*(\d+)\)\s*/",
@@ -506,7 +509,9 @@ def _eval_cpp_auto_font_sizes(
     eff_ppi = ppi if ppi > 50 else 266
     eff_vs = max(75, min(200, view_scale_pct)) if view_scale_pct > 0 else (145 if is_stationary else 100)
     s_min = c["s_min_stat"] if (is_stationary or eff_vs >= 120) else c["s_min_hand"]
-    s = max(s_min, (eff_ppi * eff_vs * c["s_num"] + c["s_bias"]) // c["s_den"])
+    min_dim = min(eff_w, eff_h)
+    vp_floor = (min_dim * 1000 + c["vp_bias"]) // c["vp_den"] if is_stationary else 0
+    s = max(s_min, vp_floor, (eff_ppi * eff_vs * c["s_num"] + c["s_bias"]) // c["s_den"])
 
     def _dp(v: int) -> int:
         return (v * s + 500) // 1000

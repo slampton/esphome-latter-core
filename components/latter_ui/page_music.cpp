@@ -106,10 +106,9 @@ struct MusicModeBarIconCtx {
 inline void draw_music_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, int ir,
                                  UiColor fg_c, bool sh, void *user_ctx) {
   const auto *mc = static_cast<const MusicModeBarIconCtx *>(user_ctx);
-  const bool wide = (mc != nullptr) && mc->wide;
   const bool muted = (mc != nullptr) && mc->muted;
   const int mdi_sz = std::max(16, 2 * ir);
-  switch (music_view_for_mode_bar_slot(g_idx, wide ? 5 : 4)) {
+  switch (music_view_for_mode_bar_slot(g_idx, 4)) {
     case MusicView::NOW_PLAYING:
       ui::draw_icon_play_pause(it, bx, by, ir, fg_c, sh);
       break;
@@ -118,9 +117,6 @@ inline void draw_music_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, i
       break;
     case MusicView::TRACK:
       render_mdi_icon(it, "mdi:playlist-play", bx, by, mdi_sz, fg_c, sh);
-      break;
-    case MusicView::SPEAKERS:
-      render_mdi_icon(it, "mdi:speaker-multiple", bx, by, mdi_sz, fg_c, sh);
       break;
     case MusicView::AUDIO:
     default:
@@ -561,7 +557,8 @@ void render_music_info_view(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   const MusicInfoGeom g = compute_music_info_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
   render_page_header(it, ctx.cx, "TRACK INFO", ctx.font_small);
   const int vp_top = g.vp_top;
   const int vp_bot = ly.back_y - dp_px(24);
@@ -601,6 +598,16 @@ void render_music_info_view(Rgb565Surface &it, const UiFrameContext &ctx) {
                                : ((i <= 2) ? ctx.theme_secondary
                                            : mix_color_q8(ctx.col_white, ctx.col_slate, 72));
     ui::shadow_print(it, ctx.cx, dy, ctx.font_small, c, TextAlign::CENTER, fit_l.c_str(), true);
+  }
+
+  if (max_scroll > 0) {
+    const int sb_h = std::max(36, vp_bot - vp_top - dp_px(16));
+    const int sb_y0 = vp_top + dp_px(8);
+    const int sb_x = ctx.cx + std::min(ly.max_content_w(), safe_span((vp_top + vp_bot) / 2, 12)) / 2 - dp_px(4);
+    const int thumb_h = std::max(dp_px(18), (sb_h * std::max(40, vp_bot - vp_top)) / std::max(1, lc * lh));
+    const int thumb_y = sb_y0 + ((sb_h - thumb_h) * rs.music.info_scroll_px) / max_scroll;
+    fill_round_rect_aa(it, sb_x, sb_y0, std::max(3, dp_px(3)), sb_h, 1.5f, kChromeTrack);
+    fill_round_rect_aa(it, sb_x, thumb_y, std::max(3, dp_px(3)), thumb_h, 1.5f, ctx.theme_secondary);
   }
 
   render_back_button(it, ctx.cx, ctx.font_small, ly.back_y);
@@ -809,8 +816,16 @@ void render_music_track_root_view(Rgb565Surface &it, const UiFrameContext &ctx) 
       "mdi:information",
       "mdi:script-text",
   };
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/true, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  const int row_gap = std::clamp(dp_px(6), 4, 10);
+  const int row_h = std::clamp((cb.height() - 3 * row_gap) / 4, std::max(36, dp_px(38)), ly.list_h);
+  const int block_h = 4 * row_h + 3 * row_gap;
+  const int y0 = cb.top + std::max(0, (cb.height() - block_h) / 2);
+  const int top_cy = y0 + row_h / 2;
+  const int bot_cy = y0 + 3 * (row_h + row_gap) + row_h / 2;
+  const int row_w = ui::compute_uniform_stack_w(top_cy, bot_cy, row_h, ly.list_card_w, 14);
   for (int i = 0; i < 4; ++i) {
-    ui::list_row(it, ctx.cx, ly.peer_list_row_y(i), ly.list_card_w, ly.list_h,
+    ui::list_row(it, ctx.cx, y0 + i * (row_h + row_gap) + row_h / 2, row_w, row_h,
                  labels[i], nullptr,
                  ui::chrome_card_bg_off(), ui::chrome_card_brd_off(),
                  ctx.col_white, ctx.col_slate, ctx.font_small,
@@ -881,8 +896,8 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
 
     render_page_header(it, ctx.cx, "SPEAKERS", ctx.font_small);
     const int content_top = ly.hdr_y + dp_px(24);
-    const int content_bot = ly.mode_bar_zone_top() - dp_px(8);
-    const int vis_rows = std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
+    const int content_bot = ly.back_y - dp_px(22);
+    const int vis_rows = std::clamp(ly.list_rows, 3, kMaxListSlots);
     const int pg = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
     const int tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC);
     const bool has_pips = (pg > 1) || (pg < tot);
@@ -904,10 +919,9 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
                          ctx.font_small, ctx.col_slate);
     }
     if (has_pips) {
-      render_vertical_page_pips(it, pg > 1, pg < tot, ctx.col_bg, ctx.theme_primary,
-                                ly.mode_bar_zone_top());
+      render_vertical_page_pips(it, pg > 1, pg < tot, ctx.col_bg, ctx.theme_primary);
     }
-    render_music_stadium_mode_bar(it, ctx);
+    render_back_button(it, ctx.cx, ctx.font_small, ly.back_y);
     return;
   }
 
@@ -918,8 +932,10 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int sy0 = ly.hdr_y + dp_px(22);
     const int strip_cy = sy0 + strip_h / 2;
     const int strip_span = ly.band_safe_span(strip_cy, strip_h, dp_px(12));
-    const int strip_w = std::clamp(std::min(ly.max_content_w(380), strip_span), 180, SCREEN_W - 24);
     const int gap = std::max(4, dp_px(5));
+    const int min_strip_w = 3 * min_hit + 2 * gap;
+    const int strip_w = std::min(std::max(ly.list_card_w, min_strip_w),
+                                 std::min(ly.max_content_w(), std::max(160, strip_span)));
     const int pw = (strip_w - 2 * gap) / 3;
     const int sx0 = ctx.cx - strip_w / 2;
 
@@ -999,9 +1015,11 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int start_i = (cat_pg - 1) * per_pg;
     const int page_cnt = std::min(per_pg, kLibCatCount - start_i);
 
+    const int bounce_y = edge_bounce().offset_px(
+        PageId::MUSIC, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
     for (int local_i = 0; local_i < page_cnt; ++local_i) {
       const int cat_idx = start_i + local_i;
-      ui::list_row(it, ctx.cx, ly.peer_list_row_y(local_i), ly.list_card_w, ly.list_h,
+      ui::list_row(it, ctx.cx, ly.peer_list_row_y(local_i) + bounce_y, ly.list_card_w, ly.list_h,
                    kCatLabels[cat_idx], nullptr,
                    ui::chrome_card_bg_off(), ui::chrome_card_brd_off(),
                    ctx.col_white, ctx.col_slate, ctx.font_small,
@@ -1204,6 +1222,11 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx) {
       fill_round_rect_aa(it, g.prog_x0, g.prog_y, fill_w, g.prog_h, cap_r,
                          ctx.theme_primary, ctx.theme_secondary);
     }
+    if (dur_sec > 0.5f) {
+      const float dot_r = std::max(3.2f, static_cast<float>(g.prog_h) * 0.95f);
+      const float dot_x = static_cast<float>(std::clamp(g.prog_x0 + fill_w, g.prog_x0 + 2, g.prog_x0 + g.prog_w - 2));
+      ui::draw_aa_disc(it, dot_x, static_cast<float>(g.prog_y) + cap_r, dot_r, ctx.col_white, 245);
+    }
 
     char el_buf[16], du_buf[16];
     format_mmss((!trk.title.empty() || live_pos_sec > 0.5f) ? static_cast<int>(live_pos_sec) : 0,
@@ -1213,6 +1236,36 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx) {
                      TextAlign::CENTER_LEFT, el_buf);
     ui::shadow_print(it, g.prog_x0 + g.prog_w, g.time_y, ctx.font_small, ctx.col_slate,
                      TextAlign::CENTER_RIGHT, du_buf);
+
+    // Subtle status indicators centered between elapsed and duration when Shuffle/Repeat/Favorite are active
+    const char *st_icons[3]{};
+    UiColor st_cols[3]{};
+    int st_cnt = 0;
+    if (ms.shuffle) {
+      st_icons[st_cnt] = "mdi:shuffle-variant";
+      st_cols[st_cnt] = ctx.theme_primary;
+      ++st_cnt;
+    }
+    if (ms.repeat_mode != static_cast<uint8_t>(MusicRepeatMode::OFF)) {
+      st_icons[st_cnt] = (ms.repeat_mode == static_cast<uint8_t>(MusicRepeatMode::ONE))
+                             ? "mdi:repeat-once"
+                             : "mdi:repeat";
+      st_cols[st_cnt] = ctx.theme_primary;
+      ++st_cnt;
+    }
+    if (ms.favorite) {
+      st_icons[st_cnt] = "mdi:heart";
+      st_cols[st_cnt] = ctx.col_red;
+      ++st_cnt;
+    }
+    if (st_cnt > 0 && g.prog_w >= dp_px(160)) {
+      const int st_sz = std::clamp(dp_px(13), 12, 20);
+      const int st_sp = st_sz + dp_px(6);
+      const int st_x0 = ctx.cx - ((st_cnt - 1) * st_sp) / 2;
+      for (int si = 0; si < st_cnt; ++si) {
+        render_mdi_icon(it, st_icons[si], st_x0 + si * st_sp, g.time_y, st_sz, st_cols[si], true);
+      }
+    }
   }
 
   if (show_controls) {
@@ -1261,7 +1314,7 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   register_volume_control_hits(
       frame_hits(), g,
       VolumeControlWidgetIds{
-          WidgetId::NONE,
+          WidgetId::MUSIC_SPEAKER_PICKER_BTN,
           WidgetId::MUSIC_VOL_SLIDER,
           WidgetId::MUSIC_VOL_UP_STEP,
           WidgetId::MUSIC_VOL_DOWN_STEP,
@@ -1271,7 +1324,7 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int scale_m = layout().base.scale_milli;
   const int pct_w = std::min(g.hdr_max_w, dp_px_for(190, scale_m));
   const int pct_x0 = g.cx - pct_w / 2;
-  const int pct_y0 = std::max(0, g.hdr_pct_y - dp_px_for(14, scale_m));
+  const int pct_y0 = std::max(g.hdr_title_y + dp_px_for(12, scale_m), g.hdr_pct_y - dp_px_for(14, scale_m));
   const int pct_h = std::max(0, std::min(dp_px_for(28, scale_m), (g.slider_y0 - 1) - pct_y0));
   const int sl_rx0 = g.slider_x0 - 2;
   const int sl_ry0 = g.slider_y0 - 2;
@@ -1320,17 +1373,22 @@ void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
 
     const int spk_ic = std::clamp(dp_px(16), 14, 24);
     const int ic_gap = dp_px(6);
-    const int name_max_w = std::max(40, g.hdr_max_w - spk_ic - ic_gap - dp_px(8));
+    const int chev_gap = dp_px(6);
+    int chev_w = 0, cxo = 0, cb = 0, cth = 0;
+    if (ctx.font_small != nullptr) ctx.font_small->measure(">", &chev_w, &cxo, &cb, &cth);
+    const int name_max_w = std::max(40, g.spk_hdr_w - spk_ic - ic_gap - chev_gap - chev_w - dp_px(8));
     const std::string spk_fit = fit_text_to_width_font(trk.speaker_name, name_max_w, ctx.font_small);
     int tw = 0, txo = 0, tb = 0, th = 0;
     if (ctx.font_small != nullptr) ctx.font_small->measure(spk_fit.c_str(), &tw, &txo, &tb, &th);
-    const int tot_w = spk_ic + ic_gap + tw;
+    const int tot_w = spk_ic + ic_gap + tw + chev_gap + chev_w;
     const int sx0 = g.cx - tot_w / 2;
     const UiColor hdr_ic_c = ms.is_local ? ctx.col_slate : ctx.theme_secondary;
     render_mdi_icon(it, ms.is_local ? "mdi:speaker" : "mdi:speaker-wireless",
                     sx0 + spk_ic / 2, g.hdr_title_y, spk_ic, hdr_ic_c, true);
     ui::shadow_print(it, sx0 + spk_ic + ic_gap, g.hdr_title_y, ctx.font_small, ctx.col_white,
                      TextAlign::CENTER_LEFT, spk_fit.c_str(), true);
+    ui::shadow_print(it, sx0 + spk_ic + ic_gap + tw + chev_gap, g.hdr_title_y, ctx.font_small,
+                     ctx.theme_secondary, TextAlign::CENTER_LEFT, ">", true);
   }
 
   const int step_v = std::clamp(ctx.vol_step_pct, 1, 25);

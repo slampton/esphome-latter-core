@@ -112,7 +112,7 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
   const int reply_cnt = parse_doorbell_reply_phrases(area_ctx_state().doorbell_reply_phrases, replies);
   const bool can_unlock = (cam != nullptr) && cam->has_unlock();
   const int total_rows = reply_cnt + (can_unlock ? 1 : 0);
-  constexpr int per_pg = 5;
+  const int per_pg = camera_quick_reply_per_page();
   const int total_pages = std::max(1, (total_rows + per_pg - 1) / per_pg);
   rs.cameras.quick_reply_page = std::clamp(rs.cameras.quick_reply_page, 0, total_pages - 1);
   const int start_i = rs.cameras.quick_reply_page * per_pg;
@@ -120,19 +120,20 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
   const int bounce_y = edge_bounce().offset_px(PageId::CAMERAS, GestureAxisLock::Vertical,
                                                ctx.now_ms, LATTER_PANEL_PPI);
 
-  // D-072: Standard slot5_* list geometry (list_card_w x slot5_h, slot5_stride)
+  // Adaptive list geometry (4 rows on 360x360R, 5 rows on Pocket/Mobile/Desk+)
+  const int row_h = (per_pg < 5) ? ly.list_h : ly.slot5_h;
   for (int slot = 0; slot < vis_cnt; ++slot) {
     const int idx = start_i + slot;
-    const int y = ly.slot5_y(slot) + bounce_y;
+    const int y = ly.list_row_y(slot) + bounce_y;
     if (idx < reply_cnt) {
-      ui::list_row(it, ctx.cx, y, ly.list_card_w, ly.slot5_h, replies[static_cast<size_t>(idx)].c_str(), nullptr,
+      ui::list_row(it, ctx.cx, y, ly.list_card_w, row_h, replies[static_cast<size_t>(idx)].c_str(), nullptr,
                    ui::chrome_card_bg_off(), ui::chrome_card_brd_on(),
                    ctx.col_white, ctx.col_slate, ctx.font_small,
                    static_cast<uint16_t>(WidgetId::CAM_REPLY_BASE + slot),
                    kHitTap | kHitFocusSlot, static_cast<int16_t>(idx));
     } else if (can_unlock) {
       const char *lbl = cam->unlock_is_lock() ? "Unlock Door" : "Open Garage";
-      ui::list_row(it, ctx.cx, y, ly.list_card_w, ly.slot5_h, lbl, nullptr,
+      ui::list_row(it, ctx.cx, y, ly.list_card_w, row_h, lbl, nullptr,
                    ui::chrome_card_bg_on(), ctx.col_gold,
                    ctx.col_white, ctx.col_slate, ctx.font_small,
                    WidgetId::CAM_UNLOCK_BTN, kHitTap | kHitFocusSlot, 0);
@@ -151,8 +152,14 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                              const CameraRecord *cams, int cam_count, int pinned_idx) {
   auto &rs = runtime_state();
   const auto &ly = layout();
+  const int total_pages = std::max(1, (cam_count + 3) / 4);
+  rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pages - 1);
+  const int page_start = rs.cameras.grid_page * 4;
+  const int vis_cnt = std::min(4, std::max(0, cam_count - page_start));
+
   CameraGridGeom g = compute_camera_grid_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, total_pages > 1);
   const int bounce_y = edge_bounce().offset_px(PageId::CAMERAS, GestureAxisLock::Vertical,
                                                ctx.now_ms, LATTER_PANEL_PPI);
   if (bounce_y != 0) {
@@ -167,17 +174,13 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
   fill_black_around_rect(it, g.frame, ctx.col_black);
 
-  const int total_pages = std::max(1, (cam_count + 3) / 4);
-  rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pages - 1);
-  const int page_start = rs.cameras.grid_page * 4;
-  const int vis_cnt = std::min(4, std::max(0, cam_count - page_start));
-
-  // Header + optional pagination arrows when > 4 cameras (zero glass behind title text)
+  // Header + optional pagination arrows when > 4 cameras (adaptive curved-chord pager)
   if (total_pages > 1) {
-    char hdr_buf[24];
-    std::snprintf(hdr_buf, sizeof(hdr_buf), "CAMERAS %d/%d", rs.cameras.grid_page + 1, total_pages);
-    ui::header_pager_bar(it, ctx.cx, ly.hdr_y, hdr_buf, ctx.font_small, ctx.col_white, true,
-                         WidgetId::CAM_GRID_PREV_BTN, WidgetId::CAM_GRID_NEXT_BTN);
+    char badge[20];
+    std::snprintf(badge, sizeof(badge), "%d / %d", rs.cameras.grid_page + 1, total_pages);
+    ui::header_pager_bar(it, ctx.cx, ly.hdr_y, "CAMERAS", ctx.font_small, ctx.col_white, true,
+                         WidgetId::CAM_GRID_PREV_BTN, WidgetId::CAM_GRID_NEXT_BTN, -1, 1,
+                         true, true, badge);
   } else {
     render_page_header(it, ctx.cx, "CAMERAS", ctx.font_small);
   }
@@ -228,9 +231,10 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     const auto &tr = g.tiles[q];
     const int lbl_h = std::max(18, dp_px(20));
     const int lbl_y0 = tr.y1() - lbl_h + 1;
-    fill_rect_row_major(it, tr.x0 + 1, lbl_y0, std::max(1, tr.w - 2), lbl_h - 1, kChromeCaptionBg);
+    fill_round_rect_glass(it, tr.x0 + 1, lbl_y0, std::max(1, tr.w - 2), lbl_h - 1,
+                          0.0f, kChromeCaptionBg, 184, 168);
     const std::string fit_name = fit_text_to_width_font(cams[cam_idx].name, std::max(32, tr.w - 10), ctx.font_micro);
-    fast_print(it, tr.cx(), lbl_y0 + lbl_h / 2, ctx.font_micro, ctx.col_white, TextAlign::CENTER, fit_name.c_str());
+    ui::shadow_print(it, tr.cx(), lbl_y0 + lbl_h / 2, ctx.font_micro, ctx.col_white, TextAlign::CENTER, fit_name.c_str());
 
     frame_hits().add_rect(tr.x0, tr.y0, tr.w, tr.h,
                           static_cast<uint16_t>(WidgetId::CAM_GRID_TILE_BASE + q),
@@ -315,16 +319,16 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   // D-048 / D-070 / D-097: Bare shadowed camera title + [‹]/[›] on Single when > 1 camera (locked on Pinned).
   const bool show_pager = !is_pinned_tab && (cam_count > 1);
   const std::string title_raw = (cam != nullptr) ? cam->name : std::string("Camera");
-  ui::header_pager_bar(it, ctx.cx, ly.hdr_y, title_raw, ctx.font_small, ctx.col_white,
-                       show_pager, WidgetId::CAM_PREV_BTN, WidgetId::CAM_NEXT_BTN);
+  const int pager_bot = ui::header_pager_bar(it, ctx.cx, ly.hdr_y, title_raw, ctx.font_small, ctx.col_white,
+                                             show_pager, WidgetId::CAM_PREV_BTN, WidgetId::CAM_NEXT_BTN);
 
-  // Portrait-only 90° rotate pill (Framing Fit/Fill lives exclusively in Settings so Single & Carousel match)
-  int top_hud_bot = show_pager ? (ly.hdr_y + ly.min_hit_px() / 2 + 1) : 0;
+  // Portrait-only 90° rotate pill (cleared strictly below header_pager_bar 7mm hit halo)
+  int top_hud_bot = show_pager ? (pager_bot + 1) : 0;
   if (SCREEN_H > SCREEN_W) {
-    const int sub_y = ly.sub_hdr_y + dp_px(10);
     const int rot_h = std::max(34, dp_px(36));
     const int rot_w = std::max(68, dp_px(76));
     const int rot_pad = std::max(0, (ly.min_hit_px() - rot_h + 1) / 2);
+    const int sub_y = std::max(ly.sub_hdr_y + dp_px(10), pager_bot + rot_h / 2 + rot_pad + dp_px(4));
     top_hud_bot = std::max(top_hud_bot, sub_y + rot_h / 2 + rot_pad + 1);
     ui::action_pill_centered(it, ctx.cx, rot_w, sub_y, rot_h,
                              rs.cameras.landscape_mode ? ctx.theme_primary : ui::chrome_card_brd_on(),
@@ -347,7 +351,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
         act ? "Mute" : "Listen", WidgetId::CAM_LISTEN_BTN,
         act ? ctx.col_green : ui::chrome_card_brd_on(),
         act ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
-        ctx.col_white, 0, nullptr};
+        ctx.col_white, 0, act ? "mdi:volume-off" : "mdi:volume-high"};
   }
   if (can_talk) {
     const bool act = cam_intercom_ptt_active();
@@ -355,17 +359,18 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
         act ? "Stop" : "Talk", WidgetId::CAM_PTT_BTN,
         act ? ctx.col_red : ctx.theme_primary,
         act ? ui::chrome_danger_bg() : ui::chrome_card_bg_on(),
-        ctx.col_white, 0, nullptr};
+        ctx.col_white, 0, act ? "mdi:microphone-off" : "mdi:microphone"};
   }
   if (can_reply && btn_cnt < 4) {
     btns[btn_cnt++] = {"Reply", WidgetId::CAM_REPLY_MENU_BTN,
                        ui::chrome_card_brd_on(), ui::chrome_card_bg_off(),
-                       ctx.col_white, 0, nullptr};
+                       ctx.col_white, 0, "mdi:message-reply-text"};
   }
   if (can_unlock && btn_cnt < 4) {
     btns[btn_cnt++] = {
         cam->unlock_is_lock() ? "Unlock" : "Open", WidgetId::CAM_UNLOCK_BTN,
-        ctx.col_gold, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr};
+        ctx.col_gold, ui::chrome_card_bg_on(), ctx.col_white, 0,
+        cam->unlock_is_lock() ? "mdi:lock-open" : "mdi:garage-open"};
   }
 
   const bool show_mode_bar = (cam_count > 1);
@@ -385,8 +390,27 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   if (btn_cnt > 0) {
     const int row_max_w = std::min({ly.max_content_w(380), dp_px(376),
                                     ly.safe_span(act_y, dp_px(14))});
-    ui::action_pill_row(it, act_y, act_h, row_max_w,
-                        dp_px(104), dp_px(8), btns, btn_cnt, ctx.font_small, dp_px(12));
+    if (btn_cnt == 4 && row_max_w < btn_cnt * dp_px(76)) {
+      // Narrow-screen icon-only 4-pill fallback so labels never crush to ellipsis
+      const int gap = std::max(4, dp_px(6));
+      const int pw = std::max(ly.min_hit_px(), (row_max_w - 3 * gap) / 4);
+      const int tot_w = 4 * pw + 3 * gap;
+      const int rx0 = ctx.cx - tot_w / 2;
+      const int ic_sz = std::clamp(dp_px(20), 16, act_h - 10);
+      for (int b = 0; b < 4; ++b) {
+        const int bx = rx0 + b * (pw + gap);
+        render_card_box(it, bx, act_y - act_h / 2, pw, act_h, btns[b].bg_c, btns[b].border_c, act_h / 2);
+        if (btns[b].leading_mdi != nullptr) {
+          render_mdi_icon(it, btns[b].leading_mdi, bx + pw / 2, act_y, ic_sz, btns[b].text_c, true);
+        }
+        frame_hits().add_rect(bx, act_y - act_h / 2, pw, act_h, btns[b].widget_id,
+                              kHitTap | kHitFocusSlot, btns[b].param, act_pad);
+      }
+    } else {
+      for (int b = 0; b < btn_cnt; ++b) btns[b].leading_mdi = nullptr;
+      ui::action_pill_row(it, act_y, act_h, row_max_w,
+                          dp_px(104), dp_px(8), btns, btn_cnt, ctx.font_small, dp_px(12));
+    }
   }
 
   if (!rs.intercom.cam_intercom_status.empty() &&
@@ -503,7 +527,8 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                            WidgetId::CAM_CAROUSEL_PAUSE_BTN, kHitTap | kHitFocusSlot);
   if (car_cnt > 1) {
     const int btn_r = ctrl_h / 2;
-    const int gap = dp_px(12);
+    const int btn_hit_r = std::max(btn_r, (ly.min_hit_px() + 1) / 2);
+    const int gap = std::max(dp_px(12), (btn_hit_r - btn_r) + dp_px(6));
     ui::icon_circle_button(it, ctx.cx - pause_w / 2 - gap - btn_r, ctrl_y, btn_r,
                            ui::chrome_card_bg_off(), ui::chrome_card_brd_on(), ctx.col_white,
                            draw_cam_chev_left, nullptr, WidgetId::CAM_PREV_BTN);

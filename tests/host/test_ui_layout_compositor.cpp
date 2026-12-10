@@ -1544,9 +1544,9 @@ void test_clean_sheet_scaling_9geom() {
       if (idx == 6) {
         LATTER_CHECK(af.date == 29 && af.time == 91);
       } else if (idx == 7) {
-        LATTER_CHECK(af.date == 33 && af.time == 112);
+        LATTER_CHECK(af.date == 36 && af.time == 112);
       } else if (idx == 8) {
-        LATTER_CHECK(af.date == 44 && af.time == 150);
+        LATTER_CHECK(af.date == 48 && af.time == 150);
       }
     }
   }
@@ -2442,7 +2442,7 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
     LATTER_CHECK(dp.cy + dp.r_out + dp.outer_pad <= dp.mode_bar_top);
     LATTER_CHECK(dp.mode_bar_top <= ly.app_dock_y - ly.dock_hit_r);
     LATTER_CHECK(dp.r_out > dp.r_in && dp.r_in >= 34 && dp.ok_r >= 26);
-    LATTER_CHECK(dp.show_header == (p.w == 320 && p.h == 480));
+    LATTER_CHECK(dp.show_header);
     if (dp.show_header) {
       LATTER_CHECK(dp.hdr_y > 0 && dp.hdr_y < dp.cy - dp.r_out - dp.outer_pad);
     }

@@ -395,7 +395,8 @@ void render_vertical_page_pips(Rgb565Surface &it, bool show_up, bool show_down,
   const auto ly = layout();
   int mask_x = 0, chev_x = 0, hit_x0 = 0, hit_w = 0, min_hit_h = 0;
   compute_vertical_page_pips_x(SCREEN_W, LATTER_ROUND_DISPLAY != 0, LATTER_PANEL_PPI,
-                               mask_x, chev_x, hit_x0, hit_w, min_hit_h);
+                               mask_x, chev_x, hit_x0, hit_w, min_hit_h,
+                               LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, SCREEN_H);
   const bool above_bar = (bottom_limit_y < SCREEN_H - dp_px(40));
   const int vp_top = ly.hdr_y + dp_px(30);
   const int vp_bot = std::min(bottom_limit_y, above_bar ? bottom_limit_y : (ly.back_y - dp_px(20)));
@@ -441,6 +442,7 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
   const int win_start_idx = (explicit_win_start >= 0)
                                 ? explicit_win_start
                                 : ((active_vis_idx >= 0) ? (active_global_idx - active_vis_idx) : 0);
+  mode_bar_anim().sync_page(latter_core::runtime_state().nav.gui_page, win_start_idx, active_global_idx);
   const float anim_start = mode_bar_anim().step_window(win_start_idx, eff_now);
   const float anim_active = mode_bar_anim().step_active(active_global_idx, eff_now);
 
@@ -505,7 +507,9 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
     fast_line(it, lx - ch_s / 2 + 1, by, lx + ch_s / 2 + 1, by + ch_s, theme_primary);
     const int lw = left_cx - dr;
     if (lw >= 8) {
-      frame_hits().add_rect(0, by - dr - dp_px(12), lw,
+      const int hit_x0 = LATTER_ROUND_DISPLAY ? std::max(0, lx - dr / 2 - dp_px(6)) : 0;
+      const int hit_w = std::max(8, (left_cx - dr) - hit_x0);
+      frame_hits().add_rect(hit_x0, by - dr - dp_px(12), hit_w,
                             2 * (dr + dp_px(12)), WidgetId::MODE_BAR_LEFT, kHitTap | kHitFocusSlot);
     }
   }
@@ -517,7 +521,9 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
     fast_line(it, rx + ch_s / 2 - 1, by, rx - ch_s / 2 - 1, by + ch_s, theme_primary);
     const int rx0 = right_cx + dr + 1;
     if (SCREEN_W - rx0 >= 8) {
-      frame_hits().add_rect(rx0, by - dr - dp_px(12), SCREEN_W - rx0,
+      const int max_rx1 = LATTER_ROUND_DISPLAY ? std::min(SCREEN_W, rx + dr / 2 + dp_px(6)) : SCREEN_W;
+      const int hit_w = std::max(8, max_rx1 - rx0);
+      frame_hits().add_rect(rx0, by - dr - dp_px(12), hit_w,
                             2 * (dr + dp_px(12)), WidgetId::MODE_BAR_RIGHT, kHitTap | kHitFocusSlot);
     }
   }
@@ -534,13 +540,17 @@ void render_progress_arc_r224(Rgb565Surface &it, int cx, int cy, float prog, UiC
   if (prog > 1.0f) prog = 1.0f;
   (void)cx;
   (void)cy;
-  const int bar_y = 6;
-  const int bar_x0 = std::max(36, bezel_x_inset_for(bar_y, SCREEN_W, SCREEN_H, LATTER_CORNER_R, false, 10));
+  const int bar_h = std::clamp(dp_px(5), 4, 8);
+  const int bar_y = std::max(5, dp_px(6));
+  const int bar_x0 = std::max(dp_px(32), bezel_x_inset_for(bar_y, SCREEN_W, SCREEN_H, LATTER_CORNER_R, false, dp_px(10)));
   const int bar_w = std::max(32, SCREEN_W - 2 * bar_x0);
   const int fill_w = static_cast<int>(prog * static_cast<float>(bar_w));
-  fill_rect_row_major(it, bar_x0, bar_y, bar_w, 4, kChromeTrack);
-  if (fill_w > 0) {
-    fill_rect_row_major(it, bar_x0, bar_y, fill_w, 4, col);
+  const float bar_r = 0.5f * static_cast<float>(bar_h);
+  fill_round_rect_aa(it, bar_x0, bar_y, bar_w, bar_h, bar_r, kChromeTrack);
+  if (fill_w >= bar_h) {
+    fill_round_rect_aa(it, bar_x0, bar_y, fill_w, bar_h, bar_r, col);
+  } else if (fill_w > 0) {
+    fill_round_rect_aa(it, bar_x0, bar_y, std::min(bar_w, bar_h), bar_h, bar_r, col);
   }
   return;
 #else
@@ -755,32 +765,75 @@ void mode_bar(Rgb565Surface &it, int cx,
   }
 }
 
-void header_pager_bar(Rgb565Surface &it, int cx, int cy,
-                      const std::string &title, UiFontView font,
-                      UiColor col_white, bool show_arrows,
-                      uint16_t prev_wid, uint16_t next_wid,
-                      int16_t prev_param, int16_t next_param,
-                      bool prev_enabled, bool next_enabled) {
-  if (font == nullptr) return;
+int header_pager_bar(Rgb565Surface &it, int cx, int cy,
+                     const std::string &title, UiFontView font,
+                     UiColor col_white, bool show_arrows,
+                     uint16_t prev_wid, uint16_t next_wid,
+                     int16_t prev_param, int16_t next_param,
+                     bool prev_enabled, bool next_enabled,
+                     const char *page_badge) {
+  if (font == nullptr) return cy;
   const auto &ly = layout();
+  const int font_hh = std::max(10, font.get_height() / 2);
   if (!show_arrows) {
     const int max_w = std::min(ly.max_content_w(), std::max(80, ly.safe_span(cy, dp_px(16))));
     const std::string fit = fit_text_to_width_font(title, max_w, font);
     shadow_print(it, cx, cy, font, col_white, UiTextAlign::CENTER, fit.c_str());
-    return;
+    return cy + font_hh;
   }
 
   const int btn_r = std::max(14, dp_px(17));
-  const int safe_w = std::min(ly.max_content_w(), ly.band_safe_span(cy, 2 * btn_r, dp_px(14)));
-  const int span_w = std::min(safe_w, dp_px(300));
+  const int top_span = std::min(ly.max_content_w(), ly.band_safe_span(cy, 2 * btn_r, dp_px(14)));
+  const int min_r = (ly.min_hit_px() + 1) / 2;
+  const int hit_pad = std::max(dp_px(6), min_r - btn_r);
+  const int ir = dock_icon_r(btn_r);
+
+  // Adaptive curved-chord header pager (D-108 Q12): on narrow/curved top chords where the
+  // title span between pager arrows would be < 180 dp (Pocket/Wrist/Mini), render the full
+  // uppercase title cleanly at cy and move [‹] badge [›] down to sub_hdr_y (+100 px chord).
+  const int single_line_title_span = top_span - 4 * btn_r - dp_px(24);
+  const bool use_two_row = (ly.is_round || ly.spec.corner_r >= dp_px(48)) &&
+                           (single_line_title_span < dp_px(180));
+  if (use_two_row) {
+    const int title_w = std::min(ly.max_content_w(), std::max(80, ly.safe_span(cy, dp_px(14))));
+    const std::string fit = fit_text_to_width_font(title, title_w, font);
+    shadow_print(it, cx, cy, font, col_white, UiTextAlign::CENTER, fit.c_str());
+
+    const int sub_y = std::max(ly.sub_hdr_y + dp_px(6), cy + font_hh + btn_r + dp_px(6));
+    const int sub_safe = std::min(ly.max_content_w(), ly.band_safe_span(sub_y, 2 * btn_r, dp_px(14)));
+    const int span_w = std::min(sub_safe, dp_px(210));
+    const int lx = cx - span_w / 2 + btn_r;
+    const int rx = cx + span_w / 2 - btn_r;
+
+    render_glass_circle(it, lx, sub_y, btn_r, chrome_card_bg_off(),
+                        prev_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
+    draw_icon_chevron(it, lx, sub_y, ir, false,
+                      prev_enabled ? col_white : kChromePipInactive, prev_enabled);
+    if (prev_enabled && prev_wid != WidgetId::NONE) {
+      frame_hits().add_circle(lx, sub_y, btn_r, prev_wid,
+                              kHitTap | kHitFocusSlot | kHitFocusCircle, prev_param, hit_pad);
+    }
+
+    render_glass_circle(it, rx, sub_y, btn_r, chrome_card_bg_off(),
+                        next_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
+    draw_icon_chevron(it, rx, sub_y, ir, true,
+                      next_enabled ? col_white : kChromePipInactive, next_enabled);
+    if (next_enabled && next_wid != WidgetId::NONE) {
+      frame_hits().add_circle(rx, sub_y, btn_r, next_wid,
+                              kHitTap | kHitFocusSlot | kHitFocusCircle, next_param, hit_pad);
+    }
+
+    if (page_badge != nullptr && page_badge[0] != '\0') {
+      shadow_print(it, cx, sub_y, font, kChromeMuted, UiTextAlign::CENTER, page_badge);
+    }
+    return sub_y + std::max(btn_r, min_r);
+  }
+
+  const int span_w = std::min(top_span, dp_px(300));
   const int lx = cx - span_w / 2 + btn_r;
   const int rx = cx + span_w / 2 - btn_r;
   const int gap = dp_px(10);
   const int title_max_w = std::max(48, (rx - btn_r) - (lx + btn_r) - 2 * gap);
-
-  const int min_r = (ly.min_hit_px() + 1) / 2;
-  const int hit_pad = std::max(dp_px(6), min_r - btn_r);
-  const int ir = dock_icon_r(btn_r);
 
   render_glass_circle(it, lx, cy, btn_r, chrome_card_bg_off(),
                       prev_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
@@ -802,6 +855,7 @@ void header_pager_bar(Rgb565Surface &it, int cx, int cy,
 
   const std::string fit = fit_text_to_width_font(title, title_max_w, font);
   shadow_print(it, cx, cy, font, col_white, UiTextAlign::CENTER, fit.c_str());
+  return cy + std::max(font_hh, std::max(btn_r, min_r));
 }
 
 // ==============================================================================
@@ -953,6 +1007,11 @@ void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r, float thick,
   if (min_x > max_x) return;
 
   const float theta = std::clamp(prog, 0.0f, 1.0f) * (2.0f * PI_F);
+  float sin_t = 0.0f, cos_t = 1.0f;
+  fast_sincos(theta, sin_t, cos_t);
+  const float ux = sin_t;
+  const float uy = -cos_t;
+  const bool past_half = (prog >= 0.5f);
   const float r_out = r + half_t + 0.75f;
   const float r_in = std::max<float>(0.0f, r - half_t - 0.75f);
   const float r_out2 = r_out * r_out;
@@ -961,12 +1020,13 @@ void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r, float thick,
   auto scan_arc_span = [&](int py, float dy, float dy2, int sx0, int sx1) {
     for (int px = sx0; px <= sx1; ++px) {
       const float dx = (static_cast<float>(px) + 0.5f) - cx;
+      const bool in_sweep = (dx >= 0.0f)
+                                ? (past_half || ((dx * uy - dy * ux) >= 0.0f))
+                                : (past_half && ((dx * uy - dy * ux) >= 0.0f));
+      if (!in_sweep) continue;
       const float dist = std::sqrt(dx * dx + dy2);
       const float cov = half_t + 0.5f - std::fabs(dist - r);
       if (cov > 0.0f) {
-        float ang = std::atan2(dx, -dy);
-        if (ang < 0.0f) ang += 2.0f * PI_F;
-        if (ang > theta) continue;
         const int a = (cov >= 1.0f) ? alpha_max
                                     : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
         fast_pixel_blend(it, px, py, col, a);
@@ -991,6 +1051,110 @@ void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r, float thick,
       if (right_start <= rx1) scan_arc_span(py, dy, dy2, right_start, rx1);
     } else {
       scan_arc_span(py, dy, dy2, lx0, rx1);
+    }
+  }
+}
+
+void draw_aa_solar_arc(Rgb565Surface &it, float cx, float cy, float r,
+                       float prog, float thick_trav, float thick_rem,
+                       UiColor col_trav, UiColor col_rem, UiColor col_glow,
+                       bool draw_horizon_glow) {
+  if (!(r > 8.0f) || std::isnan(cx) || std::isnan(cy)) return;
+  const float p = std::clamp(prog, 0.0f, 1.0f);
+  // Upper-hemisphere solar arc: left (East, angle pi) -> zenith (pi/2) -> right (West, 0).
+  const float split_ang = PI_F * (1.0f - p);
+  float sin_s = 0.0f, cos_s = 1.0f;
+  fast_sincos(split_ang, sin_s, cos_s);
+  const float sx = cos_s;   // ray from center to sun position
+  const float sy = -sin_s;  // screen Y is down
+
+  const float max_t = std::max(thick_trav, thick_rem) + std::max(2.0f, dp_f(2.5f));
+  const float half_max = 0.5f * max_t;
+  const int min_y = std::max(clip_y0(), static_cast<int>(std::floor(cy - r - half_max - 1.5f)));
+  const int max_y = std::min(clip_y1(), static_cast<int>(std::ceil(cy + 1.0f)));
+  const int min_x = std::max(0, static_cast<int>(std::floor(cx - r - half_max - 1.5f)));
+  const int max_x = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(cx + r + half_max + 1.5f)));
+  if (min_y > max_y || min_x > max_x) return;
+
+  // Pass 1: Subtle warm golden horizon glow fade inside the traversed portion of the dome.
+  if (draw_horizon_glow && p > 0.01f) {
+    const float r_glow = std::max(2.0f, r - 0.5f * thick_trav);
+    const float r_glow2 = r_glow * r_glow;
+    const float inv_r = 1.0f / std::max(1.0f, r_glow);
+    for (int py = min_y; py <= max_y; ++py) {
+      const float dy = (static_cast<float>(py) + 0.5f) - cy;
+      if (dy > 0.0f) continue;
+      const float dy2 = dy * dy;
+      if (dy2 >= r_glow2) continue;
+      const float x_span = std::sqrt(r_glow2 - dy2);
+      const int gx0 = std::max(min_x, static_cast<int>(std::floor(cx - x_span)));
+      const int gx1 = std::min(max_x, static_cast<int>(std::ceil(cx + x_span)));
+      const float horiz_k = 1.0f - std::clamp((-dy) * inv_r, 0.0f, 1.0f);
+      const int base_a = static_cast<int>(horiz_k * horiz_k * 44.0f + 6.0f);
+      for (int px = gx0; px <= gx1; ++px) {
+        const float dx = (static_cast<float>(px) + 0.5f) - cx;
+        // Traversed region (East..Sun on upper hemisphere): (sx * dy - sy * dx) <= 0.
+        if ((p < 0.999f) && ((sx * dy - sy * dx) > 0.0f)) continue;
+        fast_pixel_blend(it, px, py, col_glow, base_a);
+      }
+    }
+  }
+
+  // Pass 2: Shadow casing + dual-state AA arc (thick glowing gold traversed, dashed silver remaining).
+  const float r_out = r + half_max + 0.75f;
+  const float r_in = std::max(0.0f, r - half_max - 0.75f);
+  const float r_out2 = r_out * r_out;
+  const float r_in2 = r_in * r_in;
+  const float half_trav = 0.5f * thick_trav;
+  const float half_rem = 0.5f * thick_rem;
+  const float casing_pad = std::max(1.25f, dp_f(1.5f));
+  const float dash_period_px = std::max(10.0f, dp_f(12.0f));
+
+  auto scan_solar_span = [&](int py, float dy, float dy2, int sx0, int sx1) {
+    for (int px = sx0; px <= sx1; ++px) {
+      const float dx = (static_cast<float>(px) + 0.5f) - cx;
+      const float dist = std::sqrt(dx * dx + dy2);
+      const float radial = std::fabs(dist - r);
+      const bool is_trav = (p >= 0.999f) || ((p > 0.001f) && ((sx * dy - sy * dx) <= 0.0f));
+      if (!is_trav) {
+        // Crisp dashed pattern along arc length using fast chord approximation (no atan2).
+        const float chord_u = std::acos(std::clamp(dx / std::max(1.0f, dist), -1.0f, 1.0f)) * r;
+        const float phase = std::fmod(chord_u, dash_period_px);
+        if (phase > dash_period_px * 0.56f) continue;
+      }
+      const float ht = is_trav ? half_trav : half_rem;
+      const float cov_case = (ht + casing_pad) + 0.5f - radial;
+      if (cov_case <= 0.0f) continue;
+      const float cov_core = ht + 0.5f - radial;
+      if (cov_core > 0.0f) {
+        const int a_core = (cov_core >= 1.0f) ? (is_trav ? 255 : 220)
+                                              : static_cast<int>(cov_core * (is_trav ? 255.0f : 220.0f));
+        fast_pixel_blend(it, px, py, is_trav ? col_trav : col_rem, a_core);
+      } else {
+        const int a_case = static_cast<int>(std::clamp(cov_case, 0.0f, 1.0f) * 168.0f);
+        if (a_case > 0) fast_pixel_blend(it, px, py, kChromeShadow, a_case);
+      }
+    }
+  };
+
+  for (int py = min_y; py <= max_y; ++py) {
+    const float dy = (static_cast<float>(py) + 0.5f) - cy;
+    if (dy > 0.5f) continue;
+    const float dy2 = dy * dy;
+    if (dy2 >= r_out2) continue;
+    const float x_out = std::sqrt(r_out2 - dy2);
+    const int lx0 = std::max(min_x, static_cast<int>(std::floor(cx - x_out - 0.5f)));
+    const int rx1 = std::min(max_x, static_cast<int>(std::ceil(cx + x_out - 0.5f)));
+    if (lx0 > rx1) continue;
+    if (r_in > 0.0f && dy2 < r_in2) {
+      const float x_in = std::sqrt(r_in2 - dy2);
+      const int lx1 = std::min(rx1, static_cast<int>(std::ceil(cx - x_in - 0.5f)));
+      const int rx0 = std::max(lx0, static_cast<int>(std::floor(cx + x_in - 0.5f)));
+      if (lx0 <= lx1) scan_solar_span(py, dy, dy2, lx0, lx1);
+      const int right_start = std::max(lx1 + 1, rx0);
+      if (right_start <= rx1) scan_solar_span(py, dy, dy2, right_start, rx1);
+    } else {
+      scan_solar_span(py, dy, dy2, lx0, rx1);
     }
   }
 }

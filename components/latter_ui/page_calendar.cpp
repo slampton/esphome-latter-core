@@ -376,7 +376,7 @@ void render_calendar_add_step2(Rgb565Surface &it, const UiFrameContext &ctx,
   const int row_h = ly.slot5_h;
   const int btn_r = row_h / 2;
   const int stack_w = ui::compute_uniform_stack_w(
-      ly.slot5_y(0), ly.slot5_y(2), row_h, std::min(ly.list_card_w, ly.max_content_w()), dp_px(14));
+      ly.slot5_y(0), ly.slot5_y(2), row_h, std::min(ly.list_card_w, ly.max_content_w(420)), dp_px(12));
 
   {
     const int ym = ly.slot5_y(0);
@@ -587,11 +587,17 @@ void render_calendar_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx, int 
   ui::mode_bar(it, ctx.cx, 4, active_sub, 0, ctx.theme_primary, ctx.col_white, draw_calendar_mode_icon, nullptr);
 }
 
-struct CalSubheaderGeom { int sub_y{0}; int content_top{0}; int content_bot{0}; };
+struct CalSubheaderGeom {
+  int sub_y{0};
+  int content_top{0};
+  int content_bot{0};
+  int nav_right_x1{0};
+};
 
 CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameContext &ctx,
                                            const char *page_title, const char *period_label,
-                                           bool period_is_away_from_today) {
+                                           bool period_is_away_from_today,
+                                           bool reserve_right_add = false) {
   const auto &rs = runtime_state();
   const auto &ly = layout();
   const int cx = ctx.cx;
@@ -609,14 +615,15 @@ CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameConte
   const int sub_y = ly.cal_sub_y();
   const int btn_r = ly.cal_nav_btn_r();
   const int btn_d = 2 * btn_r + 1;
-  const int safe_w = ly.band_safe_span(sub_y, btn_d, dp_px(14));
-  const int bar_w = std::min(safe_w, ly.cal_wide_layout() ? ly.area_card3_w : dp_px(348));
+  const int hit_pad = std::max(4, (ly.min_hit_px() - btn_d + 1) / 2);
+  const int add_reserve = reserve_right_add ? (4 * (btn_r + hit_pad) + 2 * hit_pad + dp_px(16)) : 0;
+  const int safe_w = std::max(dp_px(160), ly.band_safe_span(sub_y, btn_d, dp_px(14)) - add_reserve);
+  const int bar_w = std::min(safe_w, ly.cal_wide_layout() ? std::min(ly.area_card3_w, dp_px(440)) : dp_px(348));
   const int bar_x0 = cx - bar_w / 2;
   const int bar_x1 = bar_x0 + bar_w;
 
   const int prev_cx = bar_x0 + btn_r;
   const int next_cx = bar_x1 - btn_r;
-  const int hit_pad = std::max(4, (ly.min_hit_px() - btn_d) / 2);
 
   ui::icon_circle_button(it, prev_cx, sub_y, btn_r, kChromeGlassTint, kChromeCardBrdOn,
                          ctx.col_white, draw_cal_chevron_left, nullptr,
@@ -644,8 +651,9 @@ CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameConte
 
   CalSubheaderGeom g{};
   g.sub_y = sub_y;
-  g.content_top = sub_y + btn_r + dp_px(10);
+  g.content_top = sub_y + std::max(btn_r + hit_pad, btn_r + dp_px(8)) + dp_px(4);
   g.content_bot = ly.mode_bar_zone_top() - dp_px(8);
+  g.nav_right_x1 = next_cx + btn_r + hit_pad;
   return g;
 }
 
@@ -741,10 +749,11 @@ void render_event_list_cards(Rgb565Surface &it, const UiFrameContext &ctx,
 
     const int title_y = cy_row - std::max(dp_px(9), card_h / 5);
     const int meta_y  = cy_row + std::max(dp_px(10), card_h / 4);
+    const UiFontView title_font = (ly.frame.w_dp >= 420 && card_h >= dp_px(58)) ? ctx.font_btn_bold : ctx.font_small;
 
     const std::string fit_title = fit_text_to_width_font(
-        ev.title, std::max(dp_px(40), (right_x - text_x) - badge_w), ctx.font_small);
-    ui::shadow_print(it, text_x, title_y, ctx.font_small, ctx.col_white, TextAlign::CENTER_LEFT, fit_title.c_str());
+        ev.title, std::max(dp_px(40), (right_x - text_x) - badge_w), title_font);
+    ui::shadow_print(it, text_x, title_y, title_font, ctx.col_white, TextAlign::CENTER_LEFT, fit_title.c_str());
 
     if (badge_buf[0] != '\0') {
       const UiColor b_col = (live_now || spans_today) ? ctx.theme_primary : ctx.theme_secondary;
@@ -871,8 +880,10 @@ void render_week_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                   kCalShortMonths[std::clamp(em - 1, 0, 11)], ed);
   }
 
-  const auto geom = render_calendar_subheader(it, ctx, "WEEK VIEW", period_buf, week_start != today_week);
   const auto &ly = layout();
+  const bool top_right_add = can_add && ly.cal_wide_layout();
+  const auto geom = render_calendar_subheader(it, ctx, "WEEK VIEW", period_buf,
+                                              week_start != today_week, top_right_add);
 
   if (ly.cal_wide_layout()) {
     (void)now_min;
@@ -938,8 +949,10 @@ void render_week_tab(Rgb565Surface &it, const UiFrameContext &ctx,
         const auto &ev = store.events[day_idxs[c]];
         const int cy_top = chip_top_start + c * (chip_h + chip_gap);
         const UiColor acc = event_accent_color(ctx, ev.cal_idx, sources, source_cnt);
-        fill_rect_row_major(it, col_x + dp_px(5), cy_top, col_w - dp_px(10), chip_h, kChromeCardBgOn);
-        fill_rect_row_major(it, col_x + dp_px(5), cy_top, std::max(3, dp_px(4)), chip_h, acc);
+        fill_round_rect_aa(it, col_x + dp_px(5), cy_top, col_w - dp_px(10), chip_h,
+                           dp_f(4.0f), kChromeCardBgOn, kChromeCardBgOn);
+        fill_round_rect_aa(it, col_x + dp_px(5), cy_top, std::max(3, dp_px(4)), chip_h,
+                           dp_f(2.0f), acc, acc);
 
         char t_short[12];
         if (ev.all_day != 0U) {
@@ -1044,7 +1057,7 @@ void render_month_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                       DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs,
                       int32_t today_ymd, const CalendarWindowStore &store,
                       const CalendarSourceMeta *sources, int source_cnt,
-                      const CalendarAddFabGeom *fab) {
+                      bool can_add, const CalendarAddFabGeom *fab) {
   int sel_y = 2026, sel_m = 1, sel_d = 1, tod_y = 2026, tod_m = 1, tod_d = 1;
   (void)split_ymd(rs.cal.selected_ymd, sel_y, sel_m, sel_d);
   (void)split_ymd(today_ymd, tod_y, tod_m, tod_d);
@@ -1052,9 +1065,11 @@ void render_month_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   char period_buf[36];
   std::snprintf(period_buf, sizeof(period_buf), "%s %d",
                 kFullMonths[std::clamp(sel_m - 1, 0, 11)], sel_y);
-  const auto geom = render_calendar_subheader(it, ctx, "MONTH VIEW", period_buf, (sel_y != tod_y) || (sel_m != tod_m));
   const auto &ly = layout();
   const bool wide_cal = ly.cal_wide_layout();
+  const bool top_right_add = can_add && wide_cal;
+  const auto geom = render_calendar_subheader(it, ctx, "MONTH VIEW", period_buf,
+                                              (sel_y != tod_y) || (sel_m != tod_m), top_right_add);
 
   const bool monday_first = (prefs.calendar_week_start == 1U);
   const int32_t grid_start = start_of_week_ymd(make_ymd(sel_y, sel_m, 1), monday_first);
@@ -1069,7 +1084,7 @@ void render_month_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
   const int safe_top = ly.safe_span(wd_y, dp_px(14));
   const int safe_bot = ly.safe_span(grid_top + 6 * row_h - 2, dp_px(16));
-  const int grid_w = std::min({safe_top, safe_bot, wide_cal ? ly.max_content_w(460) : ly.max_content_w(356)});
+  const int grid_w = std::min({safe_top, safe_bot, wide_cal ? ly.max_content_w(920) : ly.max_content_w(356)});
   const int col_w = std::max(24, grid_w / 7);
   const int eff_grid_w = col_w * 7;
   const int grid_x0 = ctx.cx - eff_grid_w / 2;
@@ -1086,13 +1101,14 @@ void render_month_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::shadow_print(it, cx_c, wd_y, hdr_font, ctx.theme_secondary, TextAlign::CENTER, lbl);
   }
 
-  const int ring_r = std::max(dp_px(9), std::min(col_w, row_h) / 2 - dp_px(wide_cal ? 6 : 3));
+  const int raw_ring_r = std::min(col_w, row_h) / 2 - dp_px(wide_cal ? 6 : 3);
+  const int max_ring_for_dots = std::max(dp_px(8), (row_h - dp_px(wide_cal ? 14 : 10)) / 2);
+  const int ring_r = std::max(dp_px(8), std::min(raw_ring_r, max_ring_for_dots));
   const float dot_r = dp_f(wide_cal ? 2.6f : 1.9f);
   const int dot_sp = dp_px(wide_cal ? 7 : 5);
 
   for (int r = 0; r < 6; ++r) {
     const int row_y0 = grid_top + r * row_h;
-    const int row_cy = row_y0 + row_h / 2;
 
     for (int c = 0; c < 7; ++c) {
       const int cell_idx = r * 7 + c;
@@ -1105,7 +1121,7 @@ void render_month_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
       const int cell_x0 = grid_x0 + c * col_w;
       const int cell_cx = cell_x0 + col_w / 2;
-      const int num_cy = row_cy - dp_px(wide_cal ? 3 : 2);
+      const int num_cy = row_y0 + (row_h - dp_px(wide_cal ? 10 : 6)) / 2;
 
       if (is_today) {
         ui::draw_aa_ring(it, static_cast<float>(cell_cx), static_cast<float>(num_cy),
@@ -1244,25 +1260,45 @@ void render_calendar_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int sub = std::clamp(rs.cal.subpage, CalendarSubpage::OVERVIEW, CalendarSubpage::MONTH);
   rs.cal.subpage = sub;
 
+  const auto &ly = layout();
   const bool show_add_fab = (writable_cnt > 0);
+  const bool use_top_right_add =
+      show_add_fab && ly.cal_wide_layout() &&
+      (sub == CalendarSubpage::WEEK || sub == CalendarSubpage::MONTH);
   const CalendarAddFabGeom fab = compute_calendar_add_fab_geom(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
       LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY);
-  const CalendarAddFabGeom *fab_ptr = show_add_fab ? &fab : nullptr;
+  const CalendarAddFabGeom *fab_ptr = (show_add_fab && !use_top_right_add) ? &fab : nullptr;
 
   if (sub == CalendarSubpage::DAY) {
     render_day_tab(it, ctx, rs, prefs, today_ymd, now_min, store, syncing_active, sources, source_cnt, show_add_fab, fab_ptr);
   } else if (sub == CalendarSubpage::WEEK) {
     render_week_tab(it, ctx, rs, prefs, today_ymd, now_min, store, syncing_active, sources, source_cnt, show_add_fab, fab_ptr);
   } else if (sub == CalendarSubpage::MONTH) {
-    render_month_tab(it, ctx, rs, prefs, today_ymd, store, sources, source_cnt, fab_ptr);
+    render_month_tab(it, ctx, rs, prefs, today_ymd, store, sources, source_cnt, show_add_fab, fab_ptr);
   } else {
     render_overview_tab(it, ctx, rs, prefs, today_ymd, now_min, store, syncing_active, sources, source_cnt, show_add_fab, fab_ptr);
   }
 
   render_calendar_mode_bar(it, ctx, sub);
 
-  if (show_add_fab) {
+  if (use_top_right_add) {
+    const int sub_y = ly.cal_sub_y();
+    const int vis_r = ly.cal_nav_btn_r();
+    const int btn_d = 2 * vis_r + 1;
+    const int hit_pad = std::max(4, (ly.min_hit_px() - btn_d + 1) / 2);
+    const int safe_w = ly.band_safe_span(sub_y, btn_d, dp_px(14));
+    const int add_cx = ctx.cx + safe_w / 2 - vis_r - hit_pad;
+    render_glass_circle(it, add_cx, sub_y, vis_r,
+                        ui::chrome_card_bg_on(), ctx.theme_primary,
+                        GlassVariant::Clear, ctx.col_white);
+    const int plus_r = std::max(6, (vis_r * 45) / 100);
+    ui::draw_icon_plus(it, add_cx, sub_y, plus_r, ctx.col_white, true);
+    frame_hits().add_circle(add_cx, sub_y, vis_r,
+                            WidgetId::CAL_ADD_BTN,
+                            kHitTap | kHitFocusSlot | kHitFocusCircle,
+                            0, hit_pad);
+  } else if (show_add_fab) {
     render_glass_circle(it, fab.cx, fab.cy, fab.vis_r,
                         ui::chrome_card_bg_on(), ctx.theme_primary,
                         GlassVariant::Clear, ctx.col_white);

@@ -75,7 +75,8 @@ void test_device_prefs_v2_and_event_timer_sync() {
 
   const std::string full_manifest = latter_core::build_hardware_manifest_json();
   LATTER_CHECK(full_manifest.find("\"slot_count\":" + std::to_string(LATTER_SLOT_COUNT)) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"card_slot_count\":3") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"card_slot_count\":" +
+                                  std::to_string(latter_core::effective_card_slot_count())) != std::string::npos);
   const int exp_gcols = latter_core::tile_grid_cols_for(
       LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
       LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
@@ -93,7 +94,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120802") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120901") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);

@@ -55,6 +55,7 @@ void draw_hub_plus_icon(Rgb565Surface &it, int cx, int cy, int r,
 
 void render_home_hub_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
                               const int *tabs, int tab_count, int active_slot) {
+  if (tab_count <= 1) return;
   home_hub_mode_bar_page() = get_mode_bar_start_index(tab_count, home_hub_mode_bar_page(), layout().dock_slot_count);
   HomeHubModeIconCtx ic{tabs, tab_count};
   ui::mode_bar(it, ctx.cx, tab_count, active_slot, home_hub_mode_bar_page(),
@@ -111,16 +112,25 @@ void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
   HomeHubActionSpec specs[4]{};
   const int act_cnt = resolve_alarm_actions(alarm_state, caps, specs);
-  const bool use_two_rows = home_hub_uses_two_rows(
-      act_cnt, content_top, content_bot, SCREEN_W, SCREEN_H,
-      LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const bool use_two_rows =
+      (act_cnt == 4 && ly.size_class != SizeClass::Expanded) ||
+      home_hub_uses_two_rows(
+          act_cnt, content_top, content_bot, SCREEN_W, SCREEN_H,
+          LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+          LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
   const int avail_h = std::max(140, content_bot - content_top);
-  const int hero_h = use_two_rows
-      ? std::clamp((avail_h * 44) / 100, 66, dp_px(104))
-      : std::clamp((avail_h * 56) / 100, 82, dp_px(132));
-  const int hero_y0 = content_top;
+  const int gap_hd = std::max(8, dp_px(12));
+  const int deck_est_h = use_two_rows
+      ? std::max(dp_px(116), 2 * ly.min_row_hit_px() + 12)
+      : std::max(dp_px(64), ly.min_hit_px() + 4);
+  const int max_hero_h = std::max(54, avail_h - deck_est_h - gap_hd);
+  const int raw_hero_h = use_two_rows
+      ? std::clamp((avail_h * 42) / 100, 64, dp_px(110))
+      : std::clamp((avail_h * 54) / 100, 82, dp_px(138));
+  const int hero_h = std::min(raw_hero_h, max_hero_h);
+  const int group_h = hero_h + gap_hd + deck_est_h;
+  const int hero_y0 = content_top + std::max(0, (avail_h - group_h) / 2);
 
   // D-048: Status readout rendered directly over wallpaper with 1px kChromeShadow (never inside a glass card).
   const int icon_cy = hero_y0 + (is_fb ? (hero_h * 25) / 100 : (hero_h * 32) / 100);
@@ -141,10 +151,11 @@ void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::shadow_print(it, cx, fb_y, fb_font, ctx.theme_secondary, TextAlign::CENTER, fit_fb.c_str());
   }
 
-  const int deck_top = hero_y0 + hero_h + std::max(6, dp_px(10));
+  const int deck_top = hero_y0 + hero_h + gap_hd;
+  const int deck_bot = std::min(content_bot, deck_top + deck_est_h + dp_px(12));
   HomeHubPillGeom geoms[4]{};
   const int geom_cnt = compute_home_hub_pill_deck(
-      act_cnt, deck_top, content_bot, SCREEN_W, SCREEN_H,
+      act_cnt, deck_top, deck_bot, SCREEN_W, SCREEN_H,
       LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
       use_two_rows, geoms, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
@@ -176,30 +187,30 @@ void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   register_home_hub_pill_deck_hits(frame_hits(), WidgetId::ALARM_MODE_BASE, codes, geoms, geom_cnt);
 }
 
-void render_hub_selector_pill(Rgb565Surface &it, const UiFrameContext &ctx,
-                              const char *prefix_lbl, int active_idx, int item_count,
-                              const std::string &item_name, const char *fallback_hdr,
-                              int hdr_cy, uint16_t prev_wid, uint16_t next_wid) {
+int render_hub_selector_pill(Rgb565Surface &it, const UiFrameContext &ctx,
+                             int active_idx, int item_count,
+                             const std::string &item_name, const char *fallback_hdr,
+                             int hdr_cy, uint16_t prev_wid, uint16_t next_wid) {
   const int cx = ctx.cx;
   if (item_count <= 1) {
     const std::string hdr_txt = !item_name.empty() ? to_ascii_upper(item_name) : std::string(fallback_hdr);
     render_page_header(it, cx, hdr_txt, ctx.font_small);
-    return;
+    return layout().hdr_y + dp_px(22);
   }
 
-  // D-048 / D-070: Zero glass behind multi-item selector title — [‹] glass circle + bare title + [›] glass circle.
-  std::string title = std::string(prefix_lbl) + " " + std::to_string(active_idx + 1) + "/" +
-                      std::to_string(item_count);
-  if (!item_name.empty()) {
-    title += " \xC2\xB7 " + to_ascii_upper(item_name);
-  }
-  ui::header_pager_bar(it, cx, hdr_cy, title, ctx.font_small, ctx.col_white, true,
-                       prev_wid, next_wid, -1, 1);
+  // Adaptive curved-chord header pager (D-108 / Q12): returns actual bottom Y so hero never overlaps.
+  const std::string title = !item_name.empty() ? to_ascii_upper(item_name) : std::string(fallback_hdr);
+  char badge[20];
+  std::snprintf(badge, sizeof(badge), "%d / %d", active_idx + 1, item_count);
+  const int bot_y = ui::header_pager_bar(
+      it, cx, hdr_cy, title, ctx.font_small, ctx.col_white, true,
+      prev_wid, next_wid, -1, 1, true, true, badge);
+  return bot_y + dp_px(6);
 }
 
 void render_intercom_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                          const DeviceRuntimeState &rs, const AreaContextState &ac,
-                         int content_top, int content_bot) {
+                         int content_top, int content_bot, bool has_mode_bar) {
   const int cx = ctx.cx;
   const bool dictating = broadcast_dictation_active(rs);
   const bool show_fb = dictating ||
@@ -252,19 +263,24 @@ void render_intercom_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                              speak_brd, speak_bg, speak_lbl, ctx.col_white,
                              ctx.font_small, WidgetId::INTERCOM_SPEAK_BTN,
                              kHitTap | kHitFocusSlot, 0, speak_hit_h, speak_mdi);
-    rows_top = speak_cy + speak_h / 2 + std::max(6, dp_px(10));
+    rows_top = speak_cy + std::max(speak_h, speak_hit_h) / 2 + std::max(6, dp_px(8));
   }
 
-  const int rows_avail = std::max(90, content_bot - rows_top);
-  const int card_h = ly.slot5_h;
-  const int std_gap = std::max(4, ly.slot5_stride - card_h);
-  const int total_pages = std::max(1, (total_cnt + 2) / 3);
+  const int per_pg = home_hub_broadcast_per_page(has_mic, has_mode_bar);
+  const int rows_avail = std::max(72, content_bot - rows_top);
+  const int min_gap = std::max(4, dp_px(6));
+  const int max_row_h = (rows_avail - std::max(0, per_pg - 1) * min_gap) / per_pg;
+  const int card_h = std::clamp(std::min(ly.slot5_h, max_row_h), std::max(34, dp_px(38)), dp_px(62));
+  const int std_gap = std::max(min_gap, ly.slot5_stride - ly.slot5_h);
+  const int total_pages = std::max(1, (total_cnt + per_pg - 1) / per_pg);
   int &cur_pg = home_hub_broadcast_page();
   cur_pg = std::clamp(cur_pg, 0, total_pages - 1);
-  const int base_idx = cur_pg * 3;
-  const int vis_cnt = std::min(3, total_cnt - base_idx);
+  const int base_idx = cur_pg * per_pg;
+  const int vis_cnt = std::min(per_pg, total_cnt - base_idx);
 
-  const int eff_gap = std::clamp((rows_avail - 3 * card_h) / 2, 4, std_gap);
+  const int eff_gap = (vis_cnt > 1)
+                          ? std::clamp((rows_avail - vis_cnt * card_h) / (vis_cnt - 1), min_gap, std_gap)
+                          : 0;
   const int block_h = vis_cnt * card_h + std::max(0, vis_cnt - 1) * eff_gap;
   const int start_y0 = rows_top + std::max(0, (rows_avail - block_h) / 2);
   const int top_cy = start_y0 + card_h / 2;
@@ -290,7 +306,7 @@ void render_intercom_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   if (total_pages > 1) {
     render_vertical_page_pips(it, cur_pg > 0, cur_pg + 1 < total_pages,
                               ctx.col_bg, ctx.theme_primary,
-                              ly.mode_bar_zone_top());
+                              has_mode_bar ? ly.mode_bar_zone_top() : (SCREEN_H - dp_px(16)));
   }
 }
 
@@ -308,13 +324,12 @@ void render_thermostat_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
   const int idx = std::clamp(hub.thermostat_idx, 0, hub.thermostat_count - 1);
   const auto &z = hub.thermostats[idx];
-  const int hdr_cy = layout().hdr_y + dp_px(4);
-  render_hub_selector_pill(it, ctx, "Zone", idx, hub.thermostat_count, z.name,
-                           "THERMOSTAT", hdr_cy,
-                           WidgetId::THERMOSTAT_PREV_BTN, WidgetId::THERMOSTAT_NEXT_BTN);
-  const int top_y = (hub.thermostat_count > 1)
-      ? (hdr_cy + dp_px(24))
-      : content_top;
+  const int hdr_cy = layout().hdr_y + dp_px(2);
+  const int pager_bot = render_hub_selector_pill(
+      it, ctx, idx, hub.thermostat_count, z.name,
+      "THERMOSTAT", hdr_cy,
+      WidgetId::THERMOSTAT_PREV_BTN, WidgetId::THERMOSTAT_NEXT_BTN);
+  const int top_y = std::max(content_top, pager_bot);
   render_climate_controls_deck(it, ctx, rs, z, top_y, content_bot);
 }
 
@@ -367,7 +382,7 @@ void render_entry_card(Rgb565Surface &it, const UiFrameContext &ctx,
 
 void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                       const DeviceRuntimeState &rs,
-                      int content_top, int content_bot) {
+                      int content_top, int content_bot, bool has_mode_bar) {
   const auto &ly = layout();
   const int cx = ctx.cx;
   const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
@@ -388,10 +403,11 @@ void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
   const int avail_h = std::max(120, content_bot - content_top);
   const int min_hit = UiLayout::mm_to_px(7.0f);
-  const int total_pages = (hub.entry_count + 1) / 2;
+  const int per_pg = home_hub_entry_per_page(has_mode_bar);
+  const int total_pages = std::max(1, (hub.entry_count + per_pg - 1) / per_pg);
   const int page = std::clamp(hub.entry_page, 0, total_pages - 1);
-  const int start_i = page * 2;
-  const int vis_cnt = std::min(2, hub.entry_count - start_i);
+  const int start_i = page * per_pg;
+  const int vis_cnt = std::min(per_pg, hub.entry_count - start_i);
   const int bounce_y = edge_bounce().offset_px(
       PageId::HOME_HUB, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
 
@@ -428,22 +444,26 @@ void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     }
   };
 
-  const int max_entry_w = std::min(layout().max_content_w(360), layout().area_card3_w);
+  const int max_entry_w = std::min(layout().max_content_w(480), layout().area_card3_w);
   const int pips_inset = (total_pages > 1) ? 24 : 14;
   if (vis_cnt >= 2) {
-    const int stride = avail_h / 2;
-    const int card_h = std::clamp(stride - 10, 56, dp_px(84));
+    const int gap_y = std::clamp(dp_px(8), 5, 12);
+    const int card_h = std::clamp((avail_h - (vis_cnt - 1) * gap_y) / vis_cnt, 52, dp_px(84));
+    const int stride = card_h + gap_y;
     const int hit_h = std::max(card_h, std::min(min_hit, stride));
-    const int cy0 = content_top + stride / 2 + bounce_y;
-    const int cy1 = content_top + stride + stride / 2 + bounce_y;
+    const int block_h = vis_cnt * card_h + (vis_cnt - 1) * gap_y;
+    const int y0 = content_top + std::max(0, (avail_h - block_h) / 2);
+    const int top_cy = y0 + card_h / 2;
+    const int bot_cy = y0 + (vis_cnt - 1) * stride + card_h / 2;
     const int stack_w = std::min({max_entry_w,
-                                  ly.band_safe_span(cy0, card_h, dp_px(pips_inset)),
-                                  ly.band_safe_span(cy1, card_h, dp_px(pips_inset))});
-    draw_item_slot(0, cy0, stack_w, card_h, hit_h);
-    draw_item_slot(1, cy1, stack_w, card_h, hit_h);
+                                  ly.band_safe_span(top_cy, card_h, dp_px(pips_inset)),
+                                  ly.band_safe_span(bot_cy, card_h, dp_px(pips_inset))});
+    for (int s = 0; s < vis_cnt; ++s) {
+      draw_item_slot(s, y0 + s * stride + card_h / 2 + bounce_y, stack_w, card_h, hit_h);
+    }
   } else {
     const int cy_only = content_top + avail_h / 2 + bounce_y;
-    const int card_h = std::clamp((avail_h * 56) / 100, 68, dp_px(104));
+    const int card_h = std::clamp((avail_h * 52) / 100, 66, dp_px(104));
     const int hit_h = std::max(card_h, min_hit);
     const int w_only = std::min(max_entry_w, ly.band_safe_span(cy_only, card_h, dp_px(pips_inset)));
     draw_item_slot(0, cy_only, w_only, card_h, hit_h);
@@ -452,7 +472,7 @@ void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   if (total_pages > 1) {
     render_vertical_page_pips(it, page > 0, page + 1 < total_pages,
                               ctx.col_bg, ctx.col_white,
-                              ly.mode_bar_zone_top());
+                              has_mode_bar ? ly.mode_bar_zone_top() : (SCREEN_H - dp_px(16)));
   }
 }
 
@@ -471,13 +491,12 @@ void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
   const int idx = std::clamp(hub.vacuum_idx, 0, hub.vacuum_count - 1);
   const auto &v = hub.vacuums[idx];
-  const int hdr_cy = layout().hdr_y + dp_px(4);
-  render_hub_selector_pill(it, ctx, "Vac", idx, hub.vacuum_count, v.name,
-                           "ROBOT VACUUM", hdr_cy,
-                           WidgetId::VACUUM_PREV_BTN, WidgetId::VACUUM_NEXT_BTN);
-  const int top_y = (hub.vacuum_count > 1)
-      ? (hdr_cy + dp_px(24))
-      : content_top;
+  const int hdr_cy = layout().hdr_y + dp_px(2);
+  const int pager_bot = render_hub_selector_pill(
+      it, ctx, idx, hub.vacuum_count, v.name,
+      "ROBOT VACUUM", hdr_cy,
+      WidgetId::VACUUM_PREV_BTN, WidgetId::VACUUM_NEXT_BTN);
+  const int top_y = std::max(content_top, pager_bot);
 
   const std::string &vst = v.state;
   const bool is_cln = eq_ascii_ci_sv(vst, "cleaning");
@@ -502,8 +521,11 @@ void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
 
   const int avail_h = std::max(120, content_bot - top_y);
-  const int hero_h = std::clamp((avail_h * 56) / 100, 74, dp_px(132));
-  const int hero_y0 = top_y;
+  const int gap_hd = std::max(8, dp_px(12));
+  const int deck_est_h = std::max(dp_px(64), ly.min_hit_px() + 4);
+  const int max_hero_h = std::max(48, avail_h - deck_est_h - gap_hd);
+  const int hero_h = std::min(std::clamp((avail_h * 52) / 100, 74, dp_px(138)), max_hero_h);
+  const int hero_y0 = top_y + std::max(0, (avail_h - (hero_h + gap_hd + deck_est_h)) / 2);
 
   // D-048: Robot vacuum icon + status text rendered directly over wallpaper with kChromeShadow
   const int icon_cy = hero_y0 + (is_fb ? (hero_h * 25) / 100 : (hero_h * 32) / 100);
@@ -526,10 +548,11 @@ void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   HomeHubActionSpec specs[4]{};
   const uint16_t eff_vcaps = (v.caps != 0U) ? v.caps : kVacuumCapDefault;
   const int act_cnt = resolve_vacuum_actions(vst, eff_vcaps, specs);
-  const int deck_top = hero_y0 + hero_h + std::max(6, dp_px(10));
+  const int deck_top = hero_y0 + hero_h + gap_hd;
+  const int deck_bot = std::min(content_bot, deck_top + deck_est_h + dp_px(12));
   HomeHubPillGeom geoms[4]{};
   const int geom_cnt = compute_home_hub_pill_deck(
-      act_cnt, deck_top, content_bot, SCREEN_W, SCREEN_H,
+      act_cnt, deck_top, deck_bot, SCREEN_W, SCREEN_H,
       LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
       false, geoms, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
@@ -588,21 +611,23 @@ void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
   const int tab = tabs[active_slot];
 
-  const int content_top = layout().hdr_y + dp_px(24);
-  const int content_bot = layout().mode_bar_zone_top() - dp_px(6);
+  const bool has_mode_bar = (tab_count > 1);
+  const ContentBand cb = layout().content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  const int content_top = cb.top;
+  const int content_bot = cb.bot;
 
   switch (tab) {
     case HomeHubTab::ALARM:
       render_alarm_tab(it, ctx, rs, ac, content_top, content_bot);
       break;
     case HomeHubTab::INTERCOM:
-      render_intercom_tab(it, ctx, rs, ac, content_top, content_bot);
+      render_intercom_tab(it, ctx, rs, ac, content_top, content_bot, has_mode_bar);
       break;
     case HomeHubTab::THERMOSTAT:
       render_thermostat_tab(it, ctx, rs, content_top, content_bot);
       break;
     case HomeHubTab::ENTRY:
-      render_entry_tab(it, ctx, rs, content_top, content_bot);
+      render_entry_tab(it, ctx, rs, content_top, content_bot, has_mode_bar);
       break;
     case HomeHubTab::VACUUM:
     default:
@@ -653,12 +678,15 @@ void render_climate_controls_deck(Rgb565Surface &it,
 
   const int avail_h = std::max(120, content_bot - content_top);
   const int hero_h = use_two_rows
-      ? std::clamp((avail_h * 46) / 100, 64, dp_px(108))
-      : std::clamp((avail_h * 58) / 100, 78, dp_px(136));
-  const int hero_cy = content_top + hero_h / 2 + std::max(2, dp_px(4));
-  const int hero_w = std::min({ly.max_content_w(340), dp_px(328), ly.band_safe_span(hero_cy, hero_h, dp_px(14))});
+      ? std::clamp((avail_h * 44) / 100, 64, dp_px(112))
+      : std::clamp((avail_h * 54) / 100, 78, dp_px(138));
+  const int deck_est_h = use_two_rows ? dp_px(114) : dp_px(62);
+  const int gap_hd = std::max(8, dp_px(12));
+  const int group_h = hero_h + gap_hd + deck_est_h;
+  const int hero_y0 = content_top + std::max(0, (avail_h - group_h) / 2);
+  const int hero_cy = hero_y0 + hero_h / 2;
+  const int hero_w = std::min({ly.max_content_w(380), dp_px(360), ly.band_safe_span(hero_cy, hero_h, dp_px(14))});
   const int hero_x0 = cx - hero_w / 2;
-  const int hero_y0 = hero_cy - hero_h / 2;
 
   const int min_hit = UiLayout::mm_to_px(7.0f);
   const int btn_r = std::clamp(hero_h / 3, 18, dp_px(26));
@@ -720,10 +748,11 @@ void render_climate_controls_deck(Rgb565Surface &it,
                      TextAlign::CENTER, fit_sub.c_str());
   }
 
-  const int mode_top = hero_y0 + hero_h + std::max(6, dp_px(10));
+  const int mode_top = hero_y0 + hero_h + gap_hd;
+  const int mode_bot = std::min(content_bot, mode_top + deck_est_h + dp_px(12));
   HomeHubPillGeom geoms[6]{};
   const int geom_cnt = compute_home_hub_pill_deck(
-      mode_cnt, mode_top, content_bot, SCREEN_W, SCREEN_H,
+      mode_cnt, mode_top, mode_bot, SCREEN_W, SCREEN_H,
       LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
       use_two_rows, geoms, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
@@ -747,7 +776,7 @@ void render_climate_controls_deck(Rgb565Surface &it,
     ui::action_pill_centered(
         it, geoms[i].cx, geoms[i].w, geoms[i].cy, geoms[i].h,
         act ? mc : ui::chrome_card_brd_off(),
-        act ? mc : ui::chrome_card_bg_off(),
+        act ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
         mode_specs[i].label,
         act ? ctx.col_white : ctx.col_slate,
         ctx.font_small, WidgetId::NONE);

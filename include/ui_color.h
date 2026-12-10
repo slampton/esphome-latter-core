@@ -156,9 +156,10 @@ inline constexpr UiColor kChromeMuted{140, 152, 168};
 inline constexpr UiColor kChromeSubtle{128, 140, 156};
 inline constexpr UiColor kChromeCustomSecondary{192, 192, 192};
 
-// Canonical Light Inspector color-temperature slider bounds (Kelvin).
-inline constexpr int kLightKelvinMin = 2700;
+// Canonical Light Inspector color-temperature slider bounds (Kelvin, matches ha-latter actions.py).
+inline constexpr int kLightKelvinMin = 2000;
 inline constexpr int kLightKelvinMax = 6500;
+inline constexpr int kLightKelvinMid = 3800;
 inline constexpr UiColor kChromeLightFill{92, 68, 22};
 inline constexpr UiColor kChromeCoverFill{34, 68, 96};
 inline constexpr UiColor kChromeFanFill{24, 76, 64};
@@ -166,6 +167,42 @@ inline constexpr UiColor kChromeFanAccent{48, 196, 156};
 inline constexpr UiColor kChromeTeleIce{185, 225, 255};
 inline constexpr UiColor kChromeWarmKelvin{255, 168, 72};
 inline constexpr UiColor kChromeCoolKelvin{185, 222, 255};
+inline constexpr UiColor kChromeKelvinWarm{255, 154, 64};
+inline constexpr UiColor kChromeKelvinNeutral{255, 242, 224};
+inline constexpr UiColor kChromeKelvinCool{194, 226, 255};
+inline constexpr UiColor kChromeSliderThumb{250, 252, 255};
+inline constexpr UiColor kChromeSliderThumbRing{18, 24, 34};
+inline constexpr UiColor kChromeLightOffIcon{148, 162, 180};
+inline constexpr UiColor kChromeLightRailTrack{34, 42, 54};
+inline constexpr UiColor kChromeLightSwatchWarm{255, 179, 71};
+inline constexpr UiColor kChromeLightSwatchCoral{255, 107, 107};
+inline constexpr UiColor kChromeLightSwatchSky{72, 202, 228};
+inline constexpr UiColor kChromeLightSwatchViolet{155, 93, 229};
+// Sun Arc tokens (D-108)
+inline constexpr UiColor kChromeSunHorizon{214, 224, 238};
+inline constexpr UiColor kChromeSunArcTrack{158, 174, 198};
+inline constexpr UiColor kChromeSunArcGold{255, 206, 78};
+inline constexpr UiColor kChromeSunArcGlow{255, 184, 64};
+inline constexpr UiColor kChromeSunNadir{138, 186, 255};
+inline constexpr UiColor kChromeSunGlowCore{255, 246, 214};
+inline constexpr UiColor kChromeSunGlowHalo{255, 204, 88};
+// Thermal Forecast Bar tokens (D-108)
+inline constexpr UiColor kChromeThermalBlue{72, 160, 255};
+inline constexpr UiColor kChromeThermalCyan{64, 208, 218};
+inline constexpr UiColor kChromeThermalGold{252, 210, 74};
+inline constexpr UiColor kChromeThermalAmber{255, 158, 60};
+inline constexpr UiColor kChromeThermalOrange{248, 96, 56};
+inline constexpr UiColor kChromeThermalTrack{28, 36, 48};
+// Multi-Tone Layered Weather Icon tokens (D-108)
+inline constexpr UiColor kChromeWxSun{255, 204, 56};
+inline constexpr UiColor kChromeWxSunHalo{255, 230, 128};
+inline constexpr UiColor kChromeWxCloudTop{240, 246, 254};
+inline constexpr UiColor kChromeWxCloudShade{174, 190, 212};
+inline constexpr UiColor kChromeWxRain{92, 186, 255};
+inline constexpr UiColor kChromeWxSnow{226, 242, 255};
+inline constexpr UiColor kChromeWxBolt{255, 216, 68};
+inline constexpr UiColor kChromeWxFog{188, 200, 218};
+inline constexpr UiColor kChromeWxMoon{216, 230, 252};
 inline constexpr UiColor kChromeDegSilver{204, 214, 228};
 inline constexpr UiColor kChromeDayGold{255, 198, 58};
 inline constexpr UiColor kChromeNightBlue{147, 197, 253};
@@ -220,6 +257,29 @@ inline UiColor scale_color(UiColor c, float scale) noexcept {
   return {static_cast<uint8_t>(c.r * scale),
           static_cast<uint8_t>(c.g * scale),
           static_cast<uint8_t>(c.b * scale)};
+}
+
+// Smooth 3-stop Planckian Kelvin color (2000K warm candle -> 3800K pure warm white -> 6500K daylight).
+inline UiColor kelvin_to_planckian_color(int kelvin) noexcept {
+  const int k = (kelvin < 1800) ? 1800 : ((kelvin > 7500) ? 7500 : kelvin);
+  if (k <= kLightKelvinMid) {
+    const float t = static_cast<float>(k - kLightKelvinMin) /
+                    static_cast<float>(kLightKelvinMid - kLightKelvinMin);
+    return lerp_color(kChromeKelvinWarm, kChromeKelvinNeutral, (t < 0.0f) ? 0.0f : ((t > 1.0f) ? 1.0f : t));
+  }
+  const float t = static_cast<float>(k - kLightKelvinMid) /
+                  static_cast<float>(kLightKelvinMax - kLightKelvinMid);
+  return lerp_color(kChromeKelvinNeutral, kChromeKelvinCool, (t < 0.0f) ? 0.0f : ((t > 1.0f) ? 1.0f : t));
+}
+
+// Smooth 5-stop Thermal Range color from Fahrenheit temperature (<=32F blue .. >=96F orange).
+inline UiColor thermal_temp_color(float temp_f) noexcept {
+  if (temp_f <= 32.0f) return kChromeThermalBlue;
+  if (temp_f <= 52.0f) return lerp_color(kChromeThermalBlue, kChromeThermalCyan, (temp_f - 32.0f) / 20.0f);
+  if (temp_f <= 70.0f) return lerp_color(kChromeThermalCyan, kChromeThermalGold, (temp_f - 52.0f) / 18.0f);
+  if (temp_f <= 84.0f) return lerp_color(kChromeThermalGold, kChromeThermalAmber, (temp_f - 70.0f) / 14.0f);
+  if (temp_f <= 98.0f) return lerp_color(kChromeThermalAmber, kChromeThermalOrange, (temp_f - 84.0f) / 14.0f);
+  return kChromeThermalOrange;
 }
 
 // Trait-gated IPS panel color compensation (D-091):

@@ -62,9 +62,10 @@ namespace TimeSubpage {
 }  // namespace TimeSubpage
 
 namespace AreaSubpage {
-  static constexpr int OVERVIEW     = 0;
-  static constexpr int PICKER       = 1;
-  static constexpr int LIGHT_DETAIL = 2;
+  static constexpr int OVERVIEW        = 0;
+  static constexpr int PICKER          = 1;
+  static constexpr int LIGHT_DETAIL    = 2;
+  static constexpr int MORE_CATEGORIES = 3;
 }  // namespace AreaSubpage
 
 // Trigonometric & Circular Clipping Lookup Tables (.rodata Flash)

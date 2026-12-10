@@ -16,7 +16,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026120802L
+#define LATTER_CORE_REV 2026120901L
 #endif
 
 namespace latter_core {
@@ -150,7 +150,7 @@ inline std::string build_hardware_manifest_json() {
       static_cast<int>(LATTER_IS_STATIONARY), static_cast<int>(LATTER_IS_WEARABLE),
       static_cast<int>(LATTER_PANEL_IPS), chip, psram_mb,
       video_hw_jpeg, video_max_w, video_max_h, video_max_fps, video_grid_fps,
-      static_cast<int>(LATTER_SLOT_COUNT), static_cast<int>(LATTER_CARD_SLOT_COUNT),
+      static_cast<int>(LATTER_SLOT_COUNT), effective_card_slot_count(),
       grid_cols, grid_rows,
       beacon_buf,
       static_cast<long>(LATTER_CORE_REV), last_reset_reason(),

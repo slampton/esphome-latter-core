@@ -93,13 +93,23 @@ inline constexpr int effective_view_scale_pct(int view_scale_pct, bool is_statio
 }
 
 // Isotropic UI scale factor in permille (1000 = 1.000x @ 266 PPI handheld reference).
+// Stationary displays also enforce a viewport-coupled scale floor (min_dim / 520) so low-PPI
+// 7"-10" wall/tablet panels scale monotonically above Desk 720x720 while staying Expanded.
 inline constexpr int compute_ui_scale_milli(int ppi, int view_scale_pct = 0,
-                                            bool is_stationary = false) noexcept {
+                                            bool is_stationary = false,
+                                            int w = 0, int h = 0) noexcept {
   const int eff_ppi = (ppi > 50) ? ppi : 266;
   const int eff_vs = effective_view_scale_pct(view_scale_pct, is_stationary);
   const int s_min = (is_stationary || eff_vs >= 120) ? 900 : 760;
   const int raw = (eff_ppi * eff_vs * 10 + 133) / 266;
-  return (raw > s_min) ? raw : s_min;
+  const int min_dim = (w > 120 && h > 120) ? ((w < h) ? w : h) : 0;
+  const int vp_floor = (is_stationary && min_dim > 0) ? ((min_dim * 1000 + 260) / 520) : 0;
+  const int base_s = (raw > s_min) ? raw : s_min;
+  return (vp_floor > base_s) ? vp_floor : base_s;
+}
+
+inline constexpr int compute_ui_scale_milli(const UiDisplaySpec &spec) noexcept {
+  return compute_ui_scale_milli(spec.ppi, spec.view_scale_pct, spec.is_stationary, spec.w, spec.h);
 }
 
 inline constexpr int dp_px_for(int dp, int scale_milli) noexcept {
@@ -134,7 +144,8 @@ inline constexpr UiDisplaySpec current_display_spec() noexcept {
 }
 
 inline constexpr int kUiScaleMilli = compute_ui_scale_milli(
-    LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0,
+    LATTER_SCREEN_W, LATTER_SCREEN_H);
 
 inline constexpr int dp_px(int dp) noexcept {
   return dp_px_for(dp, kUiScaleMilli);
@@ -154,7 +165,7 @@ inline constexpr int canvas_px(int v466) noexcept {
 }
 
 inline constexpr SizeClass compute_size_class(const UiDisplaySpec &spec) noexcept {
-  const int s = compute_ui_scale_milli(spec.ppi, spec.view_scale_pct, spec.is_stationary);
+  const int s = compute_ui_scale_milli(spec);
   const int w_dp = px_to_dp_for(spec.w, s);
   const int h_dp = px_to_dp_for(spec.h, s);
   if (w_dp >= 800) return SizeClass::Expanded;
@@ -186,7 +197,7 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   const int eff_h = (spec.h > 120) ? spec.h : 466;
   const int eff_ppi = (spec.ppi > 50) ? spec.ppi : 266;
   const int eff_vs = effective_view_scale_pct(spec.view_scale_pct, spec.is_stationary);
-  const int s = compute_ui_scale_milli(eff_ppi, eff_vs, spec.is_stationary);
+  const int s = compute_ui_scale_milli(eff_ppi, eff_vs, spec.is_stationary, eff_w, eff_h);
 
   const int raw_micro = dp_px_for(14, s);
   const int floor_micro = (165 * eff_ppi + 2539) / 2540;  // >= 1.65 mm legibility floor across all panels
@@ -264,7 +275,7 @@ struct SafeFrame {
   static constexpr SafeFrame for_spec(const UiDisplaySpec &s) noexcept {
     SafeFrame f{};
     f.spec = s;
-    f.scale_milli = compute_ui_scale_milli(s.ppi, s.view_scale_pct, s.is_stationary);
+    f.scale_milli = compute_ui_scale_milli(s);
     f.w_dp = px_to_dp_for(s.w, f.scale_milli);
     f.h_dp = px_to_dp_for(s.h, f.scale_milli);
     f.size_class = compute_size_class(s);
@@ -383,7 +394,9 @@ inline constexpr DockMetrics compute_dock_metrics(const UiDisplaySpec &spec) noe
 
   const int bot_clearance = std::max(26, dp_px_for(30, s));
   const int round_bar_top = (spec.h * 736) / 1000;  // 343 on 466R, 264 on 360R (zero upward loss)
-  const int rect_max_bar_top = (spec.h * 820) / 1000;
+  const int rect_max_bar_top = (!spec.is_round && spec.h >= 600)
+                                   ? ((spec.h * 865) / 1000)
+                                   : ((spec.h * 820) / 1000);
   auto app_dock_y_for_r = [&](int cur_r) noexcept -> int {
     if (spec.is_round) return round_bar_top + cur_r;
     const int y = spec.h - bot_clearance - cur_r;
@@ -500,7 +513,7 @@ inline constexpr HomeActivityMetrics compute_home_activity_metrics(
 // handheld/wearable devices keep compact up-close density (47 dp, 11..16 dp).
 // ==============================================================================
 inline constexpr int compute_list_row_h(const UiDisplaySpec &spec, int font_small_h) noexcept {
-  const int s = compute_ui_scale_milli(spec.ppi, spec.view_scale_pct, spec.is_stationary);
+  const int s = compute_ui_scale_milli(spec);
   const int min_5_5mm = static_cast<int>((5.5f * static_cast<float>((spec.ppi > 50) ? spec.ppi : 266)) / 25.4f + 0.5f);
   const int row_dp = spec.is_stationary ? 54 : 47;
   const int font_pad_dp = spec.is_stationary ? 26 : 22;
@@ -513,24 +526,26 @@ inline constexpr int compute_list_row_h(const UiDisplaySpec &spec, int font_smal
 }
 
 inline constexpr int compute_list_row_gap(const UiDisplaySpec &spec) noexcept {
-  const int s = compute_ui_scale_milli(spec.ppi, spec.view_scale_pct, spec.is_stationary);
+  const int s = compute_ui_scale_milli(spec);
   const int gap_dp = spec.is_stationary ? 14 : 11;
   return std::max(6, dp_px_for(gap_dp, s));
 }
 
 inline constexpr int compute_list_row_max_gap(const UiDisplaySpec &spec) noexcept {
-  const int s = compute_ui_scale_milli(spec.ppi, spec.view_scale_pct, spec.is_stationary);
+  const int s = compute_ui_scale_milli(spec);
   const int min_gap = compute_list_row_gap(spec);
   return std::max(min_gap + 2, dp_px_for(16, s));
 }
 
 inline constexpr int compute_viewport_list_rows(const UiDisplaySpec &spec, int avail_h,
                                                 int font_small_h, int min_rows = 4) noexcept {
-  const int s = compute_ui_scale_milli(spec.ppi, spec.view_scale_pct, spec.is_stationary);
+  const int s = compute_ui_scale_milli(spec);
   const int row_h = compute_list_row_h(spec, font_small_h);
   const int gap = compute_list_row_gap(spec);
   const int stride = row_h + gap;
-  const int lo = std::clamp(min_rows, 1, kMaxListSlots);
+  const int max_fit_tight = (row_h + 4 > 0) ? ((avail_h + 4) / (row_h + 4)) : 1;
+  const int eff_min = std::max(1, std::min(min_rows, max_fit_tight));
+  const int lo = std::clamp(eff_min, 1, kMaxListSlots);
   if (stride <= 0 || avail_h <= 0) return lo;
   const int eff_avail = std::max(0, avail_h - dp_px_for(6, s));
   const int raw = (eff_avail + gap) / stride;

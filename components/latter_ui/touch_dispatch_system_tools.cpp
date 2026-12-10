@@ -264,6 +264,23 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
       return true;
     }
 
+    if (wid == WidgetId::BACK_BUTTON && rs.nav.remote_subpage != RemoteSubpage::DPAD) {
+      if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.remote_subpage = RemoteSubpage::DPAD;
+        rs.remote.vol_subpage_enter_ms = 0U;
+        const int bar_count = remote_mode_bar_count(rs);
+        const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
+        rs.remote.mode_bar_win_start =
+            (vis_cap < bar_count)
+                ? 0
+                : get_mode_bar_start_index(bar_count, rs.remote.mode_bar_win_start, vis_cap);
+        mode_bar_anim().snap(rs.remote.mode_bar_win_start, -1);
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+      return true;
+    }
+
     if (rs.nav.remote_subpage == RemoteSubpage::DEVICES) {
       if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
           touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
@@ -793,19 +810,6 @@ bool TouchGestureEngine::handle_tap_system_tools_(
             }
           }
           break;
-        case RemModeSlot::MENU:
-          if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-            TouchGestureEngine::do_remote_send_key_(10, act_slot, false, now_rel);
-            if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
-              rs.remote.vol_subpage_enter_ms = (now_rel == 0U) ? 1U : now_rel;
-              rt_.schedule_disp();
-            } else if (rs.nav.remote_subpage == RemoteSubpage::DPAD) {
-              schedule_remote_feedback_band(rt_);
-            } else {
-              rt_.schedule_disp();
-            }
-          }
-          break;
         case RemModeSlot::DEVICES:
           if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
             stop_remote_dictation_if_active(rs, rt_, now_rel);
@@ -874,6 +878,10 @@ bool TouchGestureEngine::handle_tap_system_tools_(
       if (wid == WidgetId::REMOTE_PRIMARY_PWR &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         TouchGestureEngine::do_remote_send_key_(9, -1, false, now_rel);
+        rt_.schedule_disp();
+      } else if (wid == WidgetId::REMOTE_MENU_BTN &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        TouchGestureEngine::do_remote_send_key_(10, act_slot, false, now_rel);
         rt_.schedule_disp();
       } else if (hit != nullptr &&
                  wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 4 &&

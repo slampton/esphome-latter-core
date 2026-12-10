@@ -150,6 +150,60 @@ void render_climate_controls_deck(Rgb565Surface &it,
                                   int content_top,
                                   int content_bot);
 
+// Shared Area Light Inspector capability & color-wheel geometry helpers (D-108).
+inline constexpr uint16_t area_light_insp_effective_caps(uint16_t raw_caps) noexcept {
+  return (raw_caps != 0U) ? raw_caps : latter_core::kLightCapBrightness;
+}
+
+inline constexpr bool area_light_insp_shows_color_wheel(uint16_t raw_caps, int insp_mode) noexcept {
+  const uint16_t caps = area_light_insp_effective_caps(raw_caps);
+  const bool has_color = (caps & latter_core::kLightCapColor) != 0U;
+  const bool has_ct = (caps & latter_core::kLightCapColorTemp) != 0U;
+  if (!has_color) return false;
+  if (layout().size_class == SizeClass::Expanded) return true;
+  if (!has_ct) return true;
+  return insp_mode == 0;
+}
+
+inline constexpr ui::ColorWheelGeom area_light_insp_wheel_geom(uint16_t raw_caps) noexcept {
+  const uint16_t caps = area_light_insp_effective_caps(raw_caps);
+  const bool has_ct = (caps & latter_core::kLightCapColorTemp) != 0U;
+  const bool show_seg = has_ct && (layout().size_class != SizeClass::Expanded);
+  return ui::area_color_wheel_geom(show_seg, true);
+}
+
+inline constexpr int home_hub_broadcast_per_page(bool has_mic, bool has_mode_bar) noexcept {
+  const auto ly = layout();
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  const int speak_reserve = has_mic
+      ? (((ly.size_class == SizeClass::Compact) ? dp_px(36) : dp_px(44)) + dp_px(14))
+      : 0;
+  const int avail = std::max(70, cb.height() - speak_reserve);
+  const int row_h = std::max(38, ly.slot5_h);
+  const int min_gap = std::max(4, dp_px(6));
+  const int rows = (avail + min_gap) / (row_h + min_gap);
+  return std::clamp(rows, 2, 5);
+}
+
+inline constexpr int home_hub_entry_per_page(bool has_mode_bar) noexcept {
+  const auto ly = layout();
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  const int min_row_h = std::max(54, dp_px(66));
+  const int min_gap = std::max(6, dp_px(10));
+  const int rows = (cb.height() + min_gap) / (min_row_h + min_gap);
+  return std::clamp(rows, 2, 6);
+}
+
+inline constexpr int time_world_clock_per_page() noexcept {
+  const auto ly = layout();
+  if (ly.size_class == SizeClass::Expanded) return 4;
+  return (SCREEN_H >= 640) ? 3 : 2;
+}
+
+inline constexpr int camera_quick_reply_per_page() noexcept {
+  return std::clamp(layout().list_rows, 4, 5);
+}
+
 void reset_calculator_state();
 void handle_calculator_key_index(int key_idx);
 const char *calculator_display_text() noexcept;

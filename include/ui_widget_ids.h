@@ -99,6 +99,7 @@ namespace WidgetId {
   static constexpr uint16_t REMOTE_VOL_SLIDER     = 242;
   static constexpr uint16_t REMOTE_VOL_MUTE       = 243;
   static constexpr uint16_t REMOTE_VOL_TARGET_HDR = 244;
+  static constexpr uint16_t REMOTE_MENU_BTN       = 245;
 
   // Security PIN pad modal
   static constexpr uint16_t PIN_PAD_KEY_BASE   = 300;  // 300..309 digits 0..9
@@ -127,9 +128,9 @@ namespace WidgetId {
 
   // Area Control & Home Hub (Page 6 / Page 9)
   static constexpr uint16_t AREA_PICKER_PILL    = 600;
-  static constexpr uint16_t AREA_CARD_TAP       = 610;  // 610..612 (param = slot_idx)
-  static constexpr uint16_t AREA_CARD_TOGGLE    = 615;  // 615..617 (param = slot_idx)
-  static constexpr uint16_t LIGHT_ORB_BTN       = 630;
+  static constexpr uint16_t AREA_CARD_TAP       = 610;  // 610..617 (param = slot_idx; up to 8 cards)
+  static constexpr uint16_t AREA_CARD_TOGGLE    = 620;  // 620..627 (param = slot_idx; up to 8 cards)
+  static constexpr uint16_t LIGHT_POWER_BTN     = 630;
   static constexpr uint16_t LIGHT_BRI_SLIDER    = 631;
   static constexpr uint16_t LIGHT_TEMP_SLIDER   = 632;
   static constexpr uint16_t LIGHT_COLOR_BTN     = 633;
@@ -139,11 +140,13 @@ namespace WidgetId {
   static constexpr uint16_t CLIMATE_MODE_BASE   = 642;  // 642..647 (0=heat..5=dry)
   static constexpr uint16_t THERMOSTAT_PREV_BTN = 648;
   static constexpr uint16_t THERMOSTAT_NEXT_BTN = 649;
-  static constexpr uint16_t ENTRY_ACTION_BASE   = 658;  // 658..659 (visible slot 0..1, param = global entry idx)
+  static constexpr uint16_t LIGHT_SWATCH_BASE   = 650;  // 650..653 (4 preset swatches)
+  static constexpr uint16_t ENTRY_ACTION_BASE   = 655;  // 655..662 (visible slot 0..7, param = global entry idx)
   static constexpr uint16_t ALARM_MODE_BASE     = 665;  // 665..669 (0=disarm..4=arm_vacation)
   static constexpr uint16_t VACUUM_ACTION_BASE  = 670;  // 670..675 (0=start..5=locate)
   static constexpr uint16_t VACUUM_PREV_BTN     = 676;
   static constexpr uint16_t VACUUM_NEXT_BTN     = 677;
+  static constexpr uint16_t AREA_MORE_CAT_BASE  = 680;  // 680..687 (overflow Area domain picker)
 
   // Tools, Time & Home Hub Comms (Page 8 / Page 9 / Page 10)
   static constexpr uint16_t TIMER_TAB_BASE      = 710;  // 710..712 (param = slot 0..2)

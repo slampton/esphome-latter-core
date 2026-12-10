@@ -98,7 +98,8 @@ inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
 
   const int prog_margin = std::max(16, dp_px_for(20, s));
   const int prog_safe = safe_span_for(g.prog_y, w, h, round, wearable, prog_margin, ly.corner_r);
-  g.prog_w = std::clamp(prog_safe, 96, std::max(96, w - 32));
+  const int max_prog_w = std::min(std::max(96, w - 32), dp_px_for(520, s));
+  g.prog_w = std::clamp(prog_safe, 96, max_prog_w);
   g.prog_x0 = g.cx - g.prog_w / 2;
 
   g.scrub_open_y0 = std::max(8, g.title_y - dp_px_for(12, s));
@@ -133,7 +134,7 @@ inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
 
   g.mode_slot_count = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
   compute_mode_bar_slot_xs(
-      g.mode_slot_count, w, round, g.mode_slot_xs, h, ppi, ly.corner_r, view_scale_pct, is_stationary_override);
+      g.mode_slot_count, w, round, g.mode_slot_xs, h, ppi, ly.corner_r, eff_vs, eff_stat);
 
   const int spk_top_min = g.transport_cy + g.play_hit_r + 2;
   const int spk_bot_max = (g.mode_bar_cy - g.mode_bar_r - dp_px_for(12, s)) - 2;
@@ -282,9 +283,11 @@ struct MusicInfoGeom {
 };
 
 inline constexpr MusicInfoGeom compute_music_info_geom(
-    int w, int h, bool round, bool wearable, int ppi) noexcept {
+    int w, int h, bool round, bool wearable, int ppi,
+    int corner_r = -1, int view_scale_pct = 0, int is_stationary_override = -1) noexcept {
   MusicInfoGeom g{};
-  const auto ly = compute_panel_layout(w, h, round, wearable, ppi);
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
   const int s = ly.scale_milli;
   g.vp_top = ly.hdr_y + dp_px_for(24, s);
   const int mode_bar_top = ly.app_dock_y - ly.dock_r - dp_px_for(14, s);

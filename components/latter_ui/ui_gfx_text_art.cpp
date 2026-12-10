@@ -1,6 +1,7 @@
 #include "ui_gfx.h"
 #include "ui_dirty_band.h"
 #include "ui_mdi.h"
+#include "ui_panel_metrics.h"
 #include "state/state_prefs.h"
 
 #include <algorithm>
@@ -892,7 +893,12 @@ void art_letterbox_bounds(bool show_metadata, bool show_controls, int &out_y0, i
   if (show_metadata || show_controls) {
     out_y0 = dp_px(132);
     const int bot_pad = LATTER_ROUND_DISPLAY ? dp_px(66) : dp_px(54);
-    out_y1 = std::max(out_y0 + dp_px(120), SCREEN_H - bot_pad);
+    const auto pl = compute_panel_layout(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
+        LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const int mode_bar_lim = pl.app_dock_y - pl.dock_r - dp_px(18);
+    const int raw_y1 = std::min(SCREEN_H - bot_pad, show_controls ? mode_bar_lim : (SCREEN_H - bot_pad));
+    out_y1 = std::max(out_y0 + dp_px(96), raw_y1);
   } else {
     const int half_h = (SCREEN_H * 31) / 100;
     out_y0 = std::max(0, SCREEN_CY - half_h);
@@ -1674,12 +1680,20 @@ void art_canvas_spans(ArtCanvasCache &e, int cx, int src_w, int src_h, bool is_s
 }  // namespace
 
 ArtRect art_standard_rect(int cx, int src_w, int src_h, bool show_metadata, bool apply_scrim) {
-  const int box = STD_ART_SIZE;
+  int box = STD_ART_SIZE;
   int art_cy = SCREEN_CY;
   if (show_metadata || apply_scrim) {
     const int meta_bottom = dp_px(128);
-    const int bot_pad = LATTER_ROUND_DISPLAY ? dp_px(62) : dp_px(38);
-    art_cy = (meta_bottom + (SCREEN_H - bot_pad)) / 2;
+    const auto pl = compute_panel_layout(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
+        LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const int mode_bar_lim = pl.app_dock_y - pl.dock_r - dp_px(18);
+    const int bot_lim = apply_scrim
+                            ? std::min(SCREEN_H - (LATTER_ROUND_DISPLAY ? dp_px(62) : dp_px(38)), mode_bar_lim)
+                            : (SCREEN_H - (LATTER_ROUND_DISPLAY ? dp_px(62) : dp_px(38)));
+    const int avail_h = std::max(dp_px(96), bot_lim - meta_bottom);
+    if (box > avail_h) box = avail_h;
+    art_cy = meta_bottom + avail_h / 2;
   }
   int w = box;
   int h = box;

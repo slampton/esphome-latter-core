@@ -27,6 +27,15 @@ inline int menu_scroll_shift(int span_px, uint32_t now_ms) {
   return menu_scroll_shift_elapsed(span_px, elapsed);
 }
 
+struct ContentBand {
+  int top{64};
+  int bot{340};
+  int h{276};
+  int cy{202};
+  constexpr int height() const noexcept { return h; }
+  constexpr int mid_y() const noexcept { return cy; }
+};
+
 // ==============================================================================
 // 1. Unified Adaptive Panel Geometry (delegates to pure-C++20 compute_panel_layout)
 // ==============================================================================
@@ -182,6 +191,19 @@ struct UiLayout {
   constexpr int mode_bar_zone_top() const { return app_dock_y - dock_r - dp_px(14); }
   constexpr int dock_hit_r() const { return base.dock_hit_r; }
 
+  constexpr ContentBand content_band(bool has_mode_bar, bool has_sub_hdr = false,
+                                     bool has_back_btn = false) const {
+    const int top = has_sub_hdr ? (sub_hdr_y + dp_px(14)) : (hdr_y + dp_px(22));
+    int bot = home_bar_y - dp_px(14);
+    if (has_mode_bar) {
+      bot = mode_bar_zone_top() - dp_px(6);
+    } else if (has_back_btn) {
+      bot = back_y - dp_px(22);
+    }
+    const int avail = (bot > top + 40) ? (bot - top) : 40;
+    return ContentBand{top, top + avail, avail, top + avail / 2};
+  }
+
   constexpr bool cal_wide_layout() const {
     return (frame.w_dp >= 500) && !is_round && (spec.corner_r <= dp_px(32));
   }
@@ -303,11 +325,21 @@ struct DockSlideAnimator {
   uint32_t act_start_ms = 0;
   bool act_animating = false;
 
+  int last_gui_page = -1;
+
   void reset() {
     target_start = -1;
     target_active = -1;
     win_animating = false;
     act_animating = false;
+    last_gui_page = -1;
+  }
+
+  void sync_page(int gui_page, int win_start = 0, int active_idx = -2) noexcept {
+    if (gui_page >= 0 && last_gui_page != gui_page) {
+      last_gui_page = gui_page;
+      snap(win_start, active_idx);
+    }
   }
 
   void snap(int win_start = 0, int active_idx = -2) noexcept {

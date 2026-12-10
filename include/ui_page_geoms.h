@@ -75,7 +75,7 @@ inline constexpr int compute_action_pill_row(
   if (count <= 0 || out_geoms == nullptr) return 0;
   const int cx = screen_w / 2;
   const int eff_vs = resolve_view_scale_pct_for(screen_w, screen_h, ppi, is_round, view_scale_pct, is_stationary);
-  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary);
+  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary, screen_w, screen_h);
   const int col_cap = dp_px_for(460, s);
   const int min_hit = mm_to_px_for(7.0f, ppi);
   const int eff_h = (pill_h > 24) ? pill_h : 24;
@@ -108,7 +108,7 @@ inline constexpr bool home_hub_uses_two_rows(
   if (count > 4) return true;
   if (count < 4) return false;
   const int eff_vs = resolve_view_scale_pct_for(screen_w, screen_h, ppi, is_round, view_scale_pct, is_stationary);
-  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary);
+  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary, screen_w, screen_h);
   const int avail_h = (content_bot - content_top > 140) ? (content_bot - content_top) : 140;
   const int min_hit = mm_to_px_for(7.0f, ppi);
   const int gap = std::max(6, dp_px_for(8, s));
@@ -127,7 +127,7 @@ inline constexpr int compute_home_hub_pill_deck(
   if (count <= 0 || out_geoms == nullptr) return 0;
   const int cx = screen_w / 2;
   const int eff_vs = resolve_view_scale_pct_for(screen_w, screen_h, ppi, is_round, view_scale_pct, is_stationary);
-  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary);
+  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary, screen_w, screen_h);
   const int col_cap = dp_px_for(460, s);
   const int deck_h = (content_bot - deck_top > 40) ? (content_bot - deck_top) : 40;
   const int min_hit = mm_to_px_for(7.0f, ppi);
@@ -280,7 +280,7 @@ inline constexpr VolumeControlGeom compute_volume_control_geom(
     int w, int h, bool round, bool wearable, int ppi,
     bool has_slider = true, bool has_mute = true,
     int corner_r = -1, int view_scale_pct = 0,
-    int is_stationary_override = -1) noexcept {
+    int is_stationary_override = -1, bool has_mode_bar = true) noexcept {
   VolumeControlGeom g{};
   const auto ly = compute_panel_layout(
       w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
@@ -289,8 +289,10 @@ inline constexpr VolumeControlGeom compute_volume_control_geom(
   g.h = h;
   g.cx = ly.cx;
   g.min_hit = mm_to_px_for(7.0f, ppi);
-  g.mode_bar_top = std::min(ly.app_dock_y - ly.dock_hit_r,
-                            ly.app_dock_y - ly.dock_r - dp_px_for(14, s));
+  g.mode_bar_top = has_mode_bar
+                       ? std::min(ly.app_dock_y - ly.dock_hit_r,
+                                  ly.app_dock_y - ly.dock_r - dp_px_for(14, s))
+                       : (ly.back_y - dp_px_for(22, s));
   g.has_slider = has_slider;
   g.has_mute = has_mute;
 
@@ -429,11 +431,14 @@ inline constexpr VolumeControlGeom compute_volume_control_geom(
 
 inline constexpr void compute_volume_control_dirty_band(
     const VolumeControlGeom &g, int scale_milli, int &out_y0, int &out_y1) noexcept {
-  const int top_pad = dp_px_for(18, scale_milli);
+  // Start safely below speaker-name descenders (between hdr_title_y and hdr_pct_y) so fast
+  // volume band redraws never clip the speaker name on any panel (D-108).
+  const int title_safe_top = g.hdr_title_y + dp_px_for(12, scale_milli);
+  const int pct_top = std::max(title_safe_top, g.hdr_pct_y - dp_px_for(14, scale_milli));
   const int btn_bot = (g.has_mute ? g.mute_y0 : g.down_y0) + g.btn_h;
   const int sl_bot = g.has_slider ? (g.slider_y0 + g.slider_h) : 0;
-  const int content_bot = std::max(sl_bot, btn_bot) + 4;
-  out_y0 = std::max(0, g.hdr_pct_y - top_pad);
+  const int content_bot = std::max(sl_bot, btn_bot) + dp_px_for(6, scale_milli);
+  out_y0 = std::max(0, pct_top);
   out_y1 = std::min(g.h - 1, std::min(g.mode_bar_top - 1, content_bot));
   if (out_y1 < out_y0) {
     out_y0 = 0;
@@ -474,8 +479,10 @@ inline void register_volume_control_hits(
 }
 
 inline constexpr VolumeControlGeom compute_music_volume_geom(
-    int w, int h, bool round, bool wearable, int ppi) noexcept {
-  return compute_volume_control_geom(w, h, round, wearable, ppi, true, true);
+    int w, int h, bool round, bool wearable, int ppi,
+    int corner_r = -1, int view_scale_pct = 0, int is_stationary_override = -1) noexcept {
+  return compute_volume_control_geom(
+      w, h, round, wearable, ppi, true, true, corner_r, view_scale_pct, is_stationary_override);
 }
 
 inline constexpr void compute_music_volume_dirty_band(
@@ -487,7 +494,7 @@ inline void register_music_volume_hits(FrameHitTable &ht, const VolumeControlGeo
   register_volume_control_hits(
       ht, g,
       VolumeControlWidgetIds{
-          WidgetId::NONE,
+          WidgetId::MUSIC_SPEAKER_PICKER_BTN,
           WidgetId::MUSIC_VOL_SLIDER,
           WidgetId::MUSIC_VOL_UP_STEP,
           WidgetId::MUSIC_VOL_DOWN_STEP,
@@ -527,9 +534,11 @@ struct MusicScrubGeom {
 };
 
 inline constexpr MusicScrubGeom compute_music_scrub_geom(
-    int w, int h, bool round, bool wearable, int ppi) noexcept {
+    int w, int h, bool round, bool wearable, int ppi,
+    int corner_r = -1, int view_scale_pct = 0, int is_stationary_override = -1) noexcept {
   MusicScrubGeom g{};
-  const auto ly = compute_panel_layout(w, h, round, wearable, ppi);
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
   const int s = ly.scale_milli;
   g.w = w;
   g.h = h;
@@ -544,17 +553,17 @@ inline constexpr MusicScrubGeom compute_music_scrub_geom(
   const int gap_x = std::max(6, dp_px_for(8, s));
   const int row_h = std::max(g.min_hit, dp_px_for(64, s));
   const int body_h = 3 * row_h + 2 * gap_y;
-  const int min_top = g.hdr_time_y + dp_px_for(22, s);
-  const int max_top = std::max(min_top, h - body_h - dp_px_for(24, s));
-  const int centered_top = (h - body_h) / 2 + dp_px_for(12, s);
+  const int min_top = g.hdr_time_y + dp_px_for((round && h < 400) ? 14 : 22, s);
+  const int max_top = std::max(min_top, h - body_h - dp_px_for((round && h < 400) ? 18 : 24, s));
+  const int centered_top = (h - body_h) / 2 + ((round && h < 400) ? 0 : dp_px_for(12, s));
   const int body_y0 = std::clamp(centered_top, min_top, max_top);
 
-  const int min_span_w = 3 * g.min_hit + 2 * gap_x;
   const int safe_w = band_safe_span_for(body_y0 + body_h / 2, body_h, w, h, round, wearable, 14, ly.corner_r);
   const int max_scrub_w = dp_px_for(376, s);
+  const int min_span_w = std::min(safe_w, 3 * g.min_hit + 2 * gap_x);
   const int span_w = std::clamp(
-      std::max(min_span_w, std::min(max_scrub_w, safe_w)),
-      min_span_w, std::max(min_span_w, w - 16));
+      std::min(max_scrub_w, safe_w),
+      std::max(160, min_span_w), std::max(160, std::min(safe_w, w - 16)));
   const int span_x0 = g.cx - span_w / 2;
 
   g.slider_x0 = span_x0;
@@ -565,14 +574,14 @@ inline constexpr MusicScrubGeom compute_music_scrub_geom(
   g.step_y0 = g.slider_y0 + row_h + gap_y;
   g.step_h = row_h;
   g.step_vis_h = std::clamp(dp_px_for(44, s), 34, row_h);
-  g.step_btn_w = std::max(g.min_hit, (span_w - gap_x) / 2);
+  g.step_btn_w = std::max(1, (span_w - gap_x) / 2);
   g.step_back_x0 = span_x0;
   g.step_fwd_x0 = span_x0 + span_w - g.step_btn_w;
 
   g.mode_y0 = g.step_y0 + row_h + gap_y;
   g.mode_h = row_h;
   g.mode_vis_h = std::clamp(dp_px_for(44, s), 34, row_h);
-  g.mode_btn_w = std::max(g.min_hit, (span_w - 2 * gap_x) / 3);
+  g.mode_btn_w = std::max(1, (span_w - 2 * gap_x) / 3);
   g.shuf_x0 = span_x0;
   g.rep_x0 = span_x0 + (span_w - g.mode_btn_w) / 2;
   g.fav_x0 = span_x0 + span_w - g.mode_btn_w;
@@ -625,9 +634,11 @@ struct MusicActionSheetGeom {
 };
 
 inline constexpr MusicActionSheetGeom compute_music_action_sheet_geom(
-    int w, int h, bool round, bool wearable, int ppi, int count = 5) noexcept {
+    int w, int h, bool round, bool wearable, int ppi, int count = 5,
+    int corner_r = -1, int view_scale_pct = 0, int is_stationary_override = -1) noexcept {
   MusicActionSheetGeom g{};
-  const auto ly = compute_panel_layout(w, h, round, wearable, ppi);
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
   g.w = w;
   g.h = h;
   g.cx = ly.cx;
@@ -699,7 +710,10 @@ inline constexpr RemoteDpadGeom compute_remote_dpad_geom(
   g.mode_bar_top = std::min(ly.app_dock_y - ly.dock_hit_r, mode_bar_zone_top);
 
   const int margin = dp_px_for(10, s);
-  const int top_bound = std::max(margin, dp_px_for(10, s));
+  // Always reserve top header for [TV Name] across all 9 geometries (D-108 amends D-090).
+  g.show_header = true;
+  g.hdr_y = ly.hdr_y;
+  const int top_bound = ly.hdr_y + (fonts.small + 1) / 2 + dp_px_for(10, s);
   const int bot_bound = g.mode_bar_top - dp_px_for(4, s);
 
   g.cx = w / 2;
@@ -709,11 +723,12 @@ inline constexpr RemoteDpadGeom compute_remote_dpad_geom(
   const int max_r_v = ((bot_bound - top_bound) / 2) - g.outer_pad;
   const int max_r_h = (w / 2) - margin - g.outer_pad;
   const int max_r = std::max(1, std::min(max_r_v, max_r_h));
-  const int min_r = std::min(72, max_r);
-  g.r_out = std::clamp(max_r, min_r, 360);
+  const int min_r = std::min(64, max_r);
+  const int cap_r = dp_px_for(185, s);
+  g.r_out = std::clamp(max_r, min_r, std::max(min_r, cap_r));
 
   const int min_r_in = std::min(34, std::max(1, g.r_out / 2));
-  g.r_in = std::clamp((g.r_out * 35 + 50) / 100, min_r_in, 96);
+  g.r_in = std::clamp((g.r_out * 35 + 50) / 100, min_r_in, dp_px_for(68, s));
   const int min_ok_r = std::min(26, std::max(1, g.r_in - 2));
   g.ok_r = std::max(min_ok_r, g.r_in - dp_px_for(8, s));
   g.arr_mid = (g.r_in + g.r_out) / 2;
@@ -722,10 +737,6 @@ inline constexpr RemoteDpadGeom compute_remote_dpad_geom(
   g.hit_tangent = (g.r_in * 14) / 10;
 
   g.spare_top_px = g.cy - g.r_out;
-  const int dpad_top_pad = std::max(0, g.spare_top_px - g.outer_pad);
-  const int hdr_req_px = fonts.small + dp_px_for(16, s);
-  g.show_header = (dpad_top_pad >= hdr_req_px);
-  g.hdr_y = g.show_header ? std::min(ly.hdr_y, dpad_top_pad / 2) : ly.hdr_y;
   return g;
 }
 
@@ -812,26 +823,39 @@ inline constexpr CameraRect compute_uncropped_video_viewport(
 }
 
 inline constexpr CameraGridGeom compute_camera_grid_geom(
-    int w, int h, bool round, bool wearable, int ppi) noexcept {
+    int w, int h, bool round, bool wearable, int ppi,
+    int corner_r = -1, int view_scale_pct = 0, int is_stationary_override = -1,
+    bool has_pager = false) noexcept {
   CameraGridGeom g{};
-  const auto ly = compute_panel_layout(w, h, round, wearable, ppi);
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
   const int cx = w / 2;
   g.title_y = ly.hdr_y;
   g.mode_bar_cy = ly.app_dock_y;
   g.mode_bar_r = ly.dock_r;
 
   const int s = ly.scale_milli;
-  const int top_y = ly.hdr_y + dp_px_for(24, s);
-  const int bot_y = ly.app_dock_y - ly.dock_r - dp_px_for(12, s);
-  int avail_h = std::max(80, bot_y - top_y);
-  int avail_w = w - dp_px_for(20, s);
-  if (round) {
-    const int s_top = safe_span_for(top_y, w, h, true, wearable, 14, ly.corner_r);
-    const int s_bot = safe_span_for(bot_y, w, h, true, wearable, 14, ly.corner_r);
-    const int chord = std::min(s_top, s_bot);
-    avail_w = std::clamp(chord, 160, w - 36);
-    if (avail_h > avail_w) avail_h = avail_w;
+  const int min_r = (mm_to_px_for(7.0f, ppi) + 1) / 2;
+  const int btn_r = std::max(14, dp_px_for(17, s));
+  const int top_span_hdr = safe_span_for(ly.hdr_y, w, h, round, wearable, dp_px_for(14, s), ly.corner_r);
+  const bool two_row_pager = has_pager && (round || ly.corner_r >= dp_px_for(48, s)) &&
+                             ((top_span_hdr - 4 * btn_r - dp_px_for(24, s)) < dp_px_for(180, s));
+  int top_y = ly.hdr_y + dp_px_for(24, s);
+  if (has_pager) {
+    if (two_row_pager) {
+      const int sub_y = std::max(ly.sub_hdr_y + dp_px_for(6, s), ly.hdr_y + btn_r + dp_px_for(16, s));
+      top_y = sub_y + std::max(btn_r, min_r) + dp_px_for(6, s);
+    } else {
+      top_y = std::max(top_y, ly.hdr_y + std::max(btn_r, min_r) + dp_px_for(6, s));
+    }
   }
+  const int bot_y = ly.app_dock_y - ly.dock_r - dp_px_for(14, s);
+  int avail_h = std::max(80, bot_y - top_y);
+  const int s_top = safe_span_for(top_y, w, h, round, wearable, dp_px_for(12, s), ly.corner_r);
+  const int s_bot = safe_span_for(bot_y, w, h, round, wearable, dp_px_for(12, s), ly.corner_r);
+  const int chord = std::min(s_top, s_bot);
+  int avail_w = std::clamp(chord, 160, w - dp_px_for(16, s));
+  if (round && avail_h > avail_w) avail_h = avail_w;
   const int fx = cx - avail_w / 2;
   const int fy = top_y + (bot_y - top_y - avail_h) / 2;
   g.frame = CameraRect{fx, fy, avail_w, avail_h};
@@ -853,10 +877,16 @@ struct WeatherForecastGeom {
   int x_day{113};
   int x_glyph{171};
   int x_cond{193};
+  int x_lo{240};
+  int bar_x0{268};
+  int bar_w{76};
+  int bar_h{8};
+  int x_hi{376};
   int x_slash{353};
   int slash_gap{8};
   int cond_max_w{110};
   int temp_half_w{42};
+  bool show_cond{false};
   bool large_font{false};
 };
 
@@ -871,38 +901,60 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
       UiDisplaySpec{w, h, ppi, round, eff_cr, eff_vs, is_stationary});
   const int s = ly.scale_milli;
   const int cx = w / 2;
-  const int content_top = ly.hdr_y + dp_px_for(24, s);
+  const int content_top = ly.hdr_y + dp_px_for(26, s);
   const int content_bot = (ly.app_dock_y - ly.dock_r - dp_px_for(14, s)) - dp_px_for(10, s);
   const int avail_h = std::max(120, content_bot - content_top);
-  const int max_step = std::max(dp_px_for(62, s), fonts.date + dp_px_for(24, s));
+  const int max_step = std::max(dp_px_for(78, s), fonts.date + dp_px_for(34, s));
   g.fc_step_y = std::clamp(avail_h / 5, dp_px_for(34, s), max_step);
   g.fc_top_y = content_top + (avail_h - 4 * g.fc_step_y) / 2;
   const int bot_row_y = g.fc_top_y + 4 * g.fc_step_y;
 
   g.large_font = (!round && ly.size_class != SizeClass::Compact &&
-                  g.fc_step_y >= std::max(dp_px_for(48, s), fonts.date + dp_px_for(10, s)));
+                  g.fc_step_y >= std::max(dp_px_for(52, s), fonts.date + dp_px_for(14, s)));
   const int row_fh = g.large_font ? fonts.date : fonts.small;
 
   const int margin = dp_px_for(14, s);
   const int span_top = safe_span_for(g.fc_top_y, w, h, round, false, margin, eff_cr);
   const int span_bot = safe_span_for(bot_row_y, w, h, round, false, margin, eff_cr);
-  const int max_col = std::max(dp_px_for(400, s), std::min(dp_px_for(560, s), row_fh * 14));
+  const int max_col = std::max(dp_px_for(440, s), std::min(w - 2 * margin, dp_px_for(620, s)));
   const int row_w = std::max(180, std::min({max_col, span_top, span_bot}));
   g.row_hw = row_w / 2;
 
   const int left = cx - g.row_hw;
   const int right = cx + g.row_hw;
-  const int day_w = std::min(std::max(dp_px_for(52, s), (row_fh * 21) / 10), (row_w * 20) / 100);
-  const int glyph_w = std::min(dp_px_for(28, s), (row_w * 12) / 100);
-  g.temp_half_w = std::min(std::max(dp_px_for(42, s), (row_fh * 17) / 10), (row_w * 17) / 100);
+  const int day_w = std::clamp((row_fh * 22) / 10, dp_px_for(46, s), (row_w * 19) / 100);
+  const int glyph_w = std::clamp(dp_px_for(34, s), 26, (row_w * 13) / 100);
+  const int temp_col_w = std::clamp((row_fh * 20) / 10, dp_px_for(40, s), (row_w * 16) / 100);
+  g.temp_half_w = temp_col_w;
   g.slash_gap = std::max(5, dp_px_for(8, s));
 
   g.x_day = left + day_w / 2;
   g.x_glyph = left + day_w + glyph_w / 2;
-  g.x_cond = left + day_w + glyph_w + dp_px_for(6, s);
-  g.x_slash = right - g.temp_half_w - g.slash_gap;
-  const int cond_right = g.x_slash - g.slash_gap - g.temp_half_w - dp_px_for(4, s);
-  g.cond_max_w = std::max(28, cond_right - g.x_cond);
+  // Adaptive columns (D-108 Q7): show short condition label on Desk & wide panels (row_w >= 560 px or >= 420 dp);
+  // drop cramped condition text on compact/round panels so Thermal Bar has generous breathing room.
+  g.show_cond = (!round && (row_w >= 560 || row_w >= dp_px_for(430, s)));
+  const int cond_gap = dp_px_for(8, s);
+  const int bar_pad = dp_px_for(8, s);
+  g.x_cond = left + day_w + glyph_w + cond_gap;
+  g.x_hi = right;
+
+  if (g.show_cond) {
+    g.cond_max_w = std::clamp((row_w * 20) / 100, dp_px_for(78, s), dp_px_for(136, s));
+    const int thermal_left = g.x_cond + g.cond_max_w + cond_gap;
+    g.x_lo = thermal_left + temp_col_w;
+    g.bar_x0 = g.x_lo + bar_pad;
+    const int bar_x1 = (g.x_hi - temp_col_w) - bar_pad;
+    g.bar_w = std::max(dp_px_for(44, s), bar_x1 - g.bar_x0);
+  } else {
+    g.cond_max_w = 0;
+    const int thermal_left = left + day_w + glyph_w + dp_px_for(6, s);
+    g.x_lo = thermal_left + temp_col_w;
+    g.bar_x0 = g.x_lo + bar_pad;
+    const int bar_x1 = (g.x_hi - temp_col_w) - bar_pad;
+    g.bar_w = std::max(dp_px_for(38, s), bar_x1 - g.bar_x0);
+  }
+  g.bar_h = std::clamp(dp_px_for(7, s), 6, 12);
+  g.x_slash = g.bar_x0 + g.bar_w / 2;
   return g;
 }
 

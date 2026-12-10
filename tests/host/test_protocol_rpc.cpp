@@ -853,7 +853,7 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026120802L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026120901L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1134,6 +1134,18 @@ void test_area_light_color_slots_and_rpc() {
   LATTER_CHECK(changed);
   LATTER_CHECK(!rt.area_entity_slots()[0].has_color && rt.area_entity_slots()[0].kelvin == 0);
 
+  // 2b. 12-column packed slot parsing (D-108): col 9=caps, col 10=min_kelvin, col 11=max_kelvin
+  const std::string rec_caps =
+      "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "1\x1f" "65\x1f\x1f" "0\x1f" "#22CCFF\x1f" "3200\x1f" "7\x1f" "2200\x1f" "6000";
+  LATTER_CHECK(apply_slots_action(5, 5, "", "entities", 1, 1, rec_caps, 6500U, true, rt, &changed));
+  LATTER_CHECK(changed);
+  LATTER_CHECK(rt.area_entity_slots()[0].caps == 7U);
+  LATTER_CHECK(rt.area_entity_slots()[0].min_kelvin == 2200);
+  LATTER_CHECK(rt.area_entity_slots()[0].max_kelvin == 6000);
+  LATTER_CHECK(rt.area.light_insp_caps == 7U);
+  LATTER_CHECK(rt.area.light_insp_min_kelvin == 2200);
+  LATTER_CHECK(rt.area.light_insp_max_kelvin == 6000);
+
   // 3. emit_area_action allows validated #RRGGBB for set_color without PIN key,
   //    rejects invalid hex for set_color, and still enforces PIN wrapping for security actions.
   struct FakeOutbox {
@@ -1278,7 +1290,7 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(remote_vol_caps() == (kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel));
     LATTER_CHECK(remote_caps() == kRemCapTextInput);
     LATTER_CHECK(remote_has_mic_slot() == (LATTER_HAS_MIC != 0));
-    LATTER_CHECK(remote_mode_bar_count() == ((LATTER_HAS_MIC != 0) ? 6 : 5));
+    LATTER_CHECK(remote_mode_bar_count() == ((LATTER_HAS_MIC != 0) ? 5 : 4));
 
     // Active remote dictation cancels automatically when capability drops
     start_remote_dictation(5050U);
@@ -1287,7 +1299,7 @@ void test_area_light_color_slots_and_rpc() {
     rem_ctx.now_ms = 5100U;
     v3_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(!remote_dictation_active() && !runtime_state().voice.intercom_turn);
-    LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 5);
+    LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 4);
     rem_st.remote_caps = kRemCapTextInput;
     v3_domain_reducer().reduce("remote_config", rem_ctx);
 

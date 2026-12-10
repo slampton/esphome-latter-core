@@ -229,7 +229,9 @@ def compute_auto_font_sizes(
     else:
         eff_vs = 145 if is_stationary else 100
     s_min = 900 if (is_stationary or eff_vs >= 120) else 760
-    s = max(s_min, (eff_ppi * eff_vs * 10 + 133) // 266)
+    min_dim = min(eff_w, eff_h)
+    vp_floor = (min_dim * 1000 + 260) // 520 if is_stationary else 0
+    s = max(s_min, vp_floor, (eff_ppi * eff_vs * 10 + 133) // 266)
 
     def _dp(v: int) -> int:
         return (v * s + 500) // 1000

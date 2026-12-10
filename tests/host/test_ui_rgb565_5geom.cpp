@@ -202,8 +202,15 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          wid == WidgetId::QUICK_DND_TOGGLE ||
          (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxListSlots) ||
          wid == WidgetId::REMOTE_PRIMARY_PWR ||
-         (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 3) ||
-         (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 3) ||
+         wid == WidgetId::REMOTE_MENU_BTN ||
+         (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 8) ||
+         (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 8) ||
+         (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8) ||
+         (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 8) ||
+         (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 3) ||
+         (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 3) ||
+         (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 3) ||
+         (wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 3) ||
          (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 4) ||
          (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 4) ||
          (wid >= WidgetId::CAL_EVENT_BASE && wid < WidgetId::CAL_EVENT_BASE + 5) ||
@@ -261,8 +268,8 @@ int sibling_family_key(uint16_t wid) noexcept {
   if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) return 3;
   if (wid >= WidgetId::PIN_PAD_KEY_BASE && wid <= WidgetId::PIN_PAD_CANCEL) return 4;
   if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots) return 5;
-  if (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 3) return 6;
-  if (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 3) return 7;
+  if (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 8) return 6;
+  if (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 8) return 7;
   if (wid >= WidgetId::ALARM_MODE_BASE && wid < WidgetId::ALARM_MODE_BASE + 5) return 8;
   if (wid >= WidgetId::VACUUM_ACTION_BASE && wid < WidgetId::VACUUM_ACTION_BASE + 6) return 9;
   if (wid >= WidgetId::CLIMATE_MODE_BASE && wid < WidgetId::CLIMATE_MODE_BASE + 6) return 10;
@@ -271,6 +278,9 @@ int sibling_family_key(uint16_t wid) noexcept {
   if (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16) return 13;
   if (wid >= WidgetId::MUSIC_ACTION_PLAY_NOW && wid <= WidgetId::MUSIC_ACTION_PLAY_SHUFFLED) return 14;
   if (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16) return 15;
+  if (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 3) return 16;
+  if (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 3) return 17;
+  if (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 8) return 18;
   return 0;
 }
 
@@ -588,7 +598,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   {
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
     const auto dp = compute_remote_dpad_geom(current_display_spec());
-    LATTER_CHECK(dp.show_header == (SCREEN_W == 320 && SCREEN_H == 480));
+    LATTER_CHECK(dp.show_header);
     const int diag = (dp.r_out * 707) / 1000;
     const int ring_pts[8][2] = {
         {dp.cx - dp.r_out, dp.cy}, {dp.cx + dp.r_out, dp.cy},
@@ -819,9 +829,15 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
       LATTER_CHECK(prev_r != nullptr && next_r != nullptr && fab_r != nullptr);
       // Symmetric subheader arrows around screen center.
       LATTER_CHECK(std::abs(((prev_r->cx() + next_r->cx()) / 2) - (SCREEN_W / 2)) <= 1);
-      // Floating "+" FAB strictly bottom-right above the mode bar on every panel.
+      // Floating "+" FAB strictly right-side above the mode bar; on Wide Week/Month sits in top-right subheader (D-108 Q13).
       LATTER_CHECK(fab_r->cx() > (SCREEN_W / 2));
       LATTER_CHECK((fab_r->y1 + static_cast<int>(fab_r->hit_pad)) < ly_cal.mode_bar_zone_top());
+      if (ly_cal.cal_wide_layout() &&
+          (rs.cal.subpage == CalendarSubpage::WEEK || rs.cal.subpage == CalendarSubpage::MONTH)) {
+        LATTER_CHECK(fab_r->cy() == ly_cal.cal_sub_y());
+        LATTER_CHECK((next_r->x1 + static_cast<int>(next_r->hit_pad)) <
+                     (fab_r->x0 - static_cast<int>(fab_r->hit_pad)));
+      }
       // Zero padded AABB overlap between FAB and CHEVRON_DOWN / underlying list/week/month hits.
       const int fx0 = fab_r->x0 - static_cast<int>(fab_r->hit_pad);
       const int fx1 = fab_r->x1 + static_cast<int>(fab_r->hit_pad);
@@ -979,7 +995,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026120802L, "LATTER_CORE_REV must match 2026120802L");
+  static_assert(LATTER_CORE_REV == 2026120901L, "LATTER_CORE_REV must match 2026120901L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -1519,8 +1535,8 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     }
     LATTER_CHECK(pct_diff > 5);
 
-    // Hit table remains complete after partial redraw (Volume top title is static per D-098).
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) == nullptr);
+    // Hit table remains complete after partial redraw (Volume header opens Speakers drilldown per D-108 Q2).
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_SLIDER) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
@@ -1641,6 +1657,9 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     rs.area.light_insp_domain = "light";
     rs.area.light_insp_entity_id = "light.lamp";
     rs.area.light_insp_name = "Desk Lamp";
+    rs.area.light_insp_caps = kLightCapBrightness | kLightCapColorTemp | kLightCapColor;
+    rs.area.light_insp_min_kelvin = 2000;
+    rs.area.light_insp_max_kelvin = 6500;
     rs.area.light_insp_mode = 1;
     rs.area.light_insp_active = true;
     rs.area.light_insp_kelvin = 3200;
@@ -2383,17 +2402,52 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
     const int row_fh = fg.large_font ? af.date : af.small;
     const int x_left = p.w / 2 - fg.row_hw;
     const int x_right = p.w / 2 + fg.row_hw;
-    LATTER_CHECK(fg.fc_step_y >= row_fh + 6 && fg.row_hw > 60 && fg.cond_max_w >= 28);
-    LATTER_CHECK(x_left < fg.x_day && fg.x_day < fg.x_glyph);
-    LATTER_CHECK(fg.x_glyph < fg.x_cond);
-    LATTER_CHECK(fg.x_cond + fg.cond_max_w < fg.x_slash - fg.slash_gap - fg.temp_half_w);
-    LATTER_CHECK(fg.x_slash + fg.slash_gap + fg.temp_half_w <= x_right);
+    LATTER_CHECK(fg.fc_step_y >= row_fh + 4 && fg.row_hw > 60 && fg.bar_w >= 24);
+    LATTER_CHECK(x_left <= fg.x_day && fg.x_day < fg.x_glyph);
+    LATTER_CHECK(fg.x_glyph < fg.x_lo);
+    LATTER_CHECK(fg.x_lo < fg.bar_x0 && fg.bar_w >= 24 && (fg.bar_x0 + fg.bar_w) < fg.x_hi);
+    LATTER_CHECK(fg.x_hi <= x_right);
+    if (fg.show_cond) {
+      LATTER_CHECK(fg.x_glyph < fg.x_cond && fg.cond_max_w >= 48);
+    }
     for (int i = 0; i < 5; ++i) {
       const int ry = fg.fc_top_y + i * fg.fc_step_y;
       LATTER_CHECK(ry >= top_y && ry <= bot_y);
       LATTER_CHECK(is_inside_bezel_for(x_left, ry, p.w, p.h, p.round, p.wearable, 1, p.corner_r));
       LATTER_CHECK(is_inside_bezel_for(x_right, ry, p.w, p.h, p.round, p.wearable, 1, p.corner_r));
     }
+  }
+
+  // 1b. D-108 Stationary viewport-coupled scale floor, SizeClass::Expanded preservation, and dynamic card_slot_count (3/4/6/8)
+  {
+    const int s_desk = compute_ui_scale_milli(UiDisplaySpec{720, 720, 254, false, 0, 145, true});
+    const int s_wide = compute_ui_scale_milli(UiDisplaySpec{800, 480, 133, false, 0, 145, true});
+    const int s_wall = compute_ui_scale_milli(UiDisplaySpec{1024, 600, 170, false, 0, 145, true});
+    const int s_tab = compute_ui_scale_milli(UiDisplaySpec{1280, 800, 149, false, 0, 145, true});
+    LATTER_CHECK(s_desk == 1385);
+    LATTER_CHECK(s_wide == 923);
+    LATTER_CHECK(s_wall == 1154);
+    LATTER_CHECK(s_tab == 1538);
+    LATTER_CHECK(s_wide < s_wall && s_wall < s_desk && s_desk < s_tab);
+
+    const auto ly_wide = compute_panel_layout(800, 480, false, false, 133, 0, 145, 1);
+    const auto ly_wall = compute_panel_layout(1024, 600, false, false, 170, 0, 145, 1);
+    const auto ly_tab = compute_panel_layout(1280, 800, false, false, 149, 0, 145, 1);
+    LATTER_CHECK(ly_wide.size_class == SizeClass::Expanded);
+    LATTER_CHECK(ly_wall.size_class == SizeClass::Expanded);
+    LATTER_CHECK(ly_tab.size_class == SizeClass::Expanded);
+
+    LATTER_CHECK(area_card_slot_count_for(466, 466, true, 233, 266, 100, false) == 3);
+    LATTER_CHECK(area_card_slot_count_for(360, 360, true, 180, 260, 100, false) == 3);
+    LATTER_CHECK(area_card_slot_count_for(410, 502, false, 116, 315, 100, false) == 3);
+    LATTER_CHECK(area_card_slot_count_for(480, 480, false, 0, 224, 100, false) == 3);
+    LATTER_CHECK(area_card_slot_count_for(320, 480, false, 0, 165, 100, false) == 4);
+    LATTER_CHECK(area_card_slot_count_for(720, 720, false, 0, 254, 145, true) == 4);
+    LATTER_CHECK(area_card_slot_count_for(800, 480, false, 0, 133, 145, true) == 6);
+    LATTER_CHECK(area_card_slot_count_for(1024, 600, false, 0, 170, 145, true) == 8);
+    LATTER_CHECK(area_card_slot_count_for(1280, 800, false, 0, 149, 145, true) == 8);
+
+    static_assert(kMusicPeerTabCount == 4, "D-108 Music mode bar has 4 peer tabs");
   }
 
   // 2. Music Lyrics rendered line spacing strictly clears active & body font heights (zero vertical overlap).

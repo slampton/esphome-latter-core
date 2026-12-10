@@ -82,8 +82,8 @@ void render_scroll_chevron(Rgb565Surface &it, int x, int y, bool is_up,
         fast_line(it, x - dx, y + dy_lo + 1 + t, x, y - dy_hi + 1 + t, shadow_c);
         fast_line(it, x + dx, y + dy_lo + 1 + t, x, y - dy_hi + 1 + t, shadow_c);
       } else {
-        fast_line(it, x - dx, y - dy_lo + 1 + t, x, y + dy_hi + 1 + t, shadow_c);
-        fast_line(it, x + dx, y - dy_lo + 1 + t, x, y + dy_hi + 1 + t, shadow_c);
+        fast_line(it, x - dx, y - dy_hi + 1 + t, x, y + dy_lo + 1 + t, shadow_c);
+        fast_line(it, x + dx, y - dy_hi + 1 + t, x, y + dy_lo + 1 + t, shadow_c);
       }
     }
   }
@@ -225,6 +225,10 @@ const HsvUnitRgb *hsv_unit_lut_72() {
 }
 
 float color_wheel_scale(const ColorWheelGeom &geom) noexcept {
+  if (geom.max_r_px > 0) {
+    const float fit_s = static_cast<float>(geom.max_r_px) / std::max(1.0f, static_cast<float>(geom.outer_r_466));
+    return std::max(0.42f, std::min(dp_f(1.35f), fit_s));
+  }
   const auto ly = layout();
   const int top_lim = ly.sub_hdr_y + dp_px(14);
   const int bot_lim = ly.back_y - dp_px(26);
@@ -345,20 +349,44 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
                       UiColor theme_primary, UiColor col_white, UiColor col_slate,
                       uint16_t left_wid, uint16_t right_wid) {
   const auto ly = layout();
-  const int gap = std::max(4, dp_px(6));
-  const int eff_total = std::min(ly.max_content_w(), total_w);
-  const int seg_w = std::max(56, (eff_total - gap) / 2);
-  const int hit_h = std::max(h, std::min(ly.min_hit_px(), std::max(ly.slot5_h, h + dp_px(14))));
-  action_pill_centered(it, cx - (seg_w + gap) / 2, seg_w, cy, h,
-                       !right_active ? theme_primary : chrome_card_brd_off(),
-                       !right_active ? chrome_card_bg_on() : chrome_card_bg_off(),
-                       left_label, !right_active ? col_white : col_slate, font,
-                       left_wid, kHitTap | kHitFocusSlot, 0, hit_h);
-  action_pill_centered(it, cx + (seg_w + gap) / 2, seg_w, cy, h,
-                       right_active ? theme_primary : chrome_card_brd_off(),
-                       right_active ? chrome_card_bg_on() : chrome_card_bg_off(),
-                       right_label, right_active ? col_white : col_slate, font,
-                       right_wid, kHitTap | kHitFocusSlot, 1, hit_h);
+  const int eff_total = std::max(120, std::min(ly.max_content_w(), total_w));
+  const int eff_h = std::max(28, h);
+  const int x0 = cx - eff_total / 2;
+  const int y0 = cy - eff_h / 2;
+  const int outer_r = eff_h / 2;
+  const int pad = std::max(3, dp_px(3));
+  const int inner_h = std::max(20, eff_h - 2 * pad);
+  const int seg_w = std::max(52, (eff_total - 2 * pad) / 2);
+  const int left_cx = x0 + pad + seg_w / 2;
+  const int right_cx = x0 + eff_total - pad - seg_w / 2;
+
+  // Unified smoked-glass outer container pill (D-108).
+  if ((y0 + eff_h) > clip_y0() && y0 <= clip_y1()) {
+    render_card_box(it, x0, y0, eff_total, eff_h, chrome_card_bg_off(),
+                    chrome_card_brd_off(), outer_r, GlassVariant::Clear, col_white);
+    const int act_x0 = right_active ? (x0 + eff_total - pad - seg_w) : (x0 + pad);
+    render_card_box(it, act_x0, y0 + pad, seg_w, inner_h,
+                    chrome_card_bg_on(), theme_primary, inner_h / 2, GlassVariant::Clear, col_white);
+    const int max_txt_w = std::max(24, seg_w - dp_px(12));
+    if (left_label != nullptr && left_label[0] != '\0' && font != nullptr) {
+      const std::string fl = fit_text_to_width_font(std::string(left_label), max_txt_w, font);
+      shadow_print(it, left_cx, cy, font, !right_active ? col_white : col_slate, UiTextAlign::CENTER, fl.c_str());
+    }
+    if (right_label != nullptr && right_label[0] != '\0' && font != nullptr) {
+      const std::string fr = fit_text_to_width_font(std::string(right_label), max_txt_w, font);
+      shadow_print(it, right_cx, cy, font, right_active ? col_white : col_slate, UiTextAlign::CENTER, fr.c_str());
+    }
+  }
+
+  const int hit_h = ly.is_round
+      ? std::max(eff_h, std::min(ly.min_hit_px(), std::max(ly.slot5_h, eff_h + dp_px(10))))
+      : std::max(eff_h, ly.min_hit_px());
+  if (left_wid != WidgetId::NONE) {
+    frame_hits().add_centered_rect(left_cx, cy, seg_w + pad, hit_h, left_wid, kHitTap | kHitFocusSlot, 0);
+  }
+  if (right_wid != WidgetId::NONE) {
+    frame_hits().add_centered_rect(right_cx, cy, seg_w + pad, hit_h, right_wid, kHitTap | kHitFocusSlot, 1);
+  }
 }
 
 void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
@@ -431,6 +459,137 @@ void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
   if (label != nullptr && label[0] != '\0' && font != nullptr) {
     const std::string fit = fit_text_to_width_font(std::string(label), std::max(40, eff_w - dp_px(20)), font);
     shadow_print(it, cx, cy, font, text_c, UiTextAlign::CENTER, fit.c_str());
+  }
+}
+
+void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
+                      float frac, bool is_kelvin, int min_kelvin, int max_kelvin,
+                      UiColor fill_col, const char *left_mdi, const char *right_text,
+                      UiFontView font, UiColor text_col,
+                      uint16_t widget_id, int16_t param) {
+  const auto ly = layout();
+  const int eff_w = std::max(120, w);
+  const int eff_hit_h = std::max(hit_h, ly.min_hit_px());
+  const int x0 = cx - eff_w / 2;
+  const int left_ic_w = (left_mdi != nullptr && left_mdi[0] != '\0') ? dp_px(26) : 0;
+  int right_txt_w = 0;
+  if (right_text != nullptr && right_text[0] != '\0' && font != nullptr) {
+    right_txt_w = dp_px(is_kelvin ? 54 : 42);
+  }
+  const int track_x0 = x0 + left_ic_w + (left_ic_w > 0 ? dp_px(4) : 0);
+  const int track_x1 = (x0 + eff_w) - right_txt_w - (right_txt_w > 0 ? dp_px(6) : 0);
+  const int track_w = std::max(64, track_x1 - track_x0);
+  const int bar_h = std::clamp(dp_px(14), 10, 22);
+  const int bar_y0 = cy - bar_h / 2;
+  const float bar_r = 0.5f * static_cast<float>(bar_h);
+  const float cl_f = std::clamp(frac, 0.0f, 1.0f);
+
+  if ((cy + eff_hit_h / 2) > clip_y0() && (cy - eff_hit_h / 2) <= clip_y1()) {
+    if (left_ic_w > 0) {
+      const int ic_px = std::clamp(dp_px(20), 14, 28);
+      render_mdi_icon(it, left_mdi, x0 + left_ic_w / 2, cy, ic_px, text_col, true);
+    }
+
+    if (is_kelvin) {
+      // Smooth per-column 3-stop Planckian gradient clipped to rounded capsule.
+      const int lo_k = std::clamp(min_kelvin > 0 ? min_kelvin : kLightKelvinMin, 1500, 9000);
+      const int hi_k = std::max(lo_k + 200, std::clamp(max_kelvin > 0 ? max_kelvin : kLightKelvinMax, 1800, 10000));
+      const int cap_r = bar_h / 2;
+      const float r_f = static_cast<float>(cap_r);
+      const float r2 = r_f * r_f;
+      for (int dx = 0; dx < track_w; ++dx) {
+        const float t = (track_w > 1) ? (static_cast<float>(dx) / static_cast<float>(track_w - 1)) : 0.5f;
+        const int cur_k = lo_k + static_cast<int>(std::lround(t * static_cast<float>(hi_k - lo_k)));
+        const UiColor col = kelvin_to_planckian_color(cur_k);
+        int col_y0 = bar_y0;
+        int col_h = bar_h;
+        if (dx < cap_r) {
+          const float cdx = r_f - (static_cast<float>(dx) + 0.5f);
+          const float dy = std::sqrt(std::max(0.0f, r2 - cdx * cdx));
+          const int half_h = std::max(1, static_cast<int>(std::lround(dy)));
+          col_y0 = cy - half_h;
+          col_h = 2 * half_h + 1;
+        } else if (dx >= track_w - cap_r) {
+          const float cdx = (static_cast<float>(dx) + 0.5f) - static_cast<float>(track_w - cap_r);
+          const float dy = std::sqrt(std::max(0.0f, r2 - cdx * cdx));
+          const int half_h = std::max(1, static_cast<int>(std::lround(dy)));
+          col_y0 = cy - half_h;
+          col_h = 2 * half_h + 1;
+        }
+        fast_vline(it, track_x0 + dx, col_y0, col_h, col);
+      }
+      stroke_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r, chrome_card_brd_on(), kChromeGlassTint, 1);
+    } else {
+      fill_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r, kChromeLightRailTrack);
+      stroke_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r, chrome_card_brd_off(), kChromeLightRailTrack, 1);
+      const int fill_w = static_cast<int>(std::lround(cl_f * static_cast<float>(track_w)));
+      if (fill_w >= bar_h) {
+        fill_round_rect_aa(it, track_x0, bar_y0, fill_w, bar_h, bar_r, fill_col);
+      } else if (fill_w > 2) {
+        fill_round_rect_aa(it, track_x0, bar_y0, std::min(track_w, bar_h), bar_h, bar_r, fill_col);
+      }
+    }
+
+    const int thumb_r = std::clamp(bar_h / 2 + dp_px(4), 9, 18);
+    const int thumb_min_x = track_x0 + thumb_r;
+    const int thumb_max_x = std::max(thumb_min_x, track_x0 + track_w - thumb_r);
+    const int thumb_x = thumb_min_x + static_cast<int>(std::lround(cl_f * static_cast<float>(thumb_max_x - thumb_min_x)));
+    fast_filled_circle_aa(it, thumb_x + 1, cy + 1, thumb_r + 1, kChromeShadow);
+    fast_filled_circle_aa(it, thumb_x, cy, thumb_r + 1, kChromeSliderThumbRing);
+    fast_filled_circle_aa(it, thumb_x, cy, thumb_r - 1, kChromeSliderThumb);
+    const UiColor inner_dot = is_kelvin
+                                  ? kelvin_to_planckian_color(
+                                        (min_kelvin > 0 ? min_kelvin : kLightKelvinMin) +
+                                        static_cast<int>(std::lround(cl_f * static_cast<float>(
+                                            std::max(200, (max_kelvin > 0 ? max_kelvin : kLightKelvinMax) -
+                                                              (min_kelvin > 0 ? min_kelvin : kLightKelvinMin))))))
+                                  : fill_col;
+    fast_filled_circle_aa(it, thumb_x, cy, std::max(3, thumb_r - 4), inner_dot);
+
+    if (right_txt_w > 0) {
+      shadow_print(it, x0 + eff_w, cy, font, text_col, UiTextAlign::CENTER_RIGHT, right_text);
+    }
+  }
+
+  if (widget_id != WidgetId::NONE) {
+    // Pixel-exact horizontal track bounds so norm_x(touch.x) aligns 1:1 with the rendered slider track.
+    frame_hits().add_rect(track_x0, cy - eff_hit_h / 2, track_w, eff_hit_h,
+                          widget_id, kHitTap | kHitHorizSlider | kHitFocusSlot, param);
+  }
+}
+
+void color_swatch_strip(Rgb565Surface &it, int cx, int cy, int max_w,
+                        const UiColor *colors, int count, int active_idx,
+                        uint16_t base_widget_id) {
+  if (colors == nullptr || count <= 0) return;
+  const auto ly = layout();
+  const int n = std::min(count, 4);
+  const int min_hit = ly.min_hit_px();
+  const int min_r = std::max(13, dp_px(16));
+  const int max_r = std::max(min_r, std::min(dp_px(22), (max_w / std::max(1, n) - dp_px(8)) / 2));
+  const int r = std::clamp(dp_px(18), min_r, max_r);
+  const int stride = (n > 1) ? std::max(2 * r + dp_px(10), std::min(dp_px(64), (max_w - 2 * r) / (n - 1))) : 0;
+  const int start_x = cx - ((n - 1) * stride) / 2;
+  const int hit_pad = std::max(0, (min_hit - 2 * r + 1) / 2);
+  const int max_safe_pad = (n > 1) ? std::max(0, (stride - 2 * r - 2) / 2) : hit_pad;
+  const int eff_pad = std::min(hit_pad, max_safe_pad);
+
+  for (int i = 0; i < n; ++i) {
+    const int sx = start_x + i * stride;
+    const bool act = (i == active_idx);
+    if ((cy + r + 4) > clip_y0() && (cy - r - 4) <= clip_y1()) {
+      fast_filled_circle_aa(it, sx + 1, cy + 1, r + 1, kChromeShadow);
+      fast_filled_circle_aa(it, sx, cy, r, colors[i]);
+      fast_circle_aa(it, sx, cy, static_cast<float>(r),
+                     act ? kChromeGlassSheen : chrome_card_brd_on(), act ? 2.5f : 1.5f);
+      if (act) {
+        fast_circle_aa(it, sx, cy, static_cast<float>(r + 3), kChromeSliderThumbRing, 1.5f);
+      }
+    }
+    if (base_widget_id != WidgetId::NONE) {
+      frame_hits().add_circle(sx, cy, r, static_cast<uint16_t>(base_widget_id + i),
+                              kHitTap | kHitFocusSlot | kHitFocusCircle, static_cast<int16_t>(i), eff_pad);
+    }
   }
 }
 
@@ -844,7 +1003,7 @@ bool hsv_wheel_pick(int tx, int ty, const ColorWheelGeom &geom,
   const float dx = static_cast<float>(tx - geom.cx);
   const float dy = static_cast<float>(ty - geom.cy);
   const float dist_466 = std::sqrt(dx * dx + dy * dy) / ws;
-  const float min_r = static_cast<float>(geom.inner_r_466) - 12.0f;
+  const float min_r = static_cast<float>(geom.inner_r_466) - 2.0f;
   const float max_r = static_cast<float>(geom.outer_r_466) + 12.0f;
   if (dist_466 < min_r || dist_466 > max_r) return false;
 
@@ -853,7 +1012,7 @@ bool hsv_wheel_pick(int tx, int ty, const ColorWheelGeom &geom,
   const float span = std::max(1.0f, static_cast<float>(geom.outer_r_466 - geom.inner_r_466));
   const float norm = (dist_466 - static_cast<float>(geom.inner_r_466)) / span;
   out_hue_deg = hue;
-  out_sat = std::max(0.35f, std::min(1.0f, 0.35f + norm * 0.65f));
+  out_sat = std::clamp(0.05f + norm * 0.95f, 0.05f, 1.0f);
   return true;
 }
 
@@ -951,20 +1110,26 @@ bool color_wheel_cache_ensure(int r_in, int r_out) noexcept {
                                  std::clamp((f_out + 0.5f) - d, 0.0f, 1.0f));
       if (cov <= 0.004f) continue;
       const uint8_t a_u8 = static_cast<uint8_t>(std::lround(cov * 255.0f));
-      const float sat = std::clamp(0.35f + 0.65f * ((d - f_in) * inv_span), 0.35f, 1.0f);
+      const float sat = std::clamp(0.05f + 0.95f * ((d - f_in) * inv_span), 0.05f, 1.0f);
       const float h_q1 = fast_atan2_q1_unit(dx_i, dy_i);
+      auto pack_wheel_px = [a_u8](UiColor col) noexcept -> uint16_t {
+        if (a_u8 == 255U) return encode_hw_rgb565(col);
+        return static_cast<uint16_t>(((static_cast<uint16_t>(col.r) & 0xF8U) << 8) |
+                                     ((static_cast<uint16_t>(col.g) & 0xFCU) << 3) |
+                                     (static_cast<uint16_t>(col.b) >> 3));
+      };
 
-      c.rgb[off_pos + static_cast<size_t>(half + dx_i)] = encode_hw_rgb565(hsv_to_rgb(h_q1, sat, 1.0f));
+      c.rgb[off_pos + static_cast<size_t>(half + dx_i)] = pack_wheel_px(hsv_to_rgb(h_q1, sat, 1.0f));
       c.alpha[off_pos + static_cast<size_t>(half + dx_i)] = a_u8;
       if (dx_i > 0) {
-        c.rgb[off_pos + static_cast<size_t>(half - dx_i)] = encode_hw_rgb565(hsv_to_rgb(0.5f - h_q1, sat, 1.0f));
+        c.rgb[off_pos + static_cast<size_t>(half - dx_i)] = pack_wheel_px(hsv_to_rgb(0.5f - h_q1, sat, 1.0f));
         c.alpha[off_pos + static_cast<size_t>(half - dx_i)] = a_u8;
       }
       if (dy_i > 0) {
-        c.rgb[off_neg + static_cast<size_t>(half + dx_i)] = encode_hw_rgb565(hsv_to_rgb(1.0f - h_q1, sat, 1.0f));
+        c.rgb[off_neg + static_cast<size_t>(half + dx_i)] = pack_wheel_px(hsv_to_rgb(1.0f - h_q1, sat, 1.0f));
         c.alpha[off_neg + static_cast<size_t>(half + dx_i)] = a_u8;
         if (dx_i > 0) {
-          c.rgb[off_neg + static_cast<size_t>(half - dx_i)] = encode_hw_rgb565(hsv_to_rgb(0.5f + h_q1, sat, 1.0f));
+          c.rgb[off_neg + static_cast<size_t>(half - dx_i)] = pack_wheel_px(hsv_to_rgb(0.5f + h_q1, sat, 1.0f));
           c.alpha[off_neg + static_cast<size_t>(half - dx_i)] = a_u8;
         }
       }
@@ -1025,7 +1190,7 @@ void hsv_color_wheel(Rgb565Surface &it, const ColorWheelGeom &geom,
           }
           sx = run;
         } else {
-          const uint16_t raw = decode_hw_rgb565_raw(rgb_row[sx]);
+          const uint16_t raw = rgb_row[sx];
           const uint8_t r5 = static_cast<uint8_t>((raw >> 11) & 0x1FU);
           const uint8_t g6 = static_cast<uint8_t>((raw >> 5) & 0x3FU);
           const uint8_t b5 = static_cast<uint8_t>(raw & 0x1FU);
@@ -1057,7 +1222,7 @@ void hsv_color_wheel(Rgb565Surface &it, const ColorWheelGeom &geom,
         if (cov <= 0.004f) continue;
         float ang = std::atan2(fdy, fdx);
         if (ang < 0.0f) ang += 2.0f * PI_F;
-        const float sat = std::clamp(0.35f + 0.65f * ((d - f_in) * inv_span), 0.35f, 1.0f);
+        const float sat = std::clamp(0.05f + 0.95f * ((d - f_in) * inv_span), 0.05f, 1.0f);
         fast_pixel_blend(it, px, py, hsv_to_rgb(ang * kInvTwoPi, sat, 1.0f),
                          static_cast<uint8_t>(std::lround(cov * 255.0f)));
       }
@@ -1071,7 +1236,7 @@ void hsv_color_wheel(Rgb565Surface &it, const ColorWheelGeom &geom,
   fast_circle_aa(it, cx, cy, static_cast<float>(r_out + 2), chrome_wheel_outer_ring(), 1.5f);
 
   const float sel_rad = cur_hue_deg * (PI_F / 180.0f);
-  const float norm_s = std::max(0.0f, std::min(1.0f, (cur_sat - 0.35f) / 0.65f));
+  const float norm_s = std::max(0.0f, std::min(1.0f, (cur_sat - 0.05f) / 0.95f));
   const float sel_r = static_cast<float>(r_in) + norm_s * static_cast<float>(r_span);
   float ss = 0.0f, sc = 1.0f;
   fast_sincos(sel_rad, ss, sc);
@@ -1084,7 +1249,7 @@ void hsv_color_wheel(Rgb565Surface &it, const ColorWheelGeom &geom,
 
   if (widget_id != WidgetId::NONE) {
     const int hit_r = r_out + std::max(8, static_cast<int>(12.0f * ws));
-    frame_hits().add_circle(cx, cy, hit_r, widget_id, kHitTap);
+    frame_hits().add_circle(cx, cy, hit_r, widget_id, kHitTap | kHitFocusSlot | kHitFocusCircle);
   }
 }
 
@@ -1532,8 +1697,13 @@ void split_action_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
   const char *safe_pri = (primary_txt != nullptr) ? primary_txt : "";
   const char *safe_sec = (secondary_txt != nullptr) ? secondary_txt : "";
   if (safe_sec[0] != '\0') {
-    const int dy_pri = std::min(h / 4, dp_px(9));
-    const int dy_sec = std::min(h / 4 + dp_px(2), dp_px(13));
+    const int pri_h = std::max(dp_px(16), font_pri.get_height());
+    const int sec_h = std::max(dp_px(12), font_sec.get_height());
+    const int min_sep = (pri_h + sec_h) / 2 + std::max(2, dp_px(3));
+    const int max_half = std::max(dp_px(8), (h - std::max(pri_h, sec_h)) / 2 + dp_px(3));
+    const int half_sep = std::min(max_half, std::max(dp_px(10), (min_sep + 1) / 2));
+    const int dy_pri = std::max(dp_px(8), half_sep - dp_px(1));
+    const int dy_sec = std::max(dp_px(9), half_sep + dp_px(1));
     const std::string pri_clamped = fit_text_to_width_font(safe_pri, max_text_w, font_pri);
     const std::string sec_clamped = fit_text_to_width_font(safe_sec, max_text_w, font_sec);
     fast_print(it, text_x + 1, cy - dy_pri + 1, font_pri, kChromeShadow, UiTextAlign::CENTER_LEFT, pri_clamped.c_str());
@@ -1561,7 +1731,8 @@ void split_action_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
   }
 
   const auto ly = layout();
-  const int max_gap_pad = std::max(0, (ly.tool_card3_stride - h - 1) / 2);
+  const int eff_stride = std::max(h + dp_px(6), ly.area_card3_stride);
+  const int max_gap_pad = std::max(0, (eff_stride - h - 1) / 2);
   const int card_pad = std::min(max_gap_pad, std::max(0, (ly.min_hit_px() - h + 1) / 2));
   frame_hits().add_rect(x0, y0, split_w, h, left_wid, kHitTap | kHitFocusSlot, param, card_pad);
   frame_hits().add_rect(div_x, y0, right_w, h, right_wid, kHitTap | kHitFocusSlot, param, card_pad);
@@ -1587,30 +1758,34 @@ void render_volume_control_body(Rgb565Surface &it, const UiFrameContext &ctx,
                  spec.muted ? ctx.col_gold : ctx.col_white, UiTextAlign::CENTER, pct_buf, true);
   }
 
+  const int btn_eh = std::clamp(g.btn_vis_h, 26, g.btn_h);
   if (spec.has_set) {
+    const int btn_top_vis = g.up_y0 + (g.btn_h - btn_eh) / 2;
+    const int btn_bot_vis = (spec.has_mute ? g.mute_y0 : g.down_y0) + (g.btn_h + btn_eh) / 2;
+    const int sl_y0 = std::clamp(btn_top_vis, g.slider_y0, g.slider_y0 + g.slider_h - 32);
+    const int sl_h = std::clamp(btn_bot_vis - sl_y0, 32, g.slider_y0 + g.slider_h - sl_y0);
     const int sl_r = std::min(g.slider_w / 2, dp_px(24));
-    render_card_box(it, g.slider_x0, g.slider_y0, g.slider_w, g.slider_h,
+    render_card_box(it, g.slider_x0, sl_y0, g.slider_w, sl_h,
                     kChromeTrack, kChromeTrackBorder, sl_r, GlassVariant::Clear, ctx.col_white);
     const float frac = (spec.muted || !spec.has_pct) ? 0.0f : (static_cast<float>(spec.vol_pct) * 0.01f);
-    const int fill_h = static_cast<int>(std::lround(frac * static_cast<float>(g.slider_h - 8)));
+    const int fill_h = static_cast<int>(std::lround(frac * static_cast<float>(sl_h - 8)));
     if (fill_h >= 6) {
-      const int fy0 = g.slider_y0 + g.slider_h - 4 - fill_h;
+      const int fy0 = sl_y0 + sl_h - 4 - fill_h;
       const UiColor fill_c = mix_color_q8(ctx.theme_primary, ctx.col_white, 48);
       fill_round_rect_aa(it, g.slider_x0 + 4, fy0, g.slider_w - 8, fill_h,
                          static_cast<float>(std::min((g.slider_w - 8) / 2, sl_r - 2)),
                          fill_c, ctx.theme_primary);
     }
     const int thumb_y = std::clamp(
-        g.slider_y0 + g.slider_h - 6 - static_cast<int>(std::lround(frac * static_cast<float>(g.slider_h - 12))),
-        g.slider_y0 + 8, g.slider_y0 + g.slider_h - 8);
+        sl_y0 + sl_h - 6 - static_cast<int>(std::lround(frac * static_cast<float>(sl_h - 12))),
+        sl_y0 + 8, sl_y0 + sl_h - 8);
     fill_round_rect_aa(it, g.slider_x0 + 8, thumb_y - 3, g.slider_w - 16, 6, 3.0f,
                        ctx.col_white, ctx.col_white);
-    draw_icon_speaker(it, g.slider_x0 + g.slider_w / 2, g.slider_y0 + g.slider_h - dp_px(20),
+    draw_icon_speaker(it, g.slider_x0 + g.slider_w / 2, sl_y0 + sl_h - dp_px(20),
                       std::max(7, dp_px(9)), ctx.col_white, !spec.muted, true, spec.muted);
   }
 
   if (!spec.fast_vol_redraw) {
-    const int btn_eh = std::clamp(g.btn_vis_h, 26, g.btn_h);
     const char *up_lbl = (spec.up_label != nullptr) ? spec.up_label : "Vol +";
     const char *dn_lbl = (spec.down_label != nullptr) ? spec.down_label : "Vol -";
     if (spec.has_set || spec.has_step) {

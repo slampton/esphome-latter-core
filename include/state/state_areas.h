@@ -201,6 +201,9 @@ struct AreaRuntimeState {
   float light_insp_sat = 0.85f;
   int light_insp_kelvin = 3500;
   int light_insp_bri_pct = 80;
+  uint16_t light_insp_caps = 0U;
+  uint16_t light_insp_min_kelvin = 2000U;
+  uint16_t light_insp_max_kelvin = 6500U;
   std::string color_hex_param = "#FFAA55";
   uint32_t light_insp_local_edit_ms = 0U;
 };
@@ -211,6 +214,27 @@ inline bool sync_light_inspector_from_slot(const BrowseSlotItem &slot,
   bool changed = false;
   if (area.light_insp_active != slot.active) {
     area.light_insp_active = slot.active;
+    changed = true;
+  }
+  const uint16_t eff_caps = slot.caps;
+  if (area.light_insp_caps != eff_caps) {
+    area.light_insp_caps = eff_caps;
+    changed = true;
+  }
+  const uint16_t eff_min_k =
+      (slot.min_kelvin >= 1500U && slot.min_kelvin <= 10000U) ? slot.min_kelvin : 2000U;
+  const uint16_t eff_max_k =
+      (slot.max_kelvin >= 1500U && slot.max_kelvin <= 10000U && slot.max_kelvin > eff_min_k)
+          ? slot.max_kelvin
+          : 6500U;
+  const uint16_t final_min_k = (eff_min_k < eff_max_k) ? eff_min_k : 2000U;
+  const uint16_t final_max_k = (eff_min_k < eff_max_k) ? eff_max_k : 6500U;
+  if (area.light_insp_min_kelvin != final_min_k) {
+    area.light_insp_min_kelvin = final_min_k;
+    changed = true;
+  }
+  if (area.light_insp_max_kelvin != final_max_k) {
+    area.light_insp_max_kelvin = final_max_k;
     changed = true;
   }
   if (slot.level >= 0) {
@@ -258,13 +282,26 @@ inline bool sync_light_inspector_from_slot(const BrowseSlotItem &slot,
     }
   }
   if (slot.kelvin > 0) {
-    if (area.light_insp_kelvin != slot.kelvin) {
-      area.light_insp_kelvin = slot.kelvin;
+    const int clamped_k = std::clamp(slot.kelvin, static_cast<int>(final_min_k), static_cast<int>(final_max_k));
+    if (area.light_insp_kelvin != clamped_k) {
+      area.light_insp_kelvin = clamped_k;
       changed = true;
     }
   } else if (is_initial_open) {
-    if (area.light_insp_kelvin != 3500) {
-      area.light_insp_kelvin = 3500;
+    const int def_k = std::clamp(3500, static_cast<int>(final_min_k), static_cast<int>(final_max_k));
+    if (area.light_insp_kelvin != def_k) {
+      area.light_insp_kelvin = def_k;
+      changed = true;
+    }
+  }
+  if (is_initial_open && slot.type == "light") {
+    const bool has_color_cap = (eff_caps & kLightCapColor) != 0U;
+    const bool has_ct_cap = (eff_caps & kLightCapColorTemp) != 0U;
+    const bool in_color_mode = (eff_caps & kLightCapModeColor) != 0U || slot.has_color;
+    const int next_mode =
+        (has_color_cap && (in_color_mode || !has_ct_cap)) ? 0 : 1;
+    if (area.light_insp_mode != next_mode) {
+      area.light_insp_mode = next_mode;
       changed = true;
     }
   }

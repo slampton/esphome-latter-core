@@ -316,7 +316,10 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
         if (domains_changed && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
           eff.mark_dirty_full = true;
         }
-        sync_mode_bar_window(area_cat_dock_page(), act_idx, cnt);
+        const int vis_slots = dock_slot_count_for(
+            LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+            LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+        sync_mode_bar_window(area_cat_dock_page(), act_idx, cnt, vis_slots);
       }
     }
 
@@ -336,7 +339,10 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
           home_hub_mode_bar_page() = 0;
           if (r.nav.gui_page == PageId::HOME_HUB) eff.mark_dirty_full = true;
         } else {
-          sync_mode_bar_window(home_hub_mode_bar_page(), active_slot, hh_cnt);
+          const int vis_slots = dock_slot_count_for(
+              LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+              LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+          sync_mode_bar_window(home_hub_mode_bar_page(), active_slot, hh_cnt, vis_slots);
         }
       } else {
         home_hub_mode_bar_page() = 0;

@@ -345,7 +345,7 @@ template <typename OutboxT = std::nullptr_t>
 inline int emit_area_browse_entities(std::string_view area_id,
                                      std::string_view domain_filter,
                                      int page = 1,
-                                     int page_size = LATTER_CARD_SLOT_COUNT,
+                                     int page_size = static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage),
                                      OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
   return detail::emit_area_browse_entities_impl(area_id, domain_filter, page, page_size);

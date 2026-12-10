@@ -124,7 +124,7 @@ void test_music_app_v3_d059() {
       const auto vg = compute_music_volume_geom(p.w, p.h, p.round, p.wearable, p.ppi);
       register_music_volume_hits(ht, vg);
       check_zero_aabb_overlaps(ht, p.w, p.h);
-      LATTER_CHECK(ht.find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) == nullptr);
+      LATTER_CHECK(ht.find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) != nullptr);
       const HitRegion *vsl = ht.find_by_id(WidgetId::MUSIC_VOL_SLIDER);
       LATTER_CHECK(vsl != nullptr && (vsl->flags & kHitVertSlider) != 0U);
       LATTER_CHECK(vsl->width() >= min_hit && vsl->height() >= min_hit);
@@ -212,31 +212,28 @@ void test_music_app_v3_d059() {
   }
 
   {
-    static_assert(kMusicPeerTabCount == 5);
+    static_assert(kMusicPeerTabCount == 4);
     static_assert(static_cast<int>(MusicView::AUDIO) == 4);
     static_assert(static_cast<int>(MusicView::LYRICS) == 5);
-    // 4-slot layout: [Now Playing(0), Library(1), Track(2), Volume(3)] + off-screen [Speakers(4)]
+    // D-108 (Q2): 4 peer tabs [Now Playing(0), Library(1), Track(2), Volume(3)]; Speakers is drilldown from Volume.
+    LATTER_CHECK(music_view_for_mode_bar_slot(0, 4) == MusicView::NOW_PLAYING);
+    LATTER_CHECK(music_view_for_mode_bar_slot(1, 4) == MusicView::LIBRARY);
+    LATTER_CHECK(music_view_for_mode_bar_slot(2, 4) == MusicView::TRACK);
     LATTER_CHECK(music_view_for_mode_bar_slot(3, 4) == MusicView::AUDIO);
-    LATTER_CHECK(music_view_for_mode_bar_slot(4, 4) == MusicView::SPEAKERS);
     LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::AUDIO, 4) == 3);
-    LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::SPEAKERS, 4) == 4);
+    LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::SPEAKERS, 4) == -1);
     LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::LYRICS, 4) == -1);
     LATTER_CHECK(step_music_peer_tab(MusicView::NOW_PLAYING, +1, 4) == MusicView::LIBRARY);
     LATTER_CHECK(step_music_peer_tab(MusicView::TRACK, +1, 4) == MusicView::AUDIO);
-    LATTER_CHECK(step_music_peer_tab(MusicView::NOW_PLAYING, -1, 4) == MusicView::SPEAKERS);
-    // 5-slot layout: [Now Playing(0), Library(1), Track(2), Speakers(3), Volume(4)]
-    LATTER_CHECK(music_view_for_mode_bar_slot(3, 5) == MusicView::SPEAKERS);
-    LATTER_CHECK(music_view_for_mode_bar_slot(4, 5) == MusicView::AUDIO);
-    LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::SPEAKERS, 5) == 3);
-    LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::AUDIO, 5) == 4);
-    LATTER_CHECK(step_music_peer_tab(MusicView::TRACK, +1, 5) == MusicView::SPEAKERS);
+    LATTER_CHECK(step_music_peer_tab(MusicView::NOW_PLAYING, -1, 4) == MusicView::AUDIO);
+    LATTER_CHECK(music_view_for_mode_bar_slot(3, 5) == MusicView::AUDIO);
+    LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::AUDIO, 5) == 3);
+    LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::SPEAKERS, 5) == -1);
+    LATTER_CHECK(step_music_peer_tab(MusicView::TRACK, +1, 5) == MusicView::AUDIO);
     LATTER_CHECK(step_music_peer_tab(MusicView::NOW_PLAYING, -1, 5) == MusicView::AUDIO);
 
     int mb_win = 0;
-    LATTER_CHECK(step_mode_bar_window_page(mb_win, +1, kMusicPeerTabCount, 4));
-    LATTER_CHECK(mb_win == 1);
     LATTER_CHECK(!step_mode_bar_window_page(mb_win, +1, kMusicPeerTabCount, 4));
-    LATTER_CHECK(step_mode_bar_window_page(mb_win, -1, kMusicPeerTabCount, 4));
     LATTER_CHECK(mb_win == 0);
     LATTER_CHECK(!step_mode_bar_window_page(mb_win, +1, kMusicPeerTabCount, 5));
 

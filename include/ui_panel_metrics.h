@@ -552,12 +552,12 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
   const int peer_avail_h = std::max(120, peer_list_bot - dyn_list_top);
   const int q_strip_h = std::clamp(dp_px_for(32, s), 28, 46);
   const int q_top = L.hdr_y + dp_px_for(22, s) + q_strip_h + dp_px_for(6, s);
-  const int q_avail_h = std::max(100, peer_list_bot - q_top);
+  const int q_avail_h = std::max(100, dyn_list_bot - q_top);
 
   L.list_h = compute_list_row_h(spec, fonts.small);
   const int max_gap = compute_list_row_max_gap(spec);
   L.list_rows = compute_viewport_list_rows(spec, dyn_list_avail_h, fonts.small, 4);
-  L.peer_list_rows = compute_viewport_list_rows(spec, peer_avail_h, fonts.small, 4);
+  L.peer_list_rows = compute_viewport_list_rows(spec, peer_avail_h, fonts.small, (h < 400) ? 3 : 4);
   L.queue_list_rows = compute_viewport_list_rows(spec, q_avail_h, fonts.small, 3);
 
   const int full_gap = (L.list_rows > 1)
@@ -629,8 +629,13 @@ inline constexpr int compute_top_edge_zone_y(int w, int h, bool is_round,
 }
 
 inline constexpr int compute_area_card_div_offset(int ppi, int view_scale_pct = 0,
-                                                  bool is_stationary = false) noexcept {
-  const int s = compute_ui_scale_milli(ppi, view_scale_pct, is_stationary);
+                                                  bool is_stationary = false,
+                                                  int w = 0, int h = 0) noexcept {
+  const int eff_w = (w > 0) ? w : LATTER_SCREEN_W;
+  const int eff_h = (h > 0) ? h : LATTER_SCREEN_H;
+  const int eff_vs = resolve_view_scale_pct_for(eff_w, eff_h, ppi, LATTER_ROUND_DISPLAY != 0,
+                                                view_scale_pct, is_stationary);
+  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary, eff_w, eff_h);
   const int min_hit = std::max(dp_px_for(36, s), mm_to_px_for(kHitFloorPrimaryMm, ppi));
   return std::max(dp_px_for(64, s), min_hit);
 }
@@ -638,8 +643,10 @@ inline constexpr int compute_area_card_div_offset(int ppi, int view_scale_pct = 
 inline constexpr void compute_vertical_page_pips_x(
     int screen_w, bool is_round, int ppi,
     int &out_mask_x, int &out_chev_x, int &out_hit_x0, int &out_hit_w, int &out_min_hit_h,
-    int view_scale_pct = 0, bool is_stationary = false) noexcept {
-  const int s = compute_ui_scale_milli(ppi, view_scale_pct, is_stationary);
+    int view_scale_pct = 0, bool is_stationary = false, int screen_h = 0) noexcept {
+  const int eff_h = (screen_h > 0) ? screen_h : screen_w;
+  const int eff_vs = resolve_view_scale_pct_for(screen_w, eff_h, ppi, is_round, view_scale_pct, is_stationary);
+  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary, screen_w, eff_h);
   if (is_round) {
     out_mask_x = (screen_w * 848) / 1000;
     out_chev_x = (screen_w * 891) / 1000;

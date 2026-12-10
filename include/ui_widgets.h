@@ -188,6 +188,14 @@ void shadow_print(Rgb565Surface &it, int x, int y,
                   UiTextAlign align, const char *text,
                   bool double_shadow = false);
 
+// Adaptive backdrop-aware chrome print (automatically deepens shadow over bright sky/photo strips).
+inline void chrome_print(Rgb565Surface &it, int x, int y,
+                         UiFontView font, UiColor col,
+                         UiTextAlign align, const char *text) {
+  const bool strong = backdrop_active() && (backdrop_strip_luma_at(y) >= 112U);
+  shadow_print(it, x, y, font, col, align, text, strong);
+}
+
 void glow_print(Rgb565Surface &it, int x, int y,
                 UiFontView font, UiColor col,
                 UiColor glow_col, int glow_alpha_q8,
@@ -215,13 +223,14 @@ void mode_bar(Rgb565Surface &it, int cx,
               uint32_t long_press_mask = 0U,
               uint32_t now_ms = 0U);
 
-void header_pager_bar(Rgb565Surface &it, int cx, int cy,
-                      const std::string &title, UiFontView font,
-                      UiColor col_white, bool show_arrows,
-                      uint16_t prev_wid = WidgetId::NONE,
-                      uint16_t next_wid = WidgetId::NONE,
-                      int16_t prev_param = -1, int16_t next_param = 1,
-                      bool prev_enabled = true, bool next_enabled = true);
+int header_pager_bar(Rgb565Surface &it, int cx, int cy,
+                     const std::string &title, UiFontView font,
+                     UiColor col_white, bool show_arrows,
+                     uint16_t prev_wid = WidgetId::NONE,
+                     uint16_t next_wid = WidgetId::NONE,
+                     int16_t prev_param = -1, int16_t next_param = 1,
+                     bool prev_enabled = true, bool next_enabled = true,
+                     const char *page_badge = nullptr);
 
 void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
                  UiColor border_c, UiColor bg_c,
@@ -273,6 +282,18 @@ void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                      UiColor fill_c, UiColor brd_c,
                      UiFontView font, UiColor text_c,
                      uint16_t widget_id = WidgetId::NONE, int16_t param = 0);
+
+// Tactile rounded Light Inspector slider bar (Brightness fill or smooth 3-stop Planckian Kelvin gradient).
+void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
+                      float frac, bool is_kelvin, int min_kelvin, int max_kelvin,
+                      UiColor fill_col, const char *left_mdi, const char *right_text,
+                      UiFontView font, UiColor text_col,
+                      uint16_t widget_id = WidgetId::NONE, int16_t param = 0);
+
+// 4-swatch circular AA glass-rimmed preset strip for Light Inspector White/Color modes.
+void color_swatch_strip(Rgb565Surface &it, int cx, int cy, int max_w,
+                        const UiColor *colors, int count, int active_idx,
+                        uint16_t base_widget_id = WidgetId::LIGHT_SWATCH_BASE);
 
 void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
               const char *label, const char *sub_label,
@@ -358,20 +379,35 @@ struct ColorWheelGeom {
   int cy{SCREEN_CY};
   int outer_r_466{132};
   int inner_r_466{58};
+  int max_r_px{0};
 };
 
-inline constexpr ColorWheelGeom area_color_wheel_geom() noexcept {
+inline constexpr ColorWheelGeom area_color_wheel_geom(bool has_mode_toggle = true,
+                                                      bool has_bri_bar = true) noexcept {
   const auto ly = layout();
-  const int top_y = ly.sub_hdr_y + dp_px(28);
-  const int bot_y = ly.back_y - dp_px(22);
-  return ColorWheelGeom{SCREEN_CX, (top_y + bot_y) / 2, 132, 58};
+  const int top_y = has_mode_toggle ? (ly.sub_hdr_y + dp_px(32)) : (ly.hdr_y + dp_px(26));
+  const int bri_reserve = has_bri_bar ? (std::max(ly.min_hit_px(), dp_px(48)) + dp_px(10)) : 0;
+  const int bot_y = ly.back_y - dp_px(22) - bri_reserve;
+  if (ly.size_class == SizeClass::Expanded) {
+    // 2-Column Studio view: wheel on left column, sliders/swatches live on right column.
+    const int avail_h = std::max(120, (ly.back_y - dp_px(24)) - (ly.hdr_y + dp_px(28)));
+    const int left_cx = ly.w / 4 + dp_px(18);
+    const int max_r_h = avail_h / 2 - dp_px(8);
+    const int max_r_w = (ly.w / 4) - dp_px(18);
+    const int max_r = std::max(56, std::min(max_r_h, max_r_w));
+    return ColorWheelGeom{left_cx, (ly.hdr_y + dp_px(28) + ly.back_y - dp_px(24)) / 2, 132, 58, max_r};
+  }
+  const int cy_w = (top_y + bot_y) / 2;
+  const int max_r_h = std::max(44, (bot_y - top_y) / 2 - dp_px(4));
+  const int max_r_w = std::max(44, ly.safe_span(cy_w, dp_px(14)) / 2 - dp_px(4));
+  return ColorWheelGeom{SCREEN_CX, cy_w, 132, 58, std::min(max_r_h, max_r_w)};
 }
 
 inline constexpr ColorWheelGeom system_color_wheel_geom() noexcept {
   const auto ly = layout();
   const int top_y = ly.hdr_y + dp_px(18);
   const int bot_y = ly.back_y - dp_px(82);
-  return ColorWheelGeom{SCREEN_CX, (top_y + bot_y) / 2, 148, 54};
+  return ColorWheelGeom{SCREEN_CX, (top_y + bot_y) / 2, 148, 54, 0};
 }
 
 UiColor hsv_wheel_sector_color(int sector_idx_72, float sat);
@@ -451,6 +487,12 @@ void draw_aa_ring(Rgb565Surface &it, float cx, float cy, float r,
 
 void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r,
                  float thick, float prog, UiColor col, int alpha_max = 255);
+
+// Dual-state upper-hemisphere Solar Arc (thick shadowed gold traversed + dashed silver remaining + subtle horizon glow).
+void draw_aa_solar_arc(Rgb565Surface &it, float cx, float cy, float r,
+                       float prog, float thick_trav, float thick_rem,
+                       UiColor col_trav, UiColor col_rem, UiColor col_glow,
+                       bool draw_horizon_glow = true);
 
 void draw_aa_tapered_hand(Rgb565Surface &it, float cx, float cy, float angle_rad,
                           float tail_len, float tip_len, float root_w, float tip_w,

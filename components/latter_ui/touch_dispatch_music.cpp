@@ -198,6 +198,22 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
     rt.schedule_disp();
     return true;
   }
+  if (m.view == MusicView::SPEAKERS && m.drilldown == MusicDrilldown::NONE) {
+    cancel_core_timeout(kTimeoutMusicPeerBrowseId);
+    if (m.direct_nav) {
+      m.direct_nav = false;
+      reset_music_to_now_playing(rs, now_ms, true);
+      if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) return true;
+    } else {
+      m.view = MusicView::AUDIO;
+      m.sync_carousel_for_view(layout().dock_slot_count);
+      m.hud_active = true;
+      m.hud_timer = now_ms;
+    }
+    mark_dirty_full();
+    rt.schedule_disp();
+    return true;
+  }
   if (m.drilldown == MusicDrilldown::TRACK_QUEUE ||
       m.drilldown == MusicDrilldown::TRACK_ALBUM ||
       m.drilldown == MusicDrilldown::TRACK_INFO) {
@@ -679,6 +695,14 @@ bool TouchGestureEngine::handle_tap_music_(
   }
 
   if (m.view == MusicView::AUDIO && m.drilldown == MusicDrilldown::NONE) {
+    if (wid == WidgetId::MUSIC_SPEAKER_PICKER_BTN &&
+        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      m.direct_nav = false;
+      activate_music_peer_tab(MusicView::SPEAKERS, now_rel, /*immediate_fetch=*/true);
+      mark_dirty_full();
+      rt_.schedule_disp();
+      return true;
+    }
     if ((wid == WidgetId::MUSIC_VOL_UP_STEP || wid == WidgetId::MUSIC_VOL_DOWN_STEP) &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       const int dir = (wid == WidgetId::MUSIC_VOL_UP_STEP) ? 1 : -1;

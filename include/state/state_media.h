@@ -33,43 +33,31 @@ enum class MusicTakeover : uint8_t {
   ACTION_SHEET = 2,
 };
 
-inline constexpr int kMusicPeerTabCount = 5;
+inline constexpr int kMusicPeerTabCount = 4;
 
 inline constexpr bool is_music_ambient_tab(MusicView v) noexcept {
   return v == MusicView::NOW_PLAYING || v == MusicView::LYRICS;
 }
 
-inline constexpr MusicView music_view_for_mode_bar_slot(int global_idx, int dock_slot_count) noexcept {
-  const bool wide = (dock_slot_count >= 5);
-  if (wide) {
-    switch (global_idx) {
-      case 0: return MusicView::NOW_PLAYING;
-      case 1: return MusicView::LIBRARY;
-      case 2: return MusicView::TRACK;
-      case 3: return MusicView::SPEAKERS;
-      case 4:
-      default: return MusicView::AUDIO;
-    }
-  }
+// Unified 4-tab Music mode bar across all 9 geometries (D-108 amends D-098):
+//   0: Now Playing | 1: Library | 2: Track | 3: Volume (Speakers via Volume header / NP caption)
+inline constexpr MusicView music_view_for_mode_bar_slot(int global_idx, int /*dock_slot_count*/ = 4) noexcept {
   switch (global_idx) {
     case 0: return MusicView::NOW_PLAYING;
     case 1: return MusicView::LIBRARY;
     case 2: return MusicView::TRACK;
-    case 3: return MusicView::AUDIO;
-    case 4:
-    default: return MusicView::SPEAKERS;
+    case 3:
+    default: return MusicView::AUDIO;
   }
 }
 
-inline constexpr int mode_bar_slot_for_music_view(MusicView view, int dock_slot_count) noexcept {
-  if (view == MusicView::LYRICS) return -1;
-  const bool wide = (dock_slot_count >= 5);
+inline constexpr int mode_bar_slot_for_music_view(MusicView view, int /*dock_slot_count*/ = 4) noexcept {
   switch (view) {
     case MusicView::NOW_PLAYING: return 0;
     case MusicView::LIBRARY:     return 1;
     case MusicView::TRACK:       return 2;
-    case MusicView::SPEAKERS:    return wide ? 3 : 4;
-    case MusicView::AUDIO:       return wide ? 4 : 3;
+    case MusicView::AUDIO:       return 3;
+    case MusicView::SPEAKERS:
     case MusicView::LYRICS:
     default:                     return -1;
   }

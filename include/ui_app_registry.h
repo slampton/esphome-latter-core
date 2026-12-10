@@ -56,7 +56,13 @@ constexpr bool always_root(const latter_core::DeviceRuntimeState &,
 constexpr bool music_at_root(const latter_core::DeviceRuntimeState &rs,
                              const latter_core::PersistedDevicePrefs &) noexcept {
   return rs.music.drilldown == latter_core::MusicDrilldown::NONE &&
-         rs.music.takeover == latter_core::MusicTakeover::NONE;
+         rs.music.takeover == latter_core::MusicTakeover::NONE &&
+         rs.music.view != latter_core::MusicView::SPEAKERS;
+}
+
+constexpr bool remote_at_root(const latter_core::DeviceRuntimeState &rs,
+                              const latter_core::PersistedDevicePrefs &) noexcept {
+  return rs.nav.remote_subpage == latter_core::RemoteSubpage::DPAD;
 }
 
 constexpr bool games_at_root(const latter_core::DeviceRuntimeState &rs,
@@ -146,7 +152,7 @@ inline constexpr std::array<AppDescriptor, 14> kAppDescriptors = {{
     // 7: PageId::REMOTE
     {latter_core::PageId::REMOTE, AppArchetype::SpecializedHud,
      true, true, false, true,
-     &app_registry_detail::always_root, &app_registry_detail::never_hhmm},
+     &app_registry_detail::remote_at_root, &app_registry_detail::never_hhmm},
     // 8: PageId::TOOLS
     {latter_core::PageId::TOOLS, AppArchetype::TileGrid,
      false, true, false, true,

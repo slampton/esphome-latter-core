@@ -326,7 +326,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
             : std::clamp(rs.cameras.selected_idx, 0, std::max(0, c_total - 1));
     const CameraRecord *cur_cam = (c_total > 0) ? &cams[active_cam_idx] : nullptr;
     const int total_rows = reply_cnt + ((cur_cam != nullptr && cur_cam->has_unlock()) ? 1 : 0);
-    constexpr int per_pg = 5;
+    const int per_pg = camera_quick_reply_per_page();
     const int max_pg = std::max(0, (total_rows - 1) / per_pg);
     if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {

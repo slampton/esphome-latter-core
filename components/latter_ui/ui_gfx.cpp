@@ -616,6 +616,7 @@ uint8_t *ppa_blend_glass_ensure_mask(int core_w, int core_h, int core_y0, int re
       std::memset(st.glass_mask + static_cast<size_t>(r) * static_cast<size_t>(core_w), a_8,
                   static_cast<size_t>(core_w));
     }
+    ui_psram_cache_writeback(st.glass_mask, req_bytes);
     st.glass_key_w = core_w;
     st.glass_key_h = core_h;
     st.glass_key_rel_y = rel_y;
@@ -704,6 +705,9 @@ bool ppa_blend_glass_rect_rgb565(uint16_t *fb, int &inout_x0, int &inout_x1,
   bcfg.fg_fix_rgb_val.b = (mode == 3) ? tint.r : tint.b;
   bcfg.mode = PPA_TRANS_MODE_BLOCKING;
 
+  uint16_t *const band_ptr = aligned_fb + static_cast<size_t>(y0) * static_cast<size_t>(SCREEN_W);
+  const size_t band_bytes = static_cast<size_t>(core_h) * static_cast<size_t>(SCREEN_W) * sizeof(uint16_t);
+  ui_psram_cache_writeback(band_ptr, band_bytes);
   const int64_t t0_us = esp_timer_get_time();
   const esp_err_t blend_err = ppa_do_blend(st.ppa, &bcfg);
   const int64_t t_blend_us = esp_timer_get_time();
@@ -712,8 +716,7 @@ bool ppa_blend_glass_rect_rgb565(uint16_t *fb, int &inout_x0, int &inout_x1,
     ESP_LOGW("disp_fb", "PSRAM PPA Blend glass failed (err=%d); disabling", static_cast<int>(blend_err));
     return false;
   }
-  ui_psram_cache_invalidate(aligned_fb + static_cast<size_t>(y0) * static_cast<size_t>(SCREEN_W),
-                            static_cast<size_t>(core_h) * static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
+  ui_psram_cache_invalidate(band_ptr, band_bytes);
   const int64_t t_post_us = esp_timer_get_time();
   st.washes++;
   if (!st.glass_verified) {
@@ -2119,7 +2122,42 @@ GlassBackdrop sample_glass_mean_mode(const uint16_t *fb, int xs, int xe, int ys,
   return out;
 }
 
+struct BackdropStripLumaCache {
+  static constexpr int kStrips = 8;
+  uint8_t luma[kStrips]{};
+  uint8_t valid_mask{0U};
+};
+
+BackdropStripLumaCache &backdrop_strip_luma_cache() noexcept {
+  static BackdropStripLumaCache c{};
+  return c;
+}
+
 }  // namespace
+
+void invalidate_backdrop_strip_luma_cache() noexcept {
+  backdrop_strip_luma_cache().valid_mask = 0U;
+}
+
+uint8_t backdrop_strip_luma_at(int y) noexcept {
+  if (!backdrop_active()) return 0U;
+  auto &c = backdrop_strip_luma_cache();
+  const int cy = std::clamp(y, 0, SCREEN_H - 1);
+  const int idx = std::clamp((cy * BackdropStripLumaCache::kStrips) / std::max(1, SCREEN_H),
+                             0, BackdropStripLumaCache::kStrips - 1);
+  const uint8_t bit = static_cast<uint8_t>(1U << idx);
+  if ((c.valid_mask & bit) != 0U) return c.luma[idx];
+  const int sy0 = (idx * SCREEN_H) / BackdropStripLumaCache::kStrips;
+  const int sy1 = ((idx + 1) * SCREEN_H) / BackdropStripLumaCache::kStrips;
+  const int x_in = std::max(8, SCREEN_W / 6);
+  const GlassBackdrop bd = sample_glass_backdrop(x_in, sy0, std::max(16, SCREEN_W - 2 * x_in), std::max(4, sy1 - sy0));
+  const uint8_t lum = bd.valid
+                          ? static_cast<uint8_t>((54U * bd.mean.r + 183U * bd.mean.g + 19U * bd.mean.b + 128U) >> 8)
+                          : 0U;
+  c.luma[idx] = lum;
+  c.valid_mask |= bit;
+  return lum;
+}
 
 GlassBackdrop sample_glass_backdrop(int x0, int y0, int w, int h) {
   GlassBackdrop out;
@@ -2515,8 +2553,10 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
   const uint32_t tr = (static_cast<uint32_t>(tint.r) * 31U * 256U + 127U) / 255U;
   const uint32_t tg = (static_cast<uint32_t>(tint.g) * 63U * 256U + 127U) / 255U;
   const uint32_t tb = (static_cast<uint32_t>(tint.b) * 31U * 256U + 127U) / 255U;
-  GlassCornerRow corner_cache[kMaxCornerCacheRows]{};
+  static GlassCornerRow corner_cache[kMaxCornerCacheRows]{};
   const int max_rad_rows = static_cast<int>(std::ceil(o.rad));
+  const int clear_rows = std::min(max_rad_rows, kMaxCornerCacheRows);
+  for (int i = 0; i < clear_rows; ++i) corner_cache[i].valid = false;
   const bool flat_alpha = (a_top == a_bot);
   uint32_t flat_tr_a = 0U, flat_tg_a = 0U, flat_tb_a = 0U;
   if (flat_alpha && a_top > 0) {
@@ -2674,9 +2714,11 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
   const uint32_t fg = (static_cast<uint32_t>(fill_tint.g) * 63U * 256U + 127U) / 255U;
   const uint32_t fb_c = (static_cast<uint32_t>(fill_tint.b) * 31U * 256U + 127U) / 255U;
 
-  GlassRimmedCornerRow corner_cache[kMaxCornerCacheRows]{};
+  static GlassRimmedCornerRow corner_cache[kMaxCornerCacheRows]{};
   const float max_r = has_in ? std::max(o.rad, 1.0f + std::max(in_rim.rad, in_fill.rad)) : o.rad;
   const int r_straight = static_cast<int>(std::ceil(max_r - 0.5f)) + 1;
+  const int clear_rimmed = std::min(r_straight, kMaxCornerCacheRows);
+  for (int i = 0; i < clear_rimmed; ++i) corner_cache[i].valid = false;
   const int x_fill_lo = std::max(0, ix0);
   const int x_fill_hi = std::min(SCREEN_W - 1, ix0 + iw - 1);
 
@@ -3153,6 +3195,7 @@ void frame_base_begin() {
   frame_base_state().has_color = false;
   backdrop_active() = false;
   backdrop_max_lum_q8() = 256;
+  invalidate_backdrop_strip_luma_cache();
   set_clip_y_band(dirty_band().band_y0(), dirty_band().band_y1());
 }
 

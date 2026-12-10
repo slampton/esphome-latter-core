@@ -265,6 +265,14 @@ namespace ToolsSubpage {
 inline constexpr int kMaxHomeHubTabs = 5;
 
 
+inline constexpr uint16_t kLightCapBrightness = 0x01U;
+inline constexpr uint16_t kLightCapColorTemp  = 0x02U;
+inline constexpr uint16_t kLightCapColor      = 0x04U;
+inline constexpr uint16_t kLightCapModeColor  = 0x08U;
+inline constexpr uint16_t kCoverCapPosition   = 0x01U;
+inline constexpr uint16_t kCoverCapStop       = 0x02U;
+inline constexpr uint16_t kFanCapSpeed        = 0x01U;
+
 struct BrowseSlotItem {
   std::string name = "";
   std::string id = "";
@@ -276,6 +284,9 @@ struct BrowseSlotItem {
   uint32_t color_rgb = 0U;
   bool has_color = false;
   int kelvin = 0;
+  uint16_t caps = 0U;
+  uint16_t min_kelvin = 0U;
+  uint16_t max_kelvin = 0U;
 };
 
 

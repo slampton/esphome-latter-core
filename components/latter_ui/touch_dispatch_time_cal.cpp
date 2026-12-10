@@ -451,7 +451,8 @@ bool TouchGestureEngine::handle_tap_time_cal_(
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
         WorldClockEntry wc_entries[kMaxWorldClocks + 1]{};
         const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
-        const int max_pg = std::max(0, (tot_wc - 1) / 2);
+        const int per_pg = time_world_clock_per_page();
+        const int max_pg = std::max(0, (tot_wc - 1) / per_pg);
         rs.nav.world_clock_page = std::clamp(
             rs.nav.world_clock_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
         rt_.schedule_disp();
@@ -618,6 +619,20 @@ bool TouchGestureEngine::handle_tap_time_cal_(
       mark_dirty_full();
       rt_.schedule_disp();
     }
+  } else if (wid >= WidgetId::MODE_BAR_SLOT_BASE &&
+             wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
+             hit != nullptr &&
+             static_cast<int>(hit->param) == std::clamp(rs.cal.subpage, 0, 3) &&
+             rs.cal.subpage != CalendarSubpage::OVERVIEW &&
+             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+    // Re-tapping active Day/Week/Month tab jumps back to Today (D-108 Q5).
+    rs.cal.selected_ymd = today_ymd;
+    rs.cal.day_page = 0;
+    rs.cal.week_page = 0;
+    ensure_calendar_window_for_ymd(today_ymd, prefs);
+    mark_dirty_full();
+    rt_.schedule_disp();
+    return true;
   } else if (handle_mode_bar_tap(wid, hit, now_rel, PageId::CALENDAR, 4,
                                  std::clamp(rs.cal.subpage, 0, 3), nullptr, rt_,
                                  [&](int target_sub) {

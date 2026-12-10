@@ -683,6 +683,8 @@ float contrast_ratio(float la, float lb);
 UiColor mix_color_q8(UiColor c_under, UiColor c_over, int a);
 uint8_t active_glass_style_raw() noexcept;
 GlassBackdrop sample_glass_backdrop(int x0, int y0, int w, int h);
+uint8_t backdrop_strip_luma_at(int y) noexcept;
+void invalidate_backdrop_strip_luma_cache() noexcept;
 GlassBackdrop sample_glass_mean(int x0, int y0, int w, int h);
 bool is_semantic_glass_color(UiColor c);
 void normalize_glass_chrome(UiColor caller_bg, UiColor caller_brd,

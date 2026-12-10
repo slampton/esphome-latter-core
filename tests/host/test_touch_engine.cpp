@@ -539,47 +539,32 @@ void test_live_touch_engine_end_to_end_5geom() {
       eng.on_touch_up(15140U);
       LATTER_CHECK(rs.music.view == MusicView::LIBRARY);
 
-      // Music: on 4-slot geometries (kMusicPeerTabCount > dock_slot_count), mode-bar swipe & chevrons
-      // page mode_bar_win_start without changing rs.music.view.
-      const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
-      if (kMusicPeerTabCount > vis_cap) {
-        rs.music.view = MusicView::LIBRARY;
-        rs.music.mode_bar_win_start = 0;
-        rs.music.hud_active = true;
-        rs.music.hud_timer = 15200U;
-        frame_hits().clear();
-        render_active_page(fix.surf, fix.ctx);
-
-        eng.on_touch_down(start_x, mb_y, 15200U);
-        eng.on_touch_move(start_x - 2, mb_y - km_cur.axis_lock_px - 2, 15225U);
-        eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), mb_y, 15310U);
-        eng.on_touch_up(15340U);
-        LATTER_CHECK(rs.music.view == MusicView::LIBRARY);
-        LATTER_CHECK(rs.music.mode_bar_win_start == kMusicPeerTabCount - vis_cap);
-
-        frame_hits().clear();
-        render_active_page(fix.surf, fix.ctx);
-        const HitRegion *mb_l = frame_hits().find_by_id(WidgetId::MODE_BAR_LEFT);
-        LATTER_CHECK(mb_l != nullptr);
-        eng.on_touch_down(mb_l->cx(), mb_l->cy(), 15500U);
-        eng.on_touch_up(15520U);
-        LATTER_CHECK(rs.music.view == MusicView::LIBRARY);
-        LATTER_CHECK(rs.music.mode_bar_win_start == 0);
-      }
-
-      // Music AUDIO header is static (no speaker picker hit); NOW_PLAYING speaker caption opens SPEAKERS peer tab;
-      // tapping active mode-bar button again dismisses immediately back to NOW_PLAYING (or LYRICS when opened from LYRICS).
-      activate_music_peer_tab(MusicView::AUDIO, 15600U, true);
+      // D-108 Q2: Music has 4 peer tabs [Now Playing, Library, Track, Volume] (fits all panels without scrolling);
+      // Volume header exposes tappable MUSIC_SPEAKER_PICKER_BTN opening SPEAKERS as a < Back drilldown.
+      activate_music_peer_tab(MusicView::AUDIO, 15250U, true);
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
-      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) == nullptr);
+      const HitRegion *vol_spk = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN);
+      LATTER_CHECK(vol_spk != nullptr);
+      eng.on_touch_down(vol_spk->cx(), vol_spk->cy(), 15300U);
+      eng.on_touch_up(15320U);
+      LATTER_CHECK(rs.music.view == MusicView::SPEAKERS && rs.music.drilldown == MusicDrilldown::NONE);
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *spk_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+      LATTER_CHECK(spk_back != nullptr);
+      eng.on_touch_down(spk_back->cx(), spk_back->cy(), 15460U);
+      eng.on_touch_up(15480U);
+      LATTER_CHECK(rs.music.view == MusicView::AUDIO && rs.music.drilldown == MusicDrilldown::NONE);
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
       const int vol_slot = mode_bar_slot_for_music_view(MusicView::AUDIO, layout().dock_slot_count);
       const HitRegion *vol_mb = frame_hits().find_by_id_param(
           static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + (vol_slot - rs.music.mode_bar_win_start)),
           static_cast<int16_t>(vol_slot));
       LATTER_CHECK(vol_mb != nullptr);
-      eng.on_touch_down(vol_mb->cx(), vol_mb->cy(), 15650U);
-      eng.on_touch_up(15670U);
+      eng.on_touch_down(vol_mb->cx(), vol_mb->cy(), 15620U);
+      eng.on_touch_up(15640U);
       LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING && rs.music.drilldown == MusicDrilldown::NONE);
 
       // Re-tapping Now Playing while HUD is open (non-Always-Visible) dismisses HUD immediately
@@ -591,20 +576,20 @@ void test_live_touch_engine_end_to_end_5geom() {
       const HitRegion *np_mb = frame_hits().find_by_id_param(
           static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE), static_cast<int16_t>(0));
       LATTER_CHECK(np_mb != nullptr);
-      eng.on_touch_down(np_mb->cx(), np_mb->cy(), 15695U);
-      eng.on_touch_up(15700U);
+      eng.on_touch_down(np_mb->cx(), np_mb->cy(), 15720U);
+      eng.on_touch_up(15740U);
       LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING && !rs.music.hud_active);
 
-      // NOW_PLAYING speaker caption opens SPEAKERS peer tab directly
+      // NOW_PLAYING speaker caption opens SPEAKERS drilldown directly
       rs.music.hud_active = true;
-      rs.music.hud_timer = 15710U;
+      rs.music.hud_timer = 15760U;
       rs.music.action_feedback.clear();
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
       const HitRegion *np_spk = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN);
       LATTER_CHECK(np_spk != nullptr);
-      eng.on_touch_down(np_spk->cx(), np_spk->cy(), 15760U);
-      eng.on_touch_up(15780U);
+      eng.on_touch_down(np_spk->cx(), np_spk->cy(), 15820U);
+      eng.on_touch_up(15840U);
       LATTER_CHECK(rs.music.view == MusicView::SPEAKERS && rs.music.drilldown == MusicDrilldown::NONE);
 
       // TRACK hub -> TRACK_INFO -> Back -> TRACK, and TRACK row 3 -> LYRICS -> HUD -> Volume -> tap Volume -> returns to LYRICS
@@ -660,7 +645,9 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(rs.music.hud_active);
       fix.ctx.music_overlay_style_opt = saved_music_ov;
 
-      // Area Control: mode-bar swipe pages window without switching active category (7 categories > max 6 slots)
+      // Area Control (D-108 Q3): overflow categories collapse into More without mode-bar scrolling;
+      // canvas swipe still advances active category 1-by-1.
+      const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
       area_ctx_state().epoch = 1U;
       area_available_domains_csv() = "scene,light,cover,fan,switch,climate,media";
       rs.nav.gui_page = PageId::AREA;
@@ -670,11 +657,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       area_cat_dock_page() = 0;
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
-      eng.on_touch_down(start_x, mb_y, 16200U);
-      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), mb_y, 16290U);
-      eng.on_touch_up(16310U);
-      LATTER_CHECK(rs.area.domain_filter == "scene");
-      LATTER_CHECK(area_cat_dock_page() > 0);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT) == nullptr);
       // Area Control: canvas swipe advances active category 1-by-1
       eng.on_touch_down(start_x, canvas_y, 16350U);
       eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16440U);
@@ -1420,11 +1403,12 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   rs.area.active_area_name = "Office";
   rs.area.domain_filter = "light";
 
-  // Populate two bulbs: slot 0 active with #00AAFF (hue 200, sat 1.0), bri 65%, 2700K; slot 1 off.
+  // Populate two bulbs: slot 0 active with #00AAFF (hue 200, sat 1.0), bri 65%, 2700K, full color+CT caps (15), 2200..5000K;
+  // slot 1 off dimmable-only bulb (caps 1).
   const std::string slots_blob =
-      "Office Lamp\x1f" "light.office_lamp\x1f" "light\x1f" "1\x1f" "65\x1f\x1f" "0\x1f" "#00AAFF\x1f" "2700"
+      "Office Lamp\x1f" "light.office_lamp\x1f" "light\x1f" "1\x1f" "65\x1f\x1f" "0\x1f" "#00AAFF\x1f" "2700\x1f" "15\x1f" "2200\x1f" "5000"
       "\x1e"
-      "Accent Light\x1f" "light.accent_light\x1f" "light\x1f" "0\x1f" "0";
+      "Accent Light\x1f" "light.accent_light\x1f" "light\x1f" "0\x1f" "0\x1f\x1f" "0\x1f\x1f\x1f" "1\x1f\x1f";
   LATTER_CHECK(apply_slots_action(1, 1, "", "entities", 1, 1, slots_blob, 1000U, true, rs, nullptr));
 
   HostSurfaceFixture fix{};
@@ -1437,15 +1421,18 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
     render_active_page(fix.surf, fix.ctx);
   };
 
-  // 1. Tapping LIGHT_ORB_BTN hydrates Light Inspector with bulb's current color, kelvin & level
+  // 1. Tapping AREA_CARD_TAP (2-Zone True-Color Light Tile body) hydrates Light Inspector with caps/kelvin/color
   render_area(1100U);
-  const HitRegion *orb_hit = frame_hits().find_by_id_param(WidgetId::LIGHT_ORB_BTN, 0);
-  LATTER_CHECK(orb_hit != nullptr);
-  eng.on_touch_down(orb_hit->cx(), orb_hit->cy(), 1200U);
+  const HitRegion *tile_hit = frame_hits().find_by_id_param(WidgetId::AREA_CARD_TAP, 0);
+  LATTER_CHECK(tile_hit != nullptr);
+  eng.on_touch_down(tile_hit->cx(), tile_hit->cy(), 1200U);
   eng.on_touch_up(1240U);
   LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
   LATTER_CHECK(rs.area.light_insp_mode == 0);
   LATTER_CHECK(rs.area.light_insp_entity_id == "light.office_lamp");
+  LATTER_CHECK(rs.area.light_insp_caps == 15U);
+  LATTER_CHECK(rs.area.light_insp_min_kelvin == 2200U);
+  LATTER_CHECK(rs.area.light_insp_max_kelvin == 5000U);
   LATTER_CHECK(std::fabs(rs.area.light_insp_hue_deg - 200.0f) < 0.5f);
   LATTER_CHECK(std::fabs(rs.area.light_insp_sat - 1.0f) < 0.01f);
   LATTER_CHECK(rs.area.color_hex_param == "#00AAFF");
@@ -1453,17 +1440,24 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   LATTER_CHECK(rs.area.light_insp_bri_pct == 65);
 
   // 2. Picking on the color wheel ring dispatches set_color with plaintext #RRGGBB code and level=-1
+  //    and Interactive Center Power Hub (LIGHT_POWER_BTN) meets >= 7.0 mm hit floor
   render_area(1300U);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::COLOR_WHEEL_RING) != nullptr);
-  const auto wg = ui::area_color_wheel_geom();
-  int pick_y = -1;
+  const HitRegion *pwr_hit = frame_hits().find_by_id(WidgetId::LIGHT_POWER_BTN);
+  LATTER_CHECK(pwr_hit != nullptr);
+  LATTER_CHECK(pwr_hit->width() + 2 * static_cast<int>(pwr_hit->hit_pad) >= layout().min_hit_px());
+  LATTER_CHECK(pwr_hit->height() + 2 * static_cast<int>(pwr_hit->hit_pad) >= layout().min_hit_px());
+  const auto wg = area_light_insp_wheel_geom(rs.area.light_insp_caps);
+  int first_dy = -1;
+  int last_dy = -1;
   for (int dy = 10; dy <= SCREEN_H / 2; ++dy) {
     float h_p = 0.0f, s_p = 0.0f;
     if (ui::hsv_wheel_pick(wg.cx, wg.cy + dy, wg, h_p, s_p)) {
-      pick_y = wg.cy + dy;
-      break;
+      if (first_dy < 0) first_dy = dy;
+      last_dy = dy;
     }
   }
+  const int pick_y = (first_dy >= 0) ? (wg.cy + (first_dy + last_dy) / 2) : -1;
   LATTER_CHECK(pick_y >= 0);
   box.frames.clear();
   eng.on_touch_down(wg.cx, pick_y, 1400U);
@@ -1484,22 +1478,39 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   LATTER_CHECK(rs.area_entity_slots()[0].has_color);
   LATTER_CHECK(format_hex_rgb_u24(rs.area_entity_slots()[0].color_rgb) == rs.area.color_hex_param);
 
+  // 2b. Dim-to-off: dragging persistent Brightness slider to 0% sends turn_off cleanly
+  const HitRegion *bri_hit = frame_hits().find_by_id(WidgetId::LIGHT_BRI_SLIDER);
+  LATTER_CHECK(bri_hit != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(bri_hit->x0 + 2, bri_hit->cy(), 1600U);
+  eng.on_touch_up(1640U);
+  while (latter_rpc::has_pending_frames()) {
+    t_drain += 50U;
+    latter_rpc::step_outbox_loop(t_drain);
+  }
+  LATTER_CHECK(rs.area.light_insp_bri_pct == 0);
+  LATTER_CHECK(!rs.area.light_insp_active);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"action\":\"turn_off\"") != std::string::npos);
+
   // 3. Back -> open off light resets inspector instead of leaking first bulb's color/kelvin/brightness
-  render_area(1500U);
+  render_area(1700U);
   const HitRegion *back_hit = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
   LATTER_CHECK(back_hit != nullptr);
-  eng.on_touch_down(back_hit->cx(), back_hit->cy(), 1700U);
-  eng.on_touch_up(1740U);
+  eng.on_touch_down(back_hit->cx(), back_hit->cy(), 1800U);
+  eng.on_touch_up(1840U);
   LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
 
-  render_area(1800U);
-  const HitRegion *orb_hit_off = frame_hits().find_by_id_param(WidgetId::LIGHT_ORB_BTN, 1);
-  LATTER_CHECK(orb_hit_off != nullptr);
-  eng.on_touch_down(orb_hit_off->cx(), orb_hit_off->cy(), 2000U);
+  render_area(1900U);
+  const HitRegion *tile_hit_off = frame_hits().find_by_id_param(
+      static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + 1), 1);
+  LATTER_CHECK(tile_hit_off != nullptr);
+  eng.on_touch_down(tile_hit_off->cx(), tile_hit_off->cy(), 2000U);
   eng.on_touch_up(2040U);
   LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
   LATTER_CHECK(rs.area.light_insp_entity_id == "light.accent_light");
   LATTER_CHECK(!rs.area.light_insp_active);
+  LATTER_CHECK(rs.area.light_insp_caps == 1U);
   LATTER_CHECK(rs.area.color_hex_param == "#FFAA55");
   LATTER_CHECK(rs.area.light_insp_kelvin == 3500);
   LATTER_CHECK(rs.area.light_insp_bri_pct == 0);
@@ -1667,11 +1678,10 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   drain_rpc(4070U);
   LATTER_CHECK(box.frames.size() == 1U);
 
-  // 4. Option A1 slot mapping (dock_slot_count >= 5 vs == 4), mode-bar swipe paging, Power long-press & local Back
-  const bool five_plus = (layout().dock_slot_count >= 5);
-  const int pwr_slot_idx = five_plus ? 3 : 2;
-  const int vol_slot_idx = five_plus ? 4 : 3;
-  const int menu_slot_idx = five_plus ? 2 : 4;
+  // 4. D-108 Q4 slot mapping: 4 core tabs [Back(0), Home(1), Power/Devices(2), Volume(3)] (+ optional Mic(4));
+  //    Menu lives inside DEVICES as REMOTE_MENU_BTN; DEVICES & VOLUME exit via < Back without TV-Back RPC.
+  const int pwr_slot_idx = 2;
+  const int vol_slot_idx = 3;
 
   auto find_mode_slot = [&](int g_idx) -> const HitRegion * {
     const auto &ht = frame_hits();
@@ -1687,31 +1697,6 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   };
 
   render_remote(5000U);
-  if (!five_plus) {
-    const HitRegion *mb_r = frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT);
-    LATTER_CHECK(mb_r != nullptr);
-    eng.on_touch_down(mb_r->cx(), mb_r->cy(), 5100U);
-    eng.on_touch_up(5130U);
-    render_remote(5200U);
-  }
-  const HitRegion *menu_hit = find_mode_slot(menu_slot_idx);
-  LATTER_CHECK(menu_hit != nullptr);
-  box.frames.clear();
-  eng.on_touch_down(menu_hit->cx(), menu_hit->cy(), 5300U);
-  eng.on_touch_up(5340U);
-  drain_rpc(5350U);
-  LATTER_CHECK(box.frames.size() == 1U);
-  LATTER_CHECK(box.frames[0].find("\"menu\"") != std::string::npos);
-  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
-
-  if (!five_plus) {
-    const HitRegion *mb_l = frame_hits().find_by_id(WidgetId::MODE_BAR_LEFT);
-    LATTER_CHECK(mb_l != nullptr);
-    eng.on_touch_down(mb_l->cx(), mb_l->cy(), 5500U);
-    eng.on_touch_up(5530U);
-    render_remote(5600U);
-  }
-
   // Power long-press (480ms) on Power/Devices slot toggles active device power without leaving DPAD
   const HitRegion *pwr_hit = find_mode_slot(pwr_slot_idx);
   LATTER_CHECK(pwr_hit != nullptr);
@@ -1725,33 +1710,27 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   LATTER_CHECK(box.frames[0].find("\"toggle\"") != std::string::npos);
   LATTER_CHECK(rs.remote.action_feedback == "Power: Apple TV");
 
-  // Short-tap Power/Devices -> DEVICES; re-tap closes locally without TV Back; Back slot also closes locally
+  // Short-tap Power/Devices -> DEVICES; REMOTE_MENU_BTN emits "menu"; < Back closes locally without TV Back
   eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 7000U);
   eng.on_touch_up(7040U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
   render_remote(7100U);
-  const HitRegion *pwr_hit_dev = find_mode_slot(pwr_slot_idx);
-  LATTER_CHECK(pwr_hit_dev != nullptr);
+  const HitRegion *menu_btn = frame_hits().find_by_id(WidgetId::REMOTE_MENU_BTN);
+  LATTER_CHECK(menu_btn != nullptr);
   box.frames.clear();
-  eng.on_touch_down(pwr_hit_dev->cx(), pwr_hit_dev->cy(), 7200U);
+  eng.on_touch_down(menu_btn->cx(), menu_btn->cy(), 7200U);
   eng.on_touch_up(7240U);
   drain_rpc(7250U);
-  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
-  LATTER_CHECK(box.frames.empty());
-
-  render_remote(7400U);
-  pwr_hit = find_mode_slot(pwr_slot_idx);
-  LATTER_CHECK(pwr_hit != nullptr);
-  eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 7500U);
-  eng.on_touch_up(7540U);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"menu\"") != std::string::npos);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
-  render_remote(7600U);
-  const HitRegion *dev_back = find_mode_slot(0);
+
+  const HitRegion *dev_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
   LATTER_CHECK(dev_back != nullptr);
   box.frames.clear();
-  eng.on_touch_down(dev_back->cx(), dev_back->cy(), 7700U);
-  eng.on_touch_up(7740U);
-  drain_rpc(7750U);
+  eng.on_touch_down(dev_back->cx(), dev_back->cy(), 7500U);
+  eng.on_touch_up(7540U);
+  drain_rpc(7550U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
   LATTER_CHECK(box.frames.empty());
 
@@ -1869,28 +1848,25 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   eng.on_touch_up(enter_t + 5640U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
 
-  // 5d. Bottom-edge swipe-up-to-Home works from BOTH DEVICES and VOLUME peer views (matching Music/Weather)
+  // 5d. D-108 Q4: DEVICES & VOLUME are < Back drilldown subpages (!can_go_home); DPAD is root (can_go_home)
   {
     rs.nav.gui_page = PageId::REMOTE;
-    rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+    rs.nav.remote_subpage = RemoteSubpage::DPAD;
     LATTER_CHECK(can_go_home(rs));
+    rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+    LATTER_CHECK(!can_go_home(rs));
     render_remote(enter_t + 5700U);
-    eng.on_touch_down(SCREEN_CX, hz_y, enter_t + 5720U);
-    eng.on_touch_move(SCREEN_CX, hz_y - sw_up_px, enter_t + 5760U);
-    eng.on_touch_up(enter_t + 5790U);
-    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
-    LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
 
-    rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::VOLUME;
     rs.remote.vol_subpage_enter_ms = enter_t + 5800U;
-    LATTER_CHECK(can_go_home(rs));
+    LATTER_CHECK(!can_go_home(rs));
     render_remote(enter_t + 5810U);
-    eng.on_touch_down(SCREEN_CX, hz_y, enter_t + 5830U);
-    eng.on_touch_move(SCREEN_CX, hz_y - sw_up_px, enter_t + 5870U);
-    eng.on_touch_up(enter_t + 5900U);
-    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
-    LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+    const HitRegion *vol_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+    LATTER_CHECK(vol_back != nullptr);
+    eng.on_touch_down(vol_back->cx(), vol_back->cy(), enter_t + 5830U);
+    eng.on_touch_up(enter_t + 5860U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
 
     // Hardware "back" from DEVICES/VOLUME steps back to DPAD locally before going Home
     rs.nav.gui_page = PageId::REMOTE;
@@ -1902,7 +1878,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
   }
 
-  // 6. Dynamic 6th Mic mode-bar slot (kRemCapTextInput & LATTER_HAS_MIC), dictation start/cancel, VA preemption
+  // 6. Dynamic 5th Mic mode-bar slot (kRemCapTextInput & LATTER_HAS_MIC), dictation start/cancel, VA preemption
   {
     static std::vector<UiHostCmd> s_rem_cmds;
     s_rem_cmds.clear();
@@ -1912,25 +1888,25 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
     rs.remote.remote_caps = 0U;
-    LATTER_CHECK(remote_mode_bar_count(rs) == 5);
+    LATTER_CHECK(remote_mode_bar_count(rs) == 4);
     LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::REMOTE, false));
     LATTER_CHECK(should_va_takeover_preempt(true, true, false, PageId::REMOTE, false));
 
     rs.remote.remote_caps = kRemCapTextInput;
     LATTER_CHECK(remote_has_mic_slot(rs) == (LATTER_HAS_MIC != 0));
-    LATTER_CHECK(remote_mode_bar_count(rs) == ((LATTER_HAS_MIC != 0) ? 6 : 5));
+    LATTER_CHECK(remote_mode_bar_count(rs) == ((LATTER_HAS_MIC != 0) ? 5 : 4));
 
 #if LATTER_HAS_MIC
     render_remote(enter_t + 6000U);
     int page_guard = 0;
-    while (find_mode_slot(5) == nullptr && page_guard++ < 4) {
+    while (find_mode_slot(4) == nullptr && page_guard++ < 4) {
       const HitRegion *mb_r = frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT);
       LATTER_CHECK(mb_r != nullptr);
       eng.on_touch_down(mb_r->cx(), mb_r->cy(), enter_t + 6100U + static_cast<uint32_t>(page_guard) * 100U);
       eng.on_touch_up(enter_t + 6130U + static_cast<uint32_t>(page_guard) * 100U);
       render_remote(enter_t + 6150U + static_cast<uint32_t>(page_guard) * 100U);
     }
-    const HitRegion *mic_hit = find_mode_slot(5);
+    const HitRegion *mic_hit = find_mode_slot(4);
     LATTER_CHECK(mic_hit != nullptr);
 
     // Tapping Mic starts remote dictation on DPAD and emits START_REMOTE_DICTATION
@@ -1946,7 +1922,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
 
     // Re-tapping Mic cancels dictation locally (no RPC) and emits ABORT_VOICE_ASSISTANT
     render_remote(enter_t + 7100U);
-    mic_hit = find_mode_slot(5);
+    mic_hit = find_mode_slot(4);
     LATTER_CHECK(mic_hit != nullptr);
     s_rem_cmds.clear();
     box.frames.clear();
@@ -2424,6 +2400,71 @@ void test_app_architecture_unification_d101() {
   LATTER_CHECK(ui_focus_index() == 1);
   eng.on_input_event("select", 0, 7200U);
   LATTER_CHECK(rs.nav.sky_weather_subpage == 1);
+
+  // 6. D-108 Q3 Area Control: <=1 category hides mode bar; >dock_slot_count opens More sheet + < Back
+  {
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+    rs.area.active_area_id = "office";
+    rs.area.browse_mode = "entities";
+    rs.area.domain_filter = "light";
+    ac.epoch = 1U;
+    ac.available_domains = "light";
+    area_available_domains_csv() = ac.available_domains;
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) == nullptr);
+
+    ac.available_domains = "scene,light,switch,cover,fan,climate,media";
+    area_available_domains_csv() = ac.available_domains;
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
+    const int cap = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
+    const HitRegion *more_tab = frame_hits().find_by_id(
+        static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + (cap - 1)));
+    LATTER_CHECK(more_tab != nullptr);
+    eng.on_touch_down(more_tab->cx(), more_tab->cy(), 7500U);
+    eng.on_touch_up(7530U);
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::MORE_CATEGORIES);
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::AREA_MORE_CAT_BASE) != nullptr);
+    const HitRegion *more_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+    LATTER_CHECK(more_back != nullptr);
+    eng.on_touch_down(more_back->cx(), more_back->cy(), 7700U);
+    eng.on_touch_up(7730U);
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
+  }
+
+  // 7. D-108 Q5 Calendar: re-tapping active Day/Week/Month mode-bar tab jumps back to Today
+  {
+    eng.runtime().time_valid = true;
+    eng.runtime().time_year = 2026;
+    eng.runtime().time_month = 12;
+    eng.runtime().time_day = 9;
+    rs.nav.gui_page = PageId::CALENDAR;
+    rs.cal.drilldown = CalDrilldown::NONE;
+    for (int sub : {CalendarSubpage::DAY, CalendarSubpage::WEEK, CalendarSubpage::MONTH}) {
+      rs.cal.subpage = sub;
+      rs.cal.selected_ymd = 20261225;
+      rs.cal.day_page = 2;
+      rs.cal.week_page = 1;
+      frame_hits().clear();
+      frame_base_begin();
+      render_active_page(surf, ctx);
+      const HitRegion *tab_r = frame_hits().find_by_id(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + sub));
+      LATTER_CHECK(tab_r != nullptr);
+      const uint32_t t0 = 8000U + static_cast<uint32_t>(sub) * 300U;
+      eng.on_touch_down(tab_r->cx(), tab_r->cy(), t0);
+      eng.on_touch_up(t0 + 30U);
+      LATTER_CHECK(rs.cal.selected_ymd == 20261209);
+      LATTER_CHECK(rs.cal.day_page == 0 && rs.cal.week_page == 0);
+    }
+  }
 
   reset_runtime_state();
   touch_gesture() = TouchGestureState{};

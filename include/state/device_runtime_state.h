@@ -13,6 +13,7 @@
 // ==============================================================================
 
 #include "state/state_common.h"
+#include "state/state_tile_grid.h"
 #include "state/state_prefs.h"
 #include "state/state_shortcuts.h"
 #include "state/state_nav.h"
@@ -198,7 +199,7 @@ struct AudioRuntimeHooks {
 struct DeviceRuntimeState {
   static constexpr size_t kSlotChannelCount = static_cast<size_t>(latter_rpc::SlotChannel::COUNT);
   static constexpr size_t kListSlotsPerPage = static_cast<size_t>(LATTER_SLOT_COUNT);
-  static constexpr size_t kCardSlotsPerPage = static_cast<size_t>(LATTER_CARD_SLOT_COUNT);
+  static constexpr size_t kCardSlotsPerPage = static_cast<size_t>(effective_card_slot_count());
   static constexpr size_t kSlotsPerPage =
       (kListSlotsPerPage > kCardSlotsPerPage) ? kListSlotsPerPage : kCardSlotsPerPage;
 
@@ -516,7 +517,7 @@ inline bool remote_has_mic_slot(const DeviceRuntimeState &rs = runtime_state()) 
 }
 
 inline int remote_mode_bar_count(const DeviceRuntimeState &rs = runtime_state()) noexcept {
-  return remote_has_mic_slot(rs) ? 6 : 5;
+  return remote_has_mic_slot(rs) ? 5 : 4;
 }
 
 inline bool remote_dictation_active(const DeviceRuntimeState &rs = runtime_state()) noexcept {

@@ -374,15 +374,21 @@ void shade_lunar_row(uint16_t *row, const LunarShade &sh, int my, int w_line) {
   const int my_sq_i = my * my;
   const int r_sq_i = moon_r * moon_r;
   const int two_r = 2 * std::max(1, moon_r);
-  const int ty_139 = (moon_r == 69) ? (my + 69) : ((my + moon_r) * 138 / two_r);
-  const uint8_t *const tex_row = LUNAR_ALBEDO_139[ty_139];
+  const uint32_t ty_fp = (moon_r == 69)
+                             ? (static_cast<uint32_t>(my + 69) << 16)
+                             : ((static_cast<uint32_t>(my + moon_r) * (138U << 16)) / static_cast<uint32_t>(two_r));
+  const int ty0 = std::min<int>(138, static_cast<int>(ty_fp >> 16));
+  const int ty1 = std::min<int>(138, ty0 + 1);
+  const uint32_t fy = (ty_fp >> 12) & 0x0FU;
+  const uint8_t *const tex_row0 = LUNAR_ALBEDO_139[ty0];
+  const uint8_t *const tex_row1 = LUNAR_ALBEDO_139[ty1];
   const float r_outer = sh.r_f + 0.45f;
   const float r_outer_sq = r_outer * r_outer;
   const float sun_x_inv = sh.sun_x * sh.inv_r;
   const float sun_z_inv = sh.sun_z * sh.inv_r;
   const bool has_lit = (sh.lit_scale > 0.0f);
   const bool full_lit = (sh.lit_scale >= 1.0f);
-  // Hoist 138 / (2 * moon_r) to 16.16 fixed point so the inner pixel loop does zero integer divisions.
+  // Hoist 138 / (2 * moon_r) to 16.16 fixed point for zero-division Q4 bilinear lookup (D-108).
   const uint32_t tx_step_fp =
       (moon_r == 69) ? 0U : (((138U << 16) + static_cast<uint32_t>(two_r) - 1U) / static_cast<uint32_t>(two_r));
   uint32_t tx_fp = (moon_r == 69) ? 0U : (static_cast<uint32_t>(moon_r - w_line) * tx_step_fp);
@@ -397,10 +403,16 @@ void shade_lunar_row(uint16_t *row, const LunarShade &sh, int my, int w_line) {
 
     uint8_t tex_u8;
     if (moon_r == 69) {
-      tex_u8 = tex_row[mx + 69];
+      tex_u8 = tex_row0[mx + 69];
     } else {
-      const int tx_139 = std::min<int>(138, static_cast<int>(tx_fp >> 16));
-      tex_u8 = tex_row[tx_139];
+      const int tx0 = std::min<int>(138, static_cast<int>(tx_fp >> 16));
+      const int tx1 = std::min<int>(138, tx0 + 1);
+      const uint32_t fx = (tx_fp >> 12) & 0x0FU;
+      const uint32_t top_b = static_cast<uint32_t>(tex_row0[tx0]) * (16U - fx) +
+                             static_cast<uint32_t>(tex_row0[tx1]) * fx;
+      const uint32_t bot_b = static_cast<uint32_t>(tex_row1[tx0]) * (16U - fx) +
+                             static_cast<uint32_t>(tex_row1[tx1]) * fx;
+      tex_u8 = static_cast<uint8_t>((top_b * (16U - fy) + bot_b * fy + 128U) >> 8);
       tx_fp += tx_step_fp;
     }
 
@@ -916,12 +928,70 @@ LATTER_WX_NOINLINE void render_atmospheric_sun_base(Rgb565Surface &it, int cel_c
 
 }  // namespace
 
+// Extracted D-107 Mie-scattered radiant Sun Orb for Sky & Weather Sun Arc (D-108 Q6).
+void render_radiant_sun_orb(Rgb565Surface &it, int sun_cx, int sun_cy, int r_core, bool is_bright_sky) {
+  uint16_t *fb = active_frame_buf16();
+  const int core = std::clamp(r_core, 8, 44);
+  const int r_out = (core * 27) / 10;
+  const float inv_r_out = 1.0f / static_cast<float>(std::max(1, r_out));
+  static constexpr int8_t kBayer2x2[4] = {-2, 2, 1, -1};
+
+  if (is_bright_sky) {
+    // Subtle dark contrast shadow halo behind sun orb on bright daytime sky so the orb pops crisply.
+    const int sh_r = (core * 14) / 10;
+    const float inv_sh = 1.0f / static_cast<float>(std::max(1, sh_r));
+    const int sy_lo = std::max(clip_y0(), sun_cy - sh_r);
+    const int sy_hi = std::min(clip_y1(), sun_cy + sh_r);
+    for (int py = sy_lo; py <= sy_hi; ++py) {
+      const int dy = py - sun_cy;
+      const int hw = chord_half_span_int(sh_r, dy);
+      const int dy2 = dy * dy;
+      const int sx_lo = std::max(0, sun_cx - hw);
+      const int sx_hi = std::min(SCREEN_W - 1, sun_cx + hw);
+      for (int px = sx_lo; px <= sx_hi; ++px) {
+        const int dx = px - sun_cx;
+        const float u = fast_sqrtf_lunar(static_cast<float>(dx * dx + dy2)) * inv_sh;
+        if (u >= 1.0f) continue;
+        const float omt = 1.0f - u;
+        const int a_q8 = static_cast<int>(omt * omt * 78.0f);
+        if (a_q8 > 1) blend_sky_pixel_q8(it, fb, px, py, kChromeShadow, a_q8);
+      }
+    }
+  }
+
+  const int y_lo = std::max(clip_y0(), sun_cy - r_out);
+  const int y_hi = std::min(clip_y1(), sun_cy + r_out);
+  for (int py = y_lo; py <= y_hi; ++py) {
+    const int dy = py - sun_cy;
+    const int hw = chord_half_span_int(r_out, dy);
+    const int dy2 = dy * dy;
+    const int x_lo = std::max(0, sun_cx - hw);
+    const int x_hi = std::min(SCREEN_W - 1, sun_cx + hw);
+    const int by_idx = (py & 1) << 1;
+    for (int px = x_lo; px <= x_hi; ++px) {
+      const int dx = px - sun_cx;
+      const float u = fast_sqrtf_lunar(static_cast<float>(dx * dx + dy2)) * inv_r_out;
+      if (u >= 1.0f) continue;
+      const float u2 = u * u;
+      const float omt = 1.0f - u;
+      const float g_core = std::exp(-u2 * (1.0f / (0.24f * 0.24f)));
+      const float g_inner = std::exp(-u2 * (1.0f / (0.44f * 0.44f)));
+      const float g_halo = omt * omt * omt;
+      const float alpha_f = std::clamp(1.0f * g_core + 0.68f * g_inner + 0.30f * g_halo, 0.0f, 1.0f);
+      UiColor col = lerp_color(kChromeSunArcGold, kChromeSunGlowHalo, std::clamp(g_inner * 1.15f, 0.0f, 1.0f));
+      col = lerp_color(col, kChromeSunGlowCore, std::clamp(g_core * 1.18f, 0.0f, 1.0f));
+      const int a_q8 = std::clamp(static_cast<int>(alpha_f * 256.0f) + kBayer2x2[by_idx | (px & 1)], 0, 256);
+      if (a_q8 > 1) blend_sky_pixel_q8(it, fb, px, py, col, a_q8);
+    }
+  }
+}
+
+namespace {
+
 bool &night_meteor_epoch_initialized() {
   static bool init = false;
   return init;
 }
-
-namespace {
 
 static constexpr uint32_t kMeteorWindowMs = 11500U;
 static constexpr uint32_t kMeteorDurMs    = 780U;
