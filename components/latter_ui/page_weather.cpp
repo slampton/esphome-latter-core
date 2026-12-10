@@ -528,13 +528,10 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const UiStrView weather_sim_opt = ctx.weather_sim_opt;
 
   const UiFontView font_time = ctx.font_time;
-  const UiFontView font_chrono_time = ctx.font_chrono_time;
   const UiFontView font_date = ctx.font_date;
   const UiFontView font_small = ctx.font_small;
-  const UiFontView font_micro = ctx.font_micro;
 
   const UiColor theme_primary = ctx.theme_primary;
-  const UiColor theme_secondary = ctx.theme_secondary;
   const UiColor col_white = ctx.col_white;
   const UiColor col_slate = ctx.col_slate;
 
