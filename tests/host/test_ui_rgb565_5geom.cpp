@@ -945,7 +945,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.va_timer_name = "Pasta";
   });
   for (const char *va_style : {"Nebula", "Solaris", "Reticle",
-                               "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura"}) {
+                               "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura", "Jazzy"}) {
     run_takeover(va_style, [&](SystemTakeoverState &st) {
       st.va_active = true;
       st.va_vad_active = true;
@@ -995,7 +995,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026120901L, "LATTER_CORE_REV must match 2026120901L");
+  static_assert(LATTER_CORE_REV == 2026120902L, "LATTER_CORE_REV must match 2026120902L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -3087,9 +3087,9 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
   using namespace latter_core;
 
   HostSurfaceFixture fix{};
-  static constexpr const char *kProfiles[8] = {
+  static constexpr const char *kProfiles[9] = {
       "Nebula", "Solaris", "Reticle",
-      "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura",
+      "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura", "Jazzy",
   };
   struct StageSpec {
     bool vad;
@@ -3241,9 +3241,40 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
     LATTER_CHECK(white_clip == 0U);
   }
 
-  // Verify PSRAM eviction & lazy rebuild for wave, perimeter & volumetric VA caches
+  // Verify D-109 Jazzy dynamic theme_primary collar recoloring across all 9 geometries
+  {
+    auto render_jazzy_with_theme = [&](UiColor theme_c) -> std::vector<uint16_t> {
+      now_ms += 1000U;  // Clean gap_reset so animation phase matches identically
+      fix.fill(0U);
+      dirty_band() = DirtyBandTracker{};
+      (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 5), true);
+      frame_base_begin();
+      frame_hits().clear();
+      SystemTakeoverState st{};
+      st.cx = SCREEN_CX;
+      st.cy = SCREEN_CY;
+      st.now_ms = now_ms;
+      st.va_active = true;
+      st.va_status_text = "Listening...";
+      st.va_visual_profile_opt = "Jazzy";
+      st.theme_primary = theme_c;
+      st.col_white = UiColor{255, 255, 255};
+      st.col_solaris_gold = UiColor{255, 220, 30};
+      render_voice_assistant_overlay(fix.surf, st);
+      return fix.pixels;
+    };
+    const std::vector<uint16_t> steel_px = render_jazzy_with_theme(UiColor{107, 142, 158});
+    const std::vector<uint16_t> coral_px = render_jazzy_with_theme(UiColor{224, 106, 94});
+    size_t diff_cnt = 0U;
+    for (size_t i = 0U; i < steel_px.size(); ++i) {
+      if (steel_px[i] != coral_px[i]) ++diff_cnt;
+    }
+    LATTER_CHECK(diff_cnt > 100U);
+  }
+
+  // Verify PSRAM eviction & lazy rebuild for wave, perimeter, volumetric & character VA caches
   evict_registered_psram_caches();
-  for (const char *prof : {"Rim Aura", "Filament", "Mirage", "Ridge", "Nebula", "Solaris"}) {
+  for (const char *prof : {"Rim Aura", "Filament", "Mirage", "Ridge", "Nebula", "Solaris", "Jazzy"}) {
     now_ms += 60U;
     fix.fill(0U);
     dirty_band() = DirtyBandTracker{};

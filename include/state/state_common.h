@@ -183,6 +183,7 @@ enum class VaVisualStyle : uint8_t {
   Ridge    = 5,
   Bloom    = 6,
   RimAura  = 7,
+  Jazzy    = 8,
 };
 
 enum class ClockFaceStyle : uint8_t {

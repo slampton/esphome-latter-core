@@ -40,6 +40,7 @@ REQUIRED_PRODUCT_OPTIONS: Final[tuple[str, ...]] = (
     "Ridge",
     "Bloom",
     "Rim Aura",
+    "Jazzy",
     "Clock Face",
     "Photo Frame",
     "Aurora",

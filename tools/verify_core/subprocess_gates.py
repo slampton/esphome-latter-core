@@ -497,6 +497,7 @@ def _run_py_tool_gates(failures: list[str]) -> None:
         ("BRINGUP PROBES", ["tools/new_board.py", "--bringup", "--check"]),
         ("SOUND FILES", ["tools/gen_sounds.py", "--check"]),
         ("MDI ICON PACK", ["tools/gen_mdi_pack.py", "--check"]),
+        ("VA CHARACTER PACK", ["tools/gen_va_character.py", "--check"]),
     )
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"

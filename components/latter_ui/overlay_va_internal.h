@@ -258,12 +258,13 @@ inline void fast_filled_circle_add(Rgb565Surface &it, int cx, int cy, int r, UiC
   fast_glow_disc_add(it, cx, cy, r, c, c);
 }
 
-// Sibling TU renderers (components/latter_ui/overlay_va_waves.cpp & overlay_va_volumetric.cpp)
+// Sibling TU renderers (components/latter_ui/overlay_va_{waves,volumetric,character}.cpp)
 void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc);
+void render_va_jazzy(Rgb565Surface &it, const VaRenderCtx &vc);
 
 }  // namespace latter_ui::va_detail
