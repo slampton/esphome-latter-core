@@ -77,6 +77,33 @@ inline bool video_wifi_is_offline() noexcept {
 #endif
 }
 
+struct VideoRoamingGuard {
+  VideoRoamingGuard() noexcept {
+#if LATTER_VIDEO_HAS_WIFI_CHECK && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
+    if (esphome::wifi::global_wifi_component != nullptr) {
+      esphome::wifi::global_wifi_component->request_roaming_suppression();
+      held_ = true;
+    }
+#endif
+  }
+  ~VideoRoamingGuard() noexcept {
+#if LATTER_VIDEO_HAS_WIFI_CHECK && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
+    if (held_ && esphome::wifi::global_wifi_component != nullptr) {
+      esphome::wifi::global_wifi_component->release_roaming_suppression();
+    }
+#endif
+  }
+  VideoRoamingGuard(const VideoRoamingGuard &) = delete;
+  VideoRoamingGuard &operator=(const VideoRoamingGuard &) = delete;
+  VideoRoamingGuard(VideoRoamingGuard &&) = delete;
+  VideoRoamingGuard &operator=(VideoRoamingGuard &&) = delete;
+
+ private:
+#if LATTER_VIDEO_HAS_WIFI_CHECK && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
+  bool held_{false};
+#endif
+};
+
 inline uint32_t video_now_ms() noexcept {
   return static_cast<uint32_t>(esp_timer_get_time() / 1000LL);
 }
@@ -420,6 +447,8 @@ struct LatterVideoClient::Impl {
       }
       return false;
     }
+
+    VideoRoamingGuard roaming_guard;
 
     HttpHeaderCtx http_ctx{};
     esp_http_client_config_t cfg{};

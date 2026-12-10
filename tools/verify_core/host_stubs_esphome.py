@@ -525,6 +525,8 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
         "  void set_power_save_mode(WiFiPowerSaveMode) {}\n"
         "  bool request_high_performance() { return true; }\n"
         "  void release_high_performance() {}\n"
+        "  void request_roaming_suppression() {}\n"
+        "  void release_roaming_suppression() {}\n"
         "  void add_power_save_listener(WiFiPowerSaveListener *) {}\n"
         "  void enable() {}\n"
         "  void disable() {}\n"

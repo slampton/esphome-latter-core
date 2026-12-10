@@ -357,7 +357,7 @@ inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on) {
       ledc_channel.gpio_num = LATTER_BACKLIGHT_PIN;
       ledc_channel.speed_mode = LEDC_LOW_SPEED_MODE;
       ledc_channel.channel = LEDC_CHANNEL_0;
-      ledc_channel.intr_type = LEDC_INTR_DISABLE;
+      // intr_type is zero-initialized by {} (LEDC_INTR_DISABLE == 0 on IDF 5.x; deprecated in IDF 6.x).
       ledc_channel.timer_sel = LEDC_TIMER_0;
       ledc_channel.duty = hw_duty;
       ledc_channel.hpoint = 0;

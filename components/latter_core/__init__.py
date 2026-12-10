@@ -711,6 +711,7 @@ async def to_code(config: dict[str, Any]) -> None:
 
         wifi.enable_runtime_power_save_control()
         wifi.request_wifi_power_save_listener()
+        wifi.enable_runtime_roaming_suppression()
 
     cg.add_global(
         cg.RawStatement('#include "esphome/components/latter_core/latter_core.h"')
