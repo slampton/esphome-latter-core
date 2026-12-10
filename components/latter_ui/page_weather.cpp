@@ -80,13 +80,13 @@ void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const bool is_bright_sky = has_bd_shadow && (backdrop_strip_luma_at(band.cy) >= 96U);
   const UiColor col_sun_gold = has_bd_shadow ? kChromeDayGold : ctx.col_warm_gold;
 
-  // Viewport-filling Solar Dome (D-108 Q6): anchor Sunrise/Sunset near band.bot and let the
-  // arc fill the full vertical & horizontal dome budget (no dp_px(136) Desk ceiling!).
-  const int val_y = band.bot - std::max(dp_px(10), (kAutoFonts.date + 1) / 2);
-  const int lbl_y = val_y - std::max(dp_px(24), (kAutoFonts.date + kAutoFonts.small) / 2 + dp_px(4));
-  const int tele_y = lbl_y - std::max(dp_px(24), kAutoFonts.small + dp_px(8));
-  const int status_y = tele_y - std::max(dp_px(20), kAutoFonts.small + dp_px(4));
-  const int arc_cy = status_y - std::max(dp_px(20), kAutoFonts.small / 2 + dp_px(14));
+  // Viewport-filling Solar Dome (D-108 Q6): combine Sunrise/Sunset label + time on one compact
+  // font_small line near band.bot so status, telemetry, and the Solar Dome have generous breathing room.
+  const int rise_set_y = band.bot - std::max(dp_px(10), (kAutoFonts.small + 1) / 2);
+  const int row_pitch = std::max(dp_px(24), kAutoFonts.small + dp_px(10));
+  const int tele_y = rise_set_y - row_pitch;
+  const int status_y = tele_y - row_pitch;
+  const int arc_cy = status_y - std::max(dp_px(24), kAutoFonts.small / 2 + dp_px(18));
 
   const int dome_top_pad = dp_px(16);
   const int max_ry = std::max(44, arc_cy - (band.top + dome_top_pad));
@@ -216,12 +216,44 @@ void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   format_iso_time_to(ws.sun_next_rising, prefs.is_24h_format, s_rise, sizeof(s_rise));
   format_iso_time_to(ws.sun_next_setting, prefs.is_24h_format, s_set, sizeof(s_set));
 
-  const int foot_span = std::min(ly.max_content_w(440), ly.safe_span(val_y, dp_px(16)));
-  const int col_dx = std::clamp((foot_span * 28) / 100, dp_px(64), dp_px(140));
-  ui::shadow_print(it, cx - col_dx, lbl_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SUNRISE", has_bd_shadow);
-  ui::shadow_print(it, cx - col_dx, val_y, ctx.font_date,  col_sun_gold,  UiTextAlign::CENTER, s_rise, true);
-  ui::shadow_print(it, cx + col_dx, lbl_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SUNSET", has_bd_shadow);
-  ui::shadow_print(it, cx + col_dx, val_y, ctx.font_date,  col_sun_gold,  UiTextAlign::CENTER, s_set, true);
+  const int avail_w = std::min(ly.max_content_w(480), ly.safe_span(rise_set_y, dp_px(16)));
+  const int pair_gap = std::clamp(avail_w / 14, dp_px(14), dp_px(36));
+  auto measure_small = [&](const char *txt) -> int {
+    if (ctx.font_small == nullptr || txt == nullptr) return 0;
+    int mw = 0, mxo = 0, mbl = 0, mh = 0;
+    ctx.font_small->measure(txt, &mw, &mxo, &mbl, &mh);
+    return mw;
+  };
+  const char *rise_lbl = "Sunrise ";
+  const char *set_lbl = "Sunset ";
+  int w_rl = measure_small(rise_lbl);
+  int w_rv = measure_small(s_rise);
+  int w_sl = measure_small(set_lbl);
+  int w_sv = measure_small(s_set);
+  int total_w = w_rl + w_rv + pair_gap + w_sl + w_sv;
+  if (total_w > avail_w) {
+    rise_lbl = "Rise ";
+    set_lbl = "Set ";
+    w_rl = measure_small(rise_lbl);
+    w_sl = measure_small(set_lbl);
+    total_w = w_rl + w_rv + pair_gap + w_sl + w_sv;
+  }
+  if (total_w > avail_w) {
+    char combined[72];
+    std::snprintf(combined, sizeof(combined), "Rise %s • Set %s", s_rise, s_set);
+    const std::string fit_rs = fit_text_to_width_font(combined, avail_w, ctx.font_small);
+    ui::shadow_print(it, cx, rise_set_y, ctx.font_small, col_sun_gold,
+                     UiTextAlign::CENTER, fit_rs.c_str(), true);
+  } else {
+    const int x0 = cx - total_w / 2;
+    const int x_rv = x0 + w_rl;
+    const int x_sl = x_rv + w_rv + pair_gap;
+    const int x_sv = x_sl + w_sl;
+    ui::shadow_print(it, x0,   rise_set_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER_LEFT, rise_lbl, true);
+    ui::shadow_print(it, x_rv, rise_set_y, ctx.font_small, col_sun_gold,  UiTextAlign::CENTER_LEFT, s_rise,   true);
+    ui::shadow_print(it, x_sl, rise_set_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER_LEFT, set_lbl,  true);
+    ui::shadow_print(it, x_sv, rise_set_y, ctx.font_small, col_sun_gold,  UiTextAlign::CENTER_LEFT, s_set,    true);
+  }
 }
 
 void render_weather_moon_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
@@ -249,7 +281,7 @@ void render_weather_moon_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int max_moon_r = std::min(ly.safe_span(moon_cy, dp_px(20)) / 2, disc_span / 2);
   const int moon_r = std::clamp(max_moon_r, 34, std::max(dp_px(110), disc_span / 2));
 
-  render_lunar_halo(it, cx, moon_cy, moon_r, false);
+  render_lunar_halo(it, cx, moon_cy, moon_r, false, cycle);
   render_lunar_disc(it, cx, moon_cy, moon_r, cycle);
 
   // Synodic age & next Full/New Moon countdown (D-108 Q8).
@@ -269,12 +301,10 @@ void render_weather_moon_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   const bool has_bd_shadow = backdrop_active();
-  const UiFontView phase_font = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420 && ctx.font_chrono_time != nullptr)
-                                    ? ctx.font_chrono_time
-                                    : ctx.font_date;
-  const std::string fit_phase = fit_text_to_width_font(mp_label, ly.safe_span(phase_y, dp_px(16)), phase_font);
+  // Always use font_date (full Latin-1 glyph set); font_chrono_time is numeric-only and drops letters in "New Moon".
+  const std::string fit_phase = fit_text_to_width_font(mp_label, ly.safe_span(phase_y, dp_px(16)), ctx.font_date);
   const std::string fit_tele = fit_text_to_width_font(tele_buf, ly.safe_span(tele_y, dp_px(16)), ctx.font_small);
-  ui::glow_print(it, cx, phase_y, phase_font, kChromeNightBlue,
+  ui::glow_print(it, cx, phase_y, ctx.font_date, kChromeNightBlue,
                  kChromeNightGlow, 48, UiTextAlign::CENTER, fit_phase.c_str(),
                  /*backdrop_shadow=*/has_bd_shadow);
   ui::shadow_print(it, cx, tele_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER, fit_tele.c_str(), true);
@@ -665,7 +695,7 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       ui::draw_icon_arrow_v(it, up_arr_x, hilo_y, arr_r, true, kChromeDayGold, has_bd_shadow);
       ui::shadow_print(it, hi_txt_x, hilo_y, hilo_font, col_white, UiTextAlign::CENTER_LEFT, hi_str, true);
       ui::draw_icon_arrow_v(it, dn_arr_x, hilo_y, arr_r, false, icon_c, has_bd_shadow);
-      ui::shadow_print(it, lo_txt_x, hilo_y, hilo_font, col_slate, UiTextAlign::CENTER_LEFT, lo_str, true);
+      ui::shadow_print(it, lo_txt_x, hilo_y, hilo_font, col_white, UiTextAlign::CENTER_LEFT, lo_str, true);
     }
 
     char hum_str[20];
@@ -746,7 +776,7 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_PANEL_PPI,
         LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
     const UiFontView row_font = fg.large_font ? font_date : font_small;
-    const int icon_r = std::clamp(fg.fc_step_y / 3, dp_px(11), dp_px(18));
+    const int icon_r = std::clamp(fg.fc_step_y / 3, dp_px(11), dp_px(17));
     const float bar_r = 0.5f * static_cast<float>(fg.bar_h);
 
     for (int i = 0; i < fc_count && i < 5; i++) {
@@ -761,14 +791,14 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
       const std::string hi_str = (d.high == kUnknownGlyph) ? d.high : d.high + "°";
       const std::string lo_str = (d.low == kUnknownGlyph) ? d.low : d.low + "°";
-      ui::shadow_print(it, fg.x_day, ry, row_font, (i == 0) ? theme_primary : col_white,
+      ui::shadow_print(it, fg.x_day, ry, row_font, col_white,
                        UiTextAlign::CENTER, d.day.c_str(), true);
       if (fg.show_cond && fg.cond_max_w > 0) {
         const std::string c_txt = fit_text_to_width_font(
             format_forecast_short_name(d.cond), fg.cond_max_w, row_font);
-        ui::shadow_print(it, fg.x_cond, ry, row_font, col_slate, UiTextAlign::CENTER_LEFT, c_txt.c_str(), true);
+        ui::shadow_print(it, fg.x_cond, ry, row_font, col_white, UiTextAlign::CENTER_LEFT, c_txt.c_str(), true);
       }
-      ui::shadow_print(it, fg.x_lo, ry, row_font, col_slate, UiTextAlign::CENTER_RIGHT, lo_str.c_str(), true);
+      ui::shadow_print(it, fg.x_lo, ry, row_font, col_white, UiTextAlign::CENTER_RIGHT, lo_str.c_str(), true);
       ui::shadow_print(it, fg.x_hi, ry, row_font, col_white, UiTextAlign::CENTER_RIGHT, hi_str.c_str(), true);
 
       // Adaptive 5-day Thermal Range Bar.

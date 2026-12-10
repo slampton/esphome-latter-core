@@ -1229,11 +1229,22 @@ void test_home_screen_customizability_and_settings() {
   LATTER_CHECK(rs.nav.gui_page == PageId::WEATHER);
   LATTER_CHECK(rs.nav.sky_weather_subpage == 3);  // Moon subpage, NOT Sun!
 
+  // Right-edge tap on Moon orb still routes to Weather -> Moon, never leaking into HOME_TIME_READOUT.
+  rs.nav.gui_page = PageId::HOME;
+  rs.nav.home_subpage = HomeSubpage::MAIN;
+  render_home(3100U, "Windy (Night)");
+  orb_hit = frame_hits().find_by_id(WidgetId::HOME_QUICK_BTN);
+  LATTER_CHECK(orb_hit != nullptr && orb_hit->param == 1);
+  eng.on_touch_down(orb_hit->cx() + layout().celestial_r - 3, orb_hit->cy(), 3200U);
+  eng.on_touch_up(3240U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::WEATHER);
+  LATTER_CHECK(rs.nav.sky_weather_subpage == 3);
+
   // Pouring / Heavy Rain (Day & Night) hide celestial orb and omit HOME_QUICK_BTN.
   rs.nav.gui_page = PageId::HOME;
   rs.nav.home_subpage = HomeSubpage::MAIN;
   for (const char *pour_opt : {"Pouring / Heavy Rain (Day)", "Pouring / Heavy Rain (Night)"}) {
-    render_home(2800U, pour_opt);
+    render_home(3400U, pour_opt);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::HOME_QUICK_BTN) == nullptr);
   }
 
@@ -1241,7 +1252,7 @@ void test_home_screen_customizability_and_settings() {
   prefs = PersistedDevicePrefs{};
   rs.nav.gui_page = PageId::HOME;
   rs.nav.home_subpage = HomeSubpage::MAIN;
-  render_home(3000U);
+  render_home(3600U);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::HOME_DATE_HERO) != nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::HOME_TIME_READOUT) != nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::HOME_WEATHER_HERO) != nullptr);

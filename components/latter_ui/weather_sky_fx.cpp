@@ -552,14 +552,22 @@ void lunar_disc_cache_drop() noexcept {
 }  // namespace
 
 LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int moon_cy,
-                                          int moon_r, bool is_fog_mist) {
+                                          int moon_r, bool is_fog_mist, double moon_cycle) {
   if (moon_r <= 0) return;
   uint16_t *fb = active_frame_buf16();
 
+  // Phase-coupled atmospheric scattering: New Moon casts only a whisper-soft limb breath,
+  // scaling smoothly up to full silver-blue corona at Full Moon.
+  const float cyc_f = static_cast<float>(moon_cycle - std::floor(moon_cycle));
+  const float illum = std::clamp(0.5f * (1.0f - std::cos(cyc_f * 2.0f * PI_F)), 0.0f, 1.0f);
+  const float phase_a = 0.16f + 0.84f * std::pow(illum, 0.72f);
+  const float phase_reach = 0.48f + 0.52f * std::sqrt(illum);
+
   // Keep sky Moons at ~2.6x corona while capping large Weather -> Moon hero halos to a refined limb aura
-  const int raw_reach = std::max<int>(18, (moon_r * (is_fog_mist ? 22 : 16)) / 10);
-  const int max_reach = std::max<int>(44, (SCREEN_MIN_DIM * (is_fog_mist ? 16 : 12)) / 100);
-  const int halo_reach = std::min<int>(raw_reach, max_reach);
+  const int base_raw_reach = std::max<int>(18, (moon_r * (is_fog_mist ? 22 : 16)) / 10);
+  const int base_max_reach = std::max<int>(44, (SCREEN_MIN_DIM * (is_fog_mist ? 16 : 12)) / 100);
+  const int base_reach = std::min<int>(base_raw_reach, base_max_reach);
+  const int halo_reach = std::max<int>(10, static_cast<int>(std::lround(static_cast<float>(base_reach) * phase_reach)));
   const int r_halo = moon_r + halo_reach;
   // Tuck 2 px under the antialiased lunar limb and skip the opaque disc interior completely
   const int r_in = std::max<int>(0, moon_r - 2);
@@ -578,7 +586,7 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
   LunarHaloLut lut[128];
   const UiColor c_inner(214, 234, 255);
   const UiColor c_outer(132, 174, 232);
-  const float peak_a = is_fog_mist ? 108.0f : 78.0f;
+  const float peak_a = (is_fog_mist ? 108.0f : 78.0f) * phase_a;
   const float r_in2_f = static_cast<float>(r_in2);
   const float span_d2_f = static_cast<float>(span_d2);
   const float moon_r_f = static_cast<float>(moon_r);
@@ -606,6 +614,18 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
       240U, 112U, 208U,  80U,
   };
 
+#if LATTER_ROUND_DISPLAY
+  // Smooth integer quadratic bezel-edge feather so corner Moons fade to 0 before touching curved glass
+  const int bezel_cut_r = std::max(1, SCREEN_MIN_R - 8);
+  const int feather_w = std::max(14, dp_px(22));
+  const int r_feather_in = std::max(1, bezel_cut_r - feather_w);
+  const int r_cut2 = bezel_cut_r * bezel_cut_r;
+  const int r_fin2 = r_feather_in * r_feather_in;
+  const uint32_t f_span2 = std::max<uint32_t>(1U, static_cast<uint32_t>(r_cut2 - r_fin2));
+#else
+  const int edge_f = std::max(8, dp_px(12));
+#endif
+
   const int y_lo = std::max<int>(clip_y0(), moon_cy - r_halo);
   const int y_hi = std::min<int>(clip_y1(), moon_cy + r_halo);
   for (int py = y_lo; py <= y_hi; ++py) {
@@ -614,16 +634,41 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
     int row_x0 = std::max<int>(0, moon_cx - hw);
     int row_x1 = std::min<int>(SCREEN_W - 1, moon_cx + hw);
 #if LATTER_ROUND_DISPLAY
-    const int b_hw = circle_half_span(py, 5);
+    const int b_hw = circle_half_span(py, 8);
     if (b_hw <= 0) continue;
     row_x0 = std::max<int>(row_x0, SCREEN_CX - b_hw);
     row_x1 = std::min<int>(row_x1, SCREEN_CX + b_hw);
+    const int sy_c = py - SCREEN_CY;
+    const int sy_c2 = sy_c * sy_c;
+#else
+    const int edge_y = std::min(py, SCREEN_H - 1 - py);
+    if (edge_y <= 0) continue;
 #endif
     if (row_x0 > row_x1) continue;
 
     const int dy2 = dy * dy;
     const int by_idx = (py & 3) << 2;
     uint16_t *dst_row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W)) : nullptr;
+
+    auto feather_alpha = [&](int px, int a) -> int {
+#if LATTER_ROUND_DISPLAY
+      const int sx_c = px - SCREEN_CX;
+      const int sr2 = sx_c * sx_c + sy_c2;
+      if (sr2 >= r_cut2) return 0;
+      if (sr2 > r_fin2) {
+        const int f_q8 = static_cast<int>((static_cast<uint32_t>(r_cut2 - sr2) << 8) / f_span2);
+        a = (a * ((f_q8 * f_q8) >> 8)) >> 8;
+      }
+#else
+      const int edge_d = std::min({px, SCREEN_W - 1 - px, edge_y});
+      if (edge_d <= 0) return 0;
+      if (edge_d < edge_f) {
+        const int f_q8 = (edge_d << 8) / edge_f;
+        a = (a * ((f_q8 * f_q8) >> 8)) >> 8;
+      }
+#endif
+      return a;
+    };
 
     auto draw_span = [&](int sx0, int sx1) {
       if (sx0 > sx1) return;
@@ -637,11 +682,12 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
               : std::min<uint32_t>(127U, (static_cast<uint32_t>(d2 - r_in2) * inv_span_q20) >> 20);
           const LunarHaloLut e = lut[li];
           if (e.a_q8 == 0U) continue;
+          const int a = feather_alpha(px, static_cast<int>(e.a_q8));
+          if (a <= 0) continue;
           const uint16_t dst = decode_hw_rgb565_raw(dst_row[px]);
           const int dr = (dst >> 11) & 0x1F;
           const int dg = (dst >> 5) & 0x3F;
           const int db = dst & 0x1F;
-          const int a = static_cast<int>(e.a_q8);
           const int inv = 256 - a;
           const int dth = static_cast<int>(kBayer4x4_q8[by_idx | (px & 3)]);
           const int r5 = (static_cast<int>(e.r5) * a + dr * inv + dth) >> 8;
@@ -659,10 +705,12 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
               : std::min<uint32_t>(127U, (static_cast<uint32_t>(d2 - r_in2) * inv_span_q20) >> 20);
           const LunarHaloLut e = lut[li];
           if (e.a_q8 == 0U) continue;
+          const int a = feather_alpha(px, static_cast<int>(e.a_q8));
+          if (a <= 0) continue;
           const UiColor col(static_cast<uint8_t>((e.r5 << 3) | (e.r5 >> 2)),
                             static_cast<uint8_t>((e.g6 << 2) | (e.g6 >> 4)),
                             static_cast<uint8_t>((e.b5 << 3) | (e.b5 >> 2)));
-          blend_sky_pixel_q8(it, nullptr, px, py, col, static_cast<int>(e.a_q8));
+          blend_sky_pixel_q8(it, nullptr, px, py, col, a);
         }
       }
     };
@@ -750,7 +798,7 @@ void render_lunar_disc(Rgb565Surface &it, int moon_cx, int moon_cy, int moon_r, 
 
 namespace {
 
-static constexpr int kNightStarCount = 52;
+static constexpr int kNightStarCount = 58;
 
 bool compute_night_star_pos(int idx, int cx, int cy, int cel_cx, int cel_cy, bool show_celestial,
                             int &out_sx, int &out_sy) noexcept {
@@ -2159,7 +2207,7 @@ LATTER_WX_NOINLINE void bake_static_sky_base(Rgb565Surface &it, int cx, int cy, 
   if (f.is_starry_night) render_night_starfield_dome(it, cx, cy, cel_cx, cel_cy, show_celestial);
   if (show_celestial && cel_cx > 0 && cel_cy > 0 && weather_condition_shows_celestial(cond, is_night)) {
     if (is_night) {
-      render_lunar_halo(it, cel_cx, cel_cy, layout().lunar_r, f.is_fog_mist);
+      render_lunar_halo(it, cel_cx, cel_cy, layout().lunar_r, f.is_fog_mist, moon_cycle);
       render_lunar_disc(it, cel_cx, cel_cy, layout().lunar_r, moon_cycle);
       if (f.is_fog_mist) render_lunar_fog_veil(it, cel_cx, cel_cy, layout().lunar_r);
     } else {
@@ -2545,7 +2593,7 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
   if (eng.phase_s > 62831.853f) eng.phase_s -= 62831.853f;
 
   if (is_clear_or_partly_night) {
-    for (int k = 0; k < 14; ++k) {
+    for (int k = 0; k < 16; ++k) {
       const int idx = (k * 3) % kNightStarCount;
       const float tw = 0.5f + 0.5f * fast_sin(eng.phase_s * 1.15f + static_cast<float>(idx) * 1.17f);
       if (tw < 0.55f) continue;

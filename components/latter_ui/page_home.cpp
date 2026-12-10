@@ -966,13 +966,6 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   const auto &ly_hero = layout();
-  if (live_sky_drawn && celestial_visible) {
-    const int cel_pad = std::max(dp_px(10), ly_hero.celestial_hit_r - ly_hero.celestial_r);
-    frame_hits().add_circle(cel_x, cel_y, ly_hero.celestial_r,
-                            WidgetId::HOME_QUICK_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle,
-                            static_cast<int16_t>(is_night ? 1 : 0), cel_pad);
-  }
-
   const UiColor fg_home_cond = is_night ? kChromeNightBlue : kChromeDayGold;
   const int z_date_y = ly_hero.home_date_y, z_clock_y = ly_hero.home_clock_y, z_weath_y = ly_hero.home_weather_y;
 
@@ -981,17 +974,42 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int clk_hit_bot = z_clock_y + clk_hit_h / 2;
   const int hero_hit_buf = dp_px(10);
 
+  auto measure_hero_w = [](const UiFontView &font, const char *txt, int fallback_w) -> int {
+    if (font != nullptr && txt != nullptr && txt[0] != '\0') {
+      int tw = 0, xo = 0, bl = 0, th = 0;
+      font->measure(txt, &tw, &xo, &bl, &th);
+      if (tw > 0) return tw;
+    }
+    return fallback_w;
+  };
+  auto add_hero_text_hit = [&](int hy, int hit_w, int hit_h, uint16_t wid) {
+    int x0 = cx - hit_w / 2;
+    int x1 = cx + hit_w / 2;
+    const int y0 = hy - hit_h / 2;
+    const int y1 = hy + hit_h / 2;
+    if (live_sky_drawn && celestial_visible) {
+      const int eff_r = ly_hero.celestial_r + dp_px(4);
+      if (y0 <= cel_y + eff_r && y1 >= cel_y - eff_r) {
+        if (cel_x < cx) x0 = std::max(x0, cel_x + eff_r + 1);
+        else if (cel_x > cx) x1 = std::min(x1, cel_x - eff_r - 1);
+      }
+    }
+    if (x1 - x0 >= 16) {
+      frame_hits().add_rect(x0, y0, x1 - x0, hit_h, wid, kHitTap | kHitFocusSlot);
+    }
+  };
+
   ProfLap home_lap;
   if (prefs.home_show_date && ctx.now.is_valid()) {
     char date_bar[32];
     ctx.now.strftime(date_bar, sizeof(date_bar), "%a, %b %d");
     ui::shadow_print(it, cx, z_date_y, ctx.font_date, ctx.col_white, UiTextAlign::CENTER, date_bar);
     if (prefs.home_date_tap_action != 2U) {
-      const int est_date_w = (kAutoFonts.date * 68) / 10;
-      const int date_hit_w = std::min(std::max(dp_px(230), est_date_w), safe_span(z_date_y, 16));
+      const int date_tw = measure_hero_w(ctx.font_date, date_bar, (kAutoFonts.date * 56) / 10);
+      const int date_hit_w = std::min(std::max(dp_px(88), date_tw + dp_px(24)), safe_span(z_date_y, 16));
       const int max_date_h = std::max(24, (clk_hit_top - hero_hit_buf - z_date_y) * 2);
       const int date_hit_h = std::min(std::max(dp_px(38), kAutoFonts.date + dp_px(12)), max_date_h);
-      frame_hits().add_centered_rect(cx, z_date_y, date_hit_w, date_hit_h, WidgetId::HOME_DATE_HERO, kHitTap | kHitFocusSlot);
+      add_hero_text_hit(z_date_y, date_hit_w, date_hit_h, WidgetId::HOME_DATE_HERO);
     }
   }
 
@@ -1001,10 +1019,9 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (ctx.now.is_valid()) format_time_hhmm(ctx.now.hour, ctx.now.minute, is_24h_format, time_str, sizeof(time_str));
     ui::shadow_print(it, cx, z_clock_y, ctx.font_time, ctx.col_white, UiTextAlign::CENTER, time_str);
     if (prefs.home_clock_tap_action != 2U) {
-      const int est_time_w = (kAutoFonts.time * 260) / 100;
-      const int clk_hit_w = std::min(std::max(dp_px(260), est_time_w), safe_span(z_clock_y, 16));
-      frame_hits().add_centered_rect(cx, z_clock_y, clk_hit_w, clk_hit_h,
-                                     WidgetId::HOME_TIME_READOUT, kHitTap | kHitFocusSlot);
+      const int time_tw = measure_hero_w(ctx.font_time, time_str, (kAutoFonts.time * 220) / 100);
+      const int clk_hit_w = std::min(std::max(dp_px(120), time_tw + dp_px(28)), safe_span(z_clock_y, 16));
+      add_hero_text_hit(z_clock_y, clk_hit_w, clk_hit_h, WidgetId::HOME_TIME_READOUT);
     }
   }
 
@@ -1023,12 +1040,21 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                        /*double_shadow=*/backdrop_active());
     }
     if (prefs.home_weather_tap_action != 2U) {
-      const int max_weath_h = std::max(24, (z_weath_y - clk_hit_bot - hero_hit_buf) * 2);
-      const int weath_hit_h = std::min(std::max(dp_px(38), kAutoFonts.date + dp_px(12)), max_weath_h);
-      frame_hits().add_centered_rect(cx, z_weath_y, std::min(std::max(dp_px(300), (kAutoFonts.date * 85) / 10), max_w_span),
-                                     weath_hit_h,
-                                     WidgetId::HOME_WEATHER_HERO, kHitTap | kHitFocusSlot);
+      const int weath_tw = measure_hero_w(ctx.font_date, fit_w.c_str(), (kAutoFonts.date * 65) / 10);
+      const int weath_hit_w = std::min(std::max(dp_px(110), weath_tw + dp_px(28)), max_w_span);
+      const int dock_top_lim = ly_hero.dock_y - ly_hero.dock_r - dp_px(4);
+      const int max_weath_half = std::max(12, std::min(z_weath_y - clk_hit_bot - hero_hit_buf, dock_top_lim - z_weath_y));
+      const int weath_hit_h = std::min(std::max(dp_px(38), kAutoFonts.date + dp_px(12)), max_weath_half * 2);
+      add_hero_text_hit(z_weath_y, weath_hit_w, weath_hit_h, WidgetId::HOME_WEATHER_HERO);
     }
+  }
+
+  // Register celestial orb AFTER Date/Time/Weather so visible Sun/Moon always wins Pass 1 z-order.
+  if (live_sky_drawn && celestial_visible) {
+    const int cel_pad = std::max(dp_px(10), ly_hero.celestial_hit_r - ly_hero.celestial_r);
+    frame_hits().add_circle(cel_x, cel_y, ly_hero.celestial_r,
+                            WidgetId::HOME_QUICK_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle,
+                            static_cast<int16_t>(is_night ? 1 : 0), cel_pad);
   }
 
   const auto &ly = layout();

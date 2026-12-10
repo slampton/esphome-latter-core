@@ -4,7 +4,8 @@
 
 namespace latter_ui {
 
-void render_lunar_halo(Rgb565Surface &it, int moon_cx, int moon_cy, int moon_r, bool is_fog_mist);
+void render_lunar_halo(Rgb565Surface &it, int moon_cx, int moon_cy, int moon_r, bool is_fog_mist,
+                       double moon_cycle = 0.5);
 void render_lunar_disc(Rgb565Surface &it, int moon_cx, int moon_cy, int moon_r, double cycle);
 void render_radiant_sun_orb(Rgb565Surface &it, int sun_cx, int sun_cy, int r_core, bool is_bright_sky);
 

@@ -2291,7 +2291,35 @@ void test_additive_cold_boot_sky_and_celestial_d085() {
     frame_base_begin();
     frame_hits().clear();
     render_home_page(fix.surf, fix.ctx);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::HOME_QUICK_BTN) != nullptr);
+    const HitRegion *orb_h = frame_hits().find_by_id(WidgetId::HOME_QUICK_BTN);
+    const HitRegion *date_h = frame_hits().find_by_id(WidgetId::HOME_DATE_HERO);
+    const HitRegion *time_h = frame_hits().find_by_id(WidgetId::HOME_TIME_READOUT);
+    const HitRegion *weath_h = frame_hits().find_by_id(WidgetId::HOME_WEATHER_HERO);
+    LATTER_CHECK(orb_h != nullptr && date_h != nullptr && time_h != nullptr && weath_h != nullptr);
+    {
+      const auto &ly_h = layout();
+      const HitRegion *h_orb_c = frame_hits().hit_test(ly_h.celestial_x, ly_h.celestial_y, kHitTap);
+      const HitRegion *h_orb_r = frame_hits().hit_test(ly_h.celestial_x + ly_h.celestial_r - 2, ly_h.celestial_y, kHitTap);
+      const HitRegion *h_orb_br = frame_hits().hit_test(
+          ly_h.celestial_x + (ly_h.celestial_r * 6) / 10, ly_h.celestial_y + (ly_h.celestial_r * 6) / 10, kHitTap);
+      const HitRegion *h_date = frame_hits().hit_test(fix.ctx.cx, ly_h.home_date_y, kHitTap);
+      const HitRegion *h_time = frame_hits().hit_test(fix.ctx.cx, ly_h.home_clock_y, kHitTap);
+      const HitRegion *h_weath = frame_hits().hit_test(fix.ctx.cx, ly_h.home_weather_y, kHitTap);
+      LATTER_CHECK(h_orb_c != nullptr && h_orb_c->widget_id == WidgetId::HOME_QUICK_BTN);
+      LATTER_CHECK(h_orb_r != nullptr && h_orb_r->widget_id == WidgetId::HOME_QUICK_BTN);
+      LATTER_CHECK(h_orb_br != nullptr && h_orb_br->widget_id == WidgetId::HOME_QUICK_BTN);
+      LATTER_CHECK(h_date != nullptr && h_date->widget_id == WidgetId::HOME_DATE_HERO);
+      LATTER_CHECK(h_time != nullptr && h_time->widget_id == WidgetId::HOME_TIME_READOUT);
+      LATTER_CHECK(h_weath != nullptr && h_weath->widget_id == WidgetId::HOME_WEATHER_HERO);
+      auto rect_clears_orb = [&](const HitRegion *r) {
+        const int nx = std::clamp(ly_h.celestial_x, static_cast<int>(r->x0), static_cast<int>(r->x1));
+        const int ny = std::clamp(ly_h.celestial_y, static_cast<int>(r->y0), static_cast<int>(r->y1));
+        const int dx = nx - ly_h.celestial_x;
+        const int dy = ny - ly_h.celestial_y;
+        return (dx * dx + dy * dy) > (ly_h.celestial_r * ly_h.celestial_r);
+      };
+      LATTER_CHECK(rect_clears_orb(date_h) && rect_clears_orb(time_h) && rect_clears_orb(weath_h));
+    }
 
     // 3. Weather App pre-sync parity: neutral day/night base + Syncing... state with zero live weather.
     ws = WeatherState{};
@@ -2402,8 +2430,10 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
     const int row_fh = fg.large_font ? af.date : af.small;
     const int x_left = p.w / 2 - fg.row_hw;
     const int x_right = p.w / 2 + fg.row_hw;
+    LATTER_CHECK(!fg.large_font);
     LATTER_CHECK(fg.fc_step_y >= row_fh + 4 && fg.row_hw > 60 && fg.bar_w >= 24);
     LATTER_CHECK(x_left <= fg.x_day && fg.x_day < fg.x_glyph);
+    LATTER_CHECK(fg.x_glyph - fg.x_day >= dp_px_for(30, ly.scale_milli));
     LATTER_CHECK(fg.x_glyph < fg.x_lo);
     LATTER_CHECK(fg.x_lo < fg.bar_x0 && fg.bar_w >= 24 && (fg.bar_x0 + fg.bar_w) < fg.x_hi);
     LATTER_CHECK(fg.x_hi <= x_right);
@@ -2848,6 +2878,31 @@ void test_tiered_psram_evictor_and_lunar_disc_shading() {
   const uint64_t wane_left = avg_half_lum(cx - moon_r / 2, cx - 4);
   const uint64_t wane_right = avg_half_lum(cx + 4, cx + moon_r / 2);
   LATTER_CHECK(wane_left > wane_right * 2ULL && wane_right >= 4ULL);
+
+  // New Moon renders full "New Moon" phase label with font_date (never numeric-only font_chrono_time).
+  {
+    const UiFontView saved_chrono = fix.ctx.font_chrono_time;
+    fix.ctx.font_chrono_time = nullptr;
+    render_phase("new_moon");
+    fix.ctx.font_chrono_time = saved_chrono;
+    const ContentBand mb = layout().content_band(true);
+    const int nm_tele_y = mb.bot - std::max(dp_px(10), (kAutoFonts.small + 1) / 2);
+    const int nm_phase_y = nm_tele_y - std::max(dp_px(26), (kAutoFonts.date + kAutoFonts.small) / 2 + dp_px(6));
+    int phase_px = 0;
+    const int py0 = std::max(0, nm_phase_y - 6);
+    const int py1 = std::min(SCREEN_H - 1, nm_phase_y + 6);
+    const int px0 = std::max(0, cx - 64);
+    const int px1 = std::min(SCREEN_W - 1, cx + 64);
+    for (int y = py0; y <= py1; ++y) {
+      for (int x = px0; x <= px1; ++x) {
+        const uint16_t raw = decode_hw_rgb565_raw(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)]);
+        const int pr = ((raw >> 11) & 0x1F) << 3;
+        const int pb = (raw & 0x1F) << 3;
+        if (pb > pr + 20 && pb > 60) ++phase_px;
+      }
+    }
+    LATTER_CHECK(phase_px >= 8);
+  }
 }
 
 void test_ips_color_compensation_and_bake_lut_d091() {
@@ -3406,6 +3461,39 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     LATTER_CHECK(nb > nr && nb >= 16 * 24);
     LATTER_CHECK((nr + ng + nb) > (mr + mg + mb) && (mr + mg + mb) > 0);
     LATTER_CHECK((or_ + og + ob) == 0);
+
+    // New Moon (cycle = 0.0) renders a subtle whisper halo strictly dimmer (< 35%) than Full Moon (cycle = 0.5).
+    const int full_luma = nr + ng + nb;
+    fix.fill(0U);
+    frame_base_begin();
+    render_lunar_halo(fix.surf, fix.ctx.cx, fix.ctx.cy, hero_r, false, 0.0);
+    int nm_r = 0, nm_g = 0, nm_b = 0;
+    block_rgb(fix.ctx.cx + hero_r + 2, fix.ctx.cy - 2, nm_r, nm_g, nm_b);
+    const int new_luma = nm_r + nm_g + nm_b;
+    LATTER_CHECK(new_luma > 0 && new_luma * 100 < full_luma * 35);
+
+#if LATTER_ROUND_DISPLAY
+    // Round-bezel edge feathering prevents corner Moon halo from touching curved bezel rim (zero bounce-back).
+    {
+      fix.fill(0U);
+      frame_base_begin();
+      render_lunar_halo(fix.surf, layout().celestial_x, layout().celestial_y, layout().lunar_r, false, 0.5);
+      const int cut_r = std::max(1, SCREEN_MIN_R - 8);
+      const int cut_r2 = cut_r * cut_r;
+      int rim_leak_px = 0;
+      for (int y = 0; y < SCREEN_H; ++y) {
+        const int sy = y - SCREEN_CY;
+        for (int x = 0; x < SCREEN_W; ++x) {
+          const int sx = x - SCREEN_CX;
+          if (sx * sx + sy * sy >= cut_r2 &&
+              fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] != 0U) {
+            ++rim_leak_px;
+          }
+        }
+      }
+      LATTER_CHECK(rim_leak_px == 0);
+    }
+#endif
 
     // Clip-band sentinel preservation outside [band_y0, band_y1]
     fix.fill(kSentinel);

@@ -909,9 +909,10 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
   g.fc_top_y = content_top + (avail_h - 4 * g.fc_step_y) / 2;
   const int bot_row_y = g.fc_top_y + 4 * g.fc_step_y;
 
-  g.large_font = (!round && ly.size_class != SizeClass::Compact &&
-                  g.fc_step_y >= std::max(dp_px_for(52, s), fonts.date + dp_px_for(14, s)));
-  const int row_fh = g.large_font ? fonts.date : fonts.small;
+  // Always use font_small (scaled via s_ui: 14 px Remote, 21 px Pocket, 29 px Desk, 32 px Tablet)
+  // so 5-day rows remain airy and uncrowded on Desk and large stationary displays.
+  g.large_font = false;
+  const int row_fh = fonts.small;
 
   const int margin = dp_px_for(14, s);
   const int span_top = safe_span_for(g.fc_top_y, w, h, round, false, margin, eff_cr);
@@ -928,14 +929,15 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
   g.temp_half_w = temp_col_w;
   g.slash_gap = std::max(5, dp_px_for(8, s));
 
+  const int day_gap = dp_px_for(12, s);
   g.x_day = left + day_w / 2;
-  g.x_glyph = left + day_w + glyph_w / 2;
+  g.x_glyph = left + day_w + day_gap + glyph_w / 2;
   // Adaptive columns (D-108 Q7): show short condition label on Desk & wide panels (row_w >= 560 px or >= 420 dp);
   // drop cramped condition text on compact/round panels so Thermal Bar has generous breathing room.
   g.show_cond = (!round && (row_w >= 560 || row_w >= dp_px_for(430, s)));
-  const int cond_gap = dp_px_for(8, s);
+  const int cond_gap = dp_px_for(10, s);
   const int bar_pad = dp_px_for(8, s);
-  g.x_cond = left + day_w + glyph_w + cond_gap;
+  g.x_cond = left + day_w + day_gap + glyph_w + cond_gap;
   g.x_hi = right;
 
   if (g.show_cond) {
@@ -944,14 +946,14 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
     g.x_lo = thermal_left + temp_col_w;
     g.bar_x0 = g.x_lo + bar_pad;
     const int bar_x1 = (g.x_hi - temp_col_w) - bar_pad;
-    g.bar_w = std::max(dp_px_for(44, s), bar_x1 - g.bar_x0);
+    g.bar_w = std::max(dp_px_for(28, s), bar_x1 - g.bar_x0);
   } else {
     g.cond_max_w = 0;
-    const int thermal_left = left + day_w + glyph_w + dp_px_for(6, s);
+    const int thermal_left = left + day_w + day_gap + glyph_w + dp_px_for(6, s);
     g.x_lo = thermal_left + temp_col_w;
     g.bar_x0 = g.x_lo + bar_pad;
     const int bar_x1 = (g.x_hi - temp_col_w) - bar_pad;
-    g.bar_w = std::max(dp_px_for(38, s), bar_x1 - g.bar_x0);
+    g.bar_w = std::max(dp_px_for(28, s), bar_x1 - g.bar_x0);
   }
   g.bar_h = std::clamp(dp_px_for(7, s), 6, 12);
   g.x_slash = g.bar_x0 + g.bar_w / 2;
