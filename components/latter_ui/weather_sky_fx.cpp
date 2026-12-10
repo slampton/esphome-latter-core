@@ -867,12 +867,23 @@ LATTER_WX_NOINLINE void render_night_starfield_dome(Rgb565Surface &it, int cx, i
     if (!compute_night_star_pos(k, cx, cy, cel_cx, cel_cy, show_celestial, sx, sy)) continue;
     const float depth_u = hash2d_01(k * 23 + 5, 41);
     const float y_norm = static_cast<float>(sy) * inv_h;
-    const float h_fade = std::clamp((0.88f - y_norm) * 1.25f, 0.30f, 1.0f);
+    const float h_fade = std::clamp((0.92f - y_norm) * 1.25f, 0.42f, 1.0f);
     const UiColor base_c = kStarPalette[k & 3];
 
-    if (depth_u >= 0.90f) {
+    if (depth_u >= 0.955f) {
+      // Top 2-3 hero stars: crisp pure-white core + 48% 4-neighbor AA starlight
+      const int core_q8 = std::clamp<int>(static_cast<int>(256.0f * h_fade), 196, 256);
+      const int h1_q8 = (core_q8 * 12) / 25;
+      if (h1_q8 > 2) {
+        blend_sky_pixel_q8(it, fb, sx - 1, sy, base_c, h1_q8);
+        blend_sky_pixel_q8(it, fb, sx + 1, sy, base_c, h1_q8);
+        blend_sky_pixel_q8(it, fb, sx, sy - 1, base_c, h1_q8);
+        blend_sky_pixel_q8(it, fb, sx, sy + 1, base_c, h1_q8);
+      }
+      blend_sky_pixel_q8(it, fb, sx, sy, UiColor(255, 255, 255), core_q8);
+    } else if (depth_u >= 0.88f) {
       // Crisp Alpine 1st-magnitude star: bright core + tight 40% 4-neighbor AA glow (zero 5x5 spikes)
-      const int core_q8 = std::clamp<int>(static_cast<int>(248.0f * h_fade), 150, 256);
+      const int core_q8 = std::clamp<int>(static_cast<int>(248.0f * h_fade), 172, 256);
       const int h1_q8 = (core_q8 * 2) / 5;
       if (h1_q8 > 2) {
         blend_sky_pixel_q8(it, fb, sx - 1, sy, base_c, h1_q8);
@@ -881,12 +892,11 @@ LATTER_WX_NOINLINE void render_night_starfield_dome(Rgb565Surface &it, int cx, i
         blend_sky_pixel_q8(it, fb, sx, sy + 1, base_c, h1_q8);
       }
       blend_sky_pixel_q8(it, fb, sx, sy, UiColor(255, 255, 255), core_q8);
-    } else if (depth_u >= 0.60f) {
-      // Crisp mid-magnitude star: pure 1px pinpoint on round displays, 18% whisper AA glow on large rect screens
-      const int core_q8 = std::clamp<int>(static_cast<int>((198.0f + 38.0f * depth_u) * h_fade), 118, 240);
-#if !LATTER_ROUND_DISPLAY
-      if (SCREEN_MIN_DIM >= 460) {
-        const int halo_q8 = (core_q8 * 9) / 50;
+    } else if (depth_u >= 0.52f) {
+      // Mid-magnitude stars: bright cores with gentle 22% AA whisper on upper-mid stars (>= 360px panels)
+      const int core_q8 = std::clamp<int>(static_cast<int>((216.0f + 34.0f * depth_u) * h_fade), 148, 248);
+      if (depth_u >= 0.68f && SCREEN_MIN_DIM >= 360) {
+        const int halo_q8 = (core_q8 * 11) / 50;
         if (halo_q8 > 2) {
           blend_sky_pixel_q8(it, fb, sx - 1, sy, base_c, halo_q8);
           blend_sky_pixel_q8(it, fb, sx + 1, sy, base_c, halo_q8);
@@ -894,11 +904,10 @@ LATTER_WX_NOINLINE void render_night_starfield_dome(Rgb565Surface &it, int cx, i
           blend_sky_pixel_q8(it, fb, sx, sy + 1, base_c, halo_q8);
         }
       }
-#endif
       blend_sky_pixel_q8(it, fb, sx, sy, base_c, core_q8);
     } else {
-      // Fine background pinpoint star fading gently toward horizon
-      const int core_q8 = std::clamp<int>(static_cast<int>((84.0f + 76.0f * depth_u) * h_fade), 48, 195);
+      // Graduated lower-magnitude pinpoints: visibly lifted above sRGB gamma floor for natural sky depth
+      const int core_q8 = std::clamp<int>(static_cast<int>((126.0f + 135.0f * depth_u) * h_fade), 88, 212);
       blend_sky_pixel_q8(it, fb, sx, sy, base_c, core_q8);
     }
   }
