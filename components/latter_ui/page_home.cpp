@@ -837,14 +837,18 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const HomeActivityItem *act_items = collect_home_activities_cached(ctx, music_playing, music_title, music_artist, act_count);
 
   std::string cond = ws.condition;
-  bool is_night = (ws.sun_state == "below_horizon" || cond == "clear-night" ||
-                   cond == "clearnight" || (cond.find("night") != std::string::npos));
+  bool is_night = resolve_weather_is_night(cond, ws.sun_state);
   apply_weather_sim_override(ctx.weather_sim_opt, cond, is_night);
 
-  static std::string s_memo_cond_in, s_memo_cond_title = "Unavailable";
-  if (cond != s_memo_cond_in) {
+  static std::string s_memo_cond_in;
+  static bool s_memo_is_night = false;
+  static bool s_memo_init = false;
+  static std::string s_memo_cond_title = "Unavailable";
+  if (!s_memo_init || cond != s_memo_cond_in || is_night != s_memo_is_night) {
+    s_memo_init = true;
     s_memo_cond_in = cond;
-    s_memo_cond_title = format_weather_title(cond);
+    s_memo_is_night = is_night;
+    s_memo_cond_title = format_weather_title(cond, is_night);
   }
   const std::string &cond_title = s_memo_cond_title;
   const bool sun_ready = (!ws.sun_state.empty() && ws.sun_state != "unknown" && ws.sun_state != "unavailable");

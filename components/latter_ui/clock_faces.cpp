@@ -109,10 +109,9 @@ ClockComplicationData collect_complications(const UiFrameContext &ctx,
     const bool sim_on = (!ctx.weather_sim_opt.empty() &&
                          ctx.weather_sim_opt != "Live (Home Assistant)");
     std::string cond = ws.condition;
-    bool is_night = (ws.sun_state == "below_horizon" || cond == "clear-night" ||
-                     cond == "clearnight" || cond.find("night") != std::string::npos);
+    bool is_night = resolve_weather_is_night(cond, ws.sun_state);
     apply_weather_sim_override(ctx.weather_sim_opt, cond, is_night);
-    const std::string cond_title = format_weather_title(cond);
+    const std::string cond_title = format_weather_title(cond, is_night);
     const bool has_temp = !std::isnan(ws.temperature);
     if ((has_temp || sim_on) && cond_title != "Unavailable") {
       out.has_weather = true;
@@ -956,10 +955,9 @@ LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFram
 
   const bool sim_on = (!ctx.weather_sim_opt.empty() && ctx.weather_sim_opt != "Live (Home Assistant)");
   std::string cond = ws.condition;
-  bool is_night = (ws.sun_state == "below_horizon" || cond == "clear-night" ||
-                   cond == "clearnight" || cond.find("night") != std::string::npos);
+  bool is_night = resolve_weather_is_night(cond, ws.sun_state);
   apply_weather_sim_override(ctx.weather_sim_opt, cond, is_night);
-  const std::string cond_title = format_weather_title(cond);
+  const std::string cond_title = format_weather_title(cond, is_night);
   const bool sun_ready = (!ws.sun_state.empty() && ws.sun_state != "unknown" && ws.sun_state != "unavailable");
   const bool weather_ready = ((!std::isnan(ws.temperature) && sun_ready) || sim_on) && (cond_title != "Unavailable");
 

@@ -1983,7 +1983,8 @@ WeatherCondFlags classify_weather_condition(std::string_view cond, bool is_night
                    cond.find("haze") != std::string_view::npos);
   f.is_windy = (cond.find("wind") != std::string_view::npos ||
                 cond.find("breez") != std::string_view::npos);
-  const bool is_clear_token = (cond == "sunny" || cond == "clear-day" || cond == "clear" || cond == "clearday");
+  const bool is_clear_token = (cond == "sunny" || cond == "clear-day" || cond == "clear" ||
+                               cond == "clearday" || cond == "clear-night" || cond == "clearnight");
   f.is_clear_day = (!is_night && is_clear_token);
   f.is_partly = (cond.find("partly") != std::string_view::npos ||
                  cond.find("mostlysunny") != std::string_view::npos ||
@@ -2003,7 +2004,7 @@ WeatherCondFlags classify_weather_condition(std::string_view cond, bool is_night
       ((cond.find("cloud") != std::string_view::npos || cond.find("overcast") != std::string_view::npos) &&
        !f.is_partly) ||
       f.is_rain_precip || f.is_snow_precip || f.is_hail_precip;
-  f.is_clear_sky_night = (is_night && (cond == "clear-night" || cond == "clearnight" || is_clear_token));
+  f.is_clear_sky_night = (is_night && is_clear_token);
   f.is_starry_night =
       (is_night && (f.is_clear_sky_night || f.is_partly ||
                     (f.is_windy && !f.is_overcast_canopy && !f.is_fog_mist && !f.is_storm)));
@@ -2017,8 +2018,7 @@ bool resolve_effective_sky_cond(std::string_view sim_opt, std::string_view raw_c
   const bool sun_ok = (!sun_state.empty() && sun_state != "unknown" && sun_state != "unavailable");
   if (!sun_ok && !sim_active) return false;
   out_cond = raw_cond;
-  out_is_night = (sun_state == "below_horizon" || out_cond == "clear-night" ||
-                  out_cond == "clearnight" || (out_cond.find("night") != std::string_view::npos));
+  out_is_night = resolve_weather_is_night(out_cond, sun_state);
   resolve_weather_sim_view(sim_opt, out_cond, out_is_night);
   return true;
 }

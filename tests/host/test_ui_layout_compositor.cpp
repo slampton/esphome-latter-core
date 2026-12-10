@@ -871,6 +871,23 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
                evaluate_sky_has_fast_motion("Live (Home Assistant)", "clear-night", "below_horizon", 10000U));
   LATTER_CHECK(evaluate_sky_has_fast_motion("Live (Home Assistant)", "clear-night", "below_horizon", 10000U) ==
                evaluate_sky_has_motion("Live (Home Assistant)", "clear-night", "below_horizon", 10000U));
+
+  // 1b. Canonical astronomical sun.sun phase reconciliation (stale weather provider polling lag guard)
+  LATTER_CHECK(resolve_weather_is_night("sunny", "below_horizon"));
+  LATTER_CHECK(!resolve_weather_is_night("clear-night", "above_horizon"));
+  LATTER_CHECK(resolve_weather_is_night("clear-night", ""));
+  LATTER_CHECK(!resolve_weather_is_night("sunny", "unknown"));
+  LATTER_CHECK(format_weather_title("sunny", true) == "Clear Night");
+  LATTER_CHECK(format_weather_title("clear-day", true) == "Clear Night");
+  LATTER_CHECK(format_weather_title("mostlysunny", true) == "Mostly Clear");
+  LATTER_CHECK(format_weather_title("partlysunny", true) == "Partly Cloudy");
+  LATTER_CHECK(format_weather_title("clear-night", false) == "Sunny");
+  LATTER_CHECK(format_weather_title("sunny", false) == "Sunny");
+  LATTER_CHECK(format_weather_title("rainy", true) == "Rainy");
+  LATTER_CHECK(weather_condition_shows_celestial("clear-night", false));
+  LATTER_CHECK(weather_condition_shows_celestial("sunny", true));
+  LATTER_CHECK(evaluate_sky_has_motion("Live (Home Assistant)", "clear-night", "above_horizon", 10000U));
+  LATTER_CHECK(!evaluate_sky_has_fast_motion("Live (Home Assistant)", "clear-night", "above_horizon", 10000U));
   {
     HostSurfaceFixture fx_night{};
     const bool prev_usb = runtime_state().hw_usb_connected;

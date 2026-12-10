@@ -126,9 +126,20 @@ int collect_home_activities(
     int cur_day_of_week = -1,
     int snoozed_slot = -1);
 
+// Canonical astronomical day/night reconciliation:
+// Trust HA's sun.sun (`below_horizon`/`above_horizon`) whenever known so stale 15-60 min
+// weather-provider polls ("sunny" after sunset, "clear-night" after sunrise) never desync
+// sky visuals, icons, and labels. Fall back to condition string only when sun_state is unknown.
+inline bool resolve_weather_is_night(std::string_view cond, std::string_view sun_state) noexcept {
+  if (sun_state == "below_horizon") return true;
+  if (sun_state == "above_horizon") return false;
+  return cond == "clear-night" || cond == "clearnight" ||
+         cond.find("night") != std::string_view::npos;
+}
+
 void resolve_weather_sim_view(std::string_view sim_opt, std::string_view &cond, bool &is_night) noexcept;
 void apply_weather_sim_override(std::string_view sim_opt, std::string &cond, bool &is_night);
-std::string format_weather_title(const std::string &c_in);
+std::string format_weather_title(const std::string &c_in, bool is_night = false);
 bool &night_meteor_epoch_initialized();
 bool weather_condition_shows_celestial(std::string_view cond, bool is_night) noexcept;
 void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t now_ms,

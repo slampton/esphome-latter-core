@@ -371,14 +371,16 @@ std::string format_forecast_short_name(const std::string &c) {
 
 }  // namespace
 
-std::string format_weather_title(const std::string &c_in) {
+std::string format_weather_title(const std::string &c_in, bool is_night) {
   if (c_in.empty()) return "Unavailable";
   if (c_in == "partlycloudy" || c_in == "partly-cloudy") return "Partly Cloudy";
   if (c_in == "mostlycloudy" || c_in == "mostly-cloudy") return "Mostly Cloudy";
-  if (c_in == "mostlysunny" || c_in == "mostly-sunny") return "Mostly Sunny";
-  if (c_in == "partlysunny" || c_in == "partly-sunny") return "Partly Sunny";
-  if (c_in == "clear-night" || c_in == "clearnight") return "Clear Night";
-  if (c_in == "clear-day" || c_in == "clearday" || c_in == "sunny") return "Sunny";
+  if (c_in == "mostlysunny" || c_in == "mostly-sunny") return is_night ? "Mostly Clear" : "Mostly Sunny";
+  if (c_in == "partlysunny" || c_in == "partly-sunny") return is_night ? "Partly Cloudy" : "Partly Sunny";
+  if (c_in == "clear-night" || c_in == "clearnight" ||
+      c_in == "clear-day" || c_in == "clearday" || c_in == "sunny" || c_in == "clear") {
+    return is_night ? "Clear Night" : "Sunny";
+  }
   if (c_in == "cloudy" || c_in == "overcast") return "Cloudy";
   if (c_in == "rainy" || c_in == "drizzle") return "Rainy";
   if (c_in == "snowy") return "Snowy";
@@ -408,20 +410,42 @@ std::string format_weather_title(const std::string &c_in) {
 
 namespace {
 
+enum class WxGlyphPhase : uint8_t { Auto = 0, Day = 1, Night = 2 };
+
 // 3-pass layered multi-tone shadowed weather icons (D-108 Q7):
 // Pass 1: offset dark drop shadow; Pass 2: multi-tone sky/cloud/precip shapes; Pass 3: crisp highlight rim.
-void render_forecast_glyph(Rgb565Surface &it, int gx, int gy, const std::string &c_name, int icon_r = 0) {
+void render_forecast_glyph(Rgb565Surface &it, int gx, int gy, const std::string &c_name,
+                           int icon_r = 0, WxGlyphPhase phase = WxGlyphPhase::Auto) {
   const float sc = (icon_r > 0) ? (static_cast<float>(icon_r) / 13.0f) : dp_f(1.0f);
   auto S = [sc](float v) -> int { return static_cast<int>(std::lround(v * sc)); };
   auto SF = [sc](float v) -> float { return v * sc; };
-  auto SR = [sc](float v) -> int { return std::max(2, static_cast<int>(std::lround(v * sc))); };
+  auto SR = [sc](float v) -> int { return std::max<int>(2, static_cast<int>(std::lround(v * sc))); };
   const float stroke = std::max(1.6f, SF(2.0f));
-  const int sh_off = std::max(1, S(1.5f));
+  const int sh_off = std::max<int>(1, S(1.5f));
+
+  auto draw_crescent_moon = [&](int mx, int my, float m_sc) {
+    const int ro = SR(8.2f * m_sc);
+    const int rc = SR(6.8f * m_sc);
+    const int cut_dx = S(3.5f * m_sc);
+    const int cut_dy = S(-2.5f * m_sc);
+    for (int dy = -ro; dy <= ro; ++dy) {
+      for (int dx = -ro; dx <= ro; ++dx) {
+        if (dx * dx + dy * dy <= ro * ro) {
+          const int cdx = dx - cut_dx;
+          const int cdy = dy - cut_dy;
+          if (cdx * cdx + cdy * cdy > rc * rc) {
+            fast_pixel_blend(it, mx + dx + sh_off, my + dy + sh_off, kChromeShadow, 140);
+            fast_pixel(it, mx + dx, my + dy, kChromeWxMoon);
+          }
+        }
+      }
+    }
+  };
 
   auto draw_layered_cloud = [&](int cx_c, int cy_c, float c_sc, UiColor top_c, UiColor shade_c) {
-    const int r1 = std::max(3, static_cast<int>(std::lround(6.2f * sc * c_sc)));
-    const int r2 = std::max(2, static_cast<int>(std::lround(4.8f * sc * c_sc)));
-    const int r3 = std::max(2, static_cast<int>(std::lround(4.4f * sc * c_sc)));
+    const int r1 = std::max<int>(3, static_cast<int>(std::lround(6.2f * sc * c_sc)));
+    const int r2 = std::max<int>(2, static_cast<int>(std::lround(4.8f * sc * c_sc)));
+    const int r3 = std::max<int>(2, static_cast<int>(std::lround(4.4f * sc * c_sc)));
     const int ox_l = static_cast<int>(std::lround(-4.6f * sc * c_sc));
     const int ox_r = static_cast<int>(std::lround(5.0f * sc * c_sc));
     const int oy_b = static_cast<int>(std::lround(1.8f * sc * c_sc));
@@ -435,46 +459,41 @@ void render_forecast_glyph(Rgb565Surface &it, int gx, int gy, const std::string 
     fast_filled_circle_aa(it, cx_c, cy_c + oy_b, r2, shade_c);
     // Pass 3: bright top puffs
     fast_filled_circle_aa(it, cx_c, cy_c - static_cast<int>(sc * c_sc), r1, top_c);
-    fast_filled_circle_aa(it, cx_c + ox_l, cy_c + oy_b - 1, std::max(2, r2 - 1), top_c);
+    fast_filled_circle_aa(it, cx_c + ox_l, cy_c + oy_b - 1, std::max<int>(2, r2 - 1), top_c);
   };
 
-  if (c_name == "sunny" || c_name == "clear-day" || c_name == "clear" || c_name == "clearday") {
-    ui::draw_aa_disc(it, static_cast<float>(gx + sh_off), static_cast<float>(gy + sh_off), SF(7.5f), kChromeShadow, 150);
-    ui::draw_aa_disc(it, static_cast<float>(gx), static_cast<float>(gy), SF(10.5f), kChromeWxSunHalo, 76);
-    fast_filled_circle_aa(it, gx, gy, SR(6.8f), kChromeWxSun);
-    fast_filled_circle_aa(it, gx - 1, gy - 1, SR(4.2f), kChromeSunGlowCore);
-    for (int i = 0; i < 8; ++i) {
-      const float ang = static_cast<float>(i) * (PI_F * 0.25f);
-      float sa = 0.0f, ca = 1.0f;
-      fast_sincos(ang, sa, ca);
-      ui::draw_aa_line(it, static_cast<float>(gx) + ca * SF(8.5f), static_cast<float>(gy) + sa * SF(8.5f),
-                       static_cast<float>(gx) + ca * SF(11.6f), static_cast<float>(gy) + sa * SF(11.6f),
-                       stroke, kChromeWxSun, 235);
-    }
-  } else if (c_name == "clear-night" || c_name == "clearnight") {
-    const int ro = SR(8.2f);
-    const int rc = SR(6.8f);
-    const int cut_dx = S(3.5f);
-    const int cut_dy = S(-2.5f);
-    for (int dy = -ro; dy <= ro; ++dy) {
-      for (int dx = -ro; dx <= ro; ++dx) {
-        if (dx * dx + dy * dy <= ro * ro) {
-          const int cdx = dx - cut_dx;
-          const int cdy = dy - cut_dy;
-          if (cdx * cdx + cdy * cdy > rc * rc) {
-            fast_pixel_blend(it, gx + dx + sh_off, gy + dy + sh_off, kChromeShadow, 140);
-            fast_pixel(it, gx + dx, gy + dy, kChromeWxMoon);
-          }
-        }
+  const bool night_glyph = (phase == WxGlyphPhase::Night) ||
+                           (phase == WxGlyphPhase::Auto && (c_name == "clear-night" || c_name == "clearnight"));
+
+  if (c_name == "sunny" || c_name == "clear-day" || c_name == "clear" || c_name == "clearday" ||
+      c_name == "clear-night" || c_name == "clearnight") {
+    if (night_glyph) {
+      draw_crescent_moon(gx, gy, 1.0f);
+    } else {
+      ui::draw_aa_disc(it, static_cast<float>(gx + sh_off), static_cast<float>(gy + sh_off), SF(7.5f), kChromeShadow, 150);
+      ui::draw_aa_disc(it, static_cast<float>(gx), static_cast<float>(gy), SF(10.5f), kChromeWxSunHalo, 76);
+      fast_filled_circle_aa(it, gx, gy, SR(6.8f), kChromeWxSun);
+      fast_filled_circle_aa(it, gx - 1, gy - 1, SR(4.2f), kChromeSunGlowCore);
+      for (int i = 0; i < 8; ++i) {
+        const float ang = static_cast<float>(i) * (PI_F * 0.25f);
+        float sa = 0.0f, ca = 1.0f;
+        fast_sincos(ang, sa, ca);
+        ui::draw_aa_line(it, static_cast<float>(gx) + ca * SF(8.5f), static_cast<float>(gy) + sa * SF(8.5f),
+                         static_cast<float>(gx) + ca * SF(11.6f), static_cast<float>(gy) + sa * SF(11.6f),
+                         stroke, kChromeWxSun, 235);
       }
     }
   } else if (c_name == "partlycloudy" || c_name == "partly-cloudy" || c_name == "mostlycloudy" ||
              c_name == "mostlysunny" || c_name == "partlysunny") {
-    const int sun_x = gx - S(4.0f);
-    const int sun_y = gy - S(4.2f);
-    ui::draw_aa_disc(it, static_cast<float>(sun_x), static_cast<float>(sun_y), SF(7.5f), kChromeWxSunHalo, 82);
-    fast_filled_circle_aa(it, sun_x, sun_y, SR(5.2f), kChromeWxSun);
-    fast_filled_circle_aa(it, sun_x - 1, sun_y - 1, SR(3.0f), kChromeSunGlowCore);
+    if (night_glyph) {
+      draw_crescent_moon(gx - S(4.2f), gy - S(4.2f), 0.72f);
+    } else {
+      const int sun_x = gx - S(4.0f);
+      const int sun_y = gy - S(4.2f);
+      ui::draw_aa_disc(it, static_cast<float>(sun_x), static_cast<float>(sun_y), SF(7.5f), kChromeWxSunHalo, 82);
+      fast_filled_circle_aa(it, sun_x, sun_y, SR(5.2f), kChromeWxSun);
+      fast_filled_circle_aa(it, sun_x - 1, sun_y - 1, SR(3.0f), kChromeSunGlowCore);
+    }
     draw_layered_cloud(gx + S(1.8f), gy + S(1.8f), 0.96f, kChromeWxCloudTop, kChromeWxCloudShade);
   } else if (c_name == "rainy" || c_name == "pouring" || c_name == "drizzle" || c_name == "heavy-rain") {
     draw_layered_cloud(gx, gy - S(2.8f), 0.96f, kChromeWxCloudTop, kChromeWxCloudShade);
@@ -567,8 +586,7 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   // Authoritative backdrop precedence (resolve_backdrop_mode, D-067)
   std::string sky_cond = ws.condition;
-  bool sky_night = (ws.sun_state == "below_horizon" || sky_cond == "clear-night" ||
-                    sky_cond == "clearnight" || (sky_cond.find("night") != std::string::npos));
+  bool sky_night = resolve_weather_is_night(sky_cond, ws.sun_state);
   apply_weather_sim_override(weather_sim_opt, sky_cond, sky_night);
   const bool sim_override_on = (!weather_sim_opt.empty() && weather_sim_opt != "Live (Home Assistant)");
   const bool sun_ready = (!ws.sun_state.empty() && ws.sun_state != "unknown" && ws.sun_state != "unavailable");
@@ -587,7 +605,7 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
     if (bd_mode == BackdropMode::LiveWeatherSky) {
       if (((!std::isnan(ws.temperature) && sun_ready) || sim_override_on) &&
-          format_weather_title(sky_cond) != "Unavailable") {
+          format_weather_title(sky_cond, sky_night) != "Unavailable") {
         double sky_moon_cycle = 0.5;
         compute_synodic_moon_phase(now.is_valid(), now.is_valid() ? now.timestamp : 0LL,
                                    ws.moon_phase, sky_moon_cycle);
@@ -653,7 +671,7 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int cond_max_w = std::min({ly.max_content_w(), ly.safe_span(cond_y, dp_px(16)), dp_px(360)}) -
                            (cond.empty() ? 0 : (2 * cond_icon_r + cond_icon_gap));
     const bool weather_syncing = (!sim_override_on && ws.rev == 0U && ws.epoch == 0U && cond.empty());
-    const std::string raw_cond_title = weather_syncing ? std::string("Syncing...") : format_weather_title(cond);
+    const std::string raw_cond_title = weather_syncing ? std::string("Syncing...") : format_weather_title(cond, sky_night);
     const std::string cond_title = fit_text_to_width_font(raw_cond_title, std::max(60, cond_max_w), font_date);
     const UiColor cond_col = sky_night ? kChromeNightBlue : kChromeDayGold;
     if (!cond.empty() && !weather_syncing) {
@@ -661,7 +679,8 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       font_date->measure(cond_title.c_str(), &cw, &x_off, &base, &th);
       const int tot_cw = 2 * cond_icon_r + cond_icon_gap + cw;
       const int start_cx = cx - tot_cw / 2;
-      render_forecast_glyph(it, start_cx + cond_icon_r, cond_y, cond, cond_icon_r);
+      render_forecast_glyph(it, start_cx + cond_icon_r, cond_y, cond, cond_icon_r,
+                            sky_night ? WxGlyphPhase::Night : WxGlyphPhase::Day);
       ui::shadow_print(it, start_cx + 2 * cond_icon_r + cond_icon_gap, cond_y, font_date,
                        cond_col, UiTextAlign::CENTER_LEFT, cond_title.c_str(), true);
     } else {

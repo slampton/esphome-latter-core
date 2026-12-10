@@ -3593,6 +3593,59 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     }
     LATTER_CHECK(day_gold_hits > 12);
     fix.ctx.weather_sim_opt = "Live (Home Assistant)";
+
+    // 4b. Sunset stale-provider lag: cond stays "sunny" while sun_state flips above_horizon -> below_horizon.
+    // Home memoization must invalidate on is_night change and both Home & Weather -> Current must render night accent.
+    ws.condition = "sunny";
+    ws.sun_state = "above_horizon";
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_home_page(fix.surf, fix.ctx);
+    const auto home_day_snap = fix.pixels;
+
+    ws.sun_state = "below_horizon";
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_home_page(fix.surf, fix.ctx);
+    int home_sunset_ice = 0;
+    const int wy_lo = std::max<int>(0, layout().home_weather_y - 24);
+    const int wy_hi = std::min<int>(SCREEN_H - 1, layout().home_weather_y + 24);
+    for (int y = wy_lo; y <= wy_hi; ++y) {
+      for (int x = SCREEN_CX - SCREEN_W / 3; x <= SCREEN_CX + SCREEN_W / 3; ++x) {
+        if (x < 0 || x >= SCREEN_W) continue;
+        int r = 0, g = 0, b = 0;
+        decode_px(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)], r, g, b);
+        if (std::abs(r - static_cast<int>(want_night.r)) <= 18 &&
+            std::abs(g - static_cast<int>(want_night.g)) <= 18 &&
+            std::abs(b - static_cast<int>(want_night.b)) <= 18) {
+          ++home_sunset_ice;
+        }
+      }
+    }
+    LATTER_CHECK(home_sunset_ice > 12);
+    LATTER_CHECK(fix.pixels != home_day_snap);
+
+    rs.nav.sky_weather_subpage = 0;
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_weather_page(fix.surf, fix.ctx);
+    int wx_sunset_ice = 0;
+    for (int y = SCREEN_H / 4; y < (SCREEN_H * 3) / 4; ++y) {
+      for (int x = SCREEN_CX - SCREEN_W / 3; x <= SCREEN_CX + SCREEN_W / 3; ++x) {
+        if (x < 0 || x >= SCREEN_W) continue;
+        int r = 0, g = 0, b = 0;
+        decode_px(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)], r, g, b);
+        if (std::abs(r - static_cast<int>(want_night.r)) <= 18 &&
+            std::abs(g - static_cast<int>(want_night.g)) <= 18 &&
+            std::abs(b - static_cast<int>(want_night.b)) <= 18) {
+          ++wx_sunset_ice;
+        }
+      }
+    }
+    LATTER_CHECK(wx_sunset_ice > 12);
   }
 
   // 5. Dedicated Hail/Sleet renders crisp specular ice pellets & Thunderstorm flash brightens storm clouds
