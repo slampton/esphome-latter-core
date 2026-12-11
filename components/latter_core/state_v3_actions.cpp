@@ -802,6 +802,18 @@ int collect_configured_remote_slots(int out_slots[MAX_REMOTE_SLOTS]) {
   return count;
 }
 
+int collect_other_remote_slots(int active_slot, int out_slots[MAX_REMOTE_SLOTS]) {
+  int valid_slots[MAX_REMOTE_SLOTS] = {0};
+  const int valid_count = collect_configured_remote_slots(valid_slots);
+  int count = 0;
+  for (int i = 0; i < valid_count; i++) {
+    if (valid_slots[i] != active_slot) {
+      out_slots[count++] = valid_slots[i];
+    }
+  }
+  return count;
+}
+
 int resolve_active_remote_slot(int active_slot) {
   const std::string *t_ents = remote_slots_ent();
   if (active_slot >= 0 && active_slot < MAX_REMOTE_SLOTS && is_configured_remote_slot(t_ents[active_slot])) {

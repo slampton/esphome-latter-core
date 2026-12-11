@@ -551,8 +551,14 @@ void test_gui_standardization_d070() {
     const auto ly = compute_panel_layout(b.w, b.h, b.round, b.wearable, b.ppi, b.corner_r, b.view_scale_pct, b.stationary);
     int mode_xs[kMaxDockSlots] = {};
     compute_mode_bar_slot_xs(ly.dock_slot_count, b.w, b.round, mode_xs, b.h, b.ppi, b.corner_r, b.view_scale_pct, b.stationary);
-    const auto cam_g = compute_camera_grid_geom(b.w, b.h, b.round, b.wearable, b.ppi);
+    const auto cam_g = compute_camera_grid_geom(b.w, b.h, b.round, b.wearable, b.ppi, b.corner_r, b.view_scale_pct, b.stationary);
     LATTER_CHECK(cam_g.mode_bar_cy == ly.app_dock_y && cam_g.mode_bar_r == ly.dock_r);
+    LATTER_CHECK(cam_g.frame.x0 == 0 && cam_g.frame.y0 == 0 && cam_g.frame.w == b.w);
+    if (b.round) {
+      LATTER_CHECK(cam_g.frame.h == b.h);
+    } else {
+      LATTER_CHECK(cam_g.frame.h == std::clamp(ly.app_dock_y - ly.dock_r - dp_px_for(8, ly.scale_milli), 80, b.h));
+    }
     for (int i = 1; i < ly.dock_slot_count; ++i) LATTER_CHECK(mode_xs[i - 1] < mode_xs[i]);
     LATTER_CHECK(radius_card_for() > radius_key_for());
     const int stack_w = compute_uniform_stack_w_for(
@@ -2461,7 +2467,7 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
     LATTER_CHECK(dp.r_out > dp.r_in && dp.r_in >= 34 && dp.ok_r >= 26);
     LATTER_CHECK(dp.show_header);
     if (dp.show_header) {
-      LATTER_CHECK(dp.hdr_y > 0 && dp.hdr_y < dp.cy - dp.r_out - dp.outer_pad);
+      LATTER_CHECK(dp.hdr_y > dp.cy + dp.r_out + dp.outer_pad && dp.hdr_y < dp.mode_bar_top);
     }
 
     // 8-point rim bezel clearance check (every 45 deg at r_out).
@@ -2500,7 +2506,8 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
     const RemoteDpadGeom thr_dp = compute_remote_dpad_geom(thr_spec);
     const AutoFontSizes thr_fonts = compute_auto_font_sizes(thr_spec);
     if (thr_dp.show_header) {
-      LATTER_CHECK(thr_dp.hdr_y + (thr_fonts.small + 1) / 2 <= thr_dp.cy - thr_dp.r_out - thr_dp.outer_pad);
+      LATTER_CHECK(thr_dp.hdr_y - (thr_fonts.small + 1) / 2 >= thr_dp.cy + thr_dp.r_out + thr_dp.outer_pad);
+      LATTER_CHECK(thr_dp.hdr_y < thr_dp.mode_bar_top);
     }
   }
 }

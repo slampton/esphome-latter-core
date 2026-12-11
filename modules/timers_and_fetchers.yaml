@@ -442,15 +442,16 @@ script:
                                         : latter_core::resolve_active_carousel_camera_id(ac.cameras_summary, rs.alert.camera_url);
             url = latter_core::build_camera_single_stream_url(ac.camera_stream_url, ent, req_w, req_h, fps, false, false);
           } else if (rs.cameras.tab == latter_core::CamerasTab::GRID && cam_cnt > 1) {
-            const auto g = latter_ui::compute_camera_grid_geom(
-                latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
-            const bool eff_fill = rs.cameras.effective_fill(prefs);
-            latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
-                                                  /*is_grid=*/true, is_hw_jpeg, low_bw, req_w, req_h,
-                                                  /*rot90=*/false, eff_fill, g.frame.w, g.frame.h);
-            const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy);
             const int total_pg = std::max(1, (cam_cnt + 3) / 4);
             rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pg - 1);
+            const auto g = latter_ui::compute_camera_grid_geom(
+                latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+                LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, total_pg > 1);
+            const bool grid_fill = true;
+            latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
+                                                  /*is_grid=*/true, is_hw_jpeg, low_bw, req_w, req_h,
+                                                  /*rot90=*/false, grid_fill, g.frame.w, g.frame.h);
+            const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy);
             const int pg_start = rs.cameras.grid_page * 4;
             std::string ents[4];
             int vis_cnt = 0;
@@ -458,7 +459,7 @@ script:
               ents[vis_cnt++] = cams[pg_start + q].entity_id;
             }
             url = latter_core::build_camera_grid_stream_url(
-                ac.camera_stream_url, ents, vis_cnt, req_w, req_h, fps, eff_fill);
+                ac.camera_stream_url, ents, vis_cnt, req_w, req_h, fps, grid_fill);
           } else {
             const bool eff_fill = rs.cameras.effective_fill(prefs);
             const bool eff_rot90 =
@@ -519,15 +520,16 @@ script:
           if (rs.cameras.tab == latter_core::CamerasTab::GRID && cam_cnt > 1 && !ac.camera_stream_url.empty()) {
             const bool is_hw_jpeg = (LATTER_HAS_HW_JPEG != 0);
             const bool is_round = (LATTER_ROUND_DISPLAY != 0);
-            const auto g = latter_ui::compute_camera_grid_geom(
-                latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
-            uint16_t req_w = 0, req_h = 0;
-            const bool eff_fill = rs.cameras.effective_fill(prefs);
-            latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
-                                                    /*is_grid=*/true, is_hw_jpeg, /*low_bw=*/false, req_w, req_h,
-                                                    /*rot90=*/false, eff_fill, g.frame.w, g.frame.h);
             const int total_pg = std::max(1, (cam_cnt + 3) / 4);
             rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pg - 1);
+            const auto g = latter_ui::compute_camera_grid_geom(
+                latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+                LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, total_pg > 1);
+            uint16_t req_w = 0, req_h = 0;
+            const bool grid_fill = true;
+            latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
+                                                    /*is_grid=*/true, is_hw_jpeg, /*low_bw=*/false, req_w, req_h,
+                                                    /*rot90=*/false, grid_fill, g.frame.w, g.frame.h);
             const int pg_start = rs.cameras.grid_page * 4;
             std::string ents[4];
             int vis_cnt = 0;
@@ -536,10 +538,10 @@ script:
             }
             rs.cameras.inflight_snapshot_is_grid = true;
             rs.cameras.inflight_snapshot_grid_page = rs.cameras.grid_page;
-            rs.cameras.inflight_snapshot_fill = eff_fill;
+            rs.cameras.inflight_snapshot_fill = grid_fill;
             rs.cameras.inflight_snapshot_rot90 = false;
             rs.cameras.inflight_snapshot_url = latter_core::build_camera_grid_snapshot_url(
-                ac.camera_stream_url, ents, vis_cnt, req_w, req_h, eff_fill, now_snap_ms);
+                ac.camera_stream_url, ents, vis_cnt, req_w, req_h, grid_fill, now_snap_ms);
           } else {
             const bool eff_rot90 =
                 (rs.cameras.tab == latter_core::CamerasTab::CAROUSEL) ? false : latter_core::cam_landscape_mode();

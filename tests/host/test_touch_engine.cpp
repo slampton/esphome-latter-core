@@ -2001,33 +2001,54 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
   LATTER_CHECK(box.frames.empty());
 
-  // DEVICES: REMOTE_SEC_PWR toggles power and stays; REMOTE_SLOT_CARD switches active slot and returns to DPAD
+  // DEVICES (D-115): active slot 0 is hidden from grid (row 0 = slot 1, row 1 = slot 2);
+  // REMOTE_SEC_PWR toggles other device & stays; REMOTE_SLOT_CARD switches active slot & returns to DPAD;
+  // REMOTE_PRIMARY_PWR always toggles the currently active slot (act_slot).
   render_remote(7900U);
   pwr_hit = find_mode_slot(pwr_slot_idx);
   LATTER_CHECK(pwr_hit != nullptr);
   eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 8000U);
   eng.on_touch_up(8040U);
   render_remote(8100U);
-  const HitRegion *sec_pwr_1 = frame_hits().find_by_id(WidgetId::REMOTE_SEC_PWR + 1);
-  LATTER_CHECK(sec_pwr_1 != nullptr);
+  const HitRegion *sec_pwr_0 = frame_hits().find_by_id(WidgetId::REMOTE_SEC_PWR + 0);
+  LATTER_CHECK(sec_pwr_0 != nullptr && sec_pwr_0->param == 1);
   box.frames.clear();
-  eng.on_touch_down(sec_pwr_1->cx(), sec_pwr_1->cy(), 8200U);
+  eng.on_touch_down(sec_pwr_0->cx(), sec_pwr_0->cy(), 8200U);
   eng.on_touch_up(8240U);
   drain_rpc(8250U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
   LATTER_CHECK(box.frames.size() == 1U);
   LATTER_CHECK(box.frames[0].find("\"toggle\"") != std::string::npos);
 
-  const HitRegion *card_1 = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_CARD + 1);
-  LATTER_CHECK(card_1 != nullptr);
+  const HitRegion *card_0 = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_CARD + 0);
+  LATTER_CHECK(card_0 != nullptr && card_0->param == 1);
   box.frames.clear();
-  eng.on_touch_down(card_1->cx(), card_1->cy(), 8500U);
+  eng.on_touch_down(card_0->cx(), card_0->cy(), 8500U);
   eng.on_touch_up(8540U);
   drain_rpc(8550U);
   LATTER_CHECK(rs.remote.active_slot == 1);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
   LATTER_CHECK(box.frames.size() == 1U);
   LATTER_CHECK(box.frames[0].find("\"select_slot\"") != std::string::npos);
+
+  // Reopen DEVICES via bottom REMOTE_SLOT_PILL and verify REMOTE_PRIMARY_PWR targets active slot 1 (1-based slot 2)
+  render_remote(8600U);
+  const HitRegion *bot_pill = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_PILL);
+  LATTER_CHECK(bot_pill != nullptr);
+  eng.on_touch_down(bot_pill->cx(), bot_pill->cy(), 8700U);
+  eng.on_touch_up(8740U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
+  render_remote(8800U);
+  const HitRegion *pri_pwr = frame_hits().find_by_id(WidgetId::REMOTE_PRIMARY_PWR);
+  LATTER_CHECK(pri_pwr != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(pri_pwr->cx(), pri_pwr->cy(), 8850U);
+  eng.on_touch_up(8890U);
+  drain_rpc(8900U);
+  LATTER_CHECK(box.frames.size() == 1U);
+  LATTER_CHECK(box.frames[0].find("\"toggle\"") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"slot\":\"2\"") != std::string::npos);
+  rs.nav.remote_subpage = RemoteSubpage::DPAD;
 
   // 5. VOLUME subpage: 120ms slider drag throttle + release flush + step/mute/target-hdr + 5000ms auto-return
   render_remote(9000U);
@@ -2068,7 +2089,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   drain_rpc(140U);
   LATTER_CHECK(box.frames.size() == 2U);
 
-  // 5c. DPAD top-rim touch-down fires REMOTE_DPAD_UP and is never stolen by REMOTE_SLOT_PILL
+  // 5c. DPAD top & bottom rim touch-down fire UP/DOWN and are never stolen by bottom REMOTE_SLOT_PILL
   rs.nav.remote_subpage = RemoteSubpage::DPAD;
   render_remote(200U);
   box.frames.clear();
@@ -2077,6 +2098,14 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::REMOTE_DPAD_UP);
   LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"up\"") != std::string::npos);
   eng.on_touch_up(330U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+
+  box.frames.clear();
+  eng.on_touch_down(dp.cx, dp.cy + (dp.r_out + dp.outer_pad), 500U);
+  drain_rpc(510U);
+  LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::REMOTE_DPAD_DOWN);
+  LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"down\"") != std::string::npos);
+  eng.on_touch_up(530U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
 
   // Restore VOLUME subpage and pre-wrap wake/activity timestamps before mute & auto-return checks

@@ -174,27 +174,18 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
   fill_black_around_rect(it, g.frame, ctx.col_black);
 
-  // Header + optional pagination arrows when > 4 cameras (adaptive curved-chord pager)
-  if (total_pages > 1) {
-    char badge[20];
-    std::snprintf(badge, sizeof(badge), "%d / %d", rs.cameras.grid_page + 1, total_pages);
-    ui::header_pager_bar(it, ctx.cx, ly.hdr_y, "CAMERAS", ctx.font_small, ctx.col_white, true,
-                         WidgetId::CAM_GRID_PREV_BTN, WidgetId::CAM_GRID_NEXT_BTN, -1, 1,
-                         true, true, badge);
-  } else {
-    render_page_header(it, ctx.cx, "CAMERAS", ctx.font_small);
-  }
-
   // Blit live 2x2 server-composited MJPEG grid frame (or single-frame grid snapshot in Snapshots mode)
+  // D-115: Always fill edge-to-edge in 2x2 Grid (clip to bezel on round panels); Single preserves native aspect.
   const auto &prefs = persisted_prefs();
   const auto &ac = area_ctx_state();
   const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
+  const bool clip_round = (LATTER_ROUND_DISPLAY != 0);
   bool drew_live = false;
   if (!snapshot_mode) {
     ScopedVideoFrame frame;
     if (frame.valid()) {
       drew_live = blit_rgb565_fitted_frame(it, frame.data(), frame.width(), frame.height(),
-                                           g.frame, /*fill=*/false, false);
+                                           g.frame, /*fill=*/true, clip_round);
     }
   }
   if (!drew_live && snapshot_mode && ctx.camera_snapshot_art.valid() &&
@@ -202,41 +193,88 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
       rs.cameras.loaded_snapshot_grid_page == rs.cameras.grid_page) {
     drew_live = blit_rgb565_fitted_frame(
         it, ctx.camera_snapshot_art.data, ctx.camera_snapshot_art.width,
-        ctx.camera_snapshot_art.height, g.frame, /*fill=*/false, false);
+        ctx.camera_snapshot_art.height, g.frame, /*fill=*/true, clip_round);
   }
+
+  const int mid_x = g.frame.x0 + g.frame.w / 2;
+  const int mid_y = g.frame.y0 + g.frame.h / 2;
   if (!drew_live) {
-    fill_rect_row_major(it, g.frame.x0, g.frame.y0, g.frame.w, g.frame.h, kChromeGridBg);
-    const int mid_x = g.frame.x0 + g.frame.w / 2;
-    const int mid_y = g.frame.y0 + g.frame.h / 2;
-    fast_vline(it, mid_x, g.frame.y0, g.frame.h, kChromeGridLine);
-    fast_hline(it, g.frame.x0, mid_y, g.frame.w, kChromeGridLine);
+    fill_rect_row_major(it, g.frame.x0, g.frame.y0, g.frame.w, g.frame.h, ctx.col_black);
     const char *st_lbl =
         snapshot_mode
-            ? (ac.camera_stream_url.empty() ? "Stream unavailable" : "Loading grid...")
-            : ((video_client().state() == VideoStreamState::ERROR) ? "Stream unavailable" : "Connecting...");
+            ? (ac.camera_stream_url.empty() ? "Stream unavailable" : "Loading...")
+            : ((video_client().state() == VideoStreamState::ERROR) ? "Unavailable" : "Connecting...");
     for (int q = 0; q < vis_cnt; ++q) {
       const auto &tr = g.tiles[q];
-      ui::draw_icon_camera(it, tr.cx(), tr.cy() - dp_px(8), dp_px(14), ctx.col_slate, false);
-      fast_print(it, tr.cx(), tr.cy() + dp_px(14), ctx.font_micro, ctx.col_slate, TextAlign::CENTER, st_lbl);
+      int pcx = tr.cx();
+      int pcy = tr.cy();
+      if (LATTER_ROUND_DISPLAY != 0) {
+        pcx = (q % 2 == 0) ? (tr.x0 + (tr.w * 60) / 100) : (tr.x0 + (tr.w * 40) / 100);
+        pcy = (q < 2) ? (tr.y0 + (tr.h * 60) / 100) : (tr.y0 + (tr.h * 38) / 100);
+      }
+      ui::draw_icon_camera(it, pcx, pcy - dp_px(8), dp_px(14), ctx.col_slate, false);
+      fast_print(it, pcx, pcy + dp_px(14), ctx.font_micro, ctx.col_slate, TextAlign::CENTER, st_lbl);
     }
   }
 
-  // Subtle divider lines + crisp quadrant name overlays + 4 exact FrameHitTable targets
-  fast_hline(it, g.frame.x0, g.frame.y0, g.frame.w, kChromeGridDivider);
-  fast_hline(it, g.frame.x0, g.frame.y1(), g.frame.w, kChromeGridDivider);
-  fast_vline(it, g.frame.x0, g.frame.y0, g.frame.h, kChromeGridDivider);
-  fast_vline(it, g.frame.x1(), g.frame.y0, g.frame.h, kChromeGridDivider);
+  // Zero-frame 2 px hairline center crosshair only (no outer border lines)
+  fill_rect_row_major(it, std::max(0, mid_x - 1), g.frame.y0, 2, g.frame.h, ctx.col_black);
+  fill_rect_row_major(it, g.frame.x0, std::max(0, mid_y - 1), g.frame.w, 2, ctx.col_black);
+
+  // Floating compact single-row pager [‹] 1 / N [›] ONLY when > 4 cameras (no "CAMERAS" title)
+  int pager_hit_bot = 0;
+  if (total_pages > 1) {
+    const int btn_r = std::max(14, dp_px(16));
+    const int min_r = (ly.min_hit_px() + 1) / 2;
+    const int hit_pad = std::max(dp_px(4), min_r - btn_r);
+    const int span_w = std::min(ly.band_safe_span(ly.hdr_y, 2 * btn_r, dp_px(14)), dp_px(164));
+    const int lx = ctx.cx - span_w / 2 + btn_r;
+    const int rx = ctx.cx + span_w / 2 - btn_r;
+    const int ir = dock_icon_r_for(btn_r);
+
+    render_glass_circle(it, lx, ly.hdr_y, btn_r, ui::chrome_card_bg_off(), ui::chrome_card_brd_on());
+    ui::draw_icon_chevron(it, lx, ly.hdr_y, ir, false, ctx.col_white, true);
+    frame_hits().add_circle(lx, ly.hdr_y, btn_r, WidgetId::CAM_GRID_PREV_BTN,
+                            kHitTap | kHitFocusSlot | kHitFocusCircle, -1, hit_pad);
+
+    render_glass_circle(it, rx, ly.hdr_y, btn_r, ui::chrome_card_bg_off(), ui::chrome_card_brd_on());
+    ui::draw_icon_chevron(it, rx, ly.hdr_y, ir, true, ctx.col_white, true);
+    frame_hits().add_circle(rx, ly.hdr_y, btn_r, WidgetId::CAM_GRID_NEXT_BTN,
+                            kHitTap | kHitFocusSlot | kHitFocusCircle, 1, hit_pad);
+
+    char badge[20];
+    std::snprintf(badge, sizeof(badge), "%d / %d", rs.cameras.grid_page + 1, total_pages);
+    ui::shadow_print(it, ctx.cx, ly.hdr_y, ctx.font_small, ctx.col_white, TextAlign::CENTER, badge);
+    pager_hit_bot = ly.hdr_y + btn_r + hit_pad;
+  }
+
+  // Minimal bare shadowed overlay labels (zero dark caption bar; equator-tucked on round/curved panels)
+  const bool curved_panel = (LATTER_ROUND_DISPLAY != 0) || (LATTER_CORNER_R >= dp_px(48));
   for (int q = 0; q < vis_cnt; ++q) {
     const int cam_idx = page_start + q;
     const auto &tr = g.tiles[q];
-    const int lbl_h = std::max(18, dp_px(20));
-    const int lbl_y0 = tr.y1() - lbl_h + 1;
-    fill_round_rect_glass(it, tr.x0 + 1, lbl_y0, std::max(1, tr.w - 2), lbl_h - 1,
-                          0.0f, kChromeCaptionBg, 184, 168);
-    const std::string fit_name = fit_text_to_width_font(cams[cam_idx].name, std::max(32, tr.w - 10), ctx.font_micro);
-    ui::shadow_print(it, tr.cx(), lbl_y0 + lbl_h / 2, ctx.font_micro, ctx.col_white, TextAlign::CENTER, fit_name.c_str());
+    if (curved_panel) {
+      const bool left_col = (q % 2 == 0);
+      const bool top_row = (q < 2);
+      const int lx = left_col ? (tr.x0 + dp_px(14)) : (mid_x + dp_px(8));
+      const int max_lw = std::max(32, (left_col ? (mid_x - lx - dp_px(8)) : (tr.x1() - lx - dp_px(14))));
+      const int ly_lbl = top_row ? (mid_y - dp_px(5)) : (mid_y + dp_px(6));
+      const TextAlign al = top_row ? TextAlign::BOTTOM_LEFT : TextAlign::TOP_LEFT;
+      const std::string fit_name = fit_text_to_width_font(cams[cam_idx].name, max_lw, ctx.font_micro);
+      ui::shadow_print(it, lx, ly_lbl, ctx.font_micro, ctx.col_white, al, fit_name.c_str());
+    } else {
+      const int lx = tr.x0 + dp_px(8);
+      const int ly_lbl = tr.y1() - dp_px(5);
+      const int max_lw = std::max(32, tr.w - dp_px(16));
+      const std::string fit_name = fit_text_to_width_font(cams[cam_idx].name, max_lw, ctx.font_micro);
+      ui::shadow_print(it, lx, ly_lbl, ctx.font_micro, ctx.col_white, TextAlign::BOTTOM_LEFT, fit_name.c_str());
+    }
 
-    frame_hits().add_rect(tr.x0, tr.y0, tr.w, tr.h,
+    const int hit_y0 = (q < 2 && total_pages > 1) ? std::max(tr.y0, pager_hit_bot + 2) : tr.y0;
+    const int hit_y1 = (q >= 2 && LATTER_ROUND_DISPLAY != 0)
+                           ? std::min(tr.y1(), ly.app_dock_y - ly.dock_r - 2)
+                           : tr.y1();
+    frame_hits().add_rect(tr.x0, hit_y0, tr.w, std::max(1, hit_y1 - hit_y0 + 1),
                           static_cast<uint16_t>(WidgetId::CAM_GRID_TILE_BASE + q),
                           kHitTap | kHitFocusSlot, static_cast<int16_t>(cam_idx));
   }

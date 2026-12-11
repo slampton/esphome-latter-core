@@ -1587,12 +1587,13 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     }
     if (rs.nav.remote_subpage == RemoteSubpage::DEVICES &&
         h_dir != 0 && gest.start_y < ly.back_y - dp_px(20)) {
-      int valid_slots[MAX_REMOTE_SLOTS] = {0};
-      const int valid_count = collect_configured_remote_slots(valid_slots);
+      int other_slots[MAX_REMOTE_SLOTS] = {0};
+      const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
+      const int other_count = collect_other_remote_slots(act_slot, other_slots);
       const int per_pg = remote_devices_grid_per_page();
       bool changed = false;
       remote_control_page() = step_h_pager(
-          remote_control_page(), 0, std::max(1, (valid_count + per_pg - 1) / per_pg) - 1,
+          remote_control_page(), 0, std::max(1, (other_count + per_pg - 1) / per_pg) - 1,
           false, PageId::REMOTE, changed);
       if (changed) mark_dirty_full();
       rt_.schedule_disp();

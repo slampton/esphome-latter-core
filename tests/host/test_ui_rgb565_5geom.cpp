@@ -306,6 +306,7 @@ bool is_full_bleed_or_gutter_bezel_exempt(uint16_t wid) noexcept {
   return wid == WidgetId::MUSIC_TAKEOVER_BACKDROP ||
          wid == WidgetId::MUSIC_ART_TAP ||
          wid == WidgetId::CAM_VIDEO_TAP ||
+         (wid >= WidgetId::CAM_GRID_TILE_BASE && wid < WidgetId::CAM_GRID_TILE_BASE + 4) ||
          wid == WidgetId::VA_CANCEL_BTN ||
          wid == WidgetId::NOTIF_EXPAND_BTN ||
          wid == WidgetId::DICE_ROLL_BTN ||
@@ -761,12 +762,13 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     if (dp.show_header) {
       const HitRegion *pill = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_PILL);
       LATTER_CHECK(pill != nullptr);
+      const int pill_pad_y0 = static_cast<int>(pill->y0) - static_cast<int>(pill->hit_pad);
       const int pill_pad_y1 = static_cast<int>(pill->y1) + static_cast<int>(pill->hit_pad);
-      const int dpad_outer_top = dp.cy - (dp.r_out + dp.outer_pad);
-      LATTER_CHECK(pill_pad_y1 < dpad_outer_top);
+      const int dpad_outer_bot = dp.cy + dp.r_out + dp.outer_pad;
+      LATTER_CHECK(pill_pad_y0 > dpad_outer_bot);
+      LATTER_CHECK(pill->y1 < layout().app_dock_y - layout().dock_r);
       const int pill_pad_x0 = static_cast<int>(pill->x0) - static_cast<int>(pill->hit_pad);
       const int pill_pad_x1 = static_cast<int>(pill->x1) + static_cast<int>(pill->hit_pad);
-      const int pill_pad_y0 = static_cast<int>(pill->y0) - static_cast<int>(pill->hit_pad);
       for (int py = std::max(0, pill_pad_y0); py <= std::min(SCREEN_H - 1, pill_pad_y1); ++py) {
         for (int px = std::max(0, pill_pad_x0); px <= std::min(SCREEN_W - 1, pill_pad_x1); ++px) {
           LATTER_CHECK(resolve_remote_dpad_widget(px, py, dp) == WidgetId::NONE);
@@ -805,7 +807,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
 
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
     const int per_pg = remote_devices_grid_per_page();
-    for (int cnt : {3, 5, 8}) {
+    for (int cnt : {1, 3, 5, 8}) {
       rem_cfg.configured_count = cnt;
       rem_cfg.slots_summary.clear();
       for (int i = 0; i < MAX_REMOTE_SLOTS; ++i) {
@@ -821,11 +823,17 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
         }
       }
       rs.remote.active_slot = 0;
-      const int total_pages = std::max(1, (cnt + per_pg - 1) / per_pg);
+      const int other_cnt = std::max(0, cnt - 1);
+      const int total_pages = std::max(1, (other_cnt + per_pg - 1) / per_pg);
       for (int pg = 0; pg < total_pages; ++pg) {
         rs.remote.control_page = pg;
         render_page_full_and_check(fix, PageId::REMOTE, "PageId::REMOTE DEVICES 9-geom");
         const auto &ht = frame_hits();
+        if (cnt == 1) {
+          LATTER_CHECK(ht.find_by_id(WidgetId::REMOTE_PRIMARY_PWR) != nullptr);
+          LATTER_CHECK(ht.find_by_id(WidgetId::REMOTE_MENU_BTN) != nullptr);
+          LATTER_CHECK(ht.find_by_id(WidgetId::REMOTE_SLOT_CARD) == nullptr);
+        }
         for (uint8_t i = 0; i < ht.count; ++i) {
           const auto &a = ht.regions[i];
           for (uint8_t j = static_cast<uint8_t>(i + 1U); j < ht.count; ++j) {
@@ -1025,6 +1033,24 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     rs.cameras.tab = tab;
     render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS");
   }
+  // Multi-page 2x2 Grid (>4 cameras) floating compact [‹ 1/2 ›] pager + zero-overlap D-019 tile targets (D-115)
+  area_ctx_state().cameras_summary =
+      "camera.front|Front Door|entry|63|lock.front_door\x1e"
+      "camera.nursery|Nursery|bedroom|73|\x1e"
+      "camera.driveway|Driveway|exterior|8|\x1e"
+      "camera.patio|Patio|backyard|8|\x1e"
+      "camera.garage|Garage|garage|8|\x1e"
+      "camera.side|Side Yard|exterior|8|";
+  rs.cameras.tab = CamerasTab::GRID;
+  rs.cameras.grid_page = 0;
+  render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS::GridMultiPage");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_PREV_BTN) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_NEXT_BTN) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_TILE_BASE + 0) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_TILE_BASE + 3) != nullptr);
+  area_ctx_state().cameras_summary =
+      "camera.front|Front Door|entry|63|lock.front_door\x1e"
+      "camera.nursery|Nursery|bedroom|73|";
   // Paused Carousel with hidden HUD (no live dot, "• Paused" caption, dwell track hidden)
   rs.cameras.tab = CamerasTab::CAROUSEL;
   rs.cameras.carousel_paused = true;
@@ -1118,7 +1144,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026121002L, "LATTER_CORE_REV must match 2026121002L");
+  static_assert(LATTER_CORE_REV == 2026121101L, "LATTER_CORE_REV must match 2026121101L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);

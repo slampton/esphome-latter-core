@@ -710,22 +710,42 @@ inline constexpr RemoteDpadGeom compute_remote_dpad_geom(
   g.mode_bar_top = std::min(ly.app_dock_y - ly.dock_hit_r, mode_bar_zone_top);
 
   const int margin = dp_px_for(10, s);
-  // Always reserve top header for [TV Name] across all 9 geometries (D-108 amends D-090).
+  const int min_hit = mm_to_px_for(kHitFloorPrimaryMm, ppi);
+  const int sw_bottom_gap = (!round && h >= 480) ? dp_px_for(10, s) : dp_px_for(6, s);
+  const int sw_vis_h = std::max(dp_px_for(20, s), fonts.small + dp_px_for(6, s));
+  // Bottom selector pill [mdi:remote-tv] Device Name ▾ right above the mode bar (D-115; Area/Music parity).
   g.show_header = true;
-  g.hdr_y = ly.hdr_y;
-  const int top_bound = ly.hdr_y + (fonts.small + 1) / 2 + dp_px_for(10, s);
-  const int bot_bound = g.mode_bar_top - dp_px_for(4, s);
+  g.hdr_y = g.mode_bar_top - std::max(dp_px_for(18, s), (sw_vis_h + 1) / 2 + sw_bottom_gap);
+  const int pill_half_span = std::max((sw_vis_h + 1) / 2 + dp_px_for(4, s), (min_hit + 1) / 2 + 1);
+  const int top_bound = round ? dp_px_for(12, s) : dp_px_for(10, s);
+  const int bot_bound = std::max(top_bound + 24, g.hdr_y - pill_half_span - 2);
 
   g.cx = w / 2;
-  g.outer_pad = std::max(8, dp_px_for(10, s));
+  g.outer_pad = round ? std::max(6, dp_px_for(8, s)) : std::max(8, dp_px_for(10, s));
   g.cy = (top_bound + bot_bound) / 2;
 
   const int max_r_v = ((bot_bound - top_bound) / 2) - g.outer_pad;
   const int max_r_h = (w / 2) - margin - g.outer_pad;
-  const int max_r = std::max(1, std::min(max_r_v, max_r_h));
+  int max_r = std::max(1, std::min(max_r_v, max_r_h));
+  if (round) {
+    const int dy_c = (g.cy > h / 2) ? (g.cy - h / 2) : (h / 2 - g.cy);
+    const int max_r_round = (w / 2) - 6 - dy_c;
+    if (max_r_round < max_r) max_r = std::max(1, max_r_round);
+  }
   const int min_r = std::min(64, max_r);
-  const int cap_r = dp_px_for(185, s);
+  const int cap_r = dp_px_for(200, s);
   g.r_out = std::clamp(max_r, min_r, std::max(min_r, cap_r));
+  while (g.r_out > 1) {
+    const int dr = (g.r_out * 707 + 500) / 1000;
+    const bool ok =
+        is_inside_bezel_for(g.cx, g.cy - g.r_out, w, h, round, false, 4, eff_cr) &&
+        is_inside_bezel_for(g.cx + dr, g.cy - dr, w, h, round, false, 4, eff_cr) &&
+        is_inside_bezel_for(g.cx - dr, g.cy - dr, w, h, round, false, 4, eff_cr) &&
+        is_inside_bezel_for(g.cx + dr, g.cy + dr, w, h, round, false, 4, eff_cr) &&
+        is_inside_bezel_for(g.cx - dr, g.cy + dr, w, h, round, false, 4, eff_cr);
+    if (ok) break;
+    --g.r_out;
+  }
 
   const int min_r_in = std::min(34, std::max(1, g.r_out / 2));
   g.r_in = std::clamp((g.r_out * 35 + 50) / 100, min_r_in, dp_px_for(68, s));
@@ -826,46 +846,28 @@ inline constexpr CameraGridGeom compute_camera_grid_geom(
     int w, int h, bool round, bool wearable, int ppi,
     int corner_r = -1, int view_scale_pct = 0, int is_stationary_override = -1,
     bool has_pager = false) noexcept {
+  (void)has_pager;
   CameraGridGeom g{};
   const auto ly = compute_panel_layout(
       w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
-  const int cx = w / 2;
   g.title_y = ly.hdr_y;
   g.mode_bar_cy = ly.app_dock_y;
   g.mode_bar_r = ly.dock_r;
 
   const int s = ly.scale_milli;
-  const int min_r = (mm_to_px_for(7.0f, ppi) + 1) / 2;
-  const int btn_r = std::max(14, dp_px_for(17, s));
-  const int top_span_hdr = safe_span_for(ly.hdr_y, w, h, round, wearable, dp_px_for(14, s), ly.corner_r);
-  const bool two_row_pager = has_pager && (round || ly.corner_r >= dp_px_for(48, s)) &&
-                             ((top_span_hdr - 4 * btn_r - dp_px_for(24, s)) < dp_px_for(180, s));
-  int top_y = ly.hdr_y + dp_px_for(24, s);
-  if (has_pager) {
-    if (two_row_pager) {
-      const int sub_y = std::max(ly.sub_hdr_y + dp_px_for(6, s), ly.hdr_y + btn_r + dp_px_for(16, s));
-      top_y = sub_y + std::max(btn_r, min_r) + dp_px_for(6, s);
-    } else {
-      top_y = std::max(top_y, ly.hdr_y + std::max(btn_r, min_r) + dp_px_for(6, s));
-    }
-  }
-  const int bot_y = ly.app_dock_y - ly.dock_r - dp_px_for(14, s);
-  int avail_h = std::max(80, bot_y - top_y);
-  const int s_top = safe_span_for(top_y, w, h, round, wearable, dp_px_for(12, s), ly.corner_r);
-  const int s_bot = safe_span_for(bot_y, w, h, round, wearable, dp_px_for(12, s), ly.corner_r);
-  const int chord = std::min(s_top, s_bot);
-  int avail_w = std::clamp(chord, 160, w - dp_px_for(16, s));
-  if (round && avail_h > avail_w) avail_h = avail_w;
-  const int fx = cx - avail_w / 2;
-  const int fy = top_y + (bot_y - top_y - avail_h) / 2;
-  g.frame = CameraRect{fx, fy, avail_w, avail_h};
+  // D-115: Zero-frame edge-to-edge 2x2 video grid (full-bleed circle on round panels;
+  // full width from y=0 down to mode bar on rect/square panels).
+  const int frame_h = round
+                          ? h
+                          : std::clamp(ly.app_dock_y - ly.dock_r - dp_px_for(8, s), 80, h);
+  g.frame = CameraRect{0, 0, w, frame_h};
 
-  const int half_w = avail_w / 2;
-  const int half_h = avail_h / 2;
-  g.tiles[0] = CameraRect{fx, fy, half_w, half_h};
-  g.tiles[1] = CameraRect{fx + half_w, fy, avail_w - half_w, half_h};
-  g.tiles[2] = CameraRect{fx, fy + half_h, half_w, avail_h - half_h};
-  g.tiles[3] = CameraRect{fx + half_w, fy + half_h, avail_w - half_w, avail_h - half_h};
+  const int half_w = w / 2;
+  const int half_h = frame_h / 2;
+  g.tiles[0] = CameraRect{0, 0, half_w, half_h};
+  g.tiles[1] = CameraRect{half_w, 0, w - half_w, half_h};
+  g.tiles[2] = CameraRect{0, half_h, half_w, frame_h - half_h};
+  g.tiles[3] = CameraRect{half_w, half_h, w - half_w, frame_h - half_h};
   g.pager_y = g.title_y;
   return g;
 }

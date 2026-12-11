@@ -1060,6 +1060,7 @@ inline std::string format_remote_entity_fallback(const std::string &ent) {
 
 void parse_latter_remote_slots_summary(const std::string &summary);
 int collect_configured_remote_slots(int out_slots[MAX_REMOTE_SLOTS]);
+int collect_other_remote_slots(int active_slot, int out_slots[MAX_REMOTE_SLOTS]);
 int resolve_active_remote_slot(int active_slot);
 
 inline std::string &area_available_domains_csv() { return runtime_state().area.available_domains_csv; }
