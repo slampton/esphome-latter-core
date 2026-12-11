@@ -210,7 +210,7 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
       int pcy = tr.cy();
       if (LATTER_ROUND_DISPLAY != 0) {
         pcx = (q % 2 == 0) ? (tr.x0 + (tr.w * 60) / 100) : (tr.x0 + (tr.w * 40) / 100);
-        pcy = (q < 2) ? (tr.y0 + (tr.h * 60) / 100) : (tr.y0 + (tr.h * 38) / 100);
+        pcy = (q < 2) ? (tr.y0 + (tr.h * 56) / 100) : tr.cy();
       }
       ui::draw_icon_camera(it, pcx, pcy - dp_px(8), dp_px(14), ctx.col_slate, false);
       fast_print(it, pcx, pcy + dp_px(14), ctx.font_micro, ctx.col_slate, TextAlign::CENTER, st_lbl);

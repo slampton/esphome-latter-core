@@ -855,19 +855,38 @@ inline constexpr CameraGridGeom compute_camera_grid_geom(
   g.mode_bar_r = ly.dock_r;
 
   const int s = ly.scale_milli;
-  // D-115: Zero-frame edge-to-edge 2x2 video grid (full-bleed circle on round panels;
-  // full width from y=0 down to mode bar on rect/square panels).
-  const int frame_h = round
-                          ? h
-                          : std::clamp(ly.app_dock_y - ly.dock_r - dp_px_for(8, s), 80, h);
-  g.frame = CameraRect{0, 0, w, frame_h};
+  // D-116: Aspect-ratio-preserving zero-frame 2x2 video grid ("happy medium"):
+  // - Always sits strictly above the bottom mode bar (`bot_lim`) across all 9 geometries.
+  // - Round panels (Pocket 466R, Mini 360R): full-width near-16:9 equator band (`h = 58.5% * w`,
+  //   ~1.71:1) bottom-aligned to `bot_lim`, preserving ~97% of 16:9 FOV with zero mode-bar occlusion
+  //   and a clean upper crescent for the floating `[‹ 1/2 ›]` pager.
+  // - Rect/square panels: cap height to `75% * w` (4:3, ~1.33:1) on portrait panels (`w < h`:
+  //   Remote 320x480 -> 320x240 centered, Wrist 410x502 -> 410x306 centered clearing R=116 corners)
+  //   and `80% * w` (>= 1.25:1) on square/landscape panels (keeping Desk 720x575, Mobile 480x366,
+  //   and Wide/Wall/Tablet 100% untouched).
+  const int bot_lim = std::clamp(ly.app_dock_y - ly.dock_r - dp_px_for(8, s), 80, h);
+  int frame_h = bot_lim;
+  int frame_y0 = 0;
+  if (round) {
+    const int max_rnd_h = std::max(80, bot_lim - dp_px_for(12, s));
+    const int target_h = (w * 585) / 1000;
+    frame_h = std::max(80, std::min(max_rnd_h, target_h) & ~1);
+    frame_y0 = std::max(0, bot_lim - frame_h);
+  } else {
+    const int max_h = (w < h) ? ((w * 75) / 100) : ((w * 80) / 100);
+    if (bot_lim > max_h) {
+      frame_h = std::max(80, max_h & ~1);
+      frame_y0 = (bot_lim - frame_h) / 2;
+    }
+  }
+  g.frame = CameraRect{0, frame_y0, w, frame_h};
 
   const int half_w = w / 2;
   const int half_h = frame_h / 2;
-  g.tiles[0] = CameraRect{0, 0, half_w, half_h};
-  g.tiles[1] = CameraRect{half_w, 0, w - half_w, half_h};
-  g.tiles[2] = CameraRect{0, half_h, half_w, frame_h - half_h};
-  g.tiles[3] = CameraRect{half_w, half_h, w - half_w, frame_h - half_h};
+  g.tiles[0] = CameraRect{0, frame_y0, half_w, half_h};
+  g.tiles[1] = CameraRect{half_w, frame_y0, w - half_w, half_h};
+  g.tiles[2] = CameraRect{0, frame_y0 + half_h, half_w, frame_h - half_h};
+  g.tiles[3] = CameraRect{half_w, frame_y0 + half_h, w - half_w, frame_h - half_h};
   g.pager_y = g.title_y;
   return g;
 }

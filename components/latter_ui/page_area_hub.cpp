@@ -746,81 +746,59 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   const bool has_t = !std::isnan(area_temp);
   const bool has_h = !std::isnan(area_humidity);
-  const bool bottom_tele = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420 && (has_t || has_h));
-  bool pager_two_row = false;
-  int grid_top = ui::render_control_grid_header(
+  const int grid_top = ui::render_control_grid_header(
       it, ctx, area_header_title(area_domain_filter), cur_pg_0, browse_total_pages,
-      /*show_pips=*/(bottom_tele || (!has_t && !has_h)), &pager_two_row);
+      /*show_pips=*/true);
 
-  const Color tele_icon_c = kChromeTeleIce;
-  const bool tele_sh = backdrop_active();
-  const int tele_r = std::max(6, dp_px(8));
-  const int tele_icon_slot = 2 * tele_r;
-  const int tele_txt_pad = dp_px(5);
-  const int tele_edge_pad = dp_px(24);
-  char t_str[16] = "", h_str[16] = "";
-  int w_t = 0, w_h = 0, x_off = 0, base = 0, th = 0;
-  if (has_t) {
-    std::snprintf(t_str, sizeof(t_str), "%.0f°", area_temp);
-    if (font_small != nullptr) font_small->measure(t_str, &w_t, &x_off, &base, &th);
-  }
-  if (has_h) {
-    std::snprintf(h_str, sizeof(h_str), "%.0f%%", area_humidity);
-    if (font_small != nullptr) font_small->measure(h_str, &w_h, &x_off, &base, &th);
-  }
-  const int tele_left_w = has_t ? (tele_icon_slot + tele_txt_pad + w_t) : 0;
-  const int tele_right_w = has_h ? (tele_icon_slot + tele_txt_pad + w_h) : 0;
-
-  if ((has_t || has_h) && !bottom_tele && !(browse_total_pages > 1 && pager_two_row)) {
-    // Round & narrow portrait displays (single-page, or single-row pager): centered sub-header telemetry.
-    const int tele_y = ly.sub_hdr_y;
-    const int pair_gap = dp_px(22);
-    if (has_t && has_h) {
-      const int total_w = tele_left_w + pair_gap + tele_right_w;
-      const int left_x = cx - (total_w / 2);
-      ui::draw_icon_thermometer(it, left_x + tele_r, tele_y, tele_r, tele_icon_c, tele_sh);
-      ui::chrome_print(it, left_x + tele_icon_slot + tele_txt_pad, tele_y, font_small,
-                       theme_secondary, TextAlign::CENTER_LEFT, t_str);
-      const int drop_x = left_x + tele_left_w + pair_gap;
-      ui::draw_icon_droplet(it, drop_x + tele_r, tele_y, tele_r, tele_icon_c, tele_sh);
-      ui::chrome_print(it, drop_x + tele_icon_slot + tele_txt_pad, tele_y, font_small,
-                       theme_secondary, TextAlign::CENTER_LEFT, h_str);
-    } else if (has_t) {
-      const int left_x = cx - (tele_left_w / 2);
-      ui::draw_icon_thermometer(it, left_x + tele_r, tele_y, tele_r, tele_icon_c, tele_sh);
-      ui::chrome_print(it, left_x + tele_icon_slot + tele_txt_pad, tele_y, font_small,
-                       theme_secondary, TextAlign::CENTER_LEFT, t_str);
-    } else {
-      const int left_x = cx - (tele_right_w / 2);
-      ui::draw_icon_droplet(it, left_x + tele_r, tele_y, tele_r, tele_icon_c, tele_sh);
-      ui::chrome_print(it, left_x + tele_icon_slot + tele_txt_pad, tele_y, font_small,
-                       theme_secondary, TextAlign::CENTER_LEFT, h_str);
-    }
-    grid_top = std::max(grid_top, ly.sub_hdr_y + std::max(dp_px(16), kAutoFonts.small / 2 + dp_px(10)));
-  }
-
-  // Bottom Area Switcher + Flanking Telemetry (D-112: Desk & wide rect flank Temp left / Humidity right on area_sw_y)
+  // Bottom Area Switcher + Flanking Telemetry across ALL 9 geometries (D-116):
+  // Temp anchors left and Humidity anchors right inside `band_safe_span(area_sw_y)`, reclaiming
+  // `sub_hdr_y` at the top for taller control tiles and consistent multi-page pips everywhere.
   const int mode_top = has_mode_bar ? ly.mode_bar_zone_top() : (ly.home_bar_y - dp_px(8));
   const int sw_bottom_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(10) : dp_px(6);
   const int area_sw_y = mode_top - std::max(dp_px(18), kAutoFonts.small / 2 + sw_bottom_gap);
   const int grid_bot_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(18) : dp_px(10);
   const int grid_bot = area_sw_y - std::max(dp_px(18), kAutoFonts.small / 2 + grid_bot_gap);
   {
-    int sw_span = ly.safe_span(area_sw_y, dp_px(16));
-    if (bottom_tele) {
+    const int tele_margin = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420) ? dp_px(24) : dp_px(14);
+    const int band_span = ly.band_safe_span(area_sw_y, std::max(dp_px(20), kAutoFonts.small), tele_margin);
+    const int edge_left_x = cx - band_span / 2;
+    const int edge_right_x = cx + band_span / 2;
+    const bool compact_tele = (band_span < dp_px(380));
+    const UiFontView tele_font = (compact_tele && font_micro != nullptr) ? font_micro : font_small;
+    const Color tele_icon_c = kChromeTeleIce;
+    const bool tele_sh = backdrop_active();
+    const int tele_r = compact_tele ? std::max(5, dp_px(6)) : std::max(6, dp_px(8));
+    const int tele_icon_slot = 2 * tele_r;
+    const int tele_txt_pad = compact_tele ? dp_px(3) : dp_px(5);
+    char t_str[16] = "", h_str[16] = "";
+    int w_t = 0, w_h = 0, x_off = 0, base = 0, th = 0;
+    if (has_t) {
+      std::snprintf(t_str, sizeof(t_str), "%.0f°", area_temp);
+      if (tele_font != nullptr) tele_font->measure(t_str, &w_t, &x_off, &base, &th);
+    }
+    if (has_h) {
+      std::snprintf(h_str, sizeof(h_str), "%.0f%%", area_humidity);
+      if (tele_font != nullptr) tele_font->measure(h_str, &w_h, &x_off, &base, &th);
+    }
+    const int tele_left_w = has_t ? (tele_icon_slot + tele_txt_pad + w_t) : 0;
+    const int tele_right_w = has_h ? (tele_icon_slot + tele_txt_pad + w_h) : 0;
+
+    int sw_span = band_span;
+    if (has_t || has_h) {
       if (has_t) {
-        ui::draw_icon_thermometer(it, tele_edge_pad + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
-        ui::chrome_print(it, tele_edge_pad + tele_icon_slot + tele_txt_pad, area_sw_y, font_small,
+        ui::draw_icon_thermometer(it, edge_left_x + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
+        ui::chrome_print(it, edge_left_x + tele_icon_slot + tele_txt_pad, area_sw_y, tele_font,
                          theme_secondary, TextAlign::CENTER_LEFT, t_str);
       }
       if (has_h) {
-        const int drop_x = SCREEN_W - tele_edge_pad - w_h - tele_txt_pad - tele_icon_slot;
+        const int drop_x = edge_right_x - w_h - tele_txt_pad - tele_icon_slot;
         ui::draw_icon_droplet(it, drop_x + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
-        ui::chrome_print(it, drop_x + tele_icon_slot + tele_txt_pad, area_sw_y, font_small,
+        ui::chrome_print(it, drop_x + tele_icon_slot + tele_txt_pad, area_sw_y, tele_font,
                          theme_secondary, TextAlign::CENTER_LEFT, h_str);
       }
       const int max_flank = std::max(tele_left_w, tele_right_w);
-      sw_span = std::min(sw_span, std::max(dp_px(100), SCREEN_W - 2 * (tele_edge_pad + max_flank + dp_px(14))));
+      const int flank_gap = compact_tele ? dp_px(8) : dp_px(14);
+      sw_span = std::min(sw_span, std::max(dp_px(92), band_span - 2 * (max_flank + flank_gap)));
     }
     int sw_vis_w = dp_px(140);
     if (is_fb) {

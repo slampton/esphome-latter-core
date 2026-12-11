@@ -1734,13 +1734,55 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   LATTER_CHECK(rs.area.light_insp_kelvin == 3500);
   LATTER_CHECK(rs.area.light_insp_bri_pct == 0);
 
+  // 3b. D-116: Garage 3-light fixture (Ceiling Light, Spotlight 1, Spotlight 2): tapping the
+  //     full-tile geometric center of idx=2 (bottom-row compact/wide tile) opens LIGHT_DETAIL
+  //     with color controls, while tapping its medallion (AREA_CARD_TOGGLE + 2) toggles in place.
+  if (DeviceRuntimeState::kCardSlotsPerPage >= 3U) {
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+    rs.area.domain_filter = "light";
+    const std::string garage_blob =
+        "Garage Ceiling Light\x1f" "light.garage_ceiling\x1f" "light\x1f" "1\x1f" "20\x1f\x1f" "0\x1f" "FFA758\x1f" "2702\x1f" "7\x1f" "2000\x1f" "9009\x1e"
+        "Garage Spotlight 1\x1f" "light.garage_spotlight_1\x1f" "light\x1f" "1\x1f" "100\x1f\x1f" "0\x1f" "FF0060\x1f" "0\x1f" "15\x1f" "2000\x1f" "9009\x1e"
+        "Garage Spotlight 2\x1f" "light.garage_spotlight_2\x1f" "light\x1f" "1\x1f" "100\x1f\x1f" "0\x1f" "3A00FF\x1f" "0\x1f" "15\x1f" "2000\x1f" "9009";
+    LATTER_CHECK(apply_slots_action(2, 2, "", "entities", 1, 1, garage_blob, 2050U, true, rs, nullptr));
+    render_area(2060U);
+    const HitRegion *sp2_tog = frame_hits().find_by_id_param(
+        static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + 2), 2);
+    const HitRegion *sp2_body = frame_hits().find_by_id_param(
+        static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + 2), 2);
+    LATTER_CHECK(sp2_tog != nullptr && sp2_body != nullptr);
+    const int sp2_cx = (std::min(sp2_tog->x0, sp2_body->x0) + std::max(sp2_tog->x1, sp2_body->x1)) / 2;
+    const int sp2_cy = (std::min(sp2_tog->y0, sp2_body->y0) + std::max(sp2_tog->y1, sp2_body->y1)) / 2;
+    eng.on_touch_down(sp2_cx, sp2_cy, 2070U);
+    eng.on_touch_up(2085U);
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
+    LATTER_CHECK(rs.area.light_insp_entity_id == "light.garage_spotlight_2");
+    LATTER_CHECK((rs.area.light_insp_caps & kLightCapColor) != 0U);
+
+    // Return to overview and verify tapping the medallion toggles Spotlight 2 in place without opening detail.
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+    render_area(2090U);
+    sp2_tog = frame_hits().find_by_id_param(static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + 2), 2);
+    LATTER_CHECK(sp2_tog != nullptr);
+    box.frames.clear();
+    eng.on_touch_down(sp2_tog->cx(), sp2_tog->cy(), 2095U);
+    eng.on_touch_up(2100U);
+    while (latter_rpc::has_pending_frames()) {
+      t_drain += 50U;
+      latter_rpc::step_outbox_loop(t_drain);
+    }
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
+    LATTER_CHECK(!rs.area_entity_slots()[2].active);
+    LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"action\":\"turn_off\"") != std::string::npos);
+  }
+
   // 4. D-113: Switch tile 2-zone behavior: medallion (AREA_CARD_TOGGLE) toggles in place,
   //    body (AREA_CARD_TAP) opens full-name Switch Detail, and LIGHT_POWER_BTN toggles without fake brightness.
   rs.nav.area_subpage = AreaSubpage::OVERVIEW;
   rs.area.domain_filter = "switch";
   const std::string sw_blob =
       "Smart Plug - Left Side Media Cabinet\x1f" "switch.media_left\x1f" "switch\x1f" "0\x1f" "-1";
-  LATTER_CHECK(apply_slots_action(2, 2, "", "entities", 1, 1, sw_blob, 2100U, true, rs, nullptr));
+  LATTER_CHECK(apply_slots_action(3, 3, "", "entities", 1, 1, sw_blob, 2150U, true, rs, nullptr));
   render_area(2150U);
   const HitRegion *sw_tog = frame_hits().find_by_id_param(WidgetId::AREA_CARD_TOGGLE, 0);
   const HitRegion *sw_body = frame_hits().find_by_id_param(WidgetId::AREA_CARD_TAP, 0);

@@ -367,25 +367,38 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
                                 item.primary_wid, kHitTap | kHitFocusSlot, item.param, card_hit_pad);
         }
       } else {
-        // 2-Zone Compact Tile: top half = medallion + subtitle (medallion_wid);
-        // bottom half = title + chevron + rail (primary_wid).
-        const int med_r = std::clamp(r_card_h / 5, 11, dp_px(17));
-        const int top_cy = y0 + pad_x + med_r;
+        // 2-Zone Compact Tile (D-116): compact top toggle strip (~38% height) with explicit
+        // horizontal divider (medallion_wid), leaving ~62% lower body (owning tile vertical center,
+        // title, chevron & progress rail) for primary_wid (open detail / color controls).
+        const int min_s5_h = std::min(ly.min_row_hit_px(), ly.slot5_h);
+        const int req_top_h = std::max(24, min_s5_h - 2 * card_max_pad);
+        const int target_top_h = (r_card_h * 38) / 100;
+        const int max_top_h = std::min(std::max(req_top_h, (r_card_h * 42) / 100),
+                                       std::max(req_top_h, r_card_h - std::max(24, req_top_h)));
+        const int top_h = std::clamp(target_top_h, req_top_h, std::max(req_top_h, max_top_h));
+        const int bot_y0 = y0 + top_h;
+        const int bot_h = std::max(20, (y0 + r_card_h) - bot_y0);
+
+        const int med_r = std::clamp((top_h - dp_px(6)) / 2, 10, std::min(dp_px(16), r_card_h / 5));
+        const int top_cy = y0 + top_h / 2;
         const int med_cx = r_left + pad_x + med_r;
         draw_tile_medallion(it, med_cx, top_cy, med_r, item, ctx);
 
         if (has_sub) {
-          const UiFontView sub_f = (r_card_h < dp_px(76)) ? ctx.font_micro : ctx.font_small;
+          const UiFontView sub_f = (top_h < dp_px(36)) ? ctx.font_micro : ctx.font_small;
           const int sub_max_w = std::max(24, (r_right - pad_x) - (med_cx + med_r + dp_px(4)));
           const std::string fit_s = fit_text_to_width_font(item.subtitle, sub_max_w, sub_f);
           shadow_print(it, r_right - pad_x, top_cy, sub_f, item.subtitle_c,
                        TextAlign::CENTER_RIGHT, fit_s.c_str());
         }
 
+        const UiColor div_c = item.active ? mix_color_q8(item.accent_c, card_brd_off, 140) : card_brd_off;
+        fast_hline(it, r_left + pad_x, bot_y0, std::max(8, card_w - 2 * pad_x), div_c);
+
         const int rail_h = std::clamp(dp_px(3), 3, 4);
         const int rail_y = y0 + r_card_h - rail_h - dp_px(5);
-        const int txt_top = top_cy + med_r + dp_px(4);
-        const int txt_bot = item.has_rail ? (rail_y - dp_px(3)) : (y0 + r_card_h - dp_px(5));
+        const int txt_top = bot_y0 + dp_px(3);
+        const int txt_bot = item.has_rail ? (rail_y - dp_px(3)) : (y0 + r_card_h - dp_px(4));
         const int txt_cy = (txt_top + txt_bot) / 2;
         const int txt_avail_h = std::max(12, txt_bot - txt_top);
         const int chev_r = std::max(4, dp_px(5));
@@ -421,14 +434,12 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
           }
         }
 
-        const int top_h = std::max(24, r_card_h / 2);
-        const int bot_y0 = y0 + top_h + 1;
-        const int bot_h = std::max(24, (y0 + r_card_h) - bot_y0);
-        const int sub_pad = std::min(card_max_pad, std::max(0, (ly.min_row_hit_px() - std::min(top_h, bot_h) + 1) / 2));
+        const int sub_pad_top = std::min(card_max_pad, std::max(0, (min_s5_h - top_h + 1) / 2));
+        const int sub_pad_bot = std::min(card_max_pad, std::max(0, (min_s5_h - bot_h + 1) / 2));
         frame_hits().add_rect(r_left, y0, card_w, top_h,
-                              item.medallion_wid, kHitTap | kHitFocusSlot, item.param, sub_pad);
+                              item.medallion_wid, kHitTap | kHitFocusSlot, item.param, sub_pad_top);
         frame_hits().add_rect(r_left, bot_y0, card_w, bot_h,
-                              item.primary_wid, kHitTap | kHitFocusSlot, item.param, sub_pad);
+                              item.primary_wid, kHitTap | kHitFocusSlot, item.param, sub_pad_bot);
       }
     }
   }

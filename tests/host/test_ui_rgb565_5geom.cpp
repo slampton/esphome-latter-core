@@ -2670,12 +2670,34 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
     const HitRegion *sw_hit = frame_hits().find_by_id(WidgetId::AREA_PICKER_PILL);
     LATTER_CHECK(sw_hit != nullptr);
     LATTER_CHECK(sw_hit->cy() < layout().mode_bar_zone_top());
+    // D-116: Universal bottom Area flanking Temp (left) & Humidity (right) across all 9 geometries.
+    const int sw_cy = sw_hit->cy();
+    const int tele_y0 = std::max(0, sw_cy - dp_px(12));
+    const int tele_y1 = std::min(SCREEN_H - 1, sw_cy + dp_px(12));
+    int left_tele_px = 0;
+    int right_tele_px = 0;
+    for (int ty = tele_y0; ty <= tele_y1; ++ty) {
+      const size_t row_off = static_cast<size_t>(ty) * static_cast<size_t>(SCREEN_W);
+      for (int tx = 0; tx < sw_hit->x0; ++tx) {
+        if (fix.pixels[row_off + static_cast<size_t>(tx)] != 0U) ++left_tele_px;
+      }
+      for (int tx = sw_hit->x1 + 1; tx < SCREEN_W; ++tx) {
+        if (fix.pixels[row_off + static_cast<size_t>(tx)] != 0U) ++right_tele_px;
+      }
+    }
+    LATTER_CHECK(left_tele_px > 0 && right_tele_px > 0);
     for (int i = 0; i < card_cap; ++i) {
       const HitRegion *t_hit = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + i));
       const HitRegion *b_hit = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + i));
       LATTER_CHECK(t_hit != nullptr && b_hit != nullptr);
       LATTER_CHECK(t_hit->x1 < b_hit->x0 || t_hit->y1 < b_hit->y0);  // Strictly disjoint toggle/inspect zones
       LATTER_CHECK(b_hit->y1 < sw_hit->y0 + 2);  // Bottom Area switcher sits cleanly below tiles
+      // D-116: Tapping the geometric center of any 2-zone tile resolves to AREA_CARD_TAP (never accidental toggle).
+      const int full_cx = (std::min(t_hit->x0, b_hit->x0) + std::max(t_hit->x1, b_hit->x1)) / 2;
+      const int full_cy = (std::min(t_hit->y0, b_hit->y0) + std::max(t_hit->y1, b_hit->y1)) / 2;
+      const HitRegion *mid_hit = frame_hits().hit_test(full_cx, full_cy, kHitTap);
+      LATTER_CHECK(mid_hit != nullptr &&
+                   mid_hit->widget_id == static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + i));
     }
 
     // Select Area ControlTileGrid renders up to control_tile_grid_per_page() Area tiles cleanly above < Back (D-114)

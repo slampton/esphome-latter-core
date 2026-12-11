@@ -553,11 +553,15 @@ void test_gui_standardization_d070() {
     compute_mode_bar_slot_xs(ly.dock_slot_count, b.w, b.round, mode_xs, b.h, b.ppi, b.corner_r, b.view_scale_pct, b.stationary);
     const auto cam_g = compute_camera_grid_geom(b.w, b.h, b.round, b.wearable, b.ppi, b.corner_r, b.view_scale_pct, b.stationary);
     LATTER_CHECK(cam_g.mode_bar_cy == ly.app_dock_y && cam_g.mode_bar_r == ly.dock_r);
-    LATTER_CHECK(cam_g.frame.x0 == 0 && cam_g.frame.y0 == 0 && cam_g.frame.w == b.w);
+    LATTER_CHECK(cam_g.frame.x0 == 0 && cam_g.frame.w == b.w);
+    LATTER_CHECK(cam_g.frame.y0 >= 0 && cam_g.frame.y1() < (ly.app_dock_y - ly.dock_r));
+    LATTER_CHECK(cam_g.tiles[0].w * 100 >= cam_g.tiles[0].h * 124);  // D-116: >= 1.24:1 everywhere
     if (b.round) {
-      LATTER_CHECK(cam_g.frame.h == b.h);
+      LATTER_CHECK(cam_g.tiles[0].w * 100 >= cam_g.tiles[0].h * 160);  // Near-16:9 equator band above dock
+    } else if (b.w < b.h) {
+      LATTER_CHECK(cam_g.tiles[0].w * 100 >= cam_g.tiles[0].h * 130 && cam_g.frame.y0 > 0);  // 4:3 centered
     } else {
-      LATTER_CHECK(cam_g.frame.h == std::clamp(ly.app_dock_y - ly.dock_r - dp_px_for(8, ly.scale_milli), 80, b.h));
+      LATTER_CHECK(cam_g.frame.y0 == 0);  // Desk, Mobile, Wide/Wall/Tablet untouched
     }
     for (int i = 1; i < ly.dock_slot_count; ++i) LATTER_CHECK(mode_xs[i - 1] < mode_xs[i]);
     LATTER_CHECK(radius_card_for() > radius_key_for());
