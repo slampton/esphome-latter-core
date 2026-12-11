@@ -83,31 +83,20 @@ inline bool handle_mode_bar_tap(uint16_t wid,
   return false;
 }
 
-template <typename CommitFn, typename OnSelectFn>
-inline bool handle_mode_bar_h_swipe(int h_dir,
-                                    int start_y,
-                                    int tab_count,
-                                    int cur_slot,
-                                    int *win_start_ptr,
-                                    const UiTouchRuntime &rt,
-                                    CommitFn &&commit_swipe,
-                                    OnSelectFn &&on_select) {
-  if (h_dir == 0) return false;
-  commit_swipe();
+template <typename CommitFn>
+inline bool handle_mode_bar_scroll_swipe(int h_dir,
+                                         int start_y,
+                                         int tab_count,
+                                         int *win_start_ptr,
+                                         const UiTouchRuntime &rt,
+                                         CommitFn &&commit_swipe) {
+  if (h_dir == 0 || win_start_ptr == nullptr) return false;
   const auto &ly = layout();
   const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-  if (win_start_ptr != nullptr && tab_count > vis_cap && start_y >= ly.mode_bar_zone_top()) {
-    latter_core::step_mode_bar_window_page(*win_start_ptr, h_dir, tab_count, vis_cap);
-    rt.schedule_disp();
-    return true;
-  }
-  if (tab_count > 1) {
-    const int next_slot = step_wrap(std::clamp(cur_slot, 0, tab_count - 1), h_dir, tab_count);
-    if (win_start_ptr != nullptr) {
-      latter_core::sync_mode_bar_window(*win_start_ptr, next_slot, tab_count, vis_cap);
-    }
-    on_select(next_slot);
-  }
+  if (tab_count <= vis_cap || start_y < ly.mode_bar_zone_top()) return false;
+  commit_swipe();
+  latter_core::step_mode_bar_window_page(*win_start_ptr, h_dir, tab_count, vis_cap);
+  rt.schedule_disp();
   return true;
 }
 
@@ -185,6 +174,11 @@ void record_stopwatch_lap(latter_core::StopwatchRuntimeState &sw, uint32_t cur_m
 void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
                                     const latter_core::PersistedDevicePrefs &prefs,
                                     bool force = false);
+bool step_calendar_period(latter_core::DeviceRuntimeState &rs,
+                          const latter_core::PersistedDevicePrefs &prefs,
+                          int32_t today_ymd,
+                          int dir,
+                          bool include_overview);
 inline void stop_calendar_dictation_if_active(latter_core::DeviceRuntimeState &rs,
                                               const UiTouchRuntime &rt,
                                               uint32_t now_ms,

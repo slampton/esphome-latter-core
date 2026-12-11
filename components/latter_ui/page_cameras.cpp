@@ -160,12 +160,12 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   CameraGridGeom g = compute_camera_grid_geom(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
       LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, total_pages > 1);
-  const int bounce_y = edge_bounce().offset_px(PageId::CAMERAS, GestureAxisLock::Vertical,
+  const int bounce_x = edge_bounce().offset_px(PageId::CAMERAS, GestureAxisLock::Horizontal,
                                                ctx.now_ms, LATTER_PANEL_PPI);
-  if (bounce_y != 0) {
-    g.frame.y0 = std::clamp(g.frame.y0 + bounce_y, 0, std::max(0, SCREEN_H - g.frame.h));
+  if (bounce_x != 0) {
+    g.frame.x0 = std::clamp(g.frame.x0 + bounce_x, 0, std::max(0, SCREEN_W - g.frame.w));
     for (int q = 0; q < 4; ++q) {
-      g.tiles[q].y0 = g.frame.y0 + (q / 2) * g.tiles[q].h;
+      g.tiles[q].x0 = g.frame.x0 + (q % 2) * g.tiles[q].w;
     }
   }
 

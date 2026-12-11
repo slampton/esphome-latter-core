@@ -652,79 +652,131 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   // ===========================================================================
-  // SUBPAGE 0: MAIN AREA CONTROL (CORNER TELEMETRY + MULTI-COL CONTROL TILES + BOTTOM AREA SWITCHER + DOCK)
+  // SUBPAGE 0: MAIN AREA CONTROL (HORIZONTAL HEADER PAGER + MULTI-COL CONTROL TILES + BOTTOM SWITCHER/TELEMETRY + DOCK)
   // ===========================================================================
-  render_page_header(it, cx, area_header_title(area_domain_filter), font_small);
+  const auto *ent_slots = rs.slots_for(latter_rpc::SlotChannel::AREA_ENTITIES);
+  const int browse_page = rs.slot_page[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)];
+  const int browse_total_pages = rs.slot_total_pages[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)];
+  const int cur_pg_0 = std::clamp(browse_page - 1, 0, std::max(0, browse_total_pages - 1));
+
+  auto measure_small_h = [&]() -> int {
+    if (font_small == nullptr) return std::max(14, kAutoFonts.small);
+    int tw = 0, xo = 0, bl = 0, th = 0;
+    font_small->measure("Ag", &tw, &xo, &bl, &th);
+    return std::max(12, th);
+  };
+  const int font_lh = measure_small_h();
+
+  int pager_bot = ly.hdr_y + std::max(10, font_lh / 2);
+  bool pager_two_row = false;
+  if (browse_total_pages > 1) {
+    char pg_badge[20];
+    std::snprintf(pg_badge, sizeof(pg_badge), "%d / %d", cur_pg_0 + 1, browse_total_pages);
+    pager_bot = ui::header_pager_bar(
+        it, cx, ly.hdr_y, area_header_title(area_domain_filter), font_small, col_white, true,
+        WidgetId::CHEVRON_LEFT, WidgetId::CHEVRON_RIGHT, -1, 1,
+        cur_pg_0 > 0, (cur_pg_0 + 1) < browse_total_pages, pg_badge);
+    pager_two_row = (pager_bot > ly.sub_hdr_y + dp_px(4));
+  } else {
+    render_page_header(it, cx, area_header_title(area_domain_filter), font_small);
+  }
 
   const bool has_t = !std::isnan(area_temp);
   const bool has_h = !std::isnan(area_humidity);
-  const bool corner_tele = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420 && (has_t || has_h));
-  int grid_top = ly.hdr_y + std::max(dp_px(22), kAutoFonts.small / 2 + dp_px(14));
+  const bool bottom_tele = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420 && (has_t || has_h));
+  const Color tele_icon_c = kChromeTeleIce;
+  const bool tele_sh = backdrop_active();
+  const int tele_r = std::max(6, dp_px(8));
+  const int tele_icon_slot = 2 * tele_r;
+  const int tele_txt_pad = dp_px(5);
+  const int tele_edge_pad = dp_px(24);
+  char t_str[16] = "", h_str[16] = "";
+  int w_t = 0, w_h = 0, x_off = 0, base = 0, th = 0;
+  if (has_t) {
+    std::snprintf(t_str, sizeof(t_str), "%.0f°", area_temp);
+    if (font_small != nullptr) font_small->measure(t_str, &w_t, &x_off, &base, &th);
+  }
+  if (has_h) {
+    std::snprintf(h_str, sizeof(h_str), "%.0f%%", area_humidity);
+    if (font_small != nullptr) font_small->measure(h_str, &w_h, &x_off, &base, &th);
+  }
+  const int tele_left_w = has_t ? (tele_icon_slot + tele_txt_pad + w_t) : 0;
+  const int tele_right_w = has_h ? (tele_icon_slot + tele_txt_pad + w_h) : 0;
 
-  if (has_t || has_h) {
-    const Color icon_c = kChromeTeleIce;
-    const bool tele_sh = backdrop_active();
-    const int tr = std::max(6, dp_px(8));
-    const int icon_slot = 2 * tr;
-    const int txt_pad = dp_px(5);
-    char t_str[16] = "", h_str[16] = "";
-    int w_t = 0, w_h = 0, x_off = 0, base = 0, th = 0;
-    if (has_t) {
-      std::snprintf(t_str, sizeof(t_str), "%.0f°", area_temp);
-      if (font_small != nullptr) font_small->measure(t_str, &w_t, &x_off, &base, &th);
-    }
-    if (has_h) {
-      std::snprintf(h_str, sizeof(h_str), "%.0f%%", area_humidity);
-      if (font_small != nullptr) font_small->measure(h_str, &w_h, &x_off, &base, &th);
-    }
+  const int hdr_clear = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(22) : dp_px(14);
+  int grid_top = ly.hdr_y + std::max(dp_px(24), kAutoFonts.small / 2 + hdr_clear);
 
-    if (corner_tele) {
-      // Desk & wide rectangular displays: place Temp top-left & Humidity top-right flanking the header.
-      const int edge_pad = dp_px(18);
-      if (has_t) {
-        ui::draw_icon_thermometer(it, edge_pad + tr, ly.hdr_y, tr, icon_c, tele_sh);
-        ui::chrome_print(it, edge_pad + icon_slot + txt_pad, ly.hdr_y, font_small,
-                         theme_secondary, TextAlign::CENTER_LEFT, t_str);
-      }
-      if (has_h) {
-        const int drop_x = SCREEN_W - edge_pad - w_h - txt_pad - icon_slot;
-        ui::draw_icon_droplet(it, drop_x + tr, ly.hdr_y, tr, icon_c, tele_sh);
-        ui::chrome_print(it, drop_x + icon_slot + txt_pad, ly.hdr_y, font_small,
-                         theme_secondary, TextAlign::CENTER_LEFT, h_str);
-      }
+  if (browse_total_pages > 1) {
+    if (pager_two_row) {
+      // Round/curved two-row header pager owns sub_hdr_y ([<] 1 / 2 [>]); keep cards cleanly below its hit circles.
+      const int btn_r = std::max(14, dp_px(17));
+      const int font_hh = std::max(10, font_lh / 2);
+      const int sub_y = std::max(ly.sub_hdr_y + dp_px(6), ly.hdr_y + font_hh + btn_r + dp_px(6));
+      const int pager_vis_bot = sub_y + btn_r;
+      grid_top = std::max(grid_top, std::max(pager_bot + dp_px(4),
+                                             std::max(ly.sub_hdr_y + dp_px(16), pager_vis_bot + dp_px(8))));
     } else {
-      // Round & narrow portrait displays: centered sub-header telemetry below the category title.
-      const int tele_y = ly.sub_hdr_y;
-      const int pair_gap = dp_px(22);
-      if (has_t && has_h) {
-        const int total_w = icon_slot + txt_pad + w_t + pair_gap + icon_slot + txt_pad + w_h;
-        const int left_x = cx - (total_w / 2);
-        ui::draw_icon_thermometer(it, left_x + tr, tele_y, tr, icon_c, tele_sh);
-        ui::chrome_print(it, left_x + icon_slot + txt_pad, tele_y, font_small, theme_secondary, TextAlign::CENTER_LEFT, t_str);
-        const int drop_x = left_x + icon_slot + txt_pad + w_t + pair_gap;
-        ui::draw_icon_droplet(it, drop_x + tr, tele_y, tr, icon_c, tele_sh);
-        ui::chrome_print(it, drop_x + icon_slot + txt_pad, tele_y, font_small, theme_secondary, TextAlign::CENTER_LEFT, h_str);
-      } else if (has_t) {
-        const int total_w = icon_slot + txt_pad + w_t;
-        const int left_x = cx - (total_w / 2);
-        ui::draw_icon_thermometer(it, left_x + tr, tele_y, tr, icon_c, tele_sh);
-        ui::chrome_print(it, left_x + icon_slot + txt_pad, tele_y, font_small, theme_secondary, TextAlign::CENTER_LEFT, t_str);
-      } else {
-        const int total_w = icon_slot + txt_pad + w_h;
-        const int left_x = cx - (total_w / 2);
-        ui::draw_icon_droplet(it, left_x + tr, tele_y, tr, icon_c, tele_sh);
-        ui::chrome_print(it, left_x + icon_slot + txt_pad, tele_y, font_small, theme_secondary, TextAlign::CENTER_LEFT, h_str);
+      grid_top = std::max(grid_top, pager_bot + dp_px(6));
+      if (bottom_tele || (!has_t && !has_h)) {
+        const int pip_y = std::max(ly.sub_hdr_y, pager_bot + dp_px(4));
+        render_dock_page_pips(it, cx, pip_y, browse_total_pages, cur_pg_0,
+                              theme_primary, kChromePipInactive);
+        grid_top = std::max(grid_top, pip_y + dp_px(16));
       }
-      grid_top = ly.sub_hdr_y + std::max(dp_px(16), kAutoFonts.small / 2 + dp_px(10));
     }
   }
 
-  // Bottom Area Switcher (Music-parity bare shadowed caption directly above the category mode bar)
+  if ((has_t || has_h) && !bottom_tele && !(browse_total_pages > 1 && pager_two_row)) {
+    // Round & narrow portrait displays (single-page, or single-row pager): centered sub-header telemetry.
+    const int tele_y = ly.sub_hdr_y;
+    const int pair_gap = dp_px(22);
+    if (has_t && has_h) {
+      const int total_w = tele_left_w + pair_gap + tele_right_w;
+      const int left_x = cx - (total_w / 2);
+      ui::draw_icon_thermometer(it, left_x + tele_r, tele_y, tele_r, tele_icon_c, tele_sh);
+      ui::chrome_print(it, left_x + tele_icon_slot + tele_txt_pad, tele_y, font_small,
+                       theme_secondary, TextAlign::CENTER_LEFT, t_str);
+      const int drop_x = left_x + tele_left_w + pair_gap;
+      ui::draw_icon_droplet(it, drop_x + tele_r, tele_y, tele_r, tele_icon_c, tele_sh);
+      ui::chrome_print(it, drop_x + tele_icon_slot + tele_txt_pad, tele_y, font_small,
+                       theme_secondary, TextAlign::CENTER_LEFT, h_str);
+    } else if (has_t) {
+      const int left_x = cx - (tele_left_w / 2);
+      ui::draw_icon_thermometer(it, left_x + tele_r, tele_y, tele_r, tele_icon_c, tele_sh);
+      ui::chrome_print(it, left_x + tele_icon_slot + tele_txt_pad, tele_y, font_small,
+                       theme_secondary, TextAlign::CENTER_LEFT, t_str);
+    } else {
+      const int left_x = cx - (tele_right_w / 2);
+      ui::draw_icon_droplet(it, left_x + tele_r, tele_y, tele_r, tele_icon_c, tele_sh);
+      ui::chrome_print(it, left_x + tele_icon_slot + tele_txt_pad, tele_y, font_small,
+                       theme_secondary, TextAlign::CENTER_LEFT, h_str);
+    }
+    grid_top = std::max(grid_top, ly.sub_hdr_y + std::max(dp_px(16), kAutoFonts.small / 2 + dp_px(10)));
+  }
+
+  // Bottom Area Switcher + Flanking Telemetry (D-112: Desk & wide rect flank Temp left / Humidity right on area_sw_y)
   const int mode_top = has_mode_bar ? ly.mode_bar_zone_top() : (ly.home_bar_y - dp_px(8));
-  const int area_sw_y = mode_top - std::max(dp_px(16), kAutoFonts.small / 2 + dp_px(6));
-  const int grid_bot = area_sw_y - std::max(dp_px(16), kAutoFonts.small / 2 + dp_px(10));
+  const int sw_bottom_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(10) : dp_px(6);
+  const int area_sw_y = mode_top - std::max(dp_px(18), kAutoFonts.small / 2 + sw_bottom_gap);
+  const int grid_bot_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(18) : dp_px(10);
+  const int grid_bot = area_sw_y - std::max(dp_px(18), kAutoFonts.small / 2 + grid_bot_gap);
   {
-    const int sw_span = ly.safe_span(area_sw_y, dp_px(16));
+    int sw_span = ly.safe_span(area_sw_y, dp_px(16));
+    if (bottom_tele) {
+      if (has_t) {
+        ui::draw_icon_thermometer(it, tele_edge_pad + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
+        ui::chrome_print(it, tele_edge_pad + tele_icon_slot + tele_txt_pad, area_sw_y, font_small,
+                         theme_secondary, TextAlign::CENTER_LEFT, t_str);
+      }
+      if (has_h) {
+        const int drop_x = SCREEN_W - tele_edge_pad - w_h - tele_txt_pad - tele_icon_slot;
+        ui::draw_icon_droplet(it, drop_x + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
+        ui::chrome_print(it, drop_x + tele_icon_slot + tele_txt_pad, area_sw_y, font_small,
+                         theme_secondary, TextAlign::CENTER_LEFT, h_str);
+      }
+      const int max_flank = std::max(tele_left_w, tele_right_w);
+      sw_span = std::min(sw_span, std::max(dp_px(100), SCREEN_W - 2 * (tele_edge_pad + max_flank + dp_px(14))));
+    }
     int sw_vis_w = dp_px(140);
     if (is_fb) {
       const std::string fit_fb = fit_text_to_width_font(area_action_feedback, sw_span, font_small);
@@ -737,8 +789,8 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       const int caret_gap = dp_px(8);
       const std::string fit_area = fit_text_to_width_font(
           area_lbl, std::max(48, sw_span - ic_sz - ic_gap - caret_gap - 2 * cs), font_small);
-      int tw = 0, xo = 0, bl = 0, th = 0;
-      if (font_small != nullptr) font_small->measure(fit_area.c_str(), &tw, &xo, &bl, &th);
+      int tw = 0, xo = 0, bl = 0, ath = 0;
+      if (font_small != nullptr) font_small->measure(fit_area.c_str(), &tw, &xo, &bl, &ath);
       sw_vis_w = ic_sz + ic_gap + tw + caret_gap + 2 * cs;
       const int sx0 = cx - sw_vis_w / 2;
       const std::string_view area_ic = ac.area_icon.empty()
@@ -754,16 +806,15 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
     const int sw_h = std::min(dp_px(32), std::max(24, (mode_top - grid_bot) - 4));
     const int sw_pad = std::max(0, (ly.min_hit_px() - sw_h + 1) / 2);
-    const int sw_hit_w = std::min(ly.band_safe_span(area_sw_y, sw_h, dp_px(12)),
-                                  std::max(std::max(dp_px(160), ly.min_hit_px() * 2), sw_vis_w + dp_px(32)));
+    const int sw_max_w = std::min(ly.band_safe_span(area_sw_y, sw_h, dp_px(12)), sw_span);
+    const int sw_hit_w = std::max(ly.min_hit_px(),
+                                  std::min(sw_max_w, std::max(std::max(dp_px(160), ly.min_hit_px() * 2),
+                                                              sw_vis_w + dp_px(28))));
     frame_hits().add_centered_rect(cx, area_sw_y, sw_hit_w, sw_h,
                                    WidgetId::AREA_PICKER_PILL, kHitTap | kHitFocusSlot, 0, sw_pad);
   }
 
-  // Viewport-solved Multi-Column Control Tile Grid (D-110: 2x2 Pocket/Mini/Wrist/Remote, 2x3 Desk/Mobile, 3x2 Wide, 3x3 Wall/Tablet)
-  const auto *ent_slots = rs.slots_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-  const int browse_page = rs.slot_page[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)];
-  const int browse_total_pages = rs.slot_total_pages[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)];
+  // Viewport-solved Multi-Column Control Tile Grid (D-110/D-112: generous breathing room + sparse single-page centering)
   const int grid_cols = area_card_grid_cols_for(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_CORNER_R,
       LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
@@ -772,30 +823,42 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
   const int card_slots = std::min(static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage), grid_cols * grid_rows);
 
+  int valid_cnt = 0;
+  bool has_text_row = false;
+  for (int i = 0; i < card_slots; ++i) {
+    const auto &s = ent_slots[i];
+    if (s.name.empty() && s.id.empty()) continue;
+    if (s.type == "text" || s.id.empty()) {
+      has_text_row = true;
+    } else {
+      ++valid_cnt;
+    }
+  }
+  const bool center_sparse = (browse_total_pages <= 1) && (browse_page <= 1) &&
+                             (valid_cnt > 0) && (valid_cnt < card_slots) && !has_text_row;
+
   const int avail_h = std::max(96, grid_bot - grid_top);
-  const int row_gap = std::clamp(dp_px(10), 6, 14);
-  const int col_gap = std::clamp(dp_px(12), 8, 16);
+  const int row_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480)
+                          ? std::clamp(dp_px(14), 10, 22)
+                          : std::clamp(dp_px(10), 6, 14);
+  const int col_gap = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420)
+                          ? std::clamp(dp_px(16), 10, 24)
+                          : std::clamp(dp_px(12), 8, 16);
+  const int max_card_h = (!LATTER_ROUND_DISPLAY) ? dp_px(84) : dp_px(136);
   const int r_card_h = std::clamp((avail_h - (grid_rows - 1) * row_gap) / grid_rows,
-                                  std::max(48, dp_px(60)), dp_px(160));
+                                  std::max(48, dp_px(60)), max_card_h);
   const int r_stride = r_card_h + row_gap;
-  const int stack_h = grid_rows * r_card_h + (grid_rows - 1) * row_gap;
-  const int grid_y0 = grid_top + std::max(0, (avail_h - stack_h) / 2);
-  const int pips_inset = (browse_total_pages > 1) ? 24 : 14;
-  const int max_grid_dp = (grid_cols >= 3) ? 980 : 680;
+  const int used_rows = center_sparse ? std::max(1, (valid_cnt + grid_cols - 1) / grid_cols) : grid_rows;
+  const int used_stack_h = used_rows * r_card_h + (used_rows - 1) * row_gap;
+  const int grid_y0 = grid_top + std::max(0, (avail_h - used_stack_h) / 2);
+  const int side_inset = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420) ? 24 : 14;
+  const int max_grid_dp = (grid_cols >= 3) ? 920 : 620;
   const int total_grid_w = std::min(ly.max_content_w(max_grid_dp),
-                                    ly.band_safe_span(grid_y0 + stack_h / 2, stack_h, dp_px(pips_inset)));
+                                    ly.band_safe_span(grid_y0 + used_stack_h / 2, used_stack_h, dp_px(side_inset)));
   const int cell_w = std::max(64, (total_grid_w - (grid_cols - 1) * col_gap) / grid_cols);
   const int eff_grid_w = cell_w * grid_cols + (grid_cols - 1) * col_gap;
   const int grid_x0 = cx - eff_grid_w / 2;
   const bool wide_tile = (cell_w >= dp_px(205));
-
-  auto measure_small_h = [&]() -> int {
-    if (font_small == nullptr) return std::max(14, kAutoFonts.small);
-    int tw = 0, xo = 0, bl = 0, th = 0;
-    font_small->measure("Ag", &tw, &xo, &bl, &th);
-    return std::max(12, th);
-  };
-  const int font_lh = measure_small_h();
 
   auto draw_domain_glyph = [&](int gx, int gy, int ir, const std::string &dtype,
                                const std::string &name, const std::string &id_str,
@@ -836,11 +899,12 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     draw_domain_glyph(mx, my, std::max(8, (med_r * 58) / 100), dtype, name, id_str, is_on, glyph_c);
   };
 
-  const int card_bounce_y = edge_bounce().offset_px(
-      PageId::AREA, GestureAxisLock::Vertical, now_ms, LATTER_PANEL_PPI);
+  const int card_bounce_x = edge_bounce().offset_px(
+      PageId::AREA, GestureAxisLock::Horizontal, now_ms, LATTER_PANEL_PPI);
   const int card_max_pad = std::max(0, (r_stride - r_card_h - 1) / 2);
   const int card_hit_pad = std::min(card_max_pad, std::max(0, (ly.min_hit_px() - r_card_h + 1) / 2));
   bool any_card = false;
+  int vis_idx = 0;
 
   for (int idx = 0; idx < card_slots; idx++) {
     const auto &s = ent_slots[idx];
@@ -853,18 +917,30 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (raw_name.empty() && id_str.empty()) continue;
     any_card = true;
 
-    const int row_i = idx / grid_cols;
-    const int col_i = idx % grid_cols;
-    const int y_mid = grid_y0 + row_i * r_stride + r_card_h / 2 + card_bounce_y;
+    const int slot_pos = center_sparse ? vis_idx : idx;
+    const int row_i = slot_pos / grid_cols;
+    const int col_i = slot_pos % grid_cols;
+    const int y_mid = grid_y0 + row_i * r_stride + r_card_h / 2;
     const int y0 = y_mid - r_card_h / 2;
-    const int r_left = grid_x0 + col_i * (cell_w + col_gap);
-    const int r_right = r_left + cell_w;
+    int card_w = cell_w;
+    int r_left = grid_x0 + col_i * (cell_w + col_gap) + card_bounce_x;
+    if (center_sparse && used_rows == 1 && valid_cnt < grid_cols) {
+      if (valid_cnt == 1 && !LATTER_ROUND_DISPLAY && wide_tile) {
+        card_w = std::min(eff_grid_w, (cell_w * 5) / 4);
+        r_left = cx - card_w / 2 + card_bounce_x;
+      } else {
+        const int row_w = valid_cnt * cell_w + (valid_cnt - 1) * col_gap;
+        r_left = cx - row_w / 2 + col_i * (cell_w + col_gap) + card_bounce_x;
+      }
+    }
+    const int r_right = r_left + card_w;
 
     if (dtype == "text" || id_str.empty()) {
       std::string fit_msg = fit_text_to_width_font(raw_name, std::min(ly.max_content_w(), safe_span(y_mid, 24)), font_small);
       ui::shadow_print(it, cx, y_mid, font_small, col_slate, TextAlign::CENTER, fit_msg.c_str());
       continue;
     }
+    ++vis_idx;
 
     const std::string clean_name = strip_trailing_paren_state(raw_name);
     const bool is_scene = (dtype == "scene");
@@ -885,7 +961,7 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
     const Color brd_c = is_act ? accent_c : card_brd_off;
     const Color bg_c = is_act ? card_bg_on : card_bg_off;
-    render_card_box(it, r_left, y0, cell_w, r_card_h, bg_c, brd_c, kRadiusCardPx());
+    render_card_box(it, r_left, y0, card_w, r_card_h, bg_c, brd_c, kRadiusCardPx());
 
     // Build concise domain state text (Scenes omit subtitle completely — tapping is self-evident).
     char sub_buf[40] = "";
@@ -1015,15 +1091,15 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                               static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + idx),
                               kHitTap | kHitFocusSlot, static_cast<int16_t>(idx), card_hit_pad);
       } else {
-        frame_hits().add_rect(r_left, y0, cell_w, r_card_h,
+        frame_hits().add_rect(r_left, y0, card_w, r_card_h,
                               static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + idx),
                               kHitTap | kHitFocusSlot, static_cast<int16_t>(idx), card_hit_pad);
       }
     } else {
       // Compact / Square Tile (Pocket 2x2, Mini 2x2, Wrist 2x2, Mobile 2x3, Remote 2x2):
       const int pad_x = std::max(6, dp_px(8));
-      const int tile_cx = r_left + cell_w / 2;
-      const int max_tw = std::max(40, cell_w - 2 * pad_x);
+      const int tile_cx = r_left + card_w / 2;
+      const int max_tw = std::max(40, card_w - 2 * pad_x);
 
       if (!is_inspectable) {
         // Direct 1-tap tile (Scenes, Switches, On/Off Lights): centered medallion + centered 1-2 line name (+ On/Off)
@@ -1054,7 +1130,7 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
           ui::shadow_print(it, tile_cx, y0 + (r_card_h * 83) / 100, font_small, sub_col, TextAlign::CENTER, fit_s.c_str());
         }
 
-        frame_hits().add_rect(r_left, y0, cell_w, r_card_h,
+        frame_hits().add_rect(r_left, y0, card_w, r_card_h,
                               static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + idx),
                               kHitTap | kHitFocusSlot, static_cast<int16_t>(idx), card_hit_pad);
       } else {
@@ -1097,7 +1173,7 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         }
 
         if (has_rail) {
-          const int rail_w = std::max(20, cell_w - 2 * pad_x);
+          const int rail_w = std::max(20, card_w - 2 * pad_x);
           fill_round_rect_aa(it, r_left + pad_x, rail_y, rail_w, rail_h,
                              static_cast<float>(rail_h) * 0.5f, kChromeLightRailTrack);
           if (is_act && level > 0) {
@@ -1112,10 +1188,10 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         const int bot_y0 = y0 + top_h + 1;
         const int bot_h = std::max(24, (y0 + r_card_h) - bot_y0);
         const int sub_pad = std::min(card_max_pad, std::max(0, (ly.min_row_hit_px() - std::min(top_h, bot_h) + 1) / 2));
-        frame_hits().add_rect(r_left, y0, cell_w, top_h,
+        frame_hits().add_rect(r_left, y0, card_w, top_h,
                               static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + idx),
                               kHitTap | kHitFocusSlot, static_cast<int16_t>(idx), sub_pad);
-        frame_hits().add_rect(r_left, bot_y0, cell_w, bot_h,
+        frame_hits().add_rect(r_left, bot_y0, card_w, bot_h,
                               static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + idx),
                               kHitTap | kHitFocusSlot, static_cast<int16_t>(idx), sub_pad);
       }
@@ -1124,11 +1200,6 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   if (!any_card) {
     render_empty_state(it, cx, (grid_top + grid_bot) / 2, "No controls in this Area", font_small, col_slate);
-  }
-
-  if (browse_total_pages > 1) {
-    render_vertical_page_pips(it, browse_page > 1, browse_page < browse_total_pages,
-                              col_bg, col_white, grid_bot);
   }
 
   render_area_bottom_dock(area_domain_filter);

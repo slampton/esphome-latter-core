@@ -520,7 +520,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       const int canvas_y = std::max(layout().hdr_y + 40, layout().mode_bar_zone_top() - 40);
       const int start_x = std::min(SCREEN_W - 24, SCREEN_CX + km_cur.swipe_live_px * 2);
 
-      // Music: canvas swipe advances active peer tab 1-by-1 (NOW_PLAYING -> LIBRARY)
+      // Music: canvas swipe does NOT switch peer tabs (D-112 strict gesture separation)
       rs.nav.gui_page = PageId::MUSIC;
       rs.music.view = MusicView::NOW_PLAYING;
       rs.music.drilldown = MusicDrilldown::NONE;
@@ -537,7 +537,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 2), canvas_y, 15055U);
       eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 15110U);
       eng.on_touch_up(15140U);
-      LATTER_CHECK(rs.music.view == MusicView::LIBRARY);
+      LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING);
 
       // D-108 Q2: Music has 4 peer tabs [Now Playing, Library, Track, Volume] (fits all panels without scrolling);
       // Volume header exposes tappable MUSIC_SPEAKER_PICKER_BTN opening SPEAKERS as a < Back drilldown.
@@ -666,14 +666,34 @@ void test_live_touch_engine_end_to_end_5geom() {
         LATTER_CHECK(rs.area.domain_filter == "pinned");
         LATTER_CHECK(area_cat_dock_page() > 0);
       }
-      // Area Control: canvas swipe advances active category 1-by-1 (pinned -> scene)
+      // Area Control (D-112): canvas horizontal swipe pages AREA_ENTITIES (1 -> 2) without switching category,
+      // header CHEVRON_LEFT pages back (2 -> 1), and vertical canvas swipe no longer pages entities.
       area_cat_dock_page() = 0;
+      rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+      rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_UP) == nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_DOWN) == nullptr);
       eng.on_touch_down(start_x, canvas_y, 16350U);
-      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16440U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16400U);
+      eng.on_touch_up(16410U);
+      LATTER_CHECK(rs.area.domain_filter == "pinned");
+      LATTER_CHECK(rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) == 2);
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *area_prev = frame_hits().find_by_id(WidgetId::CHEVRON_LEFT);
+      LATTER_CHECK(area_prev != nullptr);
+      eng.on_touch_down(area_prev->cx(), area_prev->cy(), 16425U);
+      eng.on_touch_up(16430U);
+      LATTER_CHECK(rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) == 1);
+      // Vertical swipe on Area canvas does not page entities
+      eng.on_touch_down(SCREEN_CX, canvas_y, 16440U);
+      eng.on_touch_move(SCREEN_CX, std::max(12, canvas_y - km_cur.swipe_live_px * 3), 16455U);
       eng.on_touch_up(16460U);
-      LATTER_CHECK(rs.area.domain_filter == "scene");
+      LATTER_CHECK(rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) == 1);
+      rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
 
       // Area Control (More Menu mode): More slot opens TileGrid MORE_CATEGORIES and tile selects overflow category
       persisted_prefs().nav_bar_overflow = 1U;  // More Menu
@@ -740,10 +760,89 @@ void test_live_touch_engine_end_to_end_5geom() {
         LATTER_CHECK(home_hub_tab() == HomeHubTab::ALARM);
         LATTER_CHECK(home_hub_mode_bar_page() > 0);
       }
-      eng.on_touch_down(start_x, canvas_y, 16680U);
-      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16760U);
-      eng.on_touch_up(16780U);
-      LATTER_CHECK(home_hub_tab() == HomeHubTab::INTERCOM);
+      // Home Hub (D-112): canvas horizontal swipe never switches bottom tabs; on multi-device
+      // THERMOSTAT and VACUUM tabs it cycles between devices.
+      eng.on_touch_down(start_x, canvas_y, 16660U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16690U);
+      eng.on_touch_up(16700U);
+      LATTER_CHECK(home_hub_tab() == HomeHubTab::ALARM);
+
+      {
+        auto &hub = home_hub_state();
+        const int saved_tcnt = hub.thermostat_count;
+        const int saved_tidx = hub.thermostat_idx;
+        const int saved_vcnt = hub.vacuum_count;
+        const int saved_vidx = hub.vacuum_idx;
+        hub.thermostat_count = 2;
+        hub.thermostat_idx = 0;
+        home_hub_tab() = HomeHubTab::THERMOSTAT;
+        eng.on_touch_down(start_x, canvas_y, 16705U);
+        eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16720U);
+        eng.on_touch_up(16725U);
+        LATTER_CHECK(home_hub_tab() == HomeHubTab::THERMOSTAT);
+        LATTER_CHECK(hub.thermostat_idx == 1);
+
+        hub.vacuum_count = 2;
+        hub.vacuum_idx = 0;
+        home_hub_tab() = HomeHubTab::VACUUM;
+        eng.on_touch_down(start_x, canvas_y, 16730U);
+        eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16745U);
+        eng.on_touch_up(16750U);
+        LATTER_CHECK(home_hub_tab() == HomeHubTab::VACUUM);
+        LATTER_CHECK(hub.vacuum_idx == 1);
+        hub.thermostat_count = saved_tcnt;
+        hub.thermostat_idx = saved_tidx;
+        hub.vacuum_count = saved_vcnt;
+        hub.vacuum_idx = saved_vidx;
+        home_hub_tab() = HomeHubTab::ALARM;
+      }
+
+      // Weather & Time (D-112): canvas horizontal swipe never switches bottom tabs
+      rs.nav.gui_page = PageId::WEATHER;
+      rs.nav.sky_weather_subpage = 0;
+      eng.on_touch_down(start_x, canvas_y, 16755U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16765U);
+      eng.on_touch_up(16770U);
+      LATTER_CHECK(rs.nav.sky_weather_subpage == 0);
+
+      rs.nav.gui_page = PageId::TIME;
+      rs.nav.time_subpage = TimeSubpage::CLOCK;
+      eng.on_touch_down(start_x, canvas_y, 16772U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16780U);
+      eng.on_touch_up(16784U);
+      LATTER_CHECK(rs.nav.time_subpage == TimeSubpage::CLOCK);
+
+      // Calendar (D-112): OVERVIEW ignores canvas swipe; DAY/WEEK/MONTH step prev/next period
+      rs.nav.gui_page = PageId::CALENDAR;
+      rs.cal.drilldown = CalDrilldown::NONE;
+      rs.cal.delete_confirm_open = false;
+      rs.cal.subpage = CalendarSubpage::OVERVIEW;
+      rs.cal.selected_ymd = 20261121;
+      eng.on_touch_down(start_x, canvas_y, 16786U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16792U);
+      eng.on_touch_up(16794U);
+      LATTER_CHECK(rs.cal.subpage == CalendarSubpage::OVERVIEW);
+
+      rs.cal.subpage = CalendarSubpage::DAY;
+      rs.cal.selected_ymd = 20261121;
+      eng.on_touch_down(start_x, canvas_y, 16796U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16800U);
+      eng.on_touch_up(16802U);
+      LATTER_CHECK(rs.cal.subpage == CalendarSubpage::DAY && rs.cal.selected_ymd == 20261122);
+
+      rs.cal.subpage = CalendarSubpage::WEEK;
+      rs.cal.selected_ymd = 20261121;
+      eng.on_touch_down(start_x, canvas_y, 16804U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16808U);
+      eng.on_touch_up(16810U);
+      LATTER_CHECK(rs.cal.subpage == CalendarSubpage::WEEK && rs.cal.selected_ymd == 20261128);
+
+      rs.cal.subpage = CalendarSubpage::MONTH;
+      rs.cal.selected_ymd = 20261121;
+      eng.on_touch_down(start_x, canvas_y, 16812U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16816U);
+      eng.on_touch_up(16818U);
+      LATTER_CHECK(rs.cal.subpage == CalendarSubpage::MONTH && rs.cal.selected_ymd == 20261221);
 
       // Settings -> Interface 5th row cycles Menu Bar overflow style (Scrollable <-> More Menu)
       rs.nav.gui_page = PageId::SYSTEM;
@@ -2257,7 +2356,7 @@ void test_cameras_overhaul_d097() {
   LATTER_CHECK(s_sync_stream_calls >= 1);
   LATTER_CHECK(resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url) == "camera.nursery");
 
-  // 2. Hidden-HUD horizontal swipe on PINNED is ignored (stays locked on PINNED)
+  // 2. Horizontal swipe on PINNED is locked (both hidden-HUD and visible-HUD — D-112)
   rs.cameras.hud_active = false;
   touch_gesture() = TouchGestureState{};
   frame_hits().clear();
@@ -2265,6 +2364,59 @@ void test_cameras_overhaul_d097() {
   eng.on_touch_move(SCREEN_W / 2 - 120, SCREEN_H / 2, 1240U);
   eng.on_touch_up(1260U);
   LATTER_CHECK(rs.cameras.tab == CamerasTab::PINNED);
+
+  rs.cameras.hud_active = true;
+  rs.cameras.hud_timer = 1270U;
+  eng.on_touch_down(SCREEN_W / 2, SCREEN_H / 2, 1280U);
+  eng.on_touch_move(SCREEN_W / 2 - 120, SCREEN_H / 2, 1300U);
+  eng.on_touch_up(1310U);
+  LATTER_CHECK(rs.cameras.tab == CamerasTab::PINNED);
+
+  // 2b. D-112: Visible-HUD canvas horizontal swipe immediately steps SINGLE & CAROUSEL cameras,
+  // and GRID paginates horizontally (vertical swipe does not paginate GRID).
+  rs.cameras.tab = CamerasTab::SINGLE;
+  rs.cameras.selected_idx = 0;
+  rs.cameras.hud_active = true;
+  rs.cameras.hud_timer = 1315U;
+  eng.on_touch_down(SCREEN_W / 2, SCREEN_H / 2, 1320U);
+  eng.on_touch_move(SCREEN_W / 2 - 120, SCREEN_H / 2, 1340U);
+  eng.on_touch_up(1350U);
+  LATTER_CHECK(rs.cameras.tab == CamerasTab::SINGLE);
+  LATTER_CHECK(rs.cameras.selected_idx == 1);
+
+  rs.cameras.tab = CamerasTab::CAROUSEL;
+  rs.cameras.carousel_idx = 0;
+  rs.cameras.hud_active = true;
+  rs.cameras.hud_timer = 1355U;
+  eng.on_touch_down(SCREEN_W / 2, SCREEN_H / 2, 1360U);
+  eng.on_touch_move(SCREEN_W / 2 - 120, SCREEN_H / 2, 1380U);
+  eng.on_touch_up(1390U);
+  LATTER_CHECK(rs.cameras.tab == CamerasTab::CAROUSEL);
+  LATTER_CHECK(rs.cameras.carousel_idx == 1);
+
+  {
+    const std::string saved_cams = ac.cameras_summary;
+    ac.cameras_summary =
+        "camera.c1|Cam 1|entry|9|\x1e"
+        "camera.c2|Cam 2|yard|9|\x1e"
+        "camera.c3|Cam 3|drive|9|\x1e"
+        "camera.c4|Cam 4|porch|9|\x1e"
+        "camera.c5|Cam 5|side|9|";
+    rs.cameras.tab = CamerasTab::GRID;
+    rs.cameras.grid_page = 0;
+    eng.on_touch_down(SCREEN_W / 2, SCREEN_H / 2, 1400U);
+    eng.on_touch_move(SCREEN_W / 2 - 120, SCREEN_H / 2, 1420U);
+    eng.on_touch_up(1430U);
+    LATTER_CHECK(rs.cameras.tab == CamerasTab::GRID);
+    LATTER_CHECK(rs.cameras.grid_page == 1);
+    eng.on_touch_down(SCREEN_W / 2, SCREEN_H / 2, 1440U);
+    eng.on_touch_move(SCREEN_W / 2, SCREEN_H / 2 + 120, 1460U);
+    eng.on_touch_up(1470U);
+    LATTER_CHECK(rs.cameras.grid_page == 1);
+    ac.cameras_summary = saved_cams;
+    rs.cameras.tab = CamerasTab::PINNED;
+    rs.cameras.hud_active = false;
+  }
 
   // 3. Rotary select wakes hidden Cameras HUD
   frame_hits().clear();

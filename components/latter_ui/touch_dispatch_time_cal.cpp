@@ -183,6 +183,53 @@ void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
   latter_core::emit_calendar_fetch_window(s_iso, e_iso, lookahead);
 }
 
+void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
+                                    const latter_core::PersistedDevicePrefs &prefs,
+                                    bool force);
+
+bool step_calendar_period(latter_core::DeviceRuntimeState &rs,
+                          const latter_core::PersistedDevicePrefs &prefs,
+                          int32_t today_ymd,
+                          int dir,
+                          bool include_overview) {
+  if (dir == 0) return false;
+  if (include_overview && rs.cal.subpage == CalendarSubpage::OVERVIEW) {
+    static constexpr uint8_t kHorizons[4] = {7U, 14U, 30U, 60U};
+    const uint8_t cur_d = (rs.nav.session_calendar_lookahead_days > 0U)
+                              ? rs.nav.session_calendar_lookahead_days
+                              : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+    int idx = 2;
+    for (int i = 0; i < 4; ++i) {
+      if (kHorizons[i] == cur_d) { idx = i; break; }
+    }
+    const uint8_t next_d = kHorizons[std::clamp(idx + dir, 0, 3)];
+    if (next_d != cur_d) {
+      rs.nav.session_calendar_lookahead_days = next_d;
+      rs.cal.overview_page = 0;
+      ensure_calendar_window_for_ymd(today_ymd, prefs);
+    }
+    return true;
+  }
+  if (rs.cal.subpage == CalendarSubpage::DAY) {
+    rs.cal.selected_ymd = add_days_ymd(rs.cal.selected_ymd, dir);
+    rs.cal.day_page = 0;
+    ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+    return true;
+  }
+  if (rs.cal.subpage == CalendarSubpage::WEEK) {
+    rs.cal.selected_ymd = add_days_ymd(rs.cal.selected_ymd, dir * 7);
+    rs.cal.week_page = 0;
+    ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+    return true;
+  }
+  if (rs.cal.subpage == CalendarSubpage::MONTH) {
+    rs.cal.selected_ymd = add_months_ymd(rs.cal.selected_ymd, dir);
+    ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+    return true;
+  }
+  return false;
+}
+
 }  // namespace touch_detail
 
 bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx*/, int /*ty*/,
@@ -368,33 +415,7 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
       touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
     gest.active = false;
     const int dir = (wid == WidgetId::CAL_NAV_NEXT) ? 1 : -1;
-    if (rs.cal.subpage == CalendarSubpage::OVERVIEW) {
-      static constexpr uint8_t kHorizons[4] = {7U, 14U, 30U, 60U};
-      const uint8_t cur_d = (rs.nav.session_calendar_lookahead_days > 0U)
-                                ? rs.nav.session_calendar_lookahead_days
-                                : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
-      int idx = 2;
-      for (int i = 0; i < 4; ++i) {
-        if (kHorizons[i] == cur_d) { idx = i; break; }
-      }
-      const uint8_t next_d = kHorizons[std::clamp(idx + dir, 0, 3)];
-      if (next_d != cur_d) {
-        rs.nav.session_calendar_lookahead_days = next_d;
-        rs.cal.overview_page = 0;
-        ensure_calendar_window_for_ymd(today_ymd, prefs);
-      }
-    } else if (rs.cal.subpage == CalendarSubpage::DAY) {
-      rs.cal.selected_ymd = add_days_ymd(rs.cal.selected_ymd, dir);
-      rs.cal.day_page = 0;
-      ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
-    } else if (rs.cal.subpage == CalendarSubpage::WEEK) {
-      rs.cal.selected_ymd = add_days_ymd(rs.cal.selected_ymd, dir * 7);
-      rs.cal.week_page = 0;
-      ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
-    } else if (rs.cal.subpage == CalendarSubpage::MONTH) {
-      rs.cal.selected_ymd = add_months_ymd(rs.cal.selected_ymd, dir);
-      ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
-    }
+    (void)step_calendar_period(rs, prefs, today_ymd, dir, /*include_overview=*/true);
     mark_dirty_full();
     rt.schedule_disp();
     return true;

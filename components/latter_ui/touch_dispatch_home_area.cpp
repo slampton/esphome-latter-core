@@ -571,14 +571,15 @@ bool TouchGestureEngine::handle_tap_home_area_(
         return true;
       }
       const int card_cap = static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage);
-      if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
-                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
         int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
         const int tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-        const int next_pg = std::clamp(pg + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 1, std::max(1, tot));
+        const int next_pg = std::clamp(pg + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 1, std::max(1, tot));
         if (next_pg != pg) {
           pg = next_pg;
           TouchGestureEngine::do_fetch_area_browse_();
+          mark_dirty_full();
           rt_.schedule_disp();
         }
       } else if (((wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + card_cap) ||

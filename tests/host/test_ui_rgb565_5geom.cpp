@@ -590,12 +590,63 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   weather_cloud_cache_drop();
   sky_base_cache_drop();
 
-  // 6. PageId::AREA (Overview, Picker, Light Detail)
+  // 6. PageId::AREA (Overview, Picker, Light Detail + D-112 horizontal pager & smart sparse centering)
   for (int sub : {AreaSubpage::OVERVIEW, AreaSubpage::PICKER, AreaSubpage::LIGHT_DETAIL}) {
     rs.nav.area_subpage = sub;
     render_page_full_and_check(fix, PageId::AREA, "PageId::AREA");
   }
   rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+  {
+    const auto saved_pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
+    const auto saved_tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES);
+    BrowseSlotItem saved_slots[DeviceRuntimeState::kCardSlotsPerPage]{};
+    for (size_t i = 0; i < DeviceRuntimeState::kCardSlotsPerPage; ++i) {
+      saved_slots[i] = rs.area_entity_slots()[i];
+    }
+
+    // (a) Multi-page Area Page 1: header CHEVRON_RIGHT present, legacy CHEVRON_UP/DOWN absent
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
+    render_page_full_and_check(fix, PageId::AREA, "PageId::AREA multi-page P1");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_UP) == nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_DOWN) == nullptr);
+
+    // (b) Multi-page Area Page 2 with 1 switch card: stays top-left anchored (not horizontally centered)
+    for (size_t i = 0; i < DeviceRuntimeState::kCardSlotsPerPage; ++i) {
+      rs.area_entity_slots()[i] = BrowseSlotItem{};
+    }
+    rs.area_entity_slots()[0].name = "Desk Lamp";
+    rs.area_entity_slots()[0].id = "switch.desk_lamp";
+    rs.area_entity_slots()[0].type = "switch";
+    rs.area_entity_slots()[0].active = true;
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
+    render_page_full_and_check(fix, PageId::AREA, "PageId::AREA multi-page P2 sparse");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_LEFT) != nullptr);
+    const int area_cols = area_card_grid_cols_for(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_CORNER_R,
+        LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const HitRegion *p2_card0 = frame_hits().find_by_id(WidgetId::AREA_CARD_TOGGLE);
+    LATTER_CHECK(p2_card0 != nullptr);
+    if (area_cols >= 2) {
+      LATTER_CHECK(p2_card0->cx() < (SCREEN_W / 2));
+    }
+
+    // (c) Single-page sparse Area with 1 switch card: horizontally centered around cx
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+    render_page_full_and_check(fix, PageId::AREA, "PageId::AREA single-page sparse");
+    const HitRegion *p1_card0 = frame_hits().find_by_id(WidgetId::AREA_CARD_TOGGLE);
+    LATTER_CHECK(p1_card0 != nullptr);
+    LATTER_CHECK(std::abs(p1_card0->cx() - (SCREEN_W / 2)) <= 2);
+
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = saved_pg;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = saved_tot;
+    for (size_t i = 0; i < DeviceRuntimeState::kCardSlotsPerPage; ++i) {
+      rs.area_entity_slots()[i] = saved_slots[i];
+    }
+  }
   verify_scissor_band_isolation(fix, PageId::AREA, 110, 269);
 
   // 7. PageId::REMOTE (DPAD, DEVICES, VOLUME across all 9 geometries & vol_caps modes)

@@ -1345,16 +1345,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           rt_.schedule_disp();
           return true;
         }
-        if (rs.music.view == MusicView::LYRICS) {
-          return false;
-        }
-        commit_swipe();
-        rs.music.direct_nav = false;
-        activate_music_peer_tab(
-            step_music_peer_tab(rs.music.view, h_dir, ly.dock_slot_count), now_ms, /*immediate_fetch=*/false);
-        mark_dirty_full();
-        rt_.schedule_disp();
-        return true;
+        return false;
       }
       if (v_dir != 0 && gest.start_y < ly.mode_bar_zone_top() &&
           rs.music.view == MusicView::LIBRARY) {
@@ -1475,28 +1466,10 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     return step_anim_v_pager(cur_pg, 1, max_pg, PageId::SYSTEM);
   }
 
-  // 6. Page 5: Weather & Sky (Unified Canvas + Mode Bar Horizontal Wrapping Swipe)
-  if (rs.nav.gui_page == PageId::WEATHER && h_dir != 0) {
-    return handle_mode_bar_h_swipe(h_dir, gest.start_y, 4, rs.nav.sky_weather_subpage,
-                                   nullptr, rt_, commit_swipe,
-                                   [&](int next_sub) {
-                                     rs.nav.sky_weather_subpage = next_sub;
-                                     mark_dirty_full();
-                                     rt_.schedule_disp();
-                                   });
-  }
+  // 6. Page 5: Weather & Sky (4-tab bottom mode bar; canvas swipe never switches tabs — D-112)
 
-  // 7. Page 6: Area Control (Picker List, Category Swipe, Entity Paging)
+  // 7. Page 6: Area Control (Picker Grid, More Categories, Horizontal Entity Paging + Overflow Mode-Bar Scroll)
   if (rs.nav.gui_page == PageId::AREA) {
-    auto step_area_chan = [&](latter_rpc::SlotChannel ch, void (*fetch_fn)()) {
-      int &pg = rs.slot_page_for(ch);
-      const int tot = std::max(1, rs.slot_total_pages_for(ch));
-      bool changed = false;
-      const int next_pg = step_v_pager(pg, 1, tot, false, PageId::AREA, changed);
-      if (changed) { pg = next_pg; fetch_fn(); }
-      rt_.schedule_disp();
-      return true;
-    };
     if (rs.nav.area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
       if (h_dir != 0 && gest.start_y < ly.chin_guard_y()) {
         int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
@@ -1546,31 +1519,33 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       return false;
     }
-    if (rs.nav.area_subpage == AreaSubpage::OVERVIEW) {
+    if (rs.nav.area_subpage == AreaSubpage::OVERVIEW && h_dir != 0) {
       std::string cats[8];
       const int cat_cnt = collect_area_categories(cats);
       const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
       const bool use_more_menu =
           (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
       const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
-      if (h_dir != 0 && cat_cnt > 1) {
-        int cur_c = 0;
-        for (int i = 0; i < cat_cnt; ++i) {
-          if (cats[i] == rs.area.domain_filter) { cur_c = i; break; }
-        }
-        return handle_mode_bar_h_swipe(h_dir, gest.start_y, cat_cnt, cur_c,
-                                       has_more_overflow ? nullptr : &area_cat_dock_page(), rt_, commit_swipe,
-                                       [&](int next_c) {
-                                         rs.area.domain_filter = cats[next_c];
-                                         rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-                                         TouchGestureEngine::do_fetch_area_browse_();
-                                         mark_dirty_full();
-                                         rt_.schedule_disp();
-                                       });
+      if (cat_cnt > 1 && !has_more_overflow &&
+          handle_mode_bar_scroll_swipe(h_dir, gest.start_y, cat_cnt,
+                                       &area_cat_dock_page(), rt_, commit_swipe)) {
+        return true;
       }
       const int swipe_bot_y = (cat_cnt > 1) ? ly.mode_bar_zone_top() : SCREEN_H;
-      if (v_dir != 0 && gest.start_y < swipe_bot_y) {
-        return step_area_chan(latter_rpc::SlotChannel::AREA_ENTITIES, &TouchGestureEngine::do_fetch_area_browse_);
+      if (gest.start_y < swipe_bot_y) {
+        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
+        const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES));
+        if (tot > 1) {
+          bool changed = false;
+          const int next_pg = step_h_pager(pg, 1, tot, false, PageId::AREA, changed);
+          if (changed) {
+            pg = next_pg;
+            TouchGestureEngine::do_fetch_area_browse_();
+            mark_dirty_full();
+          }
+          rt_.schedule_disp();
+          return true;
+        }
       }
     }
     return false;
@@ -1644,22 +1619,35 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       rt_.schedule_disp();
       return true;
     }
-    if (h_dir != 0 && hh_has_bar) {
-      int cur_slot = 0;
-      for (int i = 0; i < hh_cnt; ++i) {
-        if (hh_tabs[i] == home_hub_tab()) { cur_slot = i; break; }
-      }
+    if (h_dir != 0) {
       const int hh_max_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
       const bool hh_use_more =
           (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
       const bool hh_has_more = hh_use_more && (hh_cnt > hh_max_slots);
-      return handle_mode_bar_h_swipe(h_dir, gest.start_y, hh_cnt, cur_slot,
-                                     hh_has_more ? nullptr : &home_hub_mode_bar_page(), rt_, commit_swipe,
-                                     [&](int next_slot) {
-                                       TouchGestureEngine::enter_home_hub_tab_(hh_tabs[next_slot], rs, rt_, now_ms);
-                                       mark_dirty_full();
-                                       rt_.schedule_disp();
-                                     });
+      if (hh_has_bar && !hh_has_more &&
+          handle_mode_bar_scroll_swipe(h_dir, gest.start_y, hh_cnt,
+                                       &home_hub_mode_bar_page(), rt_, commit_swipe)) {
+        return true;
+      }
+      if (gest.start_y < swipe_bot_y) {
+        auto &hub = home_hub_state();
+        if (home_hub_tab() == HomeHubTab::THERMOSTAT && hub.thermostat_count > 1) {
+          commit_swipe();
+          hub.thermostat_idx = step_wrap(std::clamp(hub.thermostat_idx, 0, hub.thermostat_count - 1),
+                                         h_dir, hub.thermostat_count);
+          mark_dirty_full();
+          rt_.schedule_disp();
+          return true;
+        }
+        if (home_hub_tab() == HomeHubTab::VACUUM && hub.vacuum_count > 1) {
+          commit_swipe();
+          hub.vacuum_idx = step_wrap(std::clamp(hub.vacuum_idx, 0, hub.vacuum_count - 1),
+                                     h_dir, hub.vacuum_count);
+          mark_dirty_full();
+          rt_.schedule_disp();
+          return true;
+        }
+      }
     }
     return false;
   }
@@ -1690,29 +1678,10 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       return false;
     }
-    if (rs.cameras.tab == CamerasTab::GRID && v_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
-      const int total_pg = std::max(1, (c_total + 3) / 4);
-      bool changed = false;
-      rs.cameras.grid_page = step_v_pager(rs.cameras.grid_page, 0, total_pg - 1, false, PageId::CAMERAS, changed);
-      if (changed) {
-        rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
-        if (persisted_prefs().camera_stream_mode == 2U || area_ctx_state().camera_stream_url.empty()) {
-          rt_.cmd(UiHostCmd::RELEASE_CAMERA_ART);
-          rs.alert.loaded_camera_url.clear();
-          rs.cameras.loaded_snapshot_entity.clear();
-          cam_error_backoff_until_ms() = 0;
-          last_cam_live_fetch_ms() = now_ms;
-          rt_.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
-        }
-        mark_dirty_full();
-      }
-      rt_.schedule_disp();
-      return true;
-    }
     if (h_dir != 0) {
-      commit_swipe();
-      if (c_total <= 1) {
-        return true;
+      const bool hud_vis = is_camera_hud_visible(rs, persisted_prefs());
+      if (c_total <= 1 || (hud_vis && gest.start_y >= ly.mode_bar_zone_top())) {
+        return false;
       }
       auto trigger_swipe_snap_refresh = [&]() {
         if (persisted_prefs().camera_stream_mode == 2U || area_ctx_state().camera_stream_url.empty()) {
@@ -1724,69 +1693,67 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           rt_.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
         }
       };
-      const bool hud_vis = is_camera_hud_visible(rs, persisted_prefs());
-      if (rs.cameras.tab == CamerasTab::PINNED && !hud_vis) {
+      if (rs.cameras.tab == CamerasTab::GRID) {
+        const int total_pg = std::max(1, (c_total + 3) / 4);
+        if (total_pg > 1) {
+          bool changed = false;
+          rs.cameras.grid_page = step_h_pager(rs.cameras.grid_page, 0, total_pg - 1, false, PageId::CAMERAS, changed);
+          if (changed) {
+            rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+            trigger_swipe_snap_refresh();
+            mark_dirty_full();
+          }
+          rt_.schedule_disp();
+          return true;
+        }
+        return false;
+      }
+      if (rs.cameras.tab == CamerasTab::PINNED) {
+        commit_swipe();
         return true;
       }
-      if (rs.cameras.tab == CamerasTab::SINGLE && !hud_vis) {
+      if (rs.cameras.tab == CamerasTab::SINGLE) {
+        commit_swipe();
         if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
           intercom_session().stop_call_with_hw(now_ms);
         }
         rs.cameras.selected_idx = step_wrap(rs.cameras.selected_idx, h_dir, c_total);
+        if (hud_vis) rs.cameras.hud_timer = now_ms;
         rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
         trigger_swipe_snap_refresh();
         mark_dirty_full();
         rt_.schedule_disp();
         return true;
       }
-      if (rs.cameras.tab == CamerasTab::CAROUSEL && !hud_vis) {
+      if (rs.cameras.tab == CamerasTab::CAROUSEL) {
         int car[MAX_CAMERA_SLOTS]{};
         const int car_cnt = collect_carousel_camera_indices(cams, c_total, car, MAX_CAMERA_SLOTS);
         if (car_cnt > 1) {
+          commit_swipe();
           if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
             intercom_session().stop_call_with_hw(now_ms);
           }
           rs.cameras.carousel_idx = step_wrap(rs.cameras.carousel_idx, h_dir, car_cnt);
           rs.cameras.carousel_last_advance_ms = now_ms;
+          if (hud_vis) rs.cameras.hud_timer = now_ms;
           rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
           trigger_swipe_snap_refresh();
           mark_dirty_full();
           rt_.schedule_disp();
           return true;
         }
+        return false;
       }
-      if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
-        intercom_session().stop_call_with_hw(now_ms);
-      }
-      const int tab_cnt = (pinned_idx >= 0) ? 4 : 3;
-      const int next_tab = step_wrap(rs.cameras.tab, h_dir, tab_cnt);
-      rs.cameras.tab = next_tab;
-      rs.cameras.hud_active = true;
-      rs.cameras.hud_timer = now_ms;
-      rs.cameras.carousel_last_advance_ms = now_ms;
-      rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
-      trigger_swipe_snap_refresh();
-      mark_dirty_full();
-      rt_.schedule_disp();
-      return true;
     }
     return false;
   }
 
-  // 11. Page 10: Time App (4-Tab Swipe & World Clock Vertical Paging)
+  // 11. Page 10: Time App (World Clock Vertical Paging; canvas swipe never switches tabs — D-112)
   if (rs.nav.gui_page == PageId::TIME) {
     const int sub = std::clamp(rs.nav.time_subpage, 0, 3);
     const bool in_drilldown =
         (sub == TimeSubpage::TIMERS && timer_view_slot() != 0) ||
         (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx != 0);
-    if (!in_drilldown && h_dir != 0) {
-      return handle_mode_bar_h_swipe(h_dir, gest.start_y, 4, sub, nullptr, rt_, commit_swipe,
-                                     [&](int next_sub) {
-                                       rs.nav.time_subpage = next_sub;
-                                       mark_dirty_full();
-                                       rt_.schedule_disp();
-                                     });
-    }
     if (!in_drilldown && sub == TimeSubpage::CLOCK && v_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
       WorldClockEntry wc_entries[kMaxWorldClocks + 1]{};
       const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
@@ -1832,14 +1799,16 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       return true;
     }
     if (rs.cal.drilldown != CalDrilldown::NONE) return false;
-    if (h_dir != 0) {
-      return handle_mode_bar_h_swipe(h_dir, gest.start_y, 4, std::clamp(rs.cal.subpage, 0, 3),
-                                     nullptr, rt_, commit_swipe,
-                                     [&](int next_sub) {
-                                       rs.cal.subpage = next_sub;
-                                       mark_dirty_full();
-                                       rt_.schedule_disp();
-                                     });
+    if (h_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
+      const bool touch_time_ok = rt_.time_valid && rt_.time_year >= 2020;
+      const int32_t today_ymd = TouchGestureEngine::resolve_touch_today_ymd_(rt_);
+      sync_calendar_today_anchor(rs.cal, today_ymd, touch_time_ok);
+      if (step_calendar_period(rs, prefs, today_ymd, h_dir, /*include_overview=*/false)) {
+        commit_swipe();
+        mark_dirty_full();
+        rt_.schedule_disp();
+        return true;
+      }
     }
     if (v_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
       const int per_page = ly.cal_events_per_page(

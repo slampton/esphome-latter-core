@@ -1271,13 +1271,6 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Horizontal swipe now switches pages rather than dimming inline rows, so single-column full-width Area bars wasted desktop real estate while cramming Area name, temp, and humidity into the top header and presenting Areas as flat text strips. Moving Area switching to Music's bottom-bar pattern, surfacing native HA Area icons in a Settings-matched `TileGrid`, adopting multi-column smart-home control tiles, and separating `[ Color | White ]` into two crisp pills modernizes the entire Area Control experience uniformly across all 9 geometries.
 - **Status:** Accepted; implemented 2026-12-10.
 
-## Known gaps
-
-Nothing here contradicts a standing decision; these are the places the code doesn't fully reach it yet.
-
-- Row-major loops, skipped scanlines, IPS row patterns and icon style are reviewed by hand.
-
-
 ### D-111: Area `Pinned` Category (`area:pinned`), Optional `nav_bar_overflow` (`Scrollable` Default vs. TileGrid `More Menu`), & Paginated 5-Row `Settings → Interface`
 - **Date:** 2026-12-10
 - **Decision:** (`protocol/latter_v3.json`, `include/latter_protocol.h`, `include/state/{state_prefs,state_areas,state_nav}.h`, `include/{ui_widget_ids,ui_frame_context,ui_touch_engine,ui_compositor,ui_pages}.h`, `components/latter_core/{state_prefs_nvs,device_sync_controllers}.cpp`, `components/latter_ui/{page_area_hub,page_home_hub,page_system,ui_compositor,ui_widgets_icons_chrome,touch_dispatch_home_area,touch_dispatch_nav,touch_dispatch_system_tools,touch_engine}.cpp`, `tests/host/{test_state_prefs_nvs,test_touch_engine,test_ui_rgb565_5geom}.cpp`, `LATTER_CORE_REV = 2026121001`, `STUDIO_REV = 66`)
@@ -1287,3 +1280,22 @@ Nothing here contradicts a standing decision; these are the places the code does
   4. **Paginated 5-Row `Settings → Interface` (`SysInterfaceRowId`, `rs.nav.interface_menu_page`)**: Adds `"Menu Bar: Scroll"` / `"Menu Bar: More"` as the 5th row in `SystemMenuMode::INTERFACE` with `collect_system_interface_rows()` and vertical scroll/chevron pagination matching `Display` and `Power` across all 9 host geometries. Amends D-108 and D-110.
 - **Why:** Users want a curated top page per Area combining their favorite light, fan, switches, and scenes rather than an unbounded "All Devices" dump; meanwhile, defaulting overflowing mode bars to direct scrollable icons while offering a TileGrid-backed `More Menu` option delivers the best of both worlds on every screen size.
 - **Status:** Accepted; implemented 2026-12-10.
+
+### D-112: Area Horizontal Header Paging, Bottom Telemetry Bar, Smart Sparse Centering & Strict OS-Wide Gesture Separation (Amends D-059, D-108, D-110)
+- **Date:** 2026-12-10
+- **Decision:** (`components/latter_ui/{page_area_hub,page_cameras,touch_dispatch_internal.h,touch_dispatch_time_cal,touch_dispatch_home_area,touch_engine}.cpp`, `tests/host/{test_touch_engine,test_ui_rgb565_5geom}.cpp`, zero wire/NVS/HA changes)
+  1. **Area Control Horizontal `< TITLE >` Paging & Bottom Telemetry Bar (`page_area_hub.cpp`, `touch_dispatch_home_area.cpp`)**: Retire legacy right-edge vertical up/down chevrons (`render_vertical_page_pips`) on `AreaSubpage::OVERVIEW` (which collided with right-column tiles on Desk) and adopt `ui::header_pager_bar` (`WidgetId::CHEVRON_LEFT` / `WidgetId::CHEVRON_RIGHT`, `"1 / N"` on two-row round chords, `render_dock_page_pips` below single-row wide headers), matching `Pinned`, `Tools`, `Settings`, `Select Area`, and `More`. On Desk & wide rectangular displays (`!LATTER_ROUND_DISPLAY && w_dp >= 420`), move Temperature (bottom-left) and Humidity (bottom-right) down to flank `[area_icon Area Name ▾]` on `area_sw_y` (symmetrically bounding the switcher hit target between them), freeing the entire top bar for `< TITLE >`. Round/narrow panels keep centered `sub_hdr_y` telemetry on single-page views and let the curved two-row `[‹] 1 / N [›]` pager own `sub_hdr_y` without overlapping telemetry on multi-page views.
+  2. **Comfortable Tile Breathing Room & Smart Sparse Centering (`page_area_hub.cpp`)**: Widen outer horizontal insets (`24 dp` on wide rect), increase top/bottom/inter-card margins (`row_gap = 14 dp`, `col_gap = 16 dp`), and cap non-round tile height at `84 dp` so tiles stay crisp without crowding the header or bottom Area switcher. On single-page sparse views (`browse_total_pages <= 1 && browse_page <= 1 && 0 < valid_cnt < card_slots`), vertically center the occupied row stack and horizontally center single-row sparse cards (promoting a lone card on non-round `wide_tile` to a balanced `1.25×` hero width); keep Page `2+` of multi-page Areas top-left anchored (`row 0, col 0`) for spatial continuity.
+  3. **Strict OS-Wide Gesture Separation (`touch_dispatch_internal.h`, `touch_engine.cpp`, `touch_dispatch_time_cal.cpp`, `page_cameras.cpp`)**: Retire `handle_mode_bar_h_swipe` in favor of `handle_mode_bar_scroll_swipe`. Bottom mode bars handle **1-tap tab switching** plus **horizontal swipe ON the bar (`y >= mode_bar_zone_top()`) to scroll overflowing icons**; main-canvas horizontal swipes (`y < mode_bar_zone_top()`) NEVER switch bottom mode-bar tabs anywhere in the OS (`Weather`, `Time`, `Music`, `Area`, `Home Hub`, `Calendar`, `Cameras`, `Remote`). Instead, canvas horizontal swipes drive in-page content directly:
+     - **Area Controls (`OVERVIEW`)**: Pages `SlotChannel::AREA_ENTITIES` horizontally with horizontal edge bounce (retiring vertical entity swipe).
+     - **Cameras**: Immediately steps `SINGLE` (`selected_idx`) and `CAROUSEL` (`carousel_idx`) even while the HUD is visible (refreshing `hud_timer`), paginates `GRID` (`grid_page`) horizontally with horizontal edge bounce (retiring vertical Grid swipe), and keeps `PINNED` locked regardless of HUD visibility.
+     - **Calendar**: Steps prev/next Day (`±1`), Week (`±7`), or Month (`add_months_ymd`) on `DAY`/`WEEK`/`MONTH` via shared `step_calendar_period()` (`OVERVIEW` ignores horizontal canvas swipe).
+     - **Home Hub**: Cycles `thermostat_idx` (`thermostat_count > 1`) on `THERMOSTAT` and `vacuum_idx` (`vacuum_count > 1`) on `VACUUM`.
+- **Why:** Right-side vertical chevrons collided with multi-column Area tiles on Desk and conflicted with the horizontal tile-grid paging used by Tools, Settings, Pinned, and Select Area. Moving Temp/Humidity to flank the bottom Area switcher, adding comfortable margins and smart sparse centering, and establishing one unambiguous OS-wide gesture boundary (mode bar owns tabs; canvas owns in-page content) eliminates accidental tab switches and makes immediate camera/calendar/device swiping intuitive.
+- **Status:** Accepted; implemented 2026-12-10.
+
+## Known gaps
+
+Nothing here contradicts a standing decision; these are the places the code doesn't fully reach it yet.
+
+- Row-major loops, skipped scanlines, IPS row patterns and icon style are reviewed by hand.
