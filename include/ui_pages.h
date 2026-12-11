@@ -126,9 +126,6 @@ int collect_home_activities(
     bool stopwatch_running, uint32_t stopwatch_start_time, uint32_t stopwatch_elapsed_ms,
     bool music_playing, const std::string &music_title, const std::string &music_artist,
     uint32_t alarm_snooze_until,
-    int alarm1_h, int alarm1_m, bool alarm1_en,
-    int alarm2_h, int alarm2_m, bool alarm2_en,
-    int alarm3_h, int alarm3_m, bool alarm3_en,
     HomeActivityItem out_items[kMaxHomeActivity],
     int cur_hour = -1, int cur_min = -1,
     const std::string &calendar_agenda_raw = "",
@@ -203,15 +200,6 @@ inline constexpr int home_hub_broadcast_per_page(bool has_mic, bool has_mode_bar
   const int min_gap = std::max(4, dp_px(6));
   const int rows = (avail + min_gap) / (row_h + min_gap);
   return std::clamp(rows, 2, 5);
-}
-
-inline constexpr int home_hub_entry_per_page(bool has_mode_bar) noexcept {
-  const auto ly = layout();
-  const ContentBand cb = ly.content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
-  const int min_row_h = std::max(54, dp_px(66));
-  const int min_gap = std::max(6, dp_px(10));
-  const int rows = (cb.height() + min_gap) / (min_row_h + min_gap);
-  return std::clamp(rows, 2, 6);
 }
 
 inline constexpr int time_world_clock_per_page() noexcept {

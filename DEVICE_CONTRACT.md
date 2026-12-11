@@ -373,7 +373,7 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `local_clock_label` | `text` | *(empty)* | *(freeform string)* | `display` |
 | `show_utc_clock` | `switch` | `false` | `0` \| `1` | `display` |
 | `world_clocks` | `text` | *(empty)* | *(freeform string)* | `display` |
-| `alarms_summary` | `text` | `07:00\|0\|1;08:30\|0\|2;09:00\|0\|2` | *(freeform string)* | `display` |
+| `alarms_summary` | `text` | `07:00\|0\|1;08:30\|0\|2` | *(freeform string)* | `display` |
 | `calendar_lookahead_days` | `number` | `30` | `7..60` (step `1`) | `display` |
 | `calendar_week_start` | `select` | `Sunday` | `Sunday` \| `Monday` | `display` |
 | `bedtime_active` | `switch` | `false` | `0` \| `1` | `display` |

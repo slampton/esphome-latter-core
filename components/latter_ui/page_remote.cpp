@@ -1,4 +1,5 @@
 #include "ui_pages.h"
+#include "ui_control_grid.h"
 #include "ui_touch_engine.h"
 #include "ui_touch_recognizer.h"
 
@@ -50,11 +51,6 @@ struct RemoteModeBarIconCtx {
   bool wide{false};
   bool muted{false};
 };
-
-void draw_rem_power_icon(Rgb565Surface &it, int cx, int cy, int r,
-                         UiColor col, bool shadow, void *) {
-  ui::draw_icon_power(it, cx, cy, r, col, shadow);
-}
 
 void draw_remote_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, int ir,
                            UiColor fg_c, bool sh, void *user_ctx) {
@@ -158,135 +154,89 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   if (remote_subpage == RemoteSubpage::DEVICES) {
     // -------------------------------------------------------------------------
-    // SUBPAGE 1: DEVICES & POWER (POWER + TV MENU + SCROLLABLE DEVICES + < Back)
+    // SUBPAGE 1: DEVICES & POWER ([ Power | Menu ] STRIP + CONTROL TILE GRID + < Back)
     // -------------------------------------------------------------------------
     int valid_slots[MAX_REMOTE_SLOTS] = {0};
     const int valid_count = collect_configured_remote_slots(valid_slots);
-    const ContentBand band = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
-    const Color card_bg = ui::chrome_card_bg_off();
-    const Color card_brd = ui::chrome_card_brd_off();
-    const int row_h = std::min(ly.list_h, ly.slot5_h);
-    const int min_row_stride = std::max(row_h + dp_px(8), ly.min_hit_px() + dp_px(4));
-    const int max_fit_rows = std::clamp((band.h + dp_px(8)) / std::max(1, min_row_stride), 3, 5);
-    const int per_pg = std::clamp(max_fit_rows - 1, 2, 4);
+    const int max_rows = remote_devices_grid_rows();
+    const int per_pg = remote_devices_grid_per_page();
     const int total_pages = std::max(1, (valid_count + per_pg - 1) / per_pg);
     if (remote_control_page() < 0 || remote_control_page() >= total_pages) {
       remote_control_page() = 0;
     }
     const int cur_page = remote_control_page();
 
-    const int max_rows = 1 + per_pg;
-    const int stride = (max_rows > 1)
-                           ? std::clamp((band.h - row_h) / (max_rows - 1), row_h + 4, dp_px(76))
-                           : row_h;
-    const int block_h = (max_rows - 1) * stride + row_h;
-    const int y0_first = band.top + std::max(0, (band.h - block_h) / 2) + row_h / 2;
-    int row_ys[5] = {};
-    for (int i = 0; i < max_rows; ++i) {
-      row_ys[i] = y0_first + i * stride;
+    std::string hdr_str = "DEVICES";
+    if (is_fb) {
+      hdr_str = fit_text_to_width_font(remote_action_feedback, safe_span(ly.hdr_y, 18), font_small);
     }
+    int grid_top = ui::render_control_grid_header(
+        it, ctx, hdr_str.c_str(), cur_page, total_pages, /*show_pips=*/false);
 
-    const int max_gap_pad = std::max(0, (stride - row_h - 2) / 2);
-    const int row_hit_pad = std::min(max_gap_pad, std::max(0, (ly.min_hit_px() - row_h + 1) / 2));
-    const int p_r = std::clamp(dp_px(18), 14, row_h / 2);
-    const int min_hit_r = (ly.min_hit_px() + 1) / 2;
-    const int p_max_vpad = std::max(0, (stride - 2 * p_r - 2) / 2);
-    const int p_pad = std::min(p_max_vpad, std::max(0, min_hit_r - p_r));
-    const int p_gap = dp_px(8);
-
-    int full_w = ly.list_card_w;
-    if (total_pages > 1) {
-      int mask_x = 0, chev_x = 0, chev_hit_x0 = SCREEN_W, chev_hit_w = 0, chev_min_h = 0;
-      compute_vertical_page_pips_x(SCREEN_W, LATTER_ROUND_DISPLAY != 0, LATTER_PANEL_PPI,
-                                   mask_x, chev_x, chev_hit_x0, chev_hit_w, chev_min_h,
-                                   LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, SCREEN_H);
-      const int max_r_pad = std::max(row_hit_pad, p_pad);
-      const int max_half_w = std::max(50, (chev_hit_x0 - 1 - max_r_pad) - cx);
-      full_w = std::min(full_w, 2 * max_half_w);
-    }
-    const int row_x0 = cx - full_w / 2;
-
-    const bool fb_fits_sub = (row_ys[0] - row_h / 2) > (ly.sub_hdr_y + auto_f.small / 2 + 2);
-    if (is_fb && !fb_fits_sub) {
-      const std::string fit_fb = fit_text_to_width_font(remote_action_feedback, safe_span(ly.hdr_y, 18), font_small);
-      render_page_header(it, cx, fit_fb, font_small);
-    } else if (total_pages > 1) {
-      char hdr_buf[32];
-      std::snprintf(hdr_buf, sizeof(hdr_buf), "DEVICES  %d/%d", cur_page + 1, total_pages);
-      render_page_header(it, cx, hdr_buf, font_small);
-    } else {
-      render_page_header(it, cx, "DEVICES", font_small);
-    }
-    if (is_fb && fb_fits_sub) {
-      const std::string fit_fb = fit_text_to_width_font(remote_action_feedback, safe_span(ly.sub_hdr_y, 18), font_small);
-      render_sub_header(it, cx, fit_fb.c_str(), font_small, theme_secondary);
-    }
-
-    const int bounce_y = edge_bounce().offset_px(
-        PageId::REMOTE, GestureAxisLock::Vertical, now_ms, LATTER_PANEL_PPI);
-    const int y0_pwr = row_ys[0] + bounce_y;
-    const int act_gap = std::max(6, dp_px(8));
-    const int pwr_w = (full_w - act_gap) / 2;
-    const int menu_w = full_w - act_gap - pwr_w;
-    render_card_box(it, row_x0, y0_pwr - row_h / 2, pwr_w, row_h, card_bg, col_red, kRadiusCardPx());
-    ui::shadow_print(it, row_x0 + pwr_w / 2, y0_pwr, font_small, col_white, TextAlign::CENTER, "Power");
-    frame_hits().add_rect(row_x0, y0_pwr - row_h / 2, pwr_w, row_h,
-                          WidgetId::REMOTE_PRIMARY_PWR, kHitTap | kHitFocusSlot, 0, row_hit_pad);
-    const int menu_x0 = row_x0 + pwr_w + act_gap;
-    render_card_box(it, menu_x0, y0_pwr - row_h / 2, menu_w, row_h, card_bg, ui::chrome_card_brd_on(), kRadiusCardPx());
-    ui::shadow_print(it, menu_x0 + menu_w / 2, y0_pwr, font_small, col_white, TextAlign::CENTER, "Menu");
-    frame_hits().add_rect(menu_x0, y0_pwr - row_h / 2, menu_w, row_h,
-                          WidgetId::REMOTE_MENU_BTN, kHitTap | kHitFocusSlot, 0, row_hit_pad);
+    // Compact top [ Power | Menu ] strip
+    const int strip_h = std::clamp(dp_px(38), 32, dp_px(44));
+    const int strip_hit_h = std::max(strip_h, ly.min_hit_px());
+    const int strip_cy = grid_top + strip_hit_h / 2 + dp_px(2);
+    const ui::ActionPillSpec top_specs[2] = {
+        {"Power", WidgetId::REMOTE_PRIMARY_PWR, col_red, ui::chrome_card_bg_off(), col_white, 0, "mdi:power"},
+        {"Menu", WidgetId::REMOTE_MENU_BTN, ui::chrome_card_brd_on(), ui::chrome_card_bg_off(), col_white, 0, "mdi:menu"},
+    };
+    const int side_inset = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420) ? 24 : 14;
+    const int strip_max_w = std::min(ly.max_content_w(520), ly.band_safe_span(strip_cy, strip_h, dp_px(side_inset)));
+    ui::action_pill_row(it, strip_cy, strip_h, strip_max_w, dp_px(180), std::max(8, dp_px(12)),
+                        top_specs, 2, font_small, dp_px(side_inset));
+    grid_top = strip_cy + strip_hit_h / 2 + dp_px(8);
 
     const int start_idx = cur_page * per_pg;
     const int vis_count = std::min(per_pg, std::max(0, valid_count - start_idx));
-    for (int row = 0; row < vis_count; row++) {
+    ui::ControlTileItem tiles[9]{};
+    std::string dev_names[9]{};
+    for (int row = 0; row < vis_count && row < 9; ++row) {
       const int s_idx = valid_slots[start_idx + row];
-      const int y_mid = row_ys[row + 1] + bounce_y;
       const bool is_sel = (s_idx == slot);
       const bool is_primary_slot = (s_idx == valid_slots[0]);
+      const bool is_dev_on = remote_slot_states_on()[s_idx];
 
-      std::string d_name = t_names[s_idx];
-      if (d_name.empty()) d_name = format_remote_entity_fallback(t_ents[s_idx]);
+      dev_names[row] = t_names[s_idx];
+      if (dev_names[row].empty()) dev_names[row] = format_remote_entity_fallback(t_ents[s_idx]);
 
-      const Color border_c = is_sel ? theme_primary : card_brd;
-      const Color text_c = is_sel ? theme_primary : col_white;
-
-      const int eff_w = is_primary_slot ? full_w : std::max(80, full_w - (2 * p_r + 1 + p_gap));
-      const int dot_x = row_x0 + dp_px(19);
-      const int txt_x = row_x0 + dp_px(35);
-      const int max_txt = std::max(60, (row_x0 + eff_w - dp_px(12)) - txt_x);
-
-      render_card_box(it, row_x0, y_mid - row_h / 2, eff_w, row_h,
-                      is_sel ? ui::chrome_card_bg_on() : card_bg, border_c, kRadiusCardPx());
-      frame_hits().add_rect(row_x0, y_mid - row_h / 2, eff_w, row_h,
-                            static_cast<uint16_t>(WidgetId::REMOTE_SLOT_CARD + row),
-                            kHitTap | kHitFocusSlot, static_cast<int16_t>(s_idx), row_hit_pad);
-      if (is_sel) {
-        fast_filled_circle_aa(it, dot_x, y_mid, std::max(4, dp_px(6)), theme_primary);
+      ui::ControlTileItem &t = tiles[row];
+      t.title = dev_names[row].c_str();
+      t.active = is_sel;
+      t.show_chevron = false;
+      t.param = static_cast<int16_t>(s_idx);
+      t.title_c = is_sel ? col_white : col_white;
+      if (is_primary_slot) {
+        t.subtitle = is_sel ? "Active" : "Primary";
+        t.is_two_zone = false;
+        t.medallion_lit = is_sel;
+        t.accent_c = theme_primary;
+        t.subtitle_c = is_sel ? theme_secondary : col_slate;
+        t.mdi_icon = "mdi:television";
+        t.primary_wid = static_cast<uint16_t>(WidgetId::REMOTE_SLOT_CARD + row);
       } else {
-        fast_circle_aa(it, dot_x, y_mid, static_cast<float>(std::max(4, dp_px(5))), col_slate, 1.5f);
-      }
-      std::string fit_lbl = fit_text_to_width_font(d_name, max_txt, font_small);
-      ui::shadow_print(it, txt_x, y_mid, font_small, text_c, TextAlign::CENTER_LEFT, fit_lbl.c_str());
-
-      if (!is_primary_slot) {
-        const int p_cx = row_x0 + eff_w + p_gap + p_r;
-        const bool is_dev_on = remote_slot_states_on()[s_idx];
-        render_glass_circle(it, p_cx, y_mid, p_r, card_bg,
-                            is_dev_on ? theme_secondary : col_red);
-        draw_rem_power_icon(it, p_cx, y_mid, ui::dock_icon_r(p_r), col_white, true, nullptr);
-        frame_hits().add_circle(p_cx, y_mid, p_r,
-                                static_cast<uint16_t>(WidgetId::REMOTE_SEC_PWR + row),
-                                kHitTap | kHitFocusSlot | kHitFocusCircle,
-                                static_cast<int16_t>(s_idx), p_pad);
+        t.subtitle = is_sel ? "Active" : (is_dev_on ? "On" : "Standby");
+        t.is_two_zone = true;
+        t.medallion_lit = is_dev_on;
+        t.accent_c = is_sel ? theme_primary : (is_dev_on ? theme_secondary : col_red);
+        t.subtitle_c = is_sel ? theme_secondary : (is_dev_on ? col_white : col_slate);
+        t.mdi_icon = "mdi:power";
+        t.medallion_wid = static_cast<uint16_t>(WidgetId::REMOTE_SEC_PWR + row);
+        t.primary_wid = static_cast<uint16_t>(WidgetId::REMOTE_SLOT_CARD + row);
       }
     }
 
-    if (total_pages > 1) {
-      render_vertical_page_pips(it, cur_page > 0, cur_page + 1 < total_pages,
-                                ctx.col_bg, col_white, ly.back_y - dp_px(22));
-    }
+    ui::ControlTileGridSpec gspec{};
+    gspec.page_id = PageId::REMOTE;
+    gspec.cur_page = cur_page;
+    gspec.total_pages = total_pages;
+    gspec.grid_top = grid_top;
+    gspec.grid_bot = ly.back_y - dp_px(24);
+    gspec.max_rows_override = max_rows;
+    gspec.items = tiles;
+    gspec.item_count = vis_count;
+    gspec.empty_message = "No Remote devices";
+    ui::render_control_tile_grid(it, ctx, gspec);
 
     render_back_button(it, cx, font_small, ly.back_y);
     return;

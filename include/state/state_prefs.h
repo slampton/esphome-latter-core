@@ -13,7 +13,8 @@ namespace latter_core {
 // Versioned Persisted Device Preferences (Variable-length ESP-IDF NVS POD Blob)
 // ==============================================================================
 static constexpr uint32_t kPersistedPrefsMagic = 0x4C505246U;  // "LPRF"
-static constexpr uint16_t kPersistedPrefsVersion = 1U;
+static constexpr uint16_t kPersistedPrefsVersion = 2U;
+static constexpr uint8_t kMaxAlarms = 6U;
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
 
@@ -300,11 +301,15 @@ struct PersistedDevicePrefs {
   int32_t high_score_chomp = 0;
   int32_t high_score_blocks = 0;
   int32_t high_score_snake = 0;
-  PersistedAlarmPref alarms[3] = {
+  PersistedAlarmPref alarms[kMaxAlarms] = {
       {7, 0, false, 1},
       {8, 30, false, 2},
       {9, 0, false, 2},
+      {8, 0, false, 0},
+      {8, 0, false, 0},
+      {8, 0, false, 0},
   };
+  uint8_t alarm_count = 2U;
   char tools_items[80]{};
   char games_items[64]{};
   bool bedtime_active = kPrefDefaultBedtimeActive;
@@ -1030,6 +1035,9 @@ inline bool load_persisted_prefs_from_buffer(const void *buf, size_t len,
   std::memcpy(&loaded, buf, sizeof(PersistedDevicePrefs));
   if (loaded.magic != kPersistedPrefsMagic || loaded.version != kPersistedPrefsVersion) {
     return false;
+  }
+  if (loaded.alarm_count > kMaxAlarms) {
+    loaded.alarm_count = 2U;
   }
   for (auto &a : loaded.alarms) {
     if (a.hour > 23) a.hour = 7;

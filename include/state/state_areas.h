@@ -239,7 +239,15 @@ inline bool sync_light_inspector_from_slot(const BrowseSlotItem &slot,
     area.light_insp_max_kelvin = final_max_k;
     changed = true;
   }
-  if (slot.level >= 0) {
+  const bool is_binary_slot =
+      (slot.type == "switch" || slot.type == "input_boolean") ||
+      (slot.type == "light" && slot.caps == 0U && slot.level < 0);
+  if (is_binary_slot) {
+    if (area.light_insp_bri_pct != -1) {
+      area.light_insp_bri_pct = -1;
+      changed = true;
+    }
+  } else if (slot.level >= 0) {
     const int clamped_lvl = std::clamp(slot.level, 0, 100);
     if (area.light_insp_bri_pct != clamped_lvl) {
       area.light_insp_bri_pct = clamped_lvl;

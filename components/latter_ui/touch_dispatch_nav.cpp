@@ -697,8 +697,9 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     }
     if (rs.alarms.ringing) {
       if (t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_SNOOZE_BTN) {
+        const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
         snoozed_alarm_slot() =
-            (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= 3) ? rs.alarms.ringing_idx : 1;
+            (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= a_cnt) ? rs.alarms.ringing_idx : 1;
         rs.alarms.snooze_until = (rt.time_epoch > 0) ? (rt.time_epoch + 300U) : ((now_ms / 1000U) + 300U);
         rs.alarms.ringing = false;
         latter_core::check_and_emit_timer_alarm_state(now_ms);
@@ -709,7 +710,8 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
         return true;
       }
       if (t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN) {
-        if (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= 3) {
+        const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+        if (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= a_cnt) {
           auto &ap = prefs.alarms[rs.alarms.ringing_idx - 1];
           if (ap.recurrence == 3) {
             ap.enabled = false;

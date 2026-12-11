@@ -1,4 +1,5 @@
 #include "ui_pages.h"
+#include "ui_control_grid.h"
 #include "ui_touch_recognizer.h"
 
 #include <algorithm>
@@ -59,6 +60,56 @@ void render_time_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx, int acti
                draw_time_mode_icon, nullptr);
 }
 
+void measure_tabular_metrics(UiFontView font, int &digit_w, int &colon_w, int &dot_w) {
+  digit_w = 12;
+  colon_w = 6;
+  dot_w = 6;
+  if (font == nullptr) return;
+  int max_d = 0;
+  for (char c = '0'; c <= '9'; ++c) {
+    char s[2] = {c, '\0'};
+    int w = 0, xo = 0, bl = 0, th = 0;
+    font->measure(s, &w, &xo, &bl, &th);
+    const int span = std::max(w, xo + w);
+    if (span > max_d) max_d = span;
+  }
+  if (max_d > 0) digit_w = max_d;
+  int cw = 0, cxo = 0, cbl = 0, cth = 0;
+  font->measure(":", &cw, &cxo, &cbl, &cth);
+  colon_w = std::max(4, std::max(cw, cxo + cw));
+  int dw = 0, dxo = 0, dbl = 0, dth = 0;
+  font->measure(".", &dw, &dxo, &dbl, &dth);
+  dot_w = std::max(4, std::max(dw, dxo + dw));
+}
+
+int measure_tabular_width(const char *str, int digit_w, int colon_w, int dot_w) noexcept {
+  if (str == nullptr) return 0;
+  int total = 0;
+  for (const char *p = str; *p != '\0'; ++p) {
+    if (*p >= '0' && *p <= '9') total += digit_w;
+    else if (*p == ':') total += colon_w;
+    else total += dot_w;
+  }
+  return total;
+}
+
+void draw_tabular_digits(Rgb565Surface &it, int x_left, int cy,
+                         UiFontView font, UiColor col, const char *str,
+                         int digit_w, int colon_w, int dot_w, bool shadow) {
+  if (str == nullptr) return;
+  int cur_x = x_left;
+  for (const char *p = str; *p != '\0'; ++p) {
+    const int cw = (*p >= '0' && *p <= '9') ? digit_w : ((*p == ':') ? colon_w : dot_w);
+    char glyph[2] = {*p, '\0'};
+    const int g_cx = cur_x + cw / 2;
+    if (shadow) {
+      fast_print(it, g_cx + 1, cy + 1, font, kChromeShadow, TextAlign::CENTER, glyph);
+    }
+    fast_print(it, g_cx, cy, font, col, TextAlign::CENTER, glyph);
+    cur_x += cw;
+  }
+}
+
 void render_time_clock_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
@@ -66,49 +117,41 @@ void render_time_clock_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   const auto &ly = layout();
   const int cx = ctx.cx;
 
-  render_page_header(it, cx, "TIME", ctx.font_small);
-
   WorldClockEntry entries[kMaxWorldClocks + 1]{};
   const int total_wc = collect_active_world_clocks(prefs, ac, entries);
   const bool local_only = (total_wc <= 0);
-  const bool has_label = (prefs.local_clock_label[0] != '\0');
   const bool has_bd_shadow = backdrop_active();
 
+  const int wc_per_pg = time_world_clock_per_page();
+  const int total_pages = local_only ? 1 : std::max(1, (total_wc + wc_per_pg - 1) / wc_per_pg);
+  const int cur_pg = local_only ? 0 : std::clamp(static_cast<int>(rs.nav.world_clock_page), 0, total_pages - 1);
+  rs.nav.world_clock_page = cur_pg;
+
+  // Custom local_clock_label directly replaces the "TIME" header (D-114)
+  const std::string hdr_title = (prefs.local_clock_label[0] != '\0')
+                                    ? to_ascii_upper(prefs.local_clock_label)
+                                    : std::string("TIME");
+  const int hdr_top = ui::render_control_grid_header(
+      it, ctx, hdr_title.c_str(), cur_pg, total_pages, /*show_pips=*/false);
+
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/true, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
-  const int top_y = cb.top;
+  const int top_y = std::max(cb.top, hdr_top);
   const int bot_y = cb.bot;
-  const int avail_h = std::max(dp_px(150), bot_y - top_y);
+  const int avail_h = std::max(dp_px(130), bot_y - top_y);
 
-  // 1. Optional user-defined Local Clock Label + HH:MM + Date (local_only) + TZ
-  const int time_cap_hh = (kAutoFonts.time * 38) / 100;
-  const int lbl_clear = std::max(dp_px(local_only ? 46 : 40),
-                                 time_cap_hh + (kAutoFonts.date / 2) + dp_px(local_only ? 14 : 10));
-  const int date_clear = std::max(dp_px(44), time_cap_hh + (kAutoFonts.date / 2) + dp_px(14));
-  const int tz_gap = std::max(dp_px(26), (kAutoFonts.date / 2) + (kAutoFonts.small / 2) + dp_px(10));
-  int time_y = top_y + (avail_h * (has_label ? 22 : 18)) / 100;
-  int date_y = 0;
-  int tz_y = time_y + std::max(dp_px(46), time_cap_hh + (kAutoFonts.small / 2) + dp_px(12));
+  // 1. Vertical rhythm: Local-only centers HH:MM + :SS/AMPM + TZ cleanly (no redundant Date line)
+  const int time_cap_hh = (kAutoFonts.time * 40) / 100;
+  const int tz_clear = std::max(dp_px(46), time_cap_hh + (kAutoFonts.small / 2) + dp_px(14));
+  int time_y = top_y + std::max(time_cap_hh + dp_px(8), (avail_h * 18) / 100);
+  int tz_y = time_y + std::max(dp_px(42), time_cap_hh + (kAutoFonts.small / 2) + dp_px(10));
   if (local_only) {
-    const int above_h = has_label ? (lbl_clear + (kAutoFonts.date / 2)) : time_cap_hh;
-    const int below_h = date_clear + tz_gap + (kAutoFonts.small / 2);
-    const int group_h = above_h + below_h;
+    const int group_h = time_cap_hh + tz_clear + (kAutoFonts.small / 2);
     const int group_top = top_y + std::max(0, (avail_h - group_h) / 2);
-    time_y = group_top + above_h;
-    date_y = time_y + date_clear;
-    tz_y = date_y + tz_gap;
+    time_y = group_top + time_cap_hh;
+    tz_y = time_y + tz_clear;
   }
 
-  if (has_label) {
-    const int label_y = local_only
-        ? (time_y - lbl_clear)
-        : std::max(ly.hdr_y + dp_px(24), time_y - lbl_clear);
-    const UiFontView lbl_font = (local_only && ly.size_class != SizeClass::Compact) ? ctx.font_date : ctx.font_small;
-    const std::string lbl_fit = fit_text_to_width_font(
-        prefs.local_clock_label, ly.safe_span(label_y, dp_px(18)), lbl_font);
-    ui::chrome_print(it, cx, label_y, lbl_font, ctx.theme_secondary, TextAlign::CENTER, lbl_fit.c_str());
-  }
-
-  // 2. Live HH:MM + right-stacked :SS (+ AM/PM in 12h mode with full glyph-bearing clearance)
+  // 2. Zero-jitter fixed-tabular HH:MM + prominent right-stacked :SS (+ AM/PM in 12h mode)
   if (ctx.now.is_valid()) {
     char hhmm_buf[16];
     char ap_buf[8] = "";
@@ -118,61 +161,65 @@ void render_time_clock_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
     std::snprintf(ss_buf, sizeof(ss_buf), ":%02d", std::clamp<int>(ctx.now.second, 0, 59));
 
     UiFontView main_font = ctx.font_time;
-    UiFontView sec_font = (ly.size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_date;
-    int main_w = 0, sec_w = 0, ap_w = 0;
-    int mx_off = 0, sx_off = 0, ax_off = 0, base = 0, th = 0;
-    it.get_text_bounds(0, 0, hhmm_buf, main_font, TextAlign::TOP_LEFT, &mx_off, &base, &main_w, &th);
-    it.get_text_bounds(0, 0, ss_buf, sec_font, TextAlign::TOP_LEFT, &sx_off, &base, &sec_w, &th);
+    UiFontView sec_font = (ly.size_class == SizeClass::Compact) ? ctx.font_date : ctx.font_chrono_time;
+    int m_dw = 0, m_cw = 0, m_ptw = 0;
+    int s_dw = 0, s_cw = 0, s_ptw = 0;
+    measure_tabular_metrics(main_font, m_dw, m_cw, m_ptw);
+    measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
+
+    int ap_w = 0, ax_off = 0, base = 0, th = 0;
     if (!prefs.is_24h_format) {
       it.get_text_bounds(0, 0, ap_buf, ctx.font_small, TextAlign::TOP_LEFT, &ax_off, &base, &ap_w, &th);
     }
-    int main_span = std::max(main_w, mx_off + main_w);
-    int sec_span = std::max(sec_w, sx_off + sec_w);
+    int main_span = measure_tabular_width(hhmm_buf, m_dw, m_cw, m_ptw);
+    int sec_span = s_cw + 2 * s_dw;
     const int ap_span = prefs.is_24h_format ? 0 : std::max(ap_w, ax_off + ap_w);
-    const int gap = dp_px(14);
-    if (main_span + gap + std::max(sec_span, ap_span) > ly.safe_span(time_y, dp_px(14))) {
+    const int gap = dp_px(10);
+    const int max_row_w = ly.safe_span(time_y, dp_px(14));
+
+    if (main_span + gap + std::max(sec_span, ap_span) > max_row_w) {
+      sec_font = (ly.size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_date;
+      measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
+      sec_span = s_cw + 2 * s_dw;
+    }
+    if (main_span + gap + std::max(sec_span, ap_span) > max_row_w) {
       main_font = ctx.font_chrono_time;
       sec_font = ctx.font_small;
-      it.get_text_bounds(0, 0, hhmm_buf, main_font, TextAlign::TOP_LEFT, &mx_off, &base, &main_w, &th);
-      it.get_text_bounds(0, 0, ss_buf, sec_font, TextAlign::TOP_LEFT, &sx_off, &base, &sec_w, &th);
-      main_span = std::max(main_w, mx_off + main_w);
-      sec_span = std::max(sec_w, sx_off + sec_w);
+      measure_tabular_metrics(main_font, m_dw, m_cw, m_ptw);
+      measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
+      main_span = measure_tabular_width(hhmm_buf, m_dw, m_cw, m_ptw);
+      sec_span = s_cw + 2 * s_dw;
     }
-    const int total_w = main_span + gap + std::max(sec_span, ap_span);
+
+    const int right_col_w = std::max(sec_span, s_cw + ap_span);
+    const int total_w = main_span + gap + right_col_w;
     const int x_start = cx - (total_w / 2);
     const int stack_x = x_start + main_span + gap;
 
-    if (has_bd_shadow) {
-      fast_print(it, x_start + 1, time_y + 1, main_font, kChromeShadow, TextAlign::CENTER_LEFT, hhmm_buf);
-    }
-    fast_print(it, x_start, time_y, main_font, ctx.col_white, TextAlign::CENTER_LEFT, hhmm_buf);
+    draw_tabular_digits(it, x_start, time_y, main_font, ctx.col_white, hhmm_buf,
+                        m_dw, m_cw, m_ptw, has_bd_shadow);
 
+    const int main_cap = (main_font != nullptr && main_font->get_height() > 0)
+                             ? main_font->get_height()
+                             : kAutoFonts.time;
     if (prefs.is_24h_format) {
-      const int main_cap = (main_font != nullptr && main_font->get_height() > 0) ? main_font->get_height() : kAutoFonts.time;
-      const int ss_y = time_y + std::max(dp_px(4), main_cap / 10);
-      ui::chrome_print(it, stack_x, ss_y, sec_font, ctx.theme_primary, TextAlign::CENTER_LEFT, ss_buf);
+      const int ss_y = time_y + std::max(dp_px(2), main_cap / 14);
+      draw_tabular_digits(it, stack_x, ss_y, sec_font, ctx.theme_primary, ss_buf,
+                          s_dw, s_cw, s_ptw, has_bd_shadow);
     } else {
-      const int main_cap = (main_font != nullptr && main_font->get_height() > 0) ? main_font->get_height() : kAutoFonts.time;
-      const int half_stack = std::max(dp_px(14), main_cap / 4);
-      const int ss_y = time_y - half_stack;
+      const int sec_h = (sec_font != nullptr && sec_font->get_height() > 0)
+                            ? sec_font->get_height()
+                            : kAutoFonts.date;
+      const int ap_h = (ctx.font_small != nullptr && ctx.font_small->get_height() > 0)
+                           ? ctx.font_small->get_height()
+                           : kAutoFonts.small;
+      const int half_stack = std::max((sec_h + ap_h) / 4 + dp_px(3), main_cap / 4);
+      const int ss_y = time_y - half_stack + dp_px(2);
       const int ap_y = time_y + half_stack;
-      const int ss_ink_w = text_ink_right_edge(sec_font, ":00");
-      const int ap_ink_w = text_ink_right_edge(ctx.font_small, ap_buf);
-      const int ap_x = stack_x + std::max(0, ss_ink_w - ap_ink_w);
-      ui::chrome_print(it, stack_x, ss_y, sec_font, ctx.theme_primary, TextAlign::CENTER_LEFT, ss_buf);
+      draw_tabular_digits(it, stack_x, ss_y, sec_font, ctx.theme_primary, ss_buf,
+                          s_dw, s_cw, s_ptw, has_bd_shadow);
+      const int ap_x = stack_x + s_cw;
       ui::chrome_print(it, ap_x, ap_y, ctx.font_small, ctx.col_slate, TextAlign::CENTER_LEFT, ap_buf);
-    }
-    if (local_only && date_y > 0) {
-      static constexpr const char *kDays[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-      static constexpr const char *kMonths[12] = {
-          "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-      const int dow = std::clamp<int>(ctx.now.day_of_week - 1, 0, 6);
-      const int mon = std::clamp<int>(ctx.now.month - 1, 0, 11);
-      char dt_buf[32];
-      std::snprintf(dt_buf, sizeof(dt_buf), "%s, %s %d", kDays[dow], kMonths[mon], static_cast<int>(ctx.now.day_of_month));
-      const UiFontView dt_font = (ly.size_class == SizeClass::Compact) ? ctx.font_btn_bold : ctx.font_date;
-      const std::string dt_fit = fit_text_to_width_font(dt_buf, ly.safe_span(date_y, dp_px(16)), dt_font);
-      ui::chrome_print(it, cx, date_y, dt_font, ctx.col_white, TextAlign::CENTER, dt_fit.c_str());
     }
   } else {
     if (has_bd_shadow) {
@@ -181,7 +228,7 @@ void render_time_clock_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
     fast_print(it, cx, time_y, ctx.font_time, ctx.col_slate, TextAlign::CENTER, "--:--");
   }
 
-  // 3. Local Time Zone Abbreviation + UTC Offset + DST / Standard Line (no redundant IANA city)
+  // 3. Local Time Zone Abbreviation + UTC Offset + DST / Standard Line
   const LocalTzInfo ltz = parse_local_tz_info(ac.local_tz_info);
   const int local_off_min = ltz.valid
       ? ltz.utc_offset_min
@@ -213,34 +260,33 @@ void render_time_clock_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   fast_print(it, cx, tz_y, tz_font, ctx.col_slate, TextAlign::CENTER, tz_line.c_str());
 
   if (local_only) {
-    rs.nav.world_clock_page = 0;
     return;
   }
 
-  // 4. Studio-Configured World Clock Readout Rows (plain canvas text; 2..4 rows per page by viewport)
-  const int wc_per_pg = time_world_clock_per_page();
-  const int total_pages = std::max(1, (total_wc + wc_per_pg - 1) / wc_per_pg);
-  const int cur_pg = std::clamp(static_cast<int>(rs.nav.world_clock_page), 0, total_pages - 1);
-  rs.nav.world_clock_page = cur_pg;
+  // 4. Studio-Configured World Clock Readout Rows (horizontal < HEADER > paging; legible Desk/wide metadata)
   const int base_idx = cur_pg * wc_per_pg;
   const int vis_rows = std::min(wc_per_pg, total_wc - base_idx);
-  const int bounce_y = edge_bounce().offset_px(
-      PageId::TIME, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
-  const int wc_top = tz_y + dp_px(24);
-  const int wc_bot = std::max(wc_top + dp_px(56), bot_y - dp_px(10));
+  const int bounce_x = edge_bounce().offset_px(
+      PageId::TIME, GestureAxisLock::Horizontal, ctx.now_ms, LATTER_PANEL_PPI);
+  const int wc_top = tz_y + dp_px(22);
+  const int wc_bot = std::max(wc_top + dp_px(56), bot_y - dp_px(8));
   const int wc_avail = std::max(dp_px(48), wc_bot - wc_top);
   const int wc_step = (vis_rows > 0) ? (wc_avail / vis_rows) : wc_avail;
   const int wc_first_y = wc_top + wc_step / 2;
   const int wc_last_y = wc_top + (std::max(1, vis_rows) - 1) * wc_step + wc_step / 2;
   const int wc_safe_w = std::min(ly.safe_span(wc_first_y, dp_px(20)), ly.safe_span(wc_last_y, dp_px(20)));
-  const int row_w = std::min(ly.max_content_w(460), wc_safe_w);
-  const int x0 = cx - (row_w / 2);
+  const int row_w = std::min(ly.max_content_w(480), wc_safe_w);
+  const int x0 = cx - (row_w / 2) + bounce_x;
   const int x1 = x0 + row_w;
+  const bool wide_wc = (ly.frame.w_dp >= 420 || ly.size_class == SizeClass::Expanded);
+  const UiFontView wc_sub_font = wide_wc ? ctx.font_small : ctx.font_micro;
+  const int dy_city = wide_wc ? dp_px(11) : dp_px(8);
+  const int dy_sub = wide_wc ? dp_px(12) : dp_px(10);
 
   for (int row = 0; row < vis_rows; ++row) {
     const int idx = base_idx + row;
     const auto &wc = entries[idx];
-    const int cy_row = wc_first_y + row * wc_step + bounce_y;
+    const int cy_row = wc_first_y + row * wc_step;
 
     char rem_time_buf[20] = "--:--";
     const char *day_lbl = "Today";
@@ -273,43 +319,37 @@ void render_time_clock_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
     const std::string city_fit = fit_text_to_width_font(wc.city, text_max_w, ctx.font_small);
     std::string sub_meta = std::string(day_lbl) + " \xE2\x80\xA2 " + wc.abbr;
     if (wc.is_dst) sub_meta += " \xE2\x80\xA2 DST";
-    const std::string sub_fit = fit_text_to_width_font(sub_meta, text_max_w, ctx.font_micro);
+    const std::string sub_fit = fit_text_to_width_font(sub_meta, text_max_w, wc_sub_font);
 
     const Color rem_col = wc.is_pinned_utc ? ctx.theme_secondary : ctx.theme_primary;
     if (has_bd_shadow) {
-      fast_print(it, x0 + 1, cy_row - dp_px(8) + 1, ctx.font_small,
+      fast_print(it, x0 + 1, cy_row - dy_city + 1, ctx.font_small,
                  kChromeShadow, TextAlign::CENTER_LEFT, city_fit.c_str());
-      fast_print(it, x0 + 1, cy_row + dp_px(10) + 1, ctx.font_micro,
+      fast_print(it, x0 + 1, cy_row + dy_sub + 1, wc_sub_font,
                  kChromeShadow, TextAlign::CENTER_LEFT, sub_fit.c_str());
       fast_print(it, x1 + 1, cy_row + 1, wc_time_font,
                  kChromeShadow, TextAlign::CENTER_RIGHT, rem_time_buf);
     }
-    fast_print(it, x0, cy_row - dp_px(8), ctx.font_small,
+    fast_print(it, x0, cy_row - dy_city, ctx.font_small,
                ctx.col_white, TextAlign::CENTER_LEFT, city_fit.c_str());
-    fast_print(it, x0, cy_row + dp_px(10), ctx.font_micro,
+    fast_print(it, x0, cy_row + dy_sub, wc_sub_font,
                ctx.col_slate, TextAlign::CENTER_LEFT, sub_fit.c_str());
     fast_print(it, x1, cy_row, wc_time_font,
                rem_col, TextAlign::CENTER_RIGHT, rem_time_buf);
   }
-
-  if (total_pages > 1) {
-    render_vertical_page_pips(it, cur_pg > 0, cur_pg + 1 < total_pages,
-                              ctx.col_bg, ctx.col_white,
-                              ly.mode_bar_zone_top());
-  }
 }
 
 void render_time_timers_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
+  auto &rs = runtime_state();
   const int cx = ctx.cx;
   auto *ts = timer_slots();
+  const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
   const int v_slot = timer_view_slot();
 
   if (v_slot == 0) {
-    render_page_header(it, cx, "TIMERS", ctx.font_small);
-
     int arc_slot = -1;
     int arc_rem = 999999;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < t_cnt; ++i) {
       if (ts[i].running && ts[i].duration_sec > 0) {
         const int r_s = (ts[i].target_ms > ctx.now_ms)
                             ? static_cast<int>((ts[i].target_ms - ctx.now_ms + 999U) / 1000U)
@@ -330,45 +370,87 @@ void render_time_timers_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
 
     const auto &ly = layout();
-    const int card_w = ly.area_card3_w;
-    const int card_h = ly.area_card3_h;
-    const UiFontView sec_font = (card_h < dp_px(60)) ? ctx.font_micro : ctx.font_small;
-    for (int i = 0; i < 3; ++i) {
-      const auto &s = ts[i];
-      const int cy_c = layout().area_card3_y(i);
+    const bool has_add = (t_cnt < kMaxTimers);
+    const int total_items = t_cnt + (has_add ? 1 : 0);
+    const int per_pg = control_tile_grid_per_page();
+    const int total_pages = std::max(1, (total_items + per_pg - 1) / per_pg);
+    const int cur_pg = std::clamp(rs.nav.timer_page, 0, total_pages - 1);
+    rs.nav.timer_page = cur_pg;
+
+    const int grid_top = ui::render_control_grid_header(
+        it, ctx, "TIMERS", cur_pg, total_pages, /*show_pips=*/true);
+    const int grid_bot = ly.mode_bar_zone_top() - dp_px(10);
+
+    const int start_i = cur_pg * per_pg;
+    const int page_cnt = std::min(per_pg, std::max(0, total_items - start_i));
+    ui::ControlTileItem tiles[9]{};
+    char time_bufs[9][20]{};
+    std::string sub_strs[9]{};
+
+    for (int local_i = 0; local_i < page_cnt && local_i < 9; ++local_i) {
+      const int g_idx = start_i + local_i;
+      ui::ControlTileItem &t = tiles[local_i];
+      if (g_idx >= t_cnt) {
+        t.title = "Add Timer";
+        t.subtitle = nullptr;
+        t.is_add_tile = true;
+        t.is_two_zone = false;
+        t.mdi_icon = "mdi:plus";
+        t.title_c = ctx.theme_secondary;
+        t.primary_wid = WidgetId::TIMER_ADD_BTN;
+        t.param = 0;
+        continue;
+      }
+
+      const auto &s = ts[g_idx];
       const bool active = s.running || s.paused;
       const int disp_s = s.running
           ? ((s.target_ms > ctx.now_ms) ? static_cast<int>((s.target_ms - ctx.now_ms + 999U) / 1000U) : 0)
           : (s.paused ? s.remaining_sec : s.duration_sec);
 
-      char t_str[20];
       if (disp_s >= 3600) {
-        std::snprintf(t_str, sizeof(t_str), "%d:%02d:%02d",
+        std::snprintf(time_bufs[local_i], 20, "%d:%02d:%02d",
                       disp_s / 3600, (disp_s % 3600) / 60, disp_s % 60);
       } else {
-        std::snprintf(t_str, sizeof(t_str), "%02d:%02d", disp_s / 60, disp_s % 60);
+        std::snprintf(time_bufs[local_i], 20, "%02d:%02d", disp_s / 60, disp_s % 60);
       }
       const char *st_lbl = s.running ? "Running" : (s.paused ? "Paused" : "Ready");
-      const std::string slot_lbl = format_timer_slot_label(i) + " \xE2\x80\xA2 " + st_lbl;
-      const Color st_col = s.running ? ctx.theme_secondary : (s.paused ? ctx.col_gold : ctx.col_slate);
-      const Color border_acc = s.running ? ctx.theme_secondary
-                                         : (s.paused ? ctx.col_gold : ui::chrome_card_brd_off());
+      sub_strs[local_i] = format_timer_slot_label(g_idx) + " \xE2\x80\xA2 " + st_lbl;
 
-      ui::split_action_card_row(
-          it, cx, cy_c, card_w, card_h,
-          t_str, ctx.font_date, active ? ctx.col_white : ctx.col_slate,
-          slot_lbl.c_str(), sec_font, st_col,
-          active, border_acc,
-          false, s.running,
-          static_cast<uint16_t>(WidgetId::TIMER_TAB_BASE + i),
-          static_cast<uint16_t>(WidgetId::TIMER_PRESET_BASE + i),
-          static_cast<int16_t>(i));
+      const Color accent = s.running ? ctx.theme_secondary
+                                     : (s.paused ? ctx.col_gold : ui::chrome_card_brd_off());
+      t.title = time_bufs[local_i];
+      t.subtitle = sub_strs[local_i].c_str();
+      t.active = active;
+      t.medallion_lit = active;
+      t.is_two_zone = true;
+      t.show_chevron = true;
+      t.has_rail = active && (s.duration_sec > 0);
+      t.rail_pct = (s.duration_sec > 0) ? std::clamp((disp_s * 100) / s.duration_sec, 0, 100) : 0;
+      t.accent_c = accent;
+      t.title_c = active ? ctx.col_white : ctx.col_slate;
+      t.subtitle_c = s.running ? ctx.theme_secondary : (s.paused ? ctx.col_gold : ctx.col_slate);
+      t.mdi_icon = s.running ? "mdi:pause" : "mdi:play";
+      t.medallion_wid = static_cast<uint16_t>(WidgetId::TIMER_PRESET_BASE + local_i);
+      t.primary_wid = static_cast<uint16_t>(WidgetId::TIMER_TAB_BASE + local_i);
+      t.param = static_cast<int16_t>(g_idx);
     }
+
+    ui::ControlTileGridSpec gspec{};
+    gspec.page_id = PageId::TIME;
+    gspec.cur_page = cur_pg;
+    gspec.total_pages = total_pages;
+    gspec.grid_top = grid_top;
+    gspec.grid_bot = grid_bot;
+    gspec.items = tiles;
+    gspec.item_count = page_cnt;
+    gspec.empty_message = "No timers";
+    ui::render_control_tile_grid(it, ctx, gspec);
     return;
   }
 
   // Single-Timer Detail View (time rests on horizontal center line, generous stepper spacing)
-  const int s_idx = std::clamp(v_slot - 1, 0, 2);
+  const int s_idx = std::clamp(v_slot - 1, 0, t_cnt - 1);
   const auto &s = ts[s_idx];
   render_page_header(it, cx, format_timer_header_upper(s_idx), ctx.font_small);
 
@@ -420,6 +502,13 @@ void render_time_timers_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
                              ctx.col_gold, ui::chrome_card_bg_on(),
                              "PAUSE", ctx.col_white, ctx.font_btn_bold,
                              WidgetId::TIMER_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+  } else if (!s.paused && t_cnt > 1) {
+    const ui::ActionPillSpec idle_specs[2] = {
+        {"START", WidgetId::TIMER_PRIMARY_BTN, ctx.theme_primary, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
+        {"DELETE", WidgetId::TIMER_DELETE_BTN, kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
+    };
+    ui::action_pill_row(it, p_y, p_h, ly.max_content_w(), dp_px(148), dp_px(14),
+                        idle_specs, 2, ctx.font_small, dp_px(20));
   } else {
     ui::action_pill_centered(it, cx, p_w, p_y, p_h,
                              ctx.theme_primary, ui::chrome_card_bg_on(),
@@ -445,10 +534,11 @@ void render_time_timers_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
 }
 
 void render_time_alarms_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
-  const auto &rs = runtime_state();
+  auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const int cx = ctx.cx;
-  const int edit_idx = rs.alarms.edit_idx;
+  const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+  const int edit_idx = (a_cnt > 0) ? rs.alarms.edit_idx : 0;
   const uint32_t now_epoch = ctx.now.is_valid()
       ? static_cast<uint32_t>(ctx.now.timestamp)
       : (ctx.now_ms / 1000U);
@@ -459,56 +549,92 @@ void render_time_alarms_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   const auto &ly = layout();
   if (edit_idx == 0) {
-    render_page_header(it, cx, "ALARMS", ctx.font_small);
+    const bool has_add = (a_cnt < kMaxAlarms);
+    const int total_items = a_cnt + (has_add ? 1 : 0);
+    const int per_pg = control_tile_grid_per_page();
+    const int total_pages = std::max(1, (total_items + per_pg - 1) / per_pg);
+    const int cur_pg = std::clamp(rs.nav.alarm_page, 0, total_pages - 1);
+    rs.nav.alarm_page = cur_pg;
 
-    int y_shift = 0;
+    int grid_top = ui::render_control_grid_header(
+        it, ctx, "ALARMS", cur_pg, total_pages, /*show_pips=*/true);
+
     if (is_snoozed) {
       char snz_buf[40];
       std::snprintf(snz_buf, sizeof(snz_buf), "Snoozed %u:%02u \xE2\x80\xA2 Dismiss",
                     static_cast<unsigned>(rem_s / 60U), static_cast<unsigned>(rem_s % 60U));
       const int snz_h = std::max(30, dp_px(32));
-      const int snz_y = ly.hdr_y + dp_px(38);
+      const int snz_hit_h = std::max(snz_h, ly.min_row_hit_px());
+      const int snz_y = grid_top + snz_hit_h / 2;
       const int snz_w = std::min({ly.max_content_w(), dp_px(256), ly.band_safe_span(snz_y, snz_h, dp_px(20))});
       ui::action_pill_centered(it, cx, snz_w, snz_y, snz_h,
                                ctx.col_gold, ui::chrome_card_bg_on(),
                                snz_buf, ctx.col_gold, ctx.font_small,
-                               WidgetId::ALARM_SNOOZE_CANCEL, kHitTap | kHitFocusSlot);
-      y_shift = dp_px(14);
+                               WidgetId::ALARM_SNOOZE_CANCEL, kHitTap | kHitFocusSlot, 0, snz_hit_h);
+      grid_top = snz_y + snz_hit_h / 2 + dp_px(8);
     }
 
-    const int card_w = ly.area_card3_w;
-    const int card_h = is_snoozed ? std::max(dp_px(46), ly.area_card3_h - dp_px(8))
-                                  : ly.area_card3_h;
-    const UiFontView sec_font = (card_h < dp_px(60) || is_snoozed) ? ctx.font_micro : ctx.font_small;
-    for (int i = 0; i < 3; ++i) {
-      const auto &ap = prefs.alarms[i];
-      const int cy_c = ly.area_card3_y(i) + (is_snoozed ? (y_shift - i * dp_px(4)) : 0);
+    const int grid_bot = ly.mode_bar_zone_top() - dp_px(10);
+    const int start_i = cur_pg * per_pg;
+    const int page_cnt = std::min(per_pg, std::max(0, total_items - start_i));
+    ui::ControlTileItem tiles[9]{};
+    char full_ts[9][24]{};
+
+    for (int local_i = 0; local_i < page_cnt && local_i < 9; ++local_i) {
+      const int g_idx = start_i + local_i;
+      ui::ControlTileItem &t = tiles[local_i];
+      if (g_idx >= a_cnt) {
+        t.title = "Add Alarm";
+        t.subtitle = nullptr;
+        t.is_add_tile = true;
+        t.is_two_zone = false;
+        t.mdi_icon = "mdi:plus";
+        t.title_c = ctx.theme_secondary;
+        t.primary_wid = WidgetId::ALARM_ADD_BTN;
+        t.param = 0;
+        continue;
+      }
+
+      const auto &ap = prefs.alarms[g_idx];
       char t_str[16];
       char ap_str[8] = "";
       format_time_hhmm(ap.hour, ap.minute, prefs.is_24h_format, t_str, sizeof(t_str), ap_str);
-      char full_t[24];
       if (prefs.is_24h_format) {
-        std::snprintf(full_t, sizeof(full_t), "%s", t_str);
+        std::snprintf(full_ts[local_i], 24, "%s", t_str);
       } else {
-        std::snprintf(full_t, sizeof(full_t), "%s %s", t_str, ap_str);
+        std::snprintf(full_ts[local_i], 24, "%s %s", t_str, ap_str);
       }
 
-      ui::split_action_card_row(
-          it, cx, cy_c, card_w, card_h,
-          full_t, ctx.font_date, ap.enabled ? ctx.col_white : ctx.col_slate,
-          alarm_recurrence_label(ap.recurrence), sec_font,
-          ap.enabled ? ctx.theme_secondary : ctx.col_slate,
-          ap.enabled, ap.enabled ? ctx.theme_primary : ui::chrome_card_brd_off(),
-          true, ap.enabled,
-          static_cast<uint16_t>(WidgetId::ALARM_CARD_BASE + i),
-          static_cast<uint16_t>(WidgetId::ALARM_TOGGLE_BASE + i),
-          static_cast<int16_t>(i));
+      t.title = full_ts[local_i];
+      t.subtitle = alarm_recurrence_label(ap.recurrence);
+      t.active = ap.enabled;
+      t.medallion_lit = ap.enabled;
+      t.is_two_zone = true;
+      t.show_chevron = true;
+      t.accent_c = ap.enabled ? ctx.theme_primary : ui::chrome_card_brd_off();
+      t.title_c = ap.enabled ? ctx.col_white : ctx.col_slate;
+      t.subtitle_c = ap.enabled ? ctx.theme_secondary : ctx.col_slate;
+      t.mdi_icon = ap.enabled ? "mdi:alarm" : "mdi:alarm-off";
+      t.medallion_wid = static_cast<uint16_t>(WidgetId::ALARM_TOGGLE_BASE + local_i);
+      t.primary_wid = static_cast<uint16_t>(WidgetId::ALARM_CARD_BASE + local_i);
+      t.param = static_cast<int16_t>(g_idx);
     }
+
+    ui::ControlTileGridSpec gspec{};
+    gspec.page_id = PageId::TIME;
+    gspec.cur_page = cur_pg;
+    gspec.total_pages = total_pages;
+    gspec.grid_top = grid_top;
+    gspec.grid_bot = grid_bot;
+    gspec.items = tiles;
+    gspec.item_count = page_cnt;
+    gspec.empty_message = "No alarms";
+    ui::render_control_tile_grid(it, ctx, gspec);
     return;
   }
 
-  // 1-Minute Precision Alarm Editor (center-line lowered + wider stepper & repeat spacing)
-  const int a_idx = std::clamp(edit_idx - 1, 0, 2);
+  // 1-Minute Precision Alarm Editor (center-line lowered + wider stepper & Repeat/Delete pills)
+  const int a_idx = std::clamp(edit_idx - 1, 0, a_cnt - 1);
   const auto &ap = prefs.alarms[a_idx];
   char hdr_buf[24];
   std::snprintf(hdr_buf, sizeof(hdr_buf), "EDIT ALARM %d", a_idx + 1);
@@ -556,10 +682,8 @@ void render_time_alarms_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int ap_gap = prefs.is_24h_format ? 0 : dp_px(14);
   const int total_w = hh_span + col_span + mm_span + ap_gap + ap_span;
   const int x_start = cx - (total_w / 2);
-  const int hh_cx = x_start + (hh_span / 2);
   const int col_x = x_start + hh_span + dp_px(2);
   const int mm_x = x_start + hh_span + col_span;
-  const int mm_cx = mm_x + (mm_span / 2);
 
   // Slow 1 Hz blink on the focused field (stays solid white during active tapping/stepping)
   const uint32_t latest_in = std::max({touch_last_tap_ms(), touch_gesture().last_touch_ms, ui_focus_last_ms()});
@@ -601,10 +725,13 @@ void render_time_alarms_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
   fill_rect_row_major(it, ul_x0, ul_y, std::max(16, ul_w), std::max(2, dp_px(3)), ctx.theme_primary);
 
   const int hit_h = std::max(ly.min_row_hit_px(), ul_ink_h + dp_px(16));
-  frame_hits().add_centered_rect(hh_cx, time_y, std::max(ly.min_row_hit_px(), hh_span + dp_px(16)), hit_h,
-                                 WidgetId::ALARM_HH_BTN, kHitTap | kHitFocusSlot);
-  frame_hits().add_centered_rect(mm_cx, time_y, std::max(ly.min_row_hit_px(), mm_span + dp_px(16)), hit_h,
-                                 WidgetId::ALARM_MM_BTN, kHitTap | kHitFocusSlot);
+  const int col_mid = x_start + hh_span + (col_span / 2);
+  const int hh_hit_w = std::max(ly.min_hit_px(), hh_span + dp_px(16));
+  const int mm_hit_w = std::max(ly.min_hit_px(), mm_span + dp_px(16));
+  frame_hits().add_rect(col_mid - 2 - hh_hit_w, time_y - hit_h / 2, hh_hit_w, hit_h,
+                        WidgetId::ALARM_HH_BTN, kHitTap | kHitFocusSlot);
+  frame_hits().add_rect(col_mid + 2, time_y - hit_h / 2, mm_hit_w, hit_h,
+                        WidgetId::ALARM_MM_BTN, kHitTap | kHitFocusSlot);
 
   const int rec_y = std::min(bot_y - rec_h / 2 - dp_px(4), ed_y0 + time_blk_h + gap_ts + step_h + gap_sr + rec_h / 2);
   static const char *const kHourStepLabels[4] = {"-6h", "-1h", "+1h", "+6h"};
@@ -614,12 +741,14 @@ void render_time_alarms_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
                   hh_focused ? kHourStepLabels : kMinStepLabels,
                   ctx.font_small, ctx.col_white, WidgetId::STEPPER_BASE);
 
-  char rec_lbl[32];
-  std::snprintf(rec_lbl, sizeof(rec_lbl), "Repeat: %s", alarm_recurrence_label(ap.recurrence));
-  const int rec_w = ui::compute_uniform_stack_w(rec_y, rec_y, rec_h, std::min(ly.max_content_w(), ly.list_card_w), dp_px(20));
-  ui::setting_cycle_row(it, cx, rec_y, rec_w, rec_h, rec_lbl, true,
-                        ctx.font_small, ctx.col_white, ctx.col_slate, ctx.theme_secondary,
-                        WidgetId::ALARM_RECUR_BTN, kHitTap | kHitFocusSlot);
+  const ui::ActionPillSpec ed_specs[2] = {
+      {alarm_recurrence_label(ap.recurrence), WidgetId::ALARM_RECUR_BTN,
+       ctx.theme_secondary, ui::chrome_card_bg_on(), ctx.col_white, 0, "mdi:repeat"},
+      {"Delete", WidgetId::ALARM_DELETE_BTN,
+       kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
+  };
+  ui::action_pill_row(it, rec_y, rec_h, ly.max_content_w(), dp_px(164), dp_px(12),
+                      ed_specs, 2, ctx.font_small, dp_px(20));
 
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
 }
@@ -679,19 +808,20 @@ void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
   }
 
-  // 2. Main Digital Stopwatch Readout
+  // 2. Main Digital Stopwatch Readout (fixed tabular digits — zero horizontal shimmer)
   char sw_buf[24];
   format_stopwatch_tenths(cur_sw_ms, sw_buf, sizeof(sw_buf));
   UiFontView sw_font = (cur_sw_ms >= 3600000U || ly.size_class == SizeClass::Compact) ? ctx.font_chrono_time : ctx.font_time;
-  int bw = 0, x_off = 0, base = 0, th = 0;
-  it.get_text_bounds(0, 0, sw_buf, sw_font, TextAlign::TOP_LEFT, &x_off, &base, &bw, &th);
-  if (bw > ly.safe_span(sw_y, dp_px(16))) {
+  int sw_dw = 0, sw_cw = 0, sw_ptw = 0;
+  measure_tabular_metrics(sw_font, sw_dw, sw_cw, sw_ptw);
+  int sw_total_w = measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
+  if (sw_total_w > ly.safe_span(sw_y, dp_px(16))) {
     sw_font = ctx.font_chrono_time;
+    measure_tabular_metrics(sw_font, sw_dw, sw_cw, sw_ptw);
+    sw_total_w = measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
   }
-  if (has_bd_shadow) {
-    fast_print(it, cx + 1, sw_y + 1, sw_font, kChromeShadow, TextAlign::CENTER, sw_buf);
-  }
-  fast_print(it, cx, sw_y, sw_font, ctx.col_white, TextAlign::CENTER, sw_buf);
+  draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, sw_font, ctx.col_white, sw_buf,
+                      sw_dw, sw_cw, sw_ptw, has_bd_shadow);
 
   // 3. Primary Stopwatch Action Pills (D-048 / D-070: zero disabled/non-interactive glass pills)
   const int btn_gap = dp_px(16);

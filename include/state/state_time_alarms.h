@@ -11,6 +11,8 @@
 
 namespace latter_core {
 
+static constexpr int kMaxTimers = 6;
+
 struct MultiTimerSlot {
   std::string id = "";
   std::string name = "";
@@ -22,12 +24,16 @@ struct MultiTimerSlot {
 };
 
 struct TimerRuntimeState {
-  MultiTimerSlot slots[3] = {
+  MultiTimerSlot slots[kMaxTimers] = {
       {"", "", 300, 300, 0, false, false},
       {"", "", 600, 600, 0, false, false},
       {"", "", 900, 900, 0, false, false},
+      {"", "", 300, 300, 0, false, false},
+      {"", "", 300, 300, 0, false, false},
+      {"", "", 300, 300, 0, false, false},
   };
-  int view_slot = 0;  // 0 = 3-Timer Landing Page, 1..3 = Single-Timer Detail/Editor
+  uint8_t active_count = 2U;  // Dynamic visible timer count (1..kMaxTimers), default 2 (5:00, 10:00)
+  int view_slot = 0;  // 0 = Timer Grid Landing Page, 1..active_count = Single-Timer Detail/Editor
   int duration_sec = 300;
   int remaining_sec = 300;
   uint32_t target_ms = 0;
@@ -36,6 +42,34 @@ struct TimerRuntimeState {
   bool ringing = false;
   std::string va_timer_name = "";
 };
+
+inline int add_timer_slot(TimerRuntimeState &ts, int duration_sec = 300) {
+  const int cnt = std::clamp<int>(ts.active_count, 1, kMaxTimers);
+  ts.active_count = static_cast<uint8_t>(cnt);
+  if (cnt >= kMaxTimers) return -1;
+  const int clamped_dur = std::clamp(duration_sec, 5, 359999);
+  ts.slots[cnt] = MultiTimerSlot{"", "", clamped_dur, clamped_dur, 0, false, false};
+  ts.active_count = static_cast<uint8_t>(cnt + 1);
+  return cnt;
+}
+
+inline bool delete_timer_slot(TimerRuntimeState &ts, int slot_idx) {
+  const int cnt = std::clamp<int>(ts.active_count, 1, kMaxTimers);
+  ts.active_count = static_cast<uint8_t>(cnt);
+  if (cnt <= 1 || slot_idx < 0 || slot_idx >= cnt) return false;
+  if (ts.slots[slot_idx].running || ts.slots[slot_idx].paused) return false;
+  for (int i = slot_idx; i + 1 < cnt; ++i) {
+    ts.slots[i] = std::move(ts.slots[i + 1]);
+  }
+  ts.slots[cnt - 1] = MultiTimerSlot{"", "", 300, 300, 0, false, false};
+  ts.active_count = static_cast<uint8_t>(cnt - 1);
+  if (ts.view_slot == slot_idx + 1) {
+    ts.view_slot = 0;
+  } else if (ts.view_slot > slot_idx + 1) {
+    --ts.view_slot;
+  }
+  return true;
+}
 
 struct StopwatchRuntimeState {
   static constexpr uint8_t kMaxLapSplits = 8;
@@ -425,28 +459,34 @@ inline void compute_world_clock_wall_time(uint32_t utc_epoch,
 }
 
 inline std::string format_alarms_summary(const PersistedDevicePrefs &p = persisted_prefs()) {
-  char buf[64];
-  std::snprintf(buf, sizeof(buf),
-                "%02u:%02u|%u|%u;%02u:%02u|%u|%u;%02u:%02u|%u|%u",
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[0].hour, 23)),
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[0].minute, 59)),
-                p.alarms[0].enabled ? 1U : 0U,
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[0].recurrence, 3)),
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[1].hour, 23)),
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[1].minute, 59)),
-                p.alarms[1].enabled ? 1U : 0U,
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[1].recurrence, 3)),
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[2].hour, 23)),
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[2].minute, 59)),
-                p.alarms[2].enabled ? 1U : 0U,
-                static_cast<unsigned>(std::min<uint8_t>(p.alarms[2].recurrence, 3)));
-  return std::string(buf);
+  const uint8_t cnt = std::min<uint8_t>(p.alarm_count, kMaxAlarms);
+  std::string out;
+  out.reserve(static_cast<size_t>(cnt) * 10U);
+  for (uint8_t i = 0; i < cnt; ++i) {
+    if (i > 0U) out.push_back(';');
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02u:%02u|%u|%u",
+                  static_cast<unsigned>(std::min<uint8_t>(p.alarms[i].hour, 23)),
+                  static_cast<unsigned>(std::min<uint8_t>(p.alarms[i].minute, 59)),
+                  p.alarms[i].enabled ? 1U : 0U,
+                  static_cast<unsigned>(std::min<uint8_t>(p.alarms[i].recurrence, 3)));
+    out.append(buf);
+  }
+  return out;
 }
 
-inline bool parse_alarms_summary(std::string_view sv, PersistedAlarmPref (&out)[3]) noexcept {
-  std::string_view recs[4];
-  if (v3_split_fields(sv, recs, 4, ';') != 3) return false;
-  for (int i = 0; i < 3; ++i) {
+inline bool parse_alarms_summary(std::string_view sv,
+                                 PersistedAlarmPref (&out)[kMaxAlarms],
+                                 uint8_t &out_count) noexcept {
+  const std::string_view trimmed = trim_ascii_ws(sv);
+  if (trimmed.empty()) {
+    out_count = 0U;
+    return true;
+  }
+  std::string_view recs[kMaxAlarms + 1];
+  const size_t n = v3_split_fields(trimmed, recs, kMaxAlarms + 1, ';');
+  if (n == 0 || n > kMaxAlarms) return false;
+  for (size_t i = 0; i < n; ++i) {
     std::string_view cols[4];
     if (v3_split_fields(recs[i], cols, 4, '|') != 3) return false;
     const size_t colon = cols[0].find(':');
@@ -463,6 +503,7 @@ inline bool parse_alarms_summary(std::string_view sv, PersistedAlarmPref (&out)[
     out[i].enabled = (en == 1);
     out[i].recurrence = static_cast<uint8_t>(rec);
   }
+  out_count = static_cast<uint8_t>(n);
   return true;
 }
 

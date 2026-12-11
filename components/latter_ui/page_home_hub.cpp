@@ -1,4 +1,5 @@
 #include "ui_pages.h"
+#include "ui_control_grid.h"
 #include "ui_tile_grid.h"
 
 #include <algorithm>
@@ -389,131 +390,84 @@ void draw_entry_item_icon(Rgb565Surface &it, int cx, int cy, int r,
   }
 }
 
-void render_entry_card(Rgb565Surface &it, const UiFrameContext &ctx,
-                       int cx, int cy, int card_w, int card_h, int hit_h,
-                       bool is_lock, const char *title, const char *state_txt,
-                       UiColor state_col, const char *cta_txt,
-                       UiColor cta_col, uint16_t btn_wid,
-                       int16_t hit_param = 0) {
-  // D-048 / D-070 / D-073: Strict button-only glass — bare shadowed icon/label/status on the left,
-  // frosted-glass action pill on the right as the sole interactive control.
-  EntryIconCtx icon_ctx{
-      is_lock,
-      is_lock ? (std::strcmp(state_txt, "Unlocked") != 0) : (std::strcmp(state_txt, "Open") == 0),
-  };
-  const int min_hit = UiLayout::mm_to_px(kHitFloorPrimaryMm);
-  const int min_cta_w = std::max(84, min_hit);
-  const int cta_w = safe_clamp(card_w / 3, min_cta_w, std::max(min_cta_w, dp_px(122)));
-  const auto &ly = layout();
-  const int min_cta_h = std::max(36, min_row_hit_px_for(LATTER_PANEL_PPI));
-  const int max_cta_h = std::max(min_cta_h, std::min(card_h - dp_px(8), dp_px(64)));
-  const int cta_h = safe_clamp(card_h - dp_px(16), min_cta_h, max_cta_h);
-  const UiFontView pri_font = (ly.size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_btn_bold;
-  const UiFontView sec_font = (ly.size_class == SizeClass::Compact) ? ctx.font_micro : ctx.font_small;
-
-  ui::labeled_action_row(
-      it, cx, cy, card_w, card_h,
-      title, state_txt, ctx.col_white, state_col, pri_font, sec_font,
-      cta_txt, cta_w, cta_h, cta_col, ui::chrome_card_bg_on(), ctx.col_white,
-      ctx.font_small, btn_wid, kHitTap | kHitFocusSlot, hit_param,
-      std::max(cta_h, std::min(hit_h, min_hit + 8)),
-      draw_entry_item_icon, &icon_ctx, state_col);
-}
-
 void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                       const DeviceRuntimeState &rs,
-                      int content_top, int content_bot, bool has_mode_bar) {
+                      int content_top, int content_bot, bool /*has_mode_bar*/) {
   const auto &ly = layout();
   const int cx = ctx.cx;
-  const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
-  if (is_fb) {
-    const std::string fit_fb = fit_text_to_width_font(
-        rs.area.action_feedback, safe_span(ly.hdr_y, 16), ctx.font_small);
-    render_page_header(it, cx, fit_fb, ctx.font_small);
-  } else {
-    render_page_header(it, cx, "ENTRY & GARAGE", ctx.font_small);
-  }
-
   const auto &hub = home_hub_state();
+  const int per_pg = control_tile_grid_per_page();
+  const int total_pages = std::max(1, (hub.entry_count + per_pg - 1) / per_pg);
+  const int page = std::clamp(hub.entry_page, 0, total_pages - 1);
+
+  const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
+  std::string hdr_txt = "ENTRY";
+  if (is_fb) {
+    hdr_txt = fit_text_to_width_font(rs.area.action_feedback, safe_span(ly.hdr_y, 16), ctx.font_small);
+  }
+  const int hdr_grid_top = ui::render_control_grid_header(
+      it, ctx, hdr_txt.c_str(), page, total_pages, /*show_pips=*/true);
+
   if (hub.entry_count <= 0) {
     render_empty_state(it, cx, (content_top + content_bot) / 2,
                        "No Entry Controls configured", ctx.font_small, ctx.col_slate);
     return;
   }
 
-  const int avail_h = std::max(120, content_bot - content_top);
-  const int min_hit = UiLayout::mm_to_px(7.0f);
-  const int per_pg = home_hub_entry_per_page(has_mode_bar);
-  const int total_pages = std::max(1, (hub.entry_count + per_pg - 1) / per_pg);
-  const int page = std::clamp(hub.entry_page, 0, total_pages - 1);
   const int start_i = page * per_pg;
   const int vis_cnt = std::min(per_pg, hub.entry_count - start_i);
-  const int bounce_y = edge_bounce().offset_px(
-      PageId::HOME_HUB, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
 
-  auto draw_item_slot = [&](int slot, int cy_card, int w_card, int card_h, int hit_h) {
+  ui::ControlTileItem tiles[9]{};
+  EntryIconCtx icon_ctxs[9]{};
+  for (int slot = 0; slot < vis_cnt && slot < 9; ++slot) {
     const int global_i = start_i + slot;
     const auto &item = hub.entries[global_i];
     const char *title = !item.name.empty()
         ? item.name.c_str()
         : (item.is_lock ? "Door Lock" : "Garage Door");
+    ui::ControlTileItem &t = tiles[slot];
+    t.title = title;
+    t.is_two_zone = false;
+    t.show_chevron = false;
+    t.draw_icon_fn = draw_entry_item_icon;
+    t.icon_ctx = &icon_ctxs[slot];
+    t.primary_wid = static_cast<uint16_t>(WidgetId::ENTRY_ACTION_BASE + slot);
+    t.param = static_cast<int16_t>(global_i);
     if (item.is_lock) {
       const LockState ls = item.lock_state;
-      const char *st_txt = (ls == LockState::LOCKED) ? "Locked"
-                         : ((ls == LockState::UNLOCKED) ? "Unlocked" : kUnknownGlyph);
-      const Color st_col = (ls == LockState::LOCKED) ? ctx.col_green
-                         : ((ls == LockState::UNLOCKED) ? ctx.col_red : ctx.col_slate);
-      const char *cta_txt = (ls == LockState::UNLOCKED) ? "Lock" : "Unlock";
-      const Color cta_col = (ls == LockState::UNLOCKED) ? ctx.col_green : ctx.col_warm_gold;
-      render_entry_card(it, ctx, cx, cy_card, w_card, card_h, hit_h,
-                        true, title, st_txt, st_col, cta_txt, cta_col,
-                        static_cast<uint16_t>(WidgetId::ENTRY_ACTION_BASE + slot),
-                        static_cast<int16_t>(global_i));
+      const bool locked = (ls == LockState::LOCKED);
+      const bool unlocked = (ls == LockState::UNLOCKED);
+      icon_ctxs[slot] = EntryIconCtx{true, !unlocked};
+      t.subtitle = locked ? "Locked" : (unlocked ? "Unlocked" : kUnknownGlyph);
+      t.active = unlocked;
+      t.medallion_lit = locked || unlocked;
+      t.accent_c = unlocked ? ctx.col_red : (locked ? ctx.col_green : ui::chrome_card_brd_off());
+      t.title_c = ctx.col_white;
+      t.subtitle_c = locked ? ctx.col_green : (unlocked ? ctx.col_red : ctx.col_slate);
     } else {
       const GarageState gs = item.garage_state;
-      const char *st_txt = (gs == GarageState::CLOSED) ? "Closed"
-                         : ((gs == GarageState::OPEN) ? "Open" : kUnknownGlyph);
-      const Color st_col = (gs == GarageState::CLOSED) ? ctx.col_green
-                         : ((gs == GarageState::OPEN) ? ctx.col_warm_gold : ctx.col_slate);
-      const char *cta_txt = (gs == GarageState::OPEN) ? "Close" : "Open";
-      const Color cta_col = (gs == GarageState::OPEN) ? ctx.col_green : ctx.col_warm_gold;
-      render_entry_card(it, ctx, cx, cy_card, w_card, card_h, hit_h,
-                        false, title, st_txt, st_col, cta_txt, cta_col,
-                        static_cast<uint16_t>(WidgetId::ENTRY_ACTION_BASE + slot),
-                        static_cast<int16_t>(global_i));
+      const bool closed = (gs == GarageState::CLOSED);
+      const bool is_open = (gs == GarageState::OPEN);
+      icon_ctxs[slot] = EntryIconCtx{false, is_open};
+      t.subtitle = closed ? "Closed" : (is_open ? "Open" : kUnknownGlyph);
+      t.active = is_open;
+      t.medallion_lit = closed || is_open;
+      t.accent_c = is_open ? ctx.col_warm_gold : (closed ? ctx.col_green : ui::chrome_card_brd_off());
+      t.title_c = ctx.col_white;
+      t.subtitle_c = closed ? ctx.col_green : (is_open ? ctx.col_warm_gold : ctx.col_slate);
     }
-  };
-
-  const int max_entry_w = std::min(layout().max_content_w(480), layout().area_card3_w);
-  const int pips_inset = (total_pages > 1) ? 24 : 14;
-  if (vis_cnt >= 2) {
-    const int gap_y = std::clamp(dp_px(8), 5, 12);
-    const int card_h = std::clamp((avail_h - (vis_cnt - 1) * gap_y) / vis_cnt, 52, dp_px(84));
-    const int stride = card_h + gap_y;
-    const int hit_h = std::max(card_h, std::min(min_hit, stride));
-    const int block_h = vis_cnt * card_h + (vis_cnt - 1) * gap_y;
-    const int y0 = content_top + std::max(0, (avail_h - block_h) / 2);
-    const int top_cy = y0 + card_h / 2;
-    const int bot_cy = y0 + (vis_cnt - 1) * stride + card_h / 2;
-    const int stack_w = std::min({max_entry_w,
-                                  ly.band_safe_span(top_cy, card_h, dp_px(pips_inset)),
-                                  ly.band_safe_span(bot_cy, card_h, dp_px(pips_inset))});
-    for (int s = 0; s < vis_cnt; ++s) {
-      draw_item_slot(s, y0 + s * stride + card_h / 2 + bounce_y, stack_w, card_h, hit_h);
-    }
-  } else {
-    const int cy_only = content_top + avail_h / 2 + bounce_y;
-    const int card_h = std::clamp((avail_h * 52) / 100, 66, dp_px(104));
-    const int hit_h = std::max(card_h, min_hit);
-    const int w_only = std::min(max_entry_w, ly.band_safe_span(cy_only, card_h, dp_px(pips_inset)));
-    draw_item_slot(0, cy_only, w_only, card_h, hit_h);
   }
 
-  if (total_pages > 1) {
-    render_vertical_page_pips(it, page > 0, page + 1 < total_pages,
-                              ctx.col_bg, ctx.col_white,
-                              has_mode_bar ? ly.mode_bar_zone_top() : (SCREEN_H - dp_px(16)));
-  }
+  ui::ControlTileGridSpec gspec{};
+  gspec.page_id = PageId::HOME_HUB;
+  gspec.cur_page = page;
+  gspec.total_pages = total_pages;
+  gspec.grid_top = std::max(content_top, hdr_grid_top);
+  gspec.grid_bot = content_bot;
+  gspec.items = tiles;
+  gspec.item_count = vis_cnt;
+  gspec.empty_message = "No Entry Controls configured";
+  ui::render_control_tile_grid(it, ctx, gspec);
 }
 
 void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &ctx,

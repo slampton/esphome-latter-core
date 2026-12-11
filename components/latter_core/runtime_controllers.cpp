@@ -913,7 +913,8 @@ TimerTickEffects TimerAlarmController::tick_timers_250ms(uint32_t now_ms) {
     std::string exp_name;
     bool sec_changed = false;
 
-    for (int i = 0; i < 3; i++) {
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    for (int i = 0; i < t_cnt; i++) {
       if (!slots[i].running) continue;
       if (now_ms >= slots[i].target_ms) {
         if (i == 0 && rs.showcase.is_active(now_ms) && rs.showcase.timer_owned) {
@@ -976,7 +977,8 @@ AlarmTickEffects TimerAlarmController::tick_alarms_1s(bool time_valid, uint32_t 
       rs.nav.home_subpage = 0;
     }
     rs.alarms.snooze_until = 0;
-    if (rs.alarms.snoozed_alarm_slot >= 1 && rs.alarms.snoozed_alarm_slot <= 3) {
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+    if (rs.alarms.snoozed_alarm_slot >= 1 && rs.alarms.snoozed_alarm_slot <= a_cnt) {
       rs.alarms.ringing_idx = rs.alarms.snoozed_alarm_slot;
     }
     rs.alarms.snoozed_alarm_slot = 0;
@@ -1002,9 +1004,10 @@ AlarmTickEffects TimerAlarmController::tick_alarms_1s(bool time_valid, uint32_t 
       return true;
     };
 
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
     int trig_idx = 0;
     bool need_save = false;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < a_cnt; i++) {
       if (check_alarm(prefs.alarms[i])) {
         trig_idx = i + 1;
         if (prefs.alarms[i].recurrence == 3) {
@@ -1073,7 +1076,8 @@ VaTimerEffects TimerAlarmController::on_va_timer_cancelled(const std::string &id
   VaTimerEffects eff{};
   auto &rs = runtime_state();
   auto *slots = timer_slots();
-  for (int i = 0; i < 3; i++) {
+  const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+  for (int i = 0; i < t_cnt; i++) {
     if ((!id.empty() && slots[i].id == id) || (!name.empty() && slots[i].name == name)) {
       slots[i].running = false;
       slots[i].paused = false;
@@ -1099,8 +1103,9 @@ VaTimerEffects TimerAlarmController::on_va_timer_finished(const std::string &id,
   VaTimerEffects eff{};
   auto &rs = runtime_state();
   auto *slots = timer_slots();
+  const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
   std::string fired_name = name;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < t_cnt; i++) {
     if ((!id.empty() && slots[i].id == id) || (!name.empty() && slots[i].name == name)) {
       if (fired_name.empty()) fired_name = slots[i].name;
       slots[i].running = false;

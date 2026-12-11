@@ -826,7 +826,7 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
     if (page_badge != nullptr && page_badge[0] != '\0') {
       shadow_print(it, cx, sub_y, font, kChromeMuted, UiTextAlign::CENTER, page_badge);
     }
-    return sub_y + std::max(btn_r, min_r);
+    return sub_y + btn_r + hit_pad;
   }
 
   const int span_w = std::min(top_span, dp_px(300));
@@ -855,7 +855,7 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
 
   const std::string fit = fit_text_to_width_font(title, title_max_w, font);
   shadow_print(it, cx, cy, font, col_white, UiTextAlign::CENTER, fit.c_str());
-  return cy + std::max(font_hh, std::max(btn_r, min_r));
+  return cy + std::max(font_hh, btn_r + hit_pad);
 }
 
 // ==============================================================================

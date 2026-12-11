@@ -2801,7 +2801,7 @@
     {
       "key": "alarms_summary",
       "domain": "text",
-      "default": "07:00|0|1;08:30|0|2;09:00|0|2",
+      "default": "07:00|0|1;08:30|0|2",
       "options": [],
       "min": null,
       "max": null,

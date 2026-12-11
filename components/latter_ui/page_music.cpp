@@ -1,4 +1,5 @@
 #include "ui_pages.h"
+#include "ui_control_grid.h"
 #include "ui_touch_engine.h"
 
 #include <algorithm>
@@ -894,33 +895,64 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
       return;
     }
 
-    render_page_header(it, ctx.cx, "SPEAKERS", ctx.font_small);
-    const int content_top = ly.hdr_y + dp_px(24);
-    const int content_bot = ly.back_y - dp_px(22);
-    const int vis_rows = std::clamp(ly.list_rows, 3, kMaxListSlots);
-    const int pg = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
-    const int tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC);
-    const bool has_pips = (pg > 1) || (pg < tot);
+    const int pg = std::max(1, rs.slot_page_for(latter_rpc::SlotChannel::MUSIC));
+    const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC));
+    const int grid_top = ui::render_control_grid_header(
+        it, ctx, "SPEAKERS", pg - 1, tot, /*show_pips=*/true);
+    const int grid_bot = ly.back_y - dp_px(24);
+    const int per_pg = std::min(kMaxListSlots, control_tile_grid_per_page());
     const BrowseSlotItem *slots = rs.music_slots();
-    int drawn = 0;
-    for (int r = 0; r < vis_rows; ++r) {
+
+    ui::ControlTileItem tiles[9]{};
+    char sub_bufs[9][20]{};
+    int tile_cnt = 0;
+    for (int r = 0; r < per_pg && tile_cnt < 9; ++r) {
       if (slots[r].name.empty()) continue;
-      char lvl_buf[16] = "";
-      if (slots[r].level >= 0) std::snprintf(lvl_buf, sizeof(lvl_buf), "%d%%", slots[r].level);
-      const bool is_cur = slots[r].active || (!slots[r].id.empty() && slots[r].id == trk.speaker_entity);
-      render_slot_list_row(it, ctx, r, vis_rows, content_top, content_bot,
-                           slots[r].name.c_str(), lvl_buf, is_cur,
-                           /*has_leading_play=*/false, /*enable_long_press=*/false,
-                           /*register_hits=*/true);
-      ++drawn;
+      const bool is_text = slots[r].id.empty() || (slots[r].type == "text");
+      const bool is_cur = !is_text && (slots[r].active || slots[r].id == trk.speaker_entity);
+      const bool is_grouped = (slots[r].type == "speaker_grouped");
+      sub_bufs[tile_cnt][0] = '\0';
+      if (!is_text) {
+        if (slots[r].level >= 0) {
+          std::snprintf(sub_bufs[tile_cnt], 20, is_cur ? "Active • %d%%" : "%d%%",
+                        std::clamp(slots[r].level, 0, 100));
+        } else if (is_cur) {
+          std::snprintf(sub_bufs[tile_cnt], 20, "Active");
+        } else if (is_grouped) {
+          std::snprintf(sub_bufs[tile_cnt], 20, "Grouped");
+        }
+      }
+
+      ui::ControlTileItem &t = tiles[tile_cnt];
+      t.title = slots[r].name.c_str();
+      t.subtitle = (sub_bufs[tile_cnt][0] != '\0') ? sub_bufs[tile_cnt] : nullptr;
+      t.is_text_only = is_text;
+      t.active = is_cur;
+      t.medallion_lit = is_cur || is_grouped;
+      t.is_two_zone = false;
+      t.show_chevron = !is_text;
+      t.has_rail = !is_text && (slots[r].level >= 0);
+      t.rail_pct = std::clamp(slots[r].level, 0, 100);
+      t.accent_c = is_cur ? ctx.theme_primary : (is_grouped ? ctx.theme_secondary : ui::chrome_card_brd_off());
+      t.title_c = is_text ? ctx.col_slate : ctx.col_white;
+      t.subtitle_c = is_cur ? ctx.theme_secondary : ctx.col_slate;
+      t.mdi_icon = is_grouped ? "mdi:speaker-multiple" : "mdi:speaker";
+      t.primary_wid = is_text ? WidgetId::NONE
+                              : static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + r);
+      t.param = static_cast<int16_t>(r);
+      ++tile_cnt;
     }
-    if (drawn == 0) {
-      render_empty_state(it, ctx.cx, (content_top + content_bot) / 2, "No speakers found",
-                         ctx.font_small, ctx.col_slate);
-    }
-    if (has_pips) {
-      render_vertical_page_pips(it, pg > 1, pg < tot, ctx.col_bg, ctx.theme_primary);
-    }
+
+    ui::ControlTileGridSpec gspec{};
+    gspec.page_id = PageId::MUSIC;
+    gspec.cur_page = pg - 1;
+    gspec.total_pages = tot;
+    gspec.grid_top = grid_top;
+    gspec.grid_bot = grid_bot;
+    gspec.items = tiles;
+    gspec.item_count = tile_cnt;
+    gspec.empty_message = "No speakers found";
+    ui::render_control_tile_grid(it, ctx, gspec);
     render_back_button(it, ctx.cx, ctx.font_small, ly.back_y);
     return;
   }
@@ -998,8 +1030,6 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   if (m.view == MusicView::LIBRARY && m.drilldown == MusicDrilldown::NONE) {
-    render_page_header(it, ctx.cx, "LIBRARY", ctx.font_small);
-
     static constexpr int kLibCatCount = 8;
     static constexpr const char *kCatLabels[kLibCatCount] = {
         "Favorites", "Recently Played", "Playlists", "Artists",
@@ -1008,30 +1038,46 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
         "mdi:heart", "mdi:history", "mdi:playlist-music", "mdi:account-music",
         "mdi:album", "mdi:podcast", "mdi:radio-tower", "mdi:book-open-variant"};
 
-    const int per_pg = std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
+    const int per_pg = control_tile_grid_per_page();
     const int total_pages = std::max(1, (kLibCatCount + per_pg - 1) / per_pg);
     const int cat_pg = std::clamp(m.category_page, 1, total_pages);
     m.category_page = cat_pg;
     const int start_i = (cat_pg - 1) * per_pg;
     const int page_cnt = std::min(per_pg, kLibCatCount - start_i);
 
-    const int bounce_y = edge_bounce().offset_px(
-        PageId::MUSIC, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
-    for (int local_i = 0; local_i < page_cnt; ++local_i) {
+    const int grid_top = ui::render_control_grid_header(
+        it, ctx, "LIBRARY", cat_pg - 1, total_pages, /*show_pips=*/true);
+    const int grid_bot = ly.mode_bar_zone_top() - dp_px(10);
+
+    ui::ControlTileItem tiles[9]{};
+    for (int local_i = 0; local_i < page_cnt && local_i < 9; ++local_i) {
       const int cat_idx = start_i + local_i;
-      ui::list_row(it, ctx.cx, ly.peer_list_row_y(local_i) + bounce_y, ly.list_card_w, ly.list_h,
-                   kCatLabels[cat_idx], nullptr,
-                   ui::chrome_card_bg_off(), ui::chrome_card_brd_off(),
-                   ctx.col_white, ctx.col_slate, ctx.font_small,
-                   static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + local_i),
-                   kHitTap | kHitFocusSlot, static_cast<int16_t>(cat_idx),
-                   kCatIcons[cat_idx], ">", ctx.col_slate);
+      ui::ControlTileItem &t = tiles[local_i];
+      t.title = kCatLabels[cat_idx];
+      t.subtitle = nullptr;
+      t.active = false;
+      t.medallion_lit = false;
+      t.is_two_zone = false;
+      t.show_chevron = true;
+      t.accent_c = ctx.theme_primary;
+      t.title_c = ctx.col_white;
+      t.subtitle_c = ctx.col_slate;
+      t.mdi_icon = kCatIcons[cat_idx];
+      t.primary_wid = static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + local_i);
+      t.param = static_cast<int16_t>(cat_idx);
     }
 
-    if (total_pages > 1) {
-      render_vertical_page_pips(it, cat_pg > 1, cat_pg < total_pages, ctx.col_bg, ctx.theme_primary,
-                                ly.mode_bar_zone_top());
-    }
+    ui::ControlTileGridSpec gspec{};
+    gspec.page_id = PageId::MUSIC;
+    gspec.cur_page = cat_pg - 1;
+    gspec.total_pages = total_pages;
+    gspec.grid_top = grid_top;
+    gspec.grid_bot = grid_bot;
+    gspec.items = tiles;
+    gspec.item_count = page_cnt;
+    gspec.empty_message = "Library unavailable";
+    ui::render_control_tile_grid(it, ctx, gspec);
+
     render_music_stadium_mode_bar(it, ctx);
     return;
   }

@@ -291,6 +291,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
   if (sv.empty() &&
       key != PrefKey::WORLD_CLOCKS &&
       key != PrefKey::LOCAL_CLOCK_LABEL &&
+      key != PrefKey::ALARMS_SUMMARY &&
       key != PrefKey::TOOLS_ITEMS &&
       key != PrefKey::GAMES_ITEMS) {
     return false;
@@ -453,10 +454,12 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       return true;
     }
     case PrefKey::ALARMS_SUMMARY: {
-      PersistedAlarmPref parsed[3]{};
-      if (!parse_alarms_summary(sv, parsed)) return false;
-      bool diff = false;
-      for (int i = 0; i < 3; ++i) {
+      PersistedAlarmPref parsed[kMaxAlarms]{};
+      uint8_t parsed_count = 0U;
+      if (!parse_alarms_summary(sv, parsed, parsed_count)) return false;
+      bool diff = (p.alarm_count != parsed_count);
+      if (diff) p.alarm_count = parsed_count;
+      for (uint8_t i = 0; i < parsed_count; ++i) {
         if (p.alarms[i].hour != parsed[i].hour ||
             p.alarms[i].minute != parsed[i].minute ||
             p.alarms[i].enabled != parsed[i].enabled ||
@@ -658,6 +661,7 @@ bool parse_v3_device_prefs_payload(std::string_view payload,
 
   PrefMask changed_mask{};
   auto apply_f = [&](DevicePrefsField df, PrefKey pk) {
+    if (static_cast<size_t>(df) >= n) return;
     if (!(p.dirty_mask & pref_key_bit(pk)).empty()) {
       return;
     }

@@ -186,7 +186,13 @@ inline constexpr int music_browse_page_size_for(
         LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
         LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, LATTER_CORNER_R,
         LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0)) noexcept {
-  (void)view;
+  if (view == latter_core::MusicView::SPEAKERS &&
+      drilldown == latter_core::MusicDrilldown::NONE) {
+    return std::min(kMaxListSlots,
+                    latter_core::area_card_slot_count_for(
+                        ly.w, ly.h, ly.is_round, ly.corner_r,
+                        LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0));
+  }
   if (mode == "bio" || mode == "track_info" ||
       drilldown == latter_core::MusicDrilldown::LIB_LIST ||
       drilldown == latter_core::MusicDrilldown::TRACK_ALBUM ||

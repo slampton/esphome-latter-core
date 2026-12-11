@@ -115,13 +115,11 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                        UiTextAlign::CENTER_LEFT, ampm_buf);
     }
 
-    const int r_idx = (st.alarm_ringing_idx == 3)
-                          ? st.alarm3_recurrence
-                          : ((st.alarm_ringing_idx == 2) ? st.alarm2_recurrence : st.alarm1_recurrence);
+    const int r_idx = static_cast<int>(st.alarm_ringing_recurrence) & 3;
     static constexpr const char *kRecNames[4] = {"Daily", "Weekdays", "Weekends", "Once"};
     const int rec_y = time_y + (kAutoFonts.time / 2) + dp_px(18);
     ui::shadow_print(it, st.cx, rec_y, ctx.font_small, ctx.theme_primary,
-                     UiTextAlign::CENTER, kRecNames[r_idx & 3]);
+                     UiTextAlign::CENTER, kRecNames[r_idx]);
 
     const int dis_y = std::min(ly.back_y - dp_px(24), (SCREEN_H * 78) / 100);
     const int snz_y = std::max(rec_y + cta_h / 2 + dp_px(14), dis_y - cta_h - dp_px(18));

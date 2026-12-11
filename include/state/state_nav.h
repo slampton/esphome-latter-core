@@ -191,6 +191,8 @@ struct NavRuntimeState {
   int home_dock_page = 0;
   int time_subpage = 0;
   int world_clock_page = 0;
+  int timer_page = 0;
+  int alarm_page = 0;
   uint8_t alarm_edit_field = 1;  // 0 = HH focused, 1 = MM focused
   int sky_weather_subpage = 0;
   int area_subpage = 0;

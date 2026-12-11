@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "ui_control_grid.h"
 #include "../../components/latter_ui/weather_sky_internal.h"
 
 namespace latter_test {
@@ -205,13 +206,19 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          wid == WidgetId::REMOTE_MENU_BTN ||
          (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 9) ||
          (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 9) ||
-         (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 8) ||
-         (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 3) ||
-         (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 3) ||
-         (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 3) ||
-         (wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 3) ||
-         (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 4) ||
-         (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 4) ||
+         (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) ||
+         (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 9) ||
+         (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 9) ||
+         (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 9) ||
+         wid == WidgetId::TIMER_ADD_BTN ||
+         wid == WidgetId::TIMER_DELETE_BTN ||
+         (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 9) ||
+         (wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 9) ||
+         wid == WidgetId::ALARM_ADD_BTN ||
+         wid == WidgetId::ALARM_DELETE_BTN ||
+         (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 9) ||
+         (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 9) ||
+         (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + 9) ||
          (wid >= WidgetId::CAL_EVENT_BASE && wid < WidgetId::CAL_EVENT_BASE + 5) ||
          (wid >= WidgetId::CAL_PICKER_SLOT_BASE && wid < WidgetId::CAL_PICKER_SLOT_BASE + 5) ||
          (wid >= WidgetId::CAL_ADD_TITLE_BTN && wid <= WidgetId::CAL_ADD_REPEAT_BTN) ||
@@ -280,12 +287,16 @@ int sibling_family_key(uint16_t wid) noexcept {
   if (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16) return 13;
   if (wid >= WidgetId::MUSIC_ACTION_PLAY_NOW && wid <= WidgetId::MUSIC_ACTION_PLAY_SHUFFLED) return 14;
   if (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16) return 15;
-  if (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 3) return 16;
-  if (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 3) return 17;
-  if (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 8) return 18;
+  if (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 9) return 16;
+  if (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 9) return 22;
+  if (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 9) return 17;
+  if (wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 9) return 23;
+  if (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 9) return 18;
   if (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) return 19;
   if (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8) return 20;
   if (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE && wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8) return 21;
+  if (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 9) return 24;
+  if (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 9) return 25;
   return 0;
 }
 
@@ -612,13 +623,13 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_UP) == nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_DOWN) == nullptr);
 
-    // (b) Multi-page Area Page 2 with 1 switch card: stays top-left anchored (not horizontally centered)
+    // (b) Multi-page Area Page 2 with 1 scene card: stays top-left anchored (not horizontally centered)
     for (size_t i = 0; i < DeviceRuntimeState::kCardSlotsPerPage; ++i) {
       rs.area_entity_slots()[i] = BrowseSlotItem{};
     }
-    rs.area_entity_slots()[0].name = "Desk Lamp";
-    rs.area_entity_slots()[0].id = "switch.desk_lamp";
-    rs.area_entity_slots()[0].type = "switch";
+    rs.area_entity_slots()[0].name = "Movie Night";
+    rs.area_entity_slots()[0].id = "scene.movie_night";
+    rs.area_entity_slots()[0].type = "scene";
     rs.area_entity_slots()[0].active = true;
     rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
     rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
@@ -633,7 +644,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
       LATTER_CHECK(p2_card0->cx() < (SCREEN_W / 2));
     }
 
-    // (c) Single-page sparse Area with 1 switch card: horizontally centered around cx
+    // (c) Single-page sparse Area with 1 scene card: horizontally centered around cx
     rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
     rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
     render_page_full_and_check(fix, PageId::AREA, "PageId::AREA single-page sparse");
@@ -641,6 +652,58 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     LATTER_CHECK(p1_card0 != nullptr);
     LATTER_CHECK(std::abs(p1_card0->cx() - (SCREEN_W / 2)) <= 2);
 
+    // (d) D-113: Switch tile exposes disjoint 2-zone AREA_CARD_TOGGLE + AREA_CARD_TAP, and
+    //     Switch Detail view renders full multi-line name + Power Hub Orb cleanly across all 9 geometries.
+    rs.area_entity_slots()[0].name = "Smart Plug - Left Side Media Cabinet Outlet";
+    rs.area_entity_slots()[0].id = "switch.media_cabinet_left";
+    rs.area_entity_slots()[0].type = "switch";
+    rs.area_entity_slots()[0].active = true;
+    rs.area_entity_slots()[0].level = -1;
+    rs.area_entity_slots()[0].caps = 0U;
+    render_page_full_and_check(fix, PageId::AREA, "PageId::AREA switch 2-zone");
+    const HitRegion *sw_tog = frame_hits().find_by_id(WidgetId::AREA_CARD_TOGGLE);
+    const HitRegion *sw_tap = frame_hits().find_by_id(WidgetId::AREA_CARD_TAP);
+    LATTER_CHECK(sw_tog != nullptr && sw_tap != nullptr);
+    LATTER_CHECK(sw_tog->x1 < sw_tap->x0 || sw_tog->y1 < sw_tap->y0);
+
+    const auto saved_area = rs.area;
+    rs.nav.area_subpage = AreaSubpage::LIGHT_DETAIL;
+    rs.area.light_insp_domain = "switch";
+    rs.area.light_insp_entity_id = "switch.media_cabinet_left";
+    rs.area.light_insp_name = "Smart Plug - Left Side Media Cabinet Outlet";
+    rs.area.light_insp_active = true;
+    rs.area.light_insp_bri_pct = -1;
+    rs.area.light_insp_caps = 0U;
+    render_page_full_and_check(fix, PageId::AREA, "PageId::AREA switch detail");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIGHT_POWER_BTN) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+
+    // (e) D-113: Tier-3 Light Inspector (Color & White tabs) passes all 9-geom invariants with
+    //     [ Color | White ] anchored cleanly at the bottom below LIGHT_BRI_SLIDER and above < Back.
+    rs.area.light_insp_domain = "light";
+    rs.area.light_insp_entity_id = "light.lr_lamp_1";
+    rs.area.light_insp_name = "Lamp 1";
+    rs.area.light_insp_active = true;
+    rs.area.light_insp_bri_pct = 70;
+    rs.area.light_insp_kelvin = 2700;
+    rs.area.light_insp_caps = kLightCapBrightness | kLightCapColorTemp | kLightCapColor | kLightCapModeColor;
+    for (int lmode : {0, 1}) {
+      rs.area.light_insp_mode = lmode;
+      render_page_full_and_check(fix, PageId::AREA,
+                                 (lmode == 0) ? "PageId::AREA light detail Color"
+                                              : "PageId::AREA light detail White");
+      if (layout().size_class != SizeClass::Expanded) {
+        const HitRegion *seg_hit = frame_hits().find_by_id(WidgetId::LIGHT_COLOR_BTN);
+        const HitRegion *bri_hit = frame_hits().find_by_id(WidgetId::LIGHT_BRI_SLIDER);
+        const HitRegion *back_hit = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+        LATTER_CHECK(seg_hit != nullptr && bri_hit != nullptr && back_hit != nullptr);
+        LATTER_CHECK(seg_hit->cy() > bri_hit->cy());
+        LATTER_CHECK(seg_hit->y1 < back_hit->y0);
+      }
+    }
+
+    rs.area = saved_area;
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
     rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = saved_pg;
     rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = saved_tot;
     for (size_t i = 0; i < DeviceRuntimeState::kCardSlotsPerPage; ++i) {
@@ -728,19 +791,20 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
 
     auto is_dev_row_or_pwr = [](uint16_t wid) -> bool {
       return wid == WidgetId::REMOTE_PRIMARY_PWR ||
-             (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 4) ||
-             (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 4);
+             wid == WidgetId::REMOTE_MENU_BTN ||
+             (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 9) ||
+             (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 9);
     };
     auto is_chev_or_mode = [](uint16_t wid) -> bool {
-      return wid == WidgetId::CHEVRON_UP ||
-             wid == WidgetId::CHEVRON_DOWN ||
+      return wid == WidgetId::CHEVRON_LEFT ||
+             wid == WidgetId::CHEVRON_RIGHT ||
              wid == WidgetId::MODE_BAR_LEFT ||
              wid == WidgetId::MODE_BAR_RIGHT ||
              (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots);
     };
 
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
-    const int per_pg = std::clamp(layout().peer_list_rows - 1, 3, 4);
+    const int per_pg = remote_devices_grid_per_page();
     for (int cnt : {3, 5, 8}) {
       rem_cfg.configured_count = cnt;
       rem_cfg.slots_summary.clear();
@@ -1054,7 +1118,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026121001L, "LATTER_CORE_REV must match 2026121001L");
+  static_assert(LATTER_CORE_REV == 2026121002L, "LATTER_CORE_REV must match 2026121002L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -2588,13 +2652,10 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
       LATTER_CHECK(b_hit->y1 < sw_hit->y0 + 2);  // Bottom Area switcher sits cleanly below tiles
     }
 
-    // Select Area TileGrid renders up to cols*rows Area tiles cleanly above < Back
+    // Select Area ControlTileGrid renders up to control_tile_grid_per_page() Area tiles cleanly above < Back (D-114)
     rs.nav.area_subpage = AreaSubpage::PICKER;
-    const int p_cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const int p_rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const int p_cap = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage), p_cols * p_rows);
+    const int p_cap = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),
+                               control_tile_grid_per_page());
     for (int i = 0; i < p_cap; ++i) {
       auto &as = rs.area_list_slots()[i];
       as = BrowseSlotItem{};
@@ -2603,7 +2664,7 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
       as.type = "area";
       as.active = (i == 0);
       as.icon = (i == 0) ? "mdi:garage" : "mdi:sofa";
-      as.subtitle = "71° · 2 on";
+      as.subtitle = "71°";
     }
     fix.fill(0U);
     frame_base_begin();
@@ -3901,6 +3962,122 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
   evict_registered_psram_caches();
 }
 
+void test_d114_control_tile_grid_and_time_overhaul_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+
+  // 1. Time Clock: custom label replaces TIME header, local-only omits Date, tabular :SS zero-jitter across 09->10->21
+  copy_bounded_cstr(prefs.local_clock_label, "Home Studio");
+  prefs.show_utc_clock = false;
+  prefs.world_clocks_spec[0] = '\0';
+  rs.nav.gui_page = PageId::TIME;
+  rs.nav.time_subpage = TimeSubpage::CLOCK;
+  auto measure_main_time_x0 = [&](int sec) -> int {
+    fix.ctx.now.hour = 14;
+    fix.ctx.now.minute = 25;
+    fix.ctx.now.second = static_cast<uint8_t>(sec);
+    render_page_full_and_check(fix, PageId::TIME, "Time Clock tabular seconds");
+    const int y0 = SCREEN_H / 4;
+    const int y1 = (SCREEN_H * 65) / 100;
+    for (int x = 16; x < SCREEN_W / 2; ++x) {
+      for (int y = y0; y < y1; ++y) {
+        if (fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] == 0xFFFFU) {
+          return x;
+        }
+      }
+    }
+    return -1;
+  };
+  const int x_09 = measure_main_time_x0(9);
+  const int x_10 = measure_main_time_x0(10);
+  const int x_21 = measure_main_time_x0(21);
+  LATTER_CHECK(x_09 > 0 && x_09 == x_10 && x_10 == x_21);
+
+  // 2. Dynamic Timers (default 2 + Add Timer tile, 6 timers paginated, idle Delete in detail)
+  rs.nav.time_subpage = TimeSubpage::TIMERS;
+  rs.timers.active_count = 2U;
+  rs.timers.view_slot = 0;
+  rs.nav.timer_page = 0;
+  render_page_full_and_check(fix, PageId::TIME, "Timers 2+Add ControlTileGrid");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_TAB_BASE) != nullptr);
+  if (control_tile_grid_per_page() >= 3) {
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN) != nullptr);
+  }
+  rs.timers.active_count = static_cast<uint8_t>(kMaxTimers);
+  const int t_pages = std::max(1, (kMaxTimers + control_tile_grid_per_page() - 1) / control_tile_grid_per_page());
+  for (int p = 0; p < t_pages; ++p) {
+    rs.nav.timer_page = p;
+    render_page_full_and_check(fix, PageId::TIME, "Timers 6-slot paginated ControlTileGrid");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN) == nullptr);
+  }
+  rs.timers.view_slot = 2;
+  rs.timers.slots[1].running = false;
+  rs.timers.slots[1].paused = false;
+  render_page_full_and_check(fix, PageId::TIME, "Timer Detail Idle with Delete");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_DELETE_BTN) != nullptr);
+
+  // 3. Dynamic Alarms (0 alarms -> Add Alarm hero tile, 6 alarms paginated, editor Delete pill)
+  rs.nav.time_subpage = TimeSubpage::ALARMS;
+  rs.alarms.edit_idx = 0;
+  rs.nav.alarm_page = 0;
+  prefs.alarm_count = 0U;
+  render_page_full_and_check(fix, PageId::TIME, "Alarms 0+Add ControlTileGrid");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN) != nullptr);
+  prefs.alarm_count = kMaxAlarms;
+  const int a_pages = std::max(1, (static_cast<int>(kMaxAlarms) + control_tile_grid_per_page() - 1) / control_tile_grid_per_page());
+  for (int p = 0; p < a_pages; ++p) {
+    rs.nav.alarm_page = p;
+    render_page_full_and_check(fix, PageId::TIME, "Alarms 6-slot paginated ControlTileGrid");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN) == nullptr);
+  }
+  rs.alarms.edit_idx = 1;
+  render_page_full_and_check(fix, PageId::TIME, "Alarm Editor with Repeat+Delete");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_RECUR_BTN) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_DELETE_BTN) != nullptr);
+
+  // 4. Select Area, Home Hub Entry, and Music Library/Speakers on unified ControlTileGrid
+  rs.area_list_slots()[0] = BrowseSlotItem{};
+  rs.area_list_slots()[0].name = "Living Room";
+  rs.area_list_slots()[0].id = "living_room";
+  rs.area_list_slots()[0].type = "area";
+  rs.area_list_slots()[0].active = true;
+  rs.area_list_slots()[0].icon = "mdi:sofa";
+  rs.area_list_slots()[0].subtitle = "71°";
+  rs.area_list_slots()[1] = BrowseSlotItem{};
+  rs.area_list_slots()[1].name = "Kitchen";
+  rs.area_list_slots()[1].id = "kitchen";
+  rs.area_list_slots()[1].type = "area";
+  rs.area_list_slots()[1].icon = "mdi:silverware-fork-knife";
+  rs.area_list_slots()[1].subtitle = "69°";
+  rs.slot_page[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)] = 1;
+  rs.slot_total_pages[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)] = 1;
+  rs.nav.gui_page = PageId::AREA;
+  rs.nav.area_subpage = AreaSubpage::PICKER;
+  render_page_full_and_check(fix, PageId::AREA, "Select Area ControlTileGrid");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::AREA_PICKER_TILE_BASE) != nullptr);
+
+  rs.nav.gui_page = PageId::HOME_HUB;
+  home_hub_tab() = HomeHubTab::ENTRY;
+  render_page_full_and_check(fix, PageId::HOME_HUB, "Home Hub Entry ControlTileGrid");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ENTRY_ACTION_BASE) != nullptr);
+
+  rs.nav.gui_page = PageId::MUSIC;
+  rs.music.view = MusicView::LIBRARY;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  render_page_full_and_check(fix, PageId::MUSIC, "Music Library ControlTileGrid");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIST_SLOT_BASE) != nullptr);
+
+  rs.music.view = MusicView::SPEAKERS;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  render_page_full_and_check(fix, PageId::MUSIC, "Music Speakers ControlTileGrid");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIST_SLOT_BASE) != nullptr);
+}
+
 }  // namespace
 
 void run_ui_rgb565_5geom_tests() {
@@ -3916,6 +4093,7 @@ void run_ui_rgb565_5geom_tests() {
   test_ips_color_compensation_and_bake_lut_d091();
   test_va_8_profiles_stages_rim_aura_and_psram_eviction();
   test_volumetric_weather_sky_engine_d107_9geom();
+  test_d114_control_tile_grid_and_time_overhaul_9geom();
 }
 
 }  // namespace latter_test

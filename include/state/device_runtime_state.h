@@ -300,7 +300,7 @@ inline MultiTimerSlot *timer_slots() {
 }
 
 inline std::string format_timer_slot_label(int slot_idx) {
-  if (slot_idx < 0 || slot_idx >= 3) return "Timer";
+  if (slot_idx < 0 || slot_idx >= kMaxTimers) return "Timer";
   const auto &s = timer_slots()[slot_idx];
   if (!s.name.empty()) return s.name;
   char buf[24];
@@ -312,7 +312,7 @@ inline std::string format_timer_slot_label(int slot_idx) {
 }
 
 inline std::string format_timer_header_upper(int slot_idx) {
-  if (slot_idx < 0 || slot_idx >= 3) return "TIMER";
+  if (slot_idx < 0 || slot_idx >= kMaxTimers) return "TIMER";
   const auto &s = timer_slots()[slot_idx];
   if (!s.name.empty()) {
     std::string up = s.name;

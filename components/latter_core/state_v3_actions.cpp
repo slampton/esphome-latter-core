@@ -637,6 +637,8 @@ bool apply_slots_action(int req_id,
     if (rt.nav.gui_page == PageId::AREA &&
         rt.nav.area_subpage == 2 /* AreaSubpage::LIGHT_DETAIL */ &&
         (rt.area.light_insp_domain == "light" ||
+         rt.area.light_insp_domain == "switch" ||
+         rt.area.light_insp_domain == "input_boolean" ||
          rt.area.light_insp_domain == "cover" ||
          rt.area.light_insp_domain == "fan") &&
         !rt.area.light_insp_entity_id.empty()) {
@@ -662,15 +664,17 @@ bool apply_slots_action(int req_id,
 void sync_multi_timer_globals(bool &out_any_running, bool &out_any_paused,
                               int &out_min_rem_sec, int &out_active_dur_sec,
                               uint32_t &out_min_target_ms, int view_slot) {
-  auto *slots = timer_slots();
-  const int eff_view = (view_slot >= 0) ? view_slot : runtime_state().timers.view_slot;
+  auto &ts = runtime_state().timers;
+  auto *slots = ts.slots;
+  const int cnt = std::clamp<int>(ts.active_count, 1, kMaxTimers);
+  const int eff_view = (view_slot >= 0) ? view_slot : ts.view_slot;
   bool any_run = false;
   bool any_pau = false;
   int min_rem = 0;
   int act_dur = slots[0].duration_sec;
   uint32_t min_t = 0;
 
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < cnt; i++) {
     if (slots[i].running) {
       if (!any_run || slots[i].remaining_sec < min_rem) {
         min_rem = slots[i].remaining_sec;
@@ -687,7 +691,7 @@ void sync_multi_timer_globals(bool &out_any_running, bool &out_any_paused,
     }
   }
   if (!any_run && !any_pau) {
-    int v_idx = (eff_view >= 1 && eff_view <= 3) ? (eff_view - 1) : 0;
+    int v_idx = (eff_view >= 1 && eff_view <= cnt) ? (eff_view - 1) : 0;
     min_rem = slots[v_idx].duration_sec;
     act_dur = slots[v_idx].duration_sec;
   }
@@ -700,10 +704,13 @@ void sync_multi_timer_globals(bool &out_any_running, bool &out_any_paused,
 
 int upsert_voice_timer_slot(const std::string &id_str, const std::string &name_str,
                             int total_sec, int left_sec, bool is_act, uint32_t now_ms) {
-  auto *slots = timer_slots();
+  auto &ts = runtime_state().timers;
+  auto *slots = ts.slots;
+  int cnt = std::clamp<int>(ts.active_count, 1, kMaxTimers);
+  ts.active_count = static_cast<uint8_t>(cnt);
   int target = -1;
 
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < cnt; i++) {
     if (!id_str.empty() && slots[i].id == id_str) { target = i; break; }
     if (!name_str.empty() && !slots[i].name.empty()) {
       std::string a = slots[i].name, b = name_str;
@@ -714,19 +721,33 @@ int upsert_voice_timer_slot(const std::string &id_str, const std::string &name_s
   }
 
   if (target < 0) {
-    if (!slots[0].running && !slots[0].paused) {
-      if (!slots[1].running && !slots[1].paused && !slots[2].running && !slots[2].paused) {
-        slots[2] = slots[1];
-        slots[1] = slots[0];
+    for (int i = 0; i < cnt; ++i) {
+      if (!slots[i].running && !slots[i].paused) {
+        target = i;
+        break;
       }
-      target = 0;
-    } else if (!slots[1].running && !slots[1].paused) {
-      if (!slots[2].running && !slots[2].paused) {
-        slots[2] = slots[1];
+    }
+    if (target < 0) {
+      if (cnt < kMaxTimers) {
+        target = cnt;
+        ts.active_count = static_cast<uint8_t>(cnt + 1);
+      } else {
+        target = kMaxTimers - 1;
       }
-      target = 1;
-    } else {
-      target = 2;
+    } else if (target == 0 && cnt < kMaxTimers) {
+      bool all_idle = true;
+      for (int i = 0; i < cnt; ++i) {
+        if (slots[i].running || slots[i].paused) {
+          all_idle = false;
+          break;
+        }
+      }
+      if (all_idle) {
+        for (int i = cnt; i > 0; --i) {
+          slots[i] = slots[i - 1];
+        }
+        ts.active_count = static_cast<uint8_t>(cnt + 1);
+      }
     }
   }
 

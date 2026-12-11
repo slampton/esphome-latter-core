@@ -354,9 +354,7 @@ struct SystemTakeoverState {
   int display_power_state{0};
   bool alarm_ringing{false};
   int alarm_ringing_idx{0};
-  int alarm1_recurrence{1};
-  int alarm2_recurrence{2};
-  int alarm3_recurrence{2};
+  uint8_t alarm_ringing_recurrence{0};
   bool timer_ringing{false};
   bool find_my_active{false};
   UiStrView va_timer_name{};

@@ -267,7 +267,8 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
                       UiFontView font,
                       UiColor theme_primary, UiColor col_white,
                       UiColor col_slate,
-                      uint16_t left_wid, uint16_t right_wid);
+                      uint16_t left_wid, uint16_t right_wid,
+                      bool row_hit_tier = false);
 
 void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                        const char *label, bool enabled,
@@ -383,12 +384,25 @@ struct ColorWheelGeom {
   int max_r_px{0};
 };
 
+struct LightSegGeom {
+  int cy;
+  int h;
+  int hit_h;
+  constexpr int top_y() const noexcept { return cy - hit_h / 2; }
+};
+
+inline constexpr LightSegGeom area_light_seg_geom() noexcept {
+  const auto ly = layout();
+  const int seg_h = std::max(34, dp_px(38));
+  const int hit_h = std::max(seg_h, ly.min_row_hit_px());
+  const int back_hit_y0 = std::clamp(ly.back_y - dp_px(22), 0, ly.h - 1);
+  const int seg_cy = back_hit_y0 - dp_px(4) - (hit_h + 1) / 2;
+  return LightSegGeom{seg_cy, seg_h, hit_h};
+}
+
 inline constexpr ColorWheelGeom area_color_wheel_geom(bool has_mode_toggle = true,
                                                       bool has_bri_bar = true) noexcept {
   const auto ly = layout();
-  const int top_y = has_mode_toggle ? (ly.sub_hdr_y + dp_px(36)) : (ly.hdr_y + dp_px(26));
-  const int bri_reserve = has_bri_bar ? (std::max(ly.min_hit_px(), dp_px(48)) + dp_px(10)) : 0;
-  const int bot_y = ly.back_y - dp_px(22) - bri_reserve;
   if (ly.size_class == SizeClass::Expanded) {
     // 2-Column Studio view: wheel on left column, sliders/swatches live on right column.
     const int avail_h = std::max(120, (ly.back_y - dp_px(24)) - (ly.hdr_y + dp_px(28)));
@@ -398,8 +412,14 @@ inline constexpr ColorWheelGeom area_color_wheel_geom(bool has_mode_toggle = tru
     const int max_r = std::max(56, std::min(max_r_h, max_r_w));
     return ColorWheelGeom{left_cx, (ly.hdr_y + dp_px(28) + ly.back_y - dp_px(24)) / 2, 132, 58, max_r};
   }
+  const int top_y = ly.hdr_y + ((ly.h < 400) ? dp_px(14) : dp_px(22));
+  const int seg_top = has_mode_toggle ? (area_light_seg_geom().top_y() - dp_px(4))
+                                      : (ly.back_y - dp_px(22));
+  const int bri_h = has_bri_bar ? std::max(ly.min_hit_px(), dp_px(44)) : 0;
+  const int bri_gap = has_bri_bar ? ((ly.h < 490) ? dp_px(4) : dp_px(8)) : 0;
+  const int bot_y = seg_top - (has_bri_bar ? (bri_h + bri_gap) : 0);
   const int cy_w = (top_y + bot_y) / 2;
-  const int max_r_h = std::max(44, (bot_y - top_y) / 2 - dp_px(4));
+  const int max_r_h = std::max(44, (bot_y - top_y) / 2 - dp_px(3));
   const int max_r_w = std::max(44, ly.safe_span(cy_w, dp_px(14)) / 2 - dp_px(4));
   return ColorWheelGeom{SCREEN_CX, cy_w, 132, 58, std::min(max_r_h, max_r_w)};
 }
@@ -507,15 +527,6 @@ void render_analog_chapter_ring(Rgb565Surface &it, int cx, int cy, int r_dial,
 void render_center_arbor_aa(Rgb565Surface &it, int cx, int cy,
                             UiColor outer_col, UiColor cap_col,
                             UiColor jewel_col);
-
-void split_action_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
-                           const char *primary_txt, UiFontView font_pri,
-                           UiColor pri_col,
-                           const char *secondary_txt, UiFontView font_sec,
-                           UiColor sec_col,
-                           bool card_active, UiColor accent_col,
-                           bool action_is_toggle, bool action_on,
-                           uint16_t left_wid, uint16_t right_wid, int16_t param = 0);
 
 struct VolumeControlViewSpec {
   int vol_pct{-1};

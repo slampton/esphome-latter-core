@@ -6,6 +6,7 @@
 #include "touch_dispatch_internal.h"
 #include "ui_touch_engine.h"
 #include "ui_pages.h"
+#include "ui_control_grid.h"
 #include "ui_touch_recognizer.h"
 #include "audio_router.h"
 #include "hal_display_lifecycle.h"
@@ -759,20 +760,27 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
       const int max_k = std::max(min_k + 200, std::clamp(static_cast<int>(rs.area.light_insp_max_kelvin), 1700, 10000));
       if (wid == WidgetId::LIGHT_POWER_BTN && touch_router().allow_tap(now_touch, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         gest.active = false;
-        const bool next_on = !(light_insp_active() && light_insp_bri_pct() > 0);
+        const bool is_binary_insp =
+            (light_insp_domain() == "switch" || light_insp_domain() == "input_boolean") ||
+            (light_insp_domain() == "light" && rs.area.light_insp_caps == 0U && light_insp_bri_pct() < 0);
+        const bool next_on = is_binary_insp
+                                 ? !light_insp_active()
+                                 : !(light_insp_active() && light_insp_bri_pct() > 0);
         rs.area.light_insp_local_edit_ms = (now_touch == 0U) ? 1U : now_touch;
         light_insp_active() = next_on;
-        if (next_on && light_insp_bri_pct() <= 0) {
+        if (!is_binary_insp && next_on && light_insp_bri_pct() <= 0) {
           light_insp_bri_pct() = 50;
         }
         if (BrowseSlotItem *sl = find_area_entity_slot_by_id(rs, light_insp_entity_id())) {
           sl->active = next_on;
-          if (!next_on && sl->level >= 0) sl->level = 0;
-          else if (next_on && sl->level == 0) sl->level = light_insp_bri_pct();
+          if (!is_binary_insp) {
+            if (!next_on && sl->level >= 0) sl->level = 0;
+            else if (next_on && sl->level == 0) sl->level = light_insp_bri_pct();
+          }
         }
         rs.area.target_entity_id = light_insp_entity_id();
         rs.area.target_action = next_on ? "turn_on" : "turn_off";
-        rs.area.target_level = next_on ? light_insp_bri_pct() : 0;
+        rs.area.target_level = is_binary_insp ? (next_on ? 100 : 0) : (next_on ? light_insp_bri_pct() : 0);
         rs.area.target_code.clear();
         rs.area.feedback_timer = now_touch;
         TouchGestureEngine::do_execute_area_action_();
@@ -1335,7 +1343,8 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
         const bool always_vis = (rt_.select_opt(UiSelectId::MUSIC_OVERLAY_STYLE) == "Always Visible");
         const bool mode_bar_visible =
-            (rs.music.view != MusicView::NOW_PLAYING && rs.music.view != MusicView::LYRICS) ||
+            (rs.music.view != MusicView::NOW_PLAYING && rs.music.view != MusicView::LYRICS &&
+             rs.music.view != MusicView::SPEAKERS) ||
             rs.music.hud_active ||
             (rs.music.view == MusicView::NOW_PLAYING && always_vis);
         if (mode_bar_visible && kMusicPeerTabCount > vis_cap && gest.start_y >= ly.mode_bar_zone_top()) {
@@ -1345,23 +1354,35 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           rt_.schedule_disp();
           return true;
         }
+        if (rs.music.view == MusicView::LIBRARY && gest.start_y < ly.mode_bar_zone_top()) {
+          music_scroll_tap_lockout_until_ms() = now_ms + 160U;
+          const int per_pg = control_tile_grid_per_page();
+          const int max_pg = std::max(1, (8 + per_pg - 1) / per_pg);
+          bool changed = false;
+          rs.music.category_page = step_h_pager(
+              std::clamp(rs.music.category_page, 1, max_pg), 1, max_pg, false, PageId::MUSIC, changed);
+          rs.music.hud_timer = now_ms;
+          if (changed) mark_dirty_full();
+          rt_.schedule_disp();
+          return true;
+        }
+        if (rs.music.view == MusicView::SPEAKERS && gest.start_y < ly.back_y - dp_px(20)) {
+          music_scroll_tap_lockout_until_ms() = now_ms + 160U;
+          int &b_page = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
+          const int b_tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC));
+          bool changed = false;
+          const int next_pg = step_h_pager(b_page, 1, b_tot, false, PageId::MUSIC, changed);
+          rs.music.hud_timer = now_ms;
+          if (changed) {
+            b_page = next_pg;
+            last_music_page_req_ms() = now_ms;
+            TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_ms);
+            mark_dirty_full();
+          }
+          rt_.schedule_disp();
+          return true;
+        }
         return false;
-      }
-      if (v_dir != 0 && gest.start_y < ly.mode_bar_zone_top() &&
-          rs.music.view == MusicView::LIBRARY) {
-        music_scroll_tap_lockout_until_ms() = now_ms + 160U;
-        const int peer_per_pg = std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
-        const int max_pg = std::max(1, (8 + peer_per_pg - 1) / peer_per_pg);
-        bool changed = false;
-        rs.music.category_page = step_v_pager(
-            std::clamp(rs.music.category_page, 1, max_pg), 1, max_pg, false, PageId::MUSIC, changed);
-        rs.music.hud_timer = now_ms;
-        rt_.schedule_disp();
-        return true;
-      }
-      if (v_dir != 0 && gest.start_y < ly.mode_bar_zone_top() &&
-          rs.music.view == MusicView::SPEAKERS) {
-        return step_music_slots(false, true);
       }
       return false;
     }
@@ -1565,14 +1586,15 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       return true;
     }
     if (rs.nav.remote_subpage == RemoteSubpage::DEVICES &&
-        v_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
+        h_dir != 0 && gest.start_y < ly.back_y - dp_px(20)) {
       int valid_slots[MAX_REMOTE_SLOTS] = {0};
       const int valid_count = collect_configured_remote_slots(valid_slots);
-      const int per_pg = std::clamp(ly.peer_list_rows - 1, 3, 4);
+      const int per_pg = remote_devices_grid_per_page();
       bool changed = false;
-      remote_control_page() = step_v_pager(
+      remote_control_page() = step_h_pager(
           remote_control_page(), 0, std::max(1, (valid_count + per_pg - 1) / per_pg) - 1,
           false, PageId::REMOTE, changed);
+      if (changed) mark_dirty_full();
       rt_.schedule_disp();
       return true;
     }
@@ -1598,15 +1620,6 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     const int hh_cnt = collect_home_hub_tabs(hh_tabs);
     const bool hh_has_bar = (hh_cnt > 1);
     const int swipe_bot_y = hh_has_bar ? ly.mode_bar_zone_top() : SCREEN_H;
-    if (home_hub_tab() == HomeHubTab::ENTRY && v_dir != 0 && gest.start_y < swipe_bot_y) {
-      const int per_pg = home_hub_entry_per_page(hh_has_bar);
-      bool changed = false;
-      home_hub_entry_page() = step_v_pager(
-          home_hub_entry_page(), 0, std::max(1, (home_hub_state().entry_count + per_pg - 1) / per_pg) - 1,
-          false, PageId::HOME_HUB, changed);
-      rt_.schedule_disp();
-      return true;
-    }
     if (home_hub_tab() == HomeHubTab::INTERCOM &&
         !broadcast_dictation_active(rs) && v_dir != 0 && gest.start_y < swipe_bot_y) {
       std::vector<std::string> phrases;
@@ -1631,6 +1644,19 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       if (gest.start_y < swipe_bot_y) {
         auto &hub = home_hub_state();
+        if (home_hub_tab() == HomeHubTab::ENTRY && hub.entry_count > 0) {
+          const int per_pg = control_tile_grid_per_page();
+          bool changed = false;
+          home_hub_entry_page() = step_h_pager(
+              home_hub_entry_page(), 0, std::max(1, (hub.entry_count + per_pg - 1) / per_pg) - 1,
+              false, PageId::HOME_HUB, changed);
+          if (changed) {
+            ++hub.local_mutation_seq;
+            mark_dirty_full();
+          }
+          rt_.schedule_disp();
+          return true;
+        }
         if (home_hub_tab() == HomeHubTab::THERMOSTAT && hub.thermostat_count > 1) {
           commit_swipe();
           hub.thermostat_idx = step_wrap(std::clamp(hub.thermostat_idx, 0, hub.thermostat_count - 1),
@@ -1748,21 +1774,49 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     return false;
   }
 
-  // 11. Page 10: Time App (World Clock Vertical Paging; canvas swipe never switches tabs — D-112)
+  // 11. Page 10: Time App (Unified Horizontal Paging across Clock/Timers/Alarms — D-114)
   if (rs.nav.gui_page == PageId::TIME) {
     const int sub = std::clamp(rs.nav.time_subpage, 0, 3);
     const bool in_drilldown =
         (sub == TimeSubpage::TIMERS && timer_view_slot() != 0) ||
         (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx != 0);
-    if (!in_drilldown && sub == TimeSubpage::CLOCK && v_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
-      WorldClockEntry wc_entries[kMaxWorldClocks + 1]{};
-      const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
-      const int wc_per_pg = time_world_clock_per_page();
-      bool changed = false;
-      rs.nav.world_clock_page = step_v_pager(
-          rs.nav.world_clock_page, 0, std::max(1, (tot_wc + wc_per_pg - 1) / wc_per_pg) - 1, false, PageId::TIME, changed);
-      rt_.schedule_disp();
-      return true;
+    if (!in_drilldown && h_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
+      if (sub == TimeSubpage::CLOCK) {
+        WorldClockEntry wc_entries[kMaxWorldClocks + 1]{};
+        const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
+        const int wc_per_pg = time_world_clock_per_page();
+        bool changed = false;
+        rs.nav.world_clock_page = step_h_pager(
+            rs.nav.world_clock_page, 0, std::max(1, (tot_wc + wc_per_pg - 1) / wc_per_pg) - 1,
+            false, PageId::TIME, changed);
+        if (changed) mark_dirty_full();
+        rt_.schedule_disp();
+        return true;
+      }
+      if (sub == TimeSubpage::TIMERS) {
+        const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+        const int total_items = t_cnt + ((t_cnt < kMaxTimers) ? 1 : 0);
+        const int per_pg = control_tile_grid_per_page();
+        bool changed = false;
+        rs.nav.timer_page = step_h_pager(
+            rs.nav.timer_page, 0, std::max(1, (total_items + per_pg - 1) / per_pg) - 1,
+            false, PageId::TIME, changed);
+        if (changed) mark_dirty_full();
+        rt_.schedule_disp();
+        return true;
+      }
+      if (sub == TimeSubpage::ALARMS) {
+        const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+        const int total_items = a_cnt + ((a_cnt < kMaxAlarms) ? 1 : 0);
+        const int per_pg = control_tile_grid_per_page();
+        bool changed = false;
+        rs.nav.alarm_page = step_h_pager(
+            rs.nav.alarm_page, 0, std::max(1, (total_items + per_pg - 1) / per_pg) - 1,
+            false, PageId::TIME, changed);
+        if (changed) mark_dirty_full();
+        rt_.schedule_disp();
+        return true;
+      }
     }
     return false;
   }
@@ -2503,9 +2557,10 @@ void TouchGestureEngine::on_input_event(const std::string &action, int delta, ui
         !rs.nav.quick_actions_open &&
         !rs.alarms.ringing && !rs.timers.ringing &&
         !rs.alarms.find_my_active && !rs.alert.active) {
+      const int a_cnt = std::min<int>(persisted_prefs().alarm_count, kMaxAlarms);
       if (rs.nav.gui_page == PageId::TIME &&
           rs.nav.time_subpage == TimeSubpage::ALARMS &&
-          rs.alarms.edit_idx >= 1 && rs.alarms.edit_idx <= 3) {
+          rs.alarms.edit_idx >= 1 && rs.alarms.edit_idx <= a_cnt) {
         auto &ap = persisted_prefs().alarms[rs.alarms.edit_idx - 1];
         if (rs.nav.alarm_edit_field == 0) {
           ap.hour = static_cast<uint8_t>((static_cast<int>(ap.hour) + 24 + (step % 24)) % 24);
@@ -2572,7 +2627,7 @@ void TouchGestureEngine::on_input_event(const std::string &action, int delta, ui
     if (!rs.nav.quick_actions_open &&
         rs.nav.gui_page == PageId::TIME &&
         rs.nav.time_subpage == TimeSubpage::ALARMS &&
-        rs.alarms.edit_idx >= 1 && rs.alarms.edit_idx <= 3) {
+        rs.alarms.edit_idx >= 1 && rs.alarms.edit_idx <= static_cast<int>(kMaxAlarms)) {
       rs.nav.alarm_edit_field = (rs.nav.alarm_edit_field == 0) ? 1 : 0;
       rt_.schedule_disp();
       return;

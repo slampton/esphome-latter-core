@@ -172,9 +172,13 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
   const bool sc_on = rs.showcase.is_active(ctx.now_ms);
   st.alarm_ringing = rs.alarms.ringing || (sc_on && rs.showcase.silent_alarm);
   st.alarm_ringing_idx = rs.alarms.ringing_idx;
-  st.alarm1_recurrence = prefs.alarms[0].recurrence;
-  st.alarm2_recurrence = prefs.alarms[1].recurrence;
-  st.alarm3_recurrence = prefs.alarms[2].recurrence;
+  {
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+    st.alarm_ringing_recurrence =
+        (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= a_cnt)
+            ? prefs.alarms[rs.alarms.ringing_idx - 1].recurrence
+            : 0U;
+  }
   st.timer_ringing = rs.timers.ringing;
   st.find_my_active = rs.alarms.find_my_active || (sc_on && rs.showcase.silent_find_my);
   st.va_timer_name = rs.timers.va_timer_name;
@@ -388,7 +392,7 @@ LightDetailSliderGeom compute_light_detail_slider_geom() noexcept {
 
 void light_detail_slider_dirty_band(bool /*is_kelvin*/, int &out_y0, int &out_y1) noexcept {
   const auto &ly = layout();
-  const int y0 = std::clamp(ly.hdr_y + dp_px(16), 2, std::max(2, SCREEN_H - 4));
+  const int y0 = std::clamp(ly.hdr_y + ((SCREEN_H < 400) ? dp_px(6) : dp_px(10)), 2, std::max(2, SCREEN_H - 4));
   const int y1 = std::clamp(ly.back_y - dp_px(14), y0 + 2, SCREEN_H - 3);
   out_y0 = y0 & ~1;
   out_y1 = std::min(SCREEN_H - 3, y1 | 1);
@@ -448,7 +452,9 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
           for (unsigned char c : ws_ss.sun_state) uh = (uh ^ c) * 16777619U;
         }
         if (prefs.clock_show_alarm) {
-          for (int ai = 0; ai < 3; ++ai) {
+          const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+          uh = (uh ^ static_cast<uint32_t>(a_cnt)) * 16777619U;
+          for (int ai = 0; ai < a_cnt; ++ai) {
             uh = (uh ^ (prefs.alarms[ai].enabled ? 1U : 0U) ^
                   (static_cast<uint32_t>(prefs.alarms[ai].hour) << 1) ^
                   (static_cast<uint32_t>(prefs.alarms[ai].minute) << 6)) * 16777619U;
@@ -567,10 +573,17 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
             is_playing_eff, is_paused_st, has_track_title, ctx.now_ms)) {
       act_mask |= (1U << 1);
     }
-    if (rs.timers.paused || rs.timers.slots[0].paused || rs.timers.slots[1].paused || rs.timers.slots[2].paused) {
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    bool any_t_paused = rs.timers.paused;
+    bool any_t_running = rs.timers.running;
+    for (int i = 0; i < t_cnt; ++i) {
+      if (rs.timers.slots[i].paused) any_t_paused = true;
+      if (rs.timers.slots[i].running) any_t_running = true;
+    }
+    if (any_t_paused) {
       act_mask |= (1U << 2);
     }
-    if (rs.timers.running || rs.timers.slots[0].running || rs.timers.slots[1].running || rs.timers.slots[2].running) {
+    if (any_t_running) {
       act_mask |= (1U << 13);
     }
     if (!rs.stopwatch.running && rs.stopwatch.elapsed_ms > 0U) {
@@ -583,17 +596,19 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     if (rs.alarms.snooze_until > 0) {
       act_mask |= (1U << 3);
     }
+    uint32_t alarm_act_bits = 0U;
     if (rs.alarms.snooze_until == 0 || snoozed_slot >= 1) {
       const int cur_h = ctx.now.is_valid() ? ctx.now.hour : -1;
       const int cur_m = ctx.now.is_valid() ? ctx.now.minute : -1;
       const int cur_dow = ctx.now.is_valid() ? ctx.now.day_of_week : -1;
-      for (int ai = 0; ai < 3; ++ai) {
+      const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+      for (int ai = 0; ai < a_cnt; ++ai) {
         if (rs.alarms.snooze_until > 0 && (ai + 1) == snoozed_slot) continue;
         const auto &ap = prefs.alarms[ai];
         const int mins_u = next_alarm_minutes_until(
             ap.hour, ap.minute, ap.enabled, ap.recurrence, cur_h, cur_m, cur_dow);
-        if (mins_u > 0 && mins_u <= kUpcomingAlarmDeckMinutes) act_mask |= (1U << (6 + ai * 2));
-        if (mins_u > 0 && mins_u <= kUpcomingAlarmPinMinutes) act_mask |= (1U << (7 + ai * 2));
+        if (mins_u > 0 && mins_u <= kUpcomingAlarmDeckMinutes) alarm_act_bits |= (1U << (ai * 2));
+        if (mins_u > 0 && mins_u <= kUpcomingAlarmPinMinutes) alarm_act_bits |= (1U << (ai * 2 + 1));
       }
     }
     if (calendar_state().count > 0 && !calendar_state().summary.empty()) act_mask |= (1U << 4);
@@ -603,6 +618,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       act_mask |= (1U << 5);
     }
     sig ^= (act_mask * 0x27D4EB2FU);
+    sig ^= (alarm_act_bits * 0x9E3779B9U);
     sig ^= (compute_shortcuts_ui_sig() | 1U);
     const uint32_t dock_vis_bits =
         (has_effective_remote_available() ? 1U : 0U) |
@@ -613,7 +629,14 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     sig ^= (static_cast<uint32_t>(rs.nav.pinned_menu_page + 1) * 2654435761U);
   } else if (rs.nav.gui_page == PageId::TIME) {
     uint32_t th = 2166136261U;
-    for (int i = 0; i < 3; ++i) {
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    th = (th ^ static_cast<uint32_t>(a_cnt)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(t_cnt)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(rs.nav.world_clock_page + 1)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(rs.nav.timer_page + 1)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(rs.nav.alarm_page + 1)) * 16777619U;
+    for (int i = 0; i < a_cnt; ++i) {
       th = (th ^ prefs.alarms[i].hour) * 16777619U;
       th = (th ^ prefs.alarms[i].minute) * 16777619U;
       th = (th ^ (prefs.alarms[i].enabled ? 1U : 0U)) * 16777619U;
@@ -635,7 +658,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     th = (th ^ static_cast<uint32_t>(rs.timers.duration_sec)) * 16777619U;
     th = (th ^ static_cast<uint32_t>(rs.timers.remaining_sec)) * 16777619U;
     th = (th ^ ((rs.timers.running ? 1U : 0U) | (rs.timers.paused ? 2U : 0U))) * 16777619U;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < t_cnt; ++i) {
       const auto &ts = rs.timers.slots[i];
       th = (th ^ static_cast<uint32_t>(ts.duration_sec)) * 16777619U;
       th = (th ^ static_cast<uint32_t>(ts.remaining_sec)) * 16777619U;
@@ -1077,8 +1100,12 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
              (rs.alarms.snooze_until - now_ep) <= 86400U;
     }
     if (rs.nav.time_subpage == TimeSubpage::TIMERS) {
-      return rs.timers.running || rs.timers.slots[0].running ||
-             rs.timers.slots[1].running || rs.timers.slots[2].running;
+      if (rs.timers.running) return true;
+      const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+      for (int i = 0; i < t_cnt; ++i) {
+        if (rs.timers.slots[i].running) return true;
+      }
+      return false;
     }
     if (rs.nav.time_subpage == TimeSubpage::STOPWATCH) return rs.stopwatch.running;
     return false;
@@ -1089,9 +1116,11 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
       return true;
     }
     if (is_doorbell_or_intercom_active()) return true;
-    const bool has_live_timer_or_sw =
-        rs.stopwatch.running || rs.timers.running ||
-        rs.timers.slots[0].running || rs.timers.slots[1].running || rs.timers.slots[2].running;
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    bool has_live_timer_or_sw = rs.stopwatch.running || rs.timers.running;
+    for (int i = 0; !has_live_timer_or_sw && i < t_cnt; ++i) {
+      if (rs.timers.slots[i].running) has_live_timer_or_sw = true;
+    }
     if (!has_live_timer_or_sw) {
       s_last_home_live_sec_sig = 0xFFFFFFFFU;
       return false;
@@ -1107,7 +1136,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
       mix_u32(0x10U);
       mix_u32(static_cast<uint32_t>(rs.timers.remaining_sec));
     }
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < t_cnt; ++i) {
       if (rs.timers.slots[i].running) {
         mix_u32(static_cast<uint32_t>(0x20 + i));
         mix_u32(static_cast<uint32_t>(rs.timers.slots[i].remaining_sec));

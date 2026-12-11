@@ -347,7 +347,8 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
                       const char *left_label, const char *right_label, bool right_active,
                       UiFontView font,
                       UiColor theme_primary, UiColor col_white, UiColor col_slate,
-                      uint16_t left_wid, uint16_t right_wid) {
+                      uint16_t left_wid, uint16_t right_wid,
+                      bool row_hit_tier) {
   const auto ly = layout();
   const int eff_total = std::max(120, std::min(ly.max_content_w(), total_w));
   const int eff_h = std::max(32, h);
@@ -381,9 +382,11 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
     }
   }
 
-  const int hit_h = ly.is_round
-      ? std::max(eff_h, std::min(ly.min_hit_px(), std::max(ly.slot5_h, eff_h + dp_px(10))))
-      : std::max(eff_h, ly.min_hit_px());
+  const int hit_h = row_hit_tier
+      ? std::max(eff_h, ly.min_row_hit_px())
+      : (ly.is_round
+             ? std::max(eff_h, std::min(ly.min_hit_px(), std::max(ly.slot5_h, eff_h + dp_px(10))))
+             : std::max(eff_h, ly.min_hit_px()));
   if (left_wid != WidgetId::NONE) {
     frame_hits().add_rect(left_x0, cy - hit_h / 2, seg_w, hit_h, left_wid, kHitTap | kHitFocusSlot, 0);
   }
@@ -571,7 +574,8 @@ void color_swatch_strip(Rgb565Surface &it, int cx, int cy, int max_w,
   const int min_r = std::max(13, dp_px(16));
   const int max_r = std::max(min_r, std::min(dp_px(22), (max_w / std::max(1, n) - dp_px(8)) / 2));
   const int r = std::clamp(dp_px(18), min_r, max_r);
-  const int stride = (n > 1) ? std::max(2 * r + dp_px(10), std::min(dp_px(64), (max_w - 2 * r) / (n - 1))) : 0;
+  const int target_stride = std::max(dp_px(64), min_hit + 2);
+  const int stride = (n > 1) ? std::max(2 * r + dp_px(10), std::min(target_stride, (max_w - 2 * r) / (n - 1))) : 0;
   const int start_x = cx - ((n - 1) * stride) / 2;
   const int hit_pad = std::max(0, (min_hit - 2 * r + 1) / 2);
   const int max_safe_pad = (n > 1) ? std::max(0, (stride - 2 * r - 2) / 2) : hit_pad;
@@ -1694,71 +1698,6 @@ int wrap_text_lines(const std::string &text, int max_w, UiFontView font,
     if (pos < n && clean[pos] == '\n') ++pos;
   }
   return count;
-}
-
-void split_action_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
-                           const char *primary_txt, UiFontView font_pri, UiColor pri_col,
-                           const char *secondary_txt, UiFontView font_sec, UiColor sec_col,
-                           bool card_active, UiColor accent_col,
-                           bool action_is_toggle, bool action_on,
-                           uint16_t left_wid, uint16_t right_wid, int16_t param) {
-  const int x0 = cx - w / 2;
-  const int y0 = cy - h / 2;
-  const int rad = std::min(h / 2, kRadiusCardPx());
-  render_card_box(it, x0, y0, w, h,
-                  card_active ? chrome_card_bg_on() : chrome_card_bg_off(),
-                  card_active ? accent_col : chrome_card_brd_off(),
-                  rad, GlassVariant::Clear, pri_col);
-
-  const int split_w = (w * 70) / 100;
-  const int div_x = x0 + split_w;
-  const int div_pad = std::max(6, h / 5);
-  fast_vline(it, div_x, y0 + div_pad, h - 2 * div_pad, kChromeCardBorder);
-
-  const int text_x = x0 + dp_px(16);
-  const int max_text_w = std::max(dp_px(40), split_w - dp_px(24));
-  const char *safe_pri = (primary_txt != nullptr) ? primary_txt : "";
-  const char *safe_sec = (secondary_txt != nullptr) ? secondary_txt : "";
-  if (safe_sec[0] != '\0') {
-    const int pri_h = std::max(dp_px(16), font_pri.get_height());
-    const int sec_h = std::max(dp_px(12), font_sec.get_height());
-    const int min_sep = (pri_h + sec_h) / 2 + std::max(2, dp_px(3));
-    const int max_half = std::max(dp_px(8), (h - std::max(pri_h, sec_h)) / 2 + dp_px(3));
-    const int half_sep = std::min(max_half, std::max(dp_px(10), (min_sep + 1) / 2));
-    const int dy_pri = std::max(dp_px(8), half_sep - dp_px(1));
-    const int dy_sec = std::max(dp_px(9), half_sep + dp_px(1));
-    const std::string pri_clamped = fit_text_to_width_font(safe_pri, max_text_w, font_pri);
-    const std::string sec_clamped = fit_text_to_width_font(safe_sec, max_text_w, font_sec);
-    fast_print(it, text_x + 1, cy - dy_pri + 1, font_pri, kChromeShadow, UiTextAlign::CENTER_LEFT, pri_clamped.c_str());
-    fast_print(it, text_x, cy - dy_pri, font_pri, pri_col, UiTextAlign::CENTER_LEFT, pri_clamped.c_str());
-    fast_print(it, text_x + 1, cy + dy_sec + 1, font_sec, kChromeShadow, UiTextAlign::CENTER_LEFT, sec_clamped.c_str());
-    fast_print(it, text_x, cy + dy_sec, font_sec, sec_col, UiTextAlign::CENTER_LEFT, sec_clamped.c_str());
-  } else {
-    const std::string pri_clamped = fit_text_to_width_font(safe_pri, max_text_w, font_pri);
-    fast_print(it, text_x + 1, cy + 1, font_pri, kChromeShadow, UiTextAlign::CENTER_LEFT, pri_clamped.c_str());
-    fast_print(it, text_x, cy, font_pri, pri_col, UiTextAlign::CENTER_LEFT, pri_clamped.c_str());
-  }
-
-  const int right_w = w - split_w;
-  const int right_cx = div_x + right_w / 2;
-  if (action_is_toggle) {
-    toggle_switch(it, right_cx, cy, action_on, accent_col);
-  } else {
-    const int btn_r = std::max(12, std::min(h / 2 - 6, dp_px(17)));
-    fast_filled_circle_aa(it, right_cx, cy, btn_r, action_on ? accent_col : kChromeTrack);
-    fast_circle_aa(it, right_cx, cy, static_cast<float>(btn_r),
-                   action_on ? accent_col : kChromeTrackBorder, 1.5f);
-    const int ic_px = std::max(14, (btn_r * 13) / 10);
-    render_mdi_icon(it, action_on ? "mdi:pause" : "mdi:play", right_cx, cy, ic_px,
-                    action_on ? kChromePauseGlyph : kChromePlayGlyph, false);
-  }
-
-  const auto ly = layout();
-  const int eff_stride = std::max(h + dp_px(6), ly.area_card3_stride);
-  const int max_gap_pad = std::max(0, (eff_stride - h - 1) / 2);
-  const int card_pad = std::min(max_gap_pad, std::max(0, (ly.min_hit_px() - h + 1) / 2));
-  frame_hits().add_rect(x0, y0, split_w, h, left_wid, kHitTap | kHitFocusSlot, param, card_pad);
-  frame_hits().add_rect(div_x, y0, right_w, h, right_wid, kHitTap | kHitFocusSlot, param, card_pad);
 }
 
 void render_volume_control_body(Rgb565Surface &it, const UiFrameContext &ctx,

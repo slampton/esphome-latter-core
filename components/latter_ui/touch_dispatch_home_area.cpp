@@ -4,6 +4,7 @@
 // ==============================================================================
 
 #include "touch_dispatch_internal.h"
+#include "ui_control_grid.h"
 #include "ui_pages.h"
 #include "ui_touch_recognizer.h"
 #include "audio_router.h"
@@ -45,7 +46,8 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
   const int s_idx = act.slot_idx;
 
   if (quick_btn_tap) {
-    if (kind == 1 && s_idx >= 0 && s_idx < 3) {
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    if (kind == 1 && s_idx >= 0 && s_idx < t_cnt) {
       auto &s = timer_slots()[s_idx];
       if (s.running) {
         s.running = false;
@@ -75,10 +77,11 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
       audio_session().set_play_intent(MusicPlayIntent::HomeQuickToggle, intent_ts);
       rt.cmd(UiHostCmd::TOGGLE_HA_MUSIC);
     } else if (kind == 4) {
+      const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
       if (s_idx == 0) {
         rs.alarms.snooze_until = 0;
         snoozed_alarm_slot() = 0;
-      } else if (s_idx >= 1 && s_idx <= 3) {
+      } else if (s_idx >= 1 && s_idx <= a_cnt) {
         prefs.alarms[s_idx - 1].enabled = false;
         if (rs.alarms.ringing_idx == s_idx || snoozed_alarm_slot() == s_idx) {
           rs.alarms.snooze_until = 0;
@@ -106,11 +109,12 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
   rs.nav.home_subpage = 0;
   home_dock_page() = 0;
   if (kind == 1) {
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     rs.nav.gui_page = PageId::TIME;
     rs.nav.time_subpage = TimeSubpage::TIMERS;
     rs.alarms.edit_idx = 0;
-    timer_view_slot() = (s_idx >= 0 && s_idx < 3) ? (s_idx + 1) : 0;
+    timer_view_slot() = (s_idx >= 0 && s_idx < t_cnt) ? (s_idx + 1) : 0;
     snap_mode_bar_entry(0, rs.nav.time_subpage);
   } else if (kind == 2) {
 #if LATTER_ROUND_DISPLAY
@@ -139,11 +143,12 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
       rt.cmd(UiHostCmd::FETCH_REMOTE_ART_DEBOUNCED);
     }
   } else if (kind == 4) {
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     rs.nav.gui_page = PageId::TIME;
     rs.nav.time_subpage = TimeSubpage::ALARMS;
     timer_view_slot() = 0;
-    rs.alarms.edit_idx = (s_idx >= 1 && s_idx <= 3) ? s_idx : 0;
+    rs.alarms.edit_idx = (s_idx >= 1 && s_idx <= a_cnt) ? s_idx : 0;
     rs.nav.alarm_edit_field = 1;
     snap_mode_bar_entry(0, rs.nav.time_subpage);
   } else if (kind == 5) {
@@ -183,12 +188,8 @@ void TouchGestureEngine::do_fetch_area_browse_() {
 void TouchGestureEngine::do_fetch_area_list_browse_() {
   const auto &rs = runtime_state();
   const int page = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
-  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
   const int per_pg = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),
-                              std::max(1, cols * rows));
+                              control_tile_grid_per_page());
   latter_core::emit_area_browse_list(rs.area.active_area_id, page, per_pg);
 }
 
@@ -252,9 +253,6 @@ const HomeActivityItem *TouchGestureEngine::resolve_home_activities_(uint32_t no
       now_ms, prefs.is_24h_format,
       rs.stopwatch.running, rs.stopwatch.start_time_ms, rs.stopwatch.elapsed_ms,
       m_play, m_t, m_a, rs.alarms.snooze_until,
-      prefs.alarms[0].hour, prefs.alarms[0].minute, prefs.alarms[0].enabled,
-      prefs.alarms[1].hour, prefs.alarms[1].minute, prefs.alarms[1].enabled,
-      prefs.alarms[2].hour, prefs.alarms[2].minute, prefs.alarms[2].enabled,
       fallback_items, rt.time_hour, rt.time_minute, calendar_state().summary,
       rt.time_day_of_week);
   return fallback_items;
@@ -589,11 +587,12 @@ bool TouchGestureEngine::handle_tap_home_area_(
         auto &sl = rs.area_entity_slots()[idx];
         if (!sl.id.empty() && sl.type != "text") {
           const bool is_card_body = (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + card_cap);
-          const bool can_inspect_light = (sl.type == "light") && ((sl.caps != 0U) || (sl.level >= 0));
+          const bool is_switch = (sl.type == "switch" || sl.type == "input_boolean");
+          const bool can_inspect_light = (sl.type == "light");
           const bool can_inspect_cover = (sl.type == "cover") && ((sl.caps != 0U) || (sl.level >= 0));
           const bool can_inspect_fan = (sl.type == "fan") && ((sl.caps != 0U) || (sl.level >= 0));
           if (is_card_body &&
-              (can_inspect_light || can_inspect_cover || can_inspect_fan || sl.type == "climate")) {
+              (can_inspect_light || is_switch || can_inspect_cover || can_inspect_fan || sl.type == "climate")) {
             light_insp_entity_id() = sl.id;
             light_insp_name() = strip_trailing_paren_state(sl.name);
             light_insp_domain() = sl.type;
@@ -603,6 +602,9 @@ bool TouchGestureEngine::handle_tap_home_area_(
             rs.area.light_insp_local_edit_ms = 0U;
             if (sl.type == "light") {
               (void)sync_light_inspector_from_slot(sl, rs.area, true);
+            } else if (is_switch) {
+              rs.area.light_insp_caps = 0U;
+              light_insp_bri_pct() = -1;
             } else if (sl.type == "climate") {
               const ThermostatZoneItem *ci = find_climate_item_by_id_const(sl.id);
               light_insp_bri_pct() = (ci != nullptr && ci->target_temp > 0)
@@ -808,14 +810,15 @@ bool TouchGestureEngine::handle_tap_home_area_(
     }
   } else if (home_hub_tab() == HomeHubTab::ENTRY && home_hub_state().entry_count > 0) {
     auto &hub = home_hub_state();
-    if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+    if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      const int per_pg = home_hub_entry_per_page(hh_tab_cnt > 1);
+      const int per_pg = control_tile_grid_per_page();
       const int max_pg = std::max(0, (hub.entry_count - 1) / per_pg);
-      hub.entry_page = std::clamp(hub.entry_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
+      hub.entry_page = std::clamp(hub.entry_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
       ++hub.local_mutation_seq;
+      mark_dirty_full();
       rt_.schedule_disp();
-    } else if (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 8 &&
+    } else if (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 9 &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       const int e_idx = (hit != nullptr) ? static_cast<int>(hit->param) : -1;
       if (e_idx >= 0 && e_idx < hub.entry_count) {

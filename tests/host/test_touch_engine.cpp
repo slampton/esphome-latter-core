@@ -231,8 +231,27 @@ void test_time_app_world_clocks_alarms_and_horology() {
   LATTER_CHECK(h24 == 11 && mm == 0 && day_delta == 1);
 
   chg = 0ULL;
+  LATTER_CHECK(format_alarms_summary(p) == "07:00|0|1;08:30|0|2");
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::ALARMS_SUMMARY, "06:47|1|1;08:15|0|2;21:05|1|3", chg, eff));
-  LATTER_CHECK(format_alarms_summary(p) == "06:47|1|1;08:15|0|2;21:05|1|3");
+  LATTER_CHECK(p.alarm_count == 3U && format_alarms_summary(p) == "06:47|1|1;08:15|0|2;21:05|1|3");
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::ALARMS_SUMMARY, "", chg, eff));
+  LATTER_CHECK(p.alarm_count == 0U && format_alarms_summary(p).empty());
+  LATTER_CHECK(set_pref_by_key_str(
+      p, PrefKey::ALARMS_SUMMARY,
+      "06:00|1|1;07:00|0|1;08:00|1|2;09:00|0|0;10:00|1|3;11:00|0|0", chg, eff));
+  LATTER_CHECK(p.alarm_count == 6U &&
+               format_alarms_summary(p) == "06:00|1|1;07:00|0|1;08:00|1|2;09:00|0|0;10:00|1|3;11:00|0|0");
+  LATTER_CHECK(!set_pref_by_key_str(
+      p, PrefKey::ALARMS_SUMMARY,
+      "06:00|1|1;07:00|0|1;08:00|1|2;09:00|0|0;10:00|1|3;11:00|0|0;12:00|0|0", chg, eff));
+  LATTER_CHECK(p.alarm_count == 6U);
+
+  TimerRuntimeState dyn_ts{};
+  LATTER_CHECK(dyn_ts.active_count == 2U);
+  LATTER_CHECK(add_timer_slot(dyn_ts, 420) == 2 && dyn_ts.active_count == 3U && dyn_ts.slots[2].duration_sec == 420);
+  LATTER_CHECK(delete_timer_slot(dyn_ts, 2) && dyn_ts.active_count == 2U);
+  LATTER_CHECK(delete_timer_slot(dyn_ts, 1) && dyn_ts.active_count == 1U);
+  LATTER_CHECK(!delete_timer_slot(dyn_ts, 0) && dyn_ts.active_count == 1U);
 
   StopwatchRuntimeState sw{};
   sw.running = true;
@@ -1682,6 +1701,17 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   LATTER_CHECK(box.frames.size() == 1U);
   LATTER_CHECK(box.frames[0].find("\"action\":\"turn_off\"") != std::string::npos);
 
+  // 2c. D-113: Bottom [ Color | White ] segmented toggle switches Color <-> White cleanly
+  render_area(1660U);
+  if (layout().size_class != SizeClass::Expanded) {
+    const HitRegion *seg_btn = frame_hits().find_by_id(WidgetId::LIGHT_COLOR_BTN);
+    const HitRegion *bri_btn = frame_hits().find_by_id(WidgetId::LIGHT_BRI_SLIDER);
+    LATTER_CHECK(seg_btn != nullptr && bri_btn != nullptr && seg_btn->cy() > bri_btn->cy());
+    eng.on_touch_down(seg_btn->cx(), seg_btn->cy(), 1670U);
+    eng.on_touch_up(1685U);
+    LATTER_CHECK(rs.area.light_insp_mode == 1);
+  }
+
   // 3. Back -> open off light resets inspector instead of leaking first bulb's color/kelvin/brightness
   render_area(1700U);
   const HitRegion *back_hit = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
@@ -1703,6 +1733,54 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   LATTER_CHECK(rs.area.color_hex_param == "#FFAA55");
   LATTER_CHECK(rs.area.light_insp_kelvin == 3500);
   LATTER_CHECK(rs.area.light_insp_bri_pct == 0);
+
+  // 4. D-113: Switch tile 2-zone behavior: medallion (AREA_CARD_TOGGLE) toggles in place,
+  //    body (AREA_CARD_TAP) opens full-name Switch Detail, and LIGHT_POWER_BTN toggles without fake brightness.
+  rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+  rs.area.domain_filter = "switch";
+  const std::string sw_blob =
+      "Smart Plug - Left Side Media Cabinet\x1f" "switch.media_left\x1f" "switch\x1f" "0\x1f" "-1";
+  LATTER_CHECK(apply_slots_action(2, 2, "", "entities", 1, 1, sw_blob, 2100U, true, rs, nullptr));
+  render_area(2150U);
+  const HitRegion *sw_tog = frame_hits().find_by_id_param(WidgetId::AREA_CARD_TOGGLE, 0);
+  const HitRegion *sw_body = frame_hits().find_by_id_param(WidgetId::AREA_CARD_TAP, 0);
+  LATTER_CHECK(sw_tog != nullptr && sw_body != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(sw_tog->cx(), sw_tog->cy(), 2200U);
+  eng.on_touch_up(2230U);
+  while (latter_rpc::has_pending_frames()) {
+    t_drain += 50U;
+    latter_rpc::step_outbox_loop(t_drain);
+  }
+  LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
+  LATTER_CHECK(rs.area_entity_slots()[0].active);
+  LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"action\":\"turn_on\"") != std::string::npos);
+
+  render_area(2300U);
+  sw_body = frame_hits().find_by_id_param(WidgetId::AREA_CARD_TAP, 0);
+  LATTER_CHECK(sw_body != nullptr);
+  eng.on_touch_down(sw_body->cx(), sw_body->cy(), 2350U);
+  eng.on_touch_up(2380U);
+  LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
+  LATTER_CHECK(rs.area.light_insp_domain == "switch");
+  LATTER_CHECK(rs.area.light_insp_active);
+  LATTER_CHECK(rs.area.light_insp_bri_pct == -1);
+
+  render_area(2420U);
+  const HitRegion *sw_pwr = frame_hits().find_by_id(WidgetId::LIGHT_POWER_BTN);
+  LATTER_CHECK(sw_pwr != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(sw_pwr->cx(), sw_pwr->cy(), 2460U);
+  eng.on_touch_up(2490U);
+  while (latter_rpc::has_pending_frames()) {
+    t_drain += 50U;
+    latter_rpc::step_outbox_loop(t_drain);
+  }
+  LATTER_CHECK(!rs.area.light_insp_active);
+  LATTER_CHECK(rs.area.light_insp_bri_pct == -1);
+  LATTER_CHECK(!rs.area_entity_slots()[0].active);
+  LATTER_CHECK(rs.area_entity_slots()[0].level == -1);
+  LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"action\":\"turn_off\"") != std::string::npos);
 
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
 }

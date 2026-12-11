@@ -4,6 +4,7 @@
 // ==============================================================================
 
 #include "touch_dispatch_internal.h"
+#include "ui_control_grid.h"
 #include "ui_pages.h"
 #include "ui_touch_recognizer.h"
 #include "audio_router.h"
@@ -848,13 +849,20 @@ bool TouchGestureEngine::handle_tap_music_(
           return_now_playing_dirty();
         }
       }
-    } else if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+    } else if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      step_peer_chevron();
-    } else if (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots &&
+      const int next_pg = std::clamp(b_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 1, b_tot);
+      m.hud_timer = now_rel;
+      if (next_pg != b_page) {
+        b_page = next_pg;
+        TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_rel);
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
+    } else if (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + 9 &&
                now_rel >= music_scroll_tap_lockout_until_ms() &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      const int spk_cap = std::clamp(layout().peer_list_rows, 4, kMaxListSlots);
+      const int spk_cap = std::min(kMaxListSlots, control_tile_grid_per_page());
       const int si = std::clamp(static_cast<int>(hit->param), 0, spk_cap - 1);
       const auto &sl = rs.music_slots()[si];
       if (!sl.name.empty() && !sl.id.empty() && sl.type != "text") {
@@ -918,15 +926,18 @@ bool TouchGestureEngine::handle_tap_music_(
   if (m.view == MusicView::LIBRARY ||
       (m.view == MusicView::TRACK && m.drilldown == MusicDrilldown::TRACK_ALBUM)) {
     const bool on_cat_root = (m.view == MusicView::LIBRARY) && (m.drilldown == MusicDrilldown::NONE);
-    if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+    if (on_cat_root && (wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       m.hud_timer = now_rel;
-      if (on_cat_root) {
-        const int cat_per_pg = std::clamp(layout().peer_list_rows, 4, kMaxListSlots);
-        const int cat_max_pg = std::max(1, (8 + cat_per_pg - 1) / cat_per_pg);
-        m.category_page = std::clamp(m.category_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 1, cat_max_pg);
-        rt_.schedule_disp();
-      } else if (b_tot > 1) {
+      const int cat_per_pg = control_tile_grid_per_page();
+      const int cat_max_pg = std::max(1, (8 + cat_per_pg - 1) / cat_per_pg);
+      m.category_page = std::clamp(m.category_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 1, cat_max_pg);
+      mark_dirty_full();
+      rt_.schedule_disp();
+    } else if (!on_cat_root && (wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+      m.hud_timer = now_rel;
+      if (b_tot > 1) {
         const int step_d = (wid == WidgetId::CHEVRON_UP) ? -1 : 1;
         const bool wrap_l = (m.drilldown == MusicDrilldown::LIB_LIST) &&
                             (m.selected_category_mode == "artist" || m.selected_category_mode == "album");
@@ -939,7 +950,7 @@ bool TouchGestureEngine::handle_tap_music_(
         }
       }
     } else if (on_cat_root &&
-               wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots &&
+               wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + 9 &&
                now_rel >= music_scroll_tap_lockout_until_ms() &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       const int idx = static_cast<int>(hit->param);

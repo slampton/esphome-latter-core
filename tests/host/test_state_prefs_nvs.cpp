@@ -6,7 +6,7 @@ namespace {
 
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
-  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
+  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 2U);
   LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 92U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 99U);
   LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 44U);
@@ -94,7 +94,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121001") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121002") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -390,7 +390,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   using namespace latter_core;
   reset_runtime_state();
 
-  static_assert(kPersistedPrefsVersion == 1U, "PersistedDevicePrefs clean v3.0.0 NVS version == 1");
+  static_assert(kPersistedPrefsVersion == 2U, "PersistedDevicePrefs D-114 NVS version == 2 (dynamic 0..6 alarms)");
   static_assert(static_cast<size_t>(DevicePrefsField::TOOLS_ITEMS) == 52U);
   static_assert(static_cast<size_t>(DevicePrefsField::GAMES_ITEMS) == 53U);
   static_assert(static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB) == 70U);

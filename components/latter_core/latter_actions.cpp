@@ -708,7 +708,8 @@ bool check_and_emit_timer_alarm_state_impl(uint32_t now_ms, bool force_if_active
   } else {
     int min_run_rem = 0;
     int min_pau_rem = 0;
-    for (int i = 1; i < 3; ++i) {
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    for (int i = 1; i < t_cnt; ++i) {
       const auto &sl = rs.timers.slots[i];
       if (sl.running) {
         const int r = std::max(0, sl.remaining_sec);
@@ -810,7 +811,8 @@ DeviceCommandEffects handle_device_cmd_dismiss_ringing_impl(uint32_t now_ms) {
   auto &prefs = persisted_prefs();
   const bool was_any = (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active);
   if (rs.alarms.ringing) {
-    if (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= 3) {
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+    if (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= a_cnt) {
       auto &ap = prefs.alarms[rs.alarms.ringing_idx - 1];
       if (ap.recurrence == 3) {
         ap.enabled = false;
@@ -836,7 +838,7 @@ DeviceCommandEffects handle_device_cmd_dismiss_ringing_impl(uint32_t now_ms) {
 DeviceCommandEffects handle_device_cmd_cancel_timer_impl(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto *slots = timer_slots();
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < kMaxTimers; ++i) {
     slots[i].running = false;
     slots[i].paused = false;
     slots[i].remaining_sec = slots[i].duration_sec;

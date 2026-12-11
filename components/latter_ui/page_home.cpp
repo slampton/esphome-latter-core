@@ -90,14 +90,16 @@ void store_rendered_activity_snapshot(const HomeActivityItem *items, int count) 
 
 struct HomeActivitiesMemoKey {
   uint32_t sw_tick{0xFFFFFFFFU};
-  std::array<int, 3> t_rem{-1, -1, -1};
-  uint8_t t_flags{0xFFU};
-  std::array<std::string, 3> t_names{};
+  uint8_t t_count{0xFFU};
+  std::array<int, kMaxTimers> t_rem{};
+  uint32_t t_flags{0xFFFFFFFFU};
+  std::array<std::string, kMaxTimers> t_names{};
   bool is_24h{false}, music_on{false}, music_cleared{false}, music_vis{false};
   std::string m_title{}, m_artist{};
   uint32_t snooze{0xFFFFFFFFU};
   int snooze_slot{-99};
-  std::array<uint8_t, 3> a_h{0, 0, 0}, a_m{0, 0, 0}, a_rec{0xFFU, 0xFFU, 0xFFU};
+  uint8_t a_count{0xFFU};
+  std::array<uint8_t, kMaxAlarms> a_h{}, a_m{}, a_rec{};
   uint8_t a_en{0xFFU};
   int cur_h{-2}, cur_m{-2}, cur_dow{-2};
   uint8_t src_mask{0xFFU};
@@ -361,9 +363,6 @@ int collect_home_activities(
     bool stopwatch_running, uint32_t stopwatch_start_time, uint32_t stopwatch_elapsed_ms,
     bool music_playing, const std::string &music_title, const std::string &music_artist,
     uint32_t alarm_snooze_until,
-    int alarm1_h, int alarm1_m, bool alarm1_en,
-    int alarm2_h, int alarm2_m, bool alarm2_en,
-    int alarm3_h, int alarm3_m, bool alarm3_en,
     HomeActivityItem out_items[kMaxHomeActivity],
     int cur_hour, int cur_min,
     const std::string &calendar_agenda_raw,
@@ -384,13 +383,21 @@ int collect_home_activities(
   }
 
   auto *t_slots = timer_slots();
-  int run_order[3] = {0, 1, 2};
-  if (t_slots[run_order[1]].remaining_sec < t_slots[run_order[0]].remaining_sec) std::swap(run_order[0], run_order[1]);
-  if (t_slots[run_order[2]].remaining_sec < t_slots[run_order[1]].remaining_sec) std::swap(run_order[1], run_order[2]);
-  if (t_slots[run_order[1]].remaining_sec < t_slots[run_order[0]].remaining_sec) std::swap(run_order[0], run_order[1]);
-  for (int k = 0; k < 3 && count < kMaxHomeActivity; ++k) {
+  const int t_cnt = std::clamp<int>(runtime_state().timers.active_count, 1, kMaxTimers);
+  int run_order[kMaxTimers]{};
+  int n_run = 0;
+  for (int i = 0; i < t_cnt; ++i) {
+    if (t_slots[i].running) run_order[n_run++] = i;
+  }
+  for (int a = 0; a < n_run - 1; ++a) {
+    for (int b = a + 1; b < n_run; ++b) {
+      if (t_slots[run_order[b]].remaining_sec < t_slots[run_order[a]].remaining_sec) {
+        std::swap(run_order[a], run_order[b]);
+      }
+    }
+  }
+  for (int k = 0; k < n_run && count < kMaxHomeActivity; ++k) {
     const int i = run_order[k];
-    if (!t_slots[i].running) continue;
     const auto &s = t_slots[i];
     const std::string t_name = s.name.empty() ? ("Timer " + std::to_string(i + 1)) : s.name;
     char buf[64];
@@ -414,23 +421,22 @@ int collect_home_activities(
   }
 
   struct PendingAlarmEntry { int slot_1based = 0, mins_until = -1; std::string label{}; };
-  PendingAlarmEntry pend_alarms[3]{};
+  PendingAlarmEntry pend_alarms[kMaxAlarms]{};
   int n_pend_alarms = 0;
   const int eff_snoozed = (alarm_snooze_until > 0) ? ((snoozed_slot >= 0) ? snoozed_slot : snoozed_alarm_slot()) : -1;
   if (alarm_snooze_until == 0 || eff_snoozed >= 1) {
     const auto &prefs = persisted_prefs();
-    const int a_hrs[3] = {alarm1_h, alarm2_h, alarm3_h}, a_mns[3] = {alarm1_m, alarm2_m, alarm3_m};
-    const bool a_ens[3] = {alarm1_en, alarm2_en, alarm3_en};
-    for (int i = 0; i < 3; ++i) {
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+    for (int i = 0; i < a_cnt; ++i) {
       if (alarm_snooze_until > 0 && (i + 1) == eff_snoozed) continue;
-      if (!a_ens[i] || a_hrs[i] < 0 || a_hrs[i] > 23 || a_mns[i] < 0 || a_mns[i] > 59) continue;
+      const auto &ap = prefs.alarms[i];
+      if (!ap.enabled || ap.hour > 23 || ap.minute > 59) continue;
       char t_buf[16], ap_buf[8] = "", buf[48];
-      format_time_hhmm(a_hrs[i], a_mns[i], is_24h_format, t_buf, sizeof(t_buf), ap_buf);
+      format_time_hhmm(ap.hour, ap.minute, is_24h_format, t_buf, sizeof(t_buf), ap_buf);
       if (!is_24h_format && ap_buf[0] != '\0') std::snprintf(buf, sizeof(buf), "Alarm • %s %s", t_buf, ap_buf);
       else std::snprintf(buf, sizeof(buf), "Alarm • %s", t_buf);
       const int mins_u = next_alarm_minutes_until(
-          static_cast<uint8_t>(a_hrs[i]), static_cast<uint8_t>(a_mns[i]), true,
-          prefs.alarms[i].recurrence, cur_hour, cur_min, cur_day_of_week);
+          ap.hour, ap.minute, true, ap.recurrence, cur_hour, cur_min, cur_day_of_week);
       pend_alarms[n_pend_alarms++] = {i + 1, mins_u, std::string(buf)};
     }
     for (int a = 0; a < n_pend_alarms - 1; ++a) {
@@ -469,7 +475,7 @@ int collect_home_activities(
     }
   }
 
-  for (int i = 0; i < 3 && count < kMaxHomeActivity; ++i) {
+  for (int i = 0; i < t_cnt && count < kMaxHomeActivity; ++i) {
     if (!t_slots[i].running && t_slots[i].paused) {
       const auto &s = t_slots[i];
       const std::string t_name = s.name.empty() ? ("Timer " + std::to_string(i + 1)) : s.name;
@@ -539,17 +545,23 @@ const HomeActivityItem *collect_home_activities_cached(
   HomeActivitiesMemoKey cur_key{};
   cur_key.sw_tick = rs.stopwatch.running ? ((now_ms - rs.stopwatch.start_time_ms) / 100U)
                                          : (rs.stopwatch.elapsed_ms / 100U);
-  cur_key.t_flags = static_cast<uint8_t>(
-      (ts_chk[0].running ? 1U : 0U) | (ts_chk[0].paused ? 2U : 0U) |
-      (ts_chk[1].running ? 4U : 0U) | (ts_chk[1].paused ? 8U : 0U) |
-      (ts_chk[2].running ? 16U : 0U) | (ts_chk[2].paused ? 32U : 0U) |
-      (rs.stopwatch.running ? 64U : 0U));
-  for (size_t i = 0; i < 3; ++i) {
+  const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+  const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+  cur_key.t_count = static_cast<uint8_t>(t_cnt);
+  cur_key.a_count = static_cast<uint8_t>(a_cnt);
+  cur_key.t_flags = rs.stopwatch.running ? (1U << 16) : 0U;
+  for (int i = 0; i < t_cnt; ++i) {
+    if (ts_chk[i].running) cur_key.t_flags |= (1U << (i * 2));
+    if (ts_chk[i].paused) cur_key.t_flags |= (1U << (i * 2 + 1));
     cur_key.t_rem[i] = ts_chk[i].remaining_sec;
     cur_key.t_names[i] = ts_chk[i].name;
+  }
+  cur_key.a_en = 0U;
+  for (int i = 0; i < a_cnt; ++i) {
     cur_key.a_h[i] = prefs.alarms[i].hour;
     cur_key.a_m[i] = prefs.alarms[i].minute;
     cur_key.a_rec[i] = prefs.alarms[i].recurrence;
+    if (prefs.alarms[i].enabled) cur_key.a_en |= static_cast<uint8_t>(1U << i);
   }
   cur_key.is_24h = is_24h;
   cur_key.music_on = music_playing;
@@ -561,9 +573,6 @@ const HomeActivityItem *collect_home_activities_cached(
   cur_key.m_artist = music_artist;
   cur_key.snooze = rs.alarms.snooze_until;
   cur_key.snooze_slot = (rs.alarms.snooze_until > 0) ? snoozed_alarm_slot() : -1;
-  cur_key.a_en = static_cast<uint8_t>((prefs.alarms[0].enabled ? 1U : 0U) |
-                                      (prefs.alarms[1].enabled ? 2U : 0U) |
-                                      (prefs.alarms[2].enabled ? 4U : 0U));
   cur_key.cur_h = ctx.now.is_valid() ? ctx.now.hour : -1;
   cur_key.cur_m = ctx.now.is_valid() ? ctx.now.minute : -1;
   cur_key.cur_dow = ctx.now.is_valid() ? ctx.now.day_of_week : -1;
@@ -576,9 +585,6 @@ const HomeActivityItem *collect_home_activities_cached(
     s_memo_count = collect_home_activities(
         now_ms, is_24h, rs.stopwatch.running, rs.stopwatch.start_time_ms, rs.stopwatch.elapsed_ms,
         music_playing, music_title, music_artist, rs.alarms.snooze_until,
-        prefs.alarms[0].hour, prefs.alarms[0].minute, prefs.alarms[0].enabled,
-        prefs.alarms[1].hour, prefs.alarms[1].minute, prefs.alarms[1].enabled,
-        prefs.alarms[2].hour, prefs.alarms[2].minute, prefs.alarms[2].enabled,
         s_memo_items, cur_key.cur_h, cur_key.cur_m, cs.summary, cur_key.cur_dow, cur_key.snooze_slot);
     cur_key.music_cleared = music_queue_cleared();
     s_memo_key = std::move(cur_key);

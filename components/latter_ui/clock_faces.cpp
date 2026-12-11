@@ -128,7 +128,8 @@ ClockComplicationData collect_complications(const UiFrameContext &ctx,
     const int cur_dow = ctx.now.is_valid() ? ctx.now.day_of_week : -1;
     int best_mins = 100000;
     int best_idx = -1;
-    for (int i = 0; i < 3; ++i) {
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+    for (int i = 0; i < a_cnt; ++i) {
       const auto &a = prefs.alarms[i];
       if (!a.enabled) continue;
       if (cur_h >= 0) {

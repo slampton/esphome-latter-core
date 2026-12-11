@@ -29,7 +29,7 @@ namespace WidgetId {
   static constexpr uint16_t MODE_BAR_LEFT      = 17;
   static constexpr uint16_t MODE_BAR_RIGHT     = 18;
 
-  static constexpr uint16_t LIST_SLOT_BASE     = 20;   // 20..27 (param = item index; up to 8 dynamic rows)
+  static constexpr uint16_t LIST_SLOT_BASE     = 20;   // 20..28 (param = item index; up to 9 dynamic slots/tiles)
   static constexpr uint16_t DOCK_SLOT_BASE     = 40;   // 40..45 (param = dock index; up to 6 dynamic slots)
   static constexpr uint16_t MODE_BAR_SLOT_BASE = 80;   // 80..85 (param = mode global index; up to 6 dynamic slots)
 
@@ -86,8 +86,8 @@ namespace WidgetId {
 
   // Universal Remote (Page 7)
   static constexpr uint16_t REMOTE_PRIMARY_PWR = 200;
-  static constexpr uint16_t REMOTE_SLOT_CARD   = 210;  // + row (0..3), param = slot_idx
-  static constexpr uint16_t REMOTE_SEC_PWR     = 220;  // + row (0..3), param = slot_idx
+  static constexpr uint16_t REMOTE_SLOT_CARD   = 210;  // 210..218 (+ tile idx 0..8, param = slot_idx)
+  static constexpr uint16_t REMOTE_SEC_PWR     = 220;  // 220..228 (+ tile idx 0..8, param = slot_idx)
   static constexpr uint16_t REMOTE_SLOT_PILL   = 230;
   static constexpr uint16_t REMOTE_DPAD_UP     = 231;
   static constexpr uint16_t REMOTE_DPAD_DOWN   = 232;
@@ -141,7 +141,7 @@ namespace WidgetId {
   static constexpr uint16_t THERMOSTAT_PREV_BTN = 648;
   static constexpr uint16_t THERMOSTAT_NEXT_BTN = 649;
   static constexpr uint16_t LIGHT_SWATCH_BASE   = 650;  // 650..653 (4 preset swatches)
-  static constexpr uint16_t ENTRY_ACTION_BASE   = 655;  // 655..662 (visible slot 0..7, param = global entry idx)
+  static constexpr uint16_t ENTRY_ACTION_BASE   = 655;  // 655..663 (visible slot 0..8, param = global entry idx)
   static constexpr uint16_t ALARM_MODE_BASE     = 665;  // 665..669 (0=disarm..4=arm_vacation)
   static constexpr uint16_t VACUUM_ACTION_BASE  = 670;  // 670..675 (0=start..5=locate)
   static constexpr uint16_t VACUUM_PREV_BTN     = 676;
@@ -151,20 +151,20 @@ namespace WidgetId {
   static constexpr uint16_t HOME_HUB_MORE_CAT_BASE = 702; // 702..709 (overflow Home Hub TileGrid)
 
   // Tools, Time & Home Hub Comms (Page 8 / Page 9 / Page 10)
-  static constexpr uint16_t TIMER_TAB_BASE      = 710;  // 710..712 (param = slot 0..2)
-  static constexpr uint16_t TIMER_PRESET_BASE   = 715;  // 715..718 (param = minutes/seconds)
   static constexpr uint16_t TIMER_PRIMARY_BTN   = 720;
   static constexpr uint16_t TIMER_RESET_BTN     = 721;
   static constexpr uint16_t TIMER_PLUS_1M_BTN   = 722;
+  static constexpr uint16_t TIMER_ADD_BTN       = 723;
+  static constexpr uint16_t TIMER_DELETE_BTN    = 724;
   static constexpr uint16_t SW_PRIMARY_BTN      = 725;
   static constexpr uint16_t SW_RESET_BTN        = 726;
   static constexpr uint16_t SW_LAP_BTN          = 728;
-  static constexpr uint16_t ALARM_CARD_BASE     = 730;  // 730..732 (param = alarm 0..2)
-  static constexpr uint16_t ALARM_TOGGLE_BASE   = 735;  // 735..737 (param = alarm 0..2)
   static constexpr uint16_t ALARM_RECUR_BTN     = 740;
+  static constexpr uint16_t ALARM_DELETE_BTN    = 741;
   static constexpr uint16_t ALARM_HH_BTN        = 742;
   static constexpr uint16_t ALARM_MM_BTN        = 743;
   static constexpr uint16_t ALARM_SNOOZE_CANCEL = 744;
+  static constexpr uint16_t ALARM_ADD_BTN       = 745;
   static constexpr uint16_t CALC_KEY_BASE       = 750;  // 750..769 (param = key code)
   static constexpr uint16_t DICE_ROLL_BTN       = 770;
   static constexpr uint16_t COIN_FLIP_BTN       = 775;
@@ -256,6 +256,12 @@ namespace WidgetId {
   static constexpr uint16_t PINNED_CARD_BASE           = 1040; // 1040..1055 (16 slots; param = global pinned item idx)
   static constexpr uint16_t TOOLS_CARD_BASE            = 1060; // 1060..1075 (16 slots; param = tool subpage)
   static constexpr uint16_t SYSTEM_CARD_BASE           = 1090; // 1090..1105 (16 slots; param = system menu item idx 0..7)
+
+  // Dynamic Multi-Timer & Multi-Alarm Control Tile Grids (up to 9 visible tiles per page — D-114)
+  static constexpr uint16_t TIMER_TAB_BASE             = 1130; // 1130..1138 (param = timer slot 0..5)
+  static constexpr uint16_t TIMER_PRESET_BASE          = 1140; // 1140..1148 (param = timer slot 0..5 or preset sec)
+  static constexpr uint16_t ALARM_CARD_BASE            = 1150; // 1150..1158 (param = alarm slot 0..5)
+  static constexpr uint16_t ALARM_TOGGLE_BASE          = 1160; // 1160..1168 (param = alarm slot 0..5)
 }  // namespace WidgetId
 
 inline constexpr int kMaxMusicLyricHitSlots = 16;

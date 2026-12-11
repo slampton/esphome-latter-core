@@ -4,6 +4,7 @@
 // ==============================================================================
 
 #include "touch_dispatch_internal.h"
+#include "ui_control_grid.h"
 #include "ui_pages.h"
 #include "ui_touch_recognizer.h"
 #include "latter_actions.h"
@@ -252,11 +253,29 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
         rt.schedule_disp();
         return true;
       }
-      const int s_idx = std::clamp(view_idx - 1, 0, 2);
+      const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+      const int s_idx = std::clamp(view_idx - 1, 0, t_cnt - 1);
       auto &s = timer_slots()[s_idx];
       if (wid == WidgetId::TIMER_PRIMARY_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         gest.active = false;
         toggle_timer_slot_run(s, now_ms, rt);
+        return true;
+      }
+      if (wid == WidgetId::TIMER_DELETE_BTN && !s.running && !s.paused && t_cnt > 1 &&
+          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        if (delete_timer_slot(rs.timers, s_idx)) {
+          const int next_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+          const int total_items = next_cnt + ((next_cnt < kMaxTimers) ? 1 : 0);
+          const int per_pg = control_tile_grid_per_page();
+          const int max_pg = std::max(0, (total_items - 1) / per_pg);
+          rs.nav.timer_page = std::clamp(rs.nav.timer_page, 0, max_pg);
+          sync_multi_timer_state();
+          latter_core::check_and_emit_timer_alarm_state(now_ms);
+          rt.apply_power_policy();
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
         return true;
       }
       if (wid >= WidgetId::STEPPER_BASE && wid < WidgetId::STEPPER_BASE + 4) {
@@ -325,7 +344,14 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
         rt.schedule_disp();
         return true;
       }
-      const int a_idx = std::clamp(rs.alarms.edit_idx - 1, 0, 2);
+      const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+      if (a_cnt <= 0) {
+        rs.alarms.edit_idx = 0;
+        mark_dirty_full();
+        rt.schedule_disp();
+        return true;
+      }
+      const int a_idx = std::clamp(rs.alarms.edit_idx - 1, 0, a_cnt - 1);
       auto &ap = prefs.alarms[a_idx];
       if (wid >= WidgetId::STEPPER_BASE && wid < WidgetId::STEPPER_BASE + 4) {
         gest.active = false;
@@ -347,6 +373,32 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
         gest.active = false;
         ap.recurrence = static_cast<uint8_t>((ap.recurrence + 1) % 4);
         latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::ALARM_DELETE_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        for (int i = a_idx; i + 1 < a_cnt; ++i) {
+          prefs.alarms[i] = prefs.alarms[i + 1];
+        }
+        prefs.alarms[a_cnt - 1] = PersistedAlarmPref{8, 0, false, 0};
+        prefs.alarm_count = static_cast<uint8_t>(a_cnt - 1);
+        const int deleted_1based = a_idx + 1;
+        if (rs.alarms.ringing_idx == deleted_1based) rs.alarms.ringing_idx = 0;
+        else if (rs.alarms.ringing_idx > deleted_1based) --rs.alarms.ringing_idx;
+        if (snoozed_alarm_slot() == deleted_1based) {
+          rs.alarms.snooze_until = 0;
+          snoozed_alarm_slot() = 0;
+        } else if (snoozed_alarm_slot() > deleted_1based) {
+          --snoozed_alarm_slot();
+        }
+        rs.alarms.edit_idx = 0;
+        const int total_items = static_cast<int>(prefs.alarm_count) + ((prefs.alarm_count < kMaxAlarms) ? 1 : 0);
+        const int per_pg = control_tile_grid_per_page();
+        const int max_pg = std::max(0, (total_items - 1) / per_pg);
+        rs.nav.alarm_page = std::clamp(rs.nav.alarm_page, 0, max_pg);
+        latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+        mark_dirty_full();
         rt.schedule_disp();
       }
       return true;
@@ -468,36 +520,77 @@ bool TouchGestureEngine::handle_tap_time_cal_(
       return true;
     }
     if (sub == TimeSubpage::CLOCK) {
-      if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
         WorldClockEntry wc_entries[kMaxWorldClocks + 1]{};
         const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
         const int per_pg = time_world_clock_per_page();
         const int max_pg = std::max(0, (tot_wc - 1) / per_pg);
         rs.nav.world_clock_page = std::clamp(
-            rs.nav.world_clock_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
+            rs.nav.world_clock_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
+        mark_dirty_full();
         rt_.schedule_disp();
       }
     } else if (sub == TimeSubpage::TIMERS && timer_view_slot() == 0) {
-      if (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 3 &&
-          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        timer_view_slot() = std::clamp(static_cast<int>(hit->param), 0, 2) + 1;
+      const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int total_items = t_cnt + ((t_cnt < kMaxTimers) ? 1 : 0);
+        const int per_pg = control_tile_grid_per_page();
+        const int max_pg = std::max(0, (total_items - 1) / per_pg);
+        rs.nav.timer_page = std::clamp(
+            rs.nav.timer_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
         mark_dirty_full();
         rt_.schedule_disp();
-      } else if (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 3 &&
+      } else if (wid == WidgetId::TIMER_ADD_BTN &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int idx = std::clamp(static_cast<int>(hit->param), 0, 2);
+        const int new_idx = add_timer_slot(rs.timers, 300);
+        if (new_idx >= 0) {
+          rs.nav.timer_page = new_idx / control_tile_grid_per_page();
+          timer_view_slot() = new_idx + 1;
+          sync_multi_timer_state();
+          mark_dirty_full();
+          rt_.schedule_disp();
+        }
+      } else if (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 9 &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        timer_view_slot() = std::clamp(static_cast<int>(hit->param), 0, t_cnt - 1) + 1;
+        mark_dirty_full();
+        rt_.schedule_disp();
+      } else if (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 9 &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int idx = std::clamp(static_cast<int>(hit->param), 0, t_cnt - 1);
         toggle_timer_slot_run(timer_slots()[idx], now_rel, rt_);
       }
     } else if (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx == 0) {
+      const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
       if (wid == WidgetId::ALARM_SNOOZE_CANCEL &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         rs.alarms.snooze_until = 0;
         snoozed_alarm_slot() = 0;
         rt_.schedule_disp();
-      } else if (wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 3 &&
+      } else if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int total_items = a_cnt + ((a_cnt < kMaxAlarms) ? 1 : 0);
+        const int per_pg = control_tile_grid_per_page();
+        const int max_pg = std::max(0, (total_items - 1) / per_pg);
+        rs.nav.alarm_page = std::clamp(
+            rs.nav.alarm_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
+        mark_dirty_full();
+        rt_.schedule_disp();
+      } else if (wid == WidgetId::ALARM_ADD_BTN && a_cnt < kMaxAlarms &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int a_idx = std::clamp(static_cast<int>(hit->param), 0, 2);
+        prefs.alarms[a_cnt] = PersistedAlarmPref{8, 0, true, 0};
+        prefs.alarm_count = static_cast<uint8_t>(a_cnt + 1);
+        rs.nav.alarm_page = a_cnt / control_tile_grid_per_page();
+        rs.alarms.edit_idx = a_cnt + 1;
+        rs.nav.alarm_edit_field = 1;
+        latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+        mark_dirty_full();
+        rt_.schedule_disp();
+      } else if (a_cnt > 0 && wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 9 &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int a_idx = std::clamp(static_cast<int>(hit->param), 0, a_cnt - 1);
         prefs.alarms[a_idx].enabled = !prefs.alarms[a_idx].enabled;
         if (!prefs.alarms[a_idx].enabled &&
             (rs.alarms.ringing_idx == a_idx + 1 || snoozed_alarm_slot() == a_idx + 1)) {
@@ -506,9 +599,9 @@ bool TouchGestureEngine::handle_tap_time_cal_(
         }
         latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
         rt_.schedule_disp();
-      } else if (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 3 &&
+      } else if (a_cnt > 0 && wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 9 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int a_idx = std::clamp(static_cast<int>(hit->param), 0, 2);
+        const int a_idx = std::clamp(static_cast<int>(hit->param), 0, a_cnt - 1);
         rs.alarms.edit_idx = a_idx + 1;
         rs.nav.alarm_edit_field = 1;
         mark_dirty_full();

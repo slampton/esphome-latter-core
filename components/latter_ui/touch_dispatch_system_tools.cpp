@@ -4,6 +4,7 @@
 // ==============================================================================
 
 #include "touch_dispatch_internal.h"
+#include "ui_control_grid.h"
 #include "ui_pages.h"
 #include "ui_touch_recognizer.h"
 #include "hal_display_lifecycle.h"
@@ -895,7 +896,17 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         schedule_remote_feedback_band(rt_);
       }
     } else if (rs.nav.remote_subpage == RemoteSubpage::DEVICES) {
-      if (wid == WidgetId::REMOTE_PRIMARY_PWR &&
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        int valid_slots[MAX_REMOTE_SLOTS] = {0};
+        const int valid_count = collect_configured_remote_slots(valid_slots);
+        const int per_pg = remote_devices_grid_per_page();
+        const int max_pg = std::max(0, (valid_count - 1) / per_pg);
+        remote_control_page() = std::clamp(
+            remote_control_page() + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
+        mark_dirty_full();
+        rt_.schedule_disp();
+      } else if (wid == WidgetId::REMOTE_PRIMARY_PWR &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         TouchGestureEngine::do_remote_send_key_(9, -1, false, now_rel);
         rt_.schedule_disp();
@@ -904,12 +915,12 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         TouchGestureEngine::do_remote_send_key_(10, act_slot, false, now_rel);
         rt_.schedule_disp();
       } else if (hit != nullptr &&
-                 wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 4 &&
+                 wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 9 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         TouchGestureEngine::do_remote_send_key_(9, hit->param, false, now_rel);
         rt_.schedule_disp();
       } else if (hit != nullptr &&
-                 wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 4 &&
+                 wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 9 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         stop_remote_dictation_if_active(rs, rt_, now_rel);
         rs.remote.active_slot = hit->param;
