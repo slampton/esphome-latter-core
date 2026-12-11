@@ -913,9 +913,11 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                         : (eq_ascii_ci_sv(ci->mode, "dry") ? "Dry"
                         : (c_off ? "Off" : (is_act ? "Active" : "Idle"))))));
         if (!c_off && ci->target_temp > 0) {
-          std::snprintf(sub_buf, sizeof(sub_buf), wide_tile ? "%s • %d°" : "%d°", m_s, ci->target_temp);
+          if (wide_tile) std::snprintf(sub_buf, sizeof(sub_buf), "%s • %d°", m_s, ci->target_temp);
+          else std::snprintf(sub_buf, sizeof(sub_buf), "%d°", ci->target_temp);
         } else if (!std::isnan(ci->current_temp) && ci->current_temp > -40.0f && ci->current_temp < 150.0f) {
-          std::snprintf(sub_buf, sizeof(sub_buf), wide_tile ? "%s • %.0f°" : "%.0f°", m_s, ci->current_temp);
+          if (wide_tile) std::snprintf(sub_buf, sizeof(sub_buf), "%s • %.0f°", m_s, ci->current_temp);
+          else std::snprintf(sub_buf, sizeof(sub_buf), "%.0f°", ci->current_temp);
         } else {
           std::snprintf(sub_buf, sizeof(sub_buf), "%s", m_s);
         }
