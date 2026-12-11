@@ -109,7 +109,8 @@ enum class PrefKey : uint8_t {
   SCREENSAVER_CLOCK_FACE = 88,
   CLOCK_SHOW_WEATHER = 89,
   CLOCK_SHOW_ALARM = 90,
-  COUNT = 91,
+  NAV_BAR_OVERFLOW = 91,
+  COUNT = 92,
 };
 static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 128U,
               "PrefKey::COUNT must remain < 128 to fit in 128-bit PrefMask.");
@@ -215,6 +216,11 @@ enum class MusicDefaultTab : uint8_t {
   NowPlaying = 0,
   Library = 1,
   Queue = 2,
+};
+
+enum class NavBarOverflowMode : uint8_t {
+  Scrollable = 0,
+  MoreMenu = 1,
 };
 
 struct PersistedAlarmPref {
@@ -340,6 +346,7 @@ struct PersistedDevicePrefs {
   uint8_t screensaver_clock_face = kPrefDefaultScreensaverClockFaceIdx;
   bool clock_show_weather = kPrefDefaultClockShowWeather;
   bool clock_show_alarm = kPrefDefaultClockShowAlarm;
+  uint8_t nav_bar_overflow = kPrefDefaultNavBarOverflowIdx;
 
   // Zero-size constexpr typed preference accessors (preserves exact NVS POD layout)
   constexpr SettingsAccessPolicy settings_access_policy_enum() const noexcept {
@@ -371,6 +378,12 @@ struct PersistedDevicePrefs {
         (music_default_tab < kPrefOptsMusicDefaultTab.size())
             ? music_default_tab
             : kPrefDefaultMusicDefaultTabIdx);
+  }
+  constexpr NavBarOverflowMode nav_bar_overflow_enum() const noexcept {
+    return static_cast<NavBarOverflowMode>(
+        (nav_bar_overflow < kPrefOptsNavBarOverflow.size())
+            ? nav_bar_overflow
+            : kPrefDefaultNavBarOverflowIdx);
   }
   constexpr uint32_t camera_hud_timeout_ms() const noexcept {
     constexpr uint32_t kMs[4] = {3000U, 6000U, 10000U, 0U};
@@ -778,6 +791,7 @@ inline const char *pref_wallpaper_scrim_cstr(const PersistedDevicePrefs &p = per
 inline const char *pref_calendar_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCalendarDefaultTab, p.calendar_default_tab, kPrefDefaultCalendarDefaultTabIdx); }
 inline const char *pref_music_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicDefaultTab, p.music_default_tab, kPrefDefaultMusicDefaultTabIdx); }
 inline const char *pref_camera_hud_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraHudTimeout, p.camera_hud_timeout, kPrefDefaultCameraHudTimeoutIdx); }
+inline const char *pref_nav_bar_overflow_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsNavBarOverflow, p.nav_bar_overflow, kPrefDefaultNavBarOverflowIdx); }
 
 
 inline constexpr const char *const kCanonicalToolsItemTokens[6] = {
@@ -929,6 +943,7 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
   clamp_opt(p.calendar_default_tab, kPrefOptsCalendarDefaultTab, kPrefDefaultCalendarDefaultTabIdx);
   clamp_opt(p.music_default_tab, kPrefOptsMusicDefaultTab, kPrefDefaultMusicDefaultTabIdx);
   clamp_opt(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefDefaultCameraHudTimeoutIdx);
+  clamp_opt(p.nav_bar_overflow, kPrefOptsNavBarOverflow, kPrefDefaultNavBarOverflowIdx);
 #if !LATTER_HAS_HW_JPEG
   constexpr uint8_t kDoorbellSnapshotIdx = static_cast<uint8_t>(
       find_pref_option_index(std::span<const std::string_view>{kPrefOptsCameraDoorbellPopup}, "Snapshot"));
@@ -1151,6 +1166,7 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::SCREENSAVER_CLOCK_FACE,
     DevicePrefsField::CLOCK_SHOW_WEATHER,
     DevicePrefsField::CLOCK_SHOW_ALARM,
+    DevicePrefsField::NAV_BAR_OVERFLOW,
 }};
 
 inline constexpr const char *pref_key_name(PrefKey key) noexcept {
@@ -1185,6 +1201,7 @@ static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_ALEXA)) == "ww_c
 static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CLOCK_FACE)) == "screensaver_clock_face");
 static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_WEATHER)) == "clock_show_weather");
 static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_ALARM)) == "clock_show_alarm");
+static_assert(std::string_view(pref_key_name(PrefKey::NAV_BAR_OVERFLOW)) == "nav_bar_overflow");
 std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p = persisted_prefs());
 bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view sv,
                          PrefMask &changed_mask, uint32_t &effects_mask);

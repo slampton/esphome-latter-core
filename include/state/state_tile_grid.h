@@ -51,27 +51,30 @@ constexpr int tile_grid_rows_for(int w, int h, bool is_round,
   return 3;
 }
 
-// Viewport-solved Area Control card grid (D-108):
-//   - Expanded landscape (w_dp >= 800): 2 cols x 3 rows (6 on 800x480) or 2 x 4 (8 on 1024x600/1280x800)
-//   - Sharp-corner tall/square (Desk 720x720, Remote 320x480): 1 col x 4 rows (4 cards)
-//   - Compact/round/curved handhelds (Pocket, Mobile, Wrist, Mini): 1 col x 3 rows (3 cards)
+// Viewport-solved Area Control multi-column tile grid (D-110):
+//   - Expanded landscape (w_dp >= 800 or w >= 800 & h >= 480): 3x2 (6 on 800x480) or 3x3 (9 on 1024x600/1280x800)
+//   - Sharp-corner square/tall (Desk 720x720, Mobile 320x480, 480x480): 2x3 (6 tiles)
+//   - Round >= 400 px & compact/curved handhelds (Pocket, Wrist, Remote 240x320): 2x2 (4 tiles)
+//   - Ultra-compact round < 400 px (360x360 Mini Round): 1x2 (2 wide tiles preserving D-019 7.0 mm hit targets)
 constexpr int area_card_grid_cols_for(int w, int h, bool is_round, int corner_r = 0,
                                       int ppi = 266, int view_scale_pct = 0,
                                       bool is_stationary = false) noexcept {
   (void)corner_r;
-  if (is_round) return 1;
+  if (is_round) return (w < 400 || h < 400) ? 1 : 2;
   const int s = core_ui_scale_milli_for(w, h, ppi, view_scale_pct, is_stationary);
   const int w_dp = (w * 1000 + s / 2) / s;
-  return (w_dp >= 800) ? 2 : 1;
+  if (w_dp >= 800 || (w >= 800 && h >= 480)) return 3;
+  return 2;
 }
 
 constexpr int area_card_grid_rows_for(int w, int h, bool is_round, int corner_r = 0,
                                       int ppi = 266, int view_scale_pct = 0,
                                       bool is_stationary = false) noexcept {
+  if (is_round) return 2;
   const int cols = area_card_grid_cols_for(w, h, is_round, corner_r, ppi, view_scale_pct, is_stationary);
-  if (cols >= 2) return (h >= 560) ? 4 : 3;
-  if (!is_round && corner_r == 0 && (h >= 640 || (h >= 460 && w < 380))) return 4;
-  return 3;
+  if (cols >= 3) return (h >= 560) ? 3 : 2;
+  if (corner_r == 0 && h >= 460) return 3;
+  return 2;
 }
 
 constexpr int area_card_slot_count_for(int w, int h, bool is_round, int corner_r = 0,
@@ -80,19 +83,19 @@ constexpr int area_card_slot_count_for(int w, int h, bool is_round, int corner_r
   const int cols = area_card_grid_cols_for(w, h, is_round, corner_r, ppi, view_scale_pct, is_stationary);
   const int rows = area_card_grid_rows_for(w, h, is_round, corner_r, ppi, view_scale_pct, is_stationary);
   const int total = cols * rows;
-  return (total > 8) ? 8 : ((total < 3) ? 3 : total);
+  return (total > 9) ? 9 : ((total < 2) ? 2 : total);
 }
 
 constexpr int resolve_card_slot_count(int override_cnt, int w, int h, bool is_round,
                                       int corner_r = 0, int ppi = 266,
                                       int view_scale_pct = 0,
                                       bool is_stationary = false,
-                                      int max_slots = 8) noexcept {
+                                      int max_slots = 12) noexcept {
   const int solved = (override_cnt > 0)
                          ? override_cnt
                          : area_card_slot_count_for(w, h, is_round, corner_r, ppi, view_scale_pct, is_stationary);
   const int hi = (max_slots > 3) ? max_slots : 3;
-  return (solved > hi) ? hi : ((solved < 3) ? 3 : solved);
+  return (solved > hi) ? hi : ((solved < 2) ? 2 : solved);
 }
 
 #ifdef LATTER_SCREEN_W

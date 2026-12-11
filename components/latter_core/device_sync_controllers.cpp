@@ -400,6 +400,8 @@ void commit_menu_scroll_target() {
   rs.nav.menu_scroll_active = false;
   if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 1) {
     rs.nav.display_menu_page = rs.nav.menu_scroll_target_page;
+  } else if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 2) {
+    rs.nav.interface_menu_page = rs.nav.menu_scroll_target_page;
   } else if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 4) {
     rs.nav.power_menu_page = rs.nav.menu_scroll_target_page;
   } else if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 0) {

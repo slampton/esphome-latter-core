@@ -7,8 +7,8 @@ namespace {
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 91U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 98U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 92U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 99U);
   LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 44U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 9U);
 
@@ -94,17 +94,17 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026120902") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121001") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
 
   std::string parsed_cats[8];
-  const int parsed_n = latter_core::parse_area_categories_csv("media,light,unknown,media,all", parsed_cats, 8);
-  LATTER_CHECK(parsed_n == 3 && parsed_cats[0] == "media" && parsed_cats[1] == "light" && parsed_cats[2] == "all");
+  const int parsed_n = latter_core::parse_area_categories_csv("media,light,unknown,media,pinned,all", parsed_cats, 8);
+  LATTER_CHECK(parsed_n == 3 && parsed_cats[0] == "media" && parsed_cats[1] == "light" && parsed_cats[2] == "pinned");
   LATTER_CHECK(latter_core::parse_area_categories_csv("", parsed_cats, 8) == 0);
   const int def_n = latter_core::parse_area_categories_csv(latter_core::kDefaultAreaCategories, parsed_cats, 8);
-  LATTER_CHECK(def_n == 7 && parsed_cats[0] == "scene" && parsed_cats[6] == "media");
+  LATTER_CHECK(def_n == 8 && parsed_cats[0] == "pinned" && parsed_cats[1] == "scene" && parsed_cats[7] == "media");
 
   auto &p = latter_core::persisted_prefs();
   p = latter_core::PersistedDevicePrefs{};
@@ -117,6 +117,17 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(std::string_view(latter_core::pref_screensaver_style_cstr()) == "Clock Face");
   LATTER_CHECK(std::string_view(latter_core::pref_screensaver_clock_face_cstr()) == "Match Clock Face");
   LATTER_CHECK(p.clock_show_weather && p.clock_show_alarm);
+  LATTER_CHECK(std::string_view(latter_core::pref_nav_bar_overflow_cstr()) == "Scrollable");
+  LATTER_CHECK(p.nav_bar_overflow_enum() == latter_core::NavBarOverflowMode::Scrollable);
+  {
+    latter_core::PrefMask cm{};
+    uint32_t eff = 0U;
+    LATTER_CHECK(latter_core::set_pref_by_key_str(p, latter_core::PrefKey::NAV_BAR_OVERFLOW, "More Menu", cm, eff));
+    LATTER_CHECK(p.nav_bar_overflow_enum() == latter_core::NavBarOverflowMode::MoreMenu);
+    LATTER_CHECK(latter_core::get_pref_value_str(latter_core::PrefKey::NAV_BAR_OVERFLOW, p) == "More Menu");
+    LATTER_CHECK(latter_core::set_pref_by_key_str(p, latter_core::PrefKey::NAV_BAR_OVERFLOW, "Scrollable", cm, eff));
+    LATTER_CHECK(p.nav_bar_overflow_enum() == latter_core::NavBarOverflowMode::Scrollable);
+  }
   LATTER_CHECK(std::string_view(latter_core::pref_album_art_style_cstr()) == "Full Screen");
   LATTER_CHECK(std::string_view(latter_core::pref_album_sort_order_cstr()) == "Alphabetical");
   LATTER_CHECK(std::string_view(latter_core::pref_artist_album_sort_order_cstr()) == "Oldest on Top");
@@ -398,7 +409,8 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<size_t>(DevicePrefsField::SCREENSAVER_CLOCK_FACE) == 95U);
   static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_WEATHER) == 96U);
   static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_ALARM) == 97U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 98U);
+  static_assert(static_cast<size_t>(DevicePrefsField::NAV_BAR_OVERFLOW) == 98U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 99U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 46U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 47U);
   static_assert(static_cast<uint8_t>(PrefKey::DO_NOT_DISTURB) == 64U);
@@ -416,7 +428,8 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<uint8_t>(PrefKey::SCREENSAVER_CLOCK_FACE) == 88U);
   static_assert(static_cast<uint8_t>(PrefKey::CLOCK_SHOW_WEATHER) == 89U);
   static_assert(static_cast<uint8_t>(PrefKey::CLOCK_SHOW_ALARM) == 90U);
-  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 91U);
+  static_assert(static_cast<uint8_t>(PrefKey::NAV_BAR_OVERFLOW) == 91U);
+  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 92U);
 
   LATTER_CHECK(std::string_view(kDefaultToolsItems) ==
                "stopwatch,level,flashlight,calculator,dice,coin_flip");
@@ -1268,8 +1281,8 @@ void test_wave2_overhaul_contracts() {
   // 1. Static schema & limit invariants
   static_assert(latter_rpc::kMaxRpcSlices == 32U);
   static_assert(FrameHitTable::kMaxRegions == 128U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 98U);
-  static_assert(static_cast<size_t>(PrefKey::COUNT) == 91U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 99U);
+  static_assert(static_cast<size_t>(PrefKey::COUNT) == 92U);
   static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 66U);
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
@@ -1451,7 +1464,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
       ++contract_matched;
     }
   }
-  LATTER_CHECK(contract_matched == 87U);
+  LATTER_CHECK(contract_matched == 88U);
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
@@ -1465,8 +1478,9 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_SHOW_BATTERY)) == "home_show_battery");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SETTINGS_ACCESS_POLICY)) == "settings_access_policy");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SHOW_CLOCK_SECONDS)) == "show_clock_seconds");
+  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::NAV_BAR_OVERFLOW)) == "nav_bar_overflow");
   // The single non-PersistedDevicePrefs contract spec is volatile weather_sim_condition.
-  LATTER_CHECK(kPrefContractSpecs.size() == 88U);
+  LATTER_CHECK(kPrefContractSpecs.size() == 89U);
   LATTER_CHECK(find_pref_contract("weather_sim_condition") != nullptr);
 
   // Generated default & clamp wiring on PersistedDevicePrefs.

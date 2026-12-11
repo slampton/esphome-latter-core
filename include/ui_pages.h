@@ -91,6 +91,14 @@ enum class SysDisplayRowId : uint8_t {
   SAVER_STYLE = 5,
 };
 
+enum class SysInterfaceRowId : uint8_t {
+  FORMAT = 0,
+  CLOCK_FACE = 1,
+  WEATHER_SKY = 2,
+  MUSIC_AUTO_OPEN = 3,
+  NAV_BAR_OVERFLOW = 4,
+};
+
 enum class SysAudioRowId : uint8_t {
   WAKE_MODE = 0,
   WAKE_WORD = 1,
@@ -109,6 +117,7 @@ enum class SysPowerRowId : uint8_t {
 
 int collect_system_display_rows(const latter_core::PersistedDevicePrefs &prefs,
                                 SysDisplayRowId out[6]) noexcept;
+int collect_system_interface_rows(SysInterfaceRowId out[5]) noexcept;
 int collect_system_audio_rows(SysAudioRowId out[4]) noexcept;
 int collect_system_power_rows(SysPowerRowId out[6]) noexcept;
 

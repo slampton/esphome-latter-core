@@ -128,8 +128,8 @@ namespace WidgetId {
 
   // Area Control & Home Hub (Page 6 / Page 9)
   static constexpr uint16_t AREA_PICKER_PILL    = 600;
-  static constexpr uint16_t AREA_CARD_TAP       = 610;  // 610..617 (param = slot_idx; up to 8 cards)
-  static constexpr uint16_t AREA_CARD_TOGGLE    = 620;  // 620..627 (param = slot_idx; up to 8 cards)
+  static constexpr uint16_t AREA_CARD_TAP       = 610;  // 610..618 (param = slot_idx; up to 9 cards)
+  static constexpr uint16_t AREA_CARD_TOGGLE    = 620;  // 620..628 (param = slot_idx; up to 9 cards)
   static constexpr uint16_t LIGHT_POWER_BTN     = 630;
   static constexpr uint16_t LIGHT_BRI_SLIDER    = 631;
   static constexpr uint16_t LIGHT_TEMP_SLIDER   = 632;
@@ -146,7 +146,9 @@ namespace WidgetId {
   static constexpr uint16_t VACUUM_ACTION_BASE  = 670;  // 670..675 (0=start..5=locate)
   static constexpr uint16_t VACUUM_PREV_BTN     = 676;
   static constexpr uint16_t VACUUM_NEXT_BTN     = 677;
-  static constexpr uint16_t AREA_MORE_CAT_BASE  = 680;  // 680..687 (overflow Area domain picker)
+  static constexpr uint16_t AREA_MORE_CAT_BASE  = 680;  // 680..687 (overflow Area domain TileGrid)
+  static constexpr uint16_t AREA_PICKER_TILE_BASE = 690;  // 690..701 (param = slot_idx; up to 12 Area TileGrid tiles)
+  static constexpr uint16_t HOME_HUB_MORE_CAT_BASE = 702; // 702..709 (overflow Home Hub TileGrid)
 
   // Tools, Time & Home Hub Comms (Page 8 / Page 9 / Page 10)
   static constexpr uint16_t TIMER_TAB_BASE      = 710;  // 710..712 (param = slot 0..2)

@@ -203,9 +203,8 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxListSlots) ||
          wid == WidgetId::REMOTE_PRIMARY_PWR ||
          wid == WidgetId::REMOTE_MENU_BTN ||
-         (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 8) ||
-         (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 8) ||
-         (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8) ||
+         (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 9) ||
+         (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 9) ||
          (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 8) ||
          (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 3) ||
          (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 3) ||
@@ -254,6 +253,9 @@ bool is_dense_grid_or_gutter_widget(uint16_t wid) noexcept {
          (wid >= WidgetId::TOOLS_CARD_BASE && wid < WidgetId::TOOLS_CARD_BASE + 16) ||
          (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16) ||
          (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16) ||
+         (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) ||
+         (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8) ||
+         (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE && wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8) ||
          (wid >= WidgetId::CAL_WEEK_DAY_BASE && wid < WidgetId::CAL_WEEK_DAY_BASE + 7) ||
          (wid >= WidgetId::CAL_MONTH_WEEK_BASE && wid < WidgetId::CAL_MONTH_WEEK_BASE + 6) ||
          (wid >= WidgetId::CAL_MONTH_CELL_BASE && wid < WidgetId::CAL_MONTH_CELL_BASE + 42) ||
@@ -268,8 +270,8 @@ int sibling_family_key(uint16_t wid) noexcept {
   if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) return 3;
   if (wid >= WidgetId::PIN_PAD_KEY_BASE && wid <= WidgetId::PIN_PAD_CANCEL) return 4;
   if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots) return 5;
-  if (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 8) return 6;
-  if (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 8) return 7;
+  if (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 9) return 6;
+  if (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 9) return 7;
   if (wid >= WidgetId::ALARM_MODE_BASE && wid < WidgetId::ALARM_MODE_BASE + 5) return 8;
   if (wid >= WidgetId::VACUUM_ACTION_BASE && wid < WidgetId::VACUUM_ACTION_BASE + 6) return 9;
   if (wid >= WidgetId::CLIMATE_MODE_BASE && wid < WidgetId::CLIMATE_MODE_BASE + 6) return 10;
@@ -281,6 +283,9 @@ int sibling_family_key(uint16_t wid) noexcept {
   if (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 3) return 16;
   if (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 3) return 17;
   if (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 8) return 18;
+  if (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) return 19;
+  if (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8) return 20;
+  if (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE && wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8) return 21;
   return 0;
 }
 
@@ -405,7 +410,10 @@ void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char 
       }
     } else if ((r.widget_id >= WidgetId::TOOLS_CARD_BASE && r.widget_id < WidgetId::TOOLS_CARD_BASE + 16) ||
                (r.widget_id >= WidgetId::PINNED_CARD_BASE && r.widget_id < WidgetId::PINNED_CARD_BASE + 16) ||
-               (r.widget_id >= WidgetId::SYSTEM_CARD_BASE && r.widget_id < WidgetId::SYSTEM_CARD_BASE + 16)) {
+               (r.widget_id >= WidgetId::SYSTEM_CARD_BASE && r.widget_id < WidgetId::SYSTEM_CARD_BASE + 16) ||
+               (r.widget_id >= WidgetId::AREA_PICKER_TILE_BASE && r.widget_id < WidgetId::AREA_PICKER_TILE_BASE + 12) ||
+               (r.widget_id >= WidgetId::AREA_MORE_CAT_BASE && r.widget_id < WidgetId::AREA_MORE_CAT_BASE + 8) ||
+               (r.widget_id >= WidgetId::HOME_HUB_MORE_CAT_BASE && r.widget_id < WidgetId::HOME_HUB_MORE_CAT_BASE + 8)) {
       // Adaptive 2x2 / 2x3 / 3x3 / 4x2 / 4x3 variable-span tile-grid cards strictly >= 7.0 mm (D-086 / D-087).
       LATTER_CHECK(pw >= min_7mm && ph >= min_7mm);
     } else if (!is_dense_grid_or_gutter_widget(r.widget_id)) {
@@ -995,7 +1003,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026120902L, "LATTER_CORE_REV must match 2026120902L");
+  static_assert(LATTER_CORE_REV == 2026121001L, "LATTER_CORE_REV must match 2026121001L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -2467,17 +2475,163 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
     LATTER_CHECK(ly_wall.size_class == SizeClass::Expanded);
     LATTER_CHECK(ly_tab.size_class == SizeClass::Expanded);
 
-    LATTER_CHECK(area_card_slot_count_for(466, 466, true, 233, 266, 100, false) == 3);
-    LATTER_CHECK(area_card_slot_count_for(360, 360, true, 180, 260, 100, false) == 3);
-    LATTER_CHECK(area_card_slot_count_for(410, 502, false, 116, 315, 100, false) == 3);
-    LATTER_CHECK(area_card_slot_count_for(480, 480, false, 0, 224, 100, false) == 3);
-    LATTER_CHECK(area_card_slot_count_for(320, 480, false, 0, 165, 100, false) == 4);
-    LATTER_CHECK(area_card_slot_count_for(720, 720, false, 0, 254, 145, true) == 4);
+    LATTER_CHECK(area_card_slot_count_for(466, 466, true, 233, 266, 100, false) == 4);
+    LATTER_CHECK(area_card_slot_count_for(360, 360, true, 180, 260, 100, false) == 2);
+    LATTER_CHECK(area_card_slot_count_for(410, 502, false, 116, 315, 100, false) == 4);
+    LATTER_CHECK(area_card_slot_count_for(480, 480, false, 0, 224, 100, false) == 6);
+    LATTER_CHECK(area_card_slot_count_for(320, 480, false, 0, 165, 100, false) == 6);
+    LATTER_CHECK(area_card_slot_count_for(720, 720, false, 0, 254, 145, true) == 6);
     LATTER_CHECK(area_card_slot_count_for(800, 480, false, 0, 133, 145, true) == 6);
-    LATTER_CHECK(area_card_slot_count_for(1024, 600, false, 0, 170, 145, true) == 8);
-    LATTER_CHECK(area_card_slot_count_for(1280, 800, false, 0, 149, 145, true) == 8);
+    LATTER_CHECK(area_card_slot_count_for(1024, 600, false, 0, 170, 145, true) == 9);
+    LATTER_CHECK(area_card_slot_count_for(1280, 800, false, 0, 149, 145, true) == 9);
 
     static_assert(kMusicPeerTabCount == 4, "D-108 Music mode bar has 4 peer tabs");
+  }
+
+  // 1c. D-110 Area Control multi-column tiles, bottom Area Switcher, Select Area TileGrid & separated Color|White toggle
+  {
+    HostSurfaceFixture fix{};
+    populate_rich_host_state(fix.ctx);
+    auto &rs = runtime_state();
+    auto &ac = area_ctx_state();
+    ac.area_icon = "mdi:garage";
+    ac.area_temp = 71.0f;
+    ac.area_humidity = 48.0f;
+    ac.available_domains = "scene,light,fan,switch";
+    area_available_domains_csv() = ac.available_domains;
+    rs.area.active_area_id = "garage";
+    rs.area.active_area_name = "Garage";
+    rs.area.browse_mode = "entities";
+    rs.area.domain_filter = "light";
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+
+    const int card_cap = static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage);
+    for (int i = 0; i < card_cap; ++i) {
+      auto &sl = rs.area_entity_slots()[i];
+      sl = BrowseSlotItem{};
+      sl.name = "Light " + std::to_string(i + 1);
+      sl.id = "light.garage_" + std::to_string(i + 1);
+      sl.type = "light";
+      sl.active = (i % 2 == 0);
+      sl.level = (i % 2 == 0) ? 75 : 0;
+      sl.caps = kLightCapBrightness | kLightCapColorTemp | kLightCapColor;
+      sl.kelvin = 2700;
+      sl.min_kelvin = 2200;
+      sl.max_kelvin = 6500;
+    }
+
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_area_control_page(fix.surf, fix.ctx);
+
+    const HitRegion *sw_hit = frame_hits().find_by_id(WidgetId::AREA_PICKER_PILL);
+    LATTER_CHECK(sw_hit != nullptr);
+    LATTER_CHECK(sw_hit->cy() < layout().mode_bar_zone_top());
+    for (int i = 0; i < card_cap; ++i) {
+      const HitRegion *t_hit = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + i));
+      const HitRegion *b_hit = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + i));
+      LATTER_CHECK(t_hit != nullptr && b_hit != nullptr);
+      LATTER_CHECK(t_hit->x1 < b_hit->x0 || t_hit->y1 < b_hit->y0);  // Strictly disjoint toggle/inspect zones
+      LATTER_CHECK(b_hit->y1 < sw_hit->y0 + 2);  // Bottom Area switcher sits cleanly below tiles
+    }
+
+    // Select Area TileGrid renders up to cols*rows Area tiles cleanly above < Back
+    rs.nav.area_subpage = AreaSubpage::PICKER;
+    const int p_cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const int p_rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const int p_cap = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage), p_cols * p_rows);
+    for (int i = 0; i < p_cap; ++i) {
+      auto &as = rs.area_list_slots()[i];
+      as = BrowseSlotItem{};
+      as.name = "Area " + std::to_string(i + 1);
+      as.id = "area_" + std::to_string(i + 1);
+      as.type = "area";
+      as.active = (i == 0);
+      as.icon = (i == 0) ? "mdi:garage" : "mdi:sofa";
+      as.subtitle = "71° · 2 on";
+    }
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_area_control_page(fix.surf, fix.ctx);
+    const HitRegion *p_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+    LATTER_CHECK(p_back != nullptr);
+    for (int i = 0; i < p_cap; ++i) {
+      const HitRegion *at_hit = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::AREA_PICKER_TILE_BASE + i));
+      LATTER_CHECK(at_hit != nullptr);
+      LATTER_CHECK(at_hit->y1 < p_back->y0);
+    }
+
+    // Separated Color | White segmented toggle has strictly disjoint left & right hit boxes (zero center overlap)
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    ui::segmented_toggle(fix.surf, fix.ctx.cx, layout().sub_hdr_y + dp_px(8), dp_px(280), dp_px(38),
+                         "Color", "White", false, fix.ctx.font_small,
+                         fix.ctx.theme_primary, fix.ctx.col_white, fix.ctx.col_slate,
+                         WidgetId::GAME_MODE_AI, WidgetId::GAME_MODE_2P);
+    const HitRegion *seg_l = frame_hits().find_by_id(WidgetId::GAME_MODE_AI);
+    const HitRegion *seg_r = frame_hits().find_by_id(WidgetId::GAME_MODE_2P);
+    LATTER_CHECK(seg_l != nullptr && seg_r != nullptr && seg_l->x1 < seg_r->x0);
+
+    // D-111: Pinned category + More Menu TileGrid sheets (Area & Home Hub) + 5-row Settings -> Interface
+    persisted_prefs().nav_bar_overflow = 1U;  // More Menu
+    area_available_domains_csv() = "pinned,scene,light,cover,fan,switch,climate,media";
+    rs.area.domain_filter = "pinned";
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_area_control_page(fix.surf, fix.ctx);
+    assert_rendered_frame_invariants(fix, "D111_AREA_PINNED_MORE");
+
+    rs.nav.area_subpage = AreaSubpage::MORE_CATEGORIES;
+    rs.area.more_cat_page = 0;
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_area_control_page(fix.surf, fix.ctx);
+    assert_rendered_frame_invariants(fix, "D111_AREA_MORE_TILEGRID");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::AREA_MORE_CAT_BASE) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+
+    area_ctx_state().home_categories = "alarm,intercom,thermostat,entry,vacuum";
+    rs.nav.gui_page = PageId::HOME_HUB;
+    home_hub_tab() = HomeHubTab::ALARM;
+    if (5 > std::clamp(layout().dock_slot_count, 4, kMaxDockSlots)) {
+      home_hub_state().more_open = true;
+      fix.fill(0U);
+      frame_base_begin();
+      frame_hits().clear();
+      render_home_hub_page(fix.surf, fix.ctx);
+      assert_rendered_frame_invariants(fix, "D111_HOME_HUB_MORE_TILEGRID");
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::HOME_HUB_MORE_CAT_BASE) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+      home_hub_state().more_open = false;
+    }
+    persisted_prefs().nav_bar_overflow = 0U;
+
+    rs.nav.gui_page = PageId::SYSTEM;
+    rs.nav.system_menu_mode = SystemMenuMode::INTERFACE;
+    rs.nav.interface_menu_page = 1;
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_system_page(fix.surf, fix.ctx);
+    assert_rendered_frame_invariants(fix, "D111_SYSTEM_INTERFACE_P1");
+    if (std::clamp(layout().list_rows, 4, kMaxListSlots) < 5) {
+      rs.nav.interface_menu_page = 2;
+      fix.fill(0U);
+      frame_base_begin();
+      frame_hits().clear();
+      render_system_page(fix.surf, fix.ctx);
+      assert_rendered_frame_invariants(fix, "D111_SYSTEM_INTERFACE_P2");
+    }
   }
 
   // 2. Music Lyrics rendered line spacing strictly clears active & body font heights (zero vertical overlap).

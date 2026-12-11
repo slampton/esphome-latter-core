@@ -288,6 +288,8 @@ struct BrowseSlotItem {
   uint16_t caps = 0U;
   uint16_t min_kelvin = 0U;
   uint16_t max_kelvin = 0U;
+  std::string icon = "";
+  std::string subtitle = "";
 };
 
 

@@ -176,13 +176,13 @@ const char *route_icon_slug(RouteId route) noexcept {
     case RouteId::HOME_HUB_ENTRY:      return "mdi:lock";
     case RouteId::HOME_HUB_VACUUM:     return "mdi:robot-vacuum";
     case RouteId::AREA_PICKER:         return "mdi:floor-plan";
+    case RouteId::AREA_PINNED:         return "mdi:pin";
     case RouteId::AREA_SCENE:          return "mdi:shimmer";
     case RouteId::AREA_LIGHT:          return "mdi:lightbulb";
     case RouteId::AREA_COVER:          return "mdi:blinds-horizontal";
     case RouteId::AREA_FAN:            return "mdi:fan";
     case RouteId::AREA_SWITCH:         return "mdi:toggle-switch";
     case RouteId::AREA_MEDIA:          return "mdi:television-speaker";
-    case RouteId::AREA_ALL:            return "mdi:view-grid";
     case RouteId::APP_REMOTE:          return "mdi:remote-tv";
     case RouteId::REMOTE_DEVICES:      return "mdi:remote";
     case RouteId::APP_WEATHER:
@@ -263,13 +263,13 @@ void draw_route_icon(Rgb565Surface &it, RouteId route, int cx, int cy, int r,
     case RouteId::HOME_HUB_THERMOSTAT: fb = "mdi:thermometer"; break;
     case RouteId::AREA_CLIMATE:        fb = "mdi:thermostat"; break;
     case RouteId::AREA_PICKER:         fb = "mdi:map-marker"; break;
+    case RouteId::AREA_PINNED:         fb = "mdi:pin"; break;
     case RouteId::AREA_SCENE:
     case RouteId::AREA_LIGHT:
     case RouteId::AREA_COVER:
     case RouteId::AREA_FAN:
     case RouteId::AREA_SWITCH:         fb = "mdi:sofa"; break;
     case RouteId::AREA_MEDIA:          fb = "mdi:speaker"; break;
-    case RouteId::AREA_ALL:
     case RouteId::APP_TOOLS:           fb = "mdi:apps"; break;
     case RouteId::APP_REMOTE:          fb = "mdi:remote"; break;
     case RouteId::REMOTE_DEVICES:      fb = "mdi:remote-tv"; break;

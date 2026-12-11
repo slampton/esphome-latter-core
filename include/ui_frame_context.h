@@ -283,6 +283,7 @@ struct UiFrameContext {
   UiStrView weather_sim_opt{latter_core::kPrefDefaultWeatherSimCondition.data(), latter_core::kPrefDefaultWeatherSimCondition.size()};
   UiStrView music_overlay_style_opt{latter_core::kPrefDefaultMusicOverlayStyle.data(), latter_core::kPrefDefaultMusicOverlayStyle.size()};
   UiStrView music_auto_open_opt{latter_core::kPrefDefaultMusicAutoOpen.data(), latter_core::kPrefDefaultMusicAutoOpen.size()};
+  UiStrView nav_bar_overflow_opt{latter_core::kPrefDefaultNavBarOverflow.data(), latter_core::kPrefDefaultNavBarOverflow.size()};
   UiStrView music_fullscreen_art_opt{latter_core::kPrefDefaultAlbumArtStyle.data(), latter_core::kPrefDefaultAlbumArtStyle.size()};
   UiStrView music_album_sort_opt{latter_core::kPrefDefaultAlbumSortOrder.data(), latter_core::kPrefDefaultAlbumSortOrder.size()};
   UiStrView music_artist_album_sort_opt{latter_core::kPrefDefaultArtistAlbumSortOrder.data(), latter_core::kPrefDefaultArtistAlbumSortOrder.size()};

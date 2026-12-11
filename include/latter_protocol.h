@@ -17,7 +17,7 @@ static constexpr char kProtocolRecordSep = '\x1e';
 static constexpr const char *kDefaultDockRoutes = "app:pinned,app:music,app:home_hub,app:cameras,app:area,app:remote,app:games,app:tools";  // defaults.dock_routes
 static constexpr const char *kDefaultActivityCard = "1";  // defaults.activity_card
 static constexpr const char *kDefaultActivitySources = "calendar,music_queue,stopwatch,alarms,timers";  // defaults.activity_sources
-static constexpr const char *kDefaultAreaCategories = "scene,light,cover,fan,switch,climate,media";  // defaults.area_categories
+static constexpr const char *kDefaultAreaCategories = "pinned,scene,light,cover,fan,switch,climate,media";  // defaults.area_categories
 static constexpr const char *kDefaultHomeCategories = "alarm,intercom,thermostat,entry,vacuum";  // defaults.home_categories
 static constexpr const char *kDefaultToolsItems = "stopwatch,level,flashlight,calculator,dice,coin_flip";  // defaults.tools_items
 static constexpr const char *kDefaultGamesItems = "blocks,snake,drop_four,marbles,archery,bricks,chomp";  // defaults.games_items
@@ -53,14 +53,14 @@ enum class RouteId : uint8_t {
   CAMERAS_CAROUSEL = 20,
   CAMERAS_PINNED = 21,
   AREA_PICKER = 22,
-  AREA_SCENE = 23,
-  AREA_LIGHT = 24,
-  AREA_COVER = 25,
-  AREA_FAN = 26,
-  AREA_SWITCH = 27,
-  AREA_CLIMATE = 28,
-  AREA_MEDIA = 29,
-  AREA_ALL = 30,
+  AREA_PINNED = 23,
+  AREA_SCENE = 24,
+  AREA_LIGHT = 25,
+  AREA_COVER = 26,
+  AREA_FAN = 27,
+  AREA_SWITCH = 28,
+  AREA_CLIMATE = 29,
+  AREA_MEDIA = 30,
   WEATHER_CURRENT = 31,
   WEATHER_FORECAST = 32,
   WEATHER_SUN = 33,
@@ -137,6 +137,7 @@ inline constexpr ShortcutRouteSpec kShortcutRoutes[] = {
     {RouteId::CAMERAS_CAROUSEL, "cameras:carousel", "Cameras: Carousel", false, ShortcutRouteCap::NONE},
     {RouteId::CAMERAS_PINNED, "cameras:pinned", "Cameras: Pinned", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_PICKER, "area:picker", "Switch Area", false, ShortcutRouteCap::NONE},
+    {RouteId::AREA_PINNED, "area:pinned", "Area: Pinned", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_SCENE, "area:scene", "Area: Scenes", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_LIGHT, "area:light", "Area: Lights", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_COVER, "area:cover", "Area: Blinds & Curtains", false, ShortcutRouteCap::NONE},
@@ -144,7 +145,6 @@ inline constexpr ShortcutRouteSpec kShortcutRoutes[] = {
     {RouteId::AREA_SWITCH, "area:switch", "Area: Switches", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_CLIMATE, "area:climate", "Area: Climate", false, ShortcutRouteCap::NONE},
     {RouteId::AREA_MEDIA, "area:media", "Area: Media", false, ShortcutRouteCap::NONE},
-    {RouteId::AREA_ALL, "area:all", "Area: All Devices", false, ShortcutRouteCap::NONE},
     {RouteId::WEATHER_CURRENT, "weather:current", "Current Weather", false, ShortcutRouteCap::NONE},
     {RouteId::WEATHER_FORECAST, "weather:forecast", "5-Day Forecast", false, ShortcutRouteCap::NONE},
     {RouteId::WEATHER_SUN, "weather:sun", "Sun Path", false, ShortcutRouteCap::NONE},
@@ -425,7 +425,8 @@ enum class DevicePrefsField : size_t {
   SCREENSAVER_CLOCK_FACE = 95,  // screensaver_clock_face (string)
   CLOCK_SHOW_WEATHER = 96,  // clock_show_weather (bool)
   CLOCK_SHOW_ALARM = 97,  // clock_show_alarm (bool)
-  COUNT = 98
+  NAV_BAR_OVERFLOW = 98,  // nav_bar_overflow (string)
+  COUNT = 99
 };
 
 // Domain: shortcuts
@@ -694,6 +695,9 @@ inline constexpr uint8_t kPrefDefaultScreensaverClockFaceIdx = 0U;
 inline constexpr std::string_view kPrefDefaultScreensaverClockFace = "Match Clock Face";
 inline constexpr bool kPrefDefaultClockShowWeather = true;
 inline constexpr bool kPrefDefaultClockShowAlarm = true;
+inline constexpr std::array<std::string_view, 2> kPrefOptsNavBarOverflow = {{"Scrollable", "More Menu"}};
+inline constexpr uint8_t kPrefDefaultNavBarOverflowIdx = 0U;
+inline constexpr std::string_view kPrefDefaultNavBarOverflow = "Scrollable";
 
 struct PrefContractSpec {
   DevicePrefsField field;
@@ -711,7 +715,7 @@ struct PrefContractSpec {
   int32_t step;
 };
 
-inline constexpr std::array<PrefContractSpec, 88> kPrefContractSpecs = {{
+inline constexpr std::array<PrefContractSpec, 89> kPrefContractSpecs = {{
     {DevicePrefsField::WAKE_WORD_MODE, "wake_word_mode", PrefContractDomain::SELECT, PrefContractCap::MIC, std::span<const std::string_view>{kPrefOptsWakeWordMode}, kPrefDefaultWakeWordMode, false, 0, kPrefDefaultWakeWordModeIdx, false, 0, 0, 0},
     {DevicePrefsField::TAP_TO_WAKE, "tap_to_wake", PrefContractDomain::SELECT, PrefContractCap::TOUCH, std::span<const std::string_view>{kPrefOptsTapToWake}, kPrefDefaultTapToWake, false, 2, kPrefDefaultTapToWakeIdx, false, 0, 0, 0},
     {DevicePrefsField::PICKUP_TO_WAKE, "pickup_to_wake", PrefContractDomain::SELECT, PrefContractCap::DISPLAY_IMU, std::span<const std::string_view>{kPrefOptsPickupToWake}, kPrefDefaultPickupToWake, false, 1, kPrefDefaultPickupToWakeIdx, false, 0, 0, 0},
@@ -800,6 +804,7 @@ inline constexpr std::array<PrefContractSpec, 88> kPrefContractSpecs = {{
     {DevicePrefsField::SCREENSAVER_CLOCK_FACE, "screensaver_clock_face", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsScreensaverClockFace}, kPrefDefaultScreensaverClockFace, false, 0, kPrefDefaultScreensaverClockFaceIdx, false, 0, 0, 0},
     {DevicePrefsField::CLOCK_SHOW_WEATHER, "clock_show_weather", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultClockShowWeather, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::CLOCK_SHOW_ALARM, "clock_show_alarm", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultClockShowAlarm, 1, 0U, false, 0, 0, 0},
+    {DevicePrefsField::NAV_BAR_OVERFLOW, "nav_bar_overflow", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsNavBarOverflow}, kPrefDefaultNavBarOverflow, false, 0, kPrefDefaultNavBarOverflowIdx, false, 0, 0, 0},
 }};
 
 inline constexpr const PrefContractSpec *find_pref_contract(std::string_view key) noexcept {

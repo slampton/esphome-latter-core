@@ -183,7 +183,13 @@ void TouchGestureEngine::do_fetch_area_browse_() {
 void TouchGestureEngine::do_fetch_area_list_browse_() {
   const auto &rs = runtime_state();
   const int page = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
-  latter_core::emit_area_browse_list(rs.area.active_area_id, page, std::clamp(layout().list_rows, 4, kMaxListSlots));
+  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int per_pg = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),
+                              std::max(1, cols * rows));
+  latter_core::emit_area_browse_list(rs.area.active_area_id, page, per_pg);
 }
 
 void TouchGestureEngine::enter_home_hub_tab_(int target_tab, DeviceRuntimeState &rs,
@@ -193,6 +199,7 @@ void TouchGestureEngine::enter_home_hub_tab_(int target_tab, DeviceRuntimeState 
   rs.nav.gui_page = PageId::HOME_HUB;
   rs.nav.home_subpage = 0;
   rs.nav.tools_subpage = 0;
+  home_hub_state().more_open = false;
   if (!was_hub || target_tab == HomeHubTab::INTERCOM) {
     home_hub_broadcast_page() = 0;
   }
@@ -367,20 +374,48 @@ bool TouchGestureEngine::handle_tap_home_area_(
   static constexpr const char *kClimLabels[6] = {"Heat", "Cool", "Auto", "Off", "Fan", "Dry"};
 
   if (rs.nav.gui_page == PageId::AREA) {
+    if (wid == WidgetId::AREA_PICKER_PILL &&
+        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (rs.nav.area_subpage == AreaSubpage::PICKER) {
+        if (rs.area.active_area_id.empty()) {
+          if (!persisted_prefs().home_screen_enabled && is_on_anchor_root(rs, persisted_prefs())) return true;
+          rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+          navigate_home(now_rel);
+          return true;
+        }
+        rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+      } else {
+        rs.nav.area_subpage = AreaSubpage::PICKER;
+        rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
+        auto *aslots = rs.area_list_slots();
+        if (aslots[0].name.empty()) {
+          aslots[0].name = "Loading areas...";
+          aslots[0].id.clear();
+        }
+        TouchGestureEngine::do_fetch_area_list_browse_();
+      }
+      mark_dirty_full();
+      rt_.schedule_disp();
+      return true;
+    }
     if (rs.nav.area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
       int &a_pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
       const int a_tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST);
-      if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) && a_tot > 1 &&
-          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int next_pg = std::clamp(a_pg + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 1, a_tot);
+      const int list_cap = static_cast<int>(DeviceRuntimeState::kListSlotsPerPage);
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT ||
+           wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+          a_tot > 1 && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int delta = (wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_UP) ? -1 : 1;
+        const int next_pg = std::clamp(a_pg + delta, 1, a_tot);
         if (next_pg != a_pg) {
           a_pg = next_pg;
           TouchGestureEngine::do_fetch_area_list_browse_();
+          mark_dirty_full();
           rt_.schedule_disp();
         }
-      } else if (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots &&
+      } else if (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + list_cap &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int s_idx = std::clamp(static_cast<int>(hit->param), 0, kMaxListSlots - 1);
+        const int s_idx = std::clamp(static_cast<int>(hit->param), 0, list_cap - 1);
         const auto &asl = rs.area_list_slots()[s_idx];
         if (!asl.id.empty()) {
           rs.area.active_area_id = asl.id;
@@ -459,14 +494,38 @@ bool TouchGestureEngine::handle_tap_home_area_(
     }
 
     if (rs.nav.area_subpage == AreaSubpage::MORE_CATEGORIES) {
+      std::string cats[8];
+      const int cat_cnt = collect_area_categories(cats);
+      const int max_bar_slots = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
+      const bool use_more_menu =
+          (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+      const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
+      const int start_i = has_more_overflow ? (max_bar_slots - 1) : 0;
+      const int over_cnt = std::max(0, cat_cnt - start_i);
+      const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+      const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+      const int per_pg = std::max(1, cols * rows);
+      const int total_pages = std::max(1, (over_cnt + per_pg - 1) / per_pg);
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+          total_pages > 1 && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int delta = (wid == WidgetId::CHEVRON_LEFT) ? -1 : 1;
+        const int next_pg = std::clamp(rs.area.more_cat_page + delta, 0, total_pages - 1);
+        if (next_pg != rs.area.more_cat_page) {
+          rs.area.more_cat_page = next_pg;
+          mark_dirty_full();
+          rt_.schedule_disp();
+        }
+        return true;
+      }
       if (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8 &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        std::string cats[8];
-        const int cat_cnt = collect_area_categories(cats);
         const int c_idx = (hit != nullptr) ? static_cast<int>(hit->param) : -1;
         if (c_idx >= 0 && c_idx < cat_cnt) {
           rs.area.domain_filter = cats[c_idx];
           rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+          rs.area.more_cat_page = 0;
           rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
           TouchGestureEngine::do_fetch_area_browse_();
           mark_dirty_full();
@@ -480,7 +539,9 @@ bool TouchGestureEngine::handle_tap_home_area_(
       std::string cats[8];
       const int cat_cnt = collect_area_categories(cats);
       const int max_bar_slots = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
-      const bool has_more_overflow = (cat_cnt > max_bar_slots);
+      const bool use_more_menu =
+          (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+      const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
       const int bar_slots = has_more_overflow ? max_bar_slots : cat_cnt;
       const int more_slot = has_more_overflow ? (max_bar_slots - 1) : -1;
       int cur_cat_idx = 0;
@@ -490,10 +551,11 @@ bool TouchGestureEngine::handle_tap_home_area_(
       const int vis_active = (has_more_overflow && cur_cat_idx >= more_slot) ? more_slot : cur_cat_idx;
       if (cat_cnt > 1 &&
           handle_mode_bar_tap(wid, hit, now_rel, PageId::AREA, bar_slots, vis_active,
-                              &area_cat_dock_page(), rt_,
+                              has_more_overflow ? nullptr : &area_cat_dock_page(), rt_,
                               [&](int bar_idx) {
                                 if (has_more_overflow && bar_idx == more_slot) {
                                   rs.nav.area_subpage = AreaSubpage::MORE_CATEGORIES;
+                                  rs.area.more_cat_page = 0;
                                   mark_dirty_full();
                                   rt_.schedule_disp();
                                   return;
@@ -596,6 +658,24 @@ bool TouchGestureEngine::handle_tap_home_area_(
 
   if (rs.nav.gui_page != PageId::HOME_HUB) return false;
 
+  if (home_hub_state().more_open) {
+    if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      home_hub_state().more_open = false;
+      mark_dirty_full();
+      rt_.schedule_disp();
+    } else if (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE &&
+               wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8 &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const int target_tab = (hit != nullptr) ? static_cast<int>(hit->param) : -1;
+      if (target_tab >= 0) {
+        TouchGestureEngine::enter_home_hub_tab_(target_tab, rs, rt_, now_rel);
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
+    }
+    return true;
+  }
+
   int hh_tabs[kMaxHomeHubTabs]{};
   const int hh_tab_cnt = collect_home_hub_tabs(hh_tabs);
   if (hh_tab_cnt <= 0) return true;
@@ -604,13 +684,28 @@ bool TouchGestureEngine::handle_tap_home_area_(
   for (int i = 0; i < hh_tab_cnt; ++i) {
     if (hh_tabs[i] == home_hub_tab()) { cur_hh_slot = i; break; }
   }
+  const int hh_max_slots = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
+  const bool hh_use_more =
+      (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+  const bool hh_has_more = hh_use_more && (hh_tab_cnt > hh_max_slots);
+  const int hh_bar_slots = hh_has_more ? hh_max_slots : hh_tab_cnt;
+  const int hh_more_slot = hh_has_more ? (hh_max_slots - 1) : -1;
+  const int hh_vis_active = (hh_has_more && cur_hh_slot >= hh_more_slot) ? hh_more_slot : cur_hh_slot;
   if (hh_tab_cnt > 1 &&
-      handle_mode_bar_tap(wid, hit, now_rel, PageId::HOME_HUB, hh_tab_cnt, cur_hh_slot,
-                          &home_hub_mode_bar_page(), rt_,
+      handle_mode_bar_tap(wid, hit, now_rel, PageId::HOME_HUB, hh_bar_slots, hh_vis_active,
+                          hh_has_more ? nullptr : &home_hub_mode_bar_page(), rt_,
                           [&](int slot) {
-                            TouchGestureEngine::enter_home_hub_tab_(hh_tabs[slot], rs, rt_, now_rel);
-                            mark_dirty_full();
-                            rt_.schedule_disp();
+                            if (hh_has_more && slot == hh_more_slot) {
+                              home_hub_state().more_open = true;
+                              mark_dirty_full();
+                              rt_.schedule_disp();
+                              return;
+                            }
+                            if (slot >= 0 && slot < hh_tab_cnt) {
+                              TouchGestureEngine::enter_home_hub_tab_(hh_tabs[slot], rs, rt_, now_rel);
+                              mark_dirty_full();
+                              rt_.schedule_disp();
+                            }
                           })) {
     return true;
   }

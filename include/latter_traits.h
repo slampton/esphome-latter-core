@@ -159,7 +159,7 @@
 #endif
 #endif
 #ifndef LATTER_SLOT_COUNT
-#define LATTER_SLOT_COUNT 8
+#define LATTER_SLOT_COUNT 12
 #endif
 #ifndef LATTER_CARD_SLOT_COUNT
 #define LATTER_CARD_SLOT_COUNT 0

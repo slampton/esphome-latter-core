@@ -7,7 +7,7 @@
     "dock_routes": "app:pinned,app:music,app:home_hub,app:cameras,app:area,app:remote,app:games,app:tools",
     "activity_card": "1",
     "activity_sources": "calendar,music_queue,stopwatch,alarms,timers",
-    "area_categories": "scene,light,cover,fan,switch,climate,media",
+    "area_categories": "pinned,scene,light,cover,fan,switch,climate,media",
     "home_categories": "alarm,intercom,thermostat,entry,vacuum",
     "tools_items": "stopwatch,level,flashlight,calculator,dice,coin_flip",
     "games_items": "blocks,snake,drop_four,marbles,archery,bricks,chomp"
@@ -1357,6 +1357,13 @@
           "cpp_enum": "CLOCK_SHOW_ALARM",
           "type": "bool",
           "description": "1 = show next armed alarm complication on eligible clock faces, else 0"
+        },
+        {
+          "index": 98,
+          "name": "nav_bar_overflow",
+          "cpp_enum": "NAV_BAR_OVERFLOW",
+          "type": "string",
+          "description": "Overflow behavior for bottom app mode bars with more tabs than dock_slot_count (Scrollable|More Menu)"
         }
       ]
     },
@@ -1580,6 +1587,10 @@
         "label": "Switch Area"
       },
       {
+        "token": "area:pinned",
+        "label": "Area: Pinned"
+      },
+      {
         "token": "area:scene",
         "label": "Area: Scenes"
       },
@@ -1606,10 +1617,6 @@
       {
         "token": "area:media",
         "label": "Area: Media"
-      },
-      {
-        "token": "area:all",
-        "label": "Area: All Devices"
       },
       {
         "token": "weather:current",
@@ -1807,6 +1814,9 @@
     ],
     "area_categories": [
       {
+        "token": "pinned"
+      },
+      {
         "token": "scene"
       },
       {
@@ -1826,9 +1836,6 @@
       },
       {
         "token": "media"
-      },
-      {
-        "token": "all"
       }
     ],
     "home_categories": [
@@ -3267,6 +3274,19 @@
       "domain": "switch",
       "default": true,
       "options": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "nav_bar_overflow",
+      "domain": "select",
+      "default": "Scrollable",
+      "options": [
+        "Scrollable",
+        "More Menu"
+      ],
       "min": null,
       "max": null,
       "step": null,

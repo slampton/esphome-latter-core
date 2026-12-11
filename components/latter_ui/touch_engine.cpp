@@ -714,31 +714,6 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
       }
       return;
     }
-    if (wid == WidgetId::AREA_PICKER_PILL) {
-      if (touch_router().allow_tap(now_touch, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        if (rs.nav.area_subpage == AreaSubpage::PICKER) {
-          if (rs.area.active_area_id.empty()) {
-            if (!prefs.home_screen_enabled && is_on_anchor_root(rs, prefs)) return;
-            rs.nav.area_subpage = AreaSubpage::OVERVIEW;
-            navigate_home(now_touch);
-            return;
-          }
-          rs.nav.area_subpage = AreaSubpage::OVERVIEW;
-        } else {
-          rs.nav.area_subpage = AreaSubpage::PICKER;
-          rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
-          auto *aslots = rs.area_list_slots();
-          if (aslots[0].name.empty()) {
-            aslots[0].name = "Loading areas...";
-            aslots[0].id.clear();
-          }
-          TouchGestureEngine::do_fetch_area_list_browse_();
-        }
-        mark_dirty_full();
-        rt_.schedule_disp();
-      }
-      return;
-    }
     if (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL) {
       const std::string &idom = light_insp_domain();
       if (idom == "climate") return;
@@ -1475,20 +1450,27 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     return step_anim_h_pager(rs.nav.system_dashboard_page, 0, total_pages - 1, PageId::SYSTEM);
   }
   if (rs.nav.gui_page == PageId::SYSTEM && !rs.nav.menu_scroll_active &&
-      (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY || rs.nav.system_menu_mode == SystemMenuMode::POWER) &&
+      (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY ||
+       rs.nav.system_menu_mode == SystemMenuMode::INTERFACE ||
+       rs.nav.system_menu_mode == SystemMenuMode::POWER) &&
       v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
     const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
     int total_rows = 0;
     if (rs.nav.system_menu_mode == SystemMenuMode::POWER) {
       SysPowerRowId p_rows[6]{};
       total_rows = collect_system_power_rows(p_rows);
+    } else if (rs.nav.system_menu_mode == SystemMenuMode::INTERFACE) {
+      SysInterfaceRowId i_rows[5]{};
+      total_rows = collect_system_interface_rows(i_rows);
     } else {
       SysDisplayRowId d_rows[6]{};
       total_rows = collect_system_display_rows(prefs, d_rows);
     }
     const int cur_pg = (rs.nav.system_menu_mode == SystemMenuMode::POWER)
                            ? rs.nav.power_menu_page
-                           : rs.nav.display_menu_page;
+                           : ((rs.nav.system_menu_mode == SystemMenuMode::INTERFACE)
+                                  ? rs.nav.interface_menu_page
+                                  : rs.nav.display_menu_page);
     const int max_pg = std::max(1, (total_rows + per_pg - 1) / per_pg);
     return step_anim_v_pager(cur_pg, 1, max_pg, PageId::SYSTEM);
   }
@@ -1516,20 +1498,68 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       return true;
     };
     if (rs.nav.area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
-      return (v_dir != 0 && gest.start_y < ly.chin_guard_y())
-                 ? step_area_chan(latter_rpc::SlotChannel::AREA_LIST, &TouchGestureEngine::do_fetch_area_list_browse_)
-                 : false;
+      if (h_dir != 0 && gest.start_y < ly.chin_guard_y()) {
+        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
+        const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST));
+        if (tot > 1) {
+          const int next_pg = std::clamp(pg + h_dir, 1, tot);
+          commit_swipe();
+          if (next_pg != pg) {
+            pg = next_pg;
+            TouchGestureEngine::do_fetch_area_list_browse_();
+            mark_dirty_full();
+          } else {
+            edge_bounce().trigger(GestureAxisLock::Horizontal, PageId::AREA, h_dir, now_ms);
+          }
+          rt_.schedule_disp();
+          return true;
+        }
+      }
+      return false;
+    }
+    if (rs.nav.area_subpage == AreaSubpage::MORE_CATEGORIES) {
+      if (h_dir != 0 && gest.start_y < ly.chin_guard_y()) {
+        std::string cats[8];
+        const int cat_cnt = collect_area_categories(cats);
+        const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
+        const bool use_more_menu =
+            (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+        const int start_i = (use_more_menu && cat_cnt > max_bar_slots) ? (max_bar_slots - 1) : 0;
+        const int over_cnt = std::max(0, cat_cnt - start_i);
+        const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                            LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+        const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                            LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+        const int tot_pg = std::max(1, (over_cnt + std::max(1, cols * rows) - 1) / std::max(1, cols * rows));
+        if (tot_pg > 1) {
+          const int next_pg = std::clamp(rs.area.more_cat_page + h_dir, 0, tot_pg - 1);
+          commit_swipe();
+          if (next_pg != rs.area.more_cat_page) {
+            rs.area.more_cat_page = next_pg;
+            mark_dirty_full();
+          } else {
+            edge_bounce().trigger(GestureAxisLock::Horizontal, PageId::AREA, h_dir, now_ms);
+          }
+          rt_.schedule_disp();
+          return true;
+        }
+      }
+      return false;
     }
     if (rs.nav.area_subpage == AreaSubpage::OVERVIEW) {
       std::string cats[8];
       const int cat_cnt = collect_area_categories(cats);
+      const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
+      const bool use_more_menu =
+          (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+      const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
       if (h_dir != 0 && cat_cnt > 1) {
         int cur_c = 0;
         for (int i = 0; i < cat_cnt; ++i) {
           if (cats[i] == rs.area.domain_filter) { cur_c = i; break; }
         }
         return handle_mode_bar_h_swipe(h_dir, gest.start_y, cat_cnt, cur_c,
-                                       &area_cat_dock_page(), rt_, commit_swipe,
+                                       has_more_overflow ? nullptr : &area_cat_dock_page(), rt_, commit_swipe,
                                        [&](int next_c) {
                                          rs.area.domain_filter = cats[next_c];
                                          rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
@@ -1586,6 +1616,9 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
 
   // 10. Page 9: Home Hub (5-Tab Whole-Home Controls)
   if (rs.nav.gui_page == PageId::HOME_HUB) {
+    if (home_hub_state().more_open) {
+      return false;
+    }
     int hh_tabs[kMaxHomeHubTabs]{};
     const int hh_cnt = collect_home_hub_tabs(hh_tabs);
     const bool hh_has_bar = (hh_cnt > 1);
@@ -1616,8 +1649,12 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       for (int i = 0; i < hh_cnt; ++i) {
         if (hh_tabs[i] == home_hub_tab()) { cur_slot = i; break; }
       }
+      const int hh_max_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
+      const bool hh_use_more =
+          (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+      const bool hh_has_more = hh_use_more && (hh_cnt > hh_max_slots);
       return handle_mode_bar_h_swipe(h_dir, gest.start_y, hh_cnt, cur_slot,
-                                     &home_hub_mode_bar_page(), rt_, commit_swipe,
+                                     hh_has_more ? nullptr : &home_hub_mode_bar_page(), rt_, commit_swipe,
                                      [&](int next_slot) {
                                        TouchGestureEngine::enter_home_hub_tab_(hh_tabs[next_slot], rs, rt_, now_ms);
                                        mark_dirty_full();
@@ -2762,6 +2799,7 @@ std::string_view UiTouchRuntime::select_opt(UiSelectId sid) const noexcept {
     case S::TAP_WAKE_MODE: return pref_tap_to_wake_cstr(p);
     case S::MUSIC_OVERLAY_STYLE: return pref_music_overlay_style_cstr(p);
     case S::MUSIC_AUTO_OPEN: return pref_music_auto_open_cstr(p);
+    case S::NAV_BAR_OVERFLOW: return pref_nav_bar_overflow_cstr(p);
     case S::MUSIC_FULLSCREEN_ART_MODE: return pref_album_art_style_cstr(p);
     case S::MUSIC_ALBUM_SORT_ORDER: return pref_album_sort_order_cstr(p);
     case S::MUSIC_ARTIST_ALBUM_SORT_ORDER: return pref_artist_album_sort_order_cstr(p);
@@ -2807,6 +2845,7 @@ void UiTouchRuntime::set_select_opt(UiSelectId sid, std::string_view opt, bool /
     case S::TAP_WAKE_MODE: pk = K::TAP_TO_WAKE; break;
     case S::MUSIC_OVERLAY_STYLE: pk = K::MUSIC_OVERLAY_STYLE; break;
     case S::MUSIC_AUTO_OPEN: pk = K::MUSIC_AUTO_OPEN; break;
+    case S::NAV_BAR_OVERFLOW: pk = K::NAV_BAR_OVERFLOW; break;
     case S::MUSIC_FULLSCREEN_ART_MODE: pk = K::ALBUM_ART_STYLE; break;
     case S::MUSIC_ALBUM_SORT_ORDER: pk = K::ALBUM_SORT_ORDER; break;
     case S::MUSIC_ARTIST_ALBUM_SORT_ORDER: pk = K::ARTIST_ALBUM_SORT_ORDER; break;

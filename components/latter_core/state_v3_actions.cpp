@@ -362,8 +362,8 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
     const size_t rec_cnt = v3_split_fields(slots_blob, recs, (max_slots < 16U) ? max_slots : 16U, '\x1e');
     for (size_t i = 0; i < rec_cnt && valid_cnt < max_slots; ++i) {
       if (recs[i].empty()) continue;
-      std::string_view cols[13];
-      const size_t col_cnt = v3_split_fields(recs[i], cols, 13, '\x1f');
+      std::string_view cols[14];
+      const size_t col_cnt = v3_split_fields(recs[i], cols, 14, '\x1f');
       if (col_cnt < 2U) continue;
       const std::string_view name = cols[0];
       const std::string_view id = cols[1];
@@ -384,6 +384,8 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
           (col_cnt >= 11U) ? std::clamp(v3_parse_int(cols[10], 0), 0, 65535) : 0);
       const uint16_t max_kelvin = static_cast<uint16_t>(
           (col_cnt >= 12U) ? std::clamp(v3_parse_int(cols[11], 0), 0, 65535) : 0);
+      const std::string_view icon = (col_cnt >= 13U) ? cols[12] : std::string_view{};
+      const std::string_view subtitle = (col_cnt >= 14U) ? cols[13] : std::string_view{};
 
       BrowseSlotItem &dst = out_slots[valid_cnt];
       if (dst.active != active) {
@@ -438,6 +440,14 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
         dst.queue_item_id.assign(queue_item_id);
         changed = true;
       }
+      if (dst.icon != icon) {
+        dst.icon.assign(icon);
+        changed = true;
+      }
+      if (dst.subtitle != subtitle) {
+        dst.subtitle.assign(subtitle);
+        changed = true;
+      }
       ++valid_cnt;
     }
   }
@@ -446,7 +456,7 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
     if (dst.active || dst.level != -1 || dst.is_current || dst.has_color || dst.color_rgb != 0U ||
         dst.kelvin != 0 || dst.caps != 0U || dst.min_kelvin != 0U || dst.max_kelvin != 0U ||
         !dst.name.empty() || !dst.id.empty() || !dst.type.empty() ||
-        !dst.queue_item_id.empty()) {
+        !dst.queue_item_id.empty() || !dst.icon.empty() || !dst.subtitle.empty()) {
       dst = BrowseSlotItem{};
       changed = true;
     }

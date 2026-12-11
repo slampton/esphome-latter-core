@@ -57,6 +57,7 @@ inline uint32_t compute_takeover_signature(
 inline int compute_active_subpage_id(
     const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) {
   const int hub_drill = (rs.intercom.broadcast_dictation_active ? 4 : 0) |
+                        (latter_core::home_hub_state().more_open ? 2 : 0) |
                         ((latter_core::home_hub_tab() == latter_core::HomeHubTab::INTERCOM
                               ? latter_core::home_hub_state().broadcast_page
                               : latter_core::home_hub_state().entry_page) << 3);
@@ -88,7 +89,10 @@ inline int compute_active_subpage_id(
       rs.nav.gui_page, rs.nav.home_subpage, latter_core::home_dock_page(),
       music_sub_id, rs.nav.active_game,
       rs.nav.system_menu_mode, rs.nav.system_dashboard_page,
-      rs.nav.power_menu_page, rs.nav.display_menu_page,
+      rs.nav.power_menu_page,
+      (rs.nav.system_menu_mode == SystemMenuMode::INTERFACE)
+          ? rs.nav.interface_menu_page
+          : rs.nav.display_menu_page,
       rs.nav.sky_weather_subpage, rs.nav.area_subpage, rs.nav.remote_subpage,
       rs.nav.tools_subpage, rs.nav.tools_menu_page,
       latter_core::timer_view_slot(), latter_core::home_hub_tab(),

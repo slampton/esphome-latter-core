@@ -474,6 +474,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
             break;
           case RouteId::SETTINGS_INTERFACE:
             rs.nav.system_menu_mode = SystemMenuMode::INTERFACE;
+            rs.nav.interface_menu_page = 1;
             break;
           case RouteId::SETTINGS_AUDIO:
             rs.nav.system_menu_mode = SystemMenuMode::AUDIO;
@@ -495,15 +496,22 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         rt_.schedule_disp();
       }
     } else if (!rs.nav.menu_scroll_active &&
-               (mode == SystemMenuMode::DISPLAY || mode == SystemMenuMode::POWER)) {
+               (mode == SystemMenuMode::DISPLAY || mode == SystemMenuMode::INTERFACE ||
+                mode == SystemMenuMode::POWER)) {
       const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
-      const int cur_pg = (mode == SystemMenuMode::POWER) ? rs.nav.power_menu_page : rs.nav.display_menu_page;
+      const int cur_pg = (mode == SystemMenuMode::POWER)
+                             ? rs.nav.power_menu_page
+                             : ((mode == SystemMenuMode::INTERFACE) ? rs.nav.interface_menu_page
+                                                                    : rs.nav.display_menu_page);
       if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
         int total_rows = 0;
         if (mode == SystemMenuMode::POWER) {
           SysPowerRowId p_rows[6]{};
           total_rows = collect_system_power_rows(p_rows);
+        } else if (mode == SystemMenuMode::INTERFACE) {
+          SysInterfaceRowId i_rows[5]{};
+          total_rows = collect_system_interface_rows(i_rows);
         } else {
           SysDisplayRowId d_rows[6]{};
           total_rows = collect_system_display_rows(prefs, d_rows);
@@ -641,31 +649,43 @@ bool TouchGestureEngine::handle_tap_system_tools_(
           }
           rt_.schedule_disp();
         }
+      } else if (mode == SystemMenuMode::INTERFACE &&
+                 wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto row_id = static_cast<SysInterfaceRowId>(hit->param);
+        switch (row_id) {
+          case SysInterfaceRowId::FORMAT:
+            rt_.set_select_opt(UiSelectId::TIME_FORMAT,
+                               prefs.is_24h_format ? "12-Hour (AM/PM)" : "24-Hour");
+            break;
+          case SysInterfaceRowId::CLOCK_FACE: {
+            const int cur_i = find_pref_option_index(
+                std::span<const std::string_view>{kPrefOptsClockFace},
+                rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE));
+            const size_t nxt_i = (cur_i >= 0)
+                                     ? ((static_cast<size_t>(cur_i) + 1U) % kPrefOptsClockFace.size())
+                                     : 0U;
+            rt_.set_select_opt(UiSelectId::CLOCK_FACE_STYLE,
+                               std::string(kPrefOptsClockFace[nxt_i]));
+            break;
+          }
+          case SysInterfaceRowId::WEATHER_SKY:
+            rt_.sw_toggle(UiSwitchId::HOME_WEATHER_BG);
+            break;
+          case SysInterfaceRowId::MUSIC_AUTO_OPEN:
+            rt_.set_select_opt(UiSelectId::MUSIC_AUTO_OPEN,
+                               cycle_option(rt_.select_opt(UiSelectId::MUSIC_AUTO_OPEN),
+                                            {"Now Playing", "Lyrics", "Off"}));
+            break;
+          case SysInterfaceRowId::NAV_BAR_OVERFLOW:
+            rt_.set_select_opt(UiSelectId::NAV_BAR_OVERFLOW,
+                               cycle_option(rt_.select_opt(UiSelectId::NAV_BAR_OVERFLOW),
+                                            {"Scrollable", "More Menu"}));
+            mark_dirty_full();
+            break;
+        }
+        rt_.schedule_disp();
       }
-    } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::INTERFACE &&
-               wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
-               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      const int slot = hit->param;
-      if (slot == 0) {
-        rt_.set_select_opt(UiSelectId::TIME_FORMAT,
-                           prefs.is_24h_format ? "12-Hour (AM/PM)" : "24-Hour");
-      } else if (slot == 1) {
-        const int cur_i = find_pref_option_index(
-            std::span<const std::string_view>{kPrefOptsClockFace},
-            rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE));
-        const size_t nxt_i = (cur_i >= 0)
-                                 ? ((static_cast<size_t>(cur_i) + 1U) % kPrefOptsClockFace.size())
-                                 : 0U;
-        rt_.set_select_opt(UiSelectId::CLOCK_FACE_STYLE,
-                           std::string(kPrefOptsClockFace[nxt_i]));
-      } else if (slot == 2) {
-        rt_.sw_toggle(UiSwitchId::HOME_WEATHER_BG);
-      } else if (slot == 3) {
-        rt_.set_select_opt(UiSelectId::MUSIC_AUTO_OPEN,
-                           cycle_option(rt_.select_opt(UiSelectId::MUSIC_AUTO_OPEN),
-                                        {"Now Playing", "Lyrics", "Off"}));
-      }
-      rt_.schedule_disp();
     } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::AUDIO) {
       if (wid == WidgetId::SYS_ALERT_VOL_SLIDER &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {

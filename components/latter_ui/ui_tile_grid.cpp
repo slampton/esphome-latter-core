@@ -27,10 +27,13 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
 
   const int total_pages = std::max(1, spec.total_pages);
   const int cur_pg = std::clamp(spec.cur_page, 0, total_pages - 1);
-  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
   const TileGridGeom geom = compute_tile_grid_geom(
-      SCREEN_W, SCREEN_H, LATTER_CORNER_R, LATTER_ROUND_DISPLAY != 0, cols, rows);
+      SCREEN_W, SCREEN_H, LATTER_CORNER_R, LATTER_ROUND_DISPLAY != 0, cols, rows,
+      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, spec.has_back_btn);
 
   auto draw_page_tiles = [&](int pg_idx, int x_shift, bool register_hits) {
     int slot_on_page = 0;
@@ -52,7 +55,7 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
                     e.label, e.active, e.disabled, e.accent_c, e.text_c,
                     ctx.font_small, e.draw_icon_fn, e.icon_ctx,
                     wid, e.widget_param, e.inverted_badge, e.has_accent,
-                    e.col_span, e.row_span, e.state, ctx.font_date);
+                    e.col_span, e.row_span, e.state, ctx.font_date, e.subtitle);
       ++slot_on_page;
     }
   };

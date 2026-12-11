@@ -853,7 +853,7 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026120902L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121001L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1102,6 +1102,24 @@ void test_area_light_color_slots_and_rpc() {
   LATTER_CHECK(rt.area_entity_slots()[0].color_rgb == 0x00FF80U);
   LATTER_CHECK(rt.area_entity_slots()[0].kelvin == 3100);
   LATTER_CHECK(!rt.area_entity_slots()[1].has_color && rt.area_entity_slots()[1].kelvin == 0);
+
+  // 2b. 14-column Area Picker slot parsing populates icon & subtitle and clears them on tail reset
+  {
+    const std::string rec_area =
+        "Garage\x1f" "garage\x1f" "area\x1f" "1\x1f" "-1\x1f\x1f" "0\x1f\x1f\x1f\x1f\x1f\x1f"
+        "mdi:garage\x1f" "71° · 2 on";
+    bool area_changed = false;
+    LATTER_CHECK(apply_slots_action(
+        10, 10, "", "areas", 1, 1, rec_area, 1200U, false, rt, &area_changed));
+    LATTER_CHECK(area_changed);
+    LATTER_CHECK(rt.area_list_slots()[0].name == "Garage");
+    LATTER_CHECK(rt.area_list_slots()[0].icon == "mdi:garage");
+    LATTER_CHECK(rt.area_list_slots()[0].subtitle == "71° · 2 on");
+    LATTER_CHECK(apply_slots_action(
+        11, 11, "", "areas", 1, 1, "", 1300U, false, rt, &area_changed));
+    LATTER_CHECK(area_changed);
+    LATTER_CHECK(rt.area_list_slots()[0].icon.empty() && rt.area_list_slots()[0].subtitle.empty());
+  }
 
   // Open Light Inspector on Desk Lamp, then simulate remote HA change while outside guard (>1500 ms)
   rt.nav.gui_page = PageId::AREA;

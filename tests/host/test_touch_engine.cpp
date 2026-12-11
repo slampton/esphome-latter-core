@@ -645,43 +645,122 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(rs.music.hud_active);
       fix.ctx.music_overlay_style_opt = saved_music_ov;
 
-      // Area Control (D-108 Q3): overflow categories collapse into More without mode-bar scrolling;
-      // canvas swipe still advances active category 1-by-1.
+      // Area Control (D-111): Scrollable default shows all category icons with mode-bar swipe paging,
+      // while optional More Menu collapses overflow categories into the TileGrid More Categories sheet.
       const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
+      persisted_prefs().nav_bar_overflow = 0U;  // Scrollable default
       area_ctx_state().epoch = 1U;
-      area_available_domains_csv() = "scene,light,cover,fan,switch,climate,media";
+      area_available_domains_csv() = "pinned,scene,light,cover,fan,switch,climate,media";
       rs.nav.gui_page = PageId::AREA;
       rs.nav.area_subpage = AreaSubpage::OVERVIEW;
       rs.area.browse_mode = "entities";
-      rs.area.domain_filter = "scene";
+      rs.area.domain_filter = "pinned";
+      area_cat_dock_page() = 0;
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      if (8 > vis_cap) {
+        LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT) != nullptr);
+        eng.on_touch_down(start_x, mb_y, 16260U);
+        eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), mb_y, 16320U);
+        eng.on_touch_up(16330U);
+        LATTER_CHECK(rs.area.domain_filter == "pinned");
+        LATTER_CHECK(area_cat_dock_page() > 0);
+      }
+      // Area Control: canvas swipe advances active category 1-by-1 (pinned -> scene)
+      area_cat_dock_page() = 0;
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      eng.on_touch_down(start_x, canvas_y, 16350U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16440U);
+      eng.on_touch_up(16460U);
+      LATTER_CHECK(rs.area.domain_filter == "scene");
+
+      // Area Control (More Menu mode): More slot opens TileGrid MORE_CATEGORIES and tile selects overflow category
+      persisted_prefs().nav_bar_overflow = 1U;  // More Menu
+      rs.area.domain_filter = "pinned";
       area_cat_dock_page() = 0;
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
       LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT) == nullptr);
-      // Area Control: canvas swipe advances active category 1-by-1
-      eng.on_touch_down(start_x, canvas_y, 16350U);
-      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16440U);
-      eng.on_touch_up(16460U);
-      LATTER_CHECK(rs.area.domain_filter == "light");
+      const int area_max_bar = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
+      if (8 > area_max_bar) {
+        const HitRegion *more_mb = frame_hits().find_by_id(
+            static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + (area_max_bar - 1)));
+        LATTER_CHECK(more_mb != nullptr);
+        eng.on_touch_down(more_mb->cx(), more_mb->cy(), 16470U);
+        eng.on_touch_up(16475U);
+        LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::MORE_CATEGORIES);
+        frame_hits().clear();
+        render_active_page(fix.surf, fix.ctx);
+        const HitRegion *over_tile = frame_hits().find_by_id(WidgetId::AREA_MORE_CAT_BASE);
+        LATTER_CHECK(over_tile != nullptr);
+        eng.on_touch_down(over_tile->cx(), over_tile->cy(), 16485U);
+        eng.on_touch_up(16490U);
+        LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
+        LATTER_CHECK(rs.area.domain_filter != "pinned");
+      }
 
-      // Home Hub: on <=4-slot displays (5 tabs > 4 slots), mode-bar swipe pages window without changing tab
+      // Home Hub (More Menu mode on 4-slot displays): More slot opens TileGrid More Controls sheet
       area_ctx_state().home_categories = "alarm,intercom,thermostat,entry,vacuum";
       rs.nav.gui_page = PageId::HOME_HUB;
       home_hub_tab() = HomeHubTab::ALARM;
+      home_hub_state().more_open = false;
+      home_hub_mode_bar_page() = 0;
+      if (5 > area_max_bar) {
+        frame_hits().clear();
+        render_active_page(fix.surf, fix.ctx);
+        LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT) == nullptr);
+        const HitRegion *hh_more = frame_hits().find_by_id(
+            static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + (area_max_bar - 1)));
+        LATTER_CHECK(hh_more != nullptr);
+        eng.on_touch_down(hh_more->cx(), hh_more->cy(), 16500U);
+        eng.on_touch_up(16505U);
+        LATTER_CHECK(home_hub_state().more_open);
+        frame_hits().clear();
+        render_active_page(fix.surf, fix.ctx);
+        const HitRegion *hh_tile = frame_hits().find_by_id(WidgetId::HOME_HUB_MORE_CAT_BASE);
+        LATTER_CHECK(hh_tile != nullptr);
+        eng.on_touch_down(hh_tile->cx(), hh_tile->cy(), 16515U);
+        eng.on_touch_up(16520U);
+        LATTER_CHECK(!home_hub_state().more_open);
+        LATTER_CHECK(home_hub_tab() == HomeHubTab::ENTRY);
+      }
+      persisted_prefs().nav_bar_overflow = 0U;  // Restore Scrollable default
+
+      // Home Hub (Scrollable default): on <=4-slot displays (5 tabs > 4 slots), mode-bar swipe pages window without changing tab
+      home_hub_tab() = HomeHubTab::ALARM;
+      home_hub_state().more_open = false;
       home_hub_mode_bar_page() = 0;
       if (5 > vis_cap) {
         frame_hits().clear();
         render_active_page(fix.surf, fix.ctx);
-        eng.on_touch_down(start_x, mb_y, 16480U);
-        eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), mb_y, 16560U);
-        eng.on_touch_up(16580U);
+        eng.on_touch_down(start_x, mb_y, 16540U);
+        eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), mb_y, 16620U);
+        eng.on_touch_up(16640U);
         LATTER_CHECK(home_hub_tab() == HomeHubTab::ALARM);
         LATTER_CHECK(home_hub_mode_bar_page() > 0);
       }
-      eng.on_touch_down(start_x, canvas_y, 16600U);
-      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16680U);
-      eng.on_touch_up(16700U);
+      eng.on_touch_down(start_x, canvas_y, 16680U);
+      eng.on_touch_move(std::max(12, start_x - km_cur.swipe_live_px * 3), canvas_y, 16760U);
+      eng.on_touch_up(16780U);
       LATTER_CHECK(home_hub_tab() == HomeHubTab::INTERCOM);
+
+      // Settings -> Interface 5th row cycles Menu Bar overflow style (Scrollable <-> More Menu)
+      rs.nav.gui_page = PageId::SYSTEM;
+      rs.nav.system_menu_mode = SystemMenuMode::INTERFACE;
+      rs.nav.interface_menu_page = (std::clamp(layout().list_rows, 4, kMaxListSlots) < 5) ? 2 : 1;
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *ov_row = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + (rs.nav.interface_menu_page == 2 ? 0 : 4)),
+          static_cast<int16_t>(SysInterfaceRowId::NAV_BAR_OVERFLOW));
+      LATTER_CHECK(ov_row != nullptr);
+      eng.on_touch_down(ov_row->cx(), ov_row->cy(), 16820U);
+      eng.on_touch_up(16840U);
+      LATTER_CHECK(persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+      eng.on_touch_down(ov_row->cx(), ov_row->cy(), 17020U);
+      eng.on_touch_up(17040U);
+      LATTER_CHECK(persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::Scrollable);
     }
 
     // 7. Peer-tab browse debouncing: rapid tab traversal cancels intermediate RPCs and emits only
@@ -2275,8 +2354,10 @@ void test_app_architecture_unification_d101() {
   LATTER_CHECK(!can_go_home(rs, prefs, /*extra_alert_ringing=*/true));
 
   // 2. mode_bar_anim().snap() runs cleanly on entry for Weather, Time, Area, Home Hub, and Remote
+  ac.epoch = 1U;
   ac.area_id = "office";
   ac.available_domains = "scene,light,switch";
+  ac.home_categories = kDefaultHomeCategories;
   area_available_domains_csv() = ac.available_domains;
   ac.alarm_entity = "alarm_control_panel.home";
   ac.thermostats_summary = "climate.main|Main|heat|70|72|1";
@@ -2427,6 +2508,7 @@ void test_app_architecture_unification_d101() {
     render_active_page(surf, ctx);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) == nullptr);
 
+    prefs.nav_bar_overflow = static_cast<uint8_t>(NavBarOverflowMode::MoreMenu);
     ac.available_domains = "scene,light,switch,cover,fan,climate,media";
     area_available_domains_csv() = ac.available_domains;
     frame_hits().clear();
@@ -2448,6 +2530,7 @@ void test_app_architecture_unification_d101() {
     eng.on_touch_down(more_back->cx(), more_back->cy(), 7700U);
     eng.on_touch_up(7730U);
     LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
+    prefs.nav_bar_overflow = static_cast<uint8_t>(NavBarOverflowMode::Scrollable);
   }
 
   // 7. D-108 Q5 Calendar: re-tapping active Day/Week/Month mode-bar tab jumps back to Today
@@ -2475,6 +2558,63 @@ void test_app_architecture_unification_d101() {
       LATTER_CHECK(rs.cal.selected_ymd == 20261209);
       LATTER_CHECK(rs.cal.day_page == 0 && rs.cal.week_page == 0);
     }
+  }
+
+  // 8. D-110 Area Control: bottom AREA_PICKER_PILL opens TileGrid picker, tile selects Area, h-swipe pages
+  {
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+    rs.area.active_area_id = "office";
+    rs.area.active_area_name = "Office";
+    rs.area.browse_mode = "entities";
+    rs.area.domain_filter = "light";
+    ac.available_domains = "scene,light";
+    area_available_domains_csv() = ac.available_domains;
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
+    const HitRegion *sw_pill = frame_hits().find_by_id(WidgetId::AREA_PICKER_PILL);
+    LATTER_CHECK(sw_pill != nullptr && sw_pill->cy() < layout().mode_bar_zone_top());
+    eng.on_touch_down(sw_pill->cx(), sw_pill->cy(), 9000U);
+    eng.on_touch_up(9030U);
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::PICKER);
+
+    // Populate 2 pages of Area Picker slots and verify horizontal swipe paging + tile selection
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST) = 2;
+    rs.area_list_slots()[0] = BrowseSlotItem{};
+    rs.area_list_slots()[0].name = "Office";
+    rs.area_list_slots()[0].id = "office";
+    rs.area_list_slots()[0].type = "area";
+    rs.area_list_slots()[0].active = true;
+    rs.area_list_slots()[0].icon = "mdi:desk";
+    rs.area_list_slots()[1] = BrowseSlotItem{};
+    rs.area_list_slots()[1].name = "Garage";
+    rs.area_list_slots()[1].id = "garage";
+    rs.area_list_slots()[1].type = "area";
+    rs.area_list_slots()[1].icon = "mdi:garage";
+    rs.area_list_slots()[1].subtitle = "71° · 2 on";
+
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
+    // Horizontal swipe left advances AREA_LIST page 1 -> 2
+    eng.on_touch_down(SCREEN_W * 3 / 4, SCREEN_CY, 9300U);
+    eng.on_touch_move(SCREEN_W / 4, SCREEN_CY, 9340U);
+    eng.on_touch_up(9360U);
+    LATTER_CHECK(rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) == 2);
+
+    // Tap tile 1 (Garage) -> switches active Area and returns to OVERVIEW
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
+    const HitRegion *garage_tile = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::AREA_PICKER_TILE_BASE + 1));
+    LATTER_CHECK(garage_tile != nullptr);
+    eng.on_touch_down(garage_tile->cx(), garage_tile->cy(), 9700U);
+    eng.on_touch_up(9730U);
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
+    LATTER_CHECK(rs.area.active_area_id == "garage");
+    LATTER_CHECK(rs.area.active_area_name == "Garage");
   }
 
   reset_runtime_state();

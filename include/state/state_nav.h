@@ -208,6 +208,7 @@ struct NavRuntimeState {
   std::string pending_shortcut_action = "";
   std::string pending_shortcut_label = "";
   int display_menu_page = 1;
+  int interface_menu_page = 1;
   int system_dashboard_page = 0;
   int system_menu_mode = 0;
   int power_menu_page = 1;

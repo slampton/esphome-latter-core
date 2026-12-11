@@ -40,7 +40,10 @@ inline void reset_common_nav_fields(DeviceRuntimeState &rs, uint32_t now_ms) {
   rs.music.clear_lyrics_auto_state();
   rs.nav.power_menu_page = 1;
   rs.nav.display_menu_page = 1;
+  rs.nav.interface_menu_page = 1;
   rs.nav.system_dashboard_page = 0;
+  home_hub_state().more_open = false;
+  rs.area.more_cat_page = 0;
   rs.nav.menu_scroll_active = false;
   rs.music.hud_active = false;
   rs.nav.remote_subpage = 0;
@@ -126,6 +129,7 @@ void TouchGestureEngine::enter_settings_route_(RouteId route_id, ShortcutOrigin 
     rs.nav.system_menu_mode = target_mode;
     rs.nav.system_dashboard_page = 0;
     rs.nav.display_menu_page = 1;
+    rs.nav.interface_menu_page = 1;
     rs.nav.power_menu_page = 1;
     rs.nav.menu_scroll_active = false;
     if (target_mode == SystemMenuMode::UPDATE) {
@@ -440,14 +444,14 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       rt.schedule_disp();
       return;
 
-    case RouteId::AREA_SCENE: case RouteId::AREA_LIGHT: case RouteId::AREA_COVER:
-    case RouteId::AREA_FAN: case RouteId::AREA_SWITCH: case RouteId::AREA_CLIMATE:
-    case RouteId::AREA_MEDIA: case RouteId::AREA_ALL: {
+    case RouteId::AREA_PINNED: case RouteId::AREA_SCENE: case RouteId::AREA_LIGHT:
+    case RouteId::AREA_COVER: case RouteId::AREA_FAN: case RouteId::AREA_SWITCH:
+    case RouteId::AREA_CLIMATE: case RouteId::AREA_MEDIA: {
       leave_active_app(rs, rt, now_ms, PageId::AREA);
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
       rs.nav.gui_page = PageId::AREA;
       rs.nav.home_subpage = 0;
-      const char *dom = "all";
+      const char *dom = "pinned";
       if (route_id == RouteId::AREA_SCENE) dom = "scene";
       else if (route_id == RouteId::AREA_LIGHT) dom = "light";
       else if (route_id == RouteId::AREA_COVER) dom = "cover";

@@ -46,7 +46,8 @@ inline constexpr TileGridGeom compute_tile_grid_geom(int w, int h, int corner_r,
                                                      int rows,
                                                      int ppi = LATTER_PANEL_PPI,
                                                      int view_scale_pct = 0,
-                                                     bool is_stationary = (LATTER_IS_STATIONARY != 0)) noexcept {
+                                                     bool is_stationary = (LATTER_IS_STATIONARY != 0),
+                                                     bool has_back_btn = false) noexcept {
   TileGridGeom g{};
   const int eff_cols = (cols < 1) ? 1 : ((cols > latter_core::kTileGridMaxCols) ? latter_core::kTileGridMaxCols : cols);
   const int eff_rows = (rows < 1) ? 1 : ((rows > latter_core::kTileGridMaxRows) ? latter_core::kTileGridMaxRows : rows);
@@ -70,6 +71,10 @@ inline constexpr TileGridGeom compute_tile_grid_geom(int w, int h, int corner_r,
     const int bot_pad = std::max(dp_px_for(18, s), corner_bot_pad);
     y_top = ly.sub_hdr_y + top_pad;
     y_bot = ly.home_bar_y - bot_pad;
+  }
+  if (has_back_btn) {
+    const int back_lim = ly.back_y - dp_px_for(26, s);
+    if (back_lim < y_bot) y_bot = back_lim;
   }
   if (y_bot < y_top + eff_rows * 32) {
     y_bot = y_top + eff_rows * 32;
@@ -117,6 +122,7 @@ namespace ui {
 
 struct TileGridEntry {
   const char *label{""};
+  const char *subtitle{nullptr};
   bool active{false};
   bool disabled{false};
   int8_t state{-1};  // -1 = stateless, 0 = off, 1 = on, 2 = unavailable
@@ -142,6 +148,7 @@ struct TileGridPageSpec {
   const char *page_title_upper{""};
   const char *empty_message{""};
   const char *feedback_text{nullptr};
+  bool has_back_btn{false};
   const TileGridEntry *entries{nullptr};
   int entry_count{0};
 };

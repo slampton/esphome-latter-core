@@ -48,7 +48,7 @@ void seed_full_nav_fixture() {
   ac.rev = 1U;
   ac.area_id = "living_area";
   ac.area_name = "Living Area";
-  ac.available_domains = "scene,light,cover,fan,switch,climate,media,all";
+  ac.available_domains = "pinned,scene,light,cover,fan,switch,climate,media";
   ac.home_categories = "alarm,intercom,thermostat,entry,vacuum";
   ac.thermostats_summary = "climate.main|Main HVAC|living_area|heat|70|68|79";
   ac.cameras_summary =

@@ -350,24 +350,27 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
                       uint16_t left_wid, uint16_t right_wid) {
   const auto ly = layout();
   const int eff_total = std::max(120, std::min(ly.max_content_w(), total_w));
-  const int eff_h = std::max(28, h);
-  const int x0 = cx - eff_total / 2;
+  const int eff_h = std::max(32, h);
+  const int gap = std::max(6, dp_px(8));
+  const int seg_w = std::max(52, (eff_total - gap) / 2);
+  const int left_x0 = cx - (gap / 2) - seg_w;
+  const int right_x0 = cx + (gap - gap / 2);
+  const int left_cx = left_x0 + seg_w / 2;
+  const int right_cx = right_x0 + seg_w / 2;
   const int y0 = cy - eff_h / 2;
-  const int outer_r = eff_h / 2;
-  const int pad = std::max(3, dp_px(3));
-  const int inner_h = std::max(20, eff_h - 2 * pad);
-  const int seg_w = std::max(52, (eff_total - 2 * pad) / 2);
-  const int left_cx = x0 + pad + seg_w / 2;
-  const int right_cx = x0 + eff_total - pad - seg_w / 2;
+  const int pill_r = eff_h / 2;
 
-  // Unified smoked-glass outer container pill (D-108).
+  // Two distinct side-by-side frosted glass pills with an explicit center gap (D-110).
   if ((y0 + eff_h) > clip_y0() && y0 <= clip_y1()) {
-    render_card_box(it, x0, y0, eff_total, eff_h, chrome_card_bg_off(),
-                    chrome_card_brd_off(), outer_r, GlassVariant::Clear, col_white);
-    const int act_x0 = right_active ? (x0 + eff_total - pad - seg_w) : (x0 + pad);
-    render_card_box(it, act_x0, y0 + pad, seg_w, inner_h,
-                    chrome_card_bg_on(), theme_primary, inner_h / 2, GlassVariant::Clear, col_white);
     const int max_txt_w = std::max(24, seg_w - dp_px(12));
+    render_card_box(it, left_x0, y0, seg_w, eff_h,
+                    !right_active ? chrome_card_bg_on() : chrome_card_bg_off(),
+                    !right_active ? theme_primary : chrome_card_brd_off(),
+                    pill_r, GlassVariant::Clear, col_white);
+    render_card_box(it, right_x0, y0, seg_w, eff_h,
+                    right_active ? chrome_card_bg_on() : chrome_card_bg_off(),
+                    right_active ? theme_primary : chrome_card_brd_off(),
+                    pill_r, GlassVariant::Clear, col_white);
     if (left_label != nullptr && left_label[0] != '\0' && font != nullptr) {
       const std::string fl = fit_text_to_width_font(std::string(left_label), max_txt_w, font);
       shadow_print(it, left_cx, cy, font, !right_active ? col_white : col_slate, UiTextAlign::CENTER, fl.c_str());
@@ -382,10 +385,10 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
       ? std::max(eff_h, std::min(ly.min_hit_px(), std::max(ly.slot5_h, eff_h + dp_px(10))))
       : std::max(eff_h, ly.min_hit_px());
   if (left_wid != WidgetId::NONE) {
-    frame_hits().add_centered_rect(left_cx, cy, seg_w + pad, hit_h, left_wid, kHitTap | kHitFocusSlot, 0);
+    frame_hits().add_rect(left_x0, cy - hit_h / 2, seg_w, hit_h, left_wid, kHitTap | kHitFocusSlot, 0);
   }
   if (right_wid != WidgetId::NONE) {
-    frame_hits().add_centered_rect(right_cx, cy, seg_w + pad, hit_h, right_wid, kHitTap | kHitFocusSlot, 1);
+    frame_hits().add_rect(right_x0, cy - hit_h / 2, seg_w, hit_h, right_wid, kHitTap | kHitFocusSlot, 1);
   }
 }
 
@@ -710,7 +713,8 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
                uint16_t widget_id, int16_t param,
                bool inverted_badge, bool has_accent,
                uint8_t col_span, uint8_t row_span,
-               int8_t entity_state, UiFontView hero_font) {
+               int8_t entity_state, UiFontView hero_font,
+               const char *subtitle) {
   const int eff_w = std::max(48, w);
   const int eff_h = std::max(48, h);
   const int x0 = cx - eff_w / 2;
@@ -855,33 +859,52 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
       shadow_print(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, fit_sub.c_str());
     }
   } else {
-    // 1x1 standard tile: centered icon above centered 1-2 line font_small label
-    const int icon_r = std::min(card_icon_r(eff_h), std::max(10, eff_h / 4));
+    // 1x1 standard tile: centered icon above centered 1-2 line font_small label (or label + optional subtitle)
     const int line_h = measure_line_h(font);
     const int lbl_max_w = std::max(32, eff_w - dp_px(14));
-    std::string lines[2];
-    int line_cnt = 0;
-    if (has_label) {
-      const bool allow_two_lines = (eff_h >= 2 * line_h + 2 * icon_r + 24);
-      line_cnt = allow_two_lines ? wrap_text_lines(std::string(label), lbl_max_w, font, lines, 2) : 1;
-      if (line_cnt <= 1) {
-        lines[0] = fit_text_to_width_font(std::string(label), lbl_max_w, font);
-        line_cnt = 1;
+    const bool show_sub = (subtitle != nullptr && subtitle[0] != '\0' && font != nullptr &&
+                           eff_h >= 2 * line_h + dp_px(30));
+    if (show_sub) {
+      const int icon_r = std::min(card_icon_r(eff_h), std::max(9, (eff_h * 19) / 100));
+      const int icon_cy = y0 + (eff_h * 27) / 100;
+      const int lbl_y = y0 + (eff_h * 60) / 100;
+      const int sub_y = y0 + (eff_h * 83) / 100;
+      const int max_top = (icon_cy - y0) - std::max(3, dp_px(4));
+      const int max_bot = (lbl_y - icon_cy) - std::max(9, line_h / 2 + dp_px(3));
+      const int max_disc_r = std::min({max_top, max_bot, eff_w / 2 - dp_px(6)});
+      draw_glyph_badge(cx, icon_cy, icon_r, max_disc_r);
+      if (has_label) {
+        const std::string fit_l = fit_text_to_width_font(std::string(label), lbl_max_w, font);
+        shadow_print(it, cx, lbl_y, font, text_c, UiTextAlign::CENTER, fit_l.c_str());
       }
-    }
-    const int icon_cy = (line_cnt >= 2) ? (y0 + (eff_h * 33) / 100) : (cy - eff_h / 6);
-    const int lbl_y = (line_cnt >= 2) ? (y0 + (eff_h * 74) / 100) : (cy + (eff_h * 27) / 100);
-    const int max_top = (icon_cy - y0) - std::max(3, dp_px(4));
-    const int max_bot = (lbl_y - icon_cy) - std::max(11, eff_h / 7);
-    const int max_disc_r = std::min({max_top, max_bot, eff_w / 2 - dp_px(6)});
-    draw_glyph_badge(cx, icon_cy, icon_r, max_disc_r);
+      const std::string fit_s = fit_text_to_width_font(std::string(subtitle), lbl_max_w, font);
+      shadow_print(it, cx, sub_y, font, active ? accent_c : kChromeBackLabel, UiTextAlign::CENTER, fit_s.c_str());
+    } else {
+      const int icon_r = std::min(card_icon_r(eff_h), std::max(10, eff_h / 4));
+      std::string lines[2];
+      int line_cnt = 0;
+      if (has_label) {
+        const bool allow_two_lines = (eff_h >= 2 * line_h + 2 * icon_r + 24);
+        line_cnt = allow_two_lines ? wrap_text_lines(std::string(label), lbl_max_w, font, lines, 2) : 1;
+        if (line_cnt <= 1) {
+          lines[0] = fit_text_to_width_font(std::string(label), lbl_max_w, font);
+          line_cnt = 1;
+        }
+      }
+      const int icon_cy = (line_cnt >= 2) ? (y0 + (eff_h * 33) / 100) : (cy - eff_h / 6);
+      const int lbl_y = (line_cnt >= 2) ? (y0 + (eff_h * 74) / 100) : (cy + (eff_h * 27) / 100);
+      const int max_top = (icon_cy - y0) - std::max(3, dp_px(4));
+      const int max_bot = (lbl_y - icon_cy) - std::max(11, eff_h / 7);
+      const int max_disc_r = std::min({max_top, max_bot, eff_w / 2 - dp_px(6)});
+      draw_glyph_badge(cx, icon_cy, icon_r, max_disc_r);
 
-    if (line_cnt == 1) {
-      shadow_print(it, cx, lbl_y, font, text_c, UiTextAlign::CENTER, lines[0].c_str());
-    } else if (line_cnt >= 2) {
-      const int half_step = (line_h + 3) / 2;
-      shadow_print(it, cx, lbl_y - half_step, font, text_c, UiTextAlign::CENTER, lines[0].c_str());
-      shadow_print(it, cx, lbl_y + half_step, font, text_c, UiTextAlign::CENTER, lines[1].c_str());
+      if (line_cnt == 1) {
+        shadow_print(it, cx, lbl_y, font, text_c, UiTextAlign::CENTER, lines[0].c_str());
+      } else if (line_cnt >= 2) {
+        const int half_step = (line_h + 3) / 2;
+        shadow_print(it, cx, lbl_y - half_step, font, text_c, UiTextAlign::CENTER, lines[0].c_str());
+        shadow_print(it, cx, lbl_y + half_step, font, text_c, UiTextAlign::CENTER, lines[1].c_str());
+      }
     }
   }
 

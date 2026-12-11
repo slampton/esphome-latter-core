@@ -1,4 +1,5 @@
 #include "ui_pages.h"
+#include "ui_tile_grid.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,14 +17,13 @@ namespace {
 struct HomeHubModeIconCtx {
   const int *tabs{nullptr};
   int count{0};
+  int more_slot{-1};
 };
 
-void draw_home_hub_mode_icon(Rgb565Surface &it, int g_idx,
+void draw_home_hub_tab_glyph(Rgb565Surface &it, int tab_id,
                              int bx, int by, int ir,
-                             UiColor fg_c, bool sh, void *user_ctx) {
-  const auto *mc = static_cast<const HomeHubModeIconCtx *>(user_ctx);
-  if (mc == nullptr || mc->tabs == nullptr || g_idx < 0 || g_idx >= mc->count) return;
-  switch (mc->tabs[g_idx]) {
+                             UiColor fg_c, bool sh) {
+  switch (tab_id) {
     case HomeHubTab::ALARM:
       ui::draw_icon_shield_home(it, bx, by, ir, fg_c, sh);
       break;
@@ -43,6 +43,36 @@ void draw_home_hub_mode_icon(Rgb565Surface &it, int g_idx,
   }
 }
 
+const char *home_hub_more_tile_label(int tab_id) noexcept {
+  switch (tab_id) {
+    case HomeHubTab::ALARM:      return "Security";
+    case HomeHubTab::INTERCOM:   return "Broadcast";
+    case HomeHubTab::THERMOSTAT: return "Thermostat";
+    case HomeHubTab::ENTRY:      return "Entry";
+    case HomeHubTab::VACUUM:
+    default:                     return "Vacuum";
+  }
+}
+
+void draw_home_hub_more_tile_icon(Rgb565Surface &it, int bx, int by, int icon_r,
+                                  UiColor fg_c, bool sh, void *user_ctx) {
+  const int tab_id = static_cast<int>(reinterpret_cast<intptr_t>(user_ctx));
+  draw_home_hub_tab_glyph(it, tab_id, bx, by, icon_r, fg_c, sh);
+}
+
+void draw_home_hub_mode_icon(Rgb565Surface &it, int g_idx,
+                             int bx, int by, int ir,
+                             UiColor fg_c, bool sh, void *user_ctx) {
+  const auto *mc = static_cast<const HomeHubModeIconCtx *>(user_ctx);
+  if (mc == nullptr) return;
+  if (mc->more_slot >= 0 && g_idx == mc->more_slot) {
+    render_mdi_icon(it, "mdi:dots-horizontal", bx, by, std::max(16, 2 * ir), fg_c, sh);
+    return;
+  }
+  if (mc->tabs == nullptr || g_idx < 0 || g_idx >= mc->count) return;
+  draw_home_hub_tab_glyph(it, mc->tabs[g_idx], bx, by, ir, fg_c, sh);
+}
+
 void draw_hub_minus_icon(Rgb565Surface &it, int cx, int cy, int r,
                          UiColor col, bool shadow, void *) {
   ui::draw_icon_minus(it, cx, cy, r, col, shadow);
@@ -54,12 +84,22 @@ void draw_hub_plus_icon(Rgb565Surface &it, int cx, int cy, int r,
 }
 
 void render_home_hub_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
-                              const int *tabs, int tab_count, int active_slot) {
+                              const int *tabs, int tab_count, int active_slot,
+                              bool has_more_overflow, int max_bar_slots) {
   if (tab_count <= 1) return;
-  home_hub_mode_bar_page() = get_mode_bar_start_index(tab_count, home_hub_mode_bar_page(), layout().dock_slot_count);
-  HomeHubModeIconCtx ic{tabs, tab_count};
-  ui::mode_bar(it, ctx.cx, tab_count, active_slot, home_hub_mode_bar_page(),
-               ctx.theme_primary, ctx.col_white, draw_home_hub_mode_icon, &ic);
+  if (has_more_overflow) {
+    const int more_slot = max_bar_slots - 1;
+    const int vis_active = (active_slot >= more_slot) ? more_slot : active_slot;
+    home_hub_mode_bar_page() = 0;
+    HomeHubModeIconCtx ic{tabs, tab_count, more_slot};
+    ui::mode_bar(it, ctx.cx, max_bar_slots, vis_active, 0,
+                 ctx.theme_primary, ctx.col_white, draw_home_hub_mode_icon, &ic);
+  } else {
+    home_hub_mode_bar_page() = get_mode_bar_start_index(tab_count, home_hub_mode_bar_page(), layout().dock_slot_count);
+    HomeHubModeIconCtx ic{tabs, tab_count, -1};
+    ui::mode_bar(it, ctx.cx, tab_count, active_slot, home_hub_mode_bar_page(),
+                 ctx.theme_primary, ctx.col_white, draw_home_hub_mode_icon, &ic);
+  }
 }
 
 void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -611,6 +651,62 @@ void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
   const int tab = tabs[active_slot];
 
+  const int max_bar_slots = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
+  const bool use_more_menu =
+      (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+  const bool has_more_overflow = use_more_menu && (tab_count > max_bar_slots);
+  if (!has_more_overflow && home_hub_state().more_open) {
+    home_hub_state().more_open = false;
+  }
+  if (has_more_overflow && home_hub_state().more_open) {
+    const int start_i = max_bar_slots - 1;
+    const int over_cnt = std::max(0, tab_count - start_i);
+    const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                        LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                        LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const int per_pg = std::max(1, cols * rows);
+    ui::TileGridEntry entries[kMaxHomeHubTabs]{};
+    int entry_cnt = 0;
+    for (int k = 0; k < over_cnt && entry_cnt < kMaxHomeHubTabs; ++k) {
+      const int t_id = tabs[start_i + k];
+      const bool is_act = (t_id == tab);
+      const int local = k % per_pg;
+      ui::TileGridEntry &e = entries[entry_cnt];
+      e.label = home_hub_more_tile_label(t_id);
+      e.subtitle = nullptr;
+      e.active = is_act;
+      e.disabled = false;
+      e.state = -1;
+      e.inverted_badge = false;
+      e.has_accent = is_act;
+      e.accent_c = ctx.theme_primary;
+      e.text_c = is_act ? ctx.theme_primary : ctx.col_white;
+      e.draw_icon_fn = draw_home_hub_more_tile_icon;
+      e.icon_ctx = reinterpret_cast<void *>(static_cast<intptr_t>(t_id));
+      e.widget_param = static_cast<int16_t>(t_id);
+      e.col_span = 1U;
+      e.row_span = 1U;
+      e.col = static_cast<int8_t>(local % cols);
+      e.row = static_cast<int8_t>(local / cols);
+      e.visual_page = 0;
+      ++entry_cnt;
+    }
+    ui::TileGridPageSpec spec{};
+    spec.page_id = PageId::HOME_HUB;
+    spec.card_widget_base = WidgetId::HOME_HUB_MORE_CAT_BASE;
+    spec.cur_page = 0;
+    spec.total_pages = 1;
+    spec.page_title_upper = "MORE CONTROLS";
+    spec.empty_message = "No extra controls";
+    spec.has_back_btn = true;
+    spec.entries = entries;
+    spec.entry_count = entry_cnt;
+    ui::render_tile_grid_page(it, ctx, spec);
+    render_back_button(it, ctx.cx, ctx.font_small, layout().back_y, "< Back");
+    return;
+  }
+
   const bool has_mode_bar = (tab_count > 1);
   const ContentBand cb = layout().content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
   const int content_top = cb.top;
@@ -635,7 +731,7 @@ void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       break;
   }
 
-  render_home_hub_mode_bar(it, ctx, tabs, tab_count, active_slot);
+  render_home_hub_mode_bar(it, ctx, tabs, tab_count, active_slot, has_more_overflow, max_bar_slots);
 }
 
 void render_climate_controls_deck(Rgb565Surface &it,

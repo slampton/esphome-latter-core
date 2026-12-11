@@ -49,6 +49,16 @@ int collect_system_display_rows(const PersistedDevicePrefs &prefs,
   return n;
 }
 
+int collect_system_interface_rows(SysInterfaceRowId out[5]) noexcept {
+  int n = 0;
+  out[n++] = SysInterfaceRowId::FORMAT;
+  out[n++] = SysInterfaceRowId::CLOCK_FACE;
+  out[n++] = SysInterfaceRowId::WEATHER_SKY;
+  out[n++] = SysInterfaceRowId::MUSIC_AUTO_OPEN;
+  out[n++] = SysInterfaceRowId::NAV_BAR_OVERFLOW;
+  return n;
+}
+
 int collect_system_audio_rows(SysAudioRowId out[4]) noexcept {
   (void)out;
   int n = 0;
@@ -100,6 +110,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int system_dashboard_page = rs.nav.system_dashboard_page;
   const int power_menu_page = rs.nav.power_menu_page;
   const int display_menu_page = rs.nav.display_menu_page;
+  const int interface_menu_page = rs.nav.interface_menu_page;
   const bool menu_scroll_active = rs.nav.menu_scroll_active;
   const int menu_scroll_target_page = rs.nav.menu_scroll_target_page;
 
@@ -344,26 +355,71 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
 
   } else if (system_menu_mode == SystemMenuMode::INTERFACE) {
+    SysInterfaceRowId i_rows[5]{};
+    const int row_cnt = collect_system_interface_rows(i_rows);
+    const int total_pages = std::max(1, (row_cnt + per_pg - 1) / per_pg);
+    const int clamped_pg = std::clamp(interface_menu_page, 1, total_pages);
+    rs.nav.interface_menu_page = clamped_pg;
+    const int current_offset = compute_scroll_offset(clamped_pg, per_pg);
+
+    const int page_base = (clamped_pg - 1) * per_pg;
+    const int prev_clip_y0 = clip_y0();
+    const int prev_clip_y1 = clip_y1();
+    const int row_clip_y0 = menu_scroll_active ? std::max(prev_clip_y0, mask_top_h) : prev_clip_y0;
+    const int row_clip_y1 = menu_scroll_active ? std::min(prev_clip_y1, mask_btm_y - 1) : prev_clip_y1;
+    if (row_clip_y0 <= row_clip_y1) {
+      if (menu_scroll_active) set_clip_y_band(row_clip_y0, row_clip_y1);
+      for (int i = 0; i < row_cnt; ++i) {
+        const int y = row0_y + i * row_s - current_offset;
+        if (y < min_vis_y || y > max_vis_y) continue;
+        const int row_slot = (!menu_scroll_active && i >= page_base && i < page_base + per_pg) ? (i - page_base) : -1;
+        const uint16_t cycle_wid = (row_slot >= 0)
+                                       ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + row_slot)
+                                       : WidgetId::NONE;
+        const SysInterfaceRowId rid = i_rows[i];
+        const int16_t rparam = static_cast<int16_t>(rid);
+        switch (rid) {
+          case SysInterfaceRowId::FORMAT:
+            std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h_format ? "24-Hour" : "12-Hour");
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            break;
+          case SysInterfaceRowId::CLOCK_FACE: {
+            const char *face_lbl = "Minimal";
+            if (ctx.clock_face_style_opt == "Split-Flap") face_lbl = "Flap";
+            else if (ctx.clock_face_style_opt == "Hybrid Ring") face_lbl = "Hybrid";
+            else if (ctx.clock_face_style_opt == "Chronograph") face_lbl = "Chrono";
+            else if (ctx.clock_face_style_opt == "Poster Stack") face_lbl = "Poster";
+            else if (ctx.clock_face_style_opt == "Nixie Glow") face_lbl = "Nixie";
+            else if (ctx.clock_face_style_opt == "Word Clock") face_lbl = "Words";
+            else if (ctx.clock_face_style_opt == "Live Weather") face_lbl = "Weather";
+            std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            break;
+          }
+          case SysInterfaceRowId::WEATHER_SKY:
+            draw_toggle_card_y(y, "Weather Sky", ctx.home_weather_bg, row_slot, static_cast<int>(rid));
+            break;
+          case SysInterfaceRowId::MUSIC_AUTO_OPEN:
+            std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s", ctx.music_auto_open_opt.c_str());
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            break;
+          case SysInterfaceRowId::NAV_BAR_OVERFLOW: {
+            const bool is_more = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+            std::snprintf(buf, sizeof(buf), "Menu Bar: %s", is_more ? "More" : "Scroll");
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            break;
+          }
+        }
+      }
+      if (menu_scroll_active) set_clip_y_band(prev_clip_y0, prev_clip_y1);
+    }
+
     render_page_header(it, cx, "INTERFACE", font_small);
-    std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h_format ? "24-Hour" : "12-Hour");
-    draw_cycle_card_y(ly.list_row_y(0), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 0), kHitTap | kHitFocusSlot, 0);
-    const char *face_lbl = "Minimal";
-    if (ctx.clock_face_style_opt == "Split-Flap") face_lbl = "Flap";
-    else if (ctx.clock_face_style_opt == "Hybrid Ring") face_lbl = "Hybrid";
-    else if (ctx.clock_face_style_opt == "Chronograph") face_lbl = "Chrono";
-    else if (ctx.clock_face_style_opt == "Poster Stack") face_lbl = "Poster";
-    else if (ctx.clock_face_style_opt == "Nixie Glow") face_lbl = "Nixie";
-    else if (ctx.clock_face_style_opt == "Word Clock") face_lbl = "Words";
-    else if (ctx.clock_face_style_opt == "Live Weather") face_lbl = "Weather";
-    std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);
-    draw_cycle_card_y(ly.list_row_y(1), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1), kHitTap | kHitFocusSlot, 1);
-    draw_toggle_card_y(ly.list_row_y(2), "Weather Sky", ctx.home_weather_bg, 2, 2);
-    std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s", ctx.music_auto_open_opt.c_str());
-    draw_cycle_card_y(ly.list_row_y(3), buf, true,
-                      static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 3), kHitTap | kHitFocusSlot, 3);
     draw_back();
+    if (total_pages > 1) {
+      const int active_page = menu_scroll_active ? std::clamp(menu_scroll_target_page, 1, total_pages) : clamped_pg;
+      draw_right_chevrons(active_page > 1, active_page < total_pages);
+    }
 
   } else if (system_menu_mode == SystemMenuMode::AUDIO) {
     render_page_header(it, cx, "AUDIO", font_small);

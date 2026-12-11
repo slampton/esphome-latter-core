@@ -345,7 +345,8 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
                uint16_t widget_id = WidgetId::NONE, int16_t param = 0,
                bool inverted_badge = false, bool has_accent = false,
                uint8_t col_span = 1, uint8_t row_span = 1,
-               int8_t entity_state = -1, UiFontView hero_font = nullptr);
+               int8_t entity_state = -1, UiFontView hero_font = nullptr,
+               const char *subtitle = nullptr);
 
 void icon_circle_button(Rgb565Surface &it, int cx, int cy, int r,
                         UiColor bg_c, UiColor brd_c,
@@ -385,7 +386,7 @@ struct ColorWheelGeom {
 inline constexpr ColorWheelGeom area_color_wheel_geom(bool has_mode_toggle = true,
                                                       bool has_bri_bar = true) noexcept {
   const auto ly = layout();
-  const int top_y = has_mode_toggle ? (ly.sub_hdr_y + dp_px(32)) : (ly.hdr_y + dp_px(26));
+  const int top_y = has_mode_toggle ? (ly.sub_hdr_y + dp_px(36)) : (ly.hdr_y + dp_px(26));
   const int bri_reserve = has_bri_bar ? (std::max(ly.min_hit_px(), dp_px(48)) + dp_px(10)) : 0;
   const int bot_y = ly.back_y - dp_px(22) - bri_reserve;
   if (ly.size_class == SizeClass::Expanded) {

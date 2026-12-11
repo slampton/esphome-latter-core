@@ -677,7 +677,9 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         (static_cast<uint32_t>(prefs.camera_stream_mode & 3U) << 14) |
         (static_cast<uint32_t>(prefs.camera_doorbell_popup & 1U) << 16) |
         (rs.intercom.broadcast_dictation_active ? (1U << 17) : 0U) |
-        (static_cast<uint32_t>(prefs.camera_hud_timeout & 3U) << 18);
+        (static_cast<uint32_t>(prefs.camera_hud_timeout & 3U) << 18) |
+        (hh.more_open ? (1U << 20) : 0U) |
+        (static_cast<uint32_t>(prefs.nav_bar_overflow & 1U) << 21);
     hh_sig = (hh_sig ^ flags) * 16777619U;
     sig ^= (hh_sig | 1U);
   } else if (rs.nav.gui_page == PageId::AREA) {
@@ -711,6 +713,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(rs.area.light_insp_sat * 100.0f))) * 16777619U;
     }
     hash_ar(rs.area.light_insp_entity_id);
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(prefs.nav_bar_overflow & 1U)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.more_cat_page + 1)) * 16777619U;
     if (!mode_bar_anim().is_animating()) {
       ar_sig = (ar_sig ^ static_cast<uint32_t>(area_cat_dock_page() + 1)) * 16777619U;
     }
@@ -729,6 +733,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         hash_ar(slots[si].id);
         hash_ar(slots[si].name);
         hash_ar(slots[si].type);
+        hash_ar(slots[si].icon);
+        hash_ar(slots[si].subtitle);
         ar_sig = (ar_sig ^ static_cast<uint32_t>((slots[si].active ? 1 : 0) | ((slots[si].level + 2) << 1))) *
                  16777619U;
         ar_sig = (ar_sig ^ (slots[si].has_color ? (slots[si].color_rgb | (1U << 24)) : 0U)) * 16777619U;
@@ -888,6 +894,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     uint32_t sy_sig = 2166136261U;
     sy_sig = (sy_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
     sy_sig = (sy_sig ^ (prefs.do_not_disturb ? 2U : 0U)) * 16777619U;
+    sy_sig = (sy_sig ^ static_cast<uint32_t>(prefs.nav_bar_overflow & 1U)) * 16777619U;
+    sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.nav.interface_menu_page + 1)) * 16777619U;
     sy_sig = (sy_sig ^ device_prefs_state().rev) * 16777619U;
     if (!sys_slider_drag) {
       sy_sig = (sy_sig ^ prefs.prefs_seq) * 16777619U;
@@ -2045,6 +2053,7 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.weather_sim_opt = effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms);
   ctx.music_overlay_style_opt = pref_music_overlay_style_cstr(prefs);
   ctx.music_auto_open_opt = pref_music_auto_open_cstr(prefs);
+  ctx.nav_bar_overflow_opt = pref_nav_bar_overflow_cstr(prefs);
   ctx.music_fullscreen_art_opt = pref_album_art_style_cstr(prefs);
   ctx.music_album_sort_opt = pref_album_sort_order_cstr(prefs);
   ctx.music_artist_album_sort_opt = pref_artist_album_sort_order_cstr(prefs);

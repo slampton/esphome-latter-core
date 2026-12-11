@@ -33,7 +33,7 @@ Used by both the firmware (`latter_protocol.h`) and Home Assistant until a value
 | `dock_routes` | `app:pinned,app:music,app:home_hub,app:cameras,app:area,app:remote,app:games,app:tools` |
 | `activity_card` | `1` |
 | `activity_sources` | `calendar,music_queue,stopwatch,alarms,timers` |
-| `area_categories` | `scene,light,cover,fan,switch,climate,media` |
+| `area_categories` | `pinned,scene,light,cover,fan,switch,climate,media` |
 | `home_categories` | `alarm,intercom,thermostat,entry,vacuum` |
 | `tools_items` | `stopwatch,level,flashlight,calculator,dice,coin_flip` |
 | `games_items` | `blocks,snake,drop_four,marbles,archery,bricks,chomp` |
@@ -164,7 +164,7 @@ Upcoming calendar agenda events and next-event headline.
 | `5` | `calendars_meta` | `CalendarField::CALENDARS_META` | `records` | 0x1E-joined entity_id|label|color_idx|can_create|can_delete calendar source records (up to 8; color_idx 0..5, can_create and can_delete 1 or 0) |
 | `6` | `locations_catalog` | `CalendarField::LOCATIONS_CATALOG` | `records` | 0x1E-joined Home Assistant Zone friendly names and recent calendar locations (up to 12) for Add Event location selection |
 
-### `device_prefs` (`DevicePrefsField`, `98` total fields)
+### `device_prefs` (`DevicePrefsField`, `99` total fields)
 
 Authoritative Device preferences, power/sleep policies, audio/wake-word tunables, and UI personalization synced between Latter and NVS.
 
@@ -265,6 +265,7 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `95` | `screensaver_clock_face` | `DevicePrefsField::SCREENSAVER_CLOCK_FACE` | `string` | Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Glow|Word Clock|Live Weather) |
 | `96` | `clock_show_weather` | `DevicePrefsField::CLOCK_SHOW_WEATHER` | `bool` | 1 = show compact live weather complication on eligible clock faces, else 0 |
 | `97` | `clock_show_alarm` | `DevicePrefsField::CLOCK_SHOW_ALARM` | `bool` | 1 = show next armed alarm complication on eligible clock faces, else 0 |
+| `98` | `nav_bar_overflow` | `DevicePrefsField::NAV_BAR_OVERFLOW` | `string` | Overflow behavior for bottom app mode bars with more tabs than dock_slot_count (Scrollable|More Menu) |
 
 ### `shortcuts` (`ShortcutsField`, `9` total fields)
 
@@ -319,7 +320,7 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `timer_alarm_state` | `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, `stopwatch_running`, `stopwatch_paused`, `stopwatch_elapsed_sec` | Report on-device countdown timer, stopwatch, and alarm ringing state transitions to Home Assistant |
 | `verify_settings_pin` | `code` | Verify a wrapped Device/System Security PIN to unlock on-device Settings when settings_access_policy is Require PIN |
 
-## 5. Declarative Device Preferences (`device_pref_specs`, `88` entries)
+## 5. Declarative Device Preferences (`device_pref_specs`, `89` entries)
 
 Pure wire and behavioral preference contracts compiled into `include/latter_protocol.h` (`kPrefContractSpecs`). Studio/HA presentation metadata lives in `ha-latter/custom_components/latter/studio_contract.json`.
 
@@ -413,3 +414,4 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `screensaver_clock_face` | `select` | `Match Clock Face` | `Match Clock Face` \| `Minimal Digital` \| `Split-Flap` \| `Hybrid Ring` \| `Chronograph` \| `Poster Stack` \| `Nixie Glow` \| `Word Clock` \| `Live Weather` | `display` |
 | `clock_show_weather` | `switch` | `true` | `0` \| `1` | `display` |
 | `clock_show_alarm` | `switch` | `true` | `0` \| `1` | `display` |
+| `nav_bar_overflow` | `select` | `Scrollable` | `Scrollable` \| `More Menu` | `display` |

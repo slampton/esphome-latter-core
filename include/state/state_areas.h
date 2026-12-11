@@ -82,6 +82,7 @@ struct VacuumUnitItem {
 struct HomeHubState {
   int tab = 0;
   int mode_bar_page = 0;
+  bool more_open = false;
   int thermostat_idx = 0;
   int thermostat_count = 0;
   ThermostatZoneItem thermostats[kMaxThermostatZones]{};
@@ -183,6 +184,7 @@ struct AreaRuntimeState {
   std::string ble_proxy = "";
   std::string available_domains_csv = "";
   int cat_dock_page = 0;
+  int more_cat_page = 0;
   std::string alarm_state = "";
   std::string alarm_service = "alarm_control_panel.alarm_disarm";
   std::string target_entity_id = "";
@@ -361,7 +363,7 @@ inline const char *resolve_area_dock_icon(const AreaContextState &ac) noexcept {
 
 
 inline constexpr const char *const kCanonicalAreaCategoryTokens[8] = {
-    "scene", "light", "cover", "fan", "switch", "climate", "media", "all"};
+    "pinned", "scene", "light", "cover", "fan", "switch", "climate", "media"};
 
 inline bool is_canonical_area_category_token(std::string_view sv) {
   for (const char *tok : kCanonicalAreaCategoryTokens) {
