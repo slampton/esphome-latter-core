@@ -195,550 +195,507 @@ void build_color_swatches(UiColor out_c[4]) noexcept {
   out_c[3] = kChromeLightSwatchViolet;
 }
 
-}  // namespace
+LATTER_NOINLINE void render_area_more_categories_subpage(
+    Rgb565Surface &it, const UiFrameContext &ctx, const DeviceRuntimeState &rs,
+    const std::string *cats, int cat_count, bool has_more_overflow, int max_bar_slots) {
+  const auto ly = layout();
+  const int cx = ctx.cx;
+  const int start_i = has_more_overflow ? (max_bar_slots - 1) : 0;
+  const int over_cnt = std::max(0, cat_count - start_i);
+  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int per_pg = std::max(1, cols * rows);
+  const int total_pages = std::max(1, (over_cnt + per_pg - 1) / per_pg);
+  const int cur_pg = std::clamp(rs.area.more_cat_page, 0, total_pages - 1);
 
-void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
-  const auto &rs = runtime_state();
-  const auto &ac = area_ctx_state();
+  ui::TileGridEntry entries[8]{};
+  int entry_cnt = 0;
+  for (int k = 0; k < over_cnt && entry_cnt < 8; ++k) {
+    const int g_idx = start_i + k;
+    const std::string &cat = cats[g_idx];
+    const bool is_act = (cat == rs.area.domain_filter);
+    const int local = k % per_pg;
+    ui::TileGridEntry &e = entries[entry_cnt];
+    e.label = area_more_tile_label(cat);
+    e.subtitle = nullptr;
+    e.active = is_act;
+    e.disabled = false;
+    e.state = -1;
+    e.inverted_badge = false;
+    e.has_accent = is_act;
+    e.accent_c = ctx.theme_primary;
+    e.text_c = is_act ? ctx.theme_primary : ctx.col_white;
+    e.draw_icon_fn = draw_area_more_tile_icon;
+    e.icon_ctx = const_cast<std::string *>(&cats[g_idx]);
+    e.widget_param = static_cast<int16_t>(g_idx);
+    e.col_span = 1U;
+    e.row_span = 1U;
+    e.col = static_cast<int8_t>(local % cols);
+    e.row = static_cast<int8_t>(local / cols);
+    e.visual_page = static_cast<int8_t>(k / per_pg);
+    ++entry_cnt;
+  }
 
+  ui::TileGridPageSpec spec{};
+  spec.page_id = PageId::AREA;
+  spec.card_widget_base = WidgetId::AREA_MORE_CAT_BASE;
+  spec.cur_page = cur_pg;
+  spec.total_pages = total_pages;
+  spec.page_title_upper = "MORE CATEGORIES";
+  spec.empty_message = "No extra categories";
+  spec.has_back_btn = true;
+  spec.entries = entries;
+  spec.entry_count = entry_cnt;
+  ui::render_tile_grid_page(it, ctx, spec);
+
+  render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
+}
+
+LATTER_NOINLINE void render_area_climate_detail(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                const DeviceRuntimeState &rs) {
+  const auto ly = layout();
+  const int cx = ctx.cx;
+  std::string hdr_name = light_insp_name();
+  if (hdr_name.empty()) hdr_name = "THERMOSTAT";
+  else hdr_name = to_ascii_upper(hdr_name);
+  std::string fit_ln = fit_text_to_width_font(hdr_name, std::min(dp_px(260), ly.safe_span(ly.hdr_y, dp_px(18))), ctx.font_small);
+  render_page_header(it, cx, fit_ln.c_str(), ctx.font_small);
+
+  ThermostatZoneItem fallback_clim{};
+  const ThermostatZoneItem *clim_ptr = find_climate_item_by_id_const(light_insp_entity_id());
+  if (clim_ptr == nullptr) {
+    fallback_clim.entity_id = light_insp_entity_id();
+    fallback_clim.name = light_insp_name();
+    fallback_clim.mode = light_insp_active() ? "heat" : "off";
+    fallback_clim.target_temp = (light_insp_bri_pct() > 0) ? light_insp_bri_pct() : 70;
+    fallback_clim.caps = kClimateCapDefault;
+    clim_ptr = &fallback_clim;
+  }
+
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
+  render_climate_controls_deck(it, ctx, rs, *clim_ptr, cb.top, cb.bot);
+  render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
+}
+
+LATTER_NOINLINE void render_area_cover_fan_detail(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                  const DeviceRuntimeState &rs, bool is_cov) {
+  const auto ly = layout();
+  const int cx = ctx.cx;
+  const UiFontView font_small = ctx.font_small;
+  const Color &theme_primary = ctx.theme_primary;
+  const Color &theme_secondary = ctx.theme_secondary;
+  const Color &col_white = ctx.col_white;
+  const Color &col_slate = ctx.col_slate;
+  const Color card_bg_off = ui::chrome_card_bg_off();
+  const Color card_bg_on = ui::chrome_card_bg_on();
+  const Color card_brd_off = ui::chrome_card_brd_off();
+
+  const uint16_t raw_caps = rs.area.light_insp_caps;
+  const bool has_pos = is_cov
+                           ? ((raw_caps == 0U) || ((raw_caps & kCoverCapPosition) != 0U))
+                           : ((raw_caps == 0U) || ((raw_caps & kFanCapSpeed) != 0U));
+  const std::string hdr_name = to_ascii_upper(light_insp_name());
+  std::string fit_ln = fit_text_to_width_font(hdr_name, std::min(dp_px(260), ly.safe_span(ly.hdr_y, dp_px(18))), font_small);
+  render_page_header(it, cx, fit_ln.c_str(), font_small);
+
+  const int cur_pct = std::clamp(light_insp_bri_pct(), 0, 100);
+  const bool is_on_st = light_insp_active() && (cur_pct > 0);
+  char sub_st[48];
+  if (is_cov) {
+    if (!is_on_st || cur_pct == 0) std::snprintf(sub_st, sizeof(sub_st), "Closed");
+    else if (cur_pct >= 99) std::snprintf(sub_st, sizeof(sub_st), "Open  •  100%%");
+    else std::snprintf(sub_st, sizeof(sub_st), "Open  •  %d%%", cur_pct);
+  } else {
+    if (!is_on_st || cur_pct == 0) std::snprintf(sub_st, sizeof(sub_st), "Off");
+    else std::snprintf(sub_st, sizeof(sub_st), "Running  •  %d%%", cur_pct);
+  }
+  render_sub_header(it, cx, sub_st, font_small, is_on_st ? theme_secondary : col_slate);
+
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/true, /*has_back_btn=*/true);
+  const int b_h = std::max(44, dp_px(56));
+  const int deck_h_est = dp_px(54);
+  const int gap_y = dp_px(18);
+  const int block_h = (has_pos ? (b_h + gap_y) : 0) + deck_h_est;
+  const int y_start = cb.top + std::max(0, (cb.height() - block_h) / 2);
+
+  int deck_top = y_start;
+  if (has_pos) {
+    const int b_cy = y_start + b_h / 2;
+    const int sl_card_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(b_cy, b_h, dp_px(14)));
+    char pct_buf[16];
+    std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", cur_pct);
+    ui::light_slider_bar(it, cx, b_cy, sl_card_w, b_h,
+                         static_cast<float>(cur_pct) / 100.0f,
+                         false, 0, 100,
+                         is_cov ? kChromeCoverFill : kChromeFanFill,
+                         is_cov ? "mdi:blinds-horizontal" : "mdi:fan",
+                         pct_buf, font_small, col_white, WidgetId::LIGHT_BRI_SLIDER);
+    deck_top = b_cy + b_h / 2 + gap_y;
+  }
+
+  const int preset_vals[4] = {0, is_cov ? 25 : 33, is_cov ? 50 : 66, 100};
+  const char *const cov_lbls[4] = {"Close", "25%", "50%", "Open"};
+  const char *const fan_lbls[4] = {"Off", "33%", "66%", "100%"};
+  HomeHubPillGeom p_geoms[4]{};
+  const int deck_bot = std::min(cb.bot, deck_top + dp_px(124));
+  const bool two_r = home_hub_uses_two_rows(
+      4, deck_top, deck_bot, SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+      LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, LATTER_CORNER_R,
+      LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int n_p = compute_home_hub_pill_deck(
+      4, deck_top, deck_bot, SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+      LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, two_r, p_geoms, LATTER_CORNER_R,
+      LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  for (int p = 0; p < n_p; ++p) {
+    const bool sel = (std::abs(cur_pct - preset_vals[p]) <= 4) &&
+                     ((preset_vals[p] == 0) ? !is_on_st : is_on_st);
+    const char *lbl = is_cov ? cov_lbls[p] : fan_lbls[p];
+    ui::action_pill_centered(
+        it, p_geoms[p].cx, p_geoms[p].w, p_geoms[p].cy, p_geoms[p].h,
+        sel ? theme_primary : card_brd_off, sel ? card_bg_on : card_bg_off,
+        lbl, sel ? theme_primary : col_white, font_small,
+        static_cast<uint16_t>(WidgetId::ENTITY_PRESET_BASE + p),
+        kHitTap | kHitFocusSlot, static_cast<int16_t>(preset_vals[p]),
+        std::max(p_geoms[p].h, p_geoms[p].hit_h));
+  }
+
+  render_back_button(it, cx, font_small, ly.back_y, "< Back");
+}
+
+LATTER_NOINLINE void render_area_binary_detail(Rgb565Surface &it, const UiFrameContext &ctx,
+                                               bool is_light_bin, int font_lh) {
+  const auto ly = layout();
+  const int cx = ctx.cx;
+  const UiFontView font_small = ctx.font_small;
+  const UiFontView font_btn_bold = ctx.font_btn_bold;
+  const Color &theme_primary = ctx.theme_primary;
+  const Color &col_white = ctx.col_white;
+  const Color &col_slate = ctx.col_slate;
+
+  render_page_header(it, cx, is_light_bin ? "LIGHT" : "SWITCH", font_small);
+
+  const bool is_on = light_insp_active();
+  const UiColor live_col = is_on ? (is_light_bin ? kChromeLightFill : theme_primary) : col_slate;
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
+  const std::string full_name =
+      light_insp_name().empty() ? (is_light_bin ? std::string("Light") : std::string("Switch"))
+                                : light_insp_name();
+  const int name_max_w = std::min(ly.max_content_w(460),
+                                  ly.safe_span(cb.top + cb.height() / 3, dp_px(20)));
+  std::string name_lines[3];
+  int n_lines = ui::wrap_text_lines(full_name, name_max_w, font_small, name_lines, 3);
+  if (n_lines <= 0) {
+    name_lines[0] = fit_text_to_width_font(full_name, name_max_w, font_small);
+    n_lines = 1;
+  }
+  const int line_gap = dp_px(4);
+  const int name_block_h = n_lines * font_lh + (n_lines - 1) * line_gap;
+  const int st_gap = dp_px(10);
+  const int orb_gap = dp_px(18);
+  const int orb_max_h = std::max(26, (cb.height() - name_block_h - font_lh - st_gap - orb_gap) / 2);
+  const int orb_r = std::clamp(dp_px(44), 26, std::min(dp_px(56), orb_max_h));
+  const int total_h = name_block_h + st_gap + font_lh + orb_gap + 2 * orb_r;
+  int y_cur = cb.top + std::max(0, (cb.height() - total_h) / 2);
+
+  for (int li = 0; li < n_lines; ++li) {
+    ui::shadow_print(it, cx, y_cur + font_lh / 2, font_small, col_white,
+                     TextAlign::CENTER, name_lines[li].c_str());
+    y_cur += font_lh + ((li + 1 < n_lines) ? line_gap : 0);
+  }
+  const int st_cy = y_cur + st_gap + font_lh / 2;
+  ui::shadow_print(it, cx, st_cy, font_small, is_on ? live_col : col_slate,
+                   TextAlign::CENTER, is_on ? "On" : "Off");
+  const int orb_cy = y_cur + st_gap + font_lh + orb_gap + orb_r;
+  draw_power_hub_orb(it, cx, orb_cy, orb_r, is_on, is_on ? 100 : 0, live_col,
+                     col_white, col_slate, font_btn_bold, font_small, false);
+
+  render_back_button(it, cx, font_small, ly.back_y, "< Back");
+}
+
+LATTER_NOINLINE void render_area_light_detail(Rgb565Surface &it, const UiFrameContext &ctx,
+                                              const DeviceRuntimeState &rs) {
+  const auto ly = layout();
+  const int cx = ctx.cx;
+  const UiFontView font_small = ctx.font_small;
+  const UiFontView font_micro = ctx.font_micro;
+  const UiFontView font_btn_bold = ctx.font_btn_bold;
+  const Color &theme_primary = ctx.theme_primary;
+  const Color &col_bg = ctx.col_bg;
+  const Color &col_white = ctx.col_white;
+  const Color &col_slate = ctx.col_slate;
+
+  const uint16_t caps = area_light_insp_effective_caps(rs.area.light_insp_caps);
+  const bool has_color = (caps & kLightCapColor) != 0U;
+  const bool has_ct = (caps & kLightCapColorTemp) != 0U;
+  const bool is_expanded = (ly.size_class == SizeClass::Expanded);
+  const bool show_seg_toggle = has_color && has_ct && !is_expanded;
+  const bool is_white_tab = has_ct && (!has_color || (light_insp_mode() == 1));
+  const bool show_wheel = area_light_insp_shows_color_wheel(caps, light_insp_mode());
+
+  const int min_k = std::clamp(static_cast<int>(rs.area.light_insp_min_kelvin), 1500, 9000);
+  const int max_k = std::max(min_k + 200, std::clamp(static_cast<int>(rs.area.light_insp_max_kelvin), 1700, 10000));
+  const int cur_k = std::clamp(light_insp_kelvin(), min_k, max_k);
+  const int cur_bri = std::clamp(light_insp_bri_pct(), 0, 100);
+  const bool is_on = light_insp_active() && (cur_bri > 0);
+  const UiColor live_col = !is_on
+      ? col_slate
+      : ((show_wheel && ((caps & kLightCapModeColor) != 0U || !has_ct || light_insp_mode() == 0))
+             ? hsv_to_rgb(light_insp_hue_deg() / 360.0f, light_insp_sat(), 1.0f)
+             : (has_ct ? kelvin_to_planckian_color(cur_k) : kChromeLightFill));
+
+  std::string light_hdr = light_insp_name();
+  if (light_hdr.empty()) light_hdr = "LIGHT";
+  else light_hdr = to_ascii_upper(light_hdr);
+  std::string fit_lh = fit_text_to_width_font(light_hdr, safe_span(ly.hdr_y, 20), font_small);
+  render_page_header(it, cx, fit_lh.c_str(), font_small);
+
+  char bri_lbl[12];
+  if (!is_on) std::snprintf(bri_lbl, sizeof(bri_lbl), "Off");
+  else std::snprintf(bri_lbl, sizeof(bri_lbl), "%d%%", cur_bri);
+
+  char kel_lbl[16];
+  std::snprintf(kel_lbl, sizeof(kel_lbl), "%dK", cur_k);
+
+  const int slider_h = std::max(ly.min_hit_px(), dp_px(44));
+  const int swatch_h = std::max(ly.min_hit_px(), dp_px(38));
+
+  int white_ks[4]{};
+  UiColor white_cs[4]{};
+  build_white_swatch_kelvins(min_k, max_k, white_ks, white_cs);
+  int active_w_sw = -1;
+  for (int i = 0; i < 4; ++i) {
+    if (std::abs(cur_k - white_ks[i]) <= 220) {
+      active_w_sw = i;
+      break;
+    }
+  }
+
+  if (has_color && is_expanded) {
+    const ui::ColorWheelGeom wg = area_light_insp_wheel_geom(caps);
+    ui::hsv_color_wheel(it, wg, light_insp_hue_deg(), light_insp_sat(),
+                        col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
+    const int eff_r_out = (wg.max_r_px > 0) ? wg.max_r_px : dp_px(wg.outer_r_466);
+    const int inner_r = std::max(18, (eff_r_out * wg.inner_r_466) / std::max(1, wg.outer_r_466));
+    draw_power_hub_orb(it, wg.cx, wg.cy, std::max(18, inner_r - dp_px(3)),
+                       is_on, cur_bri, live_col, col_white, col_slate,
+                       font_small, font_micro, true);
+
+    const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
+    const int right_cx = (ly.w * 3) / 4 - dp_px(10);
+    const int right_w = std::clamp(ly.w / 2 - dp_px(44), dp_px(210), dp_px(420));
+    const int gap_y = dp_px(16);
+    const int stack_h = has_ct
+                            ? (slider_h + gap_y + slider_h + gap_y + swatch_h)
+                            : (slider_h + gap_y + swatch_h);
+    const int y0 = cb.top + std::max(0, (cb.height() - stack_h) / 2);
+
+    const int bri_cy = y0 + slider_h / 2;
+    ui::light_slider_bar(it, right_cx, bri_cy, right_w, slider_h,
+                         is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
+                         false, 0, 100, is_on ? live_col : kChromeLightFill,
+                         "mdi:brightness-6", bri_lbl, font_small, col_white,
+                         WidgetId::LIGHT_BRI_SLIDER);
+
+    if (has_ct) {
+      const int kel_cy = y0 + slider_h + gap_y + slider_h / 2;
+      const float k_frac = static_cast<float>(cur_k - min_k) / static_cast<float>(max_k - min_k);
+      ui::light_slider_bar(it, right_cx, kel_cy, right_w, slider_h,
+                           k_frac, true, min_k, max_k, kelvin_to_planckian_color(cur_k),
+                           "mdi:thermometer", kel_lbl, font_small, col_white,
+                           WidgetId::LIGHT_TEMP_SLIDER);
+      const int sw_cy = y0 + 2 * (slider_h + gap_y) + swatch_h / 2;
+      ui::color_swatch_strip(it, right_cx, sw_cy, right_w, white_cs, 4,
+                             is_on ? active_w_sw : -1, WidgetId::LIGHT_SWATCH_BASE);
+    } else {
+      UiColor col_sw[4]{};
+      build_color_swatches(col_sw);
+      const int sw_cy = y0 + slider_h + gap_y + swatch_h / 2;
+      ui::color_swatch_strip(it, right_cx, sw_cy, right_w, col_sw, 4, -1, WidgetId::LIGHT_SWATCH_BASE);
+    }
+  } else if (!has_color && !has_ct) {
+    const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
+    const int orb_r = std::clamp(dp_px(44), 28, std::min(dp_px(58), cb.height() / 4));
+    const int gap_y = dp_px(22);
+    const int block_h = 2 * orb_r + gap_y + slider_h;
+    const int y0 = cb.top + std::max(0, (cb.height() - block_h) / 2);
+    draw_power_hub_orb(it, cx, y0 + orb_r, orb_r, is_on, cur_bri, live_col,
+                       col_white, col_slate, font_btn_bold, font_small, true);
+    const int bri_cy = y0 + 2 * orb_r + gap_y + slider_h / 2;
+    const int sl_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(bri_cy, slider_h, dp_px(14)));
+    ui::light_slider_bar(it, cx, bri_cy, sl_w, slider_h,
+                         is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
+                         false, 0, 100, kChromeLightFill,
+                         "mdi:brightness-6", bri_lbl, font_small, col_white,
+                         WidgetId::LIGHT_BRI_SLIDER);
+  } else {
+    const ui::LightSegGeom sg = ui::area_light_seg_geom();
+    const int content_bot = show_seg_toggle ? (sg.top_y() - dp_px(4)) : (ly.back_y - dp_px(22));
+
+    if (show_wheel) {
+      const ui::ColorWheelGeom wg = area_light_insp_wheel_geom(caps);
+      ui::hsv_color_wheel(it, wg, light_insp_hue_deg(), light_insp_sat(),
+                          col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
+      const int eff_r_out = (wg.max_r_px > 0) ? wg.max_r_px : dp_px(wg.outer_r_466);
+      const int inner_r = std::max(16, (eff_r_out * wg.inner_r_466) / std::max(1, wg.outer_r_466));
+      draw_power_hub_orb(it, wg.cx, wg.cy, std::max(16, inner_r - dp_px(2)),
+                         is_on, cur_bri, live_col, col_white, col_slate,
+                         font_small, font_micro, true);
+
+      const int bri_h = std::max(ly.min_hit_px(), dp_px(44));
+      const int bri_cy = content_bot - bri_h / 2;
+      const int bri_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(bri_cy, bri_h, dp_px(14)));
+      ui::light_slider_bar(it, cx, bri_cy, bri_w, bri_h,
+                           is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
+                           false, 0, 100, is_on ? live_col : kChromeLightFill,
+                           "mdi:brightness-6", bri_lbl, font_small, col_white,
+                           WidgetId::LIGHT_BRI_SLIDER);
+    } else {
+      const int top_y = ly.hdr_y + ((ly.h < 400) ? dp_px(14) : dp_px(22));
+      const int bot_y = content_bot;
+      const int avail_h = std::max(140, bot_y - top_y);
+      const int eff_sl_h = std::max(ly.min_hit_px(), dp_px(44));
+      const int sw_vis_h = 2 * std::clamp(dp_px(18), std::max(13, dp_px(16)), dp_px(22));
+      const int orb_r = std::clamp(
+          std::min(dp_px(26), (avail_h - 2 * eff_sl_h - sw_vis_h - 8) / 2), 16, dp_px(30));
+      const int gap_y = std::clamp(
+          (avail_h - (2 * orb_r + 2 * eff_sl_h + sw_vis_h)) / 3, 2, dp_px(16));
+      const int block_h = 2 * orb_r + 2 * eff_sl_h + sw_vis_h + 3 * gap_y;
+      const int y0 = top_y + std::max(0, (avail_h - block_h) / 2);
+
+      const int orb_cy = y0 + orb_r;
+      draw_power_hub_orb(it, cx, orb_cy, orb_r, is_on, cur_bri, live_col,
+                         col_white, col_slate, font_small, font_micro, false);
+
+      const int bri_cy = y0 + 2 * orb_r + gap_y + eff_sl_h / 2;
+      const int kel_cy = bri_cy + eff_sl_h + gap_y;
+      const int sw_cy = kel_cy + eff_sl_h / 2 + gap_y + sw_vis_h / 2;
+      const int sl_w = std::min({ly.light_slider_card_w(),
+                                 ly.band_safe_span(bri_cy, eff_sl_h, dp_px(14)),
+                                 ly.band_safe_span(kel_cy, eff_sl_h, dp_px(14))});
+      ui::light_slider_bar(it, cx, bri_cy, sl_w, eff_sl_h,
+                           is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
+                           false, 0, 100, is_on ? live_col : kChromeLightFill,
+                           "mdi:brightness-6", bri_lbl, font_small, col_white,
+                           WidgetId::LIGHT_BRI_SLIDER);
+
+      const float k_frac = static_cast<float>(cur_k - min_k) / static_cast<float>(max_k - min_k);
+      ui::light_slider_bar(it, cx, kel_cy, sl_w, eff_sl_h,
+                           k_frac, true, min_k, max_k, kelvin_to_planckian_color(cur_k),
+                           "mdi:thermometer", kel_lbl, font_small, col_white,
+                           WidgetId::LIGHT_TEMP_SLIDER);
+
+      const int sw_w = std::min(sl_w, ly.band_safe_span(sw_cy, sw_vis_h, dp_px(16)));
+      ui::color_swatch_strip(it, cx, sw_cy, sw_w, white_cs, 4,
+                             is_on ? active_w_sw : -1, WidgetId::LIGHT_SWATCH_BASE);
+    }
+
+    if (show_seg_toggle) {
+      const int seg_w = std::min(ly.max_content_w(280), ly.band_safe_span(sg.cy, sg.hit_h, dp_px(12)));
+      ui::segmented_toggle(it, cx, sg.cy, seg_w, sg.h,
+                           "Color", "White", is_white_tab,
+                           font_small, theme_primary, col_white, col_slate,
+                           is_white_tab ? WidgetId::LIGHT_COLOR_BTN : WidgetId::NONE,
+                           !is_white_tab ? WidgetId::LIGHT_COLOR_BTN : WidgetId::NONE,
+                           /*row_hit_tier=*/true);
+    }
+  }
+
+  render_back_button(it, cx, font_small, ly.back_y, "< Back");
+}
+
+LATTER_NOINLINE void render_area_picker_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                const DeviceRuntimeState &rs) {
+  const auto ly = layout();
+  const int cx = ctx.cx;
+  const auto *list_slots = rs.slots_for(latter_rpc::SlotChannel::AREA_LIST);
+  const int list_page = rs.slot_page[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)];
+  const int list_total_pages = std::max(1, rs.slot_total_pages[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)]);
+  const int cur_pg = std::clamp(list_page - 1, 0, list_total_pages - 1);
+  const int per_pg = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),
+                              control_tile_grid_per_page());
+
+  const bool hide_picker_back = rs.area.active_area_id.empty() &&
+                                !persisted_prefs().home_screen_enabled &&
+                                is_on_anchor_root(rs, persisted_prefs());
+
+  const int grid_top = ui::render_control_grid_header(
+      it, ctx, "SELECT AREA", cur_pg, list_total_pages, /*show_pips=*/true);
+  const int grid_bot = hide_picker_back
+                           ? (ly.home_bar_y - dp_px(12))
+                           : (ly.back_y - dp_px(24));
+
+  ui::ControlTileItem *tiles = ui::control_tile_scratch();
+  std::string clean_names[9]{};
+  std::string icon_slugs[9]{};
+  int tile_cnt = 0;
+  for (int i = 0; i < per_pg && tile_cnt < 9; ++i) {
+    const auto &s = list_slots[i];
+    if (s.name.empty() && s.id.empty()) continue;
+    clean_names[tile_cnt] = strip_trailing_paren_state(s.name);
+    icon_slugs[tile_cnt] = s.icon.empty() ? std::string("mdi:map-marker") : s.icon;
+    const bool is_text = s.id.empty() || (s.type == "text");
+    const bool is_act = !is_text && (s.active || s.id == rs.area.active_area_id);
+    tiles[tile_cnt] = ui::ControlTileItem{};
+    ui::ControlTileItem &t = tiles[tile_cnt];
+    t.title = clean_names[tile_cnt].c_str();
+    t.subtitle = (!is_text && !s.subtitle.empty()) ? s.subtitle.c_str() : nullptr;
+    t.is_text_only = is_text;
+    t.active = is_act;
+    t.medallion_lit = is_act;
+    t.is_two_zone = false;
+    t.show_chevron = !is_text;
+    t.accent_c = ctx.theme_primary;
+    t.title_c = is_text ? ctx.col_slate : ctx.col_white;
+    t.subtitle_c = is_act ? ctx.theme_secondary : ctx.col_slate;
+    t.mdi_icon = icon_slugs[tile_cnt].c_str();
+    t.mdi_fallback = "mdi:map-marker";
+    t.primary_wid = is_text ? WidgetId::NONE
+                            : static_cast<uint16_t>(WidgetId::AREA_PICKER_TILE_BASE + i);
+    t.param = static_cast<int16_t>(i);
+    ++tile_cnt;
+  }
+
+  ui::ControlTileGridSpec gspec{};
+  gspec.page_id = PageId::AREA;
+  gspec.cur_page = cur_pg;
+  gspec.total_pages = list_total_pages;
+  gspec.grid_top = grid_top;
+  gspec.grid_bot = grid_bot;
+  gspec.items = tiles;
+  gspec.item_count = tile_cnt;
+  gspec.empty_message = "No Areas available";
+  ui::render_control_tile_grid(it, ctx, gspec);
+
+  if (!hide_picker_back) {
+    render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
+  }
+}
+
+LATTER_NOINLINE void render_area_overview_subpage(
+    Rgb565Surface &it, const UiFrameContext &ctx, const DeviceRuntimeState &rs,
+    const AreaContextState &ac, const std::string *cats, int cat_count,
+    bool has_mode_bar, bool has_more_overflow, int max_bar_slots) {
+  const auto ly = layout();
   const int cx = ctx.cx;
   const uint32_t now_ms = ctx.now_ms;
-  const int area_subpage = rs.nav.area_subpage;
-  const std::string &area_browse_mode = rs.area.browse_mode;
   const std::string &area_domain_filter = rs.area.domain_filter;
   const std::string &active_area_name = rs.area.active_area_name;
   const float area_temp = ac.area_temp;
   const float area_humidity = ac.area_humidity;
   const std::string &area_action_feedback = rs.area.action_feedback;
   const uint32_t area_feedback_timer = rs.area.feedback_timer;
+  const bool is_fb = (now_ms - area_feedback_timer < 1500U && !area_action_feedback.empty());
 
   const UiFontView font_small = ctx.font_small;
   const UiFontView font_micro = ctx.font_micro;
-  const UiFontView font_btn_bold = ctx.font_btn_bold;
   const Color &theme_primary = ctx.theme_primary;
   const Color &theme_secondary = ctx.theme_secondary;
-  const Color &col_bg = ctx.col_bg;
   const Color &col_white = ctx.col_white;
   const Color &col_slate = ctx.col_slate;
   const Color &col_gold = ctx.col_gold;
 
-  const bool is_fb = (now_ms - area_feedback_timer < 1500U && !area_action_feedback.empty());
-  const Color card_bg_off = ui::chrome_card_bg_off();
-  const Color card_bg_on = ui::chrome_card_bg_on();
-  const Color card_brd_off = ui::chrome_card_brd_off();
-  const auto ly = layout();
-  auto measure_font_h = [](UiFontView f, int fallback) -> int {
-    if (f == nullptr) return std::max(12, fallback);
-    int tw = 0, xo = 0, bl = 0, th = 0;
-    f->measure("Ag", &tw, &xo, &bl, &th);
-    return std::max(12, th);
-  };
-  const int font_lh = measure_font_h(font_small, kAutoFonts.small);
-
-  // Helper: Unified Area Category Mode Bar (D-111):
-  //   - <= 1 category: hide bar completely
-  //   - Scrollable (default): all category tabs with horizontal swipe / chevron paging
-  //   - More Menu: top N-1 categories + More overflow TileGrid sheet
-  std::string cats[8];
-  const int cat_count = collect_area_categories(cats);
-  const bool has_mode_bar = (cat_count > 1);
-  const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
-  const bool use_more_menu =
-      (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-  const bool has_more_overflow = use_more_menu && (cat_count > max_bar_slots);
-
-  auto render_area_bottom_dock = [&](const std::string &active_domain) {
-    if (!has_mode_bar) return;
-    int active_global_idx = 0;
-    for (int i = 0; i < cat_count; i++) {
-      if (cats[i] == active_domain) {
-        active_global_idx = i;
-        break;
-      }
-    }
-    if (has_more_overflow) {
-      const int bar_slots = max_bar_slots;
-      const int more_slot = max_bar_slots - 1;
-      const int vis_active = (active_global_idx >= more_slot) ? more_slot : active_global_idx;
-      area_cat_dock_page() = 0;
-      AreaModeIconCtx ic{cats, cat_count, more_slot};
-      ui::mode_bar(it, cx, bar_slots, vis_active, 0,
-                   theme_primary, col_white, draw_area_mode_icon, &ic);
-    } else {
-      area_cat_dock_page() = get_mode_bar_start_index(cat_count, area_cat_dock_page(), ly.dock_slot_count);
-      AreaModeIconCtx ic{cats, cat_count, -1};
-      ui::mode_bar(it, cx, cat_count, active_global_idx, area_cat_dock_page(),
-                   theme_primary, col_white, draw_area_mode_icon, &ic);
-    }
-  };
-
-  // ===========================================================================
-  // SUBPAGE 3: MORE CATEGORIES OVERFLOW TILE GRID (D-111)
-  // ===========================================================================
-  if (area_subpage == AreaSubpage::MORE_CATEGORIES) {
-    const int start_i = has_more_overflow ? (max_bar_slots - 1) : 0;
-    const int over_cnt = std::max(0, cat_count - start_i);
-    const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                        LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                        LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const int per_pg = std::max(1, cols * rows);
-    const int total_pages = std::max(1, (over_cnt + per_pg - 1) / per_pg);
-    const int cur_pg = std::clamp(rs.area.more_cat_page, 0, total_pages - 1);
-
-    ui::TileGridEntry entries[8]{};
-    int entry_cnt = 0;
-    for (int k = 0; k < over_cnt && entry_cnt < 8; ++k) {
-      const int g_idx = start_i + k;
-      const std::string &cat = cats[g_idx];
-      const bool is_act = (cat == area_domain_filter);
-      const int local = k % per_pg;
-      ui::TileGridEntry &e = entries[entry_cnt];
-      e.label = area_more_tile_label(cat);
-      e.subtitle = nullptr;
-      e.active = is_act;
-      e.disabled = false;
-      e.state = -1;
-      e.inverted_badge = false;
-      e.has_accent = is_act;
-      e.accent_c = theme_primary;
-      e.text_c = is_act ? theme_primary : col_white;
-      e.draw_icon_fn = draw_area_more_tile_icon;
-      e.icon_ctx = const_cast<std::string *>(&cats[g_idx]);
-      e.widget_param = static_cast<int16_t>(g_idx);
-      e.col_span = 1U;
-      e.row_span = 1U;
-      e.col = static_cast<int8_t>(local % cols);
-      e.row = static_cast<int8_t>(local / cols);
-      e.visual_page = static_cast<int8_t>(k / per_pg);
-      ++entry_cnt;
-    }
-
-    ui::TileGridPageSpec spec{};
-    spec.page_id = PageId::AREA;
-    spec.card_widget_base = WidgetId::AREA_MORE_CAT_BASE;
-    spec.cur_page = cur_pg;
-    spec.total_pages = total_pages;
-    spec.page_title_upper = "MORE CATEGORIES";
-    spec.empty_message = "No extra categories";
-    spec.has_back_btn = true;
-    spec.entries = entries;
-    spec.entry_count = entry_cnt;
-    ui::render_tile_grid_page(it, ctx, spec);
-
-    render_back_button(it, cx, font_small, ly.back_y, "< Back");
-    return;
-  }
-
-  // ===========================================================================
-  // SUBPAGE 2: ENTITY LEVEL, COLOR (HSV WHEEL) & WHITE KELVIN INSPECTOR (D-108 / Q10)
-  // ===========================================================================
-  if (area_subpage == AreaSubpage::LIGHT_DETAIL) {
-    const std::string &insp_dom = light_insp_domain();
-    if (insp_dom == "climate") {
-      std::string hdr_name = light_insp_name();
-      if (hdr_name.empty()) hdr_name = "THERMOSTAT";
-      else hdr_name = to_ascii_upper(hdr_name);
-      std::string fit_ln = fit_text_to_width_font(hdr_name, std::min(dp_px(260), ly.safe_span(ly.hdr_y, dp_px(18))), font_small);
-      render_page_header(it, cx, fit_ln.c_str(), font_small);
-
-      ThermostatZoneItem fallback_clim{};
-      const ThermostatZoneItem *clim_ptr = find_climate_item_by_id_const(light_insp_entity_id());
-      if (clim_ptr == nullptr) {
-        fallback_clim.entity_id = light_insp_entity_id();
-        fallback_clim.name = light_insp_name();
-        fallback_clim.mode = light_insp_active() ? "heat" : "off";
-        fallback_clim.target_temp = (light_insp_bri_pct() > 0) ? light_insp_bri_pct() : 70;
-        fallback_clim.caps = kClimateCapDefault;
-        clim_ptr = &fallback_clim;
-      }
-
-      const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
-      render_climate_controls_deck(it, ctx, rs, *clim_ptr, cb.top, cb.bot);
-      render_back_button(it, cx, font_small, ly.back_y, "< Back");
-      return;
-    }
-
-    if (insp_dom == "cover" || insp_dom == "fan") {
-      const bool is_cov = (insp_dom == "cover");
-      const uint16_t raw_caps = rs.area.light_insp_caps;
-      const bool has_pos = is_cov
-                               ? ((raw_caps == 0U) || ((raw_caps & kCoverCapPosition) != 0U))
-                               : ((raw_caps == 0U) || ((raw_caps & kFanCapSpeed) != 0U));
-      const std::string hdr_name = to_ascii_upper(light_insp_name());
-      std::string fit_ln = fit_text_to_width_font(hdr_name, std::min(dp_px(260), ly.safe_span(ly.hdr_y, dp_px(18))), font_small);
-      render_page_header(it, cx, fit_ln.c_str(), font_small);
-
-      const int cur_pct = std::clamp(light_insp_bri_pct(), 0, 100);
-      const bool is_on_st = light_insp_active() && (cur_pct > 0);
-      char sub_st[48];
-      if (is_cov) {
-        if (!is_on_st || cur_pct == 0) std::snprintf(sub_st, sizeof(sub_st), "Closed");
-        else if (cur_pct >= 99) std::snprintf(sub_st, sizeof(sub_st), "Open  •  100%%");
-        else std::snprintf(sub_st, sizeof(sub_st), "Open  •  %d%%", cur_pct);
-      } else {
-        if (!is_on_st || cur_pct == 0) std::snprintf(sub_st, sizeof(sub_st), "Off");
-        else std::snprintf(sub_st, sizeof(sub_st), "Running  •  %d%%", cur_pct);
-      }
-      render_sub_header(it, cx, sub_st, font_small, is_on_st ? theme_secondary : col_slate);
-
-      const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/true, /*has_back_btn=*/true);
-      const int b_h = std::max(44, dp_px(56));
-      const int deck_h_est = dp_px(54);
-      const int gap_y = dp_px(18);
-      const int block_h = (has_pos ? (b_h + gap_y) : 0) + deck_h_est;
-      const int y_start = cb.top + std::max(0, (cb.height() - block_h) / 2);
-
-      int deck_top = y_start;
-      if (has_pos) {
-        const int b_cy = y_start + b_h / 2;
-        const int sl_card_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(b_cy, b_h, dp_px(14)));
-        char pct_buf[16];
-        std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", cur_pct);
-        ui::light_slider_bar(it, cx, b_cy, sl_card_w, b_h,
-                             static_cast<float>(cur_pct) / 100.0f,
-                             false, 0, 100,
-                             is_cov ? kChromeCoverFill : kChromeFanFill,
-                             is_cov ? "mdi:blinds-horizontal" : "mdi:fan",
-                             pct_buf, font_small, col_white, WidgetId::LIGHT_BRI_SLIDER);
-        deck_top = b_cy + b_h / 2 + gap_y;
-      }
-
-      const int preset_vals[4] = {0, is_cov ? 25 : 33, is_cov ? 50 : 66, 100};
-      const char *const cov_lbls[4] = {"Close", "25%", "50%", "Open"};
-      const char *const fan_lbls[4] = {"Off", "33%", "66%", "100%"};
-      HomeHubPillGeom p_geoms[4]{};
-      const int deck_bot = std::min(cb.bot, deck_top + dp_px(124));
-      const bool two_r = home_hub_uses_two_rows(
-          4, deck_top, deck_bot, SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-          LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, LATTER_CORNER_R,
-          LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-      const int n_p = compute_home_hub_pill_deck(
-          4, deck_top, deck_bot, SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-          LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, two_r, p_geoms, LATTER_CORNER_R,
-          LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-      for (int p = 0; p < n_p; ++p) {
-        const bool sel = (std::abs(cur_pct - preset_vals[p]) <= 4) &&
-                         ((preset_vals[p] == 0) ? !is_on_st : is_on_st);
-        const char *lbl = is_cov ? cov_lbls[p] : fan_lbls[p];
-        ui::action_pill_centered(
-            it, p_geoms[p].cx, p_geoms[p].w, p_geoms[p].cy, p_geoms[p].h,
-            sel ? theme_primary : card_brd_off, sel ? card_bg_on : card_bg_off,
-            lbl, sel ? theme_primary : col_white, font_small,
-            static_cast<uint16_t>(WidgetId::ENTITY_PRESET_BASE + p),
-            kHitTap | kHitFocusSlot, static_cast<int16_t>(preset_vals[p]),
-            std::max(p_geoms[p].h, p_geoms[p].hit_h));
-      }
-
-      render_back_button(it, cx, font_small, ly.back_y, "< Back");
-      return;
-    }
-
-    // ---- Binary On/Off Detail View (Switches, Input Booleans, On/Off-Only Lights — D-113) ----
-    const bool is_binary_insp =
-        (insp_dom == "switch" || insp_dom == "input_boolean") ||
-        (insp_dom == "light" && rs.area.light_insp_caps == 0U && light_insp_bri_pct() < 0);
-    if (is_binary_insp) {
-      const bool is_light_bin = (insp_dom == "light");
-      render_page_header(it, cx, is_light_bin ? "LIGHT" : "SWITCH", font_small);
-
-      const bool is_on = light_insp_active();
-      const UiColor live_col = is_on ? (is_light_bin ? kChromeLightFill : theme_primary) : col_slate;
-      const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
-      const std::string full_name =
-          light_insp_name().empty() ? (is_light_bin ? std::string("Light") : std::string("Switch"))
-                                    : light_insp_name();
-      const int name_max_w = std::min(ly.max_content_w(460),
-                                      ly.safe_span(cb.top + cb.height() / 3, dp_px(20)));
-      std::string name_lines[3];
-      int n_lines = ui::wrap_text_lines(full_name, name_max_w, font_small, name_lines, 3);
-      if (n_lines <= 0) {
-        name_lines[0] = fit_text_to_width_font(full_name, name_max_w, font_small);
-        n_lines = 1;
-      }
-      const int line_gap = dp_px(4);
-      const int name_block_h = n_lines * font_lh + (n_lines - 1) * line_gap;
-      const int st_gap = dp_px(10);
-      const int orb_gap = dp_px(18);
-      const int orb_max_h = std::max(26, (cb.height() - name_block_h - font_lh - st_gap - orb_gap) / 2);
-      const int orb_r = std::clamp(dp_px(44), 26, std::min(dp_px(56), orb_max_h));
-      const int total_h = name_block_h + st_gap + font_lh + orb_gap + 2 * orb_r;
-      int y_cur = cb.top + std::max(0, (cb.height() - total_h) / 2);
-
-      for (int li = 0; li < n_lines; ++li) {
-        ui::shadow_print(it, cx, y_cur + font_lh / 2, font_small, col_white,
-                         TextAlign::CENTER, name_lines[li].c_str());
-        y_cur += font_lh + ((li + 1 < n_lines) ? line_gap : 0);
-      }
-      const int st_cy = y_cur + st_gap + font_lh / 2;
-      ui::shadow_print(it, cx, st_cy, font_small, is_on ? live_col : col_slate,
-                       TextAlign::CENTER, is_on ? "On" : "Off");
-      const int orb_cy = y_cur + st_gap + font_lh + orb_gap + orb_r;
-      draw_power_hub_orb(it, cx, orb_cy, orb_r, is_on, is_on ? 100 : 0, live_col,
-                         col_white, col_slate, font_btn_bold, font_small, false);
-
-      render_back_button(it, cx, font_small, ly.back_y, "< Back");
-      return;
-    }
-
-    // ---- Capability-Adaptive Light Inspector (Tiers 1, 2, 3 + Expanded Studio) ----
-    const uint16_t caps = area_light_insp_effective_caps(rs.area.light_insp_caps);
-    const bool has_color = (caps & kLightCapColor) != 0U;
-    const bool has_ct = (caps & kLightCapColorTemp) != 0U;
-    const bool is_expanded = (ly.size_class == SizeClass::Expanded);
-    const bool show_seg_toggle = has_color && has_ct && !is_expanded;
-    const bool is_white_tab = has_ct && (!has_color || (light_insp_mode() == 1));
-    const bool show_wheel = area_light_insp_shows_color_wheel(caps, light_insp_mode());
-
-    const int min_k = std::clamp(static_cast<int>(rs.area.light_insp_min_kelvin), 1500, 9000);
-    const int max_k = std::max(min_k + 200, std::clamp(static_cast<int>(rs.area.light_insp_max_kelvin), 1700, 10000));
-    const int cur_k = std::clamp(light_insp_kelvin(), min_k, max_k);
-    const int cur_bri = std::clamp(light_insp_bri_pct(), 0, 100);
-    const bool is_on = light_insp_active() && (cur_bri > 0);
-    const UiColor live_col = !is_on
-        ? col_slate
-        : ((show_wheel && ((caps & kLightCapModeColor) != 0U || !has_ct || light_insp_mode() == 0))
-               ? hsv_to_rgb(light_insp_hue_deg() / 360.0f, light_insp_sat(), 1.0f)
-               : (has_ct ? kelvin_to_planckian_color(cur_k) : kChromeLightFill));
-
-    std::string light_hdr = light_insp_name();
-    if (light_hdr.empty()) light_hdr = "LIGHT";
-    else light_hdr = to_ascii_upper(light_hdr);
-    std::string fit_lh = fit_text_to_width_font(light_hdr, safe_span(ly.hdr_y, 20), font_small);
-    render_page_header(it, cx, fit_lh.c_str(), font_small);
-
-    char bri_lbl[12];
-    if (!is_on) std::snprintf(bri_lbl, sizeof(bri_lbl), "Off");
-    else std::snprintf(bri_lbl, sizeof(bri_lbl), "%d%%", cur_bri);
-
-    char kel_lbl[16];
-    std::snprintf(kel_lbl, sizeof(kel_lbl), "%dK", cur_k);
-
-    const int slider_h = std::max(ly.min_hit_px(), dp_px(44));
-    const int swatch_h = std::max(ly.min_hit_px(), dp_px(38));
-
-    int white_ks[4]{};
-    UiColor white_cs[4]{};
-    build_white_swatch_kelvins(min_k, max_k, white_ks, white_cs);
-    int active_w_sw = -1;
-    for (int i = 0; i < 4; ++i) {
-      if (std::abs(cur_k - white_ks[i]) <= 220) {
-        active_w_sw = i;
-        break;
-      }
-    }
-
-    if (has_color && is_expanded) {
-      // ---- 2-Column Expanded Studio (800x480 / 1024x600 / 1280x800) ----
-      const ui::ColorWheelGeom wg = area_light_insp_wheel_geom(caps);
-      ui::hsv_color_wheel(it, wg, light_insp_hue_deg(), light_insp_sat(),
-                          col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
-      const int eff_r_out = (wg.max_r_px > 0) ? wg.max_r_px : dp_px(wg.outer_r_466);
-      const int inner_r = std::max(18, (eff_r_out * wg.inner_r_466) / std::max(1, wg.outer_r_466));
-      draw_power_hub_orb(it, wg.cx, wg.cy, std::max(18, inner_r - dp_px(3)),
-                         is_on, cur_bri, live_col, col_white, col_slate,
-                         font_small, font_micro, true);
-
-      const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
-      const int right_cx = (ly.w * 3) / 4 - dp_px(10);
-      const int right_w = std::clamp(ly.w / 2 - dp_px(44), dp_px(210), dp_px(420));
-      const int gap_y = dp_px(16);
-      const int stack_h = has_ct
-                              ? (slider_h + gap_y + slider_h + gap_y + swatch_h)
-                              : (slider_h + gap_y + swatch_h);
-      const int y0 = cb.top + std::max(0, (cb.height() - stack_h) / 2);
-
-      const int bri_cy = y0 + slider_h / 2;
-      ui::light_slider_bar(it, right_cx, bri_cy, right_w, slider_h,
-                           is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
-                           false, 0, 100, is_on ? live_col : kChromeLightFill,
-                           "mdi:brightness-6", bri_lbl, font_small, col_white,
-                           WidgetId::LIGHT_BRI_SLIDER);
-
-      if (has_ct) {
-        const int kel_cy = y0 + slider_h + gap_y + slider_h / 2;
-        const float k_frac = static_cast<float>(cur_k - min_k) / static_cast<float>(max_k - min_k);
-        ui::light_slider_bar(it, right_cx, kel_cy, right_w, slider_h,
-                             k_frac, true, min_k, max_k, kelvin_to_planckian_color(cur_k),
-                             "mdi:thermometer", kel_lbl, font_small, col_white,
-                             WidgetId::LIGHT_TEMP_SLIDER);
-        const int sw_cy = y0 + 2 * (slider_h + gap_y) + swatch_h / 2;
-        ui::color_swatch_strip(it, right_cx, sw_cy, right_w, white_cs, 4,
-                               is_on ? active_w_sw : -1, WidgetId::LIGHT_SWATCH_BASE);
-      } else {
-        UiColor col_sw[4]{};
-        build_color_swatches(col_sw);
-        const int sw_cy = y0 + slider_h + gap_y + swatch_h / 2;
-        ui::color_swatch_strip(it, right_cx, sw_cy, right_w, col_sw, 4, -1, WidgetId::LIGHT_SWATCH_BASE);
-      }
-    } else if (!has_color && !has_ct) {
-      // ---- Tier 1: Dimmable-Only Light ----
-      const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
-      const int orb_r = std::clamp(dp_px(44), 28, std::min(dp_px(58), cb.height() / 4));
-      const int gap_y = dp_px(22);
-      const int block_h = 2 * orb_r + gap_y + slider_h;
-      const int y0 = cb.top + std::max(0, (cb.height() - block_h) / 2);
-      draw_power_hub_orb(it, cx, y0 + orb_r, orb_r, is_on, cur_bri, live_col,
-                         col_white, col_slate, font_btn_bold, font_small, true);
-      const int bri_cy = y0 + 2 * orb_r + gap_y + slider_h / 2;
-      const int sl_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(bri_cy, slider_h, dp_px(14)));
-      ui::light_slider_bar(it, cx, bri_cy, sl_w, slider_h,
-                           is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
-                           false, 0, 100, kChromeLightFill,
-                           "mdi:brightness-6", bri_lbl, font_small, col_white,
-                           WidgetId::LIGHT_BRI_SLIDER);
-    } else {
-      // ---- Compact / Medium Tier 2 (Tunable White) & Tier 3 (Full Color) ----
-      // D-113: Anchor [ Color | White ] segmented toggle cleanly at the bottom above < Back
-      // (matching Cover [Close|Open] and Fan [Off|100%] bottom action placement).
-      const ui::LightSegGeom sg = ui::area_light_seg_geom();
-      const int content_bot = show_seg_toggle ? (sg.top_y() - dp_px(4)) : (ly.back_y - dp_px(22));
-
-      if (show_wheel) {
-        const ui::ColorWheelGeom wg = area_light_insp_wheel_geom(caps);
-        ui::hsv_color_wheel(it, wg, light_insp_hue_deg(), light_insp_sat(),
-                            col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
-        const int eff_r_out = (wg.max_r_px > 0) ? wg.max_r_px : dp_px(wg.outer_r_466);
-        const int inner_r = std::max(16, (eff_r_out * wg.inner_r_466) / std::max(1, wg.outer_r_466));
-        draw_power_hub_orb(it, wg.cx, wg.cy, std::max(16, inner_r - dp_px(2)),
-                           is_on, cur_bri, live_col, col_white, col_slate,
-                           font_small, font_micro, true);
-
-        const int bri_h = std::max(ly.min_hit_px(), dp_px(44));
-        const int bri_cy = content_bot - bri_h / 2;
-        const int bri_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(bri_cy, bri_h, dp_px(14)));
-        ui::light_slider_bar(it, cx, bri_cy, bri_w, bri_h,
-                             is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
-                             false, 0, 100, is_on ? live_col : kChromeLightFill,
-                             "mdi:brightness-6", bri_lbl, font_small, col_white,
-                             WidgetId::LIGHT_BRI_SLIDER);
-      } else {
-        // White Tab (Tier 2 or Tier 3 White): Power Hub + Brightness + Planckian Kelvin + 4 White Swatches
-        const int top_y = ly.hdr_y + ((ly.h < 400) ? dp_px(14) : dp_px(22));
-        const int bot_y = content_bot;
-        const int avail_h = std::max(140, bot_y - top_y);
-        const int eff_sl_h = std::max(ly.min_hit_px(), dp_px(44));
-        const int sw_vis_h = 2 * std::clamp(dp_px(18), std::max(13, dp_px(16)), dp_px(22));
-        const int orb_r = std::clamp(
-            std::min(dp_px(26), (avail_h - 2 * eff_sl_h - sw_vis_h - 8) / 2), 16, dp_px(30));
-        const int gap_y = std::clamp(
-            (avail_h - (2 * orb_r + 2 * eff_sl_h + sw_vis_h)) / 3, 2, dp_px(16));
-        const int block_h = 2 * orb_r + 2 * eff_sl_h + sw_vis_h + 3 * gap_y;
-        const int y0 = top_y + std::max(0, (avail_h - block_h) / 2);
-
-        const int orb_cy = y0 + orb_r;
-        draw_power_hub_orb(it, cx, orb_cy, orb_r, is_on, cur_bri, live_col,
-                           col_white, col_slate, font_small, font_micro, false);
-
-        const int bri_cy = y0 + 2 * orb_r + gap_y + eff_sl_h / 2;
-        const int kel_cy = bri_cy + eff_sl_h + gap_y;
-        const int sw_cy = kel_cy + eff_sl_h / 2 + gap_y + sw_vis_h / 2;
-        const int sl_w = std::min({ly.light_slider_card_w(),
-                                   ly.band_safe_span(bri_cy, eff_sl_h, dp_px(14)),
-                                   ly.band_safe_span(kel_cy, eff_sl_h, dp_px(14))});
-        ui::light_slider_bar(it, cx, bri_cy, sl_w, eff_sl_h,
-                             is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
-                             false, 0, 100, is_on ? live_col : kChromeLightFill,
-                             "mdi:brightness-6", bri_lbl, font_small, col_white,
-                             WidgetId::LIGHT_BRI_SLIDER);
-
-        const float k_frac = static_cast<float>(cur_k - min_k) / static_cast<float>(max_k - min_k);
-        ui::light_slider_bar(it, cx, kel_cy, sl_w, eff_sl_h,
-                             k_frac, true, min_k, max_k, kelvin_to_planckian_color(cur_k),
-                             "mdi:thermometer", kel_lbl, font_small, col_white,
-                             WidgetId::LIGHT_TEMP_SLIDER);
-
-        const int sw_w = std::min(sl_w, ly.band_safe_span(sw_cy, sw_vis_h, dp_px(16)));
-        ui::color_swatch_strip(it, cx, sw_cy, sw_w, white_cs, 4,
-                               is_on ? active_w_sw : -1, WidgetId::LIGHT_SWATCH_BASE);
-      }
-
-      if (show_seg_toggle) {
-        const int seg_w = std::min(ly.max_content_w(280), ly.band_safe_span(sg.cy, sg.hit_h, dp_px(12)));
-        ui::segmented_toggle(it, cx, sg.cy, seg_w, sg.h,
-                             "Color", "White", is_white_tab,
-                             font_small, theme_primary, col_white, col_slate,
-                             is_white_tab ? WidgetId::LIGHT_COLOR_BTN : WidgetId::NONE,
-                             !is_white_tab ? WidgetId::LIGHT_COLOR_BTN : WidgetId::NONE,
-                             /*row_hit_tier=*/true);
-      }
-    }
-
-    render_back_button(it, cx, font_small, ly.back_y, "< Back");
-    return;
-  }
-
-  // ===========================================================================
-  // SUBPAGE 1 / AREAS MODE: SELECT AREA CONTROL TILE GRID (D-114)
-  // ===========================================================================
-  if (area_subpage == AreaSubpage::PICKER || area_browse_mode == "areas") {
-    const auto *list_slots = rs.slots_for(latter_rpc::SlotChannel::AREA_LIST);
-    const int list_page = rs.slot_page[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)];
-    const int list_total_pages = std::max(1, rs.slot_total_pages[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)]);
-    const int cur_pg = std::clamp(list_page - 1, 0, list_total_pages - 1);
-    const int per_pg = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),
-                                control_tile_grid_per_page());
-
-    const bool hide_picker_back = rs.area.active_area_id.empty() &&
-                                  !persisted_prefs().home_screen_enabled &&
-                                  is_on_anchor_root(rs, persisted_prefs());
-
-    const int grid_top = ui::render_control_grid_header(
-        it, ctx, "SELECT AREA", cur_pg, list_total_pages, /*show_pips=*/true);
-    const int grid_bot = hide_picker_back
-                             ? (ly.home_bar_y - dp_px(12))
-                             : (ly.back_y - dp_px(24));
-
-    ui::ControlTileItem tiles[9]{};
-    std::string clean_names[9]{};
-    std::string icon_slugs[9]{};
-    int tile_cnt = 0;
-    for (int i = 0; i < per_pg && tile_cnt < 9; ++i) {
-      const auto &s = list_slots[i];
-      if (s.name.empty() && s.id.empty()) continue;
-      clean_names[tile_cnt] = strip_trailing_paren_state(s.name);
-      icon_slugs[tile_cnt] = s.icon.empty() ? std::string("mdi:map-marker") : s.icon;
-      const bool is_text = s.id.empty() || (s.type == "text");
-      const bool is_act = !is_text && (s.active || s.id == rs.area.active_area_id);
-      ui::ControlTileItem &t = tiles[tile_cnt];
-      t.title = clean_names[tile_cnt].c_str();
-      t.subtitle = (!is_text && !s.subtitle.empty()) ? s.subtitle.c_str() : nullptr;
-      t.is_text_only = is_text;
-      t.active = is_act;
-      t.medallion_lit = is_act;
-      t.is_two_zone = false;
-      t.show_chevron = !is_text;
-      t.accent_c = theme_primary;
-      t.title_c = is_text ? col_slate : (is_act ? col_white : col_white);
-      t.subtitle_c = is_act ? theme_secondary : col_slate;
-      t.mdi_icon = icon_slugs[tile_cnt].c_str();
-      t.mdi_fallback = "mdi:map-marker";
-      t.primary_wid = is_text ? WidgetId::NONE
-                              : static_cast<uint16_t>(WidgetId::AREA_PICKER_TILE_BASE + i);
-      t.param = static_cast<int16_t>(i);
-      ++tile_cnt;
-    }
-
-    ui::ControlTileGridSpec gspec{};
-    gspec.page_id = PageId::AREA;
-    gspec.cur_page = cur_pg;
-    gspec.total_pages = list_total_pages;
-    gspec.grid_top = grid_top;
-    gspec.grid_bot = grid_bot;
-    gspec.items = tiles;
-    gspec.item_count = tile_cnt;
-    gspec.empty_message = "No Areas available";
-    ui::render_control_tile_grid(it, ctx, gspec);
-
-    if (!hide_picker_back) {
-      render_back_button(it, cx, font_small, ly.back_y, "< Back");
-    }
-    return;
-  }
-
-  // ===========================================================================
-  // SUBPAGE 0: MAIN AREA CONTROL (HORIZONTAL HEADER PAGER + MULTI-COL CONTROL TILES + BOTTOM SWITCHER/TELEMETRY + DOCK)
-  // ===========================================================================
   const auto *ent_slots = rs.slots_for(latter_rpc::SlotChannel::AREA_ENTITIES);
   const int browse_page = rs.slot_page[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)];
   const int browse_total_pages = rs.slot_total_pages[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)];
@@ -750,9 +707,6 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       it, ctx, area_header_title(area_domain_filter), cur_pg_0, browse_total_pages,
       /*show_pips=*/true);
 
-  // Bottom Area Switcher + Flanking Telemetry across ALL 9 geometries (D-116):
-  // Temp anchors left and Humidity anchors right inside `band_safe_span(area_sw_y)`, reclaiming
-  // `sub_hdr_y` at the top for taller control tiles and consistent multi-page pips everywhere.
   const int mode_top = has_mode_bar ? ly.mode_bar_zone_top() : (ly.home_bar_y - dp_px(8));
   const int sw_bottom_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(10) : dp_px(6);
   const int area_sw_y = mode_top - std::max(dp_px(18), kAutoFonts.small / 2 + sw_bottom_gap);
@@ -837,12 +791,11 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                                    WidgetId::AREA_PICKER_PILL, kHitTap | kHitFocusSlot, 0, sw_pad);
   }
 
-  // Unified Multi-Column Control Tile Grid (D-114)
   const int card_slots = std::min(static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage),
                                   control_tile_grid_per_page());
   const bool wide_sub_hint = (ly.frame.w_dp >= 420 || LATTER_ROUND_DISPLAY != 0);
 
-  ui::ControlTileItem tiles[9]{};
+  ui::ControlTileItem *tiles = ui::control_tile_scratch();
   std::string tile_names[9]{};
   char tile_subs[9][40]{};
   AreaEntityIconCtx icon_ctxs[9]{};
@@ -857,6 +810,7 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int level = s.level;
     if (raw_name.empty() && id_str.empty()) continue;
 
+    tiles[tile_cnt] = ui::ControlTileItem{};
     ui::ControlTileItem &t = tiles[tile_cnt];
     if (dtype == "text" || id_str.empty()) {
       tile_names[tile_cnt] = raw_name;
@@ -966,7 +920,85 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   gspec.empty_message = "No controls in this Area";
   ui::render_control_tile_grid(it, ctx, gspec);
 
-  render_area_bottom_dock(area_domain_filter);
+  if (has_mode_bar) {
+    int active_global_idx = 0;
+    for (int i = 0; i < cat_count; i++) {
+      if (cats[i] == area_domain_filter) {
+        active_global_idx = i;
+        break;
+      }
+    }
+    if (has_more_overflow) {
+      const int bar_slots = max_bar_slots;
+      const int more_slot = max_bar_slots - 1;
+      const int vis_active = (active_global_idx >= more_slot) ? more_slot : active_global_idx;
+      area_cat_dock_page() = 0;
+      AreaModeIconCtx ic{cats, cat_count, more_slot};
+      ui::mode_bar(it, cx, bar_slots, vis_active, 0,
+                   theme_primary, col_white, draw_area_mode_icon, &ic);
+    } else {
+      area_cat_dock_page() = get_mode_bar_start_index(cat_count, area_cat_dock_page(), ly.dock_slot_count);
+      AreaModeIconCtx ic{cats, cat_count, -1};
+      ui::mode_bar(it, cx, cat_count, active_global_idx, area_cat_dock_page(),
+                   theme_primary, col_white, draw_area_mode_icon, &ic);
+    }
+  }
+}
+
+}  // namespace
+
+void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
+  const auto &rs = runtime_state();
+  const auto &ac = area_ctx_state();
+  const int area_subpage = rs.nav.area_subpage;
+
+  if (area_subpage == AreaSubpage::LIGHT_DETAIL) {
+    const std::string &insp_dom = light_insp_domain();
+    if (insp_dom == "climate") {
+      render_area_climate_detail(it, ctx, rs);
+      return;
+    }
+    if (insp_dom == "cover" || insp_dom == "fan") {
+      render_area_cover_fan_detail(it, ctx, rs, insp_dom == "cover");
+      return;
+    }
+    const bool is_binary_insp =
+        (insp_dom == "switch" || insp_dom == "input_boolean") ||
+        (insp_dom == "light" && rs.area.light_insp_caps == 0U && light_insp_bri_pct() < 0);
+    if (is_binary_insp) {
+      int font_lh = std::max(12, kAutoFonts.small);
+      if (ctx.font_small != nullptr) {
+        int tw = 0, xo = 0, bl = 0, th = 0;
+        ctx.font_small->measure("Ag", &tw, &xo, &bl, &th);
+        font_lh = std::max(12, th);
+      }
+      render_area_binary_detail(it, ctx, insp_dom == "light", font_lh);
+      return;
+    }
+    render_area_light_detail(it, ctx, rs);
+    return;
+  }
+
+  if (area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
+    render_area_picker_subpage(it, ctx, rs);
+    return;
+  }
+
+  const auto ly = layout();
+  std::string cats[8];
+  const int cat_count = collect_area_categories(cats);
+  const bool has_mode_bar = (cat_count > 1);
+  const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
+  const bool use_more_menu =
+      (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+  const bool has_more_overflow = use_more_menu && (cat_count > max_bar_slots);
+
+  if (area_subpage == AreaSubpage::MORE_CATEGORIES) {
+    render_area_more_categories_subpage(it, ctx, rs, cats, cat_count, has_more_overflow, max_bar_slots);
+    return;
+  }
+
+  render_area_overview_subpage(it, ctx, rs, ac, cats, cat_count, has_mode_bar, has_more_overflow, max_bar_slots);
 }
 
 }  // namespace latter_ui

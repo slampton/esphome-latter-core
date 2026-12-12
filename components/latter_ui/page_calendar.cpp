@@ -105,7 +105,7 @@ inline void draw_cal_chevron_right(Rgb565Surface &it, int cx, int cy, int r,
   ui::draw_icon_chevron(it, cx, cy, r, true, col, shadow);
 }
 
-void render_calendar_detail_drilldown(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const UiFrameContext &ctx,
                                       DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs,
                                       int32_t today_ymd, const CalendarWindowStore &store,
                                       const CalendarSourceMeta *sources, int source_cnt) {
@@ -233,7 +233,7 @@ void draw_cal_mic(Rgb565Surface &it, int cx, int cy, int r,
 }
 
 
-void render_calendar_add_step1(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_calendar_add_step1(Rgb565Surface &it, const UiFrameContext &ctx,
                                DeviceRuntimeState &rs,
                                const CalendarSourceMeta *writable_sources, int writable_cnt) {
   const auto &ly = layout();
@@ -366,7 +366,7 @@ void render_calendar_add_step1(Rgb565Surface &it, const UiFrameContext &ctx,
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Cancel");
 }
 
-void render_calendar_add_step2(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_calendar_add_step2(Rgb565Surface &it, const UiFrameContext &ctx,
                                DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs,
                                int32_t today_ymd) {
   const auto &ly = layout();
@@ -454,7 +454,7 @@ void render_calendar_add_step2(Rgb565Surface &it, const UiFrameContext &ctx,
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
 }
 
-void render_calendar_picker_drilldown(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_calendar_picker_drilldown(Rgb565Surface &it, const UiFrameContext &ctx,
                                       DeviceRuntimeState &rs,
                                       const CalendarSourceMeta *writable_sources, int writable_cnt) {
   const auto &ly = layout();
@@ -657,7 +657,7 @@ CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameConte
   return g;
 }
 
-void render_event_list_cards(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_event_list_cards(Rgb565Surface &it, const UiFrameContext &ctx,
                              const CalSubheaderGeom &geom, const int *ev_indices,
                              int total_events, int &io_page, int32_t today_ymd,
                              int now_min, bool is_24h, bool show_date_badge,
@@ -800,7 +800,7 @@ void render_event_list_cards(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 }
 
-void render_overview_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_overview_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                          DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs,
                          int32_t today_ymd, int now_min, const CalendarWindowStore &store,
                          bool syncing_active, const CalendarSourceMeta *sources, int source_cnt,
@@ -839,7 +839,7 @@ void render_overview_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                           sources, source_cnt, empty_msg, /*interactive=*/true, fab);
 }
 
-void render_day_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_day_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                     DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs,
                     int32_t today_ymd, int now_min, const CalendarWindowStore &store,
                     bool syncing_active, const CalendarSourceMeta *sources, int source_cnt,
@@ -857,7 +857,7 @@ void render_day_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                           sources, source_cnt, empty_msg, /*interactive=*/true, fab);
 }
 
-void render_week_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_week_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                      DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs,
                      int32_t today_ymd, int now_min, const CalendarWindowStore &store,
                      bool syncing_active, const CalendarSourceMeta *sources, int source_cnt,
@@ -1053,7 +1053,7 @@ void render_week_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 }
 
-void render_month_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_month_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                       DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs,
                       int32_t today_ymd, const CalendarWindowStore &store,
                       const CalendarSourceMeta *sources, int source_cnt,

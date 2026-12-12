@@ -27,17 +27,26 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <string_view>
 
 namespace latter_core {
+
+namespace {
+template <typename T>
+LATTER_NOINLINE void reinit_in_place(T &obj) {
+  std::destroy_at(&obj);
+  std::construct_at(&obj);
+}
+}  // namespace
 
 // ==============================================================================
 // 1. ProtoDomainReducer — Deterministic Protocol v1 Inbound Domain State Reducer
 // ==============================================================================
 
 void ProtoDomainReducer::reset() {
-  *this = ProtoDomainReducer{};
+  reinit_in_place(*this);
 }
 
 MusicAutoOpenResult try_auto_open_music_on_playback_start(
@@ -211,13 +220,10 @@ LyricsAutoViewResult reconcile_lyrics_auto_view(
   return res;
 }
 
-ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
-                                              const ProtoReduceContext &ctx) {
-  ProtoDomainEffects eff{};
+void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
   auto &r = runtime_state();
   auto &prefs = persisted_prefs();
-
-  if (sv_dom == "area_context") {
+  {
     const auto &st = area_ctx_state();
     const bool first_area_ctx = !area_ctx_primed_;
     area_ctx_primed_ = true;
@@ -502,7 +508,13 @@ ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
         eff.schedule_disp_update = true;
       }
     }
-  } else if (sv_dom == "active_media") {
+  }
+}
+
+void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
+  auto &r = runtime_state();
+  auto &prefs = persisted_prefs();
+  {
     auto &ms = media_state();
     float prev_interp_pos = r.music.pos_base;
     if (r.music.pos_sync_time > 0 && prev_state_ == "playing") {
@@ -727,7 +739,13 @@ ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
       }
       eff.throttled_disp_update = true;
     }
-  } else if (sv_dom == "remote_config") {
+  }
+}
+
+void ProtoDomainReducer::reduce_remote_config_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
+  auto &r = runtime_state();
+  auto &prefs = persisted_prefs();
+  {
     const auto &rem = remote_state();
     parse_latter_remote_slots_summary(rem.slots_summary);
     const bool now_has_remote = has_any_configured_remote();
@@ -791,7 +809,14 @@ ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
         eff.schedule_disp_update = true;
       }
     }
-  } else if (sv_dom == "weather_forecast") {
+  }
+}
+
+void ProtoDomainReducer::reduce_other_domains_(std::string_view sv_dom, const ProtoReduceContext &ctx,
+                                               ProtoDomainEffects &eff) {
+  auto &r = runtime_state();
+  auto &prefs = persisted_prefs();
+  if (sv_dom == "weather_forecast") {
     const bool sun_changed = (weather_state().sun_state != prev_sun_);
     if (sun_changed) {
       prev_sun_ = weather_state().sun_state;
@@ -863,7 +888,20 @@ ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
       }
     }
   }
+}
 
+ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
+                                              const ProtoReduceContext &ctx) {
+  ProtoDomainEffects eff{};
+  if (sv_dom == "area_context") {
+    reduce_area_context_(ctx, eff);
+  } else if (sv_dom == "active_media") {
+    reduce_active_media_(ctx, eff);
+  } else if (sv_dom == "remote_config") {
+    reduce_remote_config_(ctx, eff);
+  } else {
+    reduce_other_domains_(sv_dom, ctx, eff);
+  }
   return eff;
 }
 
@@ -1178,7 +1216,7 @@ void reset_runtime_state(bool preserve_hooks) {
   const auto saved_wom_wake = rt.on_imu_wom_wake;
   const auto saved_audio = rt.audio;
 
-  rt = DeviceRuntimeState{};
+  reinit_in_place(rt);
   if (preserve_hooks) {
     rt.hw_boot_battery_check = saved_boot_chk;
     rt.hw_init_pmu = saved_init_pmu;
@@ -1197,25 +1235,25 @@ void reset_runtime_state(bool preserve_hooks) {
     rt.audio = saved_audio;
   }
 
-  link_state() = LinkState{};
-  home_hub_state() = HomeHubState{};
-  area_ctx_state() = AreaContextState{};
-  media_state() = MediaState{};
-  remote_state() = RemoteState{};
-  weather_state() = WeatherState{};
-  calendar_state() = CalendarState{};
+  reinit_in_place(link_state());
+  reinit_in_place(home_hub_state());
+  reinit_in_place(area_ctx_state());
+  reinit_in_place(media_state());
+  reinit_in_place(remote_state());
+  reinit_in_place(weather_state());
+  reinit_in_place(calendar_state());
   reset_calendar_window_store();
-  shortcuts_state() = ShortcutsState{};
-  device_prefs_state() = DevicePrefsState{};
-  persisted_prefs() = PersistedDevicePrefs{};
+  reinit_in_place(shortcuts_state());
+  reinit_in_place(device_prefs_state());
+  reinit_in_place(persisted_prefs());
   clamp_prefs_to_capabilities(persisted_prefs());
   proto_mismatch_warn_count() = 0;
 
-  va_display_restore() = VaDisplayRestore{};
+  reinit_in_place(va_display_restore());
   radio_boost_until_ms() = 0U;
   screen_off_tap_state().reset();
   bedtime_schedule_tracker().reset();
-  latter_core::timer_alarm_sync_tracker() = latter_core::TimerAlarmSyncTracker{};
+  reinit_in_place(latter_core::timer_alarm_sync_tracker());
   latter_rpc::clear_pin_session_key();
 
   audio_session().reset();
@@ -1230,7 +1268,7 @@ void reset_runtime_state(bool preserve_hooks) {
   auto &rpc = latter_rpc::rpc_state();
   void *saved_sink_ctx = rpc.sink_ctx;
   auto saved_sink_fn = rpc.sink_fn;
-  rpc = latter_rpc::RpcQueueState{};
+  reinit_in_place(rpc);
   if (preserve_hooks) {
     rpc.sink_ctx = saved_sink_ctx;
     rpc.sink_fn = saved_sink_fn;

@@ -74,6 +74,11 @@ struct ControlTileItem {
   int16_t param{0};
 };
 
+inline ControlTileItem *control_tile_scratch() noexcept {
+  static ControlTileItem s_tiles[9]{};
+  return s_tiles;
+}
+
 struct ControlTileGridSpec {
   int page_id{0};
   int cur_page{0};

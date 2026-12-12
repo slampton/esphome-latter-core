@@ -286,10 +286,12 @@ namespace {
 // ==============================================================================
 // 6. Games Launcher Carousel (7 Games, Filtered by Hardware IMU Capability)
 // ==============================================================================
+#if LATTER_HAS_SPEAKER
 void draw_games_speaker_icon(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow, void *user_ctx) {
   const bool sound_on = (user_ctx != nullptr);
   ui::draw_icon_speaker(it, cx, cy, r, col, sound_on, shadow, !sound_on);
 }
+#endif
 
 void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
                            int &game_carousel_idx, bool menu_scroll_active,

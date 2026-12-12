@@ -108,198 +108,182 @@ void render_volume_target_header(Rgb565Surface &it, const UiFrameContext &ctx,
                    ctx.theme_secondary, TextAlign::CENTER_LEFT, ">", true);
 }
 
-}  // namespace
+LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                   int slot, const std::string &rem_name, bool is_fb,
+                                                   const std::string &remote_action_feedback) {
+  const auto ly = layout();
+  const int cx = ctx.cx;
+  const UiFontView font_small = ctx.font_small;
+  const Color &theme_secondary = ctx.theme_secondary;
+  const Color &col_white = ctx.col_white;
+  const Color &col_slate = ctx.col_slate;
+  const Color &col_red = ctx.col_red;
+  const std::string *t_ents = remote_slots_ent();
+  const std::string *t_names = remote_slots_name();
 
-void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
-  auto &rs = runtime_state();
+  int other_slots[MAX_REMOTE_SLOTS] = {0};
+  const int other_count = collect_other_remote_slots(slot, other_slots);
+  const int max_rows = remote_devices_grid_rows();
+  const int per_pg = remote_devices_grid_per_page();
+  const int total_pages = std::max(1, (other_count + per_pg - 1) / per_pg);
+  if (remote_control_page() < 0 || remote_control_page() >= total_pages) {
+    remote_control_page() = 0;
+  }
+  const int cur_page = remote_control_page();
+
+  std::string hdr_str = is_fb ? remote_action_feedback : to_ascii_upper(rem_name);
+  hdr_str = fit_text_to_width_font(hdr_str, safe_span(ly.hdr_y, 18), font_small);
+  int grid_top = ui::render_control_grid_header(
+      it, ctx, hdr_str.c_str(), cur_page, total_pages, /*show_pips=*/false);
+  const int grid_bot = ly.back_y - dp_px(24);
+
+  // Compact [ Power | Menu ] hero strip wired directly to active device `slot`
+  const bool active_is_on = remote_slot_states_on()[slot];
+  const int strip_h = std::clamp(dp_px(38), 32, dp_px(44));
+  const int strip_hit_h = std::max(strip_h, ly.min_hit_px());
+  const int strip_cy = (other_count == 0)
+                           ? std::max(grid_top + strip_hit_h / 2 + dp_px(2), (grid_top + grid_bot) / 2)
+                           : (grid_top + strip_hit_h / 2 + dp_px(2));
+  const ui::ActionPillSpec top_specs[2] = {
+      {"Power", WidgetId::REMOTE_PRIMARY_PWR, col_red,
+       active_is_on ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
+       col_white, 0, "mdi:power"},
+      {"Menu", WidgetId::REMOTE_MENU_BTN, ui::chrome_card_brd_on(), ui::chrome_card_bg_off(), col_white, 0, "mdi:menu"},
+  };
+  const int side_inset = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420) ? 24 : 14;
+  const int strip_max_w = std::min(ly.max_content_w(520), ly.band_safe_span(strip_cy, strip_h, dp_px(side_inset)));
+  ui::action_pill_row(it, strip_cy, strip_h, strip_max_w, dp_px(180), std::max(8, dp_px(12)),
+                      top_specs, 2, font_small, dp_px(side_inset));
+  grid_top = strip_cy + strip_hit_h / 2 + dp_px(8);
+
+  if (other_count > 0) {
+    const int start_idx = cur_page * per_pg;
+    const int vis_count = std::min(per_pg, std::max(0, other_count - start_idx));
+    ui::ControlTileItem *tiles = ui::control_tile_scratch();
+    std::string dev_names[9]{};
+    for (int row = 0; row < vis_count && row < 9; ++row) {
+      const int s_idx = other_slots[start_idx + row];
+      const bool is_dev_on = remote_slot_states_on()[s_idx];
+
+      dev_names[row] = t_names[s_idx];
+      if (dev_names[row].empty()) dev_names[row] = format_remote_entity_fallback(t_ents[s_idx]);
+
+      tiles[row] = ui::ControlTileItem{};
+      ui::ControlTileItem &t = tiles[row];
+      t.title = dev_names[row].c_str();
+      t.subtitle = is_dev_on ? "On" : "Standby";
+      t.active = false;
+      t.is_two_zone = true;
+      t.medallion_lit = is_dev_on;
+      t.show_chevron = false;
+      t.accent_c = is_dev_on ? theme_secondary : col_slate;
+      t.title_c = col_white;
+      t.subtitle_c = is_dev_on ? col_white : col_slate;
+      t.mdi_icon = "mdi:power";
+      t.medallion_wid = static_cast<uint16_t>(WidgetId::REMOTE_SEC_PWR + row);
+      t.primary_wid = static_cast<uint16_t>(WidgetId::REMOTE_SLOT_CARD + row);
+      t.param = static_cast<int16_t>(s_idx);
+    }
+
+    ui::ControlTileGridSpec gspec{};
+    gspec.page_id = PageId::REMOTE;
+    gspec.cur_page = cur_page;
+    gspec.total_pages = total_pages;
+    gspec.grid_top = grid_top;
+    gspec.grid_bot = grid_bot;
+    gspec.max_rows_override = max_rows;
+    gspec.items = tiles;
+    gspec.item_count = vis_count;
+    ui::render_control_tile_grid(it, ctx, gspec);
+  }
+
+  render_back_button(it, cx, font_small, ly.back_y);
+}
+
+LATTER_NOINLINE void render_remote_volume_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                  const std::string &rem_name) {
+  const auto ly = layout();
+  const int cx = ctx.cx;
+  const UiFontView font_small = ctx.font_small;
+  const Color &col_slate = ctx.col_slate;
+
+  const uint16_t caps = remote_vol_caps();
+  const bool has_set = (caps & kRemVolSet) != 0U;
+  const bool has_step = (caps & kRemVolStep) != 0U;
+  const bool has_mute = (caps & kRemVolMute) != 0U;
+  const bool has_level = (caps & kRemVolHasLevel) != 0U;
+  const int raw_pct = remote_target_vol_pct();
+  const bool has_pct = has_level || (raw_pct >= 0);
+  const int vol_pct = (raw_pct >= 0) ? std::clamp(raw_pct, 0, 100) : 0;
+  const bool muted = has_mute && remote_vol_muted();
+  const std::string target_name = !remote_vol_target_name().empty() ? remote_vol_target_name() : rem_name;
+
+  const VolumeControlGeom g = compute_volume_control_geom(
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      has_set, has_mute, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0,
+      /*has_mode_bar=*/false);
+
+  if (!has_set && !has_step && !has_mute) {
+    frame_hits().add_rect(g.spk_hdr_x0, g.spk_hdr_y0, g.spk_hdr_w, g.spk_hdr_h,
+                          WidgetId::REMOTE_VOL_TARGET_HDR, kHitTap | kHitFocusSlot, 0, g.spk_hdr_pad);
+    render_volume_target_header(it, ctx, g, target_name);
+
+    const int mid_y = (g.hdr_pct_y + g.mode_bar_top) / 2;
+    const int max_msg_w = std::max(100, ly.band_safe_span(mid_y, dp_px(64), dp_px(16)));
+    std::string lines[3]{};
+    const int line_cnt = ui::wrap_text_lines(
+        "Configure in Studio -> Volume Overrides", max_msg_w, font_small, lines, 3);
+    const int line_h = std::max(dp_px(20), kAutoFonts.small + dp_px(4));
+    const int y0_txt = mid_y - ((line_cnt - 1) * line_h) / 2;
+    for (int li = 0; li < line_cnt; ++li) {
+      ui::shadow_print(it, g.cx, y0_txt + li * line_h, font_small, col_slate,
+                       TextAlign::CENTER, lines[li].c_str());
+    }
+    render_back_button(it, cx, font_small, ly.back_y);
+    return;
+  }
+
+  register_volume_control_hits(
+      frame_hits(), g,
+      VolumeControlWidgetIds{
+          WidgetId::REMOTE_VOL_TARGET_HDR,
+          has_set ? WidgetId::REMOTE_VOL_SLIDER : WidgetId::NONE,
+          (has_set || has_step) ? WidgetId::REMOTE_VOL_UP : WidgetId::NONE,
+          (has_set || has_step) ? WidgetId::REMOTE_VOL_DOWN : WidgetId::NONE,
+          has_mute ? WidgetId::REMOTE_VOL_MUTE : WidgetId::NONE,
+      });
+
+  render_volume_target_header(it, ctx, g, target_name);
+
+  ui::VolumeControlViewSpec vol_spec{};
+  vol_spec.vol_pct = vol_pct;
+  vol_spec.has_pct = has_pct;
+  vol_spec.muted = muted;
+  vol_spec.has_set = has_set;
+  vol_spec.has_step = has_step;
+  vol_spec.has_mute = has_mute;
+  vol_spec.fast_vol_redraw = false;
+  vol_spec.up_label = "Vol +";
+  vol_spec.down_label = "Vol -";
+  ui::render_volume_control_body(it, ctx, g, vol_spec);
+
+  render_back_button(it, cx, font_small, ly.back_y);
+}
+
+LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                const DeviceRuntimeState &rs, const UiDisplaySpec &spec,
+                                                const std::string &rem_name, bool is_fb, bool is_dictating,
+                                                const std::string &remote_action_feedback, int remote_subpage) {
   const auto ly = layout();
   const int cx = ctx.cx;
   const uint32_t now_ms = ctx.now_ms;
-  const int remote_subpage = rs.nav.remote_subpage;
-  const std::string &remote_action_feedback = rs.remote.action_feedback;
-  const uint32_t remote_feedback_timer = rs.remote.feedback_timer;
-
   const UiFontView font_btn_bold = ctx.font_btn_bold;
   const UiFontView font_small = ctx.font_small;
   const Color &theme_primary = ctx.theme_primary;
   const Color &theme_secondary = ctx.theme_secondary;
   const Color &col_white = ctx.col_white;
   const Color &col_slate = ctx.col_slate;
-  const Color &col_red = ctx.col_red;
 
-  const std::string *t_ents = remote_slots_ent();
-  const std::string *t_names = remote_slots_name();
-
-  const int slot = resolve_active_remote_slot(rs.remote.active_slot);
-  rs.remote.active_slot = slot;
-
-  std::string rem_name = t_names[slot];
-  if (rem_name.empty()) {
-    rem_name = format_remote_entity_fallback(t_ents[slot]);
-    if (rem_name.empty()) rem_name = "TV Remote";
-  }
-
-  const bool is_dictating = remote_dictation_active(rs);
-  const bool is_fb = !remote_action_feedback.empty() &&
-                     (is_dictating ||
-                      (static_cast<uint32_t>(now_ms - remote_feedback_timer) < kRemoteFeedbackDurationMs));
-
-  const UiDisplaySpec spec = current_display_spec();
-
-  if (remote_subpage == RemoteSubpage::DEVICES) {
-    // -------------------------------------------------------------------------
-    // SUBPAGE 1: ACTIVE DEVICE [ Power | Menu ] + OTHER DEVICES CONTROL TILE GRID + < Back (D-115)
-    // -------------------------------------------------------------------------
-    int other_slots[MAX_REMOTE_SLOTS] = {0};
-    const int other_count = collect_other_remote_slots(slot, other_slots);
-    const int max_rows = remote_devices_grid_rows();
-    const int per_pg = remote_devices_grid_per_page();
-    const int total_pages = std::max(1, (other_count + per_pg - 1) / per_pg);
-    if (remote_control_page() < 0 || remote_control_page() >= total_pages) {
-      remote_control_page() = 0;
-    }
-    const int cur_page = remote_control_page();
-
-    std::string hdr_str = is_fb ? remote_action_feedback : to_ascii_upper(rem_name);
-    hdr_str = fit_text_to_width_font(hdr_str, safe_span(ly.hdr_y, 18), font_small);
-    int grid_top = ui::render_control_grid_header(
-        it, ctx, hdr_str.c_str(), cur_page, total_pages, /*show_pips=*/false);
-    const int grid_bot = ly.back_y - dp_px(24);
-
-    // Compact [ Power | Menu ] hero strip wired directly to active device `slot`
-    const bool active_is_on = remote_slot_states_on()[slot];
-    const int strip_h = std::clamp(dp_px(38), 32, dp_px(44));
-    const int strip_hit_h = std::max(strip_h, ly.min_hit_px());
-    const int strip_cy = (other_count == 0)
-                             ? std::max(grid_top + strip_hit_h / 2 + dp_px(2), (grid_top + grid_bot) / 2)
-                             : (grid_top + strip_hit_h / 2 + dp_px(2));
-    const ui::ActionPillSpec top_specs[2] = {
-        {"Power", WidgetId::REMOTE_PRIMARY_PWR, col_red,
-         active_is_on ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
-         col_white, 0, "mdi:power"},
-        {"Menu", WidgetId::REMOTE_MENU_BTN, ui::chrome_card_brd_on(), ui::chrome_card_bg_off(), col_white, 0, "mdi:menu"},
-    };
-    const int side_inset = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420) ? 24 : 14;
-    const int strip_max_w = std::min(ly.max_content_w(520), ly.band_safe_span(strip_cy, strip_h, dp_px(side_inset)));
-    ui::action_pill_row(it, strip_cy, strip_h, strip_max_w, dp_px(180), std::max(8, dp_px(12)),
-                        top_specs, 2, font_small, dp_px(side_inset));
-    grid_top = strip_cy + strip_hit_h / 2 + dp_px(8);
-
-    if (other_count > 0) {
-      const int start_idx = cur_page * per_pg;
-      const int vis_count = std::min(per_pg, std::max(0, other_count - start_idx));
-      ui::ControlTileItem tiles[9]{};
-      std::string dev_names[9]{};
-      for (int row = 0; row < vis_count && row < 9; ++row) {
-        const int s_idx = other_slots[start_idx + row];
-        const bool is_dev_on = remote_slot_states_on()[s_idx];
-
-        dev_names[row] = t_names[s_idx];
-        if (dev_names[row].empty()) dev_names[row] = format_remote_entity_fallback(t_ents[s_idx]);
-
-        ui::ControlTileItem &t = tiles[row];
-        t.title = dev_names[row].c_str();
-        t.subtitle = is_dev_on ? "On" : "Standby";
-        t.active = false;
-        t.is_two_zone = true;
-        t.medallion_lit = is_dev_on;
-        t.show_chevron = false;
-        t.accent_c = is_dev_on ? theme_secondary : col_slate;
-        t.title_c = col_white;
-        t.subtitle_c = is_dev_on ? col_white : col_slate;
-        t.mdi_icon = "mdi:power";
-        t.medallion_wid = static_cast<uint16_t>(WidgetId::REMOTE_SEC_PWR + row);
-        t.primary_wid = static_cast<uint16_t>(WidgetId::REMOTE_SLOT_CARD + row);
-        t.param = static_cast<int16_t>(s_idx);
-      }
-
-      ui::ControlTileGridSpec gspec{};
-      gspec.page_id = PageId::REMOTE;
-      gspec.cur_page = cur_page;
-      gspec.total_pages = total_pages;
-      gspec.grid_top = grid_top;
-      gspec.grid_bot = grid_bot;
-      gspec.max_rows_override = max_rows;
-      gspec.items = tiles;
-      gspec.item_count = vis_count;
-      ui::render_control_tile_grid(it, ctx, gspec);
-    }
-
-    render_back_button(it, cx, font_small, ly.back_y);
-    return;
-  }
-
-  if (remote_subpage == RemoteSubpage::VOLUME) {
-    // -------------------------------------------------------------------------
-    // SUBPAGE 2: CAPABILITY-AWARE REMOTE VOLUME (MUSIC PARITY + < Back)
-    // -------------------------------------------------------------------------
-    const uint16_t caps = remote_vol_caps();
-    const bool has_set = (caps & kRemVolSet) != 0U;
-    const bool has_step = (caps & kRemVolStep) != 0U;
-    const bool has_mute = (caps & kRemVolMute) != 0U;
-    const bool has_level = (caps & kRemVolHasLevel) != 0U;
-    const int raw_pct = remote_target_vol_pct();
-    const bool has_pct = has_level || (raw_pct >= 0);
-    const int vol_pct = (raw_pct >= 0) ? std::clamp(raw_pct, 0, 100) : 0;
-    const bool muted = has_mute && remote_vol_muted();
-    const std::string target_name = !remote_vol_target_name().empty() ? remote_vol_target_name() : rem_name;
-
-    const VolumeControlGeom g = compute_volume_control_geom(
-        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-        has_set, has_mute, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0,
-        /*has_mode_bar=*/false);
-
-    if (!has_set && !has_step && !has_mute) {
-      frame_hits().add_rect(g.spk_hdr_x0, g.spk_hdr_y0, g.spk_hdr_w, g.spk_hdr_h,
-                            WidgetId::REMOTE_VOL_TARGET_HDR, kHitTap | kHitFocusSlot, 0, g.spk_hdr_pad);
-      render_volume_target_header(it, ctx, g, target_name);
-
-      const int mid_y = (g.hdr_pct_y + g.mode_bar_top) / 2;
-      const int max_msg_w = std::max(100, ly.band_safe_span(mid_y, dp_px(64), dp_px(16)));
-      std::string lines[3]{};
-      const int line_cnt = ui::wrap_text_lines(
-          "Configure in Studio -> Volume Overrides", max_msg_w, font_small, lines, 3);
-      const int line_h = std::max(dp_px(20), kAutoFonts.small + dp_px(4));
-      const int y0_txt = mid_y - ((line_cnt - 1) * line_h) / 2;
-      for (int li = 0; li < line_cnt; ++li) {
-        ui::shadow_print(it, g.cx, y0_txt + li * line_h, font_small, col_slate,
-                         TextAlign::CENTER, lines[li].c_str());
-      }
-      render_back_button(it, cx, font_small, ly.back_y);
-      return;
-    }
-
-    register_volume_control_hits(
-        frame_hits(), g,
-        VolumeControlWidgetIds{
-            WidgetId::REMOTE_VOL_TARGET_HDR,
-            has_set ? WidgetId::REMOTE_VOL_SLIDER : WidgetId::NONE,
-            (has_set || has_step) ? WidgetId::REMOTE_VOL_UP : WidgetId::NONE,
-            (has_set || has_step) ? WidgetId::REMOTE_VOL_DOWN : WidgetId::NONE,
-            has_mute ? WidgetId::REMOTE_VOL_MUTE : WidgetId::NONE,
-        });
-
-    render_volume_target_header(it, ctx, g, target_name);
-
-    ui::VolumeControlViewSpec vol_spec{};
-    vol_spec.vol_pct = vol_pct;
-    vol_spec.has_pct = has_pct;
-    vol_spec.muted = muted;
-    vol_spec.has_set = has_set;
-    vol_spec.has_step = has_step;
-    vol_spec.has_mute = has_mute;
-    vol_spec.fast_vol_redraw = false;
-    vol_spec.up_label = "Vol +";
-    vol_spec.down_label = "Vol -";
-    ui::render_volume_control_body(it, ctx, g, vol_spec);
-
-    render_back_button(it, cx, font_small, ly.back_y);
-    return;
-  }
-
-  // ---------------------------------------------------------------------------
-  // SUBPAGE 0: MAXIMIZED UPPER D-PAD + BOTTOM DEVICE SWITCHER PILL + MODE BAR (D-115)
-  // ---------------------------------------------------------------------------
   const RemoteDpadGeom dp = compute_remote_dpad_geom(spec);
 
   const auto &gest = touch_gesture();
@@ -433,6 +417,44 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   const int dpad_active_idx = (is_dictating && remote_has_mic_slot(rs)) ? 4 : -1;
   render_remote_mode_bar(it, ctx, dpad_active_idx, remote_subpage);
+}
+
+}  // namespace
+
+void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
+  auto &rs = runtime_state();
+  const uint32_t now_ms = ctx.now_ms;
+  const int remote_subpage = rs.nav.remote_subpage;
+  const std::string &remote_action_feedback = rs.remote.action_feedback;
+  const uint32_t remote_feedback_timer = rs.remote.feedback_timer;
+
+  const std::string *t_ents = remote_slots_ent();
+  const std::string *t_names = remote_slots_name();
+
+  const int slot = resolve_active_remote_slot(rs.remote.active_slot);
+  rs.remote.active_slot = slot;
+
+  std::string rem_name = t_names[slot];
+  if (rem_name.empty()) {
+    rem_name = format_remote_entity_fallback(t_ents[slot]);
+    if (rem_name.empty()) rem_name = "TV Remote";
+  }
+
+  const bool is_dictating = remote_dictation_active(rs);
+  const bool is_fb = !remote_action_feedback.empty() &&
+                     (is_dictating ||
+                      (static_cast<uint32_t>(now_ms - remote_feedback_timer) < kRemoteFeedbackDurationMs));
+
+  if (remote_subpage == RemoteSubpage::DEVICES) {
+    render_remote_devices_subpage(it, ctx, slot, rem_name, is_fb, remote_action_feedback);
+    return;
+  }
+  if (remote_subpage == RemoteSubpage::VOLUME) {
+    render_remote_volume_subpage(it, ctx, rem_name);
+    return;
+  }
+  const UiDisplaySpec spec = current_display_spec();
+  render_remote_dpad_subpage(it, ctx, rs, spec, rem_name, is_fb, is_dictating, remote_action_feedback, remote_subpage);
 }
 
 }  // namespace latter_ui

@@ -1694,7 +1694,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
   // 10b. Page 13: Dedicated Cameras App (Grid / Single / Carousel / Optional Pinned)
   if (rs.nav.gui_page == PageId::CAMERAS) {
     if (rs.voice.intercom_turn) return false;
-    CameraRecord cams[MAX_CAMERA_SLOTS]{};
+    CameraRecord *cams = camera_records_scratch();
     const int c_total = parse_cameras_records(area_ctx_state().cameras_summary, cams, MAX_CAMERA_SLOTS);
     const int pinned_idx = find_pinned_camera_index(cams, c_total);
     if (rs.cameras.quick_reply_open) {
@@ -1795,7 +1795,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx != 0);
     if (!in_drilldown && h_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
       if (sub == TimeSubpage::CLOCK) {
-        WorldClockEntry wc_entries[kMaxWorldClocks + 1]{};
+        WorldClockEntry *wc_entries = world_clock_entries_scratch();
         const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
         const int wc_per_pg = time_world_clock_per_page();
         bool changed = false;

@@ -71,7 +71,7 @@ int render_control_grid_header(Rgb565Surface &it, const UiFrameContext &ctx,
   int pager_bot = ly.hdr_y + std::max(10, font_lh / 2);
   bool pager_two_row = false;
   if (eff_tot > 1) {
-    char pg_badge[20];
+    char pg_badge[32];
     std::snprintf(pg_badge, sizeof(pg_badge), "%d / %d", eff_pg + 1, eff_tot);
     pager_bot = header_pager_bar(
         it, cx, ly.hdr_y, safe_title, ctx.font_small, ctx.col_white, true,

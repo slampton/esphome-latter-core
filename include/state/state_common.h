@@ -30,6 +30,12 @@
 
 #include "latter_protocol.h"
 
+#if defined(__GNUC__) || defined(__clang__)
+#define LATTER_NOINLINE __attribute__((noinline))
+#else
+#define LATTER_NOINLINE
+#endif
+
 namespace latter_core {
 
 // Canonical top-level page IDs.

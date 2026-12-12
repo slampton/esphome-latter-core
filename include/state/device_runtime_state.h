@@ -1185,6 +1185,12 @@ class ProtoDomainReducer {
   ProtoDomainEffects reduce(std::string_view domain, const ProtoReduceContext &ctx);
 
  private:
+  LATTER_NOINLINE void reduce_area_context_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_active_media_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_remote_config_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_other_domains_(std::string_view sv_dom, const ProtoReduceContext &ctx,
+                                             ProtoDomainEffects &eff);
+
   std::string prev_area_icon_{};
   std::string prev_area_ambient_light_{};
   std::string prev_title_{};

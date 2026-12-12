@@ -18,6 +18,7 @@
 
 namespace latter_core {
 
+#if defined(USE_I2C) && LATTER_DRV_CODEC_ES8311 && (!defined(LATTER_IS_STATIONARY) || !LATTER_IS_STATIONARY)
 namespace {
 // Full-duplex ESPHome I2S keeps TX/RX channels permanently initialized after boot, and ESP-IDF's
 // i2s_channel_disable() leaves I2S module clocks active so MCLK (12.288 MHz) runs 24/7 even when
@@ -50,6 +51,7 @@ void set_i2s_bus_clocks_enabled(int i2s_port, bool enabled) noexcept {
 #endif
 }
 }  // namespace
+#endif
 
 #ifdef USE_ESP32
 std::atomic<uint32_t> &echo_last_loud_ms() {

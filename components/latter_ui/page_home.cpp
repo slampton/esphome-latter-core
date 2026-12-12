@@ -61,11 +61,11 @@ void reset_home_activity_anim_state(bool on_home_main) noexcept;
 void sync_home_activity_away_sentinel() noexcept;
 void set_home_activity_deck_rotates(bool rotates) noexcept;
 
-HomeActivityStepResult step_home_activity_card(
+LATTER_NOINLINE HomeActivityStepResult step_home_activity_card(
     uint32_t now_ms, int home_subpage, bool greeting_active, int weather_h,
     const HomeActivityView &view, const HomeActivityItem *act_items, int act_count);
 
-const HomeActivityItem *collect_home_activities_cached(
+LATTER_NOINLINE const HomeActivityItem *collect_home_activities_cached(
     const UiFrameContext &ctx, bool music_playing,
     const std::string &music_title, const std::string &music_artist,
     int &out_count);
@@ -132,7 +132,7 @@ void sync_home_activity_away_sentinel() noexcept {
 
 void set_home_activity_deck_rotates(bool rotates) noexcept { s_act_deck_rotates = rotates; }
 
-HomeActivityStepResult step_home_activity_card(
+LATTER_NOINLINE HomeActivityStepResult step_home_activity_card(
     uint32_t now_ms, int home_subpage, bool greeting_active, int weather_h,
     const HomeActivityView &view, const HomeActivityItem *act_items, int act_count) {
   HomeActivityStepResult res{};
@@ -523,7 +523,7 @@ int collect_home_activities(
 
 namespace {
 
-const HomeActivityItem *collect_home_activities_cached(
+LATTER_NOINLINE const HomeActivityItem *collect_home_activities_cached(
     const UiFrameContext &ctx, bool music_playing,
     const std::string &music_title, const std::string &music_artist,
     int &out_count) {
@@ -595,7 +595,7 @@ const HomeActivityItem *collect_home_activities_cached(
 }
 
 #if LATTER_HAS_BATTERY
-void render_battery_indicator(
+LATTER_NOINLINE void render_battery_indicator(
     Rgb565Surface &it, int anchor_x, int by, float batt, bool is_charging,
     UiFontView font_batt, const UiColor &theme_primary,
     const UiColor &col_gold, const UiColor &col_green, bool right_align = false) {
@@ -632,7 +632,7 @@ void render_battery_indicator(
 }
 #endif
 
-void draw_home_activity_row_contents(
+LATTER_NOINLINE void draw_home_activity_row_contents(
     Rgb565Surface &it, int row_y, const HomeActivityItem &cur_act,
     bool has_dropdown_ext, bool is_list_row, UiFontView font_small,
     UiColor card_bg, UiColor btn_bg, UiColor theme_secondary, UiColor col_white,
@@ -710,7 +710,7 @@ void draw_home_activity_row_contents(
   render_mdi_icon(it, act_slug, act_bx, row_y, std::max(14, (btn_r * 13) / 10), fg_w, icon_sh);
 }
 
-void render_home_activity_list_row(
+LATTER_NOINLINE void render_home_activity_list_row(
     Rgb565Surface &it, int cx, int pill_y, const HomeActivityItem &cur_act,
     UiFontView font_small, UiColor theme_secondary, UiColor col_white,
     UiColor card_bg, UiColor card_brd, UiColor btn_bg) {
@@ -725,7 +725,7 @@ void render_home_activity_list_row(
   fast_line(it, div1_x, pill_y - div_h, div1_x, pill_y + div_h, card_brd);
 }
 
-void draw_activity_card_chrome(
+LATTER_NOINLINE void draw_activity_card_chrome(
     Rgb565Surface &it, int cx, int card_x0, int card_w, int card_h, int cur_cy,
     int y_top_slot, int y_bot_slot, int rows, bool has_drop, bool show_bot_div,
     float surf_alpha, float row_sep_a, UiColor card_bg, UiColor col_white) {
@@ -764,7 +764,7 @@ void draw_activity_card_chrome(
   }
 }
 
-bool draw_glass_activity_surface(
+LATTER_NOINLINE bool draw_glass_activity_surface(
     Rgb565Surface &it, int card_x0, int card_y0, int card_w, int box_h, float surf_alpha,
     bool sample_bd, UiColor col_bg, UiColor col_white, UiColor &out_card_bg) {
   if (box_h <= 4 || surf_alpha <= 0.01f) return false;
@@ -803,6 +803,185 @@ bool draw_glass_activity_surface(
     set_clip_y_band(prev_clip_y0, prev_clip_y1);
   }
   return true;
+}
+
+LATTER_NOINLINE void render_home_active_items_subpage(
+    Rgb565Surface &it, const UiFrameContext &ctx,
+    const HomeActivityItem *act_items, int act_count, bool is_24h_format) {
+  const int cx = ctx.cx, cy = ctx.cy;
+  const uint32_t now_ms = ctx.now_ms;
+  char hdr_buf[36] = "ACTIVE ITEMS";
+  if (ctx.now.is_valid()) {
+    char t_sub[16];
+    format_time_hhmm(ctx.now.hour, ctx.now.minute, is_24h_format, t_sub, sizeof(t_sub));
+    std::snprintf(hdr_buf, sizeof(hdr_buf), "ACTIVE  •  %s", t_sub);
+  }
+  render_page_header(it, cx, hdr_buf, ctx.font_small);
+
+  if (act_count <= 0) {
+    render_empty_state(it, cx, cy, "No active activities", ctx.font_small, ctx.col_slate);
+  } else {
+    const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
+    const int total_pages = std::max(1, (act_count + per_pg - 1) / per_pg);
+    if (home_activity_overlay_page() >= total_pages || home_activity_overlay_page() < 0) home_activity_overlay_page() = 0;
+    const int start_i = home_activity_overlay_page() * per_pg;
+    const int vis_cnt = std::min(per_pg, act_count - start_i);
+    const int act_bounce_y = edge_bounce().offset_px(PageId::HOME, GestureAxisLock::Vertical, now_ms, LATTER_PANEL_PPI);
+    const int card_w = layout().list_card_w;
+    const int card_h = layout().list_h;
+    const int card_left = cx - card_w / 2;
+    const int act_col_w = std::min(card_w / 2, std::max(dp_px(44), layout().min_hit_px()));
+    const int open_w = std::max(24, card_w - act_col_w);
+    for (int row = 0; row < vis_cnt; row++) {
+      const int y_mid = layout().list_row_y(row) + act_bounce_y;
+      render_home_activity_list_row(it, cx, y_mid, act_items[start_i + row], ctx.font_small,
+                                    ctx.theme_secondary, ctx.col_white,
+                                    kChromeGlassTint, kChromeCardBorder, kChromeGlassTint);
+      const int16_t item_idx = static_cast<int16_t>(start_i + row);
+      frame_hits().add_rect(card_left, y_mid - card_h / 2, open_w, card_h,
+                            WidgetId::LIST_SLOT_BASE + static_cast<uint16_t>(row),
+                            kHitTap | kHitFocusSlot, item_idx);
+      frame_hits().add_rect(card_left + open_w, y_mid - card_h / 2, act_col_w, card_h,
+                            WidgetId::HOME_ACT_OVERLAY_ACTION_BASE + static_cast<uint16_t>(row),
+                            kHitTap | kHitFocusSlot, item_idx);
+    }
+    if (total_pages > 1) {
+      render_vertical_page_pips(it, home_activity_overlay_page() > 0, home_activity_overlay_page() + 1 < total_pages,
+                                ctx.col_bg, ctx.theme_secondary);
+    }
+  }
+  render_back_button(it, cx, ctx.font_small, layout().back_y, "< Back");
+}
+
+LATTER_NOINLINE void render_home_dock(
+    Rgb565Surface &it, const UiFrameContext &ctx) {
+  const auto &ly = layout();
+  const int cx = ctx.cx;
+  const uint32_t now_ms = ctx.now_ms;
+  ShortcutItem *dock_items = dock_items_scratch();
+  const int dock_count = collect_effective_dock_items(dock_items, kMaxEffectiveDockItems);
+  if (dock_count <= 0) return;
+
+  const int dock_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
+  const int total_dock_pages = (dock_count + dock_cap - 1) / dock_cap;
+  if (home_dock_page() < 0 || home_dock_page() >= total_dock_pages) home_dock_page() = 0;
+  int win_xs[kMaxDockSlots] = {};
+  get_home_dock_window_xs(dock_count, home_dock_page(), win_xs);
+  const int start_idx = get_home_dock_start_index(dock_count, home_dock_page());
+  const int vis_count = std::min(dock_cap, dock_count - start_idx);
+  const int dock_y = ly.dock_y, dock_r = ly.dock_r, dock_pad = std::max(0, ly.dock_hit_r() - dock_r);
+  const int dock_gutter_w = std::max(12, dp_px(26));
+  if (total_dock_pages > 1 && home_dock_page() > 0 && vis_count > 0) {
+    const int lx1 = win_xs[0] - dock_r - 6;
+    const int lx0 = std::max(0, lx1 - dock_gutter_w);
+    if (lx1 - lx0 >= 8) {
+      frame_hits().add_rect(lx0, dock_y - dock_r, lx1 - lx0, 2 * dock_r,
+                            WidgetId::MODE_BAR_LEFT, kHitTap | kHitFocusSlot);
+    }
+  }
+  for (int v = 0; v < vis_count; v++) {
+    frame_hits().add_circle(win_xs[v], dock_y, dock_r, WidgetId::DOCK_SLOT_BASE + static_cast<uint16_t>(v),
+                            kHitTap | kHitFocusSlot | kHitFocusCircle, static_cast<int16_t>(start_idx + v), dock_pad);
+  }
+  if (total_dock_pages > 1 && home_dock_page() + 1 < total_dock_pages && vis_count > 0) {
+    const int rx0 = win_xs[vis_count - 1] + dock_r + 6;
+    const int rx1 = std::min(SCREEN_W - 1, rx0 + dock_gutter_w);
+    if (rx1 - rx0 >= 8) {
+      frame_hits().add_rect(rx0, dock_y - dock_r, rx1 - rx0, 2 * dock_r,
+                            WidgetId::MODE_BAR_RIGHT, kHitTap | kHitFocusSlot);
+    }
+  }
+
+  const float anim_start = home_dock_anim().step_window(start_idx, now_ms);
+  // Keep Dock hit-region registration above unconditional (DirtyBandTracker clears frame_hits()
+  // every frame), and skip the Dock pixel-draw pass when rendering an upper-band clip above it.
+  if (clip_y1() >= dock_dirty_band_y0() && clip_y0() < SCREEN_H) {
+    const int dock_bounce_x = edge_bounce().offset_px(PageId::HOME, GestureAxisLock::Horizontal, now_ms, LATTER_PANEL_PPI);
+    const int stride = get_dock_slot_stride(win_xs, vis_count);
+    const int left_cx = win_xs[0], right_cx = win_xs[vis_count - 1], clip_pad = stride / 2 + dock_r, icon_r = ui::dock_icon_r(dock_r);
+
+    for (int g_idx = 0; g_idx < dock_count; g_idx++) {
+      const float rel_slot = static_cast<float>(g_idx) - anim_start;
+      if (rel_slot < -0.85f || rel_slot > static_cast<float>(vis_count - 1) + 0.85f) continue;
+      const int bx = left_cx + static_cast<int>(std::roundf(rel_slot * static_cast<float>(stride))) + dock_bounce_x;
+      if (bx < left_cx - clip_pad || bx > right_cx + clip_pad) continue;
+
+      float alpha = 1.0f;
+      if (rel_slot < 0.0f) alpha = std::max(0.15f, 1.0f + rel_slot * 1.15f);
+      else if (rel_slot > static_cast<float>(vis_count - 1)) alpha = std::max(0.15f, 1.0f - (rel_slot - static_cast<float>(vis_count - 1)) * 1.15f);
+
+      const ShortcutItem &item = dock_items[g_idx];
+      const bool is_entity = (item.kind == ShortcutKind::ENTITY);
+      const bool item_active = is_entity && (item.state == 1);
+      const bool item_off = is_entity && (item.state == 0);
+      const bool item_unavail = is_entity && (item.state == 2);
+      const bool is_inverted = (item.badge_style == ShortcutBadgeStyle::INVERTED);
+      const bool has_accent = (item.accent != ShortcutAccent::DEFAULT);
+      const UiColor accent_col = ui::resolve_shortcut_accent_color(item.accent, ctx, ctx.theme_primary);
+      const int d = 2 * dock_r + 1;
+
+      UiColor slot_fg_c = ctx.col_white;
+      bool icon_shadow = (alpha > 0.55f);
+
+      if (is_inverted) {
+        const UiColor base_orb = item_unavail ? ctx.col_gray : (has_accent ? accent_col : ctx.col_white);
+        const int rim_top = static_cast<int>(std::roundf(88.0f * alpha));
+        const int rim_bot = static_cast<int>(std::roundf(24.0f * alpha));
+        if (alpha >= 0.99f) {
+          fill_round_rect_aa(it, bx - dock_r, dock_y - dock_r, d, d,
+                             static_cast<float>(dock_r) + 0.5f, base_orb, base_orb, 0);
+        } else {
+          const int orb_a = std::clamp(static_cast<int>(std::roundf(256.0f * alpha)), 0, 256);
+          fill_round_rect_glass(it, bx - dock_r, dock_y - dock_r, d, d,
+                                static_cast<float>(dock_r) + 0.5f, base_orb, orb_a, orb_a);
+        }
+        if (rim_top > 0 || rim_bot > 0) {
+          fill_round_rect_glass(it, bx - dock_r, dock_y - dock_r, d, d,
+                                static_cast<float>(dock_r) + 0.5f, kChromeGlassSheen, rim_top, rim_bot, 1);
+        }
+        slot_fg_c = (alpha >= 0.99f) ? kChromeShadow : lerp_color(base_orb, kChromeShadow, alpha);
+        icon_shadow = false;
+      } else {
+        const bool show_tint = !item_unavail && (item_active || (has_accent && !item_off));
+        const UiColor raw_bg = item_active ? ui::chrome_card_bg_on() : kChromeGlassTint;
+        const UiColor raw_brd = show_tint ? accent_col : kChromeCardBorder;
+        GlassBackdrop dock_bd{};
+        UiColor eff_tint{}, rim_col{};
+        int raw_a_top = 0, raw_a_bot = 0, raw_rim_top = 0, raw_rim_bot = 0;
+        resolve_styled_glass(bx - dock_r, dock_y - dock_r, d, d, raw_bg, raw_brd,
+                             GlassVariant::Clear, kChromeGlassSheen, -1, false,
+                             dock_bd, eff_tint, rim_col, raw_a_top, raw_a_bot, raw_rim_top, raw_rim_bot);
+        const int a_top = static_cast<int>(std::roundf(static_cast<float>(raw_a_top) * alpha));
+        const int a_bot = static_cast<int>(std::roundf(static_cast<float>(raw_a_bot) * alpha));
+        const int rim_boost_top = item_active ? 48 : (show_tint ? 32 : 0);
+        const int rim_boost_bot = item_active ? 36 : (show_tint ? 24 : 0);
+        const int sheen_top = static_cast<int>(std::roundf(static_cast<float>(std::min(255, raw_rim_top + rim_boost_top)) * alpha));
+        const int sheen_bot = static_cast<int>(std::roundf(static_cast<float>(std::min(255, raw_rim_bot + rim_boost_bot)) * alpha));
+        fill_round_rect_glass_rimmed(it, bx - dock_r, dock_y - dock_r, d, d, static_cast<float>(dock_r) + 0.5f,
+                                     rim_col, sheen_top, sheen_bot, eff_tint, a_top, a_bot,
+                                     static_cast<float>(dock_r) - 0.5f);
+
+        const UiColor base_fg = item_unavail
+                                    ? ctx.col_gray
+                                    : (item_off
+                                           ? (has_accent ? ctx.col_slate : ctx.col_white)
+                                           : (has_accent ? accent_col : ctx.col_white));
+        slot_fg_c = scale_color(base_fg, alpha);
+      }
+
+      if (item.kind == ShortcutKind::ROUTE && item.icon.empty()) {
+        ui::draw_route_icon(it, item.route_id, bx, dock_y, icon_r, slot_fg_c, icon_shadow);
+      } else {
+        char state_slug_buf[96];
+        const std::string_view eff_slug =
+            is_entity ? resolve_state_mdi_slug(item.icon, item.state, state_slug_buf, sizeof(state_slug_buf))
+                      : std::string_view(item.icon);
+        render_mdi_icon(it, eff_slug, bx, dock_y, std::max(16, 2 * icon_r), slot_fg_c, icon_shadow,
+                        (item.kind == ShortcutKind::ROUTE) ? "mdi:apps" : "mdi:gesture-tap-button");
+      }
+    }
+    render_viewport_scrollbar(it, cx, ly.dock_pips_y, dock_count, anim_start, ctx.theme_primary, false);
+  }
 }
 
 }  // namespace
@@ -931,47 +1110,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   frame_base(it, ctx.col_bg);
 
   if (home_subpage == 2) {
-    char hdr_buf[36] = "ACTIVE ITEMS";
-    if (ctx.now.is_valid()) {
-      char t_sub[16];
-      format_time_hhmm(ctx.now.hour, ctx.now.minute, is_24h_format, t_sub, sizeof(t_sub));
-      std::snprintf(hdr_buf, sizeof(hdr_buf), "ACTIVE  •  %s", t_sub);
-    }
-    render_page_header(it, cx, hdr_buf, ctx.font_small);
-
-    if (act_count <= 0) {
-      render_empty_state(it, cx, cy, "No active activities", ctx.font_small, ctx.col_slate);
-    } else {
-      const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
-      const int total_pages = std::max(1, (act_count + per_pg - 1) / per_pg);
-      if (home_activity_overlay_page() >= total_pages || home_activity_overlay_page() < 0) home_activity_overlay_page() = 0;
-      const int start_i = home_activity_overlay_page() * per_pg;
-      const int vis_cnt = std::min(per_pg, act_count - start_i);
-      const int act_bounce_y = edge_bounce().offset_px(PageId::HOME, GestureAxisLock::Vertical, now_ms, LATTER_PANEL_PPI);
-      const int card_w = layout().list_card_w;
-      const int card_h = layout().list_h;
-      const int card_left = cx - card_w / 2;
-      const int act_col_w = std::min(card_w / 2, std::max(dp_px(44), layout().min_hit_px()));
-      const int open_w = std::max(24, card_w - act_col_w);
-      for (int row = 0; row < vis_cnt; row++) {
-        const int y_mid = layout().list_row_y(row) + act_bounce_y;
-        render_home_activity_list_row(it, cx, y_mid, act_items[start_i + row], ctx.font_small,
-                                      ctx.theme_secondary, ctx.col_white,
-                                      kChromeGlassTint, kChromeCardBorder, kChromeGlassTint);
-        const int16_t item_idx = static_cast<int16_t>(start_i + row);
-        frame_hits().add_rect(card_left, y_mid - card_h / 2, open_w, card_h,
-                              WidgetId::LIST_SLOT_BASE + static_cast<uint16_t>(row),
-                              kHitTap | kHitFocusSlot, item_idx);
-        frame_hits().add_rect(card_left + open_w, y_mid - card_h / 2, act_col_w, card_h,
-                              WidgetId::HOME_ACT_OVERLAY_ACTION_BASE + static_cast<uint16_t>(row),
-                              kHitTap | kHitFocusSlot, item_idx);
-      }
-      if (total_pages > 1) {
-        render_vertical_page_pips(it, home_activity_overlay_page() > 0, home_activity_overlay_page() + 1 < total_pages,
-                                  ctx.col_bg, ctx.theme_secondary);
-      }
-    }
-    render_back_button(it, cx, ctx.font_small, layout().back_y, "< Back");
+    render_home_active_items_subpage(it, ctx, act_items, act_count, is_24h_format);
     return;
   }
 
@@ -1266,130 +1405,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   home_lap.mark(ProfSect::HOME_TEXT);
 
-  ShortcutItem *dock_items = dock_items_scratch();
-  const int dock_count = collect_effective_dock_items(dock_items, kMaxEffectiveDockItems);
-  if (dock_count > 0) {
-    const int dock_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-    const int total_dock_pages = (dock_count + dock_cap - 1) / dock_cap;
-    if (home_dock_page() < 0 || home_dock_page() >= total_dock_pages) home_dock_page() = 0;
-    int win_xs[kMaxDockSlots] = {};
-    get_home_dock_window_xs(dock_count, home_dock_page(), win_xs);
-    const int start_idx = get_home_dock_start_index(dock_count, home_dock_page());
-    const int vis_count = std::min(dock_cap, dock_count - start_idx);
-    const int dock_y = ly.dock_y, dock_r = ly.dock_r, dock_pad = std::max(0, ly.dock_hit_r() - dock_r);
-    const int dock_gutter_w = std::max(12, dp_px(26));
-    if (total_dock_pages > 1 && home_dock_page() > 0 && vis_count > 0) {
-      const int lx1 = win_xs[0] - dock_r - 6;
-      const int lx0 = std::max(0, lx1 - dock_gutter_w);
-      if (lx1 - lx0 >= 8) {
-        frame_hits().add_rect(lx0, dock_y - dock_r, lx1 - lx0, 2 * dock_r,
-                              WidgetId::MODE_BAR_LEFT, kHitTap | kHitFocusSlot);
-      }
-    }
-    for (int v = 0; v < vis_count; v++) {
-      frame_hits().add_circle(win_xs[v], dock_y, dock_r, WidgetId::DOCK_SLOT_BASE + static_cast<uint16_t>(v),
-                              kHitTap | kHitFocusSlot | kHitFocusCircle, static_cast<int16_t>(start_idx + v), dock_pad);
-    }
-    if (total_dock_pages > 1 && home_dock_page() + 1 < total_dock_pages && vis_count > 0) {
-      const int rx0 = win_xs[vis_count - 1] + dock_r + 6;
-      const int rx1 = std::min(SCREEN_W - 1, rx0 + dock_gutter_w);
-      if (rx1 - rx0 >= 8) {
-        frame_hits().add_rect(rx0, dock_y - dock_r, rx1 - rx0, 2 * dock_r,
-                              WidgetId::MODE_BAR_RIGHT, kHitTap | kHitFocusSlot);
-      }
-    }
-
-    const float anim_start = home_dock_anim().step_window(start_idx, now_ms);
-    // Keep Dock hit-region registration above unconditional (DirtyBandTracker clears frame_hits()
-    // every frame), and skip the Dock pixel-draw pass when rendering an upper-band clip above it.
-    if (clip_y1() >= dock_dirty_band_y0() && clip_y0() < SCREEN_H) {
-      const int dock_bounce_x = edge_bounce().offset_px(PageId::HOME, GestureAxisLock::Horizontal, now_ms, LATTER_PANEL_PPI);
-      const int stride = get_dock_slot_stride(win_xs, vis_count);
-      const int left_cx = win_xs[0], right_cx = win_xs[vis_count - 1], clip_pad = stride / 2 + dock_r, icon_r = ui::dock_icon_r(dock_r);
-
-      for (int g_idx = 0; g_idx < dock_count; g_idx++) {
-        const float rel_slot = static_cast<float>(g_idx) - anim_start;
-        if (rel_slot < -0.85f || rel_slot > static_cast<float>(vis_count - 1) + 0.85f) continue;
-        const int bx = left_cx + static_cast<int>(std::roundf(rel_slot * static_cast<float>(stride))) + dock_bounce_x;
-        if (bx < left_cx - clip_pad || bx > right_cx + clip_pad) continue;
-
-        float alpha = 1.0f;
-        if (rel_slot < 0.0f) alpha = std::max(0.15f, 1.0f + rel_slot * 1.15f);
-        else if (rel_slot > static_cast<float>(vis_count - 1)) alpha = std::max(0.15f, 1.0f - (rel_slot - static_cast<float>(vis_count - 1)) * 1.15f);
-
-        const ShortcutItem &item = dock_items[g_idx];
-        const bool is_entity = (item.kind == ShortcutKind::ENTITY);
-        const bool item_active = is_entity && (item.state == 1);
-        const bool item_off = is_entity && (item.state == 0);
-        const bool item_unavail = is_entity && (item.state == 2);
-        const bool is_inverted = (item.badge_style == ShortcutBadgeStyle::INVERTED);
-        const bool has_accent = (item.accent != ShortcutAccent::DEFAULT);
-        const UiColor accent_col = ui::resolve_shortcut_accent_color(item.accent, ctx, ctx.theme_primary);
-        const int d = 2 * dock_r + 1;
-
-        UiColor slot_fg_c = ctx.col_white;
-        bool icon_shadow = (alpha > 0.55f);
-
-        if (is_inverted) {
-          const UiColor base_orb = item_unavail ? ctx.col_gray : (has_accent ? accent_col : ctx.col_white);
-          const int rim_top = static_cast<int>(std::roundf(88.0f * alpha));
-          const int rim_bot = static_cast<int>(std::roundf(24.0f * alpha));
-          if (alpha >= 0.99f) {
-            fill_round_rect_aa(it, bx - dock_r, dock_y - dock_r, d, d,
-                               static_cast<float>(dock_r) + 0.5f, base_orb, base_orb, 0);
-          } else {
-            const int orb_a = std::clamp(static_cast<int>(std::roundf(256.0f * alpha)), 0, 256);
-            fill_round_rect_glass(it, bx - dock_r, dock_y - dock_r, d, d,
-                                  static_cast<float>(dock_r) + 0.5f, base_orb, orb_a, orb_a);
-          }
-          if (rim_top > 0 || rim_bot > 0) {
-            fill_round_rect_glass(it, bx - dock_r, dock_y - dock_r, d, d,
-                                  static_cast<float>(dock_r) + 0.5f, kChromeGlassSheen, rim_top, rim_bot, 1);
-          }
-          slot_fg_c = (alpha >= 0.99f) ? kChromeShadow : lerp_color(base_orb, kChromeShadow, alpha);
-          icon_shadow = false;
-        } else {
-          const bool show_tint = !item_unavail && (item_active || (has_accent && !item_off));
-          const UiColor raw_bg = item_active ? ui::chrome_card_bg_on() : kChromeGlassTint;
-          const UiColor raw_brd = show_tint ? accent_col : kChromeCardBorder;
-          GlassBackdrop dock_bd{};
-          UiColor eff_tint{}, rim_col{};
-          int raw_a_top = 0, raw_a_bot = 0, raw_rim_top = 0, raw_rim_bot = 0;
-          resolve_styled_glass(bx - dock_r, dock_y - dock_r, d, d, raw_bg, raw_brd,
-                               GlassVariant::Clear, kChromeGlassSheen, -1, false,
-                               dock_bd, eff_tint, rim_col, raw_a_top, raw_a_bot, raw_rim_top, raw_rim_bot);
-          const int a_top = static_cast<int>(std::roundf(static_cast<float>(raw_a_top) * alpha));
-          const int a_bot = static_cast<int>(std::roundf(static_cast<float>(raw_a_bot) * alpha));
-          const int rim_boost_top = item_active ? 48 : (show_tint ? 32 : 0);
-          const int rim_boost_bot = item_active ? 36 : (show_tint ? 24 : 0);
-          const int sheen_top = static_cast<int>(std::roundf(static_cast<float>(std::min(255, raw_rim_top + rim_boost_top)) * alpha));
-          const int sheen_bot = static_cast<int>(std::roundf(static_cast<float>(std::min(255, raw_rim_bot + rim_boost_bot)) * alpha));
-          fill_round_rect_glass_rimmed(it, bx - dock_r, dock_y - dock_r, d, d, static_cast<float>(dock_r) + 0.5f,
-                                       rim_col, sheen_top, sheen_bot, eff_tint, a_top, a_bot,
-                                       static_cast<float>(dock_r) - 0.5f);
-
-          const UiColor base_fg = item_unavail
-                                      ? ctx.col_gray
-                                      : (item_off
-                                             ? (has_accent ? ctx.col_slate : ctx.col_white)
-                                             : (has_accent ? accent_col : ctx.col_white));
-          slot_fg_c = scale_color(base_fg, alpha);
-        }
-
-        if (item.kind == ShortcutKind::ROUTE && item.icon.empty()) {
-          ui::draw_route_icon(it, item.route_id, bx, dock_y, icon_r, slot_fg_c, icon_shadow);
-        } else {
-          char state_slug_buf[96];
-          const std::string_view eff_slug =
-              is_entity ? resolve_state_mdi_slug(item.icon, item.state, state_slug_buf, sizeof(state_slug_buf))
-                        : std::string_view(item.icon);
-          render_mdi_icon(it, eff_slug, bx, dock_y, std::max(16, 2 * icon_r), slot_fg_c, icon_shadow,
-                          (item.kind == ShortcutKind::ROUTE) ? "mdi:apps" : "mdi:gesture-tap-button");
-        }
-      }
-      render_viewport_scrollbar(it, cx, ly.dock_pips_y, dock_count, anim_start, ctx.theme_primary, false);
-    }
-  }
+  render_home_dock(it, ctx);
 
 #if LATTER_HAS_BATTERY
   if (prefs.home_show_battery) {

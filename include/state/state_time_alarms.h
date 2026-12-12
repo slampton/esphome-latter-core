@@ -349,7 +349,7 @@ inline std::string normalize_world_clocks_spec(std::string_view spec) {
   return out;
 }
 
-inline LocalTzInfo parse_local_tz_info(std::string_view raw) {
+LATTER_NOINLINE inline LocalTzInfo parse_local_tz_info(std::string_view raw) {
   LocalTzInfo info{};
   if (raw.empty()) return info;
   std::string_view cols[5];
@@ -363,9 +363,14 @@ inline LocalTzInfo parse_local_tz_info(std::string_view raw) {
   return info;
 }
 
-inline int collect_active_world_clocks(const PersistedDevicePrefs &p,
-                                       const AreaContextState &ac,
-                                       WorldClockEntry out_entries[kMaxWorldClocks + 1]) {
+inline WorldClockEntry *world_clock_entries_scratch() {
+  static std::vector<WorldClockEntry> s_buf(static_cast<size_t>(kMaxWorldClocks + 1));
+  return s_buf.data();
+}
+
+LATTER_NOINLINE inline int collect_active_world_clocks(const PersistedDevicePrefs &p,
+                                                       const AreaContextState &ac,
+                                                       WorldClockEntry out_entries[kMaxWorldClocks + 1]) {
   int total = 0;
   if (p.show_utc_clock) {
     out_entries[total++] = WorldClockEntry{"UTC", "UTC", "UTC", 0, false, true};

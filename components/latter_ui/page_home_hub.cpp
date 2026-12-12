@@ -84,7 +84,7 @@ void draw_hub_plus_icon(Rgb565Surface &it, int cx, int cy, int r,
   ui::draw_icon_plus(it, cx, cy, r, col, shadow);
 }
 
-void render_home_hub_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_home_hub_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
                               const int *tabs, int tab_count, int active_slot,
                               bool has_more_overflow, int max_bar_slots) {
   if (tab_count <= 1) return;
@@ -103,7 +103,7 @@ void render_home_hub_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 }
 
-void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                       const DeviceRuntimeState &rs, const AreaContextState &ac,
                       int content_top, int content_bot) {
   const auto &ly = layout();
@@ -241,7 +241,7 @@ int render_hub_selector_pill(Rgb565Surface &it, const UiFrameContext &ctx,
 
   // Adaptive curved-chord header pager (D-108 / Q12): returns actual bottom Y so hero never overlaps.
   const std::string title = !item_name.empty() ? to_ascii_upper(item_name) : std::string(fallback_hdr);
-  char badge[20];
+  char badge[32];
   std::snprintf(badge, sizeof(badge), "%d / %d", active_idx + 1, item_count);
   const int bot_y = ui::header_pager_bar(
       it, cx, hdr_cy, title, ctx.font_small, ctx.col_white, true,
@@ -249,7 +249,7 @@ int render_hub_selector_pill(Rgb565Surface &it, const UiFrameContext &ctx,
   return bot_y + dp_px(6);
 }
 
-void render_intercom_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                          const DeviceRuntimeState &rs, const AreaContextState &ac,
                          int content_top, int content_bot, bool has_mode_bar) {
   const int cx = ctx.cx;
@@ -351,7 +351,7 @@ void render_intercom_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 }
 
-void render_thermostat_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_thermostat_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                            const DeviceRuntimeState &rs,
                            int content_top, int content_bot) {
   const int cx = ctx.cx;
@@ -390,7 +390,7 @@ void draw_entry_item_icon(Rgb565Surface &it, int cx, int cy, int r,
   }
 }
 
-void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                       const DeviceRuntimeState &rs,
                       int content_top, int content_bot, bool /*has_mode_bar*/) {
   const auto &ly = layout();
@@ -417,7 +417,7 @@ void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   const int start_i = page * per_pg;
   const int vis_cnt = std::min(per_pg, hub.entry_count - start_i);
 
-  ui::ControlTileItem tiles[9]{};
+  ui::ControlTileItem *tiles = ui::control_tile_scratch();
   EntryIconCtx icon_ctxs[9]{};
   for (int slot = 0; slot < vis_cnt && slot < 9; ++slot) {
     const int global_i = start_i + slot;
@@ -426,6 +426,7 @@ void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
         ? item.name.c_str()
         : (item.is_lock ? "Door Lock" : "Garage Door");
     ui::ControlTileItem &t = tiles[slot];
+    t = ui::ControlTileItem{};
     t.title = title;
     t.is_two_zone = false;
     t.show_chevron = false;
@@ -470,7 +471,7 @@ void render_entry_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   ui::render_control_tile_grid(it, ctx, gspec);
 }
 
-void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_NOINLINE void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                        const DeviceRuntimeState &rs,
                        int content_top, int content_bot) {
   const auto &ly = layout();
@@ -577,6 +578,56 @@ void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   register_home_hub_pill_deck_hits(frame_hits(), WidgetId::VACUUM_ACTION_BASE, codes, geoms, geom_cnt);
 }
 
+LATTER_NOINLINE void render_home_hub_more_subpage(
+    Rgb565Surface &it, const UiFrameContext &ctx,
+    const int *tabs, int tab_count, int tab, int max_bar_slots) {
+  const int start_i = max_bar_slots - 1;
+  const int over_cnt = std::max(0, tab_count - start_i);
+  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int per_pg = std::max(1, cols * rows);
+  ui::TileGridEntry entries[kMaxHomeHubTabs]{};
+  int entry_cnt = 0;
+  for (int k = 0; k < over_cnt && entry_cnt < kMaxHomeHubTabs; ++k) {
+    const int t_id = tabs[start_i + k];
+    const bool is_act = (t_id == tab);
+    const int local = k % per_pg;
+    ui::TileGridEntry &e = entries[entry_cnt];
+    e.label = home_hub_more_tile_label(t_id);
+    e.subtitle = nullptr;
+    e.active = is_act;
+    e.disabled = false;
+    e.state = -1;
+    e.inverted_badge = false;
+    e.has_accent = is_act;
+    e.accent_c = ctx.theme_primary;
+    e.text_c = is_act ? ctx.theme_primary : ctx.col_white;
+    e.draw_icon_fn = draw_home_hub_more_tile_icon;
+    e.icon_ctx = reinterpret_cast<void *>(static_cast<intptr_t>(t_id));
+    e.widget_param = static_cast<int16_t>(t_id);
+    e.col_span = 1U;
+    e.row_span = 1U;
+    e.col = static_cast<int8_t>(local % cols);
+    e.row = static_cast<int8_t>(local / cols);
+    e.visual_page = 0;
+    ++entry_cnt;
+  }
+  ui::TileGridPageSpec spec{};
+  spec.page_id = PageId::HOME_HUB;
+  spec.card_widget_base = WidgetId::HOME_HUB_MORE_CAT_BASE;
+  spec.cur_page = 0;
+  spec.total_pages = 1;
+  spec.page_title_upper = "MORE CONTROLS";
+  spec.empty_message = "No extra controls";
+  spec.has_back_btn = true;
+  spec.entries = entries;
+  spec.entry_count = entry_cnt;
+  ui::render_tile_grid_page(it, ctx, spec);
+  render_back_button(it, ctx.cx, ctx.font_small, layout().back_y, "< Back");
+}
+
 }  // namespace
 
 void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx) {
@@ -613,51 +664,7 @@ void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     home_hub_state().more_open = false;
   }
   if (has_more_overflow && home_hub_state().more_open) {
-    const int start_i = max_bar_slots - 1;
-    const int over_cnt = std::max(0, tab_count - start_i);
-    const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                        LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                        LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const int per_pg = std::max(1, cols * rows);
-    ui::TileGridEntry entries[kMaxHomeHubTabs]{};
-    int entry_cnt = 0;
-    for (int k = 0; k < over_cnt && entry_cnt < kMaxHomeHubTabs; ++k) {
-      const int t_id = tabs[start_i + k];
-      const bool is_act = (t_id == tab);
-      const int local = k % per_pg;
-      ui::TileGridEntry &e = entries[entry_cnt];
-      e.label = home_hub_more_tile_label(t_id);
-      e.subtitle = nullptr;
-      e.active = is_act;
-      e.disabled = false;
-      e.state = -1;
-      e.inverted_badge = false;
-      e.has_accent = is_act;
-      e.accent_c = ctx.theme_primary;
-      e.text_c = is_act ? ctx.theme_primary : ctx.col_white;
-      e.draw_icon_fn = draw_home_hub_more_tile_icon;
-      e.icon_ctx = reinterpret_cast<void *>(static_cast<intptr_t>(t_id));
-      e.widget_param = static_cast<int16_t>(t_id);
-      e.col_span = 1U;
-      e.row_span = 1U;
-      e.col = static_cast<int8_t>(local % cols);
-      e.row = static_cast<int8_t>(local / cols);
-      e.visual_page = 0;
-      ++entry_cnt;
-    }
-    ui::TileGridPageSpec spec{};
-    spec.page_id = PageId::HOME_HUB;
-    spec.card_widget_base = WidgetId::HOME_HUB_MORE_CAT_BASE;
-    spec.cur_page = 0;
-    spec.total_pages = 1;
-    spec.page_title_upper = "MORE CONTROLS";
-    spec.empty_message = "No extra controls";
-    spec.has_back_btn = true;
-    spec.entries = entries;
-    spec.entry_count = entry_cnt;
-    ui::render_tile_grid_page(it, ctx, spec);
-    render_back_button(it, ctx.cx, ctx.font_small, layout().back_y, "< Back");
+    render_home_hub_more_subpage(it, ctx, tabs, tab_count, tab, max_bar_slots);
     return;
   }
 

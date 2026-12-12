@@ -11,11 +11,13 @@ using namespace latter_core;
 
 namespace {
 
+#if LATTER_HAS_SPEAKER
 void draw_qa_mute_icon(Rgb565Surface &it, int ix, int iy, int ir,
                        UiColor col, bool shadow, void *user_ctx) {
   const bool muted = (user_ctx != nullptr);
   ui::draw_icon_speaker(it, ix, iy, ir, col, !muted, shadow, muted);
 }
+#endif
 
 }  // namespace
 
