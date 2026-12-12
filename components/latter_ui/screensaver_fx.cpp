@@ -1,4 +1,5 @@
 #include "clock_nixie_internal.h"
+#include "hal_video_stream.h"
 #include "ui_compositor.h"
 #include "ui_gfx.h"
 #include "ui_pages.h"
@@ -14,8 +15,8 @@ using namespace latter_core;
 
 // ==============================================================================
 // Modernized Screensaver Engine (components/latter_ui/screensaver_fx.cpp)
-// 10 canonical styles:
-//   Clock Face (Unified 8-Face Engine + D-063 Bedtime), Photo Frame,
+// 11 canonical styles:
+//   Clock Face (Unified 8-Face Engine + D-063 Bedtime), Photo Frame, Camera View,
 //   Aurora, Starfield, Digital Rain, Fireworks,
 //   Bioluminescent Reef, Orbital Orrery, Prism Silk, Rain on Glass.
 //
@@ -1475,6 +1476,105 @@ LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_
   }
 }
 
+void render_screensaver_corner_clock(Rgb565Surface &it, const UiFrameContext &ctx,
+                                     const SystemTakeoverState &st, int drift_x, int drift_y) {
+  char corner_time[16];
+  if (ctx.now.is_valid()) {
+    format_time_hhmm(ctx.now.hour, ctx.now.minute, st.is_24h_format, corner_time, sizeof(corner_time));
+  } else {
+    std::snprintf(corner_time, sizeof(corner_time), "%s", kUnknownGlyph);
+  }
+  const UiFontView clk_font = (ctx.font_chrono_time != nullptr) ? ctx.font_chrono_time : ctx.font_date;
+#if LATTER_ROUND_DISPLAY
+  const int clk_x = st.cx + drift_x;
+  const int clk_y = SCREEN_H - dp_px(58) + drift_y;
+  const UiTextAlign align = UiTextAlign::CENTER;
+#else
+  const int clk_y = SCREEN_H - ((LATTER_CORNER_R >= 64) ? dp_px(40) : dp_px(28)) + drift_y;
+  const int safe_half = circle_half_span(clk_y, dp_px(16));
+  const int clk_x = st.cx + safe_half + drift_x;
+  const UiTextAlign align = UiTextAlign::CENTER_RIGHT;
+#endif
+  fast_print(it, clk_x + 2, clk_y + 2, clk_font, kChromeShadow, align, corner_time);
+  fast_print(it, clk_x + 1, clk_y + 1, clk_font, kChromeShadow, align, corner_time);
+  fast_print(it, clk_x, clk_y, clk_font, st.col_white, align, corner_time);
+}
+
+LATTER_SS_NOINLINE bool render_screensaver_camera_view(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                       const SystemTakeoverState &st,
+                                                       int drift_x, int drift_y) {
+  const auto &ac = area_ctx_state();
+  const auto &prefs = ctx.prefs();
+  const auto &rs = ctx.state();
+  if (ac.cameras_summary.empty() || (ac.camera_stream_url.empty() && ac.camera_snapshot_url.empty())) {
+    return false;
+  }
+  const ScreensaverCameraSelection sel = resolve_screensaver_camera_targets(
+      ac.cameras_summary, ac.screensaver_cameras, st.screensaver_camera_layout);
+  if (sel.count <= 0) {
+    return false;
+  }
+
+  const bool want_fill = sel.is_grid ? true : (prefs.camera_framing == 1U);
+  const CameraRect vp = want_fill
+                            ? CameraRect{0, 0, SCREEN_W, SCREEN_H}
+                            : compute_uncropped_video_viewport(
+                                  SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, false);
+  auto &rs_mut = runtime_state();
+  rs_mut.cameras.video_y0 = vp.y0;
+  rs_mut.cameras.video_y1 = vp.y1();
+
+  const bool snapshot_mode = screensaver_camera_uses_snapshots(rs, prefs, ac);
+  const bool clip_round = want_fill && (LATTER_ROUND_DISPLAY != 0);
+  if (want_fill && (LATTER_ROUND_DISPLAY == 0)) {
+    frame_base_skip();
+  } else {
+    frame_base(it, st.col_black);
+  }
+
+  bool drew_live = false;
+  if (!snapshot_mode) {
+    ScopedVideoFrame frame;
+    if (frame.valid()) {
+      drew_live = blit_rgb565_fitted_frame(it, frame.data(), frame.width(), frame.height(),
+                                           vp, want_fill, clip_round);
+    }
+  }
+  if (!drew_live && snapshot_mode && ctx.camera_snapshot_art.valid()) {
+    const bool snap_matches =
+        sel.is_grid
+            ? (rs.cameras.loaded_snapshot_is_grid && rs.cameras.loaded_snapshot_grid_page == -1)
+            : (!rs.cameras.loaded_snapshot_is_grid && rs.cameras.loaded_snapshot_entity == sel.entity_ids[0]);
+    if (snap_matches) {
+      drew_live = blit_rgb565_fitted_frame(it, ctx.camera_snapshot_art.data,
+                                           ctx.camera_snapshot_art.width, ctx.camera_snapshot_art.height,
+                                           vp, want_fill, clip_round);
+    }
+  }
+
+  if (!drew_live) {
+    fill_rect_row_major(it, vp.x0, vp.y0, vp.w, vp.h, st.col_black);
+    const char *st_lbl =
+        snapshot_mode
+            ? "Loading..."
+            : ((video_client().state() == VideoStreamState::ERROR) ? "Unavailable" : "Connecting...");
+    ui::draw_icon_camera(it, vp.cx(), vp.cy() - dp_px(10), dp_px(16), st.col_slate, false);
+    fast_print(it, vp.cx(), vp.cy() + dp_px(16), ctx.font_micro, st.col_slate, UiTextAlign::CENTER, st_lbl);
+  }
+
+  if (sel.is_grid) {
+    const int mid_x = vp.x0 + vp.w / 2;
+    const int mid_y = vp.y0 + vp.h / 2;
+    fill_rect_row_major(it, std::max(0, mid_x - 1), vp.y0, 2, vp.h, st.col_black);
+    fill_rect_row_major(it, vp.x0, std::max(0, mid_y - 1), vp.w, 2, st.col_black);
+  }
+
+  if (st.screensaver_camera_clock) {
+    render_screensaver_corner_clock(it, ctx, st, drift_x, drift_y);
+  }
+  return true;
+}
+
 #undef LATTER_SS_NOINLINE
 
 }  // namespace
@@ -1527,33 +1627,21 @@ void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
                                full_vp, /*fill=*/true,
                                /*clip_round_bezel=*/(LATTER_ROUND_DISPLAY != 0));
       if (st.screensaver_photo_clock) {
-        char photo_time[16];
-        if (ctx.now.is_valid()) {
-          format_time_hhmm(ctx.now.hour, ctx.now.minute, st.is_24h_format, photo_time, sizeof(photo_time));
-        } else {
-          std::snprintf(photo_time, sizeof(photo_time), "%s", kUnknownGlyph);
-        }
-        const UiFontView clk_font = (ctx.font_chrono_time != nullptr) ? ctx.font_chrono_time : ctx.font_date;
-#if LATTER_ROUND_DISPLAY
-        const int clk_x = cx + drift_x;
-        const int clk_y = SCREEN_H - dp_px(58) + drift_y;
-        const UiTextAlign align = UiTextAlign::CENTER;
-#else
-        const int clk_y = SCREEN_H - ((LATTER_CORNER_R >= 64) ? dp_px(40) : dp_px(28)) + drift_y;
-        const int safe_half = circle_half_span(clk_y, dp_px(16));
-        const int clk_x = cx + safe_half + drift_x;
-        const UiTextAlign align = UiTextAlign::CENTER_RIGHT;
-#endif
-        fast_print(it, clk_x + 2, clk_y + 2, clk_font, kChromeShadow, align, photo_time);
-        fast_print(it, clk_x + 1, clk_y + 1, clk_font, kChromeShadow, align, photo_time);
-        fast_print(it, clk_x, clk_y, clk_font, st.col_white, align, photo_time);
+        render_screensaver_corner_clock(it, ctx, st, drift_x, drift_y);
       }
       return;
     }
     // Graceful fallback to Clock Face until Photo Frame image finishes downloading.
   }
 
-  if (ss_style == "Clock Face" || ss_style == "Photo Frame") {
+  if (ss_style == "Camera View") {
+    if (render_screensaver_camera_view(it, ctx, st, drift_x, drift_y)) {
+      return;
+    }
+    // Graceful fallback to Clock Face when no cameras are configured.
+  }
+
+  if (ss_style == "Clock Face" || ss_style == "Photo Frame" || ss_style == "Camera View") {
     const bool sc_ss_override =
         rs.showcase.is_active(now_ms) && rs.showcase.screensaver_style_override >= 0;
     const ClockRenderMode mode =

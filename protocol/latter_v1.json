@@ -326,6 +326,13 @@
           "cpp_enum": "DOORBELL_REPLY_PHRASES",
           "type": "records",
           "description": "0x1E-joined ordered doorbell quick reply phrases (up to 6 phrases, max 64 chars each) configured in Latter Studio; empty uses built-in defaults"
+        },
+        {
+          "index": 44,
+          "name": "screensaver_cameras",
+          "cpp_enum": "SCREENSAVER_CAMERAS",
+          "type": "string",
+          "description": "Optional screensaver camera selection wire format '<single_entity_id>|<grid_csv_up_to_4>'; empty parts default to Auto (pinned/first for single, first 4 visible for grid)"
         }
       ]
     },
@@ -754,7 +761,7 @@
           "name": "screensaver_style",
           "cpp_enum": "SCREENSAVER_STYLE",
           "type": "string",
-          "description": "Ambient screensaver style (Clock Face|Photo Frame|Aurora|Starfield|Digital Rain|Fireworks|Bioluminescent Reef|Orbital Orrery|Prism Silk|Rain on Glass)"
+          "description": "Ambient screensaver style (Clock Face|Photo Frame|Camera View|Aurora|Starfield|Digital Rain|Fireworks|Bioluminescent Reef|Orbital Orrery|Prism Silk|Rain on Glass)"
         },
         {
           "index": 12,
@@ -838,7 +845,7 @@
           "name": "clock_face",
           "cpp_enum": "CLOCK_FACE",
           "type": "string",
-          "description": "Clock face style (Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Glow|Word Clock|Live Weather)"
+          "description": "Clock face style (Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather)"
         },
         {
           "index": 24,
@@ -1342,7 +1349,7 @@
           "name": "screensaver_clock_face",
           "cpp_enum": "SCREENSAVER_CLOCK_FACE",
           "type": "string",
-          "description": "Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Glow|Word Clock|Live Weather)"
+          "description": "Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather)"
         },
         {
           "index": 96,
@@ -1364,6 +1371,20 @@
           "cpp_enum": "NAV_BAR_OVERFLOW",
           "type": "string",
           "description": "Overflow behavior for bottom app mode bars with more tabs than dock_slot_count (Scrollable|More Menu)"
+        },
+        {
+          "index": 99,
+          "name": "screensaver_camera_layout",
+          "cpp_enum": "SCREENSAVER_CAMERA_LAYOUT",
+          "type": "string",
+          "description": "Camera View screensaver layout (Grid|Single)"
+        },
+        {
+          "index": 100,
+          "name": "screensaver_camera_clock",
+          "cpp_enum": "SCREENSAVER_CAMERA_CLOCK",
+          "type": "bool",
+          "description": "1 = show subtle corner clock over Camera View screensaver, else 0"
         }
       ]
     },
@@ -2258,6 +2279,7 @@
       "options": [
         "Clock Face",
         "Photo Frame",
+        "Camera View",
         "Aurora",
         "Starfield",
         "Digital Rain",
@@ -2435,7 +2457,7 @@
         "Hybrid Ring",
         "Chronograph",
         "Poster Stack",
-        "Nixie Glow",
+        "Nixie Tube",
         "Word Clock",
         "Live Weather"
       ],
@@ -3250,7 +3272,7 @@
         "Hybrid Ring",
         "Chronograph",
         "Poster Stack",
-        "Nixie Glow",
+        "Nixie Tube",
         "Word Clock",
         "Live Weather"
       ],
@@ -3287,6 +3309,29 @@
         "Scrollable",
         "More Menu"
       ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "screensaver_camera_layout",
+      "domain": "select",
+      "default": "Grid",
+      "options": [
+        "Grid",
+        "Single"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "display"
+    },
+    {
+      "key": "screensaver_camera_clock",
+      "domain": "switch",
+      "default": false,
+      "options": [],
       "min": null,
       "max": null,
       "step": null,

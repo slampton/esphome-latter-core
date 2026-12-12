@@ -298,20 +298,24 @@ script:
             }
           };
           static int8_t ss_anim_on = -1;
+          const auto &ac_p = latter_core::area_ctx_state();
           const std::string_view eff_ss_style = latter_core::effective_screensaver_style_cstr(prefs, rs, now_p);
+          const bool ss_cam_active = latter_core::is_screensaver_camera_active(rs, prefs, ac_p, now_p);
+          const bool ss_cam_live = ss_cam_active && !latter_core::screensaver_camera_uses_snapshots(rs, prefs, ac_p);
           const bool want_ss_anim = (rs.nav.display_power_state == 1) &&
                                     !eff_ss_style.empty() &&
                                     (eff_ss_style != "Photo Frame") &&
-                                    ((eff_ss_style != "Clock Face") ||
+                                    !ss_cam_active &&
+                                    (((eff_ss_style != "Clock Face") && (eff_ss_style != "Camera View")) ||
                                      latter_ui::screensaver_clock_needs_anim_tick(prefs, rs, now_p));
           gate(id(screensaver_anim_tick), want_ss_anim, ss_anim_on);
-          const bool want_ss_static = !want_ss_anim && (rs.nav.display_power_state == 1);
+          const bool want_ss_static = !want_ss_anim && !ss_cam_live && (rs.nav.display_power_state == 1);
           if (want_ss_static) {
             latter_ui::sync_disp_poller_for_anim(&id(disp1), false);
           }
           // ui_anim_tick (20 ms) self-stops when no active animation is running; stop immediately when
-          // leaving active display (unless VA is busy) and start whenever VA or active-screen animation needs it.
-          if (va_busy || sc_va_preview_p) {
+          // leaving active display (unless VA or live Camera View screensaver is busy) and start whenever needed.
+          if (va_busy || sc_va_preview_p || ss_cam_live) {
             latter_core::ensure_ui_anim_poller(id(ui_anim_tick));
           } else if (rs.nav.display_power_state != 0) {
             latter_core::set_ui_anim_poller(id(ui_anim_tick), false);
@@ -326,11 +330,11 @@ script:
                      rs.nav.menu_scroll_active) {
             latter_core::ensure_ui_anim_poller(id(ui_anim_tick));
           }
-          // ui_fast_tick: 250 ms with active display, animated screensaver, voice turn, or showcase;
+          // ui_fast_tick: 250 ms with active display, animated screensaver, Camera View screensaver, voice turn, or showcase;
           // 1 s during static screensaver (Clock Face / Photo Frame) or screen-off pending alert; stopped otherwise.
           static uint32_t ui_fast_ms = UINT32_MAX;
           const bool static_ss_quiet =
-              (rs.nav.display_power_state == 1) && !want_ss_anim && !va_busy && !sc_active_p && !alerts_pending;
+              (rs.nav.display_power_state == 1) && !want_ss_anim && !ss_cam_active && !va_busy && !sc_active_p && !alerts_pending;
           const uint32_t want_fast_ms =
               static_ss_quiet
                   ? 1000U

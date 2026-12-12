@@ -517,7 +517,11 @@ inline bool remote_has_mic_slot(const DeviceRuntimeState &rs = runtime_state()) 
 }
 
 inline int remote_mode_bar_count(const DeviceRuntimeState &rs = runtime_state()) noexcept {
-  return remote_has_mic_slot(rs) ? 5 : 4;
+  return remote_has_mic_slot(rs) ? 4 : 3;
+}
+
+inline int remote_vol_slot_index(const DeviceRuntimeState &rs = runtime_state()) noexcept {
+  return remote_has_mic_slot(rs) ? 3 : 2;
 }
 
 inline bool remote_dictation_active(const DeviceRuntimeState &rs = runtime_state()) noexcept {
@@ -819,7 +823,8 @@ inline float resolve_effective_panel_brightness(const DeviceRuntimeState &rs,
                                                 const PersistedDevicePrefs &prefs,
                                                 float active_bri,
                                                 bool photo_frame_art_active,
-                                                uint32_t now_ms) noexcept {
+                                                uint32_t now_ms,
+                                                bool camera_view_active = false) noexcept {
   if (rs.showcase.is_active(now_ms) && rs.showcase.brightness_override_pct > 0U) {
     return static_cast<float>(std::clamp<int>(rs.showcase.brightness_override_pct, 1, 100)) * 0.01f;
   }
@@ -830,7 +835,10 @@ inline float resolve_effective_panel_brightness(const DeviceRuntimeState &rs,
   const bool sc_ss_override =
       rs.showcase.is_active(now_ms) && rs.showcase.screensaver_style_override >= 0;
   const bool use_bedtime_dim = prefs.bedtime_active && !sc_ss_override;
-  const bool is_photo_frame = !use_bedtime_dim && (ss_style == "Photo Frame") && photo_frame_art_active;
+  const bool is_media_screensaver =
+      !use_bedtime_dim &&
+      ((ss_style == "Photo Frame" && photo_frame_art_active) ||
+       (ss_style == "Camera View" && camera_view_active));
   if (use_bedtime_dim) {
     return resolve_bedtime_ambient_brightness(active_bri);
   }
@@ -838,7 +846,7 @@ inline float resolve_effective_panel_brightness(const DeviceRuntimeState &rs,
   if (ss_override > 0U && !sc_ss_override) {
     return static_cast<float>(ss_override) * 0.01f;
   }
-  return resolve_screensaver_brightness(active_bri, is_photo_frame);
+  return resolve_screensaver_brightness(active_bri, is_media_screensaver);
 }
 
 inline bool should_wake_for_nav(bool silent,
@@ -1223,6 +1231,7 @@ class ProtoDomainReducer {
   bool prev_has_cameras_{false};
   std::string prev_cameras_summary_{};
   std::string prev_camera_stream_url_{};
+  std::string prev_screensaver_cameras_{};
   std::string prev_calendars_meta_{};
   bool prev_dns_wallpaper_{false};
 };
@@ -1315,12 +1324,54 @@ inline bool can_fetch_online_art_now(const DeviceRuntimeState &rs = runtime_stat
   return true;
 }
 
+inline bool is_screensaver_camera_active(const DeviceRuntimeState &rs = runtime_state(),
+                                         const PersistedDevicePrefs &prefs = persisted_prefs(),
+                                         const AreaContextState &ac = area_ctx_state(),
+                                         uint32_t now_ms = 0U) noexcept {
+  if (rs.nav.display_power_state != 1 || rs.nav.is_hibernating || rs.nav.ota_in_progress) {
+    return false;
+  }
+  if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active ||
+      rs.voice.active || !rs.voice.status_text.empty() ||
+      rs.showcase.has_va_preview(now_ms) || rs.showcase.has_silent_alert(now_ms)) {
+    return false;
+  }
+  const bool sc_ss_override =
+      rs.showcase.is_active(now_ms) &&
+      rs.showcase.screensaver_style_override >= 0 &&
+      rs.showcase.screensaver_style_override < static_cast<int>(kPrefOptsScreensaverStyle.size());
+  if (prefs.bedtime_active && !sc_ss_override) {
+    return false;
+  }
+  if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) != "Camera View") {
+    return false;
+  }
+  if (ac.cameras_summary.empty()) {
+    return false;
+  }
+  return !ac.camera_stream_url.empty() || !ac.camera_snapshot_url.empty();
+}
+
+inline bool screensaver_camera_uses_snapshots(const DeviceRuntimeState &rs = runtime_state(),
+                                              const PersistedDevicePrefs &prefs = persisted_prefs(),
+                                              const AreaContextState &ac = area_ctx_state()) noexcept {
+  if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
+    return true;
+  }
+  return (LATTER_IS_STATIONARY == 0) && !rs.hw_usb_connected;
+}
+
 inline bool is_camera_stream_visible(const DeviceRuntimeState &rs = runtime_state(),
-                                     bool pin_pad_open = false) noexcept {
-  const bool screen_ok = (rs.nav.display_power_state == 0) && !rs.nav.is_hibernating &&
-                         !rs.nav.ota_in_progress && !rs.alarms.ringing &&
-                         !rs.timers.ringing && !rs.alarms.find_my_active;
-  if (!screen_ok || pin_pad_open || rs.nav.quick_actions_open || rs.nav.shortcut_confirm.open) {
+                                     bool pin_pad_open = false,
+                                     uint32_t now_ms = 0U) noexcept {
+  if (pin_pad_open || rs.nav.is_hibernating || rs.nav.ota_in_progress ||
+      rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active) {
+    return false;
+  }
+  if (rs.nav.display_power_state == 1) {
+    return is_screensaver_camera_active(rs, persisted_prefs(), area_ctx_state(), now_ms);
+  }
+  if (rs.nav.display_power_state != 0 || rs.nav.quick_actions_open || rs.nav.shortcut_confirm.open) {
     return false;
   }
   const bool live_popup_now = rs.alert.active && rs.cameras.doorbell_live_popup_active;
@@ -1452,6 +1503,8 @@ struct DevicePrefsEffectsPlan {
   bool fetch_screensaver_photo{false};
   bool navigate_to_start_screen{false};
   bool sync_camera_stream{false};
+  bool fetch_on_demand_camera{false};
+  bool release_camera_snapshot_art{false};
   bool weather_sim_dirty{false};
   bool ensure_anim_poller{false};
   bool mark_dirty_full{false};

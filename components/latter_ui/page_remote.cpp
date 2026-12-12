@@ -28,14 +28,23 @@ void remote_dpad_ring_dirty_band(int &out_y0, int &out_y1) noexcept {
 }
 
 void remote_volume_dirty_band(int &out_y0, int &out_y1) noexcept {
+  const auto &rs = runtime_state();
   const uint16_t caps = remote_vol_caps();
-  const bool has_set = (caps & kRemVolSet) != 0U;
-  const bool has_mute = (caps & kRemVolMute) != 0U;
-  const VolumeControlGeom g = compute_volume_control_geom(
+  const bool has_step = ((caps & (kRemVolSet | kRemVolStep)) != 0U);
+  const bool has_mute = ((caps & kRemVolMute) != 0U);
+  const bool has_hdr = ((caps & kRemVolHasLevel) != 0U) || (remote_target_vol_pct() >= 0) ||
+                       (has_mute && remote_vol_muted());
+  const RemoteVolumePopoverGeom g = compute_remote_volume_popover_geom(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      has_set, has_mute, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0,
-      /*has_mode_bar=*/false);
-  compute_volume_control_dirty_band(g, layout().base.scale_milli, out_y0, out_y1);
+      remote_mode_bar_count(rs), has_step, has_mute, has_hdr,
+      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int pad = dp_px(4);
+  out_y0 = std::max(0, g.pop_y0 - pad);
+  out_y1 = std::min(SCREEN_H - 1, std::min(g.scrim_y1 - 1, g.pop_y0 + g.pop_h + pad));
+  if (out_y1 < out_y0) {
+    out_y0 = 0;
+    out_y1 = std::max(0, SCREEN_H - 1);
+  }
 }
 
 namespace {
@@ -43,24 +52,26 @@ namespace {
 inline constexpr uint32_t kRemoteFeedbackDurationMs = 1800U;
 
 struct RemoteModeBarIconCtx {
-  bool wide{false};
+  bool has_mic{false};
   bool muted{false};
 };
 
 void draw_remote_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, int ir,
                            UiColor fg_c, bool sh, void *user_ctx) {
   const auto *mc = static_cast<const RemoteModeBarIconCtx *>(user_ctx);
+  const bool has_mic = (mc != nullptr) && mc->has_mic;
   const bool muted = (mc != nullptr) && mc->muted;
   const int mdi_sz = std::max(16, 2 * ir);
   const char *vol_slug = muted ? "mdi:volume-off" : "mdi:volume-high";
   const char *slug = "mdi:arrow-left";
-  switch (g_idx) {
-    case 0: slug = "mdi:arrow-left"; break;
-    case 1: slug = "mdi:home"; break;
-    case 2: slug = "mdi:power"; break;
-    case 3: slug = vol_slug; break;
-    case 4:
-    default: slug = "mdi:microphone"; break;
+  if (g_idx == 0) {
+    slug = "mdi:arrow-left";
+  } else if (g_idx == 1) {
+    slug = "mdi:home";
+  } else if (has_mic && g_idx == 2) {
+    slug = "mdi:microphone";
+  } else {
+    slug = vol_slug;
   }
   render_mdi_icon(it, slug, bx, by, mdi_sz, fg_c, sh);
 }
@@ -69,43 +80,25 @@ void render_remote_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
                             int active_global_idx, int remote_subpage) {
   auto &rs = runtime_state();
   const auto ly = layout();
+  const bool has_mic = remote_has_mic_slot(rs);
   const int bar_count = remote_mode_bar_count(rs);
   int &win_start = rs.remote.mode_bar_win_start;
   win_start = get_mode_bar_start_index(bar_count, win_start, ly.dock_slot_count);
   if (active_global_idx < 0 && mode_bar_anim().target_active != -1) {
     mode_bar_anim().snap(win_start, -1);
   }
-  const uint32_t base_lp_mask = (1U << 0) | (1U << 1) | (1U << 2);
-  const uint32_t eff_lp_mask = (remote_subpage == RemoteSubpage::DPAD && !remote_dictation_active(rs))
-                                   ? base_lp_mask
-                                   : (base_lp_mask & ~1U);
   const uint16_t caps = remote_vol_caps();
-  RemoteModeBarIconCtx ic{ly.dock_slot_count >= 5, ((caps & kRemVolMute) != 0U) && remote_vol_muted()};
+  const int vol_slot = remote_vol_slot_index(rs);
+  const uint32_t vol_lp_bit = ((caps & kRemVolMute) != 0U) ? (1U << vol_slot) : 0U;
+  const uint32_t dpad_lp_bits =
+      (remote_subpage == RemoteSubpage::DPAD && !remote_dictation_active(rs))
+          ? ((1U << 0) | (1U << 1))
+          : 0U;
+  const uint32_t eff_lp_mask = dpad_lp_bits | vol_lp_bit;
+  RemoteModeBarIconCtx ic{has_mic, ((caps & kRemVolMute) != 0U) && remote_vol_muted()};
   ui::mode_bar(it, ctx.cx, bar_count, active_global_idx, win_start,
                ctx.theme_primary, ctx.col_white, draw_remote_mode_icon, &ic,
                eff_lp_mask, ctx.now_ms);
-}
-
-void render_volume_target_header(Rgb565Surface &it, const UiFrameContext &ctx,
-                                 const VolumeControlGeom &g,
-                                 const std::string &target_name) {
-  const int spk_ic = std::clamp(dp_px(16), 14, 24);
-  const int ic_gap = dp_px(6);
-  const int chev_gap = dp_px(6);
-  int chev_w = 0, cxo = 0, cb = 0, cth = 0;
-  if (ctx.font_small != nullptr) ctx.font_small->measure(">", &chev_w, &cxo, &cb, &cth);
-  const int name_max_w = std::max(40, g.spk_hdr_w - spk_ic - ic_gap - chev_gap - chev_w - dp_px(8));
-  const std::string fit_name = fit_text_to_width_font(target_name, name_max_w, ctx.font_small);
-  int tw = 0, txo = 0, tb = 0, th = 0;
-  if (ctx.font_small != nullptr) ctx.font_small->measure(fit_name.c_str(), &tw, &txo, &tb, &th);
-  const int tot_w = spk_ic + ic_gap + tw + chev_gap + chev_w;
-  const int sx0 = g.cx - tot_w / 2;
-  render_mdi_icon(it, "mdi:speaker-wireless", sx0 + spk_ic / 2, g.hdr_title_y, spk_ic,
-                  ctx.theme_secondary, true);
-  ui::shadow_print(it, sx0 + spk_ic + ic_gap, g.hdr_title_y, ctx.font_small, ctx.col_white,
-                   TextAlign::CENTER_LEFT, fit_name.c_str(), true);
-  ui::shadow_print(it, sx0 + spk_ic + ic_gap + tw + chev_gap, g.hdr_title_y, ctx.font_small,
-                   ctx.theme_secondary, TextAlign::CENTER_LEFT, ">", true);
 }
 
 LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -200,80 +193,92 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
   render_back_button(it, cx, font_small, ly.back_y);
 }
 
-LATTER_NOINLINE void render_remote_volume_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
-                                                  const std::string &rem_name) {
-  const auto ly = layout();
-  const int cx = ctx.cx;
-  const UiFontView font_small = ctx.font_small;
-  const Color &col_slate = ctx.col_slate;
-
-  const uint16_t caps = remote_vol_caps();
-  const bool has_set = (caps & kRemVolSet) != 0U;
-  const bool has_step = (caps & kRemVolStep) != 0U;
-  const bool has_mute = (caps & kRemVolMute) != 0U;
-  const bool has_level = (caps & kRemVolHasLevel) != 0U;
-  const int raw_pct = remote_target_vol_pct();
-  const bool has_pct = has_level || (raw_pct >= 0);
-  const int vol_pct = (raw_pct >= 0) ? std::clamp(raw_pct, 0, 100) : 0;
-  const bool muted = has_mute && remote_vol_muted();
-  const std::string target_name = !remote_vol_target_name().empty() ? remote_vol_target_name() : rem_name;
-
-  const VolumeControlGeom g = compute_volume_control_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      has_set, has_mute, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0,
-      /*has_mode_bar=*/false);
-
-  if (!has_set && !has_step && !has_mute) {
-    frame_hits().add_rect(g.spk_hdr_x0, g.spk_hdr_y0, g.spk_hdr_w, g.spk_hdr_h,
-                          WidgetId::REMOTE_VOL_TARGET_HDR, kHitTap | kHitFocusSlot, 0, g.spk_hdr_pad);
-    render_volume_target_header(it, ctx, g, target_name);
-
-    const int mid_y = (g.hdr_pct_y + g.mode_bar_top) / 2;
-    const int max_msg_w = std::max(100, ly.band_safe_span(mid_y, dp_px(64), dp_px(16)));
-    std::string lines[3]{};
-    const int line_cnt = ui::wrap_text_lines(
-        "Configure in Studio -> Volume Overrides", max_msg_w, font_small, lines, 3);
-    const int line_h = std::max(dp_px(20), kAutoFonts.small + dp_px(4));
-    const int y0_txt = mid_y - ((line_cnt - 1) * line_h) / 2;
-    for (int li = 0; li < line_cnt; ++li) {
-      ui::shadow_print(it, g.cx, y0_txt + li * line_h, font_small, col_slate,
-                       TextAlign::CENTER, lines[li].c_str());
-    }
-    render_back_button(it, cx, font_small, ly.back_y);
-    return;
+LATTER_NOINLINE void render_remote_volume_popover(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                 const DeviceRuntimeState &rs,
+                                                 const RemoteVolumePopoverGeom &g) {
+  // Translucent dark scrim over the upper D-pad canvas (mode bar below scrim_y1 stays bright & live).
+  const int cy0 = std::max(0, clip_y0());
+  const int cy1 = std::min(g.scrim_y1 - 1, clip_y1());
+  for (int py = cy0; py <= cy1; ++py) {
+    fast_hline_blend(it, 0, SCREEN_W, py, UiColor::BLACK, 148);
   }
 
-  register_volume_control_hits(
-      frame_hits(), g,
-      VolumeControlWidgetIds{
-          WidgetId::REMOTE_VOL_TARGET_HDR,
-          has_set ? WidgetId::REMOTE_VOL_SLIDER : WidgetId::NONE,
-          (has_set || has_step) ? WidgetId::REMOTE_VOL_UP : WidgetId::NONE,
-          (has_set || has_step) ? WidgetId::REMOTE_VOL_DOWN : WidgetId::NONE,
-          has_mute ? WidgetId::REMOTE_VOL_MUTE : WidgetId::NONE,
-      });
+  // Floating dark modal vertical capsule directly above bottom-right Speaker button (D-120;
+  // non-glass tray so inner buttons stay single-layer glass per D-048 / D-070).
+  const float cap_r = static_cast<float>(kRadiusCardPx());
+  fill_round_rect_aa(it, g.pop_x0, g.pop_y0, g.pop_w, g.pop_h, cap_r, kChromeModalBg);
+  stroke_round_rect_aa(it, g.pop_x0, g.pop_y0, g.pop_w, g.pop_h, cap_r,
+                       ui::chrome_card_brd_on(), ui::chrome_card_brd_on(), 1);
 
-  render_volume_target_header(it, ctx, g, target_name);
+  const uint16_t caps = remote_vol_caps();
+  const bool has_mute = (caps & kRemVolMute) != 0U;
+  const bool muted = has_mute && remote_vol_muted();
+  const int raw_pct = remote_target_vol_pct();
+  const int vol_pct = (raw_pct >= 0) ? std::clamp(raw_pct, 0, 100) : 0;
 
-  ui::VolumeControlViewSpec vol_spec{};
-  vol_spec.vol_pct = vol_pct;
-  vol_spec.has_pct = has_pct;
-  vol_spec.muted = muted;
-  vol_spec.has_set = has_set;
-  vol_spec.has_step = has_step;
-  vol_spec.has_mute = has_mute;
-  vol_spec.fast_vol_redraw = false;
-  vol_spec.up_label = "Vol +";
-  vol_spec.down_label = "Vol -";
-  ui::render_volume_control_body(it, ctx, g, vol_spec);
+  if (g.has_hdr) {
+    char hdr_buf[16];
+    if (muted) {
+      std::snprintf(hdr_buf, sizeof(hdr_buf), "Muted");
+    } else if (raw_pct >= 0 || (caps & kRemVolHasLevel) != 0U) {
+      std::snprintf(hdr_buf, sizeof(hdr_buf), "%d%%", vol_pct);
+    } else {
+      hdr_buf[0] = '\0';
+    }
+    if (hdr_buf[0] != '\0') {
+      const UiFontView hdr_f = (g.btn_w >= dp_px(76) && ctx.font_small != nullptr)
+                                   ? ctx.font_small
+                                   : ctx.font_micro;
+      const UiColor hdr_c = muted ? ctx.col_red : ctx.col_white;
+      const std::string fit_hdr = fit_text_to_width_font(hdr_buf, std::max(28, g.btn_w), hdr_f);
+      ui::shadow_print(it, g.pop_cx, g.hdr_cy, hdr_f, hdr_c, TextAlign::CENTER, fit_hdr.c_str());
+    }
+  }
 
-  render_back_button(it, cx, font_small, ly.back_y);
+  const auto &gest = touch_gesture();
+  const int cur_ctx = compute_touch_context(rs);
+  uint16_t pressed_wid = WidgetId::NONE;
+  if (gest.active && !gest.swipe_committed && !gest.tap_cancelled &&
+      gest.start_page == PageId::REMOTE && gest.start_context == cur_ctx) {
+    if (gest.pressed_wid == WidgetId::REMOTE_VOL_UP ||
+        gest.pressed_wid == WidgetId::REMOTE_VOL_DOWN ||
+        gest.pressed_wid == WidgetId::REMOTE_VOL_MUTE) {
+      pressed_wid = gest.pressed_wid;
+    }
+  }
+
+  const int ic_sz = std::clamp(std::min(g.btn_w, g.btn_h) / 2, 16, dp_px(30));
+  const auto draw_vol_btn = [&](int by0, uint16_t wid, const char *slug, bool accent_red) {
+    const bool is_pr = (pressed_wid == wid);
+    const UiColor bg = accent_red
+                           ? mix_color_q8(ctx.col_red, ui::chrome_card_bg_on(), 96)
+                           : (is_pr ? mix_color_q8(ctx.theme_primary, ui::chrome_card_bg_on(), 110)
+                                    : ui::chrome_card_bg_off());
+    const UiColor brd = accent_red
+                            ? ctx.col_red
+                            : (is_pr ? ctx.theme_primary : ui::chrome_card_brd_off());
+    render_card_box(it, g.btn_x0, by0, g.btn_w, g.btn_h, bg, brd,
+                    kRadiusKeyPx(), GlassVariant::Clear, ctx.col_white);
+    render_mdi_icon(it, slug, g.pop_cx, by0 + g.btn_h / 2, ic_sz, ctx.col_white, true);
+  };
+
+  if (g.has_mute) {
+    draw_vol_btn(g.mute_y0, WidgetId::REMOTE_VOL_MUTE,
+                 muted ? "mdi:volume-off" : "mdi:volume-high", muted);
+  }
+  if (g.has_step) {
+    draw_vol_btn(g.up_y0, WidgetId::REMOTE_VOL_UP, "mdi:plus", false);
+    draw_vol_btn(g.down_y0, WidgetId::REMOTE_VOL_DOWN, "mdi:minus", false);
+  }
+
+  register_remote_volume_popover_hits(frame_hits(), g);
 }
 
 LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
                                                 const DeviceRuntimeState &rs, const UiDisplaySpec &spec,
                                                 const std::string &rem_name, bool is_fb, bool is_dictating,
-                                                const std::string &remote_action_feedback, int remote_subpage) {
+                                                const std::string &remote_action_feedback, int remote_subpage,
+                                                bool register_hits, bool draw_mode_bar) {
   const auto ly = layout();
   const int cx = ctx.cx;
   const uint32_t now_ms = ctx.now_ms;
@@ -289,7 +294,7 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
   const auto &gest = touch_gesture();
   const int cur_ctx = compute_touch_context(rs);
   uint16_t pressed_wid = WidgetId::NONE;
-  if (gest.active && !gest.swipe_committed && !gest.tap_cancelled &&
+  if (register_hits && gest.active && !gest.swipe_committed && !gest.tap_cancelled &&
       gest.start_page == PageId::REMOTE && gest.start_context == cur_ctx) {
     if (gest.pressed_wid >= WidgetId::REMOTE_DPAD_UP &&
         gest.pressed_wid <= WidgetId::REMOTE_DPAD_OK) {
@@ -348,14 +353,16 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
     }
     const UiColor ic_col = is_hl ? mix_color_q8(theme_primary, col_white, 140) : col_white;
     render_mdi_icon(it, sec.slug, sec.ax, sec.ay, arr_px, ic_col, true);
-    frame_hits().add_centered_rect(sec.ax, sec.ay, sec.hw, sec.hh, sec.wid, kHitTap | kHitFocusSlot);
+    if (register_hits) {
+      frame_hits().add_centered_rect(sec.ax, sec.ay, sec.hw, sec.hh, sec.wid, kHitTap | kHitFocusSlot);
+    }
   }
 
   const bool ok_pressed = (pressed_wid == WidgetId::REMOTE_DPAD_OK);
   const Color ok_bg = ok_pressed ? ui::chrome_card_bg_on() : kChromeGlassTint;
-  const Color ok_brd = hold_brd(WidgetId::REMOTE_DPAD_OK, theme_primary);
+  const Color ok_brd = register_hits ? hold_brd(WidgetId::REMOTE_DPAD_OK, theme_primary) : theme_primary;
   render_glass_circle(it, cx, dpad_cy, ok_r, ok_bg, ok_brd);
-  if (gest.active && gest.long_press_wid == WidgetId::REMOTE_DPAD_OK &&
+  if (register_hits && gest.active && gest.long_press_wid == WidgetId::REMOTE_DPAD_OK &&
       (gest.long_press_armed || gest.long_press_fired)) {
     const uint32_t hold_now =
         (now_ms != 0U) ? now_ms
@@ -373,8 +380,10 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
   }
   ui::shadow_print(it, cx, dpad_cy, font_btn_bold, ok_pressed ? theme_secondary : col_white,
                    TextAlign::CENTER, "OK");
-  frame_hits().add_circle(cx, dpad_cy, ok_r, WidgetId::REMOTE_DPAD_OK,
-                          kHitTap | kHitLongPress | kHitFocusSlot | kHitFocusCircle);
+  if (register_hits) {
+    frame_hits().add_circle(cx, dpad_cy, ok_r, WidgetId::REMOTE_DPAD_OK,
+                            kHitTap | kHitLongPress | kHitFocusSlot | kHitFocusCircle);
+  }
 
   if (dp.show_header) {
     const int sw_y = dp.hdr_y;
@@ -402,21 +411,25 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
       fast_line(it, caret_x - cs, caret_y - cs / 2, caret_x, caret_y + cs / 2, col_slate);
       fast_line(it, caret_x, caret_y + cs / 2, caret_x + cs, caret_y - cs / 2, col_slate);
     }
-    const int dpad_outer_bot = dp.cy + dp.r_out + dp.outer_pad;
-    const int mode_raw_top = ly.app_dock_y - ly.dock_r - 1;
-    const int max_half = std::max(10, std::min(mode_raw_top - sw_y, sw_y - (dpad_outer_bot + 1)));
-    const int slot_hit_h = std::min(dp_px(32), std::max(20, 2 * max_half));
-    const int slot_hit_pad = std::max(0, (ly.min_hit_px() - slot_hit_h + 1) / 2);
-    const int safe_pill_w = ly.band_safe_span(sw_y, slot_hit_h, dp_px(12));
-    const int slot_hit_w = std::max(
-        ly.min_hit_px(),
-        std::min(safe_pill_w, std::max(std::max(dp_px(160), ly.min_hit_px() * 2), sw_vis_w + dp_px(28))));
-    frame_hits().add_centered_rect(cx, sw_y, slot_hit_w, slot_hit_h,
-                                   WidgetId::REMOTE_SLOT_PILL, kHitTap | kHitFocusSlot, 0, slot_hit_pad);
+    if (register_hits) {
+      const int dpad_outer_bot = dp.cy + dp.r_out + dp.outer_pad;
+      const int mode_raw_top = ly.app_dock_y - ly.dock_r - 1;
+      const int max_half = std::max(10, std::min(mode_raw_top - sw_y, sw_y - (dpad_outer_bot + 1)));
+      const int slot_hit_h = std::min(dp_px(32), std::max(20, 2 * max_half));
+      const int slot_hit_pad = std::max(0, (ly.min_hit_px() - slot_hit_h + 1) / 2);
+      const int safe_pill_w = ly.band_safe_span(sw_y, slot_hit_h, dp_px(12));
+      const int slot_hit_w = std::max(
+          ly.min_hit_px(),
+          std::min(safe_pill_w, std::max(std::max(dp_px(160), ly.min_hit_px() * 2), sw_vis_w + dp_px(28))));
+      frame_hits().add_centered_rect(cx, sw_y, slot_hit_w, slot_hit_h,
+                                     WidgetId::REMOTE_SLOT_PILL, kHitTap | kHitFocusSlot, 0, slot_hit_pad);
+    }
   }
 
-  const int dpad_active_idx = (is_dictating && remote_has_mic_slot(rs)) ? 4 : -1;
-  render_remote_mode_bar(it, ctx, dpad_active_idx, remote_subpage);
+  if (draw_mode_bar) {
+    const int dpad_active_idx = (is_dictating && remote_has_mic_slot(rs)) ? 2 : -1;
+    render_remote_mode_bar(it, ctx, dpad_active_idx, remote_subpage);
+  }
 }
 
 }  // namespace
@@ -449,12 +462,29 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     render_remote_devices_subpage(it, ctx, slot, rem_name, is_fb, remote_action_feedback);
     return;
   }
-  if (remote_subpage == RemoteSubpage::VOLUME) {
-    render_remote_volume_subpage(it, ctx, rem_name);
+
+  const UiDisplaySpec spec = current_display_spec();
+  const uint16_t vol_caps = remote_vol_caps();
+  const bool has_step = (vol_caps & (kRemVolSet | kRemVolStep)) != 0U;
+  const bool has_mute = (vol_caps & kRemVolMute) != 0U;
+  const bool vol_open = (remote_subpage == RemoteSubpage::VOLUME) && (has_step || has_mute);
+
+  if (vol_open) {
+    render_remote_dpad_subpage(it, ctx, rs, spec, rem_name, false, false, remote_action_feedback,
+                               remote_subpage, /*register_hits=*/false, /*draw_mode_bar=*/false);
+    const bool has_hdr = ((vol_caps & kRemVolHasLevel) != 0U) || (remote_target_vol_pct() >= 0) ||
+                         (has_mute && remote_vol_muted());
+    const RemoteVolumePopoverGeom g = compute_remote_volume_popover_geom(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+        remote_mode_bar_count(rs), has_step, has_mute, has_hdr,
+        LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    render_remote_volume_popover(it, ctx, rs, g);
+    render_remote_mode_bar(it, ctx, remote_vol_slot_index(rs), remote_subpage);
     return;
   }
-  const UiDisplaySpec spec = current_display_spec();
-  render_remote_dpad_subpage(it, ctx, rs, spec, rem_name, is_fb, is_dictating, remote_action_feedback, remote_subpage);
+
+  render_remote_dpad_subpage(it, ctx, rs, spec, rem_name, is_fb, is_dictating, remote_action_feedback,
+                             RemoteSubpage::DPAD, /*register_hits=*/true, /*draw_mode_bar=*/true);
 }
 
 }  // namespace latter_ui

@@ -333,6 +333,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             const char *short_s = ctx.screensaver_style_opt.c_str();
             if (ctx.screensaver_style_opt == "Clock Face") short_s = "Clock";
             else if (ctx.screensaver_style_opt == "Photo Frame") short_s = "Photo";
+            else if (ctx.screensaver_style_opt == "Camera View") short_s = "Camera";
             else if (ctx.screensaver_style_opt == "Digital Rain") short_s = "Matrix";
             else if (ctx.screensaver_style_opt == "Bioluminescent Reef") short_s = "Reef";
             else if (ctx.screensaver_style_opt == "Orbital Orrery") short_s = "Orrery";
@@ -389,7 +390,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             else if (ctx.clock_face_style_opt == "Hybrid Ring") face_lbl = "Hybrid";
             else if (ctx.clock_face_style_opt == "Chronograph") face_lbl = "Chrono";
             else if (ctx.clock_face_style_opt == "Poster Stack") face_lbl = "Poster";
-            else if (ctx.clock_face_style_opt == "Nixie Glow") face_lbl = "Nixie";
+            else if (ctx.clock_face_style_opt == "Nixie Tube") face_lbl = "Nixie";
             else if (ctx.clock_face_style_opt == "Word Clock") face_lbl = "Words";
             else if (ctx.clock_face_style_opt == "Live Weather") face_lbl = "Weather";
             std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);

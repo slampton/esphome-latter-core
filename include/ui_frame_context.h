@@ -373,6 +373,8 @@ struct SystemTakeoverState {
   UiStrView current_loaded_camera_url{};
   UiStrView screensaver_style_opt{};
   bool screensaver_photo_clock{false};
+  bool screensaver_camera_clock{false};
+  uint8_t screensaver_camera_layout{0};
   bool quick_actions_open{false};
   UiColor theme_primary{};
   UiColor theme_secondary{};

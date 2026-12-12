@@ -7,9 +7,9 @@ namespace {
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 2U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 92U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 99U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 44U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 94U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 101U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 45U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 9U);
 
   LATTER_CHECK(latter_core::PageId::HOME_HUB == 9);
@@ -94,7 +94,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121102") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121201") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -410,7 +410,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_WEATHER) == 96U);
   static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_ALARM) == 97U);
   static_assert(static_cast<size_t>(DevicePrefsField::NAV_BAR_OVERFLOW) == 98U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 99U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 101U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 46U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 47U);
   static_assert(static_cast<uint8_t>(PrefKey::DO_NOT_DISTURB) == 64U);
@@ -429,7 +429,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   static_assert(static_cast<uint8_t>(PrefKey::CLOCK_SHOW_WEATHER) == 89U);
   static_assert(static_cast<uint8_t>(PrefKey::CLOCK_SHOW_ALARM) == 90U);
   static_assert(static_cast<uint8_t>(PrefKey::NAV_BAR_OVERFLOW) == 91U);
-  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 92U);
+  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 94U);
 
   LATTER_CHECK(std::string_view(kDefaultToolsItems) ==
                "stopwatch,level,flashlight,calculator,dice,coin_flip");
@@ -836,7 +836,7 @@ void test_bedtime_mode_d063() {
   LATTER_CHECK(p.bedtime_start_hour == 21U && p.bedtime_end_hour == 6U);
   {
     PersistedDevicePrefs fp = p;
-    fp.screensaver_style = 5U;
+    fp.screensaver_style = static_cast<uint8_t>(ScreensaverStyle::Fireworks);
     fp.clock_face = static_cast<uint8_t>(ClockFaceStyle::Chronograph);
     fp.screensaver_clock_face = 8U;  // Live Weather
     LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(fp)) == "Clock Face");
@@ -853,8 +853,73 @@ void test_bedtime_mode_d063() {
     // New tail prefs round-trip via get/set string helpers
     PrefMask ch{};
     uint32_t fx = 0U;
-    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CLOCK_FACE, "Nixie Glow", ch, fx));
-    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CLOCK_FACE, fp) == "Nixie Glow");
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CLOCK_FACE, "Nixie Tube", ch, fx));
+    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CLOCK_FACE, fp) == "Nixie Tube");
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_STYLE, "Camera View", ch, fx));
+    LATTER_CHECK(fp.screensaver_style_enum() == ScreensaverStyle::CameraView);
+    LATTER_CHECK((fx & kPrefEffectScreensaverChange) != 0U);
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CAMERA_LAYOUT, "Single", ch, fx));
+    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CAMERA_LAYOUT, fp) == "Single");
+    LATTER_CHECK(fp.screensaver_camera_layout_enum() == ScreensaverCameraLayout::Single);
+    LATTER_CHECK((fx & kPrefEffectScreensaverChange) != 0U);
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CAMERA_CLOCK, "1", ch, fx));
+    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CAMERA_CLOCK, fp) == "1");
+    LATTER_CHECK(fp.screensaver_camera_clock);
+    LATTER_CHECK((fx & kPrefEffectScreensaverChange) != 0U);
+
+    // D-119: resolve_screensaver_camera_targets() unit tests
+    {
+      const std::string rec_sep(1, kProtocolRecordSep);
+      const std::string cams5 =
+          "camera.front|Front|yard|1|" + rec_sep +
+          "camera.driveway|Driveway|yard|65|" + rec_sep +  // bit 6 = pinned (64) | rtsp (1)
+          "camera.back|Back|yard|1|" + rec_sep +
+          "camera.garage|Garage|garage|1|" + rec_sep +
+          "camera.side|Side|yard|1|";
+
+      // 0 cameras -> empty
+      const auto s_empty = resolve_screensaver_camera_targets("", "", 0U);
+      LATTER_CHECK(!s_empty.is_grid && s_empty.count == 0);
+
+      // Auto Grid -> first 4 visible
+      const auto s_grid_auto = resolve_screensaver_camera_targets(cams5, "", 0U);
+      LATTER_CHECK(s_grid_auto.is_grid && s_grid_auto.count == 4);
+      LATTER_CHECK(s_grid_auto.entity_ids[0] == "camera.front");
+      LATTER_CHECK(s_grid_auto.entity_ids[3] == "camera.garage");
+
+      // Custom Grid -> deduplicates, filters stale, preserves custom order
+      const auto s_grid_custom = resolve_screensaver_camera_targets(
+          cams5, "camera.back|camera.side,camera.missing,camera.front,camera.side,camera.garage", 0U);
+      LATTER_CHECK(s_grid_custom.is_grid && s_grid_custom.count == 3);
+      LATTER_CHECK(s_grid_custom.entity_ids[0] == "camera.side");
+      LATTER_CHECK(s_grid_custom.entity_ids[1] == "camera.front");
+      LATTER_CHECK(s_grid_custom.entity_ids[2] == "camera.garage");
+
+      // Single-camera Grid degrades cleanly to non-grid full-screen single
+      const auto s_grid_one = resolve_screensaver_camera_targets(
+          "camera.front|Front|yard|1|", "", 0U);
+      LATTER_CHECK(!s_grid_one.is_grid && s_grid_one.count == 1 &&
+                   s_grid_one.entity_ids[0] == "camera.front");
+
+      // Auto Single -> prefers pinned camera, else first visible
+      const auto s_single_pin = resolve_screensaver_camera_targets(cams5, "", 1U);
+      LATTER_CHECK(!s_single_pin.is_grid && s_single_pin.count == 1 &&
+                   s_single_pin.entity_ids[0] == "camera.driveway");
+      const auto s_single_first = resolve_screensaver_camera_targets(
+          "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|", "", 1U);
+      LATTER_CHECK(!s_single_first.is_grid && s_single_first.count == 1 &&
+                   s_single_first.entity_ids[0] == "camera.front");
+
+      // Custom Single -> honors explicit pick and falls back to pinned when stale
+      const auto s_single_custom = resolve_screensaver_camera_targets(
+          cams5, "camera.garage|camera.side,camera.back", 1U);
+      LATTER_CHECK(!s_single_custom.is_grid && s_single_custom.count == 1 &&
+                   s_single_custom.entity_ids[0] == "camera.garage");
+      const auto s_single_stale = resolve_screensaver_camera_targets(
+          cams5, "camera.deleted|", 1U);
+      LATTER_CHECK(!s_single_stale.is_grid && s_single_stale.count == 1 &&
+                   s_single_stale.entity_ids[0] == "camera.driveway");
+    }
     LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::CLOCK_SHOW_WEATHER, "0", ch, fx));
     LATTER_CHECK(get_pref_value_str(PrefKey::CLOCK_SHOW_WEATHER, fp) == "0");
     LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::CLOCK_SHOW_ALARM, "0", ch, fx));
@@ -1281,8 +1346,8 @@ void test_wave2_overhaul_contracts() {
   // 1. Static schema & limit invariants
   static_assert(latter_rpc::kMaxRpcSlices == 32U);
   static_assert(FrameHitTable::kMaxRegions == 128U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 99U);
-  static_assert(static_cast<size_t>(PrefKey::COUNT) == 92U);
+  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 101U);
+  static_assert(static_cast<size_t>(PrefKey::COUNT) == 94U);
   static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 66U);
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
@@ -1510,7 +1575,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
       ++contract_matched;
     }
   }
-  LATTER_CHECK(contract_matched == 88U);
+  LATTER_CHECK(contract_matched == 90U);
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
@@ -1526,7 +1591,7 @@ void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SHOW_CLOCK_SECONDS)) == "show_clock_seconds");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::NAV_BAR_OVERFLOW)) == "nav_bar_overflow");
   // The single non-PersistedDevicePrefs contract spec is volatile weather_sim_condition.
-  LATTER_CHECK(kPrefContractSpecs.size() == 89U);
+  LATTER_CHECK(kPrefContractSpecs.size() == 91U);
   LATTER_CHECK(find_pref_contract("weather_sim_condition") != nullptr);
 
   // Generated default & clamp wiring on PersistedDevicePrefs.

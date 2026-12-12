@@ -419,6 +419,8 @@ script:
             latter_ui::touch_engine().navigate_to_start_screen(now_ms);
           }
           if (act.sync_camera_stream) id(sync_camera_stream).execute();
+          if (act.fetch_on_demand_camera) id(fetch_on_demand_camera).execute();
+          if (act.release_camera_snapshot_art) id(release_hidden_camera).execute();
           if (act.weather_sim_dirty) {
             latter_ui::weather_sim_dirty() = true;
             latter_ui::record_ambient_frame_ms(0);

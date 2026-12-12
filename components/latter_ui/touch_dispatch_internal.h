@@ -137,26 +137,22 @@ inline void stop_dictation_common_(latter_core::DeviceRuntimeState &rs,
 }
 
 // System & Tools helpers (touch_dispatch_system_tools.cpp)
-// Unified 4+Mic Remote mode bar (D-108 amends D-090/D-099):
-//   0: Back | 1: Home | 2: Power/Devices | 3: Volume | (optional 4: Mic)
-// TV Menu action lives inside Devices (WidgetId::REMOTE_MENU_BTN).
+// Unified non-scrolling 3/4-slot Remote mode bar (D-117):
+//   With Mic:    0: Back | 1: Home | 2: Mic | 3: Volume (bottom-right)
+//   Without Mic: 0: Back | 1: Home | 2: Volume (bottom-right)
+// Devices (Power, Menu, switcher) opens exclusively from bottom REMOTE_SLOT_PILL.
 enum class RemModeSlot : uint8_t {
   BACK = 0,
   HOME = 1,
-  DEVICES = 2,
+  MIC = 2,
   VOLUME = 3,
-  MIC = 4,
 };
 
-inline constexpr RemModeSlot map_remote_mode_bar_slot(int global_idx, int /*dock_slot_count*/ = 4) noexcept {
-  switch (global_idx) {
-    case 0: return RemModeSlot::BACK;
-    case 1: return RemModeSlot::HOME;
-    case 2: return RemModeSlot::DEVICES;
-    case 3: return RemModeSlot::VOLUME;
-    case 4:
-    default: return RemModeSlot::MIC;
-  }
+inline constexpr RemModeSlot map_remote_mode_bar_slot(int global_idx, bool has_mic) noexcept {
+  if (global_idx <= 0) return RemModeSlot::BACK;
+  if (global_idx == 1) return RemModeSlot::HOME;
+  if (has_mic && global_idx == 2) return RemModeSlot::MIC;
+  return RemModeSlot::VOLUME;
 }
 
 int step_brightness_tap_10pct(int cur_pct) noexcept;

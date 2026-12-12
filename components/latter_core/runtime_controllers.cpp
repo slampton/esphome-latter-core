@@ -361,8 +361,10 @@ void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, Pro
     const bool cams_changed =
         (st.cameras_summary != prev_cameras_summary_) ||
         (st.camera_stream_url != prev_camera_stream_url_);
+    const bool ss_cams_changed = (st.screensaver_cameras != prev_screensaver_cameras_);
     prev_cameras_summary_ = st.cameras_summary;
     prev_camera_stream_url_ = st.camera_stream_url;
+    prev_screensaver_cameras_ = st.screensaver_cameras;
     if (cams_changed && is_camera_view_active(r)) {
       CameraRecord cams[MAX_CAMERA_SLOTS]{};
       const int c_cnt = parse_cameras_records(st.cameras_summary, cams, MAX_CAMERA_SLOTS);
@@ -386,6 +388,24 @@ void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, Pro
                r.alert.loaded_camera_url.empty() &&
                (!st.camera_snapshot_url.empty() || !st.cameras_summary.empty())) {
       eff.fetch_on_demand_camera = true;
+    } else if ((cams_changed || ss_cams_changed) &&
+               is_screensaver_camera_active(r, prefs, st, ctx.now_ms)) {
+      r.alert.loaded_camera_url.clear();
+      r.cameras.loaded_snapshot_entity.clear();
+      r.cameras.loaded_snapshot_is_grid = false;
+      eff.sync_camera_stream = true;
+      if (screensaver_camera_uses_snapshots(r, prefs, st)) {
+        eff.fetch_on_demand_camera = true;
+      }
+      eff.mark_dirty_full = true;
+      eff.schedule_disp_update = true;
+    } else if (cams_changed && r.nav.display_power_state == 1 && !r.nav.is_hibernating &&
+               std::string_view(effective_screensaver_style_cstr(prefs, r, ctx.now_ms)) == "Camera View" &&
+               !is_screensaver_camera_active(r, prefs, st, ctx.now_ms)) {
+      // Camera pool went empty while on Camera View screensaver: stop stream and fall back to Clock Face.
+      eff.sync_camera_stream = true;
+      eff.mark_dirty_full = true;
+      eff.schedule_disp_update = true;
     }
 
     r.area.alarm_state = st.alarm_state;
@@ -1374,10 +1394,43 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
   const auto &ac = area_ctx_state();
   const bool cam_active_now = is_camera_view_active(rs);
   const bool live_popup_now = rs.alert.active && rs.cameras.doorbell_live_popup_active;
-  const bool stream_vis_now = is_camera_stream_visible(rs, pin_pad_open);
+  const bool ss_cam_now = is_screensaver_camera_active(rs, prefs, ac, now_ms);
+  const bool stream_vis_now = is_camera_stream_visible(rs, pin_pad_open, now_ms);
 
   if (!stream_vis_now && video_client().is_active()) {
     act.stop_video = true;
+  }
+
+  if (ss_cam_now && stream_vis_now) {
+    const bool snap_only = screensaver_camera_uses_snapshots(rs, prefs, ac);
+    if (!snap_only) {
+      if (!video_client().is_active() && (now_ms - rs.cameras.last_stream_sync_ms >= 1000U)) {
+        act.sync_stream = true;
+      }
+    } else {
+      if (video_client().is_active()) {
+        act.stop_video = true;
+      }
+      const bool on_battery = (LATTER_IS_STATIONARY == 0) && !rs.hw_usb_connected;
+#if LATTER_HAS_HW_JPEG
+      constexpr uint32_t kDockedSnapMs = 500U;
+#else
+      constexpr uint32_t kDockedSnapMs = 900U;
+#endif
+      const uint32_t refresh_ms = on_battery ? 5000U : kDockedSnapMs;
+      const uint32_t stale_ms = std::max<uint32_t>(refresh_ms + 4000U, 9000U);
+      const uint32_t elapsed_cam_ms = now_ms - last_cam_live_fetch_ms();
+      const uint32_t backoff_until = cam_error_backoff_until_ms();
+      const bool in_backoff =
+          (backoff_until != 0U) && (static_cast<int32_t>(now_ms - backoff_until) < 0);
+      if (!in_backoff &&
+          ((!cam_download_in_progress() && elapsed_cam_ms >= refresh_ms) ||
+           (elapsed_cam_ms >= stale_ms))) {
+        last_cam_live_fetch_ms() = now_ms;
+        act.fetch_snapshot = true;
+      }
+    }
+    return act;
   }
 
   const bool screen_ok = (rs.nav.display_power_state == 0) && !rs.nav.is_hibernating &&

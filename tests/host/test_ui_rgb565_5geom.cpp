@@ -205,6 +205,9 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxListSlots) ||
          wid == WidgetId::REMOTE_PRIMARY_PWR ||
          wid == WidgetId::REMOTE_MENU_BTN ||
+         wid == WidgetId::REMOTE_VOL_UP ||
+         wid == WidgetId::REMOTE_VOL_DOWN ||
+         wid == WidgetId::REMOTE_VOL_MUTE ||
          (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 9) ||
          (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 9) ||
          (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) ||
@@ -243,6 +246,7 @@ bool is_dense_grid_or_gutter_widget(uint16_t wid) noexcept {
          wid == WidgetId::MODE_BAR_LEFT ||
          wid == WidgetId::MODE_BAR_RIGHT ||
          wid == WidgetId::MUSIC_TAKEOVER_BACKDROP ||
+         wid == WidgetId::REMOTE_VOL_BACKDROP ||
          wid == WidgetId::MUSIC_ART_TAP ||
          wid == WidgetId::CAM_VIDEO_TAP ||
          wid == WidgetId::GAMES_PREV_BTN ||
@@ -305,6 +309,7 @@ bool is_full_bleed_or_gutter_bezel_exempt(uint16_t wid) noexcept {
   using namespace latter_ui;
   using namespace latter_core;
   return wid == WidgetId::MUSIC_TAKEOVER_BACKDROP ||
+         wid == WidgetId::REMOTE_VOL_BACKDROP ||
          wid == WidgetId::MUSIC_ART_TAP ||
          wid == WidgetId::CAM_VIDEO_TAP ||
          (wid >= WidgetId::CAM_GRID_TILE_BASE && wid < WidgetId::CAM_GRID_TILE_BASE + 4) ||
@@ -354,7 +359,8 @@ void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char 
     } else if (r.widget_id == WidgetId::MODE_BAR_RIGHT) {
       LATTER_CHECK(is_inside_bezel_for(r.x0, r.y0, SCREEN_W, SCREEN_H,
                                        LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 1, LATTER_CORNER_R));
-    } else if (r.widget_id != WidgetId::MUSIC_TAKEOVER_BACKDROP) {
+    } else if (r.widget_id != WidgetId::MUSIC_TAKEOVER_BACKDROP &&
+               r.widget_id != WidgetId::REMOTE_VOL_BACKDROP) {
       if (!is_inside_bezel_for(r.cx(), r.cy(), SCREEN_W, SCREEN_H,
                                LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 1, LATTER_CORNER_R)) {
         std::fprintf(stderr, "[HOST TEST FAIL] %s widget %u center (%d,%d) clipped by bezel R=%d\n",
@@ -523,7 +529,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
 
   // 0. PageId::CLOCK (all 8 unified clock faces across all geometries; D-090 lifted)
   for (const char *face : {"Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph",
-                           "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"}) {
+                           "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"}) {
     fix.ctx.clock_face_style_opt = face;
     render_page_full_and_check(fix, PageId::CLOCK, face);
   }
@@ -883,12 +889,15 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
                           static_cast<uint16_t>(0U)}) {
       rem_mut.vol_caps = caps;
       render_page_full_and_check(fix, PageId::REMOTE, "PageId::REMOTE volume caps");
-      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_SLIDER) != nullptr) ==
-                   ((caps & kRemVolSet) != 0U));
-      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_MUTE) != nullptr) ==
-                   ((caps & kRemVolMute) != 0U));
-      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_UP) != nullptr) ==
-                   ((caps & (kRemVolSet | kRemVolStep)) != 0U));
+      const bool has_step = ((caps & (kRemVolSet | kRemVolStep)) != 0U);
+      const bool has_mute = ((caps & kRemVolMute) != 0U);
+      const bool pop_open = has_step || has_mute;
+      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_MUTE) != nullptr) == has_mute);
+      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_UP) != nullptr) == has_step);
+      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_DOWN) != nullptr) == has_step);
+      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_BACKDROP) != nullptr) == pop_open);
+      LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_DPAD_OK) != nullptr) == !pop_open);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) != nullptr);
     }
     rem_mut.vol_caps = orig_caps;
   }
@@ -1126,13 +1135,100 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.quick_actions_open = true;
   });
 
-  for (const char *ss_style : {"Clock Face", "Photo Frame", "Aurora", "Starfield",
+  for (const char *ss_style : {"Clock Face", "Photo Frame", "Camera View", "Aurora", "Starfield",
                                "Digital Rain", "Fireworks", "Bioluminescent Reef",
                                "Orbital Orrery", "Prism Silk", "Rain on Glass"}) {
     run_takeover(ss_style, [&](SystemTakeoverState &st) {
       st.display_power_state = 1;
       st.screensaver_style_opt = ss_style;
     });
+  }
+
+  // D-119: Camera View screensaver pixel checks across all 9 geometries
+  // (2x2 Grid crosshair + corner clock toggle + Single Uncropped/Fill + 0-camera fallback + Bedtime override).
+  {
+    auto &rs_cv = runtime_state();
+    auto &prefs_cv = persisted_prefs();
+    auto &ac_cv = area_ctx_state();
+    const auto saved_prefs = prefs_cv;
+    const auto saved_ac = ac_cv;
+
+    const std::string rec_sep(1, kProtocolRecordSep);
+    ac_cv.cameras_summary = "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|";
+    ac_cv.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
+    ac_cv.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
+    ac_cv.screensaver_cameras.clear();
+
+    std::vector<uint16_t> snap_art(32U * 32U, encode_hw_rgb565(UiColor{48, 128, 210}));
+    prefs_cv.screensaver_style = static_cast<uint8_t>(ScreensaverStyle::CameraView);
+    prefs_cv.screensaver_camera_layout = static_cast<uint8_t>(ScreensaverCameraLayout::Grid);
+    prefs_cv.screensaver_camera_clock = false;
+    prefs_cv.camera_stream_mode = 2U;  // Snapshots mode exercises deterministic host RGB565 blit
+    prefs_cv.bedtime_active = false;
+    rs_cv.nav.display_power_state = 1;
+    rs_cv.cameras.loaded_snapshot_is_grid = true;
+    rs_cv.cameras.loaded_snapshot_grid_page = -1;
+    rs_cv.cameras.loaded_snapshot_entity.clear();
+
+    auto render_cv = [&](bool with_clock, uint8_t layout_idx, uint8_t framing_idx,
+                         bool bedtime, bool with_cams) {
+      HostSurfaceFixture fx{};
+      fx.ctx.camera_snapshot_art = ArtImageView{snap_art.data(), 32, 32};
+      fx.ctx.now.year = 2026;
+      fx.ctx.now.month = 12;
+      fx.ctx.now.day_of_month = 12;
+      fx.ctx.now.hour = 9;
+      fx.ctx.now.minute = 42;
+      fx.ctx.now.second = 0;
+      fx.ctx.now.timestamp = 1797097320LL;
+      fx.ctx.now_ms = 420000U;
+      prefs_cv.screensaver_camera_clock = with_clock;
+      prefs_cv.screensaver_camera_layout = layout_idx;
+      prefs_cv.camera_framing = framing_idx;
+      prefs_cv.bedtime_active = bedtime;
+      ac_cv.cameras_summary =
+          with_cams ? ("camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|") : "";
+      populate_frame_context_state(fx.ctx);
+      SystemTakeoverState st = SystemTakeoverState::from_context(fx.ctx);
+      st.display_power_state = 1;
+      set_clip_y_band(0, SCREEN_H - 1);
+      LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, st));
+      reset_clip_y_band();
+      return fx.pixels;
+    };
+
+    // Grid without clock: 2 px black center crosshair must be pure black at center
+    const auto grid_no_clk = render_cv(false, 0U, 0U, false, true);
+    const uint16_t black_px = encode_hw_rgb565(UiColor{0, 0, 0});
+    LATTER_CHECK(grid_no_clk[static_cast<size_t>(SCREEN_H / 2) * SCREEN_W + (SCREEN_W / 2)] == black_px);
+    LATTER_CHECK(rs_cv.cameras.video_y0 == 0 && rs_cv.cameras.video_y1 == SCREEN_H - 1);
+
+    // Grid with clock: corner clock changes pixels relative to no-clock grid
+    const auto grid_with_clk = render_cv(true, 0U, 0U, false, true);
+    LATTER_CHECK(grid_with_clk != grid_no_clk);
+
+    // Single camera (Uncropped vs Fill)
+    rs_cv.cameras.loaded_snapshot_is_grid = false;
+    rs_cv.cameras.loaded_snapshot_entity = "camera.front";
+    const auto single_uncropped = render_cv(true, 1U, 0U, false, true);
+    const auto single_fill = render_cv(true, 1U, 1U, false, true);
+    LATTER_CHECK(single_uncropped.size() == static_cast<size_t>(SCREEN_W) * SCREEN_H);
+    LATTER_CHECK(single_fill.size() == static_cast<size_t>(SCREEN_W) * SCREEN_H);
+
+    // Zero cameras falls back cleanly to Clock Face (differs from video grid)
+    const auto zero_cam_fallback = render_cv(false, 0U, 0U, false, false);
+    LATTER_CHECK(zero_cam_fallback != grid_no_clk);
+
+    // Bedtime override renders dim Minimal Digital Clock Face instead of camera video
+    const auto bedtime_override = render_cv(true, 0U, 0U, true, true);
+    LATTER_CHECK(bedtime_override != grid_with_clk);
+
+    prefs_cv = saved_prefs;
+    ac_cv = saved_ac;
+    rs_cv.nav.display_power_state = 0;
+    rs_cv.cameras.loaded_snapshot_is_grid = false;
+    rs_cv.cameras.loaded_snapshot_grid_page = 0;
+    rs_cv.cameras.loaded_snapshot_entity.clear();
   }
 
   release_screensaver_heavy_buffers();
@@ -1146,12 +1242,13 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026121102L, "LATTER_CORE_REV must match 2026121102L");
+  static_assert(LATTER_CORE_REV == 2026121201L, "LATTER_CORE_REV must match 2026121201L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
   static_assert(static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES) == 43U);
-  static_assert(static_cast<size_t>(AreaCtxField::COUNT) == 44U);
+  static_assert(static_cast<size_t>(AreaCtxField::SCREENSAVER_CAMERAS) == 44U);
+  static_assert(static_cast<size_t>(AreaCtxField::COUNT) == 45U);
 
   reset_runtime_state();
 
@@ -4188,11 +4285,11 @@ void test_nixie_physical_clock_d118_9geom() {
 
   // 2. Pure OLED #000000 corners, warm neon pixels & dirty-band scissor isolation
   reset_nixie_anim_state();
-  prefs.clock_face = static_cast<uint8_t>(ClockFaceStyle::NixieGlow);
+  prefs.clock_face = static_cast<uint8_t>(ClockFaceStyle::NixieTube);
   prefs.screensaver_style = 0U;        // "Clock Face"
   prefs.screensaver_clock_face = 0U;   // "Match Clock Face"
   prefs.is_24h_format = true;
-  fix.ctx.clock_face_style_opt = "Nixie Glow";
+  fix.ctx.clock_face_style_opt = "Nixie Tube";
   fix.ctx.now.hour = 9;
   fix.ctx.now.minute = 58;
   fix.ctx.now.second = 0;
@@ -4202,13 +4299,13 @@ void test_nixie_physical_clock_d118_9geom() {
     prefs.show_clock_seconds = show_sec;
     reset_nixie_anim_state();
     fix.fill(0U);
-    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                       ClockRenderMode::ActiveApp);
     LATTER_CHECK(fix.pixels[0] == 0U);
     LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) - 1U] == 0U);
     LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
     LATTER_CHECK(!is_nixie_animating(fix.ctx.now_ms));
-    LATTER_CHECK(!clock_face_needs_live_anim(static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+    LATTER_CHECK(!clock_face_needs_live_anim(static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                                              prefs, rs, fix.ctx.now_ms, false));
   }
   // Minimal 3D-curved cylindrical base collar renders cleanly above bot_y1, with pure #000000 below bot_y1
@@ -4220,7 +4317,7 @@ void test_nixie_physical_clock_d118_9geom() {
     prefs.show_clock_seconds = false;
     reset_nixie_anim_state();
     fix.fill(0U);
-    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                       ClockRenderMode::ActiveApp);
     int collar_lit = 0;
     const auto &t0 = ly_min.tubes[0];
@@ -4250,7 +4347,7 @@ void test_nixie_physical_clock_d118_9geom() {
   fix.ctx.now.second = 0;
   fix.ctx.now_ms = 50000U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::ActiveApp);
   LATTER_CHECK(!is_nixie_animating(50000U));
 
@@ -4258,20 +4355,20 @@ void test_nixie_physical_clock_d118_9geom() {
   fix.ctx.now.minute = 59;
   fix.ctx.now_ms = 110000U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::ActiveApp);
   LATTER_CHECK(is_nixie_animating(110000U));
 
   fix.ctx.now_ms = 110120U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::ActiveApp);
   LATTER_CHECK(is_nixie_animating(110120U));
   LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
 
   fix.ctx.now_ms = 110300U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::ActiveApp);
   LATTER_CHECK(!is_nixie_animating(110300U));
 
@@ -4281,20 +4378,20 @@ void test_nixie_physical_clock_d118_9geom() {
   fix.ctx.now.second = 0;
   fix.ctx.now_ms = 170000U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::ActiveApp);
   LATTER_CHECK(is_nixie_animating(170000U));
 
   fix.ctx.now_ms = 170500U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::ActiveApp);
   LATTER_CHECK(is_nixie_animating(170500U));
   LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
 
   fix.ctx.now_ms = 171500U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::ActiveApp);
   LATTER_CHECK(!is_nixie_animating(171500U));
 
@@ -4302,7 +4399,7 @@ void test_nixie_physical_clock_d118_9geom() {
   fix.ctx.now.minute = 1;
   fix.ctx.now_ms = 230000U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::ActiveApp);
   LATTER_CHECK(is_nixie_animating(230000U));
   LATTER_CHECK(!is_nixie_animating(230600U));
@@ -4315,7 +4412,7 @@ void test_nixie_physical_clock_d118_9geom() {
   fix.ctx.now.second = 0;
   fix.ctx.now_ms = 260000U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::Screensaver);
   FrameRenderPlan ss_plan{};
   ss_plan.takeover_sig = (1U << 3);
@@ -4325,20 +4422,20 @@ void test_nixie_physical_clock_d118_9geom() {
   fix.ctx.now.minute = 2;
   fix.ctx.now_ms = 320000U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::Screensaver);
   LATTER_CHECK(compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
 
   fix.ctx.now_ms = 320320U;
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::Screensaver);
   LATTER_CHECK(!compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
 
   // 5. Evictable PSRAM cache drop & clean re-bake
   nixie_cache_drop();
   fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
                     ClockRenderMode::Screensaver);
   LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
 

@@ -319,6 +319,8 @@ std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p) {
     case PrefKey::CLOCK_SHOW_WEATHER: return p.clock_show_weather ? "1" : "0";
     case PrefKey::CLOCK_SHOW_ALARM: return p.clock_show_alarm ? "1" : "0";
     case PrefKey::NAV_BAR_OVERFLOW: return pref_nav_bar_overflow_cstr(p);
+    case PrefKey::SCREENSAVER_CAMERA_LAYOUT: return pref_screensaver_camera_layout_cstr(p);
+    case PrefKey::SCREENSAVER_CAMERA_CLOCK: return p.screensaver_camera_clock ? "1" : "0";
     case PrefKey::THEME_COLOR_HEX: {
       char buf[12];
       std::snprintf(buf, sizeof(buf), "#%06lX", static_cast<unsigned long>(p.custom_theme_rgb & 0xFFFFFFUL));
@@ -627,6 +629,10 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       return apply_bool(p.clock_show_alarm, kPrefEffectRedraw);
     case PrefKey::NAV_BAR_OVERFLOW:
       return apply_enum(p.nav_bar_overflow, kPrefOptsNavBarOverflow, kPrefEffectRedraw);
+    case PrefKey::SCREENSAVER_CAMERA_LAYOUT:
+      return apply_enum(p.screensaver_camera_layout, kPrefOptsScreensaverCameraLayout, kPrefEffectScreensaverChange);
+    case PrefKey::SCREENSAVER_CAMERA_CLOCK:
+      return apply_bool(p.screensaver_camera_clock, kPrefEffectScreensaverChange);
     case PrefKey::THEME_COLOR_HEX: {
       if (sv.size() != 7 || sv[0] != '#') return false;
       const uint32_t new_rgb = parse_hex_rgb_u24(sv, 0xFFFFFFFFU);
@@ -803,6 +809,8 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
   apply_f(DevicePrefsField::CLOCK_SHOW_WEATHER, PrefKey::CLOCK_SHOW_WEATHER);
   apply_f(DevicePrefsField::CLOCK_SHOW_ALARM, PrefKey::CLOCK_SHOW_ALARM);
   apply_f(DevicePrefsField::NAV_BAR_OVERFLOW, PrefKey::NAV_BAR_OVERFLOW);
+  apply_f(DevicePrefsField::SCREENSAVER_CAMERA_LAYOUT, PrefKey::SCREENSAVER_CAMERA_LAYOUT);
+  apply_f(DevicePrefsField::SCREENSAVER_CAMERA_CLOCK, PrefKey::SCREENSAVER_CAMERA_CLOCK);
 
   const std::string_view sim_sv = f[static_cast<size_t>(DevicePrefsField::WEATHER_SIM_CONDITION)];
   if (!sim_sv.empty()) {

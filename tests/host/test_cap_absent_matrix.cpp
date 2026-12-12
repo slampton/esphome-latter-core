@@ -244,7 +244,7 @@ void test_audioless_suppression_and_noops() {
   // 6. Remote hides MIC mode-bar slot even when remote_caps carries kRemCapTextInput.
   rs.remote.remote_caps = kRemCapTextInput;
   LATTER_CHECK(!remote_has_mic_slot(rs));
-  LATTER_CHECK(remote_mode_bar_count(rs) == 4);
+  LATTER_CHECK(remote_mode_bar_count(rs) == 3);
 
   // 7. Games Launcher hides GAMES_SOUND_BTN when LATTER_HAS_SPEAKER == 0.
   rs.nav.gui_page = PageId::GAMES;

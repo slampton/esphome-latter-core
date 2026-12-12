@@ -111,7 +111,9 @@ enum class PrefKey : uint8_t {
   CLOCK_SHOW_WEATHER = 89,
   CLOCK_SHOW_ALARM = 90,
   NAV_BAR_OVERFLOW = 91,
-  COUNT = 92,
+  SCREENSAVER_CAMERA_LAYOUT = 92,
+  SCREENSAVER_CAMERA_CLOCK = 93,
+  COUNT = 94,
 };
 static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 128U,
               "PrefKey::COUNT must remain < 128 to fit in 128-bit PrefMask.");
@@ -352,6 +354,8 @@ struct PersistedDevicePrefs {
   bool clock_show_weather = kPrefDefaultClockShowWeather;
   bool clock_show_alarm = kPrefDefaultClockShowAlarm;
   uint8_t nav_bar_overflow = kPrefDefaultNavBarOverflowIdx;
+  uint8_t screensaver_camera_layout = kPrefDefaultScreensaverCameraLayoutIdx;
+  bool screensaver_camera_clock = kPrefDefaultScreensaverCameraClock;
 
   // Zero-size constexpr typed preference accessors (preserves exact NVS POD layout)
   constexpr SettingsAccessPolicy settings_access_policy_enum() const noexcept {
@@ -389,6 +393,12 @@ struct PersistedDevicePrefs {
         (nav_bar_overflow < kPrefOptsNavBarOverflow.size())
             ? nav_bar_overflow
             : kPrefDefaultNavBarOverflowIdx);
+  }
+  constexpr ScreensaverCameraLayout screensaver_camera_layout_enum() const noexcept {
+    return static_cast<ScreensaverCameraLayout>(
+        (screensaver_camera_layout < kPrefOptsScreensaverCameraLayout.size())
+            ? screensaver_camera_layout
+            : kPrefDefaultScreensaverCameraLayoutIdx);
   }
   constexpr uint32_t camera_hud_timeout_ms() const noexcept {
     constexpr uint32_t kMs[4] = {3000U, 6000U, 10000U, 0U};
@@ -797,6 +807,7 @@ inline const char *pref_calendar_default_tab_cstr(const PersistedDevicePrefs &p 
 inline const char *pref_music_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicDefaultTab, p.music_default_tab, kPrefDefaultMusicDefaultTabIdx); }
 inline const char *pref_camera_hud_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraHudTimeout, p.camera_hud_timeout, kPrefDefaultCameraHudTimeoutIdx); }
 inline const char *pref_nav_bar_overflow_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsNavBarOverflow, p.nav_bar_overflow, kPrefDefaultNavBarOverflowIdx); }
+inline const char *pref_screensaver_camera_layout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverCameraLayout, p.screensaver_camera_layout, kPrefDefaultScreensaverCameraLayoutIdx); }
 
 
 inline constexpr const char *const kCanonicalToolsItemTokens[6] = {
@@ -949,6 +960,7 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
   clamp_opt(p.music_default_tab, kPrefOptsMusicDefaultTab, kPrefDefaultMusicDefaultTabIdx);
   clamp_opt(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefDefaultCameraHudTimeoutIdx);
   clamp_opt(p.nav_bar_overflow, kPrefOptsNavBarOverflow, kPrefDefaultNavBarOverflowIdx);
+  clamp_opt(p.screensaver_camera_layout, kPrefOptsScreensaverCameraLayout, kPrefDefaultScreensaverCameraLayoutIdx);
 #if !LATTER_HAS_HW_JPEG
   constexpr uint8_t kDoorbellSnapshotIdx = static_cast<uint8_t>(
       find_pref_option_index(std::span<const std::string_view>{kPrefOptsCameraDoorbellPopup}, "Snapshot"));
@@ -1175,6 +1187,8 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::CLOCK_SHOW_WEATHER,
     DevicePrefsField::CLOCK_SHOW_ALARM,
     DevicePrefsField::NAV_BAR_OVERFLOW,
+    DevicePrefsField::SCREENSAVER_CAMERA_LAYOUT,
+    DevicePrefsField::SCREENSAVER_CAMERA_CLOCK,
 }};
 
 inline constexpr const char *pref_key_name(PrefKey key) noexcept {
@@ -1210,6 +1224,8 @@ static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CLOCK_FACE)) =
 static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_WEATHER)) == "clock_show_weather");
 static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_ALARM)) == "clock_show_alarm");
 static_assert(std::string_view(pref_key_name(PrefKey::NAV_BAR_OVERFLOW)) == "nav_bar_overflow");
+static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CAMERA_LAYOUT)) == "screensaver_camera_layout");
+static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CAMERA_CLOCK)) == "screensaver_camera_clock");
 std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p = persisted_prefs());
 bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view sv,
                          PrefMask &changed_mask, uint32_t &effects_mask);

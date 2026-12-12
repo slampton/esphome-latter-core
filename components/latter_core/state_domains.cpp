@@ -312,6 +312,7 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
   st.doorbell_talk_state      = std::string(f[static_cast<size_t>(AreaCtxField::DOORBELL_TALK_STATE)]);
   st.broadcast_phrases        = std::string(f[static_cast<size_t>(AreaCtxField::BROADCAST_PHRASES)]);
   st.doorbell_reply_phrases   = std::string(f[static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES)]);
+  st.screensaver_cameras      = std::string(f[static_cast<size_t>(AreaCtxField::SCREENSAVER_CAMERAS)]);
   st.alert_id                 = proto_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_ID)], 0);
   st.alert_title              = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_TITLE)]);
   st.alert_message            = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_MESSAGE)]);

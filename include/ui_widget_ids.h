@@ -96,10 +96,9 @@ namespace WidgetId {
   static constexpr uint16_t REMOTE_DPAD_OK     = 235;
   static constexpr uint16_t REMOTE_VOL_DOWN       = 240;
   static constexpr uint16_t REMOTE_VOL_UP         = 241;
-  static constexpr uint16_t REMOTE_VOL_SLIDER     = 242;
   static constexpr uint16_t REMOTE_VOL_MUTE       = 243;
-  static constexpr uint16_t REMOTE_VOL_TARGET_HDR = 244;
   static constexpr uint16_t REMOTE_MENU_BTN       = 245;
+  static constexpr uint16_t REMOTE_VOL_BACKDROP   = 246;
 
   // Security PIN pad modal
   static constexpr uint16_t PIN_PAD_KEY_BASE   = 300;  // 300..309 digits 0..9

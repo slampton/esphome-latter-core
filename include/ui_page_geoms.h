@@ -478,6 +478,144 @@ inline void register_volume_control_hits(
   }
 }
 
+// ==============================================================================
+// Remote Anchored Vertical Volume HUD Popover Geometry (D-120)
+// Pure C++20 solver across all 9 canonical panels: floats a frosted-glass vertical
+// capsule directly above the bottom-right mode-bar Speaker slot over a dimmed D-pad.
+// ==============================================================================
+struct RemoteVolumePopoverGeom {
+  int w{466};
+  int h{466};
+  int scale_milli{1000};
+  int anchor_x{362};
+  int pop_cx{319};
+  int pop_x0{275};
+  int pop_y0{52};
+  int pop_w{88};
+  int pop_h{278};
+  int scrim_y1{338};
+  int backdrop_y1{330};
+  int hdr_cy{68};
+  int btn_x0{283};
+  int btn_w{73};
+  int btn_h{73};
+  int btn_pad{0};
+  int mute_y0{86};
+  int up_y0{166};
+  int down_y0{246};
+  bool has_hdr{false};
+  bool has_mute{false};
+  bool has_step{false};
+};
+
+inline constexpr RemoteVolumePopoverGeom compute_remote_volume_popover_geom(
+    int w, int h, bool round, bool wearable, int ppi,
+    int bar_count, bool has_step, bool has_mute, bool has_hdr,
+    int corner_r = -1, int view_scale_pct = 0, int is_stationary_override = -1) noexcept {
+  RemoteVolumePopoverGeom g{};
+  g.w = w;
+  g.h = h;
+  g.has_hdr = has_hdr;
+  g.has_mute = has_mute;
+  g.has_step = has_step;
+
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary_override);
+  const int s = ly.scale_milli;
+  g.scale_milli = s;
+
+  const bool eff_stat = resolve_is_stationary_for(w, h, ppi, round, is_stationary_override);
+  const int eff_vs = resolve_view_scale_pct_for(w, h, ppi, round, view_scale_pct, eff_stat);
+  const int eff_bar = std::clamp(bar_count, 3, 4);
+  int slot_xs[kMaxDockSlots]{};
+  compute_mode_bar_slot_xs(eff_bar, w, round, slot_xs, h, ppi, ly.corner_r, eff_vs, eff_stat);
+  g.anchor_x = slot_xs[eff_bar - 1];
+
+  const int min_hit = mm_to_px_for(kHitFloorPrimaryMm, ppi);
+  const int min_row = std::min(min_row_hit_px_for(ppi), ly.slot5_h);
+
+  g.scrim_y1 = std::max(0, ly.app_dock_y - ly.dock_r - dp_px_for(4, s));
+  g.backdrop_y1 = std::max(0, ly.app_dock_y - ly.dock_hit_r - 2);
+  const int pop_y1 = std::min(g.backdrop_y1, ly.app_dock_y - ly.dock_r - dp_px_for(12, s));
+
+  const int pad_x = std::max(6, dp_px_for(8, s));
+  const int pad_y = std::max(6, dp_px_for(8, s));
+  const int gap = std::max(4, dp_px_for(7, s));
+  const int hdr_h = std::max(16, dp_px_for(22, s));
+  const int btn_cnt = (has_mute ? 1 : 0) + (has_step ? 2 : 0);
+
+  const int top_min = round ? std::max(dp_px_for(12, s), (h * 6) / 100) : dp_px_for(12, s);
+  const int hdr_block = has_hdr ? (hdr_h + gap) : 0;
+  const int gaps_h = (btn_cnt > 1) ? ((btn_cnt - 1) * gap) : 0;
+  const int avail_btns = std::max(36, (pop_y1 - top_min) - 2 * pad_y - hdr_block - gaps_h);
+
+  const int max_btn_h = std::max(min_hit, dp_px_for(54, s));
+  const int floor_btn_h = std::min(min_row, max_btn_h);
+  g.btn_w = std::max(min_hit, dp_px_for(62, s));
+  g.btn_h = (btn_cnt > 0) ? std::clamp(avail_btns / btn_cnt, floor_btn_h, max_btn_h) : 0;
+  const int max_safe_pad = std::min(pad_x, std::min(pad_y, (gap > 1) ? ((gap - 1) / 2) : 0));
+  g.btn_pad = (g.btn_h > 0 && g.btn_h < min_row)
+                  ? std::min(max_safe_pad, (min_row - g.btn_h + 1) / 2)
+                  : 0;
+
+  g.pop_w = g.btn_w + 2 * pad_x;
+  g.pop_h = 2 * pad_y + hdr_block + btn_cnt * g.btn_h + gaps_h;
+  g.pop_y0 = std::max(top_min, pop_y1 - g.pop_h);
+  if (g.pop_y0 + g.pop_h > pop_y1) {
+    g.pop_y0 = std::max(0, pop_y1 - g.pop_h);
+  }
+
+  const int bspan = band_safe_span_for(
+      g.pop_y0 + g.pop_h / 2, g.pop_h, w, h, round, wearable, dp_px_for(10, s), ly.corner_r);
+  const int min_cx = (w - bspan) / 2 + g.pop_w / 2;
+  const int max_cx = (w + bspan) / 2 - g.pop_w / 2;
+  g.pop_cx = (min_cx <= max_cx) ? std::clamp(g.anchor_x, min_cx, max_cx) : (w / 2);
+  g.pop_x0 = g.pop_cx - g.pop_w / 2;
+  g.btn_x0 = g.pop_x0 + pad_x;
+
+  int y_cur = g.pop_y0 + pad_y;
+  g.hdr_cy = y_cur + hdr_h / 2;
+  if (has_hdr) y_cur += hdr_h + gap;
+  g.mute_y0 = y_cur;
+  if (has_mute) y_cur += g.btn_h + gap;
+  g.up_y0 = y_cur;
+  if (has_step) y_cur += g.btn_h + gap;
+  g.down_y0 = y_cur;
+  return g;
+}
+
+inline void register_remote_volume_popover_hits(
+    FrameHitTable &ht, const RemoteVolumePopoverGeom &g) {
+  const int x0 = g.pop_x0;
+  const int y0 = g.pop_y0;
+  const int x1 = g.pop_x0 + g.pop_w;
+  const int y1 = g.pop_y0 + g.pop_h;
+  const int by1 = std::max(y1, g.backdrop_y1);
+
+  if (y0 > 0) {
+    ht.add_rect(0, 0, g.w, y0, WidgetId::REMOTE_VOL_BACKDROP, kHitTap, 0);
+  }
+  if (by1 > y1) {
+    ht.add_rect(0, y1, g.w, by1 - y1, WidgetId::REMOTE_VOL_BACKDROP, kHitTap, 1);
+  }
+  if (x0 > 0 && y1 > y0) {
+    ht.add_rect(0, y0, x0, y1 - y0, WidgetId::REMOTE_VOL_BACKDROP, kHitTap, 2);
+  }
+  if (g.w > x1 && y1 > y0) {
+    ht.add_rect(x1, y0, g.w - x1, y1 - y0, WidgetId::REMOTE_VOL_BACKDROP, kHitTap, 3);
+  }
+  if (g.has_mute && g.btn_h > 0) {
+    ht.add_rect(g.btn_x0, g.mute_y0, g.btn_w, g.btn_h,
+                WidgetId::REMOTE_VOL_MUTE, kHitTap | kHitFocusSlot, 0, g.btn_pad);
+  }
+  if (g.has_step && g.btn_h > 0) {
+    ht.add_rect(g.btn_x0, g.up_y0, g.btn_w, g.btn_h,
+                WidgetId::REMOTE_VOL_UP, kHitTap | kHitFocusSlot, 0, g.btn_pad);
+    ht.add_rect(g.btn_x0, g.down_y0, g.btn_w, g.btn_h,
+                WidgetId::REMOTE_VOL_DOWN, kHitTap | kHitFocusSlot, 0, g.btn_pad);
+  }
+}
+
 inline constexpr VolumeControlGeom compute_music_volume_geom(
     int w, int h, bool round, bool wearable, int ppi,
     int corner_r = -1, int view_scale_pct = 0, int is_stationary_override = -1) noexcept {

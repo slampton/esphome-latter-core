@@ -187,10 +187,22 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
       } else {
         plan.apply_power_policy = true;
         plan.sync_display_brightness = true;
-        if (std::string_view(effective_screensaver_style_cstr(p, rs, now_ms)) == "Photo Frame" &&
-            !area_ctx_state().screensaver_photo_url.empty()) {
+        const auto &ac = area_ctx_state();
+        const std::string_view eff_ss_style(effective_screensaver_style_cstr(p, rs, now_ms));
+        if (eff_ss_style == "Photo Frame" && !ac.screensaver_photo_url.empty()) {
           rs.music.screensaver_photo_failed = false;
           plan.fetch_screensaver_photo = true;
+        }
+        if (is_screensaver_camera_active(rs, p, ac, now_ms)) {
+          plan.sync_camera_stream = true;
+          if (screensaver_camera_uses_snapshots(rs, p, ac)) {
+            rs.cameras.loaded_snapshot_entity.clear();
+            rs.cameras.loaded_snapshot_is_grid = false;
+            plan.fetch_on_demand_camera = true;
+          }
+        } else {
+          plan.sync_camera_stream = true;
+          plan.release_camera_snapshot_art = true;
         }
         plan.mark_dirty_full = true;
         plan.schedule_disp = true;
@@ -204,6 +216,9 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
         if (std::string_view(pref_bedtime_display_cstr(p)) == "Screen Off") {
           plan.turn_screen_off = true;
         } else {
+          plan.apply_power_policy = true;
+          plan.sync_camera_stream = true;
+          plan.release_camera_snapshot_art = true;
           plan.sync_display_brightness = true;
           plan.mark_dirty_full = true;
           plan.schedule_disp = true;
@@ -241,11 +256,19 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
         } else {
           plan.apply_power_policy = true;
           plan.sync_display_brightness = true;
+          const auto &ac = area_ctx_state();
           if (rs.nav.display_power_state == 1 &&
               std::string_view(effective_screensaver_style_cstr(p, rs, now_ms)) == "Photo Frame" &&
-              !area_ctx_state().screensaver_photo_url.empty()) {
+              !ac.screensaver_photo_url.empty()) {
             rs.music.screensaver_photo_failed = false;
             plan.fetch_screensaver_photo = true;
+          } else if (is_screensaver_camera_active(rs, p, ac, now_ms)) {
+            plan.sync_camera_stream = true;
+            if (screensaver_camera_uses_snapshots(rs, p, ac)) {
+              rs.cameras.loaded_snapshot_entity.clear();
+              rs.cameras.loaded_snapshot_is_grid = false;
+              plan.fetch_on_demand_camera = true;
+            }
           }
         }
       }
@@ -273,8 +296,17 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
     }
   }
   if ((eff & kPrefEffectRedraw) && rs.nav.display_power_state != 2 && !rs.nav.is_hibernating) {
+    const auto &ac_r = area_ctx_state();
     if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
       plan.sync_camera_stream = true;
+    } else if (is_screensaver_camera_active(rs, p, ac_r, now_ms)) {
+      plan.apply_power_policy = true;
+      plan.sync_camera_stream = true;
+      if (screensaver_camera_uses_snapshots(rs, p, ac_r)) {
+        rs.cameras.loaded_snapshot_entity.clear();
+        rs.cameras.loaded_snapshot_is_grid = false;
+        plan.fetch_on_demand_camera = true;
+      }
     }
     if (eff & kPrefEffectWeatherSky) {
       plan.weather_sim_dirty = true;
@@ -323,7 +355,8 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
   }
   if (rs.nav.display_power_state == 0 || rs.nav.display_power_state == 1) {
     const float target_bri = resolve_effective_panel_brightness(
-        rs, prefs, b_target, photo_frame_art_active, now_ms);
+        rs, prefs, b_target, photo_frame_art_active, now_ms,
+        is_screensaver_camera_active(rs, prefs, ac, now_ms));
     if (!cur_panel_on || std::fabs(cur_panel_bri - target_bri) >= 0.005f) {
       plan.apply_call = true;
       plan.target_bri = target_bri;
@@ -385,9 +418,11 @@ DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms) {
   ab.camera_entity.clear();
   ab.loaded_camera_url.clear();
   rs.cameras.doorbell_live_popup_active = false;
-  if (!is_camera_view_active(rs)) {
+  if (!is_camera_view_active(rs) &&
+      !is_screensaver_camera_active(rs, persisted_prefs(), area_ctx_state(), now_ms)) {
     video_client().stop();
-  } else if (was_live_popup) {
+  } else if (was_live_popup ||
+             is_screensaver_camera_active(rs, persisted_prefs(), area_ctx_state(), now_ms)) {
     out.resync_camera_stream = true;
   }
   out.resume_music =

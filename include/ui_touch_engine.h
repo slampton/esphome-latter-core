@@ -918,6 +918,10 @@ class TouchGestureEngine {
   static int remote_key_for_widget_(uint16_t wid) noexcept;
   static void do_remote_send_key_(int key_idx, int target_slot, bool long_press = false,
                                   uint32_t now_override_ms = 0U);
+  static void do_remote_step_volume_(int dir, int act_slot, const UiTouchRuntime &rt,
+                                     uint32_t now_ms, bool from_render_frame = false);
+  static void do_remote_toggle_mute_(int act_slot, const UiTouchRuntime &rt,
+                                     uint32_t now_ms, bool from_popover);
 
   UiTouchRuntime rt_{};
   uint32_t last_touch_activity_ms_{0};

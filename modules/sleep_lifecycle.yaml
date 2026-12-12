@@ -99,6 +99,8 @@ script:
             latter_core::video_client().stop();
             latter_ui::release_art(id(camera_snapshot_art));
             rs.alert.loaded_camera_url = "";
+            rs.cameras.loaded_snapshot_entity.clear();
+            rs.cameras.loaded_snapshot_is_grid = false;
             if (plan.clear_non_photo_art) {
               id(release_screensaver_photo_art).execute();
             }
@@ -112,9 +114,24 @@ script:
             if (ss_style != "Photo Frame") {
               id(release_screensaver_photo_art).execute();
             }
+            if (!latter_core::is_screensaver_camera_active(rs, prefs, latter_core::area_ctx_state(), now_ss_ms)) {
+              latter_core::video_client().stop();
+              id(release_hidden_camera).execute();
+            }
             id(apply_power_policy).execute();
           }
           const auto &ac_ss = latter_core::area_ctx_state();
+          const bool ss_cam_active = latter_core::is_screensaver_camera_active(rs, prefs, ac_ss, now_ss_ms);
+          if (ss_cam_active) {
+            if (latter_core::screensaver_camera_uses_snapshots(rs, prefs, ac_ss)) {
+              latter_core::video_client().stop();
+              rs.cameras.loaded_snapshot_entity.clear();
+              rs.cameras.loaded_snapshot_is_grid = false;
+              id(fetch_on_demand_camera).execute();
+            } else {
+              id(sync_camera_stream).execute();
+            }
+          }
           const bool ss_has_art = latter_ui::has_screensaver_photo_frame_art(
               id(screensaver_photo_art).get_width() > 0, id(home_wallpaper_art).get_width() > 0,
               rs, ac_ss);
@@ -240,6 +257,9 @@ script:
           if (latter_core::is_camera_view_active(rs) ||
               (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
             id(sync_camera_stream).execute();
+          } else {
+            latter_core::video_client().stop();
+            id(release_hidden_camera).execute();
           }
 
   - id: prepare_hibernation_teardown

@@ -853,7 +853,7 @@ void test_wave2_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121102L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121201L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1308,7 +1308,7 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(remote_vol_caps() == (kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel));
     LATTER_CHECK(remote_caps() == kRemCapTextInput);
     LATTER_CHECK(remote_has_mic_slot() == (LATTER_HAS_MIC != 0));
-    LATTER_CHECK(remote_mode_bar_count() == ((LATTER_HAS_MIC != 0) ? 5 : 4));
+    LATTER_CHECK(remote_mode_bar_count() == ((LATTER_HAS_MIC != 0) ? 4 : 3));
 
     // Active remote dictation cancels automatically when capability drops
     start_remote_dictation(5050U);
@@ -1317,7 +1317,7 @@ void test_area_light_color_slots_and_rpc() {
     rem_ctx.now_ms = 5100U;
     proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(!remote_dictation_active() && !runtime_state().voice.intercom_turn);
-    LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 4);
+    LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 3);
     rem_st.remote_caps = kRemCapTextInput;
     proto_domain_reducer().reduce("remote_config", rem_ctx);
 

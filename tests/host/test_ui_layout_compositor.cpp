@@ -2138,9 +2138,9 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
   LATTER_CHECK(WidgetId::REMOTE_DPAD_OK == 235);
   LATTER_CHECK(WidgetId::REMOTE_VOL_DOWN == 240);
   LATTER_CHECK(WidgetId::REMOTE_VOL_UP == 241);
-  LATTER_CHECK(WidgetId::REMOTE_VOL_SLIDER == 242);
   LATTER_CHECK(WidgetId::REMOTE_VOL_MUTE == 243);
-  LATTER_CHECK(WidgetId::REMOTE_VOL_TARGET_HDR == 244);
+  LATTER_CHECK(WidgetId::REMOTE_MENU_BTN == 245);
+  LATTER_CHECK(WidgetId::REMOTE_VOL_BACKDROP == 246);
 
   // 2. DockSlideAnimator::snap(-2 default vs -1 no-capsule) and PageId::REMOTE anim retention.
   {
@@ -2409,11 +2409,11 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
 
         FrameHitTable ht{};
         const VolumeControlWidgetIds wids{
-            WidgetId::REMOTE_VOL_TARGET_HDR,
-            WidgetId::REMOTE_VOL_SLIDER,
-            WidgetId::REMOTE_VOL_UP,
-            WidgetId::REMOTE_VOL_DOWN,
-            WidgetId::REMOTE_VOL_MUTE,
+            WidgetId::MUSIC_SPEAKER_PICKER_BTN,
+            WidgetId::MUSIC_VOL_SLIDER,
+            WidgetId::MUSIC_VOL_UP_STEP,
+            WidgetId::MUSIC_VOL_DOWN_STEP,
+            WidgetId::MUSIC_VOL_MUTE_BTN,
         };
         register_volume_control_hits(ht, vg, wids);
 
@@ -2456,8 +2456,67 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
             }
           }
         }
-        LATTER_CHECK((ht.find_by_id(WidgetId::REMOTE_VOL_SLIDER) != nullptr) == has_sl);
-        LATTER_CHECK((ht.find_by_id(WidgetId::REMOTE_VOL_MUTE) != nullptr) == has_mt);
+        LATTER_CHECK((ht.find_by_id(WidgetId::MUSIC_VOL_SLIDER) != nullptr) == has_sl);
+        LATTER_CHECK((ht.find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr) == has_mt);
+      }
+    }
+
+    // 4b2. D-120 RemoteVolumePopoverGeom across all 9 geometries, bar counts (3 & 4), and cap combos.
+    for (int bar_cnt : {3, 4}) {
+      for (bool has_st : {true, false}) {
+        for (bool has_mt : {true, false}) {
+          if (!has_st && !has_mt) continue;
+          for (bool has_hdr : {true, false}) {
+            const RemoteVolumePopoverGeom pg = compute_remote_volume_popover_geom(
+                p.w, p.h, p.round, p.wearable, p.ppi, bar_cnt, has_st, has_mt, has_hdr,
+                p.corner_r, p.view_scale_pct, p.stationary ? 1 : 0);
+            LATTER_CHECK(pg.btn_w >= min_hit && pg.btn_h >= dense_hit);
+            if (!(p.w == 360 && p.h == 360)) {
+              LATTER_CHECK(pg.btn_h >= min_hit);
+            }
+            LATTER_CHECK(pg.pop_x0 >= 0 && pg.pop_x0 + pg.pop_w <= p.w);
+            LATTER_CHECK(pg.pop_y0 >= 0 && pg.pop_y0 + pg.pop_h <= pg.backdrop_y1);
+            LATTER_CHECK(pg.backdrop_y1 <= ly.app_dock_y - ly.dock_hit_r - 2);
+
+            const int c_in = std::min(6, std::min(pg.pop_w, pg.pop_h) / 4);
+            const int corners[4][2] = {
+                {pg.pop_x0 + c_in, pg.pop_y0 + c_in},
+                {pg.pop_x0 + pg.pop_w - 1 - c_in, pg.pop_y0 + c_in},
+                {pg.pop_x0 + c_in, pg.pop_y0 + pg.pop_h - 1 - c_in},
+                {pg.pop_x0 + pg.pop_w - 1 - c_in, pg.pop_y0 + pg.pop_h - 1 - c_in},
+            };
+            for (const auto &pt : corners) {
+              LATTER_CHECK(is_inside_bezel_for(pt[0], pt[1], p.w, p.h, p.round, p.wearable, 0, p.corner_r));
+            }
+
+            FrameHitTable pht{};
+            register_remote_volume_popover_hits(pht, pg);
+            int mb_xs[kMaxDockSlots] = {};
+            compute_mode_bar_slot_xs(bar_cnt, p.w, p.round, mb_xs,
+                                     p.h, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+            const int mb_pad = std::max(dp_px_for(8, ly.scale_milli), ly.dock_hit_r - ly.dock_r);
+            for (int s_i = 0; s_i < bar_cnt; ++s_i) {
+              pht.add_circle(mb_xs[s_i], ly.app_dock_y, ly.dock_r,
+                             static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + s_i),
+                             kHitTap | kHitFocusSlot | kHitFocusCircle,
+                             static_cast<int16_t>(s_i), mb_pad);
+            }
+            for (uint8_t i = 0; i < pht.count; ++i) {
+              const auto &a = pht.regions[i];
+              LATTER_CHECK(a.x0 >= 0 && a.y0 >= 0 && a.x1 < p.w && a.y1 < p.h);
+              for (uint8_t j = static_cast<uint8_t>(i + 1U); j < pht.count; ++j) {
+                const auto &b = pht.regions[j];
+                const bool xo = (a.x0 <= b.x1) && (b.x0 <= a.x1);
+                const bool yo = (a.y0 <= b.y1) && (b.y0 <= a.y1);
+                LATTER_CHECK(!(xo && yo));
+              }
+            }
+            LATTER_CHECK((pht.find_by_id(WidgetId::REMOTE_VOL_MUTE) != nullptr) == has_mt);
+            LATTER_CHECK((pht.find_by_id(WidgetId::REMOTE_VOL_UP) != nullptr) == has_st);
+            LATTER_CHECK((pht.find_by_id(WidgetId::REMOTE_VOL_DOWN) != nullptr) == has_st);
+            LATTER_CHECK(pht.find_by_id(WidgetId::REMOTE_VOL_BACKDROP) != nullptr);
+          }
+        }
       }
     }
 
@@ -2897,6 +2956,91 @@ void test_screensaver_and_clock_minute_rollover() {
       pf.ctx.now.minute = 57;
       populate_frame_context_state(pf.ctx);
       LATTER_CHECK(!prepare_frame_plan(pf.ctx, plan));  // minute rollover idle-skips when photo clock is off
+    }
+
+    // D-119: Camera View screensaver — active/snapshot policy, corner clock minute rollover,
+    // zero-camera fallback, and Bedtime override.
+    {
+      HostSurfaceFixture cv{};
+      auto &ac = area_ctx_state();
+      const std::string rec_sep(1, kProtocolRecordSep);
+      ac = AreaContextState{};
+      ac.cameras_summary = "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|";
+      ac.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
+      ac.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
+      ac.screensaver_cameras = "camera.back|camera.front,camera.back";
+      prefs = PersistedDevicePrefs{};
+      prefs.screensaver_style = static_cast<uint8_t>(ScreensaverStyle::CameraView);
+      prefs.screensaver_camera_layout = static_cast<uint8_t>(ScreensaverCameraLayout::Grid);
+      prefs.screensaver_camera_clock = true;
+      prefs.camera_stream_mode = 0U;  // Auto
+      rs.nav.display_power_state = 1;
+      rs.hw_usb_connected = true;
+
+      LATTER_CHECK(is_screensaver_camera_active(rs, prefs, ac, 300000U));
+      LATTER_CHECK(!screensaver_camera_uses_snapshots(rs, prefs, ac));
+      LATTER_CHECK(is_camera_stream_visible(rs, false, 300000U));
+
+      // Battery unplug forces snapshot cadence on portable devices (stationary stays live)
+      rs.hw_usb_connected = false;
+      LATTER_CHECK(screensaver_camera_uses_snapshots(rs, prefs, ac) == (LATTER_IS_STATIONARY == 0));
+      rs.hw_usb_connected = true;
+
+      // Explicit Snapshots mode uses snapshots even when docked
+      prefs.camera_stream_mode = 2U;
+      LATTER_CHECK(screensaver_camera_uses_snapshots(rs, prefs, ac));
+      prefs.camera_stream_mode = 0U;
+
+      // Bedtime Mode overrides Camera View and stops stream visibility
+      prefs.bedtime_active = true;
+      LATTER_CHECK(!is_screensaver_camera_active(rs, prefs, ac, 300000U));
+      LATTER_CHECK(!is_camera_stream_visible(rs, false, 300000U));
+      prefs.bedtime_active = false;
+
+      // Corner clock ON updates on minute rollover; corner clock OFF idle-skips minute rollover
+      cv.ctx.panel_is_on = true;
+      cv.ctx.now.year = 2026;
+      cv.ctx.now.month = 12;
+      cv.ctx.now.day_of_month = 12;
+      cv.ctx.now.day_of_week = 7;
+      cv.ctx.now.day_of_year = 346;
+      cv.ctx.now.hour = 14;
+      cv.ctx.now.minute = 10;
+      cv.ctx.now.second = 0;
+      cv.ctx.now.timestamp = 1797113400LL;
+      cv.ctx.now_ms = 300000U;
+      populate_frame_context_state(cv.ctx);
+      dirty_band() = DirtyBandTracker{};
+
+      FrameRenderPlan plan{};
+      LATTER_CHECK(prepare_frame_plan(cv.ctx, plan));
+      LATTER_CHECK(dirty_band().is_full());
+
+      cv.ctx.now_ms += 1000U;
+      cv.ctx.now.second = 1;
+      populate_frame_context_state(cv.ctx);
+      LATTER_CHECK(!prepare_frame_plan(cv.ctx, plan));
+
+      cv.ctx.now_ms += 59000U;
+      cv.ctx.now.minute = 11;
+      cv.ctx.now.second = 0;
+      populate_frame_context_state(cv.ctx);
+      LATTER_CHECK(prepare_frame_plan(cv.ctx, plan));
+      LATTER_CHECK(dirty_band().is_full());
+
+      prefs.screensaver_camera_clock = false;
+      populate_frame_context_state(cv.ctx);
+      LATTER_CHECK(prepare_frame_plan(cv.ctx, plan));  // state_changed hides clock once
+      cv.ctx.now_ms += 60000U;
+      cv.ctx.now.minute = 12;
+      populate_frame_context_state(cv.ctx);
+      LATTER_CHECK(!prepare_frame_plan(cv.ctx, plan));  // minute rollover idle-skips when clock is off
+
+      // Zero cameras falls back to Clock Face (is_screensaver_camera_active == false)
+      ac.cameras_summary.clear();
+      LATTER_CHECK(!is_screensaver_camera_active(rs, prefs, ac, cv.ctx.now_ms));
+      populate_frame_context_state(cv.ctx);
+      LATTER_CHECK(prepare_frame_plan(cv.ctx, plan));  // state_changed transitions to Clock Face
     }
 
     reset_runtime_state();

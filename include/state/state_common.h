@@ -133,14 +133,20 @@ enum class ScreensaverMode : uint8_t {
 enum class ScreensaverStyle : uint8_t {
   ClockFace          = 0,
   PhotoFrame         = 1,
-  Aurora             = 2,
-  Starfield          = 3,
-  DigitalRain        = 4,
-  Fireworks          = 5,
-  BioluminescentReef = 6,
-  OrbitalOrrery      = 7,
-  PrismSilk          = 8,
-  RainOnGlass        = 9,
+  CameraView         = 2,
+  Aurora             = 3,
+  Starfield          = 4,
+  DigitalRain        = 5,
+  Fireworks          = 6,
+  BioluminescentReef = 7,
+  OrbitalOrrery      = 8,
+  PrismSilk          = 9,
+  RainOnGlass        = 10,
+};
+
+enum class ScreensaverCameraLayout : uint8_t {
+  Grid   = 0,
+  Single = 1,
 };
 
 inline constexpr std::string_view kDayNightSkyWallpaperUrl = "latter://day_night_sky";
@@ -198,7 +204,7 @@ enum class ClockFaceStyle : uint8_t {
   HybridRing     = 2,
   Chronograph    = 3,
   PosterStack    = 4,
-  NixieGlow      = 5,
+  NixieTube      = 5,
   WordClock      = 6,
   LiveWeather    = 7,
 };

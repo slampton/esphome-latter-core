@@ -109,6 +109,9 @@ inline int match_screensaver_style_idx(std::string_view sv) noexcept {
   if (ascii_ieq(sv, "photo_frame") || ascii_ieq(sv, "photo")) {
     return find_pref_option_index(kPrefOptsScreensaverStyle, "Photo Frame");
   }
+  if (ascii_ieq(sv, "camera_view") || ascii_ieq(sv, "camera") || ascii_ieq(sv, "cameras")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "Camera View");
+  }
   if (ascii_ieq(sv, "digital_rain") || ascii_ieq(sv, "matrix")) {
     return find_pref_option_index(kPrefOptsScreensaverStyle, "Digital Rain");
   }
@@ -148,8 +151,8 @@ inline int match_clock_face_idx(std::string_view sv) noexcept {
   if (ascii_ieq(sv, "poster_stack") || ascii_ieq(sv, "poster")) {
     return find_pref_option_index(kPrefOptsClockFace, "Poster Stack");
   }
-  if (ascii_ieq(sv, "nixie_glow") || ascii_ieq(sv, "nixie")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Nixie Glow");
+  if (ascii_ieq(sv, "nixie_tube") || ascii_ieq(sv, "nixie")) {
+    return find_pref_option_index(kPrefOptsClockFace, "Nixie Tube");
   }
   if (ascii_ieq(sv, "word_clock") || ascii_ieq(sv, "words")) {
     return find_pref_option_index(kPrefOptsClockFace, "Word Clock");

@@ -469,5 +469,83 @@ inline std::string build_camera_snapshot_url(std::string_view base_snap_url,
   return out;
 }
 
+struct ScreensaverCameraSelection {
+  bool is_grid = false;
+  int count = 0;
+  std::string entity_ids[4]{};
+};
+
+inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
+    std::string_view cameras_summary,
+    std::string_view screensaver_cameras_wire,
+    uint8_t layout_idx) {
+  ScreensaverCameraSelection out{};
+  CameraRecord cams[MAX_CAMERA_SLOTS]{};
+  const int cam_cnt = parse_cameras_records(cameras_summary, cams, MAX_CAMERA_SLOTS);
+  if (cam_cnt <= 0) {
+    return out;
+  }
+
+  std::string_view single_spec{};
+  std::string_view grid_csv{};
+  const size_t bar = screensaver_cameras_wire.find('|');
+  if (bar == std::string_view::npos) {
+    single_spec = trim_ascii_ws(screensaver_cameras_wire);
+  } else {
+    single_spec = trim_ascii_ws(screensaver_cameras_wire.substr(0, bar));
+    grid_csv = trim_ascii_ws(screensaver_cameras_wire.substr(bar + 1U));
+  }
+
+  if (layout_idx == static_cast<uint8_t>(ScreensaverCameraLayout::Grid)) {
+    if (!grid_csv.empty()) {
+      size_t pos = 0U;
+      while (pos <= grid_csv.size() && out.count < 4) {
+        const size_t comma = grid_csv.find(',', pos);
+        const std::string_view seg = trim_ascii_ws(
+            (comma == std::string_view::npos) ? grid_csv.substr(pos)
+                                              : grid_csv.substr(pos, comma - pos));
+        if (!seg.empty() && find_camera_index_by_entity(cams, cam_cnt, seg) >= 0) {
+          bool dup = false;
+          for (int i = 0; i < out.count; ++i) {
+            if (out.entity_ids[i] == seg) {
+              dup = true;
+              break;
+            }
+          }
+          if (!dup) {
+            out.entity_ids[out.count++] = std::string(seg);
+          }
+        }
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1U;
+      }
+    }
+    if (out.count == 0) {
+      const int lim = std::min(4, cam_cnt);
+      for (int i = 0; i < lim; ++i) {
+        out.entity_ids[out.count++] = cams[i].entity_id;
+      }
+    }
+    out.is_grid = (out.count > 1);
+    return out;
+  }
+
+  // Single layout: explicit pick -> pinned camera -> first visible camera
+  int chosen = -1;
+  if (!single_spec.empty()) {
+    chosen = find_camera_index_by_entity(cams, cam_cnt, single_spec);
+  }
+  if (chosen < 0) {
+    chosen = find_pinned_camera_index(cams, cam_cnt);
+  }
+  if (chosen < 0) {
+    chosen = 0;
+  }
+  out.is_grid = false;
+  out.count = 1;
+  out.entity_ids[0] = cams[chosen].entity_id;
+  return out;
+}
+
 
 }  // namespace latter_core

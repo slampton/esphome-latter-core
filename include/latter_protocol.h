@@ -242,7 +242,8 @@ enum class AreaCtxField : size_t {
   SCREENSAVER_PHOTO_URL = 41,  // screensaver_photo_url (url)
   AREA_AMBIENT_LIGHT = 42,  // area_ambient_light (string)
   DOORBELL_REPLY_PHRASES = 43,  // doorbell_reply_phrases (records)
-  COUNT = 44
+  SCREENSAVER_CAMERAS = 44,  // screensaver_cameras (string)
+  COUNT = 45
 };
 
 // Domain: active_media
@@ -426,7 +427,9 @@ enum class DevicePrefsField : size_t {
   CLOCK_SHOW_WEATHER = 96,  // clock_show_weather (bool)
   CLOCK_SHOW_ALARM = 97,  // clock_show_alarm (bool)
   NAV_BAR_OVERFLOW = 98,  // nav_bar_overflow (string)
-  COUNT = 99
+  SCREENSAVER_CAMERA_LAYOUT = 99,  // screensaver_camera_layout (string)
+  SCREENSAVER_CAMERA_CLOCK = 100,  // screensaver_camera_clock (bool)
+  COUNT = 101
 };
 
 // Domain: shortcuts
@@ -485,7 +488,7 @@ inline constexpr std::string_view kPrefDefaultBatteryHibernateTimeout = "15 min"
 inline constexpr std::array<std::string_view, 3> kPrefOptsScreensaverMode = {{"Docked Only", "Always", "Never"}};
 inline constexpr uint8_t kPrefDefaultScreensaverModeIdx = 0U;
 inline constexpr std::string_view kPrefDefaultScreensaverMode = "Docked Only";
-inline constexpr std::array<std::string_view, 10> kPrefOptsScreensaverStyle = {{"Clock Face", "Photo Frame", "Aurora", "Starfield", "Digital Rain", "Fireworks", "Bioluminescent Reef", "Orbital Orrery", "Prism Silk", "Rain on Glass"}};
+inline constexpr std::array<std::string_view, 11> kPrefOptsScreensaverStyle = {{"Clock Face", "Photo Frame", "Camera View", "Aurora", "Starfield", "Digital Rain", "Fireworks", "Bioluminescent Reef", "Orbital Orrery", "Prism Silk", "Rain on Glass"}};
 inline constexpr uint8_t kPrefDefaultScreensaverStyleIdx = 0U;
 inline constexpr std::string_view kPrefDefaultScreensaverStyle = "Clock Face";
 inline constexpr std::array<std::string_view, 4> kPrefOptsAutoBrightnessMode = {{"Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"}};
@@ -524,7 +527,7 @@ inline constexpr std::string_view kPrefDefaultStartScreen = "Home";
 inline constexpr std::array<std::string_view, 7> kPrefOptsReturnToHomeTimeout = {{"15s", "30s", "1 min", "2 min", "5 min", "10 min", "Never"}};
 inline constexpr uint8_t kPrefDefaultReturnToHomeTimeoutIdx = 3U;
 inline constexpr std::string_view kPrefDefaultReturnToHomeTimeout = "2 min";
-inline constexpr std::array<std::string_view, 8> kPrefOptsClockFace = {{"Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"}};
+inline constexpr std::array<std::string_view, 8> kPrefOptsClockFace = {{"Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"}};
 inline constexpr uint8_t kPrefDefaultClockFaceIdx = 0U;
 inline constexpr std::string_view kPrefDefaultClockFace = "Minimal Digital";
 inline constexpr std::array<std::string_view, 2> kPrefOptsTimeFormat = {{"12-Hour (AM/PM)", "24-Hour"}};
@@ -690,7 +693,7 @@ inline constexpr int32_t kPrefDefaultWwCutoffAlexa = 247;  // [77..254, step 1]
 inline constexpr int32_t kPrefMinWwCutoffAlexa = 77;
 inline constexpr int32_t kPrefMaxWwCutoffAlexa = 254;
 inline constexpr int32_t kPrefStepWwCutoffAlexa = 1;
-inline constexpr std::array<std::string_view, 9> kPrefOptsScreensaverClockFace = {{"Match Clock Face", "Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"}};
+inline constexpr std::array<std::string_view, 9> kPrefOptsScreensaverClockFace = {{"Match Clock Face", "Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"}};
 inline constexpr uint8_t kPrefDefaultScreensaverClockFaceIdx = 0U;
 inline constexpr std::string_view kPrefDefaultScreensaverClockFace = "Match Clock Face";
 inline constexpr bool kPrefDefaultClockShowWeather = true;
@@ -698,6 +701,10 @@ inline constexpr bool kPrefDefaultClockShowAlarm = true;
 inline constexpr std::array<std::string_view, 2> kPrefOptsNavBarOverflow = {{"Scrollable", "More Menu"}};
 inline constexpr uint8_t kPrefDefaultNavBarOverflowIdx = 0U;
 inline constexpr std::string_view kPrefDefaultNavBarOverflow = "Scrollable";
+inline constexpr std::array<std::string_view, 2> kPrefOptsScreensaverCameraLayout = {{"Grid", "Single"}};
+inline constexpr uint8_t kPrefDefaultScreensaverCameraLayoutIdx = 0U;
+inline constexpr std::string_view kPrefDefaultScreensaverCameraLayout = "Grid";
+inline constexpr bool kPrefDefaultScreensaverCameraClock = false;
 
 struct PrefContractSpec {
   DevicePrefsField field;
@@ -715,7 +722,7 @@ struct PrefContractSpec {
   int32_t step;
 };
 
-inline constexpr std::array<PrefContractSpec, 89> kPrefContractSpecs = {{
+inline constexpr std::array<PrefContractSpec, 91> kPrefContractSpecs = {{
     {DevicePrefsField::WAKE_WORD_MODE, "wake_word_mode", PrefContractDomain::SELECT, PrefContractCap::MIC, std::span<const std::string_view>{kPrefOptsWakeWordMode}, kPrefDefaultWakeWordMode, false, 0, kPrefDefaultWakeWordModeIdx, false, 0, 0, 0},
     {DevicePrefsField::TAP_TO_WAKE, "tap_to_wake", PrefContractDomain::SELECT, PrefContractCap::TOUCH, std::span<const std::string_view>{kPrefOptsTapToWake}, kPrefDefaultTapToWake, false, 2, kPrefDefaultTapToWakeIdx, false, 0, 0, 0},
     {DevicePrefsField::PICKUP_TO_WAKE, "pickup_to_wake", PrefContractDomain::SELECT, PrefContractCap::DISPLAY_IMU, std::span<const std::string_view>{kPrefOptsPickupToWake}, kPrefDefaultPickupToWake, false, 1, kPrefDefaultPickupToWakeIdx, false, 0, 0, 0},
@@ -805,6 +812,8 @@ inline constexpr std::array<PrefContractSpec, 89> kPrefContractSpecs = {{
     {DevicePrefsField::CLOCK_SHOW_WEATHER, "clock_show_weather", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultClockShowWeather, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::CLOCK_SHOW_ALARM, "clock_show_alarm", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultClockShowAlarm, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::NAV_BAR_OVERFLOW, "nav_bar_overflow", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsNavBarOverflow}, kPrefDefaultNavBarOverflow, false, 0, kPrefDefaultNavBarOverflowIdx, false, 0, 0, 0},
+    {DevicePrefsField::SCREENSAVER_CAMERA_LAYOUT, "screensaver_camera_layout", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsScreensaverCameraLayout}, kPrefDefaultScreensaverCameraLayout, false, 0, kPrefDefaultScreensaverCameraLayoutIdx, false, 0, 0, 0},
+    {DevicePrefsField::SCREENSAVER_CAMERA_CLOCK, "screensaver_camera_clock", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "0", kPrefDefaultScreensaverCameraClock, 0, 0U, false, 0, 0, 0},
 }};
 
 inline constexpr const PrefContractSpec *find_pref_contract(std::string_view key) noexcept {

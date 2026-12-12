@@ -1375,9 +1375,9 @@ LATTER_CF_NOINLINE void render_face_poster_stack(Rgb565Surface &it, const UiFram
 }
 
 // ==============================================================================
-// FACE 5: Nixie Glow (True physical vacuum-tube cathodes, honeycomb mesh & floating sockets)
+// FACE 5: Nixie Tube (True physical vacuum-tube cathodes, honeycomb mesh & floating sockets)
 // ==============================================================================
-LATTER_CF_NOINLINE void render_face_nixie_glow(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_CF_NOINLINE void render_face_nixie_tube(Rgb565Surface &it, const UiFrameContext &ctx,
                             ClockRenderMode mode, int ox, int oy,
                             const ClockComplicationData &comp) {
   frame_base(it, ctx.col_bg);
@@ -1718,7 +1718,7 @@ bool clock_face_needs_live_anim(uint8_t face_idx,
       const bool has_motion = evaluate_sky_has_motion(sim_opt, ws.condition, ws.sun_state, now_ms);
       return weather_sky_motion_stepping(motion_power || in_screensaver, now_ms, latest_in, has_motion);
     }
-    case ClockFaceStyle::NixieGlow:
+    case ClockFaceStyle::NixieTube:
       return is_nixie_animating(now_ms);
     case ClockFaceStyle::MinimalDigital:
     case ClockFaceStyle::PosterStack:
@@ -1758,8 +1758,8 @@ void render_clock_face(Rgb565Surface &it, const UiFrameContext &ctx,
     case ClockFaceStyle::PosterStack:
       render_face_poster_stack(it, ctx, mode, ox, oy, comp);
       break;
-    case ClockFaceStyle::NixieGlow:
-      render_face_nixie_glow(it, ctx, mode, ox, oy, comp);
+    case ClockFaceStyle::NixieTube:
+      render_face_nixie_tube(it, ctx, mode, ox, oy, comp);
       break;
     case ClockFaceStyle::WordClock:
       render_face_word_clock(it, ctx, mode, ox, oy, comp);

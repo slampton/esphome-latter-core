@@ -79,17 +79,31 @@ esphome:
               if (s.nav.display_power_state == 0) {
                 latter_core::display_lifecycle().note_activity(millis());
               }
-              // Re-evaluate screensaver eligibility on USB unplug (honors Always vs Docked Only vs Bedtime).
-              if (!vbus && s.nav.display_power_state == 1) {
+              // Re-evaluate screensaver eligibility on USB plug/unplug (honors Always vs Docked Only vs Bedtime,
+              // and transitions Camera View screensaver cleanly between live MJPEG and 5 s battery snapshots).
+              if (s.nav.display_power_state == 1) {
                 const auto &p_usb = latter_core::persisted_prefs();
+                const auto &ac_usb = latter_core::area_ctx_state();
                 const uint32_t now_usb_ms = millis();
-                const auto usb_plan = latter_core::plan_standby_transition(
-                    latter_core::StandbyTrigger::UsbUnplug, LATTER_IS_STATIONARY != 0, false,
-                    p_usb.screensaver_mode, p_usb.bedtime_active,
-                    latter_core::pref_bedtime_display_cstr(p_usb),
-                    latter_core::effective_screensaver_style_cstr(p_usb, s, now_usb_ms));
-                if (usb_plan.outcome == latter_core::StandbyOutcome::TurnScreenOff) {
-                  id(turn_screen_off).execute();
+                bool turned_off = false;
+                if (!vbus) {
+                  const auto usb_plan = latter_core::plan_standby_transition(
+                      latter_core::StandbyTrigger::UsbUnplug, LATTER_IS_STATIONARY != 0, false,
+                      p_usb.screensaver_mode, p_usb.bedtime_active,
+                      latter_core::pref_bedtime_display_cstr(p_usb),
+                      latter_core::effective_screensaver_style_cstr(p_usb, s, now_usb_ms));
+                  if (usb_plan.outcome == latter_core::StandbyOutcome::TurnScreenOff) {
+                    id(turn_screen_off).execute();
+                    turned_off = true;
+                  }
+                }
+                if (!turned_off && latter_core::is_screensaver_camera_active(s, p_usb, ac_usb, now_usb_ms)) {
+                  if (!vbus) {
+                    id(sync_camera_stream).execute();
+                    id(fetch_on_demand_camera).execute();
+                  } else if (!latter_core::screensaver_camera_uses_snapshots(s, p_usb, ac_usb)) {
+                    id(sync_camera_stream).execute();
+                  }
                 }
               } else if (s.nav.display_power_state == 2) {
                 if (!vbus) {

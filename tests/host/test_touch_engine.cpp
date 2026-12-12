@@ -1987,10 +1987,11 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   drain_rpc(4070U);
   LATTER_CHECK(box.frames.size() == 1U);
 
-  // 4. D-108 Q4 slot mapping: 4 core tabs [Back(0), Home(1), Power/Devices(2), Volume(3)] (+ optional Mic(4));
-  //    Menu lives inside DEVICES as REMOTE_MENU_BTN; DEVICES & VOLUME exit via < Back without TV-Back RPC.
-  const int pwr_slot_idx = 2;
-  const int vol_slot_idx = 3;
+  // 4. D-120 simplified 3/4-slot non-scrolling bar: [Back(0), Home(1), Volume(2)] (or [Back(0), Home(1), Mic(2), Volume(3)] with Mic);
+  //    bottom REMOTE_SLOT_PILL is the single entry point to DEVICES (no mode-bar Power slot, no long-press on pill);
+  //    Menu lives inside DEVICES as REMOTE_MENU_BTN; DEVICES exits via < Back without TV-Back RPC.
+  const int vol_slot_idx = remote_vol_slot_index(rs);
+  LATTER_CHECK(remote_mode_bar_count(rs) == 3 && vol_slot_idx == 2);
 
   auto find_mode_slot = [&](int g_idx) -> const HitRegion * {
     const auto &ht = frame_hits();
@@ -2006,21 +2007,26 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   };
 
   render_remote(5000U);
-  // Power long-press (480ms) on Power/Devices slot toggles active device power without leaving DPAD
-  const HitRegion *pwr_hit = find_mode_slot(pwr_slot_idx);
-  LATTER_CHECK(pwr_hit != nullptr);
+  // Long-pressing bottom-right Speaker (480ms) on DPAD toggles Mute directly without opening popover
+  const HitRegion *vol_hit = find_mode_slot(vol_slot_idx);
+  LATTER_CHECK(vol_hit != nullptr && ((vol_hit->flags & kHitLongPress) != 0U));
   box.frames.clear();
-  eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 6000U);
+  eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), 6000U);
   eng.tick(6490U);
   drain_rpc(6500U);
   eng.on_touch_up(6520U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
   LATTER_CHECK(box.frames.size() == 1U);
-  LATTER_CHECK(box.frames[0].find("\"toggle\"") != std::string::npos);
-  LATTER_CHECK(rs.remote.action_feedback == "Power: Apple TV");
+  LATTER_CHECK(box.frames[0].find("\"action\":\"volume_mute\"") != std::string::npos);
+  LATTER_CHECK(remote_vol_muted());
+  LATTER_CHECK(rs.remote.action_feedback == "Muted");
+  set_remote_local_mute(false, 6600U);
 
-  // Short-tap Power/Devices -> DEVICES; REMOTE_MENU_BTN emits "menu"; < Back closes locally without TV Back
-  eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 7000U);
+  // Tapping bottom REMOTE_SLOT_PILL -> DEVICES; REMOTE_MENU_BTN emits "menu"; < Back closes locally without TV Back
+  render_remote(6900U);
+  const HitRegion *bot_pill = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_PILL);
+  LATTER_CHECK(bot_pill != nullptr && ((bot_pill->flags & kHitLongPress) == 0U));
+  eng.on_touch_down(bot_pill->cx(), bot_pill->cy(), 7000U);
   eng.on_touch_up(7040U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
   render_remote(7100U);
@@ -2047,9 +2053,9 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   // REMOTE_SEC_PWR toggles other device & stays; REMOTE_SLOT_CARD switches active slot & returns to DPAD;
   // REMOTE_PRIMARY_PWR always toggles the currently active slot (act_slot).
   render_remote(7900U);
-  pwr_hit = find_mode_slot(pwr_slot_idx);
-  LATTER_CHECK(pwr_hit != nullptr);
-  eng.on_touch_down(pwr_hit->cx(), pwr_hit->cy(), 8000U);
+  bot_pill = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_PILL);
+  LATTER_CHECK(bot_pill != nullptr);
+  eng.on_touch_down(bot_pill->cx(), bot_pill->cy(), 8000U);
   eng.on_touch_up(8040U);
   render_remote(8100U);
   const HitRegion *sec_pwr_0 = frame_hits().find_by_id(WidgetId::REMOTE_SEC_PWR + 0);
@@ -2075,7 +2081,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
 
   // Reopen DEVICES via bottom REMOTE_SLOT_PILL and verify REMOTE_PRIMARY_PWR targets active slot 1 (1-based slot 2)
   render_remote(8600U);
-  const HitRegion *bot_pill = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_PILL);
+  bot_pill = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_PILL);
   LATTER_CHECK(bot_pill != nullptr);
   eng.on_touch_down(bot_pill->cx(), bot_pill->cy(), 8700U);
   eng.on_touch_up(8740U);
@@ -2092,76 +2098,86 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   LATTER_CHECK(box.frames[0].find("\"slot\":\"2\"") != std::string::npos);
   rs.nav.remote_subpage = RemoteSubpage::DPAD;
 
-  // 5. VOLUME subpage: 120ms slider drag throttle + release flush + step/mute/target-hdr + 5000ms auto-return
+  // 5. D-120 Anchored Volume HUD Popover: open/toggle, 0ms touch-down + 320/140ms hold-repeat +/-,
+  //    mute, click-away backdrop dismiss, 1-tap live mode bar dismiss+fire, 5000ms auto-return, caps==0 toast.
   render_remote(9000U);
-  const HitRegion *vol_hit = find_mode_slot(vol_slot_idx);
+  vol_hit = find_mode_slot(vol_slot_idx);
   LATTER_CHECK(vol_hit != nullptr);
   eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), 9100U);
   eng.on_touch_up(9140U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
   render_remote(9200U);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) == nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::REMOTE_DPAD_OK) == nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::REMOTE_VOL_BACKDROP) != nullptr);
 
-  const HitRegion *slider = frame_hits().find_by_id(WidgetId::REMOTE_VOL_SLIDER);
-  LATTER_CHECK(slider != nullptr);
+  // 5a. Press-and-hold Vol+ fires immediately on touch-down (0ms), then repeats at 320ms and +140ms
+  const HitRegion *vup_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_UP);
+  const HitRegion *vdn_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_DOWN);
+  LATTER_CHECK(vup_hit != nullptr && vdn_hit != nullptr);
+  set_remote_local_volume(50, 9210U);
   box.frames.clear();
-  eng.on_touch_down(slider->cx(), slider->cy(), 9300U);
-  eng.on_touch_move(slider->cx(), slider->y0 + 2, 9350U);   // throttled (<120ms)
-  eng.on_touch_move(slider->cx(), slider->y0 + 1, 9430U);   // >=120ms emits intermediate set_volume
-  drain_rpc(9440U);
+  eng.on_touch_down(vup_hit->cx(), vup_hit->cy(), 9300U);
+  drain_rpc(9305U);
   LATTER_CHECK(box.frames.size() == 1U);
-  eng.on_touch_move(slider->cx(), slider->y0, 9460U);       // throttled (<120ms)
-  eng.on_touch_up(9470U);                                   // unconditional release flush
-  drain_rpc(9480U);
-  LATTER_CHECK(box.frames.size() == 2U);
-  LATTER_CHECK(box.frames.back().find("\"volume_set\"") != std::string::npos);
-  LATTER_CHECK(remote_target_vol_pct() == 100);
+  LATTER_CHECK(box.frames[0].find("\"volume_set\"") != std::string::npos);
+  LATTER_CHECK(touch_gesture().repeat_armed && touch_gesture().pressed_wid == WidgetId::REMOTE_VOL_UP);
+  const int vol_after_down = remote_target_vol_pct();
+  LATTER_CHECK(vol_after_down > 50);
 
-  // 5b. now_ms == 0U drag throttle starts at exact 0U (119U throttled, 120U fires)
-  // Simulate 32-bit millis() wraparound after prior wake at 0xFFFFF000U
-  last_screen_wake_ms() = 0xFFFFF000U;
-  box.frames.clear();
-  eng.on_touch_down(slider->cx(), slider->cy(), 0U);
-  eng.on_touch_move(slider->cx(), slider->y0 + 3, 119U);
-  drain_rpc(119U);
-  LATTER_CHECK(box.frames.empty());
-  eng.on_touch_move(slider->cx(), slider->y0 + 2, 120U);
-  drain_rpc(120U);
+  eng.tick(9619U);  // < 320ms: no repeat yet
+  drain_rpc(9619U);
   LATTER_CHECK(box.frames.size() == 1U);
-  eng.on_touch_up(130U);
-  drain_rpc(140U);
+  eng.tick(9620U);  // == 320ms: first repeat
+  drain_rpc(9625U);
   LATTER_CHECK(box.frames.size() == 2U);
+  LATTER_CHECK(remote_target_vol_pct() > vol_after_down);
+  eng.tick(9760U);  // +140ms: second repeat
+  drain_rpc(9765U);
+  LATTER_CHECK(box.frames.size() == 3U);
+  eng.on_touch_up(9780U);
+  LATTER_CHECK(!touch_gesture().repeat_armed && touch_gesture().pressed_wid == WidgetId::NONE);
+
+  // 5b. Tap Vol- fires step down immediately on touch-down (no double fire on release)
+  const int vol_before_dn = remote_target_vol_pct();
+  box.frames.clear();
+  eng.on_touch_down(vdn_hit->cx(), vdn_hit->cy(), 9900U);
+  drain_rpc(9905U);
+  LATTER_CHECK(box.frames.size() == 1U && remote_target_vol_pct() < vol_before_dn);
+  eng.on_touch_up(9940U);
+  drain_rpc(9950U);
+  LATTER_CHECK(box.frames.size() == 1U);
 
   // 5c. DPAD top & bottom rim touch-down fire UP/DOWN and are never stolen by bottom REMOTE_SLOT_PILL
   rs.nav.remote_subpage = RemoteSubpage::DPAD;
-  render_remote(200U);
+  render_remote(10000U);
   box.frames.clear();
-  eng.on_touch_down(dp.cx, dp.cy - (dp.r_out + dp.outer_pad), 300U);
-  drain_rpc(310U);
+  eng.on_touch_down(dp.cx, dp.cy - (dp.r_out + dp.outer_pad), 10100U);
+  drain_rpc(10110U);
   LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::REMOTE_DPAD_UP);
   LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"up\"") != std::string::npos);
-  eng.on_touch_up(330U);
+  eng.on_touch_up(10130U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
 
   box.frames.clear();
-  eng.on_touch_down(dp.cx, dp.cy + (dp.r_out + dp.outer_pad), 500U);
-  drain_rpc(510U);
+  eng.on_touch_down(dp.cx, dp.cy + (dp.r_out + dp.outer_pad), 10300U);
+  drain_rpc(10310U);
   LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::REMOTE_DPAD_DOWN);
   LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"down\"") != std::string::npos);
-  eng.on_touch_up(530U);
+  eng.on_touch_up(10330U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
 
-  // Restore VOLUME subpage and pre-wrap wake/activity timestamps before mute & auto-return checks
-  last_screen_wake_ms() = 0U;
+  // 5d. Popover Mute button + 5000ms inactivity auto-dismiss
   rs.nav.remote_subpage = RemoteSubpage::VOLUME;
-  rs.remote.vol_subpage_enter_ms = 9470U;
-  render_remote(9500U);
+  rs.remote.vol_subpage_enter_ms = 10500U;
+  render_remote(10510U);
 
   const HitRegion *mute_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_MUTE);
   LATTER_CHECK(mute_hit != nullptr);
   box.frames.clear();
-  eng.on_touch_down(mute_hit->cx(), mute_hit->cy(), 9700U);
-  eng.on_touch_up(9730U);
-  drain_rpc(9740U);
+  eng.on_touch_down(mute_hit->cx(), mute_hit->cy(), 10700U);
+  eng.on_touch_up(10730U);
+  drain_rpc(10740U);
   LATTER_CHECK(box.frames.size() == 1U &&
                box.frames[0].find("\"action\":\"volume_mute\"") != std::string::npos &&
                box.frames[0].find("\"command\":\"mute\"") == std::string::npos);
@@ -2172,51 +2188,91 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   eng.tick(enter_t + 5000U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
 
-  // Re-open VOLUME and tap REMOTE_VOL_TARGET_HDR -> jumps to DEVICES
+  // 5e. Click-away on dimmed backdrop dismisses popover WITHOUT firing D-pad underneath
   render_remote(enter_t + 5100U);
   vol_hit = find_mode_slot(vol_slot_idx);
   LATTER_CHECK(vol_hit != nullptr);
-  eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), enter_t + 5300U);
-  eng.on_touch_up(enter_t + 5340U);
+  eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), enter_t + 5200U);
+  eng.on_touch_up(enter_t + 5230U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
-  render_remote(enter_t + 5400U);
-  const HitRegion *hdr_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_TARGET_HDR);
-  LATTER_CHECK(hdr_hit != nullptr);
-  eng.on_touch_down(hdr_hit->cx(), hdr_hit->cy(), enter_t + 5600U);
-  eng.on_touch_up(enter_t + 5640U);
-  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DEVICES);
+  render_remote(enter_t + 5250U);
+  const HitRegion *bd_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_BACKDROP);
+  LATTER_CHECK(bd_hit != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(bd_hit->cx(), bd_hit->cy(), enter_t + 5300U);
+  eng.on_touch_up(enter_t + 5330U);
+  drain_rpc(enter_t + 5340U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(box.frames.empty());
 
-  // 5d. D-108 Q4: DEVICES & VOLUME are < Back drilldown subpages (!can_go_home); DPAD is root (can_go_home)
+  // 5f. Live mode bar while Volume HUD open: Speaker toggles closed; Home dismisses AND sends Home in 1 tap
+  render_remote(enter_t + 5400U);
+  vol_hit = find_mode_slot(vol_slot_idx);
+  LATTER_CHECK(vol_hit != nullptr);
+  eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), enter_t + 5450U);
+  eng.on_touch_up(enter_t + 5480U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  render_remote(enter_t + 5500U);
+  vol_hit = find_mode_slot(vol_slot_idx);
+  LATTER_CHECK(vol_hit != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), enter_t + 5700U);
+  eng.on_touch_up(enter_t + 5730U);
+  drain_rpc(enter_t + 5740U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(box.frames.empty());
+
+  render_remote(enter_t + 5950U);
+  vol_hit = find_mode_slot(vol_slot_idx);
+  eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), enter_t + 6000U);
+  eng.on_touch_up(enter_t + 6030U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
+  render_remote(enter_t + 6050U);
+  const HitRegion *home_slot = find_mode_slot(1);
+  LATTER_CHECK(home_slot != nullptr);
+  box.frames.clear();
+  eng.on_touch_down(home_slot->cx(), home_slot->cy(), enter_t + 6100U);
+  eng.on_touch_up(enter_t + 6130U);
+  drain_rpc(enter_t + 6140U);
+  LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+  LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"home\"") != std::string::npos);
+
+  // 5g. Unconfigured volume target (vol_caps == 0) stays on DPAD with "No volume control" toast
+  {
+    const uint16_t saved_caps = rs.remote.vol_caps;
+    rs.remote.vol_caps = 0U;
+    render_remote(enter_t + 6300U);
+    vol_hit = find_mode_slot(vol_slot_idx);
+    LATTER_CHECK(vol_hit != nullptr);
+    eng.on_touch_down(vol_hit->cx(), vol_hit->cy(), enter_t + 6350U);
+    eng.on_touch_up(enter_t + 6380U);
+    LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
+    LATTER_CHECK(rs.remote.action_feedback == "No volume control");
+    rs.remote.vol_caps = saved_caps;
+  }
+
+  // 5h. DEVICES & VOLUME subpage guard (!can_go_home) and hardware "back" local dismiss to DPAD
   {
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
     LATTER_CHECK(can_go_home(rs));
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
     LATTER_CHECK(!can_go_home(rs));
-    render_remote(enter_t + 5700U);
+    render_remote(enter_t + 6500U);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
 
     rs.nav.remote_subpage = RemoteSubpage::VOLUME;
-    rs.remote.vol_subpage_enter_ms = enter_t + 5800U;
+    rs.remote.vol_subpage_enter_ms = enter_t + 6510U;
     LATTER_CHECK(!can_go_home(rs));
-    render_remote(enter_t + 5810U);
-    const HitRegion *vol_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
-    LATTER_CHECK(vol_back != nullptr);
-    eng.on_touch_down(vol_back->cx(), vol_back->cy(), enter_t + 5830U);
-    eng.on_touch_up(enter_t + 5860U);
-    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
-
-    // Hardware "back" from DEVICES/VOLUME steps back to DPAD locally before going Home
-    rs.nav.gui_page = PageId::REMOTE;
-    rs.nav.remote_subpage = RemoteSubpage::VOLUME;
-    eng.on_input_event("back", 0, enter_t + 5920U);
+    eng.on_input_event("back", 0, enter_t + 6520U);
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
-    eng.on_input_event("back", 0, enter_t + 5940U);
+    eng.on_input_event("back", 0, enter_t + 6540U);
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
   }
 
-  // 6. Dynamic 5th Mic mode-bar slot (kRemCapTextInput & LATTER_HAS_MIC), dictation start/cancel, VA preemption
+  // 6. Dynamic 4th Mic mode-bar slot [Back(0), Home(1), Mic(2), Volume(3)] (zero scrolling on all panels),
+  //    dictation start/cancel, VA preemption
   {
     static std::vector<UiHostCmd> s_rem_cmds;
     s_rem_cmds.clear();
@@ -2226,26 +2282,23 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
     rs.remote.remote_caps = 0U;
-    LATTER_CHECK(remote_mode_bar_count(rs) == 4);
+    LATTER_CHECK(remote_mode_bar_count(rs) == 3);
+    LATTER_CHECK(remote_vol_slot_index(rs) == 2);
     LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::REMOTE, false));
     LATTER_CHECK(should_va_takeover_preempt(true, true, false, PageId::REMOTE, false));
 
     rs.remote.remote_caps = kRemCapTextInput;
     LATTER_CHECK(remote_has_mic_slot(rs) == (LATTER_HAS_MIC != 0));
-    LATTER_CHECK(remote_mode_bar_count(rs) == ((LATTER_HAS_MIC != 0) ? 5 : 4));
+    LATTER_CHECK(remote_mode_bar_count(rs) == ((LATTER_HAS_MIC != 0) ? 4 : 3));
+    LATTER_CHECK(remote_vol_slot_index(rs) == ((LATTER_HAS_MIC != 0) ? 3 : 2));
 
 #if LATTER_HAS_MIC
-    render_remote(enter_t + 6000U);
-    int page_guard = 0;
-    while (find_mode_slot(4) == nullptr && page_guard++ < 4) {
-      const HitRegion *mb_r = frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT);
-      LATTER_CHECK(mb_r != nullptr);
-      eng.on_touch_down(mb_r->cx(), mb_r->cy(), enter_t + 6100U + static_cast<uint32_t>(page_guard) * 100U);
-      eng.on_touch_up(enter_t + 6130U + static_cast<uint32_t>(page_guard) * 100U);
-      render_remote(enter_t + 6150U + static_cast<uint32_t>(page_guard) * 100U);
-    }
-    const HitRegion *mic_hit = find_mode_slot(4);
+    render_remote(enter_t + 6700U);
+    // Zero mode-bar scrolling: Mic (slot 2) and Volume (slot 3) are immediately visible
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT) == nullptr);
+    const HitRegion *mic_hit = find_mode_slot(2);
     LATTER_CHECK(mic_hit != nullptr);
+    LATTER_CHECK(find_mode_slot(3) != nullptr);
 
     // Tapping Mic starts remote dictation on DPAD and emits START_REMOTE_DICTATION
     s_rem_cmds.clear();
@@ -2260,7 +2313,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
 
     // Re-tapping Mic cancels dictation locally (no RPC) and emits ABORT_VOICE_ASSISTANT
     render_remote(enter_t + 7100U);
-    mic_hit = find_mode_slot(4);
+    mic_hit = find_mode_slot(2);
     LATTER_CHECK(mic_hit != nullptr);
     s_rem_cmds.clear();
     box.frames.clear();
@@ -2278,14 +2331,6 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     eng.on_touch_up(enter_t + 7540U);
     LATTER_CHECK(rs.remote.dictation_active);
     render_remote(enter_t + 7600U);
-    int back_guard = 0;
-    while (find_mode_slot(0) == nullptr && back_guard++ < 4) {
-      const HitRegion *mb_l = frame_hits().find_by_id(WidgetId::MODE_BAR_LEFT);
-      LATTER_CHECK(mb_l != nullptr);
-      eng.on_touch_down(mb_l->cx(), mb_l->cy(), enter_t + 7620U + static_cast<uint32_t>(back_guard) * 40U);
-      eng.on_touch_up(enter_t + 7640U + static_cast<uint32_t>(back_guard) * 40U);
-      render_remote(enter_t + 7650U + static_cast<uint32_t>(back_guard) * 40U);
-    }
     const HitRegion *back_cancel = find_mode_slot(0);
     LATTER_CHECK(back_cancel != nullptr);
     box.frames.clear();
