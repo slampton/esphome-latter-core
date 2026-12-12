@@ -1,26 +1,26 @@
-# Latter Protocol v3 Device Contract
+# Latter Protocol v1 Device Contract
 
-> **Auto-Generated Reference**: Generated from [`protocol/latter_v3.json`](protocol/latter_v3.json) by [`tools/gen_protocol.py`](tools/gen_protocol.py). Do not edit by hand.
+> **Auto-Generated Reference**: Generated from [`protocol/latter_v1.json`](protocol/latter_v1.json) by [`tools/gen_protocol.py`](tools/gen_protocol.py). Do not edit by hand.
 
 ## 1. Overview & Transport Framing
 
-- **Contract Version**: `3`
+- **Contract Version**: `1`
 - **Field Separator**: `0x1F` (`\x1f`, ASCII Unit Separator `␟`)
 - **Record Separator**: `0x1E` (`\x1e`, ASCII Record Separator `␞`) with pipe (`|`) subfields inside record lists
 - **Absent Values**: A field with no value is the empty string, never a placeholder (none, NONE, None, unknown, unavailable, Idle, Unassigned) or a made-up number. A state field carries only the values its description lists.
-- **Inbound Channel (`HA -> Device`)**: Home Assistant pushes each domain's `payload` (`v3␟<epoch>␟<rev>␟...`) directly via the bound ESPHome Native API action `esphome.<node>_latter_push_v3` (`domain`, `payload`) resolved by `esphome_device_id`.
+- **Inbound Channel (`HA -> Device`)**: Home Assistant pushes each domain's `payload` (`v1␟<epoch>␟<rev>␟...`) directly via the bound ESPHome Native API action `esphome.<node>_latter_push_v1` (`domain`, `payload`) resolved by `esphome_device_id`.
 - **Outbound Channel (`Device -> HA`)**: Devices emit bound RPC frames (`<boot_hex>:<seq>:<part>/<total>|<json>`) on their hidden transport `text_sensor` (`latter_rpc_outbox`), eliminating `allow_service_calls` and `target_device` spoofing.
 - **Revision Guard & Version Tolerance**:
   - `epoch` (`u32`, non-zero): Generated randomly when the Home Assistant coordinator starts. If `in_epoch != cur_epoch`, the device accepts the frame unconditionally and updates `cur_epoch` and `cur_rev`.
   - `rev` (`u32`, `>= 1`): Monotonic per-domain revision counter bumped only when that domain's body fields change. Frames with `rev == 0` are rejected; within the same `epoch`, frames with `in_rev <= cur_rev` are ignored.
   - Parsers accept any frame with `n >= kProtocolMinRequiredFields` (`3`), defaulting missing trailing fields to `""` and logging a warning on field-count mismatch.
-  - On ESPHome API reconnect (`on_client_connected` from Home Assistant), the device calls `latter_core::reset_all_v3_rev_guards()` and sends `device_hello`.
+  - On ESPHome API reconnect (`on_client_connected` from Home Assistant), the device calls `latter_core::reset_all_proto_rev_guards()` and sends `device_hello`.
 
 ### Header Fields (All Domains)
 
 | Index | Field | C++ Enum | Type | Description |
 | :---: | :--- | :--- | :---: | :--- |
-| `0` | `version` | `HEADER_VERSION` | `string` | Protocol version literal ('v3') |
+| `0` | `version` | `HEADER_VERSION` | `string` | Protocol version literal ('v1') |
 | `1` | `epoch` | `HEADER_EPOCH` | `u32` | Coordinator session epoch (non-zero random u31; resets rev guards on change) |
 | `2` | `rev` | `HEADER_REV` | `u32` | Per-domain monotonic revision counter (>= 1; bumped only when domain body changes) |
 
@@ -51,7 +51,7 @@ Active Area state, climate/security/cover summaries, camera/intercom directories
 | `5` | `site_id` | `AreaCtxField::SITE_ID` | `string` | Active Site ID |
 | `6` | `ble_closest_proxy` | `AreaCtxField::BLE_CLOSEST_PROXY` | `string` | Friendly name of closest Bluetooth proxy |
 | `7` | `wallpaper_url` | `AreaCtxField::WALLPAPER_URL` | `url` | Signed HTTP URL for active wallpaper, or "latter://day_night_sky" to select the native Day & Night Sky wallpaper |
-| `8` | `available_domains` | `AreaCtxField::AVAILABLE_DOMAINS` | `csv` | Comma-separated enabled Area categories with >= 1 entity in the active Area, in configured order (scene, light, cover, fan, switch, climate, media, all); empty when no categories have entities |
+| `8` | `available_domains` | `AreaCtxField::AVAILABLE_DOMAINS` | `csv` | Comma-separated enabled Area categories with >= 1 entity in the active Area, in configured order (pinned, scene, light, cover, fan, switch, climate, media); empty when no categories have entities |
 | `9` | `area_temp` | `AreaCtxField::AREA_TEMP` | `string` | Formatted Area temperature |
 | `10` | `area_humidity` | `AreaCtxField::AREA_HUMIDITY` | `string` | Formatted Area relative humidity |
 | `11` | `lights_on` | `AreaCtxField::LIGHTS_ON` | `u16` | Count of active lights in Area |
@@ -217,7 +217,7 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `47` | `home_clock_tap_action` | `DevicePrefsField::HOME_CLOCK_TAP_ACTION` | `string` | Action when tapping the time readout on the Home Screen (Time App|Clock Face|None) |
 | `48` | `show_utc_clock` | `DevicePrefsField::SHOW_UTC_CLOCK` | `bool` | 1 = show a dedicated UTC World Clock card on the Time App Clock tab, else 0 |
 | `49` | `world_clocks` | `DevicePrefsField::WORLD_CLOCKS` | `string` | Semicolon-delimited custom-labeled World Clock entries (up to 4, '<label>|<iana>;...') shown on the Time App Clock tab |
-| `50` | `alarms_summary` | `DevicePrefsField::ALARMS_SUMMARY` | `string` | Semicolon-delimited 3-slot device alarm schedule ('HH:MM|enabled|recurrence;...') |
+| `50` | `alarms_summary` | `DevicePrefsField::ALARMS_SUMMARY` | `string` | Semicolon-delimited 0..6-slot device alarm schedule ('HH:MM|enabled|recurrence;...') |
 | `51` | `local_clock_label` | `DevicePrefsField::LOCAL_CLOCK_LABEL` | `string` | Optional user-defined label shown above local time on the Time App Clock tab (up to 32 chars) |
 | `52` | `tools_items` | `DevicePrefsField::TOOLS_ITEMS` | `csv` | Comma-separated enabled and ordered Tools launcher items (stopwatch,level,flashlight,calculator,dice,coin_flip) |
 | `53` | `games_items` | `DevicePrefsField::GAMES_ITEMS` | `csv` | Comma-separated enabled and ordered Games launcher items (blocks,snake,drop_four,marbles,archery,bricks,chomp) |
@@ -284,8 +284,8 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 
 | Action | Variables | Description |
 | :--- | :--- | :--- |
-| `latter_ping` | *(none)* | No-op discovery marker action announcing Latter Protocol v3 compatibility and hardware manifest |
-| `latter_push_v3` | `domain: string`, `payload: string` | Push a revision-guarded Protocol v3 domain payload directly to the bound Device over the ESPHome Native API |
+| `latter_ping` | *(none)* | No-op discovery marker action announcing Latter Protocol v1 compatibility and hardware manifest |
+| `latter_push_v1` | `domain: string`, `payload: string` | Push a revision-guarded Protocol v1 domain payload directly to the bound Device over the ESPHome Native API |
 | `latter_set_beacon_uuid` | `uuid: string` | Provision the System's random 128-bit BLE iBeacon UUID into NVS and restart advertising if active |
 | `latter_factory_reset` | *(none)* | Reset to defaults: erases every saved setting (the whole NVS partition, including the Wi-Fi driver's cached network data and RF calibration) and reboots. Compiled-in Wi-Fi credentials and the API key are kept, so the device rejoins Home Assistant unchanged |
 | `latter_device_command` | `command: string` | Execute a typed Device lifecycle, display, telemetry, security, remote navigation, or volatile showcase command (restart|find_my|activate_screensaver|deactivate_screensaver|wake_screen|screen_off|set_screen_bri:<1..100>|set_profiler_on|set_profiler_off|request_telemetry|set_pin_key:<key_id>:<hex_key>|settings_unlock:<ok|denied|locked|no_pin>|trigger_va|dismiss_ringing|cancel_timer|reset_stopwatch|nav:<route>|nav_silent:<route>|showcase:<on[:sec]|off|va:<stage>[:profile]|screensaver:<style>|weather:<cond>|clock:<style>|theme:<preset|#RRGGBB>|brightness:<0..100>|timer:<sec|off>|stopwatch:<start|stop|reset>|roll|find_my:<on|off>|alarm:<on|off>|reel[:sec]>) |

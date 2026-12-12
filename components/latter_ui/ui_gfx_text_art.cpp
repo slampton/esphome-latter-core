@@ -927,9 +927,29 @@ struct ArtScaleScratch {
   uint32_t b_pair[4][2][32];
 };
 
+ArtScaleScratch *&art_scale_scratch_slot() noexcept {
+  static ArtScaleScratch *s_ptr = nullptr;
+  return s_ptr;
+}
+
+void art_scale_scratch_drop() noexcept {
+  ArtScaleScratch *&s_ptr = art_scale_scratch_slot();
+  if (s_ptr != nullptr) {
+    ui_psram_free(s_ptr);
+    s_ptr = nullptr;
+  }
+}
+
+struct ArtScalePsramEvictorRegistrar {
+  ArtScalePsramEvictorRegistrar() noexcept {
+    register_psram_cache_evictor(&art_scale_scratch_drop, true);
+  }
+};
+const ArtScalePsramEvictorRegistrar kArtScalePsramEvictorRegistrar{};
+
 // Retryable allocation — never permanently latches nullptr on transient OOM.
 ArtScaleScratch *art_scale_scratch_ptr() {
-  static ArtScaleScratch *s_ptr = nullptr;
+  ArtScaleScratch *&s_ptr = art_scale_scratch_slot();
   if (s_ptr == nullptr) {
     s_ptr = static_cast<ArtScaleScratch *>(ui_psram_calloc(1, sizeof(ArtScaleScratch)));
   }

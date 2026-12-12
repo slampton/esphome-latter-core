@@ -10,6 +10,32 @@ using namespace latter_ui::va_detail;
 
 namespace {
 
+struct BloomAuraLuts {
+  uint32_t r88[256];
+  uint32_t g88[256];
+  uint32_t b88[256];
+};
+
+BloomAuraLuts *&bloom_aura_luts_slot() noexcept {
+  static BloomAuraLuts *s_luts = nullptr;
+  return s_luts;
+}
+
+void va_bloom_cache_drop() noexcept {
+  BloomAuraLuts *&luts = bloom_aura_luts_slot();
+  if (luts != nullptr) {
+    ui_psram_free(luts);
+    luts = nullptr;
+  }
+}
+
+struct VaBloomPsramEvictorRegistrar {
+  VaBloomPsramEvictorRegistrar() noexcept {
+    register_psram_cache_evictor(&va_bloom_cache_drop, true);
+  }
+};
+const VaBloomPsramEvictorRegistrar kVaBloomPsramEvictorRegistrar{};
+
 // ==============================================================================
 // Profile 2: "Reticle" (Kinetic HUD · Balanced Glow Speaking Red)
 // ==============================================================================
@@ -491,47 +517,56 @@ void render_va_bloom(Rgb565Surface &it, const VaRenderCtx &vc) {
   const float v_outer = voice_at_radius(t, 0.44f);
   const float breath = fast_sin(t * 2.4f);
 
-  // 1. Subsurface Deep Wine-Garnet Velvet Aura (256-entry pre-mapped radial LUT, zero per-pixel float/map)
+  // 1. Subsurface Deep Wine-Garnet Velvet Aura (256-entry pre-mapped radial LUT in PSRAM, zero per-pixel float/map)
   {
-    const int aura_r = static_cast<int>(min_dim * (0.34f + 0.06f * vc.smooth_vad + 0.05f * vc.smooth_speak * v_outer));
-    const float gain = 0.85f + 0.35f * vc.smooth_vad + 0.35f * vc.smooth_speak;
-    const UiColor base_a = scale_color(c_aura, gain);
-    uint32_t aura_r88[256], aura_g88[256], aura_b88[256];
-    for (int i = 0; i < 256; ++i) {
-      const float om = 1.0f - static_cast<float>(i) * (1.0f / 255.0f);
-      const float fall = om * om;
-      uint32_t mr = static_cast<uint32_t>(static_cast<float>(base_a.r) * fall * 256.0f);
-      uint32_t mg = static_cast<uint32_t>(static_cast<float>(base_a.g) * fall * 256.0f);
-      uint32_t mb = static_cast<uint32_t>(static_cast<float>(base_a.b) * fall * 256.0f);
-      map_panel_color_q88(mr, mg, mb);
-      aura_r88[i] = mr;
-      aura_g88[i] = mg;
-      aura_b88[i] = mb;
+    BloomAuraLuts *luts = bloom_aura_luts_slot();
+    if (luts == nullptr) {
+      luts = static_cast<BloomAuraLuts *>(ui_psram_calloc(1U, sizeof(BloomAuraLuts)));
+      bloom_aura_luts_slot() = luts;
     }
-    const int y0 = std::max(clip_y0(), cy - aura_r);
-    const int y1 = std::min(clip_y1(), cy + aura_r);
-    const uint32_t r2_max = static_cast<uint32_t>(std::max(1, aura_r * aura_r));
-    const uint64_t inv_r2_q16 = (255ULL << 16) / static_cast<uint64_t>(r2_max);
-    uint16_t *const fb = active_frame_buf16();
-    for (int py = y0; py <= y1; ++py) {
-      const int dy = py - cy;
-      const int hw = chord_half_span_int(aura_r, dy);
-      const int x0 = std::max(0, cx - hw);
-      const int x1 = std::min(SCREEN_W - 1, cx + hw);
-      const uint32_t dy2 = static_cast<uint32_t>(dy * dy);
-      const uint8_t *const b_row = kBayer4[py & 3];
-      uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
-      for (int px = x0; px <= x1; ++px) {
-        const int dx = px - cx;
-        const uint32_t d2 = static_cast<uint32_t>(dx * dx) + dy2;
-        if (d2 >= r2_max) continue;
-        const uint32_t idx = std::min<uint32_t>(255U, static_cast<uint32_t>((static_cast<uint64_t>(d2) * inv_r2_q16) >> 16));
-        if (row != nullptr) {
-          row[px] = encode_hw_rgb565_raw(dither_rgb565_fast(aura_r88[idx], aura_g88[idx], aura_b88[idx], b_row[px & 3]));
-        } else {
-          fast_pixel(it, px, py, UiColor{static_cast<uint8_t>(aura_r88[idx] >> 8),
-                                         static_cast<uint8_t>(aura_g88[idx] >> 8),
-                                         static_cast<uint8_t>(aura_b88[idx] >> 8)});
+    if (luts != nullptr) {
+      const int aura_r = static_cast<int>(min_dim * (0.34f + 0.06f * vc.smooth_vad + 0.05f * vc.smooth_speak * v_outer));
+      const float gain = 0.85f + 0.35f * vc.smooth_vad + 0.35f * vc.smooth_speak;
+      const UiColor base_a = scale_color(c_aura, gain);
+      uint32_t *const aura_r88 = luts->r88;
+      uint32_t *const aura_g88 = luts->g88;
+      uint32_t *const aura_b88 = luts->b88;
+      for (int i = 0; i < 256; ++i) {
+        const float om = 1.0f - static_cast<float>(i) * (1.0f / 255.0f);
+        const float fall = om * om;
+        uint32_t mr = static_cast<uint32_t>(static_cast<float>(base_a.r) * fall * 256.0f);
+        uint32_t mg = static_cast<uint32_t>(static_cast<float>(base_a.g) * fall * 256.0f);
+        uint32_t mb = static_cast<uint32_t>(static_cast<float>(base_a.b) * fall * 256.0f);
+        map_panel_color_q88(mr, mg, mb);
+        aura_r88[i] = mr;
+        aura_g88[i] = mg;
+        aura_b88[i] = mb;
+      }
+      const int y0 = std::max(clip_y0(), cy - aura_r);
+      const int y1 = std::min(clip_y1(), cy + aura_r);
+      const uint32_t r2_max = static_cast<uint32_t>(std::max(1, aura_r * aura_r));
+      const uint64_t inv_r2_q16 = (255ULL << 16) / static_cast<uint64_t>(r2_max);
+      uint16_t *const fb = active_frame_buf16();
+      for (int py = y0; py <= y1; ++py) {
+        const int dy = py - cy;
+        const int hw = chord_half_span_int(aura_r, dy);
+        const int x0 = std::max(0, cx - hw);
+        const int x1 = std::min(SCREEN_W - 1, cx + hw);
+        const uint32_t dy2 = static_cast<uint32_t>(dy * dy);
+        const uint8_t *const b_row = kBayer4[py & 3];
+        uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
+        for (int px = x0; px <= x1; ++px) {
+          const int dx = px - cx;
+          const uint32_t d2 = static_cast<uint32_t>(dx * dx) + dy2;
+          if (d2 >= r2_max) continue;
+          const uint32_t idx = std::min<uint32_t>(255U, static_cast<uint32_t>((static_cast<uint64_t>(d2) * inv_r2_q16) >> 16));
+          if (row != nullptr) {
+            row[px] = encode_hw_rgb565_raw(dither_rgb565_fast(aura_r88[idx], aura_g88[idx], aura_b88[idx], b_row[px & 3]));
+          } else {
+            fast_pixel(it, px, py, UiColor{static_cast<uint8_t>(aura_r88[idx] >> 8),
+                                           static_cast<uint8_t>(aura_g88[idx] >> 8),
+                                           static_cast<uint8_t>(aura_b88[idx] >> 8)});
+          }
         }
       }
     }

@@ -1,0 +1,502 @@
+#include "test_harness.h"
+#include "../../components/latter_ui/overlay_va_internal.h"
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace latter_test {
+
+namespace {
+
+inline void write_le16(uint8_t *p, uint16_t v) noexcept {
+  p[0] = static_cast<uint8_t>(v & 0xFFU);
+  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFU);
+}
+
+inline void write_le32(uint8_t *p, uint32_t v) noexcept {
+  p[0] = static_cast<uint8_t>(v & 0xFFU);
+  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFU);
+  p[2] = static_cast<uint8_t>((v >> 16) & 0xFFU);
+  p[3] = static_cast<uint8_t>((v >> 24) & 0xFFU);
+}
+
+struct XorShift32 {
+  uint32_t s{0x5EED1234U};
+  uint32_t next() noexcept {
+    uint32_t x = s;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s = x;
+    return x;
+  }
+};
+
+std::vector<uint8_t> make_synthetic_lpk2(uint16_t cw, uint16_t ch, uint8_t lc, uint8_t flags,
+                                         uint32_t rle_uncomp_len,
+                                         const std::vector<uint8_t> &payload) {
+  std::vector<uint8_t> buf(10U + 64U * 2U + 4U + static_cast<size_t>(lc) * 14U + payload.size(), 0U);
+  buf[0] = 'L';
+  buf[1] = 'P';
+  buf[2] = 'K';
+  buf[3] = '2';
+  write_le16(&buf[4], cw);
+  write_le16(&buf[6], ch);
+  buf[8] = lc;
+  buf[9] = flags;
+  for (int i = 0; i < 64; ++i) {
+    write_le16(&buf[10U + static_cast<size_t>(i) * 2U], static_cast<uint16_t>(0x0841U * (i + 1)));
+  }
+  write_le32(&buf[138U], rle_uncomp_len);
+  const size_t table_off = 142U;
+  for (uint8_t i = 0U; i < lc; ++i) {
+    uint8_t *lp = &buf[table_off + static_cast<size_t>(i) * 14U];
+    write_le16(lp + 0, 0U);
+    write_le16(lp + 2, 0U);
+    write_le16(lp + 4, cw);
+    write_le16(lp + 6, ch);
+    lp[8] = 0U;
+    lp[9] = 0U;
+    const uint32_t chunk = (i == 0U) ? rle_uncomp_len : 0U;
+    write_le32(lp + 10, chunk);
+  }
+  const size_t pay_off = table_off + static_cast<size_t>(lc) * 14U;
+  if (!payload.empty()) {
+    std::memcpy(&buf[pay_off], payload.data(), payload.size());
+  }
+  return buf;
+}
+
+void test_lpk2_malformed_and_truncated_streams() {
+  using namespace latter_ui;
+  using namespace latter_ui::va_detail;
+
+  const uint8_t *const jazzy = va_jazzy_lpk2_data();
+  const size_t jazzy_sz = va_jazzy_lpk2_size();
+  LATTER_CHECK(jazzy != nullptr && jazzy_sz > 160U);
+  LATTER_CHECK(validate_and_decode_lpk2_pack(jazzy, jazzy_sz, true));
+
+  // 1. Null / tiny / truncated lengths across every header boundary.
+  LATTER_CHECK(!validate_and_decode_lpk2_pack(nullptr, 256U, false));
+  LATTER_CHECK(!validate_and_decode_lpk2_pack(jazzy, 0U, false));
+  for (size_t len = 1U; len < 142U; ++len) {
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(jazzy, len, false));
+  }
+  for (size_t len = 142U; len < jazzy_sz; len += 17U) {
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(jazzy, len, false));
+  }
+
+  // 2. Bad magic, zero/oversized dims, invalid layer_count, truncated layer table.
+  {
+    std::vector<uint8_t> mut(jazzy, jazzy + jazzy_sz);
+    mut[3] = '1';
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(mut.data(), mut.size(), false));
+    mut[3] = '2';
+
+    // cw == 0, ch == 0, cw > 384, ch > 384
+    write_le16(&mut[4], 0U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(mut.data(), mut.size(), false));
+    write_le16(&mut[4], 385U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(mut.data(), mut.size(), false));
+    write_le16(&mut[4], 240U);
+    write_le16(&mut[6], 0U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(mut.data(), mut.size(), false));
+    write_le16(&mut[6], 385U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(mut.data(), mut.size(), false));
+    write_le16(&mut[6], 240U);
+
+    // lc == 0 and lc > kMaxLpk2Layers (16)
+    mut[8] = 0U;
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(mut.data(), mut.size(), false));
+    mut[8] = 17U;
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(mut.data(), mut.size(), false));
+    mut[8] = 255U;
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(mut.data(), mut.size(), false));
+  }
+
+  // 3. Layer bounds & rle_len overflow/mismatch checks.
+  {
+    auto p = make_synthetic_lpk2(16U, 16U, 2U, 0U, 4U, {0x01U, 0x01U, 0x01U, 0x01U});
+    // Zero-size layer
+    write_le16(&p[142U + 4U], 0U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p.data(), p.size(), false));
+    write_le16(&p[142U + 4U], 16U);
+
+    // x0 + w > cw
+    write_le16(&p[142U + 0U], 1U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p.data(), p.size(), false));
+    write_le16(&p[142U + 0U], 0U);
+
+    // y0 + h > ch
+    write_le16(&p[142U + 2U], 1U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p.data(), p.size(), false));
+    write_le16(&p[142U + 2U], 0U);
+
+    // uint32 overflow across layer rle_len sums
+    write_le32(&p[138U], 0x100U);
+    write_le32(&p[142U + 10U], 0xFFFFFFF0U);
+    write_le32(&p[142U + 14U + 10U], 0x20U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p.data(), p.size(), false));
+
+    // rle_uncomp_len == 0 and > 256 KB
+    write_le32(&p[138U], 0U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p.data(), p.size(), false));
+    write_le32(&p[138U], 256U * 1024U + 1U);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p.data(), p.size(), false));
+  }
+
+  // 4. LZSS (kPackFlagLzss = 4U) bad backreference & truncation tests.
+  {
+    constexpr uint8_t kLzssFlag = 1U << 2;
+    // dist = 1 > wr (0) on first token
+    const std::vector<uint8_t> lzss_dist0{0x01U, 0x00U, 0x00U};
+    auto p0 = make_synthetic_lpk2(4U, 4U, 1U, kLzssFlag, 4U, lzss_dist0);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p0.data(), p0.size(), false));
+
+    // dist > wr after 1 literal (wr=1, backreference asks for dist=16)
+    const std::vector<uint8_t> lzss_dist_oob{0x02U, 0x41U, 0xF0U, 0x00U};
+    auto p1 = make_synthetic_lpk2(4U, 4U, 1U, kLzssFlag, 4U, lzss_dist_oob);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p1.data(), p1.size(), false));
+
+    // Truncated 16-bit backreference pair (bit 1 = 1, only 1 byte follows)
+    const std::vector<uint8_t> lzss_trunc{0x02U, 0x41U, 0x00U};
+    auto p2 = make_synthetic_lpk2(4U, 4U, 1U, kLzssFlag, 4U, lzss_trunc);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p2.data(), p2.size(), false));
+
+    // Truncated literal after flag byte
+    const std::vector<uint8_t> lzss_lit_trunc{0x00U};
+    auto p3 = make_synthetic_lpk2(4U, 4U, 1U, kLzssFlag, 4U, lzss_lit_trunc);
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p3.data(), p3.size(), false));
+
+    // Valid LZSS (1 literal 0x41 + backreference dist=1, len=3 -> "AAAA", expected_len=4)
+    const std::vector<uint8_t> lzss_ok{0x02U, 0x41U, 0x00U, 0x00U};
+    auto p_ok = make_synthetic_lpk2(4U, 4U, 1U, kLzssFlag, 4U, lzss_ok);
+    LATTER_CHECK(validate_and_decode_lpk2_pack(p_ok.data(), p_ok.size(), false));
+  }
+
+  // 5. RLE6 malformed payload checks (missing ext byte, truncated stream, clamped overflow).
+  {
+    // 1x4 layer (4 pixels): code=3 (0xC0) without ext byte -> fail
+    auto p_ext = make_synthetic_lpk2(2U, 2U, 1U, 0U, 1U, {0xC1U});
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p_ext.data(), p_ext.size(), true));
+
+    // 2x2 layer expecting 4 pixels, stream only gives 2 pixels -> fail
+    auto p_short = make_synthetic_lpk2(2U, 2U, 1U, 0U, 1U, {0x41U});  // code=1 -> run=2
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(p_short.data(), p_short.size(), true));
+
+    // 2x2 layer, single long run exceeding 4 pixels (code=3, ext=20 -> run=24) -> cleanly clamps to 4 px
+    auto p_over = make_synthetic_lpk2(2U, 2U, 1U, 0U, 2U, {0xC2U, 20U});
+    LATTER_CHECK(validate_and_decode_lpk2_pack(p_over.data(), p_over.size(), true));
+  }
+
+  // 6. Cache poisoning check: failed load after valid Jazzy load must never corrupt next Jazzy reload.
+  {
+    LATTER_CHECK(validate_and_decode_lpk2_pack(jazzy, jazzy_sz, true));
+    std::vector<uint8_t> bad_lzss(jazzy, jazzy + jazzy_sz);
+    // Corrupt inside compressed payload near end
+    bad_lzss[jazzy_sz - 12U] ^= 0xFFU;
+    bad_lzss[jazzy_sz - 11U] = 0x00U;
+    // Truncate by 1 byte so LZSS/length cannot accidentally validate
+    LATTER_CHECK(!validate_and_decode_lpk2_pack(bad_lzss.data(), 180U, false));
+    LATTER_CHECK(validate_and_decode_lpk2_pack(jazzy, jazzy_sz, true));
+  }
+}
+
+void test_lpk2_prng_fuzz_1500_cases() {
+  using namespace latter_ui;
+  using namespace latter_ui::va_detail;
+
+  const uint8_t *const jazzy = va_jazzy_lpk2_data();
+  const size_t jazzy_sz = va_jazzy_lpk2_size();
+  HostSurfaceFixture fix{};
+  VaRenderCtx vc{};
+  vc.cx = SCREEN_CX;
+  vc.cy = SCREEN_CY;
+  vc.now_ms = 64000U;
+  vc.va_t = 1.5f;
+  vc.va_scale = 1.0f;
+  vc.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+
+  XorShift32 rng{};
+  std::vector<uint8_t> fuzz_buf;
+  uint32_t valid_count = 0U;
+  uint32_t invalid_count = 0U;
+
+  for (int iter = 0; iter < 1500; ++iter) {
+    fuzz_buf.assign(jazzy, jazzy + jazzy_sz);
+    const uint32_t mode = rng.next() % 5U;
+    if (mode == 0U) {
+      // Random truncation including header & mid-stream cuts
+      const size_t cut = static_cast<size_t>(rng.next() % static_cast<uint32_t>(jazzy_sz));
+      fuzz_buf.resize(cut);
+    } else if (mode == 1U) {
+      // Corrupt header bytes [0..142]
+      const int n = 1 + static_cast<int>(rng.next() % 4U);
+      for (int k = 0; k < n; ++k) {
+        fuzz_buf[rng.next() % 142U] = static_cast<uint8_t>(rng.next() & 0xFFU);
+      }
+    } else if (mode == 2U) {
+      // Corrupt layer table [142 .. 142 + 9*14]
+      const size_t start = 142U;
+      const size_t span = std::min<size_t>(9U * 14U, fuzz_buf.size() - start);
+      const int n = 1 + static_cast<int>(rng.next() % 6U);
+      for (int k = 0; k < n; ++k) {
+        fuzz_buf[start + (rng.next() % span)] ^= static_cast<uint8_t>(1U + (rng.next() % 255U));
+      }
+    } else if (mode == 3U) {
+      // Corrupt compressed LZSS / RLE payload
+      const size_t pay = 142U + 9U * 14U;
+      const size_t span = (fuzz_buf.size() > pay) ? (fuzz_buf.size() - pay) : 1U;
+      const int n = 1 + static_cast<int>(rng.next() % 12U);
+      for (int k = 0; k < n; ++k) {
+        fuzz_buf[pay + (rng.next() % span)] ^= static_cast<uint8_t>(rng.next() & 0xFFU);
+      }
+    } else {
+      // Random unaligned buffer with fuzz garbage appended or zero-byte header mutations
+      const size_t rand_len = rng.next() % 600U;
+      fuzz_buf.resize(rand_len);
+      for (size_t i = 0; i < rand_len; ++i) {
+        fuzz_buf[i] = static_cast<uint8_t>(rng.next() & 0xFFU);
+      }
+    }
+
+    const bool ok = validate_and_decode_lpk2_pack(fuzz_buf.data(), fuzz_buf.size(), true);
+    if (ok) ++valid_count;
+    else ++invalid_count;
+
+    if ((iter % 25) == 0) {
+      fix.fill(0U);
+      render_va_character_pack(fix.surf, vc, fuzz_buf.data(), fuzz_buf.size());
+    }
+  }
+  LATTER_CHECK(invalid_count >= 750U && (valid_count + invalid_count) == 1500U);
+
+  // Verify clean recovery with real Jazzy asset after 1,500 fuzz iterations.
+  fix.fill(0U);
+  vc.gap_reset = true;
+  render_va_jazzy(fix.surf, vc);
+  size_t nz = 0U;
+  for (uint16_t px : fix.pixels) {
+    if (px != 0U) ++nz;
+  }
+  LATTER_CHECK(nz > 64U);
+}
+
+void test_psram_eviction_and_backdrop_luma_cache() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  dirty_band() = DirtyBandTracker{};
+  (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 5), true);
+  frame_base_begin();
+
+  // Exercise VA Bloom, Rim Aura, and Jazzy caches, then run tiered & full eviction.
+  for (const char *prof : {"Bloom", "Rim Aura", "Jazzy"}) {
+    fix.fill(0U);
+    SystemTakeoverState st{};
+    st.cx = SCREEN_CX;
+    st.cy = SCREEN_CY;
+    st.now_ms = 70000U;
+    st.va_active = true;
+    st.va_status_text = "Listening...";
+    st.va_visual_profile_opt = prof;
+    st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+    st.col_white = UiColor{255, 255, 255};
+    st.col_solaris_gold = UiColor{255, 220, 30};
+    render_voice_assistant_overlay(fix.surf, st);
+  }
+  evict_heavy_psram_caches();
+  evict_registered_psram_caches();
+
+  // Re-render Bloom & Rim Aura cleanly after total PSRAM eviction.
+  for (const char *prof : {"Bloom", "Rim Aura"}) {
+    fix.fill(0U);
+    SystemTakeoverState st{};
+    st.cx = SCREEN_CX;
+    st.cy = SCREEN_CY;
+    st.now_ms = 71000U;
+    st.va_active = true;
+    st.va_status_text = "Responding...";
+    st.va_tts_received = true;
+    st.va_visual_profile_opt = prof;
+    st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+    st.col_white = UiColor{255, 255, 255};
+    st.col_solaris_gold = UiColor{255, 220, 30};
+    render_voice_assistant_overlay(fix.surf, st);
+    size_t nz = 0U;
+    for (uint16_t px : fix.pixels) {
+      if (px != 0U) ++nz;
+    }
+    LATTER_CHECK(nz > 32U);
+  }
+
+  // Verify 8-strip backdrop_strip_luma_at caching & invalidation.
+  fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
+  reset_clip_y_band();
+  backdrop_active() = true;
+  const uint16_t dark_hw = encode_hw_rgb565(UiColor{16, 18, 22});
+  const uint16_t bright_hw = encode_hw_rgb565(UiColor{220, 230, 240});
+  const int mid_y = SCREEN_H / 2;
+  for (int y = 0; y < SCREEN_H; ++y) {
+    const uint16_t c = (y < mid_y) ? dark_hw : bright_hw;
+    std::fill_n(fix.pixels.data() + static_cast<size_t>(y) * SCREEN_W, SCREEN_W, c);
+  }
+  invalidate_backdrop_strip_luma_cache();
+  const uint8_t top_lum = backdrop_strip_luma_at(10);
+  const uint8_t bot_lum = backdrop_strip_luma_at(SCREEN_H - 12);
+  LATTER_CHECK(top_lum < 45U && bot_lum > 180U);
+
+  // Overwrite top strip pixels with bright color WITHOUT invalidating -> cached value stays low.
+  std::fill_n(fix.pixels.data(), static_cast<size_t>(mid_y) * SCREEN_W, bright_hw);
+  LATTER_CHECK(backdrop_strip_luma_at(10) == top_lum);
+
+  // After invalidating, top strip refreshes to bright luminance.
+  invalidate_backdrop_strip_luma_cache();
+  LATTER_CHECK(backdrop_strip_luma_at(10) > 180U);
+  backdrop_active() = false;
+  evict_registered_psram_caches();
+}
+
+}  // namespace
+
+void run_lpk2_fuzz_tests() {
+  test_lpk2_malformed_and_truncated_streams();
+  test_lpk2_prng_fuzz_1500_cases();
+  test_psram_eviction_and_backdrop_luma_cache();
+}
+
+}  // namespace latter_test
+
+#ifdef LATTER_PPA_STANDALONE_MAIN
+int main() {
+  using namespace latter_ui;
+  using namespace latter_core;
+  using namespace latter_test;
+
+  latter_test::run_lpk2_fuzz_tests();
+
+  ppa_host_mock_reset();
+  const PpaHostMockStats s0 = ppa_host_mock_stats();
+  LATTER_CHECK(s0.active);
+
+  // Allocate aligned PSRAM-style framebuffer on host so P4 PPA alignment checks pass.
+  const size_t fb_px = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
+  auto *fb = static_cast<uint16_t *>(ui_psram_aligned_calloc(fb_px, sizeof(uint16_t)));
+  LATTER_CHECK(fb != nullptr);
+  Rgb565Surface surf = bind_host_surface(fb, SCREEN_W, SCREEN_H, 1);
+  reset_clip_y_band();
+
+  // 1. Test ppa_srm_scale_rgb565 across DIRECT_ALIGNED (odd y0 full-width), OFFSET_FB, and STAGED.
+  {
+    const int src_w = 180, src_h = 180;
+    auto *src = static_cast<uint16_t *>(ui_psram_aligned_calloc(static_cast<size_t>(src_w) * src_h, sizeof(uint16_t)));
+    LATTER_CHECK(src != nullptr);
+    const uint16_t test_px = encode_hw_rgb565(UiColor{48, 192, 96});
+    std::fill_n(src, static_cast<size_t>(src_w) * src_h, test_px);
+
+    // Direct aligned full-width with dst_y0 = 1 (tests cache-line writeback even when dst_w == out_pic_w)
+    ppa_host_mock_reset();
+    std::fill_n(fb, fb_px, uint16_t{0U});
+    LATTER_CHECK(ppa_srm_scale_rgb565(fb, SCREEN_W, 0, 1, SCREEN_W, SCREEN_H - 1,
+                                      src, src_w, src_h, 0, 0, src_w, src_h, true));
+    const PpaHostMockStats st1 = ppa_host_mock_stats();
+    LATTER_CHECK(st1.srm_calls == 1U && st1.writeback_calls >= 2U && st1.invalidate_calls >= 1U);
+    LATTER_CHECK(fb[static_cast<size_t>(1) * SCREEN_W + 10U] == test_px);
+
+    // Offset FB mode (shift dst_fb + 16 pixels = +32B)
+    ppa_host_mock_reset();
+    std::fill_n(fb, fb_px, uint16_t{0U});
+    LATTER_CHECK(ppa_srm_scale_rgb565(fb + 16, SCREEN_W, 32, 8, 360, 360,
+                                      src, src_w, src_h, 0, 0, src_w, src_h, false));
+    LATTER_CHECK(ppa_host_mock_stats().srm_calls == 1U);
+    LATTER_CHECK((fb + 16)[static_cast<size_t>(8) * SCREEN_W + 32U] == test_px);
+
+    // Staged mode (dst_x0 < pad_px)
+    ppa_host_mock_reset();
+    std::fill_n(fb, fb_px, uint16_t{0U});
+    LATTER_CHECK(ppa_srm_scale_rgb565(fb + 16, SCREEN_W, 4, 4, 240, 240,
+                                      src, src_w, src_h, 0, 0, src_w, src_h, false));
+    LATTER_CHECK(ppa_host_mock_stats().srm_calls == 1U);
+    LATTER_CHECK((fb + 16)[static_cast<size_t>(4) * SCREEN_W + 4U] == test_px);
+
+    // Invalid bounds return false cleanly
+    LATTER_CHECK(!ppa_srm_scale_rgb565(fb, SCREEN_W, 0, 0, 0, 100, src, src_w, src_h, 0, 0, src_w, src_h));
+    LATTER_CHECK(!ppa_srm_scale_rgb565(src, src_w, 0, 0, src_w, src_h, src, src_w, src_h, 0, 0, src_w, src_h));
+
+    ui_psram_free(src);
+  }
+
+  // 2. Test ppa_blend_uniform_dim_rgb565 & ppa_blend_row_dim_rgb565 cache writeback + blending.
+  {
+    const uint16_t bright = encode_hw_rgb565(UiColor{240, 240, 240});
+    std::fill_n(fb, fb_px, bright);
+    ppa_host_mock_reset();
+    LATTER_CHECK(ppa_blend_uniform_dim_rgb565(fb, fb, SCREEN_W, SCREEN_H, 128));
+    const PpaHostMockStats su = ppa_host_mock_stats();
+    LATTER_CHECK(su.blend_calls == 1U && su.writeback_calls >= 1U && su.invalidate_calls >= 1U);
+    LATTER_CHECK(fb[10U] != bright && fb[10U] != 0U);
+
+    std::vector<uint8_t> row_alpha(static_cast<size_t>(SCREEN_H), 0U);
+    for (int y = 0; y < SCREEN_H; ++y) {
+      row_alpha[static_cast<size_t>(y)] = (y < SCREEN_H / 2) ? 0U : 220U;
+    }
+    std::fill_n(fb, fb_px, bright);
+    ppa_host_mock_reset();
+    LATTER_CHECK(ppa_blend_row_dim_rgb565(fb, fb, SCREEN_W, SCREEN_H, row_alpha.data(), 0x1234U));
+    const PpaHostMockStats sr = ppa_host_mock_stats();
+    LATTER_CHECK(sr.blend_calls == 1U && sr.writeback_calls >= 2U && sr.invalidate_calls >= 1U);
+    LATTER_CHECK(fb[10U] == bright);
+    LATTER_CHECK(fb[static_cast<size_t>(SCREEN_H - 10) * SCREEN_W + 10U] < bright);
+  }
+
+  // 3. Test async PPA fb_clear lifecycle + adaptive glass blend rect + VA Rim Aura / Jazzy PPA paths.
+  {
+    int dummy_owner = 1;
+    ppa_host_mock_reset();
+    fb_clear_bind_raw(&dummy_owner, fb);
+    const UiColor base_c{18, 28, 42};
+    const uint16_t base_hw = encode_hw_rgb565(base_c);
+    frame_base(surf, base_c);
+    fb_clear_frame_end();
+    fb_clear_after_update();
+    fb_clear_wait();
+    LATTER_CHECK(fb_clear_consume(base_hw));
+    LATTER_CHECK(ppa_host_mock_stats().fill_calls == 1U);
+    LATTER_CHECK(fb[fb_px / 2U] == base_hw);
+
+    // Glass rect via PPA
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
+    fill_round_rect_glass(surf, 60, 60, 240, 120, 18.0f, UiColor{80, 130, 180}, 120, 96, 0);
+    LATTER_CHECK(ppa_host_mock_stats().blend_calls >= 1U);
+
+    // Rim Aura & Jazzy over PPA SRM
+    ppa_host_mock_reset();
+    SystemTakeoverState st{};
+    st.cx = SCREEN_CX;
+    st.cy = SCREEN_CY;
+    st.now_ms = 80000U;
+    st.va_active = true;
+    st.va_status_text = "Responding...";
+    st.va_tts_received = true;
+    st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+    st.col_white = UiColor{255, 255, 255};
+    st.col_solaris_gold = UiColor{255, 220, 30};
+    for (const char *prof : {"Rim Aura", "Jazzy"}) {
+      std::fill_n(fb, fb_px, uint16_t{0U});
+      st.va_visual_profile_opt = prof;
+      render_voice_assistant_overlay(surf, st);
+    }
+    LATTER_CHECK(ppa_host_mock_stats().srm_calls >= 2U);
+    fb_clear_bind_raw(nullptr, nullptr);
+  }
+
+  evict_registered_psram_caches();
+  ui_psram_free(fb);
+  std::printf("[HOST P4 PPA MOCK + LPK2 FUZZ] All checks passed on %dx%d\n", SCREEN_W, SCREEN_H);
+  return 0;
+}
+#endif

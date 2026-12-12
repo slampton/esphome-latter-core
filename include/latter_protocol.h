@@ -1,5 +1,5 @@
 #pragma once
-// AUTO-GENERATED FROM protocol/latter_v3.json BY tools/gen_protocol.py — DO NOT EDIT MANUALLY.
+// AUTO-GENERATED FROM protocol/latter_v1.json BY tools/gen_protocol.py — DO NOT EDIT MANUALLY.
 
 #include <array>
 #include <cstddef>
@@ -9,7 +9,7 @@
 
 namespace latter_core {
 
-static constexpr int kProtocolContractVersion = 3;
+static constexpr int kProtocolContractVersion = 1;
 static constexpr size_t kProtocolMinRequiredFields = 3;
 static constexpr char kProtocolFieldSep = '\x1f';
 static constexpr char kProtocolRecordSep = '\x1e';

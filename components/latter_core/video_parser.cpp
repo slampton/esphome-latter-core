@@ -313,6 +313,35 @@ size_t MjpegFrameParser::feed_impl_(const uint8_t *data, size_t len, FrameCallba
 
       case State::SCAN_EOI: {
         const uint8_t b = data[pos++];
+        if (!delimiter_.empty()) {
+          if (b == '\n') {
+            if (!line_overflow_ && matches_boundary_line(false)) {
+              ++frames_corrupt_;
+              frame_len_ = 0U;
+              prev_byte_ = 0U;
+              jpeg_phase_ = JpegScanPhase::MARKER_PREFIX;
+              jpeg_seg_rem_ = 0U;
+              jpeg_after_seg_is_entropy_ = false;
+              if (!matches_boundary_line(true)) {
+                part_content_length_ = -1;
+                state_ = State::READ_HEADERS;
+              } else {
+                state_ = State::SEEK_BOUNDARY;
+              }
+              line_len_ = 0U;
+              line_overflow_ = false;
+              break;
+            }
+            line_len_ = 0U;
+            line_overflow_ = false;
+          } else if (b != '\r') {
+            if (line_len_ < kMaxLineBytes) {
+              line_buf_[line_len_++] = static_cast<char>(b);
+            } else {
+              line_overflow_ = true;
+            }
+          }
+        }
         if (frame_len_ < max_frame_bytes_) {
           buf[frame_len_++] = b;
           bool frame_done = false;
@@ -380,8 +409,6 @@ size_t MjpegFrameParser::feed_impl_(const uint8_t *data, size_t len, FrameCallba
         } else {
           ++frames_oversized_;
           frame_len_ = 0U;
-          line_len_ = 0U;
-          line_overflow_ = false;
           if (prev_byte_ == 0xFFU && b == 0xD9U) {
             prev_byte_ = 0U;
             enter_seek_or_soi();

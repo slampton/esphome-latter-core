@@ -106,7 +106,7 @@ struct HomeHubState {
   }
 };
 
-// Protocol v3 area_context state.
+// Protocol v1 area_context state.
 struct AreaContextState {
   uint32_t epoch = 0;
   uint32_t rev = 0;
@@ -536,11 +536,11 @@ inline const ThermostatZoneItem *find_climate_item_by_id_const(
 }
 
 
-bool parse_v3_area_ctx_payload(std::string_view payload,
-                               AreaContextState &st = area_ctx_state(),
-                               HomeHubState &hub = home_hub_state(),
-                               uint32_t now_ms = 0);
-bool parse_v3_remote_payload(std::string_view payload, RemoteState &st = remote_state());
+bool parse_proto_area_ctx_payload(std::string_view payload,
+                                  AreaContextState &st = area_ctx_state(),
+                                  HomeHubState &hub = home_hub_state(),
+                                  uint32_t now_ms = 0);
+bool parse_proto_remote_payload(std::string_view payload, RemoteState &st = remote_state());
 
 inline uint16_t effective_alarm_caps(const AreaContextState &ac = area_ctx_state()) noexcept {
   if (ac.alarm_entity.empty()) return 0U;
@@ -686,7 +686,7 @@ static constexpr uint8_t kActivitySourceAll = 0x3E;
 inline uint8_t activity_source_mask(const AreaContextState &st = area_ctx_state()) {
   const std::string_view card = st.activity_card.empty() ? std::string_view(kDefaultActivityCard)
                                                          : std::string_view(st.activity_card);
-  if (!v3_parse_bool(card)) return 0;
+  if (!proto_parse_bool(card)) return 0;
   const std::string_view csv = st.activity_sources.empty() ? std::string_view(kDefaultActivitySources)
                                                            : std::string_view(st.activity_sources);
   uint8_t mask = 0;

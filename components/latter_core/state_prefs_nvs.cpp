@@ -108,10 +108,35 @@ std::string normalize_games_items_csv(std::string_view sv) {
   return out;
 }
 
+namespace {
+struct PrefsNvsSyncState {
+  bool has_saved_hash{false};
+  uint32_t saved_hash{0U};
+};
+
+PrefsNvsSyncState &prefs_nvs_sync_state() noexcept {
+  static PrefsNvsSyncState s{};
+  return s;
+}
+
+uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept {
+  const auto *bytes = reinterpret_cast<const uint8_t *>(&p);
+  uint32_t h = 2166136261U;
+  for (size_t i = 0; i < sizeof(PersistedDevicePrefs); ++i) {
+    h ^= bytes[i];
+    h *= 16777619U;
+  }
+  return h;
+}
+}  // namespace
+
 bool load_persisted_prefs() {
   auto &st = device_prefs_state();
+  auto &nvs_sync = prefs_nvs_sync_state();
   st.loaded = true;
   st.nvs_save_pending = false;
+  nvs_sync.has_saved_hash = false;
+  nvs_sync.saved_hash = 0U;
 #ifdef USE_ESP32
   nvs_handle_t nvs = 0;
   if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READONLY, &nvs) == ESP_OK) {
@@ -126,7 +151,11 @@ bool load_persisted_prefs() {
       }
     }
     nvs_close(nvs);
-    if (ok) return true;
+    if (ok) {
+      nvs_sync.has_saved_hash = true;
+      nvs_sync.saved_hash = hash_persisted_prefs(persisted_prefs());
+      return true;
+    }
   }
 #endif
   persisted_prefs() = PersistedDevicePrefs{};
@@ -142,10 +171,15 @@ void ensure_persisted_prefs_loaded() {
 
 bool save_persisted_prefs() {
   auto &p = persisted_prefs();
+  auto &nvs_sync = prefs_nvs_sync_state();
   p.magic = kPersistedPrefsMagic;
   p.version = kPersistedPrefsVersion;
   clamp_prefs_to_capabilities(p);
   device_prefs_state().nvs_save_pending = false;
+  const uint32_t h = hash_persisted_prefs(p);
+  if (nvs_sync.has_saved_hash && nvs_sync.saved_hash == h) {
+    return true;
+  }
 #ifdef USE_ESP32
   nvs_handle_t nvs = 0;
   if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READWRITE, &nvs) != ESP_OK) return false;
@@ -154,8 +188,15 @@ bool save_persisted_prefs() {
     err = nvs_commit(nvs);
   }
   nvs_close(nvs);
-  return err == ESP_OK;
+  if (err == ESP_OK) {
+    nvs_sync.has_saved_hash = true;
+    nvs_sync.saved_hash = h;
+    return true;
+  }
+  return false;
 #else
+  nvs_sync.has_saved_hash = true;
+  nvs_sync.saved_hash = h;
   return true;
 #endif
 }
@@ -177,7 +218,9 @@ void seed_default_prefs_if_needed(PersistedDevicePrefs &p) {
     p.defaults_seeded = true;
     seed_hardware_sleep_defaults(p);
     clamp_prefs_to_capabilities(p);
-    save_persisted_prefs();
+    if (&p == &persisted_prefs()) {
+      save_persisted_prefs();
+    }
   } else {
     clamp_prefs_to_capabilities(p);
   }
@@ -312,7 +355,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     return true;
   };
   auto apply_bool = [&](bool &slot, uint32_t eff) -> bool {
-    bool b = v3_parse_bool(sv);
+    bool b = proto_parse_bool(sv);
     if (slot == b) return false;
     slot = b;
     changed_mask |= pref_key_bit(key);
@@ -320,7 +363,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     return true;
   };
   auto apply_num = [&](uint8_t &slot, int32_t lo, int32_t hi, uint32_t eff) -> bool {
-    int parsed = v3_parse_int(sv, -9999);
+    int parsed = proto_parse_int(sv, -9999);
     if (parsed == -9999) return false;
     uint8_t cl = static_cast<uint8_t>(std::clamp<int32_t>(parsed, lo, hi));
     if (slot == cl) return false;
@@ -492,7 +535,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     case PrefKey::HOME_DATE_TAP_ACTION:
       return apply_enum(p.home_date_tap_action, kPrefOptsHomeDateTapAction, 0);
     case PrefKey::CALENDAR_LOOKAHEAD_DAYS: {
-      const int parsed = v3_parse_int(sv, -9999);
+      const int parsed = proto_parse_int(sv, -9999);
       if (parsed == -9999) return false;
       const uint8_t snapped = snap_calendar_lookahead_days(parsed);
       if (p.calendar_lookahead_days == snapped) return false;
@@ -554,7 +597,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     case PrefKey::DND_ALLOW_CRITICAL:
       return apply_bool(p.dnd_allow_critical, kPrefEffectNone);
     case PrefKey::SCREENSAVER_BRIGHTNESS: {
-      const int parsed = v3_parse_int(sv, -9999);
+      const int parsed = proto_parse_int(sv, -9999);
       if (parsed == -9999) return false;
       uint8_t cl = 0U;
       if (parsed > 0) {
@@ -624,25 +667,25 @@ std::string build_hello_dirty_prefs(const PersistedDevicePrefs &p) {
   return encode_prefs_mask(p.dirty_mask, p);
 }
 
-// Parse Protocol v3 device_prefs payload ("v3\x1f<epoch>\x1f<rev>\x1f<prefs_seq>\x1f...")
-bool parse_v3_device_prefs_payload(std::string_view payload,
-                                   uint32_t &out_effects,
-                                   uint32_t now_ms,
-                                   PersistedDevicePrefs &p,
-                                   DevicePrefsState &st) {
+// Parse Protocol v1 device_prefs payload ("v1\x1f<epoch>\x1f<rev>\x1f<prefs_seq>\x1f...")
+bool parse_proto_device_prefs_payload(std::string_view payload,
+                                      uint32_t &out_effects,
+                                      uint32_t now_ms,
+                                      PersistedDevicePrefs &p,
+                                      DevicePrefsState &st) {
   out_effects = 0;
   constexpr size_t kCount = static_cast<size_t>(DevicePrefsField::COUNT);
   std::string_view f[kCount]{};
-  size_t n = v3_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(DevicePrefsField::HEADER_VERSION)] != "v3") return false;
-  uint32_t epoch = v3_parse_u32(f[static_cast<size_t>(DevicePrefsField::HEADER_EPOCH)], 0);
-  uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(DevicePrefsField::HEADER_REV)], 0);
+  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(DevicePrefsField::HEADER_VERSION)] != "v1") return false;
+  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::HEADER_EPOCH)], 0);
+  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  v3_check_field_count("device_prefs", payload, kCount);
+  proto_check_field_count("device_prefs", payload, kCount);
 
-  const uint32_t in_seq = v3_parse_u32(f[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)], 0);
-  const uint32_t acked_boot_id = v3_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)], 0);
-  const uint32_t acked_client_seq = v3_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)], 0);
+  const uint32_t in_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)], 0);
+  const uint32_t acked_boot_id = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)], 0);
+  const uint32_t acked_client_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)], 0);
 
   bool ack_cleared_any = false;
   const uint32_t my_boot = device_boot_id();

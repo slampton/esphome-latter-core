@@ -65,8 +65,9 @@ uint32_t emit_device_hello_impl() {
   const std::string manifest_str = build_hardware_manifest_json();
   const std::string seq_str = std::to_string(prefs.prefs_seq);
   const std::string dirty_str = build_hello_dirty_prefs(prefs);
+  const std::string contract_str = std::to_string(kManifestProtocolContractVersion);
   latter_rpc::emit(nullptr, "device_hello", {
-    {"contract", "3"},
+    {"contract", contract_str},
     {"boot_id", boot_str},
     {"client_seq", cseq_str},
     {"manifest", manifest_str},

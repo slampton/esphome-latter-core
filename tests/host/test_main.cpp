@@ -10,7 +10,7 @@ void test_music_app_v3_d059() {
   using namespace latter_ui;
   using namespace latter_core;
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
 
   struct FlagshipPanel {
     int w;
@@ -866,11 +866,11 @@ int run_verify_wire_cli() {
   using namespace latter_ui;
   using namespace latter_core;
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   reset_calendar_window_store();
   persisted_prefs() = PersistedDevicePrefs{};
   device_prefs_state() = DevicePrefsState{};
-  v3_domain_reducer().reset();
+  proto_domain_reducer().reset();
   latter_rpc::clear_pin_session_key();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
 
@@ -889,15 +889,15 @@ int run_verify_wire_cli() {
 
     if (op == "reset") {
       reset_runtime_state();
-      reset_all_v3_rev_guards();
+      reset_all_proto_rev_guards();
       reset_calendar_window_store();
       persisted_prefs() = PersistedDevicePrefs{};
       device_prefs_state() = DevicePrefsState{};
-      v3_domain_reducer().reset();
+      proto_domain_reducer().reset();
       latter_rpc::clear_pin_session_key();
       latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
       std::cout << "{\"ok\":true}\n" << std::flush;
-    } else if (op == "push_v3") {
+    } else if (op == "push_v1") {
       std::string domain;
       std::string payload;
       (void)json_get_string(line, "domain", domain);
@@ -905,32 +905,32 @@ int run_verify_wire_cli() {
       const uint32_t now_ms = static_cast<uint32_t>(json_get_int(line, "now_ms", 1000));
       bool parsed = false;
       if (domain == "area_context") {
-        parsed = parse_v3_area_ctx_payload(payload, area_ctx_state(), home_hub_state());
+        parsed = parse_proto_area_ctx_payload(payload, area_ctx_state(), home_hub_state());
       } else if (domain == "active_media") {
-        parsed = parse_v3_media_payload(payload, media_state());
+        parsed = parse_proto_media_payload(payload, media_state());
       } else if (domain == "remote_config") {
-        parsed = parse_v3_remote_payload(payload, remote_state());
+        parsed = parse_proto_remote_payload(payload, remote_state());
         if (parsed) parse_latter_remote_slots_summary(remote_state().slots_summary);
       } else if (domain == "weather_forecast") {
-        parsed = parse_v3_weather_payload(payload, weather_state());
+        parsed = parse_proto_weather_payload(payload, weather_state());
       } else if (domain == "calendar_agenda") {
-        parsed = parse_v3_calendar_payload(payload, calendar_state());
+        parsed = parse_proto_calendar_payload(payload, calendar_state());
       } else if (domain == "device_prefs") {
         uint32_t eff_mask = 0U;
-        parsed = parse_v3_device_prefs_payload(payload, eff_mask, now_ms);
+        parsed = parse_proto_device_prefs_payload(payload, eff_mask, now_ms);
         device_prefs_state().last_effects = eff_mask;
       } else if (domain == "shortcuts") {
-        parsed = parse_v3_shortcuts_payload(payload, shortcuts_state());
+        parsed = parse_proto_shortcuts_payload(payload, shortcuts_state());
       }
-      V3DomainEffects eff{};
+      ProtoDomainEffects eff{};
       if (parsed) {
-        V3ReduceContext rctx{};
+        ProtoReduceContext rctx{};
         rctx.now_ms = now_ms;
-        eff = v3_domain_reducer().reduce(domain, rctx);
+        eff = proto_domain_reducer().reduce(domain, rctx);
       }
       std::cout << "{\"ok\":true,\"parsed\":" << (parsed ? "true" : "false")
                 << ",\"sync_brightness\":" << (eff.sync_display_brightness ? "true" : "false")
-                << ",\"mismatch_warns\":" << v3_mismatch_warn_count() << "}\n"
+                << ",\"mismatch_warns\":" << proto_mismatch_warn_count() << "}\n"
                 << std::flush;
     } else if (op == "set_slots") {
       std::string mode_str;
@@ -1078,7 +1078,7 @@ int main(int argc, char **argv) {
 
   std::printf(
       "[HOST TEST PASS] %dx%d (round=%d, R=%d, ppi=%d, p4=%d) — "
-      "Protocol v3 + 14 Pages + System Takeovers + Scissor + HitTable + TouchEngine verified.\n",
+      "Protocol v1 + 14 Pages + System Takeovers + Scissor + HitTable + TouchEngine verified.\n",
       latter_ui::SCREEN_W, latter_ui::SCREEN_H,
       LATTER_ROUND_DISPLAY, LATTER_CORNER_R, LATTER_PANEL_PPI, LATTER_CHIP_P4);
   return 0;

@@ -278,7 +278,7 @@ struct UiFrameContext {
   UiStrView fw_release_summary{};
   UiStrView primary_wake_word{"Okay Nabu"};
 
-  // Select options (wired directly to generated protocol/latter_v3.json defaults)
+  // Select options (wired directly to generated protocol/latter_v1.json defaults)
   UiStrView clock_face_style_opt{latter_core::kPrefDefaultClockFace.data(), latter_core::kPrefDefaultClockFace.size()};
   UiStrView weather_sim_opt{latter_core::kPrefDefaultWeatherSimCondition.data(), latter_core::kPrefDefaultWeatherSimCondition.size()};
   UiStrView music_overlay_style_opt{latter_core::kPrefDefaultMusicOverlayStyle.data(), latter_core::kPrefDefaultMusicOverlayStyle.size()};

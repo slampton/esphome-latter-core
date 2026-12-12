@@ -1,4 +1,4 @@
-"""Latter Core component: validated board schema, HAL drivers, Protocol v3 state, RPC outbox & actions."""
+"""Latter Core component: validated board schema, HAL drivers, Protocol v1 state, RPC outbox & actions."""
 
 from __future__ import annotations
 

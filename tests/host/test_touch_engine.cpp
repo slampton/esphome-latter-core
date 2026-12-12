@@ -277,7 +277,7 @@ void test_live_touch_engine_end_to_end_5geom() {
 
   HostSurfaceFixture fix{};
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   touch_router() = TouchRouter{};
 
   auto &eng = touch_engine();
@@ -960,7 +960,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   using namespace latter_core;
 
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   prefs = PersistedDevicePrefs{};
@@ -1127,7 +1127,7 @@ void test_area_media_player_switches_active_speaker() {
   using namespace latter_core;
 
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   auto &rs = runtime_state();
   auto &ms = media_state();
   ms = MediaState{};
@@ -1460,7 +1460,7 @@ void test_phase1_touch_unification_and_bugfixes() {
   using namespace latter_core;
 
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   prefs = PersistedDevicePrefs{};
@@ -1587,7 +1587,7 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   using namespace latter_core;
 
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   latter_rpc::clear_pin_session_key();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
@@ -1832,7 +1832,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   using namespace latter_core;
 
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   latter_rpc::clear_pin_session_key();
   auto &rs = runtime_state();
   auto &rem = remote_state();
@@ -2368,8 +2368,8 @@ void test_music_assistant_audit_behaviors() {
   // 1. B-4: TRACK_INFO escapes literal '|' delimiters in drilldown_album_id
   enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_INFO, 100U);
   LATTER_CHECK(rs.music.drilldown_album_id ==
-               v3_escape_subfield(ms.title) + "|" + v3_escape_subfield(ms.artist) + "|" +
-                   v3_escape_subfield(ms.album));
+               proto_escape_subfield(ms.title) + "|" + proto_escape_subfield(ms.artist) + "|" +
+                   proto_escape_subfield(ms.album));
 
   // 2. B-5: album_art_style == "None" skips remote art fetch even when auto-opening into MusicView::LYRICS
   ms.art_url = "https://ha.local/api/latter/art/1";
@@ -2579,15 +2579,15 @@ void test_cameras_overhaul_d097() {
   LATTER_CHECK(rs.cameras.hud_active);
   LATTER_CHECK(sup_act.mark_dirty_full && sup_act.schedule_disp);
 
-  // 5. V3DomainReducer::reduce("area_context") triggers sync_camera_stream on live summary change & clamps removed pin
-  v3_domain_reducer().reset();
-  V3ReduceContext vctx{};
+  // 5. ProtoDomainReducer::reduce("area_context") triggers sync_camera_stream on live summary change & clamps removed pin
+  proto_domain_reducer().reset();
+  ProtoReduceContext vctx{};
   vctx.now_ms = 2500U;
-  (void)v3_domain_reducer().reduce("area_context", vctx);
+  (void)proto_domain_reducer().reduce("area_context", vctx);
   ac.cameras_summary =
       "camera.front|Front Door|entry|63|lock.front_door\x1e"
       "camera.nursery|Nursery|bedroom|9|";  // pin cleared
-  const auto eff = v3_domain_reducer().reduce("area_context", vctx);
+  const auto eff = proto_domain_reducer().reduce("area_context", vctx);
   LATTER_CHECK(eff.sync_camera_stream);
   LATTER_CHECK(eff.mark_dirty_full);
   LATTER_CHECK(rs.cameras.tab == CamerasTab::SINGLE);
@@ -2601,7 +2601,7 @@ void test_app_architecture_unification_d101() {
   using namespace latter_core;
 
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   auto &ac = area_ctx_state();
@@ -2931,7 +2931,7 @@ void test_wave5_security_touch_and_compositor() {
   // 1. P0-FW1: standby reset & remote policy lock exit Settings, while SYSTEM_INFO remains allowed
   {
     reset_runtime_state();
-    reset_all_v3_rev_guards();
+    reset_all_proto_rev_guards();
     auto &rs = runtime_state();
     auto &p = persisted_prefs();
     p = PersistedDevicePrefs{};
@@ -2952,7 +2952,7 @@ void test_wave5_security_touch_and_compositor() {
     dp_tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "5";
     dp_tok[static_cast<size_t>(DevicePrefsField::SETTINGS_ACCESS_POLICY)] = "Studio Only";
     uint32_t eff = 0U;
-    LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(1U, 1U, dp_tok), eff, 1000U));
+    LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(1U, 1U, dp_tok), eff, 1000U));
     LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD);
     LATTER_CHECK(rs.nav.ui_dirty_full);
   }

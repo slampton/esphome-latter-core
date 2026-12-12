@@ -353,12 +353,12 @@ inline LocalTzInfo parse_local_tz_info(std::string_view raw) {
   LocalTzInfo info{};
   if (raw.empty()) return info;
   std::string_view cols[5];
-  if (v3_split_fields(raw, cols, 5, '|') != 5 || cols[0].empty()) return info;
-  info.iana = v3_unescape_subfield(cols[0]);
-  info.city = cols[1].empty() ? city_from_iana_fallback(info.iana) : v3_unescape_subfield(cols[1]);
-  info.utc_offset_min = std::clamp(v3_parse_int(cols[3], 0), -840, 840);
-  info.abbr = cols[2].empty() ? format_utc_offset_str(info.utc_offset_min) : v3_unescape_subfield(cols[2]);
-  info.is_dst = v3_parse_bool(cols[4]);
+  if (proto_split_fields(raw, cols, 5, '|') != 5 || cols[0].empty()) return info;
+  info.iana = proto_unescape_subfield(cols[0]);
+  info.city = cols[1].empty() ? city_from_iana_fallback(info.iana) : proto_unescape_subfield(cols[1]);
+  info.utc_offset_min = std::clamp(proto_parse_int(cols[3], 0), -840, 840);
+  info.abbr = cols[2].empty() ? format_utc_offset_str(info.utc_offset_min) : proto_unescape_subfield(cols[2]);
+  info.is_dst = proto_parse_bool(cols[4]);
   info.valid = true;
   return info;
 }
@@ -377,7 +377,7 @@ inline int collect_active_world_clocks(const PersistedDevicePrefs &p,
   std::string_view summary_recs[8];
   const size_t s_cnt = ac.world_clocks_summary.empty()
                            ? 0
-                           : v3_split_fields(ac.world_clocks_summary, summary_recs, 8, ';');
+                           : proto_split_fields(ac.world_clocks_summary, summary_recs, 8, ';');
   bool used_rec[8]{};
 
   for (int i = 0; i < z_cnt && total < (kMaxWorldClocks + 1); ++i) {
@@ -388,9 +388,9 @@ inline int collect_active_world_clocks(const PersistedDevicePrefs &p,
     for (size_t r = 0; r < s_cnt; ++r) {
       if (used_rec[r]) continue;
       std::string_view cols[5];
-      if (v3_split_fields(summary_recs[r], cols, 5, '|') == 5 &&
-          v3_unescape_subfield(cols[0]) == iana) {
-        if (v3_unescape_subfield(cols[1]) == custom_lbl) {
+      if (proto_split_fields(summary_recs[r], cols, 5, '|') == 5 &&
+          proto_unescape_subfield(cols[0]) == iana) {
+        if (proto_unescape_subfield(cols[1]) == custom_lbl) {
           for (int c = 0; c < 5; ++c) matched_cols[c] = cols[c];
           match_r = static_cast<int>(r);
           break;
@@ -403,13 +403,13 @@ inline int collect_active_world_clocks(const PersistedDevicePrefs &p,
     }
     if (match_r >= 0) {
       used_rec[match_r] = true;
-      const int off = std::clamp(v3_parse_int(matched_cols[3], 0), -840, 840);
+      const int off = std::clamp(proto_parse_int(matched_cols[3], 0), -840, 840);
       out_entries[total++] = WorldClockEntry{
           iana,
           custom_lbl.empty() ? city_from_iana_fallback(iana) : custom_lbl,
-          matched_cols[2].empty() ? format_utc_offset_str(off) : v3_unescape_subfield(matched_cols[2]),
+          matched_cols[2].empty() ? format_utc_offset_str(off) : proto_unescape_subfield(matched_cols[2]),
           off,
-          v3_parse_bool(matched_cols[4]),
+          proto_parse_bool(matched_cols[4]),
           false,
       };
     } else {
@@ -484,17 +484,17 @@ inline bool parse_alarms_summary(std::string_view sv,
     return true;
   }
   std::string_view recs[kMaxAlarms + 1];
-  const size_t n = v3_split_fields(trimmed, recs, kMaxAlarms + 1, ';');
+  const size_t n = proto_split_fields(trimmed, recs, kMaxAlarms + 1, ';');
   if (n == 0 || n > kMaxAlarms) return false;
   for (size_t i = 0; i < n; ++i) {
     std::string_view cols[4];
-    if (v3_split_fields(recs[i], cols, 4, '|') != 3) return false;
+    if (proto_split_fields(recs[i], cols, 4, '|') != 3) return false;
     const size_t colon = cols[0].find(':');
     if (colon == std::string_view::npos || colon == 0 || colon + 1 >= cols[0].size()) return false;
-    const int hh = v3_parse_int(cols[0].substr(0, colon), -1);
-    const int mm = v3_parse_int(cols[0].substr(colon + 1), -1);
-    const int en = v3_parse_int(cols[1], -1);
-    const int rec = v3_parse_int(cols[2], -1);
+    const int hh = proto_parse_int(cols[0].substr(0, colon), -1);
+    const int mm = proto_parse_int(cols[0].substr(colon + 1), -1);
+    const int en = proto_parse_int(cols[1], -1);
+    const int rec = proto_parse_int(cols[2], -1);
     if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || (en != 0 && en != 1) || rec < 0 || rec > 3) {
       return false;
     }

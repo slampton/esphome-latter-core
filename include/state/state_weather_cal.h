@@ -40,7 +40,7 @@ struct WeatherState {
   std::string temp_unit = "F";
 };
 
-// Protocol v3 calendar_agenda state.
+// Protocol v1 calendar_agenda state.
 struct CalendarState {
   uint32_t epoch = 0;
   uint32_t rev = 0;
@@ -129,8 +129,8 @@ inline constexpr const char *normalize_weather_temp_unit(std::string_view sv) no
 }
 
 
-bool parse_v3_weather_payload(std::string_view payload, WeatherState &st = weather_state());
-bool parse_v3_calendar_payload(std::string_view payload, CalendarState &st = calendar_state());
+bool parse_proto_weather_payload(std::string_view payload, WeatherState &st = weather_state());
+bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st = calendar_state());
 
 struct CalendarRecord {
   std::string time;
@@ -143,15 +143,15 @@ inline size_t parse_calendar_records(std::string_view summary, CalendarRecord *o
   if (summary.empty() || out == nullptr || max_records == 0) return 0;
   constexpr size_t kMaxRecords = 8;
   std::string_view recs[kMaxRecords];
-  const size_t n = v3_split_fields(summary, recs, max_records < kMaxRecords ? max_records : kMaxRecords,
+  const size_t n = proto_split_fields(summary, recs, max_records < kMaxRecords ? max_records : kMaxRecords,
                                    kProtocolRecordSep);
   size_t count = 0;
   for (size_t i = 0; i < n; i++) {
     std::string_view f[4];
-    if (v3_split_fields(recs[i], f, 4, '|') != 4) continue;
-    out[count].time = v3_unescape_subfield(f[0]);
-    out[count].title = v3_unescape_subfield(f[1]);
-    out[count].location = v3_unescape_subfield(f[2]);
+    if (proto_split_fields(recs[i], f, 4, '|') != 4) continue;
+    out[count].time = proto_unescape_subfield(f[0]);
+    out[count].title = proto_unescape_subfield(f[1]);
+    out[count].location = proto_unescape_subfield(f[2]);
     out[count].all_day = (f[3] == "1");
     count++;
   }
@@ -266,14 +266,14 @@ inline void format_ymd_iso(int32_t ymd, char (&out)[12]) noexcept {
 inline int32_t parse_ymd_iso(std::string_view sv) noexcept {
   sv = trim_ascii_ws(sv);
   if (sv.size() == 8) {
-    const int parsed = v3_parse_int(sv, 0);
+    const int parsed = proto_parse_int(sv, 0);
     int y = 0, m = 0, d = 0;
     return split_ymd(parsed, y, m, d) ? parsed : 0;
   }
   if (sv.size() >= 10 && sv[4] == '-' && sv[7] == '-') {
-    const int y = v3_parse_int(sv.substr(0, 4), 0);
-    const int m = v3_parse_int(sv.substr(5, 2), 0);
-    const int d = v3_parse_int(sv.substr(8, 2), 0);
+    const int y = proto_parse_int(sv.substr(0, 4), 0);
+    const int m = proto_parse_int(sv.substr(5, 2), 0);
+    const int d = proto_parse_int(sv.substr(8, 2), 0);
     const int32_t ymd = make_ymd(y, m, d);
     int cy = 0, cm = 0, cd = 0;
     return split_ymd(ymd, cy, cm, cd) ? ymd : 0;

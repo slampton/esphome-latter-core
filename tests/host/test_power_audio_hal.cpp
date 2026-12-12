@@ -196,6 +196,38 @@ void test_battery_model_and_power_policy() {
   LATTER_CHECK(latter_core::resolve_alarm_sleep_seconds(0, 1, false, true, 3600) == 3600);
   LATTER_CHECK(latter_core::resolve_alarm_sleep_seconds(1, 1, true, false, 3600) == -1);
 
+  {
+    struct MockEspTime {
+      bool valid{true};
+      uint32_t timestamp{1000000U};
+      int hour{23};
+      int minute{0};
+      int second{0};
+      int day_of_week{6};  // Friday (1=SUN .. 7=SAT)
+      bool is_valid() const { return valid; }
+    };
+    MockEspTime now_fri{};
+    latter_core::PersistedAlarmPref alarms[latter_core::kMaxAlarms]{};
+    // Slots 0..2 disabled; slot 4 (5th alarm) armed for Saturday 06:30 weekend-only; slot 3 weekday-only skipped.
+    alarms[3] = {6, 0, true, 1};   // Weekdays only -> target_dow=7 (Saturday) must be skipped
+    alarms[4] = {6, 30, true, 2};  // Weekends only -> 7h30m = 27000s
+    alarms[5] = {25, 0, true, 0};  // Invalid hour must be ignored
+    LATTER_CHECK(latter_core::seconds_until_next_armed_alarm(
+                     now_fri, 0U, alarms, latter_core::kMaxAlarms) == 27000);
+    // Snooze within 12h wins when earlier than slot 4.
+    LATTER_CHECK(latter_core::seconds_until_next_armed_alarm(
+                     now_fri, 1000600U, alarms, latter_core::kMaxAlarms) == 600);
+    // >12h horizon returns -1.
+    MockEspTime now_noon{true, 1000000U, 12, 0, 0, 7};
+    latter_core::PersistedAlarmPref far_alarms[latter_core::kMaxAlarms]{};
+    far_alarms[5] = {1, 0, true, 0};  // 13h away
+    LATTER_CHECK(latter_core::seconds_until_next_armed_alarm(
+                     now_noon, 0U, far_alarms, latter_core::kMaxAlarms) == -1);
+    now_noon.valid = false;
+    LATTER_CHECK(latter_core::seconds_until_next_armed_alarm(
+                     now_noon, 0U, alarms, latter_core::kMaxAlarms) == -1);
+  }
+
   LATTER_CHECK(!latter_core::weak_link_can_sample(4064U, 3899U));
   LATTER_CHECK(latter_core::weak_link_can_sample(8900U, 3899U));
   LATTER_CHECK(latter_core::weak_link_can_sample(1000U, 0U));
@@ -337,7 +369,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(!latter_core::hello_sync_in_progress(true, 6000U, 37000U));
   LATTER_CHECK(!latter_core::hello_sync_in_progress(false, 6000U, 7000U));
 
-  // BLE sync yield: held through HA handshake, device_hello, and 3 s post-hello v3 hydration;
+  // BLE sync yield: held through HA handshake, device_hello, and 3 s post-hello v1 hydration;
   // expires cleanly after 30 s off-site when HA is unreachable, and re-yields on mid-session drops.
   LATTER_CHECK(!latter_core::beacon_yield_for_ha_sync(false, false, false, 0U, 0U, false, 0U, 0U, 5000U));
   LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, false, false, 2000U, 0U, false, 0U, 0U, 12500U));
@@ -1002,11 +1034,11 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026121101L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026121102L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
 
   latter_core::reset_hibernate_snapshot_for_test();
-  latter_core::reset_all_v3_rev_guards();
+  latter_core::reset_all_proto_rev_guards();
   latter_core::area_ctx_state() = latter_core::AreaContextState{};
   latter_core::weather_state() = latter_core::WeatherState{};
   latter_core::shortcuts_state() = latter_core::ShortcutsState{};
@@ -1090,7 +1122,7 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_ID)] = "kitchen";
   ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_NAME)] = "Kitchen";
   ac_tok[static_cast<size_t>(latter_core::AreaCtxField::COVERS_OPEN)] = "3";
-  LATTER_CHECK(latter_core::parse_v3_area_ctx_payload(build_v3_packet(1, 1, ac_tok)));
+  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(1, 1, ac_tok)));
   LATTER_CHECK(latter_core::area_ctx_state().area_name == "Kitchen" && latter_core::area_ctx_state().covers_open == 3);
   LATTER_CHECK(latter_core::area_ctx_state().wallpaper_url.empty());
 
@@ -1098,7 +1130,7 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   wx_tok[static_cast<size_t>(latter_core::WeatherField::CONDITION)] = "rainy";
   wx_tok[static_cast<size_t>(latter_core::WeatherField::TEMPERATURE)] = "59.0";
   wx_tok[static_cast<size_t>(latter_core::WeatherField::SUN_STATE)] = "above_horizon";
-  LATTER_CHECK(latter_core::parse_v3_weather_payload(build_v3_packet(1, 1, wx_tok)));
+  LATTER_CHECK(latter_core::parse_proto_weather_payload(build_proto_packet(1, 1, wx_tok)));
   LATTER_CHECK(latter_core::weather_state().condition == "rainy");
 
   latter_core::area_ctx_state().area_name = std::string(80, 'y');
@@ -1161,7 +1193,7 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
       latter_core::runtime_state().remote = latter_core::RemoteRuntimeState{};
       latter_core::hibernate_snapshot_sync_state() = latter_core::HibernateSnapshotSyncState{};
       latter_core::hydrated_posix_tz().clear();
-      latter_core::reset_all_v3_rev_guards();
+      latter_core::reset_all_proto_rev_guards();
     };
 
     // Cold boot hydrates has_remote & has_cameras immediately before HA connects
@@ -1190,12 +1222,12 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     // Live empty remote_config & area_context immediately clear cold hints
     std::vector<std::string> empty_rem(static_cast<size_t>(latter_core::RemoteField::COUNT), "");
     empty_rem[static_cast<size_t>(latter_core::RemoteField::CONFIGURED_COUNT)] = "0";
-    LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(9, 1, empty_rem)));
+    LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(9, 1, empty_rem)));
     latter_core::parse_latter_remote_slots_summary(latter_core::remote_state().slots_summary);
     LATTER_CHECK(!latter_core::has_effective_remote_available());
 
     std::vector<std::string> empty_ac(static_cast<size_t>(latter_core::AreaCtxField::COUNT), "");
-    LATTER_CHECK(latter_core::parse_v3_area_ctx_payload(build_v3_packet(9, 1, empty_ac)));
+    LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(9, 1, empty_ac)));
     LATTER_CHECK(!latter_core::has_effective_cameras_available());
 
     // Debounced flush writes once after 10s debounce

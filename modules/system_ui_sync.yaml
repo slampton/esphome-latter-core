@@ -1,12 +1,12 @@
 # ==============================================================================
-# Latter Core Module: Protocol v3 UI Reducer, Device Commands & Touch Runtime Sync
+# Latter Core Module: Protocol v1 UI Reducer, Device Commands & Touch Runtime Sync
 # (modules/system_ui_sync.yaml)
-# Consumes V3DomainEffects, DeviceCommandEffects::mark_dirty_full, and
+# Consumes ProtoDomainEffects, DeviceCommandEffects::mark_dirty_full, and
 # UiTouchRuntime host command bindings in the YAML module layer.
 # ==============================================================================
 
 script:
-  - id: handle_v3_domain_pushed
+  - id: handle_proto_domain_pushed
     mode: single
     parameters:
       domain: string
@@ -15,7 +15,7 @@ script:
           const std::string_view sv_dom(domain.c_str(), domain.size());
           const uint32_t now_ms = millis();
           const auto &au = latter_core::runtime_state().audio;
-          latter_core::V3ReduceContext ctx{};
+          latter_core::ProtoReduceContext ctx{};
           ctx.now_ms = now_ms;
           ctx.friendly_name = "${friendly_name}";
           ctx.local_mp_playing = au.local_mp_playing();
@@ -26,7 +26,7 @@ script:
           ctx.last_touch_ms = latter_ui::touch_gesture().last_touch_ms;
           ctx.pin_pad_open = latter_ui::ui::pin_pad_state().open;
 
-          const auto eff = latter_core::v3_domain_reducer().reduce(sv_dom, ctx);
+          const auto eff = latter_core::proto_domain_reducer().reduce(sv_dom, ctx);
           if (eff.wake_from_screensaver) {
             latter_core::note_wake_reason(latter_core::WakeReason::MEDIA);
             id(wake_to_active_state).execute();

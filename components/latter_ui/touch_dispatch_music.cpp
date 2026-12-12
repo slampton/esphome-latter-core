@@ -352,9 +352,9 @@ void enter_music_drilldown(MusicView tab, MusicDrilldown drill, uint32_t now_ms)
       break;
     case MusicDrilldown::TRACK_INFO:
       m.info_scroll_px = 0;
-      m.drilldown_album_id = v3_escape_subfield(t_title) + "|" +
-                             v3_escape_subfield(t_artist) + "|" +
-                             v3_escape_subfield(t_album);
+      m.drilldown_album_id = proto_escape_subfield(t_title) + "|" +
+                             proto_escape_subfield(t_artist) + "|" +
+                             proto_escape_subfield(t_album);
       fetch_now("bio", "TRACK INFO", "Loading...");
       break;
     default:

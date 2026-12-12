@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate include/latter_protocol.h, DEVICE_CONTRACT.md, and sibling protocol_v3.json from protocol/latter_v3.json."""
+"""Generate include/latter_protocol.h, DEVICE_CONTRACT.md, and sibling protocol_v1.json from protocol/latter_v1.json."""
 
 from __future__ import annotations
 
@@ -215,7 +215,7 @@ def validate_schema(schema: dict[str, Any]) -> None:
     forbidden = sorted(_FORBIDDEN_CORE_TOP_KEYS.intersection(schema.keys()))
     if forbidden:
         raise ValueError(
-            f"protocol/latter_v3.json must not contain HA/Studio-owned top-level keys {forbidden} "
+            f"protocol/latter_v1.json must not contain HA/Studio-owned top-level keys {forbidden} "
             "(owned by ha-latter/custom_components/latter/studio_contract.json)"
         )
 
@@ -444,7 +444,7 @@ def _append_pref_contracts_cpp(
 
 
 def build_cpp_header(schema: dict[str, Any]) -> str:
-    """Render include/latter_protocol.h from protocol/latter_v3.json."""
+    """Render include/latter_protocol.h from protocol/latter_v1.json."""
     validate_schema(schema)
     ver = int(schema["contract_version"])
     header_fields = schema["header"]
@@ -453,7 +453,7 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
 
     lines: list[str] = [
         "#pragma once",
-        "// AUTO-GENERATED FROM protocol/latter_v3.json BY tools/gen_protocol.py — DO NOT EDIT MANUALLY.",
+        "// AUTO-GENERATED FROM protocol/latter_v1.json BY tools/gen_protocol.py — DO NOT EDIT MANUALLY.",
         "",
         "#include <array>",
         "#include <cstddef>",
@@ -591,7 +591,7 @@ def _format_pref_contract_md_range(spec: dict[str, Any]) -> str:
 
 
 def build_device_contract_md(schema: dict[str, Any]) -> str:
-    """Render DEVICE_CONTRACT.md from protocol/latter_v3.json."""
+    """Render DEVICE_CONTRACT.md from protocol/latter_v1.json."""
     ver = int(schema["contract_version"])
     header_fields = schema["header"]
     domains = schema["domains"]
@@ -600,9 +600,9 @@ def build_device_contract_md(schema: dict[str, Any]) -> str:
     pref_specs = schema.get("device_pref_specs") or []
 
     lines: list[str] = [
-        "# Latter Protocol v3 Device Contract",
+        "# Latter Protocol v1 Device Contract",
         "",
-        "> **Auto-Generated Reference**: Generated from [`protocol/latter_v3.json`](protocol/latter_v3.json) by [`tools/gen_protocol.py`](tools/gen_protocol.py). Do not edit by hand.",
+        "> **Auto-Generated Reference**: Generated from [`protocol/latter_v1.json`](protocol/latter_v1.json) by [`tools/gen_protocol.py`](tools/gen_protocol.py). Do not edit by hand.",
         "",
         "## 1. Overview & Transport Framing",
         "",
@@ -610,13 +610,13 @@ def build_device_contract_md(schema: dict[str, Any]) -> str:
         "- **Field Separator**: `0x1F` (`\\x1f`, ASCII Unit Separator `␟`)",
         "- **Record Separator**: `0x1E` (`\\x1e`, ASCII Record Separator `␞`) with pipe (`|`) subfields inside record lists",
         f"- **Absent Values**: {schema['absent_value']}",
-        "- **Inbound Channel (`HA -> Device`)**: Home Assistant pushes each domain's `payload` (`v3␟<epoch>␟<rev>␟...`) directly via the bound ESPHome Native API action `esphome.<node>_latter_push_v3` (`domain`, `payload`) resolved by `esphome_device_id`.",
+        "- **Inbound Channel (`HA -> Device`)**: Home Assistant pushes each domain's `payload` (`v1␟<epoch>␟<rev>␟...`) directly via the bound ESPHome Native API action `esphome.<node>_latter_push_v1` (`domain`, `payload`) resolved by `esphome_device_id`.",
         "- **Outbound Channel (`Device -> HA`)**: Devices emit bound RPC frames (`<boot_hex>:<seq>:<part>/<total>|<json>`) on their hidden transport `text_sensor` (`latter_rpc_outbox`), eliminating `allow_service_calls` and `target_device` spoofing.",
         "- **Revision Guard & Version Tolerance**:",
         "  - `epoch` (`u32`, non-zero): Generated randomly when the Home Assistant coordinator starts. If `in_epoch != cur_epoch`, the device accepts the frame unconditionally and updates `cur_epoch` and `cur_rev`.",
         "  - `rev` (`u32`, `>= 1`): Monotonic per-domain revision counter bumped only when that domain's body fields change. Frames with `rev == 0` are rejected; within the same `epoch`, frames with `in_rev <= cur_rev` are ignored.",
         "  - Parsers accept any frame with `n >= kProtocolMinRequiredFields` (`3`), defaulting missing trailing fields to `\"\"` and logging a warning on field-count mismatch.",
-        "  - On ESPHome API reconnect (`on_client_connected` from Home Assistant), the device calls `latter_core::reset_all_v3_rev_guards()` and sends `device_hello`.",
+        "  - On ESPHome API reconnect (`on_client_connected` from Home Assistant), the device calls `latter_core::reset_all_proto_rev_guards()` and sends `device_hello`.",
         "",
         "### Header Fields (All Domains)",
         "",
@@ -727,7 +727,7 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify generated files match protocol/latter_v3.json without modifying disk.",
+        help="Verify generated files match protocol/latter_v1.json without modifying disk.",
     )
     parser.add_argument(
         "--require-sibling",
@@ -737,12 +737,12 @@ def main() -> int:
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
-    schema_path = repo_root / "protocol" / "latter_v3.json"
+    schema_path = repo_root / "protocol" / "latter_v1.json"
     header_path = repo_root / "include" / "latter_protocol.h"
     doc_path = repo_root / "DEVICE_CONTRACT.md"
 
     sibling_ha = repo_root.parent / "ha-latter"
-    ha_json_path = sibling_ha / "custom_components" / "latter" / "protocol_v3.json"
+    ha_json_path = sibling_ha / "custom_components" / "latter" / "protocol_v1.json"
 
     if args.require_sibling and not sibling_ha.is_dir():
         print(f"[PROTOCOL DRIFT] Required sibling repository not found: {sibling_ha}", file=sys.stderr)

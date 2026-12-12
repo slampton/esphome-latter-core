@@ -247,11 +247,14 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
         rt_.schedule_disp();
       }
     } else if (rs.nav.active_game == 0 && !rs.nav.menu_scroll_active) {
+#if LATTER_HAS_SPEAKER
       if (wid == WidgetId::GAMES_SOUND_BTN &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         rt_.sw_toggle(UiSwitchId::GAME_SOUND);
         rt_.schedule_disp();
-      } else if ((wid == WidgetId::GAMES_PLAY_BTN || wid == WidgetId::GAMES_HERO_CARD) &&
+      } else
+#endif
+      if ((wid == WidgetId::GAMES_PLAY_BTN || wid == WidgetId::GAMES_HERO_CARD) &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         int enabled_ids[kMaxGamesLauncherItems]{};
         const int game_cnt = collect_enabled_games(enabled_ids, persisted_prefs());

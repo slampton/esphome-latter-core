@@ -46,6 +46,10 @@ struct VaWaveBuffers {
   int16_t *rim_skip_hi = nullptr;    // kRimH interior void span end (-1 if none)
   uint16_t *rim_sprite_hw = nullptr; // 64-byte-aligned kRimW * kRimH hardware RGB565
   uint8_t *rim_fall_lut = nullptr;   // 256-entry velvety (1 - u)^1.85 falloff LUT
+  UiColor *rim_lut_edge = nullptr;   // 256-entry per-frame Rim Aura outer edge LUT (PSRAM)
+  UiColor *rim_lut_veil = nullptr;   // 256-entry per-frame Rim Aura inner veil LUT (PSRAM)
+  uint16_t *rim_lut_d_q4 = nullptr;  // 256-entry per-frame Rim Aura depth LUT (PSRAM)
+  uint32_t *rim_lut_inv_d_q16 = nullptr; // 256-entry per-frame Rim Aura reciprocal LUT (PSRAM)
 };
 
 VaWaveBuffers &va_wave_buffers() noexcept {
@@ -71,6 +75,10 @@ void va_waves_cache_drop() noexcept {
   release(bufs.rim_skip_hi);
   release(bufs.rim_sprite_hw);
   release(bufs.rim_fall_lut);
+  release(bufs.rim_lut_edge);
+  release(bufs.rim_lut_veil);
+  release(bufs.rim_lut_d_q4);
+  release(bufs.rim_lut_inv_d_q16);
 }
 
 struct VaWavesPsramEvictorRegistrar {
@@ -137,6 +145,22 @@ bool ensure_rim_aura_buffers(VaWaveBuffers &bufs) noexcept {
   if (bufs.rim_skip_hi == nullptr) {
     bufs.rim_skip_hi = static_cast<int16_t *>(ui_psram_calloc(static_cast<size_t>(kRimH), sizeof(int16_t)));
     if (bufs.rim_skip_hi == nullptr) return false;
+  }
+  if (bufs.rim_lut_edge == nullptr) {
+    bufs.rim_lut_edge = static_cast<UiColor *>(ui_psram_calloc(256U, sizeof(UiColor)));
+    if (bufs.rim_lut_edge == nullptr) return false;
+  }
+  if (bufs.rim_lut_veil == nullptr) {
+    bufs.rim_lut_veil = static_cast<UiColor *>(ui_psram_calloc(256U, sizeof(UiColor)));
+    if (bufs.rim_lut_veil == nullptr) return false;
+  }
+  if (bufs.rim_lut_d_q4 == nullptr) {
+    bufs.rim_lut_d_q4 = static_cast<uint16_t *>(ui_psram_calloc(256U, sizeof(uint16_t)));
+    if (bufs.rim_lut_d_q4 == nullptr) return false;
+  }
+  if (bufs.rim_lut_inv_d_q16 == nullptr) {
+    bufs.rim_lut_inv_d_q16 = static_cast<uint32_t *>(ui_psram_calloc(256U, sizeof(uint32_t)));
+    if (bufs.rim_lut_inv_d_q16 == nullptr) return false;
   }
   if (bufs.rim_cells == nullptr) {
     bufs.rim_cells = static_cast<RimCell *>(ui_psram_calloc(kRimCells, sizeof(RimCell)));
@@ -974,11 +998,11 @@ void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc) {
   const UiColor c_cobalt(72, 102, 255), c_violet(176, 78, 255), c_elec(40, 224, 255);
   const UiColor c_gold(255, 202, 66), c_coral(255, 96, 86), c_rose(224, 58, 134);
 
-  // Precompute 256-entry dual-tone prismatic LUTs once per frame (zero float/trig/div in texel loop)
-  UiColor lut_edge[256];
-  UiColor lut_veil[256];
-  uint16_t lut_d_q4[256];
-  uint32_t lut_inv_d_q16[256];
+  // Precompute 256-entry dual-tone prismatic LUTs once per frame in PSRAM (zero float/trig/div in texel loop)
+  UiColor *const lut_edge = bufs.rim_lut_edge;
+  UiColor *const lut_veil = bufs.rim_lut_veil;
+  uint16_t *const lut_d_q4 = bufs.rim_lut_d_q4;
+  uint32_t *const lut_inv_d_q16 = bufs.rim_lut_inv_d_q16;
 
   const float base_depth = kMinDim * (
       0.185f * w_listen * (1.0f + 0.14f * fast_sin(t * 1.14f)) +

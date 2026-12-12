@@ -2435,11 +2435,12 @@ void sky_base_cache_drop() noexcept {
 namespace {
 struct WeatherPsramEvictorRegistrar {
   WeatherPsramEvictorRegistrar() noexcept {
-    // Evict only the heavy full-screen sky base (434 KB - 1 MB) and cloud sprites under PSRAM pressure;
-    // keep the small (~60 KB) shaded lunar disc cache warm across Music visits to avoid cold Moon re-shade spikes.
+    // Evict heavy full-screen sky base (434 KB - 1 MB) and cloud sprites under normal heavy eviction;
+    // register lunar disc (~60 KB) as heavy=false so Music visits stay warm while critical/OTA eviction reclaims it.
     register_psram_cache_evictor(&sky_base_cache_evict, true);
     register_psram_cache_evictor(&weather_cloud_cache_drop, true);
     register_psram_cache_evictor(&weather_particle_engine_drop, true);
+    register_psram_cache_evictor(&lunar_disc_cache_drop, false);
   }
 };
 const WeatherPsramEvictorRegistrar kWeatherPsramEvictorRegistrar{};

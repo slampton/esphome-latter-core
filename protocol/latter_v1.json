@@ -1,5 +1,5 @@
 {
-  "contract_version": 3,
+  "contract_version": 1,
   "separator": "\u001f",
   "record_separator": "\u001e",
   "absent_value": "A field with no value is the empty string, never a placeholder (none, NONE, None, unknown, unavailable, Idle, Unassigned) or a made-up number. A state field carries only the values its description lists.",
@@ -18,7 +18,7 @@
       "name": "version",
       "cpp_enum": "HEADER_VERSION",
       "type": "string",
-      "description": "Protocol version literal ('v3')"
+      "description": "Protocol version literal ('v1')"
     },
     {
       "index": 1,
@@ -80,7 +80,7 @@
           "name": "available_domains",
           "cpp_enum": "AVAILABLE_DOMAINS",
           "type": "csv",
-          "description": "Comma-separated enabled Area categories with >= 1 entity in the active Area, in configured order (scene, light, cover, fan, switch, climate, media, all); empty when no categories have entities"
+          "description": "Comma-separated enabled Area categories with >= 1 entity in the active Area, in configured order (pinned, scene, light, cover, fan, switch, climate, media); empty when no categories have entities"
         },
         {
           "index": 9,
@@ -1027,7 +1027,7 @@
           "name": "alarms_summary",
           "cpp_enum": "ALARMS_SUMMARY",
           "type": "string",
-          "description": "Semicolon-delimited 3-slot device alarm schedule ('HH:MM|enabled|recurrence;...')"
+          "description": "Semicolon-delimited 0..6-slot device alarm schedule ('HH:MM|enabled|recurrence;...')"
         },
         {
           "index": 51,
@@ -1418,11 +1418,11 @@
   },
   "device_actions": {
     "latter_ping": {
-      "description": "No-op discovery marker action announcing Latter Protocol v3 compatibility and hardware manifest",
+      "description": "No-op discovery marker action announcing Latter Protocol v1 compatibility and hardware manifest",
       "variables": {}
     },
-    "latter_push_v3": {
-      "description": "Push a revision-guarded Protocol v3 domain payload directly to the bound Device over the ESPHome Native API",
+    "latter_push_v1": {
+      "description": "Push a revision-guarded Protocol v1 domain payload directly to the bound Device over the ESPHome Native API",
       "variables": {
         "domain": "string",
         "payload": "string"

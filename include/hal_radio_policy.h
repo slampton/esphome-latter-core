@@ -472,7 +472,7 @@ inline constexpr bool hello_sync_in_progress(bool hello_in_flight, uint32_t hell
 }
 
 // Yield 2.4 GHz BLE advertising during HA TCP/Noise handshakes, device_hello drain, and 3 s post-hello
-// Protocol v3 hydration on both cold boots and mid-session reconnects. Expires after kHaConnectWaitMs
+// Protocol v1 hydration on both cold boots and mid-session reconnects. Expires after kHaConnectWaitMs
 // when HA is unreachable so off-site carry still advertises normally.
 inline constexpr bool beacon_yield_for_ha_sync(bool wifi_connected, bool api_subscribed,
                                                bool ha_connected,

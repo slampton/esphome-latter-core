@@ -466,7 +466,8 @@ int compute_touch_context(const DeviceRuntimeState &rs) noexcept {
       break;
     case PageId::AREA:
       sub = rs.nav.area_subpage;
-      drill = (rs.area.browse_mode == "areas") ? 1 : 0;
+      drill = ((rs.area.browse_mode == "areas") ? 1 : 0) |
+              ((rs.area.more_cat_page & 0x07) << 1);
       break;
     case PageId::REMOTE:
       sub = rs.nav.remote_subpage;
@@ -476,7 +477,8 @@ int compute_touch_context(const DeviceRuntimeState &rs) noexcept {
       break;
     case PageId::HOME_HUB:
       sub = home_hub_tab();
-      drill = (rs.intercom.broadcast_dictation_active ? 4 : 0) |
+      drill = (home_hub_state().more_open ? 1 : 0) |
+              (rs.intercom.broadcast_dictation_active ? 4 : 0) |
               (((sub == HomeHubTab::INTERCOM ? home_hub_state().broadcast_page
                                              : home_hub_state().entry_page) & 0x0F) << 3);
       break;
@@ -687,6 +689,16 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
       schedule_core_timeout(kTimeoutTouchLongPressId, kinematics::kLongPressHoldMs, []() {
         touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
       });
+    }
+    return;
+  }
+
+  if (rs.nav.gui_page == PageId::HOME_HUB && home_hub_state().more_open &&
+      wid == WidgetId::BACK_BUTTON) {
+    if (touch_router().allow_tap(now_touch, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      home_hub_state().more_open = false;
+      mark_dirty_full();
+      rt_.schedule_disp();
     }
     return;
   }
@@ -2536,6 +2548,13 @@ void TouchGestureEngine::on_input_event(const std::string &action, int delta, ui
         return;
       }
     }
+    if (rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT) {
+      on_touch_down(SCREEN_CX, SCREEN_CY, now_in);
+      if (touch_gesture().active) on_touch_up(now_in);
+      ui_focus_index() = 0;
+      activate_ui_focus(now_in);
+      return;
+    }
     const HitRegion *back_reg = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
     if (back_reg != nullptr) {
       on_touch_down(back_reg->cx(), back_reg->cy(), now_in);
@@ -2635,8 +2654,12 @@ void TouchGestureEngine::on_input_event(const std::string &action, int delta, ui
     }
     const HitRegion *foc = frame_hits().focus_at(ui_focus_index());
     if (foc != nullptr) {
+      const int pre_ctx = compute_touch_context(rs);
       on_touch_down(foc->cx(), foc->cy(), now_in);
       if (touch_gesture().active) on_touch_up(now_in);
+      if (compute_touch_context(rs) != pre_ctx) {
+        ui_focus_index() = 0;
+      }
       activate_ui_focus(now_in);
     } else if (can_escape_clock()) {
       ui_focus_index() = 0;

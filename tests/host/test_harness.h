@@ -106,9 +106,9 @@ inline constexpr PanelSpec5 kAllNinePanels[9] = {
     {"p4_1280x800_tab",   1280, 800, false, false,   0, 149, true,  150, true},
 };
 
-inline std::string build_v3_packet(uint32_t epoch, uint32_t rev,
-                                   const std::vector<std::string> &tokens) {
-  std::string out = "v3\x1f" + std::to_string(epoch) + "\x1f" + std::to_string(rev);
+inline std::string build_proto_packet(uint32_t epoch, uint32_t rev,
+                                      const std::vector<std::string> &tokens) {
+  std::string out = "v1\x1f" + std::to_string(epoch) + "\x1f" + std::to_string(rev);
   for (size_t i = 3; i < tokens.size(); ++i) {
     out.push_back('\x1f');
     out += tokens[i];

@@ -25,7 +25,7 @@ git commit -s -m "Short summary of your change"
 3. **Standard Terminology**: Use Home Assistant and standard systems terminology (`System`, `Sites`, `Areas`, `Devices`, `Roles`, `Policies`, `Bridges`).
 4. **Hardware Onboarding**: Adding a new board follows the 12-point onboarding gates in [`docs/porting-hardware.md`](docs/porting-hardware.md), backed by schematic-sourced `boards/facts/<board_id>.json` and `python tools/check_boards.py --release --check-docs` (or `--external <board.yaml>` for community boards).
 5. **On-Device UI**: Read [`docs/device-ui-design.md`](docs/device-ui-design.md) before modifying layout, `FrameHitTable` (`kMaxRegions = 128`, `D-019` `>= 7.0 mm` targets), adaptive `glass_style` (`Auto` | `Clear` | `Dark`), colors (`>= 4.5:1` WCAG AA contrast), or row-major RGB565 `fast_*` rendering primitives.
-6. **Protocol v3 Parity**: `protocol/latter_v3.json` is the single source of truth for Protocol v3 wire/behavioral contracts. After editing it, run `python tools/gen_protocol.py` to regenerate `include/latter_protocol.h`, `DEVICE_CONTRACT.md`, and the sibling `ha-latter/custom_components/latter/protocol_v3.json` (then run `python ha-latter/tools/gen_studio_schema.py` when `studio_contract.json` or preference specs change).
+6. **Protocol v1 Parity**: `protocol/latter_v1.json` is the single source of truth for Protocol v1 wire/behavioral contracts. After editing it, run `python tools/gen_protocol.py` to regenerate `include/latter_protocol.h`, `DEVICE_CONTRACT.md`, and the sibling `ha-latter/custom_components/latter/protocol_v1.json` (then run `python ha-latter/tools/gen_studio_schema.py` when `studio_contract.json` or preference specs change).
 
 ## Local Pre-Flight Checks
 

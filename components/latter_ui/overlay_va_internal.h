@@ -14,7 +14,8 @@
 
 namespace latter_ui::va_detail {
 
-#if defined(USE_ESP32) && (LATTER_CHIP_P4 != 0)
+#if (defined(USE_ESP32) && (LATTER_CHIP_P4 != 0)) || \
+    (defined(LATTER_HOST_TEST) && (LATTER_CHIP_P4 != 0) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))
 inline constexpr bool kVaHasHwPpa = true;
 #else
 inline constexpr bool kVaHasHwPpa = false;
@@ -266,5 +267,11 @@ void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_jazzy(Rgb565Surface &it, const VaRenderCtx &vc);
+void render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
+                              const uint8_t *pack_bytes, size_t pack_len);
+bool validate_and_decode_lpk2_pack(const uint8_t *pack_bytes, size_t pack_len,
+                                   bool apply_all_layers = true) noexcept;
+const uint8_t *va_jazzy_lpk2_data() noexcept;
+size_t va_jazzy_lpk2_size() noexcept;
 
 }  // namespace latter_ui::va_detail

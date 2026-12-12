@@ -21,18 +21,18 @@ int parse_calendar_sources_meta(std::string_view raw,
   if (raw.empty() || out == nullptr || max_out <= 0) return 0;
   const int cap = std::min(max_out, kMaxCalendarSources);
   std::string_view recs[kMaxCalendarSources]{};
-  const size_t n = v3_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
+  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
   int count = 0;
   for (size_t i = 0; i < n; ++i) {
     std::string_view cols[6]{};
-    const size_t cn = v3_split_fields(recs[i], cols, 6, '|');
+    const size_t cn = proto_split_fields(recs[i], cols, 6, '|');
     if (cn != 5U || cols[0].empty()) continue;
     CalendarSourceMeta item{};
-    copy_bounded_cstr(item.entity_id, v3_unescape_subfield(cols[0]));
-    copy_bounded_cstr(item.label, v3_unescape_subfield(cols[1].empty() ? cols[0] : cols[1]));
-    item.color_idx = static_cast<uint8_t>(std::clamp(v3_parse_int(cols[2], count), 0, 5));
-    item.can_create = v3_parse_bool(cols[3]);
-    item.can_delete = v3_parse_bool(cols[4]);
+    copy_bounded_cstr(item.entity_id, proto_unescape_subfield(cols[0]));
+    copy_bounded_cstr(item.label, proto_unescape_subfield(cols[1].empty() ? cols[0] : cols[1]));
+    item.color_idx = static_cast<uint8_t>(std::clamp(proto_parse_int(cols[2], count), 0, 5));
+    item.can_create = proto_parse_bool(cols[3]);
+    item.can_delete = proto_parse_bool(cols[4]);
     out[count++] = item;
   }
   return count;
@@ -44,20 +44,20 @@ int collect_writable_calendar_sources(std::string_view raw,
                                       int max_out) noexcept {
   if (raw.empty() || max_out <= 0) return 0;
   std::string_view recs[kMaxCalendarSources]{};
-  const size_t n = v3_split_fields(raw, recs, static_cast<size_t>(kMaxCalendarSources), kProtocolRecordSep);
+  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(kMaxCalendarSources), kProtocolRecordSep);
   int src_idx = 0;
   int wcnt = 0;
   for (size_t i = 0; i < n; ++i) {
     std::string_view cols[6]{};
-    const size_t cn = v3_split_fields(recs[i], cols, 6, '|');
+    const size_t cn = proto_split_fields(recs[i], cols, 6, '|');
     if (cn != 5U || cols[0].empty()) continue;
     const bool can_create = (cols[3] == "1" || cols[3] == "true");
     if (can_create && wcnt < max_out) {
       if (out != nullptr) {
         CalendarSourceMeta item{};
-        copy_bounded_cstr(item.entity_id, v3_unescape_subfield(cols[0]));
-        copy_bounded_cstr(item.label, v3_unescape_subfield(cols[1].empty() ? cols[0] : cols[1]));
-        item.color_idx = static_cast<uint8_t>(std::clamp(v3_parse_int(cols[2], src_idx), 0, 5));
+        copy_bounded_cstr(item.entity_id, proto_unescape_subfield(cols[0]));
+        copy_bounded_cstr(item.label, proto_unescape_subfield(cols[1].empty() ? cols[0] : cols[1]));
+        item.color_idx = static_cast<uint8_t>(std::clamp(proto_parse_int(cols[2], src_idx), 0, 5));
         item.can_create = true;
         item.can_delete = (cols[4] == "1" || cols[4] == "true");
         out[wcnt] = item;
@@ -76,12 +76,12 @@ int parse_calendar_locations_catalog(std::string_view raw,
   if (raw.empty() || out == nullptr || max_out <= 0) return 0;
   const int cap = std::min(max_out, kMaxCalendarLocations);
   std::string_view recs[kMaxCalendarLocations]{};
-  const size_t n = v3_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
+  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
   int count = 0;
   for (size_t i = 0; i < n; ++i) {
     const std::string_view sv = trim_ascii_ws(recs[i]);
     if (sv.empty()) continue;
-    const std::string unescaped = v3_unescape_subfield(sv);
+    const std::string unescaped = proto_unescape_subfield(sv);
     const std::string_view cleaned = trim_ascii_ws(unescaped);
     if (!cleaned.empty()) {
       out[count++] = std::string(cleaned);
@@ -125,8 +125,8 @@ int parse_summary_month_1to12(std::string_view tok) noexcept {
 int16_t parse_summary_hhmm(std::string_view tok) noexcept {
   const size_t colon = tok.find(':');
   if (colon == std::string_view::npos || colon == 0U || colon + 2U > tok.size()) return -1;
-  const int hh = v3_parse_int(tok.substr(0, colon), -1);
-  const int mm = v3_parse_int(tok.substr(colon + 1U, 2U), -1);
+  const int hh = proto_parse_int(tok.substr(0, colon), -1);
+  const int mm = proto_parse_int(tok.substr(colon + 1U, 2U), -1);
   if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return -1;
   return static_cast<int16_t>(hh * 60 + mm);
 }
@@ -167,7 +167,7 @@ void parse_summary_time_label(std::string_view raw_time,
     } else {
       const int mo = parse_summary_month_1to12(toks[0]);
       if (mo >= 1 && ntok >= 2U) {
-        const int dy = v3_parse_int(toks[1], 0);
+        const int dy = proto_parse_int(toks[1], 0);
         int ty = 2026, tm = 1, td = 1;
         (void)split_ymd(today_ymd, ty, tm, td);
         if (dy >= 1 && dy <= days_in_month(ty, mo)) {
@@ -209,25 +209,25 @@ int populate_calendar_summary_preview(
   if (summary.empty() || out_events == nullptr || max_out <= 0) return 0;
   const int cap = std::min(max_out, kMaxCalendarSummaryPreviewEvents);
   std::string_view recs[kMaxCalendarSummaryPreviewEvents]{};
-  const size_t n = v3_split_fields(summary, recs, static_cast<size_t>(cap), kProtocolRecordSep);
+  const size_t n = proto_split_fields(summary, recs, static_cast<size_t>(cap), kProtocolRecordSep);
   int count = 0;
   for (size_t i = 0; i < n && count < cap; ++i) {
     std::string_view f[4]{};
-    if (v3_split_fields(recs[i], f, 4, '|') != 4) continue;
+    if (proto_split_fields(recs[i], f, 4, '|') != 4) continue;
     auto &dst = out_events[count];
     dst.reset_in_place();
     const bool all_day = (f[3] == "1");
     int32_t ev_ymd = today_ymd;
     int16_t ev_min = -1;
-    const std::string time_str = v3_unescape_subfield(f[0]);
+    const std::string time_str = proto_unescape_subfield(f[0]);
     parse_summary_time_label(time_str, today_ymd, all_day, ev_ymd, ev_min);
     dst.start_ymd = ev_ymd;
     dst.end_ymd = ev_ymd;
     dst.start_min = ev_min;
     dst.end_min = -1;
     dst.all_day = all_day ? 1U : 0U;
-    copy_bounded_cstr(dst.title, f[1].empty() ? std::string("Event") : v3_unescape_subfield(f[1]));
-    copy_bounded_cstr(dst.location, v3_unescape_subfield(f[2]));
+    copy_bounded_cstr(dst.title, f[1].empty() ? std::string("Event") : proto_unescape_subfield(f[1]));
+    copy_bounded_cstr(dst.location, proto_unescape_subfield(f[2]));
     ++count;
   }
   return count;
@@ -236,7 +236,7 @@ int populate_calendar_summary_preview(
 bool parse_calendar_window_event_record(std::string_view rec, CalendarWindowEvent &out) noexcept {
   if (rec.empty()) return false;
   std::string_view f[12]{};
-  const size_t n = v3_split_fields(rec, f, 12, kProtocolFieldSep);
+  const size_t n = proto_split_fields(rec, f, 12, kProtocolFieldSep);
   if (n != 11U) return false;
   const int32_t s_ymd = parse_ymd_iso(f[0]);
   if (s_ymd == 0) return false;
@@ -246,10 +246,10 @@ bool parse_calendar_window_event_record(std::string_view rec, CalendarWindowEven
   out.reset_in_place();
   out.start_ymd = s_ymd;
   out.end_ymd = e_ymd;
-  out.start_min = static_cast<int16_t>(std::clamp(v3_parse_int(f[2], -1), -1, 1439));
-  out.end_min = static_cast<int16_t>(std::clamp(v3_parse_int(f[3], -1), -1, 1440));
-  out.all_day = v3_parse_bool(f[4]) ? 1U : 0U;
-  out.cal_idx = static_cast<uint8_t>(std::clamp(v3_parse_int(f[5], 0), 0, 7));
+  out.start_min = static_cast<int16_t>(std::clamp(proto_parse_int(f[2], -1), -1, 1439));
+  out.end_min = static_cast<int16_t>(std::clamp(proto_parse_int(f[3], -1), -1, 1440));
+  out.all_day = proto_parse_bool(f[4]) ? 1U : 0U;
+  out.cal_idx = static_cast<uint8_t>(std::clamp(proto_parse_int(f[5], 0), 0, 7));
   copy_bounded_cstr(out.uid, f[6]);
   copy_bounded_cstr(out.recurrence_id, f[7]);
   copy_bounded_cstr(out.title, f[8].empty() ? std::string_view("Event") : f[8]);
@@ -349,7 +349,7 @@ bool apply_calendar_view_action(int req_id,
 namespace {
 
 // Parse packed browse/area slots directly into out_slots without stack-allocating a full page array.
-bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *out_slots,
+bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *out_slots,
                                  size_t max_slots, size_t *out_valid_cnt = nullptr) {
   if (out_slots == nullptr || max_slots == 0U) {
     if (out_valid_cnt != nullptr) *out_valid_cnt = 0U;
@@ -359,31 +359,31 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
   size_t valid_cnt = 0U;
   if (!slots_blob.empty()) {
     std::string_view recs[16];
-    const size_t rec_cnt = v3_split_fields(slots_blob, recs, (max_slots < 16U) ? max_slots : 16U, '\x1e');
+    const size_t rec_cnt = proto_split_fields(slots_blob, recs, (max_slots < 16U) ? max_slots : 16U, '\x1e');
     for (size_t i = 0; i < rec_cnt && valid_cnt < max_slots; ++i) {
       if (recs[i].empty()) continue;
       std::string_view cols[14];
-      const size_t col_cnt = v3_split_fields(recs[i], cols, 14, '\x1f');
+      const size_t col_cnt = proto_split_fields(recs[i], cols, 14, '\x1f');
       if (col_cnt < 2U) continue;
       const std::string_view name = cols[0];
       const std::string_view id = cols[1];
       const std::string_view type = (col_cnt >= 3U) ? cols[2] : std::string_view{};
-      const bool active = (col_cnt >= 4U) ? v3_parse_bool(cols[3]) : false;
-      const int level = (col_cnt >= 5U) ? v3_parse_int(cols[4], -1) : -1;
+      const bool active = (col_cnt >= 4U) ? proto_parse_bool(cols[3]) : false;
+      const int level = (col_cnt >= 5U) ? proto_parse_int(cols[4], -1) : -1;
       const std::string_view queue_item_id = (col_cnt >= 6U) ? cols[5] : std::string_view{};
-      const bool is_current = (col_cnt >= 7U) ? v3_parse_bool(cols[6]) : false;
+      const bool is_current = (col_cnt >= 7U) ? proto_parse_bool(cols[6]) : false;
       const uint32_t parsed_rgb =
           (col_cnt >= 8U) ? parse_hex_rgb_u24(cols[7], 0xFFFFFFFFU) : 0xFFFFFFFFU;
       const bool has_color = (parsed_rgb != 0xFFFFFFFFU);
       const uint32_t color_rgb = has_color ? parsed_rgb : 0U;
-      const int raw_kelvin = (col_cnt >= 9U) ? v3_parse_int(cols[8], 0) : 0;
+      const int raw_kelvin = (col_cnt >= 9U) ? proto_parse_int(cols[8], 0) : 0;
       const int kelvin = (raw_kelvin > 0) ? raw_kelvin : 0;
       const uint16_t caps = static_cast<uint16_t>(
-          (col_cnt >= 10U) ? std::clamp(v3_parse_int(cols[9], 0), 0, 65535) : 0);
+          (col_cnt >= 10U) ? std::clamp(proto_parse_int(cols[9], 0), 0, 65535) : 0);
       const uint16_t min_kelvin = static_cast<uint16_t>(
-          (col_cnt >= 11U) ? std::clamp(v3_parse_int(cols[10], 0), 0, 65535) : 0);
+          (col_cnt >= 11U) ? std::clamp(proto_parse_int(cols[10], 0), 0, 65535) : 0);
       const uint16_t max_kelvin = static_cast<uint16_t>(
-          (col_cnt >= 12U) ? std::clamp(v3_parse_int(cols[11], 0), 0, 65535) : 0);
+          (col_cnt >= 12U) ? std::clamp(proto_parse_int(cols[11], 0), 0, 65535) : 0);
       const std::string_view icon = (col_cnt >= 13U) ? cols[12] : std::string_view{};
       const std::string_view subtitle = (col_cnt >= 14U) ? cols[13] : std::string_view{};
 
@@ -467,10 +467,10 @@ bool parse_v3_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *ou
 
 }  // namespace
 
-// Parse Contract v3 packed browse/area slots ("name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current[\x1fcolor_hex\x1fkelvin]]\x1e...")
-size_t parse_v3_slots_payload(std::string_view slots_blob, BrowseSlotItem *out_slots, size_t max_slots) {
+// Parse Contract v1 packed browse/area slots ("name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current[\x1fcolor_hex\x1fkelvin]]\x1e...")
+size_t parse_proto_slots_payload(std::string_view slots_blob, BrowseSlotItem *out_slots, size_t max_slots) {
   size_t valid_cnt = 0U;
-  parse_v3_slots_payload_into(slots_blob, out_slots, max_slots, &valid_cnt);
+  parse_proto_slots_payload_into(slots_blob, out_slots, max_slots, &valid_cnt);
   return valid_cnt;
 }
 
@@ -480,7 +480,7 @@ void append_music_lyrics_records_blob(std::string_view blob,
   const std::string_view trimmed = trim_ascii_ws(blob);
   if (trimmed.empty() || dst.size() >= max_total) return;
 
-  // Canonical Protocol v3 record format: 0x1E-joined "<t_ms>\x1f<text>" lines.
+  // Canonical Protocol v1 record format: 0x1E-joined "<t_ms>\x1f<text>" lines.
   size_t pos = 0;
   while (pos <= blob.size() && dst.size() < max_total) {
     const size_t sep = blob.find(kProtocolRecordSep, pos);
@@ -490,7 +490,7 @@ void append_music_lyrics_records_blob(std::string_view blob,
       const size_t fsep = rec.find(kProtocolFieldSep);
       if (fsep != std::string_view::npos) {
         MusicLyricLine line{};
-        line.t_ms = static_cast<int32_t>(v3_parse_int(rec.substr(0, fsep), -1));
+        line.t_ms = static_cast<int32_t>(proto_parse_int(rec.substr(0, fsep), -1));
         line.text = std::string(rec.substr(fsep + 1U));
         dst.push_back(std::move(line));
       }
@@ -624,7 +624,7 @@ bool apply_slots_action(int req_id,
   bool changed = (new_page != rt.slot_page_for(ch)) ||
                  (total_pages != rt.slot_total_pages_for(ch)) ||
                  ((ch == latter_rpc::SlotChannel::AREA_ENTITIES) && (new_browse_mode != rt.area.browse_mode));
-  if (parse_v3_slots_payload_into(slots_blob, cur, max_items)) {
+  if (parse_proto_slots_payload_into(slots_blob, cur, max_items)) {
     changed = true;
   }
   if (push_seq > rt.slot_last_push_seq[ch_idx]) {
@@ -776,17 +776,17 @@ void parse_latter_remote_slots_summary(const std::string &summary) {
   }
   if (!summary.empty()) {
     std::string_view recs[MAX_REMOTE_SLOTS];
-    const size_t n = v3_split_fields(summary, recs, MAX_REMOTE_SLOTS, kProtocolRecordSep);
+    const size_t n = proto_split_fields(summary, recs, MAX_REMOTE_SLOTS, kProtocolRecordSep);
     for (size_t r = 0; r < n; r++) {
       std::string_view f[6];
-      if (v3_split_fields(recs[r], f, 6, '|') != 6 || f[2].empty()) continue;
-      const int slot_num = v3_parse_int(f[0], 0);
+      if (proto_split_fields(recs[r], f, 6, '|') != 6 || f[2].empty()) continue;
+      const int slot_num = proto_parse_int(f[0], 0);
       if (slot_num < 1 || slot_num > MAX_REMOTE_SLOTS) continue;
       const int idx = slot_num - 1;
       const std::string_view st = f[5];
       st_on[idx] = (st == "on" || st == "playing" || st == "paused" || st == "buffering" || st == "idle");
-      t_ents[idx] = v3_unescape_subfield(f[2]);
-      t_names[idx] = f[1].empty() ? format_remote_entity_fallback(t_ents[idx]) : v3_unescape_subfield(f[1]);
+      t_ents[idx] = proto_unescape_subfield(f[2]);
+      t_names[idx] = f[1].empty() ? format_remote_entity_fallback(t_ents[idx]) : proto_unescape_subfield(f[1]);
     }
   }
 }
@@ -871,30 +871,30 @@ std::string build_carousel_camera_url(const std::string &base_cam_url,
       base_cam_url, ent, rs.cameras.effective_fill(persisted_prefs()), eff_rot90, now_ms);
 }
 
-bool dispatch_v3_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms) {
+bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms) {
   if (domain == "area_context") {
-    return parse_v3_area_ctx_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
+    return parse_proto_area_ctx_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
   }
   if (domain == "active_media") {
-    return parse_v3_media_payload(payload, media_state(), now_ms);
+    return parse_proto_media_payload(payload, media_state(), now_ms);
   }
   if (domain == "remote_config") {
-    return parse_v3_remote_payload(payload, remote_state());
+    return parse_proto_remote_payload(payload, remote_state());
   }
   if (domain == "weather_forecast") {
-    return parse_v3_weather_payload(payload, weather_state());
+    return parse_proto_weather_payload(payload, weather_state());
   }
   if (domain == "calendar_agenda") {
-    return parse_v3_calendar_payload(payload, calendar_state());
+    return parse_proto_calendar_payload(payload, calendar_state());
   }
   if (domain == "device_prefs") {
     uint32_t eff_mask = 0U;
-    const bool parsed = parse_v3_device_prefs_payload(payload, eff_mask, now_ms);
+    const bool parsed = parse_proto_device_prefs_payload(payload, eff_mask, now_ms);
     device_prefs_state().last_effects = eff_mask;
     return parsed;
   }
   if (domain == "shortcuts") {
-    return parse_v3_shortcuts_payload(payload, shortcuts_state());
+    return parse_proto_shortcuts_payload(payload, shortcuts_state());
   }
   return false;
 }

@@ -84,7 +84,7 @@ namespace CalDrilldown {
 }  // namespace CalDrilldown
 
 
-// Em-dash placeholder rendered when Home Assistant / Protocol v3 state is not yet populated.
+// Em-dash placeholder rendered when Home Assistant / Protocol v1 state is not yet populated.
 inline constexpr const char *kUnknownGlyph = "—";
 
 enum class LockState : uint8_t {
@@ -325,7 +325,7 @@ inline constexpr std::string_view utf8_safe_prefix(std::string_view sv, size_t m
   return sv.substr(0U, end);
 }
 
-inline std::string v3_escape_subfield(std::string_view sv) {
+inline std::string proto_escape_subfield(std::string_view sv) {
   std::string out;
   out.reserve(sv.size());
   for (char ch : sv) {
@@ -342,7 +342,7 @@ inline std::string v3_escape_subfield(std::string_view sv) {
   return out;
 }
 
-inline std::string v3_unescape_subfield(std::string_view sv) {
+inline std::string proto_unescape_subfield(std::string_view sv) {
   if (sv.find('\\') == std::string_view::npos) {
     return std::string(sv);
   }
@@ -392,8 +392,8 @@ inline std::string_view trim_ascii_ws(std::string_view sv) noexcept {
 }
 
 
-// Zero-allocation tokenizer for \x1f-delimited Protocol v3 payloads
-inline size_t v3_split_fields(std::string_view payload, std::string_view *out, size_t max_fields, char sep = '\x1f') {
+// Zero-allocation tokenizer for \x1f-delimited Protocol v1 payloads
+inline size_t proto_split_fields(std::string_view payload, std::string_view *out, size_t max_fields, char sep = '\x1f') {
   if (payload.empty() || max_fields == 0) return 0;
   size_t count = 0;
   size_t start = 0;
@@ -409,7 +409,7 @@ inline size_t v3_split_fields(std::string_view payload, std::string_view *out, s
   return count;
 }
 
-inline std::string_view trim_v3_num_sv(std::string_view sv) noexcept {
+inline std::string_view trim_proto_num_sv(std::string_view sv) noexcept {
   while (!sv.empty() &&
          (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' ||
           sv.front() == '\n' || sv.front() == '\v' || sv.front() == '\f')) {
@@ -418,8 +418,8 @@ inline std::string_view trim_v3_num_sv(std::string_view sv) noexcept {
   return sv;
 }
 
-inline int v3_parse_int(std::string_view sv, int fallback = 0) noexcept {
-  sv = trim_v3_num_sv(sv);
+inline int proto_parse_int(std::string_view sv, int fallback = 0) noexcept {
+  sv = trim_proto_num_sv(sv);
   if (sv.size() >= 2 && sv.front() == '+' && sv[1] != '-' && sv[1] != '+') {
     sv.remove_prefix(1);
   }
@@ -430,8 +430,8 @@ inline int v3_parse_int(std::string_view sv, int fallback = 0) noexcept {
   return val;
 }
 
-inline uint32_t v3_parse_u32(std::string_view sv, uint32_t fallback = 0) noexcept {
-  sv = trim_v3_num_sv(sv);
+inline uint32_t proto_parse_u32(std::string_view sv, uint32_t fallback = 0) noexcept {
+  sv = trim_proto_num_sv(sv);
   if (sv.empty() || sv.front() == '-') return fallback;
   if (sv.size() >= 2 && sv.front() == '+' && sv[1] != '-' && sv[1] != '+') {
     sv.remove_prefix(1);
@@ -442,8 +442,8 @@ inline uint32_t v3_parse_u32(std::string_view sv, uint32_t fallback = 0) noexcep
   return val;
 }
 
-inline float v3_parse_float(std::string_view sv, float fallback = NAN) noexcept {
-  sv = trim_v3_num_sv(sv);
+inline float proto_parse_float(std::string_view sv, float fallback = NAN) noexcept {
+  sv = trim_proto_num_sv(sv);
   if (sv.size() >= 2 && sv.front() == '+' && sv[1] != '-' && sv[1] != '+') {
     sv.remove_prefix(1);
   }
@@ -454,7 +454,7 @@ inline float v3_parse_float(std::string_view sv, float fallback = NAN) noexcept 
   return val;
 }
 
-inline bool v3_parse_bool(std::string_view sv) {
+inline bool proto_parse_bool(std::string_view sv) {
   return (sv == "1" || sv == "true" || sv == "True" || sv == "on");
 }
 
@@ -473,21 +473,21 @@ inline bool apply_if_newer(uint32_t &cur_epoch, uint32_t &cur_rev, uint32_t in_e
   return false;
 }
 
-extern constinit uint32_t g_v3_mismatch_warn_count;
+extern constinit uint32_t g_proto_mismatch_warn_count;
 
-inline uint32_t &v3_mismatch_warn_count() noexcept {
-  return g_v3_mismatch_warn_count;
+inline uint32_t &proto_mismatch_warn_count() noexcept {
+  return g_proto_mismatch_warn_count;
 }
 
 
-inline void v3_check_field_count(const char *domain, std::string_view payload, size_t expected) {
+inline void proto_check_field_count(const char *domain, std::string_view payload, size_t expected) {
   const size_t got = payload.empty() ? 0 : (1U + static_cast<size_t>(
       std::count(payload.begin(), payload.end(), kProtocolFieldSep)));
   if (got != expected) {
-    const uint32_t count = ++v3_mismatch_warn_count();
+    const uint32_t count = ++proto_mismatch_warn_count();
 #if defined(USE_ESP32) && defined(ESP_LOGW)
     if (count <= 8U || (count % 64U) == 0U) {
-      ESP_LOGW("latter_v3", "Domain '%s' field count mismatch: got=%u expected=%u (total=%lu)",
+      ESP_LOGW("latter_proto", "Domain '%s' field count mismatch: got=%u expected=%u (total=%lu)",
                domain != nullptr ? domain : "?",
                static_cast<unsigned>(got),
                static_cast<unsigned>(expected),

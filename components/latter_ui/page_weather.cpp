@@ -768,10 +768,10 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     float week_max_f = -999.0f;
     {
       std::string_view recs[5];
-      const size_t n = v3_split_fields(ws.forecast_5d, recs, 5, kProtocolRecordSep);
+      const size_t n = proto_split_fields(ws.forecast_5d, recs, 5, kProtocolRecordSep);
       for (size_t r = 0; r < n; r++) {
         std::string_view f[4];
-        if (v3_split_fields(recs[r], f, 4, '|') != 4) continue;
+        if (proto_split_fields(recs[r], f, 4, '|') != 4) continue;
         DayForecast &df = fc_days[fc_count++];
         df.day = std::string(f[0]);
         df.cond = std::string(f[1]);

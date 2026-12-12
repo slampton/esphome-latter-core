@@ -237,7 +237,7 @@ struct PersistedDevicePrefs {
   bool is_24h_format = (kPrefDefaultTimeFormatIdx == 1U);
   bool defaults_seeded = false;
 
-  // Tier 2 + Tier 3 Device Preferences (defaults wired directly to generated protocol/latter_v3.json specs)
+  // Tier 2 + Tier 3 Device Preferences (defaults wired directly to generated protocol/latter_v1.json specs)
   uint8_t wake_word_mode = kPrefDefaultWakeWordModeIdx;
   uint8_t tap_to_wake = kPrefDefaultTapToWakeIdx;
   uint8_t pickup_to_wake = kPrefDefaultPickupToWakeIdx;
@@ -290,7 +290,7 @@ struct PersistedDevicePrefs {
   bool home_screen_enabled = kPrefDefaultHomeScreenEnabled;
   uint8_t return_to_home_timeout = kPrefDefaultReturnToHomeTimeoutIdx;
 
-  // Two-way Latter Protocol v3 sync tracking
+  // Two-way Latter Protocol v1 sync tracking
   uint32_t prefs_seq = 0;
   PrefMask dirty_mask{};
 
@@ -1215,10 +1215,10 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
                          PrefMask &changed_mask, uint32_t &effects_mask);
 std::string encode_prefs_mask(PrefMask mask, const PersistedDevicePrefs &p = persisted_prefs());
 std::string build_hello_dirty_prefs(const PersistedDevicePrefs &p = persisted_prefs());
-bool parse_v3_device_prefs_payload(std::string_view payload,
-                                   uint32_t &out_effects,
-                                   uint32_t now_ms = 0,
-                                   PersistedDevicePrefs &p = persisted_prefs(),
-                                   DevicePrefsState &st = device_prefs_state());
+bool parse_proto_device_prefs_payload(std::string_view payload,
+                                      uint32_t &out_effects,
+                                      uint32_t now_ms = 0,
+                                      PersistedDevicePrefs &p = persisted_prefs(),
+                                      DevicePrefsState &st = device_prefs_state());
 
 }  // namespace latter_core

@@ -5,7 +5,7 @@
 // (include/state/device_runtime_state.h)
 // ==============================================================================
 // Thread affinity: main-loop only. DeviceRuntimeState, runtime_state(), and all
-// core controllers (V3DomainReducer, TimerAlarmController,
+// core controllers (ProtoDomainReducer, TimerAlarmController,
 // CameraSupervisorController, evaluate_power_supervisor_1s) execute exclusively
 // on the main ESPHome loop() / API / script thread without locks. Cross-thread
 // ISR/worker-task communication goes through dedicated lock-free atomic bridges
@@ -371,7 +371,7 @@ inline void reset_transient_display_ui_state(DeviceRuntimeState &rs = runtime_st
 }
 
 
-inline void reset_all_v3_rev_guards() {
+inline void reset_all_proto_rev_guards() {
   area_ctx_state().epoch = 0;
   area_ctx_state().rev = 0;
   area_ctx_state().alert_id = -1;
@@ -403,7 +403,7 @@ inline void reset_all_v3_rev_guards() {
   for (int &seq : runtime_state().slot_last_push_seq) {
     seq = 0;
   }
-  v3_mismatch_warn_count() = 0;
+  proto_mismatch_warn_count() = 0;
 }
 
 
@@ -571,11 +571,11 @@ inline void cancel_remote_dictation(const char *msg,
 }
 
 
-size_t parse_v3_slots_payload(std::string_view slots_blob, BrowseSlotItem *out_slots, size_t max_slots);
+size_t parse_proto_slots_payload(std::string_view slots_blob, BrowseSlotItem *out_slots, size_t max_slots);
 
 template <typename StrT, typename = decltype(std::declval<const StrT &>().c_str())>
-inline size_t parse_v3_slots_payload(const StrT &slots_blob, BrowseSlotItem *out_slots, size_t max_slots) {
-  return parse_v3_slots_payload(std::string_view(slots_blob.c_str(), slots_blob.size()), out_slots, max_slots);
+inline size_t parse_proto_slots_payload(const StrT &slots_blob, BrowseSlotItem *out_slots, size_t max_slots) {
+  return parse_proto_slots_payload(std::string_view(slots_blob.c_str(), slots_blob.size()), out_slots, max_slots);
 }
 
 bool apply_music_lyrics_action(int req_id,
@@ -1103,10 +1103,10 @@ inline std::string &latter_area_label() { return runtime_state().area.area_label
 
 
 // ==============================================================================
-// Compiled Protocol v3 Domain Reducer & Timer/Alarm Controller Declarations
+// Compiled Protocol v1 Domain Reducer & Timer/Alarm Controller Declarations
 // (Implemented in components/latter_core/runtime_controllers.cpp)
 // ==============================================================================
-struct V3ReduceContext {
+struct ProtoReduceContext {
   uint32_t now_ms{0U};
   const char *friendly_name{""};
   bool local_mp_playing{false};
@@ -1118,7 +1118,7 @@ struct V3ReduceContext {
   bool pin_pad_open{false};
 };
 
-struct V3DomainEffects {
+struct ProtoDomainEffects {
   bool mark_dirty_full{false};
   bool fetch_area_browse{false};
   bool fetch_on_demand_camera{false};
@@ -1179,10 +1179,10 @@ LyricsAutoViewResult reconcile_lyrics_auto_view(
     const MediaState &ms = media_state(),
     const PersistedDevicePrefs &prefs = persisted_prefs());
 
-class V3DomainReducer {
+class ProtoDomainReducer {
  public:
   void reset();
-  V3DomainEffects reduce(std::string_view domain, const V3ReduceContext &ctx);
+  ProtoDomainEffects reduce(std::string_view domain, const ProtoReduceContext &ctx);
 
  private:
   std::string prev_area_icon_{};
@@ -1221,7 +1221,7 @@ class V3DomainReducer {
   bool prev_dns_wallpaper_{false};
 };
 
-V3DomainReducer &v3_domain_reducer() noexcept;
+ProtoDomainReducer &proto_domain_reducer() noexcept;
 
 struct TimerTickEffects {
   bool any_expired{false};
@@ -1345,7 +1345,7 @@ std::string build_carousel_camera_url(const std::string &base_cam_url,
                                       const std::string &cameras_summary,
                                       uint32_t now_ms);
 
-bool dispatch_v3_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms = 0U);
+bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms = 0U);
 bool try_handle_pin_session_key_command(std::string_view cmd);
 
 void apply_api_ha_connected_state(uint32_t now_ms);

@@ -26,7 +26,14 @@
 #include <esp_attr.h>
 #include <esp_cache.h>
 #include <esp_rom_sys.h>
+#elif defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0)
+#undef LATTER_FB_PPA
+#define LATTER_FB_PPA 1
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 #else
+#undef LATTER_FB_PPA
 #define LATTER_FB_PPA 0
 #endif
 
@@ -35,6 +42,248 @@ using namespace latter_core;
 
 namespace {
 #if LATTER_FB_PPA
+#if defined(LATTER_HOST_TEST) && !defined(USE_ESP32)
+using esp_err_t = int;
+inline constexpr esp_err_t ESP_OK = 0;
+inline constexpr esp_err_t ESP_ERR_INVALID_ARG = -1;
+#ifndef IRAM_ATTR
+#define IRAM_ATTR
+#endif
+inline constexpr int ESP_CACHE_MSYNC_FLAG_DIR_C2M = 1;
+inline constexpr int ESP_CACHE_MSYNC_FLAG_DIR_M2C = 2;
+
+enum ppa_operation_t { PPA_OPERATION_SRM = 0, PPA_OPERATION_BLEND = 1, PPA_OPERATION_FILL = 2 };
+enum ppa_trans_mode_t { PPA_TRANS_MODE_BLOCKING = 0, PPA_TRANS_MODE_NON_BLOCKING = 1 };
+enum ppa_fill_color_mode_t { PPA_FILL_COLOR_MODE_RGB565 = 0 };
+enum ppa_srm_color_mode_t { PPA_SRM_COLOR_MODE_RGB565 = 0 };
+enum ppa_srm_rotation_angle_t { PPA_SRM_ROTATION_ANGLE_0 = 0 };
+enum ppa_blend_color_mode_t {
+  PPA_BLEND_COLOR_MODE_RGB565 = 0,
+  PPA_BLEND_COLOR_MODE_A8 = 1,
+  PPA_BLEND_COLOR_MODE_A4 = 2
+};
+enum ppa_alpha_update_mode_t {
+  PPA_ALPHA_NO_CHANGE = 0,
+  PPA_ALPHA_FIX_VALUE = 1,
+  PPA_ALPHA_SCALE = 2
+};
+
+struct ppa_client_t;
+using ppa_client_handle_t = ppa_client_t *;
+
+struct ppa_event_data_t {
+  int dummy = 0;
+};
+using ppa_event_cb_t = bool (*)(ppa_client_handle_t, ppa_event_data_t *, void *);
+struct ppa_event_callbacks_t {
+  ppa_event_cb_t on_trans_done = nullptr;
+};
+struct ppa_client_config_t {
+  ppa_operation_t oper_type = PPA_OPERATION_SRM;
+  uint32_t max_pending_trans_num = 1U;
+};
+struct ppa_out_pic_blk_config_t {
+  void *buffer = nullptr;
+  uint32_t buffer_size = 0U;
+  uint32_t pic_w = 0U;
+  uint32_t pic_h = 0U;
+  uint32_t block_offset_x = 0U;
+  uint32_t block_offset_y = 0U;
+  int fill_cm = 0;
+  int srm_cm = 0;
+  int blend_cm = 0;
+};
+struct ppa_in_pic_blk_config_t {
+  const void *buffer = nullptr;
+  uint32_t pic_w = 0U;
+  uint32_t pic_h = 0U;
+  uint32_t block_w = 0U;
+  uint32_t block_h = 0U;
+  uint32_t block_offset_x = 0U;
+  uint32_t block_offset_y = 0U;
+  int srm_cm = 0;
+  int blend_cm = 0;
+};
+struct ppa_fill_argb_t {
+  uint32_t val = 0U;
+};
+struct ppa_fill_oper_config_t {
+  ppa_out_pic_blk_config_t out{};
+  uint32_t fill_block_w = 0U;
+  uint32_t fill_block_h = 0U;
+  ppa_fill_argb_t fill_argb_color{};
+  ppa_trans_mode_t mode = PPA_TRANS_MODE_BLOCKING;
+};
+struct ppa_srm_oper_config_t {
+  ppa_in_pic_blk_config_t in{};
+  ppa_out_pic_blk_config_t out{};
+  ppa_srm_rotation_angle_t rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
+  float scale_x = 1.0f;
+  float scale_y = 1.0f;
+  ppa_alpha_update_mode_t alpha_update_mode = PPA_ALPHA_NO_CHANGE;
+  ppa_trans_mode_t mode = PPA_TRANS_MODE_BLOCKING;
+};
+struct ppa_rgb_val_t {
+  uint8_t r = 0U;
+  uint8_t g = 0U;
+  uint8_t b = 0U;
+};
+struct ppa_blend_oper_config_t {
+  ppa_in_pic_blk_config_t in_bg{};
+  ppa_in_pic_blk_config_t in_fg{};
+  ppa_out_pic_blk_config_t out{};
+  ppa_alpha_update_mode_t bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+  uint32_t bg_alpha_fix_val = 255U;
+  ppa_alpha_update_mode_t fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE;
+  uint32_t fg_alpha_fix_val = 0U;
+  float fg_alpha_scale_ratio = 1.0f;
+  ppa_rgb_val_t fg_fix_rgb_val{};
+  ppa_trans_mode_t mode = PPA_TRANS_MODE_BLOCKING;
+};
+struct ppa_client_t {
+  ppa_operation_t oper_type = PPA_OPERATION_SRM;
+  ppa_event_callbacks_t cbs{};
+};
+
+PpaHostMockStats &host_ppa_stats_mut() noexcept {
+  static PpaHostMockStats s{0U, 0U, 0U, 0U, 0U, true};
+  return s;
+}
+
+inline int64_t esp_timer_get_time() noexcept {
+  static int64_t tick = 1000LL;
+  tick += 50LL;
+  return tick;
+}
+inline void esp_rom_delay_us(uint32_t) noexcept {}
+
+inline esp_err_t esp_cache_msync(void *addr, size_t size, int flags) noexcept {
+  if (addr == nullptr || size == 0U) return ESP_ERR_INVALID_ARG;
+  if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_C2M) != 0) ++host_ppa_stats_mut().writeback_calls;
+  if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_M2C) != 0) ++host_ppa_stats_mut().invalidate_calls;
+  return ESP_OK;
+}
+
+inline esp_err_t ppa_register_client(const ppa_client_config_t *cfg, ppa_client_handle_t *out) noexcept {
+  if (cfg == nullptr || out == nullptr) return ESP_ERR_INVALID_ARG;
+  auto *c = new ppa_client_t{};
+  c->oper_type = cfg->oper_type;
+  *out = c;
+  return ESP_OK;
+}
+
+inline esp_err_t ppa_client_register_event_callbacks(ppa_client_handle_t handle,
+                                                   const ppa_event_callbacks_t *cbs) noexcept {
+  if (handle == nullptr || cbs == nullptr) return ESP_ERR_INVALID_ARG;
+  handle->cbs = *cbs;
+  return ESP_OK;
+}
+
+inline esp_err_t ppa_do_fill(ppa_client_handle_t handle, const ppa_fill_oper_config_t *cfg) noexcept {
+  if (handle == nullptr || cfg == nullptr || cfg->out.buffer == nullptr) return ESP_ERR_INVALID_ARG;
+  ++host_ppa_stats_mut().fill_calls;
+  const uint32_t v = cfg->fill_argb_color.val;
+  const uint16_t r5 = static_cast<uint16_t>((v >> 19) & 0x1FU);
+  const uint16_t g6 = static_cast<uint16_t>((v >> 10) & 0x3FU);
+  const uint16_t b5 = static_cast<uint16_t>((v >> 3) & 0x1FU);
+  const uint16_t rgb565 = static_cast<uint16_t>((r5 << 11) | (g6 << 5) | b5);
+  auto *dst = static_cast<uint16_t *>(cfg->out.buffer);
+  const size_t max_px = static_cast<size_t>(cfg->out.buffer_size) / sizeof(uint16_t);
+  for (uint32_t y = 0U; y < cfg->fill_block_h; ++y) {
+    const size_t row_off = static_cast<size_t>(cfg->out.block_offset_y + y) * static_cast<size_t>(cfg->out.pic_w) +
+                           static_cast<size_t>(cfg->out.block_offset_x);
+    if (row_off + cfg->fill_block_w > max_px) return ESP_ERR_INVALID_ARG;
+    for (uint32_t x = 0U; x < cfg->fill_block_w; ++x) dst[row_off + x] = rgb565;
+  }
+  if (cfg->mode == PPA_TRANS_MODE_NON_BLOCKING && handle->cbs.on_trans_done != nullptr) {
+    ppa_event_data_t ev{};
+    (void)handle->cbs.on_trans_done(handle, &ev, nullptr);
+  }
+  return ESP_OK;
+}
+
+inline esp_err_t ppa_do_scale_rotate_mirror(ppa_client_handle_t handle,
+                                            const ppa_srm_oper_config_t *cfg) noexcept {
+  if (handle == nullptr || cfg == nullptr || cfg->in.buffer == nullptr || cfg->out.buffer == nullptr) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (cfg->scale_x <= 0.0f || cfg->scale_y <= 0.0f) return ESP_ERR_INVALID_ARG;
+  ++host_ppa_stats_mut().srm_calls;
+  const auto *src = static_cast<const uint16_t *>(cfg->in.buffer);
+  auto *dst = static_cast<uint16_t *>(cfg->out.buffer);
+  const uint32_t new_w = static_cast<uint32_t>(static_cast<float>(cfg->in.block_w) * cfg->scale_x + 1e-4f);
+  const uint32_t new_h = static_cast<uint32_t>(static_cast<float>(cfg->in.block_h) * cfg->scale_y + 1e-4f);
+  const size_t max_dst_px = static_cast<size_t>(cfg->out.buffer_size) / sizeof(uint16_t);
+  for (uint32_t dy = 0U; dy < new_h; ++dy) {
+    const uint32_t sy = std::min<uint32_t>(
+        cfg->in.block_h - 1U, static_cast<uint32_t>(static_cast<float>(dy) / cfg->scale_y));
+    const size_t src_row = static_cast<size_t>(cfg->in.block_offset_y + sy) * static_cast<size_t>(cfg->in.pic_w) +
+                           static_cast<size_t>(cfg->in.block_offset_x);
+    const size_t dst_row = static_cast<size_t>(cfg->out.block_offset_y + dy) * static_cast<size_t>(cfg->out.pic_w) +
+                           static_cast<size_t>(cfg->out.block_offset_x);
+    if (dst_row + new_w > max_dst_px) return ESP_ERR_INVALID_ARG;
+    for (uint32_t dx = 0U; dx < new_w; ++dx) {
+      const uint32_t sx = std::min<uint32_t>(
+          cfg->in.block_w - 1U, static_cast<uint32_t>(static_cast<float>(dx) / cfg->scale_x));
+      dst[dst_row + dx] = src[src_row + sx];
+    }
+  }
+  return ESP_OK;
+}
+
+inline esp_err_t ppa_do_blend(ppa_client_handle_t handle, const ppa_blend_oper_config_t *cfg) noexcept {
+  if (handle == nullptr || cfg == nullptr || cfg->in_bg.buffer == nullptr ||
+      cfg->in_fg.buffer == nullptr || cfg->out.buffer == nullptr) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  ++host_ppa_stats_mut().blend_calls;
+  const auto *bg = static_cast<const uint16_t *>(cfg->in_bg.buffer);
+  const auto *fg_a = static_cast<const uint8_t *>(cfg->in_fg.buffer);
+  auto *dst = static_cast<uint16_t *>(cfg->out.buffer);
+  const uint32_t bw = cfg->in_bg.block_w;
+  const uint32_t bh = cfg->in_bg.block_h;
+  const uint32_t fr8 = cfg->fg_fix_rgb_val.r;
+  const uint32_t fg8 = cfg->fg_fix_rgb_val.g;
+  const uint32_t fb8 = cfg->fg_fix_rgb_val.b;
+  for (uint32_t y = 0U; y < bh; ++y) {
+    const size_t bg_row = static_cast<size_t>(cfg->in_bg.block_offset_y + y) * static_cast<size_t>(cfg->in_bg.pic_w) +
+                          static_cast<size_t>(cfg->in_bg.block_offset_x);
+    const size_t fg_row = static_cast<size_t>(cfg->in_fg.block_offset_y + y) * static_cast<size_t>(cfg->in_fg.pic_w) +
+                          static_cast<size_t>(cfg->in_fg.block_offset_x);
+    const size_t out_row = static_cast<size_t>(cfg->out.block_offset_y + y) * static_cast<size_t>(cfg->out.pic_w) +
+                           static_cast<size_t>(cfg->out.block_offset_x);
+    for (uint32_t x = 0U; x < bw; ++x) {
+      uint32_t a8 = 0U;
+      if (cfg->fg_alpha_update_mode == PPA_ALPHA_FIX_VALUE) {
+        a8 = std::min<uint32_t>(255U, cfg->fg_alpha_fix_val);
+      } else {
+        uint8_t raw_a = 255U;
+        if (cfg->in_fg.blend_cm == PPA_BLEND_COLOR_MODE_A8) {
+          raw_a = fg_a[fg_row + x];
+        } else if (cfg->in_fg.blend_cm == PPA_BLEND_COLOR_MODE_A4) {
+          const size_t idx = fg_row + x;
+          const uint8_t byte = fg_a[idx >> 1];
+          const uint8_t nib = ((idx & 1U) == 0U) ? (byte & 0x0FU) : (byte >> 4);
+          raw_a = static_cast<uint8_t>((nib << 4) | nib);
+        }
+        a8 = (cfg->fg_alpha_update_mode == PPA_ALPHA_SCALE)
+                 ? std::min<uint32_t>(255U, static_cast<uint32_t>(static_cast<float>(raw_a) * cfg->fg_alpha_scale_ratio + 0.5f))
+                 : raw_a;
+      }
+      const uint16_t px = bg[bg_row + x];
+      const uint32_t br8 = ((px >> 11) & 0x1FU) << 3;
+      const uint32_t bg8 = ((px >> 5) & 0x3FU) << 2;
+      const uint32_t bb8 = (px & 0x1FU) << 3;
+      const uint32_t inv = 255U - a8;
+      const uint32_t or8 = (br8 * inv + fr8 * a8 + 127U) / 255U;
+      const uint32_t og8 = (bg8 * inv + fg8 * a8 + 127U) / 255U;
+      const uint32_t ob8 = (bb8 * inv + fb8 * a8 + 127U) / 255U;
+      dst[out_row + x] = static_cast<uint16_t>(((or8 >> 3) << 11) | ((og8 >> 2) << 5) | (ob8 >> 3));
+    }
+  }
+  return ESP_OK;
+}
+#endif
 #if defined(CONFIG_CACHE_L2_CACHE_LINE_128B)
 constexpr size_t kPsramCacheLineAlign = 128U;
 #else
@@ -51,6 +300,8 @@ void *ui_psram_malloc(size_t bytes) noexcept {
   if (bytes == 0U) return nullptr;
 #ifdef USE_ESP32
   return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+#elif LATTER_FB_PPA && defined(_WIN32)
+  return _aligned_malloc(align_up_psram(bytes), kPsramCacheLineAlign);
 #else
   return std::malloc(bytes);
 #endif
@@ -60,6 +311,12 @@ void *ui_psram_calloc(size_t count, size_t elem_size) noexcept {
   if (count == 0U || elem_size == 0U) return nullptr;
 #ifdef USE_ESP32
   return heap_caps_calloc(count, elem_size, MALLOC_CAP_SPIRAM);
+#elif LATTER_FB_PPA && defined(_WIN32)
+  if (count > (SIZE_MAX / elem_size)) return nullptr;
+  const size_t aligned = align_up_psram(count * elem_size);
+  void *p = _aligned_malloc(aligned, kPsramCacheLineAlign);
+  if (p != nullptr) std::memset(p, 0, aligned);
+  return p;
 #else
   return std::calloc(count, elem_size);
 #endif
@@ -67,9 +324,20 @@ void *ui_psram_calloc(size_t count, size_t elem_size) noexcept {
 
 void *ui_psram_aligned_alloc(size_t bytes) noexcept {
   if (bytes == 0U) return nullptr;
+#ifdef USE_ESP32
 #if LATTER_FB_PPA
   const size_t aligned = align_up_psram(bytes);
   return heap_caps_aligned_alloc(kPsramCacheLineAlign, aligned, MALLOC_CAP_SPIRAM);
+#else
+  return ui_psram_malloc(bytes);
+#endif
+#elif LATTER_FB_PPA
+  const size_t aligned = align_up_psram(bytes);
+#ifdef _WIN32
+  return _aligned_malloc(aligned, kPsramCacheLineAlign);
+#else
+  return std::aligned_alloc(kPsramCacheLineAlign, aligned);
+#endif
 #else
   return ui_psram_malloc(bytes);
 #endif
@@ -80,7 +348,13 @@ void *ui_psram_aligned_calloc(size_t count, size_t elem_size) noexcept {
 #if LATTER_FB_PPA
   if (count > (SIZE_MAX / elem_size)) return nullptr;
   const size_t aligned = align_up_psram(count * elem_size);
+#ifdef USE_ESP32
   void *p = heap_caps_aligned_alloc(kPsramCacheLineAlign, aligned, MALLOC_CAP_SPIRAM);
+#elif defined(_WIN32)
+  void *p = _aligned_malloc(aligned, kPsramCacheLineAlign);
+#else
+  void *p = std::aligned_alloc(kPsramCacheLineAlign, aligned);
+#endif
   if (p != nullptr) std::memset(p, 0, aligned);
   return p;
 #else
@@ -95,7 +369,13 @@ PsramPhaseBuf ui_psram_phase_alloc(size_t bytes, const void *match_addr, bool ze
   const size_t phase =
       (reinterpret_cast<uintptr_t>(match_addr) & (kPsramCacheLineAlign - 1U)) & ~static_cast<size_t>(1U);
   const size_t total = align_up_psram(phase + bytes);
+#ifdef USE_ESP32
   void *raw = heap_caps_aligned_alloc(kPsramCacheLineAlign, total, MALLOC_CAP_SPIRAM);
+#elif defined(_WIN32)
+  void *raw = _aligned_malloc(total, kPsramCacheLineAlign);
+#else
+  void *raw = std::aligned_alloc(kPsramCacheLineAlign, total);
+#endif
   if (raw == nullptr) return out;
   if (zero_init) std::memset(raw, 0, total);
   out.raw = raw;
@@ -155,6 +435,8 @@ void ui_psram_free(void *ptr) noexcept {
   if (ptr == nullptr) return;
 #ifdef USE_ESP32
   heap_caps_free(ptr);
+#elif LATTER_FB_PPA && defined(_WIN32)
+  _aligned_free(ptr);
 #else
   std::free(ptr);
 #endif
@@ -396,6 +678,28 @@ void fb_clear_frame_end() {
   st.pending_start = true;
 #endif
 }
+
+#ifdef LATTER_HOST_TEST
+PpaHostMockStats ppa_host_mock_stats() noexcept {
+#if LATTER_FB_PPA && !defined(USE_ESP32)
+  return host_ppa_stats_mut();
+#else
+  return PpaHostMockStats{};
+#endif
+}
+
+void ppa_host_mock_reset() noexcept {
+#if LATTER_FB_PPA && !defined(USE_ESP32)
+  auto &s = host_ppa_stats_mut();
+  s.writeback_calls = 0U;
+  s.invalidate_calls = 0U;
+  s.fill_calls = 0U;
+  s.srm_calls = 0U;
+  s.blend_calls = 0U;
+  s.active = true;
+#endif
+}
+#endif
 
 namespace {
 
@@ -1391,7 +1695,7 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
   auto &st = ppa_srm_blit_state();
   ui_psram_cache_writeback(src + static_cast<size_t>(crop_y0) * static_cast<size_t>(src_w),
                            static_cast<size_t>(crop_h) * static_cast<size_t>(src_w) * sizeof(uint16_t));
-  if (tmode == SrmTargetMode::OFFSET_FB || (tmode == SrmTargetMode::DIRECT_ALIGNED && dst_w < out_pic_w)) {
+  if (tmode != SrmTargetMode::STAGED) {
     ui_psram_cache_writeback(out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w),
                              static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t));
   }
@@ -1546,6 +1850,9 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   uint8_t *const alpha_mask = ppa_blend_ensure_raw_mask();
   if (alpha_mask == nullptr) return false;
 
+  ui_psram_cache_writeback(in_bg, total_bytes);
+  if (dst_buf != in_bg) ui_psram_cache_writeback(dst_buf, total_bytes);
+
   ppa_blend_oper_config_t bcfg = {};
   bcfg.in_bg.buffer = in_bg;
   bcfg.in_bg.pic_w = kPpaCopyRowPx;
@@ -1639,6 +1946,9 @@ bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
 
   uint8_t *const alpha_mask = ppa_blend_row_dim_ensure_mask(w, h, row_alpha_u8, profile_key);
   if (alpha_mask == nullptr) return false;
+
+  ui_psram_cache_writeback(in_bg, total_bytes);
+  if (dst_buf != in_bg) ui_psram_cache_writeback(dst_buf, total_bytes);
 
   ppa_blend_oper_config_t bcfg = {};
   bcfg.in_bg.buffer = in_bg;

@@ -10,7 +10,7 @@
 
 namespace latter_core {
 
-// Protocol v3 shortcuts state (App Dock + Pinned App universal shortcut engine).
+// Protocol v1 shortcuts state (App Dock + Pinned App universal shortcut engine).
 enum class ShortcutKind : uint8_t {
   ROUTE = 0,
   ENTITY = 1,
@@ -119,7 +119,7 @@ inline ShortcutsState &shortcuts_state() noexcept {
 }
 
 // ==============================================================================
-// Universal Shortcut Engine: Route Catalog Lookup, Protocol v3 Chunk Parser & Confirm Copy
+// Universal Shortcut Engine: Route Catalog Lookup, Protocol v1 Chunk Parser & Confirm Copy
 // ==============================================================================
 inline constexpr const ShortcutRouteSpec *find_shortcut_route(std::string_view token) noexcept {
   if (token == "app:settings") return nullptr;
@@ -153,7 +153,7 @@ void append_shortcut_records_blob(std::string_view blob,
                                   std::vector<ShortcutItem> &dst,
                                   size_t max_total,
                                   bool is_pinned_list);
-bool parse_v3_shortcuts_payload(std::string_view payload, ShortcutsState &st = shortcuts_state());
+bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st = shortcuts_state());
 void build_shortcut_confirm_copy(const ShortcutItem &item,
                                  std::string &out_title,
                                  std::string &out_line1,

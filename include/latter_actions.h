@@ -1,10 +1,10 @@
 #pragma once
 
 // ==============================================================================
-// Latter Core: Typed Outbound Protocol v3 RPC Action Helpers (latter_actions.h)
+// Latter Core: Typed Outbound Protocol v1 RPC Action Helpers (latter_actions.h)
 // ==============================================================================
 // Provides typed C++ wrappers around latter_rpc::emit(...) for all 20 outbound
-// RPC methods declared in protocol/latter_v3.json so C++ touch/UI handlers and
+// RPC methods declared in protocol/latter_v1.json so C++ touch/UI handlers and
 // YAML scripts emit RPC calls directly without scratch YAML globals.
 // ==============================================================================
 
@@ -539,7 +539,7 @@ inline bool check_and_emit_timer_alarm_state(uint32_t now_ms, bool force_if_acti
 }
 
 // Persist local alarm mutations (Time App toggle/editor, Home quick-disable, Once auto-clear)
-// and push alarms_summary upstream via Protocol v3 set_device_prefs when HA is connected.
+// and push alarms_summary upstream via Protocol v1 set_device_prefs when HA is connected.
 template <typename OutboxT = std::nullptr_t>
 inline void sync_local_pref_key_edit(PrefKey key, OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);

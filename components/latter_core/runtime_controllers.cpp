@@ -33,11 +33,11 @@
 namespace latter_core {
 
 // ==============================================================================
-// 1. V3DomainReducer — Deterministic Protocol v3 Inbound Domain State Reducer
+// 1. ProtoDomainReducer — Deterministic Protocol v1 Inbound Domain State Reducer
 // ==============================================================================
 
-void V3DomainReducer::reset() {
-  *this = V3DomainReducer{};
+void ProtoDomainReducer::reset() {
+  *this = ProtoDomainReducer{};
 }
 
 MusicAutoOpenResult try_auto_open_music_on_playback_start(
@@ -211,9 +211,9 @@ LyricsAutoViewResult reconcile_lyrics_auto_view(
   return res;
 }
 
-V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
-                                        const V3ReduceContext &ctx) {
-  V3DomainEffects eff{};
+ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
+                                              const ProtoReduceContext &ctx) {
+  ProtoDomainEffects eff{};
   auto &r = runtime_state();
   auto &prefs = persisted_prefs();
 
@@ -867,8 +867,8 @@ V3DomainEffects V3DomainReducer::reduce(std::string_view sv_dom,
   return eff;
 }
 
-V3DomainReducer &v3_domain_reducer() noexcept {
-  static V3DomainReducer inst;
+ProtoDomainReducer &proto_domain_reducer() noexcept {
+  static ProtoDomainReducer inst;
   return inst;
 }
 
@@ -1209,7 +1209,7 @@ void reset_runtime_state(bool preserve_hooks) {
   device_prefs_state() = DevicePrefsState{};
   persisted_prefs() = PersistedDevicePrefs{};
   clamp_prefs_to_capabilities(persisted_prefs());
-  v3_mismatch_warn_count() = 0;
+  proto_mismatch_warn_count() = 0;
 
   va_display_restore() = VaDisplayRestore{};
   radio_boost_until_ms() = 0U;
@@ -1223,7 +1223,7 @@ void reset_runtime_state(bool preserve_hooks) {
   audio_1s_supervisor().reset();
   intercom_session().reset();
   display_lifecycle().reset();
-  v3_domain_reducer().reset();
+  proto_domain_reducer().reset();
   timer_alarm_controller().reset();
   camera_supervisor_controller().reset();
 
@@ -1249,7 +1249,7 @@ void reset_runtime_state(bool preserve_hooks) {
 void apply_api_ha_connected_state(uint32_t now_ms) {
   auto &r = runtime_state();
   const bool was_connected = link_state().ha_connected;
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   reset_hello_sync_on_connect();
   mark_hello_in_flight(true, now_ms);
   link_state().ha_connected = true;

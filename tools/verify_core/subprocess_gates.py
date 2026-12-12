@@ -28,6 +28,8 @@ ESP32_ONLY_CORE_TUS: Final[frozenset[str]] = frozenset(
     }
 )
 
+STACK_USAGE_LIMIT_BYTES: Final[int] = 2048
+
 HOST_GEOM_CONFIGS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     (
         "GEOM_320x480_P4",
@@ -743,6 +745,78 @@ def _submit_gpp_ui_matrix_tasks(
             )
 
 
+def _is_real_gcc_gpp(gpp: str, td_path: Path) -> bool:
+    ver = run_trusted_cmd([gpp, "--version"])
+    banner = (ver.stdout + ver.stderr).lower()
+    if ver.returncode != 0 or "clang" in banner or "apple" in banner:
+        return False
+    probe_cpp = td_path / "stack_usage_probe.cpp"
+    probe_cpp.write_text("int latter_stack_probe(int x) { return x + 1; }\n", encoding="utf-8")
+    chk = run_trusted_cmd(
+        [
+            gpp,
+            "-std=c++20",
+            "-O2",
+            f"-Wstack-usage={STACK_USAGE_LIMIT_BYTES}",
+            "-Werror",
+            "-S",
+            "-x",
+            "c++",
+            str(probe_cpp),
+            "-o",
+            os.devnull,
+        ]
+    )
+    return chk.returncode == 0
+
+
+def _submit_gpp_stack_usage_tasks(
+    pool: ThreadPoolExecutor,
+    gpp: str,
+    td_path: Path,
+    stub_dir: Path,
+    futs: list[Future[str | None]],
+) -> None:
+    if not _is_real_gcc_gpp(gpp, td_path):
+        return
+    core_inc = ROOT / "components" / "latter_core"
+    ui_inc = ROOT / "components" / "latter_ui"
+    beacon_inc = ROOT / "components" / "latter_beacon"
+    core_cpps = sorted(core_inc.glob("*.cpp"))
+    ui_cpps = [p for p in sorted(ui_inc.glob("*.cpp")) if p.name != "ui_mdi.cpp"]
+    stack_flag = f"-Wstack-usage={STACK_USAGE_LIMIT_BYTES}"
+
+    for cfg_lbl, defs in CORE_TRAIT_MATRICES:
+        base = [
+            gpp, "-std=c++20", "-O2", "-S", stack_flag, "-Wall", "-Wextra", "-Werror",
+            f"-I{ROOT / 'include'}", f"-I{core_inc}", f"-I{stub_dir}", *[f"-D{d}" for d in defs],
+        ]
+        for cpp in core_cpps:
+            futs.append(
+                pool.submit(
+                    _run_gpp_cmd_gate,
+                    f"STACK USAGE >{STACK_USAGE_LIMIT_BYTES}B ({cfg_lbl} {cpp.name})",
+                    [*base, str(cpp), "-o", os.devnull],
+                )
+            )
+
+    ui_stack_cfgs = [c for c in UI_TRAIT_MATRICES if c[0] in ("S3_ESP32", "P4_ESP32")]
+    for cfg_lbl, defs in ui_stack_cfgs:
+        base = [
+            gpp, "-std=c++20", "-O2", "-S", stack_flag, "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror",
+            f"-I{ROOT / 'include'}", f"-I{core_inc}", f"-I{ui_inc}", f"-I{beacon_inc}", f"-I{stub_dir}",
+            *[f"-D{d}" for d in defs],
+        ]
+        for cpp in ui_cpps:
+            futs.append(
+                pool.submit(
+                    _run_gpp_cmd_gate,
+                    f"STACK USAGE >{STACK_USAGE_LIMIT_BYTES}B ({cfg_lbl} {cpp.name})",
+                    [*base, str(cpp), "-o", os.devnull],
+                )
+            )
+
+
 def _submit_gpp_syntax_and_beacon_tasks(
     pool: ThreadPoolExecutor,
     gpp: str,
@@ -793,6 +867,7 @@ def _submit_gpp_syntax_and_beacon_tasks(
         )
 
     _submit_gpp_ui_matrix_tasks(pool, gpp, td_path, stub_dir, futs)
+    _submit_gpp_stack_usage_tasks(pool, gpp, td_path, stub_dir, futs)
     return futs
 
 
@@ -844,6 +919,68 @@ def _collect_gpp_host_geoms(
             failures.append(lerr)
 
 
+def _submit_gpp_p4_ppa_mock(
+    pool: ThreadPoolExecutor,
+    ctx: _GppGeomBuildCtx,
+    selected_geoms: tuple[tuple[str, tuple[str, ...]], ...],
+) -> tuple[list[Path], list[Future[str | None]], tuple[str, ...]] | None:
+    p4_entry = next(((lbl, defs) for lbl, defs in selected_geoms if lbl == "GEOM_720x720_DESK"), None)
+    if p4_entry is None:
+        return None
+    ppa_sources = [
+        s for s in ctx.rel_sources
+        if not s.startswith("tests/host/") or s == "tests/host/test_lpk2_fuzz.cpp"
+    ]
+    if "tests/host/test_lpk2_fuzz.cpp" not in ppa_sources:
+        return None
+    obj_dir = ctx.td_path / "obj_P4_PPA_MOCK"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    def_flags = tuple(f"-D{d}" for d in (*p4_entry[1], "LATTER_FB_PPA=1", "LATTER_PPA_STANDALONE_MAIN=1"))
+    obj_paths: list[Path] = []
+    tu_futs: list[Future[str | None]] = []
+    for idx, src_rel in enumerate(ppa_sources):
+        obj_path = obj_dir / f"{idx:03d}_{Path(src_rel).stem}.o"
+        obj_paths.append(obj_path)
+        tu_futs.append(pool.submit(_compile_gpp_tu, ctx, "P4_PPA_MOCK", def_flags, src_rel, obj_path))
+    return obj_paths, tu_futs, def_flags
+
+
+def _submit_gpp_cap_absent_matrix(
+    pool: ThreadPoolExecutor,
+    ctx: _GppGeomBuildCtx,
+    selected_geoms: tuple[tuple[str, tuple[str, ...]], ...],
+) -> tuple[list[Path], list[Future[str | None]], tuple[str, ...]] | None:
+    cap_entry = next(((lbl, defs) for lbl, defs in selected_geoms if lbl == "GEOM_480x480_MOBILE"), None)
+    if cap_entry is None:
+        return None
+    cap_sources = [
+        s for s in ctx.rel_sources
+        if not s.startswith("tests/host/") or s == "tests/host/test_cap_absent_matrix.cpp"
+    ]
+    if "tests/host/test_cap_absent_matrix.cpp" not in cap_sources:
+        return None
+    obj_dir = ctx.td_path / "obj_CAP_ABSENT_MATRIX"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    def_flags = tuple(
+        f"-D{d}"
+        for d in (
+            *cap_entry[1],
+            "LATTER_HAS_TOUCH=0",
+            "LATTER_HAS_AUDIO=0",
+            "LATTER_HAS_MIC=0",
+            "LATTER_HAS_SPEAKER=0",
+            "LATTER_CAP_ABSENT_STANDALONE_MAIN=1",
+        )
+    )
+    obj_paths: list[Path] = []
+    tu_futs: list[Future[str | None]] = []
+    for idx, src_rel in enumerate(cap_sources):
+        obj_path = obj_dir / f"{idx:03d}_{Path(src_rel).stem}.o"
+        obj_paths.append(obj_path)
+        tu_futs.append(pool.submit(_compile_gpp_tu, ctx, "CAP_ABSENT_MATRIX", def_flags, src_rel, obj_path))
+    return obj_paths, tu_futs, def_flags
+
+
 def _run_gpp_gates(
     gpp: str,
     *,
@@ -863,6 +1000,8 @@ def _run_gpp_gates(
         td_path = Path(td)
         mdi_fut: Future[str | None] | None = None
         geom_jobs: list[tuple[str, list[Path], list[Future[str | None]]]] = []
+        ppa_job: tuple[list[Path], list[Future[str | None]], tuple[str, ...]] | None = None
+        cap_job: tuple[list[Path], list[Future[str | None]], tuple[str, ...]] | None = None
         build_ctx: _GppGeomBuildCtx | None = None
 
         if run_host_tests:
@@ -881,12 +1020,39 @@ def _run_gpp_gates(
                 mdi_obj=mdi_obj,
                 rel_sources=rel_sources,
             )
-            geom_jobs = _submit_gpp_host_geoms(pool, build_ctx, _select_host_geoms(geom_shard))
+            selected = _select_host_geoms(geom_shard)
+            geom_jobs = _submit_gpp_host_geoms(pool, build_ctx, selected)
+            ppa_job = _submit_gpp_p4_ppa_mock(pool, build_ctx, selected)
+            cap_job = _submit_gpp_cap_absent_matrix(pool, build_ctx, selected)
 
         extra_futs = _submit_gpp_syntax_and_beacon_tasks(pool, gpp, td_path) if run_syntax else []
 
         if build_ctx is not None:
             _collect_gpp_host_geoms(pool, build_ctx, mdi_fut, geom_jobs, failures)
+            if ppa_job is not None:
+                ppa_objs, ppa_futs, _ = ppa_job
+                ppa_ok = (mdi_fut.result() is None) if mdi_fut is not None else True
+                for fut in ppa_futs:
+                    err = fut.result()
+                    if err:
+                        failures.append(err)
+                        ppa_ok = False
+                if ppa_ok:
+                    lerr = _link_and_run_gpp_geom(build_ctx, "P4_PPA_MOCK", ppa_objs)
+                    if lerr:
+                        failures.append(lerr)
+            if cap_job is not None:
+                cap_objs, cap_futs, _ = cap_job
+                cap_ok = (mdi_fut.result() is None) if mdi_fut is not None else True
+                for fut in cap_futs:
+                    err = fut.result()
+                    if err:
+                        failures.append(err)
+                        cap_ok = False
+                if cap_ok:
+                    lerr = _link_and_run_gpp_geom(build_ctx, "CAP_ABSENT_MATRIX", cap_objs)
+                    if lerr:
+                        failures.append(lerr)
 
         for fut in extra_futs:
             err = fut.result()
@@ -941,7 +1107,8 @@ def _run_msvc_gates(
                 f'/I"{ROOT / "include"}" /I"{ROOT / "components" / "latter_core"}" '
                 f'/I"{ROOT / "components" / "latter_ui"}" /I"{ROOT / "tests" / "host"}"'
             )
-            for geom_lbl, defs in _select_host_geoms(geom_shard):
+            selected = _select_host_geoms(geom_shard)
+            for geom_lbl, defs in selected:
                 obj_dir = td_path / f"objs_{geom_lbl}"
                 obj_dir.mkdir(parents=True, exist_ok=True)
                 exe_path = td_path / f"{geom_lbl}.exe"
@@ -954,6 +1121,58 @@ def _run_msvc_gates(
                         ),
                         "if errorlevel 1 exit /b 1",
                         f'"{exe_path}"',
+                        "if errorlevel 1 exit /b 1",
+                    ]
+                )
+
+            p4_entry = next(((lbl, defs) for lbl, defs in selected if lbl == "GEOM_720x720_DESK"), None)
+            fuzz_cpp = next((p for p in test_cpps if p.name == "test_lpk2_fuzz.cpp"), None)
+            if p4_entry is not None and fuzz_cpp is not None:
+                ppa_obj_dir = td_path / "objs_P4_PPA_MOCK"
+                ppa_obj_dir.mkdir(parents=True, exist_ok=True)
+                ppa_exe = td_path / "P4_PPA_MOCK.exe"
+                ppa_srcs = " ".join(f'"{p}"' for p in (*host_core_cpps, *geom_ui_cpps, fuzz_cpp))
+                ppa_defs = " ".join(
+                    f"/D{d}" for d in (*p4_entry[1], "LATTER_FB_PPA=1", "LATTER_PPA_STANDALONE_MAIN=1")
+                )
+                bat_lines.extend(
+                    [
+                        (
+                            f"cl /nologo /utf-8 /std:c++20 /O1 /W4 /WX /MP /EHsc /D_CRT_SECURE_NO_WARNINGS "
+                            f'{inc_args} {ppa_defs} {ppa_srcs} {mdi_obj_arg} "/Fe:{ppa_exe}" "/Fo:{ppa_obj_dir}\\\\"'
+                        ),
+                        "if errorlevel 1 exit /b 1",
+                        f'"{ppa_exe}"',
+                        "if errorlevel 1 exit /b 1",
+                    ]
+                )
+
+            cap_entry = next(((lbl, defs) for lbl, defs in selected if lbl == "GEOM_480x480_MOBILE"), None)
+            cap_cpp = next((p for p in test_cpps if p.name == "test_cap_absent_matrix.cpp"), None)
+            if cap_entry is not None and cap_cpp is not None:
+                cap_obj_dir = td_path / "objs_CAP_ABSENT_MATRIX"
+                cap_obj_dir.mkdir(parents=True, exist_ok=True)
+                cap_exe = td_path / "CAP_ABSENT_MATRIX.exe"
+                cap_srcs = " ".join(f'"{p}"' for p in (*host_core_cpps, *geom_ui_cpps, cap_cpp))
+                cap_defs = " ".join(
+                    f"/D{d}"
+                    for d in (
+                        *cap_entry[1],
+                        "LATTER_HAS_TOUCH=0",
+                        "LATTER_HAS_AUDIO=0",
+                        "LATTER_HAS_MIC=0",
+                        "LATTER_HAS_SPEAKER=0",
+                        "LATTER_CAP_ABSENT_STANDALONE_MAIN=1",
+                    )
+                )
+                bat_lines.extend(
+                    [
+                        (
+                            f"cl /nologo /utf-8 /std:c++20 /O1 /W4 /WX /MP /EHsc /D_CRT_SECURE_NO_WARNINGS "
+                            f'{inc_args} {cap_defs} {cap_srcs} {mdi_obj_arg} "/Fe:{cap_exe}" "/Fo:{cap_obj_dir}\\\\"'
+                        ),
+                        "if errorlevel 1 exit /b 1",
+                        f'"{cap_exe}"',
                         "if errorlevel 1 exit /b 1",
                     ]
                 )

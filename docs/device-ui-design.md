@@ -240,7 +240,7 @@ Pick the widget from the role — never hand-draw a one-off glass box or custom 
 
 ### 3.2 Home dock vs in-app mode bar
 
-- **Home dock (Page 1):** floating circular shortcut orbs, four per window, paged by a horizontal swipe, with the viewport scrollbar when there are more than four items. The list comes from Protocol v3 `shortcuts.dock_items` (`collect_effective_dock_items`, up to 24 user items + `Settings` always last); `Pinned` (`app:pinned`) appears only when at least 1 pinned item is configured, `Cameras` (`app:cameras`) appears only when at least 1 camera is configured, and `Remote` (`app:remote` / `remote:devices`) appears only when a remote is configured (D-054, D-066).
+- **Home dock (Page 1):** floating circular shortcut orbs, four per window, paged by a horizontal swipe, with the viewport scrollbar when there are more than four items. The list comes from Protocol v1 `shortcuts.dock_items` (`collect_effective_dock_items`, up to 24 user items + `Settings` always last); `Pinned` (`app:pinned`) appears only when at least 1 pinned item is configured, `Cameras` (`app:cameras`) appears only when at least 1 camera is configured, and `Remote` (`app:remote` / `remote:devices`) appears only when a remote is configured (D-054, D-066).
 - **In-app mode bar (pages 2, 5, 6, 9, 10, 12, 13):** a connected stadium-pill track at `app_dock_y`. Tap a slot or swipe sideways in the lower zone; the capsule glides. More than four modes adds conveyor chevrons and the scrollbar.
 - Both use the 210 ms motion and the same slot geometry (D-003).
 
@@ -353,7 +353,7 @@ After the page, `gui.yaml` draws the chrome in order: the focus overlay (not dur
 - No product or board names in UI logic (**`[TRAITS NOT NAMES]`**).
 - **Descriptive option names, no third-party names** (D-020, D-081, D-102, D-104, D-105, D-106): voice-overlay styles are Nebula, Solaris, Reticle, Filament, Mirage, Ridge, Bloom and Rim Aura; screensavers are Clock Face, Photo Frame, Aurora, Starfield, Digital Rain, Fireworks, Bioluminescent Reef, Orbital Orrery, Prism Silk and Rain on Glass; the games are Marbles, Archery, Bricks, Chomp, Blocks, Snake and Drop Four. The wake-word models keep their upstream names. **Enforced: `[TERMINOLOGY]`**.
 - Unknown values show `—`; no demo defaults (**`[UNKNOWN GLYPH INVARIANT]`**).
-- Fixed option labels are part of the product: clock faces (Minimal Digital, Modern Analog, Hybrid Digital), voice-overlay styles, and screensaver styles (`protocol/latter_v3.json` `device_pref_specs`).
+- Fixed option labels are part of the product: clock faces (Minimal Digital, Modern Analog, Hybrid Digital), voice-overlay styles, and screensaver styles (`protocol/latter_v1.json` `device_pref_specs`).
 - Casing: page headers and overlay titles in UPPERCASE ("HOME SETTINGS", "FIRMWARE UPDATE"); status lines and empty states in sentence case, with an ellipsis for progress ("Preparing flash..."). *Documented only.*
 
 ## 8. Performance
@@ -1332,6 +1332,14 @@ A standing decision stays in force until a new entry supersedes it. Changing one
      - **Portrait panels (`w < h`: Remote `320×480`, Wrist `410×502`)**: Height capped to `75% * w` (`4:3`, `~1.33:1`) and vertically centered above the mode bar (`320×240` on Remote, `410×306` on Wrist clearing bottom `R=116` corners).
      - **Square & landscape panels (Desk `720×720`, Mobile `480×480`, Wide/Wall/Tablet)**: Height capped at `80% * w` (`>= 1.25:1`), leaving Desk (`720×575`), Mobile (`480×366`), and landscape panels unchanged.
 - **Why:** Compact 2-zone tiles previously had an invisible 50/50 top toggle zone that caused center/bottom-row light taps on Remote and Pocket to toggle instead of opening color controls; gating bottom Temp/Humidity strictly to Desk/wide panels broke cross-device layout consistency; and full-height `fit=fill` camera grids on Pocket (`1.00:1` behind the mode bar), Wrist (`1.03:1`), and Remote (`0.83:1` portrait) cropped too much horizontal FOV.
+- **Status:** Accepted; implemented 2026-12-11.
+
+### D-117: Pre-v0.9.0 Protocol v1 Re-Baselining & Version-Neutral Internals (LATTER_CORE_REV = 2026121102)
+- **Date:** 2026-12-11
+- **Decision:** (`LATTER_CORE_REV = 2026121102`, `protocol/latter_v1.json`, `DEVICE_CONTRACT.md`, `include/{latter_protocol,hal_manifest,esphome_bridge,latter_actions,ui_frame_context,hal_radio_policy}.h`, `include/state/*.h`, `components/latter_core/{state_domains,state_actions,state_prefs_nvs,runtime_controllers,core_store,latter_actions}.cpp`, `components/latter_ui/{page_weather,touch_dispatch_music}.cpp`, `modules/{system_core,system_ui_sync}.yaml`, `tools/{gen_protocol,check_protocol_usage}.py`, `tests/host/*.cpp`)
+  1. **Public Protocol `v1` Re-Baselining (Zero Behavior Change):** Re-baselines the public wire/contract schema before `v0.9.0` public release from `v3` -> `v1` (`protocol/latter_v1.json`, `"contract_version": 1`, wire header literal `'v1'`, `kManifestProtocolContractVersion = 1`, `device_hello` `contract = "1"`, and Native API action `latter_push_v1`).
+  2. **Version-Neutral Firmware Internals:** Renames internal parser/reducer/transport files and helpers from `v3_*` / `V3*` to version-neutral `proto_*` / `Proto*` (`state_domains.cpp`, `state_actions.cpp`, `ProtoDomainReducer`, `ProtoReduceContext`, `ProtoDomainEffects`, `proto_domain_reducer()`, `proto_split_fields`, `proto_parse_*`, `proto_escape_subfield`, `proto_unescape_subfield`, `proto_check_field_count`, `reset_all_proto_rev_guards`, `dispatch_proto_domain_push`, `handle_proto_domain_pushed`). Hardware tokens (`rev3`, `v3.2`, `3V3`), `Music v3` / `v3.0` labels, and historical `D-001`–`D-116` entries remain untouched.
+- **Why:** Ships the initial public release (`v0.9.0`) on an explicit, clean `Protocol v1` external contract while keeping internal firmware parser/reducer symbols decoupled from future wire-version bumps.
 - **Status:** Accepted; implemented 2026-12-11.
 
 ## Known gaps

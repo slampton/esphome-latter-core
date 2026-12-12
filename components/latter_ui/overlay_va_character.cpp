@@ -151,7 +151,8 @@ bool decode_lzss_12_4(const uint8_t *comp, size_t comp_len, uint8_t *dst, size_t
 bool apply_rle6_layer(const VaCharacterBuffers &b, uint8_t layer_idx) noexcept {
   if (layer_idx >= b.layer_count || b.rle_stream == nullptr || b.comp_idx == nullptr) return false;
   const Lpk2LayerHdr &ly = b.layers[layer_idx];
-  if (static_cast<size_t>(ly.rle_off) + static_cast<size_t>(ly.rle_len) > static_cast<size_t>(b.rle_uncomp_len)) {
+  const uint64_t rle_end_u64 = static_cast<uint64_t>(ly.rle_off) + static_cast<uint64_t>(ly.rle_len);
+  if (rle_end_u64 > static_cast<uint64_t>(b.rle_uncomp_len)) {
     return false;
   }
   const uint8_t *src = b.rle_stream + ly.rle_off;
@@ -238,6 +239,19 @@ bool ensure_lpk2_loaded(VaCharacterBuffers &b, const uint8_t *pack, size_t pack_
   }
   if (rle_cursor != rle_uncomp_len) return false;
 
+  // Invalidate active cached pack metadata before mutating/reallocating scratch buffers so
+  // any allocation or LZSS failure never leaves stale pack_ptr paired with corrupted buffers.
+  b.pack_ptr = nullptr;
+  b.pack_len = 0U;
+  b.cw = 0U;
+  b.ch = 0U;
+  b.layer_count = 0U;
+  b.rle_uncomp_len = 0U;
+  b.cached_theme_rgb = 0xFFFFFFFFU;
+  b.cached_comp_key = 0xFFFFFFFFU;
+  b.cached_spot_key = 0xFFFFFFFFU;
+  b.sprite_valid = false;
+
   const size_t canvas_px = static_cast<size_t>(cw) * static_cast<size_t>(ch);
   if (b.rle_stream == nullptr || b.rle_cap < static_cast<size_t>(rle_uncomp_len)) {
     if (b.rle_stream != nullptr) ui_psram_free(b.rle_stream);
@@ -278,10 +292,6 @@ bool ensure_lpk2_loaded(VaCharacterBuffers &b, const uint8_t *pack, size_t pack_
   b.rle_uncomp_len = rle_uncomp_len;
   std::memcpy(b.raw_pal565, pal_tmp, sizeof(pal_tmp));
   std::memcpy(b.layers, hdrs, sizeof(Lpk2LayerHdr) * static_cast<size_t>(lc));
-  b.cached_theme_rgb = 0xFFFFFFFFU;
-  b.cached_comp_key = 0xFFFFFFFFU;
-  b.cached_spot_key = 0xFFFFFFFFU;
-  b.sprite_valid = false;
   return true;
 }
 
@@ -579,10 +589,15 @@ void render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
                             (static_cast<uint32_t>(tail_layer) << 24);
   if (b.cached_comp_key != comp_key) {
     std::memset(b.comp_idx, 0, static_cast<size_t>(b.cw) * static_cast<size_t>(b.ch));
-    (void)apply_rle6_layer(b, body_layer);
-    if (blink_layer != 0xFFU) (void)apply_rle6_layer(b, blink_layer);
-    if (mouth_layer != 0xFFU) (void)apply_rle6_layer(b, mouth_layer);
-    if (tail_layer != 0xFFU) (void)apply_rle6_layer(b, tail_layer);
+    bool ok = apply_rle6_layer(b, body_layer);
+    if (ok && blink_layer != 0xFFU) ok = apply_rle6_layer(b, blink_layer);
+    if (ok && mouth_layer != 0xFFU) ok = apply_rle6_layer(b, mouth_layer);
+    if (ok && tail_layer != 0xFFU) ok = apply_rle6_layer(b, tail_layer);
+    if (!ok) {
+      b.cached_comp_key = 0xFFFFFFFFU;
+      b.sprite_valid = false;
+      return;
+    }
     b.cached_comp_key = comp_key;
     b.sprite_valid = false;
   }
@@ -621,5 +636,24 @@ void render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
 void render_va_jazzy(Rgb565Surface &it, const VaRenderCtx &vc) {
   render_va_character_pack(it, vc, kVaJazzyLpk2Blob, sizeof(kVaJazzyLpk2Blob));
 }
+
+bool validate_and_decode_lpk2_pack(const uint8_t *pack_bytes, size_t pack_len,
+                                   bool apply_all_layers) noexcept {
+  auto &b = va_char_buffers();
+  if (!ensure_lpk2_loaded(b, pack_bytes, pack_len)) return false;
+  if (!apply_all_layers) return true;
+  std::memset(b.comp_idx, 0, static_cast<size_t>(b.cw) * static_cast<size_t>(b.ch));
+  for (uint8_t li = 0U; li < b.layer_count; ++li) {
+    if (!apply_rle6_layer(b, li)) {
+      b.cached_comp_key = 0xFFFFFFFFU;
+      b.sprite_valid = false;
+      return false;
+    }
+  }
+  return true;
+}
+
+const uint8_t *va_jazzy_lpk2_data() noexcept { return kVaJazzyLpk2Blob; }
+size_t va_jazzy_lpk2_size() noexcept { return sizeof(kVaJazzyLpk2Blob); }
 
 }  // namespace latter_ui::va_detail

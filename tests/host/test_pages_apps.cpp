@@ -98,13 +98,13 @@ void test_phase3_weather_sky_backdrop_and_home_scene() {
   LATTER_CHECK(ht.hit_test(423 - 80, 270, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::HOME_ACT_ACTION_0);
   LATTER_CHECK(ht.hit_test(423 - 20, 270, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::HOME_ACT_EXPAND);
 
-  latter_core::reset_all_v3_rev_guards();
+  latter_core::reset_all_proto_rev_guards();
   latter_core::area_ctx_state() = latter_core::AreaContextState{};
   std::vector<std::string> ac_tok(static_cast<size_t>(latter_core::AreaCtxField::COUNT), "");
   ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_ID)] = "kitchen";
   ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_NAME)] = "Kitchen";
   ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_ICON)] = "mdi:countertop";
-  LATTER_CHECK(latter_core::parse_v3_area_ctx_payload(build_v3_packet(500, 1, ac_tok)));
+  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(500, 1, ac_tok)));
   LATTER_CHECK(std::string_view(latter_core::resolve_area_dock_icon(latter_core::area_ctx_state())) == "mdi:countertop");
 
   auto &prefs = latter_core::persisted_prefs();
@@ -235,7 +235,7 @@ void test_calendar_app_d058() {
   using namespace latter_ui;
   using namespace latter_core;
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
 
   static_assert(FrameHitTable::kMaxRegions == 128U);
   static_assert(is_leap_year(2028) && !is_leap_year(2027));
@@ -248,7 +248,7 @@ void test_calendar_app_d058() {
   cal_tok[static_cast<size_t>(CalendarField::EVENT_COUNT)] = "1";
   cal_tok[static_cast<size_t>(CalendarField::CALENDARS_META)] =
       std::string("calendar.family|Family|0|1|1") + kProtocolRecordSep + "calendar.holidays|US Holidays|3|0|0";
-  LATTER_CHECK(parse_v3_calendar_payload(build_v3_packet(12, 1, cal_tok)));
+  LATTER_CHECK(parse_proto_calendar_payload(build_proto_packet(12, 1, cal_tok)));
 
   auto make_ev_rec = [](const char *s_ymd, const char *e_ymd, int s_min, int e_min,
                         int all_day, int cal_i, const char *uid, const char *rec_id,
@@ -541,6 +541,167 @@ void test_compiled_compositor_and_frame_ctx() {
   LATTER_CHECK(!sched.anim_full);
 }
 
+void test_wave3_9geom_hittable_and_gestures_d112_d116() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  prefs = PersistedDevicePrefs{};
+  HostSurfaceFixture fix{};
+  touch_engine().runtime() = UiTouchRuntime{};
+  TouchGestureEngine &eng = touch_engine();
+
+  auto check_render = [&](const char *tag) {
+    frame_hits().clear();
+    populate_frame_context_state(fix.ctx);
+    FrameRenderPlan plan{};
+    dirty_band().mark_full();
+    LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
+    fix.fill();
+    render_composed_frame(fix.surf, fix.ctx, plan);
+    if (frame_hits().dropped_count != 0U || frame_hits().count == 0U ||
+        frame_hits().count > FrameHitTable::kMaxRegions) {
+      std::fprintf(stderr, "[WAVE3 DIAG] tag=%s count=%u dropped=%u\n",
+                   tag, static_cast<unsigned>(frame_hits().count),
+                   static_cast<unsigned>(frame_hits().dropped_count));
+    }
+    LATTER_CHECK(frame_hits().dropped_count == 0U);
+    LATTER_CHECK(frame_hits().count <= FrameHitTable::kMaxRegions);
+    LATTER_CHECK(frame_hits().count > 0U);
+  };
+
+  // 1. Worst-case FrameHitTable headroom across ControlTileGrid + complex pages (all 9 geometries)
+  {
+    auto &ac = area_ctx_state();
+    ac.epoch = 1U;
+    ac.area_name = "Living Room";
+    ac.area_id = "living_room";
+    ac.available_domains = "pinned,light,climate,cover,switch,fan,scene,media_player";
+    rs.area.active_area_name = "Living Room";
+    rs.area.active_area_id = "living_room";
+    rs.area.available_domains_csv = ac.available_domains;
+    rs.area.domain_filter = "pinned";
+    const size_t n_slots = std::min<size_t>(9U, DeviceRuntimeState::kCardSlotsPerPage);
+    for (size_t i = 0; i < n_slots; ++i) {
+      rs.area_entity_slots()[i].id = "light.l" + std::to_string(i);
+      rs.area_entity_slots()[i].name = "Light " + std::to_string(i);
+      rs.area_entity_slots()[i].type = "light";
+      rs.area_entity_slots()[i].active = (i % 2U == 0U);
+      rs.area_entity_slots()[i].level = (i % 2U == 0U) ? 80 : 0;
+      rs.area_entity_slots()[i].caps = kLightCapBrightness | kLightCapColor;
+
+      rs.area_list_slots()[i].id = "area_" + std::to_string(i);
+      rs.area_list_slots()[i].name = "Area " + std::to_string(i);
+      rs.area_list_slots()[i].type = "area";
+    }
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 0;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 3;
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 0;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST) = 2;
+
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+    rs.area.browse_mode = "entities";
+    check_render("area_overview");
+
+    rs.nav.area_subpage = AreaSubpage::PICKER;
+    rs.area.browse_mode = "areas";
+    check_render("area_picker");
+
+    // D-112 Gesture separation: horizontal swipe in canvas pages AREA_ENTITIES, never area_cat_dock_page
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+    rs.area.browse_mode = "entities";
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 0;
+    rs.area.cat_dock_page = 0;
+    check_render("area_d112");
+    const int canvas_y = std::min(SCREEN_CY, layout().mode_bar_zone_top() - 24);
+    const int drag_dx = std::max(60, SCREEN_W / 3);
+    eng.on_touch_down(SCREEN_CX + drag_dx / 2, canvas_y, 1000U);
+    eng.on_touch_move(SCREEN_CX - drag_dx / 2, canvas_y, 1060U);
+    eng.on_touch_up(1100U);
+    LATTER_CHECK(rs.area.cat_dock_page == 0);
+  }
+
+  // 2. Dynamic 1..6 timers & 0..6 alarms (D-114)
+  {
+    rs.nav.gui_page = PageId::TIME;
+    rs.timers.active_count = kMaxTimers;
+    for (int i = 0; i < kMaxTimers; ++i) {
+      timer_slots()[i].running = (i % 2 == 0);
+      timer_slots()[i].paused = (i % 2 == 1);
+      timer_slots()[i].remaining_sec = 60 + i * 30;
+      timer_slots()[i].target_ms = 60000U;
+    }
+    rs.nav.time_subpage = TimeSubpage::TIMERS;
+    check_render("time_timers");
+
+    prefs.alarm_count = kMaxAlarms;
+    for (int i = 0; i < kMaxAlarms; ++i) {
+      prefs.alarms[i].enabled = true;
+      prefs.alarms[i].hour = static_cast<uint8_t>(6 + i);
+      prefs.alarms[i].minute = 15U;
+    }
+    rs.nav.time_subpage = TimeSubpage::ALARMS;
+    check_render("time_alarms");
+  }
+
+  // 3. Home Hub Entry & More Menu context + leave_active_app teardown
+  {
+    auto &ac = area_ctx_state();
+    ac.home_categories = "alarm,intercom,thermostat,entry,vacuum";
+    ac.alarm_entity = "alarm_control_panel.home";
+    auto &hub = home_hub_state();
+    hub.entry_count = 9;
+    for (int i = 0; i < 9; ++i) {
+      hub.entries[i].entity_id = "lock.door_" + std::to_string(i);
+      hub.entries[i].name = "Door " + std::to_string(i);
+      hub.entries[i].is_lock = true;
+      hub.entries[i].lock_state = LockState::LOCKED;
+    }
+    rs.nav.gui_page = PageId::HOME_HUB;
+    home_hub_tab() = HomeHubTab::ENTRY;
+    hub.more_open = false;
+    check_render("home_hub_entry");
+    const int ctx_closed = compute_touch_context(rs);
+    hub.more_open = true;
+    const int ctx_open = compute_touch_context(rs);
+    LATTER_CHECK(ctx_closed != ctx_open);
+    eng.navigate_home(2000U);
+    LATTER_CHECK(!hub.more_open);
+  }
+
+  // 4. Remote D-PAD & Devices (9 slots, D-115), Calendar Month (42 day cells), Calculator, PIN Pad
+  {
+    auto &rem = remote_state();
+    rem.slots_summary.clear();
+    for (int i = 0; i < 9; ++i) {
+      if (i > 0) rem.slots_summary += '\x1e';
+      rem.slots_summary += "media_player.tv" + std::to_string(i) + "|TV " + std::to_string(i) + "|on|0|15";
+    }
+    parse_latter_remote_slots_summary(rem.slots_summary);
+    rs.nav.gui_page = PageId::REMOTE;
+    rs.nav.remote_subpage = RemoteSubpage::DPAD;
+    check_render("remote_dpad");
+    rs.nav.remote_subpage = RemoteSubpage::DEVICES;
+    check_render("remote_devices");
+
+    rs.nav.gui_page = PageId::CALENDAR;
+    rs.cal.subpage = CalendarSubpage::MONTH;
+    check_render("cal_month");
+    LATTER_CHECK(frame_hits().count < FrameHitTable::kMaxRegions);
+
+    rs.nav.gui_page = PageId::TOOLS;
+    rs.nav.tools_subpage = ToolsSubpage::CALCULATOR;
+    check_render("tools_calc");
+
+    ui::pin_pad_open(ui::PinPadTargetKind::ALARM_ACTION, "ALARM PIN", 3000U);
+    check_render("pin_pad");
+    ui::pin_pad_scrub();
+  }
+}
+
 }  // namespace
 
 void run_pages_apps_tests() {
@@ -551,6 +712,7 @@ void run_pages_apps_tests() {
   test_calendar_app_d058();
   test_cameras_app_and_live_video_d066();
   test_compiled_compositor_and_frame_ctx();
+  test_wave3_9geom_hittable_and_gestures_d112_d116();
 }
 
 }  // namespace latter_test

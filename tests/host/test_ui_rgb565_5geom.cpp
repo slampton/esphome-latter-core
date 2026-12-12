@@ -11,7 +11,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   using namespace latter_core;
 
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   reset_calendar_window_store();
 
   auto &prefs = persisted_prefs();
@@ -1144,7 +1144,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026121101L, "LATTER_CORE_REV must match 2026121101L");
+  static_assert(LATTER_CORE_REV == 2026121102L, "LATTER_CORE_REV must match 2026121102L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -1158,7 +1158,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
                                    std::string_view t_temp, std::string_view t_mode,
                                    std::string_view vac_st, bool with_entities = true,
                                    std::string_view area_id = "downstairs") {
-    std::string p = "v3\x1f" "1\x1f" + std::to_string(rev);
+    std::string p = "v1\x1f" "1\x1f" + std::to_string(rev);
     for (size_t i = 3; i < static_cast<size_t>(AreaCtxField::COUNT); ++i) {
       p.push_back(kProtocolFieldSep);
       if (i == static_cast<size_t>(AreaCtxField::AREA_ID)) p.append(area_id);
@@ -1199,20 +1199,20 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
 
   AreaContextState ac{};
   HomeHubState hub{};
-  LATTER_CHECK(parse_v3_area_ctx_payload(
+  LATTER_CHECK(parse_proto_area_ctx_payload(
       build_hub_caps_payload(1U, "0", "0", "0", "72", "heat", "idle", true, "downstairs"), ac, hub));
   LATTER_CHECK(effective_alarm_caps(ac) == kAlarmCapDefault);
   LATTER_CHECK(hub.thermostat_count == 2 && hub.entry_count == 4 && hub.vacuum_count == 2);
   LATTER_CHECK(effective_climate_caps(hub) == kClimateCapDefault);
   LATTER_CHECK(effective_vacuum_caps(hub) == kVacuumCapDefault);
 
-  LATTER_CHECK(parse_v3_area_ctx_payload(
+  LATTER_CHECK(parse_proto_area_ctx_payload(
       build_hub_caps_payload(2U, "63", "255", "63", "21.5", "heat_cool", "returning", true, "upstairs"), ac, hub));
   LATTER_CHECK(hub.thermostat_idx == 1 && hub.vacuum_idx == 1);
 
   AreaContextState empty_ent_ac{};
   HomeHubState empty_ent_hub{};
-  LATTER_CHECK(parse_v3_area_ctx_payload(
+  LATTER_CHECK(parse_proto_area_ctx_payload(
       build_hub_caps_payload(3U, "63", "255", "63", "72", "heat", "cleaning", false),
       empty_ent_ac, empty_ent_hub));
   LATTER_CHECK(effective_alarm_caps(empty_ent_ac) == 0U);
@@ -4128,6 +4128,8 @@ void test_d114_control_tile_grid_and_time_overhaul_9geom() {
 
 }  // namespace
 
+void run_lpk2_fuzz_tests();
+
 void run_ui_rgb565_5geom_tests() {
   test_all_14_pages_and_system_takeovers_rgb565_5geom();
   test_home_hub_d048_button_only_glass_and_conditional_controls();
@@ -4142,6 +4144,7 @@ void run_ui_rgb565_5geom_tests() {
   test_va_8_profiles_stages_rim_aura_and_psram_eviction();
   test_volumetric_weather_sky_engine_d107_9geom();
   test_d114_control_tile_grid_and_time_overhaul_9geom();
+  run_lpk2_fuzz_tests();
 }
 
 }  // namespace latter_test

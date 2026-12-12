@@ -24,7 +24,7 @@ namespace latter_core {
 // 5 Pure-POD domain globals: zero-initialized in .bss via constinit
 // ---------------------------------------------------------------------------
 constinit LinkState g_link_state{};
-constinit uint32_t g_v3_mismatch_warn_count{0};
+constinit uint32_t g_proto_mismatch_warn_count{0};
 constinit DevicePrefsState g_device_prefs_state{};
 constinit PersistedDevicePrefs g_persisted_prefs{};
 constinit BedtimeScheduleTracker g_bedtime_schedule_tracker{};
@@ -44,7 +44,7 @@ ShortcutsState g_shortcuts_state LATTER_CORE_INIT_EARLY{};
 #undef LATTER_CORE_INIT_EARLY
 
 CoreStoreFootprint core_store_footprint() noexcept {
-  constexpr size_t pod = sizeof(g_link_state) + sizeof(g_v3_mismatch_warn_count) +
+  constexpr size_t pod = sizeof(g_link_state) + sizeof(g_proto_mismatch_warn_count) +
                        sizeof(g_device_prefs_state) + sizeof(g_persisted_prefs) +
                        sizeof(g_bedtime_schedule_tracker);
   constexpr size_t dyn = sizeof(g_runtime_state) + sizeof(g_media_state) +

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that firmware and protocol/latter_v3.json describe the same contract.
+"""Check that firmware and protocol/latter_v1.json describe the same contract.
 
 Outbound: every `latter_rpc::emit(..., "<rpc_method>", { ... })` call must name
 a method in `rpc_methods` and send only that method's `fields`; every protocol
@@ -152,7 +152,7 @@ def scan_yaml_file(
 
 
 def main() -> int:
-    schema_path = ROOT / "protocol" / "latter_v3.json"
+    schema_path = ROOT / "protocol" / "latter_v1.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     rpc_methods: dict[str, dict[str, object]] = schema["rpc_methods"]
     device_actions: dict[str, dict[str, object]] = schema["device_actions"]
@@ -190,7 +190,7 @@ def main() -> int:
         if svc not in rpc_methods:
             errors.append(
                 f"{where}: RPC method latter_rpc::{svc} is not in "
-                "protocol/latter_v3.json rpc_methods"
+                "protocol/latter_v1.json rpc_methods"
             )
             continue
         raw_fields = rpc_methods[svc].get("fields", [])
@@ -240,7 +240,7 @@ def main() -> int:
                 )
     errors.extend(
         f"{actions[name][0][0]}: device action {name} is not in "
-        "protocol/latter_v3.json device_actions"
+        "protocol/latter_v1.json device_actions"
         for name in sorted(set(actions) - set(device_actions))
     )
 

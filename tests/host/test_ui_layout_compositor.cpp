@@ -1814,7 +1814,7 @@ void test_aa_font_live_fb_blending_no_halo() {
 
     // area_context reducer does not schedule TIMERS/ALARMS redraws, while CLOCK still schedules and local_tz_info invalidates only CLOCK.
     const auto saved_ac = latter_core::area_ctx_state();
-    latter_core::v3_domain_reducer().reset();
+    latter_core::proto_domain_reducer().reset();
     auto &ac = latter_core::area_ctx_state();
     ac = latter_core::AreaContextState{};
     ac.epoch = 1U;
@@ -1824,18 +1824,18 @@ void test_aa_font_live_fb_blending_no_halo() {
     rs.nav.is_hibernating = false;
     rs.nav.gui_page = latter_core::PageId::TIME;
     rs.nav.time_subpage = TimeSubpage::CLOCK;
-    latter_core::V3ReduceContext rctx{};
+    latter_core::ProtoReduceContext rctx{};
     rctx.now_ms = 6000U;
-    (void)latter_core::v3_domain_reducer().reduce("area_context", rctx);
+    (void)latter_core::proto_domain_reducer().reduce("area_context", rctx);
 
     ac.rev = 2U;
     rs.nav.time_subpage = TimeSubpage::ALARMS;
-    const auto eff_alarms = latter_core::v3_domain_reducer().reduce("area_context", rctx);
+    const auto eff_alarms = latter_core::proto_domain_reducer().reduce("area_context", rctx);
     LATTER_CHECK(!eff_alarms.mark_dirty_full && !eff_alarms.schedule_disp_update);
 
     ac.rev = 3U;
     rs.nav.time_subpage = TimeSubpage::TIMERS;
-    const auto eff_timers = latter_core::v3_domain_reducer().reduce("area_context", rctx);
+    const auto eff_timers = latter_core::proto_domain_reducer().reduce("area_context", rctx);
     LATTER_CHECK(!eff_timers.mark_dirty_full && !eff_timers.schedule_disp_update);
 
     ac.rev = 4U;
@@ -1844,7 +1844,7 @@ void test_aa_font_live_fb_blending_no_halo() {
     ac.local_tz_info = "PST";
     const uint32_t clk_sig_pst = compute_idle_state_signature(ctx);
     LATTER_CHECK(clk_sig_pst != clk_sig_utc);
-    const auto eff_clock = latter_core::v3_domain_reducer().reduce("area_context", rctx);
+    const auto eff_clock = latter_core::proto_domain_reducer().reduce("area_context", rctx);
     LATTER_CHECK(eff_clock.schedule_disp_update);
 
     rs.nav.time_subpage = TimeSubpage::ALARMS;
@@ -1853,11 +1853,11 @@ void test_aa_font_live_fb_blending_no_halo() {
     LATTER_CHECK(compute_idle_state_signature(ctx) == alm_sig_pst);
 
     latter_core::area_ctx_state() = saved_ac;
-    latter_core::v3_domain_reducer().reset();
+    latter_core::proto_domain_reducer().reset();
 
     // 7. apply_slots_action(..., &changed) & PageId::AREA area_context coalescing.
     {
-      latter_core::reset_all_v3_rev_guards();
+      latter_core::reset_all_proto_rev_guards();
       bool slot_changed = false;
       const std::string blob1 = "Light 1\x1flight.l1\x1flight\x1f" "1\x1f" "80";
       LATTER_CHECK(latter_core::apply_slots_action(
@@ -1873,7 +1873,7 @@ void test_aa_font_live_fb_blending_no_halo() {
           102, 3, "", "entities", 1, 2, blob2, 6200U, true, rs, &slot_changed));
       LATTER_CHECK(slot_changed);
 
-      latter_core::v3_domain_reducer().reset();
+      latter_core::proto_domain_reducer().reset();
       auto &ac2 = latter_core::area_ctx_state();
       ac2 = latter_core::AreaContextState{};
       ac2.epoch = 1U;
@@ -1888,25 +1888,25 @@ void test_aa_font_live_fb_blending_no_halo() {
       rs.nav.is_hibernating = false;
       rs.nav.gui_page = latter_core::PageId::AREA;
       rs.nav.area_subpage = 0;
-      (void)latter_core::v3_domain_reducer().reduce("area_context", rctx);
+      (void)latter_core::proto_domain_reducer().reduce("area_context", rctx);
       const uint32_t sig_ar0 = compute_idle_state_signature(ctx);
 
       ac2.rev = 11U;
       ac2.local_tz_info = "EST";
       ac2.alarm_state = "disarmed";
-      const auto eff_ar_noop = latter_core::v3_domain_reducer().reduce("area_context", rctx);
+      const auto eff_ar_noop = latter_core::proto_domain_reducer().reduce("area_context", rctx);
       LATTER_CHECK(!eff_ar_noop.schedule_disp_update && !eff_ar_noop.mark_dirty_full);
       LATTER_CHECK(compute_idle_state_signature(ctx) == sig_ar0);
 
       ac2.rev = 12U;
       ac2.area_temp = 74.0f;
-      const auto eff_ar_temp = latter_core::v3_domain_reducer().reduce("area_context", rctx);
+      const auto eff_ar_temp = latter_core::proto_domain_reducer().reduce("area_context", rctx);
       LATTER_CHECK(eff_ar_temp.schedule_disp_update);
       LATTER_CHECK(compute_idle_state_signature(ctx) != sig_ar0);
 
       latter_core::area_ctx_state() = saved_ac;
-      latter_core::v3_domain_reducer().reset();
-      latter_core::reset_all_v3_rev_guards();
+      latter_core::proto_domain_reducer().reset();
+      latter_core::reset_all_proto_rev_guards();
     }
 
     ms = saved_ms;
@@ -2009,13 +2009,13 @@ void test_horizontal_slider_dirty_bands() {
     const auto dnd_plan = evaluate_device_prefs_effects(8200U, 8000U, true);
     LATTER_CHECK(dnd_plan.schedule_disp && !dnd_plan.brightness_only_redraw);
 
-    // Occluded background V3 domain updates (active_media, calendar_agenda) must not force
+    // Occluded background Protocol v1 domain updates (active_media, calendar_agenda) must not force
     // full-screen redraws while Quick Actions covers the page; closing Quick Actions restores them.
     {
       auto &ms_qa = media_state();
       const auto saved_ms_qa = ms_qa;
-      v3_domain_reducer().reset();
-      V3ReduceContext rctx{};
+      proto_domain_reducer().reset();
+      ProtoReduceContext rctx{};
       rctx.now_ms = 8300U;
       ms_qa = MediaState{};
       ms_qa.title = "Track A";
@@ -2024,20 +2024,20 @@ void test_horizontal_slider_dirty_bands() {
       rs.nav.is_hibernating = false;
       rs.nav.gui_page = PageId::HOME;
       rs.nav.quick_actions_open = true;
-      (void)v3_domain_reducer().reduce("active_media", rctx);
+      (void)proto_domain_reducer().reduce("active_media", rctx);
 
       ms_qa.title = "Track B";
-      const auto eff_qa_media = v3_domain_reducer().reduce("active_media", rctx);
+      const auto eff_qa_media = proto_domain_reducer().reduce("active_media", rctx);
       LATTER_CHECK(!eff_qa_media.throttled_disp_update && !eff_qa_media.schedule_disp_update);
-      const auto eff_qa_cal = v3_domain_reducer().reduce("calendar_agenda", rctx);
+      const auto eff_qa_cal = proto_domain_reducer().reduce("calendar_agenda", rctx);
       LATTER_CHECK(!eff_qa_cal.schedule_disp_update);
 
       rs.nav.quick_actions_open = false;
       ms_qa.title = "Track C";
-      const auto eff_home_media = v3_domain_reducer().reduce("active_media", rctx);
+      const auto eff_home_media = proto_domain_reducer().reduce("active_media", rctx);
       LATTER_CHECK(eff_home_media.throttled_disp_update);
       ms_qa = saved_ms_qa;
-      v3_domain_reducer().reset();
+      proto_domain_reducer().reset();
     }
 
     rs.nav.quick_actions_open = false;

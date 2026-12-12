@@ -247,11 +247,9 @@ inline void pm_log_wake_profile() {}
 // ------------------------------------------------------------------------------
 // 3. Armed Alarm Wake Horizon
 // ------------------------------------------------------------------------------
-template <typename TimeT>
+template <typename TimeT, typename AlarmT>
 inline int32_t seconds_until_next_armed_alarm(const TimeT &now, uint32_t snooze_until,
-                                              int a1_h, int a1_m, bool a1_en, int a1_rec,
-                                              int a2_h, int a2_m, bool a2_en, int a2_rec,
-                                              int a3_h, int a3_m, bool a3_en, int a3_rec) {
+                                              const AlarmT *alarms, size_t count) {
   if (!now.is_valid()) return -1;
   int32_t best_sec = 43201;  // > 12h sentinel
   if (snooze_until > static_cast<uint32_t>(now.timestamp)) {
@@ -260,7 +258,7 @@ inline int32_t seconds_until_next_armed_alarm(const TimeT &now, uint32_t snooze_
   }
   const int32_t now_tod = now.hour * 3600 + now.minute * 60 + now.second;
   auto eval_alarm = [&](int a_hr, int a_min, bool a_en, int a_rec) {
-    if (!a_en) return;
+    if (!a_en || a_hr < 0 || a_hr > 23 || a_min < 0 || a_min > 59 || a_rec < 0 || a_rec > 3) return;
     const int32_t alarm_tod = a_hr * 3600 + a_min * 60;
     int32_t delta_sec = 0;
     int target_dow = now.day_of_week;  // 1=SUN .. 7=SAT
@@ -275,9 +273,12 @@ inline int32_t seconds_until_next_armed_alarm(const TimeT &now, uint32_t snooze_
     if (a_rec == 2 && (target_dow != 1 && target_dow != 7)) return;
     if (delta_sec < best_sec) best_sec = delta_sec;
   };
-  eval_alarm(a1_h, a1_m, a1_en, a1_rec);
-  eval_alarm(a2_h, a2_m, a2_en, a2_rec);
-  eval_alarm(a3_h, a3_m, a3_en, a3_rec);
+  if (alarms != nullptr) {
+    for (size_t i = 0; i < count; ++i) {
+      eval_alarm(static_cast<int>(alarms[i].hour), static_cast<int>(alarms[i].minute),
+                 alarms[i].enabled, static_cast<int>(alarms[i].recurrence));
+    }
+  }
   return (best_sec <= 43200) ? best_sec : -1;
 }
 

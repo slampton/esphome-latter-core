@@ -1,9 +1,9 @@
 # ==============================================================================
-# Latter Core Module: System Boot, Native API, Protocol v3 Dispatch & OTA
+# Latter Core Module: System Boot, Native API, Protocol v1 Dispatch & OTA
 # (modules/system_core.yaml)
 # Unified core foundation: substitutions, Native API (batch_delay: 0ms, Noise
 # encryption, outgoing_connection), time sync, send_device_hello, RPC outbox,
-# Protocol v3 dispatch, OTA hooks, and diagnostics.
+# Protocol v1 dispatch, OTA hooks, and diagnostics.
 # Zero YAML globals: reads/writes latter_core::runtime_state() & persisted_prefs().
 # ==============================================================================
 
@@ -51,7 +51,7 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026121101L;
+            constexpr long LATTER_YAML_REV = 2026121102L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
@@ -183,8 +183,8 @@ api:
             then:
               - script.execute: send_device_hello
 
-    - action: latter_push_v3
-      id: latter_push_v3_action
+    - action: latter_push_v1
+      id: latter_push_v1_action
       variables:
         domain: string
         payload: string
@@ -192,8 +192,8 @@ api:
         - lambda: |-
             const std::string_view sv_dom(domain.c_str(), domain.size());
             const std::string_view sv_pay(payload.c_str(), payload.size());
-            if (latter_core::dispatch_v3_domain_push(sv_dom, sv_pay, ::esphome::millis())) {
-              id(handle_v3_domain_pushed).execute(std::string(sv_dom));
+            if (latter_core::dispatch_proto_domain_push(sv_dom, sv_pay, ::esphome::millis())) {
+              id(handle_proto_domain_pushed).execute(std::string(sv_dom));
             }
 
     - action: latter_device_command
@@ -635,7 +635,7 @@ script:
   # Replay the 1 kB boot ringbuffer and any boot-fault warnings (plus [PROF:BOOT] when the profiler is on)
   # only when a log-viewer client (esphome logs / Device Builder) connects. Home Assistant connects with
   # subscribe_logs: false and receives boot/crash forensics via device_telemetry and device_hello, so skipping
-  # replay on HA connects avoids a ~120 ms loop stall during initial v3 hydration and avoids re-dumping stale
+  # replay on HA connects avoids a ~120 ms loop stall during initial v1 hydration and avoids re-dumping stale
   # @...ms boot errors into open viewers.
   - id: log_client_boot_replay
     mode: restart

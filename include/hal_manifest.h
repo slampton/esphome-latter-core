@@ -16,12 +16,12 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026121101L
+#define LATTER_CORE_REV 2026121102L
 #endif
 
 namespace latter_core {
 
-inline constexpr int kManifestProtocolContractVersion = 3;
+inline constexpr int kManifestProtocolContractVersion = 1;
 inline constexpr uint16_t kVideoMaxViewportDim = static_cast<uint16_t>(LATTER_VIDEO_MAX_VIEWPORT_DIM);
 
 inline constexpr const char *detect_chip_name() noexcept {

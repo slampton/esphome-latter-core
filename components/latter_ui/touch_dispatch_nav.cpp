@@ -97,6 +97,9 @@ void leave_active_app(DeviceRuntimeState &rs,
     rs.remote.mode_bar_win_start = 0;
     rs.remote.vol_subpage_enter_ms = 0U;
   }
+  if (next_page != PageId::HOME_HUB) {
+    home_hub_state().more_open = false;
+  }
   if (next_page != PageId::SYSTEM) {
     rs.nav.settings_pin_unlocked = false;
     rs.nav.pending_settings_route = RouteId::NONE;

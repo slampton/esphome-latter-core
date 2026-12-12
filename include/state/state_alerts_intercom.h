@@ -115,15 +115,15 @@ inline int parse_cameras_records(std::string_view raw, CameraRecord *out, int ma
   if (raw.empty() || out == nullptr || max_slots <= 0) return 0;
   std::string_view recs[MAX_CAMERA_SLOTS];
   const int cap = (max_slots < MAX_CAMERA_SLOTS) ? max_slots : MAX_CAMERA_SLOTS;
-  const size_t n = v3_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
+  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
   int idx = 0;
   for (size_t r = 0; r < n && idx < cap; ++r) {
     std::string_view f[6]{};
-    const size_t fc = v3_split_fields(recs[r], f, 6, '|');
+    const size_t fc = proto_split_fields(recs[r], f, 6, '|');
     if (fc != 5U || f[0].empty()) continue;
-    out[idx].entity_id = v3_unescape_subfield(f[0]);
-    out[idx].name = f[1].empty() ? out[idx].entity_id : v3_unescape_subfield(f[1]);
-    out[idx].area_id = v3_unescape_subfield(f[2]);
+    out[idx].entity_id = proto_unescape_subfield(f[0]);
+    out[idx].name = f[1].empty() ? out[idx].entity_id : proto_unescape_subfield(f[1]);
+    out[idx].area_id = proto_unescape_subfield(f[2]);
     uint8_t parsed_caps = 0;
     if (!f[3].empty()) {
       const std::string_view cv = f[3];
@@ -138,11 +138,11 @@ inline int parse_cameras_records(std::string_view raw, CameraRecord *out, int ma
         }
         parsed_caps = static_cast<uint8_t>(acc & 0xFFU);
       } else if (cv[0] >= '0' && cv[0] <= '9') {
-        parsed_caps = static_cast<uint8_t>(v3_parse_u32(cv, 0U) & 0xFFU);
+        parsed_caps = static_cast<uint8_t>(proto_parse_u32(cv, 0U) & 0xFFU);
       }
     }
     out[idx].caps = parsed_caps;
-    out[idx].unlock_entity = v3_unescape_subfield(f[4]);
+    out[idx].unlock_entity = proto_unescape_subfield(f[4]);
     ++idx;
   }
   return idx;
@@ -156,11 +156,11 @@ inline CameraRecord *camera_records_scratch() {
 inline int count_configured_cameras(const AreaContextState &ac = area_ctx_state()) noexcept {
   if (!ac.cameras_summary.empty()) {
     std::string_view recs[MAX_CAMERA_SLOTS];
-    const size_t n = v3_split_fields(ac.cameras_summary, recs, static_cast<size_t>(MAX_CAMERA_SLOTS), kProtocolRecordSep);
+    const size_t n = proto_split_fields(ac.cameras_summary, recs, static_cast<size_t>(MAX_CAMERA_SLOTS), kProtocolRecordSep);
     int valid = 0;
     for (size_t r = 0; r < n; ++r) {
       std::string_view f[6]{};
-      const size_t fc = v3_split_fields(recs[r], f, 6, '|');
+      const size_t fc = proto_split_fields(recs[r], f, 6, '|');
       if (fc == 5U && !f[0].empty()) ++valid;
     }
     if (valid > 0) return valid;
@@ -201,7 +201,7 @@ inline int parse_broadcast_phrases(const std::string &raw, std::vector<std::stri
                                    : std::string_view(raw).substr(start, sep - start);
     const std::string_view trimmed = trim_ascii_ws(rec);
     if (!trimmed.empty()) {
-      const std::string unescaped = v3_unescape_subfield(trimmed);
+      const std::string unescaped = proto_unescape_subfield(trimmed);
       const std::string_view cleaned = trim_ascii_ws(unescaped);
       if (!cleaned.empty()) {
         out.emplace_back(utf8_safe_prefix(cleaned, 64U));
@@ -223,7 +223,7 @@ inline int parse_doorbell_reply_phrases(const std::string &raw, std::vector<std:
                                    : std::string_view(raw).substr(start, sep - start);
     const std::string_view trimmed = trim_ascii_ws(rec);
     if (!trimmed.empty()) {
-      const std::string unescaped = v3_unescape_subfield(trimmed);
+      const std::string unescaped = proto_unescape_subfield(trimmed);
       const std::string_view cleaned = trim_ascii_ws(unescaped);
       if (!cleaned.empty()) {
         out.emplace_back(utf8_safe_prefix(cleaned, 64U));

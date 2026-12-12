@@ -160,7 +160,7 @@ void test_tile_grid_solver_reflow_and_compaction() {
   }
 }
 
-void test_protocol_v3_14col_titles_and_hibernate_v3() {
+void test_protocol_v1_14col_titles_and_hibernate_v3() {
   using namespace latter_core;
 
   // 1. 14-column shortcut record parsing + partial coordinate auto-flow fallback + span clamping
@@ -209,16 +209,16 @@ void test_protocol_v3_14col_titles_and_hibernate_v3() {
       tok[static_cast<size_t>(ShortcutsField::PINNED_TOTAL)] = "3";
       tok[static_cast<size_t>(ShortcutsField::PINNED_ITEMS)] = pin_blob;
       tok[static_cast<size_t>(ShortcutsField::PINNED_PAGE_TITLES)] = titles_blob;
-      return build_v3_packet(10, 1, tok);
+      return build_proto_packet(10, 1, tok);
     };
 
     // Chunk 0 stages titles without committing yet
-    LATTER_CHECK(!parse_v3_shortcuts_payload(make_chunk(0, 2, p0, titles)));
+    LATTER_CHECK(!parse_proto_shortcuts_payload(make_chunk(0, 2, p0, titles)));
     LATTER_CHECK(shortcuts_state().pinned_page_titles.empty());
     LATTER_CHECK(shortcuts_state().staged_pinned_page_titles.size() == 2U);
 
     // Chunk 1 commits atomically
-    LATTER_CHECK(parse_v3_shortcuts_payload(make_chunk(1, 2, p1, "")));
+    LATTER_CHECK(parse_proto_shortcuts_payload(make_chunk(1, 2, p1, "")));
     LATTER_CHECK(shortcuts_state().pinned_items.size() == 3U);
     LATTER_CHECK(shortcuts_state().pinned_page_titles.size() == 2U);
     LATTER_CHECK(resolve_pinned_page_title(shortcuts_state(), 0) == "Living Area");
@@ -295,7 +295,7 @@ void test_tile_grid_render_and_horizontal_touch() {
 
   HostSurfaceFixture fix{};
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   touch_router() = TouchRouter{};
   edge_bounce().clear();
 
@@ -562,7 +562,7 @@ void test_tile_grid_render_and_horizontal_touch() {
 void run_tile_grid_tests() {
   test_tile_grid_traits_and_6geom_bezel_invariants();
   test_tile_grid_solver_reflow_and_compaction();
-  test_protocol_v3_14col_titles_and_hibernate_v3();
+  test_protocol_v1_14col_titles_and_hibernate_v3();
   test_tile_grid_render_and_horizontal_touch();
 }
 

@@ -133,8 +133,8 @@ inline std::string build_music_track_key(std::string_view title, std::string_vie
   title = trim_ascii_ws(title);
   artist = trim_ascii_ws(artist);
   if (title.empty()) return "";
-  const std::string esc_title = v3_escape_subfield(title);
-  const std::string esc_artist = v3_escape_subfield(artist);
+  const std::string esc_title = proto_escape_subfield(title);
+  const std::string esc_artist = proto_escape_subfield(artist);
   std::string out;
   out.reserve(esc_title.size() + 1U + esc_artist.size());
   out.append(esc_title);
@@ -164,7 +164,7 @@ inline constexpr uint16_t kMediaCapDefault        =
     kMediaCapPreviousTrack | kMediaCapNextTrack;
 
 
-// Protocol v3 active_media state.
+// Protocol v1 active_media state.
 struct MediaState {
   uint32_t epoch = 0;
   uint32_t rev = 0;
@@ -533,9 +533,9 @@ struct MusicRuntimeState {
 };
 
 
-bool parse_v3_media_payload(std::string_view payload,
-                            MediaState &st = media_state(),
-                            uint32_t now_ms = 0);
+bool parse_proto_media_payload(std::string_view payload,
+                               MediaState &st = media_state(),
+                               uint32_t now_ms = 0);
 void append_music_lyrics_records_blob(std::string_view blob,
                                       std::vector<MusicLyricLine> &dst,
                                       size_t max_total = kMaxMusicLyricLines);

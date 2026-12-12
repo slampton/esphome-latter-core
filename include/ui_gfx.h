@@ -62,6 +62,19 @@ void fb_clear_wait();
 bool fb_clear_consume(uint16_t hw);
 void fb_clear_frame_end();
 
+#ifdef LATTER_HOST_TEST
+struct PpaHostMockStats {
+  uint32_t writeback_calls = 0U;
+  uint32_t invalidate_calls = 0U;
+  uint32_t fill_calls = 0U;
+  uint32_t srm_calls = 0U;
+  uint32_t blend_calls = 0U;
+  bool active = false;
+};
+PpaHostMockStats ppa_host_mock_stats() noexcept;
+void ppa_host_mock_reset() noexcept;
+#endif
+
 // ------------------------------------------------------------------------------
 // 2. Row-Major RGB565 Fast Drawing Primitives, Active Y-Band Scissor & Bayer Dither
 // ------------------------------------------------------------------------------

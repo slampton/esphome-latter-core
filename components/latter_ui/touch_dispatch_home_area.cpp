@@ -662,13 +662,9 @@ bool TouchGestureEngine::handle_tap_home_area_(
   if (rs.nav.gui_page != PageId::HOME_HUB) return false;
 
   if (home_hub_state().more_open) {
-    if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      home_hub_state().more_open = false;
-      mark_dirty_full();
-      rt_.schedule_disp();
-    } else if (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE &&
-               wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8 &&
-               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+    if (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE &&
+        wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8 &&
+        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       const int target_tab = (hit != nullptr) ? static_cast<int>(hit->param) : -1;
       if (target_tab >= 0) {
         TouchGestureEngine::enter_home_hub_tab_(target_tab, rs, rt_, now_rel);

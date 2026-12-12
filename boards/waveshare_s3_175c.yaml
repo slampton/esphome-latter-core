@@ -253,11 +253,9 @@ script:
           global_preferences->sync();
 
           const auto &rs = latter_core::runtime_state();
-          const auto &ap = latter_core::persisted_prefs().alarms;
+          const auto &prefs = latter_core::persisted_prefs();
           int32_t sec_to_alarm = latter_core::seconds_until_next_armed_alarm(
               id(ha_time).now().is_valid() ? id(ha_time).now() : id(sntp_time).now(),
               rs.alarms.snooze_until,
-              ap[0].hour, ap[0].minute, ap[0].enabled, ap[0].recurrence,
-              ap[1].hour, ap[1].minute, ap[1].enabled, ap[1].recurrence,
-              ap[2].hour, ap[2].minute, ap[2].enabled, ap[2].recurrence);
+              prefs.alarms, std::min<size_t>(prefs.alarm_count, latter_core::kMaxAlarms));
           latter_core::enter_axp2101_hibernate_or_alarm_sleep(id(bus_internal), sec_to_alarm);

@@ -352,7 +352,7 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
   // 3. Render Home Dock across all 5 geometries with GLASS, INVERTED, accents, and On/Off state feedback
   {
     reset_runtime_state();
-    reset_all_v3_rev_guards();
+    reset_all_proto_rev_guards();
     home_dock_anim().snap(0);
     auto &rs = runtime_state();
     auto &sc = shortcuts_state();
@@ -522,7 +522,7 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
 
   home_dock_anim().reset();
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
 }
 
 void test_home_dock_custom_shortcut_adaptive_glass() {
@@ -533,7 +533,7 @@ void test_home_dock_custom_shortcut_adaptive_glass() {
   const uint8_t saved_gs = persisted_prefs().glass_style;
 
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   home_dock_anim().snap(0);
 
   auto &rs = runtime_state();
@@ -633,7 +633,7 @@ void test_home_dock_custom_shortcut_adaptive_glass() {
   persisted_prefs().glass_style = saved_gs;
   home_dock_anim().reset();
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
 }
 
 }  // namespace

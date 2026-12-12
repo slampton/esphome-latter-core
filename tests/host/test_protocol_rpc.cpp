@@ -4,7 +4,7 @@ namespace latter_test {
 
 namespace {
 
-void test_protocol_v3_and_rpc() {
+void test_protocol_v1_and_rpc() {
   static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_TARGET_NAME) == 6U);
   static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_PCT) == 7U);
   static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_MUTED) == 8U);
@@ -12,7 +12,7 @@ void test_protocol_v3_and_rpc() {
   static_assert(static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS) == 10U);
   static_assert(static_cast<size_t>(latter_core::RemoteField::COUNT) == 11U);
 
-  latter_core::reset_all_v3_rev_guards();
+  latter_core::reset_all_proto_rev_guards();
   auto &rem = latter_core::remote_state();
   LATTER_CHECK(rem.epoch == 0 && rem.rev == 0);
 
@@ -26,7 +26,7 @@ void test_protocol_v3_and_rpc() {
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "15";
   r_tok[static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS)] = "1";
 
-  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 1, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 1, r_tok)));
   LATTER_CHECK(rem.epoch == 100 && rem.rev == 1 && rem.active_slot == 1 && rem.configured_count == 2);
   LATTER_CHECK(rem.vol_target_name == "Marantz AVR" && rem.vol_pct == 42 && rem.vol_muted &&
                rem.vol_caps == 15U && rem.remote_caps == latter_core::kRemCapTextInput);
@@ -36,42 +36,42 @@ void test_protocol_v3_and_rpc() {
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "0";
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "2";
   r_tok[static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS)] = "0";
-  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 2, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 2, r_tok)));
   LATTER_CHECK(rem.vol_pct == -1 && !rem.vol_muted && rem.vol_caps == 2U && rem.remote_caps == 0U);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "135";
-  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 3, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 3, r_tok)));
   LATTER_CHECK(rem.vol_pct == 100);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "9";
-  LATTER_CHECK(!latter_core::parse_v3_remote_payload(build_v3_packet(100, 3, r_tok)));
+  LATTER_CHECK(!latter_core::parse_proto_remote_payload(build_proto_packet(100, 3, r_tok)));
   LATTER_CHECK(rem.active_slot == 1);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "3";
-  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(100, 4, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 4, r_tok)));
   LATTER_CHECK(rem.epoch == 100 && rem.rev == 4 && rem.active_slot == 2);
 
-  LATTER_CHECK(!latter_core::parse_v3_remote_payload(build_v3_packet(100, 3, r_tok)));
+  LATTER_CHECK(!latter_core::parse_proto_remote_payload(build_proto_packet(100, 3, r_tok)));
   LATTER_CHECK(rem.active_slot == 2);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "1";
-  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(200, 1, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(200, 1, r_tok)));
   LATTER_CHECK(rem.epoch == 200 && rem.rev == 1 && rem.active_slot == 0);
 
-  latter_core::reset_all_v3_rev_guards();
+  latter_core::reset_all_proto_rev_guards();
   LATTER_CHECK(rem.epoch == 0 && rem.rev == 0);
-  LATTER_CHECK(latter_core::parse_v3_remote_payload(build_v3_packet(200, 1, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(200, 1, r_tok)));
 
   const std::string bad_v2 = std::string("v2\x1f") + "200\x1f" + "9\x1f" + "1\x1f" + "1\x1f" + "a";
-  const std::string sub_floor = std::string("v3\x1f") + "200";
-  LATTER_CHECK(!latter_core::parse_v3_remote_payload(bad_v2));
-  LATTER_CHECK(!latter_core::parse_v3_remote_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_v3_area_ctx_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_v3_media_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_v3_weather_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_v3_calendar_payload(sub_floor));
+  const std::string sub_floor = std::string("v1\x1f") + "200";
+  LATTER_CHECK(!latter_core::parse_proto_remote_payload(bad_v2));
+  LATTER_CHECK(!latter_core::parse_proto_remote_payload(sub_floor));
+  LATTER_CHECK(!latter_core::parse_proto_area_ctx_payload(sub_floor));
+  LATTER_CHECK(!latter_core::parse_proto_media_payload(sub_floor));
+  LATTER_CHECK(!latter_core::parse_proto_weather_payload(sub_floor));
+  LATTER_CHECK(!latter_core::parse_proto_calendar_payload(sub_floor));
 
-  latter_core::reset_all_v3_rev_guards();
+  latter_core::reset_all_proto_rev_guards();
 
   std::vector<std::string> area_t(static_cast<size_t>(latter_core::AreaCtxField::COUNT), "");
   area_t[static_cast<size_t>(latter_core::AreaCtxField::AREA_ID)] = "office";
@@ -80,7 +80,7 @@ void test_protocol_v3_and_rpc() {
   area_t[static_cast<size_t>(latter_core::AreaCtxField::LIGHTS_ON)] = "2";
   area_t[static_cast<size_t>(latter_core::AreaCtxField::ALERT_ID)] = "42";
   area_t[static_cast<size_t>(latter_core::AreaCtxField::SECURITY_PIN_POLICY)] = "require_pin";
-  LATTER_CHECK(latter_core::parse_v3_area_ctx_payload(build_v3_packet(10, 1, area_t)));
+  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(10, 1, area_t)));
   LATTER_CHECK(latter_core::area_ctx_state().area_id == "office");
   LATTER_CHECK(latter_core::area_ctx_state().lights_on == 2);
   LATTER_CHECK(latter_core::area_ctx_state().alert_id == 42);
@@ -89,16 +89,16 @@ void test_protocol_v3_and_rpc() {
 
   area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_CARD)] = "1";
   area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_SOURCES)] = "calendar,timers,future_key";
-  LATTER_CHECK(latter_core::parse_v3_area_ctx_payload(build_v3_packet(10, 2, area_t)));
+  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(10, 2, area_t)));
   LATTER_CHECK(latter_core::activity_source_mask() == ((1U << 5) | (1U << 1)));
 
   area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_CARD)] = "0";
-  LATTER_CHECK(latter_core::parse_v3_area_ctx_payload(build_v3_packet(10, 3, area_t)));
+  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(10, 3, area_t)));
   LATTER_CHECK(latter_core::activity_source_mask() == 0);
 
   area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_CARD)] = "";
   area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_SOURCES)] = "";
-  LATTER_CHECK(latter_core::parse_v3_area_ctx_payload(build_v3_packet(10, 4, area_t)));
+  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(10, 4, area_t)));
   LATTER_CHECK(latter_core::activity_source_mask() == latter_core::kActivitySourceAll);
 
   std::vector<std::string> media_t(static_cast<size_t>(latter_core::MediaField::COUNT), "");
@@ -107,19 +107,19 @@ void test_protocol_v3_and_rpc() {
   media_t[static_cast<size_t>(latter_core::MediaField::VOLUME)] = "1";
   media_t[static_cast<size_t>(latter_core::MediaField::LAST_SPEAKER)] = "media_player.office_speaker";
   media_t[static_cast<size_t>(latter_core::MediaField::IS_LOCAL)] = "1";
-  LATTER_CHECK(latter_core::parse_v3_media_payload(build_v3_packet(10, 1, media_t)));
+  LATTER_CHECK(latter_core::parse_proto_media_payload(build_proto_packet(10, 1, media_t)));
   LATTER_CHECK(latter_core::media_state().has_volume);
   LATTER_CHECK(std::fabs(latter_core::media_state().volume - 0.01f) < 0.0005f);
   LATTER_CHECK(latter_core::media_state().last_speaker == "media_player.office_speaker");
   LATTER_CHECK(latter_core::media_state().is_local);
 
   media_t[static_cast<size_t>(latter_core::MediaField::VOLUME)] = "";
-  LATTER_CHECK(latter_core::parse_v3_media_payload(build_v3_packet(10, 2, media_t)));
+  LATTER_CHECK(latter_core::parse_proto_media_payload(build_proto_packet(10, 2, media_t)));
   LATTER_CHECK(!latter_core::media_state().has_volume);
   LATTER_CHECK(std::fabs(latter_core::media_state().volume - 0.01f) < 0.0005f);
 
   media_t[static_cast<size_t>(latter_core::MediaField::VOLUME)] = "100";
-  LATTER_CHECK(latter_core::parse_v3_media_payload(build_v3_packet(10, 3, media_t)));
+  LATTER_CHECK(latter_core::parse_proto_media_payload(build_proto_packet(10, 3, media_t)));
   LATTER_CHECK(latter_core::media_state().has_volume);
   LATTER_CHECK(std::fabs(latter_core::media_state().volume - 1.00f) < 0.0005f);
   static_assert(static_cast<size_t>(latter_core::MediaField::IS_DEFAULT_SPEAKER) == 23U);
@@ -134,26 +134,26 @@ void test_protocol_v3_and_rpc() {
   weather_t[static_cast<size_t>(latter_core::WeatherField::SUN_STATE)] = "above_horizon";
   weather_t[static_cast<size_t>(latter_core::WeatherField::MOON_PHASE)] = "waxing_gibbous";
   weather_t[static_cast<size_t>(latter_core::WeatherField::TEMP_UNIT)] = "C";
-  LATTER_CHECK(latter_core::parse_v3_weather_payload(build_v3_packet(10, 1, weather_t)));
+  LATTER_CHECK(latter_core::parse_proto_weather_payload(build_proto_packet(10, 1, weather_t)));
   LATTER_CHECK(latter_core::weather_state().condition == "sunny");
   LATTER_CHECK(latter_core::weather_state().sun_state == "above_horizon");
   LATTER_CHECK(std::fabs(latter_core::weather_state().wind_bearing - 247.5f) < 0.01f);
   LATTER_CHECK(latter_core::weather_state().temp_unit == "C");
-  LATTER_CHECK(latter_core::v3_mismatch_warn_count() == 0);
+  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 0);
 
   std::vector<std::string> min_weather(latter_core::kProtocolMinRequiredFields, "");
   if (min_weather.size() > static_cast<size_t>(latter_core::WeatherField::CONDITION)) {
     min_weather[static_cast<size_t>(latter_core::WeatherField::CONDITION)] = "clear-night";
   }
-  LATTER_CHECK(latter_core::parse_v3_weather_payload(build_v3_packet(10, 2, min_weather)));
-  LATTER_CHECK(latter_core::v3_mismatch_warn_count() == 1);
+  LATTER_CHECK(latter_core::parse_proto_weather_payload(build_proto_packet(10, 2, min_weather)));
+  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 1);
 
   std::vector<std::string> future_cal(static_cast<size_t>(latter_core::CalendarField::COUNT) + 3, "future_ext");
   future_cal[static_cast<size_t>(latter_core::CalendarField::SUMMARY)] = "Today|09:00|Standup";
   future_cal[static_cast<size_t>(latter_core::CalendarField::EVENT_COUNT)] = "1";
-  LATTER_CHECK(latter_core::parse_v3_calendar_payload(build_v3_packet(10, 1, future_cal)));
+  LATTER_CHECK(latter_core::parse_proto_calendar_payload(build_proto_packet(10, 1, future_cal)));
   LATTER_CHECK(latter_core::calendar_state().count == 1);
-  LATTER_CHECK(latter_core::v3_mismatch_warn_count() == 2);
+  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 2);
 
   struct FakeOutbox {
     std::vector<std::string> frames;
@@ -176,7 +176,7 @@ void test_protocol_v3_and_rpc() {
   now_ms += 40;
   latter_rpc::step_outbox_loop(now_ms);
   latter_rpc::emit(&outbox, "device_hello", {
-      {"contract", "3"},
+      {"contract", "1"},
       {"boot_id", "777"},
       {"manifest", utf8_stress},
   });
@@ -224,7 +224,7 @@ void test_protocol_v3_and_rpc() {
   LATTER_CHECK(latter_rpc::accept_req_id(latter_rpc::SlotChannel::MUSIC, 0));
 }
 
-void test_v3_domain_reducer_and_timer_alarm() {
+void test_proto_domain_reducer_and_timer_alarm() {
   using namespace latter_ui;
   using namespace latter_core;
 
@@ -232,20 +232,20 @@ void test_v3_domain_reducer_and_timer_alarm() {
 
   const char raw_packed[] = "123456789";
   const std::string_view slice_123(raw_packed, 3);
-  LATTER_CHECK(v3_parse_int(slice_123, -1) == 123);
-  LATTER_CHECK(v3_parse_u32(slice_123, 0U) == 123U);
-  LATTER_CHECK(std::fabs(v3_parse_float(slice_123, -1.0f) - 123.0f) < 0.001f);
+  LATTER_CHECK(proto_parse_int(slice_123, -1) == 123);
+  LATTER_CHECK(proto_parse_u32(slice_123, 0U) == 123U);
+  LATTER_CHECK(std::fabs(proto_parse_float(slice_123, -1.0f) - 123.0f) < 0.001f);
 
-  LATTER_CHECK(v3_parse_int("  -42 ", 0) == -42);
-  LATTER_CHECK(v3_parse_int("\t+85%", 0) == 85);
-  LATTER_CHECK(v3_parse_int("+-5", 99) == 99);
-  LATTER_CHECK(v3_parse_int("99999999999999999999", -7) == -7);
-  LATTER_CHECK(v3_parse_u32(" -1", 55U) == 55U);
-  LATTER_CHECK(v3_parse_u32(" +2026111306", 0U) == 2026111306U);
-  LATTER_CHECK(v3_parse_u32("99999999999999999999", 77U) == 77U);
-  LATTER_CHECK(std::fabs(v3_parse_float("  +72.5", 0.0f) - 72.5f) < 0.001f);
-  LATTER_CHECK(std::fabs(v3_parse_float("-14.25", 0.0f) - (-14.25f)) < 0.001f);
-  LATTER_CHECK(std::isnan(v3_parse_float("invalid")));
+  LATTER_CHECK(proto_parse_int("  -42 ", 0) == -42);
+  LATTER_CHECK(proto_parse_int("\t+85%", 0) == 85);
+  LATTER_CHECK(proto_parse_int("+-5", 99) == 99);
+  LATTER_CHECK(proto_parse_int("99999999999999999999", -7) == -7);
+  LATTER_CHECK(proto_parse_u32(" -1", 55U) == 55U);
+  LATTER_CHECK(proto_parse_u32(" +2026111306", 0U) == 2026111306U);
+  LATTER_CHECK(proto_parse_u32("99999999999999999999", 77U) == 77U);
+  LATTER_CHECK(std::fabs(proto_parse_float("  +72.5", 0.0f) - 72.5f) < 0.001f);
+  LATTER_CHECK(std::fabs(proto_parse_float("-14.25", 0.0f) - (-14.25f)) < 0.001f);
+  LATTER_CHECK(std::isnan(proto_parse_float("invalid")));
 
   auto &rt = runtime_state();
   auto &prefs = persisted_prefs();
@@ -265,10 +265,10 @@ void test_v3_domain_reducer_and_timer_alarm() {
   rt.nav.gui_page = 6;
   rt.nav.area_subpage = 1;
 
-  V3ReduceContext rctx{};
+  ProtoReduceContext rctx{};
   rctx.now_ms = 5000U;
   rctx.friendly_name = "Kitchen Display";
-  auto eff = v3_domain_reducer().reduce("area_context", rctx);
+  auto eff = proto_domain_reducer().reduce("area_context", rctx);
   LATTER_CHECK(eff.mark_dirty_full);
   LATTER_CHECK(eff.fetch_area_browse);
   LATTER_CHECK(eff.fetch_wallpaper);
@@ -285,7 +285,7 @@ void test_v3_domain_reducer_and_timer_alarm() {
   ac.alert_chime = true;
   ac.wallpaper_url.clear();
   rt.music.loaded_wallpaper_url = "/api/latter/wp.jpg";
-  eff = v3_domain_reducer().reduce("area_context", rctx);
+  eff = proto_domain_reducer().reduce("area_context", rctx);
   LATTER_CHECK(eff.alert_triggered);
   LATTER_CHECK(eff.alert_sfx_id == 9);
   LATTER_CHECK(rt.alert.is_critical());
@@ -302,7 +302,7 @@ void test_v3_domain_reducer_and_timer_alarm() {
   ms.has_volume = true;
   ms.volume = 0.65f;
   ms.art_url = "/api/latter/art1.jpg";
-  eff = v3_domain_reducer().reduce("active_media", rctx);
+  eff = proto_domain_reducer().reduce("active_media", rctx);
   LATTER_CHECK(rt.music.active_speaker_name == "Living Room Sonos");
   LATTER_CHECK(remote_vol_pct() == 65);
   LATTER_CHECK(eff.fetch_remote_art);
@@ -315,22 +315,22 @@ void test_v3_domain_reducer_and_timer_alarm() {
   ms.volume = 0.40f;
   ms.position = 0.5f;
   rctx.now_ms = 5500U;
-  eff = v3_domain_reducer().reduce("active_media", rctx);
+  eff = proto_domain_reducer().reduce("active_media", rctx);
   LATTER_CHECK(remote_vol_pct() == 80);
 
   ms.position = 1.0f;
   rctx.now_ms = 6000U;
-  eff = v3_domain_reducer().reduce("active_media", rctx);
+  eff = proto_domain_reducer().reduce("active_media", rctx);
   LATTER_CHECK(!eff.throttled_disp_update);
 
   ms.position = 45.0f;
-  eff = v3_domain_reducer().reduce("active_media", rctx);
+  eff = proto_domain_reducer().reduce("active_media", rctx);
   LATTER_CHECK(eff.throttled_disp_update);
 
   weather_state().sun_state = "below_horizon";
-  eff = v3_domain_reducer().reduce("weather_forecast", rctx);
+  eff = proto_domain_reducer().reduce("weather_forecast", rctx);
   LATTER_CHECK(eff.sync_display_brightness && eff.weather_sim_dirty);
-  eff = v3_domain_reducer().reduce("weather_forecast", rctx);
+  eff = proto_domain_reducer().reduce("weather_forecast", rctx);
   LATTER_CHECK(!eff.sync_display_brightness);
 
   reset_runtime_state();
@@ -391,7 +391,7 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     p.auto_brightness_mode = 3U;
     LATTER_CHECK(p.auto_brightness_enum() == AutoBrightnessMode::AmbientLight);
 
-    reset_all_v3_rev_guards();
+    reset_all_proto_rev_guards();
     shortcuts_state() = ShortcutsState{};
     std::string dock24;
     for (int i = 0; i < 24; ++i) {
@@ -403,7 +403,7 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     sc_tok[static_cast<size_t>(ShortcutsField::CHUNK_COUNT)] = "1";
     sc_tok[static_cast<size_t>(ShortcutsField::DOCK_ITEMS)] = dock24;
     sc_tok[static_cast<size_t>(ShortcutsField::PINNED_TOTAL)] = "0";
-    LATTER_CHECK(parse_v3_shortcuts_payload(build_v3_packet(24, 1, sc_tok)));
+    LATTER_CHECK(parse_proto_shortcuts_payload(build_proto_packet(24, 1, sc_tok)));
     LATTER_CHECK(shortcuts_state().dock_items.size() == 24U);
   }
 
@@ -497,18 +497,18 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     v_in.find_my_active = true;
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - kFindMyDacVolume) < 0.0001f);
 
-    // V3DomainReducer active_media: skip redundant local volume sync when volume is unchanged
+    // ProtoDomainReducer active_media: skip redundant local volume sync when volume is unchanged
     auto saved_ms = media_state();
     const uint32_t saved_tap_ms = last_local_vol_tap_ms();
     last_local_vol_tap_ms() = 0U;
-    V3DomainReducer vol_red{};
+    ProtoDomainReducer vol_red{};
     auto &ms_v = media_state();
     ms_v = MediaState{};
     ms_v.is_local = true;
     ms_v.active_speaker = "media_player.test_music";
     ms_v.has_volume = true;
     ms_v.volume = 0.58f;
-    V3ReduceContext vctx{};
+    ProtoReduceContext vctx{};
     vctx.now_ms = 10000U;
     vctx.local_mp_volume = 0.58f;
     auto veff = vol_red.reduce("active_media", vctx);
@@ -718,17 +718,17 @@ void test_sram_psram_budget_and_http_stall_guards() {
   LATTER_CHECK(dp_yaml.find("timeout: 4s") != std::string::npos);
 }
 
-void test_wave2_v3_wire_escaping_and_base_fold() {
+void test_wave2_proto_wire_escaping_and_base_fold() {
   using namespace latter_core;
 
-  // 1. v3_escape_subfield / v3_unescape_subfield exact round-trip for \, |, ;
+  // 1. proto_escape_subfield / proto_unescape_subfield exact round-trip for \, |, ;
   {
     const std::string raw = "A\\B|C;D\\\\|;";
-    const std::string esc = v3_escape_subfield(raw);
+    const std::string esc = proto_escape_subfield(raw);
     LATTER_CHECK(esc == "A\\\\B\\pC\\sD\\\\\\\\\\p\\s");
-    LATTER_CHECK(v3_unescape_subfield(esc) == raw);
-    LATTER_CHECK(v3_escape_subfield("").empty());
-    LATTER_CHECK(v3_unescape_subfield("").empty());
+    LATTER_CHECK(proto_unescape_subfield(esc) == raw);
+    LATTER_CHECK(proto_escape_subfield("").empty());
+    LATTER_CHECK(proto_unescape_subfield("").empty());
   }
 
   // 2. parse_calendar_records(): unescapes time, summary/title, and location subfields
@@ -789,9 +789,9 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string key = build_music_track_key(title, artist);
     LATTER_CHECK(key == "Run \\p Hide\\s Go\\\\Now|A\\pB\\sC\\\\D");
     std::string_view parts[3];
-    LATTER_CHECK(v3_split_fields(key, parts, 3, '|') == 2U);
-    LATTER_CHECK(v3_unescape_subfield(parts[0]) == title);
-    LATTER_CHECK(v3_unescape_subfield(parts[1]) == artist);
+    LATTER_CHECK(proto_split_fields(key, parts, 3, '|') == 2U);
+    LATTER_CHECK(proto_unescape_subfield(parts[0]) == title);
+    LATTER_CHECK(proto_unescape_subfield(parts[1]) == artist);
 
     media_state() = MediaState{};
     media_state().title = title;
@@ -853,15 +853,15 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121101L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121102L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
     LATTER_CHECK(sys_core.find("on_ha_client_connected") == std::string::npos);
-    LATTER_CHECK(sys_core.find("on_v3_domain_pushed") == std::string::npos);
+    LATTER_CHECK(sys_core.find("on_proto_domain_pushed") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_device_command") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_hello_sent") == std::string::npos);
-    LATTER_CHECK(sys_sync.find("on_v3_domain_pushed") == std::string::npos);
+    LATTER_CHECK(sys_sync.find("on_proto_domain_pushed") == std::string::npos);
     LATTER_CHECK(sys_sync.find("on_device_command") == std::string::npos);
     LATTER_CHECK(sys_sync.find("STOP_HA_MUSIC") == std::string::npos);
     LATTER_CHECK(sys_sync.find("media_stop_playback") == std::string::npos);
@@ -873,17 +873,17 @@ void test_wave2_v3_wire_escaping_and_base_fold() {
   // 9. Compiled YAML-offload helpers & out-of-line RPC default sink parity
   {
     reset_runtime_state();
-    reset_all_v3_rev_guards();
+    reset_all_proto_rev_guards();
     auto &prefs = persisted_prefs();
     prefs = PersistedDevicePrefs{};
 
-    // dispatch_v3_domain_push handles all 7 domains
+    // dispatch_proto_domain_push handles all 7 domains
     std::vector<std::string> w_tok(static_cast<size_t>(WeatherField::COUNT), "");
     w_tok[static_cast<size_t>(WeatherField::CONDITION)] = "rainy";
     w_tok[static_cast<size_t>(WeatherField::TEMPERATURE)] = "61.5";
-    LATTER_CHECK(dispatch_v3_domain_push("weather_forecast", build_v3_packet(700, 1, w_tok), 5000U));
+    LATTER_CHECK(dispatch_proto_domain_push("weather_forecast", build_proto_packet(700, 1, w_tok), 5000U));
     LATTER_CHECK(weather_state().condition == "rainy");
-    LATTER_CHECK(!dispatch_v3_domain_push("unknown_domain", "v3\x1f" "1\x1f" "1", 5000U));
+    LATTER_CHECK(!dispatch_proto_domain_push("unknown_domain", "v1\x1f" "1\x1f" "1", 5000U));
 
     // try_handle_pin_session_key_command
     latter_rpc::clear_pin_session_key();
@@ -1087,7 +1087,7 @@ void test_area_light_color_slots_and_rpc() {
 
   // 2. 9-column latter_set_slots parsing & live LIGHT_DETAIL sync outside local edit guard
   reset_runtime_state();
-  reset_all_v3_rev_guards();
+  reset_all_proto_rev_guards();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   auto &rt = runtime_state();
   const std::string rec_on =
@@ -1283,8 +1283,8 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(!remote_dictation_active() && runtime_state().remote.action_feedback == "Cancelled");
 
     reset_runtime_state();
-    reset_all_v3_rev_guards();
-    v3_domain_reducer().reset();
+    reset_all_proto_rev_guards();
+    proto_domain_reducer().reset();
 
     auto &rem_st = remote_state();
     rem_st.epoch = 1U;
@@ -1299,9 +1299,9 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel;
     rem_st.remote_caps = kRemCapTextInput;
 
-    V3ReduceContext rem_ctx{};
+    ProtoReduceContext rem_ctx{};
     rem_ctx.now_ms = 5000U;
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_vol_target_name() == "Marantz AVR");
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
@@ -1315,11 +1315,11 @@ void test_area_light_color_slots_and_rpc() {
     runtime_state().voice.intercom_turn = true;
     rem_st.remote_caps = 0U;
     rem_ctx.now_ms = 5100U;
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(!remote_dictation_active() && !runtime_state().voice.intercom_turn);
     LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 4);
     rem_st.remote_caps = kRemCapTextInput;
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
 
     // now_ms == 0U is preserved faithfully and protected by has_local_vol_tap
     set_remote_local_volume(50, 0U);
@@ -1333,19 +1333,19 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_pct = 35;
     rem_st.vol_muted = false;
     rem_ctx.now_ms = 0U;
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 50);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 3000U;  // 3000 - 0 == 3000 <= 3000 -> protected
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 50);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 3001U;  // 3001 - 0 == 3001 > 3000 -> synced and guard disarmed
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1357,19 +1357,19 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 0U;  // 0U - 0xFFFFFF00U == 256U <= 3000U -> protected
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 66);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 2744U;  // 2744U - 0xFFFFFF00U == 3000U <= 3000U -> protected
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 66);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 2745U;  // 2745U - 0xFFFFFF00U == 3001U > 3000U -> synced and guard disarmed
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1383,13 +1383,13 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_pct = 35;
     rem_st.vol_muted = false;
     rem_ctx.now_ms = 8200U;  // 8200 - 5200 == 3000 <= 3000 -> protected
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 72);
     LATTER_CHECK(remote_vol_muted());
 
     // After > 3000ms, server state resumes
     rem_ctx.now_ms = 8201U;  // 8201 - 5200 == 3001 > 3000 -> synced
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1402,7 +1402,7 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_pct = 20;
     rem_st.vol_muted = false;
     rem_ctx.now_ms = 9100U;
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_vol_target_name() == "Primary Area TV");
     LATTER_CHECK(remote_target_vol_pct() == 20);
     LATTER_CHECK(!remote_vol_muted());
@@ -1413,7 +1413,7 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_pct = 28;
     rem_st.vol_muted = true;
     rem_ctx.now_ms = 9400U;
-    v3_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_config", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 28);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
@@ -1439,9 +1439,9 @@ void test_area_light_color_slots_and_rpc() {
     rem_boot.active_slot = 0;
     rem_boot.configured_count = 1;
     rem_boot.slots_summary = "1|Apple TV|remote.apple_tv|remote|living_area|on";
-    V3ReduceContext early_ctx{};
+    ProtoReduceContext early_ctx{};
     early_ctx.now_ms = 500U;
-    const auto eff_early = v3_domain_reducer().reduce("remote_config", early_ctx);
+    const auto eff_early = proto_domain_reducer().reduce("remote_config", early_ctx);
     LATTER_CHECK(eff_early.mark_dirty_full);
     LATTER_CHECK(eff_early.schedule_disp_update);
     LATTER_CHECK(eff_early.ensure_anim_poller);
@@ -1451,7 +1451,7 @@ void test_area_light_color_slots_and_rpc() {
     home_dock_page() = 1;
     rem_boot.vol_pct = 55;
     early_ctx.now_ms = 4500U;
-    const auto eff_steady = v3_domain_reducer().reduce("remote_config", early_ctx);
+    const auto eff_steady = proto_domain_reducer().reduce("remote_config", early_ctx);
     LATTER_CHECK(home_dock_page() == 1);
     LATTER_CHECK(!eff_steady.mark_dirty_full);
     LATTER_CHECK(!eff_steady.schedule_disp_update);
@@ -1459,7 +1459,7 @@ void test_area_light_color_slots_and_rpc() {
     // On PageId::REMOTE, steady-state updates still redraw immediately even at now_ms < 3000
     rs_boot.nav.gui_page = PageId::REMOTE;
     early_ctx.now_ms = 1200U;
-    const auto eff_rem_pg = v3_domain_reducer().reduce("remote_config", early_ctx);
+    const auto eff_rem_pg = proto_domain_reducer().reduce("remote_config", early_ctx);
     LATTER_CHECK(eff_rem_pg.mark_dirty_full);
     LATTER_CHECK(eff_rem_pg.schedule_disp_update);
 
@@ -1474,7 +1474,7 @@ void test_wave5_protocol_and_optimistic_sync() {
   // 1. Cumulative ACK (acked_boot_id + acked_client_seq): per-key clearing & prefs_seq gating
   {
     reset_runtime_state();
-    reset_all_v3_rev_guards();
+    reset_all_proto_rev_guards();
     auto &p = persisted_prefs();
     auto &dp = device_prefs_state();
     p = PersistedDevicePrefs{};
@@ -1501,7 +1501,7 @@ void test_wave5_protocol_and_optimistic_sync() {
     tok[static_cast<size_t>(DevicePrefsField::WAKE_GREETING)] = "1";  // stale HA value before seq2
     tok[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)] = std::to_string(device_boot_id());
     tok[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)] = std::to_string(seq1);
-    LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(1U, 1U, tok), eff, 1200U));
+    LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(1U, 1U, tok), eff, 1200U));
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::DO_NOT_DISTURB)).empty());
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::WAKE_GREETING)).any());
     LATTER_CHECK(!p.wake_greeting);  // preserved local edit
@@ -1511,7 +1511,7 @@ void test_wave5_protocol_and_optimistic_sync() {
     tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "11";
     tok[static_cast<size_t>(DevicePrefsField::WAKE_GREETING)] = "0";
     tok[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)] = std::to_string(seq2);
-    LATTER_CHECK(parse_v3_device_prefs_payload(build_v3_packet(1U, 2U, tok), eff, 1300U));
+    LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(1U, 2U, tok), eff, 1300U));
     LATTER_CHECK(p.dirty_mask.empty());
     LATTER_CHECK(p.prefs_seq == 11U);
 
@@ -1545,7 +1545,7 @@ void test_wave5_protocol_and_optimistic_sync() {
   // 2. Direct actions: (req_id, push_seq), proactive area_id filter, cover/fan guard, stale chunk non-wipe
   {
     reset_runtime_state();
-    reset_all_v3_rev_guards();
+    reset_all_proto_rev_guards();
     auto &rs = runtime_state();
     rs.area.active_area_id = "kitchen";
     bool changed = false;
@@ -1589,24 +1589,24 @@ void test_wave5_protocol_and_optimistic_sync() {
   // 3. AreaContextState::boot_synced & HomeHubState::note_local_edit 1500ms guard
   {
     reset_runtime_state();
-    reset_all_v3_rev_guards();
+    reset_all_proto_rev_guards();
     auto &ac = area_ctx_state();
     auto &hub = home_hub_state();
     std::vector<std::string> tok(static_cast<size_t>(AreaCtxField::COUNT), "");
     tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "office";
     tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Office";
     tok[static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY)] = "climate.office|Office|office|heat|72|70|0";
-    LATTER_CHECK(parse_v3_area_ctx_payload(build_v3_packet(1U, 1U, tok), ac, hub, 1000U));
+    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(1U, 1U, tok), ac, hub, 1000U));
     LATTER_CHECK(ac.boot_synced);
     LATTER_CHECK(hub.thermostat_count == 1 && hub.thermostats[0].target_temp == 72);
 
     // Local thermostat edit + stale HA packet within 1500ms -> preserved!
     hub.thermostats[0].target_temp = 75;
     hub.note_local_edit("climate.office", 2000U);
-    LATTER_CHECK(parse_v3_area_ctx_payload(build_v3_packet(1U, 2U, tok), ac, hub, 2500U));
+    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(1U, 2U, tok), ac, hub, 2500U));
     LATTER_CHECK(hub.thermostats[0].target_temp == 75);
     // After 1500ms -> accepts HA canonical value
-    LATTER_CHECK(parse_v3_area_ctx_payload(build_v3_packet(1U, 3U, tok), ac, hub, 4000U));
+    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(1U, 3U, tok), ac, hub, 4000U));
     LATTER_CHECK(hub.thermostats[0].target_temp == 72);
   }
 
@@ -1634,7 +1634,7 @@ void test_wave5_protocol_and_optimistic_sync() {
   // 5. P1-FW9 Music optimistic holdoffs + revert on expiry + remote volume optimistic step
   {
     reset_runtime_state();
-    reset_all_v3_rev_guards();
+    reset_all_proto_rev_guards();
     auto &rs = runtime_state();
     auto &ms = media_state();
     std::vector<std::string> mt(static_cast<size_t>(MediaField::COUNT), "");
@@ -1645,13 +1645,13 @@ void test_wave5_protocol_and_optimistic_sync() {
     mt[static_cast<size_t>(MediaField::IS_LOCAL)] = "0";
     mt[static_cast<size_t>(MediaField::SHUFFLE)] = "0";
     mt[static_cast<size_t>(MediaField::VOLUME)] = "50";
-    LATTER_CHECK(parse_v3_media_payload(build_v3_packet(1U, 1U, mt), ms, 1000U));
+    LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 1U, mt), ms, 1000U));
     LATTER_CHECK(!ms.shuffle);
 
     // Optimistic toggle -> stale HA echo within 2500ms suppressed -> reverts after 2500ms if unconfirmed
     rs.music.note_opt_shuffle(ms, true, 1200U);
     LATTER_CHECK(ms.shuffle);
-    LATTER_CHECK(parse_v3_media_payload(build_v3_packet(1U, 2U, mt), ms, 2000U));
+    LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 2U, mt), ms, 2000U));
     LATTER_CHECK(ms.shuffle);
     LATTER_CHECK(rs.music.expire_optimistic_holdoffs(ms, 3800U));
     LATTER_CHECK(!ms.shuffle);
@@ -1669,16 +1669,98 @@ void test_wave5_protocol_and_optimistic_sync() {
   }
 }
 
+void test_wave6_adversarial_mjpeg_and_protocol() {
+  using namespace latter_core;
+  using namespace std::string_literals;
+
+  // 1. MjpegFrameParser recovers cleanly from truncated boundary frame without EOI
+  {
+    MjpegFrameParser parser(256U);
+    parser.set_boundary("multipart/x-mixed-replace; boundary=frame");
+    const std::string truncated_then_valid =
+        "--frame\r\nContent-Type: image/jpeg\r\n\r\n"s +
+        "\xFF\xD8\xFF\xE0\x00\x04\x11\x22"s +
+        "\r\n--frame\r\nContent-Type: image/jpeg\r\n\r\n"s +
+        "\xFF\xD8\xFF\xDA\x00\x04\x01\x02\x33\x44\xFF\xD9\r\n"s +
+        "--frame--\r\n"s;
+    std::vector<std::vector<uint8_t>> got;
+    // Feed byte-by-byte to stress boundary state transitions across splits
+    for (char ch : truncated_then_valid) {
+      const uint8_t b = static_cast<uint8_t>(ch);
+      parser.feed(&b, 1U, [&](const uint8_t *p, size_t n) { got.emplace_back(p, p + n); });
+    }
+    LATTER_CHECK(parser.frames_corrupt() == 1U);
+    LATTER_CHECK(parser.frames_parsed() == 1U);
+    LATTER_CHECK(got.size() == 1U && got[0].size() == 12U);
+    LATTER_CHECK(got[0][0] == 0xFFU && got[0][1] == 0xD8U && got[0][10] == 0xFFU && got[0][11] == 0xD9U);
+  }
+
+  // 2. MjpegFrameParser handles truncated frame before closing boundary & Content-Length: 0 / negative
+  {
+    MjpegFrameParser parser(256U);
+    parser.set_boundary("multipart/x-mixed-replace; boundary=latterframe");
+    const std::string malformed =
+        "--latterframe\r\nContent-Length: 0\r\n\r\n"s +
+        "--latterframe\r\nContent-Length: -5\r\n\r\n"s +
+        "--latterframe\r\nContent-Type: image/jpeg\r\n\r\n"s +
+        "\xFF\xD8\x11\x22\r\n--latterframe--\r\n"s +
+        "--latterframe\r\nContent-Length: 6\r\n\r\n"s +
+        "\xFF\xD8\xAA\xBB\xFF\xD9\r\n"s;
+    std::vector<size_t> sizes;
+    parser.feed(reinterpret_cast<const uint8_t *>(malformed.data()), malformed.size(),
+                [&](const uint8_t *, size_t n) { sizes.push_back(n); });
+    LATTER_CHECK(parser.frames_corrupt() == 3U);
+    LATTER_CHECK(sizes.size() == 1U && sizes[0] == 6U);
+  }
+
+  // 3. Dynamic 0..6 alarms round-trip & invalid 7-alarm rejection + doorbell reply phrase unescaping
+  {
+    reset_runtime_state();
+    reset_all_proto_rev_guards();
+    auto &p = persisted_prefs();
+    p = PersistedDevicePrefs{};
+    PrefMask chg{};
+    uint32_t eff = 0U;
+
+    // Empty "" -> 0 alarms (must not revert to defaults)
+    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::ALARMS_SUMMARY, "", chg, eff));
+    LATTER_CHECK(p.alarm_count == 0U && format_alarms_summary(p).empty());
+
+    // 6 alarms -> alarm_count == 6
+    const std::string six = "06:00|1|0;07:15|0|1;08:30|1|2;09:45|0|3;10:00|1|0;22:15|1|1";
+    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::ALARMS_SUMMARY, six, chg, eff));
+    LATTER_CHECK(p.alarm_count == 6U && format_alarms_summary(p) == six);
+
+    // 7 alarms rejected without clobbering existing 6 alarms
+    const std::string seven = six + ";23:00|1|0";
+    LATTER_CHECK(!set_pref_by_key_str(p, PrefKey::ALARMS_SUMMARY, seven, chg, eff));
+    LATTER_CHECK(p.alarm_count == 6U && format_alarms_summary(p) == six);
+
+    // Doorbell reply phrases preserve escaped delimiters via area_context[43]
+    std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
+    ac_tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "front";
+    ac_tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Front";
+    ac_tok[static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES)] =
+        std::string("One moment\\s please!") + kProtocolRecordSep + "Drop \\p leave \\\\ side";
+    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(88U, 1U, ac_tok)));
+    std::vector<std::string> phrases;
+    LATTER_CHECK(parse_broadcast_phrases(area_ctx_state().doorbell_reply_phrases, phrases) == 2);
+    LATTER_CHECK(phrases[0] == "One moment; please!");
+    LATTER_CHECK(phrases[1] == "Drop | leave \\ side");
+  }
+}
+
 }  // namespace
 
 void run_protocol_rpc_tests() {
-  test_protocol_v3_and_rpc();
-  test_v3_domain_reducer_and_timer_alarm();
+  test_protocol_v1_and_rpc();
+  test_proto_domain_reducer_and_timer_alarm();
   test_phase4_security_dnd_hit_targets_and_iso_tz();
   test_sram_psram_budget_and_http_stall_guards();
-  test_wave2_v3_wire_escaping_and_base_fold();
+  test_wave2_proto_wire_escaping_and_base_fold();
   test_area_light_color_slots_and_rpc();
   test_wave5_protocol_and_optimistic_sync();
+  test_wave6_adversarial_mjpeg_and_protocol();
 }
 
 }  // namespace latter_test

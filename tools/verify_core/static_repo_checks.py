@@ -21,7 +21,7 @@ from .common import (
 
 NOISE_KEY_BYTES: Final[int] = 32
 AGENTS_MD_MAX_BYTES: Final[int] = 12000
-MIN_CORE_REV: Final[int] = 2026112901
+MIN_CORE_REV: Final[int] = 2026121102
 MAX_MAC_SUFFIX_BASE_NAME_LEN: Final[int] = 24
 REQUIRED_PRODUCT_OPTIONS: Final[tuple[str, ...]] = (
     "Minimal Digital",
@@ -222,7 +222,7 @@ def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
         m_sec = re.search(rf"(?m)^{sec}\s*:\s*\n((?:[ \t]+.*\n?)*)", yclean)
         if m_sec and re.search(r"(?m)^\s*-\s*platform:\s*homeassistant\b", m_sec.group(1)):
             failures.append(
-                f"[DANGLING HA SENSOR] {rel} subscribes {sec} via platform: homeassistant (use Protocol v3)"
+                f"[DANGLING HA SENSOR] {rel} subscribes {sec} via platform: homeassistant (use Protocol v1)"
             )
     if rel == "modules/timers_and_fetchers.yaml" and re.search(r"#\s*if\s+!?\s*LATTER_CHIP_P4\b", yclean):
         failures.append(

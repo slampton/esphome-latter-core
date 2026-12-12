@@ -22,29 +22,29 @@ int parse_thermostats_summary_records(std::string_view raw,
   if (raw.empty()) return 0;
   std::string_view recs[kMaxThermostatZones];
   const int cap = std::min(max_items, kMaxThermostatZones);
-  const size_t n = v3_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
+  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
   int cnt = 0;
   const size_t expected_cols = has_area_col ? 7U : 6U;
   for (size_t r = 0; r < n && cnt < cap; ++r) {
     std::string_view cols[8]{};
-    const size_t got = v3_split_fields(recs[r], cols, 8U, '|');
+    const size_t got = proto_split_fields(recs[r], cols, 8U, '|');
     if (got < expected_cols || cols[0].empty()) continue;
     auto &dst = out_items[cnt++];
-    dst.entity_id = v3_unescape_subfield(cols[0]);
-    dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : v3_unescape_subfield(cols[1]);
+    dst.entity_id = proto_unescape_subfield(cols[0]);
+    dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
     const size_t off = has_area_col ? 1U : 0U;
-    dst.area_id = has_area_col ? v3_unescape_subfield(cols[2]) : std::string{};
-    dst.mode = v3_unescape_subfield(cols[2U + off]);
-    const uint32_t raw_caps = v3_parse_u32(cols[5U + off], 0U);
+    dst.area_id = has_area_col ? proto_unescape_subfield(cols[2]) : std::string{};
+    dst.mode = proto_unescape_subfield(cols[2U + off]);
+    const uint32_t raw_caps = proto_parse_u32(cols[5U + off], 0U);
     dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kClimateCapDefault;
     const bool is_celsius = (dst.caps & kClimateCapCelsius) != 0U;
     const float min_valid_t = is_celsius ? 4.0f : 35.0f;
     const float max_valid_t = is_celsius ? 45.0f : 110.0f;
-    const float th_temp = v3_parse_float(cols[3U + off], NAN);
+    const float th_temp = proto_parse_float(cols[3U + off], NAN);
     dst.target_temp = (!std::isnan(th_temp) && th_temp >= min_valid_t && th_temp <= max_valid_t)
                           ? static_cast<int>(std::round(th_temp))
                           : -1;
-    dst.current_temp = v3_parse_float(cols[4U + off], NAN);
+    dst.current_temp = proto_parse_float(cols[4U + off], NAN);
   }
   return cnt;
 }
@@ -56,28 +56,28 @@ int parse_entry_controls_records(std::string_view locks_raw,
   int cnt = 0;
   if (!locks_raw.empty()) {
     std::string_view recs[kMaxEntryLockItems];
-    const size_t n = v3_split_fields(locks_raw, recs, kMaxEntryLockItems, kProtocolRecordSep);
+    const size_t n = proto_split_fields(locks_raw, recs, kMaxEntryLockItems, kProtocolRecordSep);
     for (size_t r = 0; r < n && cnt < kMaxEntryItems; ++r) {
       std::string_view cols[5]{};
-      if (v3_split_fields(recs[r], cols, 5U, '|') < 4U || cols[0].empty()) continue;
+      if (proto_split_fields(recs[r], cols, 5U, '|') < 4U || cols[0].empty()) continue;
       auto &dst = out_items[cnt++];
-      dst.entity_id = v3_unescape_subfield(cols[0]);
-      dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : v3_unescape_subfield(cols[1]);
-      dst.area_id = v3_unescape_subfield(cols[2]);
+      dst.entity_id = proto_unescape_subfield(cols[0]);
+      dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
+      dst.area_id = proto_unescape_subfield(cols[2]);
       dst.is_lock = true;
       dst.lock_state = parse_lock_state_str(cols[3]);
     }
   }
   if (!garages_raw.empty()) {
     std::string_view recs[kMaxEntryGarageItems];
-    const size_t n = v3_split_fields(garages_raw, recs, kMaxEntryGarageItems, kProtocolRecordSep);
+    const size_t n = proto_split_fields(garages_raw, recs, kMaxEntryGarageItems, kProtocolRecordSep);
     for (size_t r = 0; r < n && cnt < kMaxEntryItems; ++r) {
       std::string_view cols[5]{};
-      if (v3_split_fields(recs[r], cols, 5U, '|') < 4U || cols[0].empty()) continue;
+      if (proto_split_fields(recs[r], cols, 5U, '|') < 4U || cols[0].empty()) continue;
       auto &dst = out_items[cnt++];
-      dst.entity_id = v3_unescape_subfield(cols[0]);
-      dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : v3_unescape_subfield(cols[1]);
-      dst.area_id = v3_unescape_subfield(cols[2]);
+      dst.entity_id = proto_unescape_subfield(cols[0]);
+      dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
+      dst.area_id = proto_unescape_subfield(cols[2]);
       dst.is_lock = false;
       dst.garage_state = parse_garage_state_str(cols[3]);
     }
@@ -90,35 +90,35 @@ int parse_vacuums_summary_records(std::string_view raw,
   for (int i = 0; i < kMaxVacuumUnits; ++i) out_items[i] = VacuumUnitItem{};
   if (raw.empty()) return 0;
   std::string_view recs[kMaxVacuumUnits];
-  const size_t n = v3_split_fields(raw, recs, kMaxVacuumUnits, kProtocolRecordSep);
+  const size_t n = proto_split_fields(raw, recs, kMaxVacuumUnits, kProtocolRecordSep);
   int cnt = 0;
   for (size_t r = 0; r < n && cnt < kMaxVacuumUnits; ++r) {
     std::string_view cols[6]{};
-    if (v3_split_fields(recs[r], cols, 6U, '|') < 5U || cols[0].empty()) continue;
+    if (proto_split_fields(recs[r], cols, 6U, '|') < 5U || cols[0].empty()) continue;
     auto &dst = out_items[cnt++];
-    dst.entity_id = v3_unescape_subfield(cols[0]);
-    dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : v3_unescape_subfield(cols[1]);
-    dst.area_id = v3_unescape_subfield(cols[2]);
+    dst.entity_id = proto_unescape_subfield(cols[0]);
+    dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
+    dst.area_id = proto_unescape_subfield(cols[2]);
     dst.state = normalize_vacuum_state_str(cols[3]);
-    const uint32_t raw_caps = v3_parse_u32(cols[4], 0U);
+    const uint32_t raw_caps = proto_parse_u32(cols[4], 0U);
     dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kVacuumCapDefault;
   }
   return cnt;
 }
 
-// Parse Protocol v3 area_context payload ("v3\x1f<epoch>\x1f<rev>\x1f...")
-bool parse_v3_area_ctx_payload(std::string_view payload,
+// Parse Protocol v1 area_context payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+bool parse_proto_area_ctx_payload(std::string_view payload,
                                AreaContextState &st,
                                HomeHubState &hub,
                                uint32_t now_ms) {
   constexpr size_t kCount = static_cast<size_t>(AreaCtxField::COUNT);
   std::string_view f[kCount]{};
-  size_t n = v3_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(AreaCtxField::HEADER_VERSION)] != "v3") return false;
-  uint32_t epoch = v3_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_EPOCH)], 0);
-  uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_REV)], 0);
+  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(AreaCtxField::HEADER_VERSION)] != "v1") return false;
+  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_EPOCH)], 0);
+  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  v3_check_field_count("area_context", payload, kCount);
+  proto_check_field_count("area_context", payload, kCount);
   st.cold_has_cameras = false;
 
   const bool hub_edit_guard =
@@ -174,10 +174,10 @@ bool parse_v3_area_ctx_payload(std::string_view payload,
   st.ble_closest_proxy = std::string(f[static_cast<size_t>(AreaCtxField::BLE_CLOSEST_PROXY)]);
   st.wallpaper_url     = std::string(f[static_cast<size_t>(AreaCtxField::WALLPAPER_URL)]);
   st.available_domains = std::string(f[static_cast<size_t>(AreaCtxField::AVAILABLE_DOMAINS)]);
-  st.area_temp         = v3_parse_float(f[static_cast<size_t>(AreaCtxField::AREA_TEMP)], NAN);
-  st.area_humidity     = v3_parse_float(f[static_cast<size_t>(AreaCtxField::AREA_HUMIDITY)], NAN);
-  st.lights_on         = v3_parse_int(f[static_cast<size_t>(AreaCtxField::LIGHTS_ON)], 0);
-  st.covers_open       = v3_parse_int(f[static_cast<size_t>(AreaCtxField::COVERS_OPEN)], 0);
+  st.area_temp         = proto_parse_float(f[static_cast<size_t>(AreaCtxField::AREA_TEMP)], NAN);
+  st.area_humidity     = proto_parse_float(f[static_cast<size_t>(AreaCtxField::AREA_HUMIDITY)], NAN);
+  st.lights_on         = proto_parse_int(f[static_cast<size_t>(AreaCtxField::LIGHTS_ON)], 0);
+  st.covers_open       = proto_parse_int(f[static_cast<size_t>(AreaCtxField::COVERS_OPEN)], 0);
   st.alarm_entity      = std::string(f[static_cast<size_t>(AreaCtxField::ALARM_ENTITY)]);
   st.alarm_state       = std::string(f[static_cast<size_t>(AreaCtxField::ALARM_STATE)]);
 
@@ -312,13 +312,13 @@ bool parse_v3_area_ctx_payload(std::string_view payload,
   st.doorbell_talk_state      = std::string(f[static_cast<size_t>(AreaCtxField::DOORBELL_TALK_STATE)]);
   st.broadcast_phrases        = std::string(f[static_cast<size_t>(AreaCtxField::BROADCAST_PHRASES)]);
   st.doorbell_reply_phrases   = std::string(f[static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES)]);
-  st.alert_id                 = v3_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_ID)], 0);
+  st.alert_id                 = proto_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_ID)], 0);
   st.alert_title              = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_TITLE)]);
   st.alert_message            = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_MESSAGE)]);
   st.alert_priority           = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_PRIORITY)]);
   st.alert_priority_level     = parse_alert_priority(st.alert_priority);
-  st.alert_duration           = v3_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_DURATION)], 10);
-  st.alert_chime              = v3_parse_bool(f[static_cast<size_t>(AreaCtxField::ALERT_CHIME)]);
+  st.alert_duration           = proto_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_DURATION)], 10);
+  st.alert_chime              = proto_parse_bool(f[static_cast<size_t>(AreaCtxField::ALERT_CHIME)]);
   st.alert_camera_url         = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_CAMERA_URL)]);
   st.alert_camera_entity      = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_CAMERA_ENTITY)]);
   st.activity_card            = std::string(f[static_cast<size_t>(AreaCtxField::ACTIVITY_CARD)]);
@@ -331,7 +331,7 @@ bool parse_v3_area_ctx_payload(std::string_view payload,
   st.screensaver_photo_url    = std::string(f[static_cast<size_t>(AreaCtxField::SCREENSAVER_PHOTO_URL)]);
   st.area_ambient_light       = std::string(f[static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT)]);
   parse_area_ambient_light(st.area_ambient_light, st.area_ambient_pct, st.area_lux_display);
-  const uint32_t raw_alarm_caps = v3_parse_u32(f[static_cast<size_t>(AreaCtxField::ALARM_CAPS)], 0U);
+  const uint32_t raw_alarm_caps = proto_parse_u32(f[static_cast<size_t>(AreaCtxField::ALARM_CAPS)], 0U);
   st.alarm_caps = st.alarm_entity.empty()
                       ? 0U
                       : ((raw_alarm_caps != 0U)
@@ -340,18 +340,18 @@ bool parse_v3_area_ctx_payload(std::string_view payload,
   return true;
 }
 
-// Parse Protocol v3 active_media payload ("v3\x1f<epoch>\x1f<rev>\x1f...")
-bool parse_v3_media_payload(std::string_view payload,
+// Parse Protocol v1 active_media payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+bool parse_proto_media_payload(std::string_view payload,
                             MediaState &st,
                             uint32_t now_ms) {
   constexpr size_t kCount = static_cast<size_t>(MediaField::COUNT);
   std::string_view f[kCount]{};
-  size_t n = v3_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(MediaField::HEADER_VERSION)] != "v3") return false;
-  uint32_t epoch = v3_parse_u32(f[static_cast<size_t>(MediaField::HEADER_EPOCH)], 0);
-  uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(MediaField::HEADER_REV)], 0);
+  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(MediaField::HEADER_VERSION)] != "v1") return false;
+  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(MediaField::HEADER_EPOCH)], 0);
+  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(MediaField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  v3_check_field_count("active_media", payload, kCount);
+  proto_check_field_count("active_media", payload, kCount);
 
   const std::string prev_spk = st.active_speaker;
   const std::string prev_title = st.title;
@@ -363,9 +363,9 @@ bool parse_v3_media_payload(std::string_view payload,
   st.title          = std::string(f[static_cast<size_t>(MediaField::TITLE)]);
   st.artist         = std::string(f[static_cast<size_t>(MediaField::ARTIST)]);
   st.album          = std::string(f[static_cast<size_t>(MediaField::ALBUM)]);
-  st.duration       = v3_parse_float(f[static_cast<size_t>(MediaField::DURATION)], 0.0f);
-  const float in_pos = v3_parse_float(f[static_cast<size_t>(MediaField::POSITION)], 0.0f);
-  float raw_vol     = v3_parse_float(f[static_cast<size_t>(MediaField::VOLUME)], NAN);
+  st.duration       = proto_parse_float(f[static_cast<size_t>(MediaField::DURATION)], 0.0f);
+  const float in_pos = proto_parse_float(f[static_cast<size_t>(MediaField::POSITION)], 0.0f);
+  float raw_vol     = proto_parse_float(f[static_cast<size_t>(MediaField::VOLUME)], NAN);
   if (!std::isnan(raw_vol)) {
     st.volume     = std::max(0.0f, std::min(1.0f, raw_vol * 0.01f));
     st.has_volume = true;
@@ -378,12 +378,12 @@ bool parse_v3_media_payload(std::string_view payload,
   st.speaker_name   = std::string(f[static_cast<size_t>(MediaField::SPEAKER_NAME)]);
   st.last_speaker   = std::string(f[static_cast<size_t>(MediaField::LAST_SPEAKER)]);
   st.local_speaker  = std::string(f[static_cast<size_t>(MediaField::LOCAL_SPEAKER)]);
-  st.is_local       = v3_parse_bool(f[static_cast<size_t>(MediaField::IS_LOCAL)]);
-  const bool in_shuffle = v3_parse_bool(f[static_cast<size_t>(MediaField::SHUFFLE)]);
+  st.is_local       = proto_parse_bool(f[static_cast<size_t>(MediaField::IS_LOCAL)]);
+  const bool in_shuffle = proto_parse_bool(f[static_cast<size_t>(MediaField::SHUFFLE)]);
   const std::string_view rep_sv = f[static_cast<size_t>(MediaField::REPEAT)];
   const uint8_t in_repeat = parse_music_repeat_mode(rep_sv);
-  const bool in_muted = v3_parse_bool(f[static_cast<size_t>(MediaField::MUTED)]);
-  const bool in_favorite = v3_parse_bool(f[static_cast<size_t>(MediaField::FAVORITE)]);
+  const bool in_muted = proto_parse_bool(f[static_cast<size_t>(MediaField::MUTED)]);
+  const bool in_favorite = proto_parse_bool(f[static_cast<size_t>(MediaField::FAVORITE)]);
 
   if (&st == &media_state()) {
     auto &m = runtime_state().music;
@@ -450,64 +450,64 @@ bool parse_v3_media_payload(std::string_view payload,
     st.favorite = in_favorite;
   }
 
-  st.queue_count    = std::max(0, v3_parse_int(f[static_cast<size_t>(MediaField::QUEUE_COUNT)], 0));
-  const uint32_t raw_mcaps = v3_parse_u32(f[static_cast<size_t>(MediaField::MEDIA_CAPS)], 0U);
+  st.queue_count    = std::max(0, proto_parse_int(f[static_cast<size_t>(MediaField::QUEUE_COUNT)], 0));
+  const uint32_t raw_mcaps = proto_parse_u32(f[static_cast<size_t>(MediaField::MEDIA_CAPS)], 0U);
   st.media_caps     = (raw_mcaps != 0U)
                           ? static_cast<uint16_t>(raw_mcaps & 0xFFFFU)
                           : (st.active_speaker.empty() ? 0U : kMediaCapDefault);
-  st.is_default_speaker = v3_parse_bool(f[static_cast<size_t>(MediaField::IS_DEFAULT_SPEAKER)]);
+  st.is_default_speaker = proto_parse_bool(f[static_cast<size_t>(MediaField::IS_DEFAULT_SPEAKER)]);
   return true;
 }
 
-// Parse Protocol v3 remote_config payload ("v3\x1f<epoch>\x1f<rev>\x1f<active_slot>\x1f<count>\x1f<slots_summary>")
-bool parse_v3_remote_payload(std::string_view payload, RemoteState &st) {
+// Parse Protocol v1 remote_config payload ("v1\x1f<epoch>\x1f<rev>\x1f<active_slot>\x1f<count>\x1f<slots_summary>")
+bool parse_proto_remote_payload(std::string_view payload, RemoteState &st) {
   constexpr size_t kCount = static_cast<size_t>(RemoteField::COUNT);
   std::string_view f[kCount]{};
-  size_t n = v3_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(RemoteField::HEADER_VERSION)] != "v3") return false;
-  uint32_t epoch = v3_parse_u32(f[static_cast<size_t>(RemoteField::HEADER_EPOCH)], 0);
-  uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(RemoteField::HEADER_REV)], 0);
+  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(RemoteField::HEADER_VERSION)] != "v1") return false;
+  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(RemoteField::HEADER_EPOCH)], 0);
+  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(RemoteField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  v3_check_field_count("remote_config", payload, kCount);
+  proto_check_field_count("remote_config", payload, kCount);
   st.cold_has_remote = false;
 
-  int slot_1based     = v3_parse_int(f[static_cast<size_t>(RemoteField::ACTIVE_SLOT)], 1);
+  int slot_1based     = proto_parse_int(f[static_cast<size_t>(RemoteField::ACTIVE_SLOT)], 1);
   st.active_slot      = (slot_1based > 0) ? (slot_1based - 1) : 0;
-  st.configured_count = v3_parse_int(f[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)], 0);
+  st.configured_count = proto_parse_int(f[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)], 0);
   st.slots_summary    = std::string(f[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)]);
   st.vol_target_name  = std::string(f[static_cast<size_t>(RemoteField::VOL_TARGET_NAME)]);
-  const int raw_vol_pct = v3_parse_int(f[static_cast<size_t>(RemoteField::VOL_PCT)], -1);
+  const int raw_vol_pct = proto_parse_int(f[static_cast<size_t>(RemoteField::VOL_PCT)], -1);
   st.vol_pct          = (raw_vol_pct >= 0) ? std::clamp(raw_vol_pct, 0, 100) : -1;
-  st.vol_muted        = v3_parse_bool(f[static_cast<size_t>(RemoteField::VOL_MUTED)]);
-  const uint32_t raw_vcaps = v3_parse_u32(f[static_cast<size_t>(RemoteField::VOL_CAPS)], 0U);
+  st.vol_muted        = proto_parse_bool(f[static_cast<size_t>(RemoteField::VOL_MUTED)]);
+  const uint32_t raw_vcaps = proto_parse_u32(f[static_cast<size_t>(RemoteField::VOL_CAPS)], 0U);
   st.vol_caps         = static_cast<uint16_t>(raw_vcaps & 0xFFFFU);
-  const uint32_t raw_rcaps = v3_parse_u32(f[static_cast<size_t>(RemoteField::REMOTE_CAPS)], 0U);
+  const uint32_t raw_rcaps = proto_parse_u32(f[static_cast<size_t>(RemoteField::REMOTE_CAPS)], 0U);
   st.remote_caps      = static_cast<uint16_t>(raw_rcaps & 0xFFFFU);
   return true;
 }
 
-// Parse Protocol v3 weather payload ("v3\x1f<epoch>\x1f<rev>\x1f...")
-bool parse_v3_weather_payload(std::string_view payload, WeatherState &st) {
+// Parse Protocol v1 weather payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+bool parse_proto_weather_payload(std::string_view payload, WeatherState &st) {
   constexpr size_t kCount = static_cast<size_t>(WeatherField::COUNT);
   std::string_view f[kCount]{};
-  size_t n = v3_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(WeatherField::HEADER_VERSION)] != "v3") return false;
-  uint32_t epoch = v3_parse_u32(f[static_cast<size_t>(WeatherField::HEADER_EPOCH)], 0);
-  uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(WeatherField::HEADER_REV)], 0);
+  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(WeatherField::HEADER_VERSION)] != "v1") return false;
+  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(WeatherField::HEADER_EPOCH)], 0);
+  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(WeatherField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  v3_check_field_count("weather_forecast", payload, kCount);
+  proto_check_field_count("weather_forecast", payload, kCount);
 
   st.condition        = std::string(f[static_cast<size_t>(WeatherField::CONDITION)]);
-  st.temperature      = v3_parse_float(f[static_cast<size_t>(WeatherField::TEMPERATURE)], NAN);
-  st.humidity         = v3_parse_float(f[static_cast<size_t>(WeatherField::HUMIDITY)], NAN);
-  st.wind_speed       = v3_parse_float(f[static_cast<size_t>(WeatherField::WIND_SPEED)], NAN);
-  st.wind_bearing     = v3_parse_float(f[static_cast<size_t>(WeatherField::WIND_BEARING)], NAN);
-  st.high             = v3_parse_float(f[static_cast<size_t>(WeatherField::HIGH)], NAN);
-  st.low              = v3_parse_float(f[static_cast<size_t>(WeatherField::LOW)], NAN);
+  st.temperature      = proto_parse_float(f[static_cast<size_t>(WeatherField::TEMPERATURE)], NAN);
+  st.humidity         = proto_parse_float(f[static_cast<size_t>(WeatherField::HUMIDITY)], NAN);
+  st.wind_speed       = proto_parse_float(f[static_cast<size_t>(WeatherField::WIND_SPEED)], NAN);
+  st.wind_bearing     = proto_parse_float(f[static_cast<size_t>(WeatherField::WIND_BEARING)], NAN);
+  st.high             = proto_parse_float(f[static_cast<size_t>(WeatherField::HIGH)], NAN);
+  st.low              = proto_parse_float(f[static_cast<size_t>(WeatherField::LOW)], NAN);
   st.forecast_5d      = std::string(f[static_cast<size_t>(WeatherField::FORECAST_5D)]);
   st.sun_state        = std::string(f[static_cast<size_t>(WeatherField::SUN_STATE)]);
-  st.sun_elevation    = v3_parse_float(f[static_cast<size_t>(WeatherField::SUN_ELEVATION)], NAN);
-  st.sun_azimuth      = v3_parse_float(f[static_cast<size_t>(WeatherField::SUN_AZIMUTH)], NAN);
+  st.sun_elevation    = proto_parse_float(f[static_cast<size_t>(WeatherField::SUN_ELEVATION)], NAN);
+  st.sun_azimuth      = proto_parse_float(f[static_cast<size_t>(WeatherField::SUN_AZIMUTH)], NAN);
   st.sun_next_rising  = std::string(f[static_cast<size_t>(WeatherField::SUN_NEXT_RISING)]);
   st.sun_next_setting = std::string(f[static_cast<size_t>(WeatherField::SUN_NEXT_SETTING)]);
   st.moon_phase       = std::string(f[static_cast<size_t>(WeatherField::MOON_PHASE)]);
@@ -515,20 +515,20 @@ bool parse_v3_weather_payload(std::string_view payload, WeatherState &st) {
   return true;
 }
 
-// Parse Protocol v3 calendar payload
-// ("v3\x1f<epoch>\x1f<rev>\x1f<summary>\x1f<count>\x1f<calendars_meta>\x1f<locations_catalog>")
-bool parse_v3_calendar_payload(std::string_view payload, CalendarState &st) {
+// Parse Protocol v1 calendar payload
+// ("v1\x1f<epoch>\x1f<rev>\x1f<summary>\x1f<count>\x1f<calendars_meta>\x1f<locations_catalog>")
+bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st) {
   constexpr size_t kCount = static_cast<size_t>(CalendarField::COUNT);
   std::string_view f[kCount]{};
-  size_t n = v3_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(CalendarField::HEADER_VERSION)] != "v3") return false;
-  uint32_t epoch = v3_parse_u32(f[static_cast<size_t>(CalendarField::HEADER_EPOCH)], 0);
-  uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(CalendarField::HEADER_REV)], 0);
+  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(CalendarField::HEADER_VERSION)] != "v1") return false;
+  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(CalendarField::HEADER_EPOCH)], 0);
+  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(CalendarField::HEADER_REV)], 0);
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  v3_check_field_count("calendar_agenda", payload, kCount);
+  proto_check_field_count("calendar_agenda", payload, kCount);
 
   st.summary           = std::string(f[static_cast<size_t>(CalendarField::SUMMARY)]);
-  st.count             = v3_parse_int(f[static_cast<size_t>(CalendarField::EVENT_COUNT)], 0);
+  st.count             = proto_parse_int(f[static_cast<size_t>(CalendarField::EVENT_COUNT)], 0);
   st.calendars_meta    = std::string(f[static_cast<size_t>(CalendarField::CALENDARS_META)]);
   st.locations_catalog = std::string(f[static_cast<size_t>(CalendarField::LOCATIONS_CATALOG)]);
   return true;
@@ -571,7 +571,7 @@ void parse_pinned_page_titles_blob(std::string_view blob, std::vector<PinnedPage
       int pg_idx = -1;
       if (parse_strict_nonneg_int(rec.substr(0U, bar), pg_idx) &&
           pg_idx >= 0 && pg_idx < kTileGridMaxLogicalPages) {
-        const std::string unescaped = v3_unescape_subfield(rec.substr(bar + 1U));
+        const std::string unescaped = proto_unescape_subfield(rec.substr(bar + 1U));
         const std::string_view trimmed = trim_ascii_ws(unescaped);
         if (!trimmed.empty()) {
           std::string clamped = clamp_utf8_prefix(trimmed, 24U);
@@ -599,7 +599,7 @@ void parse_pinned_page_titles_blob(std::string_view blob, std::vector<PinnedPage
 bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
   if (rec.empty()) return false;
   std::string_view cols[15]{};
-  const size_t n = v3_split_fields(rec, cols, 15, '|');
+  const size_t n = proto_split_fields(rec, cols, 15, '|');
   if (n != 14U) return false;
   out_item = ShortcutItem{};
   const std::string_view kind_sv = cols[0];
@@ -653,15 +653,15 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     if (target_sv == "app:settings") {
       out_item.route_id = RouteId::SETTINGS_ROOT;
       out_item.target = "app:settings";
-      out_item.label = label_sv.empty() ? "Settings" : v3_unescape_subfield(label_sv);
+      out_item.label = label_sv.empty() ? "Settings" : proto_unescape_subfield(label_sv);
     } else {
       const auto *spec = find_shortcut_route(target_sv);
       if (spec == nullptr) return false;
       out_item.route_id = spec->id;
       out_item.target = spec->token;
-      out_item.label = label_sv.empty() ? std::string(spec->label) : v3_unescape_subfield(label_sv);
+      out_item.label = label_sv.empty() ? std::string(spec->label) : proto_unescape_subfield(label_sv);
     }
-    out_item.icon = v3_unescape_subfield(icon_sv);
+    out_item.icon = proto_unescape_subfield(icon_sv);
     out_item.confirm = false;
     out_item.state = -1;
     out_item.badge_style = parsed_badge;
@@ -680,12 +680,12 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     }
     out_item.kind = ShortcutKind::ENTITY;
     out_item.route_id = RouteId::NONE;
-    out_item.target = v3_unescape_subfield(target_sv);
-    out_item.action = v3_unescape_subfield(action_sv);
-    out_item.label = label_sv.empty() ? out_item.target : v3_unescape_subfield(label_sv);
-    out_item.icon = v3_unescape_subfield(icon_sv);
-    out_item.confirm = v3_parse_bool(confirm_sv);
-    const int parsed_state = v3_parse_int(state_sv, -1);
+    out_item.target = proto_unescape_subfield(target_sv);
+    out_item.action = proto_unescape_subfield(action_sv);
+    out_item.label = label_sv.empty() ? out_item.target : proto_unescape_subfield(label_sv);
+    out_item.icon = proto_unescape_subfield(icon_sv);
+    out_item.confirm = proto_parse_bool(confirm_sv);
+    const int parsed_state = proto_parse_int(state_sv, -1);
     out_item.state = static_cast<int8_t>(std::clamp(parsed_state, -1, 2));
     out_item.badge_style = parsed_badge;
     out_item.accent = parsed_accent;
@@ -722,29 +722,29 @@ void append_shortcut_records_blob(std::string_view blob,
   }
 }
 
-// Parse Protocol v3 shortcuts payload ("v3\x1f<epoch>\x1f<rev>\x1f<chunk_index>\x1f<chunk_count>\x1f<dock_items>\x1f<pinned_total>\x1f<pinned_items>")
+// Parse Protocol v1 shortcuts payload ("v1\x1f<epoch>\x1f<rev>\x1f<chunk_index>\x1f<chunk_count>\x1f<dock_items>\x1f<pinned_total>\x1f<pinned_items>")
 // Returns true ONLY when the final chunk of a newer snapshot commits atomically.
-bool parse_v3_shortcuts_payload(std::string_view payload, ShortcutsState &st) {
+bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st) {
   constexpr size_t kCount = static_cast<size_t>(ShortcutsField::COUNT);
   std::string_view f[kCount]{};
-  const size_t n = v3_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(ShortcutsField::HEADER_VERSION)] != "v3") {
+  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(ShortcutsField::HEADER_VERSION)] != "v1") {
     return false;
   }
-  const uint32_t epoch = v3_parse_u32(f[static_cast<size_t>(ShortcutsField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = v3_parse_u32(f[static_cast<size_t>(ShortcutsField::HEADER_REV)], 0);
+  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(ShortcutsField::HEADER_EPOCH)], 0);
+  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(ShortcutsField::HEADER_REV)], 0);
   if (epoch == 0 || rev == 0) return false;
   if (epoch == st.epoch && rev <= st.rev) return false;
-  v3_check_field_count("shortcuts", payload, kCount);
+  proto_check_field_count("shortcuts", payload, kCount);
 
-  const int raw_chunk_idx = v3_parse_int(f[static_cast<size_t>(ShortcutsField::CHUNK_INDEX)], -1);
-  const int raw_chunk_cnt = v3_parse_int(f[static_cast<size_t>(ShortcutsField::CHUNK_COUNT)], 0);
+  const int raw_chunk_idx = proto_parse_int(f[static_cast<size_t>(ShortcutsField::CHUNK_INDEX)], -1);
+  const int raw_chunk_cnt = proto_parse_int(f[static_cast<size_t>(ShortcutsField::CHUNK_COUNT)], 0);
   if (raw_chunk_idx < 0 || raw_chunk_cnt <= 0 || raw_chunk_idx >= raw_chunk_cnt || raw_chunk_cnt > 32) {
     return false;
   }
   const uint16_t chunk_idx = static_cast<uint16_t>(raw_chunk_idx);
   const uint16_t chunk_cnt = static_cast<uint16_t>(raw_chunk_cnt);
-  const int raw_pinned_total = std::max(0, v3_parse_int(f[static_cast<size_t>(ShortcutsField::PINNED_TOTAL)], 0));
+  const int raw_pinned_total = std::max(0, proto_parse_int(f[static_cast<size_t>(ShortcutsField::PINNED_TOTAL)], 0));
   const uint16_t pinned_total = static_cast<uint16_t>(
       std::min<size_t>(static_cast<size_t>(raw_pinned_total), ShortcutsState::kMaxPinnedItems));
 
