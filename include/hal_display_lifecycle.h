@@ -164,6 +164,7 @@ struct DisplayLifecycleController {
   bool anim_suppressed{false};
   bool disp_poller_running{true};
   bool hibernate_prepared{false};
+  bool manual_screensaver{false};
   uint32_t last_wake_ms{0U};
   uint32_t last_touch_ms{0U};
   uint32_t idle_anchor_ms{1U};
@@ -208,7 +209,7 @@ struct DisplayLifecycleController {
                       bool &wake_greeting_pending) noexcept;
 
   void on_enter_screensaver(uint32_t now_ms, int &nav_power_state, uint32_t &sleep_start_time,
-                            uint32_t &standby_entered_ms) noexcept;
+                            uint32_t &standby_entered_ms, bool manual = false) noexcept;
 
   void on_enter_standby_off(uint32_t now_ms, int &nav_power_state, uint32_t &sleep_start_time,
                             uint32_t &standby_entered_ms) noexcept;

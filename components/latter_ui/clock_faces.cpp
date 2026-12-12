@@ -924,15 +924,19 @@ LATTER_CF_NOINLINE void render_face_nixie_glow(Rgb565Surface &it, const UiFrameC
   bool six_tube = false;
   render_nixie_clock_bank(it, ctx, mode, ox, oy, top_y0, bot_y1, six_tube);
 
-  // Date above exhaust pips & AM/PM + complications below floating sockets in warm amber-copper
+  // Date above exhaust pips & AM/PM + complications below straight cutoff line in warm amber-copper
   char date_buf[32];
   ctx.now.strftime(date_buf, sizeof(date_buf), "%a, %b %d");
-  const int hdr_y = std::max(dp_px(24), top_y0 - dp_px(22));
+  const int date_gap = LATTER_ROUND_DISPLAY ? dp_px(16) : dp_px(24);
+  const int min_hdr_y = LATTER_ROUND_DISPLAY
+                            ? std::max(dp_px(36), kAutoFonts.date / 2 + dp_px(24))
+                            : std::max(dp_px(28), kAutoFonts.date / 2 + dp_px(18));
+  const int hdr_y = std::max(min_hdr_y, top_y0 - (kAutoFonts.date / 2) - date_gap);
   fast_print(it, cx, hdr_y, ctx.font_date, UiColor(232, 162, 92), UiTextAlign::CENTER, date_buf);
 
   const bool show_live_sec = prefs.show_clock_seconds && (mode == ClockRenderMode::ActiveApp);
   const bool both_comp = comp.has_weather && comp.has_alarm;
-  int bot_y = bot_y1 + dp_px(20);
+  int bot_y = bot_y1 + (kAutoFonts.small / 2) + dp_px(18);
   if (six_tube) {
     if (!prefs.is_24h_format) {
       const char *ap_str = (ctx.now.hour >= 12) ? "PM" : "AM";
@@ -1215,7 +1219,7 @@ bool clock_face_needs_live_anim(uint8_t face_idx,
       const std::string_view sim_opt(effective_weather_sim_cstr(device_prefs_state(), rs, now_ms));
       const auto &ws = weather_state();
       const bool has_motion = evaluate_sky_has_motion(sim_opt, ws.condition, ws.sun_state, now_ms);
-      return weather_sky_motion_stepping(motion_power, now_ms, latest_in, has_motion);
+      return weather_sky_motion_stepping(motion_power || in_screensaver, now_ms, latest_in, has_motion);
     }
     case ClockFaceStyle::NixieGlow:
       return is_nixie_animating(now_ms);

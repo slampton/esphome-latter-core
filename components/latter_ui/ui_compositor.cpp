@@ -1089,6 +1089,16 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
       rs.music.takeover != MusicTakeover::NONE) {
     s_last_music_audio_vol_pct = -1;
   }
+  if (rs.nav.display_power_state == 1 && !ctx.prefs().bedtime_active && ctx.prefs().show_clock_seconds) {
+    const std::string_view eff_ss_style = effective_screensaver_style_cstr(ctx.prefs(), rs, ctx.now_ms);
+    if (eff_ss_style == "Clock Face") {
+      const uint8_t ss_face = effective_screensaver_clock_face(ctx.prefs(), rs, ctx.now_ms);
+      if (ss_face == static_cast<uint8_t>(ClockFaceStyle::HybridRing) ||
+          ss_face == static_cast<uint8_t>(ClockFaceStyle::Chronograph)) {
+        return true;
+      }
+    }
+  }
   if (rs.nav.gui_page == PageId::CLOCK) return ctx.prefs().show_clock_seconds;
   if (rs.nav.gui_page == PageId::TIME) {
     if (rs.nav.time_subpage == TimeSubpage::CLOCK) return true;
@@ -1783,7 +1793,7 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.time_anim_active =
       (rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running);
   const uint32_t latest_in_20ms =
-      std::max(touch_gesture().last_touch_ms, ui_focus_last_ms());
+      std::max({touch_gesture().last_touch_ms, ui_focus_last_ms(), last_screen_wake_ms()});
   const uint8_t cur_clock_face_20 = effective_clock_face(prefs, rs, now_ms);
   in.clock_smooth_sweep =
       (rs.nav.gui_page == PageId::CLOCK) &&
@@ -1991,7 +2001,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
         (rs.nav.gui_page == PageId::TIME) &&
         (rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running);
     const uint32_t latest_in_clock =
-        std::max(touch_gesture().last_touch_ms, ui_focus_last_ms());
+        std::max({touch_gesture().last_touch_ms, ui_focus_last_ms(), last_screen_wake_ms()});
     const uint8_t cur_clock_face_250 = effective_clock_face(prefs, rs, now_ms);
     in.clock_sweep_due =
         (rs.nav.gui_page == PageId::CLOCK) &&
@@ -2159,8 +2169,8 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       (!std::isnan(ws_cad.temperature) && !ws_cad.condition.empty() &&
        !ws_cad.sun_state.empty() && ws_cad.sun_state != "unknown" &&
        ws_cad.sun_state != "unavailable");
-  const uint32_t latest_input_ms = std::max(
-      touch_gesture().last_touch_ms, ui_focus_last_ms());
+  const uint32_t latest_input_ms = std::max({
+      touch_gesture().last_touch_ms, ui_focus_last_ms(), last_screen_wake_ms()});
   const bool motion_power_gui = rs.hw_usb_connected || rs.showcase.is_active(ctx.now_ms);
   out.on_home_main =
       (rs.nav.gui_page == PageId::HOME &&

@@ -735,7 +735,7 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
       }
     } else {
       display_lifecycle().on_enter_screensaver(
-          now_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
+          now_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, true);
       eff.enter_screensaver = true;
     }
     if (is_photo && !area_ctx_state().screensaver_photo_url.empty()) {

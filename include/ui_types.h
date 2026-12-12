@@ -309,14 +309,13 @@ inline void format_time_hhmm(int hour, int minute, bool is_24h, char *out_buf,
   }
 }
 
-inline bool clock_smooth_sweep_active(bool usb_connected, uint32_t now_ms,
-                                      uint32_t latest_input_ms, uint8_t clock_face,
+inline bool clock_smooth_sweep_active(bool /*usb_connected*/, uint32_t /*now_ms*/,
+                                      uint32_t /*latest_input_ms*/, uint8_t clock_face,
                                       bool show_seconds = true) noexcept {
   // Continuous sweep applies to horological faces with sweeping seconds: Hybrid Ring (2) & Chronograph (3).
+  // Frame cadence is power-aware upstream (ambient_step_ready in ActiveApp; screensaver_frame_gap_for in Screensaver).
   const bool has_sweep_hand = (clock_face == 2U || clock_face == 3U);
-  if (!show_seconds || !has_sweep_hand) return false;
-  if (usb_connected || LATTER_IS_STATIONARY || !LATTER_HAS_BATTERY) return true;
-  return (latest_input_ms != 0U) && ((now_ms - latest_input_ms) < 15000U);
+  return show_seconds && has_sweep_hand;
 }
 
 inline float smooth_second_with_frac(int sec, uint32_t now_ms, bool smooth_active) noexcept {

@@ -410,7 +410,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     case PrefKey::START_SCREEN:
       return apply_enum(p.start_screen, kPrefOptsStartScreen, kPrefEffectNavPolicy);
     case PrefKey::CLOCK_FACE:
-      return apply_enum(p.clock_face, kPrefOptsClockFace, 0);
+      return apply_enum(p.clock_face, kPrefOptsClockFace, kPrefEffectPowerPolicy);
     case PrefKey::TIME_FORMAT:
       return apply_enum(p.time_format, kPrefOptsTimeFormat, 0);
     case PrefKey::WEATHER_BACKGROUND:
@@ -618,7 +618,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     case PrefKey::CAMERA_HUD_TIMEOUT:
       return apply_enum(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefEffectRedraw);
     case PrefKey::SHOW_CLOCK_SECONDS:
-      return apply_bool(p.show_clock_seconds, kPrefEffectRedraw);
+      return apply_bool(p.show_clock_seconds, kPrefEffectPowerPolicy | kPrefEffectRedraw);
     case PrefKey::SCREENSAVER_CLOCK_FACE:
       return apply_enum(p.screensaver_clock_face, kPrefOptsScreensaverClockFace, kPrefEffectScreensaverChange);
     case PrefKey::CLOCK_SHOW_WEATHER:

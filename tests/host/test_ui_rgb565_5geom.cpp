@@ -4147,18 +4147,24 @@ void test_nixie_physical_clock_d118_9geom() {
   LATTER_CHECK(!ly_min.six_tube && ly_min.tube_count == 4 && ly_min.colon_count == 1);
 
   auto check_layout_bounds = [](const NixieClockLayout &ly) {
-    LATTER_CHECK(ly.top_y0 >= 0 && ly.bot_y1 <= SCREEN_H);
+    LATTER_CHECK(ly.top_y0 >= 0 && ly.bot_y1 + 2 < SCREEN_H);
+    const int date_gap = LATTER_ROUND_DISPLAY ? dp_px(16) : dp_px(24);
+    const int min_hdr_y = LATTER_ROUND_DISPLAY
+                              ? std::max(dp_px(36), kAutoFonts.date / 2 + dp_px(24))
+                              : std::max(dp_px(28), kAutoFonts.date / 2 + dp_px(18));
+    const int hdr_y = std::max(min_hdr_y, ly.top_y0 - (kAutoFonts.date / 2) - date_gap);
+    LATTER_CHECK(ly.top_y0 - (hdr_y + kAutoFonts.date / 2) >= dp_px(12));
     for (int i = 0; i < ly.tube_count; ++i) {
       const auto &tr = ly.tubes[i];
       LATTER_CHECK(tr.x0 >= 0 && tr.x0 + tr.w <= SCREEN_W);
-      LATTER_CHECK(tr.y0 - tr.pip_h >= 0 && tr.y0 + tr.h + tr.sock_h <= SCREEN_H);
+      LATTER_CHECK(tr.y0 - tr.pip_h >= 0 && tr.y0 + tr.h <= SCREEN_H);
       if (i > 0) {
         LATTER_CHECK(tr.x0 > ly.tubes[i - 1].x0 + ly.tubes[i - 1].w);
       }
       if (LATTER_ROUND_DISPLAY) {
         const int r_top = (tr.w * 44) / 100;
         const int y_sh = tr.y0 + r_top;
-        const int y_sb = tr.y0 + tr.h + tr.sock_h - 1;
+        const int y_sb = tr.y0 + tr.h - 1;
         LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sh, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
         LATTER_CHECK(is_inside_bezel_for(tr.x0 + tr.w - 1, y_sh, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
         LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sb, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
@@ -4204,6 +4210,26 @@ void test_nixie_physical_clock_d118_9geom() {
     LATTER_CHECK(!is_nixie_animating(fix.ctx.now_ms));
     LATTER_CHECK(!clock_face_needs_live_anim(static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
                                              prefs, rs, fix.ctx.now_ms, false));
+  }
+  // Clean straight horizontal cutoff: pure #000000 immediately below the 2 px deck line when complications are off
+  {
+    const bool prev_wx = prefs.clock_show_weather;
+    const bool prev_al = prefs.clock_show_alarm;
+    prefs.clock_show_weather = false;
+    prefs.clock_show_alarm = false;
+    prefs.show_clock_seconds = false;
+    reset_nixie_anim_state();
+    fix.fill(0U);
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                      ClockRenderMode::ActiveApp);
+    for (int y = ly_min.bot_y1 + 2; y < SCREEN_H; ++y) {
+      const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+      for (int x = 0; x < SCREEN_W; ++x) {
+        LATTER_CHECK(fix.pixels[row + static_cast<size_t>(x)] == 0U);
+      }
+    }
+    prefs.clock_show_weather = prev_wx;
+    prefs.clock_show_alarm = prev_al;
   }
   verify_scissor_band_isolation(fix, PageId::CLOCK, 110, 249);
 

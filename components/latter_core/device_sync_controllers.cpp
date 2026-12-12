@@ -174,7 +174,10 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
   }
   if (eff & kPrefEffectScreensaverChange) {
     if (rs.nav.display_power_state == 1 && !p.bedtime_active) {
-      if (!screensaver_allowed_for_power(
+      const bool keep_manual_preview =
+          display_lifecycle().manual_screensaver && (p.screensaver_mode != 2U);
+      if (!keep_manual_preview &&
+          !screensaver_allowed_for_power(
               p.screensaver_mode, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected)) {
 #if LATTER_IS_STATIONARY
         plan.wake_to_active = true;

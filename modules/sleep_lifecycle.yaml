@@ -103,7 +103,8 @@ script:
               id(release_screensaver_photo_art).execute();
             }
             latter_core::display_lifecycle().on_enter_screensaver(
-                now_ss_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
+                now_ss_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms,
+                manual || sc_ss_override);
             latter_core::sync_display_poller(&id(disp1), true);
             latter_ui::record_ambient_frame_ms(now_ss_ms);
             id(apply_power_policy).execute();

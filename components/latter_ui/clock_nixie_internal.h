@@ -16,7 +16,6 @@ struct NixieTubeRect {
   int w{0};
   int h{0};
   int pip_h{0};
-  int sock_h{0};
   bool is_sec{false};
 };
 
@@ -26,7 +25,6 @@ struct NixieColonRect {
   int w{0};
   int h{0};
   int pip_h{0};
-  int sock_h{0};
 };
 
 struct NixieClockLayout {

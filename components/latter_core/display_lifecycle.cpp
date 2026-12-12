@@ -26,9 +26,11 @@ void DisplayLifecycleController::on_boot_active(uint32_t now_ms, int &nav_power_
                                                 uint32_t &sleep_start_time,
                                                 uint32_t &standby_entered_ms) noexcept {
   hibernate_prepared = false;
+  manual_screensaver = false;
   screen_off_standby = false;
   poller_held = false;
   anim_suppressed = false;
+  manual_screensaver = false;
   state = DisplayPowerState::Active;
   last_wake_ms = (now_ms != 0U) ? now_ms : 1U;
   sleep_start_time = 0U;
@@ -65,6 +67,7 @@ void DisplayLifecycleController::on_wake_active(uint32_t now_ms, int &nav_power_
   resolve_standby_wake_greeting(
       now_ms, sleep_start_time, standby_entered_ms, wake_greeting_enabled, wake_greeting_pending);
   hibernate_prepared = false;
+  manual_screensaver = false;
   screen_off_standby = false;
   anim_suppressed = false;
   poller_held = false;
@@ -77,10 +80,12 @@ void DisplayLifecycleController::on_wake_active(uint32_t now_ms, int &nav_power_
 
 void DisplayLifecycleController::on_enter_screensaver(uint32_t now_ms, int &nav_power_state,
                                                       uint32_t &sleep_start_time,
-                                                      uint32_t &standby_entered_ms) noexcept {
+                                                      uint32_t &standby_entered_ms,
+                                                      bool manual) noexcept {
   disarm_idle();
   screen_off_standby = false;
   anim_suppressed = false;
+  manual_screensaver = manual;
   state = DisplayPowerState::Screensaver;
   nav_power_state = 1;
   sleep_start_time = 0U;
@@ -95,6 +100,7 @@ void DisplayLifecycleController::on_enter_standby_off(uint32_t now_ms, int &nav_
   disarm_idle();
   screen_off_standby = true;
   anim_suppressed = false;
+  manual_screensaver = false;
   state = DisplayPowerState::OffStandby;
   nav_power_state = 2;
   const uint32_t ts = (now_ms != 0U) ? now_ms : 1U;
@@ -109,6 +115,7 @@ void DisplayLifecycleController::on_prepare_hibernate(int &nav_power_state,
   disarm_idle();
   screen_off_standby = false;
   anim_suppressed = false;
+  manual_screensaver = false;
   hibernate_prepared = true;
   state = DisplayPowerState::Hibernating;
   sleep_start_time = 0U;
@@ -121,6 +128,7 @@ void DisplayLifecycleController::on_ota_begin(int &nav_power_state,
   screen_off_standby = false;
   poller_held = true;
   anim_suppressed = false;
+  manual_screensaver = false;
   state = DisplayPowerState::Ota;
   sleep_start_time = 0U;
   nav_power_state = 0;
@@ -132,6 +140,7 @@ void DisplayLifecycleController::on_ota_end(uint32_t now_ms, int &nav_power_stat
   sleep_start_time = 0U;
   poller_held = false;
   anim_suppressed = false;
+  manual_screensaver = false;
   state = DisplayPowerState::Active;
   note_activity(now_ms);
 }

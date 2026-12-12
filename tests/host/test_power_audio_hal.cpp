@@ -2749,6 +2749,115 @@ void test_wave6_video_fetchers_and_intercom() {
   }
 }
 
+void test_manual_screensaver_preview_and_battery_clock_sweep() {
+  using namespace latter_core;
+  using namespace latter_ui;
+
+  reset_runtime_state();
+  persisted_prefs() = PersistedDevicePrefs{};
+  display_lifecycle().reset();
+
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  prefs.screensaver_mode = 0U;         // "Docked Only"
+  prefs.screensaver_style = 0U;        // "Clock Face"
+  prefs.screensaver_clock_face = 0U;   // "Match Clock Face"
+  prefs.bedtime_active = false;
+  prefs.show_clock_seconds = true;
+  rs.hw_usb_connected = false;
+
+  // 1. Manual screensaver preview stays active on battery when switching screensaver style or clock face
+  display_lifecycle().on_enter_screensaver(
+      10000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, true);
+  LATTER_CHECK(rs.nav.display_power_state == 1);
+  LATTER_CHECK(display_lifecycle().manual_screensaver);
+
+  {
+    PrefMask chg{};
+    uint32_t eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Digital Rain", chg, eff));
+    device_prefs_state().last_effects = eff;
+    const auto plan = evaluate_device_prefs_effects(11000U, 1000U, true);
+    LATTER_CHECK(!plan.turn_screen_off && !plan.wake_to_active);
+    LATTER_CHECK(plan.apply_power_policy && plan.mark_dirty_full && plan.schedule_disp);
+  }
+  {
+    PrefMask chg{};
+    uint32_t eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Clock Face", chg, eff));
+    device_prefs_state().last_effects = eff;
+    const auto plan1 = evaluate_device_prefs_effects(11500U, 1000U, true);
+    LATTER_CHECK(!plan1.turn_screen_off && !plan1.wake_to_active && plan1.schedule_disp);
+
+    chg = PrefMask{};
+    eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_CLOCK_FACE, "Hybrid Ring", chg, eff));
+    device_prefs_state().last_effects = eff;
+    const auto plan2 = evaluate_device_prefs_effects(12000U, 1000U, true);
+    LATTER_CHECK(!plan2.turn_screen_off && !plan2.wake_to_active && plan2.apply_power_policy && plan2.schedule_disp);
+  }
+
+  // 2. Explicitly setting screensaver_mode to "Never" exits preview cleanly on all boards
+  {
+    PrefMask chg{};
+    uint32_t eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_MODE, "Never", chg, eff));
+    device_prefs_state().last_effects = eff;
+    const auto plan = evaluate_device_prefs_effects(13000U, 1000U, true);
+#if LATTER_IS_STATIONARY
+    LATTER_CHECK(plan.wake_to_active);
+#else
+    LATTER_CHECK(plan.turn_screen_off);
+#endif
+  }
+
+  // 3. Non-manual Idle screensaver on battery still honors screensaver_allowed_for_power
+  prefs.screensaver_mode = 0U;  // "Docked Only"
+  display_lifecycle().on_enter_screensaver(
+      14000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, false);
+  LATTER_CHECK(!display_lifecycle().manual_screensaver);
+#if !LATTER_IS_STATIONARY
+  {
+    PrefMask chg{};
+    uint32_t eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Orbital Orrery", chg, eff));
+    device_prefs_state().last_effects = eff;
+    const auto plan = evaluate_device_prefs_effects(15000U, 1000U, true);
+    LATTER_CHECK(plan.turn_screen_off);
+  }
+#endif
+
+  // 4. Hybrid Ring, Chronograph & Live Weather animate smoothly on battery even with stale touch timestamps
+  last_screen_wake_ms() = 1000U;
+  last_user_touch_ms() = 1000U;
+  const uint32_t stale_now = 90000U;
+  LATTER_CHECK(clock_smooth_sweep_active(false, stale_now, 1000U,
+                                         static_cast<uint8_t>(ClockFaceStyle::HybridRing), true));
+  LATTER_CHECK(clock_smooth_sweep_active(false, stale_now, 1000U,
+                                         static_cast<uint8_t>(ClockFaceStyle::Chronograph), true));
+  LATTER_CHECK(!clock_smooth_sweep_active(false, stale_now, 1000U,
+                                          static_cast<uint8_t>(ClockFaceStyle::HybridRing), false));
+  LATTER_CHECK(!clock_smooth_sweep_active(false, stale_now, 1000U,
+                                          static_cast<uint8_t>(ClockFaceStyle::MinimalDigital), true));
+
+  prefs.screensaver_style = 0U;  // "Clock Face"
+  prefs.bedtime_active = false;
+  prefs.show_clock_seconds = true;
+  prefs.screensaver_clock_face = static_cast<uint8_t>(ClockFaceStyle::HybridRing) + 1U;
+  LATTER_CHECK(screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+  prefs.screensaver_clock_face = static_cast<uint8_t>(ClockFaceStyle::Chronograph) + 1U;
+  LATTER_CHECK(screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+  weather_state().condition = "rainy";
+  weather_state().sun_state = "above_horizon";
+  prefs.screensaver_clock_face = static_cast<uint8_t>(ClockFaceStyle::LiveWeather) + 1U;
+  LATTER_CHECK(screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+  prefs.bedtime_active = true;
+  LATTER_CHECK(!screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+
+  display_lifecycle().reset();
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -2762,6 +2871,7 @@ void run_power_audio_hal_tests() {
   test_profiler_timer_and_logging_policy();
   test_compiled_camera_and_power_supervisors();
   test_wave6_video_fetchers_and_intercom();
+  test_manual_screensaver_preview_and_battery_clock_sweep();
 }
 
 }  // namespace latter_test
