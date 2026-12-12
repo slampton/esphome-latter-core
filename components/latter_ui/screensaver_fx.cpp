@@ -1,3 +1,4 @@
+#include "clock_nixie_internal.h"
 #include "ui_compositor.h"
 #include "ui_gfx.h"
 #include "ui_pages.h"
@@ -1489,6 +1490,7 @@ void release_screensaver_heavy_buffers() noexcept {
   release(b.field_hw);
   release(b.aurora_cols);
   release(b.bilinear_rows);
+  nixie_cache_drop();
 }
 
 void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,

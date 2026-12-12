@@ -2340,6 +2340,11 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
 PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const FrameRenderPlan &plan) {
   PostFrameSchedule out{};
   if (plan.takeover_sig != 0U) {
+    if (plan.takeover_sig == (1U << 3) &&
+        plan.takeover_st.screensaver_style_opt == "Clock Face" &&
+        screensaver_clock_needs_anim_tick(ctx.prefs(), ctx.state(), ctx.now_ms)) {
+      out.anim_full = true;
+    }
     return out;
   }
   const auto &rs = ctx.state();
@@ -2351,7 +2356,8 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
 
   if (rs.nav.menu_scroll_active || plan.vert_bounce_now || plan.page_horiz_bounce_now ||
       coin_toss_active || plan.greet_fading_now || plan.lyrics_anim_now ||
-      (rs.nav.gui_page == PageId::CLOCK && is_split_flap_animating(ctx.now_ms))) {
+      (rs.nav.gui_page == PageId::CLOCK &&
+       (is_split_flap_animating(ctx.now_ms) || is_nixie_animating(ctx.now_ms)))) {
     out.anim_full = true;
   } else if (plan.dock_anim_now || any_dock_anim_active(rs.nav.gui_page, rs.nav.home_subpage, ctx.now_ms)) {
     out.anim_band = true;

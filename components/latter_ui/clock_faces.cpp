@@ -1,3 +1,4 @@
+#include "clock_nixie_internal.h"
 #include "hal_display_lifecycle.h"
 #include "ui_cadence.h"
 #include "ui_pages.h"
@@ -152,6 +153,168 @@ ClockComplicationData collect_complications(const UiFrameContext &ctx,
   return out;
 }
 
+inline int measure_clock_text_w(UiFontView font, int fallback_font_h, const char *txt) {
+  if (txt == nullptr || txt[0] == '\0') return 0;
+  const int measured = text_ink_right_edge(font, txt);
+  if (measured > 0) return measured;
+  return static_cast<int>(std::strlen(txt)) * std::max(6, (fallback_font_h * 54) / 100);
+}
+
+inline void measure_clock_tabular_metrics(UiFontView font, int &digit_w, int &colon_w) {
+  digit_w = 12;
+  colon_w = 6;
+  if (font == nullptr) return;
+  int max_d = 0;
+  for (char c = '0'; c <= '9'; ++c) {
+    char s[2] = {c, '\0'};
+    int w = 0, xo = 0, bl = 0, th = 0;
+    font->measure(s, &w, &xo, &bl, &th);
+    const int span = std::max(w, xo + w);
+    if (span > max_d) max_d = span;
+  }
+  if (max_d > 0) digit_w = max_d;
+  int cw = 0, cxo = 0, cbl = 0, cth = 0;
+  font->measure(":", &cw, &cxo, &cbl, &cth);
+  colon_w = std::max(4, std::max(cw, cxo + cw));
+}
+
+inline int measure_clock_tabular_width(const char *str, int digit_w, int colon_w) noexcept {
+  if (str == nullptr) return 0;
+  int total = 0;
+  for (const char *p = str; *p != '\0'; ++p) {
+    total += (*p >= '0' && *p <= '9') ? digit_w : colon_w;
+  }
+  return total;
+}
+
+inline void draw_clock_tabular_digits(Rgb565Surface &it, int x_left, int cy,
+                                      UiFontView font, UiColor col, const char *str,
+                                      int digit_w, int colon_w,
+                                      bool shadow = false, bool double_shadow = false) {
+  if (str == nullptr) return;
+  int cur_x = x_left;
+  for (const char *p = str; *p != '\0'; ++p) {
+    const int cw = (*p >= '0' && *p <= '9') ? digit_w : colon_w;
+    char glyph[2] = {*p, '\0'};
+    const int g_cx = cur_x + cw / 2;
+    if (shadow) {
+      if (double_shadow) {
+        fast_print(it, g_cx + 2, cy + 2, font, kChromeShadow, UiTextAlign::CENTER, glyph);
+      }
+      fast_print(it, g_cx + 1, cy + 1, font, kChromeShadow, UiTextAlign::CENTER, glyph);
+    }
+    fast_print(it, g_cx, cy, font, col, UiTextAlign::CENTER, glyph);
+    cur_x += cw;
+  }
+}
+
+LATTER_CF_NOINLINE void draw_clock_time_lockup(
+    Rgb565Surface &it, const UiFrameContext &ctx, int cx, int cy, int max_row_w,
+    UiFontView pref_main_font, int pref_main_h,
+    UiColor main_col, UiColor sec_col, UiColor ap_col,
+    const char *dig_buf, const char *ap_str, int second,
+    bool is_24h, bool show_live_sec) {
+  UiFontView main_font = pref_main_font;
+  int eff_main_h = pref_main_h;
+  int m_dw = 0, m_cw = 0;
+  measure_clock_tabular_metrics(main_font, m_dw, m_cw);
+  int main_span = measure_clock_tabular_width(dig_buf, m_dw, m_cw);
+  const bool has_ap = (!is_24h && ap_str != nullptr && ap_str[0] != '\0');
+
+  if (show_live_sec) {
+    char ss_buf[8];
+    std::snprintf(ss_buf, sizeof(ss_buf), ":%02d", std::clamp(second, 0, 59));
+    UiFontView sec_font = (layout().size_class == SizeClass::Compact) ? ctx.font_date : ctx.font_chrono_time;
+    int sec_h = (layout().size_class == SizeClass::Compact) ? kAutoFonts.date : kAutoFonts.chrono;
+    int s_dw = 0, s_cw = 0;
+    measure_clock_tabular_metrics(sec_font, s_dw, s_cw);
+    int sec_span = s_cw + 2 * s_dw;
+    const int ap_span = has_ap ? measure_clock_text_w(ctx.font_small, kAutoFonts.small, ap_str) : 0;
+    const int gap = dp_px(8);
+    int right_col_w = std::max(sec_span, s_cw + ap_span);
+
+    if (main_span + gap + right_col_w > max_row_w) {
+      sec_font = (layout().size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_date;
+      sec_h = (layout().size_class == SizeClass::Compact) ? kAutoFonts.small : kAutoFonts.date;
+      measure_clock_tabular_metrics(sec_font, s_dw, s_cw);
+      sec_span = s_cw + 2 * s_dw;
+      right_col_w = std::max(sec_span, s_cw + ap_span);
+    }
+    if (main_span + gap + right_col_w > max_row_w && eff_main_h > kAutoFonts.time) {
+      main_font = ctx.font_time;
+      eff_main_h = kAutoFonts.time;
+      measure_clock_tabular_metrics(main_font, m_dw, m_cw);
+      main_span = measure_clock_tabular_width(dig_buf, m_dw, m_cw);
+    }
+    if (main_span + gap + right_col_w > max_row_w) {
+      main_font = ctx.font_chrono_time;
+      eff_main_h = kAutoFonts.chrono;
+      sec_font = ctx.font_small;
+      sec_h = kAutoFonts.small;
+      measure_clock_tabular_metrics(main_font, m_dw, m_cw);
+      measure_clock_tabular_metrics(sec_font, s_dw, s_cw);
+      main_span = measure_clock_tabular_width(dig_buf, m_dw, m_cw);
+      sec_span = s_cw + 2 * s_dw;
+      right_col_w = std::max(sec_span, s_cw + ap_span);
+    }
+
+    const int total_w = main_span + gap + right_col_w;
+    const int x_start = cx - total_w / 2;
+    const int stack_x = x_start + main_span + gap;
+    draw_clock_tabular_digits(it, x_start, cy, main_font, main_col, dig_buf, m_dw, m_cw);
+
+    if (!has_ap) {
+      const int ss_y = cy + std::max(dp_px(2), eff_main_h / 14);
+      draw_clock_tabular_digits(it, stack_x, ss_y, sec_font, sec_col, ss_buf, s_dw, s_cw);
+    } else {
+      const int half_stack = std::max((sec_h + kAutoFonts.small) / 4 + dp_px(3), eff_main_h / 4);
+      const int ss_y = cy - half_stack + dp_px(2);
+      const int ap_y = cy + half_stack;
+      draw_clock_tabular_digits(it, stack_x, ss_y, sec_font, sec_col, ss_buf, s_dw, s_cw);
+      fast_print(it, stack_x + s_cw, ap_y, ctx.font_small, ap_col, UiTextAlign::CENTER_LEFT, ap_str);
+    }
+    return;
+  }
+
+  if (!has_ap) {
+    if (main_span > max_row_w && eff_main_h > kAutoFonts.time) {
+      main_font = ctx.font_time;
+      eff_main_h = kAutoFonts.time;
+      measure_clock_tabular_metrics(main_font, m_dw, m_cw);
+      main_span = measure_clock_tabular_width(dig_buf, m_dw, m_cw);
+    }
+    draw_clock_tabular_digits(it, cx - main_span / 2, cy, main_font, main_col, dig_buf, m_dw, m_cw);
+    return;
+  }
+
+  // 12h without live seconds: tuck AM/PM cleanly beside lower-right of HH:MM (zero naked bottom tag)
+  UiFontView ap_font = (eff_main_h >= kAutoFonts.ambient_time && max_row_w >= dp_px(320))
+                           ? ctx.font_date
+                           : ctx.font_small;
+  int ap_fh = (eff_main_h >= kAutoFonts.ambient_time && max_row_w >= dp_px(320))
+                  ? kAutoFonts.date
+                  : kAutoFonts.small;
+  int ap_span = measure_clock_text_w(ap_font, ap_fh, ap_str);
+  const int gap = dp_px(8);
+  if (main_span + gap + ap_span > max_row_w && ap_fh > kAutoFonts.small) {
+    ap_font = ctx.font_small;
+    ap_fh = kAutoFonts.small;
+    ap_span = measure_clock_text_w(ap_font, ap_fh, ap_str);
+  }
+  if (main_span + gap + ap_span > max_row_w && eff_main_h > kAutoFonts.time) {
+    main_font = ctx.font_time;
+    eff_main_h = kAutoFonts.time;
+    measure_clock_tabular_metrics(main_font, m_dw, m_cw);
+    main_span = measure_clock_tabular_width(dig_buf, m_dw, m_cw);
+  }
+
+  const int total_w = main_span + gap + ap_span;
+  const int x_start = cx - total_w / 2;
+  draw_clock_tabular_digits(it, x_start, cy, main_font, main_col, dig_buf, m_dw, m_cw);
+  const int ap_y = cy + (eff_main_h * 16) / 100;
+  fast_print(it, x_start + main_span + gap, ap_y, ap_font, ap_col, UiTextAlign::CENTER_LEFT, ap_str);
+}
+
 inline void draw_complication_strip(Rgb565Surface &it, const UiFrameContext &ctx,
                                     int cx, int cy, const ClockComplicationData &comp,
                                     UiColor weather_col, UiColor alarm_col,
@@ -165,31 +328,34 @@ inline void draw_complication_strip(Rgb565Surface &it, const UiFrameContext &ctx
     fast_print(it, x, y, ctx.font_small, c, align, txt);
   };
 
+  const int icon_gap = dp_px(6);
+
   if (comp.has_weather && comp.has_alarm) {
-    // Two compact lines if narrow, or single tidy row if wide enough.
+    // Single centered row when both measured blocks fit cleanly; otherwise stack on 2 centered lines.
     const int avail_w = SCREEN_W - 2 * bezel_x_inset_for(cy, SCREEN_W, SCREEN_H,
                                                          LATTER_CORNER_R, LATTER_ROUND_DISPLAY) - dp_px(24);
-    const int w_len = static_cast<int>(std::strlen(comp.weather_text));
-    const int a_len = static_cast<int>(std::strlen(comp.alarm_text));
-    const int est_w = (w_len + a_len) * std::max(7, kAutoFonts.small / 2) + icon_sz * 2 + dp_px(32);
-    if (est_w <= avail_w) {
-      const int wx = cx - dp_px(46);
-      render_mdi_icon(it, comp.weather_mdi, wx - dp_px(36), cy, icon_sz, weather_col, with_shadow);
-      print_lbl(wx - dp_px(22), cy, weather_col, UiTextAlign::CENTER_LEFT, comp.weather_text);
-      const int ax = cx + dp_px(56);
-      render_mdi_icon(it, "mdi:alarm", ax - dp_px(22), cy, icon_sz, alarm_col, with_shadow);
-      print_lbl(ax - dp_px(8), cy, alarm_col, UiTextAlign::CENTER_LEFT, comp.alarm_text);
+    const int w_px = measure_clock_text_w(ctx.font_small, kAutoFonts.small, comp.weather_text);
+    const int a_px = measure_clock_text_w(ctx.font_small, kAutoFonts.small, comp.alarm_text);
+    const int w_block = icon_sz + icon_gap + w_px;
+    const int a_block = icon_sz + icon_gap + a_px;
+    const int sep = dp_px(20);
+    const int total_w = w_block + sep + a_block;
+    if (total_w <= avail_w) {
+      const int x0 = cx - total_w / 2;
+      render_mdi_icon(it, comp.weather_mdi, x0 + icon_sz / 2, cy, icon_sz, weather_col, with_shadow);
+      print_lbl(x0 + icon_sz + icon_gap, cy, weather_col, UiTextAlign::CENTER_LEFT, comp.weather_text);
+      const int ax0 = x0 + w_block + sep;
+      render_mdi_icon(it, "mdi:alarm", ax0 + icon_sz / 2, cy, icon_sz, alarm_col, with_shadow);
+      print_lbl(ax0 + icon_sz + icon_gap, cy, alarm_col, UiTextAlign::CENTER_LEFT, comp.alarm_text);
     } else {
       const int y1 = cy - dp_px(12);
       const int y2 = cy + dp_px(14);
-      const int w_px = w_len * std::max(6, (kAutoFonts.small * 54) / 100);
-      const int wx0 = cx - (w_px + icon_sz + dp_px(6)) / 2;
+      const int wx0 = cx - w_block / 2;
       render_mdi_icon(it, comp.weather_mdi, wx0 + icon_sz / 2, y1, icon_sz, weather_col, with_shadow);
-      print_lbl(wx0 + icon_sz + dp_px(6), y1, weather_col, UiTextAlign::CENTER_LEFT, comp.weather_text);
-      const int a_px = a_len * std::max(6, (kAutoFonts.small * 54) / 100);
-      const int ax0 = cx - (a_px + icon_sz + dp_px(6)) / 2;
+      print_lbl(wx0 + icon_sz + icon_gap, y1, weather_col, UiTextAlign::CENTER_LEFT, comp.weather_text);
+      const int ax0 = cx - a_block / 2;
       render_mdi_icon(it, "mdi:alarm", ax0 + icon_sz / 2, y2, icon_sz, alarm_col, with_shadow);
-      print_lbl(ax0 + icon_sz + dp_px(6), y2, alarm_col, UiTextAlign::CENTER_LEFT, comp.alarm_text);
+      print_lbl(ax0 + icon_sz + icon_gap, y2, alarm_col, UiTextAlign::CENTER_LEFT, comp.alarm_text);
     }
     return;
   }
@@ -197,10 +363,10 @@ inline void draw_complication_strip(Rgb565Surface &it, const UiFrameContext &ctx
   const char *txt = comp.has_weather ? comp.weather_text : comp.alarm_text;
   const char *mdi = comp.has_weather ? comp.weather_mdi : "mdi:alarm";
   const UiColor col = comp.has_weather ? weather_col : alarm_col;
-  const int txt_px = static_cast<int>(std::strlen(txt)) * std::max(6, (kAutoFonts.small * 54) / 100);
-  const int x0 = cx - (txt_px + icon_sz + dp_px(6)) / 2;
+  const int txt_px = measure_clock_text_w(ctx.font_small, kAutoFonts.small, txt);
+  const int x0 = cx - (txt_px + icon_sz + icon_gap) / 2;
   render_mdi_icon(it, mdi, x0 + icon_sz / 2, cy, icon_sz, col, with_shadow);
-  print_lbl(x0 + icon_sz + dp_px(6), cy, col, UiTextAlign::CENTER_LEFT, txt);
+  print_lbl(x0 + icon_sz + icon_gap, cy, col, UiTextAlign::CENTER_LEFT, txt);
 }
 
 inline void draw_complication_side_stack(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -216,19 +382,20 @@ inline void draw_complication_side_stack(Rgb565Surface &it, const UiFrameContext
   }
   int comp_y = base_y + dp_px(26);
   const int icon_sz = std::max(16, dp_px(20));
+  const int icon_gap = dp_px(6);
   if (comp.has_weather) {
-    const int txt_px = static_cast<int>(std::strlen(comp.weather_text)) * std::max(7, (kAutoFonts.small * 54) / 100);
-    const int x0 = col_cx - (txt_px + icon_sz + dp_px(6)) / 2;
+    const int txt_px = measure_clock_text_w(ctx.font_small, kAutoFonts.small, comp.weather_text);
+    const int x0 = col_cx - (txt_px + icon_sz + icon_gap) / 2;
     render_mdi_icon(it, comp.weather_mdi, x0 + icon_sz / 2, comp_y, icon_sz, ctx.col_white, false);
-    fast_print(it, x0 + icon_sz + dp_px(6), comp_y, ctx.font_small, ctx.col_white,
+    fast_print(it, x0 + icon_sz + icon_gap, comp_y, ctx.font_small, ctx.col_white,
                UiTextAlign::CENTER_LEFT, comp.weather_text);
     comp_y += dp_px(30);
   }
   if (comp.has_alarm) {
-    const int txt_px = static_cast<int>(std::strlen(comp.alarm_text)) * std::max(7, (kAutoFonts.small * 54) / 100);
-    const int x0 = col_cx - (txt_px + icon_sz + dp_px(6)) / 2;
+    const int txt_px = measure_clock_text_w(ctx.font_small, kAutoFonts.small, comp.alarm_text);
+    const int x0 = col_cx - (txt_px + icon_sz + icon_gap) / 2;
     render_mdi_icon(it, "mdi:alarm", x0 + icon_sz / 2, comp_y, icon_sz, ctx.col_gold, false);
-    fast_print(it, x0 + icon_sz + dp_px(6), comp_y, ctx.font_small, ctx.col_gold,
+    fast_print(it, x0 + icon_sz + icon_gap, comp_y, ctx.font_small, ctx.col_gold,
                UiTextAlign::CENTER_LEFT, comp.alarm_text);
   }
 }
@@ -283,15 +450,19 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
   char dig_buf[16], ap_str[8] = "";
   format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
                    dig_buf, sizeof(dig_buf), ap_str);
-  fast_print(it, cx, time_cy, time_font, time_col, UiTextAlign::CENTER, dig_buf);
 
   if (is_bedtime) {
+    int b_dw = 0, b_cw = 0;
+    measure_clock_tabular_metrics(time_font, b_dw, b_cw);
+    const int b_span = measure_clock_tabular_width(dig_buf, b_dw, b_cw);
+    draw_clock_tabular_digits(it, cx - b_span / 2, time_cy, time_font, time_col, dig_buf, b_dw, b_cw);
+
     // D-063: Zero animated/bright widgets in Bedtime; only tiny muted armed-alarm indicator.
     if (comp.has_alarm) {
       const int alarm_y = time_cy + (time_h / 2) + dp_px(26);
       const UiColor dim_gold(112, 92, 46);
       const int icon_sz = std::max(12, dp_px(15));
-      const int txt_px = static_cast<int>(std::strlen(comp.alarm_text)) * std::max(6, (kAutoFonts.micro * 54) / 100);
+      const int txt_px = measure_clock_text_w(ctx.font_micro, kAutoFonts.micro, comp.alarm_text);
       const int x0 = cx - (txt_px + icon_sz + dp_px(5)) / 2;
       render_mdi_icon(it, "mdi:alarm", x0 + icon_sz / 2, alarm_y, icon_sz, dim_gold, false);
       fast_print(it, x0 + icon_sz + dp_px(5), alarm_y, ctx.font_micro, dim_gold,
@@ -300,15 +471,15 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
     return;
   }
 
-  char sub_buf[32];
-  format_clock_sec_subline(ctx.now.second, prefs.is_24h_format,
-                           prefs.show_clock_seconds && !is_ss, ap_str, sub_buf, sizeof(sub_buf));
-  int next_y = time_cy + (time_h / 2) + (kAutoFonts.small / 2) + dp_px(16);
-  if (sub_buf[0] != '\0') {
-    fast_print(it, cx, next_y, ctx.font_small, ctx.theme_secondary,
-               UiTextAlign::CENTER, sub_buf);
-    next_y += dp_px(28);
-  }
+  const int max_row_w = layout().safe_span(time_cy, dp_px(14));
+  const bool show_live_sec = prefs.show_clock_seconds && !is_ss;
+  draw_clock_time_lockup(it, ctx, cx, time_cy, max_row_w,
+                         time_font, time_h, time_col, ctx.theme_primary,
+                         is_ss ? ctx.col_slate : ctx.theme_secondary,
+                         dig_buf, ap_str, ctx.now.second,
+                         prefs.is_24h_format, show_live_sec);
+
+  const int next_y = time_cy + (time_h / 2) + (kAutoFonts.small / 2) + dp_px(20);
   draw_complication_strip(it, ctx, cx, next_y, comp, ctx.col_slate, ctx.col_gold, false);
 }
 
@@ -371,6 +542,8 @@ LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameC
   const UiFontView flap_font = (card_h >= kAutoFonts.ambient_time + dp_px(28))
                                    ? ctx.font_ambient_time
                                    : ctx.font_time;
+  int flap_dw = 0, flap_cw = 0;
+  measure_clock_tabular_metrics(flap_font, flap_dw, flap_cw);
 
   auto draw_flap_card = [&](int x0, const char *txt, bool flipping) {
     // Drop shadow
@@ -384,10 +557,11 @@ LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameC
     fast_hline_blend(it, x0 + static_cast<int>(card_r), card_w - 2 * static_cast<int>(card_r),
                      card_y0 + 1, UiColor(255, 255, 255), 32);
 
-    // Digits
+    // Zero-jitter tabular digits inside fixed flap card
     const UiColor digit_col = (mode == ClockRenderMode::Screensaver) ? UiColor(228, 232, 238) : ctx.col_white;
-    fast_print(it, x0 + card_w / 2, card_y0 + half_h, flap_font, digit_col,
-               UiTextAlign::CENTER, txt);
+    const int txt_span = measure_clock_tabular_width(txt, flap_dw, flap_cw);
+    draw_clock_tabular_digits(it, x0 + (card_w - txt_span) / 2, card_y0 + half_h,
+                              flap_font, digit_col, txt, flap_dw, flap_cw);
 
     // Mechanical fold animation veil on the changing card
     if (flipping) {
@@ -457,7 +631,7 @@ LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrame
                              : canvas_px(220);
 
   ui::render_analog_chapter_ring(it, dial_cx, dial_cy, r_dial,
-                                 ctx.col_white, ctx.col_slate, ctx.col_gray, true);
+                                 ctx.col_white, ctx.col_slate, ctx.col_gray, false);
 
   if (!ctx.now.is_valid()) {
     fast_print(it, dial_cx, dial_cy, ctx.font_time, ctx.col_slate,
@@ -492,30 +666,26 @@ LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrame
   char dig_buf[16], ap_str[8] = "";
   format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
                    dig_buf, sizeof(dig_buf), ap_str);
-  char sub_buf[32];
-  format_clock_sec_subline(ctx.now.second, prefs.is_24h_format,
-                           prefs.show_clock_seconds, ap_str, sub_buf, sizeof(sub_buf));
 
   const UiColor time_col = (mode == ClockRenderMode::Screensaver) ? UiColor(232, 236, 242) : ctx.col_white;
+  const int inner_max_w = std::max(dp_px(140), (r_dial * 150) / 100);
   if (is_wide) {
-    fast_print(it, dial_cx, dial_cy - dp_px(6), ctx.font_time, time_col, UiTextAlign::CENTER, dig_buf);
-    if (sub_buf[0] != '\0') {
-      fast_print(it, dial_cx, dial_cy + dp_px(44), ctx.font_small, ctx.theme_secondary,
-                 UiTextAlign::CENTER, sub_buf);
-    }
+    draw_clock_time_lockup(it, ctx, dial_cx, dial_cy, inner_max_w,
+                           ctx.font_time, kAutoFonts.time,
+                           time_col, ctx.theme_primary, ctx.theme_secondary,
+                           dig_buf, ap_str, ctx.now.second,
+                           prefs.is_24h_format, prefs.show_clock_seconds);
     const int right_cx = (SCREEN_W * 74) / 100 + ox;
     draw_complication_side_stack(it, ctx, right_cx, dial_cy, date_buf, nullptr, comp, ctx.theme_primary);
   } else {
     fast_print(it, dial_cx, dial_cy - (r_dial * 38) / 100, ctx.font_date, ctx.theme_primary,
                UiTextAlign::CENTER, date_buf);
-    fast_print(it, dial_cx, dial_cy - dp_px(6), ctx.font_time, time_col,
-               UiTextAlign::CENTER, dig_buf);
-    int bot_y = dial_cy + (r_dial * 24) / 100;
-    if (sub_buf[0] != '\0') {
-      fast_print(it, dial_cx, bot_y, ctx.font_small, ctx.theme_secondary,
-                 UiTextAlign::CENTER, sub_buf);
-      bot_y += dp_px(24);
-    }
+    draw_clock_time_lockup(it, ctx, dial_cx, dial_cy - dp_px(4), inner_max_w,
+                           ctx.font_time, kAutoFonts.time,
+                           time_col, ctx.theme_primary, ctx.theme_secondary,
+                           dig_buf, ap_str, ctx.now.second,
+                           prefs.is_24h_format, prefs.show_clock_seconds);
+    const int bot_y = dial_cy + (r_dial * 30) / 100;
     draw_complication_strip(it, ctx, dial_cx, bot_y, comp, ctx.col_slate, ctx.col_gold, false);
   }
 }
@@ -543,7 +713,7 @@ LATTER_CF_NOINLINE void render_face_chronograph(Rgb565Surface &it, const UiFrame
                    static_cast<float>(r_dial) * 0.72f, 1.0f, UiColor(26, 30, 38), 160);
 
   ui::render_analog_chapter_ring(it, dial_cx, dial_cy, r_dial,
-                                 ctx.col_white, ctx.col_slate, ctx.col_gray, true);
+                                 ctx.col_white, ctx.col_slate, ctx.col_gray, false);
 
   if (!ctx.now.is_valid()) {
     fast_print(it, dial_cx, dial_cy + static_cast<int>(76.0f * r_scale), ctx.font_date,
@@ -651,43 +821,82 @@ LATTER_CF_NOINLINE void render_face_poster_stack(Rgb565Surface &it, const UiFram
   }
 
   const int disp_h = prefs.is_24h_format ? ctx.now.hour : ((ctx.now.hour % 12 == 0) ? 12 : (ctx.now.hour % 12));
-  char h_buf[8], m_buf[8], date_buf[32], sub_buf[32];
+  char h_buf[8], m_buf[8], date_buf[32];
   std::snprintf(h_buf, sizeof(h_buf), "%02d", disp_h);
   std::snprintf(m_buf, sizeof(m_buf), "%02d", ctx.now.minute);
   ctx.now.strftime(date_buf, sizeof(date_buf), "%A, %b %d");
   const char *ap_str = prefs.is_24h_format ? "" : ((ctx.now.hour >= 12) ? "PM" : "AM");
-  format_clock_sec_subline(ctx.now.second, prefs.is_24h_format,
-                           prefs.show_clock_seconds && (mode == ClockRenderMode::ActiveApp),
-                           ap_str, sub_buf, sizeof(sub_buf));
+  const bool has_sec = prefs.show_clock_seconds && (mode == ClockRenderMode::ActiveApp);
+  const bool has_ap = (!prefs.is_24h_format && ap_str[0] != '\0');
+  const bool has_meta = has_sec || has_ap;
 
   const int stack_cx = is_wide ? ((SCREEN_W * 35) / 100 + ox) : cx;
   const int line_gap = std::max(dp_px(54), (kAutoFonts.ambient_time * 88) / 100);
   const int h_y = cy - line_gap / 2 - (is_wide ? 0 : dp_px(10));
   const int m_y = cy + line_gap / 2 - (is_wide ? 0 : dp_px(10));
 
-  // Editorial vertical accent bar beside the stacked numerals
+  // Fixed-tabular 2-digit HH / MM columns + integrated right-flank :SS / AM-PM metadata
+  int p_dw = 0, p_cw = 0;
+  measure_clock_tabular_metrics(ctx.font_ambient_time, p_dw, p_cw);
+  const int digits_w = 2 * p_dw;
   const int bar_h = line_gap + (kAutoFonts.ambient_time * 68) / 100;
   const int bar_w = std::max(3, dp_px(5));
-  const int bar_x = stack_cx - std::max(dp_px(64), (kAutoFonts.ambient_time * 74) / 100);
+  const int bar_gap = dp_px(14);
+
+  char ss_buf[8] = "";
+  UiFontView sec_font = (layout().size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_date;
+  int s_dw = 0, s_cw = 0;
+  int sec_w = 0;
+  if (has_sec) {
+    std::snprintf(ss_buf, sizeof(ss_buf), ":%02d", std::clamp<int>(ctx.now.second, 0, 59));
+    measure_clock_tabular_metrics(sec_font, s_dw, s_cw);
+    sec_w = s_cw + 2 * s_dw;
+  }
+  const int ap_w = has_ap ? measure_clock_text_w(ctx.font_small, kAutoFonts.small, ap_str) : 0;
+  const int meta_w = has_meta ? std::max(sec_w, (has_sec ? s_cw : 0) + ap_w) : 0;
+  const int meta_gap = dp_px(12);
+
+  int total_block_w = bar_w + bar_gap + digits_w + (has_meta ? (meta_gap + meta_w) : 0);
+  const int row_safe = is_wide ? ((SCREEN_W * 52) / 100) : layout().safe_span(m_y, dp_px(12));
+  if (has_sec && total_block_w > row_safe && sec_font.handle != ctx.font_small.handle) {
+    sec_font = ctx.font_small;
+    measure_clock_tabular_metrics(sec_font, s_dw, s_cw);
+    sec_w = s_cw + 2 * s_dw;
+    total_block_w = bar_w + bar_gap + digits_w + meta_gap + std::max(sec_w, s_cw + ap_w);
+  }
+
+  const int block_x0 = stack_cx - total_block_w / 2;
+  const int bar_x = block_x0;
+  const int digits_x0 = bar_x + bar_w + bar_gap;
+  const int meta_x = digits_x0 + digits_w + meta_gap;
+
+  // Editorial vertical accent bar beside the stacked numerals
   fill_round_rect_aa(it, bar_x, (h_y + m_y) / 2 - bar_h / 2, bar_w, bar_h,
                      static_cast<float>(bar_w) * 0.5f, ctx.theme_primary);
 
-  fast_print(it, stack_cx + dp_px(6), h_y, ctx.font_ambient_time, ctx.col_white,
-             UiTextAlign::CENTER, h_buf);
-  fast_print(it, stack_cx + dp_px(6), m_y, ctx.font_ambient_time, ctx.theme_primary,
-             UiTextAlign::CENTER, m_buf);
+  draw_clock_tabular_digits(it, digits_x0, h_y, ctx.font_ambient_time, ctx.col_white, h_buf, p_dw, p_cw);
+  draw_clock_tabular_digits(it, digits_x0, m_y, ctx.font_ambient_time, ctx.theme_primary, m_buf, p_dw, p_cw);
+
+  // Integrated right-flank :SS / AM-PM (never dangling naked below the stack)
+  if (has_sec && has_ap) {
+    draw_clock_tabular_digits(it, meta_x, m_y - dp_px(14), sec_font, ctx.theme_secondary, ss_buf, s_dw, s_cw);
+    fast_print(it, meta_x + s_cw, m_y + dp_px(14), ctx.font_small, ctx.col_slate,
+               UiTextAlign::CENTER_LEFT, ap_str);
+  } else if (has_ap) {
+    const int ap_y = m_y + (kAutoFonts.ambient_time * 18) / 100;
+    fast_print(it, meta_x, ap_y, ctx.font_small, ctx.theme_secondary, UiTextAlign::CENTER_LEFT, ap_str);
+  } else if (has_sec) {
+    const int ss_y = m_y + (kAutoFonts.ambient_time * 18) / 100;
+    draw_clock_tabular_digits(it, meta_x, ss_y, sec_font, ctx.theme_secondary, ss_buf, s_dw, s_cw);
+  }
 
   if (is_wide) {
     const int right_cx = (SCREEN_W * 72) / 100 + ox;
-    draw_complication_side_stack(it, ctx, right_cx, cy, date_buf, sub_buf, comp, ctx.col_white);
+    draw_complication_side_stack(it, ctx, right_cx, cy, date_buf, nullptr, comp, ctx.col_white);
   } else {
     const int top_y = std::max(dp_px(30), h_y - kAutoFonts.ambient_time / 2 - dp_px(24));
     fast_print(it, cx, top_y, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, date_buf);
-    int bot_y = m_y + kAutoFonts.ambient_time / 2 + dp_px(22);
-    if (sub_buf[0] != '\0') {
-      fast_print(it, cx, bot_y, ctx.font_small, ctx.theme_secondary, UiTextAlign::CENTER, sub_buf);
-      bot_y += dp_px(24);
-    }
+    const int bot_y = m_y + kAutoFonts.ambient_time / 2 + dp_px(24);
     if (bot_y < SCREEN_H - dp_px(22)) {
       draw_complication_strip(it, ctx, cx, bot_y, comp, ctx.col_slate, ctx.col_gold, false);
     }
@@ -695,12 +904,12 @@ LATTER_CF_NOINLINE void render_face_poster_stack(Rgb565Surface &it, const UiFram
 }
 
 // ==============================================================================
-// FACE 5: Nixie Glow (Warm amber vacuum-tube cathodes + glass capsule highlights)
+// FACE 5: Nixie Glow (True physical vacuum-tube cathodes, honeycomb mesh & floating sockets)
 // ==============================================================================
 LATTER_CF_NOINLINE void render_face_nixie_glow(Rgb565Surface &it, const UiFrameContext &ctx,
                             ClockRenderMode mode, int ox, int oy,
                             const ClockComplicationData &comp) {
-  frame_base(it, UiColor(9, 6, 4));
+  frame_base(it, ctx.col_bg);
   const auto &prefs = ctx.prefs();
   const int cx = ctx.cx + ox;
   const int cy = ctx.cy + oy;
@@ -710,112 +919,40 @@ LATTER_CF_NOINLINE void render_face_nixie_glow(Rgb565Surface &it, const UiFrameC
     return;
   }
 
-  const int disp_h = prefs.is_24h_format ? ctx.now.hour : ((ctx.now.hour % 12 == 0) ? 12 : (ctx.now.hour % 12));
-  const char d[4] = {
-      static_cast<char>('0' + (disp_h / 10)),
-      static_cast<char>('0' + (disp_h % 10)),
-      static_cast<char>('0' + (ctx.now.minute / 10)),
-      static_cast<char>('0' + (ctx.now.minute % 10)),
-  };
+  int top_y0 = 0;
+  int bot_y1 = 0;
+  bool six_tube = false;
+  render_nixie_clock_bank(it, ctx, mode, ox, oy, top_y0, bot_y1, six_tube);
 
-  const int safe_w = SCREEN_W - 2 * bezel_x_inset_for(cy, SCREEN_W, SCREEN_H,
-                                                      LATTER_CORNER_R, LATTER_ROUND_DISPLAY) - dp_px(20);
-  const int colon_gap = std::max(14, dp_px(22));
-  const int tube_gap = std::max(5, dp_px(8));
-  const int tube_w = std::clamp<int>((safe_w - colon_gap - tube_gap * 2) / 4, dp_px(48), dp_px(116));
-  const int tube_h = std::clamp<int>((tube_w * 155) / 100, dp_px(82), std::min(dp_px(192), (SCREEN_H * 46) / 100));
-  const float tube_r = static_cast<float>(tube_w) * 0.44f;
-  const int total_w = tube_w * 4 + tube_gap * 2 + colon_gap;
-  const int start_x = cx - total_w / 2;
-  const int tube_y0 = cy - tube_h / 2 - dp_px(4);
-
-  const UiFontView tube_font = (tube_w >= (kAutoFonts.ambient_time * 72) / 100 &&
-                                tube_h >= kAutoFonts.ambient_time + dp_px(24))
-                                   ? ctx.font_ambient_time
-                                   : ctx.font_time;
-
-  const UiColor glass_top(26, 18, 13);
-  const UiColor glass_bot(14, 9, 6);
-  const UiColor rim_col(94, 62, 38);
-  const UiColor halo_col(160, 56, 8);
-  const UiColor glow_col(255, 136, 36);
-  const UiColor hot_col(255, 224, 152);
-  const UiColor mesh_col(42, 24, 14);
-
-  const int xs[4] = {
-      start_x,
-      start_x + tube_w + tube_gap,
-      start_x + tube_w * 2 + tube_gap + colon_gap,
-      start_x + tube_w * 3 + tube_gap * 2 + colon_gap,
-  };
-
-  // Brass base plinth beneath all 4 tubes
-  const int plinth_y = tube_y0 + tube_h + dp_px(4);
-  const int plinth_h = std::max(6, dp_px(9));
-  fill_round_rect_aa(it, start_x - dp_px(6), plinth_y, total_w + dp_px(12), plinth_h,
-                     3.0f, UiColor(78, 56, 30), UiColor(36, 24, 12));
-
-  for (int i = 0; i < 4; ++i) {
-    const int tx = xs[i];
-    const int tcx = tx + tube_w / 2;
-    const int tcy = tube_y0 + tube_h / 2;
-    fill_round_rect_aa(it, tx, tube_y0, tube_w, tube_h, tube_r, glass_top, glass_bot);
-
-    // Subtle cathode mesh lines inside the glass envelope
-    for (int my = tube_y0 + dp_px(16); my < tube_y0 + tube_h - dp_px(14); my += dp_px(9)) {
-      fast_hline_blend(it, tx + dp_px(8), tube_w - dp_px(16), my, mesh_col, 96);
-    }
-
-    // Warm orange radial discharge glow behind the filament digit
-    ui::draw_aa_disc(it, static_cast<float>(tcx), static_cast<float>(tcy),
-                     static_cast<float>(tube_w) * 0.46f, halo_col, 68);
-    ui::draw_aa_disc(it, static_cast<float>(tcx), static_cast<float>(tcy),
-                     static_cast<float>(tube_w) * 0.28f, glow_col, 72);
-
-    // Multi-pass glowing Nixie numeral (amber halo + hot filament core)
-    char ch_s[2] = {d[i], '\0'};
-    fast_print(it, tcx - 1, tcy, tube_font, halo_col, UiTextAlign::CENTER, ch_s);
-    fast_print(it, tcx + 1, tcy, tube_font, halo_col, UiTextAlign::CENTER, ch_s);
-    fast_print(it, tcx, tcy + 1, tube_font, glow_col, UiTextAlign::CENTER, ch_s);
-    fast_print(it, tcx, tcy, tube_font, hot_col, UiTextAlign::CENTER, ch_s);
-
-    // Glass dome specular highlight + rim
-    fast_vline(it, tx + std::max(4, tube_w / 6), tube_y0 + static_cast<int>(tube_r),
-               std::max(8, tube_h - 2 * static_cast<int>(tube_r)), UiColor(72, 54, 42));
-    stroke_round_rect_aa(it, tx, tube_y0, tube_w, tube_h, tube_r, rim_col, UiColor(42, 26, 16), 1);
-  }
-
-  // Glowing neon colon bulbs between hours and minutes
-  const int col_x = xs[1] + tube_w + colon_gap / 2;
-  const int dot_dy = std::max(10, tube_h / 6);
-  const float dot_r = std::max(2.6f, dp_f(3.6f));
-  const bool show_live_sec = prefs.show_clock_seconds && (mode == ClockRenderMode::ActiveApp);
-  const bool blink_hi = !show_live_sec || ((ctx.now.second & 1) == 0);
-  const int bulb_a = blink_hi ? 240 : 120;
-  ui::draw_aa_disc(it, static_cast<float>(col_x), static_cast<float>(cy - dot_dy - dp_px(4)), dot_r * 2.1f, halo_col, bulb_a / 3);
-  ui::draw_aa_disc(it, static_cast<float>(col_x), static_cast<float>(cy - dot_dy - dp_px(4)), dot_r, hot_col, bulb_a);
-  ui::draw_aa_disc(it, static_cast<float>(col_x), static_cast<float>(cy + dot_dy - dp_px(4)), dot_r * 2.1f, halo_col, bulb_a / 3);
-  ui::draw_aa_disc(it, static_cast<float>(col_x), static_cast<float>(cy + dot_dy - dp_px(4)), dot_r, hot_col, bulb_a);
-
-  // Date above & complications/seconds below in warm amber-copper palette
+  // Date above exhaust pips & AM/PM + complications below floating sockets in warm amber-copper
   char date_buf[32];
   ctx.now.strftime(date_buf, sizeof(date_buf), "%a, %b %d");
-  const int hdr_y = std::max(dp_px(26), tube_y0 - dp_px(24));
-  fast_print(it, cx, hdr_y, ctx.font_date, UiColor(220, 150, 84), UiTextAlign::CENTER, date_buf);
+  const int hdr_y = std::max(dp_px(24), top_y0 - dp_px(22));
+  fast_print(it, cx, hdr_y, ctx.font_date, UiColor(232, 162, 92), UiTextAlign::CENTER, date_buf);
 
-  int bot_y = plinth_y + plinth_h + dp_px(22);
-  if (show_live_sec || !prefs.is_24h_format) {
+  const bool show_live_sec = prefs.show_clock_seconds && (mode == ClockRenderMode::ActiveApp);
+  const bool both_comp = comp.has_weather && comp.has_alarm;
+  int bot_y = bot_y1 + dp_px(20);
+  if (six_tube) {
+    if (!prefs.is_24h_format) {
+      const char *ap_str = (ctx.now.hour >= 12) ? "PM" : "AM";
+      fast_print(it, cx, bot_y, ctx.font_small, UiColor(202, 136, 78), UiTextAlign::CENTER, ap_str);
+      bot_y += dp_px(24);
+    }
+  } else if (show_live_sec || !prefs.is_24h_format) {
     char sub_buf[32];
     const char *ap_str = prefs.is_24h_format ? "" : ((ctx.now.hour >= 12) ? "PM" : "AM");
     format_clock_sec_subline(ctx.now.second, prefs.is_24h_format,
                              show_live_sec, ap_str, sub_buf, sizeof(sub_buf));
     if (sub_buf[0] != '\0') {
-      fast_print(it, cx, bot_y, ctx.font_small, UiColor(186, 128, 76), UiTextAlign::CENTER, sub_buf);
-      bot_y += dp_px(24);
+      fast_print(it, cx, bot_y, ctx.font_small, UiColor(202, 136, 78), UiTextAlign::CENTER, sub_buf);
+      bot_y += both_comp ? dp_px(34) : dp_px(24);
     }
   }
-  if (bot_y < SCREEN_H - dp_px(20)) {
-    draw_complication_strip(it, ctx, cx, bot_y, comp, UiColor(214, 168, 122), UiColor(255, 178, 72), false);
+
+  const int bot_lim = LATTER_ROUND_DISPLAY ? (SCREEN_H - dp_px(28)) : (SCREEN_H - dp_px(18));
+  if (bot_y < bot_lim) {
+    draw_complication_strip(it, ctx, cx, bot_y, comp, UiColor(218, 170, 126), UiColor(255, 178, 72), false);
   }
 }
 
@@ -1007,7 +1144,11 @@ LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFram
   char dig_buf[16], ap_str[8] = "";
   format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
                    dig_buf, sizeof(dig_buf), ap_str);
-  ui::shadow_print(it, cx, time_cy, time_font, ctx.col_white, UiTextAlign::CENTER, dig_buf, has_bd);
+  int lw_dw = 0, lw_cw = 0;
+  measure_clock_tabular_metrics(time_font, lw_dw, lw_cw);
+  const int lw_span = measure_clock_tabular_width(dig_buf, lw_dw, lw_cw);
+  draw_clock_tabular_digits(it, cx - lw_span / 2, time_cy, time_font, ctx.col_white,
+                            dig_buf, lw_dw, lw_cw, /*shadow=*/true, /*double_shadow=*/has_bd);
 
   // Weather readout below time (unified Home Day gold / Night Ice Blue D-107 / D-093)
   int next_y = time_cy + (time_h / 2) + dp_px(26);
@@ -1076,9 +1217,10 @@ bool clock_face_needs_live_anim(uint8_t face_idx,
       const bool has_motion = evaluate_sky_has_motion(sim_opt, ws.condition, ws.sun_state, now_ms);
       return weather_sky_motion_stepping(motion_power, now_ms, latest_in, has_motion);
     }
+    case ClockFaceStyle::NixieGlow:
+      return is_nixie_animating(now_ms);
     case ClockFaceStyle::MinimalDigital:
     case ClockFaceStyle::PosterStack:
-    case ClockFaceStyle::NixieGlow:
     case ClockFaceStyle::WordClock:
     default:
       return false;

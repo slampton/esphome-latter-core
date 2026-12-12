@@ -1,5 +1,6 @@
 #include "test_harness.h"
 #include "ui_control_grid.h"
+#include "../../components/latter_ui/clock_nixie_internal.h"
 #include "../../components/latter_ui/weather_sky_internal.h"
 
 namespace latter_test {
@@ -497,6 +498,7 @@ void verify_scissor_band_isolation(HostSurfaceFixture &fix, int page_id, int y0,
 
   render_active_page(fix.surf, fix.ctx);
   reset_clip_y_band();
+  dirty_band() = DirtyBandTracker{};
 
   for (int y = 0; y < SCREEN_H; ++y) {
     if (y >= by0 && y <= by1) continue;
@@ -4126,6 +4128,318 @@ void test_d114_control_tile_grid_and_time_overhaul_9geom() {
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIST_SLOT_BASE) != nullptr);
 }
 
+void test_nixie_physical_clock_d118_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+
+  // 1. Adaptive 4-tube vs 6-tube layout & bezel-safe separation across all 9 geometries
+  const bool expect_six = (!LATTER_ROUND_DISPLAY && (SCREEN_W >= 600));
+  const NixieClockLayout ly_sec = compute_nixie_clock_layout(SCREEN_CX, SCREEN_CY, true);
+  const NixieClockLayout ly_min = compute_nixie_clock_layout(SCREEN_CX, SCREEN_CY, false);
+  LATTER_CHECK(ly_sec.six_tube == expect_six);
+  LATTER_CHECK(ly_sec.tube_count == (expect_six ? 6 : 4));
+  LATTER_CHECK(ly_sec.colon_count == (expect_six ? 2 : 1));
+  LATTER_CHECK(!ly_min.six_tube && ly_min.tube_count == 4 && ly_min.colon_count == 1);
+
+  auto check_layout_bounds = [](const NixieClockLayout &ly) {
+    LATTER_CHECK(ly.top_y0 >= 0 && ly.bot_y1 <= SCREEN_H);
+    for (int i = 0; i < ly.tube_count; ++i) {
+      const auto &tr = ly.tubes[i];
+      LATTER_CHECK(tr.x0 >= 0 && tr.x0 + tr.w <= SCREEN_W);
+      LATTER_CHECK(tr.y0 - tr.pip_h >= 0 && tr.y0 + tr.h + tr.sock_h <= SCREEN_H);
+      if (i > 0) {
+        LATTER_CHECK(tr.x0 > ly.tubes[i - 1].x0 + ly.tubes[i - 1].w);
+      }
+      if (LATTER_ROUND_DISPLAY) {
+        const int r_top = (tr.w * 44) / 100;
+        const int y_sh = tr.y0 + r_top;
+        const int y_sb = tr.y0 + tr.h + tr.sock_h - 1;
+        LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sh, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
+        LATTER_CHECK(is_inside_bezel_for(tr.x0 + tr.w - 1, y_sh, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
+        LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sb, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
+        LATTER_CHECK(is_inside_bezel_for(tr.x0 + tr.w - 1, y_sb, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
+      }
+    }
+  };
+  check_layout_bounds(ly_sec);
+  check_layout_bounds(ly_min);
+
+  auto count_warm_neon_pixels = [&](const std::vector<uint16_t> &px) -> int {
+    int warm = 0;
+    for (uint16_t raw : px) {
+      const uint8_t r = static_cast<uint8_t>(((raw >> 11) & 0x1FU) << 3);
+      const uint8_t g = static_cast<uint8_t>(((raw >> 5) & 0x3FU) << 2);
+      const uint8_t b = static_cast<uint8_t>((raw & 0x1FU) << 3);
+      if (r >= 176U && r > g && g > b) ++warm;
+    }
+    return warm;
+  };
+
+  // 2. Pure OLED #000000 corners, warm neon pixels & dirty-band scissor isolation
+  reset_nixie_anim_state();
+  prefs.clock_face = static_cast<uint8_t>(ClockFaceStyle::NixieGlow);
+  prefs.screensaver_style = 0U;        // "Clock Face"
+  prefs.screensaver_clock_face = 0U;   // "Match Clock Face"
+  prefs.is_24h_format = true;
+  fix.ctx.clock_face_style_opt = "Nixie Glow";
+  fix.ctx.now.hour = 9;
+  fix.ctx.now.minute = 58;
+  fix.ctx.now.second = 0;
+  fix.ctx.now_ms = 50000U;
+
+  for (bool show_sec : {true, false}) {
+    prefs.show_clock_seconds = show_sec;
+    reset_nixie_anim_state();
+    fix.fill(0U);
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                      ClockRenderMode::ActiveApp);
+    LATTER_CHECK(fix.pixels[0] == 0U);
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) - 1U] == 0U);
+    LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
+    LATTER_CHECK(!is_nixie_animating(fix.ctx.now_ms));
+    LATTER_CHECK(!clock_face_needs_live_anim(static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                                             prefs, rs, fix.ctx.now_ms, false));
+  }
+  verify_scissor_band_isolation(fix, PageId::CLOCK, 110, 249);
+
+  // 3. CrossFade (~280 ms) & HourlyRoll (> 900 ms) transitions + strict 0-FPS idle settle
+  prefs.show_clock_seconds = false;
+  reset_nixie_anim_state();
+  fix.ctx.now.hour = 9;
+  fix.ctx.now.minute = 58;
+  fix.ctx.now.second = 0;
+  fix.ctx.now_ms = 50000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(!is_nixie_animating(50000U));
+
+  // Minute change 09:58 -> 09:59 triggers 280 ms incandescent CrossFade
+  fix.ctx.now.minute = 59;
+  fix.ctx.now_ms = 110000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(is_nixie_animating(110000U));
+
+  fix.ctx.now_ms = 110120U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(is_nixie_animating(110120U));
+  LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
+
+  fix.ctx.now_ms = 110300U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(!is_nixie_animating(110300U));
+
+  // Genuine top-of-hour rollover 09:59 -> 10:00 triggers staggered HourlyRoll (> 900 ms)
+  fix.ctx.now.hour = 10;
+  fix.ctx.now.minute = 0;
+  fix.ctx.now.second = 0;
+  fix.ctx.now_ms = 170000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(is_nixie_animating(170000U));
+
+  fix.ctx.now_ms = 170500U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(is_nixie_animating(170500U));
+  LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
+
+  fix.ctx.now_ms = 171500U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(!is_nixie_animating(171500U));
+
+  // Safety auto-expiry without re-rendering
+  fix.ctx.now.minute = 1;
+  fix.ctx.now_ms = 230000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(is_nixie_animating(230000U));
+  LATTER_CHECK(!is_nixie_animating(230600U));
+
+  // 4. Screensaver finite transition scheduling via compute_post_frame_schedule()
+  rs.nav.display_power_state = 1;
+  reset_nixie_anim_state();
+  fix.ctx.now.hour = 10;
+  fix.ctx.now.minute = 1;
+  fix.ctx.now.second = 0;
+  fix.ctx.now_ms = 260000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::Screensaver);
+  FrameRenderPlan ss_plan{};
+  ss_plan.takeover_sig = (1U << 3);
+  ss_plan.takeover_st.screensaver_style_opt = "Clock Face";
+  LATTER_CHECK(!compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
+
+  fix.ctx.now.minute = 2;
+  fix.ctx.now_ms = 320000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::Screensaver);
+  LATTER_CHECK(compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
+
+  fix.ctx.now_ms = 320320U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::Screensaver);
+  LATTER_CHECK(!compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
+
+  // 5. Evictable PSRAM cache drop & clean re-bake
+  nixie_cache_drop();
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
+                    ClockRenderMode::Screensaver);
+  LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
+
+  reset_nixie_anim_state();
+  nixie_cache_drop();
+}
+
+void test_clock_faces_tabular_centering_and_single_twelve_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  dirty_band() = DirtyBandTracker{};
+  auto &prefs = persisted_prefs();
+  auto &ws = weather_state();
+
+  // 1. Minimal Digital: zero-jitter 8:50 -> 8:51 (12h, inline AM/PM & :SS lockup)
+  prefs.is_24h_format = false;
+  prefs.clock_show_weather = false;
+  prefs.clock_show_alarm = false;
+  fix.ctx.now.hour = 8;
+  fix.ctx.now.second = 42;
+  fix.ctx.now_ms = 80000U;
+
+  for (bool show_sec : {false, true}) {
+    prefs.show_clock_seconds = show_sec;
+    fix.ctx.now.minute = 50;
+    fix.fill(0U);
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::MinimalDigital),
+                      ClockRenderMode::ActiveApp);
+    const std::vector<uint16_t> px_50 = fix.pixels;
+
+    fix.ctx.now.minute = 51;
+    fix.fill(0U);
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::MinimalDigital),
+                      ClockRenderMode::ActiveApp);
+    const std::vector<uint16_t> &px_51 = fix.pixels;
+
+    LATTER_CHECK(px_50 != px_51);
+    // Left portion of the time band (hour '8' and ':' — well left of the changing '0'/'1' ones digit)
+    // must remain 100% bit-identical across 8:50 -> 8:51.
+    const int ty0 = std::max(0, SCREEN_CY - dp_px(10) - kAutoFonts.time / 2);
+    const int ty1 = std::min(SCREEN_H - 1, SCREEN_CY - dp_px(10) + kAutoFonts.time / 2);
+    const int split_x = std::max(1, SCREEN_CX - dp_px(12));
+    int lit_left = 0;
+    for (int y = ty0; y <= ty1; ++y) {
+      const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+      for (int x = 0; x < split_x; ++x) {
+        LATTER_CHECK(px_50[row + static_cast<size_t>(x)] == px_51[row + static_cast<size_t>(x)]);
+        if (px_50[row + static_cast<size_t>(x)] != 0U) ++lit_left;
+      }
+    }
+    LATTER_CHECK(lit_left > 20);
+  }
+
+  // 2. Minimal Digital complication centering: "[sun] 43°  Sunny" centered within <= 4 px of SCREEN_CX
+  prefs.clock_show_weather = true;
+  prefs.clock_show_alarm = false;
+  prefs.show_clock_seconds = false;
+  ws.condition = "sunny";
+  ws.sun_state = "above_horizon";
+  ws.temperature = 43.0f;
+  fix.ctx.now.hour = 8;
+  fix.ctx.now.minute = 48;  // (8*60+48)%16 == 0 -> micro-orbit ox == 0 for exact centering check
+  fix.ctx.now.second = 0;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::MinimalDigital),
+                    ClockRenderMode::Screensaver);
+  const int comp_y0 = std::min(SCREEN_H - 1, SCREEN_CY - dp_px(10) + kAutoFonts.ambient_time / 2 + dp_px(4));
+  int min_x = SCREEN_W, max_x = -1;
+  for (int y = comp_y0; y < SCREEN_H; ++y) {
+    const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+    for (int x = 0; x < SCREEN_W; ++x) {
+      if (fix.pixels[row + static_cast<size_t>(x)] != 0U) {
+        if (x < min_x) min_x = x;
+        if (x > max_x) max_x = x;
+      }
+    }
+  }
+  LATTER_CHECK(min_x < max_x);
+  const int comp_mid = (min_x + max_x) / 2;
+  LATTER_CHECK(std::abs(comp_mid - SCREEN_CX) <= 4);
+
+  // 3. Poster Stack: zero-jitter 08:50 -> 08:51 preserves upper HH block identically
+  prefs.clock_show_weather = false;
+  prefs.clock_show_alarm = false;
+  prefs.show_clock_seconds = false;
+  fix.ctx.now.hour = 8;
+  fix.ctx.now.minute = 50;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::PosterStack),
+                    ClockRenderMode::ActiveApp);
+  const std::vector<uint16_t> ps_50 = fix.pixels;
+  fix.ctx.now.minute = 51;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::PosterStack),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(ps_50 != fix.pixels);
+  const int ps_hh_bot = std::max(1, SCREEN_CY - dp_px(18));
+  for (int y = 0; y < ps_hh_bot; ++y) {
+    const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+    for (int x = 0; x < SCREEN_W; ++x) {
+      LATTER_CHECK(ps_50[row + static_cast<size_t>(x)] == fix.pixels[row + static_cast<size_t>(x)]);
+    }
+  }
+
+  // 4. Hybrid Ring & Chronograph: single 12:00 cardinal baton (centerline lit at 12 o'clock)
+  for (ClockFaceStyle dial_face : {ClockFaceStyle::HybridRing, ClockFaceStyle::Chronograph}) {
+    prefs.show_clock_seconds = true;
+    prefs.clock_show_weather = true;
+    fix.ctx.now.hour = 8;
+    fix.ctx.now.minute = 51;
+    fix.ctx.now.second = 25;  // Keep seconds hand/tip away from 12:00
+    fix.fill(0U);
+    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(dial_face), ClockRenderMode::ActiveApp);
+
+    const bool is_wide = (SCREEN_W * 100 >= SCREEN_H * 135);
+    const int dial_cx = is_wide ? ((SCREEN_W * 34) / 100) : SCREEN_CX;
+    const int r_dial = is_wide
+                           ? std::min((SCREEN_H * 44) / 100, (SCREEN_W * 28) / 100)
+                           : canvas_px((dial_face == ClockFaceStyle::HybridRing) ? 220 : 222);
+    int twelve_lit = 0;
+    const int y_top = std::max(0, SCREEN_CY - r_dial + 2);
+    const int y_bot = std::min(SCREEN_H - 1, SCREEN_CY - r_dial + std::max(6, (r_dial * 8) / 100));
+    for (int y = y_top; y <= y_bot; ++y) {
+      const uint16_t raw = fix.pixels[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(dial_cx)];
+      const uint8_t r = static_cast<uint8_t>(((raw >> 11) & 0x1FU) << 3);
+      const uint8_t g = static_cast<uint8_t>(((raw >> 5) & 0x3FU) << 2);
+      const uint8_t b = static_cast<uint8_t>((raw & 0x1FU) << 3);
+      if (r >= 200U && g >= 200U && b >= 200U) ++twelve_lit;
+    }
+    LATTER_CHECK(twelve_lit >= 3);
+  }
+}
+
 }  // namespace
 
 void run_lpk2_fuzz_tests();
@@ -4144,6 +4458,8 @@ void run_ui_rgb565_5geom_tests() {
   test_va_8_profiles_stages_rim_aura_and_psram_eviction();
   test_volumetric_weather_sky_engine_d107_9geom();
   test_d114_control_tile_grid_and_time_overhaul_9geom();
+  test_nixie_physical_clock_d118_9geom();
+  test_clock_faces_tabular_centering_and_single_twelve_9geom();
   run_lpk2_fuzz_tests();
 }
 
