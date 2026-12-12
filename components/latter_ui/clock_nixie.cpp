@@ -11,7 +11,7 @@ using namespace latter_core;
 // ==============================================================================
 // Physical Nixie Vacuum-Tube Clock Engine (components/latter_ui/clock_nixie.cpp)
 // Pure C++20 — compiles cleanly across all 9 canonical panel geometries.
-// - Pure #000000 OLED canvas with clean straight horizontal base cutoff
+// - Pure #000000 OLED canvas with sleek minimal 3D-curved cylindrical base collars
 // - Custom bent-wire IN-18/Dalibor Farny SDF numerals (0-9) in evictable PSRAM
 // - Authentic IN-18 stacked unlit ghost cathodes (front occlusion + rear bounce)
 // - Hexagonal honeycomb wire-mesh anode cage (IPS-safe pitch >= 8 px)
@@ -523,53 +523,80 @@ LATTER_NX_NOINLINE void render_exhaust_pip(Rgb565Surface &it, uint16_t *fb,
   }
 }
 
-LATTER_NX_NOINLINE void render_nixie_cutoff_deck(Rgb565Surface &it, uint16_t *fb,
-                                                 const NixieClockLayout &ly,
-                                                 const float tube_glow[6]) noexcept {
-  const int base_y = ly.bot_y1;
-  if (base_y < 0 || base_y >= SCREEN_H || ly.tube_count <= 0) return;
+inline float nixie_base_curve_px(int w) noexcept {
+  return std::clamp(static_cast<float>(w) * 0.045f, 2.0f, 6.0f);
+}
 
-  const int raw_x0 = ly.tubes[0].x0 - dp_px(4);
-  const int raw_x1 = ly.tubes[ly.tube_count - 1].x0 + ly.tubes[ly.tube_count - 1].w - 1 + dp_px(4);
-  const int y_lo = std::max(base_y, clip_y0());
-  const int y_hi = std::min(std::min(base_y + 1, SCREEN_H - 1), clip_y1());
+LATTER_NX_NOINLINE void render_nixie_curved_base(Rgb565Surface &it, uint16_t *fb,
+                                                 int cx, int seam_y0, int w, int base_h,
+                                                 float glow_strength) noexcept {
+  if (w < 8 || base_h < 4) return;
+  const float curve_px = nixie_base_curve_px(w);
+  const float fcx = static_cast<float>(cx) + 0.5f;
+  const float hw = 0.5f * static_cast<float>(w) + 0.8f;
+  const float collar_span = std::max(4.0f, static_cast<float>(base_h) - 1.2f);
+  const float hard_bot = static_cast<float>(seam_y0 + base_h) - 0.5f;
+
+  const int y_lo = std::max(seam_y0 - static_cast<int>(std::ceil(curve_px)) - 1, clip_y0());
+  const int y_hi = std::min(std::min(seam_y0 + base_h - 1, SCREEN_H - 1), clip_y1());
   if (y_lo > y_hi) return;
+  const int x_lo = std::max(0, static_cast<int>(std::floor(fcx - hw - 1.0f)));
+  const int x_hi = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(fcx + hw + 1.0f)));
 
   for (int py = y_lo; py <= y_hi; ++py) {
-    const int inset = bezel_x_inset_for(py, SCREEN_W, SCREEN_H,
-                                        LATTER_CORNER_R, LATTER_ROUND_DISPLAY, 6);
-    const int x0 = std::max(inset, raw_x0);
-    const int x1 = std::min(SCREEN_W - 1 - inset, raw_x1);
-    if (x0 > x1) continue;
-
-    const float row_k = (py == base_y) ? 1.0f : 0.45f;
-    for (int px = x0; px <= x1; ++px) {
-      // Soft 3-px taper at far left and right deck tips
-      const int edge_d = std::min(px - x0, x1 - px);
-      const float tip_k = (edge_d < 3) ? (static_cast<float>(edge_d + 1) * 0.25f) : 1.0f;
-
-      // Subtle warm neon pool reflected along the straight deck seam directly beneath each tube
-      float pool = 0.0f;
+    const float fy = static_cast<float>(py) + 0.5f;
+    for (int px = x_lo; px <= x_hi; ++px) {
       const float fx = static_cast<float>(px) + 0.5f;
-      for (int i = 0; i < ly.tube_count; ++i) {
-        const auto &tr = ly.tubes[i];
-        const float tcx = static_cast<float>(tr.x0) + 0.5f * static_cast<float>(tr.w);
-        const float inv_hw = 1.0f / std::max(1.0f, 0.5f * static_cast<float>(tr.w));
-        const float u = (fx - tcx) * inv_hw;
-        if (std::fabs(u) < 1.25f) {
-          pool += std::exp(-(u * u) * 2.2f) * tube_glow[i];
-        }
-      }
-      pool = std::min(1.1f, pool);
+      const float dx = fx - fcx;
+      const float adx = std::fabs(dx);
+      const float cov_x = std::clamp(hw + 0.5f - adx, 0.0f, 1.0f);
+      if (cov_x <= 0.002f) continue;
 
-      const float k = row_k * tip_k;
-      const float r = (38.0f + 68.0f * pool) * k;
-      const float g = (32.0f + 22.0f * pool) * k;
-      const float b = (28.0f + 4.0f * pool) * k;
+      const float nx = std::clamp(dx / std::max(1.0f, hw), -1.0f, 1.0f);
+      const float arc_dy = curve_px * std::sqrt(std::max(0.0f, 1.0f - nx * nx));
+      const float y_top = static_cast<float>(seam_y0) - curve_px + arc_dy;
+      if (fy < y_top) continue;
+
+      const float y_bot = std::min(hard_bot, y_top + collar_span);
+      const float cov_bot = std::clamp(y_bot - fy + 0.5f, 0.0f, 1.0f);
+      const float cov = cov_x * cov_bot;
+      if (cov <= 0.002f) continue;
+
+      // Purely horizontal cylindrical 3D shading (zero vertical lines, pins, or grooves)
+      const float cyl = 0.28f + 0.72f * std::sqrt(std::max(0.0f, 1.0f - 0.82f * nx * nx));
+      const float dir_k = 1.0f - 0.14f * nx;
+      const float dt = fy - y_top;
+      const float db = std::max(0.0f, y_bot - fy);
+      const float v = std::clamp(dt / std::max(1.0f, y_bot - y_top), 0.0f, 1.0f);
+      const float warm_pool = glow_strength * std::exp(-(nx * nx) * 1.8f);
+      const float vert_fade = 1.0f - 0.36f * v;
+
+      // Smooth matte dark-anodized gunmetal/bronze sleeve
+      float r = (34.0f * cyl * dir_k + 30.0f * warm_pool * (1.0f - 0.65f * v)) * vert_fade;
+      float g = (29.0f * cyl * dir_k + 10.0f * warm_pool * (1.0f - 0.65f * v)) * vert_fade;
+      float b = (26.0f * cyl * dir_k + 2.0f * warm_pool * (1.0f - 0.65f * v)) * vert_fade;
+
+      // Crisp 3D curved upper metallic rim lip catching warm neon glow
+      if (dt < 2.8f) {
+        const float rim_t = std::exp(-((dt - 0.75f) * (dt - 0.75f)) * 1.45f);
+        const float rim_k = rim_t * (0.45f + 0.55f * cyl * dir_k);
+        r += (46.0f + 60.0f * warm_pool) * rim_k;
+        g += (38.0f + 22.0f * warm_pool) * rim_k;
+        b += (32.0f + 5.0f * warm_pool) * rim_k;
+      }
+
+      // Soft curved bottom rim contour wrapping cleanly into #000000 OLED black
+      if (db < 2.2f) {
+        const float bot_lip = std::exp(-((db - 0.75f) * (db - 0.75f)) * 2.1f) * cyl * 0.52f;
+        r += 24.0f * bot_lip;
+        g += 20.0f * bot_lip;
+        b += 18.0f * bot_lip;
+      }
+
       nixie_put_rgb_q88(it, fb, px, py,
-                        static_cast<uint32_t>(std::clamp(r, 0.0f, 255.0f) * 256.0f),
-                        static_cast<uint32_t>(std::clamp(g, 0.0f, 255.0f) * 256.0f),
-                        static_cast<uint32_t>(std::clamp(b, 0.0f, 255.0f) * 256.0f));
+                        static_cast<uint32_t>(std::clamp(r * cov, 0.0f, 255.0f) * 256.0f),
+                        static_cast<uint32_t>(std::clamp(g * cov, 0.0f, 255.0f) * 256.0f),
+                        static_cast<uint32_t>(std::clamp(b * cov, 0.0f, 255.0f) * 256.0f));
     }
   }
 }
@@ -597,11 +624,14 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
   const int box_x1 = box_x0 + sc.box_w;
   const int box_y1 = box_y0 + sc.box_h;
 
-  // Tube envelope silhouette geometry: smooth domed crown, straight vertical walls to cutoff baseline
+  // Tube envelope silhouette geometry: smooth domed crown, straight vertical walls to 3D curved base seam
   const float fcx = static_cast<float>(tr.x0) + 0.5f * static_cast<float>(tr.w);
   const float half_w = 0.5f * static_cast<float>(tr.w);
   const float r_top = std::min(half_w, static_cast<float>(tr.w) * 0.44f);
   const float y_top_arc = static_cast<float>(tr.y0) + r_top;
+  const float curve_px = nixie_base_curve_px(tr.w);
+  const float seam_base_y = static_cast<float>(tr.y0 + tr.h) - curve_px;
+  const float ao_span = std::max(6.0f, static_cast<float>(tr.h) * 0.10f);
   const float bleed_px = std::clamp(static_cast<float>(tr.w) * 0.048f, 3.0f, 6.0f);
   const int pad_x = static_cast<int>(std::ceil(bleed_px)) + 1;
 
@@ -648,8 +678,7 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
     const float dy_cloud = (fy - fcy_glow) * inv_ry_cloud;
     const float dy_cloud2 = dy_cloud * dy_cloud;
     const float v_norm = std::clamp(static_cast<float>(py - tr.y0) / std::max(1.0f, static_cast<float>(tr.h)), 0.0f, 1.0f);
-    const float bot_ao = (v_norm > 0.90f) ? (1.0f - 0.38f * ((v_norm - 0.90f) * 10.0f)) : 1.0f;
-    const bool in_mesh_y = (py > mica_y1 + 2 && py < tr.y0 + tr.h - 3);
+    const bool in_mesh_y_base = (py > mica_y1 + 2);
     const bool in_box_y = (py >= box_y0 && py < box_y1);
     const size_t box_row_off = in_box_y ? (static_cast<size_t>(py - box_y0) * static_cast<size_t>(sc.box_w)) : 0U;
 
@@ -660,6 +689,12 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
       const float fx = static_cast<float>(px) + 0.5f;
       const float dx = fx - fcx;
       const float adx = std::fabs(dx);
+
+      const float nx_seam = std::clamp(dx / std::max(1.0f, half_w), -1.0f, 1.0f);
+      const float y_seam = seam_base_y + curve_px * std::sqrt(std::max(0.0f, 1.0f - nx_seam * nx_seam));
+      if (fy > y_seam + 1.0f) continue;
+      const float dy_above = std::max(0.0f, y_seam - fy);
+      const float bot_ao = (dy_above < ao_span) ? (1.0f - 0.34f * (1.0f - dy_above / ao_span)) : 1.0f;
 
       // Compute exact signed distance to tube silhouette (negative inside, positive outside)
       float dist_out = adx - row_hw;
@@ -686,6 +721,7 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
       const float cov = std::clamp(0.5f - dist_out, 0.0f, 1.0f);
       const float nx = std::clamp(dx * inv_hw, -1.0f, 1.0f);
       const float anx = std::fabs(nx);
+      const bool in_mesh_y = in_mesh_y_base && (dy_above > 2.5f);
 
       // 1. Dark smoky vacuum interior + smooth elliptical neon plasma chamber cloud
       const float dx_cloud = dx * inv_rx_cloud;
@@ -819,8 +855,9 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
     render_tube_oom_fallback(it, tr, cur_d, cur_w);
   }
 
-  // Seamless blown-glass exhaust pinch-off pip over crown
+  // Seamless blown-glass exhaust pinch-off pip over crown & minimal 3D-curved cylindrical base collar
   render_exhaust_pip(it, fb, tcx, tr.y0, tr.w, tr.pip_h, total_glow);
+  render_nixie_curved_base(it, fb, tcx, tr.y0 + tr.h, tr.w, tr.base_h, total_glow);
 }
 
 // ------------------------------------------------------------------------------
@@ -834,6 +871,9 @@ LATTER_NX_NOINLINE void render_nixie_colon(Rgb565Surface &it, uint16_t *fb,
   const float half_w = 0.5f * static_cast<float>(cr.w);
   const float r_top = std::min(half_w, static_cast<float>(cr.w) * 0.46f);
   const float y_top_arc = static_cast<float>(cr.y0) + r_top;
+  const float curve_px = nixie_base_curve_px(cr.w);
+  const float seam_base_y = static_cast<float>(cr.y0 + cr.h) - curve_px;
+  const float ao_span = std::max(4.0f, static_cast<float>(cr.h) * 0.10f);
 
   // Two glowing neon bead electrodes inside the slender glass capsule
   const float b1_y = static_cast<float>(cr.y0) + 0.34f * static_cast<float>(cr.h);
@@ -867,6 +907,10 @@ LATTER_NX_NOINLINE void render_nixie_colon(Rgb565Surface &it, uint16_t *fb,
 
       const float nx = std::clamp(dx * inv_hw, -1.0f, 1.0f);
       const float anx = std::fabs(nx);
+      const float y_seam = seam_base_y + curve_px * std::sqrt(std::max(0.0f, 1.0f - nx * nx));
+      if (fy > y_seam + 1.0f) continue;
+      const float dy_above = std::max(0.0f, y_seam - fy);
+      const float c_ao = (dy_above < ao_span) ? (1.0f - 0.34f * (1.0f - dy_above / ao_span)) : 1.0f;
 
       // Dark miniature glass tube body
       float r = 10.0f, g = 8.0f, b = 7.0f;
@@ -911,8 +955,6 @@ LATTER_NX_NOINLINE void render_nixie_colon(Rgb565Surface &it, uint16_t *fb,
         b += 12.0f * sp;
       }
 
-      const float c_vn = std::clamp(static_cast<float>(py - cr.y0) / std::max(1.0f, static_cast<float>(cr.h)), 0.0f, 1.0f);
-      const float c_ao = (c_vn > 0.90f) ? (1.0f - 0.38f * ((c_vn - 0.90f) * 10.0f)) : 1.0f;
       const float c_k = cov * c_ao;
       nixie_put_rgb_q88(it, fb, px, py,
                         static_cast<uint32_t>(std::clamp(r * c_k, 0.0f, 255.0f) * 256.0f),
@@ -921,8 +963,9 @@ LATTER_NX_NOINLINE void render_nixie_colon(Rgb565Surface &it, uint16_t *fb,
     }
   }
 
-  // Seamless mini exhaust pip on top of slender separator tube (bottom cut off cleanly at shared baseline)
+  // Seamless mini exhaust pip on top & matching curved cylindrical collar on shared baseline
   render_exhaust_pip(it, fb, cr.cx, cr.y0, cr.w, cr.pip_h, bulb_gain * 0.6f);
+  render_nixie_curved_base(it, fb, cr.cx, cr.y0 + cr.h, cr.w, cr.base_h, bulb_gain * 0.65f);
 }
 
 // ------------------------------------------------------------------------------
@@ -1089,33 +1132,34 @@ NixieClockLayout compute_nixie_clock_layout(int cx, int cy, bool show_live_sec) 
   ly.colon_count = six_tube ? 2 : 1;
 
   // Vertical budget leaves generous breathing room for Date above & Complications below across all 9 geometries
-  const int max_stack_h = std::min((SCREEN_H * 45) / 100, SCREEN_H - dp_px(164));
+  const int max_stack_h = std::min((SCREEN_H * 46) / 100, SCREEN_H - dp_px(160));
   const int est_half_h = std::max(48, max_stack_h / 2);
   const int margin_x = LATTER_ROUND_DISPLAY ? std::max(10, dp_px(12)) : std::max(12, dp_px(18));
 
-  // Bezel-safe horizontal span evaluated at BOTH upper dome & lower cutoff baseline chords
+  // Bezel-safe horizontal span evaluated at BOTH upper dome & lower curved base collar chords
   const int y_probe_top = std::max(0, cy - est_half_h + dp_px(6));
-  const int y_probe_bot = std::min(SCREEN_H - 1, cy + est_half_h - dp_px(4));
+  const int y_probe_bot = std::min(SCREEN_H - 1, cy + est_half_h - dp_px(2));
   const int inset_top = bezel_x_inset_for(y_probe_top, SCREEN_W, SCREEN_H,
                                           LATTER_CORNER_R, LATTER_ROUND_DISPLAY, margin_x);
   const int inset_bot = bezel_x_inset_for(y_probe_bot, SCREEN_W, SCREEN_H,
                                           LATTER_CORNER_R, LATTER_ROUND_DISPLAY, margin_x);
   const int safe_w = std::max(160, SCREEN_W - 2 * std::max(inset_top, inset_bot));
 
-  // Balanced IN-18 glass tube proportions (h/w ~ 1.62-1.66, total stack = h + pip ~ 1.76 * w)
-  const int max_w_from_h = std::max(40, (max_stack_h * 100) / 176);
+  // Balanced IN-18 glass tube + sleek curved base collar (total stack = pip + h + base ~ 1.84 * w)
+  const int max_w_from_h = std::max(40, (max_stack_h * 100) / 184);
 
   if (!six_tube) {
     // 4-Tube Layout: [T0] gap [T1] colon [T2] gap [T3]
     // total_w = 4*w + 2*(0.10*w) + 0.34*w = 4.54 * w
     int tw = std::min((safe_w * 100) / 454, max_w_from_h);
     tw = std::clamp(tw, 46, 164);
-    int th = std::clamp((tw * 162) / 100, 78, std::max(78, (max_stack_h * 90) / 100));
+    int th = std::clamp((tw * 158) / 100, 76, std::max(76, (max_stack_h * 84) / 100));
     int pip_h = std::clamp((tw * 10) / 100, 6, 14);
+    int base_h = std::clamp((tw * 13) / 100, 8, 18);
 
-    // Refine once for round panels against the actual solved tube vertical span
+    // Refine once for round panels against the actual solved tube + collar vertical span
     if (LATTER_ROUND_DISPLAY) {
-      const int actual_half = (pip_h + th) / 2;
+      const int actual_half = (pip_h + th + base_h) / 2;
       const int rt = bezel_x_inset_for(std::max(0, cy - actual_half + pip_h / 2),
                                        SCREEN_W, SCREEN_H, LATTER_CORNER_R, true, margin_x);
       const int rb = bezel_x_inset_for(std::min(SCREEN_H - 1, cy + actual_half),
@@ -1124,8 +1168,9 @@ NixieClockLayout compute_nixie_clock_layout(int cx, int cy, bool show_live_sec) 
       const int refined_tw = std::clamp(std::min((refined_safe_w * 100) / 454, max_w_from_h), 46, 164);
       if (refined_tw < tw) {
         tw = refined_tw;
-        th = std::clamp((tw * 162) / 100, 78, std::max(78, (max_stack_h * 90) / 100));
+        th = std::clamp((tw * 158) / 100, 76, std::max(76, (max_stack_h * 84) / 100));
         pip_h = std::clamp((tw * 10) / 100, 6, 14);
+        base_h = std::clamp((tw * 13) / 100, 8, 18);
       }
     }
 
@@ -1133,9 +1178,9 @@ NixieClockLayout compute_nixie_clock_layout(int cx, int cy, bool show_live_sec) 
     const int colon_gap = std::clamp((tw * 34) / 100, 18, 52);
     const int total_w = tw * 4 + tube_gap * 2 + colon_gap;
     const int start_x = cx - total_w / 2;
-    const int total_h = pip_h + th;
+    const int total_h = pip_h + th + base_h;
     const int ty0 = cy - total_h / 2 + pip_h - dp_px(2);
-    const int baseline_y = ty0 + th;
+    const int bot_y1 = ty0 + th + base_h;
 
     const int xs[4] = {
         start_x,
@@ -1144,31 +1189,34 @@ NixieClockLayout compute_nixie_clock_layout(int cx, int cy, bool show_live_sec) 
         start_x + tw * 3 + tube_gap * 2 + colon_gap,
     };
     for (int i = 0; i < 4; ++i) {
-      ly.tubes[i] = NixieTubeRect{xs[i], ty0, tw, th, pip_h, false};
+      ly.tubes[i] = NixieTubeRect{xs[i], ty0, tw, th, pip_h, base_h, false};
     }
 
     const int col_w = std::clamp((tw * 24) / 100, 11, 32);
     const int col_h = std::max(40, (th * 68) / 100);
     const int col_pip = std::clamp((col_w * 24) / 100, 4, 9);
-    const int col_y0 = baseline_y - col_h;
-    ly.colons[0] = NixieColonRect{xs[1] + tw + colon_gap / 2, col_y0, col_w, col_h, col_pip};
+    const int col_base = std::clamp((col_w * 36) / 100, 7, base_h);
+    const int col_y0 = bot_y1 - col_base - col_h;
+    ly.colons[0] = NixieColonRect{xs[1] + tw + colon_gap / 2, col_y0, col_w, col_h, col_pip, col_base};
 
     ly.top_y0 = ty0 - pip_h;
-    ly.bot_y1 = baseline_y;
+    ly.bot_y1 = bot_y1;
     return ly;
   }
 
   // 6-Tube Layout (Desk & Wide Panels): [H0][H1] : [M0][M1] : [s0][s1]
-  // 4 large main tubes (w) + 2 smaller seconds tubes (0.74*w), shared horizontal cutoff baseline
+  // 4 large main tubes (w) + 2 smaller seconds tubes (0.74*w), shared bottom baseline
   // total_w = 4*w + 2*(0.74*w) + 3*(0.10*w) + 0.32*w + 0.26*w = 6.36 * w
   int tw = std::min((safe_w * 100) / 636, max_w_from_h);
   tw = std::clamp(tw, 62, 164);
-  const int th = std::clamp((tw * 166) / 100, 106, std::max(106, (max_stack_h * 90) / 100));
+  const int th = std::clamp((tw * 162) / 100, 102, std::max(102, (max_stack_h * 84) / 100));
   const int pip_h = std::clamp((tw * 10) / 100, 7, 16);
+  const int base_h = std::clamp((tw * 13) / 100, 9, 18);
 
   const int sw = std::max(46, (tw * 74) / 100);
-  const int sh = std::max(80, (th * 74) / 100);
+  const int sh = std::max(78, (th * 74) / 100);
   const int spip_h = std::clamp((sw * 10) / 100, 5, 12);
+  const int sbase_h = std::clamp((sw * 13) / 100, 7, 14);
 
   const int tube_gap = std::clamp((tw * 10) / 100, 7, 16);
   const int sec_gap = std::max(5, (tube_gap * 82) / 100);
@@ -1177,40 +1225,42 @@ NixieClockLayout compute_nixie_clock_layout(int cx, int cy, bool show_live_sec) 
   const int total_w = tw * 4 + sw * 2 + tube_gap * 2 + sec_gap + col1_gap + col2_gap;
   const int start_x = cx - total_w / 2;
 
-  const int total_h = pip_h + th;
+  const int total_h = pip_h + th + base_h;
   const int ty0 = cy - total_h / 2 + pip_h - dp_px(2);
-  const int baseline_y = ty0 + th;
-  const int sy0 = baseline_y - sh;
+  const int bot_y1 = ty0 + th + base_h;
+  const int sy0 = bot_y1 - sbase_h - sh;
 
   int x = start_x;
-  ly.tubes[0] = NixieTubeRect{x, ty0, tw, th, pip_h, false};
+  ly.tubes[0] = NixieTubeRect{x, ty0, tw, th, pip_h, base_h, false};
   x += tw + tube_gap;
-  ly.tubes[1] = NixieTubeRect{x, ty0, tw, th, pip_h, false};
+  ly.tubes[1] = NixieTubeRect{x, ty0, tw, th, pip_h, base_h, false};
   x += tw;
   const int col1_cx = x + col1_gap / 2;
   x += col1_gap;
-  ly.tubes[2] = NixieTubeRect{x, ty0, tw, th, pip_h, false};
+  ly.tubes[2] = NixieTubeRect{x, ty0, tw, th, pip_h, base_h, false};
   x += tw + tube_gap;
-  ly.tubes[3] = NixieTubeRect{x, ty0, tw, th, pip_h, false};
+  ly.tubes[3] = NixieTubeRect{x, ty0, tw, th, pip_h, base_h, false};
   x += tw;
   const int col2_cx = x + col2_gap / 2;
   x += col2_gap;
-  ly.tubes[4] = NixieTubeRect{x, sy0, sw, sh, spip_h, true};
+  ly.tubes[4] = NixieTubeRect{x, sy0, sw, sh, spip_h, sbase_h, true};
   x += sw + sec_gap;
-  ly.tubes[5] = NixieTubeRect{x, sy0, sw, sh, spip_h, true};
+  ly.tubes[5] = NixieTubeRect{x, sy0, sw, sh, spip_h, sbase_h, true};
 
   const int c1_w = std::clamp((tw * 23) / 100, 14, 34);
   const int c1_h = std::max(50, (th * 68) / 100);
   const int c1_pip = std::clamp((c1_w * 24) / 100, 4, 9);
-  ly.colons[0] = NixieColonRect{col1_cx, baseline_y - c1_h, c1_w, c1_h, c1_pip};
+  const int c1_base = std::clamp((c1_w * 36) / 100, 7, base_h);
+  ly.colons[0] = NixieColonRect{col1_cx, bot_y1 - c1_base - c1_h, c1_w, c1_h, c1_pip, c1_base};
 
   const int c2_w = std::clamp((sw * 24) / 100, 12, 26);
   const int c2_h = std::max(40, (sh * 68) / 100);
   const int c2_pip = std::clamp((c2_w * 24) / 100, 4, 8);
-  ly.colons[1] = NixieColonRect{col2_cx, baseline_y - c2_h, c2_w, c2_h, c2_pip};
+  const int c2_base = std::clamp((c2_w * 36) / 100, 6, sbase_h);
+  ly.colons[1] = NixieColonRect{col2_cx, bot_y1 - c2_base - c2_h, c2_w, c2_h, c2_pip, c2_base};
 
   ly.top_y0 = ty0 - pip_h;
-  ly.bot_y1 = baseline_y;
+  ly.bot_y1 = bot_y1;
   return ly;
 }
 
@@ -1251,9 +1301,7 @@ void render_nixie_clock_bank(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 
   uint16_t *fb = active_frame_buf16();
-  float tube_glow[6]{};
   for (int i = 0; i < ly.tube_count; ++i) {
-    tube_glow[i] = std::clamp(cur_w[i] + prev_w[i], 0.0f, 1.15f);
     NixieSizeCache &sc = ly.tubes[i].is_sec ? pool.slots[1] : pool.slots[0];
     render_nixie_tube(it, fb, ly.tubes[i], sc, cur_d[i], cur_w[i], prev_d[i], prev_w[i]);
   }
@@ -1265,9 +1313,6 @@ void render_nixie_clock_bank(Rgb565Surface &it, const UiFrameContext &ctx,
   for (int c = 0; c < ly.colon_count; ++c) {
     render_nixie_colon(it, fb, ly.colons[c], colon_gain);
   }
-
-  // Crisp straight horizontal cutoff line flush beneath the tube bank
-  render_nixie_cutoff_deck(it, fb, ly, tube_glow);
 }
 
 }  // namespace latter_ui

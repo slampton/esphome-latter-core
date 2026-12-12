@@ -39,6 +39,8 @@ enum class ClockRenderMode : uint8_t {
 void render_clock_face(Rgb565Surface &it, const UiFrameContext &ctx,
                        uint8_t face_idx, ClockRenderMode mode);
 bool is_split_flap_animating(uint32_t now_ms) noexcept;
+void reset_split_flap_state() noexcept;
+void split_flap_cache_drop() noexcept;
 bool is_nixie_animating(uint32_t now_ms) noexcept;
 void reset_nixie_anim_state() noexcept;
 bool clock_face_needs_live_anim(uint8_t face_idx,

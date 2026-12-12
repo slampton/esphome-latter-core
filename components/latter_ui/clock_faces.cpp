@@ -27,7 +27,8 @@ namespace {
 #define LATTER_CF_NOINLINE
 #endif
 
-constexpr uint32_t kSplitFlapFlipMs = 340U;
+constexpr uint32_t kSplitFlapFlipMs = 540U;
+constexpr uint32_t kSplitFlapSafetyMarginMs = 250U;
 
 struct SplitFlapState {
   int last_hhmm{-1};
@@ -41,6 +42,109 @@ SplitFlapState &split_flap_state() noexcept {
   static SplitFlapState st{};
   return st;
 }
+
+struct SplitFlapCardCacheSlot {
+  uint16_t *prev_px{nullptr};
+  uint16_t *cur_px{nullptr};
+  size_t cap_px{0U};
+  int w{0};
+  int h{0};
+  const void *font_handle{nullptr};
+  uint32_t digit_col_raw{0U};
+  char prev_txt[4]{};
+  char cur_txt[4]{};
+  bool valid{false};
+};
+
+struct SplitFlapCachePool {
+  SplitFlapCardCacheSlot slots[2]{};  // 0 = hour, 1 = minute
+};
+
+SplitFlapCachePool &split_flap_cache_pool() noexcept {
+  static SplitFlapCachePool pool{};
+  return pool;
+}
+
+struct SplitFlapPsramEvictorRegistrar {
+  SplitFlapPsramEvictorRegistrar() noexcept {
+    register_psram_cache_evictor(&split_flap_cache_drop, true);
+  }
+};
+const SplitFlapPsramEvictorRegistrar kSplitFlapPsramEvictorRegistrar{};
+
+inline uint16_t sf_pack_rgb565(int r, int g, int b, int px = 0, int py = 0) noexcept {
+  const uint32_t r88 = static_cast<uint32_t>(std::clamp(r, 0, 255)) << 8;
+  const uint32_t g88 = static_cast<uint32_t>(std::clamp(g, 0, 255)) << 8;
+  const uint32_t b88 = static_cast<uint32_t>(std::clamp(b, 0, 255)) << 8;
+  return dither_rgb565(r88, g88, b88, kBayer4[py & 3][px & 3]);
+}
+
+inline uint16_t sf_blend_native_rgb565(uint16_t bg_raw, UiColor fg, int alpha_255,
+                                       int px = 0, int py = 0) noexcept {
+  if (alpha_255 <= 0) return bg_raw;
+  if (alpha_255 >= 255) return sf_pack_rgb565(fg.r, fg.g, fg.b, px, py);
+  const int r5 = (bg_raw >> 11) & 0x1F;
+  const int g6 = (bg_raw >> 5) & 0x3F;
+  const int b5 = bg_raw & 0x1F;
+  const int br = (r5 << 3) | (r5 >> 2);
+  const int bg = (g6 << 2) | (g6 >> 4);
+  const int bb = (b5 << 3) | (b5 >> 2);
+  const int a_q8 = alpha_255 + (alpha_255 >> 7);
+  const int ia = 256 - a_q8;
+  const int rr = (br * ia + static_cast<int>(fg.r) * a_q8 + 128) >> 8;
+  const int rg = (bg * ia + static_cast<int>(fg.g) * a_q8 + 128) >> 8;
+  const int rb = (bb * ia + static_cast<int>(fg.b) * a_q8 + 128) >> 8;
+  return sf_pack_rgb565(rr, rg, rb, px, py);
+}
+
+inline uint16_t sf_shade_native_rgb565(uint16_t raw, int lit_q8, int add_rgb = 0,
+                                       int px = 0, int py = 0) noexcept {
+  const int r5 = (raw >> 11) & 0x1F;
+  const int g6 = (raw >> 5) & 0x3F;
+  const int b5 = raw & 0x1F;
+  const int br = (r5 << 3) | (r5 >> 2);
+  const int bg = (g6 << 2) | (g6 >> 4);
+  const int bb = (b5 << 3) | (b5 >> 2);
+  const int rr = std::clamp(((br * lit_q8 + 128) >> 8) + add_rgb, 0, 255);
+  const int rg = std::clamp(((bg * lit_q8 + 128) >> 8) + add_rgb, 0, 255);
+  const int rb = std::clamp(((bb * lit_q8 + 128) >> 8) + add_rgb, 0, 255);
+  return sf_pack_rgb565(rr, rg, rb, px, py);
+}
+
+inline void sf_put_native_px(Rgb565Surface &it, uint16_t *fb, int px, int py,
+                             uint16_t native_raw, int cov_255) noexcept {
+  if (cov_255 <= 0 || px < 0 || px >= SCREEN_W || !row_in_clip_band(py)) return;
+  if (fb != nullptr) {
+    uint16_t &dst = fb[static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(px)];
+    if (cov_255 >= 255) {
+      dst = encode_hw_rgb565_raw(native_raw);
+      return;
+    }
+    const uint16_t bg_raw = decode_hw_rgb565_raw(dst);
+    const int r5 = (native_raw >> 11) & 0x1F;
+    const int g6 = (native_raw >> 5) & 0x3F;
+    const int b5 = native_raw & 0x1F;
+    const UiColor fg{static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
+                     static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
+                     static_cast<uint8_t>((b5 << 3) | (b5 >> 2))};
+    dst = encode_hw_rgb565_raw(sf_blend_native_rgb565(bg_raw, fg, cov_255));
+    return;
+  }
+  if (cov_255 >= 128) {
+    const int r5 = (native_raw >> 11) & 0x1F;
+    const int g6 = (native_raw >> 5) & 0x3F;
+    const int b5 = native_raw & 0x1F;
+    fast_pixel(it, px, py,
+               UiColor{static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
+                       static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
+                       static_cast<uint8_t>((b5 << 3) | (b5 >> 2))});
+  }
+}
+
+constexpr UiColor kFlapCardTop{38, 43, 52};
+constexpr UiColor kFlapCardBot{18, 21, 27};
+constexpr UiColor kFlapRimTop{68, 76, 88};
+constexpr UiColor kFlapRimBot{30, 34, 42};
 
 inline void compute_micro_orbit(const UiFrameContext &ctx, ClockRenderMode mode,
                                 int &out_ox, int &out_oy) noexcept {
@@ -484,8 +588,321 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
 }
 
 // ==============================================================================
-// FACE 1: Split-Flap (Solari departure board; 340 ms mechanical fold on minute change)
+// FACE 1: Split-Flap (Solari departure board; 540 ms 4-surface mechanical fold)
 // ==============================================================================
+LATTER_CF_NOINLINE void rasterize_flap_card_to_buf(uint16_t *dst, int cw, int ch, float cr,
+                                                   UiFontView font, const char *txt,
+                                                   int dw, int cw_colon, UiColor digit_col) noexcept {
+  if (dst == nullptr || cw <= 4 || ch <= 4) return;
+  const UiColor c_top = map_panel_color(kFlapCardTop);
+  const UiColor c_bot = map_panel_color(kFlapCardBot);
+  const UiColor r_top = map_panel_color(kFlapRimTop);
+  const UiColor r_bot = map_panel_color(kFlapRimBot);
+  const UiColor sheen = map_panel_color(UiColor(255, 255, 255));
+  const UiColor fg = map_panel_color(digit_col);
+
+  AaRoundRect outer{}, inner{};
+  outer.init(0, 0, cw, ch, cr);
+  inner.init(1, 1, std::max(1, cw - 2), std::max(1, ch - 2), std::max(0.0f, cr - 1.0f));
+  const int den = std::max(1, ch - 1);
+  const int sheen_x0 = static_cast<int>(cr);
+  const int sheen_x1 = cw - 1 - static_cast<int>(cr);
+
+  for (int y = 0; y < ch; ++y) {
+    const uint32_t bg_r88 = (static_cast<uint32_t>(c_top.r) << 8) +
+                            static_cast<uint32_t>(((static_cast<int>(c_bot.r) - static_cast<int>(c_top.r)) * y * 256) / den);
+    const uint32_t bg_g88 = (static_cast<uint32_t>(c_top.g) << 8) +
+                            static_cast<uint32_t>(((static_cast<int>(c_bot.g) - static_cast<int>(c_top.g)) * y * 256) / den);
+    const uint32_t bg_b88 = (static_cast<uint32_t>(c_top.b) << 8) +
+                            static_cast<uint32_t>(((static_cast<int>(c_bot.b) - static_cast<int>(c_top.b)) * y * 256) / den);
+
+    const int rim_r = static_cast<int>(r_top.r) + ((static_cast<int>(r_bot.r) - static_cast<int>(r_top.r)) * y) / den;
+    const int rim_g = static_cast<int>(r_top.g) + ((static_cast<int>(r_bot.g) - static_cast<int>(r_top.g)) * y) / den;
+    const int rim_b = static_cast<int>(r_top.b) + ((static_cast<int>(r_bot.b) - static_cast<int>(r_top.b)) * y) / den;
+    const UiColor rim_col{static_cast<uint8_t>(rim_r), static_cast<uint8_t>(rim_g), static_cast<uint8_t>(rim_b)};
+
+    uint16_t *row = dst + static_cast<size_t>(y) * static_cast<size_t>(cw);
+    float dy_o = 0.0f, dy_i = 0.0f;
+    int os0 = 0, os1 = -1, oe0 = 0, oe1 = -1;
+    int is0 = 0, is1 = -1, ie0 = 0, ie1 = -1;
+    const bool has_o = outer.row(y, dy_o, os0, os1, oe0, oe1);
+    const bool has_i = inner.row(y, dy_i, is0, is1, ie0, ie1);
+
+    for (int x = 0; x < cw; ++x) {
+      uint16_t px = dither_rgb565(bg_r88, bg_g88, bg_b88, kBayer4[y & 3][x & 3]);
+      if (has_o && x >= oe0 && x <= oe1) {
+        const bool in_inner_solid = has_i && (x >= is0 && x <= is1);
+        if (!in_inner_solid) {
+          const int a_out = (x >= os0 && x <= os1) ? 255 : outer.coverage(x, dy_o);
+          int a_in = 0;
+          if (has_i && x >= ie0 && x <= ie1) {
+            a_in = inner.coverage(x, dy_i);
+          }
+          const int rim_a = std::clamp(a_out - a_in, 0, 255);
+          if (rim_a > 0) {
+            px = sf_blend_native_rgb565(px, rim_col, rim_a, x, y);
+          }
+        }
+      }
+      if (y == 1 && x >= sheen_x0 && x <= sheen_x1) {
+        px = sf_blend_native_rgb565(px, sheen, 32, x, y);
+      }
+      row[x] = px;
+    }
+  }
+
+  // Rasterize tabular digits bit-identically to static draw_clock_tabular_digits()
+  const int bpp = font.get_bpp();
+  if (txt == nullptr || font == nullptr || font.find_glyph_fn == nullptr || bpp <= 0 || bpp > 4) return;
+  const int bpp_max = (1 << bpp) - 1;
+  const int txt_span = measure_clock_tabular_width(txt, dw, cw_colon);
+  int cur_x = (cw - txt_span) / 2;
+  const int cy = ch / 2;
+
+  for (const char *p = txt; *p != '\0'; ++p) {
+    const int col_w = (*p >= '0' && *p <= '9') ? dw : cw_colon;
+    char g_str[2] = {*p, '\0'};
+    int x_pen = 0, y_pen = 0;
+    compute_text_pen_origin(cur_x + col_w / 2, cy, g_str, font, UiTextAlign::CENTER, &x_pen, &y_pen);
+    UiGlyphData glyph{};
+    if (font.find_glyph(static_cast<uint32_t>(static_cast<unsigned char>(*p)), glyph) &&
+        glyph.data != nullptr && glyph.width > 0 && glyph.height > 0) {
+      const uint8_t *data = glyph.data;
+      const int gx0 = x_pen + glyph.offset_x;
+      const int gy0 = y_pen + glyph.offset_y;
+      uint8_t bitmask = 0;
+      uint8_t pixel_data = 0;
+      for (int gy = 0; gy < glyph.height; ++gy) {
+        const int py = gy0 + gy;
+        uint16_t *row = (py >= 0 && py < ch) ? (dst + static_cast<size_t>(py) * static_cast<size_t>(cw)) : nullptr;
+        for (int gx = 0; gx < glyph.width; ++gx) {
+          uint8_t pixel = 0;
+          if (bpp == 1) {
+            if (bitmask == 0) {
+              pixel_data = *data++;
+              bitmask = 0x80U;
+            }
+            if ((pixel_data & bitmask) != 0U) pixel = 1U;
+            bitmask >>= 1;
+          } else {
+            for (int bit = 0; bit < bpp; ++bit) {
+              if (bitmask == 0) {
+                pixel_data = *data++;
+                bitmask = 0x80U;
+              }
+              pixel <<= 1;
+              if ((pixel_data & bitmask) != 0U) pixel |= 1U;
+              bitmask >>= 1;
+            }
+          }
+          if (pixel != 0U && row != nullptr) {
+            const int px = gx0 + gx;
+            if (px >= 0 && px < cw) {
+              const int a = (pixel == static_cast<uint8_t>(bpp_max))
+                                ? 255
+                                : ((static_cast<int>(pixel) * 255 + (bpp_max >> 1)) / bpp_max);
+              row[px] = sf_blend_native_rgb565(row[px], fg, a);
+            }
+          }
+        }
+      }
+    }
+    cur_x += col_w;
+  }
+}
+
+LATTER_CF_NOINLINE bool ensure_split_flap_buffers(int slot_idx, int cw, int ch, float cr,
+                                                  UiFontView font, const char *prev_txt,
+                                                  const char *cur_txt, int dw, int cw_colon,
+                                                  UiColor digit_col,
+                                                  const uint16_t *&out_prev,
+                                                  const uint16_t *&out_cur) noexcept {
+  out_prev = nullptr;
+  out_cur = nullptr;
+  if (slot_idx < 0 || slot_idx > 1 || cw <= 4 || ch <= 4) return false;
+  auto &slot = split_flap_cache_pool().slots[slot_idx];
+  const size_t need_px = static_cast<size_t>(cw) * static_cast<size_t>(ch);
+  const uint32_t col_key = (static_cast<uint32_t>(digit_col.r) << 16) |
+                           (static_cast<uint32_t>(digit_col.g) << 8) |
+                           static_cast<uint32_t>(digit_col.b);
+
+  if (slot.valid && slot.prev_px != nullptr && slot.cur_px != nullptr &&
+      slot.w == cw && slot.h == ch && slot.font_handle == font.handle &&
+      slot.digit_col_raw == col_key &&
+      std::strcmp(slot.prev_txt, prev_txt) == 0 &&
+      std::strcmp(slot.cur_txt, cur_txt) == 0) {
+    out_prev = slot.prev_px;
+    out_cur = slot.cur_px;
+    return true;
+  }
+
+  if (slot.cap_px < need_px || slot.prev_px == nullptr || slot.cur_px == nullptr) {
+    if (slot.prev_px != nullptr) { ui_psram_free(slot.prev_px); slot.prev_px = nullptr; }
+    if (slot.cur_px != nullptr) { ui_psram_free(slot.cur_px); slot.cur_px = nullptr; }
+    slot.cap_px = 0U;
+    slot.valid = false;
+    uint16_t *p_buf = static_cast<uint16_t *>(ui_psram_malloc(need_px * sizeof(uint16_t)));
+    uint16_t *c_buf = (p_buf != nullptr)
+                          ? static_cast<uint16_t *>(ui_psram_malloc(need_px * sizeof(uint16_t)))
+                          : nullptr;
+    if (p_buf == nullptr || c_buf == nullptr) {
+      if (p_buf != nullptr) ui_psram_free(p_buf);
+      if (c_buf != nullptr) ui_psram_free(c_buf);
+      return false;
+    }
+    slot.prev_px = p_buf;
+    slot.cur_px = c_buf;
+    slot.cap_px = need_px;
+  }
+
+  rasterize_flap_card_to_buf(slot.prev_px, cw, ch, cr, font, prev_txt, dw, cw_colon, digit_col);
+  rasterize_flap_card_to_buf(slot.cur_px, cw, ch, cr, font, cur_txt, dw, cw_colon, digit_col);
+  slot.w = cw;
+  slot.h = ch;
+  slot.font_handle = font.handle;
+  slot.digit_col_raw = col_key;
+  std::snprintf(slot.prev_txt, sizeof(slot.prev_txt), "%.3s", prev_txt);
+  std::snprintf(slot.cur_txt, sizeof(slot.cur_txt), "%.3s", cur_txt);
+  slot.valid = true;
+  out_prev = slot.prev_px;
+  out_cur = slot.cur_px;
+  return true;
+}
+
+LATTER_CF_NOINLINE void blit_flipping_flap_card(Rgb565Surface &it, int x0, int card_y0,
+                                                int cw, int ch, float cr,
+                                                const uint16_t *prev_px, const uint16_t *cur_px,
+                                                float flip_p) noexcept {
+  const int half_h = ch / 2;
+  const bool phase1 = (flip_p < 0.50f);
+  float cos_t = 1.0f;
+  float sin_t = 0.0f;
+  if (phase1) {
+    const float u = std::clamp(flip_p * 2.0f, 0.0f, 1.0f);
+    const float theta = (u * u * 0.65f + u * 0.35f) * HALF_PI_F;
+    cos_t = std::cos(theta);
+    sin_t = std::sin(theta);
+  } else {
+    const float u = std::clamp((flip_p - 0.50f) * 2.0f, 0.0f, 1.0f);
+    if (u < 0.88f) {
+      const float v = u / 0.88f;
+      const float theta = (1.0f - (1.0f - v) * (1.0f - v)) * HALF_PI_F;
+      cos_t = std::sin(theta);
+      sin_t = std::cos(theta);
+    } else {
+      // Subtle tactile rebound settle at mechanical bottom stop
+      const float b = (u - 0.88f) / 0.12f;
+      cos_t = 1.0f - 0.045f * std::sin(b * PI_F);
+      sin_t = 0.0f;
+    }
+  }
+
+  const int fold_h = std::max(2, static_cast<int>(std::lround(static_cast<float>(half_h) * cos_t)));
+  const int p1_top = half_h - fold_h;
+  const int p2_bot = std::min(ch, half_h + fold_h);
+  const int shadow_h = std::max(4, static_cast<int>(static_cast<float>(half_h) * 0.28f * (0.35f + 0.65f * sin_t)));
+
+  AaRoundRect rr{};
+  rr.init(0, 0, cw, ch, cr);
+  uint16_t *fb = active_frame_buf16();
+
+  // 1. Static background halves: upper = NEW (cur_px), lower = OLD (prev_px)
+  const int ly_lo = std::max(0, clip_y0() - card_y0);
+  const int ly_hi = std::min(ch - 1, clip_y1() - card_y0);
+  for (int ly = ly_lo; ly <= ly_hi; ++ly) {
+    float dy = 0.0f;
+    int s0 = 0, s1 = -1, e0 = 0, e1 = -1;
+    if (!rr.row(ly, dy, s0, s1, e0, e1)) continue;
+
+    const bool is_upper = (ly < half_h);
+    const uint16_t *src_row = (is_upper ? cur_px : prev_px) + static_cast<size_t>(ly) * static_cast<size_t>(cw);
+    int lit_q8 = 256;
+    if (is_upper && phase1) {
+      // Cavity shadow cast on newly uncovered upper half of NEW digit near moving hinge
+      const int dist = std::max(0, p1_top - ly);
+      const float fade = std::clamp(static_cast<float>(dist) / std::max(1.0f, static_cast<float>(half_h) * 0.45f), 0.0f, 1.0f);
+      lit_q8 = 168 + static_cast<int>(88.0f * fade);
+    } else if (!is_upper && phase1) {
+      // Soft ambient shading near hinge as upper flap blocks overhead light
+      const int dist = ly - half_h;
+      const float fade = std::clamp(static_cast<float>(dist) / std::max(1.0f, static_cast<float>(half_h) * 0.40f), 0.0f, 1.0f);
+      lit_q8 = 216 + static_cast<int>(40.0f * (1.0f - (1.0f - fade) * sin_t));
+    } else if (!is_upper && !phase1) {
+      // Dynamic drop shadow cast directly under the unfolding lower flap lip onto OLD digit
+      const int dy_below = ly - p2_bot;
+      if (dy_below >= 0 && dy_below < shadow_h) {
+        const float t = static_cast<float>(dy_below) / static_cast<float>(shadow_h);
+        lit_q8 = 96 + static_cast<int>(148.0f * t * (2.0f - t));
+      } else if (dy_below >= shadow_h) {
+        lit_q8 = 244;
+      }
+    }
+
+    const int py = card_y0 + ly;
+    for (int lx = e0; lx <= e1; ++lx) {
+      const int cov = (lx >= s0 && lx <= s1) ? 255 : rr.coverage(lx, dy);
+      if (cov <= 0) continue;
+      const uint16_t px_raw = (lit_q8 == 256)
+                                  ? src_row[lx]
+                                  : sf_shade_native_rgb565(src_row[lx], lit_q8, 0, x0 + lx, py);
+      sf_put_native_px(it, fb, x0 + lx, py, px_raw, cov);
+    }
+  }
+
+  // 2. Active 3D rotating leaf with perspective trapezoidal flare & moving bevel lip
+  const int leaf_y0 = phase1 ? p1_top : half_h;
+  const int leaf_y1 = phase1 ? (half_h - 1) : (p2_bot - 1);
+  const int leaf_lo = std::max(leaf_y0, clip_y0() - card_y0);
+  const int leaf_hi = std::min(leaf_y1, clip_y1() - card_y0);
+  const float half_cw = 0.5f * static_cast<float>(cw);
+  const int bot_half_h = std::max(1, ch - half_h);
+
+  for (int ly = leaf_lo; ly <= leaf_hi; ++ly) {
+    int sy = 0;
+    float t_edge = 0.0f;
+    int lit_q8 = 256;
+    int edge_add = 0;
+    if (phase1) {
+      const int rel = ly - p1_top;
+      sy = std::clamp((rel * half_h) / fold_h, 0, half_h - 1);
+      t_edge = 1.0f - static_cast<float>(rel) / static_cast<float>(fold_h);
+      lit_q8 = 118 + static_cast<int>(138.0f * cos_t);
+      if (ly <= p1_top + 1) {
+        edge_add = static_cast<int>(((ly == p1_top) ? 56.0f : 26.0f) * sin_t);
+      }
+    } else {
+      const int rel = ly - half_h;
+      sy = half_h + std::clamp((rel * bot_half_h) / fold_h, 0, bot_half_h - 1);
+      t_edge = static_cast<float>(rel) / static_cast<float>(fold_h);
+      lit_q8 = std::clamp(124 + static_cast<int>(132.0f * cos_t + 22.0f * sin_t * cos_t), 120, 266);
+      if (ly >= p2_bot - 2) {
+        edge_add = static_cast<int>(((ly == p2_bot - 1) ? 52.0f : 24.0f) * sin_t);
+      }
+    }
+
+    float s_dy = 0.0f;
+    int ss0 = 0, ss1 = -1, se0 = 0, se1 = -1;
+    if (!rr.row(sy, s_dy, ss0, ss1, se0, se1)) continue;
+
+    const float scale_x = 1.0f + 0.032f * sin_t * t_edge;
+    const float inv_scale_x = 1.0f / scale_x;
+    const int d_min = static_cast<int>(std::floor(half_cw + (static_cast<float>(se0) - half_cw) * scale_x));
+    const int d_max = static_cast<int>(std::ceil(half_cw + (static_cast<float>(se1) - half_cw) * scale_x));
+    const uint16_t *src_row = (phase1 ? prev_px : cur_px) + static_cast<size_t>(sy) * static_cast<size_t>(cw);
+    const int py = card_y0 + ly;
+
+    for (int dlx = d_min; dlx <= d_max; ++dlx) {
+      const float sx_f = half_cw + (static_cast<float>(dlx) + 0.5f - half_cw) * inv_scale_x;
+      const int sx = static_cast<int>(std::floor(sx_f));
+      if (sx < se0 || sx > se1) continue;
+      const int cov = (sx >= ss0 && sx <= ss1) ? 255 : rr.coverage(sx, s_dy);
+      if (cov <= 0) continue;
+      const uint16_t px_raw = sf_shade_native_rgb565(src_row[sx], lit_q8, edge_add, x0 + dlx, py);
+      sf_put_native_px(it, fb, x0 + dlx, py, px_raw, cov);
+    }
+  }
+}
+
 LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameContext &ctx,
                             ClockRenderMode mode, int ox, int oy,
                             const ClockComplicationData &comp) {
@@ -516,7 +933,7 @@ LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameC
 
   float flip_p = 1.0f;
   if (fs.anim_start_ms != 0U) {
-    const uint32_t el = ctx.now_ms - fs.anim_start_ms;
+    const uint32_t el = static_cast<uint32_t>(ctx.now_ms - fs.anim_start_ms);
     if (el < kSplitFlapFlipMs) {
       flip_p = static_cast<float>(el) / static_cast<float>(kSplitFlapFlipMs);
     } else {
@@ -529,89 +946,143 @@ LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameC
   const bool hour_flipping = (flip_p < 1.0f) && (disp_h != prev_disp_h);
   const bool min_flipping = (flip_p < 1.0f) && (ctx.now.minute != fs.prev_m);
 
-  const int safe_w = SCREEN_W - 2 * bezel_x_inset_for(cy, SCREEN_W, SCREEN_H,
-                                                      LATTER_CORNER_R, LATTER_ROUND_DISPLAY) - dp_px(24);
-  const int gap = std::max(8, dp_px(14));
-  const int card_w = std::clamp<int>((safe_w - gap) / 2, dp_px(94), dp_px(220));
-  const int card_h = std::clamp<int>((card_w * 92) / 100, dp_px(96), std::min(dp_px(206), (SCREEN_H * 46) / 100));
-  const float card_r = static_cast<float>(std::max(8, card_h / 10));
+  // Digit-driven Solari card proportions: consistent ~80% horizontal digit fill & bezel-safe corners across all 9 geoms
+  const int gap = std::max(8, dp_px(12));
+  const int margin_x = LATTER_ROUND_DISPLAY ? dp_px(16) : dp_px(18);
+  UiFontView flap_font = ctx.font_ambient_time;
+  int flap_h = kAutoFonts.ambient_time;
+  int flap_dw = 0, flap_cw = 0;
+
+  auto solve_card_box = [&](UiFontView fnt, int fh, int &out_dw, int &out_cw,
+                            int &out_w, int &out_h, int &out_eff_dw) {
+    measure_clock_tabular_metrics(fnt, out_dw, out_cw);
+    out_eff_dw = std::max(out_dw, (fh * 56) / 100);
+    const int pad_x = std::clamp((out_eff_dw * 28) / 100, dp_px(10), dp_px(24));
+    const int target_h = std::clamp((fh * 132) / 100, dp_px(96), (SCREEN_H * 43) / 100);
+    const int y_top = std::max(0, cy - target_h / 2);
+    const int y_bot = std::min(SCREEN_H - 1, cy + target_h / 2);
+    const int in_t = bezel_x_inset_for(y_top, SCREEN_W, SCREEN_H, LATTER_CORNER_R, LATTER_ROUND_DISPLAY, margin_x);
+    const int in_b = bezel_x_inset_for(y_bot, SCREEN_W, SCREEN_H, LATTER_CORNER_R, LATTER_ROUND_DISPLAY, margin_x);
+    const int max_pair_w = std::max(140, SCREEN_W - 2 * std::max(in_t, in_b));
+    const int max_card_w = std::max(dp_px(84), (max_pair_w - gap) / 2);
+    const int target_w = std::max(2 * out_eff_dw + 2 * pad_x, (target_h * 94) / 100);
+    out_w = std::clamp(target_w, dp_px(84), max_card_w);
+    out_h = std::min(target_h, std::max(dp_px(96), (out_w * 110) / 100));
+  };
+
+  int card_w = 0, card_h = 0, eff_dw = 0;
+  solve_card_box(flap_font, flap_h, flap_dw, flap_cw, card_w, card_h, eff_dw);
+  if (2 * eff_dw + dp_px(14) > card_w || flap_h + dp_px(16) > card_h) {
+    flap_font = ctx.font_time;
+    flap_h = kAutoFonts.time;
+    solve_card_box(flap_font, flap_h, flap_dw, flap_cw, card_w, card_h, eff_dw);
+  }
+  if (LATTER_ROUND_DISPLAY) {
+    const int y_top = std::max(0, cy - card_h / 2);
+    const int y_bot = std::min(SCREEN_H - 1, cy + card_h / 2);
+    const int in_t = bezel_x_inset_for(y_top, SCREEN_W, SCREEN_H, LATTER_CORNER_R, true, margin_x);
+    const int in_b = bezel_x_inset_for(y_bot, SCREEN_W, SCREEN_H, LATTER_CORNER_R, true, margin_x);
+    const int max_cw = std::max(dp_px(84), (SCREEN_W - 2 * std::max(in_t, in_b) - gap) / 2);
+    if (card_w > max_cw) card_w = max_cw;
+  }
+
+  const float card_r = static_cast<float>(std::clamp(card_h / 10, 8, 22));
   const int card_y0 = cy - card_h / 2;
   const int left_x0 = cx - gap / 2 - card_w;
   const int right_x0 = cx + gap / 2;
+  const int half_h = card_h / 2;
+  const UiColor digit_col = (mode == ClockRenderMode::Screensaver) ? UiColor(228, 232, 238) : ctx.col_white;
 
-  const UiFontView flap_font = (card_h >= kAutoFonts.ambient_time + dp_px(28))
-                                   ? ctx.font_ambient_time
-                                   : ctx.font_time;
-  int flap_dw = 0, flap_cw = 0;
-  measure_clock_tabular_metrics(flap_font, flap_dw, flap_cw);
-
-  auto draw_flap_card = [&](int x0, const char *txt, bool flipping) {
+  auto draw_flap_card = [&](int slot_idx, int x0, const char *prev_txt, const char *cur_txt, bool flipping) {
     // Drop shadow
     fill_round_rect_aa(it, x0 + 2, card_y0 + 4, card_w, card_h, card_r, UiColor(2, 3, 5));
-    // Upper half (lighter anodized charcoal) & lower half (deeper slate)
-    const int half_h = card_h / 2;
-    fill_round_rect_aa(it, x0, card_y0, card_w, card_h, card_r, UiColor(34, 38, 46), UiColor(22, 25, 31));
-    stroke_round_rect_aa(it, x0, card_y0, card_w, card_h, card_r, UiColor(64, 72, 84), UiColor(28, 32, 40), 1);
 
-    // Subtle top sheen
-    fast_hline_blend(it, x0 + static_cast<int>(card_r), card_w - 2 * static_cast<int>(card_r),
-                     card_y0 + 1, UiColor(255, 255, 255), 32);
-
-    // Zero-jitter tabular digits inside fixed flap card
-    const UiColor digit_col = (mode == ClockRenderMode::Screensaver) ? UiColor(228, 232, 238) : ctx.col_white;
-    const int txt_span = measure_clock_tabular_width(txt, flap_dw, flap_cw);
-    draw_clock_tabular_digits(it, x0 + (card_w - txt_span) / 2, card_y0 + half_h,
-                              flap_font, digit_col, txt, flap_dw, flap_cw);
-
-    // Mechanical fold animation veil on the changing card
+    bool drew_animated = false;
     if (flipping) {
-      const float fold_cos = std::fabs(std::cos(flip_p * PI_F));
-      const int fold_h = std::max(2, static_cast<int>(static_cast<float>(half_h) * fold_cos));
-      const int fold_y0 = (flip_p < 0.5f) ? (card_y0 + half_h - fold_h) : (card_y0 + half_h);
-      const int veil_a = static_cast<int>(std::clamp<float>((1.0f - fold_cos) * 140.0f, 18.0f, 150.0f));
-      for (int y = fold_y0; y < fold_y0 + fold_h; ++y) {
-        fast_hline_blend(it, x0 + 2, card_w - 4, y, UiColor(4, 6, 10), veil_a);
+      const uint16_t *prev_px = nullptr;
+      const uint16_t *cur_px = nullptr;
+      if (ensure_split_flap_buffers(slot_idx, card_w, card_h, card_r, flap_font,
+                                    prev_txt, cur_txt, flap_dw, flap_cw, digit_col,
+                                    prev_px, cur_px)) {
+        blit_flipping_flap_card(it, x0, card_y0, card_w, card_h, card_r, prev_px, cur_px, flip_p);
+        drew_animated = true;
       }
-      fast_hline(it, x0 + 2, (flip_p < 0.5f) ? fold_y0 : (fold_y0 + fold_h - 1),
-                 card_w - 4, UiColor(110, 120, 134));
     }
 
-    // Center mechanical split hinge gap + side rivets
+    if (!drew_animated) {
+      fill_round_rect_aa(it, x0, card_y0, card_w, card_h, card_r, kFlapCardTop, kFlapCardBot);
+      stroke_round_rect_aa(it, x0, card_y0, card_w, card_h, card_r, kFlapRimTop, kFlapRimBot, 1);
+      fast_hline_blend(it, x0 + static_cast<int>(card_r), card_w - 2 * static_cast<int>(card_r),
+                       card_y0 + 1, UiColor(255, 255, 255), 32);
+
+      if (flipping) {
+        // OOM fallback: clean static split (top = cur, bottom = prev) obeying active scissor band
+        const int orig_y0 = clip_y0();
+        const int orig_y1 = clip_y1();
+        const int top_y1 = std::min(orig_y1, card_y0 + half_h - 1);
+        if (orig_y0 <= top_y1) {
+          set_clip_y_band(orig_y0, top_y1);
+          const int span_c = measure_clock_tabular_width(cur_txt, flap_dw, flap_cw);
+          draw_clock_tabular_digits(it, x0 + (card_w - span_c) / 2, card_y0 + half_h,
+                                    flap_font, digit_col, cur_txt, flap_dw, flap_cw);
+        }
+        const int bot_y0 = std::max(orig_y0, card_y0 + half_h);
+        if (bot_y0 <= orig_y1) {
+          set_clip_y_band(bot_y0, orig_y1);
+          const int span_p = measure_clock_tabular_width(prev_txt, flap_dw, flap_cw);
+          draw_clock_tabular_digits(it, x0 + (card_w - span_p) / 2, card_y0 + half_h,
+                                    flap_font, digit_col, prev_txt, flap_dw, flap_cw);
+        }
+        set_clip_y_band(orig_y0, orig_y1);
+      } else {
+        const int txt_span = measure_clock_tabular_width(cur_txt, flap_dw, flap_cw);
+        draw_clock_tabular_digits(it, x0 + (card_w - txt_span) / 2, card_y0 + half_h,
+                                  flap_font, digit_col, cur_txt, flap_dw, flap_cw);
+      }
+    }
+
+    // Center mechanical split hinge gap + metallic side hinge collars on top
     const int split_y = card_y0 + half_h;
     fill_rect_row_major(it, x0 + 1, split_y - 1, card_w - 2, 3, UiColor(6, 8, 12));
-    fast_hline_blend(it, x0 + 4, card_w - 8, split_y + 2, UiColor(255, 255, 255), 20);
+    fast_hline_blend(it, x0 + 4, card_w - 8, split_y + 2, UiColor(255, 255, 255), 22);
     const int riv_w = std::max(3, dp_px(4));
     const int riv_h = std::max(8, dp_px(12));
-    fill_rect_row_major(it, x0 + 2, split_y - riv_h / 2, riv_w, riv_h, UiColor(58, 64, 74));
-    fill_rect_row_major(it, x0 + card_w - 2 - riv_w, split_y - riv_h / 2, riv_w, riv_h, UiColor(58, 64, 74));
+    fill_rect_row_major(it, x0 + 2, split_y - riv_h / 2, riv_w, riv_h, UiColor(62, 68, 80));
+    fill_rect_row_major(it, x0 + card_w - 2 - riv_w, split_y - riv_h / 2, riv_w, riv_h, UiColor(62, 68, 80));
   };
 
-  char h_buf[8], m_buf[8];
+  char h_buf[8], prev_h_buf[8], m_buf[8], prev_m_buf[8];
   std::snprintf(h_buf, sizeof(h_buf), "%02d", disp_h);
+  std::snprintf(prev_h_buf, sizeof(prev_h_buf), "%02d", prev_disp_h);
   std::snprintf(m_buf, sizeof(m_buf), "%02d", ctx.now.minute);
-  draw_flap_card(left_x0, h_buf, hour_flipping);
-  draw_flap_card(right_x0, m_buf, min_flipping);
+  std::snprintf(prev_m_buf, sizeof(prev_m_buf), "%02d", fs.prev_m);
+  draw_flap_card(0, left_x0, prev_h_buf, h_buf, hour_flipping);
+  draw_flap_card(1, right_x0, prev_m_buf, m_buf, min_flipping);
 
   // Subtle AM/PM corner tag inside hour card when 12h
   if (!prefs.is_24h_format) {
-    fast_print(it, left_x0 + dp_px(12), card_y0 + card_h - dp_px(14), ctx.font_micro,
+    fast_print(it, left_x0 + dp_px(11), card_y0 + card_h - dp_px(12), ctx.font_micro,
                ctx.theme_primary, UiTextAlign::CENTER_LEFT, (ctx.now.hour >= 12) ? "PM" : "AM");
   }
   // Subtle seconds tag inside minute card when enabled in ActiveApp (0 FPS in Screensaver)
   if (prefs.show_clock_seconds && mode == ClockRenderMode::ActiveApp) {
     char s_buf[8];
     std::snprintf(s_buf, sizeof(s_buf), "%02d", ctx.now.second);
-    fast_print(it, right_x0 + card_w - dp_px(12), card_y0 + card_h - dp_px(14), ctx.font_micro,
+    fast_print(it, right_x0 + card_w - dp_px(11), card_y0 + card_h - dp_px(12), ctx.font_micro,
                ctx.theme_secondary, UiTextAlign::CENTER_RIGHT, s_buf);
   }
 
-  // Date header above flaps + complications below flaps
+  // Date header above flaps (explicit kAutoFonts.date/2 clearance) + complications below flaps
   char date_buf[32];
   ctx.now.strftime(date_buf, sizeof(date_buf), "%a, %b %d");
-  const int hdr_y = std::max(dp_px(26), card_y0 - dp_px(24));
+  const int date_gap = LATTER_ROUND_DISPLAY ? dp_px(18) : dp_px(26);
+  const int min_hdr_y = LATTER_ROUND_DISPLAY
+                            ? std::max(dp_px(36), kAutoFonts.date / 2 + dp_px(24))
+                            : std::max(dp_px(28), kAutoFonts.date / 2 + dp_px(18));
+  const int hdr_y = std::max(min_hdr_y, card_y0 - (kAutoFonts.date / 2) - date_gap);
   fast_print(it, cx, hdr_y, ctx.font_date, ctx.theme_primary, UiTextAlign::CENTER, date_buf);
 
-  const int bot_y = std::min(SCREEN_H - dp_px(28), card_y0 + card_h + dp_px(26));
+  const int bot_y = std::min(SCREEN_H - dp_px(24), card_y0 + card_h + (kAutoFonts.small / 2) + dp_px(18));
   draw_complication_strip(it, ctx, cx, bot_y, comp, ctx.col_slate, ctx.col_gold, false);
 }
 
@@ -1188,7 +1659,33 @@ LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFram
 bool is_split_flap_animating(uint32_t now_ms) noexcept {
   const auto &fs = split_flap_state();
   if (!fs.valid || fs.anim_start_ms == 0U) return false;
-  return static_cast<uint32_t>(now_ms - fs.anim_start_ms) < kSplitFlapFlipMs;
+  return static_cast<uint32_t>(now_ms - fs.anim_start_ms) < (kSplitFlapFlipMs + kSplitFlapSafetyMarginMs);
+}
+
+void reset_split_flap_state() noexcept {
+  split_flap_state() = SplitFlapState{};
+}
+
+void split_flap_cache_drop() noexcept {
+  auto &pool = split_flap_cache_pool();
+  for (auto &slot : pool.slots) {
+    if (slot.prev_px != nullptr) {
+      ui_psram_free(slot.prev_px);
+      slot.prev_px = nullptr;
+    }
+    if (slot.cur_px != nullptr) {
+      ui_psram_free(slot.cur_px);
+      slot.cur_px = nullptr;
+    }
+    slot.cap_px = 0U;
+    slot.w = 0;
+    slot.h = 0;
+    slot.font_handle = nullptr;
+    slot.digit_col_raw = 0U;
+    slot.prev_txt[0] = '\0';
+    slot.cur_txt[0] = '\0';
+    slot.valid = false;
+  }
 }
 
 bool clock_face_needs_live_anim(uint8_t face_idx,

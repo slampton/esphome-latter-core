@@ -4147,7 +4147,7 @@ void test_nixie_physical_clock_d118_9geom() {
   LATTER_CHECK(!ly_min.six_tube && ly_min.tube_count == 4 && ly_min.colon_count == 1);
 
   auto check_layout_bounds = [](const NixieClockLayout &ly) {
-    LATTER_CHECK(ly.top_y0 >= 0 && ly.bot_y1 + 2 < SCREEN_H);
+    LATTER_CHECK(ly.top_y0 >= 0 && ly.bot_y1 <= SCREEN_H);
     const int date_gap = LATTER_ROUND_DISPLAY ? dp_px(16) : dp_px(24);
     const int min_hdr_y = LATTER_ROUND_DISPLAY
                               ? std::max(dp_px(36), kAutoFonts.date / 2 + dp_px(24))
@@ -4157,14 +4157,14 @@ void test_nixie_physical_clock_d118_9geom() {
     for (int i = 0; i < ly.tube_count; ++i) {
       const auto &tr = ly.tubes[i];
       LATTER_CHECK(tr.x0 >= 0 && tr.x0 + tr.w <= SCREEN_W);
-      LATTER_CHECK(tr.y0 - tr.pip_h >= 0 && tr.y0 + tr.h <= SCREEN_H);
+      LATTER_CHECK(tr.base_h >= 6 && tr.y0 - tr.pip_h >= 0 && tr.y0 + tr.h + tr.base_h <= SCREEN_H);
       if (i > 0) {
         LATTER_CHECK(tr.x0 > ly.tubes[i - 1].x0 + ly.tubes[i - 1].w);
       }
       if (LATTER_ROUND_DISPLAY) {
         const int r_top = (tr.w * 44) / 100;
         const int y_sh = tr.y0 + r_top;
-        const int y_sb = tr.y0 + tr.h - 1;
+        const int y_sb = tr.y0 + tr.h + tr.base_h - 1;
         LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sh, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
         LATTER_CHECK(is_inside_bezel_for(tr.x0 + tr.w - 1, y_sh, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
         LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sb, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
@@ -4211,7 +4211,7 @@ void test_nixie_physical_clock_d118_9geom() {
     LATTER_CHECK(!clock_face_needs_live_anim(static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
                                              prefs, rs, fix.ctx.now_ms, false));
   }
-  // Clean straight horizontal cutoff: pure #000000 immediately below the 2 px deck line when complications are off
+  // Minimal 3D-curved cylindrical base collar renders cleanly above bot_y1, with pure #000000 below bot_y1
   {
     const bool prev_wx = prefs.clock_show_weather;
     const bool prev_al = prefs.clock_show_alarm;
@@ -4222,7 +4222,16 @@ void test_nixie_physical_clock_d118_9geom() {
     fix.fill(0U);
     render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieGlow),
                       ClockRenderMode::ActiveApp);
-    for (int y = ly_min.bot_y1 + 2; y < SCREEN_H; ++y) {
+    int collar_lit = 0;
+    const auto &t0 = ly_min.tubes[0];
+    for (int y = t0.y0 + t0.h; y < t0.y0 + t0.h + t0.base_h; ++y) {
+      const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+      for (int x = t0.x0; x < t0.x0 + t0.w; ++x) {
+        if (fix.pixels[row + static_cast<size_t>(x)] != 0U) ++collar_lit;
+      }
+    }
+    LATTER_CHECK(collar_lit > t0.w * 2);
+    for (int y = ly_min.bot_y1; y < SCREEN_H; ++y) {
       const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
       for (int x = 0; x < SCREEN_W; ++x) {
         LATTER_CHECK(fix.pixels[row + static_cast<size_t>(x)] == 0U);
@@ -4468,6 +4477,106 @@ void test_clock_faces_tabular_centering_and_single_twelve_9geom() {
 
 }  // namespace
 
+void test_split_flap_mechanical_flip_d118_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  auto &prefs = persisted_prefs();
+  prefs.clock_face = static_cast<uint8_t>(ClockFaceStyle::SplitFlap);
+  prefs.is_24h_format = false;
+  prefs.show_clock_seconds = true;
+  prefs.clock_show_weather = true;
+  prefs.clock_show_alarm = false;
+  fix.ctx.clock_face_style_opt = "Split-Flap";
+
+  auto count_diff = [](const std::vector<uint16_t> &a, const std::vector<uint16_t> &b) -> int {
+    int diff = 0;
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+      if (a[i] != b[i]) ++diff;
+    }
+    return diff;
+  };
+
+  reset_split_flap_state();
+  split_flap_cache_drop();
+
+  // 1. Initial settled 08:50 frame -> 0 FPS idle
+  fix.ctx.now.hour = 8;
+  fix.ctx.now.minute = 50;
+  fix.ctx.now.second = 59;
+  fix.ctx.now_ms = 50000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(!is_split_flap_animating(50000U));
+  const std::vector<uint16_t> prev_px = fix.pixels;
+
+  // 2. Minute change 08:50 -> 08:51 starts 540 ms mechanical flip
+  fix.ctx.now.minute = 51;
+  fix.ctx.now.second = 0;
+  fix.ctx.now_ms = 60000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(is_split_flap_animating(60000U));
+
+  // Phase 1 (t = 140 ms): falling upper leaf
+  fix.ctx.now_ms = 60140U;
+  LATTER_CHECK(is_split_flap_animating(60140U));
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
+                    ClockRenderMode::ActiveApp);
+  const std::vector<uint16_t> p1_px = fix.pixels;
+
+  // Dirty-band scissor isolation during an active mid-flip frame
+  verify_scissor_band_isolation(fix, PageId::CLOCK, 110, 249);
+
+  // Phase 2 (t = 390 ms): unfolding lower leaf
+  fix.ctx.now_ms = 60390U;
+  LATTER_CHECK(is_split_flap_animating(60390U));
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
+                    ClockRenderMode::ActiveApp);
+  const std::vector<uint16_t> p2_px = fix.pixels;
+
+  // Safety margin keeps is_split_flap_animating() true at t = 550 ms so prepare_frame_plan() runs the settle frame
+  fix.ctx.now_ms = 60550U;
+  LATTER_CHECK(is_split_flap_animating(60550U));
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
+                    ClockRenderMode::ActiveApp);
+  const std::vector<uint16_t> cur_px = fix.pixels;
+  // Settle frame clears anim_start_ms -> strictly 0 FPS idle
+  LATTER_CHECK(!is_split_flap_animating(60550U));
+
+  LATTER_CHECK(count_diff(prev_px, p1_px) > 100);
+  LATTER_CHECK(count_diff(p1_px, p2_px) > 100);
+  LATTER_CHECK(count_diff(p2_px, cur_px) > 100);
+  LATTER_CHECK(count_diff(prev_px, cur_px) > 50);
+
+  // 3. PSRAM eviction & re-bake safety on subsequent minute flip (08:51 -> 08:52)
+  split_flap_cache_drop();
+  fix.ctx.now.minute = 52;
+  fix.ctx.now_ms = 120000U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
+                    ClockRenderMode::ActiveApp);
+  fix.ctx.now_ms = 120200U;
+  LATTER_CHECK(is_split_flap_animating(120200U));
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(count_diff(cur_px, fix.pixels) > 100);
+  fix.ctx.now_ms = 120600U;
+  fix.fill(0U);
+  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
+                    ClockRenderMode::ActiveApp);
+  LATTER_CHECK(!is_split_flap_animating(120600U));
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -4486,6 +4595,7 @@ void run_ui_rgb565_5geom_tests() {
   test_d114_control_tile_grid_and_time_overhaul_9geom();
   test_nixie_physical_clock_d118_9geom();
   test_clock_faces_tabular_centering_and_single_twelve_9geom();
+  test_split_flap_mechanical_flip_d118_9geom();
   run_lpk2_fuzz_tests();
 }
 

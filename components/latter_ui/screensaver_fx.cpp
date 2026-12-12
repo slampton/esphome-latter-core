@@ -1491,6 +1491,7 @@ void release_screensaver_heavy_buffers() noexcept {
   release(b.aurora_cols);
   release(b.bilinear_rows);
   nixie_cache_drop();
+  split_flap_cache_drop();
 }
 
 void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
