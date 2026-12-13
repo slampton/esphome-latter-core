@@ -534,6 +534,9 @@ script:
             latter_ui::art_canvas_drop_all();
           }
           if (latter_ui::psram_headroom_below(cam_need_bytes + 128U * 1024U, cam_blk_bytes)) {
+            latter_ui::evict_heavy_psram_caches();
+          }
+          if (latter_ui::psram_headroom_below(cam_need_bytes, cam_blk_bytes)) {
             latter_ui::evict_registered_psram_caches();
           }
           #endif

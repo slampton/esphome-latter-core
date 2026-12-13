@@ -4,6 +4,7 @@
 #include "ui_touch_engine.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -1213,7 +1214,8 @@ static constexpr size_t kCloudSlabTexels =
 
 struct VolumetricCloudBank {
   CloudTexel *slab = nullptr;
-  bool baked = false;
+  uint8_t cumulus_mask = 0U;
+  uint8_t cirrus_mask = 0U;
 
   const CloudTexel *cumulus(int idx) const noexcept {
     return slab + static_cast<size_t>(idx & 3) * static_cast<size_t>(kCumulusPx);
@@ -1236,6 +1238,47 @@ VolumetricCloudBank &volumetric_cloud_bank() noexcept {
   return bank;
 }
 
+inline int fast_floor_i(float x) noexcept {
+  const int i = static_cast<int>(x);
+  return (x < static_cast<float>(i)) ? (i - 1) : i;
+}
+
+constexpr float ce_exp_neg_scalar(double t) noexcept {
+  const double u = t * (1.0 / 16.0);
+  double term = 1.0;
+  double sum = 1.0;
+  for (int k = 1; k <= 10; ++k) {
+    term *= -u / static_cast<double>(k);
+    sum += term;
+  }
+  sum *= sum;
+  sum *= sum;
+  sum *= sum;
+  sum *= sum;
+  return static_cast<float>(sum);
+}
+
+constexpr std::array<float, 129> make_exp_neg_lut() noexcept {
+  std::array<float, 129> lut{};
+  for (size_t i = 0; i < lut.size(); ++i) {
+    lut[i] = ce_exp_neg_scalar(static_cast<double>(i) * (1.0 / 16.0));
+  }
+  return lut;
+}
+
+static constexpr std::array<float, 129> kExpNegLut = make_exp_neg_lut();
+
+inline float fast_exp_neg(float t) noexcept {
+  if (t <= 0.0f) return 1.0f;
+  if (t >= 8.0f) return 0.0f;
+  const float s = t * 16.0f;
+  const int idx = static_cast<int>(s);
+  if (idx >= 128) return kExpNegLut[128];
+  const float frac = s - static_cast<float>(idx);
+  const float v0 = kExpNegLut[static_cast<size_t>(idx)];
+  return v0 + (kExpNegLut[static_cast<size_t>(idx + 1)] - v0) * frac;
+}
+
 inline float wx_smoothstep(float e0, float e1, float x) noexcept {
   const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
   return t * t * (3.0f - 2.0f * t);
@@ -1251,8 +1294,8 @@ inline float wx_hash01_int(int32_t n) noexcept {
 }
 
 inline float wx_value_noise_2d(float x, float y, int seed) noexcept {
-  const int xi = static_cast<int>(std::floor(x));
-  const int yi = static_cast<int>(std::floor(y));
+  const int xi = fast_floor_i(x);
+  const int yi = fast_floor_i(y);
   const float xf = x - static_cast<float>(xi);
   const float yf = y - static_cast<float>(yi);
   const float u = xf * xf * (3.0f - 2.0f * xf);
@@ -1288,8 +1331,8 @@ inline float wx_fbm4_2d(float x, float y, int seed) noexcept {
 
 // 2D Worley cellular billow noise (3x3 cell search -> smooth organic rounded cloud domes)
 inline float wx_worley_2d(float x, float y, int seed) noexcept {
-  const int xi = static_cast<int>(std::floor(x));
-  const int yi = static_cast<int>(std::floor(y));
+  const int xi = fast_floor_i(x);
+  const int yi = fast_floor_i(y);
   const uint32_t s_mul = static_cast<uint32_t>(seed) * 1442695041U;
   float min_d2 = 4.0f;
   for (int oy = -1; oy <= 1; ++oy) {
@@ -1306,7 +1349,8 @@ inline float wx_worley_2d(float x, float y, int seed) noexcept {
       if (d2 < min_d2) min_d2 = d2;
     }
   }
-  const float d = std::sqrt(min_d2);
+  if (min_d2 >= 1.1815f) return 0.0f;
+  const float d = fast_sqrtf_lunar(min_d2);
   const float w = std::clamp(1.0f - d * 0.92f, 0.0f, 1.0f);
   return w * w * (3.0f - 2.0f * w);
 }
@@ -1316,25 +1360,13 @@ inline float wx_worley_billow_2d(float x, float y, int seed) noexcept {
          0.34f * wx_worley_2d(x * 2.08f + 7.3f, y * 2.04f + 4.9f, seed + 31);
 }
 
-// Evaluates Perlin-Worley sculpted cauliflower cumulus density (0..1) across 4 buoyant
-// archetypes with flat LCL condensation bases and sunlit billowing convective turrets.
-float eval_cumulus_density(float nx, float ny, int arch, int seed) noexcept {
-  const float ax = std::fabs(nx);
-  const float ay = std::fabs(ny);
-  if (ax >= 0.99f || ay >= 0.99f) return 0.0f;
-
-  // Gentle wind-sheared domain warp preserves billowing cotton crests without cartoon symmetry
-  const float shear = ny * -0.06f;
-  const float wx = (wx_fbm_2d(nx * 1.9f + 3.1f, ny * 2.1f + 1.7f, seed + 7) - 0.5f) * 0.19f + shear;
-  const float wy = (wx_fbm_2d(nx * 1.8f + 9.4f, ny * 2.2f + 5.3f, seed + 23) - 0.5f) * 0.16f;
-  const float px = nx + wx;
-  const float py = ny + wy;
-
+// Evaluates the 4 buoyant cumulus Gaussian lobe envelopes (D-107).
+inline float eval_cumulus_env(float px, float py, int arch) noexcept {
   auto gauss2 = [](float x, float y, float cx, float cy, float inv_rx, float inv_ry, float w) noexcept -> float {
     const float dx = (x - cx) * inv_rx;
     const float dy = (y - cy) * inv_ry;
     const float d2 = dx * dx + dy * dy;
-    return (d2 < 3.8f) ? (std::exp(-d2 * 1.60f) * w) : 0.0f;
+    return (d2 < 3.8f) ? (fast_exp_neg(d2 * 1.60f) * w) : 0.0f;
   };
 
   static constexpr float kCrownLift = -0.09f;
@@ -1374,60 +1406,173 @@ float eval_cumulus_density(float nx, float ny, int arch, int seed) noexcept {
             gauss2(px, py,  0.02f,  0.18f, 1.24f, 2.20f, 0.84f);
       break;
   }
-  env = std::min(1.0f, env);
-  if (env <= 0.06f) return 0.0f;
-
-  // Perlin-Worley sculpting (72% Worley cellular billows + 28% 4-octave FBM wispy erosion)
-  const float worley = wx_worley_billow_2d(px * 2.55f + 4.1f, py * 2.45f + 2.3f, seed + 43);
-  const float fbm = wx_fbm4_2d(px * 3.25f + 5.2f, py * 3.05f + 2.7f, seed + 59);
-  const float sculpt = fbm + (worley - fbm) * 0.72f;
-  const float base_flat = wx_smoothstep(0.32f, 0.66f, ny + (fbm - 0.5f) * 0.14f);
-  const float eroded = env - (1.0f - sculpt) * (0.48f + 0.30f * (1.0f - env)) - base_flat * 0.62f;
-  const float edge_x = wx_smoothstep(0.98f, 0.76f, ax);
-  const float edge_y = wx_smoothstep(0.98f, 0.78f, ay);
-  return std::clamp(eroded * 1.62f, 0.0f, 1.0f) * edge_x * edge_y;
+  return std::min(1.0f, env);
 }
 
-// One-time PSRAM sprite bake using 6-step Beer-Lambert directional light ray-marching.
+inline float load_cloud_density_q15(const CloudTexel &t) noexcept {
+  const uint32_t q = static_cast<uint32_t>(t.alpha) | (static_cast<uint32_t>(t.light) << 8);
+  return static_cast<float>(q) * (1.0f / 32768.0f);
+}
+
+// Two-pass in-place PSRAM sprite bake with 6-step Beer-Lambert directional light ray-marching (D-123).
+// Pass 1 streams smooth low-frequency warp/Worley fields on a half-res 2-row ring (730 B stack) and
+// writes full-resolution Q15 density directly into dst; Pass 2 scans bottom-right to top-left so every
+// upper-left ray-march step bilinear-samples untouched Q15 densities with zero extra RAM allocation.
 LATTER_WX_NOINLINE void bake_cumulus_sprite(CloudTexel *dst, int archetype_idx, int seed) noexcept {
+  static_assert(kCumulusW >= 16 && kCumulusH >= 16);
   static constexpr float kInvWm1 = 2.0f / static_cast<float>(kCumulusW - 1);
   static constexpr float kInvHm1 = 2.0f / static_cast<float>(kCumulusH - 1);
   // Ray march toward upper-left celestial light source
   static constexpr float kStepX = -0.055f;
   static constexpr float kStepY = -0.088f;
+  static constexpr float kStepPx = kStepX * (0.5f * static_cast<float>(kCumulusW - 1));
+  static constexpr float kStepPy = kStepY * (0.5f * static_cast<float>(kCumulusH - 1));
+  static_assert(kStepPx <= -2.0f && kStepPy <= -2.0f);
 
-  for (int y = 0; y < kCumulusH; ++y) {
+  static constexpr int kCoarseW = (kCumulusW + 2) / 2;
+  int16_t wx_rows[2][kCoarseW]{};
+  int16_t wy_rows[2][kCoarseW]{};
+  uint8_t worley_rows[2][kCoarseW]{};
+
+  auto fill_coarse_row = [&](int slot, int py_px) noexcept {
+    const float ny = std::clamp(static_cast<float>(py_px) * kInvHm1 - 1.0f, -1.0f, 1.0f);
+    const float shear = ny * -0.06f;
+    for (int cx = 0; cx < kCoarseW; ++cx) {
+      const float nx = std::clamp(static_cast<float>(cx * 2) * kInvWm1 - 1.0f, -1.0f, 1.0f);
+      const float wx = (wx_fbm_2d(nx * 1.9f + 3.1f, ny * 2.1f + 1.7f, seed + 7) - 0.5f) * 0.19f + shear;
+      const float wy = (wx_fbm_2d(nx * 1.8f + 9.4f, ny * 2.2f + 5.3f, seed + 23) - 0.5f) * 0.16f;
+      wx_rows[slot][cx] = static_cast<int16_t>(std::clamp<int>(static_cast<int>(wx * 16384.0f), -32000, 32000));
+      wy_rows[slot][cx] = static_cast<int16_t>(std::clamp<int>(static_cast<int>(wy * 16384.0f), -32000, 32000));
+      const float worley = wx_worley_billow_2d((nx + wx) * 2.55f + 4.1f, (ny + wy) * 2.45f + 2.3f, seed + 43);
+      worley_rows[slot][cx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(worley * 255.0f + 0.5f), 0, 255));
+    }
+  };
+
+  // Pass 1: evaluate density once per pixel and store Q15 in dst.
+  fill_coarse_row(0, 0);
+  const int coarse_bands = (kCumulusH + 1) / 2;
+  for (int cy = 0; cy < coarse_bands; ++cy) {
+    const int top = cy & 1;
+    const int bot = top ^ 1;
+    fill_coarse_row(bot, (cy + 1) * 2);
+
+    for (int sub_y = 0; sub_y < 2; ++sub_y) {
+      const int y = cy * 2 + sub_y;
+      if (y >= kCumulusH) break;
+      CloudTexel *dst_row = dst + static_cast<size_t>(y) * static_cast<size_t>(kCumulusW);
+      const float ny = static_cast<float>(y) * kInvHm1 - 1.0f;
+      const float ay = std::fabs(ny);
+      if (ay >= 0.99f) {
+        std::memset(dst_row, 0, static_cast<size_t>(kCumulusW) * sizeof(CloudTexel));
+        continue;
+      }
+      const float edge_y = wx_smoothstep(0.98f, 0.78f, ay);
+
+      for (int x = 0; x < kCumulusW; ++x) {
+        const float nx = static_cast<float>(x) * kInvWm1 - 1.0f;
+        const float ax = std::fabs(nx);
+        if (ax >= 0.99f) {
+          dst_row[x] = {0U, 0U};
+          continue;
+        }
+
+        const int cx = x >> 1;
+        float wx = 0.0f;
+        float wy = 0.0f;
+        float worley = 0.0f;
+        if (sub_y == 0) {
+          if ((x & 1) == 0) {
+            wx = static_cast<float>(wx_rows[top][cx]) * (1.0f / 16384.0f);
+            wy = static_cast<float>(wy_rows[top][cx]) * (1.0f / 16384.0f);
+            worley = static_cast<float>(worley_rows[top][cx]) * (1.0f / 255.0f);
+          } else {
+            wx = static_cast<float>(static_cast<int>(wx_rows[top][cx]) + wx_rows[top][cx + 1]) * (0.5f / 16384.0f);
+            wy = static_cast<float>(static_cast<int>(wy_rows[top][cx]) + wy_rows[top][cx + 1]) * (0.5f / 16384.0f);
+            worley = static_cast<float>(static_cast<int>(worley_rows[top][cx]) + worley_rows[top][cx + 1]) * (0.5f / 255.0f);
+          }
+        } else if ((x & 1) == 0) {
+          wx = static_cast<float>(static_cast<int>(wx_rows[top][cx]) + wx_rows[bot][cx]) * (0.5f / 16384.0f);
+          wy = static_cast<float>(static_cast<int>(wy_rows[top][cx]) + wy_rows[bot][cx]) * (0.5f / 16384.0f);
+          worley = static_cast<float>(static_cast<int>(worley_rows[top][cx]) + worley_rows[bot][cx]) * (0.5f / 255.0f);
+        } else {
+          wx = static_cast<float>(static_cast<int>(wx_rows[top][cx]) + wx_rows[top][cx + 1] +
+                                  wx_rows[bot][cx] + wx_rows[bot][cx + 1]) * (0.25f / 16384.0f);
+          wy = static_cast<float>(static_cast<int>(wy_rows[top][cx]) + wy_rows[top][cx + 1] +
+                                  wy_rows[bot][cx] + wy_rows[bot][cx + 1]) * (0.25f / 16384.0f);
+          worley = static_cast<float>(static_cast<int>(worley_rows[top][cx]) + worley_rows[top][cx + 1] +
+                                      worley_rows[bot][cx] + worley_rows[bot][cx + 1]) * (0.25f / 255.0f);
+        }
+
+        const float px = nx + wx;
+        const float py = ny + wy;
+        const float env = eval_cumulus_env(px, py, archetype_idx);
+        if (env <= 0.06f) {
+          dst_row[x] = {0U, 0U};
+          continue;
+        }
+
+        // Perlin-Worley sculpting (72% Worley cellular billows + 28% full-res 4-octave FBM wispy erosion)
+        const float fbm = wx_fbm4_2d(px * 3.25f + 5.2f, py * 3.05f + 2.7f, seed + 59);
+        const float sculpt = fbm + (worley - fbm) * 0.72f;
+        const float base_flat = wx_smoothstep(0.32f, 0.66f, ny + (fbm - 0.5f) * 0.14f);
+        const float eroded = env - (1.0f - sculpt) * (0.48f + 0.30f * (1.0f - env)) - base_flat * 0.62f;
+        const float edge_x = wx_smoothstep(0.98f, 0.76f, ax);
+        const float d = std::clamp(eroded * 1.62f, 0.0f, 1.0f) * edge_x * edge_y;
+        if (d <= 0.015f) {
+          dst_row[x] = {0U, 0U};
+          continue;
+        }
+        const uint32_t q15 = static_cast<uint32_t>(std::clamp<int>(static_cast<int>(d * 32768.0f + 0.5f), 0, 32768));
+        dst_row[x] = {static_cast<uint8_t>(q15 & 0xFFU), static_cast<uint8_t>(q15 >> 8)};
+      }
+    }
+  }
+
+  // Pass 2: bottom-right to top-left 6-step optical-depth ray march over untouched Q15 densities.
+  for (int y = kCumulusH - 1; y >= 0; --y) {
     const float ny = static_cast<float>(y) * kInvHm1 - 1.0f;
     const float amb_y = 0.22f + 0.34f * wx_smoothstep(0.56f, -0.72f, ny);
-    for (int x = 0; x < kCumulusW; ++x) {
-      const float nx = static_cast<float>(x) * kInvWm1 - 1.0f;
-      const float d = eval_cumulus_density(nx, ny, archetype_idx, seed);
+    CloudTexel *dst_row = dst + static_cast<size_t>(y) * static_cast<size_t>(kCumulusW);
+    for (int x = kCumulusW - 1; x >= 0; --x) {
+      const float d = load_cloud_density_q15(dst_row[x]);
       if (d <= 0.015f) {
-        dst[y * kCumulusW + x] = {0U, 0U};
+        dst_row[x] = {0U, 0U};
         continue;
       }
 
-      // 6-step volumetric optical-depth ray march toward Sun/Moon
       float tau = 0.0f;
-      float rx = nx;
-      float ry = ny;
+      float fx = static_cast<float>(x);
+      float fy = static_cast<float>(y);
       for (int s = 1; s <= 6; ++s) {
-        rx += kStepX;
-        ry += kStepY;
-        const float sd = eval_cumulus_density(rx, ry, archetype_idx, seed);
+        fx += kStepPx;
+        fy += kStepPy;
+        if (fx < 0.0f || fy < 0.0f) break;
+        const int ix = static_cast<int>(fx);
+        const int iy = static_cast<int>(fy);
+        const float tx = fx - static_cast<float>(ix);
+        const float ty = fy - static_cast<float>(iy);
+        const CloudTexel *r0 = dst + static_cast<size_t>(iy) * static_cast<size_t>(kCumulusW);
+        const CloudTexel *r1 = r0 + kCumulusW;
+        const float d00 = load_cloud_density_q15(r0[ix]);
+        const float d01 = load_cloud_density_q15(r0[ix + 1]);
+        const float d10 = load_cloud_density_q15(r1[ix]);
+        const float d11 = load_cloud_density_q15(r1[ix + 1]);
+        const float top_d = d00 + (d01 - d00) * tx;
+        const float bot_d = d10 + (d11 - d10) * tx;
+        const float sd = top_d + (bot_d - top_d) * ty;
         tau += sd * (0.35f + static_cast<float>(s) * 0.042f);
       }
 
       // Beer-Lambert transmission + multi-scattering powder effect + sky-bounce ambient
-      const float beer = std::exp(-tau * 1.66f);
-      const float powder = 1.0f - 0.48f * std::exp(-d * 2.9f);
+      const float beer = fast_exp_neg(tau * 1.66f);
+      const float powder = 1.0f - 0.48f * fast_exp_neg(d * 2.9f);
       const float direct = beer * (0.62f + 0.38f * powder);
       // Thin wispy fringes catch subtle silver-lining forward scatter
       const float wisp_glow = (1.0f - wx_smoothstep(0.18f, 0.72f, d)) * 0.16f * beer;
       const float lum = std::clamp(amb_y * 0.44f + direct * 0.75f + wisp_glow, 0.0f, 1.0f);
       const float a = wx_smoothstep(0.015f, 0.64f, d);
 
-      dst[y * kCumulusW + x] = {
+      dst_row[x] = {
           static_cast<uint8_t>(std::clamp<int>(static_cast<int>(a * 255.0f + 0.5f), 0, 255)),
           static_cast<uint8_t>(std::clamp<int>(static_cast<int>(lum * 255.0f + 0.5f), 0, 255)),
       };
@@ -1447,7 +1592,7 @@ LATTER_WX_NOINLINE void bake_cirrus_sprite(CloudTexel *dst, int seed, float tilt
       const float warp = (wx_fbm_2d(nx * 2.0f + 1.5f, ny * 3.0f + 4.0f, seed + 13) - 0.5f) * 0.32f;
       const float spine = fast_sin(nx * 2.2f + static_cast<float>(seed)) * 0.22f + nx * tilt + warp;
       const float dy = (ny - spine) / (0.34f + 0.14f * fast_cos(nx * 2.1f));
-      const float env = std::exp(-(nx * nx * 1.40f + dy * dy * 2.8f));
+      const float env = fast_exp_neg(nx * nx * 1.40f + dy * dy * 2.8f);
       if (env <= 0.015f) {
         dst[y * kCirrusW + x] = {0U, 0U};
         continue;
@@ -1468,20 +1613,37 @@ LATTER_WX_NOINLINE void bake_cirrus_sprite(CloudTexel *dst, int seed, float tilt
   }
 }
 
-LATTER_WX_NOINLINE bool ensure_volumetric_cloud_bank() noexcept {
+LATTER_WX_NOINLINE bool ensure_cloud_slab() noexcept {
   auto &bank = volumetric_cloud_bank();
-  if (bank.slab != nullptr && bank.baked) return true;
-  if (bank.slab == nullptr) {
-    bank.slab = static_cast<CloudTexel *>(ui_psram_malloc(kCloudSlabTexels * sizeof(CloudTexel)));
-    if (bank.slab == nullptr) return false;
+  if (bank.slab != nullptr) return true;
+  bank.slab = static_cast<CloudTexel *>(ui_psram_malloc(kCloudSlabTexels * sizeof(CloudTexel)));
+  bank.cumulus_mask = 0U;
+  bank.cirrus_mask = 0U;
+  return bank.slab != nullptr;
+}
+
+LATTER_WX_NOINLINE const CloudTexel *ensure_cumulus_sprite(int idx) noexcept {
+  if (!ensure_cloud_slab()) return nullptr;
+  auto &bank = volumetric_cloud_bank();
+  const int slot = idx & 3;
+  const uint8_t bit = static_cast<uint8_t>(1U << slot);
+  if ((bank.cumulus_mask & bit) == 0U) {
+    bake_cumulus_sprite(bank.cumulus_mut(slot), slot, 101 + slot * 37);
+    bank.cumulus_mask = static_cast<uint8_t>(bank.cumulus_mask | bit);
   }
-  for (int i = 0; i < kCumulusCount; ++i) {
-    bake_cumulus_sprite(bank.cumulus_mut(i), i, 101 + i * 37);
+  return bank.cumulus(slot);
+}
+
+LATTER_WX_NOINLINE const CloudTexel *ensure_cirrus_sprite(int idx) noexcept {
+  if (!ensure_cloud_slab()) return nullptr;
+  auto &bank = volumetric_cloud_bank();
+  const int slot = idx & 1;
+  const uint8_t bit = static_cast<uint8_t>(1U << slot);
+  if ((bank.cirrus_mask & bit) == 0U) {
+    bake_cirrus_sprite(bank.cirrus_mut(slot), slot == 0 ? 503 : 719, slot == 0 ? -0.14f : 0.10f);
+    bank.cirrus_mask = static_cast<uint8_t>(bank.cirrus_mask | bit);
   }
-  bake_cirrus_sprite(bank.cirrus_mut(0), 503, -0.14f);
-  bake_cirrus_sprite(bank.cirrus_mut(1), 719,  0.10f);
-  bank.baked = true;
-  return true;
+  return bank.cirrus(slot);
 }
 
 struct CloudTintSpec {
@@ -1750,35 +1912,11 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_fx(Rgb565Surface &it, uint16_t 
                                                     const WeatherCondFlags &f, bool is_night,
                                                     float phase_s, float par_x, float par_y,
                                                     float storm_cloud_glow) {
-  if (!ensure_volumetric_cloud_bank()) return;
-  const auto &bank = volumetric_cloud_bank();
-  const CloudTintSpec pal = resolve_cloud_tint(f, is_night, storm_cloud_glow);
-  const float dp_s = static_cast<float>(SCREEN_MIN_DIM) * (1.0f / 480.0f);
-  const int calm_max_y = (SCREEN_H * 45) / 100;
+  const bool want_cirrus =
+      (f.is_clear_day || f.is_partly || f.is_windy) &&
+      !f.is_rain_precip && !f.is_storm && !f.is_snow_precip && !f.is_hail_precip;
 
-  // 1. Delicate high-altitude wispy cirrus ribbons (Clear Day / Partly Cloudy / Windy)
-  if ((f.is_clear_day || f.is_partly || f.is_windy) && !f.is_rain_precip && !f.is_storm && !f.is_snow_precip && !f.is_hail_precip) {
-    const int cirrus_n = f.is_windy ? 3 : 2;
-    const float speed_mul = f.is_windy ? 2.34f : 0.40f;
-    const CloudTintSpec c_tint = {pal.mid, pal.top, pal.top, pal.rim, 128U};
-    const int c_op = f.is_clear_day ? 74 : (f.is_windy ? 92 : (is_night ? 52 : 66));
-    static constexpr int kEdgePad = 8;
-    for (int i = 0; i < cirrus_n; ++i) {
-      const int cw = std::max<int>(72, static_cast<int>(static_cast<float>(SCREEN_W) * (0.50f + 0.16f * hash2d_01(i * 41 + 9, 13))));
-      int ch = std::max<int>(18, (cw * kCirrusH) / kCirrusW);
-      if (f.is_windy) ch = (ch * 4) / 5;
-      const float span = static_cast<float>(SCREEN_W + cw + kEdgePad * 2);
-      const float raw_x = hash2d_01(i * 83 + 17, 29) * span + phase_s * (6.5f * speed_mul * dp_s) + par_x * 0.18f;
-      float mod_x = std::fmod(raw_x, span);
-      if (mod_x < 0.0f) mod_x += span;
-      const int x = static_cast<int>(mod_x) - cw - kEdgePad;
-      int y = static_cast<int>(static_cast<float>(SCREEN_H) * (0.06f + static_cast<float>(i) * 0.095f) + par_y * 0.12f);
-      if (y + ch > calm_max_y) y = std::max<int>(0, calm_max_y - ch);
-      blit_volumetric_cloud_sprite(it, fb, bank.cirrus(i), kCirrusW, kCirrusH, x, y, cw, ch, (i & 1) != 0, c_op, c_tint);
-    }
-  }
-
-  // 2. Parallax sculpted cauliflower cumulus / billowed bank decks (Calm Natural 40% drift, smooth off-screen edge entry)
+  // Select active cumulus deck before allocating/baking any PSRAM cloud sprites (0 ms / 0 KB on Clear Night & Fog).
   static constexpr int kAspectPct[4] = {54, 51, 48, 43};  // 1.85:1 -> 2.32:1 buoyant cumulus & billowed bank
   static constexpr CloudDeckLayer kPartlyLayers[4] = {
       {3, false, 0.56f, 0.04f, 0.44f, 2.48f, 152, 178},
@@ -1833,11 +1971,44 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_fx(Rgb565Surface &it, uint16_t 
     deck = kWindyLayers;
     deck_n = 2;
   }
+  if (!want_cirrus && (deck == nullptr || deck_n <= 0)) return;
+
+  const CloudTintSpec pal = resolve_cloud_tint(f, is_night, storm_cloud_glow);
+  const float dp_s = static_cast<float>(SCREEN_MIN_DIM) * (1.0f / 480.0f);
+  const int calm_max_y = (SCREEN_H * 45) / 100;
+
+  // 1. Delicate high-altitude wispy cirrus ribbons (Clear Day / Partly Cloudy / Windy)
+  if (want_cirrus) {
+    const int cirrus_n = f.is_windy ? 3 : 2;
+    const float cirrus_speed_mul = f.is_windy ? 2.34f : 0.40f;
+    const CloudTintSpec c_tint = {pal.mid, pal.top, pal.top, pal.rim, 128U};
+    const int c_op = f.is_clear_day ? 74 : (f.is_windy ? 92 : (is_night ? 52 : 66));
+    static constexpr int kEdgePad = 8;
+    for (int i = 0; i < cirrus_n; ++i) {
+      const CloudTexel *cirrus_src = ensure_cirrus_sprite(i);
+      if (cirrus_src == nullptr) continue;
+      const int cw = std::max<int>(72, static_cast<int>(static_cast<float>(SCREEN_W) * (0.50f + 0.16f * hash2d_01(i * 41 + 9, 13))));
+      int ch = std::max<int>(18, (cw * kCirrusH) / kCirrusW);
+      if (f.is_windy) ch = (ch * 4) / 5;
+      const float span = static_cast<float>(SCREEN_W + cw + kEdgePad * 2);
+      const float raw_x = hash2d_01(i * 83 + 17, 29) * span + phase_s * (6.5f * cirrus_speed_mul * dp_s) + par_x * 0.18f;
+      float mod_x = std::fmod(raw_x, span);
+      if (mod_x < 0.0f) mod_x += span;
+      const int x = static_cast<int>(mod_x) - cw - kEdgePad;
+      int y = static_cast<int>(static_cast<float>(SCREEN_H) * (0.06f + static_cast<float>(i) * 0.095f) + par_y * 0.12f);
+      if (y + ch > calm_max_y) y = std::max<int>(0, calm_max_y - ch);
+      blit_volumetric_cloud_sprite(it, fb, cirrus_src, kCirrusW, kCirrusH, x, y, cw, ch, (i & 1) != 0, c_op, c_tint);
+    }
+  }
+
+  // 2. Parallax sculpted cauliflower cumulus / billowed bank decks (Calm Natural 40% drift, smooth off-screen edge entry)
   if (deck == nullptr || deck_n <= 0) return;
 
   static constexpr int kEdgePad = 8;
   for (int i = 0; i < deck_n; ++i) {
     const CloudDeckLayer &L = deck[i];
+    const CloudTexel *cumulus_src = ensure_cumulus_sprite(L.sprite_idx);
+    if (cumulus_src == nullptr) continue;
     const float depth_f = static_cast<float>(L.depth_q8) * (1.0f / 255.0f);
     CloudTintSpec lt = pal;
     lt.base = lerp_color(pal.base, pal.mid, (1.0f - depth_f) * 0.45f);
@@ -1858,7 +2029,7 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_fx(Rgb565Surface &it, uint16_t 
     if (clamp_to_calm && (y + ch > calm_max_y)) y = std::max<int>(0, calm_max_y - ch);
 
     const int op = is_night ? ((static_cast<int>(L.opacity_q8) * 7) / 8) : static_cast<int>(L.opacity_q8);
-    blit_volumetric_cloud_sprite(it, fb, bank.cumulus(L.sprite_idx), kCumulusW, kCumulusH,
+    blit_volumetric_cloud_sprite(it, fb, cumulus_src, kCumulusW, kCumulusH,
                                  x, y, cw, ch, L.flip_x, op, lt);
   }
 }
@@ -2411,7 +2582,8 @@ void weather_cloud_cache_drop() noexcept {
     ui_psram_free(bank.slab);
     bank.slab = nullptr;
   }
-  bank.baked = false;
+  bank.cumulus_mask = 0U;
+  bank.cirrus_mask = 0U;
 }
 
 namespace {
@@ -2435,10 +2607,11 @@ void sky_base_cache_drop() noexcept {
 namespace {
 struct WeatherPsramEvictorRegistrar {
   WeatherPsramEvictorRegistrar() noexcept {
-    // Evict heavy full-screen sky base (434 KB - 1 MB) and cloud sprites under normal heavy eviction;
-    // register lunar disc (~60 KB) as heavy=false so Music visits stay warm while critical/OTA eviction reclaims it.
+    // Evict heavy full-screen sky base (434 KB - 1 MB) and particle engine under normal heavy eviction;
+    // register cloud sprite bank (~110 KB) and lunar disc (~60 KB) as heavy=false so Music/Camera visits
+    // stay warm while critical/OOM/OTA eviction (evict_registered_psram_caches) still reclaims them.
     register_psram_cache_evictor(&sky_base_cache_evict, true);
-    register_psram_cache_evictor(&weather_cloud_cache_drop, true);
+    register_psram_cache_evictor(&weather_cloud_cache_drop, false);
     register_psram_cache_evictor(&weather_particle_engine_drop, true);
     register_psram_cache_evictor(&lunar_disc_cache_drop, false);
   }

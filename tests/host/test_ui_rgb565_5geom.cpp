@@ -3873,13 +3873,62 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     }
   }
 
-  // Survive full PSRAM eviction and lazy cloud/sky re-bake
-  evict_registered_psram_caches();
-  fix.fill(0U);
-  frame_base_begin();
-  render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 6500U, "partlycloudy", false,
-                                  0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, true);
-  LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] != 0U);
+  // Survive full PSRAM eviction and lazy cloud/sky re-bake, and verify D-123 two-pass cloud baker
+  // + lazy per-sprite baking + heavy vs full eviction determinism across Clear Night, Sunny, Partly, Cloudy.
+  {
+    weather_cloud_cache_drop();
+    fix.fill(0U);
+    reset_clip_y_band();
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 6400U, "clear-night", true,
+                                    0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] != 0U);
+
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 6400U, "sunny", false,
+                                    0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] != 0U);
+
+    // Baseline daytime sky without clouds vs partlycloudy / cloudy two-pass Beer-Lambert volumetric clouds
+    fix.fill(0U);
+    frame_base_begin();
+    render_static_day_night_sky_base(fix.surf, fix.ctx.cx, fix.ctx.cy, false);
+    const std::vector<uint16_t> bare_day = fix.pixels;
+
+    auto render_fixed_cond = [&](const char *cond_name) {
+      fix.fill(0U);
+      reset_clip_y_band();
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 6500U, cond_name, false,
+                                      0.5, layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, false);
+      return fix.pixels;
+    };
+
+    const std::vector<uint16_t> partly_warm = render_fixed_cond("partlycloudy");
+    const std::vector<uint16_t> cloudy_warm = render_fixed_cond("cloudy");
+    size_t partly_lit = 0U;
+    size_t cloudy_lit = 0U;
+    const int canopy_y1 = (SCREEN_H * 45) / 100;
+    for (int y = 0; y <= canopy_y1; ++y) {
+      for (int x = 0; x < SCREEN_W; x += 2) {
+        const size_t idx = static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x);
+        if (partly_warm[idx] != bare_day[idx]) ++partly_lit;
+        if (cloudy_warm[idx] != bare_day[idx]) ++cloudy_lit;
+      }
+    }
+    LATTER_CHECK(partly_lit > 120U);
+    LATTER_CHECK(cloudy_lit > 200U);
+
+    // Heavy eviction keeps cloud slab warm; full eviction drops & re-bakes deterministically bit-for-bit
+    evict_heavy_psram_caches();
+    const std::vector<uint16_t> partly_after_heavy = render_fixed_cond("partlycloudy");
+    LATTER_CHECK(partly_after_heavy == partly_warm);
+
+    evict_registered_psram_caches();
+    const std::vector<uint16_t> partly_after_full = render_fixed_cond("partlycloudy");
+    LATTER_CHECK(partly_after_full == partly_warm);
+  }
 
   // 2. Volumetric clouds drift smoothly across frames inside [0, calm_y1] AND remain visible at 0 FPS battery settled.
   {

@@ -2339,7 +2339,8 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     rs.remote.vol_caps = saved_caps;
   }
 
-  // 5h. DEVICES & VOLUME subpage guard (!can_go_home) and hardware "back" local dismiss to DPAD
+  // 5h. DEVICES drilldown guard (!can_go_home), floating VOLUME HUD root-home parity (can_go_home),
+  //     hardware "back" local dismiss to DPAD, and bottom-edge swipe-up-to-Home from VOLUME HUD
   {
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
@@ -2351,11 +2352,22 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
 
     rs.nav.remote_subpage = RemoteSubpage::VOLUME;
     rs.remote.vol_subpage_enter_ms = enter_t + 6510U;
-    LATTER_CHECK(!can_go_home(rs));
+    LATTER_CHECK(can_go_home(rs));
     eng.on_input_event("back", 0, enter_t + 6520U);
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
+
+    rs.nav.remote_subpage = RemoteSubpage::VOLUME;
+    rs.remote.vol_subpage_enter_ms = enter_t + 6530U;
+    render_remote(enter_t + 6530U);
+    eng.on_touch_down(SCREEN_CX, SCREEN_H - 6, enter_t + 6540U);
+    eng.on_touch_move(SCREEN_CX + 12, (SCREEN_H * 3) / 4, enter_t + 6600U);
+    eng.on_touch_move(SCREEN_CX + 20, SCREEN_H / 2, enter_t + 6680U);
+    eng.on_touch_up(enter_t + 6720U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.remote_subpage == RemoteSubpage::DPAD);
+
+    rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
-    eng.on_input_event("back", 0, enter_t + 6540U);
+    eng.on_input_event("back", 0, enter_t + 6740U);
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
   }
 
@@ -3504,6 +3516,44 @@ void test_d123_cameras_swipe_and_video_holdoff() {
   LATTER_CHECK(rs.cameras.carousel_idx == 0 && !act_held.sync_stream);
   const auto act_idle = camera_supervisor_controller().step_250ms(dwell_due_ms, /*touch_active=*/false, false);
   LATTER_CHECK(rs.cameras.carousel_idx == 1 && act_idle.sync_stream);
+
+  // 5. Floating Music Volume HUD popover (MusicTakeover::VOLUME) permits bottom-edge swipe-up-to-Home
+  //    (reproducing Pocket log start=(262,460)->(320,258)), keeps hardware "back" local dismiss, and
+  //    preserves !can_go_home on true modal/drilldown states (SCRUB, ACTION_SHEET, SPEAKERS).
+  {
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.view = MusicView::TRACK;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    rs.music.takeover = MusicTakeover::VOLUME;
+    rs.music.takeover_interacted_ms = t;
+    LATTER_CHECK(can_go_home(rs));
+
+    rs.music.takeover = MusicTakeover::SCRUB;
+    LATTER_CHECK(!can_go_home(rs));
+    rs.music.takeover = MusicTakeover::ACTION_SHEET;
+    LATTER_CHECK(!can_go_home(rs));
+    rs.music.takeover = MusicTakeover::NONE;
+    rs.music.view = MusicView::SPEAKERS;
+    LATTER_CHECK(!can_go_home(rs));
+
+    rs.music.view = MusicView::TRACK;
+    rs.music.takeover = MusicTakeover::VOLUME;
+    rs.music.takeover_interacted_ms = t;
+    eng.on_input_event("back", 0, t + 10U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC && rs.music.takeover == MusicTakeover::NONE);
+
+    rs.music.takeover = MusicTakeover::VOLUME;
+    rs.music.takeover_interacted_ms = t + 50U;
+    t += 100U;
+    render_cur();
+    const int sw_x0 = SCREEN_CX;
+    const int sw_x1 = std::min(SCREEN_W - 8, SCREEN_CX + 32);
+    eng.on_touch_down(sw_x0, SCREEN_H - 6, t);
+    eng.on_touch_move((sw_x0 + sw_x1) / 2, (SCREEN_H * 3) / 4, t + 80U);
+    eng.on_touch_move(sw_x1, SCREEN_H / 2, t + 160U);
+    eng.on_touch_up(t + 180U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.music.takeover == MusicTakeover::NONE);
+  }
 
   prefs = PersistedDevicePrefs{};
   reset_runtime_state();

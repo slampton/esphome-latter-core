@@ -56,13 +56,15 @@ constexpr bool always_root(const latter_core::DeviceRuntimeState &,
 constexpr bool music_at_root(const latter_core::DeviceRuntimeState &rs,
                              const latter_core::PersistedDevicePrefs &) noexcept {
   return rs.music.drilldown == latter_core::MusicDrilldown::NONE &&
-         rs.music.takeover == latter_core::MusicTakeover::NONE &&
+         (rs.music.takeover == latter_core::MusicTakeover::NONE ||
+          rs.music.takeover == latter_core::MusicTakeover::VOLUME) &&
          rs.music.view != latter_core::MusicView::SPEAKERS;
 }
 
 constexpr bool remote_at_root(const latter_core::DeviceRuntimeState &rs,
                               const latter_core::PersistedDevicePrefs &) noexcept {
-  return rs.nav.remote_subpage == latter_core::RemoteSubpage::DPAD;
+  return rs.nav.remote_subpage == latter_core::RemoteSubpage::DPAD ||
+         rs.nav.remote_subpage == latter_core::RemoteSubpage::VOLUME;
 }
 
 constexpr bool games_at_root(const latter_core::DeviceRuntimeState &rs,
