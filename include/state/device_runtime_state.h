@@ -24,8 +24,10 @@
 #include "state/state_alerts_intercom.h"
 #if __has_include("hal_display_lifecycle.h")
 #include "hal_display_lifecycle.h"
+#include "latter_prof.h"
 #else
 #include "../hal_display_lifecycle.h"
+#include "../latter_prof.h"
 #endif
 
 #include <cmath>
@@ -934,6 +936,10 @@ inline void reset_hello_sync_on_connect() {
   st.last_sent_ms = 0;
   st.hello_client_seq = 0;
   st.last_sent_dirty_mask.clear();
+  st.synced_domains_mask = 0;
+  st.wallpaper_fetch_pending = false;
+  st.post_hello_settled = false;
+  st.post_hello_settled_ms = 0;
 }
 
 inline void mark_hello_in_flight(bool active, uint32_t now_ms = 0) {
@@ -949,6 +955,49 @@ inline void mark_hello_sent(uint32_t now_ms, PrefMask dirty_mask, uint32_t clien
   st.last_sent_ms = (now_ms == 0U) ? 1U : now_ms;
   st.hello_client_seq = client_seq;
   st.last_sent_dirty_mask = dirty_mask;
+  boot_timing_note(BootMilestone::HELLO_SENT, now_ms);
+}
+
+inline bool try_settle_boot_sync(uint32_t now_ms) noexcept {
+  auto &st = hello_sync_state();
+  if (st.post_hello_settled) return false;
+  if (st.in_flight || st.last_sent_ms == 0U) return false;
+  if ((st.synced_domains_mask & kBootSyncRequiredMask) != kBootSyncRequiredMask) return false;
+  if (st.wallpaper_fetch_pending) return false;
+  st.post_hello_settled = true;
+  st.post_hello_settled_ms = (now_ms == 0U) ? 1U : now_ms;
+  boot_timing_note(BootMilestone::SYNC_SETTLED, now_ms);
+  return true;
+}
+
+inline bool note_boot_sync_domain_pushed(std::string_view domain, bool starts_cold_wallpaper,
+                                         uint32_t now_ms) noexcept {
+  auto &st = hello_sync_state();
+  if (domain == "device_prefs") {
+    st.synced_domains_mask |= kBootSyncDomPrefs;
+  } else if (domain == "area_context") {
+    st.synced_domains_mask |= kBootSyncDomArea;
+    boot_timing_note(BootMilestone::AREA_CTX, now_ms);
+    if (starts_cold_wallpaper) {
+      st.wallpaper_fetch_pending = true;
+    }
+  } else if (domain == "shortcuts") {
+    st.synced_domains_mask |= kBootSyncDomShortcuts;
+  } else {
+    return false;
+  }
+  return try_settle_boot_sync(now_ms);
+}
+
+inline bool clear_boot_sync_wallpaper_pending(uint32_t now_ms) noexcept {
+  auto &st = hello_sync_state();
+  if (!st.wallpaper_fetch_pending) return false;
+  st.wallpaper_fetch_pending = false;
+  return try_settle_boot_sync(now_ms);
+}
+
+inline bool boot_sync_settled_for_audio() noexcept {
+  return link_state().ha_connected && hello_sync_state().post_hello_settled;
 }
 
 inline bool should_trigger_hello_on_ping(uint32_t now_ms,

@@ -181,6 +181,7 @@ void test_protocol_v1_and_rpc() {
       {"manifest", utf8_stress},
   });
   LATTER_CHECK(latter_rpc::has_pending_frames());
+  static_assert(latter_rpc::kMinInterFrameMs == 18U, "Outbox pacing must stay at 18 ms");
   const size_t after_emit_count = outbox.frames.size();
   now_ms += 2;
   latter_rpc::step_outbox_loop(now_ms);
@@ -885,7 +886,7 @@ void test_wave2_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121201L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121202L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -998,11 +999,11 @@ void test_wave2_proto_wire_escaping_and_base_fold() {
       latter_rpc::step_outbox_loop(1000U);
       latter_rpc::step_outbox_loop(1001U);
       LATTER_CHECK(default_box.published.size() == 1U);
-      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1010U) == 25U);
-      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1036U) >= 1U);
-      latter_rpc::step_outbox_loop(1036U);
-      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1036U) == 0U);
-      latter_rpc::step_outbox_loop(1037U);
+      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1010U) == 8U);
+      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1019U) >= 1U);
+      latter_rpc::step_outbox_loop(1019U);
+      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1019U) == 0U);
+      latter_rpc::step_outbox_loop(1020U);
       LATTER_CHECK(default_box.published.size() == 2U);
       for (const auto &f : default_box.published) {
         LATTER_CHECK(f.size() <= latter_rpc::kMaxRpcFrameBytes);

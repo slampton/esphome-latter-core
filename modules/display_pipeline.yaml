@@ -60,26 +60,37 @@ image:
     url: "${initial_art_url}"
     on_download_finished:
       - lambda: |-
+          const uint32_t now_ms = millis();
           auto &rs = latter_core::runtime_state();
           if (!latter_core::can_fetch_online_art_now(rs, false)) {
             rs.music.inflight_wallpaper_url.clear();
             rs.music.loaded_wallpaper_url.clear();
             latter_ui::release_art(id(home_wallpaper_art));
+            if (latter_core::clear_boot_sync_wallpaper_pending(now_ms)) {
+              id(on_boot_sync_settled).execute();
+            }
             return;
           }
           rs.music.loaded_wallpaper_url = !rs.music.inflight_wallpaper_url.empty()
                                               ? rs.music.inflight_wallpaper_url
                                               : latter_core::area_ctx_state().wallpaper_url;
           rs.music.inflight_wallpaper_url.clear();
+          latter_core::boot_timing_note(latter_core::BootMilestone::WALLPAPER_DONE, now_ms);
           if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
             latter_ui::mark_dirty_full();
             latter_ui::schedule_disp_update(&id(disp1));
+          }
+          if (latter_core::clear_boot_sync_wallpaper_pending(now_ms)) {
+            id(on_boot_sync_settled).execute();
           }
     on_error:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           rs.music.inflight_wallpaper_url.clear();
           rs.music.loaded_wallpaper_url.clear();
+          if (latter_core::clear_boot_sync_wallpaper_pending(millis())) {
+            id(on_boot_sync_settled).execute();
+          }
 
   - platform: online_image
     id: screensaver_photo_art

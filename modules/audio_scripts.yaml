@@ -329,6 +329,7 @@ script:
                       timeout: 100ms
                   - script.execute: hal_latch_adc_csm
                   - lambda: |-
+                      latter_core::boot_timing_note(latter_core::BootMilestone::MWW_ARMED, millis());
                       if (latter_core::audio_session().phase() == latter_core::AudioSessionPhase::Idle) {
                         latter_core::audio_session().note_va_phase(latter_core::AudioSessionPhase::WakeWordArmed);
                       }

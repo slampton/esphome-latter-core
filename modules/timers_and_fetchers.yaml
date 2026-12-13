@@ -252,7 +252,10 @@ script:
   - id: fetch_remote_art_debounced
     mode: restart
     then:
-      - delay: 650ms
+      - delay: !lambda |-
+          const bool cold = (id(remote_album_art).get_width() == 0) &&
+                            latter_core::runtime_state().music.loaded_art_url.empty();
+          return cold ? 0U : 650U;
       - if:
           condition:
             lambda: |-
@@ -289,7 +292,10 @@ script:
   - id: fetch_wallpaper_debounced
     mode: restart
     then:
-      - delay: 500ms
+      - delay: !lambda |-
+          const bool cold = (id(home_wallpaper_art).get_width() == 0) &&
+                            latter_core::runtime_state().music.loaded_wallpaper_url.empty();
+          return cold ? 0U : 500U;
       - if:
           condition:
             lambda: |-
@@ -310,6 +316,11 @@ script:
             - online_image.set_url:
                 id: home_wallpaper_art
                 url: !lambda 'return latter_core::runtime_state().music.inflight_wallpaper_url;'
+          else:
+            - lambda: |-
+                if (latter_core::clear_boot_sync_wallpaper_pending(millis())) {
+                  id(on_boot_sync_settled).execute();
+                }
 
   - id: fetch_screensaver_photo_now
     mode: restart

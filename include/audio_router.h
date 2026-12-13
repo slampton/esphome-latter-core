@@ -545,6 +545,7 @@ struct Audio1sSupervisorActions {
 class Audio1sSupervisorController {
  public:
   void reset() noexcept { *this = Audio1sSupervisorController{}; }
+  void mark_ww_initialized() noexcept { ww_model_initialized_ = true; }
   Audio1sSupervisorActions step_1s(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept;
 
  private:

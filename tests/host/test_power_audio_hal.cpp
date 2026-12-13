@@ -1037,7 +1037,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026121201L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026121202L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -2875,6 +2875,80 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
   reset_runtime_state();
 }
 
+void test_hibernate_wake_boot_sync_gate_and_timing() {
+  using namespace latter_core;
+
+  reset_runtime_state();
+  audio_1s_supervisor().reset();
+  auto &rs = runtime_state();
+  auto &p = persisted_prefs();
+  p = PersistedDevicePrefs{};
+  PrefMask cm{};
+  uint32_t eff = 0U;
+  (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "Always On", cm, eff);
+
+  AudioHwSnapshot hw{};
+  hw.wifi_connected = true;
+
+  // 1. Cold boot with HTTP wallpaper: stays unsettled through prefs/area/shortcuts until wallpaper finishes.
+  apply_api_ha_connected_state(2200U);
+  LATTER_CHECK(boot_timing_state().recorded[static_cast<size_t>(BootMilestone::API_HA)]);
+  LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::API_HA)] == 2200U);
+  LATTER_CHECK(!hello_sync_state().post_hello_settled);
+  LATTER_CHECK(!should_wake_word_run(2300U, hw));
+
+  mark_hello_sent(2300U, PrefMask{}, 1U);
+  LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::HELLO_SENT)] == 2300U);
+  LATTER_CHECK(beacon_yield_for_ha_sync(true, true, true, 1200U, 0U, false, 0U, 2300U, 2800U,
+                                        hello_sync_state().post_hello_settled));
+
+  LATTER_CHECK(!note_boot_sync_domain_pushed("device_prefs", false, 2400U));
+  LATTER_CHECK(!note_boot_sync_domain_pushed("area_context", /*starts_cold_wallpaper=*/true, 2500U));
+  LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::AREA_CTX)] == 2500U);
+  LATTER_CHECK(hello_sync_state().wallpaper_fetch_pending);
+  LATTER_CHECK(!note_boot_sync_domain_pushed("shortcuts", false, 2600U));
+  LATTER_CHECK(!hello_sync_state().post_hello_settled);
+  LATTER_CHECK(!should_wake_word_run(3500U, hw));
+  LATTER_CHECK(beacon_yield_for_ha_sync(true, true, true, 1200U, 0U, false, 0U, 2300U, 3500U,
+                                        hello_sync_state().post_hello_settled));
+
+  // Wallpaper completes -> immediately settles BLE sync yield AND unlocks wake word before 12 s!
+  LATTER_CHECK(clear_boot_sync_wallpaper_pending(3600U));
+  LATTER_CHECK(hello_sync_state().post_hello_settled);
+  LATTER_CHECK(hello_sync_state().post_hello_settled_ms == 3600U);
+  LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::SYNC_SETTLED)] == 3600U);
+  LATTER_CHECK(!beacon_yield_for_ha_sync(true, true, true, 1200U, 0U, false, 0U, 2300U, 3600U,
+                                         hello_sync_state().post_hello_settled));
+  LATTER_CHECK(should_wake_word_run(3600U, hw));
+  const auto early_act = audio_1s_supervisor().step_1s(3600U, hw);
+  LATTER_CHECK(early_act.init_ww);
+
+  // 2. First-write-wins latch: a mid-session reconnect must never clobber boot milestones.
+  apply_api_ha_connected_state(45000U);
+  LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::API_HA)] == 2200U);
+  mark_hello_sent(45100U, PrefMask{}, 2U);
+  LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::HELLO_SENT)] == 2300U);
+
+  // 3. No cold wallpaper (day_night_sky / already loaded): settles immediately on shortcuts!
+  LATTER_CHECK(!note_boot_sync_domain_pushed("device_prefs", false, 45200U));
+  LATTER_CHECK(!note_boot_sync_domain_pushed("area_context", false, 45250U));
+  LATTER_CHECK(note_boot_sync_domain_pushed("shortcuts", false, 45300U));
+  LATTER_CHECK(hello_sync_state().post_hello_settled);
+  LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::SYNC_SETTLED)] == 3600U);
+
+  // 4. Fallback caps when unsettled (off-site / HA dedup): BLE expires at 3 s, wake word arms after 12 s.
+  reset_runtime_state();
+  audio_1s_supervisor().reset();
+  (void)set_pref_by_key_str(persisted_prefs(), PrefKey::WAKE_WORD_MODE, "Always On", cm, eff);
+  LATTER_CHECK(!boot_timing_state().recorded[static_cast<size_t>(BootMilestone::API_HA)]);
+  LATTER_CHECK(beacon_yield_for_ha_sync(true, true, true, 1000U, 0U, false, 0U, 2000U, 4999U, false));
+  LATTER_CHECK(!beacon_yield_for_ha_sync(true, true, true, 1000U, 0U, false, 0U, 2000U, 5000U, false));
+  LATTER_CHECK(!should_wake_word_run(11000U, hw));
+  LATTER_CHECK(should_wake_word_run(12500U, hw));
+  (void)rs;
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -2889,6 +2963,7 @@ void run_power_audio_hal_tests() {
   test_compiled_camera_and_power_supervisors();
   test_wave6_video_fetchers_and_intercom();
   test_manual_screensaver_preview_and_battery_clock_sweep();
+  test_hibernate_wake_boot_sync_gate_and_timing();
 }
 
 }  // namespace latter_test

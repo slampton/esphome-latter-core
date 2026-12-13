@@ -126,6 +126,21 @@ struct DisplayUpdateScheduler {
     }
   }
 
+  // Coalesce burst Protocol v1 pushes onto the same kTimeoutAsyncDrawId slot so consecutive domain
+  // arrivals collapse into 1-2 renders while any touch / alert / wake request_ptr() preempts at 0 ms.
+  template <typename DispT>
+  static void request_coalesced_ptr(DispT *disp, uint32_t coalesce_ms = 28U) {
+    if (disp != nullptr && !latter_core::screen_is_off_standby() && !latter_core::disp_poller_held()) {
+      const uint32_t delay_ms = std::max<uint32_t>(
+          coalesce_ms, disp_render_in_flight(::esphome::millis()) ? 4U : 0U);
+      latter_core::schedule_core_timeout(
+          kTimeoutAsyncDrawId, delay_ms, [disp]() {
+            if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
+            run_disp_update_(disp);
+          });
+    }
+  }
+
   template <typename DispT>
   static void request_anim_ptr(DispT *disp) {
     if (disp != nullptr && !latter_core::screen_is_off_standby() && !latter_core::disp_poller_held()) {
@@ -383,6 +398,19 @@ inline void schedule_disp_update(DispT *const *disp_ptr) {
 
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
+inline void schedule_coalesced_disp_update(DispT *disp, uint32_t coalesce_ms = 28U) {
+  mark_dirty_full();
+  DisplayUpdateScheduler::request_coalesced_ptr(disp, coalesce_ms);
+}
+
+template <typename DispT>
+inline void schedule_coalesced_disp_update(DispT *const *disp_ptr, uint32_t coalesce_ms = 28U) {
+  mark_dirty_full();
+  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_coalesced_ptr(*disp_ptr, coalesce_ms);
+}
+
+template <typename DispT>
+  requires(!std::is_pointer_v<DispT>)
 inline void schedule_band_disp_update(DispT *disp, int y0, int y1) {
   mark_dirty_band(y0, y1);
   DisplayUpdateScheduler::request_ptr(disp);
@@ -593,6 +621,7 @@ inline void render_esphome_display_frame(DispT *disp, esphome::display::Display 
     Rgb565Surface surf = bind_frame_buffer(disp, it);
     frame_base_begin();
     render_composed_frame(surf, ctx, plan);
+    latter_core::boot_timing_note(latter_core::BootMilestone::FRAME1, ::esphome::millis());
 
     const PostFrameSchedule sched = compute_post_frame_schedule(ctx, plan);
     if (sched.record_ambient_ms) {

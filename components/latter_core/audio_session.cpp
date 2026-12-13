@@ -891,7 +891,7 @@ bool should_wake_word_run(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept {
   const bool media_busy = is_media_busy_for_ww(hw);
   const bool alert_or_tool_busy = is_alert_or_tool_busy_for_ww(true);
   const bool sys_busy = rs.nav.is_hibernating || rs.nav.ota_in_progress ||
-                        !hw.wifi_connected || (now_ms < 12000U);
+                        !hw.wifi_connected || (!boot_sync_settled_for_audio() && (now_ms < 12000U));
   return wake_word_should_run(
       pref_wake_word_mode_cstr(), rs.hw_usb_connected, va_busy, media_busy,
       alert_or_tool_busy, sys_busy);
@@ -975,14 +975,14 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
   const bool phys_audio_just_stopped = prev_phys_audio_running_ && !phys_audio_running;
   prev_phys_audio_running_ = phys_audio_running;
 
-  if (!ww_model_initialized_ && now_ms > 12000U && hw.wifi_connected) {
+  if (!ww_model_initialized_ && (boot_sync_settled_for_audio() || now_ms > 12000U) && hw.wifi_connected) {
     ww_model_initialized_ = true;
     act.init_ww = true;
   } else if (audio_codec_wake_retry_pending()) {
     act.sync_ww = true;
   } else if (!rs.voice.active && !rs.voice.tts_received) {
     if (phys_audio_just_stopped ||
-        (now_ms > 12500U && (should_wake_word_run(now_ms, hw) != hw.mww_running))) {
+        ((boot_sync_settled_for_audio() || now_ms > 12500U) && (should_wake_word_run(now_ms, hw) != hw.mww_running))) {
       act.sync_ww = true;
     }
   }

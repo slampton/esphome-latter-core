@@ -121,10 +121,24 @@ script:
           if (eff.throttled_disp_update) {
             id(throttled_disp_update).execute();
           } else if (eff.schedule_disp_update) {
-            latter_ui::schedule_disp_update(&id(disp1));
+            if (eff.alert_triggered || eff.wake_from_screensaver) {
+              latter_ui::schedule_disp_update(&id(disp1));
+            } else {
+              latter_ui::schedule_coalesced_disp_update(&id(disp1));
+            }
           }
           if (eff.apply_device_prefs_effects) {
             id(apply_device_prefs_effects).execute();
+          }
+          const bool cold_wall = eff.fetch_wallpaper &&
+                                 (id(home_wallpaper_art).get_width() == 0) &&
+                                 latter_core::runtime_state().music.loaded_wallpaper_url.empty();
+          bool boot_settled_now = false;
+          if (eff.stop_wallpaper_fetch && !cold_wall) {
+            boot_settled_now = latter_core::clear_boot_sync_wallpaper_pending(now_ms);
+          }
+          if (latter_core::note_boot_sync_domain_pushed(sv_dom, cold_wall, now_ms) || boot_settled_now) {
+            id(on_boot_sync_settled).execute();
           }
 
   - id: handle_device_command
@@ -430,6 +444,8 @@ script:
               int qy0 = 0, qy1 = 0;
               latter_ui::quick_actions_row_dirty_band(latter_ui::kQuickActionsBriRowIdx, qy0, qy1);
               latter_ui::schedule_band_disp_update(&id(disp1), qy0, qy1);
+            } else if (!latter_core::hello_sync_state().post_hello_settled && !act.wake_to_active) {
+              latter_ui::schedule_coalesced_disp_update(&id(disp1));
             } else {
               latter_ui::schedule_disp_update(&id(disp1));
             }

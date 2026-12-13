@@ -249,12 +249,29 @@ struct NavRuntimeState {
 };
 
 
+inline constexpr uint8_t kBootSyncDomPrefs = 1U << 0;
+inline constexpr uint8_t kBootSyncDomArea = 1U << 1;
+inline constexpr uint8_t kBootSyncDomShortcuts = 1U << 2;
+inline constexpr uint8_t kBootSyncRequiredMask =
+#if LATTER_HAS_DISPLAY
+    kBootSyncDomPrefs | kBootSyncDomArea | kBootSyncDomShortcuts;
+#else
+    kBootSyncDomPrefs;
+#endif
+
 struct HelloSyncState {
   bool in_flight = false;
   uint32_t started_ms = 0;
   uint32_t last_sent_ms = 0;
   uint32_t hello_client_seq = 0;
   PrefMask last_sent_dirty_mask{};
+  // Per-connection Protocol v1 hydration + cold wallpaper settle gate:
+  // releases BLE sync yield and wake-word boot holdoff as soon as core hydration
+  // finishes instead of waiting for fixed 3 s / 12 s ceilings.
+  uint8_t synced_domains_mask = 0;
+  bool wallpaper_fetch_pending = false;
+  bool post_hello_settled = false;
+  uint32_t post_hello_settled_ms = 0;
 };
 
 

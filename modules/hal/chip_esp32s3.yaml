@@ -10,12 +10,21 @@ substitutions:
 esp32:
   board: esp32-s3-devkitc-1
   flash_mode: qio
+  flash_frequency: 80MHz
   framework:
     type: esp-idf
     sdkconfig_options:
       CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM: "y"
       # All Latter S3 boards use Quad SPI flash; skip OPI flash auto-detect (~900 B IRAM).
       CONFIG_ESPTOOLPY_FLASH_MODE_AUTO_DETECT: "n"
+      # Skip full 8 MB PSRAM memory sweep on every boot/hibernate wake (~150-300 ms saved);
+      # psram: ignore_not_found: false still verifies chip ID & Octal init at startup.
+      CONFIG_SPIRAM_MEMTEST: "n"
+      # Keep WARN/ERROR bootloader logs (saves ~40-80 ms UART0 flush on every hibernate wake)
+      # and skip redundant SHA-256 image re-hash on deep-sleep wake only (cold power-on & OTA
+      # still run full SHA-256 verification).
+      CONFIG_BOOTLOADER_LOG_LEVEL_WARN: "y"
+      CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP: "y"
       # Halve ESPHome's PSRAM default static Wi-Fi RX buffers (16 -> 8, reclaiming ~12.8 KB internal DMA SRAM)
       # while satisfying ESP-IDF wifi_init.c's WIFI_RX_BA_WIN <= 2 * WIFI_STATIC_RX_BUFFER_NUM invariant.
       CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM: "8"

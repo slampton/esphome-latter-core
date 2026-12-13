@@ -12,15 +12,16 @@ substitutions:
   friendly_name: "Latter Device"
   version: "0.9.0"  # Single YAML source of truth (inherited by devices/*.yaml & examples/*.yaml)
   latter_ref: "main"
-  api_outgoing_delay: "10s"
-  # api_reboot_timeout is supplied by each board HAL or standalone example ("15min" stationary, "0s" battery)
-  # so modules/system_core.yaml (included after hal:) never clobbers board-specific substitutions.
+  # api_reboot_timeout ("15min" stationary, "0s" battery) and api_outgoing_delay ("10s" stationary,
+  # "1s" battery) are supplied by each board HAL so modules/system_core.yaml (included after hal:)
+  # never clobbers board-specific substitutions.
 
 esphome:
   on_boot:
     - priority: 800
       then:
         - lambda: |-
+            latter_core::boot_timing_note(latter_core::BootMilestone::BOOT_EARLY, millis());
             auto &rs = latter_core::runtime_state();
             // A battery past the cutoff powers straight back off before anything else starts (no-op on USB or
             // without a PMU).
@@ -51,11 +52,12 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026121201L;
+            constexpr long LATTER_YAML_REV = 2026121202L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
                           "(docs/flashing.md) and rebuild.");
+            latter_core::boot_timing_note(latter_core::BootMilestone::BOOT_LATE, millis());
             latter_core::ensure_persisted_prefs_loaded();
             latter_rpc::bind_sensor_sink(&id(latter_rpc_outbox));
             ESP_LOGI("latter", "Latter v%s ready (core_rev %ld, reset: %s)", "${version}", (long)LATTER_CORE_REV,
@@ -114,9 +116,9 @@ esphome:
 
 # Client-initiated dial-back (outgoing_connection -> HA TCP :6054, Noise PSK verified on both sides):
 # ESPHome 2026.11 only skips the 60 s default delay under USE_DEEP_SLEEP, whereas Latter battery
-# hibernation calls esp_deep_sleep_start() / PMU power-off directly. A 10 s delay gives normal LAN mDNS
-# inbound connects a clean head start (3-8 s) while dialing HA:6054 well inside the 30 s ha_link_settling
-# light-sleep awake window on hibernation wake, off-site return, or mDNS-blocked VLANs.
+# hibernation calls esp_deep_sleep_start() / PMU power-off directly. Battery boards set api_outgoing_delay
+# to "1s" to bypass HA's 10-60 s reconnect backoff right after hibernate wake; stationary panels use "10s"
+# so normal LAN mDNS inbound connects take precedence while still dialing well inside ha_link_settling.
 api:
   reboot_timeout: ${api_reboot_timeout}
   batch_delay: 0ms
@@ -566,7 +568,6 @@ script:
             api.connected:
               state_subscription_only: true
           then:
-            - delay: 50ms
             - lambda: |-
                 const uint32_t now_ms = millis();
                 latter_rpc::bind_sensor_sink(&id(latter_rpc_outbox));
@@ -575,8 +576,23 @@ script:
                 id(publish_device_telemetry).execute();
                 id(publish_display_state).execute();
                 latter_core::mark_hello_sent(now_ms, latter_core::persisted_prefs().dirty_mask, hello_seq);
+                if (latter_core::try_settle_boot_sync(now_ms)) {
+                  id(on_boot_sync_settled).execute();
+                }
           else:
             - lambda: 'latter_core::mark_hello_in_flight(false);'
+
+  # Fired once per HA connect as soon as core Protocol v1 hydration (+ cold wallpaper fetch) settles:
+  # releases BLE sync yield and wake-word boot holdoff immediately instead of waiting on fixed timers.
+  - id: on_boot_sync_settled
+    mode: single
+    then:
+      - lambda: |-
+          const auto &au = latter_core::runtime_state().audio;
+          latter_core::audio_1s_supervisor().mark_ww_initialized();
+          au.apply_ww_sensitivities();
+          au.sync_audio_hw_now(latter_core::kHwHintNone);
+          id(apply_power_policy).execute();
 
   - id: ota_on_begin
     mode: restart

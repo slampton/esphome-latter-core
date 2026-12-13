@@ -23,6 +23,10 @@ static const char *const TAG = "latter_beacon";
 static constexpr uint32_t STEP_TIMEOUT_MS = 1000;
 static constexpr uint32_t RETRY_AFTER_FAILURE_MS = 60000;
 static constexpr uint32_t RETRY_MAX_BACKOFF_MS = 300000;
+static constexpr uint32_t WAKE_BURST_MIN_MS = 150;
+static constexpr uint32_t WAKE_BURST_MAX_MS = 250;
+static constexpr uint32_t WAKE_BURST_DURATION_MS = 3500;
+static constexpr uint32_t WAKE_BURST_TIMEOUT_ID = 0x4C420001U;
 static constexpr uint8_t CONFIG_STEP_COUNT = 3;  // reset, advertising parameters, advertising data
 
 static constexpr uint16_t HCI_OP_RESET = 0x0C03;
@@ -209,12 +213,14 @@ bool LatterBeacon::set_uuid_hex(std::string_view uuid_str) {
       this->pause();
       if (this->configured_) {
         this->configured_ = false;
-        this->step_ = 2;  // re-send LE_Set_Adv_Data before LE_Set_Adv_Enable(1)
+        this->step_ = this->relax_params_pending_ ? 1 : 2;  // re-send Adv_Params if steady step-down pending, plus Adv_Data
+        this->relax_params_pending_ = false;
       }
       this->enable();
     } else if (this->paused_ && this->configured_) {
       this->configured_ = false;
-      this->step_ = 2;
+      this->step_ = this->relax_params_pending_ ? 1 : 2;
+      this->relax_params_pending_ = false;
     }
   }
   return true;
@@ -284,7 +290,7 @@ void LatterBeacon::enable() {
         return;
     }
     if (was_paused && !this->cmd_in_flight_ && this->configured_ && !this->adv_enabled_ &&
-        this->transport_can_send_()) {
+        !this->relax_params_pending_ && this->transport_can_send_()) {
       // Skip transport_up_(), HCI_Reset, Set_Adv_Params, and Set_Adv_Data: send ONLY LE_Set_Adv_Enable(0x01).
       if (!this->send_adv_enable_(true, now)) {
         this->stop_(nullptr);
@@ -308,6 +314,9 @@ void LatterBeacon::enable() {
   this->configured_ = false;
   this->adv_enabled_ = false;
   this->log_adv_heap_once_ = true;
+  this->wake_burst_active_ = (this->min_interval_ms_ > WAKE_BURST_MIN_MS);
+  this->relax_params_pending_ = false;
+  this->burst_timer_armed_ = false;
   this->step_ = 0;
   this->cmd_in_flight_ = false;
   this->cmd_opcode_ = 0;
@@ -318,6 +327,14 @@ void LatterBeacon::enable() {
 void LatterBeacon::pause() {
   if (!this->transport_ready_ || this->paused_)
     return;
+  if (this->burst_timer_armed_) {
+    this->cancel_timeout(WAKE_BURST_TIMEOUT_ID);
+    this->burst_timer_armed_ = false;
+  }
+  if (this->wake_burst_active_) {
+    this->wake_burst_active_ = false;
+    this->relax_params_pending_ = true;
+  }
   this->paused_ = true;
   this->active_ = false;
   const uint32_t now = millis();
@@ -376,7 +393,22 @@ void LatterBeacon::disable() {
   this->stop_("Advertising stopped, controller released");
 }
 
+void LatterBeacon::relax_wake_burst() {
+  this->burst_timer_armed_ = false;
+  if (!this->wake_burst_active_)
+    return;
+  this->wake_burst_active_ = false;
+  if (!this->transport_ready_ || !this->configured_)
+    return;
+  this->relax_params_pending_ = true;
+  if (this->active_ && !this->paused_) {
+    this->step_wait_ms_ = millis();
+    this->enable_loop();
+  }
+}
+
 void LatterBeacon::stop_(const char *log_what) {
+  this->cancel_timeout(WAKE_BURST_TIMEOUT_ID);
   if (this->transport_ready_) {
     this->transport_down_();
     this->log_internal_heap_("disabled");
@@ -387,6 +419,9 @@ void LatterBeacon::stop_(const char *log_what) {
   this->configured_ = false;
   this->adv_enabled_ = false;
   this->log_adv_heap_once_ = false;
+  this->wake_burst_active_ = false;
+  this->relax_params_pending_ = false;
+  this->burst_timer_armed_ = false;
   this->step_ = 0;
   this->cmd_in_flight_ = false;
   this->cmd_opcode_ = 0;
@@ -463,6 +498,40 @@ void LatterBeacon::loop() {
     return;
   }
 
+  if (this->relax_params_pending_) {
+    if (this->adv_enabled_) {
+      if (this->transport_can_send_()) {
+        if (!this->send_adv_enable_(false, now)) {
+          this->stop_(nullptr);
+          this->fail_("LE_Set_Adv_Enable(0) relax send", -1);
+        }
+      } else if (static_cast<uint32_t>(now - this->step_wait_ms_) > STEP_TIMEOUT_MS) {
+        this->stop_(nullptr);
+        this->fail_("HCI relax pause TX stall", 0);
+      }
+      return;
+    }
+    if (!this->transport_can_send_()) {
+      if (static_cast<uint32_t>(now - this->step_wait_ms_) > STEP_TIMEOUT_MS) {
+        this->stop_(nullptr);
+        this->fail_("HCI relax params TX stall", 0);
+      }
+      return;
+    }
+    s_cmd_complete.store(false, std::memory_order_relaxed);
+    if (this->send_step_(1)) {
+      this->relax_params_pending_ = false;
+      this->cmd_in_flight_ = true;
+      this->cmd_opcode_ = HCI_OP_LE_SET_ADV_PARAMS;
+      this->cmd_sent_ms_ = now;
+      this->step_wait_ms_ = now;
+    } else {
+      this->stop_(nullptr);
+      this->fail_("HCI relax params send", 1);
+    }
+    return;
+  }
+
   if (!this->adv_enabled_) {
     if (this->transport_can_send_()) {
       if (!this->send_adv_enable_(true, now)) {
@@ -477,6 +546,10 @@ void LatterBeacon::loop() {
   }
 
   this->fail_streak_ = 0;
+  if (this->wake_burst_active_ && !this->burst_timer_armed_) {
+    this->burst_timer_armed_ = true;
+    this->set_timeout(WAKE_BURST_TIMEOUT_ID, WAKE_BURST_DURATION_MS, [this]() { this->relax_wake_burst(); });
+  }
   this->disable_loop();
   ESP_LOGD(TAG, "Advertising (major %u, minor %u)", this->major_, this->minor_);
   if (this->log_adv_heap_once_) {
@@ -492,8 +565,14 @@ bool LatterBeacon::send_step_(uint8_t step) {
       return this->transport_send_(pkt, sizeof(pkt));
     }
     case 1: {  // LE Set Advertising Parameters: non-connectable undirected, public address, all channels
-      const uint16_t min_u = adv_units(this->min_interval_ms_);
-      const uint16_t max_u = adv_units(this->max_interval_ms_);
+      const uint32_t min_ms = this->wake_burst_active_
+                                  ? std::min<uint32_t>(this->min_interval_ms_, WAKE_BURST_MIN_MS)
+                                  : this->min_interval_ms_;
+      const uint32_t max_ms = this->wake_burst_active_
+                                  ? std::min<uint32_t>(this->max_interval_ms_, WAKE_BURST_MAX_MS)
+                                  : this->max_interval_ms_;
+      const uint16_t min_u = adv_units(min_ms);
+      const uint16_t max_u = adv_units(max_ms);
       const uint8_t pkt[] = {0x01, 0x06, 0x20, 15,
                              static_cast<uint8_t>(min_u & 0xFF), static_cast<uint8_t>(min_u >> 8),
                              static_cast<uint8_t>(max_u & 0xFF), static_cast<uint8_t>(max_u >> 8),

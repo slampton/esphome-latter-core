@@ -406,6 +406,39 @@ def _resolve_api_reboot_timeout(
     return raw_val
 
 
+def _resolve_api_outgoing_delay(
+    base_text: str, board_text: str, dev_text: str
+) -> str | None:
+    # Match ESPHome's real package merge order: hal (boards/*.yaml) -> latter_firmware (modules/system_core.yaml) -> devices/*.yaml.
+    subs: dict[str, str] = {}
+    for src in (board_text, base_text, dev_text):
+        subs.update(_parse_top_level_substitutions(src))
+
+    raw_val: str | None = None
+    for src in (board_text, base_text, dev_text):
+        in_api = False
+        in_outgoing = False
+        for ln in strip_comments(src).splitlines():
+            if not ln.strip():
+                continue
+            indent = len(ln) - len(ln.lstrip(" "))
+            if indent == 0:
+                in_api = ln.strip() == "api:"
+                in_outgoing = False
+                continue
+            if in_api and indent == 2:
+                in_outgoing = ln.strip() == "outgoing_connection:"
+                continue
+            if in_api and in_outgoing and indent == 4 and ln.lstrip().startswith("delay:"):
+                raw_val = ln.split(":", 1)[1].strip().strip('"').strip("'")
+    if raw_val is None:
+        return None
+    m_sub = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_val)
+    if m_sub:
+        return subs.get(m_sub.group(1))
+    return raw_val
+
+
 def device_for_board(board_id: str) -> Path | None:
     for dev in sorted(DEVICES_DIR.glob("*.yaml")):
         m = BOARD_INCLUDE_RE.search(dev.read_text(encoding="utf-8"))
@@ -487,6 +520,17 @@ def _check_flagship_wiring(
             err(
                 "stationary board api.reboot_timeout must be enabled (e.g. '15min'), "
                 f"got {eff_reboot!r}"
+            )
+        eff_outgoing = _resolve_api_outgoing_delay(sys_core_mod, scan["text"], dev_text)
+        if stationary_flag == "0" and eff_outgoing != "1s":
+            err(
+                "mobile board api.outgoing_connection.delay must resolve to '1s', "
+                f"got {eff_outgoing!r}"
+            )
+        elif stationary_flag == "1" and not eff_outgoing:
+            err(
+                "stationary board api.outgoing_connection.delay must resolve to a non-empty delay (e.g. '10s'), "
+                f"got {eff_outgoing!r}"
             )
     release_yml = (REPO / ".github" / "workflows" / "release.yml").read_text(
         encoding="utf-8"

@@ -558,6 +558,7 @@ void log_boot_summary() {
     LATTER_PROF_LOGI("[PROF:BOOT] core_rev=%ld uptime=%lus reset=%s crash=%d rollback=%d pmu=none", (long)LATTER_CORE_REV,
                      (unsigned long)up_s, rr, crash, rollback);
     log_wifi_ap_profile();
+    log_boot_timing_summary();
     return;
   }
   static const char *const kOff[8] = {"pwrkey-long", "software", "pwrkey-low", "vsys-undervolt",
@@ -594,6 +595,7 @@ void log_boot_summary() {
       (long)LATTER_CORE_REV, (unsigned long)up_s, rr, crash, rollback, tel.off_src, off_s[0] ? off_s : "-", hib_s,
       tel.on_src, on_s[0] ? on_s : "-", tel.icc_ma, tel.cv_reg);
   log_wifi_ap_profile();
+  log_boot_timing_summary();
 }
 
 }  // namespace latter_core

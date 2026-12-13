@@ -1283,6 +1283,7 @@ void reset_runtime_state(bool preserve_hooks) {
   proto_domain_reducer().reset();
   timer_alarm_controller().reset();
   camera_supervisor_controller().reset();
+  boot_timing_reset();
 
   auto &rpc = latter_rpc::rpc_state();
   void *saved_sink_ctx = rpc.sink_ctx;
@@ -1305,6 +1306,7 @@ void reset_runtime_state(bool preserve_hooks) {
 
 void apply_api_ha_connected_state(uint32_t now_ms) {
   auto &r = runtime_state();
+  boot_timing_note(BootMilestone::API_HA, now_ms);
   const bool was_connected = link_state().ha_connected;
   reset_all_proto_rev_guards();
   reset_hello_sync_on_connect();

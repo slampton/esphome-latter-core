@@ -212,7 +212,8 @@ def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
     if rel.startswith("devices/"):
         m_dup = re.search(
             r"(?m)^\s+(font_[a-z_]+_size|art_resize|sendspin_art_resize|sendspin_buffer_size|"
-            r"announcement_buffer_size|mww_internal_ram|audio_[a-z_]+|api_reboot_timeout)\s*:",
+            r"announcement_buffer_size|mww_internal_ram|audio_[a-z_]+|api_reboot_timeout|"
+            r"api_outgoing_delay)\s*:",
             yclean,
         )
         if m_dup:

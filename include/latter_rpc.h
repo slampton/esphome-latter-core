@@ -5,7 +5,7 @@
 // (include/latter_rpc.h)
 // Encodes Device -> Home Assistant RPC calls onto the bound "System: RPC Outbox"
 // text_sensor (<boot_hex>:<seq>:<part>/<total>|<json_slice>, <= 230 bytes/frame,
-// UTF-8 codepoint-boundary safe, paced >= 35 ms per frame, atomic (seq) eviction,
+// UTF-8 codepoint-boundary safe, paced >= 18 ms per frame, atomic (seq) eviction,
 // and v1:<key_id>:<nonce_hex8>:<ct_hex>:<mac_hex32> HMAC-SHA256 PIN session wrap).
 // ==============================================================================
 
@@ -24,7 +24,7 @@ namespace latter_rpc {
 static constexpr size_t kMaxRpcFrameBytes = 230;
 static constexpr size_t kMaxRpcSlices = 32;
 static constexpr size_t kRpcQueueCapacity = 64;
-static constexpr uint32_t kMinInterFrameMs = 35U;
+static constexpr uint32_t kMinInterFrameMs = 18U;
 static constexpr uint32_t kSleepBypassPassesMs = 200U;
 inline constexpr uint32_t kTimeoutRpcDrainId = 0x4C410011U;
 

@@ -47,6 +47,10 @@ class LatterBeacon : public Component {
   bool is_active() const { return this->active_; }
   /// True while advertising is paused with the BT controller / esp_hosted HCI pipe kept initialized.
   bool is_paused() const { return this->paused_; }
+  /// True while advertising at the short post-wake burst cadence (150-250 ms) before stepping down.
+  bool is_wake_burst_active() const { return this->wake_burst_active_; }
+  /// Step down from the post-wake burst cadence to steady-state advertising intervals (called by 3.5 s timeout).
+  void relax_wake_burst();
   /// True whenever the BT controller / esp_hosted HCI pipe is initialized (active or paused).
   bool is_transport_up() const { return this->transport_ready_; }
   /// True for a minute after a failed start, so the power policy does not retry every second.
@@ -95,6 +99,9 @@ class LatterBeacon : public Component {
   bool failed_{false};
   bool profile_logging_{false};
   bool log_adv_heap_once_{false};
+  bool wake_burst_active_{false};
+  bool relax_params_pending_{false};
+  bool burst_timer_armed_{false};
 };
 
 }  // namespace esphome::latter_beacon

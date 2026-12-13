@@ -298,6 +298,7 @@ void hal_axp2101_boot_battery_check(esphome::i2c::I2CBus *bus) {
     if (axp_rd(bus, 0x34, vbuf, 2)) {
       const int mv = ((vbuf[0] & 0x3F) << 8) | vbuf[1];
       if (mv > best_mv) best_mv = mv;
+      if (best_mv > BatteryModel::kBootCutoffMv) break;
     }
     if (i < 2) esphome::delay(20);
   }
@@ -365,12 +366,21 @@ void hal_init_axp2101(esphome::i2c::I2CBus *bus) {
     for (uint8_t i = 0; i < 4; i++) axp_wr(bus, static_cast<uint8_t>(0x04 + i), 0x00);
   }
 
-  uint8_t r61 = 0, r62 = 0, r63 = 0, r64 = 0, r80 = 0, r90 = 0, r91 = 0, r30 = 0, r50 = 0, r27 = 0, r16 = 0, r18 = 0,
-          r24 = 0;
-  axp_rd(bus, 0x61, &r61);
+  uint8_t r62 = 0, r64 = 0;
   axp_rd(bus, 0x62, &r62);
-  axp_rd(bus, 0x63, &r63);
   axp_rd(bus, 0x64, &r64);
+  const uint8_t icc = r62 & 0x1F;
+  const int icc_ma = (icc <= 8) ? (icc * 25) : (200 + (icc - 8) * 100);
+  auto &tel = pmu_telemetry();
+  axp_rd(bus, 0x20, &tel.on_src);
+  axp_rd(bus, 0x21, &tel.off_src);
+  tel.cv_reg = r64;
+  tel.icc_ma = icc_ma;
+  tel.boot_valid = true;
+#if !defined(ESPHOME_LOG_LEVEL) || (ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG)
+  uint8_t r61 = 0, r63 = 0, r80 = 0, r90 = 0, r91 = 0, r30 = 0, r50 = 0, r27 = 0, r16 = 0, r18 = 0, r24 = 0;
+  axp_rd(bus, 0x61, &r61);
+  axp_rd(bus, 0x63, &r63);
   axp_rd(bus, 0x16, &r16);
   axp_rd(bus, 0x18, &r18);
   axp_rd(bus, 0x24, &r24);
@@ -380,20 +390,13 @@ void hal_init_axp2101(esphome::i2c::I2CBus *bus) {
   axp_rd(bus, 0x30, &r30);
   axp_rd(bus, 0x50, &r50);
   axp_rd(bus, 0x27, &r27);
-  const uint8_t icc = r62 & 0x1F;
-  const int icc_ma = (icc <= 8) ? (icc * 25) : (200 + (icc - 8) * 100);
-  auto &tel = pmu_telemetry();
-  axp_rd(bus, 0x20, &tel.on_src);
-  axp_rd(bus, 0x21, &tel.off_src);
-  tel.cv_reg = r64;
-  tel.icc_ma = icc_ma;
-  tel.boot_valid = true;
   static const int kCvMv[8] = {0, 4000, 4100, 4200, 4350, 4400, 0, 0};
   ESP_LOGD("pmu",
            "AXP2101: ICC=%dmA (0x62=0x%02X) IPRE=%dmA ITERM=%dmA%s CV=%dmV (0x%02X) cell=%dmAh "
            "DCDC=0x%02X LDO0=0x%02X LDO1=0x%02X ADC=0x%02X TS=0x%02X PWRON=0x%02X ILIM=0x%02X CHG=0x%02X VOFF=0x%02X",
            icc_ma, r62, (r61 & 0x0F) * 25, (r63 & 0x0F) * 25, (r63 & 0x10) ? "" : "(off)", kCvMv[r64 & 0x07], r64,
            kBattCapacityMah, r80, r90, r91, r30, r50, r27, r16, r18, r24);
+#endif
 
   // Immediately seed USB/VBUS and initial battery voltage/SoC at t = 0 so on_boot: -100 power policy
   // and Frame #1 render accurate docked/battery state without waiting for the 1,000 ms PMU poll tick.

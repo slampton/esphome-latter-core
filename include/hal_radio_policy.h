@@ -471,21 +471,26 @@ inline constexpr bool hello_sync_in_progress(bool hello_in_flight, uint32_t hell
          (hello_started_ms == 0U || static_cast<uint32_t>(now_ms - hello_started_ms) < kHelloInFlightCapMs);
 }
 
-// Yield 2.4 GHz BLE advertising during HA TCP/Noise handshakes, device_hello drain, and 3 s post-hello
-// Protocol v1 hydration on both cold boots and mid-session reconnects. Expires after kHaConnectWaitMs
-// when HA is unreachable so off-site carry still advertises normally.
+// Yield 2.4 GHz BLE advertising during HA TCP/Noise handshakes, device_hello drain, and post-hello
+// Protocol v1 hydration + cold wallpaper fetch on both cold boots and mid-session reconnects.
+// Releases early as soon as post_hello_settled becomes true; kBeaconPostHelloSettleMs (3 s) stays as
+// the hard safety ceiling, and kHaConnectWaitMs expires when HA is unreachable off-site.
 inline constexpr bool beacon_yield_for_ha_sync(bool wifi_connected, bool api_subscribed,
                                                bool ha_connected,
                                                uint32_t last_wifi_connect_ms,
                                                uint32_t last_ha_disconnect_ms,
                                                bool hello_in_flight, uint32_t hello_started_ms,
-                                               uint32_t hello_sent_ms, uint32_t now_ms) {
+                                               uint32_t hello_sent_ms, uint32_t now_ms,
+                                               bool post_hello_settled = false) {
   if (!wifi_connected) return false;
   if (ha_connect_wait_active(wifi_connected, api_subscribed, last_wifi_connect_ms, last_ha_disconnect_ms, now_ms)) {
     return true;
   }
   if (hello_sync_in_progress(hello_in_flight, hello_started_ms, now_ms)) {
     return true;
+  }
+  if (post_hello_settled) {
+    return false;
   }
   return ha_connected && hello_sent_ms != 0U &&
          static_cast<uint32_t>(now_ms - hello_sent_ms) < kBeaconPostHelloSettleMs;

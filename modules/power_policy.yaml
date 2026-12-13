@@ -171,6 +171,7 @@ script:
             link.wifi_connected = wifi_up;
             if (wifi_up) {
               link.last_wifi_connect_ms = (now_p == 0U) ? 1U : now_p;
+              latter_core::boot_timing_note(latter_core::BootMilestone::WIFI_UP, now_p);
             } else {
               #if defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
               latter_core::weak_link_note_disconnect(now_p);
@@ -192,7 +193,7 @@ script:
           const bool ble_link_yield = ota_hs_wake || latter_core::beacon_yield_for_ha_sync(
               wifi_up, api_connected, link.ha_connected,
               link.last_wifi_connect_ms, link.last_ha_disconnect_ms,
-              hs.in_flight, hs.started_ms, hs.last_sent_ms, now_p);
+              hs.in_flight, hs.started_ms, hs.last_sent_ms, now_p, hs.post_hello_settled);
           // Weak Wi-Fi: sustained fringe RSSI destabilizes both automatic light sleep and WIFI_PS_MIN_MODEM
           // (hal_link_report.h, kWeakLinkEnterDbm), so weak_link holds stay_awake + high_tput_needed and
           // disables BLE on S3 VHCI so ESP-IDF SW Coex actually releases WIFI_PS_MIN_MODEM.
@@ -243,6 +244,9 @@ script:
               high_tput_needed, now_p,
               link.ha_connected, va_radio_priority, ble_link_yield, weak_link);
           #ifdef USE_LATTER_BEACON
+          if (id(ble_ctrl).is_active()) {
+            latter_core::boot_timing_note(latter_core::BootMilestone::BLE_STARTED, now_p);
+          }
           static int8_t s_prev_ble_active = -1;
           const int8_t cur_ble_active =
               latter_core::ble_beacon_logically_active(id(ble_ctrl).is_active()) ? 1 : 0;

@@ -169,6 +169,64 @@ inline FlightRecorderStats &flight_recorder() {
 
 void reset_flight_recorder_window(uint32_t now_ms) noexcept;
 
+// First-write-wins boot / hibernate-wake milestone timestamps (ms since boot) emitted as
+// [PROF:BOOT_TIMING] alongside [PROF:BOOT] whenever Telemetry Profiler is enabled.
+enum class BootMilestone : uint8_t {
+  BOOT_EARLY = 0,   // on_boot: 800
+  BOOT_LATE,        // on_boot: -100
+  FRAME1,           // first composed display frame finished
+  WIFI_UP,          // first Wi-Fi connected observed
+  API_HA,           // first Home Assistant API connect
+  HELLO_SENT,       // first device_hello emitted
+  AREA_CTX,         // first area_context pushed
+  WALLPAPER_DONE,   // first cold wallpaper download finished
+  SYNC_SETTLED,     // BootSyncGate settled (domains + cold wallpaper)
+  MWW_ARMED,        // first micro_wake_word armed
+  BLE_STARTED,      // first BLE beacon active
+  COUNT
+};
+
+struct BootTimingState {
+  uint32_t ms[static_cast<size_t>(BootMilestone::COUNT)]{};
+  bool recorded[static_cast<size_t>(BootMilestone::COUNT)]{};
+  bool logged{false};
+};
+
+inline BootTimingState &boot_timing_state() noexcept {
+  static BootTimingState s{};
+  return s;
+}
+
+inline void boot_timing_note(BootMilestone m, uint32_t now_ms) noexcept {
+  const size_t idx = static_cast<size_t>(m);
+  if (idx >= static_cast<size_t>(BootMilestone::COUNT)) return;
+  auto &bt = boot_timing_state();
+  if (!bt.recorded[idx]) {
+    bt.recorded[idx] = true;
+    bt.ms[idx] = now_ms;
+  }
+}
+
+inline void boot_timing_reset() noexcept {
+  boot_timing_state() = BootTimingState{};
+}
+
+inline void log_boot_timing_summary() {
+  if (!profiler_enabled()) return;
+  auto &bt = boot_timing_state();
+  auto val = [&](BootMilestone m) -> long {
+    const size_t i = static_cast<size_t>(m);
+    return bt.recorded[i] ? static_cast<long>(bt.ms[i]) : -1L;
+  };
+  LATTER_PROF_LOGI(
+      "[PROF:BOOT_TIMING] early=%ld late=%ld f1=%ld wifi=%ld ha=%ld hello=%ld area=%ld wall=%ld settle=%ld mww=%ld ble=%ld",
+      val(BootMilestone::BOOT_EARLY), val(BootMilestone::BOOT_LATE), val(BootMilestone::FRAME1),
+      val(BootMilestone::WIFI_UP), val(BootMilestone::API_HA), val(BootMilestone::HELLO_SENT),
+      val(BootMilestone::AREA_CTX), val(BootMilestone::WALLPAPER_DONE), val(BootMilestone::SYNC_SETTLED),
+      val(BootMilestone::MWW_ARMED), val(BootMilestone::BLE_STARTED));
+  bt.logged = true;
+}
+
 inline uint64_t prof_now_us() {
 #ifdef USE_ESP32
   return static_cast<uint64_t>(esp_timer_get_time());
