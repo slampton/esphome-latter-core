@@ -10,8 +10,7 @@ std::vector<latter_ui::UiHostCmd> &recorded_host_cmds() {
 }
 
 void bind_showcase_test_runtime(latter_ui::TouchGestureEngine &eng,
-                                latter_ui::UiColor &primary,
-                                latter_ui::UiColor &secondary) {
+                                latter_ui::UiColor &primary) {
   recorded_host_cmds().clear();
   auto &rt = eng.runtime();
   rt = latter_ui::UiTouchRuntime{};
@@ -26,7 +25,6 @@ void bind_showcase_test_runtime(latter_ui::TouchGestureEngine &eng,
   rt.time_day_of_week = 1;
   rt.time_epoch = 1795357800U;
   rt.theme_primary = &primary;
-  rt.theme_secondary = &secondary;
   rt.exec_cmd = +[](latter_ui::UiHostCmd cmd, int, int) {
     recorded_host_cmds().push_back(cmd);
   };
@@ -73,9 +71,9 @@ void test_nav_all_routes_and_trait_gating() {
   persisted_prefs() = PersistedDevicePrefs{};
   seed_full_nav_fixture();
 
-  UiColor pri{}, sec{};
+  UiColor pri{};
   auto &eng = touch_engine();
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
 
   // Verify every canonical kShortcutRoutes token routes cleanly when supported, and no-ops when unsupported.
@@ -212,9 +210,9 @@ void test_bedtime_and_silent_nav() {
   persisted_prefs() = PersistedDevicePrefs{};
   seed_full_nav_fixture();
 
-  UiColor pri{}, sec{};
+  UiColor pri{};
   auto &eng = touch_engine();
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
 
@@ -257,7 +255,7 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
   reset_runtime_state();
   persisted_prefs() = PersistedDevicePrefs{};
   auto &prefs = persisted_prefs();
-  prefs.color_profile = 3U;  // Green
+  prefs.accent_color = 3U;  // Green
   prefs.clock_face = 0U;     // Minimal Digital
   prefs.screensaver_style = 0U;  // Ambient Clock
   prefs.va_visual_profile = 0U;  // Nebula
@@ -267,9 +265,9 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
   PersistedDevicePrefs prefs_snapshot{};
   std::memcpy(&prefs_snapshot, &prefs, sizeof(PersistedDevicePrefs));
 
-  UiColor pri{}, sec{};
+  UiColor pri{};
   auto &eng = touch_engine();
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
 
   // Default arm duration = 900s (15 min)
@@ -386,9 +384,9 @@ void test_showcase_va_cycle_and_rendering() {
   reset_runtime_state();
   persisted_prefs() = PersistedDevicePrefs{};
 
-  UiColor pri{}, sec{};
+  UiColor pri{};
   auto &eng = touch_engine();
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
 
   const auto eff = eng.execute_device_ui_command("showcase:va:cycle:rim_aura", 10000U);
@@ -446,9 +444,9 @@ void test_showcase_brightness_and_cordless_motion() {
   reset_runtime_state();
   persisted_prefs() = PersistedDevicePrefs{};
 
-  UiColor pri{}, sec{};
+  UiColor pri{};
   auto &eng = touch_engine();
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
 
@@ -503,9 +501,9 @@ void test_showcase_live_triggers_and_screensavers() {
   persisted_prefs() = PersistedDevicePrefs{};
   seed_full_nav_fixture();
 
-  UiColor pri{}, sec{};
+  UiColor pri{};
   auto &eng = touch_engine();
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
 
   // 1. Silent timer slot 0 loops on expiration without ringing
@@ -579,9 +577,9 @@ void test_showcase_touch_rules_and_reel() {
   reset_runtime_state();
   persisted_prefs() = PersistedDevicePrefs{};
 
-  UiColor pri{}, sec{};
+  UiColor pri{};
   auto &eng = touch_engine();
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
   last_screen_wake_ms() = 0U;
 
@@ -637,7 +635,7 @@ void test_showcase_touch_rules_and_reel() {
   // and exits cleanly on first physical touch while staying on current screen!
   reset_runtime_state();
   persisted_prefs() = PersistedDevicePrefs{};
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   last_screen_wake_ms() = 0U;
 
   (void)eng.execute_device_ui_command("showcase:theme:Pink", 20000U);
@@ -693,9 +691,9 @@ void test_showcase_verifier_regressions() {
   persisted_prefs() = PersistedDevicePrefs{};
   seed_full_nav_fixture();
 
-  UiColor pri{}, sec{};
+  UiColor pri{};
   auto &eng = touch_engine();
-  bind_showcase_test_runtime(eng, pri, sec);
+  bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
 
@@ -773,7 +771,7 @@ void test_showcase_verifier_regressions() {
   {
     reset_runtime_state();
     persisted_prefs() = PersistedDevicePrefs{};
-    bind_showcase_test_runtime(eng, pri, sec);
+    bind_showcase_test_runtime(eng, pri);
     device_prefs_state().weather_sim_condition = 5U;  // Cloudy / Overcast (Day)
 
     (void)eng.execute_device_ui_command("showcase:weather:Thunderstorm (Night)", 30000U);
@@ -810,7 +808,7 @@ void test_showcase_verifier_regressions() {
   {
     reset_runtime_state();
     persisted_prefs() = PersistedDevicePrefs{};
-    bind_showcase_test_runtime(eng, pri, sec);
+    bind_showcase_test_runtime(eng, pri);
     link_state().ha_connected = true;
     latter_core::timer_alarm_sync_tracker() = latter_core::TimerAlarmSyncTracker{};
     MockRpcOutbox outbox{};
@@ -845,7 +843,7 @@ void test_showcase_verifier_regressions() {
     reset_runtime_state();
     persisted_prefs() = PersistedDevicePrefs{};
     seed_full_nav_fixture();
-    bind_showcase_test_runtime(eng, pri, sec);
+    bind_showcase_test_runtime(eng, pri);
 
     (void)eng.execute_device_ui_command("showcase:screensaver:Aurora", 50000U);
     LATTER_CHECK(rs.nav.display_power_state == 1 && rs.nav.standby_entered_ms == 50000U);
@@ -863,7 +861,7 @@ void test_showcase_verifier_regressions() {
   {
     reset_runtime_state();
     persisted_prefs() = PersistedDevicePrefs{};
-    bind_showcase_test_runtime(eng, pri, sec);
+    bind_showcase_test_runtime(eng, pri);
     prefs.home_screen_enabled = false;
     prefs.start_screen = 2U;  // "Time App" -> PageId::TIME
 
@@ -895,7 +893,7 @@ void test_showcase_verifier_regressions() {
   {
     reset_runtime_state();
     persisted_prefs() = PersistedDevicePrefs{};
-    bind_showcase_test_runtime(eng, pri, sec);
+    bind_showcase_test_runtime(eng, pri);
 
     (void)eng.execute_device_ui_command("showcase:reel:3", 80000U);
     LATTER_CHECK(rs.showcase.reel_active);

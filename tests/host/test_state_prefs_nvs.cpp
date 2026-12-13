@@ -94,7 +94,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121202") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121301") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -143,7 +143,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
   dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::PREFS_SEQ)] = "7";
   dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::WAKE_WORD_MODE)] = "Disabled";
   dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::ALERT_VOLUME)] = "65";
-  dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::COLOR_PROFILE)] = "Custom";
+  dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::ACCENT_COLOR)] = "Custom";
   dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::THEME_COLOR_HEX)] = "#2288FF";
   dp_tok[static_cast<size_t>(latter_core::DevicePrefsField::WEATHER_SIM_CONDITION)] = "Thunderstorm (Day)";
 
@@ -157,7 +157,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(p.prefs_seq == 7U);
   LATTER_CHECK(p.dirty_mask == 0ULL);
   LATTER_CHECK(p.alert_volume == 65U);
-  LATTER_CHECK(std::string_view(latter_core::pref_color_profile_cstr()) == "Custom");
+  LATTER_CHECK(std::string_view(latter_core::pref_accent_color_cstr()) == "Custom");
   LATTER_CHECK(p.custom_theme_rgb == 0x2288FFU);
   LATTER_CHECK(std::string_view(latter_core::pref_weather_sim_cstr()) == "Thunderstorm (Day)");
   LATTER_CHECK((eff & latter_core::kPrefEffectThemePreset) != 0U);

@@ -230,7 +230,7 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
   st.screensaver_camera_layout = prefs.screensaver_camera_layout;
   st.quick_actions_open = rs.nav.quick_actions_open;
   st.theme_primary = ctx.theme_primary;
-  st.theme_secondary = ctx.theme_secondary;
+  st.col_silver = ctx.col_silver;
   st.col_bg = ctx.col_bg;
   st.col_black = ctx.col_black;
   st.col_white = ctx.col_white;
@@ -2135,7 +2135,7 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.music_album_sort_opt = pref_album_sort_order_cstr(prefs);
   ctx.music_artist_album_sort_opt = pref_artist_album_sort_order_cstr(prefs);
   ctx.music_podcast_sort_opt = pref_podcast_sort_order_cstr(prefs);
-  ctx.theme_palette_opt = pref_color_profile_cstr(prefs);
+  ctx.accent_color_opt = pref_accent_color_cstr(prefs);
   ctx.glass_style_opt = pref_glass_style_cstr(prefs);
   ctx.tap_wake_opt = pref_tap_to_wake_cstr(prefs);
   ctx.pickup_wake_opt = pref_pickup_to_wake_cstr(prefs);

@@ -1338,7 +1338,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026121202L, "LATTER_CORE_REV must match 2026121202L");
+  static_assert(LATTER_CORE_REV == 2026121301L, "LATTER_CORE_REV must match 2026121301L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -1471,9 +1471,9 @@ void test_wcag_palette_and_surface_contrast_5geom() {
   };
   const UiColor text_tokens[] = {
       ctx.col_white,
+      ctx.col_silver,
       ctx.col_slate,
       ctx.theme_primary,
-      ctx.theme_secondary,
       ctx.col_gold,
       ctx.col_warm_gold,
       ctx.col_solaris_gold,
@@ -1482,8 +1482,8 @@ void test_wcag_palette_and_surface_contrast_5geom() {
       ctx.col_red,
       kChromeMuted,
       kChromeSubtle,
-      kChromeBackLabel,
-      kChromeCustomSecondary,
+      kPalSilver,
+      kPalSlate,
       kChromePlayGlyph,
       kChromeDegSilver,
       kChromeTeleIce,
@@ -1508,6 +1508,35 @@ void test_wcag_palette_and_surface_contrast_5geom() {
       LATTER_CHECK(contrast_ratio(fg_ips, bg_ips) >= 4.5);
       LATTER_CHECK(contrast_ratio(quantize_rgb565(fg_ips), bg_ips565) >= 4.5);
     }
+  }
+
+  // D-124: Single-accent apply_effective_theme_preset verifies all 5 accent_color options + showcase override
+  {
+    latter_core::DeviceRuntimeState rs_th{};
+    latter_core::PersistedDevicePrefs pr_th{};
+    UiColor out_pri{};
+    pr_th.accent_color = 0U;  // Steel Blue
+    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
+    LATTER_CHECK(out_pri == UiColor(107, 142, 158));
+    pr_th.accent_color = 1U;  // Pink
+    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
+    LATTER_CHECK(out_pri == UiColor(168, 120, 132));
+    pr_th.accent_color = 2U;  // Blue
+    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
+    LATTER_CHECK(out_pri == UiColor(69, 110, 138));
+    pr_th.accent_color = 3U;  // Green
+    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
+    LATTER_CHECK(out_pri == UiColor(66, 116, 83));
+    pr_th.accent_color = 4U;  // Custom
+    pr_th.custom_theme_rgb = 0x123456U;
+    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
+    LATTER_CHECK(out_pri == UiColor(0x12, 0x34, 0x56));
+    rs_th.showcase.active = true;
+    rs_th.showcase.expires_at_ms = 5000U;
+    rs_th.showcase.theme_override_mode = static_cast<uint8_t>(latter_core::ShowcaseThemeMode::CUSTOM_RGB);
+    rs_th.showcase.theme_override_rgb = 0xAABBCCU;
+    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
+    LATTER_CHECK(out_pri == UiColor(0xAA, 0xBB, 0xCC));
   }
   LATTER_CHECK(contrast_ratio(ctx.col_white, kChromeDangerBg) >= 4.5);
   LATTER_CHECK(contrast_ratio(ctx.col_red, kChromeDangerBg) >= 4.5);

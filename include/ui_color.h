@@ -119,6 +119,24 @@ enum class GlassVariant : uint8_t {
   ReadableDark = 1,
 };
 
+// Canonical static palette tokens (single source of truth; only theme_primary is runtime-mutable in gui.yaml, D-124).
+inline constexpr UiColor kPalBg{0x000000U};
+inline constexpr UiColor kPalBlack{0x000000U};
+inline constexpr UiColor kPalWhite{0xFFFFFFU};
+inline constexpr UiColor kPalSilver{0xC0C0C0U};      // 11.5:1 bright neutral silver (sub-headers, active subtitles, horology)
+inline constexpr UiColor kPalSlate{0x9E9E9EU};       //  7.8:1 muted neutral slate (secondary text, back labels, empty states)
+inline constexpr UiColor kPalGray{0x616161U};        //  3.4:1 disabled text only
+inline constexpr UiColor kPalDarkGray{0x212121U};    //  1.3:1 dark inactive fills / rings
+inline constexpr UiColor kPalGold{0xC59B27U};        //  8.1:1 highlights, paused timers, Offline pill
+inline constexpr UiColor kPalWarmGold{0xA88424U};    //  6.0:1 muted brass gold
+inline constexpr UiColor kPalSolarisGold{0xFFDC1EU}; // 15.5:1 motion-only kinetic gold (D-021)
+inline constexpr UiColor kPalCyan{0x456E8AU};        //  3.9:1 steel/slate blue (large text/icons/fills)
+inline constexpr UiColor kPalAccentCyan{0x1EC8E6U};  // 10.5:1 motion-only kinetic cyan (D-021)
+inline constexpr UiColor kPalGreen{0x529668U};       //  5.6:1 calibrated sage green (>= 4.5:1)
+inline constexpr UiColor kPalOrange{0xB85C24U};      //  4.6:1 urgent small text
+inline constexpr UiColor kPalRed{0xE06A5EU};         //  6.1:1 calibrated vermilion coral (>= 4.5:1)
+inline constexpr UiColor kPalMagenta{0x8E4A7DU};     //  3.0:1 antique mauve (large text/icons/fills)
+
 // Shared chrome color tokens (docs/device-ui-design.md).
 inline constexpr UiColor kChromeShadow{0, 0, 0};
 inline constexpr UiColor kChromeHomePill{175, 190, 210};
@@ -126,7 +144,6 @@ inline constexpr UiColor kChromeTrack{30, 38, 50};
 inline constexpr UiColor kChromeTrackBorder{50, 62, 78};
 inline constexpr UiColor kChromeBarTrack{16, 20, 27};
 inline constexpr UiColor kChromePipInactive{95, 112, 134};
-inline constexpr UiColor kChromeBackLabel{158, 158, 158};
 inline constexpr UiColor kChromeGlassSheen{255, 255, 255};
 #if LATTER_PANEL_IPS
 // IPS backlight bleed reduces black-level separation; lift dark card/glass chrome subtly
@@ -154,7 +171,6 @@ inline constexpr UiColor kChromeWheelInnerRing{70, 82, 96};
 inline constexpr UiColor kChromeWheelOuterRing{42, 50, 62};
 inline constexpr UiColor kChromeMuted{140, 152, 168};
 inline constexpr UiColor kChromeSubtle{128, 140, 156};
-inline constexpr UiColor kChromeCustomSecondary{192, 192, 192};
 
 // Canonical Light Inspector color-temperature slider bounds (Kelvin, matches ha-latter actions.py).
 inline constexpr int kLightKelvinMin = 2000;
@@ -172,7 +188,6 @@ inline constexpr UiColor kChromeKelvinNeutral{255, 242, 224};
 inline constexpr UiColor kChromeKelvinCool{194, 226, 255};
 inline constexpr UiColor kChromeSliderThumb{250, 252, 255};
 inline constexpr UiColor kChromeSliderThumbRing{18, 24, 34};
-inline constexpr UiColor kChromeLightOffIcon{148, 162, 180};
 inline constexpr UiColor kChromeLightRailTrack{34, 42, 54};
 inline constexpr UiColor kChromeLightSwatchWarm{255, 179, 71};
 inline constexpr UiColor kChromeLightSwatchCoral{255, 107, 107};
@@ -210,9 +225,7 @@ inline constexpr UiColor kChromeNightGlow{214, 232, 255};
 inline constexpr UiColor kChromeRgbRed{255, 95, 95};
 inline constexpr UiColor kChromeRgbGreen{90, 225, 135};
 inline constexpr UiColor kChromeRgbBlue{95, 165, 255};
-inline constexpr UiColor kChromeGridDivider{44, 52, 68};
 inline constexpr UiColor kChromeGridBg{14, 18, 24};
-inline constexpr UiColor kChromeGridLine{28, 34, 46};
 inline constexpr UiColor kChromeCaptionBg{10, 14, 20};
 inline constexpr UiColor kChromeDwellTrack{48, 56, 72};
 inline constexpr UiColor kChromePlayGlyph{245, 248, 252};
@@ -407,20 +420,14 @@ inline constexpr uint16_t map_panel_rgb565(uint16_t raw565) noexcept {
 #endif
 }
 
-template <typename ColorT>
-inline void apply_custom_rgb_harmony(uint32_t rgb, ColorT &out_primary, ColorT &out_secondary) noexcept {
-  out_primary = ColorT{static_cast<uint8_t>((rgb >> 16) & 0xFFU),
-                       static_cast<uint8_t>((rgb >> 8) & 0xFFU),
-                       static_cast<uint8_t>(rgb & 0xFFU)};
-  out_secondary = static_cast<ColorT>(kChromeCustomSecondary);
+inline constexpr UiColor rgb24_to_ui_color(uint32_t rgb) noexcept {
+  return UiColor{static_cast<uint8_t>((rgb >> 16) & 0xFFU),
+                 static_cast<uint8_t>((rgb >> 8) & 0xFFU),
+                 static_cast<uint8_t>(rgb & 0xFFU)};
 }
 
-inline void apply_custom_rgb_harmony_slots(uint32_t rgb, UiThemeSlot out_primary,
-                                           UiThemeSlot out_secondary) noexcept {
-  out_primary.assign(UiColor{static_cast<uint8_t>((rgb >> 16) & 0xFFU),
-                             static_cast<uint8_t>((rgb >> 8) & 0xFFU),
-                             static_cast<uint8_t>(rgb & 0xFFU)});
-  out_secondary.assign(kChromeCustomSecondary);
+inline void apply_custom_rgb_slot(uint32_t rgb, UiThemeSlot out_primary) noexcept {
+  out_primary.assign(rgb24_to_ui_color(rgb));
 }
 
 inline std::string format_hex_rgb(uint32_t rgb) {

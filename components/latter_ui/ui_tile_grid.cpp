@@ -91,7 +91,7 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
   if (spec.feedback_text != nullptr && spec.feedback_text[0] != '\0') {
     const std::string fit_fb = fit_text_to_width_font(
         std::string(spec.feedback_text), safe_span(ly.sub_hdr_y, 20), ctx.font_small);
-    render_sub_header(it, ctx.cx, fit_fb, ctx.font_small, ctx.theme_secondary);
+    render_sub_header(it, ctx.cx, fit_fb, ctx.font_small, ctx.col_silver);
   } else if (total_pages > 1) {
     render_dock_page_pips(it, ctx.cx, ly.sub_hdr_y, total_pages, active_pg,
                           ctx.col_white, kChromePipInactive);

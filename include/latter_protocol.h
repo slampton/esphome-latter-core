@@ -346,7 +346,7 @@ enum class DevicePrefsField : size_t {
   NIGHT_BRIGHTNESS = 15,  // night_brightness (u16)
   DAY_START_HOUR = 16,  // day_start_hour (u16)
   NIGHT_START_HOUR = 17,  // night_start_hour (u16)
-  COLOR_PROFILE = 18,  // color_profile (string)
+  ACCENT_COLOR = 18,  // accent_color (string)
   VA_VISUAL_PROFILE = 19,  // va_visual_profile (string)
   HOME_SCREEN_ENABLED = 20,  // home_screen_enabled (bool)
   START_SCREEN = 21,  // start_screen (string)
@@ -514,9 +514,9 @@ inline constexpr int32_t kPrefDefaultNightStartHour = 20;  // [0..23, step 1]
 inline constexpr int32_t kPrefMinNightStartHour = 0;
 inline constexpr int32_t kPrefMaxNightStartHour = 23;
 inline constexpr int32_t kPrefStepNightStartHour = 1;
-inline constexpr std::array<std::string_view, 5> kPrefOptsColorProfile = {{"Steel Blue", "Pink", "Blue", "Green", "Custom"}};
-inline constexpr uint8_t kPrefDefaultColorProfileIdx = 0U;
-inline constexpr std::string_view kPrefDefaultColorProfile = "Steel Blue";
+inline constexpr std::array<std::string_view, 5> kPrefOptsAccentColor = {{"Steel Blue", "Pink", "Blue", "Green", "Custom"}};
+inline constexpr uint8_t kPrefDefaultAccentColorIdx = 0U;
+inline constexpr std::string_view kPrefDefaultAccentColor = "Steel Blue";
 inline constexpr std::array<std::string_view, 9> kPrefOptsVaVisualProfile = {{"Nebula", "Solaris", "Reticle", "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura", "Jazzy"}};
 inline constexpr uint8_t kPrefDefaultVaVisualProfileIdx = 0U;
 inline constexpr std::string_view kPrefDefaultVaVisualProfile = "Nebula";
@@ -737,7 +737,7 @@ inline constexpr std::array<PrefContractSpec, 91> kPrefContractSpecs = {{
     {DevicePrefsField::NIGHT_BRIGHTNESS, "night_brightness", PrefContractDomain::NUMBER, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "35", false, kPrefDefaultNightBrightness, 0U, true, kPrefMinNightBrightness, kPrefMaxNightBrightness, kPrefStepNightBrightness},
     {DevicePrefsField::DAY_START_HOUR, "day_start_hour", PrefContractDomain::NUMBER, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "7", false, kPrefDefaultDayStartHour, 0U, true, kPrefMinDayStartHour, kPrefMaxDayStartHour, kPrefStepDayStartHour},
     {DevicePrefsField::NIGHT_START_HOUR, "night_start_hour", PrefContractDomain::NUMBER, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "20", false, kPrefDefaultNightStartHour, 0U, true, kPrefMinNightStartHour, kPrefMaxNightStartHour, kPrefStepNightStartHour},
-    {DevicePrefsField::COLOR_PROFILE, "color_profile", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsColorProfile}, kPrefDefaultColorProfile, false, 0, kPrefDefaultColorProfileIdx, false, 0, 0, 0},
+    {DevicePrefsField::ACCENT_COLOR, "accent_color", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsAccentColor}, kPrefDefaultAccentColor, false, 0, kPrefDefaultAccentColorIdx, false, 0, 0, 0},
     {DevicePrefsField::VA_VISUAL_PROFILE, "va_visual_profile", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsVaVisualProfile}, kPrefDefaultVaVisualProfile, false, 0, kPrefDefaultVaVisualProfileIdx, false, 0, 0, 0},
     {DevicePrefsField::HOME_SCREEN_ENABLED, "home_screen_enabled", PrefContractDomain::SWITCH, PrefContractCap::DISPLAY, std::span<const std::string_view>{}, "1", kPrefDefaultHomeScreenEnabled, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::START_SCREEN, "start_screen", PrefContractDomain::SELECT, PrefContractCap::DISPLAY, std::span<const std::string_view>{kPrefOptsStartScreen}, kPrefDefaultStartScreen, false, 0, kPrefDefaultStartScreenIdx, false, 0, 0, 0},

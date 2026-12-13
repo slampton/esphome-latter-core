@@ -451,7 +451,7 @@ void render_dice_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   char total_buf[32];
   std::snprintf(total_buf, sizeof(total_buf), "TOTAL: %d", cur_val_1 + cur_val_2);
   const char *lbl = ds.anim_active ? "ROLLING..." : total_buf;
-  const UiColor lbl_col = ds.anim_active ? ctx.theme_secondary : ctx.col_white;
+  const UiColor lbl_col = ds.anim_active ? ctx.col_silver : ctx.col_white;
   const int total_y = std::min(ly.back_y - dp_px(40), dice_base_y + d_size / 2 + dp_px(44));
   if (backdrop_active()) fast_print(it, ctx.cx + 1, total_y + 1, ctx.font_date, kChromeShadow, TextAlign::CENTER, lbl);
   fast_print(it, ctx.cx, total_y, ctx.font_date, lbl_col, TextAlign::CENTER, lbl);
@@ -750,9 +750,9 @@ void render_stopwatch_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
   const float cy_f = static_cast<float>(cy) + 0.5f;
 
   fast_circle(it, cx, cy, canvas_px(230), ctx.col_white);
-  fast_circle(it, cx, cy, canvas_px(228), ctx.theme_secondary);
+  fast_circle(it, cx, cy, canvas_px(228), ctx.col_silver);
   ui::render_analog_chapter_ring(it, cx, cy, canvas_px(227),
-                                 ctx.theme_secondary, ctx.col_white, ctx.col_slate, false);
+                                 ctx.col_silver, ctx.col_white, ctx.col_slate, false);
   fast_circle(it, cx, cy, canvas_px(196), ctx.col_dark_gray);
 
   static constexpr int kChronoTicks[11] = {0, 5, 10, 15, 20, 25, 35, 40, 45, 50, 55};
@@ -794,13 +794,13 @@ void render_stopwatch_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
   const int btn_r     = canvas_px(36);
 
   render_glass_circle(it, btn_lap_x, btn_y, btn_r, kChromeGlassTint,
-                      (sw.lap_ms > 0) ? ctx.col_red : ctx.theme_secondary);
+                      (sw.lap_ms > 0) ? ctx.col_red : ctx.col_silver);
   fast_print(it, btn_lap_x + 1, btn_y + 1, ctx.font_small, kChromeShadow, TextAlign::CENTER, "LAP");
   fast_print(it, btn_lap_x, btn_y, ctx.font_small, ctx.col_white, TextAlign::CENTER, "LAP");
 
   render_glass_circle(it, btn_rst_x, btn_y, btn_r, kChromeGlassTint, kChromeCardBorder);
   fast_print(it, btn_rst_x + 1, btn_y + 1, ctx.font_small, kChromeShadow, TextAlign::CENTER, "RESET");
-  fast_print(it, btn_rst_x, btn_y, ctx.font_small, ctx.theme_secondary, TextAlign::CENTER, "RESET");
+  fast_print(it, btn_rst_x, btn_y, ctx.font_small, ctx.col_silver, TextAlign::CENTER, "RESET");
 
   if (sw.lap_ms > 0) {
     const float lap_angle = (static_cast<float>(sw.lap_ms % 60000U) / 60000.0f) * (2.0f * PI_F);
@@ -834,11 +834,11 @@ void render_stopwatch_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
                    needle_w, kChromeShadow, 96);
   ui::draw_aa_disc(it, tail_xf + 1.0f, tail_yf + 1.2f, cw_outer, kChromeShadow, 96);
   ui::draw_aa_line(it, tail_xf, tail_yf, tip_xf, tip_yf, needle_w, ctx.col_white);
-  ui::draw_aa_disc(it, tail_xf, tail_yf, cw_outer, ctx.theme_secondary);
+  ui::draw_aa_disc(it, tail_xf, tail_yf, cw_outer, ctx.col_silver);
   ui::draw_aa_disc(it, tail_xf, tail_yf, cw_inner, ctx.col_dark_gray);
-  ui::draw_aa_disc(it, tail_xf, tail_yf, cw_pip, ctx.theme_secondary);
+  ui::draw_aa_disc(it, tail_xf, tail_yf, cw_pip, ctx.col_silver);
 
-  ui::render_center_arbor_aa(it, cx, cy, ctx.theme_secondary, ctx.col_dark_gray, ctx.col_white);
+  ui::render_center_arbor_aa(it, cx, cy, ctx.col_silver, ctx.col_dark_gray, ctx.col_white);
 
   const int sw_min_r = (layout().min_hit_px() + 1) / 2;
   const int sw_pad = std::max(8, sw_min_r - btn_r);
@@ -953,7 +953,7 @@ void render_level_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
   const int by = static_cast<int>(std::lround(fby));
 
   fast_filled_circle(it, bx + 2, by + 3, bub_r, kChromePauseGlyph);
-  const UiColor bub_fill = is_level ? ctx.col_green : ctx.theme_secondary;
+  const UiColor bub_fill = is_level ? ctx.col_green : ctx.col_silver;
   fast_filled_circle(it, bx, by, bub_r, bub_fill);
   fast_circle(it, bx, by, bub_r, ctx.col_white);
   fast_circle(it, bx, by, bub_r - 2, ctx.col_white);

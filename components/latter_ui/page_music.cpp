@@ -609,7 +609,7 @@ void render_music_info_view(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (dy < vp_top + 6 || dy > vp_bot - 6) continue;
     const std::string fit_l = fit_text_to_width_font(lines[i], std::min(ly.max_content_w(), safe_span(dy, 20)), ctx.font_small);
     const UiColor c = (i == 0) ? ctx.col_white
-                               : ((i <= 2) ? ctx.theme_secondary
+                               : ((i <= 2) ? ctx.col_silver
                                            : mix_color_q8(ctx.col_white, ctx.col_slate, 72));
     ui::shadow_print(it, ctx.cx, dy, ctx.font_small, c, TextAlign::CENTER, fit_l.c_str(), true);
   }
@@ -621,7 +621,7 @@ void render_music_info_view(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int thumb_h = std::max(dp_px(18), (sb_h * std::max(40, vp_bot - vp_top)) / std::max(1, lc * lh));
     const int thumb_y = sb_y0 + ((sb_h - thumb_h) * rs.music.info_scroll_px) / max_scroll;
     fill_round_rect_aa(it, sb_x, sb_y0, std::max(3, dp_px(3)), sb_h, 1.5f, kChromeTrack);
-    fill_round_rect_aa(it, sb_x, thumb_y, std::max(3, dp_px(3)), thumb_h, 1.5f, ctx.theme_secondary);
+    fill_round_rect_aa(it, sb_x, thumb_y, std::max(3, dp_px(3)), thumb_h, 1.5f, ctx.col_silver);
   }
 
   render_back_button(it, ctx.cx, ctx.font_small, ly.back_y);
@@ -948,9 +948,9 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx,
       t.show_chevron = !is_text;
       t.has_rail = !is_text && (slots[r].level >= 0);
       t.rail_pct = std::clamp(slots[r].level, 0, 100);
-      t.accent_c = is_cur ? ctx.theme_primary : (is_grouped ? ctx.theme_secondary : ui::chrome_card_brd_off());
+      t.accent_c = is_cur ? ctx.theme_primary : (is_grouped ? ctx.col_silver : ui::chrome_card_brd_off());
       t.title_c = is_text ? ctx.col_slate : ctx.col_white;
-      t.subtitle_c = is_cur ? ctx.theme_secondary : ctx.col_slate;
+      t.subtitle_c = is_cur ? ctx.col_silver : ctx.col_slate;
       t.mdi_icon = is_grouped ? "mdi:speaker-multiple" : "mdi:speaker";
       t.primary_wid = is_text ? WidgetId::NONE
                               : static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + r);
@@ -1164,7 +1164,7 @@ void render_scrub_takeover(Rgb565Surface &it, const UiFrameContext &ctx,
   const int fill_w = static_cast<int>(std::lround(prog * static_cast<float>(g.slider_w)));
   if (fill_w > 2) {
     fill_round_rect_aa(it, g.slider_x0, sl_cy - track_h / 2, fill_w, track_h,
-                       static_cast<float>(track_h / 2), ctx.theme_primary, ctx.theme_secondary);
+                       static_cast<float>(track_h / 2), ctx.theme_primary);
   }
   const int thumb_r = std::clamp(dp_px(11), 9, 16);
   const int thumb_cx = std::clamp(g.slider_x0 + fill_w, g.slider_x0 + thumb_r, g.slider_x0 + g.slider_w - thumb_r);
@@ -1271,7 +1271,7 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx,
     }
     const int sub_span = safe_span(g.sub_y, 20);
     const std::string fit_sub = fit_text_to_width_font(sub_line, sub_span, ctx.font_small);
-    const UiColor sub_col = (!trk.title.empty() && trk.is_playing) ? ctx.theme_secondary : ctx.col_slate;
+    const UiColor sub_col = (!trk.title.empty() && trk.is_playing) ? ctx.col_silver : ctx.col_slate;
     ui::shadow_print(it, ctx.cx, g.sub_y, ctx.font_small, sub_col,
                      TextAlign::CENTER, fit_sub.c_str());
 
@@ -1282,7 +1282,7 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx,
     const int fill_w = static_cast<int>(std::lround(prog * static_cast<float>(g.prog_w)));
     if (fill_w > 1) {
       fill_round_rect_aa(it, g.prog_x0, g.prog_y, fill_w, g.prog_h, cap_r,
-                         ctx.theme_primary, ctx.theme_secondary);
+                         ctx.theme_primary);
     }
     if (dur_sec > 0.5f) {
       const float dot_r = std::max(3.2f, static_cast<float>(g.prog_h) * 0.95f);
@@ -1343,7 +1343,7 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx,
       ui::shadow_print(it, ctx.cx, g.spk_caption_y, ctx.font_small, ctx.col_gold,
                        TextAlign::CENTER, fit_fb.c_str());
     } else {
-      const UiColor spk_col = ms.is_local ? ctx.col_slate : ctx.theme_secondary;
+      const UiColor spk_col = ctx.col_silver;
       const int spk_ic = std::clamp(dp_px(17), 14, 26);
       const int ic_gap = dp_px(6);
       const int cs = std::max(3, dp_px(4));

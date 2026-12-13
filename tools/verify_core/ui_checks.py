@@ -161,6 +161,15 @@ def _check_ui_source_primitives(failures: list[str]) -> None:
         for retired_scale_tok in ("kMaxContentColW", "SCREEN_R"):
             if re.search(rf"\b{retired_scale_tok}\b", masked):
                 failures.append(f"[UI SCALING D-087] {rel} references retired '{retired_scale_tok}'")
+        for retired_color_tok in (
+            "theme_secondary",
+            "kChromeCustomSecondary",
+            "kChromeBackLabel",
+            "apply_custom_rgb_harmony",
+            "apply_custom_rgb_harmony_slots",
+        ):
+            if re.search(rf"\b{retired_color_tok}\b", masked):
+                failures.append(f"[UI COLOR TOKENS D-124] {rel} references retired '{retired_color_tok}'")
         if path.name in LOW_LEVEL_GFX_FILES:
             continue
         clean = strip_cpp_comments(raw)
@@ -231,7 +240,7 @@ def _check_takeover_and_touch_tokens(gui_uncommented: str, failures: list[str]) 
         failures.append("[HOME PREDICATE] Shared can_go_home() predicate must gate both display pipeline and touch_*.cpp")
     failures.extend(
         f"[UI COLOR TOKENS] {tok} missing from include/ui_color.h"
-        for tok in ("kChromeShadow", "kChromeHomePill", "kChromeTrack", "kChromeCardBorder", "kChromeBackLabel", "kChromeGlassTint")
+        for tok in ("kChromeShadow", "kChromeHomePill", "kChromeTrack", "kChromeCardBorder", "kPalSilver", "kPalSlate", "kChromeGlassTint")
         if tok not in (color_h + types_h)
     )
 
@@ -314,15 +323,35 @@ def _check_pages_d070_d072(failures: list[str]) -> None:
 
 
 def _check_contrast_fonts_and_ui_doc(gui_uncommented: str, failures: list[str]) -> None:
-    palette = {
+    yaml_palette = {
         m.group(1): m.group(2)
         for m in re.finditer(r'-\s*id:\s*([A-Za-z0-9_]+)\s*\n\s*hex:\s*"([0-9A-Fa-f]{6})"', gui_uncommented)
     }
-    bg_hex = palette.get("col_bg", "000000")
-    for cid in ("theme_primary", "theme_secondary", "col_white", "col_slate", "col_gold", "col_warm_gold", "col_orange"):
-        chex = palette.get(cid)
+    extra_yaml_colors = sorted(cid for cid in yaml_palette if cid != "theme_primary")
+    if extra_yaml_colors:
+        failures.append(
+            f"[UI COLOR TOKENS D-124] guis/universal/gui.yaml must declare only 'theme_primary' under color: (found {extra_yaml_colors})"
+        )
+    color_h = _read_opt(ROOT / "include" / "ui_color.h")
+    cpp_palette = {
+        m.group(1): m.group(2)
+        for m in re.finditer(
+            r"inline\s+constexpr\s+UiColor\s+(kPal[A-Za-z0-9_]+)\s*\{\s*0x([0-9A-Fa-f]{6})U?\s*\}",
+            color_h,
+        )
+    }
+    bg_hex = cpp_palette.get("kPalBg", "000000")
+    theme_pri_hex = yaml_palette.get("theme_primary")
+    if not theme_pri_hex:
+        failures.append("[TEXT CONTRAST] Missing palette color 'theme_primary' in guis/universal/gui.yaml")
+    else:
+        ratio = _wcag_contrast(theme_pri_hex, bg_hex)
+        if ratio < MIN_CONTRAST_RATIO:
+            failures.append(f"[TEXT CONTRAST] theme_primary (#{theme_pri_hex}) on #{bg_hex} has contrast {ratio:.2f}:1 (< 4.5:1)")
+    for cid in ("kPalWhite", "kPalSilver", "kPalSlate", "kPalGold", "kPalWarmGold", "kPalOrange", "kPalRed", "kPalGreen"):
+        chex = cpp_palette.get(cid)
         if not chex:
-            failures.append(f"[TEXT CONTRAST] Missing palette color '{cid}' in guis/universal/gui.yaml")
+            failures.append(f"[TEXT CONTRAST] Missing static palette token '{cid}' in include/ui_color.h")
             continue
         ratio = _wcag_contrast(chex, bg_hex)
         if ratio < MIN_CONTRAST_RATIO:

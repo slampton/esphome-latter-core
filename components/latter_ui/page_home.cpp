@@ -597,7 +597,7 @@ LATTER_NOINLINE const HomeActivityItem *collect_home_activities_cached(
 #if LATTER_HAS_BATTERY
 LATTER_NOINLINE void render_battery_indicator(
     Rgb565Surface &it, int anchor_x, int by, float batt, bool is_charging,
-    UiFontView font_batt, const UiColor &theme_primary,
+    UiFontView font_batt, const UiColor &text_col,
     const UiColor &col_gold, const UiColor &col_green, bool right_align = false) {
   if (std::isnan(batt) || font_batt == nullptr) return;
   char batt_str[16];
@@ -614,7 +614,7 @@ LATTER_NOINLINE void render_battery_indicator(
   const int left_x = right_align ? (anchor_x - total_w) : (anchor_x - total_w / 2);
   const int bx = left_x + body_w / 2;
   const int text_cx = left_x + body_w + gap + tw / 2;
-  ui::shadow_print(it, text_cx, by, font_batt, theme_primary, UiTextAlign::CENTER, batt_str);
+  ui::shadow_print(it, text_cx, by, font_batt, text_col, UiTextAlign::CENTER, batt_str);
   if (is_charging) {
     const int dx = std::max(2, body_w / 3);
     const int dy = std::max(5, body_h / 2 + 1);
@@ -635,11 +635,11 @@ LATTER_NOINLINE void render_battery_indicator(
 LATTER_NOINLINE void draw_home_activity_row_contents(
     Rgb565Surface &it, int row_y, const HomeActivityItem &cur_act,
     bool has_dropdown_ext, bool is_list_row, UiFontView font_small,
-    UiColor card_bg, UiColor btn_bg, UiColor theme_secondary, UiColor col_white,
+    UiColor card_bg, UiColor btn_bg, UiColor col_silver, UiColor col_white,
     float alpha = 1.0f, bool is_two_row_card = false) {
   const UiColor fg_w   = (alpha >= 0.99f) ? col_white       : lerp_color(card_bg, col_white, alpha);
   const UiColor fg_sh  = (alpha >= 0.99f) ? kChromeShadow   : lerp_color(card_bg, kChromeShadow, alpha);
-  const UiColor fg_sec = (alpha >= 0.99f) ? theme_secondary : lerp_color(card_bg, theme_secondary, alpha);
+  const UiColor fg_sec = (alpha >= 0.99f) ? col_silver : lerp_color(card_bg, col_silver, alpha);
   const UiColor fg_btn = (alpha >= 0.99f) ? btn_bg          : lerp_color(card_bg, btn_bg, alpha);
 
   const int card_w     = is_list_row ? layout().list_card_w : layout().home_activity_w();
@@ -712,7 +712,7 @@ LATTER_NOINLINE void draw_home_activity_row_contents(
 
 LATTER_NOINLINE void render_home_activity_list_row(
     Rgb565Surface &it, int cx, int pill_y, const HomeActivityItem &cur_act,
-    UiFontView font_small, UiColor theme_secondary, UiColor col_white,
+    UiFontView font_small, UiColor col_silver, UiColor col_white,
     UiColor card_bg, UiColor card_brd, UiColor btn_bg) {
   const int card_w = layout().list_card_w;
   const int card_h = layout().slot5_h;
@@ -721,7 +721,7 @@ LATTER_NOINLINE void render_home_activity_list_row(
   const UiColor surf_bg = render_card_box(it, cx - card_w / 2, pill_y - card_h / 2, card_w, card_h,
                                           card_bg, card_brd, kRadiusCardPx(), GlassVariant::Clear, col_white, true);
   draw_home_activity_row_contents(it, pill_y, cur_act, false, true, font_small,
-                                  surf_bg, btn_bg, theme_secondary, col_white, 1.0f);
+                                  surf_bg, btn_bg, col_silver, col_white, 1.0f);
   fast_line(it, div1_x, pill_y - div_h, div1_x, pill_y + div_h, card_brd);
 }
 
@@ -835,7 +835,7 @@ LATTER_NOINLINE void render_home_active_items_subpage(
     for (int row = 0; row < vis_cnt; row++) {
       const int y_mid = layout().list_row_y(row) + act_bounce_y;
       render_home_activity_list_row(it, cx, y_mid, act_items[start_i + row], ctx.font_small,
-                                    ctx.theme_secondary, ctx.col_white,
+                                    ctx.col_silver, ctx.col_white,
                                     kChromeGlassTint, kChromeCardBorder, kChromeGlassTint);
       const int16_t item_idx = static_cast<int16_t>(start_i + row);
       frame_hits().add_rect(card_left, y_mid - card_h / 2, open_w, card_h,
@@ -847,7 +847,7 @@ LATTER_NOINLINE void render_home_active_items_subpage(
     }
     if (total_pages > 1) {
       render_vertical_page_pips(it, home_activity_overlay_page() > 0, home_activity_overlay_page() + 1 < total_pages,
-                                ctx.col_bg, ctx.theme_secondary);
+                                ctx.col_bg, ctx.col_silver);
     }
   }
   render_back_button(it, cx, ctx.font_small, layout().back_y, "< Back");
@@ -1273,7 +1273,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         auto draw_item = [&](const HomeActivityItem &it_act, int y, float alpha, bool two_row_style) {
           if (it_act.kind == 0 || alpha <= 0.04f) return;
           draw_home_activity_row_contents(it, y, it_act, step.has_drop, false, ctx.font_small,
-                                          card_bg, kChromeGlassTint, ctx.theme_secondary, ctx.col_white,
+                                          card_bg, kChromeGlassTint, ctx.col_silver, ctx.col_white,
                                           std::min(1.0f, alpha), two_row_style);
         };
         auto change_in_place = [&](const HomeActivityItem &from_it, const HomeActivityItem &to_it, int y, bool two_row_style) {
@@ -1360,15 +1360,15 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         if (st.fade_out_rows >= 2) {
           if (st.fade_out_top_item.kind != 0) {
             draw_home_activity_row_contents(it, y_top_slot, st.fade_out_top_item, st.fade_out_has_drop, false, ctx.font_small,
-                                            card_bg, kChromeGlassTint, ctx.theme_secondary, ctx.col_white, fade_alpha, true);
+                                            card_bg, kChromeGlassTint, ctx.col_silver, ctx.col_white, fade_alpha, true);
           }
           if (st.fade_out_bot_item.kind != 0) {
             draw_home_activity_row_contents(it, y_bot_slot, st.fade_out_bot_item, st.fade_out_has_drop, false, ctx.font_small,
-                                            card_bg, kChromeGlassTint, ctx.theme_secondary, ctx.col_white, fade_alpha, true);
+                                            card_bg, kChromeGlassTint, ctx.col_silver, ctx.col_white, fade_alpha, true);
           }
         } else if (st.fade_out_top_item.kind != 0) {
           draw_home_activity_row_contents(it, cur_cy, st.fade_out_top_item, st.fade_out_has_drop, false, ctx.font_small,
-                                          card_bg, kChromeGlassTint, ctx.theme_secondary, ctx.col_white, fade_alpha, false);
+                                          card_bg, kChromeGlassTint, ctx.col_silver, ctx.col_white, fade_alpha, false);
         }
         draw_activity_card_chrome(it, cx, card_x0, card_w, fade_h, cur_cy, y_top_slot, y_bot_slot,
                                   st.fade_out_rows >= 2 ? 2 : 1, st.fade_out_has_drop, true,
@@ -1413,7 +1413,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     render_battery_indicator(it, batt_right ? ly.battery_right_x : ly.battery_cx, ly.battery_y,
                              rs.hw_batt_level, rs.hw_batt_charging,
                              (!LATTER_ROUND_DISPLAY && ctx.font_micro != nullptr) ? ctx.font_micro : ctx.font_small,
-                             ctx.theme_secondary, ctx.col_gold, ctx.col_green, batt_right);
+                             ctx.col_silver, ctx.col_gold, ctx.col_green, batt_right);
   }
 #endif
   home_lap.mark(ProfSect::HOME_DOCK);

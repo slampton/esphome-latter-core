@@ -173,7 +173,7 @@ LATTER_NOINLINE void render_time_world_clock_rows(
     if (wc.is_dst) sub_meta += " \xE2\x80\xA2 DST";
     const std::string sub_fit = fit_text_to_width_font(sub_meta, text_max_w, wc_sub_font);
 
-    const Color rem_col = wc.is_pinned_utc ? ctx.theme_secondary : ctx.theme_primary;
+    const Color rem_col = wc.is_pinned_utc ? ctx.col_silver : ctx.theme_primary;
     if (has_bd_shadow) {
       fast_print(it, x0 + 1, cy_row - dy_city + 1, ctx.font_small,
                  kChromeShadow, TextAlign::CENTER_LEFT, city_fit.c_str());
@@ -370,7 +370,7 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
       prog = static_cast<float>(ts[arc_slot].target_ms - ctx.now_ms) /
              (static_cast<float>(ts[arc_slot].duration_sec) * 1000.0f);
     }
-    render_progress_arc_r224(it, cx, ctx.cy, prog, ctx.theme_secondary);
+    render_progress_arc_r224(it, cx, ctx.cy, prog, ctx.theme_primary);
   }
 
   const auto &ly = layout();
@@ -401,7 +401,7 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
       t.is_add_tile = true;
       t.is_two_zone = false;
       t.mdi_icon = "mdi:plus";
-      t.title_c = ctx.theme_secondary;
+      t.title_c = ctx.col_silver;
       t.primary_wid = WidgetId::TIMER_ADD_BTN;
       t.param = 0;
       continue;
@@ -422,7 +422,7 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
     const char *st_lbl = s.running ? "Running" : (s.paused ? "Paused" : "Ready");
     sub_strs[local_i] = format_timer_slot_label(g_idx) + " \xE2\x80\xA2 " + st_lbl;
 
-    const Color accent = s.running ? ctx.theme_secondary
+    const Color accent = s.running ? ctx.theme_primary
                                    : (s.paused ? ctx.col_gold : ui::chrome_card_brd_off());
     t.title = time_bufs[local_i];
     t.subtitle = sub_strs[local_i].c_str();
@@ -434,7 +434,7 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
     t.rail_pct = (s.duration_sec > 0) ? std::clamp((disp_s * 100) / s.duration_sec, 0, 100) : 0;
     t.accent_c = accent;
     t.title_c = active ? ctx.col_white : ctx.col_slate;
-    t.subtitle_c = s.running ? ctx.theme_secondary : (s.paused ? ctx.col_gold : ctx.col_slate);
+    t.subtitle_c = s.running ? ctx.col_silver : (s.paused ? ctx.col_gold : ctx.col_slate);
     t.mdi_icon = s.running ? "mdi:pause" : "mdi:play";
     t.medallion_wid = static_cast<uint16_t>(WidgetId::TIMER_PRESET_BASE + local_i);
     t.primary_wid = static_cast<uint16_t>(WidgetId::TIMER_TAB_BASE + local_i);
@@ -469,7 +469,7 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
       prog = static_cast<float>(s.remaining_sec) / static_cast<float>(s.duration_sec);
     }
     render_progress_arc_r224(it, cx, ctx.cy, prog,
-                             s.paused ? ctx.col_gold : ctx.theme_secondary);
+                             s.paused ? ctx.col_gold : ctx.theme_primary);
   }
 
   const auto &ly = layout();
@@ -530,7 +530,7 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
   } else {
     const int ext_y = std::min(bot_y - ext_h / 2 - dp_px(4), p_y + p_h / 2 + gap_pb + ext_h / 2);
     const ui::ActionPillSpec specs[2] = {
-        {"+1M", WidgetId::TIMER_PLUS_1M_BTN, ctx.theme_secondary, ui::chrome_card_bg_on(), ctx.theme_secondary, 0, nullptr},
+        {"+1M", WidgetId::TIMER_PLUS_1M_BTN, ctx.col_silver, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
         {"RESET", WidgetId::TIMER_RESET_BTN, kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, nullptr},
     };
     ui::action_pill_row(it, ext_y, ext_h, ly.max_content_w(), dp_px(136), dp_px(16), specs, 2, ctx.font_small, dp_px(24));
@@ -597,7 +597,7 @@ LATTER_NOINLINE void render_time_alarms_grid(Rgb565Surface &it, const UiFrameCon
       t.is_add_tile = true;
       t.is_two_zone = false;
       t.mdi_icon = "mdi:plus";
-      t.title_c = ctx.theme_secondary;
+      t.title_c = ctx.col_silver;
       t.primary_wid = WidgetId::ALARM_ADD_BTN;
       t.param = 0;
       continue;
@@ -621,7 +621,7 @@ LATTER_NOINLINE void render_time_alarms_grid(Rgb565Surface &it, const UiFrameCon
     t.show_chevron = true;
     t.accent_c = ap.enabled ? ctx.theme_primary : ui::chrome_card_brd_off();
     t.title_c = ap.enabled ? ctx.col_white : ctx.col_slate;
-    t.subtitle_c = ap.enabled ? ctx.theme_secondary : ctx.col_slate;
+    t.subtitle_c = ap.enabled ? ctx.col_silver : ctx.col_slate;
     t.mdi_icon = ap.enabled ? "mdi:alarm" : "mdi:alarm-off";
     t.medallion_wid = static_cast<uint16_t>(WidgetId::ALARM_TOGGLE_BASE + local_i);
     t.primary_wid = static_cast<uint16_t>(WidgetId::ALARM_CARD_BASE + local_i);
@@ -722,7 +722,7 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
                  kChromeShadow, TextAlign::CENTER_LEFT, ap_buf);
     }
     fast_print(it, ap_x, time_y + dp_px(8), ctx.font_date,
-               ctx.theme_secondary, TextAlign::CENTER_LEFT, ap_buf);
+               ctx.col_silver, TextAlign::CENTER_LEFT, ap_buf);
   }
 
   int ul_x_dummy = 0, ul_y0 = 0, ul_w_dummy = 0, ul_ink_h = 0;
@@ -752,7 +752,7 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
 
   const ui::ActionPillSpec ed_specs[2] = {
       {alarm_recurrence_label(ap.recurrence), WidgetId::ALARM_RECUR_BTN,
-       ctx.theme_secondary, ui::chrome_card_bg_on(), ctx.col_white, 0, "mdi:repeat"},
+       ctx.col_silver, ui::chrome_card_bg_on(), ctx.col_white, 0, "mdi:repeat"},
       {"Delete", WidgetId::ALARM_DELETE_BTN,
        kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
   };
@@ -826,7 +826,7 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
       char split_lbl[24];
       format_stopwatch_tenths(split_ms, split_lbl, sizeof(split_lbl));
 
-      const Color split_col = (k == 0) ? ctx.theme_secondary : ctx.col_white;
+      const Color split_col = (k == 0) ? ctx.col_silver : ctx.col_white;
       if (has_bd_shadow) {
         fast_print(it, left_x + 1, row_y + 1, lap_font, kChromeShadow, TextAlign::CENTER_LEFT, lap_lbl);
         fast_print(it, right_x + 1, row_y + 1, lap_font, kChromeShadow, TextAlign::CENTER_RIGHT, split_lbl);
@@ -858,7 +858,7 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
   if (rs.stopwatch.running) {
     const ui::ActionPillSpec specs[2] = {
         {"PAUSE", WidgetId::SW_PRIMARY_BTN, ctx.col_gold, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
-        {"LAP", WidgetId::SW_LAP_BTN, ctx.theme_secondary, ui::chrome_card_bg_on(), ctx.theme_secondary, 0, nullptr},
+        {"LAP", WidgetId::SW_LAP_BTN, ctx.col_silver, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
     };
     ui::action_pill_row(it, btn_y, btn_h, ly.max_content_w(), dp_px(148), btn_gap, specs, 2, btn_font, dp_px(24));
   } else if (cur_sw_ms > 0U) {

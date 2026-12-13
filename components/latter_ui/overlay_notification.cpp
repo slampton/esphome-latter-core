@@ -86,7 +86,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     render_page_header(it, cx, fit_title, ctx.font_small);
     if (!rs.intercom.cam_intercom_status.empty() && rs.intercom.cam_status_ms > 0U &&
         (now_ms - rs.intercom.cam_status_ms < 3200U)) {
-      render_sub_header(it, cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.theme_secondary);
+      render_sub_header(it, cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.col_silver);
     }
 
     // Live PTT talk banner keeps video 100% visible during talk!
@@ -194,7 +194,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       const int msg_y = snap_bot + dp_px(14);
       ui::shadow_print(it, cx, msg_y, ctx.font_small, st.col_white, UiTextAlign::CENTER, line1.c_str());
       if (!line2.empty()) {
-        ui::shadow_print(it, cx, msg_y + dp_px(22), ctx.font_small, st.theme_secondary,
+        ui::shadow_print(it, cx, msg_y + dp_px(22), ctx.font_small, st.col_silver,
                          UiTextAlign::CENTER, line2.c_str());
       }
     }
@@ -240,10 +240,10 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
 
   if (!line1.empty()) {
     ui::shadow_print(it, cx, line1_y, ctx.font_small,
-                     st.theme_secondary, UiTextAlign::CENTER, line1.c_str());
+                     st.col_silver, UiTextAlign::CENTER, line1.c_str());
   }
   if (!line2.empty()) {
-    ui::shadow_print(it, cx, line2_y, ctx.font_small, st.theme_secondary,
+    ui::shadow_print(it, cx, line2_y, ctx.font_small, st.col_silver,
                      UiTextAlign::CENTER, line2.c_str());
   }
 

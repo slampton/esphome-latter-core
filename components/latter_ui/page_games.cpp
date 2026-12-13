@@ -642,7 +642,7 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
                            WidgetId::GAMES_PLAY_BTN, kHitTap | kHitFocusSlot, static_cast<int16_t>(cur_game_id));
 
   ui::icon_circle_button(it, spk_x, btn_row_y, spk_r, kChromeGlassTint,
-                         game_sound_on ? ctx.theme_secondary : kChromeCardBorder,
+                         game_sound_on ? ctx.col_silver : kChromeCardBorder,
                          game_sound_on ? ctx.col_white : ctx.col_slate,
                          draw_games_speaker_icon,
                          game_sound_on ? reinterpret_cast<void *>(1) : nullptr,

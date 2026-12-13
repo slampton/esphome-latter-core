@@ -63,39 +63,7 @@ font:
 
 color:
   - id: theme_primary
-    hex: "6B8E9E"  # Default Soft Steel Ice Blue (Steel Blue palette)
-  - id: theme_secondary
-    hex: "C0C0C0"  # Default Brushed Silver (Steel Blue palette)
-  - id: col_bg
-    hex: "000000"
-  - id: col_black
-    hex: "000000"
-  - id: col_gold
-    hex: "C59B27"  # Muted vintage chronograph mustard gold
-  - id: col_warm_gold
-    hex: "A88424"  # Calibrated muted brass gold (anti-glare, crisp non-blooming on AMOLED)
-  - id: col_white
-    hex: "FFFFFF"
-  - id: col_slate
-    hex: "9E9E9E"
-  - id: col_cyan
-    hex: "456E8A"  # Distinctly muted vintage steel/slate blue
-  - id: col_green
-    hex: "529668"  # Calibrated heritage sage green (>= 4.5:1 WCAG AA contrast on dark/glass)
-  - id: col_orange
-    hex: "B85C24"  # Muted earthy terracotta orange
-  - id: col_red
-    hex: "E06A5E"  # Calibrated vermilion coral (>= 4.5:1 WCAG AA contrast on dark/glass)
-  - id: col_magenta
-    hex: "8E4A7D"  # Muted antique mauve
-  - id: col_gray
-    hex: "616161"
-  - id: col_dark_gray
-    hex: "212121"
-  - id: col_solaris_gold
-    hex: "FFDC1E"  # Kinetic plasma gold / sunburst
-  - id: col_accent_cyan
-    hex: "1EC8E6"  # Electric cyan / high-energy accent
+    hex: "6B8E9E"  # User-themable accent color (default: Steel Blue; static palette tokens live in include/ui_color.h)
 
 display:
   - id: !extend disp1
@@ -132,22 +100,6 @@ display:
       ctx.screensaver_photo_art = latter_ui::make_art_view(id(screensaver_photo_art));
       ctx.camera_snapshot_art = latter_ui::make_art_view(id(camera_snapshot_art));
       ctx.theme_primary = id(theme_primary);
-      ctx.theme_secondary = id(theme_secondary);
-      ctx.col_bg = id(col_bg);
-      ctx.col_black = id(col_black);
-      ctx.col_white = id(col_white);
-      ctx.col_slate = id(col_slate);
-      ctx.col_gray = id(col_gray);
-      ctx.col_dark_gray = id(col_dark_gray);
-      ctx.col_gold = id(col_gold);
-      ctx.col_warm_gold = id(col_warm_gold);
-      ctx.col_solaris_gold = id(col_solaris_gold);
-      ctx.col_cyan = id(col_cyan);
-      ctx.col_accent_cyan = id(col_accent_cyan);
-      ctx.col_green = id(col_green);
-      ctx.col_orange = id(col_orange);
-      ctx.col_red = id(col_red);
-      ctx.col_magenta = id(col_magenta);
       ctx.panel_is_on = id(display_brightness).current_values.is_on();
       latter_ui::sync_ctx_link_health(ctx);
       ctx.free_heap_kb = static_cast<int>(esp_get_free_heap_size() / 1024U);

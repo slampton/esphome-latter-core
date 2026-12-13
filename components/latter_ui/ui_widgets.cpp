@@ -736,7 +736,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   const char *state_caption = (entity_state == 1)
                                   ? "On"
                                   : ((entity_state == 0) ? "Off" : ((entity_state == 2) ? "Unavailable" : nullptr));
-  const UiColor state_caption_c = active ? accent_c : kChromeBackLabel;
+  const UiColor state_caption_c = active ? accent_c : kPalSlate;
   const bool has_label = (label != nullptr && label[0] != '\0' && font != nullptr);
 
   auto draw_glyph_badge = [&](int ix, int iy, int icon_r, int max_disc_r) {
@@ -882,7 +882,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
         shadow_print(it, cx, lbl_y, font, text_c, UiTextAlign::CENTER, fit_l.c_str());
       }
       const std::string fit_s = fit_text_to_width_font(std::string(subtitle), lbl_max_w, font);
-      shadow_print(it, cx, sub_y, font, active ? accent_c : kChromeBackLabel, UiTextAlign::CENTER, fit_s.c_str());
+      shadow_print(it, cx, sub_y, font, active ? accent_c : kPalSlate, UiTextAlign::CENTER, fit_s.c_str());
     } else {
       const int icon_r = std::min(card_icon_r(eff_h), std::max(10, eff_h / 4));
       std::string lines[2];
@@ -1477,7 +1477,7 @@ void pin_pad_modal(Rgb565Surface &it, int cx, uint32_t now_ms,
 
   const int cancel_y = ly.back_y;
   fast_print(it, cx + 1, cancel_y + 1, font_small, kChromeShadow, UiTextAlign::CENTER, "< Cancel");
-  fast_print(it, cx, cancel_y, font_small, kChromeBackLabel, UiTextAlign::CENTER, "< Cancel");
+  fast_print(it, cx, cancel_y, font_small, kPalSlate, UiTextAlign::CENTER, "< Cancel");
   const int cancel_y0 = std::clamp(cancel_y - dp_px(22), 0, ly.h - 1);
   const int cancel_h = std::max(1, ly.h - cancel_y0);
   const int cancel_max_w = std::max(ly.min_hit_px(), ly.safe_span(cancel_y, 8));

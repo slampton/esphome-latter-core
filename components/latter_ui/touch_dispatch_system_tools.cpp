@@ -286,8 +286,8 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
           prefs.custom_theme_rgb = (static_cast<uint32_t>(c.r) << 16) |
                                    (static_cast<uint32_t>(c.g) << 8) |
                                    static_cast<uint32_t>(c.b);
-          if (rt.theme_primary != nullptr && rt.theme_secondary != nullptr) {
-            apply_custom_rgb_harmony_slots(prefs.custom_theme_rgb, rt.theme_primary, rt.theme_secondary);
+          if (rt.theme_primary != nullptr) {
+            apply_custom_rgb_slot(prefs.custom_theme_rgb, rt.theme_primary);
           }
           rt.schedule_disp();
         }
@@ -655,9 +655,9 @@ bool TouchGestureEngine::handle_tap_system_tools_(
               break;
             case SysDisplayRowId::COLOR: {
               const std::string next_pal = cycle_option(
-                  rt_.select_opt(UiSelectId::THEME_PALETTE),
+                  rt_.select_opt(UiSelectId::ACCENT_COLOR),
                   {"Steel Blue", "Pink", "Blue", "Green", "Custom"});
-              rt_.set_select_opt(UiSelectId::THEME_PALETTE, next_pal);
+              rt_.set_select_opt(UiSelectId::ACCENT_COLOR, next_pal);
               if (next_pal == "Custom") {
                 rs.nav.system_menu_mode = SystemMenuMode::COLOR_WHEEL;
                 mark_dirty_full();

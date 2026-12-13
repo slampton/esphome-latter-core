@@ -242,7 +242,7 @@ std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p) {
     case PrefKey::NIGHT_BRIGHTNESS: return std::to_string(p.night_brightness_pct());
     case PrefKey::DAY_START_HOUR: return std::to_string(p.day_start_hour);
     case PrefKey::NIGHT_START_HOUR: return std::to_string(p.night_start_hour);
-    case PrefKey::COLOR_PROFILE: return pref_color_profile_cstr(p);
+    case PrefKey::ACCENT_COLOR: return pref_accent_color_cstr(p);
     case PrefKey::VA_VISUAL_PROFILE: return pref_va_visual_profile_cstr(p);
     case PrefKey::START_SCREEN: return pref_start_screen_cstr(p);
     case PrefKey::CLOCK_FACE: return pref_clock_face_cstr(p);
@@ -405,8 +405,8 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       return apply_num(p.day_start_hour, kPrefMinDayStartHour, kPrefMaxDayStartHour, kPrefEffectBrightness);
     case PrefKey::NIGHT_START_HOUR:
       return apply_num(p.night_start_hour, kPrefMinNightStartHour, kPrefMaxNightStartHour, kPrefEffectBrightness);
-    case PrefKey::COLOR_PROFILE:
-      return apply_enum(p.color_profile, kPrefOptsColorProfile, kPrefEffectThemePreset);
+    case PrefKey::ACCENT_COLOR:
+      return apply_enum(p.accent_color, kPrefOptsAccentColor, kPrefEffectThemePreset);
     case PrefKey::VA_VISUAL_PROFILE:
       return apply_enum(p.va_visual_profile, kPrefOptsVaVisualProfile, 0);
     case PrefKey::START_SCREEN:
@@ -639,7 +639,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       if (new_rgb == 0xFFFFFFFFU || new_rgb == p.custom_theme_rgb) return false;
       p.custom_theme_rgb = new_rgb;
       changed_mask |= pref_key_bit(key);
-      if (p.color_profile == 4) {
+      if (p.accent_color == 4) {
         effects_mask |= (kPrefEffectThemePreset | kPrefEffectRedraw);
       }
       return true;
@@ -731,7 +731,7 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
   apply_f(DevicePrefsField::NIGHT_BRIGHTNESS, PrefKey::NIGHT_BRIGHTNESS);
   apply_f(DevicePrefsField::DAY_START_HOUR, PrefKey::DAY_START_HOUR);
   apply_f(DevicePrefsField::NIGHT_START_HOUR, PrefKey::NIGHT_START_HOUR);
-  apply_f(DevicePrefsField::COLOR_PROFILE, PrefKey::COLOR_PROFILE);
+  apply_f(DevicePrefsField::ACCENT_COLOR, PrefKey::ACCENT_COLOR);
   apply_f(DevicePrefsField::VA_VISUAL_PROFILE, PrefKey::VA_VISUAL_PROFILE);
   apply_f(DevicePrefsField::HOME_SCREEN_ENABLED, PrefKey::HOME_SCREEN_ENABLED);
   apply_f(DevicePrefsField::START_SCREEN, PrefKey::START_SCREEN);

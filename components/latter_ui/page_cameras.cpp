@@ -105,7 +105,7 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
   render_page_header(it, ctx.cx, "QUICK REPLY", ctx.font_small);
   if (!rs.intercom.cam_intercom_status.empty() &&
       (ctx.now_ms - rs.intercom.cam_status_ms < 3200U)) {
-    render_sub_header(it, ctx.cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.theme_secondary);
+    render_sub_header(it, ctx.cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.col_silver);
   }
 
   std::vector<std::string> replies;
@@ -142,7 +142,7 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
   if (total_pages > 1) {
     render_vertical_page_pips(it, rs.cameras.quick_reply_page > 0,
                               rs.cameras.quick_reply_page + 1 < total_pages,
-                              ctx.col_bg, ctx.theme_secondary);
+                              ctx.col_bg, ctx.col_silver);
   }
 
   render_back_button(it, ctx.cx, ctx.font_small, ly.back_y);
@@ -454,7 +454,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   if (!rs.intercom.cam_intercom_status.empty() &&
       (ctx.now_ms - rs.intercom.cam_status_ms < 3200U)) {
     ui::shadow_print(it, ctx.cx, act_y - act_h / 2 - dp_px(14), ctx.font_small,
-                     ctx.theme_secondary, TextAlign::CENTER,
+                     ctx.col_silver, TextAlign::CENTER,
                      rs.intercom.cam_intercom_status.c_str());
   }
 

@@ -250,7 +250,7 @@ void test_proto_domain_reducer_and_timer_alarm() {
 
   auto &rt = runtime_state();
   auto &prefs = persisted_prefs();
-  prefs.color_profile = 4;
+  prefs.accent_color = 4;
 
   auto &ac = area_ctx_state();
   ac.epoch = 1U;
@@ -886,7 +886,7 @@ void test_wave2_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121202L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121301L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1555,16 +1555,16 @@ void test_wave5_protocol_and_optimistic_sync() {
     LATTER_CHECK(hello_seq > seq2);
     LATTER_CHECK(dp.key_edit_seq[static_cast<size_t>(PrefKey::HOME_SUN)] == hello_seq);
 
-    // Single-RPC record_local_custom_color_save marks THEME_COLOR_HEX + COLOR_PROFILE dirty
+    // Single-RPC record_local_custom_color_save marks THEME_COLOR_HEX + ACCENT_COLOR dirty
     box.published.clear();
     link_state().ha_connected = true;
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     latter_rpc::rpc_state().boot_id = 0x55AA1234U;
     latter_rpc::bind_sensor_sink(&box);
     record_local_custom_color_save(0x112233U, 2000U, eff);
-    LATTER_CHECK(p.custom_theme_rgb == 0x112233U && p.color_profile == 4U);
+    LATTER_CHECK(p.custom_theme_rgb == 0x112233U && p.accent_color == 4U);
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::THEME_COLOR_HEX)).any());
-    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::COLOR_PROFILE)).any());
+    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::ACCENT_COLOR)).any());
     uint32_t t = 2050U;
     while (latter_rpc::has_pending_frames()) latter_rpc::step_outbox_loop(t += 40U);
     std::string joined;

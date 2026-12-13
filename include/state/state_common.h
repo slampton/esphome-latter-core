@@ -178,7 +178,7 @@ enum class AutoBrightnessMode : uint8_t {
   AmbientLight    = 3,
 };
 
-enum class ColorProfilePref : uint8_t {
+enum class AccentColorPref : uint8_t {
   SteelBlue = 0,
   Pink      = 1,
   Blue      = 2,

@@ -147,7 +147,7 @@ LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &c
       badge_col = pulse ? ctx.col_white : ctx.col_red;
     } else {
       badge_txt = alarm_state.c_str();
-      badge_col = ctx.theme_secondary;
+      badge_col = ctx.col_silver;
     }
   }
 
@@ -189,7 +189,7 @@ LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &c
     const int fb_y = hero_y0 + (hero_h * 88) / 100;
     const int fb_max_w = std::max(80, ly.band_safe_span(fb_y, dp_px(24), dp_px(16)));
     const std::string fit_fb = fit_text_to_width_font(rs.area.action_feedback, fb_max_w, fb_font);
-    ui::shadow_print(it, cx, fb_y, fb_font, ctx.theme_secondary, TextAlign::CENTER, fit_fb.c_str());
+    ui::shadow_print(it, cx, fb_y, fb_font, ctx.col_silver, TextAlign::CENTER, fit_fb.c_str());
   }
 
   const int deck_top = hero_y0 + hero_h + gap_hd;
@@ -515,7 +515,7 @@ LATTER_NOINLINE void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &
                      : (is_err ? "Error" : vst.c_str()))))));
   const Color st_col = is_cln ? ctx.col_green
                      : ((is_psd || is_idl) ? ctx.col_warm_gold
-                     : (is_ret ? ctx.theme_secondary
+                     : (is_ret ? ctx.col_silver
                      : (is_dck ? ctx.col_accent_cyan
                      : (is_err ? ctx.col_red : ctx.col_slate))));
   const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
@@ -542,7 +542,7 @@ LATTER_NOINLINE void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &
     const int fb_y = hero_y0 + (hero_h * 88) / 100;
     const int fb_max_w = std::max(80, ly.band_safe_span(fb_y, dp_px(24), dp_px(16)));
     const std::string fit_fb = fit_text_to_width_font(rs.area.action_feedback, fb_max_w, fb_font);
-    ui::shadow_print(it, cx, fb_y, fb_font, ctx.theme_secondary, TextAlign::CENTER, fit_fb.c_str());
+    ui::shadow_print(it, cx, fb_y, fb_font, ctx.col_silver, TextAlign::CENTER, fit_fb.c_str());
   }
 
   HomeHubActionSpec specs[4]{};
@@ -720,7 +720,7 @@ void render_climate_controls_deck(Rgb565Surface &it,
 
   const Color sub_tint = is_heat ? ctx.col_orange
                        : (is_cool ? ctx.col_accent_cyan
-                       : (is_auto ? ctx.theme_secondary
+                       : (is_auto ? ctx.col_silver
                        : (is_fan ? ctx.theme_primary
                        : (is_dry ? ctx.col_warm_gold : ctx.col_slate))));
   const char *mode_lbl = m.empty() ? kUnknownGlyph
@@ -806,7 +806,7 @@ void render_climate_controls_deck(Rgb565Surface &it,
     const UiFontView sub_font = (ly.size_class == SizeClass::Compact) ? ctx.font_micro : ctx.font_small;
     const std::string fit_sub = fit_text_to_width_font(std::string(sub_buf), inner_span, sub_font);
     const int sub_y = hero_cy + std::max(14, hero_h / 4);
-    ui::shadow_print(it, cx, sub_y, sub_font, is_fb ? ctx.theme_secondary : sub_tint,
+    ui::shadow_print(it, cx, sub_y, sub_font, is_fb ? ctx.col_silver : sub_tint,
                      TextAlign::CENTER, fit_sub.c_str());
   }
 

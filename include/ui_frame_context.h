@@ -240,24 +240,24 @@ struct UiFrameContext {
   ArtImageView screensaver_photo_art{};
   ArtImageView camera_snapshot_art{};
 
-  // Palette colors
+  // Palette colors (only theme_primary is runtime-mutable; static palette tokens come from ui_color.h)
   UiColor theme_primary{0x6B8E9EU};
-  UiColor theme_secondary{0xC0C0C0U};
-  UiColor col_bg{0x000000U};
-  UiColor col_black{0x000000U};
-  UiColor col_white{0xFFFFFFU};
-  UiColor col_slate{0x9E9E9EU};
-  UiColor col_gray{0x616161U};
-  UiColor col_dark_gray{0x212121U};
-  UiColor col_gold{0xC59B27U};
-  UiColor col_warm_gold{0xA88424U};
-  UiColor col_solaris_gold{0xFFDC1EU};
-  UiColor col_cyan{0x456E8AU};
-  UiColor col_accent_cyan{0x1EC8E6U};
-  UiColor col_green{0x529668U};
-  UiColor col_orange{0xB85C24U};
-  UiColor col_red{0xE06A5EU};
-  UiColor col_magenta{0x8E4A7DU};
+  UiColor col_bg{kPalBg};
+  UiColor col_black{kPalBlack};
+  UiColor col_white{kPalWhite};
+  UiColor col_silver{kPalSilver};
+  UiColor col_slate{kPalSlate};
+  UiColor col_gray{kPalGray};
+  UiColor col_dark_gray{kPalDarkGray};
+  UiColor col_gold{kPalGold};
+  UiColor col_warm_gold{kPalWarmGold};
+  UiColor col_solaris_gold{kPalSolarisGold};
+  UiColor col_cyan{kPalCyan};
+  UiColor col_accent_cyan{kPalAccentCyan};
+  UiColor col_green{kPalGreen};
+  UiColor col_orange{kPalOrange};
+  UiColor col_red{kPalRed};
+  UiColor col_magenta{kPalMagenta};
 
   // Live link, battery & media snapshots (zero-copy UiStrView — zero heap allocs per frame)
   bool panel_is_on{true};
@@ -288,7 +288,7 @@ struct UiFrameContext {
   UiStrView music_album_sort_opt{latter_core::kPrefDefaultAlbumSortOrder.data(), latter_core::kPrefDefaultAlbumSortOrder.size()};
   UiStrView music_artist_album_sort_opt{latter_core::kPrefDefaultArtistAlbumSortOrder.data(), latter_core::kPrefDefaultArtistAlbumSortOrder.size()};
   UiStrView music_podcast_sort_opt{latter_core::kPrefDefaultPodcastSortOrder.data(), latter_core::kPrefDefaultPodcastSortOrder.size()};
-  UiStrView theme_palette_opt{latter_core::kPrefDefaultColorProfile.data(), latter_core::kPrefDefaultColorProfile.size()};
+  UiStrView accent_color_opt{latter_core::kPrefDefaultAccentColor.data(), latter_core::kPrefDefaultAccentColor.size()};
   UiStrView glass_style_opt{latter_core::kPrefDefaultGlassStyle.data(), latter_core::kPrefDefaultGlassStyle.size()};
   UiStrView tap_wake_opt{latter_core::kPrefDefaultTapToWake.data(), latter_core::kPrefDefaultTapToWake.size()};
   UiStrView pickup_wake_opt{latter_core::kPrefDefaultPickupToWake.data(), latter_core::kPrefDefaultPickupToWake.size()};
@@ -377,7 +377,7 @@ struct SystemTakeoverState {
   uint8_t screensaver_camera_layout{0};
   bool quick_actions_open{false};
   UiColor theme_primary{};
-  UiColor theme_secondary{};
+  UiColor col_silver{kPalSilver};
   UiColor col_bg{};
   UiColor col_black{};
   UiColor col_white{};

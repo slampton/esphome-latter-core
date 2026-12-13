@@ -750,7 +750,7 @@ def _sanitize_full_lambda_cpp(code: str) -> str:
     }
     code = re.sub(r"\$\{[A-Za-z0-9_]+\}", "0", code)
     code = re.sub(
-        r"(?<!&)&(?!&)\s*id\(\s*(theme_primary|theme_secondary|col_[A-Za-z0-9_]*)\s*\)",
+        r"(?<!&)&(?!&)\s*id\(\s*(theme_primary)\s*\)",
         "(&any_color_singleton())",
         code,
     )
@@ -774,7 +774,7 @@ def _sanitize_full_lambda_cpp(code: str) -> str:
 
     def repl_bare(m: re.Match[str]) -> str:
         nm = m.group(1)
-        if nm in ("theme_primary", "theme_secondary") or nm.startswith("col_"):
+        if nm == "theme_primary":
             return "any_color_singleton()"
         if nm in typed_singletons:
             return f"(&{typed_singletons[nm]})"

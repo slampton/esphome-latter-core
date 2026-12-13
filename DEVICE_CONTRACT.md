@@ -186,7 +186,7 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | `15` | `night_brightness` | `DevicePrefsField::NIGHT_BRIGHTNESS` | `u16` | Nighttime brightness target (1..100%) |
 | `16` | `day_start_hour` | `DevicePrefsField::DAY_START_HOUR` | `u16` | Time schedule daytime start hour (0..23) |
 | `17` | `night_start_hour` | `DevicePrefsField::NIGHT_START_HOUR` | `u16` | Time schedule nighttime start hour (0..23) |
-| `18` | `color_profile` | `DevicePrefsField::COLOR_PROFILE` | `string` | Theme accent preset (Steel Blue|Pink|Blue|Green|Custom) |
+| `18` | `accent_color` | `DevicePrefsField::ACCENT_COLOR` | `string` | Theme accent color preset (Steel Blue|Pink|Blue|Green|Custom) |
 | `19` | `va_visual_profile` | `DevicePrefsField::VA_VISUAL_PROFILE` | `string` | Voice assistant visual overlay style (Nebula|Solaris|Reticle|Filament|Mirage|Ridge|Bloom|Rim Aura|Jazzy) |
 | `20` | `home_screen_enabled` | `DevicePrefsField::HOME_SCREEN_ENABLED` | `bool` | 1 = enable the Home Screen and App Dock, 0 = single-app mode locked to start_screen |
 | `21` | `start_screen` | `DevicePrefsField::START_SCREEN` | `string` | Boot / single-app start screen (Home|Pinned|Time App|Calendar|Clock Face|Media|Home Hub|Area Controls|Remote|Weather|Cameras|Games|Tools) |
@@ -343,7 +343,7 @@ Pure wire and behavioral preference contracts compiled into `include/latter_prot
 | `night_brightness` | `number` | `35` | `1..100` (step `1`) | `display` |
 | `day_start_hour` | `number` | `7` | `0..23` (step `1`) | `display` |
 | `night_start_hour` | `number` | `20` | `0..23` (step `1`) | `display` |
-| `color_profile` | `select` | `Steel Blue` | `Steel Blue` \| `Pink` \| `Blue` \| `Green` \| `Custom` | `display` |
+| `accent_color` | `select` | `Steel Blue` | `Steel Blue` \| `Pink` \| `Blue` \| `Green` \| `Custom` | `display` |
 | `va_visual_profile` | `select` | `Nebula` | `Nebula` \| `Solaris` \| `Reticle` \| `Filament` \| `Mirage` \| `Ridge` \| `Bloom` \| `Rim Aura` \| `Jazzy` | `display` |
 | `home_screen_enabled` | `switch` | `true` | `0` \| `1` | `display` |
 | `start_screen` | `select` | `Home` | `Home` \| `Pinned` \| `Time App` \| `Calendar` \| `Clock Face` \| `Media` \| `Home Hub` \| `Area Controls` \| `Remote` \| `Weather` \| `Cameras` \| `Games` \| `Tools` | `display` |

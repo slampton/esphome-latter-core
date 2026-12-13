@@ -57,7 +57,7 @@ void render_vertical_page_pips(Rgb565Surface &it, bool show_up, bool show_down,
 
 void render_back_button(Rgb565Surface &it, int cx, UiFontView font,
                         int y_pos = kBackLabelY, const char *label = "< Back",
-                        UiColor text_col = kChromeBackLabel);
+                        UiColor text_col = kPalSlate);
 
 void render_page_header(Rgb565Surface &it, int cx, const char *title,
                         UiFontView font);
@@ -305,7 +305,7 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
               uint8_t flags = kHitTap | kHitFocusSlot, int16_t param = 0,
               const char *leading_mdi = nullptr,
               const char *right_badge = nullptr,
-              UiColor right_badge_c = kChromeBackLabel);
+              UiColor right_badge_c = kPalSlate);
 
 using TileDrawIconFn = void (*)(Rgb565Surface &it, int cx, int cy,
                                 int icon_r, UiColor col, bool shadow, void *user_ctx);

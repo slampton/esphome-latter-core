@@ -28,9 +28,9 @@ inline UiColor cal_source_color(const UiFrameContext &ctx, uint8_t color_idx) {
     case 0: return ctx.theme_primary;
     case 1: return ctx.col_green;
     case 2: return ctx.col_gold;
-    case 3: return ctx.theme_secondary;
+    case 3: return ctx.col_silver;
     case 4: return mix_color_q8(ctx.theme_primary, ctx.col_red, 148);
-    default: return mix_color_q8(ctx.theme_secondary, ctx.col_green, 128);
+    default: return mix_color_q8(ctx.col_silver, ctx.col_green, 128);
   }
 }
 
@@ -154,7 +154,7 @@ LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const U
   std::snprintf(when_buf, sizeof(when_buf), "%s  •  %s", dt_buf, tm_buf);
   const std::string fit_when = fit_text_to_width_font(
       when_buf, std::min(ly.max_content_w(), ly.safe_span(meta_y, dp_px(20))), ctx.font_small);
-  ui::shadow_print(it, cx, meta_y, ctx.font_small, ctx.theme_secondary, TextAlign::CENTER, fit_when.c_str());
+  ui::shadow_print(it, cx, meta_y, ctx.font_small, ctx.col_silver, TextAlign::CENTER, fit_when.c_str());
 
   int cur_y = meta_y + dp_px(28);
   if (static_cast<int>(ev.cal_idx) < source_cnt && sources[ev.cal_idx].label[0] != '\0') {
@@ -190,7 +190,7 @@ LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const U
   if (has_loc) {
     const std::string loc_fit = fit_text_to_width_font(
         ev.location, std::min(ly.max_content_w(), ly.safe_span(cur_y, dp_px(22))), ctx.font_small);
-    ui::shadow_print(it, cx, cur_y, ctx.font_small, ctx.theme_secondary, TextAlign::CENTER, loc_fit.c_str());
+    ui::shadow_print(it, cx, cur_y, ctx.font_small, ctx.col_silver, TextAlign::CENTER, loc_fit.c_str());
     cur_y += dp_px(24);
   }
 
@@ -532,7 +532,7 @@ LATTER_NOINLINE void render_calendar_picker_drilldown(Rgb565Surface &it, const U
 
   if (total_pages > 1) {
     render_vertical_page_pips(it, rs.cal.picker_page > 0, (rs.cal.picker_page + 1) < total_pages,
-                              ctx.col_bg, ctx.theme_secondary);
+                              ctx.col_bg, ctx.col_silver);
   }
 
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
@@ -673,7 +673,7 @@ LATTER_NOINLINE void render_event_list_cards(Rgb565Surface &it, const UiFrameCon
     io_page = 0;
     render_empty_state(it, ctx.cx, cy_mid,
                        syncing_empty ? "Syncing calendar..." : empty_msg,
-                       ctx.font_small, syncing_empty ? ctx.theme_secondary : ctx.col_slate);
+                       ctx.font_small, syncing_empty ? ctx.col_silver : ctx.col_slate);
     return;
   }
 
@@ -756,7 +756,7 @@ LATTER_NOINLINE void render_event_list_cards(Rgb565Surface &it, const UiFrameCon
     ui::shadow_print(it, text_x, title_y, title_font, ctx.col_white, TextAlign::CENTER_LEFT, fit_title.c_str());
 
     if (badge_buf[0] != '\0') {
-      const UiColor b_col = (live_now || spans_today) ? ctx.theme_primary : ctx.theme_secondary;
+      const UiColor b_col = (live_now || spans_today) ? ctx.theme_primary : ctx.col_silver;
       ui::shadow_print(it, right_x, title_y, sub_font, b_col, TextAlign::CENTER_RIGHT, badge_buf);
     }
 
@@ -795,7 +795,7 @@ LATTER_NOINLINE void render_event_list_cards(Rgb565Surface &it, const UiFrameCon
                              ? (fab->cy - fab->hit_r - dp_px(4))
                              : ly.mode_bar_zone_top();
     render_vertical_page_pips(it, io_page > 0, (io_page + 1) < total_pages,
-                              ctx.col_bg, ctx.theme_secondary,
+                              ctx.col_bg, ctx.col_silver,
                               pips_bot);
   }
 }
@@ -908,7 +908,7 @@ LATTER_NOINLINE void render_week_tab(Rgb565Surface &it, const UiFrameContext &ct
 
       const int col_x = x0_board + d * (col_w + gap);
       const int col_cx = col_x + col_w / 2;
-      const UiColor brd_c = is_today ? ctx.theme_primary : (is_sel ? ctx.theme_secondary : kChromeCardBorder);
+      const UiColor brd_c = is_today ? ctx.theme_primary : (is_sel ? ctx.col_silver : kChromeCardBorder);
 
       render_card_box(it, col_x, geom.content_top, col_w, board_h, kChromeGlassTint, brd_c, kRadiusCardPx());
 
@@ -971,7 +971,7 @@ LATTER_NOINLINE void render_week_tab(Rgb565Surface &it, const UiFrameContext &ct
       if (has_overflow) {
         char more_buf[24];
         std::snprintf(more_buf, sizeof(more_buf), "+%d more", day_cnt - vis_chips);
-        ui::shadow_print(it, col_cx, geom.content_bot - dp_px(12), chip_font, ctx.theme_secondary,
+        ui::shadow_print(it, col_cx, geom.content_bot - dp_px(12), chip_font, ctx.col_silver,
                          TextAlign::CENTER, more_buf);
       }
 
@@ -1004,7 +1004,7 @@ LATTER_NOINLINE void render_week_tab(Rgb565Surface &it, const UiFrameContext &ct
       const bool is_sel = (d_ymd == rs.cal.selected_ymd);
 
       const int cx_d = x0_strip + d * (cap_w + gap) + cap_w / 2;
-      const UiColor brd_c = is_today ? ctx.theme_primary : (is_sel ? ctx.theme_secondary : kChromeCardBorder);
+      const UiColor brd_c = is_today ? ctx.theme_primary : (is_sel ? ctx.col_silver : kChromeCardBorder);
       render_card_box(it, cx_d - cap_w / 2, strip_cy - strip_h / 2, cap_w, strip_h,
                       kChromeGlassTint, brd_c, kRadiusKeyPx());
 
@@ -1098,7 +1098,7 @@ LATTER_NOINLINE void render_month_tab(Rgb565Surface &it, const UiFrameContext &c
     const int wd = monday_first ? ((c + 1) % 7) : c;
     const int cx_c = grid_x0 + c * col_w + col_w / 2;
     const char *lbl = wide_cal ? kUpperWeekdaysSun0[wd] : kSingleWeekdaysSun0[wd];
-    ui::shadow_print(it, cx_c, wd_y, hdr_font, ctx.theme_secondary, TextAlign::CENTER, lbl);
+    ui::shadow_print(it, cx_c, wd_y, hdr_font, ctx.col_silver, TextAlign::CENTER, lbl);
   }
 
   const int raw_ring_r = std::min(col_w, row_h) / 2 - dp_px(wide_cal ? 6 : 3);

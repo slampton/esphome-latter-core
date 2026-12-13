@@ -807,10 +807,10 @@
         },
         {
           "index": 18,
-          "name": "color_profile",
-          "cpp_enum": "COLOR_PROFILE",
+          "name": "accent_color",
+          "cpp_enum": "ACCENT_COLOR",
           "type": "string",
-          "description": "Theme accent preset (Steel Blue|Pink|Blue|Green|Custom)"
+          "description": "Theme accent color preset (Steel Blue|Pink|Blue|Green|Custom)"
         },
         {
           "index": 19,
@@ -2360,7 +2360,7 @@
       "capability": "display"
     },
     {
-      "key": "color_profile",
+      "key": "accent_color",
       "domain": "select",
       "default": "Steel Blue",
       "options": [

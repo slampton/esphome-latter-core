@@ -583,9 +583,9 @@ bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32
   (void)now_ms;
   auto &p = persisted_prefs();
   p.custom_theme_rgb = rgb24 & 0xFFFFFFUL;
-  p.color_profile = 4U;  // Custom
+  p.accent_color = 4U;  // Custom
   const PrefMask mask =
-      pref_key_bit(PrefKey::COLOR_PROFILE) | pref_key_bit(PrefKey::THEME_COLOR_HEX);
+      pref_key_bit(PrefKey::ACCENT_COLOR) | pref_key_bit(PrefKey::THEME_COLOR_HEX);
   const uint32_t seq = stamp_local_pref_dirty(mask, p, device_prefs_state());
   out_effects = kPrefEffectThemePreset | kPrefEffectRedraw;
   save_persisted_prefs();

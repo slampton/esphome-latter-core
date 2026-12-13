@@ -161,7 +161,7 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 #endif
 
-  render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back", kChromeBackLabel);
+  render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back", kPalSlate);
 }
 
 }  // namespace latter_ui

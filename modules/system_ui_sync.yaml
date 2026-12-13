@@ -205,7 +205,6 @@ script:
           auto &rt = latter_ui::touch_engine().runtime();
           if (rt.exec_cmd == nullptr) {
             rt.theme_primary = &id(theme_primary);
-            rt.theme_secondary = &id(theme_secondary);
 
             rt.exec_cmd = +[](latter_ui::UiHostCmd cmd, int arg0, int arg1) {
               using C = latter_ui::UiHostCmd;
@@ -502,7 +501,7 @@ script:
       - lambda: |-
           latter_ui::apply_effective_theme_preset(
               latter_core::runtime_state(), latter_core::persisted_prefs(), millis(),
-              id(theme_primary), id(theme_secondary));
+              id(theme_primary));
           if (latter_core::runtime_state().nav.display_power_state == 0) {
             latter_ui::schedule_disp_update(&id(disp1));
           }

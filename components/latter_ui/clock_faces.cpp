@@ -481,7 +481,7 @@ inline void draw_complication_side_stack(Rgb565Surface &it, const UiFrameContext
   fast_print(it, col_cx, base_y - dp_px(44), ctx.font_date, accent_col,
              UiTextAlign::CENTER, date_buf);
   if (sub_buf != nullptr && sub_buf[0] != '\0') {
-    fast_print(it, col_cx, base_y - dp_px(10), ctx.font_small, ctx.theme_secondary,
+    fast_print(it, col_cx, base_y - dp_px(10), ctx.font_small, ctx.col_silver,
                UiTextAlign::CENTER, sub_buf);
   }
   int comp_y = base_y + dp_px(26);
@@ -579,7 +579,7 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
   const bool show_live_sec = prefs.show_clock_seconds && !is_ss;
   draw_clock_time_lockup(it, ctx, cx, time_cy, max_row_w,
                          time_font, time_h, time_col, ctx.theme_primary,
-                         is_ss ? ctx.col_slate : ctx.theme_secondary,
+                         is_ss ? ctx.col_slate : ctx.col_silver,
                          dig_buf, ap_str, ctx.now.second,
                          prefs.is_24h_format, show_live_sec);
 
@@ -1069,7 +1069,7 @@ LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameC
     char s_buf[8];
     std::snprintf(s_buf, sizeof(s_buf), "%02d", ctx.now.second);
     fast_print(it, right_x0 + card_w - dp_px(11), card_y0 + card_h - dp_px(12), ctx.font_micro,
-               ctx.theme_secondary, UiTextAlign::CENTER_RIGHT, s_buf);
+               ctx.col_silver, UiTextAlign::CENTER_RIGHT, s_buf);
   }
 
   // Date header above flaps (explicit kAutoFonts.date/2 clearance) + complications below flaps
@@ -1143,7 +1143,7 @@ LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrame
   if (is_wide) {
     draw_clock_time_lockup(it, ctx, dial_cx, dial_cy, inner_max_w,
                            ctx.font_time, kAutoFonts.time,
-                           time_col, ctx.theme_primary, ctx.theme_secondary,
+                           time_col, ctx.theme_primary, ctx.col_silver,
                            dig_buf, ap_str, ctx.now.second,
                            prefs.is_24h_format, prefs.show_clock_seconds);
     const int right_cx = (SCREEN_W * 74) / 100 + ox;
@@ -1153,7 +1153,7 @@ LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrame
                UiTextAlign::CENTER, date_buf);
     draw_clock_time_lockup(it, ctx, dial_cx, dial_cy - dp_px(4), inner_max_w,
                            ctx.font_time, kAutoFonts.time,
-                           time_col, ctx.theme_primary, ctx.theme_secondary,
+                           time_col, ctx.theme_primary, ctx.col_silver,
                            dig_buf, ap_str, ctx.now.second,
                            prefs.is_24h_format, prefs.show_clock_seconds);
     const int bot_y = dial_cy + (r_dial * 30) / 100;
@@ -1350,15 +1350,15 @@ LATTER_CF_NOINLINE void render_face_poster_stack(Rgb565Surface &it, const UiFram
 
   // Integrated right-flank :SS / AM-PM (never dangling naked below the stack)
   if (has_sec && has_ap) {
-    draw_clock_tabular_digits(it, meta_x, m_y - dp_px(14), sec_font, ctx.theme_secondary, ss_buf, s_dw, s_cw);
+    draw_clock_tabular_digits(it, meta_x, m_y - dp_px(14), sec_font, ctx.col_silver, ss_buf, s_dw, s_cw);
     fast_print(it, meta_x + s_cw, m_y + dp_px(14), ctx.font_small, ctx.col_slate,
                UiTextAlign::CENTER_LEFT, ap_str);
   } else if (has_ap) {
     const int ap_y = m_y + (kAutoFonts.ambient_time * 18) / 100;
-    fast_print(it, meta_x, ap_y, ctx.font_small, ctx.theme_secondary, UiTextAlign::CENTER_LEFT, ap_str);
+    fast_print(it, meta_x, ap_y, ctx.font_small, ctx.col_silver, UiTextAlign::CENTER_LEFT, ap_str);
   } else if (has_sec) {
     const int ss_y = m_y + (kAutoFonts.ambient_time * 18) / 100;
-    draw_clock_tabular_digits(it, meta_x, ss_y, sec_font, ctx.theme_secondary, ss_buf, s_dw, s_cw);
+    draw_clock_tabular_digits(it, meta_x, ss_y, sec_font, ctx.col_silver, ss_buf, s_dw, s_cw);
   }
 
   if (is_wide) {

@@ -285,7 +285,7 @@ LATTER_NOINLINE void render_area_cover_fan_detail(Rgb565Surface &it, const UiFra
   const int cx = ctx.cx;
   const UiFontView font_small = ctx.font_small;
   const Color &theme_primary = ctx.theme_primary;
-  const Color &theme_secondary = ctx.theme_secondary;
+  const Color &col_silver = ctx.col_silver;
   const Color &col_white = ctx.col_white;
   const Color &col_slate = ctx.col_slate;
   const Color card_bg_off = ui::chrome_card_bg_off();
@@ -311,7 +311,7 @@ LATTER_NOINLINE void render_area_cover_fan_detail(Rgb565Surface &it, const UiFra
     if (!is_on_st || cur_pct == 0) std::snprintf(sub_st, sizeof(sub_st), "Off");
     else std::snprintf(sub_st, sizeof(sub_st), "Running  •  %d%%", cur_pct);
   }
-  render_sub_header(it, cx, sub_st, font_small, is_on_st ? theme_secondary : col_slate);
+  render_sub_header(it, cx, sub_st, font_small, is_on_st ? col_silver : col_slate);
 
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/true, /*has_back_btn=*/true);
   const int b_h = std::max(44, dp_px(56));
@@ -646,7 +646,7 @@ LATTER_NOINLINE void render_area_picker_subpage(Rgb565Surface &it, const UiFrame
     t.show_chevron = !is_text;
     t.accent_c = ctx.theme_primary;
     t.title_c = is_text ? ctx.col_slate : ctx.col_white;
-    t.subtitle_c = is_act ? ctx.theme_secondary : ctx.col_slate;
+    t.subtitle_c = is_act ? ctx.col_silver : ctx.col_slate;
     t.mdi_icon = icon_slugs[tile_cnt].c_str();
     t.mdi_fallback = "mdi:map-marker";
     t.primary_wid = is_text ? WidgetId::NONE
@@ -689,7 +689,7 @@ LATTER_NOINLINE void render_area_overview_subpage(
   const UiFontView font_small = ctx.font_small;
   const UiFontView font_micro = ctx.font_micro;
   const Color &theme_primary = ctx.theme_primary;
-  const Color &theme_secondary = ctx.theme_secondary;
+  const Color &col_silver = ctx.col_silver;
   const Color &col_white = ctx.col_white;
   const Color &col_slate = ctx.col_slate;
   const Color &col_gold = ctx.col_gold;
@@ -740,13 +740,13 @@ LATTER_NOINLINE void render_area_overview_subpage(
       if (has_t) {
         ui::draw_icon_thermometer(it, edge_left_x + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
         ui::chrome_print(it, edge_left_x + tele_icon_slot + tele_txt_pad, area_sw_y, tele_font,
-                         theme_secondary, TextAlign::CENTER_LEFT, t_str);
+                         col_silver, TextAlign::CENTER_LEFT, t_str);
       }
       if (has_h) {
         const int drop_x = edge_right_x - w_h - tele_txt_pad - tele_icon_slot;
         ui::draw_icon_droplet(it, drop_x + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
         ui::chrome_print(it, drop_x + tele_icon_slot + tele_txt_pad, area_sw_y, tele_font,
-                         theme_secondary, TextAlign::CENTER_LEFT, h_str);
+                         col_silver, TextAlign::CENTER_LEFT, h_str);
       }
       const int max_flank = std::max(tele_left_w, tele_right_w);
       const int flank_gap = compact_tele ? dp_px(8) : dp_px(14);
@@ -771,8 +771,8 @@ LATTER_NOINLINE void render_area_overview_subpage(
       const std::string_view area_ic = ac.area_icon.empty()
                                            ? std::string_view("mdi:map-marker")
                                            : std::string_view(ac.area_icon);
-      render_mdi_icon(it, area_ic, sx0 + ic_sz / 2, area_sw_y, ic_sz, theme_secondary, true, "mdi:map-marker");
-      ui::shadow_print(it, sx0 + ic_sz + ic_gap, area_sw_y, font_small, theme_secondary,
+      render_mdi_icon(it, area_ic, sx0 + ic_sz / 2, area_sw_y, ic_sz, col_silver, true, "mdi:map-marker");
+      ui::shadow_print(it, sx0 + ic_sz + ic_gap, area_sw_y, font_small, col_silver,
                        TextAlign::CENTER_LEFT, fit_area.c_str());
       const int caret_x = sx0 + ic_sz + ic_gap + tw + caret_gap + cs;
       const int caret_y = area_sw_y + dp_px(1);
@@ -894,7 +894,7 @@ LATTER_NOINLINE void render_area_overview_subpage(
     t.rail_pct = std::clamp(level, 0, 100);
     t.accent_c = accent_c;
     t.title_c = (is_scene || is_act) ? col_white : col_slate;
-    t.subtitle_c = is_act ? theme_secondary : kChromeMuted;
+    t.subtitle_c = is_act ? col_silver : kChromeMuted;
     t.draw_icon_fn = draw_area_entity_tile_icon;
     t.icon_ctx = &icon_ctxs[tile_cnt];
     if (is_inspectable) {

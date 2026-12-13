@@ -619,7 +619,7 @@ enum class UiSelectId : uint8_t {
   WW_SENS_HEY_JARVIS,
   WW_SENS_HEY_MYCROFT,
   WW_SENS_ALEXA,
-  THEME_PALETTE,
+  ACCENT_COLOR,
   GLASS_STYLE,
   PICKUP_WAKE_MODE,
   DISPLAY_OFF_TIMEOUT,
@@ -697,7 +697,6 @@ struct UiTouchRuntime {
   uint32_t time_epoch{0};
 
   UiThemeSlot theme_primary{};
-  UiThemeSlot theme_secondary{};
 
   void cmd(UiHostCmd c, int a = 0, int b = 0) const {
     if (exec_cmd != nullptr) exec_cmd(c, a, b);
@@ -723,13 +722,11 @@ template <typename ColorT>
 inline void apply_effective_theme_preset(const latter_core::DeviceRuntimeState &rs,
                                          const latter_core::PersistedDevicePrefs &prefs,
                                          uint32_t now_ms,
-                                         ColorT &out_primary,
-                                         ColorT &out_secondary) noexcept {
-  out_secondary = ColorT{192, 192, 192};
+                                         ColorT &out_primary) noexcept {
   if (rs.showcase.is_active(now_ms) && rs.showcase.theme_override_mode != 0U) {
     switch (static_cast<latter_core::ShowcaseThemeMode>(rs.showcase.theme_override_mode)) {
       case latter_core::ShowcaseThemeMode::CUSTOM_RGB:
-        apply_custom_rgb_harmony(rs.showcase.theme_override_rgb, out_primary, out_secondary);
+        out_primary = static_cast<ColorT>(rgb24_to_ui_color(rs.showcase.theme_override_rgb));
         return;
       case latter_core::ShowcaseThemeMode::PINK:
         out_primary = ColorT{168, 120, 132};
@@ -746,9 +743,9 @@ inline void apply_effective_theme_preset(const latter_core::DeviceRuntimeState &
         return;
     }
   }
-  const std::string_view p(latter_core::pref_color_profile_cstr(prefs));
+  const std::string_view p(latter_core::pref_accent_color_cstr(prefs));
   if (p == "Custom") {
-    apply_custom_rgb_harmony(prefs.custom_theme_rgb, out_primary, out_secondary);
+    out_primary = static_cast<ColorT>(rgb24_to_ui_color(prefs.custom_theme_rgb));
   } else if (p == "Pink") {
     out_primary = ColorT{168, 120, 132};
   } else if (p == "Green") {
@@ -763,13 +760,10 @@ inline void apply_effective_theme_preset(const latter_core::DeviceRuntimeState &
 inline void apply_effective_theme_slots(const latter_core::DeviceRuntimeState &rs,
                                         const latter_core::PersistedDevicePrefs &prefs,
                                         uint32_t now_ms,
-                                        UiThemeSlot out_primary,
-                                        UiThemeSlot out_secondary) noexcept {
+                                        UiThemeSlot out_primary) noexcept {
   UiColor p{};
-  UiColor s{};
-  apply_effective_theme_preset(rs, prefs, now_ms, p, s);
+  apply_effective_theme_preset(rs, prefs, now_ms, p);
   out_primary.assign(p);
-  out_secondary.assign(s);
 }
 
 struct DeviceUiCommandEffects {

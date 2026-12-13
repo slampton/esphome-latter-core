@@ -498,8 +498,8 @@ DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms) {
     rs.music.hud_timer = now_ms;
   }
 
-  if (rt_.theme_primary != nullptr && rt_.theme_secondary != nullptr) {
-    apply_effective_theme_slots(rs, prefs, now_ms, rt_.theme_primary, rt_.theme_secondary);
+  if (rt_.theme_primary != nullptr) {
+    apply_effective_theme_slots(rs, prefs, now_ms, rt_.theme_primary);
   }
 
   display_lifecycle().note_activity(now_ms);
@@ -820,8 +820,8 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     if (mode == static_cast<uint8_t>(ShowcaseThemeMode::CUSTOM_RGB)) {
       rs.showcase.theme_override_rgb = rgb;
     }
-    if (rt_.theme_primary != nullptr && rt_.theme_secondary != nullptr) {
-      apply_effective_theme_slots(rs, prefs, now_ms, rt_.theme_primary, rt_.theme_secondary);
+    if (rt_.theme_primary != nullptr) {
+      apply_effective_theme_slots(rs, prefs, now_ms, rt_.theme_primary);
     }
     eff.apply_theme = true;
     eff.apply_power = true;

@@ -1285,7 +1285,7 @@ void test_area_media_player_switches_active_speaker() {
   ctx.col_slate = UiColor(158, 158, 158);
   ctx.col_gold = UiColor(197, 155, 39);
   ctx.theme_primary = UiColor(107, 142, 158);
-  ctx.theme_secondary = UiColor(192, 192, 192);
+  ctx.col_silver = UiColor(192, 192, 192);
 
   auto render_area_frame = [&]() {
     dirty_band() = DirtyBandTracker{};
@@ -1423,7 +1423,7 @@ void test_home_screen_customizability_and_settings() {
     ctx.col_gold = UiColor(235, 195, 70);
     ctx.col_green = UiColor(70, 200, 120);
     ctx.theme_primary = UiColor(107, 142, 158);
-    ctx.theme_secondary = UiColor(192, 192, 192);
+    ctx.col_silver = UiColor(192, 192, 192);
     ctx.font_small = UiFontView::make_host_font(16);
     ctx.font_date = UiFontView::make_host_font(20);
     ctx.font_time = UiFontView::make_host_font(48);

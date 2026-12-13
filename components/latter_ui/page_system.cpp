@@ -116,7 +116,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   const UiFontView font_small = ctx.font_small;
   const UiColor theme_primary = ctx.theme_primary;
-  const UiColor theme_secondary = ctx.theme_secondary;
+  const UiColor col_silver = ctx.col_silver;
   const UiColor col_bg = ctx.col_bg;
   const UiColor col_white = ctx.col_white;
   const UiColor col_slate = ctx.col_slate;
@@ -146,7 +146,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                                uint8_t flags = kHitTap | kHitFocusSlot,
                                int16_t param = 0) {
     ui::setting_cycle_row(it, cx, y_mid, row_w, row_h, label, enabled,
-                          font_small, col_white, col_slate, theme_secondary,
+                          font_small, col_white, col_slate, col_silver,
                           menu_scroll_active ? WidgetId::NONE : wid, flags, param);
   };
 
@@ -178,7 +178,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   };
 
   auto draw_right_chevrons = [&](bool show_up, bool show_down) {
-    render_vertical_page_pips(it, show_up, show_down, col_bg, theme_secondary);
+    render_vertical_page_pips(it, show_up, show_down, col_bg, col_silver);
   };
 
   const int row0_y = ly.list_row_y(0);
@@ -301,7 +301,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           }
           case SysDisplayRowId::COLOR: {
-            std::snprintf(buf, sizeof(buf), "Color: %s", ctx.theme_palette_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Color: %s", ctx.accent_color_opt.c_str());
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
             const int swatch_x = ly.sys_color_swatch_x();
             const int sw_r = dp_px(9);
@@ -571,7 +571,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       } else {
         std::snprintf(buf, sizeof(buf), "Available: v%s", ctx.fw_latest_ver.c_str());
       }
-      ui::shadow_print(it, cx, y_avail, font_small, theme_secondary, TextAlign::CENTER, buf);
+      ui::shadow_print(it, cx, y_avail, font_small, col_silver, TextAlign::CENTER, buf);
       std::string summ = ctx.fw_release_summary.str();
       if (summ.empty() || summ == "unavailable" || summ == "unknown") {
         summ = "Firmware update ready.";
@@ -579,16 +579,16 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       summ = fit_text_to_width_font(summ, std::min(ly.max_content_w(), ly.safe_span(y_summ, dp_px(20))), font_small);
       ui::shadow_print(it, cx, y_summ, font_small, col_white, TextAlign::CENTER, summ.c_str());
       ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
-                               theme_primary, card_bg_on, "Update Now", theme_secondary,
+                               theme_primary, card_bg_on, "Update Now", col_white,
                                font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
     } else {
       std::snprintf(buf, sizeof(buf), "Latest: v%s", version_str);
-      ui::shadow_print(it, cx, y_avail, font_small, theme_secondary, TextAlign::CENTER, buf);
+      ui::shadow_print(it, cx, y_avail, font_small, col_silver, TextAlign::CENTER, buf);
       if (rs.nav.update_check_state == 1) {
-        ui::shadow_print(it, cx, y_summ, font_small, theme_secondary, TextAlign::CENTER,
+        ui::shadow_print(it, cx, y_summ, font_small, col_silver, TextAlign::CENTER,
                          "Checking Home Assistant...");
         ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
-                                 theme_primary, card_bg_on, "Checking...", theme_secondary,
+                                 theme_primary, card_bg_on, "Checking...", col_white,
                                  font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
       } else if (rs.nav.update_check_state == 2) {
         ui::shadow_print(it, cx, y_summ, font_small, col_slate, TextAlign::CENTER,
@@ -609,7 +609,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   } else if (system_menu_mode == SystemMenuMode::CONFIRM_UPDATE) {
     ui::confirm_modal(it, cx, "INSTALL UPDATE?", "Download & flash firmware", "Keep device powered on",
                       "Cancel", "Install", theme_primary, card_bg_on,
-                      font_small, font_small, col_white, theme_secondary);
+                      font_small, font_small, col_white, col_silver);
 
   } else if (system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
     // D-048 / D-070: Passive read-only telemetry renders cleanly on canvas with shadow (ZERO passive glass card!).
@@ -654,7 +654,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
     if (!latter_site_id().empty() && latter_site_id() != "primary") {
       std::snprintf(buf, sizeof(buf), "Site: %s", latter_site_id().c_str());
-      print_info_row(2, "Latter:", buf, theme_secondary);
+      print_info_row(2, "Latter:", buf, col_silver);
     } else {
       print_info_row(2, "Home Assistant:", ctx.now.is_valid() ? "Connected" : "Syncing...", col_slate);
     }

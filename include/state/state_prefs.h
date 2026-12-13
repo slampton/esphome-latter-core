@@ -33,7 +33,7 @@ enum class PrefKey : uint8_t {
   NIGHT_BRIGHTNESS = 11,
   DAY_START_HOUR = 12,
   NIGHT_START_HOUR = 13,
-  COLOR_PROFILE = 14,
+  ACCENT_COLOR = 14,
   VA_VISUAL_PROFILE = 15,
   START_SCREEN = 16,
   CLOCK_FACE = 17,
@@ -255,7 +255,7 @@ struct PersistedDevicePrefs {
   uint8_t night_brightness = static_cast<uint8_t>(kPrefDefaultNightBrightness);
   uint8_t day_start_hour = static_cast<uint8_t>(kPrefDefaultDayStartHour);
   uint8_t night_start_hour = static_cast<uint8_t>(kPrefDefaultNightStartHour);
-  uint8_t color_profile = kPrefDefaultColorProfileIdx;
+  uint8_t accent_color = kPrefDefaultAccentColorIdx;
   uint8_t va_visual_profile = kPrefDefaultVaVisualProfileIdx;
   uint8_t start_screen = kPrefDefaultStartScreenIdx;
   uint8_t clock_face = kPrefDefaultClockFaceIdx;
@@ -436,8 +436,8 @@ struct PersistedDevicePrefs {
   constexpr AutoBrightnessMode auto_brightness_enum() const noexcept {
     return static_cast<AutoBrightnessMode>((auto_brightness_mode < kPrefOptsAutoBrightnessMode.size()) ? auto_brightness_mode : kPrefDefaultAutoBrightnessModeIdx);
   }
-  constexpr ColorProfilePref color_profile_enum() const noexcept {
-    return static_cast<ColorProfilePref>((color_profile < kPrefOptsColorProfile.size()) ? color_profile : kPrefDefaultColorProfileIdx);
+  constexpr AccentColorPref accent_color_enum() const noexcept {
+    return static_cast<AccentColorPref>((accent_color < kPrefOptsAccentColor.size()) ? accent_color : kPrefDefaultAccentColorIdx);
   }
   constexpr VaVisualStyle va_style() const noexcept {
     return static_cast<VaVisualStyle>((va_visual_profile < kPrefOptsVaVisualProfile.size()) ? va_visual_profile : kPrefDefaultVaVisualProfileIdx);
@@ -773,7 +773,7 @@ inline ActiveBrightnessTarget resolve_active_brightness_target(
   return {ActiveBrightnessTargetKind::MANUAL, PrefKey::MANUAL_BRIGHTNESS,
           prefs.manual_brightness_pct(), "Manual"};
 }
-inline const char *pref_color_profile_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsColorProfile, p.color_profile, kPrefDefaultColorProfileIdx); }
+inline const char *pref_accent_color_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAccentColor, p.accent_color, kPrefDefaultAccentColorIdx); }
 inline const char *pref_va_visual_profile_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsVaVisualProfile, p.va_visual_profile, kPrefDefaultVaVisualProfileIdx); }
 inline const char *pref_start_screen_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsStartScreen, p.start_screen, kPrefDefaultStartScreenIdx); }
 inline const char *pref_return_to_home_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsReturnToHomeTimeout, p.return_to_home_timeout, kPrefDefaultReturnToHomeTimeoutIdx); }
@@ -903,7 +903,7 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
   clamp_num(p.bedtime_brightness, DevicePrefsField::BEDTIME_BRIGHTNESS, kPrefMinBedtimeBrightness, kPrefMaxBedtimeBrightness);
   clamp_hour(p.day_start_hour, kPrefMaxDayStartHour, kPrefDefaultDayStartHour);
   clamp_hour(p.night_start_hour, kPrefMaxNightStartHour, kPrefDefaultNightStartHour);
-  clamp_opt(p.color_profile, kPrefOptsColorProfile, kPrefDefaultColorProfileIdx);
+  clamp_opt(p.accent_color, kPrefOptsAccentColor, kPrefDefaultAccentColorIdx);
   clamp_opt(p.va_visual_profile, kPrefOptsVaVisualProfile, kPrefDefaultVaVisualProfileIdx);
   clamp_opt(p.start_screen, kPrefOptsStartScreen, kPrefDefaultStartScreenIdx);
   if (!p.home_screen_enabled && p.start_screen == kPrefDefaultStartScreenIdx) {
@@ -1109,7 +1109,7 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::NIGHT_BRIGHTNESS,
     DevicePrefsField::DAY_START_HOUR,
     DevicePrefsField::NIGHT_START_HOUR,
-    DevicePrefsField::COLOR_PROFILE,
+    DevicePrefsField::ACCENT_COLOR,
     DevicePrefsField::VA_VISUAL_PROFILE,
     DevicePrefsField::START_SCREEN,
     DevicePrefsField::CLOCK_FACE,

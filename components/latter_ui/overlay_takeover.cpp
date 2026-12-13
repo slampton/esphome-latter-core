@@ -60,9 +60,9 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const bool pulse = ((st.now_ms / 250U) % 2U) != 0U;
   const UiColor alert_color = st.find_my_active
                                   ? st.col_white
-                                  : (st.alarm_ringing ? ctx.col_red : ctx.theme_secondary);
+                                  : (st.alarm_ringing ? ctx.col_red : ctx.theme_primary);
   const UiColor ring_c = pulse ? alert_color
-                               : (st.find_my_active ? ctx.theme_secondary : st.col_dark_gray);
+                               : (st.find_my_active ? ctx.theme_primary : st.col_dark_gray);
   render_bezel_alert_border(it, st.cx, st.cy, ring_c);
 
   const auto &ly = layout();
@@ -74,15 +74,15 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     const uint32_t max_span = static_cast<uint32_t>(std::max(40, SCREEN_MIN_R - base_r - dp_px(16)));
     const int radar_r = base_r + static_cast<int>((st.now_ms / 8U) % max_span);
     fast_circle(it, st.cx, st.cy, radar_r, ctx.theme_primary);
-    fast_circle(it, st.cx, st.cy, radar_r + 1, pulse ? st.col_white : ctx.theme_secondary);
+    fast_circle(it, st.cx, st.cy, radar_r + 1, pulse ? st.col_white : ctx.col_silver);
     const int radar_r2 = base_r + static_cast<int>(((st.now_ms / 8U) + (max_span / 2U)) % max_span);
-    fast_circle(it, st.cx, st.cy, radar_r2, ctx.theme_secondary);
+    fast_circle(it, st.cx, st.cy, radar_r2, ctx.col_silver);
 
     ui::shadow_print(it, st.cx, hdr_y, ctx.font_small,
-                     pulse ? st.col_white : ctx.theme_secondary, UiTextAlign::CENTER, "LOCATING DEVICE");
+                     pulse ? st.col_white : ctx.col_silver, UiTextAlign::CENTER, "LOCATING DEVICE");
     ui::shadow_print(it, st.cx, (SCREEN_H * 34) / 100, ctx.font_date, st.col_white, UiTextAlign::CENTER, "LATTER");
     ui::shadow_print(it, st.cx, (SCREEN_H * 43) / 100, ctx.font_date, ctx.theme_primary, UiTextAlign::CENTER, "COMPANION");
-    ui::shadow_print(it, st.cx, (SCREEN_H * 53) / 100, ctx.font_small, ctx.theme_secondary,
+    ui::shadow_print(it, st.cx, (SCREEN_H * 53) / 100, ctx.font_small, ctx.col_silver,
                      UiTextAlign::CENTER, "Acoustic Beacon Active");
 
     const int btn_y = std::min(ly.back_y - dp_px(28), (SCREEN_H * 72) / 100);
@@ -96,7 +96,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
 
   if (st.alarm_ringing) {
     ui::shadow_print(it, st.cx, hdr_y, ctx.font_small,
-                     pulse ? ctx.theme_secondary : st.col_white, UiTextAlign::CENTER, "ALARM RINGING");
+                     pulse ? ctx.col_red : st.col_white, UiTextAlign::CENTER, "ALARM RINGING");
 
     char cur_t_buf[16];
     std::snprintf(cur_t_buf, sizeof(cur_t_buf), "%s", kUnknownGlyph);
@@ -111,7 +111,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       int tw = 0, xo = 0, base = 0, th = 0;
       if (ctx.font_time != nullptr) ctx.font_time->measure(cur_t_buf, &tw, &xo, &base, &th);
       const int ap_x = st.cx + (tw / 2) + dp_px(10);
-      ui::shadow_print(it, ap_x, time_y + dp_px(15), ctx.font_small, ctx.theme_secondary,
+      ui::shadow_print(it, ap_x, time_y + dp_px(15), ctx.font_small, ctx.col_silver,
                        UiTextAlign::CENTER_LEFT, ampm_buf);
     }
 
@@ -125,7 +125,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     const int snz_y = std::max(rec_y + cta_h / 2 + dp_px(14), dis_y - cta_h - dp_px(18));
     const int snz_w = std::min({ly.max_content_w(), ly.band_safe_span(snz_y, cta_h, dp_px(18)), dp_px(232)});
     ui::action_pill_centered(it, st.cx, snz_w, snz_y, cta_h,
-                             ctx.theme_secondary, kChromeGlassTint,
+                             ctx.col_silver, kChromeGlassTint,
                              "Snooze (+5m)", st.col_white, ctx.font_small,
                              WidgetId::ALERT_SNOOZE_BTN, kHitTap | kHitFocusSlot, 0, cta_h + dp_px(12));
 
@@ -138,7 +138,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 
   ui::shadow_print(it, st.cx, hdr_y, ctx.font_small,
-                   pulse ? ctx.theme_secondary : st.col_white, UiTextAlign::CENTER, "TIMER EXPIRED");
+                   pulse ? ctx.theme_primary : st.col_white, UiTextAlign::CENTER, "TIMER EXPIRED");
   const int tm_y = (SCREEN_H * 36) / 100;
   ui::shadow_print(it, st.cx, tm_y, ctx.font_time, st.col_white, UiTextAlign::CENTER, "00:00");
   const int lbl_y = tm_y + (kAutoFonts.time / 2) + dp_px(20);
@@ -147,7 +147,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                 : fit_text_to_width_font(st.va_timer_name.str(),
                                                          std::min(ly.max_content_w(), safe_span(lbl_y, 18)),
                                                          ctx.font_small);
-  ui::shadow_print(it, st.cx, lbl_y, ctx.font_small, ctx.theme_secondary,
+  ui::shadow_print(it, st.cx, lbl_y, ctx.font_small, ctx.col_silver,
                    UiTextAlign::CENTER, t_lbl.c_str());
 
   const int btn_y = std::min(ly.back_y - dp_px(28), (SCREEN_H * 72) / 100);
@@ -175,7 +175,7 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
         fast_line(it, st.cx + static_cast<int>(static_cast<float>(r_in) * c),
                   st.cy + static_cast<int>(static_cast<float>(r_in) * s),
                   st.cx + static_cast<int>(static_cast<float>(r_out) * c),
-                  st.cy + static_cast<int>(static_cast<float>(r_out) * s), st.theme_secondary);
+                  st.cy + static_cast<int>(static_cast<float>(r_out) * s), st.col_silver);
       }
     } else {
       const int ota_bw = std::min(dp_px(280), SCREEN_W - 48);
@@ -210,7 +210,7 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
       fast_print(it, st.cx, st.cy - dp_px(65), ctx.font_date, st.col_white, UiTextAlign::CENTER, "HIBERNATING");
       char c_buf[16];
       std::snprintf(c_buf, sizeof(c_buf), "%d", st.hibernate_countdown_val);
-      fast_print(it, st.cx, st.cy + dp_px(5), ctx.font_chrono_time, st.theme_secondary, UiTextAlign::CENTER, c_buf);
+      fast_print(it, st.cx, st.cy + dp_px(5), ctx.font_chrono_time, st.col_silver, UiTextAlign::CENTER, c_buf);
       fast_print(it, st.cx, st.cy + dp_px(65), ctx.font_small, st.col_slate, UiTextAlign::CENTER, "Tap screen to stay awake");
     } else {
       fast_print(it, st.cx, st.cy - dp_px(10), ctx.font_date, st.col_white, UiTextAlign::CENTER, "HIBERNATING");

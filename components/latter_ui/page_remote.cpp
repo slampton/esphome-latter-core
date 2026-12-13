@@ -101,7 +101,7 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
   const auto ly = layout();
   const int cx = ctx.cx;
   const UiFontView font_small = ctx.font_small;
-  const Color &theme_secondary = ctx.theme_secondary;
+  const Color &col_silver = ctx.col_silver;
   const Color &col_white = ctx.col_white;
   const Color &col_slate = ctx.col_slate;
   const Color &col_red = ctx.col_red;
@@ -198,7 +198,7 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
       t.is_two_zone = true;
       t.medallion_lit = is_dev_on;
       t.show_chevron = false;
-      t.accent_c = is_dev_on ? theme_secondary : col_slate;
+      t.accent_c = is_dev_on ? col_silver : col_slate;
       t.title_c = col_white;
       t.subtitle_c = is_dev_on ? col_white : col_slate;
       t.mdi_icon = "mdi:power";
@@ -267,7 +267,7 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
   const UiFontView font_btn_bold = ctx.font_btn_bold;
   const UiFontView font_small = ctx.font_small;
   const Color &theme_primary = ctx.theme_primary;
-  const Color &theme_secondary = ctx.theme_secondary;
+  const Color &col_silver = ctx.col_silver;
   const Color &col_white = ctx.col_white;
   const Color &col_slate = ctx.col_slate;
 
@@ -289,7 +289,7 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
 
   const auto hold_brd = [&](uint16_t wid, Color base_brd) -> Color {
     if (!gest.active || gest.long_press_wid != wid) return base_brd;
-    if (gest.long_press_fired) return theme_secondary;
+    if (gest.long_press_fired) return col_silver;
     return gest.long_press_armed ? theme_primary : base_brd;
   };
 
@@ -358,9 +358,9 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
                                         0.0f, 1.0f);
     ui::draw_aa_arc(it, static_cast<float>(cx), static_cast<float>(dpad_cy),
                     static_cast<float>(ok_r), std::max(2.0f, dp_f(2.5f)), prog,
-                    gest.long_press_fired ? col_white : theme_secondary, 220);
+                    gest.long_press_fired ? col_white : col_silver, 220);
   }
-  ui::shadow_print(it, cx, dpad_cy, font_btn_bold, ok_pressed ? theme_secondary : col_white,
+  ui::shadow_print(it, cx, dpad_cy, font_btn_bold, ok_pressed ? col_silver : col_white,
                    TextAlign::CENTER, "OK");
   if (register_hits) {
     frame_hits().add_circle(cx, dpad_cy, ok_r, WidgetId::REMOTE_DPAD_OK,
@@ -373,7 +373,7 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
     int sw_vis_w = dp_px(140);
     if (is_fb) {
       const std::string fit_fb = fit_text_to_width_font(remote_action_feedback, sw_span, font_small);
-      ui::shadow_print(it, cx, sw_y, font_small, theme_secondary, TextAlign::CENTER, fit_fb.c_str());
+      ui::shadow_print(it, cx, sw_y, font_small, col_silver, TextAlign::CENTER, fit_fb.c_str());
     } else {
       const int ic_sz = std::clamp(dp_px(17), 14, 26);
       const int ic_gap = dp_px(6);
@@ -385,8 +385,8 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
       if (font_small != nullptr) font_small->measure(fit_name.c_str(), &tw, &xo, &bl, &nth);
       sw_vis_w = ic_sz + ic_gap + tw + caret_gap + 2 * cs;
       const int sx0 = cx - sw_vis_w / 2;
-      render_mdi_icon(it, "mdi:power", sx0 + ic_sz / 2, sw_y, ic_sz, theme_secondary, true);
-      ui::shadow_print(it, sx0 + ic_sz + ic_gap, sw_y, font_small, theme_secondary,
+      render_mdi_icon(it, "mdi:power", sx0 + ic_sz / 2, sw_y, ic_sz, col_silver, true);
+      ui::shadow_print(it, sx0 + ic_sz + ic_gap, sw_y, font_small, col_silver,
                        TextAlign::CENTER_LEFT, fit_name.c_str());
       const int caret_x = sx0 + ic_sz + ic_gap + tw + caret_gap + cs;
       const int caret_y = sw_y + dp_px(1);

@@ -2041,8 +2041,8 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
       prefs.custom_theme_rgb = (static_cast<uint32_t>(c.r) << 16) |
                                (static_cast<uint32_t>(c.g) << 8) |
                                static_cast<uint32_t>(c.b);
-      if (rt_.theme_primary != nullptr && rt_.theme_secondary != nullptr) {
-        apply_custom_rgb_harmony_slots(prefs.custom_theme_rgb, rt_.theme_primary, rt_.theme_secondary);
+      if (rt_.theme_primary != nullptr) {
+        apply_custom_rgb_slot(prefs.custom_theme_rgb, rt_.theme_primary);
       }
       if (now_u - last_disp_update_ms() >= 42U) rt_.schedule_disp();
       return;
@@ -2869,7 +2869,7 @@ std::string_view UiTouchRuntime::select_opt(UiSelectId sid) const noexcept {
     case S::WW_SENS_HEY_JARVIS: return pref_ww_sens_cstr(p.ww_sens_hey_jarvis);
     case S::WW_SENS_HEY_MYCROFT: return pref_ww_sens_cstr(p.ww_sens_hey_mycroft);
     case S::WW_SENS_ALEXA: return pref_ww_sens_cstr(p.ww_sens_alexa);
-    case S::THEME_PALETTE: return pref_color_profile_cstr(p);
+    case S::ACCENT_COLOR: return pref_accent_color_cstr(p);
     case S::GLASS_STYLE: return pref_glass_style_cstr(p);
     case S::PICKUP_WAKE_MODE: return pref_pickup_to_wake_cstr(p);
     case S::DISPLAY_OFF_TIMEOUT: return pref_battery_screen_timeout_cstr(p);
@@ -2915,7 +2915,7 @@ void UiTouchRuntime::set_select_opt(UiSelectId sid, std::string_view opt, bool /
     case S::WW_SENS_HEY_JARVIS: pk = K::WW_SENS_HEY_JARVIS; break;
     case S::WW_SENS_HEY_MYCROFT: pk = K::WW_SENS_HEY_MYCROFT; break;
     case S::WW_SENS_ALEXA: pk = K::WW_SENS_ALEXA; break;
-    case S::THEME_PALETTE: pk = K::COLOR_PROFILE; break;
+    case S::ACCENT_COLOR: pk = K::ACCENT_COLOR; break;
     case S::GLASS_STYLE: pk = K::GLASS_STYLE; break;
     case S::PICKUP_WAKE_MODE: pk = K::PICKUP_TO_WAKE; break;
     case S::DISPLAY_OFF_TIMEOUT: pk = K::BATTERY_SCREEN_TIMEOUT; break;
