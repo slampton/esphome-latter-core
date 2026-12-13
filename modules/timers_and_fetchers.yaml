@@ -24,7 +24,7 @@ interval:
               latter_ui::kHomeActivityRotateMs,
               []() {
                 latter_core::runtime_state().audio.sync_audio_hw_now(
-                    latter_core::kHwHintForceSpeaker | latter_core::kHwHintSfxVol);
+                    latter_core::kHwHintForceSpeaker);
               },
               [](int sfx) { latter_core::runtime_state().audio.play_sfx(sfx); });
 

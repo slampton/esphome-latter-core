@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Render Latter's chimes and game sounds to sounds/<rate>/<id>.flac.
+"""Render Latter's physical-modeling chimes, alarms, and game SFX to sounds/<rate>/<id>.flac.
 
 Latter plays its sounds as embedded lossless FLAC audio files through latter_sound_player at the
 board's output rate (${audio_out_rate}), decoded in PSRAM by microFLAC (already linked for TTS and
 Sendspin) so the device never resamples (a full-duplex I2S speaker only accepts its configured
-format, and ESPHome's rtttl synthesizes at a fixed 16 kHz). The melodies are RTTTL strings rendered
-with the same algorithm as esphome/components/rtttl (2026.11): full-scale sine, the same note table,
-notes rounded up to whole cycles, a 10 ms gap between repeated notes, and a 2 ms fade at each note
-edge. Encoded with a deterministic, zero-dependency RFC 9639 FLAC encoder and roundtrip-verified.
+format, and ESPHome's rtttl synthesizes at a fixed 16 kHz).
+
+Every sound is synthesized deterministically with zero external dependencies using modal bell/chime
+resonators, impact noise transients, pitch-swept percussion, subtle early reflections, and
+micro-speaker acoustic mastering (220 Hz HPF, 11.5 kHz LPF, soft-knee peak control), then encoded
+with a deterministic RFC 9639 microFLAC-safe encoder and roundtrip-verified.
 
 Usage:
-  python tools/gen_sounds.py            # write sounds/48000/*.flac
-  python tools/gen_sounds.py --check    # exit 1 if committed files differ or fail roundtrip decode
+  python tools/gen_sounds.py                        # write sounds/48000/*.flac
+  python tools/gen_sounds.py --check                # exit 1 if committed files differ or fail decode
+  python tools/gen_sounds.py --export-wav <dir>     # also write 48 kHz 16-bit mono WAV previews
 """
 
 from __future__ import annotations
@@ -19,45 +22,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import math
+import operator
+import random
 import struct
 import sys
+import wave
+from collections.abc import Callable
 from pathlib import Path
 
 RATES = (48000,)
-FLAC_BLOCK_SIZE = 576  # 12 ms at 48 kHz: standard table code (2), aligns with short notes, tiny decoder buffer
-
-# id -> RTTTL. Game sounds are sfx_<n>; play_game_sfx maps its sfx_id parameter to these ids.
-SOUNDS: dict[str, str] = {
-    "alarm": "alarm:d=16,o=6,b=160:c,e,g,c7,p,c,e,g,c7,p,c,e,g,c7",
-    "find_my": "findmy:d=16,o=6,b=180:e,a,e7,a7,p,e,a,e7,a7,p,e,a,e7,a7",
-    "sfx_1": "c1:d=16,o=5,b=260:g,c6,p,a,d6",
-    "sfx_2": "c2:d=16,o=5,b=260:d6,g,p,c6,f",
-    "sfx_3": "c3:d=16,o=5,b=270:f,c6,p,d6,g",
-    "sfx_4": "c4:d=16,o=5,b=285:g,b,d6,p,a,c6",
-    "sfx_5": "win:d=16,o=6,b=220:c,e,g,c7,p,g,8c7",
-    "sfx_6": "sink:d=32,o=6,b=280:c,e,g,16c7",
-    "sfx_7": "peg:d=32,o=6,b=320:a,e7",
-    "sfx_8": "bow:d=32,o=5,b=320:g,d6",
-    "sfx_9": "bull:d=16,o=6,b=260:e,g,c7,8e7",
-    "sfx_10": "hit:d=32,o=5,b=280:a,e6",
-    "sfx_11": "pad:d=32,o=5,b=320:f,a",
-    "sfx_12": "brk:d=32,o=6,b=300:c,g",
-    "sfx_13": "arm:d=32,o=5,b=320:a,e",
-    "sfx_14": "lose:d=16,o=5,b=180:g,e,8c",
-}
-
-# esphome/components/rtttl NOTES (Tone.h): index 0 is a rest, then C4..B7.
-NOTES = (
-    0, 262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494, 523, 554, 587, 622,
-    659, 698, 740, 784, 831, 880, 932, 988, 1047, 1109, 1175, 1245, 1319, 1397, 1480, 1568, 1661,
-    1760, 1865, 1976, 2093, 2217, 2349, 2489, 2637, 2794, 2960, 3136, 3322, 3520, 3729, 3951,
-)
-MIN_OCTAVE = 4
-MAX_OCTAVE = 7
-SEMITONES_IN_OCTAVE = 12
-REPEATING_NOTE_GAP_MS = 10
-NOTE_FADE_MS = 2
-NOTE_INDEX = {"c": 1, "d": 3, "e": 5, "f": 6, "g": 8, "a": 10, "b": 12, "h": 12, "p": 0}
+FLAC_BLOCK_SIZE = 1152  # 24 ms at 48 kHz: standard table code (3), tiny decoder buffer, strong LPC
+MAX_TOTAL_FLAC_BYTES = 550 * 1024  # S3 execute_from_psram (.rodata in 8 MB PSRAM) safety budget
 
 _BLOCK_SIZE_CODES: dict[int, int] = {
     192: 1, 576: 2, 1152: 3, 2304: 4, 4608: 5,
@@ -71,7 +46,30 @@ _SAMPLE_RATE_CODES: dict[int, int] = {
 _CODE_TO_SAMPLE_RATE: dict[int, int] = {v: k for k, v in _SAMPLE_RATE_CODES.items()}
 _FIXED_COEFS: tuple[tuple[int, ...], ...] = ((), (1,), (2, -1), (3, -3, 1), (4, -6, 4, -1))
 _LPC_PRECISION = 15
-_LPC_ORDERS = (2, 4)
+_LPC_ORDERS = (2, 4, 6, 8, 10, 12)
+_MAX_LPC_ORDER = _LPC_ORDERS[-1]
+_HANN_CACHE: dict[int, list[float]] = {}
+
+# Musical pitches (Hz, A4 = 440)
+_C5 = 523.2511
+_EB5 = 622.2540
+_E5 = 659.2551
+_F5 = 698.4565
+_G5 = 783.9909
+_A5 = 880.0000
+_B5 = 987.7666
+_C6 = 1046.5023
+_CS6 = 1108.7305
+_D6 = 1174.6591
+_E6 = 1318.5102
+_F6 = 1396.9129
+_G6 = 1567.9817
+_GS6 = 1661.2188
+_A6 = 1760.0000
+_B6 = 1975.5332
+_E7 = 2637.0205
+
+PartialSpec = tuple[float, float, float]
 
 
 def _build_crc8_table() -> tuple[int, ...]:
@@ -98,73 +96,580 @@ _CRC8_TABLE = _build_crc8_table()
 _CRC16_TABLE = _build_crc16_table()
 
 
-def _int_at(s: str, pos: int) -> tuple[int, int]:
-    start = pos
-    while pos < len(s) and s[pos].isdigit():
-        pos += 1
-    return (int(s[start:pos]) if pos > start else 0), pos
+# ==============================================================================
+# Physical-Modeling DSP Primitives & Micro-Speaker Mastering
+# ==============================================================================
 
 
-def render(rtttl: str, rate: int) -> list[int]:
-    """Render one RTTTL string to 16-bit mono samples at `rate`."""
-    _name, header, body = rtttl.split(":", 2)
-    defaults = {"d": 4, "o": 6, "b": 63}
-    for part in header.split(","):
-        key, _, value = part.strip().partition("=")
-        if key in defaults and value:
-            defaults[key] = int(value)
-    wholenote_ms = 60 * 1000 * 4 // defaults["b"]
-    fade = max(1, rate * NOTE_FADE_MS // 1000)
+def _add_modal(
+    buf: list[float],
+    rate: int,
+    start_s: float,
+    freq: float,
+    amp: float,
+    tau_s: float,
+    attack_ms: float = 2.5,
+) -> None:
+    """Add a damped modal sinusoidal partial via fast complex phasor recurrence."""
+    if freq <= 0.0 or freq >= rate * 0.48 or amp == 0.0 or tau_s <= 0.0:
+        return
+    n_buf = len(buf)
+    i0 = max(0, int(start_s * rate))
+    if i0 >= n_buf:
+        return
+    i_end = min(n_buf, i0 + max(1, int(tau_s * 6.8 * rate)))
+    atk = max(1, int(attack_ms * rate / 1000.0))
+    i_atk = min(i_end, i0 + atk)
 
-    samples: list[int] = []
-    output_freq = 0
-    pos = 0
-    while pos < len(body):
-        while pos < len(body) and body[pos] in ", ":
-            pos += 1
-        if pos >= len(body):
-            break
-        denom, pos = _int_at(body, pos)
-        note_ms = wholenote_ms // (denom or defaults["d"])
-        index_in_octave = NOTE_INDEX[body[pos].lower()]
-        pos += 1
-        if pos < len(body) and body[pos] == "#":
-            index_in_octave += 1
-            pos += 1
-        scale, pos = _int_at(body, pos)
-        scale = scale or defaults["o"]
-        if not MIN_OCTAVE <= scale <= MAX_OCTAVE:
-            raise ValueError(f"octave {scale} out of range in {rtttl!r}")
-        if pos < len(body) and body[pos] == ".":
-            note_ms += note_ms // 2
-            pos += 1
+    w = 2.0 * math.pi * freq / rate
+    decay = math.exp(-1.0 / (tau_s * rate))
+    cr = decay * math.cos(w)
+    ci = decay * math.sin(w)
+    re = amp
+    im = 0.0
 
-        need_gap = False
-        if index_in_octave == 0:
-            output_freq = 0
-        else:
-            freq = NOTES[(scale - MIN_OCTAVE) * SEMITONES_IN_OCTAVE + index_in_octave]
-            need_gap = freq == output_freq
-            output_freq = freq
+    inv_atk = math.pi / atk
+    for k, i in enumerate(range(i0, i_atk)):
+        env = 0.5 - 0.5 * math.cos(k * inv_atk)
+        buf[i] += im * env
+        nre = re * cr - im * ci
+        im = re * ci + im * cr
+        re = nre
 
-        count = rate * note_ms // 1000
-        gap = rate * REPEATING_NOTE_GAP_MS // 1000 if need_gap else 0
-        if output_freq == 0:
-            samples.extend([0] * count)
+    for i in range(i_atk, i_end):
+        buf[i] += im
+        nre = re * cr - im * ci
+        im = re * ci + im * cr
+        re = nre
+
+
+def _add_partials(
+    buf: list[float],
+    rate: int,
+    start_s: float,
+    f0: float,
+    amp: float,
+    partials: tuple[PartialSpec, ...],
+    attack_ms: float = 2.5,
+) -> None:
+    for ratio, rel_amp, tau_s in partials:
+        _add_modal(buf, rate, start_s, f0 * ratio, amp * rel_amp, tau_s, attack_ms)
+
+
+def _add_noise_burst(
+    buf: list[float],
+    rate: int,
+    start_s: float,
+    dur_s: float,
+    amp: float,
+    center_hz: float,
+    q_val: float,
+    tau_s: float,
+    seed: int,
+) -> None:
+    """Add a deterministic bandpass-filtered percussive impact/whoosh noise burst."""
+    n_buf = len(buf)
+    i0 = max(0, int(start_s * rate))
+    i_end = min(n_buf, i0 + max(1, int(dur_s * rate)))
+    if i0 >= i_end:
+        return
+
+    w0 = 2.0 * math.pi * center_hz / rate
+    alpha = math.sin(w0) / (2.0 * max(0.2, q_val))
+    a0 = 1.0 + alpha
+    b0 = alpha / a0
+    b2 = -b0
+    a1 = (-2.0 * math.cos(w0)) / a0
+    a2 = (1.0 - alpha) / a0
+
+    rng = random.Random(seed)
+    decay = math.exp(-1.0 / (max(1e-4, tau_s) * rate))
+    atk = max(1, int(0.0012 * rate))
+    env = amp
+    x1 = x2 = y1 = y2 = 0.0
+    for k, i in enumerate(range(i0, i_end)):
+        x0 = rng.uniform(-1.0, 1.0)
+        y0 = b0 * x0 + b2 * x2 - a1 * y1 - a2 * y2
+        x2, x1, y2, y1 = x1, x0, y1, y0
+        scale = (k / atk) if k < atk else 1.0
+        buf[i] += y0 * env * scale
+        env *= decay
+
+
+def _add_pitch_sweep(
+    buf: list[float],
+    rate: int,
+    start_s: float,
+    dur_s: float,
+    f0: float,
+    f1: float,
+    amp: float,
+    harmonics: tuple[tuple[float, float], ...],
+    attack_ms: float,
+    tau_s: float,
+) -> None:
+    """Add a smooth exponential pitch-gliding tone with harmonic overtones."""
+    n_buf = len(buf)
+    i0 = max(0, int(start_s * rate))
+    i_end = min(n_buf, i0 + max(1, int(dur_s * rate)))
+    count = i_end - i0
+    if count <= 1:
+        return
+
+    fr = (f1 / f0) ** (1.0 / (count - 1))
+    decay = math.exp(-1.0 / (max(1e-4, tau_s) * rate))
+    atk = max(1, int(attack_ms * rate / 1000.0))
+    two_pi_sr = 2.0 * math.pi / rate
+    freq = f0
+    phase = 0.0
+    env = amp
+    for k, i in enumerate(range(i0, i_end)):
+        s = 0.0
+        for ratio, h_amp in harmonics:
+            s += h_amp * math.sin(phase * ratio)
+        a_scale = (0.5 - 0.5 * math.cos(math.pi * k / atk)) if k < atk else 1.0
+        buf[i] += s * env * a_scale
+        phase += two_pi_sr * freq
+        freq *= fr
+        env *= decay
+
+
+def _add_early_reflections(
+    buf: list[float], rate: int, taps: tuple[tuple[float, float], ...]
+) -> None:
+    """Mix short low-passed studio early reflections into buf in-place."""
+    n = len(buf)
+    dry = buf[:]
+    lp_alpha = 0.32
+    for delay_s, gain in taps:
+        d = int(delay_s * rate)
+        if d <= 0 or d >= n:
             continue
-        # Round the note up to whole cycles so it ends at a zero crossing (rtttl does the same in 22.10 fixed point)
-        per_wave = (rate << 10) // output_freq
-        count = ((((count << 10) // per_wave) + 1) * per_wave) >> 10
-        for n in range(count):
-            if n < gap:
-                samples.append(0)
-                continue
-            value = 32767.0 * math.sin(2.0 * math.pi * output_freq * n / rate)
-            edge = min(n - gap, count - 1 - n)
-            if edge < fade:
-                value *= edge / fade
-            samples.append(round(value))
-    return samples
+        state = 0.0
+        for i in range(d, n):
+            state += lp_alpha * (dry[i - d] - state)
+            buf[i] += state * gain
+
+
+def _biquad_apply(
+    buf: list[float], b0: float, b1: float, b2: float, a1: float, a2: float
+) -> None:
+    z1 = 0.0
+    z2 = 0.0
+    for i, x in enumerate(buf):
+        y = b0 * x + z1
+        z1 = b1 * x - a1 * y + z2
+        z2 = b2 * x - a2 * y
+        buf[i] = y
+
+
+def _butterworth_hpf(buf: list[float], rate: int, fc: float) -> None:
+    w0 = 2.0 * math.pi * fc / rate
+    cos_w = math.cos(w0)
+    alpha = math.sin(w0) / math.sqrt(2.0)
+    a0 = 1.0 + alpha
+    b0 = ((1.0 + cos_w) * 0.5) / a0
+    b1 = -(1.0 + cos_w) / a0
+    b2 = b0
+    a1 = (-2.0 * cos_w) / a0
+    a2 = (1.0 - alpha) / a0
+    _biquad_apply(buf, b0, b1, b2, a1, a2)
+
+
+def _butterworth_lpf(buf: list[float], rate: int, fc: float) -> None:
+    w0 = 2.0 * math.pi * fc / rate
+    cos_w = math.cos(w0)
+    alpha = math.sin(w0) / math.sqrt(2.0)
+    a0 = 1.0 + alpha
+    b0 = ((1.0 - cos_w) * 0.5) / a0
+    b1 = (1.0 - cos_w) / a0
+    b2 = b0
+    a1 = (-2.0 * cos_w) / a0
+    a2 = (1.0 - alpha) / a0
+    _biquad_apply(buf, b0, b1, b2, a1, a2)
+
+
+def _master(
+    buf: list[float],
+    rate: int,
+    target_peak: float = 0.84,
+    hpf_hz: float = 220.0,
+    lpf_hz: float = 11500.0,
+    fade_in_ms: float = 2.0,
+    fade_out_ms: float = 18.0,
+) -> list[int]:
+    """Apply micro-speaker EQ, gentle peak control, smooth edge fades, and int16 quantize."""
+    _butterworth_hpf(buf, rate, hpf_hz)
+    _butterworth_lpf(buf, rate, lpf_hz)
+
+    peak = max((abs(x) for x in buf), default=0.0)
+    if peak <= 1e-12:
+        return [0] * len(buf)
+    inv_peak = 1.0 / peak
+
+    # Gentle soft-knee limiting above 0.85 for crisp presence on tiny speakers without clipping.
+    knee = 0.85
+    headroom = 1.0 - knee
+    shaped: list[float] = []
+    max_shaped = 0.0
+    for x in buf:
+        xn = x * inv_peak
+        ax = abs(xn)
+        if ax > knee:
+            y = math.copysign(knee + headroom * math.tanh((ax - knee) / headroom), xn)
+        else:
+            y = xn
+        shaped.append(y)
+        max_shaped = max(max_shaped, abs(y))
+
+    scale = (target_peak * 32767.0) / max(1e-9, max_shaped)
+    n = len(shaped)
+    fi = min(n, max(1, int(fade_in_ms * rate / 1000.0)))
+    fo = min(n, max(1, int(fade_out_ms * rate / 1000.0)))
+    for k in range(fi):
+        shaped[k] *= 0.5 - 0.5 * math.cos(math.pi * k / fi)
+    for k in range(fo):
+        shaped[n - 1 - k] *= 0.5 - 0.5 * math.cos(math.pi * k / fo)
+
+    return [max(-32767, min(32767, round(v * scale))) for v in shaped]
+
+
+# ==============================================================================
+# System Chime & Alarm Recipes (6 dedicated flagship sounds)
+# ==============================================================================
+
+_TUBULAR_CHIME_PARTIALS_DING: tuple[PartialSpec, ...] = (
+    (1.0000, 1.00, 0.65),
+    (1.0018, 0.25, 0.62),
+    (2.0000, 0.36, 0.38),
+    (2.7560, 0.18, 0.16),
+    (3.0020, 0.13, 0.14),
+    (4.0700, 0.08, 0.08),
+    (5.4040, 0.055, 0.045),
+)
+
+_TUBULAR_CHIME_PARTIALS_DONG: tuple[PartialSpec, ...] = (
+    (1.0000, 1.00, 0.85),
+    (1.0018, 0.25, 0.80),
+    (2.0000, 0.36, 0.44),
+    (2.7560, 0.18, 0.18),
+    (3.0020, 0.13, 0.15),
+    (4.0700, 0.08, 0.09),
+    (5.4040, 0.055, 0.050),
+)
+
+_MARIMBA_CELESTA_PARTIALS: tuple[PartialSpec, ...] = (
+    (1.0000, 1.00, 0.42),
+    (1.0020, 0.20, 0.40),
+    (2.0000, 0.32, 0.22),
+    (3.0000, 0.11, 0.10),
+    (3.9950, 0.06, 0.055),
+)
+
+_SONAR_PING_PARTIALS: tuple[PartialSpec, ...] = (
+    (1.0000, 1.00, 0.34),
+    (1.0030, 0.22, 0.32),
+    (1.5000, 0.24, 0.22),
+    (2.0000, 0.30, 0.18),
+    (3.0000, 0.12, 0.09),
+)
+
+_HALLWAY_TAPS: tuple[tuple[float, float], ...] = ((0.017, 0.13), (0.029, 0.085), (0.043, 0.05))
+_STUDIO_TAPS: tuple[tuple[float, float], ...] = ((0.014, 0.10), (0.025, 0.065), (0.038, 0.035))
+
+
+def _render_doorbell(rate: int) -> list[int]:
+    """Classic mechanical two-tone E5 -> C5 tubular ding-dong doorbell."""
+    buf = [0.0] * int(1.85 * rate)
+    # DING (E5) at t = 0.00 s
+    _add_noise_burst(buf, rate, 0.00, 0.014, 0.40, 2600.0, 1.4, 0.004, seed=101)
+    _add_partials(buf, rate, 0.00, _E5, 0.95, _TUBULAR_CHIME_PARTIALS_DING, attack_ms=2.0)
+    # DONG (C5) at t = 0.44 s while DING keeps resonating underneath
+    _add_noise_burst(buf, rate, 0.44, 0.014, 0.42, 2200.0, 1.4, 0.004, seed=102)
+    _add_partials(buf, rate, 0.44, _C5, 1.00, _TUBULAR_CHIME_PARTIALS_DONG, attack_ms=2.0)
+    _add_early_reflections(buf, rate, _HALLWAY_TAPS)
+    return _master(buf, rate, target_peak=0.84, fade_out_ms=25.0)
+
+
+def _render_timer(rate: int) -> list[int]:
+    """Classic mechanical brass dome kitchen-timer ringing bell burst + shimmer."""
+    buf = [0.0] * int(1.25 * rate)
+    rng = random.Random(2026)
+    bell_f0 = 1850.0
+    bell_partials: tuple[PartialSpec, ...] = (
+        (0.500, 0.20, 0.24),
+        (1.000, 1.00, 0.36),
+        (1.006, 0.35, 0.34),
+        (1.480, 0.45, 0.28),
+        (2.020, 0.35, 0.22),
+        (2.650, 0.22, 0.16),
+        (3.340, 0.13, 0.10),
+    )
+    # ~14 rapid mechanical clapper strikes (~41 ms apart, organic jitter + velocity arc)
+    for idx in range(14):
+        jitter = rng.uniform(-0.002, 0.002) if idx > 0 else 0.0
+        t_hit = max(0.0, idx * 0.041 + jitter)
+        vel = 0.78 + 0.22 * math.sin(math.pi * (idx + 1) / 14.0)
+        _add_noise_burst(buf, rate, t_hit, 0.010, 0.38 * vel, 4600.0, 1.6, 0.003, seed=200 + idx)
+        _add_partials(buf, rate, t_hit, bell_f0, 0.24 * vel, bell_partials, attack_ms=1.2)
+    _add_early_reflections(buf, rate, _STUDIO_TAPS)
+    return _master(buf, rate, target_peak=0.84, fade_out_ms=30.0)
+
+
+def _render_alarm(rate: int) -> list[int]:
+    """Modern flagship polyphonic F-major-9 marimba/celesta rising wake alarm."""
+    buf = [0.0] * int(2.05 * rate)
+    steps: tuple[tuple[float, tuple[tuple[float, float], ...]], ...] = (
+        (0.00, ((_C5, 0.60), (_F5, 0.75))),
+        (0.24, ((_F5, 0.65), (_A5, 0.80))),
+        (0.48, ((_G5, 0.65), (_C6, 0.85))),
+        (0.84, ((_F5, 0.65), (_A5, 0.75), (_C6, 0.85), (_G6, 0.55))),
+    )
+    bloom_partials: tuple[PartialSpec, ...] = (
+        (1.0000, 1.00, 0.68),
+        (1.0022, 0.24, 0.65),
+        (2.0000, 0.30, 0.34),
+        (3.0000, 0.10, 0.14),
+        (4.0000, 0.05, 0.08),
+    )
+    for step_idx, (t_hit, notes) in enumerate(steps):
+        parts = bloom_partials if step_idx == 3 else _MARIMBA_CELESTA_PARTIALS
+        _add_noise_burst(buf, rate, t_hit, 0.012, 0.18, 2100.0, 1.5, 0.0035, seed=300 + step_idx)
+        for freq, amp in notes:
+            _add_partials(buf, rate, t_hit, freq, amp, parts, attack_ms=3.0)
+    _add_early_reflections(buf, rate, _HALLWAY_TAPS)
+    return _master(buf, rate, target_peak=0.84, fade_out_ms=35.0)
+
+
+def _render_find_my(rate: int) -> list[int]:
+    """Modern Apple-style crystalline sonar/radar locator triple ping."""
+    buf = [0.0] * int(1.45 * rate)
+    pings: tuple[tuple[float, float, float], ...] = (
+        (0.00, _A5, 0.78),
+        (0.26, _E6, 0.90),
+        (0.52, _A6, 1.00),
+    )
+    for idx, (t_hit, freq, amp) in enumerate(pings):
+        _add_noise_burst(buf, rate, t_hit, 0.010, 0.30 * amp, freq * 2.2, 2.2, 0.003, seed=400 + idx)
+        _add_partials(buf, rate, t_hit, freq, amp, _SONAR_PING_PARTIALS, attack_ms=1.6)
+    _add_early_reflections(buf, rate, _STUDIO_TAPS)
+    return _master(buf, rate, target_peak=0.84, fade_out_ms=25.0)
+
+
+def _render_notify(rate: int) -> list[int]:
+    """Subtle warm two-note glass-marimba normal notification chime."""
+    buf = [0.0] * int(0.58 * rate)
+    chime_parts: tuple[PartialSpec, ...] = (
+        (1.0000, 1.00, 0.22),
+        (1.0020, 0.18, 0.20),
+        (2.0000, 0.26, 0.12),
+        (3.0000, 0.08, 0.06),
+    )
+    _add_noise_burst(buf, rate, 0.00, 0.008, 0.15, 2400.0, 1.8, 0.0025, seed=501)
+    _add_partials(buf, rate, 0.00, _G5, 0.78, chime_parts, attack_ms=2.2)
+    _add_noise_burst(buf, rate, 0.11, 0.008, 0.18, 3000.0, 1.8, 0.0025, seed=502)
+    _add_partials(buf, rate, 0.11, _D6, 0.95, chime_parts, attack_ms=2.0)
+    _add_partials(buf, rate, 0.11, _B5, 0.38, chime_parts, attack_ms=2.5)
+    _add_early_reflections(buf, rate, _STUDIO_TAPS)
+    return _master(buf, rate, target_peak=0.84, fade_out_ms=20.0)
+
+
+def _render_notify_urgent(rate: int) -> list[int]:
+    """Authoritative three-note crystal/bell triad for warning/critical alerts."""
+    buf = [0.0] * int(0.78 * rate)
+    bell_parts: tuple[PartialSpec, ...] = (
+        (1.0000, 1.00, 0.26),
+        (1.0025, 0.20, 0.24),
+        (2.0000, 0.34, 0.14),
+        (2.9900, 0.14, 0.08),
+    )
+    triad: tuple[tuple[float, float, float], ...] = (
+        (0.00, _A5, 0.80),
+        (0.13, _CS6, 0.88),
+        (0.26, _E6, 0.96),
+    )
+    for idx, (t_hit, freq, amp) in enumerate(triad):
+        _add_noise_burst(buf, rate, t_hit, 0.009, 0.24, 3400.0, 1.8, 0.0025, seed=600 + idx)
+        _add_partials(buf, rate, t_hit, freq, amp, bell_parts, attack_ms=1.6)
+    _add_partials(buf, rate, 0.26, _A6, 0.45, bell_parts, attack_ms=1.8)
+    _add_early_reflections(buf, rate, _STUDIO_TAPS)
+    return _master(buf, rate, target_peak=0.84, fade_out_ms=22.0)
+
+
+# ==============================================================================
+# Game SFX Recipes (14 cohesive modern-arcade/organic micro-SFX)
+# ==============================================================================
+
+
+def _render_pickup(rate: int, f_base: float, seed: int) -> list[int]:
+    """Organic pitch-swept marimba/bubble pickup pop (sfx_1..4)."""
+    buf = [0.0] * int(0.19 * rate)
+    _add_noise_burst(buf, rate, 0.00, 0.008, 0.20, 2200.0, 1.8, 0.002, seed=seed)
+    _add_pitch_sweep(
+        buf, rate, 0.00, 0.11, f_base * 0.78, f_base * 1.16, 0.85,
+        ((1.0, 1.0), (2.0, 0.28), (3.0, 0.08)), attack_ms=1.8, tau_s=0.055,
+    )
+    _add_modal(buf, rate, 0.045, f_base * 1.5, 0.35, 0.055, attack_ms=2.0)
+    return _master(buf, rate, target_peak=0.74, fade_out_ms=12.0)
+
+
+def _render_sfx_5_win(rate: int) -> list[int]:
+    """Lush ascending major-9th celesta/marimba win fanfare."""
+    buf = [0.0] * int(0.70 * rate)
+    parts: tuple[PartialSpec, ...] = (
+        (1.000, 1.00, 0.22),
+        (1.002, 0.18, 0.20),
+        (2.000, 0.28, 0.12),
+        (3.000, 0.10, 0.06),
+    )
+    arp: tuple[tuple[float, float, float], ...] = (
+        (0.00, _C5, 0.65),
+        (0.07, _E5, 0.72),
+        (0.14, _G5, 0.78),
+        (0.21, _B5, 0.82),
+        (0.28, _D6, 0.88),
+        (0.35, _C6, 0.95),
+    )
+    for idx, (t_hit, freq, amp) in enumerate(arp):
+        _add_noise_burst(buf, rate, t_hit, 0.007, 0.14, 2800.0, 1.8, 0.002, seed=710 + idx)
+        _add_partials(buf, rate, t_hit, freq, amp, parts, attack_ms=1.8)
+    _add_partials(buf, rate, 0.35, _G6, 0.50, parts, attack_ms=2.0)
+    _add_early_reflections(buf, rate, _STUDIO_TAPS)
+    return _master(buf, rate, target_peak=0.78, fade_out_ms=20.0)
+
+
+def _render_sfx_6_sink(rate: int) -> list[int]:
+    """Marbles pocket clack + warm rising two-note chime (G5 -> C6)."""
+    buf = [0.0] * int(0.26 * rate)
+    parts: tuple[PartialSpec, ...] = ((1.0, 1.0, 0.10), (2.0, 0.30, 0.05), (3.0, 0.10, 0.03))
+    _add_noise_burst(buf, rate, 0.00, 0.012, 0.38, 1600.0, 2.0, 0.003, seed=720)
+    _add_partials(buf, rate, 0.00, _G5, 0.78, parts, attack_ms=1.5)
+    _add_partials(buf, rate, 0.075, _C6, 0.92, parts, attack_ms=1.8)
+    return _master(buf, rate, target_peak=0.76, fade_out_ms=14.0)
+
+
+def _render_sfx_7_peg(rate: int) -> list[int]:
+    """Tight dry wooden-pin / glass marble 'tock'."""
+    buf = [0.0] * int(0.10 * rate)
+    parts: tuple[PartialSpec, ...] = ((1.0, 1.0, 0.026), (2.76, 0.35, 0.012), (4.4, 0.14, 0.007))
+    _add_noise_burst(buf, rate, 0.00, 0.007, 0.45, 2900.0, 2.2, 0.002, seed=730)
+    _add_partials(buf, rate, 0.00, 1180.0, 0.90, parts, attack_ms=0.8)
+    return _master(buf, rate, target_peak=0.72, fade_out_ms=10.0)
+
+
+def _render_sfx_8_bow(rate: int) -> list[int]:
+    """Archery plucked bowstring twang + short air whoosh."""
+    buf = [0.0] * int(0.18 * rate)
+    _add_pitch_sweep(
+        buf, rate, 0.00, 0.11, 520.0, 310.0, 0.85,
+        ((1.0, 1.0), (2.0, 0.45), (3.0, 0.22)), attack_ms=1.2, tau_s=0.042,
+    )
+    _add_noise_burst(buf, rate, 0.015, 0.13, 0.55, 1900.0, 0.9, 0.045, seed=740)
+    return _master(buf, rate, target_peak=0.76, fade_out_ms=14.0)
+
+
+def _render_sfx_9_bullseye(rate: int) -> list[int]:
+    """Archery bullseye / Snake golden bonus shimmering bell-chord flourish."""
+    buf = [0.0] * int(0.44 * rate)
+    parts: tuple[PartialSpec, ...] = (
+        (1.000, 1.00, 0.18),
+        (1.003, 0.22, 0.16),
+        (2.000, 0.32, 0.09),
+        (3.000, 0.12, 0.05),
+    )
+    notes: tuple[tuple[float, float, float], ...] = (
+        (0.00, _E6, 0.85),
+        (0.055, _GS6, 0.85),
+        (0.11, _B6, 0.90),
+        (0.165, _E7, 0.72),
+    )
+    for idx, (t_hit, freq, amp) in enumerate(notes):
+        _add_noise_burst(buf, rate, t_hit, 0.007, 0.16, 3800.0, 2.0, 0.002, seed=750 + idx)
+        _add_partials(buf, rate, t_hit, freq, amp, parts, attack_ms=1.4)
+    _add_early_reflections(buf, rate, _STUDIO_TAPS)
+    return _master(buf, rate, target_peak=0.78, fade_out_ms=18.0)
+
+
+def _render_sfx_10_hit(rate: int) -> list[int]:
+    """Target hit / Blocks line clear: impact thud + rising harmonic chime."""
+    buf = [0.0] * int(0.23 * rate)
+    parts: tuple[PartialSpec, ...] = ((1.0, 1.0, 0.09), (2.0, 0.28, 0.045))
+    _add_noise_burst(buf, rate, 0.00, 0.015, 0.42, 1300.0, 1.4, 0.005, seed=760)
+    _add_partials(buf, rate, 0.00, _A5, 0.82, parts, attack_ms=1.4)
+    _add_partials(buf, rate, 0.065, _E6, 0.90, parts, attack_ms=1.6)
+    return _master(buf, rate, target_peak=0.76, fade_out_ms=12.0)
+
+
+def _render_sfx_11_tap(rate: int) -> list[int]:
+    """Ultra-tight 55 ms tactile wood/rubber micro-click (DAS-friendly)."""
+    buf = [0.0] * int(0.055 * rate)
+    _add_noise_burst(buf, rate, 0.00, 0.006, 0.35, 2100.0, 2.0, 0.0018, seed=770)
+    _add_pitch_sweep(
+        buf, rate, 0.00, 0.042, 740.0, 520.0, 0.85,
+        ((1.0, 1.0), (2.1, 0.24)), attack_ms=0.8, tau_s=0.014,
+    )
+    return _master(buf, rate, target_peak=0.70, fade_in_ms=0.8, fade_out_ms=8.0)
+
+
+def _render_sfx_12_brick(rate: int) -> list[int]:
+    """Snappy crystalline pop + ceramic sparkle burst for brick destroy."""
+    buf = [0.0] * int(0.14 * rate)
+    _add_pitch_sweep(
+        buf, rate, 0.00, 0.075, 920.0, 1480.0, 0.80,
+        ((1.0, 1.0), (2.0, 0.32)), attack_ms=1.0, tau_s=0.028,
+    )
+    _add_noise_burst(buf, rate, 0.004, 0.08, 0.48, 4200.0, 1.4, 0.022, seed=780)
+    _add_modal(buf, rate, 0.012, 2350.0, 0.30, 0.038, attack_ms=1.0)
+    return _master(buf, rate, target_peak=0.76, fade_out_ms=12.0)
+
+
+def _render_sfx_13_armor(rate: int) -> list[int]:
+    """Firm damped metallic/wood 'thock' for armor hit, piece lock, disc land."""
+    buf = [0.0] * int(0.12 * rate)
+    _add_pitch_sweep(
+        buf, rate, 0.00, 0.085, 520.0, 320.0, 0.85,
+        ((1.0, 1.0), (1.58, 0.35), (2.6, 0.18)), attack_ms=1.0, tau_s=0.030,
+    )
+    _add_noise_burst(buf, rate, 0.00, 0.014, 0.42, 3200.0, 2.0, 0.004, seed=790)
+    return _master(buf, rate, target_peak=0.74, fade_out_ms=10.0)
+
+
+def _render_sfx_14_lose(rate: int) -> list[int]:
+    """Smooth descending muted-marimba minor resolution (G5 -> Eb5 -> C5)."""
+    buf = [0.0] * int(0.52 * rate)
+    parts: tuple[PartialSpec, ...] = ((1.0, 1.0, 0.16), (2.0, 0.22, 0.08))
+    _add_partials(buf, rate, 0.00, _G5, 0.78, parts, attack_ms=2.5)
+    _add_partials(buf, rate, 0.13, _EB5, 0.74, parts, attack_ms=2.5)
+    _add_pitch_sweep(
+        buf, rate, 0.26, 0.24, _C5, _C5 * 0.96, 0.80,
+        ((1.0, 1.0), (2.0, 0.20)), attack_ms=3.0, tau_s=0.14,
+    )
+    _add_early_reflections(buf, rate, _STUDIO_TAPS)
+    return _master(buf, rate, target_peak=0.74, fade_out_ms=22.0)
+
+
+SOUNDS: dict[str, Callable[[int], list[int]]] = {
+    "doorbell": _render_doorbell,
+    "timer": _render_timer,
+    "alarm": _render_alarm,
+    "find_my": _render_find_my,
+    "notify": _render_notify,
+    "notify_urgent": _render_notify_urgent,
+    "sfx_1": lambda r: _render_pickup(r, _C6, 701),
+    "sfx_2": lambda r: _render_pickup(r, _D6, 702),
+    "sfx_3": lambda r: _render_pickup(r, _E6, 703),
+    "sfx_4": lambda r: _render_pickup(r, _G6, 704),
+    "sfx_5": _render_sfx_5_win,
+    "sfx_6": _render_sfx_6_sink,
+    "sfx_7": _render_sfx_7_peg,
+    "sfx_8": _render_sfx_8_bow,
+    "sfx_9": _render_sfx_9_bullseye,
+    "sfx_10": _render_sfx_10_hit,
+    "sfx_11": _render_sfx_11_tap,
+    "sfx_12": _render_sfx_12_brick,
+    "sfx_13": _render_sfx_13_armor,
+    "sfx_14": _render_sfx_14_lose,
+}
 
 
 # ==============================================================================
@@ -283,13 +788,10 @@ def _best_partition_plan(part: list[int], max_rice: int, param_bits: int) -> tup
     best_esc = True
     best_param = max_bits
 
-    # Rice bit cost is unimodal in k; check a small window around the geometric-mean estimate.
     mean_u = total_u // n
     k_est = max(0, min(max_rice, mean_u.bit_length() - 1 if mean_u else 0))
     max_u = max(unsigned)
-    lo_k = max(0, k_est - 2)
-    hi_k = min(max_rice, k_est + 2)
-    for k in range(lo_k, hi_k + 1):
+    for k in range(max(0, k_est - 2), min(max_rice, k_est + 2) + 1):
         if (max_u >> k) > 2048:
             continue
         cost = param_bits + (k + 1) * n + sum(u >> k for u in unsigned)
@@ -366,47 +868,45 @@ def _write_residuals(
                 bw.write_uint(u, param)
 
 
-def _solve_linear(mat: list[list[float]], rhs: list[float]) -> list[float] | None:
-    """Solve a small dense linear system with partial pivoting (returns None if singular)."""
-    n = len(rhs)
-    aug = [row[:] + [rhs[i]] for i, row in enumerate(mat)]
-    for col in range(n):
-        pivot = max(range(col, n), key=lambda r: abs(aug[r][col]))
-        if abs(aug[pivot][col]) <= 1e-9:
-            return None
-        aug[col], aug[pivot] = aug[pivot], aug[col]
-        diag = aug[col][col]
-        for r in range(col + 1, n):
-            factor = aug[r][col] / diag
-            for c in range(col + 1, n + 1):
-                aug[r][c] -= factor * aug[col][c]
-    sol = [0.0] * n
-    for i in range(n - 1, -1, -1):
-        sol[i] = (aug[i][n] - sum(aug[i][j] * sol[j] for j in range(i + 1, n))) / aug[i][i]
-    return sol
+def _hann_window(n: int) -> list[float]:
+    win = _HANN_CACHE.get(n)
+    if win is None:
+        denom = max(1, n - 1)
+        win = [0.5 - 0.5 * math.cos(2.0 * math.pi * i / denom) for i in range(n)]
+        _HANN_CACHE[n] = win
+    return win
 
 
-def _covariance_lpc(samples: list[int], order: int) -> list[float] | None:
-    """Exact least-squares covariance LPC (recovers [2*cos(w), -1] on pure sine waves)."""
+def _levinson_durbin_lpc(samples: list[int], max_order: int) -> dict[int, list[float]]:
+    """Compute stable autocorrelation LPC coefficients for all orders in _LPC_ORDERS in one pass."""
     n = len(samples)
-    if n <= order + 1:
-        return None
-    mat = [[0.0] * order for _ in range(order)]
-    rhs = [0.0] * order
-    for r in range(order):
-        rhs[r] = float(sum(samples[i - 1 - r] * samples[i] for i in range(order, n)))
-        for c in range(r, order):
-            val = float(sum(samples[i - 1 - r] * samples[i - 1 - c] for i in range(order, n)))
-            mat[r][c] = val
-            mat[c][r] = val
-    diag_scale = max((mat[i][i] for i in range(order)), default=0.0)
-    if diag_scale <= 0.0:
-        return None
-    # Tiny ridge prevents singularity on rank-deficient blocks (e.g., pure sine at order 4).
-    ridge = diag_scale * 1e-11
-    for i in range(order):
-        mat[i][i] += ridge
-    return _solve_linear(mat, rhs)
+    if n <= 3:
+        return {}
+    limit = min(max_order, n - 2)
+    win = _hann_window(n)
+    w = list(map(operator.mul, samples, win))
+    r0 = sum(map(operator.mul, w, w))
+    if r0 <= 1e-9:
+        return {}
+    ac = [r0 * (1.0 + 1e-10)] + [sum(map(operator.mul, w[lag:], w)) for lag in range(1, limit + 1)]
+
+    a: list[float] = []
+    err = ac[0]
+    out: dict[int, list[float]] = {}
+    for m in range(1, limit + 1):
+        acc = ac[m]
+        for j in range(m - 1):
+            acc -= a[j] * ac[m - 1 - j]
+        k = acc / err
+        if abs(k) >= 0.999999:
+            break
+        a = [a[j] - k * a[m - 2 - j] for j in range(m - 1)] + [k]
+        err *= 1.0 - k * k
+        if m in _LPC_ORDERS:
+            out[m] = a[:]
+        if err <= 1e-12 * ac[0]:
+            break
+    return out
 
 
 def _quantize_lpc(coeffs: list[float], precision: int = _LPC_PRECISION) -> tuple[list[int], int] | None:
@@ -419,7 +919,7 @@ def _quantize_lpc(coeffs: list[float], precision: int = _LPC_PRECISION) -> tuple
     while shift >= 0:
         scale = 1 << shift
         q = [round(c * scale) for c in coeffs]
-        # Keep sum(|q|) <= 65535 so microFLAC stays on its fast 32-bit Xtensa LPC path.
+        # Keep sum(|q|) <= 65535 so microFLAC stays on its fast 32-bit Xtensa/RISC-V LPC path.
         if all(lo <= v <= hi for v in q) and sum(abs(v) for v in q) <= 65535:
             return q, shift
         shift -= 1
@@ -428,13 +928,25 @@ def _quantize_lpc(coeffs: list[float], precision: int = _LPC_PRECISION) -> tuple
 
 def _lpc_residuals(samples: list[int], qcoefs: list[int], shift: int) -> list[int]:
     order = len(qcoefs)
+    n = len(samples)
     if order == 2:
         c0, c1 = qcoefs
-        return [samples[i] - ((c0 * samples[i - 1] + c1 * samples[i - 2]) >> shift) for i in range(2, len(samples))]
-    return [
-        samples[i] - (sum(qcoefs[k] * samples[i - 1 - k] for k in range(order)) >> shift)
-        for i in range(order, len(samples))
-    ]
+        return [samples[i] - ((c0 * samples[i - 1] + c1 * samples[i - 2]) >> shift) for i in range(2, n)]
+    if order == 4:
+        c0, c1, c2, c3 = qcoefs
+        return [
+            samples[i]
+            - ((c0 * samples[i - 1] + c1 * samples[i - 2] + c2 * samples[i - 3] + c3 * samples[i - 4]) >> shift)
+            for i in range(4, n)
+        ]
+    # General order: accumulate via C-speed map(mul, ...) on shifted slices
+    acc = [0] * (n - order)
+    for k, c in enumerate(qcoefs):
+        if c == 0:
+            continue
+        sl = samples[order - 1 - k : n - 1 - k]
+        acc = [a + c * s for a, s in zip(acc, sl, strict=True)]
+    return [samples[order + idx] - (pred >> shift) for idx, pred in enumerate(acc)]
 
 
 def _encode_subframe(samples: list[int]) -> bytes:
@@ -465,10 +977,7 @@ def _encode_subframe(samples: list[int]) -> bytes:
             best_bits = total
             best = ("fixed", order, res, method, p_order, plans)
 
-    for order in _LPC_ORDERS:
-        coeffs = _covariance_lpc(samples, order)
-        if coeffs is None:
-            continue
+    for order, coeffs in _levinson_durbin_lpc(samples, _MAX_LPC_ORDER).items():
         quant = _quantize_lpc(coeffs)
         if quant is None:
             continue
@@ -529,7 +1038,6 @@ def to_flac(samples: list[int], rate: int, block_size: int = FLAC_BLOCK_SIZE) ->
     min_frame = min(len(f) for f in frames)
     max_frame = max(len(f) for f in frames)
     pcm_md5 = hashlib.md5(struct.pack(f"<{len(samples)}h", *samples)).digest()
-    # STREAMINFO (34B): min/max bs (16b x2), min/max fs (24b x2), sr(20b)|ch-1(3b)|bps-1(5b)|total(36b), md5(16B)
     packed = ((rate & 0xFFFFF) << 44) | (0 << 41) | (15 << 36) | (len(samples) & 0xFFFFFFFFF)
     streaminfo = (
         struct.pack(">HH", effective_bs, effective_bs)
@@ -612,12 +1120,10 @@ def _decode_frame_header(data: bytes, pos: int) -> tuple[int, int, int, int]:
     if lead < 0x80:
         pos += 1
     else:
-        n_bytes = 0
         m = lead
         while m & 0x80:
-            n_bytes += 1
+            pos += 1
             m = (m << 1) & 0xFF
-        pos += n_bytes
 
     if bs_code == 6:
         block_size, pos = data[pos] + 1, pos + 1
@@ -728,34 +1234,71 @@ def decode_flac(data: bytes) -> tuple[int, list[int]]:
     return sr, samples
 
 
+def _write_wav(path: Path, samples: list[int], rate: int) -> None:
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+
+
+def _check_unexpected_files(root: Path, out_dir: Path, expected_names: set[str], stale: list[str]) -> None:
+    for child in sorted(out_dir.iterdir()):
+        if child.is_file() and child.name not in expected_names:
+            stale.append(f"unexpected sound file: {child.relative_to(root.parent)}")
+
+
+def _render_rate(
+    rate: int, root: Path, check: bool, wav_dir: Path | None
+) -> tuple[int, list[str], list[str]]:
+    out_dir = root / str(rate)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if wav_dir is not None:
+        wav_dir.mkdir(parents=True, exist_ok=True)
+    stale: list[str] = []
+    report_lines: list[str] = []
+    total_bytes = 0
+    for sound_id, renderer in SOUNDS.items():
+        pcm = renderer(rate)
+        data = to_flac(pcm, rate)
+        dec_rate, dec_pcm = decode_flac(data)
+        if dec_rate != rate or dec_pcm != pcm:
+            raise RuntimeError(f"FLAC roundtrip mismatch for {sound_id}@{rate}")
+        total_bytes += len(data)
+        report_lines.append(f"  {sound_id:14s}  {len(pcm) / rate:5.2f}s  {len(data) / 1024:6.1f} KB")
+        path = out_dir / f"{sound_id}.flac"
+        if check:
+            if not path.exists() or path.read_bytes() != data:
+                stale.append(str(path.relative_to(root.parent)))
+        else:
+            path.write_bytes(data)
+        if wav_dir is not None and not check:
+            _write_wav(wav_dir / f"{sound_id}.wav", pcm, rate)
+    if check:
+        _check_unexpected_files(root, out_dir, {f"{s}.flac" for s in SOUNDS}, stale)
+    if total_bytes > MAX_TOTAL_FLAC_BYTES:
+        raise RuntimeError(
+            f"sounds/{rate} total {total_bytes / 1024:.1f} KB exceeds S3 PSRAM cap "
+            f"({MAX_TOTAL_FLAC_BYTES / 1024:.0f} KB)"
+        )
+    return total_bytes, stale, report_lines
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="verify committed files match a fresh render")
+    parser.add_argument("--export-wav", type=Path, default=None, help="optional output directory for WAV previews")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent / "sounds"
     stale: list[str] = []
-    total = {rate: 0 for rate in RATES}
-    expected_names = {f"{sound_id}.flac" for sound_id in SOUNDS}
+    total: dict[int, int] = {}
     for rate in RATES:
-        out_dir = root / str(rate)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for sound_id, rtttl in SOUNDS.items():
-            pcm = render(rtttl, rate)
-            data = to_flac(pcm, rate)
-            dec_rate, dec_pcm = decode_flac(data)
-            if dec_rate != rate or dec_pcm != pcm:
-                raise RuntimeError(f"FLAC roundtrip mismatch for {sound_id}@{rate}")
-            total[rate] += len(data)
-            path = out_dir / f"{sound_id}.flac"
-            if args.check:
-                if not path.exists() or path.read_bytes() != data:
-                    stale.append(str(path.relative_to(root.parent)))
-            else:
-                path.write_bytes(data)
-        if args.check:
-            for child in sorted(out_dir.iterdir()):
-                if child.is_file() and child.name not in expected_names:
-                    stale.append(f"unexpected sound file: {child.relative_to(root.parent)}")
+        size, rate_stale, lines = _render_rate(rate, root, args.check, args.export_wav)
+        total[rate] = size
+        stale.extend(rate_stale)
+        if not args.check:
+            print(f"sounds/{rate}: {len(SOUNDS)} FLAC files, {size / 1024:.1f} KB total")
+            print("\n".join(lines))
     if args.check:
         expected_dirs = {str(r) for r in RATES}
         for child in sorted(root.iterdir()):
@@ -765,9 +1308,6 @@ def main() -> int:
             print("Stale sounds (run python tools/gen_sounds.py):\n  " + "\n  ".join(stale))
             return 1
         print(f"sounds up to date ({len(SOUNDS)} FLAC per rate, {sum(total.values()) / 1024:.1f} KB total)")
-        return 0
-    for rate, size in total.items():
-        print(f"sounds/{rate}: {len(SOUNDS)} FLAC files, {size / 1024:.1f} KB")
     return 0
 
 

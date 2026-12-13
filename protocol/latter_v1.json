@@ -227,7 +227,7 @@
           "name": "alert_chime",
           "cpp_enum": "ALERT_CHIME",
           "type": "bool",
-          "description": "1 = play the alert chime (embedded WAV: sfx 9 for warning/critical, otherwise sfx 6), else 0"
+          "description": "1 = play the embedded FLAC alert chime (doorbell chime when a camera is attached, urgent chime for warning/critical, otherwise normal chime), else 0"
         },
         {
           "index": 30,
@@ -1503,7 +1503,7 @@
       }
     },
     "latter_show_notification": {
-      "description": "Wake display, show an on-screen alert banner (priority normal|warning|critical, duration 3-60 s, default 10), optionally play the embedded WAV chime and show a camera snapshot or live doorbell video; alert_id > 0 deduplicates repeats",
+      "description": "Wake display, show an on-screen alert banner (priority normal|warning|critical, duration 3-60 s, default 10), optionally play the embedded FLAC chime and show a camera snapshot or live doorbell video; alert_id > 0 deduplicates repeats",
       "variables": {
         "title": "string",
         "message": "string",

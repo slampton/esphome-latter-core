@@ -15,8 +15,22 @@
 
 namespace latter_core {
 
+enum class AlertChimeId : uint8_t {
+  None = 0,
+  Notify = 1,
+  NotifyUrgent = 2,
+  Doorbell = 3,
+};
+
+inline constexpr AlertChimeId resolve_alert_chime(bool is_doorbell, std::string_view priority) noexcept {
+  if (is_doorbell) return AlertChimeId::Doorbell;
+  if (priority == "critical" || priority == "warning") return AlertChimeId::NotifyUrgent;
+  return AlertChimeId::Notify;
+}
+
 struct AlertBannerState {
   bool active = false;
+  bool chime_active = false;
   std::string title = "";
   std::string message = "";
   std::string priority = "normal";

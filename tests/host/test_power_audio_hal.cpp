@@ -1014,6 +1014,9 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(count_substr(va_yaml, "apply_ducking") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "screen_is_off_standby() =") == 0U);
   LATTER_CHECK(count_substr(disp_pipe_yaml, "sync_wake_word") == 0U);
+  LATTER_CHECK(audio_scr_yaml.find("- id: play_alert_chime") != std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("audio-file://sound_doorbell") != std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("audio-file://sound_timer") != std::string::npos);
   LATTER_CHECK(audio_scr_yaml.find("- id: start_dictation") != std::string::npos);
   LATTER_CHECK(audio_scr_yaml.find("- id: start_calendar_dictation") == std::string::npos);
   LATTER_CHECK(audio_scr_yaml.find("- id: start_broadcast_dictation") == std::string::npos);
@@ -2369,6 +2372,20 @@ void test_compiled_camera_and_power_supervisors() {
     LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked && d.duck_duration_ms == 50U);
     rs_hw.alarms.ringing = false;
     rs_hw.voice.active = false;
+
+    // 5a. Alert chimes duck media + set volume_mode_hint=2 (alert_volume); game SFX stay on media_volume without ducking
+    d = resolve_audio_hw_state(25020U, hw, kHwHintForceSpeaker | kHwHintAlertChimeVol);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked &&
+                 d.duck_duration_ms == 50U && d.volume_mode_hint == 2);
+    rs_hw.alert.chime_active = true;
+    d = resolve_audio_hw_state(25030U, hw);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked &&
+                 d.duck_duration_ms == 50U && d.volume_mode_hint == 2);
+    rs_hw.alert.chime_active = false;
+    rs_hw.nav.active_game = 1;
+    d = resolve_audio_hw_state(25040U, hw, kHwHintForceSpeaker);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && !d.media_ducked && d.volume_mode_hint == 0);
+    rs_hw.nav.active_game = 0;
 
     // 5b. Idle I2S MCLK gate protection: active physical_speaker DMA tail or buffered audio holds
     // codecs awake, and Audio1sSupervisorController::step_1s triggers re-sync on DMA stop edge.

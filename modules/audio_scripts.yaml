@@ -124,6 +124,7 @@ esphome:
             au.preempt_va_for_alert = +[]() { id(preempt_va_for_alert).execute(); };
             au.play_alarm_sound = +[]() { id(play_alarm_sound).execute(); };
             au.stop_alarm_sound = +[]() { id(stop_alarm_sound).execute(); };
+            au.play_alert_chime = +[](int chime_id) { id(play_alert_chime).execute(chime_id); };
             au.play_game_sfx = +[](int sfx_id) { id(play_game_sfx).execute(sfx_id); };
             au.resume_music_after_va = +[]() { id(resume_music_after_va).execute(); };
             au.media_idle_finish = +[]() { id(media_idle_finish).execute(); };
@@ -188,9 +189,7 @@ script:
           in.alert_volume_pct = static_cast<float>(latter_core::persisted_prefs().alert_volume);
           in.find_my_active = rs.alarms.find_my_active;
           in.alarm_or_timer_ringing = rs.alarms.ringing || rs.timers.ringing;
-          in.sfx_active = (mode_hint == 2) ||
-                          (id(latter_sound_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) ||
-                          id(sound_mixing_input).is_running();
+          in.alert_chime_active = (mode_hint == 2) || rs.alert.chime_active;
           in.voice_output_active = (mode_hint == 1) ||
                                    (!media_draining_for_unsolicited_ann &&
                                     (rs.voice.tts_received || mp_announcing ||
@@ -454,6 +453,8 @@ script:
     then:
       - script.execute: preempt_va_for_alert
       - script.stop: stop_alarm_sound
+      - lambda: 'latter_core::runtime_state().alert.chime_active = false;'
+      - script.stop: play_alert_chime
       - if:
           condition:
             media_player.is_playing: latter_media_player
@@ -480,9 +481,10 @@ script:
                   - media_player.play_media:
                       id: latter_sound_player
                       media_url: !lambda |-
-                        return std::string(latter_core::runtime_state().alarms.find_my_active
-                                               ? "audio-file://sound_find_my"
-                                               : "audio-file://sound_alarm");
+                        const auto &rs = latter_core::runtime_state();
+                        if (rs.alarms.find_my_active) return std::string("audio-file://sound_find_my");
+                        if (rs.alarms.ringing) return std::string("audio-file://sound_alarm");
+                        return std::string("audio-file://sound_timer");
             - wait_until:
                 condition:
                   media_player.is_playing: latter_sound_player
@@ -494,38 +496,97 @@ script:
                 timeout: 8s
             - delay: 800ms
 
+  - id: play_alert_chime
+    mode: restart
+    parameters:
+      chime_id: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              const auto &rs = latter_core::runtime_state();
+              return !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active;
+          then:
+            - lambda: |-
+                latter_core::runtime_state().alert.chime_active = true;
+                latter_core::audio_arbitrator().cancel_media_idle_debounce();
+            - if:
+                condition:
+                  media_player.is_playing: latter_media_player
+                then:
+                  - lambda: |-
+                      latter_core::audio_arbitrator().set_dma_drain_mute(true);
+                      id(sync_audio_hw_state).execute(
+                          latter_core::kHwHintForceSpeaker | latter_core::kHwHintAlertChimeVol);
+                  # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed.
+                  - delay: 300ms
+                  - lambda: 'latter_core::audio_arbitrator().set_dma_drain_mute(false);'
+            - lambda: |-
+                id(sync_audio_hw_state).execute(
+                    latter_core::kHwHintForceSpeaker | latter_core::kHwHintAlertChimeVol);
+            - script.wait: sync_audio_hw_state
+            - media_player.play_media:
+                id: latter_sound_player
+                media_url: !lambda |-
+                  switch (static_cast<latter_core::AlertChimeId>(chime_id)) {
+                    case latter_core::AlertChimeId::Doorbell:
+                      return std::string("audio-file://sound_doorbell");
+                    case latter_core::AlertChimeId::NotifyUrgent:
+                      return std::string("audio-file://sound_notify_urgent");
+                    case latter_core::AlertChimeId::Notify:
+                    default:
+                      return std::string("audio-file://sound_notify");
+                  }
+            - wait_until:
+                condition:
+                  lambda: 'return id(sound_mixing_input).is_running();'
+                timeout: 300ms
+            - wait_until:
+                condition:
+                  lambda: 'return !id(sound_mixing_input).is_running();'
+                timeout: 5s
+            - if:
+                condition:
+                  media_player.is_playing: latter_media_player
+                then:
+                  # Let final 250 ms chime DMA tail finish at alert volume before lowering DAC and un-ducking music.
+                  - delay: 260ms
+            - lambda: |-
+                latter_core::runtime_state().alert.chime_active = false;
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
+                if (latter_core::runtime_state().nav.active_game == 0) {
+                  latter_core::audio_arbitrator().arm_media_idle_debounce(millis());
+                }
+
   - id: play_game_sfx
     mode: restart
     parameters:
       sfx_id: int
     then:
-      - lambda: |-
-          latter_core::audio_arbitrator().cancel_media_idle_debounce();
-          id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker | latter_core::kHwHintSfxVol);
-      - script.wait: sync_audio_hw_state
-      - media_player.play_media:
-          id: latter_sound_player
-          media_url: !lambda |-
-            const int n = (sfx_id >= 1 && sfx_id <= 14) ? sfx_id : 1;
-            return "audio-file://sound_sfx_" + std::to_string(n);
       - if:
           condition:
-            media_player.is_playing: latter_media_player
+            lambda: |-
+              const auto &rs = latter_core::runtime_state();
+              return !rs.alarms.ringing && !rs.timers.ringing &&
+                     !rs.alarms.find_my_active && !rs.alert.chime_active;
           then:
-            - wait_until:
+            - lambda: 'latter_core::audio_arbitrator().cancel_media_idle_debounce();'
+            - if:
                 condition:
-                  lambda: 'return id(sound_mixing_input).is_running();'
-                timeout: 250ms
-            - wait_until:
+                  lambda: 'return !id(physical_speaker).is_running() || !id(speaker_enable).state;'
+                then:
+                  - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);'
+                  - script.wait: sync_audio_hw_state
+            - media_player.play_media:
+                id: latter_sound_player
+                media_url: !lambda |-
+                  const int n = (sfx_id >= 1 && sfx_id <= 14) ? sfx_id : 1;
+                  return "audio-file://sound_sfx_" + std::to_string(n);
+            - if:
                 condition:
-                  lambda: 'return !id(sound_mixing_input).is_running();'
-                timeout: 4s
-            - lambda: 'id(sync_output_volume).execute(0);'
-      - if:
-          condition:
-            lambda: 'return latter_core::runtime_state().nav.active_game == 0;'
-          then:
-            - lambda: 'latter_core::audio_arbitrator().arm_media_idle_debounce(millis());'
+                  lambda: 'return latter_core::runtime_state().nav.active_game == 0;'
+                then:
+                  - lambda: 'latter_core::audio_arbitrator().arm_media_idle_debounce(millis());'
 
   - id: stop_alarm_sound
     mode: restart
@@ -538,6 +599,8 @@ script:
                 latter_core::audio_arbitrator().set_dma_drain_mute(true);
                 id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
       - media_player.stop: latter_sound_player
+      - lambda: 'latter_core::runtime_state().alert.chime_active = false;'
+      - script.stop: play_alert_chime
       - script.stop: play_alarm_sound
       - lambda: |-
           latter_core::finish_alarm_sound_state(

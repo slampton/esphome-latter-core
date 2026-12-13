@@ -287,9 +287,37 @@ void test_proto_domain_reducer_and_timer_alarm() {
   rt.music.loaded_wallpaper_url = "/api/latter/wp.jpg";
   eff = proto_domain_reducer().reduce("area_context", rctx);
   LATTER_CHECK(eff.alert_triggered);
-  LATTER_CHECK(eff.alert_sfx_id == 9);
+  LATTER_CHECK(eff.alert_chime == AlertChimeId::NotifyUrgent);
   LATTER_CHECK(rt.alert.is_critical());
   LATTER_CHECK(eff.stop_wallpaper_fetch && eff.release_wallpaper_art);
+
+  // Dedicated semantic alert chimes: Doorbell > NotifyUrgent > Notify
+  LATTER_CHECK(resolve_alert_chime(true, "critical") == AlertChimeId::Doorbell);
+  LATTER_CHECK(resolve_alert_chime(true, "normal") == AlertChimeId::Doorbell);
+  LATTER_CHECK(resolve_alert_chime(false, "critical") == AlertChimeId::NotifyUrgent);
+  LATTER_CHECK(resolve_alert_chime(false, "warning") == AlertChimeId::NotifyUrgent);
+  LATTER_CHECK(resolve_alert_chime(false, "normal") == AlertChimeId::Notify);
+
+  ac.alert_id = 2;
+  ac.alert_title = "Front Door";
+  ac.alert_message = "Someone rang the doorbell";
+  ac.alert_priority = "critical";
+  ac.alert_chime = true;
+  ac.alert_camera_entity = "camera.front_door";
+  eff = proto_domain_reducer().reduce("area_context", rctx);
+  LATTER_CHECK(eff.alert_triggered);
+  LATTER_CHECK(eff.alert_chime == AlertChimeId::Doorbell);
+
+  ac.alert_id = 3;
+  ac.alert_title = "Laundry Done";
+  ac.alert_message = "Washer finished";
+  ac.alert_priority = "normal";
+  ac.alert_chime = true;
+  ac.alert_camera_entity.clear();
+  ac.alert_camera_url.clear();
+  eff = proto_domain_reducer().reduce("area_context", rctx);
+  LATTER_CHECK(eff.alert_triggered);
+  LATTER_CHECK(eff.alert_chime == AlertChimeId::Notify);
 
   rt.nav.gui_page = 2;
   auto &ms = media_state();
@@ -482,16 +510,18 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     LATTER_CHECK(voice_output_volume(0.58f) > media_dac_volume(0.58f) + 0.09f);
     LATTER_CHECK(std::fabs(voice_output_volume(1.00f) - 1.00f) < 0.0001f);
 
-    // Single canonical output DAC volume priority: Find My > Alarm/Timer/SFX > Voice > Media
+    // Single canonical output DAC volume priority:
+    //   Find My (0.90) > Alarm/Timer/AlertChime (alert_volume floor) > Voice (+12 dB) > Media/GameSFX
     AudioOutputVolumeInputs v_in{};
     v_in.media_volume = 0.58f;
     v_in.alert_volume_pct = 80.0f;
+    // Game SFX (alert_chime_active=false, alarm_or_timer_ringing=false) follows media_volume.
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - media_dac_volume(0.58f)) < 0.0001f);
     v_in.voice_output_active = true;
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - voice_output_volume(0.58f)) < 0.0001f);
-    v_in.sfx_active = true;
+    v_in.alert_chime_active = true;
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f, 0.58f)) < 0.0001f);
-    v_in.sfx_active = false;
+    v_in.alert_chime_active = false;
     v_in.alarm_or_timer_ringing = true;
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f, 0.58f)) < 0.0001f);
     v_in.find_my_active = true;

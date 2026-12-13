@@ -72,7 +72,7 @@ Active Area state, climate/security/cover summaries, camera/intercom directories
 | `26` | `alert_message` | `AreaCtxField::ALERT_MESSAGE` | `string` | Alert banner message body |
 | `27` | `alert_priority` | `AreaCtxField::ALERT_PRIORITY` | `string` | Alert priority level (normal|warning|critical) |
 | `28` | `alert_duration` | `AreaCtxField::ALERT_DURATION` | `u16` | Alert display duration in seconds |
-| `29` | `alert_chime` | `AreaCtxField::ALERT_CHIME` | `bool` | 1 = play the alert chime (embedded WAV: sfx 9 for warning/critical, otherwise sfx 6), else 0 |
+| `29` | `alert_chime` | `AreaCtxField::ALERT_CHIME` | `bool` | 1 = play the embedded FLAC alert chime (doorbell chime when a camera is attached, urgent chime for warning/critical, otherwise normal chime), else 0 |
 | `30` | `alert_camera_url` | `AreaCtxField::ALERT_CAMERA_URL` | `url` | Signed HTTP URL for alert camera snapshot |
 | `31` | `activity_card` | `AreaCtxField::ACTIVITY_CARD` | `bool` | 1 = show the Home Activity Card, 0 = hide it (also sent when every source is off); empty until set: the device uses defaults.activity_card |
 | `32` | `activity_sources` | `AreaCtxField::ACTIVITY_SOURCES` | `csv` | Activity Card sources that are on, in this order: calendar, music_queue, stopwatch, alarms, timers (unknown keys are ignored); empty until set: the device uses defaults.activity_sources |
@@ -295,7 +295,7 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `latter_set_slots` | `is_area_slots: bool`, `req_id: int`, `push_seq: int`, `area_id: string`, `mode: string`, `page: int`, `total_pages: int`, `slots: string` | Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current[\x1fcolor_hex\x1fkelvin]] records; light color_hex is uppercase #RRGGBB and kelvin is integer color_temp_kelvin when active) |
 | `latter_set_music_lyrics` | `req_id: int`, `push_seq: int`, `chunk_index: int`, `chunk_count: int`, `track_key: string`, `synced: bool`, `lines: string` | Push full-track LRC timestamp-synced or plain lyrics (up to 128 lines across multi-chunk frames; lines is 0x1E-joined '<t_ms>\x1f<text>' records where t_ms >= 0 for synced LRC lines and -1 for plain unsynced lines) |
 | `latter_set_calendar_view` | `req_id: int`, `push_seq: int`, `chunk_index: int`, `chunk_count: int`, `window_start: string`, `window_end: string`, `events: string` | Push chunked windowed calendar events (up to 128 events across multi-chunk frames) to the device |
-| `latter_show_notification` | `title: string`, `message: string`, `priority: string`, `duration: int`, `chime: bool`, `camera_url: string`, `camera_entity: string`, `alert_id: int` | Wake display, show an on-screen alert banner (priority normal|warning|critical, duration 3-60 s, default 10), optionally play the embedded WAV chime and show a camera snapshot or live doorbell video; alert_id > 0 deduplicates repeats |
+| `latter_show_notification` | `title: string`, `message: string`, `priority: string`, `duration: int`, `chime: bool`, `camera_url: string`, `camera_entity: string`, `alert_id: int` | Wake display, show an on-screen alert banner (priority normal|warning|critical, duration 3-60 s, default 10), optionally play the embedded FLAC chime and show a camera snapshot or live doorbell video; alert_id > 0 deduplicates repeats |
 
 ## 4. Firmware RPC Outbox Methods (`latter_rpc_outbox`)
 

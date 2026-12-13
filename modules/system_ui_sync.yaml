@@ -49,8 +49,8 @@ script:
             au.preempt_va_for_alert_now();
             latter_core::note_wake_reason(latter_core::WakeReason::NOTIFY);
             id(wake_to_active_state).execute();
-            if (eff.alert_sfx_id > 0) {
-              au.play_sfx(eff.alert_sfx_id);
+            if (eff.alert_chime != latter_core::AlertChimeId::None) {
+              au.play_chime(eff.alert_chime);
             }
           }
           if (latter_core::runtime_state().alert.active &&

@@ -358,8 +358,7 @@ api:
                 prefs.do_not_disturb, static_cast<int>(rs.alert.priority_level), is_doorbell,
                 prefs.dnd_allow_critical);
             if (chime && !bt_suppress && !dnd_chime_suppress && !rs.voice.active && !rs.voice.tts_received) {
-              int sfx = (rs.alert.priority == "critical" || rs.alert.priority == "warning") ? 9 : 6;
-              rs.audio.play_sfx(sfx);
+              rs.audio.play_chime(latter_core::resolve_alert_chime(is_doorbell, rs.alert.priority));
             }
             if (latter_core::is_p4_live_doorbell_popup_enabled(
                     latter_core::persisted_prefs(), latter_core::area_ctx_state(), rs.alert)) {

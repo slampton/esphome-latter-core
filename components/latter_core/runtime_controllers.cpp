@@ -437,8 +437,7 @@ void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, Pro
             prefs.do_not_disturb, static_cast<int>(r.alert.priority_level), is_doorbell,
             prefs.dnd_allow_critical);
         if (st.alert_chime && !chime_suppressed && !r.voice.active && !r.voice.tts_received) {
-          eff.alert_sfx_id =
-              (r.alert.priority == "critical" || r.alert.priority == "warning") ? 9 : 6;
+          eff.alert_chime = resolve_alert_chime(is_doorbell, r.alert.priority);
         }
       }
       if (r.alert.active && is_p4_live_doorbell_popup_enabled(prefs, st, r.alert)) {

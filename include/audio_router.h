@@ -184,15 +184,15 @@ struct AudioOutputVolumeInputs {
   float alert_volume_pct{80.0f};
   bool find_my_active{false};
   bool alarm_or_timer_ringing{false};
-  bool sfx_active{false};
+  bool alert_chime_active{false};
   bool voice_output_active{false};
 };
 
 // Single canonical hardware DAC output-volume resolver:
-//   Find My (0.90) > Alarm/Timer/SFX (alert_volume floor) > Voice/Announcement (+12 dB) > Media.
+//   Find My (0.90) > Alarm/Timer/AlertChime (alert_volume floor) > Voice/Announcement (+12 dB) > Media/GameSFX.
 inline float resolve_output_dac_volume(const AudioOutputVolumeInputs &in) noexcept {
   if (in.find_my_active) return kFindMyDacVolume;
-  if (in.alarm_or_timer_ringing || in.sfx_active) {
+  if (in.alarm_or_timer_ringing || in.alert_chime_active) {
     return alarm_output_volume(in.alert_volume_pct, in.media_volume);
   }
   if (in.voice_output_active) {
@@ -483,9 +483,9 @@ struct AudioHwSnapshot {
 
 inline constexpr int kHwHintNone = 0;
 inline constexpr int kHwHintCaptureMute = 1 << 0;   // VA / dictation / PTT capture starting
-inline constexpr int kHwHintForceSpeaker = 1 << 1;  // Playback / alert / SFX starting
-inline constexpr int kHwHintSfxVol = 1 << 2;        // Force alert/SFX DAC level before player starts
-inline constexpr int kHwHintVoiceVol = 1 << 3;      // Force voice DAC level before player announces
+inline constexpr int kHwHintForceSpeaker = 1 << 1;    // Playback / alert / SFX starting
+inline constexpr int kHwHintAlertChimeVol = 1 << 2;   // Force alert chime DAC level + duck media before chime starts
+inline constexpr int kHwHintVoiceVol = 1 << 3;        // Force voice DAC level before player announces
 inline constexpr int kHwHintSlowUnduck = 1 << 4;    // 1000 ms post-announcement un-duck ramp
 inline constexpr int kHwHintForceMute = 1 << 5;     // Explicit speaker mute (remote transfer / cancel)
 inline constexpr int kHwHintDmaMute = 1 << 6;       // Hold DAC muted while I2S DMA drains
@@ -498,7 +498,7 @@ struct AudioHwDesiredState {
   bool mic_muted{false};
   bool mww_should_run{false};
   bool codecs_standby{false};
-  int volume_mode_hint{0};  // 0=auto, 1=voice, 2=sfx
+  int volume_mode_hint{0};  // 0=auto, 1=voice, 2=alert_chime
 };
 
 struct AudioHwSyncScratch {

@@ -926,7 +926,8 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
   const bool cam_listen = cam_call_active() || cam_listen_active();
   const bool force_capture = (hint_flags & kHwHintCaptureMute) != 0;
   const bool force_speaker = (hint_flags & kHwHintForceSpeaker) != 0;
-  const bool sfx_hint = (hint_flags & kHwHintSfxVol) != 0;
+  const bool chime_hint = (hint_flags & kHwHintAlertChimeVol) != 0;
+  const bool chime_active = rs.alert.chime_active || chime_hint;
   const bool voice_hint = (hint_flags & kHwHintVoiceVol) != 0;
   const bool slow_unduck = (hint_flags & kHwHintSlowUnduck) != 0;
   const bool force_mute = (hint_flags & kHwHintForceMute) != 0;
@@ -935,7 +936,7 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
 
   const bool tts_or_ann =
       rs.voice.tts_received || hw.mp_announcing || hw.ann_mix_running || voice_hint;
-  const bool sfx_or_sound = hw.sound_player_playing || hw.snd_mix_running || sfx_hint;
+  const bool sfx_or_sound = hw.sound_player_playing || hw.snd_mix_running || chime_active;
   const bool va_capturing =
       !alert_ringing &&
       (force_capture || ((rs.voice.active || hw.va_running || any_dictation || cam_ptt) && !tts_or_ann));
@@ -947,9 +948,9 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
   out.speaker_path_on = !hibernating && !force_mute && !va_capturing && speaker_needed;
   out.dac_muted = hibernating || !out.speaker_path_on || force_dma_mute;
   out.media_ducked =
-      !hibernating && (alert_ringing || rs.voice.active || tts_or_ann || cam_listen || va_capturing);
+      !hibernating && (alert_ringing || chime_active || rs.voice.active || tts_or_ann || cam_listen || va_capturing);
   out.duck_duration_ms =
-      out.media_ducked ? (alert_ringing ? 50U : 100U) : (slow_unduck ? 1000U : 200U);
+      out.media_ducked ? ((alert_ringing || chime_active) ? 50U : 100U) : (slow_unduck ? 1000U : 200U);
   out.mic_muted = !hibernating && (audio_arbitrator().echo_gate_active() ||
                                    (rs.voice.active && (hw.mp_announcing || hw.ann_mix_running)));
   out.mww_should_run =
@@ -961,7 +962,7 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
       hw.phys_spk_running || hw.phys_spk_buffered || hw.mp_playing || hw.sendspin_playing ||
       hw.media_mix_running || cam_listen || cam_ptt || any_dictation || (rs.nav.active_game > 0);
   out.codecs_standby = !hibernating && should_audio_codecs_standby(rs.hw_usb_connected, local_audio_busy);
-  out.volume_mode_hint = sfx_hint ? 2 : (voice_hint ? 1 : 0);
+  out.volume_mode_hint = chime_active ? 2 : (voice_hint ? 1 : 0);
   return out;
 }
 

@@ -87,10 +87,18 @@ speaker:
 # microFLAC, which is already linked for TTS and Sendspin). ESPHome's rtttl synthesizes at a fixed
 # 16 kHz, so it cannot feed a 48 kHz mixer.
 audio_file:
+  - id: sound_doorbell
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/doorbell.flac
+  - id: sound_timer
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/timer.flac
   - id: sound_alarm
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/alarm.flac
   - id: sound_find_my
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/find_my.flac
+  - id: sound_notify
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/notify.flac
+  - id: sound_notify_urgent
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/notify_urgent.flac
   - id: sound_sfx_1
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_1.flac
   - id: sound_sfx_2
@@ -188,7 +196,11 @@ media_player:
         - lambda: 'id(sync_output_volume).execute(0);'
     on_idle:
       then:
-        - lambda: 'id(sync_output_volume).execute(0);'
+        - lambda: |-
+            if (!id(play_alert_chime).is_running()) {
+              latter_core::runtime_state().alert.chime_active = false;
+            }
+            id(sync_output_volume).execute(0);
 
   - platform: sendspin
     id: sendspin_group_media_player

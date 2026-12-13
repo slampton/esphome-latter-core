@@ -72,6 +72,7 @@ struct AudioRuntimeHooks {
   void (*preempt_va_for_alert)() = nullptr;
   void (*play_alarm_sound)() = nullptr;
   void (*stop_alarm_sound)() = nullptr;
+  void (*play_alert_chime)(int chime_id) = nullptr;
   void (*play_game_sfx)(int sfx_id) = nullptr;
   void (*resume_music_after_va)() = nullptr;
   void (*media_idle_finish)() = nullptr;
@@ -157,6 +158,11 @@ struct AudioRuntimeHooks {
   }
   void stop_alarm() const {
     if (stop_alarm_sound != nullptr) stop_alarm_sound();
+  }
+  void play_chime(AlertChimeId chime_id) const {
+    if (play_alert_chime != nullptr && chime_id != AlertChimeId::None) {
+      play_alert_chime(static_cast<int>(chime_id));
+    }
   }
   void play_sfx(int sfx_id) const {
     if (play_game_sfx != nullptr) play_game_sfx(sfx_id);
@@ -1132,7 +1138,7 @@ struct ProtoDomainEffects {
   bool fetch_on_demand_camera{false};
   bool sync_camera_stream{false};
   bool alert_triggered{false};
-  int alert_sfx_id{0};
+  AlertChimeId alert_chime{AlertChimeId::None};
   bool fetch_alert_camera{false};
   bool release_alert_camera_art{false};
   bool stop_wallpaper_fetch{false};
