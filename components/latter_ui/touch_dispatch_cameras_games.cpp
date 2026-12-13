@@ -195,6 +195,9 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
   }
 
   if (rs.nav.gui_page == PageId::CAMERAS) {
+    if (rs.cameras.hud_active) {
+      rs.cameras.hud_timer = now_ms;
+    }
     const uint32_t tkey = make_tap_target_key(PageId::CAMERAS, wid, 0);
     if (rs.voice.intercom_turn && wid == WidgetId::CAM_PTT_BANNER_STOP &&
         touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {

@@ -266,6 +266,23 @@ inline bool can_go_home(const latter_core::DeviceRuntimeState &rt = latter_core:
   return true;
 }
 
+// Effective bottom-edge swipe-up start threshold for returning Home (D-122):
+// Full-canvas HUD-hidden Music Lyrics scrolls vertically down to home_zone_y();
+// every other root screen has zero competing vertical swipe in the bottom mode-bar band,
+// so accepting upward home swipes starting at or below mode_bar_zone_top() absorbs both
+// natural thumb starts on the mode bar and 15-50 ms first-sample drift during busy frames.
+inline int home_swipe_start_y(const latter_core::DeviceRuntimeState &rt = latter_core::runtime_state(),
+                              const UiLayout &ly = layout()) noexcept {
+  if (rt.nav.gui_page == latter_core::PageId::MUSIC &&
+      rt.music.view == latter_core::MusicView::LYRICS &&
+      rt.music.drilldown == latter_core::MusicDrilldown::NONE &&
+      rt.music.takeover == latter_core::MusicTakeover::NONE &&
+      !rt.music.hud_active) {
+    return ly.home_zone_y();
+  }
+  return std::min(ly.home_zone_y(), ly.mode_bar_zone_top());
+}
+
 inline bool music_art_only(int gui_page, bool overlay_always_visible, bool hud_active) {
   const auto &m = latter_core::runtime_state().music;
   if (gui_page != latter_core::PageId::MUSIC ||

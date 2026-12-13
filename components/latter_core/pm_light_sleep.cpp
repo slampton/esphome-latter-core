@@ -376,7 +376,9 @@ static_assert(sizeof(s_p4_quiet_awake) <= 4U && sizeof(s_p4_wake_grace_req) <= 4
               "PM P4 quiet-awake / wake-grace atomics must stay <=4 B for IRAM ISR/timer access");
 
 static void p4_wake_loop_timer_cb(void *) {
-  s_p4_wake_grace_req.store(1U, std::memory_order_relaxed);
+  if (!s_p4_quiet_awake.load(std::memory_order_relaxed)) {
+    s_p4_wake_grace_req.store(1U, std::memory_order_relaxed);
+  }
   pm_wake_app_loop();
 }
 #endif
@@ -602,12 +604,14 @@ void pm_wake_grace_arm(uint32_t now_ms) {
 void IRAM_ATTR pm_wake_loop_from_isr() noexcept {
 #if LATTER_PM_AUTO_SLEEP
   PmState &st = g_pm_state;
-  if (!st.awake && s_pm_wake_loop_timer != nullptr) {
-    st.wake_grace_isr = 1U;
+  if (s_pm_wake_loop_timer != nullptr) {
+    if (!st.awake) {
+      st.wake_grace_isr = 1U;
+    }
     (void) esp_timer_start_once(s_pm_wake_loop_timer, 50);
   }
 #elif LATTER_PM_QUIET_LOOP_ONLY
-  if (!s_p4_quiet_awake.load(std::memory_order_relaxed) && s_p4_wake_loop_timer != nullptr) {
+  if (s_p4_wake_loop_timer != nullptr) {
     (void) esp_timer_start_once(s_p4_wake_loop_timer, 50);
   }
 #endif

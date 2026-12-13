@@ -108,14 +108,20 @@ struct DisplayUpdateScheduler {
   }
 
   template <typename DispT>
+  static void run_disp_update_(DispT *disp) {
+    disp->update();
+    latter_core::hal_touch_pump();
+    fb_clear_after_update();
+  }
+
+  template <typename DispT>
   static void request_ptr(DispT *disp) {
     if (disp != nullptr && !latter_core::screen_is_off_standby() && !latter_core::disp_poller_held()) {
       const uint32_t delay_ms = disp_render_in_flight(esphome::millis()) ? 4U : 0U;
       latter_core::schedule_core_timeout(
           kTimeoutAsyncDrawId, delay_ms, [disp]() {
             if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
-            disp->update();
-            fb_clear_after_update();
+            run_disp_update_(disp);
           });
     }
   }
@@ -143,8 +149,7 @@ struct DisplayUpdateScheduler {
       latter_core::schedule_core_timeout(
           kTimeoutAsyncDrawId, delay_ms, [disp]() {
             if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
-            disp->update();
-            fb_clear_after_update();
+            run_disp_update_(disp);
           });
     }
   }
@@ -177,8 +182,7 @@ struct DisplayUpdateScheduler {
             if (disp_render_in_flight(esphome::millis())) return;
             if (is_band) mark_dirty_band(y0, y1);
             else mark_dirty_full();
-            disp->update();
-            fb_clear_after_update();
+            run_disp_update_(disp);
           });
     }
   }
@@ -201,8 +205,7 @@ struct DisplayUpdateScheduler {
             if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
             if (disp_render_in_flight(esphome::millis())) return;
             mark_dirty_band(y0, y1);
-            disp->update();
-            fb_clear_after_update();
+            run_disp_update_(disp);
           });
     }
   }

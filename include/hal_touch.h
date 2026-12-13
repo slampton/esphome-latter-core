@@ -182,12 +182,17 @@ inline constexpr uint32_t touch_post_reset_settle_ms(TouchHalProtocol p) noexcep
 }
 
 static constexpr uint16_t kDefaultIdlePollMs = 28U;
+static constexpr uint16_t kStandbyIdlePollMs = 28U;
 static constexpr uint32_t kPolledPostReleaseHoldMs = 450U;
 
 inline constexpr uint16_t effective_touch_poll_ms(bool finger_down, bool has_interrupt_pin,
                                                   uint16_t active_poll_ms, uint16_t idle_poll_ms,
-                                                  uint32_t now_ms, uint32_t last_release_ms) noexcept {
+                                                  uint32_t now_ms, uint32_t last_release_ms,
+                                                  bool is_standby = false) noexcept {
   if (finger_down || has_interrupt_pin) return active_poll_ms;
+  if (is_standby) {
+    return (kStandbyIdlePollMs > idle_poll_ms) ? kStandbyIdlePollMs : idle_poll_ms;
+  }
   if (last_release_ms != 0U && (now_ms - last_release_ms) < kPolledPostReleaseHoldMs) {
     return active_poll_ms;
   }
@@ -358,6 +363,7 @@ namespace latter_core {
 
 struct LatterTouchIrqStore {
   std::atomic<bool> irq_pending{false};
+  std::atomic<bool> hf_active{false};
   std::atomic<uint32_t> edge_count{0};
   TouchIrqWakeFn wake_isr_fn{nullptr};
 #ifdef USE_ESP32
@@ -369,6 +375,7 @@ struct LatterTouchIrqStore {
 
 // Keep <=4 B so ESP-IDF IRAM noflash stdatomic helpers handle ISR/main-loop access under -mdisable-hardware-atomics.
 static_assert(sizeof(LatterTouchIrqStore::irq_pending) <= 4U &&
+                  sizeof(LatterTouchIrqStore::hf_active) <= 4U &&
                   sizeof(LatterTouchIrqStore::edge_count) <= 4U,
               "LatterTouchIrqStore atomics must stay <=4 B for IRAM ISR stdatomic access");
 

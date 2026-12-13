@@ -2008,14 +2008,12 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   rs.nav.remote_subpage = RemoteSubpage::DPAD;
   rs.remote.active_slot = 0;
 
-  // 2. Bottom mode-bar slot inside home_zone_y (when overlapping) still arms kHitLongPress, then swipe-up home cancels it cleanly
+  // 2. Bottom mode-bar slot arms kHitLongPress, then upward swipe cancels it and returns Home cleanly on all 9 geometries (D-122)
   render_remote(1000U);
   const HitRegion *back_slot = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
   LATTER_CHECK(back_slot != nullptr);
-  const int hz_y = layout().home_zone_y();
   const int sw_up_px = std::max(layout().swipe_min(), layout().flick_min()) + 12;
-  const bool overlaps_hz = (static_cast<int>(back_slot->y1) + static_cast<int>(back_slot->hit_pad) >= hz_y);
-  const int lp_test_y = overlaps_hz ? std::max(back_slot->cy(), hz_y) : back_slot->cy();
+  const int lp_test_y = back_slot->cy();
   eng.on_touch_down(back_slot->cx(), lp_test_y, 1100U);
   LATTER_CHECK(touch_gesture().long_press_armed);
   LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::MODE_BAR_SLOT_BASE + 0);
@@ -2023,15 +2021,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   LATTER_CHECK(!touch_gesture().long_press_armed);
   LATTER_CHECK(touch_gesture().pressed_wid == WidgetId::NONE);
   eng.on_touch_up(1170U);
-  if (overlaps_hz) {
-    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
-  } else {
-    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE);
-    eng.on_touch_down(SCREEN_CX, hz_y, 1250U);
-    eng.on_touch_move(SCREEN_CX, hz_y - sw_up_px, 1290U);
-    eng.on_touch_up(1320U);
-    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
-  }
+  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
 
   // Return to Remote DPAD
   rs.nav.gui_page = PageId::REMOTE;
@@ -3213,6 +3203,192 @@ void test_wave5_security_touch_and_compositor() {
   }
 }
 
+void test_d122_home_swipe_reliability() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  prefs.home_screen_enabled = true;
+  prefs.nav_bar_overflow = 0U;  // ScrollBar mode for mode-bar horizontal scroll test
+
+  HostSurfaceFixture fix{};
+  auto &ac = area_ctx_state();
+  ac = AreaContextState{};
+  ac.available_domains = "scene,light,fan,switch,cover,climate,media_player";
+  area_available_domains_csv() = ac.available_domains;
+  ac.cameras_summary =
+      "camera.front|Front Door|entry|31|\x1e"
+      "camera.back|Backyard|yard|9|";
+  auto &ms = media_state();
+  ms = MediaState{};
+  ms.title = "Test Track";
+  ms.artist = "Test Artist";
+  ms.state = "playing";
+  ms.playing = true;
+  auto &eng = touch_engine();
+  eng.runtime().panel_is_on = true;
+  eng.runtime().exec_cmd = nullptr;
+  last_screen_wake_ms() = 0U;
+  touch_gesture().last_swipe_ms = 0U;
+
+  const auto &ly = layout();
+  const KinematicMetrics km = KinematicMetrics::for_ppi(LATTER_PANEL_PPI);
+  const int sw_up = std::max(km.swipe_live_px, km.swipe_flick_px) + 14;
+  const int mb_top = ly.mode_bar_zone_top();
+  uint32_t t = 5000U;
+
+  auto render_cur = [&]() {
+    frame_hits().clear();
+    fix.ctx.now_ms = t;
+    dirty_band() = DirtyBandTracker{};
+    reset_clip_y_band();
+    fix.fill(0U);
+    render_active_page(fix.surf, fix.ctx);
+  };
+
+  auto swipe_up_from = [&](int sx, int sy) {
+    eng.on_touch_down(sx, sy, t);
+    eng.on_touch_move(sx, std::max(4, sy - sw_up), t + 36U);
+    eng.on_touch_up(t + 64U);
+    t += 400U;
+  };
+
+  // 1. Mode-bar-top / late-sample swipe-up returns Home on Music (NOW_PLAYING, LIBRARY, TRACK, LYRICS+HUD),
+  //    Cameras (GRID, SINGLE, CAROUSEL), and Area Control (OVERVIEW).
+  for (MusicView mv : {MusicView::NOW_PLAYING, MusicView::LIBRARY, MusicView::TRACK, MusicView::LYRICS}) {
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.view = mv;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    rs.music.takeover = MusicTakeover::NONE;
+    rs.music.hud_active = true;
+    rs.music.hud_timer = t;
+    render_cur();
+    LATTER_CHECK(home_swipe_start_y(rs, ly) == std::min(ly.home_zone_y(), mb_top));
+    swipe_up_from(SCREEN_CX, mb_top);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+  }
+
+  for (int tab : {CamerasTab::GRID, CamerasTab::SINGLE, CamerasTab::CAROUSEL}) {
+    rs.nav.gui_page = PageId::CAMERAS;
+    rs.cameras.tab = tab;
+    rs.cameras.quick_reply_open = false;
+    rs.cameras.hud_active = true;
+    rs.cameras.hud_timer = t;
+    render_cur();
+    swipe_up_from(SCREEN_CX, mb_top);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+  }
+
+  rs.nav.gui_page = PageId::AREA;
+  rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+  rs.area.browse_mode = "entities";
+  render_cur();
+  swipe_up_from(SCREEN_CX, mb_top);
+  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+
+  // 2. Music LYRICS with HUD hidden keeps vertical scroll above home_zone_y(), and returns Home from home_zone_y().
+  rs.nav.gui_page = PageId::MUSIC;
+  rs.music.view = MusicView::LYRICS;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  rs.music.takeover = MusicTakeover::NONE;
+  rs.music.hud_active = false;
+  rs.music.lyrics.scroll_px = 0;
+  rs.music.lyrics.target_scroll_px = 0;
+  render_cur();
+  LATTER_CHECK(home_swipe_start_y(rs, ly) == ly.home_zone_y());
+  if (mb_top < ly.home_zone_y()) {
+    eng.on_touch_down(SCREEN_CX, mb_top, t);
+    eng.on_touch_move(SCREEN_CX, mb_top - (ly.drag_start() + 24), t + 36U);
+    eng.on_touch_up(t + 64U);
+    t += 400U;
+    LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC);
+    LATTER_CHECK(rs.music.lyrics.scroll_px > 0);
+  }
+  swipe_up_from(SCREEN_CX, ly.home_zone_y());
+  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+
+  // 3. Horizontal mode-bar swipe & mode-bar tap remain intact (do not falsely trigger Home).
+  rs.nav.gui_page = PageId::AREA;
+  rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+  rs.area.browse_mode = "entities";
+  ac.available_domains = "scene,light,fan,switch,cover,climate,media_player";
+  area_available_domains_csv() = ac.available_domains;
+  area_cat_dock_page() = 0;
+  render_cur();
+  const int horiz_dx = km.swipe_live_px + 20;
+  const int mb_y = ly.app_dock_y;
+  const int hx0 = std::min(SCREEN_W - 20, SCREEN_CX + horiz_dx / 2);
+  const int hx1 = std::max(12, hx0 - horiz_dx);
+  eng.on_touch_down(hx0, mb_y, t);
+  eng.on_touch_move(hx1, mb_y, t + 40U);
+  eng.on_touch_up(t + 70U);
+  t += 400U;
+  LATTER_CHECK(rs.nav.gui_page == PageId::AREA);
+  if (7 > std::clamp(ly.dock_slot_count, 4, kMaxDockSlots)) {
+    LATTER_CHECK(area_cat_dock_page() > 0);
+  }
+  const HitRegion *slot1 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 1);
+  LATTER_CHECK(slot1 != nullptr);
+  eng.on_touch_down(slot1->cx(), slot1->cy(), t);
+  eng.on_touch_up(t + 30U);
+  t += 400U;
+  LATTER_CHECK(rs.nav.gui_page == PageId::AREA);
+
+  // 4. Curved-bezel thumb arc: initial horizontal roll latches axis_lock=Horizontal, then steep upward
+  //    continuation (|dy| >= 1.25*|dx|) still commits Home cleanly.
+  rs.nav.gui_page = PageId::MUSIC;
+  rs.music.view = MusicView::NOW_PLAYING;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  rs.music.takeover = MusicTakeover::NONE;
+  rs.music.hud_active = true;
+  render_cur();
+  const int arc_sy = ly.app_dock_y;
+  const int roll_dx = km.axis_lock_px + 2;
+  const int roll_dy = (roll_dx * 3) / 5;  // 4*roll_dx >= 5*roll_dy -> locks Horizontal
+  const int final_dy = std::max(sw_up, (roll_dx * 3) / 2 + 6);  // clearly vertical overall (< 2x ratio)
+  eng.on_touch_down(SCREEN_CX, arc_sy, t);
+  eng.on_touch_move(SCREEN_CX + roll_dx, arc_sy - roll_dy, t + 18U);
+  LATTER_CHECK(touch_gesture().axis_lock == GestureAxisLock::Horizontal);
+  eng.on_touch_move(SCREEN_CX + roll_dx, std::max(4, arc_sy - final_dy), t + 55U);
+  eng.on_touch_up(t + 80U);
+  t += 400U;
+  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+
+  // 5. Cameras touch-down refreshes hud_timer, and mid-gesture HUD fade context drift still permits
+  //    swipe-up-to-Home while blocking accidental taps.
+  rs.nav.gui_page = PageId::CAMERAS;
+  rs.cameras.tab = CamerasTab::SINGLE;
+  rs.cameras.quick_reply_open = false;
+  rs.cameras.hud_active = true;
+  rs.cameras.hud_timer = 1000U;
+  render_cur();
+  eng.on_touch_down(SCREEN_CX, mb_top, t);
+  LATTER_CHECK(rs.cameras.hud_timer == t);
+  // Simulate async HUD auto-hide mutating compute_touch_context(rs) mid-gesture:
+  rs.cameras.hud_active = false;
+  eng.on_touch_move(SCREEN_CX, std::max(4, mb_top - sw_up), t + 36U);
+  eng.on_touch_up(t + 64U);
+  t += 400U;
+  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+
+  // Verify mid-gesture context drift STILL blocks an unintended tap (no swipe) on Cameras:
+  rs.nav.gui_page = PageId::CAMERAS;
+  rs.cameras.tab = CamerasTab::SINGLE;
+  rs.cameras.hud_active = true;
+  rs.cameras.hud_timer = t;
+  render_cur();
+  const HitRegion *cam_mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+  LATTER_CHECK(cam_mb0 != nullptr);
+  eng.on_touch_down(cam_mb0->cx(), cam_mb0->cy(), t);
+  rs.cameras.hud_active = false;  // drift without movement
+  eng.on_touch_up(t + 30U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::SINGLE);
+
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -3230,6 +3406,7 @@ void run_touch_engine_tests() {
   test_cameras_overhaul_d097();
   test_app_architecture_unification_d101();
   test_wave5_security_touch_and_compositor();
+  test_d122_home_swipe_reliability();
 }
 
 }  // namespace latter_test

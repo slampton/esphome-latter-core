@@ -100,6 +100,16 @@ void apply_optimistic_area_entity_dispatch(
   }
 }
 
+bool allow_home_swipe_on_ctx_drift(const DeviceRuntimeState &rs,
+                                   const TouchGestureState &gest) noexcept {
+  return rs.nav.gui_page == gest.start_page &&
+         !rs.nav.ota_in_progress && !rs.nav.is_hibernating &&
+         rs.nav.display_power_state == 0 &&
+         !rs.alert.active && !ui::pin_pad_state().open &&
+         !rs.voice.active && !rs.nav.quick_actions_open &&
+         can_go_home(rs);
+}
+
 }  // namespace
 
 void TouchGestureEngine::do_execute_area_action_() {
@@ -1102,6 +1112,8 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
              handle_tap_system_tools_(tp.x, tp.y, now_rel, hit, wid) ||
              handle_tap_cameras_games_(tp.x, tp.y, now_rel, hit, wid));
     }
+  } else if (allow_home_swipe_on_ctx_drift(rs, gest)) {
+    (void)try_commit_home_swipe_only_(true, now_rel);
   }
 
   if (rel_t0_us > 0ULL && profiler_enabled()) {
@@ -1161,6 +1173,40 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
 }
 
 
+
+bool TouchGestureEngine::try_commit_home_swipe_only_(bool is_release, uint32_t now_ms) {
+  auto &gest = touch_gesture();
+  if (!gest.active || gest.swipe_committed || gest.axis_lock == GestureAxisLock::Slider) {
+    return gest.swipe_committed;
+  }
+  if (shortcut_confirm_state().open || (!is_release && (now_ms - gest.last_swipe_ms < TOUCH_POST_SWIPE_LOCKOUT))) {
+    return false;
+  }
+  const auto &rs = runtime_state();
+  const auto &ly = layout();
+  if (!can_go_home(rs)) return false;
+  const int start_thresh = home_swipe_start_y(rs, ly);
+  if (gest.start_y < start_thresh) return false;
+
+  const int dx = gest.last_x - gest.start_x;
+  const int dy = gest.last_y - gest.start_y;
+  const uint32_t dur_ms = (now_ms >= gest.start_ms) ? (now_ms - gest.start_ms) : 0U;
+  int v_dir = eval_kinematic_vert_swipe(dx, dy, dur_ms, is_release, LATTER_PANEL_PPI, gest.axis_lock);
+  if (v_dir <= 0 && gest.axis_lock == GestureAxisLock::Horizontal) {
+    const KinematicMetrics km = KinematicMetrics::for_ppi(LATTER_PANEL_PPI);
+    if (is_release || (-dy >= (km.swipe_live_px * 3) / 2)) {
+      v_dir = eval_kinematic_vert_swipe(dx, dy, dur_ms, is_release, LATTER_PANEL_PPI, GestureAxisLock::None);
+    }
+  }
+  if (v_dir > 0) {
+    gest.swipe_committed = true;
+    gest.tap_cancelled = true;
+    gest.last_swipe_ms = now_ms;
+    navigate_home(now_ms);
+    return true;
+  }
+  return false;
+}
 
 bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t now_ms) {
   auto &gest = touch_gesture();
@@ -1222,7 +1268,13 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
 
   // 0. Quick Actions Overlay Takeover: bottom-edge swipe-up dismisses; block all underlying swipes
   if (rs.nav.quick_actions_open) {
-    if (gest.start_y >= ly.home_zone_y() && v_dir > 0) {
+    const int qa_start_y = std::min(ly.home_zone_y(), ly.mode_bar_zone_top());
+    int qa_v_dir = v_dir;
+    if (qa_v_dir <= 0 && gest.start_y >= qa_start_y &&
+        gest.axis_lock == GestureAxisLock::Horizontal && is_release) {
+      qa_v_dir = eval_kinematic_vert_swipe(dx, dy, dur_ms, true, LATTER_PANEL_PPI, GestureAxisLock::None);
+    }
+    if (gest.start_y >= qa_start_y && qa_v_dir > 0) {
       commit_swipe();
       rs.nav.quick_actions_open = false;
       if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
@@ -1236,9 +1288,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
   }
 
   // 1. Universal Bottom-Edge Steep Upward Swipe -> Home ([HOME PREDICATE])
-  if (can_go_home(rs) && gest.start_y >= ly.home_zone_y() && v_dir > 0) {
-    commit_swipe();
-    navigate_home(now_ms);
+  if (try_commit_home_swipe_only_(is_release, now_ms)) {
     return true;
   }
 
@@ -1970,7 +2020,12 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     }
   }
 
-  if (compute_touch_context(rs) != gest.start_context) return;
+  if (compute_touch_context(rs) != gest.start_context) {
+    if (allow_home_swipe_on_ctx_drift(rs, gest)) {
+      (void)try_commit_home_swipe_only_(false, now_u);
+    }
+    return;
+  }
 
   if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::COLOR_WHEEL) {
     const auto wg = ui::system_color_wheel_geom();

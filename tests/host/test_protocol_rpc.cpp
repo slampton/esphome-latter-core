@@ -653,6 +653,8 @@ void test_sram_psram_budget_and_http_stall_guards() {
   static_assert(effective_touch_poll_ms(true, false, 8U, 28U, 10000U, 0U) == 8U);
   static_assert(effective_touch_poll_ms(false, false, 8U, 28U, 1200U, 1000U) == 8U);
   static_assert(effective_touch_poll_ms(false, false, 8U, 28U, 1450U, 1000U) == 28U);
+  static_assert(effective_touch_poll_ms(false, false, 8U, 12U, 1450U, 1000U, false) == 12U);
+  static_assert(effective_touch_poll_ms(false, false, 8U, 12U, 1450U, 1000U, true) == 28U);
   static_assert(!std::is_default_constructible_v<CalendarWindowStore>,
                 "CalendarWindowStore (~51 KB) must never be default-constructible on the stack");
   static_assert(!std::is_copy_constructible_v<CalendarWindowStore> &&

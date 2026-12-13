@@ -4758,6 +4758,79 @@ void test_split_flap_mechanical_flip_d118_9geom() {
   LATTER_CHECK(!is_split_flap_animating(120600U));
 }
 
+void test_d122_home_hub_broadcast_bottom_speak_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  auto &rs = runtime_state();
+  auto &ac = area_ctx_state();
+  rs.nav.gui_page = PageId::HOME_HUB;
+  home_hub_tab() = HomeHubTab::INTERCOM;
+  home_hub_state().more_open = false;
+  home_hub_broadcast_page() = 0;
+  ac.home_categories = "alarm,intercom,thermostat,entry";
+
+  auto render_bcast = [&](const char *phrases, const char *label) {
+    ac.broadcast_phrases = phrases;
+    home_hub_broadcast_page() = 0;
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_home_hub_page(fix.surf, fix.ctx);
+    assert_rendered_frame_invariants(fix, label);
+  };
+
+  // (a) 0 phrases: Speak stays anchored at bottom thumb position above mode bar (when mic present)
+  render_bcast("", "D122_BCAST_EMPTY");
+  const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+  LATTER_CHECK(mb0 != nullptr);
+#if LATTER_HAS_MIC
+  const HitRegion *sp_empty = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
+  LATTER_CHECK(sp_empty != nullptr);
+  LATTER_CHECK(sp_empty->y1 < mb0->y0);
+  LATTER_CHECK(sp_empty->cy() > layout().cy);
+#else
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN) == nullptr);
+#endif
+
+  // (b) 2 phrases: quick phrases on top, Speak strictly below last phrase and above mode bar
+  render_bcast("Dinner is ready" "\x1e" "Time for bed", "D122_BCAST_2PHRASES");
+  const HitRegion *r0 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 0);
+  const HitRegion *r1 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 1);
+  mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+  LATTER_CHECK(r0 != nullptr && mb0 != nullptr);
+  if (home_hub_broadcast_per_page(LATTER_HAS_MIC != 0, true) >= 2) {
+    LATTER_CHECK(r1 != nullptr && r0->y1 < r1->y0);
+  }
+#if LATTER_HAS_MIC
+  const HitRegion *sp2 = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
+  const int last_row2_y1 = (r1 != nullptr) ? static_cast<int>(r1->y1) : static_cast<int>(r0->y1);
+  LATTER_CHECK(sp2 != nullptr);
+  LATTER_CHECK(sp2->y0 > last_row2_y1);
+  LATTER_CHECK(sp2->y1 < mb0->y0);
+#endif
+
+  // (c) 6 phrases (multi-page vertical pips + bottom Speak pill)
+  render_bcast("Dinner is ready" "\x1e" "Time for bed" "\x1e" "Heading out" "\x1e"
+               "Come downstairs" "\x1e" "Package arrived" "\x1e" "Movie night",
+               "D122_BCAST_6PHRASES");
+  int last_row_y1 = -1;
+  for (int i = 0; i < 5; ++i) {
+    const HitRegion *ri = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::INTERCOM_ROW_BASE + i));
+    if (ri != nullptr) last_row_y1 = std::max(last_row_y1, static_cast<int>(ri->y1));
+  }
+  mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+  LATTER_CHECK(last_row_y1 > 0 && mb0 != nullptr);
+#if LATTER_HAS_MIC
+  const HitRegion *sp6 = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
+  LATTER_CHECK(sp6 != nullptr);
+  LATTER_CHECK(sp6->y0 > last_row_y1);
+  LATTER_CHECK(sp6->y1 < mb0->y0);
+#endif
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -4777,6 +4850,7 @@ void run_ui_rgb565_5geom_tests() {
   test_nixie_physical_clock_d118_9geom();
   test_clock_faces_tabular_centering_and_single_twelve_9geom();
   test_split_flap_mechanical_flip_d118_9geom();
+  test_d122_home_hub_broadcast_bottom_speak_9geom();
   run_lpk2_fuzz_tests();
 }
 

@@ -32,7 +32,7 @@ void LatterTouchIrqStore::gpio_intr(LatterTouchIrqStore *store) {
 #endif
   store->irq_pending.store(true, std::memory_order_relaxed);
   store->edge_count.fetch_add(1U, std::memory_order_relaxed);
-  if (store->wake_isr_fn != nullptr) {
+  if (store->wake_isr_fn != nullptr && !store->hf_active.load(std::memory_order_relaxed)) {
     store->wake_isr_fn();
   }
 }
@@ -245,11 +245,15 @@ void LatterTouchscreen::pump_from_host() {
   const uint32_t now = esphome::millis();
   this->consume_edge_delta_(now);
   const bool has_irq = this->irq_store_.irq_pending.load(std::memory_order_relaxed);
+  const bool int_asserted =
+      (this->interrupt_pin_ != nullptr) &&
+      (this->interrupt_pin_->digital_read() == this->irq_active_high_);
   const uint16_t poll_ms = effective_touch_poll_ms(
       this->finger_down_, this->interrupt_pin_ != nullptr,
-      this->active_poll_ms_, this->effective_poll_ms_(), now, this->last_release_ms_);
+      this->active_poll_ms_, this->effective_poll_ms_(), now, this->last_release_ms_,
+      touch_wake_bridge().is_standby());
   const bool poll_ready =
-      (this->finger_down_ || this->interrupt_pin_ == nullptr) &&
+      (this->finger_down_ || int_asserted || this->interrupt_pin_ == nullptr || this->poll_due_) &&
       (this->last_service_ms_ == 0U || (now - this->last_service_ms_) >= poll_ms);
   if (has_irq || poll_ready) {
     this->service_once_(now);
@@ -270,7 +274,8 @@ void LatterTouchscreen::loop() {
       (this->interrupt_pin_->digital_read() == this->irq_active_high_);
   const uint16_t poll_ms = effective_touch_poll_ms(
       this->finger_down_, this->interrupt_pin_ != nullptr,
-      this->active_poll_ms_, this->effective_poll_ms_(), now, this->last_release_ms_);
+      this->active_poll_ms_, this->effective_poll_ms_(), now, this->last_release_ms_,
+      touch_wake_bridge().is_standby());
   const bool active_due =
       (this->finger_down_ || int_asserted || this->interrupt_pin_ == nullptr || this->poll_due_) &&
       (this->last_service_ms_ == 0U || (now - this->last_service_ms_) >= poll_ms);
@@ -462,9 +467,11 @@ void LatterTouchscreen::service_once_(uint32_t now) {
   if (this->finger_down_ && !this->hf_held_) {
     this->touch_hf_.start();
     this->hf_held_ = true;
+    this->irq_store_.hf_active.store(true, std::memory_order_relaxed);
   } else if (!this->finger_down_ && this->hf_held_) {
     this->touch_hf_.stop();
     this->hf_held_ = false;
+    this->irq_store_.hf_active.store(false, std::memory_order_relaxed);
   }
 
   if (this->finger_down_) {
@@ -484,6 +491,7 @@ void LatterTouchscreen::service_once_(uint32_t now) {
     if (this->hf_held_) {
       this->touch_hf_.stop();
       this->hf_held_ = false;
+      this->irq_store_.hf_active.store(false, std::memory_order_relaxed);
     }
     for (auto &tp : this->touches_) {
       if (tp.second.state == touchscreen::STATE_PRESSED || tp.second.state == touchscreen::STATE_UPDATED) {

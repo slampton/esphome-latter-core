@@ -812,6 +812,7 @@ class TouchGestureEngine {
   void teardown_before_remote_nav_(latter_core::DeviceRuntimeState &rs, uint32_t now_ms, bool target_is_camera);
   DeviceUiCommandEffects execute_device_ui_command_impl_(std::string_view cmd, uint32_t now_ms, bool from_reel);
   bool try_commit_long_press_(uint32_t now_ms);
+  bool try_commit_home_swipe_only_(bool is_release, uint32_t now_ms);
   bool try_commit_kinematic_swipe_(bool is_release, uint32_t now_ms);
   bool handle_pin_pad_tap(int tx, int ty, uint32_t now_ms);
   bool gate_or_dispatch_area_action(const std::string &domain_or_entity,
