@@ -104,11 +104,22 @@ struct MusicModeBarIconCtx {
   bool muted{false};
 };
 
+inline VolumePopoverGeom compute_music_volume_popover_geom(const MediaState &ms) noexcept {
+  return compute_volume_popover_geom(
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      kMusicPeerTabCount, /*has_step=*/true, music_has_mute_cap(ms), /*has_hdr=*/true,
+      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+}
+
 inline void draw_music_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, int ir,
                                  UiColor fg_c, bool sh, void *user_ctx) {
   const auto *mc = static_cast<const MusicModeBarIconCtx *>(user_ctx);
   const bool muted = (mc != nullptr) && mc->muted;
   const int mdi_sz = std::max(16, 2 * ir);
+  if (g_idx == kMusicVolumeModeSlot) {
+    render_mdi_icon(it, muted ? "mdi:volume-off" : "mdi:volume-high", bx, by, mdi_sz, fg_c, sh);
+    return;
+  }
   switch (music_view_for_mode_bar_slot(g_idx, 4)) {
     case MusicView::NOW_PLAYING:
       ui::draw_icon_play_pause(it, bx, by, ir, fg_c, sh);
@@ -117,11 +128,8 @@ inline void draw_music_mode_icon(Rgb565Surface &it, int g_idx, int bx, int by, i
       ui::draw_icon_hamburger(it, bx, by, ir, fg_c, sh);
       break;
     case MusicView::TRACK:
-      render_mdi_icon(it, "mdi:playlist-play", bx, by, mdi_sz, fg_c, sh);
-      break;
-    case MusicView::AUDIO:
     default:
-      render_mdi_icon(it, muted ? "mdi:volume-off" : "mdi:volume-high", bx, by, mdi_sz, fg_c, sh);
+      render_mdi_icon(it, "mdi:playlist-play", bx, by, mdi_sz, fg_c, sh);
       break;
   }
 }
@@ -131,13 +139,17 @@ inline void render_music_stadium_mode_bar(Rgb565Surface &it, const UiFrameContex
   const auto &ms = media_state();
   const int slots = layout().dock_slot_count;
   m.mode_bar_win_start = get_mode_bar_start_index(kMusicPeerTabCount, m.mode_bar_win_start, slots);
-  const int active_global = mode_bar_slot_for_music_view(m.view, slots);
+  const int active_global = (m.takeover == MusicTakeover::VOLUME)
+                                ? kMusicVolumeModeSlot
+                                : mode_bar_slot_for_music_view(m.view, slots);
   if (active_global < 0 && mode_bar_anim().target_active != -1) {
     mode_bar_anim().snap(m.mode_bar_win_start, -1);
   }
-  MusicModeBarIconCtx ic{slots >= 5, ms.muted};
+  const uint32_t lp_mask = music_has_mute_cap(ms) ? (1U << kMusicVolumeModeSlot) : 0U;
+  MusicModeBarIconCtx ic{slots >= 5, music_has_mute_cap(ms) && ms.muted};
   ui::mode_bar(it, ctx.cx, kMusicPeerTabCount, active_global, m.mode_bar_win_start,
-               ctx.theme_primary, ctx.col_white, draw_music_mode_icon, &ic);
+               ctx.theme_primary, ctx.col_white, draw_music_mode_icon, &ic,
+               lp_mask, ctx.now_ms);
 }
 
 inline void render_music_transport_row(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -255,13 +267,14 @@ inline LyricSlice append_lyric_slice(LyricWrapCache &wc, std::string_view sv) no
 }
 
 
-void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx) {
+void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
+                              bool draw_mode_bar = true, bool force_hud = false) {
   auto &rs = runtime_state();
   auto &lyr = rs.music.lyrics;
   const auto &ms = media_state();
   const auto &ly = layout();
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
-  const bool show_hud = rs.music.hud_active;
+  const bool show_hud = force_hud || rs.music.hud_active;
   const int lyrics_dim = show_hud ? kArtDimLyricsHud : kArtDimLyrics;
 
   if (ctx.music_fullscreen_art_opt == "None") {
@@ -340,7 +353,7 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx) {
       render_music_transport_row(it, ctx, trk, tg.prev_cx, tg.play_cx, tg.next_cx,
                                  tg.transport_cy, tg.side_r, tg.play_r);
       register_music_lyrics_transport_hits(frame_hits(), tg);
-      render_music_stadium_mode_bar(it, ctx);
+      if (draw_mode_bar) render_music_stadium_mode_bar(it, ctx);
     }
     render_glass_circle(it, tg.menu_cx, tg.menu_cy, tg.menu_vis_r,
                         show_hud ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
@@ -797,7 +810,8 @@ void render_music_action_sheet_takeover(Rgb565Surface &it, const UiFrameContext 
   render_back_button(it, ctx.cx, ctx.font_small, ly.back_y, "< Cancel");
 }
 
-void render_music_track_root_view(Rgb565Surface &it, const UiFrameContext &ctx) {
+void render_music_track_root_view(Rgb565Surface &it, const UiFrameContext &ctx,
+                                  bool draw_mode_bar = true) {
   const auto &ly = layout();
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
 
@@ -835,10 +849,11 @@ void render_music_track_root_view(Rgb565Surface &it, const UiFrameContext &ctx) 
                  icons[i], ">", ctx.col_slate);
   }
 
-  render_music_stadium_mode_bar(it, ctx);
+  if (draw_mode_bar) render_music_stadium_mode_bar(it, ctx);
 }
 
-void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
+void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx,
+                               bool draw_mode_bar = true) {
   auto &rs = runtime_state();
   auto &m = rs.music;
   const auto &ms = media_state();
@@ -899,7 +914,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC));
     const int grid_top = ui::render_control_grid_header(
         it, ctx, "SPEAKERS", pg - 1, tot, /*show_pips=*/true);
-    const int grid_bot = ly.back_y - dp_px(24);
+    const int grid_bot = ly.mode_bar_zone_top() - dp_px(10);
     const int per_pg = std::min(kMaxListSlots, control_tile_grid_per_page());
     const BrowseSlotItem *slots = rs.music_slots();
 
@@ -1078,7 +1093,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx) {
     gspec.empty_message = "Library unavailable";
     ui::render_control_tile_grid(it, ctx, gspec);
 
-    render_music_stadium_mode_bar(it, ctx);
+    if (draw_mode_bar) render_music_stadium_mode_bar(it, ctx);
     return;
   }
 
@@ -1199,15 +1214,16 @@ void render_scrub_takeover(Rgb565Surface &it, const UiFrameContext &ctx,
                   WidgetId::NONE, 0, 0, -1, fav_on ? "mdi:heart" : "mdi:heart-outline");
 }
 
-void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx) {
+void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx,
+                             bool draw_mode_bar = true, bool force_hud = false) {
   auto &rs = runtime_state();
   const auto &ms = media_state();
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
 
   const bool always_vis = (ctx.music_overlay_style_opt == "Always Visible");
   const bool scrub_open = (rs.music.takeover == MusicTakeover::SCRUB);
-  const bool show_controls = always_vis || rs.music.hud_active;
-  const bool show_metadata = always_vis || (ctx.music_overlay_style_opt == "Art + Metadata") || rs.music.hud_active;
+  const bool show_controls = force_hud || always_vis || rs.music.hud_active;
+  const bool show_metadata = force_hud || always_vis || (ctx.music_overlay_style_opt == "Art + Metadata") || rs.music.hud_active;
   const bool has_overlay = show_controls || show_metadata || scrub_open;
 
   render_music_art_or_wallpaper_base(it, ctx, show_controls || scrub_open,
@@ -1329,155 +1345,90 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx) {
     } else {
       const UiColor spk_col = ms.is_local ? ctx.col_slate : ctx.theme_secondary;
       const int spk_ic = std::clamp(dp_px(17), 14, 26);
-      const std::string fit_spk = fit_text_to_width_font(trk.speaker_name, std::max(40, cap_span - spk_ic - 8),
-                                                         ctx.font_small);
+      const int ic_gap = dp_px(6);
+      const int cs = std::max(3, dp_px(4));
+      const int caret_gap = dp_px(8);
+      const std::string fit_spk = fit_text_to_width_font(
+          trk.speaker_name, std::max(40, cap_span - spk_ic - ic_gap - caret_gap - 2 * cs), ctx.font_small);
       int tw = 0, xo = 0, b = 0, th = 0;
       if (ctx.font_small != nullptr) ctx.font_small->measure(fit_spk.c_str(), &tw, &xo, &b, &th);
-      const int tot_w = spk_ic + 6 + tw;
+      const int tot_w = spk_ic + ic_gap + tw + caret_gap + 2 * cs;
       const int sx0 = ctx.cx - tot_w / 2;
       render_mdi_icon(it, ms.is_local ? "mdi:speaker" : "mdi:speaker-wireless",
                       sx0 + spk_ic / 2, g.spk_caption_y, spk_ic, spk_col, true);
-      ui::shadow_print(it, sx0 + spk_ic + 6, g.spk_caption_y, ctx.font_small, spk_col,
+      ui::shadow_print(it, sx0 + spk_ic + ic_gap, g.spk_caption_y, ctx.font_small, spk_col,
                        TextAlign::CENTER_LEFT, fit_spk.c_str());
+      const int caret_x = sx0 + spk_ic + ic_gap + tw + caret_gap + cs;
+      const int caret_y = g.spk_caption_y + dp_px(1);
+      fast_line(it, caret_x - cs, caret_y - cs / 2, caret_x, caret_y + cs / 2, ctx.col_slate);
+      fast_line(it, caret_x, caret_y + cs / 2, caret_x + cs, caret_y - cs / 2, ctx.col_slate);
     }
 
     register_music_now_playing_hits(frame_hits(), g, show_metadata, show_controls,
                                     rs.music.takeover, !show_toast);
-    render_music_stadium_mode_bar(it, ctx);
+    if (draw_mode_bar) render_music_stadium_mode_bar(it, ctx);
     return;
   }
 
   register_music_now_playing_hits(frame_hits(), g, show_metadata, false, rs.music.takeover, false);
 }
 
-void render_audio_peer_tab(Rgb565Surface &it, const UiFrameContext &ctx) {
-  const auto &rs = runtime_state();
-  const auto &ms = media_state();
-  const ResolvedTrackStrings trk = resolve_track_strings(ctx);
-  const VolumeControlGeom g = compute_volume_control_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      true, true, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  register_volume_control_hits(
-      frame_hits(), g,
-      VolumeControlWidgetIds{
-          WidgetId::MUSIC_SPEAKER_PICKER_BTN,
-          WidgetId::MUSIC_VOL_SLIDER,
-          WidgetId::MUSIC_VOL_UP_STEP,
-          WidgetId::MUSIC_VOL_DOWN_STEP,
-          WidgetId::MUSIC_VOL_MUTE_BTN,
-      });
-
-  const int scale_m = layout().base.scale_milli;
-  const int pct_w = std::min(g.hdr_max_w, dp_px_for(190, scale_m));
-  const int pct_x0 = g.cx - pct_w / 2;
-  const int pct_y0 = std::max(g.hdr_title_y + dp_px_for(12, scale_m), g.hdr_pct_y - dp_px_for(14, scale_m));
-  const int pct_h = std::max(0, std::min(dp_px_for(28, scale_m), (g.slider_y0 - 1) - pct_y0));
-  const int sl_rx0 = g.slider_x0 - 2;
-  const int sl_ry0 = g.slider_y0 - 2;
-  const int sl_rw = g.slider_w + 4;
-  const int sl_rh = g.slider_h + 4;
-
-  const int mode_bar_pill_top = layout().app_dock_y - (layout().dock_r + std::max(2, dp_px(3)));
-  bool fast_vol_redraw = false;
-  if (!dirty_band().is_full() && clip_y1() < mode_bar_pill_top && clip_y0() <= g.hdr_pct_y + 12 && pct_h > 0) {
-    const auto &ac = area_ctx_state();
-    const UiStrView art_mode = ctx.music_fullscreen_art_opt;
-    if (art_mode != "None") {
-      const ArtImageView art = select_music_art(ctx);
-      if (blit_album_art_cached_rect_view(it, art, ctx.cx, false, false, true, true, kArtDimMenu,
-                                          pct_x0, pct_y0, pct_w, pct_h) &&
-          blit_album_art_cached_rect_view(it, art, ctx.cx, false, false, true, true, kArtDimMenu,
-                                          sl_rx0, sl_ry0, sl_rw, sl_rh)) {
-        fast_vol_redraw = true;
-      }
-    } else if (!is_day_night_sky_wallpaper_url(ac.wallpaper_url)) {
-      const bool has_wall = (!ac.wallpaper_url.empty() &&
-                             ac.wallpaper_url == rs.music.loaded_wallpaper_url &&
-                             ctx.home_wallpaper_art.valid());
-      if (has_wall) {
-        if (blit_album_art_cached_rect_view(it, ctx.home_wallpaper_art, ctx.cx, false, false, true, false,
-                                            kArtDimMenu, pct_x0, pct_y0, pct_w, pct_h) &&
-            blit_album_art_cached_rect_view(it, ctx.home_wallpaper_art, ctx.cx, false, false, true, false,
-                                            kArtDimMenu, sl_rx0, sl_ry0, sl_rw, sl_rh)) {
-          fast_vol_redraw = true;
-        }
-      } else {
-        fill_rect_row_major(it, pct_x0, pct_y0, pct_w, pct_h, ctx.col_bg);
-        fill_rect_row_major(it, sl_rx0, sl_ry0, sl_rw, sl_rh, ctx.col_bg);
-        frame_base_claim();
-        backdrop_active() = true;
-        backdrop_max_lum_q8() = 64;
-        fast_vol_redraw = true;
-      }
-    }
-  }
-
-  const int vol_pct = std::clamp(ms.is_local ? ctx.spk_vol_pct : rs.music.remote_vol_pct, 0, 100);
-  if (!fast_vol_redraw) {
-    render_music_art_or_wallpaper_base(it, ctx, /*has_controls_scrim=*/true,
-                                       /*has_metadata_scrim=*/true, kArtDimMenu);
-
-    const int spk_ic = std::clamp(dp_px(16), 14, 24);
-    const int ic_gap = dp_px(6);
-    const int chev_gap = dp_px(6);
-    int chev_w = 0, cxo = 0, cb = 0, cth = 0;
-    if (ctx.font_small != nullptr) ctx.font_small->measure(">", &chev_w, &cxo, &cb, &cth);
-    const int name_max_w = std::max(40, g.spk_hdr_w - spk_ic - ic_gap - chev_gap - chev_w - dp_px(8));
-    const std::string spk_fit = fit_text_to_width_font(trk.speaker_name, name_max_w, ctx.font_small);
-    int tw = 0, txo = 0, tb = 0, th = 0;
-    if (ctx.font_small != nullptr) ctx.font_small->measure(spk_fit.c_str(), &tw, &txo, &tb, &th);
-    const int tot_w = spk_ic + ic_gap + tw + chev_gap + chev_w;
-    const int sx0 = g.cx - tot_w / 2;
-    const UiColor hdr_ic_c = ms.is_local ? ctx.col_slate : ctx.theme_secondary;
-    render_mdi_icon(it, ms.is_local ? "mdi:speaker" : "mdi:speaker-wireless",
-                    sx0 + spk_ic / 2, g.hdr_title_y, spk_ic, hdr_ic_c, true);
-    ui::shadow_print(it, sx0 + spk_ic + ic_gap, g.hdr_title_y, ctx.font_small, ctx.col_white,
-                     TextAlign::CENTER_LEFT, spk_fit.c_str(), true);
-    ui::shadow_print(it, sx0 + spk_ic + ic_gap + tw + chev_gap, g.hdr_title_y, ctx.font_small,
-                     ctx.theme_secondary, TextAlign::CENTER_LEFT, ">", true);
-  }
-
-  const int step_v = std::clamp(ctx.vol_step_pct, 1, 25);
-  char up_lbl[16], dn_lbl[16];
-  if (ms.is_local) {
-    std::snprintf(up_lbl, sizeof(up_lbl), "+%d%%", step_v);
-    std::snprintf(dn_lbl, sizeof(dn_lbl), "-%d%%", step_v);
-  } else {
-    std::snprintf(up_lbl, sizeof(up_lbl), "Vol +");
-    std::snprintf(dn_lbl, sizeof(dn_lbl), "Vol -");
-  }
-  ui::VolumeControlViewSpec vol_spec{};
-  vol_spec.vol_pct = vol_pct;
-  vol_spec.has_pct = true;
-  vol_spec.muted = ms.muted;
-  vol_spec.has_set = true;
-  vol_spec.has_step = true;
-  vol_spec.has_mute = true;
-  vol_spec.fast_vol_redraw = fast_vol_redraw;
-  vol_spec.up_label = up_lbl;
-  vol_spec.down_label = dn_lbl;
-  ui::render_volume_control_body(it, ctx, g, vol_spec);
-
-  render_music_stadium_mode_bar(it, ctx);
-}
-
-
 }  // namespace
 
 void music_volume_dirty_band(int &out_y0, int &out_y1) noexcept {
-  const VolumeControlGeom g = compute_volume_control_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      true, true, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  compute_volume_control_dirty_band(g, layout().base.scale_milli, out_y0, out_y1);
+  const VolumePopoverGeom g = compute_music_volume_popover_geom(media_state());
+  compute_volume_popover_dirty_band(g, out_y0, out_y1);
 }
 
 void render_music_page(Rgb565Surface &it, const UiFrameContext &ctx) {
-  const auto &m = runtime_state().music;
+  const auto &rs = runtime_state();
+  const auto &m = rs.music;
 
   if (m.takeover == MusicTakeover::ACTION_SHEET) {
     render_music_art_or_wallpaper_base(it, ctx, /*has_controls_scrim=*/true,
                                        /*has_metadata_scrim=*/true, kArtDimMenu);
     render_music_action_sheet_takeover(it, ctx);
+    return;
+  }
+
+  if (m.takeover == MusicTakeover::VOLUME) {
+    if (m.view == MusicView::LIBRARY && m.drilldown == MusicDrilldown::NONE) {
+      render_music_browse_views(it, ctx, /*draw_mode_bar=*/false);
+    } else if (m.view == MusicView::TRACK && m.drilldown == MusicDrilldown::NONE) {
+      render_music_track_root_view(it, ctx, /*draw_mode_bar=*/false);
+    } else if (m.view == MusicView::LYRICS && m.drilldown == MusicDrilldown::NONE) {
+      render_music_lyrics_view(it, ctx, /*draw_mode_bar=*/false, /*force_hud=*/true);
+    } else {
+      render_now_playing_view(it, ctx, /*draw_mode_bar=*/false, /*force_hud=*/true);
+    }
+    frame_hits().clear();
+
+    const auto &ms = media_state();
+    const VolumePopoverGeom g = compute_music_volume_popover_geom(ms);
+    const auto &gest = touch_gesture();
+    const int cur_ctx = compute_touch_context(rs);
+    uint16_t pressed_wid = WidgetId::NONE;
+    if (gest.active && !gest.swipe_committed && !gest.tap_cancelled &&
+        gest.start_page == PageId::MUSIC && gest.start_context == cur_ctx) {
+      if (gest.pressed_wid == WidgetId::MUSIC_VOL_UP_STEP ||
+          gest.pressed_wid == WidgetId::MUSIC_VOL_DOWN_STEP ||
+          gest.pressed_wid == WidgetId::MUSIC_VOL_MUTE_BTN) {
+        pressed_wid = gest.pressed_wid;
+      }
+    }
+    ui::VolumePopoverViewSpec vspec{};
+    vspec.vol_pct = std::clamp(ms.is_local ? ctx.spk_vol_pct : rs.music.remote_vol_pct, 0, 100);
+    vspec.has_pct = true;
+    vspec.muted = music_has_mute_cap(ms) && ms.muted;
+    vspec.pressed_wid = pressed_wid;
+    vspec.wids = VolumePopoverWidgetIds{
+        WidgetId::MUSIC_TAKEOVER_BACKDROP,
+        WidgetId::MUSIC_VOL_MUTE_BTN,
+        WidgetId::MUSIC_VOL_UP_STEP,
+        WidgetId::MUSIC_VOL_DOWN_STEP,
+    };
+    ui::render_volume_popover(it, ctx, g, vspec);
+    render_music_stadium_mode_bar(it, ctx);
     return;
   }
 
@@ -1487,9 +1438,6 @@ void render_music_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       return;
     case MusicView::LYRICS:
       render_music_lyrics_view(it, ctx);
-      return;
-    case MusicView::AUDIO:
-      render_audio_peer_tab(it, ctx);
       return;
     case MusicView::SPEAKERS:
       render_music_browse_views(it, ctx);

@@ -293,9 +293,7 @@ media_player:
                   latter_ui::schedule_anim_band_disp_update(&id(disp1), qy0, qy1);
                 } else if (!state_changed && vol_changed && !rs.nav.quick_actions_open &&
                            rs.nav.gui_page == latter_core::PageId::MUSIC &&
-                           rs.music.view == latter_core::MusicView::AUDIO &&
-                           rs.music.drilldown == latter_core::MusicDrilldown::NONE &&
-                           rs.music.takeover == latter_core::MusicTakeover::NONE) {
+                           rs.music.takeover == latter_core::MusicTakeover::VOLUME) {
                   int vy0 = 0, vy1 = 0;
                   latter_ui::music_volume_dirty_band(vy0, vy1);
                   latter_ui::schedule_anim_band_disp_update(&id(disp1), vy0, vy1);

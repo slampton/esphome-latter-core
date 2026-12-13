@@ -528,21 +528,17 @@ void render_center_arbor_aa(Rgb565Surface &it, int cx, int cy,
                             UiColor outer_col, UiColor cap_col,
                             UiColor jewel_col);
 
-struct VolumeControlViewSpec {
+struct VolumePopoverViewSpec {
   int vol_pct{-1};
   bool has_pct{false};
   bool muted{false};
-  bool has_set{true};
-  bool has_step{true};
-  bool has_mute{true};
-  bool fast_vol_redraw{false};
-  const char *up_label{"Vol +"};
-  const char *down_label{"Vol -"};
+  uint16_t pressed_wid{WidgetId::NONE};
+  VolumePopoverWidgetIds wids{};
 };
 
-void render_volume_control_body(Rgb565Surface &it, const UiFrameContext &ctx,
-                                const VolumeControlGeom &g,
-                                const VolumeControlViewSpec &spec);
+void render_volume_popover(Rgb565Surface &it, const UiFrameContext &ctx,
+                           const VolumePopoverGeom &g,
+                           const VolumePopoverViewSpec &spec);
 
 void render_non_art_backdrop(Rgb565Surface &it, const UiFrameContext &ctx,
                              int dim_level = 0);

@@ -558,14 +558,17 @@ void test_live_touch_engine_end_to_end_5geom() {
       eng.on_touch_up(15140U);
       LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING);
 
-      // D-108 Q2: Music has 4 peer tabs [Now Playing, Library, Track, Volume] (fits all panels without scrolling);
-      // Volume header exposes tappable MUSIC_SPEAKER_PICKER_BTN opening SPEAKERS as a < Back drilldown.
-      activate_music_peer_tab(MusicView::AUDIO, 15250U, true);
+      // D-121: Music has 4 mode-bar slots [Now Playing, Library, Track, Volume Popover];
+      // bottom speaker switcher opens SPEAKERS (< Back -> NOW_PLAYING), and Speaker slot 3 opens
+      // the anchored round Volume HUD popover over whichever view is active.
+      rs.music.hud_active = true;
+      rs.music.hud_timer = 15250U;
+      rs.music.action_feedback.clear();
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
-      const HitRegion *vol_spk = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN);
-      LATTER_CHECK(vol_spk != nullptr);
-      eng.on_touch_down(vol_spk->cx(), vol_spk->cy(), 15300U);
+      const HitRegion *np_spk_init = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN);
+      LATTER_CHECK(np_spk_init != nullptr);
+      eng.on_touch_down(np_spk_init->cx(), np_spk_init->cy(), 15300U);
       eng.on_touch_up(15320U);
       LATTER_CHECK(rs.music.view == MusicView::SPEAKERS && rs.music.drilldown == MusicDrilldown::NONE);
       frame_hits().clear();
@@ -574,45 +577,50 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(spk_back != nullptr);
       eng.on_touch_down(spk_back->cx(), spk_back->cy(), 15460U);
       eng.on_touch_up(15480U);
-      LATTER_CHECK(rs.music.view == MusicView::AUDIO && rs.music.drilldown == MusicDrilldown::NONE);
-      frame_hits().clear();
-      render_active_page(fix.surf, fix.ctx);
-      const int vol_slot = mode_bar_slot_for_music_view(MusicView::AUDIO, layout().dock_slot_count);
-      const HitRegion *vol_mb = frame_hits().find_by_id_param(
-          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + (vol_slot - rs.music.mode_bar_win_start)),
-          static_cast<int16_t>(vol_slot));
-      LATTER_CHECK(vol_mb != nullptr);
-      eng.on_touch_down(vol_mb->cx(), vol_mb->cy(), 15620U);
-      eng.on_touch_up(15640U);
       LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING && rs.music.drilldown == MusicDrilldown::NONE);
 
       // Re-tapping Now Playing while HUD is open (non-Always-Visible) dismisses HUD immediately
       rs.music.hud_active = true;
-      rs.music.hud_timer = 15680U;
+      rs.music.hud_timer = 15560U;
       rs.music.action_feedback.clear();
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
       const HitRegion *np_mb = frame_hits().find_by_id_param(
           static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE), static_cast<int16_t>(0));
       LATTER_CHECK(np_mb != nullptr);
-      eng.on_touch_down(np_mb->cx(), np_mb->cy(), 15720U);
-      eng.on_touch_up(15740U);
+      eng.on_touch_down(np_mb->cx(), np_mb->cy(), 15620U);
+      eng.on_touch_up(15640U);
       LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING && !rs.music.hud_active);
 
-      // NOW_PLAYING speaker caption opens SPEAKERS drilldown directly
+      // Tap Volume slot 3 -> opens MusicTakeover::VOLUME over NOW_PLAYING; re-tapping closes it.
       rs.music.hud_active = true;
-      rs.music.hud_timer = 15760U;
+      rs.music.hud_timer = 15700U;
       rs.music.action_feedback.clear();
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
-      const HitRegion *np_spk = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN);
-      LATTER_CHECK(np_spk != nullptr);
-      eng.on_touch_down(np_spk->cx(), np_spk->cy(), 15820U);
-      eng.on_touch_up(15840U);
-      LATTER_CHECK(rs.music.view == MusicView::SPEAKERS && rs.music.drilldown == MusicDrilldown::NONE);
+      const HitRegion *vol_mb = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + kMusicVolumeModeSlot),
+          static_cast<int16_t>(kMusicVolumeModeSlot));
+      LATTER_CHECK(vol_mb != nullptr && (vol_mb->flags & kHitLongPress) != 0U);
+      eng.on_touch_down(vol_mb->cx(), vol_mb->cy(), 15720U);
+      eng.on_touch_up(15740U);
+      LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING && rs.music.takeover == MusicTakeover::VOLUME);
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_TAKEOVER_BACKDROP) != nullptr);
 
-      // TRACK hub -> TRACK_INFO -> Back -> TRACK, and TRACK row 3 -> LYRICS -> HUD -> Volume -> tap Volume -> returns to LYRICS
-      activate_music_peer_tab(MusicView::TRACK, 15900U, true);
+      // 1-tap live mode bar: tapping TRACK while Volume popover is open dismisses HUD AND switches to TRACK.
+      const HitRegion *trk_live = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + 2), static_cast<int16_t>(2));
+      LATTER_CHECK(trk_live != nullptr);
+      eng.on_touch_down(trk_live->cx(), trk_live->cy(), 15860U);
+      eng.on_touch_up(15880U);
+      LATTER_CHECK(rs.music.view == MusicView::TRACK && rs.music.takeover == MusicTakeover::NONE);
+
+      // TRACK hub -> TRACK_INFO -> Back -> TRACK, and TRACK row 3 -> LYRICS -> HUD -> Volume popover -> tap Volume -> stays on LYRICS
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
       const HitRegion *info_row = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + 2));
@@ -637,18 +645,32 @@ void test_live_touch_engine_end_to_end_5geom() {
       eng.on_touch_up(16100U);
       LATTER_CHECK(rs.music.view == MusicView::LYRICS && !rs.music.hud_active);
 
-      // From LYRICS -> open HUD -> tap Volume -> tap Volume again -> returns cleanly to LYRICS
-      activate_music_peer_tab(MusicView::AUDIO, 16120U, true);
-      LATTER_CHECK(rs.music.view == MusicView::AUDIO && rs.music.return_to_lyrics);
+      // From LYRICS with HUD open -> tap Volume -> opens popover over LYRICS -> tap Volume again -> dismisses back to LYRICS
+      rs.music.hud_active = true;
+      rs.music.hud_timer = 16110U;
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
-      const HitRegion *vol_mb2 = frame_hits().find_by_id_param(
-          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + (vol_slot - rs.music.mode_bar_win_start)),
-          static_cast<int16_t>(vol_slot));
-      LATTER_CHECK(vol_mb2 != nullptr);
-      eng.on_touch_down(vol_mb2->cx(), vol_mb2->cy(), 16150U);
+      const HitRegion *vol_mb_lyr = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + kMusicVolumeModeSlot),
+          static_cast<int16_t>(kMusicVolumeModeSlot));
+      LATTER_CHECK(vol_mb_lyr != nullptr);
+      eng.on_touch_down(vol_mb_lyr->cx(), vol_mb_lyr->cy(), 16120U);
+      eng.on_touch_up(16130U);
+      LATTER_CHECK(rs.music.view == MusicView::LYRICS && rs.music.takeover == MusicTakeover::VOLUME);
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *vol_mb_lyr2 = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + kMusicVolumeModeSlot),
+          static_cast<int16_t>(kMusicVolumeModeSlot));
+      LATTER_CHECK(vol_mb_lyr2 != nullptr);
+      eng.on_touch_down(vol_mb_lyr2->cx(), vol_mb_lyr2->cy(), 16145U);
+      eng.on_touch_up(16155U);
+      // Debounce guard holds (<110ms); verify backdrop tap cleanly dismisses back to LYRICS.
+      const HitRegion *vol_bd = frame_hits().find_by_id(WidgetId::MUSIC_TAKEOVER_BACKDROP);
+      LATTER_CHECK(vol_bd != nullptr);
+      eng.on_touch_down(vol_bd->cx(), vol_bd->cy(), 16160U);
       eng.on_touch_up(16170U);
-      LATTER_CHECK(rs.music.view == MusicView::LYRICS && !rs.music.hud_active && !rs.music.return_to_lyrics);
+      LATTER_CHECK(rs.music.view == MusicView::LYRICS && rs.music.takeover == MusicTakeover::NONE);
 
       // Rotary select wakes hidden NOW_PLAYING HUD in Art Only mode (where focus_at(0) is null)
       const auto saved_music_ov = fix.ctx.music_overlay_style_opt;
@@ -924,7 +946,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       activate_music_peer_tab(MusicView::LIBRARY, 16550U);
       activate_music_peer_tab(MusicView::TRACK, 16600U);
       activate_music_peer_tab(MusicView::SPEAKERS, 16650U);
-      activate_music_peer_tab(MusicView::AUDIO, 16700U);
+      activate_music_peer_tab(MusicView::NOW_PLAYING, 16700U);
 
       // Zero RPCs emitted during rapid traversal across SPEAKERS.
       uint32_t pump_t = 16750U;
@@ -945,6 +967,82 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(deb_box.published.size() == 1U);
       LATTER_CHECK(deb_box.published[0].find(":1/1|") != std::string::npos);
       LATTER_CHECK(deb_box.published[0].find("\"mode\":\"speakers\"") != std::string::npos);
+
+      // D-121 Music Volume HUD Popover: 0 ms touch-down + 320/140 ms repeat, Mute orb, 480 ms long-press quick mute,
+      // hardware "back" dismiss, and 5000 ms auto-dismiss.
+      core_timeout_bridge().reset();
+      rs.nav.gui_page = PageId::MUSIC;
+      rs.music.view = MusicView::NOW_PLAYING;
+      rs.music.drilldown = MusicDrilldown::NONE;
+      rs.music.takeover = MusicTakeover::NONE;
+      rs.music.hud_active = true;
+      rs.music.hud_timer = 25000U;
+      media_state().is_local = true;
+      media_state().muted = false;
+      media_state().media_caps = kMediaCapDefault;
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+
+      // 480 ms long-press on bottom-right Speaker slot toggles Mute directly without opening popover.
+      const HitRegion *spk_lp = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + kMusicVolumeModeSlot),
+          static_cast<int16_t>(kMusicVolumeModeSlot));
+      LATTER_CHECK(spk_lp != nullptr && (spk_lp->flags & kHitLongPress) != 0U);
+      eng.on_touch_down(spk_lp->cx(), spk_lp->cy(), 25100U);
+      eng.tick(25100U + kinematics::kLongPressHoldMs);
+      eng.on_touch_up(25100U + kinematics::kLongPressHoldMs + 20U);
+      LATTER_CHECK(media_state().muted);
+      LATTER_CHECK(rs.music.takeover == MusicTakeover::NONE);
+      LATTER_CHECK(rs.music.action_feedback == "Muted");
+
+      // Tap Speaker slot -> opens Volume popover; 0 ms touch-down on + steps immediately (and unmutes),
+      // then 320 ms + 140 ms hold repeats step again.
+      eng.on_touch_down(spk_lp->cx(), spk_lp->cy(), 26000U);
+      eng.on_touch_up(26020U);
+      LATTER_CHECK(rs.music.takeover == MusicTakeover::VOLUME);
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *vol_up = frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP);
+      const HitRegion *vol_dn = frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP);
+      const HitRegion *vol_mt = frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN);
+      LATTER_CHECK(vol_up != nullptr && vol_dn != nullptr && vol_mt != nullptr);
+
+      const size_t step_before = std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME);
+      eng.on_touch_down(vol_up->cx(), vol_up->cy(), 26200U);
+      LATTER_CHECK(std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME) ==
+                   static_cast<std::ptrdiff_t>(step_before + 1U));
+      LATTER_CHECK(!media_state().muted);
+      eng.tick(26200U + 320U);
+      LATTER_CHECK(std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME) ==
+                   static_cast<std::ptrdiff_t>(step_before + 2U));
+      eng.tick(26200U + 320U + 140U);
+      LATTER_CHECK(std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME) ==
+                   static_cast<std::ptrdiff_t>(step_before + 3U));
+      eng.on_touch_up(26200U + 500U);
+
+      // Tap Mute orb inside popover toggles muted state and keeps popover open.
+      eng.on_touch_down(vol_mt->cx(), vol_mt->cy(), 27000U);
+      eng.on_touch_up(27020U);
+      LATTER_CHECK(media_state().muted && rs.music.takeover == MusicTakeover::VOLUME);
+
+      // Hardware "back" dismisses popover locally.
+      eng.on_input_event("back", 0, 27300U);
+      LATTER_CHECK(rs.music.takeover == MusicTakeover::NONE && rs.music.view == MusicView::NOW_PLAYING);
+
+      // Re-open Volume popover and verify 5000 ms inactivity auto-dismiss via tick().
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+      const HitRegion *spk_reopen = frame_hits().find_by_id_param(
+          static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + kMusicVolumeModeSlot),
+          static_cast<int16_t>(kMusicVolumeModeSlot));
+      LATTER_CHECK(spk_reopen != nullptr);
+      eng.on_touch_down(spk_reopen->cx(), spk_reopen->cy(), 27600U);
+      eng.on_touch_up(27620U);
+      LATTER_CHECK(rs.music.takeover == MusicTakeover::VOLUME);
+      eng.tick(27620U + 4999U);
+      LATTER_CHECK(rs.music.takeover == MusicTakeover::VOLUME);
+      eng.tick(27620U + 5000U);
+      LATTER_CHECK(rs.music.takeover == MusicTakeover::NONE);
 
       core_timeout_bridge().reset();
       latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));

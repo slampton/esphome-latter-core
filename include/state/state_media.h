@@ -14,8 +14,7 @@ enum class MusicView : uint8_t {
   LIBRARY     = 1,
   TRACK       = 2,
   SPEAKERS    = 3,
-  AUDIO       = 4,
-  LYRICS      = 5,
+  LYRICS      = 4,
 };
 
 enum class MusicDrilldown : uint8_t {
@@ -31,23 +30,24 @@ enum class MusicTakeover : uint8_t {
   NONE         = 0,
   SCRUB        = 1,
   ACTION_SHEET = 2,
+  VOLUME       = 3,
 };
 
 inline constexpr int kMusicPeerTabCount = 4;
+inline constexpr int kMusicVolumeModeSlot = 3;
 
 inline constexpr bool is_music_ambient_tab(MusicView v) noexcept {
   return v == MusicView::NOW_PLAYING || v == MusicView::LYRICS;
 }
 
-// Unified 4-tab Music mode bar across all 9 geometries (D-108 amends D-098):
-//   0: Now Playing | 1: Library | 2: Track | 3: Volume (Speakers via Volume header / NP caption)
+// Unified 4-slot Music mode bar across all 9 geometries (D-121 amends D-108):
+//   0: Now Playing | 1: Library | 2: Track | 3: Volume HUD Popover (Speakers via Now Playing switcher)
 inline constexpr MusicView music_view_for_mode_bar_slot(int global_idx, int /*dock_slot_count*/ = 4) noexcept {
   switch (global_idx) {
     case 0: return MusicView::NOW_PLAYING;
     case 1: return MusicView::LIBRARY;
     case 2: return MusicView::TRACK;
-    case 3:
-    default: return MusicView::AUDIO;
+    default: return MusicView::NOW_PLAYING;
   }
 }
 
@@ -56,7 +56,6 @@ inline constexpr int mode_bar_slot_for_music_view(MusicView view, int /*dock_slo
     case MusicView::NOW_PLAYING: return 0;
     case MusicView::LIBRARY:     return 1;
     case MusicView::TRACK:       return 2;
-    case MusicView::AUDIO:       return 3;
     case MusicView::SPEAKERS:
     case MusicView::LYRICS:
     default:                     return -1;
@@ -215,6 +214,10 @@ extern MediaState g_media_state;
 
 inline MediaState &media_state() noexcept {
   return g_media_state;
+}
+
+inline constexpr bool music_has_mute_cap(const MediaState &ms) noexcept {
+  return ms.is_local || (ms.media_caps == 0U) || ((ms.media_caps & kMediaCapVolumeMute) != 0U);
 }
 
 inline constexpr size_t kMaxMusicLyricLines = 128;

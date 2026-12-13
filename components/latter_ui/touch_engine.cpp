@@ -649,6 +649,34 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
   }
 
   if (rs.nav.gui_page == PageId::MUSIC) {
+    if (rs.music.takeover == MusicTakeover::VOLUME) {
+      rs.music.takeover_interacted_ms = (now_touch == 0U) ? 1U : now_touch;
+      rs.music.hud_timer = now_touch;
+      if (wid == WidgetId::MUSIC_VOL_UP_STEP || wid == WidgetId::MUSIC_VOL_DOWN_STEP) {
+        gest.pressed_wid = wid;
+        gest.arm_repeat(wid);
+        arm_remote_dpad_repeat_timeout();
+        if (touch_router().allow_tap(now_touch, TOUCH_DEBOUNCE_RAPID, tkey)) {
+          TouchGestureEngine::do_music_step_volume_(
+              (wid == WidgetId::MUSIC_VOL_UP_STEP) ? 1 : -1, rt_, now_touch);
+        } else {
+          int vy0 = 0, vy1 = SCREEN_H - 1;
+          music_volume_dirty_band(vy0, vy1);
+          rt_.schedule_band_disp(vy0, vy1);
+        }
+        return;
+      }
+      if (hit != nullptr && (hit->flags & kHitLongPress) != 0U) {
+        gest.arm_long_press(wid, hit->param);
+        schedule_core_timeout(kTimeoutTouchLongPressId, kinematics::kLongPressHoldMs, []() {
+          touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
+        });
+        if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) {
+          rt_.schedule_band_disp(dock_dirty_band_y0(), SCREEN_H - 1);
+        }
+      }
+      return;
+    }
     if (rs.music.takeover != MusicTakeover::NONE) {
       rs.music.takeover_interacted_ms = (now_touch == 0U) ? 1U : now_touch;
       if (wid == WidgetId::BACK_BUTTON) {
@@ -657,16 +685,6 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
         }
         return;
       }
-      return;
-    }
-    if (rs.music.view == MusicView::AUDIO && rs.music.drilldown == MusicDrilldown::NONE) {
-      const HitRegion *v_hit = frame_hits().hit_test(touch.x, touch.y, kHitVertSlider);
-      if (v_hit != nullptr && v_hit->widget_id == WidgetId::MUSIC_VOL_SLIDER) {
-        rs.music.hud_timer = now_touch;
-      }
-      return;
-    }
-    if (rs.music.view == MusicView::NOW_PLAYING && rs.music.drilldown == MusicDrilldown::NONE) {
       return;
     }
     if (wid == WidgetId::BACK_BUTTON) {
@@ -680,6 +698,9 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
       schedule_core_timeout(kTimeoutTouchLongPressId, kinematics::kLongPressHoldMs, []() {
         touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
       });
+      if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) {
+        rt_.schedule_band_disp(dock_dirty_band_y0(), SCREEN_H - 1);
+      }
     }
     return;
   }
@@ -904,49 +925,13 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
   const int dx = gest.last_x - gest.start_x;
   const int dy = gest.last_y - gest.start_y;
   const TouchPt tp{gest.last_x, gest.last_y};
-  const HitRegion *start_vslider = frame_hits().hit_test(gest.start_x, gest.start_y, kHitVertSlider);
   const HitRegion *start_slider = frame_hits().hit_test(gest.start_x, gest.start_y, kHitHorizSlider);
   const int cur_ctx = compute_touch_context(rs);
 
   if (cur_ctx == gest.start_context && rs.nav.quick_actions_open) {
     TouchGestureEngine::handle_quick_actions_release_(*this, now_rel, start_slider);
   } else if (cur_ctx == gest.start_context) {
-    if (!gest.swipe_committed && start_vslider != nullptr &&
-        start_vslider->widget_id == WidgetId::MUSIC_VOL_SLIDER &&
-        rs.nav.gui_page == PageId::MUSIC &&
-        rs.music.view == MusicView::AUDIO &&
-        rs.music.drilldown == MusicDrilldown::NONE &&
-        rs.music.takeover == MusicTakeover::NONE) {
-      rs.music.hud_timer = now_rel;
-      rs.music.takeover_interacted_ms = (now_rel == 0U) ? 1U : now_rel;
-      auto &ms = media_state();
-      const int min_v = 0;
-      const int next_pct = std::clamp(
-          static_cast<int>(std::lround((1.0f - start_vslider->norm_y(tp.y)) * 100.0f)), min_v, 100);
-      const bool was_muted = ms.muted;
-      if (ms.muted && next_pct > 0) rs.music.note_opt_muted(ms, false, now_rel);
-      last_local_vol_tap_ms() = now_rel;
-      rs.music.has_local_vol_tap = true;
-      if (ms.is_local) {
-        rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
-        if (was_muted) {
-          mark_dirty_full();
-          rt_.schedule_disp();
-        }
-      } else {
-        remote_vol_pct() = next_pct;
-        latter_core::emit_media_volume(TouchGestureEngine::resolve_music_speaker_entity_(rs), "set", next_pct);
-        if (!was_muted) {
-          int vy0 = 0, vy1 = SCREEN_H - 1;
-          music_volume_dirty_band(vy0, vy1);
-          rt_.schedule_band_disp(vy0, vy1);
-        } else {
-          mark_dirty_full();
-          rt_.schedule_disp();
-        }
-      }
-      gest.tap_cancelled = true;
-    } else if (!gest.swipe_committed && start_slider != nullptr) {
+    if (!gest.swipe_committed && start_slider != nullptr) {
       if (start_slider->widget_id == WidgetId::MUSIC_SCRUB_BAR &&
           rs.nav.gui_page == PageId::MUSIC && rs.music.takeover == MusicTakeover::SCRUB) {
         rs.music.takeover_interacted_ms = (now_rel == 0U) ? 1U : now_rel;
@@ -1152,6 +1137,13 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
              rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
     int vy0 = 0, vy1 = SCREEN_H - 1;
     remote_volume_dirty_band(vy0, vy1);
+    rt_.schedule_band_disp(vy0, vy1);
+  } else if ((prev_pressed_wid == WidgetId::MUSIC_VOL_UP_STEP ||
+              prev_pressed_wid == WidgetId::MUSIC_VOL_DOWN_STEP) &&
+             rs.nav.gui_page == PageId::MUSIC &&
+             rs.music.takeover == MusicTakeover::VOLUME) {
+    int vy0 = 0, vy1 = SCREEN_H - 1;
+    music_volume_dirty_band(vy0, vy1);
     rt_.schedule_band_disp(vy0, vy1);
   } else if (lp_wid != 0U) {
     if (rs.nav.gui_page == PageId::REMOTE) {
@@ -1918,6 +1910,10 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
                  gest.long_press_wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) {
         rt_.schedule_band_disp(dock_dirty_band_y0(), SCREEN_H - 1);
       }
+    } else if (rs.nav.gui_page == PageId::MUSIC &&
+               gest.long_press_wid >= WidgetId::MODE_BAR_SLOT_BASE &&
+               gest.long_press_wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) {
+      rt_.schedule_band_disp(dock_dirty_band_y0(), SCREEN_H - 1);
     }
   }
   if (prev_rep_armed && !gest.repeat_armed) {
@@ -1935,6 +1931,13 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
       remote_volume_dirty_band(vy0, vy1);
       rt_.schedule_band_disp(vy0, vy1);
     }
+  } else if (prev_pressed != 0U && gest.pressed_wid == 0U &&
+             rs.nav.gui_page == PageId::MUSIC && rs.music.takeover == MusicTakeover::VOLUME &&
+             (prev_pressed == WidgetId::MUSIC_VOL_UP_STEP ||
+              prev_pressed == WidgetId::MUSIC_VOL_DOWN_STEP)) {
+    int vy0 = 0, vy1 = SCREEN_H - 1;
+    music_volume_dirty_band(vy0, vy1);
+    rt_.schedule_band_disp(vy0, vy1);
   }
 
   if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) {
@@ -2059,52 +2062,6 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
       }
     }
     (void)try_commit_kinematic_swipe_(false, now_u);
-    return;
-  }
-
-  const HitRegion *vsl_hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitVertSlider);
-  if (vsl_hit != nullptr && vsl_hit->widget_id == WidgetId::MUSIC_VOL_SLIDER &&
-      rs.nav.gui_page == PageId::MUSIC &&
-      rs.music.view == MusicView::AUDIO &&
-      rs.music.drilldown == MusicDrilldown::NONE &&
-      rs.music.takeover == MusicTakeover::NONE &&
-      (gest.axis_lock == GestureAxisLock::Slider ||
-       (gest.axis_lock != GestureAxisLock::Horizontal &&
-        std::abs(dy) >= ly.drag_start() && is_axis_dominant(dy, dx)))) {
-    gest.axis_lock = GestureAxisLock::Slider;
-    gest.tap_cancelled = true;
-    rs.music.hud_timer = now_u;
-    rs.music.takeover_interacted_ms = (now_u == 0U) ? 1U : now_u;
-    auto &ms = media_state();
-    const int min_v = 0;
-    const int next_pct = std::clamp(
-        static_cast<int>(std::lround((1.0f - vsl_hit->norm_y(ty)) * 100.0f)), min_v, 100);
-    const bool was_muted = ms.muted;
-    if (ms.muted && next_pct > 0) ms.muted = false;
-    last_local_vol_tap_ms() = now_u;
-    if (ms.is_local) {
-      rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
-      if (was_muted) {
-        mark_dirty_full();
-        rt_.schedule_disp();
-      }
-    } else {
-      remote_vol_pct() = next_pct;
-      if (now_u - last_music_vol_drag_ms_ >= 120U) {
-        last_music_vol_drag_ms_ = now_u;
-        latter_core::emit_media_volume(TouchGestureEngine::resolve_music_speaker_entity_(rs), "set", next_pct);
-      }
-      if (now_u - last_disp_update_ms() >= 42U) {
-        if (!was_muted) {
-          int vy0 = 0, vy1 = SCREEN_H - 1;
-          music_volume_dirty_band(vy0, vy1);
-          rt_.schedule_band_disp(vy0, vy1);
-        } else {
-          mark_dirty_full();
-          rt_.schedule_disp();
-        }
-      }
-    }
     return;
   }
 
@@ -2286,6 +2243,22 @@ bool TouchGestureEngine::try_commit_long_press_(uint32_t now_ms) {
 
   gest.mark_long_press_fired();
   cancel_core_timeout(kTimeoutTouchLongPressId);
+
+  if (rs.nav.gui_page == PageId::MUSIC &&
+      gest.long_press_wid >= WidgetId::MODE_BAR_SLOT_BASE &&
+      gest.long_press_wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
+      static_cast<int>(gest.long_press_param) == kMusicVolumeModeSlot) {
+    if (music_has_mute_cap(media_state())) {
+      const uint32_t tkey =
+          make_tap_target_key(rs.nav.gui_page, gest.long_press_wid, gest.long_press_param);
+      if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        TouchGestureEngine::do_music_toggle_mute_(rt_, now_ms, rs.music.takeover == MusicTakeover::VOLUME);
+        return true;
+      }
+    }
+    rt_.schedule_disp();
+    return true;
+  }
 
   if (rs.nav.gui_page == PageId::MUSIC &&
       ((gest.long_press_wid >= WidgetId::LIST_SLOT_BASE &&
@@ -2738,7 +2711,8 @@ void TouchGestureEngine::tick(uint32_t now_ms, bool from_render_frame) {
     const uint32_t idle_ms = (now_ms >= rs.music.takeover_interacted_ms)
                                  ? (now_ms - rs.music.takeover_interacted_ms)
                                  : 0U;
-    if (rs.music.takeover == MusicTakeover::SCRUB && idle_ms >= 5000U) {
+    if ((rs.music.takeover == MusicTakeover::SCRUB || rs.music.takeover == MusicTakeover::VOLUME) &&
+        idle_ms >= 5000U) {
       rs.music.takeover = MusicTakeover::NONE;
       rs.music.hud_active = true;
       rs.music.hud_timer = now_ms;
@@ -2757,44 +2731,62 @@ void TouchGestureEngine::tick(uint32_t now_ms, bool from_render_frame) {
                                rs.nav.remote_subpage == RemoteSubpage::DPAD);
       const bool valid_vol = (rs.nav.gui_page == PageId::REMOTE &&
                               rs.nav.remote_subpage == RemoteSubpage::VOLUME);
-      if ((!valid_dpad && !valid_vol) ||
+      const bool valid_music_vol = (rs.nav.gui_page == PageId::MUSIC &&
+                                    rs.music.takeover == MusicTakeover::VOLUME);
+      if ((!valid_dpad && !valid_vol && !valid_music_vol) ||
           compute_touch_context(rs) != gest.start_context) {
         gest.clear_repeat();
         cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
       } else if (gest.should_fire_repeat(now_ms, kRemoteDpadRepeatDelayMs, kRemoteDpadRepeatIntervalMs)) {
-        const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
-        rs.remote.active_slot = act_slot;
-        if (valid_dpad) {
-          const int rkey = TouchGestureEngine::remote_key_for_widget_(gest.repeat_wid);
-          if (rkey >= 0 && rkey <= 3) {
-            TouchGestureEngine::do_remote_send_key_(rkey, act_slot, false, now_ms);
+        if (valid_music_vol) {
+          if (gest.repeat_wid == WidgetId::MUSIC_VOL_UP_STEP ||
+              gest.repeat_wid == WidgetId::MUSIC_VOL_DOWN_STEP) {
+            TouchGestureEngine::do_music_step_volume_(
+                (gest.repeat_wid == WidgetId::MUSIC_VOL_UP_STEP) ? 1 : -1,
+                rt_, now_ms, from_render_frame);
             gest.mark_repeat_fired(now_ms);
             schedule_core_timeout(kTimeoutRemoteDpadRepeatId, kRemoteDpadRepeatIntervalMs, []() {
               touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
             });
-            int fy0 = 0, fy1 = SCREEN_H - 1;
-            remote_dpad_feedback_dirty_band(fy0, fy1);
-            if (from_render_frame) {
-              mark_dirty_band(fy0, fy1);
-            } else {
-              rt_.schedule_band_disp(fy0, fy1);
-            }
           } else {
             gest.clear_repeat();
             cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
           }
-        } else if (gest.repeat_wid == WidgetId::REMOTE_VOL_UP ||
-                   gest.repeat_wid == WidgetId::REMOTE_VOL_DOWN) {
-          TouchGestureEngine::do_remote_step_volume_(
-              (gest.repeat_wid == WidgetId::REMOTE_VOL_UP) ? 1 : -1,
-              act_slot, rt_, now_ms, from_render_frame);
-          gest.mark_repeat_fired(now_ms);
-          schedule_core_timeout(kTimeoutRemoteDpadRepeatId, kRemoteDpadRepeatIntervalMs, []() {
-            touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
-          });
         } else {
-          gest.clear_repeat();
-          cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
+          const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
+          rs.remote.active_slot = act_slot;
+          if (valid_dpad) {
+            const int rkey = TouchGestureEngine::remote_key_for_widget_(gest.repeat_wid);
+            if (rkey >= 0 && rkey <= 3) {
+              TouchGestureEngine::do_remote_send_key_(rkey, act_slot, false, now_ms);
+              gest.mark_repeat_fired(now_ms);
+              schedule_core_timeout(kTimeoutRemoteDpadRepeatId, kRemoteDpadRepeatIntervalMs, []() {
+                touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
+              });
+              int fy0 = 0, fy1 = SCREEN_H - 1;
+              remote_dpad_feedback_dirty_band(fy0, fy1);
+              if (from_render_frame) {
+                mark_dirty_band(fy0, fy1);
+              } else {
+                rt_.schedule_band_disp(fy0, fy1);
+              }
+            } else {
+              gest.clear_repeat();
+              cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
+            }
+          } else if (gest.repeat_wid == WidgetId::REMOTE_VOL_UP ||
+                     gest.repeat_wid == WidgetId::REMOTE_VOL_DOWN) {
+            TouchGestureEngine::do_remote_step_volume_(
+                (gest.repeat_wid == WidgetId::REMOTE_VOL_UP) ? 1 : -1,
+                act_slot, rt_, now_ms, from_render_frame);
+            gest.mark_repeat_fired(now_ms);
+            schedule_core_timeout(kTimeoutRemoteDpadRepeatId, kRemoteDpadRepeatIntervalMs, []() {
+              touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
+            });
+          } else {
+            gest.clear_repeat();
+            cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
+          }
         }
       }
     }

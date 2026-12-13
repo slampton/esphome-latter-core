@@ -76,7 +76,6 @@ namespace WidgetId {
   static constexpr uint16_t MUSIC_SHUFFLE_BTN  = 127;
   static constexpr uint16_t MUSIC_REPEAT_BTN   = 128;
   static constexpr uint16_t MUSIC_ART_TAP      = 129;
-  static constexpr uint16_t MUSIC_VOL_SLIDER   = 135;
 
   // Shared HSV wheel & 4-column stepper
   static constexpr uint16_t COLOR_WHEEL_RING   = 130;

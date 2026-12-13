@@ -85,7 +85,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   ms.duration = 244.0f;
   ms.position = 48.0f;
   ms.position_updated_ms = 20000U;
-  ms.media_caps = kMediaCapShuffleSet | kMediaCapRepeatSet;
+  ms.media_caps = kMediaCapDefault | kMediaCapShuffleSet | kMediaCapRepeatSet;
   {
     const std::string tkey = build_music_track_key(ms.title, ms.artist);
     const std::string lrc_blob =
@@ -540,15 +540,116 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   rs.nav.home_subpage = HomeSubpage::MAIN;
   verify_scissor_band_isolation(fix, PageId::HOME, 80, 219);
 
-  // 2. PageId::MUSIC (5 Peer Tabs + Lyrics ambient/HUD + Speakers/Track/Library Drilldowns + Scrub & Action Sheet)
+  // 2. PageId::MUSIC (Peer Tabs + Lyrics ambient/HUD + Speakers/Track/Library Drilldowns + Scrub, Action Sheet & Volume Popover)
   rs.music.hud_active = true;
   rs.music.hud_timer = fix.ctx.now_ms;
   rs.music.takeover = MusicTakeover::NONE;
   for (MusicView v : {MusicView::NOW_PLAYING, MusicView::LIBRARY, MusicView::TRACK,
-                      MusicView::SPEAKERS, MusicView::AUDIO, MusicView::LYRICS}) {
+                      MusicView::SPEAKERS, MusicView::LYRICS}) {
     rs.music.view = v;
     rs.music.drilldown = MusicDrilldown::NONE;
     render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC");
+  }
+  rs.music.takeover = MusicTakeover::VOLUME;
+  rs.music.takeover_interacted_ms = fix.ctx.now_ms;
+  for (MusicView v : {MusicView::NOW_PLAYING, MusicView::LIBRARY, MusicView::TRACK, MusicView::LYRICS}) {
+    rs.music.view = v;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    render_page_full_and_check(fix, PageId::MUSIC, "MusicTakeover::VOLUME");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_TAKEOVER_BACKDROP) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) != nullptr);
+  }
+  {
+    const uint16_t saved_caps = media_state().media_caps;
+    media_state().media_caps = static_cast<uint16_t>(saved_caps & ~kMediaCapVolumeMute);
+    rs.music.view = MusicView::NOW_PLAYING;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    render_page_full_and_check(fix, PageId::MUSIC, "MusicTakeover::VOLUME no-mute");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) == nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
+    media_state().media_caps = saved_caps;
+  }
+  rs.music.takeover = MusicTakeover::NONE;
+
+  // D-121 grid layout parity: SPEAKERS & SELECT AREA match LIBRARY tile positions & dimensions on all geometries.
+  {
+    std::array<BrowseSlotItem, DeviceRuntimeState::kSlotsPerPage> saved_music_slots{};
+    std::copy_n(rs.slots[static_cast<size_t>(latter_rpc::SlotChannel::MUSIC)],
+                DeviceRuntimeState::kSlotsPerPage, saved_music_slots.begin());
+    const int saved_music_pg = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
+    const int saved_music_tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC);
+    std::array<BrowseSlotItem, DeviceRuntimeState::kSlotsPerPage> saved_area_slots{};
+    std::copy_n(rs.slots[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)],
+                DeviceRuntimeState::kSlotsPerPage, saved_area_slots.begin());
+    const int saved_area_pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
+    const int saved_area_tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST);
+    const auto saved_area = rs.area;
+    const auto saved_area_sub = rs.nav.area_subpage;
+
+    const int per_pg = control_tile_grid_per_page();
+    const int lib_total_pages = std::max(1, (8 + per_pg - 1) / per_pg);
+    const int lib_page_cnt = std::min(per_pg, 8);
+    rs.music.view = MusicView::LIBRARY;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    rs.music.category_page = 1;
+    render_page_full_and_check(fix, PageId::MUSIC, "LIBRARY grid parity");
+    const HitRegion *lib0 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + 0));
+    LATTER_CHECK(lib0 != nullptr);
+    const HitRegion lib0_copy = *lib0;
+
+    rs.slot_page_for(latter_rpc::SlotChannel::MUSIC) = 1;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC) = lib_total_pages;
+    auto *mslots = rs.music_slots();
+    for (int i = 0; i < static_cast<int>(DeviceRuntimeState::kSlotsPerPage); ++i) {
+      mslots[i] = BrowseSlotItem{};
+    }
+    for (int i = 0; i < lib_page_cnt && i < static_cast<int>(DeviceRuntimeState::kSlotsPerPage); ++i) {
+      mslots[i].id = "media_player.spk_" + std::to_string(i);
+      mslots[i].name = "Speaker " + std::to_string(i + 1);
+      mslots[i].type = "speaker";
+      mslots[i].level = 45;
+    }
+    rs.music.view = MusicView::SPEAKERS;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    render_page_full_and_check(fix, PageId::MUSIC, "SPEAKERS grid parity");
+    const HitRegion *spk0 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + 0));
+    LATTER_CHECK(spk0 != nullptr);
+    LATTER_CHECK(spk0->x0 == lib0_copy.x0 && spk0->y0 == lib0_copy.y0 &&
+                 spk0->x1 == lib0_copy.x1 && spk0->y1 == lib0_copy.y1);
+
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST) = lib_total_pages;
+    auto *aslots = rs.slots_for(latter_rpc::SlotChannel::AREA_LIST);
+    for (int i = 0; i < static_cast<int>(DeviceRuntimeState::kListSlotsPerPage); ++i) {
+      aslots[i] = BrowseSlotItem{};
+    }
+    for (int i = 0; i < lib_page_cnt && i < static_cast<int>(DeviceRuntimeState::kListSlotsPerPage); ++i) {
+      aslots[i].id = "area_" + std::to_string(i);
+      aslots[i].name = "Area " + std::to_string(i + 1);
+      aslots[i].type = "area";
+    }
+    rs.nav.area_subpage = AreaSubpage::PICKER;
+    rs.area.browse_mode = "areas";
+    rs.area.active_area_id = "area_0";
+    render_page_full_and_check(fix, PageId::AREA, "SELECT AREA grid parity");
+    const HitRegion *area0 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::AREA_PICKER_TILE_BASE + 0));
+    LATTER_CHECK(area0 != nullptr);
+    LATTER_CHECK(area0->x0 == lib0_copy.x0 && area0->y0 == lib0_copy.y0 &&
+                 area0->x1 == lib0_copy.x1 && area0->y1 == lib0_copy.y1);
+
+    std::copy_n(saved_music_slots.begin(), DeviceRuntimeState::kSlotsPerPage,
+                rs.slots[static_cast<size_t>(latter_rpc::SlotChannel::MUSIC)]);
+    rs.slot_page_for(latter_rpc::SlotChannel::MUSIC) = saved_music_pg;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC) = saved_music_tot;
+    std::copy_n(saved_area_slots.begin(), DeviceRuntimeState::kSlotsPerPage,
+                rs.slots[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)]);
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = saved_area_pg;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST) = saved_area_tot;
+    rs.area = saved_area;
+    rs.nav.area_subpage = saved_area_sub;
   }
   rs.music.view = MusicView::LYRICS;
   rs.music.drilldown = MusicDrilldown::NONE;
@@ -1676,8 +1777,8 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
       }
     }
 
-    // End-to-end MusicView::AUDIO partial-band volume update via render_music_page():
-    // preserves left pills and bottom mode bar pixel-for-pixel while updating pct header & slider.
+    // End-to-end MusicTakeover::VOLUME partial-band volume update via render_music_page():
+    // preserves bottom mode bar pixel-for-pixel while updating the popover % readout cleanly.
     art_canvas_drop_all();
     fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
     auto &rs = runtime_state();
@@ -1692,9 +1793,12 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     rs.nav.quick_actions_open = false;
     rs.nav.menu_scroll_active = false;
     rs.music = std::decay_t<decltype(rs.music)>{};
-    rs.music.view = MusicView::AUDIO;
+    rs.music.view = MusicView::NOW_PLAYING;
     rs.music.drilldown = MusicDrilldown::NONE;
-    rs.music.takeover = MusicTakeover::NONE;
+    rs.music.takeover = MusicTakeover::VOLUME;
+    rs.music.takeover_interacted_ms = 9000U;
+    rs.music.hud_active = true;
+    rs.music.hud_timer = 9000U;
     ms = MediaState{};
     ms.is_local = true;
     ms.muted = false;
@@ -1717,10 +1821,12 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     render_music_page(fix.surf, fix.ctx);
     const std::vector<uint16_t> full35 = fix.pixels;
 
-    const MusicVolumeGeom g = compute_music_volume_geom(
-        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_SLIDER) != nullptr);
+    const VolumePopoverGeom g = compute_volume_popover_geom(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+        kMusicPeerTabCount, true, true, true, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_TAKEOVER_BACKDROP) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) != nullptr);
 
@@ -1737,7 +1843,7 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     LATTER_CHECK(frame_base_state().painted);
     reset_clip_y_band();
 
-    // Bottom mode bar & all 3 left-column pills stay pixel-identical to full35.
+    // Bottom mode bar & all rows outside dirty band stay pixel-identical to full35.
     const int mode_bar_pill_top = layout().app_dock_y - (layout().dock_r + std::max(2, dp_px(3)));
     LATTER_CHECK(dirty_band().band_y1() < mode_bar_pill_top);
     for (int y = dirty_band().band_y1() + 1; y < SCREEN_H; ++y) {
@@ -1746,41 +1852,24 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
         LATTER_CHECK(fix.pixels[idx] == full35[idx]);
       }
     }
-    for (int y = g.up_y0; y < g.mute_y0 + g.btn_h; ++y) {
-      for (int x = g.btn_x0; x < g.btn_x0 + g.btn_w; ++x) {
-        const size_t idx = static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x);
-        LATTER_CHECK(fix.pixels[idx] == full35[idx]);
-      }
-    }
 
-    // Slider & percentage header visibly updated.
-    int slider_diff = 0;
-    for (int y = g.slider_y0; y < g.slider_y0 + g.slider_h; ++y) {
-      for (int x = g.slider_x0; x < g.slider_x0 + g.slider_w; ++x) {
-        const size_t idx = static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x);
-        if (fix.pixels[idx] != full35[idx]) ++slider_diff;
-      }
-    }
-    LATTER_CHECK(slider_diff > 20);
-
-    const int scale_m = layout().base.scale_milli;
-    const int pct_w = std::min(g.hdr_max_w, dp_px_for(190, scale_m));
-    const int pct_x0 = std::max(0, g.cx - pct_w / 2);
-    const int pct_x1 = std::min(SCREEN_W - 1, pct_x0 + pct_w - 1);
-    const int pct_y0 = std::max(0, g.hdr_pct_y - dp_px_for(14, scale_m));
-    const int pct_y1 = std::min(SCREEN_H - 1, pct_y0 + dp_px_for(28, scale_m));
+    // Popover percentage readout visibly updated.
+    const int hdr_w = dp_px(72);
+    const int hdr_x0 = std::max(0, g.hdr_beside ? (g.hdr_x - hdr_w) : (g.hdr_x - hdr_w / 2));
+    const int hdr_x1 = std::min(SCREEN_W - 1, g.hdr_beside ? (g.hdr_x + 4) : (g.hdr_x + hdr_w / 2));
+    const int hdr_y0 = std::max(0, g.hdr_cy - dp_px(16));
+    const int hdr_y1 = std::min(SCREEN_H - 1, g.hdr_cy + dp_px(16));
     int pct_diff = 0;
-    for (int y = pct_y0; y <= pct_y1; ++y) {
-      for (int x = pct_x0; x <= pct_x1; ++x) {
+    for (int y = hdr_y0; y <= hdr_y1; ++y) {
+      for (int x = hdr_x0; x <= hdr_x1; ++x) {
         const size_t idx = static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x);
         if (fix.pixels[idx] != full35[idx]) ++pct_diff;
       }
     }
     LATTER_CHECK(pct_diff > 5);
 
-    // Hit table remains complete after partial redraw (Volume header opens Speakers drilldown per D-108 Q2).
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_SLIDER) != nullptr);
+    // Hit table remains complete after partial redraw.
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_TAKEOVER_BACKDROP) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);

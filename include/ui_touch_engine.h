@@ -116,15 +116,18 @@ inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
   g.mode_bar_r = ly.dock_r;
   const int min_r = (g.min_hit + 1) / 2;
   g.mode_bar_pad = std::max(dp_px_for(8, s), min_r - g.mode_bar_r);
-  const int mode_bar_top = ly.app_dock_y - ly.dock_r;
-  g.spk_caption_y = mode_bar_top - dp_px_for(22, s);
+  const int mode_bar_zone_top = ly.app_dock_y - ly.dock_r - dp_px_for(14, s);
+  const int mode_bar_top = std::min(ly.app_dock_y - ly.dock_hit_r, mode_bar_zone_top);
+  const int sw_bottom_gap = (!round && h >= 480) ? dp_px_for(10, s) : dp_px_for(6, s);
+  const int sw_vis_h = std::max(dp_px_for(20, s), fonts.small + dp_px_for(6, s));
+  g.spk_caption_y = mode_bar_top - std::max(dp_px_for(18, s), (sw_vis_h + 1) / 2 + sw_bottom_gap);
 
   g.play_r = std::clamp(dp_px_for(38, s), 28, 62);
   g.side_r = std::clamp(dp_px_for(28, s), 22, 46);
   g.play_hit_r = std::max(g.play_r, min_r);
   g.side_hit_r = std::max(g.side_r, min_r);
 
-  g.transport_cy = (g.scrub_open_y0 + g.scrub_open_h + (g.spk_caption_y - dp_px_for(16, s))) / 2;
+  g.transport_cy = (g.scrub_open_y0 + g.scrub_open_h + (g.spk_caption_y - (sw_vis_h + 1) / 2)) / 2;
   const int min_dx = g.play_hit_r + g.side_hit_r + std::max(6, dp_px_for(10, s));
   const int max_dx = std::max(min_dx, (w / 2) - g.side_hit_r - 6);
   g.play_cx = g.cx;
@@ -137,7 +140,7 @@ inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
       g.mode_slot_count, w, round, g.mode_slot_xs, h, ppi, ly.corner_r, eff_vs, eff_stat);
 
   const int spk_top_min = g.transport_cy + g.play_hit_r + 2;
-  const int spk_bot_max = (g.mode_bar_cy - g.mode_bar_r - dp_px_for(12, s)) - 2;
+  const int spk_bot_max = std::min(mode_bar_top, g.mode_bar_cy - g.mode_bar_r - dp_px_for(8, s)) - 2;
   g.spk_btn_h = std::clamp(dp_px_for(28, s), 0, std::max(0, spk_bot_max - spk_top_min));
   g.spk_btn_y0 = std::clamp(g.spk_caption_y - g.spk_btn_h / 2, spk_top_min,
                             std::max(spk_top_min, spk_bot_max - g.spk_btn_h));
@@ -207,10 +210,11 @@ inline constexpr int music_browse_page_size_for(
 
 inline constexpr latter_core::MusicView step_music_peer_tab(
     latter_core::MusicView cur, int h_dir, int dock_slot_count = 4) noexcept {
+  constexpr int kNavTabs = latter_core::kMusicPeerTabCount - 1;
   const int slot = latter_core::mode_bar_slot_for_music_view(cur, dock_slot_count);
-  if (slot < 0) return cur;
-  int next = (slot + h_dir) % latter_core::kMusicPeerTabCount;
-  if (next < 0) next += latter_core::kMusicPeerTabCount;
+  if (slot < 0 || slot >= kNavTabs) return cur;
+  int next = (slot + h_dir) % kNavTabs;
+  if (next < 0) next += kNavTabs;
   return latter_core::music_view_for_mode_bar_slot(next, dock_slot_count);
 }
 
@@ -906,6 +910,10 @@ class TouchGestureEngine {
   static bool open_music_row_action_sheet_(int slot_idx, latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
   static bool handle_music_back_step_(latter_core::DeviceRuntimeState &rs, const UiTouchRuntime &rt,
                                       uint32_t now_ms);
+  static void do_music_step_volume_(int dir, const UiTouchRuntime &rt,
+                                    uint32_t now_ms, bool from_render_frame = false);
+  static void do_music_toggle_mute_(const UiTouchRuntime &rt,
+                                    uint32_t now_ms, bool from_popover);
   static void do_fetch_area_browse_();
   static void do_fetch_area_list_browse_();
   static void enter_home_hub_tab_(int target_tab, latter_core::DeviceRuntimeState &rs,
@@ -927,7 +935,6 @@ class TouchGestureEngine {
   uint32_t last_touch_activity_ms_{0};
   uint32_t last_drag_sleep_rst_ms_{0};
   uint32_t hud_just_woken_ms_{0};
-  uint32_t last_music_vol_drag_ms_{0};
   bool wheel_drag_dirty_{false};
   bool pending_doorbell_unlock_{false};
   int music_scroll_last_y_{0};

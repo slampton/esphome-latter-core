@@ -206,7 +206,7 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
       reset_music_to_now_playing(rs, now_ms, true);
       if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) return true;
     } else {
-      m.view = MusicView::AUDIO;
+      m.view = MusicView::NOW_PLAYING;
       m.sync_carousel_for_view(layout().dock_slot_count);
       m.hud_active = true;
       m.hud_timer = now_ms;
@@ -446,15 +446,62 @@ void activate_music_peer_tab(MusicView target, uint32_t now_ms, bool immediate_f
         });
       }
       break;
-    case MusicView::AUDIO:
-      m.takeover_interacted_ms = (now_ms == 0U) ? 1U : now_ms;
-      break;
     case MusicView::TRACK:
     default:
       m.selected_category_mode = "track_menu";
       m.selected_category_title = "TRACK";
       break;
   }
+}
+
+void TouchGestureEngine::do_music_step_volume_(int dir, const UiTouchRuntime &rt,
+                                               uint32_t now_ms, bool from_render_frame) {
+  auto &rs = runtime_state();
+  auto &m = rs.music;
+  auto &ms = media_state();
+  m.takeover_interacted_ms = (now_ms == 0U) ? 1U : now_ms;
+  m.hud_timer = now_ms;
+  const bool was_muted = ms.muted;
+  bool unmuted = false;
+  if (was_muted && dir > 0) {
+    m.note_opt_muted(ms, false, now_ms);
+    unmuted = true;
+  }
+  step_music_volume_feedback(dir, rt.num_val(UiNumberId::VOLUME_STEP_SIZE),
+                             ms.is_local, rt.local_mp_volume, now_ms, m);
+  rt.cmd(UiHostCmd::MUSIC_STEP_VOLUME, dir);
+  if (unmuted) {
+    mark_dirty_full();
+    if (!from_render_frame) rt.schedule_disp();
+  } else {
+    int vy0 = 0, vy1 = SCREEN_H - 1;
+    music_volume_dirty_band(vy0, vy1);
+    if (from_render_frame) {
+      mark_dirty_band(vy0, vy1);
+    } else {
+      rt.schedule_band_disp(vy0, vy1);
+    }
+  }
+}
+
+void TouchGestureEngine::do_music_toggle_mute_(const UiTouchRuntime &rt,
+                                               uint32_t now_ms, bool from_popover) {
+  auto &rs = runtime_state();
+  auto &m = rs.music;
+  auto &ms = media_state();
+  const bool next_m = !ms.muted;
+  m.note_opt_muted(ms, next_m, now_ms);
+  latter_core::emit_media_mute_toggle(TouchGestureEngine::resolve_music_speaker_entity_(rs));
+  if (from_popover) {
+    m.takeover_interacted_ms = (now_ms == 0U) ? 1U : now_ms;
+    m.hud_timer = now_ms;
+  } else {
+    m.action_feedback = next_m ? "Muted" : "Unmuted";
+    m.feedback_timer = now_ms;
+    m.hud_timer = now_ms;
+  }
+  mark_dirty_full();
+  rt.schedule_disp();
 }
 
 bool TouchGestureEngine::handle_tap_music_(
@@ -483,6 +530,32 @@ bool TouchGestureEngine::handle_tap_music_(
       m.hud_timer = now_rel;
       mark_dirty_full();
       rt_.schedule_disp();
+    } else if (m.takeover == MusicTakeover::VOLUME) {
+      if (wid == WidgetId::MUSIC_VOL_MUTE_BTN && music_has_mute_cap(ms) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        TouchGestureEngine::do_music_toggle_mute_(rt_, now_rel, /*from_popover=*/true);
+      } else if (wid == WidgetId::MUSIC_VOL_UP_STEP || wid == WidgetId::MUSIC_VOL_DOWN_STEP) {
+        // Handled at 0 ms in on_touch_down() + 320/140 ms press-and-hold repeat.
+      } else if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int g_slot = std::clamp(static_cast<int>(hit->param), 0, kMusicPeerTabCount - 1);
+        m.takeover = MusicTakeover::NONE;
+        m.direct_nav = false;
+        if (g_slot == kMusicVolumeModeSlot) {
+          m.hud_active = true;
+          m.hud_timer = now_rel;
+        } else {
+          const MusicView target = music_view_for_mode_bar_slot(g_slot, layout().dock_slot_count);
+          if (target == m.view) {
+            m.hud_active = true;
+            m.hud_timer = now_rel;
+          } else {
+            activate_music_peer_tab(target, now_rel, /*immediate_fetch=*/true);
+          }
+        }
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
     } else if (m.takeover == MusicTakeover::SCRUB) {
       if ((wid == WidgetId::MUSIC_SCRUB_STEP_BACK || wid == WidgetId::MUSIC_SCRUB_STEP_FWD) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
@@ -594,33 +667,40 @@ bool TouchGestureEngine::handle_tap_music_(
       wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) {
     if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       const int g_slot = std::clamp(static_cast<int>(hit->param), 0, kMusicPeerTabCount - 1);
-      const MusicView target = music_view_for_mode_bar_slot(g_slot, layout().dock_slot_count);
       m.direct_nav = false;
-      if (target == m.view && m.view != MusicView::NOW_PLAYING) {
-        cancel_core_timeout(kTimeoutMusicPeerBrowseId);
-        m.reset_overlays();
-        m.clear_lyrics_auto_state();
-        if (m.return_to_lyrics) {
-          m.view = MusicView::LYRICS;
-          m.return_to_lyrics = false;
+      if (g_slot == kMusicVolumeModeSlot) {
+        m.takeover = MusicTakeover::VOLUME;
+        m.takeover_interacted_ms = (now_rel == 0U) ? 1U : now_rel;
+        m.hud_active = true;
+        m.hud_timer = now_rel;
+      } else {
+        const MusicView target = music_view_for_mode_bar_slot(g_slot, layout().dock_slot_count);
+        if (target == m.view && m.view != MusicView::NOW_PLAYING) {
+          cancel_core_timeout(kTimeoutMusicPeerBrowseId);
+          m.reset_overlays();
+          m.clear_lyrics_auto_state();
+          if (m.return_to_lyrics) {
+            m.view = MusicView::LYRICS;
+            m.return_to_lyrics = false;
+            m.hud_active = false;
+            m.hud_timer = 0U;
+            m.mode_bar_win_start = 0;
+            mode_bar_anim().snap(0, -1);
+          } else {
+            m.view = MusicView::NOW_PLAYING;
+            m.hud_active = always_vis;
+            m.hud_timer = always_vis ? now_rel : 0U;
+            m.mode_bar_win_start = 0;
+            mode_bar_anim().snap(0, 0);
+          }
+        } else if (target == MusicView::NOW_PLAYING && m.view == MusicView::NOW_PLAYING &&
+                   !always_vis && m.hud_active) {
+          cancel_core_timeout(kTimeoutMusicPeerBrowseId);
           m.hud_active = false;
           m.hud_timer = 0U;
-          m.mode_bar_win_start = 0;
-          mode_bar_anim().snap(0, -1);
         } else {
-          m.view = MusicView::NOW_PLAYING;
-          m.hud_active = always_vis;
-          m.hud_timer = always_vis ? now_rel : 0U;
-          m.mode_bar_win_start = 0;
-          mode_bar_anim().snap(0, 0);
+          activate_music_peer_tab(target, now_rel, /*immediate_fetch=*/true);
         }
-      } else if (target == MusicView::NOW_PLAYING && m.view == MusicView::NOW_PLAYING &&
-                 !always_vis && m.hud_active) {
-        cancel_core_timeout(kTimeoutMusicPeerBrowseId);
-        m.hud_active = false;
-        m.hud_timer = 0U;
-      } else {
-        activate_music_peer_tab(target, now_rel, /*immediate_fetch=*/true);
       }
       mark_dirty_full();
       rt_.schedule_disp();
@@ -690,42 +770,6 @@ bool TouchGestureEngine::handle_tap_music_(
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_DISMISS, tkey)) {
       m.hud_active = false;
       mark_dirty_full();
-      rt_.schedule_disp();
-    }
-    return true;
-  }
-
-  if (m.view == MusicView::AUDIO && m.drilldown == MusicDrilldown::NONE) {
-    if (wid == WidgetId::MUSIC_SPEAKER_PICKER_BTN &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      m.direct_nav = false;
-      activate_music_peer_tab(MusicView::SPEAKERS, now_rel, /*immediate_fetch=*/true);
-      mark_dirty_full();
-      rt_.schedule_disp();
-      return true;
-    }
-    if ((wid == WidgetId::MUSIC_VOL_UP_STEP || wid == WidgetId::MUSIC_VOL_DOWN_STEP) &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      const int dir = (wid == WidgetId::MUSIC_VOL_UP_STEP) ? 1 : -1;
-      const bool was_muted = ms.muted;
-      if (ms.muted && dir > 0) m.note_opt_muted(ms, false, now_rel);
-      step_music_volume_feedback(dir, rt_.num_val(UiNumberId::VOLUME_STEP_SIZE),
-                                 ms.is_local, rt_.local_mp_volume, now_rel, m);
-      m.hud_timer = now_rel;
-      rt_.cmd(UiHostCmd::MUSIC_STEP_VOLUME, dir);
-      if (!was_muted) {
-        int vy0 = 0, vy1 = SCREEN_H - 1;
-        music_volume_dirty_band(vy0, vy1);
-        rt_.schedule_band_disp(vy0, vy1);
-      } else {
-        mark_dirty_full();
-        rt_.schedule_disp();
-      }
-    } else if (wid == WidgetId::MUSIC_VOL_MUTE_BTN &&
-               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      m.note_opt_muted(ms, !ms.muted, now_rel);
-      m.hud_timer = now_rel;
-      latter_core::emit_media_mute_toggle(spk);
       rt_.schedule_disp();
     }
     return true;

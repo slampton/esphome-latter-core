@@ -32,8 +32,7 @@ void test_music_remote_override_and_volume_feedback() {
   const std::string state_h = read_repo_glob("../../include/state", "", ".h");
   LATTER_CHECK(music_cpp.find("art_mode == \"None\"") != std::string::npos);
   LATTER_CHECK(music_cpp.find("ui::render_non_art_backdrop(") != std::string::npos);
-  LATTER_CHECK(music_cpp.find("\"Vol +\"") != std::string::npos &&
-               music_cpp.find("\"Vol -\"") != std::string::npos);
+  LATTER_CHECK(music_cpp.find("ui::render_volume_popover(") != std::string::npos);
   LATTER_CHECK(remote_cpp.find("render_page_wallpaper_base(") == std::string::npos);
   LATTER_CHECK(remote_cpp.find("ui::mode_bar(") != std::string::npos);
   LATTER_CHECK(remote_cpp.find("compute_remote_dpad_geom(current_display_spec())") != std::string::npos);

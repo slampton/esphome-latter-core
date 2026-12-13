@@ -1105,9 +1105,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     s_last_music_np_dur_sec = -1;
   }
   if (rs.nav.gui_page != PageId::MUSIC ||
-      rs.music.view != MusicView::AUDIO ||
-      rs.music.drilldown != MusicDrilldown::NONE ||
-      rs.music.takeover != MusicTakeover::NONE) {
+      rs.music.takeover != MusicTakeover::VOLUME) {
     s_last_music_audio_vol_pct = -1;
   }
   if (rs.nav.display_power_state == 1 && !ctx.prefs().bedtime_active && ctx.prefs().show_clock_seconds) {
@@ -1193,6 +1191,31 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     const auto &ms = media_state();
     const auto &prefs = ctx.prefs();
     const bool is_playing_eff = is_music_playing_for_compositor(ms, ctx.local_media_playing, ctx.now_ms);
+    if (rs.music.takeover == MusicTakeover::VOLUME) {
+      if (rs.music.takeover_interacted_ms > 0U &&
+          (ctx.now_ms - rs.music.takeover_interacted_ms) >= 4800U) {
+        return true;
+      }
+      const int cur_vol = std::clamp(ms.is_local ? ctx.spk_vol_pct : rs.music.remote_vol_pct, 0, 100);
+      const int cur_sub = compute_active_subpage_id(rs);
+      if (dirty_band().last_page != PageId::MUSIC || dirty_band().last_subpage != cur_sub ||
+          s_last_music_audio_vol_pct < 0) {
+        s_last_music_audio_vol_pct = cur_vol;
+        return false;
+      }
+      if (cur_vol != s_last_music_audio_vol_pct) {
+        s_last_music_audio_vol_pct = cur_vol;
+        const bool dock_or_scroll =
+            rs.nav.menu_scroll_active ||
+            any_dock_anim_active(PageId::MUSIC, 0, ctx.now_ms) ||
+            any_vert_bounce_active(PageId::MUSIC, ctx.now_ms);
+        if (dock_or_scroll) return true;
+        int vy0 = 0, vy1 = SCREEN_H - 1;
+        music_volume_dirty_band(vy0, vy1);
+        mark_dirty_band(vy0, vy1);
+      }
+      return false;
+    }
     if (rs.music.view == MusicView::LYRICS && rs.music.drilldown == MusicDrilldown::NONE) {
       return is_music_lyrics_anim_active(ctx.now_ms, ctx.local_media_playing);
     }
@@ -1249,29 +1272,6 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
             any_vert_bounce_active(PageId::MUSIC, ctx.now_ms);
         if (dock_or_scroll) return true;
         mark_music_progress_dirty_band(music_metadata_band_y0(), music_metadata_band_y1());
-      }
-      return false;
-    }
-    if (rs.music.view == MusicView::AUDIO &&
-        rs.music.drilldown == MusicDrilldown::NONE &&
-        rs.music.takeover == MusicTakeover::NONE) {
-      const int cur_vol = std::clamp(ms.is_local ? ctx.spk_vol_pct : rs.music.remote_vol_pct, 0, 100);
-      const int cur_sub = compute_active_subpage_id(rs);
-      if (dirty_band().last_page != PageId::MUSIC || dirty_band().last_subpage != cur_sub ||
-          s_last_music_audio_vol_pct < 0) {
-        s_last_music_audio_vol_pct = cur_vol;
-        return false;
-      }
-      if (cur_vol != s_last_music_audio_vol_pct) {
-        s_last_music_audio_vol_pct = cur_vol;
-        const bool dock_or_scroll =
-            rs.nav.menu_scroll_active ||
-            any_dock_anim_active(PageId::MUSIC, 0, ctx.now_ms) ||
-            any_vert_bounce_active(PageId::MUSIC, ctx.now_ms);
-        if (dock_or_scroll) return true;
-        int vy0 = 0, vy1 = SCREEN_H - 1;
-        music_volume_dirty_band(vy0, vy1);
-        mark_dirty_band(vy0, vy1);
       }
       return false;
     }
@@ -1745,8 +1745,22 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
     uint32_t now_ms,
     std::string_view music_overlay_style_opt,
     bool touch_active) noexcept {
-  if (touch_active ||
-      m.drilldown != MusicDrilldown::NONE ||
+  if (touch_active) return {};
+  if (m.takeover == MusicTakeover::VOLUME) {
+    if (m.takeover_interacted_ms > 0U) {
+      const uint32_t idle_ms = (now_ms >= m.takeover_interacted_ms)
+                                   ? (now_ms - m.takeover_interacted_ms)
+                                   : 0U;
+      if (idle_ms >= 5000U) {
+        m.takeover = MusicTakeover::NONE;
+        m.hud_active = true;
+        m.hud_timer = now_ms;
+        return {true, false};
+      }
+    }
+    return {};
+  }
+  if (m.drilldown != MusicDrilldown::NONE ||
       m.takeover != MusicTakeover::NONE ||
       !m.hud_active) {
     return {};
@@ -1771,7 +1785,7 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
     return {};
   }
 
-  const uint32_t timeout_ms = (m.view == MusicView::AUDIO) ? 5000U : 10000U;
+  const uint32_t timeout_ms = 10000U;
   if (elapsed_ms >= timeout_ms) {
     m.drilldown = MusicDrilldown::NONE;
     m.mode_bar_win_start = 0;

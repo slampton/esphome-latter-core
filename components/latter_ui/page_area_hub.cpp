@@ -622,9 +622,7 @@ LATTER_NOINLINE void render_area_picker_subpage(Rgb565Surface &it, const UiFrame
 
   const int grid_top = ui::render_control_grid_header(
       it, ctx, "SELECT AREA", cur_pg, list_total_pages, /*show_pips=*/true);
-  const int grid_bot = hide_picker_back
-                           ? (ly.home_bar_y - dp_px(12))
-                           : (ly.back_y - dp_px(24));
+  const int grid_bot = ly.mode_bar_zone_top() - dp_px(10);
 
   ui::ControlTileItem *tiles = ui::control_tile_scratch();
   std::string clean_names[9]{};

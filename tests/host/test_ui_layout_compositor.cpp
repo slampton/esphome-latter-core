@@ -221,13 +221,13 @@ void test_ui_layout_hit_table_and_dirty_band() {
 
   static_assert(sizeof(latter_ui::HitRegion) == 14, "HitRegion must stay 14 bytes");
   latter_ui::FrameHitTable pad_ht{};
-  pad_ht.add_circle(638, 216, 28, latter_ui::WidgetId::MUSIC_VOL_SLIDER,
+  pad_ht.add_circle(638, 216, 28, latter_ui::WidgetId::MUSIC_VOL_UP_STEP,
                     latter_ui::kHitTap | latter_ui::kHitFocusSlot | latter_ui::kHitFocusCircle, 1, 40);
   pad_ht.add_circle(540, 216, 34, latter_ui::WidgetId::MUSIC_NEXT_BTN,
                     latter_ui::kHitTap | latter_ui::kHitFocusSlot | latter_ui::kHitFocusCircle, 0, 28);
-  LATTER_CHECK(pad_ht.hit_test(638, 216 - 52, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::MUSIC_VOL_SLIDER);
+  LATTER_CHECK(pad_ht.hit_test(638, 216 - 52, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::MUSIC_VOL_UP_STEP);
   LATTER_CHECK(pad_ht.hit_test(540 + 30, 216, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::MUSIC_NEXT_BTN);
-  LATTER_CHECK(pad_ht.hit_test(602, 216, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::MUSIC_VOL_SLIDER);
+  LATTER_CHECK(pad_ht.hit_test(602, 216, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::MUSIC_VOL_UP_STEP);
 }
 
 void test_phase2_glass_and_scissor_compositor() {
@@ -1668,17 +1668,17 @@ void test_aa_font_live_fb_blending_no_halo() {
     LATTER_CHECK(al1 >= sky_l && al1 < al3 && al3 < fg_l);
   }
 
-  // 4. Music volume dirty band encloses percent header, slider, and buttons cleanly above mode bar across all 9 panels.
+  // 4. Unified VolumePopoverGeom dirty band encloses header & orbs cleanly above scrim_y1 across all 9 panels.
   for (const auto &p : kAllNinePanels) {
-    const auto ly = compute_panel_layout(p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
-    const auto g = compute_music_volume_geom(p.w, p.h, p.round, p.wearable, p.ppi);
+    const auto g = compute_volume_popover_geom(
+        p.w, p.h, p.round, p.wearable, p.ppi, latter_core::kMusicPeerTabCount,
+        true, true, true, p.corner_r, p.view_scale_pct, p.stationary ? 1 : 0);
     int vy0 = -1, vy1 = -1;
-    compute_music_volume_dirty_band(g, ly.scale_milli, vy0, vy1);
-    LATTER_CHECK(vy0 >= 0 && vy0 < vy1 && vy1 < g.mode_bar_top);
-    LATTER_CHECK(vy0 <= g.hdr_pct_y);
-    LATTER_CHECK(vy0 <= g.slider_y0);
-    LATTER_CHECK(vy1 >= std::min(g.mode_bar_top - 1, g.slider_y0 + g.slider_h));
-    LATTER_CHECK(vy1 >= std::min(g.mode_bar_top - 1, g.mute_y0 + g.btn_h));
+    compute_volume_popover_dirty_band(g, vy0, vy1);
+    LATTER_CHECK(vy0 >= 0 && vy0 < vy1 && vy1 < g.scrim_y1);
+    LATTER_CHECK(vy0 <= g.pop_y0);
+    LATTER_CHECK(vy1 >= std::min(g.scrim_y1 - 1, g.down_cy + g.orb_r));
+    LATTER_CHECK(vy0 <= g.mute_cy - g.mute_r);
   }
 
   // 5. TimeSubpage::TIMERS gates live-second redraws unless running, and idle sig tracks timer edits.
@@ -1728,7 +1728,7 @@ void test_aa_font_live_fb_blending_no_halo() {
     dirty_band() = DirtyBandTracker{};
   }
 
-  // 6. MusicView::AUDIO uses music_volume_dirty_band() on volume changes instead of full-screen idle sig invalidation.
+  // 6. MusicTakeover::VOLUME uses music_volume_dirty_band() on volume changes instead of full-screen idle sig invalidation.
   {
     auto &rs = latter_core::runtime_state();
     auto &ms = latter_core::media_state();
@@ -1740,9 +1740,10 @@ void test_aa_font_live_fb_blending_no_halo() {
     rs.nav.quick_actions_open = false;
     rs.nav.menu_scroll_active = false;
     rs.music = std::decay_t<decltype(rs.music)>{};
-    rs.music.view = latter_core::MusicView::AUDIO;
+    rs.music.view = latter_core::MusicView::NOW_PLAYING;
     rs.music.drilldown = latter_core::MusicDrilldown::NONE;
-    rs.music.takeover = latter_core::MusicTakeover::NONE;
+    rs.music.takeover = latter_core::MusicTakeover::VOLUME;
+    rs.music.takeover_interacted_ms = 5900U;
     ms = latter_core::MediaState{};
     ms.is_local = true;
 
@@ -1785,11 +1786,11 @@ void test_aa_font_live_fb_blending_no_halo() {
     LATTER_CHECK(compute_idle_state_signature(ctx) != sig_rem50);
     ms.muted = false;
 
-    // action_feedback stays ignored on MusicView::AUDIO, but still triggers invalidation on NOW_PLAYING.
+    // action_feedback stays ignored during MusicTakeover::VOLUME, but triggers invalidation on plain NOW_PLAYING.
     rs.music.action_feedback = "Volume: 55%";
     rs.music.feedback_timer = ctx.now_ms - 100U;
     LATTER_CHECK(compute_idle_state_signature(ctx) == sig_rem50);
-    rs.music.view = latter_core::MusicView::NOW_PLAYING;
+    rs.music.takeover = latter_core::MusicTakeover::NONE;
     rs.music.action_feedback.clear();
     const uint32_t sig_np_nofb = compute_idle_state_signature(ctx);
     rs.music.action_feedback = "Volume: 55%";
@@ -1797,7 +1798,7 @@ void test_aa_font_live_fb_blending_no_halo() {
     LATTER_CHECK(compute_idle_state_signature(ctx) != sig_np_nofb);
     rs.music.action_feedback.clear();
 
-    // Leave MusicView::AUDIO cleanly so static s_last_music_audio_vol_pct resets.
+    // Leave MusicTakeover::VOLUME cleanly so static s_last_music_audio_vol_pct resets.
     rs.nav.gui_page = latter_core::PageId::HOME;
     (void)compute_live_sec_active(ctx);
 
@@ -2353,121 +2354,20 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
     mode_bar_anim() = saved_mode_anim;
   }
 
-  // 4. VolumeControlGeom parity & capability modes + RemoteDpadGeom across all 9 geometries.
+  // 4. Unified VolumePopoverGeom (Remote & Music) + RemoteDpadGeom across all 9 geometries.
   for (const auto &p : kAllNinePanels) {
     const int min_hit = mm_to_px_for(7.0f, p.ppi);
     const int dense_hit = min_row_hit_px_for(p.ppi);
     const auto ly = compute_panel_layout(
         p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
 
-    // 4a. Music parity check.
-    const auto mv = compute_music_volume_geom(p.w, p.h, p.round, p.wearable, p.ppi);
-    const auto vc_full = compute_volume_control_geom(p.w, p.h, p.round, p.wearable, p.ppi, true, true);
-    LATTER_CHECK(vc_full.w == mv.w && vc_full.h == mv.h && vc_full.cx == mv.cx);
-    LATTER_CHECK(vc_full.slider_x0 == mv.slider_x0 && vc_full.slider_y0 == mv.slider_y0 &&
-                 vc_full.slider_w == mv.slider_w && vc_full.slider_h == mv.slider_h);
-    LATTER_CHECK(vc_full.btn_x0 == mv.btn_x0 && vc_full.btn_w == mv.btn_w && vc_full.btn_h == mv.btn_h);
-    LATTER_CHECK(vc_full.up_y0 == mv.up_y0 && vc_full.down_y0 == mv.down_y0 && vc_full.mute_y0 == mv.mute_y0);
-
-    // 4b. All 4 (has_slider, has_mute) combinations.
-    for (bool has_sl : {true, false}) {
-      for (bool has_mt : {true, false}) {
-        const auto vg = compute_volume_control_geom(
-            p.w, p.h, p.round, p.wearable, p.ppi, has_sl, has_mt,
-            p.corner_r, p.view_scale_pct, p.stationary ? 1 : 0);
-        LATTER_CHECK(vg.has_slider == has_sl && vg.has_mute == has_mt);
-        LATTER_CHECK(vg.btn_x0 >= 0 && vg.btn_x0 + vg.btn_w <= p.w);
-        LATTER_CHECK(vg.btn_w >= min_hit && vg.btn_h >= dense_hit);
-        LATTER_CHECK(vg.btn_h + 2 * vg.btn_hit_pad >= min_hit);
-        if (!(p.w == 360 && p.h == 360)) {
-          LATTER_CHECK(vg.btn_h >= min_hit && vg.btn_hit_pad == 0);
-        }
-        LATTER_CHECK(vg.up_y0 + vg.btn_h <= vg.down_y0);
-        if (has_mt) {
-          LATTER_CHECK(vg.down_y0 + vg.btn_h <= vg.mute_y0);
-        }
-        if (has_sl) {
-          LATTER_CHECK(vg.slider_w >= min_hit);
-          LATTER_CHECK(vg.btn_x0 + vg.btn_w < vg.slider_x0);
-          LATTER_CHECK(vg.slider_x0 + vg.slider_w <= p.w);
-        } else {
-          LATTER_CHECK(vg.slider_w == 0);
-          const int btn_cx = vg.btn_x0 + vg.btn_w / 2;
-          LATTER_CHECK(std::abs(btn_cx - p.w / 2) <= 1);
-        }
-
-        const int btn_bot = (has_mt ? vg.mute_y0 : vg.down_y0) + vg.btn_h;
-        const int sl_bot = has_sl ? (vg.slider_y0 + vg.slider_h) : 0;
-        const int content_bot = std::max(sl_bot, btn_bot) + 4;
-        LATTER_CHECK(content_bot <= vg.mode_bar_top);
-
-        int vy0 = -1, vy1 = -1;
-        compute_volume_control_dirty_band(vg, ly.scale_milli, vy0, vy1);
-        LATTER_CHECK(vy0 >= 0 && vy0 < vy1 && vy1 < vg.mode_bar_top);
-        LATTER_CHECK(vy0 <= vg.hdr_pct_y);
-        LATTER_CHECK(vy1 >= content_bot);
-
-        FrameHitTable ht{};
-        const VolumeControlWidgetIds wids{
-            WidgetId::MUSIC_SPEAKER_PICKER_BTN,
-            WidgetId::MUSIC_VOL_SLIDER,
-            WidgetId::MUSIC_VOL_UP_STEP,
-            WidgetId::MUSIC_VOL_DOWN_STEP,
-            WidgetId::MUSIC_VOL_MUTE_BTN,
-        };
-        register_volume_control_hits(ht, vg, wids);
-
-        const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-        int win_xs[kMaxDockSlots] = {};
-        compute_mode_bar_slot_xs(vis_cap, p.w, p.round, win_xs,
-                                 p.h, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
-        const int mode_pad = std::max(dp_px_for(8, ly.scale_milli), ly.dock_hit_r - ly.dock_r);
-        for (int s_i = 0; s_i < vis_cap; ++s_i) {
-          ht.add_circle(win_xs[s_i], ly.app_dock_y, ly.dock_r,
-                        static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + s_i),
-                        kHitTap | kHitFocusSlot | kHitFocusCircle,
-                        static_cast<int16_t>(s_i), mode_pad);
-        }
-
-        auto is_mode_slot = [](uint16_t wid) -> bool {
-          return wid >= WidgetId::MODE_BAR_SLOT_BASE &&
-                 wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots;
-        };
-
-        for (uint8_t i = 0; i < ht.count; ++i) {
-          const auto &a = ht.regions[i];
-          LATTER_CHECK(a.x0 >= 0 && a.y0 >= 0 && a.x1 < p.w && a.y1 < p.h);
-          LATTER_CHECK(a.width() + 2 * static_cast<int>(a.hit_pad) >= min_hit);
-          LATTER_CHECK(a.height() + 2 * static_cast<int>(a.hit_pad) >= min_hit);
-          for (uint8_t j = static_cast<uint8_t>(i + 1U); j < ht.count; ++j) {
-            const auto &b = ht.regions[j];
-            const bool xo = (a.x0 <= b.x1) && (b.x0 <= a.x1);
-            const bool yo = (a.y0 <= b.y1) && (b.y0 <= a.y1);
-            LATTER_CHECK(!(xo && yo));
-
-            const bool a_mb = is_mode_slot(a.widget_id);
-            const bool b_mb = is_mode_slot(b.widget_id);
-            if (a_mb != b_mb || (!(a_mb && b_mb) && !(p.w == 360 && p.h == 360))) {
-              const int ap = static_cast<int>(a.hit_pad);
-              const int bp = static_cast<int>(b.hit_pad);
-              const bool pxo = (a.x0 - ap <= b.x1 + bp) && (b.x0 - bp <= a.x1 + ap);
-              const bool pyo = (a.y0 - ap <= b.y1 + bp) && (b.y0 - bp <= a.y1 + ap);
-              LATTER_CHECK(!(pxo && pyo));
-            }
-          }
-        }
-        LATTER_CHECK((ht.find_by_id(WidgetId::MUSIC_VOL_SLIDER) != nullptr) == has_sl);
-        LATTER_CHECK((ht.find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr) == has_mt);
-      }
-    }
-
-    // 4b2. D-120 Frameless Round Floating Volume Orbs across all 9 geometries, bar counts (3 & 4), and cap combos.
+    // 4a. D-120 / D-121 Frameless Round Floating Volume Orbs across all 9 geometries, bar counts (3 & 4), and cap combos.
     for (int bar_cnt : {3, 4}) {
       for (bool has_st : {true, false}) {
         for (bool has_mt : {true, false}) {
           if (!has_st && !has_mt) continue;
           for (bool has_hdr : {true, false}) {
-            const RemoteVolumePopoverGeom pg = compute_remote_volume_popover_geom(
+            const VolumePopoverGeom pg = compute_volume_popover_geom(
                 p.w, p.h, p.round, p.wearable, p.ppi, bar_cnt, has_st, has_mt, has_hdr,
                 p.corner_r, p.view_scale_pct, p.stationary ? 1 : 0);
             const int raw_d = 2 * pg.orb_r + 1;
@@ -2514,32 +2414,40 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
               LATTER_CHECK(is_inside_bezel_for(pg.hdr_x, pg.hdr_cy, p.w, p.h, p.round, p.wearable, 4, p.corner_r));
             }
 
-            FrameHitTable pht{};
-            register_remote_volume_popover_hits(pht, pg);
-            int mb_xs[kMaxDockSlots] = {};
-            compute_mode_bar_slot_xs(bar_cnt, p.w, p.round, mb_xs,
-                                     p.h, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
-            const int mb_pad = std::max(dp_px_for(8, ly.scale_milli), ly.dock_hit_r - ly.dock_r);
-            for (int s_i = 0; s_i < bar_cnt; ++s_i) {
-              pht.add_circle(mb_xs[s_i], ly.app_dock_y, ly.dock_r,
-                             static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + s_i),
-                             kHitTap | kHitFocusSlot | kHitFocusCircle,
-                             static_cast<int16_t>(s_i), mb_pad);
-            }
-            for (uint8_t i = 0; i < pht.count; ++i) {
-              const auto &a = pht.regions[i];
-              LATTER_CHECK(a.x0 >= 0 && a.y0 >= 0 && a.x1 < p.w && a.y1 < p.h);
-              for (uint8_t j = static_cast<uint8_t>(i + 1U); j < pht.count; ++j) {
-                const auto &b = pht.regions[j];
-                const bool xo = (a.x0 <= b.x1) && (b.x0 <= a.x1);
-                const bool yo = (a.y0 <= b.y1) && (b.y0 <= a.y1);
-                LATTER_CHECK(!(xo && yo));
+            const VolumePopoverWidgetIds wids_sets[2] = {
+                VolumePopoverWidgetIds{WidgetId::REMOTE_VOL_BACKDROP, WidgetId::REMOTE_VOL_MUTE,
+                                       WidgetId::REMOTE_VOL_UP, WidgetId::REMOTE_VOL_DOWN},
+                VolumePopoverWidgetIds{WidgetId::MUSIC_TAKEOVER_BACKDROP, WidgetId::MUSIC_VOL_MUTE_BTN,
+                                       WidgetId::MUSIC_VOL_UP_STEP, WidgetId::MUSIC_VOL_DOWN_STEP},
+            };
+            for (const auto &wids : wids_sets) {
+              FrameHitTable pht{};
+              register_volume_popover_hits(pht, pg, wids);
+              int mb_xs[kMaxDockSlots] = {};
+              compute_mode_bar_slot_xs(bar_cnt, p.w, p.round, mb_xs,
+                                       p.h, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+              const int mb_pad = std::max(dp_px_for(8, ly.scale_milli), ly.dock_hit_r - ly.dock_r);
+              for (int s_i = 0; s_i < bar_cnt; ++s_i) {
+                pht.add_circle(mb_xs[s_i], ly.app_dock_y, ly.dock_r,
+                               static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + s_i),
+                               kHitTap | kHitFocusSlot | kHitFocusCircle,
+                               static_cast<int16_t>(s_i), mb_pad);
               }
+              for (uint8_t i = 0; i < pht.count; ++i) {
+                const auto &a = pht.regions[i];
+                LATTER_CHECK(a.x0 >= 0 && a.y0 >= 0 && a.x1 < p.w && a.y1 < p.h);
+                for (uint8_t j = static_cast<uint8_t>(i + 1U); j < pht.count; ++j) {
+                  const auto &b = pht.regions[j];
+                  const bool xo = (a.x0 <= b.x1) && (b.x0 <= a.x1);
+                  const bool yo = (a.y0 <= b.y1) && (b.y0 <= a.y1);
+                  LATTER_CHECK(!(xo && yo));
+                }
+              }
+              LATTER_CHECK((pht.find_by_id(wids.mute) != nullptr) == has_mt);
+              LATTER_CHECK((pht.find_by_id(wids.vol_up) != nullptr) == has_st);
+              LATTER_CHECK((pht.find_by_id(wids.vol_down) != nullptr) == has_st);
+              LATTER_CHECK(pht.find_by_id(wids.backdrop) != nullptr);
             }
-            LATTER_CHECK((pht.find_by_id(WidgetId::REMOTE_VOL_MUTE) != nullptr) == has_mt);
-            LATTER_CHECK((pht.find_by_id(WidgetId::REMOTE_VOL_UP) != nullptr) == has_st);
-            LATTER_CHECK((pht.find_by_id(WidgetId::REMOTE_VOL_DOWN) != nullptr) == has_st);
-            LATTER_CHECK(pht.find_by_id(WidgetId::REMOTE_VOL_BACKDROP) != nullptr);
           }
         }
       }

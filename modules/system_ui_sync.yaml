@@ -314,9 +314,7 @@ script:
                       latter_ui::quick_actions_row_dirty_band(0, qy0, qy1);
                       latter_ui::schedule_band_disp_update(&id(disp1), qy0, qy1);
                     } else if (rs_v.nav.gui_page == latter_core::PageId::MUSIC &&
-                               rs_v.music.view == latter_core::MusicView::AUDIO &&
-                               rs_v.music.drilldown == latter_core::MusicDrilldown::NONE &&
-                               rs_v.music.takeover == latter_core::MusicTakeover::NONE) {
+                               rs_v.music.takeover == latter_core::MusicTakeover::VOLUME) {
                       int vy0 = 0, vy1 = 0;
                       latter_ui::music_volume_dirty_band(vy0, vy1);
                       latter_ui::schedule_band_disp_update(&id(disp1), vy0, vy1);

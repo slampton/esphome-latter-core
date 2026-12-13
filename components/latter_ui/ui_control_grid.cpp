@@ -150,7 +150,7 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
   const int col_gap = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420)
                           ? std::clamp(dp_px(16), 10, 24)
                           : std::clamp(dp_px(12), 8, 16);
-  const int max_card_h = (!LATTER_ROUND_DISPLAY) ? dp_px(84) : dp_px(136);
+  const int max_card_h = (!LATTER_ROUND_DISPLAY) ? dp_px(84) : dp_px(100);
   const int raw_card_h = (avail_h - (grid_rows - 1) * row_gap) / grid_rows;
   const int min_card_h = std::min(std::max(48, dp_px(60)), std::max(36, raw_card_h));
   const int r_card_h = std::clamp(raw_card_h, min_card_h, std::max(min_card_h, max_card_h));

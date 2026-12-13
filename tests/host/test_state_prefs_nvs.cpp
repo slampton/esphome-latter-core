@@ -244,7 +244,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
   rs.music.view = latter_core::MusicView::NOW_PLAYING;
   LATTER_CHECK(!latter_core::should_return_to_home_on_idle(rs, p, true));
   LATTER_CHECK(latter_core::should_return_to_home_on_idle(rs, p, false));
-  rs.music.view = latter_core::MusicView::AUDIO;
+  rs.music.view = latter_core::MusicView::LIBRARY;
   LATTER_CHECK(latter_core::should_return_to_home_on_idle(rs, p, true));
   {
     latter_core::MusicView rv = latter_core::MusicView::NOW_PLAYING;
