@@ -480,29 +480,33 @@ inline void register_volume_control_hits(
 
 // ==============================================================================
 // Remote Anchored Vertical Volume HUD Popover Geometry (D-120)
-// Pure C++20 solver across all 9 canonical panels: floats a frosted-glass vertical
-// capsule directly above the bottom-right mode-bar Speaker slot over a dimmed D-pad.
+// Pure C++20 solver across all 9 canonical panels: floats frameless frosted-glass
+// circular orbs (Mute, +, -) directly above the bottom-right mode-bar Speaker
+// slot over a dimmed D-pad, with generous ergonomic spacing on roomy panels and
+// bezel-adaptive live % / "Muted" readout placement.
 // ==============================================================================
 struct RemoteVolumePopoverGeom {
   int w{466};
   int h{466};
   int scale_milli{1000};
-  int anchor_x{362};
-  int pop_cx{319};
-  int pop_x0{275};
-  int pop_y0{52};
-  int pop_w{88};
-  int pop_h{278};
+  int anchor_x{359};
+  int pop_cx{345};
+  int pop_x0{307};
+  int pop_y0{46};
+  int pop_w{77};
+  int pop_h{277};
   int scrim_y1{338};
   int backdrop_y1{330};
-  int hdr_cy{68};
-  int btn_x0{283};
-  int btn_w{73};
-  int btn_h{73};
-  int btn_pad{0};
-  int mute_y0{86};
-  int up_y0{166};
-  int down_y0{246};
+  int hdr_x{293};
+  int hdr_cy{190};
+  bool hdr_beside{false};
+  int orb_r{38};
+  int orb_pad{0};
+  int mute_r{31};
+  int mute_pad{0};
+  int mute_cy{84};
+  int up_cy{190};
+  int down_cy{284};
   bool has_hdr{false};
   bool has_mute{false};
   bool has_step{false};
@@ -536,60 +540,210 @@ inline constexpr RemoteVolumePopoverGeom compute_remote_volume_popover_geom(
 
   g.scrim_y1 = std::max(0, ly.app_dock_y - ly.dock_r - dp_px_for(4, s));
   g.backdrop_y1 = std::max(0, ly.app_dock_y - ly.dock_hit_r - 2);
-  const int pop_y1 = std::min(g.backdrop_y1, ly.app_dock_y - ly.dock_r - dp_px_for(12, s));
+  const int bot_lim = std::min(g.backdrop_y1 - 1, ly.app_dock_y - ly.dock_r - dp_px_for(10, s));
+  const int top_min = round ? std::max(dp_px_for(12, s), (h * 5) / 100) : dp_px_for(16, s);
 
-  const int pad_x = std::max(6, dp_px_for(8, s));
-  const int pad_y = std::max(6, dp_px_for(8, s));
-  const int gap = std::max(4, dp_px_for(7, s));
-  const int hdr_h = std::max(16, dp_px_for(22, s));
   const int btn_cnt = (has_mute ? 1 : 0) + (has_step ? 2 : 0);
-
-  const int top_min = round ? std::max(dp_px_for(12, s), (h * 6) / 100) : dp_px_for(12, s);
-  const int hdr_block = has_hdr ? (hdr_h + gap) : 0;
-  const int gaps_h = (btn_cnt > 1) ? ((btn_cnt - 1) * gap) : 0;
-  const int avail_btns = std::max(36, (pop_y1 - top_min) - 2 * pad_y - hdr_block - gaps_h);
-
-  const int max_btn_h = std::max(min_hit, dp_px_for(54, s));
-  const int floor_btn_h = std::min(min_row, max_btn_h);
-  g.btn_w = std::max(min_hit, dp_px_for(62, s));
-  g.btn_h = (btn_cnt > 0) ? std::clamp(avail_btns / btn_cnt, floor_btn_h, max_btn_h) : 0;
-  const int max_safe_pad = std::min(pad_x, std::min(pad_y, (gap > 1) ? ((gap - 1) / 2) : 0));
-  g.btn_pad = (g.btn_h > 0 && g.btn_h < min_row)
-                  ? std::min(max_safe_pad, (min_row - g.btn_h + 1) / 2)
-                  : 0;
-
-  g.pop_w = g.btn_w + 2 * pad_x;
-  g.pop_h = 2 * pad_y + hdr_block + btn_cnt * g.btn_h + gaps_h;
-  g.pop_y0 = std::max(top_min, pop_y1 - g.pop_h);
-  if (g.pop_y0 + g.pop_h > pop_y1) {
-    g.pop_y0 = std::max(0, pop_y1 - g.pop_h);
+  if (btn_cnt == 0) {
+    return g;
   }
 
-  const int bspan = band_safe_span_for(
-      g.pop_y0 + g.pop_h / 2, g.pop_h, w, h, round, wearable, dp_px_for(10, s), ly.corner_r);
-  const int min_cx = (w - bspan) / 2 + g.pop_w / 2;
-  const int max_cx = (w + bspan) / 2 - g.pop_w / 2;
-  g.pop_cx = (min_cx <= max_cx) ? std::clamp(g.anchor_x, min_cx, max_cx) : (w / 2);
-  g.pop_x0 = g.pop_cx - g.pop_w / 2;
-  g.btn_x0 = g.pop_x0 + pad_x;
+  const auto isqrt_i = [](int v) constexpr noexcept -> int {
+    if (v <= 0) return 0;
+    int lo = 0;
+    int hi = (v < 46340) ? v : 46340;
+    while (lo < hi) {
+      const int mid = lo + ((hi - lo + 1) / 2);
+      if (mid * mid <= v) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  };
 
-  int y_cur = g.pop_y0 + pad_y;
-  g.hdr_cy = y_cur + hdr_h / 2;
-  if (has_hdr) y_cur += hdr_h + gap;
-  g.mute_y0 = y_cur;
-  if (has_mute) y_cur += g.btn_h + gap;
-  g.up_y0 = y_cur;
-  if (has_step) y_cur += g.btn_h + gap;
-  g.down_y0 = y_cur;
-  return g;
+  const int hdr_h = std::max(16, dp_px_for(22, s));
+  const int base_hdr_gap = std::max(6, dp_px_for(10, s));
+  const int ideal_d = std::max(min_hit, dp_px_for(76, s));
+  const auto calc_mute_d = [&](int d) -> int {
+    if (!has_step) return d;
+    return std::clamp((d * 82 + 50) / 100, std::min(min_row, d), d);
+  };
+  const int ideal_step_gap = std::max(8, dp_px_for(18, s));
+  const int ideal_mute_gap = std::max(ideal_step_gap + dp_px_for(8, s), dp_px_for(30, s));
+  const int min_gap = (round && h < 400) ? std::max(6, dp_px_for(8, s)) : std::max(8, dp_px_for(10, s));
+  const int ideal_lift = round ? dp_px_for(6, s) : dp_px_for(20, s);
+  const int min_lift = dp_px_for(4, s);
+  const int avail = std::max(36, bot_lim - top_min);
+
+  const auto solve = [&](bool beside) -> RemoteVolumePopoverGeom {
+    RemoteVolumePopoverGeom r = g;
+    r.hdr_beside = beside;
+    int hdr_gap = base_hdr_gap;
+    int hdr_block = (has_hdr && !beside) ? (hdr_h + hdr_gap) : 0;
+    int lift = ideal_lift;
+    int step_gap = ideal_step_gap;
+    int mute_gap = ideal_mute_gap;
+    int orb_d = ideal_d;
+    int mute_d = calc_mute_d(orb_d);
+
+    const auto total_h = [&]() -> int {
+      const int sg = has_step ? step_gap : 0;
+      const int mg = (has_mute && has_step) ? mute_gap : 0;
+      const int btns_h = (has_step ? (2 * orb_d) : 0) + (has_mute ? mute_d : 0);
+      return hdr_block + btns_h + sg + mg + lift;
+    };
+
+    int over = total_h() - avail;
+    if (over > 0) {
+      const int cut_lift = std::min(over, std::max(0, lift - min_lift));
+      lift -= cut_lift;
+      over -= cut_lift;
+    }
+    if (over > 0 && has_mute && has_step) {
+      const int cut_mute = std::min(over, std::max(0, mute_gap - step_gap));
+      mute_gap -= cut_mute;
+      over -= cut_mute;
+    }
+    if (over > 0 && btn_cnt > 1) {
+      const int gap_cnt = btn_cnt - 1;
+      const int cut_each = std::min((over + gap_cnt - 1) / gap_cnt, std::max(0, step_gap - min_gap));
+      if (has_step) step_gap -= cut_each;
+      if (has_mute && has_step) mute_gap -= cut_each;
+      over = total_h() - avail;
+    }
+    if (over > 0 && has_hdr && !beside) {
+      const int cut_hg = std::min(over, std::max(0, hdr_gap - dp_px_for(4, s)));
+      hdr_gap -= cut_hg;
+      hdr_block = hdr_h + hdr_gap;
+      over = total_h() - avail;
+    }
+    if (over > 0) {
+      const int sg = has_step ? step_gap : 0;
+      const int mg = (has_mute && has_step) ? mute_gap : 0;
+      const int avail_btns = std::max(24 * btn_cnt, avail - hdr_block - sg - mg - lift);
+      if (has_step && has_mute) {
+        orb_d = std::clamp((avail_btns * 100) / 282, std::min(min_row, ideal_d), ideal_d);
+      } else {
+        orb_d = std::clamp(avail_btns / btn_cnt, std::min(min_row, ideal_d), ideal_d);
+      }
+      mute_d = calc_mute_d(orb_d);
+    }
+
+    r.orb_r = std::max(12, orb_d / 2);
+    orb_d = 2 * r.orb_r;
+    r.mute_r = has_mute ? std::max(10, mute_d / 2) : r.orb_r;
+    if (has_step && has_mute && r.mute_r >= r.orb_r && r.orb_r > 12) {
+      r.mute_r = r.orb_r - 1;
+    }
+
+    if (has_step) {
+      r.down_cy = bot_lim - lift - r.orb_r;
+      r.up_cy = r.down_cy - orb_d - step_gap;
+      r.mute_cy = r.up_cy - r.orb_r - mute_gap - r.mute_r;
+    } else {
+      r.mute_cy = bot_lim - lift - r.mute_r;
+      r.up_cy = r.mute_cy;
+      r.down_cy = r.mute_cy;
+    }
+
+    const int top_orb_cy = has_mute ? r.mute_cy : r.up_cy;
+    const int top_r = has_mute ? r.mute_r : r.orb_r;
+    const int bot_orb_cy = has_step ? r.down_cy : r.mute_cy;
+    const int bot_r = has_step ? r.orb_r : r.mute_r;
+    const int col_r = has_step ? r.orb_r : r.mute_r;
+    const int margin = dp_px_for(8, s);
+
+    const auto max_cx_for = [&](int cy, int rad) -> int {
+      if (round) {
+        const int r_safe = w / 2 - margin - rad;
+        const int dy = (cy > h / 2) ? (cy - h / 2) : (h / 2 - cy);
+        if (dy >= r_safe) return w / 2;
+        return w / 2 + isqrt_i(r_safe * r_safe - dy * dy);
+      }
+      const int bspan = band_safe_span_for(cy, 2 * rad, w, h, false, wearable, margin, ly.corner_r);
+      return (w + bspan) / 2 - rad;
+    };
+
+    int lim_r = std::min(max_cx_for(top_orb_cy, top_r), max_cx_for(bot_orb_cy, bot_r));
+    if (has_step && has_mute) {
+      lim_r = std::min(lim_r, max_cx_for(r.up_cy, r.orb_r));
+    }
+    const int lim_l = w - lim_r;
+    r.pop_cx = (lim_l <= lim_r) ? std::clamp(r.anchor_x, lim_l, lim_r) : (w / 2);
+
+    if (beside) {
+      r.hdr_cy = has_step ? r.up_cy : r.mute_cy;
+      r.hdr_x = r.pop_cx - col_r - dp_px_for(14, s);
+    } else {
+      r.hdr_cy = top_orb_cy - top_r - hdr_gap - hdr_h / 2;
+      r.hdr_x = r.pop_cx;
+    }
+
+    int max_orb_pad = has_step ? std::min(dp_px_for(4, s), std::max(0, (step_gap - 1) / 2)) : dp_px_for(4, s);
+    max_orb_pad = std::min(max_orb_pad, std::max(0, (r.backdrop_y1 - 1) - (bot_orb_cy + bot_r)));
+    if (!has_mute) {
+      max_orb_pad = std::min(max_orb_pad, std::max(0, r.up_cy - r.orb_r));
+    }
+    max_orb_pad = std::min(max_orb_pad, std::max(0, r.pop_cx - r.orb_r));
+    max_orb_pad = std::min(max_orb_pad, std::max(0, (w - 1) - (r.pop_cx + r.orb_r)));
+    const int raw_od = 2 * r.orb_r + 1;
+    const int need_op = (raw_od < min_hit) ? ((min_hit - raw_od + 1) / 2) : 0;
+    const int pref_op = (step_gap >= 10) ? dp_px_for(2, s) : 0;
+    r.orb_pad = std::min(max_orb_pad, std::max(need_op, pref_op));
+
+    int max_mp = has_step ? std::max(0, mute_gap - r.orb_pad - 1) : dp_px_for(4, s);
+    max_mp = std::min(max_mp, std::max(0, r.mute_cy - r.mute_r));
+    max_mp = std::min(max_mp, std::max(0, r.pop_cx - r.mute_r));
+    max_mp = std::min(max_mp, std::max(0, (w - 1) - (r.pop_cx + r.mute_r)));
+    if (!has_step) {
+      max_mp = std::min(max_mp, std::max(0, (r.backdrop_y1 - 1) - (r.mute_cy + r.mute_r)));
+    }
+    const int raw_md = 2 * r.mute_r + 1;
+    const int need_mp = (raw_md < min_hit) ? ((min_hit - raw_md + 1) / 2) : 0;
+    const int pref_mp = std::min(dp_px_for(4, s), (mute_gap >= 10) ? dp_px_for(2, s) : 0);
+    r.mute_pad = std::min(max_mp, std::max(need_mp, pref_mp));
+
+    r.pop_x0 = r.pop_cx - col_r;
+    r.pop_w = 2 * col_r + 1;
+    const int top_vis = (has_hdr && !beside)
+                            ? std::min(top_orb_cy - top_r, r.hdr_cy - hdr_h / 2 - dp_px_for(2, s))
+                            : (top_orb_cy - top_r);
+    r.pop_y0 = std::max(0, top_vis);
+    r.pop_h = (bot_orb_cy + bot_r + 1) - r.pop_y0;
+    return r;
+  };
+
+  RemoteVolumePopoverGeom res = solve(false);
+  if (has_hdr) {
+    const int hdr_hw = dp_px_for(30, s);
+    const int hdr_hh = hdr_h / 2;
+    const int hy_top = res.hdr_cy - hdr_hh;
+    const bool top_ok =
+        (hy_top >= dp_px_for(8, s)) &&
+        is_inside_bezel_for(res.hdr_x - hdr_hw, hy_top, w, h, round, wearable, 6, ly.corner_r) &&
+        is_inside_bezel_for(res.hdr_x + hdr_hw, hy_top, w, h, round, wearable, 6, ly.corner_r) &&
+        is_inside_bezel_for(res.hdr_x - hdr_hw, res.hdr_cy + hdr_hh, w, h, round, wearable, 6, ly.corner_r) &&
+        is_inside_bezel_for(res.hdr_x + hdr_hw, res.hdr_cy + hdr_hh, w, h, round, wearable, 6, ly.corner_r);
+    if (!top_ok || (round && res.pop_y0 < top_min)) {
+      res = solve(true);
+    }
+  }
+  return res;
 }
 
 inline void register_remote_volume_popover_hits(
     FrameHitTable &ht, const RemoteVolumePopoverGeom &g) {
-  const int x0 = g.pop_x0;
-  const int y0 = g.pop_y0;
-  const int x1 = g.pop_x0 + g.pop_w;
-  const int y1 = g.pop_y0 + g.pop_h;
+  const int top_cy = g.has_mute ? g.mute_cy : g.up_cy;
+  const int top_r = g.has_mute ? g.mute_r : g.orb_r;
+  const int bot_cy = g.has_step ? g.down_cy : g.mute_cy;
+  const int bot_r = g.has_step ? g.orb_r : g.mute_r;
+  const int col_r = g.has_step ? g.orb_r : g.mute_r;
+  const int x0 = std::max(0, g.pop_cx - col_r);
+  const int x1 = std::min(g.w, g.pop_cx + col_r + 1);
+  const int y0 = std::max(0, top_cy - top_r);
+  const int y1 = std::min(g.backdrop_y1, bot_cy + bot_r + 1);
   const int by1 = std::max(y1, g.backdrop_y1);
 
   if (y0 > 0) {
@@ -604,15 +758,15 @@ inline void register_remote_volume_popover_hits(
   if (g.w > x1 && y1 > y0) {
     ht.add_rect(x1, y0, g.w - x1, y1 - y0, WidgetId::REMOTE_VOL_BACKDROP, kHitTap, 3);
   }
-  if (g.has_mute && g.btn_h > 0) {
-    ht.add_rect(g.btn_x0, g.mute_y0, g.btn_w, g.btn_h,
-                WidgetId::REMOTE_VOL_MUTE, kHitTap | kHitFocusSlot, 0, g.btn_pad);
+  if (g.has_mute && g.mute_r > 0) {
+    ht.add_circle(g.pop_cx, g.mute_cy, g.mute_r,
+                  WidgetId::REMOTE_VOL_MUTE, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, g.mute_pad);
   }
-  if (g.has_step && g.btn_h > 0) {
-    ht.add_rect(g.btn_x0, g.up_y0, g.btn_w, g.btn_h,
-                WidgetId::REMOTE_VOL_UP, kHitTap | kHitFocusSlot, 0, g.btn_pad);
-    ht.add_rect(g.btn_x0, g.down_y0, g.btn_w, g.btn_h,
-                WidgetId::REMOTE_VOL_DOWN, kHitTap | kHitFocusSlot, 0, g.btn_pad);
+  if (g.has_step && g.orb_r > 0) {
+    ht.add_circle(g.pop_cx, g.up_cy, g.orb_r,
+                  WidgetId::REMOTE_VOL_UP, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, g.orb_pad);
+    ht.add_circle(g.pop_cx, g.down_cy, g.orb_r,
+                  WidgetId::REMOTE_VOL_DOWN, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, g.orb_pad);
   }
 }
 
@@ -848,14 +1002,13 @@ inline constexpr RemoteDpadGeom compute_remote_dpad_geom(
   g.mode_bar_top = std::min(ly.app_dock_y - ly.dock_hit_r, mode_bar_zone_top);
 
   const int margin = dp_px_for(10, s);
-  const int min_hit = mm_to_px_for(kHitFloorPrimaryMm, ppi);
   const int sw_bottom_gap = (!round && h >= 480) ? dp_px_for(10, s) : dp_px_for(6, s);
   const int sw_vis_h = std::max(dp_px_for(20, s), fonts.small + dp_px_for(6, s));
-  // Bottom selector pill [mdi:remote-tv] Device Name ▾ right above the mode bar (D-115; Area/Music parity).
+  // Bottom selector pill [mdi:power] Device Name ▾ right above the mode bar (D-115 / D-120; Area/Music parity).
   g.show_header = true;
   g.hdr_y = g.mode_bar_top - std::max(dp_px_for(18, s), (sw_vis_h + 1) / 2 + sw_bottom_gap);
-  const int pill_half_span = std::max((sw_vis_h + 1) / 2 + dp_px_for(4, s), (min_hit + 1) / 2 + 1);
-  const int top_bound = round ? dp_px_for(12, s) : dp_px_for(10, s);
+  const int pill_half_span = (sw_vis_h + 1) / 2 + dp_px_for(4, s);
+  const int top_bound = dp_px_for(10, s);
   const int bot_bound = std::max(top_bound + 24, g.hdr_y - pill_half_span - 2);
 
   g.cx = w / 2;

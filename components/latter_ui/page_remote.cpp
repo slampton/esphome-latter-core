@@ -131,22 +131,57 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
   const int grid_bot = ly.back_y - dp_px(24);
 
   // Compact [ Power | Menu ] hero strip wired directly to active device `slot`
-  const bool active_is_on = remote_slot_states_on()[slot];
   const int strip_h = std::clamp(dp_px(38), 32, dp_px(44));
   const int strip_hit_h = std::max(strip_h, ly.min_hit_px());
   const int strip_cy = (other_count == 0)
                            ? std::max(grid_top + strip_hit_h / 2 + dp_px(2), (grid_top + grid_bot) / 2)
                            : (grid_top + strip_hit_h / 2 + dp_px(2));
-  const ui::ActionPillSpec top_specs[2] = {
-      {"Power", WidgetId::REMOTE_PRIMARY_PWR, col_red,
-       active_is_on ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
-       col_white, 0, "mdi:power"},
-      {"Menu", WidgetId::REMOTE_MENU_BTN, ui::chrome_card_brd_on(), ui::chrome_card_bg_off(), col_white, 0, "mdi:menu"},
-  };
   const int side_inset = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420) ? 24 : 14;
   const int strip_max_w = std::min(ly.max_content_w(520), ly.band_safe_span(strip_cy, strip_h, dp_px(side_inset)));
-  ui::action_pill_row(it, strip_cy, strip_h, strip_max_w, dp_px(180), std::max(8, dp_px(12)),
-                      top_specs, 2, font_small, dp_px(side_inset));
+  HomeHubPillGeom strip_geoms[2]{};
+  const int gn = compute_action_pill_row(
+      2, strip_cy, strip_h, strip_max_w, dp_px(180), std::max(8, dp_px(12)),
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
+      LATTER_PANEL_PPI, strip_geoms, dp_px(side_inset), LATTER_CORNER_R,
+      LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  if (gn >= 1) {
+    // Rich translucent crimson-tinted glass pill for Power (D-120) so it stands out unmistakably beside Menu.
+    const auto &pg = strip_geoms[0];
+    const int pw = std::max(24, pg.w);
+    const int ph = std::max(24, pg.h);
+    const int px0 = pg.cx - pw / 2;
+    const int py0 = pg.cy - ph / 2;
+    if ((py0 + ph) > clip_y0() && py0 <= clip_y1()) {
+      const float pr = static_cast<float>(std::min(ph / 2, pw / 2));
+      const UiColor pwr_fill = mix_color_q8(kChromeModalBg, col_red, 125);
+      const UiColor pwr_rim = mix_color_q8(col_white, col_red, 192);
+      fill_round_rect_glass_rimmed(it, px0, py0, pw, ph, pr,
+                                   pwr_rim, 185, 135, pwr_fill, 152, 176,
+                                   std::max(1.0f, pr - 1.0f));
+      const int icon_px = std::clamp(ph - dp_px(14), 14, dp_px(20));
+      const int icon_gap = dp_px(6);
+      const int max_txt_w = std::max(24, pw - icon_px - icon_gap - dp_px(18));
+      const std::string fit_pwr = fit_text_to_width_font("Power", max_txt_w, font_small);
+      int tw = 0, xo = 0, bl = 0, th = 0;
+      if (font_small != nullptr) font_small->measure(fit_pwr.c_str(), &tw, &xo, &bl, &th);
+      const int total_w = icon_px + icon_gap + tw;
+      const int start_x = pg.cx - total_w / 2;
+      render_mdi_icon(it, "mdi:power", start_x + icon_px / 2, pg.cy, icon_px, col_white, true);
+      ui::shadow_print(it, start_x + icon_px + icon_gap, pg.cy, font_small, col_white,
+                       TextAlign::CENTER_LEFT, fit_pwr.c_str());
+    }
+    const int hit_h = std::max(ph, pg.hit_h);
+    const int hit_w = std::max(pw, std::min(pg.hit_h, pw + dp_px(12)));
+    frame_hits().add_centered_rect(pg.cx, pg.cy, hit_w, hit_h,
+                                   WidgetId::REMOTE_PRIMARY_PWR, kHitTap | kHitFocusSlot, 0);
+  }
+  if (gn >= 2) {
+    const auto &mg = strip_geoms[1];
+    ui::action_pill(it, mg.cx - mg.w / 2, mg.w, mg.cy, mg.h,
+                    ui::chrome_card_brd_on(), ui::chrome_card_bg_off(),
+                    "Menu", col_white, font_small, WidgetId::REMOTE_MENU_BTN,
+                    kHitTap | kHitFocusSlot, 0, mg.hit_h, "mdi:menu");
+  }
   grid_top = strip_cy + strip_hit_h / 2 + dp_px(8);
 
   if (other_count > 0) {
@@ -203,13 +238,8 @@ LATTER_NOINLINE void render_remote_volume_popover(Rgb565Surface &it, const UiFra
     fast_hline_blend(it, 0, SCREEN_W, py, UiColor::BLACK, 148);
   }
 
-  // Floating dark modal vertical capsule directly above bottom-right Speaker button (D-120;
-  // non-glass tray so inner buttons stay single-layer glass per D-048 / D-070).
-  const float cap_r = static_cast<float>(kRadiusCardPx());
-  fill_round_rect_aa(it, g.pop_x0, g.pop_y0, g.pop_w, g.pop_h, cap_r, kChromeModalBg);
-  stroke_round_rect_aa(it, g.pop_x0, g.pop_y0, g.pop_w, g.pop_h, cap_r,
-                       ui::chrome_card_brd_on(), ui::chrome_card_brd_on(), 1);
-
+  // Frameless floating frosted-glass circular volume orbs directly above the bottom-right Speaker
+  // slot (D-120): no outer frame, crisp single-layer glass circles, bezel-adaptive %/Muted readout.
   const uint16_t caps = remote_vol_caps();
   const bool has_mute = (caps & kRemVolMute) != 0U;
   const bool muted = has_mute && remote_vol_muted();
@@ -226,12 +256,17 @@ LATTER_NOINLINE void render_remote_volume_popover(Rgb565Surface &it, const UiFra
       hdr_buf[0] = '\0';
     }
     if (hdr_buf[0] != '\0') {
-      const UiFontView hdr_f = (g.btn_w >= dp_px(76) && ctx.font_small != nullptr)
-                                   ? ctx.font_small
-                                   : ctx.font_micro;
+      const UiFontView hdr_f =
+          ((g.hdr_beside || g.orb_r >= dp_px(32)) && ctx.font_small != nullptr)
+              ? ctx.font_small
+              : ctx.font_micro;
       const UiColor hdr_c = muted ? ctx.col_red : ctx.col_white;
-      const std::string fit_hdr = fit_text_to_width_font(hdr_buf, std::max(28, g.btn_w), hdr_f);
-      ui::shadow_print(it, g.pop_cx, g.hdr_cy, hdr_f, hdr_c, TextAlign::CENTER, fit_hdr.c_str());
+      const int max_hdr_w = g.hdr_beside
+                                ? std::max(44, g.hdr_x - dp_px(12))
+                                : std::max(48, 2 * g.orb_r + dp_px(16));
+      const std::string fit_hdr = fit_text_to_width_font(hdr_buf, max_hdr_w, hdr_f);
+      const TextAlign hdr_align = g.hdr_beside ? TextAlign::CENTER_RIGHT : TextAlign::CENTER;
+      ui::shadow_print(it, g.hdr_x, g.hdr_cy, hdr_f, hdr_c, hdr_align, fit_hdr.c_str());
     }
   }
 
@@ -247,28 +282,27 @@ LATTER_NOINLINE void render_remote_volume_popover(Rgb565Surface &it, const UiFra
     }
   }
 
-  const int ic_sz = std::clamp(std::min(g.btn_w, g.btn_h) / 2, 16, dp_px(30));
-  const auto draw_vol_btn = [&](int by0, uint16_t wid, const char *slug, bool accent_red) {
+  const auto draw_vol_orb = [&](int cy, int rad, uint16_t wid, const char *slug, bool accent_red) {
     const bool is_pr = (pressed_wid == wid);
     const UiColor bg = accent_red
-                           ? mix_color_q8(ctx.col_red, ui::chrome_card_bg_on(), 96)
+                           ? mix_color_q8(ctx.col_red, ui::chrome_card_bg_on(), 108)
                            : (is_pr ? mix_color_q8(ctx.theme_primary, ui::chrome_card_bg_on(), 110)
-                                    : ui::chrome_card_bg_off());
+                                    : kChromeGlassTint);
     const UiColor brd = accent_red
                             ? ctx.col_red
-                            : (is_pr ? ctx.theme_primary : ui::chrome_card_brd_off());
-    render_card_box(it, g.btn_x0, by0, g.btn_w, g.btn_h, bg, brd,
-                    kRadiusKeyPx(), GlassVariant::Clear, ctx.col_white);
-    render_mdi_icon(it, slug, g.pop_cx, by0 + g.btn_h / 2, ic_sz, ctx.col_white, true);
+                            : (is_pr ? ctx.theme_primary : ui::chrome_card_brd_on());
+    const int ic_sz = std::clamp(rad, 16, dp_px(32));
+    render_glass_circle(it, g.pop_cx, cy, rad, bg, brd);
+    render_mdi_icon(it, slug, g.pop_cx, cy, ic_sz, ctx.col_white, true);
   };
 
   if (g.has_mute) {
-    draw_vol_btn(g.mute_y0, WidgetId::REMOTE_VOL_MUTE,
+    draw_vol_orb(g.mute_cy, g.mute_r, WidgetId::REMOTE_VOL_MUTE,
                  muted ? "mdi:volume-off" : "mdi:volume-high", muted);
   }
   if (g.has_step) {
-    draw_vol_btn(g.up_y0, WidgetId::REMOTE_VOL_UP, "mdi:plus", false);
-    draw_vol_btn(g.down_y0, WidgetId::REMOTE_VOL_DOWN, "mdi:minus", false);
+    draw_vol_orb(g.up_cy, g.orb_r, WidgetId::REMOTE_VOL_UP, "mdi:plus", false);
+    draw_vol_orb(g.down_cy, g.orb_r, WidgetId::REMOTE_VOL_DOWN, "mdi:minus", false);
   }
 
   register_remote_volume_popover_hits(frame_hits(), g);
@@ -403,7 +437,7 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
       if (font_small != nullptr) font_small->measure(fit_name.c_str(), &tw, &xo, &bl, &nth);
       sw_vis_w = ic_sz + ic_gap + tw + caret_gap + 2 * cs;
       const int sx0 = cx - sw_vis_w / 2;
-      render_mdi_icon(it, "mdi:remote-tv", sx0 + ic_sz / 2, sw_y, ic_sz, theme_secondary, true, "mdi:television");
+      render_mdi_icon(it, "mdi:power", sx0 + ic_sz / 2, sw_y, ic_sz, theme_secondary, true);
       ui::shadow_print(it, sx0 + ic_sz + ic_gap, sw_y, font_small, theme_secondary,
                        TextAlign::CENTER_LEFT, fit_name.c_str());
       const int caret_x = sx0 + ic_sz + ic_gap + tw + caret_gap + cs;

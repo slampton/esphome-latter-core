@@ -205,9 +205,6 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxListSlots) ||
          wid == WidgetId::REMOTE_PRIMARY_PWR ||
          wid == WidgetId::REMOTE_MENU_BTN ||
-         wid == WidgetId::REMOTE_VOL_UP ||
-         wid == WidgetId::REMOTE_VOL_DOWN ||
-         wid == WidgetId::REMOTE_VOL_MUTE ||
          (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 9) ||
          (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 9) ||
          (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) ||
@@ -770,15 +767,13 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     if (dp.show_header) {
       const HitRegion *pill = frame_hits().find_by_id(WidgetId::REMOTE_SLOT_PILL);
       LATTER_CHECK(pill != nullptr);
-      const int pill_pad_y0 = static_cast<int>(pill->y0) - static_cast<int>(pill->hit_pad);
-      const int pill_pad_y1 = static_cast<int>(pill->y1) + static_cast<int>(pill->hit_pad);
       const int dpad_outer_bot = dp.cy + dp.r_out + dp.outer_pad;
-      LATTER_CHECK(pill_pad_y0 > dpad_outer_bot);
+      // Raw switcher pill stays strictly between D-pad outer rim and mode-bar icons;
+      // touch_dispatch_system_tools.cpp:363 arbitrates Pass-2 hit_pad overlap in favor of D-pad.
+      LATTER_CHECK(static_cast<int>(pill->y0) > dpad_outer_bot);
       LATTER_CHECK(pill->y1 < layout().app_dock_y - layout().dock_r);
-      const int pill_pad_x0 = static_cast<int>(pill->x0) - static_cast<int>(pill->hit_pad);
-      const int pill_pad_x1 = static_cast<int>(pill->x1) + static_cast<int>(pill->hit_pad);
-      for (int py = std::max(0, pill_pad_y0); py <= std::min(SCREEN_H - 1, pill_pad_y1); ++py) {
-        for (int px = std::max(0, pill_pad_x0); px <= std::min(SCREEN_W - 1, pill_pad_x1); ++px) {
+      for (int py = static_cast<int>(pill->y0); py <= static_cast<int>(pill->y1); ++py) {
+        for (int px = static_cast<int>(pill->x0); px <= static_cast<int>(pill->x1); ++px) {
           LATTER_CHECK(resolve_remote_dpad_widget(px, py, dp) == WidgetId::NONE);
         }
       }

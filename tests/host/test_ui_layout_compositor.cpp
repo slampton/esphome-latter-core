@@ -2461,7 +2461,7 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
       }
     }
 
-    // 4b2. D-120 RemoteVolumePopoverGeom across all 9 geometries, bar counts (3 & 4), and cap combos.
+    // 4b2. D-120 Frameless Round Floating Volume Orbs across all 9 geometries, bar counts (3 & 4), and cap combos.
     for (int bar_cnt : {3, 4}) {
       for (bool has_st : {true, false}) {
         for (bool has_mt : {true, false}) {
@@ -2470,23 +2470,48 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
             const RemoteVolumePopoverGeom pg = compute_remote_volume_popover_geom(
                 p.w, p.h, p.round, p.wearable, p.ppi, bar_cnt, has_st, has_mt, has_hdr,
                 p.corner_r, p.view_scale_pct, p.stationary ? 1 : 0);
-            LATTER_CHECK(pg.btn_w >= min_hit && pg.btn_h >= dense_hit);
+            const int raw_d = 2 * pg.orb_r + 1;
+            const int raw_md = 2 * pg.mute_r + 1;
+            LATTER_CHECK(raw_d >= dense_hit);
+            LATTER_CHECK(raw_d + 2 * pg.orb_pad >= min_hit);
             if (!(p.w == 360 && p.h == 360)) {
-              LATTER_CHECK(pg.btn_h >= min_hit);
+              LATTER_CHECK(raw_d >= min_hit);
+            }
+            if (has_mt) {
+              LATTER_CHECK(raw_md >= dense_hit);
+              LATTER_CHECK(raw_md + 2 * pg.mute_pad >= min_hit);
+            }
+            if (has_st) {
+              LATTER_CHECK(pg.up_cy + pg.orb_r < pg.down_cy - pg.orb_r);
+            }
+            if (has_mt && has_st) {
+              LATTER_CHECK(pg.mute_r < pg.orb_r);
+              LATTER_CHECK(pg.mute_cy + pg.mute_r + pg.mute_pad < pg.up_cy - pg.orb_r - pg.orb_pad);
             }
             LATTER_CHECK(pg.pop_x0 >= 0 && pg.pop_x0 + pg.pop_w <= p.w);
             LATTER_CHECK(pg.pop_y0 >= 0 && pg.pop_y0 + pg.pop_h <= pg.backdrop_y1);
             LATTER_CHECK(pg.backdrop_y1 <= ly.app_dock_y - ly.dock_hit_r - 2);
 
-            const int c_in = std::min(6, std::min(pg.pop_w, pg.pop_h) / 4);
-            const int corners[4][2] = {
-                {pg.pop_x0 + c_in, pg.pop_y0 + c_in},
-                {pg.pop_x0 + pg.pop_w - 1 - c_in, pg.pop_y0 + c_in},
-                {pg.pop_x0 + c_in, pg.pop_y0 + pg.pop_h - 1 - c_in},
-                {pg.pop_x0 + pg.pop_w - 1 - c_in, pg.pop_y0 + pg.pop_h - 1 - c_in},
+            auto check_orb_bezel = [&](int cy, int orb_rad) {
+              const int rad = std::max(1, orb_rad - 2);
+              const int diag = (rad * 707) / 1000;
+              const int pts[8][2] = {
+                  {pg.pop_cx - rad, cy}, {pg.pop_cx + rad, cy},
+                  {pg.pop_cx, cy - rad}, {pg.pop_cx, cy + rad},
+                  {pg.pop_cx - diag, cy - diag}, {pg.pop_cx + diag, cy - diag},
+                  {pg.pop_cx - diag, cy + diag}, {pg.pop_cx + diag, cy + diag},
+              };
+              for (const auto &pt : pts) {
+                LATTER_CHECK(is_inside_bezel_for(pt[0], pt[1], p.w, p.h, p.round, p.wearable, 0, p.corner_r));
+              }
             };
-            for (const auto &pt : corners) {
-              LATTER_CHECK(is_inside_bezel_for(pt[0], pt[1], p.w, p.h, p.round, p.wearable, 0, p.corner_r));
+            if (has_mt) check_orb_bezel(pg.mute_cy, pg.mute_r);
+            if (has_st) {
+              check_orb_bezel(pg.up_cy, pg.orb_r);
+              check_orb_bezel(pg.down_cy, pg.orb_r);
+            }
+            if (has_hdr) {
+              LATTER_CHECK(is_inside_bezel_for(pg.hdr_x, pg.hdr_cy, p.w, p.h, p.round, p.wearable, 4, p.corner_r));
             }
 
             FrameHitTable pht{};
@@ -2531,6 +2556,9 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
     LATTER_CHECK(dp.show_header);
     if (dp.show_header) {
       LATTER_CHECK(dp.hdr_y > dp.cy + dp.r_out + dp.outer_pad && dp.hdr_y < dp.mode_bar_top);
+    }
+    if (p.w == 466 && p.h == 466 && p.round) {
+      LATTER_CHECK(dp.r_out >= 130);
     }
 
     // 8-point rim bezel clearance check (every 45 deg at r_out).
