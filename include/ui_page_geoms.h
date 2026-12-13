@@ -919,8 +919,9 @@ inline constexpr CameraGridGeom compute_camera_grid_geom(
   //   and a clean upper crescent for the floating `[‹ 1/2 ›]` pager.
   // - Rect/square panels: cap height to `75% * w` (4:3, ~1.33:1) on portrait panels (`w < h`:
   //   Remote 320x480 -> 320x240 centered, Wrist 410x502 -> 410x306 centered clearing R=116 corners)
-  //   and `80% * w` (>= 1.25:1) on square/landscape panels (keeping Desk 720x575, Mobile 480x366,
-  //   and Wide/Wall/Tablet 100% untouched).
+  //   and `80% * w` (>= 1.25:1) on square/landscape panels, aligning `frame_h` to a 16 px MCU
+  //   boundary on 16-aligned rect panels (Desk 720x560, Mobile 480x352, Remote 320x240) so
+  //   MJPEG grid frames match `resolve_camera_stream_dims()` 1:1 with zero scaling/edge-rep stall.
   const int bot_lim = std::clamp(ly.app_dock_y - ly.dock_r - dp_px_for(8, s), 80, h);
   int frame_h = bot_lim;
   int frame_y0 = 0;
@@ -933,6 +934,11 @@ inline constexpr CameraGridGeom compute_camera_grid_geom(
     const int max_h = (w < h) ? ((w * 75) / 100) : ((w * 80) / 100);
     if (bot_lim > max_h) {
       frame_h = std::max(80, max_h & ~1);
+    }
+    if ((w & 15) == 0 && frame_h >= 128) {
+      frame_h = std::max(80, frame_h & ~15);
+    }
+    if (w < h && bot_lim > frame_h) {
       frame_y0 = (bot_lim - frame_h) / 2;
     }
   }

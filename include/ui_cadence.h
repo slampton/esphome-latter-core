@@ -156,8 +156,16 @@ struct CadenceScreensaverActions {
 
 static constexpr uint32_t kHomeActivityRotateMs = 8000U;
 static constexpr uint32_t kCalmSkyFrameGapMs = 120U;
+static constexpr uint32_t kVideoTouchHoldoffMs = 400U;
 static constexpr int kMaxHomeActivity = 12;
 static constexpr int kUpcomingAlarmDeckMinutes = 360;
+
+inline constexpr bool should_defer_video_frame_for_touch(
+    bool touch_active, uint32_t touch_start_ms, uint32_t now_ms) noexcept {
+  if (!touch_active) return false;
+  const uint32_t elapsed = (now_ms >= touch_start_ms) ? (now_ms - touch_start_ms) : 0U;
+  return elapsed < kVideoTouchHoldoffMs;
+}
 static constexpr int kUpcomingAlarmPinMinutes = 120;
 
 inline constexpr int calm_home_sky_band_y1(int dock_y0) noexcept {

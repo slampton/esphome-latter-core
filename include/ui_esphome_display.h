@@ -29,6 +29,7 @@
 #include "hal_link_report.h"
 #include "hal_panel_power.h"
 #include "hal_touch.h"
+#include "hal_video_stream.h"
 #include "ui_compositor.h"
 #include "ui_pages.h"
 #include "ui_touch_engine.h"
@@ -164,6 +165,46 @@ struct DisplayUpdateScheduler {
       latter_core::schedule_core_timeout(
           kTimeoutAsyncDrawId, delay_ms, [disp]() {
             if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
+            run_disp_update_(disp);
+          });
+    }
+  }
+
+  template <typename DispT>
+  static void request_video_band_ptr(DispT *disp, int y0, int y1) {
+    if (disp != nullptr && !latter_core::screen_is_off_standby() && !latter_core::disp_poller_held()) {
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+      constexpr uint32_t kFrameMs = 18U;
+      constexpr uint32_t kMinPostIdleMs = 6U;
+#else
+      constexpr uint32_t kFrameMs = 26U;
+      constexpr uint32_t kMinPostIdleMs = 10U;
+#endif
+      const uint32_t now_m = esphome::millis();
+      const bool inside_render = disp_render_in_flight(now_m);
+      uint32_t delay_ms = 0U;
+      if (dirty_band().force_full) {
+        delay_ms = inside_render ? 4U : 0U;
+      } else {
+        const uint32_t elapsed_start = now_m - last_disp_update_ms();
+        const uint32_t elapsed_end = now_m - last_disp_update_end_ms();
+        delay_ms = (elapsed_start < kFrameMs) ? (kFrameMs - elapsed_start) : 0U;
+        if (inside_render) {
+          delay_ms = std::max<uint32_t>(delay_ms, 8U);
+        } else if (elapsed_end < kMinPostIdleMs) {
+          delay_ms = std::max<uint32_t>(delay_ms, kMinPostIdleMs - elapsed_end);
+        }
+      }
+      latter_core::schedule_core_timeout(
+          kTimeoutAsyncDrawId, delay_ms, [disp, y0, y1]() {
+            if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
+            const auto &g = touch_gesture();
+            if (!dirty_band().force_full &&
+                should_defer_video_frame_for_touch(g.active, g.start_ms, esphome::millis())) {
+              latter_core::video_client().rearm_frame_dirty();
+              return;
+            }
+            mark_dirty_band(y0, y1);
             run_disp_update_(disp);
           });
     }
@@ -457,6 +498,17 @@ template <typename DispT>
 inline void schedule_anim_band_disp_update(DispT *const *disp_ptr, int y0, int y1) {
   mark_dirty_band(y0, y1);
   if (disp_ptr != nullptr) DisplayUpdateScheduler::request_anim_ptr(*disp_ptr);
+}
+
+template <typename DispT>
+  requires(!std::is_pointer_v<DispT>)
+inline void schedule_video_band_disp_update(DispT *disp, int y0, int y1) {
+  DisplayUpdateScheduler::request_video_band_ptr(disp, y0, y1);
+}
+
+template <typename DispT>
+inline void schedule_video_band_disp_update(DispT *const *disp_ptr, int y0, int y1) {
+  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_video_band_ptr(*disp_ptr, y0, y1);
 }
 
 template <typename DispT>

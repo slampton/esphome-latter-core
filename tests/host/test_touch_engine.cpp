@@ -3389,6 +3389,126 @@ void test_d122_home_swipe_reliability() {
   reset_runtime_state();
 }
 
+void test_d123_cameras_swipe_and_video_holdoff() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  auto &ac = area_ctx_state();
+  auto &eng = touch_engine();
+  prefs = PersistedDevicePrefs{};
+  prefs.home_screen_enabled = true;
+  prefs.camera_hud_timeout = 0U;  // 3 s auto-hide so hud_active=false makes is_camera_hud_visible() false
+  eng.runtime().panel_is_on = true;
+  eng.runtime().exec_cmd = nullptr;
+  last_screen_wake_ms() = 0U;
+  touch_gesture().last_swipe_ms = 0U;
+  rs.nav.display_power_state = 0;
+
+  // 3 cameras including a pinned camera (kCamCapPinned = 0x40 -> caps 65 = 0x41)
+  const std::string sep(1, kProtocolRecordSep);
+  ac.cameras_summary =
+      "camera.front|Front|yard|1|" + sep +
+      "camera.driveway|Driveway|yard|65|" + sep +
+      "camera.patio|Patio|yard|1|";
+
+  HostSurfaceFixture fix{};
+  uint32_t t = 12000U;
+  auto render_cur = [&]() {
+    frame_hits().clear();
+    fix.ctx.now_ms = t;
+    dirty_band() = DirtyBandTracker{};
+    reset_clip_y_band();
+    fix.fill(0U);
+    render_active_page(fix.surf, fix.ctx);
+  };
+
+  const auto ly = layout();
+  const auto km = KinematicMetrics::for_ppi(LATTER_PANEL_PPI);
+  const int mb_top = std::min(ly.home_zone_y(), ly.mode_bar_zone_top());
+  const int sw_up = std::max(km.swipe_live_px + 24, (SCREEN_H * 18) / 100);
+
+  // 1. Hidden-HUD angled bottom-edge upward swipe on SINGLE, CAROUSEL, and PINNED must NOT be
+  //    hijacked by horizontal camera switching or silently swallowed on PINNED; must return Home.
+  const int roll_dx = km.swipe_live_px + 4;
+  const int roll_dy = (roll_dx * 3) / 5;  // 4*|dx| >= 5*|dy| -> h_dir != 0 if bottom zone were not guarded
+  const int final_dy = std::max(sw_up, (roll_dx * 3) / 2 + 8);
+  for (int tab : {CamerasTab::SINGLE, CamerasTab::CAROUSEL, CamerasTab::PINNED}) {
+    rs.nav.gui_page = PageId::CAMERAS;
+    rs.cameras.tab = tab;
+    rs.cameras.selected_idx = 0;
+    rs.cameras.carousel_idx = 0;
+    rs.cameras.quick_reply_open = false;
+    rs.cameras.hud_active = false;
+    rs.cameras.hud_timer = 1000U;
+    render_cur();
+    LATTER_CHECK(!is_camera_hud_visible(rs, prefs));
+    eng.on_touch_down(SCREEN_CX, mb_top, t);
+    eng.on_touch_move(std::min(SCREEN_W - 4, SCREEN_CX + roll_dx), std::max(4, mb_top - roll_dy), t + 20U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS);
+    LATTER_CHECK(!touch_gesture().swipe_committed);
+    eng.on_touch_move(std::min(SCREEN_W - 4, SCREEN_CX + roll_dx), std::max(4, mb_top - final_dy), t + 56U);
+    eng.on_touch_up(t + 80U);
+    t += 400U;
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+  }
+
+  // 2. Horizontal camera swipe ABOVE home_swipe_start_y with HUD hidden still switches cameras on SINGLE.
+  rs.nav.gui_page = PageId::CAMERAS;
+  rs.cameras.tab = CamerasTab::SINGLE;
+  rs.cameras.selected_idx = 0;
+  rs.cameras.quick_reply_open = false;
+  rs.cameras.hud_active = false;
+  render_cur();
+  const int cam_h_y = std::min(SCREEN_CY, mb_top - 24);
+  const int cam_h_dx = km.swipe_live_px + 18;
+  const int hx0 = std::min(SCREEN_W - 12, SCREEN_CX + cam_h_dx / 2);
+  const int hx1 = std::max(12, hx0 - cam_h_dx);
+  eng.on_touch_down(hx0, cam_h_y, t);
+  eng.on_touch_move(hx1, cam_h_y, t + 40U);
+  eng.on_touch_up(t + 70U);
+  t += 400U;
+  LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS && rs.cameras.selected_idx == 1);
+
+  // 3. Touch-active video blit holdoff helper & LatterVideoClient::rearm_frame_dirty() round-trip.
+  LATTER_CHECK(!should_defer_video_frame_for_touch(false, 1000U, 1050U));
+  LATTER_CHECK(should_defer_video_frame_for_touch(true, 1000U, 1000U));
+  LATTER_CHECK(should_defer_video_frame_for_touch(true, 1000U, 1000U + kVideoTouchHoldoffMs - 1U));
+  LATTER_CHECK(!should_defer_video_frame_for_touch(true, 1000U, 1000U + kVideoTouchHoldoffMs));
+
+  auto &vc = video_client();
+  vc.reset_for_test();
+  vc.start("http://127.0.0.1/cam", 320U, 240U);
+  const uint16_t px_stub[4] = {0xF800U, 0x07E0U, 0x001FU, 0xFFFFU};
+  vc.inject_host_frame_for_test(px_stub, 2, 2);
+  LATTER_CHECK(vc.consume_frame_dirty());
+  LATTER_CHECK(!vc.consume_frame_dirty());
+  vc.rearm_frame_dirty();
+  LATTER_CHECK(vc.consume_frame_dirty());
+  vc.stop();
+  vc.rearm_frame_dirty();
+  LATTER_CHECK(!vc.consume_frame_dirty());
+  vc.reset_for_test();
+
+  // 4. CameraSupervisorController pauses Carousel auto-advance while touch_active is true.
+  rs.nav.gui_page = PageId::CAMERAS;
+  rs.cameras.tab = CamerasTab::CAROUSEL;
+  rs.cameras.carousel_paused = false;
+  rs.cameras.carousel_idx = 0;
+  rs.cameras.quick_reply_open = false;
+  rs.cameras.carousel_last_advance_ms = 1000U;
+  const uint32_t dwell_due_ms = 1000U + prefs.camera_carousel_interval_ms() + 100U;
+  const auto act_held = camera_supervisor_controller().step_250ms(dwell_due_ms, /*touch_active=*/true, false);
+  LATTER_CHECK(rs.cameras.carousel_idx == 0 && !act_held.sync_stream);
+  const auto act_idle = camera_supervisor_controller().step_250ms(dwell_due_ms, /*touch_active=*/false, false);
+  LATTER_CHECK(rs.cameras.carousel_idx == 1 && act_idle.sync_stream);
+
+  prefs = PersistedDevicePrefs{};
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -3407,6 +3527,7 @@ void run_touch_engine_tests() {
   test_app_architecture_unification_d101();
   test_wave5_security_touch_and_compositor();
   test_d122_home_swipe_reliability();
+  test_d123_cameras_swipe_and_video_holdoff();
 }
 
 }  // namespace latter_test

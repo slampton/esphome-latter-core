@@ -1473,7 +1473,8 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
     // Automatic Carousel dwell rotation
     if (rs.cameras.tab == CamerasTab::CAROUSEL &&
         !rs.cameras.carousel_paused && !rs.cameras.quick_reply_open &&
-        !pin_pad_open && !rs.nav.quick_actions_open && !rs.nav.shortcut_confirm.open) {
+        !pin_pad_open && !rs.nav.quick_actions_open && !rs.nav.shortcut_confirm.open &&
+        !touch_active) {
       CameraRecord cams[MAX_CAMERA_SLOTS]{};
       const int c_cnt = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
       int car_idx[MAX_CAMERA_SLOTS]{};

@@ -822,6 +822,13 @@ bool LatterVideoClient::consume_frame_dirty() noexcept {
   return frame_dirty_.exchange(false, std::memory_order_acq_rel);
 }
 
+void LatterVideoClient::rearm_frame_dirty() noexcept {
+  if (has_frame_.load(std::memory_order_acquire) &&
+      !stop_requested_.load(std::memory_order_acquire)) {
+    frame_dirty_.store(true, std::memory_order_release);
+  }
+}
+
 VideoStreamStats LatterVideoClient::stats() const noexcept {
   VideoStreamStats out{};
   out.hw_jpeg = video_detail::video_decoder_is_hw_jpeg();
@@ -939,6 +946,13 @@ void LatterVideoClient::release_frame() noexcept {}
 
 bool LatterVideoClient::consume_frame_dirty() noexcept {
   return frame_dirty_.exchange(false, std::memory_order_acq_rel);
+}
+
+void LatterVideoClient::rearm_frame_dirty() noexcept {
+  if (has_frame_.load(std::memory_order_acquire) &&
+      !stop_requested_.load(std::memory_order_acquire)) {
+    frame_dirty_.store(true, std::memory_order_release);
+  }
 }
 
 VideoStreamStats LatterVideoClient::stats() const noexcept {

@@ -561,7 +561,10 @@ void test_gui_standardization_d070() {
     } else if (b.w < b.h) {
       LATTER_CHECK(cam_g.tiles[0].w * 100 >= cam_g.tiles[0].h * 130 && cam_g.frame.y0 > 0);  // 4:3 centered
     } else {
-      LATTER_CHECK(cam_g.frame.y0 == 0);  // Desk, Mobile, Wide/Wall/Tablet untouched
+      LATTER_CHECK(cam_g.frame.y0 == 0);  // Desk, Mobile, Wide/Wall/Tablet flush top
+    }
+    if (!b.round && (b.w % 16 == 0) && cam_g.frame.h >= 128) {
+      LATTER_CHECK((cam_g.frame.h % 16) == 0);  // D-123: 16-px MCU height match for 1:1 grid blit
     }
     for (int i = 1; i < ly.dock_slot_count; ++i) LATTER_CHECK(mode_xs[i - 1] < mode_xs[i]);
     LATTER_CHECK(radius_card_for() > radius_key_for());

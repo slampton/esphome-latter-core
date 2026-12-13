@@ -221,6 +221,7 @@ class LatterVideoClient {
   bool acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h) noexcept;
   void release_frame() noexcept;
   bool consume_frame_dirty() noexcept;
+  void rearm_frame_dirty() noexcept;
 
   VideoStreamStats stats() const noexcept;
   const std::string &active_url() const noexcept;

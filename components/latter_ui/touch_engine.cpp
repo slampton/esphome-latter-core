@@ -1732,7 +1732,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     }
     if (h_dir != 0) {
       const bool hud_vis = is_camera_hud_visible(rs, persisted_prefs());
-      if (c_total <= 1 || (hud_vis && gest.start_y >= ly.mode_bar_zone_top())) {
+      if (c_total <= 1 || gest.start_y >= home_swipe_start_y(rs, ly)) {
         return false;
       }
       auto trigger_swipe_snap_refresh = [&]() {
@@ -1761,8 +1761,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         return false;
       }
       if (rs.cameras.tab == CamerasTab::PINNED) {
-        commit_swipe();
-        return true;
+        return false;
       }
       if (rs.cameras.tab == CamerasTab::SINGLE) {
         commit_swipe();

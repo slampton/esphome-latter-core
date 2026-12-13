@@ -1600,6 +1600,34 @@ void blit_psram_band_fast(uint16_t *dst_fb, const uint16_t *src_cache, int y0, i
                          reinterpret_cast<const uint8_t *>(src_cache) + off_bytes, total_bytes);
 }
 
+void blit_psram_rows_fast(uint16_t *dst_fb, int dst_y0, const uint16_t *src_rows, int row_count) noexcept {
+  if (dst_fb == nullptr || src_rows == nullptr || row_count <= 0) return;
+  int lo_y = dst_y0;
+  int hi_y = dst_y0 + row_count - 1;
+  if (hi_y < 0 || lo_y >= SCREEN_H) return;
+  if (lo_y < 0) {
+    src_rows += static_cast<size_t>(-lo_y) * static_cast<size_t>(SCREEN_W);
+    lo_y = 0;
+  }
+  if (hi_y >= SCREEN_H) hi_y = SCREEN_H - 1;
+  if (lo_y > hi_y) return;
+
+  const size_t row_bytes = static_cast<size_t>(SCREEN_W) * sizeof(uint16_t);
+  const size_t total_bytes = static_cast<size_t>(hi_y - lo_y + 1) * row_bytes;
+  uint8_t *const dst_ptr = reinterpret_cast<uint8_t *>(dst_fb) + static_cast<size_t>(lo_y) * row_bytes;
+  const uint8_t *const src_ptr = reinterpret_cast<const uint8_t *>(src_rows);
+#if LATTER_FB_PPA
+  ui_psram_cache_writeback(src_rows, total_bytes);
+  constexpr uintptr_t kAlignMask = static_cast<uintptr_t>(kPpaSrmBufAlign - 1U);
+  if ((reinterpret_cast<uintptr_t>(dst_ptr) & kAlignMask) ==
+      (reinterpret_cast<uintptr_t>(src_ptr) & kAlignMask)) {
+    blit_psram_linear_fast(dst_ptr, src_ptr, total_bytes);
+    return;
+  }
+#endif
+  std::memcpy(dst_ptr, src_ptr, total_bytes);
+}
+
 bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int dst_y0,
                           int dst_w, int dst_h, const uint16_t *src, int src_w, int src_h,
                           int crop_x0, int crop_y0, int crop_w, int crop_h,

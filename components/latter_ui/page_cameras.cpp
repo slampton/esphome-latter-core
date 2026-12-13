@@ -666,6 +666,14 @@ bool blit_rgb565_fitted_frame(Rgb565Surface &it, const uint16_t *src,
                            src, src_w, src_h, crop_x0, crop_y0, crop_w, crop_h)) {
     return true;
   }
+  if (one_to_one && !need_round_clip && fb_direct != nullptr &&
+      fit_r.x0 == 0 && fit_r.w == SCREEN_W && src_w == SCREEN_W &&
+      active_frame_endian_mode() == 1) {
+    const uint16_t *const src_band =
+        src + static_cast<size_t>(y_start - fit_r.y0) * static_cast<size_t>(src_w);
+    blit_psram_rows_fast(fb_direct, y_start, src_band, y_end - y_start + 1);
+    return true;
+  }
   // Dynamically sized PSRAM scanline buffer (evictable via global PSRAM cache evictor;
   // zero internal SRAM .bss and no 1024 px ceiling so 1280x800+ never clips).
   static uint16_t *s_dyn_row_buf = nullptr;

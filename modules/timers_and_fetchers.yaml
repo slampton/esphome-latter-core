@@ -28,14 +28,19 @@ interval:
               },
               [](int sfx) { latter_core::runtime_state().audio.play_sfx(sfx); });
 
-          // Live MJPEG video dirty-frame consumption (D-066): main UI loop schedules banded update
+          // Live MJPEG video dirty-frame consumption (D-066 / D-123): defer blits during active touch
+          // gestures (<= 400 ms) so polled/IRQ swipe tracking is never starved mid-gesture, and pace
+          // frames through request_video_band_ptr so loopTask always keeps post-flush polling headroom.
           {
-            auto &rs = latter_core::runtime_state();
-            if (latter_core::video_client().consume_frame_dirty()) {
+            const uint32_t now_vid_ms = millis();
+            const auto &gest_vid = latter_ui::touch_gesture();
+            if (!latter_ui::should_defer_video_frame_for_touch(gest_vid.active, gest_vid.start_ms, now_vid_ms) &&
+                latter_core::video_client().consume_frame_dirty()) {
+              auto &rs = latter_core::runtime_state();
               const bool video_vis =
-                  latter_core::is_camera_stream_visible(rs, latter_ui::ui::pin_pad_state().open, millis());
+                  latter_core::is_camera_stream_visible(rs, latter_ui::ui::pin_pad_state().open, now_vid_ms);
               if (video_vis) {
-                latter_ui::schedule_band_disp_update(&id(disp1), rs.cameras.video_y0, rs.cameras.video_y1);
+                latter_ui::schedule_video_band_disp_update(&id(disp1), rs.cameras.video_y0, rs.cameras.video_y1);
               }
             }
           }

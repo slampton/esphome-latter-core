@@ -40,6 +40,7 @@ void ui_psram_cache_invalidate(const void *ptr, size_t bytes) noexcept;
 void ui_psram_free(void *ptr) noexcept;
 bool psram_headroom_below(size_t min_free_bytes, size_t min_largest_block_bytes = 0U) noexcept;
 void blit_psram_band_fast(uint16_t *dst_fb, const uint16_t *src_cache, int y0, int y1) noexcept;
+void blit_psram_rows_fast(uint16_t *dst_fb, int dst_y0, const uint16_t *src_rows, int row_count) noexcept;
 bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int dst_y0,
                           int dst_w, int dst_h, const uint16_t *src, int src_w, int src_h,
                           int crop_x0, int crop_y0, int crop_w, int crop_h,
