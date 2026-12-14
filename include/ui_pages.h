@@ -196,7 +196,7 @@ inline constexpr ui::ColorWheelGeom area_light_insp_wheel_geom(uint16_t raw_caps
 inline constexpr int home_hub_broadcast_per_page(bool has_mic, bool has_mode_bar) noexcept {
   const auto ly = layout();
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
-  const int speak_h = (ly.size_class == SizeClass::Compact) ? dp_px(36) : dp_px(44);
+  const int speak_h = action_pill_std_h(kUiScaleMilli);
   const int speak_hit_h = std::max(speak_h, UiLayout::mm_to_px(7.0f));
   const int speak_cy = cb.bot - speak_h / 2 - std::max(2, dp_px(4));
   const int rows_bot = has_mic

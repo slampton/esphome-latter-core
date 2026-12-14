@@ -47,6 +47,22 @@ inline constexpr int remote_devices_grid_per_page() noexcept {
   return std::clamp(control_tile_grid_cols() * remote_devices_grid_rows(), 2, 9);
 }
 
+// Time -> Timers & Alarms reserve a bottom canonical Add action pill above the mode bar;
+// cap non-round sub-520 px displays to 2 rows so 4 two-zone tiles + the bottom Add pill
+// always meet D-019 physical hit-target floors (Desk/Tablets keep 6..9 tiles per page;
+// Mini Round 360x360R keeps 1x2 = 2 wide tiles).
+inline constexpr int time_tile_grid_rows() noexcept {
+  const int base_rows = control_tile_grid_rows();
+  if (!LATTER_ROUND_DISPLAY && SCREEN_H < 520) {
+    return std::min(base_rows, 2);
+  }
+  return base_rows;
+}
+
+inline constexpr int time_tile_grid_per_page() noexcept {
+  return std::clamp(control_tile_grid_cols() * time_tile_grid_rows(), 2, 9);
+}
+
 namespace ui {
 
 struct ControlTileItem {
@@ -54,7 +70,6 @@ struct ControlTileItem {
   const char *subtitle{nullptr};
   bool active{false};
   bool medallion_lit{false};
-  bool is_add_tile{false};
   bool is_two_zone{false};
   bool show_chevron{false};
   bool is_text_only{false};

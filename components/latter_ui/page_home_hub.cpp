@@ -215,15 +215,12 @@ LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &c
   for (int i = 0; i < geom_cnt; ++i) {
     codes[i] = specs[i].code;
     const Color acc = color_for_alarm_code(specs[i].code);
-    const bool is_disarm_cta = (specs[i].code == 0);
     const bool use_short = (!use_two_rows && geom_cnt >= 3 && geoms[i].w < dp_px(92));
     ui::action_pill_centered(
         it, geoms[i].cx, geoms[i].w, geoms[i].cy, geoms[i].h,
-        acc, is_disarm_cta ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
+        acc, ui::chrome_card_bg_off(),
         use_short ? specs[i].short_label : specs[i].label,
-        ctx.col_white,
-        (geom_cnt == 1 && ly.frame.w_dp >= 360) ? ctx.font_btn_bold : ctx.font_small,
-        WidgetId::NONE);
+        ctx.col_white, ctx.font_small, WidgetId::NONE);
   }
   register_home_hub_pill_deck_hits(frame_hits(), WidgetId::ALARM_MODE_BASE, codes, geoms, geom_cnt);
 }
@@ -271,13 +268,14 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   const int total_cnt = parse_broadcast_phrases(ac.broadcast_phrases, phrases);
 
   const bool has_mic = (LATTER_HAS_MIC != 0);
-  const int speak_h = (ly.size_class == SizeClass::Compact) ? dp_px(36) : dp_px(44);
+  const int speak_h = action_pill_std_h(kUiScaleMilli);
+  const int std_speak_w = action_pill_std_w(kUiScaleMilli);
   const int speak_hit_h = std::max(speak_h, min_hit);
   const char *speak_lbl = dictating
                               ? (rs.voice.vad_active ? "Listening..." : "Cancel")
                               : "Speak";
   const Color speak_brd = dictating ? ctx.col_red : ctx.theme_primary;
-  const Color speak_bg = dictating ? ui::chrome_danger_bg() : ui::chrome_card_bg_on();
+  const Color speak_bg = dictating ? ui::chrome_danger_bg() : ui::chrome_card_bg_off();
   const char *speak_mdi = dictating ? "mdi:microphone-off" : "mdi:microphone";
 
   const int per_pg = home_hub_broadcast_per_page(has_mic, has_mode_bar);
@@ -294,7 +292,7 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
       const int empty_cy = (content_top + rows_bot) / 2;
       render_empty_state(it, cx, empty_cy,
                          "No Quick Phrases configured", ctx.font_small, ctx.col_slate);
-      const int speak_w = std::min({ly.list_card_w, ly.band_safe_span(speak_cy, speak_h, dp_px(14))});
+      const int speak_w = std::min({std_speak_w, ly.band_safe_span(speak_cy, speak_h, dp_px(14))});
       ui::action_pill_centered(it, cx, speak_w, speak_cy, speak_h,
                                speak_brd, speak_bg, speak_lbl, ctx.col_white,
                                ctx.font_small, WidgetId::INTERCOM_SPEAK_BTN,
@@ -343,7 +341,7 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
                  "mdi:bullhorn");
   }
   if (has_mic) {
-    const int speak_w = std::min({ly.list_card_w, ly.band_safe_span(speak_cy, speak_h, dp_px(pips_inset))});
+    const int speak_w = std::min({std_speak_w, ly.band_safe_span(speak_cy, speak_h, dp_px(pips_inset))});
     ui::action_pill_centered(it, cx, speak_w, speak_cy, speak_h,
                              speak_brd, speak_bg, speak_lbl, ctx.col_white,
                              ctx.font_small, WidgetId::INTERCOM_SPEAK_BTN,
@@ -572,13 +570,10 @@ LATTER_NOINLINE void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &
   for (int i = 0; i < geom_cnt; ++i) {
     codes[i] = specs[i].code;
     const Color vc = color_for_vac_code(specs[i].code);
-    const bool primary_only = (geom_cnt == 1);
     ui::action_pill_centered(
         it, geoms[i].cx, geoms[i].w, geoms[i].cy, geoms[i].h,
-        vc, primary_only ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
-        specs[i].label, ctx.col_white,
-        (primary_only && ly.frame.w_dp >= 360) ? ctx.font_btn_bold : ctx.font_small,
-        WidgetId::NONE);
+        vc, ui::chrome_card_bg_off(),
+        specs[i].label, ctx.col_white, ctx.font_small, WidgetId::NONE);
   }
   register_home_hub_pill_deck_hits(frame_hits(), WidgetId::VACUUM_ACTION_BASE, codes, geoms, geom_cnt);
 }

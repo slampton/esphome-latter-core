@@ -101,6 +101,15 @@ inline constexpr int compute_action_pill_row(
   return count;
 }
 
+inline constexpr int action_pill_std_h(int scale_milli) noexcept {
+  const int h = dp_px_for(50, scale_milli);
+  return (h > 36) ? h : 36;
+}
+
+inline constexpr int action_pill_std_w(int scale_milli) noexcept {
+  return dp_px_for(168, scale_milli);
+}
+
 inline constexpr bool home_hub_uses_two_rows(
     int count, int content_top, int content_bot,
     int screen_w, int screen_h, bool is_round, bool is_wearable, int ppi,
@@ -167,15 +176,15 @@ inline constexpr int compute_home_hub_pill_deck(
 
   const int row_cy = deck_top + deck_h / 2;
   int pill_h = deck_h - 8;
-  const int min_ph = (count == 1) ? 40 : 36;
-  const int max_ph = dp_px_for((count == 1) ? 54 : 50, s);
+  const int min_ph = 36;
+  const int max_ph = action_pill_std_h(s);
   if (pill_h < min_ph) pill_h = min_ph;
   if (pill_h > max_ph) pill_h = max_ph;
   const int cap_hit_h = (min_hit < deck_h) ? min_hit : deck_h;
   const int hit_h = (pill_h > cap_hit_h) ? pill_h : cap_hit_h;
   const int safe_w = band_safe_span_for(row_cy, pill_h, screen_w, screen_h, is_round, is_wearable, 12, corner_r);
   if (count == 1) {
-    const int max_single_w = dp_px_for(204, s);
+    const int max_single_w = action_pill_std_w(s);
     int pill_w = (max_single_w < safe_w) ? max_single_w : safe_w;
     if (pill_w < 64) pill_w = 64;
     const int hit_w = (pill_w > min_hit) ? pill_w : ((min_hit < safe_w) ? min_hit : pill_w);

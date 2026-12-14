@@ -266,9 +266,8 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
         gest.active = false;
         if (delete_timer_slot(rs.timers, s_idx)) {
           const int next_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
-          const int total_items = next_cnt + ((next_cnt < kMaxTimers) ? 1 : 0);
-          const int per_pg = control_tile_grid_per_page();
-          const int max_pg = std::max(0, (total_items - 1) / per_pg);
+          const int per_pg = time_tile_grid_per_page();
+          const int max_pg = std::max(0, (next_cnt - 1) / per_pg);
           rs.nav.timer_page = std::clamp(rs.nav.timer_page, 0, max_pg);
           sync_multi_timer_state();
           latter_core::check_and_emit_timer_alarm_state(now_ms);
@@ -393,9 +392,9 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
           --snoozed_alarm_slot();
         }
         rs.alarms.edit_idx = 0;
-        const int total_items = static_cast<int>(prefs.alarm_count) + ((prefs.alarm_count < kMaxAlarms) ? 1 : 0);
-        const int per_pg = control_tile_grid_per_page();
-        const int max_pg = std::max(0, (total_items - 1) / per_pg);
+        const int rem_cnt = static_cast<int>(prefs.alarm_count);
+        const int per_pg = time_tile_grid_per_page();
+        const int max_pg = std::max(0, (std::max(1, rem_cnt) - 1) / per_pg);
         rs.nav.alarm_page = std::clamp(rs.nav.alarm_page, 0, max_pg);
         latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
         mark_dirty_full();
@@ -535,9 +534,8 @@ bool TouchGestureEngine::handle_tap_time_cal_(
       const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
       if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int total_items = t_cnt + ((t_cnt < kMaxTimers) ? 1 : 0);
-        const int per_pg = control_tile_grid_per_page();
-        const int max_pg = std::max(0, (total_items - 1) / per_pg);
+        const int per_pg = time_tile_grid_per_page();
+        const int max_pg = std::max(0, (t_cnt - 1) / per_pg);
         rs.nav.timer_page = std::clamp(
             rs.nav.timer_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
         mark_dirty_full();
@@ -546,7 +544,7 @@ bool TouchGestureEngine::handle_tap_time_cal_(
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         const int new_idx = add_timer_slot(rs.timers, 300);
         if (new_idx >= 0) {
-          rs.nav.timer_page = new_idx / control_tile_grid_per_page();
+          rs.nav.timer_page = new_idx / time_tile_grid_per_page();
           timer_view_slot() = new_idx + 1;
           sync_multi_timer_state();
           mark_dirty_full();
@@ -571,9 +569,8 @@ bool TouchGestureEngine::handle_tap_time_cal_(
         rt_.schedule_disp();
       } else if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int total_items = a_cnt + ((a_cnt < kMaxAlarms) ? 1 : 0);
-        const int per_pg = control_tile_grid_per_page();
-        const int max_pg = std::max(0, (total_items - 1) / per_pg);
+        const int per_pg = time_tile_grid_per_page();
+        const int max_pg = std::max(0, (std::max(1, a_cnt) - 1) / per_pg);
         rs.nav.alarm_page = std::clamp(
             rs.nav.alarm_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
         mark_dirty_full();
@@ -582,7 +579,7 @@ bool TouchGestureEngine::handle_tap_time_cal_(
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         prefs.alarms[a_cnt] = PersistedAlarmPref{8, 0, true, 0};
         prefs.alarm_count = static_cast<uint8_t>(a_cnt + 1);
-        rs.nav.alarm_page = a_cnt / control_tile_grid_per_page();
+        rs.nav.alarm_page = a_cnt / time_tile_grid_per_page();
         rs.alarms.edit_idx = a_cnt + 1;
         rs.nav.alarm_edit_field = 1;
         latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);

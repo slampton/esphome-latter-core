@@ -1820,11 +1820,10 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       if (sub == TimeSubpage::TIMERS) {
         const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
-        const int total_items = t_cnt + ((t_cnt < kMaxTimers) ? 1 : 0);
-        const int per_pg = control_tile_grid_per_page();
+        const int per_pg = time_tile_grid_per_page();
         bool changed = false;
         rs.nav.timer_page = step_h_pager(
-            rs.nav.timer_page, 0, std::max(1, (total_items + per_pg - 1) / per_pg) - 1,
+            rs.nav.timer_page, 0, std::max(1, (t_cnt + per_pg - 1) / per_pg) - 1,
             false, PageId::TIME, changed);
         if (changed) mark_dirty_full();
         rt_.schedule_disp();
@@ -1832,11 +1831,10 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       if (sub == TimeSubpage::ALARMS) {
         const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
-        const int total_items = a_cnt + ((a_cnt < kMaxAlarms) ? 1 : 0);
-        const int per_pg = control_tile_grid_per_page();
+        const int per_pg = time_tile_grid_per_page();
         bool changed = false;
         rs.nav.alarm_page = step_h_pager(
-            rs.nav.alarm_page, 0, std::max(1, (total_items + per_pg - 1) / per_pg) - 1,
+            rs.nav.alarm_page, 0, std::max(1, (std::max(1, a_cnt) + per_pg - 1) / per_pg) - 1,
             false, PageId::TIME, changed);
         if (changed) mark_dirty_full();
         rt_.schedule_disp();

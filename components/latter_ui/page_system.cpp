@@ -539,7 +539,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   } else if (system_menu_mode == SystemMenuMode::CONFIRM_RESTART) {
     ui::confirm_modal(it, cx, "RESTART DEVICE?", "Reboot firmware now", "",
-                      "Cancel", "Restart", col_red, kChromeGlassTint,
+                      "Cancel", "Restart", col_red, ui::chrome_danger_bg(),
                       font_small, font_small, col_white, col_slate);
 
   } else if (system_menu_mode == SystemMenuMode::UPDATE) {
@@ -562,9 +562,9 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       }
     }
 
-    const int cta_h = std::max(row_h, dp_px(44));
+    const int cta_h = action_pill_std_h(kUiScaleMilli);
     const int y_cta = std::min(ly.back_y - dp_px(30) - cta_h / 2, y_summ + dp_px(52));
-    const int cta_w = std::min({ly.max_content_w(), row_w, ly.band_safe_span(y_cta, cta_h, dp_px(18)), dp_px(248)});
+    const int max_cta_w = std::min({ly.max_content_w(), row_w, ly.band_safe_span(y_cta, cta_h, dp_px(18))});
     if (has_update) {
       if (ctx.fw_latest_ver.empty()) {
         std::snprintf(buf, sizeof(buf), "Update available");
@@ -578,8 +578,9 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       }
       summ = fit_text_to_width_font(summ, std::min(ly.max_content_w(), ly.safe_span(y_summ, dp_px(20))), font_small);
       ui::shadow_print(it, cx, y_summ, font_small, col_white, TextAlign::CENTER, summ.c_str());
+      const int cta_w = ui::action_pill_fit_w("Update Now", font_small, max_cta_w);
       ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
-                               theme_primary, card_bg_on, "Update Now", col_white,
+                               theme_primary, ui::chrome_card_bg_off(), "Update Now", col_white,
                                font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
     } else {
       std::snprintf(buf, sizeof(buf), "Latest: v%s", version_str);
@@ -587,20 +588,23 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       if (rs.nav.update_check_state == 1) {
         ui::shadow_print(it, cx, y_summ, font_small, col_silver, TextAlign::CENTER,
                          "Checking Home Assistant...");
+        const int cta_w = ui::action_pill_fit_w("Checking...", font_small, max_cta_w);
         ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
-                                 theme_primary, card_bg_on, "Checking...", col_white,
+                                 theme_primary, ui::chrome_card_bg_off(), "Checking...", col_white,
                                  font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
       } else if (rs.nav.update_check_state == 2) {
         ui::shadow_print(it, cx, y_summ, font_small, col_slate, TextAlign::CENTER,
                          "No updates available");
+        const int cta_w = ui::action_pill_fit_w("Up to date", font_small, max_cta_w);
         ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
-                                 card_brd_on, card_bg_on, "Up to date", col_white,
+                                 card_brd_on, ui::chrome_card_bg_off(), "Up to date", col_white,
                                  font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
       } else {
         ui::shadow_print(it, cx, y_summ, font_small, col_slate, TextAlign::CENTER,
                          "Firmware is up to date");
+        const int cta_w = ui::action_pill_fit_w("Check for Updates", font_small, max_cta_w);
         ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
-                                 theme_primary, card_bg_on, "Check for Updates", col_white,
+                                 theme_primary, ui::chrome_card_bg_off(), "Check for Updates", col_white,
                                  font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
       }
     }
@@ -608,7 +612,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   } else if (system_menu_mode == SystemMenuMode::CONFIRM_UPDATE) {
     ui::confirm_modal(it, cx, "INSTALL UPDATE?", "Download & flash firmware", "Keep device powered on",
-                      "Cancel", "Install", theme_primary, card_bg_on,
+                      "Cancel", "Install", theme_primary, ui::chrome_card_bg_off(),
                       font_small, font_small, col_white, col_silver);
 
   } else if (system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
@@ -706,11 +710,12 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   } else if (system_menu_mode == SystemMenuMode::COLOR_WHEEL) {
     ui::hsv_color_wheel(it, ui::system_color_wheel_geom(), color_wheel_hue_deg(), color_wheel_sat(),
                         col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
-    const int save_h = std::max(row_h, dp_px(42));
+    const int save_h = action_pill_std_h(kUiScaleMilli);
     const int save_y = ly.back_y - dp_px(26) - save_h / 2;
-    const int save_w = std::min({ly.max_content_w(), ly.band_safe_span(save_y, save_h, dp_px(18)), dp_px(236)});
+    const int save_max_w = std::min(ly.max_content_w(), ly.band_safe_span(save_y, save_h, dp_px(18)));
+    const int save_w = ui::action_pill_fit_w("Save Custom Color", font_small, save_max_w);
     ui::action_pill_centered(it, cx, save_w, save_y, save_h,
-                             theme_primary, card_bg_on, "Save Custom Color", col_white, font_small,
+                             theme_primary, ui::chrome_card_bg_off(), "Save Custom Color", col_white, font_small,
                              WidgetId::COLOR_WHEEL_SAVE, kHitTap | kHitFocusSlot);
     draw_back();
   }

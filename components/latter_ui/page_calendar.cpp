@@ -194,7 +194,7 @@ LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const U
     cur_y += dp_px(24);
   }
 
-  const int btn_h = std::max(ly.slot5_h, dp_px(44));
+  const int btn_h = action_pill_std_h(kUiScaleMilli);
   const int btn_y = ly.back_y - dp_px(28) - btn_h / 2;
   const int desc_avail = (btn_y - btn_h / 2 - dp_px(10)) - cur_y;
   if (ev.description[0] != '\0' && desc_avail >= dp_px(20)) {
@@ -216,7 +216,8 @@ LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const U
   const int row_safe = ly.band_safe_span(btn_y, btn_h, dp_px(18));
 
   if (can_del) {
-    const int btn_w = std::min({dp_px(216), row_safe, ly.max_content_w()});
+    const int btn_w = ui::action_pill_fit_w("Delete Event", ctx.font_small,
+                                            std::min(row_safe, ly.max_content_w()));
     ui::action_pill_centered(it, cx, btn_w, btn_y, btn_h,
                              ctx.col_red, ui::chrome_danger_bg(),
                              "Delete Event", ctx.col_white, ctx.font_small,
@@ -354,11 +355,12 @@ LATTER_NOINLINE void render_calendar_add_step1(Rgb565Surface &it, const UiFrameC
 
   {
     const int ym = ly.slot5_y(4);
-    const int pill_h = std::max(dp_px(44), row_h);
+    const int pill_h = std::min(row_h, action_pill_std_h(kUiScaleMilli));
     const int safe_w = ly.band_safe_span(ym, pill_h, dp_px(18));
-    const int btn_w = std::min({dp_px(248), safe_w, ly.max_content_w()});
+    const int btn_w = ui::action_pill_fit_w("Date & Time >", ctx.font_small,
+                                            std::min(safe_w, ly.max_content_w()));
     ui::action_pill_centered(it, cx, btn_w, ym, pill_h,
-                             ctx.theme_primary, kChromeGlassTint,
+                             ctx.theme_primary, ui::chrome_card_bg_off(),
                              "Date & Time >", ctx.col_white, ctx.font_small,
                              WidgetId::CAL_ADD_NEXT_BTN, kHitTap | kHitFocusSlot);
   }
@@ -442,11 +444,12 @@ LATTER_NOINLINE void render_calendar_add_step2(Rgb565Surface &it, const UiFrameC
 
   {
     const int ym = ly.slot5_y(4);
-    const int pill_h = std::max(dp_px(44), row_h);
+    const int pill_h = std::min(row_h, action_pill_std_h(kUiScaleMilli));
     const int safe_w = ly.band_safe_span(ym, pill_h, dp_px(18));
-    const int btn_w = std::min({dp_px(244), safe_w, ly.max_content_w()});
+    const int btn_w = ui::action_pill_fit_w("Create Event", ctx.font_small,
+                                            std::min(safe_w, ly.max_content_w()));
     ui::action_pill_centered(it, cx, btn_w, ym, pill_h,
-                             ctx.theme_primary, kChromeGlassTint,
+                             ctx.theme_primary, ui::chrome_card_bg_off(),
                              "Create Event", ctx.col_white, ctx.font_small,
                              WidgetId::CAL_ADD_SAVE_BTN, kHitTap | kHitFocusSlot);
   }

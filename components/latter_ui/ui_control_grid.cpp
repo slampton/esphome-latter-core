@@ -25,15 +25,6 @@ void draw_tile_medallion(Rgb565Surface &it, int mx, int my, int med_r,
   const UiColor card_brd_off = chrome_card_brd_off();
   const bool lit = item.active || item.medallion_lit;
 
-  if (item.is_add_tile) {
-    const UiColor add_bg = mix_color_q8(ctx.theme_primary, card_bg_off, 36);
-    const UiColor add_brd = mix_color_q8(ctx.theme_primary, card_brd_off, 148);
-    render_glass_circle(it, mx, my, med_r, add_bg, add_brd);
-    const char *ic = (item.mdi_icon != nullptr && item.mdi_icon[0] != '\0') ? item.mdi_icon : "mdi:plus";
-    render_mdi_icon(it, ic, mx, my, std::max(14, (med_r * 116) / 100), ctx.theme_primary, true);
-    return;
-  }
-
   const UiColor med_bg = lit ? mix_color_q8(item.accent_c, card_bg_on, 84) : card_bg_off;
   const UiColor med_brd = lit ? item.accent_c : card_brd_off;
   render_glass_circle(it, mx, my, med_r, med_bg, med_brd);
@@ -216,15 +207,11 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
 
     const bool has_sub = (item.subtitle != nullptr && item.subtitle[0] != '\0');
     const std::string title_str = (item.title != nullptr) ? std::string(item.title) : std::string();
-    const UiColor bg_c = item.is_add_tile
-                             ? mix_color_q8(ctx.theme_primary, card_bg_off, 18)
-                             : (item.active ? card_bg_on : card_bg_off);
-    const UiColor brd_c = item.is_add_tile
-                              ? mix_color_q8(ctx.theme_primary, card_brd_off, 120)
-                              : (item.active ? item.accent_c : card_brd_off);
+    const UiColor bg_c = item.active ? card_bg_on : card_bg_off;
+    const UiColor brd_c = item.active ? item.accent_c : card_brd_off;
     render_card_box(it, r_left, y0, card_w, r_card_h, bg_c, brd_c, kRadiusCardPx());
 
-    const bool two_zone = item.is_two_zone && !item.is_add_tile &&
+    const bool two_zone = item.is_two_zone &&
                           (item.medallion_wid != WidgetId::NONE) &&
                           (item.primary_wid != WidgetId::NONE);
 

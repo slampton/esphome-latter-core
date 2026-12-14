@@ -138,10 +138,12 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                       ctx.font_small, st.theme_primary, st.col_white, st.col_slate,
                       WidgetId::QUICK_DND_TOGGLE, 0);
 
-  // Power Action CTA (full stadium pill)
+  // Power Action CTA (canonical action pill)
   const int cta_y = ly.slot5_y(slot_idx);
+  const int cta_h = std::min(row_h, action_pill_std_h(kUiScaleMilli));
 #if LATTER_HAS_BATTERY
-  ui::action_pill_centered(it, cx, std::min(row_w, dp_px(220)), cta_y, row_h,
+  const int hib_w = ui::action_pill_fit_w("Hibernate", ctx.font_small, row_w);
+  ui::action_pill_centered(it, cx, hib_w, cta_y, cta_h,
                            st.col_red, ui::chrome_danger_bg(), "Hibernate", st.col_white,
                            ctx.font_small, WidgetId::QUICK_HIBERNATE_BTN, kHitTap | kHitFocusSlot);
 #else
@@ -150,13 +152,14 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
         {"Screensaver", WidgetId::QUICK_SCREENSAVER_BTN, ui::chrome_card_brd_on(),
          ui::chrome_card_bg_off(), st.col_white, 0, nullptr},
         {"Screen Off", WidgetId::QUICK_SCREEN_OFF_BTN, st.theme_primary,
-         ui::chrome_card_bg_on(), st.col_white, 0, nullptr},
+         ui::chrome_card_bg_off(), st.col_white, 0, nullptr},
     };
-    ui::action_pill_row(it, cta_y, row_h, row_w, row_w / 2, dp_px(10),
+    ui::action_pill_row(it, cta_y, cta_h, row_w, action_pill_std_w(kUiScaleMilli), dp_px(12),
                         pwr_pills, 2, ctx.font_small, 14);
   } else {
-    ui::action_pill_centered(it, cx, std::min(row_w, dp_px(220)), cta_y, row_h,
-                             st.theme_primary, ui::chrome_card_bg_on(), "Screen Off", st.col_white,
+    const int off_w = ui::action_pill_fit_w("Screen Off", ctx.font_small, row_w);
+    ui::action_pill_centered(it, cx, off_w, cta_y, cta_h,
+                             st.theme_primary, ui::chrome_card_bg_off(), "Screen Off", st.col_white,
                              ctx.font_small, WidgetId::QUICK_SCREEN_OFF_BTN, kHitTap | kHitFocusSlot);
   }
 #endif

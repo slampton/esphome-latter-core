@@ -257,6 +257,8 @@ struct ActionPillSpec {
   const char *leading_mdi{nullptr};
 };
 
+int action_pill_fit_w(const char *label, UiFontView font, int max_w, bool has_leading_mdi = false);
+
 void action_pill_row(Rgb565Surface &it, int cy, int h,
                      int max_row_w, int max_btn_w, int gap,
                      const ActionPillSpec *items, int count,

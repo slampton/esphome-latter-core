@@ -50,18 +50,29 @@ void render_calculator_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int hist_y = std::max(dp_px(22), ly.hdr_y - dp_px(8));
   const int entry_y = hist_y + dp_px(28);
   const int div_y = entry_y + dp_px(22);
-  const int keys_top = div_y + dp_px(10);
-  const int keys_bot = ly.back_y - dp_px(24);
+  const bool is_round = (LATTER_ROUND_DISPLAY != 0);
+  const int keys_top = div_y + dp_px(12);
+  const int keys_bot = ly.back_y - dp_px(28);
   const int keys_avail = std::max(dp_px(160), keys_bot - keys_top);
-  const int row_stride = std::min(dp_px(58), keys_avail / 5);
-  const int eff_key_h = safe_clamp(row_stride - dp_px(8), dp_px(32), dp_px(48));
+  const int row_gap = is_round
+                          ? std::max(5, dp_px(8))
+                          : std::clamp(keys_avail / 34, std::max(6, dp_px(8)), dp_px(12));
+  const int max_key_h = is_round ? dp_px(48) : dp_px(58);
+  const int eff_key_h = safe_clamp((keys_avail - 4 * row_gap) / 5, dp_px(32), max_key_h);
+  const int row_stride = eff_key_h + row_gap;
   const int grid_h = 4 * row_stride + eff_key_h;
   const int row0_cy = keys_top + std::max(0, (keys_avail - grid_h) / 2) + eff_key_h / 2;
   const int row4_cy = row0_cy + 4 * row_stride;
 
-  const int keys_band_w = ly.band_safe_span((row0_cy + row4_cy) / 2, grid_h, dp_px(10));
-  const int col_stride = std::min({dp_px(80), ly.max_content_w(360) / 4, keys_band_w / 4});
-  const int eff_key_w = std::max(dp_px(40), col_stride - dp_px(8));
+  const int keys_band_w = ly.band_safe_span((row0_cy + row4_cy) / 2, grid_h, dp_px(12));
+  const int max_grid_w = is_round ? ly.max_content_w(360) : ly.max_content_w(420);
+  const int safe_grid_w = std::min(max_grid_w, keys_band_w);
+  const int col_gap = is_round
+                          ? std::max(6, dp_px(8))
+                          : std::clamp(safe_grid_w / 32, std::max(6, dp_px(9)), dp_px(14));
+  const int max_key_w = is_round ? dp_px(72) : dp_px(94);
+  const int eff_key_w = safe_clamp((safe_grid_w - 3 * col_gap) / 4, dp_px(40), max_key_w);
+  const int col_stride = eff_key_w + col_gap;
   const int grid_half_w = (3 * col_stride + eff_key_w) / 2;
 
   const int hist_right_x  = ctx.cx + std::min(grid_half_w, ly.safe_span(hist_y, dp_px(16)) / 2);

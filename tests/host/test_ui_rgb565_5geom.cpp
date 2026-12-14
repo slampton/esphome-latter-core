@@ -4307,18 +4307,35 @@ void test_d114_control_tile_grid_and_time_overhaul_9geom() {
   const int x_21 = measure_main_time_x0(21);
   LATTER_CHECK(x_09 > 0 && x_09 == x_10 && x_10 == x_21);
 
-  // 2. Dynamic Timers (default 2 + Add Timer tile, 6 timers paginated, idle Delete in detail)
+  // 2. Dynamic Timers (default 2 + bottom Add Timer pill, 4 timers + Add Timer on Page 1, 6 timers paginated, idle Delete in detail)
   rs.nav.time_subpage = TimeSubpage::TIMERS;
   rs.timers.active_count = 2U;
   rs.timers.view_slot = 0;
   rs.nav.timer_page = 0;
   render_page_full_and_check(fix, PageId::TIME, "Timers 2+Add ControlTileGrid");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_TAB_BASE) != nullptr);
-  if (control_tile_grid_per_page() >= 3) {
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN) != nullptr);
+  if (time_tile_grid_per_page() >= 4) {
+    rs.timers.active_count = 4U;
+    rs.nav.timer_page = 0;
+    render_page_full_and_check(fix, PageId::TIME, "Timers 4+Add Page 1 ControlTileGrid");
+    const HitRegion *t3 = frame_hits().find_by_id(WidgetId::TIMER_TAB_BASE + 3);
+    const HitRegion *t_add = frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN);
+    const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+    LATTER_CHECK(t3 != nullptr && t_add != nullptr && mb0 != nullptr);
+    LATTER_CHECK(t3->y1 < t_add->y0 && t_add->y1 < mb0->y0);
+  }
+  rs.timers.active_count = 5U;
+  const int t5_pages = std::max(1, (5 + time_tile_grid_per_page() - 1) / time_tile_grid_per_page());
+  for (int p = 0; p < t5_pages; ++p) {
+    rs.nav.timer_page = p;
+    render_page_full_and_check(fix, PageId::TIME, "Timers 5-slot paginated ControlTileGrid");
+    if (p == t5_pages - 1) {
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN) != nullptr);
+    }
   }
   rs.timers.active_count = static_cast<uint8_t>(kMaxTimers);
-  const int t_pages = std::max(1, (kMaxTimers + control_tile_grid_per_page() - 1) / control_tile_grid_per_page());
+  const int t_pages = std::max(1, (kMaxTimers + time_tile_grid_per_page() - 1) / time_tile_grid_per_page());
   for (int p = 0; p < t_pages; ++p) {
     rs.nav.timer_page = p;
     render_page_full_and_check(fix, PageId::TIME, "Timers 6-slot paginated ControlTileGrid");
@@ -4330,15 +4347,34 @@ void test_d114_control_tile_grid_and_time_overhaul_9geom() {
   render_page_full_and_check(fix, PageId::TIME, "Timer Detail Idle with Delete");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_DELETE_BTN) != nullptr);
 
-  // 3. Dynamic Alarms (0 alarms -> Add Alarm hero tile, 6 alarms paginated, editor Delete pill)
+  // 3. Dynamic Alarms (0 alarms -> empty state + bottom Add Alarm pill, 4 alarms + Add Alarm on Page 1, 6 alarms paginated, editor Delete pill)
   rs.nav.time_subpage = TimeSubpage::ALARMS;
   rs.alarms.edit_idx = 0;
   rs.nav.alarm_page = 0;
   prefs.alarm_count = 0U;
   render_page_full_and_check(fix, PageId::TIME, "Alarms 0+Add ControlTileGrid");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN) != nullptr);
+  if (time_tile_grid_per_page() >= 4) {
+    prefs.alarm_count = 4U;
+    rs.nav.alarm_page = 0;
+    render_page_full_and_check(fix, PageId::TIME, "Alarms 4+Add Page 1 ControlTileGrid");
+    const HitRegion *a3 = frame_hits().find_by_id(WidgetId::ALARM_CARD_BASE + 3);
+    const HitRegion *a_add = frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN);
+    const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+    LATTER_CHECK(a3 != nullptr && a_add != nullptr && mb0 != nullptr);
+    LATTER_CHECK(a3->y1 < a_add->y0 && a_add->y1 < mb0->y0);
+  }
+  prefs.alarm_count = 5U;
+  const int a5_pages = std::max(1, (5 + time_tile_grid_per_page() - 1) / time_tile_grid_per_page());
+  for (int p = 0; p < a5_pages; ++p) {
+    rs.nav.alarm_page = p;
+    render_page_full_and_check(fix, PageId::TIME, "Alarms 5-slot paginated ControlTileGrid");
+    if (p == a5_pages - 1) {
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN) != nullptr);
+    }
+  }
   prefs.alarm_count = kMaxAlarms;
-  const int a_pages = std::max(1, (static_cast<int>(kMaxAlarms) + control_tile_grid_per_page() - 1) / control_tile_grid_per_page());
+  const int a_pages = std::max(1, (static_cast<int>(kMaxAlarms) + time_tile_grid_per_page() - 1) / time_tile_grid_per_page());
   for (int p = 0; p < a_pages; ++p) {
     rs.nav.alarm_page = p;
     render_page_full_and_check(fix, PageId::TIME, "Alarms 6-slot paginated ControlTileGrid");
@@ -4909,6 +4945,159 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
 #endif
 }
 
+void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  reset_runtime_state();
+  populate_rich_host_state(fix.ctx);
+  auto &rs = runtime_state();
+  auto &ac = area_ctx_state();
+  auto &hub = home_hub_state();
+  rs.nav.gui_page = PageId::HOME_HUB;
+  hub.more_open = false;
+  ac.home_categories = "alarm,intercom,thermostat,entry,vacuum";
+  ac.alarm_entity = "alarm_control_panel.home";
+  ac.alarm_caps = 3U;  // Home + Away (2 buttons when disarmed, 1 Disarm button when armed)
+  hub.vacuum_count = 1;
+  hub.vacuum_idx = 0;
+  hub.vacuums[0].entity_id = "vacuum.roborock";
+  hub.vacuums[0].name = "Roborock";
+  hub.vacuums[0].state = "docked";
+  hub.vacuums[0].caps = kVacuumCapDefault;
+
+  // 1. Canonical Home Hub pill deck parity: 1-pill height matches 2-pill height & single-pill width matches 168dp standard
+  const auto ly = layout();
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/true, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  const int deck_top = cb.bot - std::max(dp_px(64), ly.min_hit_px() + 4) - dp_px(12);
+  HomeHubPillGeom g1[4]{}, g2[4]{};
+  LATTER_CHECK(compute_home_hub_pill_deck(
+                   1, deck_top, cb.bot, SCREEN_W, SCREEN_H,
+                   LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+                   false, g1, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0) == 1);
+  LATTER_CHECK(compute_home_hub_pill_deck(
+                   2, deck_top, cb.bot, SCREEN_W, SCREEN_H,
+                   LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+                   false, g2, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0) == 2);
+  LATTER_CHECK(g1[0].h == g2[0].h);
+  LATTER_CHECK(g1[0].h == action_pill_std_h(kUiScaleMilli));
+  LATTER_CHECK(g1[0].w <= action_pill_std_w(kUiScaleMilli));
+
+  auto render_hub = [&](int tab_id, const char *label) {
+    home_hub_tab() = tab_id;
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_home_hub_page(fix.surf, fix.ctx);
+    assert_rendered_frame_invariants(fix, label);
+  };
+
+  // 2. Rendered Alarm (disarmed 2-btn + armed 1-btn Disarm), Vacuum (docked 1-btn Clean), Broadcast (Speak)
+  ac.alarm_state = "disarmed";
+  render_hub(HomeHubTab::ALARM, "D125_ALARM_DISARMED");
+  const HitRegion *arm_home = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 1);
+  const HitRegion *arm_away = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 2);
+  LATTER_CHECK(arm_home != nullptr && arm_away != nullptr);
+  LATTER_CHECK(arm_home->height() == arm_away->height());
+
+  ac.alarm_state = "armed_home";
+  render_hub(HomeHubTab::ALARM, "D125_ALARM_ARMED");
+  const HitRegion *disarm = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 0);
+  LATTER_CHECK(disarm != nullptr);
+  const int disarm_w = disarm->width();
+  const int disarm_h = disarm->height();
+
+  render_hub(HomeHubTab::VACUUM, "D125_VACUUM_CLEAN");
+  const HitRegion *clean_btn = frame_hits().find_by_id(WidgetId::VACUUM_ACTION_BASE + 0);
+  LATTER_CHECK(clean_btn != nullptr);
+  LATTER_CHECK(clean_btn->width() == disarm_w);
+  LATTER_CHECK(clean_btn->height() == disarm_h);
+
+#if LATTER_HAS_MIC
+  ac.broadcast_phrases = "Dinner is ready" "\x1e" "Time for bed";
+  home_hub_broadcast_page() = 0;
+  render_hub(HomeHubTab::INTERCOM, "D125_BROADCAST_SPEAK");
+  const HitRegion *speak_btn = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
+  LATTER_CHECK(speak_btn != nullptr);
+  LATTER_CHECK(speak_btn->width() == disarm_w);
+  LATTER_CHECK(speak_btn->width() <= action_pill_std_w(kUiScaleMilli));
+#endif
+
+  // 3. PIN keypad modal ergonomics across all 9 geometries + spacious Desk/Tablet scaling
+  ui::pin_pad_open(ui::PinPadTargetKind::AREA_ACTION, "UNLOCK DOOR PIN", 1000U);
+  ui::pin_pad_press_digit(1U, 1020U);
+  ui::pin_pad_press_digit(2U, 1040U);
+  ui::pin_pad_press_digit(3U, 1060U);
+  ui::pin_pad_press_digit(4U, 1080U);
+  fix.fill(0U);
+  frame_base_begin();
+  frame_hits().clear();
+  fix.ctx.now_ms = 1100U;
+  const SystemTakeoverState pin_st = SystemTakeoverState::from_context(fix.ctx);
+  LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, pin_st));
+  assert_rendered_frame_invariants(fix, "D125_PIN_PAD_MODAL");
+
+  const HitRegion *k1 = frame_hits().find_by_id(WidgetId::PIN_PAD_KEY_BASE + 1);
+  const HitRegion *k3 = frame_hits().find_by_id(WidgetId::PIN_PAD_KEY_BASE + 3);
+  const HitRegion *kdel = frame_hits().find_by_id(WidgetId::PIN_PAD_BACKSPACE);
+  const HitRegion *kok = frame_hits().find_by_id(WidgetId::PIN_PAD_SUBMIT);
+  const HitRegion *kcan = frame_hits().find_by_id(WidgetId::PIN_PAD_CANCEL);
+  LATTER_CHECK(k1 != nullptr && k3 != nullptr && kdel != nullptr && kok != nullptr && kcan != nullptr);
+  LATTER_CHECK(kdel->y1 < kcan->y0 && kok->y1 < kcan->y0);
+  if (!LATTER_ROUND_DISPLAY && SCREEN_W >= 720 && SCREEN_H >= 720) {
+    LATTER_CHECK(k1->width() >= dp_px(100));
+    LATTER_CHECK(k1->height() >= dp_px(58));
+    const int grid_span_w = static_cast<int>(k3->x1) - static_cast<int>(k1->x0) + 1;
+    LATTER_CHECK(grid_span_w < (SCREEN_W * 82) / 100);
+  }
+  ui::pin_pad_scrub();
+
+  // 4. Tools -> Calculator rectangular keypad scaling across all 9 geometries
+  rs.nav.gui_page = PageId::TOOLS;
+  rs.nav.tools_subpage = ToolsSubpage::CALCULATOR;
+  render_page_full_and_check(fix, PageId::TOOLS, "D125_CALCULATOR_KEYPAD");
+  const HitRegion *ck0 = frame_hits().find_by_id(WidgetId::CALC_KEY_BASE + 0);
+  const HitRegion *ck19 = frame_hits().find_by_id(WidgetId::CALC_KEY_BASE + 19);
+  const HitRegion *cback = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+  LATTER_CHECK(ck0 != nullptr && ck19 != nullptr && cback != nullptr);
+  LATTER_CHECK(ck19->y1 < cback->y0);
+  if (!LATTER_ROUND_DISPLAY && SCREEN_W >= 720 && SCREEN_H >= 720) {
+    LATTER_CHECK(ck0->width() >= dp_px(86));
+    LATTER_CHECK(ck0->height() >= dp_px(52));
+  }
+
+  // 5. Centered confirm_modal (Settings -> Confirm Update) + Settings Update & Stopwatch canonical pills
+  rs.nav.gui_page = PageId::SYSTEM;
+  rs.nav.system_menu_mode = SystemMenuMode::CONFIRM_UPDATE;
+  render_page_full_and_check(fix, PageId::SYSTEM, "D125_CONFIRM_MODAL_UPDATE");
+  const HitRegion *cm_can = frame_hits().find_by_id(WidgetId::CONFIRM_CANCEL);
+  const HitRegion *cm_acc = frame_hits().find_by_id(WidgetId::CONFIRM_ACCEPT);
+  LATTER_CHECK(cm_can != nullptr && cm_acc != nullptr);
+  LATTER_CHECK(cm_can->height() == cm_acc->height());
+  if (!LATTER_ROUND_DISPLAY && SCREEN_W >= 720 && SCREEN_H >= 720) {
+    LATTER_CHECK(cm_can->cy() > SCREEN_H / 2);
+  }
+
+  rs.nav.system_menu_mode = SystemMenuMode::UPDATE;
+  rs.nav.update_check_state = 0;
+  render_page_full_and_check(fix, PageId::SYSTEM, "D125_SYSTEM_UPDATE_CTA");
+  const HitRegion *upd_cta = frame_hits().find_by_id(WidgetId::SYS_PRIMARY_BTN);
+  LATTER_CHECK(upd_cta != nullptr);
+  LATTER_CHECK(upd_cta->height() >= action_pill_std_h(kUiScaleMilli));
+
+  rs.nav.gui_page = PageId::TIME;
+  rs.nav.time_subpage = TimeSubpage::STOPWATCH;
+  rs.stopwatch.running = false;
+  rs.stopwatch.elapsed_ms = 0U;
+  render_page_full_and_check(fix, PageId::TIME, "D125_STOPWATCH_START_PILL");
+  const HitRegion *sw_start = frame_hits().find_by_id(WidgetId::SW_PRIMARY_BTN);
+  LATTER_CHECK(sw_start != nullptr);
+  LATTER_CHECK(sw_start->width() <= action_pill_std_w(kUiScaleMilli));
+
+  reset_runtime_state();
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -4929,6 +5118,7 @@ void run_ui_rgb565_5geom_tests() {
   test_clock_faces_tabular_centering_and_single_twelve_9geom();
   test_split_flap_mechanical_flip_d118_9geom();
   test_d122_home_hub_broadcast_bottom_speak_9geom();
+  test_d125_home_hub_pill_parity_and_pin_pad_9geom();
   run_lpk2_fuzz_tests();
 }
 

@@ -348,6 +348,30 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
                                local_off_min, tz_y, bot_y, has_bd_shadow);
 }
 
+int min_time_tile_grid_h(const UiLayout &ly, int rows, int grid_top, int grid_bot) {
+  const int row_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480)
+                          ? std::clamp(dp_px(14), 10, 22)
+                          : std::clamp(dp_px(10), 6, 14);
+  const int col_gap = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420)
+                          ? std::clamp(dp_px(16), 10, 24)
+                          : std::clamp(dp_px(12), 8, 16);
+  const int side_inset = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420) ? 24 : 14;
+  const int cols = control_tile_grid_cols();
+  const int max_grid_dp = (cols >= 3) ? 920 : 620;
+  const int band_h = std::max(40, grid_bot - grid_top);
+  const int est_w = std::min(
+      ly.max_content_w(max_grid_dp),
+      ly.band_safe_span((grid_top + grid_bot) / 2, band_h, dp_px(side_inset)));
+  const int cell_w = std::max(64, (est_w - (cols - 1) * col_gap) / cols);
+  const int card_max_pad = std::max(0, (row_gap - 1) / 2);
+  const int min_s5_h = std::min(ly.min_row_hit_px(), ly.slot5_h);
+  const bool stacked_two_zone = (cell_w < dp_px(205));
+  const int min_tile_h = stacked_two_zone
+                             ? (2 * std::max(24, min_s5_h - 2 * card_max_pad))
+                             : std::max(36, min_s5_h - 2 * card_max_pad);
+  return rows * min_tile_h + std::max(0, rows - 1) * row_gap;
+}
+
 LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameContext &ctx,
                                              DeviceRuntimeState &rs, MultiTimerSlot *ts, int t_cnt) {
   const int cx = ctx.cx;
@@ -374,19 +398,28 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
   }
 
   const auto &ly = layout();
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/true, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
   const bool has_add = (t_cnt < kMaxTimers);
-  const int total_items = t_cnt + (has_add ? 1 : 0);
-  const int per_pg = control_tile_grid_per_page();
-  const int total_pages = std::max(1, (total_items + per_pg - 1) / per_pg);
+  const int per_pg = time_tile_grid_per_page();
+  const int total_pages = std::max(1, (t_cnt + per_pg - 1) / per_pg);
   const int cur_pg = std::clamp(rs.nav.timer_page, 0, total_pages - 1);
   rs.nav.timer_page = cur_pg;
 
   const int grid_top = ui::render_control_grid_header(
       it, ctx, "TIMERS", cur_pg, total_pages, /*show_pips=*/true);
-  const int grid_bot = ly.mode_bar_zone_top() - dp_px(10);
+  const int add_h = action_pill_std_h(kUiScaleMilli);
+  const int add_hit_h = std::max(add_h, ly.min_hit_px());
+  const int add_cy = cb.bot - add_h / 2 - std::max(2, dp_px(4));
+  const int grid_bot_with_add = add_cy - add_hit_h / 2 - std::max(4, dp_px(6));
 
   const int start_i = cur_pg * per_pg;
-  const int page_cnt = std::min(per_pg, std::max(0, total_items - start_i));
+  const int page_cnt = std::min(per_pg, std::max(0, t_cnt - start_i));
+  const int eff_rows = (page_cnt > 0 && page_cnt <= control_tile_grid_cols())
+                           ? 1
+                           : time_tile_grid_rows();
+  const bool show_add = has_add &&
+                        ((grid_bot_with_add - grid_top) >= min_time_tile_grid_h(ly, eff_rows, grid_top, grid_bot_with_add));
+  const int grid_bot = show_add ? grid_bot_with_add : cb.bot;
   ui::ControlTileItem *tiles = ui::control_tile_scratch();
   char time_bufs[9][20]{};
   std::string sub_strs[9]{};
@@ -395,17 +428,6 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
     const int g_idx = start_i + local_i;
     tiles[local_i] = ui::ControlTileItem{};
     ui::ControlTileItem &t = tiles[local_i];
-    if (g_idx >= t_cnt) {
-      t.title = "Add Timer";
-      t.subtitle = nullptr;
-      t.is_add_tile = true;
-      t.is_two_zone = false;
-      t.mdi_icon = "mdi:plus";
-      t.title_c = ctx.col_silver;
-      t.primary_wid = WidgetId::TIMER_ADD_BTN;
-      t.param = 0;
-      continue;
-    }
 
     const auto &s = ts[g_idx];
     const bool active = s.running || s.paused;
@@ -445,12 +467,23 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
   gspec.page_id = PageId::TIME;
   gspec.cur_page = cur_pg;
   gspec.total_pages = total_pages;
+  gspec.max_rows_override = eff_rows;
   gspec.grid_top = grid_top;
   gspec.grid_bot = grid_bot;
   gspec.items = tiles;
   gspec.item_count = page_cnt;
   gspec.empty_message = "No timers";
   ui::render_control_tile_grid(it, ctx, gspec);
+
+  if (show_add) {
+    const int add_w = ui::action_pill_fit_w(
+        "Add Timer", ctx.font_small, ly.band_safe_span(add_cy, add_h, dp_px(14)), true);
+    ui::action_pill_centered(it, cx, add_w, add_cy, add_h,
+                             ctx.theme_primary, ui::chrome_card_bg_off(),
+                             "Add Timer", ctx.col_white, ctx.font_small,
+                             WidgetId::TIMER_ADD_BTN, kHitTap | kHitFocusSlot,
+                             0, add_hit_h, "mdi:plus");
+  }
 }
 
 LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -477,9 +510,9 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
   const int top_y = cb.top;
   const int bot_y = cb.bot;
   const int avail_h = std::max(dp_px(160), bot_y - top_y);
-  const int p_h = std::max(ly.slot5_h, dp_px(44));
+  const int p_h = action_pill_std_h(kUiScaleMilli);
   const int step_h = std::max(ly.min_row_hit_px(), dp_px(38));
-  const int ext_h = std::max(ly.slot5_h, dp_px(40));
+  const int ext_h = action_pill_std_h(kUiScaleMilli);
   const int bot_row_h = (!s.running && !s.paused) ? step_h : ext_h;
   const int gap_rp = dp_px(22);
   const int gap_pb = dp_px(16);
@@ -502,23 +535,23 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
   }
 
   const int p_y = y0 + readout_h + gap_rp + p_h / 2;
-  const int p_w = std::min({ly.max_content_w(), dp_px(192), ly.band_safe_span(p_y, p_h, dp_px(24))});
+  const int p_w = std::min({ly.max_content_w(), action_pill_std_w(kUiScaleMilli), ly.band_safe_span(p_y, p_h, dp_px(24))});
   if (s.running) {
     ui::action_pill_centered(it, cx, p_w, p_y, p_h,
-                             ctx.col_gold, ui::chrome_card_bg_on(),
-                             "PAUSE", ctx.col_white, ctx.font_btn_bold,
+                             ctx.col_gold, ui::chrome_card_bg_off(),
+                             "PAUSE", ctx.col_white, ctx.font_small,
                              WidgetId::TIMER_PRIMARY_BTN, kHitTap | kHitFocusSlot);
   } else if (!s.paused && t_cnt > 1) {
     const ui::ActionPillSpec idle_specs[2] = {
-        {"START", WidgetId::TIMER_PRIMARY_BTN, ctx.theme_primary, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
+        {"START", WidgetId::TIMER_PRIMARY_BTN, ctx.theme_primary, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
         {"DELETE", WidgetId::TIMER_DELETE_BTN, kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
     };
-    ui::action_pill_row(it, p_y, p_h, ly.max_content_w(), dp_px(148), dp_px(14),
+    ui::action_pill_row(it, p_y, p_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), dp_px(12),
                         idle_specs, 2, ctx.font_small, dp_px(20));
   } else {
     ui::action_pill_centered(it, cx, p_w, p_y, p_h,
-                             ctx.theme_primary, ui::chrome_card_bg_on(),
-                             s.paused ? "RESUME" : "START", ctx.col_white, ctx.font_btn_bold,
+                             ctx.theme_primary, ui::chrome_card_bg_off(),
+                             s.paused ? "RESUME" : "START", ctx.col_white, ctx.font_small,
                              WidgetId::TIMER_PRIMARY_BTN, kHitTap | kHitFocusSlot);
   }
 
@@ -530,10 +563,10 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
   } else {
     const int ext_y = std::min(bot_y - ext_h / 2 - dp_px(4), p_y + p_h / 2 + gap_pb + ext_h / 2);
     const ui::ActionPillSpec specs[2] = {
-        {"+1M", WidgetId::TIMER_PLUS_1M_BTN, ctx.col_silver, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
+        {"+1M", WidgetId::TIMER_PLUS_1M_BTN, ctx.col_silver, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
         {"RESET", WidgetId::TIMER_RESET_BTN, kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, nullptr},
     };
-    ui::action_pill_row(it, ext_y, ext_h, ly.max_content_w(), dp_px(136), dp_px(16), specs, 2, ctx.font_small, dp_px(24));
+    ui::action_pill_row(it, ext_y, ext_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), dp_px(12), specs, 2, ctx.font_small, dp_px(24));
   }
 
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
@@ -556,10 +589,9 @@ LATTER_NOINLINE void render_time_alarms_grid(Rgb565Surface &it, const UiFrameCon
                                              int a_cnt, bool is_snoozed, uint32_t rem_s) {
   const int cx = ctx.cx;
   const auto &ly = layout();
-  const bool has_add = (a_cnt < kMaxAlarms);
-  const int total_items = a_cnt + (has_add ? 1 : 0);
-  const int per_pg = control_tile_grid_per_page();
-  const int total_pages = std::max(1, (total_items + per_pg - 1) / per_pg);
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/true, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  const int per_pg = time_tile_grid_per_page();
+  const int total_pages = std::max(1, (std::max(1, a_cnt) + per_pg - 1) / per_pg);
   const int cur_pg = std::clamp(rs.nav.alarm_page, 0, total_pages - 1);
   rs.nav.alarm_page = cur_pg;
 
@@ -581,63 +613,78 @@ LATTER_NOINLINE void render_time_alarms_grid(Rgb565Surface &it, const UiFrameCon
     grid_top = snz_y + snz_hit_h / 2 + dp_px(8);
   }
 
-  const int grid_bot = ly.mode_bar_zone_top() - dp_px(10);
+  const int add_h = action_pill_std_h(kUiScaleMilli);
+  const int add_hit_h = std::max(add_h, ly.min_hit_px());
+  const int add_cy = cb.bot - add_h / 2 - std::max(2, dp_px(4));
+  const int grid_bot_with_add = add_cy - add_hit_h / 2 - std::max(4, dp_px(6));
   const int start_i = cur_pg * per_pg;
-  const int page_cnt = std::min(per_pg, std::max(0, total_items - start_i));
-  ui::ControlTileItem *tiles = ui::control_tile_scratch();
-  char full_ts[9][24]{};
+  const int page_cnt = std::min(per_pg, std::max(0, a_cnt - start_i));
+  const int eff_rows = (page_cnt > 0 && page_cnt <= control_tile_grid_cols())
+                           ? 1
+                           : time_tile_grid_rows();
+  const bool show_add = (a_cnt < kMaxAlarms) &&
+                        ((a_cnt == 0) || (grid_bot_with_add - grid_top) >= min_time_tile_grid_h(ly, eff_rows, grid_top, grid_bot_with_add));
+  const int grid_bot = show_add ? grid_bot_with_add : cb.bot;
 
-  for (int local_i = 0; local_i < page_cnt && local_i < 9; ++local_i) {
-    const int g_idx = start_i + local_i;
-    tiles[local_i] = ui::ControlTileItem{};
-    ui::ControlTileItem &t = tiles[local_i];
-    if (g_idx >= a_cnt) {
-      t.title = "Add Alarm";
-      t.subtitle = nullptr;
-      t.is_add_tile = true;
-      t.is_two_zone = false;
-      t.mdi_icon = "mdi:plus";
-      t.title_c = ctx.col_silver;
-      t.primary_wid = WidgetId::ALARM_ADD_BTN;
-      t.param = 0;
-      continue;
+  if (a_cnt <= 0) {
+    render_empty_state(it, cx, (grid_top + grid_bot) / 2,
+                       "No Alarms configured", ctx.font_small, ctx.col_slate);
+  } else {
+    ui::ControlTileItem *tiles = ui::control_tile_scratch();
+    char full_ts[9][24]{};
+
+    for (int local_i = 0; local_i < page_cnt && local_i < 9; ++local_i) {
+      const int g_idx = start_i + local_i;
+      tiles[local_i] = ui::ControlTileItem{};
+      ui::ControlTileItem &t = tiles[local_i];
+
+      const auto &ap = prefs.alarms[g_idx];
+      char t_str[16];
+      char ap_str[8] = "";
+      format_time_hhmm(ap.hour, ap.minute, prefs.is_24h_format, t_str, sizeof(t_str), ap_str);
+      if (prefs.is_24h_format) {
+        std::snprintf(full_ts[local_i], 24, "%s", t_str);
+      } else {
+        std::snprintf(full_ts[local_i], 24, "%s %s", t_str, ap_str);
+      }
+
+      t.title = full_ts[local_i];
+      t.subtitle = alarm_recurrence_label(ap.recurrence);
+      t.active = ap.enabled;
+      t.medallion_lit = ap.enabled;
+      t.is_two_zone = true;
+      t.show_chevron = true;
+      t.accent_c = ap.enabled ? ctx.theme_primary : ui::chrome_card_brd_off();
+      t.title_c = ap.enabled ? ctx.col_white : ctx.col_slate;
+      t.subtitle_c = ap.enabled ? ctx.col_silver : ctx.col_slate;
+      t.mdi_icon = ap.enabled ? "mdi:alarm" : "mdi:alarm-off";
+      t.medallion_wid = static_cast<uint16_t>(WidgetId::ALARM_TOGGLE_BASE + local_i);
+      t.primary_wid = static_cast<uint16_t>(WidgetId::ALARM_CARD_BASE + local_i);
+      t.param = static_cast<int16_t>(g_idx);
     }
 
-    const auto &ap = prefs.alarms[g_idx];
-    char t_str[16];
-    char ap_str[8] = "";
-    format_time_hhmm(ap.hour, ap.minute, prefs.is_24h_format, t_str, sizeof(t_str), ap_str);
-    if (prefs.is_24h_format) {
-      std::snprintf(full_ts[local_i], 24, "%s", t_str);
-    } else {
-      std::snprintf(full_ts[local_i], 24, "%s %s", t_str, ap_str);
-    }
-
-    t.title = full_ts[local_i];
-    t.subtitle = alarm_recurrence_label(ap.recurrence);
-    t.active = ap.enabled;
-    t.medallion_lit = ap.enabled;
-    t.is_two_zone = true;
-    t.show_chevron = true;
-    t.accent_c = ap.enabled ? ctx.theme_primary : ui::chrome_card_brd_off();
-    t.title_c = ap.enabled ? ctx.col_white : ctx.col_slate;
-    t.subtitle_c = ap.enabled ? ctx.col_silver : ctx.col_slate;
-    t.mdi_icon = ap.enabled ? "mdi:alarm" : "mdi:alarm-off";
-    t.medallion_wid = static_cast<uint16_t>(WidgetId::ALARM_TOGGLE_BASE + local_i);
-    t.primary_wid = static_cast<uint16_t>(WidgetId::ALARM_CARD_BASE + local_i);
-    t.param = static_cast<int16_t>(g_idx);
+    ui::ControlTileGridSpec gspec{};
+    gspec.page_id = PageId::TIME;
+    gspec.cur_page = cur_pg;
+    gspec.total_pages = total_pages;
+    gspec.max_rows_override = eff_rows;
+    gspec.grid_top = grid_top;
+    gspec.grid_bot = grid_bot;
+    gspec.items = tiles;
+    gspec.item_count = page_cnt;
+    gspec.empty_message = "No alarms";
+    ui::render_control_tile_grid(it, ctx, gspec);
   }
 
-  ui::ControlTileGridSpec gspec{};
-  gspec.page_id = PageId::TIME;
-  gspec.cur_page = cur_pg;
-  gspec.total_pages = total_pages;
-  gspec.grid_top = grid_top;
-  gspec.grid_bot = grid_bot;
-  gspec.items = tiles;
-  gspec.item_count = page_cnt;
-  gspec.empty_message = "No alarms";
-  ui::render_control_tile_grid(it, ctx, gspec);
+  if (show_add) {
+    const int add_w = ui::action_pill_fit_w(
+        "Add Alarm", ctx.font_small, ly.band_safe_span(add_cy, add_h, dp_px(14)), true);
+    ui::action_pill_centered(it, cx, add_w, add_cy, add_h,
+                             ctx.theme_primary, ui::chrome_card_bg_off(),
+                             "Add Alarm", ctx.col_white, ctx.font_small,
+                             WidgetId::ALARM_ADD_BTN, kHitTap | kHitFocusSlot,
+                             0, add_hit_h, "mdi:plus");
+  }
 }
 
 LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -669,7 +716,7 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
   const int top_y = cb.top;
   const int bot_y = cb.bot;
   const int avail_h = std::max(dp_px(160), bot_y - top_y);
-  const int rec_h = std::max(ly.slot5_h, dp_px(44));
+  const int rec_h = action_pill_std_h(kUiScaleMilli);
   const int step_h = std::max(ly.min_row_hit_px(), dp_px(38));
   const int time_blk_h = std::max(dp_px(64), kAutoFonts.time + dp_px(12));
   const int gap_ts = dp_px(14);
@@ -752,11 +799,11 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
 
   const ui::ActionPillSpec ed_specs[2] = {
       {alarm_recurrence_label(ap.recurrence), WidgetId::ALARM_RECUR_BTN,
-       ctx.col_silver, ui::chrome_card_bg_on(), ctx.col_white, 0, "mdi:repeat"},
+       ctx.col_silver, ui::chrome_card_bg_off(), ctx.col_white, 0, "mdi:repeat"},
       {"Delete", WidgetId::ALARM_DELETE_BTN,
        kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
   };
-  ui::action_pill_row(it, rec_y, rec_h, ly.max_content_w(), dp_px(164), dp_px(12),
+  ui::action_pill_row(it, rec_y, rec_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), dp_px(12),
                       ed_specs, 2, ctx.font_small, dp_px(20));
 
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
@@ -800,7 +847,7 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
   const int bot_y = ly.mode_bar_zone_top() - dp_px(12);
   const int avail_h = std::max(dp_px(150), bot_y - top_y);
   const int sw_y = top_y + (avail_h * 38) / 100;
-  const int btn_h = std::max(ly.slot5_h, dp_px(44));
+  const int btn_h = action_pill_std_h(kUiScaleMilli);
   const int btn_y = std::min(bot_y - btn_h / 2 - dp_px(4), top_y + (avail_h * 68) / 100);
 
   // 1. Recent Lap Splits ABOVE the stopwatch readout (plain canvas text; 2..4 rows by viewport)
@@ -851,26 +898,26 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
   draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, sw_font, ctx.col_white, sw_buf,
                       sw_dw, sw_cw, sw_ptw, has_bd_shadow);
 
-  // 3. Primary Stopwatch Action Pills (D-048 / D-070: zero disabled/non-interactive glass pills)
-  const int btn_gap = dp_px(16);
-  const UiFontView btn_font = (ly.size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_btn_bold;
+  // 3. Primary Stopwatch Action Pills (D-048 / D-070 / D-125: canonical OS pill standard)
+  const int btn_gap = dp_px(12);
+  const UiFontView btn_font = ctx.font_small;
 
   if (rs.stopwatch.running) {
     const ui::ActionPillSpec specs[2] = {
-        {"PAUSE", WidgetId::SW_PRIMARY_BTN, ctx.col_gold, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
-        {"LAP", WidgetId::SW_LAP_BTN, ctx.col_silver, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
+        {"PAUSE", WidgetId::SW_PRIMARY_BTN, ctx.col_gold, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
+        {"LAP", WidgetId::SW_LAP_BTN, ctx.col_silver, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
     };
-    ui::action_pill_row(it, btn_y, btn_h, ly.max_content_w(), dp_px(148), btn_gap, specs, 2, btn_font, dp_px(24));
+    ui::action_pill_row(it, btn_y, btn_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), btn_gap, specs, 2, btn_font, dp_px(24));
   } else if (cur_sw_ms > 0U) {
     const ui::ActionPillSpec specs[2] = {
-        {"RESUME", WidgetId::SW_PRIMARY_BTN, ctx.col_green, ui::chrome_card_bg_on(), ctx.col_white, 0, nullptr},
+        {"RESUME", WidgetId::SW_PRIMARY_BTN, ctx.col_green, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
         {"RESET", WidgetId::SW_RESET_BTN, kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, nullptr},
     };
-    ui::action_pill_row(it, btn_y, btn_h, ly.max_content_w(), dp_px(148), btn_gap, specs, 2, btn_font, dp_px(24));
+    ui::action_pill_row(it, btn_y, btn_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), btn_gap, specs, 2, btn_font, dp_px(24));
   } else {
-    const int start_w = std::min({ly.max_content_w(), dp_px(192), ly.band_safe_span(btn_y, btn_h, dp_px(24))});
+    const int start_w = std::min({ly.max_content_w(), action_pill_std_w(kUiScaleMilli), ly.band_safe_span(btn_y, btn_h, dp_px(24))});
     ui::action_pill_centered(it, cx, start_w, btn_y, btn_h,
-                             ctx.col_green, ui::chrome_card_bg_on(),
+                             ctx.col_green, ui::chrome_card_bg_off(),
                              "START", ctx.col_white, btn_font,
                              WidgetId::SW_PRIMARY_BTN, kHitTap | kHitFocusSlot);
   }
