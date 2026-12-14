@@ -5110,6 +5110,170 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   reset_runtime_state();
 }
 
+void test_d127_action_pill_semantic_glass_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  auto &prefs = persisted_prefs();
+  const uint8_t saved_gs = prefs.glass_style;
+  const UiColor white_fg(255, 255, 255);
+  const UiColor dark_bg(10, 14, 20);
+  const UiColor bright_bg(235, 245, 255);
+  const uint16_t dark_hw = encode_hw_rgb565(dark_bg);
+  const uint16_t bright_hw = encode_hw_rgb565(bright_bg);
+  const int bx = std::max(8, SCREEN_CX - 80);
+  const int by = std::max(8, SCREEN_CY - 24);
+  const int bw = std::min(160, SCREEN_W - 16);
+  const int bh = 48;
+
+  auto decode_px = [](uint16_t hw) -> UiColor {
+    const uint16_t p = decode_hw_rgb565_raw(hw);
+    const uint8_t r5 = static_cast<uint8_t>((p >> 11) & 0x1FU);
+    const uint8_t g6 = static_cast<uint8_t>((p >> 5) & 0x3FU);
+    const uint8_t b5 = static_cast<uint8_t>(p & 0x1FU);
+    return UiColor{
+        static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
+        static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
+        static_cast<uint8_t>((b5 << 3) | (b5 >> 2)),
+    };
+  };
+
+  // 1. Tier 0 neutral pill matches resolve_styled_glass identically (zero semantic hue shift)
+  prefs.glass_style = static_cast<uint8_t>(GlassStyle::Auto);
+  fix.fill(dark_hw);
+  backdrop_active() = true;
+  {
+    GlassBackdrop bd_p{}, bd_s{};
+    UiColor t_p{}, r_p{}, t_s{}, r_s{};
+    int at_p = 0, ab_p = 0, rt_p = 0, rb_p = 0;
+    int at_s = 0, ab_s = 0, rt_s = 0, rb_s = 0;
+    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kChromeCardBrdOn,
+                              GlassVariant::Clear, white_fg,
+                              bd_p, t_p, r_p, at_p, ab_p, rt_p, rb_p);
+    resolve_styled_glass(bx, by, bw, bh, kChromeCardBgOff, kChromeCardBrdOn,
+                         GlassVariant::Clear, white_fg, -1, false,
+                         bd_s, t_s, r_s, at_s, ab_s, rt_s, rb_s);
+    LATTER_CHECK(t_p == t_s && r_p == r_s);
+    LATTER_CHECK(at_p == at_s && ab_p == ab_s && rt_p == rt_s && rb_p == rb_s);
+  }
+
+  // 2. Tier 1 semantic action pills have unmistakable chromatic fill + rim, strictly calmer than Tier 2 danger
+  {
+    GlassBackdrop bd1{}, bd2{};
+    UiColor t_red1{}, r_red1{}, t_red2{}, r_red2{};
+    int at1 = 0, ab1 = 0, rt1 = 0, rb1 = 0;
+    int at2 = 0, ab2 = 0, rt2 = 0, rb2 = 0;
+    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalRed,
+                              GlassVariant::Clear, white_fg,
+                              bd1, t_red1, r_red1, at1, ab1, rt1, rb1);
+    resolve_action_pill_glass(bx, by, bw, bh, kChromeDangerBg, kPalRed,
+                              GlassVariant::Clear, white_fg,
+                              bd2, t_red2, r_red2, at2, ab2, rt2, rb2);
+    LATTER_CHECK(static_cast<int>(t_red1.r) > static_cast<int>(t_red1.b) + 20);
+    LATTER_CHECK(static_cast<int>(r_red1.r) > static_cast<int>(r_red1.b) + 60);
+    LATTER_CHECK(static_cast<int>(t_red2.r) > static_cast<int>(t_red1.r) + 15);
+    LATTER_CHECK(at2 > at1 && ab2 > ab1 && rt2 > rt1 && rb2 > rb1);
+
+    UiColor t_grn{}, r_grn{}, t_gld{}, r_gld{}, t_org{}, r_org{}, t_cyn{}, r_cyn{};
+    int at = 0, ab = 0, rt = 0, rb = 0;
+    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalGreen,
+                              GlassVariant::Clear, white_fg, bd1, t_grn, r_grn, at, ab, rt, rb);
+    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalWarmGold,
+                              GlassVariant::Clear, white_fg, bd1, t_gld, r_gld, at, ab, rt, rb);
+    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalOrange,
+                              GlassVariant::Clear, white_fg, bd1, t_org, r_org, at, ab, rt, rb);
+    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalAccentCyan,
+                              GlassVariant::Clear, white_fg, bd1, t_cyn, r_cyn, at, ab, rt, rb);
+    LATTER_CHECK(static_cast<int>(t_grn.g) > static_cast<int>(t_grn.r) + 16);
+    LATTER_CHECK(static_cast<int>(t_gld.r) > static_cast<int>(t_gld.b) + 28);
+    LATTER_CHECK(static_cast<int>(t_org.r) > static_cast<int>(t_org.b) + 32);
+    LATTER_CHECK(static_cast<int>(t_cyn.b) > static_cast<int>(t_cyn.r) + 60);
+  }
+
+  // 3. Rendered action_pill pixels: Tier 2 Power vs Tier 1 Arm Away vs Tier 0 Menu cleanly distinct
+  {
+    const int pw = std::min(140, SCREEN_W - 24);
+    const int ph = 44;
+    const int pcx = SCREEN_CX;
+    const int pcy = SCREEN_CY;
+    auto sample_box4 = [&](int x0, int y0) -> UiColor {
+      int sr = 0, sg = 0, sb = 0;
+      for (int dy = 0; dy < 4; ++dy) {
+        for (int dx = 0; dx < 4; ++dx) {
+          const UiColor c = decode_px(
+              fix.pixels[static_cast<size_t>(y0 + dy) * SCREEN_W + static_cast<size_t>(x0 + dx)]);
+          sr += c.r;
+          sg += c.g;
+          sb += c.b;
+        }
+      }
+      return UiColor(static_cast<uint8_t>((sr + 8) / 16),
+                     static_cast<uint8_t>((sg + 8) / 16),
+                     static_cast<uint8_t>((sb + 8) / 16));
+    };
+
+    fix.fill(dark_hw);
+    backdrop_active() = true;
+    ui::action_pill_centered(fix.surf, pcx, pw, pcy, ph, kChromeCardBrdOn, kChromeCardBgOff,
+                             nullptr, white_fg, nullptr, WidgetId::NONE);
+    const UiColor px_neu = sample_box4(pcx - 2, pcy - 2);
+
+    fix.fill(dark_hw);
+    backdrop_active() = true;
+    ui::action_pill_centered(fix.surf, pcx, pw, pcy, ph, kPalRed, kChromeCardBgOff,
+                             nullptr, white_fg, nullptr, WidgetId::NONE);
+    const UiColor px_t1 = sample_box4(pcx - 2, pcy - 2);
+
+    fix.fill(dark_hw);
+    backdrop_active() = true;
+    ui::action_pill_centered(fix.surf, pcx, pw, pcy, ph, kPalRed, kChromeDangerBg,
+                             nullptr, white_fg, nullptr, WidgetId::NONE);
+    const UiColor px_t2 = sample_box4(pcx - 2, pcy - 2);
+
+    LATTER_CHECK(static_cast<int>(px_t1.r) > static_cast<int>(px_neu.r) + 12);
+    LATTER_CHECK(static_cast<int>(px_t1.r) > static_cast<int>(px_t1.b) + 12);
+    LATTER_CHECK(static_cast<int>(px_t2.r) > static_cast<int>(px_t1.r) + 12);
+    LATTER_CHECK(static_cast<int>(px_t2.r) > static_cast<int>(px_t2.b) + 25);
+  }
+
+  // 4. WCAG AA >= 4.5:1 for white text across all palette tokens + extreme neon-yellow custom accent
+  // under Auto, Clear (over dark), and Dark over both dark and bright daytime sky backdrops.
+  const UiColor test_accents[] = {
+      kPalRed, kPalGreen, kPalWarmGold, kPalGold, kPalOrange, kPalAccentCyan,
+      UiColor(107, 142, 158), UiColor(69, 110, 138), UiColor(66, 116, 83),
+      UiColor(168, 120, 132), UiColor(255, 255, 0),
+  };
+  const float fg_lum = relative_luminance(white_fg);
+  for (UiColor acc : test_accents) {
+    for (bool strong : {false, true}) {
+      const UiColor bg_arg = strong ? kChromeDangerBg : kChromeCardBgOff;
+      for (uint8_t gs : {static_cast<uint8_t>(GlassStyle::Auto),
+                         static_cast<uint8_t>(GlassStyle::Dark)}) {
+        prefs.glass_style = gs;
+        for (bool is_bright : {false, true}) {
+          fix.fill(is_bright ? bright_hw : dark_hw);
+          backdrop_active() = true;
+          GlassBackdrop bd{};
+          UiColor tint{}, rim{};
+          int at = 0, ab = 0, rt = 0, rb = 0;
+          resolve_action_pill_glass(bx, by, bw, bh, bg_arg, acc,
+                                    GlassVariant::Clear, white_fg,
+                                    bd, tint, rim, at, ab, rt, rb);
+          const UiColor under = is_bright ? bright_bg : dark_bg;
+          LATTER_CHECK(contrast_ratio(fg_lum, relative_luminance(mix_color_q8(under, tint, at))) >= 4.5f);
+          LATTER_CHECK(contrast_ratio(fg_lum, relative_luminance(mix_color_q8(under, tint, ab))) >= 4.5f);
+        }
+      }
+    }
+  }
+
+  prefs.glass_style = saved_gs;
+  backdrop_active() = false;
+  reset_runtime_state();
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -5131,6 +5295,7 @@ void run_ui_rgb565_5geom_tests() {
   test_split_flap_mechanical_flip_d118_9geom();
   test_d122_home_hub_broadcast_bottom_speak_9geom();
   test_d125_home_hub_pill_parity_and_pin_pad_9geom();
+  test_d127_action_pill_semantic_glass_9geom();
   run_lpk2_fuzz_tests();
 }
 

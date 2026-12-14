@@ -163,7 +163,6 @@ inline constexpr UiColor kChromeCardBrdOn{52, 62, 78};
 inline constexpr UiColor kChromeCardBrdOff{34, 40, 50};
 #endif
 inline constexpr UiColor kChromeDangerBg{34, 18, 22};
-inline constexpr UiColor kChromeDangerBrd{148, 52, 52};
 inline constexpr UiColor kChromeModalBg{16, 20, 28};
 inline constexpr UiColor kChromeKeyBg{20, 25, 33};
 inline constexpr UiColor kChromeKeyBrd{44, 54, 68};

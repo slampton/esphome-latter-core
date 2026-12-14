@@ -544,7 +544,7 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
   } else if (!s.paused && t_cnt > 1) {
     const ui::ActionPillSpec idle_specs[2] = {
         {"START", WidgetId::TIMER_PRIMARY_BTN, ctx.theme_primary, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
-        {"DELETE", WidgetId::TIMER_DELETE_BTN, kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
+        {"DELETE", WidgetId::TIMER_DELETE_BTN, ctx.col_red, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
     };
     ui::action_pill_row(it, p_y, p_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), dp_px(12),
                         idle_specs, 2, ctx.font_small, dp_px(20));
@@ -564,7 +564,7 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
     const int ext_y = std::min(bot_y - ext_h / 2 - dp_px(4), p_y + p_h / 2 + gap_pb + ext_h / 2);
     const ui::ActionPillSpec specs[2] = {
         {"+1M", WidgetId::TIMER_PLUS_1M_BTN, ctx.col_silver, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
-        {"RESET", WidgetId::TIMER_RESET_BTN, kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, nullptr},
+        {"RESET", WidgetId::TIMER_RESET_BTN, ctx.col_red, ui::chrome_danger_bg(), ctx.col_white, 0, nullptr},
     };
     ui::action_pill_row(it, ext_y, ext_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), dp_px(12), specs, 2, ctx.font_small, dp_px(24));
   }
@@ -801,7 +801,7 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
       {alarm_recurrence_label(ap.recurrence), WidgetId::ALARM_RECUR_BTN,
        ctx.col_silver, ui::chrome_card_bg_off(), ctx.col_white, 0, "mdi:repeat"},
       {"Delete", WidgetId::ALARM_DELETE_BTN,
-       kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
+       ctx.col_red, ui::chrome_danger_bg(), ctx.col_white, 0, "mdi:trash-can-outline"},
   };
   ui::action_pill_row(it, rec_y, rec_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), dp_px(12),
                       ed_specs, 2, ctx.font_small, dp_px(20));
@@ -911,7 +911,7 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
   } else if (cur_sw_ms > 0U) {
     const ui::ActionPillSpec specs[2] = {
         {"RESUME", WidgetId::SW_PRIMARY_BTN, ctx.col_green, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
-        {"RESET", WidgetId::SW_RESET_BTN, kChromeDangerBrd, ui::chrome_danger_bg(), ctx.col_white, 0, nullptr},
+        {"RESET", WidgetId::SW_RESET_BTN, ctx.col_red, ui::chrome_danger_bg(), ctx.col_white, 0, nullptr},
     };
     ui::action_pill_row(it, btn_y, btn_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), btn_gap, specs, 2, btn_font, dp_px(24));
   } else {

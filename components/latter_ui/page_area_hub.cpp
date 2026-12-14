@@ -355,7 +355,7 @@ LATTER_NOINLINE void render_area_cover_fan_detail(Rgb565Surface &it, const UiFra
     ui::action_pill_centered(
         it, p_geoms[p].cx, p_geoms[p].w, p_geoms[p].cy, p_geoms[p].h,
         sel ? theme_primary : card_brd_off, sel ? card_bg_on : card_bg_off,
-        lbl, sel ? theme_primary : col_white, font_small,
+        lbl, sel ? col_white : col_slate, font_small,
         static_cast<uint16_t>(WidgetId::ENTITY_PRESET_BASE + p),
         kHitTap | kHitFocusSlot, static_cast<int16_t>(preset_vals[p]),
         std::max(p_geoms[p].h, p_geoms[p].hit_h));

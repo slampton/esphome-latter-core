@@ -337,7 +337,7 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
     const int sync_x0 = right_edge - sync_vis_w;
     ui::action_pill(it, sync_x0, sync_vis_w, sync_cy, sync_vis_h,
                     ctx.theme_primary, ui::chrome_card_bg_on(), "Sync",
-                    ctx.theme_primary, ctx.font_small,
+                    ctx.col_white, ctx.font_small,
                     WidgetId::MUSIC_LYRIC_SYNC_BTN, kHitTap | kHitFocusSlot, 0, sync_hit_h);
     sync_hit_bottom = sync_cy + sync_hit_h / 2 + 2;
   }
@@ -1002,7 +1002,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx,
                     (can_shuf && shuf_on) ? ctx.theme_primary : ui::chrome_card_brd_off(),
                     (can_shuf && shuf_on) ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                     compact_q ? (shuf_on ? "On" : "Shuf") : (shuf_on ? "Shuf On" : "Shuffle"),
-                    !can_shuf ? ctx.col_gray : (shuf_on ? ctx.theme_primary : ctx.col_white),
+                    !can_shuf ? ctx.col_gray : ctx.col_white,
                     ctx.font_small,
                     can_shuf ? WidgetId::MUSIC_SHUFFLE_BTN : WidgetId::NONE,
                     can_shuf ? (kHitTap | kHitFocusSlot) : 0, 0, q_hit_h);
@@ -1010,7 +1010,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx,
                     (can_rep && rep_on) ? ctx.theme_primary : ui::chrome_card_brd_off(),
                     (can_rep && rep_on) ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                     rep_txt,
-                    !can_rep ? ctx.col_gray : (rep_on ? ctx.theme_primary : ctx.col_white),
+                    !can_rep ? ctx.col_gray : ctx.col_white,
                     ctx.font_small,
                     can_rep ? WidgetId::MUSIC_REPEAT_BTN : WidgetId::NONE,
                     can_rep ? (kHitTap | kHitFocusSlot) : 0, 0, q_hit_h);
@@ -1197,13 +1197,13 @@ void render_scrub_takeover(Rgb565Surface &it, const UiFrameContext &ctx,
                   (can_shuf && shuf_on) ? ctx.theme_primary : ui::chrome_card_brd_off(),
                   (can_shuf && shuf_on) ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                   compact_pills ? (shuf_on ? "On" : "Shuf") : "Shuffle",
-                  !can_shuf ? ctx.col_gray : (shuf_on ? ctx.theme_primary : ctx.col_white),
+                  !can_shuf ? ctx.col_gray : ctx.col_white,
                   ctx.font_small, WidgetId::NONE, 0, 0, -1, "mdi:shuffle-variant");
   ui::action_pill(it, g.rep_x0, g.mode_btn_w, mode_cy, mode_eh,
                   (can_rep && rep_on) ? ctx.theme_primary : ui::chrome_card_brd_off(),
                   (can_rep && rep_on) ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                   rep_lbl,
-                  !can_rep ? ctx.col_gray : (rep_on ? ctx.theme_primary : ctx.col_white),
+                  !can_rep ? ctx.col_gray : ctx.col_white,
                   ctx.font_small, WidgetId::NONE, 0, 0, -1, rep_icon);
   ui::action_pill(it, g.fav_x0, g.mode_btn_w, mode_cy, mode_eh,
                   fav_on ? ctx.col_red : ui::chrome_card_brd_off(),

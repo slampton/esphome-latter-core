@@ -434,13 +434,11 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
       const int pw = std::max(ly.min_hit_px(), (row_max_w - 3 * gap) / 4);
       const int tot_w = 4 * pw + 3 * gap;
       const int rx0 = ctx.cx - tot_w / 2;
-      const int ic_sz = std::clamp(dp_px(20), 16, act_h - 10);
       for (int b = 0; b < 4; ++b) {
         const int bx = rx0 + b * (pw + gap);
-        render_card_box(it, bx, act_y - act_h / 2, pw, act_h, btns[b].bg_c, btns[b].border_c, act_h / 2);
-        if (btns[b].leading_mdi != nullptr) {
-          render_mdi_icon(it, btns[b].leading_mdi, bx + pw / 2, act_y, ic_sz, btns[b].text_c, true);
-        }
+        ui::action_pill(it, bx, pw, act_y, act_h, btns[b].border_c, btns[b].bg_c,
+                        nullptr, btns[b].text_c, nullptr, WidgetId::NONE,
+                        0, 0, -1, btns[b].leading_mdi);
         frame_hits().add_rect(bx, act_y - act_h / 2, pw, act_h, btns[b].widget_id,
                               kHitTap | kHitFocusSlot, btns[b].param, act_pad);
       }

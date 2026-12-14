@@ -2741,6 +2741,82 @@ void resolve_styled_glass(int x0, int y0, int w, int h,
                      out_rim_top, out_rim_bot, explicit_alpha_q8, eff_var);
 }
 
+void resolve_action_pill_glass(int x0, int y0, int w, int h,
+                               UiColor caller_bg, UiColor caller_brd,
+                               GlassVariant explicit_variant, UiColor ref_text,
+                               GlassBackdrop &out_bd, UiColor &out_tint, UiColor &out_rim,
+                               int &out_a_top, int &out_a_bot, int &out_rim_top, int &out_rim_bot) {
+  const bool sem_bg = is_semantic_glass_color(caller_bg);
+  const bool sem_brd = is_semantic_glass_color(caller_brd);
+  if (!sem_bg && !sem_brd) {
+    resolve_styled_glass(x0, y0, w, h, caller_bg, caller_brd, explicit_variant, ref_text, -1, false,
+                         out_bd, out_tint, out_rim, out_a_top, out_a_bot, out_rim_top, out_rim_bot);
+    return;
+  }
+
+  const int bg_mx = std::max({static_cast<int>(caller_bg.r),
+                              static_cast<int>(caller_bg.g),
+                              static_cast<int>(caller_bg.b)});
+  const UiColor accent = sem_bg ? ((bg_mx < 56 && sem_brd) ? caller_brd : caller_bg) : caller_brd;
+  const bool strong = sem_bg;
+  int wash_q8 = strong ? kActionPillStrongWashQ8 : kActionPillSemanticWashQ8;
+  const int rim_q8 = strong ? kActionPillStrongRimQ8 : kActionPillSemanticRimQ8;
+
+  const UiColor contrast_fg = resolve_glass_contrast_fg(ref_text);
+  const float fg_lum = relative_luminance(contrast_fg);
+  UiColor pill_tint = mix_color_q8(kChromeModalBg, accent, wash_q8);
+  while (wash_q8 > 24 && contrast_ratio(fg_lum, relative_luminance(pill_tint)) < kGlassTextContrast) {
+    wash_q8 = std::max(24, wash_q8 - 12);
+    pill_tint = mix_color_q8(kChromeModalBg, accent, wash_q8);
+  }
+
+  out_rim = mix_color_q8(kChromeGlassSheen, accent, rim_q8);
+  const int base_a_top = strong ? 152 : 140;
+  const int base_a_bot = strong ? 176 : 156;
+  const int base_rim_top = strong ? 185 : 176;
+  const int base_rim_bot = strong ? 135 : 116;
+
+  const uint8_t g_style = active_glass_style_raw();
+  const bool is_dark = (explicit_variant == GlassVariant::ReadableDark) || (g_style == 2U);
+  if (is_dark) {
+    out_bd = backdrop_active() ? sample_glass_backdrop(x0, y0, w, h) : GlassBackdrop{};
+    out_tint = pill_tint;
+    const int base_a = out_bd.valid
+                           ? glass_alpha_for_text(out_tint, out_bd.bright, contrast_fg, kGlassReadableAlphaMinQ8)
+                           : kGlassReadableAlphaMinQ8;
+    out_a_top = std::min(256, base_a + 8);
+    out_a_bot = std::max(200, base_a - 6);
+    if (out_bd.valid &&
+        contrast_ratio(fg_lum, relative_luminance(mix_color_q8(out_bd.bright, out_tint, out_a_bot))) <
+            kGlassTextContrastMin) {
+      out_a_bot = base_a;
+    }
+    out_rim_top = std::min(256, base_rim_top + 10);
+    out_rim_bot = std::min(256, base_rim_bot + 10);
+    return;
+  }
+
+  out_bd = GlassBackdrop{};
+  out_tint = pill_tint;
+  out_a_top = base_a_top;
+  out_a_bot = base_a_bot;
+  if (g_style == 0U && backdrop_active() &&
+      !glass_clear_safe_for_dim_q8(backdrop_max_lum_q8(), pill_tint, base_a_top, base_a_bot, ref_text)) {
+    out_bd = sample_glass_backdrop(x0, y0, w, h);
+    if (out_bd.valid) {
+      const float c_top = contrast_ratio(fg_lum, relative_luminance(mix_color_q8(out_bd.bright, pill_tint, base_a_top)));
+      const float c_bot = contrast_ratio(fg_lum, relative_luminance(mix_color_q8(out_bd.bright, pill_tint, base_a_bot)));
+      if (std::min(c_top, c_bot) < kGlassTextContrast) {
+        const int need_a = glass_alpha_for_text(pill_tint, out_bd.bright, contrast_fg, base_a_top);
+        out_a_top = std::max(base_a_top, std::min(256, need_a + 8));
+        out_a_bot = std::max(base_a_bot, need_a);
+      }
+    }
+  }
+  out_rim_top = base_rim_top;
+  out_rim_bot = base_rim_bot;
+}
+
 void fill_round_rect_aa_impl(Rgb565Surface &it, int x0, int y0, int w, int h, float rad,
                              UiColor c_top, UiColor c_bot, int hole) {
   if (w <= 0 || h <= 0) return;

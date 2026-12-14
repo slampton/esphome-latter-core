@@ -139,35 +139,11 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
       LATTER_PANEL_PPI, strip_geoms, dp_px(side_inset), LATTER_CORNER_R,
       LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
   if (gn >= 1) {
-    // Rich translucent crimson-tinted glass pill for Power (D-120) so it stands out unmistakably beside Menu.
     const auto &pg = strip_geoms[0];
-    const int pw = std::max(24, pg.w);
-    const int ph = std::max(24, pg.h);
-    const int px0 = pg.cx - pw / 2;
-    const int py0 = pg.cy - ph / 2;
-    if ((py0 + ph) > clip_y0() && py0 <= clip_y1()) {
-      const float pr = static_cast<float>(std::min(ph / 2, pw / 2));
-      const UiColor pwr_fill = mix_color_q8(kChromeModalBg, col_red, 125);
-      const UiColor pwr_rim = mix_color_q8(col_white, col_red, 192);
-      fill_round_rect_glass_rimmed(it, px0, py0, pw, ph, pr,
-                                   pwr_rim, 185, 135, pwr_fill, 152, 176,
-                                   std::max(1.0f, pr - 1.0f));
-      const int icon_px = std::clamp(ph - dp_px(14), 14, dp_px(20));
-      const int icon_gap = dp_px(6);
-      const int max_txt_w = std::max(24, pw - icon_px - icon_gap - dp_px(18));
-      const std::string fit_pwr = fit_text_to_width_font("Power", max_txt_w, font_small);
-      int tw = 0, xo = 0, bl = 0, th = 0;
-      if (font_small != nullptr) font_small->measure(fit_pwr.c_str(), &tw, &xo, &bl, &th);
-      const int total_w = icon_px + icon_gap + tw;
-      const int start_x = pg.cx - total_w / 2;
-      render_mdi_icon(it, "mdi:power", start_x + icon_px / 2, pg.cy, icon_px, col_white, true);
-      ui::shadow_print(it, start_x + icon_px + icon_gap, pg.cy, font_small, col_white,
-                       TextAlign::CENTER_LEFT, fit_pwr.c_str());
-    }
-    const int hit_h = std::max(ph, pg.hit_h);
-    const int hit_w = std::max(pw, std::min(pg.hit_h, pw + dp_px(12)));
-    frame_hits().add_centered_rect(pg.cx, pg.cy, hit_w, hit_h,
-                                   WidgetId::REMOTE_PRIMARY_PWR, kHitTap | kHitFocusSlot, 0);
+    ui::action_pill(it, pg.cx - pg.w / 2, pg.w, pg.cy, pg.h,
+                    col_red, ui::chrome_danger_bg(),
+                    "Power", col_white, font_small, WidgetId::REMOTE_PRIMARY_PWR,
+                    kHitTap | kHitFocusSlot, 0, pg.hit_h, "mdi:power");
   }
   if (gn >= 2) {
     const auto &mg = strip_geoms[1];

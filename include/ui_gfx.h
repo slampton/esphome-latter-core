@@ -678,6 +678,10 @@ static constexpr int kGlassClearAlphaMaxQ8 = 116;
 static constexpr int kGlassReadableAlphaMinQ8 = 208;
 static constexpr int kGlassSemanticWashMaxQ8 = 38;
 static constexpr int kGlassSemanticRimMaxQ8 = 64;
+static constexpr int kActionPillSemanticWashQ8 = 92;   // ~36% chromatic fill on Tier 1 semantic action pills (D-127)
+static constexpr int kActionPillSemanticRimQ8 = 168;   // ~66% luminous tinted specular rim on Tier 1 pills
+static constexpr int kActionPillStrongWashQ8 = 124;    // ~48% bold crimson fill on Tier 2 danger/power pills (matches Remote Power)
+static constexpr int kActionPillStrongRimQ8 = 192;     //  75% luminous rim on Tier 2 danger/power pills
 static constexpr float kGlassTextContrast = 5.0f;
 static constexpr float kGlassTextContrastMin = 4.5f;
 static constexpr int kGlassBrightPercent = 3;
@@ -716,6 +720,11 @@ void resolve_styled_glass(int x0, int y0, int w, int h,
                           int explicit_alpha_q8, bool sample_surface,
                           GlassBackdrop &out_bd, UiColor &out_tint, UiColor &out_rim,
                           int &out_a_top, int &out_a_bot, int &out_rim_top, int &out_rim_bot);
+void resolve_action_pill_glass(int x0, int y0, int w, int h,
+                               UiColor caller_bg, UiColor caller_brd,
+                               GlassVariant explicit_variant, UiColor ref_text,
+                               GlassBackdrop &out_bd, UiColor &out_tint, UiColor &out_rim,
+                               int &out_a_top, int &out_a_bot, int &out_rim_top, int &out_rim_bot);
 
 void fill_round_rect_glass_impl(Rgb565Surface &it, int x0, int y0, int w, int h, float rad,
                                 UiColor tint, int a_top, int a_bot, int hole = 0);

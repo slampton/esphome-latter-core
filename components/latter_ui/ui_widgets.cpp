@@ -281,7 +281,15 @@ void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
   const int cx = x0 + eff_w / 2;
 
   if ((y0 + eff_h) > clip_y0() && y0 <= clip_y1()) {
-    render_card_box(it, x0, y0, eff_w, eff_h, bg_c, border_c, r, GlassVariant::Clear, text_c);
+    GlassBackdrop bd{};
+    UiColor eff_tint{}, rim_col{};
+    int a_top = 0, a_bot = 0, rim_top = 0, rim_bot = 0;
+    resolve_action_pill_glass(x0, y0, eff_w, eff_h, bg_c, border_c,
+                              GlassVariant::Clear, text_c,
+                              bd, eff_tint, rim_col, a_top, a_bot, rim_top, rim_bot);
+    fill_round_rect_glass_rimmed(it, x0, y0, eff_w, eff_h, static_cast<float>(r),
+                                 rim_col, rim_top, rim_bot, eff_tint, a_top, a_bot,
+                                 std::max(0.5f, static_cast<float>(r) - 1.0f));
 
     const bool has_lbl = (label != nullptr && label[0] != '\0' && font != nullptr);
     const bool has_mdi = (leading_mdi != nullptr && leading_mdi[0] != '\0');
