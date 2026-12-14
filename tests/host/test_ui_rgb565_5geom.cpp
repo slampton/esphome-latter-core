@@ -5274,6 +5274,180 @@ void test_d127_action_pill_semantic_glass_9geom() {
   reset_runtime_state();
 }
 
+void test_d128_weather_polish_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. Current Conditions vertical geometry across all 9 canonical panels.
+  for (const auto &p : kAllNinePanels) {
+    const auto ly = compute_panel_layout(
+        p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+    const auto cyg = compute_weather_current_y_geom(
+        p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+    LATTER_CHECK(cyg.band_top < cyg.temp_y && cyg.temp_y < cyg.cond_y &&
+                 cyg.cond_y < cyg.hilo_y && cyg.hilo_y < cyg.tele_y &&
+                 cyg.tele_y < cyg.band_bot);
+    LATTER_CHECK(cyg.gap_tc >= 4 && cyg.gap_ch >= 4 && cyg.gap_ht >= 4);
+    const int max_gap = dp_px_for(36, ly.scale_milli);
+    LATTER_CHECK(cyg.gap_tc <= max_gap && cyg.gap_ch <= max_gap && cyg.gap_ht <= max_gap);
+    if (p.w == 360 && p.h == 360) {
+      LATTER_CHECK(cyg.gap_tc >= 8 && cyg.gap_ch >= 8 && cyg.gap_ht >= 6);
+    }
+  }
+
+  // 2. Forecast vertical tightening & wide-column balance across all 9 canonical panels.
+  for (const auto &p : kAllNinePanels) {
+    const auto ly = compute_panel_layout(
+        p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+    const auto fg = compute_weather_forecast_geom(
+        p.w, p.h, p.round, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+    if ((p.w == 320 && p.h == 480) || (p.w == 720 && p.h == 720)) {
+      LATTER_CHECK(fg.fc_step_y <= dp_px_for(58, ly.scale_milli));
+    }
+    if (p.w == 410 && p.h == 502) LATTER_CHECK(fg.fc_step_y == 62);
+    if (p.w == 466 && p.h == 466) LATTER_CHECK(fg.fc_step_y == 49);
+    if (p.w == 480 && p.h == 480) LATTER_CHECK(fg.fc_step_y == 57);
+    if (fg.show_cond) {
+      LATTER_CHECK(fg.cond_max_w >= dp_px_for(78, ly.scale_milli) &&
+                   fg.cond_max_w <= dp_px_for(116, ly.scale_milli));
+      LATTER_CHECK(fg.bar_w >= dp_px_for(28, ly.scale_milli));
+    }
+  }
+
+  // 3. Sun Arc vertical lift & bezel safety across all 9 canonical panels.
+  for (const auto &p : kAllNinePanels) {
+    const auto ly = compute_panel_layout(
+        p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+    const auto sg = compute_weather_sun_geom(
+        p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
+    LATTER_CHECK(sg.arc_cy - sg.arc_r >= sg.band_top + dp_px_for(12, ly.scale_milli));
+    LATTER_CHECK(sg.rise_set_y <= sg.band_bot);
+    LATTER_CHECK(sg.arc_cy < sg.status_y && sg.status_y < sg.tele_y && sg.tele_y < sg.rise_set_y);
+    LATTER_CHECK(is_inside_bezel_for(
+        p.w / 2 - sg.arc_r - sg.ew_off, sg.arc_cy, p.w, p.h, p.round, p.wearable, 4, p.corner_r));
+    LATTER_CHECK(is_inside_bezel_for(
+        p.w / 2 + sg.arc_r + sg.ew_off, sg.arc_cy, p.w, p.h, p.round, p.wearable, 4, p.corner_r));
+    const int d45 = (sg.arc_r * 707) / 1000;
+    LATTER_CHECK(is_inside_bezel_for(
+        p.w / 2 - d45, sg.arc_cy - d45, p.w, p.h, p.round, p.wearable, 4, p.corner_r));
+    LATTER_CHECK(is_inside_bezel_for(
+        p.w / 2 + d45, sg.arc_cy - d45, p.w, p.h, p.round, p.wearable, 4, p.corner_r));
+    if (p.w == 320 && p.h == 480) {
+      LATTER_CHECK((sg.arc_cy - sg.arc_r - sg.band_top) <= 56);
+    }
+  }
+
+  // 4. Rendered Current Conditions horizontal pixel-centering & subpage smoke checks.
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  auto &rs = runtime_state();
+  auto &ws = weather_state();
+  auto &prefs = persisted_prefs();
+  auto &ac = area_ctx_state();
+
+  prefs.weather_app_background = false;
+  prefs.weather_background = false;
+  ac.wallpaper_url.clear();
+  ws.epoch = 1U;
+  ws.rev = 1U;
+  ws.temperature = 48.0f;
+  ws.condition = "sunny";
+  ws.high = 62.0f;
+  ws.low = 41.0f;
+  ws.humidity = 55.0f;
+  ws.wind_speed = 8.0f;
+  ws.wind_bearing = 315.0f;
+  ws.sun_state = "above_horizon";
+  ws.moon_phase = "waxing_gibbous";
+  ws.forecast_5d =
+      std::string("Sun|sunny|62|41") + kProtocolRecordSep +
+      "Mon|sunny|64|43" + kProtocolRecordSep +
+      "Tue|sunny|61|40" + kProtocolRecordSep +
+      "Wed|sunny|65|44" + kProtocolRecordSep +
+      "Fri|sunny|63|42";
+
+  auto render_subpage = [&](int sub) {
+    rs.nav.gui_page = PageId::WEATHER;
+    rs.nav.sky_weather_subpage = sub;
+    fix.fill(0U);
+    backdrop_active() = false;
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::WEATHER, sub, 0xFFFFU, true);
+    frame_base_begin();
+    frame_hits().clear();
+    render_active_page(fix.surf, fix.ctx);
+  };
+
+  auto check_band_centered = [&](const char *label, int y0, int y1) {
+    const int cy0 = std::max(0, y0);
+    const int cy1 = std::min(SCREEN_H - 1, y1);
+    int min_x = SCREEN_W;
+    int max_x = -1;
+    for (int y = cy0; y <= cy1; ++y) {
+      const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+      for (int x = 0; x < SCREEN_W; ++x) {
+        if (fix.pixels[row_off + static_cast<size_t>(x)] != 0U) {
+          if (x < min_x) min_x = x;
+          if (x > max_x) max_x = x;
+        }
+      }
+    }
+    const int mid_x = (min_x + max_x) / 2;
+    const int err = std::abs(mid_x - SCREEN_CX);
+    if (!(min_x < max_x && err <= 3)) {
+      std::fprintf(stderr,
+                   "[D-128 CENTER FAIL] %s (%dx%d): y=[%d,%d] x=[%d,%d] mid=%d cx=%d err=%d\n",
+                   label, SCREEN_W, SCREEN_H, cy0, cy1, min_x, max_x, mid_x, SCREEN_CX, err);
+    }
+    LATTER_CHECK(min_x < max_x && err <= 3);
+  };
+
+  render_subpage(0);
+  const auto ly = layout();
+  const auto cyg = compute_weather_current_y_geom(
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
+      LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int mid_tc = (cyg.temp_y + cyg.cond_y) / 2;
+  const int mid_ch = (cyg.cond_y + cyg.hilo_y) / 2;
+  const int mid_ht = (cyg.hilo_y + cyg.tele_y) / 2;
+  check_band_centered("header", ly.hdr_y - kAutoFonts.small / 2 - 2,
+                      std::min(cyg.band_top - 1, ly.hdr_y + kAutoFonts.small / 2 + 2));
+  check_band_centered("temp", cyg.band_top, mid_tc - 1);
+  check_band_centered("cond", mid_tc + 1, mid_ch - 1);
+  check_band_centered("hilo", mid_ch + 1, mid_ht - 1);
+  check_band_centered("tele", mid_ht + 1, cyg.band_bot);
+
+  auto count_band_nz = [&](int y0, int y1) -> size_t {
+    size_t nz = 0U;
+    const int cy0 = std::max(0, y0);
+    const int cy1 = std::min(SCREEN_H - 1, y1);
+    for (int y = cy0; y <= cy1; ++y) {
+      const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+      for (int x = 0; x < SCREEN_W; ++x) {
+        if (fix.pixels[row_off + static_cast<size_t>(x)] != 0U) ++nz;
+      }
+    }
+    return nz;
+  };
+
+  render_subpage(1);
+  LATTER_CHECK(count_band_nz(cyg.band_top, cyg.band_bot) > 200U);
+  render_subpage(2);
+  LATTER_CHECK(count_band_nz(cyg.band_top, cyg.band_bot) > 200U);
+  render_subpage(3);
+  LATTER_CHECK(count_band_nz(cyg.band_top, cyg.band_bot) > 200U);
+
+  // 5. Concise Sun & Moon telemetry source checks.
+  const std::string weather_src = read_repo_file("../../components/latter_ui/page_weather.cpp");
+  LATTER_CHECK(weather_src.find("Daylight %s") != std::string::npos);
+  LATTER_CHECK(weather_src.find("Sunset in") == std::string::npos);
+  LATTER_CHECK(weather_src.find("Sunrise in") == std::string::npos);
+  LATTER_CHECK(weather_src.find("%s in %s") == std::string::npos);
+  LATTER_CHECK(weather_src.find("Day %.1f") == std::string::npos);
+
+  reset_runtime_state();
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -5296,6 +5470,7 @@ void run_ui_rgb565_5geom_tests() {
   test_d122_home_hub_broadcast_bottom_speak_9geom();
   test_d125_home_hub_pill_parity_and_pin_pad_9geom();
   test_d127_action_pill_semantic_glass_9geom();
+  test_d128_weather_polish_9geom();
   run_lpk2_fuzz_tests();
 }
 

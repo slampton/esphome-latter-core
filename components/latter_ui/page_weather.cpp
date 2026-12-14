@@ -30,12 +30,38 @@ void portable_localtime(const time_t *t, struct tm *out) {
 #endif
 }
 
+void copy_trunc(char *dst, size_t dst_sz, std::string_view src) noexcept {
+  if (dst == nullptr || dst_sz == 0U) return;
+  const size_t n = std::min(src.size(), dst_sz - 1U);
+  if (n > 0U) std::memcpy(dst, src.data(), n);
+  dst[n] = '\0';
+}
+
+void copy_trunc_temp(char *dst, size_t dst_sz, std::string_view raw) noexcept {
+  if (dst == nullptr || dst_sz == 0U) return;
+  if (raw.empty() || raw == kUnknownGlyph) {
+    copy_trunc(dst, dst_sz, kUnknownGlyph);
+    return;
+  }
+  if (dst_sz <= 3U) {
+    copy_trunc(dst, dst_sz, raw);
+    return;
+  }
+  const size_t n = std::min(raw.size(), dst_sz - 3U);
+  if (n > 0U) std::memcpy(dst, raw.data(), n);
+  dst[n] = '\xC2';
+  dst[n + 1U] = '\xB0';
+  dst[n + 2U] = '\0';
+}
+
 // Parse integer temperature from forecast string (returns false if unavailable).
-bool parse_forecast_temp_f(const std::string &s, bool is_celsius, float &out_f) noexcept {
+bool parse_forecast_temp_f(std::string_view s, bool is_celsius, float &out_f) noexcept {
   if (s.empty() || s == kUnknownGlyph) return false;
+  char buf[16];
+  copy_trunc(buf, sizeof(buf), s);
   char *endp = nullptr;
-  const float v = std::strtof(s.c_str(), &endp);
-  if (endp == s.c_str() || std::isnan(v)) return false;
+  const float v = std::strtof(buf, &endp);
+  if (endp == buf || std::isnan(v)) return false;
   out_f = is_celsius ? (v * 1.8f + 32.0f) : v;
   return true;
 }
@@ -70,6 +96,70 @@ void format_duration_hm(int mins, char *out, size_t out_sz) noexcept {
   else std::snprintf(out, out_sz, "%dm", rem);
 }
 
+int measure_text_ink_w(UiFontView font, const char *txt, int &out_x0) {
+  out_x0 = 0;
+  if (font == nullptr || txt == nullptr || txt[0] == '\0') return 0;
+  int ink_x0 = 0, ink_x1 = 0, th = 0, bl = 0;
+  measure_text_ink_span(font, txt, ink_x0, ink_x1, th, bl);
+  out_x0 = ink_x0;
+  return std::max(0, ink_x1 - ink_x0);
+}
+
+void measure_mdi_ink_x(std::string_view slug, int size_px, int &out_x0, int &out_x1) noexcept {
+  const MdiSpanListView sv = get_mdi_raster_spans(slug, size_px);
+  if (sv.spans != nullptr && sv.count > 0U) {
+    int mn = size_px;
+    int mx = 0;
+    for (uint16_t i = 0U; i < sv.count; ++i) {
+      const int s0 = static_cast<int>(sv.spans[i].x0);
+      const int s1 = static_cast<int>(sv.spans[i].x1);
+      if (s0 < mn) mn = s0;
+      if (s1 > mx) mx = s1;
+    }
+    if (mx > mn) {
+      out_x0 = mn;
+      out_x1 = mx;
+      return;
+    }
+  }
+  out_x0 = 0;
+  out_x1 = size_px;
+}
+
+void forecast_glyph_ink_span(const std::string &c_name, int icon_r, bool night_glyph,
+                             int &out_left_r, int &out_right_r) noexcept {
+  const float sc = (icon_r > 0) ? (static_cast<float>(icon_r) / 13.0f) : dp_f(1.0f);
+  auto S = [sc](float v) -> int { return std::max(2, static_cast<int>(std::lround(v * sc))); };
+  if (c_name == "sunny" || c_name == "clear-day" || c_name == "clear" || c_name == "clearday" ||
+      c_name == "clear-night" || c_name == "clearnight") {
+    if (night_glyph) {
+      out_left_r = S(8.2f);
+      out_right_r = S(6.2f);
+    } else {
+      out_left_r = S(11.6f);
+      out_right_r = S(11.6f);
+    }
+  } else if (c_name == "partlycloudy" || c_name == "partly-cloudy" || c_name == "mostlycloudy" ||
+             c_name == "mostlysunny" || c_name == "partlysunny") {
+    out_left_r = S(night_glyph ? 10.1f : 11.2f);
+    out_right_r = S(10.8f);
+  } else if (c_name == "windy" || c_name == "windy-variant" || c_name == "breezy") {
+    out_left_r = S(9.0f);
+    out_right_r = S(9.0f);
+  } else if (c_name == "fog" || c_name == "foggy" || c_name == "mist" || c_name == "misty" || c_name == "haze") {
+    out_left_r = S(9.5f);
+    out_right_r = S(9.5f);
+  } else if (c_name == "rainy" || c_name == "pouring" || c_name == "drizzle" || c_name == "heavy-rain" ||
+             c_name == "snowy" || c_name == "snowy-rainy" || c_name == "sleet" || c_name == "hail" ||
+             c_name == "lightning" || c_name == "lightning-rainy" || c_name == "thunderstorm") {
+    out_left_r = S(9.1f);
+    out_right_r = S(9.1f);
+  } else {
+    out_left_r = S(9.9f);
+    out_right_r = S(9.9f);
+  }
+}
+
 LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const auto &ws = weather_state();
   const auto &prefs = persisted_prefs();
@@ -80,21 +170,15 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
   const bool is_bright_sky = has_bd_shadow && (backdrop_strip_luma_at(band.cy) >= 96U);
   const UiColor col_sun_gold = has_bd_shadow ? kChromeDayGold : ctx.col_warm_gold;
 
-  // Viewport-filling Solar Dome (D-108 Q6): combine Sunrise/Sunset label + time on one compact
-  // font_small line near band.bot so status, telemetry, and the Solar Dome have generous breathing room.
-  const int rise_set_y = band.bot - std::max(dp_px(10), (kAutoFonts.small + 1) / 2);
-  const int row_pitch = std::max(dp_px(24), kAutoFonts.small + dp_px(10));
-  const int tele_y = rise_set_y - row_pitch;
-  const int status_y = tele_y - row_pitch;
-  const int arc_cy = status_y - std::max(dp_px(24), kAutoFonts.small / 2 + dp_px(18));
-
-  const int dome_top_pad = dp_px(16);
-  const int max_ry = std::max(44, arc_cy - (band.top + dome_top_pad));
-  const int ew_margin = dp_px(26);
-  const int safe_horiz = ly.safe_span(arc_cy, dp_px(14));
-  const int safe_mid = ly.safe_span(std::max(band.top, arc_cy - max_ry / 2), dp_px(14));
-  const int max_rx = std::max(44, std::min(safe_horiz, safe_mid) / 2 - ew_margin);
-  const int arc_r = std::max(44, std::min(max_rx, max_ry));
+  // Viewport-balanced Solar Dome & telemetry geometry (D-108 / D-128).
+  const WeatherSunGeom sg = compute_weather_sun_geom(
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
+      LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int rise_set_y = sg.rise_set_y;
+  const int tele_y = sg.tele_y;
+  const int status_y = sg.status_y;
+  const int arc_cy = sg.arc_cy;
+  const int arc_r = sg.arc_r;
 
   // Timestamp-accurate solar progress (fallback to azimuth/elevation when timestamps absent).
   const bool above_horizon = !std::isnan(ws.sun_elevation)
@@ -107,7 +191,6 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
 
   float day_prog = 0.5f;
   int daylight_min = -1;
-  int next_event_min = -1;
   if (has_rise && has_set) {
     daylight_min = (set_min >= rise_min) ? (set_min - rise_min) : (1440 - rise_min + set_min);
   }
@@ -115,7 +198,6 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
     if (has_rise && has_set && now_min >= 0 && daylight_min > 30) {
       const int elapsed = (now_min >= rise_min) ? (now_min - rise_min) : (1440 - rise_min + now_min);
       day_prog = std::clamp(static_cast<float>(elapsed) / static_cast<float>(daylight_min), 0.0f, 1.0f);
-      next_event_min = (set_min >= now_min) ? (set_min - now_min) : (1440 - now_min + set_min);
     } else if (!std::isnan(ws.sun_azimuth)) {
       day_prog = std::clamp((ws.sun_azimuth - 60.0f) / 240.0f, 0.04f, 0.96f);
     }
@@ -124,7 +206,6 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
       const int night_len = std::max(60, 1440 - std::max(60, daylight_min));
       const int since_set = (now_min >= set_min) ? (now_min - set_min) : (1440 - set_min + now_min);
       day_prog = std::clamp(static_cast<float>(since_set) / static_cast<float>(night_len), 0.0f, 1.0f);
-      next_event_min = (rise_min >= now_min) ? (rise_min - now_min) : (1440 - now_min + rise_min);
     } else {
       day_prog = 0.0f;
     }
@@ -147,7 +228,7 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
   ui::draw_aa_disc(it, static_cast<float>(hx1), static_cast<float>(arc_cy), anchor_r + 1.5f, kChromeShadow, 180);
   ui::draw_aa_disc(it, static_cast<float>(hx1), static_cast<float>(arc_cy), anchor_r, kChromeSunHorizon, 240);
 
-  const int ew_off = std::max(dp_px(16), static_cast<int>(anchor_r) + dp_px(11));
+  const int ew_off = sg.ew_off;
   ui::shadow_print(it, hx0 - ew_off, arc_cy, ctx.font_small, ctx.col_white, UiTextAlign::CENTER, "E", true);
   ui::shadow_print(it, hx1 + ew_off, arc_cy, ctx.font_small, ctx.col_white, UiTextAlign::CENTER, "W", true);
 
@@ -177,7 +258,7 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
     ui::draw_aa_disc(it, static_cast<float>(bx), static_cast<float>(arc_cy), static_cast<float>(std::max(2, br / 2)), ctx.col_white, 235);
   }
 
-  // Elevation status + Daylight / next-event telemetry above Sunrise & Sunset.
+  // Elevation status + concise Daylight duration telemetry above Sunrise & Sunset (D-128).
   char status_buf[40];
   if (!std::isnan(ws.sun_elevation)) {
     std::snprintf(status_buf, sizeof(status_buf), "%s • %.0f°",
@@ -190,19 +271,8 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
                    above_horizon ? col_sun_gold : kChromeSunNadir,
                    UiTextAlign::CENTER, status_buf, true);
 
-  char tele_buf[56] = "";
-  if (daylight_min > 0 && next_event_min >= 0) {
-    char d_hm[16], n_hm[16];
-    format_duration_hm(daylight_min, d_hm, sizeof(d_hm));
-    format_duration_hm(next_event_min, n_hm, sizeof(n_hm));
-    if (ly.safe_span(tele_y, dp_px(14)) >= dp_px(320)) {
-      std::snprintf(tele_buf, sizeof(tele_buf), "Daylight %s • %s in %s",
-                    d_hm, above_horizon ? "Sunset" : "Sunrise", n_hm);
-    } else {
-      std::snprintf(tele_buf, sizeof(tele_buf), "%s in %s",
-                    above_horizon ? "Sunset" : "Sunrise", n_hm);
-    }
-  } else if (daylight_min > 0) {
+  char tele_buf[40] = "";
+  if (daylight_min > 0) {
     char d_hm[16];
     format_duration_hm(daylight_min, d_hm, sizeof(d_hm));
     std::snprintf(tele_buf, sizeof(tele_buf), "Daylight %s", d_hm);
@@ -217,26 +287,22 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
   format_iso_time_to(ws.sun_next_setting, prefs.is_24h_format, s_set, sizeof(s_set));
 
   const int avail_w = std::min(ly.max_content_w(480), ly.safe_span(rise_set_y, dp_px(16)));
+  const int lbl_val_gap = dp_px(6);
   const int pair_gap = std::clamp(avail_w / 14, dp_px(14), dp_px(36));
-  auto measure_small = [&](const char *txt) -> int {
-    if (ctx.font_small == nullptr || txt == nullptr) return 0;
-    int mw = 0, mxo = 0, mbl = 0, mh = 0;
-    ctx.font_small->measure(txt, &mw, &mxo, &mbl, &mh);
-    return mw;
-  };
-  const char *rise_lbl = "Sunrise ";
-  const char *set_lbl = "Sunset ";
-  int w_rl = measure_small(rise_lbl);
-  int w_rv = measure_small(s_rise);
-  int w_sl = measure_small(set_lbl);
-  int w_sv = measure_small(s_set);
-  int total_w = w_rl + w_rv + pair_gap + w_sl + w_sv;
+  const char *rise_lbl = "Sunrise";
+  const char *set_lbl = "Sunset";
+  int rl_x0 = 0, rv_x0 = 0, sl_x0 = 0, sv_x0 = 0;
+  int w_rl = measure_text_ink_w(ctx.font_small, rise_lbl, rl_x0);
+  int w_rv = measure_text_ink_w(ctx.font_small, s_rise, rv_x0);
+  int w_sl = measure_text_ink_w(ctx.font_small, set_lbl, sl_x0);
+  int w_sv = measure_text_ink_w(ctx.font_small, s_set, sv_x0);
+  int total_w = w_rl + lbl_val_gap + w_rv + pair_gap + w_sl + lbl_val_gap + w_sv;
   if (total_w > avail_w) {
-    rise_lbl = "Rise ";
-    set_lbl = "Set ";
-    w_rl = measure_small(rise_lbl);
-    w_sl = measure_small(set_lbl);
-    total_w = w_rl + w_rv + pair_gap + w_sl + w_sv;
+    rise_lbl = "Rise";
+    set_lbl = "Set";
+    w_rl = measure_text_ink_w(ctx.font_small, rise_lbl, rl_x0);
+    w_sl = measure_text_ink_w(ctx.font_small, set_lbl, sl_x0);
+    total_w = w_rl + lbl_val_gap + w_rv + pair_gap + w_sl + lbl_val_gap + w_sv;
   }
   if (total_w > avail_w) {
     char combined[72];
@@ -246,13 +312,13 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
                      UiTextAlign::CENTER, fit_rs.c_str(), true);
   } else {
     const int x0 = cx - total_w / 2;
-    const int x_rv = x0 + w_rl;
+    const int x_rv = x0 + w_rl + lbl_val_gap;
     const int x_sl = x_rv + w_rv + pair_gap;
-    const int x_sv = x_sl + w_sl;
-    ui::shadow_print(it, x0,   rise_set_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER_LEFT, rise_lbl, true);
-    ui::shadow_print(it, x_rv, rise_set_y, ctx.font_small, col_sun_gold,  UiTextAlign::CENTER_LEFT, s_rise,   true);
-    ui::shadow_print(it, x_sl, rise_set_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER_LEFT, set_lbl,  true);
-    ui::shadow_print(it, x_sv, rise_set_y, ctx.font_small, col_sun_gold,  UiTextAlign::CENTER_LEFT, s_set,    true);
+    const int x_sv = x_sl + w_sl + lbl_val_gap;
+    ui::shadow_print(it, x0 - rl_x0,   rise_set_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER_LEFT, rise_lbl, true);
+    ui::shadow_print(it, x_rv - rv_x0, rise_set_y, ctx.font_small, col_sun_gold,  UiTextAlign::CENTER_LEFT, s_rise,   true);
+    ui::shadow_print(it, x_sl - sl_x0, rise_set_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER_LEFT, set_lbl,  true);
+    ui::shadow_print(it, x_sv - sv_x0, rise_set_y, ctx.font_small, col_sun_gold,  UiTextAlign::CENTER_LEFT, s_set,    true);
   }
 }
 
@@ -284,20 +350,19 @@ LATTER_NOINLINE void render_weather_moon_subpage(Rgb565Surface &it, const UiFram
   render_lunar_halo(it, cx, moon_cy, moon_r, false, cycle);
   render_lunar_disc(it, cx, moon_cy, moon_r, cycle);
 
-  // Synodic age & next Full/New Moon countdown (D-108 Q8).
+  // Illumination & next Full/New Moon countdown (D-128: concise quick-glance telemetry).
   constexpr double kSynodicMonth = 29.530588853;
-  const double syn_day = cycle * kSynodicMonth;
   const bool next_is_full = (cycle < 0.5);
   const double days_to_next = next_is_full ? ((0.5 - cycle) * kSynodicMonth) : ((1.0 - cycle) * kSynodicMonth);
   const int d_rem = std::max(0, static_cast<int>(std::lround(days_to_next)));
 
-  char tele_buf[56];
+  char tele_buf[48];
   if (d_rem == 0) {
-    std::snprintf(tele_buf, sizeof(tele_buf), "%d%% Lit • Day %.1f • %s Tonight",
-                  illum_pct, syn_day, next_is_full ? "Full" : "New");
+    std::snprintf(tele_buf, sizeof(tele_buf), "%d%% Lit • %s Tonight",
+                  illum_pct, next_is_full ? "Full" : "New");
   } else {
-    std::snprintf(tele_buf, sizeof(tele_buf), "%d%% Lit • Day %.1f • %s in %dd",
-                  illum_pct, syn_day, next_is_full ? "Full" : "New", d_rem);
+    std::snprintf(tele_buf, sizeof(tele_buf), "%d%% Lit • %s in %dd",
+                  illum_pct, next_is_full ? "Full" : "New", d_rem);
   }
 
   const bool has_bd_shadow = backdrop_active();
@@ -576,53 +641,65 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
 
   render_page_header(it, cx, "CURRENT", font_small);
 
-  const ContentBand band = ly.content_band(/*has_mode_bar=*/true);
-  const int avail_h = band.h;
-  const int temp_y = band.top + (avail_h * 22) / 100;
-  const int cond_y = band.top + (avail_h * 49) / 100;
-  const int hilo_y = band.top + (avail_h * 70) / 100;
-  const int tele_y = band.top + (avail_h * 89) / 100;
+  const WeatherCurrentYGeom cyg = compute_weather_current_y_geom(
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
+      LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int temp_y = cyg.temp_y;
+  const int cond_y = cyg.cond_y;
+  const int hilo_y = cyg.hilo_y;
+  const int tele_y = cyg.tele_y;
 
+  // Hero temperature + degree ring centered as one exact visual ink lockup (D-128).
   char temp_num[16];
   if (!std::isnan(ws.temperature)) std::snprintf(temp_num, sizeof(temp_num), "%.0f", ws.temperature);
   else std::snprintf(temp_num, sizeof(temp_num), "%s", kUnknownGlyph);
-  int w_num = 0, x_off = 0, base = 0, th = 0;
-  font_time->measure(temp_num, &w_num, &x_off, &base, &th);
-  const int num_cx = cx - dp_px(5);
+  int num_x0 = 0;
+  const int num_ink_w = measure_text_ink_w(font_time, temp_num, num_x0);
   const float deg_r = std::max(5.0f, static_cast<float>(kAutoFonts.time) * 0.092f);
   const float deg_th = std::max(2.0f, deg_r * 0.34f);
-  const int deg_cx = num_cx + (w_num / 2) + static_cast<int>(deg_r * 1.9f);
+  const float deg_outer_r = deg_r + 0.5f * deg_th;
+  const float deg_gap = std::max(2.5f, deg_r * 0.48f);
+  const int deg_ext = static_cast<int>(std::lround(deg_gap + 2.0f * deg_outer_r));
+  const int total_temp_w = num_ink_w + deg_ext;
+  const int temp_left = cx - (total_temp_w / 2);
+  const int num_pen_x = temp_left - num_x0;
+  const int deg_cx = temp_left + num_ink_w + static_cast<int>(std::lround(deg_gap + deg_outer_r));
   const int deg_cy = temp_y - (kAutoFonts.time * 26) / 100;
 
   if (backdrop_active()) {
-    fast_print(it, num_cx + 2, temp_y + 2, font_time, kChromeShadow, UiTextAlign::CENTER, temp_num);
+    fast_print(it, num_pen_x + 2, temp_y + 2, font_time, kChromeShadow, UiTextAlign::CENTER_LEFT, temp_num);
   }
-  fast_print(it, num_cx, temp_y, font_time, col_white, UiTextAlign::CENTER, temp_num);
+  fast_print(it, num_pen_x, temp_y, font_time, col_white, UiTextAlign::CENTER_LEFT, temp_num);
   if (backdrop_active()) fast_circle_aa(it, deg_cx + 1, deg_cy + 1, deg_r, kChromeShadow, deg_th);
   fast_circle_aa(it, deg_cx, deg_cy, deg_r, kChromeDegSilver, deg_th);
 
   const int cond_icon_r = std::clamp(kAutoFonts.date / 2, dp_px(12), dp_px(20));
   const int cond_icon_gap = dp_px(10);
+  int icon_left_r = 0, icon_right_r = 0;
+  if (!cond.empty()) {
+    forecast_glyph_ink_span(cond, cond_icon_r, sky_night, icon_left_r, icon_right_r);
+  }
+  const int icon_ink_w = icon_left_r + icon_right_r;
   const int cond_max_w = std::min({ly.max_content_w(), ly.safe_span(cond_y, dp_px(16)), dp_px(360)}) -
-                         (cond.empty() ? 0 : (2 * cond_icon_r + cond_icon_gap));
+                         (cond.empty() ? 0 : (icon_ink_w + cond_icon_gap));
   const bool weather_syncing = (!sim_override_on && ws.rev == 0U && ws.epoch == 0U && cond.empty());
   const std::string raw_cond_title = weather_syncing ? std::string("Syncing...") : format_weather_title(cond, sky_night);
   const std::string cond_title = fit_text_to_width_font(raw_cond_title, std::max(60, cond_max_w), font_date);
   const UiColor cond_col = sky_night ? kChromeNightBlue : kChromeDayGold;
   if (!cond.empty() && !weather_syncing) {
-    int cw = 0;
-    font_date->measure(cond_title.c_str(), &cw, &x_off, &base, &th);
-    const int tot_cw = 2 * cond_icon_r + cond_icon_gap + cw;
-    const int start_cx = cx - tot_cw / 2;
-    render_forecast_glyph(it, start_cx + cond_icon_r, cond_y, cond, cond_icon_r,
+    int cw_x0 = 0;
+    const int cw = measure_text_ink_w(font_date, cond_title.c_str(), cw_x0);
+    const int tot_cw = icon_ink_w + cond_icon_gap + cw;
+    const int start_x = cx - (tot_cw / 2);
+    render_forecast_glyph(it, start_x + icon_left_r, cond_y, cond, cond_icon_r,
                           sky_night ? WxGlyphPhase::Night : WxGlyphPhase::Day);
-    ui::shadow_print(it, start_cx + 2 * cond_icon_r + cond_icon_gap, cond_y, font_date,
+    ui::shadow_print(it, start_x + icon_ink_w + cond_icon_gap - cw_x0, cond_y, font_date,
                      cond_col, UiTextAlign::CENTER_LEFT, cond_title.c_str(), true);
   } else {
     ui::shadow_print(it, cx, cond_y, font_date, cond_col, UiTextAlign::CENTER, cond_title.c_str(), true);
   }
 
-  const bool large_cur = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 360 && ly.frame.h_dp >= 400);
+  const bool large_cur = cyg.large_tele;
   const UiColor icon_c = kChromeTeleIce;
   const bool has_bd_shadow = backdrop_active();
 
@@ -633,23 +710,31 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
     if (!std::isnan(ws.low)) std::snprintf(lo_str, sizeof(lo_str), "%.0f°", ws.low);
     else std::snprintf(lo_str, sizeof(lo_str), "%s°", kUnknownGlyph);
 
-    int w_hi = 0, w_lo = 0;
     const UiFontView hilo_font = font_date;
-    hilo_font->measure(hi_str, &w_hi, &x_off, &base, &th);
-    hilo_font->measure(lo_str, &w_lo, &x_off, &base, &th);
-    const int arr_slot = dp_px(14), arr_pad = dp_px(8), pair_gap = dp_px(26);
-    const int total_hilo_w = arr_slot + arr_pad + w_hi + pair_gap + arr_slot + arr_pad + w_lo;
-    const int hilo_left = cx - (total_hilo_w / 2);
-    const int up_arr_x = hilo_left + arr_slot / 2;
-    const int hi_txt_x = hilo_left + arr_slot + arr_pad;
-    const int dn_arr_x = hi_txt_x + w_hi + pair_gap + arr_slot / 2;
-    const int lo_txt_x = dn_arr_x + (arr_slot - arr_slot / 2) + arr_pad;
     const int arr_r = std::max(7, dp_px(10));
+    const int arr_size = std::max(12, 2 * arr_r);
+    int up_x0 = 0, up_x1 = arr_size, dn_x0 = 0, dn_x1 = arr_size;
+    measure_mdi_ink_x("mdi:arrow-up", arr_size, up_x0, up_x1);
+    measure_mdi_ink_x("mdi:arrow-down", arr_size, dn_x0, dn_x1);
+    const int up_w = std::max(1, up_x1 - up_x0);
+    const int dn_w = std::max(1, dn_x1 - dn_x0);
+
+    int hi_x0 = 0, lo_x0 = 0;
+    const int w_hi = measure_text_ink_w(hilo_font, hi_str, hi_x0);
+    const int w_lo = measure_text_ink_w(hilo_font, lo_str, lo_x0);
+    const int arr_pad = dp_px(7), pair_gap = dp_px(26);
+    const int total_hilo_w = up_w + arr_pad + w_hi + pair_gap + dn_w + arr_pad + w_lo;
+    const int hilo_left = cx - (total_hilo_w / 2);
+    const int up_arr_x = hilo_left + (arr_size / 2) - up_x0;
+    const int hi_ink_x = hilo_left + up_w + arr_pad;
+    const int dn_left = hi_ink_x + w_hi + pair_gap;
+    const int dn_arr_x = dn_left + (arr_size / 2) - dn_x0;
+    const int lo_ink_x = dn_left + dn_w + arr_pad;
 
     ui::draw_icon_arrow_v(it, up_arr_x, hilo_y, arr_r, true, kChromeDayGold, has_bd_shadow);
-    ui::shadow_print(it, hi_txt_x, hilo_y, hilo_font, col_white, UiTextAlign::CENTER_LEFT, hi_str, true);
+    ui::shadow_print(it, hi_ink_x - hi_x0, hilo_y, hilo_font, col_white, UiTextAlign::CENTER_LEFT, hi_str, true);
     ui::draw_icon_arrow_v(it, dn_arr_x, hilo_y, arr_r, false, icon_c, has_bd_shadow);
-    ui::shadow_print(it, lo_txt_x, hilo_y, hilo_font, col_white, UiTextAlign::CENTER_LEFT, lo_str, true);
+    ui::shadow_print(it, lo_ink_x - lo_x0, hilo_y, hilo_font, col_white, UiTextAlign::CENTER_LEFT, lo_str, true);
   }
 
   char hum_str[20];
@@ -667,22 +752,32 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
     std::snprintf(wind_str, sizeof(wind_str), "%s %s", kUnknownGlyph, wind_unit);
   }
   const UiFontView tele_font = large_cur ? ctx.font_btn_bold : font_small;
-  int w_hum = 0, w_wind = 0;
-  tele_font->measure(hum_str, &w_hum, &x_off, &base, &th);
-  tele_font->measure(wind_str, &w_wind, &x_off, &base, &th);
   const int drop_r = std::max(7, dp_px(10));
+  const int drop_size = std::max(12, 2 * drop_r);
   const int wind_r = std::max(9, dp_px(12));
-  const int ic_gap = dp_px(8);
-  const int mid_gap = dp_px(22);
-  const int tele_w = (2 * drop_r + ic_gap + w_hum) + mid_gap + (2 * wind_r + ic_gap + w_wind);
-  const int tele_left = cx - tele_w / 2;
-  const int drop_x = tele_left + drop_r;
-  const int hum_x = drop_x + drop_r + ic_gap;
-  const int w_icon_x = hum_x + w_hum + mid_gap + wind_r;
+  const int wind_size = std::max(12, 2 * wind_r);
+  int dr_x0 = 0, dr_x1 = drop_size, wi_x0 = 0, wi_x1 = wind_size;
+  measure_mdi_ink_x("mdi:water", drop_size, dr_x0, dr_x1);
+  measure_mdi_ink_x("mdi:weather-windy", wind_size, wi_x0, wi_x1);
+  const int dr_w = std::max(1, dr_x1 - dr_x0);
+  const int wi_w = std::max(1, wi_x1 - wi_x0);
+
+  int hum_x0 = 0, wnd_x0 = 0;
+  const int w_hum = measure_text_ink_w(tele_font, hum_str, hum_x0);
+  const int w_wind = measure_text_ink_w(tele_font, wind_str, wnd_x0);
+  const int ic_gap = dp_px(7);
+  const int mid_gap = dp_px(24);
+  const int tele_w = dr_w + ic_gap + w_hum + mid_gap + wi_w + ic_gap + w_wind;
+  const int tele_left = cx - (tele_w / 2);
+  const int drop_x = tele_left + (drop_size / 2) - dr_x0;
+  const int hum_ink_x = tele_left + dr_w + ic_gap;
+  const int w_icon_left = hum_ink_x + w_hum + mid_gap;
+  const int w_icon_x = w_icon_left + (wind_size / 2) - wi_x0;
+  const int wnd_ink_x = w_icon_left + wi_w + ic_gap;
   ui::draw_icon_droplet(it, drop_x, tele_y, drop_r, icon_c, has_bd_shadow);
-  ui::shadow_print(it, hum_x, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, hum_str, true);
+  ui::shadow_print(it, hum_ink_x - hum_x0, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, hum_str, true);
   ui::draw_icon_wind(it, w_icon_x, tele_y, wind_r, icon_c, has_bd_shadow);
-  ui::shadow_print(it, w_icon_x + wind_r + ic_gap, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, wind_str, true);
+  ui::shadow_print(it, wnd_ink_x - wnd_x0, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, wind_str, true);
 }
 
 LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -695,7 +790,11 @@ LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const Ui
   render_page_header(it, cx, "FORECAST", font_small);
 
   struct DayForecast {
-    std::string day, high, low, cond;
+    char day[12]{};
+    char hi_str[12]{};
+    char lo_str[12]{};
+    char cond_txt[32]{};
+    std::string cond;
     float hi_f{0.0f};
     float lo_f{0.0f};
     bool has_hi{false};
@@ -714,12 +813,12 @@ LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const Ui
       std::string_view f[4];
       if (proto_split_fields(recs[r], f, 4, '|') != 4) continue;
       DayForecast &df = fc_days[fc_count++];
-      df.day = std::string(f[0]);
-      df.cond = std::string(f[1]);
-      df.high = f[2].empty() ? std::string(kUnknownGlyph) : std::string(f[2]);
-      df.low = f[3].empty() ? std::string(kUnknownGlyph) : std::string(f[3]);
-      df.has_hi = parse_forecast_temp_f(df.high, is_metric, df.hi_f);
-      df.has_lo = parse_forecast_temp_f(df.low, is_metric, df.lo_f);
+      copy_trunc(df.day, sizeof(df.day), f[0]);
+      df.cond.assign(f[1].data(), f[1].size());
+      copy_trunc_temp(df.hi_str, sizeof(df.hi_str), f[2]);
+      copy_trunc_temp(df.lo_str, sizeof(df.lo_str), f[3]);
+      df.has_hi = parse_forecast_temp_f(f[2], is_metric, df.hi_f);
+      df.has_lo = parse_forecast_temp_f(f[3], is_metric, df.lo_f);
       if (df.has_lo) week_min_f = std::min(week_min_f, df.lo_f);
       if (df.has_hi) week_max_f = std::max(week_max_f, df.hi_f);
     }
@@ -739,6 +838,63 @@ LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const Ui
   const int icon_r = std::clamp(fg.fc_step_y / 3, dp_px(11), dp_px(17));
   const float bar_r = 0.5f * static_cast<float>(fg.bar_h);
 
+  int cond_x0s[5]{};
+  if (fg.show_cond && fg.cond_max_w > 0) {
+    for (int i = 0; i < fc_count && i < 5; i++) {
+      const std::string fitted =
+          fit_text_to_width_font(format_forecast_short_name(fc_days[i].cond), fg.cond_max_w, row_font);
+      copy_trunc(fc_days[i].cond_txt, sizeof(fc_days[i].cond_txt), fitted);
+    }
+  }
+
+  int x_day = fg.x_day;
+  int x_glyph = fg.x_glyph;
+  int x_cond = fg.x_cond;
+  int x_lo = fg.x_lo;
+  int bar_x0 = fg.bar_x0;
+  int bar_w = fg.bar_w;
+  int x_hi = fg.x_hi;
+
+  // On wide panels showing condition words, measure the visible 5-day ink extents once so
+  // Day / Icon / Condition / Lo-Bar-Hi distribute evenly without crowding the left three columns (D-128).
+  if (fg.show_cond && fg.cond_max_w > 0 && fc_count > 0) {
+    int max_day_w = dp_px(36);
+    int max_cond_w = 0;
+    int max_lo_w = dp_px(28);
+    int max_hi_w = dp_px(28);
+    for (int i = 0; i < fc_count && i < 5; i++) {
+      int tmp_x0 = 0;
+      max_day_w = std::max(max_day_w, measure_text_ink_w(row_font, fc_days[i].day, tmp_x0));
+      max_cond_w = std::max(max_cond_w, measure_text_ink_w(row_font, fc_days[i].cond_txt, cond_x0s[i]));
+      max_lo_w = std::max(max_lo_w, measure_text_ink_w(row_font, fc_days[i].lo_str, tmp_x0));
+      max_hi_w = std::max(max_hi_w, measure_text_ink_w(row_font, fc_days[i].hi_str, tmp_x0));
+    }
+    const int min_cond_w = std::min(fg.cond_max_w, dp_px(44));
+    max_cond_w = std::clamp(max_cond_w, min_cond_w, fg.cond_max_w);
+    const int icon_vis_w = std::max(16, (icon_r * 176) / 100);
+    const int bar_pad = dp_px(10);
+    const int row_left = cx - fg.row_hw;
+    const int row_right = cx + fg.row_hw;
+    const int row_w = row_right - row_left;
+    const int target_bar = std::clamp((row_w * 28) / 100, dp_px(80), dp_px(160));
+    const int fixed_w = max_day_w + icon_vis_w + max_cond_w + max_lo_w + 2 * bar_pad + target_bar + max_hi_w;
+    const int raw_slack = row_w - fixed_w;
+    if (raw_slack >= dp_px(30)) {
+      const int max_slack = dp_px(84);
+      const int slack = std::min(raw_slack, max_slack);
+      const int g_day_icon = (slack * 38) / 100;
+      const int g_icon_cond = (slack * 32) / 100;
+      const int g_cond_lo = slack - g_day_icon - g_icon_cond;
+      x_day = row_left + max_day_w / 2;
+      x_glyph = row_left + max_day_w + g_day_icon + icon_vis_w / 2;
+      x_cond = row_left + max_day_w + g_day_icon + icon_vis_w + g_icon_cond;
+      x_lo = x_cond + max_cond_w + g_cond_lo + max_lo_w;
+      bar_x0 = x_lo + bar_pad;
+      x_hi = row_right;
+      bar_w = std::max(dp_px(28), (x_hi - max_hi_w - bar_pad) - bar_x0);
+    }
+  }
+
   for (int i = 0; i < fc_count && i < 5; i++) {
     const int ry = fg.fc_top_y + i * fg.fc_step_y;
     const auto &d = fc_days[i];
@@ -747,30 +903,27 @@ LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const Ui
       const int div_hw = std::min(fg.row_hw, layout().safe_span(div_y, dp_px(16)) / 2);
       fast_hline(it, cx - div_hw, div_y, 2 * div_hw, kChromeCardBorder);
     }
-    if (!d.cond.empty()) render_forecast_glyph(it, fg.x_glyph, ry, d.cond, icon_r);
+    if (!d.cond.empty()) render_forecast_glyph(it, x_glyph, ry, d.cond, icon_r);
 
-    const std::string hi_str = (d.high == kUnknownGlyph) ? d.high : d.high + "°";
-    const std::string lo_str = (d.low == kUnknownGlyph) ? d.low : d.low + "°";
-    ui::shadow_print(it, fg.x_day, ry, row_font, col_white,
-                     UiTextAlign::CENTER, d.day.c_str(), true);
+    ui::shadow_print(it, x_day, ry, row_font, col_white,
+                     UiTextAlign::CENTER, d.day, true);
     if (fg.show_cond && fg.cond_max_w > 0) {
-      const std::string c_txt = fit_text_to_width_font(
-          format_forecast_short_name(d.cond), fg.cond_max_w, row_font);
-      ui::shadow_print(it, fg.x_cond, ry, row_font, col_white, UiTextAlign::CENTER_LEFT, c_txt.c_str(), true);
+      ui::shadow_print(it, x_cond - cond_x0s[i], ry, row_font, col_white,
+                       UiTextAlign::CENTER_LEFT, d.cond_txt, true);
     }
-    ui::shadow_print(it, fg.x_lo, ry, row_font, col_white, UiTextAlign::CENTER_RIGHT, lo_str.c_str(), true);
-    ui::shadow_print(it, fg.x_hi, ry, row_font, col_white, UiTextAlign::CENTER_RIGHT, hi_str.c_str(), true);
+    ui::shadow_print(it, x_lo, ry, row_font, col_white, UiTextAlign::CENTER_RIGHT, d.lo_str, true);
+    ui::shadow_print(it, x_hi, ry, row_font, col_white, UiTextAlign::CENTER_RIGHT, d.hi_str, true);
 
     // Adaptive 5-day Thermal Range Bar.
     const int bar_y0 = ry - fg.bar_h / 2;
-    fill_round_rect_aa(it, fg.bar_x0, bar_y0, fg.bar_w, fg.bar_h, bar_r, kChromeThermalTrack);
+    fill_round_rect_aa(it, bar_x0, bar_y0, bar_w, fg.bar_h, bar_r, kChromeThermalTrack);
     if (d.has_lo && d.has_hi && week_max_f > week_min_f - 0.5f) {
       const float t_lo = std::clamp((d.lo_f - week_min_f) / week_span, 0.0f, 1.0f);
       const float t_hi = std::clamp((d.hi_f - week_min_f) / week_span, t_lo, 1.0f);
-      const int seg_x0 = fg.bar_x0 + static_cast<int>(std::lround(t_lo * static_cast<float>(fg.bar_w)));
-      const int seg_x1 = fg.bar_x0 + static_cast<int>(std::lround(t_hi * static_cast<float>(fg.bar_w)));
+      const int seg_x0 = bar_x0 + static_cast<int>(std::lround(t_lo * static_cast<float>(bar_w)));
+      const int seg_x1 = bar_x0 + static_cast<int>(std::lround(t_hi * static_cast<float>(bar_w)));
       const int seg_w = std::max(fg.bar_h, seg_x1 - seg_x0);
-      const int cl_x0 = std::min(seg_x0, fg.bar_x0 + fg.bar_w - seg_w);
+      const int cl_x0 = std::min(seg_x0, bar_x0 + bar_w - seg_w);
       const int cap_r = fg.bar_h / 2;
       const float rf = static_cast<float>(cap_r);
       const float r2 = rf * rf;

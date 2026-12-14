@@ -997,13 +997,12 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
   const int content_top = ly.hdr_y + dp_px_for(26, s);
   const int content_bot = (ly.app_dock_y - ly.dock_r - dp_px_for(14, s)) - dp_px_for(10, s);
   const int avail_h = std::max(120, content_bot - content_top);
-  const int max_step = std::max(dp_px_for(78, s), fonts.date + dp_px_for(34, s));
+  const int max_step = std::max(dp_px_for(56, s), fonts.small + dp_px_for(34, s));
   g.fc_step_y = std::clamp(avail_h / 5, dp_px_for(34, s), max_step);
   g.fc_top_y = content_top + (avail_h - 4 * g.fc_step_y) / 2;
   const int bot_row_y = g.fc_top_y + 4 * g.fc_step_y;
 
-  // Always use font_small (scaled via s_ui: 14 px Remote, 21 px Pocket, 29 px Desk, 32 px Tablet)
-  // so 5-day rows remain airy and uncrowded on Desk and large stationary displays.
+  // Always use font_small (scaled via s_ui) so 5-day rows remain airy and uncrowded on large displays.
   g.large_font = false;
   const int row_fh = fonts.small;
 
@@ -1011,7 +1010,16 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
   const int span_top = safe_span_for(g.fc_top_y, w, h, round, false, margin, eff_cr);
   const int span_bot = safe_span_for(bot_row_y, w, h, round, false, margin, eff_cr);
   const int max_col = std::max(dp_px_for(440, s), std::min(w - 2 * margin, dp_px_for(620, s)));
-  const int row_w = std::max(180, std::min({max_col, span_top, span_bot}));
+  int row_w = std::max(180, std::min({max_col, span_top, span_bot}));
+
+  // Adaptive columns (D-108 Q7 / D-128): show short condition label on wide non-round panels;
+  // drop cramped condition text on compact/round panels so Thermal Bar has generous breathing room.
+  g.show_cond = (!round && (row_w >= 560 || row_w >= dp_px_for(430, s)));
+  if (g.show_cond) {
+    const int wide_margin = dp_px_for(28, s);
+    const int wide_cap = std::min(w - 2 * wide_margin, dp_px_for(560, s));
+    if (wide_cap < row_w) row_w = std::max(180, wide_cap);
+  }
   g.row_hw = row_w / 2;
 
   const int left = cx - g.row_hw;
@@ -1022,25 +1030,28 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
   g.temp_half_w = temp_col_w;
   g.slash_gap = std::max(5, dp_px_for(8, s));
 
-  const int day_gap = dp_px_for(12, s);
   g.x_day = left + day_w / 2;
-  g.x_glyph = left + day_w + day_gap + glyph_w / 2;
-  // Adaptive columns (D-108 Q7): show short condition label on Desk & wide panels (row_w >= 560 px or >= 420 dp);
-  // drop cramped condition text on compact/round panels so Thermal Bar has generous breathing room.
-  g.show_cond = (!round && (row_w >= 560 || row_w >= dp_px_for(430, s)));
-  const int cond_gap = dp_px_for(10, s);
-  const int bar_pad = dp_px_for(8, s);
-  g.x_cond = left + day_w + day_gap + glyph_w + cond_gap;
   g.x_hi = right;
 
   if (g.show_cond) {
-    g.cond_max_w = std::clamp((row_w * 20) / 100, dp_px_for(78, s), dp_px_for(136, s));
-    const int thermal_left = g.x_cond + g.cond_max_w + cond_gap;
+    const int day_gap = dp_px_for(28, s);
+    const int icon_cond_gap = dp_px_for(22, s);
+    const int cond_to_lo_gap = dp_px_for(18, s);
+    const int wide_bar_pad = dp_px_for(10, s);
+    g.x_glyph = left + day_w + day_gap + glyph_w / 2;
+    g.x_cond = left + day_w + day_gap + glyph_w + icon_cond_gap;
+    g.cond_max_w = std::clamp((row_w * 19) / 100, dp_px_for(78, s), dp_px_for(116, s));
+    const int thermal_left = g.x_cond + g.cond_max_w + cond_to_lo_gap;
     g.x_lo = thermal_left + temp_col_w;
-    g.bar_x0 = g.x_lo + bar_pad;
-    const int bar_x1 = (g.x_hi - temp_col_w) - bar_pad;
+    g.bar_x0 = g.x_lo + wide_bar_pad;
+    const int bar_x1 = (g.x_hi - temp_col_w) - wide_bar_pad;
     g.bar_w = std::max(dp_px_for(28, s), bar_x1 - g.bar_x0);
   } else {
+    const int day_gap = dp_px_for(12, s);
+    const int cond_gap = dp_px_for(10, s);
+    const int bar_pad = dp_px_for(8, s);
+    g.x_glyph = left + day_w + day_gap + glyph_w / 2;
+    g.x_cond = left + day_w + day_gap + glyph_w + cond_gap;
     g.cond_max_w = 0;
     const int thermal_left = left + day_w + day_gap + glyph_w + dp_px_for(6, s);
     g.x_lo = thermal_left + temp_col_w;
@@ -1050,6 +1061,151 @@ inline constexpr WeatherForecastGeom compute_weather_forecast_geom(
   }
   g.bar_h = std::clamp(dp_px_for(7, s), 6, 12);
   g.x_slash = g.bar_x0 + g.bar_w / 2;
+  return g;
+}
+
+struct WeatherCurrentYGeom {
+  int temp_y{123};
+  int cond_y{191};
+  int hilo_y{243};
+  int tele_y{289};
+  int gap_tc{30};
+  int gap_ch{32};
+  int gap_ht{29};
+  int band_top{69};
+  int band_bot{322};
+  bool large_tele{false};
+};
+
+inline constexpr WeatherCurrentYGeom compute_weather_current_y_geom(
+    int w, int h, bool round, bool wearable, int ppi, int corner_r = -1,
+    int view_scale_pct = 0, bool is_stationary = false) noexcept {
+  WeatherCurrentYGeom g{};
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary);
+  const int eff_cr = (corner_r >= 0) ? corner_r : ly.corner_r;
+  const int eff_vs = resolve_view_scale_pct_for(w, h, ppi, round, view_scale_pct, is_stationary);
+  const UiDisplaySpec spec{w, h, ppi, round, eff_cr, eff_vs, is_stationary};
+  const SafeFrame sf = SafeFrame::for_spec(spec);
+  const AutoFontSizes fonts = compute_auto_font_sizes(spec);
+  const int s = ly.scale_milli;
+
+  const int band_top = ly.hdr_y + dp_px_for(22, s);
+  const int mode_bar_top = ly.app_dock_y - ly.dock_r - dp_px_for(14, s);
+  const int band_bot_raw = mode_bar_top - dp_px_for(6, s);
+  const int band_h = (band_bot_raw > band_top + 40) ? (band_bot_raw - band_top) : 40;
+  g.band_top = band_top;
+  g.band_bot = band_top + band_h;
+
+  g.large_tele = (!round && sf.w_dp >= 360 && sf.h_dp >= 400);
+  const int tele_fh = g.large_tele ? fonts.btn_bold : fonts.small;
+
+  // Roboto 400 visible cap half-heights (~0.37x font em).
+  const int hh0 = (fonts.time * 37) / 100;
+  const int hh1 = (fonts.date * 37) / 100;
+  const int hh2 = (fonts.date * 37) / 100;
+  const int hh3 = (tele_fh * 37) / 100;
+  const int ink_sum = 2 * (hh0 + hh1 + hh2 + hh3);
+
+  const int ideal_tc = dp_px_for(30, s);
+  const int ideal_ch = dp_px_for(32, s);
+  const int ideal_ht = dp_px_for(29, s);
+  const int ideal_sum = ideal_tc + ideal_ch + ideal_ht;
+  const int min_margins = dp_px_for(32, s);
+  const int avail_gaps = std::max(dp_px_for(24, s), band_h - ink_sum - min_margins);
+
+  if (avail_gaps < ideal_sum && ideal_sum > 0) {
+    g.gap_tc = (ideal_tc * avail_gaps) / ideal_sum;
+    g.gap_ch = (ideal_ch * avail_gaps) / ideal_sum;
+    g.gap_ht = std::max(4, avail_gaps - g.gap_tc - g.gap_ch);
+  } else {
+    const int extra = avail_gaps - ideal_sum;
+    const int boost = std::min(dp_px_for(4, s), (extra * 10) / 300);
+    g.gap_tc = ideal_tc + boost;
+    g.gap_ch = ideal_ch + boost;
+    g.gap_ht = ideal_ht + boost;
+  }
+
+  const int stack_h = ink_sum + g.gap_tc + g.gap_ch + g.gap_ht;
+  const int top_ink = band_top + (band_h - stack_h) / 2;
+  g.temp_y = top_ink + hh0;
+  g.cond_y = g.temp_y + hh0 + g.gap_tc + hh1;
+  g.hilo_y = g.cond_y + hh1 + g.gap_ch + hh2;
+  g.tele_y = g.hilo_y + hh2 + g.gap_ht + hh3;
+  return g;
+}
+
+struct WeatherSunGeom {
+  int arc_cy{221};
+  int arc_r{136};
+  int status_y{249};
+  int tele_y{280};
+  int rise_set_y{311};
+  int ew_off{16};
+  int band_top{69};
+  int band_bot{322};
+};
+
+inline constexpr WeatherSunGeom compute_weather_sun_geom(
+    int w, int h, bool round, bool wearable, int ppi, int corner_r = -1,
+    int view_scale_pct = 0, bool is_stationary = false) noexcept {
+  WeatherSunGeom g{};
+  const auto ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary);
+  const int eff_cr = (corner_r >= 0) ? corner_r : ly.corner_r;
+  const int eff_vs = resolve_view_scale_pct_for(w, h, ppi, round, view_scale_pct, is_stationary);
+  const AutoFontSizes fonts = compute_auto_font_sizes(
+      UiDisplaySpec{w, h, ppi, round, eff_cr, eff_vs, is_stationary});
+  const int s = ly.scale_milli;
+
+  const int band_top = ly.hdr_y + dp_px_for(22, s);
+  const int band_bot_raw = (ly.app_dock_y - ly.dock_r - dp_px_for(14, s)) - dp_px_for(6, s);
+  const int band_h = (band_bot_raw > band_top + 40) ? (band_bot_raw - band_top) : 40;
+  const int band_bot = band_top + band_h;
+  g.band_top = band_top;
+  g.band_bot = band_bot;
+
+  const int bot_pad = std::max(dp_px_for(10, s), (fonts.small + 1) / 2);
+  const int base_rp = std::max(dp_px_for(24, s), fonts.small + dp_px_for(10, s));
+  const int base_hor_gap = std::max(dp_px_for(24, s), fonts.small / 2 + dp_px_for(18, s));
+  const int dome_top_pad = dp_px_for(16, s);
+  const int ew_margin = dp_px_for(24, s);
+  const int side_inset = dp_px_for(10, s);
+
+  const int base_rise_y = band_bot - bot_pad;
+  const int base_arc_cy = base_rise_y - 2 * base_rp - base_hor_gap;
+  const int max_ry = std::max(44, base_arc_cy - (band_top + dome_top_pad));
+  const int safe_horiz0 = safe_span_for(base_arc_cy, w, h, round, wearable, side_inset, eff_cr);
+  const int safe_mid0 = safe_span_for(
+      std::max(band_top, base_arc_cy - max_ry / 2), w, h, round, wearable, side_inset, eff_cr);
+  const int max_rx0 = std::max(44, std::min(safe_horiz0, safe_mid0) / 2 - ew_margin);
+  const int arc_r = std::max(44, std::min(max_rx0, max_ry));
+
+  // On tall portrait panels where horizontal span bounds arc_r < max_ry, lift and vertically
+  // balance the Solar Dome + telemetry block instead of anchoring everything at the bottom.
+  const int extra_h = std::max(0, max_ry - arc_r);
+  const int boost_hor = std::min(dp_px_for(8, s), std::max(0, extra_h - dp_px_for(24, s)) / 5);
+  const int boost_rp = std::min(dp_px_for(4, s), std::max(0, extra_h - dp_px_for(32, s)) / 12);
+  const int row_pitch = base_rp + boost_rp;
+  const int hor_gap = base_hor_gap + boost_hor;
+  const int used_h = dome_top_pad + arc_r + hor_gap + 2 * row_pitch + bot_pad;
+  const int slack = std::max(0, band_h - used_h);
+  const int shift_up = (slack * 55) / 100;
+
+  g.rise_set_y = band_bot - bot_pad - shift_up;
+  g.tele_y = g.rise_set_y - row_pitch;
+  g.status_y = g.tele_y - row_pitch;
+  g.arc_cy = g.status_y - hor_gap;
+
+  // Re-verify horizontal & 45-degree upper-shoulder bezel clearance at lifted arc_cy.
+  const int safe_horiz = safe_span_for(g.arc_cy, w, h, round, wearable, side_inset, eff_cr);
+  const int safe_shld = safe_span_for(
+      std::max(band_top, g.arc_cy - (arc_r * 707) / 1000), w, h, round, wearable, side_inset, eff_cr);
+  const int max_rx_lifted = std::max(44, std::min(safe_horiz, safe_shld) / 2 - ew_margin);
+  g.arc_r = std::min(arc_r, max_rx_lifted);
+
+  const int anchor_r_i = std::max(3, dp_px_for(4, s));
+  g.ew_off = std::max(dp_px_for(16, s), anchor_r_i + dp_px_for(11, s));
   return g;
 }
 
