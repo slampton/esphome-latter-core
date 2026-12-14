@@ -1472,6 +1472,14 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Upscaling the `139×139` albedo LUT up to `2.87×` on `720×720` and `1.95×` on `320×480` softened crater detail on the Moon subpage; `font_date` made the Moon phase title visually oversized next to the Sun and Forecast pages; and the Home weather readout shared `font_date` with the Date line because `font_ambient_date` (`+34–46%`) was too large and lacked `°`/`•`/`&` glyphs.
 - **Status:** Accepted; implemented 2026-12-14.
 
+### D-130: Wake Greeting Zero-Truncation Auto-Fit, Day/Night Weather Scopes & Refined Catalog (Amends D-085)
+- **Date:** 2026-12-14
+- **Decision:** (`include/ui_cadence.h`, `components/latter_ui/page_home.cpp`, `tests/host/test_ui_rgb565_5geom.cpp`, zero Protocol v1, YAML, NVS, or `ha-latter` changes)
+  1. **Widened Greeting Budget & Zero-Truncation Auto-Fit (`page_home.cpp`)**: Raised the Home wake-greeting horizontal budget from `min(dp_px(340), safe_span(act_card_cy))` to `min(ly.max_content_w(480), safe_span(greet_y, dp_px(16)))` (reclaiming `+194 px` on `720×720` and `+42–80 px` on mid-size displays) and added automatic `font_date -> font_small` step-down whenever a greeting's measured width exceeds `max_greet_w`, eliminating `"..."` ellipsis truncation across all 9 canonical panels.
+  2. **Refined `<= 19`-Char Catalog, Day/Night Weather Scopes & Monotonic Rotation (`ui_cadence.h`, `page_home.cpp`)**: Tightened every wake greeting to `<= 19` characters, retired overlong/cheesy strings, expanded understated variety across early morning, morning, afternoon, evening, late night, Friday/weekend accents (`ctx.now.day_of_week`), fog/mist mornings, hot/cold temperature extremes, and clear starry nights, split weather greetings into Day (`6..20`) vs Night (`21..5`) pools (blended ~55% vs time-of-day ~45%), and mixed a monotonic `wake_greeting_seq()` into the selector so consecutive wakes rotate cleanly without repeating within a 10-minute window.
+- **Why:** The hardcoded `dp_px(340)` cap (`471 px` out of `665 px` on `720×720`) paired with 24–27 character phrases caused wake greetings to clip with `"..."` even on large square screens, while 24-hour weather overrides surfaced daytime umbrella/wind phrases at 2 AM and a 3-slot 10-minute hash frequently repeated the same greeting.
+- **Status:** Accepted; implemented 2026-12-14.
+
 ## Known gaps
 
 Nothing here contradicts a standing decision; these are the places the code doesn't fully reach it yet.

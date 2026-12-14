@@ -5473,6 +5473,70 @@ void test_d128_weather_polish_9geom() {
   reset_runtime_state();
 }
 
+void test_d130_wake_greeting_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  const auto &ly = layout();
+  const int act_card_cy = ly.home_activity_cy(kAutoFonts.home_weather);
+  const int greet_y = act_card_cy - 2;
+  const int max_greet_w = std::min(ly.max_content_w(480), safe_span(greet_y, dp_px(16)));
+
+  static constexpr const char *const kConds[] = {
+      "", "lightning", "rainy", "snowy", "windy", "fog", "sunny", "clear-night"};
+  static constexpr float kTemps[] = {32.0f, 72.0f, 95.0f};
+  static constexpr const char *const kBanned[] = {
+      "Hope your day is going well", "Don't forget an umbrella", "Fresh morning",
+      "Make today count", "Cruising along", "Nice afternoon", "Night owl mode"};
+
+  std::vector<std::string> seen;
+  for (int hr = 0; hr < 24; ++hr) {
+    for (int dow = 1; dow <= 7; ++dow) {
+      for (const char *cond : kConds) {
+        for (float tf : kTemps) {
+          for (uint32_t seq = 0U; seq < 6U; ++seq) {
+            const char *msg = resolve_wake_greeting(hr, 15, 180 + dow, dow, cond, tf, seq);
+            LATTER_CHECK(msg != nullptr && msg[0] != '\0');
+            const std::string s(msg);
+            LATTER_CHECK(s.size() <= 20U);
+            for (const char *b : kBanned) {
+              LATTER_CHECK(s != b);
+            }
+            if (hr == 2) {
+              LATTER_CHECK(s != "Grab an umbrella" && s != "Hold onto your hat");
+            }
+            if (std::find(seen.begin(), seen.end(), s) == seen.end()) {
+              seen.push_back(s);
+            }
+          }
+        }
+      }
+    }
+  }
+  LATTER_CHECK(seen.size() >= 30U);
+
+  // Consecutive wakes at fixed time/condition rotate cleanly.
+  const std::string g0 = resolve_wake_greeting(14, 15, 200, 3, "", 72.0f, 0U);
+  const std::string g1 = resolve_wake_greeting(14, 15, 200, 3, "", 72.0f, 1U);
+  const std::string g2 = resolve_wake_greeting(14, 15, 200, 3, "", 72.0f, 2U);
+  LATTER_CHECK(g0 != g1 && g1 != g2);
+
+  // Zero ellipsis truncation across every unique greeting on all 9 build geometries.
+  for (const std::string &msg : seen) {
+    UiFontView gf = fix.ctx.font_date;
+    int tw = 0, xo = 0, bl = 0, th = 0;
+    gf->measure(msg.c_str(), &tw, &xo, &bl, &th);
+    if (tw > max_greet_w) gf = fix.ctx.font_small;
+    const std::string fitted = fit_text_to_width_font(msg, max_greet_w, gf);
+    if (fitted != msg) {
+      std::fprintf(stderr, "[D-130 GREET TRUNC FAIL] (%dx%d) max_w=%d msg='%s' fitted='%s'\n",
+                   SCREEN_W, SCREEN_H, max_greet_w, msg.c_str(), fitted.c_str());
+    }
+    LATTER_CHECK(fitted == msg);
+  }
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -5496,6 +5560,7 @@ void run_ui_rgb565_5geom_tests() {
   test_d125_home_hub_pill_parity_and_pin_pad_9geom();
   test_d127_action_pill_semantic_glass_9geom();
   test_d128_weather_polish_9geom();
+  test_d130_wake_greeting_9geom();
   run_lpk2_fuzz_tests();
 }
 

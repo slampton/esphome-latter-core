@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace latter_ui {
 using namespace latter_core;
@@ -69,10 +70,6 @@ LATTER_NOINLINE const HomeActivityItem *collect_home_activities_cached(
     const UiFrameContext &ctx, bool music_playing,
     const std::string &music_title, const std::string &music_artist,
     int &out_count);
-
-const char *resolve_wake_greeting(
-    int hour, int minute, int day_of_year,
-    const std::string &cond, float temp_f);
 
 
 
@@ -236,37 +233,136 @@ LATTER_NOINLINE HomeActivityStepResult step_home_activity_card(
   return res;
 }
 
-const char *resolve_wake_greeting(int hour, int minute, int day_of_year,
-                                  const std::string &cond, float temp_f) {
-  const int pick = (day_of_year + hour * 3 + (minute / 10)) % 3;
-  if (!cond.empty()) {
-    if (cond.find("lightning") != std::string::npos || cond.find("thunder") != std::string::npos) return "Stay dry out there";
-    if (cond.find("rain") != std::string::npos || cond.find("pouring") != std::string::npos ||
-        cond.find("drizzle") != std::string::npos) {
-      return (pick == 0) ? "Rainy out there today" : "Don't forget an umbrella";
+}  // namespace
+
+LATTER_NOINLINE const char *resolve_wake_greeting(int hour, int minute, int day_of_year, int day_of_week,
+                                                  std::string_view cond, float temp_f,
+                                                  uint32_t wake_seq) noexcept {
+  const uint32_t idx_base = static_cast<uint32_t>(std::max(0, day_of_year)) * 13U +
+                            static_cast<uint32_t>(std::max(0, hour)) * 7U +
+                            static_cast<uint32_t>(std::max(0, minute) / 10) +
+                            wake_seq;
+  auto pick = [idx_base](const char *const *pool, size_t n) -> const char * {
+    return pool[idx_base % static_cast<uint32_t>(n)];
+  };
+  const bool is_day = (hour >= 6 && hour <= 20);
+  const bool use_weather = (((idx_base + wake_seq) % 9U) < 5U);
+
+  if (!cond.empty() && use_weather) {
+    if (cond.find("lightning") != std::string_view::npos || cond.find("thunder") != std::string_view::npos) {
+      static constexpr const char *const kStormDay[] = {"Stay dry out there", "Stormy outside", "Thunder rolling in"};
+      static constexpr const char *const kStormNight[] = {"Stormy night ahead", "Stay cozy tonight"};
+      return is_day ? pick(kStormDay, sizeof(kStormDay) / sizeof(kStormDay[0]))
+                    : pick(kStormNight, sizeof(kStormNight) / sizeof(kStormNight[0]));
     }
-    if (cond.find("snow") != std::string::npos || cond.find("sleet") != std::string::npos) return "Bundle up out there";
-    if (cond.find("wind") != std::string::npos || cond.find("breez") != std::string::npos) {
-      return (pick == 0) ? "Breezy out there today" : "Hold onto your hat today";
+    if (cond.find("rain") != std::string_view::npos || cond.find("pouring") != std::string_view::npos ||
+        cond.find("drizzle") != std::string_view::npos) {
+      static constexpr const char *const kRainDay[] = {"Grab an umbrella", "Rainy day ahead", "Stay dry today"};
+      static constexpr const char *const kRainNight[] = {"Cozy rainy evening", "Rainy night out"};
+      return is_day ? pick(kRainDay, sizeof(kRainDay) / sizeof(kRainDay[0]))
+                    : pick(kRainNight, sizeof(kRainNight) / sizeof(kRainNight[0]));
+    }
+    if (cond.find("snow") != std::string_view::npos || cond.find("sleet") != std::string_view::npos ||
+        cond.find("hail") != std::string_view::npos) {
+      static constexpr const char *const kSnowDay[] = {"Bundle up out there", "Snowy day outside", "Stay warm today"};
+      static constexpr const char *const kSnowNight[] = {"Snowy night ahead", "Stay warm tonight"};
+      return is_day ? pick(kSnowDay, sizeof(kSnowDay) / sizeof(kSnowDay[0]))
+                    : pick(kSnowNight, sizeof(kSnowNight) / sizeof(kSnowNight[0]));
+    }
+    if (is_day && (cond.find("wind") != std::string_view::npos || cond.find("breez") != std::string_view::npos)) {
+      static constexpr const char *const kWindDay[] = {"Breezy out there", "Hold onto your hat", "Crisp & breezy"};
+      return pick(kWindDay, sizeof(kWindDay) / sizeof(kWindDay[0]));
+    }
+    if (hour >= 5 && hour <= 11 &&
+        (cond.find("fog") != std::string_view::npos || cond.find("mist") != std::string_view::npos ||
+         cond.find("haze") != std::string_view::npos)) {
+      static constexpr const char *const kFogAm[] = {"Misty morning out", "Foggy start today", "Take it slow today"};
+      return pick(kFogAm, sizeof(kFogAm) / sizeof(kFogAm[0]));
+    }
+    if (hour >= 7 && hour <= 20 && !std::isnan(temp_f)) {
+      if (temp_f >= 88.0f) {
+        static constexpr const char *const kHot[] = {"Stay cool today", "Warm one out there", "Beat the heat"};
+        return pick(kHot, sizeof(kHot) / sizeof(kHot[0]));
+      }
+      if (temp_f <= 42.0f) {
+        static constexpr const char *const kCold[] = {"Chilly out there", "Grab a warm coat", "Crisp air today"};
+        return pick(kCold, sizeof(kCold) / sizeof(kCold[0]));
+      }
     }
     if ((cond == "sunny" || cond == "clear-day" || cond == "clearday") &&
-        hour >= 9 && hour < 17 && !std::isnan(temp_f) && temp_f >= 64.0f && temp_f <= 85.0f && pick == 0) {
-      return "It's a beautiful day";
+        hour >= 9 && hour < 17 && !std::isnan(temp_f) && temp_f >= 64.0f && temp_f <= 85.0f) {
+      static constexpr const char *const kSunny[] = {
+          "Beautiful day out", "Gorgeous out there", "Soak up the sun", "Bright & sunny"};
+      return pick(kSunny, sizeof(kSunny) / sizeof(kSunny[0]));
+    }
+    if ((cond == "clear-night" || cond == "clearnight") &&
+        (hour >= 21 || hour < 5) && (idx_base % 3U) == 0U) {
+      static constexpr const char *const kStarry[] = {"Clear starry night", "Quiet night ahead"};
+      return pick(kStarry, sizeof(kStarry) / sizeof(kStarry[0]));
     }
   }
-  if (hour >= 5 && hour < 12) return (pick == 1) ? "Rise and shine" : ((pick == 2) ? "Have a great day" : "Good morning");
-  if (hour >= 12 && hour < 17) return (pick == 1) ? "Hope your day is going well" : "Good afternoon";
-  if (hour >= 17 && hour < 22) return (pick == 1) ? "Time to unwind" : "Good evening";
-  return (pick == 1) ? "Up late tonight?" : ((pick == 2) ? "Rest easy tonight" : "Sleep well");
-}
 
-}  // namespace
+  if (hour >= 5 && hour < 8) {
+    if (day_of_week == 1) {
+      static constexpr const char *const kEarlySun[] = {
+          "Good morning", "Rise and shine", "Easy Sunday morning", "Happy weekend"};
+      return pick(kEarlySun, sizeof(kEarlySun) / sizeof(kEarlySun[0]));
+    }
+    if (day_of_week == 7) {
+      static constexpr const char *const kEarlySat[] = {"Good morning", "Rise and shine", "Happy weekend"};
+      return pick(kEarlySat, sizeof(kEarlySat) / sizeof(kEarlySat[0]));
+    }
+    static constexpr const char *const kEarly[] = {"Good morning", "Rise and shine", "Early start today"};
+    return pick(kEarly, sizeof(kEarly) / sizeof(kEarly[0]));
+  }
+  if (hour >= 8 && hour < 12) {
+    if (day_of_week == 1) {
+      static constexpr const char *const kAmSun[] = {
+          "Good morning", "Have a great day", "Easy Sunday morning", "Happy weekend"};
+      return pick(kAmSun, sizeof(kAmSun) / sizeof(kAmSun[0]));
+    }
+    if (day_of_week == 7) {
+      static constexpr const char *const kAmSat[] = {"Good morning", "Have a great day", "Happy weekend"};
+      return pick(kAmSat, sizeof(kAmSat) / sizeof(kAmSat[0]));
+    }
+    static constexpr const char *const kAm[] = {"Good morning", "Have a great day", "Ready for the day?"};
+    return pick(kAm, sizeof(kAm) / sizeof(kAm[0]));
+  }
+  if (hour >= 12 && hour < 17) {
+    if (day_of_week == 6) {
+      static constexpr const char *const kPmFri[] = {
+          "Good afternoon", "Hope today's great", "Enjoy the afternoon", "Almost the weekend"};
+      return pick(kPmFri, sizeof(kPmFri) / sizeof(kPmFri[0]));
+    }
+    if (day_of_week == 1 || day_of_week == 7) {
+      static constexpr const char *const kPmWknd[] = {
+          "Good afternoon", "Hope today's great", "Enjoy the weekend"};
+      return pick(kPmWknd, sizeof(kPmWknd) / sizeof(kPmWknd[0]));
+    }
+    static constexpr const char *const kPm[] = {"Good afternoon", "Hope today's great", "Enjoy the afternoon"};
+    return pick(kPm, sizeof(kPm) / sizeof(kPm[0]));
+  }
+  if (hour >= 17 && hour < 22) {
+    if (day_of_week == 6) {
+      static constexpr const char *const kEveFri[] = {
+          "Good evening", "Time to unwind", "Happy Friday", "Weekend is here", "Relax tonight"};
+      return pick(kEveFri, sizeof(kEveFri) / sizeof(kEveFri[0]));
+    }
+    static constexpr const char *const kEve[] = {
+        "Good evening", "Time to unwind", "Hope today was good", "Relax tonight"};
+    return pick(kEve, sizeof(kEve) / sizeof(kEve[0]));
+  }
+  static constexpr const char *const kNight[] = {
+      "Up late tonight?", "Rest easy tonight", "Sleep well", "Quiet hours"};
+  return pick(kNight, sizeof(kNight) / sizeof(kNight[0]));
+}
 
 int &home_activity_overlay_page() { static int pg = 0; return pg; }
 int &snoozed_alarm_slot() noexcept { return runtime_state().alarms.snoozed_alarm_slot; }
 uint32_t &wake_greeting_start_ms() { static uint32_t ts = 0; return ts; }
 bool &wake_greeting_latched() { static bool latched = false; return latched; }
 const char *&wake_greeting_latched_text() { static const char *txt = nullptr; return txt; }
+uint32_t &wake_greeting_seq() noexcept { static uint32_t seq = 0U; return seq; }
 
 void dismiss_wake_greeting() {
   wake_greeting_latched() = false;
@@ -1219,8 +1315,10 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       wake_greeting_start_ms() = (now_ms == 0U) ? 1U : now_ms;
       const std::string greet_cond = weather_ready ? cond : std::string{};
       const float greet_temp_f = weather_ready ? weather_temp_to_fahrenheit(ws.temperature, ws.temp_unit) : NAN;
+      const uint32_t seq = ++wake_greeting_seq();
       wake_greeting_latched_text() =
-          resolve_wake_greeting(ctx.now.hour, ctx.now.minute, ctx.now.day_of_year, greet_cond, greet_temp_f);
+          resolve_wake_greeting(ctx.now.hour, ctx.now.minute, ctx.now.day_of_year,
+                                static_cast<int>(ctx.now.day_of_week), greet_cond, greet_temp_f, seq);
     } else if (now_ms >= 15000U) {
       // Non-RTC cold-boot grace expired without valid time; avoid firing a late greeting.
       rs.nav.wake_greeting_pending = false;
@@ -1384,12 +1482,20 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (raw_greet == nullptr) {
       const std::string greet_cond = weather_ready ? cond : std::string{};
       const float greet_temp_f = weather_ready ? weather_temp_to_fahrenheit(ws.temperature, ws.temp_unit) : NAN;
-      raw_greet = resolve_wake_greeting(ctx.now.hour, ctx.now.minute, ctx.now.day_of_year, greet_cond, greet_temp_f);
+      const int dow = ctx.now.is_valid() ? static_cast<int>(ctx.now.day_of_week) : -1;
+      raw_greet = resolve_wake_greeting(ctx.now.hour, ctx.now.minute, ctx.now.day_of_year, dow,
+                                        greet_cond, greet_temp_f, wake_greeting_seq());
       wake_greeting_latched_text() = raw_greet;
     }
-    const std::string fit_greet = fit_text_to_width_font(
-        std::string(raw_greet), std::min(dp_px(340), safe_span(act_card_cy)), ctx.font_date);
     const int greet_y = act_card_cy - 2;
+    const int max_greet_w = std::min(ly.max_content_w(480), safe_span(greet_y, dp_px(16)));
+    UiFontView greet_font = ctx.font_date;
+    if (greet_font != nullptr && ctx.font_small != nullptr) {
+      int tw = 0, xo = 0, bl = 0, th = 0;
+      greet_font->measure(raw_greet, &tw, &xo, &bl, &th);
+      if (tw > max_greet_w) greet_font = ctx.font_small;
+    }
+    const std::string fit_greet = fit_text_to_width_font(std::string(raw_greet), max_greet_w, greet_font);
     float alpha = 1.0f;
     if (greet_el > kWakeGreetingHoldMs) {
       const float u = std::clamp(
@@ -1399,8 +1505,8 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int alpha_q8 = std::clamp(static_cast<int>(std::lround(alpha * 256.0f)), 0, 256);
     if (alpha_q8 > 0) {
       const int shadow_q8 = (alpha_q8 * 192) >> 8;
-      if (shadow_q8 > 8) fast_print_alpha(it, cx + 1, greet_y + 1, ctx.font_date, kChromeShadow, UiTextAlign::CENTER, fit_greet.c_str(), shadow_q8);
-      fast_print_alpha(it, cx, greet_y, ctx.font_date, ctx.col_white, UiTextAlign::CENTER, fit_greet.c_str(), alpha_q8);
+      if (shadow_q8 > 8) fast_print_alpha(it, cx + 1, greet_y + 1, greet_font, kChromeShadow, UiTextAlign::CENTER, fit_greet.c_str(), shadow_q8);
+      fast_print_alpha(it, cx, greet_y, greet_font, ctx.col_white, UiTextAlign::CENTER, fit_greet.c_str(), alpha_q8);
     }
   }
 

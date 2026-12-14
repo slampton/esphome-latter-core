@@ -429,6 +429,9 @@ bool &wake_greeting_latched();
 bool is_wake_greeting_visible(uint32_t now_ms, bool enabled);
 bool is_wake_greeting_fading(uint32_t now_ms, bool enabled);
 void dismiss_wake_greeting();
+const char *resolve_wake_greeting(int hour, int minute, int day_of_year, int day_of_week,
+                                  std::string_view cond, float temp_f,
+                                  uint32_t wake_seq = 0U) noexcept;
 bool is_doorbell_or_intercom_active();
 bool is_home_activity_carousel_animating(uint32_t now_ms);
 bool is_home_activity_fading_out(uint32_t now_ms);
