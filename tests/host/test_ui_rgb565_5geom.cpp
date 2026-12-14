@@ -3417,7 +3417,7 @@ void test_tiered_psram_evictor_and_lunar_disc_shading() {
   const uint64_t wane_right = avg_half_lum(cx + 4, cx + moon_r / 2);
   LATTER_CHECK(wane_left > wane_right * 2ULL && wane_right >= 4ULL);
 
-  // New Moon renders full "New Moon" phase label with font_date (never numeric-only font_chrono_time).
+  // New Moon renders full "New Moon" phase label with font_btn_bold (never numeric-only font_chrono_time).
   {
     const UiFontView saved_chrono = fix.ctx.font_chrono_time;
     fix.ctx.font_chrono_time = nullptr;
@@ -3425,7 +3425,7 @@ void test_tiered_psram_evictor_and_lunar_disc_shading() {
     fix.ctx.font_chrono_time = saved_chrono;
     const ContentBand mb = layout().content_band(true);
     const int nm_tele_y = mb.bot - std::max(dp_px(10), (kAutoFonts.small + 1) / 2);
-    const int nm_phase_y = nm_tele_y - std::max(dp_px(26), (kAutoFonts.date + kAutoFonts.small) / 2 + dp_px(6));
+    const int nm_phase_y = nm_tele_y - std::max(dp_px(26), (kAutoFonts.btn_bold + kAutoFonts.small) / 2 + dp_px(6));
     int phase_px = 0;
     const int py0 = std::max(0, nm_phase_y - 6);
     const int py1 = std::min(SCREEN_H - 1, nm_phase_y + 6);
@@ -5443,7 +5443,7 @@ void test_d128_weather_polish_9geom() {
   render_subpage(3);
   LATTER_CHECK(count_band_nz(cyg.band_top, cyg.band_bot) > 200U);
 
-  // 5. Concise Sun & Moon telemetry source checks.
+  // 5. Concise Sun & Moon telemetry source checks + D-129 lunar LUT & font invariants.
   const std::string weather_src = read_repo_file("../../components/latter_ui/page_weather.cpp");
   LATTER_CHECK(weather_src.find("Daylight %s") != std::string::npos);
   LATTER_CHECK(weather_src.find("Sunset in") == std::string::npos);
@@ -5451,6 +5451,24 @@ void test_d128_weather_polish_9geom() {
   LATTER_CHECK(weather_src.find("%s in %s") == std::string::npos);
   LATTER_CHECK(weather_src.find("Day %.1f") == std::string::npos);
   LATTER_CHECK(weather_src.find("%d%% Lit •") == std::string::npos);
+  LATTER_CHECK(weather_src.find("kAutoFonts.btn_bold") != std::string::npos);
+
+  LATTER_CHECK(kLunarAlbedo256[0][0] >= 80U && kLunarAlbedo256[0][255] >= 80U &&
+               kLunarAlbedo256[255][0] >= 80U && kLunarAlbedo256[255][255] >= 80U);
+  uint8_t lut_min = 255U, lut_max = 0U;
+  for (int y = 48; y < 208; ++y) {
+    for (int x = 48; x < 208; ++x) {
+      const uint8_t v = kLunarAlbedo256[y][x];
+      if (v < lut_min) lut_min = v;
+      if (v > lut_max) lut_max = v;
+    }
+  }
+  LATTER_CHECK(lut_min >= 80U && lut_max <= 250U && (static_cast<int>(lut_max) - static_cast<int>(lut_min)) >= 120);
+  for (const auto &p : kAllNinePanels) {
+    const auto af = compute_auto_font_sizes(
+        UiDisplaySpec{p.w, p.h, p.ppi, p.round, p.corner_r, p.view_scale_pct, p.stationary});
+    LATTER_CHECK(af.home_weather > af.date && af.home_weather <= af.ambient_date);
+  }
 
   reset_runtime_state();
 }

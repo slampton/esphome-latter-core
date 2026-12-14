@@ -178,7 +178,7 @@ inline constexpr SizeClass current_size_class() noexcept {
 }
 
 // ==============================================================================
-// Auto-Derived 9-Font Typography Ramp (mirrored 1:1 in latter_core/__init__.py)
+// Auto-Derived 10-Font Typography Ramp (mirrored 1:1 in latter_core/__init__.py)
 // ==============================================================================
 struct AutoFontSizes {
   int micro{18};
@@ -190,6 +190,7 @@ struct AutoFontSizes {
   int time{76};
   int ambient_date{41};
   int ambient_time{111};
+  int home_weather{33};
 };
 
 inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec) noexcept {
@@ -257,7 +258,13 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   const int amb_d_cap = (amb_d_w < amb_d_h) ? amb_d_w : amb_d_h;
   const int ambient_date = std::max(date + 4, (amb_d_rel < amb_d_cap) ? amb_d_rel : amb_d_cap);
 
-  return AutoFontSizes{micro, small, btn_bold, date, chrono, chrono, time_px, ambient_date, ambient_time};
+  // Dedicated Home hero weather readout (~1.18x font_date, capped for long conditions & below ambient_date, D-129).
+  const int raw_home_w = (date * 118 + 50) / 100;
+  const int cap_home_w = (eff_w * 96) / 1000;
+  const int hw_cap = (cap_home_w < ambient_date) ? cap_home_w : ambient_date;
+  const int home_weather = std::max(date + 2, (raw_home_w < hw_cap) ? raw_home_w : hw_cap);
+
+  return AutoFontSizes{micro, small, btn_bold, date, chrono, chrono, time_px, ambient_date, ambient_time, home_weather};
 }
 
 inline constexpr AutoFontSizes kAutoFonts = compute_auto_font_sizes(current_display_spec());

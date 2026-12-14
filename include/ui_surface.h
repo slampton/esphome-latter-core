@@ -200,7 +200,7 @@ struct UiFontView {
       uint8_t bitmaps[96][64]{};
       bool built{false};
     };
-    static HostGlyphSlot s_slots[8]{};
+    static HostGlyphSlot s_slots[16]{};
     const int clamped_h = std::clamp(px_height, 10, 84);
     HostGlyphSlot *slot = &s_slots[0];
     for (auto &cand : s_slots) {

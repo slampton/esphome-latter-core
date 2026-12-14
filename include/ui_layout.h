@@ -47,7 +47,7 @@ struct UiLayout {
       LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT,
       LATTER_IS_STATIONARY != 0, LATTER_HAS_BATTERY != 0);
   HomeActivityMetrics home_act = compute_home_activity_metrics(
-      spec, base.home_weather_y, base.dock_y - base.dock_r, kAutoFonts.small, kAutoFonts.date);
+      spec, base.home_weather_y, base.dock_y - base.dock_r, kAutoFonts.small, kAutoFonts.home_weather);
 
   static constexpr int mm_to_px(float mm, int ppi = LATTER_PANEL_PPI) {
     return mm_to_px_for(mm, ppi);

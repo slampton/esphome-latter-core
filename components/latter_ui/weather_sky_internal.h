@@ -4,6 +4,8 @@
 
 namespace latter_ui {
 
+extern const uint8_t kLunarAlbedo256[256][256];
+
 void render_lunar_halo(Rgb565Surface &it, int moon_cx, int moon_cy, int moon_r, bool is_fog_mist,
                        double moon_cycle = 0.5);
 void render_lunar_disc(Rgb565Surface &it, int moon_cx, int moon_cy, int moon_r, double cycle);

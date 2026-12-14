@@ -60,6 +60,12 @@ font:
     bpp: 2
     glyphs:
       - ' ,0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz—'
+  - file: "gfonts://Roboto"
+    id: font_home_weather
+    size: 1
+    bpp: 2
+    glyphs:
+      - ' !&-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz°•—…'
 
 color:
   - id: theme_primary
@@ -88,6 +94,7 @@ display:
       ctx.font_games_title = id(font_games_title);
       ctx.font_ambient_time = id(font_ambient_time);
       ctx.font_ambient_date = id(font_ambient_date);
+      ctx.font_home_weather = id(font_home_weather);
       {
         const uint16_t *la_px = nullptr;
         int la_w = 0, la_h = 0;

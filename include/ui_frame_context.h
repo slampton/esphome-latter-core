@@ -232,6 +232,7 @@ struct UiFrameContext {
   UiFontView font_games_title{};
   UiFontView font_ambient_time{};
   UiFontView font_ambient_date{};
+  UiFontView font_home_weather{};
 
   // Decoded RGB565 image views
   ArtImageView album_art{};

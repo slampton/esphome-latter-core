@@ -220,7 +220,7 @@ def compute_auto_font_sizes(
     is_stationary: bool = False,
     is_round: bool = False,
 ) -> dict[str, int]:
-    """Deterministic integer 7-font ramp mirroring include/ui_scale.h compute_auto_font_sizes()."""
+    """Deterministic integer 10-font ramp mirroring include/ui_scale.h compute_auto_font_sizes()."""
     eff_w = width if width > 120 else 466
     eff_h = height if height > 120 else 466
     eff_ppi = ppi if ppi > 50 else 266
@@ -264,6 +264,9 @@ def compute_auto_font_sizes(
     ambient_time = max(time_px + 10, min((eff_w * amb_t_w_pm) // 1000, (eff_h * 275) // 1000))
     amb_d_t_pm = 310 if glanceable else 370
     ambient_date = max(date + 4, min((ambient_time * amb_d_t_pm) // 1000, (eff_w * 105) // 1000, (eff_h * 100) // 1000))
+    raw_home_w = (date * 118 + 50) // 100
+    cap_home_w = (eff_w * 96) // 1000
+    home_weather = max(date + 2, min(raw_home_w, cap_home_w, ambient_date))
     return {
         "font_time": time_px,
         "font_chrono_time": chrono,
@@ -274,6 +277,7 @@ def compute_auto_font_sizes(
         "font_games_title": chrono,
         "font_ambient_time": ambient_time,
         "font_ambient_date": ambient_date,
+        "font_home_weather": home_weather,
     }
 
 

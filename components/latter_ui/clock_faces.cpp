@@ -1625,22 +1625,23 @@ LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFram
   draw_clock_tabular_digits(it, cx - lw_span / 2, time_cy, time_font, ctx.col_white,
                             dig_buf, lw_dw, lw_cw, /*shadow=*/true, /*double_shadow=*/has_bd);
 
-  // Weather readout below time (unified Home Day gold / Night Ice Blue D-107 / D-093)
+  // Weather readout below time (unified Home Day gold / Night Ice Blue D-107 / D-093 / D-129)
   int next_y = time_cy + (time_h / 2) + dp_px(26);
   if (weather_ready) {
+    const UiFontView wx_font = (ctx.font_home_weather != nullptr) ? ctx.font_home_weather : ctx.font_date;
     char w_buf[48];
     const int temp_i = !std::isnan(ws.temperature) ? static_cast<int>(std::lround(ws.temperature)) : 72;
     std::snprintf(w_buf, sizeof(w_buf), "%d°  •  %s", temp_i, cond_title.c_str());
     const UiColor fg_wx = is_night ? kChromeNightBlue : kChromeDayGold;
     if (is_night) {
-      ui::glow_print(it, cx, next_y, ctx.font_date, fg_wx,
+      ui::glow_print(it, cx, next_y, wx_font, fg_wx,
                      kChromeNightGlow, 48, UiTextAlign::CENTER, w_buf,
                      /*backdrop_shadow=*/has_bd);
     } else {
-      ui::shadow_print(it, cx, next_y, ctx.font_date, fg_wx,
+      ui::shadow_print(it, cx, next_y, wx_font, fg_wx,
                        UiTextAlign::CENTER, w_buf, /*double_shadow=*/has_bd);
     }
-    next_y += dp_px(30);
+    next_y += std::max(dp_px(32), kAutoFonts.home_weather / 2 + dp_px(18));
   }
 
   // Optional subtle armed-alarm pill

@@ -1395,16 +1395,17 @@ void test_clean_sheet_scaling_9geom() {
     int f_time;
     int f_amb_date;
     int f_amb_time;
+    int f_home_w;
     int dock_r;
     int act_rows;
     SizeClass size_class;
   };
   static constexpr ExpectedPanel kExpected[5] = {
-      {0,  900, 13, 19, 22, 27, 34,  80, 31,  92, 25, 2, SizeClass::Compact},  // Remote 320x480
-      {1, 1184, 21, 25, 29, 32, 44,  78, 43, 118, 30, 1, SizeClass::Compact},  // Wrist 410x502
-      {2, 1000, 18, 21, 25, 28, 38,  76, 41, 111, 29, 1, SizeClass::Regular},  // Pocket 466x466R
-      {3, 1177, 21, 25, 29, 33, 45,  89, 48, 132, 35, 1, SizeClass::Regular},  // Mobile 480x480
-      {4, 1385, 19, 29, 35, 43, 53, 135, 61, 198, 46, 2, SizeClass::Regular},  // Desk 720x720
+      {0,  900, 13, 19, 22, 27, 34,  80, 31,  92, 30, 25, 2, SizeClass::Compact},  // 320x480
+      {1, 1184, 21, 25, 29, 32, 44,  78, 43, 118, 38, 30, 1, SizeClass::Compact},  // 410x502
+      {2, 1000, 18, 21, 25, 28, 38,  76, 41, 111, 33, 29, 1, SizeClass::Regular},  // 466x466R
+      {3, 1177, 21, 25, 29, 33, 45,  89, 48, 132, 39, 35, 1, SizeClass::Regular},  // 480x480
+      {4, 1385, 19, 29, 35, 43, 53, 135, 61, 198, 51, 46, 2, SizeClass::Regular},  // 720x720
   };
   for (const auto &e : kExpected) {
     const auto &p = kAllNinePanels[e.idx];
@@ -1413,11 +1414,11 @@ void test_clean_sheet_scaling_9geom() {
     const auto af = compute_auto_font_sizes(spec);
     const auto dm = compute_dock_metrics(spec);
     const auto ly = compute_panel_layout(p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
-    const auto act = compute_home_activity_metrics(spec, ly.home_weather_y, ly.dock_y - ly.dock_r, af.small, af.date);
+    const auto act = compute_home_activity_metrics(spec, ly.home_weather_y, ly.dock_y - ly.dock_r, af.small, af.home_weather);
     LATTER_CHECK(s == e.s_ui);
     LATTER_CHECK(af.micro == e.f_micro && af.small == e.f_small && af.btn_bold == e.f_btn);
     LATTER_CHECK(af.date == e.f_date && af.chrono == e.f_chrono && af.games == e.f_chrono && af.time == e.f_time);
-    LATTER_CHECK(af.ambient_date == e.f_amb_date && af.ambient_time == e.f_amb_time);
+    LATTER_CHECK(af.ambient_date == e.f_amb_date && af.ambient_time == e.f_amb_time && af.home_weather == e.f_home_w);
     // Ambient Clock full-canvas typography clears curved bezels (including +-3 px micro-orbit drift).
     {
       const int amb_t_hh = (af.ambient_time * 37) / 100;
@@ -1534,11 +1535,12 @@ void test_clean_sheet_scaling_9geom() {
     const auto af = compute_auto_font_sizes(spec);
     const auto dm = compute_dock_metrics(spec);
     const auto ly = compute_panel_layout(p.w, p.h, p.round, p.wearable, p.ppi, p.corner_r, p.view_scale_pct, p.stationary);
-    const auto act = compute_home_activity_metrics(spec, ly.home_weather_y, ly.dock_y - ly.dock_r, af.small, af.date);
+    const auto act = compute_home_activity_metrics(spec, ly.home_weather_y, ly.dock_y - ly.dock_r, af.small, af.home_weather);
     LATTER_CHECK(af.small * 25.4 / p.ppi >= 1.95);
     LATTER_CHECK(af.micro * 25.4 / p.ppi >= 1.64);
     LATTER_CHECK(af.micro < af.small && af.small < af.btn_bold &&
-                 af.btn_bold < af.date && af.date < af.chrono &&
+                 af.btn_bold < af.date && af.date < af.home_weather &&
+                 af.home_weather <= af.ambient_date && af.date < af.chrono &&
                  af.chrono == af.games && af.chrono < af.time &&
                  af.time < af.ambient_time && af.date < af.ambient_date &&
                  af.ambient_date < af.ambient_time);
@@ -1557,7 +1559,8 @@ void test_clean_sheet_scaling_9geom() {
     LATTER_CHECK(circle_box_clearance_px(ly.celestial_x, ly.celestial_y, ly.celestial_r,
                                          ly.cx - est_date_hw, ly.home_date_y - date_cap_hh,
                                          ly.cx + est_date_hw, ly.home_date_y + date_desc_h) >= 8);
-    const int weather_bot = ly.home_weather_y + date_desc_h + dp_px_for(10, ly.scale_milli);
+    const int home_w_desc_h = (af.home_weather * 52) / 100;
+    const int weather_bot = ly.home_weather_y + home_w_desc_h + dp_px_for(10, ly.scale_milli);
     const int dock_top = ly.dock_y - ly.dock_r;
     LATTER_CHECK((dock_top - act.dock_gap - weather_bot) >= ((act.max_rows >= 2) ? act.row2_h : act.row1_h));
     if (idx == 5) {

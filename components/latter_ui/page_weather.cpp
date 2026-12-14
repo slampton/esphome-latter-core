@@ -339,8 +339,8 @@ LATTER_NOINLINE void render_weather_moon_subpage(Rgb565Surface &it, const UiFram
 
   const ContentBand band = ly.content_band(/*has_mode_bar=*/true);
   const int tele_y = band.bot - std::max(dp_px(10), (kAutoFonts.small + 1) / 2);
-  const int phase_y = tele_y - std::max(dp_px(26), (kAutoFonts.date + kAutoFonts.small) / 2 + dp_px(6));
-  const int text_gap = std::max(dp_px(16), (kAutoFonts.date / 2) + dp_px(10));
+  const int phase_y = tele_y - std::max(dp_px(26), (kAutoFonts.btn_bold + kAutoFonts.small) / 2 + dp_px(6));
+  const int text_gap = std::max(dp_px(16), (kAutoFonts.btn_bold / 2) + dp_px(10));
   const int disc_top = band.top + dp_px(8);
   const int disc_span = std::max(64, (phase_y - text_gap) - disc_top);
   const int moon_cy = disc_top + disc_span / 2;
@@ -366,9 +366,10 @@ LATTER_NOINLINE void render_weather_moon_subpage(Rgb565Surface &it, const UiFram
   }
 
   const bool has_bd_shadow = backdrop_active();
-  // Always use font_date (full Latin-1 glyph set); font_chrono_time is numeric-only and drops letters in "New Moon".
-  const std::string fit_phase = fit_text_to_width_font(mp_label, ly.safe_span(phase_y, dp_px(16)), ctx.font_date);
-  ui::glow_print(it, cx, phase_y, ctx.font_date, kChromeNightBlue,
+  // Always use font_btn_bold (full Latin-1 glyph set; D-129 step down from font_date);
+  // font_chrono_time is numeric-only and drops letters in "New Moon".
+  const std::string fit_phase = fit_text_to_width_font(mp_label, ly.safe_span(phase_y, dp_px(16)), ctx.font_btn_bold);
+  ui::glow_print(it, cx, phase_y, ctx.font_btn_bold, kChromeNightBlue,
                  kChromeNightGlow, 48, UiTextAlign::CENTER, fit_phase.c_str(),
                  /*backdrop_shadow=*/has_bd_shadow);
 

@@ -39,6 +39,7 @@ FONT_SUB_MAP: Final[tuple[tuple[str, str], ...]] = (
     ("font_games_size", "font_games_title"),
     ("font_ambient_time_size", "font_ambient_time"),
     ("font_ambient_date_size", "font_ambient_date"),
+    ("font_home_weather_size", "font_home_weather"),
 )
 
 LOW_LEVEL_GFX_FILES: Final[frozenset[str]] = frozenset(
@@ -513,6 +514,9 @@ def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None
         "amb_d_w_pm": r"amb_d_w\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
         "amb_d_h_pm": r"amb_d_h\s*=\s*\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000;",
         "amb_d_step": r"ambient_date\s*=\s*std::max\(date\s*\+\s*(\d+),",
+        "home_w_pct": r"raw_home_w\s*=\s*\(date\s*\*\s*(\d+)\s*\+\s*50\)\s*/\s*100;",
+        "home_w_cap_pm": r"cap_home_w\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
+        "home_w_step": r"home_weather\s*=\s*std::max\(date\s*\+\s*(\d+),",
     }
     out: dict[str, int] = {}
     for key, pat in pats.items():
@@ -569,6 +573,10 @@ def _eval_cpp_auto_font_sizes(
         date + c["amb_d_step"],
         min((ambient_time * amb_d_t_pm) // 1000, (eff_w * c["amb_d_w_pm"]) // 1000, (eff_h * c["amb_d_h_pm"]) // 1000),
     )
+    home_weather = max(
+        date + c["home_w_step"],
+        min((date * c["home_w_pct"] + 50) // 100, (eff_w * c["home_w_cap_pm"]) // 1000, ambient_date),
+    )
     return {
         "font_time": time_px,
         "font_chrono_time": chrono,
@@ -579,6 +587,7 @@ def _eval_cpp_auto_font_sizes(
         "font_games_title": chrono,
         "font_ambient_time": ambient_time,
         "font_ambient_date": ambient_date,
+        "font_home_weather": home_weather,
     }
 
 

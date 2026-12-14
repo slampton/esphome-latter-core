@@ -386,6 +386,7 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
   const int time_cap_hh = (fonts.time * 37) / 100;   // visible digit half cap-height (~0.37x font_time)
   const int date_cap_hh = (fonts.date * 38) / 100;   // visible date cap half-height
   const int date_desc_h = (fonts.date * 52) / 100;   // bottom including descenders (p, y, g)
+  const int home_w_cap_hh = (fonts.home_weather * 38) / 100;
 
   if (is_round) {
     L.home_date_y = std::max(36, (h * 106) / 1000);
@@ -394,7 +395,7 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
     const int gap_dt = (h >= 420) ? dp_px_for(30, s) : dp_px_for(22, s);
     const int gap_tw = (h >= 420) ? dp_px_for(30, s) : dp_px_for(20, s);
     L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + gap_dt;
-    L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + gap_tw;
+    L.home_weather_y = L.home_clock_y + time_cap_hh + home_w_cap_hh + gap_tw;
     L.battery_cx = L.cx;
     L.battery_right_x = 0;
     L.battery_y = std::min(h - std::max(20, dp_px_for(24, s)),
@@ -427,7 +428,7 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
                         ? std::max(base_date_y, batt_bot + dp_px_for(14, s) + date_cap_hh)
                         : base_date_y;
     L.home_clock_y = L.home_date_y + date_desc_h + time_cap_hh + hero_gap;
-    L.home_weather_y = L.home_clock_y + time_cap_hh + date_cap_hh + hero_gap;
+    L.home_weather_y = L.home_clock_y + time_cap_hh + home_w_cap_hh + hero_gap;
   }
 
   // Exact 2D bezel + Date + 4-digit Time clearance solver for the upper-left celestial orb.
