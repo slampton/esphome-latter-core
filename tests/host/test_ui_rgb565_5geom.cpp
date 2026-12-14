@@ -656,8 +656,13 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   rs.music.hud_active = false;
   render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC lyrics ambient");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) == nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ART_TAP) == nullptr);
   rs.music.hud_active = true;
+  render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC lyrics hud");
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) == nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRIC_LINE_BASE) == nullptr);
   rs.music.view = MusicView::SPEAKERS;
   rs.music.drilldown = MusicDrilldown::SPEAKER_ACTIONS;
   rs.music.target_speaker_id = "media_player.office";
@@ -3021,7 +3026,6 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
       frame_base_begin();
       frame_hits().clear();
       render_music_page(fix.surf, fix.ctx);
-      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) != nullptr);
       int prev_y1 = -1;
       int lyric_cnt = 0;
       for (uint8_t i = 0; i < frame_hits().count; ++i) {
@@ -3036,7 +3040,15 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
           ++lyric_cnt;
         }
       }
-      LATTER_CHECK(lyric_cnt >= 2);
+      if (!hud_on) {
+        LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) != nullptr);
+        LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) == nullptr);
+        LATTER_CHECK(lyric_cnt >= 2);
+      } else {
+        LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) == nullptr);
+        LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) != nullptr);
+        LATTER_CHECK(lyric_cnt == 0);
+      }
     }
   }
 }

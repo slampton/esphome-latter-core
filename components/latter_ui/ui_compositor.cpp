@@ -1994,6 +1994,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
   if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating && !va_visible &&
       rs.nav.gui_page == PageId::MUSIC) {
     if (rs.music.hud_active &&
+        !touch_gesture().active &&
         touch_gesture().start_page == PageId::MUSIC &&
         touch_gesture().last_touch_ms <= now_ms &&
         touch_gesture().last_touch_ms > rs.music.hud_timer) {

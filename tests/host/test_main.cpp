@@ -81,10 +81,10 @@ void test_music_app_v3_d059() {
     }
 
     {
+      // Lyrics HUD-open state (D-126): transport + mode bar only (ambient menu orb hidden)
       FrameHitTable ht{};
       const auto lg = compute_music_lyrics_transport_geom(p.w, p.h, p.round, p.wearable, p.ppi);
       register_music_lyrics_transport_hits(ht, lg);
-      register_music_lyrics_menu_btn_hit(ht, lg);
       for (int i = 0; i < np.mode_slot_count; ++i) {
         ht.add_circle(np.mode_slot_xs[i], np.mode_bar_cy, np.mode_bar_r,
                       static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + i),
@@ -101,13 +101,11 @@ void test_music_app_v3_d059() {
       LATTER_CHECK(lg.play_hit_r == np.play_hit_r);
       LATTER_CHECK(lg.side_hit_r == np.side_hit_r);
       for (uint16_t wid : {WidgetId::MUSIC_PREV_BTN, WidgetId::MUSIC_PLAY_PAUSE,
-                           WidgetId::MUSIC_NEXT_BTN, WidgetId::MUSIC_LYRICS_HUD_BTN}) {
+                           WidgetId::MUSIC_NEXT_BTN}) {
         const HitRegion *r = ht.find_by_id(wid);
         LATTER_CHECK(r != nullptr && pad_w(r) >= min_hit && pad_h(r) >= min_hit);
         LATTER_CHECK(is_inside_bezel_for(r->cx(), r->cy(), p.w, p.h, p.round, p.wearable, 1, ly.corner_r));
-        if (wid != WidgetId::MUSIC_LYRICS_HUD_BTN) {
-          LATTER_CHECK((r->y1 + static_cast<int>(r->hit_pad)) < (np.mode_bar_cy - np.mode_bar_r - np.mode_bar_pad));
-        }
+        LATTER_CHECK((r->y1 + static_cast<int>(r->hit_pad)) < (np.mode_bar_cy - np.mode_bar_r - np.mode_bar_pad));
       }
       LATTER_CHECK((lg.prev_cx + lg.side_hit_r) < (lg.play_cx - lg.play_hit_r));
       LATTER_CHECK((lg.play_cx + lg.play_hit_r) < (lg.next_cx - lg.side_hit_r));
@@ -116,6 +114,31 @@ void test_music_app_v3_d059() {
       LATTER_CHECK(anchor_y <= lg.vp_bot - 28);
       if (p.w > 520) {
         LATTER_CHECK((lg.next_cx + lg.side_r) - (lg.prev_cx - lg.side_r) <= dp_px_for(460, ly.scale_milli));
+      }
+
+      // Lyrics ambient state (D-126): bottom-right circular menu orb with generous touch halo
+      FrameHitTable ht_amb{};
+      register_music_lyrics_menu_btn_hit(ht_amb, lg);
+      const HitRegion *mb = ht_amb.find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN);
+      LATTER_CHECK(mb != nullptr && pad_w(mb) >= min_hit && pad_h(mb) >= min_hit);
+      LATTER_CHECK(lg.menu_hit_r > lg.menu_vis_r);
+      LATTER_CHECK(lg.menu_cx > p.w / 2 && lg.menu_cy > p.h / 2);
+      LATTER_CHECK(lg.menu_cy > np.transport_cy);
+      const int diag = (lg.menu_vis_r * 707) / 1000;
+      const int rim_pts[9][2] = {
+          {lg.menu_cx, lg.menu_cy},
+          {lg.menu_cx - lg.menu_vis_r, lg.menu_cy},
+          {lg.menu_cx + lg.menu_vis_r, lg.menu_cy},
+          {lg.menu_cx, lg.menu_cy - lg.menu_vis_r},
+          {lg.menu_cx, lg.menu_cy + lg.menu_vis_r},
+          {lg.menu_cx - diag, lg.menu_cy - diag},
+          {lg.menu_cx + diag, lg.menu_cy - diag},
+          {lg.menu_cx - diag, lg.menu_cy + diag},
+          {lg.menu_cx + diag, lg.menu_cy + diag},
+      };
+      for (int k = 0; k < 9; ++k) {
+        LATTER_CHECK(is_inside_bezel_for(
+            rim_pts[k][0], rim_pts[k][1], p.w, p.h, p.round, p.wearable, 4, ly.corner_r));
       }
     }
 

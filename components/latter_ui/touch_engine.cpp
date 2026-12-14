@@ -2131,13 +2131,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
 
   const bool is_lyrics_scroll =
       (rs.music.view == MusicView::LYRICS && rs.music.drilldown == MusicDrilldown::NONE &&
-       (!rs.music.hud_active
-            ? (gest.start_y < ly.home_zone_y())
-            : (gest.start_y < compute_music_lyrics_transport_geom(
-                                  SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                  LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-                                  LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0)
-                                  .vp_bot)));
+       !rs.music.hud_active && gest.start_y < ly.home_zone_y());
   const bool is_info_scroll =
       (rs.music.view == MusicView::TRACK && rs.music.drilldown == MusicDrilldown::TRACK_INFO &&
        gest.start_y < ly.chin_guard_y());

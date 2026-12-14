@@ -354,15 +354,14 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
                                  tg.transport_cy, tg.side_r, tg.play_r);
       register_music_lyrics_transport_hits(frame_hits(), tg);
       if (draw_mode_bar) render_music_stadium_mode_bar(it, ctx);
+    } else {
+      render_glass_circle(it, tg.menu_cx, tg.menu_cy, tg.menu_vis_r,
+                          ui::chrome_card_bg_off(), ui::chrome_card_brd_off(),
+                          GlassVariant::Clear, ctx.col_white);
+      const int menu_ic_sz = std::max(18, (tg.menu_vis_r * 11) / 10);
+      render_mdi_icon(it, "mdi:menu", tg.menu_cx, tg.menu_cy, menu_ic_sz, ctx.col_white, true);
+      register_music_lyrics_menu_btn_hit(frame_hits(), tg);
     }
-    render_glass_circle(it, tg.menu_cx, tg.menu_cy, tg.menu_vis_r,
-                        show_hud ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
-                        show_hud ? ctx.theme_primary : ui::chrome_card_brd_off(),
-                        GlassVariant::Clear, ctx.col_white);
-    const int menu_ic_sz = std::max(16, (tg.menu_vis_r * 11) / 10);
-    render_mdi_icon(it, show_hud ? "mdi:close" : "mdi:menu",
-                    tg.menu_cx, tg.menu_cy, menu_ic_sz, ctx.col_white, true);
-    register_music_lyrics_menu_btn_hit(frame_hits(), tg);
   };
 
   if (cur_key.empty()) {
@@ -533,7 +532,7 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
                               clamped_line.c_str(), alpha_q8);
     }
 
-    if (lyr.synced && lyr.lines[static_cast<size_t>(i)].t_ms >= 0 && hit_slot < kMaxMusicLyricHitSlots) {
+    if (!show_hud && lyr.synced && lyr.lines[static_cast<size_t>(i)].t_ms >= 0 && hit_slot < kMaxMusicLyricHitSlots) {
       const int hy0 = std::max({scr_y0 - 2, last_hit_y1 + 1, sync_hit_bottom});
       const int hy1 = std::min(scr_y1 + 2, vp_bot - 2);
       if (hy1 - hy0 >= 16) {

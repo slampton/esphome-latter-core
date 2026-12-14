@@ -187,6 +187,13 @@ bool TouchGestureEngine::handle_music_back_step_(DeviceRuntimeState &rs, const U
     rt.schedule_disp();
     return true;
   }
+  if (m.view == MusicView::LYRICS && m.drilldown == MusicDrilldown::NONE && m.hud_active) {
+    m.hud_active = false;
+    m.hud_timer = 0U;
+    mark_dirty_full();
+    rt.schedule_disp();
+    return true;
+  }
   if (m.drilldown == MusicDrilldown::SPEAKER_ACTIONS) {
     m.drilldown = MusicDrilldown::NONE;
     m.target_speaker_id.clear();
@@ -776,53 +783,55 @@ bool TouchGestureEngine::handle_tap_music_(
   }
 
   if (m.view == MusicView::LYRICS) {
-    if (wid == WidgetId::MUSIC_LYRICS_HUD_BTN &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      m.hud_active = !m.hud_active;
-      if (m.hud_active) {
+    if (!m.hud_active) {
+      if (wid == WidgetId::MUSIC_LYRICS_HUD_BTN &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        m.hud_active = true;
         m.hud_timer = now_rel;
         hud_just_woken_ms_ = now_rel;
         m.mode_bar_win_start = 0;
         mode_bar_anim().snap(0, -1);
-      } else {
-        m.hud_timer = 0U;
+        mark_dirty_full();
+        rt_.schedule_disp();
+        return true;
       }
-      mark_dirty_full();
-      rt_.schedule_disp();
+      if (wid == WidgetId::MUSIC_LYRIC_SYNC_BTN &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        m.lyrics.manual_override_until_ms = 0U;
+        m.lyrics.target_scroll_px = -1;
+        rt_.schedule_disp();
+        return true;
+      }
+      if (wid >= WidgetId::MUSIC_LYRIC_LINE_BASE &&
+          wid < WidgetId::MUSIC_LYRIC_LINE_BASE + kMaxMusicLyricHitSlots &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int li = static_cast<int>(hit->param);
+        if (li >= 0 && static_cast<size_t>(li) < m.lyrics.lines.size() &&
+            m.lyrics.lines[static_cast<size_t>(li)].t_ms >= 0) {
+          const int32_t t_ms = m.lyrics.lines[static_cast<size_t>(li)].t_ms;
+          const float seek_s = static_cast<float>(t_ms) * 0.001f;
+          m.note_opt_position(ms, seek_s, now_rel);
+          m.lyrics.manual_override_until_ms = 0U;
+          m.lyrics.target_scroll_px = -1;
+          audio_session().set_play_intent(MusicPlayIntent::TrackAdvanceOrSeek, now_rel);
+          latter_core::emit_media_seek(static_cast<int>(t_ms / 1000));
+          rt_.schedule_disp();
+        }
+        return true;
+      }
       return true;
     }
+
     if (wid == WidgetId::MUSIC_LYRIC_SYNC_BTN &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       m.lyrics.manual_override_until_ms = 0U;
       m.lyrics.target_scroll_px = -1;
-      if (m.hud_active) m.hud_timer = now_rel;
+      m.hud_timer = now_rel;
       rt_.schedule_disp();
       return true;
     }
-    if (wid >= WidgetId::MUSIC_LYRIC_LINE_BASE &&
-        wid < WidgetId::MUSIC_LYRIC_LINE_BASE + kMaxMusicLyricHitSlots &&
-        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      const int li = static_cast<int>(hit->param);
-      if (li >= 0 && static_cast<size_t>(li) < m.lyrics.lines.size() &&
-          m.lyrics.lines[static_cast<size_t>(li)].t_ms >= 0) {
-        const int32_t t_ms = m.lyrics.lines[static_cast<size_t>(li)].t_ms;
-        const float seek_s = static_cast<float>(t_ms) * 0.001f;
-        m.note_opt_position(ms, seek_s, now_rel);
-        m.lyrics.manual_override_until_ms = 0U;
-        m.lyrics.target_scroll_px = -1;
-        if (m.hud_active) m.hud_timer = now_rel;
-        audio_session().set_play_intent(MusicPlayIntent::TrackAdvanceOrSeek, now_rel);
-        latter_core::emit_media_seek(static_cast<int>(t_ms / 1000));
-        rt_.schedule_disp();
-      }
-      return true;
-    }
-    if (!m.hud_active) {
-      return true;
-    }
     if (handle_transport_tap()) return true;
-    if (wid == WidgetId::NONE && m.hud_active &&
-        (now_rel - m.hud_timer >= TOUCH_GUARD_DISMISS) &&
+    if ((now_rel - m.hud_timer >= TOUCH_GUARD_DISMISS) &&
         (now_rel - hud_just_woken_ms_ >= TOUCH_GUARD_DISMISS) &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_DISMISS, tkey)) {
       m.hud_active = false;

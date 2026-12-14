@@ -320,11 +320,11 @@ struct MusicLyricsTransportGeom {
   int play_hit_r{36};
   int side_hit_r{36};
   int vp_bot{248};
-  int menu_cx{417};
-  int menu_cy{289};
-  int menu_vis_r{22};
-  int menu_hit_r{37};
-  int menu_hit_pad{15};
+  int menu_cx{367};
+  int menu_cy{367};
+  int menu_vis_r{26};
+  int menu_hit_r{45};
+  int menu_hit_pad{19};
 };
 
 inline constexpr MusicLyricsTransportGeom compute_music_lyrics_transport_geom(
@@ -354,68 +354,41 @@ inline constexpr MusicLyricsTransportGeom compute_music_lyrics_transport_geom(
   g.vp_bot = std::max(ly.hdr_y + dp_px_for(84, s), mode_bar_top - dp_px_for(8, s));
 
   const int min_hit_r = (np.min_hit + 1) / 2;
-  g.menu_vis_r = std::clamp(dp_px_for(22, s), 18, 34);
-  g.menu_hit_r = std::max(g.menu_vis_r, min_hit_r);
+  g.menu_vis_r = std::clamp(dp_px_for(26, s), 20, 40);
+  const int hit_halo = std::max(dp_px_for(16, s), mm_to_px_for(1.8f, ppi));
+  const int generous_hit_r = (mm_to_px_for(8.5f, ppi) + 1) / 2;
+  g.menu_hit_r = std::max({g.menu_vis_r + hit_halo, min_hit_r, generous_hit_r});
   g.menu_hit_pad = std::max(0, g.menu_hit_r - g.menu_vis_r);
 
-  auto chk_circle_bezel = [&](int cx, int cy, int r, int margin) constexpr -> bool {
-    const int rad = std::max(1, r);
-    const int diag = (rad * 707) / 1000;
-    if (!is_inside_bezel_for(cx, cy, w, h, round, wearable, margin + 1, ly.corner_r)) return false;
-    const int pts[8][2] = {
-        {cx - rad, cy}, {cx + rad, cy},
-        {cx, cy - rad}, {cx, cy + rad},
-        {cx - diag, cy - diag}, {cx + diag, cy - diag},
-        {cx - diag, cy + diag}, {cx + diag, cy + diag},
-    };
-    for (int k = 0; k < 8; ++k) {
-      if (!is_inside_bezel_for(pts[k][0], pts[k][1], w, h, round, wearable, margin, ly.corner_r)) {
-        return false;
+  // D-126: Menu orb is ambient-only (hidden when HUD is open), so it never needs to dodge
+  // the mode bar or transport row. Tuck comfortably into the bottom-right corner on every
+  // panel shape, concentric with the round rim or rounded-rect corner arc.
+  const int edge_inset = std::max(12, dp_px_for(18, s));
+  if (round) {
+    const int panel_r = std::min(w, h) / 2;
+    const int r_orbit = std::max(0, panel_r - edge_inset - g.menu_vis_r);
+    const int off = (r_orbit * 707 + 500) / 1000;
+    g.menu_cx = (w / 2) + off;
+    g.menu_cy = (h / 2) + off;
+  } else {
+    int cx = w - edge_inset - g.menu_vis_r;
+    int cy = h - edge_inset - g.menu_vis_r;
+    if (ly.corner_r > 0) {
+      const int arc_cx = w - ly.corner_r;
+      const int arc_cy = h - ly.corner_r;
+      if (cx > arc_cx && cy > arc_cy) {
+        const int d_diag = std::max(0, ly.corner_r - edge_inset - g.menu_vis_r);
+        const int off = (d_diag * 707 + 500) / 1000;
+        cx = arc_cx + off;
+        cy = arc_cy + off;
       }
     }
-    return true;
-  };
-
-  const int margin = std::max(10, dp_px_for(12, s));
-  const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-  const int right_slot_edge = np.mode_slot_xs[vis_cap - 1] + np.mode_bar_r + np.mode_bar_pad;
-
-  bool placed_beside = false;
-  {
-    const int cy_d = ly.app_dock_y;
-    const int span_d = band_safe_span_for(
-        cy_d, 2 * g.menu_vis_r, w, h, round, wearable, margin, ly.corner_r);
-    const int cx_d = (w / 2) + (span_d / 2) - g.menu_vis_r;
-    if ((cx_d - g.menu_hit_r) >= right_slot_edge + std::max(8, dp_px_for(10, s)) &&
-        chk_circle_bezel(cx_d, cy_d, g.menu_vis_r, 4)) {
-      g.menu_cx = cx_d;
-      g.menu_cy = cy_d;
-      placed_beside = true;
-    }
-  }
-  if (!placed_beside) {
-    const int mb_hit_top = std::min(ly.app_dock_y - ly.dock_r - np.mode_bar_pad,
-                                    ly.app_dock_y - ly.dock_r - dp_px_for(12, s));
-    g.menu_cy = mb_hit_top - g.menu_hit_r - std::max(2, dp_px_for(4, s));
-    const int span_a = band_safe_span_for(
-        g.menu_cy, 2 * g.menu_vis_r, w, h, round, wearable, margin, ly.corner_r);
-    g.menu_cx = (w / 2) + (span_a / 2) - g.menu_vis_r;
-    while (g.menu_cx > w / 2 && !chk_circle_bezel(g.menu_cx, g.menu_cy, g.menu_vis_r, 4)) {
-      --g.menu_cx;
-    }
-  }
-
-  const int req_dist = g.menu_hit_r + g.side_hit_r + 6;
-  const int req_dist_sq = req_dist * req_dist;
-  const int min_tr_cy = ly.hdr_y + dp_px_for(34, s) + g.play_hit_r;
-  while (g.transport_cy > min_tr_cy) {
-    const int dx = g.menu_cx - g.next_cx;
-    const int dy = g.menu_cy - g.transport_cy;
-    const bool dist_ok = (dx * dx + dy * dy) >= req_dist_sq;
-    const bool aabb_ok = ((g.menu_cx - g.menu_vis_r) > (g.next_cx + g.side_hit_r + 2)) ||
-                         ((g.menu_cy - g.menu_vis_r) > (g.transport_cy + g.side_hit_r + 2));
-    if (dist_ok && aabb_ok) break;
-    --g.transport_cy;
+    const int min_x = std::min(w / 2 + 1, w - g.menu_vis_r - 1);
+    const int max_x = std::max(min_x, w - g.menu_vis_r - 4);
+    const int min_y = std::min(h / 2 + 1, h - g.menu_vis_r - 1);
+    const int max_y = std::max(min_y, h - g.menu_vis_r - 4);
+    g.menu_cx = std::clamp(cx, min_x, max_x);
+    g.menu_cy = std::clamp(cy, min_y, max_y);
   }
   return g;
 }

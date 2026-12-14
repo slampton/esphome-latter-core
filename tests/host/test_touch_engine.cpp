@@ -443,13 +443,27 @@ void test_live_touch_engine_end_to_end_5geom() {
       render_active_page(fix.surf, fix.ctx);
     };
 
-    // Ambient mode (D-098): no MUSIC_ART_TAP, no transport yet, bottom-right menu circle + direct tap-to-seek lyrics active
+    // Ambient mode (D-126): no MUSIC_ART_TAP, no transport yet, bottom-right menu circle + direct tap-to-seek lyrics active
     render_lyrics_frame(13000U);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ART_TAP) == nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) == nullptr);
     const HitRegion *hud_btn = frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN);
     const HitRegion *lyric_hit = frame_hits().find_by_id(WidgetId::MUSIC_LYRIC_LINE_BASE);
     LATTER_CHECK(hud_btn != nullptr && lyric_hit != nullptr);
+    const auto lg_chk = compute_music_lyrics_transport_geom(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+        LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const int hud_cx = hud_btn->cx();
+    const int hud_cy = hud_btn->cy();
+    std::vector<std::pair<int, int>> ambient_lyric_pts;
+    for (uint8_t i = 0; i < frame_hits().count; ++i) {
+      const auto &hr = frame_hits().regions[i];
+      if (hr.widget_id >= WidgetId::MUSIC_LYRIC_LINE_BASE &&
+          hr.widget_id < WidgetId::MUSIC_LYRIC_LINE_BASE + kMaxMusicLyricHitSlots) {
+        ambient_lyric_pts.emplace_back(hr.cx(), hr.cy());
+      }
+    }
+    LATTER_CHECK(ambient_lyric_pts.size() >= 2U);
 
     // Tapping a synced lyric line while !hud_active seeks directly WITHOUT waking the HUD
     eng.on_touch_down(lyric_hit->cx(), lyric_hit->cy(), 13000U);
@@ -472,28 +486,48 @@ void test_live_touch_engine_end_to_end_5geom() {
     eng.on_touch_up(13055U);
     LATTER_CHECK(!rs.music.hud_active);
 
-    // Tap bottom-right menu circle to open Lyrics HUD -> exposes Prev, Play/Pause, Next & unselected mode bar
-    eng.on_touch_down(hud_btn->cx(), hud_btn->cy(), 13180U);
-    eng.on_touch_up(13200U);
-    LATTER_CHECK(rs.music.hud_active);
-    LATTER_CHECK(mode_bar_anim().target_active == -1);
+    // Vertical drag in ambient lyrics viewport scrolls lyrics cleanly
+    {
+      const int drag_start_y = std::max(layout().top_edge_zone_y() + 12, lg_chk.vp_bot - 20);
+      const int drag_dy = layout().drag_start() + 24;
+      const int pre_scroll = rs.music.lyrics.scroll_px;
+      eng.on_touch_down(SCREEN_CX, drag_start_y, 13080U);
+      eng.on_touch_move(SCREEN_CX, drag_start_y - drag_dy, 13110U);
+      eng.on_touch_up(13130U);
+      LATTER_CHECK(rs.music.lyrics.scroll_px > pre_scroll);
+    }
 
+    // Tap bottom-right menu circle inside its expanded touch halo with a small vertical finger wobble
+    // (> drag_start, < tap_max): must NOT start lyrics scroll and must open HUD cleanly.
+    const int wobble_dy = std::min(layout().tap_max() - 1, layout().drag_start() + 2);
+    {
+      const int halo_x = hud_cx - (lg_chk.menu_vis_r + 3);
+      const int halo_y = hud_cy;
+      const HitRegion *halo_hit = frame_hits().hit_test(halo_x, halo_y, kHitTap);
+      LATTER_CHECK(halo_hit != nullptr && halo_hit->widget_id == WidgetId::MUSIC_LYRICS_HUD_BTN);
+      const int scroll_before_open = rs.music.lyrics.scroll_px;
+      eng.on_touch_down(halo_x, halo_y, 13180U);
+      eng.on_touch_move(halo_x, halo_y + wobble_dy, 13195U);
+      eng.on_touch_up(13210U);
+      LATTER_CHECK(rs.music.hud_active);
+      LATTER_CHECK(rs.music.lyrics.scroll_px == scroll_before_open);
+      LATTER_CHECK(mode_bar_anim().target_active == -1);
+    }
+
+    // HUD-open mode (D-126): transport + mode bar visible; menu orb (no X) and lyric seek hits hidden
     render_lyrics_frame(13220U);
     const HitRegion *prev_r = frame_hits().find_by_id(WidgetId::MUSIC_PREV_BTN);
     const HitRegion *play_r = frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE);
     const HitRegion *next_r = frame_hits().find_by_id(WidgetId::MUSIC_NEXT_BTN);
-    const HitRegion *hud_btn_open = frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN);
-    const auto lg_chk = compute_music_lyrics_transport_geom(
-        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-        LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    LATTER_CHECK(prev_r != nullptr && play_r != nullptr && next_r != nullptr && hud_btn_open != nullptr);
+    LATTER_CHECK(prev_r != nullptr && play_r != nullptr && next_r != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) == nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRIC_LINE_BASE) == nullptr);
     LATTER_CHECK(play_r->cx() == lg_chk.play_cx && play_r->cy() == lg_chk.transport_cy);
     LATTER_CHECK(prev_r->cx() == lg_chk.prev_cx && prev_r->cy() == lg_chk.transport_cy);
     LATTER_CHECK(next_r->cx() == lg_chk.next_cx && next_r->cy() == lg_chk.transport_cy);
 
     // Tap Play/Pause with a small vertical finger wobble (> drag_start, < tap_max):
     // must NOT start lyrics scroll and must fire TOGGLE_HA_MUSIC cleanly.
-    const int wobble_dy = std::min(layout().tap_max() - 1, layout().drag_start() + 2);
     const int scroll_before = rs.music.lyrics.scroll_px;
     eng.on_touch_down(play_r->cx(), play_r->cy(), 13260U);
     eng.on_touch_move(play_r->cx(), play_r->cy() + wobble_dy, 13280U);
@@ -517,19 +551,49 @@ void test_live_touch_engine_end_to_end_5geom() {
     for (const auto &f : lyr_box.published) lyr_wire += f;
     LATTER_CHECK(lyr_wire.find("\"command\":\"next\"") != std::string::npos);
     LATTER_CHECK(lyr_wire.find("\"command\":\"previous\"") != std::string::npos);
+    lyr_box.published.clear();
 
-    // Vertical drag inside lyrics viewport (above tg.vp_bot) still scrolls lyrics
-    const int drag_start_y = std::max(layout().top_edge_zone_y() + 12, lg_chk.vp_bot - 20);
-    const int drag_dy = layout().drag_start() + 24;
-    const int pre_scroll = rs.music.lyrics.scroll_px;
-    eng.on_touch_down(SCREEN_CX, drag_start_y, 13800U);
-    eng.on_touch_move(SCREEN_CX, drag_start_y - drag_dy, 13840U);
-    eng.on_touch_up(13860U);
-    LATTER_CHECK(rs.music.lyrics.scroll_px > pre_scroll);
+    // Tap dimmed lyric coordinates after TOUCH_GUARD_DISMISS WITH mid-tap step_250ms()
+    // AND vertical micro-wobble: must dismiss HUD without seeking and without scrolling.
+    {
+      int dismiss_x = -1;
+      int dismiss_y = -1;
+      for (const auto &pt : ambient_lyric_pts) {
+        if (pt.second > layout().top_edge_zone_y() &&
+            pt.second < layout().home_zone_y() &&
+            frame_hits().hit_test(pt.first, pt.second, kHitTap) == nullptr) {
+          dismiss_x = pt.first;
+          dismiss_y = pt.second;
+          break;
+        }
+      }
+      LATTER_CHECK(dismiss_x >= 0 && dismiss_y >= 0);
+      const int scroll_before_dismiss = rs.music.lyrics.scroll_px;
+      eng.on_touch_down(dismiss_x, dismiss_y, 13900U);
+      (void)frame_cadence().step_250ms(13920U, false, false, "", 10000U);
+      eng.on_touch_move(dismiss_x, dismiss_y + wobble_dy, 13935U);
+      eng.on_touch_up(13960U);
+      LATTER_CHECK(!rs.music.hud_active);
+      LATTER_CHECK(rs.music.lyrics.scroll_px == scroll_before_dismiss);
+      uint32_t chk_t = 13980U;
+      while (latter_rpc::has_pending_frames()) {
+        latter_rpc::step_outbox_loop(chk_t);
+        chk_t += 20U;
+      }
+      std::string dismiss_wire;
+      for (const auto &f : lyr_box.published) dismiss_wire += f;
+      LATTER_CHECK(dismiss_wire.find("\"command\":\"seek\"") == std::string::npos);
+      lyr_box.published.clear();
+    }
 
-    // Tap bottom-right menu circle again to dismiss HUD cleanly back to ambient full-bleed lyrics
-    eng.on_touch_down(hud_btn_open->cx(), hud_btn_open->cy(), 14100U);
-    eng.on_touch_up(14120U);
+    // Reopen HUD and verify hardware "back" dismisses Lyrics HUD locally without leaving Lyrics
+    render_lyrics_frame(14080U);
+    eng.on_touch_down(hud_cx, hud_cy, 14180U);
+    eng.on_touch_up(14200U);
+    LATTER_CHECK(rs.music.hud_active);
+    eng.on_input_event("back", 0, 14500U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC);
+    LATTER_CHECK(rs.music.view == MusicView::LYRICS);
     LATTER_CHECK(!rs.music.hud_active);
 
     // 6. Mode-bar horizontal swipe vs canvas swipe + MODE_BAR_RIGHT/LEFT chevrons across Music, Area & Home Hub
