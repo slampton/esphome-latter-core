@@ -102,17 +102,11 @@ MusicAutoOpenResult try_auto_open_music_on_playback_start(
     return res;
   }
 
-  // Respect active Music browsing/settings subviews when the screen is already awake.
+  (void)last_touch_ms;
+  // Already awake inside Music: preserve the user's current Music view (Now Playing, Lyrics,
+  // Library, Track, Speakers) and overlays instead of hijacking views on playback resume (D-127).
   if (rs.nav.gui_page == PageId::MUSIC && rs.nav.display_power_state == 0) {
-    if (rs.music.view != MusicView::NOW_PLAYING && rs.music.view != MusicView::LYRICS) {
-      return res;
-    }
-    const bool recent_local_tap =
-        (last_touch_ms != 0U) && (static_cast<uint32_t>(now_ms - last_touch_ms) < 3000U);
-    if (rs.music.view == MusicView::NOW_PLAYING && mode == MusicAutoOpenMode::Lyrics &&
-        recent_local_tap) {
-      return res;
-    }
+    return res;
   }
 
   const bool will_be_awake =

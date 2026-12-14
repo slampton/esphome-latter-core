@@ -1434,6 +1434,7 @@ void FrameCadenceController::reset() {
   idle_anim_ticks_ = 0U;
   prev_home_slot_ = 0U;
   prev_pause_exp_pending_250ms_ = false;
+  prev_music_playing_250ms_ = false;
   prev_disp_pwr_ = -1;
   prev_fw_ver_.clear();
 }
@@ -1744,7 +1745,8 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
     MusicRuntimeState &m,
     uint32_t now_ms,
     std::string_view music_overlay_style_opt,
-    bool touch_active) noexcept {
+    bool touch_active,
+    bool is_playing) noexcept {
   if (touch_active) return {};
   if (m.takeover == MusicTakeover::VOLUME) {
     if (m.takeover_interacted_ms > 0U) {
@@ -1770,7 +1772,7 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
   const bool always_vis = (music_overlay_style_opt == "Always Visible");
 
   if (m.view == MusicView::NOW_PLAYING) {
-    if (!always_vis && elapsed_ms >= 6000U) {
+    if (!always_vis && is_playing && elapsed_ms >= 6000U) {
       m.hud_active = false;
       return {true, false};
     }
@@ -1778,7 +1780,7 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
   }
 
   if (m.view == MusicView::LYRICS) {
-    if (elapsed_ms >= 6000U) {
+    if (is_playing && elapsed_ms >= 6000U) {
       m.hud_active = false;
       return {true, false};
     }
@@ -1792,11 +1794,12 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
     if (m.return_to_lyrics) {
       m.view = MusicView::LYRICS;
       m.return_to_lyrics = false;
-      m.hud_active = false;
-      m.hud_timer = 0U;
+      m.hud_active = !is_playing;
+      m.hud_timer = m.hud_active ? now_ms : 0U;
     } else {
       m.view = MusicView::NOW_PLAYING;
-      m.hud_active = always_vis;
+      m.hud_active = always_vis || !is_playing;
+      m.hud_timer = m.hud_active ? now_ms : 0U;
     }
     return {true, true};
   }
@@ -1993,6 +1996,9 @@ Cadence250msActions FrameCadenceController::step_250ms(
   }
   if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating && !va_visible &&
       rs.nav.gui_page == PageId::MUSIC) {
+    const auto &ms = media_state();
+    const bool music_playing = is_music_playing_effective(
+        !ms.is_local, rs.audio.local_mp_playing(), ms.state, now_ms);
     if (rs.music.hud_active &&
         !touch_gesture().active &&
         touch_gesture().start_page == PageId::MUSIC &&
@@ -2000,16 +2006,35 @@ Cadence250msActions FrameCadenceController::step_250ms(
         touch_gesture().last_touch_ms > rs.music.hud_timer) {
       rs.music.hud_timer = touch_gesture().last_touch_ms;
     }
+    const bool on_ambient_music =
+        is_music_ambient_tab(rs.music.view) &&
+        rs.music.drilldown == MusicDrilldown::NONE &&
+        rs.music.takeover == MusicTakeover::NONE;
+    if (!touch_gesture().active && !(sc_on && rs.showcase.music_hud_lock)) {
+      if (prev_music_playing_250ms_ && !music_playing &&
+          on_ambient_music && !rs.music.hud_active &&
+          is_music_paused_effective(false, ms.is_local, ms.state)) {
+        rs.music.hud_active = true;
+        rs.music.hud_timer = now_ms;
+        music_hud_changed = true;
+      } else if (!prev_music_playing_250ms_ && music_playing &&
+                 on_ambient_music && rs.music.hud_active) {
+        rs.music.hud_timer = now_ms;
+      }
+      prev_music_playing_250ms_ = music_playing;
+    }
     if (!(sc_on && rs.showcase.music_hud_lock)) {
       const std::string_view ov_opt(pref_music_overlay_style_cstr(prefs));
       const auto fade_res = step_music_hud_auto_fade(
-          rs.music, now_ms, ov_opt, touch_gesture().active);
+          rs.music, now_ms, ov_opt, touch_gesture().active, music_playing);
       if (fade_res.sprung_back_to_now_playing) {
         mode_bar_anim().snap(
             0, mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
       }
-      music_hud_changed = fade_res.changed;
+      music_hud_changed = music_hud_changed || fade_res.changed;
     }
+  } else {
+    prev_music_playing_250ms_ = false;
   }
   in.sky_canvas_active = !va_visible && (bd_mode == BackdropMode::LiveWeatherSky);
   in.motion_mag = rs.hw_motion_mag;
@@ -2074,6 +2099,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
 
   auto out = evaluate_250ms(in);
   if (music_hud_changed || remote_vol_auto_returned) {
+    mark_dirty_full();
     out.schedule_disp_now = true;
   }
   if (out.bump_user_touch_ms) {

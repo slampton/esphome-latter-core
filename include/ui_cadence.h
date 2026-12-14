@@ -390,6 +390,7 @@ class FrameCadenceController {
 
   uint32_t prev_home_slot_ = 0U;
   bool prev_pause_exp_pending_250ms_ = false;
+  bool prev_music_playing_250ms_ = false;
   int prev_disp_pwr_ = -1;
   std::string prev_fw_ver_{};
 };
@@ -405,7 +406,8 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
     latter_core::MusicRuntimeState &m,
     uint32_t now_ms,
     std::string_view music_overlay_style_opt,
-    bool touch_active = false) noexcept;
+    bool touch_active = false,
+    bool is_playing = true) noexcept;
 
 // Reserved disp1 Component numeric timeout IDs
 inline constexpr uint32_t kTimeoutAsyncDrawId = 0x4C410001U;

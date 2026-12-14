@@ -1334,6 +1334,41 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
   (void)push_media(21U, "playing", "Kiosk", "Artist", "music",
                    "media_player.office_sonos", true, "", 21000U);
   LATTER_CHECK(rs.nav.gui_page == PageId::TIME);
+
+  // 10. D-127: While awake inside PageId::MUSIC, resuming playback preserves the active Music view
+  // (LYRICS stays LYRICS even if music_auto_open==NowPlaying; NOW_PLAYING stays NOW_PLAYING even if
+  // music_auto_open==Lyrics) and does not wipe hud_active; Return-to-Home still closes paused Music.
+  prefs.home_screen_enabled = true;
+  prefs.return_to_home_timeout = 1U;  // non-Never (e.g. 1 min)
+  rs.nav.display_power_state = 0;
+  rs.nav.gui_page = PageId::MUSIC;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  rs.music.takeover = MusicTakeover::NONE;
+
+  prefs.music_auto_open = 0U;  // Now Playing
+  rs.music.view = MusicView::LYRICS;
+  rs.music.hud_active = true;
+  (void)push_media(22U, "paused", "Stay Lyrics", "Artist", "music",
+                   "media_player.office_sonos", true, "", 22000U);
+  LATTER_CHECK(should_return_to_home_on_idle(rs, prefs, /*media_playing=*/false));
+  (void)push_media(23U, "playing", "Stay Lyrics", "Artist", "music",
+                   "media_player.office_sonos", true, "", 23000U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC);
+  LATTER_CHECK(rs.music.view == MusicView::LYRICS);
+  LATTER_CHECK(rs.music.hud_active);
+
+  prefs.music_auto_open = 1U;  // Lyrics
+  rs.music.view = MusicView::NOW_PLAYING;
+  rs.music.clear_lyrics_auto_state();
+  rs.music.hud_active = true;
+  (void)push_media(24U, "paused", "Stay Now Playing", "Artist", "music",
+                   "media_player.office_sonos", true, "", 24000U);
+  LATTER_CHECK(should_return_to_home_on_idle(rs, prefs, /*media_playing=*/false));
+  (void)push_media(25U, "playing", "Stay Now Playing", "Artist", "music",
+                   "media_player.office_sonos", true, "", 25000U);
+  LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC);
+  LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING);
+  LATTER_CHECK(rs.music.hud_active);
 }
 
 static int g_custom_psram_evictor_calls = 0;

@@ -292,6 +292,31 @@ void test_music_app_v3_d059() {
     LATTER_CHECK(m.takeover == MusicTakeover::VOLUME);
     LATTER_CHECK(step_music_hud_auto_fade(m, 6000U, "Art Only").changed);
     LATTER_CHECK(m.takeover == MusicTakeover::NONE);
+
+    // D-127: Paused playback keeps HUD up indefinitely on both NOW_PLAYING and LYRICS,
+    // while active playback auto-fades at 6 s; 10 s browse spring-back also preserves HUD while paused.
+    for (MusicView v : {MusicView::NOW_PLAYING, MusicView::LYRICS}) {
+      m = MusicRuntimeState{};
+      m.view = v;
+      m.hud_active = true;
+      m.hud_timer = 1000U;
+      LATTER_CHECK(!step_music_hud_auto_fade(m, 60000U, "Art Only", false, /*is_playing=*/false).changed);
+      LATTER_CHECK(m.hud_active);
+      LATTER_CHECK(!step_music_hud_auto_fade(m, 6999U, "Art Only", false, /*is_playing=*/true).changed);
+      LATTER_CHECK(step_music_hud_auto_fade(m, 7000U, "Art Only", false, /*is_playing=*/true).changed);
+      LATTER_CHECK(!m.hud_active);
+    }
+    for (bool ret_lyr : {false, true}) {
+      m = MusicRuntimeState{};
+      m.view = MusicView::LIBRARY;
+      m.return_to_lyrics = ret_lyr;
+      m.hud_active = true;
+      m.hud_timer = 1000U;
+      const auto sp = step_music_hud_auto_fade(m, 11000U, "Art Only", false, /*is_playing=*/false);
+      LATTER_CHECK(sp.changed && sp.sprung_back_to_now_playing);
+      LATTER_CHECK(m.view == (ret_lyr ? MusicView::LYRICS : MusicView::NOW_PLAYING));
+      LATTER_CHECK(m.hud_active);
+    }
   }
 
   {

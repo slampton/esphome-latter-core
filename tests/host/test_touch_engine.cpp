@@ -596,6 +596,95 @@ void test_live_touch_engine_end_to_end_5geom() {
     LATTER_CHECK(rs.music.view == MusicView::LYRICS);
     LATTER_CHECK(!rs.music.hud_active);
 
+    // D-127: Paused HUD stays up on Lyrics & Now Playing, external pause edge-wakes ambient HUD,
+    // and resuming playback while awake inside Music preserves the active view before fading at 6 s.
+    {
+      auto &prefs = persisted_prefs();
+      const uint8_t saved_auto_open = prefs.music_auto_open;
+      const uint8_t saved_ov_style = prefs.music_overlay_style;
+      const std::string saved_ms_state = ms.state;
+      const bool saved_ms_playing = ms.playing;
+      const bool saved_ms_local = ms.is_local;
+      const bool saved_ms_def = ms.is_default_speaker;
+
+      frame_cadence().reset();
+      touch_gesture() = TouchGestureState{};
+      clear_remote_play_override();
+      prefs.music_overlay_style = 0U;  // "Art Only"
+      ms.is_local = false;
+      ms.is_default_speaker = true;
+      rs.nav.display_power_state = 0;
+      rs.nav.gui_page = PageId::MUSIC;
+      rs.music.drilldown = MusicDrilldown::NONE;
+      rs.music.takeover = MusicTakeover::NONE;
+
+      // (a) Lyrics paused with HUD up -> stays up indefinitely past 6 s
+      prefs.music_auto_open = 0U;  // "Now Playing"
+      rs.music.view = MusicView::LYRICS;
+      rs.music.hud_active = true;
+      rs.music.hud_timer = 20000U;
+      ms.state = "paused";
+      ms.playing = false;
+      (void)frame_cadence().step_250ms(20250U, false, false, "", 10000U);
+      (void)frame_cadence().step_250ms(45000U, false, false, "", 10000U);
+      LATTER_CHECK(rs.music.hud_active);
+      LATTER_CHECK(rs.music.view == MusicView::LYRICS);
+
+      // (b) Resuming playback stays on LYRICS (even with music_auto_open==NowPlaying) and fades 6 s later
+      ms.state = "playing";
+      ms.playing = true;
+      const auto ao_lyr = try_auto_open_music_on_playback_start(
+          rs, ms, prefs, 45200U, false, 0, false, 0U);
+      LATTER_CHECK(!ao_lyr.opened);
+      LATTER_CHECK(rs.music.view == MusicView::LYRICS);
+      LATTER_CHECK(rs.music.hud_active);
+      (void)frame_cadence().step_250ms(45250U, false, false, "", 10000U);
+      LATTER_CHECK(rs.music.hud_active);
+      (void)frame_cadence().step_250ms(51000U, false, false, "", 10000U);
+      LATTER_CHECK(rs.music.hud_active);
+      (void)frame_cadence().step_250ms(51300U, false, false, "", 10000U);
+      LATTER_CHECK(!rs.music.hud_active);
+
+      // (c) External playing -> paused while on ambient LYRICS edge-wakes HUD and keeps it up
+      ms.state = "paused";
+      ms.playing = false;
+      const auto wake_act = frame_cadence().step_250ms(51600U, false, false, "", 10000U);
+      LATTER_CHECK(rs.music.hud_active && wake_act.schedule_disp_now);
+      (void)frame_cadence().step_250ms(70000U, false, false, "", 10000U);
+      LATTER_CHECK(rs.music.hud_active);
+
+      // (d) Now Playing paused with HUD up -> stays up past 6 s; resuming with music_auto_open==Lyrics
+      // stays on NOW_PLAYING and fades 6 s after resume
+      prefs.music_auto_open = 1U;  // "Lyrics"
+      rs.music.view = MusicView::NOW_PLAYING;
+      rs.music.clear_lyrics_auto_state();
+      rs.music.hud_active = true;
+      rs.music.hud_timer = 70000U;
+      (void)frame_cadence().step_250ms(90000U, false, false, "", 10000U);
+      LATTER_CHECK(rs.music.hud_active);
+      ms.state = "playing";
+      ms.playing = true;
+      const auto ao_np = try_auto_open_music_on_playback_start(
+          rs, ms, prefs, 90200U, false, 0, false, 0U);
+      LATTER_CHECK(!ao_np.opened);
+      LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING);
+      LATTER_CHECK(rs.music.hud_active);
+      (void)frame_cadence().step_250ms(90250U, false, false, "", 10000U);
+      LATTER_CHECK(rs.music.hud_active);
+      (void)frame_cadence().step_250ms(96300U, false, false, "", 10000U);
+      LATTER_CHECK(!rs.music.hud_active);
+
+      frame_cadence().reset();
+      touch_gesture() = TouchGestureState{};
+      clear_remote_play_override();
+      prefs.music_auto_open = saved_auto_open;
+      prefs.music_overlay_style = saved_ov_style;
+      ms.state = saved_ms_state;
+      ms.playing = saved_ms_playing;
+      ms.is_local = saved_ms_local;
+      ms.is_default_speaker = saved_ms_def;
+    }
+
     // 6. Mode-bar horizontal swipe vs canvas swipe + MODE_BAR_RIGHT/LEFT chevrons across Music, Area & Home Hub
     {
       const KinematicMetrics km_cur = KinematicMetrics::for_ppi(LATTER_PANEL_PPI);
