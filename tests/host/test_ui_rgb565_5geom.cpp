@@ -5378,7 +5378,7 @@ void test_d128_weather_polish_9geom() {
     render_active_page(fix.surf, fix.ctx);
   };
 
-  auto check_band_centered = [&](const char *label, int y0, int y1) {
+  auto check_band_centered = [&](const char *label, int y0, int y1, int expected_dx = 0) {
     const int cy0 = std::max(0, y0);
     const int cy1 = std::min(SCREEN_H - 1, y1);
     int min_x = SCREEN_W;
@@ -5393,11 +5393,11 @@ void test_d128_weather_polish_9geom() {
       }
     }
     const int mid_x = (min_x + max_x) / 2;
-    const int err = std::abs(mid_x - SCREEN_CX);
+    const int err = std::abs((mid_x - SCREEN_CX) - expected_dx);
     if (!(min_x < max_x && err <= 3)) {
       std::fprintf(stderr,
-                   "[D-128 CENTER FAIL] %s (%dx%d): y=[%d,%d] x=[%d,%d] mid=%d cx=%d err=%d\n",
-                   label, SCREEN_W, SCREEN_H, cy0, cy1, min_x, max_x, mid_x, SCREEN_CX, err);
+                   "[D-128 CENTER FAIL] %s (%dx%d): y=[%d,%d] x=[%d,%d] mid=%d cx=%d exp_dx=%d err=%d\n",
+                   label, SCREEN_W, SCREEN_H, cy0, cy1, min_x, max_x, mid_x, SCREEN_CX, expected_dx, err);
     }
     LATTER_CHECK(min_x < max_x && err <= 3);
   };
@@ -5410,9 +5410,15 @@ void test_d128_weather_polish_9geom() {
   const int mid_tc = (cyg.temp_y + cyg.cond_y) / 2;
   const int mid_ch = (cyg.cond_y + cyg.hilo_y) / 2;
   const int mid_ht = (cyg.hilo_y + cyg.tele_y) / 2;
+  const float deg_r = std::max(5.0f, static_cast<float>(kAutoFonts.time) * 0.092f);
+  const float deg_th = std::max(2.0f, deg_r * 0.34f);
+  const float deg_outer_r = deg_r + 0.5f * deg_th;
+  const float deg_gap = std::max(2.5f, deg_r * 0.48f);
+  const int deg_ext = static_cast<int>(std::lround(deg_gap + 2.0f * deg_outer_r));
+  const int expected_temp_dx = (deg_ext - (deg_ext * 45) / 100) / 2;
   check_band_centered("header", ly.hdr_y - kAutoFonts.small / 2 - 2,
                       std::min(cyg.band_top - 1, ly.hdr_y + kAutoFonts.small / 2 + 2));
-  check_band_centered("temp", cyg.band_top, mid_tc - 1);
+  check_band_centered("temp", cyg.band_top, mid_tc - 1, expected_temp_dx);
   check_band_centered("cond", mid_tc + 1, mid_ch - 1);
   check_band_centered("hilo", mid_ch + 1, mid_ht - 1);
   check_band_centered("tele", mid_ht + 1, cyg.band_bot);
@@ -5444,6 +5450,7 @@ void test_d128_weather_polish_9geom() {
   LATTER_CHECK(weather_src.find("Sunrise in") == std::string::npos);
   LATTER_CHECK(weather_src.find("%s in %s") == std::string::npos);
   LATTER_CHECK(weather_src.find("Day %.1f") == std::string::npos);
+  LATTER_CHECK(weather_src.find("%d%% Lit •") == std::string::npos);
 
   reset_runtime_state();
 }

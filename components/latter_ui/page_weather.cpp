@@ -356,23 +356,41 @@ LATTER_NOINLINE void render_weather_moon_subpage(Rgb565Surface &it, const UiFram
   const double days_to_next = next_is_full ? ((0.5 - cycle) * kSynodicMonth) : ((1.0 - cycle) * kSynodicMonth);
   const int d_rem = std::max(0, static_cast<int>(std::lround(days_to_next)));
 
-  char tele_buf[48];
+  char lit_buf[20];
+  char next_buf[24];
+  std::snprintf(lit_buf, sizeof(lit_buf), "%d%% Lit", illum_pct);
   if (d_rem == 0) {
-    std::snprintf(tele_buf, sizeof(tele_buf), "%d%% Lit • %s Tonight",
-                  illum_pct, next_is_full ? "Full" : "New");
+    std::snprintf(next_buf, sizeof(next_buf), "%s Tonight", next_is_full ? "Full" : "New");
   } else {
-    std::snprintf(tele_buf, sizeof(tele_buf), "%d%% Lit • %s in %dd",
-                  illum_pct, next_is_full ? "Full" : "New", d_rem);
+    std::snprintf(next_buf, sizeof(next_buf), "%s in %dd", next_is_full ? "Full" : "New", d_rem);
   }
 
   const bool has_bd_shadow = backdrop_active();
   // Always use font_date (full Latin-1 glyph set); font_chrono_time is numeric-only and drops letters in "New Moon".
   const std::string fit_phase = fit_text_to_width_font(mp_label, ly.safe_span(phase_y, dp_px(16)), ctx.font_date);
-  const std::string fit_tele = fit_text_to_width_font(tele_buf, ly.safe_span(tele_y, dp_px(16)), ctx.font_small);
   ui::glow_print(it, cx, phase_y, ctx.font_date, kChromeNightBlue,
                  kChromeNightGlow, 48, UiTextAlign::CENTER, fit_phase.c_str(),
                  /*backdrop_shadow=*/has_bd_shadow);
-  ui::shadow_print(it, cx, tele_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER, fit_tele.c_str(), true);
+
+  const int avail_w = std::min(ly.max_content_w(480), ly.safe_span(tele_y, dp_px(16)));
+  const int pair_gap = std::clamp(avail_w / 14, dp_px(14), dp_px(36));
+  int lit_x0 = 0, nxt_x0 = 0;
+  const int w_lit = measure_text_ink_w(ctx.font_small, lit_buf, lit_x0);
+  const int w_nxt = measure_text_ink_w(ctx.font_small, next_buf, nxt_x0);
+  const int total_w = w_lit + pair_gap + w_nxt;
+  if (total_w > avail_w) {
+    char combined[48];
+    std::snprintf(combined, sizeof(combined), "%s  %s", lit_buf, next_buf);
+    const std::string fit_tele = fit_text_to_width_font(combined, avail_w, ctx.font_small);
+    ui::shadow_print(it, cx, tele_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER, fit_tele.c_str(), true);
+  } else {
+    const int x0 = cx - total_w / 2;
+    const int x_nxt = x0 + w_lit + pair_gap;
+    ui::shadow_print(it, x0 - lit_x0, tele_y, ctx.font_small, ctx.col_white,
+                     UiTextAlign::CENTER_LEFT, lit_buf, true);
+    ui::shadow_print(it, x_nxt - nxt_x0, tele_y, ctx.font_small, ctx.col_white,
+                     UiTextAlign::CENTER_LEFT, next_buf, true);
+  }
 }
 
 // ==============================================================================
@@ -659,9 +677,11 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
   const float deg_th = std::max(2.0f, deg_r * 0.34f);
   const float deg_outer_r = deg_r + 0.5f * deg_th;
   const float deg_gap = std::max(2.5f, deg_r * 0.48f);
+  // Optical centering (D-128): lightweight superscript degree ring carries 45% horizontal
+  // weight so the heavy digits feel anchored under CURRENT while ° tucks off the shoulder.
   const int deg_ext = static_cast<int>(std::lround(deg_gap + 2.0f * deg_outer_r));
-  const int total_temp_w = num_ink_w + deg_ext;
-  const int temp_left = cx - (total_temp_w / 2);
+  const int optical_temp_w = num_ink_w + (deg_ext * 45) / 100;
+  const int temp_left = cx - (optical_temp_w / 2);
   const int num_pen_x = temp_left - num_x0;
   const int deg_cx = temp_left + num_ink_w + static_cast<int>(std::lround(deg_gap + deg_outer_r));
   const int deg_cy = temp_y - (kAutoFonts.time * 26) / 100;
