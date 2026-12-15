@@ -152,30 +152,40 @@ inline bool wake_word_should_run(std::string_view ww_mode,
 // Must match volume_min / volume_max of latter_media_player & latter_sound_player
 // (single-sourced from latter_core.audio.dac_vol_{min,max} in components/latter_core/__init__.py).
 // ES8311 REG32 is 0.5 dB/step linear-in-dB (0x00=-95.5 dB, 0xBF=191/255=0.75=0.0 dB unity,
-// 0xFF=+32.0 dB). Default 0.38..0.75 maps 0..100% cleanly across -47.0..0.0 dB with zero
-// positive digital gain / clipping.
+// 0xFF=+32.0 dB; 127.5 dB full register span). Default 0.48..0.78 (-34.5..+4.0 dB) with a
+// Sendspin/Sonos perceptual v^1.5 amplitude taper gives natural micro-speaker loudness from
+// 5% whisper (-28.5 dB) through 70% full (-0.5 dB) to 100% peak output (+4.0 dB).
 inline constexpr float kMediaVolumeMin =
     static_cast<float>(LATTER_AUDIO_DAC_VOL_MIN_PM) / 1000.0f;
 inline constexpr float kMediaVolumeMax =
     static_cast<float>(LATTER_AUDIO_DAC_VOL_MAX_PM) / 1000.0f;
-// +8 ES8311 steps (+4.0 dB) puts Assist/TTS cleanly above music without harsh jumps,
-// hard-capped at kMediaVolumeMax (0.0 dB unity) and floored at -24.5 dB (~49%) when muted.
-inline constexpr float kVoiceBoostDacDelta = 8.0f / 255.0f;
+// +16 ES8311 steps (+8.0 dB) compensates for neural TTS (-21..-24 LUFS) vs mastered music
+// (-12..-14 LUFS); floored at -14.0 dB (0.64) when muted and capped at +8.0 dB (kVoiceMaxDacVolume)
+// so Assist still rises cleanly +4 dB above 100% music without clipping speech peaks.
+inline constexpr float kVoiceBoostDacDelta = 16.0f / 255.0f;
 inline constexpr float kVoiceFloorDacVolume =
-    (kMediaVolumeMax < 0.56f)
+    (kMediaVolumeMax < 0.64f)
         ? kMediaVolumeMax
-        : ((kMediaVolumeMin > 0.56f) ? kMediaVolumeMin : 0.56f);
+        : ((kMediaVolumeMin > 0.64f) ? kMediaVolumeMin : 0.64f);
+inline constexpr float kVoiceMaxDacVolume =
+    ((kMediaVolumeMax + 8.0f / 255.0f) < 0.82f) ? (kMediaVolumeMax + 8.0f / 255.0f) : 0.82f;
 inline constexpr float kFindMyDacVolume = kMediaVolumeMax;
 
+// Smooth perceptual Sendspin/Sonos amplitude taper (amp = a_min + (1 - a_min) * v^1.5)
+// mapped directly into ES8311 REG32 dB steps across [kMediaVolumeMin, kMediaVolumeMax].
 inline float media_dac_volume(float player_volume) noexcept {
   if (!std::isfinite(player_volume)) player_volume = 0.60f;
   if (player_volume <= 0.005f) return 0.0f;
   const float v = std::clamp(player_volume, 0.0f, 1.0f);
-  return kMediaVolumeMin + v * (kMediaVolumeMax - kMediaVolumeMin);
+  const float span_db = (kMediaVolumeMax - kMediaVolumeMin) * 127.5f;
+  const float a_min = std::pow(10.0f, -span_db / 20.0f);
+  const float amp = a_min + (1.0f - a_min) * (v * std::sqrt(v));
+  const float db = 20.0f * std::log10(amp);
+  return std::clamp(kMediaVolumeMax + db / 127.5f, kMediaVolumeMin, kMediaVolumeMax);
 }
 
 // Decoupled alert/chime/alarm level (music is already ducked -50 dB during chimes/alarms):
-// maps alert_volume (20..100%) directly onto the clean [kMediaVolumeMin, kMediaVolumeMax] curve.
+// maps alert_volume (20..100%) directly onto the perceptual [kMediaVolumeMin, kMediaVolumeMax] curve.
 inline float alarm_output_volume(float alert_vol_pct) noexcept {
   const float a = std::isfinite(alert_vol_pct) && alert_vol_pct > 0.0f
                       ? std::clamp(alert_vol_pct, 20.0f, 100.0f)
@@ -185,7 +195,7 @@ inline float alarm_output_volume(float alert_vol_pct) noexcept {
 
 inline float voice_output_volume(float media_volume) noexcept {
   return std::clamp(media_dac_volume(media_volume) + kVoiceBoostDacDelta,
-                    kVoiceFloorDacVolume, kMediaVolumeMax);
+                    kVoiceFloorDacVolume, kVoiceMaxDacVolume);
 }
 
 struct AudioOutputVolumeInputs {
@@ -198,7 +208,7 @@ struct AudioOutputVolumeInputs {
 };
 
 // Single canonical hardware DAC output-volume resolver:
-//   Find My (0.0 dB max) > Alarm/Timer/AlertChime (alert_volume) > Voice/TTS (+4 dB) > Media/GameSFX/CamListen.
+//   Find My (+4 dB max) > Alarm/Timer/AlertChime (alert_volume) > Voice/TTS (+8 dB) > Media/GameSFX/CamListen.
 inline float resolve_output_dac_volume(const AudioOutputVolumeInputs &in) noexcept {
   if (in.find_my_active) return kFindMyDacVolume;
   if (in.alarm_or_timer_ringing || in.alert_chime_active) {
