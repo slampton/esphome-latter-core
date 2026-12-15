@@ -657,7 +657,9 @@ script:
     then:
       - delay: 3s
       - logger.replay_boot_logs:
-      - lambda: 'latter_core::log_boot_summary();'
+      - lambda: |-
+          latter_core::log_boot_summary();
+          latter_core::clear_persisted_fault_breadcrumbs();
 
   - id: toggle_find_my_device
     mode: restart

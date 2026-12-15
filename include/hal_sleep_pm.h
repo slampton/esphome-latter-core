@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 
 #ifdef USE_ESP32
@@ -36,9 +37,10 @@ constexpr uint32_t kStallAbortMs = 30000U;
 // aborting a genuinely wedged OTA loop.
 constexpr uint32_t kStallOtaAbortMs = 150000U;
 constexpr uint32_t kStallReportMs = 2000U;
-constexpr uint32_t kStallRecordMagic = 0x5354414CU;  // "STAL"
-constexpr uint32_t kStallLiveMagic = 0x53544C56U;    // "STLV"
-constexpr uint32_t kTwdtRecordMagic = 0x54574454U;   // "TWDT"
+constexpr uint32_t kStallRecordMagic = 0x5354414CU;         // "STAL"
+constexpr uint32_t kStallLiveMagic = 0x53544C56U;           // "STLV"
+constexpr uint32_t kStallLivePersistedMagic = 0x53544C50U;  // "STLP"
+constexpr uint32_t kTwdtRecordMagic = 0x54574454U;          // "TWDT"
 
 inline constexpr bool stall_source_is_ota(std::string_view source) noexcept {
   return source == "esphome.ota" || source.starts_with("esphome.ota/") ||
@@ -65,6 +67,7 @@ struct StallGuardState {
   std::atomic<bool> paused{false};
   std::atomic<uint32_t> resumed_ms{0};
   bool started{false};
+  bool fault_from_immediate_boot{false};
   StallRecord previous_boot{};
   StallRecord previous_live{};
   StallRecord previous_twdt{};
@@ -74,6 +77,51 @@ struct StallGuardState {
 #endif
 };
 
+inline void stall_terminate(StallRecord &rec) noexcept {
+  rec.source[sizeof(rec.source) - 1] = '\0';
+  rec.cpu0[sizeof(rec.cpu0) - 1] = '\0';
+  rec.cpu1[sizeof(rec.cpu1) - 1] = '\0';
+}
+
+// Reconcile RTC_NOINIT fault records on boot:
+// - Cold power-on/brownout/ext reset wipes uninitialized .noinit RAM.
+// - Warm resets preserve real fault records (STAL, STLP, TWDT) across soft resets / OTA
+//   until clear_persisted_fault_breadcrumbs() drains them to a connected log viewer, matching
+//   ESPHome esp32.crash's lifecycle. Transient STLV records are promoted to STLP only on a
+//   WDT/panic reset and discarded on clean software resets.
+inline void reconcile_rtc_fault_records(bool cold_boot,
+                                        bool wdt_or_panic_reset,
+                                        StallRecord &rtc_stall,
+                                        StallRecord &rtc_twdt,
+                                        StallGuardState &out) noexcept {
+  if (cold_boot) {
+    rtc_stall.magic = 0U;
+    rtc_twdt.magic = 0U;
+    out.fault_from_immediate_boot = false;
+    return;
+  }
+  out.fault_from_immediate_boot = wdt_or_panic_reset;
+  if (rtc_stall.magic == kStallRecordMagic) {
+    out.previous_boot = rtc_stall;
+    stall_terminate(out.previous_boot);
+  } else if (rtc_stall.magic == kStallLivePersistedMagic) {
+    out.previous_live = rtc_stall;
+    stall_terminate(out.previous_live);
+  } else if (wdt_or_panic_reset && rtc_stall.magic == kStallLiveMagic) {
+    out.previous_live = rtc_stall;
+    stall_terminate(out.previous_live);
+    rtc_stall.magic = kStallLivePersistedMagic;
+  } else {
+    rtc_stall.magic = 0U;
+  }
+  if (rtc_twdt.magic == kTwdtRecordMagic) {
+    out.previous_twdt = rtc_twdt;
+    stall_terminate(out.previous_twdt);
+  } else {
+    rtc_twdt.magic = 0U;
+  }
+}
+
 #ifdef USE_ESP32
 StallGuardState &stall_guard();
 bool previous_boot_stalled();
@@ -81,6 +129,7 @@ void stall_guard_pause(bool paused);
 void stall_guard_notify_chip_awake(bool stay_awake) noexcept;
 void start_stall_guard();
 void log_stall_summary();
+void clear_persisted_fault_breadcrumbs() noexcept;
 #else
 inline StallGuardState::StallGuardState() = default;
 inline StallGuardState &stall_guard() {
@@ -92,6 +141,7 @@ inline void stall_guard_pause(bool p) { stall_guard().paused.store(p, std::memor
 inline void stall_guard_notify_chip_awake(bool /*stay_awake*/) noexcept {}
 inline void start_stall_guard() {}
 inline void log_stall_summary() {}
+inline void clear_persisted_fault_breadcrumbs() noexcept {}
 #endif
 
 // ------------------------------------------------------------------------------
@@ -164,7 +214,29 @@ struct PmCrumb {
   PmCrumbSleep ring[kPmCrumbRing];
 };
 
-constexpr uint32_t kPmCrumbMagic = 0x4C534C50UL;  // "LSLP"
+constexpr uint32_t kPmCrumbMagic = 0x4C534C50UL;           // "LSLP"
+constexpr uint32_t kPmCrumbPersistedMagic = 0x4C534C51UL;  // "LSLQ"
+
+inline void reconcile_pm_crumb_records(bool cold_boot,
+                                       bool wdt_or_panic_reset,
+                                       PmCrumb &rtc_active,
+                                       PmCrumb &rtc_persisted,
+                                       PmCrumb &out_previous) noexcept {
+  if (cold_boot) {
+    std::memset(&rtc_active, 0, sizeof(rtc_active));
+    rtc_persisted.magic = 0U;
+    return;
+  }
+  if (wdt_or_panic_reset && rtc_active.magic == kPmCrumbMagic) {
+    out_previous = rtc_active;
+    rtc_persisted = rtc_active;
+    rtc_persisted.magic = kPmCrumbPersistedMagic;
+  } else if (rtc_persisted.magic == kPmCrumbPersistedMagic) {
+    out_previous = rtc_persisted;
+    out_previous.magic = kPmCrumbMagic;
+  }
+  std::memset(&rtc_active, 0, sizeof(rtc_active));
+}
 
 struct PmSleepStats {
   uint32_t sleeps;
@@ -208,6 +280,7 @@ struct PmLpclkRegs {
 #ifdef USE_ESP32
 extern FlashWriteStats g_flash_write_stats;
 PmCrumb &pm_previous_crumb();
+void pm_clear_persisted_crumb() noexcept;
 void pm_init();
 void pm_apply(bool stay_awake, uint32_t wake_mask);
 int pm_lpclk_is_xtal() noexcept;
@@ -227,6 +300,7 @@ inline PmCrumb &pm_previous_crumb() {
   static PmCrumb c{};
   return c;
 }
+inline void pm_clear_persisted_crumb() noexcept {}
 inline void pm_init() {}
 inline void pm_apply(bool /*stay_awake*/, uint32_t /*wake_mask*/) {}
 inline int pm_lpclk_is_xtal() noexcept { return -1; }

@@ -2154,6 +2154,84 @@ void test_profiler_timer_and_logging_policy() {
   const size_t boot_log_pos = stall_cpp.find("log_stall_summary();", start_fn_pos);
   LATTER_CHECK(start_fn_pos != std::string::npos && loop_task_pos != std::string::npos &&
                boot_log_pos != std::string::npos && boot_log_pos < loop_task_pos);
+  LATTER_CHECK(stall_cpp.find("s_stall_rtc_record.magic != kStallLivePersistedMagic") != std::string::npos);
+  LATTER_CHECK(sys_core_yaml.find("latter_core::clear_persisted_fault_breadcrumbs();") != std::string::npos);
+
+  // Persisted TWDT / stall / light-sleep fault breadcrumbs survive soft reboots/OTA until drained by log viewer
+  {
+    StallRecord rtc_stall{};
+    StallRecord rtc_twdt{};
+    rtc_twdt.magic = kTwdtRecordMagic;
+    rtc_twdt.blocked_ms = 5120U;
+    std::snprintf(rtc_twdt.source, sizeof(rtc_twdt.source), "%s", "esphome.ota");
+    rtc_stall.magic = kStallLiveMagic;
+    rtc_stall.blocked_ms = 4900U;
+    std::snprintf(rtc_stall.source, sizeof(rtc_stall.source), "%s", "wifi");
+
+    // 1. Immediate WDT reset loads both records and promotes STLV -> STLP so it survives subsequent soft reset
+    StallGuardState boot1{};
+    reconcile_rtc_fault_records(false, true, rtc_stall, rtc_twdt, boot1);
+    LATTER_CHECK(boot1.fault_from_immediate_boot);
+    LATTER_CHECK(boot1.previous_twdt.magic == kTwdtRecordMagic &&
+                 std::string(boot1.previous_twdt.source) == "esphome.ota");
+    LATTER_CHECK(boot1.previous_live.magic == kStallLiveMagic &&
+                 std::string(boot1.previous_live.source) == "wifi");
+    LATTER_CHECK(rtc_twdt.magic == kTwdtRecordMagic);
+    LATTER_CHECK(rtc_stall.magic == kStallLivePersistedMagic);
+
+    // 2. Subsequent clean software reboot / OTA before log viewer connects preserves both with immediate=false
+    StallGuardState boot2{};
+    reconcile_rtc_fault_records(false, false, rtc_stall, rtc_twdt, boot2);
+    LATTER_CHECK(!boot2.fault_from_immediate_boot);
+    LATTER_CHECK(boot2.previous_twdt.magic == kTwdtRecordMagic &&
+                 std::string(boot2.previous_twdt.source) == "esphome.ota");
+    LATTER_CHECK(boot2.previous_live.magic == kStallLivePersistedMagic &&
+                 std::string(boot2.previous_live.source) == "wifi");
+    LATTER_CHECK(rtc_twdt.magic == kTwdtRecordMagic);
+    LATTER_CHECK(rtc_stall.magic == kStallLivePersistedMagic);
+
+    // 3. Stall-abort record survives soft reset with fault_from_immediate_boot=false (won't fake reset=stall)
+    rtc_stall.magic = kStallRecordMagic;
+    StallGuardState boot3{};
+    reconcile_rtc_fault_records(false, false, rtc_stall, rtc_twdt, boot3);
+    LATTER_CHECK(!boot3.fault_from_immediate_boot);
+    LATTER_CHECK(boot3.previous_boot.magic == kStallRecordMagic);
+    LATTER_CHECK(rtc_stall.magic == kStallRecordMagic);
+
+    // 4. Non-crashing transient STLV is discarded on clean software reboot
+    rtc_stall.magic = kStallLiveMagic;
+    rtc_twdt.magic = 0U;
+    StallGuardState boot4{};
+    reconcile_rtc_fault_records(false, false, rtc_stall, rtc_twdt, boot4);
+    LATTER_CHECK(boot4.previous_live.magic == 0U && rtc_stall.magic == 0U);
+
+    // 5. Cold power-on/brownout wipes uninitialized .noinit magics
+    rtc_stall.magic = kStallRecordMagic;
+    rtc_twdt.magic = kTwdtRecordMagic;
+    StallGuardState boot5{};
+    reconcile_rtc_fault_records(true, false, rtc_stall, rtc_twdt, boot5);
+    LATTER_CHECK(boot5.previous_boot.magic == 0U && boot5.previous_twdt.magic == 0U);
+    LATTER_CHECK(rtc_stall.magic == 0U && rtc_twdt.magic == 0U);
+
+    // 6. Light-sleep crash crumb persists across WDT -> warm soft reboot, wiped on cold boot
+    PmCrumb pm_act{};
+    PmCrumb pm_pers{};
+    PmCrumb pm_prev1{};
+    pm_act.magic = kPmCrumbMagic;
+    pm_act.seq = 42U;
+    reconcile_pm_crumb_records(false, true, pm_act, pm_pers, pm_prev1);
+    LATTER_CHECK(pm_prev1.magic == kPmCrumbMagic && pm_prev1.seq == 42U);
+    LATTER_CHECK(pm_pers.magic == kPmCrumbPersistedMagic && pm_act.magic == 0U);
+
+    PmCrumb pm_prev2{};
+    reconcile_pm_crumb_records(false, false, pm_act, pm_pers, pm_prev2);
+    LATTER_CHECK(pm_prev2.magic == kPmCrumbMagic && pm_prev2.seq == 42U);
+    LATTER_CHECK(pm_pers.magic == kPmCrumbPersistedMagic);
+
+    PmCrumb pm_prev3{};
+    reconcile_pm_crumb_records(true, false, pm_act, pm_pers, pm_prev3);
+    LATTER_CHECK(pm_prev3.magic == 0U && pm_pers.magic == 0U);
+  }
 }
 
 void test_compiled_camera_and_power_supervisors() {

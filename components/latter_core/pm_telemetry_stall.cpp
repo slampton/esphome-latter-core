@@ -79,28 +79,11 @@ static inline void stall_copy_str(char *dst, size_t n, const char *src) {
   dst[i] = '\0';
 }
 
-static inline void stall_terminate(StallRecord &rec) {
-  rec.source[sizeof(rec.source) - 1] = '\0';
-  rec.cpu0[sizeof(rec.cpu0) - 1] = '\0';
-  rec.cpu1[sizeof(rec.cpu1) - 1] = '\0';
-}
-
 StallGuardState::StallGuardState() {
   const esp_reset_reason_t rr = esp_reset_reason();
-  const bool wdt_reset = rr == ESP_RST_TASK_WDT || rr == ESP_RST_INT_WDT || rr == ESP_RST_WDT || rr == ESP_RST_PANIC;
-  if (rr == ESP_RST_PANIC && s_stall_rtc_record.magic == kStallRecordMagic) {
-    previous_boot = s_stall_rtc_record;
-    stall_terminate(previous_boot);
-  } else if (wdt_reset && s_stall_rtc_record.magic == kStallLiveMagic) {
-    previous_live = s_stall_rtc_record;
-    stall_terminate(previous_live);
-  }
-  if (wdt_reset && s_twdt_rtc_record.magic == kTwdtRecordMagic) {
-    previous_twdt = s_twdt_rtc_record;
-    stall_terminate(previous_twdt);
-  }
-  s_stall_rtc_record.magic = 0;
-  s_twdt_rtc_record.magic = 0;
+  const bool cold_boot = (rr == ESP_RST_POWERON || rr == ESP_RST_BROWNOUT || rr == ESP_RST_EXT);
+  const bool wdt_reset = (rr == ESP_RST_TASK_WDT || rr == ESP_RST_INT_WDT || rr == ESP_RST_WDT || rr == ESP_RST_PANIC);
+  reconcile_rtc_fault_records(cold_boot, wdt_reset, s_stall_rtc_record, s_twdt_rtc_record, *this);
 }
 
 StallGuardState &stall_guard() {
@@ -108,7 +91,19 @@ StallGuardState &stall_guard() {
   return s;
 }
 
-bool previous_boot_stalled() { return stall_guard().previous_boot.magic == kStallRecordMagic; }
+bool previous_boot_stalled() {
+  const auto &g = stall_guard();
+  return g.previous_boot.magic == kStallRecordMagic && g.fault_from_immediate_boot;
+}
+
+void clear_persisted_fault_breadcrumbs() noexcept {
+  if (s_stall_rtc_record.magic == kStallRecordMagic ||
+      s_stall_rtc_record.magic == kStallLivePersistedMagic) {
+    s_stall_rtc_record.magic = 0U;
+  }
+  s_twdt_rtc_record.magic = 0U;
+  pm_clear_persisted_crumb();
+}
 
 void stall_guard_pause(bool paused) {
   auto &g = stall_guard();
@@ -202,8 +197,11 @@ static void stall_guard_task(void *) {
                     static_cast<unsigned long>(blocked), rec.source);
       esp_system_abort(msg);
     }
-    rec.magic = kStallLiveMagic;
-    s_stall_rtc_record = rec;
+    if (s_stall_rtc_record.magic != kStallRecordMagic &&
+        s_stall_rtc_record.magic != kStallLivePersistedMagic) {
+      rec.magic = kStallLiveMagic;
+      s_stall_rtc_record = rec;
+    }
   }
 }
 
@@ -233,21 +231,22 @@ void start_stall_guard() {
 
 void log_stall_summary() {
   auto &g = stall_guard();
+  const char *when = g.fault_from_immediate_boot ? "previous boot" : "earlier boot (carried across soft reset)";
   if (g.previous_boot.magic == kStallRecordMagic) {
-    ESP_LOGW("PROF", "[PROF:STALL] previous boot aborted: main loop blocked %lums in %s (started at uptime %lus) loopTask=%c CPU0=%s CPU1=%s",
-             (unsigned long)g.previous_boot.blocked_ms, g.previous_boot.source,
+    ESP_LOGW("PROF", "[PROF:STALL] %s aborted: main loop blocked %lums in %s (started at uptime %lus) loopTask=%c CPU0=%s CPU1=%s",
+             when, (unsigned long)g.previous_boot.blocked_ms, g.previous_boot.source,
              (unsigned long)g.previous_boot.uptime_s, g.previous_boot.loop_state ? g.previous_boot.loop_state : '?',
              g.previous_boot.cpu0, g.previous_boot.cpu1);
   }
-  if (g.previous_live.magic == kStallLiveMagic) {
-    ESP_LOGW("PROF", "[PROF:STALL] previous boot reset during a main loop block: %lums so far in %s (started at uptime %lus) loopTask=%c CPU0=%s CPU1=%s",
-             (unsigned long)g.previous_live.blocked_ms, g.previous_live.source,
+  if (g.previous_live.magic == kStallLiveMagic || g.previous_live.magic == kStallLivePersistedMagic) {
+    ESP_LOGW("PROF", "[PROF:STALL] %s reset during a main loop block: %lums so far in %s (started at uptime %lus) loopTask=%c CPU0=%s CPU1=%s",
+             when, (unsigned long)g.previous_live.blocked_ms, g.previous_live.source,
              (unsigned long)g.previous_live.uptime_s, g.previous_live.loop_state ? g.previous_live.loop_state : '?',
              g.previous_live.cpu0, g.previous_live.cpu1);
   }
   if (g.previous_twdt.magic == kTwdtRecordMagic) {
-    ESP_LOGW("PROF", "[PROF:STALL] previous boot task watchdog fired: main loop blocked %lums in %s (started at uptime %lus) CPU0=%s CPU1=%s",
-             (unsigned long)g.previous_twdt.blocked_ms, g.previous_twdt.source,
+    ESP_LOGW("PROF", "[PROF:STALL] %s task watchdog fired: main loop blocked %lums in %s (started at uptime %lus) CPU0=%s CPU1=%s",
+             when, (unsigned long)g.previous_twdt.blocked_ms, g.previous_twdt.source,
              (unsigned long)g.previous_twdt.uptime_s, g.previous_twdt.cpu0, g.previous_twdt.cpu1);
   } else if (esp_reset_reason() == ESP_RST_TASK_WDT) {
     ESP_LOGW("PROF", "[PROF:STALL] previous boot task-watchdog reset without the watchdog interrupt's record (interrupt never ran)");

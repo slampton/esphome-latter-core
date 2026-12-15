@@ -109,6 +109,7 @@ struct PmState {
 };
 
 static RTC_NOINIT_ATTR PmCrumb s_pm_crumb;
+static RTC_NOINIT_ATTR PmCrumb s_pm_persisted_crumb;
 static DRAM_ATTR esp_timer_handle_t s_pm_wake_loop_timer = nullptr;
 static DRAM_ATTR esp_timer_handle_t s_pm_grace_end_timer = nullptr;
 static std::atomic<uint8_t> s_pm_wake_grace_req{0U};
@@ -388,16 +389,20 @@ PmCrumb &pm_previous_crumb() {
   return c;
 }
 
+void pm_clear_persisted_crumb() noexcept {
+#if LATTER_PM_AUTO_SLEEP
+  s_pm_persisted_crumb.magic = 0U;
+#endif
+}
+
 void pm_init() {
 #if LATTER_PM_AUTO_SLEEP
   PmState &st = g_pm_state;
   if (st.lock != nullptr) return;
   const esp_reset_reason_t rr = esp_reset_reason();
-  if (s_pm_crumb.magic == kPmCrumbMagic &&
-      (rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_PANIC)) {
-    pm_previous_crumb() = s_pm_crumb;
-  }
-  std::memset(&s_pm_crumb, 0, sizeof(s_pm_crumb));
+  const bool cold_boot = (rr == ESP_RST_POWERON || rr == ESP_RST_BROWNOUT || rr == ESP_RST_EXT);
+  const bool wdt_reset = (rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_PANIC);
+  reconcile_pm_crumb_records(cold_boot, wdt_reset, s_pm_crumb, s_pm_persisted_crumb, pm_previous_crumb());
 #if !defined(CONFIG_ESP_TIMER_IN_IRAM)
 #error "Latter's light-sleep wake timer needs CONFIG_ESP_TIMER_IN_IRAM (selected by CONFIG_PM_SLP_IRAM_OPT)"
 #endif
