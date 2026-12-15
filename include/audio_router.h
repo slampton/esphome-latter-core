@@ -149,34 +149,43 @@ inline bool wake_word_should_run(std::string_view ww_mode,
   return mode_allowed && !va_busy && !media_busy && !alert_or_tool_busy && !sys_busy;
 }
 
-// Must match volume_min / volume_max of latter_media_player in modules/audio_pipeline.yaml.
-inline constexpr float kMediaVolumeMin = 0.10f;
-inline constexpr float kMediaVolumeMax = 1.00f;
-// ES8311 REG32 is 0.5 dB/step linear-in-dB (0x00=-95.5 dB, 0xBF=0.0 dB, 0xFF=+32.0 dB).
-// Cloud/Neural TTS (-21..-24 LUFS) sits ~10-14 dB below mastered music (-10..-14 LUFS);
-// +24 steps (+12.0 dB) puts Assist/announcements cleanly ~2-4 dB above music while keeping
-// typical 40-62% speaker levels at or below 0 dB full-scale.
-inline constexpr float kVoiceBoostDacDelta = 24.0f / 255.0f;
-inline constexpr float kVoiceFloorDacVolume = 0.50f;
-inline constexpr float kFindMyDacVolume = 0.90f;
+// Must match volume_min / volume_max of latter_media_player & latter_sound_player
+// (single-sourced from latter_core.audio.dac_vol_{min,max} in components/latter_core/__init__.py).
+// ES8311 REG32 is 0.5 dB/step linear-in-dB (0x00=-95.5 dB, 0xBF=191/255=0.75=0.0 dB unity,
+// 0xFF=+32.0 dB). Default 0.38..0.75 maps 0..100% cleanly across -47.0..0.0 dB with zero
+// positive digital gain / clipping.
+inline constexpr float kMediaVolumeMin =
+    static_cast<float>(LATTER_AUDIO_DAC_VOL_MIN_PM) / 1000.0f;
+inline constexpr float kMediaVolumeMax =
+    static_cast<float>(LATTER_AUDIO_DAC_VOL_MAX_PM) / 1000.0f;
+// +8 ES8311 steps (+4.0 dB) puts Assist/TTS cleanly above music without harsh jumps,
+// hard-capped at kMediaVolumeMax (0.0 dB unity) and floored at -24.5 dB (~49%) when muted.
+inline constexpr float kVoiceBoostDacDelta = 8.0f / 255.0f;
+inline constexpr float kVoiceFloorDacVolume =
+    (kMediaVolumeMax < 0.56f)
+        ? kMediaVolumeMax
+        : ((kMediaVolumeMin > 0.56f) ? kMediaVolumeMin : 0.56f);
+inline constexpr float kFindMyDacVolume = kMediaVolumeMax;
 
 inline float media_dac_volume(float player_volume) noexcept {
-  if (std::isnan(player_volume)) player_volume = 0.60f;
-  if (player_volume < 0.001f) return 0.0f;
+  if (!std::isfinite(player_volume)) player_volume = 0.60f;
+  if (player_volume <= 0.005f) return 0.0f;
   const float v = std::clamp(player_volume, 0.0f, 1.0f);
   return kMediaVolumeMin + v * (kMediaVolumeMax - kMediaVolumeMin);
 }
 
-inline float alarm_output_volume(float alert_vol_pct, float media_volume) noexcept {
-  float a = alert_vol_pct;
-  if (std::isnan(a) || a <= 0.0f) a = 80.0f;
-  a = std::clamp(a, 20.0f, 100.0f);
-  const float level = media_dac_volume(a / 100.0f);
-  return std::clamp(std::max(level, media_dac_volume(media_volume)), 0.10f, 1.0f);
+// Decoupled alert/chime/alarm level (music is already ducked -50 dB during chimes/alarms):
+// maps alert_volume (20..100%) directly onto the clean [kMediaVolumeMin, kMediaVolumeMax] curve.
+inline float alarm_output_volume(float alert_vol_pct) noexcept {
+  const float a = std::isfinite(alert_vol_pct) && alert_vol_pct > 0.0f
+                      ? std::clamp(alert_vol_pct, 20.0f, 100.0f)
+                      : 80.0f;  // matches kPrefDefaultAlertVolume
+  return std::clamp(media_dac_volume(a / 100.0f), kMediaVolumeMin, kMediaVolumeMax);
 }
 
 inline float voice_output_volume(float media_volume) noexcept {
-  return std::clamp(media_dac_volume(media_volume) + kVoiceBoostDacDelta, kVoiceFloorDacVolume, 1.0f);
+  return std::clamp(media_dac_volume(media_volume) + kVoiceBoostDacDelta,
+                    kVoiceFloorDacVolume, kMediaVolumeMax);
 }
 
 struct AudioOutputVolumeInputs {
@@ -189,11 +198,11 @@ struct AudioOutputVolumeInputs {
 };
 
 // Single canonical hardware DAC output-volume resolver:
-//   Find My (0.90) > Alarm/Timer/AlertChime (alert_volume floor) > Voice/Announcement (+12 dB) > Media/GameSFX.
+//   Find My (0.0 dB max) > Alarm/Timer/AlertChime (alert_volume) > Voice/TTS (+4 dB) > Media/GameSFX/CamListen.
 inline float resolve_output_dac_volume(const AudioOutputVolumeInputs &in) noexcept {
   if (in.find_my_active) return kFindMyDacVolume;
   if (in.alarm_or_timer_ringing || in.alert_chime_active) {
-    return alarm_output_volume(in.alert_volume_pct, in.media_volume);
+    return alarm_output_volume(in.alert_volume_pct);
   }
   if (in.voice_output_active) {
     return voice_output_volume(in.media_volume);
@@ -618,6 +627,7 @@ void hal_set_i2s_clock_pins_low_emi(int mclk_pin, int bclk_pin, int lrclk_pin) n
 
 #ifdef USE_I2C
 void hal_reset_audio_codec_standby_state() noexcept;
+void hal_configure_es8311_soft_ramp(esphome::i2c::I2CBus *bus);
 void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool has_es7210 = true, int i2s_port = -1);
 void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210 = true);
 void hal_power_down_audio_and_imu_for_hibernate(esphome::i2c::I2CBus *bus, bool has_imu, bool has_es7210 = true);

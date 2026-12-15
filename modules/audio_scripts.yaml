@@ -180,10 +180,11 @@ script:
           const auto &rs = latter_core::runtime_state();
           const auto mp_st = id(latter_media_player).state;
           const bool mp_announcing = (mp_st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+          const bool cam_listen =
+              latter_core::cam_call_active() || latter_core::cam_listen_active();
           const bool media_draining_for_unsolicited_ann =
               !rs.voice.active && mp_announcing && !rs.voice.tts_received &&
-              !latter_core::cam_call_active() && !latter_core::cam_listen_active() &&
-              id(media_mixing_input).is_running();
+              !cam_listen && id(media_mixing_input).is_running();
           latter_core::AudioOutputVolumeInputs in{};
           in.media_volume = id(latter_media_player).volume;
           in.alert_volume_pct = static_cast<float>(latter_core::persisted_prefs().alert_volume);
@@ -191,7 +192,7 @@ script:
           in.alarm_or_timer_ringing = rs.alarms.ringing || rs.timers.ringing;
           in.alert_chime_active = (mode_hint == 2) || rs.alert.chime_active;
           in.voice_output_active = (mode_hint == 1) ||
-                                   (!media_draining_for_unsolicited_ann &&
+                                   (!cam_listen && !media_draining_for_unsolicited_ann &&
                                     (rs.voice.tts_received || mp_announcing ||
                                      id(announcement_mixing_input).is_running()));
           id(physical_speaker).set_volume(latter_core::resolve_output_dac_volume(in));
@@ -552,6 +553,12 @@ script:
                 then:
                   # Let final 250 ms chime DMA tail finish at alert volume before lowering DAC and un-ducking music.
                   - delay: 260ms
+                else:
+                  # When idle, wait for the physical_speaker DMA buffer to drain before cutting DAC/PA.
+                  - wait_until:
+                      condition:
+                        lambda: 'return !id(physical_speaker).has_buffered_data();'
+                      timeout: 300ms
             - lambda: |-
                 latter_core::runtime_state().alert.chime_active = false;
                 id(sync_audio_hw_state).execute(latter_core::kHwHintNone);

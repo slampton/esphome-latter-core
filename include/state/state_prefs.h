@@ -285,7 +285,7 @@ struct PersistedDevicePrefs {
   bool wake_screen_on_assist = kPrefDefaultWakeScreenOnAssist;
   uint8_t alert_volume = static_cast<uint8_t>(kPrefDefaultAlertVolume);
   uint8_t volume_step_size = static_cast<uint8_t>(kPrefDefaultVolumeStepSize);
-  uint8_t speaker_volume_pct = 60;         // 10..100 (%) local speaker boot restore level
+  uint8_t speaker_volume_pct = 60;         // 0..100 (%) local speaker boot restore level (0 = muted)
   bool game_sound_effects = kPrefDefaultGameSoundEffects;
   bool ble_beacon_enabled = false;         // Off until Latter enables native_ble_tracking
   uint8_t ble_beacon_mode = kPrefDefaultBleBeaconModeIdx;

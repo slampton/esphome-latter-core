@@ -493,26 +493,32 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     LATTER_CHECK(!should_suppress_alert_chime_in_dnd(true, static_cast<int>(AlertPriority::Critical), false));
     LATTER_CHECK(!should_suppress_alert_in_dnd(false, AlertPriority::Normal, false));
 
+    // Decoupled alert_volume (Option A) on clean ES8311 window (0.38..0.75 = -47..0.0 dB unity)
     PersistedDevicePrefs vp{};
     vp.alert_volume = 20U;
-    LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume), 0.0f) - 0.28f) < 0.001f);
+    LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume)) - 0.454f) < 0.001f);
     vp.alert_volume = 65U;
-    LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume), 0.0f) - 0.685f) < 0.001f);
+    LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume)) - 0.6205f) < 0.001f);
+    vp.alert_volume = 80U;
+    LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume)) - 0.676f) < 0.001f);
     vp.alert_volume = 100U;
-    LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume), 0.0f) - 1.00f) < 0.001f);
-    LATTER_CHECK(std::fabs(alarm_output_volume(20.0f, 0.80f) - media_dac_volume(0.80f)) < 0.001f);
+    LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume)) - 0.750f) < 0.001f);
+    LATTER_CHECK(std::fabs(alarm_output_volume(NAN) - 0.676f) < 0.001f);
 
-    // Media DAC mute/NaN + Voice boost (+12 dB / +24/255, 0.50 floor, 1.00 cap)
+    // Media DAC mute/NaN/max + Voice boost (+4.0 dB / +8/255, 0.56 floor, 0.75 unity cap)
     LATTER_CHECK(std::fabs(media_dac_volume(0.0f) - 0.0f) < 0.0001f);
     LATTER_CHECK(std::fabs(media_dac_volume(NAN) - media_dac_volume(0.60f)) < 0.0001f);
+    LATTER_CHECK(std::fabs(media_dac_volume(1.00f) - kMediaVolumeMax) < 0.0001f);
+    LATTER_CHECK(std::fabs(kMediaVolumeMax - 0.75f) < 0.0001f);
     LATTER_CHECK(std::fabs(voice_output_volume(0.0f) - kVoiceFloorDacVolume) < 0.0001f);
     LATTER_CHECK(std::fabs(voice_output_volume(0.10f) - kVoiceFloorDacVolume) < 0.0001f);
     LATTER_CHECK(std::fabs(voice_output_volume(0.58f) - (media_dac_volume(0.58f) + kVoiceBoostDacDelta)) < 0.0001f);
-    LATTER_CHECK(voice_output_volume(0.58f) > media_dac_volume(0.58f) + 0.09f);
-    LATTER_CHECK(std::fabs(voice_output_volume(1.00f) - 1.00f) < 0.0001f);
+    LATTER_CHECK(voice_output_volume(0.58f) > media_dac_volume(0.58f) + 0.030f);
+    LATTER_CHECK(voice_output_volume(0.58f) < media_dac_volume(0.58f) + 0.033f);
+    LATTER_CHECK(std::fabs(voice_output_volume(1.00f) - kMediaVolumeMax) < 0.0001f);
 
     // Single canonical output DAC volume priority:
-    //   Find My (0.90) > Alarm/Timer/AlertChime (alert_volume floor) > Voice (+12 dB) > Media/GameSFX
+    //   Find My (0.75 unity) > Alarm/Timer/AlertChime (decoupled alert_volume) > Voice (+4 dB) > Media/GameSFX/CamListen
     AudioOutputVolumeInputs v_in{};
     v_in.media_volume = 0.58f;
     v_in.alert_volume_pct = 80.0f;
@@ -521,12 +527,18 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     v_in.voice_output_active = true;
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - voice_output_volume(0.58f)) < 0.0001f);
     v_in.alert_chime_active = true;
-    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f, 0.58f)) < 0.0001f);
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f)) < 0.0001f);
     v_in.alert_chime_active = false;
     v_in.alarm_or_timer_ringing = true;
-    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f, 0.58f)) < 0.0001f);
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f)) < 0.0001f);
+    // Option A decoupling: high media_volume must NOT raise low alert_volume_pct
+    v_in.media_volume = 0.80f;
+    v_in.alert_volume_pct = 20.0f;
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(20.0f)) < 0.0001f);
+    LATTER_CHECK(resolve_output_dac_volume(v_in) < media_dac_volume(0.80f));
     v_in.find_my_active = true;
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - kFindMyDacVolume) < 0.0001f);
+    LATTER_CHECK(std::fabs(kFindMyDacVolume - 0.75f) < 0.0001f);
 
     // ProtoDomainReducer active_media: skip redundant local volume sync when volume is unchanged
     auto saved_ms = media_state();

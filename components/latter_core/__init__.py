@@ -75,6 +75,8 @@ CONF_OUT_RATE = "out_rate"
 CONF_OUT_CHANNELS = "out_channels"
 CONF_OUT_BITS = "out_bits"
 CONF_IN_RATE = "in_rate"
+CONF_DAC_VOL_MIN = "dac_vol_min"
+CONF_DAC_VOL_MAX = "dac_vol_max"
 
 # Capability keys
 CONF_TOUCH = "touch"
@@ -174,6 +176,8 @@ _AUDIO_SCHEMA = cv.Schema(
         cv.Optional(CONF_OUT_CHANNELS, default=1): cv.int_range(min=1, max=2),
         cv.Optional(CONF_OUT_BITS, default=16): cv.one_of(16, 24, 32, int=True),
         cv.Optional(CONF_IN_RATE, default=16000): cv.int_range(min=8000, max=48000),
+        cv.Optional(CONF_DAC_VOL_MIN, default=0.38): cv.float_range(min=0.05, max=0.70),
+        cv.Optional(CONF_DAC_VOL_MAX, default=0.75): cv.float_range(min=0.40, max=0.75),
     }
 )
 
@@ -281,7 +285,29 @@ def compute_auto_font_sizes(
     }
 
 
+def _sync_audio_dac_volume_bounds(
+    config: dict[str, Any], full_cfg: dict[str, Any]
+) -> None:
+    caps = config.get(CONF_CAPABILITIES) or {}
+    if not caps.get(CONF_AUDIO, True):
+        return
+    audio = config.get(CONF_AUDIO) or {}
+    dac_min = float(audio.get(CONF_DAC_VOL_MIN, 0.38))
+    dac_max = float(audio.get(CONF_DAC_VOL_MAX, 0.75))
+    for mp_entry in full_cfg.get("media_player") or ():
+        if not isinstance(mp_entry, dict):
+            continue
+        if str(mp_entry.get(CONF_ID, "")) in (
+            "latter_media_player",
+            "latter_sound_player",
+        ):
+            mp_entry["volume_min"] = dac_min
+            mp_entry["volume_max"] = dac_max
+
+
 def _final_validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
+    full_cfg = fv.full_config.get(None) or CORE.config or {}
+    _sync_audio_dac_volume_bounds(config, full_cfg)
     caps = config.get(CONF_CAPABILITIES) or {}
     if not caps.get(CONF_DISPLAY, False):
         return config
@@ -299,7 +325,6 @@ def _final_validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
         is_stationary=bool(caps.get(CONF_STATIONARY, False)),
         is_round=bool(disp.get(CONF_ROUND, False)),
     )
-    full_cfg = fv.full_config.get(None) or CORE.config or {}
     for font_entry in full_cfg.get("font") or ():
         if not isinstance(font_entry, dict):
             continue
@@ -365,6 +390,13 @@ def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
         raise cv.Invalid(
             "backlight.duty_min_pm must be <= backlight.duty_max_pm",
             path=[CONF_BACKLIGHT, CONF_DUTY_MIN_PM],
+        )
+
+    audio = dict(config.get(CONF_AUDIO) or {})
+    if float(audio.get(CONF_DAC_VOL_MIN, 0.38)) >= float(audio.get(CONF_DAC_VOL_MAX, 0.75)):
+        raise cv.Invalid(
+            "audio.dac_vol_min must be strictly less than audio.dac_vol_max",
+            path=[CONF_AUDIO, CONF_DAC_VOL_MIN],
         )
 
     config[CONF_CAPABILITIES] = caps
@@ -588,6 +620,14 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
     cg.add_define("LATTER_AUDIO_OUT_CH", int(audio[CONF_OUT_CHANNELS]))
     cg.add_define("LATTER_AUDIO_OUT_BITS", int(audio[CONF_OUT_BITS]))
     cg.add_define("LATTER_AUDIO_IN_RATE", int(audio[CONF_IN_RATE]))
+    cg.add_define(
+        "LATTER_AUDIO_DAC_VOL_MIN_PM",
+        round(float(audio[CONF_DAC_VOL_MIN]) * 1000.0),
+    )
+    cg.add_define(
+        "LATTER_AUDIO_DAC_VOL_MAX_PM",
+        round(float(audio[CONF_DAC_VOL_MAX]) * 1000.0),
+    )
 
     # Capability flags
     has_audio = bool(caps[CONF_AUDIO])

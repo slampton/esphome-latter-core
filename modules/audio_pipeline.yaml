@@ -8,6 +8,8 @@
 
 substitutions:
   announcement_buffer_s: "1"
+  audio_dac_vol_min: "38%"
+  audio_dac_vol_max: "75%"
 
 esphome:
   on_boot:
@@ -183,7 +185,9 @@ media_player:
   - platform: speaker_source
     id: latter_sound_player
     internal: true
-    volume_initial: 100%
+    volume_initial: 60%
+    volume_min: ${audio_dac_vol_min}
+    volume_max: ${audio_dac_vol_max}
     media_pipeline:
       format: FLAC
       num_channels: ${audio_out_channels}
@@ -240,8 +244,8 @@ media_player:
         - sendspin_source
     volume_initial: 60%
     volume_increment: 5%
-    volume_min: 10%
-    volume_max: 100%
+    volume_min: ${audio_dac_vol_min}
+    volume_max: ${audio_dac_vol_max}
     on_state:
       then:
         - lambda: |-

@@ -1031,6 +1031,15 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(audio_hal_es8311_yaml.find("i2s_shared_bus).get_port()") != std::string::npos);
   LATTER_CHECK(audio_hal_es7210_yaml.find("hal_set_i2s_clock_pins_low_emi(") != std::string::npos);
   LATTER_CHECK(audio_hal_es8311_yaml.find("hal_set_i2s_clock_pins_low_emi(") != std::string::npos);
+  LATTER_CHECK(audio_hal_es7210_yaml.find("hal_configure_es8311_soft_ramp(") != std::string::npos);
+  LATTER_CHECK(audio_hal_es8311_yaml.find("hal_configure_es8311_soft_ramp(") != std::string::npos);
+  LATTER_CHECK(audio_pipe_yaml.find("audio_dac_vol_min: \"38%\"") != std::string::npos);
+  LATTER_CHECK(audio_pipe_yaml.find("audio_dac_vol_max: \"75%\"") != std::string::npos);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "volume_min: ${audio_dac_vol_min}") == 2U);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "volume_max: ${audio_dac_vol_max}") == 2U);
+  LATTER_CHECK(audio_pipe_yaml.find("volume_initial: 100%") == std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("cam_listen_active()") != std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("!id(physical_speaker).has_buffered_data()") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("GPIO_DRIVE_CAP_0") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("i2s_ll_tx_disable_clock") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("i2s_ll_rx_disable_clock") != std::string::npos);
@@ -2510,8 +2519,19 @@ void test_compiled_camera_and_power_supervisors() {
 
       hal_reset_audio_codec_standby_state();
       MockAudioI2CBus i2c_bus{};
+      // Soft-ramp boot config writes ES8311 REG37 = 0x18 when codec driver is enabled.
+      hal_configure_es8311_soft_ramp(&i2c_bus);
+#if LATTER_DRV_CODEC_ES8311
+      LATTER_CHECK(i2c_bus.writes.size() == 1U &&
+                   i2c_bus.writes[0].addr == 0x18 &&
+                   i2c_bus.writes[0].reg == 0x37 &&
+                   i2c_bus.writes[0].val == 0x18);
+#else
+      LATTER_CHECK(i2c_bus.writes.empty());
+#endif
+      i2c_bus.writes.clear();
 #if !LATTER_IS_STATIONARY && LATTER_DRV_CODEC_ES8311
-      // (a) Clean standby captures snapshots; single transient NACK on wake heals via inline retry.
+      // (a) Clean standby captures snapshots (including REG37 soft-ramp); single transient NACK on wake heals via inline retry.
       hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);
       LATTER_CHECK(!audio_codecs_just_woke() && !audio_codec_wake_retry_pending());
       i2c_bus.writes.clear();
@@ -2520,12 +2540,14 @@ void test_compiled_camera_and_power_supervisors() {
       LATTER_CHECK(audio_codecs_just_woke() && !audio_codec_wake_retry_pending());
       LATTER_CHECK(i2c_bus.fail_next_writes == 0);
       bool saw_es8311_snap_01 = false;
+      bool saw_es8311_snap_37 = false;
       bool saw_es7210_snap_47 = false;
       for (const auto &w : i2c_bus.writes) {
         if (w.addr == 0x18 && w.reg == 0x01 && w.val == static_cast<uint8_t>(0xA0U ^ 0x01U)) saw_es8311_snap_01 = true;
+        if (w.addr == 0x18 && w.reg == 0x37 && w.val == static_cast<uint8_t>(0xA0U ^ 0x37U)) saw_es8311_snap_37 = true;
         if (w.addr == 0x40 && w.reg == 0x47 && w.val == static_cast<uint8_t>(0x50U ^ 0x47U)) saw_es7210_snap_47 = true;
       }
-      LATTER_CHECK(saw_es8311_snap_01 && saw_es7210_snap_47);
+      LATTER_CHECK(saw_es8311_snap_01 && saw_es8311_snap_37 && saw_es7210_snap_47);
 
       // (b) Persistent wake I2C error retains standby state + snapshots and arms 1s supervisor retry (even during VA).
       hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);

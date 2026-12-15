@@ -102,7 +102,7 @@ bool read_reg_with_retry(esphome::i2c::I2CBus *bus, uint8_t addr, uint8_t reg, u
 
 struct CodecStandbyState {
   static constexpr uint8_t kMaxAutoWakeRetries = 3U;
-  static constexpr uint8_t kEs8311SnapRegs[] = {0x01, 0x02, 0x0D, 0x0E, 0x12, 0x14, 0x15, 0x17, 0x45};
+  static constexpr uint8_t kEs8311SnapRegs[] = {0x01, 0x02, 0x0D, 0x0E, 0x12, 0x14, 0x15, 0x17, 0x37, 0x45};
   static constexpr uint8_t kEs7210SnapRegs[] = {0x47, 0x48, 0x49, 0x4A};
 
   int last_stby{-1};
@@ -127,6 +127,22 @@ void hal_reset_audio_codec_standby_state() noexcept {
 #endif
   audio_codecs_just_woke() = false;
   audio_codec_wake_retry_pending() = false;
+}
+
+void hal_configure_es8311_soft_ramp(esphome::i2c::I2CBus *bus) {
+#if LATTER_DRV_CODEC_ES8311
+  if (bus == nullptr) return;
+  // REG37 (DAC_RAMPRATE): bits [7:4] = 0x1 (0.25 dB / 4 LRCK ~= 1.3 ms per 4 dB at 48 kHz),
+  // bit 3 = 1 (DAC_EQBYPASS, matching ESPHome ES8311::setup()). Eliminates volume-step clicks.
+  const uint8_t reg37[2] = {0x37, 0x18};
+  if (!write_reg_with_retry(bus, 0x18, reg37, 2)) {
+#ifdef ESP_LOGW
+    ESP_LOGW("PROF", "[PROF:AUDIO] ES8311 soft-ramp REG37 write failed");
+#endif
+  }
+#else
+  (void)bus;
+#endif  // LATTER_DRV_CODEC_ES8311
 }
 
 void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool has_es7210, int i2s_port) {

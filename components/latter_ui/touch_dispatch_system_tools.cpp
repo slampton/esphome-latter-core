@@ -739,7 +739,9 @@ bool TouchGestureEngine::handle_tap_system_tools_(
       if (wid == WidgetId::SYS_ALERT_VOL_SLIDER &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
         const float cur_a_f = rt_.num_val(UiNumberId::ALERT_VOLUME);
-        const int cur_a = (std::isnan(cur_a_f) || cur_a_f < 20.0f) ? 70 : static_cast<int>(std::round(cur_a_f));
+        const int cur_a = (std::isnan(cur_a_f) || cur_a_f < 20.0f)
+                              ? latter_core::kPrefDefaultAlertVolume
+                              : static_cast<int>(std::round(cur_a_f));
         const int nxt_a = static_cast<int>(step_wrap_range(static_cast<float>(cur_a), 10.0f, 20.0f, 100.0f));
         rt_.set_num_val(UiNumberId::ALERT_VOLUME, static_cast<float>(nxt_a));
         rt_.schedule_disp();

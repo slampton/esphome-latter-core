@@ -512,7 +512,7 @@ float media_step_volume(int dir,
     last_local_vol_tap_ms() = now_ms;
     m.has_local_vol_tap = true;
     float cur = current_local_vol;
-    if (std::isnan(cur) || cur < 0.0f) cur = 0.70f;
+    if (std::isnan(cur) || cur < 0.0f) cur = 0.60f;
     const float new_vol = (step_dir > 0) ? std::min(1.00f, cur + step)
                                          : std::max(0.00f, cur - step);
     const int new_pct = static_cast<int>(std::lround(new_vol * 100.0f));

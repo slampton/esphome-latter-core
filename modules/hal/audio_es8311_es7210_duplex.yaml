@@ -14,6 +14,7 @@ esphome:
                 static_cast<int>(pins.mclk),
                 static_cast<int>(pins.bclk),
                 static_cast<int>(pins.ws));
+            latter_core::hal_configure_es8311_soft_ramp(id(bus_internal));
 
 i2s_audio:
   - id: i2s_shared_bus
