@@ -24,6 +24,8 @@ substitutions:
   api_reboot_timeout: "0s"
   # Dial HA :6054 1 s after Wi-Fi connect so post-hibernate wakes bypass HA's 10-60 s reconnect backoff.
   api_outgoing_delay: "1s"
+  # Portable battery device: 3x fewer Native API keepalive wakes during automatic light sleep.
+  api_keepalive: "180s"
   sendspin_buffer_size: "1048576"
   # Keep micro_wake_word in 200 MHz PSRAM behind the 256 KB unified L2 cache so internal/DMA SRAM
   # keeps ~208 KB+ contiguous headroom across multi-wake-word configurations with zero LOWWATER dips.

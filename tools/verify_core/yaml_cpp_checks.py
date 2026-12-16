@@ -115,6 +115,7 @@ class Speaker {
  public:
   bool is_running() const { return false; }
   bool is_stopped() const { return true; }
+  bool is_played_out() const { return false; }
   bool has_buffered_data() const { return false; }
   float get_volume() const { return 0.5f; }
   void set_volume(float) {}
@@ -623,7 +624,7 @@ class _StandaloneVarState:
         ind = len(stripped) - len(stripped.lstrip(" "))
         if re.match(r"^\s*-\s*(?:id|action)\s*:", stripped) and ind <= MAX_ACTION_INDENT:
             self.active_vars, self.in_vars, self.is_api_vars, self.client_hook = [], False, False, ""
-        m_ch = re.match(r"^\s*(on_client_connected|on_client_disconnected)\s*:\s*$", stripped)
+        m_ch = re.match(r"^\s*(on_client_connected|on_client_synced|on_client_disconnected)\s*:\s*$", stripped)
         if m_ch:
             self.client_hook, self.active_vars, self.in_vars, self.is_api_vars = m_ch.group(1), [], False, False
         m_vh = re.match(r"^(\s*)(parameters|variables)\s*:\s*$", stripped)
@@ -687,7 +688,7 @@ def _append_standalone_yaml_lambdas(
         if any(m_q.group(2) in esp_only_ns_syms.get(m_q.group(1), set()) for m_q in qual_re.finditer(bclean)):
             continue
         params = list(st.active_vars)
-        if st.client_hook == "on_client_connected":
+        if st.client_hook in ("on_client_connected", "on_client_synced"):
             params = [("client_info", "std::string"), ("client_address", "std::string")]
         elif st.client_hook == "on_client_disconnected":
             params = [("client_info", "std::string")]
@@ -787,8 +788,8 @@ def _sanitize_full_lambda_cpp(code: str) -> str:
 
 FULL_HOOK_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*(on_progress|on_begin|on_end|on_error|on_abort|"
-    r"on_client_connected|on_client_disconnected|"
-    r"on_wake_word_detected|on_listening|on_stt_vad_start|on_stt_vad_end|"
+    r"on_client_connected|on_client_synced|on_client_disconnected|"
+    r"on_wake_word_detected|on_wake_word_rejected|on_listening|on_stt_vad_start|on_stt_vad_end|"
     r"on_stt_end|on_intent_progress|on_tts_start|on_tts_end|"
     r"on_timer_started|on_timer_updated|on_timer_cancelled|on_timer_finished|"
     r"on_value|on_state|on_play|on_pause|on_idle|on_announcement|on_press|on_release)\s*:\s*$"
@@ -841,7 +842,7 @@ class _FullYamlState:
         m_hk = FULL_HOOK_RE.match(stripped)
         if m_hk:
             self.hook = m_hk.group(1)
-            if self.hook in ("on_client_connected", "on_client_disconnected"):
+            if self.hook in ("on_client_connected", "on_client_synced", "on_client_disconnected"):
                 self.active_vars, self.in_vars = [], False
         m_ot = re.match(r"^\s*(on_touch|on_update|on_release)\s*:\s*$", stripped)
         if m_ot and self.rel.endswith(("gui.yaml", "gui_touch.yaml")):
@@ -878,7 +879,7 @@ class _FullYamlState:
                 return gui_map[self.on_touch]
         if self.in_write_action:
             return [("state", "float")]
-        if self.hook in ("on_client_connected", "on_client_disconnected") and self.section == "api":
+        if self.hook in ("on_client_connected", "on_client_synced", "on_client_disconnected") and self.section == "api":
             return [("client_info", "std::string"), ("client_address", "std::string")]
         if self.hook == "on_error" and self.section == "voice_assistant":
             return [("code", "std::string"), ("message", "std::string")]

@@ -2311,6 +2311,36 @@ void test_compiled_camera_and_power_supervisors() {
   LATTER_CHECK(cutoffs_custom.okay_nabu == 230U && cutoffs_custom.hey_luna == 77U &&
                cutoffs_custom.hey_jarvis == 254U && cutoffs_custom.hey_mycroft == 254U &&
                cutoffs_custom.alexa == 247U);
+  // Server-verified wake_word_audio cutoffs (Voice PE verified presets 128/102/77 for verified models;
+  // hey_luna & alexa keep strict local baselines; Custom stays clamped to [77..254])
+  const auto cutoffs_custom_v = resolve_wake_word_cutoffs(true);
+  LATTER_CHECK(cutoffs_custom_v.okay_nabu == 230U && cutoffs_custom_v.hey_luna == 77U &&
+               cutoffs_custom_v.hey_jarvis == 254U && cutoffs_custom_v.hey_mycroft == 254U &&
+               cutoffs_custom_v.alexa == 247U);
+  p_au = PersistedDevicePrefs{};
+  const auto cutoffs_def_v = resolve_wake_word_cutoffs(true);
+  LATTER_CHECK(cutoffs_def_v.okay_nabu == 128U && cutoffs_def_v.hey_jarvis == 128U &&
+               cutoffs_def_v.hey_mycroft == 128U && cutoffs_def_v.hey_luna == 247U &&
+               cutoffs_def_v.alexa == 230U);
+  p_au.ww_sens_okay_nabu = 1;
+  p_au.ww_sens_hey_luna = 1;
+  p_au.ww_sens_hey_jarvis = 1;
+  p_au.ww_sens_hey_mycroft = 1;
+  p_au.ww_sens_alexa = 1;
+  const auto cutoffs_mod_v = resolve_wake_word_cutoffs(true);
+  LATTER_CHECK(cutoffs_mod_v.okay_nabu == 102U && cutoffs_mod_v.hey_jarvis == 102U &&
+               cutoffs_mod_v.hey_mycroft == 102U && cutoffs_mod_v.hey_luna == 235U &&
+               cutoffs_mod_v.alexa == 217U);
+  p_au.ww_sens_okay_nabu = 2;
+  p_au.ww_sens_hey_luna = 2;
+  p_au.ww_sens_hey_jarvis = 2;
+  p_au.ww_sens_hey_mycroft = 2;
+  p_au.ww_sens_alexa = 2;
+  const auto cutoffs_very_v = resolve_wake_word_cutoffs(true);
+  LATTER_CHECK(cutoffs_very_v.okay_nabu == 77U && cutoffs_very_v.hey_jarvis == 77U &&
+               cutoffs_very_v.hey_mycroft == 77U && cutoffs_very_v.hey_luna == 212U &&
+               cutoffs_very_v.alexa == 199U);
+  p_au = PersistedDevicePrefs{};
 
   p_au.wake_word_mode = 1;  // Docked Only (opts: Disabled=0, Docked Only=1, Always On=2 -> check helper with explicit strings via pref index)
   // Verify should_audio_codecs_standby & should_wake_word_run under active wake word mode
@@ -2338,6 +2368,48 @@ void test_compiled_camera_and_power_supervisors() {
     LATTER_CHECK(!audio_1s_supervisor().step_1s(15000U, hw).cancel_va_watchdog);
     LATTER_CHECK(audio_1s_supervisor().step_1s(51000U, hw).cancel_va_watchdog);
     r_au.voice.active = false;
+  }
+
+  // Silent wake-word verification lifecycle (ESPHome 2026.12 wake_word_audio)
+  {
+    r_au.nav.gui_page = PageId::WEATHER;
+    r_au.nav.display_power_state = 2;
+    r_au.voice.return_page = PageId::HOME;
+    r_au.voice.last_detected_wake_word = "Okay Nabu";
+    va_display_restore().armed = false;
+    begin_va_wake_word_verify_state(58000U);
+    LATTER_CHECK(r_au.voice.wake_word_verifying && !r_au.voice.active && !r_au.voice.tts_received);
+    LATTER_CHECK(!va_display_restore().armed);
+    AudioHwSnapshot hw_v{};
+    hw_v.wifi_connected = true;
+    r_au.hw_usb_connected = true;
+    LATTER_CHECK(!should_wake_word_run(58500U, hw_v));
+    LATTER_CHECK(!can_finish_media_idle(hw_v));
+    finish_va_wake_word_rejected_state();
+    LATTER_CHECK(!r_au.voice.wake_word_verifying && !r_au.voice.active &&
+                 r_au.voice.last_detected_wake_word.empty() && !va_display_restore().armed);
+    LATTER_CHECK(radio_boost_until_ms() == 0U && r_au.nav.gui_page == PageId::WEATHER);
+    LATTER_CHECK(should_wake_word_run(59000U, hw_v));
+
+    // Preempt / cancel / error during silent verification clear flag without jumping pages
+    begin_va_wake_word_verify_state(59100U);
+    LATTER_CHECK(preempt_va_for_alert_state(59200U, false));
+    LATTER_CHECK(!r_au.voice.wake_word_verifying && r_au.nav.gui_page == PageId::WEATHER);
+
+    begin_va_wake_word_verify_state(59300U);
+    cancel_va_session_state(true);
+    LATTER_CHECK(!r_au.voice.wake_word_verifying && r_au.nav.gui_page == PageId::WEATHER);
+
+    begin_va_wake_word_verify_state(59400U);
+    (void)handle_va_error_state(59500U);
+    LATTER_CHECK(!r_au.voice.wake_word_verifying && r_au.nav.gui_page == PageId::WEATHER);
+
+    // Confirmation transitions cleanly into active VA session and clears wake_word_verifying
+    begin_va_wake_word_verify_state(59600U);
+    p_au.wake_screen_on_assist = true;
+    LATTER_CHECK(begin_va_session_state(59700U, false, true));
+    LATTER_CHECK(!r_au.voice.wake_word_verifying && r_au.voice.active && r_au.voice.return_page == PageId::WEATHER);
+    (void)finish_va_tts_drain_state();
   }
 
   // VA session start, TTS drain finish, preempt, cancel, pause/resume & dictation
@@ -2676,17 +2748,32 @@ void test_compiled_camera_and_power_supervisors() {
     }
 #endif  // USE_I2C
 
-    // 12. Track 3.3: Event-driven audio script waits replace blind pause_all_music & sync_audio_hw_state sleeps
+    // 12. Track 3.3 + ESPHome 2026.12 platform upgrades: is_played_out(), wake_word_audio, task_core,
+    // on_client_synced, api_keepalive, and single-key ESPPreferenceObject::sync()
     {
       const std::string audio_scripts_yaml = read_repo_file("../../modules/audio_scripts.yaml");
+      const std::string audio_pipe_yaml_chk = read_repo_file("../../modules/audio_pipeline.yaml");
       const std::string va_yaml_chk = read_repo_file("../../modules/voice_assistant.yaml");
+      const std::string sys_core_chk = read_repo_file("../../modules/system_core.yaml");
+      const std::string nvs_snap_h = read_repo_file("../../include/state/state_nvs_snapshot.h");
       LATTER_CHECK(audio_scripts_yaml.find("script.wait: pause_all_music") != std::string::npos);
       LATTER_CHECK(audio_scripts_yaml.find("script.stop: pause_all_music") != std::string::npos);
-      LATTER_CHECK(audio_scripts_yaml.find("!id(media_mixing_input).is_running()") != std::string::npos);
+      LATTER_CHECK(audio_scripts_yaml.find("id(media_mixing_input).is_stopped() || id(media_mixing_input).is_played_out()") != std::string::npos);
+      LATTER_CHECK(audio_scripts_yaml.find("id(va).is_wake_word_audio_active()") != std::string::npos);
       LATTER_CHECK(audio_scripts_yaml.find("script.wait: sync_audio_hw_state") != std::string::npos);
       LATTER_CHECK(audio_scripts_yaml.find("delay: 40ms") == std::string::npos);
+      LATTER_CHECK(audio_pipe_yaml_chk.find("is_played_out()") != std::string::npos);
       LATTER_CHECK(va_yaml_chk.find("script.wait: pause_all_music") != std::string::npos);
       LATTER_CHECK(va_yaml_chk.find("delay: 150ms") == std::string::npos);
+      LATTER_CHECK(va_yaml_chk.find("task_core: 1") != std::string::npos);
+      LATTER_CHECK(va_yaml_chk.find("wake_word_audio:") != std::string::npos);
+      LATTER_CHECK(va_yaml_chk.find("on_wake_word_detected:") != std::string::npos);
+      LATTER_CHECK(va_yaml_chk.find("on_wake_word_rejected:") != std::string::npos);
+      LATTER_CHECK(va_yaml_chk.find("on_client_disconnected:") != std::string::npos);
+      LATTER_CHECK(sys_core_chk.find("keepalive: ${api_keepalive}") != std::string::npos);
+      LATTER_CHECK(sys_core_chk.find("on_client_synced:") != std::string::npos);
+      LATTER_CHECK(nvs_snap_h.find("pref.sync()") != std::string::npos);
+      LATTER_CHECK(nvs_snap_h.find("global_preferences->sync()") == std::string::npos);
     }
 
     reset_runtime_state();

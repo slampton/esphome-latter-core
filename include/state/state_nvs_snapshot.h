@@ -334,8 +334,8 @@ inline bool save_hibernate_snapshot(const char *tz_override = nullptr, bool *out
   }
 #if LATTER_HAS_ESP_PREFS
   if (esphome::global_preferences == nullptr) return false;
-  const bool ok = hibernate_snapshot_handle().save(&snap);
-  esphome::global_preferences->sync();
+  auto &pref = hibernate_snapshot_handle();
+  const bool ok = pref.save(&snap) && pref.sync();
   if (ok) {
     sync.has_saved_hash = true;
     sync.saved_hash = snap_hash;

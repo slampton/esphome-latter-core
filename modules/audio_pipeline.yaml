@@ -18,10 +18,14 @@ esphome:
         - lambda: |-
             latter_core::audio_arbitrator().bind_host_driver(+[](uint32_t now_ms) {
               latter_core::AudioArbitratorInputs in{};
-              in.ann_has_buffered = id(announcement_mixing_input).has_buffered_data();
-              in.snd_has_buffered = id(sound_mixing_input).has_buffered_data();
-              in.phys_spk_has_buffered = id(physical_speaker).has_buffered_data();
-              in.media_mixer_running = id(media_mixing_input).is_running();
+              auto spk_unplayed = [](const speaker::Speaker *s) -> bool {
+                return s->has_buffered_data() || (s->is_running() && !s->is_played_out());
+              };
+              in.ann_has_buffered = spk_unplayed(id(announcement_mixing_input));
+              in.snd_has_buffered = spk_unplayed(id(sound_mixing_input));
+              in.phys_spk_has_buffered = spk_unplayed(id(physical_speaker));
+              in.media_mixer_running =
+                  id(media_mixing_input).is_running() && !id(media_mixing_input).is_played_out();
               in.mp_announcing =
                   (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
               const auto out = latter_core::audio_arbitrator().step(now_ms, in);

@@ -864,19 +864,31 @@ bool is_alert_or_tool_busy_for_ww(bool include_dictation) noexcept {
 
 }  // namespace
 
-WakeWordCutoffs resolve_wake_word_cutoffs() noexcept {
+WakeWordCutoffs resolve_wake_word_cutoffs(bool server_verified) noexcept {
   const auto &prefs = persisted_prefs();
   WakeWordCutoffs out{};
   // Calibrated to Home Assistant Voice PE (okay_nabu@20241226.3, hey_jarvis@v2, hey_mycroft@v2)
-  // and manifest baselines (hey_luna@v2, alexa@v2).
-  out.okay_nabu = map_ww_cutoff(
-      pref_ww_sens_cstr(prefs.ww_sens_okay_nabu), 217U, 176U, 143U, prefs.ww_cutoff_okay_nabu);
+  // and manifest baselines (hey_luna@v2, alexa@v2). When Home Assistant's Next-generation voice
+  // wake_word_audio server verification is active, relax the verified models to Voice PE's
+  // verified-mode proposer cutoffs (0.50 / 0.40 / 0.30 -> 128 / 102 / 77) while keeping local-only
+  // models (hey_luna, alexa) on their strict local thresholds.
+  if (server_verified) {
+    out.okay_nabu = map_ww_cutoff(
+        pref_ww_sens_cstr(prefs.ww_sens_okay_nabu), 128U, 102U, 77U, prefs.ww_cutoff_okay_nabu);
+    out.hey_jarvis = map_ww_cutoff(
+        pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis), 128U, 102U, 77U, prefs.ww_cutoff_hey_jarvis);
+    out.hey_mycroft = map_ww_cutoff(
+        pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft), 128U, 102U, 77U, prefs.ww_cutoff_hey_mycroft);
+  } else {
+    out.okay_nabu = map_ww_cutoff(
+        pref_ww_sens_cstr(prefs.ww_sens_okay_nabu), 217U, 176U, 143U, prefs.ww_cutoff_okay_nabu);
+    out.hey_jarvis = map_ww_cutoff(
+        pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis), 247U, 235U, 212U, prefs.ww_cutoff_hey_jarvis);
+    out.hey_mycroft = map_ww_cutoff(
+        pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft), 253U, 242U, 237U, prefs.ww_cutoff_hey_mycroft);
+  }
   out.hey_luna = map_ww_cutoff(
       pref_ww_sens_cstr(prefs.ww_sens_hey_luna), 247U, 235U, 212U, prefs.ww_cutoff_hey_luna);
-  out.hey_jarvis = map_ww_cutoff(
-      pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis), 247U, 235U, 212U, prefs.ww_cutoff_hey_jarvis);
-  out.hey_mycroft = map_ww_cutoff(
-      pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft), 253U, 242U, 237U, prefs.ww_cutoff_hey_mycroft);
   out.alexa = map_ww_cutoff(
       pref_ww_sens_cstr(prefs.ww_sens_alexa), 230U, 217U, 199U, prefs.ww_cutoff_alexa);
   return out;
@@ -886,8 +898,8 @@ bool should_wake_word_run(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept {
   const auto &rs = runtime_state();
   const auto &p = persisted_prefs();
   if (p.bedtime_active && p.bedtime_mute_wake_word) return false;
-  const bool va_busy = rs.voice.active || hw.va_running || !rs.voice.status_text.empty() ||
-                       rs.voice.tts_received || hw.ann_mix_running;
+  const bool va_busy = rs.voice.active || rs.voice.wake_word_verifying || hw.va_running ||
+                       !rs.voice.status_text.empty() || rs.voice.tts_received || hw.ann_mix_running;
   const bool media_busy = is_media_busy_for_ww(hw);
   const bool alert_or_tool_busy = is_alert_or_tool_busy_for_ww(true);
   const bool sys_busy = rs.nav.is_hibernating || rs.nav.ota_in_progress ||
@@ -980,7 +992,7 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
     act.init_ww = true;
   } else if (audio_codec_wake_retry_pending()) {
     act.sync_ww = true;
-  } else if (!rs.voice.active && !rs.voice.tts_received) {
+  } else if (!rs.voice.active && !rs.voice.wake_word_verifying && !rs.voice.tts_received) {
     if (phys_audio_just_stopped ||
         ((boot_sync_settled_for_audio() || now_ms > 12500U) && (should_wake_word_run(now_ms, hw) != hw.mww_running))) {
       act.sync_ww = true;
@@ -988,7 +1000,7 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
   }
 
   // Voice Assistant stuck-open watchdog (auto-recovers mic/speaker if HA drops >35s).
-  if (rs.voice.active || !rs.voice.status_text.empty()) {
+  if (rs.voice.active || rs.voice.wake_word_verifying || !rs.voice.status_text.empty()) {
     if (va_stuck_since_ms_ == 0U) {
       va_stuck_since_ms_ = (now_ms == 0U) ? 1U : now_ms;
     } else if ((now_ms - va_stuck_since_ms_ > 35000U) &&
@@ -1123,6 +1135,7 @@ DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint3
 VaErrorOutcome handle_va_error_state(uint32_t now_ms) {
   auto &rs = runtime_state();
   audio_arbitrator().cancel_echo_gate();
+  rs.voice.wake_word_verifying = false;
   if (is_any_dictation_or_ptt_active()) {
     rs.voice.intercom_turn = false;
     rs.voice.vad_active = false;
@@ -1176,6 +1189,7 @@ bool handle_va_end_dictation_cleanup(uint32_t now_ms) {
 
 bool begin_va_tts_response_state(uint32_t now_ms, bool panel_is_on) noexcept {
   auto &rs = runtime_state();
+  rs.voice.wake_word_verifying = false;
   display_lifecycle().disarm_idle();
   bool wake_screen = false;
   if (!rs.voice.active) {
@@ -1201,8 +1215,25 @@ void finish_alarm_sound_state(bool local_mp_playing) noexcept {
   }
 }
 
+void begin_va_wake_word_verify_state(uint32_t now_ms) noexcept {
+  auto &rs = runtime_state();
+  audio_arbitrator().cancel_echo_gate();
+  request_radio_boost(now_ms, 15000U);
+  rs.voice.wake_word_verifying = true;
+  rs.voice.tts_received = false;
+}
+
+void finish_va_wake_word_rejected_state() noexcept {
+  auto &rs = runtime_state();
+  audio_arbitrator().cancel_echo_gate();
+  rs.voice.wake_word_verifying = false;
+  rs.voice.last_detected_wake_word.clear();
+  radio_boost_until_ms() = 0U;
+}
+
 bool begin_va_session_state(uint32_t now_ms, bool panel_is_on, bool mark_active) noexcept {
   auto &rs = runtime_state();
+  rs.voice.wake_word_verifying = false;
   audio_arbitrator().cancel_echo_gate();
   request_radio_boost(now_ms, 15000U);
   va_display_restore().capture(rs.nav.display_power_state, panel_is_on, now_ms, true);
@@ -1229,6 +1260,7 @@ bool finish_va_tts_drain_state() noexcept {
   audio_arbitrator().cancel_echo_gate();
   audio_arbitrator().cancel_media_idle_debounce();
   const bool was_va_session = rs.voice.active;
+  rs.voice.wake_word_verifying = false;
   rs.voice.vad_active = false;
   rs.voice.status_text.clear();
   rs.voice.tts_received = false;
@@ -1259,14 +1291,19 @@ bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept {
   if (remote_dictation_active()) {
     cancel_remote_dictation("", now_ms);
   }
-  if (rs.voice.active || va_running || rs.voice.tts_received || !rs.voice.status_text.empty()) {
+  if (rs.voice.active || rs.voice.wake_word_verifying || va_running || rs.voice.tts_received ||
+      !rs.voice.status_text.empty()) {
+    const bool had_ui_session = rs.voice.active || !rs.voice.status_text.empty() || rs.voice.tts_received;
     rs.voice.intercom_turn = false;
     rs.voice.was_cancelled = true;
+    rs.voice.wake_word_verifying = false;
     rs.voice.status_text.clear();
     rs.voice.tts_received = false;
     rs.voice.vad_active = false;
     rs.voice.active = false;
-    rs.nav.gui_page = (rs.voice.return_page >= 0) ? rs.voice.return_page : rs.nav.gui_page;
+    if (had_ui_session && rs.voice.return_page >= 0) {
+      rs.nav.gui_page = rs.voice.return_page;
+    }
     radio_boost_until_ms() = 0U;
     return true;
   }
@@ -1282,13 +1319,15 @@ void cancel_va_session_state(bool clear_radio_boost) noexcept {
   if (!clear_radio_boost) {
     audio_session().note_va_phase(AudioSessionPhase::Idle);
   }
+  const bool had_ui_session = rs.voice.active || !rs.voice.status_text.empty() || rs.voice.tts_received;
   rs.voice.intercom_turn = false;
   rs.voice.was_cancelled = true;
+  rs.voice.wake_word_verifying = false;
   rs.voice.status_text.clear();
   rs.voice.tts_received = false;
   rs.voice.vad_active = false;
   rs.voice.active = false;
-  if (rs.voice.return_page >= 0) {
+  if (had_ui_session && rs.voice.return_page >= 0) {
     rs.nav.gui_page = rs.voice.return_page;
   }
   if (clear_radio_boost) {
@@ -1304,6 +1343,7 @@ bool can_finish_media_idle(const AudioHwSnapshot &hw) noexcept {
          !hw.media_mix_running &&
          !hw.va_running &&
          !rs.voice.active &&
+         !rs.voice.wake_word_verifying &&
          !rs.voice.tts_received &&
          !hw.ann_mix_running &&
          !cam_call_active() &&

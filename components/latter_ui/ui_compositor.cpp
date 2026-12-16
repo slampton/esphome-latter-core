@@ -1855,7 +1855,7 @@ Cadence20msActions FrameCadenceController::step_20ms(
       (sc_on && (rs.showcase.silent_find_my || rs.showcase.silent_alarm)) ||
       (rs.alert.active && rs.alert.is_critical());
   in.va_visible = va_visible;
-  in.va_running = va_running;
+  in.va_running = va_running && !rs.voice.wake_word_verifying;
   in.tts_received = rs.voice.tts_received || (sc_va_phase == static_cast<uint8_t>(ShowcaseVaStage::SPEAKING));
   in.tts_audio_active = tts_audio_active;
   in.touch_active = touch_gesture().active;
@@ -2085,7 +2085,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
         rs.nav.menu_scroll_active || weather_sim_dirty();
   }
 
-  in.va_busy = va_visible || va_running || rs.voice.tts_received;
+  in.va_busy = va_visible || (va_running && !rs.voice.wake_word_verifying) || rs.voice.tts_received;
   in.alert_or_critical_busy =
       rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
       (sc_on && (rs.showcase.silent_find_my || rs.showcase.silent_alarm)) ||

@@ -10,6 +10,7 @@ micro_wake_word:
     channels: 0
     gain_factor: 2
   task_stack_in_psram: false
+  task_core: 1  # Keep TFLite inference (prio 3) on Core 1 so Core 0 loopTask/Wi-Fi/SDIO/BLE stay unpreempted
   prefer_internal_ram: ${mww_internal_ram}  # board trait: arena + weights in internal RAM where there is headroom
   ring_buffer_duration: 500ms
   stop_after_detection: true
@@ -53,15 +54,53 @@ voice_assistant:
   media_player: latter_media_player
   noise_suppression_level: 2
   auto_gain: 31dBFS
+  wake_word_audio:
+    buffer_duration: 1500ms
+    timeout: 2s
   on_client_connected:
     then:
       - delay: 200ms
       - script.execute: apply_wake_word_sensitivities
       - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintNone);'
+  on_client_disconnected:
+    then:
+      - script.execute: apply_wake_word_sensitivities
+      - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintNone);'
+  on_wake_word_detected:
+    then:
+      - if:
+          condition:
+            lambda: 'return latter_core::runtime_state().voice.wake_word_verifying;'
+          then:
+            - lambda: |-
+                const bool wake = latter_core::begin_va_session_state(
+                    millis(), id(display_brightness).current_values.is_on(), true);
+                latter_core::runtime_state().voice.status_text = "Listening...";
+                id(apply_power_policy).execute();
+                id(va_restore_display).stop();
+                if (wake) id(wake_to_active_state).execute();
+                latter_ui::schedule_disp_update(&id(disp1));
+            - if:
+                condition:
+                  lambda: |-
+                    return latter_core::should_pause_music_for_va(
+                        id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
+                then:
+                  - script.execute: pause_all_music
+                  - script.wait: pause_all_music
+            - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
+  on_wake_word_rejected:
+    then:
+      - lambda: |-
+          ESP_LOGD("va", "Wake word rejected by Home Assistant — staying silent");
+          latter_core::finish_va_wake_word_rejected_state();
+          id(apply_power_policy).execute();
+          id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
   on_listening:
     then:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
+          rs.voice.wake_word_verifying = false;
           if (rs.showcase.va_stage != 0U || rs.showcase.reel_active) {
             rs.showcase.va_stage = 0U;
             rs.showcase.reel_active = false;
@@ -87,8 +126,11 @@ voice_assistant:
       - lambda: |-
           latter_core::audio_arbitrator().cancel_media_idle_debounce();
           latter_core::display_lifecycle().disarm_idle();
-          if (id(latter_mic).get_mute_state() || id(announcement_mixing_input).is_running() ||
-              id(sound_mixing_input).is_running() || id(physical_speaker).has_buffered_data()) {
+          if (id(latter_mic).get_mute_state() ||
+              (id(announcement_mixing_input).is_running() && !id(announcement_mixing_input).is_played_out()) ||
+              (id(sound_mixing_input).is_running() && !id(sound_mixing_input).is_played_out()) ||
+              id(physical_speaker).has_buffered_data() ||
+              (id(physical_speaker).is_running() && !id(physical_speaker).is_played_out())) {
             latter_core::audio_arbitrator().arm_echo_gate(
                 millis(), static_cast<uint32_t>(${announcement_buffer_s}) * 1000U + 500U);
           }
@@ -205,38 +247,51 @@ voice_assistant:
       - script.stop: va_tts_drain_and_finish
       - if:
           condition:
-            lambda: 'return latter_core::is_any_dictation_or_ptt_active();'
+            lambda: |-
+              const auto &v = latter_core::runtime_state().voice;
+              return v.wake_word_verifying && !v.active && !latter_core::is_any_dictation_or_ptt_active();
           then:
             - lambda: |-
+                ESP_LOGD("va", "Wake word verification ended silently (%s): %s", code.c_str(), message.c_str());
                 latter_core::abort_voice_assistant(id(va));
-                const auto err_out = latter_core::handle_va_error_state(millis());
-                if (err_out.sync_camera) {
-                  ESP_LOGW("va", "Intercom turn error: %s - %s", code.c_str(), message.c_str());
-                  id(sync_camera_stream).execute();
-                }
+                latter_core::finish_va_wake_word_rejected_state();
                 id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
                 id(apply_power_policy).execute();
-                latter_ui::schedule_disp_update(&id(disp1));
           else:
             - if:
                 condition:
-                  lambda: |-
-                    return (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) &&
-                           !latter_core::cam_call_active() && !latter_core::cam_listen_active();
+                  lambda: 'return latter_core::is_any_dictation_or_ptt_active();'
                 then:
-                  - media_player.stop:
-                      id: latter_media_player
-                      announcement: true
-                  - speaker.stop: announcement_mixing_input
-            - lambda: |-
-                latter_core::abort_voice_assistant(id(va));
-                (void)latter_core::handle_va_error_state(millis());
-                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
-                id(apply_power_policy).execute();
-                ESP_LOGE("va", "Error: %s - %s", code.c_str(), message.c_str());
-            - script.execute: resume_music_after_va
-            - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
-            - script.execute: va_restore_display
+                  - lambda: |-
+                      latter_core::abort_voice_assistant(id(va));
+                      const auto err_out = latter_core::handle_va_error_state(millis());
+                      if (err_out.sync_camera) {
+                        ESP_LOGW("va", "Intercom turn error: %s - %s", code.c_str(), message.c_str());
+                        id(sync_camera_stream).execute();
+                      }
+                      id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
+                      id(apply_power_policy).execute();
+                      latter_ui::schedule_disp_update(&id(disp1));
+                else:
+                  - if:
+                      condition:
+                        lambda: |-
+                          return (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) &&
+                                 !latter_core::cam_call_active() && !latter_core::cam_listen_active();
+                      then:
+                        - media_player.stop:
+                            id: latter_media_player
+                            announcement: true
+                        - speaker.stop: announcement_mixing_input
+                  - lambda: |-
+                      latter_core::abort_voice_assistant(id(va));
+                      (void)latter_core::handle_va_error_state(millis());
+                      id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
+                      id(apply_power_policy).execute();
+                      ESP_LOGE("va", "Error: %s - %s", code.c_str(), message.c_str());
+                  - script.execute: resume_music_after_va
+                  - lambda: 'latter_ui::schedule_disp_update(&id(disp1));'
+                  - script.execute: va_restore_display
   on_timer_started:
     then:
       - lambda: |-
@@ -304,3 +359,10 @@ voice_assistant:
               return v.active || v.tts_received || !v.status_text.empty();
           then:
             - script.execute: va_tts_drain_and_finish
+          else:
+            - lambda: |-
+                if (latter_core::runtime_state().voice.wake_word_verifying) {
+                  latter_core::finish_va_wake_word_rejected_state();
+                }
+                id(apply_power_policy).execute();
+                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);

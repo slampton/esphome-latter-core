@@ -12,9 +12,9 @@ substitutions:
   friendly_name: "Latter Device"
   version: "0.9.0"  # Single YAML source of truth (inherited by devices/*.yaml & examples/*.yaml)
   latter_ref: "main"
-  # api_reboot_timeout ("15min" stationary, "0s" battery) and api_outgoing_delay ("10s" stationary,
-  # "1s" battery) are supplied by each board HAL so modules/system_core.yaml (included after hal:)
-  # never clobbers board-specific substitutions.
+  # api_reboot_timeout ("15min" stationary, "0s" battery), api_outgoing_delay ("10s" stationary,
+  # "1s" battery), and api_keepalive ("60s" stationary, "180s" battery) are supplied by each board
+  # HAL so modules/system_core.yaml (included after hal:) never clobbers board-specific substitutions.
 
 esphome:
   on_boot:
@@ -121,6 +121,7 @@ esphome:
 # so normal LAN mDNS inbound connects take precedence while still dialing well inside ha_link_settling.
 api:
   reboot_timeout: ${api_reboot_timeout}
+  keepalive: ${api_keepalive}
   batch_delay: 0ms
   encryption:
   outgoing_connection:
@@ -145,6 +146,8 @@ api:
           if (!is_ha) {
             id(log_client_boot_replay).execute();
           }
+  on_client_synced:
+    then:
       - if:
           condition:
             lambda: 'return client_info.find("Home Assistant") != std::string::npos;'
@@ -169,7 +172,7 @@ api:
             level: DEBUG
             format: "Latter companion connected"
         # Latter pings every bound Device once its RPC outbox listener is attached: answer with a fresh hello
-        # unless on_client_connected already has send_device_hello in flight or just completed with clean prefs.
+        # unless on_client_connected/on_client_synced already has send_device_hello in flight or just completed with clean prefs.
         - if:
             condition:
               lambda: |-

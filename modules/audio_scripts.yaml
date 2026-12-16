@@ -33,18 +33,20 @@ esphome:
               return (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) ||
                      (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) ||
                      (id(sendspin_group_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) ||
-                     id(media_mixing_input).is_running() ||
-                     id(announcement_mixing_input).is_running() ||
-                     id(sound_mixing_input).is_running();
+                     (id(media_mixing_input).is_running() && !id(media_mixing_input).is_played_out()) ||
+                     (id(announcement_mixing_input).is_running() && !id(announcement_mixing_input).is_played_out()) ||
+                     (id(sound_mixing_input).is_running() && !id(sound_mixing_input).is_played_out());
             };
             au.is_tts_active = +[]() -> bool {
               return (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) ||
-                     id(announcement_mixing_input).is_running();
+                     (id(announcement_mixing_input).is_running() && !id(announcement_mixing_input).is_played_out());
             };
-            au.is_announcement_running = +[]() -> bool { return id(announcement_mixing_input).is_running(); };
+            au.is_announcement_running = +[]() -> bool {
+              return id(announcement_mixing_input).is_running() && !id(announcement_mixing_input).is_played_out();
+            };
             au.is_busy_for_pm = +[]() -> bool {
               return id(speaker_enable).state || id(mww).is_running() ||
-                     id(announcement_mixing_input).is_running() ||
+                     (id(announcement_mixing_input).is_running() && !id(announcement_mixing_input).is_played_out()) ||
                      latter_core::audio_arbitrator().has_pending_work() ||
                      (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) ||
                      (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
@@ -68,13 +70,18 @@ esphome:
               hw.mp_announcing = (st == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
               hw.sendspin_playing =
                   (id(sendspin_group_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              hw.media_mix_running = id(media_mixing_input).is_running();
-              hw.ann_mix_running = id(announcement_mixing_input).is_running();
-              hw.snd_mix_running = id(sound_mixing_input).is_running();
+              hw.media_mix_running =
+                  id(media_mixing_input).is_running() && !id(media_mixing_input).is_played_out();
+              hw.ann_mix_running =
+                  id(announcement_mixing_input).is_running() && !id(announcement_mixing_input).is_played_out();
+              hw.snd_mix_running =
+                  id(sound_mixing_input).is_running() && !id(sound_mixing_input).is_played_out();
               hw.sound_player_playing =
                   (id(latter_sound_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
               hw.phys_spk_running = id(physical_speaker).is_running();
-              hw.phys_spk_buffered = id(physical_speaker).has_buffered_data();
+              hw.phys_spk_buffered =
+                  id(physical_speaker).has_buffered_data() ||
+                  (id(physical_speaker).is_running() && !id(physical_speaker).is_played_out());
               hw.mic_running = id(latter_mic).is_running();
               hw.speaker_enabled = id(speaker_enable).state;
               #ifdef USE_WIFI
@@ -342,7 +349,7 @@ script:
     mode: restart
     then:
       - lambda: |-
-          const auto c = latter_core::resolve_wake_word_cutoffs();
+          const auto c = latter_core::resolve_wake_word_cutoffs(id(va).is_wake_word_audio_active());
           id(okay_nabu).set_probability_cutoff(c.okay_nabu);
           id(hey_luna).set_probability_cutoff(c.hey_luna);
           id(hey_jarvis).set_probability_cutoff(c.hey_jarvis);
@@ -378,11 +385,15 @@ script:
           condition:
             lambda: |-
               const auto &v = latter_core::runtime_state().voice;
-              return !id(announcement_mixing_input).is_running() || (!v.active && !v.tts_received);
+              return id(announcement_mixing_input).is_stopped() ||
+                     id(announcement_mixing_input).is_played_out() ||
+                     (!v.active && !v.tts_received);
           timeout: !lambda 'return (${announcement_buffer_s} + 2) * 1000;'
       - wait_until:
           condition:
-            lambda: 'return !id(physical_speaker).has_buffered_data();'
+            lambda: |-
+              return !id(physical_speaker).has_buffered_data() &&
+                     (id(physical_speaker).is_stopped() || id(physical_speaker).is_played_out());
           timeout: 350ms
       - if:
           condition:
@@ -403,24 +414,34 @@ script:
   - id: trigger_va_from_wake_word
     mode: restart
     then:
-      - lambda: |-
-          const bool wake = latter_core::begin_va_session_state(
-              millis(), id(display_brightness).current_values.is_on(), false);
-          id(apply_power_policy).execute();
-          id(va_restore_display).stop();
-          if (wake) id(wake_to_active_state).execute();
       - if:
           condition:
-            lambda: |-
-              return latter_core::should_pause_music_for_va(
-                  id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
+            lambda: 'return id(va).is_wake_word_audio_active();'
           then:
-            - script.execute: pause_all_music
-            - script.wait: pause_all_music
-      - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
-      - script.wait: sync_audio_hw_state
-      - voice_assistant.start:
-          wake_word: !lambda 'return latter_core::runtime_state().voice.last_detected_wake_word;'
+            - lambda: |-
+                latter_core::begin_va_wake_word_verify_state(millis());
+                id(apply_power_policy).execute();
+            - voice_assistant.start:
+                wake_word: !lambda 'return latter_core::runtime_state().voice.last_detected_wake_word;'
+          else:
+            - lambda: |-
+                const bool wake = latter_core::begin_va_session_state(
+                    millis(), id(display_brightness).current_values.is_on(), false);
+                id(apply_power_policy).execute();
+                id(va_restore_display).stop();
+                if (wake) id(wake_to_active_state).execute();
+            - if:
+                condition:
+                  lambda: |-
+                    return latter_core::should_pause_music_for_va(
+                        id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
+                then:
+                  - script.execute: pause_all_music
+                  - script.wait: pause_all_music
+            - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
+            - script.wait: sync_audio_hw_state
+            - voice_assistant.start:
+                wake_word: !lambda 'return latter_core::runtime_state().voice.last_detected_wake_word;'
 
   - id: preempt_va_for_alert
     mode: restart
@@ -545,7 +566,7 @@ script:
                 timeout: 300ms
             - wait_until:
                 condition:
-                  lambda: 'return !id(sound_mixing_input).is_running();'
+                  lambda: 'return id(sound_mixing_input).is_stopped() || id(sound_mixing_input).is_played_out();'
                 timeout: 5s
             - if:
                 condition:
@@ -557,7 +578,9 @@ script:
                   # When idle, wait for the physical_speaker DMA buffer to drain before cutting DAC/PA.
                   - wait_until:
                       condition:
-                        lambda: 'return !id(physical_speaker).has_buffered_data();'
+                        lambda: |-
+                          return !id(physical_speaker).has_buffered_data() &&
+                                 (id(physical_speaker).is_stopped() || id(physical_speaker).is_played_out());
                       timeout: 300ms
             - lambda: |-
                 latter_core::runtime_state().alert.chime_active = false;
@@ -619,7 +642,7 @@ script:
           then:
             - wait_until:
                 condition:
-                  lambda: 'return !id(sound_mixing_input).is_running();'
+                  lambda: 'return id(sound_mixing_input).is_stopped() || id(sound_mixing_input).is_played_out();'
                 timeout: 1500ms
             # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed (has_buffered_data stays true).
             - delay: 300ms
@@ -756,11 +779,11 @@ script:
                 latter_core::emit_media_command("pause");
             - if:
                 condition:
-                  lambda: 'return id(media_mixing_input).is_running();'
+                  lambda: 'return id(media_mixing_input).is_running() && !id(media_mixing_input).is_played_out();'
                 then:
                   - wait_until:
                       condition:
-                        lambda: 'return !id(media_mixing_input).is_running();'
+                        lambda: 'return id(media_mixing_input).is_stopped() || id(media_mixing_input).is_played_out();'
                       timeout: 200ms
             - if:
                 condition:
@@ -800,7 +823,9 @@ script:
                   - lambda: 'latter_core::runtime_state().voice.was_cancelled = false;'
                   - wait_until:
                       condition:
-                        lambda: 'return !id(physical_speaker).has_buffered_data();'
+                        lambda: |-
+                          return !id(physical_speaker).has_buffered_data() &&
+                                 (id(physical_speaker).is_stopped() || id(physical_speaker).is_played_out());
                       timeout: 350ms
             - lambda: |-
                 latter_core::emit_media_command("play");

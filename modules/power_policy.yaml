@@ -208,7 +208,7 @@ script:
           const bool sc_active_p = rs.showcase.is_active(now_p);
           const bool va_radio_priority =
               latter_core::radio_boost_active(now_p) ||
-              rs.voice.active || rs.audio.va_running() || rs.voice.tts_received;
+              rs.voice.active || rs.voice.wake_word_verifying || rs.audio.va_running() || rs.voice.tts_received;
           const bool high_tput_needed =
               ota_hs_wake ||
               rs.hw_usb_connected ||
@@ -290,8 +290,8 @@ script:
           const bool sc_va_preview_p = rs.showcase.has_va_preview(now_p);
           const bool alerts_pending = rs.timers.running || rs.stopwatch.running || rs.alarms.find_my_active ||
                                       rs.alert.active || rs.alarms.ringing || rs.timers.ringing || sc_silent_alert_p;
-          const bool va_busy = rs.voice.active || !rs.voice.status_text.empty() ||
-                               rs.audio.va_running() || rs.voice.tts_received;
+          const bool va_ui_busy = rs.voice.active || !rs.voice.status_text.empty() || rs.voice.tts_received ||
+                                  (rs.audio.va_running() && !rs.voice.wake_word_verifying);
           auto gate = [](auto *tick, bool want, int8_t &state) {
             if (state == (want ? 1 : 0)) return;
             state = want ? 1 : 0;
@@ -319,7 +319,7 @@ script:
           }
           // ui_anim_tick (20 ms) self-stops when no active animation is running; stop immediately when
           // leaving active display (unless VA or live Camera View screensaver is busy) and start whenever needed.
-          if (va_busy || sc_va_preview_p || ss_cam_live) {
+          if (va_ui_busy || sc_va_preview_p || ss_cam_live) {
             latter_core::ensure_ui_anim_poller(id(ui_anim_tick));
           } else if (rs.nav.display_power_state != 0) {
             latter_core::set_ui_anim_poller(id(ui_anim_tick), false);
@@ -338,11 +338,11 @@ script:
           // 1 s during static screensaver (Clock Face / Photo Frame) or screen-off pending alert; stopped otherwise.
           static uint32_t ui_fast_ms = UINT32_MAX;
           const bool static_ss_quiet =
-              (rs.nav.display_power_state == 1) && !want_ss_anim && !ss_cam_active && !va_busy && !sc_active_p && !alerts_pending;
+              (rs.nav.display_power_state == 1) && !want_ss_anim && !ss_cam_active && !va_ui_busy && !sc_active_p && !alerts_pending;
           const uint32_t want_fast_ms =
               static_ss_quiet
                   ? 1000U
-                  : ((rs.nav.display_power_state != 2 || va_busy || sc_active_p)
+                  : ((rs.nav.display_power_state != 2 || va_ui_busy || sc_active_p)
                          ? 250U
                          : (alerts_pending ? 1000U : 0U));
           if (want_fast_ms != ui_fast_ms) {
@@ -365,7 +365,8 @@ script:
               latter_core::imu_wom_qualifying(now_p) ||
               rs.nav.display_power_state != 2 || rs.hw_usb_connected || rs.nav.is_hibernating ||
               rs.nav.is_restarting ||
-              rs.nav.ota_in_progress || audio_busy || va_busy || rs.audio.va_running() || rs.voice.tts_received ||
+              rs.nav.ota_in_progress || audio_busy || va_ui_busy || rs.voice.wake_word_verifying ||
+              rs.audio.va_running() || rs.voice.tts_received ||
               latter_core::radio_boost_active(now_p) || (rs.nav.active_game > 0) ||
               rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active ||
               latter_core::cam_call_active() || latter_core::cam_listen_active() ||

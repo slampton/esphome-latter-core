@@ -24,6 +24,8 @@ substitutions:
   api_reboot_timeout: "0s"
   # Dial HA :6054 1 s after Wi-Fi connect so post-hibernate wakes bypass HA's 10-60 s reconnect backoff.
   api_outgoing_delay: "1s"
+  # Portable battery device: 3x fewer Native API keepalive wakes during automatic light sleep.
+  api_keepalive: "180s"
   # Music read-ahead (PSRAM). 256 KB (~2.7 s of 48 kHz mono PCM / >5 s FLAC) rides out handheld
   # Wi-Fi stalls while keeping comfortable PSRAM headroom alongside XIP-from-PSRAM, album art,
   # TTS announcements, and full-screen camera/doorbell snapshots.

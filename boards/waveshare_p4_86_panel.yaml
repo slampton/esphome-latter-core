@@ -35,6 +35,8 @@ substitutions:
   api_reboot_timeout: "15min"
   # Stationary panel: give normal LAN mDNS inbound connects a 10 s head start before outbound dial-back.
   api_outgoing_delay: "10s"
+  # Mains-powered stationary panel: standard 60 s Native API keepalive.
+  api_keepalive: "60s"
   sendspin_buffer_size: "1048576"
   # Keep micro_wake_word in 200 MHz PSRAM behind the 256 KB unified L2 cache so internal/DMA SRAM
   # keeps ~176 KB+ contiguous headroom across rev1.3/rev3 and multi-wake-word configurations.

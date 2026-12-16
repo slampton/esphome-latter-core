@@ -549,7 +549,7 @@ struct WakeWordCutoffs {
   uint8_t alexa{230U};
 };
 
-WakeWordCutoffs resolve_wake_word_cutoffs() noexcept;
+WakeWordCutoffs resolve_wake_word_cutoffs(bool server_verified = false) noexcept;
 bool should_wake_word_run(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept;
 bool should_audio_codecs_standby(bool usb_connected, bool local_audio_busy) noexcept;
 
@@ -598,6 +598,8 @@ bool handle_va_end_dictation_cleanup(uint32_t now_ms);
 bool begin_va_tts_response_state(uint32_t now_ms, bool panel_is_on) noexcept;
 void finish_alarm_sound_state(bool local_mp_playing) noexcept;
 
+void begin_va_wake_word_verify_state(uint32_t now_ms) noexcept;
+void finish_va_wake_word_rejected_state() noexcept;
 bool begin_va_session_state(uint32_t now_ms, bool panel_is_on, bool mark_active) noexcept;
 bool finish_va_tts_drain_state() noexcept;
 bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept;

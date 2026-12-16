@@ -378,14 +378,15 @@ def _parse_top_level_substitutions(text: str) -> dict[str, str]:
     return subs
 
 
-def _resolve_api_reboot_timeout(
-    base_text: str, board_text: str, dev_text: str
+def _resolve_api_scalar(
+    key: str, base_text: str, board_text: str, dev_text: str
 ) -> str | None:
     # Match ESPHome's real package merge order: hal (boards/*.yaml) -> latter_firmware (modules/system_core.yaml) -> devices/*.yaml.
     subs: dict[str, str] = {}
     for src in (board_text, base_text, dev_text):
         subs.update(_parse_top_level_substitutions(src))
 
+    prefix = f"{key}:"
     raw_val: str | None = None
     for src in (board_text, base_text, dev_text):
         in_api = False
@@ -396,7 +397,7 @@ def _resolve_api_reboot_timeout(
             if indent == 0:
                 in_api = ln.strip() == "api:"
                 continue
-            if in_api and indent == 2 and ln.lstrip().startswith("reboot_timeout:"):
+            if in_api and indent == 2 and ln.lstrip().startswith(prefix):
                 raw_val = ln.split(":", 1)[1].strip().strip('"').strip("'")
     if raw_val is None:
         return None
@@ -404,6 +405,18 @@ def _resolve_api_reboot_timeout(
     if m_sub:
         return subs.get(m_sub.group(1))
     return raw_val
+
+
+def _resolve_api_reboot_timeout(
+    base_text: str, board_text: str, dev_text: str
+) -> str | None:
+    return _resolve_api_scalar("reboot_timeout", base_text, board_text, dev_text)
+
+
+def _resolve_api_keepalive(
+    base_text: str, board_text: str, dev_text: str
+) -> str | None:
+    return _resolve_api_scalar("keepalive", base_text, board_text, dev_text)
 
 
 def _resolve_api_outgoing_delay(
@@ -531,6 +544,17 @@ def _check_flagship_wiring(
             err(
                 "stationary board api.outgoing_connection.delay must resolve to a non-empty delay (e.g. '10s'), "
                 f"got {eff_outgoing!r}"
+            )
+        eff_keepalive = _resolve_api_keepalive(sys_core_mod, scan["text"], dev_text)
+        if stationary_flag == "0" and eff_keepalive != "180s":
+            err(
+                "mobile board api.keepalive must resolve to '180s', "
+                f"got {eff_keepalive!r}"
+            )
+        elif stationary_flag == "1" and not eff_keepalive:
+            err(
+                "stationary board api.keepalive must resolve to a non-empty interval (e.g. '60s'), "
+                f"got {eff_keepalive!r}"
             )
     release_yml = (REPO / ".github" / "workflows" / "release.yml").read_text(
         encoding="utf-8"

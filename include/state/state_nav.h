@@ -167,6 +167,7 @@ inline int get_game_high_score(int game_id) {
 
 struct VoiceSessionState {
   bool active = false;
+  bool wake_word_verifying = false;
   bool vad_active = false;
   bool tts_received = false;
   bool resume_music_after = false;
