@@ -700,7 +700,7 @@ def _stage_core_headers(config: dict[str, Any]) -> None:
 async def _reapply_user_sdkconfig_options() -> None:
     """Re-apply YAML esp32.framework.sdkconfig_options after priority-0 components.
 
-    ESPHome 2026.11 runs esp32.to_code, psram.to_code, and esp32_power_management.to_code
+    ESPHome 2026.12 runs esp32.to_code, psram.to_code, and esp32_power_management.to_code
     at default priority 0.0 in CORE.config key order. Because esp32: precedes psram: and
     power_management:, those components unconditionally overwrite user sdkconfig_options
     (such as CONFIG_SPIRAM_USE_CAPS_ALLOC="n") via
@@ -728,9 +728,6 @@ async def to_code(config: dict[str, Any]) -> None:
 
     if CORE.is_esp32:
         from esphome.components import esp32
-
-        if hasattr(CORE, "require_wake_loop_threadsafe"):
-            CORE.require_wake_loop_threadsafe()
 
         # Required by pm_telemetry_stall.cpp (eTaskGetState in stall_loop_state).
         esp32.add_idf_sdkconfig_option("CONFIG_FREERTOS_USE_TRACE_FACILITY", True)

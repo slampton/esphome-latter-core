@@ -53,7 +53,6 @@ esp32:
       CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
       CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY: "y"
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
-      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"
       # Light-sleep wake pins arm inside ESP-IDF's light-sleep callbacks (include/hal_sleep_pm.h).
       # Keep the CPU + 32KB/64KB cache-tagmem domain clock-gated rather than rail-powered-down in light
       # sleep: avoids dual-core Octal PSRAM XIP I-cache refill wedges post-ls-out (ESP-IDF #19355) and
@@ -82,6 +81,7 @@ esp32:
       # selectively compiles the 11 hot UI pixel/raster TUs at -O2 (esp-nn/tflite stay at -O3).
       compiler_optimization: SIZE
       execute_from_psram: true
+      enable_mbedtls_tls13: true
 
 psram:
   mode: octal

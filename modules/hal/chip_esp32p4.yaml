@@ -42,7 +42,6 @@ esp32:
       CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
       CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY: "y"
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: "y"
-      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: "y"
       CONFIG_ESP_TIMER_IN_IRAM: "y"  # IRAM-safe touch GPIO ISR wake timer on battery quiet-loop P4 boards
       # Fewer periodic background timer wakes: lwIP DHCP coarse timer every 10 s (default 1 s) and
       # mDNS timer every 1,000 ms (default 100 ms), matching chip_esp32s3.yaml.
@@ -53,6 +52,7 @@ esp32:
     advanced:
       compiler_optimization: PERF
       flash_chip: generic
+      enable_mbedtls_tls13: true
 
 psram:
   speed: 200MHz

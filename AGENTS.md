@@ -1,6 +1,6 @@
 # esphome-latter-core Agent Engineering Guide
 
-Open-source ESPHome smart companion OS platform, Hardware Catalog, and compiled C++20 UI/OS for Latter displays plus standalone `latter_beacon` (ESPHome `2026.11.3+`, ESP-IDF 5.5+, C++20).
+Open-source ESPHome smart companion OS platform, Hardware Catalog, and compiled C++20 UI/OS for Latter displays plus standalone `latter_beacon` (ESPHome `2026.12.0+`, ESP-IDF 6.1+, C++20).
 
 ## 1. Acyclic Repository Architecture (Tarjan SCC DAG & Coarse Component Boundaries)
 
@@ -20,7 +20,7 @@ Every hand-authored header, translation unit, YAML package, and tool is organize
   - `modules/system_core.yaml`: Unified foundation (`version: "0.9.0"`, `latter_ref: "main"`, Native API `batch_delay: 0ms` / Noise `encryption:` / `outgoing_connection:`, `time:`, `send_device_hello`, `System: RPC Outbox`, all 9 Native API actions, and factored `ota_on_begin` / `ota_on_error_or_abort` / `handle_time_sync`).
   - `modules/latter_display_only_firmware.yaml` & `modules/latter_display_firmware.yaml`: Display-only umbrella (`system_{core,ui_sync}.yaml`, `power_policy.yaml`, `sleep_lifecycle.yaml`, `motion_service.yaml`, `display_pipeline.yaml`, `timers_and_fetchers.yaml`, `guis/universal/gui.yaml`), extended directly by `latter_display_firmware.yaml` with `audio_pipeline.yaml`, `voice_assistant.yaml`, `audio_scripts.yaml`, and `guis/universal/gui_touch.yaml`. Battery boards include `modules/battery_service.yaml`.
   - `modules/hal/`: Pure chip HAL packages (`chip_esp32s3.yaml`, `chip_esp32p4.yaml`, `radio_esp32c6_sdio.yaml`, `audio_es8311_duplex.yaml`, `audio_es8311_es7210_duplex.yaml`, `pmu_axp2101.yaml`, `imu_qmi8658.yaml`) with zero UI/audio UX coupling.
-  - **Zero YAML `globals:`**: All volatile runtime state lives in `DeviceRuntimeState` (`latter_core::runtime_state()`) and persisted preferences live in `PersistedDevicePrefs` v2 + `HibernateSnapshot` v4 (`LATTER_CORE_REV == LATTER_YAML_REV == 2026121102L`).
+  - **Zero YAML `globals:`**: All volatile runtime state lives in `DeviceRuntimeState` (`latter_core::runtime_state()`) and persisted preferences live in `PersistedDevicePrefs` v2 + `HibernateSnapshot` v4 (`LATTER_CORE_REV == LATTER_YAML_REV == 2026121301L`).
 
 ## 2. Verification & Tooling Commands
 
@@ -44,7 +44,7 @@ python tools/gen_mdi_pack.py --check                   # Verify baked 7,447-icon
 - **Display Buffers, P4 DMA & MIPI-DSI IRAM Safety**:
   - Every board uses 100% full-frame PSRAM display buffers, `esp32.framework.advanced.compiler_optimization` (`SIZE` on 8 MB PSRAM S3 with selective `-O2` on hot `latter_ui` render TUs / `PERF` on 32 MB PSRAM P4), `CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"` + `CONFIG_SPIRAM_USE_MALLOC: "y"`, `flash_mode: qio`, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (`"64"` S3 / `"128"` P4).
   - On `esp32_hosted:` targets (`modules/hal/radio_esp32c6_sdio.yaml`), set `use_psram: true` and **never** set `CONFIG_CACHE_L2_CACHE_LINE_128B: "y"`.
-  - On MIPI-DSI targets (`display.dsi_iram_safe: true`), pair `CONFIG_GDMA_ISR_IRAM_SAFE: "y"` and `CONFIG_DW_GDMA_ISR_IRAM_SAFE: "y"` with ESPHome `2026.11.0+` native `CONFIG_LCD_DSI_ISR_CACHE_SAFE` IRAM DPI callbacks.
+  - On MIPI-DSI targets (`display.dsi_iram_safe: true`), pair `CONFIG_DW_GDMA_ISR_IRAM_SAFE: "y"` with ESPHome `2026.11.0+` native `CONFIG_LCD_DSI_ISR_CACHE_SAFE` IRAM DPI callbacks.
   - During OTA (`handle_ota_begin` / `handle_ota_progress` in `esphome_bridge.cpp`), stop the display poller on begin and throttle progress redraws (`>= 5%` / `>= 400 ms` on SPI/QSPI; `>= 10%` / `>= 800 ms` on MIPI-DSI). Configure `ledc_channel_config()` only once.
 - **Power Management & Light Sleep**:
   - Script `apply_power_policy` (`power_policy.yaml` -> `latter_core::pm_apply()` in `pm_light_sleep.cpp` / `include/hal_sleep_pm.h`) is the sole owner of the `latter_awake` lock.
