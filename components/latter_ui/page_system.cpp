@@ -544,9 +544,20 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   } else if (system_menu_mode == SystemMenuMode::UPDATE) {
     render_page_header(it, cx, "UPDATE", font_small);
-    const int y_inst = ly.hdr_y + dp_px(44);
-    const int y_avail = y_inst + dp_px(30);
-    const int y_summ = y_avail + dp_px(34);
+    const ContentBand band = ly.content_band(false, false, true);
+    const int cta_h = action_pill_std_h(kUiScaleMilli);
+    const int line_h = std::max(dp_px(20), kAutoFonts.small);
+    const VStackItem items[4] = {
+        {line_h, 0, -1},
+        {line_h, dp_px(kGapTightDp), dp_px(4)},
+        {line_h, dp_px(kGapRelatedDp), dp_px(4)},
+        {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
+    };
+    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true);
+    const int y_inst = vs.cy[0];
+    const int y_avail = vs.cy[1];
+    const int y_summ = vs.cy[2];
+    const int y_cta = vs.cy[3];
     std::snprintf(buf, sizeof(buf), "Installed: v%s", version_str);
     ui::shadow_print(it, cx, y_inst, font_small, col_slate, TextAlign::CENTER, buf);
 
@@ -562,8 +573,6 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       }
     }
 
-    const int cta_h = action_pill_std_h(kUiScaleMilli);
-    const int y_cta = std::min(ly.back_y - dp_px(30) - cta_h / 2, y_summ + dp_px(52));
     const int max_cta_w = std::min({ly.max_content_w(), row_w, ly.band_safe_span(y_cta, cta_h, dp_px(18))});
     if (has_update) {
       if (ctx.fw_latest_ver.empty()) {

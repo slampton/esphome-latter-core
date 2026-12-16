@@ -163,7 +163,8 @@ LATTER_NOINLINE void render_time_world_clock_rows(
     }
 
     int time_w = 0, x_off = 0, base = 0, th = 0;
-    const UiFontView wc_time_font = (ly.size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_btn_bold;
+    const UiFontView wc_time_font = ui::pick_fitting_font(
+        rem_time_buf, row_w / 2, ctx.font_btn_bold, ctx.font_small);
     it.get_text_bounds(0, 0, rem_time_buf, wc_time_font, TextAlign::TOP_LEFT, &x_off, &base, &time_w, &th);
     const int time_span = std::max(time_w, x_off + time_w);
 
@@ -218,19 +219,20 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/true, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
   const int top_y = std::max(cb.top, hdr_top);
   const int bot_y = cb.bot;
-  const int avail_h = std::max(dp_px(130), bot_y - top_y);
 
-  // 1. Vertical rhythm: Local-only centers HH:MM + :SS/AMPM + TZ cleanly (no redundant Date line)
-  const int time_cap_hh = (kAutoFonts.time * 40) / 100;
-  const int tz_clear = std::max(dp_px(46), time_cap_hh + (kAutoFonts.small / 2) + dp_px(14));
-  int time_y = top_y + std::max(time_cap_hh + dp_px(8), (avail_h * 18) / 100);
-  int tz_y = time_y + std::max(dp_px(42), time_cap_hh + (kAutoFonts.small / 2) + dp_px(10));
-  if (local_only) {
-    const int group_h = time_cap_hh + tz_clear + (kAutoFonts.small / 2);
-    const int group_top = top_y + std::max(0, (avail_h - group_h) / 2);
-    time_y = group_top + time_cap_hh;
-    tz_y = time_y + tz_clear;
-  }
+  // 1. Vertical rhythm (D-132): metric vstack centers HH:MM + :SS/AMPM + TZ when local-only,
+  //    or top-anchors cleanly above World Clocks without percentage screen splits.
+  const int time_cap_h = std::max(dp_px(40), (kAutoFonts.time * 80) / 100);
+  const int tz_h = std::max(dp_px(16), kAutoFonts.small);
+  const VStackItem clk_items[2] = {
+      {time_cap_h, 0, -1},
+      {tz_h, dp_px(kGapRelatedDp), dp_px(6)},
+  };
+  const VStackLayout clk_vs = local_only
+      ? solve_vstack(top_y, bot_y, clk_items, 2, true)
+      : solve_vstack(top_y + dp_px(kGapTightDp), bot_y, clk_items, 2, false);
+  const int time_y = clk_vs.cy[0];
+  const int tz_y = clk_vs.cy[1];
 
   // 2. Zero-jitter fixed-tabular HH:MM + prominent right-stacked :SS (+ AM/PM in 12h mode)
   if (ctx.now.is_valid()) {
@@ -242,7 +244,7 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
     std::snprintf(ss_buf, sizeof(ss_buf), ":%02d", std::clamp<int>(ctx.now.second, 0, 59));
 
     UiFontView main_font = ctx.font_time;
-    UiFontView sec_font = (ly.size_class == SizeClass::Compact) ? ctx.font_date : ctx.font_chrono_time;
+    UiFontView sec_font = ctx.font_chrono_time;
     int m_dw = 0, m_cw = 0, m_ptw = 0;
     int s_dw = 0, s_cw = 0, s_ptw = 0;
     measure_tabular_metrics(main_font, m_dw, m_cw, m_ptw);
@@ -258,12 +260,17 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
     const int gap = dp_px(10);
     const int max_row_w = ly.safe_span(time_y, dp_px(14));
 
-    if (main_span + gap + std::max(sec_span, ap_span) > max_row_w) {
-      sec_font = (ly.size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_date;
+    if (main_span + gap + std::max(sec_span, s_cw + ap_span) > max_row_w) {
+      sec_font = ctx.font_date;
       measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
       sec_span = s_cw + 2 * s_dw;
     }
-    if (main_span + gap + std::max(sec_span, ap_span) > max_row_w) {
+    if (main_span + gap + std::max(sec_span, s_cw + ap_span) > max_row_w) {
+      sec_font = ctx.font_small;
+      measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
+      sec_span = s_cw + 2 * s_dw;
+    }
+    if (main_span + gap + std::max(sec_span, s_cw + ap_span) > max_row_w) {
       main_font = ctx.font_chrono_time;
       sec_font = ctx.font_small;
       measure_tabular_metrics(main_font, m_dw, m_cw, m_ptw);
@@ -538,7 +545,7 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
   const int p_w = std::min({ly.max_content_w(), action_pill_std_w(kUiScaleMilli), ly.band_safe_span(p_y, p_h, dp_px(24))});
   if (s.running) {
     ui::action_pill_centered(it, cx, p_w, p_y, p_h,
-                             ctx.col_gold, ui::chrome_card_bg_off(),
+                             ctx.theme_primary, ui::chrome_card_bg_off(),
                              "PAUSE", ctx.col_white, ctx.font_small,
                              WidgetId::TIMER_PRIMARY_BTN, kHitTap | kHitFocusSlot);
   } else if (!s.paused && t_cnt > 1) {
@@ -840,33 +847,49 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
       ? (ctx.now_ms - rs.stopwatch.start_time_ms)
       : rs.stopwatch.elapsed_ms;
   const float sw_prog = std::fmod(static_cast<float>(cur_sw_ms) / 60000.0f, 1.0f);
-  render_progress_arc_r224(it, cx, ctx.cy, sw_prog,
-                           rs.stopwatch.running ? ctx.col_green : ctx.theme_primary);
+  render_progress_arc_r224(it, cx, ctx.cy, sw_prog, ctx.theme_primary);
 
   const int top_y = ly.hdr_y + dp_px(22);
   const int bot_y = ly.mode_bar_zone_top() - dp_px(12);
-  const int avail_h = std::max(dp_px(150), bot_y - top_y);
-  const int sw_y = top_y + (avail_h * 38) / 100;
+  const int avail_h = std::max(dp_px(140), bot_y - top_y);
   const int btn_h = action_pill_std_h(kUiScaleMilli);
-  const int btn_y = std::min(bot_y - btn_h / 2 - dp_px(4), top_y + (avail_h * 68) / 100);
+
+  // Metric-centered vertical group: [optional laps] + [hero readout] + [canonical gap] + [action pill]
+  const int total_laps = static_cast<int>(rs.stopwatch.lap_count);
+  const int max_vis_laps = (ly.size_class == SizeClass::Expanded) ? 4 : ((SCREEN_H >= 640) ? 3 : 2);
+  const int vis_laps = (total_laps > 0)
+                           ? std::min(max_vis_laps, std::min(total_laps, static_cast<int>(StopwatchRuntimeState::kMaxLapSplits)))
+                           : 0;
+  const UiFontView lap_font = (avail_h < dp_px(230)) ? ctx.font_micro : ctx.font_small;
+  int lap_step = std::clamp(dp_px(24), dp_px(18), dp_px(26));
+  const int laps_gap = dp_px(14);
+  int laps_blk_h = (vis_laps > 0) ? (vis_laps * lap_step + laps_gap) : 0;
+
+  const int readout_cap_h = (((cur_sw_ms >= 3600000U) ? kAutoFonts.chrono : kAutoFonts.time) * 72 + 50) / 100;
+  int gap_rb = dp_px(30);
+  if (laps_blk_h + readout_cap_h + gap_rb + btn_h > avail_h) {
+    gap_rb = std::max(dp_px(18), avail_h - laps_blk_h - readout_cap_h - btn_h);
+    if (vis_laps > 0 && (laps_blk_h + readout_cap_h + gap_rb + btn_h > avail_h)) {
+      lap_step = std::max(dp_px(16), (avail_h - laps_gap - readout_cap_h - gap_rb - btn_h) / vis_laps);
+      laps_blk_h = vis_laps * lap_step + laps_gap;
+    }
+  }
+  const int group_h = laps_blk_h + readout_cap_h + gap_rb + btn_h;
+  const int group_y0 = top_y + std::max(0, (avail_h - group_h) / 2);
+  const int sw_y = group_y0 + laps_blk_h + readout_cap_h / 2;
+  const int btn_y = std::min(bot_y - btn_h / 2 - dp_px(4),
+                             sw_y + readout_cap_h / 2 + gap_rb + btn_h / 2);
 
   // 1. Recent Lap Splits ABOVE the stopwatch readout (plain canvas text; 2..4 rows by viewport)
-  const int total_laps = static_cast<int>(rs.stopwatch.lap_count);
-  if (total_laps > 0) {
-    const int max_vis_laps = (ly.size_class == SizeClass::Expanded) ? 4 : ((SCREEN_H >= 640) ? 3 : 2);
-    const int vis_laps = std::min(max_vis_laps, std::min(total_laps, static_cast<int>(StopwatchRuntimeState::kMaxLapSplits)));
-    const int lap_y0 = top_y + dp_px(10);
-    const int sw_clear = std::max(dp_px(36), (kAutoFonts.time * 40) / 100 + dp_px(10));
-    const int lap_step = std::min(dp_px(26), std::max(dp_px(18), (sw_y - sw_clear - lap_y0) / std::max(1, vis_laps)));
-    const int span_w = std::min(dp_px(216), ly.safe_span(lap_y0, dp_px(24)));
-    const int left_x = cx - (span_w / 2);
-    const int right_x = cx + (span_w / 2);
-    const UiFontView lap_font = (avail_h < dp_px(230)) ? ctx.font_micro : ctx.font_small;
+  if (vis_laps > 0) {
     for (int k = 0; k < vis_laps; ++k) {
       const int lap_num = total_laps - k;
       const int ring_idx = (total_laps - 1 - k) % static_cast<int>(StopwatchRuntimeState::kMaxLapSplits);
       const uint32_t split_ms = rs.stopwatch.lap_splits_ms[ring_idx];
-      const int row_y = lap_y0 + k * lap_step;
+      const int row_y = group_y0 + lap_step / 2 + k * lap_step;
+      const int span_w = std::min(dp_px(216), ly.safe_span(row_y, dp_px(20)));
+      const int left_x = cx - (span_w / 2);
+      const int right_x = cx + (span_w / 2);
 
       char lap_lbl[20];
       std::snprintf(lap_lbl, sizeof(lap_lbl), "Lap %d", lap_num);
@@ -883,41 +906,78 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
     }
   }
 
-  // 2. Main Digital Stopwatch Readout (fixed tabular digits — zero horizontal shimmer)
+  // 2. Main Digital Stopwatch Readout (3-tier zero-shimmer tabular fitting across all 9 geometries)
   char sw_buf[24];
   format_stopwatch_tenths(cur_sw_ms, sw_buf, sizeof(sw_buf));
-  UiFontView sw_font = (cur_sw_ms >= 3600000U || ly.size_class == SizeClass::Compact) ? ctx.font_chrono_time : ctx.font_time;
-  int sw_dw = 0, sw_cw = 0, sw_ptw = 0;
-  measure_tabular_metrics(sw_font, sw_dw, sw_cw, sw_ptw);
-  int sw_total_w = measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
-  if (sw_total_w > ly.safe_span(sw_y, dp_px(16))) {
-    sw_font = ctx.font_chrono_time;
-    measure_tabular_metrics(sw_font, sw_dw, sw_cw, sw_ptw);
-    sw_total_w = measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
+  const int max_sw_w = ly.safe_span(sw_y, dp_px(12));
+  bool drew_readout = false;
+  if (cur_sw_ms < 3600000U) {
+    int sw_dw = 0, sw_cw = 0, sw_ptw = 0;
+    measure_tabular_metrics(ctx.font_time, sw_dw, sw_cw, sw_ptw);
+    const int sw_total_w = measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
+    if (sw_total_w <= max_sw_w) {
+      draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, ctx.font_time, ctx.col_white, sw_buf,
+                          sw_dw, sw_cw, sw_ptw, has_bd_shadow);
+      drew_readout = true;
+    } else {
+      // Narrow portrait fallback (e.g. Remote 320x480): keep full hero font_time for MM:SS
+      // and baseline-align .t in font_chrono_time instead of shrinking the whole readout.
+      const uint32_t total_s = cur_sw_ms / 1000U;
+      const uint32_t tenths = (cur_sw_ms % 1000U) / 100U;
+      char mmss_buf[12];
+      char tenths_buf[8];
+      std::snprintf(mmss_buf, sizeof(mmss_buf), "%02u:%02u",
+                    static_cast<unsigned>(total_s / 60U), static_cast<unsigned>(total_s % 60U));
+      std::snprintf(tenths_buf, sizeof(tenths_buf), ".%u", static_cast<unsigned>(tenths));
+      int t_dw = 0, t_cw = 0, t_ptw = 0;
+      measure_tabular_metrics(ctx.font_chrono_time, t_dw, t_cw, t_ptw);
+      const int mmss_w = measure_tabular_width(mmss_buf, sw_dw, sw_cw, sw_ptw);
+      const int tenths_w = measure_tabular_width(tenths_buf, t_dw, t_cw, t_ptw);
+      if (mmss_w + tenths_w <= max_sw_w) {
+        const int x0 = cx - (mmss_w + tenths_w) / 2;
+        const int main_h = (ctx.font_time != nullptr && ctx.font_time->get_height() > 0)
+                               ? ctx.font_time->get_height()
+                               : kAutoFonts.time;
+        const int tenths_h = (ctx.font_chrono_time != nullptr && ctx.font_chrono_time->get_height() > 0)
+                                 ? ctx.font_chrono_time->get_height()
+                                 : kAutoFonts.chrono;
+        const int t_y = sw_y + ((main_h - tenths_h) * 34) / 100;
+        draw_tabular_digits(it, x0, sw_y, ctx.font_time, ctx.col_white, mmss_buf,
+                            sw_dw, sw_cw, sw_ptw, has_bd_shadow);
+        draw_tabular_digits(it, x0 + mmss_w, t_y, ctx.font_chrono_time, ctx.col_white, tenths_buf,
+                            t_dw, t_cw, t_ptw, has_bd_shadow);
+        drew_readout = true;
+      }
+    }
   }
-  draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, sw_font, ctx.col_white, sw_buf,
-                      sw_dw, sw_cw, sw_ptw, has_bd_shadow);
+  if (!drew_readout) {
+    int sw_dw = 0, sw_cw = 0, sw_ptw = 0;
+    measure_tabular_metrics(ctx.font_chrono_time, sw_dw, sw_cw, sw_ptw);
+    const int sw_total_w = measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
+    draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, ctx.font_chrono_time, ctx.col_white, sw_buf,
+                        sw_dw, sw_cw, sw_ptw, has_bd_shadow);
+  }
 
-  // 3. Primary Stopwatch Action Pills (D-048 / D-070 / D-125: canonical OS pill standard)
+  // 3. Primary Stopwatch Action Pills (D-048 / D-070 / D-125 / D-131: system accent for primary actions)
   const int btn_gap = dp_px(12);
   const UiFontView btn_font = ctx.font_small;
 
   if (rs.stopwatch.running) {
     const ui::ActionPillSpec specs[2] = {
-        {"PAUSE", WidgetId::SW_PRIMARY_BTN, ctx.col_gold, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
+        {"PAUSE", WidgetId::SW_PRIMARY_BTN, ctx.theme_primary, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
         {"LAP", WidgetId::SW_LAP_BTN, ctx.col_silver, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
     };
     ui::action_pill_row(it, btn_y, btn_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), btn_gap, specs, 2, btn_font, dp_px(24));
   } else if (cur_sw_ms > 0U) {
     const ui::ActionPillSpec specs[2] = {
-        {"RESUME", WidgetId::SW_PRIMARY_BTN, ctx.col_green, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
+        {"RESUME", WidgetId::SW_PRIMARY_BTN, ctx.theme_primary, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
         {"RESET", WidgetId::SW_RESET_BTN, ctx.col_red, ui::chrome_danger_bg(), ctx.col_white, 0, nullptr},
     };
     ui::action_pill_row(it, btn_y, btn_h, ly.max_content_w(), action_pill_std_w(kUiScaleMilli), btn_gap, specs, 2, btn_font, dp_px(24));
   } else {
     const int start_w = std::min({ly.max_content_w(), action_pill_std_w(kUiScaleMilli), ly.band_safe_span(btn_y, btn_h, dp_px(24))});
     ui::action_pill_centered(it, cx, start_w, btn_y, btn_h,
-                             ctx.col_green, ui::chrome_card_bg_off(),
+                             ctx.theme_primary, ui::chrome_card_bg_off(),
                              "START", ctx.col_white, btn_font,
                              WidgetId::SW_PRIMARY_BTN, kHitTap | kHitFocusSlot);
   }

@@ -387,7 +387,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
     const bool act = cam_listen_active() || cam_call_active();
     btns[btn_cnt++] = {
         act ? "Mute" : "Listen", WidgetId::CAM_LISTEN_BTN,
-        act ? ctx.col_green : ui::chrome_card_brd_on(),
+        act ? ctx.theme_primary : ui::chrome_card_brd_on(),
         act ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
         ctx.col_white, 0, act ? "mdi:volume-off" : "mdi:volume-high"};
   }
@@ -407,7 +407,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   if (can_unlock && btn_cnt < 4) {
     btns[btn_cnt++] = {
         cam->unlock_is_lock() ? "Unlock" : "Open", WidgetId::CAM_UNLOCK_BTN,
-        ctx.col_gold, ui::chrome_card_bg_on(), ctx.col_white, 0,
+        ctx.theme_primary, ui::chrome_card_bg_on(), ctx.col_white, 0,
         cam->unlock_is_lock() ? "mdi:lock-open" : "mdi:garage-open"};
   }
 
@@ -556,7 +556,7 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   frame_hits().add_rect(0, 0, SCREEN_W, bot_hud_top, WidgetId::CAM_VIDEO_TAP, kHitTap);
   const int pause_w = std::max(96, dp_px(118));
   ui::action_pill_centered(it, ctx.cx, pause_w, ctrl_y, ctrl_h,
-                           rs.cameras.carousel_paused ? ctx.col_gold : ui::chrome_card_brd_on(),
+                           rs.cameras.carousel_paused ? ctx.theme_primary : ui::chrome_card_brd_on(),
                            rs.cameras.carousel_paused ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                            rs.cameras.carousel_paused ? "Resume" : "Pause",
                            ctx.col_white, ctx.font_small,

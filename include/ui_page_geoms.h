@@ -110,6 +110,99 @@ inline constexpr int action_pill_std_w(int scale_milli) noexcept {
   return dp_px_for(168, scale_milli);
 }
 
+// Canonical vertical rhythm tokens in dp (D-132).
+inline constexpr int kGapTightDp   = 8;   // tight text-to-text (sublabel under headline)
+inline constexpr int kGapRelatedDp = 14;  // related siblings (icon -> title, stacked pills)
+inline constexpr int kGapSectionDp = 24;  // distinct logical sections (hero -> status -> deck)
+inline constexpr int kGapActionDp  = 30;  // hero / content -> primary CTA pill
+
+struct VStackItem {
+  int h{0};           // item visual height in px
+  int gap_before{0};  // preferred gap above this item in px (ignored for index 0)
+  int min_gap{-1};    // -1 = auto floor (min(pref, 2)); >= 0 = explicit floor in px
+};
+
+struct VStackLayout {
+  static constexpr int kMaxItems = 8;
+  int cy[kMaxItems]{};
+  int top[kMaxItems]{};
+  int bot[kMaxItems]{};
+  int total_h{0};
+  int count{0};
+  bool compressed{false};
+};
+
+// Pure-constexpr metric vertical stack solver (D-132).
+// Computes centered (or top-anchored) vertical positions for up to kMaxItems elements
+// inside [band_top, band_bot] using fixed dp gaps, compressing only gaps proportionally
+// above their per-item min_gap floor when the band is tighter than the natural height.
+inline constexpr VStackLayout solve_vstack(
+    int band_top, int band_bot, const VStackItem *items, int count, bool center = true) noexcept {
+  VStackLayout out{};
+  if (items == nullptr || count <= 0) return out;
+  const int n = (count > VStackLayout::kMaxItems) ? VStackLayout::kMaxItems : count;
+  out.count = n;
+  const int band_h = (band_bot > band_top) ? (band_bot - band_top) : 0;
+
+  int sum_h = 0;
+  int sum_gap = 0;
+  int sum_min_gap = 0;
+  for (int i = 0; i < n; ++i) {
+    const int ih = (items[i].h > 0) ? items[i].h : 0;
+    sum_h += ih;
+    if (i > 0) {
+      const int pref = (items[i].gap_before > 0) ? items[i].gap_before : 0;
+      const int eff_min = (items[i].min_gap >= 0)
+                              ? ((items[i].min_gap > pref) ? pref : items[i].min_gap)
+                              : ((pref > 2) ? 2 : pref);
+      sum_gap += pref;
+      sum_min_gap += eff_min;
+    }
+  }
+
+  const int natural_h = sum_h + sum_gap;
+  int gaps[VStackLayout::kMaxItems]{};
+  int eff_sum_gap = 0;
+  if (natural_h <= band_h || sum_gap <= sum_min_gap) {
+    for (int i = 1; i < n; ++i) {
+      gaps[i] = (items[i].gap_before > 0) ? items[i].gap_before : 0;
+      eff_sum_gap += gaps[i];
+    }
+  } else {
+    out.compressed = true;
+    const int flex_budget = band_h - sum_h - sum_min_gap;
+    const int flex_total = sum_gap - sum_min_gap;
+    for (int i = 1; i < n; ++i) {
+      const int pref = (items[i].gap_before > 0) ? items[i].gap_before : 0;
+      const int eff_min = (items[i].min_gap >= 0)
+                              ? ((items[i].min_gap > pref) ? pref : items[i].min_gap)
+                              : ((pref > 2) ? 2 : pref);
+      if (flex_budget <= 0) {
+        gaps[i] = eff_min;
+      } else {
+        const int flex_i = pref - eff_min;
+        gaps[i] = eff_min + (flex_i * flex_budget) / flex_total;
+      }
+      eff_sum_gap += gaps[i];
+    }
+  }
+
+  out.total_h = sum_h + eff_sum_gap;
+  int y = band_top;
+  if (center && band_h > out.total_h) {
+    y = band_top + (band_h - out.total_h) / 2;
+  }
+  for (int i = 0; i < n; ++i) {
+    if (i > 0) y += gaps[i];
+    const int ih = (items[i].h > 0) ? items[i].h : 0;
+    out.top[i] = y;
+    out.cy[i] = y + ih / 2;
+    out.bot[i] = y + ih;
+    y += ih;
+  }
+  return out;
+}
+
 inline constexpr bool home_hub_uses_two_rows(
     int count, int content_top, int content_bot,
     int screen_w, int screen_h, bool is_round, bool is_wearable, int ppi,

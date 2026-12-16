@@ -161,64 +161,74 @@ LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &c
           LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
   const int avail_h = std::max(140, content_bot - content_top);
-  const int gap_hd = std::max(8, dp_px(12));
-  const int deck_est_h = use_two_rows
-      ? std::max(dp_px(116), 2 * ly.min_row_hit_px() + 12)
-      : std::max(dp_px(64), ly.min_hit_px() + 4);
-  const int max_hero_h = std::max(54, avail_h - deck_est_h - gap_hd);
-  const int raw_hero_h = use_two_rows
-      ? std::clamp((avail_h * 42) / 100, 64, dp_px(110))
-      : std::clamp((avail_h * 54) / 100, 82, dp_px(138));
-  const int hero_h = std::min(raw_hero_h, max_hero_h);
-  const int group_h = hero_h + gap_hd + deck_est_h;
-  const int hero_y0 = content_top + std::max(0, (avail_h - group_h) / 2);
+  const int icon_r = ui::hero_icon_r(dp_px(use_two_rows ? 104 : 124));
+  const int icon_h = 2 * icon_r;
+  const int probe_w = std::max(80, ly.band_safe_span(content_top + avail_h / 3, dp_px(32), dp_px(16)));
+  const UiFontView st_font = ui::pick_fitting_font(
+      badge_txt, probe_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+  int st_tw = 0, st_xo = 0, st_bl = 0, st_h = dp_px(26);
+  if (st_font != nullptr) st_font->measure(badge_txt, &st_tw, &st_xo, &st_bl, &st_h);
+  st_h = std::max(dp_px(20), st_h);
 
-  // D-048: Status readout rendered directly over wallpaper with 1px kChromeShadow (never inside a glass card).
-  const int icon_cy = hero_y0 + (is_fb ? (hero_h * 25) / 100 : (hero_h * 32) / 100);
-  const int st_y = hero_y0 + (is_fb ? (hero_h * 60) / 100 : (hero_h * 72) / 100);
-  const bool is_disarmed = eq_ascii_ci_sv(alarm_state, "disarmed");
-  ui::draw_icon_shield_home(it, cx, icon_cy, ui::hero_icon_r(hero_h), badge_col, true, !is_disarmed);
-
-  const UiFontView st_font = (ly.size_class == SizeClass::Compact) ? ctx.font_btn_bold : ctx.font_date;
-  const int st_max_w = std::max(80, ly.band_safe_span(st_y, dp_px(32), dp_px(16)));
-  const std::string fit_badge = fit_text_to_width_font(std::string(badge_txt), st_max_w, st_font);
-  ui::shadow_print(it, cx, st_y, st_font, badge_col, TextAlign::CENTER, fit_badge.c_str());
-
+  UiFontView fb_font = ctx.font_small;
+  int fb_h = dp_px(18);
   if (is_fb) {
-    const UiFontView fb_font = (ly.size_class == SizeClass::Compact) ? ctx.font_micro : ctx.font_small;
-    const int fb_y = hero_y0 + (hero_h * 88) / 100;
-    const int fb_max_w = std::max(80, ly.band_safe_span(fb_y, dp_px(24), dp_px(16)));
-    const std::string fit_fb = fit_text_to_width_font(rs.area.action_feedback, fb_max_w, fb_font);
-    ui::shadow_print(it, cx, fb_y, fb_font, ctx.col_silver, TextAlign::CENTER, fit_fb.c_str());
+    fb_font = ui::pick_fitting_font(
+        rs.area.action_feedback.c_str(), probe_w, ctx.font_small, ctx.font_micro);
+    int fb_tw = 0, fb_xo = 0, fb_bl = 0;
+    if (fb_font != nullptr) fb_font->measure(rs.area.action_feedback.c_str(), &fb_tw, &fb_xo, &fb_bl, &fb_h);
+    fb_h = std::max(dp_px(16), fb_h);
   }
 
-  const int deck_top = hero_y0 + hero_h + gap_hd;
-  const int deck_bot = std::min(content_bot, deck_top + deck_est_h + dp_px(12));
+  const int deck_h = use_two_rows
+      ? std::max(dp_px(116), 2 * ly.min_row_hit_px() + 12)
+      : std::max(action_pill_std_h(kUiScaleMilli) + 8, ly.min_hit_px() + 4);
+  VStackItem stack_items[4]{};
+  int stack_n = 0;
+  stack_items[stack_n++] = {icon_h, 0, -1};
+  stack_items[stack_n++] = {st_h, dp_px(kGapRelatedDp), dp_px(4)};
+  int fb_idx = -1;
+  if (is_fb) {
+    fb_idx = stack_n;
+    stack_items[stack_n++] = {fb_h, dp_px(kGapTightDp), dp_px(2)};
+  }
+  const int deck_idx = stack_n;
+  stack_items[stack_n++] = {deck_h, dp_px(use_two_rows ? kGapSectionDp : kGapActionDp), dp_px(kGapTightDp)};
+  const VStackLayout vs = solve_vstack(content_top, content_bot, stack_items, stack_n, true);
+
+  // D-048: Status readout rendered directly over wallpaper with 1px kChromeShadow (never inside a glass card).
+  const bool is_disarmed = eq_ascii_ci_sv(alarm_state, "disarmed");
+  ui::draw_icon_shield_home(it, cx, vs.cy[0], icon_r, badge_col, true, !is_disarmed);
+
+  const int st_max_w = std::max(80, ly.band_safe_span(vs.cy[1], st_h + dp_px(8), dp_px(16)));
+  const UiFontView eff_st_font = ui::pick_fitting_font(
+      badge_txt, st_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+  const std::string fit_badge = fit_text_to_width_font(std::string(badge_txt), st_max_w, eff_st_font);
+  ui::shadow_print(it, cx, vs.cy[1], eff_st_font, badge_col, TextAlign::CENTER, fit_badge.c_str());
+
+  if (is_fb && fb_idx >= 0) {
+    const int fb_max_w = std::max(80, ly.band_safe_span(vs.cy[fb_idx], fb_h + dp_px(6), dp_px(16)));
+    const UiFontView eff_fb_font = ui::pick_fitting_font(
+        rs.area.action_feedback.c_str(), fb_max_w, ctx.font_small, ctx.font_micro);
+    const std::string fit_fb = fit_text_to_width_font(rs.area.action_feedback, fb_max_w, eff_fb_font);
+    ui::shadow_print(it, cx, vs.cy[fb_idx], eff_fb_font, ctx.col_silver, TextAlign::CENTER, fit_fb.c_str());
+  }
+
+  const int deck_top = std::min(vs.top[deck_idx], std::max(content_top, content_bot - deck_h));
+  const int deck_bot = std::min(content_bot, deck_top + deck_h);
   HomeHubPillGeom geoms[4]{};
   const int geom_cnt = compute_home_hub_pill_deck(
       act_cnt, deck_top, deck_bot, SCREEN_W, SCREEN_H,
       LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
       use_two_rows, geoms, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
-  auto color_for_alarm_code = [&](int code) -> Color {
-    switch (code) {
-      case 0: return ctx.col_green;
-      case 1: return ctx.col_warm_gold;
-      case 2: return ctx.col_red;
-      case 3: return ctx.col_accent_cyan;
-      case 4:
-      default: return ctx.theme_primary;
-    }
-  };
-
   int codes[4]{};
   for (int i = 0; i < geom_cnt; ++i) {
     codes[i] = specs[i].code;
-    const Color acc = color_for_alarm_code(specs[i].code);
     const bool use_short = (!use_two_rows && geom_cnt >= 3 && geoms[i].w < dp_px(92));
     ui::action_pill_centered(
         it, geoms[i].cx, geoms[i].w, geoms[i].cy, geoms[i].h,
-        acc, ui::chrome_card_bg_off(),
+        ctx.theme_primary, ui::chrome_card_bg_off(),
         use_short ? specs[i].short_label : specs[i].label,
         ctx.col_white, ctx.font_small, WidgetId::NONE);
   }
@@ -519,60 +529,72 @@ LATTER_NOINLINE void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &
   const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
 
   const int avail_h = std::max(120, content_bot - top_y);
-  const int gap_hd = std::max(8, dp_px(12));
-  const int deck_est_h = std::max(dp_px(64), ly.min_hit_px() + 4);
-  const int max_hero_h = std::max(48, avail_h - deck_est_h - gap_hd);
-  const int hero_h = std::min(std::clamp((avail_h * 52) / 100, 74, dp_px(138)), max_hero_h);
-  const int hero_y0 = top_y + std::max(0, (avail_h - (hero_h + gap_hd + deck_est_h)) / 2);
+  const int icon_r = ui::hero_icon_r(dp_px(124));
+  const int icon_h = 2 * icon_r;
+  const int probe_w = std::max(80, ly.band_safe_span(top_y + avail_h / 3, dp_px(32), dp_px(16)));
+  const UiFontView st_font = ui::pick_fitting_font(
+      st_lbl, probe_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+  int st_tw = 0, st_xo = 0, st_bl = 0, st_h = dp_px(26);
+  if (st_font != nullptr) st_font->measure(st_lbl, &st_tw, &st_xo, &st_bl, &st_h);
+  st_h = std::max(dp_px(20), st_h);
+
+  int fb_h = dp_px(18);
+  if (is_fb) {
+    const UiFontView fb_probe_font = ui::pick_fitting_font(
+        rs.area.action_feedback.c_str(), probe_w, ctx.font_small, ctx.font_micro);
+    int fb_tw = 0, fb_xo = 0, fb_bl = 0;
+    if (fb_probe_font != nullptr) fb_probe_font->measure(rs.area.action_feedback.c_str(), &fb_tw, &fb_xo, &fb_bl, &fb_h);
+    fb_h = std::max(dp_px(16), fb_h);
+  }
+
+  const int deck_h = std::max(action_pill_std_h(kUiScaleMilli) + 8, ly.min_hit_px() + 4);
+  VStackItem stack_items[4]{};
+  int stack_n = 0;
+  stack_items[stack_n++] = {icon_h, 0, -1};
+  stack_items[stack_n++] = {st_h, dp_px(kGapRelatedDp), dp_px(4)};
+  int fb_idx = -1;
+  if (is_fb) {
+    fb_idx = stack_n;
+    stack_items[stack_n++] = {fb_h, dp_px(kGapTightDp), dp_px(2)};
+  }
+  const int deck_idx = stack_n;
+  stack_items[stack_n++] = {deck_h, dp_px(kGapActionDp), dp_px(kGapTightDp)};
+  const VStackLayout vs = solve_vstack(top_y, content_bot, stack_items, stack_n, true);
 
   // D-048: Robot vacuum icon + status text rendered directly over wallpaper with kChromeShadow
-  const int icon_cy = hero_y0 + (is_fb ? (hero_h * 25) / 100 : (hero_h * 32) / 100);
-  const int st_y = hero_y0 + (is_fb ? (hero_h * 60) / 100 : (hero_h * 72) / 100);
-  ui::draw_icon_robot_vacuum(it, cx, icon_cy, ui::hero_icon_r(hero_h), st_col, true);
+  ui::draw_icon_robot_vacuum(it, cx, vs.cy[0], icon_r, st_col, true);
 
-  const UiFontView st_font = (ly.size_class == SizeClass::Compact) ? ctx.font_btn_bold : ctx.font_date;
-  const int st_max_w = std::max(80, ly.band_safe_span(st_y, dp_px(32), dp_px(16)));
-  const std::string fit_st = fit_text_to_width_font(std::string(st_lbl), st_max_w, st_font);
-  ui::shadow_print(it, cx, st_y, st_font, st_col, TextAlign::CENTER, fit_st.c_str());
+  const int st_max_w = std::max(80, ly.band_safe_span(vs.cy[1], st_h + dp_px(8), dp_px(16)));
+  const UiFontView eff_st_font = ui::pick_fitting_font(
+      st_lbl, st_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+  const std::string fit_st = fit_text_to_width_font(std::string(st_lbl), st_max_w, eff_st_font);
+  ui::shadow_print(it, cx, vs.cy[1], eff_st_font, st_col, TextAlign::CENTER, fit_st.c_str());
 
-  if (is_fb) {
-    const UiFontView fb_font = (ly.size_class == SizeClass::Compact) ? ctx.font_micro : ctx.font_small;
-    const int fb_y = hero_y0 + (hero_h * 88) / 100;
-    const int fb_max_w = std::max(80, ly.band_safe_span(fb_y, dp_px(24), dp_px(16)));
-    const std::string fit_fb = fit_text_to_width_font(rs.area.action_feedback, fb_max_w, fb_font);
-    ui::shadow_print(it, cx, fb_y, fb_font, ctx.col_silver, TextAlign::CENTER, fit_fb.c_str());
+  if (is_fb && fb_idx >= 0) {
+    const int fb_max_w = std::max(80, ly.band_safe_span(vs.cy[fb_idx], fb_h + dp_px(6), dp_px(16)));
+    const UiFontView eff_fb_font = ui::pick_fitting_font(
+        rs.area.action_feedback.c_str(), fb_max_w, ctx.font_small, ctx.font_micro);
+    const std::string fit_fb = fit_text_to_width_font(rs.area.action_feedback, fb_max_w, eff_fb_font);
+    ui::shadow_print(it, cx, vs.cy[fb_idx], eff_fb_font, ctx.col_silver, TextAlign::CENTER, fit_fb.c_str());
   }
 
   HomeHubActionSpec specs[4]{};
   const uint16_t eff_vcaps = (v.caps != 0U) ? v.caps : kVacuumCapDefault;
   const int act_cnt = resolve_vacuum_actions(vst, eff_vcaps, specs);
-  const int deck_top = hero_y0 + hero_h + gap_hd;
-  const int deck_bot = std::min(content_bot, deck_top + deck_est_h + dp_px(12));
+  const int deck_top = std::min(vs.top[deck_idx], std::max(top_y, content_bot - deck_h));
+  const int deck_bot = std::min(content_bot, deck_top + deck_h);
   HomeHubPillGeom geoms[4]{};
   const int geom_cnt = compute_home_hub_pill_deck(
       act_cnt, deck_top, deck_bot, SCREEN_W, SCREEN_H,
       LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
       false, geoms, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
-  auto color_for_vac_code = [&](int code) -> Color {
-    switch (code) {
-      case 0: return ctx.col_green;
-      case 1:
-      case 3: return ctx.col_warm_gold;
-      case 2: return ctx.col_accent_cyan;
-      case 4:
-      case 5:
-      default: return ctx.theme_primary;
-    }
-  };
-
   int codes[4]{};
   for (int i = 0; i < geom_cnt; ++i) {
     codes[i] = specs[i].code;
-    const Color vc = color_for_vac_code(specs[i].code);
     ui::action_pill_centered(
         it, geoms[i].cx, geoms[i].w, geoms[i].cy, geoms[i].h,
-        vc, ui::chrome_card_bg_off(),
+        ctx.theme_primary, ui::chrome_card_bg_off(),
         specs[i].label, ctx.col_white, ctx.font_small, WidgetId::NONE);
   }
   register_home_hub_pill_deck_hits(frame_hits(), WidgetId::VACUUM_ACTION_BASE, codes, geoms, geom_cnt);
@@ -734,19 +756,24 @@ void render_climate_controls_deck(Rgb565Surface &it,
       LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 
   const int avail_h = std::max(120, content_bot - content_top);
-  const int hero_h = use_two_rows
-      ? std::clamp((avail_h * 44) / 100, 64, dp_px(112))
-      : std::clamp((avail_h * 54) / 100, 78, dp_px(138));
-  const int deck_est_h = use_two_rows ? dp_px(114) : dp_px(62);
-  const int gap_hd = std::max(8, dp_px(12));
-  const int group_h = hero_h + gap_hd + deck_est_h;
-  const int hero_y0 = content_top + std::max(0, (avail_h - group_h) / 2);
-  const int hero_cy = hero_y0 + hero_h / 2;
+  const int min_hit = UiLayout::mm_to_px(7.0f);
+  const int btn_r = std::max(18, dp_px(use_two_rows ? 22 : 26));
+  const int deck_h = use_two_rows
+      ? std::max(dp_px(116), 2 * ly.min_row_hit_px() + 12)
+      : std::max(action_pill_std_h(kUiScaleMilli) + 8, ly.min_hit_px() + 4);
+  const int want_hero_h = std::max({dp_px(use_two_rows ? 82 : 104), 2 * btn_r + dp_px(16), min_hit});
+  const int max_hero_h = std::max(std::max(56, 2 * btn_r + 8), avail_h - deck_h - dp_px(kGapTightDp));
+  const int hero_h = std::min(want_hero_h, max_hero_h);
+
+  const VStackItem stack_items[2] = {
+      {hero_h, 0, -1},
+      {deck_h, dp_px(use_two_rows ? kGapSectionDp : kGapActionDp), dp_px(kGapTightDp)},
+  };
+  const VStackLayout vs = solve_vstack(content_top, content_bot, stack_items, 2, true);
+  const int hero_cy = vs.cy[0];
   const int hero_w = std::min({ly.max_content_w(380), dp_px(360), ly.band_safe_span(hero_cy, hero_h, dp_px(14))});
   const int hero_x0 = cx - hero_w / 2;
 
-  const int min_hit = UiLayout::mm_to_px(7.0f);
-  const int btn_r = std::clamp(hero_h / 3, 18, dp_px(26));
   const int btn_hit_r = std::max(btn_r, std::min(min_hit / 2, hero_h / 2));
   const int minus_cx = hero_x0 + btn_r + std::max(8, dp_px(12));
   const int plus_cx = hero_x0 + hero_w - btn_r - std::max(8, dp_px(12));
@@ -775,9 +802,11 @@ void render_climate_controls_deck(Rgb565Surface &it,
   const int inner_span = show_setpoint_btns
       ? std::max(64, (plus_cx - btn_r) - (minus_cx + btn_r) - 12)
       : std::max(80, hero_w - 16);
-  const UiFontView temp_font = (ly.size_class == SizeClass::Compact || inner_span < dp_px(120)) ? ctx.font_date : ctx.font_chrono_time;
-  const int temp_y = hero_cy - std::max(8, hero_h / 7);
-  ui::shadow_print(it, cx, temp_y, temp_font, ctx.col_white, TextAlign::CENTER, tgt_buf);
+  const UiFontView temp_font = ui::pick_fitting_font(
+      tgt_buf, inner_span, ctx.font_chrono_time, ctx.font_date, ctx.font_btn_bold);
+  int ttw = 0, txo = 0, tbl = 0, temp_h = dp_px(36);
+  if (temp_font != nullptr) temp_font->measure(tgt_buf, &ttw, &txo, &tbl, &temp_h);
+  temp_h = std::max(dp_px(24), temp_h);
 
   char sub_buf[48];
   const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
@@ -797,16 +826,30 @@ void render_climate_controls_deck(Rgb565Surface &it,
     std::snprintf(sub_buf, sizeof(sub_buf), "%s", mode_lbl);
   }
 
-  if (sub_buf[0] != '\0') {
-    const UiFontView sub_font = (ly.size_class == SizeClass::Compact) ? ctx.font_micro : ctx.font_small;
+  const bool has_sub = (sub_buf[0] != '\0');
+  UiFontView sub_font = ctx.font_small;
+  int sub_h = dp_px(18);
+  if (has_sub) {
+    sub_font = ui::pick_fitting_font(sub_buf, inner_span, ctx.font_small, ctx.font_micro);
+    int stw = 0, sxo = 0, sbl = 0;
+    if (sub_font != nullptr) sub_font->measure(sub_buf, &stw, &sxo, &sbl, &sub_h);
+    sub_h = std::max(dp_px(14), sub_h);
+  }
+  const VStackItem hero_items[2] = {
+      {temp_h, 0, -1},
+      {sub_h, dp_px(kGapTightDp), dp_px(2)},
+  };
+  const VStackLayout hvs = solve_vstack(vs.top[0], vs.bot[0], hero_items, has_sub ? 2 : 1, true);
+  ui::shadow_print(it, cx, hvs.cy[0], temp_font, ctx.col_white, TextAlign::CENTER, tgt_buf);
+
+  if (has_sub) {
     const std::string fit_sub = fit_text_to_width_font(std::string(sub_buf), inner_span, sub_font);
-    const int sub_y = hero_cy + std::max(14, hero_h / 4);
-    ui::shadow_print(it, cx, sub_y, sub_font, is_fb ? ctx.col_silver : sub_tint,
+    ui::shadow_print(it, cx, hvs.cy[1], sub_font, is_fb ? ctx.col_silver : sub_tint,
                      TextAlign::CENTER, fit_sub.c_str());
   }
 
-  const int mode_top = hero_y0 + hero_h + gap_hd;
-  const int mode_bot = std::min(content_bot, mode_top + deck_est_h + dp_px(12));
+  const int mode_top = std::min(vs.top[1], std::max(content_top, content_bot - deck_h));
+  const int mode_bot = std::min(content_bot, mode_top + deck_h);
   HomeHubPillGeom geoms[6]{};
   const int geom_cnt = compute_home_hub_pill_deck(
       mode_cnt, mode_top, mode_bot, SCREEN_W, SCREEN_H,

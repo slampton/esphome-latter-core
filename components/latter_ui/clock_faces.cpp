@@ -328,8 +328,8 @@ LATTER_CF_NOINLINE void draw_clock_time_lockup(
   if (show_live_sec) {
     char ss_buf[8];
     std::snprintf(ss_buf, sizeof(ss_buf), ":%02d", std::clamp(second, 0, 59));
-    UiFontView sec_font = (layout().size_class == SizeClass::Compact) ? ctx.font_date : ctx.font_chrono_time;
-    int sec_h = (layout().size_class == SizeClass::Compact) ? kAutoFonts.date : kAutoFonts.chrono;
+    UiFontView sec_font = ctx.font_chrono_time;
+    int sec_h = kAutoFonts.chrono;
     int s_dw = 0, s_cw = 0;
     measure_clock_tabular_metrics(sec_font, s_dw, s_cw);
     int sec_span = s_cw + 2 * s_dw;
@@ -338,8 +338,15 @@ LATTER_CF_NOINLINE void draw_clock_time_lockup(
     int right_col_w = std::max(sec_span, s_cw + ap_span);
 
     if (main_span + gap + right_col_w > max_row_w) {
-      sec_font = (layout().size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_date;
-      sec_h = (layout().size_class == SizeClass::Compact) ? kAutoFonts.small : kAutoFonts.date;
+      sec_font = ctx.font_date;
+      sec_h = kAutoFonts.date;
+      measure_clock_tabular_metrics(sec_font, s_dw, s_cw);
+      sec_span = s_cw + 2 * s_dw;
+      right_col_w = std::max(sec_span, s_cw + ap_span);
+    }
+    if (main_span + gap + right_col_w > max_row_w) {
+      sec_font = ctx.font_small;
+      sec_h = kAutoFonts.small;
       measure_clock_tabular_metrics(sec_font, s_dw, s_cw);
       sec_span = s_cw + 2 * s_dw;
       right_col_w = std::max(sec_span, s_cw + ap_span);
@@ -1315,7 +1322,7 @@ LATTER_CF_NOINLINE void render_face_poster_stack(Rgb565Surface &it, const UiFram
   const int bar_gap = dp_px(14);
 
   char ss_buf[8] = "";
-  UiFontView sec_font = (layout().size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_date;
+  UiFontView sec_font = ctx.font_date;
   int s_dw = 0, s_cw = 0;
   int sec_w = 0;
   if (has_sec) {

@@ -647,7 +647,8 @@ CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameConte
                              period_label, ctx.col_white, ctx.font_small,
                              WidgetId::CAL_TODAY_BTN, kHitTap | kHitFocusSlot, 0);
   } else {
-    const UiFontView mid_font = (ly.size_class == SizeClass::Compact && ctx.font_micro != nullptr) ? ctx.font_micro : ctx.font_small;
+    const UiFontView mid_font = ui::pick_fitting_font(
+        period_label, mid_w - dp_px(4), ctx.font_small, ctx.font_micro);
     const std::string fit_p = fit_text_to_width_font(period_label, mid_w - dp_px(4), mid_font);
     ui::shadow_print(it, mid_cx, sub_y, mid_font, ctx.col_white, TextAlign::CENTER, fit_p.c_str());
   }

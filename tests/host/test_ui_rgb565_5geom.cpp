@@ -5269,6 +5269,43 @@ void test_d127_action_pill_semantic_glass_9geom() {
     }
   }
 
+  // 5. D-131: Stopwatch metric-centered layout & hero font_time sizing across idle/running/paused + laps
+  {
+    auto &rs = runtime_state();
+    prefs.glass_style = static_cast<uint8_t>(GlassStyle::Auto);
+    backdrop_active() = false;
+    rs.nav.gui_page = PageId::TIME;
+    rs.nav.time_subpage = TimeSubpage::STOPWATCH;
+
+    // 5a. Idle 0-lap state (START pill centered below hero readout with clear gap & mode bar clearance)
+    rs.stopwatch.running = false;
+    rs.stopwatch.elapsed_ms = 0U;
+    rs.stopwatch.lap_count = 0U;
+    render_page_full_and_check(fix, PageId::TIME, "D131_STOPWATCH_IDLE");
+    const HitRegion *sw_start = frame_hits().find_by_id(WidgetId::SW_PRIMARY_BTN);
+    const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+    LATTER_CHECK(sw_start != nullptr && mb0 != nullptr);
+    LATTER_CHECK(sw_start->y1 < mb0->y0);
+
+    // 5b. Running with 2 laps (PAUSE + LAP pills)
+    rs.stopwatch.running = true;
+    rs.stopwatch.start_time_ms = 1000U;
+    fix.ctx.now_ms = 65400U;
+    rs.stopwatch.lap_count = 2U;
+    rs.stopwatch.lap_splits_ms[0] = 31200U;
+    rs.stopwatch.lap_splits_ms[1] = 64400U;
+    render_page_full_and_check(fix, PageId::TIME, "D131_STOPWATCH_RUNNING_LAPS");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::SW_PRIMARY_BTN) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::SW_LAP_BTN) != nullptr);
+
+    // 5c. Paused with 2 laps (RESUME + RESET pills)
+    rs.stopwatch.running = false;
+    rs.stopwatch.elapsed_ms = 64400U;
+    render_page_full_and_check(fix, PageId::TIME, "D131_STOPWATCH_PAUSED_LAPS");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::SW_PRIMARY_BTN) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::SW_RESET_BTN) != nullptr);
+  }
+
   prefs.glass_style = saved_gs;
   backdrop_active() = false;
   reset_runtime_state();
@@ -5537,6 +5574,201 @@ void test_d130_wake_greeting_9geom() {
   }
 }
 
+void test_d132_vstack_autofit_and_proportion_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. Pure solve_vstack() unit invariants (centering, top-anchor, proportional compression, min_gap floor).
+  {
+    const VStackItem items[3] = {
+        {40, 0, -1},
+        {20, 14, 4},
+        {50, 30, 14},
+    };
+    // Natural height = 40 + 14 + 20 + 30 + 50 = 154 inside [100..400] (band_h = 300)
+    const VStackLayout vs = solve_vstack(100, 400, items, 3, true);
+    LATTER_CHECK(!vs.compressed);
+    LATTER_CHECK(vs.count == 3);
+    LATTER_CHECK(vs.total_h == 154);
+    LATTER_CHECK(vs.top[0] == 173 && vs.bot[0] == 213);
+    LATTER_CHECK(vs.top[1] == 227 && vs.bot[1] == 247);
+    LATTER_CHECK(vs.top[2] == 277 && vs.bot[2] == 327);
+
+    // Top-anchored mode starts flush at band_top.
+    const VStackLayout top_vs = solve_vstack(100, 400, items, 3, false);
+    LATTER_CHECK(top_vs.top[0] == 100 && top_vs.top[1] == 154 && top_vs.top[2] == 204);
+
+    // Tight band (band_h = 136 < 154): compresses gaps proportionally above min_gap.
+    const VStackLayout tight = solve_vstack(0, 136, items, 3, true);
+    LATTER_CHECK(tight.compressed);
+    LATTER_CHECK(tight.total_h <= 136);
+    LATTER_CHECK((tight.top[1] - tight.bot[0]) >= 4);
+    LATTER_CHECK((tight.top[2] - tight.bot[1]) >= 14);
+
+    // Locked min_gap == gap_before is never compressed even in an ultra-tight band.
+    const VStackItem locked[2] = {{50, 0, -1}, {50, 32, 32}};
+    const VStackLayout lvs = solve_vstack(0, 110, locked, 2, true);
+    LATTER_CHECK((lvs.top[1] - lvs.bot[0]) == 32);
+  }
+
+  // 2. ui::pick_fitting_font() measurement-driven auto-fit.
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  {
+    const UiFontView wide_pick = ui::pick_fitting_font(
+        "Disarmed", 400, fix.ctx.font_date, fix.ctx.font_btn_bold, fix.ctx.font_small);
+    LATTER_CHECK(wide_pick.handle == fix.ctx.font_date.handle);
+
+    const UiFontView tight_pick = ui::pick_fitting_font(
+        "Armed Vacation Mode Extended", 12, fix.ctx.font_date, fix.ctx.font_small, fix.ctx.font_micro);
+    LATTER_CHECK(tight_pick.handle == fix.ctx.font_micro.handle);
+  }
+
+  auto find_hit = [](uint16_t wid) -> const HitRegion * {
+    const auto &ht = frame_hits();
+    for (uint8_t i = 0; i < ht.count; ++i) {
+      if (ht.regions[i].widget_id == wid) return &ht.regions[i];
+    }
+    return nullptr;
+  };
+
+  const auto ly = layout();
+  auto &rs = runtime_state();
+  auto count_nz = [&]() -> size_t {
+    size_t nz = 0U;
+    for (uint16_t px : fix.pixels) {
+      if (px != 0U) ++nz;
+    }
+    return nz;
+  };
+
+  // 3. Home Hub Security Alarm, Vacuum, and Thermostat render cleanly with D-125 pill parity.
+  home_hub_tab() = HomeHubTab::ALARM;
+  render_page_full_and_check(fix, PageId::HOME_HUB, "D-132 HomeHub::ALARM");
+  const HitRegion *alarm_btn = nullptr;
+  for (uint8_t i = 0; i < frame_hits().count; ++i) {
+    const auto &r = frame_hits().regions[i];
+    if (r.widget_id >= WidgetId::ALARM_MODE_BASE && r.widget_id < WidgetId::ALARM_MODE_BASE + 5) {
+      alarm_btn = &r;
+      break;
+    }
+  }
+  LATTER_CHECK(alarm_btn != nullptr);
+
+  home_hub_tab() = HomeHubTab::VACUUM;
+  render_page_full_and_check(fix, PageId::HOME_HUB, "D-132 HomeHub::VACUUM");
+  const HitRegion *vac_btn = nullptr;
+  for (uint8_t i = 0; i < frame_hits().count; ++i) {
+    const auto &r = frame_hits().regions[i];
+    if (r.widget_id >= WidgetId::VACUUM_ACTION_BASE && r.widget_id < WidgetId::VACUUM_ACTION_BASE + 6) {
+      vac_btn = &r;
+      break;
+    }
+  }
+  LATTER_CHECK(vac_btn != nullptr);
+
+  home_hub_tab() = HomeHubTab::THERMOSTAT;
+  render_page_full_and_check(fix, PageId::HOME_HUB, "D-132 HomeHub::THERMOSTAT");
+
+  // 4. Takeover overlays (Find My, Alarm Ringing with strict non-overlapping Snooze/Dismiss, Timer Expired).
+  auto run_takeover_check = [&](bool find_my, bool alarm_ring, bool timer_ring, const char *label) {
+    fix.fill(0U);
+    backdrop_active() = false;
+    frame_hits().clear();
+    SystemTakeoverState st = SystemTakeoverState::from_context(fix.ctx);
+    st.find_my_active = find_my;
+    st.alarm_ringing = alarm_ring;
+    st.timer_ringing = timer_ring;
+    set_clip_y_band(0, SCREEN_H - 1);
+    render_alert_ringing_overlay(fix.surf, fix.ctx, st);
+    reset_clip_y_band();
+    LATTER_CHECK(count_nz() > 150U);
+    const HitRegion *dis = find_hit(WidgetId::ALERT_DISMISS_BTN);
+    LATTER_CHECK(dis != nullptr);
+    LATTER_CHECK(dis->y0 >= 0 && dis->y1 <= SCREEN_H);
+    LATTER_CHECK((dis->y1 - dis->y0) >= ly.min_hit_px() - 1);
+    if (alarm_ring) {
+      const HitRegion *snz = find_hit(WidgetId::ALERT_SNOOZE_BTN);
+      LATTER_CHECK(snz != nullptr);
+      if (snz != nullptr && dis != nullptr && !(snz->y1 < dis->y0)) {
+        std::fprintf(stderr,
+                     "[D-132 OVERLAP FAIL] %s (%dx%d): snz=[%d,%d] dis=[%d,%d]\n",
+                     label, SCREEN_W, SCREEN_H, snz->y0, snz->y1, dis->y0, dis->y1);
+      }
+      LATTER_CHECK(snz != nullptr && dis != nullptr && snz->y1 < dis->y0);
+    }
+  };
+  run_takeover_check(true, false, false, "FindMy");
+  run_takeover_check(false, true, false, "AlarmRinging");
+  run_takeover_check(false, false, true, "TimerExpired");
+
+  // 5. Non-camera push notification overlay.
+  {
+    fix.fill(0U);
+    backdrop_active() = false;
+    frame_hits().clear();
+    SystemTakeoverState st = SystemTakeoverState::from_context(fix.ctx);
+    st.notif_active = true;
+    st.notif_title = UiStrView("Front Gate");
+    st.notif_message = UiStrView("Gate opened while away");
+    st.notif_priority = UiStrView("warning");
+    st.notif_camera_url = UiStrView("");
+    st.notif_camera_entity = UiStrView("");
+    set_clip_y_band(0, SCREEN_H - 1);
+    render_notification_overlay(fix.surf, fix.ctx, st);
+    reset_clip_y_band();
+    const HitRegion *dis = find_hit(WidgetId::NOTIF_DISMISS_BTN);
+    LATTER_CHECK(dis != nullptr && dis->y0 >= 0 && dis->y1 <= SCREEN_H);
+    LATTER_CHECK(dis != nullptr && (dis->y1 - dis->y0) >= ly.min_hit_px() - 1);
+    LATTER_CHECK(count_nz() > 150U);
+  }
+
+  // 6. Settings -> Update vertically centered on all geometries (no dead lower half on Desk).
+  rs.nav.system_menu_mode = SystemMenuMode::UPDATE;
+  render_page_full_and_check(fix, PageId::SYSTEM, "D-132 System::UPDATE");
+  const HitRegion *upd_cta = find_hit(WidgetId::SYS_PRIMARY_BTN);
+  LATTER_CHECK(upd_cta != nullptr);
+  LATTER_CHECK(upd_cta != nullptr && (upd_cta->y1 - upd_cta->y0) >= ly.min_hit_px() - 1);
+  if (SCREEN_H >= 600 && upd_cta != nullptr) {
+    LATTER_CHECK(upd_cta->cy() > SCREEN_H / 2);
+  }
+  rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+
+  // 7. ui::game_over_sheet renders cleanly inside scrim with CTA below center.
+  {
+    fix.fill(0U);
+    frame_hits().clear();
+    ui::game_over_sheet(fix.surf, SCREEN_CX, SCREEN_CY,
+                        "GAME OVER", fix.ctx.col_red,
+                        "Score: 42", "Best: 100", false,
+                        "Play Again", fix.ctx.font_date, fix.ctx.font_small,
+                        fix.ctx.theme_primary, fix.ctx.col_white,
+                        fix.ctx.col_gold, fix.ctx.col_slate, WidgetId::GAME_BOARD_TAP);
+    const HitRegion *cta = find_hit(WidgetId::GAME_BOARD_TAP);
+    LATTER_CHECK(cta != nullptr && cta->cy() > SCREEN_CY && cta->y1 <= SCREEN_H);
+  }
+
+  // 8. Time -> Clock (both local-only and with World Clocks) renders cleanly without % splits.
+  {
+    auto &prefs = persisted_prefs();
+    const auto saved_prefs = prefs;
+    const std::string saved_wc_summary = area_ctx_state().world_clocks_summary;
+    rs.nav.time_subpage = TimeSubpage::CLOCK;
+    prefs.show_utc_clock = false;
+    prefs.world_clocks_spec[0] = '\0';
+    area_ctx_state().world_clocks_summary.clear();
+    render_page_full_and_check(fix, PageId::TIME, "D-132 Time::CLOCK local_only");
+
+    prefs.show_utc_clock = true;
+    render_page_full_and_check(fix, PageId::TIME, "D-132 Time::CLOCK world_clocks");
+
+    prefs = saved_prefs;
+    area_ctx_state().world_clocks_summary = saved_wc_summary;
+  }
+
+  reset_runtime_state();
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -5561,6 +5793,7 @@ void run_ui_rgb565_5geom_tests() {
   test_d127_action_pill_semantic_glass_9geom();
   test_d128_weather_polish_9geom();
   test_d130_wake_greeting_9geom();
+  test_d132_vstack_autofit_and_proportion_9geom();
   run_lpk2_fuzz_tests();
 }
 

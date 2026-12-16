@@ -648,8 +648,9 @@ void render_coin_flip_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
 
     if (coin_sy > 0.76f) {
-      const UiFontView coin_lbl_font = (ly.size_class == SizeClass::Compact) ? ctx.font_small : ctx.font_date;
       const char *face_lbl = show_heads ? "HEADS" : "TAILS";
+      const UiFontView coin_lbl_font = ui::pick_fitting_font(
+          face_lbl, std::max(40, static_cast<int>(130.0f * s_zoom)), ctx.font_date, ctx.font_small);
       const int ty = coin_cy + static_cast<int>(74.0f * coin_sy * s_zoom);
       if (!cs.anim_active) {
         fast_print(it, cx + 2, ty + 2, coin_lbl_font, col_relief_shadow, TextAlign::CENTER, face_lbl);

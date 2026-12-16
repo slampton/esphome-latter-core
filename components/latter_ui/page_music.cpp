@@ -1206,8 +1206,8 @@ void render_scrub_takeover(Rgb565Surface &it, const UiFrameContext &ctx,
                   !can_rep ? ctx.col_gray : ctx.col_white,
                   ctx.font_small, WidgetId::NONE, 0, 0, -1, rep_icon);
   ui::action_pill(it, g.fav_x0, g.mode_btn_w, mode_cy, mode_eh,
-                  fav_on ? ctx.col_red : ui::chrome_card_brd_off(),
-                  fav_on ? ui::chrome_danger_bg() : ui::chrome_card_bg_off(),
+                  fav_on ? ctx.theme_primary : ui::chrome_card_brd_off(),
+                  fav_on ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                   (g.mode_btn_w < 112) ? "Like" : (fav_on ? "Saved" : "Like"),
                   ctx.col_white, ctx.font_small,
                   WidgetId::NONE, 0, 0, -1, fav_on ? "mdi:heart" : "mdi:heart-outline");

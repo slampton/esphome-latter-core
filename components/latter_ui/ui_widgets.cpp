@@ -344,6 +344,29 @@ int action_pill_fit_w(const char *label, UiFontView font, int max_w, bool has_le
   return std::min(eff_max, std::max(std::min(eff_max, 64), want_w));
 }
 
+UiFontView pick_fitting_font(const char *text, int max_w,
+                             UiFontView preferred, UiFontView fallback1,
+                             UiFontView fallback2) {
+  const UiFontView chain[3] = {preferred, fallback1, fallback2};
+  UiFontView last_valid = nullptr;
+  for (int i = 0; i < 3; ++i) {
+    if (chain[i] != nullptr) last_valid = chain[i];
+  }
+  if (last_valid == nullptr) return nullptr;
+  if (text == nullptr || text[0] == '\0' || max_w <= 0) {
+    return (preferred != nullptr) ? preferred : last_valid;
+  }
+  for (int i = 0; i < 3; ++i) {
+    UiFontView f = chain[i];
+    if (f == nullptr) continue;
+    int tw = 0, xo = 0, bl = 0, th = 0;
+    f->measure(text, &tw, &xo, &bl, &th);
+    const int eff_w = std::max(tw, xo + tw);
+    if (eff_w <= max_w) return f;
+  }
+  return last_valid;
+}
+
 void action_pill_row(Rgb565Surface &it, int cy, int h,
                      int max_row_w, int max_btn_w, int gap,
                      const ActionPillSpec *items, int count,
@@ -1353,21 +1376,47 @@ void game_over_sheet(Rgb565Surface &it, int cx, int cy,
                      UiColor theme_primary, UiColor col_white,
                      UiColor col_gold, UiColor col_slate, uint16_t cta_wid) {
   const auto ly = layout();
-  const int scrim_h = std::min(SCREEN_H - dp_px(64), dp_px(206));
+  const int scrim_h = std::min(SCREEN_H - dp_px(64), dp_px(216));
   const int scrim_w = std::min(ly.max_content_w(340), ly.band_safe_span(cy, scrim_h, dp_px(12)));
-  fill_round_rect_glass(it, cx - scrim_w / 2, cy - scrim_h / 2, scrim_w, scrim_h,
+  const int scrim_top = cy - scrim_h / 2;
+  const int scrim_bot = scrim_top + scrim_h;
+  fill_round_rect_glass(it, cx - scrim_w / 2, scrim_top, scrim_w, scrim_h,
                         static_cast<float>(kRadiusCardPx()), kChromeShadow, 176, 176);
-  shadow_print(it, cx, cy - (scrim_h * 29) / 100, font_hdr, title_col, UiTextAlign::CENTER, title, true);
-  if (score_line != nullptr && score_line[0] != '\0') {
-    shadow_print(it, cx, cy - (scrim_h * 9) / 100, font_body, col_white, UiTextAlign::CENTER, score_line);
+
+  const int pill_h = std::min(action_pill_std_h(kUiScaleMilli), std::max(36, scrim_h / 3));
+  const int pad_y = dp_px(12);
+  const int hdr_h = std::max(dp_px(22), kAutoFonts.date);
+  const int body_h = std::max(dp_px(16), kAutoFonts.small);
+  const bool has_score = (score_line != nullptr && score_line[0] != '\0');
+  const bool has_best = (best_line != nullptr && best_line[0] != '\0');
+
+  VStackItem items[4]{};
+  int n = 0;
+  items[n++] = {hdr_h, 0, -1};
+  int score_idx = -1;
+  int best_idx = -1;
+  if (has_score) {
+    score_idx = n;
+    items[n++] = {body_h, dp_px(kGapRelatedDp), dp_px(4)};
   }
-  if (best_line != nullptr && best_line[0] != '\0') {
-    shadow_print(it, cx, cy + (scrim_h * 7) / 100, font_body, is_new_best ? col_gold : col_slate,
+  if (has_best) {
+    best_idx = n;
+    items[n++] = {body_h, dp_px(kGapTightDp), dp_px(2)};
+  }
+  const int cta_idx = n;
+  items[n++] = {pill_h, dp_px(kGapSectionDp), dp_px(kGapTightDp)};
+  const VStackLayout vs = solve_vstack(scrim_top + pad_y, scrim_bot - pad_y, items, n, true);
+
+  shadow_print(it, cx, vs.cy[0], font_hdr, title_col, UiTextAlign::CENTER, title, true);
+  if (score_idx >= 0) {
+    shadow_print(it, cx, vs.cy[score_idx], font_body, col_white, UiTextAlign::CENTER, score_line);
+  }
+  if (best_idx >= 0) {
+    shadow_print(it, cx, vs.cy[best_idx], font_body, is_new_best ? col_gold : col_slate,
                  UiTextAlign::CENTER, best_line);
   }
-  const int pill_h = std::max(40, dp_px(44));
-  const int pill_w = std::min(scrim_w - dp_px(32), dp_px(204));
-  action_pill_centered(it, cx, pill_w, cy + (scrim_h * 30) / 100, pill_h,
+  const int pill_w = action_pill_fit_w(cta_lbl, font_body, std::max(64, scrim_w - dp_px(32)));
+  action_pill_centered(it, cx, pill_w, vs.cy[cta_idx], pill_h,
                        theme_primary, chrome_card_bg_on(), cta_lbl, col_white, font_body,
                        cta_wid, kHitTap | kHitFocusSlot, 0);
 }

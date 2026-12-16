@@ -259,6 +259,12 @@ struct ActionPillSpec {
 
 int action_pill_fit_w(const char *label, UiFontView font, int max_w, bool has_leading_mdi = false);
 
+// Measurement-driven font auto-fit: returns the largest non-null font from
+// {preferred, fallback1, fallback2} whose rendered width for `text` fits in `max_w`.
+UiFontView pick_fitting_font(const char *text, int max_w,
+                             UiFontView preferred, UiFontView fallback1,
+                             UiFontView fallback2 = nullptr);
+
 void action_pill_row(Rgb565Surface &it, int cy, int h,
                      int max_row_w, int max_btn_w, int gap,
                      const ActionPillSpec *items, int count,

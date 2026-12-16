@@ -109,7 +109,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     if (can_audio) {
       const bool act = cam_listen_active() || cam_call_active();
       r1[r1_cnt++] = {act ? "Mute" : "Listen", WidgetId::NOTIF_ANSWER_BTN,
-                      act ? ctx.col_green : ui::chrome_card_brd_on(),
+                      act ? ctx.theme_primary : ui::chrome_card_brd_on(),
                       act ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                       st.col_white, 0, nullptr};
     }
@@ -123,7 +123,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     }
     if (can_unlock && r1_cnt < 4) {
       r1[r1_cnt++] = {cam_rec->unlock_is_lock() ? "Unlock" : "Open", WidgetId::NOTIF_UNLOCK_BTN,
-                      st.col_gold, ui::chrome_card_bg_on(), st.col_white, 0, nullptr};
+                      ctx.theme_primary, ui::chrome_card_bg_on(), st.col_white, 0, nullptr};
     }
     // Tap video area -> Expand into full Cameras app (param=1 so Expand pill param=0 never
     // overwrites this entry, and clamped above action-pill Pass-2 >= 7.0 mm halos!).
@@ -211,7 +211,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::ActionPillSpec sb[3]{};
     int sb_cnt = 0;
     if (can_audio) {
-      sb[sb_cnt++] = {"Answer", WidgetId::NOTIF_ANSWER_BTN, ctx.col_green,
+      sb[sb_cnt++] = {"Answer", WidgetId::NOTIF_ANSWER_BTN, ctx.theme_primary,
                       ui::chrome_card_bg_on(), st.col_white, 0, nullptr};
     }
     sb[sb_cnt++] = {"View", WidgetId::NOTIF_VIEW_BTN, ctx.theme_primary,
@@ -224,32 +224,50 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     return;
   }
 
-  // Regular non-camera push notification
+  // Regular non-camera push notification (D-132 metric vstack)
   render_bezel_alert_border(it, cx, cy, ring_c);
   const char *hdr_lbl = is_crit ? "CRITICAL ALERT" : (is_warn ? "WARNING" : "NOTIFICATION");
   render_page_header(it, cx, hdr_lbl, ctx.font_small);
-  const int dis_h = std::max(44, dp_px(48));
-  const int dis_y = std::min(ly.back_y - dp_px(32), (SCREEN_H * 72) / 100);
-  const int bell_y = ly.hdr_y + std::max(dp_px(48), (dis_y - ly.hdr_y) * 24 / 100);
-  const int title_y = bell_y + dp_px(46);
-  const int line1_y = title_y + std::max(kAutoFonts.date, dp_px(36));
-  const int line2_y = line1_y + std::max(kAutoFonts.small + dp_px(4), dp_px(24));
+  const ContentBand band = ly.content_band(false, false, false);
+  const int icon_r = ui::hero_icon_r(dp_px(84));
+  const int dis_h = action_pill_std_h(kUiScaleMilli);
+  const int title_h = std::max(dp_px(24), kAutoFonts.date);
+  const int line_h = std::max(dp_px(18), kAutoFonts.small);
 
-  ui::draw_icon_bell(it, cx, bell_y, ui::hero_icon_r(dp_px(84)), accent_c, true);
-  ui::shadow_print(it, cx, title_y, ctx.font_date, st.col_white, UiTextAlign::CENTER, fit_title.c_str());
-
+  VStackItem items[5]{};
+  int n = 0;
+  items[n++] = {2 * icon_r, 0, -1};
+  items[n++] = {title_h, dp_px(kGapRelatedDp), dp_px(4)};
+  int l1_idx = -1;
+  int l2_idx = -1;
   if (!line1.empty()) {
-    ui::shadow_print(it, cx, line1_y, ctx.font_small,
-                     st.col_silver, UiTextAlign::CENTER, line1.c_str());
+    l1_idx = n;
+    items[n++] = {line_h, dp_px(kGapTightDp), dp_px(2)};
   }
   if (!line2.empty()) {
-    ui::shadow_print(it, cx, line2_y, ctx.font_small, st.col_silver,
+    l2_idx = n;
+    items[n++] = {line_h, dp_px(kGapTightDp), dp_px(2)};
+  }
+  const int dis_idx = n;
+  items[n++] = {dis_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)};
+  const VStackLayout vs = solve_vstack(band.top, band.bot, items, n, true);
+
+  ui::draw_icon_bell(it, cx, vs.cy[0], icon_r, accent_c, true);
+  ui::shadow_print(it, cx, vs.cy[1], ctx.font_date, st.col_white, UiTextAlign::CENTER, fit_title.c_str());
+
+  if (l1_idx >= 0) {
+    ui::shadow_print(it, cx, vs.cy[l1_idx], ctx.font_small,
+                     st.col_silver, UiTextAlign::CENTER, line1.c_str());
+  }
+  if (l2_idx >= 0) {
+    ui::shadow_print(it, cx, vs.cy[l2_idx], ctx.font_small, st.col_silver,
                      UiTextAlign::CENTER, line2.c_str());
   }
 
-  const int dis_safe = ly.band_safe_span(dis_y, dis_h, dp_px(16));
-  const int dis_w = std::min({ly.max_content_w(), dp_px(216), dis_safe});
-  ui::action_pill_centered(it, cx, dis_w, dis_y, dis_h,
+  const int dis_safe = ly.band_safe_span(vs.cy[dis_idx], dis_h, dp_px(16));
+  const int dis_w = ui::action_pill_fit_w("Dismiss", ctx.font_small,
+                                          std::min({ly.max_content_w(), dp_px(216), dis_safe}));
+  ui::action_pill_centered(it, cx, dis_w, vs.cy[dis_idx], dis_h,
                            accent_c, ui::chrome_card_bg_off(), "Dismiss", st.col_white,
                            ctx.font_small, WidgetId::NOTIF_DISMISS_BTN, kHitTap | kHitFocusSlot);
 }

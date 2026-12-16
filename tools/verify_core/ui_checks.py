@@ -707,8 +707,51 @@ def _check_app_registry_and_page_ids(failures: list[str]) -> None:
             )
 
 
+PCT_VSTACK_RE = re.compile(
+    r"\b(?:SCREEN_H|avail_h|hero_h|scrim_h)\s*\*\s*\d+\s*\)\s*/\s*100\b"
+)
+COMPACT_FONT_RE = re.compile(r"SizeClass::Compact[^\n;]*\bfont_")
+_PCT_VSTACK_EXEMPT = frozenset({
+    "clock_faces.cpp",
+    "overlay_voice_assistant.cpp",
+    "page_games.cpp",
+    "page_home.cpp",
+    "page_music.cpp",
+    "page_weather.cpp",
+})
+
+
+def _check_layout_and_font_discipline(failures: list[str]) -> None:
+    ui_dir = ROOT / "components" / "latter_ui"
+    scan_paths = (
+        sorted(ui_dir.glob("page_*.cpp"))
+        + sorted(ui_dir.glob("overlay_*.cpp"))
+        + [ui_dir / "clock_faces.cpp", ui_dir / "ui_widgets.cpp"]
+    )
+    for path in scan_paths:
+        if not path.is_file():
+            continue
+        name = path.name
+        rel = path.relative_to(ROOT).as_posix()
+        masked = strip_cpp_strings_and_comments(path.read_text(encoding="utf-8"))
+        m_font = COMPACT_FONT_RE.search(masked)
+        if m_font:
+            failures.append(
+                f"[UI FONT AUTO-FIT D-132] {rel} downgrades a font via SizeClass::Compact "
+                f"({m_font.group(0)!r}); use ui::pick_fitting_font() or measured width"
+            )
+        if name in _PCT_VSTACK_EXEMPT or name.startswith("overlay_va_"):
+            continue
+        m_pct = PCT_VSTACK_RE.search(masked)
+        if m_pct:
+            failures.append(
+                f"[UI NO PCT VSTACK D-132] {rel} uses raw percentage vertical split "
+                f"({m_pct.group(0)!r}); use ContentBand + solve_vstack()"
+            )
+
+
 def verify_device_ui_and_accessibility(failures: list[str]) -> None:
-    """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073/D-101 tokens, contrast, and mm sizing."""
+    """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073/D-101/D-132 tokens, contrast, and mm sizing."""
     gui_yaml_path = ROOT / "guis" / "universal" / "gui.yaml"
     if not gui_yaml_path.is_file():
         failures.append("[GUI] guis/universal/gui.yaml missing")
@@ -718,5 +761,6 @@ def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     _check_takeover_and_touch_tokens(gui_uncommented, failures)
     _check_pages_d070_d072(failures)
     _check_app_registry_and_page_ids(failures)
+    _check_layout_and_font_discipline(failures)
     _check_contrast_fonts_and_ui_doc(gui_uncommented, failures)
     _check_auto_font_python_parity(failures)
