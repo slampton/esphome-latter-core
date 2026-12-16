@@ -177,7 +177,7 @@ _AUDIO_SCHEMA = cv.Schema(
         cv.Optional(CONF_OUT_BITS, default=16): cv.one_of(16, 24, 32, int=True),
         cv.Optional(CONF_IN_RATE, default=16000): cv.int_range(min=8000, max=48000),
         cv.Optional(CONF_DAC_VOL_MIN, default=0.48): cv.float_range(min=0.05, max=0.70),
-        cv.Optional(CONF_DAC_VOL_MAX, default=0.78): cv.float_range(min=0.40, max=0.80),
+        cv.Optional(CONF_DAC_VOL_MAX, default=0.75): cv.float_range(min=0.40, max=0.75),
     }
 )
 
@@ -293,7 +293,7 @@ def _sync_audio_dac_volume_bounds(
         return
     audio = config.get(CONF_AUDIO) or {}
     dac_min = float(audio.get(CONF_DAC_VOL_MIN, 0.48))
-    dac_max = float(audio.get(CONF_DAC_VOL_MAX, 0.78))
+    dac_max = float(audio.get(CONF_DAC_VOL_MAX, 0.75))
     for mp_entry in full_cfg.get("media_player") or ():
         if not isinstance(mp_entry, dict):
             continue
@@ -393,7 +393,7 @@ def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
         )
 
     audio = dict(config.get(CONF_AUDIO) or {})
-    if float(audio.get(CONF_DAC_VOL_MIN, 0.48)) >= float(audio.get(CONF_DAC_VOL_MAX, 0.78)):
+    if float(audio.get(CONF_DAC_VOL_MIN, 0.48)) >= float(audio.get(CONF_DAC_VOL_MAX, 0.75)):
         raise cv.Invalid(
             "audio.dac_vol_min must be strictly less than audio.dac_vol_max",
             path=[CONF_AUDIO, CONF_DAC_VOL_MIN],

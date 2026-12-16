@@ -9,7 +9,7 @@
 substitutions:
   announcement_buffer_s: "1"
   audio_dac_vol_min: "48%"
-  audio_dac_vol_max: "78%"
+  audio_dac_vol_max: "75%"
 
 esphome:
   on_boot:

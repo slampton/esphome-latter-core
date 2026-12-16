@@ -388,7 +388,7 @@ def _render_doorbell(rate: int) -> list[int]:
     _add_noise_burst(buf, rate, 0.44, 0.014, 0.42, 2200.0, 1.4, 0.004, seed=102)
     _add_partials(buf, rate, 0.44, _C5, 1.00, _TUBULAR_CHIME_PARTIALS_DONG, attack_ms=2.0)
     _add_early_reflections(buf, rate, _HALLWAY_TAPS)
-    return _master(buf, rate, target_peak=0.56, hpf_hz=260.0, fade_out_ms=25.0)
+    return _master(buf, rate, target_peak=0.67, hpf_hz=260.0, fade_out_ms=25.0)
 
 
 def _render_timer(rate: int) -> list[int]:
@@ -413,7 +413,7 @@ def _render_timer(rate: int) -> list[int]:
         _add_noise_burst(buf, rate, t_hit, 0.010, 0.38 * vel, 4600.0, 1.6, 0.003, seed=200 + idx)
         _add_partials(buf, rate, t_hit, bell_f0, 0.24 * vel, bell_partials, attack_ms=1.2)
     _add_early_reflections(buf, rate, _STUDIO_TAPS)
-    return _master(buf, rate, target_peak=0.60, fade_out_ms=30.0)
+    return _master(buf, rate, target_peak=0.69, fade_out_ms=30.0)
 
 
 def _render_alarm(rate: int) -> list[int]:
@@ -438,7 +438,7 @@ def _render_alarm(rate: int) -> list[int]:
         for freq, amp in notes:
             _add_partials(buf, rate, t_hit, freq, amp, parts, attack_ms=3.0)
     _add_early_reflections(buf, rate, _HALLWAY_TAPS)
-    return _master(buf, rate, target_peak=0.70, fade_out_ms=35.0)
+    return _master(buf, rate, target_peak=0.79, fade_out_ms=35.0)
 
 
 def _render_find_my(rate: int) -> list[int]:
@@ -453,7 +453,7 @@ def _render_find_my(rate: int) -> list[int]:
         _add_noise_burst(buf, rate, t_hit, 0.010, 0.30 * amp, freq * 2.2, 2.2, 0.003, seed=400 + idx)
         _add_partials(buf, rate, t_hit, freq, amp, _SONAR_PING_PARTIALS, attack_ms=1.6)
     _add_early_reflections(buf, rate, _STUDIO_TAPS)
-    return _master(buf, rate, target_peak=0.66, fade_out_ms=25.0)
+    return _master(buf, rate, target_peak=0.75, fade_out_ms=25.0)
 
 
 def _render_notify(rate: int) -> list[int]:
@@ -471,7 +471,7 @@ def _render_notify(rate: int) -> list[int]:
     _add_partials(buf, rate, 0.11, _D6, 0.95, chime_parts, attack_ms=2.0)
     _add_partials(buf, rate, 0.11, _B5, 0.38, chime_parts, attack_ms=2.5)
     _add_early_reflections(buf, rate, _STUDIO_TAPS)
-    return _master(buf, rate, target_peak=0.70, fade_out_ms=20.0)
+    return _master(buf, rate, target_peak=0.79, fade_out_ms=20.0)
 
 
 def _render_notify_urgent(rate: int) -> list[int]:
@@ -493,7 +493,7 @@ def _render_notify_urgent(rate: int) -> list[int]:
         _add_partials(buf, rate, t_hit, freq, amp, bell_parts, attack_ms=1.6)
     _add_partials(buf, rate, 0.26, _A6, 0.45, bell_parts, attack_ms=1.8)
     _add_early_reflections(buf, rate, _STUDIO_TAPS)
-    return _master(buf, rate, target_peak=0.68, fade_out_ms=22.0)
+    return _master(buf, rate, target_peak=0.79, fade_out_ms=22.0)
 
 
 # ==============================================================================
