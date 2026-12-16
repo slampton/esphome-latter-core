@@ -27,6 +27,7 @@ import random
 import struct
 import sys
 import wave
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -109,6 +110,7 @@ def _add_modal(
     amp: float,
     tau_s: float,
     attack_ms: float = 2.5,
+    phase_rad: float = 0.0,
 ) -> None:
     """Add a damped modal sinusoidal partial via fast complex phasor recurrence."""
     if freq <= 0.0 or freq >= rate * 0.48 or amp == 0.0 or tau_s <= 0.0:
@@ -125,8 +127,8 @@ def _add_modal(
     decay = math.exp(-1.0 / (tau_s * rate))
     cr = decay * math.cos(w)
     ci = decay * math.sin(w)
-    re = amp
-    im = 0.0
+    re = amp * math.cos(phase_rad)
+    im = amp * math.sin(phase_rad)
 
     inv_atk = math.pi / atk
     for k, i in enumerate(range(i0, i_atk)):
@@ -151,9 +153,13 @@ def _add_partials(
     amp: float,
     partials: tuple[PartialSpec, ...],
     attack_ms: float = 2.5,
+    schroeder_phase: bool = False,
+    base_phase: float = 0.0,
 ) -> None:
-    for ratio, rel_amp, tau_s in partials:
-        _add_modal(buf, rate, start_s, f0 * ratio, amp * rel_amp, tau_s, attack_ms)
+    n_p = max(1, len(partials))
+    for k, (ratio, rel_amp, tau_s) in enumerate(partials):
+        phase_rad = (base_phase - (math.pi * k * (k + 1) / n_p)) if schroeder_phase else 0.0
+        _add_modal(buf, rate, start_s, f0 * ratio, amp * rel_amp, tau_s, attack_ms, phase_rad)
 
 
 def _add_noise_burst(
@@ -289,6 +295,51 @@ def _butterworth_lpf(buf: list[float], rate: int, fc: float) -> None:
     _biquad_apply(buf, b0, b1, b2, a1, a2)
 
 
+def _sliding_window_peak(x: list[float], window: int) -> list[float]:
+    """Compute forward sliding-window peak magnitude over `window` samples."""
+    n = len(x)
+    dq: deque[tuple[int, float]] = deque()
+    win_max = [0.0] * n
+    for i in range(n + window):
+        if i < n:
+            v = abs(x[i])
+            while dq and dq[-1][1] <= v:
+                dq.pop()
+            dq.append((i, v))
+        if i >= window:
+            idx = i - window
+            while dq and dq[0][0] < idx:
+                dq.popleft()
+            win_max[idx] = dq[0][1] if dq else 0.0
+    return win_max
+
+
+def _apply_lookahead_limiter(
+    buf: list[float], rate: int, pre_gain_db: float
+) -> tuple[list[float], float]:
+    """Apply a distortion-free 5 ms lookahead envelope peak limiter (2 ms atk / 45 ms rel)."""
+    peak = max((abs(x) for x in buf), default=0.0)
+    if peak <= 1e-12:
+        return [0.0] * len(buf), 0.0
+    scale_in = (10.0 ** (pre_gain_db / 20.0)) / peak
+    x = [v * scale_in for v in buf]
+    la = max(1, int(0.005 * rate))
+    atk = math.exp(-1.0 / (0.002 * rate))
+    rel = math.exp(-1.0 / (0.045 * rate))
+    win_max = _sliding_window_peak(x, la)
+    env = 1.0
+    n = len(x)
+    shaped = [0.0] * n
+    max_shaped = 0.0
+    for i in range(n):
+        m = max(1.0, win_max[i])
+        env = m + (atk if m > env else rel) * (env - m)
+        val = x[i] / max(1.0, env)
+        shaped[i] = val
+        max_shaped = max(max_shaped, abs(val))
+    return shaped, max_shaped
+
+
 def _master(
     buf: list[float],
     rate: int,
@@ -297,30 +348,34 @@ def _master(
     lpf_hz: float = 11500.0,
     fade_in_ms: float = 2.0,
     fade_out_ms: float = 18.0,
+    lookahead_gain_db: float = 0.0,
 ) -> list[int]:
-    """Apply micro-speaker EQ, gentle peak control, smooth edge fades, and int16 quantize."""
+    """Apply micro-speaker EQ, peak control, smooth edge fades, and int16 quantize."""
     _butterworth_hpf(buf, rate, hpf_hz)
     _butterworth_lpf(buf, rate, lpf_hz)
 
     peak = max((abs(x) for x in buf), default=0.0)
     if peak <= 1e-12:
         return [0] * len(buf)
-    inv_peak = 1.0 / peak
 
-    # Gentle soft-knee limiting above 0.85 for crisp presence on tiny speakers without clipping.
-    knee = 0.85
-    headroom = 1.0 - knee
-    shaped: list[float] = []
-    max_shaped = 0.0
-    for x in buf:
-        xn = x * inv_peak
-        ax = abs(xn)
-        if ax > knee:
-            y = math.copysign(knee + headroom * math.tanh((ax - knee) / headroom), xn)
-        else:
-            y = xn
-        shaped.append(y)
-        max_shaped = max(max_shaped, abs(y))
+    if lookahead_gain_db > 0.0:
+        shaped, max_shaped = _apply_lookahead_limiter(buf, rate, lookahead_gain_db)
+    else:
+        inv_peak = 1.0 / peak
+        # Gentle soft-knee limiting above 0.85 for crisp presence on tiny speakers without clipping.
+        knee = 0.85
+        headroom = 1.0 - knee
+        shaped = []
+        max_shaped = 0.0
+        for x in buf:
+            xn = x * inv_peak
+            ax = abs(xn)
+            if ax > knee:
+                y = math.copysign(knee + headroom * math.tanh((ax - knee) / headroom), xn)
+            else:
+                y = xn
+            shaped.append(y)
+            max_shaped = max(max_shaped, abs(y))
 
     scale = (target_peak * 32767.0) / max(1e-9, max_shaped)
     n = len(shaped)
@@ -339,31 +394,33 @@ def _master(
 # ==============================================================================
 
 _TUBULAR_CHIME_PARTIALS_DING: tuple[PartialSpec, ...] = (
-    (1.0000, 1.00, 0.50),
-    (1.0018, 0.25, 0.48),
-    (2.0000, 0.36, 0.38),
-    (2.7560, 0.18, 0.16),
-    (3.0020, 0.13, 0.14),
-    (4.0700, 0.08, 0.08),
-    (5.4040, 0.055, 0.045),
+    (1.0000, 0.68, 0.54),
+    (1.0018, 0.16, 0.52),
+    (2.0000, 0.92, 0.46),
+    (2.0022, 0.20, 0.44),
+    (2.7560, 0.30, 0.22),
+    (3.0020, 0.36, 0.26),
+    (4.0700, 0.16, 0.12),
+    (5.4040, 0.08, 0.06),
 )
 
 _TUBULAR_CHIME_PARTIALS_DONG: tuple[PartialSpec, ...] = (
-    (1.0000, 1.00, 0.72),
-    (1.0018, 0.25, 0.68),
-    (2.0000, 0.36, 0.44),
-    (2.7560, 0.18, 0.18),
-    (3.0020, 0.13, 0.15),
-    (4.0700, 0.08, 0.09),
-    (5.4040, 0.055, 0.050),
+    (1.0000, 0.66, 0.76),
+    (1.0018, 0.16, 0.72),
+    (2.0000, 0.95, 0.56),
+    (2.0022, 0.20, 0.52),
+    (2.7560, 0.32, 0.25),
+    (3.0020, 0.38, 0.28),
+    (4.0700, 0.18, 0.13),
+    (5.4040, 0.09, 0.065),
 )
 
 _MARIMBA_CELESTA_PARTIALS: tuple[PartialSpec, ...] = (
-    (1.0000, 1.00, 0.42),
-    (1.0020, 0.20, 0.40),
-    (2.0000, 0.32, 0.22),
-    (3.0000, 0.11, 0.10),
-    (3.9950, 0.06, 0.055),
+    (1.0000, 0.85, 0.42),
+    (1.0020, 0.18, 0.40),
+    (2.0000, 0.58, 0.26),
+    (3.0000, 0.20, 0.13),
+    (3.9950, 0.10, 0.065),
 )
 
 _SONAR_PING_PARTIALS: tuple[PartialSpec, ...] = (
@@ -382,13 +439,21 @@ def _render_doorbell(rate: int) -> list[int]:
     """Classic mechanical two-tone E5 -> C5 tubular ding-dong doorbell."""
     buf = [0.0] * int(1.85 * rate)
     # DING (E5) at t = 0.00 s
-    _add_noise_burst(buf, rate, 0.00, 0.014, 0.40, 2600.0, 1.4, 0.004, seed=101)
-    _add_partials(buf, rate, 0.00, _E5, 0.95, _TUBULAR_CHIME_PARTIALS_DING, attack_ms=2.0)
+    _add_noise_burst(buf, rate, 0.00, 0.014, 0.42, 2600.0, 1.4, 0.004, seed=101)
+    _add_partials(
+        buf, rate, 0.00, _E5, 0.95, _TUBULAR_CHIME_PARTIALS_DING,
+        attack_ms=2.0, schroeder_phase=True,
+    )
     # DONG (C5) at t = 0.44 s while DING keeps resonating underneath
-    _add_noise_burst(buf, rate, 0.44, 0.014, 0.42, 2200.0, 1.4, 0.004, seed=102)
-    _add_partials(buf, rate, 0.44, _C5, 1.00, _TUBULAR_CHIME_PARTIALS_DONG, attack_ms=2.0)
+    _add_noise_burst(buf, rate, 0.44, 0.014, 0.44, 2200.0, 1.4, 0.004, seed=102)
+    _add_partials(
+        buf, rate, 0.44, _C5, 1.00, _TUBULAR_CHIME_PARTIALS_DONG,
+        attack_ms=2.0, schroeder_phase=True,
+    )
     _add_early_reflections(buf, rate, _HALLWAY_TAPS)
-    return _master(buf, rate, target_peak=0.67, hpf_hz=260.0, fade_out_ms=25.0)
+    return _master(
+        buf, rate, target_peak=0.89, hpf_hz=260.0, fade_out_ms=25.0, lookahead_gain_db=4.0
+    )
 
 
 def _render_timer(rate: int) -> list[int]:
@@ -420,25 +485,28 @@ def _render_alarm(rate: int) -> list[int]:
     """Modern flagship polyphonic F-major-9 marimba/celesta rising wake alarm."""
     buf = [0.0] * int(2.05 * rate)
     steps: tuple[tuple[float, tuple[tuple[float, float], ...]], ...] = (
-        (0.00, ((_C5, 0.60), (_F5, 0.75))),
-        (0.24, ((_F5, 0.65), (_A5, 0.80))),
+        (0.00, ((_C5, 0.60), (_F5, 0.78))),
+        (0.24, ((_F5, 0.65), (_A5, 0.82))),
         (0.48, ((_G5, 0.65), (_C6, 0.85))),
-        (0.84, ((_F5, 0.65), (_A5, 0.75), (_C6, 0.85), (_G6, 0.55))),
+        (0.84, ((_F5, 0.65), (_A5, 0.75), (_C6, 0.85), (_G6, 0.58))),
     )
     bloom_partials: tuple[PartialSpec, ...] = (
-        (1.0000, 1.00, 0.68),
-        (1.0022, 0.24, 0.65),
-        (2.0000, 0.30, 0.34),
-        (3.0000, 0.10, 0.14),
-        (4.0000, 0.05, 0.08),
+        (1.0000, 0.85, 0.68),
+        (1.0022, 0.20, 0.65),
+        (2.0000, 0.55, 0.38),
+        (3.0000, 0.18, 0.16),
+        (4.0000, 0.09, 0.09),
     )
     for step_idx, (t_hit, notes) in enumerate(steps):
         parts = bloom_partials if step_idx == 3 else _MARIMBA_CELESTA_PARTIALS
-        _add_noise_burst(buf, rate, t_hit, 0.012, 0.18, 2100.0, 1.5, 0.0035, seed=300 + step_idx)
-        for freq, amp in notes:
-            _add_partials(buf, rate, t_hit, freq, amp, parts, attack_ms=3.0)
+        _add_noise_burst(buf, rate, t_hit, 0.012, 0.20, 2100.0, 1.5, 0.0035, seed=300 + step_idx)
+        for n_idx, (freq, amp) in enumerate(notes):
+            _add_partials(
+                buf, rate, t_hit, freq, amp, parts,
+                attack_ms=3.0, schroeder_phase=True, base_phase=n_idx * 1.1,
+            )
     _add_early_reflections(buf, rate, _HALLWAY_TAPS)
-    return _master(buf, rate, target_peak=0.79, fade_out_ms=35.0)
+    return _master(buf, rate, target_peak=0.89, fade_out_ms=35.0, lookahead_gain_db=4.0)
 
 
 def _render_find_my(rate: int) -> list[int]:
@@ -460,18 +528,21 @@ def _render_notify(rate: int) -> list[int]:
     """Subtle warm two-note glass-marimba normal notification chime."""
     buf = [0.0] * int(0.58 * rate)
     chime_parts: tuple[PartialSpec, ...] = (
-        (1.0000, 1.00, 0.22),
+        (1.0000, 0.92, 0.22),
         (1.0020, 0.18, 0.20),
-        (2.0000, 0.26, 0.12),
-        (3.0000, 0.08, 0.06),
+        (2.0000, 0.42, 0.13),
+        (3.0000, 0.14, 0.07),
     )
-    _add_noise_burst(buf, rate, 0.00, 0.008, 0.15, 2400.0, 1.8, 0.0025, seed=501)
-    _add_partials(buf, rate, 0.00, _G5, 0.78, chime_parts, attack_ms=2.2)
-    _add_noise_burst(buf, rate, 0.11, 0.008, 0.18, 3000.0, 1.8, 0.0025, seed=502)
-    _add_partials(buf, rate, 0.11, _D6, 0.95, chime_parts, attack_ms=2.0)
-    _add_partials(buf, rate, 0.11, _B5, 0.38, chime_parts, attack_ms=2.5)
+    _add_noise_burst(buf, rate, 0.00, 0.008, 0.16, 2400.0, 1.8, 0.0025, seed=501)
+    _add_partials(buf, rate, 0.00, _G5, 0.78, chime_parts, attack_ms=2.2, schroeder_phase=True)
+    _add_noise_burst(buf, rate, 0.11, 0.008, 0.19, 3000.0, 1.8, 0.0025, seed=502)
+    _add_partials(buf, rate, 0.11, _D6, 0.95, chime_parts, attack_ms=2.0, schroeder_phase=True)
+    _add_partials(
+        buf, rate, 0.11, _B5, 0.38, chime_parts,
+        attack_ms=2.5, schroeder_phase=True, base_phase=1.2,
+    )
     _add_early_reflections(buf, rate, _STUDIO_TAPS)
-    return _master(buf, rate, target_peak=0.79, fade_out_ms=20.0)
+    return _master(buf, rate, target_peak=0.86, fade_out_ms=20.0, lookahead_gain_db=3.5)
 
 
 def _render_notify_urgent(rate: int) -> list[int]:
