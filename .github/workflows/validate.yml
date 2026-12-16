@@ -38,10 +38,10 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: devices/*.yaml
-          cache-suffix: esphome-2026.11.1
+          cache-suffix: esphome-2026.11.3
 
-      - name: Install ESPHome 2026.11.1
-        run: uv pip install --system esphome==2026.11.1
+      - name: Install ESPHome 2026.11.3
+        run: uv pip install --system esphome==2026.11.3
 
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -53,9 +53,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: '**/.esphome/external_files'
-          key: external-files-esphome-2026.11.1-${{ hashFiles('modules/**/*.yaml', 'guis/**/*.yaml', 'examples/**/*.yaml') }}
+          key: external-files-esphome-2026.11.3-${{ hashFiles('modules/**/*.yaml', 'guis/**/*.yaml', 'examples/**/*.yaml') }}
           restore-keys: |
-            external-files-esphome-2026.11.1-
+            external-files-esphome-2026.11.3-
 
       - name: Verify static architecture, Tarjan DAG, HAL, UI, and YAML/C++ contracts
         run: python tools/verify_core.py --fast
@@ -209,10 +209,10 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: devices/*.yaml
-          cache-suffix: esphome-2026.11.1
+          cache-suffix: esphome-2026.11.3
 
-      - name: Install ESPHome 2026.11.1
-        run: uv pip install --system esphome==2026.11.1
+      - name: Install ESPHome 2026.11.3
+        run: uv pip install --system esphome==2026.11.3
 
       - name: Install ccache
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
@@ -224,9 +224,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/esphome
-          key: idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-esphome-2026.11.1
+          key: idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-esphome-2026.11.3
           restore-keys: |
-            idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-esphome-2026.11.1
+            idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-esphome-2026.11.3
 
       # Dedicated rolling ccache kept outside ~/.cache/esphome so ESP-IDF/TFLite/ESPHome objects stay warm
       # without polluting the static toolchain cache; ESPHome 2026.11 automatically wires depend mode + PCH sloppiness.
@@ -235,9 +235,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/latter-fw-ccache
-          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.1-${{ github.sha }}
+          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.3-${{ github.sha }}
           restore-keys: |
-            fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.1-
+            fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.3-
 
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -246,9 +246,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: '**/.esphome/external_files'
-          key: external-files-esphome-2026.11.1-${{ hashFiles('modules/**/*.yaml', 'guis/**/*.yaml', 'examples/**/*.yaml') }}
+          key: external-files-esphome-2026.11.3-${{ hashFiles('modules/**/*.yaml', 'guis/**/*.yaml', 'examples/**/*.yaml') }}
           restore-keys: |
-            external-files-esphome-2026.11.1-
+            external-files-esphome-2026.11.3-
 
       - name: Compile
         env:
@@ -267,7 +267,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/latter-fw-ccache
-          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.1-${{ github.sha }}
+          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.11.3-${{ github.sha }}
 
   promote:
     name: Fast-forward main to this commit

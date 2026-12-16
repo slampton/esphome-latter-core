@@ -403,6 +403,16 @@ def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+def _consume_latter_sockets(config: dict[str, Any]) -> dict[str, Any]:
+    """Reserve 1 TCP socket for live MJPEG camera streaming (video_client_esp.cpp)."""
+    caps = config[CONF_CAPABILITIES]
+    if bool(caps.get(CONF_VIDEO_STREAM, caps[CONF_DISPLAY])):
+        from esphome.components import socket
+
+        socket.consume_sockets(1, "latter_video")(config)
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -426,6 +436,7 @@ CONFIG_SCHEMA = cv.All(
     cv.only_on_esp32,
     cv.only_with_framework(Framework.ESP_IDF),
     _validate_latter_core,
+    _consume_latter_sockets,
 )
 
 STAGED_HEADERS: tuple[str, ...] = (
