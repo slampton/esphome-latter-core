@@ -15,7 +15,9 @@ from .common import (
     extract_substitutions,
     parse_latter_core_flags,
     strip_cpp_comments,
+    strip_cpp_comments_cached,
     strip_cpp_strings_and_comments,
+    strip_cpp_strings_and_comments_cached,
     strip_yaml_comments,
 )
 from .subprocess_gates import HOST_GEOM_CONFIGS
@@ -153,10 +155,12 @@ def _read_display_pipeline(gui_uncommented: str) -> tuple[str, str]:
 
 
 def _check_ui_source_primitives(failures: list[str]) -> None:
+    skip_generated = {"ui_mdi.cpp", "lunar_albedo_lut.cpp"}
     for path in list((ROOT / "include").glob("ui_*.h")) + list((ROOT / "components" / "latter_ui").glob("*.cpp")):
+        if path.name in skip_generated:
+            continue
         rel = path.relative_to(ROOT).as_posix()
-        raw = path.read_text(encoding="utf-8")
-        masked = strip_cpp_strings_and_comments(raw)
+        masked = strip_cpp_strings_and_comments_cached(path)
         if RETIRED_SCALE_CALL_RE.search(masked):
             failures.append(f"[UI SCALING D-087] {rel} calls retired scale_*() helper — use dp_px()/dp_f()/SafeFrame")
         for retired_scale_tok in ("kMaxContentColW", "SCREEN_R"):
@@ -173,7 +177,7 @@ def _check_ui_source_primitives(failures: list[str]) -> None:
                 failures.append(f"[UI COLOR TOKENS D-124] {rel} references retired '{retired_color_tok}'")
         if path.name in LOW_LEVEL_GFX_FILES:
             continue
-        clean = strip_cpp_comments(raw)
+        clean = strip_cpp_comments_cached(path)
         if RAW_IT_DRAW_RE.search(clean) or re.search(r"(?<![\w.>])it\.draw_pixel_at\s*\(", clean):
             failures.append(f"[FAST PRIMITIVES] {rel} calls raw ESPHome it.* drawing primitive outside ui_gfx.cpp")
 

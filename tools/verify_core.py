@@ -2,11 +2,13 @@
 """Cross-platform static architecture, DAG, HAL, UI, protocol, and C++20 host verifier for esphome-latter-core.
 
 Usage:
-    python tools/verify_core.py                   # Full static + DAG + protocol/board/sound + 9-geom C++20 tests
-    python tools/verify_core.py --fast            # Fast static/AST/DAG pass (skips subprocesses)
-    python tools/verify_core.py --py-tools-only   # Run Python codegen/protocol/board/sound/MDI checks only
-    python tools/verify_core.py --host-tests-only # Compile & run 9-geometry C++20 host binaries only
-    python tools/verify_core.py --syntax-only     # Run YAML lambda, beacon & C++20 trait-matrix syntax gates only
+    python tools/verify_core.py                                      # Full static + DAG + tools + 9-geom C++20 tests
+    python tools/verify_core.py --fast                               # Fast static/AST/DAG pass (skips subprocesses)
+    python tools/verify_core.py --py-tools-only                      # Run Python protocol/board/sound/MDI checks only
+    python tools/verify_core.py --host-tests-only                    # Compile & run 9-geometry C++20 host binaries
+    python tools/verify_core.py --host-tests-only --quick-geoms      # Fast 4-geometry inner loop (incremental cache)
+    python tools/verify_core.py --host-tests-only --filter touch     # Filter C++20 host test suites by substring
+    python tools/verify_core.py --syntax-only                        # YAML lambda, beacon & C++20 trait-matrix gates
 """
 
 from __future__ import annotations
@@ -27,13 +29,16 @@ def _select_mode_label(args: argparse.Namespace, *, fast_mode: bool) -> str:
     if args.py_tools_only:
         return "Python protocol/boards/sounds/MDI checks"
     if args.host_tests_only:
+        geom_lbl = "4-geometry quick" if args.quick_geoms else "9-geometry"
         shard_lbl = f" [shard {args.geom_shard}]" if args.geom_shard else ""
-        return f"9-geometry C++20 host unit tests{shard_lbl}"
+        filt_lbl = f" [filter={args.filter}]" if args.filter else ""
+        return f"{geom_lbl} C++20 host unit tests{shard_lbl}{filt_lbl}"
     if args.syntax_only:
         return "YAML lambda, beacon & C++20 trait-matrix syntax gates"
     if fast_mode:
         return "fast static + Tarjan DAG"
-    return "full static + Tarjan DAG + protocol/boards/sounds + 9-geometry C++20 host tests"
+    geom_lbl = "4-geometry quick" if args.quick_geoms else "9-geometry"
+    return f"full static + Tarjan DAG + protocol/boards/sounds + {geom_lbl} C++20 host tests"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--host-tests-only",
         action="store_true",
-        help="Compile and run the 9-geometry C++20 host test binaries only.",
+        help="Compile and run the C++20 host test binaries only.",
     )
     ap.add_argument(
         "--syntax-only",
@@ -61,7 +66,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--geom-shard",
         metavar="K/N",
-        help="Partition 9-geometry host tests to 1-based shard K of N (e.g. 1/3).",
+        help="Partition host geometry tests to 1-based shard K of N (e.g. 1/3).",
+    )
+    ap.add_argument(
+        "--quick-geoms",
+        action="store_true",
+        help="Run 4 maximally-distinct geometries (466R, 320x480, 720x720, 1280x800) for fast iteration.",
+    )
+    ap.add_argument(
+        "--filter",
+        metavar="SUITES",
+        help="Comma-separated case-insensitive suite substring filter forwarded to host test binaries.",
+    )
+    ap.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable persistent local host_test_cache object and binary caching.",
     )
     args = ap.parse_args(argv)
     fast_mode = args.fast or os.environ.get("LATTER_VERIFY_FAST") == "1"
@@ -82,9 +102,18 @@ def main(argv: list[str] | None = None) -> int:
             run_host_tests=True,
             run_syntax=False,
             geom_shard=geom_shard,
+            quick_geoms=args.quick_geoms,
+            suite_filter=args.filter,
+            no_cache=args.no_cache,
         )
     elif args.syntax_only:
-        run_subprocess_gates(failures, run_py_tools=False, run_host_tests=False, run_syntax=True)
+        run_subprocess_gates(
+            failures,
+            run_py_tools=False,
+            run_host_tests=False,
+            run_syntax=True,
+            no_cache=args.no_cache,
+        )
     else:
         verify_dag_and_layers(failures)
         verify_static_repo_invariants(failures)
@@ -98,6 +127,9 @@ def main(argv: list[str] | None = None) -> int:
                 run_host_tests=True,
                 run_syntax=True,
                 geom_shard=geom_shard,
+                quick_geoms=args.quick_geoms,
+                suite_filter=args.filter,
+                no_cache=args.no_cache,
             )
 
     if failures:

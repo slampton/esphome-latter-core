@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from functools import cache
 from pathlib import Path
 from typing import Final
 
@@ -96,11 +97,48 @@ def iter_repo_files(base: Path) -> list[Path]:
     for cur_root, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         root_path = Path(cur_root)
-        for fname in sorted(filenames):
-            fp = root_path / fname
-            if fp.is_file():
-                files.append(fp)
+        files.extend(root_path / fname for fname in sorted(filenames))
     return files
+
+
+@cache
+def _read_text_resolved(abs_path: str) -> str:
+    return Path(abs_path).read_text(encoding="utf-8")
+
+
+def read_text_cached(path: Path) -> str:
+    """Read a UTF-8 file with process-lifetime in-memory caching."""
+    return _read_text_resolved(os.path.abspath(path))
+
+
+@cache
+def _strip_cpp_comments_resolved(abs_path: str) -> str:
+    return strip_cpp_comments(_read_text_resolved(abs_path))
+
+
+def strip_cpp_comments_cached(path: Path) -> str:
+    """Return comment-stripped C/C++ source for `path` with in-memory caching."""
+    return _strip_cpp_comments_resolved(os.path.abspath(path))
+
+
+@cache
+def _strip_cpp_strings_and_comments_resolved(abs_path: str) -> str:
+    return strip_cpp_strings_and_comments(_read_text_resolved(abs_path))
+
+
+def strip_cpp_strings_and_comments_cached(path: Path) -> str:
+    """Return string- and comment-masked C/C++ source for `path` with caching."""
+    return _strip_cpp_strings_and_comments_resolved(os.path.abspath(path))
+
+
+@cache
+def _strip_yaml_comments_resolved(abs_path: str) -> str:
+    return strip_yaml_comments(_read_text_resolved(abs_path))
+
+
+def strip_yaml_comments_cached(path: Path) -> str:
+    """Return comment-stripped YAML for `path` with in-memory caching."""
+    return _strip_yaml_comments_resolved(os.path.abspath(path))
 
 
 def strip_cpp_comments(text: str) -> str:
@@ -153,21 +191,50 @@ def strip_yaml_comments_keep_lines(text: str) -> str:
     return "\n".join(out)
 
 
+@cache
+def _collect_yaml_include_chain_cached(abs_path: str) -> tuple[Path, ...]:
+    root_abs = os.path.abspath(ROOT)
+    seen: set[str] = set()
+
+    def _walk(cur_abs: str) -> list[Path]:
+        if cur_abs in seen or not os.path.isfile(cur_abs):
+            return []
+        seen.add(cur_abs)
+        text = _read_text_resolved(cur_abs)
+        cur_dir = os.path.dirname(cur_abs)
+        chain: list[Path] = []
+        for raw_line in text.splitlines():
+            uncommented = raw_line.split("#", 1)[0]
+            if "!include" not in uncommented:
+                continue
+            for match in INCLUDE_RE.finditer(uncommented):
+                rel = match.group(1).strip("'\"")
+                inc_abs = os.path.normpath(os.path.join(cur_dir, rel))
+                if inc_abs.startswith(root_abs + os.sep) and os.path.isfile(inc_abs):
+                    chain.extend(_walk(inc_abs))
+        chain.append(Path(cur_abs))
+        return chain
+
+    return tuple(_walk(abs_path))
+
+
 def collect_yaml_include_chain(yaml_path: Path, seen: set[Path] | None = None) -> list[Path]:
     """Return included YAML files in package merge order (dependencies first, root file last)."""
     if seen is None:
-        seen = set()
-    resolved = yaml_path.resolve()
+        return list(_collect_yaml_include_chain_cached(os.path.abspath(yaml_path)))
+    resolved = Path(os.path.abspath(yaml_path))
     if resolved in seen or not resolved.is_file():
         return []
     seen.add(resolved)
-    text = resolved.read_text(encoding="utf-8")
+    text = read_text_cached(resolved)
     chain: list[Path] = []
     for raw_line in text.splitlines():
         uncommented = raw_line.split("#", 1)[0]
+        if "!include" not in uncommented:
+            continue
         for match in INCLUDE_RE.finditer(uncommented):
             rel = match.group(1).strip("'\"")
-            inc_path = (resolved.parent / rel).resolve()
+            inc_path = Path(os.path.normpath(os.path.join(str(resolved.parent), rel)))
             if inc_path.is_file() and ROOT in inc_path.parents:
                 chain.extend(collect_yaml_include_chain(inc_path, seen))
     chain.append(resolved)
@@ -177,48 +244,58 @@ def collect_yaml_include_chain(yaml_path: Path, seen: set[Path] | None = None) -
 def expand_local_yaml_includes(yaml_path: Path, seen: set[Path] | None = None) -> str:
     """Read a YAML file and recursively append local !include targets for trait verification."""
     if seen is None:
-        seen = set()
-    resolved = yaml_path.resolve()
+        return "\n".join(read_text_cached(p) for p in reversed(collect_yaml_include_chain(yaml_path)))
+    resolved = Path(os.path.abspath(yaml_path))
     if resolved in seen or not resolved.is_file():
         return ""
     seen.add(resolved)
-    text = resolved.read_text(encoding="utf-8")
+    text = read_text_cached(resolved)
     chunks = [text]
-    for match in INCLUDE_RE.finditer(text):
-        rel = match.group(1).strip("'\"")
-        inc_path = (resolved.parent / rel).resolve()
-        if inc_path.is_file() and ROOT in inc_path.parents:
-            chunks.append(expand_local_yaml_includes(inc_path, seen))
+    if "!include" in text:
+        for match in INCLUDE_RE.finditer(text):
+            rel = match.group(1).strip("'\"")
+            inc_path = Path(os.path.normpath(os.path.join(str(resolved.parent), rel)))
+            if inc_path.is_file() and ROOT in inc_path.parents:
+                chunks.append(expand_local_yaml_includes(inc_path, seen))
     return "\n".join(chunks)
+
+
+@cache
+def _extract_file_subs(abs_path: str) -> tuple[tuple[str, str], ...]:
+    items: list[tuple[str, str]] = []
+    in_subs = False
+    subs_indent = -1
+    for raw_line in _read_text_resolved(abs_path).splitlines():
+        code = (
+            raw_line.split(" #", 1)[0]
+            if " #" in raw_line and raw_line.count('"') % 2 == 0
+            else raw_line
+        )
+        if code.lstrip().startswith("#") or not code.strip():
+            continue
+        indent = len(code) - len(code.lstrip(" "))
+        if not in_subs:
+            if "substitutions" in code:
+                m_hdr = re.match(r"^(\s*)substitutions\s*:\s*$", code.rstrip())
+                if m_hdr:
+                    in_subs = True
+                    subs_indent = len(m_hdr.group(1))
+            continue
+        if indent <= subs_indent:
+            in_subs = False
+        else:
+            m_kv = re.match(r"^\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$", code.rstrip())
+            if m_kv:
+                items.append((m_kv.group(1), m_kv.group(2).strip().strip('"').strip("'")))
+    return tuple(items)
 
 
 def extract_substitutions(chain: list[Path]) -> dict[str, str]:
     """Extract merged ESPHome substitutions across an include chain (later files override defaults)."""
     subs: dict[str, str] = {}
     for yf in chain:
-        in_subs = False
-        subs_indent = -1
-        for raw_line in yf.read_text(encoding="utf-8").splitlines():
-            code = (
-                raw_line.split(" #", 1)[0]
-                if " #" in raw_line and raw_line.count('"') % 2 == 0
-                else raw_line
-            )
-            if code.lstrip().startswith("#") or not code.strip():
-                continue
-            indent = len(code) - len(code.lstrip(" "))
-            m_hdr = re.match(r"^(\s*)substitutions\s*:\s*$", code.rstrip())
-            if m_hdr:
-                in_subs = True
-                subs_indent = len(m_hdr.group(1))
-                continue
-            if in_subs:
-                if indent <= subs_indent:
-                    in_subs = False
-                else:
-                    m_kv = re.match(r"^\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$", code.rstrip())
-                    if m_kv:
-                        subs[m_kv.group(1)] = m_kv.group(2).strip().strip('"').strip("'")
+        for k, v in _extract_file_subs(os.path.abspath(yf)):
+            subs[k] = v
     return subs
 
 

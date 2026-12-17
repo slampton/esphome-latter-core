@@ -3,30 +3,39 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
+from functools import cache
 from pathlib import Path
 from typing import Final
 
-from .common import ROOT, iter_repo_files, strip_cpp_comments
+from .common import ROOT, iter_repo_files, strip_cpp_comments_cached
 
 LOCAL_INC_RE: Final[re.Pattern[str]] = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE)
 QUOTED_INC_RE: Final[re.Pattern[str]] = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 
 
-def _resolve_local_include(src_path: Path, inc_spec: str) -> Path | None:
+@cache
+def _resolve_local_include_cached(parent_abs: str, inc_spec: str) -> Path | None:
     """Resolve a quoted `#include "..."` to an in-repo header/source path if one exists."""
+    root_abs = os.path.abspath(ROOT)
     search_bases = (
-        src_path.parent,
-        ROOT / "include",
-        ROOT / "components" / "latter_core",
-        ROOT / "components" / "latter_ui",
-        ROOT / "components" / "latter_beacon",
+        parent_abs,
+        os.path.join(root_abs, "include"),
+        os.path.join(root_abs, "components", "latter_core"),
+        os.path.join(root_abs, "components", "latter_ui"),
+        os.path.join(root_abs, "components", "latter_beacon"),
     )
     for base in search_bases:
-        cand = (base / inc_spec).resolve()
-        if cand.is_file() and ROOT in cand.parents:
-            return cand
+        cand_abs = os.path.normpath(os.path.join(base, inc_spec))
+        if cand_abs.startswith(root_abs + os.sep) and os.path.isfile(cand_abs):
+            return Path(cand_abs)
     return None
+
+
+def _resolve_local_include(src_path: Path, inc_spec: str) -> Path | None:
+    """Resolve a quoted `#include "..."` to an in-repo header/source path if one exists."""
+    return _resolve_local_include_cached(os.path.abspath(src_path.parent), inc_spec)
 
 
 def _tarjan_sccs(graph: dict[str, set[str]]) -> list[list[str]]:
@@ -81,7 +90,7 @@ def verify_include_dag_no_cycles(failures: list[str]) -> None:
     graph: dict[str, set[str]] = {}
     for path in cpp_files:
         rel = path.relative_to(ROOT).as_posix()
-        clean = strip_cpp_comments(path.read_text(encoding="utf-8"))
+        clean = strip_cpp_comments_cached(path)
         edges: set[str] = set()
         for match in QUOTED_INC_RE.finditer(clean):
             resolved = _resolve_local_include(path, match.group(1))
@@ -117,7 +126,7 @@ def _check_ui_header_boundaries(failures: list[str]) -> None:
         if hdr.name == "ui_esphome_display.h":
             continue
         rel = hdr.relative_to(ROOT).as_posix()
-        clean = strip_cpp_comments(hdr.read_text(encoding="utf-8"))
+        clean = strip_cpp_comments_cached(hdr)
         incs = [m.group(1) for m in LOCAL_INC_RE.finditer(clean)]
 
         for spec in incs:
@@ -151,7 +160,7 @@ def _check_core_to_ui_inversion(failures: list[str]) -> None:
     ]
     for path in core_files + ui_beacon_files:
         rel = path.relative_to(ROOT).as_posix()
-        clean = strip_cpp_comments(path.read_text(encoding="utf-8"))
+        clean = strip_cpp_comments_cached(path)
         for match in LOCAL_INC_RE.finditer(clean):
             target_name = Path(match.group(1)).name
             if target_name.startswith("ui_"):
@@ -178,7 +187,7 @@ def _check_ui_cpp_boundaries(failures: list[str]) -> None:
     for path in sorted(ui_dir.glob("*.cpp")):
         name = path.name
         rel = path.relative_to(ROOT).as_posix()
-        clean = strip_cpp_comments(path.read_text(encoding="utf-8"))
+        clean = strip_cpp_comments_cached(path)
         incs = [m.group(1) for m in LOCAL_INC_RE.finditer(clean)]
         inc_names = {Path(spec).name for spec in incs}
 
@@ -298,7 +307,7 @@ def _check_bridge_containment(failures: list[str]) -> None:
             if path.suffix.lower() not in {".h", ".hpp", ".cpp"}:
                 continue
             rel = path.relative_to(ROOT).as_posix()
-            clean = strip_cpp_comments(path.read_text(encoding="utf-8"))
+            clean = strip_cpp_comments_cached(path)
             for tok, pat in patterns.items():
                 if rel != allowed_paths[tok] and pat.search(clean):
                     failures.append(

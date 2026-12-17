@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -21,9 +22,12 @@ from .common import (
     extract_substitutions,
     iter_repo_files,
     parse_latter_core_flags,
+    read_text_cached,
     resolve_substitutions,
     strip_cpp_comments,
+    strip_cpp_comments_cached,
     strip_yaml_comments,
+    strip_yaml_comments_cached,
 )
 
 DEFAULT_WIFI_BA_WIN: Final[int] = 16
@@ -31,6 +35,11 @@ EXPECTED_OTA_HOOK_CALLS: Final[int] = 2
 PROF_WINDOW_CHARS: Final[int] = 260
 ALLOWED_PM_APPLY_OWNERS: Final[frozenset[str]] = frozenset(
     {"modules/power_policy.yaml", "modules/sleep_lifecycle.yaml"}
+)
+_DEFINES_CACHE: dict[Path, bool] = {}
+_DEFINES_CACHE_LOCK = threading.Lock()
+_GENERATED_HEADER_ORDER_SKIP: Final[frozenset[str]] = frozenset(
+    {"ui_mdi.cpp", "lunar_albedo_lut.cpp", "overlay_va_jazzy_data.h"}
 )
 
 
@@ -114,7 +123,7 @@ def verify_strapping_pins(failures: list[str]) -> None:
         chain = collect_yaml_include_chain(target)
         subs = extract_substitutions(chain)
         merged_uncommented = "\n".join(
-            ln for yf in chain for ln in yf.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("#")
+            ln for yf in chain for ln in read_text_cached(yf).splitlines() if not ln.lstrip().startswith("#")
         )
         soc = "ESP32-P4" if re.search(r"(?m)^\s*variant\s*:\s*esp32p4\b", merged_uncommented) else "ESP32-S3"
         ctx = _StrappingTargetCtx(
@@ -230,27 +239,40 @@ def verify_component_deps(failures: list[str]) -> None:
             failures.append(f"[COMPONENT DEPS] {rel}: references retired latter_hal")
 
 
-def _header_provides_esphome_defines(hdr_path: Path, seen: set[Path] | None = None) -> bool:
-    if seen is None:
-        seen = set()
+def _header_provides_esphome_defines(hdr_path: Path, visiting: set[Path] | None = None) -> bool:
     resolved = hdr_path.resolve()
-    if resolved in seen or not resolved.is_file():
+    with _DEFINES_CACHE_LOCK:
+        cached = _DEFINES_CACHE.get(resolved)
+    if cached is not None:
+        return cached
+    if visiting is None:
+        visiting = set()
+    if resolved in visiting or not resolved.is_file():
         return False
-    seen.add(resolved)
-    clean = strip_cpp_comments(resolved.read_text(encoding="utf-8"))
+    visiting.add(resolved)
+    result = False
+    clean = strip_cpp_comments_cached(resolved)
     for line in clean.splitlines():
         if re.match(r"^\s*#\s*(?:if|ifdef|ifndef|elif)\b.*\bUSE_[A-Z0-9_]+\b", line):
-            return False
+            result = False
+            break
         m_inc = re.match(r'^\s*#\s*include\s*"([^"]+)"', line)
         if not m_inc:
             continue
         inc_target = m_inc.group(1)
         if inc_target == "esphome/core/defines.h":
-            return True
+            result = True
+            break
         for cand in (resolved.parent / inc_target, ROOT / "include" / inc_target):
-            if cand.is_file() and _header_provides_esphome_defines(cand, set(seen)):
-                return True
-    return False
+            if cand.is_file() and _header_provides_esphome_defines(cand, visiting):
+                result = True
+                break
+        if result:
+            break
+    visiting.discard(resolved)
+    with _DEFINES_CACHE_LOCK:
+        _DEFINES_CACHE[resolved] = result
+    return result
 
 
 def verify_header_order(failures: list[str]) -> None:
@@ -258,10 +280,10 @@ def verify_header_order(failures: list[str]) -> None:
     for folder in ("include", "components"):
         for path in iter_repo_files(ROOT / folder):
             ext = path.suffix.lower()
-            if ext not in {".h", ".hpp", ".cpp"}:
+            if ext not in {".h", ".hpp", ".cpp"} or path.name in _GENERATED_HEADER_ORDER_SKIP:
                 continue
             rel = path.relative_to(ROOT).as_posix()
-            clean = strip_cpp_comments(path.read_text(encoding="utf-8"))
+            clean = strip_cpp_comments_cached(path)
             if ext in {".h", ".hpp"}:
                 if re.search(r'#\s*include\s*[<"]esphome\.h[>"]', clean) or re.search(
                     r'__has_include\s*\(\s*[<"]esphome\.h[>"]\s*\)', clean
@@ -489,20 +511,33 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
         failures.append("[OTA SAFETY] hal_panel_power.h must provide ledc_channel_inited guard")
     if "esp_lcd_dpi_panel_register_event_callbacks" in panel_combined:
         failures.append("[DSI IRAM] hal_panel_power.h contains retired esp_lcd_dpi_panel_register_event_callbacks")
-    for legacy_pat, label in (
-        (r"\bLATTER_DRV_TOUCH_FT5X06\b|\btouch_ft5x06\b", "retired touch_ft5x06 / LATTER_DRV_TOUCH_FT5X06"),
-        (r"\bhal_set_touch_sleep_mode(?:_bus)?\b|\bhal_recover_touchscreen_if_failed\b|\bhal_pulse_touch_reset_pin\b", "retired external touch sleep/reset helper"),
-    ):
-        for scan_root in (ROOT / "boards", ROOT / "modules", ROOT / "guis", ROOT / "include", ROOT / "components"):
-            for p in iter_repo_files(scan_root):
-                if p.suffix.lower() not in {".h", ".hpp", ".cpp", ".yaml", ".yml", ".py"}:
-                    continue
-                txt = strip_cpp_comments(p.read_text(encoding="utf-8")) if p.suffix.lower() in {".h", ".hpp", ".cpp"} else strip_yaml_comments(p.read_text(encoding="utf-8"))
-                if re.search(legacy_pat, txt):
+    legacy_checks = (
+        (
+            re.compile(r"\bLATTER_DRV_TOUCH_FT5X06\b|\btouch_ft5x06\b"),
+            "retired touch_ft5x06 / LATTER_DRV_TOUCH_FT5X06",
+        ),
+        (
+            re.compile(
+                r"\bhal_set_touch_sleep_mode(?:_bus)?\b|\bhal_recover_touchscreen_if_failed\b|\bhal_pulse_touch_reset_pin\b"
+            ),
+            "retired external touch sleep/reset helper",
+        ),
+    )
+    for scan_root in (ROOT / "boards", ROOT / "modules", ROOT / "guis", ROOT / "include", ROOT / "components"):
+        for p in iter_repo_files(scan_root):
+            sfx = p.suffix.lower()
+            if sfx not in {".h", ".hpp", ".cpp", ".yaml", ".yml", ".py"} or p.name in _GENERATED_HEADER_ORDER_SKIP:
+                continue
+            raw_txt = read_text_cached(p)
+            if "touch_ft5x06" not in raw_txt and "TOUCH_FT5X06" not in raw_txt and "hal_" not in raw_txt:
+                continue
+            txt = strip_cpp_comments_cached(p) if sfx in {".h", ".hpp", ".cpp"} else strip_yaml_comments_cached(p)
+            for rx, label in legacy_checks:
+                if rx.search(txt):
                     failures.append(f"[TOUCH LEGACY] {p.relative_to(ROOT).as_posix()} still references {label}")
 
-    bridge_cpp = (ROOT / "components" / "latter_core" / "esphome_bridge.cpp").read_text(encoding="utf-8")
-    bridge_hdr = (ROOT / "include" / "esphome_bridge.h").read_text(encoding="utf-8")
+    bridge_cpp = read_text_cached(ROOT / "components" / "latter_core" / "esphome_bridge.cpp")
+    bridge_hdr = read_text_cached(ROOT / "include" / "esphome_bridge.h")
     bridge_combined = bridge_hdr + "\n" + bridge_cpp
     if "stop_poller()" not in bridge_combined or "800U" not in bridge_combined or "400U" not in bridge_combined:
         failures.append("[OTA SAFETY] esphome_bridge must call stop_poller() and throttle OTA redraws (400U/800U)")
@@ -513,7 +548,8 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
         yp.relative_to(ROOT).as_posix()
         for yp in iter_repo_files(ROOT / "modules") + iter_repo_files(ROOT / "boards") + iter_repo_files(ROOT / "guis")
         if yp.suffix.lower() == ".yaml"
-        and re.search(r"\bpm_apply\s*\(", strip_cpp_comments(strip_yaml_comments(yp.read_text(encoding="utf-8"))))
+        and "pm_apply" in read_text_cached(yp)
+        and re.search(r"\bpm_apply\s*\(", strip_cpp_comments(strip_yaml_comments_cached(yp)))
     ]
     if len(pm_callers) != 1 or pm_callers[0] not in ALLOWED_PM_APPLY_OWNERS:
         failures.append(
@@ -522,10 +558,12 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
         )
 
     for path in iter_repo_files(ROOT / "include") + iter_repo_files(ROOT / "components"):
-        if path.suffix.lower() not in {".h", ".hpp", ".cpp"}:
+        if path.suffix.lower() not in {".h", ".hpp", ".cpp"} or path.name in _GENERATED_HEADER_ORDER_SKIP:
+            continue
+        if "[PROF:" not in read_text_cached(path):
             continue
         rel = path.relative_to(ROOT).as_posix()
-        clean = strip_cpp_comments(path.read_text(encoding="utf-8"))
+        clean = strip_cpp_comments_cached(path)
         for m_prof in re.finditer(r'ESP_LOGI\s*\([^;]*?"\[PROF:([A-Z0-9_]+)\]', clean):
             tag = m_prof.group(1)
             window = clean[max(0, m_prof.start() - PROF_WINDOW_CHARS) : m_prof.start()]
@@ -618,20 +656,21 @@ def _verify_duplex_rpc_and_lossy_ui(failures: list[str]) -> None:
     for folder in ("include", "components", "modules", "boards", "guis", "devices", "examples"):
         for path in iter_repo_files(ROOT / folder):
             suffix = path.suffix.lower()
-            if suffix not in {".h", ".hpp", ".cpp", ".yaml"}:
+            if suffix not in {".h", ".hpp", ".cpp", ".yaml"} or path.name in _GENERATED_HEADER_ORDER_SKIP:
                 continue
-            txt = path.read_text(encoding="utf-8")
+            txt = read_text_cached(path)
             rel = path.relative_to(ROOT).as_posix()
-            m_hd = RETIRED_HALF_DUPLEX_RE.search(txt)
-            if m_hd:
-                failures.append(f"[FULL DUPLEX] {rel} references retired symbol {m_hd.group(0)}")
-            if suffix == ".yaml":
-                uncommented_y = strip_yaml_comments(txt)
+            if "FullDuplex" in txt or "FULL_DUPLEX" in txt or "route_i2s_" in txt:
+                m_hd = RETIRED_HALF_DUPLEX_RE.search(txt)
+                if m_hd:
+                    failures.append(f"[FULL DUPLEX] {rel} references retired symbol {m_hd.group(0)}")
+            if suffix == ".yaml" and ("homeassistant.action" in txt or "device_slug" in txt):
+                uncommented_y = strip_yaml_comments_cached(path)
                 if re.search(r"(?m)^\s*-?\s*homeassistant\.action\s*:", uncommented_y):
                     failures.append(f"[ZERO PRIVILEGE RPC] {rel} uses forbidden homeassistant.action")
                 if re.search(r"\bdevice_slug\b", uncommented_y):
                     failures.append(f"[DIRECT PUSH] {rel} references retired device_slug substitution")
             if folder in ("include", "components", "guis") and LOSSY_UI_RE.search(txt):
-                uncommented = strip_cpp_comments(txt) if suffix != ".yaml" else strip_yaml_comments(txt)
+                uncommented = strip_cpp_comments_cached(path) if suffix != ".yaml" else strip_yaml_comments_cached(path)
                 if LOSSY_UI_RE.search(uncommented):
                     failures.append(f"[UI INVARIANT] {rel} uses forbidden it.image/draw_pixels_at or lossy mask")

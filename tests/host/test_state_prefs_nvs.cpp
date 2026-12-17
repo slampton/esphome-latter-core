@@ -762,12 +762,14 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   const std::string tools_cpp = read_repo_file("../../components/latter_ui/page_tools.cpp");
   const std::string games_cpp = read_repo_file("../../components/latter_ui/page_games.cpp");
   const std::string ui_doc = read_repo_file("../../docs/device-ui-design.md");
+  const std::string ui_archive = read_repo_file("../../docs/archive/device-ui-decisions-v0.9.md");
   LATTER_CHECK(sys_yaml.find("sv_cmd == \"dismiss_ringing\"") != std::string::npos);
   LATTER_CHECK(sys_yaml.find("sv_cmd == \"cancel_timer\"") != std::string::npos);
   LATTER_CHECK(sys_yaml.find("sv_cmd == \"reset_stopwatch\"") != std::string::npos);
   LATTER_CHECK(tools_cpp.find("collect_tools_launcher_items(") != std::string::npos);
   LATTER_CHECK(games_cpp.find("collect_enabled_games(") != std::string::npos);
-  LATTER_CHECK(ui_doc.find("### D-057:") != std::string::npos);
+  LATTER_CHECK(ui_doc.find("| D-057 |") != std::string::npos);
+  LATTER_CHECK(ui_archive.find("### D-057:") != std::string::npos);
 }
 
 void test_bedtime_mode_d063() {

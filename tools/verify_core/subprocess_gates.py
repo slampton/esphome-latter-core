@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -13,6 +14,21 @@ from pathlib import Path
 from typing import Final
 
 from .common import ROOT, run_trusted_cmd, strip_cpp_comments
+from .host_cache import (
+    HOST_CACHE_DIR,
+    HeaderDigestIndex,
+    atomic_store_file,
+    cache_enabled,
+    cached_bin_path,
+    cached_obj_path,
+    capture_msvc_env,
+    compute_bin_key,
+    compute_obj_key,
+    find_msvc_vcvars,
+    get_gpp_banner,
+    make_unique_tmp_path,
+    prune_host_cache,
+)
 from .host_stubs_idf import write_beacon_host_test, write_host_ui_stubs
 from .yaml_cpp_checks import (
     write_yaml_full_lambdas_syntax_harness,
@@ -471,6 +487,30 @@ HOST_INC_FLAGS: Final[tuple[str, ...]] = (
     "-Icomponents/latter_ui",
     "-Itests/host",
 )
+QUICK_GEOM_LABELS: Final[frozenset[str]] = frozenset(
+    {
+        "GEOM_466x466_POCKET",
+        "GEOM_320x480_P4",
+        "GEOM_720x720_DESK",
+        "GEOM_1280x800_TABLET",
+    }
+)
+MSVC_COMPILE_FLAGS: Final[tuple[str, ...]] = (
+    "/nologo",
+    "/utf-8",
+    "/std:c++20",
+    "/O1",
+    "/W4",
+    "/WX",
+    "/EHsc",
+    "/D_CRT_SECURE_NO_WARNINGS",
+)
+MSVC_INC_FLAGS: Final[tuple[str, ...]] = (
+    "/Iinclude",
+    "/Icomponents/latter_core",
+    "/Icomponents/latter_ui",
+    "/Itests/host",
+)
 
 
 def parse_geom_shard(spec: str) -> tuple[int, int]:
@@ -486,11 +526,18 @@ def parse_geom_shard(spec: str) -> tuple[int, int]:
 
 def _select_host_geoms(
     geom_shard: tuple[int, int] | None,
+    *,
+    quick_geoms: bool = False,
 ) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    pool = (
+        tuple(cfg for cfg in HOST_GEOM_CONFIGS if cfg[0] in QUICK_GEOM_LABELS)
+        if quick_geoms
+        else HOST_GEOM_CONFIGS
+    )
     if geom_shard is None:
-        return HOST_GEOM_CONFIGS
+        return pool
     shard_idx, shard_total = geom_shard
-    return HOST_GEOM_CONFIGS[shard_idx - 1 :: shard_total]
+    return pool[shard_idx - 1 :: shard_total]
 
 
 def _run_py_tool_gates(failures: list[str]) -> None:
@@ -570,12 +617,21 @@ def _gpp_compile_env(ccache: str | None) -> dict[str, str] | None:
 @dataclass(frozen=True)
 class _GppGeomBuildCtx:
     gpp: str
+    compiler_id: str
     ccache: str | None
     compile_env: dict[str, str] | None
-    san_flags: list[str]
+    san_flags: tuple[str, ...]
     td_path: Path
+    cache_root: Path | None
+    digests: HeaderDigestIndex
     mdi_obj: Path | None
+    mdi_key: str | None
     rel_sources: tuple[str, ...]
+    suite_filter: str | None
+
+
+def _fmt_cmd_err(stdout: str, stderr: str) -> str:
+    return "\n".join(part.strip() for part in (stderr, stdout) if part and part.strip())
 
 
 def _compile_gpp_tu(
@@ -584,7 +640,13 @@ def _compile_gpp_tu(
     def_flags: tuple[str, ...],
     src_rel: str,
     obj_path: Path,
+    *,
+    use_atomic: bool,
 ) -> str | None:
+    if use_atomic and obj_path.is_file():
+        return None
+    out_target = make_unique_tmp_path(obj_path) if use_atomic else obj_path
+    out_target.parent.mkdir(parents=True, exist_ok=True)
     prefix = [ctx.ccache, ctx.gpp] if ctx.ccache else [ctx.gpp]
     cmd = [
         *prefix,
@@ -599,11 +661,77 @@ def _compile_gpp_tu(
         "-c",
         src_rel,
         "-o",
-        str(obj_path),
+        str(out_target),
     ]
     comp = run_trusted_cmd(cmd, cwd=ROOT, env=ctx.compile_env)
     if comp.returncode != 0:
-        return f"[HOST TESTS COMPILE ({geom_lbl} {src_rel})] {(comp.stderr or comp.stdout).strip()}"
+        if use_atomic:
+            with contextlib.suppress(OSError):
+                out_target.unlink()
+        return f"[HOST TESTS COMPILE ({geom_lbl} {src_rel})] {_fmt_cmd_err(comp.stdout, comp.stderr)}"
+    if use_atomic:
+        atomic_store_file(out_target, obj_path)
+    return None
+
+
+def _link_gpp_geom(
+    ctx: _GppGeomBuildCtx,
+    geom_lbl: str,
+    obj_paths: list[Path],
+    obj_keys: list[str],
+    *,
+    out_dir: Path | None = None,
+) -> tuple[Path | None, str | None]:
+    exe_ext = ".exe" if os.name == "nt" else ""
+    link_flags = ("-std=c++20", "-O1", *ctx.san_flags)
+    all_keys = [*obj_keys, *([ctx.mdi_key] if ctx.mdi_key is not None else [])]
+    use_atomic = ctx.cache_root is not None
+    if ctx.cache_root is not None:
+        bin_key = compute_bin_key(ctx.compiler_id, link_flags, all_keys)
+        bin_path = cached_bin_path(ctx.cache_root, geom_lbl, bin_key, exe_ext)
+        if bin_path.is_file():
+            return bin_path, None
+        out_target = make_unique_tmp_path(bin_path)
+    else:
+        target_dir = out_dir or ctx.td_path
+        target_dir.mkdir(parents=True, exist_ok=True)
+        bin_path = target_dir / f"{geom_lbl}{exe_ext}"
+        out_target = bin_path
+
+    link_cmd = [
+        ctx.gpp,
+        *link_flags,
+        *[str(o) for o in obj_paths],
+        *([str(ctx.mdi_obj)] if ctx.mdi_obj is not None else []),
+        "-o",
+        str(out_target),
+    ]
+    link = run_trusted_cmd(link_cmd, cwd=ROOT)
+    if link.returncode != 0:
+        if use_atomic:
+            with contextlib.suppress(OSError):
+                out_target.unlink()
+        return None, f"[HOST TESTS LINK ({geom_lbl})] {_fmt_cmd_err(link.stdout, link.stderr)}"
+    if use_atomic:
+        atomic_store_file(out_target, bin_path)
+    return bin_path, None
+
+
+def _run_host_binary(
+    bin_path: Path,
+    geom_lbl: str,
+    *,
+    suite_filter: str | None = None,
+) -> str | None:
+    env = os.environ.copy()
+    env.setdefault("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
+    env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
+    cmd = [str(bin_path)]
+    if suite_filter:
+        cmd.extend(["--filter", suite_filter])
+    run = run_trusted_cmd(cmd, env=env)
+    if run.returncode != 0:
+        return f"[HOST TESTS RUN ({geom_lbl})] {_fmt_cmd_err(run.stdout, run.stderr)}"
     return None
 
 
@@ -611,38 +739,30 @@ def _link_and_run_gpp_geom(
     ctx: _GppGeomBuildCtx,
     geom_lbl: str,
     obj_paths: list[Path],
+    obj_keys: list[str],
+    *,
+    apply_filter: bool = True,
 ) -> str | None:
-    bin_path = ctx.td_path / (f"{geom_lbl}.exe" if os.name == "nt" else geom_lbl)
-    link_cmd = [
-        ctx.gpp,
-        "-std=c++20",
-        "-O1",
-        *ctx.san_flags,
-        *[str(o) for o in obj_paths],
-        *([str(ctx.mdi_obj)] if ctx.mdi_obj is not None else []),
-        "-o",
-        str(bin_path),
-    ]
-    link = run_trusted_cmd(link_cmd, cwd=ROOT)
-    if link.returncode != 0:
-        return f"[HOST TESTS LINK ({geom_lbl})] {(link.stderr or link.stdout).strip()}"
-    env = os.environ.copy()
-    env.setdefault("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
-    env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
-    run = run_trusted_cmd([str(bin_path)], env=env)
-    if run.returncode != 0:
-        return f"[HOST TESTS RUN ({geom_lbl})] {(run.stderr or run.stdout).strip()}"
-    return None
+    bin_path, lerr = _link_gpp_geom(ctx, geom_lbl, obj_paths, obj_keys)
+    if lerr is not None or bin_path is None:
+        return lerr
+    return _run_host_binary(bin_path, geom_lbl, suite_filter=ctx.suite_filter if apply_filter else None)
 
 
 def _compile_gpp_mdi_obj(
     gpp: str,
     ccache: str | None,
     compile_env: dict[str, str] | None,
-    san_flags: list[str],
+    san_flags: tuple[str, ...],
     ui_mdi_rel: str,
     mdi_obj: Path,
+    *,
+    use_atomic: bool,
 ) -> str | None:
+    if use_atomic and mdi_obj.is_file():
+        return None
+    out_target = make_unique_tmp_path(mdi_obj) if use_atomic else mdi_obj
+    out_target.parent.mkdir(parents=True, exist_ok=True)
     prefix = [ccache, gpp] if ccache else [gpp]
     mcomp = run_trusted_cmd(
         [
@@ -657,20 +777,31 @@ def _compile_gpp_mdi_obj(
             "-c",
             ui_mdi_rel,
             "-o",
-            str(mdi_obj),
+            str(out_target),
         ],
         cwd=ROOT,
         env=compile_env,
     )
     if mcomp.returncode != 0:
-        return f"[UI MDI COMPILE] {(mcomp.stderr or mcomp.stdout).strip()}"
+        if use_atomic:
+            with contextlib.suppress(OSError):
+                out_target.unlink()
+        return f"[UI MDI COMPILE] {_fmt_cmd_err(mcomp.stdout, mcomp.stderr)}"
+    if use_atomic:
+        atomic_store_file(out_target, mdi_obj)
     return None
 
 
-def _run_gpp_cmd_gate(tag: str, cmd: list[str], *, cwd: Path | None = None) -> str | None:
-    res = run_trusted_cmd(cmd, cwd=cwd)
+def _run_cmd_gate(
+    tag: str,
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> str | None:
+    res = run_trusted_cmd(cmd, cwd=cwd, env=env)
     if res.returncode != 0:
-        return f"[{tag}] {(res.stderr or res.stdout).strip()}"
+        return f"[{tag}] {_fmt_cmd_err(res.stdout, res.stderr)}"
     return None
 
 
@@ -686,10 +817,10 @@ def _run_gpp_beacon_vhci(gpp: str, beacon_inc: Path, stub_dir: Path, td_path: Pa
         ]
     )
     if bcomp.returncode != 0:
-        return f"[BEACON VHCI COMPILE] {(bcomp.stderr or bcomp.stdout).strip()}"
+        return f"[BEACON VHCI COMPILE] {_fmt_cmd_err(bcomp.stdout, bcomp.stderr)}"
     brun = run_trusted_cmd([str(beacon_bin)])
     if brun.returncode != 0:
-        return f"[BEACON VHCI RUN] {(brun.stderr or brun.stdout).strip()}"
+        return f"[BEACON VHCI RUN] {_fmt_cmd_err(brun.stdout, brun.stderr)}"
     return None
 
 
@@ -699,6 +830,8 @@ def _submit_gpp_ui_matrix_tasks(
     td_path: Path,
     stub_dir: Path,
     futs: list[Future[str | None]],
+    *,
+    skip_stack_covered: bool,
 ) -> None:
     core_inc = ROOT / "components" / "latter_core"
     ui_inc = ROOT / "components" / "latter_ui"
@@ -724,21 +857,21 @@ def _submit_gpp_ui_matrix_tasks(
                 if "USE_ESP32" in defs
                 else ([full_lam_host] if has_host_lam else [])
             )
-        # ui_mdi.cpp only branches on USE_ESP32 (zero geometry #ifdefs); syntax-check it once as its own task.
         if cfg_lbl == "S3_ESP32" and ui_mdi_cpp is not None:
             futs.append(
                 pool.submit(
-                    _run_gpp_cmd_gate,
+                    _run_cmd_gate,
                     f"UI/YAML CPP SYNTAX ({cfg_lbl} ui_mdi)",
                     [*base_flags, *def_flags, str(ui_mdi_cpp)],
                 )
             )
-        tus = [*geom_ui_cpps, *extra_tus]
+        # When GCC runs -O2 -S -Wstack-usage on S3_ESP32/P4_ESP32, skip duplicate -fsyntax-only on geom_ui_cpps.
+        tus = extra_tus if (skip_stack_covered and cfg_lbl in ("S3_ESP32", "P4_ESP32")) else [*geom_ui_cpps, *extra_tus]
         for start in range(0, len(tus), UI_SYNTAX_CHUNK_SIZE):
             chunk = tus[start : start + UI_SYNTAX_CHUNK_SIZE]
             futs.append(
                 pool.submit(
-                    _run_gpp_cmd_gate,
+                    _run_cmd_gate,
                     f"UI/YAML CPP SYNTAX ({cfg_lbl})",
                     [*base_flags, *def_flags, *[str(p) for p in chunk]],
                 )
@@ -773,12 +906,9 @@ def _is_real_gcc_gpp(gpp: str, td_path: Path) -> bool:
 def _submit_gpp_stack_usage_tasks(
     pool: ThreadPoolExecutor,
     gpp: str,
-    td_path: Path,
     stub_dir: Path,
     futs: list[Future[str | None]],
 ) -> None:
-    if not _is_real_gcc_gpp(gpp, td_path):
-        return
     core_inc = ROOT / "components" / "latter_core"
     ui_inc = ROOT / "components" / "latter_ui"
     beacon_inc = ROOT / "components" / "latter_beacon"
@@ -794,7 +924,7 @@ def _submit_gpp_stack_usage_tasks(
         for cpp in core_cpps:
             futs.append(
                 pool.submit(
-                    _run_gpp_cmd_gate,
+                    _run_cmd_gate,
                     f"STACK USAGE >{STACK_USAGE_LIMIT_BYTES}B ({cfg_lbl} {cpp.name})",
                     [*base, str(cpp), "-o", os.devnull],
                 )
@@ -810,7 +940,7 @@ def _submit_gpp_stack_usage_tasks(
         for cpp in ui_cpps:
             futs.append(
                 pool.submit(
-                    _run_gpp_cmd_gate,
+                    _run_cmd_gate,
                     f"STACK USAGE >{STACK_USAGE_LIMIT_BYTES}B ({cfg_lbl} {cpp.name})",
                     [*base, str(cpp), "-o", os.devnull],
                 )
@@ -827,7 +957,7 @@ def _submit_gpp_syntax_and_beacon_tasks(
     if write_yaml_lambdas_syntax_harness(lam_cpp) > 0:
         futs.append(
             pool.submit(
-                _run_gpp_cmd_gate,
+                _run_cmd_gate,
                 "YAML LAMBDA COMPILE",
                 [gpp, "-std=c++20", "-fsyntax-only", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'include'}", str(lam_cpp)],
             )
@@ -843,7 +973,7 @@ def _submit_gpp_syntax_and_beacon_tasks(
         futs.append(pool.submit(_run_gpp_beacon_vhci, gpp, beacon_inc, stub_dir, td_path))
         futs.append(
             pool.submit(
-                _run_gpp_cmd_gate,
+                _run_cmd_gate,
                 "BEACON HOSTED COMPILE",
                 [
                     gpp, "-std=c++20", "-fsyntax-only", "-Wall", "-Wextra", "-Werror",
@@ -852,50 +982,65 @@ def _submit_gpp_syntax_and_beacon_tasks(
             )
         )
 
-    core_cpps = sorted(core_inc.glob("*.cpp"))
-    for cfg_lbl, defs in CORE_TRAIT_MATRICES:
-        futs.append(
-            pool.submit(
-                _run_gpp_cmd_gate,
-                f"CORE CPP SYNTAX ({cfg_lbl})",
-                [
-                    gpp, "-std=c++20", "-fsyntax-only", "-Wall", "-Wextra", "-Werror",
-                    f"-I{ROOT / 'include'}", f"-I{core_inc}", f"-I{stub_dir}",
-                    *[f"-D{d}" for d in defs], *[str(p) for p in core_cpps],
-                ],
+    is_real_gcc = _is_real_gcc_gpp(gpp, td_path)
+    if not is_real_gcc:
+        core_cpps = sorted(core_inc.glob("*.cpp"))
+        for cfg_lbl, defs in CORE_TRAIT_MATRICES:
+            futs.append(
+                pool.submit(
+                    _run_cmd_gate,
+                    f"CORE CPP SYNTAX ({cfg_lbl})",
+                    [
+                        gpp, "-std=c++20", "-fsyntax-only", "-Wall", "-Wextra", "-Werror",
+                        f"-I{ROOT / 'include'}", f"-I{core_inc}", f"-I{stub_dir}",
+                        *[f"-D{d}" for d in defs], *[str(p) for p in core_cpps],
+                    ],
+                )
             )
-        )
 
-    _submit_gpp_ui_matrix_tasks(pool, gpp, td_path, stub_dir, futs)
-    _submit_gpp_stack_usage_tasks(pool, gpp, td_path, stub_dir, futs)
+    _submit_gpp_ui_matrix_tasks(pool, gpp, td_path, stub_dir, futs, skip_stack_covered=is_real_gcc)
+    if is_real_gcc:
+        _submit_gpp_stack_usage_tasks(pool, gpp, stub_dir, futs)
     return futs
 
 
-def _submit_gpp_host_geoms(
+def _submit_gpp_source_batch(
     pool: ThreadPoolExecutor,
     ctx: _GppGeomBuildCtx,
-    selected_geoms: tuple[tuple[str, tuple[str, ...]], ...],
-) -> list[tuple[str, list[Path], list[Future[str | None]]]]:
-    geom_jobs: list[tuple[str, list[Path], list[Future[str | None]]]] = []
-    for geom_lbl, defs in selected_geoms:
-        obj_dir = ctx.td_path / f"obj_{geom_lbl}"
+    geom_lbl: str,
+    defs: tuple[str, ...],
+    sources: tuple[str, ...],
+) -> tuple[list[Path], list[str], list[Future[str | None]]]:
+    def_flags = tuple(f"-D{d}" for d in defs)
+    tu_flags = ("-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", *ctx.san_flags, *HOST_INC_FLAGS)
+    obj_dir = ctx.td_path / f"obj_{geom_lbl}"
+    if ctx.cache_root is None:
         obj_dir.mkdir(parents=True, exist_ok=True)
-        def_flags = tuple(f"-D{d}" for d in defs)
-        obj_paths: list[Path] = []
-        tu_futs: list[Future[str | None]] = []
-        for idx, src_rel in enumerate(ctx.rel_sources):
-            obj_path = obj_dir / f"{idx:03d}_{Path(src_rel).stem}.o"
-            obj_paths.append(obj_path)
-            tu_futs.append(pool.submit(_compile_gpp_tu, ctx, geom_lbl, def_flags, src_rel, obj_path))
-        geom_jobs.append((geom_lbl, obj_paths, tu_futs))
-    return geom_jobs
+    obj_paths: list[Path] = []
+    obj_keys: list[str] = []
+    tu_futs: list[Future[str | None]] = []
+    use_atomic = ctx.cache_root is not None
+    for idx, src_rel in enumerate(sources):
+        digest = ctx.digests.transitive_digest(ROOT / src_rel)
+        obj_key = compute_obj_key(ctx.compiler_id, tu_flags, defs, src_rel, digest)
+        obj_path = (
+            cached_obj_path(ctx.cache_root, obj_key, ".o")
+            if ctx.cache_root is not None
+            else (obj_dir / f"{idx:03d}_{Path(src_rel).stem}.o")
+        )
+        obj_paths.append(obj_path)
+        obj_keys.append(obj_key)
+        tu_futs.append(
+            pool.submit(_compile_gpp_tu, ctx, geom_lbl, def_flags, src_rel, obj_path, use_atomic=use_atomic)
+        )
+    return obj_paths, obj_keys, tu_futs
 
 
 def _collect_gpp_host_geoms(
     pool: ThreadPoolExecutor,
     ctx: _GppGeomBuildCtx,
     mdi_fut: Future[str | None] | None,
-    geom_jobs: list[tuple[str, list[Path], list[Future[str | None]]]],
+    geom_jobs: list[tuple[str, list[Path], list[str], list[Future[str | None]], bool]],
     failures: list[str],
 ) -> None:
     mdi_err = mdi_fut.result() if mdi_fut is not None else None
@@ -903,7 +1048,7 @@ def _collect_gpp_host_geoms(
         failures.append(mdi_err)
 
     link_futs: list[Future[str | None]] = []
-    for geom_lbl, obj_paths, tu_futs in geom_jobs:
+    for geom_lbl, obj_paths, obj_keys, tu_futs, apply_filter in geom_jobs:
         geom_ok = mdi_err is None
         for fut in tu_futs:
             err = fut.result()
@@ -911,7 +1056,9 @@ def _collect_gpp_host_geoms(
                 failures.append(err)
                 geom_ok = False
         if geom_ok:
-            link_futs.append(pool.submit(_link_and_run_gpp_geom, ctx, geom_lbl, obj_paths))
+            link_futs.append(
+                pool.submit(_link_and_run_gpp_geom, ctx, geom_lbl, obj_paths, obj_keys, apply_filter=apply_filter)
+            )
 
     for lfut in link_futs:
         lerr = lfut.result()
@@ -919,51 +1066,28 @@ def _collect_gpp_host_geoms(
             failures.append(lerr)
 
 
-def _submit_gpp_p4_ppa_mock(
-    pool: ThreadPoolExecutor,
-    ctx: _GppGeomBuildCtx,
+def _extra_matrix_specs(
+    rel_sources: tuple[str, ...],
     selected_geoms: tuple[tuple[str, tuple[str, ...]], ...],
-) -> tuple[list[Path], list[Future[str | None]], tuple[str, ...]] | None:
+    *,
+    suite_filter: str | None,
+) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+    """Return `(label, defs, sources)` for standalone PPA and capability-absent host matrices."""
+    if suite_filter:
+        return []
+    specs: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
     p4_entry = next(((lbl, defs) for lbl, defs in selected_geoms if lbl == "GEOM_720x720_DESK"), None)
-    if p4_entry is None:
-        return None
-    ppa_sources = [
-        s for s in ctx.rel_sources
-        if not s.startswith("tests/host/") or s == "tests/host/test_lpk2_fuzz.cpp"
-    ]
-    if "tests/host/test_lpk2_fuzz.cpp" not in ppa_sources:
-        return None
-    obj_dir = ctx.td_path / "obj_P4_PPA_MOCK"
-    obj_dir.mkdir(parents=True, exist_ok=True)
-    def_flags = tuple(f"-D{d}" for d in (*p4_entry[1], "LATTER_FB_PPA=1", "LATTER_PPA_STANDALONE_MAIN=1"))
-    obj_paths: list[Path] = []
-    tu_futs: list[Future[str | None]] = []
-    for idx, src_rel in enumerate(ppa_sources):
-        obj_path = obj_dir / f"{idx:03d}_{Path(src_rel).stem}.o"
-        obj_paths.append(obj_path)
-        tu_futs.append(pool.submit(_compile_gpp_tu, ctx, "P4_PPA_MOCK", def_flags, src_rel, obj_path))
-    return obj_paths, tu_futs, def_flags
-
-
-def _submit_gpp_cap_absent_matrix(
-    pool: ThreadPoolExecutor,
-    ctx: _GppGeomBuildCtx,
-    selected_geoms: tuple[tuple[str, tuple[str, ...]], ...],
-) -> tuple[list[Path], list[Future[str | None]], tuple[str, ...]] | None:
+    if p4_entry is not None and "tests/host/test_lpk2_fuzz.cpp" in rel_sources:
+        ppa_sources = tuple(
+            s for s in rel_sources if not s.startswith("tests/host/") or s == "tests/host/test_lpk2_fuzz.cpp"
+        )
+        specs.append(("P4_PPA_MOCK", (*p4_entry[1], "LATTER_FB_PPA=1", "LATTER_PPA_STANDALONE_MAIN=1"), ppa_sources))
     cap_entry = next(((lbl, defs) for lbl, defs in selected_geoms if lbl == "GEOM_480x480_MOBILE"), None)
-    if cap_entry is None:
-        return None
-    cap_sources = [
-        s for s in ctx.rel_sources
-        if not s.startswith("tests/host/") or s == "tests/host/test_cap_absent_matrix.cpp"
-    ]
-    if "tests/host/test_cap_absent_matrix.cpp" not in cap_sources:
-        return None
-    obj_dir = ctx.td_path / "obj_CAP_ABSENT_MATRIX"
-    obj_dir.mkdir(parents=True, exist_ok=True)
-    def_flags = tuple(
-        f"-D{d}"
-        for d in (
+    if cap_entry is not None and "tests/host/test_cap_absent_matrix.cpp" in rel_sources:
+        cap_sources = tuple(
+            s for s in rel_sources if not s.startswith("tests/host/") or s == "tests/host/test_cap_absent_matrix.cpp"
+        )
+        cap_defs = (
             *cap_entry[1],
             "LATTER_HAS_TOUCH=0",
             "LATTER_HAS_AUDIO=0",
@@ -971,14 +1095,39 @@ def _submit_gpp_cap_absent_matrix(
             "LATTER_HAS_SPEAKER=0",
             "LATTER_CAP_ABSENT_STANDALONE_MAIN=1",
         )
+        specs.append(("CAP_ABSENT_MATRIX", cap_defs, cap_sources))
+    return specs
+
+
+def _prepare_gpp_mdi(
+    pool: ThreadPoolExecutor,
+    gpp: str,
+    compiler_id: str,
+    ccache: str | None,
+    compile_env: dict[str, str] | None,
+    san_flags: tuple[str, ...],
+    td_path: Path,
+    cache_root: Path | None,
+    digests: HeaderDigestIndex,
+    ui_mdi_cpp: Path | None,
+) -> tuple[Path | None, str | None, Future[str | None] | None]:
+    if ui_mdi_cpp is None:
+        return None, None, None
+    ui_mdi_rel = ui_mdi_cpp.relative_to(ROOT).as_posix()
+    mdi_flags = ("-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", *san_flags, "-Iinclude")
+    mdi_key = compute_obj_key(compiler_id, mdi_flags, (), ui_mdi_rel, digests.transitive_digest(ui_mdi_cpp))
+    mdi_obj = cached_obj_path(cache_root, mdi_key, ".o") if cache_root is not None else (td_path / "ui_mdi.o")
+    fut = pool.submit(
+        _compile_gpp_mdi_obj,
+        gpp,
+        ccache,
+        compile_env,
+        san_flags,
+        ui_mdi_rel,
+        mdi_obj,
+        use_atomic=cache_root is not None,
     )
-    obj_paths: list[Path] = []
-    tu_futs: list[Future[str | None]] = []
-    for idx, src_rel in enumerate(cap_sources):
-        obj_path = obj_dir / f"{idx:03d}_{Path(src_rel).stem}.o"
-        obj_paths.append(obj_path)
-        tu_futs.append(pool.submit(_compile_gpp_tu, ctx, "CAP_ABSENT_MATRIX", def_flags, src_rel, obj_path))
-    return obj_paths, tu_futs, def_flags
+    return mdi_obj, mdi_key, fut
 
 
 def _run_gpp_gates(
@@ -987,6 +1136,9 @@ def _run_gpp_gates(
     run_host_tests: bool,
     run_syntax: bool,
     geom_shard: tuple[int, int] | None,
+    quick_geoms: bool,
+    suite_filter: str | None,
+    no_cache: bool,
     failures: list[str],
 ) -> None:
     test_cpps, host_core_cpps, geom_ui_cpps, ui_mdi_cpp = _collect_and_validate_host_sources(failures)
@@ -995,78 +1147,323 @@ def _run_gpp_gates(
     workers = min(max(os.cpu_count() or 4, 2), 8)
     ccache = None if os.environ.get("LATTER_DISABLE_CCACHE") == "1" else shutil.which("ccache")
     compile_env = _gpp_compile_env(ccache)
+    use_disk_cache = cache_enabled(no_cache=no_cache)
+    cache_root = HOST_CACHE_DIR if use_disk_cache else None
 
     with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(max_workers=workers) as pool:
         td_path = Path(td)
         mdi_fut: Future[str | None] | None = None
-        geom_jobs: list[tuple[str, list[Path], list[Future[str | None]]]] = []
-        ppa_job: tuple[list[Path], list[Future[str | None]], tuple[str, ...]] | None = None
-        cap_job: tuple[list[Path], list[Future[str | None]], tuple[str, ...]] | None = None
+        geom_jobs: list[tuple[str, list[Path], list[str], list[Future[str | None]], bool]] = []
         build_ctx: _GppGeomBuildCtx | None = None
 
         if run_host_tests:
-            san_flags = _probe_gpp_sanitizers(gpp, td_path)
-            mdi_obj: Path | None = (td_path / "ui_mdi.o") if ui_mdi_cpp is not None else None
-            if ui_mdi_cpp is not None and mdi_obj is not None:
-                ui_mdi_rel = ui_mdi_cpp.relative_to(ROOT).as_posix()
-                mdi_fut = pool.submit(_compile_gpp_mdi_obj, gpp, ccache, compile_env, san_flags, ui_mdi_rel, mdi_obj)
+            san_flags = tuple(_probe_gpp_sanitizers(gpp, td_path))
+            compiler_id = get_gpp_banner(gpp)
+            digests = HeaderDigestIndex(ROOT)
+            mdi_obj, mdi_key, mdi_fut = _prepare_gpp_mdi(
+                pool, gpp, compiler_id, ccache, compile_env, san_flags, td_path, cache_root, digests, ui_mdi_cpp
+            )
             rel_sources = tuple(p.relative_to(ROOT).as_posix() for p in (*host_core_cpps, *geom_ui_cpps, *test_cpps))
             build_ctx = _GppGeomBuildCtx(
                 gpp=gpp,
+                compiler_id=compiler_id,
                 ccache=ccache,
                 compile_env=compile_env,
                 san_flags=san_flags,
                 td_path=td_path,
+                cache_root=cache_root,
+                digests=digests,
                 mdi_obj=mdi_obj,
+                mdi_key=mdi_key,
                 rel_sources=rel_sources,
+                suite_filter=suite_filter,
             )
-            selected = _select_host_geoms(geom_shard)
-            geom_jobs = _submit_gpp_host_geoms(pool, build_ctx, selected)
-            ppa_job = _submit_gpp_p4_ppa_mock(pool, build_ctx, selected)
-            cap_job = _submit_gpp_cap_absent_matrix(pool, build_ctx, selected)
+            selected = _select_host_geoms(geom_shard, quick_geoms=quick_geoms)
+            for geom_lbl, defs in selected:
+                objs, keys, tfuts = _submit_gpp_source_batch(pool, build_ctx, geom_lbl, defs, rel_sources)
+                geom_jobs.append((geom_lbl, objs, keys, tfuts, True))
+            for m_lbl, m_defs, m_srcs in _extra_matrix_specs(rel_sources, selected, suite_filter=suite_filter):
+                objs, keys, tfuts = _submit_gpp_source_batch(pool, build_ctx, m_lbl, m_defs, m_srcs)
+                geom_jobs.append((m_lbl, objs, keys, tfuts, False))
 
         extra_futs = _submit_gpp_syntax_and_beacon_tasks(pool, gpp, td_path) if run_syntax else []
 
         if build_ctx is not None:
             _collect_gpp_host_geoms(pool, build_ctx, mdi_fut, geom_jobs, failures)
-            if ppa_job is not None:
-                ppa_objs, ppa_futs, _ = ppa_job
-                ppa_ok = (mdi_fut.result() is None) if mdi_fut is not None else True
-                for fut in ppa_futs:
-                    err = fut.result()
-                    if err:
-                        failures.append(err)
-                        ppa_ok = False
-                if ppa_ok:
-                    lerr = _link_and_run_gpp_geom(build_ctx, "P4_PPA_MOCK", ppa_objs)
-                    if lerr:
-                        failures.append(lerr)
-            if cap_job is not None:
-                cap_objs, cap_futs, _ = cap_job
-                cap_ok = (mdi_fut.result() is None) if mdi_fut is not None else True
-                for fut in cap_futs:
-                    err = fut.result()
-                    if err:
-                        failures.append(err)
-                        cap_ok = False
-                if cap_ok:
-                    lerr = _link_and_run_gpp_geom(build_ctx, "CAP_ABSENT_MATRIX", cap_objs)
-                    if lerr:
-                        failures.append(lerr)
-
         for fut in extra_futs:
             err = fut.result()
             if err:
                 failures.append(err)
 
+    if cache_root is not None:
+        prune_host_cache(cache_root)
 
-def _find_msvc_vcvars() -> Path | None:
-    candidates = (
-        Path(r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"),
-        Path(r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"),
-        Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"),
+
+@dataclass(frozen=True)
+class _MsvcBuildCtx:
+    msvc_env: dict[str, str]
+    compiler_id: str
+    td_path: Path
+    cache_root: Path | None
+    digests: HeaderDigestIndex
+    mdi_obj: Path | None
+    mdi_key: str | None
+    rel_sources: tuple[str, ...]
+    suite_filter: str | None
+
+
+def _compile_msvc_tu(
+    ctx: _MsvcBuildCtx,
+    geom_lbl: str,
+    def_flags: tuple[str, ...],
+    src_rel: str,
+    obj_path: Path,
+    *,
+    use_atomic: bool,
+    inc_flags: tuple[str, ...] = MSVC_INC_FLAGS,
+) -> str | None:
+    if use_atomic and obj_path.is_file():
+        return None
+    out_target = make_unique_tmp_path(obj_path) if use_atomic else obj_path
+    out_target.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "cl.exe",
+        *MSVC_COMPILE_FLAGS,
+        *inc_flags,
+        *def_flags,
+        "/c",
+        src_rel,
+        f"/Fo:{out_target}",
+    ]
+    comp = run_trusted_cmd(cmd, cwd=ROOT, env=ctx.msvc_env)
+    if comp.returncode != 0:
+        if use_atomic:
+            with contextlib.suppress(OSError):
+                out_target.unlink()
+        return f"[HOST TESTS MSVC COMPILE ({geom_lbl} {src_rel})] {_fmt_cmd_err(comp.stdout, comp.stderr)}"
+    if use_atomic:
+        atomic_store_file(out_target, obj_path)
+    return None
+
+
+def _link_msvc_geom(
+    ctx: _MsvcBuildCtx,
+    geom_lbl: str,
+    obj_paths: list[Path],
+    obj_keys: list[str],
+    *,
+    out_dir: Path | None = None,
+) -> tuple[Path | None, str | None]:
+    link_flags = ("/nologo", "/utf-8", "/std:c++20", "/O1", "/EHsc")
+    all_keys = [*obj_keys, *([ctx.mdi_key] if ctx.mdi_key is not None else [])]
+    use_atomic = ctx.cache_root is not None
+    if ctx.cache_root is not None:
+        bin_key = compute_bin_key(ctx.compiler_id, link_flags, all_keys)
+        bin_path = cached_bin_path(ctx.cache_root, geom_lbl, bin_key, ".exe")
+        if bin_path.is_file():
+            return bin_path, None
+        out_target = make_unique_tmp_path(bin_path)
+    else:
+        target_dir = out_dir or ctx.td_path
+        target_dir.mkdir(parents=True, exist_ok=True)
+        bin_path = target_dir / f"{geom_lbl}.exe"
+        out_target = bin_path
+
+    rsp_path = ctx.td_path / f"link_{geom_lbl}_{os.getpid()}.rsp"
+    all_objs = [*obj_paths, *([ctx.mdi_obj] if ctx.mdi_obj is not None else [])]
+    rsp_path.write_text("\n".join(f'"{o}"' for o in all_objs) + "\n", encoding="utf-8")
+    link = run_trusted_cmd(
+        ["cl.exe", *link_flags, f"@{rsp_path}", f"/Fe:{out_target}"],
+        cwd=ctx.td_path,
+        env=ctx.msvc_env,
     )
-    return next((p for p in candidates if p.is_file()), None)
+    if link.returncode != 0:
+        if use_atomic:
+            with contextlib.suppress(OSError):
+                out_target.unlink()
+        return None, f"[HOST TESTS MSVC LINK ({geom_lbl})] {_fmt_cmd_err(link.stdout, link.stderr)}"
+    if use_atomic:
+        atomic_store_file(out_target, bin_path)
+    return bin_path, None
+
+
+def _link_and_run_msvc_geom(
+    ctx: _MsvcBuildCtx,
+    geom_lbl: str,
+    obj_paths: list[Path],
+    obj_keys: list[str],
+    *,
+    apply_filter: bool = True,
+) -> str | None:
+    bin_path, lerr = _link_msvc_geom(ctx, geom_lbl, obj_paths, obj_keys)
+    if lerr is not None or bin_path is None:
+        return lerr
+    return _run_host_binary(bin_path, geom_lbl, suite_filter=ctx.suite_filter if apply_filter else None)
+
+
+def _submit_msvc_source_batch(
+    pool: ThreadPoolExecutor,
+    ctx: _MsvcBuildCtx,
+    geom_lbl: str,
+    defs: tuple[str, ...],
+    sources: tuple[str, ...],
+) -> tuple[list[Path], list[str], list[Future[str | None]]]:
+    def_flags = tuple(f"/D{d}" for d in defs)
+    tu_flags = (*MSVC_COMPILE_FLAGS, *MSVC_INC_FLAGS)
+    obj_dir = ctx.td_path / f"obj_{geom_lbl}"
+    if ctx.cache_root is None:
+        obj_dir.mkdir(parents=True, exist_ok=True)
+    obj_paths: list[Path] = []
+    obj_keys: list[str] = []
+    tu_futs: list[Future[str | None]] = []
+    use_atomic = ctx.cache_root is not None
+    for idx, src_rel in enumerate(sources):
+        digest = ctx.digests.transitive_digest(ROOT / src_rel)
+        obj_key = compute_obj_key(ctx.compiler_id, tu_flags, defs, src_rel, digest)
+        obj_path = (
+            cached_obj_path(ctx.cache_root, obj_key, ".obj")
+            if ctx.cache_root is not None
+            else (obj_dir / f"{idx:03d}_{Path(src_rel).stem}.obj")
+        )
+        obj_paths.append(obj_path)
+        obj_keys.append(obj_key)
+        tu_futs.append(
+            pool.submit(_compile_msvc_tu, ctx, geom_lbl, def_flags, src_rel, obj_path, use_atomic=use_atomic)
+        )
+    return obj_paths, obj_keys, tu_futs
+
+
+def _run_msvc_beacon_vhci(msvc_env: dict[str, str], beacon_inc: Path, stub_dir: Path, td_path: Path) -> str | None:
+    beacon_cpp = beacon_inc / "latter_beacon.cpp"
+    beacon_test_cpp = td_path / "beacon_host_test.cpp"
+    write_beacon_host_test(beacon_test_cpp)
+    b_objs = td_path / "objs_beacon"
+    b_objs.mkdir(parents=True, exist_ok=True)
+    beacon_exe = td_path / "beacon_host_test.exe"
+    bcomp = run_trusted_cmd(
+        [
+            "cl.exe", "/nologo", "/utf-8", "/std:c++20", "/O2", "/W4", "/WX", "/EHsc",
+            "/DUSE_ESP32", "/D_CRT_SECURE_NO_WARNINGS",
+            f"/I{beacon_inc}", f"/I{stub_dir}",
+            str(beacon_cpp), str(beacon_test_cpp),
+            f"/Fe:{beacon_exe}", f"/Fo:{b_objs}\\",
+        ],
+        cwd=td_path,
+        env=msvc_env,
+    )
+    if bcomp.returncode != 0:
+        return f"[BEACON VHCI MSVC COMPILE] {_fmt_cmd_err(bcomp.stdout, bcomp.stderr)}"
+    brun = run_trusted_cmd([str(beacon_exe)], env=msvc_env)
+    if brun.returncode != 0:
+        return f"[BEACON VHCI MSVC RUN] {_fmt_cmd_err(brun.stdout, brun.stderr)}"
+    return None
+
+
+def _submit_msvc_syntax_and_beacon_tasks(
+    pool: ThreadPoolExecutor,
+    msvc_env: dict[str, str],
+    td_path: Path,
+) -> list[Future[str | None]]:
+    futs: list[Future[str | None]] = []
+    lam_cpp = td_path / "yaml_lambdas_check.cpp"
+    if write_yaml_lambdas_syntax_harness(lam_cpp) > 0:
+        futs.append(
+            pool.submit(
+                _run_cmd_gate,
+                "YAML LAMBDA MSVC SYNTAX",
+                [
+                    "cl.exe", "/nologo", "/utf-8", "/std:c++20", "/Zs", "/W4", "/WX", "/EHsc",
+                    "/D_CRT_SECURE_NO_WARNINGS", f"/I{ROOT / 'include'}", str(lam_cpp),
+                ],
+                cwd=td_path,
+                env=msvc_env,
+            )
+        )
+
+    stub_dir = td_path / "ui_stubs"
+    write_host_ui_stubs(stub_dir)
+    beacon_inc = ROOT / "components" / "latter_beacon"
+    beacon_cpp = beacon_inc / "latter_beacon.cpp"
+    core_inc = ROOT / "components" / "latter_core"
+    ui_inc = ROOT / "components" / "latter_ui"
+
+    if beacon_cpp.is_file():
+        futs.append(pool.submit(_run_msvc_beacon_vhci, msvc_env, beacon_inc, stub_dir, td_path))
+        futs.append(
+            pool.submit(
+                _run_cmd_gate,
+                "BEACON HOSTED MSVC SYNTAX",
+                [
+                    "cl.exe", "/nologo", "/utf-8", "/std:c++20", "/Zs", "/W4", "/WX", "/EHsc",
+                    "/DUSE_ESP32", "/DUSE_LATTER_BEACON_HOSTED", "/D_CRT_SECURE_NO_WARNINGS",
+                    f"/I{beacon_inc}", f"/I{stub_dir}", str(beacon_cpp),
+                ],
+                cwd=td_path,
+                env=msvc_env,
+            )
+        )
+
+    core_cpps = sorted(core_inc.glob("*.cpp"))
+    for cfg_lbl, defs in CORE_TRAIT_MATRICES:
+        futs.append(
+            pool.submit(
+                _run_cmd_gate,
+                f"CORE CPP MSVC SYNTAX ({cfg_lbl})",
+                [
+                    "cl.exe", "/nologo", "/utf-8", "/std:c++20", "/Zs", "/W4", "/WX", "/EHsc",
+                    "/D_CRT_SECURE_NO_WARNINGS",
+                    f"/I{ROOT / 'include'}", f"/I{core_inc}", f"/I{stub_dir}",
+                    *[f"/D{d}" for d in defs], *[str(p) for p in core_cpps],
+                ],
+                cwd=td_path,
+                env=msvc_env,
+            )
+        )
+
+    all_ui_cpps = sorted(ui_inc.glob("*.cpp"))
+    ui_mdi_cpp = next((p for p in all_ui_cpps if p.name == "ui_mdi.cpp"), None)
+    geom_ui_cpps = [p for p in all_ui_cpps if p.name != "ui_mdi.cpp"]
+    full_lam_host = td_path / "yaml_full_lambdas_host.cpp"
+    full_lam_esp = td_path / "yaml_full_lambdas_esp32.cpp"
+    has_host_lam = write_yaml_full_lambdas_syntax_harness(full_lam_host, include_hal_boards=False) > 0
+    has_esp_lam = write_yaml_full_lambdas_syntax_harness(full_lam_esp, include_hal_boards=True) > 0
+    base_ui = [
+        "cl.exe", "/nologo", "/utf-8", "/std:c++20", "/Zs", "/W4", "/WX", "/EHsc",
+        "/D_CRT_SECURE_NO_WARNINGS",
+        f"/I{ROOT / 'include'}", f"/I{core_inc}", f"/I{ui_inc}", f"/I{beacon_inc}", f"/I{stub_dir}",
+    ]
+    for cfg_lbl, defs in UI_TRAIT_MATRICES:
+        def_flags = [f"/D{d}" for d in defs]
+        extra_tus: list[Path] = []
+        if cfg_lbl != "TOUCHLESS_AUDIOLESS_ESP32":
+            extra_tus = (
+                ([full_lam_esp] if has_esp_lam else [])
+                if "USE_ESP32" in defs
+                else ([full_lam_host] if has_host_lam else [])
+            )
+        if cfg_lbl == "S3_ESP32" and ui_mdi_cpp is not None:
+            futs.append(
+                pool.submit(
+                    _run_cmd_gate,
+                    f"UI/YAML MSVC SYNTAX ({cfg_lbl} ui_mdi)",
+                    [*base_ui, *def_flags, str(ui_mdi_cpp)],
+                    cwd=td_path,
+                    env=msvc_env,
+                )
+            )
+        tus = [*geom_ui_cpps, *extra_tus]
+        for start in range(0, len(tus), UI_SYNTAX_CHUNK_SIZE):
+            chunk = tus[start : start + UI_SYNTAX_CHUNK_SIZE]
+            futs.append(
+                pool.submit(
+                    _run_cmd_gate,
+                    f"UI/YAML MSVC SYNTAX ({cfg_lbl})",
+                    [*base_ui, *def_flags, *[str(p) for p in chunk]],
+                    cwd=td_path,
+                    env=msvc_env,
+                )
+            )
+    return futs
 
 
 def _run_msvc_gates(
@@ -1075,205 +1472,213 @@ def _run_msvc_gates(
     run_host_tests: bool,
     run_syntax: bool,
     geom_shard: tuple[int, int] | None,
+    quick_geoms: bool,
+    suite_filter: str | None,
+    no_cache: bool,
     failures: list[str],
 ) -> None:
     test_cpps, host_core_cpps, geom_ui_cpps, ui_mdi_cpp = _collect_and_validate_host_sources(failures)
     if run_host_tests and not test_cpps:
         return
-    with tempfile.TemporaryDirectory() as td:
+    try:
+        msvc_env, compiler_id = capture_msvc_env(vcvars)
+    except RuntimeError as exc:
+        failures.append(f"[HOST COMPILER MSVC] {exc}")
+        return
+
+    workers = min(max(os.cpu_count() or 4, 2), 8)
+    cache_root = HOST_CACHE_DIR if cache_enabled(no_cache=no_cache) else None
+
+    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(max_workers=workers) as pool:
         td_path = Path(td)
-        bat_lines = [
-            "@echo off",
-            f'call "{vcvars}" >nul',
-            "if errorlevel 1 exit /b 1",
-        ]
+        mdi_fut: Future[str | None] | None = None
+        geom_jobs: list[tuple[str, list[Path], list[str], list[Future[str | None]], bool]] = []
+        build_ctx: _MsvcBuildCtx | None = None
+
         if run_host_tests:
-            mdi_obj_arg = ""
+            digests = HeaderDigestIndex(ROOT)
+            mdi_obj: Path | None = None
+            mdi_key: str | None = None
+            rel_sources = tuple(p.relative_to(ROOT).as_posix() for p in (*host_core_cpps, *geom_ui_cpps, *test_cpps))
             if ui_mdi_cpp is not None:
-                mdi_obj = td_path / "ui_mdi.obj"
-                bat_lines.extend(
-                    [
-                        (
-                            f"cl /nologo /utf-8 /std:c++20 /O1 /W4 /WX /EHsc /D_CRT_SECURE_NO_WARNINGS "
-                            f'/I"{ROOT / "include"}" /c "{ui_mdi_cpp}" "/Fo:{mdi_obj}"'
-                        ),
-                        "if errorlevel 1 exit /b 1",
-                    ]
+                mdi_rel = ui_mdi_cpp.relative_to(ROOT).as_posix()
+                mdi_flags = (*MSVC_COMPILE_FLAGS, "/Iinclude")
+                mdi_key = compute_obj_key(compiler_id, mdi_flags, (), mdi_rel, digests.transitive_digest(ui_mdi_cpp))
+                mdi_obj = (
+                    cached_obj_path(cache_root, mdi_key, ".obj")
+                    if cache_root is not None
+                    else (td_path / "ui_mdi.obj")
                 )
-                mdi_obj_arg = f'"{mdi_obj}"'
-
-            src_args = " ".join(f'"{p}"' for p in (*host_core_cpps, *geom_ui_cpps, *test_cpps))
-            inc_args = (
-                f'/I"{ROOT / "include"}" /I"{ROOT / "components" / "latter_core"}" '
-                f'/I"{ROOT / "components" / "latter_ui"}" /I"{ROOT / "tests" / "host"}"'
+            build_ctx = _MsvcBuildCtx(
+                msvc_env=msvc_env,
+                compiler_id=compiler_id,
+                td_path=td_path,
+                cache_root=cache_root,
+                digests=digests,
+                mdi_obj=mdi_obj,
+                mdi_key=mdi_key,
+                rel_sources=rel_sources,
+                suite_filter=suite_filter,
             )
-            selected = _select_host_geoms(geom_shard)
+            if ui_mdi_cpp is not None and mdi_obj is not None:
+                mdi_fut = pool.submit(
+                    _compile_msvc_tu,
+                    build_ctx,
+                    "UI_MDI",
+                    (),
+                    ui_mdi_cpp.relative_to(ROOT).as_posix(),
+                    mdi_obj,
+                    use_atomic=cache_root is not None,
+                    inc_flags=("/Iinclude",),
+                )
+            selected = _select_host_geoms(geom_shard, quick_geoms=quick_geoms)
             for geom_lbl, defs in selected:
-                obj_dir = td_path / f"objs_{geom_lbl}"
-                obj_dir.mkdir(parents=True, exist_ok=True)
-                exe_path = td_path / f"{geom_lbl}.exe"
-                def_args = " ".join(f"/D{d}" for d in defs)
-                bat_lines.extend(
-                    [
-                        (
-                            f"cl /nologo /utf-8 /std:c++20 /O1 /W4 /WX /MP /EHsc /D_CRT_SECURE_NO_WARNINGS "
-                            f'{inc_args} {def_args} {src_args} {mdi_obj_arg} "/Fe:{exe_path}" "/Fo:{obj_dir}\\\\"'
-                        ),
-                        "if errorlevel 1 exit /b 1",
-                        f'"{exe_path}"',
-                        "if errorlevel 1 exit /b 1",
-                    ]
-                )
+                objs, keys, tfuts = _submit_msvc_source_batch(pool, build_ctx, geom_lbl, defs, rel_sources)
+                geom_jobs.append((geom_lbl, objs, keys, tfuts, True))
+            for m_lbl, m_defs, m_srcs in _extra_matrix_specs(rel_sources, selected, suite_filter=suite_filter):
+                objs, keys, tfuts = _submit_msvc_source_batch(pool, build_ctx, m_lbl, m_defs, m_srcs)
+                geom_jobs.append((m_lbl, objs, keys, tfuts, False))
 
-            p4_entry = next(((lbl, defs) for lbl, defs in selected if lbl == "GEOM_720x720_DESK"), None)
-            fuzz_cpp = next((p for p in test_cpps if p.name == "test_lpk2_fuzz.cpp"), None)
-            if p4_entry is not None and fuzz_cpp is not None:
-                ppa_obj_dir = td_path / "objs_P4_PPA_MOCK"
-                ppa_obj_dir.mkdir(parents=True, exist_ok=True)
-                ppa_exe = td_path / "P4_PPA_MOCK.exe"
-                ppa_srcs = " ".join(f'"{p}"' for p in (*host_core_cpps, *geom_ui_cpps, fuzz_cpp))
-                ppa_defs = " ".join(
-                    f"/D{d}" for d in (*p4_entry[1], "LATTER_FB_PPA=1", "LATTER_PPA_STANDALONE_MAIN=1")
-                )
-                bat_lines.extend(
-                    [
-                        (
-                            f"cl /nologo /utf-8 /std:c++20 /O1 /W4 /WX /MP /EHsc /D_CRT_SECURE_NO_WARNINGS "
-                            f'{inc_args} {ppa_defs} {ppa_srcs} {mdi_obj_arg} "/Fe:{ppa_exe}" "/Fo:{ppa_obj_dir}\\\\"'
-                        ),
-                        "if errorlevel 1 exit /b 1",
-                        f'"{ppa_exe}"',
-                        "if errorlevel 1 exit /b 1",
-                    ]
-                )
+        extra_futs = _submit_msvc_syntax_and_beacon_tasks(pool, msvc_env, td_path) if run_syntax else []
 
-            cap_entry = next(((lbl, defs) for lbl, defs in selected if lbl == "GEOM_480x480_MOBILE"), None)
-            cap_cpp = next((p for p in test_cpps if p.name == "test_cap_absent_matrix.cpp"), None)
-            if cap_entry is not None and cap_cpp is not None:
-                cap_obj_dir = td_path / "objs_CAP_ABSENT_MATRIX"
-                cap_obj_dir.mkdir(parents=True, exist_ok=True)
-                cap_exe = td_path / "CAP_ABSENT_MATRIX.exe"
-                cap_srcs = " ".join(f'"{p}"' for p in (*host_core_cpps, *geom_ui_cpps, cap_cpp))
-                cap_defs = " ".join(
-                    f"/D{d}"
-                    for d in (
-                        *cap_entry[1],
-                        "LATTER_HAS_TOUCH=0",
-                        "LATTER_HAS_AUDIO=0",
-                        "LATTER_HAS_MIC=0",
-                        "LATTER_HAS_SPEAKER=0",
-                        "LATTER_CAP_ABSENT_STANDALONE_MAIN=1",
+        if build_ctx is not None:
+            mdi_err = mdi_fut.result() if mdi_fut is not None else None
+            if mdi_err:
+                failures.append(mdi_err)
+            link_futs: list[Future[str | None]] = []
+            for geom_lbl, obj_paths, obj_keys, tu_futs, apply_filter in geom_jobs:
+                geom_ok = mdi_err is None
+                for fut in tu_futs:
+                    err = fut.result()
+                    if err:
+                        failures.append(err)
+                        geom_ok = False
+                if geom_ok:
+                    link_futs.append(
+                        pool.submit(
+                            _link_and_run_msvc_geom,
+                            build_ctx,
+                            geom_lbl,
+                            obj_paths,
+                            obj_keys,
+                            apply_filter=apply_filter,
+                        )
                     )
-                )
-                bat_lines.extend(
-                    [
-                        (
-                            f"cl /nologo /utf-8 /std:c++20 /O1 /W4 /WX /MP /EHsc /D_CRT_SECURE_NO_WARNINGS "
-                            f'{inc_args} {cap_defs} {cap_srcs} {mdi_obj_arg} "/Fe:{cap_exe}" "/Fo:{cap_obj_dir}\\\\"'
-                        ),
-                        "if errorlevel 1 exit /b 1",
-                        f'"{cap_exe}"',
-                        "if errorlevel 1 exit /b 1",
-                    ]
-                )
+            for lfut in link_futs:
+                lerr = lfut.result()
+                if lerr:
+                    failures.append(lerr)
 
-        if run_syntax:
-            _append_msvc_syntax_and_beacon_lines(td_path, bat_lines)
+        for fut in extra_futs:
+            err = fut.result()
+            if err:
+                failures.append(err)
 
-        bat_path = td_path / "run_host_tests.cmd"
-        bat_path.write_text("\r\n".join(bat_lines) + "\r\n", encoding="utf-8")
-        res = run_trusted_cmd(["cmd.exe", "/c", str(bat_path)])
-        if res.returncode != 0:
-            failures.append(f"[HOST TESTS MSVC] {(res.stderr or res.stdout).strip()}")
+    if cache_root is not None:
+        prune_host_cache(cache_root)
 
 
-def _append_msvc_syntax_and_beacon_lines(td_path: Path, bat_lines: list[str]) -> None:
-    lam_cpp = td_path / "yaml_lambdas_check.cpp"
-    if write_yaml_lambdas_syntax_harness(lam_cpp) > 0:
-        bat_lines.extend(
-            [
-                (
-                    f'cl /nologo /utf-8 /std:c++20 /Zs /W4 /WX /EHsc /D_CRT_SECURE_NO_WARNINGS '
-                    f'/I"{ROOT / "include"}" "{lam_cpp}"'
-                ),
-                "if errorlevel 1 exit /b 1",
-            ]
-        )
-    stub_dir = td_path / "ui_stubs"
-    write_host_ui_stubs(stub_dir)
-    beacon_inc = ROOT / "components" / "latter_beacon"
-    beacon_cpp = beacon_inc / "latter_beacon.cpp"
-    core_inc = ROOT / "components" / "latter_core"
-    ui_inc = ROOT / "components" / "latter_ui"
-    b_objs = td_path / "objs_beacon"
-    b_objs.mkdir(parents=True, exist_ok=True)
-    if beacon_cpp.is_file():
-        beacon_test_cpp = td_path / "beacon_host_test.cpp"
-        write_beacon_host_test(beacon_test_cpp)
-        beacon_exe = td_path / "beacon_host_test.exe"
-        bat_lines.extend(
-            [
-                (
-                    f"cl /nologo /utf-8 /std:c++20 /O2 /W4 /WX /EHsc /DUSE_ESP32 /D_CRT_SECURE_NO_WARNINGS "
-                    f'/I"{beacon_inc}" /I"{stub_dir}" "{beacon_cpp}" "{beacon_test_cpp}" '
-                    f'"/Fe:{beacon_exe}" "/Fo:{b_objs}\\\\"'
-                ),
-                "if errorlevel 1 exit /b 1",
-                f'"{beacon_exe}"',
-                "if errorlevel 1 exit /b 1",
-                (
-                    f"cl /nologo /utf-8 /std:c++20 /Zs /W4 /WX /EHsc /DUSE_ESP32 /DUSE_LATTER_BEACON_HOSTED "
-                    f'/D_CRT_SECURE_NO_WARNINGS /I"{beacon_inc}" /I"{stub_dir}" "{beacon_cpp}"'
-                ),
-                "if errorlevel 1 exit /b 1",
-            ]
-        )
-    core_cpps = sorted(core_inc.glob("*.cpp"))
-    if core_cpps:
-        core_cpp_args = " ".join(f'"{p}"' for p in core_cpps)
-        for _, defs in CORE_TRAIT_MATRICES:
-            def_args = " ".join(f"/D{d}" for d in defs)
-            bat_lines.extend(
-                [
-                    (
-                        f"cl /nologo /utf-8 /std:c++20 /Zs /W4 /WX /MP /EHsc /D_CRT_SECURE_NO_WARNINGS "
-                        f'/I"{ROOT / "include"}" /I"{core_inc}" /I"{stub_dir}" {def_args} {core_cpp_args}'
-                    ),
-                    "if errorlevel 1 exit /b 1",
-                ]
+def build_cached_host_binary(
+    geom_lbl: str,
+    defs: tuple[str, ...],
+    *,
+    use_cache: bool = True,
+    out_dir: Path | None = None,
+) -> Path:
+    """Build or reuse a cached C++20 host test binary (shared by `tests/e2e/test_real_cross_stack.py`)."""
+    failures: list[str] = []
+    test_cpps, host_core_cpps, geom_ui_cpps, ui_mdi_cpp = _collect_and_validate_host_sources(failures)
+    if failures:
+        raise RuntimeError("; ".join(failures))
+
+    rel_sources = tuple(p.relative_to(ROOT).as_posix() for p in (*host_core_cpps, *geom_ui_cpps, *test_cpps))
+    cache_root = HOST_CACHE_DIR if (use_cache and cache_enabled()) else None
+    workers = min(max(os.cpu_count() or 4, 2), 8)
+    digests = HeaderDigestIndex(ROOT)
+
+    gpp = shutil.which("g++") or shutil.which("clang++")
+    if gpp:
+        ccache = None if os.environ.get("LATTER_DISABLE_CCACHE") == "1" else shutil.which("ccache")
+        compile_env = _gpp_compile_env(ccache)
+        with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(max_workers=workers) as pool:
+            td_path = Path(td)
+            san_flags = tuple(_probe_gpp_sanitizers(gpp, td_path))
+            compiler_id = get_gpp_banner(gpp)
+            mdi_obj, mdi_key, mdi_fut = _prepare_gpp_mdi(
+                pool, gpp, compiler_id, ccache, compile_env, san_flags, td_path, cache_root, digests, ui_mdi_cpp
             )
-    all_ui_cpps = sorted(ui_inc.glob("*.cpp"))
-    geom_ui_cpps = [p for p in all_ui_cpps if p.name != "ui_mdi.cpp"]
-    if all_ui_cpps:
-        full_lam_host = td_path / "yaml_full_lambdas_host.cpp"
-        full_lam_esp = td_path / "yaml_full_lambdas_esp32.cpp"
-        has_host_lam = write_yaml_full_lambdas_syntax_harness(full_lam_host, include_hal_boards=False) > 0
-        has_esp_lam = write_yaml_full_lambdas_syntax_harness(full_lam_esp, include_hal_boards=True) > 0
-        for cfg_lbl, defs in UI_TRAIT_MATRICES:
-            # ui_mdi.cpp only branches on USE_ESP32 (zero geometry #ifdefs); syntax-check it once on S3_ESP32.
-            if cfg_lbl == "TOUCHLESS_AUDIOLESS_ESP32":
-                matrix_ui_cpps = geom_ui_cpps
-                extra_tus = []
-            else:
-                matrix_ui_cpps = all_ui_cpps if cfg_lbl == "S3_ESP32" else geom_ui_cpps
-                extra_tus = (
-                    ([full_lam_esp] if has_esp_lam else [])
-                    if "USE_ESP32" in defs
-                    else ([full_lam_host] if has_host_lam else [])
-                )
-            ui_cpp_args = " ".join(f'"{p}"' for p in (*matrix_ui_cpps, *extra_tus))
-            def_args = " ".join(f"/D{d}" for d in defs)
-            # Enforce full /W4 /WX narrowing checks (no /wd4244 or /wd4267 suppressions).
-            bat_lines.extend(
-                [
-                    (
-                        f"cl /nologo /utf-8 /std:c++20 /Zs /W4 /WX /MP /EHsc /D_CRT_SECURE_NO_WARNINGS "
-                        f'/I"{ROOT / "include"}" /I"{core_inc}" /I"{ui_inc}" /I"{beacon_inc}" /I"{stub_dir}" '
-                        f"{def_args} {ui_cpp_args}"
-                    ),
-                    "if errorlevel 1 exit /b 1",
-                ]
+            ctx = _GppGeomBuildCtx(
+                gpp=gpp,
+                compiler_id=compiler_id,
+                ccache=ccache,
+                compile_env=compile_env,
+                san_flags=san_flags,
+                td_path=td_path,
+                cache_root=cache_root,
+                digests=digests,
+                mdi_obj=mdi_obj,
+                mdi_key=mdi_key,
+                rel_sources=rel_sources,
+                suite_filter=None,
             )
+            objs, keys, tfuts = _submit_gpp_source_batch(pool, ctx, geom_lbl, defs, rel_sources)
+            errs = [e for e in ([mdi_fut.result() if mdi_fut else None, *(f.result() for f in tfuts)]) if e]
+            if errs:
+                raise RuntimeError("\n".join(errs))
+            bin_path, lerr = _link_gpp_geom(ctx, geom_lbl, objs, keys, out_dir=out_dir)
+            if lerr or bin_path is None:
+                raise RuntimeError(lerr or f"Failed to link {geom_lbl}")
+            return bin_path
+
+    if os.name == "nt" and (vcvars := find_msvc_vcvars()) is not None:
+        msvc_env, compiler_id = capture_msvc_env(vcvars)
+        with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(max_workers=workers) as pool:
+            td_path = Path(td)
+            mdi_obj = None
+            mdi_key = None
+            mdi_fut = None
+            if ui_mdi_cpp is not None:
+                mdi_rel = ui_mdi_cpp.relative_to(ROOT).as_posix()
+                mdi_key = compute_obj_key(
+                    compiler_id, (*MSVC_COMPILE_FLAGS, "/Iinclude"), (), mdi_rel, digests.transitive_digest(ui_mdi_cpp)
+                )
+                mdi_obj = (
+                    cached_obj_path(cache_root, mdi_key, ".obj")
+                    if cache_root is not None
+                    else (td_path / "ui_mdi.obj")
+                )
+            ctx = _MsvcBuildCtx(
+                msvc_env=msvc_env,
+                compiler_id=compiler_id,
+                td_path=td_path,
+                cache_root=cache_root,
+                digests=digests,
+                mdi_obj=mdi_obj,
+                mdi_key=mdi_key,
+                rel_sources=rel_sources,
+                suite_filter=None,
+            )
+            if ui_mdi_cpp is not None and mdi_obj is not None:
+                mdi_fut = pool.submit(
+                    _compile_msvc_tu,
+                    ctx,
+                    "UI_MDI",
+                    (),
+                    ui_mdi_cpp.relative_to(ROOT).as_posix(),
+                    mdi_obj,
+                    use_atomic=cache_root is not None,
+                    inc_flags=("/Iinclude",),
+                )
+            objs, keys, tfuts = _submit_msvc_source_batch(pool, ctx, geom_lbl, defs, rel_sources)
+            errs = [e for e in ([mdi_fut.result() if mdi_fut else None, *(f.result() for f in tfuts)]) if e]
+            if errs:
+                raise RuntimeError("\n".join(errs))
+            bin_path, lerr = _link_msvc_geom(ctx, geom_lbl, objs, keys, out_dir=out_dir)
+            if lerr or bin_path is None:
+                raise RuntimeError(lerr or f"Failed to link {geom_lbl}")
+            return bin_path
+
+    raise RuntimeError("No C++20 host compiler (g++, clang++, or MSVC cl.exe) found")
 
 
 def run_subprocess_gates(
@@ -1283,8 +1688,11 @@ def run_subprocess_gates(
     run_host_tests: bool = True,
     run_syntax: bool = True,
     geom_shard: tuple[int, int] | None = None,
+    quick_geoms: bool = False,
+    suite_filter: str | None = None,
+    no_cache: bool = False,
 ) -> None:
-    """Run Python codegen/protocol/board/sound tools and 9-geometry C++20 host unit & syntax gates."""
+    """Run Python codegen/protocol/board/sound tools and C++20 host unit & syntax gates."""
     if run_py_tools:
         _run_py_tool_gates(failures)
     if not run_host_tests and not run_syntax:
@@ -1297,17 +1705,23 @@ def run_subprocess_gates(
             run_host_tests=run_host_tests,
             run_syntax=run_syntax,
             geom_shard=geom_shard,
+            quick_geoms=quick_geoms,
+            suite_filter=suite_filter,
+            no_cache=no_cache,
             failures=failures,
         )
         return
     if os.name == "nt":
-        vcvars = _find_msvc_vcvars()
+        vcvars = find_msvc_vcvars()
         if vcvars is not None:
             _run_msvc_gates(
                 vcvars,
                 run_host_tests=run_host_tests,
                 run_syntax=run_syntax,
                 geom_shard=geom_shard,
+                quick_geoms=quick_geoms,
+                suite_filter=suite_filter,
+                no_cache=no_cache,
                 failures=failures,
             )
             return

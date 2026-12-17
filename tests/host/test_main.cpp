@@ -1128,33 +1128,108 @@ int run_verify_wire_cli() {
   return 0;
 }
 
+struct NamedTestSuite {
+  const char *name;
+  void (*fn)();
+};
+
+bool ascii_iequals_substr(std::string_view haystack, std::string_view needle) {
+  if (needle.empty()) return true;
+  if (needle.size() > haystack.size()) return false;
+  auto lower = [](char c) -> char {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+  };
+  for (size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+    bool match = true;
+    for (size_t j = 0; j < needle.size(); ++j) {
+      if (lower(haystack[i + j]) != lower(needle[j])) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
+}
+
+bool suite_matches_filter(std::string_view suite_name, std::string_view filter_csv) {
+  if (filter_csv.empty()) return true;
+  size_t pos = 0;
+  while (pos <= filter_csv.size()) {
+    const size_t comma = filter_csv.find(',', pos);
+    const std::string_view token =
+        (comma == std::string_view::npos) ? filter_csv.substr(pos) : filter_csv.substr(pos, comma - pos);
+    if (!token.empty() && ascii_iequals_substr(suite_name, token)) {
+      return true;
+    }
+    if (comma == std::string_view::npos) break;
+    pos = comma + 1;
+  }
+  return false;
+}
+
 }  // namespace
 
 }  // namespace latter_test
 
 int main(int argc, char **argv) {
+  static constexpr latter_test::NamedTestSuite kSuites[] = {
+      {"protocol_rpc", latter_test::run_protocol_rpc_tests},
+      {"state_prefs_nvs", latter_test::run_state_prefs_nvs_tests},
+      {"power_audio_hal", latter_test::run_power_audio_hal_tests},
+      {"ui_layout_compositor", latter_test::run_ui_layout_compositor_tests},
+      {"ui_rgb565", latter_test::run_ui_rgb565_5geom_tests},
+      {"touch_engine", latter_test::run_touch_engine_tests},
+      {"pages_apps", latter_test::run_pages_apps_tests},
+      {"showcase_nav", latter_test::run_showcase_nav_tests},
+      {"mdi_plus", latter_test::run_mdi_plus_tests},
+      {"games", latter_test::run_games_tests},
+      {"tile_grid", latter_test::run_tile_grid_tests},
+      {"music_v3", latter_test::test_music_app_v3_d059},
+  };
+
+  std::string filter_csv;
   for (int i = 1; i < argc; ++i) {
-    if (std::string_view(argv[i]) == "--verify-wire") {
+    const std::string_view arg(argv[i]);
+    if (arg == "--verify-wire") {
       return latter_test::run_verify_wire_cli();
     }
+    if (arg == "--list-suites") {
+      for (const auto &s : kSuites) {
+        std::printf("%s\n", s.name);
+      }
+      return 0;
+    }
+    if (arg == "--filter" && i + 1 < argc) {
+      if (!filter_csv.empty()) filter_csv.push_back(',');
+      filter_csv += argv[++i];
+    } else if (arg.rfind("--filter=", 0) == 0U) {
+      if (!filter_csv.empty()) filter_csv.push_back(',');
+      filter_csv += arg.substr(9);
+    }
   }
-  latter_test::run_protocol_rpc_tests();
-  latter_test::run_state_prefs_nvs_tests();
-  latter_test::run_power_audio_hal_tests();
-  latter_test::run_ui_layout_compositor_tests();
-  latter_test::run_ui_rgb565_5geom_tests();
-  latter_test::run_touch_engine_tests();
-  latter_test::run_pages_apps_tests();
-  latter_test::run_showcase_nav_tests();
-  latter_test::run_mdi_plus_tests();
-  latter_test::run_games_tests();
-  latter_test::run_tile_grid_tests();
-  latter_test::test_music_app_v3_d059();
+
+  int ran_count = 0;
+  for (const auto &s : kSuites) {
+    if (latter_test::suite_matches_filter(s.name, filter_csv)) {
+      s.fn();
+      ++ran_count;
+    }
+  }
+  if (ran_count == 0) {
+    std::fprintf(stderr, "[HOST TEST FAIL] --filter=%s matched 0 suites. Valid suites:", filter_csv.c_str());
+    for (const auto &s : kSuites) {
+      std::fprintf(stderr, " %s", s.name);
+    }
+    std::fprintf(stderr, "\n");
+    return 1;
+  }
 
   std::printf(
-      "[HOST TEST PASS] %dx%d (round=%d, R=%d, ppi=%d, p4=%d) — "
+      "[HOST TEST PASS] %dx%d (round=%d, R=%d, ppi=%d, p4=%d, suites=%d/%zu) — "
       "Protocol v1 + 14 Pages + System Takeovers + Scissor + HitTable + TouchEngine verified.\n",
       latter_ui::SCREEN_W, latter_ui::SCREEN_H,
-      LATTER_ROUND_DISPLAY, LATTER_CORNER_R, LATTER_PANEL_PPI, LATTER_CHIP_P4);
+      LATTER_ROUND_DISPLAY, LATTER_CORNER_R, LATTER_PANEL_PPI, LATTER_CHIP_P4,
+      ran_count, std::size(kSuites));
   return 0;
 }
