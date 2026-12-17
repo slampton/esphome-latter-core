@@ -195,7 +195,9 @@ display:
     spi_id: display_qspi
     bus_mode: quad
     data_rate: 80MHz
-    psram_dma: true  # Bench test on Pocket: direct PSRAM QSPI DMA (reclaims 4 KB internal bounce alloc; check for underflows at 80 MHz)
+    # Keep psram_dma disabled on S3 80 MHz QSPI: 40 MB/s QSPI TX competes with 80 MHz Octal PSRAM XIP
+    # (execute_from_psram: true) + unaligned 4092 B chunks, causing SPI_TRANS_DMA_TX_FAIL -> err 0x103
+    # (ESP_ERR_INVALID_STATE in spi_master.c:1506) and aborting frame transfers mid-screen.
     reset_pin: GPIO1
     cs_pin: GPIO12
     dimensions:
