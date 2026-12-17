@@ -65,7 +65,7 @@ interval:
               []() { id(fetch_wallpaper_debounced).execute(); });
 
           // ------------------------------------------------------------------
-          // 3-SLOT COUNTDOWN TIMER TICK & UNATTENDED RING AUTO-SILENCE
+          // MULTI-SLOT COUNTDOWN TIMER TICK & UNATTENDED RING AUTO-SILENCE
           // ------------------------------------------------------------------
           {
             const uint32_t now_t_ms = millis();

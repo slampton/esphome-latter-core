@@ -198,7 +198,7 @@ inline constexpr uint32_t weather_sky_frame_gap_ms(uint32_t target_gap_ms,
 
 struct HomeActivityItem {
   int kind = 0;        // 1 = Timer, 2 = Stopwatch, 3 = Music, 4 = Alarm, 5 = Calendar, 6 = Intercom/Doorbell
-  int slot_idx = 0;    // Timer slot (0..2), Alarm slot (0 = Snoozed, 1..3 = Alarm 1..3), or Calendar slot
+  int slot_idx = 0;    // Timer slot (0..5), Alarm slot (0 = Snoozed, 1..6 = Alarm 1..6), or Calendar slot
   bool is_active = false;
   bool urgent_pin = false;
   bool in_deck = true;

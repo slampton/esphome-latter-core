@@ -1,5 +1,5 @@
 # ==============================================================================
-# Remote Assistant (v3.0 Modular Architecture)
+# Remote Assistant — Latter Modular Firmware
 # Target: Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 (320x480 IPS LCD + Camera, SKU 33360)
 #         Ships with ESP32-P4 rev3.x (400 MHz) production silicon (configured in boards/waveshare_p4_35.yaml).
 # Framework: ESPHome 2026.12.1+ (ESP-IDF 6.1+)

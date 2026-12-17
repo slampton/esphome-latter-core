@@ -7,7 +7,7 @@
 //
 // Layer 1: Physical ergonomics (mm via PPI; KinematicMetrics + 7.0/5.5 mm hit floor)
 // Layer 2: Single isotropic dp_px() scale s_ui = max(PPI/266 * view_scale, s_min)
-//          + deterministic auto-derived 7-font ramp coupled to real font heights
+//          + deterministic auto-derived 10-font ramp coupled to real font heights
 // Layer 3: Exact radial SDF SafeFrame + logical SizeClass (W_dp x H_dp)
 //          + Remote-proportioned dock solver + geometry-driven Activity Card
 //          + viewport-solved list rows & tile-grid capacities

@@ -1345,7 +1345,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     return false;
   }
 
-  // 3. Page 2: Clean-Sheet Music App v3 (Peer Tab Swipe + List Paging — D-059 / D-060)
+  // 3. Page 2: Clean-Sheet Music App (Peer Tab Swipe + List Paging — D-059 / D-060)
   if (rs.nav.gui_page == PageId::MUSIC) {
     if (rs.music.takeover != MusicTakeover::NONE) return false;
     auto step_music_slots = [&](bool wrap, bool touch_hud) {

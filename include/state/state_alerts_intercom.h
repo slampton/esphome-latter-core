@@ -112,7 +112,7 @@ struct CameraRecord {
   std::string entity_id = "";
   std::string name = "";
   std::string area_id = "";
-  uint8_t caps = 0;
+  uint16_t caps = 0;
   std::string unlock_entity = "";
 
   constexpr bool has_audio() const noexcept { return (caps & kCamCapAudio) != 0U; }
@@ -138,7 +138,7 @@ inline int parse_cameras_records(std::string_view raw, CameraRecord *out, int ma
     out[idx].entity_id = proto_unescape_subfield(f[0]);
     out[idx].name = f[1].empty() ? out[idx].entity_id : proto_unescape_subfield(f[1]);
     out[idx].area_id = proto_unescape_subfield(f[2]);
-    uint8_t parsed_caps = 0;
+    uint16_t parsed_caps = 0;
     if (!f[3].empty()) {
       const std::string_view cv = f[3];
       if (cv.rfind("0x", 0) == 0 || cv.rfind("0X", 0) == 0) {
@@ -150,9 +150,9 @@ inline int parse_cameras_records(std::string_view raw, CameraRecord *out, int ma
           else if (ch >= 'A' && ch <= 'F') acc = (acc << 4) | static_cast<uint32_t>(10 + ch - 'A');
           else break;
         }
-        parsed_caps = static_cast<uint8_t>(acc & 0xFFU);
+        parsed_caps = static_cast<uint16_t>(acc & 0xFFFFU);
       } else if (cv[0] >= '0' && cv[0] <= '9') {
-        parsed_caps = static_cast<uint8_t>(proto_parse_u32(cv, 0U) & 0xFFU);
+        parsed_caps = static_cast<uint16_t>(proto_parse_u32(cv, 0U) & 0xFFFFU);
       }
     }
     out[idx].caps = parsed_caps;

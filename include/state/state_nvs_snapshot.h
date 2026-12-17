@@ -34,7 +34,7 @@ namespace latter_core {
 // Hibernate Snapshot POD & Cold-Boot Hydration (NVS-backed Frame #1 Seed)
 // ==============================================================================
 static constexpr uint32_t kHibernateSnapshotMagic   = 0x4C485350U;  // "LHSP"
-static constexpr uint16_t kHibernateSnapshotVersion = 4U;
+static constexpr uint16_t kHibernateSnapshotVersion = 1U;
 static constexpr uint32_t kHibernateSnapshotHash    = 0x4C484942U;  // "LHIB"
 static constexpr size_t kHibernateDockSlots         = 10U;
 static constexpr size_t kHibernatePinnedPage1Slots  = 12U;

@@ -10,12 +10,6 @@
 #if __has_include("esphome/core/log.h")
 #include "esphome/core/log.h"
 #endif
-#if __has_include("esphome/core/static_task.h")
-#include "esphome/core/static_task.h"
-#define LATTER_VIDEO_HAS_STATIC_TASK 1
-#else
-#define LATTER_VIDEO_HAS_STATIC_TASK 0
-#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -28,6 +22,7 @@
 
 #include <esp_err.h>
 #include <esp_heap_caps.h>
+#include "esphome/core/static_task.h"
 #include <esp_http_client.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -138,9 +133,7 @@ struct LatterVideoClient::Impl {
   int front_idx{-1};
   int reader_idx{-1};
 
-#if LATTER_VIDEO_HAS_STATIC_TASK
   esphome::StaticTask static_task{};
-#endif
   TaskHandle_t task_handle{nullptr};
   bool task_started{false};
 
@@ -200,7 +193,6 @@ struct LatterVideoClient::Impl {
 
   void ensure_worker_started() noexcept {
     if (task_started) return;
-#if LATTER_VIDEO_HAS_STATIC_TASK
 #if defined(CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM)
     task_started = static_task.create(&worker_entry, "latter_video", kVideoTaskStackBytes, this,
                                       kVideoTaskPriority, /*use_psram=*/true);
@@ -212,10 +204,6 @@ struct LatterVideoClient::Impl {
     if (task_started) {
       task_handle = static_task.get_handle();
     }
-#else
-    task_started = (xTaskCreate(&worker_entry, "latter_video", kVideoTaskStackBytes, this,
-                                kVideoTaskPriority, &task_handle) == pdPASS);
-#endif
     if (!task_started) {
       ESP_LOGE(kVideoTag, "Failed to start latter_video worker task");
       owner->state_.store(static_cast<uint8_t>(VideoStreamState::ERROR), std::memory_order_release);

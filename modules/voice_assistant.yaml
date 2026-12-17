@@ -9,7 +9,7 @@ micro_wake_word:
     microphone: latter_mic
     channels: 0
     gain_factor: 2
-  task_stack_in_psram: false
+  task_stack_in_psram: ${mww_task_stack_in_psram}
   task_core: 1  # Keep TFLite inference (prio 3) on Core 1 so Core 0 loopTask/Wi-Fi/SDIO/BLE stay unpreempted
   prefer_internal_ram: ${mww_internal_ram}  # board trait: arena + weights in internal RAM where there is headroom
   ring_buffer_duration: 500ms
@@ -59,7 +59,6 @@ voice_assistant:
     timeout: 2s
   on_client_connected:
     then:
-      - delay: 200ms
       - script.execute: apply_wake_word_sensitivities
       - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintNone);'
   on_client_disconnected:
@@ -80,15 +79,6 @@ voice_assistant:
                 id(va_restore_display).stop();
                 if (wake) id(wake_to_active_state).execute();
                 latter_ui::schedule_disp_update(&id(disp1));
-            - if:
-                condition:
-                  lambda: |-
-                    return latter_core::should_pause_music_for_va(
-                        id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
-                then:
-                  - script.execute: pause_all_music
-                  - script.wait: pause_all_music
-            - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
   on_wake_word_rejected:
     then:
       - lambda: |-

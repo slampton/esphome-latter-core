@@ -65,7 +65,7 @@ Active Area state, climate/security/cover summaries, camera/intercom directories
 | `19` | `area_climates_summary` | `AreaCtxField::AREA_CLIMATES_SUMMARY` | `records` | 0x1E-joined entity_id|name|state|target_temp|current_temp|caps climate records for the active Area (up to 6) |
 | `20` | `camera_snapshot_url` | `AreaCtxField::CAMERA_SNAPSHOT_URL` | `url` | Signed HTTP URL for primary camera snapshot |
 | `21` | `cameras_summary` | `AreaCtxField::CAMERAS_SUMMARY` | `records` | 0x1E-joined entity_id|name|area_id|caps|unlock_entity camera records (up to 10, in configured order; name uses custom label when configured; area_id and unlock_entity empty when unassigned; caps u16 bitmask: 1=show_listen, 2=show_talk, 4=is_doorbell, 8=in_carousel, 16=show_reply, 32=show_unlock, 64=pinned) |
-| `22` | `doorbell_talk_state` | `AreaCtxField::DOORBELL_TALK_STATE` | `string` | Doorbell talkback state |
+| `22` | `doorbell_talk_state` | `AreaCtxField::DOORBELL_TALK_STATE` | `string` | Doorbell talkback state (idle|listening|talking) |
 | `23` | `broadcast_phrases` | `AreaCtxField::BROADCAST_PHRASES` | `records` | 0x1E-joined ordered quick broadcast phrases (up to 12 phrases, max 64 chars each) configured in Latter Studio; empty when no quick phrases are configured |
 | `24` | `alert_id` | `AreaCtxField::ALERT_ID` | `u32` | Monotonic alert/notification identifier |
 | `25` | `alert_title` | `AreaCtxField::ALERT_TITLE` | `string` | Alert banner title |
@@ -172,103 +172,103 @@ Authoritative Device preferences, power/sleep policies, audio/wake-word tunables
 | Index | Field | C++ Enum | Type | Description |
 | :---: | :--- | :--- | :---: | :--- |
 | `3` | `prefs_seq` | `DevicePrefsField::PREFS_SEQ` | `u32` | Monotonic preference sequence counter incremented by Home Assistant on every preference update |
-| `4` | `wake_word_mode` | `DevicePrefsField::WAKE_WORD_MODE` | `string` | Wake word policy (Docked Only|Always On|Disabled) |
-| `5` | `tap_to_wake` | `DevicePrefsField::TAP_TO_WAKE` | `string` | Touch wake policy (Single Tap|Double Tap|Docked Only|Disabled) |
-| `6` | `pickup_to_wake` | `DevicePrefsField::PICKUP_TO_WAKE` | `string` | IMU pickup wake policy (Always On|Docked Only|Disabled) |
-| `7` | `battery_screen_timeout` | `DevicePrefsField::BATTERY_SCREEN_TIMEOUT` | `string` | Battery screen timeout (10s|15s|30s|1 min|2 min|Never) |
-| `8` | `docked_idle_timeout` | `DevicePrefsField::DOCKED_IDLE_TIMEOUT` | `string` | Docked idle timeout before screensaver/sleep (10s|15s|30s|1 min|2 min|5 min|Never) |
-| `9` | `battery_hibernate_timeout` | `DevicePrefsField::BATTERY_HIBERNATE_TIMEOUT` | `string` | Battery deep sleep / hibernate timeout (5 min|10 min|15 min|30 min|Disabled) |
-| `10` | `screensaver_mode` | `DevicePrefsField::SCREENSAVER_MODE` | `string` | Screensaver activation policy when idle (Docked Only|Always|Never) |
-| `11` | `screensaver_style` | `DevicePrefsField::SCREENSAVER_STYLE` | `string` | Ambient screensaver style (Clock Face|Photo Frame|Camera View|Aurora|Starfield|Digital Rain|Fireworks|Bioluminescent Reef|Orbital Orrery|Prism Silk|Rain on Glass) |
+| `4` | `acked_boot_id` | `DevicePrefsField::ACKED_BOOT_ID` | `u32` | Boot ID of the device whose client_seq is cumulatively acknowledged by Home Assistant |
+| `5` | `acked_client_seq` | `DevicePrefsField::ACKED_CLIENT_SEQ` | `u32` | Highest device-side client_seq from acked_boot_id cumulatively processed by Home Assistant |
+| `6` | `wake_word_mode` | `DevicePrefsField::WAKE_WORD_MODE` | `string` | Wake word policy (Docked Only|Always On|Disabled) |
+| `7` | `tap_to_wake` | `DevicePrefsField::TAP_TO_WAKE` | `string` | Touch wake policy (Single Tap|Double Tap|Docked Only|Disabled) |
+| `8` | `pickup_to_wake` | `DevicePrefsField::PICKUP_TO_WAKE` | `string` | IMU pickup wake policy (Always On|Docked Only|Disabled) |
+| `9` | `battery_screen_timeout` | `DevicePrefsField::BATTERY_SCREEN_TIMEOUT` | `string` | Battery screen timeout (10s|15s|30s|1 min|2 min|Never) |
+| `10` | `docked_idle_timeout` | `DevicePrefsField::DOCKED_IDLE_TIMEOUT` | `string` | Docked idle timeout before screensaver/sleep (10s|15s|30s|1 min|2 min|5 min|Never) |
+| `11` | `battery_hibernate_timeout` | `DevicePrefsField::BATTERY_HIBERNATE_TIMEOUT` | `string` | Battery deep sleep / hibernate timeout (5 min|10 min|15 min|30 min|Disabled) |
 | `12` | `auto_brightness_mode` | `DevicePrefsField::AUTO_BRIGHTNESS_MODE` | `string` | Automatic brightness mode (Disabled|Sun Synchronized|Time Schedule|Ambient Light) |
 | `13` | `manual_brightness` | `DevicePrefsField::MANUAL_BRIGHTNESS` | `u16` | Manual brightness target when auto brightness is Disabled (1..100%) |
 | `14` | `day_brightness` | `DevicePrefsField::DAY_BRIGHTNESS` | `u16` | Daytime brightness target (1..100%) |
 | `15` | `night_brightness` | `DevicePrefsField::NIGHT_BRIGHTNESS` | `u16` | Nighttime brightness target (1..100%) |
 | `16` | `day_start_hour` | `DevicePrefsField::DAY_START_HOUR` | `u16` | Time schedule daytime start hour (0..23) |
 | `17` | `night_start_hour` | `DevicePrefsField::NIGHT_START_HOUR` | `u16` | Time schedule nighttime start hour (0..23) |
-| `18` | `accent_color` | `DevicePrefsField::ACCENT_COLOR` | `string` | Theme accent color preset (Steel Blue|Pink|Blue|Green|Custom) |
-| `19` | `va_visual_profile` | `DevicePrefsField::VA_VISUAL_PROFILE` | `string` | Voice assistant visual overlay style (Nebula|Solaris|Reticle|Filament|Mirage|Ridge|Bloom|Rim Aura|Jazzy) |
-| `20` | `home_screen_enabled` | `DevicePrefsField::HOME_SCREEN_ENABLED` | `bool` | 1 = enable the Home Screen and App Dock, 0 = single-app mode locked to start_screen |
-| `21` | `start_screen` | `DevicePrefsField::START_SCREEN` | `string` | Boot / single-app start screen (Home|Pinned|Time App|Calendar|Clock Face|Media|Home Hub|Area Controls|Remote|Weather|Cameras|Games|Tools) |
-| `22` | `return_to_home_timeout` | `DevicePrefsField::RETURN_TO_HOME_TIMEOUT` | `string` | Idle timeout before resetting navigation back to the Home Screen (15s|30s|1 min|2 min|5 min|10 min|Never) |
-| `23` | `clock_face` | `DevicePrefsField::CLOCK_FACE` | `string` | Clock face style (Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather) |
-| `24` | `time_format` | `DevicePrefsField::TIME_FORMAT` | `string` | Clock time format (12-Hour (AM/PM)|24-Hour) |
-| `25` | `weather_background` | `DevicePrefsField::WEATHER_BACKGROUND` | `bool` | 1 = animate ambient weather particles on Home screen, else 0 |
-| `26` | `home_sun` | `DevicePrefsField::HOME_SUN` | `bool` | 1 = show daytime solar disc on Home screen, else 0 |
-| `27` | `home_moon` | `DevicePrefsField::HOME_MOON` | `bool` | 1 = show nighttime lunar phase disc on Home screen, else 0 |
-| `28` | `wake_greeting` | `DevicePrefsField::WAKE_GREETING` | `bool` | 1 = show time-of-day wake greeting toast, else 0 |
-| `29` | `album_art_style` | `DevicePrefsField::ALBUM_ART_STYLE` | `string` | Now Playing album art layout (Full Screen|Letterbox|Standard|None) |
-| `30` | `music_overlay_style` | `DevicePrefsField::MUSIC_OVERLAY_STYLE` | `string` | Now Playing controls overlay visibility (Art Only|Art + Metadata|Always Visible) |
-| `31` | `album_sort_order` | `DevicePrefsField::ALBUM_SORT_ORDER` | `string` | Album browser sort order (Alphabetical|Newest on Top|Oldest on Top) |
-| `32` | `artist_album_sort_order` | `DevicePrefsField::ARTIST_ALBUM_SORT_ORDER` | `string` | Artist discography sort order (Oldest on Top|Newest on Top|Alphabetical) |
-| `33` | `podcast_sort_order` | `DevicePrefsField::PODCAST_SORT_ORDER` | `string` | Podcast episode sort order (Newest on Top|Oldest on Top) |
-| `34` | `ww_sens_okay_nabu` | `DevicePrefsField::WW_SENS_OKAY_NABU` | `string` | Okay Nabu wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
-| `35` | `ww_sens_hey_luna` | `DevicePrefsField::WW_SENS_HEY_LUNA` | `string` | Hey Luna wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
-| `36` | `ww_sens_hey_jarvis` | `DevicePrefsField::WW_SENS_HEY_JARVIS` | `string` | Hey Jarvis wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
-| `37` | `ww_sens_hey_mycroft` | `DevicePrefsField::WW_SENS_HEY_MYCROFT` | `string` | Hey Mycroft wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
-| `38` | `ww_sens_alexa` | `DevicePrefsField::WW_SENS_ALEXA` | `string` | Alexa wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
-| `39` | `wake_screen_on_assist` | `DevicePrefsField::WAKE_SCREEN_ON_ASSIST` | `bool` | 1 = wake display automatically when voice assistant triggers, else 0 |
-| `40` | `alert_volume` | `DevicePrefsField::ALERT_VOLUME` | `u16` | Timer, alarm, and notification chime volume percentage (20..100) |
-| `41` | `volume_step_size` | `DevicePrefsField::VOLUME_STEP_SIZE` | `u16` | Local built-in speaker volume increment step percentage (1..10); remote speakers use native volume_up/volume_down |
-| `42` | `game_sound_effects` | `DevicePrefsField::GAME_SOUND_EFFECTS` | `bool` | 1 = play arcade game sound effects, else 0 |
-| `43` | `ble_beacon_enabled` | `DevicePrefsField::BLE_BEACON_ENABLED` | `bool` | 1 = enable BLE iBeacon presence advertising (derived from native_ble_tracking), else 0 |
-| `44` | `ble_beacon_mode` | `DevicePrefsField::BLE_BEACON_MODE` | `string` | BLE beacon advertising duty policy (Handheld Only|Handheld + Screen Off|Always) |
-| `45` | `weather_sim_condition` | `DevicePrefsField::WEATHER_SIM_CONDITION` | `string` | Developer weather animation override (Live (Home Assistant) or simulated condition label) |
-| `46` | `theme_color_hex` | `DevicePrefsField::THEME_COLOR_HEX` | `string` | Custom theme accent color (#RRGGBB) synchronized with device_custom_color |
-| `47` | `home_clock_tap_action` | `DevicePrefsField::HOME_CLOCK_TAP_ACTION` | `string` | Action when tapping the time readout on the Home Screen (Time App|Clock Face|None) |
-| `48` | `show_utc_clock` | `DevicePrefsField::SHOW_UTC_CLOCK` | `bool` | 1 = show a dedicated UTC World Clock card on the Time App Clock tab, else 0 |
-| `49` | `world_clocks` | `DevicePrefsField::WORLD_CLOCKS` | `string` | Semicolon-delimited custom-labeled World Clock entries (up to 4, '<label>|<iana>;...') shown on the Time App Clock tab |
-| `50` | `alarms_summary` | `DevicePrefsField::ALARMS_SUMMARY` | `string` | Semicolon-delimited 0..6-slot device alarm schedule ('HH:MM|enabled|recurrence;...') |
-| `51` | `local_clock_label` | `DevicePrefsField::LOCAL_CLOCK_LABEL` | `string` | Optional user-defined label shown above local time on the Time App Clock tab (up to 32 chars) |
-| `52` | `tools_items` | `DevicePrefsField::TOOLS_ITEMS` | `csv` | Comma-separated enabled and ordered Tools launcher items (stopwatch,level,flashlight,calculator,dice,coin_flip) |
-| `53` | `games_items` | `DevicePrefsField::GAMES_ITEMS` | `csv` | Comma-separated enabled and ordered Games launcher items (blocks,snake,drop_four,marbles,archery,bricks,chomp) |
-| `54` | `home_date_tap_action` | `DevicePrefsField::HOME_DATE_TAP_ACTION` | `string` | Action when tapping the date readout on the Home Screen (Day View|Overview|None) |
-| `55` | `calendar_lookahead_days` | `DevicePrefsField::CALENDAR_LOOKAHEAD_DAYS` | `u16` | Calendar Overview upcoming lookahead horizon in days (7|14|30|60) |
-| `56` | `calendar_week_start` | `DevicePrefsField::CALENDAR_WEEK_START` | `string` | First day of week in Calendar Week and Month views (Sunday|Monday) |
-| `57` | `bedtime_active` | `DevicePrefsField::BEDTIME_ACTIVE` | `bool` | 1 = Bedtime Mode currently active (ultra-dim wake brightness, 15s idle -> bedtime_display, suppressed wake greeting, and silenced non-critical notification chimes/screen wakes), else 0 |
-| `58` | `bedtime_display` | `DevicePrefsField::BEDTIME_DISPLAY` | `string` | Idle display behavior while Bedtime Mode is active (Screen Off|Ambient Clock) |
-| `59` | `bedtime_schedule` | `DevicePrefsField::BEDTIME_SCHEDULE` | `bool` | 1 = automatically toggle Bedtime Mode on at bedtime_start_hour and off at bedtime_end_hour (manual/HA switch overrides hold until next boundary), else 0 |
-| `60` | `bedtime_start_hour` | `DevicePrefsField::BEDTIME_START_HOUR` | `u16` | Bedtime Mode schedule start hour in local 24h time (0..23) |
-| `61` | `bedtime_end_hour` | `DevicePrefsField::BEDTIME_END_HOUR` | `u16` | Bedtime Mode schedule end hour in local 24h time (0..23) |
-| `62` | `bedtime_brightness` | `DevicePrefsField::BEDTIME_BRIGHTNESS` | `u16` | Bedtime Mode active wake brightness percentage (1..100%) |
-| `63` | `camera_default_view` | `DevicePrefsField::CAMERA_DEFAULT_VIEW` | `string` | Default view when opening the Cameras app (Grid|Single|Carousel|Pinned) |
-| `64` | `camera_carousel_interval` | `DevicePrefsField::CAMERA_CAROUSEL_INTERVAL` | `string` | Auto-cycle interval in Cameras Carousel view (10s|15s|30s|60s) |
-| `65` | `camera_framing` | `DevicePrefsField::CAMERA_FRAMING` | `string` | Camera video framing mode (Uncropped|Fill) |
-| `66` | `camera_stream_mode` | `DevicePrefsField::CAMERA_STREAM_MODE` | `string` | Camera live streaming quality and bandwidth mode (Auto|Low Bandwidth|Snapshots) |
-| `67` | `camera_doorbell_popup` | `DevicePrefsField::CAMERA_DOORBELL_POPUP` | `string` | Doorbell ring popup media mode on hardware-JPEG devices (Snapshot|Live Video) |
-| `68` | `screensaver_photo_clock` | `DevicePrefsField::SCREENSAVER_PHOTO_CLOCK` | `bool` | 1 = show subtle clock overlay on Photo Frame screensaver, else 0 |
-| `69` | `weather_app_background` | `DevicePrefsField::WEATHER_APP_BACKGROUND` | `bool` | 1 = show live animated weather sky background in the Sky & Weather app, else 0 |
-| `70` | `do_not_disturb` | `DevicePrefsField::DO_NOT_DISTURB` | `bool` | 1 = Do Not Disturb active, else 0 |
-| `71` | `music_auto_open` | `DevicePrefsField::MUSIC_AUTO_OPEN` | `string` | Auto-open Music view when default speaker starts playing (Now Playing|Lyrics|Off) |
-| `72` | `glass_style` | `DevicePrefsField::GLASS_STYLE` | `string` | Glass chrome surface style (Auto|Clear|Dark); Auto adapts contrast over bright backdrops |
-| `73` | `home_show_date` | `DevicePrefsField::HOME_SHOW_DATE` | `bool` | 1 = show date readout on Home screen, else 0 |
-| `74` | `home_show_time` | `DevicePrefsField::HOME_SHOW_TIME` | `bool` | 1 = show clock readout on Home screen, else 0 |
-| `75` | `home_show_weather` | `DevicePrefsField::HOME_SHOW_WEATHER` | `bool` | 1 = show current weather summary text on Home screen, else 0 |
-| `76` | `home_weather_tap_action` | `DevicePrefsField::HOME_WEATHER_TAP_ACTION` | `string` | Action when tapping the weather summary on the Home Screen (Current Weather|5-Day Forecast|None) |
-| `77` | `home_show_battery` | `DevicePrefsField::HOME_SHOW_BATTERY` | `bool` | 1 = show battery indicator on Home screen on battery-powered devices, else 0 |
-| `78` | `settings_access_policy` | `DevicePrefsField::SETTINGS_ACCESS_POLICY` | `string` | On-device Settings access policy (Open|Require PIN|Studio Only) |
-| `79` | `bedtime_mute_wake_word` | `DevicePrefsField::BEDTIME_MUTE_WAKE_WORD` | `bool` | 1 = suppress wake-word listening automatically while Bedtime Mode is active, else 0 |
-| `80` | `notify_wake_policy` | `DevicePrefsField::NOTIFY_WAKE_POLICY` | `string` | Notification display wake policy (Always|Warning & Critical|Critical Only|Never) |
-| `81` | `dnd_allow_critical` | `DevicePrefsField::DND_ALLOW_CRITICAL` | `bool` | 1 = allow critical-priority notifications to bypass Do Not Disturb, else 0 |
-| `82` | `screensaver_brightness` | `DevicePrefsField::SCREENSAVER_BRIGHTNESS` | `u16` | Dedicated screensaver brightness percentage (0 = match active brightness, 5..100 = override %) |
-| `83` | `wallpaper_scrim` | `DevicePrefsField::WALLPAPER_SCRIM` | `string` | Backdrop contrast scrim strength over wallpapers (Light|Medium|Dark) |
-| `84` | `calendar_default_tab` | `DevicePrefsField::CALENDAR_DEFAULT_TAB` | `string` | Default tab opened by the Calendar app (Overview|Day|Week|Month) |
-| `85` | `music_default_tab` | `DevicePrefsField::MUSIC_DEFAULT_TAB` | `string` | Default view opened by the Music app (Now Playing|Library|Queue) |
-| `86` | `camera_hud_timeout` | `DevicePrefsField::CAMERA_HUD_TIMEOUT` | `string` | Auto-hide timeout for the Single camera overlay HUD (3s|6s|10s|Always On) |
-| `87` | `show_clock_seconds` | `DevicePrefsField::SHOW_CLOCK_SECONDS` | `bool` | 1 = show seconds readout/hand on Clock Face, else 0 |
-| `88` | `acked_boot_id` | `DevicePrefsField::ACKED_BOOT_ID` | `u32` | Boot ID of the device whose client_seq is cumulatively acknowledged by Home Assistant |
-| `89` | `acked_client_seq` | `DevicePrefsField::ACKED_CLIENT_SEQ` | `u32` | Highest device-side client_seq from acked_boot_id cumulatively processed by Home Assistant |
-| `90` | `ww_cutoff_okay_nabu` | `DevicePrefsField::WW_CUTOFF_OKAY_NABU` | `u16` | Custom quantized probability cutoff for Okay Nabu (77..254; 254 = 0.996 strictest; used when ww_sens_okay_nabu is Custom) |
-| `91` | `ww_cutoff_hey_luna` | `DevicePrefsField::WW_CUTOFF_HEY_LUNA` | `u16` | Custom quantized probability cutoff for Hey Luna (77..254; 254 = 0.996 strictest; used when ww_sens_hey_luna is Custom) |
-| `92` | `ww_cutoff_hey_jarvis` | `DevicePrefsField::WW_CUTOFF_HEY_JARVIS` | `u16` | Custom quantized probability cutoff for Hey Jarvis (77..254; 254 = 0.996 strictest; used when ww_sens_hey_jarvis is Custom) |
-| `93` | `ww_cutoff_hey_mycroft` | `DevicePrefsField::WW_CUTOFF_HEY_MYCROFT` | `u16` | Custom quantized probability cutoff for Hey Mycroft (77..254; 254 = 0.996 strictest; used when ww_sens_hey_mycroft is Custom) |
-| `94` | `ww_cutoff_alexa` | `DevicePrefsField::WW_CUTOFF_ALEXA` | `u16` | Custom quantized probability cutoff for Alexa (77..254; 254 = 0.996 strictest; used when ww_sens_alexa is Custom) |
-| `95` | `screensaver_clock_face` | `DevicePrefsField::SCREENSAVER_CLOCK_FACE` | `string` | Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather) |
-| `96` | `clock_show_weather` | `DevicePrefsField::CLOCK_SHOW_WEATHER` | `bool` | 1 = show compact live weather complication on eligible clock faces, else 0 |
-| `97` | `clock_show_alarm` | `DevicePrefsField::CLOCK_SHOW_ALARM` | `bool` | 1 = show next armed alarm complication on eligible clock faces, else 0 |
-| `98` | `nav_bar_overflow` | `DevicePrefsField::NAV_BAR_OVERFLOW` | `string` | Overflow behavior for bottom app mode bars with more tabs than dock_slot_count (Scrollable|More Menu) |
-| `99` | `screensaver_camera_layout` | `DevicePrefsField::SCREENSAVER_CAMERA_LAYOUT` | `string` | Camera View screensaver layout (Grid|Single) |
-| `100` | `screensaver_camera_clock` | `DevicePrefsField::SCREENSAVER_CAMERA_CLOCK` | `bool` | 1 = show subtle corner clock over Camera View screensaver, else 0 |
+| `18` | `bedtime_active` | `DevicePrefsField::BEDTIME_ACTIVE` | `bool` | 1 = Bedtime Mode currently active (ultra-dim wake brightness, 15s idle -> bedtime_display, suppressed wake greeting, and silenced non-critical notification chimes/screen wakes), else 0 |
+| `19` | `bedtime_display` | `DevicePrefsField::BEDTIME_DISPLAY` | `string` | Idle display behavior while Bedtime Mode is active (Screen Off|Ambient Clock) |
+| `20` | `bedtime_brightness` | `DevicePrefsField::BEDTIME_BRIGHTNESS` | `u16` | Bedtime Mode active wake brightness percentage (1..100%) |
+| `21` | `bedtime_schedule` | `DevicePrefsField::BEDTIME_SCHEDULE` | `bool` | 1 = automatically toggle Bedtime Mode on at bedtime_start_hour and off at bedtime_end_hour (manual/HA switch overrides hold until next boundary), else 0 |
+| `22` | `bedtime_start_hour` | `DevicePrefsField::BEDTIME_START_HOUR` | `u16` | Bedtime Mode schedule start hour in local 24h time (0..23) |
+| `23` | `bedtime_end_hour` | `DevicePrefsField::BEDTIME_END_HOUR` | `u16` | Bedtime Mode schedule end hour in local 24h time (0..23) |
+| `24` | `bedtime_mute_wake_word` | `DevicePrefsField::BEDTIME_MUTE_WAKE_WORD` | `bool` | 1 = suppress wake-word listening automatically while Bedtime Mode is active, else 0 |
+| `25` | `screensaver_mode` | `DevicePrefsField::SCREENSAVER_MODE` | `string` | Screensaver activation policy when idle (Docked Only|Always|Never) |
+| `26` | `screensaver_style` | `DevicePrefsField::SCREENSAVER_STYLE` | `string` | Ambient screensaver style (Clock Face|Photo Frame|Camera View|Aurora|Starfield|Digital Rain|Fireworks|Bioluminescent Reef|Orbital Orrery|Prism Silk|Rain on Glass) |
+| `27` | `screensaver_brightness` | `DevicePrefsField::SCREENSAVER_BRIGHTNESS` | `u16` | Dedicated screensaver brightness percentage (0 = match active brightness, 5..100 = override %) |
+| `28` | `screensaver_clock_face` | `DevicePrefsField::SCREENSAVER_CLOCK_FACE` | `string` | Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather) |
+| `29` | `screensaver_photo_clock` | `DevicePrefsField::SCREENSAVER_PHOTO_CLOCK` | `bool` | 1 = show subtle clock overlay on Photo Frame screensaver, else 0 |
+| `30` | `screensaver_camera_layout` | `DevicePrefsField::SCREENSAVER_CAMERA_LAYOUT` | `string` | Camera View screensaver layout (Grid|Single) |
+| `31` | `screensaver_camera_clock` | `DevicePrefsField::SCREENSAVER_CAMERA_CLOCK` | `bool` | 1 = show subtle corner clock over Camera View screensaver, else 0 |
+| `32` | `accent_color` | `DevicePrefsField::ACCENT_COLOR` | `string` | Theme accent color preset (Steel Blue|Pink|Blue|Green|Custom) |
+| `33` | `theme_color_hex` | `DevicePrefsField::THEME_COLOR_HEX` | `string` | Custom theme accent color (#RRGGBB) synchronized with device_custom_color |
+| `34` | `glass_style` | `DevicePrefsField::GLASS_STYLE` | `string` | Glass chrome surface style (Auto|Clear|Dark); Auto adapts contrast over bright backdrops |
+| `35` | `wallpaper_scrim` | `DevicePrefsField::WALLPAPER_SCRIM` | `string` | Backdrop contrast scrim strength over wallpapers (Light|Medium|Dark) |
+| `36` | `va_visual_profile` | `DevicePrefsField::VA_VISUAL_PROFILE` | `string` | Voice assistant visual overlay style (Nebula|Solaris|Reticle|Filament|Mirage|Ridge|Bloom|Rim Aura|Jazzy) |
+| `37` | `start_screen` | `DevicePrefsField::START_SCREEN` | `string` | Boot / single-app start screen (Home|Pinned|Time App|Calendar|Clock Face|Media|Home Hub|Area Controls|Remote|Weather|Cameras|Games|Tools) |
+| `38` | `return_to_home_timeout` | `DevicePrefsField::RETURN_TO_HOME_TIMEOUT` | `string` | Idle timeout before resetting navigation back to the Home Screen (15s|30s|1 min|2 min|5 min|10 min|Never) |
+| `39` | `nav_bar_overflow` | `DevicePrefsField::NAV_BAR_OVERFLOW` | `string` | Overflow behavior for bottom app mode bars with more tabs than dock_slot_count (Scrollable|More Menu) |
+| `40` | `home_screen_enabled` | `DevicePrefsField::HOME_SCREEN_ENABLED` | `bool` | 1 = enable the Home Screen and App Dock, 0 = single-app mode locked to start_screen |
+| `41` | `home_show_date` | `DevicePrefsField::HOME_SHOW_DATE` | `bool` | 1 = show date readout on Home screen, else 0 |
+| `42` | `home_show_time` | `DevicePrefsField::HOME_SHOW_TIME` | `bool` | 1 = show clock readout on Home screen, else 0 |
+| `43` | `home_show_weather` | `DevicePrefsField::HOME_SHOW_WEATHER` | `bool` | 1 = show current weather summary text on Home screen, else 0 |
+| `44` | `home_show_battery` | `DevicePrefsField::HOME_SHOW_BATTERY` | `bool` | 1 = show battery indicator on Home screen on battery-powered devices, else 0 |
+| `45` | `home_clock_tap_action` | `DevicePrefsField::HOME_CLOCK_TAP_ACTION` | `string` | Action when tapping the time readout on the Home Screen (Time App|Clock Face|None) |
+| `46` | `home_date_tap_action` | `DevicePrefsField::HOME_DATE_TAP_ACTION` | `string` | Action when tapping the date readout on the Home Screen (Day View|Overview|None) |
+| `47` | `home_weather_tap_action` | `DevicePrefsField::HOME_WEATHER_TAP_ACTION` | `string` | Action when tapping the weather summary on the Home Screen (Current Weather|5-Day Forecast|None) |
+| `48` | `home_sun` | `DevicePrefsField::HOME_SUN` | `bool` | 1 = show daytime solar disc on Home screen, else 0 |
+| `49` | `home_moon` | `DevicePrefsField::HOME_MOON` | `bool` | 1 = show nighttime lunar phase disc on Home screen, else 0 |
+| `50` | `wake_greeting` | `DevicePrefsField::WAKE_GREETING` | `bool` | 1 = show time-of-day wake greeting toast, else 0 |
+| `51` | `weather_background` | `DevicePrefsField::WEATHER_BACKGROUND` | `bool` | 1 = animate ambient weather particles on Home screen, else 0 |
+| `52` | `weather_app_background` | `DevicePrefsField::WEATHER_APP_BACKGROUND` | `bool` | 1 = show live animated weather sky background in the Sky & Weather app, else 0 |
+| `53` | `weather_sim_condition` | `DevicePrefsField::WEATHER_SIM_CONDITION` | `string` | Developer weather animation override (Live (Home Assistant) or simulated condition label) |
+| `54` | `clock_face` | `DevicePrefsField::CLOCK_FACE` | `string` | Clock face style (Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather) |
+| `55` | `time_format` | `DevicePrefsField::TIME_FORMAT` | `string` | Clock time format (12-Hour (AM/PM)|24-Hour) |
+| `56` | `show_clock_seconds` | `DevicePrefsField::SHOW_CLOCK_SECONDS` | `bool` | 1 = show seconds readout/hand on Clock Face, else 0 |
+| `57` | `clock_show_weather` | `DevicePrefsField::CLOCK_SHOW_WEATHER` | `bool` | 1 = show compact live weather complication on eligible clock faces, else 0 |
+| `58` | `clock_show_alarm` | `DevicePrefsField::CLOCK_SHOW_ALARM` | `bool` | 1 = show next armed alarm complication on eligible clock faces, else 0 |
+| `59` | `show_utc_clock` | `DevicePrefsField::SHOW_UTC_CLOCK` | `bool` | 1 = show a dedicated UTC World Clock card on the Time App Clock tab, else 0 |
+| `60` | `local_clock_label` | `DevicePrefsField::LOCAL_CLOCK_LABEL` | `string` | Optional user-defined label shown above local time on the Time App Clock tab (up to 32 chars) |
+| `61` | `world_clocks` | `DevicePrefsField::WORLD_CLOCKS` | `string` | Semicolon-delimited custom-labeled World Clock entries (up to 4, '<label>|<iana>;...') shown on the Time App Clock tab |
+| `62` | `alarms_summary` | `DevicePrefsField::ALARMS_SUMMARY` | `string` | Semicolon-delimited 0..6-slot device alarm schedule ('HH:MM|enabled|recurrence;...') |
+| `63` | `calendar_default_tab` | `DevicePrefsField::CALENDAR_DEFAULT_TAB` | `string` | Default tab opened by the Calendar app (Overview|Day|Week|Month) |
+| `64` | `calendar_lookahead_days` | `DevicePrefsField::CALENDAR_LOOKAHEAD_DAYS` | `u16` | Calendar Overview upcoming lookahead horizon in days (7|14|30|60) |
+| `65` | `calendar_week_start` | `DevicePrefsField::CALENDAR_WEEK_START` | `string` | First day of week in Calendar Week and Month views (Sunday|Monday) |
+| `66` | `music_default_tab` | `DevicePrefsField::MUSIC_DEFAULT_TAB` | `string` | Default view opened by the Music app (Now Playing|Library|Queue) |
+| `67` | `music_auto_open` | `DevicePrefsField::MUSIC_AUTO_OPEN` | `string` | Auto-open Music view when default speaker starts playing (Now Playing|Lyrics|Off) |
+| `68` | `album_art_style` | `DevicePrefsField::ALBUM_ART_STYLE` | `string` | Now Playing album art layout (Full Screen|Letterbox|Standard|None) |
+| `69` | `music_overlay_style` | `DevicePrefsField::MUSIC_OVERLAY_STYLE` | `string` | Now Playing controls overlay visibility (Art Only|Art + Metadata|Always Visible) |
+| `70` | `album_sort_order` | `DevicePrefsField::ALBUM_SORT_ORDER` | `string` | Album browser sort order (Alphabetical|Newest on Top|Oldest on Top) |
+| `71` | `artist_album_sort_order` | `DevicePrefsField::ARTIST_ALBUM_SORT_ORDER` | `string` | Artist discography sort order (Oldest on Top|Newest on Top|Alphabetical) |
+| `72` | `podcast_sort_order` | `DevicePrefsField::PODCAST_SORT_ORDER` | `string` | Podcast episode sort order (Newest on Top|Oldest on Top) |
+| `73` | `camera_default_view` | `DevicePrefsField::CAMERA_DEFAULT_VIEW` | `string` | Default view when opening the Cameras app (Grid|Single|Carousel|Pinned) |
+| `74` | `camera_carousel_interval` | `DevicePrefsField::CAMERA_CAROUSEL_INTERVAL` | `string` | Auto-cycle interval in Cameras Carousel view (10s|15s|30s|60s) |
+| `75` | `camera_framing` | `DevicePrefsField::CAMERA_FRAMING` | `string` | Camera video framing mode (Uncropped|Fill) |
+| `76` | `camera_stream_mode` | `DevicePrefsField::CAMERA_STREAM_MODE` | `string` | Camera live streaming quality and bandwidth mode (Auto|Low Bandwidth|Snapshots) |
+| `77` | `camera_doorbell_popup` | `DevicePrefsField::CAMERA_DOORBELL_POPUP` | `string` | Doorbell ring popup media mode on hardware-JPEG devices (Snapshot|Live Video) |
+| `78` | `camera_hud_timeout` | `DevicePrefsField::CAMERA_HUD_TIMEOUT` | `string` | Auto-hide timeout for the Single camera overlay HUD (3s|6s|10s|Always On) |
+| `79` | `wake_screen_on_assist` | `DevicePrefsField::WAKE_SCREEN_ON_ASSIST` | `bool` | 1 = wake display automatically when voice assistant triggers, else 0 |
+| `80` | `ww_sens_okay_nabu` | `DevicePrefsField::WW_SENS_OKAY_NABU` | `string` | Okay Nabu wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `81` | `ww_sens_hey_luna` | `DevicePrefsField::WW_SENS_HEY_LUNA` | `string` | Hey Luna wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `82` | `ww_sens_hey_jarvis` | `DevicePrefsField::WW_SENS_HEY_JARVIS` | `string` | Hey Jarvis wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `83` | `ww_sens_hey_mycroft` | `DevicePrefsField::WW_SENS_HEY_MYCROFT` | `string` | Hey Mycroft wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `84` | `ww_sens_alexa` | `DevicePrefsField::WW_SENS_ALEXA` | `string` | Alexa wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom) |
+| `85` | `ww_cutoff_okay_nabu` | `DevicePrefsField::WW_CUTOFF_OKAY_NABU` | `u16` | Custom quantized probability cutoff for Okay Nabu (77..254; 254 = 0.996 strictest; used when ww_sens_okay_nabu is Custom) |
+| `86` | `ww_cutoff_hey_luna` | `DevicePrefsField::WW_CUTOFF_HEY_LUNA` | `u16` | Custom quantized probability cutoff for Hey Luna (77..254; 254 = 0.996 strictest; used when ww_sens_hey_luna is Custom) |
+| `87` | `ww_cutoff_hey_jarvis` | `DevicePrefsField::WW_CUTOFF_HEY_JARVIS` | `u16` | Custom quantized probability cutoff for Hey Jarvis (77..254; 254 = 0.996 strictest; used when ww_sens_hey_jarvis is Custom) |
+| `88` | `ww_cutoff_hey_mycroft` | `DevicePrefsField::WW_CUTOFF_HEY_MYCROFT` | `u16` | Custom quantized probability cutoff for Hey Mycroft (77..254; 254 = 0.996 strictest; used when ww_sens_hey_mycroft is Custom) |
+| `89` | `ww_cutoff_alexa` | `DevicePrefsField::WW_CUTOFF_ALEXA` | `u16` | Custom quantized probability cutoff for Alexa (77..254; 254 = 0.996 strictest; used when ww_sens_alexa is Custom) |
+| `90` | `alert_volume` | `DevicePrefsField::ALERT_VOLUME` | `u16` | Timer, alarm, and notification chime volume percentage (20..100) |
+| `91` | `volume_step_size` | `DevicePrefsField::VOLUME_STEP_SIZE` | `u16` | Local built-in speaker volume increment step percentage (1..10); remote speakers use native volume_up/volume_down |
+| `92` | `game_sound_effects` | `DevicePrefsField::GAME_SOUND_EFFECTS` | `bool` | 1 = play arcade game sound effects, else 0 |
+| `93` | `do_not_disturb` | `DevicePrefsField::DO_NOT_DISTURB` | `bool` | 1 = Do Not Disturb active, else 0 |
+| `94` | `dnd_allow_critical` | `DevicePrefsField::DND_ALLOW_CRITICAL` | `bool` | 1 = allow critical-priority notifications to bypass Do Not Disturb, else 0 |
+| `95` | `notify_wake_policy` | `DevicePrefsField::NOTIFY_WAKE_POLICY` | `string` | Notification display wake policy (Always|Warning & Critical|Critical Only|Never) |
+| `96` | `settings_access_policy` | `DevicePrefsField::SETTINGS_ACCESS_POLICY` | `string` | On-device Settings access policy (Open|Require PIN|Studio Only) |
+| `97` | `ble_beacon_enabled` | `DevicePrefsField::BLE_BEACON_ENABLED` | `bool` | 1 = enable BLE iBeacon presence advertising (derived from native_ble_tracking), else 0 |
+| `98` | `ble_beacon_mode` | `DevicePrefsField::BLE_BEACON_MODE` | `string` | BLE beacon advertising duty policy (Handheld Only|Handheld + Screen Off|Always) |
+| `99` | `tools_items` | `DevicePrefsField::TOOLS_ITEMS` | `csv` | Comma-separated enabled and ordered Tools launcher items (stopwatch,level,flashlight,calculator,dice,coin_flip) |
+| `100` | `games_items` | `DevicePrefsField::GAMES_ITEMS` | `csv` | Comma-separated enabled and ordered Games launcher items (blocks,snake,drop_four,marbles,archery,bricks,chomp) |
 
 ### `shortcuts` (`ShortcutsField`, `9` total fields)
 
@@ -316,7 +316,7 @@ App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant ent
 | `calendar_create_event` | `calendar_entity`, `summary`, `start_date_time`, `end_date_time`, `all_day`, `start_date`, `end_date`, `location`, `rrule` | Create a timed, all-day, or recurring event on a writable Home Assistant calendar |
 | `calendar_delete_event` | `calendar_entity`, `uid`, `recurrence_id` | Delete an event or recurring instance from a writable Home Assistant calendar |
 | `intercom_broadcast` | `message` | Broadcast a voice announcement to configured broadcast speakers, chosen speakers, or occupied Areas |
-| `doorbell_intercom` | `action`, `camera_entity`, `camera_index`, `message`, `noise_reduction`, `resume_listen` | Doorbell talkback and requests (talk_message, quick_reply, listen_start, listen_stop, set_noise_reduction) |
+| `doorbell_intercom` | `action`, `camera_entity`, `camera_index`, `message`, `noise_reduction`, `resume_listen` | Doorbell talkback and live audio actions (listen_start, listen_stop, talk_message, quick_reply) |
 | `save_custom_color` | `boot_id`, `client_seq`, `hex_color` | Save a custom RGB accent color from the on-device color wheel |
 | `shortcut_action` | `entity_id`, `action`, `code` | Execute an allowlisted Home Assistant entity action from a configured App Dock or Pinned shortcut |
 | `set_device_prefs` | `boot_id`, `client_seq`, `base_seq`, `changes` | Persist on-device settings edits back to the Device subentry and increment prefs_seq |

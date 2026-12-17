@@ -81,12 +81,12 @@ namespace CalendarSubpage {
 namespace CalDrilldown {
   static constexpr int NONE          = 0;
   static constexpr int DETAIL        = 1;
-  static constexpr int ADD_STEP1     = 3;
-  static constexpr int ADD_STEP2     = 4;
-  static constexpr int PICK_TITLE    = 5;
-  static constexpr int PICK_LOCATION = 6;
-  static constexpr int PICK_CALENDAR = 7;
-  static constexpr int PICK_REPEAT   = 8;
+  static constexpr int ADD_STEP1     = 2;
+  static constexpr int ADD_STEP2     = 3;
+  static constexpr int PICK_TITLE    = 4;
+  static constexpr int PICK_LOCATION = 5;
+  static constexpr int PICK_CALENDAR = 6;
+  static constexpr int PICK_REPEAT   = 7;
 }  // namespace CalDrilldown
 
 
@@ -267,12 +267,12 @@ namespace HomeHubTab {
 
 namespace ToolsSubpage {
   static constexpr int LAUNCHER   = 0;
-  static constexpr int STOPWATCH  = 3;
-  static constexpr int DICE       = 4;
-  static constexpr int FLASHLIGHT = 5;
-  static constexpr int CALCULATOR = 6;
-  static constexpr int LEVEL      = 7;
-  static constexpr int COIN_FLIP  = 8;
+  static constexpr int STOPWATCH  = 1;
+  static constexpr int DICE       = 2;
+  static constexpr int FLASHLIGHT = 3;
+  static constexpr int CALCULATOR = 4;
+  static constexpr int LEVEL      = 5;
+  static constexpr int COIN_FLIP  = 6;
 }  // namespace ToolsSubpage
 
 inline constexpr int kMaxHomeHubTabs = 5;
@@ -495,11 +495,11 @@ inline uint32_t &proto_mismatch_warn_count() noexcept {
 inline void proto_check_field_count(const char *domain, std::string_view payload, size_t expected) {
   const size_t got = payload.empty() ? 0 : (1U + static_cast<size_t>(
       std::count(payload.begin(), payload.end(), kProtocolFieldSep)));
-  if (got != expected) {
+  if (got < expected) {
     const uint32_t count = ++proto_mismatch_warn_count();
 #if defined(USE_ESP32) && defined(ESP_LOGW)
     if (count <= 8U || (count % 64U) == 0U) {
-      ESP_LOGW("latter_proto", "Domain '%s' field count mismatch: got=%u expected=%u (total=%lu)",
+      ESP_LOGW("latter_proto", "Domain '%s' truncated payload: got=%u expected=%u (total=%lu)",
                domain != nullptr ? domain : "?",
                static_cast<unsigned>(got),
                static_cast<unsigned>(expected),
@@ -508,6 +508,15 @@ inline void proto_check_field_count(const char *domain, std::string_view payload
 #else
     (void)domain;
     (void)count;
+#endif
+  } else if (got > expected) {
+#if defined(USE_ESP32) && defined(ESP_LOGD)
+    ESP_LOGD("latter_proto", "Domain '%s' forward-extended payload: got=%u expected=%u (tail ignored)",
+             domain != nullptr ? domain : "?",
+             static_cast<unsigned>(got),
+             static_cast<unsigned>(expected));
+#else
+    (void)domain;
 #endif
   }
 }

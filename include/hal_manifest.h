@@ -16,7 +16,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026121301L
+#define LATTER_CORE_REV 2026121601L
 #endif
 
 namespace latter_core {
@@ -119,7 +119,7 @@ inline std::string build_hardware_manifest_json() {
                   static_cast<int>(LATTER_AUDIO_OUT_RATE), static_cast<int>(LATTER_AUDIO_OUT_CH),
                   static_cast<int>(LATTER_AUDIO_OUT_BITS), static_cast<int>(LATTER_AUDIO_IN_RATE));
   } else {
-    std::snprintf(audio_buf, sizeof(audio_buf), "0");
+    std::snprintf(audio_buf, sizeof(audio_buf), "null");
   }
   char beacon_buf[112];
 #if defined(USE_LATTER_BEACON)

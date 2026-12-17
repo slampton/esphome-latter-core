@@ -190,10 +190,13 @@ script:
               wifi_up, rs.nav.ota_in_progress, api_connected,
               link.last_wifi_connect_ms, link.last_ha_connect_ms, link.last_ha_disconnect_ms, now_p);
           const bool ota_hs_wake = latter_core::ota_handshake_wake().active(now_p);
+          const uint32_t ble_settle_stagger_ms =
+              (!LATTER_CHIP_P4) ? latter_core::kBleColdBootStaggerMs : 0U;
           const bool ble_link_yield = ota_hs_wake || latter_core::beacon_yield_for_ha_sync(
               wifi_up, api_connected, link.ha_connected,
               link.last_wifi_connect_ms, link.last_ha_disconnect_ms,
-              hs.in_flight, hs.started_ms, hs.last_sent_ms, now_p, hs.post_hello_settled);
+              hs.in_flight, hs.started_ms, hs.last_sent_ms, now_p,
+              hs.post_hello_settled, hs.post_hello_settled_ms, ble_settle_stagger_ms);
           // Weak Wi-Fi: sustained fringe RSSI destabilizes both automatic light sleep and WIFI_PS_MIN_MODEM
           // (hal_link_report.h, kWeakLinkEnterDbm), so weak_link holds stay_awake + high_tput_needed and
           // disables BLE on S3 VHCI so ESP-IDF SW Coex actually releases WIFI_PS_MIN_MODEM.
@@ -272,14 +275,15 @@ script:
                   : (latter_core::imu_wom_qualifying(now_p) ? Mode::AccelOnly : Mode::WakeOnMotion));
             } else {
               const bool need_gyro = (rs.nav.gui_page == 3 && rs.nav.active_game >= 1 && rs.nav.active_game <= 4) ||
-                                     (rs.nav.gui_page == 8 && rs.nav.tools_subpage == 7);
+                                     (rs.nav.gui_page == 8 && rs.nav.tools_subpage == latter_core::ToolsSubpage::LEVEL);
               const bool need_accel = pw_allowed ||
                                       (rs.nav.gui_page == 1 && rs.nav.home_subpage == 0) ||
                                       (rs.nav.gui_page == 5) ||
                                       latter_core::is_camera_view_active(rs) ||
                                       (rs.nav.gui_page == 8 &&
-                                       (rs.nav.tools_subpage == 4 || rs.nav.tools_subpage == 7 ||
-                                        rs.nav.tools_subpage == 8));
+                                       (rs.nav.tools_subpage == latter_core::ToolsSubpage::DICE ||
+                                        rs.nav.tools_subpage == latter_core::ToolsSubpage::LEVEL ||
+                                        rs.nav.tools_subpage == latter_core::ToolsSubpage::COIN_FLIP));
               rs.hw_set_imu_power_mode(need_gyro ? Mode::AccelAndGyro : (need_accel ? Mode::AccelOnly : Mode::Off));
             }
           }
@@ -328,7 +332,7 @@ script:
                      rs.nav.active_game > 0 ||
                      (rs.stopwatch.running &&
                       ((rs.nav.gui_page == 10 && rs.nav.time_subpage == 3) ||
-                       (rs.nav.gui_page == 8 && rs.nav.tools_subpage == 3))) ||
+                       (rs.nav.gui_page == 8 && rs.nav.tools_subpage == latter_core::ToolsSubpage::STOPWATCH))) ||
                      latter_ui::any_dock_anim_active(rs.nav.gui_page, rs.nav.home_subpage) ||
                      latter_ui::any_page_horiz_bounce_active(rs.nav.gui_page, rs.nav.home_subpage, millis()) ||
                      rs.nav.menu_scroll_active) {

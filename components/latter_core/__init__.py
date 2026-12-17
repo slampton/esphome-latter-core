@@ -735,9 +735,7 @@ async def to_code(config: dict[str, Any]) -> None:
 
         # Boards with a PWM backlight pin use ESP-IDF LEDC directly in hal_panel_power.h;
         # re-include esp_driver_ledc explicitly since ESPHome excludes it by default.
-        if CONF_PIN in config[CONF_BACKLIGHT] and hasattr(
-            esp32, "include_builtin_idf_component"
-        ):
+        if CONF_PIN in config[CONF_BACKLIGHT]:
             esp32.include_builtin_idf_component("esp_driver_ledc")
 
         # Flash-write counters for System: Link Report (pm_telemetry_stall.cpp).

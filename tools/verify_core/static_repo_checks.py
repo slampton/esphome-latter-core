@@ -21,7 +21,7 @@ from .common import (
 
 NOISE_KEY_BYTES: Final[int] = 32
 AGENTS_MD_MAX_BYTES: Final[int] = 12000
-MIN_CORE_REV: Final[int] = 2026121102
+MIN_CORE_REV: Final[int] = 2026121601
 MAX_MAC_SUFFIX_BASE_NAME_LEN: Final[int] = 24
 REQUIRED_PRODUCT_OPTIONS: Final[tuple[str, ...]] = (
     "Minimal Digital",
@@ -290,9 +290,10 @@ def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
     elif min(core_revs) < MIN_CORE_REV:
         failures.append(f"[CORE REV LOCKSTEP] LATTER_CORE_REV ({core_revs[0]}) must be >= {MIN_CORE_REV}")
 
-    bridge_h = ROOT / "include" / "esphome_bridge.h"
-    if not bridge_h.is_file() or "VERSION_CODE(2026, 12, 1)" not in bridge_h.read_text(encoding="utf-8"):
-        failures.append("[ESPHOME PIN LOCKSTEP] include/esphome_bridge.h must static_assert VERSION_CODE(2026, 12, 1)")
+    for bridge_rel in ("include/esphome_bridge.h", "components/latter_core/esphome_bridge.cpp"):
+        bridge_p = ROOT / bridge_rel
+        if not bridge_p.is_file() or "VERSION_CODE(2026, 12, 1)" not in bridge_p.read_text(encoding="utf-8"):
+            failures.append(f"[ESPHOME PIN LOCKSTEP] {bridge_rel} must static_assert VERSION_CODE(2026, 12, 1)")
 
     sys_core_txt = (ROOT / "modules" / "system_core.yaml").read_text(encoding="utf-8")
     if not re.search(r'(?m)^\s*latter_ref:\s*"main"\s*$', sys_core_txt):

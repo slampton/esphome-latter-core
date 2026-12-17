@@ -6,7 +6,7 @@ namespace {
 
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
-  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 2U);
+  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
   LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 94U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 101U);
   LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 45U);
@@ -94,7 +94,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               ? "\"shape\":\"circle\""
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121301") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121601") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
@@ -269,7 +269,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(!latter_core::should_return_to_home_on_idle(rs, p, false));
   rs.stopwatch.running = false;
   rs.nav.gui_page = 8;
-  rs.nav.tools_subpage = 5;
+  rs.nav.tools_subpage = latter_core::ToolsSubpage::FLASHLIGHT;
   LATTER_CHECK(!latter_core::should_return_to_home_on_idle(rs, p, false));
   // Remote Control app stays active and never auto-returns to Home (D-079)
   rs.nav.gui_page = latter_core::PageId::REMOTE;
@@ -390,26 +390,26 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   using namespace latter_core;
   reset_runtime_state();
 
-  static_assert(kPersistedPrefsVersion == 2U, "PersistedDevicePrefs D-114 NVS version == 2 (dynamic 0..6 alarms)");
-  static_assert(static_cast<size_t>(DevicePrefsField::TOOLS_ITEMS) == 52U);
-  static_assert(static_cast<size_t>(DevicePrefsField::GAMES_ITEMS) == 53U);
-  static_assert(static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB) == 70U);
-  static_assert(static_cast<size_t>(DevicePrefsField::MUSIC_AUTO_OPEN) == 71U);
-  static_assert(static_cast<size_t>(DevicePrefsField::GLASS_STYLE) == 72U);
-  static_assert(static_cast<size_t>(DevicePrefsField::HOME_SHOW_BATTERY) == 77U);
-  static_assert(static_cast<size_t>(DevicePrefsField::SETTINGS_ACCESS_POLICY) == 78U);
-  static_assert(static_cast<size_t>(DevicePrefsField::SHOW_CLOCK_SECONDS) == 87U);
-  static_assert(static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID) == 88U);
-  static_assert(static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ) == 89U);
-  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_OKAY_NABU) == 90U);
-  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_LUNA) == 91U);
-  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_JARVIS) == 92U);
-  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_MYCROFT) == 93U);
-  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_ALEXA) == 94U);
-  static_assert(static_cast<size_t>(DevicePrefsField::SCREENSAVER_CLOCK_FACE) == 95U);
-  static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_WEATHER) == 96U);
-  static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_ALARM) == 97U);
-  static_assert(static_cast<size_t>(DevicePrefsField::NAV_BAR_OVERFLOW) == 98U);
+  static_assert(kPersistedPrefsVersion == 1U, "PersistedDevicePrefs v0.9.0 NVS baseline == 1");
+  static_assert(static_cast<size_t>(DevicePrefsField::TOOLS_ITEMS) == 99U);
+  static_assert(static_cast<size_t>(DevicePrefsField::GAMES_ITEMS) == 100U);
+  static_assert(static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB) == 93U);
+  static_assert(static_cast<size_t>(DevicePrefsField::MUSIC_AUTO_OPEN) == 67U);
+  static_assert(static_cast<size_t>(DevicePrefsField::GLASS_STYLE) == 34U);
+  static_assert(static_cast<size_t>(DevicePrefsField::HOME_SHOW_BATTERY) == 44U);
+  static_assert(static_cast<size_t>(DevicePrefsField::SETTINGS_ACCESS_POLICY) == 96U);
+  static_assert(static_cast<size_t>(DevicePrefsField::SHOW_CLOCK_SECONDS) == 56U);
+  static_assert(static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID) == 4U);
+  static_assert(static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ) == 5U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_OKAY_NABU) == 85U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_LUNA) == 86U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_JARVIS) == 87U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_HEY_MYCROFT) == 88U);
+  static_assert(static_cast<size_t>(DevicePrefsField::WW_CUTOFF_ALEXA) == 89U);
+  static_assert(static_cast<size_t>(DevicePrefsField::SCREENSAVER_CLOCK_FACE) == 28U);
+  static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_WEATHER) == 57U);
+  static_assert(static_cast<size_t>(DevicePrefsField::CLOCK_SHOW_ALARM) == 58U);
+  static_assert(static_cast<size_t>(DevicePrefsField::NAV_BAR_OVERFLOW) == 39U);
   static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 101U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 46U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 47U);
@@ -1387,7 +1387,7 @@ void test_wave2_overhaul_contracts() {
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 71U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 81U);
   static_assert(static_cast<uint8_t>(PrefKey::THEME_COLOR_HEX) == 82U);
-  static_assert(kHibernateSnapshotVersion == 4U);
+  static_assert(kHibernateSnapshotVersion == 1U);
 
   // 2. device_hello clean-boot byte ceiling (zero unchanged defaults dumped; compact RPC payload)
   {
@@ -1461,7 +1461,7 @@ void test_wave2_overhaul_contracts() {
     PersistedDevicePrefs bad_ver = src;
     bad_ver.version = kPersistedPrefsVersion + 1U;
     LATTER_CHECK(!load_persisted_prefs_from_buffer(&bad_ver, sizeof(bad_ver), dst));
-    bad_ver.version = 1U;  // v1 -> v2 rejects cleanly without mutating dst
+    bad_ver.version = 0U;  // mismatched version rejects cleanly without mutating dst
     dst.prefs_seq = 999U;
     LATTER_CHECK(!load_persisted_prefs_from_buffer(&bad_ver, sizeof(bad_ver), dst));
     LATTER_CHECK(dst.prefs_seq == 999U);
@@ -1492,13 +1492,13 @@ void test_wave2_overhaul_contracts() {
     LATTER_CHECK(!device_prefs_state().nvs_save_pending);
     LATTER_CHECK(!flush_persisted_prefs_if_dirty());
 
-    // HibernateSnapshot v1..v3 rejection & magic validation (Zero-Legacy D-019)
-    for (uint16_t old_v : {uint16_t{1U}, uint16_t{2U}, uint16_t{3U}}) {
+    // HibernateSnapshot version mismatch rejection & magic validation (Zero-Legacy D-019)
+    for (uint16_t bad_v : {uint16_t{0U}, uint16_t{2U}, uint16_t{3U}, uint16_t{4U}}) {
       reset_hibernate_snapshot_for_test();
       auto &hstore = host_hibernate_snapshot_store();
       hstore.has_saved = true;
       hstore.blob.magic = kHibernateSnapshotMagic;
-      hstore.blob.version = old_v;
+      hstore.blob.version = bad_v;
       LATTER_CHECK(!load_hibernate_snapshot_if_cold());
     }
     reset_hibernate_snapshot_for_test();

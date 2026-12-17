@@ -681,7 +681,6 @@ void TouchGestureEngine::navigate_home(uint32_t now_ms) {
 
 bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx, int ty, uint32_t now_ms) {
   auto &rs = runtime_state();
-  auto &prefs = persisted_prefs();
   auto &rt = eng.rt_;
   auto &gest = touch_gesture();
 
@@ -690,7 +689,7 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     gest.active = false;
     const HitRegion *t_hit = frame_hits().hit_test(tx, ty, kHitTap);
     if (rs.alarms.find_my_active) {
-      rs.alarms.find_my_active = false;
+      (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
       last_screen_wake_ms() = now_ms;
       rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
       rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
@@ -700,11 +699,8 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     }
     if (rs.alarms.ringing) {
       if (t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_SNOOZE_BTN) {
-        const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
-        snoozed_alarm_slot() =
-            (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= a_cnt) ? rs.alarms.ringing_idx : 1;
-        rs.alarms.snooze_until = (rt.time_epoch > 0) ? (rt.time_epoch + 300U) : ((now_ms / 1000U) + 300U);
-        rs.alarms.ringing = false;
+        (void)latter_core::timer_alarm_controller().snooze_active_alarm(
+            rt.time_epoch > 0, rt.time_epoch, now_ms);
         latter_core::check_and_emit_timer_alarm_state(now_ms);
         last_screen_wake_ms() = now_ms;
         rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
@@ -713,18 +709,7 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
         return true;
       }
       if (t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN) {
-        const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
-        if (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= a_cnt) {
-          auto &ap = prefs.alarms[rs.alarms.ringing_idx - 1];
-          if (ap.recurrence == 3) {
-            ap.enabled = false;
-            latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
-          }
-        }
-        rs.alarms.ringing = false;
-        rs.alarms.snooze_until = 0;
-        snoozed_alarm_slot() = 0;
-        latter_core::check_and_emit_timer_alarm_state(now_ms);
+        (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
         last_screen_wake_ms() = now_ms;
         rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
         rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
@@ -734,10 +719,7 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
       return true;
     }
     if (rs.timers.ringing && t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN) {
-      rs.timers.ringing = false;
-      rs.timers.va_timer_name.clear();
-      sync_multi_timer_state();
-      latter_core::check_and_emit_timer_alarm_state(now_ms);
+      (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
       last_screen_wake_ms() = now_ms;
       rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
       rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);

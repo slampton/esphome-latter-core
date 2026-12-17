@@ -1,5 +1,5 @@
 # ==============================================================================
-# Pocket Assistant (v3.0 Modular Architecture)
+# Pocket Assistant — Latter Modular Firmware
 # Target: Waveshare ESP32-S3-Touch-AMOLED-1.75C (466x466 Circular AMOLED)
 # Framework: ESPHome 2026.12.1+ (ESP-IDF 6.1+)
 # Repository: https://github.com/slampton/esphome-latter-core

@@ -484,6 +484,29 @@ bool IntercomSessionController::finish_ptt_stt(std::string_view stt_text, uint32
   return true;
 }
 
+void IntercomSessionController::sync_from_area_context(std::string_view talk_state) noexcept {
+  const bool remote_listening = (talk_state == "listening");
+  if (phase_ == IntercomPhase::TwoWayPttTx) {
+    last_remote_talk_listening_ = remote_listening;
+    return;
+  }
+  if (remote_listening) {
+    last_remote_talk_listening_ = true;
+    cam_listen_active() = true;
+    if (phase_ == IntercomPhase::Idle) {
+      phase_ = IntercomPhase::LiveListenOnly;
+    }
+    return;
+  }
+  if (last_remote_talk_listening_ || phase_ == IntercomPhase::Idle) {
+    last_remote_talk_listening_ = false;
+    cam_listen_active() = false;
+    if (phase_ == IntercomPhase::LiveListenOnly) {
+      phase_ = IntercomPhase::Idle;
+    }
+  }
+}
+
 IntercomSessionController &intercom_session() noexcept {
   static IntercomSessionController ctrl{};
   return ctrl;
@@ -951,7 +974,9 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
   const bool sfx_or_sound = hw.sound_player_playing || hw.snd_mix_running || chime_active;
   const bool va_capturing =
       !alert_ringing &&
-      (force_capture || ((rs.voice.active || hw.va_running || any_dictation || cam_ptt) && !tts_or_ann));
+      (force_capture ||
+       ((rs.voice.active || (hw.va_running && !rs.voice.wake_word_verifying) || any_dictation || cam_ptt) &&
+        !tts_or_ann));
   const bool speaker_needed =
       alert_ringing || sfx_or_sound || tts_or_ann || hw.mp_playing || hw.media_mix_running ||
       cam_listen || (rs.nav.active_game > 0) || force_speaker;

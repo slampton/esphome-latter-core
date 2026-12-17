@@ -122,7 +122,7 @@ namespace WidgetId {
   static constexpr uint16_t HOME_ACT_ROW_1     = 532;  // param = rendered act_items slot index
   static constexpr uint16_t HOME_ACT_ACTION_1  = 533;  // param = rendered act_items slot index
   static constexpr uint16_t HOME_ACT_EXPAND    = 534;  // opens Active Items overlay (home_subpage = 2)
-  static constexpr uint16_t HOME_ACT_OVERLAY_ACTION_BASE = 540;  // 540..544 (right quick-action pill in subpage 2)
+  static constexpr uint16_t HOME_ACT_OVERLAY_ACTION_BASE = 540;  // 540..547 (right quick-action pill in subpage 2)
 
   // Area Control & Home Hub (Page 6 / Page 9)
   static constexpr uint16_t AREA_PICKER_PILL    = 600;
@@ -232,7 +232,7 @@ namespace WidgetId {
   static constexpr uint16_t MUSIC_LYRIC_SYNC_BTN       = 979;
   static constexpr uint16_t MUSIC_LYRIC_LINE_BASE      = 1110; // 1110..1125 (16 slots; param = lyric line index)
 
-  // Dedicated 3-Tab Cameras App (Page 13)
+  // Dedicated 4-Tab Cameras App (Page 13)
   static constexpr uint16_t CAM_GRID_TILE_BASE         = 990;  // 990..993 (param = global camera idx)
   static constexpr uint16_t CAM_GRID_PREV_BTN          = 994;
   static constexpr uint16_t CAM_GRID_NEXT_BTN          = 995;

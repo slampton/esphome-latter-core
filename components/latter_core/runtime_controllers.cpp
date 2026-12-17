@@ -407,7 +407,7 @@ void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, Pro
       latter_site_id() = st.site_id;
     }
     latter_ble_proxy() = st.ble_closest_proxy;
-    cam_listen_active() = (st.doorbell_talk_state == "listening");
+    intercom_session().sync_from_area_context(st.doorbell_talk_state);
 
     if (trigger_alert_banner(st.alert_title, st.alert_message, st.alert_priority, st.alert_duration,
                              st.alert_camera_url, st.alert_id, ctx.now_ms, true, r.alert,
@@ -1130,6 +1130,7 @@ VaTimerEffects TimerAlarmController::on_va_timer_cancelled(const std::string &id
   const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
   for (int i = 0; i < t_cnt; i++) {
     if ((!id.empty() && slots[i].id == id) || (!name.empty() && slots[i].name == name)) {
+      slots[i].id.clear();
       slots[i].running = false;
       slots[i].paused = false;
       slots[i].remaining_sec = slots[i].duration_sec;
@@ -1159,6 +1160,7 @@ VaTimerEffects TimerAlarmController::on_va_timer_finished(const std::string &id,
   for (int i = 0; i < t_cnt; i++) {
     if ((!id.empty() && slots[i].id == id) || (!name.empty() && slots[i].name == name)) {
       if (fired_name.empty()) fired_name = slots[i].name;
+      slots[i].id.clear();
       slots[i].running = false;
       slots[i].paused = false;
       slots[i].remaining_sec = slots[i].duration_sec;  // Keep duration & name saved as a reusable preset!
@@ -1182,7 +1184,9 @@ bool TimerAlarmController::snooze_active_alarm(bool time_valid, uint32_t now_epo
                                                uint32_t now_ms) noexcept {
   auto &rs = runtime_state();
   if (!rs.alarms.ringing) return false;
-  rs.alarms.snoozed_alarm_slot = rs.alarms.ringing_idx;
+  const int a_cnt = std::min<int>(persisted_prefs().alarm_count, kMaxAlarms);
+  rs.alarms.snoozed_alarm_slot =
+      (rs.alarms.ringing_idx >= 1 && rs.alarms.ringing_idx <= a_cnt) ? rs.alarms.ringing_idx : 1;
   rs.alarms.snooze_until = (time_valid ? now_epoch : (now_ms / 1000U)) + kSnoozeSeconds;
   rs.alarms.ringing = false;
   if (!rs.timers.ringing) ringing_started_ms_ = 0U;

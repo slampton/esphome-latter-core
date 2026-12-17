@@ -433,9 +433,11 @@ class IntercomSessionController {
   bool begin_ptt(uint32_t now_ms, bool api_connected);
   // Returns true if stt_text was non-empty and talk_message was emitted; false if resumed listen.
   bool finish_ptt_stt(std::string_view stt_text, uint32_t now_ms);
+  void sync_from_area_context(std::string_view talk_state) noexcept;
 
  private:
   IntercomPhase phase_{IntercomPhase::Idle};
+  bool last_remote_talk_listening_{false};
   HostStopHwFn host_stop_hw_{nullptr};
 };
 
@@ -535,7 +537,7 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
                                            int hint_flags = kHwHintNone) noexcept;
 
 // Quantized micro_wake_word probability_cutoff bounds (uint8_t):
-// - 77 (0.302) floor prepares for future two-stage server verification proposers.
+// - 77 (0.302) floor supports two-stage server-verified wake_word_audio proposers.
 // - 254 (0.996) hard ceiling because ESPHome checks `sum > probability_cutoff_ * 5`
 //   (255 makes `sum > 1275` unreachable and disables detection).
 inline constexpr uint8_t kMinWakeWordCutoff = 77U;

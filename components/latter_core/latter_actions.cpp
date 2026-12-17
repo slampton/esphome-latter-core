@@ -840,6 +840,7 @@ DeviceCommandEffects handle_device_cmd_cancel_timer_impl(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto *slots = timer_slots();
   for (int i = 0; i < kMaxTimers; ++i) {
+    slots[i].id.clear();
     slots[i].running = false;
     slots[i].paused = false;
     slots[i].remaining_sec = slots[i].duration_sec;

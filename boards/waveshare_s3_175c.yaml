@@ -29,6 +29,8 @@ substitutions:
   sendspin_buffer_size: "262144"
   # micro_wake_word arena + weights in internal RAM (~70% faster inference); boards with internal-RAM headroom only
   mww_internal_ram: "false"
+  # Move micro_wake_word 3 KB task stack to PSRAM on S3 to reclaim contiguous internal RAM (mww suspends on OTA).
+  mww_task_stack_in_psram: "true"
   # Reply and announcement read-ahead (PSRAM): most of a spoken reply, so a stall mid-reply is not heard.
   announcement_buffer_size: "131072"
   # Full-duplex I2S at 48 kHz: ES8311, ES7210 and the speaker share one bus clock at audio_out_rate;
@@ -104,6 +106,14 @@ latter_core:
 esp32:
   flash_size: 32MB  # esptool flash_id on hardware (2026-11-09): GigaDevice c8/4019 (GD25Q256), 32 MB; the schematic's 16 MB part is not what ships
   framework:
+    sdkconfig_options:
+      # Pocket S3 aggressive internal-DMA bench test (+12.8 KB idle internal DMA SRAM):
+      # Switch Wi-Fi TX from static internal DMA pool to dynamic buffers (verify Sendspin + video + [PROF:MEM]).
+      CONFIG_ESP_WIFI_STATIC_TX_BUFFER: "n"
+      CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER: "y"
+      CONFIG_ESP_WIFI_TX_BUFFER_TYPE: "1"
+      CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM: "32"
+      CONFIG_ESP_WIFI_TX_BA_WIN: "8"
     advanced:
       enable_idf_experimental_features: true  # Required by ESP-IDF for 32-bit flash addressing on 32 MB OTA builds
       flash_chip: gd
@@ -185,6 +195,7 @@ display:
     spi_id: display_qspi
     bus_mode: quad
     data_rate: 80MHz
+    psram_dma: true  # Bench test on Pocket: direct PSRAM QSPI DMA (reclaims 4 KB internal bounce alloc; check for underflows at 80 MHz)
     reset_pin: GPIO1
     cs_pin: GPIO12
     dimensions:

@@ -13,7 +13,7 @@ namespace latter_core {
 // Versioned Persisted Device Preferences (Variable-length ESP-IDF NVS POD Blob)
 // ==============================================================================
 static constexpr uint32_t kPersistedPrefsMagic = 0x4C505246U;  // "LPRF"
-static constexpr uint16_t kPersistedPrefsVersion = 2U;
+static constexpr uint16_t kPersistedPrefsVersion = 1U;
 static constexpr uint8_t kMaxAlarms = 6U;
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
@@ -234,128 +234,147 @@ struct PersistedAlarmPref {
 };
 
 struct PersistedDevicePrefs {
+  // Header & Protocol v1 sync tracking
   uint32_t magic = kPersistedPrefsMagic;
   uint16_t version = kPersistedPrefsVersion;
   bool is_24h_format = (kPrefDefaultTimeFormatIdx == 1U);
   bool defaults_seeded = false;
-
-  // Tier 2 + Tier 3 Device Preferences (defaults wired directly to generated protocol/latter_v1.json specs)
-  uint8_t wake_word_mode = kPrefDefaultWakeWordModeIdx;
-  uint8_t tap_to_wake = kPrefDefaultTapToWakeIdx;
-  uint8_t pickup_to_wake = kPrefDefaultPickupToWakeIdx;
-  uint8_t battery_screen_timeout = kPrefDefaultBatteryScreenTimeoutIdx;
-  uint8_t docked_idle_timeout = kPrefDefaultDockedIdleTimeoutIdx;
-  uint8_t battery_hibernate_timeout = kPrefDefaultBatteryHibernateTimeoutIdx;
-  uint8_t screensaver_mode = kPrefDefaultScreensaverModeIdx;
-  uint8_t screensaver_style = kPrefDefaultScreensaverStyleIdx;
-  bool screensaver_photo_clock = kPrefDefaultScreensaverPhotoClock;
-  uint8_t auto_brightness_mode = kPrefDefaultAutoBrightnessModeIdx;
-  uint8_t manual_brightness = static_cast<uint8_t>(kPrefDefaultManualBrightness);
-  uint8_t day_brightness = static_cast<uint8_t>(kPrefDefaultDayBrightness);
-  uint8_t night_brightness = static_cast<uint8_t>(kPrefDefaultNightBrightness);
-  uint8_t day_start_hour = static_cast<uint8_t>(kPrefDefaultDayStartHour);
-  uint8_t night_start_hour = static_cast<uint8_t>(kPrefDefaultNightStartHour);
-  uint8_t accent_color = kPrefDefaultAccentColorIdx;
-  uint8_t va_visual_profile = kPrefDefaultVaVisualProfileIdx;
-  uint8_t start_screen = kPrefDefaultStartScreenIdx;
-  uint8_t clock_face = kPrefDefaultClockFaceIdx;
-  uint8_t time_format = kPrefDefaultTimeFormatIdx;
-  uint8_t home_clock_tap_action = kPrefDefaultHomeClockTapActionIdx;
-  uint8_t home_date_tap_action = kPrefDefaultHomeDateTapActionIdx;
-  uint8_t calendar_lookahead_days = static_cast<uint8_t>(kPrefDefaultCalendarLookaheadDays);
-  uint8_t calendar_week_start = kPrefDefaultCalendarWeekStartIdx;
-  bool show_utc_clock = kPrefDefaultShowUtcClock;
-  char local_clock_label[33]{};            // Optional user-defined label shown above local time (<= 32 bytes)
-  char world_clocks_spec[260]{};           // Up to 4 semicolon-delimited '<label>|<iana>' World Clock entries
-  bool weather_background = kPrefDefaultWeatherBackground;
-  bool weather_app_background = kPrefDefaultWeatherAppBackground;
-  bool home_sun = kPrefDefaultHomeSun;
-  bool home_moon = kPrefDefaultHomeMoon;
-  bool wake_greeting = kPrefDefaultWakeGreeting;
-  uint8_t album_art_style = kPrefDefaultAlbumArtStyleIdx;
-  uint8_t music_overlay_style = kPrefDefaultMusicOverlayStyleIdx;
-  uint8_t album_sort_order = kPrefDefaultAlbumSortOrderIdx;
-  uint8_t artist_album_sort_order = kPrefDefaultArtistAlbumSortOrderIdx;
-  uint8_t podcast_sort_order = kPrefDefaultPodcastSortOrderIdx;
-  uint8_t ww_sens_okay_nabu = kPrefDefaultWwSensOkayNabuIdx;
-  uint8_t ww_sens_hey_luna = kPrefDefaultWwSensHeyLunaIdx;
-  uint8_t ww_sens_hey_jarvis = kPrefDefaultWwSensHeyJarvisIdx;
-  uint8_t ww_sens_hey_mycroft = kPrefDefaultWwSensHeyMycroftIdx;
-  uint8_t ww_sens_alexa = kPrefDefaultWwSensAlexaIdx;
-  bool wake_screen_on_assist = kPrefDefaultWakeScreenOnAssist;
-  uint8_t alert_volume = static_cast<uint8_t>(kPrefDefaultAlertVolume);
-  uint8_t volume_step_size = static_cast<uint8_t>(kPrefDefaultVolumeStepSize);
-  uint8_t speaker_volume_pct = 60;         // 0..100 (%) local speaker boot restore level (0 = muted)
-  bool game_sound_effects = kPrefDefaultGameSoundEffects;
-  bool ble_beacon_enabled = false;         // Off until Latter enables native_ble_tracking
-  uint8_t ble_beacon_mode = kPrefDefaultBleBeaconModeIdx;
-  bool home_screen_enabled = kPrefDefaultHomeScreenEnabled;
-  uint8_t return_to_home_timeout = kPrefDefaultReturnToHomeTimeoutIdx;
-
-  // Two-way Latter Protocol v1 sync tracking
   uint32_t prefs_seq = 0;
   PrefMask dirty_mask{};
-
   uint32_t custom_theme_rgb = 0x3898FFU;
+
+  // Game high scores (all 7 games contiguous)
   int32_t high_score_marbles = 0;
   int32_t high_score_archery = 0;
   int32_t high_score_bricks = 0;
   int32_t high_score_chomp = 0;
   int32_t high_score_blocks = 0;
   int32_t high_score_snake = 0;
+  int32_t high_score_drop_four = 0;
+
+  // Scheduled alarms (0..6 dynamic slots)
   PersistedAlarmPref alarms[kMaxAlarms] = {
       {7, 0, false, 1},
       {8, 30, false, 2},
-      {9, 0, false, 2},
+      {8, 0, false, 0},
       {8, 0, false, 0},
       {8, 0, false, 0},
       {8, 0, false, 0},
   };
   uint8_t alarm_count = 2U;
-  char tools_items[80]{};
-  char games_items[64]{};
+
+  // Power, wake, display brightness & bedtime
+  uint8_t wake_word_mode = kPrefDefaultWakeWordModeIdx;
+  uint8_t tap_to_wake = kPrefDefaultTapToWakeIdx;
+  uint8_t pickup_to_wake = kPrefDefaultPickupToWakeIdx;
+  uint8_t battery_screen_timeout = kPrefDefaultBatteryScreenTimeoutIdx;
+  uint8_t docked_idle_timeout = kPrefDefaultDockedIdleTimeoutIdx;
+  uint8_t battery_hibernate_timeout = kPrefDefaultBatteryHibernateTimeoutIdx;
+  uint8_t auto_brightness_mode = kPrefDefaultAutoBrightnessModeIdx;
+  uint8_t manual_brightness = static_cast<uint8_t>(kPrefDefaultManualBrightness);
+  uint8_t day_brightness = static_cast<uint8_t>(kPrefDefaultDayBrightness);
+  uint8_t night_brightness = static_cast<uint8_t>(kPrefDefaultNightBrightness);
+  uint8_t day_start_hour = static_cast<uint8_t>(kPrefDefaultDayStartHour);
+  uint8_t night_start_hour = static_cast<uint8_t>(kPrefDefaultNightStartHour);
   bool bedtime_active = kPrefDefaultBedtimeActive;
   uint8_t bedtime_display = kPrefDefaultBedtimeDisplayIdx;
   uint8_t bedtime_brightness = static_cast<uint8_t>(kPrefDefaultBedtimeBrightness);
   bool bedtime_schedule = kPrefDefaultBedtimeSchedule;
   uint8_t bedtime_start_hour = static_cast<uint8_t>(kPrefDefaultBedtimeStartHour);
   uint8_t bedtime_end_hour = static_cast<uint8_t>(kPrefDefaultBedtimeEndHour);
+  bool bedtime_mute_wake_word = kPrefDefaultBedtimeMuteWakeWord;
+
+  // Screensaver
+  uint8_t screensaver_mode = kPrefDefaultScreensaverModeIdx;
+  uint8_t screensaver_style = kPrefDefaultScreensaverStyleIdx;
+  uint8_t screensaver_brightness = static_cast<uint8_t>(kPrefDefaultScreensaverBrightness);
+  uint8_t screensaver_clock_face = kPrefDefaultScreensaverClockFaceIdx;
+  bool screensaver_photo_clock = kPrefDefaultScreensaverPhotoClock;
+  uint8_t screensaver_camera_layout = kPrefDefaultScreensaverCameraLayoutIdx;
+  bool screensaver_camera_clock = kPrefDefaultScreensaverCameraClock;
+
+  // Theme, visuals & navigation
+  uint8_t accent_color = kPrefDefaultAccentColorIdx;
+  uint8_t glass_style = kPrefDefaultGlassStyleIdx;
+  uint8_t wallpaper_scrim = kPrefDefaultWallpaperScrimIdx;
+  uint8_t va_visual_profile = kPrefDefaultVaVisualProfileIdx;
+  uint8_t start_screen = kPrefDefaultStartScreenIdx;
+  uint8_t return_to_home_timeout = kPrefDefaultReturnToHomeTimeoutIdx;
+  uint8_t nav_bar_overflow = kPrefDefaultNavBarOverflowIdx;
+
+  // Home screen & weather
+  bool home_screen_enabled = kPrefDefaultHomeScreenEnabled;
+  bool home_show_date = kPrefDefaultHomeShowDate;
+  bool home_show_time = kPrefDefaultHomeShowTime;
+  bool home_show_weather = kPrefDefaultHomeShowWeather;
+  bool home_show_battery = kPrefDefaultHomeShowBattery;
+  uint8_t home_clock_tap_action = kPrefDefaultHomeClockTapActionIdx;
+  uint8_t home_date_tap_action = kPrefDefaultHomeDateTapActionIdx;
+  uint8_t home_weather_tap_action = kPrefDefaultHomeWeatherTapActionIdx;
+  bool home_sun = kPrefDefaultHomeSun;
+  bool home_moon = kPrefDefaultHomeMoon;
+  bool wake_greeting = kPrefDefaultWakeGreeting;
+  bool weather_background = kPrefDefaultWeatherBackground;
+  bool weather_app_background = kPrefDefaultWeatherAppBackground;
+
+  // Clock, world clocks & calendar
+  uint8_t clock_face = kPrefDefaultClockFaceIdx;
+  uint8_t time_format = kPrefDefaultTimeFormatIdx;
+  bool show_clock_seconds = kPrefDefaultShowClockSeconds;
+  bool clock_show_weather = kPrefDefaultClockShowWeather;
+  bool clock_show_alarm = kPrefDefaultClockShowAlarm;
+  bool show_utc_clock = kPrefDefaultShowUtcClock;
+  uint8_t calendar_default_tab = kPrefDefaultCalendarDefaultTabIdx;
+  uint8_t calendar_lookahead_days = static_cast<uint8_t>(kPrefDefaultCalendarLookaheadDays);
+  uint8_t calendar_week_start = kPrefDefaultCalendarWeekStartIdx;
+
+  // Music & media
+  uint8_t music_default_tab = kPrefDefaultMusicDefaultTabIdx;
+  uint8_t music_auto_open = kPrefDefaultMusicAutoOpenIdx;
+  uint8_t album_art_style = kPrefDefaultAlbumArtStyleIdx;
+  uint8_t music_overlay_style = kPrefDefaultMusicOverlayStyleIdx;
+  uint8_t album_sort_order = kPrefDefaultAlbumSortOrderIdx;
+  uint8_t artist_album_sort_order = kPrefDefaultArtistAlbumSortOrderIdx;
+  uint8_t podcast_sort_order = kPrefDefaultPodcastSortOrderIdx;
+
+  // Cameras & doorbell
   uint8_t camera_default_view = kPrefDefaultCameraDefaultViewIdx;
   uint8_t camera_carousel_interval = kPrefDefaultCameraCarouselIntervalIdx;
   uint8_t camera_framing = kPrefDefaultCameraFramingIdx;
   uint8_t camera_stream_mode = kPrefDefaultCameraStreamModeIdx;
   uint8_t camera_doorbell_popup = kPrefDefaultCameraDoorbellPopupIdx;
-  bool do_not_disturb = kPrefDefaultDoNotDisturb;
-  uint8_t music_auto_open = kPrefDefaultMusicAutoOpenIdx;
-  int32_t high_score_drop_four = 0;        // Appended v3.0+ tail field: Drop Four AI streak high score
-  uint8_t glass_style = kPrefDefaultGlassStyleIdx;
-  bool home_show_date = kPrefDefaultHomeShowDate;
-  bool home_show_time = kPrefDefaultHomeShowTime;
-  bool home_show_weather = kPrefDefaultHomeShowWeather;
-  uint8_t home_weather_tap_action = kPrefDefaultHomeWeatherTapActionIdx;
-  bool home_show_battery = kPrefDefaultHomeShowBattery;
-  // Append-only tail fields (v3.0 settings overhaul)
-  uint8_t settings_access_policy = kPrefDefaultSettingsAccessPolicyIdx;
-  bool bedtime_mute_wake_word = kPrefDefaultBedtimeMuteWakeWord;
-  uint8_t notify_wake_policy = kPrefDefaultNotifyWakePolicyIdx;
-  bool dnd_allow_critical = kPrefDefaultDndAllowCritical;
-  uint8_t screensaver_brightness = static_cast<uint8_t>(kPrefDefaultScreensaverBrightness);
-  uint8_t wallpaper_scrim = kPrefDefaultWallpaperScrimIdx;
-  uint8_t calendar_default_tab = kPrefDefaultCalendarDefaultTabIdx;
-  uint8_t music_default_tab = kPrefDefaultMusicDefaultTabIdx;
   uint8_t camera_hud_timeout = kPrefDefaultCameraHudTimeoutIdx;
-  bool show_clock_seconds = kPrefDefaultShowClockSeconds;
+
+  // Voice assistant, wake word & audio
+  bool wake_screen_on_assist = kPrefDefaultWakeScreenOnAssist;
+  uint8_t ww_sens_okay_nabu = kPrefDefaultWwSensOkayNabuIdx;
+  uint8_t ww_sens_hey_luna = kPrefDefaultWwSensHeyLunaIdx;
+  uint8_t ww_sens_hey_jarvis = kPrefDefaultWwSensHeyJarvisIdx;
+  uint8_t ww_sens_hey_mycroft = kPrefDefaultWwSensHeyMycroftIdx;
+  uint8_t ww_sens_alexa = kPrefDefaultWwSensAlexaIdx;
   uint8_t ww_cutoff_okay_nabu = static_cast<uint8_t>(kPrefDefaultWwCutoffOkayNabu);
   uint8_t ww_cutoff_hey_luna = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyLuna);
   uint8_t ww_cutoff_hey_jarvis = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyJarvis);
   uint8_t ww_cutoff_hey_mycroft = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyMycroft);
   uint8_t ww_cutoff_alexa = static_cast<uint8_t>(kPrefDefaultWwCutoffAlexa);
-  uint8_t screensaver_clock_face = kPrefDefaultScreensaverClockFaceIdx;
-  bool clock_show_weather = kPrefDefaultClockShowWeather;
-  bool clock_show_alarm = kPrefDefaultClockShowAlarm;
-  uint8_t nav_bar_overflow = kPrefDefaultNavBarOverflowIdx;
-  uint8_t screensaver_camera_layout = kPrefDefaultScreensaverCameraLayoutIdx;
-  bool screensaver_camera_clock = kPrefDefaultScreensaverCameraClock;
+  uint8_t alert_volume = static_cast<uint8_t>(kPrefDefaultAlertVolume);
+  uint8_t volume_step_size = static_cast<uint8_t>(kPrefDefaultVolumeStepSize);
+  uint8_t speaker_volume_pct = 60;         // 0..100 (%) local speaker boot restore level (0 = muted)
+  bool game_sound_effects = kPrefDefaultGameSoundEffects;
+
+  // Notifications, privacy & presence
+  bool do_not_disturb = kPrefDefaultDoNotDisturb;
+  bool dnd_allow_critical = kPrefDefaultDndAllowCritical;
+  uint8_t notify_wake_policy = kPrefDefaultNotifyWakePolicyIdx;
+  uint8_t settings_access_policy = kPrefDefaultSettingsAccessPolicyIdx;
+  bool ble_beacon_enabled = false;         // Off until Latter enables native_ble_tracking
+  uint8_t ble_beacon_mode = kPrefDefaultBleBeaconModeIdx;
+
+  // Fixed-width string buffers
+  char local_clock_label[33]{};            // Optional user-defined label shown above local time (<= 32 bytes)
+  char world_clocks_spec[260]{};           // Up to 4 semicolon-delimited '<label>|<iana>' World Clock entries
+  char tools_items[80]{};
+  char games_items[64]{};
 
   // Zero-size constexpr typed preference accessors (preserves exact NVS POD layout)
   constexpr SettingsAccessPolicy settings_access_policy_enum() const noexcept {
@@ -989,7 +1008,7 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
 inline void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p, bool is_stationary,
                                                     bool is_wearable, bool is_round_display,
                                                     bool has_battery) noexcept {
-  p.clock_face = kPrefDefaultClockFaceIdx;  // Unified Clock Face Engine (D-090 lifted): all 8 faces supported on all panel shapes
+  p.clock_face = kPrefDefaultClockFaceIdx;  // Unified Clock Face Engine (D-105): all 8 faces supported on all panel shapes
   if (is_stationary) {
     p.wake_word_mode = 1;
     p.tap_to_wake = 0;

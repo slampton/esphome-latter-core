@@ -191,7 +191,8 @@ script:
               latter_core::cam_call_active() || latter_core::cam_listen_active();
           const bool media_draining_for_unsolicited_ann =
               !rs.voice.active && mp_announcing && !rs.voice.tts_received &&
-              !cam_listen && id(media_mixing_input).is_running();
+              !cam_listen &&
+              (id(media_mixing_input).is_running() && !id(media_mixing_input).is_played_out());
           latter_core::AudioOutputVolumeInputs in{};
           in.media_volume = id(latter_media_player).volume;
           in.alert_volume_pct = static_cast<float>(latter_core::persisted_prefs().alert_volume);
@@ -201,7 +202,8 @@ script:
           in.voice_output_active = (mode_hint == 1) ||
                                    (!cam_listen && !media_draining_for_unsolicited_ann &&
                                     (rs.voice.tts_received || mp_announcing ||
-                                     id(announcement_mixing_input).is_running()));
+                                     (id(announcement_mixing_input).is_running() &&
+                                      !id(announcement_mixing_input).is_played_out())));
           id(physical_speaker).set_volume(latter_core::resolve_output_dac_volume(in));
 
   # Single canonical owner for DAC mute, Class-D PA speaker_enable, media ducking,

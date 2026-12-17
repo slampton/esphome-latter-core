@@ -807,11 +807,10 @@ LATTER_NOINLINE void draw_home_activity_row_contents(
 }
 
 LATTER_NOINLINE void render_home_activity_list_row(
-    Rgb565Surface &it, int cx, int pill_y, const HomeActivityItem &cur_act,
+    Rgb565Surface &it, int cx, int pill_y, int card_h, const HomeActivityItem &cur_act,
     UiFontView font_small, UiColor col_silver, UiColor col_white,
     UiColor card_bg, UiColor card_brd, UiColor btn_bg) {
   const int card_w = layout().list_card_w;
-  const int card_h = layout().slot5_h;
   const int div1_x = cx + (card_w / 2) - dp_px(44);
   const int div_h = dp_px(14);
   const UiColor surf_bg = render_card_box(it, cx - card_w / 2, pill_y - card_h / 2, card_w, card_h,
@@ -930,7 +929,7 @@ LATTER_NOINLINE void render_home_active_items_subpage(
     const int open_w = std::max(24, card_w - act_col_w);
     for (int row = 0; row < vis_cnt; row++) {
       const int y_mid = layout().list_row_y(row) + act_bounce_y;
-      render_home_activity_list_row(it, cx, y_mid, act_items[start_i + row], ctx.font_small,
+      render_home_activity_list_row(it, cx, y_mid, card_h, act_items[start_i + row], ctx.font_small,
                                     ctx.col_silver, ctx.col_white,
                                     kChromeGlassTint, kChromeCardBorder, kChromeGlassTint);
       const int16_t item_idx = static_cast<int16_t>(start_i + row);

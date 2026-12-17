@@ -312,7 +312,7 @@ def _check_single_board_target(bf: Path, sound_refs: list[str], beacon_init_py: 
         failures.append(
             f'[BOARD TRAITS] {bf.name} sets CONFIG_SPIRAM_USE_MALLOC: "y" without CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"'
         )
-    expected_always_internal = "128" if flags.get("LATTER_CHIP_P4") == "1" else "64"
+    expected_always_internal = "128" if flags.get("LATTER_CHIP_P4") == "1" else "32"
     if f'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "{expected_always_internal}"' not in uncommented:
         failures.append(
             f'[BOARD TRAITS] {bf.name} missing CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "{expected_always_internal}"'

@@ -41,6 +41,7 @@ substitutions:
   # Keep micro_wake_word in 200 MHz PSRAM behind the 256 KB unified L2 cache so internal/DMA SRAM
   # keeps ~176 KB+ contiguous headroom across rev1.3/rev3 and multi-wake-word configurations.
   mww_internal_ram: "false"
+  mww_task_stack_in_psram: "false"
   announcement_buffer_size: "131072"
   # Full-duplex I2S at 48 kHz: the speaker, ES8311 and ES7210 share one bus clock at audio_out_rate;
   # latter_mic converts the mic to audio_in_rate (16 kHz) for micro_wake_word and voice_assistant.
@@ -103,10 +104,10 @@ latter_core:
 esp32:
   flash_size: 32MB
   framework:
-    # ESPHome 2026.11.0+ mipi_dsi enables CONFIG_LCD_DSI_ISR_CACHE_SAFE + IRAM_ATTR DPI callback
+    # ESPHome 2026.12.1+ mipi_dsi enables CONFIG_LCD_DSI_ISR_CACHE_SAFE + IRAM_ATTR DPI callback
     # automatically (which also selects DW_GDMA_ISR_IRAM_SAFE in ESP-IDF 6.x); keep
     # CONFIG_DW_GDMA_ISR_IRAM_SAFE explicitly set so DPI scanout stays tear-free across OTA flash
-    # erases on both ESP-IDF 5.5 and 6.1+ (CONFIG_GDMA_ISR_IRAM_SAFE was removed in ESP-IDF 6.0).
+    # erases on ESP-IDF 6.1+.
     sdkconfig_options:
       CONFIG_DW_GDMA_ISR_IRAM_SAFE: "y"
     advanced:

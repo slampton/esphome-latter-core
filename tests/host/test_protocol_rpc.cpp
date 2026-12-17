@@ -153,7 +153,8 @@ void test_protocol_v1_and_rpc() {
   future_cal[static_cast<size_t>(latter_core::CalendarField::EVENT_COUNT)] = "1";
   LATTER_CHECK(latter_core::parse_proto_calendar_payload(build_proto_packet(10, 1, future_cal)));
   LATTER_CHECK(latter_core::calendar_state().count == 1);
-  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 2);
+  // Forward-extended tail fields (got > expected) are tolerated silently without warning spam.
+  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 1);
 
   struct FakeOutbox {
     std::vector<std::string> frames;
@@ -909,7 +910,7 @@ void test_wave2_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121301L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121601L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);

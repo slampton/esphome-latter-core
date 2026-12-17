@@ -328,7 +328,8 @@ media_player:
                   condition:
                     lambda: |-
                       return !latter_core::runtime_state().voice.active &&
-                             id(media_mixing_input).is_running();
+                             id(media_mixing_input).is_running() &&
+                             !id(media_mixing_input).is_played_out();
                   then:
                     - lambda: |-
                         latter_core::audio_arbitrator().set_dma_drain_mute(true);

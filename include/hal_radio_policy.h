@@ -305,6 +305,7 @@ inline constexpr uint32_t kHaConnectWaitMs = 30000U;
 inline constexpr uint32_t kHaPostConnectSettleMs = 20000U;
 inline constexpr uint32_t kHelloInFlightCapMs = 31000U;
 inline constexpr uint32_t kBeaconPostHelloSettleMs = 3000U;
+inline constexpr uint32_t kBleColdBootStaggerMs = 3000U;
 inline constexpr uint32_t kOffsiteScanGateMs = 6000U;
 
 // Battery screen-off BLE burst duty-cycling ("Handheld + Screen Off" mode):
@@ -473,15 +474,18 @@ inline constexpr bool hello_sync_in_progress(bool hello_in_flight, uint32_t hell
 
 // Yield 2.4 GHz BLE advertising during HA TCP/Noise handshakes, device_hello drain, and post-hello
 // Protocol v1 hydration + cold wallpaper fetch on both cold boots and mid-session reconnects.
-// Releases early as soon as post_hello_settled becomes true; kBeaconPostHelloSettleMs (3 s) stays as
-// the hard safety ceiling, and kHaConnectWaitMs expires when HA is unreachable off-site.
+// Releases early as soon as post_hello_settled becomes true (plus an optional settle_stagger_ms
+// cooldown so S3 VHCI BT controller init does not collide with the initial MWW/wallpaper/Sendspin burst);
+// kBeaconPostHelloSettleMs (3 s) stays as the hard safety ceiling.
 inline constexpr bool beacon_yield_for_ha_sync(bool wifi_connected, bool api_subscribed,
                                                bool ha_connected,
                                                uint32_t last_wifi_connect_ms,
                                                uint32_t last_ha_disconnect_ms,
                                                bool hello_in_flight, uint32_t hello_started_ms,
                                                uint32_t hello_sent_ms, uint32_t now_ms,
-                                               bool post_hello_settled = false) {
+                                               bool post_hello_settled = false,
+                                               uint32_t post_hello_settled_ms = 0U,
+                                               uint32_t settle_stagger_ms = 0U) {
   if (!wifi_connected) return false;
   if (ha_connect_wait_active(wifi_connected, api_subscribed, last_wifi_connect_ms, last_ha_disconnect_ms, now_ms)) {
     return true;
@@ -490,6 +494,10 @@ inline constexpr bool beacon_yield_for_ha_sync(bool wifi_connected, bool api_sub
     return true;
   }
   if (post_hello_settled) {
+    if (settle_stagger_ms > 0U && post_hello_settled_ms != 0U &&
+        static_cast<uint32_t>(now_ms - post_hello_settled_ms) < settle_stagger_ms) {
+      return true;
+    }
     return false;
   }
   return ha_connected && hello_sent_ms != 0U &&

@@ -683,7 +683,7 @@ void sync_multi_timer_globals(bool &out_any_running, bool &out_any_paused,
       }
       any_run = true;
     } else if (slots[i].paused && !any_run) {
-      if (!any_pau) {
+      if (!any_pau || slots[i].remaining_sec < min_rem) {
         min_rem = slots[i].remaining_sec;
         act_dur = slots[i].duration_sec;
       }

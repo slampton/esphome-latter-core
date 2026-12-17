@@ -103,7 +103,7 @@ bool read_reg_with_retry(esphome::i2c::I2CBus *bus, uint8_t addr, uint8_t reg, u
 struct CodecStandbyState {
   static constexpr uint8_t kMaxAutoWakeRetries = 3U;
   static constexpr uint8_t kEs8311SnapRegs[] = {0x01, 0x02, 0x0D, 0x0E, 0x12, 0x14, 0x15, 0x17, 0x37, 0x45};
-  static constexpr uint8_t kEs7210SnapRegs[] = {0x47, 0x48, 0x49, 0x4A};
+  static constexpr uint8_t kEs7210SnapRegs[] = {0x01, 0x06, 0x40, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C};
 
   int last_stby{-1};
   uint8_t es8311_snap[sizeof(kEs8311SnapRegs)]{};
@@ -217,7 +217,8 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
     }
     set_i2s_bus_clocks_enabled(i2s_port, false);
   } else {
-    if (st.last_stby == 0) {
+    if (st.last_stby <= 0) {
+      st.last_stby = 0;
       audio_codecs_just_woke() = false;
       audio_codec_wake_retry_pending() = false;
       st.consecutive_wake_failures = 0U;
@@ -248,16 +249,17 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
           const uint8_t reg[2] = {CodecStandbyState::kEs7210SnapRegs[i], st.es7210_snap[i]};
           if (!write_reg_with_retry(bus, 0x40, reg, 2)) es7210_ok = false;
         }
-      }
-      const uint8_t adc_wake_seq[][2] = {
-          {0x01, 0x00},
-          {0x06, 0x00},
-          {0x40, 0x43},
-          {0x4B, 0x00},
-          {0x4C, 0x00},
-      };
-      for (const auto &reg : adc_wake_seq) {
-        if (!write_reg_with_retry(bus, 0x40, reg, 2)) es7210_ok = false;
+      } else {
+        const uint8_t adc_wake_seq[][2] = {
+            {0x01, 0x00},
+            {0x06, 0x00},
+            {0x40, 0x43},
+            {0x4B, 0x00},
+            {0x4C, 0x00},
+        };
+        for (const auto &reg : adc_wake_seq) {
+          if (!write_reg_with_retry(bus, 0x40, reg, 2)) es7210_ok = false;
+        }
       }
     }
     if (es8311_ok && es7210_ok) {

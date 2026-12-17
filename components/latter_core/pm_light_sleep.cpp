@@ -63,11 +63,7 @@ namespace latter_core {
 
 #if LATTER_PM_AUTO_SLEEP || LATTER_PM_QUIET_LOOP_ONLY
 static void pm_wake_app_loop() {
-  [](auto &app) {
-    if constexpr (requires { app.wake_loop_threadsafe(); }) {
-      app.wake_loop_threadsafe();
-    }
-  }(esphome::App);
+  esphome::App.wake_loop_threadsafe();
 }
 #endif
 

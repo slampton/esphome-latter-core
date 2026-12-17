@@ -1047,8 +1047,8 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026121301L);
-  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 4U);
+  LATTER_CHECK(LATTER_CORE_REV == 2026121601L);
+  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 1U);
 
   latter_core::reset_hibernate_snapshot_for_test();
   latter_core::reset_all_proto_rev_guards();
@@ -2681,7 +2681,12 @@ void test_compiled_camera_and_power_supervisors() {
 #endif
       i2c_bus.writes.clear();
 #if !LATTER_IS_STATIONARY && LATTER_DRV_CODEC_ES8311
-      // (a) Clean standby captures snapshots (including REG37 soft-ramp); single transient NACK on wake heals via inline retry.
+      // (0) Cold boot wake (standby=false when last_stby < 0) must NOT clobber fresh codec setup registers.
+      hal_reset_audio_codec_standby_state();
+      hal_set_es8311_es7210_standby(&i2c_bus, false, true, 0);
+      LATTER_CHECK(i2c_bus.writes.empty() && !audio_codecs_just_woke() && !audio_codec_wake_retry_pending());
+
+      // (a) Clean standby captures snapshots (including REG37 soft-ramp and ES7210 power regs); single transient NACK on wake heals via inline retry.
       hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);
       LATTER_CHECK(!audio_codecs_just_woke() && !audio_codec_wake_retry_pending());
       i2c_bus.writes.clear();
@@ -2691,13 +2696,15 @@ void test_compiled_camera_and_power_supervisors() {
       LATTER_CHECK(i2c_bus.fail_next_writes == 0);
       bool saw_es8311_snap_01 = false;
       bool saw_es8311_snap_37 = false;
+      bool saw_es7210_snap_40 = false;
       bool saw_es7210_snap_47 = false;
       for (const auto &w : i2c_bus.writes) {
         if (w.addr == 0x18 && w.reg == 0x01 && w.val == static_cast<uint8_t>(0xA0U ^ 0x01U)) saw_es8311_snap_01 = true;
         if (w.addr == 0x18 && w.reg == 0x37 && w.val == static_cast<uint8_t>(0xA0U ^ 0x37U)) saw_es8311_snap_37 = true;
+        if (w.addr == 0x40 && w.reg == 0x40 && w.val == static_cast<uint8_t>(0x50U ^ 0x40U)) saw_es7210_snap_40 = true;
         if (w.addr == 0x40 && w.reg == 0x47 && w.val == static_cast<uint8_t>(0x50U ^ 0x47U)) saw_es7210_snap_47 = true;
       }
-      LATTER_CHECK(saw_es8311_snap_01 && saw_es8311_snap_37 && saw_es7210_snap_47);
+      LATTER_CHECK(saw_es8311_snap_01 && saw_es8311_snap_37 && saw_es7210_snap_40 && saw_es7210_snap_47);
 
       // (b) Persistent wake I2C error retains standby state + snapshots and arms 1s supervisor retry (even during VA).
       hal_set_es8311_es7210_standby(&i2c_bus, true, true, 0);
@@ -2774,6 +2781,43 @@ void test_compiled_camera_and_power_supervisors() {
       LATTER_CHECK(sys_core_chk.find("on_client_synced:") != std::string::npos);
       LATTER_CHECK(nvs_snap_h.find("pref.sync()") != std::string::npos);
       LATTER_CHECK(nvs_snap_h.find("global_preferences->sync()") == std::string::npos);
+      LATTER_CHECK(va_yaml_chk.find("delay: 200ms") == std::string::npos);
+    }
+
+    // 13. Pre-v0.9.0 Batch 1A regression checks: silent wake_word_verifying, IntercomSessionController
+    // single-writer cam_listen_active(), CameraRecord u16 caps, and VA timer slot ID clearing.
+    {
+      reset_runtime_state();
+      auto &rs_reg = runtime_state();
+      rs_reg.voice.wake_word_verifying = true;
+      rs_reg.voice.active = false;
+      AudioHwSnapshot v_hw{};
+      v_hw.va_running = true;
+      v_hw.mp_playing = true;
+      const auto d_verify = resolve_audio_hw_state(10000U, v_hw, kHwHintNone);
+      LATTER_CHECK(d_verify.speaker_path_on && !d_verify.media_ducked && !d_verify.codecs_standby);
+
+      intercom_session().reset();
+      intercom_session().start_listen(10000U);
+      LATTER_CHECK(cam_listen_active());
+      // Unrelated area_context push before HA confirms "listening" must NOT clobber optimistic cam_listen_active.
+      intercom_session().sync_from_area_context("idle");
+      LATTER_CHECK(cam_listen_active());
+      // HA confirms "listening", then later transitions to "idle" -> clears cam_listen_active cleanly.
+      intercom_session().sync_from_area_context("listening");
+      LATTER_CHECK(cam_listen_active());
+      intercom_session().sync_from_area_context("idle");
+      LATTER_CHECK(!cam_listen_active() && intercom_session().phase() == IntercomPhase::Idle);
+
+      CameraRecord cams[MAX_CAMERA_SLOTS]{};
+      const int cam_n = parse_cameras_records("camera.front|Front|porch|257|lock.front", cams, MAX_CAMERA_SLOTS);
+      LATTER_CHECK(cam_n == 1 && cams[0].caps == 257U && cams[0].has_audio());
+
+      (void)upsert_voice_timer_slot("va_t1", "Pasta", 300, 300, true, 10000U);
+      LATTER_CHECK(!timer_slots()[0].id.empty());
+      (void)timer_alarm_controller().on_va_timer_finished("va_t1", "Pasta", 11000U);
+      LATTER_CHECK(timer_slots()[0].id.empty());
+      (void)handle_device_cmd_dismiss_ringing(11500U);
     }
 
     reset_runtime_state();
@@ -3107,6 +3151,15 @@ void test_hibernate_wake_boot_sync_gate_and_timing() {
   LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::SYNC_SETTLED)] == 3600U);
   LATTER_CHECK(!beacon_yield_for_ha_sync(true, true, true, 1200U, 0U, false, 0U, 2300U, 3600U,
                                          hello_sync_state().post_hello_settled));
+  // S3 cold-boot BLE stagger: yields for kBleColdBootStaggerMs after post_hello_settled_ms, then releases.
+  LATTER_CHECK(beacon_yield_for_ha_sync(true, true, true, 1200U, 0U, false, 0U, 2300U, 5000U,
+                                        hello_sync_state().post_hello_settled,
+                                        hello_sync_state().post_hello_settled_ms,
+                                        kBleColdBootStaggerMs));
+  LATTER_CHECK(!beacon_yield_for_ha_sync(true, true, true, 1200U, 0U, false, 0U, 2300U, 6600U,
+                                         hello_sync_state().post_hello_settled,
+                                         hello_sync_state().post_hello_settled_ms,
+                                         kBleColdBootStaggerMs));
   LATTER_CHECK(should_wake_word_run(3600U, hw));
   const auto early_act = audio_1s_supervisor().step_1s(3600U, hw);
   LATTER_CHECK(early_act.init_ww);

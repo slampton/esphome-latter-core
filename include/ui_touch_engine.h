@@ -31,7 +31,7 @@ int compute_touch_context(
     const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) noexcept;
 
 // ==============================================================================
-// 2. Music App v3 Multi-Geometry Layout & Synced LRC Smooth-Scroll Engine
+// 2. Music App Multi-Geometry Layout & Synced LRC Smooth-Scroll Engine
 // ==============================================================================
 struct MusicNowPlayingGeom {
   int w{466};
