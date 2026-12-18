@@ -331,34 +331,6 @@ UI_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_IS_STATIONARY=1",
         ),
     ),
-    (
-        "TOUCHLESS_AUDIOLESS_ESP32",
-        (
-            "USE_ESP32",
-            "ESP_PLATFORM",
-            "USE_I2C",
-            "USE_API",
-            "USE_WIFI",
-            "USE_LATTER_BEACON",
-            "USE_FONT",
-            "CONFIG_IDF_TARGET_ESP32S3=1",
-            "LATTER_SCREEN_W=800",
-            "LATTER_SCREEN_H=480",
-            "LATTER_PANEL_PPI=187",
-            "LATTER_ROUND_DISPLAY=0",
-            "LATTER_CORNER_R=0",
-            "LATTER_VIEW_SCALE_PCT=135",
-            "LATTER_HAS_BATTERY=0",
-            "LATTER_HAS_IMU=0",
-            "LATTER_HAS_RTC=0",
-            "LATTER_IS_STATIONARY=1",
-            "LATTER_HAS_TOUCH=0",
-            "LATTER_HAS_AUDIO=0",
-            "LATTER_HAS_SPEAKER=0",
-            "LATTER_HAS_MIC=0",
-            "LATTER_HAS_HW_JPEG=0",
-        ),
-    ),
 )
 
 CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
@@ -850,13 +822,11 @@ def _submit_gpp_ui_matrix_tasks(
     ]
     for cfg_lbl, defs in UI_TRAIT_MATRICES:
         def_flags = [f"-D{d}" for d in defs]
-        extra_tus: list[Path] = []
-        if cfg_lbl != "TOUCHLESS_AUDIOLESS_ESP32":
-            extra_tus = (
-                ([full_lam_esp] if has_esp_lam else [])
-                if "USE_ESP32" in defs
-                else ([full_lam_host] if has_host_lam else [])
-            )
+        extra_tus: list[Path] = (
+            ([full_lam_esp] if has_esp_lam else [])
+            if "USE_ESP32" in defs
+            else ([full_lam_host] if has_host_lam else [])
+        )
         if cfg_lbl == "S3_ESP32" and ui_mdi_cpp is not None:
             futs.append(
                 pool.submit(
@@ -1072,7 +1042,7 @@ def _extra_matrix_specs(
     *,
     suite_filter: str | None,
 ) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
-    """Return `(label, defs, sources)` for standalone PPA and capability-absent host matrices."""
+    """Return `(label, defs, sources)` for standalone PPA host matrix."""
     if suite_filter:
         return []
     specs: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
@@ -1082,20 +1052,6 @@ def _extra_matrix_specs(
             s for s in rel_sources if not s.startswith("tests/host/") or s == "tests/host/test_lpk2_fuzz.cpp"
         )
         specs.append(("P4_PPA_MOCK", (*p4_entry[1], "LATTER_FB_PPA=1", "LATTER_PPA_STANDALONE_MAIN=1"), ppa_sources))
-    cap_entry = next(((lbl, defs) for lbl, defs in selected_geoms if lbl == "GEOM_480x480_MOBILE"), None)
-    if cap_entry is not None and "tests/host/test_cap_absent_matrix.cpp" in rel_sources:
-        cap_sources = tuple(
-            s for s in rel_sources if not s.startswith("tests/host/") or s == "tests/host/test_cap_absent_matrix.cpp"
-        )
-        cap_defs = (
-            *cap_entry[1],
-            "LATTER_HAS_TOUCH=0",
-            "LATTER_HAS_AUDIO=0",
-            "LATTER_HAS_MIC=0",
-            "LATTER_HAS_SPEAKER=0",
-            "LATTER_CAP_ABSENT_STANDALONE_MAIN=1",
-        )
-        specs.append(("CAP_ABSENT_MATRIX", cap_defs, cap_sources))
     return specs
 
 
@@ -1434,13 +1390,11 @@ def _submit_msvc_syntax_and_beacon_tasks(
     ]
     for cfg_lbl, defs in UI_TRAIT_MATRICES:
         def_flags = [f"/D{d}" for d in defs]
-        extra_tus: list[Path] = []
-        if cfg_lbl != "TOUCHLESS_AUDIOLESS_ESP32":
-            extra_tus = (
-                ([full_lam_esp] if has_esp_lam else [])
-                if "USE_ESP32" in defs
-                else ([full_lam_host] if has_host_lam else [])
-            )
+        extra_tus: list[Path] = (
+            ([full_lam_esp] if has_esp_lam else [])
+            if "USE_ESP32" in defs
+            else ([full_lam_host] if has_host_lam else [])
+        )
         if cfg_lbl == "S3_ESP32" and ui_mdi_cpp is not None:
             futs.append(
                 pool.submit(

@@ -862,7 +862,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(touch_eng_cpp.substr(0, on_up_pos).find("handle_tap_system_tools_(") == std::string::npos);
   LATTER_CHECK(touch_all_cpp.find("UiHostCmd::RESTART_DEVICE") != std::string::npos);
 
-  const std::string gui_touch_yaml = read_repo_file("../../guis/universal/gui_touch.yaml");
+  const std::string gui_yaml = read_repo_file("../../modules/gui.yaml");
   LATTER_CHECK(touch_h.find("hal_touch_prepare_for_restart()") != std::string::npos);
   LATTER_CHECK(touch_h.find("hal_touch_recover_if_failed(") != std::string::npos);
   LATTER_CHECK(touch_h.find("hal_touch_set_sleep_mode(") != std::string::npos);
@@ -872,7 +872,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(sys_yaml.find("flush_persisted_prefs_if_dirty()") != std::string::npos);
   LATTER_CHECK(pwr_yaml.find("hal_touch_recover_if_failed(") != std::string::npos);
   LATTER_CHECK(pwr_yaml.find("hal_touch_set_sleep_mode(") != std::string::npos);
-  LATTER_CHECK(gui_touch_yaml.find("on_touch_down(") != std::string::npos);
+  LATTER_CHECK(gui_yaml.find("on_touch_down(") != std::string::npos);
   LATTER_CHECK(pwr_yaml.find("emit_device_telemetry(") != std::string::npos);
   LATTER_CHECK(pwr_yaml.find("/*hibernating=*/true") != std::string::npos);
 
@@ -934,7 +934,6 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   const std::string radio_c6_yaml = read_repo_file("../../modules/hal/radio_esp32c6_sdio.yaml");
   const std::string imu_yaml = read_repo_file("../../modules/hal/imu_qmi8658.yaml");
   const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-  const std::string disp_only_yaml = read_repo_file("../../modules/latter_display_only_firmware.yaml");
 
   LATTER_CHECK(audio_cpp.find("#if LATTER_DRV_CODEC_ES8311") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("#if LATTER_DRV_IMU_QMI8658") != std::string::npos);
@@ -952,13 +951,6 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(pmu_yaml.find("gui_page") == std::string::npos);
   LATTER_CHECK(pwr_yaml.find("Mode::WakeOnMotion") != std::string::npos);
   LATTER_CHECK(pwr_yaml.find("0x80") == std::string::npos);
-  const auto pkgs_pos = disp_only_yaml.find("packages:");
-  LATTER_CHECK(pkgs_pos != std::string::npos);
-  const std::string disp_only_pkgs = disp_only_yaml.substr(pkgs_pos);
-  LATTER_CHECK(disp_only_pkgs.find("audio_pipeline.yaml") == std::string::npos);
-  LATTER_CHECK(disp_only_pkgs.find("voice_assistant.yaml") == std::string::npos);
-  LATTER_CHECK(disp_only_pkgs.find("audio_scripts.yaml") == std::string::npos);
-  LATTER_CHECK(disp_only_pkgs.find("gui_touch.yaml") == std::string::npos);
 
   // Single-owner DAC output volume, audio hardware arbiter & zero announcement_mixing_input ducking invariants
   const std::string audio_pipe_yaml = read_repo_file("../../modules/audio_pipeline.yaml");
@@ -1059,7 +1051,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026121601L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026121801L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 1U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -2107,9 +2099,9 @@ void test_profiler_timer_and_logging_policy() {
 
   // Source-level logging & battery-safe telemetry invariants.
   const std::string prof_h = read_repo_file("../../include/latter_prof.h");
-  const std::string disp_only_yaml = read_repo_file("../../modules/latter_display_only_firmware.yaml");
   const std::string disp_fw_yaml = read_repo_file("../../modules/latter_display_firmware.yaml");
   const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
+  const std::string sys_ui_sync_yaml = read_repo_file("../../modules/system_ui_sync.yaml");
   const std::string sys_sync_src = read_repo_files({
       "../../modules/system_ui_sync.yaml",
       "../../components/latter_core/device_sync_controllers.cpp",
@@ -2122,11 +2114,13 @@ void test_profiler_timer_and_logging_policy() {
   LATTER_CHECK(prof_h.find("log_heap_summary()") != std::string::npos);
   LATTER_CHECK(prof_h.find("log_memory_report") == std::string::npos);
   LATTER_CHECK(prof_h.find("[PROF:TASK]") == std::string::npos);
-  LATTER_CHECK(disp_only_yaml.find("boot_log_buffer_size: 1kB") != std::string::npos);
-  LATTER_CHECK(disp_only_yaml.find("PROF: INFO") == std::string::npos);
-  LATTER_CHECK(disp_fw_yaml.find("!include latter_display_only_firmware.yaml") != std::string::npos);
-  LATTER_CHECK(disp_fw_yaml.find("logger:") == std::string::npos);
-  LATTER_CHECK(disp_fw_yaml.find("safe_mode:") == std::string::npos);
+  LATTER_CHECK(disp_fw_yaml.find("boot_log_buffer_size: 1kB") != std::string::npos);
+  LATTER_CHECK(disp_fw_yaml.find("PROF: INFO") == std::string::npos);
+  LATTER_CHECK(disp_fw_yaml.find("logger:") != std::string::npos);
+  LATTER_CHECK(disp_fw_yaml.find("safe_mode:") != std::string::npos);
+  LATTER_CHECK(disp_fw_yaml.find("!include gui.yaml") != std::string::npos);
+  LATTER_CHECK(sys_ui_sync_yaml.find("kCardSlotsPerPage") != std::string::npos);
+  LATTER_CHECK(sys_ui_sync_yaml.find("LATTER_CARD_SLOT_COUNT") == std::string::npos);
   LATTER_CHECK(sys_sync_src.find("profiler_start(") != std::string::npos);
   LATTER_CHECK(sys_sync_src.find("log_heap_summary()") != std::string::npos);
   LATTER_CHECK(pwr_yaml.find("profiler_is_expired(") != std::string::npos);
@@ -2273,7 +2267,6 @@ void test_compiled_camera_and_power_supervisors() {
   PowerSupervisor1sInputs p_in{};
   p_in.panel_brightness_on = true;
   p_in.last_touch_ms = 1000U;
-  p_in.ui_focus_last_ms = 1000U;
   const auto p_act = evaluate_power_supervisor_1s(182000U, p_in);
   LATTER_CHECK(rs.nav.active_game == 0);
   LATTER_CHECK(p_act.stop_alarm_sound && p_act.note_activity);

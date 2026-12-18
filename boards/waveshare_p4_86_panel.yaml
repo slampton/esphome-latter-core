@@ -59,7 +59,6 @@ substitutions:
 latter_core:
   board_id: waveshare_p4_86_panel
   ble_minor: 5
-  gui: universal
   chip: esp32p4
   psram_mb: 32
   display:
@@ -87,9 +86,6 @@ latter_core:
     out_bits: 16
     in_rate: 16000
   capabilities:
-    display: true
-    touch: true
-    audio: true
     imu: false
     battery: false
     rtc: false

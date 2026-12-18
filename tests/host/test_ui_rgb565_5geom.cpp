@@ -365,7 +365,7 @@ void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char 
         std::exit(1);
       }
       if (!is_full_bleed_or_gutter_bezel_exempt(r.widget_id)) {
-        if ((r.flags & kHitFocusCircle) != 0U) {
+        if ((r.flags & kHitCircle) != 0U) {
           // Circular button: check cardinal + 45-degree perimeter points (not circumscribed square corners).
           const int rad = std::max(1, r.radius() - 2);
           const int diag = (rad * 707) / 1000;
@@ -1343,7 +1343,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026121601L, "LATTER_CORE_REV must match 2026121601L");
+  static_assert(LATTER_CORE_REV == 2026121801L, "LATTER_CORE_REV must match 2026121801L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -3208,7 +3208,7 @@ void test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill() {
     const int pill_y_mid = SCREEN_H - 48;
     ui::action_pill(fix.surf, 40, 120, pill_y_mid, 36, ui::chrome_card_brd_off(), ui::chrome_card_bg_off(),
                     "Test", fix.ctx.col_white, fix.ctx.font_small, WidgetId::MUSIC_VOL_MUTE_BTN,
-                    kHitTap | kHitFocusSlot, 0, 48, "mdi:volume-mute");
+                    kHitTap, 0, 48, "mdi:volume-mute");
     const HitRegion *hit = frame_hits().hit_test(100, pill_y_mid, kHitTap);
     LATTER_CHECK(hit != nullptr && hit->widget_id == WidgetId::MUSIC_VOL_MUTE_BTN);
     LATTER_CHECK(fix.pixels[static_cast<size_t>(pill_y_mid) * static_cast<size_t>(SCREEN_W) + 100U] == bg_hw);
@@ -3971,7 +3971,6 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     // Battery-settled 0 FPS (D-085): clouds MUST still render over bare sky (not vanish!)
     rs.hw_usb_connected = false;
     touch_gesture().last_touch_ms = 1U;
-    ui_focus_last_ms() = 1U;
     // Step fade-out to exact 0.0
     for (uint32_t t = 90000U; t <= 92000U; t += 150U) {
       fix.fill(0U);
@@ -4912,14 +4911,10 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   render_bcast("", "D122_BCAST_EMPTY");
   const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
   LATTER_CHECK(mb0 != nullptr);
-#if LATTER_HAS_MIC
   const HitRegion *sp_empty = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
   LATTER_CHECK(sp_empty != nullptr);
   LATTER_CHECK(sp_empty->y1 < mb0->y0);
   LATTER_CHECK(sp_empty->cy() > layout().cy);
-#else
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN) == nullptr);
-#endif
 
   // (b) 2 phrases: quick phrases on top, Speak strictly below last phrase and above mode bar
   render_bcast("Dinner is ready" "\x1e" "Time for bed", "D122_BCAST_2PHRASES");
@@ -4927,16 +4922,14 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   const HitRegion *r1 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 1);
   mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
   LATTER_CHECK(r0 != nullptr && mb0 != nullptr);
-  if (home_hub_broadcast_per_page(LATTER_HAS_MIC != 0, true) >= 2) {
+  if (home_hub_broadcast_per_page(true, true) >= 2) {
     LATTER_CHECK(r1 != nullptr && r0->y1 < r1->y0);
   }
-#if LATTER_HAS_MIC
   const HitRegion *sp2 = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
   const int last_row2_y1 = (r1 != nullptr) ? static_cast<int>(r1->y1) : static_cast<int>(r0->y1);
   LATTER_CHECK(sp2 != nullptr);
   LATTER_CHECK(sp2->y0 > last_row2_y1);
   LATTER_CHECK(sp2->y1 < mb0->y0);
-#endif
 
   // (c) 6 phrases (multi-page vertical pips + bottom Speak pill)
   render_bcast("Dinner is ready" "\x1e" "Time for bed" "\x1e" "Heading out" "\x1e"
@@ -4949,12 +4942,10 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   }
   mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
   LATTER_CHECK(last_row_y1 > 0 && mb0 != nullptr);
-#if LATTER_HAS_MIC
   const HitRegion *sp6 = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
   LATTER_CHECK(sp6 != nullptr);
   LATTER_CHECK(sp6->y0 > last_row_y1);
   LATTER_CHECK(sp6->y1 < mb0->y0);
-#endif
 }
 
 void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
@@ -5026,7 +5017,6 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   LATTER_CHECK(clean_btn->width() == disarm_w);
   LATTER_CHECK(clean_btn->height() == disarm_h);
 
-#if LATTER_HAS_MIC
   ac.broadcast_phrases = "Dinner is ready" "\x1e" "Time for bed";
   home_hub_broadcast_page() = 0;
   render_hub(HomeHubTab::INTERCOM, "D125_BROADCAST_SPEAK");
@@ -5034,7 +5024,6 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   LATTER_CHECK(speak_btn != nullptr);
   LATTER_CHECK(speak_btn->width() == disarm_w);
   LATTER_CHECK(speak_btn->width() <= action_pill_std_w(kUiScaleMilli));
-#endif
 
   // 3. PIN keypad modal ergonomics across all 9 geometries + spacious Desk/Tablet scaling
   ui::pin_pad_open(ui::PinPadTargetKind::AREA_ACTION, "UNLOCK DOOR PIN", 1000U);

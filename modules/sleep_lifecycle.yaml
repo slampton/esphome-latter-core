@@ -186,9 +186,8 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           const uint32_t wake_now_ms = millis();
-          const uint32_t prev_user_act_ms = std::max({latter_core::last_screen_wake_ms(),
-                                                      latter_ui::touch_gesture().last_touch_ms,
-                                                      latter_ui::ui_focus_last_ms()});
+          const uint32_t prev_user_act_ms = std::max(latter_core::last_screen_wake_ms(),
+                                                     latter_ui::touch_gesture().last_touch_ms);
           const uint32_t rth_ms = latter_core::return_to_home_timeout_ms(latter_core::persisted_prefs());
           const bool media_playing_wake =
               rs.audio.local_mp_playing() ||

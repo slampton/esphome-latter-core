@@ -338,7 +338,7 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::action_pill(it, sync_x0, sync_vis_w, sync_cy, sync_vis_h,
                     ctx.theme_primary, ui::chrome_card_bg_on(), "Sync",
                     ctx.col_white, ctx.font_small,
-                    WidgetId::MUSIC_LYRIC_SYNC_BTN, kHitTap | kHitFocusSlot, 0, sync_hit_h);
+                    WidgetId::MUSIC_LYRIC_SYNC_BTN, kHitTap, 0, sync_hit_h);
     sync_hit_bottom = sync_cy + sync_hit_h / 2 + 2;
   }
   if (show_hud) {
@@ -546,7 +546,7 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
         if (eff_w >= 40) {
           frame_hits().add_rect(hx0, hy0, eff_w, hy1 - hy0,
                                 static_cast<uint16_t>(WidgetId::MUSIC_LYRIC_LINE_BASE + hit_slot),
-                                kHitTap | kHitFocusSlot, static_cast<int16_t>(i));
+                                kHitTap, static_cast<int16_t>(i));
           last_hit_y1 = hy1;
           ++hit_slot;
         }
@@ -844,7 +844,7 @@ void render_music_track_root_view(Rgb565Surface &it, const UiFrameContext &ctx,
                  ui::chrome_card_bg_off(), ui::chrome_card_brd_off(),
                  ctx.col_white, ctx.col_slate, ctx.font_small,
                  static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + i),
-                 kHitTap | kHitFocusSlot, static_cast<int16_t>(i),
+                 kHitTap, static_cast<int16_t>(i),
                  icons[i], ">", ctx.col_slate);
   }
 
@@ -903,7 +903,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx,
                      (i == 0) ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                      (i == 0) ? ctx.theme_primary : ui::chrome_card_brd_off(),
                      ctx.col_white, ctx.col_slate, ctx.font_small,
-                     wids[i], kHitTap | kHitFocusSlot, 0, icons[i]);
+                     wids[i], kHitTap, 0, icons[i]);
       }
       render_back_button(it, ctx.cx, ctx.font_small, ly.back_y);
       return;
@@ -1005,7 +1005,7 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx,
                     !can_shuf ? ctx.col_gray : ctx.col_white,
                     ctx.font_small,
                     can_shuf ? WidgetId::MUSIC_SHUFFLE_BTN : WidgetId::NONE,
-                    can_shuf ? (kHitTap | kHitFocusSlot) : 0, 0, q_hit_h);
+                    can_shuf ? (kHitTap) : 0, 0, q_hit_h);
     ui::action_pill(it, sx0 + pw + gap, pw, strip_cy, strip_h,
                     (can_rep && rep_on) ? ctx.theme_primary : ui::chrome_card_brd_off(),
                     (can_rep && rep_on) ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
@@ -1013,11 +1013,11 @@ void render_music_browse_views(Rgb565Surface &it, const UiFrameContext &ctx,
                     !can_rep ? ctx.col_gray : ctx.col_white,
                     ctx.font_small,
                     can_rep ? WidgetId::MUSIC_REPEAT_BTN : WidgetId::NONE,
-                    can_rep ? (kHitTap | kHitFocusSlot) : 0, 0, q_hit_h);
+                    can_rep ? (kHitTap) : 0, 0, q_hit_h);
     ui::action_pill(it, sx0 + 2 * (pw + gap), pw, strip_cy, strip_h,
                     ui::chrome_card_brd_off(), ui::chrome_card_bg_off(),
                     "Clear", ctx.col_slate, ctx.font_small,
-                    WidgetId::MUSIC_QUEUE_CLEAR, kHitTap | kHitFocusSlot, 0, q_hit_h);
+                    WidgetId::MUSIC_QUEUE_CLEAR, kHitTap, 0, q_hit_h);
 
     const int content_top = sy0 + strip_h + dp_px(6);
     const int vis_rows = std::clamp(ly.queue_list_rows, 3, kMaxListSlots);

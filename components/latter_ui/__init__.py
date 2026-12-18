@@ -1,7 +1,4 @@
-"""Latter UI component: stages C++20 UI headers and compiles the universal display UI.
-
-Screenless boards (`capabilities.display: false`) omit `latter_ui` via `latter_core.AUTO_LOAD`.
-"""
+"""Latter UI component: stages C++20 UI headers and compiles the Latter display UI."""
 
 from __future__ import annotations
 
@@ -49,7 +46,7 @@ STAGED_HEADERS: tuple[str, ...] = (
 )
 
 # Minimal global `#include` set emitted into main.cpp for YAML lambdas
-# (`ui_esphome_display.h` transitively includes the full UI API required by `guis/universal/*.yaml`).
+# (`ui_esphome_display.h` transitively includes the full UI API required by `modules/gui.yaml`).
 GLOBAL_YAML_INCLUDES: tuple[str, ...] = (
     "ui_esphome_display.h",
 )

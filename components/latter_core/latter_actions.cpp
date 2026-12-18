@@ -639,7 +639,7 @@ bool emit_verify_settings_pin_impl(std::string_view code) {
   return true;
 }
 
-// 16. set_device_prefs (outbound local touchscreen/rotary preference edits)
+// 16. set_device_prefs (outbound local touchscreen preference edits)
 void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes, uint32_t client_seq) {
   if (changes.empty()) return;
   const std::string boot_str = std::to_string(device_boot_id());

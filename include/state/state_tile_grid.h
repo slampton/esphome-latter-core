@@ -101,7 +101,7 @@ constexpr int resolve_card_slot_count(int override_cnt, int w, int h, bool is_ro
 #ifdef LATTER_SCREEN_W
 constexpr int effective_card_slot_count() noexcept {
   return resolve_card_slot_count(
-      static_cast<int>(LATTER_CARD_SLOT_COUNT),
+      0,
       static_cast<int>(LATTER_SCREEN_W),
       static_cast<int>(LATTER_SCREEN_H),
       LATTER_ROUND_DISPLAY != 0,

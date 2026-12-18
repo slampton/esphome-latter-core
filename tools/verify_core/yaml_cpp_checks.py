@@ -52,9 +52,6 @@ YAML_FULL_LAMBDA_PREAMBLE: Final[str] = """\
 #ifndef LATTER_CHIP_P4
 #define LATTER_CHIP_P4 0
 #endif
-#ifndef LATTER_HAS_TOUCH
-#define LATTER_HAS_TOUCH 1
-#endif
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
@@ -410,7 +407,7 @@ def verify_yaml_cpp_and_ids(failures: list[str]) -> None:
     qual_re = re.compile(r"\b(latter(?:_[a-z0-9_]+)?)::([A-Za-z_][A-Za-z0-9_]*)")
     hal_re = re.compile(r"\b(hal_[A-Za-z0-9_]+)\s*\(")
 
-    for folder in ("modules", "guis", "boards", "devices", "examples"):
+    for folder in ("modules", "boards", "devices", "examples"):
         for yf in iter_repo_files(ROOT / folder):
             if yf.suffix.lower() not in {".yaml", ".yml"}:
                 continue
@@ -509,43 +506,6 @@ def _verify_dangling_yaml_ids(failures: list[str]) -> None:
                     reported_ids.add(key)
                     failures.append(f"[DANGLING SCRIPT ID] {prel} (in {target.name}) calls undefined script '{s_id}'")
 
-    disp_only = ROOT / "modules" / "latter_display_only_firmware.yaml"
-    if disp_only.is_file():
-        chain = collect_yaml_include_chain(disp_only)
-        merged = "\n".join(strip_yaml_comments(p.read_text(encoding="utf-8")) for p in chain)
-        defined_ids = set(
-            re.findall(r"(?m)^\s*-?\s*id\s*:\s*(?:!extend\s+|!remove\s+)?([A-Za-z_][A-Za-z0-9_]*)\b", merged)
-        ) | {
-            "disp1",
-            "bus_internal",
-            "boot_button",
-            "wifi_ctrl",
-            "ble_ctrl",
-            "latter_firmware_update",
-            "hal_release_deep_sleep_holds",
-            "hal_enter_hardware_hibernate",
-        }
-        for p in chain:
-            prel = p.relative_to(ROOT).as_posix()
-            pclean = strip_cpp_strings_and_comments(strip_yaml_comments_keep_lines(p.read_text(encoding="utf-8")))
-            for m_id in re.finditer(r"\bid\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)", pclean):
-                ident = m_id.group(1)
-                key = (disp_only.name, prel, ident)
-                if ident not in defined_ids and key not in reported_ids:
-                    reported_ids.add(key)
-                    failures.append(
-                        f"[DANGLING DISPLAY-ONLY ID] {prel} (in {disp_only.name}) references undefined id({ident})"
-                    )
-            for m_sc in re.finditer(r"(?m)^\s*-?\s*script\.(?:execute|stop|wait)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*$", pclean):
-                s_id = m_sc.group(1)
-                key = (disp_only.name, prel, s_id)
-                if s_id not in defined_ids and key not in reported_ids:
-                    reported_ids.add(key)
-                    failures.append(
-                        f"[DANGLING DISPLAY-ONLY SCRIPT] {prel} (in {disp_only.name}) calls undefined script '{s_id}'"
-                    )
-
-
 def write_yaml_lambdas_syntax_harness(out_cpp: Path) -> int:
     """Generate a host C++20 translation unit compiling standalone-header YAML action lambdas."""
     ns_syms, _ = collect_namespace_symbols()
@@ -585,7 +545,7 @@ def write_yaml_lambdas_syntax_harness(out_cpp: Path) -> int:
         "}",
     ]
     fn_idx = 0
-    for folder in ("modules", "guis"):
+    for folder in ("modules",):
         for yf in iter_repo_files(ROOT / folder):
             if yf.suffix.lower() in {".yaml", ".yml"}:
                 fn_idx = _append_standalone_yaml_lambdas(yf, esp_only_ns_syms, chunks, fn_idx)
@@ -845,7 +805,7 @@ class _FullYamlState:
             if self.hook in ("on_client_connected", "on_client_synced", "on_client_disconnected"):
                 self.active_vars, self.in_vars = [], False
         m_ot = re.match(r"^\s*(on_touch|on_update|on_release)\s*:\s*$", stripped)
-        if m_ot and self.rel.endswith(("gui.yaml", "gui_touch.yaml")):
+        if m_ot and self.rel.endswith("gui.yaml"):
             self.on_touch = m_ot.group(1)
         return self._step_vars(stripped, ind)
 
@@ -869,7 +829,7 @@ class _FullYamlState:
         return False
 
     def resolve_params(self) -> list[tuple[str, str]]:
-        if self.rel.endswith(("gui.yaml", "gui_touch.yaml")):
+        if self.rel.endswith("gui.yaml"):
             gui_map: dict[str, list[tuple[str, str]]] = {
                 "on_touch": [("touch", "TouchPointStub"), ("touches", "std::vector<TouchPointStub>")],
                 "on_update": [("touches", "std::vector<TouchPointStub>")],
@@ -893,8 +853,8 @@ def write_yaml_full_lambdas_syntax_harness(out_cpp: Path, *, include_hal_boards:
     yaml_files = [
         p
         for p in sorted((ROOT / "modules").glob("*.yaml"))
-        if p.name not in {"latter_display_firmware.yaml", "latter_display_only_firmware.yaml"}
-    ] + [ROOT / "guis" / "universal" / "gui.yaml", ROOT / "guis" / "universal" / "gui_touch.yaml"]
+        if p.name != "latter_display_firmware.yaml"
+    ]
     if include_hal_boards:
         yaml_files.extend(sorted((ROOT / "modules" / "hal").glob("*.yaml")))
         yaml_files.extend(sorted((ROOT / "boards").glob("*.yaml")))

@@ -1,10 +1,10 @@
 #pragma once
 
 // ==============================================================================
-// Latter HAL Hardware Capabilities & Manifest v2 Builders (hal_manifest.h)
+// Latter HAL Hardware Capabilities & Manifest v1 Builders (hal_manifest.h)
 // ==============================================================================
-// GUI-agnostic hardware trait defaults, PMU boot telemetry, and Hardware Manifest v2
-// JSON builders shared by screenless latter_core and display builds.
+// Hardware trait defaults, PMU boot telemetry, and Hardware Manifest v1
+// JSON builders for Latter Core display devices.
 // ==============================================================================
 
 #include <cstddef>
@@ -16,7 +16,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026121601L
+#define LATTER_CORE_REV 2026121801L
 #endif
 
 namespace latter_core {
@@ -29,14 +29,6 @@ inline constexpr const char *detect_chip_name() noexcept {
   return "ESP32-P4";
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
   return "ESP32-S3";
-#elif defined(CONFIG_IDF_TARGET_ESP32S2)
-  return "ESP32-S2";
-#elif defined(CONFIG_IDF_TARGET_ESP32C6)
-  return "ESP32-C6";
-#elif defined(CONFIG_IDF_TARGET_ESP32C3)
-  return "ESP32-C3";
-#elif defined(CONFIG_IDF_TARGET_ESP32)
-  return "ESP32";
 #elif LATTER_CHIP_P4
   return "ESP32-P4";
 #elif LATTER_SOC_S3
@@ -76,24 +68,18 @@ inline bool firmware_rolled_back() { return false; }
 #endif
 
 inline std::string build_hardware_manifest_json() {
-  const int disp_w = LATTER_HAS_DISPLAY ? LATTER_SCREEN_W : 0;
-  const int disp_h = LATTER_HAS_DISPLAY ? LATTER_SCREEN_H : 0;
-  const int disp_ppi = LATTER_HAS_DISPLAY ? static_cast<int>(LATTER_PANEL_PPI) : 0;
-  const int disp_corner_r = LATTER_HAS_DISPLAY ? static_cast<int>(LATTER_CORNER_R) : 0;
-  const int art_edge = LATTER_HAS_DISPLAY ? ((disp_w < disp_h) ? disp_w : disp_h) : 0;
-  const int grid_cols = LATTER_HAS_DISPLAY
-                            ? tile_grid_cols_for(disp_w, disp_h, LATTER_ROUND_DISPLAY != 0,
-                                                 LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT,
-                                                 LATTER_IS_STATIONARY != 0)
-                            : 0;
-  const int grid_rows = LATTER_HAS_DISPLAY
-                            ? tile_grid_rows_for(disp_w, disp_h, LATTER_ROUND_DISPLAY != 0,
-                                                 LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT,
-                                                 LATTER_IS_STATIONARY != 0)
-                            : 0;
-  const char *shape = !LATTER_HAS_DISPLAY
-                          ? "none"
-                          : (LATTER_ROUND_DISPLAY ? "circle" : ((disp_w == disp_h) ? "square" : "rect"));
+  const int disp_w = LATTER_SCREEN_W;
+  const int disp_h = LATTER_SCREEN_H;
+  const int disp_ppi = static_cast<int>(LATTER_PANEL_PPI);
+  const int disp_corner_r = static_cast<int>(LATTER_CORNER_R);
+  const int art_edge = (disp_w < disp_h) ? disp_w : disp_h;
+  const int grid_cols = tile_grid_cols_for(disp_w, disp_h, LATTER_ROUND_DISPLAY != 0,
+                                           LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT,
+                                           LATTER_IS_STATIONARY != 0);
+  const int grid_rows = tile_grid_rows_for(disp_w, disp_h, LATTER_ROUND_DISPLAY != 0,
+                                           LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT,
+                                           LATTER_IS_STATIONARY != 0);
+  const char *shape = LATTER_ROUND_DISPLAY ? "circle" : ((disp_w == disp_h) ? "square" : "rect");
   const char *chip = detect_chip_name();
 #if defined(USE_ESP32) && !defined(CONFIG_SPIRAM)
   const int psram_mb = 0;
@@ -113,14 +99,10 @@ inline std::string build_hardware_manifest_json() {
   const int video_grid_fps =
       !LATTER_HAS_VIDEO_STREAM ? 0 : (LATTER_HAS_HW_JPEG ? (LATTER_HAS_BATTERY ? 5 : 8) : 2);
   char audio_buf[96];
-  if (LATTER_HAS_AUDIO) {
-    std::snprintf(audio_buf, sizeof(audio_buf),
-                  "{\"out_rate\":%d,\"out_ch\":%d,\"out_bits\":%d,\"in_rate\":%d}",
-                  static_cast<int>(LATTER_AUDIO_OUT_RATE), static_cast<int>(LATTER_AUDIO_OUT_CH),
-                  static_cast<int>(LATTER_AUDIO_OUT_BITS), static_cast<int>(LATTER_AUDIO_IN_RATE));
-  } else {
-    std::snprintf(audio_buf, sizeof(audio_buf), "null");
-  }
+  std::snprintf(audio_buf, sizeof(audio_buf),
+                "{\"out_rate\":%d,\"out_ch\":%d,\"out_bits\":%d,\"in_rate\":%d}",
+                static_cast<int>(LATTER_AUDIO_OUT_RATE), static_cast<int>(LATTER_AUDIO_OUT_CH),
+                static_cast<int>(LATTER_AUDIO_OUT_BITS), static_cast<int>(LATTER_AUDIO_IN_RATE));
   char beacon_buf[112];
 #if defined(USE_LATTER_BEACON)
   std::snprintf(beacon_buf, sizeof(beacon_buf),
@@ -132,9 +114,9 @@ inline std::string build_hardware_manifest_json() {
   char buf[1024];
   const int len = std::snprintf(
       buf, sizeof(buf),
-      "{\"v\":2,\"contract\":%d,\"fw\":\"0.9.0\",\"board\":\"%s\",\"boot_id\":%lu,"
+      "{\"v\":1,\"fw\":\"0.9.0\",\"board\":\"%s\",\"boot_id\":%lu,"
       "\"w\":%d,\"h\":%d,\"shape\":\"%s\",\"ppi\":%d,\"corner_r\":%d,\"art_edge\":%d,"
-      "\"display\":%d,\"touch\":%d,\"audio\":%s,\"mic\":%d,\"spk\":%d,"
+      "\"audio\":%s,"
       "\"imu\":%d,\"battery\":%d,\"has_rtc\":%d,\"stationary\":%d,\"wearable\":%d,"
       "\"ips\":%d,\"chip\":\"%s\",\"psram_mb\":%d,"
       "\"video\":{\"hw_jpeg\":%d,\"max_w\":%d,\"max_h\":%d,\"max_fps\":%d,\"grid_fps\":%d},"
@@ -142,10 +124,9 @@ inline std::string build_hardware_manifest_json() {
       "\"grid_cols\":%d,\"grid_rows\":%d,"
       "\"beacon\":%s,"
       "\"core_rev\":%ld,\"reset\":\"%s\",\"crash\":%d,\"rollback\":%d}",
-      kManifestProtocolContractVersion, LATTER_BOARD_ID, static_cast<unsigned long>(device_boot_id()),
+      LATTER_BOARD_ID, static_cast<unsigned long>(device_boot_id()),
       disp_w, disp_h, shape, disp_ppi, disp_corner_r, art_edge,
-      static_cast<int>(LATTER_HAS_DISPLAY), static_cast<int>(LATTER_HAS_TOUCH),
-      audio_buf, static_cast<int>(LATTER_HAS_MIC), static_cast<int>(LATTER_HAS_SPEAKER),
+      audio_buf,
       static_cast<int>(LATTER_HAS_IMU), static_cast<int>(LATTER_HAS_BATTERY), static_cast<int>(LATTER_HAS_RTC),
       static_cast<int>(LATTER_IS_STATIONARY), static_cast<int>(LATTER_IS_WEARABLE),
       static_cast<int>(LATTER_PANEL_IPS), chip, psram_mb,

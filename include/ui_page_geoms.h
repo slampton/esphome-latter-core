@@ -27,7 +27,7 @@ inline void register_home_activity_hit_regions(FrameHitTable &hits, int cx, int 
   const int body_w = (card_w - eff_drop_w - eff_act_w > 1) ? (card_w - eff_drop_w - eff_act_w) : 1;
   const int act_x0 = card_x0 + body_w;
   const int drop_x0 = card_x0 + card_w - eff_drop_w;
-  constexpr uint8_t kFlags = kHitTap | kHitFocusSlot;
+  constexpr uint8_t kFlags = kHitTap;
 
   if (two_rows_rendered && bot_slot >= 0) {
     const int row0_h = card_h / 2;
@@ -307,7 +307,7 @@ inline void register_home_hub_pill_deck_hits(
     const int hh = (geoms[i].hit_h > geoms[i].h) ? geoms[i].hit_h : geoms[i].h;
     hits.add_centered_rect(geoms[i].cx, geoms[i].cy, hw, hh,
                            static_cast<uint16_t>(base_widget_id + codes[i]),
-                           kHitTap | kHitFocusSlot, static_cast<int16_t>(codes[i]));
+                           kHitTap, static_cast<int16_t>(codes[i]));
   }
 }
 
@@ -317,9 +317,9 @@ inline void register_thermostat_stepper_hits(
   if (!show_setpoint_btns || btn_r <= 0) return;
   const int pad = (btn_hit_r > btn_r) ? (btn_hit_r - btn_r) : 0;
   hits.add_circle(minus_cx, hero_cy, btn_r, WidgetId::CLIMATE_MINUS_BTN,
-                  kHitTap | kHitFocusCircle, -1, pad);
+                  kHitTap | kHitCircle, -1, pad);
   hits.add_circle(plus_cx, hero_cy, btn_r, WidgetId::CLIMATE_PLUS_BTN,
-                  kHitTap | kHitFocusCircle, 1, pad);
+                  kHitTap | kHitCircle, 1, pad);
 }
 
 // ==============================================================================
@@ -648,16 +648,16 @@ inline void register_volume_popover_hits(
   }
   if (g.has_mute && g.mute_r > 0 && wids.mute != WidgetId::NONE) {
     ht.add_circle(g.pop_cx, g.mute_cy, g.mute_r,
-                  wids.mute, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, g.mute_pad);
+                  wids.mute, kHitTap | kHitCircle, 0, g.mute_pad);
   }
   if (g.has_step && g.orb_r > 0) {
     if (wids.vol_up != WidgetId::NONE) {
       ht.add_circle(g.pop_cx, g.up_cy, g.orb_r,
-                    wids.vol_up, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, g.orb_pad);
+                    wids.vol_up, kHitTap | kHitCircle, 0, g.orb_pad);
     }
     if (wids.vol_down != WidgetId::NONE) {
       ht.add_circle(g.pop_cx, g.down_cy, g.orb_r,
-                    wids.vol_down, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, g.orb_pad);
+                    wids.vol_down, kHitTap | kHitCircle, 0, g.orb_pad);
     }
   }
 }
@@ -757,21 +757,21 @@ inline void register_music_scrub_hits(
     FrameHitTable &ht, const MusicScrubGeom &g, bool can_shuffle = true, bool can_repeat = true) {
   register_music_modal_backdrop_hits(ht, g.w, g.h, g.bounds_x0, g.bounds_y0, g.bounds_w, g.bounds_h);
   ht.add_rect(g.slider_x0, g.slider_y0, g.slider_w, g.slider_h,
-              WidgetId::MUSIC_SCRUB_BAR, kHitTap | kHitHorizSlider | kHitFocusSlot);
+              WidgetId::MUSIC_SCRUB_BAR, kHitTap | kHitHorizSlider);
   ht.add_rect(g.step_back_x0, g.step_y0, g.step_btn_w, g.step_h,
-              WidgetId::MUSIC_SCRUB_STEP_BACK, kHitTap | kHitFocusSlot);
+              WidgetId::MUSIC_SCRUB_STEP_BACK, kHitTap);
   ht.add_rect(g.step_fwd_x0, g.step_y0, g.step_btn_w, g.step_h,
-              WidgetId::MUSIC_SCRUB_STEP_FWD, kHitTap | kHitFocusSlot);
+              WidgetId::MUSIC_SCRUB_STEP_FWD, kHitTap);
   if (can_shuffle) {
     ht.add_rect(g.shuf_x0, g.mode_y0, g.mode_btn_w, g.mode_h,
-                WidgetId::MUSIC_SHUFFLE_BTN, kHitTap | kHitFocusSlot);
+                WidgetId::MUSIC_SHUFFLE_BTN, kHitTap);
   }
   if (can_repeat) {
     ht.add_rect(g.rep_x0, g.mode_y0, g.mode_btn_w, g.mode_h,
-                WidgetId::MUSIC_REPEAT_BTN, kHitTap | kHitFocusSlot);
+                WidgetId::MUSIC_REPEAT_BTN, kHitTap);
   }
   ht.add_rect(g.fav_x0, g.mode_y0, g.mode_btn_w, g.mode_h,
-              WidgetId::MUSIC_FAVORITE_BTN, kHitTap | kHitFocusSlot);
+              WidgetId::MUSIC_FAVORITE_BTN, kHitTap);
 }
 
 struct MusicActionSheetGeom {
@@ -835,7 +835,7 @@ inline void register_music_action_sheet_hits(
   }
   for (int i = 0; i < g.item_count; ++i) {
     ht.add_rect(g.item_x0[i], g.item_y0[i], g.item_w[i], g.item_h[i],
-                wids[i], kHitTap | kHitFocusSlot, static_cast<int16_t>(i), g.item_hit_pad[i]);
+                wids[i], kHitTap, static_cast<int16_t>(i), g.item_hit_pad[i]);
   }
 }
 

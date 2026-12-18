@@ -1,5 +1,5 @@
 # ==============================================================================
-# Latter Universal Multi-Geometry GUI Shell (guis/universal/gui.yaml)
+# Latter Multi-Geometry Display & Touch Shell (modules/gui.yaml)
 # Thin declarative font/palette shell + compositor dispatch to compiled page_*.cpp
 # and touch_engine.cpp translation units in components/latter_ui/.
 # Font pixel sizes are auto-derived from latter_core: display traits via size: 1 (D-087).
@@ -132,3 +132,23 @@ display:
       ctx.fw_release_summary = sys_fw_sum;
       ctx.primary_wake_word = sys_wake_word;
       latter_ui::render_esphome_display_frame(id(disp1), it, ctx);
+
+touchscreen:
+  - id: !extend touch_screen
+    on_touch:
+      then:
+        - lambda: |-
+            id(sync_ui_touch_runtime).execute();
+            latter_ui::touch_engine().on_touch_down(static_cast<int>(touch.x), static_cast<int>(touch.y), millis());
+    on_update:
+      then:
+        - lambda: |-
+            id(sync_ui_touch_runtime_fast).execute();
+            if (!touches.empty()) {
+              latter_ui::touch_engine().on_touch_move(static_cast<int>(touches[0].x), static_cast<int>(touches[0].y), millis());
+            }
+    on_release:
+      then:
+        - lambda: |-
+            id(sync_ui_touch_runtime).execute();
+            latter_ui::touch_engine().on_touch_up(millis());

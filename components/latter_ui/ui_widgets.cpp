@@ -140,7 +140,7 @@ void render_back_button(Rgb565Surface &it, int cx, UiFontView font,
   const int hit_w = std::min(max_span, std::max(dp_px(220), ly.min_hit_px() * 2));
   const int hit_pad = std::max(0, (ly.min_hit_px() - hit_h + 1) / 2);
   frame_hits().add_rect(cx - hit_w / 2, hit_y0, hit_w, hit_h,
-                        WidgetId::BACK_BUTTON, kHitTap | kHitFocusSlot, 0, hit_pad);
+                        WidgetId::BACK_BUTTON, kHitTap, 0, hit_pad);
 }
 
 void render_offline_pill(Rgb565Surface &it, int cx, uint32_t now_ms,
@@ -382,7 +382,7 @@ void action_pill_row(Rgb565Surface &it, int cy, int h,
   for (int i = 0; i < gn; ++i) {
     action_pill(it, geoms[i].cx - geoms[i].w / 2, geoms[i].w, geoms[i].cy, geoms[i].h,
                 items[i].border_c, items[i].bg_c, items[i].label, items[i].text_c, font,
-                items[i].widget_id, kHitTap | kHitFocusSlot, items[i].param,
+                items[i].widget_id, kHitTap, items[i].param,
                 geoms[i].hit_h, items[i].leading_mdi);
   }
 }
@@ -432,10 +432,10 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
              ? std::max(eff_h, std::min(ly.min_hit_px(), std::max(ly.slot5_h, eff_h + dp_px(10))))
              : std::max(eff_h, ly.min_hit_px()));
   if (left_wid != WidgetId::NONE) {
-    frame_hits().add_rect(left_x0, cy - hit_h / 2, seg_w, hit_h, left_wid, kHitTap | kHitFocusSlot, 0);
+    frame_hits().add_rect(left_x0, cy - hit_h / 2, seg_w, hit_h, left_wid, kHitTap, 0);
   }
   if (right_wid != WidgetId::NONE) {
-    frame_hits().add_rect(right_x0, cy - hit_h / 2, seg_w, hit_h, right_wid, kHitTap | kHitFocusSlot, 1);
+    frame_hits().add_rect(right_x0, cy - hit_h / 2, seg_w, hit_h, right_wid, kHitTap, 1);
   }
 }
 
@@ -502,7 +502,7 @@ void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
     if (widget_id != WidgetId::NONE) {
       const int sl_pad = std::clamp(dp_px(6), 4, 8);
       frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id,
-                                     kHitTap | kHitHorizSlider | kHitFocusSlot, param, sl_pad);
+                                     kHitTap | kHitHorizSlider, param, sl_pad);
     }
   }
 
@@ -604,7 +604,7 @@ void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
   if (widget_id != WidgetId::NONE) {
     // Pixel-exact horizontal track bounds so norm_x(touch.x) aligns 1:1 with the rendered slider track.
     frame_hits().add_rect(track_x0, cy - eff_hit_h / 2, track_w, eff_hit_h,
-                          widget_id, kHitTap | kHitHorizSlider | kHitFocusSlot, param);
+                          widget_id, kHitTap | kHitHorizSlider, param);
   }
 }
 
@@ -639,7 +639,7 @@ void color_swatch_strip(Rgb565Surface &it, int cx, int cy, int max_w,
     }
     if (base_widget_id != WidgetId::NONE) {
       frame_hits().add_circle(sx, cy, r, static_cast<uint16_t>(base_widget_id + i),
-                              kHitTap | kHitFocusSlot | kHitFocusCircle, static_cast<int16_t>(i), eff_pad);
+                              kHitTap | kHitCircle, static_cast<int16_t>(i), eff_pad);
     }
   }
 }
@@ -957,7 +957,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   }
 
   if (widget_id != WidgetId::NONE && !disabled) {
-    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, kHitTap | kHitFocusSlot, param);
+    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, kHitTap, param);
   }
 }
 
@@ -992,7 +992,7 @@ void keypad_button(Rgb565Surface &it, int cx, int cy, int w, int h,
   if (widget_id != WidgetId::NONE) {
     const int min_px = layout().min_hit_px();
     const int req_pad = std::max(0, (std::max(min_px - eff_w, min_px - eff_h) + 1) / 2);
-    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, kHitTap | kHitFocusSlot, param, req_pad);
+    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, kHitTap, param, req_pad);
   }
 }
 
@@ -1022,7 +1022,7 @@ void toggle_card_row(Rgb565Surface &it, int cx, int y_mid, int w, int h,
   toggle_switch(it, sw_cx, y_mid, is_on, active_col);
 
   if (widget_id != WidgetId::NONE) {
-    frame_hits().add_centered_rect(cx, y_mid, eff_w, eff_h, widget_id, kHitTap | kHitFocusSlot, param);
+    frame_hits().add_centered_rect(cx, y_mid, eff_w, eff_h, widget_id, kHitTap, param);
   }
 }
 
@@ -1050,7 +1050,7 @@ void stepper_row(Rgb565Surface &it, int cx, int y_top, int h,
       frame_hits().add_centered_rect(
           bx, y_mid, btn_w, eff_h,
           static_cast<uint16_t>(base_widget_id + i),
-          kHitTap | kHitFocusSlot, static_cast<int16_t>(i));
+          kHitTap, static_cast<int16_t>(i));
     }
   }
 }
@@ -1320,7 +1320,7 @@ void hsv_color_wheel(Rgb565Surface &it, const ColorWheelGeom &geom,
 
   if (widget_id != WidgetId::NONE) {
     const int hit_r = r_out + std::max(8, static_cast<int>(12.0f * ws));
-    frame_hits().add_circle(cx, cy, hit_r, widget_id, kHitTap | kHitFocusSlot | kHitFocusCircle);
+    frame_hits().add_circle(cx, cy, hit_r, widget_id, kHitTap | kHitCircle);
   }
 }
 
@@ -1418,7 +1418,7 @@ void game_over_sheet(Rgb565Surface &it, int cx, int cy,
   const int pill_w = action_pill_fit_w(cta_lbl, font_body, std::max(64, scrim_w - dp_px(32)));
   action_pill_centered(it, cx, pill_w, vs.cy[cta_idx], pill_h,
                        theme_primary, chrome_card_bg_on(), cta_lbl, col_white, font_body,
-                       cta_wid, kHitTap | kHitFocusSlot, 0);
+                       cta_wid, kHitTap, 0);
 }
 
 PinPadModalState &pin_pad_state() { return g_pin_pad; }
@@ -1579,7 +1579,7 @@ void pin_pad_modal(Rgb565Surface &it, int cx, uint32_t now_ms,
   const int cancel_w = std::min(cancel_max_w, std::max(dp_px(200), ly.min_hit_px() * 2));
   const int cancel_pad = std::max(0, (ly.min_hit_px() - cancel_h + 1) / 2);
   frame_hits().add_rect(cx - cancel_w / 2, cancel_y0, cancel_w, cancel_h,
-                        WidgetId::PIN_PAD_CANCEL, kHitTap | kHitFocusSlot, 0, cancel_pad);
+                        WidgetId::PIN_PAD_CANCEL, kHitTap, 0, cancel_pad);
 }
 
 }  // namespace ui

@@ -24,9 +24,7 @@ int collect_system_dashboard_tiles(SysDashboardTileSpec out[kMaxSystemDashboardI
   int n = 0;
   out[n++] = {"Display", RouteId::SETTINGS_DISPLAY};
   out[n++] = {"Interface", RouteId::SETTINGS_INTERFACE};
-#if LATTER_HAS_MIC || LATTER_HAS_SPEAKER
   out[n++] = {"Audio", RouteId::SETTINGS_AUDIO};
-#endif
   out[n++] = {"Power", RouteId::SETTINGS_POWER};
 #if LATTER_HAS_BLE_BEACON && !LATTER_IS_STATIONARY
   out[n++] = {"Presence", RouteId::SETTINGS_PRESENCE};
@@ -60,18 +58,11 @@ int collect_system_interface_rows(SysInterfaceRowId out[5]) noexcept {
 }
 
 int collect_system_audio_rows(SysAudioRowId out[4]) noexcept {
-  (void)out;
   int n = 0;
-#if LATTER_HAS_MIC
   out[n++] = SysAudioRowId::WAKE_MODE;
   out[n++] = SysAudioRowId::WAKE_WORD;
-#endif
-#if LATTER_HAS_SPEAKER
   out[n++] = SysAudioRowId::ALERT_VOL;
-#endif
-#if LATTER_HAS_MIC
   out[n++] = SysAudioRowId::WAKE_SCREEN;
-#endif
   return n;
 }
 
@@ -80,9 +71,7 @@ int collect_system_power_rows(SysPowerRowId out[6]) noexcept {
 #if LATTER_HAS_IMU
   out[n++] = SysPowerRowId::PICKUP_WAKE;
 #endif
-#if LATTER_HAS_TOUCH
   out[n++] = SysPowerRowId::TAP_WAKE;
-#endif
 #if LATTER_HAS_BATTERY
   out[n++] = SysPowerRowId::BATTERY_TIMEOUT;
 #endif
@@ -143,7 +132,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   auto draw_cycle_card_y = [&](int y_mid, const char *label, bool enabled = true,
                                uint16_t wid = WidgetId::NONE,
-                               uint8_t flags = kHitTap | kHitFocusSlot,
+                               uint8_t flags = kHitTap,
                                int16_t param = 0) {
     ui::setting_cycle_row(it, cx, y_mid, row_w, row_h, label, enabled,
                           font_small, col_white, col_slate, col_silver,
@@ -174,7 +163,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const std::string fit_lbl = fit_text_to_width_font(label != nullptr ? label : "", row_w - dp_px(20), font_small);
     render_card_box(it, cx - row_w / 2, y_mid - row_h / 2, row_w, row_h, bg_c, brd_c, kRadiusCardPx());
     ui::shadow_print(it, cx, y_mid, font_small, txt_c, TextAlign::CENTER, fit_lbl.c_str());
-    add_row_hit(y_mid, wid, kHitTap | kHitFocusSlot, param);
+    add_row_hit(y_mid, wid, kHitTap, param);
   };
 
   auto draw_right_chevrons = [&](bool show_up, bool show_down) {
@@ -286,7 +275,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                                : ((ctx.auto_brightness_opt == "Time Schedule") ? "Sched"
                                : ((ctx.auto_brightness_opt == "Ambient Light") ? "Ambient" : "Off"));
             std::snprintf(buf, sizeof(buf), "Auto Bright: %s", ab_s);
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
           case SysDisplayRowId::BRIGHTNESS: {
@@ -302,7 +291,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
           }
           case SysDisplayRowId::COLOR: {
             std::snprintf(buf, sizeof(buf), "Color: %s", ctx.accent_color_opt.c_str());
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             const int swatch_x = ly.sys_color_swatch_x();
             const int sw_r = dp_px(9);
             fast_filled_circle(it, swatch_x, y, sw_r, theme_primary);
@@ -319,14 +308,14 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                                         ? pref_glass_style_cstr(prefs)
                                         : ctx.glass_style_opt.c_str();
             std::snprintf(buf, sizeof(buf), "Glass Style: %s", glass_lbl);
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
           case SysDisplayRowId::SAVER_MODE: {
             const char *short_m = (ctx.screensaver_mode_opt == "Docked Only") ? "Docked"
                                                                               : ctx.screensaver_mode_opt.c_str();
             std::snprintf(buf, sizeof(buf), "Saver: %s", short_m);
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
           case SysDisplayRowId::SAVER_STYLE: {
@@ -340,7 +329,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             else if (ctx.screensaver_style_opt == "Prism Silk") short_s = "Silk";
             else if (ctx.screensaver_style_opt == "Rain on Glass") short_s = "Glass";
             std::snprintf(buf, sizeof(buf), "Saver Style: %s", short_s);
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
         }
@@ -382,7 +371,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         switch (rid) {
           case SysInterfaceRowId::FORMAT:
             std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h_format ? "24-Hour" : "12-Hour");
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           case SysInterfaceRowId::CLOCK_FACE: {
             const char *face_lbl = "Minimal";
@@ -394,7 +383,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             else if (ctx.clock_face_style_opt == "Word Clock") face_lbl = "Words";
             else if (ctx.clock_face_style_opt == "Live Weather") face_lbl = "Weather";
             std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
           case SysInterfaceRowId::WEATHER_SKY:
@@ -402,12 +391,12 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           case SysInterfaceRowId::MUSIC_AUTO_OPEN:
             std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s", ctx.music_auto_open_opt.c_str());
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           case SysInterfaceRowId::NAV_BAR_OVERFLOW: {
             const bool is_more = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
             std::snprintf(buf, sizeof(buf), "Menu Bar: %s", is_more ? "More" : "Scroll");
-            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap | kHitFocusSlot, rparam);
+            draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
         }
@@ -435,11 +424,11 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       switch (rid) {
         case SysAudioRowId::WAKE_MODE:
           std::snprintf(buf, sizeof(buf), "Wake Mode: %s", ctx.va_wake_word_mode_opt.c_str());
-          draw_cycle_card_y(y, buf, true, wid, kHitTap | kHitFocusSlot, rparam);
+          draw_cycle_card_y(y, buf, true, wid, kHitTap, rparam);
           break;
         case SysAudioRowId::WAKE_WORD:
           std::snprintf(buf, sizeof(buf), "Wake Word: %s", ctx.primary_wake_word.c_str());
-          draw_cycle_card_y(y, buf, ww_en, ww_en ? wid : WidgetId::NONE, kHitTap | kHitFocusSlot, rparam);
+          draw_cycle_card_y(y, buf, ww_en, ww_en ? wid : WidgetId::NONE, kHitTap, rparam);
           break;
         case SysAudioRowId::ALERT_VOL: {
           const int av = std::clamp(ctx.alert_vol_pct, 20, 100);
@@ -504,7 +493,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           }
         }
-        draw_cycle_card_y(y, buf, true, wid, kHitTap | kHitFocusSlot, rparam);
+        draw_cycle_card_y(y, buf, true, wid, kHitTap, rparam);
       }
       if (menu_scroll_active) set_clip_y_band(prev_clip_y0, prev_clip_y1);
     }
@@ -523,7 +512,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     std::snprintf(buf, sizeof(buf), "Beacon Mode: %s", pref_ble_beacon_mode_cstr(prefs));
     draw_cycle_card_y(ly.list_row_y(1), buf, ctx.ble_active,
                       ctx.ble_active ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1) : WidgetId::NONE,
-                      kHitTap | kHitFocusSlot, 1);
+                      kHitTap, 1);
 #endif
     draw_back();
 
@@ -590,7 +579,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       const int cta_w = ui::action_pill_fit_w("Update Now", font_small, max_cta_w);
       ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
                                theme_primary, ui::chrome_card_bg_off(), "Update Now", col_white,
-                               font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+                               font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap);
     } else {
       std::snprintf(buf, sizeof(buf), "Latest: v%s", version_str);
       ui::shadow_print(it, cx, y_avail, font_small, col_silver, TextAlign::CENTER, buf);
@@ -600,21 +589,21 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         const int cta_w = ui::action_pill_fit_w("Checking...", font_small, max_cta_w);
         ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
                                  theme_primary, ui::chrome_card_bg_off(), "Checking...", col_white,
-                                 font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+                                 font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap);
       } else if (rs.nav.update_check_state == 2) {
         ui::shadow_print(it, cx, y_summ, font_small, col_slate, TextAlign::CENTER,
                          "No updates available");
         const int cta_w = ui::action_pill_fit_w("Up to date", font_small, max_cta_w);
         ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
                                  card_brd_on, ui::chrome_card_bg_off(), "Up to date", col_white,
-                                 font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+                                 font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap);
       } else {
         ui::shadow_print(it, cx, y_summ, font_small, col_slate, TextAlign::CENTER,
                          "Firmware is up to date");
         const int cta_w = ui::action_pill_fit_w("Check for Updates", font_small, max_cta_w);
         ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
                                  theme_primary, ui::chrome_card_bg_off(), "Check for Updates", col_white,
-                                 font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+                                 font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap);
       }
     }
     draw_back();
@@ -725,7 +714,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const int save_w = ui::action_pill_fit_w("Save Custom Color", font_small, save_max_w);
     ui::action_pill_centered(it, cx, save_w, save_y, save_h,
                              theme_primary, ui::chrome_card_bg_off(), "Save Custom Color", col_white, font_small,
-                             WidgetId::COLOR_WHEEL_SAVE, kHitTap | kHitFocusSlot);
+                             WidgetId::COLOR_WHEEL_SAVE, kHitTap);
     draw_back();
   }
 }

@@ -277,7 +277,6 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   std::vector<std::string> phrases;
   const int total_cnt = parse_broadcast_phrases(ac.broadcast_phrases, phrases);
 
-  const bool has_mic = (LATTER_HAS_MIC != 0);
   const int speak_h = action_pill_std_h(kUiScaleMilli);
   const int std_speak_w = action_pill_std_w(kUiScaleMilli);
   const int speak_hit_h = std::max(speak_h, min_hit);
@@ -288,30 +287,22 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   const Color speak_bg = dictating ? ui::chrome_danger_bg() : ui::chrome_card_bg_off();
   const char *speak_mdi = dictating ? "mdi:microphone-off" : "mdi:microphone";
 
-  const int per_pg = home_hub_broadcast_per_page(has_mic, has_mode_bar);
+  const int per_pg = home_hub_broadcast_per_page(true, has_mode_bar);
   const int total_pages = std::max(1, (total_cnt + per_pg - 1) / per_pg);
   const int pips_inset = (total_pages > 1) ? 24 : 14;
   const int speak_cy = content_bot - speak_h / 2 - std::max(2, dp_px(4));
-  const int rows_bot = has_mic
-                           ? (speak_cy - speak_hit_h / 2 - std::max(4, dp_px(6)))
-                           : content_bot;
+  const int rows_bot = speak_cy - speak_hit_h / 2 - std::max(4, dp_px(6));
 
   if (total_cnt <= 0) {
     home_hub_broadcast_page() = 0;
-    if (has_mic) {
-      const int empty_cy = (content_top + rows_bot) / 2;
-      render_empty_state(it, cx, empty_cy,
-                         "No Quick Phrases configured", ctx.font_small, ctx.col_slate);
-      const int speak_w = std::min({std_speak_w, ly.band_safe_span(speak_cy, speak_h, dp_px(14))});
-      ui::action_pill_centered(it, cx, speak_w, speak_cy, speak_h,
-                               speak_brd, speak_bg, speak_lbl, ctx.col_white,
-                               ctx.font_small, WidgetId::INTERCOM_SPEAK_BTN,
-                               kHitTap | kHitFocusSlot, 0, speak_hit_h, speak_mdi);
-    } else {
-      const int mid_cy = (content_top + content_bot) / 2;
-      render_empty_state(it, cx, mid_cy,
-                         "No Quick Phrases configured", ctx.font_small, ctx.col_slate);
-    }
+    const int empty_cy = (content_top + rows_bot) / 2;
+    render_empty_state(it, cx, empty_cy,
+                       "No Quick Phrases configured", ctx.font_small, ctx.col_slate);
+    const int speak_w = std::min({std_speak_w, ly.band_safe_span(speak_cy, speak_h, dp_px(14))});
+    ui::action_pill_centered(it, cx, speak_w, speak_cy, speak_h,
+                             speak_brd, speak_bg, speak_lbl, ctx.col_white,
+                             ctx.font_small, WidgetId::INTERCOM_SPEAK_BTN,
+                             kHitTap, 0, speak_hit_h, speak_mdi);
     return;
   }
 
@@ -347,15 +338,15 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
                  ui::chrome_card_bg_off(), ui::chrome_card_brd_on(),
                  ctx.col_white, ctx.col_slate, ctx.font_small,
                  static_cast<uint16_t>(WidgetId::INTERCOM_ROW_BASE + i),
-                 kHitTap | kHitFocusSlot, static_cast<int16_t>(g_idx),
+                 kHitTap, static_cast<int16_t>(g_idx),
                  "mdi:bullhorn");
   }
-  if (has_mic) {
+  {
     const int speak_w = std::min({std_speak_w, ly.band_safe_span(speak_cy, speak_h, dp_px(pips_inset))});
     ui::action_pill_centered(it, cx, speak_w, speak_cy, speak_h,
                              speak_brd, speak_bg, speak_lbl, ctx.col_white,
                              ctx.font_small, WidgetId::INTERCOM_SPEAK_BTN,
-                             kHitTap | kHitFocusSlot, 0, speak_hit_h, speak_mdi);
+                             kHitTap, 0, speak_hit_h, speak_mdi);
   }
   if (total_pages > 1) {
     render_vertical_page_pips(it, cur_pg > 0, cur_pg + 1 < total_pages,

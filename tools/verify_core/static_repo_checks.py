@@ -246,7 +246,7 @@ def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
 
 def verify_terminology_and_yaml_globals(failures: list[str]) -> None:
     """Enforce terminology, trait-based C++ branching, zero YAML globals, and descriptive product options."""
-    for folder in ("components", "include", "modules", "guis", "boards", "devices", "examples"):
+    for folder in ("components", "include", "modules", "boards", "devices", "examples"):
         for path in iter_repo_files(ROOT / folder):
             suffix = path.suffix.lower()
             if suffix not in TEXT_EXTS:

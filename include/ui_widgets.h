@@ -236,7 +236,7 @@ void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
                  UiColor border_c, UiColor bg_c,
                  const char *label, UiColor text_c, UiFontView font,
                  uint16_t widget_id = WidgetId::NONE,
-                 uint8_t flags = kHitTap | kHitFocusSlot, int16_t param = 0,
+                 uint8_t flags = kHitTap, int16_t param = 0,
                  int hit_h_min = -1, const char *leading_mdi = nullptr);
 
 void action_pill_centered(Rgb565Surface &it, int cx, int w, int y_mid, int h,
@@ -244,7 +244,7 @@ void action_pill_centered(Rgb565Surface &it, int cx, int w, int y_mid, int h,
                           const char *label, UiColor text_c,
                           UiFontView font,
                           uint16_t widget_id = WidgetId::NONE,
-                          uint8_t flags = kHitTap | kHitFocusSlot, int16_t param = 0,
+                          uint8_t flags = kHitTap, int16_t param = 0,
                           int hit_h_min = -1, const char *leading_mdi = nullptr);
 
 struct ActionPillSpec {
@@ -284,7 +284,7 @@ void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                        UiColor col_white, UiColor col_slate,
                        UiColor chevron_col,
                        uint16_t widget_id = WidgetId::NONE,
-                       uint8_t flags = kHitTap | kHitFocusSlot, int16_t param = 0);
+                       uint8_t flags = kHitTap, int16_t param = 0);
 
 void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                      const char *label, int pct, int min_pct, int max_pct, bool enabled,
@@ -310,7 +310,7 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
               UiColor text_c, UiColor sub_c,
               UiFontView font,
               uint16_t widget_id = WidgetId::NONE,
-              uint8_t flags = kHitTap | kHitFocusSlot, int16_t param = 0,
+              uint8_t flags = kHitTap, int16_t param = 0,
               const char *leading_mdi = nullptr,
               const char *right_badge = nullptr,
               UiColor right_badge_c = kPalSlate);
@@ -327,7 +327,7 @@ void labeled_action_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                         UiColor cta_border_c, UiColor cta_bg_c,
                         UiColor cta_text_c,
                         UiFontView cta_font,
-                        uint16_t cta_wid, uint8_t cta_flags = kHitTap | kHitFocusSlot,
+                        uint16_t cta_wid, uint8_t cta_flags = kHitTap,
                         int16_t cta_param = 0, int cta_hit_h_min = -1,
                         TileDrawIconFn draw_icon_fn = nullptr, void *icon_ctx = nullptr,
                         UiColor icon_c = UiColor::WHITE);
@@ -362,7 +362,7 @@ void icon_circle_button(Rgb565Surface &it, int cx, int cy, int r,
                         UiColor icon_c,
                         TileDrawIconFn draw_icon_fn, void *user_ctx,
                         uint16_t widget_id = WidgetId::NONE,
-                        uint8_t flags = kHitTap | kHitFocusSlot | kHitFocusCircle,
+                        uint8_t flags = kHitTap | kHitCircle,
                         int16_t param = 0, int hit_pad = -1);
 
 void keypad_button(Rgb565Surface &it, int cx, int cy, int w, int h,

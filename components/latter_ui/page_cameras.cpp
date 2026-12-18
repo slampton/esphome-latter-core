@@ -130,13 +130,13 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
                    ui::chrome_card_bg_off(), ui::chrome_card_brd_on(),
                    ctx.col_white, ctx.col_slate, ctx.font_small,
                    static_cast<uint16_t>(WidgetId::CAM_REPLY_BASE + slot),
-                   kHitTap | kHitFocusSlot, static_cast<int16_t>(idx));
+                   kHitTap, static_cast<int16_t>(idx));
     } else if (can_unlock) {
       const char *lbl = cam->unlock_is_lock() ? "Unlock Door" : "Open Garage";
       ui::list_row(it, ctx.cx, y, ly.list_card_w, row_h, lbl, nullptr,
                    ui::chrome_card_bg_on(), ctx.col_gold,
                    ctx.col_white, ctx.col_slate, ctx.font_small,
-                   WidgetId::CAM_UNLOCK_BTN, kHitTap | kHitFocusSlot, 0);
+                   WidgetId::CAM_UNLOCK_BTN, kHitTap, 0);
     }
   }
   if (total_pages > 1) {
@@ -235,12 +235,12 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     render_glass_circle(it, lx, ly.hdr_y, btn_r, ui::chrome_card_bg_off(), ui::chrome_card_brd_on());
     ui::draw_icon_chevron(it, lx, ly.hdr_y, ir, false, ctx.col_white, true);
     frame_hits().add_circle(lx, ly.hdr_y, btn_r, WidgetId::CAM_GRID_PREV_BTN,
-                            kHitTap | kHitFocusSlot | kHitFocusCircle, -1, hit_pad);
+                            kHitTap | kHitCircle, -1, hit_pad);
 
     render_glass_circle(it, rx, ly.hdr_y, btn_r, ui::chrome_card_bg_off(), ui::chrome_card_brd_on());
     ui::draw_icon_chevron(it, rx, ly.hdr_y, ir, true, ctx.col_white, true);
     frame_hits().add_circle(rx, ly.hdr_y, btn_r, WidgetId::CAM_GRID_NEXT_BTN,
-                            kHitTap | kHitFocusSlot | kHitFocusCircle, 1, hit_pad);
+                            kHitTap | kHitCircle, 1, hit_pad);
 
     char badge[20];
     std::snprintf(badge, sizeof(badge), "%d / %d", rs.cameras.grid_page + 1, total_pages);
@@ -276,7 +276,7 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                            : tr.y1();
     frame_hits().add_rect(tr.x0, hit_y0, tr.w, std::max(1, hit_y1 - hit_y0 + 1),
                           static_cast<uint16_t>(WidgetId::CAM_GRID_TILE_BASE + q),
-                          kHitTap | kHitFocusSlot, static_cast<int16_t>(cam_idx));
+                          kHitTap, static_cast<int16_t>(cam_idx));
   }
 
   render_cameras_mode_bar(it, ctx, CamerasTab::GRID, cam_count, pinned_idx >= 0);
@@ -372,12 +372,12 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
                              rs.cameras.landscape_mode ? ctx.theme_primary : ui::chrome_card_brd_on(),
                              rs.cameras.landscape_mode ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                              "90\xC2\xB0", ctx.col_white, ctx.font_small,
-                             WidgetId::CAM_ORIENT_BTN, kHitTap | kHitFocusSlot);
+                             WidgetId::CAM_ORIENT_BTN, kHitTap);
   }
 
   // Per-camera configured action pills row above the mode bar (or at dock slot when 1 camera hides mode bar)
-  const bool can_listen = (LATTER_HAS_SPEAKER != 0) && (cam != nullptr) && cam->has_audio();
-  const bool can_talk = (LATTER_HAS_MIC && LATTER_HAS_SPEAKER) && (cam != nullptr) && cam->has_talkback();
+  const bool can_listen = (cam != nullptr) && cam->has_audio();
+  const bool can_talk = (cam != nullptr) && cam->has_talkback();
   const bool can_reply = (cam != nullptr) && cam->show_reply();
   const bool can_unlock = (cam != nullptr) && cam->has_unlock();
 
@@ -440,7 +440,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
                         nullptr, btns[b].text_c, nullptr, WidgetId::NONE,
                         0, 0, -1, btns[b].leading_mdi);
         frame_hits().add_rect(bx, act_y - act_h / 2, pw, act_h, btns[b].widget_id,
-                              kHitTap | kHitFocusSlot, btns[b].param, act_pad);
+                              kHitTap, btns[b].param, act_pad);
       }
     } else {
       for (int b = 0; b < btn_cnt; ++b) btns[b].leading_mdi = nullptr;
@@ -560,7 +560,7 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                            rs.cameras.carousel_paused ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                            rs.cameras.carousel_paused ? "Resume" : "Pause",
                            ctx.col_white, ctx.font_small,
-                           WidgetId::CAM_CAROUSEL_PAUSE_BTN, kHitTap | kHitFocusSlot);
+                           WidgetId::CAM_CAROUSEL_PAUSE_BTN, kHitTap);
   if (car_cnt > 1) {
     const int btn_r = ctrl_h / 2;
     const int btn_hit_r = std::max(btn_r, (ly.min_hit_px() + 1) / 2);
@@ -776,7 +776,7 @@ void render_doorbell_ptt_banner(Rgb565Surface &it, const UiFrameContext &ctx,
   ui::shadow_print(it, bx0 + dp_px(34), center_y, ctx.font_small, ctx.col_white,
                    TextAlign::CENTER_LEFT, fit_msg.c_str());
 
-  frame_hits().add_rect(bx0, by0, bw, bh, WidgetId::CAM_PTT_BANNER_STOP, kHitTap | kHitFocusSlot);
+  frame_hits().add_rect(bx0, by0, bw, bh, WidgetId::CAM_PTT_BANNER_STOP, kHitTap);
 }
 
 // ==============================================================================

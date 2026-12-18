@@ -290,12 +290,12 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
 
       if (two_zone) {
         frame_hits().add_rect(r_left, y0, left_w, r_card_h,
-                              item.medallion_wid, kHitTap | kHitFocusSlot, item.param, card_hit_pad);
+                              item.medallion_wid, kHitTap, item.param, card_hit_pad);
         frame_hits().add_rect(r_div_x + 1, y0, std::max(8, r_right - (r_div_x + 1)), r_card_h,
-                              item.primary_wid, kHitTap | kHitFocusSlot, item.param, card_hit_pad);
+                              item.primary_wid, kHitTap, item.param, card_hit_pad);
       } else if (item.primary_wid != WidgetId::NONE) {
         frame_hits().add_rect(r_left, y0, card_w, r_card_h,
-                              item.primary_wid, kHitTap | kHitFocusSlot, item.param, card_hit_pad);
+                              item.primary_wid, kHitTap, item.param, card_hit_pad);
       }
     } else {
       // Compact / Square Tile (Pocket 2x2, Wrist 2x2, Mobile 2x2..2x3, Remote 2x2)
@@ -351,7 +351,7 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
 
         if (item.primary_wid != WidgetId::NONE) {
           frame_hits().add_rect(r_left, y0, card_w, r_card_h,
-                                item.primary_wid, kHitTap | kHitFocusSlot, item.param, card_hit_pad);
+                                item.primary_wid, kHitTap, item.param, card_hit_pad);
         }
       } else {
         // 2-Zone Compact Tile (D-116): compact top toggle strip (~38% height) with explicit
@@ -424,9 +424,9 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
         const int sub_pad_top = std::min(card_max_pad, std::max(0, (min_s5_h - top_h + 1) / 2));
         const int sub_pad_bot = std::min(card_max_pad, std::max(0, (min_s5_h - bot_h + 1) / 2));
         frame_hits().add_rect(r_left, y0, card_w, top_h,
-                              item.medallion_wid, kHitTap | kHitFocusSlot, item.param, sub_pad_top);
+                              item.medallion_wid, kHitTap, item.param, sub_pad_top);
         frame_hits().add_rect(r_left, bot_y0, card_w, bot_h,
-                              item.primary_wid, kHitTap | kHitFocusSlot, item.param, sub_pad_bot);
+                              item.primary_wid, kHitTap, item.param, sub_pad_bot);
       }
     }
   }

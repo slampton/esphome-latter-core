@@ -488,7 +488,7 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
     ui::action_pill_centered(it, cx, add_w, add_cy, add_h,
                              ctx.theme_primary, ui::chrome_card_bg_off(),
                              "Add Timer", ctx.col_white, ctx.font_small,
-                             WidgetId::TIMER_ADD_BTN, kHitTap | kHitFocusSlot,
+                             WidgetId::TIMER_ADD_BTN, kHitTap,
                              0, add_hit_h, "mdi:plus");
   }
 }
@@ -547,7 +547,7 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
     ui::action_pill_centered(it, cx, p_w, p_y, p_h,
                              ctx.theme_primary, ui::chrome_card_bg_off(),
                              "PAUSE", ctx.col_white, ctx.font_small,
-                             WidgetId::TIMER_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+                             WidgetId::TIMER_PRIMARY_BTN, kHitTap);
   } else if (!s.paused && t_cnt > 1) {
     const ui::ActionPillSpec idle_specs[2] = {
         {"START", WidgetId::TIMER_PRIMARY_BTN, ctx.theme_primary, ui::chrome_card_bg_off(), ctx.col_white, 0, nullptr},
@@ -559,7 +559,7 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
     ui::action_pill_centered(it, cx, p_w, p_y, p_h,
                              ctx.theme_primary, ui::chrome_card_bg_off(),
                              s.paused ? "RESUME" : "START", ctx.col_white, ctx.font_small,
-                             WidgetId::TIMER_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+                             WidgetId::TIMER_PRIMARY_BTN, kHitTap);
   }
 
   if (!s.running && !s.paused) {
@@ -616,7 +616,7 @@ LATTER_NOINLINE void render_time_alarms_grid(Rgb565Surface &it, const UiFrameCon
     ui::action_pill_centered(it, cx, snz_w, snz_y, snz_h,
                              ctx.col_gold, ui::chrome_card_bg_on(),
                              snz_buf, ctx.col_gold, ctx.font_small,
-                             WidgetId::ALARM_SNOOZE_CANCEL, kHitTap | kHitFocusSlot, 0, snz_hit_h);
+                             WidgetId::ALARM_SNOOZE_CANCEL, kHitTap, 0, snz_hit_h);
     grid_top = snz_y + snz_hit_h / 2 + dp_px(8);
   }
 
@@ -689,7 +689,7 @@ LATTER_NOINLINE void render_time_alarms_grid(Rgb565Surface &it, const UiFrameCon
     ui::action_pill_centered(it, cx, add_w, add_cy, add_h,
                              ctx.theme_primary, ui::chrome_card_bg_off(),
                              "Add Alarm", ctx.col_white, ctx.font_small,
-                             WidgetId::ALARM_ADD_BTN, kHitTap | kHitFocusSlot,
+                             WidgetId::ALARM_ADD_BTN, kHitTap,
                              0, add_hit_h, "mdi:plus");
   }
 }
@@ -750,7 +750,7 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
   const int col_x = x_start + hh_span + dp_px(2);
   const int mm_x = x_start + hh_span + col_span;
 
-  const uint32_t latest_in = std::max({touch_last_tap_ms(), touch_gesture().last_touch_ms, ui_focus_last_ms()});
+  const uint32_t latest_in = std::max(touch_last_tap_ms(), touch_gesture().last_touch_ms);
   const bool blink_dim = alarm_editor_blink_dim(ctx.now_ms, latest_in);
   const Color active_col = blink_dim ? mix_color_q8(ctx.col_bg, ctx.col_slate, 84) : ctx.col_white;
   const Color hh_col = hh_focused ? active_col : ctx.col_slate;
@@ -792,9 +792,9 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
   const int hh_hit_w = std::max(ly.min_hit_px(), hh_span + dp_px(16));
   const int mm_hit_w = std::max(ly.min_hit_px(), mm_span + dp_px(16));
   frame_hits().add_rect(col_mid - 2 - hh_hit_w, time_y - hit_h / 2, hh_hit_w, hit_h,
-                        WidgetId::ALARM_HH_BTN, kHitTap | kHitFocusSlot);
+                        WidgetId::ALARM_HH_BTN, kHitTap);
   frame_hits().add_rect(col_mid + 2, time_y - hit_h / 2, mm_hit_w, hit_h,
-                        WidgetId::ALARM_MM_BTN, kHitTap | kHitFocusSlot);
+                        WidgetId::ALARM_MM_BTN, kHitTap);
 
   const int rec_y = std::min(bot_y - rec_h / 2 - dp_px(4), ed_y0 + time_blk_h + gap_ts + step_h + gap_sr + rec_h / 2);
   static const char *const kHourStepLabels[4] = {"-6h", "-1h", "+1h", "+6h"};
@@ -979,7 +979,7 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
     ui::action_pill_centered(it, cx, start_w, btn_y, btn_h,
                              ctx.theme_primary, ui::chrome_card_bg_off(),
                              "START", ctx.col_white, btn_font,
-                             WidgetId::SW_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+                             WidgetId::SW_PRIMARY_BTN, kHitTap);
   }
 }
 

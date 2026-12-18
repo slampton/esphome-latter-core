@@ -466,7 +466,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
       const int pad_x = std::max(0, (min_hit - bw + 1) / 2);
       const int pad_y = std::max(0, (min_hit - bh + 1) / 2);
       const int pad = std::max(pad_x, pad_y);
-      frame_hits().add_rect(bx, by, bw, bh, wid, kHitTap | kHitFocusSlot, 0, pad);
+      frame_hits().add_rect(bx, by, bw, bh, wid, kHitTap, 0, pad);
     }
   };
 
@@ -484,7 +484,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     }
     if (!st.game_over) {
       const int pad = std::max(0, (min_hit - std::min(hw, hh) + 1) / 2);
-      frame_hits().add_rect(hx, hy, hw, hh, WidgetId::GAME_CTRL_HOLD, kHitTap | kHitFocusSlot, 0, pad);
+      frame_hits().add_rect(hx, hy, hw, hh, WidgetId::GAME_CTRL_HOLD, kHitTap, 0, pad);
     }
   };
 
@@ -1190,7 +1190,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
     for (int c = 0; c < 7; ++c) {
       frame_hits().add_rect(board_x + c * col_w, board_y, col_w, board_h,
                             static_cast<uint16_t>(WidgetId::GAME_COL_BASE + c),
-                            kHitTap | kHitFocusSlot, static_cast<int16_t>(c), col_pad);
+                            kHitTap, static_cast<int16_t>(c), col_pad);
     }
   }
 

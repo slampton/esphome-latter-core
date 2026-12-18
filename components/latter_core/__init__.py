@@ -20,7 +20,6 @@ DEPENDENCIES = ["esp32"]
 
 CONF_BOARD_ID = "board_id"
 CONF_BLE_MINOR = "ble_minor"
-CONF_GUI = "gui"
 CONF_CHIP = "chip"
 CONF_PSRAM_MB = "psram_mb"
 CONF_DISPLAY = "display"
@@ -40,8 +39,6 @@ CONF_DC_PIN = "dc_pin"
 CONF_CORNER_R = "corner_r"
 CONF_VIEW_SCALE = "view_scale"
 CONF_DSI_IRAM_SAFE = "dsi_iram_safe"
-CONF_SLOT_COUNT = "slot_count"
-CONF_CARD_SLOT_COUNT = "card_slot_count"
 CONF_BRI_GAMMA_X100 = "bri_gamma_x100"
 CONF_BRI_DCS_MIN = "bri_dcs_min"
 CONF_BRI_DCS_MAX = "bri_dcs_max"
@@ -79,9 +76,6 @@ CONF_DAC_VOL_MIN = "dac_vol_min"
 CONF_DAC_VOL_MAX = "dac_vol_max"
 
 # Capability keys
-CONF_TOUCH = "touch"
-CONF_MIC = "mic"
-CONF_SPEAKER = "speaker"
 CONF_IMU = "imu"
 CONF_BATTERY = "battery"
 CONF_RTC = "rtc"
@@ -101,7 +95,7 @@ CONF_NVS_GUARD = "nvs_guard"
 CONF_TWDT_BREADCRUMB = "twdt_breadcrumb"
 
 _BOARD_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
-_VALID_CHIPS = ("esp32p4", "esp32s3", "esp32s2", "esp32c6", "esp32c3", "esp32")
+_VALID_CHIPS = ("esp32p4", "esp32s3")
 
 # Top-level ::latter_core namespace (never esphome::latter_core) to avoid ambiguity under `using namespace esphome;`.
 latter_core_ns = cg.global_ns.namespace("latter_core")
@@ -131,8 +125,6 @@ _DISPLAY_SCHEMA = cv.Schema(
         cv.Optional(CONF_CORNER_R): cv.int_range(min=0, max=256),
         cv.Optional(CONF_VIEW_SCALE): cv.float_range(min=0.75, max=2.0),
         cv.Optional(CONF_DSI_IRAM_SAFE, default=False): cv.boolean,
-        cv.Optional(CONF_SLOT_COUNT): cv.int_range(min=1, max=16),
-        cv.Optional(CONF_CARD_SLOT_COUNT): cv.int_range(min=1, max=16),
         cv.Optional(CONF_BRI_GAMMA_X100): cv.int_range(min=50, max=400),
         cv.Optional(CONF_BRI_DCS_MIN): cv.int_range(min=0, max=255),
         cv.Optional(CONF_BRI_DCS_MAX): cv.int_range(min=1, max=255),
@@ -183,11 +175,6 @@ _AUDIO_SCHEMA = cv.Schema(
 
 _CAPABILITIES_SCHEMA = cv.Schema(
     {
-        cv.Optional(CONF_DISPLAY): cv.boolean,
-        cv.Optional(CONF_TOUCH): cv.boolean,
-        cv.Optional(CONF_AUDIO, default=True): cv.boolean,
-        cv.Optional(CONF_MIC): cv.boolean,
-        cv.Optional(CONF_SPEAKER): cv.boolean,
         cv.Optional(CONF_IMU, default=False): cv.boolean,
         cv.Optional(CONF_BATTERY, default=False): cv.boolean,
         cv.Optional(CONF_RTC, default=False): cv.boolean,
@@ -309,8 +296,6 @@ def _final_validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
     full_cfg = fv.full_config.get(None) or CORE.config or {}
     _sync_audio_dac_volume_bounds(config, full_cfg)
     caps = config.get(CONF_CAPABILITIES) or {}
-    if not caps.get(CONF_DISPLAY, False):
-        return config
     disp = config.get(CONF_DISPLAY) or {}
     vs_pct = (
         round(float(disp[CONF_VIEW_SCALE]) * 100.0)
@@ -347,32 +332,17 @@ FINAL_VALIDATE_SCHEMA = _final_validate_latter_core
 
 
 def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
-    gui_mode = config[CONF_GUI]
     caps = dict(config.get(CONF_CAPABILITIES) or {})
     disp = dict(config.get(CONF_DISPLAY) or {})
     power = dict(config.get(CONF_POWER) or {})
     bl = dict(config.get(CONF_BACKLIGHT) or {})
 
-    if gui_mode == "none":
-        if caps.get(CONF_DISPLAY, False):
+    for key in (CONF_WIDTH, CONF_HEIGHT, CONF_PPI):
+        if int(disp.get(key, 0)) <= 0:
             raise cv.Invalid(
-                "gui: none cannot be combined with capabilities.display: true "
-                "(use gui: universal for display boards, or capabilities.display: false for screenless nodes)",
-                path=[CONF_GUI],
+                f"display.{key} must be > 0",
+                path=[CONF_DISPLAY, key],
             )
-        caps.setdefault(CONF_DISPLAY, False)
-        caps.setdefault(CONF_TOUCH, False)
-    else:
-        caps.setdefault(CONF_DISPLAY, True)
-        caps.setdefault(CONF_TOUCH, True)
-
-    if caps[CONF_DISPLAY]:
-        for key in (CONF_WIDTH, CONF_HEIGHT, CONF_PPI):
-            if int(disp.get(key, 0)) <= 0:
-                raise cv.Invalid(
-                    f"display.{key} must be > 0 when capabilities.display is true",
-                    path=[CONF_DISPLAY, key],
-                )
 
     if caps.get(CONF_BATTERY, False):
         mah = power.get(CONF_BATTERY_MAH)
@@ -406,7 +376,7 @@ def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
 def _consume_latter_sockets(config: dict[str, Any]) -> dict[str, Any]:
     """Reserve 1 TCP socket for live MJPEG camera streaming (video_client_esp.cpp)."""
     caps = config[CONF_CAPABILITIES]
-    if bool(caps.get(CONF_VIDEO_STREAM, caps[CONF_DISPLAY])):
+    if bool(caps.get(CONF_VIDEO_STREAM, True)):
         from esphome.components import socket
 
         socket.consume_sockets(1, "latter_video")(config)
@@ -419,9 +389,6 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(LatterLoopProbe),
             cv.Required(CONF_BOARD_ID): _validate_board_id,
             cv.Optional(CONF_BLE_MINOR, default=1): cv.int_range(min=0, max=65535),
-            cv.Optional(CONF_GUI, default="universal"): cv.one_of(
-                "universal", "none", lower=True
-            ),
             cv.Optional(CONF_CHIP): cv.one_of(*_VALID_CHIPS, lower=True),
             cv.Optional(CONF_PSRAM_MB): cv.int_range(min=0, max=64),
             cv.Optional(CONF_DISPLAY, default={}): _DISPLAY_SCHEMA,
@@ -507,13 +474,7 @@ endfunction()
 cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL _latter_quiet_sendspin_logs)"""
 
 
-def AUTO_LOAD(config: dict[str, Any] | None) -> list[str]:
-    """Load latter_ui when a display is present (screenless nodes skip latter_ui cleanly)."""
-    cfg = config if isinstance(config, dict) else {}
-    gui_mode = str(cfg.get(CONF_GUI, "universal")).strip().lower()
-    caps = cfg.get(CONF_CAPABILITIES) or {}
-    has_display = bool(caps.get(CONF_DISPLAY, gui_mode != "none"))
-    return ["latter_ui"] if has_display else []
+AUTO_LOAD = ["latter_ui"]
 
 
 def _copy_if_changed(src_file: Path, dst_file: Path) -> None:
@@ -531,7 +492,6 @@ def _add_bool_define(name: str, value: bool) -> None:
 
 def _emit_board_defines(config: dict[str, Any]) -> None:
     """Emit validated LATTER_* board capability/pin macros into esphome/core/defines.h."""
-    gui_mode = config[CONF_GUI]
     disp = config[CONF_DISPLAY]
     bl = config[CONF_BACKLIGHT]
     power = config[CONF_POWER]
@@ -542,7 +502,6 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
 
     cg.add_define("LATTER_BOARD_ID", config[CONF_BOARD_ID])
     cg.add_define("LATTER_BLE_MINOR", int(config[CONF_BLE_MINOR]))
-    _add_bool_define("LATTER_GUI_UNIVERSAL", gui_mode == "universal")
 
     if CONF_CHIP in config:
         chip = config[CONF_CHIP]
@@ -552,12 +511,11 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
         cg.add_define("LATTER_PSRAM_MB", int(config[CONF_PSRAM_MB]))
 
     # Display traits
-    has_display = bool(caps[CONF_DISPLAY])
-    cg.add_define("LATTER_SCREEN_W", int(disp[CONF_WIDTH]) if has_display else 0)
-    cg.add_define("LATTER_SCREEN_H", int(disp[CONF_HEIGHT]) if has_display else 0)
-    cg.add_define("LATTER_PANEL_PPI", int(disp[CONF_PPI]) if has_display else 0)
-    _add_bool_define("LATTER_ROUND_DISPLAY", bool(disp[CONF_ROUND]) if has_display else False)
-    _add_bool_define("LATTER_PANEL_IPS", bool(disp[CONF_IPS]) if has_display else False)
+    cg.add_define("LATTER_SCREEN_W", int(disp[CONF_WIDTH]))
+    cg.add_define("LATTER_SCREEN_H", int(disp[CONF_HEIGHT]))
+    cg.add_define("LATTER_PANEL_PPI", int(disp[CONF_PPI]))
+    _add_bool_define("LATTER_ROUND_DISPLAY", bool(disp[CONF_ROUND]))
+    _add_bool_define("LATTER_PANEL_IPS", bool(disp[CONF_IPS]))
     if disp[CONF_DCS_SLEEP]:
         cg.add_define("LATTER_PANEL_DCS_SLEEP", 1)
     if CONF_DC_PIN in disp:
@@ -570,10 +528,6 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
         cg.add_define("LATTER_VIEW_SCALE_PCT", 145 if bool(caps[CONF_STATIONARY]) else 100)
     if disp[CONF_DSI_IRAM_SAFE]:
         cg.add_define("LATTER_DSI_IRAM_SAFE", 1)
-    if CONF_SLOT_COUNT in disp:
-        cg.add_define("LATTER_SLOT_COUNT", int(disp[CONF_SLOT_COUNT]))
-    if CONF_CARD_SLOT_COUNT in disp:
-        cg.add_define("LATTER_CARD_SLOT_COUNT", int(disp[CONF_CARD_SLOT_COUNT]))
     if CONF_BRI_GAMMA_X100 in disp:
         cg.add_define("LATTER_BRI_GAMMA_X100", int(disp[CONF_BRI_GAMMA_X100]))
     if CONF_BRI_DCS_MIN in disp:
@@ -641,12 +595,6 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
     )
 
     # Capability flags
-    has_audio = bool(caps[CONF_AUDIO])
-    _add_bool_define("LATTER_HAS_DISPLAY", has_display)
-    _add_bool_define("LATTER_HAS_TOUCH", bool(caps[CONF_TOUCH]))
-    _add_bool_define("LATTER_HAS_AUDIO", has_audio)
-    _add_bool_define("LATTER_HAS_MIC", bool(caps.get(CONF_MIC, has_audio)))
-    _add_bool_define("LATTER_HAS_SPEAKER", bool(caps.get(CONF_SPEAKER, has_audio)))
     _add_bool_define("LATTER_HAS_IMU", bool(caps[CONF_IMU]))
     _add_bool_define("LATTER_HAS_BATTERY", bool(caps[CONF_BATTERY]))
     _add_bool_define("LATTER_HAS_RTC", bool(caps[CONF_RTC]))

@@ -164,21 +164,21 @@ inline void register_music_now_playing_hits(
   }
   if (show_metadata) {
     ht.add_rect(g.scrub_open_x0, g.scrub_open_y0, g.scrub_open_w, g.scrub_open_h,
-                WidgetId::MUSIC_SCRUB_OPEN_BTN, kHitTap | kHitFocusSlot);
+                WidgetId::MUSIC_SCRUB_OPEN_BTN, kHitTap);
   }
   if (show_controls) {
     if (allow_speaker_picker && g.spk_btn_h >= 16 && g.spk_btn_w >= g.min_hit &&
         g.spk_btn_y0 >= (g.transport_cy + g.play_hit_r + 1) &&
         (g.spk_btn_y0 + g.spk_btn_h) <= (g.mode_bar_cy - g.mode_bar_r - 1)) {
       ht.add_rect(g.spk_btn_x0, g.spk_btn_y0, g.spk_btn_w, g.spk_btn_h,
-                  WidgetId::MUSIC_SPEAKER_PICKER_BTN, kHitTap | kHitFocusSlot, 0, g.spk_btn_pad);
+                  WidgetId::MUSIC_SPEAKER_PICKER_BTN, kHitTap, 0, g.spk_btn_pad);
     }
     ht.add_circle(g.prev_cx, g.transport_cy, g.side_hit_r,
-                  WidgetId::MUSIC_PREV_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+                  WidgetId::MUSIC_PREV_BTN, kHitTap | kHitCircle);
     ht.add_circle(g.play_cx, g.transport_cy, g.play_hit_r,
-                  WidgetId::MUSIC_PLAY_PAUSE, kHitTap | kHitFocusSlot | kHitFocusCircle);
+                  WidgetId::MUSIC_PLAY_PAUSE, kHitTap | kHitCircle);
     ht.add_circle(g.next_cx, g.transport_cy, g.side_hit_r,
-                  WidgetId::MUSIC_NEXT_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+                  WidgetId::MUSIC_NEXT_BTN, kHitTap | kHitCircle);
   }
 }
 
@@ -271,7 +271,7 @@ inline constexpr MusicListRowGeom compute_music_list_row_geom(
 inline void register_music_list_row_hits(
     FrameHitTable &ht, const MusicListRowGeom &g, int row_idx, bool enable_long_press) {
   const uint8_t flags = static_cast<uint8_t>(
-      kHitTap | kHitFocusSlot | (enable_long_press ? kHitLongPress : 0U));
+      kHitTap | (enable_long_press ? kHitLongPress : 0U));
   if (g.play_hit_w > 0 && g.card_w > g.play_hit_w + 24) {
     ht.add_rect(g.card_x0, g.card_y0, g.play_hit_w, g.card_h,
                 static_cast<uint16_t>(WidgetId::MUSIC_ROW_PLAY_BASE + row_idx),
@@ -396,11 +396,11 @@ inline constexpr MusicLyricsTransportGeom compute_music_lyrics_transport_geom(
 inline void register_music_lyrics_transport_hits(
     FrameHitTable &ht, const MusicLyricsTransportGeom &g) {
   ht.add_circle(g.prev_cx, g.transport_cy, g.side_hit_r,
-                WidgetId::MUSIC_PREV_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+                WidgetId::MUSIC_PREV_BTN, kHitTap | kHitCircle);
   ht.add_circle(g.play_cx, g.transport_cy, g.play_hit_r,
-                WidgetId::MUSIC_PLAY_PAUSE, kHitTap | kHitFocusSlot | kHitFocusCircle);
+                WidgetId::MUSIC_PLAY_PAUSE, kHitTap | kHitCircle);
   ht.add_circle(g.next_cx, g.transport_cy, g.side_hit_r,
-                WidgetId::MUSIC_NEXT_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+                WidgetId::MUSIC_NEXT_BTN, kHitTap | kHitCircle);
 }
 
 // Floating "+" Add Event FAB geometry for PageId::CALENDAR (D-100).
@@ -466,7 +466,7 @@ inline void register_music_lyrics_menu_btn_hit(
     FrameHitTable &ht, const MusicLyricsTransportGeom &g) {
   ht.add_circle(g.menu_cx, g.menu_cy, g.menu_vis_r,
                 WidgetId::MUSIC_LYRICS_HUD_BTN,
-                kHitTap | kHitFocusSlot | kHitFocusCircle, 0, g.menu_hit_pad);
+                kHitTap | kHitCircle, 0, g.menu_hit_pad);
 }
 
 inline void step_music_lyrics_auto_scroll(
@@ -767,7 +767,6 @@ class TouchGestureEngine {
   void on_touch_move(int tx, int ty, uint32_t now_ms);
   void on_touch_up(uint32_t now_ms);
   void tick(uint32_t now_ms, bool from_render_frame = false);
-  void on_input_event(const std::string &action, int delta, uint32_t now_ms);
   void navigate_home(uint32_t now_ms);
   void navigate_to_start_screen(uint32_t now_ms);
   bool navigate_route(std::string_view token, uint32_t now_ms);

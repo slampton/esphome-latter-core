@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate include/latter_protocol.h, DEVICE_CONTRACT.md, and sibling protocol_v1.json from protocol/latter_v1.json."""
+"""Generate include/latter_protocol.h and sibling protocol_v1.json from protocol/latter_v1.json."""
 
 from __future__ import annotations
 
@@ -31,17 +31,11 @@ _PREF_DOMAIN_ENUM: Final[dict[str, str]] = {
     "text": "TEXT",
 }
 _PREF_CAP_ENUM: Final[dict[str, str]] = {
-    "display": "DISPLAY",
-    "touch": "TOUCH",
-    "display_imu": "DISPLAY_IMU",
-    "display_battery": "DISPLAY_BATTERY",
-    "display_or_audio": "DISPLAY_OR_AUDIO",
-    "display_speaker": "DISPLAY_SPEAKER",
-    "hw_jpeg": "HW_JPEG",
-    "mic": "MIC",
-    "speaker": "SPEAKER",
-    "beacon": "BEACON",
+    "always": "ALWAYS",
+    "imu": "IMU",
+    "battery": "BATTERY",
     "beacon_battery": "BEACON_BATTERY",
+    "hw_jpeg": "HW_JPEG",
 }
 
 
@@ -284,17 +278,11 @@ def _append_pref_contracts_cpp(
             "};",
             "",
             "enum class PrefContractCap : uint8_t {",
-            "  DISPLAY = 0,",
-            "  DISPLAY_IMU = 1,",
-            "  DISPLAY_BATTERY = 2,",
-            "  DISPLAY_OR_AUDIO = 3,",
+            "  ALWAYS = 0,",
+            "  IMU = 1,",
+            "  BATTERY = 2,",
+            "  BEACON_BATTERY = 3,",
             "  HW_JPEG = 4,",
-            "  MIC = 5,",
-            "  SPEAKER = 6,",
-            "  BEACON = 7,",
-            "  BEACON_BATTERY = 8,",
-            "  TOUCH = 9,",
-            "  DISPLAY_SPEAKER = 10,",
             "};",
             "",
         ]
@@ -579,149 +567,6 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _format_pref_contract_md_range(spec: dict[str, Any]) -> str:
-    domain = str(spec["domain"])
-    if domain == "select":
-        return " \\| ".join(f"`{o}`" for o in spec["options"])
-    if domain == "number":
-        return f"`{spec['min']}..{spec['max']}` (step `{spec['step']}`)"
-    if domain == "switch":
-        return "`0` \\| `1`"
-    return "*(freeform string)*"
-
-
-def build_device_contract_md(schema: dict[str, Any]) -> str:
-    """Render DEVICE_CONTRACT.md from protocol/latter_v1.json."""
-    ver = int(schema["contract_version"])
-    header_fields = schema["header"]
-    domains = schema["domains"]
-    device_actions = schema["device_actions"]
-    rpc_methods = schema.get("rpc_methods", {})
-    pref_specs = schema.get("device_pref_specs") or []
-
-    lines: list[str] = [
-        "# Latter Protocol v1 Device Contract",
-        "",
-        "> **Auto-Generated Reference**: Generated from [`protocol/latter_v1.json`](protocol/latter_v1.json) by [`tools/gen_protocol.py`](tools/gen_protocol.py). Do not edit by hand.",
-        "",
-        "## 1. Overview & Transport Framing",
-        "",
-        f"- **Contract Version**: `{ver}`",
-        "- **Field Separator**: `0x1F` (`\\x1f`, ASCII Unit Separator `␟`)",
-        "- **Record Separator**: `0x1E` (`\\x1e`, ASCII Record Separator `␞`) with pipe (`|`) subfields inside record lists",
-        f"- **Absent Values**: {schema['absent_value']}",
-        "- **Inbound Channel (`HA -> Device`)**: Home Assistant pushes each domain's `payload` (`v1␟<epoch>␟<rev>␟...`) directly via the bound ESPHome Native API action `esphome.<node>_latter_push_v1` (`domain`, `payload`) resolved by `esphome_device_id`.",
-        "- **Outbound Channel (`Device -> HA`)**: Devices emit bound RPC frames (`<boot_hex>:<seq>:<part>/<total>|<json>`) on their hidden transport `text_sensor` (`latter_rpc_outbox`), eliminating `allow_service_calls` and `target_device` spoofing.",
-        "- **Revision Guard & Version Tolerance**:",
-        "  - `epoch` (`u32`, non-zero): Generated randomly when the Home Assistant coordinator starts. If `in_epoch != cur_epoch`, the device accepts the frame unconditionally and updates `cur_epoch` and `cur_rev`.",
-        "  - `rev` (`u32`, `>= 1`): Monotonic per-domain revision counter bumped only when that domain's body fields change. Frames with `rev == 0` are rejected; within the same `epoch`, frames with `in_rev <= cur_rev` are ignored.",
-        "  - Parsers accept any frame with `n >= kProtocolMinRequiredFields` (`3`), defaulting missing trailing fields to `\"\"` and logging a warning on field-count mismatch.",
-        "  - On ESPHome API reconnect (`on_client_connected` from Home Assistant), the device calls `latter_core::reset_all_proto_rev_guards()` and sends `device_hello`.",
-        "",
-        "### Header Fields (All Domains)",
-        "",
-        "| Index | Field | C++ Enum | Type | Description |",
-        "| :---: | :--- | :--- | :---: | :--- |",
-    ]
-    for hf in header_fields:
-        lines.append(
-            f"| `{hf['index']}` | `{hf['name']}` | `{hf['cpp_enum']}` | `{hf['type']}` | {hf['description']} |"
-        )
-    lines.append("")
-
-    defaults = schema.get("defaults") or {}
-    if defaults:
-        lines.extend(
-            [
-                "### Shared Defaults",
-                "",
-                "Used by both the firmware (`latter_protocol.h`) and Home Assistant until a value is set.",
-                "",
-                "| Name | Value |",
-                "| :--- | :--- |",
-            ]
-        )
-        for key, value in defaults.items():
-            lines.append(f"| `{key}` | `{value}` |")
-        lines.append("")
-
-    lines.extend(["## 2. Domain Payloads", ""])
-
-    for dom_key, dom in domains.items():
-        enum_name = dom["cpp_enum_name"]
-        fields = dom["fields"]
-        total_count = max(int(f["index"]) for f in fields) + 1
-        lines.extend(
-            [
-                f"### `{dom_key}` (`{enum_name}`, `{total_count}` total fields)",
-                "",
-                f"{dom['description']}.",
-                "",
-                "| Index | Field | C++ Enum | Type | Description |",
-                "| :---: | :--- | :--- | :---: | :--- |",
-            ]
-        )
-        for f in fields:
-            lines.append(
-                f"| `{f['index']}` | `{f['name']}` | `{enum_name}::{f['cpp_enum']}` | `{f['type']}` | {f['description']} |"
-            )
-        lines.append("")
-
-    lines.extend(
-        [
-            "## 3. ESPHome Device Actions (`esphome.<node>_<action>`)",
-            "",
-            "| Action | Variables | Description |",
-            "| :--- | :--- | :--- |",
-        ]
-    )
-    for act_name, act_info in device_actions.items():
-        vars_map = act_info.get("variables") or {}
-        vars_str = ", ".join(f"`{k}: {v}`" for k, v in vars_map.items()) if vars_map else "*(none)*"
-        lines.append(f"| `{act_name}` | {vars_str} | {act_info['description']} |")
-    lines.append("")
-
-    lines.extend(
-        [
-            "## 4. Firmware RPC Outbox Methods (`latter_rpc_outbox`)",
-            "",
-            "| Method | Canonical Outbox Fields | Description |",
-            "| :--- | :--- | :--- |",
-        ]
-    )
-    for rpc_name, rpc_info in rpc_methods.items():
-        f_str = ", ".join(f"`{f}`" for f in rpc_info["fields"])
-        lines.append(f"| `{rpc_name}` | {f_str} | {rpc_info['description']} |")
-    lines.append("")
-
-    if pref_specs:
-        lines.extend(
-            [
-                f"## 5. Declarative Device Preferences (`device_pref_specs`, `{len(pref_specs)}` entries)",
-                "",
-                "Pure wire and behavioral preference contracts compiled into `include/latter_protocol.h` (`kPrefContractSpecs`). Studio/HA presentation metadata lives in `ha-latter/custom_components/latter/studio_contract.json`.",
-                "",
-                "| Key | Domain | Default | Options / Bounds | Capability |",
-                "| :--- | :---: | :--- | :--- | :---: |",
-            ]
-        )
-        for spec in pref_specs:
-            def_val = spec["default"]
-            def_escaped = str(def_val).replace("|", "\\|")
-            def_str = (
-                ("`true`" if def_val else "`false`")
-                if isinstance(def_val, bool)
-                else (f"`{def_escaped}`" if def_escaped else "*(empty)*")
-            )
-            lines.append(
-                f"| `{spec['key']}` | `{spec['domain']}` | {def_str} | "
-                f"{_format_pref_contract_md_range(spec)} | `{spec['capability']}` |"
-            )
-        lines.append("")
-
-    return "\n".join(lines)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -739,7 +584,6 @@ def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     schema_path = repo_root / "protocol" / "latter_v1.json"
     header_path = repo_root / "include" / "latter_protocol.h"
-    doc_path = repo_root / "DEVICE_CONTRACT.md"
 
     sibling_ha = repo_root.parent / "ha-latter"
     ha_json_path = sibling_ha / "custom_components" / "latter" / "protocol_v1.json"
@@ -752,15 +596,11 @@ def main() -> int:
     validate_schema(schema)
     raw_json_bytes = schema_path.read_bytes()
     expected_header = build_cpp_header(schema)
-    expected_doc = build_device_contract_md(schema)
 
     if args.check:
         ok = True
         if not header_path.is_file() or header_path.read_text(encoding="utf-8") != expected_header:
             print(f"[PROTOCOL DRIFT] {header_path} is out of date with {schema_path}", file=sys.stderr)
-            ok = False
-        if not doc_path.is_file() or doc_path.read_text(encoding="utf-8") != expected_doc:
-            print(f"[PROTOCOL DRIFT] {doc_path} is out of date with {schema_path}", file=sys.stderr)
             ok = False
         if sibling_ha.is_dir() and (
             not ha_json_path.is_file() or ha_json_path.read_bytes() != raw_json_bytes
@@ -770,8 +610,7 @@ def main() -> int:
         return 0 if ok else 1
 
     header_path.write_text(expected_header, encoding="utf-8", newline="\n")
-    doc_path.write_text(expected_doc, encoding="utf-8", newline="\n")
-    print(f"Generated {header_path.name} and {doc_path.name} from {schema_path.name}")
+    print(f"Generated {header_path.name} from {schema_path.name}")
 
     if sibling_ha.is_dir():
         ha_json_path.parent.mkdir(parents=True, exist_ok=True)

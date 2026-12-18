@@ -499,7 +499,7 @@ inline bool emit_verify_settings_pin(std::string_view code, OutboxT outbox = nul
   return detail::emit_verify_settings_pin_impl(code);
 }
 
-// 16. set_device_prefs (outbound local touchscreen/rotary preference edits)
+// 16. set_device_prefs (outbound local touchscreen preference edits)
 template <typename OutboxT = std::nullptr_t>
 inline void emit_set_device_prefs(uint32_t base_seq,
                                   std::string_view changes,

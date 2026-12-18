@@ -935,10 +935,10 @@ LATTER_NOINLINE void render_home_active_items_subpage(
       const int16_t item_idx = static_cast<int16_t>(start_i + row);
       frame_hits().add_rect(card_left, y_mid - card_h / 2, open_w, card_h,
                             WidgetId::LIST_SLOT_BASE + static_cast<uint16_t>(row),
-                            kHitTap | kHitFocusSlot, item_idx);
+                            kHitTap, item_idx);
       frame_hits().add_rect(card_left + open_w, y_mid - card_h / 2, act_col_w, card_h,
                             WidgetId::HOME_ACT_OVERLAY_ACTION_BASE + static_cast<uint16_t>(row),
-                            kHitTap | kHitFocusSlot, item_idx);
+                            kHitTap, item_idx);
     }
     if (total_pages > 1) {
       render_vertical_page_pips(it, home_activity_overlay_page() > 0, home_activity_overlay_page() + 1 < total_pages,
@@ -971,19 +971,19 @@ LATTER_NOINLINE void render_home_dock(
     const int lx0 = std::max(0, lx1 - dock_gutter_w);
     if (lx1 - lx0 >= 8) {
       frame_hits().add_rect(lx0, dock_y - dock_r, lx1 - lx0, 2 * dock_r,
-                            WidgetId::MODE_BAR_LEFT, kHitTap | kHitFocusSlot);
+                            WidgetId::MODE_BAR_LEFT, kHitTap);
     }
   }
   for (int v = 0; v < vis_count; v++) {
     frame_hits().add_circle(win_xs[v], dock_y, dock_r, WidgetId::DOCK_SLOT_BASE + static_cast<uint16_t>(v),
-                            kHitTap | kHitFocusSlot | kHitFocusCircle, static_cast<int16_t>(start_idx + v), dock_pad);
+                            kHitTap | kHitCircle, static_cast<int16_t>(start_idx + v), dock_pad);
   }
   if (total_dock_pages > 1 && home_dock_page() + 1 < total_dock_pages && vis_count > 0) {
     const int rx0 = win_xs[vis_count - 1] + dock_r + 6;
     const int rx1 = std::min(SCREEN_W - 1, rx0 + dock_gutter_w);
     if (rx1 - rx0 >= 8) {
       frame_hits().add_rect(rx0, dock_y - dock_r, rx1 - rx0, 2 * dock_r,
-                            WidgetId::MODE_BAR_RIGHT, kHitTap | kHitFocusSlot);
+                            WidgetId::MODE_BAR_RIGHT, kHitTap);
     }
   }
 
@@ -1239,7 +1239,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       }
     }
     if (x1 - x0 >= 16) {
-      frame_hits().add_rect(x0, y0, x1 - x0, hit_h, wid, kHitTap | kHitFocusSlot);
+      frame_hits().add_rect(x0, y0, x1 - x0, hit_h, wid, kHitTap);
     }
   };
 
@@ -1298,7 +1298,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   if (live_sky_drawn && celestial_visible) {
     const int cel_pad = std::max(dp_px(10), ly_hero.celestial_hit_r - ly_hero.celestial_r);
     frame_hits().add_circle(cel_x, cel_y, ly_hero.celestial_r,
-                            WidgetId::HOME_QUICK_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle,
+                            WidgetId::HOME_QUICK_BTN, kHitTap | kHitCircle,
                             static_cast<int16_t>(is_night ? 1 : 0), cel_pad);
   }
 

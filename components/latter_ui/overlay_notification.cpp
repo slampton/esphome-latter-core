@@ -31,8 +31,8 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const int cam_cnt = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
   const int cam_idx = has_cam_ent ? find_camera_index_by_entity(cams, cam_cnt, st.notif_camera_entity.sv()) : -1;
   const CameraRecord *cam_rec = (cam_idx >= 0) ? &cams[cam_idx] : nullptr;
-  const bool can_audio = (LATTER_HAS_SPEAKER != 0) && (cam_rec != nullptr) && cam_rec->has_audio();
-  const bool can_talk = (LATTER_HAS_MIC && LATTER_HAS_SPEAKER) && (cam_rec != nullptr) && cam_rec->has_talkback();
+  const bool can_audio = (cam_rec != nullptr) && cam_rec->has_audio();
+  const bool can_talk = (cam_rec != nullptr) && cam_rec->has_talkback();
   const bool can_reply = (cam_rec != nullptr) && cam_rec->show_reply();
   const bool can_unlock = (cam_rec != nullptr) && cam_rec->has_unlock();
 
@@ -269,7 +269,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                           std::min({ly.max_content_w(), dp_px(216), dis_safe}));
   ui::action_pill_centered(it, cx, dis_w, vs.cy[dis_idx], dis_h,
                            accent_c, ui::chrome_card_bg_off(), "Dismiss", st.col_white,
-                           ctx.font_small, WidgetId::NOTIF_DISMISS_BTN, kHitTap | kHitFocusSlot);
+                           ctx.font_small, WidgetId::NOTIF_DISMISS_BTN, kHitTap);
 }
 
 }  // namespace latter_ui

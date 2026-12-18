@@ -732,7 +732,7 @@ void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState
   const bool va_vad_active = st.va_vad_active;
   const UiStrView profile_opt = st.va_visual_profile_opt;
 
-  frame_hits().add_rect(0, 0, SCREEN_W, SCREEN_H, WidgetId::VA_CANCEL_BTN, kHitTap | kHitFocusSlot);
+  frame_hits().add_rect(0, 0, SCREEN_W, SCREEN_H, WidgetId::VA_CANCEL_BTN, kHitTap);
 
   static float smooth_vad = 0.0f;
   static float smooth_think = 0.0f;

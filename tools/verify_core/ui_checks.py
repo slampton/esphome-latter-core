@@ -184,9 +184,9 @@ def _check_ui_source_primitives(failures: list[str]) -> None:
 
 def _check_gui_yaml_and_fast_primitives(gui_uncommented: str, failures: list[str]) -> None:
     if not re.search(r"(?m)^\s*auto_clear_enabled:\s*false\b", gui_uncommented):
-        failures.append("[FRAME BASE] guis/universal/gui.yaml must set auto_clear_enabled: false")
+        failures.append("[FRAME BASE] modules/gui.yaml must set auto_clear_enabled: false")
     if "render_esphome_display_frame(" not in gui_uncommented:
-        failures.append("[DISPLAY PIPELINE] guis/universal/gui.yaml must call render_esphome_display_frame(")
+        failures.append("[DISPLAY PIPELINE] modules/gui.yaml must call render_esphome_display_frame(")
     disp_bridge, pipeline = _read_display_pipeline(gui_uncommented)
     draw_pix_calls = re.findall(r"(?<![\w.>])it\.draw_pixel_at\s*\(", gui_uncommented + "\n" + disp_bridge)
     if (
@@ -207,7 +207,7 @@ def _check_gui_yaml_and_fast_primitives(gui_uncommented: str, failures: list[str
 
     _check_ui_source_primitives(failures)
     if RAW_IT_DRAW_RE.search(gui_uncommented):
-        failures.append("[FAST PRIMITIVES] guis/universal/gui.yaml calls raw ESPHome it.* primitive")
+        failures.append("[FAST PRIMITIVES] modules/gui.yaml calls raw ESPHome it.* primitive")
 
 
 def _check_takeover_and_touch_tokens(gui_uncommented: str, failures: list[str]) -> None:
@@ -335,7 +335,7 @@ def _check_contrast_fonts_and_ui_doc(gui_uncommented: str, failures: list[str]) 
     extra_yaml_colors = sorted(cid for cid in yaml_palette if cid != "theme_primary")
     if extra_yaml_colors:
         failures.append(
-            f"[UI COLOR TOKENS D-124] guis/universal/gui.yaml must declare only 'theme_primary' under color: (found {extra_yaml_colors})"
+            f"[UI COLOR TOKENS D-124] modules/gui.yaml must declare only 'theme_primary' under color: (found {extra_yaml_colors})"
         )
     color_h = _read_opt(ROOT / "include" / "ui_color.h")
     cpp_palette = {
@@ -348,7 +348,7 @@ def _check_contrast_fonts_and_ui_doc(gui_uncommented: str, failures: list[str]) 
     bg_hex = cpp_palette.get("kPalBg", "000000")
     theme_pri_hex = yaml_palette.get("theme_primary")
     if not theme_pri_hex:
-        failures.append("[TEXT CONTRAST] Missing palette color 'theme_primary' in guis/universal/gui.yaml")
+        failures.append("[TEXT CONTRAST] Missing palette color 'theme_primary' in modules/gui.yaml")
     else:
         ratio = _wcag_contrast(theme_pri_hex, bg_hex)
         if ratio < MIN_CONTRAST_RATIO:
@@ -599,16 +599,16 @@ def _check_board_auto_font_parity(
     auto_font_fn: Callable[..., dict[str, int]],
     failures: list[str],
 ) -> None:
-    gui_yaml_path = ROOT / "guis" / "universal" / "gui.yaml"
+    gui_yaml_path = ROOT / "modules" / "gui.yaml"
     gui_uncommented = strip_yaml_comments(gui_yaml_path.read_text(encoding="utf-8")) if gui_yaml_path.is_file() else ""
     for sub_key, fn_key in FONT_SUB_MAP:
         if f"${{{sub_key}}}" in gui_uncommented:
-            failures.append(f"[FONT PARITY] guis/universal/gui.yaml still references legacy '${{{sub_key}}}'")
+            failures.append(f"[FONT PARITY] modules/gui.yaml still references legacy '${{{sub_key}}}'")
         m_font = re.search(rf"-\s+file:[^\n]*\n\s+id:\s*{re.escape(fn_key)}\s*\n\s+size:\s*(\S+)", gui_uncommented)
         if not m_font:
-            failures.append(f"[FONT PARITY] guis/universal/gui.yaml missing font block or size for '{fn_key}'")
+            failures.append(f"[FONT PARITY] modules/gui.yaml missing font block or size for '{fn_key}'")
         elif m_font.group(1) != "1":
-            failures.append(f"[FONT PARITY] guis/universal/gui.yaml font '{fn_key}' must use size: 1 (got '{m_font.group(1)}')")
+            failures.append(f"[FONT PARITY] modules/gui.yaml font '{fn_key}' must use size: 1 (got '{m_font.group(1)}')")
     for bf in sorted((ROOT / "boards").glob("*.yaml")):
         bflags = parse_latter_core_flags(bf.read_text(encoding="utf-8"))
         if not all(k in bflags for k in ("LATTER_PANEL_PPI", "LATTER_SCREEN_W", "LATTER_SCREEN_H")):
@@ -756,9 +756,9 @@ def _check_layout_and_font_discipline(failures: list[str]) -> None:
 
 def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073/D-101/D-132 tokens, contrast, and mm sizing."""
-    gui_yaml_path = ROOT / "guis" / "universal" / "gui.yaml"
+    gui_yaml_path = ROOT / "modules" / "gui.yaml"
     if not gui_yaml_path.is_file():
-        failures.append("[GUI] guis/universal/gui.yaml missing")
+        failures.append("[GUI] modules/gui.yaml missing")
         return
     gui_uncommented = strip_yaml_comments(gui_yaml_path.read_text(encoding="utf-8"))
     _check_gui_yaml_and_fast_primitives(gui_uncommented, failures)

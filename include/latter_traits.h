@@ -70,21 +70,6 @@
 // ------------------------------------------------------------------------------
 // Hardware Capability Flags
 // ------------------------------------------------------------------------------
-#ifndef LATTER_HAS_DISPLAY
-#define LATTER_HAS_DISPLAY 1
-#endif
-#ifndef LATTER_HAS_TOUCH
-#define LATTER_HAS_TOUCH 1
-#endif
-#ifndef LATTER_HAS_AUDIO
-#define LATTER_HAS_AUDIO 1
-#endif
-#ifndef LATTER_HAS_MIC
-#define LATTER_HAS_MIC LATTER_HAS_AUDIO
-#endif
-#ifndef LATTER_HAS_SPEAKER
-#define LATTER_HAS_SPEAKER LATTER_HAS_AUDIO
-#endif
 #ifndef LATTER_HAS_IMU
 #define LATTER_HAS_IMU 1
 #endif
@@ -104,7 +89,7 @@
 #define LATTER_IS_WEARABLE 0
 #endif
 #ifndef LATTER_HAS_VIDEO_STREAM
-#define LATTER_HAS_VIDEO_STREAM LATTER_HAS_DISPLAY
+#define LATTER_HAS_VIDEO_STREAM 1
 #endif
 #ifndef LATTER_HAS_HW_JPEG
 #define LATTER_HAS_HW_JPEG LATTER_CHIP_P4
@@ -116,9 +101,6 @@
 // ------------------------------------------------------------------------------
 // Display Panel, UI Build, Memory & Beacon Traits
 // ------------------------------------------------------------------------------
-#ifndef LATTER_GUI_UNIVERSAL
-#define LATTER_GUI_UNIVERSAL 1
-#endif
 #ifndef LATTER_PSRAM_BSS
 #define LATTER_PSRAM_BSS
 #endif
@@ -160,9 +142,6 @@
 #endif
 #ifndef LATTER_SLOT_COUNT
 #define LATTER_SLOT_COUNT 12
-#endif
-#ifndef LATTER_CARD_SLOT_COUNT
-#define LATTER_CARD_SLOT_COUNT 0
 #endif
 #ifndef LATTER_BLE_MINOR
 #define LATTER_BLE_MINOR 1

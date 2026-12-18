@@ -615,7 +615,7 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
       ht.add_rect(i * 4, 10, 20, 20, static_cast<uint16_t>(100U + i), kHitTap, 0);
     }
     LATTER_CHECK(ht.count == FrameHitTable::kMaxRegions && ht.dropped_count == 0U);
-    ht.add_rect(50, 80, 120, 44, 105U, kHitTap | kHitFocusSlot, 0, 8);
+    ht.add_rect(50, 80, 120, 44, 105U, kHitTap, 0, 8);
     const HitRegion *updated = ht.find_by_id_param(105U, 0);
     LATTER_CHECK(updated != nullptr && updated->x0 == 50 && updated->y0 == 80 && updated->hit_pad == 8);
     LATTER_CHECK(ht.dropped_count == 0U);
@@ -647,7 +647,7 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
         "../../components/latter_ui/weather_sky_fx.cpp",
     });
     const std::string tch_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
-    const std::string gui_yml = read_repo_file("../../guis/universal/gui.yaml");
+    const std::string gui_yml = read_repo_file("../../modules/gui.yaml");
     LATTER_CHECK(cal_cpp.find("render_map_drilldown") == std::string::npos);
     LATTER_CHECK(cal_cpp.find("CAL_VIEW_MAP_BTN") == std::string::npos);
     LATTER_CHECK(tch_cpp.find("CAL_VIEW_MAP_BTN") == std::string::npos);
@@ -912,7 +912,7 @@ void test_wave2_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121601L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121801L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
@@ -1366,8 +1366,8 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(remote_vol_caps() == (kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel));
     LATTER_CHECK(remote_caps() == kRemCapTextInput);
-    LATTER_CHECK(remote_has_mic_slot() == (LATTER_HAS_MIC != 0));
-    LATTER_CHECK(remote_mode_bar_count() == ((LATTER_HAS_MIC != 0) ? 4 : 3));
+    LATTER_CHECK(remote_has_mic_slot());
+    LATTER_CHECK(remote_mode_bar_count() == 4);
 
     // Active remote dictation cancels automatically when capability drops
     start_remote_dictation(5050U);

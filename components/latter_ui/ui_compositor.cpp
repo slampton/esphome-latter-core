@@ -504,9 +504,6 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     qa_sig = (qa_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ (prefs.do_not_disturb ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.screensaver_mode)) * 16777619U;
-    if (ui_focus_active(ctx.now_ms)) {
-      qa_sig = (qa_sig ^ (0x80U | static_cast<uint32_t>(ui_focus_index() & 0x3F))) * 16777619U;
-    }
     if (is_day_night_sky_wallpaper_url(area_ctx_state().wallpaper_url)) {
       const auto &ws_qa = weather_state();
       if (has_known_day_night_phase(ws_qa.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
@@ -536,9 +533,6 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   if (rs.hw_batt_charging) sig |= (1U << 8);
   if (rs.hw_usb_connected) sig |= (1U << 9);
   if (offline_pill_due(ctx)) sig |= (1U << 10);
-  if (ui_focus_active(ctx.now_ms)) {
-    sig |= (1U << 11) | (static_cast<uint32_t>(ui_focus_index() & 0x3F) << 20);
-  }
   sig |= (static_cast<uint32_t>(rs.nav.update_check_state & 0x03) << 12);
   const bool music_shows_action_fb =
       (rs.nav.gui_page == PageId::MUSIC) && (rs.music.view == MusicView::NOW_PLAYING) &&
@@ -1834,7 +1828,7 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.time_anim_active =
       (rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running);
   const uint32_t latest_in_20ms =
-      std::max({touch_gesture().last_touch_ms, ui_focus_last_ms(), last_screen_wake_ms()});
+      std::max(touch_gesture().last_touch_ms, last_screen_wake_ms());
   const uint8_t cur_clock_face_20 = effective_clock_face(prefs, rs, now_ms);
   in.clock_smooth_sweep =
       (rs.nav.gui_page == PageId::CLOCK) &&
@@ -1916,8 +1910,7 @@ Cadence20msActions FrameCadenceController::step_20ms(
           cached_has_motion_ &&
           evaluate_sky_is_fog(sim_opt, weather_state().condition, weather_state().sun_state);
     }
-    const uint32_t latest_input_ms =
-        std::max(touch_gesture().last_touch_ms, ui_focus_last_ms());
+    const uint32_t latest_input_ms = touch_gesture().last_touch_ms;
     in.sky_stepping =
         in.sky_enabled &&
         weather_sky_motion_stepping(motion_power, now_ms, latest_input_ms, cached_has_motion_);
@@ -2042,8 +2035,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
 
   if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating && !in.anim_poller_running) {
     if (in.sky_canvas_active) {
-      const uint32_t latest_in =
-          std::max(touch_gesture().last_touch_ms, ui_focus_last_ms());
+      const uint32_t latest_in = touch_gesture().last_touch_ms;
       const bool has_motion =
           evaluate_sky_has_motion(sim_opt, weather_state().condition,
                                   weather_state().sun_state, now_ms);
@@ -2065,7 +2057,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
         (rs.nav.gui_page == PageId::TIME) &&
         (rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running);
     const uint32_t latest_in_clock =
-        std::max({touch_gesture().last_touch_ms, ui_focus_last_ms(), last_screen_wake_ms()});
+        std::max(touch_gesture().last_touch_ms, last_screen_wake_ms());
     const uint8_t cur_clock_face_250 = effective_clock_face(prefs, rs, now_ms);
     in.clock_sweep_due =
         (rs.nav.gui_page == PageId::CLOCK) &&
@@ -2234,8 +2226,8 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       (!std::isnan(ws_cad.temperature) && !ws_cad.condition.empty() &&
        !ws_cad.sun_state.empty() && ws_cad.sun_state != "unknown" &&
        ws_cad.sun_state != "unavailable");
-  const uint32_t latest_input_ms = std::max({
-      touch_gesture().last_touch_ms, ui_focus_last_ms(), last_screen_wake_ms()});
+  const uint32_t latest_input_ms =
+      std::max(touch_gesture().last_touch_ms, last_screen_wake_ms());
   const bool motion_power_gui = rs.hw_usb_connected || rs.showcase.is_active(ctx.now_ms);
   out.on_home_main =
       (rs.nav.gui_page == PageId::HOME &&
@@ -2406,11 +2398,6 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
       can_go_home(rs, persisted_prefs(), plan.alert_ringing) &&
       !music_art_only(rs.nav.gui_page, ctx.music_overlay_style_opt == "Always Visible",
                       rs.music.hud_active);
-
-  if (!rs.nav.is_hibernating && !rs.nav.ota_in_progress && !plan.va_visible &&
-      rs.nav.display_power_state == 0 && !plan.alert_ringing) {
-    render_active_focus_overlay(it, ctx.now_ms, ctx.theme_primary, ctx.col_white);
-  }
 
   if (show_home_pill) {
     render_home_indicator_bar(it, ctx.cx, layout().home_bar_y);

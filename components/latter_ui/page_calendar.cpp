@@ -221,7 +221,7 @@ LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const U
     ui::action_pill_centered(it, cx, btn_w, btn_y, btn_h,
                              ctx.col_red, ui::chrome_danger_bg(),
                              "Delete Event", ctx.col_white, ctx.font_small,
-                             WidgetId::CAL_DELETE_BTN, kHitTap | kHitFocusSlot);
+                             WidgetId::CAL_DELETE_BTN, kHitTap);
   }
 
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
@@ -275,17 +275,9 @@ LATTER_NOINLINE void render_calendar_add_step1(Rgb565Surface &it, const UiFrameC
                                  uint8_t dict_id) {
     const int ym = ly.slot5_y(slot_idx);
     const int x0 = cx - stack_w / 2;
-#if LATTER_HAS_MIC
     const int card_w = stack_w - (2 * mic_r + mic_gap);
     const int mic_cx = x0 + card_w + mic_gap + mic_r;
     const bool mic_active = (rs.cal.dictation_field == dict_id);
-#else
-    const int card_w = stack_w;
-    const bool mic_active = false;
-    (void)mic_wid;
-    (void)dict_id;
-    (void)&draw_cal_mic;
-#endif
     render_card_box(it, x0, ym - row_h / 2, card_w, row_h,
                     kChromeGlassTint, mic_active ? ctx.col_red : kChromeCardBrdOn, kRadiusCardPx());
     std::string full_lbl(prefix);
@@ -293,16 +285,14 @@ LATTER_NOINLINE void render_calendar_add_step1(Rgb565Surface &it, const UiFrameC
     const std::string fit_l = fit_text_to_width_font(full_lbl, card_w - dp_px(24), ctx.font_small);
     ui::shadow_print(it, x0 + dp_px(12), ym, ctx.font_small,
                      val.empty() ? ctx.col_slate : ctx.col_white, TextAlign::CENTER_LEFT, fit_l.c_str());
-    frame_hits().add_rect(x0, ym - row_h / 2, card_w, row_h, field_wid, kHitTap | kHitFocusSlot);
+    frame_hits().add_rect(x0, ym - row_h / 2, card_w, row_h, field_wid, kHitTap);
 
-#if LATTER_HAS_MIC
     ui::icon_circle_button(it, mic_cx, ym, mic_r,
                            mic_active ? ui::chrome_danger_bg() : kChromeGlassTint,
                            mic_active ? ctx.col_red : ctx.theme_primary,
                            mic_active ? ctx.col_red : ctx.col_white,
                            draw_cal_mic, nullptr,
-                           mic_wid, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, 4);
-#endif
+                           mic_wid, kHitTap | kHitCircle, 0, 4);
   };
 
   draw_field_with_mic(0, "Title: ", rs.cal.draft_title, "Reminder",
@@ -327,7 +317,7 @@ LATTER_NOINLINE void render_calendar_add_step1(Rgb565Surface &it, const UiFrameC
       const std::string fit_c = fit_text_to_width_font(cal_buf, card_w - (tx_x - x0) - dp_px(12), ctx.font_small);
       ui::shadow_print(it, tx_x, ym, ctx.font_small, ctx.col_white, TextAlign::CENTER_LEFT, fit_c.c_str());
       frame_hits().add_rect(x0, ym - row_h / 2, card_w, row_h,
-                            WidgetId::CAL_ADD_CAL_BTN, kHitTap | kHitFocusSlot);
+                            WidgetId::CAL_ADD_CAL_BTN, kHitTap);
     } else {
       const std::string fit_c = fit_text_to_width_font(cal_buf, card_w - dp_px(24), ctx.font_small);
       if (writable_cnt > 0) {
@@ -350,7 +340,7 @@ LATTER_NOINLINE void render_calendar_add_step1(Rgb565Surface &it, const UiFrameC
     std::snprintf(rep_buf, sizeof(rep_buf), "Repeat: %s", kCalRepeatLabels[r_idx]);
     ui::list_row(it, cx, ym, stack_w, row_h, rep_buf, nullptr,
                  kChromeGlassTint, kChromeCardBrdOn, ctx.col_white, ctx.col_slate,
-                 ctx.font_small, WidgetId::CAL_ADD_REPEAT_BTN, kHitTap | kHitFocusSlot);
+                 ctx.font_small, WidgetId::CAL_ADD_REPEAT_BTN, kHitTap);
   }
 
   {
@@ -362,7 +352,7 @@ LATTER_NOINLINE void render_calendar_add_step1(Rgb565Surface &it, const UiFrameC
     ui::action_pill_centered(it, cx, btn_w, ym, pill_h,
                              ctx.theme_primary, ui::chrome_card_bg_off(),
                              "Date & Time >", ctx.col_white, ctx.font_small,
-                             WidgetId::CAL_ADD_NEXT_BTN, kHitTap | kHitFocusSlot);
+                             WidgetId::CAL_ADD_NEXT_BTN, kHitTap);
   }
 
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Cancel");
@@ -387,10 +377,10 @@ LATTER_NOINLINE void render_calendar_add_step2(Rgb565Surface &it, const UiFrameC
 
     ui::icon_circle_button(it, lx, ym, btn_r, kChromeGlassTint, kChromeCardBrdOn,
                            ctx.col_white, draw_cal_chevron_left, nullptr,
-                           WidgetId::CAL_ADD_DATE_PREV, kHitTap | kHitFocusSlot | kHitFocusCircle, -1, 4);
+                           WidgetId::CAL_ADD_DATE_PREV, kHitTap | kHitCircle, -1, 4);
     ui::icon_circle_button(it, rx, ym, btn_r, kChromeGlassTint, kChromeCardBrdOn,
                            ctx.col_white, draw_cal_chevron_right, nullptr,
-                           WidgetId::CAL_ADD_DATE_NEXT, kHitTap | kHitFocusSlot | kHitFocusCircle, 1, 4);
+                           WidgetId::CAL_ADD_DATE_NEXT, kHitTap | kHitCircle, 1, 4);
 
     char dt_buf[36];
     format_cal_short_date(rs.cal.draft_ymd, today_ymd, dt_buf, sizeof(dt_buf));
@@ -432,9 +422,9 @@ LATTER_NOINLINE void render_calendar_add_step2(Rgb565Surface &it, const UiFrameC
                      !focus_start ? ctx.col_white : ctx.col_slate, TextAlign::CENTER, fit_e.c_str());
 
     frame_hits().add_rect(s_x0, ym - row_h / 2, box_w, row_h,
-                          WidgetId::CAL_ADD_START_BTN, kHitTap | kHitFocusSlot);
+                          WidgetId::CAL_ADD_START_BTN, kHitTap);
     frame_hits().add_rect(e_x0, ym - row_h / 2, box_w, row_h,
-                          WidgetId::CAL_ADD_END_BTN, kHitTap | kHitFocusSlot);
+                          WidgetId::CAL_ADD_END_BTN, kHitTap);
 
     static constexpr const char *kTimeSteps[4] = {"-1h", "-15m", "+15m", "+1h"};
     const int step_h = std::min(dp_px(40), row_h);
@@ -451,7 +441,7 @@ LATTER_NOINLINE void render_calendar_add_step2(Rgb565Surface &it, const UiFrameC
     ui::action_pill_centered(it, cx, btn_w, ym, pill_h,
                              ctx.theme_primary, ui::chrome_card_bg_off(),
                              "Create Event", ctx.col_white, ctx.font_small,
-                             WidgetId::CAL_ADD_SAVE_BTN, kHitTap | kHitFocusSlot);
+                             WidgetId::CAL_ADD_SAVE_BTN, kHitTap);
   }
 
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
@@ -530,7 +520,7 @@ LATTER_NOINLINE void render_calendar_picker_drilldown(Rgb565Surface &it, const U
                  sel ? ctx.theme_primary : ctx.col_white, ctx.col_slate,
                  ctx.font_small,
                  static_cast<uint16_t>(WidgetId::CAL_PICKER_SLOT_BASE + r),
-                 kHitTap | kHitFocusSlot, static_cast<int16_t>(idx));
+                 kHitTap, static_cast<int16_t>(idx));
   }
 
   if (total_pages > 1) {
@@ -630,10 +620,10 @@ CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameConte
 
   ui::icon_circle_button(it, prev_cx, sub_y, btn_r, kChromeGlassTint, kChromeCardBrdOn,
                          ctx.col_white, draw_cal_chevron_left, nullptr,
-                         WidgetId::CAL_NAV_PREV, kHitTap | kHitFocusSlot | kHitFocusCircle, -1, hit_pad);
+                         WidgetId::CAL_NAV_PREV, kHitTap | kHitCircle, -1, hit_pad);
   ui::icon_circle_button(it, next_cx, sub_y, btn_r, kChromeGlassTint, kChromeCardBrdOn,
                          ctx.col_white, draw_cal_chevron_right, nullptr,
-                         WidgetId::CAL_NAV_NEXT, kHitTap | kHitFocusSlot | kHitFocusCircle, 1, hit_pad);
+                         WidgetId::CAL_NAV_NEXT, kHitTap | kHitCircle, 1, hit_pad);
 
   const int mid_x0 = prev_cx + btn_r + std::max(6, dp_px(8));
   const int mid_x1 = next_cx - btn_r - std::max(6, dp_px(8));
@@ -645,7 +635,7 @@ CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameConte
     ui::action_pill_centered(it, mid_cx, mid_w, sub_y, pill_h,
                              ctx.theme_primary, kChromeGlassTint,
                              period_label, ctx.col_white, ctx.font_small,
-                             WidgetId::CAL_TODAY_BTN, kHitTap | kHitFocusSlot, 0);
+                             WidgetId::CAL_TODAY_BTN, kHitTap, 0);
   } else {
     const UiFontView mid_font = ui::pick_fitting_font(
         period_label, mid_w - dp_px(4), ctx.font_small, ctx.font_micro);
@@ -790,7 +780,7 @@ LATTER_NOINLINE void render_event_list_cards(Rgb565Surface &it, const UiFrameCon
       }
       frame_hits().add_rect(card_x, card_y, hit_w, card_h,
                             static_cast<uint16_t>(WidgetId::CAL_EVENT_BASE + r),
-                            kHitTap | kHitFocusSlot, static_cast<int16_t>(ev_idx));
+                            kHitTap, static_cast<int16_t>(ev_idx));
     }
   }
 
@@ -986,7 +976,7 @@ LATTER_NOINLINE void render_week_tab(Rgb565Surface &it, const UiFrameContext &ct
       }
       frame_hits().add_rect(col_x, geom.content_top, col_w, hit_h,
                             static_cast<uint16_t>(WidgetId::CAL_WEEK_DAY_BASE + d),
-                            kHitTap | kHitFocusSlot, static_cast<int16_t>(d));
+                            kHitTap, static_cast<int16_t>(d));
     }
   } else {
     const int strip_h = std::max(ly.min_row_hit_px(), dp_px(48));
@@ -1035,7 +1025,7 @@ LATTER_NOINLINE void render_week_tab(Rgb565Surface &it, const UiFrameContext &ct
 
       frame_hits().add_centered_rect(cx_d, strip_cy, cap_w, strip_h,
                                      static_cast<uint16_t>(WidgetId::CAL_WEEK_DAY_BASE + d),
-                                     kHitTap | kHitFocusSlot, static_cast<int16_t>(d));
+                                     kHitTap, static_cast<int16_t>(d));
     }
 
     int week_idxs[kMaxCalendarWindowEvents]{};
@@ -1169,7 +1159,7 @@ LATTER_NOINLINE void render_month_tab(Rgb565Surface &it, const UiFrameContext &c
         if (!skip_cell && cw > 0 && ch > 0) {
           frame_hits().add_rect(cell_x0, row_y0, cw, ch,
                                 static_cast<uint16_t>(WidgetId::CAL_MONTH_CELL_BASE + cell_idx),
-                                kHitTap | kHitFocusSlot, static_cast<int16_t>(cell_idx));
+                                kHitTap, static_cast<int16_t>(cell_idx));
         }
       }
     }
@@ -1187,7 +1177,7 @@ LATTER_NOINLINE void render_month_tab(Rgb565Surface &it, const UiFrameContext &c
       }
       frame_hits().add_rect(grid_x0, row_y0, row_hit_w, row_h,
                             static_cast<uint16_t>(WidgetId::CAL_MONTH_WEEK_BASE + r),
-                            kHitTap | kHitFocusSlot, static_cast<int16_t>(r), hit_pad);
+                            kHitTap, static_cast<int16_t>(r), hit_pad);
     }
   }
 }
@@ -1300,7 +1290,7 @@ void render_calendar_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     ui::draw_icon_plus(it, add_cx, sub_y, plus_r, ctx.col_white, true);
     frame_hits().add_circle(add_cx, sub_y, vis_r,
                             WidgetId::CAL_ADD_BTN,
-                            kHitTap | kHitFocusSlot | kHitFocusCircle,
+                            kHitTap | kHitCircle,
                             0, hit_pad);
   } else if (show_add_fab) {
     render_glass_circle(it, fab.cx, fab.cy, fab.vis_r,
@@ -1310,7 +1300,7 @@ void render_calendar_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     ui::draw_icon_plus(it, fab.cx, fab.cy, plus_r, ctx.col_white, true);
     frame_hits().add_circle(fab.cx, fab.cy, fab.vis_r,
                             WidgetId::CAL_ADD_BTN,
-                            kHitTap | kHitFocusSlot | kHitFocusCircle,
+                            kHitTap | kHitCircle,
                             0, fab.hit_pad);
   }
 }

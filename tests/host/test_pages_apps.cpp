@@ -26,7 +26,7 @@ void test_music_remote_override_and_volume_feedback() {
   const std::string music_cpp = read_repo_file("../../components/latter_ui/page_music.cpp");
   const std::string remote_cpp = read_repo_file("../../components/latter_ui/page_remote.cpp");
   const std::string gui_yaml = read_repo_files({
-      "../../guis/universal/gui.yaml",
+      "../../modules/gui.yaml",
       "../../components/latter_ui/ui_compositor.cpp",
   });
   const std::string state_h = read_repo_glob("../../include/state", "", ".h");
@@ -92,7 +92,7 @@ void test_phase3_weather_sky_backdrop_and_home_scene() {
   latter_ui::FrameHitTable ht{};
   ht.clear();
   latter_ui::register_home_activity_hit_regions(ht, 233, 270, 380, 68, false, true, 3, -1, 56, 52);
-  LATTER_CHECK(ht.count == 3 && ht.focus_count() == 3);
+  LATTER_CHECK(ht.count == 3);
   LATTER_CHECK(ht.hit_test(140, 270, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::HOME_ACT_ROW_0);
   LATTER_CHECK(ht.hit_test(423 - 80, 270, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::HOME_ACT_ACTION_0);
   LATTER_CHECK(ht.hit_test(423 - 20, 270, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::HOME_ACT_EXPAND);
@@ -135,7 +135,7 @@ void test_phase3_weather_sky_backdrop_and_home_scene() {
   });
   const std::string home_cpp = read_repo_file("../../components/latter_ui/page_home.cpp");
   const std::string gui_yaml = read_repo_files({
-      "../../guis/universal/gui.yaml",
+      "../../modules/gui.yaml",
       "../../components/latter_ui/ui_compositor.cpp",
   });
 
@@ -370,7 +370,7 @@ void test_calendar_app_d058() {
   rt.cal.draft_rrule_idx = 3U;
   rt.cal.draft_all_day = true;
   frame_hits().clear();
-  frame_hits().add_circle(300, 300, 24, WidgetId::CAL_ADD_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+  frame_hits().add_circle(300, 300, 24, WidgetId::CAL_ADD_BTN, kHitTap | kHitCircle);
   engine.on_touch_down(300, 300, 11000U);
   engine.on_touch_up(11050U);
   LATTER_CHECK(rt.cal.drilldown == CalDrilldown::ADD_STEP1);
@@ -382,7 +382,7 @@ void test_calendar_app_d058() {
   rt.cal.drilldown = CalDrilldown::NONE;
   calendar_state().calendars_meta = "calendar.holidays|US Holidays|3|0|0";
   frame_hits().clear();
-  frame_hits().add_circle(300, 300, 24, WidgetId::CAL_ADD_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle);
+  frame_hits().add_circle(300, 300, 24, WidgetId::CAL_ADD_BTN, kHitTap | kHitCircle);
   engine.on_touch_down(300, 300, 12000U);
   engine.on_touch_up(12050U);
   LATTER_CHECK(rt.cal.drilldown == CalDrilldown::NONE);
@@ -392,7 +392,7 @@ void test_calendar_app_d058() {
   rt.cal.selected_ymd = 20261230;
   rt.cal.day_page = 0;
   frame_hits().clear();
-  frame_hits().add_rect(320, 200, 40, 40, WidgetId::CHEVRON_DOWN, kHitTap | kHitFocusSlot);
+  frame_hits().add_rect(320, 200, 40, 40, WidgetId::CHEVRON_DOWN, kHitTap);
   engine.on_touch_down(340, 220, 13000U);
   engine.on_touch_up(13050U);
   LATTER_CHECK(rt.cal.day_page == 0);

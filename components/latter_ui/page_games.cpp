@@ -286,12 +286,10 @@ namespace {
 // ==============================================================================
 // 6. Games Launcher Carousel (7 Games, Filtered by Hardware IMU Capability)
 // ==============================================================================
-#if LATTER_HAS_SPEAKER
 void draw_games_speaker_icon(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow, void *user_ctx) {
   const bool sound_on = (user_ctx != nullptr);
   ui::draw_icon_speaker(it, cx, cy, r, col, sound_on, shadow, !sound_on);
 }
-#endif
 
 void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
                            int &game_carousel_idx, bool menu_scroll_active,
@@ -630,7 +628,6 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
 
   const int row_gap = dp_px(12);
   const int row_safe = ly.band_safe_span(btn_row_y, play_h, dp_px(18));
-#if LATTER_HAS_SPEAKER
   const int play_w = std::min(dp_px(154), std::max(dp_px(88), row_safe - 2 * spk_r - row_gap));
   const int total_row_w = 2 * spk_r + row_gap + play_w;
   const int spk_x = cx - total_row_w / 2 + spk_r;
@@ -639,22 +636,14 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
 
   ui::action_pill_centered(it, play_cx, play_w, btn_row_y, play_h,
                            ctx.theme_primary, kChromeGlassTint, "PLAY", ctx.col_white, ctx.font_btn_bold,
-                           WidgetId::GAMES_PLAY_BTN, kHitTap | kHitFocusSlot, static_cast<int16_t>(cur_game_id));
+                           WidgetId::GAMES_PLAY_BTN, kHitTap, static_cast<int16_t>(cur_game_id));
 
   ui::icon_circle_button(it, spk_x, btn_row_y, spk_r, kChromeGlassTint,
                          game_sound_on ? ctx.col_silver : kChromeCardBorder,
                          game_sound_on ? ctx.col_white : ctx.col_slate,
                          draw_games_speaker_icon,
                          game_sound_on ? reinterpret_cast<void *>(1) : nullptr,
-                         WidgetId::GAMES_SOUND_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle, 1, spk_pad);
-#else
-  (void)row_gap;
-  (void)game_sound_on;
-  const int play_w = std::min(dp_px(154), std::max(dp_px(88), row_safe));
-  ui::action_pill_centered(it, cx, play_w, btn_row_y, play_h,
-                           ctx.theme_primary, kChromeGlassTint, "PLAY", ctx.col_white, ctx.font_btn_bold,
-                           WidgetId::GAMES_PLAY_BTN, kHitTap | kHitFocusSlot, static_cast<int16_t>(cur_game_id));
-#endif
+                         WidgetId::GAMES_SOUND_BTN, kHitTap | kHitCircle, 1, spk_pad);
 }
 
 }  // namespace

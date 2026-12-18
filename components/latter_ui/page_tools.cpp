@@ -148,7 +148,7 @@ void render_calculator_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
           0, (std::max(min_px - (eff_key_w + 4), min_px - (eff_key_h + 6)) + 1) / 2);
       frame_hits().add_centered_rect(kx_mid, ky_mid, eff_key_w + 4, eff_key_h + 6,
                                      WidgetId::CALC_KEY_BASE + key_idx,
-                                     kHitTap | kHitFocusSlot,
+                                     kHitTap,
                                      static_cast<int16_t>(key_idx), calc_pad);
     }
   }
@@ -466,7 +466,7 @@ void render_dice_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int total_y = std::min(ly.back_y - dp_px(40), dice_base_y + d_size / 2 + dp_px(44));
   if (backdrop_active()) fast_print(it, ctx.cx + 1, total_y + 1, ctx.font_date, kChromeShadow, TextAlign::CENTER, lbl);
   fast_print(it, ctx.cx, total_y, ctx.font_date, lbl_col, TextAlign::CENTER, lbl);
-  frame_hits().add_rect(0, 0, SCREEN_W, ly.back_y - dp_px(24), WidgetId::DICE_ROLL_BTN, kHitTap | kHitFocusSlot);
+  frame_hits().add_rect(0, 0, SCREEN_W, ly.back_y - dp_px(24), WidgetId::DICE_ROLL_BTN, kHitTap);
   render_back_button(it, ctx.cx, ctx.font_small, ly.back_y, "< Back");
 }
 
@@ -660,7 +660,7 @@ void render_coin_flip_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
   }
 
-  frame_hits().add_rect(0, 0, SCREEN_W, ly.back_y - dp_px(24), WidgetId::COIN_FLIP_BTN, kHitTap | kHitFocusSlot);
+  frame_hits().add_rect(0, 0, SCREEN_W, ly.back_y - dp_px(24), WidgetId::COIN_FLIP_BTN, kHitTap);
   render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
 }
 
@@ -856,11 +856,11 @@ void render_stopwatch_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
   const int sw_pad = std::max(8, sw_min_r - btn_r);
   frame_hits().add_rect(cx - canvas_px(193), cy - canvas_px(164),
                         2 * canvas_px(193), canvas_px(210),
-                        WidgetId::SW_PRIMARY_BTN, kHitTap | kHitFocusSlot);
+                        WidgetId::SW_PRIMARY_BTN, kHitTap);
   frame_hits().add_circle(btn_lap_x, btn_y, btn_r,
-                          WidgetId::SW_LAP_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, sw_pad);
+                          WidgetId::SW_LAP_BTN, kHitTap | kHitCircle, 0, sw_pad);
   frame_hits().add_circle(btn_rst_x, btn_y, btn_r,
-                          WidgetId::SW_RESET_BTN, kHitTap | kHitFocusSlot | kHitFocusCircle, 0, sw_pad);
+                          WidgetId::SW_RESET_BTN, kHitTap | kHitCircle, 0, sw_pad);
 
   render_back_button(it, cx, ctx.font_small, layout().back_y, "< Back", ctx.col_white);
 }

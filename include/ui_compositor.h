@@ -106,10 +106,6 @@ bool is_music_lyrics_anim_active(uint32_t now_ms, bool local_media_playing = fal
 uint32_t compute_idle_state_signature(const UiFrameContext &ctx);
 bool compute_live_sec_active(const UiFrameContext &ctx);
 
-// Draws rotary/touchless focus ring from FrameHitTable::focus_at(ui_focus_index()).
-void render_active_focus_overlay(Rgb565Surface &it, uint32_t now_ms,
-                                 UiColor theme_primary, UiColor col_white);
-
 // System takeover overlay renderers (implemented in overlay_takeover.cpp)
 void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                   const SystemTakeoverState &st);
@@ -176,7 +172,7 @@ struct LightDetailSliderGeom {
   int b_h{0};
 };
 
-inline constexpr int kQuickActionsBriRowIdx = (LATTER_HAS_SPEAKER != 0) ? 1 : 0;
+inline constexpr int kQuickActionsBriRowIdx = 1;
 
 void populate_frame_context_state(UiFrameContext &ctx);
 void music_volume_dirty_band(int &out_y0, int &out_y1) noexcept;

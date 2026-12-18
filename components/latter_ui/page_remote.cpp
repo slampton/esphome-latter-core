@@ -143,14 +143,14 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
     ui::action_pill(it, pg.cx - pg.w / 2, pg.w, pg.cy, pg.h,
                     col_red, ui::chrome_danger_bg(),
                     "Power", col_white, font_small, WidgetId::REMOTE_PRIMARY_PWR,
-                    kHitTap | kHitFocusSlot, 0, pg.hit_h, "mdi:power");
+                    kHitTap, 0, pg.hit_h, "mdi:power");
   }
   if (gn >= 2) {
     const auto &mg = strip_geoms[1];
     ui::action_pill(it, mg.cx - mg.w / 2, mg.w, mg.cy, mg.h,
                     ui::chrome_card_brd_on(), ui::chrome_card_bg_off(),
                     "Menu", col_white, font_small, WidgetId::REMOTE_MENU_BTN,
-                    kHitTap | kHitFocusSlot, 0, mg.hit_h, "mdi:menu");
+                    kHitTap, 0, mg.hit_h, "mdi:menu");
   }
   grid_top = strip_cy + strip_hit_h / 2 + dp_px(8);
 
@@ -312,7 +312,7 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
     const UiColor ic_col = is_hl ? mix_color_q8(theme_primary, col_white, 140) : col_white;
     render_mdi_icon(it, sec.slug, sec.ax, sec.ay, arr_px, ic_col, true);
     if (register_hits) {
-      frame_hits().add_centered_rect(sec.ax, sec.ay, sec.hw, sec.hh, sec.wid, kHitTap | kHitFocusSlot);
+      frame_hits().add_centered_rect(sec.ax, sec.ay, sec.hw, sec.hh, sec.wid, kHitTap);
     }
   }
 
@@ -340,7 +340,7 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
                    TextAlign::CENTER, "OK");
   if (register_hits) {
     frame_hits().add_circle(cx, dpad_cy, ok_r, WidgetId::REMOTE_DPAD_OK,
-                            kHitTap | kHitLongPress | kHitFocusSlot | kHitFocusCircle);
+                            kHitTap | kHitLongPress | kHitCircle);
   }
 
   if (dp.show_header) {
@@ -380,7 +380,7 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
           ly.min_hit_px(),
           std::min(safe_pill_w, std::max(std::max(dp_px(160), ly.min_hit_px() * 2), sw_vis_w + dp_px(28))));
       frame_hits().add_centered_rect(cx, sw_y, slot_hit_w, slot_hit_h,
-                                     WidgetId::REMOTE_SLOT_PILL, kHitTap | kHitFocusSlot, 0, slot_hit_pad);
+                                     WidgetId::REMOTE_SLOT_PILL, kHitTap, 0, slot_hit_pad);
     }
   }
 

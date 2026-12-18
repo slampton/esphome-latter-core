@@ -37,7 +37,9 @@ script:
           if (eff.fetch_area_browse) {
             const auto &rs = latter_core::runtime_state();
             const int page = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-            latter_core::emit_area_browse_entities(rs.area.active_area_id, rs.area.domain_filter, page, LATTER_CARD_SLOT_COUNT);
+            latter_core::emit_area_browse_entities(
+                rs.area.active_area_id, rs.area.domain_filter, page,
+                static_cast<int>(latter_core::DeviceRuntimeState::kCardSlotsPerPage));
           }
           if (eff.fetch_on_demand_camera) {
             id(fetch_on_demand_camera).execute();
@@ -449,16 +451,6 @@ script:
               latter_ui::schedule_disp_update(&id(disp1));
             }
           }
-
-  - id: ui_input_event
-    mode: queued
-    parameters:
-      action: string
-      delta: int
-    then:
-      - lambda: |-
-          id(sync_ui_touch_runtime).execute();
-          latter_ui::touch_engine().on_input_event(action, delta, millis());
 
   - id: dismiss_notification
     mode: restart

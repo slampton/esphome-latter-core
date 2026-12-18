@@ -11,13 +11,11 @@ using namespace latter_core;
 
 namespace {
 
-#if LATTER_HAS_SPEAKER
 void draw_qa_mute_icon(Rgb565Surface &it, int ix, int iy, int ir,
                        UiColor col, bool shadow, void *user_ctx) {
   const bool muted = (user_ctx != nullptr);
   ui::draw_icon_speaker(it, ix, iy, ir, col, !muted, shadow, muted);
 }
-#endif
 
 }  // namespace
 
@@ -82,7 +80,6 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   char buf[48];
   int slot_idx = 0;
 
-#if LATTER_HAS_SPEAKER
   // Row 0: 1-tap Mute circle + Speaker Volume slider (0..100%)
   {
     const int vol_pct = std::clamp(ctx.spk_vol_pct, 0, 100);
@@ -104,7 +101,7 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
         muted ? st.col_red : st.col_white,
         draw_qa_mute_icon, muted ? reinterpret_cast<void *>(1) : nullptr,
         WidgetId::QUICK_VOL_MUTE_BTN,
-        kHitTap | kHitFocusSlot | kHitFocusCircle, 0, 0);
+        kHitTap | kHitCircle, 0, 0);
 
     if (muted) {
       std::snprintf(buf, sizeof(buf), "Volume: Muted");
@@ -116,7 +113,6 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                         muted ? st.col_slate : st.col_white,
                         WidgetId::QUICK_VOL_SLIDER, 0);
   }
-#endif
 
   // Context-Aware Brightness slider (1..100%)
   if (bri.kind == ActiveBrightnessTargetKind::BEDTIME) {
@@ -145,7 +141,7 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const int hib_w = ui::action_pill_fit_w("Hibernate", ctx.font_small, row_w);
   ui::action_pill_centered(it, cx, hib_w, cta_y, cta_h,
                            st.col_red, ui::chrome_danger_bg(), "Hibernate", st.col_white,
-                           ctx.font_small, WidgetId::QUICK_HIBERNATE_BTN, kHitTap | kHitFocusSlot);
+                           ctx.font_small, WidgetId::QUICK_HIBERNATE_BTN, kHitTap);
 #else
   if (prefs.screensaver_mode != static_cast<uint8_t>(ScreensaverMode::Never)) {
     const ui::ActionPillSpec pwr_pills[2] = {
@@ -160,7 +156,7 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     const int off_w = ui::action_pill_fit_w("Screen Off", ctx.font_small, row_w);
     ui::action_pill_centered(it, cx, off_w, cta_y, cta_h,
                              st.theme_primary, ui::chrome_card_bg_off(), "Screen Off", st.col_white,
-                             ctx.font_small, WidgetId::QUICK_SCREEN_OFF_BTN, kHitTap | kHitFocusSlot);
+                             ctx.font_small, WidgetId::QUICK_SCREEN_OFF_BTN, kHitTap);
   }
 #endif
 

@@ -46,10 +46,6 @@ BOARD_LIFECYCLE_SCRIPTS = (
 _SOC_CHIP_MAP = {
     "ESP32-P4": "esp32p4",
     "ESP32-S3": "esp32s3",
-    "ESP32-S2": "esp32s2",
-    "ESP32-C6": "esp32c6",
-    "ESP32-C3": "esp32c3",
-    "ESP32": "esp32",
 }
 
 
@@ -186,8 +182,6 @@ def _render_core_display(flags: dict[str, Any]) -> list[str]:
     for flag_key, yaml_key in (
         ("LATTER_DISPLAY_DC_PIN", "dc_pin"),
         ("LATTER_CORNER_R", "corner_r"),
-        ("LATTER_SLOT_COUNT", "slot_count"),
-        ("LATTER_CARD_SLOT_COUNT", "card_slot_count"),
         ("LATTER_BRI_GAMMA_X100", "bri_gamma_x100"),
         ("LATTER_BRI_DCS_MIN", "bri_dcs_min"),
         ("LATTER_BRI_DCS_MAX", "bri_dcs_max"),
@@ -251,19 +245,16 @@ def _render_core_power(flags: dict[str, Any]) -> list[str]:
 def _render_latter_core_block(facts: dict[str, Any], drivers: dict[str, bool]) -> list[str]:
     bid = facts["board_id"]
     flags = facts["latter_flags"]
-    has_display = _flag_bool(flags, "LATTER_HAS_DISPLAY", True)
     chip = _SOC_CHIP_MAP.get(facts["silicon"]["soc"], "esp32s3")
     psram_mb = int(flags.get("LATTER_PSRAM_MB", facts["silicon"].get("psram_mb", 8)))
     lines: list[str] = [
         "latter_core:",
         f"  board_id: {bid}",
         f"  ble_minor: {facts.get('ble_minor', 99)}",
-        f"  gui: {'universal' if has_display else 'none'}",
         f"  chip: {chip}",
         f"  psram_mb: {psram_mb}",
     ]
-    if has_display:
-        lines += _render_core_display(flags)
+    lines += _render_core_display(flags)
     lines += _render_core_backlight(flags)
     lines += _render_core_power(flags)
     lines += [
@@ -273,9 +264,6 @@ def _render_latter_core_block(facts: dict[str, Any], drivers: dict[str, bool]) -
         "    out_bits: 16",
         "    in_rate: 16000",
         "  capabilities:",
-        f"    display: {_yaml_bool(has_display)}",
-        f"    touch: {_yaml_bool(_flag_bool(flags, 'LATTER_HAS_TOUCH', has_display))}",
-        f"    audio: {_yaml_bool(_flag_bool(flags, 'LATTER_HAS_AUDIO', True))}",
         f"    imu: {_yaml_bool(_flag_bool(flags, 'LATTER_HAS_IMU'))}",
         f"    battery: {_yaml_bool(_flag_bool(flags, 'LATTER_HAS_BATTERY'))}",
         f"    rtc: {_yaml_bool(_flag_bool(flags, 'LATTER_HAS_RTC'))}",
@@ -539,7 +527,7 @@ def _render_board_packages(
     i2s_pins = [
         pin_of(facts, r) for r in ("i2s_ws", "i2s_bclk", "i2s_mclk", "i2s_din", "i2s_dout")
     ]
-    if _flag_bool(flags, "LATTER_HAS_AUDIO", True) and drivers["codec_es8311"] and all(p is not None for p in i2s_pins):
+    if drivers["codec_es8311"] and all(p is not None for p in i2s_pins):
         has_es7210 = any("es7210" in str(d.get("part", "")).lower() for d in facts.get("i2c_devices", []))
         audio_pkg = "audio_es8311_es7210_duplex.yaml" if has_es7210 else "audio_es8311_duplex.yaml"
         pkg_lines.append(f"  latter_audio_hal: !include ../modules/hal/{audio_pkg}")
@@ -553,8 +541,6 @@ def _render_board_packages(
 
 
 def _render_touch_block(facts: dict[str, Any]) -> list[str]:
-    if not _flag_bool(facts["latter_flags"], "LATTER_HAS_TOUCH", True):
-        return ["# Touchless board (capabilities.touch: false)."]
     t_spec = facts.get("touch")
     if not isinstance(t_spec, dict) or not t_spec.get("protocol"):
         return ["# BRINGUP-STEP touchscreen: id touch_screen, platform: latter_core."]
@@ -609,7 +595,6 @@ def render_board(facts: dict[str, Any]) -> str:
         hdr.append(f"#   GPIO{p['gpio']:<3} {p['role']}{note} [{p['confidence']}]")
     hdr.append(BANNER)
     stationary = _flag_bool(flags, "LATTER_IS_STATIONARY")
-    has_audio = _flag_bool(flags, "LATTER_HAS_AUDIO", True)
     w_px = int(flags.get("LATTER_SCREEN_W", 466))
     h_px = int(flags.get("LATTER_SCREEN_H", 466))
     art_sq = f"{max(w_px, h_px)}x{max(w_px, h_px)}"
@@ -622,28 +607,25 @@ def render_board(facts: dict[str, Any]) -> str:
         f'  api_reboot_timeout: "{"15min" if stationary else "0s"}"',
         f'  api_outgoing_delay: "{"10s" if stationary else "1s"}"',
         f'  api_keepalive: "{"60s" if stationary else "180s"}"',
+        f'  sendspin_buffer_size: "{"1048576" if is_p4(facts) else "262144"}"',
+        # Safe PSRAM default; opt into "true" only after bench-verifying headroom.
+        '  mww_internal_ram: "false"',
+        '  announcement_buffer_size: "131072"',
+        '  audio_out_rate: "48000"',
+        '  audio_out_channels: "1"',
+        '  audio_out_bits: "16"',
+        '  audio_in_rate: "16000"',
     ]
-    if has_audio:
-        body += [
-            f'  sendspin_buffer_size: "{"1048576" if is_p4(facts) else "262144"}"',
-            # Safe PSRAM default; opt into "true" only after bench-verifying headroom.
-            '  mww_internal_ram: "false"',
-            '  announcement_buffer_size: "131072"',
-            '  audio_out_rate: "48000"',
-            '  audio_out_channels: "1"',
-            '  audio_out_bits: "16"',
-            '  audio_in_rate: "16000"',
-        ]
-        for sub_name, role in (
-            ("i2s_lrclk_pin", "i2s_ws"),
-            ("i2s_bclk_pin", "i2s_bclk"),
-            ("i2s_mclk_pin", "i2s_mclk"),
-            ("i2s_din_pin", "i2s_din"),
-            ("i2s_dout_pin", "i2s_dout"),
-        ):
-            g = pin_of(facts, role)
-            if g is not None:
-                body.append(f"  {sub_name}: GPIO{g}")
+    for sub_name, role in (
+        ("i2s_lrclk_pin", "i2s_ws"),
+        ("i2s_bclk_pin", "i2s_bclk"),
+        ("i2s_mclk_pin", "i2s_mclk"),
+        ("i2s_din_pin", "i2s_din"),
+        ("i2s_dout_pin", "i2s_dout"),
+    ):
+        g = pin_of(facts, role)
+        if g is not None:
+            body.append(f"  {sub_name}: GPIO{g}")
     imu_pin = pin_of(facts, "imu_int1")
     if imu_pin is not None:
         body.append(f"  imu_int1_pin: GPIO{imu_pin}")
@@ -684,15 +666,9 @@ def render_board(facts: dict[str, Any]) -> str:
             "(docs/porting-hardware.md)."
         ),
         *_render_touch_block(facts),
-        *(
-            [
-                (
-                    "# BRINGUP-STEP audio: ensure full_duplex: true I2S + "
-                    "speaker_enable switch (audio_es8311_*.yaml owns codec scripts)."
-                )
-            ]
-            if has_audio
-            else ["# Audio-less board (capabilities.audio: false)."]
+        (
+            "# BRINGUP-STEP audio: ensure full_duplex: true I2S + "
+            "speaker_enable switch (audio_es8311_*.yaml owns codec scripts)."
         ),
         "# BRINGUP-STEP binary_sensor: boot_button (and pwr_key on battery PMU boards).",
         "",
@@ -714,24 +690,14 @@ def render_device(facts: dict[str, Any], repo: str = DEFAULT_LATTER_REPO) -> str
     minor = facts.get("ble_minor", 99)
     flags = facts["latter_flags"]
     stationary = _flag_bool(flags, "LATTER_IS_STATIONARY")
-    has_audio = _flag_bool(flags, "LATTER_HAS_AUDIO", True)
-    has_touch = _flag_bool(flags, "LATTER_HAS_TOUCH", True)
     owner, _, repo_name = repo.partition("/")
     pages_base = (
         f"https://{owner}.github.io/{repo_name}"
         if owner and repo_name
         else f"https://github.com/{repo}"
     )
-    fw_pkg = (
-        "../modules/latter_display_firmware.yaml"
-        if has_audio
-        else "../modules/latter_display_only_firmware.yaml"
-    )
-    extra_pkgs = (
-        ["  latter_gui_touch: !include ../guis/universal/gui_touch.yaml"]
-        if (not has_audio and has_touch)
-        else []
-    )
+    fw_pkg = "../modules/latter_display_firmware.yaml"
+    extra_pkgs: list[str] = []
     return "\n".join(
         [
             BANNER,
@@ -830,7 +796,7 @@ def main() -> int:
         "--facts",
         type=Path,
         default=None,
-        help="explicit path to a board facts JSON file (for external community boards)",
+        help="explicit path to a board facts JSON file",
     )
     ap.add_argument("--force", action="store_true", help="overwrite existing files")
     ap.add_argument(
@@ -886,7 +852,7 @@ def main() -> int:
     )
     print(
         "next: complete BRINGUP-STEP sections, then run "
-        "python tools/check_boards.py (or --external for community boards)"
+        "python tools/check_boards.py"
     )
     return 0
 

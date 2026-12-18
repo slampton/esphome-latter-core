@@ -57,7 +57,7 @@ const HitRegion *FrameHitTable::hit_test(int tx, int ty, uint8_t required_flags)
     const HitRegion &reg = regions[i];
     if ((reg.flags & required_flags) != required_flags) continue;
     if (!reg.contains(tx, ty)) continue;
-    if ((reg.flags & kHitFocusCircle) != 0U) {
+    if ((reg.flags & kHitCircle) != 0U) {
       const int dx = tx - reg.cx();
       const int dy = ty - reg.cy();
       const int r = reg.radius() + 4;
@@ -77,7 +77,7 @@ const HitRegion *FrameHitTable::hit_test(int tx, int ty, uint8_t required_flags)
     const int dx = tx - reg.cx();
     const int dy = ty - reg.cy();
     const int d2 = dx * dx + dy * dy;
-    if ((reg.flags & kHitFocusCircle) != 0U) {
+    if ((reg.flags & kHitCircle) != 0U) {
       const int r = reg.radius() + static_cast<int>(reg.hit_pad);
       if (d2 > r * r) continue;
     }
@@ -101,29 +101,6 @@ const HitRegion *FrameHitTable::find_by_id_param(uint16_t widget_id, int16_t par
   if (widget_id == 0) return nullptr;
   for (int i = static_cast<int>(count) - 1; i >= 0; i--) {
     if (regions[i].widget_id == widget_id && regions[i].param == param) return &regions[i];
-  }
-  return nullptr;
-}
-
-int FrameHitTable::focus_count() const {
-  int total = 0;
-  for (uint8_t i = 0; i < count; i++) {
-    if ((regions[i].flags & (kHitFocusSlot | kHitFocusCircle)) != 0U) total++;
-  }
-  return total;
-}
-
-const HitRegion *FrameHitTable::focus_at(int focus_idx) const {
-  const int n = focus_count();
-  if (n <= 0) return nullptr;
-  int target = focus_idx % n;
-  if (target < 0) target += n;
-  int seen = 0;
-  for (uint8_t i = 0; i < count; i++) {
-    if ((regions[i].flags & (kHitFocusSlot | kHitFocusCircle)) != 0U) {
-      if (seen == target) return &regions[i];
-      seen++;
-    }
   }
   return nullptr;
 }

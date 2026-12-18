@@ -91,7 +91,7 @@ inline constexpr int system_dashboard_item_count_for(bool has_audio,
 
 inline constexpr int system_dashboard_item_count() noexcept {
   return system_dashboard_item_count_for(
-      (LATTER_HAS_MIC != 0) || (LATTER_HAS_SPEAKER != 0),
+      true,
       LATTER_HAS_BLE_BEACON != 0,
       LATTER_IS_STATIONARY != 0);
 }
@@ -254,11 +254,7 @@ inline constexpr uint8_t kBootSyncDomPrefs = 1U << 0;
 inline constexpr uint8_t kBootSyncDomArea = 1U << 1;
 inline constexpr uint8_t kBootSyncDomShortcuts = 1U << 2;
 inline constexpr uint8_t kBootSyncRequiredMask =
-#if LATTER_HAS_DISPLAY
     kBootSyncDomPrefs | kBootSyncDomArea | kBootSyncDomShortcuts;
-#else
-    kBootSyncDomPrefs;
-#endif
 
 struct HelloSyncState {
   bool in_flight = false;

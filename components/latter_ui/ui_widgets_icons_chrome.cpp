@@ -418,14 +418,14 @@ void render_vertical_page_pips(Rgb565Surface &it, bool show_up, bool show_down,
     const int up_y0 = std::min(vp_top, std::max(0, split_y - min_hit_h));
     const int up_h = std::max(min_hit_h, split_y - up_y0);
     frame_hits().add_rect(hit_x0, up_y0, hit_w, std::min(bottom_limit_y - up_y0, up_h),
-                          WidgetId::CHEVRON_UP, kHitTap | kHitFocusSlot);
+                          WidgetId::CHEVRON_UP, kHitTap);
   }
   if (show_down) {
     render_scroll_chevron(it, chev_x, dn_y, false, col_active, kChromeShadow, backdrop_active());
     const int dn_avail = std::max(0, max_dn_y1 - split_y);
     if (dn_avail > 0) {
       frame_hits().add_rect(hit_x0, split_y, hit_w, dn_avail,
-                            WidgetId::CHEVRON_DOWN, kHitTap | kHitFocusSlot);
+                            WidgetId::CHEVRON_DOWN, kHitTap);
     }
   }
 }
@@ -486,7 +486,7 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
   const int mode_pad = std::max(dp_px(8), layout().dock_hit_r() - dr);
   for (int i = 0; i < vis_count && i < kMaxDockSlots; i++) {
     const int g_idx = win_start_idx + i;
-    uint8_t flags = kHitTap | kHitFocusSlot | kHitFocusCircle;
+    uint8_t flags = kHitTap | kHitCircle;
     if (g_idx >= 0 && g_idx < 32 && (long_press_mask & (1U << g_idx)) != 0U) {
       flags |= kHitLongPress;
     }
@@ -510,7 +510,7 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
       const int hit_x0 = LATTER_ROUND_DISPLAY ? std::max(0, lx - dr / 2 - dp_px(6)) : 0;
       const int hit_w = std::max(8, (left_cx - dr) - hit_x0);
       frame_hits().add_rect(hit_x0, by - dr - dp_px(12), hit_w,
-                            2 * (dr + dp_px(12)), WidgetId::MODE_BAR_LEFT, kHitTap | kHitFocusSlot);
+                            2 * (dr + dp_px(12)), WidgetId::MODE_BAR_LEFT, kHitTap);
     }
   }
   if (has_right_arrow) {
@@ -524,7 +524,7 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
       const int max_rx1 = LATTER_ROUND_DISPLAY ? std::min(SCREEN_W, rx + dr / 2 + dp_px(6)) : SCREEN_W;
       const int hit_w = std::max(8, max_rx1 - rx0);
       frame_hits().add_rect(rx0, by - dr - dp_px(12), hit_w,
-                            2 * (dr + dp_px(12)), WidgetId::MODE_BAR_RIGHT, kHitTap | kHitFocusSlot);
+                            2 * (dr + dp_px(12)), WidgetId::MODE_BAR_RIGHT, kHitTap);
     }
   }
 
@@ -811,7 +811,7 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                       prev_enabled ? col_white : kChromePipInactive, prev_enabled);
     if (prev_enabled && prev_wid != WidgetId::NONE) {
       frame_hits().add_circle(lx, sub_y, btn_r, prev_wid,
-                              kHitTap | kHitFocusSlot | kHitFocusCircle, prev_param, hit_pad);
+                              kHitTap | kHitCircle, prev_param, hit_pad);
     }
 
     render_glass_circle(it, rx, sub_y, btn_r, chrome_card_bg_off(),
@@ -820,7 +820,7 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                       next_enabled ? col_white : kChromePipInactive, next_enabled);
     if (next_enabled && next_wid != WidgetId::NONE) {
       frame_hits().add_circle(rx, sub_y, btn_r, next_wid,
-                              kHitTap | kHitFocusSlot | kHitFocusCircle, next_param, hit_pad);
+                              kHitTap | kHitCircle, next_param, hit_pad);
     }
 
     if (page_badge != nullptr && page_badge[0] != '\0') {
@@ -841,7 +841,7 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                     prev_enabled ? col_white : kChromePipInactive, prev_enabled);
   if (prev_enabled && prev_wid != WidgetId::NONE) {
     frame_hits().add_circle(lx, cy, btn_r, prev_wid,
-                            kHitTap | kHitFocusSlot | kHitFocusCircle, prev_param, hit_pad);
+                            kHitTap | kHitCircle, prev_param, hit_pad);
   }
 
   render_glass_circle(it, rx, cy, btn_r, chrome_card_bg_off(),
@@ -850,7 +850,7 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                     next_enabled ? col_white : kChromePipInactive, next_enabled);
   if (next_enabled && next_wid != WidgetId::NONE) {
     frame_hits().add_circle(rx, cy, btn_r, next_wid,
-                            kHitTap | kHitFocusSlot | kHitFocusCircle, next_param, hit_pad);
+                            kHitTap | kHitCircle, next_param, hit_pad);
   }
 
   const std::string fit = fit_text_to_width_font(title, title_max_w, font);

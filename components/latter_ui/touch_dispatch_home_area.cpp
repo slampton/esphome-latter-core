@@ -734,7 +734,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       std::vector<std::string> phrases;
       const int total_cnt = parse_broadcast_phrases(area_ctx_state().broadcast_phrases, phrases);
-      const int per_pg = home_hub_broadcast_per_page(LATTER_HAS_MIC != 0, hh_tab_cnt > 1);
+      const int per_pg = home_hub_broadcast_per_page(true, hh_tab_cnt > 1);
       const int max_pg = std::max(0, (total_cnt - 1) / per_pg);
       home_hub_broadcast_page() = std::clamp(
           home_hub_broadcast_page() + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);

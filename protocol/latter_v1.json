@@ -2176,7 +2176,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "tap_to_wake",
@@ -2191,7 +2191,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "touch"
+      "capability": "always"
     },
     {
       "key": "pickup_to_wake",
@@ -2205,7 +2205,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display_imu"
+      "capability": "imu"
     },
     {
       "key": "battery_screen_timeout",
@@ -2222,7 +2222,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display_battery"
+      "capability": "battery"
     },
     {
       "key": "docked_idle_timeout",
@@ -2240,7 +2240,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "battery_hibernate_timeout",
@@ -2256,7 +2256,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display_battery"
+      "capability": "battery"
     },
     {
       "key": "screensaver_mode",
@@ -2270,7 +2270,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "screensaver_style",
@@ -2292,7 +2292,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "auto_brightness_mode",
@@ -2307,7 +2307,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "manual_brightness",
@@ -2317,7 +2317,7 @@
       "min": 1,
       "max": 100,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "day_brightness",
@@ -2327,7 +2327,7 @@
       "min": 1,
       "max": 100,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "night_brightness",
@@ -2337,7 +2337,7 @@
       "min": 1,
       "max": 100,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "day_start_hour",
@@ -2347,7 +2347,7 @@
       "min": 0,
       "max": 23,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "night_start_hour",
@@ -2357,7 +2357,7 @@
       "min": 0,
       "max": 23,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "accent_color",
@@ -2373,7 +2373,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "va_visual_profile",
@@ -2393,7 +2393,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_screen_enabled",
@@ -2403,7 +2403,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "start_screen",
@@ -2427,7 +2427,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "return_to_home_timeout",
@@ -2445,7 +2445,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "clock_face",
@@ -2464,7 +2464,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "time_format",
@@ -2477,7 +2477,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "weather_background",
@@ -2487,7 +2487,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_sun",
@@ -2497,7 +2497,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_moon",
@@ -2507,7 +2507,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "wake_greeting",
@@ -2517,7 +2517,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "album_art_style",
@@ -2532,7 +2532,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "music_overlay_style",
@@ -2546,7 +2546,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "music_auto_open",
@@ -2560,7 +2560,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "album_sort_order",
@@ -2574,7 +2574,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "artist_album_sort_order",
@@ -2588,7 +2588,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "podcast_sort_order",
@@ -2601,7 +2601,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "ww_sens_okay_nabu",
@@ -2616,7 +2616,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "ww_sens_hey_luna",
@@ -2631,7 +2631,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "ww_sens_hey_jarvis",
@@ -2646,7 +2646,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "ww_sens_hey_mycroft",
@@ -2661,7 +2661,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "ww_sens_alexa",
@@ -2676,7 +2676,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "wake_screen_on_assist",
@@ -2686,7 +2686,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "alert_volume",
@@ -2696,7 +2696,7 @@
       "min": 20,
       "max": 100,
       "step": 5,
-      "capability": "speaker"
+      "capability": "always"
     },
     {
       "key": "volume_step_size",
@@ -2706,7 +2706,7 @@
       "min": 1,
       "max": 10,
       "step": 1,
-      "capability": "speaker"
+      "capability": "always"
     },
     {
       "key": "game_sound_effects",
@@ -2716,7 +2716,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display_speaker"
+      "capability": "always"
     },
     {
       "key": "ble_beacon_mode",
@@ -2760,7 +2760,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_clock_tap_action",
@@ -2774,7 +2774,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_date_tap_action",
@@ -2788,7 +2788,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "local_clock_label",
@@ -2798,7 +2798,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "show_utc_clock",
@@ -2808,7 +2808,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "world_clocks",
@@ -2818,7 +2818,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "alarms_summary",
@@ -2828,7 +2828,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "calendar_lookahead_days",
@@ -2838,7 +2838,7 @@
       "min": 7,
       "max": 60,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "calendar_week_start",
@@ -2851,7 +2851,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "bedtime_active",
@@ -2861,7 +2861,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "bedtime_display",
@@ -2874,7 +2874,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "bedtime_schedule",
@@ -2884,7 +2884,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "bedtime_start_hour",
@@ -2894,7 +2894,7 @@
       "min": 0,
       "max": 23,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "bedtime_end_hour",
@@ -2904,7 +2904,7 @@
       "min": 0,
       "max": 23,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "bedtime_brightness",
@@ -2914,7 +2914,7 @@
       "min": 1,
       "max": 100,
       "step": 1,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "camera_default_view",
@@ -2929,7 +2929,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "camera_carousel_interval",
@@ -2944,7 +2944,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "camera_framing",
@@ -2957,7 +2957,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "camera_stream_mode",
@@ -2971,7 +2971,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "camera_doorbell_popup",
@@ -2994,7 +2994,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "weather_app_background",
@@ -3004,7 +3004,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "do_not_disturb",
@@ -3014,7 +3014,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display_or_audio"
+      "capability": "always"
     },
     {
       "key": "glass_style",
@@ -3028,7 +3028,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_show_date",
@@ -3038,7 +3038,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_show_time",
@@ -3048,7 +3048,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_show_weather",
@@ -3058,7 +3058,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_weather_tap_action",
@@ -3072,7 +3072,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "home_show_battery",
@@ -3082,7 +3082,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display_battery"
+      "capability": "battery"
     },
     {
       "key": "settings_access_policy",
@@ -3096,7 +3096,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "bedtime_mute_wake_word",
@@ -3106,7 +3106,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "notify_wake_policy",
@@ -3121,7 +3121,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "dnd_allow_critical",
@@ -3131,7 +3131,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display_or_audio"
+      "capability": "always"
     },
     {
       "key": "screensaver_brightness",
@@ -3141,7 +3141,7 @@
       "min": 0,
       "max": 100,
       "step": 5,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "wallpaper_scrim",
@@ -3155,7 +3155,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "calendar_default_tab",
@@ -3170,7 +3170,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "music_default_tab",
@@ -3184,7 +3184,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "camera_hud_timeout",
@@ -3199,7 +3199,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "show_clock_seconds",
@@ -3209,7 +3209,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "ww_cutoff_okay_nabu",
@@ -3219,7 +3219,7 @@
       "min": 77,
       "max": 254,
       "step": 1,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "ww_cutoff_hey_luna",
@@ -3229,7 +3229,7 @@
       "min": 77,
       "max": 254,
       "step": 1,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "ww_cutoff_hey_jarvis",
@@ -3239,7 +3239,7 @@
       "min": 77,
       "max": 254,
       "step": 1,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "ww_cutoff_hey_mycroft",
@@ -3249,7 +3249,7 @@
       "min": 77,
       "max": 254,
       "step": 1,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "ww_cutoff_alexa",
@@ -3259,7 +3259,7 @@
       "min": 77,
       "max": 254,
       "step": 1,
-      "capability": "mic"
+      "capability": "always"
     },
     {
       "key": "screensaver_clock_face",
@@ -3279,7 +3279,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "clock_show_weather",
@@ -3289,7 +3289,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "clock_show_alarm",
@@ -3299,7 +3299,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "nav_bar_overflow",
@@ -3312,7 +3312,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "screensaver_camera_layout",
@@ -3325,7 +3325,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     },
     {
       "key": "screensaver_camera_clock",
@@ -3335,7 +3335,7 @@
       "min": null,
       "max": null,
       "step": null,
-      "capability": "display"
+      "capability": "always"
     }
   ]
 }

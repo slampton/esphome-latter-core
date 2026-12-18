@@ -36,7 +36,6 @@ REQUIRED_BOARD_FLAGS: Final[tuple[str, ...]] = (
     "LATTER_HAS_BATTERY",
     "LATTER_IS_STATIONARY",
     "LATTER_IS_WEARABLE",
-    "LATTER_HAS_TOUCH",
     "LATTER_PANEL_IPS",
     "LATTER_PANEL_PPI",
 )
@@ -326,8 +325,6 @@ _CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool]]]] = {
         "corner_r": ("LATTER_CORNER_R", False),
         "view_scale": ("LATTER_VIEW_SCALE_PCT", False),
         "dsi_iram_safe": ("LATTER_DSI_IRAM_SAFE", True),
-        "slot_count": ("LATTER_SLOT_COUNT", False),
-        "card_slot_count": ("LATTER_CARD_SLOT_COUNT", False),
         "bri_gamma_x100": ("LATTER_BRI_GAMMA_X100", False),
         "bri_dcs_min": ("LATTER_BRI_DCS_MIN", False),
         "bri_dcs_max": ("LATTER_BRI_DCS_MAX", False),
@@ -358,11 +355,6 @@ _CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool]]]] = {
         "pmu_ldo_keep_mask": ("LATTER_PMU_LDO_KEEP_MASK", False),
     },
     "capabilities": {
-        "display": ("LATTER_HAS_DISPLAY", True),
-        "touch": ("LATTER_HAS_TOUCH", True),
-        "audio": ("LATTER_HAS_AUDIO", True),
-        "mic": ("LATTER_HAS_MIC", True),
-        "speaker": ("LATTER_HAS_SPEAKER", True),
         "imu": ("LATTER_HAS_IMU", True),
         "battery": ("LATTER_HAS_BATTERY", True),
         "rtc": ("LATTER_HAS_RTC", True),
@@ -429,8 +421,6 @@ def parse_latter_core_flags(yaml_text: str) -> dict[str, str]:
                 flags["LATTER_BOARD_ID"] = val_clean
             elif key == "ble_minor":
                 flags["LATTER_BLE_MINOR"] = val_clean
-            elif key == "gui":
-                flags["LATTER_GUI_UNIVERSAL"] = "1" if val_clean.lower() == "universal" else "0"
             elif key == "chip":
                 flags["LATTER_CHIP_P4"] = "1" if val_clean.lower() == "esp32p4" else "0"
             elif key == "psram_mb":
@@ -446,12 +436,8 @@ def parse_latter_core_flags(yaml_text: str) -> dict[str, str]:
                 flags[spec[0]] = norm_v
 
     if saw_core:
-        gui_univ = flags.get("LATTER_GUI_UNIVERSAL", "1") == "1"
         flags.setdefault("LATTER_ROUND_DISPLAY", "0")
         flags.setdefault("LATTER_PANEL_IPS", "0")
-        flags.setdefault("LATTER_HAS_DISPLAY", "1" if gui_univ else "0")
-        flags.setdefault("LATTER_HAS_TOUCH", "1" if gui_univ else "0")
-        flags.setdefault("LATTER_HAS_AUDIO", "1")
         flags.setdefault("LATTER_HAS_IMU", "0")
         flags.setdefault("LATTER_HAS_BATTERY", "0")
         flags.setdefault("LATTER_HAS_RTC", "0")

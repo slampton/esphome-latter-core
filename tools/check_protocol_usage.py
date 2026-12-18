@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-YAML_SCAN_DIRS = ("modules", "guis", "devices", "boards", "examples")
+YAML_SCAN_DIRS = ("modules", "devices", "boards", "examples")
 CPP_SCAN_DIRS = ("include", "components")
 KEY_RE = re.compile(r"^(\s*)(?:-\s+)?([A-Za-z_][A-Za-z0-9_]*):(?:\s+(.*))?$")
 EMIT_HEAD_RE = re.compile(

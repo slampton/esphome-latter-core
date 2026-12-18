@@ -116,8 +116,7 @@ interval:
                 rs.nav.gui_page == latter_core::PageId::TIME &&
                 rs.nav.time_subpage == latter_ui::TimeSubpage::ALARMS &&
                 rs.alarms.edit_idx > 0 && !rs.voice.active && rs.voice.status_text.empty()) {
-              const uint32_t latest_in = std::max(latter_core::last_user_touch_ms(),
-                                                  latter_ui::ui_focus_last_ms());
+              const uint32_t latest_in = latter_core::last_user_touch_ms();
               const bool cur_blink = latter_core::alarm_editor_blink_dim(millis(), latest_in);
               if (cur_blink != s_prev_alarm_blink) {
                 s_prev_alarm_blink = cur_blink;

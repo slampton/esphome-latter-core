@@ -77,7 +77,7 @@ If you're evaluating the firmware or porting another ESP32-S3/P4 board, these ar
 
 - **`2px` Dirty-Band Compositor & Co-Located `FrameHitTable`.** Localized updates (clock ticks, timers, sliders, dock focus) align dirty rows `[y0, y1]` to full-width even-to-odd bands, preserving `MipiSpiBuffer`'s contiguous `stride == W` zero-copy DMA fast path while cutting SPI/QSPI bus traffic 5–12×. Interactive controls draw in row-major RGB565 with Bayer-dithered adaptive frosted glass (`glass_style`: `Auto` | `Clear` | `Dark`), register their exact rendered bounds into `FrameHitTable` (`kMaxRegions = 128`, `>= 7.0 mm` primary targets) as they draw, and render from 7,447 baked Material Design Icons (LZSS Bezier bytecode with `4×` AA). → [`ui_compositor.h`](include/ui_compositor.h), [`ui_gfx.h`](include/ui_gfx.h), [`ui_hit_table.h`](include/ui_hit_table.h), [`ui_mdi.h`](include/ui_mdi.h)
 - **Procedural `WeatherSkyEngine` & Zero-Trig Hot Path.** Static atmospheric gradients, star domes, cumulus canopies, and a 139×139 spherical-terminator lunar disc bake once into a PSRAM `SkyBaseCache`. Stateless rain, snow, and plasma-corona lightning composite on top in Q8 fixed-point using a 60-entry trig LUT and flash bezel SDFs, keeping `sinf` and `sqrtf` out of per-pixel loops (animating continuously on USB, or for 35 s after wake on battery before fading to 0 FPS). → [`page_weather.cpp`](components/latter_ui/page_weather.cpp), [`ui_types.h`](include/ui_types.h)
-- **Zero-Privilege Bound RPC & Sleep-Safe NVS Sync.** Outbound actions emit chunked envelopes on the hidden `latter_rpc_outbox` pipe (with `v1:` HMAC-SHA256 session-key wrapping on `4–12` digit PINs), while inbound state arrives across 7 domains via `latter_push_v1` and `latter_set_slots` without `allow_service_calls` or `device_slug` substitutions. Storing all 91 preferences in one append-only NVS struct (`PersistedDevicePrefs` v1 + cold-boot `HibernateSnapshot` v1) saves ESP32-S3 internal SRAM and reconciles offline edits on `device_hello`. → [`latter_rpc.h`](include/latter_rpc.h), [`device_runtime_state.h`](include/state/device_runtime_state.h), [`DEVICE_CONTRACT.md`](DEVICE_CONTRACT.md)
+- **Zero-Privilege Bound RPC & Sleep-Safe NVS Sync.** Outbound actions emit chunked envelopes on the hidden `latter_rpc_outbox` pipe (with `v1:` HMAC-SHA256 session-key wrapping on `4–12` digit PINs), while inbound state arrives across 7 domains via `latter_push_v1` and `latter_set_slots` without `allow_service_calls` or `device_slug` substitutions. Storing all 91 preferences in one append-only NVS struct (`PersistedDevicePrefs` v1 + cold-boot `HibernateSnapshot` v1) saves ESP32-S3 internal SRAM and reconciles offline edits on `device_hello`. → [`latter_rpc.h`](include/latter_rpc.h), [`device_runtime_state.h`](include/state/device_runtime_state.h), [`protocol/latter_v1.json`](protocol/latter_v1.json)
 - **Full-Duplex 48 kHz Audio & Synchronous Voice Preemption.** Every audio-equipped board runs DAC and ADC together on one shared-clock 48 kHz I2S bus (resampling mic input to 16 kHz for wake word and Assist), eliminating I2S teardown clicks and bus handoffs. `AudioPathArbitrator` and `AudioSessionController` pause media and drain mixer buffers synchronously on voice turns, mute wake-word listening over local playback until on-device AEC lands, and never resume music over a ringing alarm or timer. → [`audio_router.h`](include/audio_router.h), [`audio_session.cpp`](components/latter_core/audio_session.cpp), [`audio_pipeline.yaml`](modules/audio_pipeline.yaml)
 - **S3 Light Sleep, `< 1 ms` Raw-HCI Beacon & IRAM-Safe P4 DSI.** ESP32-S3 battery boards use FreeRTOS tickless light sleep (bench-verified at `82–87%` standby light-sleep duty, `~5–8 mA` quiet with BLE paused, `~24–35 mA` with BLE modem-sleep active, `0%` packet loss), while `latter_beacon` speaks raw HCI over VHCI or `esp_hosted` with zero Bluedroid/NimBLE RAM overhead and `< 1 ms` warm transitions. ESP32-P4 panels keep fixed `CPLL` + `200 MHz` PSRAM and pair ESPHome `2026.11.0+` native IRAM MIPI-DSI callbacks with IRAM GDMA ISRs so the 720×720 panel stays tear-free during OTA flash erases. → [`pm_light_sleep.cpp`](components/latter_core/pm_light_sleep.cpp), [`latter_beacon.cpp`](components/latter_beacon/latter_beacon.cpp), [`power_battery.cpp`](components/latter_core/power_battery.cpp), [`waveshare_p4_86_panel.yaml`](boards/waveshare_p4_86_panel.yaml)
 - **Adaptive Frame Cadence & `[PROF:*]` Telemetry Profiler.** `FrameCadenceController` coalesces same-loop redraws into 18 ms frames on P4 and 26 ms on S3, stepping ambient screensavers at `16.7 FPS` (`12.5 FPS` during audio) and P4 voice visualizations at `25 FPS`. Studio's **Developer & telemetry** toggle enables live `[PROF:*]` telemetry profiler logs over `device_telemetry` RPC alongside `RTC_NOINIT` `PmCrumb` crash breadcrumbs. → [`ui_compositor.h`](include/ui_compositor.h), [`latter_prof.h`](include/latter_prof.h)
@@ -86,22 +86,21 @@ If you're evaluating the firmware or porting another ESP32-S3/P4 board, these ar
 
 ## Porting & Platform Structure
 
-These five boards are meant to be a starting point, not a ceiling. Latter Core is organized around three zero-cycle compiled C++20 PlatformIO components (`latter_core`, `latter_ui`, `latter_beacon`) with coarse component/header boundaries, so you can port other ESP32-S3 or ESP32-P4 displays (including audio-less or touch-less/rotary panels via `modules/latter_display_only_firmware.yaml`) or drop standalone `latter_beacon` into your own ESPHome config without forking the OS:
+These five boards are meant to be a starting point, not a ceiling. Latter Core is organized around three zero-cycle compiled C++20 PlatformIO components (`latter_core`, `latter_ui`, `latter_beacon`) with coarse component/header boundaries, so you can port other ESP32-S3 or ESP32-P4 touch-display + audio boards without forking the OS:
 
 ```text
-components/  Compiled C++20 components: latter_core (state, HAL, sync, RPC, audio/power), latter_ui (Toolkit + Universal Apps), latter_beacon (standalone raw-HCI BLE)
+components/  Compiled C++20 components: latter_core (state, HAL, sync, RPC, audio/power), latter_ui (compiled C++20 UI), latter_beacon (internal raw-HCI BLE)
 boards/      Board HAL + facts ledger: pins, buses, codecs, PMU, IMU, RTC, and typed latter_core: schema
-modules/     Core OS YAML: system_{core,ui_sync}, power_policy, sleep_lifecycle, battery_service, motion_service, audio/voice/display pipelines, and latter_display[_only]_firmware
-guis/        Universal GUI: gui.yaml (display lambda + UiTouchEngine / FrameHitTable) + optional gui_touch.yaml
+modules/     Core OS YAML: system_{core,ui_sync}, gui.yaml, power_policy, sleep_lifecycle, battery_service, motion_service, audio/voice/display pipelines, and latter_display_firmware
 devices/     Turnkey product configs combining one board HAL with latter_display_firmware.yaml
 ```
 
 | Guide | When to read it |
 | :--- | :--- |
 | **[Architecture](docs/architecture.md)** | How the 3 C++20 components, zero-cycle coarse boundaries, YAML modules, custom UI rationale, and S3/P4 power policies fit together |
-| **[Device protocol](docs/device-protocol.md)** & **[Contract](DEVICE_CONTRACT.md)** | How `ha-latter` discovers, pushes 7 domains to, and receives 21 RPC methods from a device |
+| **[Device protocol](docs/device-protocol.md)** & **[Schema](protocol/latter_v1.json)** | How `ha-latter` discovers, pushes 7 domains to, and receives 21 RPC methods from a device |
 | **[Device UI design guide](docs/device-ui-design.md)** | Design tokens, adaptive 3-way `glass_style`, layout math, `FrameHitTable`, and rendering budgets |
-| **[Porting hardware](docs/porting-hardware.md)** | Bringing up a new ESP32-S3 or ESP32-P4 board with `latter_core:`, `boards/facts/*.json`, `tools/new_board.py`, and `tools/check_boards.py --external` |
+| **[Porting hardware](docs/porting-hardware.md)** | Bringing up a new ESP32-S3 or ESP32-P4 board with `latter_core:`, `boards/facts/*.json`, `tools/new_board.py`, and `tools/check_boards.py --check-docs` |
 
 ---
 
@@ -122,7 +121,7 @@ Version **0.9.0 (Pre-1.0 Public Beta)** — feature-complete and bench-validated
 | | |
 | :--- | :--- |
 | **Use** | [Hardware](docs/hardware.md) · [Flashing](docs/flashing.md) · [Using your device](docs/using-your-device.md) |
-| **Build** | [Architecture](docs/architecture.md) · [Device protocol](docs/device-protocol.md) · [Protocol contract](DEVICE_CONTRACT.md) · [Device UI design](docs/device-ui-design.md) · [Porting hardware](docs/porting-hardware.md) |
+| **Build** | [Architecture](docs/architecture.md) · [Device protocol](docs/device-protocol.md) · [Protocol schema](protocol/latter_v1.json) · [Device UI design](docs/device-ui-design.md) · [Porting hardware](docs/porting-hardware.md) |
 
 ## Credits & Support
 

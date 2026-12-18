@@ -56,7 +56,6 @@ substitutions:
 latter_core:
   board_id: waveshare_s3_175c
   ble_minor: 1
-  gui: universal
   chip: esp32s3
   psram_mb: 8
   display:
@@ -89,9 +88,6 @@ latter_core:
     out_bits: 16
     in_rate: 16000
   capabilities:
-    display: true
-    touch: true
-    audio: true
     imu: true
     battery: true
     rtc: false

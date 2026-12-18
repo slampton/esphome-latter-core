@@ -88,7 +88,7 @@ void test_music_app_v3_d059() {
       for (int i = 0; i < np.mode_slot_count; ++i) {
         ht.add_circle(np.mode_slot_xs[i], np.mode_bar_cy, np.mode_bar_r,
                       static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + i),
-                      kHitTap | kHitFocusSlot | kHitFocusCircle,
+                      kHitTap | kHitCircle,
                       static_cast<int16_t>(i), np.mode_bar_pad);
       }
       check_zero_aabb_overlaps(ht, p.w, p.h);

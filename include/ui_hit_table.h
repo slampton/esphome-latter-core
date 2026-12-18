@@ -4,7 +4,7 @@
 // Latter UI Co-Located Frame Hit Table & Touch Gesture State (include/ui_hit_table.h)
 // Pure C++20 UI leaf — zero ESPHome, HAL, or runtime-state includes.
 // Every interactive widget registers its exact rendered pixel bounds as it draws;
-// TouchGestureEngine and render_active_focus_overlay read frame_hits() directly.
+// TouchGestureEngine reads frame_hits() directly.
 // ==============================================================================
 
 #include "ui_panel_metrics.h"
@@ -84,8 +84,6 @@ struct FrameHitTable {
   const HitRegion *hit_test(int tx, int ty, uint8_t required_flags = kHitTap) const;
   const HitRegion *find_by_id(uint16_t widget_id) const;
   const HitRegion *find_by_id_param(uint16_t widget_id, int16_t param) const;
-  int focus_count() const;
-  const HitRegion *focus_at(int focus_idx) const;
 };
 
 FrameHitTable &frame_hits();

@@ -144,7 +144,7 @@ void test_ui_layout_hit_table_and_dirty_band() {
 
     latter_ui::FrameHitTable tbl;
     tbl.clear();
-    LATTER_CHECK(tbl.count == 0 && tbl.dropped_count == 0U && tbl.focus_count() == 0);
+    LATTER_CHECK(tbl.count == 0 && tbl.dropped_count == 0U);
 
     const int cx = p.w / 2;
     const int card_w = ly.list_card_w;
@@ -154,10 +154,10 @@ void test_ui_layout_hit_table_and_dirty_band() {
 
     tbl.add_rect(card_x, card_y, card_w, card_h,
                  latter_ui::WidgetId::REMOTE_SLOT_CARD,
-                 latter_ui::kHitTap | latter_ui::kHitFocusSlot, 0);
+                 latter_ui::kHitTap, 0);
     tbl.add_rect(card_x, card_y, card_w, card_h + 2,
                  latter_ui::WidgetId::REMOTE_SLOT_CARD,
-                 latter_ui::kHitTap | latter_ui::kHitFocusSlot, 0);
+                 latter_ui::kHitTap, 0);
     LATTER_CHECK(tbl.count == 1 && tbl.find_by_id(latter_ui::WidgetId::REMOTE_SLOT_CARD) != nullptr);
 
     const int sl_y = card_y + card_h + 16;
@@ -166,16 +166,12 @@ void test_ui_layout_hit_table_and_dirty_band() {
                  latter_ui::kHitHorizSlider, 1);
     tbl.add_circle(cx, ly.back_y, 24,
                    latter_ui::WidgetId::REMOTE_PRIMARY_PWR,
-                   latter_ui::kHitTap | latter_ui::kHitFocusCircle, 0);
+                   latter_ui::kHitTap | latter_ui::kHitCircle, 0);
     tbl.add_centered_rect(cx, ly.back_y, 80, 40,
                           latter_ui::WidgetId::PIN_PAD_CANCEL,
-                          latter_ui::kHitTap | latter_ui::kHitFocusSlot, 0);
+                          latter_ui::kHitTap, 0);
 
-    LATTER_CHECK(tbl.count == 4 && tbl.focus_count() == 3);
-    LATTER_CHECK(tbl.focus_at(0)->widget_id == latter_ui::WidgetId::REMOTE_SLOT_CARD);
-    LATTER_CHECK(tbl.focus_at(1)->widget_id == latter_ui::WidgetId::REMOTE_PRIMARY_PWR);
-    LATTER_CHECK(tbl.focus_at(2)->widget_id == latter_ui::WidgetId::PIN_PAD_CANCEL);
-    LATTER_CHECK(tbl.focus_at(-1)->widget_id == latter_ui::WidgetId::PIN_PAD_CANCEL);
+    LATTER_CHECK(tbl.count == 4);
 
     const auto *top_hit = tbl.hit_test(cx, ly.back_y, latter_ui::kHitTap);
     LATTER_CHECK(top_hit != nullptr && top_hit->widget_id == latter_ui::WidgetId::PIN_PAD_CANCEL);
@@ -222,9 +218,9 @@ void test_ui_layout_hit_table_and_dirty_band() {
   static_assert(sizeof(latter_ui::HitRegion) == 14, "HitRegion must stay 14 bytes");
   latter_ui::FrameHitTable pad_ht{};
   pad_ht.add_circle(638, 216, 28, latter_ui::WidgetId::MUSIC_VOL_UP_STEP,
-                    latter_ui::kHitTap | latter_ui::kHitFocusSlot | latter_ui::kHitFocusCircle, 1, 40);
+                    latter_ui::kHitTap | latter_ui::kHitCircle, 1, 40);
   pad_ht.add_circle(540, 216, 34, latter_ui::WidgetId::MUSIC_NEXT_BTN,
-                    latter_ui::kHitTap | latter_ui::kHitFocusSlot | latter_ui::kHitFocusCircle, 0, 28);
+                    latter_ui::kHitTap | latter_ui::kHitCircle, 0, 28);
   LATTER_CHECK(pad_ht.hit_test(638, 216 - 52, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::MUSIC_VOL_UP_STEP);
   LATTER_CHECK(pad_ht.hit_test(540 + 30, 216, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::MUSIC_NEXT_BTN);
   LATTER_CHECK(pad_ht.hit_test(602, 216, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::MUSIC_VOL_UP_STEP);
@@ -262,7 +258,7 @@ void test_phase2_glass_and_scissor_compositor() {
   LATTER_CHECK(db.begin_frame(1, home_sub, sig_idle, false, 720, 85U, 174, false));
   latter_ui::frame_hits().add_centered_rect(
       latter_ui::SCREEN_CX, latter_ui::layout().dock_y, 200, 48,
-      latter_ui::WidgetId::DOCK_SLOT_BASE, latter_ui::kHitTap | latter_ui::kHitFocusSlot, 0);
+      latter_ui::WidgetId::DOCK_SLOT_BASE, latter_ui::kHitTap, 0);
   LATTER_CHECK(!db.begin_frame(1, home_sub, sig_idle, false, 720, 85U, 174, false));
   LATTER_CHECK(db.is_idle_skip() && latter_ui::frame_hits().count == 1);
   LATTER_CHECK(db.begin_frame(1, home_sub, sig_idle, false, 721, 85U, 174, false));
@@ -283,16 +279,16 @@ void test_phase2_glass_and_scissor_compositor() {
   const int dock_y = latter_ui::layout().dock_y;
   const int back_y = latter_ui::layout().back_y;
   ht.add_centered_rect(cx, 42, 180, 36, latter_ui::WidgetId::REMOTE_SLOT_PILL,
-                       latter_ui::kHitTap | latter_ui::kHitFocusSlot, 0);
+                       latter_ui::kHitTap, 0);
   ht.add_centered_rect(cx, 130, 200, 64, latter_ui::WidgetId::GAMES_HERO_CARD,
                        latter_ui::kHitTap, 0);
   ht.add_centered_rect(cx, 260, 240, 56, latter_ui::WidgetId::LIST_SLOT_BASE,
-                       latter_ui::kHitTap | latter_ui::kHitFocusSlot, 0);
+                       latter_ui::kHitTap, 0);
   ht.add_circle(cx - 40, dock_y, 24, latter_ui::WidgetId::DOCK_SLOT_BASE,
-                latter_ui::kHitTap | latter_ui::kHitFocusSlot | latter_ui::kHitFocusCircle, 0, 14);
+                latter_ui::kHitTap | latter_ui::kHitCircle, 0, 14);
   ht.add_centered_rect(cx, back_y, 120, 28, latter_ui::WidgetId::BACK_BUTTON,
-                       latter_ui::kHitTap | latter_ui::kHitFocusSlot, 0);
-  LATTER_CHECK(ht.count == 5 && ht.focus_count() == 4);
+                       latter_ui::kHitTap, 0);
+  LATTER_CHECK(ht.count == 5);
   LATTER_CHECK(ht.hit_test(cx, 42, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::REMOTE_SLOT_PILL);
   LATTER_CHECK(ht.hit_test(cx, 130, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::GAMES_HERO_CARD);
   LATTER_CHECK(ht.hit_test(cx, 260, latter_ui::kHitTap)->widget_id == latter_ui::WidgetId::LIST_SLOT_BASE);
@@ -2436,7 +2432,7 @@ void test_remote_mode_bar_and_shared_geoms_m2() {
               for (int s_i = 0; s_i < bar_cnt; ++s_i) {
                 pht.add_circle(mb_xs[s_i], ly.app_dock_y, ly.dock_r,
                                static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + s_i),
-                               kHitTap | kHitFocusSlot | kHitFocusCircle,
+                               kHitTap | kHitCircle,
                                static_cast<int16_t>(s_i), mb_pad);
               }
               for (uint8_t i = 0; i < pht.count; ++i) {

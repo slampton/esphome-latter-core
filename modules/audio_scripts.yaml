@@ -4,7 +4,7 @@
 # Binds latter_core::runtime_state().audio hooks at boot priority 850 and owns
 # the single canonical hardware actuator script (sync_audio_hw_state) and DAC
 # volume script (sync_output_volume), backed by compiled C++20 controllers in
-# components/latter_core/audio_session.cpp (zero entity IDs on LATTER_HAS_AUDIO=0).
+# components/latter_core/audio_session.cpp.
 # ==============================================================================
 
 esphome:

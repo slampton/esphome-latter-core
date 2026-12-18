@@ -173,7 +173,7 @@ void draw_power_hub_orb(Rgb565Surface &it, int cx, int cy, int r,
   const int min_hit_r = (ly.min_hit_px() + 1) / 2;
   const int pad = std::max(0, min_hit_r - eff_r);
   frame_hits().add_circle(cx, cy, eff_r, WidgetId::LIGHT_POWER_BTN,
-                          kHitTap | kHitFocusCircle, 0, pad);
+                          kHitTap | kHitCircle, 0, pad);
 }
 
 void build_white_swatch_kelvins(int min_k, int max_k, int out_k[4], UiColor out_c[4]) noexcept {
@@ -357,7 +357,7 @@ LATTER_NOINLINE void render_area_cover_fan_detail(Rgb565Surface &it, const UiFra
         sel ? theme_primary : card_brd_off, sel ? card_bg_on : card_bg_off,
         lbl, sel ? col_white : col_slate, font_small,
         static_cast<uint16_t>(WidgetId::ENTITY_PRESET_BASE + p),
-        kHitTap | kHitFocusSlot, static_cast<int16_t>(preset_vals[p]),
+        kHitTap, static_cast<int16_t>(preset_vals[p]),
         std::max(p_geoms[p].h, p_geoms[p].hit_h));
   }
 
@@ -786,7 +786,7 @@ LATTER_NOINLINE void render_area_overview_subpage(
                                   std::min(sw_max_w, std::max(std::max(dp_px(160), ly.min_hit_px() * 2),
                                                               sw_vis_w + dp_px(28))));
     frame_hits().add_centered_rect(cx, area_sw_y, sw_hit_w, sw_h,
-                                   WidgetId::AREA_PICKER_PILL, kHitTap | kHitFocusSlot, 0, sw_pad);
+                                   WidgetId::AREA_PICKER_PILL, kHitTap, 0, sw_pad);
   }
 
   const int card_slots = std::min(static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage),

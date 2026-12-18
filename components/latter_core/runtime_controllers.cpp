@@ -1571,7 +1571,7 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
   const auto &prefs = persisted_prefs();
   const bool showcase_active_1s = rs.showcase.is_active(now_ms);
   const uint32_t last_user_act_ms =
-      std::max<uint32_t>({last_screen_wake_ms(), in.last_touch_ms, in.ui_focus_last_ms});
+      std::max<uint32_t>(last_screen_wake_ms(), in.last_touch_ms);
 
   if (rs.nav.display_power_state == 0 && !showcase_active_1s && (now_ms > last_user_act_ms)) {
     const uint32_t touch_idle_ms = now_ms - last_user_act_ms;

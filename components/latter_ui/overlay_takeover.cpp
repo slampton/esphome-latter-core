@@ -38,23 +38,6 @@ const SystemTakeoverState &acquire_takeover_state(const UiFrameContext &ctx) {
   return *s_st;
 }
 
-void render_active_focus_overlay(Rgb565Surface &it, uint32_t now_ms,
-                                 UiColor theme_primary, UiColor col_white) {
-  if (!ui_focus_active(now_ms)) return;
-  if (frame_hits().focus_count() <= 0) return;
-  const HitRegion *r = frame_hits().focus_at(ui_focus_index());
-  if (r == nullptr) return;
-
-  if ((r->flags & kHitFocusCircle) != 0) {
-    render_focus_ring_circle(it, r->cx(), r->cy(), std::max(8, r->radius()), theme_primary, col_white);
-  } else {
-    render_focus_ring_rect(it, r->cx(), r->cy(),
-                           std::max(12, r->width()),
-                           std::max(12, r->height()),
-                           theme_primary, col_white);
-  }
-}
-
 void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                   const SystemTakeoverState &st) {
   const bool pulse = ((st.now_ms / 250U) % 2U) != 0U;
@@ -101,7 +84,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::action_pill_centered(it, st.cx, btn_w, vs.cy[3], cta_h,
                              ctx.theme_primary, kChromeGlassTint,
                              "Tap to Dismiss", st.col_white, ctx.font_small,
-                             WidgetId::ALERT_DISMISS_BTN, kHitTap | kHitFocusSlot, 0);
+                             WidgetId::ALERT_DISMISS_BTN, kHitTap, 0);
     return;
   }
 
@@ -147,14 +130,14 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::action_pill_centered(it, st.cx, snz_w, vs.cy[2], cta_h,
                              ctx.col_silver, kChromeGlassTint,
                              "Snooze (+5m)", st.col_white, ctx.font_small,
-                             WidgetId::ALERT_SNOOZE_BTN, kHitTap | kHitFocusSlot, 0);
+                             WidgetId::ALERT_SNOOZE_BTN, kHitTap, 0);
 
     const int dis_max_w = std::min({ly.max_content_w(), ly.band_safe_span(vs.cy[3], cta_h, dp_px(18)), dp_px(216)});
     const int dis_w = ui::action_pill_fit_w("Dismiss", ctx.font_small, dis_max_w);
     ui::action_pill_centered(it, st.cx, dis_w, vs.cy[3], cta_h,
                              ctx.col_red, ui::chrome_danger_bg(),
                              "Dismiss", st.col_white, ctx.font_small,
-                             WidgetId::ALERT_DISMISS_BTN, kHitTap | kHitFocusSlot, 1);
+                             WidgetId::ALERT_DISMISS_BTN, kHitTap, 1);
     return;
   }
 
@@ -183,7 +166,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   ui::action_pill_centered(it, st.cx, btn_w, vs.cy[2], cta_h,
                            ctx.theme_primary, kChromeGlassTint,
                            "Dismiss", st.col_white, ctx.font_small,
-                           WidgetId::ALERT_DISMISS_BTN, kHitTap | kHitFocusSlot, 0);
+                           WidgetId::ALERT_DISMISS_BTN, kHitTap, 0);
 }
 
 bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -257,7 +240,6 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
   if (st.alarm_ringing || st.timer_ringing || st.find_my_active) {
     frame_base(it, st.col_bg);
     render_alert_ringing_overlay(it, ctx, st);
-    render_active_focus_overlay(it, st.now_ms, st.theme_primary, st.col_white);
     return true;
   }
 
@@ -275,7 +257,6 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
     frame_base(it, st.col_bg);
     ui::pin_pad_modal(it, st.cx, st.now_ms, ctx.font_date, ctx.font_small,
                       st.theme_primary, st.col_white, st.col_slate, st.col_red);
-    render_active_focus_overlay(it, st.now_ms, st.theme_primary, st.col_white);
     return true;
   }
 
@@ -288,7 +269,6 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
       frame_base(it, st.col_bg);
     }
     render_notification_overlay(it, ctx, st);
-    render_active_focus_overlay(it, st.now_ms, st.theme_primary, st.col_white);
     return true;
   }
 
@@ -303,14 +283,12 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
                       ctx.font_small, ctx.font_small,
                       st.col_white, st.col_slate,
                       WidgetId::CONFIRM_CANCEL, WidgetId::CONFIRM_ACCEPT);
-    render_active_focus_overlay(it, st.now_ms, st.theme_primary, st.col_white);
     return true;
   }
 
   // 9. QUICK ACTIONS OVERLAY (D-074)
   if (st.quick_actions_open) {
     render_quick_actions_overlay(it, ctx, st);
-    render_active_focus_overlay(it, st.now_ms, st.theme_primary, st.col_white);
     return true;
   }
 

@@ -402,12 +402,6 @@ inline void render_active_page(esphome::display::Display &it, const UiFrameConte
   render_active_page(surf, ctx);
 }
 
-inline void render_active_focus_overlay(esphome::display::Display &it, uint32_t now_ms,
-                                        UiColor theme_primary, UiColor col_white) {
-  Rgb565Surface surf = make_esphome_surface(it);
-  render_active_focus_overlay(surf, now_ms, theme_primary, col_white);
-}
-
 inline void render_home_indicator_bar(esphome::display::Display &it, int cx, int y_pos = kHomeBarY,
                                       UiColor bar_col = kChromeHomePill) {
   Rgb565Surface surf = make_esphome_surface(it);

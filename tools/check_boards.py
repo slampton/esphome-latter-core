@@ -17,8 +17,6 @@ Usage:
   python tools/check_boards.py --render-docs                         # rewrite docs/hardware.md pin map
   python tools/check_boards.py --check-docs                          # fail if docs/hardware.md stale
   python tools/check_boards.py --dump <id>                           # print YAML scan for one board
-  python tools/check_boards.py --external --facts F --board B        # validate an external community board
-  python tools/check_boards.py --external <board_id>                 # validate boards/<id>.yaml without flagship lock-in
 """
 
 from __future__ import annotations
@@ -202,8 +200,6 @@ _CORE_SECTION_FLAG_MAP: dict[str, dict[str, tuple[str, bool, bool]]] = {
         "corner_r": ("LATTER_CORNER_R", False, False),
         "view_scale": ("LATTER_VIEW_SCALE_PCT", False, False),
         "dsi_iram_safe": ("LATTER_DSI_IRAM_SAFE", True, False),
-        "slot_count": ("LATTER_SLOT_COUNT", False, False),
-        "card_slot_count": ("LATTER_CARD_SLOT_COUNT", False, False),
         "bri_gamma_x100": ("LATTER_BRI_GAMMA_X100", False, False),
         "bri_dcs_min": ("LATTER_BRI_DCS_MIN", False, False),
         "bri_dcs_max": ("LATTER_BRI_DCS_MAX", False, False),
@@ -234,11 +230,6 @@ _CORE_SECTION_FLAG_MAP: dict[str, dict[str, tuple[str, bool, bool]]] = {
         "pmu_ldo_keep_mask": ("LATTER_PMU_LDO_KEEP_MASK", False, False),
     },
     "capabilities": {
-        "display": ("LATTER_HAS_DISPLAY", True, False),
-        "touch": ("LATTER_HAS_TOUCH", True, False),
-        "audio": ("LATTER_HAS_AUDIO", True, False),
-        "mic": ("LATTER_HAS_MIC", True, False),
-        "speaker": ("LATTER_HAS_SPEAKER", True, False),
         "imu": ("LATTER_HAS_IMU", True, False),
         "battery": ("LATTER_HAS_BATTERY", True, False),
         "rtc": ("LATTER_HAS_RTC", True, False),
@@ -306,8 +297,6 @@ def _parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
                 flags["LATTER_BOARD_ID"] = val_clean
             elif key == "ble_minor":
                 flags["LATTER_BLE_MINOR"] = val_clean
-            elif key == "gui":
-                flags["LATTER_GUI_UNIVERSAL"] = "1" if val_clean.lower() == "universal" else "0"
             elif key == "chip":
                 flags["LATTER_CHIP_P4"] = "1" if val_clean.lower() == "esp32p4" else "0"
             elif key == "psram_mb":
@@ -329,12 +318,8 @@ def _parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
                     pins.add(pin_num)
 
     if saw_core:
-        gui_univ = flags.get("LATTER_GUI_UNIVERSAL", "1") == "1"
         flags.setdefault("LATTER_ROUND_DISPLAY", "0")
         flags.setdefault("LATTER_PANEL_IPS", "0")
-        flags.setdefault("LATTER_HAS_DISPLAY", "1" if gui_univ else "0")
-        flags.setdefault("LATTER_HAS_TOUCH", "1" if gui_univ else "0")
-        flags.setdefault("LATTER_HAS_AUDIO", "1")
         flags.setdefault("LATTER_HAS_IMU", "0")
         flags.setdefault("LATTER_HAS_BATTERY", "0")
         flags.setdefault("LATTER_HAS_RTC", "0")
@@ -570,7 +555,6 @@ def check_board(
     errors: list[str],
     blockers: list[str],
     *,
-    external: bool = False,
     board_path: Path | None = None,
 ) -> None:
     def err(msg: str) -> None:
@@ -756,66 +740,64 @@ def check_board(
         )
 
     # 6b. Touch HAL contract.
-    if str(facts.get("latter_flags", {}).get("LATTER_HAS_TOUCH")) == "1":
-        t_facts = facts.get("touch")
-        if not isinstance(t_facts, dict):
-            err("LATTER_HAS_TOUCH=1 requires a 'touch' object in boards/facts")
-        else:
-            proto = str(t_facts.get("protocol", "")).lower()
-            t_addr = str(t_facts.get("address", "")).lower()
-            delivery = str(t_facts.get("delivery", ""))
-            uses_latter_touch = bool(
-                re.search(r"(?m)^\s*-\s*platform:\s*latter_core\b", scan["code"])
+    t_facts = facts.get("touch")
+    if not isinstance(t_facts, dict):
+        err("board requires a 'touch' object in boards/facts")
+    else:
+        proto = str(t_facts.get("protocol", "")).lower()
+        t_addr = str(t_facts.get("address", "")).lower()
+        delivery = str(t_facts.get("delivery", ""))
+        uses_latter_touch = bool(
+            re.search(r"(?m)^\s*-\s*platform:\s*latter_core\b", scan["code"])
+        )
+        if not uses_latter_touch:
+            err("touchscreen block must use first-party 'platform: latter_core'")
+        if proto not in {"ft6336", "ft3168", "gt911", "cst9217", "cst816s"}:
+            err(
+                f"touch.protocol '{proto}' is not a registered "
+                "Latter Touch HAL protocol"
             )
-            if not external and not uses_latter_touch:
-                err("touchscreen block must use first-party 'platform: latter_core'")
-            if uses_latter_touch or not external:
-                if proto not in {"ft6336", "ft3168", "gt911", "cst9217", "cst816s"}:
-                    err(
-                        f"touch.protocol '{proto}' is not a registered "
-                        "Latter Touch HAL protocol"
-                    )
-                if not re.search(
-                    rf"(?m)^\s*protocol:\s*{re.escape(proto)}\b", scan["code"]
-                ):
-                    err(f"touchscreen block must declare 'protocol: {proto}'")
-            if t_addr and t_addr not in known_addrs:
-                err(f"touch.address '{t_addr}' is not listed in facts.i2c_devices")
-            int_gpio = t_facts.get("int_gpio")
-            if delivery == "irq":
-                if isinstance(int_gpio, bool) or not isinstance(int_gpio, int):
-                    err("touch.delivery=='irq' requires integer touch.int_gpio")
-                else:
-                    if "touch_int" not in roles_for_gpio(int_gpio):
-                        err(
-                            f"touch.int_gpio={int_gpio} does not match a "
-                            "touch_int net in facts.pins"
-                        )
-                    if scan["flags"].get("LATTER_TOUCH_INT_PIN") != str(int_gpio):
-                        err(
-                            f"LATTER_TOUCH_INT_PIN must equal "
-                            f"touch.int_gpio ({int_gpio})"
-                        )
-            elif delivery == "polled":
-                if int_gpio is not None:
-                    err("touch.delivery=='polled' must have touch.int_gpio = null")
+        if not re.search(
+            rf"(?m)^\s*protocol:\s*{re.escape(proto)}\b", scan["code"]
+        ):
+            err(f"touchscreen block must declare 'protocol: {proto}'")
+        if t_addr and t_addr not in known_addrs:
+            err(f"touch.address '{t_addr}' is not listed in facts.i2c_devices")
+        int_gpio = t_facts.get("int_gpio")
+        if delivery == "irq":
+            if isinstance(int_gpio, bool) or not isinstance(int_gpio, int):
+                err("touch.delivery=='irq' requires integer touch.int_gpio")
             else:
-                err(f"touch.delivery must be 'irq' or 'polled', got {delivery!r}")
-            rst_raw = t_facts.get("rst_gpio")
-            if rst_raw is not None:
-                rst_gpio = _safe_int(rst_raw)
-                if rst_gpio is None or "touch_reset" not in roles_for_gpio(rst_gpio):
+                if "touch_int" not in roles_for_gpio(int_gpio):
                     err(
-                        f"touch.rst_gpio={rst_raw} does not match a "
-                        "touch_reset net in facts.pins"
+                        f"touch.int_gpio={int_gpio} does not match a "
+                        "touch_int net in facts.pins"
                     )
-                elif uses_latter_touch and not re.search(
-                    rf"(?m)^\s*reset_pin:\s*GPIO{rst_gpio}\b", scan["code"]
-                ):
+                if scan["flags"].get("LATTER_TOUCH_INT_PIN") != str(int_gpio):
                     err(
-                        f"touchscreen block must declare 'reset_pin: GPIO{rst_gpio}' "
-                        "(LatterTouchscreen owns non-blocking touch reset)"
+                        f"LATTER_TOUCH_INT_PIN must equal "
+                        f"touch.int_gpio ({int_gpio})"
                     )
+        elif delivery == "polled":
+            if int_gpio is not None:
+                err("touch.delivery=='polled' must have touch.int_gpio = null")
+        else:
+            err(f"touch.delivery must be 'irq' or 'polled', got {delivery!r}")
+        rst_raw = t_facts.get("rst_gpio")
+        if rst_raw is not None:
+            rst_gpio = _safe_int(rst_raw)
+            if rst_gpio is None or "touch_reset" not in roles_for_gpio(rst_gpio):
+                err(
+                    f"touch.rst_gpio={rst_raw} does not match a "
+                    "touch_reset net in facts.pins"
+                )
+            elif uses_latter_touch and not re.search(
+                rf"(?m)^\s*reset_pin:\s*GPIO{rst_gpio}\b", scan["code"]
+            ):
+                err(
+                    f"touchscreen block must declare 'reset_pin: GPIO{rst_gpio}' "
+                    "(LatterTouchscreen owns non-blocking touch reset)"
+                )
 
     # 6c. Driver-identity parity (LATTER_DRV_* vs real hardware facts).
     _check_driver_identity_parity(facts, scan, err)
@@ -844,7 +826,7 @@ def check_board(
             )
     if str(facts.get("latter_flags", {}).get("LATTER_HAS_BATTERY")) == "1":
         mah = _safe_int(power.get("battery_mah"))
-        if mah is None or not (100 <= mah <= 20000) or (not external and not power.get("pmu")):
+        if mah is None or not (100 <= mah <= 20000) or not power.get("pmu"):
             err("LATTER_HAS_BATTERY=1 needs integer power.battery_mah (100..20000) and power.pmu")
         else:
             flag_mah = _safe_int(
@@ -868,9 +850,8 @@ def check_board(
         ):
             err("AXP2101 battery board does not include modules/hal/pmu_axp2101.yaml")
 
-    # 9. Flagship-only repo wiring (skipped in --external community-board mode).
-    if not external:
-        _check_flagship_wiring(board_id, facts, scan, err)
+    # 9. Flagship repo wiring.
+    _check_flagship_wiring(board_id, facts, scan, err)
 
     if release and any(b.startswith(f"[{board_id}]") for b in blockers):
         err("L-confidence facts block a release (see release blockers)")
@@ -926,51 +907,9 @@ def splice_docs(existing: str, generated: str) -> str:
     return existing + sep + generated
 
 
-def _run_external_mode(args: argparse.Namespace) -> int:
-    """Validate one or more community/external boards without flagship repo lock-in."""
-    errors: list[str] = []
-    blockers: list[str] = []
-    targets: list[tuple[str, dict[str, Any], Path | None]] = []
-    if args.facts is not None or args.board is not None:
-        if args.facts is None or args.board is None:
-            sys.exit("error: --facts and --board must be provided together with --external")
-        facts_data = json.loads(args.facts.read_text(encoding="utf-8"))
-        bid = str(facts_data.get("board_id") or args.facts.stem)
-        targets.append((bid, facts_data, args.board))
-    elif args.board_id:
-        fp = FACTS_DIR / f"{args.board_id}.json"
-        if not fp.is_file():
-            sys.exit(f"error: facts file not found: {fp}")
-        targets.append((args.board_id, json.loads(fp.read_text(encoding="utf-8")), None))
-    else:
-        for bid, fdata in load_facts().items():
-            targets.append((bid, fdata, None))
-
-    for bid, fdata, bpath in targets:
-        check_board(
-            bid, fdata, args.release, errors, blockers, external=True, board_path=bpath
-        )
-    for b in blockers:
-        print(f"RELEASE BLOCKER {b}")
-    for e in errors:
-        print(f"ERROR {e}")
-    if errors:
-        return 1
-    print(
-        f"check_boards (--external): {len(targets)} board(s) OK "
-        f"({len(blockers)} L-confidence facts)"
-    )
-    return 0
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    ap.add_argument(
-        "board_id",
-        nargs="?",
-        help="optional board id when running with --external",
     )
     ap.add_argument(
         "--release", action="store_true", help="fail on L-confidence facts"
@@ -986,27 +925,7 @@ def main() -> int:
     ap.add_argument(
         "--dump", metavar="BOARD_ID", help="print the YAML scan for one board"
     )
-    ap.add_argument(
-        "--external",
-        action="store_true",
-        help="validate community/external board(s) without flagship release.yml/devices/AXP2101 lock-in",
-    )
-    ap.add_argument(
-        "--facts",
-        type=Path,
-        default=None,
-        help="with --external: explicit path to board facts JSON file",
-    )
-    ap.add_argument(
-        "--board",
-        type=Path,
-        default=None,
-        help="with --external: explicit path to board HAL YAML file",
-    )
     args = ap.parse_args()
-
-    if args.external:
-        return _run_external_mode(args)
 
     if args.dump:
         scan = scan_board_yaml(args.dump)

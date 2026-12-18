@@ -523,7 +523,7 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
             "retired external touch sleep/reset helper",
         ),
     )
-    for scan_root in (ROOT / "boards", ROOT / "modules", ROOT / "guis", ROOT / "include", ROOT / "components"):
+    for scan_root in (ROOT / "boards", ROOT / "modules", ROOT / "include", ROOT / "components"):
         for p in iter_repo_files(scan_root):
             sfx = p.suffix.lower()
             if sfx not in {".h", ".hpp", ".cpp", ".yaml", ".yml", ".py"} or p.name in _GENERATED_HEADER_ORDER_SKIP:
@@ -546,7 +546,7 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
 
     pm_callers = [
         yp.relative_to(ROOT).as_posix()
-        for yp in iter_repo_files(ROOT / "modules") + iter_repo_files(ROOT / "boards") + iter_repo_files(ROOT / "guis")
+        for yp in iter_repo_files(ROOT / "modules") + iter_repo_files(ROOT / "boards")
         if yp.suffix.lower() == ".yaml"
         and "pm_apply" in read_text_cached(yp)
         and re.search(r"\bpm_apply\s*\(", strip_cpp_comments(strip_yaml_comments_cached(yp)))
@@ -618,42 +618,22 @@ _HAL_FORBIDDEN_RE: Final[re.Pattern[str]] = re.compile(
     r"\blatter_ui::|\bgui_page\b|\bcoin_state\b|\bdice_state\b|"
     r"\bid\(\s*(?:disp1|speaker_enable|latter_media_player|va|mww)\s*\)"
 )
-_DISPLAY_ONLY_FORBIDDEN_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bid\(\s*(?:va|mww|latter_media_player|sendspin_hub|sendspin_group_media_player|"
-    r"album_art|physical_speaker|latter_mic|latter_mic_i2s|speaker_enable|"
-    r"track_title|track_artist|track_album|touch_screen)\s*\)|"
-    r"!extend\s+touch_screen\b"
-)
 
 
 def _verify_hal_and_display_only_isolation(failures: list[str]) -> None:
-    """Enforce zero Universal GUI/audio coupling in modules/hal/*.yaml and display-only firmware."""
+    """Enforce zero GUI/audio coupling in modules/hal/*.yaml."""
     for hal_yaml in sorted((ROOT / "modules" / "hal").glob("*.yaml")):
         rel = hal_yaml.relative_to(ROOT).as_posix()
         clean = strip_cpp_comments(strip_yaml_comments(hal_yaml.read_text(encoding="utf-8")))
         m_bad = _HAL_FORBIDDEN_RE.search(clean)
         if m_bad:
             failures.append(
-                f"[HAL ISOLATION] {rel} must not reference Universal GUI/audio symbol '{m_bad.group(0)}'"
-            )
-
-    disp_only = ROOT / "modules" / "latter_display_only_firmware.yaml"
-    if not disp_only.is_file():
-        failures.append("[DISPLAY-ONLY] modules/latter_display_only_firmware.yaml missing")
-        return
-    for yf in collect_yaml_include_chain(disp_only):
-        rel = yf.relative_to(ROOT).as_posix()
-        clean = strip_cpp_comments(strip_yaml_comments(yf.read_text(encoding="utf-8")))
-        m_bad = _DISPLAY_ONLY_FORBIDDEN_RE.search(clean)
-        if m_bad:
-            failures.append(
-                f"[DISPLAY-ONLY] {rel} (included by latter_display_only_firmware.yaml) "
-                f"references forbidden audio/touch ID '{m_bad.group(0)}'"
+                f"[HAL ISOLATION] {rel} must not reference GUI/audio symbol '{m_bad.group(0)}'"
             )
 
 
 def _verify_duplex_rpc_and_lossy_ui(failures: list[str]) -> None:
-    for folder in ("include", "components", "modules", "boards", "guis", "devices", "examples"):
+    for folder in ("include", "components", "modules", "boards", "devices", "examples"):
         for path in iter_repo_files(ROOT / folder):
             suffix = path.suffix.lower()
             if suffix not in {".h", ".hpp", ".cpp", ".yaml"} or path.name in _GENERATED_HEADER_ORDER_SKIP:
@@ -670,7 +650,7 @@ def _verify_duplex_rpc_and_lossy_ui(failures: list[str]) -> None:
                     failures.append(f"[ZERO PRIVILEGE RPC] {rel} uses forbidden homeassistant.action")
                 if re.search(r"\bdevice_slug\b", uncommented_y):
                     failures.append(f"[DIRECT PUSH] {rel} references retired device_slug substitution")
-            if folder in ("include", "components", "guis") and LOSSY_UI_RE.search(txt):
+            if (folder in ("include", "components") or rel == "modules/gui.yaml") and LOSSY_UI_RE.search(txt):
                 uncommented = strip_cpp_comments_cached(path) if suffix != ".yaml" else strip_yaml_comments_cached(path)
                 if LOSSY_UI_RE.search(uncommented):
                     failures.append(f"[UI INVARIANT] {rel} uses forbidden it.image/draw_pixels_at or lossy mask")

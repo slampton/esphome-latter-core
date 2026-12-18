@@ -12,8 +12,7 @@ namespace latter_ui {
 
 static constexpr uint8_t kHitTap         = 0x01;
 static constexpr uint8_t kHitHorizSlider = 0x02;
-static constexpr uint8_t kHitFocusSlot   = 0x04;
-static constexpr uint8_t kHitFocusCircle = 0x08;
+static constexpr uint8_t kHitCircle      = 0x08;
 static constexpr uint8_t kHitLongPress   = 0x10;
 static constexpr uint8_t kHitVertSlider  = 0x20;
 

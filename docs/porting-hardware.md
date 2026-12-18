@@ -1,8 +1,8 @@
 # Porting to New Hardware
 
-Each supported board is a concise file in `boards/` that declares its geometry, capabilities, and explicit chip drivers in a validated `latter_core:` YAML block, includes the shared chip/peripheral HAL modules in [`modules/hal/`](../modules/hal/), and pairs with the compiled C++20 hardware drivers inside [`components/latter_core/`](../components/latter_core/). Everything above the board file is shared. Porting means writing `boards/facts/<board_id>.json`, `boards/<board_id>.yaml`, and a short `devices/<slug>.yaml` config that combines the board with `modules/latter_display_firmware.yaml` (full display + audio + touch) or `modules/latter_display_only_firmware.yaml` (audio-less / touch-optional display).
+Each supported board is a concise file in `boards/` that declares its geometry, capabilities, and explicit chip drivers in a validated `latter_core:` YAML block, includes the shared chip/peripheral HAL modules in [`modules/hal/`](../modules/hal/), and pairs with the compiled C++20 hardware drivers inside [`components/latter_core/`](../components/latter_core/). Everything above the board file is shared. Porting means writing `boards/facts/<board_id>.json`, `boards/<board_id>.yaml`, and a short `devices/<slug>.yaml` config that combines the board with `modules/latter_display_firmware.yaml`.
 
-**Start from an existing board in [`boards/`](../boards/) alongside [`boards/facts/`](../boards/facts/) and `tools/new_board.py`.** Validate flagship boards with `tools/check_boards.py --check-docs` and external community boards with `tools/check_boards.py --external <board.yaml>`.
+**Start from an existing board in [`boards/`](../boards/) alongside [`boards/facts/`](../boards/facts/) and `tools/new_board.py`.** Validate boards with `tools/check_boards.py --check-docs`.
 
 ---
 
@@ -12,20 +12,20 @@ The core modules refer to these IDs (optional IDs are only required when that ca
 
 | ID | Component | Notes |
 | :--- | :--- | :--- |
-| `disp1` | `display` | Full-frame buffer in PSRAM. `guis/universal/gui.yaml` adds its render lambda with `!extend`. |
-| `touch_screen` | `touchscreen` | Required when `capabilities.touch: true` (`guis/universal/gui_touch.yaml` extends it); omit on rotary-only (`touch: false`) builds. |
+| `disp1` | `display` | Full-frame buffer in PSRAM. `modules/gui.yaml` adds its render lambda with `!extend`. |
+| `touch_screen` | `touchscreen` | Capacitive touchscreen extended by `modules/gui.yaml`. |
 | `boot_button` | `binary_sensor` | `system_core.yaml` extends it: wake, dismiss alerts, game button, or start/stop a voice turn. |
 | `bus_internal` | `i2c` | Shared I2C bus for PMU, IMU, codecs, RTC, and touch. |
-| `latter_mic` | `microphone` | Audio builds only (`latter_display_firmware.yaml`): 16 kHz (`audio_in_rate`) mono `resampler` microphone over `latter_mic_i2s` on the 48 kHz I2S bus. |
-| `physical_speaker` | `speaker` | Audio builds only: set `timeout: 4s` (longer than the 3 s idle power-down so gaps between tracks never stop I2S clocks under a powered amplifier). |
-| `speaker_enable` | `switch` | Audio builds only: amplifier enable. Only `enable_speaker_path` turns it on, after I2S clocks run. |
+| `latter_mic` | `microphone` | 16 kHz (`audio_in_rate`) mono `resampler` microphone over `latter_mic_i2s` on the 48 kHz I2S bus. |
+| `physical_speaker` | `speaker` | Set `timeout: 4s` (longer than the 3 s idle power-down so gaps between tracks never stop I2S clocks under a powered amplifier). |
+| `speaker_enable` | `switch` | Amplifier enable. Only `enable_speaker_path` turns it on, after I2S clocks run. |
 | `wifi_ctrl` | `wifi` | Defined in Wi-Fi device files (Ethernet-only builds omit `wifi:` — Wi-Fi policy code is `#ifdef USE_WIFI`-guarded). |
-| `ble_ctrl` | `latter_beacon` | Optional standalone advertising-only iBeacon (VHCI on ESP32-S3, `esp_hosted` on ESP32-P4). When omitted, manifest emits `"beacon":null`. |
+| `ble_ctrl` | `latter_beacon` | Optional raw-HCI advertising-only iBeacon (VHCI on ESP32-S3, `esp_hosted` on ESP32-P4). When omitted, manifest emits `"beacon":null`. |
 | `latter_firmware_update` | `update` | Defined in the device file. |
 
 ## 2. HAL scripts
 
-The core modules invoke board/chip hooks through `DeviceRuntimeState` callbacks bound at boot. Shared audio, PMU, and IMU modules in `modules/hal/` provide these scripts automatically when included; boards without audio (`latter_display_only_firmware.yaml`), battery (`capabilities.battery: false`), or IMU (`capabilities.imu: false`) omit those packages and C++ `#if` guards skip them at compile time.
+The core modules invoke board/chip hooks through `DeviceRuntimeState` callbacks bound at boot. Shared audio, PMU, and IMU modules in `modules/hal/` provide these scripts automatically when included; boards without battery (`capabilities.battery: false`) or IMU (`capabilities.imu: false`) omit those packages and C++ `#if` guards skip them at compile time.
 
 | Script | Provided by | Parameters | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -36,8 +36,8 @@ The core modules invoke board/chip hooks through `DeviceRuntimeState` callbacks 
 | `hal_release_deep_sleep_holds` | `boards/<board_id>.yaml` | — | Release GPIO holds at boot (`LatterTouchscreen` owns non-blocking `reset_pin` pulses) |
 | `hal_enter_hardware_hibernate` | `boards/<board_id>.yaml` | — | Hold pins and cut power after state is saved (`return;` on mains-powered boards) |
 
-**Audio bus (when `capabilities.audio: true`, full duplex at 48 kHz is required):**
-- **One full-duplex I2S bus**: set `full_duplex: true` on the bus and run the codecs, `physical_speaker`, and `latter_mic_i2s` at `audio_out_rate` (`"48000"`). `latter_mic` is a `resampler` microphone converting to `audio_in_rate` (`"16000"`) inside the I2S reader callback for wake word and voice assistant. Boards without speakers or mics simply use `modules/latter_display_only_firmware.yaml` with `capabilities.audio: false`.
+**Audio bus (full duplex at 48 kHz is required):**
+- **One full-duplex I2S bus**: set `full_duplex: true` on the bus and run the codecs, `physical_speaker`, and `latter_mic_i2s` at `audio_out_rate` (`"48000"`). `latter_mic` is a `resampler` microphone converting to `audio_in_rate` (`"16000"`) inside the I2S reader callback for wake word and voice assistant.
 - **Single-codec vs dual-codec boards**: include `modules/hal/audio_es8311_duplex.yaml` (single ES8311 DAC+ADC, as on `waveshare_p4_35.yaml`) or `modules/hal/audio_es8311_es7210_duplex.yaml` (ES8311 DAC + ES7210 ADC sharing BCLK/WS/MCLK, as on S3 boards and `waveshare_p4_86_panel.yaml`).
 - **Never add a `resampler` speaker**: every output source arrives at `audio_out_rate`, and local FLAC chimes/alarms come from `sounds/<audio_out_rate>/` (`python tools/gen_sounds.py`).
 
@@ -50,13 +50,11 @@ Include only the hardware modules fitted on your board (no `*_none.yaml` stub fi
 ```yaml
 packages:
   latter_chip:            !include ../modules/hal/chip_esp32s3.yaml               # or chip_esp32p4.yaml (+ radio_esp32c6_sdio.yaml for Wi-Fi/BLE P4)
-  latter_audio_hal:       !include ../modules/hal/audio_es8311_es7210_duplex.yaml # omit for audio-less displays
+  latter_audio_hal:       !include ../modules/hal/audio_es8311_es7210_duplex.yaml # or audio_es8311_duplex.yaml
   latter_imu:             !include ../modules/hal/imu_qmi8658.yaml                # omit when capabilities.imu: false
   latter_pmu:             !include ../modules/hal/pmu_axp2101.yaml                # omit when no AXP2101 fitted
   latter_battery_service: !include ../modules/battery_service.yaml                # include on any battery board (AXP2101 or custom fuel gauge)
 ```
-
-For **audio-less / touch-optional displays**, include `modules/latter_display_only_firmware.yaml` in your device YAML (adding `latter_gui_touch: !include ../guis/universal/gui_touch.yaml` if the board has a capacitive touchscreen, or omitting it for pure rotary-knob navigation via `ui_input_event`).
 
 ### Compiled C++20 HAL drivers (`components/latter_core/` & `include/hal_*.h`)
 
@@ -83,8 +81,7 @@ All board geometry, capabilities, and hardware drivers are declared in a validat
 latter_core:
   board_id: my_board_id
   ble_minor: 6
-  gui: universal              # universal (default) | none
-  chip: esp32s3               # esp32s3 | esp32p4 | esp32s2 | esp32c6 | esp32c3 | esp32
+  chip: esp32s3               # esp32s3 | esp32p4
   psram_mb: 8
   display:
     width: 480
@@ -111,9 +108,6 @@ latter_core:
     out_bits: 16
     in_rate: 16000
   capabilities:
-    display: true
-    touch: true
-    audio: true               # optionally override mic: / speaker: independently
     imu: true
     battery: true
     rtc: false
@@ -135,9 +129,9 @@ Optional `latter_core:` keys:
 | :--- | :--- |
 | `backlight.{pin, en_pin, en_inverted, inverted, custom}` | `LATTER_BACKLIGHT_*` — LCD panels with PWM/analog-dimmed backlight, active-low `EN` (`en_inverted: true`), or custom driver (`custom: true` binding `rs.hw_set_backlight_level`) |
 | `backlight.{pwm_hz, pwm_bits, duty_min_pm, duty_max_pm}` | `LATTER_BACKLIGHT_PWM_*` / `DUTY_*_PM` — PWM frequency, resolution, and usable duty window in permille (`0..1000`; use `>= 5000 Hz` for RC-filtered analog-dimming boost converters) |
-| `display.{dc_pin, corner_r, dsi_iram_safe, slot_count, card_slot_count, bri_gamma_x100, bri_dcs_min, bri_dcs_max}` | 1-lane SPI DC pin, custom bezel corner radius, MIPI-DSI IRAM-safe OTA throttling, list capacities, and panel brightness curve overrides |
+| `display.{dc_pin, corner_r, dsi_iram_safe, bri_gamma_x100, bri_dcs_min, bri_dcs_max}` | 1-lane SPI DC pin, custom bezel corner radius, MIPI-DSI IRAM-safe OTA throttling, and panel brightness curve overrides |
 | `power.{c6_reset_pin, battery_mah, pmu_*}` | ESP32-C6 co-processor reset pin, cell capacity (`<= 20000` mAh; AXP2101 0.5C charge current, OCV curve & empty cutoff), and AXP2101 rail keep-masks |
-| `capabilities.{video_stream, hw_jpeg, mic, speaker}` | Independent video, hardware JPEG decode, mic, and speaker capability flags (gating Cameras Listen/Talk/Live Doorbell Popup cleanly) |
+| `capabilities.{video_stream, hw_jpeg}` | Video streaming and hardware JPEG decode capability flags (gating Live Doorbell Popup cleanly) |
 | `diagnostics.{nvs_guard, twdt_breadcrumb}` | Enable/disable NVS write-guard linker wraps (`--wrap=nvs_set_blob` / `esp_flash_erase_region`) and TWDT ISR breadcrumbs (both `true` by default) |
 
 ### Light sleep (ESP32-S3 battery boards)
@@ -148,7 +142,7 @@ In screen-off quiet on battery, `apply_power_policy` releases `latter_awake` via
 
 ## 5. Substitutions and sdkconfig
 
-- **Substitutions:** auto-computed font sizes (`size: 1` in `guis/universal/gui.yaml`, derived deterministically from `(W, H, PPI, view_scale, stationary)` by `latter_core::compute_auto_font_sizes()` to satisfy `[FONT MM]` and `[FONT PARITY]` with zero per-board `font_*_size` substitutions), image resize bounds (`art_resize`, `sendspin_art_resize`), Native API timing (`api_reboot_timeout`: `"15min"` stationary / `"0s"` battery, `api_outgoing_delay`: `"10s"` stationary / `"1s"` battery, `api_keepalive`: `"60s"` stationary / `"180s"` battery), audio rates (`audio_out_rate: "48000"`, `audio_out_channels: "1"`, `audio_out_bits: "16"`, `audio_in_rate: "16000"`), buffer sizes (`sendspin_buffer_size`, `announcement_buffer_size`), and `mww_internal_ram`. Display dimensions, roundness, initial device preferences (including round vs. rectangular `clock_face`), and sleep/wake policies come strictly from `latter_core:` traits in C++ (`seed_default_prefs_if_needed()` — zero `default_*` or `screen_w`/`screen_h`/`art_shape` YAML substitutions).
+- **Substitutions:** auto-computed font sizes (`size: 1` in `modules/gui.yaml`, derived deterministically from `(W, H, PPI, view_scale, stationary)` by `latter_core::compute_auto_font_sizes()` to satisfy `[FONT MM]` and `[FONT PARITY]` with zero per-board `font_*_size` substitutions), image resize bounds (`art_resize`, `sendspin_art_resize`), Native API timing (`api_reboot_timeout`: `"15min"` stationary / `"0s"` battery, `api_outgoing_delay`: `"10s"` stationary / `"1s"` battery, `api_keepalive`: `"60s"` stationary / `"180s"` battery), audio rates (`audio_out_rate: "48000"`, `audio_out_channels: "1"`, `audio_out_bits: "16"`, `audio_in_rate: "16000"`), buffer sizes (`sendspin_buffer_size`, `announcement_buffer_size`), and `mww_internal_ram`. Display dimensions, roundness, initial device preferences (including round vs. rectangular `clock_face`), and sleep/wake policies come strictly from `latter_core:` traits in C++ (`seed_default_prefs_if_needed()` — zero `default_*` or `screen_w`/`screen_h`/`art_shape` YAML substitutions).
 - **sdkconfig (via `modules/hal/chip_esp32*.yaml`):** `esp32.framework.advanced.compiler_optimization` (`SIZE` on 8 MB PSRAM S3 with selective `-O2` on hot `latter_ui` render TUs / `PERF` on 32 MB PSRAM P4), `flash_mode: qio`, `CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"` + `CONFIG_SPIRAM_USE_MALLOC: "y"`, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (`"64"` S3 / `"128"` P4) on every board (32 MB flash boards add `enable_idf_experimental_features: true` under `esp32.framework.advanced:`).
 
 ## 6. ESP32-P4
@@ -169,10 +163,10 @@ In screen-off quiet on battery, `apply_power_policy` releases `latter_awake` via
    python tools/new_board.py <board_id>
    python tools/new_board.py --bringup
    ```
-3. Run the static and board-facts verifiers (use `--external` to validate an external community board without adding it to flagship docs):
+3. Run the static and board-facts verifiers:
    ```bash
    python tools/check_boards.py --render-docs
-   python tools/check_boards.py --external path/to/my_board.yaml
+   python tools/check_boards.py --check-docs
    python tools/verify_core.py
    esphome compile devices/<my-device>.yaml
    ```

@@ -233,8 +233,8 @@ struct DeviceRuntimeState {
   ShowcaseState showcase{};
 
   // Live hardware telemetry & optional peripheral hooks (populated by board HALs, battery_service,
-  // motion_service, audio_pipeline/audio_scripts, and gui_touch when included; safe defaults
-  // otherwise so audio-less, touch-less, mains-only, and IMU-less builds compile cleanly).
+  // motion_service, and audio_pipeline/audio_scripts; safe defaults so mains-only and IMU-less
+  // builds and host tests compile cleanly).
   bool hw_usb_connected = true;
   bool hw_batt_charging = false;
   bool hw_pickup_detected = false;
@@ -516,12 +516,7 @@ inline void cancel_broadcast_dictation(const char *msg,
 }
 
 inline bool remote_has_mic_slot(const DeviceRuntimeState &rs = runtime_state()) noexcept {
-#if LATTER_HAS_MIC
   return (rs.remote.remote_caps & kRemCapTextInput) != 0U;
-#else
-  (void)rs;
-  return false;
-#endif
 }
 
 inline int remote_mode_bar_count(const DeviceRuntimeState &rs = runtime_state()) noexcept {
@@ -1493,7 +1488,6 @@ CameraSupervisorController &camera_supervisor_controller() noexcept;
 struct PowerSupervisor1sInputs {
   bool panel_brightness_on{true};
   uint32_t last_touch_ms{0U};
-  uint32_t ui_focus_last_ms{0U};
 };
 
 struct PowerSupervisor1sActions {

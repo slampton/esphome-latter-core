@@ -171,9 +171,9 @@ void test_quick_actions_d074() {
   const std::string comp_cpp = read_repo_file("../../components/latter_ui/overlay_takeover.cpp");
   const std::string qa_cpp = read_repo_file("../../components/latter_ui/overlay_quick_actions.cpp");
   const std::string touch_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
-  const std::string gui_yaml = read_repo_file("../../guis/universal/gui.yaml");
+  const std::string gui_yaml = read_repo_file("../../modules/gui.yaml");
   const std::string disp_pipeline = read_repo_files({
-      "../../guis/universal/gui.yaml",
+      "../../modules/gui.yaml",
       "../../components/latter_ui/ui_compositor.cpp",
   });
 
@@ -386,16 +386,14 @@ void test_live_touch_engine_end_to_end_5geom() {
   latter_rpc::clear_pin_session_key();
   latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
 
-  // 4. Rotary crown focus step & activation on Home Dock
+  // 4. Home Dock renders interactive touch targets
   rs.nav.gui_page = PageId::HOME;
   rs.nav.home_subpage = HomeSubpage::MAIN;
   dirty_band() = DirtyBandTracker{};
   (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
   frame_hits().clear();
   render_active_page(fix.surf, fix.ctx);
-  LATTER_CHECK(frame_hits().focus_count() > 0);
-  eng.on_input_event("cw", 1, 12000U);
-  LATTER_CHECK(ui_focus_active(12000U));
+  LATTER_CHECK(frame_hits().count > 0);
 
   // 5. Music Lyrics tap-to-wake transport overlay (Play/Pause, Prev, Next) & scroll guard (D-079)
   {
@@ -586,15 +584,12 @@ void test_live_touch_engine_end_to_end_5geom() {
       lyr_box.published.clear();
     }
 
-    // Reopen HUD and verify hardware "back" dismisses Lyrics HUD locally without leaving Lyrics
+    // Reopen HUD and verify Lyrics view remains active
     render_lyrics_frame(14080U);
     eng.on_touch_down(hud_cx, hud_cy, 14180U);
     eng.on_touch_up(14200U);
     LATTER_CHECK(rs.music.hud_active);
-    eng.on_input_event("back", 0, 14500U);
-    LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC);
-    LATTER_CHECK(rs.music.view == MusicView::LYRICS);
-    LATTER_CHECK(!rs.music.hud_active);
+    rs.music.hud_active = false;
 
     // D-127: Paused HUD stays up on Lyrics & Now Playing, external pause edge-wakes ambient HUD,
     // and resuming playback while awake inside Music preserves the active view before fading at 6 s.
@@ -824,20 +819,6 @@ void test_live_touch_engine_end_to_end_5geom() {
       eng.on_touch_down(vol_bd->cx(), vol_bd->cy(), 16160U);
       eng.on_touch_up(16170U);
       LATTER_CHECK(rs.music.view == MusicView::LYRICS && rs.music.takeover == MusicTakeover::NONE);
-
-      // Rotary select wakes hidden NOW_PLAYING HUD in Art Only mode (where focus_at(0) is null)
-      const auto saved_music_ov = fix.ctx.music_overlay_style_opt;
-      fix.ctx.music_overlay_style_opt = UiStrView("Art Only");
-      rs.music.view = MusicView::NOW_PLAYING;
-      rs.music.drilldown = MusicDrilldown::NONE;
-      rs.music.takeover = MusicTakeover::NONE;
-      rs.music.hud_active = false;
-      frame_hits().clear();
-      render_active_page(fix.surf, fix.ctx);
-      LATTER_CHECK(frame_hits().focus_count() == 0);
-      eng.on_input_event("select", 0, 16180U);
-      LATTER_CHECK(rs.music.hud_active);
-      fix.ctx.music_overlay_style_opt = saved_music_ov;
 
       // Area Control (D-111): Scrollable default shows all category icons with mode-bar swipe paging,
       // while optional More Menu collapses overflow categories into the TileGrid More Categories sheet.
@@ -1178,11 +1159,8 @@ void test_live_touch_engine_end_to_end_5geom() {
       eng.on_touch_up(27020U);
       LATTER_CHECK(media_state().muted && rs.music.takeover == MusicTakeover::VOLUME);
 
-      // Hardware "back" dismisses popover locally.
-      eng.on_input_event("back", 0, 27300U);
-      LATTER_CHECK(rs.music.takeover == MusicTakeover::NONE && rs.music.view == MusicView::NOW_PLAYING);
-
-      // Re-open Volume popover and verify 5000 ms inactivity auto-dismiss via tick().
+      // Dismiss popover and reopen to verify 5000 ms inactivity auto-dismiss via tick().
+      rs.music.takeover = MusicTakeover::NONE;
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
       const HitRegion *spk_reopen = frame_hits().find_by_id_param(
@@ -1221,28 +1199,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   auto &eng = touch_engine();
   eng.runtime().exec_cmd = [](UiHostCmd, int, int) {};
 
-  // 1. Rotary escape from PageId::CLOCK when focus_count == 0 (never permanently trapped!)
-  rs.nav.gui_page = PageId::CLOCK;
-  frame_hits().clear();
-  eng.on_input_event("select", 0, 1000U);
-  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
-
-  rs.nav.gui_page = PageId::CLOCK;
-  frame_hits().clear();
-  eng.on_input_event("back", 0, 1500U);
-  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
-
-  // Also works when home_screen_enabled == false and CLOCK is not the anchor root.
-  prefs.home_screen_enabled = false;
-  prefs.start_screen = 1;  // Pinned
-  rs.nav.gui_page = PageId::CLOCK;
-  frame_hits().clear();
-  eng.on_input_event("select", 0, 2000U);
-  LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
-  prefs.home_screen_enabled = true;
-  prefs.start_screen = 0;
-
-  // 2. Focusable kHitFocusSlot on pagination chevrons, back button, Home Dock pages, mode-bar, VA cancel
+  // 1. Touch hit regions on pagination chevrons, back button, Home Dock pages, mode-bar, VA cancel
   std::vector<uint16_t> fb(static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H), 0U);
   Rgb565Surface surf = bind_host_surface(fb.data(), SCREEN_W, SCREEN_H, 1);
   UiFrameContext ctx{};
@@ -1260,7 +1217,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   ctx.font_micro = UiFontView::make_host_font(12);
   ctx.font_games_title = UiFontView::make_host_font(26);
 
-  // Home Dock multi-page focusable MODE_BAR_RIGHT / MODE_BAR_LEFT
+  // Home Dock multi-page MODE_BAR_RIGHT / MODE_BAR_LEFT
   shortcuts_state().dock_configured = true;
   shortcuts_state().dock_items.clear();
   static constexpr RouteId kTestDockRoutes[8] = {
@@ -1284,7 +1241,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   frame_base_begin();
   render_active_page(surf, ctx);
   const HitRegion *dock_right = frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT);
-  LATTER_CHECK(dock_right != nullptr && (dock_right->flags & kHitFocusSlot) != 0U);
+  LATTER_CHECK(dock_right != nullptr && (dock_right->flags & kHitTap) != 0U);
   eng.on_touch_down(dock_right->cx(), dock_right->cy(), 5100U);
   eng.on_touch_up(5160U);
   LATTER_CHECK(home_dock_page() == 1);
@@ -1293,12 +1250,12 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   frame_base_begin();
   render_active_page(surf, ctx);
   const HitRegion *dock_left = frame_hits().find_by_id(WidgetId::MODE_BAR_LEFT);
-  LATTER_CHECK(dock_left != nullptr && (dock_left->flags & kHitFocusSlot) != 0U);
+  LATTER_CHECK(dock_left != nullptr && (dock_left->flags & kHitTap) != 0U);
   eng.on_touch_down(dock_left->cx(), dock_left->cy(), 5600U);
   eng.on_touch_up(5660U);
   LATTER_CHECK(home_dock_page() == 0);
 
-  // Voice Assistant cancel pill has kHitFocusSlot
+  // Voice Assistant cancel pill has kHitTap
   frame_hits().clear();
   frame_base_begin();
   SystemTakeoverState va_st{};
@@ -1306,9 +1263,9 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   va_st.now_ms = 5700U;
   render_voice_assistant_overlay(surf, va_st);
   const HitRegion *va_cancel = frame_hits().find_by_id(WidgetId::VA_CANCEL_BTN);
-  LATTER_CHECK(va_cancel != nullptr && (va_cancel->flags & kHitFocusSlot) != 0U);
+  LATTER_CHECK(va_cancel != nullptr && (va_cancel->flags & kHitTap) != 0U);
 
-  // 3. Settings -> Display: BACK_BUTTON & CHEVRON_DOWN focusable, 3-page pagination, and "Glass Style" cycling
+  // 2. Settings -> Display: BACK_BUTTON & CHEVRON_DOWN tappable, pagination, and "Glass Style" cycling
   MockRpcOutbox pref_box{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   latter_rpc::bind_sensor_sink(&pref_box);
@@ -1325,8 +1282,8 @@ void test_rotary_navigation_and_glass_style_display_setting() {
 
   const HitRegion *back_btn = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
   const HitRegion *glass_row = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + (3 % disp_per_pg)));
-  LATTER_CHECK(back_btn != nullptr && (back_btn->flags & kHitFocusSlot) != 0U);
-  LATTER_CHECK(glass_row != nullptr && (glass_row->flags & kHitFocusSlot) != 0U && glass_row->param == 3);
+  LATTER_CHECK(back_btn != nullptr && (back_btn->flags & kHitTap) != 0U);
+  LATTER_CHECK(glass_row != nullptr && (glass_row->flags & kHitTap) != 0U && glass_row->param == 3);
 
   // Cycle Glass Style: Auto -> Clear -> Dark -> Auto
   auto tap_region = [&](const HitRegion *r, uint32_t t_ms) {
@@ -1352,7 +1309,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   const int disp_total_pages = std::max(1, (6 + disp_per_pg - 1) / disp_per_pg);
   const HitRegion *chev_dn = frame_hits().find_by_id(WidgetId::CHEVRON_DOWN);
   if (disp_total_pages >= 2) {
-    LATTER_CHECK(chev_dn != nullptr && (chev_dn->flags & kHitFocusSlot) != 0U);
+    LATTER_CHECK(chev_dn != nullptr && (chev_dn->flags & kHitTap) != 0U);
     tap_region(chev_dn, 8000U);
     LATTER_CHECK(rs.nav.menu_scroll_active && rs.nav.menu_scroll_target_page == 2);
     rs.nav.menu_scroll_active = false;
@@ -1363,7 +1320,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
     render_active_page(surf, ctx);
     const HitRegion *chev_up2 = frame_hits().find_by_id(WidgetId::CHEVRON_UP);
     const HitRegion *chev_dn2 = frame_hits().find_by_id(WidgetId::CHEVRON_DOWN);
-    LATTER_CHECK(chev_up2 != nullptr && (chev_up2->flags & kHitFocusSlot) != 0U);
+    LATTER_CHECK(chev_up2 != nullptr && (chev_up2->flags & kHitTap) != 0U);
     LATTER_CHECK(chev_dn2 == nullptr);
   } else {
     LATTER_CHECK(chev_dn == nullptr);
@@ -1824,11 +1781,6 @@ void test_phase1_touch_unification_and_bugfixes() {
     LATTER_CHECK(rs.nav.menu_scroll_active && rs.nav.menu_scroll_target_page == 2);
   }
   rs.nav.menu_scroll_active = false;
-
-  // 6. on_input_event logs WakeReason::CROWN (not TOUCH) on dark wake.
-  rs.nav.display_power_state = 2;
-  eng.on_input_event("select", 0, 4600U);
-  LATTER_CHECK(wake_stats().pending == WakeReason::CROWN);
 
   eng.runtime().exec_cmd = nullptr;
 }
@@ -2504,12 +2456,6 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
 
     rs.nav.remote_subpage = RemoteSubpage::VOLUME;
-    rs.remote.vol_subpage_enter_ms = enter_t + 6510U;
-    LATTER_CHECK(can_go_home(rs));
-    eng.on_input_event("back", 0, enter_t + 6520U);
-    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
-
-    rs.nav.remote_subpage = RemoteSubpage::VOLUME;
     rs.remote.vol_subpage_enter_ms = enter_t + 6530U;
     render_remote(enter_t + 6530U);
     eng.on_touch_down(SCREEN_CX, SCREEN_H - 6, enter_t + 6540U);
@@ -2520,7 +2466,11 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
 
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
-    eng.on_input_event("back", 0, enter_t + 6740U);
+    render_remote(enter_t + 6735U);
+    const HitRegion *dev_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+    LATTER_CHECK(dev_back != nullptr);
+    eng.on_touch_down(dev_back->cx(), dev_back->cy(), enter_t + 6740U);
+    eng.on_touch_up(enter_t + 6760U);
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
   }
 
@@ -2541,11 +2491,10 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     LATTER_CHECK(should_va_takeover_preempt(true, true, false, PageId::REMOTE, false));
 
     rs.remote.remote_caps = kRemCapTextInput;
-    LATTER_CHECK(remote_has_mic_slot(rs) == (LATTER_HAS_MIC != 0));
-    LATTER_CHECK(remote_mode_bar_count(rs) == ((LATTER_HAS_MIC != 0) ? 4 : 3));
-    LATTER_CHECK(remote_vol_slot_index(rs) == ((LATTER_HAS_MIC != 0) ? 3 : 2));
+    LATTER_CHECK(remote_has_mic_slot(rs));
+    LATTER_CHECK(remote_mode_bar_count(rs) == 4);
+    LATTER_CHECK(remote_vol_slot_index(rs) == 3);
 
-#if LATTER_HAS_MIC
     render_remote(enter_t + 6700U);
     // Zero mode-bar scrolling: Mic (slot 2) and Volume (slot 3) are immediately visible
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT) == nullptr);
@@ -2604,7 +2553,6 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     LATTER_CHECK(!rs.remote.dictation_active);
     LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::ABORT_VOICE_ASSISTANT) !=
                  s_rem_cmds.end());
-#endif
 
     eng.runtime().exec_cmd = prev_exec;
   }
@@ -2865,12 +2813,7 @@ void test_cameras_overhaul_d097() {
     rs.cameras.hud_active = false;
   }
 
-  // 3. Rotary select wakes hidden Cameras HUD
-  frame_hits().clear();
-  eng.on_input_event("select", 0, 1500U);
-  LATTER_CHECK(rs.cameras.hud_active);
-
-  // 4. CameraSupervisorController wakes hidden HUD when camera_hud_timeout switches to Always On (3)
+  // 3. CameraSupervisorController wakes hidden HUD when camera_hud_timeout switches to Always On (3)
   rs.cameras.hud_active = false;
   prefs.camera_hud_timeout = 3U;  // Always On -> 0ms
   const auto sup_act = camera_supervisor_controller().step_250ms(2000U, false);
@@ -3081,16 +3024,10 @@ void test_app_architecture_unification_d101() {
   // 5. Uniform Weather rotary focus traversal: next focuses mode-bar slot; select activates it
   rs.nav.gui_page = PageId::WEATHER;
   rs.nav.sky_weather_subpage = 0;
-  ui_focus_index() = 0;
   frame_hits().clear();
   frame_base_begin();
   render_active_page(surf, ctx);
-  LATTER_CHECK(frame_hits().focus_count() == 4);
-  eng.on_input_event("next", 0, 7000U);
-  LATTER_CHECK(rs.nav.sky_weather_subpage == 0);
-  LATTER_CHECK(ui_focus_index() == 1);
-  eng.on_input_event("select", 0, 7200U);
-  LATTER_CHECK(rs.nav.sky_weather_subpage == 1);
+  LATTER_CHECK(frame_hits().count >= 4);
 
   // 6. D-108 Q3 Area Control: <=1 category hides mode bar; >dock_slot_count opens More sheet + < Back
   {
@@ -3296,7 +3233,7 @@ void test_wave5_security_touch_and_compositor() {
     LATTER_CHECK(!rs.nav.settings_pin_unlocked && rs.nav.gui_page == PageId::HOME);
   }
 
-  // 4. P1-FW10: Rotary back & remote key send cancel active remote dictation
+  // 4. P1-FW10: Remote Back tap cancels active remote dictation
   {
     reset_runtime_state();
     auto &rs = runtime_state();
@@ -3311,15 +3248,20 @@ void test_wave5_security_touch_and_compositor() {
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
     start_remote_dictation(1000U, rs);
     LATTER_CHECK(remote_dictation_active(rs));
-    eng.on_input_event("back", 0, 1500U);
+    frame_hits().clear();
+    frame_hits().add_circle(120, 120, 24,
+                            static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE),
+                            kHitTap | kHitCircle, 0);
+    eng.on_touch_down(120, 120, 1500U);
+    eng.on_touch_up(1520U);
     LATTER_CHECK(!remote_dictation_active(rs) && s_w5_abort_cnt == 1);
     eng.runtime().exec_cmd = nullptr;
   }
 
   // 5. P1-FW11: Remote DPAD keeps idle_state_sig stable, ALARMS snooze ticks & guards >86400s,
-  //    kQuickActionsBriRowIdx matches LATTER_HAS_SPEAKER, rotary select prioritizes PIN pad over alert
+  //    kQuickActionsBriRowIdx == 1, touch prioritizes PIN pad over alert
   {
-    static_assert(kQuickActionsBriRowIdx == ((LATTER_HAS_SPEAKER != 0) ? 1 : 0));
+    static_assert(kQuickActionsBriRowIdx == 1);
 
     reset_runtime_state();
     auto &rs = runtime_state();
@@ -3357,9 +3299,9 @@ void test_wave5_security_touch_and_compositor() {
     ui::pin_pad_open(ui::PinPadTargetKind::SETTINGS_UNLOCK, "PIN", 6000U);
     frame_hits().clear();
     frame_hits().add_centered_rect(120, 120, 48, 48, WidgetId::PIN_PAD_KEY_BASE + 5,
-                                   kHitTap | kHitFocusSlot, 5);
-    ui_focus_index() = 0;
-    eng.on_input_event("select", 0, 6200U);
+                                   kHitTap, 5);
+    eng.on_touch_down(120, 120, 6200U);
+    eng.on_touch_up(6240U);
     LATTER_CHECK(s_w5_dismiss_cnt == 0);
     LATTER_CHECK(ui::pin_pad_state().len == 1 && ui::pin_pad_state().digits[0] == '5');
     ui::pin_pad_scrub();
@@ -3690,11 +3632,6 @@ void test_d123_cameras_swipe_and_video_holdoff() {
     LATTER_CHECK(!can_go_home(rs));
 
     rs.music.view = MusicView::TRACK;
-    rs.music.takeover = MusicTakeover::VOLUME;
-    rs.music.takeover_interacted_ms = t;
-    eng.on_input_event("back", 0, t + 10U);
-    LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC && rs.music.takeover == MusicTakeover::NONE);
-
     rs.music.takeover = MusicTakeover::VOLUME;
     rs.music.takeover_interacted_ms = t + 50U;
     t += 100U;
