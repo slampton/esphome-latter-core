@@ -564,12 +564,17 @@ script:
                   }
             - wait_until:
                 condition:
-                  lambda: 'return id(sound_mixing_input).is_running();'
-                timeout: 300ms
+                  media_player.is_playing: latter_sound_player
+                timeout: 500ms
+            - wait_until:
+                condition:
+                  not:
+                    media_player.is_playing: latter_sound_player
+                timeout: 5s
             - wait_until:
                 condition:
                   lambda: 'return id(sound_mixing_input).is_stopped() || id(sound_mixing_input).is_played_out();'
-                timeout: 5s
+                timeout: 1500ms
             - if:
                 condition:
                   media_player.is_playing: latter_media_player

@@ -511,7 +511,7 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     LATTER_CHECK(std::fabs(alarm_output_volume(static_cast<float>(vp.alert_volume)) - 0.750f) < 0.0005f);
     LATTER_CHECK(std::fabs(alarm_output_volume(NAN) - alarm_output_volume(80.0f)) < 0.0005f);
 
-    // Media DAC mute/NaN/max, strict monotonicity, perceptual v^1.5 shape & Voice (+6.0 dB, 0.64 floor, 0.75 unity cap)
+    // Media DAC mute/NaN/max, strict monotonicity, perceptual v^1.5 shape & Voice (1:1 media, 0.64 floor, 0.75 unity cap)
     LATTER_CHECK(std::fabs(media_dac_volume(0.0f) - 0.0f) < 0.0001f);
     LATTER_CHECK(std::fabs(media_dac_volume(NAN) - media_dac_volume(0.60f)) < 0.0001f);
     LATTER_CHECK(std::fabs(media_dac_volume(1.00f) - kMediaVolumeMax) < 0.0001f);
@@ -523,14 +523,13 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     LATTER_CHECK(std::fabs(media_dac_volume(0.70f) - 0.7145f) < 0.002f);
     LATTER_CHECK(std::fabs(voice_output_volume(0.0f) - kVoiceFloorDacVolume) < 0.0001f);
     LATTER_CHECK(std::fabs(voice_output_volume(0.10f) - kVoiceFloorDacVolume) < 0.0001f);
-    LATTER_CHECK(std::fabs(voice_output_volume(0.50f) - (media_dac_volume(0.50f) + kVoiceBoostDacDelta)) < 0.0001f);
-    LATTER_CHECK(voice_output_volume(0.50f) > media_dac_volume(0.50f) + 0.045f);
-    LATTER_CHECK(voice_output_volume(0.50f) < media_dac_volume(0.50f) + 0.049f);
-    LATTER_CHECK(std::fabs(voice_output_volume(0.75f) - kMediaVolumeMax) < 0.0001f);
+    LATTER_CHECK(std::fabs(voice_output_volume(0.25f) - kVoiceFloorDacVolume) < 0.0001f);
+    LATTER_CHECK(std::fabs(voice_output_volume(0.50f) - media_dac_volume(0.50f)) < 0.0001f);
+    LATTER_CHECK(std::fabs(voice_output_volume(0.70f) - media_dac_volume(0.70f)) < 0.0001f);
     LATTER_CHECK(std::fabs(voice_output_volume(1.00f) - kMediaVolumeMax) < 0.0001f);
 
     // Single canonical output DAC volume priority:
-    //   Find My (0.0 dB unity) > Alarm/Timer/AlertChime (decoupled alert_volume) > Voice (+6 dB, cap 0 dB) > Media/GameSFX/CamListen
+    //   Find My (0.0 dB unity) > Alarm/Timer/AlertChime (decoupled alert_volume) > Voice (1:1 media, 0.64 floor, cap 0 dB) > Media/GameSFX/CamListen
     AudioOutputVolumeInputs v_in{};
     v_in.media_volume = 0.50f;
     v_in.alert_volume_pct = 80.0f;
@@ -538,6 +537,9 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - media_dac_volume(0.50f)) < 0.0001f);
     v_in.voice_output_active = true;
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - voice_output_volume(0.50f)) < 0.0001f);
+    v_in.media_volume = 0.10f;
+    LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - kVoiceFloorDacVolume) < 0.0001f);
+    v_in.media_volume = 0.50f;
     v_in.alert_chime_active = true;
     LATTER_CHECK(std::fabs(resolve_output_dac_volume(v_in) - alarm_output_volume(80.0f)) < 0.0001f);
     v_in.alert_chime_active = false;

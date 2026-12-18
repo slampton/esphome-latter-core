@@ -1015,7 +1015,19 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(count_substr(va_yaml, "apply_ducking") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "screen_is_off_standby() =") == 0U);
   LATTER_CHECK(count_substr(disp_pipe_yaml, "sync_wake_word") == 0U);
-  LATTER_CHECK(audio_scr_yaml.find("- id: play_alert_chime") != std::string::npos);
+  const size_t alert_chime_pos = audio_scr_yaml.find("- id: play_alert_chime");
+  const size_t game_sfx_pos = audio_scr_yaml.find("- id: play_game_sfx", alert_chime_pos);
+  LATTER_CHECK(alert_chime_pos != std::string::npos);
+  LATTER_CHECK(game_sfx_pos != std::string::npos && game_sfx_pos > alert_chime_pos);
+  const std::string alert_chime_block =
+      audio_scr_yaml.substr(alert_chime_pos, game_sfx_pos - alert_chime_pos);
+  const size_t player_playing_pos =
+      alert_chime_block.find("media_player.is_playing: latter_sound_player");
+  const size_t played_out_pos =
+      alert_chime_block.find("sound_mixing_input).is_played_out()");
+  LATTER_CHECK(player_playing_pos != std::string::npos);
+  LATTER_CHECK(played_out_pos != std::string::npos);
+  LATTER_CHECK(player_playing_pos < played_out_pos);
   LATTER_CHECK(audio_scr_yaml.find("audio-file://sound_doorbell") != std::string::npos);
   LATTER_CHECK(audio_scr_yaml.find("audio-file://sound_timer") != std::string::npos);
   LATTER_CHECK(audio_scr_yaml.find("- id: start_dictation") != std::string::npos);

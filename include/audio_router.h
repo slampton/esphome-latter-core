@@ -159,10 +159,9 @@ inline constexpr float kMediaVolumeMin =
     static_cast<float>(LATTER_AUDIO_DAC_VOL_MIN_PM) / 1000.0f;
 inline constexpr float kMediaVolumeMax =
     static_cast<float>(LATTER_AUDIO_DAC_VOL_MAX_PM) / 1000.0f;
-// +12 ES8311 steps (+6.0 dB) lifts neural TTS above background music at everyday levels,
-// floored at -14.0 dB (0.64) when muted and strictly capped at kMediaVolumeMax (0.0 dB unity)
-// so vocal peaks (-1.5..-3.0 dBFS) never hard-clip inside ES8311's digital volume block.
-inline constexpr float kVoiceBoostDacDelta = 12.0f / 255.0f;
+// Voice/TTS tracks media_dac_volume() 1:1 (matching normalized media and neural TTS loudness
+// without an artificial boost jump), floored at -14.0 dB (0.64) when muted/whisper-quiet and
+// capped at kMediaVolumeMax (0.0 dB unity) so vocal peaks never clip in ES8311.
 inline constexpr float kVoiceFloorDacVolume =
     (kMediaVolumeMax < 0.64f)
         ? kMediaVolumeMax
@@ -192,8 +191,7 @@ inline float alarm_output_volume(float alert_vol_pct) noexcept {
 }
 
 inline float voice_output_volume(float media_volume) noexcept {
-  return std::clamp(media_dac_volume(media_volume) + kVoiceBoostDacDelta,
-                    kVoiceFloorDacVolume, kMediaVolumeMax);
+  return std::clamp(media_dac_volume(media_volume), kVoiceFloorDacVolume, kMediaVolumeMax);
 }
 
 struct AudioOutputVolumeInputs {
@@ -206,7 +204,7 @@ struct AudioOutputVolumeInputs {
 };
 
 // Single canonical hardware DAC output-volume resolver:
-//   Find My (0.0 dB unity) > Alarm/Timer/AlertChime (alert_volume) > Voice/TTS (+6 dB, cap 0 dB) > Media/GameSFX/CamListen.
+//   Find My (0.0 dB unity) > Alarm/Timer/AlertChime (alert_volume) > Voice/TTS (1:1 media, -14 dB floor) > Media/GameSFX/CamListen.
 inline float resolve_output_dac_volume(const AudioOutputVolumeInputs &in) noexcept {
   if (in.find_my_active) return kFindMyDacVolume;
   if (in.alarm_or_timer_ringing || in.alert_chime_active) {
