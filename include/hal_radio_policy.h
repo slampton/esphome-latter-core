@@ -75,8 +75,8 @@ inline constexpr bool wifi_ps_needs_coex_clamp(bool requested_ps_none, bool ble_
   return requested_ps_none && ble_coex_active;
 }
 
-// Native VHCI (ESP32-S3) can tear down the BT controller cleanly without P4's 2 s esp_hosted
-// RPC block. Tear down (disable()) for long-duration BLE-off states ("Handheld Only" screen-off,
+// Native VHCI (ESP32-S3) can tear down the BT controller cleanly without P4's ~110-130 ms
+// esp_hosted HCI RPC stall. Tear down (disable()) for long-duration BLE-off states ("Handheld Only" screen-off,
 // off-site Wi-Fi disconnect, or weak_link rescue) to reclaim ~36 KB internal SRAM, release the
 // 40 MHz MAIN_XTAL light-sleep hold, and let ESP-IDF SW Coex release WIFI_PS_MIN_MODEM.
 // Keep <1 ms warm pause() for 4 s standby burst troughs, transient VA/HA-sync yields, and

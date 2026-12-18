@@ -467,7 +467,7 @@ void pm_init() {
 #elif LATTER_PM_QUIET_LOOP_ONLY
   if (s_p4_quiet_inited) return;
 #if !defined(CONFIG_ESP_TIMER_IN_IRAM)
-#error "ESP32-P4 battery quiet-loop touch wake timer needs CONFIG_ESP_TIMER_IN_IRAM in chip_esp32p4.yaml"
+#error "ESP32-P4 battery quiet-loop touch wake timer needs CONFIG_ESP_TIMER_IN_IRAM (ESP-IDF default y)"
 #endif
   if (s_p4_wake_loop_timer == nullptr) {
     esp_timer_create_args_t targs = {};

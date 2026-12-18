@@ -33,7 +33,7 @@ esp32:
       # Clamp ESPHome high-performance Wi-Fi static TX pool (8 -> 6 buffers, reclaiming ~3.2 KB internal DMA SRAM).
       CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM: "6"
       CONFIG_ESP_WIFI_TX_BA_WIN: "6"
-      # Keep Wi-Fi MAC & RX handlers in IRAM (~27 KB DIRAM; S3 retains ~85 KB free / ~50 KB min
+      # Keep Wi-Fi MAC & RX handlers in IRAM (~27 KB DIRAM; S3 retains ~90 KB free / ~43 KB peak-load min
       # internal SRAM) so incoming frames are not dropped while SPI flash/PSRAM cache is disabled
       # during OTA 4 KB sector erases on 16/32 MB QIO flash.
       CONFIG_ESP_WIFI_IRAM_OPT: "y"
