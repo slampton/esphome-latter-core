@@ -28,8 +28,8 @@ namespace {
 
 // Standard C++ explicit-instantiation private-member bridge, isolated to this single TU.
 // Awaits two upstream ESPHome public APIs so these tags can be deleted:
-//   1. VoiceAssistant public session-abort & API-connection-release hooks
-//      (replacing set_state_, mic_source_, and api_client_; see components/latter_core/README.md).
+//   1. VoiceAssistant public synchronous session-abort hook
+//      (replacing set_state_ and mic_source_; see components/latter_core/README.md).
 //   2. MipiDsi public framebuffer pointer getter
 //      (replacing MipiDsi::buffer_ for zero-copy RGB565 scanlines on ESP32-P4 MIPI-DSI panels).
 // Guarded by the ESPHOME_VERSION_CODE >= 2026.12.1 static_assert above and the weekly
@@ -53,14 +53,6 @@ struct VA_MicSource_Tag {
   friend constexpr type bridge_get(VA_MicSource_Tag);
 };
 template struct BridgeRob<VA_MicSource_Tag, &esphome::voice_assistant::VoiceAssistant::mic_source_>;
-#endif
-
-#ifdef USE_API
-struct VA_ApiClient_Tag {
-  using type = esphome::api::APIConnection *esphome::voice_assistant::VoiceAssistant::*;
-  friend constexpr type bridge_get(VA_ApiClient_Tag);
-};
-template struct BridgeRob<VA_ApiClient_Tag, &esphome::voice_assistant::VoiceAssistant::api_client_>;
 #endif
 #endif  // USE_VOICE_ASSISTANT
 
@@ -121,10 +113,10 @@ void on_api_client_authenticated(esphome::voice_assistant::VoiceAssistant *va,
 #ifdef USE_API
   if (va == nullptr) return;
   if (client_info.find("Home Assistant") != std::string_view::npos) {
-    if (va->get_api_connection() != nullptr) {
+    if (auto *old_conn = va->get_api_connection(); old_conn != nullptr) {
       ESP_LOGD("va_api", "Releasing stale VoiceAssistant API client for new Home Assistant connection (%.*s)",
                static_cast<int>(client_address.size()), client_address.empty() ? "" : client_address.data());
-      va->*bridge_get(VA_ApiClient_Tag{}) = nullptr;
+      va->client_subscription(old_conn, false);
     }
   }
 #else
@@ -137,7 +129,9 @@ void on_api_client_authenticated(esphome::voice_assistant::VoiceAssistant *va,
 void clean_disconnect_api_before_hibernate(esphome::voice_assistant::VoiceAssistant *va) {
 #ifdef USE_API
   if (va != nullptr) {
-    va->*bridge_get(VA_ApiClient_Tag{}) = nullptr;
+    if (auto *old_conn = va->get_api_connection(); old_conn != nullptr) {
+      va->client_subscription(old_conn, false);
+    }
   }
   if (esphome::api::global_api_server != nullptr) {
     ESP_LOGD("power", "Sending clean API DisconnectRequest to Home Assistant before Hibernate rail cut");

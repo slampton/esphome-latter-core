@@ -30,9 +30,13 @@ esp32:
       CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM: "8"
       CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM: "64"
       CONFIG_ESP_WIFI_RX_BA_WIN: "16"
-      # Clamp ESPHome high-performance Wi-Fi static TX pool (8 -> 6 buffers, reclaiming ~3.2 KB internal DMA SRAM).
-      CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM: "6"
-      CONFIG_ESP_WIFI_TX_BA_WIN: "6"
+      # Use dynamic Wi-Fi TX buffers (bench-validated on S3 with Sendspin + live MJPEG at 0% loss,
+      # reclaiming ~12.8 KB idle internal DMA SRAM vs static TX pools across all S3 handhelds).
+      CONFIG_ESP_WIFI_STATIC_TX_BUFFER: "n"
+      CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER: "y"
+      CONFIG_ESP_WIFI_TX_BUFFER_TYPE: "1"
+      CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM: "32"
+      CONFIG_ESP_WIFI_TX_BA_WIN: "8"
       # Keep Wi-Fi MAC & RX handlers in IRAM (~27 KB DIRAM; S3 retains ~90 KB free / ~43 KB peak-load min
       # internal SRAM) so incoming frames are not dropped while SPI flash/PSRAM cache is disabled
       # during OTA 4 KB sector erases on 16/32 MB QIO flash.

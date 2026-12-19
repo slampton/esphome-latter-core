@@ -9,23 +9,17 @@ Third-Party Attributions
 ------------------------
 
 1. ESPHome Micro Wake Word Models (`models/okay_nabu.*`, `models/hey_jarvis.*`,
-   `models/hey_mycroft.*`, `models/alexa.*`, `models/vad.*`)
+   `models/hey_mycroft.*`, `models/vad.*`)
    Source: https://github.com/esphome/micro-wake-word-models
    Copyright The ESPHome Authors / Open Home Foundation
    Licensed under the Apache License, Version 2.0.
 
-2. Hey Luna Wake Word Model (`models/hey_luna.json`, `models/hey_luna.tflite`)
-   Source: https://github.com/dreimer1986/micro-wake-word-models
-   Upstream PR: https://github.com/esphome/micro-wake-word-models/pull/20
-   Copyright Daniel Reimer
-   Licensed under the Apache License, Version 2.0.
-
-3. ESP Web Tools (loaded dynamically by `index.html` from unpkg CDN)
+2. ESP Web Tools (loaded dynamically by `index.html` from unpkg CDN)
    Source: https://github.com/esphome/esp-web-tools
    Copyright Open Home Foundation
    Licensed under the MIT License.
 
-4. Pictogrammers Material Design Icons (`@mdi/js` v7.4.47, rasterized in
+3. Pictogrammers Material Design Icons (`@mdi/js` v7.4.47, rasterized in
    `components/latter_ui/ui_mdi.cpp` via `tools/gen_mdi_pack.py`)
    Source: https://github.com/Templarian/MaterialDesign-JS
    Copyright Pictogrammers / Austin Andrews & Contributors

@@ -48,6 +48,7 @@ update:
 wifi:
   id: wifi_ctrl
   fast_connect: true
+  power_save_mode: LIGHT
   lease_cache: true
   reboot_timeout: 0s
 

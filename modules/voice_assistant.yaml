@@ -21,22 +21,16 @@ micro_wake_word:
   # SHA-256 (first 32 hex): okay_nabu (20241226.3) json=F8026E2CE93A0855CA23483036FD2D74 tflite=D89128C4D16A72DE429119FB2254CE46,
   # hey_jarvis json=B153867D818675D8ABCC9DACE474AFE7 tflite=21A7976ADD39EE24EC96C63D96B7AAA1,
   # hey_mycroft json=57B2B06FE5FDBBE834A242FABC7AF31E tflite=C2A9B6ED51182DB72E014781D5A4ECE1,
-  # alexa json=1D999798B35B1FE2606465B75AB840BE tflite=9011A8155B04DE858C48038529235CBC,
-  # vad json=BD8C9CD4350814F761E651685AE5196E tflite=7AA4DB6D5FB7C5358609F6931E7847D3,
-  # hey_luna json=4A3618E366B28A82C7AFADC8E54CA726 tflite=18A56BA916A5C7ADFF1D5D4F594EAADF.
+  # vad json=BD8C9CD4350814F761E651685AE5196E tflite=7AA4DB6D5FB7C5358609F6931E7847D3.
   vad:
     model: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/models/vad.json
   models:
     - model: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/models/okay_nabu.json
       id: okay_nabu
-    - model: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/models/hey_luna.json
-      id: hey_luna
     - model: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/models/hey_jarvis.json
       id: hey_jarvis
     - model: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/models/hey_mycroft.json
       id: hey_mycroft
-    - model: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/models/alexa.json
-      id: alexa
   on_wake_word_detected:
     then:
       - lambda: |-
@@ -53,7 +47,7 @@ voice_assistant:
   use_wake_word: false
   media_player: latter_media_player
   noise_suppression_level: 2
-  auto_gain: 31dBFS
+  auto_gain: 15dBFS
   wake_word_audio:
     buffer_duration: 1500ms
     timeout: 2s

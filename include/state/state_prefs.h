@@ -13,7 +13,7 @@ namespace latter_core {
 // Versioned Persisted Device Preferences (Variable-length ESP-IDF NVS POD Blob)
 // ==============================================================================
 static constexpr uint32_t kPersistedPrefsMagic = 0x4C505246U;  // "LPRF"
-static constexpr uint16_t kPersistedPrefsVersion = 1U;
+static constexpr uint16_t kPersistedPrefsVersion = 2U;
 static constexpr uint8_t kMaxAlarms = 6U;
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
@@ -48,72 +48,68 @@ enum class PrefKey : uint8_t {
   ARTIST_ALBUM_SORT_ORDER = 26,
   PODCAST_SORT_ORDER = 27,
   WW_SENS_OKAY_NABU = 28,
-  WW_SENS_HEY_LUNA = 29,
-  WW_SENS_HEY_JARVIS = 30,
-  WW_SENS_HEY_MYCROFT = 31,
-  WW_SENS_ALEXA = 32,
-  WAKE_SCREEN_ON_ASSIST = 33,
-  ALERT_VOLUME = 34,
-  VOLUME_STEP_SIZE = 35,
-  GAME_SOUND_EFFECTS = 36,
-  BLE_BEACON_ENABLED = 37,
-  BLE_BEACON_MODE = 38,
-  HOME_SCREEN_ENABLED = 39,
-  RETURN_TO_HOME_TIMEOUT = 40,
-  HOME_CLOCK_TAP_ACTION = 41,
-  SHOW_UTC_CLOCK = 42,
-  WORLD_CLOCKS = 43,
-  ALARMS_SUMMARY = 44,
-  LOCAL_CLOCK_LABEL = 45,
-  TOOLS_ITEMS = 46,
-  GAMES_ITEMS = 47,
-  HOME_DATE_TAP_ACTION = 48,
-  CALENDAR_LOOKAHEAD_DAYS = 49,
-  CALENDAR_WEEK_START = 50,
-  BEDTIME_ACTIVE = 51,
-  BEDTIME_DISPLAY = 52,
-  BEDTIME_SCHEDULE = 53,
-  BEDTIME_START_HOUR = 54,
-  BEDTIME_END_HOUR = 55,
-  BEDTIME_BRIGHTNESS = 56,
-  CAMERA_DEFAULT_VIEW = 57,
-  CAMERA_CAROUSEL_INTERVAL = 58,
-  CAMERA_FRAMING = 59,
-  CAMERA_STREAM_MODE = 60,
-  CAMERA_DOORBELL_POPUP = 61,
-  SCREENSAVER_PHOTO_CLOCK = 62,
-  WEATHER_APP_BACKGROUND = 63,
-  DO_NOT_DISTURB = 64,
-  MUSIC_AUTO_OPEN = 65,
-  GLASS_STYLE = 66,
-  HOME_SHOW_DATE = 67,
-  HOME_SHOW_TIME = 68,
-  HOME_SHOW_WEATHER = 69,
-  HOME_WEATHER_TAP_ACTION = 70,
-  HOME_SHOW_BATTERY = 71,
-  SETTINGS_ACCESS_POLICY = 72,
-  BEDTIME_MUTE_WAKE_WORD = 73,
-  NOTIFY_WAKE_POLICY = 74,
-  DND_ALLOW_CRITICAL = 75,
-  SCREENSAVER_BRIGHTNESS = 76,
-  WALLPAPER_SCRIM = 77,
-  CALENDAR_DEFAULT_TAB = 78,
-  MUSIC_DEFAULT_TAB = 79,
-  CAMERA_HUD_TIMEOUT = 80,
-  SHOW_CLOCK_SECONDS = 81,
-  THEME_COLOR_HEX = 82,
-  WW_CUTOFF_OKAY_NABU = 83,
-  WW_CUTOFF_HEY_LUNA = 84,
-  WW_CUTOFF_HEY_JARVIS = 85,
-  WW_CUTOFF_HEY_MYCROFT = 86,
-  WW_CUTOFF_ALEXA = 87,
-  SCREENSAVER_CLOCK_FACE = 88,
-  CLOCK_SHOW_WEATHER = 89,
-  CLOCK_SHOW_ALARM = 90,
-  NAV_BAR_OVERFLOW = 91,
-  SCREENSAVER_CAMERA_LAYOUT = 92,
-  SCREENSAVER_CAMERA_CLOCK = 93,
-  COUNT = 94,
+  WW_SENS_HEY_JARVIS = 29,
+  WW_SENS_HEY_MYCROFT = 30,
+  WAKE_SCREEN_ON_ASSIST = 31,
+  ALERT_VOLUME = 32,
+  VOLUME_STEP_SIZE = 33,
+  GAME_SOUND_EFFECTS = 34,
+  BLE_BEACON_ENABLED = 35,
+  BLE_BEACON_MODE = 36,
+  HOME_SCREEN_ENABLED = 37,
+  RETURN_TO_HOME_TIMEOUT = 38,
+  HOME_CLOCK_TAP_ACTION = 39,
+  SHOW_UTC_CLOCK = 40,
+  WORLD_CLOCKS = 41,
+  ALARMS_SUMMARY = 42,
+  LOCAL_CLOCK_LABEL = 43,
+  TOOLS_ITEMS = 44,
+  GAMES_ITEMS = 45,
+  HOME_DATE_TAP_ACTION = 46,
+  CALENDAR_LOOKAHEAD_DAYS = 47,
+  CALENDAR_WEEK_START = 48,
+  BEDTIME_ACTIVE = 49,
+  BEDTIME_DISPLAY = 50,
+  BEDTIME_SCHEDULE = 51,
+  BEDTIME_START_HOUR = 52,
+  BEDTIME_END_HOUR = 53,
+  BEDTIME_BRIGHTNESS = 54,
+  CAMERA_DEFAULT_VIEW = 55,
+  CAMERA_CAROUSEL_INTERVAL = 56,
+  CAMERA_FRAMING = 57,
+  CAMERA_STREAM_MODE = 58,
+  CAMERA_DOORBELL_POPUP = 59,
+  SCREENSAVER_PHOTO_CLOCK = 60,
+  WEATHER_APP_BACKGROUND = 61,
+  DO_NOT_DISTURB = 62,
+  MUSIC_AUTO_OPEN = 63,
+  GLASS_STYLE = 64,
+  HOME_SHOW_DATE = 65,
+  HOME_SHOW_TIME = 66,
+  HOME_SHOW_WEATHER = 67,
+  HOME_WEATHER_TAP_ACTION = 68,
+  HOME_SHOW_BATTERY = 69,
+  SETTINGS_ACCESS_POLICY = 70,
+  BEDTIME_MUTE_WAKE_WORD = 71,
+  NOTIFY_WAKE_POLICY = 72,
+  DND_ALLOW_CRITICAL = 73,
+  SCREENSAVER_BRIGHTNESS = 74,
+  WALLPAPER_SCRIM = 75,
+  CALENDAR_DEFAULT_TAB = 76,
+  MUSIC_DEFAULT_TAB = 77,
+  CAMERA_HUD_TIMEOUT = 78,
+  SHOW_CLOCK_SECONDS = 79,
+  THEME_COLOR_HEX = 80,
+  WW_CUTOFF_OKAY_NABU = 81,
+  WW_CUTOFF_HEY_JARVIS = 82,
+  WW_CUTOFF_HEY_MYCROFT = 83,
+  SCREENSAVER_CLOCK_FACE = 84,
+  CLOCK_SHOW_WEATHER = 85,
+  CLOCK_SHOW_ALARM = 86,
+  NAV_BAR_OVERFLOW = 87,
+  SCREENSAVER_CAMERA_LAYOUT = 88,
+  SCREENSAVER_CAMERA_CLOCK = 89,
+  COUNT = 90,
 };
 static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 128U,
               "PrefKey::COUNT must remain < 128 to fit in 128-bit PrefMask.");
@@ -341,15 +337,11 @@ struct PersistedDevicePrefs {
   // Voice assistant, wake word & audio
   bool wake_screen_on_assist = kPrefDefaultWakeScreenOnAssist;
   uint8_t ww_sens_okay_nabu = kPrefDefaultWwSensOkayNabuIdx;
-  uint8_t ww_sens_hey_luna = kPrefDefaultWwSensHeyLunaIdx;
   uint8_t ww_sens_hey_jarvis = kPrefDefaultWwSensHeyJarvisIdx;
   uint8_t ww_sens_hey_mycroft = kPrefDefaultWwSensHeyMycroftIdx;
-  uint8_t ww_sens_alexa = kPrefDefaultWwSensAlexaIdx;
   uint8_t ww_cutoff_okay_nabu = static_cast<uint8_t>(kPrefDefaultWwCutoffOkayNabu);
-  uint8_t ww_cutoff_hey_luna = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyLuna);
   uint8_t ww_cutoff_hey_jarvis = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyJarvis);
   uint8_t ww_cutoff_hey_mycroft = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyMycroft);
-  uint8_t ww_cutoff_alexa = static_cast<uint8_t>(kPrefDefaultWwCutoffAlexa);
   uint8_t alert_volume = static_cast<uint8_t>(kPrefDefaultAlertVolume);
   uint8_t volume_step_size = static_cast<uint8_t>(kPrefDefaultVolumeStepSize);
   uint8_t speaker_volume_pct = 60;         // 0..100 (%) local speaker boot restore level (0 = muted)
@@ -920,15 +912,11 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
   clamp_opt(p.artist_album_sort_order, kPrefOptsArtistAlbumSortOrder, kPrefDefaultArtistAlbumSortOrderIdx);
   clamp_opt(p.podcast_sort_order, kPrefOptsPodcastSortOrder, kPrefDefaultPodcastSortOrderIdx);
   clamp_opt(p.ww_sens_okay_nabu, kPrefOptsWwSensOkayNabu, kPrefDefaultWwSensOkayNabuIdx);
-  clamp_opt(p.ww_sens_hey_luna, kPrefOptsWwSensHeyLuna, kPrefDefaultWwSensHeyLunaIdx);
   clamp_opt(p.ww_sens_hey_jarvis, kPrefOptsWwSensHeyJarvis, kPrefDefaultWwSensHeyJarvisIdx);
   clamp_opt(p.ww_sens_hey_mycroft, kPrefOptsWwSensHeyMycroft, kPrefDefaultWwSensHeyMycroftIdx);
-  clamp_opt(p.ww_sens_alexa, kPrefOptsWwSensAlexa, kPrefDefaultWwSensAlexaIdx);
   clamp_num(p.ww_cutoff_okay_nabu, DevicePrefsField::WW_CUTOFF_OKAY_NABU, kPrefMinWwCutoffOkayNabu, kPrefMaxWwCutoffOkayNabu);
-  clamp_num(p.ww_cutoff_hey_luna, DevicePrefsField::WW_CUTOFF_HEY_LUNA, kPrefMinWwCutoffHeyLuna, kPrefMaxWwCutoffHeyLuna);
   clamp_num(p.ww_cutoff_hey_jarvis, DevicePrefsField::WW_CUTOFF_HEY_JARVIS, kPrefMinWwCutoffHeyJarvis, kPrefMaxWwCutoffHeyJarvis);
   clamp_num(p.ww_cutoff_hey_mycroft, DevicePrefsField::WW_CUTOFF_HEY_MYCROFT, kPrefMinWwCutoffHeyMycroft, kPrefMaxWwCutoffHeyMycroft);
-  clamp_num(p.ww_cutoff_alexa, DevicePrefsField::WW_CUTOFF_ALEXA, kPrefMinWwCutoffAlexa, kPrefMaxWwCutoffAlexa);
   clamp_num(p.alert_volume, DevicePrefsField::ALERT_VOLUME, kPrefMinAlertVolume, kPrefMaxAlertVolume);
   clamp_num(p.volume_step_size, DevicePrefsField::VOLUME_STEP_SIZE, kPrefMinVolumeStepSize, kPrefMaxVolumeStepSize);
   p.speaker_volume_pct = static_cast<uint8_t>(std::clamp<int>(p.speaker_volume_pct, 0, 100));
@@ -1106,10 +1094,8 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::ARTIST_ALBUM_SORT_ORDER,
     DevicePrefsField::PODCAST_SORT_ORDER,
     DevicePrefsField::WW_SENS_OKAY_NABU,
-    DevicePrefsField::WW_SENS_HEY_LUNA,
     DevicePrefsField::WW_SENS_HEY_JARVIS,
     DevicePrefsField::WW_SENS_HEY_MYCROFT,
-    DevicePrefsField::WW_SENS_ALEXA,
     DevicePrefsField::WAKE_SCREEN_ON_ASSIST,
     DevicePrefsField::ALERT_VOLUME,
     DevicePrefsField::VOLUME_STEP_SIZE,
@@ -1161,10 +1147,8 @@ inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT
     DevicePrefsField::SHOW_CLOCK_SECONDS,
     DevicePrefsField::THEME_COLOR_HEX,
     DevicePrefsField::WW_CUTOFF_OKAY_NABU,
-    DevicePrefsField::WW_CUTOFF_HEY_LUNA,
     DevicePrefsField::WW_CUTOFF_HEY_JARVIS,
     DevicePrefsField::WW_CUTOFF_HEY_MYCROFT,
-    DevicePrefsField::WW_CUTOFF_ALEXA,
     DevicePrefsField::SCREENSAVER_CLOCK_FACE,
     DevicePrefsField::CLOCK_SHOW_WEATHER,
     DevicePrefsField::CLOCK_SHOW_ALARM,
@@ -1198,10 +1182,8 @@ static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_WEATHER)) == "ho
 static_assert(std::string_view(pref_key_name(PrefKey::HOME_WEATHER_TAP_ACTION)) == "home_weather_tap_action");
 static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_BATTERY)) == "home_show_battery");
 static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_OKAY_NABU)) == "ww_cutoff_okay_nabu");
-static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_LUNA)) == "ww_cutoff_hey_luna");
 static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_JARVIS)) == "ww_cutoff_hey_jarvis");
 static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_MYCROFT)) == "ww_cutoff_hey_mycroft");
-static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_ALEXA)) == "ww_cutoff_alexa");
 static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CLOCK_FACE)) == "screensaver_clock_face");
 static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_WEATHER)) == "clock_show_weather");
 static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_ALARM)) == "clock_show_alarm");

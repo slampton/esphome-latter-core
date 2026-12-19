@@ -352,10 +352,8 @@ script:
       - lambda: |-
           const auto c = latter_core::resolve_wake_word_cutoffs(id(va).is_wake_word_audio_active());
           id(okay_nabu).set_probability_cutoff(c.okay_nabu);
-          id(hey_luna).set_probability_cutoff(c.hey_luna);
           id(hey_jarvis).set_probability_cutoff(c.hey_jarvis);
           id(hey_mycroft).set_probability_cutoff(c.hey_mycroft);
-          id(alexa).set_probability_cutoff(c.alexa);
 
   # Unified TTS-response entry for on_intent_progress, on_tts_start, and on_tts_end.
   - id: begin_va_tts_response

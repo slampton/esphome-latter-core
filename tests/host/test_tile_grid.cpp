@@ -272,7 +272,8 @@ void test_protocol_v1_14col_titles_and_hibernate_v3() {
       sc.pinned_items.push_back(it);
     }
 
-    LATTER_CHECK(save_hibernate_snapshot("PST8PDT,M3.2.0,M11.1.0/2"));
+    const SnapshotParsedTimezone kPstTz{28800, 25200, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}};
+    LATTER_CHECK(save_hibernate_snapshot(&kPstTz));
     sc.clear();
     LATTER_CHECK(load_hibernate_snapshot_if_cold());
 

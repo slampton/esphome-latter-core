@@ -43,7 +43,10 @@
 #define LATTER_VIDEO_HAS_JPEGDEC 0
 #endif
 
-#if !LATTER_VIDEO_HW_JPEG && !LATTER_VIDEO_HAS_JPEGDEC && __has_include(<rom/tjpgd.h>)
+#if !LATTER_VIDEO_HW_JPEG && !LATTER_VIDEO_HAS_JPEGDEC && __has_include(<esp32s3/rom/tjpgd.h>)
+#include <esp32s3/rom/tjpgd.h>
+#define LATTER_VIDEO_HAS_ROM_TJPGD 1
+#elif !LATTER_VIDEO_HW_JPEG && !LATTER_VIDEO_HAS_JPEGDEC && __has_include(<rom/tjpgd.h>)
 #include <rom/tjpgd.h>
 #define LATTER_VIDEO_HAS_ROM_TJPGD 1
 #elif !LATTER_VIDEO_HW_JPEG && !LATTER_VIDEO_HAS_JPEGDEC && __has_include("tjpgd.h")

@@ -1051,8 +1051,8 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026121801L);
-  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 1U);
+  LATTER_CHECK(LATTER_CORE_REV == 2026121802L);
+  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
   latter_core::reset_all_proto_rev_guards();
@@ -1089,7 +1089,9 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   sc_save.pinned_items.push_back(latter_core::ShortcutItem{
       latter_core::ShortcutKind::ENTITY, latter_core::RouteId::NONE, "switch.fan", "toggle",
       "Fan", "mdi:fan", false, 0});
-  LATTER_CHECK(latter_core::save_hibernate_snapshot("PST8PDT,M3.2.0,M11.1.0/2"));
+  const latter_core::SnapshotParsedTimezone kPstTz{
+      28800, 25200, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}};
+  LATTER_CHECK(latter_core::save_hibernate_snapshot(&kPstTz));
 
   latter_core::area_ctx_state() = latter_core::AreaContextState{};
   latter_core::weather_state() = latter_core::WeatherState{};
@@ -1097,10 +1099,11 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   latter_core::runtime_state().area = latter_core::AreaRuntimeState{};
   latter_core::persisted_prefs() = latter_core::PersistedDevicePrefs{};
   latter_core::device_prefs_state() = latter_core::DevicePrefsState{};
-  latter_core::hydrated_posix_tz().clear();
+  latter_core::hydrated_timezone_state() = latter_core::HydratedTimezoneState{};
 
   LATTER_CHECK(latter_core::load_hibernate_snapshot_if_cold());
-  LATTER_CHECK(latter_core::hydrated_posix_tz() == "PST8PDT,M3.2.0,M11.1.0/2");
+  LATTER_CHECK(latter_core::hydrated_timezone_state().has_value);
+  LATTER_CHECK(latter_core::hydrated_timezone_state().tz == kPstTz);
   LATTER_CHECK(latter_core::shortcuts_state().dock_configured);
   LATTER_CHECK(latter_core::shortcuts_state().dock_items.size() == 2U);
   LATTER_CHECK(latter_core::shortcuts_state().dock_items[1].target == "light.desk_lamp");
@@ -1152,7 +1155,9 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
 
   latter_core::area_ctx_state().area_name = std::string(80, 'y');
   latter_core::area_ctx_state().wallpaper_url = "http://ha.local/api/latter/wallpaper/1";
-  LATTER_CHECK(latter_core::save_hibernate_snapshot("EST5EDT,M3.2.0,M11.1.0/2"));
+  const latter_core::SnapshotParsedTimezone kEstTz{
+      18000, 14400, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}};
+  LATTER_CHECK(latter_core::save_hibernate_snapshot(&kEstTz));
   latter_core::area_ctx_state() = latter_core::AreaContextState{};
   latter_core::weather_state() = latter_core::WeatherState{};
   LATTER_CHECK(latter_core::load_hibernate_snapshot_if_cold());
@@ -1194,11 +1199,11 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
         latter_core::ShortcutKind::ROUTE, latter_core::RouteId::APP_CAMERAS, "app:cameras", "", "Cameras", "", false, -1});
 
     bool wrote_first = false;
-    LATTER_CHECK(latter_core::save_hibernate_snapshot("PST8PDT,M3.2.0,M11.1.0/2", &wrote_first));
+    LATTER_CHECK(latter_core::save_hibernate_snapshot(&kPstTz, &wrote_first));
     LATTER_CHECK(wrote_first);
     const uint32_t writes_after_first = latter_core::hibernate_snapshot_sync_state().write_count;
     bool wrote_dup = true;
-    LATTER_CHECK(latter_core::save_hibernate_snapshot("PST8PDT,M3.2.0,M11.1.0/2", &wrote_dup));
+    LATTER_CHECK(latter_core::save_hibernate_snapshot(&kPstTz, &wrote_dup));
     LATTER_CHECK(!wrote_dup);
     LATTER_CHECK(latter_core::hibernate_snapshot_sync_state().write_count == writes_after_first);
 
@@ -1209,7 +1214,7 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
       latter_core::runtime_state().area = latter_core::AreaRuntimeState{};
       latter_core::runtime_state().remote = latter_core::RemoteRuntimeState{};
       latter_core::hibernate_snapshot_sync_state() = latter_core::HibernateSnapshotSyncState{};
-      latter_core::hydrated_posix_tz().clear();
+      latter_core::hydrated_timezone_state() = latter_core::HydratedTimezoneState{};
       latter_core::reset_all_proto_rev_guards();
     };
 
@@ -1229,10 +1234,12 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
 
     // Offline wake -> re-hibernate preserves cold hints while epoch == 0 (and dedups NVS write)
     bool wrote_offline = true;
-    LATTER_CHECK(latter_core::save_hibernate_snapshot("PST8PDT,M3.2.0,M11.1.0/2", &wrote_offline));
+    LATTER_CHECK(latter_core::save_hibernate_snapshot(nullptr, &wrote_offline));
     LATTER_CHECK(!wrote_offline);
     simulate_cold_reboot();
     LATTER_CHECK(latter_core::load_hibernate_snapshot_if_cold());
+    LATTER_CHECK(latter_core::hydrated_timezone_state().has_value);
+    LATTER_CHECK(latter_core::hydrated_timezone_state().tz == kPstTz);
     LATTER_CHECK(latter_core::has_effective_remote_available());
     LATTER_CHECK(latter_core::has_effective_cameras_available());
 
@@ -2276,75 +2283,55 @@ void test_compiled_camera_and_power_supervisors() {
   auto &r_au = runtime_state();
   auto &p_au = persisted_prefs();
   p_au = PersistedDevicePrefs{};
-  // Default Slightly sensitive cutoffs (Voice PE / manifest baselines)
+  // Default Slightly sensitive cutoffs (Voice PE baselines)
   const auto cutoffs_def = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs_def.okay_nabu == 217U && cutoffs_def.hey_luna == 247U &&
-               cutoffs_def.hey_jarvis == 247U && cutoffs_def.hey_mycroft == 253U &&
-               cutoffs_def.alexa == 230U);
+  LATTER_CHECK(cutoffs_def.okay_nabu == 217U && cutoffs_def.hey_jarvis == 247U &&
+               cutoffs_def.hey_mycroft == 253U);
   // Moderately sensitive cutoffs
   p_au.ww_sens_okay_nabu = 1;
-  p_au.ww_sens_hey_luna = 1;
   p_au.ww_sens_hey_jarvis = 1;
   p_au.ww_sens_hey_mycroft = 1;
-  p_au.ww_sens_alexa = 1;
   const auto cutoffs_mod = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs_mod.okay_nabu == 176U && cutoffs_mod.hey_luna == 235U &&
-               cutoffs_mod.hey_jarvis == 235U && cutoffs_mod.hey_mycroft == 242U &&
-               cutoffs_mod.alexa == 217U);
+  LATTER_CHECK(cutoffs_mod.okay_nabu == 176U && cutoffs_mod.hey_jarvis == 235U &&
+               cutoffs_mod.hey_mycroft == 242U);
   // Very sensitive cutoffs
   p_au.ww_sens_okay_nabu = 2;
-  p_au.ww_sens_hey_luna = 2;
   p_au.ww_sens_hey_jarvis = 2;
   p_au.ww_sens_hey_mycroft = 2;
-  p_au.ww_sens_alexa = 2;
   const auto cutoffs_very = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs_very.okay_nabu == 143U && cutoffs_very.hey_luna == 212U &&
-               cutoffs_very.hey_jarvis == 212U && cutoffs_very.hey_mycroft == 237U &&
-               cutoffs_very.alexa == 199U);
+  LATTER_CHECK(cutoffs_very.okay_nabu == 143U && cutoffs_very.hey_jarvis == 212U &&
+               cutoffs_very.hey_mycroft == 237U);
   // Custom cutoffs with [77..254] defensive clamping
   p_au.ww_sens_okay_nabu = 3;
   p_au.ww_cutoff_okay_nabu = 230U;
-  p_au.ww_sens_hey_luna = 3;
-  p_au.ww_cutoff_hey_luna = 0U;    // clamps to 77
   p_au.ww_sens_hey_jarvis = 3;
   p_au.ww_cutoff_hey_jarvis = 255U;  // clamps to 254
   p_au.ww_sens_hey_mycroft = 3;
-  p_au.ww_cutoff_hey_mycroft = 254U;
-  p_au.ww_sens_alexa = 3;
-  p_au.ww_cutoff_alexa = 247U;
+  p_au.ww_cutoff_hey_mycroft = 0U;   // clamps to 77
   const auto cutoffs_custom = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs_custom.okay_nabu == 230U && cutoffs_custom.hey_luna == 77U &&
-               cutoffs_custom.hey_jarvis == 254U && cutoffs_custom.hey_mycroft == 254U &&
-               cutoffs_custom.alexa == 247U);
-  // Server-verified wake_word_audio cutoffs (Voice PE verified presets 128/102/77 for verified models;
-  // hey_luna & alexa keep strict local baselines; Custom stays clamped to [77..254])
+  LATTER_CHECK(cutoffs_custom.okay_nabu == 230U && cutoffs_custom.hey_jarvis == 254U &&
+               cutoffs_custom.hey_mycroft == 77U);
+  // Server-verified wake_word_audio cutoffs (Voice PE verified presets 128/102/77 across all 3 models;
+  // Custom stays clamped to [77..254])
   const auto cutoffs_custom_v = resolve_wake_word_cutoffs(true);
-  LATTER_CHECK(cutoffs_custom_v.okay_nabu == 230U && cutoffs_custom_v.hey_luna == 77U &&
-               cutoffs_custom_v.hey_jarvis == 254U && cutoffs_custom_v.hey_mycroft == 254U &&
-               cutoffs_custom_v.alexa == 247U);
+  LATTER_CHECK(cutoffs_custom_v.okay_nabu == 230U && cutoffs_custom_v.hey_jarvis == 254U &&
+               cutoffs_custom_v.hey_mycroft == 77U);
   p_au = PersistedDevicePrefs{};
   const auto cutoffs_def_v = resolve_wake_word_cutoffs(true);
   LATTER_CHECK(cutoffs_def_v.okay_nabu == 128U && cutoffs_def_v.hey_jarvis == 128U &&
-               cutoffs_def_v.hey_mycroft == 128U && cutoffs_def_v.hey_luna == 247U &&
-               cutoffs_def_v.alexa == 230U);
+               cutoffs_def_v.hey_mycroft == 128U);
   p_au.ww_sens_okay_nabu = 1;
-  p_au.ww_sens_hey_luna = 1;
   p_au.ww_sens_hey_jarvis = 1;
   p_au.ww_sens_hey_mycroft = 1;
-  p_au.ww_sens_alexa = 1;
   const auto cutoffs_mod_v = resolve_wake_word_cutoffs(true);
   LATTER_CHECK(cutoffs_mod_v.okay_nabu == 102U && cutoffs_mod_v.hey_jarvis == 102U &&
-               cutoffs_mod_v.hey_mycroft == 102U && cutoffs_mod_v.hey_luna == 235U &&
-               cutoffs_mod_v.alexa == 217U);
+               cutoffs_mod_v.hey_mycroft == 102U);
   p_au.ww_sens_okay_nabu = 2;
-  p_au.ww_sens_hey_luna = 2;
   p_au.ww_sens_hey_jarvis = 2;
   p_au.ww_sens_hey_mycroft = 2;
-  p_au.ww_sens_alexa = 2;
   const auto cutoffs_very_v = resolve_wake_word_cutoffs(true);
   LATTER_CHECK(cutoffs_very_v.okay_nabu == 77U && cutoffs_very_v.hey_jarvis == 77U &&
-               cutoffs_very_v.hey_mycroft == 77U && cutoffs_very_v.hey_luna == 212U &&
-               cutoffs_very_v.alexa == 199U);
+               cutoffs_very_v.hey_mycroft == 77U);
   p_au = PersistedDevicePrefs{};
 
   p_au.wake_word_mode = 1;  // Docked Only (opts: Disabled=0, Docked Only=1, Always On=2 -> check helper with explicit strings via pref index)

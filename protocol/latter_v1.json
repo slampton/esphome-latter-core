@@ -1248,139 +1248,111 @@
         },
         {
           "index": 81,
-          "name": "ww_sens_hey_luna",
-          "cpp_enum": "WW_SENS_HEY_LUNA",
-          "type": "string",
-          "description": "Hey Luna wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
-        },
-        {
-          "index": 82,
           "name": "ww_sens_hey_jarvis",
           "cpp_enum": "WW_SENS_HEY_JARVIS",
           "type": "string",
           "description": "Hey Jarvis wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
-          "index": 83,
+          "index": 82,
           "name": "ww_sens_hey_mycroft",
           "cpp_enum": "WW_SENS_HEY_MYCROFT",
           "type": "string",
           "description": "Hey Mycroft wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
-          "index": 84,
-          "name": "ww_sens_alexa",
-          "cpp_enum": "WW_SENS_ALEXA",
-          "type": "string",
-          "description": "Alexa wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
-        },
-        {
-          "index": 85,
+          "index": 83,
           "name": "ww_cutoff_okay_nabu",
           "cpp_enum": "WW_CUTOFF_OKAY_NABU",
           "type": "u16",
           "description": "Custom quantized probability cutoff for Okay Nabu (77..254; 254 = 0.996 strictest; used when ww_sens_okay_nabu is Custom)"
         },
         {
-          "index": 86,
-          "name": "ww_cutoff_hey_luna",
-          "cpp_enum": "WW_CUTOFF_HEY_LUNA",
-          "type": "u16",
-          "description": "Custom quantized probability cutoff for Hey Luna (77..254; 254 = 0.996 strictest; used when ww_sens_hey_luna is Custom)"
-        },
-        {
-          "index": 87,
+          "index": 84,
           "name": "ww_cutoff_hey_jarvis",
           "cpp_enum": "WW_CUTOFF_HEY_JARVIS",
           "type": "u16",
           "description": "Custom quantized probability cutoff for Hey Jarvis (77..254; 254 = 0.996 strictest; used when ww_sens_hey_jarvis is Custom)"
         },
         {
-          "index": 88,
+          "index": 85,
           "name": "ww_cutoff_hey_mycroft",
           "cpp_enum": "WW_CUTOFF_HEY_MYCROFT",
           "type": "u16",
           "description": "Custom quantized probability cutoff for Hey Mycroft (77..254; 254 = 0.996 strictest; used when ww_sens_hey_mycroft is Custom)"
         },
         {
-          "index": 89,
-          "name": "ww_cutoff_alexa",
-          "cpp_enum": "WW_CUTOFF_ALEXA",
-          "type": "u16",
-          "description": "Custom quantized probability cutoff for Alexa (77..254; 254 = 0.996 strictest; used when ww_sens_alexa is Custom)"
-        },
-        {
-          "index": 90,
+          "index": 86,
           "name": "alert_volume",
           "cpp_enum": "ALERT_VOLUME",
           "type": "u16",
           "description": "Timer, alarm, and notification chime volume percentage (20..100)"
         },
         {
-          "index": 91,
+          "index": 87,
           "name": "volume_step_size",
           "cpp_enum": "VOLUME_STEP_SIZE",
           "type": "u16",
           "description": "Local built-in speaker volume increment step percentage (1..10); remote speakers use native volume_up/volume_down"
         },
         {
-          "index": 92,
+          "index": 88,
           "name": "game_sound_effects",
           "cpp_enum": "GAME_SOUND_EFFECTS",
           "type": "bool",
           "description": "1 = play arcade game sound effects, else 0"
         },
         {
-          "index": 93,
+          "index": 89,
           "name": "do_not_disturb",
           "cpp_enum": "DO_NOT_DISTURB",
           "type": "bool",
           "description": "1 = Do Not Disturb active, else 0"
         },
         {
-          "index": 94,
+          "index": 90,
           "name": "dnd_allow_critical",
           "cpp_enum": "DND_ALLOW_CRITICAL",
           "type": "bool",
           "description": "1 = allow critical-priority notifications to bypass Do Not Disturb, else 0"
         },
         {
-          "index": 95,
+          "index": 91,
           "name": "notify_wake_policy",
           "cpp_enum": "NOTIFY_WAKE_POLICY",
           "type": "string",
           "description": "Notification display wake policy (Always|Warning & Critical|Critical Only|Never)"
         },
         {
-          "index": 96,
+          "index": 92,
           "name": "settings_access_policy",
           "cpp_enum": "SETTINGS_ACCESS_POLICY",
           "type": "string",
           "description": "On-device Settings access policy (Open|Require PIN|Studio Only)"
         },
         {
-          "index": 97,
+          "index": 93,
           "name": "ble_beacon_enabled",
           "cpp_enum": "BLE_BEACON_ENABLED",
           "type": "bool",
           "description": "1 = enable BLE iBeacon presence advertising (derived from native_ble_tracking), else 0"
         },
         {
-          "index": 98,
+          "index": 94,
           "name": "ble_beacon_mode",
           "cpp_enum": "BLE_BEACON_MODE",
           "type": "string",
           "description": "BLE beacon advertising duty policy (Handheld Only|Handheld + Screen Off|Always)"
         },
         {
-          "index": 99,
+          "index": 95,
           "name": "tools_items",
           "cpp_enum": "TOOLS_ITEMS",
           "type": "csv",
           "description": "Comma-separated enabled and ordered Tools launcher items (stopwatch,level,flashlight,calculator,dice,coin_flip)"
         },
         {
-          "index": 100,
+          "index": 96,
           "name": "games_items",
           "cpp_enum": "GAMES_ITEMS",
           "type": "csv",
@@ -2619,21 +2591,6 @@
       "capability": "always"
     },
     {
-      "key": "ww_sens_hey_luna",
-      "domain": "select",
-      "default": "Slightly sensitive",
-      "options": [
-        "Slightly sensitive",
-        "Moderately sensitive",
-        "Very sensitive",
-        "Custom"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always"
-    },
-    {
       "key": "ww_sens_hey_jarvis",
       "domain": "select",
       "default": "Slightly sensitive",
@@ -2650,21 +2607,6 @@
     },
     {
       "key": "ww_sens_hey_mycroft",
-      "domain": "select",
-      "default": "Slightly sensitive",
-      "options": [
-        "Slightly sensitive",
-        "Moderately sensitive",
-        "Very sensitive",
-        "Custom"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always"
-    },
-    {
-      "key": "ww_sens_alexa",
       "domain": "select",
       "default": "Slightly sensitive",
       "options": [
@@ -3222,16 +3164,6 @@
       "capability": "always"
     },
     {
-      "key": "ww_cutoff_hey_luna",
-      "domain": "number",
-      "default": 251,
-      "options": [],
-      "min": 77,
-      "max": 254,
-      "step": 1,
-      "capability": "always"
-    },
-    {
       "key": "ww_cutoff_hey_jarvis",
       "domain": "number",
       "default": 251,
@@ -3245,16 +3177,6 @@
       "key": "ww_cutoff_hey_mycroft",
       "domain": "number",
       "default": 254,
-      "options": [],
-      "min": 77,
-      "max": 254,
-      "step": 1,
-      "capability": "always"
-    },
-    {
-      "key": "ww_cutoff_alexa",
-      "domain": "number",
-      "default": 247,
       "options": [],
       "min": 77,
       "max": 254,

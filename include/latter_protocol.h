@@ -409,27 +409,23 @@ enum class DevicePrefsField : size_t {
   CAMERA_HUD_TIMEOUT = 78,  // camera_hud_timeout (string)
   WAKE_SCREEN_ON_ASSIST = 79,  // wake_screen_on_assist (bool)
   WW_SENS_OKAY_NABU = 80,  // ww_sens_okay_nabu (string)
-  WW_SENS_HEY_LUNA = 81,  // ww_sens_hey_luna (string)
-  WW_SENS_HEY_JARVIS = 82,  // ww_sens_hey_jarvis (string)
-  WW_SENS_HEY_MYCROFT = 83,  // ww_sens_hey_mycroft (string)
-  WW_SENS_ALEXA = 84,  // ww_sens_alexa (string)
-  WW_CUTOFF_OKAY_NABU = 85,  // ww_cutoff_okay_nabu (u16)
-  WW_CUTOFF_HEY_LUNA = 86,  // ww_cutoff_hey_luna (u16)
-  WW_CUTOFF_HEY_JARVIS = 87,  // ww_cutoff_hey_jarvis (u16)
-  WW_CUTOFF_HEY_MYCROFT = 88,  // ww_cutoff_hey_mycroft (u16)
-  WW_CUTOFF_ALEXA = 89,  // ww_cutoff_alexa (u16)
-  ALERT_VOLUME = 90,  // alert_volume (u16)
-  VOLUME_STEP_SIZE = 91,  // volume_step_size (u16)
-  GAME_SOUND_EFFECTS = 92,  // game_sound_effects (bool)
-  DO_NOT_DISTURB = 93,  // do_not_disturb (bool)
-  DND_ALLOW_CRITICAL = 94,  // dnd_allow_critical (bool)
-  NOTIFY_WAKE_POLICY = 95,  // notify_wake_policy (string)
-  SETTINGS_ACCESS_POLICY = 96,  // settings_access_policy (string)
-  BLE_BEACON_ENABLED = 97,  // ble_beacon_enabled (bool)
-  BLE_BEACON_MODE = 98,  // ble_beacon_mode (string)
-  TOOLS_ITEMS = 99,  // tools_items (csv)
-  GAMES_ITEMS = 100,  // games_items (csv)
-  COUNT = 101
+  WW_SENS_HEY_JARVIS = 81,  // ww_sens_hey_jarvis (string)
+  WW_SENS_HEY_MYCROFT = 82,  // ww_sens_hey_mycroft (string)
+  WW_CUTOFF_OKAY_NABU = 83,  // ww_cutoff_okay_nabu (u16)
+  WW_CUTOFF_HEY_JARVIS = 84,  // ww_cutoff_hey_jarvis (u16)
+  WW_CUTOFF_HEY_MYCROFT = 85,  // ww_cutoff_hey_mycroft (u16)
+  ALERT_VOLUME = 86,  // alert_volume (u16)
+  VOLUME_STEP_SIZE = 87,  // volume_step_size (u16)
+  GAME_SOUND_EFFECTS = 88,  // game_sound_effects (bool)
+  DO_NOT_DISTURB = 89,  // do_not_disturb (bool)
+  DND_ALLOW_CRITICAL = 90,  // dnd_allow_critical (bool)
+  NOTIFY_WAKE_POLICY = 91,  // notify_wake_policy (string)
+  SETTINGS_ACCESS_POLICY = 92,  // settings_access_policy (string)
+  BLE_BEACON_ENABLED = 93,  // ble_beacon_enabled (bool)
+  BLE_BEACON_MODE = 94,  // ble_beacon_mode (string)
+  TOOLS_ITEMS = 95,  // tools_items (csv)
+  GAMES_ITEMS = 96,  // games_items (csv)
+  COUNT = 97
 };
 
 // Domain: shortcuts
@@ -552,18 +548,12 @@ inline constexpr std::string_view kPrefDefaultPodcastSortOrder = "Newest on Top"
 inline constexpr std::array<std::string_view, 4> kPrefOptsWwSensOkayNabu = {{"Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"}};
 inline constexpr uint8_t kPrefDefaultWwSensOkayNabuIdx = 0U;
 inline constexpr std::string_view kPrefDefaultWwSensOkayNabu = "Slightly sensitive";
-inline constexpr std::array<std::string_view, 4> kPrefOptsWwSensHeyLuna = {{"Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"}};
-inline constexpr uint8_t kPrefDefaultWwSensHeyLunaIdx = 0U;
-inline constexpr std::string_view kPrefDefaultWwSensHeyLuna = "Slightly sensitive";
 inline constexpr std::array<std::string_view, 4> kPrefOptsWwSensHeyJarvis = {{"Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"}};
 inline constexpr uint8_t kPrefDefaultWwSensHeyJarvisIdx = 0U;
 inline constexpr std::string_view kPrefDefaultWwSensHeyJarvis = "Slightly sensitive";
 inline constexpr std::array<std::string_view, 4> kPrefOptsWwSensHeyMycroft = {{"Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"}};
 inline constexpr uint8_t kPrefDefaultWwSensHeyMycroftIdx = 0U;
 inline constexpr std::string_view kPrefDefaultWwSensHeyMycroft = "Slightly sensitive";
-inline constexpr std::array<std::string_view, 4> kPrefOptsWwSensAlexa = {{"Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"}};
-inline constexpr uint8_t kPrefDefaultWwSensAlexaIdx = 0U;
-inline constexpr std::string_view kPrefDefaultWwSensAlexa = "Slightly sensitive";
 inline constexpr bool kPrefDefaultWakeScreenOnAssist = true;
 inline constexpr int32_t kPrefDefaultAlertVolume = 80;  // [20..100, step 5]
 inline constexpr int32_t kPrefMinAlertVolume = 20;
@@ -671,10 +661,6 @@ inline constexpr int32_t kPrefDefaultWwCutoffOkayNabu = 230;  // [77..254, step 
 inline constexpr int32_t kPrefMinWwCutoffOkayNabu = 77;
 inline constexpr int32_t kPrefMaxWwCutoffOkayNabu = 254;
 inline constexpr int32_t kPrefStepWwCutoffOkayNabu = 1;
-inline constexpr int32_t kPrefDefaultWwCutoffHeyLuna = 251;  // [77..254, step 1]
-inline constexpr int32_t kPrefMinWwCutoffHeyLuna = 77;
-inline constexpr int32_t kPrefMaxWwCutoffHeyLuna = 254;
-inline constexpr int32_t kPrefStepWwCutoffHeyLuna = 1;
 inline constexpr int32_t kPrefDefaultWwCutoffHeyJarvis = 251;  // [77..254, step 1]
 inline constexpr int32_t kPrefMinWwCutoffHeyJarvis = 77;
 inline constexpr int32_t kPrefMaxWwCutoffHeyJarvis = 254;
@@ -683,10 +669,6 @@ inline constexpr int32_t kPrefDefaultWwCutoffHeyMycroft = 254;  // [77..254, ste
 inline constexpr int32_t kPrefMinWwCutoffHeyMycroft = 77;
 inline constexpr int32_t kPrefMaxWwCutoffHeyMycroft = 254;
 inline constexpr int32_t kPrefStepWwCutoffHeyMycroft = 1;
-inline constexpr int32_t kPrefDefaultWwCutoffAlexa = 247;  // [77..254, step 1]
-inline constexpr int32_t kPrefMinWwCutoffAlexa = 77;
-inline constexpr int32_t kPrefMaxWwCutoffAlexa = 254;
-inline constexpr int32_t kPrefStepWwCutoffAlexa = 1;
 inline constexpr std::array<std::string_view, 9> kPrefOptsScreensaverClockFace = {{"Match Clock Face", "Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"}};
 inline constexpr uint8_t kPrefDefaultScreensaverClockFaceIdx = 0U;
 inline constexpr std::string_view kPrefDefaultScreensaverClockFace = "Match Clock Face";
@@ -716,7 +698,7 @@ struct PrefContractSpec {
   int32_t step;
 };
 
-inline constexpr std::array<PrefContractSpec, 91> kPrefContractSpecs = {{
+inline constexpr std::array<PrefContractSpec, 87> kPrefContractSpecs = {{
     {DevicePrefsField::WAKE_WORD_MODE, "wake_word_mode", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsWakeWordMode}, kPrefDefaultWakeWordMode, false, 0, kPrefDefaultWakeWordModeIdx, false, 0, 0, 0},
     {DevicePrefsField::TAP_TO_WAKE, "tap_to_wake", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsTapToWake}, kPrefDefaultTapToWake, false, 2, kPrefDefaultTapToWakeIdx, false, 0, 0, 0},
     {DevicePrefsField::PICKUP_TO_WAKE, "pickup_to_wake", PrefContractDomain::SELECT, PrefContractCap::IMU, std::span<const std::string_view>{kPrefOptsPickupToWake}, kPrefDefaultPickupToWake, false, 1, kPrefDefaultPickupToWakeIdx, false, 0, 0, 0},
@@ -749,10 +731,8 @@ inline constexpr std::array<PrefContractSpec, 91> kPrefContractSpecs = {{
     {DevicePrefsField::ARTIST_ALBUM_SORT_ORDER, "artist_album_sort_order", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsArtistAlbumSortOrder}, kPrefDefaultArtistAlbumSortOrder, false, 0, kPrefDefaultArtistAlbumSortOrderIdx, false, 0, 0, 0},
     {DevicePrefsField::PODCAST_SORT_ORDER, "podcast_sort_order", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsPodcastSortOrder}, kPrefDefaultPodcastSortOrder, false, 0, kPrefDefaultPodcastSortOrderIdx, false, 0, 0, 0},
     {DevicePrefsField::WW_SENS_OKAY_NABU, "ww_sens_okay_nabu", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsWwSensOkayNabu}, kPrefDefaultWwSensOkayNabu, false, 0, kPrefDefaultWwSensOkayNabuIdx, false, 0, 0, 0},
-    {DevicePrefsField::WW_SENS_HEY_LUNA, "ww_sens_hey_luna", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsWwSensHeyLuna}, kPrefDefaultWwSensHeyLuna, false, 0, kPrefDefaultWwSensHeyLunaIdx, false, 0, 0, 0},
     {DevicePrefsField::WW_SENS_HEY_JARVIS, "ww_sens_hey_jarvis", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsWwSensHeyJarvis}, kPrefDefaultWwSensHeyJarvis, false, 0, kPrefDefaultWwSensHeyJarvisIdx, false, 0, 0, 0},
     {DevicePrefsField::WW_SENS_HEY_MYCROFT, "ww_sens_hey_mycroft", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsWwSensHeyMycroft}, kPrefDefaultWwSensHeyMycroft, false, 0, kPrefDefaultWwSensHeyMycroftIdx, false, 0, 0, 0},
-    {DevicePrefsField::WW_SENS_ALEXA, "ww_sens_alexa", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsWwSensAlexa}, kPrefDefaultWwSensAlexa, false, 0, kPrefDefaultWwSensAlexaIdx, false, 0, 0, 0},
     {DevicePrefsField::WAKE_SCREEN_ON_ASSIST, "wake_screen_on_assist", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "1", kPrefDefaultWakeScreenOnAssist, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::ALERT_VOLUME, "alert_volume", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "80", false, kPrefDefaultAlertVolume, 0U, true, kPrefMinAlertVolume, kPrefMaxAlertVolume, kPrefStepAlertVolume},
     {DevicePrefsField::VOLUME_STEP_SIZE, "volume_step_size", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "5", false, kPrefDefaultVolumeStepSize, 0U, true, kPrefMinVolumeStepSize, kPrefMaxVolumeStepSize, kPrefStepVolumeStepSize},
@@ -798,10 +778,8 @@ inline constexpr std::array<PrefContractSpec, 91> kPrefContractSpecs = {{
     {DevicePrefsField::CAMERA_HUD_TIMEOUT, "camera_hud_timeout", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsCameraHudTimeout}, kPrefDefaultCameraHudTimeout, false, 1, kPrefDefaultCameraHudTimeoutIdx, false, 0, 0, 0},
     {DevicePrefsField::SHOW_CLOCK_SECONDS, "show_clock_seconds", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "1", kPrefDefaultShowClockSeconds, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::WW_CUTOFF_OKAY_NABU, "ww_cutoff_okay_nabu", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "230", false, kPrefDefaultWwCutoffOkayNabu, 0U, true, kPrefMinWwCutoffOkayNabu, kPrefMaxWwCutoffOkayNabu, kPrefStepWwCutoffOkayNabu},
-    {DevicePrefsField::WW_CUTOFF_HEY_LUNA, "ww_cutoff_hey_luna", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "251", false, kPrefDefaultWwCutoffHeyLuna, 0U, true, kPrefMinWwCutoffHeyLuna, kPrefMaxWwCutoffHeyLuna, kPrefStepWwCutoffHeyLuna},
     {DevicePrefsField::WW_CUTOFF_HEY_JARVIS, "ww_cutoff_hey_jarvis", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "251", false, kPrefDefaultWwCutoffHeyJarvis, 0U, true, kPrefMinWwCutoffHeyJarvis, kPrefMaxWwCutoffHeyJarvis, kPrefStepWwCutoffHeyJarvis},
     {DevicePrefsField::WW_CUTOFF_HEY_MYCROFT, "ww_cutoff_hey_mycroft", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "254", false, kPrefDefaultWwCutoffHeyMycroft, 0U, true, kPrefMinWwCutoffHeyMycroft, kPrefMaxWwCutoffHeyMycroft, kPrefStepWwCutoffHeyMycroft},
-    {DevicePrefsField::WW_CUTOFF_ALEXA, "ww_cutoff_alexa", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "247", false, kPrefDefaultWwCutoffAlexa, 0U, true, kPrefMinWwCutoffAlexa, kPrefMaxWwCutoffAlexa, kPrefStepWwCutoffAlexa},
     {DevicePrefsField::SCREENSAVER_CLOCK_FACE, "screensaver_clock_face", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsScreensaverClockFace}, kPrefDefaultScreensaverClockFace, false, 0, kPrefDefaultScreensaverClockFaceIdx, false, 0, 0, 0},
     {DevicePrefsField::CLOCK_SHOW_WEATHER, "clock_show_weather", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "1", kPrefDefaultClockShowWeather, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::CLOCK_SHOW_ALARM, "clock_show_alarm", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "1", kPrefDefaultClockShowAlarm, 1, 0U, false, 0, 0, 0},

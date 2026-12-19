@@ -890,11 +890,10 @@ bool is_alert_or_tool_busy_for_ww(bool include_dictation) noexcept {
 WakeWordCutoffs resolve_wake_word_cutoffs(bool server_verified) noexcept {
   const auto &prefs = persisted_prefs();
   WakeWordCutoffs out{};
-  // Calibrated to Home Assistant Voice PE (okay_nabu@20241226.3, hey_jarvis@v2, hey_mycroft@v2)
-  // and manifest baselines (hey_luna@v2, alexa@v2). When Home Assistant's Next-generation voice
-  // wake_word_audio server verification is active, relax the verified models to Voice PE's
-  // verified-mode proposer cutoffs (0.50 / 0.40 / 0.30 -> 128 / 102 / 77) while keeping local-only
-  // models (hey_luna, alexa) on their strict local thresholds.
+  // Calibrated to Home Assistant Voice PE (okay_nabu@20241226.3, hey_jarvis@v2, hey_mycroft@v2).
+  // All three shipped models support Home Assistant's Next-generation voice wake_word_audio server
+  // verification: relax to Voice PE's verified-mode proposer cutoffs (0.50 / 0.40 / 0.30 ->
+  // 128 / 102 / 77) when verified, or use strict standalone baselines when disconnected/unverified.
   if (server_verified) {
     out.okay_nabu = map_ww_cutoff(
         pref_ww_sens_cstr(prefs.ww_sens_okay_nabu), 128U, 102U, 77U, prefs.ww_cutoff_okay_nabu);
@@ -910,10 +909,6 @@ WakeWordCutoffs resolve_wake_word_cutoffs(bool server_verified) noexcept {
     out.hey_mycroft = map_ww_cutoff(
         pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft), 253U, 242U, 237U, prefs.ww_cutoff_hey_mycroft);
   }
-  out.hey_luna = map_ww_cutoff(
-      pref_ww_sens_cstr(prefs.ww_sens_hey_luna), 247U, 235U, 212U, prefs.ww_cutoff_hey_luna);
-  out.alexa = map_ww_cutoff(
-      pref_ww_sens_cstr(prefs.ww_sens_alexa), 230U, 217U, 199U, prefs.ww_cutoff_alexa);
   return out;
 }
 

@@ -541,10 +541,8 @@ inline constexpr uint8_t kMaxWakeWordCutoff = 254U;
 
 struct WakeWordCutoffs {
   uint8_t okay_nabu{217U};
-  uint8_t hey_luna{247U};
   uint8_t hey_jarvis{247U};
   uint8_t hey_mycroft{253U};
-  uint8_t alexa{230U};
 };
 
 WakeWordCutoffs resolve_wake_word_cutoffs(bool server_verified = false) noexcept;

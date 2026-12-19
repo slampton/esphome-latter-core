@@ -15,6 +15,13 @@
 #include "esphome/core/defines.h"
 #endif
 
+#if defined(USE_TIME_TIMEZONE) && __has_include("esphome/components/time/posix_tz.h")
+#include "esphome/components/time/posix_tz.h"
+#define LATTER_HAS_ESP_TIMEZONE 1
+#else
+#define LATTER_HAS_ESP_TIMEZONE 0
+#endif
+
 #ifdef USE_ESP32
 #if __has_include("esphome/core/preferences.h")
 #include "esphome/core/preferences.h"
@@ -34,7 +41,7 @@ namespace latter_core {
 // Hibernate Snapshot POD & Cold-Boot Hydration (NVS-backed Frame #1 Seed)
 // ==============================================================================
 static constexpr uint32_t kHibernateSnapshotMagic   = 0x4C485350U;  // "LHSP"
-static constexpr uint16_t kHibernateSnapshotVersion = 1U;
+static constexpr uint16_t kHibernateSnapshotVersion = 2U;
 static constexpr uint32_t kHibernateSnapshotHash    = 0x4C484942U;  // "LHIB"
 static constexpr size_t kHibernateDockSlots         = 10U;
 static constexpr size_t kHibernatePinnedPage1Slots  = 12U;
@@ -54,6 +61,35 @@ struct DockSnapshotSlot {
   char action[20]{};        // Explicit HA service action when kind == 2
 };
 
+struct SnapshotDstRule {
+  int32_t time_seconds = 0;
+  uint16_t day = 0;
+  uint8_t type = 0;
+  uint8_t month = 0;
+  uint8_t week = 0;
+  uint8_t day_of_week = 0;
+
+  constexpr bool operator==(const SnapshotDstRule &o) const noexcept = default;
+};
+
+struct SnapshotParsedTimezone {
+  int32_t std_offset_seconds = 0;
+  int32_t dst_offset_seconds = 0;
+  SnapshotDstRule dst_start{};
+  SnapshotDstRule dst_end{};
+
+  constexpr bool has_dst() const noexcept { return dst_start.type != 0U; }
+  constexpr bool operator==(const SnapshotParsedTimezone &o) const noexcept = default;
+};
+
+static_assert(sizeof(SnapshotDstRule) == 12U, "SnapshotDstRule must match esphome::time::DSTRule size.");
+static_assert(sizeof(SnapshotParsedTimezone) == 32U,
+              "SnapshotParsedTimezone must match esphome::time::ParsedTimezone size.");
+#if LATTER_HAS_ESP_TIMEZONE
+static_assert(sizeof(SnapshotParsedTimezone) == sizeof(esphome::time::ParsedTimezone),
+              "SnapshotParsedTimezone size must stay aligned with esphome::time::ParsedTimezone.");
+#endif
+
 struct HibernateSnapshot {
   uint32_t magic = kHibernateSnapshotMagic;
   uint16_t version = kHibernateSnapshotVersion;
@@ -61,6 +97,7 @@ struct HibernateSnapshot {
   bool dock_configured = false;
   bool has_remote = false;
   bool has_cameras = false;
+  bool has_parsed_tz = false;
   uint16_t dock_count = 0;
   uint16_t pinned_total = 0;
   DockSnapshotSlot dock_slots[kHibernateDockSlots]{};
@@ -68,7 +105,7 @@ struct HibernateSnapshot {
   char pinned_page0_title[28]{};
   char area_name[48]{};
   char area_icon[32]{};
-  char posix_tz[48]{};
+  SnapshotParsedTimezone parsed_tz{};
 };
 
 static_assert(std::is_trivially_copyable_v<HibernateSnapshot>,
@@ -211,10 +248,42 @@ inline HostHibernateSnapshotStore &host_hibernate_snapshot_store() {
 }
 #endif
 
-inline std::string &hydrated_posix_tz() {
-  static std::string tz;
-  return tz;
+struct HydratedTimezoneState {
+  bool has_value = false;
+  bool synced_live = false;
+  SnapshotParsedTimezone tz{};
+};
+
+inline HydratedTimezoneState &hydrated_timezone_state() noexcept {
+  static HydratedTimezoneState st{};
+  return st;
 }
+
+#if LATTER_HAS_ESP_TIMEZONE
+inline SnapshotParsedTimezone snapshot_tz_from_esphome(const esphome::time::ParsedTimezone &src) noexcept {
+  SnapshotParsedTimezone dst{};
+  dst.std_offset_seconds = src.std_offset_seconds;
+  dst.dst_offset_seconds = src.dst_offset_seconds;
+  dst.dst_start = {src.dst_start.time_seconds, src.dst_start.day, static_cast<uint8_t>(src.dst_start.type),
+                   src.dst_start.month, src.dst_start.week, src.dst_start.day_of_week};
+  dst.dst_end = {src.dst_end.time_seconds, src.dst_end.day, static_cast<uint8_t>(src.dst_end.type),
+                 src.dst_end.month, src.dst_end.week, src.dst_end.day_of_week};
+  return dst;
+}
+
+inline esphome::time::ParsedTimezone esphome_tz_from_snapshot(const SnapshotParsedTimezone &src) noexcept {
+  esphome::time::ParsedTimezone dst{};
+  dst.std_offset_seconds = src.std_offset_seconds;
+  dst.dst_offset_seconds = src.dst_offset_seconds;
+  dst.dst_start = {src.dst_start.time_seconds, src.dst_start.day,
+                   static_cast<esphome::time::DSTRuleType>(src.dst_start.type),
+                   src.dst_start.month, src.dst_start.week, src.dst_start.day_of_week};
+  dst.dst_end = {src.dst_end.time_seconds, src.dst_end.day,
+                 static_cast<esphome::time::DSTRuleType>(src.dst_end.type),
+                 src.dst_end.month, src.dst_end.week, src.dst_end.day_of_week};
+  return dst;
+}
+#endif
 
 struct HibernateSnapshotSyncState {
   bool dirty = false;
@@ -244,22 +313,32 @@ inline void schedule_hibernate_snapshot_save(uint32_t now_ms) noexcept {
   sync.dirty_since_ms = now_ms;
 }
 
+inline void note_global_tz_synced(uint32_t now_ms) noexcept {
+  auto &tz_st = hydrated_timezone_state();
+  tz_st.synced_live = true;
+#if LATTER_HAS_ESP_TIMEZONE
+  tz_st.tz = snapshot_tz_from_esphome(esphome::time::get_global_tz());
+  tz_st.has_value = true;
+#endif
+  schedule_hibernate_snapshot_save(now_ms);
+}
+
 #if !LATTER_HAS_ESP_PREFS
 inline void reset_hibernate_snapshot_for_test() {
   host_hibernate_snapshot_store() = HostHibernateSnapshotStore{};
   hibernate_snapshot_sync_state() = HibernateSnapshotSyncState{};
-  hydrated_posix_tz().clear();
+  hydrated_timezone_state() = HydratedTimezoneState{};
 }
 #endif
 
 #if LATTER_HAS_ESP_PREFS
 inline void reset_hibernate_snapshot_for_test() {
   hibernate_snapshot_sync_state() = HibernateSnapshotSyncState{};
-  hydrated_posix_tz().clear();
+  hydrated_timezone_state() = HydratedTimezoneState{};
 }
 #endif
 
-inline bool save_hibernate_snapshot(const char *tz_override = nullptr, bool *out_written = nullptr) {
+inline bool save_hibernate_snapshot(const SnapshotParsedTimezone *tz_override = nullptr, bool *out_written = nullptr) {
   if (out_written != nullptr) *out_written = false;
   auto snap_ptr = std::make_unique<HibernateSnapshot>();
   HibernateSnapshot &snap = *snap_ptr;
@@ -311,19 +390,27 @@ inline bool save_hibernate_snapshot(const char *tz_override = nullptr, bool *out
 
   copy_bounded_cstr(snap.area_name, ac.area_name);
   copy_bounded_cstr(snap.area_icon, ac.area_icon);
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable : 4996)
+  const auto &tz_st = hydrated_timezone_state();
+  if (tz_override != nullptr) {
+    snap.parsed_tz = *tz_override;
+    snap.has_parsed_tz = true;
+  } else {
+#if LATTER_HAS_ESP_TIMEZONE
+    const auto live_tz = snapshot_tz_from_esphome(esphome::time::get_global_tz());
+    if (tz_st.synced_live || live_tz.std_offset_seconds != 0 || live_tz.dst_offset_seconds != 0 ||
+        live_tz.has_dst()) {
+      snap.parsed_tz = live_tz;
+      snap.has_parsed_tz = true;
+    } else if (tz_st.has_value) {
+      snap.parsed_tz = tz_st.tz;
+      snap.has_parsed_tz = true;
+    }
+#else
+    if (tz_st.has_value) {
+      snap.parsed_tz = tz_st.tz;
+      snap.has_parsed_tz = true;
+    }
 #endif
-  const char *tz_env = (tz_override != nullptr) ? tz_override : std::getenv("TZ");
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
-  if ((tz_env == nullptr || tz_env[0] == '\0') && !hydrated_posix_tz().empty()) {
-    tz_env = hydrated_posix_tz().c_str();
-  }
-  if (tz_env != nullptr && tz_env[0] != '\0') {
-    copy_bounded_cstr(snap.posix_tz, tz_env);
   }
 
   auto &sync = hibernate_snapshot_sync_state();
@@ -384,7 +471,6 @@ inline bool load_hibernate_snapshot_if_cold() {
   snap.pinned_page0_title[sizeof(snap.pinned_page0_title) - 1] = '\0';
   snap.area_name[sizeof(snap.area_name) - 1] = '\0';
   snap.area_icon[sizeof(snap.area_icon) - 1] = '\0';
-  snap.posix_tz[sizeof(snap.posix_tz) - 1] = '\0';
   {
     auto &sync = hibernate_snapshot_sync_state();
     sync.has_saved_hash = true;
@@ -392,11 +478,12 @@ inline bool load_hibernate_snapshot_if_cold() {
     sync.dirty = false;
   }
 
-  if (snap.posix_tz[0] != '\0') {
-    hydrated_posix_tz() = snap.posix_tz;
-#if defined(ESP_PLATFORM) && !defined(LATTER_HOST_TEST)
-    setenv("TZ", snap.posix_tz, 1);
-    tzset();
+  if (snap.has_parsed_tz) {
+    auto &tz_st = hydrated_timezone_state();
+    tz_st.tz = snap.parsed_tz;
+    tz_st.has_value = true;
+#if LATTER_HAS_ESP_TIMEZONE && defined(ESP_PLATFORM) && !defined(LATTER_HOST_TEST)
+    esphome::time::set_global_tz(esphome_tz_from_snapshot(snap.parsed_tz));
 #endif
   }
 

@@ -683,6 +683,13 @@ async def to_code(config: dict[str, Any]) -> None:
         if CONF_PIN in config[CONF_BACKLIGHT]:
             esp32.include_builtin_idf_component("esp_driver_ledc")
 
+        # video_client_esp.cpp uses esp_http_client directly; request it explicitly so
+        # latter_core stays self-contained under ESPHome 2026.12's default IDF exclusions.
+        if config[CONF_CAPABILITIES][CONF_VIDEO_STREAM] and hasattr(
+            esp32, "request_http_client"
+        ):
+            esp32.request_http_client()
+
         # Flash-write counters for System: Link Report (pm_telemetry_stall.cpp).
         if config[CONF_DIAGNOSTICS][CONF_NVS_GUARD]:
             cg.add_build_flag("-Wl,--wrap=nvs_set_blob")
