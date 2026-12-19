@@ -697,7 +697,6 @@ def render_device(facts: dict[str, Any], repo: str = DEFAULT_LATTER_REPO) -> str
         else f"https://github.com/{repo}"
     )
     fw_pkg = "../modules/latter_display_firmware.yaml"
-    extra_pkgs: list[str] = []
     return "\n".join(
         [
             BANNER,
@@ -759,7 +758,6 @@ def render_device(facts: dict[str, Any], repo: str = DEFAULT_LATTER_REPO) -> str
             "packages:",
             f"  hal: !include ../boards/{bid}.yaml",
             f"  latter_firmware: !include {fw_pkg}",
-            *extra_pkgs,
             "",
         ]
     )

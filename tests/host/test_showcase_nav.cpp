@@ -648,7 +648,7 @@ void test_showcase_touch_rules_and_reel() {
   (void)eng.tick_showcase(23100U);
   LATTER_CHECK(rs.showcase.reel_step_idx == 1U && rs.nav.gui_page == PageId::WEATHER && rs.nav.sky_weather_subpage == 1);
 
-  // Step 1 -> 2 (Clock Modern Analog)
+  // Step 1 -> 2 (Clock Chronograph)
   (void)eng.tick_showcase(26100U);
   LATTER_CHECK(rs.showcase.reel_step_idx == 2U && rs.nav.gui_page == PageId::CLOCK);
 

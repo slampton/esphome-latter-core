@@ -162,13 +162,6 @@ inline constexpr PrefMask pref_key_bit(PrefKey k) noexcept {
                      : PrefMask{0ULL, 1ULL << (idx - 64U)};
 }
 
-inline constexpr PrefMask pref_mask_all(uint8_t count) noexcept {
-  if (count == 0U) return {0ULL, 0ULL};
-  if (count < 64U) return {(1ULL << count) - 1ULL, 0ULL};
-  if (count == 64U) return {~0ULL, 0ULL};
-  return {~0ULL, (count < 128U) ? ((1ULL << (count - 64U)) - 1ULL) : ~0ULL};
-}
-
 // Side-effect bitmask returned when device_prefs or local preferences mutate.
 static constexpr uint32_t kPrefEffectNone              = 0U;
 static constexpr uint32_t kPrefEffectWakeWordSync      = 1U << 0;
@@ -440,29 +433,14 @@ struct PersistedDevicePrefs {
   constexpr WakeWordMode wake_word_mode_enum() const noexcept {
     return static_cast<WakeWordMode>((wake_word_mode < kPrefOptsWakeWordMode.size()) ? wake_word_mode : kPrefDefaultWakeWordModeIdx);
   }
-  constexpr TapWakeMode tap_to_wake_enum() const noexcept {
-    return static_cast<TapWakeMode>((tap_to_wake < kPrefOptsTapToWake.size()) ? tap_to_wake : kPrefDefaultTapToWakeIdx);
-  }
-  constexpr WakePolicyMode pickup_to_wake_enum() const noexcept {
-    return static_cast<WakePolicyMode>((pickup_to_wake < kPrefOptsPickupToWake.size()) ? pickup_to_wake : kPrefDefaultPickupToWakeIdx);
-  }
-  constexpr ScreensaverMode screensaver_mode_enum() const noexcept {
-    return static_cast<ScreensaverMode>((screensaver_mode < kPrefOptsScreensaverMode.size()) ? screensaver_mode : kPrefDefaultScreensaverModeIdx);
-  }
   constexpr ScreensaverStyle screensaver_style_enum() const noexcept {
     return static_cast<ScreensaverStyle>((screensaver_style < kPrefOptsScreensaverStyle.size()) ? screensaver_style : kPrefDefaultScreensaverStyleIdx);
   }
   constexpr AutoBrightnessMode auto_brightness_enum() const noexcept {
     return static_cast<AutoBrightnessMode>((auto_brightness_mode < kPrefOptsAutoBrightnessMode.size()) ? auto_brightness_mode : kPrefDefaultAutoBrightnessModeIdx);
   }
-  constexpr AccentColorPref accent_color_enum() const noexcept {
-    return static_cast<AccentColorPref>((accent_color < kPrefOptsAccentColor.size()) ? accent_color : kPrefDefaultAccentColorIdx);
-  }
   constexpr VaVisualStyle va_style() const noexcept {
     return static_cast<VaVisualStyle>((va_visual_profile < kPrefOptsVaVisualProfile.size()) ? va_visual_profile : kPrefDefaultVaVisualProfileIdx);
-  }
-  constexpr ClockFaceStyle clock_face_style() const noexcept {
-    return static_cast<ClockFaceStyle>((clock_face < kPrefOptsClockFace.size()) ? clock_face : kPrefDefaultClockFaceIdx);
   }
   constexpr uint32_t battery_screen_timeout_ms() const noexcept {
     constexpr uint32_t kMs[6] = {10000U, 15000U, 30000U, 60000U, 120000U, 0U};
@@ -477,16 +455,6 @@ struct PersistedDevicePrefs {
     return kMs[(docked_idle_timeout < kPrefOptsDockedIdleTimeout.size())
                    ? docked_idle_timeout
                    : kPrefDefaultDockedIdleTimeoutIdx];
-  }
-  constexpr uint32_t screen_timeout_ms(bool docked_or_stationary) const noexcept {
-    return docked_or_stationary ? docked_idle_timeout_ms() : battery_screen_timeout_ms();
-  }
-  constexpr uint32_t hibernate_delay_s() const noexcept {
-    constexpr uint32_t kSec[5] = {300U, 600U, 900U, 1800U, 0U};
-    static_assert(kPrefOptsBatteryHibernateTimeout.size() == 5U);
-    return kSec[(battery_hibernate_timeout < kPrefOptsBatteryHibernateTimeout.size())
-                    ? battery_hibernate_timeout
-                    : kPrefDefaultBatteryHibernateTimeoutIdx];
   }
   constexpr uint8_t manual_brightness_pct() const noexcept {
     return (manual_brightness >= static_cast<uint8_t>(kPrefMinManualBrightness) &&

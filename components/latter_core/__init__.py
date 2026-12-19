@@ -84,7 +84,7 @@ CONF_WEARABLE = "wearable"
 CONF_VIDEO_STREAM = "video_stream"
 CONF_HW_JPEG = "hw_jpeg"
 
-# Driver keys (consumed by Wave 3 modular HAL driver guards)
+# Optional peripheral driver-identity keys
 CONF_PMU_AXP2101 = "pmu_axp2101"
 CONF_RTC_PCF85063 = "rtc_pcf85063"
 CONF_IMU_QMI8658 = "imu_qmi8658"
@@ -275,9 +275,6 @@ def compute_auto_font_sizes(
 def _sync_audio_dac_volume_bounds(
     config: dict[str, Any], full_cfg: dict[str, Any]
 ) -> None:
-    caps = config.get(CONF_CAPABILITIES) or {}
-    if not caps.get(CONF_AUDIO, True):
-        return
     audio = config.get(CONF_AUDIO) or {}
     dac_min = float(audio.get(CONF_DAC_VOL_MIN, 0.48))
     dac_max = float(audio.get(CONF_DAC_VOL_MAX, 0.75))

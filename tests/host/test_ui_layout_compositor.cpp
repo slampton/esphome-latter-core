@@ -411,7 +411,7 @@ void test_frame_cadence_and_typed_prefs() {
   auto act250 = fc.evaluate_250ms(in250);
   LATTER_CHECK(act250.ensure_anim_poller && act250.schedule_disp_now && act250.fetch_wallpaper);
 
-  // Wave 4 Item 2: non-rotating deck (home_rotate_due_ms == 0) never fires spurious 8 s redraw,
+  // Non-rotating deck (home_rotate_due_ms == 0) never fires spurious 8 s redraw,
   // while rotating deck with active Home card band schedules banded update rather than full screen.
   {
     FrameCadenceController fc_rot{};
@@ -990,7 +990,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     LATTER_CHECK(act_fog.schedule_anim_band && act_fog.band_y0 == 0 && act_fog.band_y1 == calm_y1);
   }
 
-  // Wave 4 Items 1 & 3: Sky cache 2-slot P4 budget + Home Main running timer/stopwatch dirty band
+  // Sky cache 2-slot P4 budget + Home Main running timer/stopwatch dirty band
   static_assert(compute_sky_cache_slot_budget(720, 720, 32) == 2);
   static_assert(compute_sky_cache_slot_budget(1024, 600, 32) == 2);
   static_assert(compute_sky_cache_slot_budget(1280, 800, 32) == 1);
@@ -2541,7 +2541,7 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   UiFrameContext ctx{};
   ctx.now_ms = 10000U;
 
-  // 1. P1-FW11: On RemoteSubpage::DPAD (!dictation_active), feedback & pressed_wid stay banded
+  // 1. On RemoteSubpage::DPAD (!dictation_active), feedback & pressed_wid stay banded
   //    (stable idle_state_sig; compute_live_sec_active marks feedback band on 1800ms expiry),
   //    while non-DPAD subpages (DEVICES) still mutate idle_state_sig.
   rs.nav.remote_subpage = RemoteSubpage::DPAD;

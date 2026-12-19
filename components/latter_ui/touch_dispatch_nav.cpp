@@ -237,7 +237,7 @@ void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs
                           mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
     }
     const auto &ms = media_state();
-    if (rt.select_opt(UiSelectId::MUSIC_FULLSCREEN_ART_MODE) != "None" &&
+    if (rt.select_opt(PrefKey::ALBUM_ART_STYLE) != "None" &&
         (!ms.is_local || rt.album_art_w == 0) && ms.art_url != rs.music.loaded_art_url) {
       rt.cmd(UiHostCmd::FETCH_REMOTE_ART_DEBOUNCED);
     }
@@ -837,7 +837,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       if (next_pct >= 10) {
         rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(next_pct);
       }
-      rt.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
+      rt.set_speaker_vol_pct(next_pct);
       int qy0 = 0, qy1 = SCREEN_H - 1;
       quick_actions_row_dirty_band(0, qy0, qy1);
       rt.schedule_band_disp(qy0, qy1);
@@ -854,8 +854,8 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
           bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
         rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
       } else {
-        const UiNumberId nid = TouchGestureEngine::brightness_number_id_for_kind_(bri.kind);
-        rt.set_num_val(nid, static_cast<float>(next_pct));
+        const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
+        rt.set_num_val(pk, static_cast<float>(next_pct));
       }
       rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
       if (entering_override) {
@@ -883,13 +883,13 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
 
   if (wid == WidgetId::QUICK_VOL_MUTE_BTN &&
       touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    const int cur_vol = std::clamp(static_cast<int>(std::lround(rt.num_val(UiNumberId::SPEAKER_VOLUME))), 0, 100);
+    const int cur_vol = rt.speaker_vol_pct();
     if (cur_vol > 0) {
       rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(std::clamp(cur_vol, 10, 100));
-      rt.set_num_val(UiNumberId::SPEAKER_VOLUME, 0.0f);
+      rt.set_speaker_vol_pct(0);
     } else {
       const int restore_pct = std::clamp<int>(rs.nav.pre_mute_volume_pct, 10, 100);
-      rt.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(restore_pct));
+      rt.set_speaker_vol_pct(restore_pct);
     }
     int qy0 = 0, qy1 = SCREEN_H - 1;
     quick_actions_row_dirty_band(0, qy0, qy1);
@@ -901,7 +901,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
     if (new_pct >= 10) {
       rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(new_pct);
     }
-    rt.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(new_pct));
+    rt.set_speaker_vol_pct(new_pct);
     int qy0 = 0, qy1 = SCREEN_H - 1;
     quick_actions_row_dirty_band(0, qy0, qy1);
     rt.schedule_band_disp(qy0, qy1);
@@ -917,9 +917,9 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       rs.nav.ambient_bri_override_pct = static_cast<int8_t>(
           step_brightness_tap_10pct(static_cast<int>(bri.pct)));
     } else {
-      const UiNumberId nid = TouchGestureEngine::brightness_number_id_for_kind_(bri.kind);
-      const int cur_pct = static_cast<int>(std::lround(rt.num_val(nid)));
-      rt.set_num_val(nid, static_cast<float>(step_brightness_tap_10pct(cur_pct)));
+      const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
+      const int cur_pct = static_cast<int>(std::lround(rt.num_val(pk)));
+      rt.set_num_val(pk, static_cast<float>(step_brightness_tap_10pct(cur_pct)));
     }
     rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
     if (entering_override) {
@@ -932,11 +932,11 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
   } else if (wid == WidgetId::QUICK_BEDTIME_TOGGLE &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rs.nav.ambient_bri_override_pct = -1;
-    rt.sw_toggle(UiSwitchId::BEDTIME_MODE);
+    rt.sw_toggle(PrefKey::BEDTIME_ACTIVE);
     rt.schedule_disp();
   } else if (wid == WidgetId::QUICK_DND_TOGGLE &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    rt.sw_toggle(UiSwitchId::DO_NOT_DISTURB);
+    rt.sw_toggle(PrefKey::DO_NOT_DISTURB);
     rt.schedule_disp();
   } else if (wid == WidgetId::QUICK_HIBERNATE_BTN &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {

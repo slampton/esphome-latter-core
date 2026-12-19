@@ -26,7 +26,7 @@ from esphome.components.esp32 import (
     request_bluetooth,
     request_software_coexistence,
 )
-from esphome.components.esp32.const import VARIANT_ESP32P4, VARIANT_ESP32S2
+from esphome.components.esp32.const import VARIANT_ESP32P4
 from esphome.const import CONF_ID, CONF_TX_POWER, CONF_UUID
 from esphome.core import CORE, TimePeriod
 from esphome.types import ConfigType
@@ -99,8 +99,6 @@ def _is_hosted(cfg: Mapping[str, Any] | None = None) -> bool:
 def _final_validate(config: ConfigType) -> ConfigType:
     full_cfg = fv.full_config.get()
     variant = get_esp32_variant()
-    if variant == VARIANT_ESP32S2 and not _is_hosted(full_cfg):
-        raise cv.Invalid("latter_beacon needs Bluetooth; the ESP32-S2 has none")
     if variant == VARIANT_ESP32P4 and not _is_hosted(full_cfg):
         raise cv.Invalid(
             "On the ESP32-P4, latter_beacon needs esp32_hosted "

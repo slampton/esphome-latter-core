@@ -2611,13 +2611,13 @@ void test_music_assistant_audit_behaviors() {
   rs.nav.gui_page = PageId::MUSIC;
   rs.nav.display_power_state = 0;
 
-  // 1. B-4: TRACK_INFO escapes literal '|' delimiters in drilldown_album_id
+  // 1. TRACK_INFO escapes literal '|' delimiters in drilldown_album_id
   enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_INFO, 100U);
   LATTER_CHECK(rs.music.drilldown_album_id ==
                proto_escape_subfield(ms.title) + "|" + proto_escape_subfield(ms.artist) + "|" +
                    proto_escape_subfield(ms.album));
 
-  // 2. B-5: album_art_style == "None" skips remote art fetch even when auto-opening into MusicView::LYRICS
+  // 2. album_art_style == "None" skips remote art fetch even when auto-opening into MusicView::LYRICS
   ms.art_url = "https://ha.local/api/latter/art/1";
   ms.is_local = false;
   ms.playing = true;
@@ -2677,7 +2677,7 @@ void test_music_assistant_audit_behaviors() {
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ACTION_PLAY_SHUFFLED) == nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ACTION_REPLACE_QUEUE) != nullptr);
 
-  // 5. B-6: SPEAKER_ACTIONS respects target_speaker_grouped/can_group and peer unjoin keeps active speaker
+  // 5. SPEAKER_ACTIONS respects target_speaker_grouped/can_group and peer unjoin keeps active speaker
   rs.music.takeover = MusicTakeover::NONE;
   rs.music.view = MusicView::SPEAKERS;
   rs.music.drilldown = MusicDrilldown::SPEAKER_ACTIONS;
@@ -3159,11 +3159,11 @@ void test_app_architecture_unification_d101() {
   eng.runtime().exec_cmd = nullptr;
 }
 
-void test_wave5_security_touch_and_compositor() {
+void test_security_touch_and_compositor() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  // 1. P0-FW1: standby reset & remote policy lock exit Settings, while SYSTEM_INFO remains allowed
+  // 1. Standby reset & remote policy lock exit Settings, while SYSTEM_INFO remains allowed
   {
     reset_runtime_state();
     reset_all_proto_rev_guards();
@@ -3192,7 +3192,7 @@ void test_wave5_security_touch_and_compositor() {
     LATTER_CHECK(rs.nav.ui_dirty_full);
   }
 
-  // 2. P1-FW1: compute_touch_context encodes takeover bits distinctly
+  // 2. compute_touch_context encodes takeover bits distinctly
   {
     reset_runtime_state();
     auto &rs = runtime_state();
@@ -3209,7 +3209,7 @@ void test_wave5_security_touch_and_compositor() {
     ui::pin_pad_scrub();
   }
 
-  // 3. P1-FW3: Offline settings PIN verify keeps pad open & late settings_unlock:ok is ignored
+  // 3. Offline settings PIN verify keeps pad open & late settings_unlock:ok is ignored
   {
     reset_runtime_state();
     auto &rs = runtime_state();
@@ -3233,7 +3233,7 @@ void test_wave5_security_touch_and_compositor() {
     LATTER_CHECK(!rs.nav.settings_pin_unlocked && rs.nav.gui_page == PageId::HOME);
   }
 
-  // 4. P1-FW10: Remote Back tap cancels active remote dictation
+  // 4. Remote Back tap cancels active remote dictation
   {
     reset_runtime_state();
     auto &rs = runtime_state();
@@ -3258,7 +3258,7 @@ void test_wave5_security_touch_and_compositor() {
     eng.runtime().exec_cmd = nullptr;
   }
 
-  // 5. P1-FW11: Remote DPAD keeps idle_state_sig stable, ALARMS snooze ticks & guards >86400s,
+  // 5. Remote DPAD keeps idle_state_sig stable, ALARMS snooze ticks & guards >86400s,
   //    kQuickActionsBriRowIdx == 1, touch prioritizes PIN pad over alert
   {
     static_assert(kQuickActionsBriRowIdx == 1);
@@ -3665,7 +3665,7 @@ void run_touch_engine_tests() {
   test_music_assistant_audit_behaviors();
   test_cameras_overhaul_d097();
   test_app_architecture_unification_d101();
-  test_wave5_security_touch_and_compositor();
+  test_security_touch_and_compositor();
   test_d122_home_swipe_reliability();
   test_d123_cameras_swipe_and_video_holdoff();
 }

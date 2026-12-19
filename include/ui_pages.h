@@ -193,15 +193,13 @@ inline constexpr ui::ColorWheelGeom area_light_insp_wheel_geom(uint16_t raw_caps
   return ui::area_color_wheel_geom(show_seg, true);
 }
 
-inline constexpr int home_hub_broadcast_per_page(bool has_mic, bool has_mode_bar) noexcept {
+inline constexpr int home_hub_broadcast_per_page(bool has_mode_bar) noexcept {
   const auto ly = layout();
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
   const int speak_h = action_pill_std_h(kUiScaleMilli);
   const int speak_hit_h = std::max(speak_h, UiLayout::mm_to_px(7.0f));
   const int speak_cy = cb.bot - speak_h / 2 - std::max(2, dp_px(4));
-  const int rows_bot = has_mic
-                           ? (speak_cy - speak_hit_h / 2 - std::max(4, dp_px(6)))
-                           : cb.bot;
+  const int rows_bot = speak_cy - speak_hit_h / 2 - std::max(4, dp_px(6));
   const int avail = std::max(40, rows_bot - cb.top);
   const int row_h = std::max(34, std::min(ly.min_row_hit_px(), ly.slot5_h));
   const int min_gap = std::max(4, dp_px(6));

@@ -184,11 +184,6 @@ struct PmWakeGraceWindow {
   constexpr bool active(uint32_t now_ms) const {
     return until_ms != 0U && static_cast<int32_t>(until_ms - now_ms) > 0;
   }
-
-  constexpr uint32_t remaining_ms(uint32_t now_ms) const {
-    if (!active(now_ms)) return 0U;
-    return until_ms - now_ms;
-  }
 };
 
 struct PmCrumbSleep {

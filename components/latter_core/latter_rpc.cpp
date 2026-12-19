@@ -281,14 +281,6 @@ PinSessionState &pin_session_state() noexcept {
 
 }  // namespace detail
 
-void hmac_sha256(
-    const uint8_t *key, size_t key_len,
-    const uint8_t *msg, size_t msg_len,
-    uint8_t out[32]) noexcept {
-  const std::string_view sv(reinterpret_cast<const char *>(msg), msg_len);
-  detail::hmac_sha256_parts(key, key_len, {sv}, out);
-}
-
 void clear_pin_session_key() noexcept {
   auto &st = detail::pin_session_state();
   secure_zero_bytes(st.key_id, sizeof(st.key_id));

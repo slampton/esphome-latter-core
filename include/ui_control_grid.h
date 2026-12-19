@@ -78,8 +78,6 @@ struct ControlTileItem {
   UiColor accent_c{UiColor::WHITE};
   UiColor title_c{UiColor::WHITE};
   UiColor subtitle_c{UiColor::WHITE};
-  UiColor glyph_c{UiColor::WHITE};
-  bool use_custom_glyph_c{false};
   const char *mdi_icon{nullptr};
   const char *mdi_fallback{nullptr};
   TileDrawIconFn draw_icon_fn{nullptr};

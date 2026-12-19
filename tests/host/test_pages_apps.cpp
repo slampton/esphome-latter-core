@@ -540,7 +540,7 @@ void test_compiled_compositor_and_frame_ctx() {
   LATTER_CHECK(!sched.anim_full);
 }
 
-void test_wave3_9geom_hittable_and_gestures_d112_d116() {
+void test_9geom_hittable_and_gestures_d112_d116() {
   using namespace latter_ui;
   using namespace latter_core;
 
@@ -552,7 +552,7 @@ void test_wave3_9geom_hittable_and_gestures_d112_d116() {
   touch_engine().runtime() = UiTouchRuntime{};
   TouchGestureEngine &eng = touch_engine();
 
-  auto check_render = [&](const char *tag) {
+  auto check_render = [&](const char * /*tag*/) {
     frame_hits().clear();
     populate_frame_context_state(fix.ctx);
     FrameRenderPlan plan{};
@@ -560,12 +560,6 @@ void test_wave3_9geom_hittable_and_gestures_d112_d116() {
     LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
     fix.fill();
     render_composed_frame(fix.surf, fix.ctx, plan);
-    if (frame_hits().dropped_count != 0U || frame_hits().count == 0U ||
-        frame_hits().count > FrameHitTable::kMaxRegions) {
-      std::fprintf(stderr, "[WAVE3 DIAG] tag=%s count=%u dropped=%u\n",
-                   tag, static_cast<unsigned>(frame_hits().count),
-                   static_cast<unsigned>(frame_hits().dropped_count));
-    }
     LATTER_CHECK(frame_hits().dropped_count == 0U);
     LATTER_CHECK(frame_hits().count <= FrameHitTable::kMaxRegions);
     LATTER_CHECK(frame_hits().count > 0U);
@@ -711,7 +705,7 @@ void run_pages_apps_tests() {
   test_calendar_app_d058();
   test_cameras_app_and_live_video_d066();
   test_compiled_compositor_and_frame_ctx();
-  test_wave3_9geom_hittable_and_gestures_d112_d116();
+  test_9geom_hittable_and_gestures_d112_d116();
 }
 
 }  // namespace latter_test

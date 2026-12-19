@@ -130,7 +130,7 @@ void TouchGestureEngine::do_remote_step_volume_(int dir, int act_slot, const UiT
   bool unmuted = false;
   if ((caps & kRemVolSet) != 0U && remote_target_vol_pct() >= 0) {
     const int step_sz = std::clamp(
-        static_cast<int>(std::round(rt.num_val(UiNumberId::VOLUME_STEP_SIZE))), 1, 10);
+        static_cast<int>(std::round(rt.num_val(PrefKey::VOLUME_STEP_SIZE))), 1, 10);
     const int next_pct = std::clamp(remote_target_vol_pct() + dir * step_sz, 0, 100);
     set_remote_local_volume(next_pct, now_ms);
     if (was_muted && dir > 0 && next_pct > 0) {
@@ -582,38 +582,38 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         switch (row_id) {
           case SysPowerRowId::PICKUP_WAKE:
 #if LATTER_HAS_IMU
-            rt_.set_select_opt(UiSelectId::PICKUP_WAKE_MODE,
-                               cycle_option(rt_.select_opt(UiSelectId::PICKUP_WAKE_MODE),
+            rt_.set_select_opt(PrefKey::PICKUP_TO_WAKE,
+                               cycle_option(rt_.select_opt(PrefKey::PICKUP_TO_WAKE),
                                             {"Always On", "Docked Only", "Disabled"}));
 #endif
             break;
           case SysPowerRowId::TAP_WAKE:
-            rt_.set_select_opt(UiSelectId::TAP_WAKE_MODE,
-                               cycle_option(rt_.select_opt(UiSelectId::TAP_WAKE_MODE),
+            rt_.set_select_opt(PrefKey::TAP_TO_WAKE,
+                               cycle_option(rt_.select_opt(PrefKey::TAP_TO_WAKE),
                                             {"Single Tap", "Double Tap", "Docked Only", "Disabled"}));
             break;
           case SysPowerRowId::BATTERY_TIMEOUT:
 #if LATTER_HAS_BATTERY
-            rt_.set_select_opt(UiSelectId::DISPLAY_OFF_TIMEOUT,
-                               cycle_option(rt_.select_opt(UiSelectId::DISPLAY_OFF_TIMEOUT),
+            rt_.set_select_opt(PrefKey::BATTERY_SCREEN_TIMEOUT,
+                               cycle_option(rt_.select_opt(PrefKey::BATTERY_SCREEN_TIMEOUT),
                                             {"10s", "15s", "30s", "1 min", "2 min", "Never"}));
 #endif
             break;
           case SysPowerRowId::DOCKED_TIMEOUT:
-            rt_.set_select_opt(UiSelectId::SCREENSAVER_DOCKED_TIMEOUT,
-                               cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_DOCKED_TIMEOUT),
+            rt_.set_select_opt(PrefKey::DOCKED_IDLE_TIMEOUT,
+                               cycle_option(rt_.select_opt(PrefKey::DOCKED_IDLE_TIMEOUT),
                                             {"10s", "15s", "30s", "1 min", "2 min", "5 min", "Never"}));
             break;
           case SysPowerRowId::HIBERNATE:
 #if LATTER_HAS_BATTERY
-            rt_.set_select_opt(UiSelectId::HIBERNATE_TIMEOUT_MODE,
-                               cycle_option(rt_.select_opt(UiSelectId::HIBERNATE_TIMEOUT_MODE),
+            rt_.set_select_opt(PrefKey::BATTERY_HIBERNATE_TIMEOUT,
+                               cycle_option(rt_.select_opt(PrefKey::BATTERY_HIBERNATE_TIMEOUT),
                                             {"5 min", "10 min", "15 min", "30 min", "Disabled"}));
 #endif
             break;
           case SysPowerRowId::BEDTIME_SCREEN:
-            rt_.set_select_opt(UiSelectId::BEDTIME_DISPLAY,
-                               cycle_option(rt_.select_opt(UiSelectId::BEDTIME_DISPLAY),
+            rt_.set_select_opt(PrefKey::BEDTIME_DISPLAY,
+                               cycle_option(rt_.select_opt(PrefKey::BEDTIME_DISPLAY),
                                             {"Screen Off", "Ambient Clock"}));
             break;
         }
@@ -633,9 +633,9 @@ bool TouchGestureEngine::handle_tap_system_tools_(
             rs.nav.ambient_bri_override_pct = static_cast<int8_t>(
                 step_brightness_tap_10pct(static_cast<int>(bri.pct)));
           } else {
-            const UiNumberId nid = TouchGestureEngine::brightness_number_id_for_kind_(bri.kind);
-            const int cur_pct = static_cast<int>(std::lround(rt_.num_val(nid)));
-            rt_.set_num_val(nid, static_cast<float>(step_brightness_tap_10pct(cur_pct)));
+            const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
+            const int cur_pct = static_cast<int>(std::lround(rt_.num_val(pk)));
+            rt_.set_num_val(pk, static_cast<float>(step_brightness_tap_10pct(cur_pct)));
           }
           rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
           rt_.schedule_disp();
@@ -644,10 +644,10 @@ bool TouchGestureEngine::handle_tap_system_tools_(
           switch (row_id) {
             case SysDisplayRowId::AUTO_BRIGHT: {
               const std::string next_m = cycle_option(
-                  rt_.select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE),
+                  rt_.select_opt(PrefKey::AUTO_BRIGHTNESS_MODE),
                   {"Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"});
               rs.nav.ambient_bri_override_pct = -1;
-              rt_.set_select_opt(UiSelectId::AUTO_BRIGHTNESS_MODE, next_m, true);
+              rt_.set_select_opt(PrefKey::AUTO_BRIGHTNESS_MODE, next_m);
               rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
               break;
             }
@@ -655,9 +655,9 @@ bool TouchGestureEngine::handle_tap_system_tools_(
               break;
             case SysDisplayRowId::COLOR: {
               const std::string next_pal = cycle_option(
-                  rt_.select_opt(UiSelectId::ACCENT_COLOR),
+                  rt_.select_opt(PrefKey::ACCENT_COLOR),
                   {"Steel Blue", "Pink", "Blue", "Green", "Custom"});
-              rt_.set_select_opt(UiSelectId::ACCENT_COLOR, next_pal);
+              rt_.set_select_opt(PrefKey::ACCENT_COLOR, next_pal);
               if (next_pal == "Custom") {
                 rs.nav.system_menu_mode = SystemMenuMode::COLOR_WHEEL;
                 mark_dirty_full();
@@ -666,15 +666,15 @@ bool TouchGestureEngine::handle_tap_system_tools_(
             }
             case SysDisplayRowId::GLASS_STYLE: {
               const std::string next_gs = cycle_option(
-                  rt_.select_opt(UiSelectId::GLASS_STYLE),
+                  rt_.select_opt(PrefKey::GLASS_STYLE),
                   {"Auto", "Clear", "Dark"});
-              rt_.set_select_opt(UiSelectId::GLASS_STYLE, next_gs);
+              rt_.set_select_opt(PrefKey::GLASS_STYLE, next_gs);
               mark_dirty_full();
               break;
             }
             case SysDisplayRowId::SAVER_MODE: {
-              rt_.set_select_opt(UiSelectId::SCREENSAVER_MODE,
-                                 cycle_option(rt_.select_opt(UiSelectId::SCREENSAVER_MODE),
+              rt_.set_select_opt(PrefKey::SCREENSAVER_MODE,
+                                 cycle_option(rt_.select_opt(PrefKey::SCREENSAVER_MODE),
                                               {"Docked Only", "Always", "Never"}));
               SysDisplayRowId d_rows[6]{};
               const int new_rows = collect_system_display_rows(persisted_prefs(), d_rows);
@@ -684,14 +684,14 @@ bool TouchGestureEngine::handle_tap_system_tools_(
               break;
             }
             case SysDisplayRowId::SAVER_STYLE:
-              if (rt_.select_opt(UiSelectId::SCREENSAVER_MODE) != "Never") {
+              if (rt_.select_opt(PrefKey::SCREENSAVER_MODE) != "Never") {
                 const int cur_i = find_pref_option_index(
                     std::span<const std::string_view>{kPrefOptsScreensaverStyle},
-                    rt_.select_opt(UiSelectId::SCREENSAVER_STYLE));
+                    rt_.select_opt(PrefKey::SCREENSAVER_STYLE));
                 const size_t nxt_i = (cur_i >= 0)
                                          ? ((static_cast<size_t>(cur_i) + 1U) % kPrefOptsScreensaverStyle.size())
                                          : 0U;
-                rt_.set_select_opt(UiSelectId::SCREENSAVER_STYLE,
+                rt_.set_select_opt(PrefKey::SCREENSAVER_STYLE,
                                    std::string(kPrefOptsScreensaverStyle[nxt_i]));
               }
               break;
@@ -704,31 +704,31 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         const auto row_id = static_cast<SysInterfaceRowId>(hit->param);
         switch (row_id) {
           case SysInterfaceRowId::FORMAT:
-            rt_.set_select_opt(UiSelectId::TIME_FORMAT,
+            rt_.set_select_opt(PrefKey::TIME_FORMAT,
                                prefs.is_24h_format ? "12-Hour (AM/PM)" : "24-Hour");
             break;
           case SysInterfaceRowId::CLOCK_FACE: {
             const int cur_i = find_pref_option_index(
                 std::span<const std::string_view>{kPrefOptsClockFace},
-                rt_.select_opt(UiSelectId::CLOCK_FACE_STYLE));
+                rt_.select_opt(PrefKey::CLOCK_FACE));
             const size_t nxt_i = (cur_i >= 0)
                                      ? ((static_cast<size_t>(cur_i) + 1U) % kPrefOptsClockFace.size())
                                      : 0U;
-            rt_.set_select_opt(UiSelectId::CLOCK_FACE_STYLE,
+            rt_.set_select_opt(PrefKey::CLOCK_FACE,
                                std::string(kPrefOptsClockFace[nxt_i]));
             break;
           }
           case SysInterfaceRowId::WEATHER_SKY:
-            rt_.sw_toggle(UiSwitchId::HOME_WEATHER_BG);
+            rt_.sw_toggle(PrefKey::WEATHER_BACKGROUND);
             break;
           case SysInterfaceRowId::MUSIC_AUTO_OPEN:
-            rt_.set_select_opt(UiSelectId::MUSIC_AUTO_OPEN,
-                               cycle_option(rt_.select_opt(UiSelectId::MUSIC_AUTO_OPEN),
+            rt_.set_select_opt(PrefKey::MUSIC_AUTO_OPEN,
+                               cycle_option(rt_.select_opt(PrefKey::MUSIC_AUTO_OPEN),
                                             {"Now Playing", "Lyrics", "Off"}));
             break;
           case SysInterfaceRowId::NAV_BAR_OVERFLOW:
-            rt_.set_select_opt(UiSelectId::NAV_BAR_OVERFLOW,
-                               cycle_option(rt_.select_opt(UiSelectId::NAV_BAR_OVERFLOW),
+            rt_.set_select_opt(PrefKey::NAV_BAR_OVERFLOW,
+                               cycle_option(rt_.select_opt(PrefKey::NAV_BAR_OVERFLOW),
                                             {"Scrollable", "More Menu"}));
             mark_dirty_full();
             break;
@@ -738,31 +738,31 @@ bool TouchGestureEngine::handle_tap_system_tools_(
     } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::AUDIO) {
       if (wid == WidgetId::SYS_ALERT_VOL_SLIDER &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const float cur_a_f = rt_.num_val(UiNumberId::ALERT_VOLUME);
+        const float cur_a_f = rt_.num_val(PrefKey::ALERT_VOLUME);
         const int cur_a = (std::isnan(cur_a_f) || cur_a_f < 20.0f)
                               ? latter_core::kPrefDefaultAlertVolume
                               : static_cast<int>(std::round(cur_a_f));
         const int nxt_a = static_cast<int>(step_wrap_range(static_cast<float>(cur_a), 10.0f, 20.0f, 100.0f));
-        rt_.set_num_val(UiNumberId::ALERT_VOLUME, static_cast<float>(nxt_a));
+        rt_.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(nxt_a));
         rt_.schedule_disp();
       } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         const auto row_id = static_cast<SysAudioRowId>(hit->param);
         switch (row_id) {
           case SysAudioRowId::WAKE_MODE:
-            rt_.set_select_opt(UiSelectId::VA_WAKE_WORD_MODE,
-                               cycle_option(rt_.select_opt(UiSelectId::VA_WAKE_WORD_MODE),
+            rt_.set_select_opt(PrefKey::WAKE_WORD_MODE,
+                               cycle_option(rt_.select_opt(PrefKey::WAKE_WORD_MODE),
                                             {"Docked Only", "Always On", "Disabled"}));
             break;
           case SysAudioRowId::WAKE_WORD:
-            if (rt_.select_opt(UiSelectId::VA_WAKE_WORD_MODE) != "Disabled") {
+            if (rt_.select_opt(PrefKey::WAKE_WORD_MODE) != "Disabled") {
               rt_.cmd(UiHostCmd::CYCLE_PRIMARY_WAKE_WORD);
             }
             break;
           case SysAudioRowId::ALERT_VOL:
             break;
           case SysAudioRowId::WAKE_SCREEN:
-            rt_.sw_toggle(UiSwitchId::VA_WAKE_SCREEN);
+            rt_.sw_toggle(PrefKey::WAKE_SCREEN_ON_ASSIST);
             break;
         }
         rt_.schedule_disp();
@@ -772,11 +772,11 @@ bool TouchGestureEngine::handle_tap_system_tools_(
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       const int slot = hit->param;
       if (slot == 0) {
-        rt_.sw_toggle(UiSwitchId::BLE_AREA_BEACON);
-      } else if (slot == 1 && rt_.sw_state(UiSwitchId::BLE_AREA_BEACON)) {
+        rt_.sw_toggle(PrefKey::BLE_BEACON_ENABLED);
+      } else if (slot == 1 && rt_.sw_state(PrefKey::BLE_BEACON_ENABLED)) {
 #if LATTER_HAS_BATTERY
         const size_t next_i = (static_cast<size_t>(prefs.ble_beacon_mode) + 1U) % kPrefOptsBleBeaconMode.size();
-        rt_.set_select_opt(UiSelectId::BLE_BEACON_MODE, kPrefOptsBleBeaconMode[next_i]);
+        rt_.set_select_opt(PrefKey::BLE_BEACON_MODE, kPrefOptsBleBeaconMode[next_i]);
 #endif
       }
       rt_.schedule_disp();

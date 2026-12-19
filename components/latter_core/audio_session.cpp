@@ -1166,24 +1166,24 @@ VaErrorOutcome handle_va_error_state(uint32_t now_ms) {
     rs.voice.vad_active = false;
     if (cal_dictation_active(rs)) {
       cancel_calendar_dictation("Voice capture failed", now_ms);
-      return {true, false};
+      return {false};
     }
     if (broadcast_dictation_active(rs)) {
       cancel_broadcast_dictation("Voice capture failed", now_ms);
-      return {true, false};
+      return {false};
     }
     if (remote_dictation_active(rs)) {
       cancel_remote_dictation("Voice capture failed", now_ms);
-      return {true, false};
+      return {false};
     }
     intercom_session().resume_listen(now_ms);
-    return {true, true};
+    return {true};
   }
   cancel_va_session_state(true);
   audio_session().note_va_phase(AudioSessionPhase::Idle);
   audio_session().set_paused_for_va(false, now_ms);
   rs.voice.was_cancelled = false;
-  return {false, false};
+  return {false};
 }
 
 bool handle_va_end_dictation_cleanup(uint32_t now_ms) {

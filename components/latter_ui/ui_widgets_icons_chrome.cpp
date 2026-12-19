@@ -119,9 +119,6 @@ void draw_icon_grid_2x2(Rgb565Surface &it, int cx, int cy, int r, UiColor col, b
 void draw_icon_carousel(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
   draw_mdi_r(it, "mdi:view-carousel", cx, cy, r, col, shadow, "mdi:view-carousel");
 }
-void draw_icon_gear(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:cog", cx, cy, r, col, shadow, "mdi:cog");
-}
 void draw_icon_chevron(Rgb565Surface &it, int cx, int cy, int r, bool is_right, UiColor col, bool shadow) {
   draw_mdi_r(it, is_right ? "mdi:chevron-right" : "mdi:chevron-left", cx, cy, r, col, shadow, "mdi:chevron-right");
 }
@@ -130,9 +127,6 @@ void draw_icon_plus(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool 
 }
 void draw_icon_minus(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
   draw_mdi_r(it, "mdi:minus", cx, cy, r, col, shadow, "mdi:minus");
-}
-void draw_icon_home(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:home", cx, cy, r, col, shadow, "mdi:home");
 }
 void draw_icon_forecast_chart(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
   draw_mdi_r(it, "mdi:calendar-week", cx, cy, r, col, shadow, "mdi:calendar-week");

@@ -111,19 +111,6 @@ enum class WakeWordMode : uint8_t {
   Disabled   = 2,
 };
 
-enum class WakePolicyMode : uint8_t {
-  AlwaysOn   = 0,
-  DockedOnly = 1,
-  Disabled   = 2,
-};
-
-enum class TapWakeMode : uint8_t {
-  SingleTap  = 0,
-  DoubleTap  = 1,
-  DockedOnly = 2,
-  Disabled   = 3,
-};
-
 enum class ScreensaverMode : uint8_t {
   DockedOnly = 0,
   Always     = 1,
@@ -176,14 +163,6 @@ enum class AutoBrightnessMode : uint8_t {
   SunSynchronized = 1,
   TimeSchedule    = 2,
   AmbientLight    = 3,
-};
-
-enum class AccentColorPref : uint8_t {
-  SteelBlue = 0,
-  Pink      = 1,
-  Blue      = 2,
-  Green     = 3,
-  Custom    = 4,
 };
 
 enum class VaVisualStyle : uint8_t {

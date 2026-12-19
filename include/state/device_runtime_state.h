@@ -767,12 +767,6 @@ inline uint8_t effective_screensaver_clock_face(const PersistedDevicePrefs &p,
   return static_cast<uint8_t>(p.screensaver_clock_face - 1U);
 }
 
-inline const char *effective_screensaver_clock_face_cstr(const PersistedDevicePrefs &p,
-                                                         const DeviceRuntimeState &rs,
-                                                         uint32_t now_ms) noexcept {
-  return pref_opt_cstr(kPrefOptsClockFace, effective_screensaver_clock_face(p, rs, now_ms), kPrefDefaultClockFaceIdx);
-}
-
 inline const char *effective_va_visual_profile_cstr(const PersistedDevicePrefs &p,
                                                     const DeviceRuntimeState &rs,
                                                     uint32_t now_ms) noexcept {
@@ -1055,7 +1049,6 @@ inline uint16_t &remote_vol_caps() { return runtime_state().remote.vol_caps; }
 inline uint16_t &remote_caps() { return runtime_state().remote.remote_caps; }
 inline uint32_t &remote_last_local_vol_tap_ms() { return runtime_state().remote.last_local_vol_tap_ms; }
 inline bool &remote_has_local_vol_tap() { return runtime_state().remote.has_local_vol_tap; }
-inline uint32_t &remote_vol_subpage_enter_ms() { return runtime_state().remote.vol_subpage_enter_ms; }
 
 inline void set_remote_local_volume(int pct,
                                     uint32_t now_ms,
@@ -1137,10 +1130,8 @@ inline std::string &area_color_hex_param() { return runtime_state().area.color_h
 
 inline int &home_hub_tab() { return home_hub_state().tab; }
 inline int &home_hub_mode_bar_page() { return home_hub_state().mode_bar_page; }
-inline int &home_hub_thermostat_idx() { return home_hub_state().thermostat_idx; }
 inline int &home_hub_entry_page() { return home_hub_state().entry_page; }
 inline int &home_hub_broadcast_page() { return home_hub_state().broadcast_page; }
-inline int &home_hub_vacuum_idx() { return home_hub_state().vacuum_idx; }
 
 inline int collect_area_categories(std::string *out_cats) {
   const std::string_view src =
@@ -1332,8 +1323,6 @@ class TimerAlarmController {
 
   bool snooze_active_alarm(bool time_valid, uint32_t now_epoch, uint32_t now_ms) noexcept;
   bool dismiss_ringing() noexcept;
-
-  uint32_t ringing_started_ms() const noexcept { return ringing_started_ms_; }
 
  private:
   void stamp_ringing_start_(uint32_t now_ms) noexcept {

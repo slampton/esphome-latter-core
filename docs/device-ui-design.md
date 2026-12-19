@@ -133,7 +133,6 @@ Every gesture threshold in `TouchGestureEngine` ([`ui_touch_engine.h`](../includ
 | `tap_max()` | 1.65 | Strict tap slop ceiling (`> 1.65 mm` permanently latches `tap_cancelled`) | 17 | 20 | 20 | 11 | 17 |
 | `axis_lock_px()` | 1.80 | `1.25:1` dominant-axis lock (`Horizontal` vs. `Vertical`) | 19 | 22 | 22 | 12 | 18 |
 | `swipe_min()` | 2.35 | Unified live swipe commit (`on_touch_move`, 1 step per stroke) | 25 | 29 | 29 | 15 | 24 |
-| `edge_guard_y()` | 1.5 | Band below in-app content (from the bottom) | 16 | 18 | 19 | 10 | 15 |
 | `top_edge_zone_y()` | 5.2 | Pull-down Quick Actions starts here (from the top; round: y 54; mirror of `home_zone_y()`) | 54 | 64 | 64 | 34 | 52 |
 | `home_zone_y()` | `max(5.2 mm, 52 dp)` capped below `app_dock_y + 4 dp` | Swipe-up home starts here (from the bottom; round: y 411) | 411 | 64 | 64 | 40 | 72 |
 | `chin_guard_y()` | 2.7 | The home pill's chin (from the bottom; round: y 411) | 411 | 33 | 33 | 18 | 27 |
@@ -176,7 +175,6 @@ Pick the widget from the role — never hand-draw a one-off glass box or custom 
 | 2×3 launcher grid tile (`Pinned`, `Tools`) | `ui::grid_tile(...)` | `kRadiusCardPx()` | Yes (`Clear`) | `font_small` |
 | Round icon trigger (`‹`, `›`, `+`, `-`, Power, Mute) | `ui::icon_circle_button(...)` | Circle (`r`) | Yes (`Clear`) | SDF icon |
 | Keypad / calculator / PIN key | `ui::keypad_button(...)` | `kRadiusKeyPx()` | Yes (`Clear`) | `font_btn_bold` / `font_small` |
-| Labeled item + action button row (`Entry & Garage`) | `ui::labeled_action_row(...)` | Action pill (`h / 2`) right only | Button only (**zero glass on label/status**) | `font_btn_bold` / `font_small` |
 | Empty state / passive status / System Info / PIN readout | `render_empty_state(...)` / `ui::shadow_print(...)` | — | **No** (bare + `1 px` shadow) | `font_small` / `font_date` |
 
 **Enforced:** `[UI MODE BAR]`, `[UI HEADER STANDARD]`, `[UI GLASS DISCIPLINE]`, `[UI RADIUS TOKENS]`, `[UI NO MICRO BUTTONS]`, `[UI CHROME TOKENS]`, `[UI LIST STANDARD]`.
@@ -204,7 +202,7 @@ Pick the widget from the role — never hand-draw a one-off glass box or custom 
 | Analog horology | `ui::draw_aa_line`, `ui::draw_aa_tapered_hand`, `ui::render_analog_chapter_ring`, `ui::render_center_arbor_aa` | Caller | Sub-pixel SDF anti-aliased chapter rings, tapered watch hands, and center arbor |
 | Home activity card | Home renderer + `resolve_home_activity_view()` | `UiLayout::home_activity_*` (`<= SafeFrame::max_content_w(460)`) | Adaptive Home front-deck card (`kRadiusCardPx()`, D-028, D-045, D-070) |
 | Offline pill | `render_offline_pill(it, ctx)` | Top edge | Home Assistant disconnected for 8 s or more (D-026) |
-| Settings & list rows | `ui::setting_cycle_row`, `ui::toggle_card_row`, `ui::slider_card_row`, `ui::list_row`, `ui::split_action_card_row`, `ui::grid_tile` | `UiLayout` + `FrameHitTable` (`kRadiusCardPx()`) | Standardized settings, toggles, horizontal sliders, selectable list/sheet rows, dual-target 3-card rows, and 2×3 launcher tiles (D-031, D-042, D-070) |
+| Settings & list rows | `ui::setting_cycle_row`, `ui::toggle_card_row`, `ui::slider_card_row`, `ui::list_row`, `ui::grid_tile` | `UiLayout` + `FrameHitTable` (`kRadiusCardPx()`) | Standardized settings, toggles, horizontal sliders, selectable list/sheet rows, and 2×3 launcher tiles (D-031, D-042, D-070) |
 | Segmented, stepper & keypad | `ui::segmented_toggle`, `ui::stepper_row`, `ui::keypad_button` | `UiLayout` + `FrameHitTable` | 2-option segmented switchers, 4-column time/date steppers, and Calculator/PIN keys (`kRadiusKeyPx()`, D-070) |
 | HSV color wheel | `ui::hsv_color_wheel` (`ui_widgets.h`) | `UiLayout` + `FrameHitTable` | Single LUT-backed custom color picker ring and Save action (D-031) |
 | Modals & PIN pad | `ui::confirm_modal`, `ui::game_over_sheet`, `ui::pin_pad_modal` (`ui_widgets.h`) | `UiLayout` + `FrameHitTable` | Destructive confirmation sheets, bare-text game-over summaries + pill CTAs, and the 3×4 Security PIN keypad modal (D-031, D-070) |
@@ -223,16 +221,16 @@ Pick the widget from the role — never hand-draw a one-off glass box or custom 
 
 | Page | `PageId` | User-facing name | Sub-state |
 | :--- | :--- | :--- | :--- |
-| 0 | `CLOCK` | Clock | — (zero-chrome face from **Display: Clock Face**: Minimal Digital, Modern Analog, Hybrid Digital) |
+| 0 | `CLOCK` | Clock | — (zero-chrome face from **Display: Clock Face**: Minimal Digital, Split-Flap, Hybrid Ring, Chronograph, Poster Stack, Nixie Tube, Word Clock, Live Weather) |
 | 1 | `HOME` | Home | `home_subpage`: 0 dock, 2 Activity overlay |
-| 2 | `MUSIC` | Music | `music.view`: 4 peer mode-bar tabs (`NOW_PLAYING`, `LIBRARY`, `TRACK`, `SPEAKERS`, D-121) plus non-bar full-bleed `LYRICS` (reached via `Track -> Lyrics`, `music:lyrics`, or auto-open, with ambient swipe/tap-to-seek + bottom-right corner circular HUD menu button `MUSIC_LYRICS_HUD_BTN`, and tap-anywhere-outside-controls / 6 s timeout / Back HUD dismissal without an `X` toggle, D-126) + `music.drilldown`: `MusicDrilldown` (`NONE`, `LIB_LIST`, `SPEAKER_ACTIONS`, `TRACK_QUEUE`, `TRACK_ALBUM`, `TRACK_INFO`) + `music.takeover`: `MusicTakeover` (`NONE`, `SCRUB`, `ACTION_SHEET`, `VOLUME`); active mode-bar tab tap-to-dismiss; drawn by `render_music_page` (`page_music.cpp`, D-059, D-060, D-079, D-088, D-089, D-098, D-121, D-126) |
+| 2 | `MUSIC` | Music | `music.view`: 4-slot mode bar (`NOW_PLAYING`, `LIBRARY`, `TRACK`, plus `VOLUME` HUD popover; `SPEAKERS` reached via Now Playing speaker switcher, D-121) plus non-bar full-bleed `LYRICS` (reached via `Track -> Lyrics`, `music:lyrics`, or auto-open, with ambient swipe/tap-to-seek + bottom-right corner circular HUD menu button `MUSIC_LYRICS_HUD_BTN`, and tap-anywhere-outside-controls / 6 s timeout / Back HUD dismissal without an `X` toggle, D-126) + `music.drilldown`: `MusicDrilldown` (`NONE`, `LIB_LIST`, `SPEAKER_ACTIONS`, `TRACK_QUEUE`, `TRACK_ALBUM`, `TRACK_INFO`) + `music.takeover`: `MusicTakeover` (`NONE`, `SCRUB`, `ACTION_SHEET`, `VOLUME`); active mode-bar tab tap-to-dismiss; drawn by `render_music_page` (`page_music.cpp`, D-059, D-060, D-079, D-088, D-089, D-098, D-121, D-126) |
 | 3 | `GAMES` | Games | `active_game`: 0 launcher, 1 Marbles (universal), 2 Archery (`IMU`), 3 Bricks (`IMU`), 4 Chomp (`IMU`), 5 Blocks (`NO_IMU`), 6 Snake (`NO_IMU`), 7 Drop Four (`NO_IMU`) (D-081) |
-| 4 | `SYSTEM` | Settings | `system_menu_mode`: 0 dashboard, 1–12 menus |
+| 4 | `SYSTEM` | Settings | `system_menu_mode`: 0 dashboard + Display, Interface, Audio, Power, Presence, System Info, Software Update menus |
 | 5 | `WEATHER` | Sky & Weather | `sky_weather_subpage`: 0–3, switched by the mode bar |
 | 6 | `AREA` | Area Control | `area_subpage`: 0 entity cards, 1 Area picker; categories switched by the mode bar |
 | 7 | `REMOTE` | Remote | `remote_subpage`: 0 remote, 1 control list (master power and up to 10 devices); exempt from idle Return to Home (D-079) |
 | 8 | `TOOLS` | Tools | `tools_subpage`: `ToolsSubpage` (0 N-page launcher via `active_tools_launcher_page_count()`, 1 stopwatch, 2 dice, 3 flashlight, 4 calculator, 5 level, 6 coin flip) |
-| 9 | `HOME_HUB` | Home Hub | `home_hub_tab()`: `HomeHubTab` 0–4 (`alarm`, `intercom` **Broadcast** with inline STT `Speak` + paginated Quick Phrases, `thermostat`, `entry` button-only glass via `ui::labeled_action_row`, `vacuum`), switched by the 4-slot conveyor mode bar strictly from synced `area_context.home_categories` (rendering passive empty states with zero placeholder tabs or controls before sync or when unassigned); drawn by `render_home_hub_page` (`page_home_hub.cpp`, D-046, D-048, D-066, D-073) |
+| 9 | `HOME_HUB` | Home Hub | `home_hub_tab()`: `HomeHubTab` 0–4 (`alarm`, `intercom` **Broadcast** with inline STT `Speak` + paginated Quick Phrases, `thermostat`, `entry` via `ui::ControlTileGrid` / action pills, `vacuum`), switched by the 4-slot conveyor mode bar strictly from synced `area_context.home_categories` (rendering passive empty states with zero placeholder tabs or controls before sync or when unassigned); drawn by `render_home_hub_page` (`page_home_hub.cpp`, D-046, D-048, D-066, D-073) |
 | 10 | `TIME` | Time | `time_subpage`: `TimeSubpage` 0–3 (`Clock` + World Clocks, `Timers`, `Alarms`, `Stopwatch`), switched by the mode bar; drawn by `render_time_page` (D-042) |
 | 11 | `PINNED` | Pinned | `pinned_menu_page`: `0 .. N-1` (`pinned_total_pages()`, adaptive `2×2`/`2×3`/`3×3`/`4×2`/`4×3` horizontal tile-grid pages, D-086); drawn by `render_pinned_page` (`page_pinned.cpp`, D-054, D-086) |
 | 12 | `CALENDAR` | Calendar | `cal.subpage`: `CalendarSubpage` 0–3 (`Overview`, `Day`, `Week`, `Month`) + `cal.drilldown` (`Detail`, `+ Add Event`); drawn by `render_calendar_page` (`page_calendar.cpp`, D-058) |
@@ -311,7 +309,7 @@ After the page, `modules/gui.yaml` draws the chrome in order: the home pill and 
 | IPS panels (`LATTER_PANEL_IPS=1`): no 1-px alternating lit/black row or column patterns | *Documented only* |
 | Round and corner clipping uses `circle_half_span(y)`, `safe_span(y)` and `chord_half_span_int`; on rectangular panels never pass `x` into `circle_half_span` to get vertical bounds | *Documented only* |
 | No `sinf`, `cosf` or `sqrtf` in per-pixel loops: `fast_sin`/`fast_cos`/`fast_sincos` and the chord table | *Documented only* |
-| No global namespace directives for `latter_ui` in headers or docs; game and tool state structs reside in PSRAM BSS (`LATTER_PSRAM_BSS` / `EXT_RAM_BSS_ATTR`) | **Enforced: `[CORE DOCS]`**, `verify_core.py` |
+| No global namespace directives for `latter_ui` in headers or docs; game and tool state structs reside in PSRAM via zero-idle-SRAM PSRAM allocations (`GameArena`) | **Enforced: `[CORE DOCS]`**, `verify_core.py` |
 | Redraws go through `schedule_disp_update`, `schedule_band_disp_update` or `schedule_anim_disp_update`, never `disp1.update()`. All accept `DispT *` and `DispT *const *`. | *Documented only* |
 
 ### 5.3 Redraw scheduling
@@ -350,9 +348,9 @@ After the page, `modules/gui.yaml` draws the chrome in order: the home pill and 
 
 - Use Home Assistant terms: **System**, **Sites**, **Areas**, **Devices**. Never "household", "fleet" or "room". **Enforced: `[TERMINOLOGY]`** (headers, and string literals in the GUI and module YAML).
 - No product or board names in UI logic (**`[TRAITS NOT NAMES]`**).
-- **Descriptive option names, no third-party names** (D-020, D-081, D-102, D-104, D-105, D-106): voice-overlay styles are Nebula, Solaris, Reticle, Filament, Mirage, Ridge, Bloom and Rim Aura; screensavers are Clock Face, Photo Frame, Aurora, Starfield, Digital Rain, Fireworks, Bioluminescent Reef, Orbital Orrery, Prism Silk and Rain on Glass; the games are Marbles, Archery, Bricks, Chomp, Blocks, Snake and Drop Four. The wake-word models keep their upstream names. **Enforced: `[TERMINOLOGY]`**.
+- **Descriptive option names, no third-party names** (D-020, D-081, D-102, D-104, D-105, D-106): voice-overlay styles are Nebula, Solaris, Reticle, Filament, Mirage, Ridge, Bloom, Rim Aura, and Jazzy; screensavers are Clock Face, Photo Frame, Camera View, Aurora, Starfield, Digital Rain, Fireworks, Bioluminescent Reef, Orbital Orrery, Prism Silk, and Rain on Glass; the games are Marbles, Archery, Bricks, Chomp, Blocks, Snake, and Drop Four. The wake-word models keep their upstream names. **Enforced: `[TERMINOLOGY]`**.
 - Unknown values show `—`; no demo defaults (**`[UNKNOWN GLYPH INVARIANT]`**).
-- Fixed option labels are part of the product: clock faces (Minimal Digital, Modern Analog, Hybrid Digital), voice-overlay styles, and screensaver styles (`protocol/latter_v1.json` `device_pref_specs`).
+- Fixed option labels are part of the product: clock faces (Minimal Digital, Split-Flap, Hybrid Ring, Chronograph, Poster Stack, Nixie Tube, Word Clock, Live Weather), voice-overlay styles, and screensaver styles (`protocol/latter_v1.json` `device_pref_specs`).
 - Casing: page headers and overlay titles in UPPERCASE ("HOME SETTINGS", "FIRMWARE UPDATE"); status lines and empty states in sentence case, with an ellipsis for progress ("Preparing flash..."). *Documented only.*
 
 ## 8. Performance
@@ -403,7 +401,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-010 | Performance | Keep steady interactive frames within display budget (`DirtyBandTracker` localized flushes, P4 PPA offload). | Active (D-031, D-104) |
 | D-011 | Touch | Calibrate gesture thresholds in mm via `LATTER_PANEL_PPI` with kinematic deadband (`tap_max < swipe_min`). | Active (D-049) |
 | D-012 | Compositor | Corner-latch & `2px`-aligned full-width horizontal dirty-band flushes run on every panel; `FrameHitTable` stays full-screen. | Active (D-031, D-037) |
-| D-013 | Pages | Canonical page IDs and 4-archetype `kAppDescriptors` registry with deterministic `leave_active_app()` teardown. | Active (D-046, D-058, D-066, D-101) |
+| D-013 | Pages | Canonical page IDs and `kAppDescriptors` registry with deterministic `leave_active_app()` teardown. | Active (D-046, D-058, D-066, D-101) |
 | D-015 | Motion | Single `210 ms` cubic ease-out motion system across dock, mode bar, pagers, and overlays. | Active |
 | D-016 | Pagers | Distinct pagers for dock/mode bar, list pages, and horizontal swipe tile grids (top-bar pips). | Active (D-086) |
 | D-017 | Navigation | Back labels sit at `layout().back_y`; top-level Home return is swipe-up-only (home pill is visual cue only). | Active (D-043) |
@@ -433,8 +431,8 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-063 | Bedtime | End-to-end `Bedtime Mode`: `Screen Off` or `0.02f` Ambient Clock overnight, `bedtime_brightness` night-wake, edge-triggered schedule, non-critical alert suppression. | Active (D-065) |
 | D-064 | Formatting | Universal `12-Hour` vs `24-Hour` time formatting everywhere. | Active |
 | D-065 | Brightness | Full `1–100%` perceptual brightness HAL with board-calibrated transfer curves (`DUTY_MIN_PM`, AMOLED gamma) and Area-aware `Ambient Light` (`600 ms` ramps). | Active (D-069, D-075) |
-| D-066 | Cameras | Dedicated 4-tab `Cameras` app (`Grid 2×2` / `Single` / `Carousel` / `Settings` + optional `Pinned`), hardware-tiered MJPEG, aspect-preserving 2×2 grid, touch-active blit holdoff. | Active (D-068, D-097, D-116, D-123) |
-| D-067 | Screensaver | Universal `screensaver_mode`, 10-style hardware-accelerated suite (including `Photo Frame`, `Clock Face`, `Camera View`), independent Home vs Sky backgrounds. | Active (D-105, D-119) |
+| D-066 | Cameras | Dedicated `Cameras` app (`Grid 2×2` / `Single` / `Carousel` + optional `Pinned`), hardware-tiered MJPEG, aspect-preserving 2×2 grid, touch-active blit holdoff. | Active (D-068, D-097, D-116, D-123) |
+| D-067 | Screensaver | Universal `screensaver_mode`, 11-style hardware-accelerated suite (including `Photo Frame`, `Clock Face`, `Camera View`), independent Home vs Sky backgrounds. | Active (D-105, D-119) |
 | D-070 | Components | Strict component taxonomy (`ui::mode_bar`, `ui::header_pager_bar`, `ui::action_pill*`, `setting_cycle_row`, `toggle_card_row`, `slider_card_row`, `list_row`, `grid_tile`, `keypad_button`, `icon_circle_button`) enforced by `verify_core`. | Active (D-125, D-132) |
 | D-072 | Lists | Universal `slot5_*` 1-line list standard across Music, Cameras, and Home Hub; unlimited paginated Broadcast targets. | Active (D-073) |
 | D-073 | Home Hub | 5-tab multi-entity Home Hub (`Alarm`, `Broadcast`, `Thermostat`, `Entry & Garage`, `Vacuum`); thumb-first Broadcast; `v1:` HMAC PIN wrap (`4..12` digits). | Active (D-076, D-122) |
@@ -450,7 +448,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-091 | Color/IPS | Trait-gated IPS chroma compensation & bake-time RGB565 art LUT. | Active |
 | D-096 | Settings | 1:1 Studio category parity (`SETTINGS` 1-page `2×3` grid); `nav_bar_overflow` (`Scrollable` vs `More Menu`). | Active (D-111) |
 | D-103 | Wake Word | Calibrated per-model wake-word cutoffs (`77..254`) and Voice PE `okay_nabu` defaults. | Active |
-| D-106 | Voice Visuals | 8-profile VA lineup (`Nebula`..`Jazzy`), P4 25 FPS hardware PPA + cached-LUT volumetric/perimeter engine, `LPK2` modular cel-sprite puppet (`Jazzy`), `Rings` retired. | Active (D-102, D-104, D-109) |
+| D-106 | Voice Visuals | 9-profile VA lineup (`Nebula`..`Jazzy`), P4 25 FPS hardware PPA + cached-LUT volumetric/perimeter engine, `LPK2` modular cel-sprite puppet (`Jazzy`), `Rings` retired. | Active (D-102, D-104, D-109) |
 | D-111 | Area UX | System per-Area `Pinned` category (`All Devices` retired), natural-alphabetical Area ordering, universal bottom Area telemetry bar, strict OS-wide gesture separation (`mode_bar_zone_top()`). | Active (D-112, D-113, D-116) |
 | D-114 | Control Grid | Unified `ui::ControlTileGrid` across 6 surfaces with compact 2-zone 38/62 header split. | Active (D-116) |
 | D-117 | Protocol | Protocol `v1` wire baseline (`latter_push_v1`, version-neutral internals; supersedes D-034 `v3` naming). | Active |

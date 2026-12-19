@@ -458,22 +458,6 @@ inline void emit_doorbell_intercom(std::string_view action,
 
 // 14. save_custom_color
 template <typename OutboxT = std::nullptr_t>
-inline void emit_save_custom_color(std::string_view hex_color,
-                                   uint32_t client_seq = 0,
-                                   OutboxT outbox = nullptr) {
-  detail::bind_outbox_if_present(outbox);
-  detail::emit_save_custom_color_impl(hex_color, client_seq);
-}
-
-template <typename OutboxT = std::nullptr_t>
-inline void emit_save_custom_color_rgb(uint32_t rgb24,
-                                       uint32_t client_seq = 0,
-                                       OutboxT outbox = nullptr) {
-  detail::bind_outbox_if_present(outbox);
-  detail::emit_save_custom_color_rgb_impl(rgb24, client_seq);
-}
-
-template <typename OutboxT = std::nullptr_t>
 inline bool record_local_custom_color_save(uint32_t rgb24,
                                            uint32_t now_ms,
                                            uint32_t &out_effects,
@@ -501,15 +485,6 @@ inline bool emit_verify_settings_pin(std::string_view code, OutboxT outbox = nul
 
 // 16. set_device_prefs (outbound local touchscreen preference edits)
 template <typename OutboxT = std::nullptr_t>
-inline void emit_set_device_prefs(uint32_t base_seq,
-                                  std::string_view changes,
-                                  uint32_t client_seq = 0,
-                                  OutboxT outbox = nullptr) {
-  detail::bind_outbox_if_present(outbox);
-  detail::emit_set_device_prefs_impl(base_seq, changes, client_seq);
-}
-
-template <typename OutboxT = std::nullptr_t>
 inline bool record_local_pref_edit(PrefKey key, std::string_view val,
                                    uint32_t now_ms, uint32_t &out_effects,
                                    OutboxT outbox = nullptr) {
@@ -518,19 +493,6 @@ inline bool record_local_pref_edit(PrefKey key, std::string_view val,
 }
 
 // 17. timer_alarm_state (event-driven timer, alarm & stopwatch transition sync to Tier 2 HA entities)
-template <typename OutboxT = std::nullptr_t>
-inline void emit_timer_alarm_state(bool timer_running, bool timer_paused,
-                                   int remaining_sec, bool ringing,
-                                   bool stopwatch_running = false,
-                                   bool stopwatch_paused = false,
-                                   int stopwatch_elapsed_sec = 0,
-                                   OutboxT outbox = nullptr) {
-  detail::bind_outbox_if_present(outbox);
-  detail::emit_timer_alarm_state_impl(
-      timer_running, timer_paused, remaining_sec, ringing,
-      stopwatch_running, stopwatch_paused, stopwatch_elapsed_sec);
-}
-
 template <typename OutboxT = std::nullptr_t>
 inline bool check_and_emit_timer_alarm_state(uint32_t now_ms, bool force_if_active = false,
                                              OutboxT outbox = nullptr, bool force_emit = false) {

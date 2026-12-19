@@ -3053,7 +3053,7 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
   }
 }
 
-void test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill() {
+void test_rodata_lut_spans_blend_glass_and_clipped_pill() {
   using namespace latter_ui;
   using namespace latter_core;
 
@@ -4922,7 +4922,7 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   const HitRegion *r1 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 1);
   mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
   LATTER_CHECK(r0 != nullptr && mb0 != nullptr);
-  if (home_hub_broadcast_per_page(true, true) >= 2) {
+  if (home_hub_broadcast_per_page(true) >= 2) {
     LATTER_CHECK(r1 != nullptr && r0->y1 < r1->y0);
   }
   const HitRegion *sp2 = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
@@ -5768,7 +5768,7 @@ void run_ui_rgb565_5geom_tests() {
   test_rotated_fallback_print_and_adaptive_glass_style();
   test_additive_cold_boot_sky_and_celestial_d085();
   test_weather_forecast_and_music_lyrics_invariants_9geom();
-  test_wave2_rodata_lut_spans_blend_glass_and_clipped_pill();
+  test_rodata_lut_spans_blend_glass_and_clipped_pill();
   test_tiered_psram_evictor_and_lunar_disc_shading();
   test_ips_color_compensation_and_bake_lut_d091();
   test_va_8_profiles_stages_rim_aura_and_psram_eviction();

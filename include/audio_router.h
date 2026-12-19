@@ -363,7 +363,6 @@ class AudioPathArbitrator {
 
   void arm_announce_stall_check(uint32_t now_ms) noexcept;
   void cancel_announce_stall_check() noexcept;
-  bool announce_stall_check_active() const noexcept { return stall_check_start_ms_ != 0U; }
 
   void set_dma_drain_mute(bool v) noexcept { dma_drain_mute_ = v; }
   bool dma_drain_mute_active() const noexcept { return dma_drain_mute_; }
@@ -484,7 +483,6 @@ struct AudioHwSnapshot {
   bool va_running{false};
   bool mww_running{false};
   bool mp_playing{false};
-  bool mp_paused{false};
   bool mp_announcing{false};
   bool sendspin_playing{false};
   bool media_mix_running{false};
@@ -590,7 +588,6 @@ struct DictationSttOutcome {
 DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint32_t now_ms);
 
 struct VaErrorOutcome {
-  bool was_dictation_or_ptt{false};
   bool sync_camera{false};
 };
 VaErrorOutcome handle_va_error_state(uint32_t now_ms);

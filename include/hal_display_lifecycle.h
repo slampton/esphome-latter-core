@@ -186,8 +186,6 @@ struct DisplayLifecycleController {
     idle_retry_after_ms = 0U;
   }
 
-  constexpr bool idle_armed() const noexcept { return idle_anchor_ms != 0U; }
-
   static void resolve_standby_wake_greeting(uint32_t now_ms, uint32_t sleep_start_time,
                                             uint32_t &standby_entered_ms,
                                             bool wake_greeting_enabled,

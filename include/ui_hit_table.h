@@ -49,13 +49,6 @@ struct HitRegion {
     if (tx >= x1) return 1.0f;
     return static_cast<float>(tx - x0) / static_cast<float>(span);
   }
-  float norm_y(int ty) const {
-    const int span = static_cast<int>(y1) - static_cast<int>(y0);
-    if (span <= 0) return 0.0f;
-    if (ty <= y0) return 0.0f;
-    if (ty >= y1) return 1.0f;
-    return static_cast<float>(ty - y0) / static_cast<float>(span);
-  }
 };
 static_assert(sizeof(HitRegion) == 14, "HitRegion must stay compact at 14 bytes");
 

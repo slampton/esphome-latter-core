@@ -33,7 +33,6 @@ struct WifiPowerState {
   bool ota_active{false};
   bool ble_coex_active{false};
   int base{-1};
-  bool pulse{false};
   uint32_t offsite_since_ms{0};
   uint32_t scan_window_start_ms{0};
   uint32_t pause_until_ms{0};
@@ -129,9 +128,6 @@ inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int disp
   const bool base_changed = !st.base_valid || st.base != static_cast<int>(base);
   const bool need_hw_sync = force_ps_sync || !st.base_valid;
   const bool was_hp_held = st.hp_held;
-  if (st.pulse) {
-    st.pulse = false;
-  }
   if (!want_hp && st.hp_held) {
     wifi->release_high_performance();
     st.hp_held = false;

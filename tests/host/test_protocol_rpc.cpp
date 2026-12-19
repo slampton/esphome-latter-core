@@ -777,7 +777,7 @@ void test_sram_psram_budget_and_http_stall_guards() {
   LATTER_CHECK(dp_yaml.find("timeout: 4s") != std::string::npos);
 }
 
-void test_wave2_proto_wire_escaping_and_base_fold() {
+void test_proto_wire_escaping_and_base_fold() {
   using namespace latter_core;
 
   // 1. proto_escape_subfield / proto_unescape_subfield exact round-trip for \, |, ;
@@ -1527,7 +1527,7 @@ void test_area_light_color_slots_and_rpc() {
   }
 }
 
-void test_wave5_protocol_and_optimistic_sync() {
+void test_protocol_and_optimistic_sync() {
   using namespace latter_core;
 
   // 1. Cumulative ACK (acked_boot_id + acked_client_seq): per-key clearing & prefs_seq gating
@@ -1669,7 +1669,7 @@ void test_wave5_protocol_and_optimistic_sync() {
     LATTER_CHECK(hub.thermostats[0].target_temp == 72);
   }
 
-  // 4. P1-FW5 set_screen_bri:<pct> mirrors QA Brightness (A1)
+  // 4. set_screen_bri:<pct> mirrors QA Brightness
   {
     reset_runtime_state();
     auto &p = persisted_prefs();
@@ -1690,7 +1690,7 @@ void test_wave5_protocol_and_optimistic_sync() {
     LATTER_CHECK(p.manual_brightness == 75U);
   }
 
-  // 5. P1-FW9 Music optimistic holdoffs + revert on expiry + remote volume optimistic step
+  // 5. Music optimistic holdoffs + revert on expiry + remote volume optimistic step
   {
     reset_runtime_state();
     reset_all_proto_rev_guards();
@@ -1728,7 +1728,7 @@ void test_wave5_protocol_and_optimistic_sync() {
   }
 }
 
-void test_wave6_adversarial_mjpeg_and_protocol() {
+void test_adversarial_mjpeg_and_protocol() {
   using namespace latter_core;
   using namespace std::string_literals;
 
@@ -1816,10 +1816,10 @@ void run_protocol_rpc_tests() {
   test_proto_domain_reducer_and_timer_alarm();
   test_phase4_security_dnd_hit_targets_and_iso_tz();
   test_sram_psram_budget_and_http_stall_guards();
-  test_wave2_proto_wire_escaping_and_base_fold();
+  test_proto_wire_escaping_and_base_fold();
   test_area_light_color_slots_and_rpc();
-  test_wave5_protocol_and_optimistic_sync();
-  test_wave6_adversarial_mjpeg_and_protocol();
+  test_protocol_and_optimistic_sync();
+  test_adversarial_mjpeg_and_protocol();
 }
 
 }  // namespace latter_test

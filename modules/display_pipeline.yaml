@@ -1,9 +1,8 @@
 # ==============================================================================
 # Latter Core Module: Display Image & Backlight Pipeline (modules/display_pipeline.yaml)
 # Provides RGB565 Online-Image transcoders (artwork, wallpaper, camera)
-# and perceptual-gamma backlight brightness control for display-equipped boards.
-# (Sendspin local album_art image lives in modules/audio_pipeline.yaml so
-# audio-less display-only builds never require sendspin:.)
+# and perceptual-gamma backlight brightness control.
+# (Sendspin local album_art image lives in modules/audio_pipeline.yaml.)
 # ==============================================================================
 
 substitutions:

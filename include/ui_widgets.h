@@ -166,11 +166,9 @@ void draw_icon_play_pause(Rgb565Surface &it, int cx, int cy, int r, UiColor col,
 void draw_icon_hamburger(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_grid_2x2(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_carousel(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_gear(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_chevron(Rgb565Surface &it, int cx, int cy, int r, bool is_right, UiColor col, bool shadow = false);
 void draw_icon_plus(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_minus(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_home(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_forecast_chart(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_sun(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_crescent_moon(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
@@ -318,20 +316,6 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
 using TileDrawIconFn = void (*)(Rgb565Surface &it, int cx, int cy,
                                 int icon_r, UiColor col, bool shadow, void *user_ctx);
 
-void labeled_action_row(Rgb565Surface &it, int cx, int cy, int w, int h,
-                        const char *title, const char *status,
-                        UiColor title_c, UiColor status_c,
-                        UiFontView title_font,
-                        UiFontView status_font,
-                        const char *cta_label, int cta_w, int cta_h,
-                        UiColor cta_border_c, UiColor cta_bg_c,
-                        UiColor cta_text_c,
-                        UiFontView cta_font,
-                        uint16_t cta_wid, uint8_t cta_flags = kHitTap,
-                        int16_t cta_param = 0, int cta_hit_h_min = -1,
-                        TileDrawIconFn draw_icon_fn = nullptr, void *icon_ctx = nullptr,
-                        UiColor icon_c = UiColor::WHITE);
-
 inline UiColor resolve_shortcut_accent_color(latter_core::ShortcutAccent accent,
                                              const UiFrameContext &ctx,
                                              UiColor fallback) noexcept {
@@ -439,7 +423,6 @@ inline constexpr ColorWheelGeom system_color_wheel_geom() noexcept {
   return ColorWheelGeom{SCREEN_CX, (top_y + bot_y) / 2, 148, 54, 0};
 }
 
-UiColor hsv_wheel_sector_color(int sector_idx_72, float sat);
 bool hsv_wheel_pick(int tx, int ty, const ColorWheelGeom &geom,
                     float &out_hue_deg, float &out_sat);
 

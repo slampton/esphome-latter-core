@@ -31,6 +31,7 @@ The core modules invoke board/chip hooks through `DeviceRuntimeState` callbacks 
 | :--- | :--- | :--- | :--- |
 | `hal_set_dac_mute` | `modules/hal/audio_es8311*_duplex.yaml` | `muted: bool` | Mute or unmute the DAC output |
 | `hal_set_audio_codecs_standby` | `modules/hal/audio_es8311*_duplex.yaml` | `standby: bool` | Put codecs into low-power standby, or wake them |
+| `hal_latch_adc_csm` | `modules/hal/audio_es8311*_duplex.yaml` | — | Latch ADC clock-stop mute during idle |
 | `hal_set_imu_power_mode` | `modules/hal/imu_qmi8658.yaml` (`LATTER_HAS_IMU=1`) | `mode_id: int` | Generic `latter_core::ImuPowerMode` (`Off`, `AccelOnly`, `AccelAndGyro`, `WakeOnMotion`) mapped onto chip registers |
 | `hal_init_pmu` | `modules/hal/pmu_axp2101.yaml` (`LATTER_HAS_BATTERY=1`) | — | Configure PMU at boot: mask IRQs, apply rail, TS, and charger traits |
 | `hal_release_deep_sleep_holds` | `boards/<board_id>.yaml` | — | Release GPIO holds at boot (`LatterTouchscreen` owns non-blocking `reset_pin` pulses) |
@@ -68,7 +69,7 @@ Hardware drivers compile inside [`components/latter_core/`](../components/latter
 | `include/hal_panel_power.h` | Backlight PWM (`ledc_channel_config` initialized once, active-low `en_inverted`, or `custom` via `hw_set_backlight_level`), and `mipi_spi` DCS `0x10 SLPIN` / `0x11 SLPOUT` panel sleep templates |
 | `audio_es8311.cpp` + `include/audio_router.h` | ES8311 / ES7210 (`LATTER_DRV_CODEC_ES8311`) low-power standby and wake register transitions |
 | `pm_light_sleep.cpp` + `include/hal_{sleep_pm,radio_policy,display_lifecycle}.h` | `latter_awake` power-management lock (`latter_core::pm_apply`), `DisplayLifecycleController`, light-sleep wake-pin critical section & ISR edge re-delivery, `< 1 ms` `latter_beacon` pause/resume, raw GPIO retention (`LATTER_TOUCH_RST_PIN`), and `#ifdef USE_WIFI`-guarded Wi-Fi modem-sleep policy |
-| `esphome_bridge.cpp` + `include/esphome_bridge.h` | `ESPHOME_VERSION_CODE` `static_assert` guard, 6 `latter_core::` VoiceAssistant/API helpers, `MipiDsi` zero-copy framebuffer access, and throttled OTA lifecycle handlers (`handle_ota_*`) |
+| `esphome_bridge.cpp` + `include/esphome_bridge.h` | `ESPHOME_VERSION_CODE` `static_assert` guard, 7 `latter_core::` VoiceAssistant/API/MipiDsi bridge helpers (including `get_mipi_dsi_buffer` for zero-copy framebuffer access), and throttled OTA lifecycle handlers (`handle_ota_*`) |
 
 - **QMI8658 interrupt:** set `imu_int1_pin` in `substitutions:` to match `latter_core.power.imu_int1_pin`. With the screen off, raise-to-wake arms hardware wake-on-motion instead of polling the accelerometer.
 - **Axis inversions:** apply board-specific axis inversions (`- multiply: -1.0` via `!extend`) in the board file, not in the shared module.
@@ -143,7 +144,7 @@ In screen-off quiet on battery, `apply_power_policy` releases `latter_awake` via
 ## 5. Substitutions and sdkconfig
 
 - **Substitutions:** auto-computed font sizes (`size: 1` in `modules/gui.yaml`, derived deterministically from `(W, H, PPI, view_scale, stationary)` by `latter_core::compute_auto_font_sizes()` to satisfy `[FONT MM]` and `[FONT PARITY]` with zero per-board `font_*_size` substitutions), image resize bounds (`art_resize`, `sendspin_art_resize`), Native API timing (`api_reboot_timeout`: `"15min"` stationary / `"0s"` battery, `api_outgoing_delay`: `"10s"` stationary / `"1s"` battery, `api_keepalive`: `"60s"` stationary / `"180s"` battery), audio rates (`audio_out_rate: "48000"`, `audio_out_channels: "1"`, `audio_out_bits: "16"`, `audio_in_rate: "16000"`), buffer sizes (`sendspin_buffer_size`, `announcement_buffer_size`), and `mww_internal_ram`. Display dimensions, roundness, initial device preferences (including round vs. rectangular `clock_face`), and sleep/wake policies come strictly from `latter_core:` traits in C++ (`seed_default_prefs_if_needed()` — zero `default_*` or `screen_w`/`screen_h`/`art_shape` YAML substitutions).
-- **sdkconfig (via `modules/hal/chip_esp32*.yaml`):** `esp32.framework.advanced.compiler_optimization` (`SIZE` on 8 MB PSRAM S3 with selective `-O2` on hot `latter_ui` render TUs / `PERF` on 32 MB PSRAM P4), `flash_mode: qio`, `CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"` + `CONFIG_SPIRAM_USE_MALLOC: "y"`, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (`"64"` S3 / `"128"` P4) on every board (32 MB flash boards add `enable_idf_experimental_features: true` under `esp32.framework.advanced:`).
+- **sdkconfig (via `modules/hal/chip_esp32*.yaml`):** `esp32.framework.advanced.compiler_optimization` (`SIZE` on 8 MB PSRAM S3 with selective `-O2` on hot `latter_ui` render TUs / `PERF` on 32 MB PSRAM P4), `flash_mode: qio`, `CONFIG_SPIRAM_USE_CAPS_ALLOC: "n"` + `CONFIG_SPIRAM_USE_MALLOC: "y"`, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (`"32"` S3 / `"128"` P4) on every board (32 MB flash boards add `enable_idf_experimental_features: true` under `esp32.framework.advanced:`).
 
 ## 6. ESP32-P4
 

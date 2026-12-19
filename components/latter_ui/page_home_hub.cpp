@@ -287,7 +287,7 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   const Color speak_bg = dictating ? ui::chrome_danger_bg() : ui::chrome_card_bg_off();
   const char *speak_mdi = dictating ? "mdi:microphone-off" : "mdi:microphone";
 
-  const int per_pg = home_hub_broadcast_per_page(true, has_mode_bar);
+  const int per_pg = home_hub_broadcast_per_page(has_mode_bar);
   const int total_pages = std::max(1, (total_cnt + per_pg - 1) / per_pg);
   const int pips_inset = (total_pages > 1) ? 24 : 14;
   const int speak_cy = content_bot - speak_h / 2 - std::max(2, dp_px(4));

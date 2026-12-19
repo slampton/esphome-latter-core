@@ -30,7 +30,6 @@ void DisplayLifecycleController::on_boot_active(uint32_t now_ms, int &nav_power_
   screen_off_standby = false;
   poller_held = false;
   anim_suppressed = false;
-  manual_screensaver = false;
   state = DisplayPowerState::Active;
   last_wake_ms = (now_ms != 0U) ? now_ms : 1U;
   sleep_start_time = 0U;
@@ -140,7 +139,6 @@ void DisplayLifecycleController::on_ota_end(uint32_t now_ms, int &nav_power_stat
   sleep_start_time = 0U;
   poller_held = false;
   anim_suppressed = false;
-  manual_screensaver = false;
   state = DisplayPowerState::Active;
   note_activity(now_ms);
 }

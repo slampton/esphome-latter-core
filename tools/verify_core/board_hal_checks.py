@@ -606,7 +606,7 @@ def verify_board_hal_and_security(failures: list[str]) -> None:
         _check_single_board_target(bf, sound_refs, beacon_init_py, failures)
 
     _verify_core_cpp_and_prof_gates(failures)
-    _verify_hal_and_display_only_isolation(failures)
+    _verify_hal_module_isolation(failures)
     verify_strapping_pins(failures)
     verify_component_deps(failures)
     verify_header_order(failures)
@@ -620,7 +620,7 @@ _HAL_FORBIDDEN_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
-def _verify_hal_and_display_only_isolation(failures: list[str]) -> None:
+def _verify_hal_module_isolation(failures: list[str]) -> None:
     """Enforce zero GUI/audio coupling in modules/hal/*.yaml."""
     for hal_yaml in sorted((ROOT / "modules" / "hal").glob("*.yaml")):
         rel = hal_yaml.relative_to(ROOT).as_posix()

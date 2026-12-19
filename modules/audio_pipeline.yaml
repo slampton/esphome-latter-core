@@ -8,6 +8,7 @@
 
 substitutions:
   announcement_buffer_s: "1"
+  # Default DAC volume bounds (overridden at codegen by latter_core.audio.{dac_vol_min,dac_vol_max}).
   audio_dac_vol_min: "48%"
   audio_dac_vol_max: "75%"
 

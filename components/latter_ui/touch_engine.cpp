@@ -1028,8 +1028,8 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
               bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
             rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
           } else {
-            const UiNumberId nid = TouchGestureEngine::brightness_number_id_for_kind_(bri.kind);
-            rt_.set_num_val(nid, static_cast<float>(next_pct));
+            const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
+            rt_.set_num_val(pk, static_cast<float>(next_pct));
           }
           rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
           rt_.schedule_disp();
@@ -1042,7 +1042,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
         if (gest.axis_lock == GestureAxisLock::Slider) {
           const int raw = static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 80.0f));
           const int next_pct = std::clamp(20 + ((raw + 2) / 5) * 5, 20, 100);
-          rt_.set_num_val(UiNumberId::ALERT_VOLUME, static_cast<float>(next_pct));
+          rt_.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(next_pct));
           rt_.schedule_slider_band_disp(*start_slider);
           gest.tap_cancelled = true;
         } else {
@@ -1365,7 +1365,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     if (rs.music.drilldown == MusicDrilldown::NONE) {
       if (h_dir != 0) {
         const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-        const bool always_vis = (rt_.select_opt(UiSelectId::MUSIC_OVERLAY_STYLE) == "Always Visible");
+        const bool always_vis = (rt_.select_opt(PrefKey::MUSIC_OVERLAY_STYLE) == "Always Visible");
         const bool mode_bar_visible =
             (rs.music.view != MusicView::NOW_PLAYING && rs.music.view != MusicView::LYRICS &&
              rs.music.view != MusicView::SPEAKERS) ||
@@ -1649,7 +1649,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         !broadcast_dictation_active(rs) && v_dir != 0 && gest.start_y < swipe_bot_y) {
       std::vector<std::string> phrases;
       const int total_cnt = parse_broadcast_phrases(area_ctx_state().broadcast_phrases, phrases);
-      const int per_pg = home_hub_broadcast_per_page(true, hh_has_bar);
+      const int per_pg = home_hub_broadcast_per_page(hh_has_bar);
       const int tot_pg = std::max(1, (total_cnt + per_pg - 1) / per_pg);
       bool changed = false;
       home_hub_broadcast_page() = step_v_pager(
@@ -2054,9 +2054,9 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
 
   auto drag_local_spk_vol = [&](const HitRegion *sl) {
     const int next_pct = std::clamp(static_cast<int>(std::lround(sl->norm_x(tx) * 100.0f)), 0, 100);
-    const int cur_pct = static_cast<int>(std::lround(rt_.num_val(UiNumberId::SPEAKER_VOLUME)));
+    const int cur_pct = rt_.speaker_vol_pct();
     if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
-      rt_.set_num_val(UiNumberId::SPEAKER_VOLUME, static_cast<float>(next_pct));
+      rt_.set_speaker_vol_pct(next_pct);
       if (rs.nav.quick_actions_open) {
         int qy0 = 0, qy1 = SCREEN_H - 1;
         quick_actions_row_dirty_band(0, qy0, qy1);
@@ -2067,11 +2067,11 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     }
   };
 
-  auto drag_bri_num = [&](UiNumberId nid, const HitRegion *sl) {
+  auto drag_bri_num = [&](PrefKey pk, const HitRegion *sl) {
     const int next_pct = std::clamp(1 + static_cast<int>(std::lround(sl->norm_x(tx) * 99.0f)), 1, 100);
-    const int cur_pct = static_cast<int>(std::lround(rt_.num_val(nid)));
+    const int cur_pct = static_cast<int>(std::lround(rt_.num_val(pk)));
     if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
-      rt_.set_num_val(nid, static_cast<float>(next_pct));
+      rt_.set_num_val(pk, static_cast<float>(next_pct));
       rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
       rt_.schedule_slider_band_disp(*sl);
     }
@@ -2108,7 +2108,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
           }
           return;
         }
-        drag_bri_num(TouchGestureEngine::brightness_number_id_for_kind_(bri.kind), qa_sl);
+        drag_bri_num(TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind), qa_sl);
         return;
       }
     }
@@ -2225,16 +2225,16 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
         }
         return;
       }
-      drag_bri_num(TouchGestureEngine::brightness_number_id_for_kind_(bri.kind), sl_hit);
+      drag_bri_num(TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind), sl_hit);
       return;
     }
     if (sl_hit->widget_id == WidgetId::SYS_ALERT_VOL_SLIDER &&
         rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::AUDIO) {
       const int raw = static_cast<int>(std::lround(sl_hit->norm_x(tx) * 80.0f));
       const int next_pct = std::clamp(20 + ((raw + 2) / 5) * 5, 20, 100);
-      const int cur_pct = static_cast<int>(std::lround(rt_.num_val(UiNumberId::ALERT_VOLUME)));
+      const int cur_pct = static_cast<int>(std::lround(rt_.num_val(PrefKey::ALERT_VOLUME)));
       if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
-        rt_.set_num_val(UiNumberId::ALERT_VOLUME, static_cast<float>(next_pct));
+        rt_.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(next_pct));
         rt_.schedule_slider_band_disp(*sl_hit);
       }
       return;
@@ -2417,7 +2417,7 @@ bool TouchGestureEngine::allow_active_touch_down_(TouchGestureEngine &eng, int t
     // Only Screen Off (state 2 or physical panel off) is gated by tap_to_wake; a visible
     // Screensaver (state 1 with panel on) always wakes cleanly on a single tap.
     if (rs.nav.display_power_state == 2 || !rt.panel_is_on) {
-      const std::string_view tw_mode = rt.select_opt(UiSelectId::TAP_WAKE_MODE);
+      const std::string_view tw_mode = rt.select_opt(PrefKey::TAP_TO_WAKE);
       if (!accept_screen_off_tap(tw_mode, rt.usb_connected, now_ms)) return false;
     }
     note_wake_reason(WakeReason::TOUCH);
@@ -2550,95 +2550,34 @@ void TouchGestureEngine::tick(uint32_t now_ms, bool from_render_frame) {
   }
 }
 
-std::string_view UiTouchRuntime::select_opt(UiSelectId sid) const noexcept {
-  using S = UiSelectId;
+std::string_view UiTouchRuntime::select_opt(PrefKey pk) const noexcept {
   const auto &p = persisted_prefs();
-  switch (sid) {
-    case S::TAP_WAKE_MODE: return pref_tap_to_wake_cstr(p);
-    case S::MUSIC_OVERLAY_STYLE: return pref_music_overlay_style_cstr(p);
-    case S::MUSIC_AUTO_OPEN: return pref_music_auto_open_cstr(p);
-    case S::NAV_BAR_OVERFLOW: return pref_nav_bar_overflow_cstr(p);
-    case S::MUSIC_FULLSCREEN_ART_MODE: return pref_album_art_style_cstr(p);
-    case S::MUSIC_ALBUM_SORT_ORDER: return pref_album_sort_order_cstr(p);
-    case S::MUSIC_ARTIST_ALBUM_SORT_ORDER: return pref_artist_album_sort_order_cstr(p);
-    case S::MUSIC_PODCAST_SORT_ORDER: return pref_podcast_sort_order_cstr(p);
-    case S::VA_WAKE_WORD_MODE: return pref_wake_word_mode_cstr(p);
-    case S::VA_VISUAL_PROFILE: return pref_va_visual_profile_cstr(p);
-    case S::WW_SENS_OKAY_NABU: return pref_ww_sens_cstr(p.ww_sens_okay_nabu);
-    case S::WW_SENS_HEY_LUNA: return pref_ww_sens_cstr(p.ww_sens_hey_luna);
-    case S::WW_SENS_HEY_JARVIS: return pref_ww_sens_cstr(p.ww_sens_hey_jarvis);
-    case S::WW_SENS_HEY_MYCROFT: return pref_ww_sens_cstr(p.ww_sens_hey_mycroft);
-    case S::WW_SENS_ALEXA: return pref_ww_sens_cstr(p.ww_sens_alexa);
-    case S::ACCENT_COLOR: return pref_accent_color_cstr(p);
-    case S::GLASS_STYLE: return pref_glass_style_cstr(p);
-    case S::PICKUP_WAKE_MODE: return pref_pickup_to_wake_cstr(p);
-    case S::DISPLAY_OFF_TIMEOUT: return pref_battery_screen_timeout_cstr(p);
-    case S::SCREENSAVER_MODE: return pref_screensaver_mode_cstr(p);
-    case S::SCREENSAVER_STYLE: return pref_screensaver_style_cstr(p);
-    case S::SCREENSAVER_DOCKED_TIMEOUT: return pref_docked_idle_timeout_cstr(p);
-    case S::HIBERNATE_TIMEOUT_MODE: return pref_battery_hibernate_timeout_cstr(p);
-    case S::DEFAULT_START_APP: return pref_start_screen_cstr(p);
-    case S::CLOCK_FACE_STYLE: return pref_clock_face_cstr(p);
-    case S::TIME_FORMAT: return pref_time_format_cstr(p);
-    case S::HOME_CLOCK_TAP_ACTION: return pref_home_clock_tap_cstr(p);
-    case S::HOME_DATE_TAP_ACTION: return pref_home_date_tap_cstr(p);
-    case S::HOME_WEATHER_TAP_ACTION: return pref_home_weather_tap_cstr(p);
-    case S::AUTO_BRIGHTNESS_MODE: return pref_auto_brightness_mode_cstr(p);
-    case S::BEDTIME_DISPLAY: return pref_bedtime_display_cstr(p);
-    case S::CAMERA_DEFAULT_VIEW: return pref_camera_default_view_cstr(p);
-    case S::CAMERA_CAROUSEL_INTERVAL: return pref_camera_carousel_interval_cstr(p);
-    case S::CAMERA_FRAMING: return pref_camera_framing_cstr(p);
-    case S::CAMERA_STREAM_MODE: return pref_camera_stream_mode_cstr(p);
-    case S::CAMERA_DOORBELL_POPUP: return pref_camera_doorbell_popup_cstr(p);
-    case S::BLE_BEACON_MODE: return pref_ble_beacon_mode_cstr(p);
+  switch (pk) {
+    case PrefKey::TAP_TO_WAKE: return pref_tap_to_wake_cstr(p);
+    case PrefKey::MUSIC_OVERLAY_STYLE: return pref_music_overlay_style_cstr(p);
+    case PrefKey::MUSIC_AUTO_OPEN: return pref_music_auto_open_cstr(p);
+    case PrefKey::NAV_BAR_OVERFLOW: return pref_nav_bar_overflow_cstr(p);
+    case PrefKey::ALBUM_ART_STYLE: return pref_album_art_style_cstr(p);
+    case PrefKey::WAKE_WORD_MODE: return pref_wake_word_mode_cstr(p);
+    case PrefKey::ACCENT_COLOR: return pref_accent_color_cstr(p);
+    case PrefKey::GLASS_STYLE: return pref_glass_style_cstr(p);
+    case PrefKey::PICKUP_TO_WAKE: return pref_pickup_to_wake_cstr(p);
+    case PrefKey::BATTERY_SCREEN_TIMEOUT: return pref_battery_screen_timeout_cstr(p);
+    case PrefKey::SCREENSAVER_MODE: return pref_screensaver_mode_cstr(p);
+    case PrefKey::SCREENSAVER_STYLE: return pref_screensaver_style_cstr(p);
+    case PrefKey::DOCKED_IDLE_TIMEOUT: return pref_docked_idle_timeout_cstr(p);
+    case PrefKey::BATTERY_HIBERNATE_TIMEOUT: return pref_battery_hibernate_timeout_cstr(p);
+    case PrefKey::CLOCK_FACE: return pref_clock_face_cstr(p);
+    case PrefKey::TIME_FORMAT: return pref_time_format_cstr(p);
+    case PrefKey::AUTO_BRIGHTNESS_MODE: return pref_auto_brightness_mode_cstr(p);
+    case PrefKey::BEDTIME_DISPLAY: return pref_bedtime_display_cstr(p);
+    case PrefKey::BLE_BEACON_MODE: return pref_ble_beacon_mode_cstr(p);
+    default: return {};
   }
-  return {};
 }
 
-void UiTouchRuntime::set_select_opt(UiSelectId sid, std::string_view opt, bool /*pub*/) const {
-  using S = UiSelectId;
-  using K = PrefKey;
-  K pk = K::COUNT;
-  switch (sid) {
-    case S::TAP_WAKE_MODE: pk = K::TAP_TO_WAKE; break;
-    case S::MUSIC_OVERLAY_STYLE: pk = K::MUSIC_OVERLAY_STYLE; break;
-    case S::MUSIC_AUTO_OPEN: pk = K::MUSIC_AUTO_OPEN; break;
-    case S::NAV_BAR_OVERFLOW: pk = K::NAV_BAR_OVERFLOW; break;
-    case S::MUSIC_FULLSCREEN_ART_MODE: pk = K::ALBUM_ART_STYLE; break;
-    case S::MUSIC_ALBUM_SORT_ORDER: pk = K::ALBUM_SORT_ORDER; break;
-    case S::MUSIC_ARTIST_ALBUM_SORT_ORDER: pk = K::ARTIST_ALBUM_SORT_ORDER; break;
-    case S::MUSIC_PODCAST_SORT_ORDER: pk = K::PODCAST_SORT_ORDER; break;
-    case S::VA_WAKE_WORD_MODE: pk = K::WAKE_WORD_MODE; break;
-    case S::VA_VISUAL_PROFILE: pk = K::VA_VISUAL_PROFILE; break;
-    case S::WW_SENS_OKAY_NABU: pk = K::WW_SENS_OKAY_NABU; break;
-    case S::WW_SENS_HEY_LUNA: pk = K::WW_SENS_HEY_LUNA; break;
-    case S::WW_SENS_HEY_JARVIS: pk = K::WW_SENS_HEY_JARVIS; break;
-    case S::WW_SENS_HEY_MYCROFT: pk = K::WW_SENS_HEY_MYCROFT; break;
-    case S::WW_SENS_ALEXA: pk = K::WW_SENS_ALEXA; break;
-    case S::ACCENT_COLOR: pk = K::ACCENT_COLOR; break;
-    case S::GLASS_STYLE: pk = K::GLASS_STYLE; break;
-    case S::PICKUP_WAKE_MODE: pk = K::PICKUP_TO_WAKE; break;
-    case S::DISPLAY_OFF_TIMEOUT: pk = K::BATTERY_SCREEN_TIMEOUT; break;
-    case S::SCREENSAVER_MODE: pk = K::SCREENSAVER_MODE; break;
-    case S::SCREENSAVER_STYLE: pk = K::SCREENSAVER_STYLE; break;
-    case S::SCREENSAVER_DOCKED_TIMEOUT: pk = K::DOCKED_IDLE_TIMEOUT; break;
-    case S::HIBERNATE_TIMEOUT_MODE: pk = K::BATTERY_HIBERNATE_TIMEOUT; break;
-    case S::DEFAULT_START_APP: pk = K::START_SCREEN; break;
-    case S::CLOCK_FACE_STYLE: pk = K::CLOCK_FACE; break;
-    case S::TIME_FORMAT: pk = K::TIME_FORMAT; break;
-    case S::HOME_CLOCK_TAP_ACTION: pk = K::HOME_CLOCK_TAP_ACTION; break;
-    case S::HOME_DATE_TAP_ACTION: pk = K::HOME_DATE_TAP_ACTION; break;
-    case S::HOME_WEATHER_TAP_ACTION: pk = K::HOME_WEATHER_TAP_ACTION; break;
-    case S::AUTO_BRIGHTNESS_MODE: pk = K::AUTO_BRIGHTNESS_MODE; break;
-    case S::BEDTIME_DISPLAY: pk = K::BEDTIME_DISPLAY; break;
-    case S::CAMERA_DEFAULT_VIEW: pk = K::CAMERA_DEFAULT_VIEW; break;
-    case S::CAMERA_CAROUSEL_INTERVAL: pk = K::CAMERA_CAROUSEL_INTERVAL; break;
-    case S::CAMERA_FRAMING: pk = K::CAMERA_FRAMING; break;
-    case S::CAMERA_STREAM_MODE: pk = K::CAMERA_STREAM_MODE; break;
-    case S::CAMERA_DOORBELL_POPUP: pk = K::CAMERA_DOORBELL_POPUP; break;
-    case S::BLE_BEACON_MODE: pk = K::BLE_BEACON_MODE; break;
-  }
-  if (pk == K::COUNT) return;
+void UiTouchRuntime::set_select_opt(PrefKey pk, std::string_view opt) const {
+  if (pk == PrefKey::COUNT) return;
   const uint32_t now_ms = TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms());
   uint32_t eff = 0U;
   if (latter_core::record_local_pref_edit(pk, opt, now_ms, eff)) {
@@ -2647,49 +2586,22 @@ void UiTouchRuntime::set_select_opt(UiSelectId sid, std::string_view opt, bool /
   }
 }
 
-bool UiTouchRuntime::sw_state(UiSwitchId swid) const noexcept {
-  using W = UiSwitchId;
+bool UiTouchRuntime::sw_state(PrefKey pk) const noexcept {
   const auto &p = persisted_prefs();
-  switch (swid) {
-    case W::HOME_WEATHER_BG: return p.weather_background;
-    case W::WEATHER_APP_BG: return p.weather_app_background;
-    case W::HOME_WAKE_GREETING: return p.wake_greeting;
-    case W::HOME_SHOW_DATE: return p.home_show_date;
-    case W::HOME_SHOW_TIME: return p.home_show_time;
-    case W::HOME_SHOW_WEATHER: return p.home_show_weather;
-    case W::HOME_SHOW_BATTERY: return p.home_show_battery;
-    case W::BLE_AREA_BEACON: return p.ble_beacon_enabled;
-    case W::GAME_SOUND: return p.game_sound_effects;
-    case W::VA_WAKE_SCREEN: return p.wake_screen_on_assist;
-    case W::SCREENSAVER_PHOTO_CLOCK: return p.screensaver_photo_clock;
-    case W::BEDTIME_MODE: return p.bedtime_active;
-    case W::DO_NOT_DISTURB: return p.do_not_disturb;
+  switch (pk) {
+    case PrefKey::WEATHER_BACKGROUND: return p.weather_background;
+    case PrefKey::BLE_BEACON_ENABLED: return p.ble_beacon_enabled;
+    case PrefKey::GAME_SOUND_EFFECTS: return p.game_sound_effects;
+    case PrefKey::WAKE_SCREEN_ON_ASSIST: return p.wake_screen_on_assist;
+    case PrefKey::BEDTIME_ACTIVE: return p.bedtime_active;
+    case PrefKey::DO_NOT_DISTURB: return p.do_not_disturb;
+    default: return false;
   }
-  return false;
 }
 
-void UiTouchRuntime::sw_toggle(UiSwitchId swid) const {
-  using W = UiSwitchId;
-  using K = PrefKey;
-  const auto &p = persisted_prefs();
-  K pk = K::COUNT;
-  bool next_val = false;
-  switch (swid) {
-    case W::HOME_WEATHER_BG: pk = K::WEATHER_BACKGROUND; next_val = !p.weather_background; break;
-    case W::WEATHER_APP_BG: pk = K::WEATHER_APP_BACKGROUND; next_val = !p.weather_app_background; break;
-    case W::HOME_WAKE_GREETING: pk = K::WAKE_GREETING; next_val = !p.wake_greeting; break;
-    case W::HOME_SHOW_DATE: pk = K::HOME_SHOW_DATE; next_val = !p.home_show_date; break;
-    case W::HOME_SHOW_TIME: pk = K::HOME_SHOW_TIME; next_val = !p.home_show_time; break;
-    case W::HOME_SHOW_WEATHER: pk = K::HOME_SHOW_WEATHER; next_val = !p.home_show_weather; break;
-    case W::HOME_SHOW_BATTERY: pk = K::HOME_SHOW_BATTERY; next_val = !p.home_show_battery; break;
-    case W::BLE_AREA_BEACON: pk = K::BLE_BEACON_ENABLED; next_val = !p.ble_beacon_enabled; break;
-    case W::GAME_SOUND: pk = K::GAME_SOUND_EFFECTS; next_val = !p.game_sound_effects; break;
-    case W::VA_WAKE_SCREEN: pk = K::WAKE_SCREEN_ON_ASSIST; next_val = !p.wake_screen_on_assist; break;
-    case W::SCREENSAVER_PHOTO_CLOCK: pk = K::SCREENSAVER_PHOTO_CLOCK; next_val = !p.screensaver_photo_clock; break;
-    case W::BEDTIME_MODE: pk = K::BEDTIME_ACTIVE; next_val = !p.bedtime_active; break;
-    case W::DO_NOT_DISTURB: pk = K::DO_NOT_DISTURB; next_val = !p.do_not_disturb; break;
-  }
-  if (pk == K::COUNT) return;
+void UiTouchRuntime::sw_toggle(PrefKey pk) const {
+  if (pk == PrefKey::COUNT) return;
+  const bool next_val = !sw_state(pk);
   const uint32_t now_ms = TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms());
   uint32_t eff = 0U;
   if (latter_core::record_local_pref_edit(pk, next_val ? "1" : "0", now_ms, eff)) {
@@ -2698,60 +2610,54 @@ void UiTouchRuntime::sw_toggle(UiSwitchId swid) const {
   }
 }
 
-float UiTouchRuntime::num_val(UiNumberId nid) const noexcept {
-  using N = UiNumberId;
-  const auto &p = persisted_prefs();
-  switch (nid) {
-    case N::VOLUME_STEP_SIZE: return static_cast<float>(p.volume_step_size);
-    case N::SPEAKER_VOLUME:
-      if (!std::isnan(local_mp_volume) && local_mp_volume >= 0.0f && local_mp_volume <= 1.0f) {
-        return std::round(local_mp_volume * 100.0f);
-      }
-      return static_cast<float>(p.speaker_volume_pct);
-    case N::ALERT_VOLUME: return static_cast<float>(p.alert_volume);
-    case N::MANUAL_BRIGHTNESS: return static_cast<float>(p.manual_brightness_pct());
-    case N::DAY_BRIGHTNESS: return static_cast<float>(p.day_brightness_pct());
-    case N::NIGHT_BRIGHTNESS: return static_cast<float>(p.night_brightness_pct());
-    case N::BEDTIME_BRIGHTNESS: return static_cast<float>(p.bedtime_brightness_pct());
-    case N::DAY_START_HOUR: return static_cast<float>(p.day_start_hour);
-    case N::NIGHT_START_HOUR: return static_cast<float>(p.night_start_hour);
+int UiTouchRuntime::speaker_vol_pct() const noexcept {
+  if (!std::isnan(local_mp_volume) && local_mp_volume >= 0.0f && local_mp_volume <= 1.0f) {
+    return std::clamp(static_cast<int>(std::lround(local_mp_volume * 100.0f)), 0, 100);
   }
-  return 0.0f;
+  return std::clamp<int>(persisted_prefs().speaker_volume_pct, 0, 100);
 }
 
-void UiTouchRuntime::set_num_val(UiNumberId nid, float val) const {
-  using N = UiNumberId;
-  using K = PrefKey;
+void UiTouchRuntime::set_speaker_vol_pct(int pct) const {
   const uint32_t now_ms = TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms());
-  if (nid == N::SPEAKER_VOLUME) {
-    const int cl_pct = std::clamp(static_cast<int>(std::lround(val)), 0, 100);
-    auto &p = persisted_prefs();
-    if (cl_pct > 0) {
-      runtime_state().nav.pre_mute_volume_pct = static_cast<uint8_t>(std::clamp(cl_pct, 10, 100));
-    }
-    if (p.speaker_volume_pct != static_cast<uint8_t>(cl_pct)) {
-      p.speaker_volume_pct = static_cast<uint8_t>(cl_pct);
-      schedule_persisted_prefs_save(now_ms);
-    }
-    local_mp_volume = static_cast<float>(cl_pct) * 0.01f;
-    last_local_vol_tap_ms() = now_ms;
-    cmd(UiHostCmd::SET_LOCAL_SPEAKER_VOL_PCT, cl_pct);
-    return;
+  const int cl_pct = std::clamp(pct, 0, 100);
+  auto &p = persisted_prefs();
+  if (cl_pct > 0) {
+    runtime_state().nav.pre_mute_volume_pct = static_cast<uint8_t>(std::clamp(cl_pct, 10, 100));
   }
-  K pk = K::COUNT;
+  if (p.speaker_volume_pct != static_cast<uint8_t>(cl_pct)) {
+    p.speaker_volume_pct = static_cast<uint8_t>(cl_pct);
+    schedule_persisted_prefs_save(now_ms);
+  }
+  local_mp_volume = static_cast<float>(cl_pct) * 0.01f;
+  last_local_vol_tap_ms() = now_ms;
+  cmd(UiHostCmd::SET_LOCAL_SPEAKER_VOL_PCT, cl_pct);
+}
+
+float UiTouchRuntime::num_val(PrefKey pk) const noexcept {
+  const auto &p = persisted_prefs();
+  switch (pk) {
+    case PrefKey::VOLUME_STEP_SIZE: return static_cast<float>(p.volume_step_size);
+    case PrefKey::ALERT_VOLUME: return static_cast<float>(p.alert_volume);
+    case PrefKey::MANUAL_BRIGHTNESS: return static_cast<float>(p.manual_brightness_pct());
+    case PrefKey::DAY_BRIGHTNESS: return static_cast<float>(p.day_brightness_pct());
+    case PrefKey::NIGHT_BRIGHTNESS: return static_cast<float>(p.night_brightness_pct());
+    case PrefKey::BEDTIME_BRIGHTNESS: return static_cast<float>(p.bedtime_brightness_pct());
+    default: return 0.0f;
+  }
+}
+
+void UiTouchRuntime::set_num_val(PrefKey pk, float val) const {
+  const uint32_t now_ms = TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms());
   int cl_val = static_cast<int>(std::lround(val));
-  switch (nid) {
-    case N::VOLUME_STEP_SIZE: pk = K::VOLUME_STEP_SIZE; cl_val = std::clamp(cl_val, 1, 10); break;
-    case N::SPEAKER_VOLUME: break;
-    case N::ALERT_VOLUME: pk = K::ALERT_VOLUME; cl_val = std::clamp(cl_val, 20, 100); break;
-    case N::MANUAL_BRIGHTNESS: pk = K::MANUAL_BRIGHTNESS; cl_val = std::clamp(cl_val, 1, 100); break;
-    case N::DAY_BRIGHTNESS: pk = K::DAY_BRIGHTNESS; cl_val = std::clamp(cl_val, 1, 100); break;
-    case N::NIGHT_BRIGHTNESS: pk = K::NIGHT_BRIGHTNESS; cl_val = std::clamp(cl_val, 1, 100); break;
-    case N::BEDTIME_BRIGHTNESS: pk = K::BEDTIME_BRIGHTNESS; cl_val = std::clamp(cl_val, 1, 100); break;
-    case N::DAY_START_HOUR: pk = K::DAY_START_HOUR; cl_val = std::clamp(cl_val, 0, 23); break;
-    case N::NIGHT_START_HOUR: pk = K::NIGHT_START_HOUR; cl_val = std::clamp(cl_val, 0, 23); break;
+  switch (pk) {
+    case PrefKey::VOLUME_STEP_SIZE: cl_val = std::clamp(cl_val, 1, 10); break;
+    case PrefKey::ALERT_VOLUME: cl_val = std::clamp(cl_val, 20, 100); break;
+    case PrefKey::MANUAL_BRIGHTNESS:
+    case PrefKey::DAY_BRIGHTNESS:
+    case PrefKey::NIGHT_BRIGHTNESS:
+    case PrefKey::BEDTIME_BRIGHTNESS: cl_val = std::clamp(cl_val, 1, 100); break;
+    default: return;
   }
-  if (pk == K::COUNT) return;
   char buf[16];
   const int n = std::snprintf(buf, sizeof(buf), "%d", cl_val);
   if (n <= 0) return;

@@ -474,7 +474,7 @@ void TouchGestureEngine::do_music_step_volume_(int dir, const UiTouchRuntime &rt
     m.note_opt_muted(ms, false, now_ms);
     unmuted = true;
   }
-  step_music_volume_feedback(dir, rt.num_val(UiNumberId::VOLUME_STEP_SIZE),
+  step_music_volume_feedback(dir, rt.num_val(PrefKey::VOLUME_STEP_SIZE),
                              ms.is_local, rt.local_mp_volume, now_ms, m);
   rt.cmd(UiHostCmd::MUSIC_STEP_VOLUME, dir);
   if (unmuted) {
@@ -519,7 +519,7 @@ bool TouchGestureEngine::handle_tap_music_(
   auto &m = rs.music;
   auto &ms = media_state();
   const std::string spk = TouchGestureEngine::resolve_music_speaker_entity_(rs);
-  const bool always_vis = (rt_.select_opt(UiSelectId::MUSIC_OVERLAY_STYLE) == "Always Visible");
+  const bool always_vis = (rt_.select_opt(PrefKey::MUSIC_OVERLAY_STYLE) == "Always Visible");
   const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
 
   auto return_now_playing_dirty = [&]() {

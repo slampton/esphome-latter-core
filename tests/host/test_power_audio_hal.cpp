@@ -987,7 +987,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
       duck_pos += 28U;
     }
   }
-  // Wave 1 single-owner audio hardware invariants (sync_audio_hw_state + resolve_audio_hw_state)
+  // Single-owner audio hardware invariants (sync_audio_hw_state + resolve_audio_hw_state)
   LATTER_CHECK(audio_scr_yaml.find("- id: sync_audio_hw_state") != std::string::npos);
   LATTER_CHECK(audio_scr_yaml.find("resolve_audio_hw_state(") != std::string::npos);
   LATTER_CHECK(count_substr(audio_scr_yaml, "hal_set_dac_mute") <= 2U);
@@ -1666,9 +1666,9 @@ void test_display_lifecycle_controller() {
   LATTER_CHECK(dl.state == DisplayPowerState::Active && !disp_poller_held());
   dl.reset();
 
-  // Wave 2: Single-owner standby transition planner truth-table matrix
+  // Single-owner standby transition planner truth-table matrix
   {
-    // Bug #1 (D-096): Stationary + screensaver_mode=Never + Daytime Idle -> TurnScreenOff
+    // D-096: Stationary + screensaver_mode=Never + Daytime Idle -> TurnScreenOff
     constexpr auto p_stat_idle = plan_standby_transition(
         StandbyTrigger::Idle, /*is_stationary=*/true, /*usb_connected=*/true,
         /*screensaver_mode=*/2U, /*bedtime_active=*/false, "Screen Off", "Ambient Clock");
@@ -1679,7 +1679,7 @@ void test_display_lifecycle_controller() {
         StandbyTrigger::Idle, true, true, 0U, false, "Screen Off", "Photo Frame");
     static_assert(p_stat_docked.outcome == StandbyOutcome::EnterScreensaver && !p_stat_docked.clear_non_photo_art);
 
-    // Bug #2 (D-067): Portable battery + screensaver_mode=Always + Daytime UsbUnplug -> KeepCurrent
+    // D-067: Portable battery + screensaver_mode=Always + Daytime UsbUnplug -> KeepCurrent
     constexpr auto p_usb_always = plan_standby_transition(
         StandbyTrigger::UsbUnplug, false, false, 1U, false, "Screen Off", "Aurora");
     static_assert(p_usb_always.outcome == StandbyOutcome::KeepCurrent);
@@ -1694,7 +1694,7 @@ void test_display_lifecycle_controller() {
         StandbyTrigger::UsbUnplug, false, false, 1U, true, "Ambient Clock", "Ambient Clock");
     static_assert(p_usb_bt.outcome == StandbyOutcome::TurnScreenOff);
 
-    // Decision #1: Portable battery + Bedtime (Ambient Clock) + Manual -> TurnScreenOff
+    // Portable battery + Bedtime (Ambient Clock) + Manual -> TurnScreenOff
     constexpr auto p_man_bt_batt = plan_standby_transition(
         StandbyTrigger::Manual, false, false, 1U, true, "Ambient Clock", "Ambient Clock");
     static_assert(p_man_bt_batt.outcome == StandbyOutcome::TurnScreenOff);
@@ -1721,7 +1721,7 @@ void test_display_lifecycle_controller() {
     static_assert(p_man_clk.outcome == StandbyOutcome::EnterScreensaver && p_man_clk.clear_non_photo_art);
   }
 
-  // Wave 2: Bug #3 (activate_screensaver invalidates published display state) & Bug #4 (brightness purity & Bedtime greeting)
+  // activate_screensaver invalidates published display state & brightness purity wrt Bedtime greeting
   {
     reset_runtime_state();
     persisted_prefs() = PersistedDevicePrefs{};
@@ -1830,7 +1830,7 @@ void test_display_lifecycle_controller() {
     persisted_prefs() = PersistedDevicePrefs{};
   }
 
-  // Wave 2: Permanent static YAML/C++ single-owner guardrails
+  // Permanent static YAML/C++ single-owner guardrails
   {
     auto count_substr = [](const std::string &hay, std::string_view needle) -> size_t {
       size_t cnt = 0U, pos = 0U;
@@ -1872,7 +1872,7 @@ void test_display_lifecycle_controller() {
     LATTER_CHECK(w2_bridge.find(".sleep_start_time = ") == std::string::npos);
     LATTER_CHECK(w2_audio_sess.find(".sleep_start_time = ") == std::string::npos);
 
-    // Bug #1 (D-096) stationary guard removed from sleep_lifecycle.yaml
+    // D-096 stationary guard removed from sleep_lifecycle.yaml
     LATTER_CHECK(w2_sleep.find("#if !LATTER_IS_STATIONARY") == std::string::npos);
 
     // FLASHLIGHT_FULL_BRIGHTNESS retired cleanly
@@ -2468,7 +2468,7 @@ void test_compiled_camera_and_power_supervisors() {
   LATTER_CHECK(preempt_va_for_alert_state(70500U, true));
   LATTER_CHECK(!r_au.remote.dictation_active);
 
-  // Wave 1: Single-owner resolve_audio_hw_state() matrix & regression checks
+  // Single-owner resolve_audio_hw_state() matrix & regression checks
   {
     reset_runtime_state();
     audio_arbitrator().reset();
@@ -2832,18 +2832,18 @@ void test_compiled_camera_and_power_supervisors() {
   }
 }
 
-void test_wave6_video_fetchers_and_intercom() {
+void test_video_fetchers_and_intercom() {
   using namespace latter_core;
   using namespace latter_ui;
   reset_runtime_state();
 
-  // 1. F4: MjpegFrameParser boundary extraction edge cases
+  // 1. MjpegFrameParser boundary extraction edge cases
   LATTER_CHECK(extract_multipart_boundary("multipart/x-mixed-replace").empty());
   LATTER_CHECK(extract_multipart_boundary("multipart/x-mixed-replace; boundary=\"frame;v=1\"").compare("frame;v=1") == 0);
   LATTER_CHECK(extract_multipart_boundary("multipart/x-mixed-replace; boundary=--mybound; charset=utf-8") == "mybound");
   LATTER_CHECK(extract_multipart_boundary("--rawbound") == "rawbound");
 
-  // 2. F4: Oversized Content-Length (> 4x max_frame_bytes) rejected immediately as corrupt (no 1 GB skip stall)
+  // 2. Oversized Content-Length (> 4x max_frame_bytes) rejected immediately as corrupt (no 1 GB skip stall)
   {
     MjpegFrameParser parser(1024U);
     parser.set_boundary("multipart/x-mixed-replace; boundary=frame");
@@ -2858,7 +2858,7 @@ void test_wave6_video_fetchers_and_intercom() {
     LATTER_CHECK(got.size() == 1U && got[0] == 6U);
   }
 
-  // 3. F4: Headerless SCAN_EOI skips embedded EXIF APP1 thumbnail FF D9 before SOS (0xFF 0xDA)
+  // 3. Headerless SCAN_EOI skips embedded EXIF APP1 thumbnail FF D9 before SOS (0xFF 0xDA)
   {
     MjpegFrameParser parser(1024U);
     parser.set_boundary("");
@@ -2876,7 +2876,7 @@ void test_wave6_video_fetchers_and_intercom() {
     LATTER_CHECK(got.size() == 1U && got[0] == sizeof(jpeg_with_exif));
   }
 
-  // 4. F2 & P2: ScopedVideoFrame RAII + is_quiesced / stop_and_wait
+  // 4. ScopedVideoFrame RAII + is_quiesced / stop_and_wait
   {
     auto &vc = video_client();
     vc.reset_for_test();
@@ -2896,7 +2896,7 @@ void test_wave6_video_fetchers_and_intercom() {
     vc.reset_for_test();
   }
 
-  // 5. F6, F9, F10, F15: Single-owner online art, camera visibility, HUD visibility, Grid snapshot URL
+  // 5. Single-owner online art, camera visibility, HUD visibility, Grid snapshot URL
   {
     auto &rs = runtime_state();
     auto &prefs = persisted_prefs();
@@ -2925,7 +2925,7 @@ void test_wave6_video_fetchers_and_intercom() {
     LATTER_CHECK(!is_camera_stream_visible(rs, false));
     rs.cameras.quick_reply_open = false;
 
-    // F15: is_camera_hud_visible honors always-on HUD (timeout idx 3 -> 0 ms) & active call/listen
+    // is_camera_hud_visible honors always-on HUD (timeout idx 3 -> 0 ms) & active call/listen
     rs.cameras.hud_active = false;
     prefs.camera_hud_timeout = 1U;  // 6s
     LATTER_CHECK(!is_camera_hud_visible(rs, prefs));
@@ -2936,7 +2936,7 @@ void test_wave6_video_fetchers_and_intercom() {
     LATTER_CHECK(is_camera_hud_visible(rs, prefs));
     cam_listen_active() = false;
 
-    // F10: build_camera_grid_snapshot_url
+    // build_camera_grid_snapshot_url
     const std::string ents[2] = {"camera.front", "camera.driveway"};
     const std::string grid_url = build_camera_grid_snapshot_url(
         "http://192.168.1.5:8123/api/latter/camera_stream/dev?sig=abc", ents, 2, 320, 320, false, 12345U);
@@ -2946,7 +2946,7 @@ void test_wave6_video_fetchers_and_intercom() {
     LATTER_CHECK(grid_url.find("v=12345") != std::string::npos);
   }
 
-  // 6. F8: dismiss_active_alert_banner requests resync_camera_stream when live popup closes on CAMERAS
+  // 6. dismiss_active_alert_banner requests resync_camera_stream when live popup closes on CAMERAS
   {
     reset_runtime_state();
     auto &rs = runtime_state();
@@ -2958,7 +2958,7 @@ void test_wave6_video_fetchers_and_intercom() {
     LATTER_CHECK(!rs.alert.active && !rs.cameras.doorbell_live_popup_active);
   }
 
-  // 7. F11, F12, P1-5: 1-tap Talk (start_call_ptt -> finish_ptt_stt emits resume_listen=true without premature listen_start)
+  // 7. 1-tap Talk (start_call_ptt -> finish_ptt_stt emits resume_listen=true without premature listen_start)
   //    + active_audio_cam_entity pinned across camera switches
   {
     reset_runtime_state();
@@ -2969,7 +2969,7 @@ void test_wave6_video_fetchers_and_intercom() {
     rs.cameras.tab = CamerasTab::SINGLE;
     rs.cameras.selected_idx = 0;
 
-    struct Wave6FakeOutbox {
+    struct FakeRpcOutbox {
       std::vector<std::string> frames;
       void publish_state(const std::string &s) { frames.push_back(s); }
     } outbox;
@@ -3207,7 +3207,7 @@ void run_power_audio_hal_tests() {
   test_audio_path_and_intercom_arbitrator();
   test_profiler_timer_and_logging_policy();
   test_compiled_camera_and_power_supervisors();
-  test_wave6_video_fetchers_and_intercom();
+  test_video_fetchers_and_intercom();
   test_manual_screensaver_preview_and_battery_clock_sweep();
   test_hibernate_wake_boot_sync_gate_and_timing();
 }

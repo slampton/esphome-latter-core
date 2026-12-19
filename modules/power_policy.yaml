@@ -30,7 +30,7 @@ interval:
               ble_active_1s, rs.audio.mww_running(), rs.audio.va_running(),
               rs.audio.local_mp_not_idle(), rs.nav.gui_page);
 
-          // 2-3. Audio / Wake-Word / Voice Assistant 1s supervisor (bound by audio_scripts.yaml; no-op when audio-less)
+          // 2-3. Audio / Wake-Word / Voice Assistant 1s supervisor (bound by audio_scripts.yaml)
           const uint32_t now_1s_ms = millis();
           #ifdef USE_WIFI
           const bool wifi_conn_1s = id(wifi_ctrl).is_connected();
@@ -39,7 +39,7 @@ interval:
           #endif
           rs.audio.tick_1s(now_1s_ms, wifi_conn_1s);
 
-          // 4. Touch recovery (owned by LatterTouchscreen; no-op when touch-less), Flight Recorder & Telemetry
+          // 4. Touch recovery (owned by LatterTouchscreen), Flight Recorder & Telemetry
           if (!rs.nav.is_hibernating && !rs.nav.is_restarting && !rs.nav.ota_in_progress) {
             latter_core::hal_touch_recover_if_failed(now_1s_ms);
           }

@@ -173,10 +173,6 @@ inline constexpr SizeClass compute_size_class(const UiDisplaySpec &spec) noexcep
   return SizeClass::Regular;
 }
 
-inline constexpr SizeClass current_size_class() noexcept {
-  return compute_size_class(current_display_spec());
-}
-
 // ==============================================================================
 // Auto-Derived 10-Font Typography Ramp (mirrored 1:1 in latter_core/__init__.py)
 // ==============================================================================

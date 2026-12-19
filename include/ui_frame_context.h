@@ -203,7 +203,6 @@ struct ParsedIsoTimestamp {
   int minute{0};
   int second{0};
   bool has_tz{false};
-  int tz_offset_sec{0};
   int64_t utc_epoch_sec{0};
 };
 
@@ -284,11 +283,7 @@ struct UiFrameContext {
   UiStrView weather_sim_opt{latter_core::kPrefDefaultWeatherSimCondition.data(), latter_core::kPrefDefaultWeatherSimCondition.size()};
   UiStrView music_overlay_style_opt{latter_core::kPrefDefaultMusicOverlayStyle.data(), latter_core::kPrefDefaultMusicOverlayStyle.size()};
   UiStrView music_auto_open_opt{latter_core::kPrefDefaultMusicAutoOpen.data(), latter_core::kPrefDefaultMusicAutoOpen.size()};
-  UiStrView nav_bar_overflow_opt{latter_core::kPrefDefaultNavBarOverflow.data(), latter_core::kPrefDefaultNavBarOverflow.size()};
   UiStrView music_fullscreen_art_opt{latter_core::kPrefDefaultAlbumArtStyle.data(), latter_core::kPrefDefaultAlbumArtStyle.size()};
-  UiStrView music_album_sort_opt{latter_core::kPrefDefaultAlbumSortOrder.data(), latter_core::kPrefDefaultAlbumSortOrder.size()};
-  UiStrView music_artist_album_sort_opt{latter_core::kPrefDefaultArtistAlbumSortOrder.data(), latter_core::kPrefDefaultArtistAlbumSortOrder.size()};
-  UiStrView music_podcast_sort_opt{latter_core::kPrefDefaultPodcastSortOrder.data(), latter_core::kPrefDefaultPodcastSortOrder.size()};
   UiStrView accent_color_opt{latter_core::kPrefDefaultAccentColor.data(), latter_core::kPrefDefaultAccentColor.size()};
   UiStrView glass_style_opt{latter_core::kPrefDefaultGlassStyle.data(), latter_core::kPrefDefaultGlassStyle.size()};
   UiStrView tap_wake_opt{latter_core::kPrefDefaultTapToWake.data(), latter_core::kPrefDefaultTapToWake.size()};
@@ -296,26 +291,17 @@ struct UiFrameContext {
   UiStrView display_off_timeout_opt{latter_core::kPrefDefaultBatteryScreenTimeout.data(), latter_core::kPrefDefaultBatteryScreenTimeout.size()};
   UiStrView screensaver_mode_opt{latter_core::kPrefDefaultScreensaverMode.data(), latter_core::kPrefDefaultScreensaverMode.size()};
   UiStrView screensaver_style_opt{latter_core::kPrefDefaultScreensaverStyle.data(), latter_core::kPrefDefaultScreensaverStyle.size()};
-  UiStrView screensaver_clock_face_opt{latter_core::kPrefDefaultScreensaverClockFace.data(), latter_core::kPrefDefaultScreensaverClockFace.size()};
   UiStrView screensaver_docked_timeout_opt{latter_core::kPrefDefaultDockedIdleTimeout.data(), latter_core::kPrefDefaultDockedIdleTimeout.size()};
   UiStrView hibernate_timeout_opt{latter_core::kPrefDefaultBatteryHibernateTimeout.data(), latter_core::kPrefDefaultBatteryHibernateTimeout.size()};
   UiStrView bedtime_display_opt{latter_core::kPrefDefaultBedtimeDisplay.data(), latter_core::kPrefDefaultBedtimeDisplay.size()};
-  UiStrView default_start_app_opt{latter_core::kPrefDefaultStartScreen.data(), latter_core::kPrefDefaultStartScreen.size()};
   UiStrView auto_brightness_opt{latter_core::kPrefDefaultAutoBrightnessMode.data(), latter_core::kPrefDefaultAutoBrightnessMode.size()};
   UiStrView va_wake_word_mode_opt{latter_core::kPrefDefaultWakeWordMode.data(), latter_core::kPrefDefaultWakeWordMode.size()};
   UiStrView va_visual_profile_opt{latter_core::kPrefDefaultVaVisualProfile.data(), latter_core::kPrefDefaultVaVisualProfile.size()};
-  UiStrView ww_sens_okay_nabu_opt{latter_core::kPrefDefaultWwSensOkayNabu.data(), latter_core::kPrefDefaultWwSensOkayNabu.size()};
-  UiStrView ww_sens_hey_luna_opt{latter_core::kPrefDefaultWwSensHeyLuna.data(), latter_core::kPrefDefaultWwSensHeyLuna.size()};
-  UiStrView ww_sens_hey_jarvis_opt{latter_core::kPrefDefaultWwSensHeyJarvis.data(), latter_core::kPrefDefaultWwSensHeyJarvis.size()};
-  UiStrView ww_sens_hey_mycroft_opt{latter_core::kPrefDefaultWwSensHeyMycroft.data(), latter_core::kPrefDefaultWwSensHeyMycroft.size()};
-  UiStrView ww_sens_alexa_opt{latter_core::kPrefDefaultWwSensAlexa.data(), latter_core::kPrefDefaultWwSensAlexa.size()};
 
   // Numbers
   int manual_brightness_pct{latter_core::kPrefDefaultManualBrightness};
   int day_brightness_pct{latter_core::kPrefDefaultDayBrightness};
   int night_brightness_pct{latter_core::kPrefDefaultNightBrightness};
-  int day_start_hr{latter_core::kPrefDefaultDayStartHour};
-  int night_start_hr{latter_core::kPrefDefaultNightStartHour};
 
   // Switches
   bool home_weather_bg{true};
@@ -354,7 +340,6 @@ struct SystemTakeoverState {
   bool panel_is_on{true};
   int display_power_state{0};
   bool alarm_ringing{false};
-  int alarm_ringing_idx{0};
   uint8_t alarm_ringing_recurrence{0};
   bool timer_ringing{false};
   bool find_my_active{false};

@@ -26,7 +26,7 @@ GIT_SOURCE_RE = re.compile(
     r'(?:(?P=indent)[ ]+refresh:[ ]*[^\n]+\n)?'
 )
 
-for folder in ('devices', 'modules', 'guis', 'boards', 'examples'):
+for folder in ('devices', 'modules', 'boards', 'examples'):
     base = ROOT / folder
     if not base.is_dir():
         continue

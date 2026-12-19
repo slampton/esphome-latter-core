@@ -101,9 +101,6 @@
 // ------------------------------------------------------------------------------
 // Display Panel, UI Build, Memory & Beacon Traits
 // ------------------------------------------------------------------------------
-#ifndef LATTER_PSRAM_BSS
-#define LATTER_PSRAM_BSS
-#endif
 #ifndef LATTER_PSRAM_MB
 #if defined(USE_ESP32) && !defined(CONFIG_SPIRAM)
 #define LATTER_PSRAM_MB 0

@@ -205,25 +205,6 @@ namespace {
 
 PinPadModalState g_pin_pad{};
 
-struct HsvUnitRgb {
-  uint8_t r;
-  uint8_t g;
-  uint8_t b;
-};
-
-const HsvUnitRgb *hsv_unit_lut_72() {
-  static HsvUnitRgb lut[72]{};
-  static bool ready = false;
-  if (!ready) {
-    for (int i = 0; i < 72; i++) {
-      const UiColor c = hsv_to_rgb(static_cast<float>(i * 5) / 360.0f, 1.0f, 1.0f);
-      lut[i] = {c.r, c.g, c.b};
-    }
-    ready = true;
-  }
-  return lut;
-}
-
 float color_wheel_scale(const ColorWheelGeom &geom) noexcept {
   if (geom.max_r_px > 0) {
     const float fit_s = static_cast<float>(geom.max_r_px) / std::max(1.0f, static_cast<float>(geom.outer_r_466));
@@ -706,54 +687,6 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
   frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param);
 }
 
-void labeled_action_row(Rgb565Surface &it, int cx, int cy, int w, int h,
-                        const char *title, const char *status,
-                        UiColor title_c, UiColor status_c,
-                        UiFontView title_font, UiFontView status_font,
-                        const char *cta_label, int cta_w, int cta_h,
-                        UiColor cta_border_c, UiColor cta_bg_c, UiColor cta_text_c,
-                        UiFontView cta_font,
-                        uint16_t cta_wid, uint8_t cta_flags,
-                        int16_t cta_param, int cta_hit_h_min,
-                        TileDrawIconFn draw_icon_fn, void *icon_ctx, UiColor icon_c) {
-  const int eff_w = std::max(120, w);
-  const int eff_h = std::max(36, h);
-  const int x0 = cx - eff_w / 2;
-  const int x1 = x0 + eff_w;
-
-  const int eff_cta_h = std::clamp(cta_h, 30, eff_h);
-  const int eff_cta_w = std::clamp(cta_w, 64, std::max(64, (eff_w * 42) / 100));
-  const int cta_x0 = x1 - eff_cta_w;
-
-  int txt_x0 = x0 + dp_px(4);
-  if (draw_icon_fn != nullptr) {
-    const int ir = std::min(card_icon_r(eff_h), dp_px(20));
-    const int icon_cx = x0 + ir + dp_px(4);
-    draw_icon_fn(it, icon_cx, cy, ir, icon_c, true, icon_ctx);
-    txt_x0 = icon_cx + ir + std::max(10, dp_px(12));
-  }
-
-  const int gap = std::max(8, dp_px(12));
-  const int txt_max_w = std::max(44, cta_x0 - txt_x0 - gap);
-  const bool has_status = (status != nullptr && status[0] != '\0' && status_font != nullptr);
-
-  if (title != nullptr && title[0] != '\0' && title_font != nullptr) {
-    const std::string fit_title = fit_text_to_width_font(std::string(title), txt_max_w, title_font);
-    if (has_status) {
-      const std::string fit_status = fit_text_to_width_font(std::string(status), txt_max_w, status_font);
-      shadow_print(it, txt_x0, cy - std::max(8, eff_h / 6), title_font, title_c,
-                   UiTextAlign::CENTER_LEFT, fit_title.c_str());
-      shadow_print(it, txt_x0, cy + std::max(9, eff_h / 5), status_font, status_c,
-                   UiTextAlign::CENTER_LEFT, fit_status.c_str());
-    } else {
-      shadow_print(it, txt_x0, cy, title_font, title_c, UiTextAlign::CENTER_LEFT, fit_title.c_str());
-    }
-  }
-
-  action_pill(it, cta_x0, eff_cta_w, cy, eff_cta_h, cta_border_c, cta_bg_c,
-              cta_label, cta_text_c, cta_font, cta_wid, cta_flags, cta_param, cta_hit_h_min);
-}
-
 void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
                const char *label, bool active, bool disabled,
                UiColor accent_c, UiColor text_c, UiFontView font,
@@ -1053,19 +986,6 @@ void stepper_row(Rgb565Surface &it, int cx, int y_top, int h,
           kHitTap, static_cast<int16_t>(i));
     }
   }
-}
-
-UiColor hsv_wheel_sector_color(int sector_idx_72, float sat) {
-  int idx = sector_idx_72 % 72;
-  if (idx < 0) idx += 72;
-  const HsvUnitRgb u = hsv_unit_lut_72()[idx];
-  const float s = std::max(0.0f, std::min(1.0f, sat));
-  const float inv = 1.0f - s;
-  return UiColor{
-      static_cast<uint8_t>(255.0f * inv + static_cast<float>(u.r) * s),
-      static_cast<uint8_t>(255.0f * inv + static_cast<float>(u.g) * s),
-      static_cast<uint8_t>(255.0f * inv + static_cast<float>(u.b) * s),
-  };
 }
 
 bool hsv_wheel_pick(int tx, int ty, const ColorWheelGeom &geom,

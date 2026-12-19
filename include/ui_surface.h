@@ -285,7 +285,6 @@ struct UiFontView {
   friend constexpr bool operator!=(std::nullptr_t, const UiFontView &f) noexcept { return f.handle != nullptr; }
 
   constexpr int get_height() const noexcept { return height; }
-  constexpr int get_baseline() const noexcept { return baseline; }
   constexpr int get_bpp() const noexcept { return bpp; }
 
   void measure(const char *str, int *w, int *x_off, int *base, int *h) const {

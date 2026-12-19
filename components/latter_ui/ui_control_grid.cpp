@@ -32,9 +32,7 @@ void draw_tile_medallion(Rgb565Surface &it, int mx, int my, int med_r,
     draw_aa_ring(it, static_cast<float>(mx), static_cast<float>(my),
                  static_cast<float>(med_r - 1), 1.5f, item.accent_c, 235);
   }
-  const UiColor glyph_col = item.use_custom_glyph_c
-                                ? item.glyph_c
-                                : (lit ? ctx.col_white : ctx.col_slate);
+  const UiColor glyph_col = lit ? ctx.col_white : ctx.col_slate;
   const int icon_r = std::max(8, (med_r * 58) / 100);
   if (item.draw_icon_fn != nullptr) {
     item.draw_icon_fn(it, mx, my, icon_r, glyph_col, true, item.icon_ctx);

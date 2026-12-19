@@ -554,7 +554,6 @@ enum class UiHostCmd : uint8_t {
   SPEAKER_JOIN_TARGET,
   SPEAKER_UNJOIN_TARGET,
   TRIGGER_SCREENSAVER_NOW,
-  START_HIBERNATION_COUNTDOWN,
   START_INSTANT_HIBERNATION,
   TURN_SCREEN_OFF,
   RESTART_DEVICE,
@@ -566,7 +565,6 @@ enum class UiHostCmd : uint8_t {
   RELEASE_CAMERA_ART,
   SYNC_CAMERA_STREAM,
   STOP_CAMERA_STREAM,
-  STOP_DOORBELL_AUDIO,
   START_DOORBELL_PTT,
   START_CALENDAR_DICTATION,
   START_BROADCAST_DICTATION,
@@ -574,74 +572,6 @@ enum class UiHostCmd : uint8_t {
   APPLY_DEVICE_PREFS_EFFECTS,
   SET_LOCAL_SPEAKER_VOL_PCT,
   ENSURE_UI_ANIM_POLLER,
-};
-
-enum class UiSelectId : uint8_t {
-  TAP_WAKE_MODE = 0,
-  MUSIC_OVERLAY_STYLE,
-  MUSIC_AUTO_OPEN,
-  NAV_BAR_OVERFLOW,
-  MUSIC_FULLSCREEN_ART_MODE,
-  MUSIC_ALBUM_SORT_ORDER,
-  MUSIC_ARTIST_ALBUM_SORT_ORDER,
-  MUSIC_PODCAST_SORT_ORDER,
-  VA_WAKE_WORD_MODE,
-  VA_VISUAL_PROFILE,
-  WW_SENS_OKAY_NABU,
-  WW_SENS_HEY_LUNA,
-  WW_SENS_HEY_JARVIS,
-  WW_SENS_HEY_MYCROFT,
-  WW_SENS_ALEXA,
-  ACCENT_COLOR,
-  GLASS_STYLE,
-  PICKUP_WAKE_MODE,
-  DISPLAY_OFF_TIMEOUT,
-  SCREENSAVER_MODE,
-  SCREENSAVER_STYLE,
-  SCREENSAVER_DOCKED_TIMEOUT,
-  HIBERNATE_TIMEOUT_MODE,
-  DEFAULT_START_APP,
-  CLOCK_FACE_STYLE,
-  TIME_FORMAT,
-  HOME_CLOCK_TAP_ACTION,
-  HOME_DATE_TAP_ACTION,
-  HOME_WEATHER_TAP_ACTION,
-  AUTO_BRIGHTNESS_MODE,
-  BEDTIME_DISPLAY,
-  CAMERA_DEFAULT_VIEW,
-  CAMERA_CAROUSEL_INTERVAL,
-  CAMERA_FRAMING,
-  CAMERA_STREAM_MODE,
-  CAMERA_DOORBELL_POPUP,
-  BLE_BEACON_MODE,
-};
-
-enum class UiSwitchId : uint8_t {
-  HOME_WEATHER_BG = 0,
-  WEATHER_APP_BG,
-  HOME_WAKE_GREETING,
-  HOME_SHOW_DATE,
-  HOME_SHOW_TIME,
-  HOME_SHOW_WEATHER,
-  HOME_SHOW_BATTERY,
-  BLE_AREA_BEACON,
-  GAME_SOUND,
-  VA_WAKE_SCREEN,
-  SCREENSAVER_PHOTO_CLOCK,
-  BEDTIME_MODE,
-  DO_NOT_DISTURB,
-};
-
-enum class UiNumberId : uint8_t {
-  VOLUME_STEP_SIZE = 0,
-  SPEAKER_VOLUME,
-  ALERT_VOLUME,
-  MANUAL_BRIGHTNESS,
-  DAY_BRIGHTNESS,
-  NIGHT_BRIGHTNESS,
-  BEDTIME_BRIGHTNESS,
-  DAY_START_HOUR,
-  NIGHT_START_HOUR,
 };
 
 struct UiTouchRuntime {
@@ -683,12 +613,14 @@ struct UiTouchRuntime {
   }
   void apply_power_policy() const { cmd(UiHostCmd::APPLY_POWER_POLICY); }
 
-  std::string_view select_opt(UiSelectId id) const noexcept;
-  void set_select_opt(UiSelectId id, std::string_view opt, bool pub = false) const;
-  bool sw_state(UiSwitchId id) const noexcept;
-  void sw_toggle(UiSwitchId id) const;
-  float num_val(UiNumberId id) const noexcept;
-  void set_num_val(UiNumberId id, float v) const;
+  std::string_view select_opt(latter_core::PrefKey pk) const noexcept;
+  void set_select_opt(latter_core::PrefKey pk, std::string_view opt) const;
+  bool sw_state(latter_core::PrefKey pk) const noexcept;
+  void sw_toggle(latter_core::PrefKey pk) const;
+  float num_val(latter_core::PrefKey pk) const noexcept;
+  void set_num_val(latter_core::PrefKey pk, float v) const;
+  int speaker_vol_pct() const noexcept;
+  void set_speaker_vol_pct(int pct) const;
 };
 
 template <typename ColorT>
@@ -806,13 +738,14 @@ class TouchGestureEngine {
     return (h != 0U) ? h : fallback_ms;
   }
 
-  static UiNumberId brightness_number_id_for_kind_(latter_core::ActiveBrightnessTargetKind kind) noexcept {
+  static latter_core::PrefKey brightness_pref_key_for_kind_(
+      latter_core::ActiveBrightnessTargetKind kind) noexcept {
     switch (kind) {
-      case latter_core::ActiveBrightnessTargetKind::DAY:     return UiNumberId::DAY_BRIGHTNESS;
-      case latter_core::ActiveBrightnessTargetKind::NIGHT:   return UiNumberId::NIGHT_BRIGHTNESS;
-      case latter_core::ActiveBrightnessTargetKind::BEDTIME: return UiNumberId::BEDTIME_BRIGHTNESS;
+      case latter_core::ActiveBrightnessTargetKind::DAY:     return latter_core::PrefKey::DAY_BRIGHTNESS;
+      case latter_core::ActiveBrightnessTargetKind::NIGHT:   return latter_core::PrefKey::NIGHT_BRIGHTNESS;
+      case latter_core::ActiveBrightnessTargetKind::BEDTIME: return latter_core::PrefKey::BEDTIME_BRIGHTNESS;
       case latter_core::ActiveBrightnessTargetKind::MANUAL:
-      default:                                               return UiNumberId::MANUAL_BRIGHTNESS;
+      default:                                               return latter_core::PrefKey::MANUAL_BRIGHTNESS;
     }
   }
 

@@ -1379,7 +1379,7 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
 static int g_custom_psram_evictor_calls = 0;
 static void test_custom_psram_evictor() noexcept { ++g_custom_psram_evictor_calls; }
 
-void test_wave2_overhaul_contracts() {
+void test_manifest_and_sync_contracts() {
   using namespace latter_ui;
   using namespace latter_core;
 
@@ -1597,7 +1597,7 @@ void test_wave2_overhaul_contracts() {
   }
 }
 
-void test_wave2_reconnect_dirty_prefs_and_contract_wiring() {
+void test_reconnect_dirty_prefs_and_contract_wiring() {
   using namespace latter_core;
 
   // 1. Pref contract wiring: pref_key_name() covers all 72 PrefKey values and matches kPrefContractSpecs.
@@ -1869,9 +1869,9 @@ void test_settings_audit_prefs_policies_and_ui() {
   LATTER_CHECK(!should_wake_display_for_alert(p.notify_wake_policy, AlertPriority::Critical, false));
 
   // 4. Settings dashboard tile count across hardware trait combinations
-  static_assert(system_dashboard_item_count_for(true, true, false) == 6);
-  static_assert(system_dashboard_item_count_for(true, true, true) == 5);
-  static_assert(system_dashboard_item_count_for(false, false, true) == 4);
+  static_assert(system_dashboard_item_count_for(true, false) == 6);
+  static_assert(system_dashboard_item_count_for(true, true) == 5);
+  static_assert(system_dashboard_item_count_for(false, true) == 5);
 
   // 5. Doorbell reply phrases unpacked from area_context[43]
   std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
@@ -1917,8 +1917,8 @@ void run_state_prefs_nvs_tests() {
   test_full_spectrum_brightness_d065();
   test_ambient_light_brightness_d075();
   test_music_auto_open_and_lyrics_fallback_d080();
-  test_wave2_overhaul_contracts();
-  test_wave2_reconnect_dirty_prefs_and_contract_wiring();
+  test_manifest_and_sync_contracts();
+  test_reconnect_dirty_prefs_and_contract_wiring();
   test_core_store_consolidation();
   test_settings_audit_prefs_policies_and_ui();
 }

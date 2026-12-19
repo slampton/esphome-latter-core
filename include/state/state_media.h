@@ -116,12 +116,6 @@ inline constexpr uint8_t parse_music_repeat_mode(std::string_view sv) noexcept {
   return static_cast<uint8_t>(MusicRepeatMode::OFF);
 }
 
-inline constexpr const char *music_repeat_mode_cstr(uint8_t mode) noexcept {
-  if (mode == static_cast<uint8_t>(MusicRepeatMode::ONE)) return "one";
-  if (mode == static_cast<uint8_t>(MusicRepeatMode::ALL)) return "all";
-  return "off";
-}
-
 inline constexpr const char *music_repeat_mode_label(uint8_t mode) noexcept {
   if (mode == static_cast<uint8_t>(MusicRepeatMode::ONE)) return "One";
   if (mode == static_cast<uint8_t>(MusicRepeatMode::ALL)) return "All";

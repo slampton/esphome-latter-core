@@ -40,22 +40,14 @@ DOC_BEGIN = (
 )
 DOC_END = "<!-- END GENERATED: tools/check_boards.py -->"
 
-# Deep-sleep wake capability per SoC: S3 RTC GPIO0-21, P4 LP GPIO0-15, S2 RTC 0-21, C6 LP 0-7, C3 LP 0-5.
+# Deep-sleep wake capability per SoC: S3 RTC GPIO0-21, P4 LP GPIO0-15.
 WAKE_CAPABLE = {
     "ESP32-S3": set(range(22)),
     "ESP32-P4": set(range(16)),
-    "ESP32-S2": set(range(22)),
-    "ESP32-C6": set(range(8)),
-    "ESP32-C3": set(range(6)),
-    "ESP32": {0, 2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 39},
 }
 STRAPPING = {
     "ESP32-S3": {0, 3, 45, 46},
     "ESP32-P4": {34, 35, 36, 37, 38},
-    "ESP32-S2": {0, 45, 46},
-    "ESP32-C6": {4, 5, 8, 9, 15},
-    "ESP32-C3": {2, 8, 9},
-    "ESP32": {0, 2, 5, 12, 15},
 }
 CONFIDENCE = {"H", "M", "L"}
 ROLE_UNUSABLE = {"reserved", "unrouted"}

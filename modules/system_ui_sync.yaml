@@ -292,7 +292,6 @@ script:
                   latter_ui::schedule_disp_update(&id(disp1));
                   break;
                 case C::TRIGGER_SCREENSAVER_NOW: id(enter_screensaver_mode).execute(true, false); break;
-                case C::START_HIBERNATION_COUNTDOWN: id(start_hibernation_countdown).execute(); break;
                 case C::START_INSTANT_HIBERNATION:
                   latter_core::battery_model().hib_reason = latter_core::HibernateReason::KEY;
                   id(start_instant_hibernation).execute();
@@ -307,7 +306,6 @@ script:
                 case C::RELEASE_CAMERA_ART: latter_ui::release_art(id(camera_snapshot_art)); break;
                 case C::SYNC_CAMERA_STREAM: id(sync_camera_stream).execute(); break;
                 case C::STOP_CAMERA_STREAM: id(stop_camera_stream).execute(); break;
-                case C::STOP_DOORBELL_AUDIO: au.stop_doorbell_audio_now(); break;
                 case C::START_DOORBELL_PTT: au.start_doorbell_ptt_now(); break;
                 case C::START_CALENDAR_DICTATION:
                   au.start_dictation_now(static_cast<int>(latter_core::DictationTarget::Calendar));

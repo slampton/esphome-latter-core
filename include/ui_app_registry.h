@@ -15,20 +15,12 @@
 
 namespace latter_ui {
 
-enum class AppArchetype : uint8_t {
-  ModeBarTabs    = 0,  // Archetype A: Weather, Time, Calendar, Area Control, Home Hub
-  SpecializedHud = 1,  // Archetype B: Music, Cameras, Remote
-  TileGrid       = 2,  // Archetype C: Pinned, Tools, Settings (+ Games launcher)
-  Ambient        = 3,  // Archetype D: Home, Clock
-};
-
 struct AppDescriptor {
   using IsAtRootFn = bool (*)(const latter_core::DeviceRuntimeState &,
                               const latter_core::PersistedDevicePrefs &) noexcept;
   using ShowsHhmmFn = bool (*)(int subpage) noexcept;
 
   int page_id{0};
-  AppArchetype archetype{AppArchetype::Ambient};
   bool has_mode_bar{false};
   bool compositor_paints_backdrop{true};
   bool owns_live_backdrop{false};
@@ -124,59 +116,59 @@ constexpr bool time_alarms_hhmm(int subpage) noexcept {
 
 inline constexpr std::array<AppDescriptor, 14> kAppDescriptors = {{
     // 0: PageId::CLOCK
-    {latter_core::PageId::CLOCK, AppArchetype::Ambient,
+    {latter_core::PageId::CLOCK,
      false, true, false, false,
      &app_registry_detail::always_root, &app_registry_detail::always_hhmm},
     // 1: PageId::HOME
-    {latter_core::PageId::HOME, AppArchetype::Ambient,
+    {latter_core::PageId::HOME,
      false, false, false, false,
      &app_registry_detail::always_root, &app_registry_detail::home_overlay_hhmm},
     // 2: PageId::MUSIC
-    {latter_core::PageId::MUSIC, AppArchetype::SpecializedHud,
+    {latter_core::PageId::MUSIC,
      true, false, false, false,
      &app_registry_detail::music_at_root, &app_registry_detail::never_hhmm},
     // 3: PageId::GAMES
-    {latter_core::PageId::GAMES, AppArchetype::TileGrid,
+    {latter_core::PageId::GAMES,
      false, true, false, false,
      &app_registry_detail::games_at_root, &app_registry_detail::never_hhmm},
     // 4: PageId::SYSTEM
-    {latter_core::PageId::SYSTEM, AppArchetype::TileGrid,
+    {latter_core::PageId::SYSTEM,
      false, true, false, true,
      &app_registry_detail::system_at_root, &app_registry_detail::always_hhmm},
     // 5: PageId::WEATHER
-    {latter_core::PageId::WEATHER, AppArchetype::ModeBarTabs,
+    {latter_core::PageId::WEATHER,
      true, true, true, false,
      &app_registry_detail::always_root, &app_registry_detail::never_hhmm},
     // 6: PageId::AREA
-    {latter_core::PageId::AREA, AppArchetype::ModeBarTabs,
+    {latter_core::PageId::AREA,
      true, true, false, true,
      &app_registry_detail::area_at_root, &app_registry_detail::never_hhmm},
     // 7: PageId::REMOTE
-    {latter_core::PageId::REMOTE, AppArchetype::SpecializedHud,
+    {latter_core::PageId::REMOTE,
      true, true, false, true,
      &app_registry_detail::remote_at_root, &app_registry_detail::never_hhmm},
     // 8: PageId::TOOLS
-    {latter_core::PageId::TOOLS, AppArchetype::TileGrid,
+    {latter_core::PageId::TOOLS,
      false, true, false, true,
      &app_registry_detail::tools_at_root, &app_registry_detail::never_hhmm},
     // 9: PageId::HOME_HUB
-    {latter_core::PageId::HOME_HUB, AppArchetype::ModeBarTabs,
+    {latter_core::PageId::HOME_HUB,
      true, true, false, true,
      &app_registry_detail::always_root, &app_registry_detail::never_hhmm},
     // 10: PageId::TIME
-    {latter_core::PageId::TIME, AppArchetype::ModeBarTabs,
+    {latter_core::PageId::TIME,
      true, true, false, true,
      &app_registry_detail::time_at_root, &app_registry_detail::time_alarms_hhmm},
     // 11: PageId::PINNED
-    {latter_core::PageId::PINNED, AppArchetype::TileGrid,
+    {latter_core::PageId::PINNED,
      false, true, false, true,
      &app_registry_detail::always_root, &app_registry_detail::never_hhmm},
     // 12: PageId::CALENDAR
-    {latter_core::PageId::CALENDAR, AppArchetype::ModeBarTabs,
+    {latter_core::PageId::CALENDAR,
      true, true, false, true,
      &app_registry_detail::calendar_at_root, &app_registry_detail::always_hhmm},
     // 13: PageId::CAMERAS
-    {latter_core::PageId::CAMERAS, AppArchetype::SpecializedHud,
+    {latter_core::PageId::CAMERAS,
      true, true, false, true,
      &app_registry_detail::cameras_at_root, &app_registry_detail::never_hhmm},
 }};

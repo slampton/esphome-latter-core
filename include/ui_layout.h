@@ -123,8 +123,6 @@ struct UiLayout {
   constexpr int area_card3_y(int idx_0_to_2) const { return base.area_card3_y(idx_0_to_2); }
   constexpr int area_card_left() const { return cx - (area_card3_w / 2); }
   constexpr int area_card_right() const { return cx + (area_card3_w / 2); }
-  constexpr int area_card_div_x() const { return area_card_left() + std::max(dp_px(64), min_hit_px()); }
-  constexpr int area_card_orb_x() const { return area_card_right() - dp_px(28); }
 
   int tool_card3_stride = base.tool_card3_stride;
 
@@ -155,18 +153,10 @@ struct UiLayout {
     return front_count > home_activity_max_rows();
   }
 
-  constexpr int calc_col_x(int col_0_to_3) const {
-    const int safe_w = frame.band_safe_span(cy, dp_px(260), dp_px(12));
-    const int max_span = std::min(safe_w, max_content_w(360));
-    const int stride = std::max(dp_px(64), std::min(dp_px(84), max_span / 4));
-    return cx - ((stride * 3) / 2) + (col_0_to_3 * stride);
-  }
-
   constexpr int light_slider_card_w() const {
     return std::min(max_content_w(380), frame.safe_span(cy, dp_px(12)));
   }
   constexpr int light_kelvin_bar_w() const { return light_slider_card_w() - dp_px(32); }
-  constexpr int light_kelvin_bar_x0() const { return cx - (light_kelvin_bar_w() / 2); }
 
   constexpr int sys_color_swatch_x() const { return cx + (list_card_w / 2) - dp_px(34); }
   constexpr int sys_info_x() const {
@@ -178,7 +168,6 @@ struct UiLayout {
   constexpr int tap_max() const { return KinematicMetrics::for_ppi(LATTER_PANEL_PPI).tap_slop_px; }
   constexpr int axis_lock() const { return KinematicMetrics::for_ppi(LATTER_PANEL_PPI).axis_lock_px; }
   constexpr int swipe_min() const { return KinematicMetrics::for_ppi(LATTER_PANEL_PPI).swipe_live_px; }
-  constexpr int edge_guard_y() const { return h - mm_to_px(1.5f); }
   constexpr int top_edge_zone_y() const {
     return compute_top_edge_zone_y(w, h, is_round, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, LATTER_CORNER_R);
   }

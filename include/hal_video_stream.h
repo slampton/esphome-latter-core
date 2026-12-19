@@ -102,8 +102,6 @@ class MjpegFrameParser {
   MjpegFrameParser(uint8_t *external_buf, size_t max_frame_bytes) noexcept
       : ext_buf_(external_buf), max_frame_bytes_(max_frame_bytes) {}
 
-  void set_external_buffer(uint8_t *external_buf, size_t max_frame_bytes) noexcept;
-  void set_max_frame_bytes(size_t max_bytes) noexcept { max_frame_bytes_ = max_bytes; }
   size_t max_frame_bytes() const noexcept { return max_frame_bytes_; }
 
   void set_boundary(std::string_view boundary_or_content_type);
@@ -111,7 +109,6 @@ class MjpegFrameParser {
   std::string_view delimiter() const noexcept { return delimiter_; }
 
   void reset() noexcept;
-  void reset_stats() noexcept;
 
   uint32_t frames_parsed() const noexcept { return frames_parsed_; }
   uint32_t frames_oversized() const noexcept { return frames_oversized_; }

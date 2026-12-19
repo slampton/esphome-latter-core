@@ -80,18 +80,15 @@ inline int active_tools_launcher_page_count(const PersistedDevicePrefs &p = pers
 
 inline constexpr int kMaxSystemDashboardItems = 6;
 
-inline constexpr int system_dashboard_item_count_for(bool has_audio,
-                                                     bool has_ble_beacon,
+inline constexpr int system_dashboard_item_count_for(bool has_ble_beacon,
                                                      bool is_stationary) noexcept {
-  int n = 4;  // Display, Interface, Power, System
-  if (has_audio) ++n;
+  int n = 5;  // Display, Interface, Audio, Power, System
   if (has_ble_beacon && !is_stationary) ++n;
   return n;
 }
 
 inline constexpr int system_dashboard_item_count() noexcept {
   return system_dashboard_item_count_for(
-      true,
       LATTER_HAS_BLE_BEACON != 0,
       LATTER_IS_STATIONARY != 0);
 }
@@ -311,9 +308,9 @@ struct ShowcaseState {
   uint32_t va_stage_start_ms = 0U;
 
   // Volatile visual overrides (cleared atomically on showcase:off / expiry)
-  int8_t screensaver_style_override = -1;  // -1=none, 0..5 (kScreensaverStyleOpts)
-  int8_t clock_face_override = -1;         // -1=none, 0..2 (kClockFaceOpts)
-  int8_t weather_sim_override = -1;        // -1=none, 0..16 (kWeatherSimOpts)
+  int8_t screensaver_style_override = -1;  // -1=none, 0..10 (kPrefOptsScreensaverStyle)
+  int8_t clock_face_override = -1;         // -1=none, 0..7 (kPrefOptsClockFace)
+  int8_t weather_sim_override = -1;        // -1=none, 0..18 (kPrefOptsWeatherSimCondition)
   uint8_t theme_override_mode = 0U;        // ShowcaseThemeMode (0=none..5=Custom RGB)
   uint32_t theme_override_rgb = 0x3898FFU;
   uint8_t brightness_override_pct = 0U;    // 0=none, 1..100 verbatim across active & screensaver

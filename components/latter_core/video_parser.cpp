@@ -58,12 +58,6 @@ std::string extract_multipart_boundary(std::string_view input) {
   return std::string(sv);
 }
 
-void MjpegFrameParser::set_external_buffer(uint8_t *external_buf, size_t max_frame_bytes) noexcept {
-  ext_buf_ = external_buf;
-  max_frame_bytes_ = max_frame_bytes;
-  reset();
-}
-
 void MjpegFrameParser::set_boundary(std::string_view boundary_or_content_type) {
   boundary_ = extract_multipart_boundary(boundary_or_content_type);
   if (!boundary_.empty()) {
@@ -89,12 +83,6 @@ void MjpegFrameParser::reset() noexcept {
   jpeg_phase_ = JpegScanPhase::MARKER_PREFIX;
   jpeg_seg_rem_ = 0U;
   jpeg_after_seg_is_entropy_ = false;
-}
-
-void MjpegFrameParser::reset_stats() noexcept {
-  frames_parsed_ = 0U;
-  frames_oversized_ = 0U;
-  frames_corrupt_ = 0U;
 }
 
 uint8_t *MjpegFrameParser::acquire_buf() {

@@ -118,7 +118,6 @@ bool parse_iso_timestamp_components(
   out.minute = mn;
   out.second = sc;
   out.has_tz = has_tz;
-  out.tz_offset_sec = tz_off_sec;
   out.utc_epoch_sec = wall_sec - static_cast<int64_t>(tz_off_sec);
   return true;
 }
@@ -171,7 +170,6 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
   st.display_power_state = rs.nav.display_power_state;
   const bool sc_on = rs.showcase.is_active(ctx.now_ms);
   st.alarm_ringing = rs.alarms.ringing || (sc_on && rs.showcase.silent_alarm);
-  st.alarm_ringing_idx = rs.alarms.ringing_idx;
   {
     const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
     st.alarm_ringing_recurrence =
@@ -375,21 +373,6 @@ inline void card_row_dirty_band(int cy, int h, int &out_y0, int &out_y1) noexcep
 void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcept {
   const auto &ly = layout();
   card_row_dirty_band(ly.slot5_y(row_idx), ly.slot5_h, out_y0, out_y1);
-}
-
-LightDetailSliderGeom compute_light_detail_slider_geom() noexcept {
-  const auto &ly = layout();
-  const int seg_h = std::max(28, dp_px(30));
-  const int seg_cy = ly.sub_hdr_y + dp_px(8);
-  const int top_y = seg_cy + seg_h / 2 + dp_px(16);
-  const int bot_y = ly.back_y - dp_px(24);
-  const int avail_h = std::max(100, bot_y - top_y);
-  const int gap = dp_px(16);
-  const int k_h = std::clamp((avail_h - gap) / 2, 46, dp_px(68));
-  const int b_h = std::clamp((avail_h - gap) / 2, 44, dp_px(64));
-  const int k_cy = top_y + (avail_h - (k_h + gap + b_h)) / 2 + k_h / 2;
-  const int b_cy = k_cy + k_h / 2 + gap + b_h / 2;
-  return LightDetailSliderGeom{k_cy, k_h, b_cy, b_h};
 }
 
 void light_detail_slider_dirty_band(bool /*is_kelvin*/, int &out_y0, int &out_y1) noexcept {
@@ -2149,11 +2132,7 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.weather_sim_opt = effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms);
   ctx.music_overlay_style_opt = pref_music_overlay_style_cstr(prefs);
   ctx.music_auto_open_opt = pref_music_auto_open_cstr(prefs);
-  ctx.nav_bar_overflow_opt = pref_nav_bar_overflow_cstr(prefs);
   ctx.music_fullscreen_art_opt = pref_album_art_style_cstr(prefs);
-  ctx.music_album_sort_opt = pref_album_sort_order_cstr(prefs);
-  ctx.music_artist_album_sort_opt = pref_artist_album_sort_order_cstr(prefs);
-  ctx.music_podcast_sort_opt = pref_podcast_sort_order_cstr(prefs);
   ctx.accent_color_opt = pref_accent_color_cstr(prefs);
   ctx.glass_style_opt = pref_glass_style_cstr(prefs);
   ctx.tap_wake_opt = pref_tap_to_wake_cstr(prefs);
@@ -2161,25 +2140,16 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.display_off_timeout_opt = pref_battery_screen_timeout_cstr(prefs);
   ctx.screensaver_mode_opt = pref_screensaver_mode_cstr(prefs);
   ctx.screensaver_style_opt = effective_screensaver_style_cstr(prefs, rs, ctx.now_ms);
-  ctx.screensaver_clock_face_opt = pref_screensaver_clock_face_cstr(prefs);
   ctx.screensaver_docked_timeout_opt = pref_docked_idle_timeout_cstr(prefs);
   ctx.hibernate_timeout_opt = pref_battery_hibernate_timeout_cstr(prefs);
   ctx.bedtime_display_opt = pref_bedtime_display_cstr(prefs);
-  ctx.default_start_app_opt = pref_start_screen_cstr(prefs);
   ctx.auto_brightness_opt = pref_auto_brightness_mode_cstr(prefs);
   ctx.manual_brightness_pct = static_cast<int>(prefs.manual_brightness_pct());
   ctx.day_brightness_pct = static_cast<int>(prefs.day_brightness_pct());
   ctx.night_brightness_pct = static_cast<int>(prefs.night_brightness_pct());
   ctx.va_wake_word_mode_opt = pref_wake_word_mode_cstr(prefs);
   ctx.va_visual_profile_opt = effective_va_visual_profile_cstr(prefs, rs, ctx.now_ms);
-  ctx.ww_sens_okay_nabu_opt = pref_ww_sens_cstr(prefs.ww_sens_okay_nabu);
-  ctx.ww_sens_hey_luna_opt = pref_ww_sens_cstr(prefs.ww_sens_hey_luna);
-  ctx.ww_sens_hey_jarvis_opt = pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis);
-  ctx.ww_sens_hey_mycroft_opt = pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft);
-  ctx.ww_sens_alexa_opt = pref_ww_sens_cstr(prefs.ww_sens_alexa);
 
-  ctx.day_start_hr = static_cast<int>(prefs.day_start_hour);
-  ctx.night_start_hr = static_cast<int>(prefs.night_start_hour);
   ctx.home_weather_bg = prefs.weather_background;
   ctx.weather_app_bg = prefs.weather_app_background;
   ctx.home_wake_greeting = prefs.wake_greeting;
