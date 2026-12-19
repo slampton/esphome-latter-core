@@ -274,7 +274,8 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
 
   const auto &ly = layout();
   const int min_hit = UiLayout::mm_to_px(7.0f);
-  std::vector<std::string> phrases;
+  static std::vector<std::string> phrases;
+  phrases.clear();
   const int total_cnt = parse_broadcast_phrases(ac.broadcast_phrases, phrases);
 
   const int speak_h = action_pill_std_h(kUiScaleMilli);
@@ -330,7 +331,8 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   const int bounce_y = edge_bounce().offset_px(
       PageId::HOME_HUB, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
 
-  for (int i = 0; i < vis_cnt; ++i) {
+  const int draw_cnt = std::min(vis_cnt, kMaxIntercomRowHitSlots);
+  for (int i = 0; i < draw_cnt; ++i) {
     const int g_idx = base_idx + i;
     const int cy_r = start_y0 + i * (card_h + eff_gap) + card_h / 2 + bounce_y;
     ui::list_row(it, cx, cy_r, stack_w, card_h,

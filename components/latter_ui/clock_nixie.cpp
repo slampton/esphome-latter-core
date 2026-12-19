@@ -675,9 +675,17 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
     if (row_hw + bleed_px <= 0.0f) continue;
 
     const float inv_hw = 1.0f / std::max(1.0f, row_hw);
+    const float inv_half_w = 1.0f / std::max(1.0f, half_w);
     const float dy_cloud = (fy - fcy_glow) * inv_ry_cloud;
     const float dy_cloud2 = dy_cloud * dy_cloud;
+    const float vert_e_row = fast_exp_neg(dy_cloud2 * 1.15f);
     const float v_norm = std::clamp(static_cast<float>(py - tr.y0) / std::max(1.0f, static_cast<float>(tr.h)), 0.0f, 1.0f);
+    const float v_refl = std::clamp(1.10f - v_norm * 0.78f, 0.20f, 1.0f);
+    const float dome_y_env = in_dome
+                                 ? fast_exp_neg(((y_top_arc - fy) / std::max(1.0f, r_top) - 0.68f) *
+                                                ((y_top_arc - fy) / std::max(1.0f, r_top) - 0.68f) * 24.0f)
+                                 : 0.0f;
+    const bool near_seam_row = (fy > (seam_base_y - ao_span));
     const bool in_mesh_y_base = (py > mica_y1 + 2);
     const bool in_box_y = (py >= box_y0 && py < box_y1);
     const size_t box_row_off = in_box_y ? (static_cast<size_t>(py - box_y0) * static_cast<size_t>(sc.box_w)) : 0U;
@@ -690,11 +698,17 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
       const float dx = fx - fcx;
       const float adx = std::fabs(dx);
 
-      const float nx_seam = std::clamp(dx / std::max(1.0f, half_w), -1.0f, 1.0f);
-      const float y_seam = seam_base_y + curve_px * std::sqrt(std::max(0.0f, 1.0f - nx_seam * nx_seam));
-      if (fy > y_seam + 1.0f) continue;
-      const float dy_above = std::max(0.0f, y_seam - fy);
-      const float bot_ao = (dy_above < ao_span) ? (1.0f - 0.34f * (1.0f - dy_above / ao_span)) : 1.0f;
+      float dy_above = ao_span;
+      float bot_ao = 1.0f;
+      if (near_seam_row) {
+        const float nx_seam = std::clamp(dx * inv_half_w, -1.0f, 1.0f);
+        const float y_seam = seam_base_y + curve_px * std::sqrt(std::max(0.0f, 1.0f - nx_seam * nx_seam));
+        if (fy > y_seam + 1.0f) continue;
+        dy_above = std::max(0.0f, y_seam - fy);
+        if (dy_above < ao_span) {
+          bot_ao = 1.0f - 0.34f * (1.0f - dy_above / ao_span);
+        }
+      }
 
       // Compute exact signed distance to tube silhouette (negative inside, positive outside)
       float dist_out = adx - row_hw;
@@ -708,8 +722,7 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
       // Exterior tight warm neon bleed just hugging the outer glass wall onto pure #000000
       if (dist_out > 0.5f) {
         const float bu = 1.0f - (dist_out - 0.5f) / std::max(1.0f, bleed_px - 0.5f);
-        const float vert_e = std::exp(-dy_cloud2 * 1.15f);
-        const float e = bu * bu * vert_e * total_glow * 0.24f * bot_ao;
+        const float e = bu * bu * vert_e_row * total_glow * 0.24f * bot_ao;
         if (e <= 0.004f) continue;
         nixie_put_rgb_q88(it, fb, px, py,
                           static_cast<uint32_t>(std::min(255.0f, 196.0f * e) * 256.0f),
@@ -726,7 +739,7 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
       // 1. Dark smoky vacuum interior + smooth elliptical neon plasma chamber cloud
       const float dx_cloud = dx * inv_rx_cloud;
       const float r2_cloud = dx_cloud * dx_cloud + dy_cloud2;
-      const float cloud = std::exp(-r2_cloud * 1.45f) * total_glow;
+      const float cloud = fast_exp_neg(r2_cloud * 1.45f) * total_glow;
       float r = 10.0f + 56.0f * cloud;
       float g = 7.0f + 13.0f * cloud;
       float b = 6.0f + 2.0f * cloud;
@@ -825,18 +838,15 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
         b += (34.0f + 4.0f * rim_warm) * rim;
       }
 
-      const float v_refl = std::clamp(1.10f - v_norm * 0.78f, 0.20f, 1.0f);
       if (nx < -0.10f && nx > -0.78f) {
-        const float sheen = std::exp(-((nx + 0.44f) * (nx + 0.44f)) * 16.0f) * v_refl * 18.0f;
+        const float sheen = fast_exp_neg(((nx + 0.44f) * (nx + 0.44f)) * 16.0f) * v_refl * 18.0f;
         r += sheen * 1.04f;
         g += sheen * 0.94f;
         b += sheen * 0.86f;
       }
 
-      if (in_dome) {
-        const float dy_d = (y_top_arc - fy) / std::max(1.0f, r_top);
-        const float dome_arc = std::exp(-((dy_d - 0.68f) * (dy_d - 0.68f)) * 24.0f) *
-                               std::exp(-((nx + 0.22f) * (nx + 0.22f)) * 6.5f);
+      if (in_dome && dome_y_env > 0.002f) {
+        const float dome_arc = dome_y_env * fast_exp_neg(((nx + 0.22f) * (nx + 0.22f)) * 6.5f);
         r += 34.0f * dome_arc;
         g += 30.0f * dome_arc;
         b += 27.0f * dome_arc;

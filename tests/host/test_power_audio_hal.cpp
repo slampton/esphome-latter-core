@@ -3324,6 +3324,55 @@ void test_wave3_audio_intercom_and_screenoff_hardening() {
   audio_1s_supervisor().reset();
 }
 
+void test_wave4_touch_hal_stuck_and_wake_gate() {
+  using namespace latter_core;
+
+  // 1. A7: TouchStuckContactGuard synthetic release on 12 consecutive skips or >= 250 ms elapsed + 5 s reset backoff
+  {
+    TouchStuckContactGuard g{};
+    // Inactive finger never accumulates skips
+    LATTER_CHECK(!g.on_skip(false, 1000U));
+    LATTER_CHECK(g.consecutive_skips == 0U);
+
+    // 11 rapid skips do not trigger; 12th triggers synthetic release and flags runtime reset
+    for (int i = 0; i < 11; ++i) {
+      LATTER_CHECK(!g.on_skip(true, 2000U + static_cast<uint32_t>(i * 10)));
+    }
+    LATTER_CHECK(g.on_skip(true, 2110U));
+    LATTER_CHECK(g.runtime_reset_needed);
+    // Reset pin absent -> never attempts reset
+    LATTER_CHECK(!g.should_attempt_runtime_reset(false, 2200U));
+    // Reset pin present -> attempts once, then respects 5000 ms backoff
+    LATTER_CHECK(g.should_attempt_runtime_reset(true, 2200U));
+    LATTER_CHECK(!g.runtime_reset_needed);
+
+    // Elapsed >= 250 ms with 2 skips also triggers synthetic release
+    LATTER_CHECK(!g.on_skip(true, 3000U));
+    LATTER_CHECK(g.on_skip(true, 3260U));
+    LATTER_CHECK(g.runtime_reset_needed);
+    // Within 5000 ms backoff -> blocked; after 5000 ms -> allowed
+    LATTER_CHECK(!g.should_attempt_runtime_reset(true, 7199U));
+    LATTER_CHECK(g.should_attempt_runtime_reset(true, 7200U));
+
+    // Valid frame clears pending skip counter
+    LATTER_CHECK(!g.on_skip(true, 8000U));
+    g.on_valid_frame();
+    LATTER_CHECK(g.consecutive_skips == 0U);
+  }
+
+  // 2. A7: is_screen_off_touch_wake_blocked() matrix
+  {
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(0, "Disabled", false));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(1, "Disabled", false));
+    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "Disabled", false));
+    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "Disabled", true));
+    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "Docked Only", false));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "Docked Only", true));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "Single Tap", false));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "Double Tap", false));
+  }
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -3340,6 +3389,7 @@ void run_power_audio_hal_tests() {
   test_manual_screensaver_preview_and_battery_clock_sweep();
   test_hibernate_wake_boot_sync_gate_and_timing();
   test_wave3_audio_intercom_and_screenoff_hardening();
+  test_wave4_touch_hal_stuck_and_wake_gate();
 }
 
 }  // namespace latter_test

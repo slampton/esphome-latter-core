@@ -46,6 +46,7 @@ void enter_cameras_app(int target_tab, std::string_view focus_entity, bool start
   const int cam_cnt = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
   const int pinned_idx = find_pinned_camera_index(cams, cam_cnt);
 
+  leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
   rs.nav.gui_page = PageId::CAMERAS;
   rs.nav.home_subpage = 0;
   rs.nav.tools_subpage = 0;
@@ -108,9 +109,7 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
     if (rs.nav.active_game > 0) {
       if (wid == WidgetId::BACK_BUTTON) {
         if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-          rs.nav.active_game = 0;
-          rs.nav.game_btn_pressed = false;
-          game_input().clear();
+          teardown_active_game_session();
           eng.snake_drag_active_ = false;
           rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
           if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) {
@@ -337,7 +336,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
           rs.cameras.quick_reply_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
       mark_dirty_full();
       rt_.schedule_disp();
-    } else if (wid >= WidgetId::CAM_REPLY_BASE && wid < WidgetId::CAM_REPLY_BASE + kMaxListSlots &&
+    } else if (wid >= WidgetId::CAM_REPLY_BASE && wid < WidgetId::CAM_REPLY_BASE + kMaxCamReplyHitSlots &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       const int r_idx = (hit != nullptr) ? static_cast<int>(hit->param)
                                          : static_cast<int>(wid - WidgetId::CAM_REPLY_BASE);

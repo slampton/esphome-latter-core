@@ -621,11 +621,15 @@ inline constexpr void compute_volume_popover_dirty_band(
 
 inline void register_volume_popover_hits(
     FrameHitTable &ht, const VolumePopoverGeom &g, const VolumePopoverWidgetIds &wids) {
+  // Carve dismiss backdrop rects outside the padded interactive envelope so Pass-1
+  // backdrop hits never swallow Pass-2 >= 7.0 mm (D-019) hit_pad halos.
   const int top_cy = g.has_mute ? g.mute_cy : g.up_cy;
-  const int top_r = g.has_mute ? g.mute_r : g.orb_r;
+  const int top_r = g.has_mute ? (g.mute_r + g.mute_pad) : (g.orb_r + g.orb_pad);
   const int bot_cy = g.has_step ? g.down_cy : g.mute_cy;
-  const int bot_r = g.has_step ? g.orb_r : g.mute_r;
-  const int col_r = g.has_step ? g.orb_r : g.mute_r;
+  const int bot_r = g.has_step ? (g.orb_r + g.orb_pad) : (g.mute_r + g.mute_pad);
+  const int col_r = g.has_step
+                        ? std::max(g.orb_r + g.orb_pad, g.has_mute ? (g.mute_r + g.mute_pad) : 0)
+                        : (g.mute_r + g.mute_pad);
   const int x0 = std::max(0, g.pop_cx - col_r);
   const int x1 = std::min(g.w, g.pop_cx + col_r + 1);
   const int y0 = std::max(0, top_cy - top_r);
@@ -830,8 +834,10 @@ inline constexpr MusicActionSheetGeom compute_music_action_sheet_geom(
 
 inline void register_music_action_sheet_hits(
     FrameHitTable &ht, const MusicActionSheetGeom &g, const uint16_t *wids) {
-  if (g.bounds_y0 > 0) {
-    ht.add_rect(0, 0, g.w, g.bounds_y0, WidgetId::MUSIC_TAKEOVER_BACKDROP, kHitTap, 0);
+  const int top_pad = (g.item_count > 0) ? g.item_hit_pad[0] : 0;
+  const int top_bd_h = std::max(0, g.bounds_y0 - top_pad);
+  if (top_bd_h > 0) {
+    ht.add_rect(0, 0, g.w, top_bd_h, WidgetId::MUSIC_TAKEOVER_BACKDROP, kHitTap, 0);
   }
   for (int i = 0; i < g.item_count; ++i) {
     ht.add_rect(g.item_x0[i], g.item_y0[i], g.item_w[i], g.item_h[i],

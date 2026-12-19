@@ -262,5 +262,7 @@ namespace WidgetId {
 }  // namespace WidgetId
 
 inline constexpr int kMaxMusicLyricHitSlots = 16;
+inline constexpr int kMaxIntercomRowHitSlots = 8;
+inline constexpr int kMaxCamReplyHitSlots = 6;
 
 }  // namespace latter_ui

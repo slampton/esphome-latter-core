@@ -266,7 +266,6 @@ struct UiFrameContext {
   bool local_media_playing{false};
   int spk_vol_pct{60};
   int alert_vol_pct{latter_core::kPrefDefaultAlertVolume};
-  int vol_step_pct{latter_core::kPrefDefaultVolumeStepSize};
   int free_heap_kb{0};
   float wifi_rssi{NAN};
   UiStrView ip_addr{};
@@ -297,11 +296,6 @@ struct UiFrameContext {
   UiStrView auto_brightness_opt{latter_core::kPrefDefaultAutoBrightnessMode.data(), latter_core::kPrefDefaultAutoBrightnessMode.size()};
   UiStrView va_wake_word_mode_opt{latter_core::kPrefDefaultWakeWordMode.data(), latter_core::kPrefDefaultWakeWordMode.size()};
   UiStrView va_visual_profile_opt{latter_core::kPrefDefaultVaVisualProfile.data(), latter_core::kPrefDefaultVaVisualProfile.size()};
-
-  // Numbers
-  int manual_brightness_pct{latter_core::kPrefDefaultManualBrightness};
-  int day_brightness_pct{latter_core::kPrefDefaultDayBrightness};
-  int night_brightness_pct{latter_core::kPrefDefaultNightBrightness};
 
   // Switches
   bool home_weather_bg{true};

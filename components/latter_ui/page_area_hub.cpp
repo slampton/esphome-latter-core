@@ -7,18 +7,32 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace latter_ui {
 using namespace latter_core;
 
 namespace {
 
-bool is_curtain_entity(const std::string &name, const std::string &id_str) {
-  std::string s = name + " " + id_str;
-  for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return (s.find("curtain") != std::string::npos ||
-          s.find("drape") != std::string::npos ||
-          s.find("sheer") != std::string::npos);
+bool contains_icase_sv(std::string_view hay, std::string_view needle) noexcept {
+  if (needle.empty() || hay.size() < needle.size()) return false;
+  const size_t limit = hay.size() - needle.size();
+  for (size_t i = 0; i <= limit; ++i) {
+    size_t j = 0;
+    for (; j < needle.size(); ++j) {
+      const auto hc = static_cast<unsigned char>(hay[i + j]);
+      const auto nc = static_cast<unsigned char>(needle[j]);
+      if (std::tolower(hc) != std::tolower(nc)) break;
+    }
+    if (j == needle.size()) return true;
+  }
+  return false;
+}
+
+bool is_curtain_entity(std::string_view name, std::string_view id_str) noexcept {
+  return contains_icase_sv(name, "curtain") || contains_icase_sv(id_str, "curtain") ||
+         contains_icase_sv(name, "drape") || contains_icase_sv(id_str, "drape") ||
+         contains_icase_sv(name, "sheer") || contains_icase_sv(id_str, "sheer");
 }
 
 const char *area_more_tile_label(const std::string &cat) noexcept {

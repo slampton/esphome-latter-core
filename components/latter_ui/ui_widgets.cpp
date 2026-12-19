@@ -330,22 +330,35 @@ UiFontView pick_fitting_font(const char *text, int max_w,
                              UiFontView fallback2) {
   const UiFontView chain[3] = {preferred, fallback1, fallback2};
   UiFontView last_valid = nullptr;
+  UiFontView last_supported = nullptr;
+  const bool has_text = (text != nullptr && text[0] != '\0');
   for (int i = 0; i < 3; ++i) {
-    if (chain[i] != nullptr) last_valid = chain[i];
+    if (chain[i] != nullptr) {
+      last_valid = chain[i];
+      if (!has_text || font_supports_all_glyphs(chain[i], text)) {
+        last_supported = chain[i];
+      }
+    }
   }
   if (last_valid == nullptr) return nullptr;
-  if (text == nullptr || text[0] == '\0' || max_w <= 0) {
+  if (!has_text || max_w <= 0) {
+    for (int i = 0; i < 3; ++i) {
+      if (chain[i] != nullptr && (!has_text || font_supports_all_glyphs(chain[i], text))) {
+        return chain[i];
+      }
+    }
     return (preferred != nullptr) ? preferred : last_valid;
   }
   for (int i = 0; i < 3; ++i) {
     UiFontView f = chain[i];
     if (f == nullptr) continue;
+    if (!font_supports_all_glyphs(f, text)) continue;
     int tw = 0, xo = 0, bl = 0, th = 0;
     f->measure(text, &tw, &xo, &bl, &th);
     const int eff_w = std::max(tw, xo + tw);
     if (eff_w <= max_w) return f;
   }
-  return last_valid;
+  return (last_supported != nullptr) ? last_supported : last_valid;
 }
 
 void action_pill_row(Rgb565Surface &it, int cy, int h,

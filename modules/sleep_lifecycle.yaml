@@ -77,7 +77,7 @@ script:
           if (!refresh_only) {
             id(va_restore_display).stop();
             latter_core::reset_transient_display_ui_state(rs);
-            latter_ui::ui::pin_pad_scrub();
+            latter_ui::touch_engine().scrub_security_modals(false);
             const bool sc_ss_override =
                 rs.showcase.is_active(now_ss_ms) && rs.showcase.screensaver_style_override >= 0;
             const auto trig = sc_ss_override
@@ -95,8 +95,8 @@ script:
             if (plan.outcome == latter_core::StandbyOutcome::KeepCurrent) {
               return;
             }
-            if (rs.nav.active_game > 0) {
-              rs.nav.active_game = 0;
+            if (rs.nav.active_game > 0 || rs.nav.gui_page == latter_core::PageId::GAMES) {
+              latter_ui::teardown_active_game_session();
               rs.audio.sync_audio_hw_now(latter_core::kHwHintNone);
             }
             latter_core::video_client().stop();
@@ -160,8 +160,8 @@ script:
           const uint32_t now_off_ms = millis();
           id(va_restore_display).stop();
           latter_core::reset_transient_display_ui_state(rs);
-          latter_ui::ui::pin_pad_scrub();
-          rs.nav.active_game = 0;
+          latter_ui::touch_engine().scrub_security_modals(false);
+          latter_ui::teardown_active_game_session();
           rs.nav.ambient_bri_override_pct = -1;
           rs.nav.ambient_bri_ramp_pending = false;
           // Cut panel/backlight synchronously before audio/IMU I2C and pm_apply() so LightState::loop()
@@ -176,6 +176,8 @@ script:
           }
           latter_core::video_client().stop();
           latter_ui::release_screensaver_heavy_buffers();
+          latter_ui::evict_heavy_psram_caches();
+          latter_ui::art_canvas_trim_to_one();
       - script.execute:
           id: stop_and_release_all_fetchers
           keep_wallpaper: true
@@ -272,16 +274,18 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           latter_core::reset_transient_display_ui_state(rs);
-          latter_ui::ui::pin_pad_scrub();
+          latter_ui::touch_engine().scrub_security_modals(false);
+          latter_ui::teardown_active_game_session();
           latter_core::display_lifecycle().on_prepare_hibernate(
               rs.nav.display_power_state, rs.nav.sleep_start_time);
           latter_core::set_ui_anim_poller(id(ui_anim_tick), false);
           latter_core::sync_display_poller(&id(disp1), true);
           rs.nav.hibernate_countdown_val = countdown_sec;
           rs.nav.is_hibernating = true;
-          rs.nav.active_game = 0;
           (void)latter_core::video_client().stop_and_wait();
           latter_ui::release_screensaver_heavy_buffers();
+          latter_ui::art_canvas_drop_all();
+          latter_ui::evict_registered_psram_caches();
       - script.execute:
           id: stop_and_release_all_fetchers
           keep_wallpaper: false

@@ -3649,6 +3649,95 @@ void test_d123_cameras_swipe_and_video_holdoff() {
   reset_runtime_state();
 }
 
+void test_wave4_lifecycle_and_dirty_sig() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  prefs = PersistedDevicePrefs{};
+  auto &eng = touch_engine();
+  eng.runtime().panel_is_on = true;
+
+  // 1. A5: Leaving Tools::FLASHLIGHT clears tools_subpage BEFORE SYNC_DISPLAY_BRIGHTNESS,
+  //    and leaving Tools::LEVEL calls APPLY_POWER_POLICY.
+  static int s_bri_subpage_at_call = -1;
+  static int s_power_policy_calls = 0;
+  s_bri_subpage_at_call = -1;
+  s_power_policy_calls = 0;
+  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
+    if (cmd == UiHostCmd::SYNC_DISPLAY_BRIGHTNESS) {
+      s_bri_subpage_at_call = runtime_state().nav.tools_subpage;
+    } else if (cmd == UiHostCmd::APPLY_POWER_POLICY) {
+      s_power_policy_calls++;
+    }
+  };
+
+  rs.nav.gui_page = PageId::TOOLS;
+  rs.nav.tools_subpage = ToolsSubpage::FLASHLIGHT;
+  eng.navigate_home(1000U);
+  LATTER_CHECK(s_bri_subpage_at_call == 0);
+  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+
+  rs.nav.gui_page = PageId::TOOLS;
+  rs.nav.tools_subpage = ToolsSubpage::LEVEL;
+  eng.navigate_home(2000U);
+  LATTER_CHECK(s_power_policy_calls >= 1);
+  LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+
+  // 2. A5: Mid-game evict_heavy_psram_caches() must NOT drop an active game's arena,
+  //    whereas navigate_home() (via leave_active_app) tears down active_game cleanly.
+  HostSurfaceFixture fix{};
+  rs.nav.gui_page = PageId::GAMES;
+  rs.nav.active_game = 5;  // Blocks
+  fix.ctx.now_ms = 3000U;
+  render_active_page(fix.surf, fix.ctx);
+  evict_heavy_psram_caches();
+  LATTER_CHECK(rs.nav.active_game == 5);
+  eng.navigate_home(3500U);
+  LATTER_CHECK(rs.nav.active_game == 0);
+
+  // 3. B2: ShortcutConfirmState auto-dismisses after 10 s and scrub_security_modals clears it immediately
+  {
+    auto &sc = shortcut_confirm_state();
+    sc = ShortcutConfirmState{};
+    sc.open = true;
+    sc.title = "Unlock Front Door";
+    sc.opened_ms = 5000U;
+    eng.tick(14999U);
+    LATTER_CHECK(sc.open);
+    eng.tick(15001U);
+    LATTER_CHECK(!sc.open);
+
+    sc.open = true;
+    sc.opened_ms = 20000U;
+    eng.scrub_security_modals(false);
+    LATTER_CHECK(!sc.open);
+  }
+
+  // 4. A9: compute_idle_state_signature() reflects HOME Calendar & Media mutations
+  {
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.home_subpage = HomeSubpage::MAIN;
+    calendar_state().rev = 1U;
+    media_state().playing = false;
+    media_state().title = "Track A";
+    const uint32_t sig0 = compute_idle_state_signature(fix.ctx);
+    calendar_state().rev = 2U;
+    const uint32_t sig1 = compute_idle_state_signature(fix.ctx);
+    LATTER_CHECK(sig1 != sig0);
+    media_state().playing = true;
+    media_state().title = "Track B";
+    const uint32_t sig2 = compute_idle_state_signature(fix.ctx);
+    LATTER_CHECK(sig2 != sig1);
+  }
+
+  eng.runtime().exec_cmd = nullptr;
+  prefs = PersistedDevicePrefs{};
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -3668,6 +3757,7 @@ void run_touch_engine_tests() {
   test_security_touch_and_compositor();
   test_d122_home_swipe_reliability();
   test_d123_cameras_swipe_and_video_holdoff();
+  test_wave4_lifecycle_and_dirty_sig();
 }
 
 }  // namespace latter_test

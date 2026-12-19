@@ -194,17 +194,18 @@ struct UiFontView {
   UiFontView(FontT &f) noexcept : UiFontView(&f) {}
 
   // Built-in scalable 1-bpp host bitmap font for headless 9-geometry RGB565 verification.
-  static UiFontView make_host_font(int px_height) noexcept {
+  static UiFontView make_host_font(int px_height, const char *glyph_allowlist = nullptr) noexcept {
     struct HostGlyphSlot {
       int px_h{0};
+      const char *allowlist{nullptr};
       uint8_t bitmaps[96][64]{};
       bool built{false};
     };
-    static HostGlyphSlot s_slots[16]{};
+    static HostGlyphSlot s_slots[24]{};
     const int clamped_h = std::clamp(px_height, 10, 84);
     HostGlyphSlot *slot = &s_slots[0];
     for (auto &cand : s_slots) {
-      if (cand.built && cand.px_h == clamped_h) {
+      if (cand.built && cand.px_h == clamped_h && cand.allowlist == glyph_allowlist) {
         slot = &cand;
         break;
       }
@@ -216,8 +217,9 @@ struct UiFontView {
     const int scale = std::max(1, (clamped_h * 3 + 14) / 28);
     const int gw = std::min(20, 5 * scale);
     const int gh = std::min(24, 7 * scale);
-    if (!slot->built || slot->px_h != clamped_h) {
+    if (!slot->built || slot->px_h != clamped_h || slot->allowlist != glyph_allowlist) {
       slot->px_h = clamped_h;
+      slot->allowlist = glyph_allowlist;
       std::memset(slot->bitmaps, 0, sizeof(slot->bitmaps));
       for (int idx = 0; idx < 95; ++idx) {
         const uint8_t *rows = detail::host_glyph_rows_5x7(static_cast<uint32_t>(32 + idx));
@@ -248,10 +250,50 @@ struct UiFontView {
       const int h = s->px_h;
       const int sc = std::max(1, (h * 3 + 14) / 28);
       const int adv = 5 * sc + std::max(1, sc);
+      auto next_cp = [](const char *&p) noexcept -> uint32_t {
+        const unsigned char b0 = static_cast<unsigned char>(*p);
+        if (b0 < 0x80U) { ++p; return b0; }
+        if ((b0 & 0xE0U) == 0xC0U && p[1] != 0) {
+          const uint32_t cp = (static_cast<uint32_t>(b0 & 0x1FU) << 6) |
+                              static_cast<uint32_t>(static_cast<unsigned char>(p[1]) & 0x3FU);
+          p += 2;
+          return cp;
+        }
+        if ((b0 & 0xF0U) == 0xE0U && p[1] != 0 && p[2] != 0) {
+          const uint32_t cp = (static_cast<uint32_t>(b0 & 0x0FU) << 12) |
+                              (static_cast<uint32_t>(static_cast<unsigned char>(p[1]) & 0x3FU) << 6) |
+                              static_cast<uint32_t>(static_cast<unsigned char>(p[2]) & 0x3FU);
+          p += 3;
+          return cp;
+        }
+        if ((b0 & 0xF8U) == 0xF0U && p[1] != 0 && p[2] != 0 && p[3] != 0) {
+          const uint32_t cp = (static_cast<uint32_t>(b0 & 0x07U) << 18) |
+                              (static_cast<uint32_t>(static_cast<unsigned char>(p[1]) & 0x3FU) << 12) |
+                              (static_cast<uint32_t>(static_cast<unsigned char>(p[2]) & 0x3FU) << 6) |
+                              static_cast<uint32_t>(static_cast<unsigned char>(p[3]) & 0x3FU);
+          p += 4;
+          return cp;
+        }
+        ++p;
+        return b0;
+      };
       int count = 0;
       if (str != nullptr) {
-        for (const unsigned char *p = reinterpret_cast<const unsigned char *>(str); *p != 0; ++p) {
-          if ((*p & 0xC0U) != 0x80U) ++count;
+        const char *p = str;
+        while (*p != '\0') {
+          const uint32_t cp = next_cp(p);
+          if (s->allowlist != nullptr) {
+            bool found = false;
+            const char *a = s->allowlist;
+            while (*a != '\0') {
+              if (next_cp(a) == cp) {
+                found = true;
+                break;
+              }
+            }
+            if (!found) continue;
+          }
+          ++count;
         }
       }
       if (ow != nullptr) *ow = (count > 0) ? (count * adv - std::max(1, sc)) : 0;
@@ -261,6 +303,44 @@ struct UiFontView {
     };
     view.find_glyph_fn = +[](const void *raw, uint32_t cp, UiGlyphData &out_g) -> bool {
       const auto *s = static_cast<const HostGlyphSlot *>(raw);
+      if (s->allowlist != nullptr) {
+        auto next_cp = [](const char *&p) noexcept -> uint32_t {
+          const unsigned char b0 = static_cast<unsigned char>(*p);
+          if (b0 < 0x80U) { ++p; return b0; }
+          if ((b0 & 0xE0U) == 0xC0U && p[1] != 0) {
+            const uint32_t c = (static_cast<uint32_t>(b0 & 0x1FU) << 6) |
+                               static_cast<uint32_t>(static_cast<unsigned char>(p[1]) & 0x3FU);
+            p += 2;
+            return c;
+          }
+          if ((b0 & 0xF0U) == 0xE0U && p[1] != 0 && p[2] != 0) {
+            const uint32_t c = (static_cast<uint32_t>(b0 & 0x0FU) << 12) |
+                               (static_cast<uint32_t>(static_cast<unsigned char>(p[1]) & 0x3FU) << 6) |
+                               static_cast<uint32_t>(static_cast<unsigned char>(p[2]) & 0x3FU);
+            p += 3;
+            return c;
+          }
+          if ((b0 & 0xF8U) == 0xF0U && p[1] != 0 && p[2] != 0 && p[3] != 0) {
+            const uint32_t c = (static_cast<uint32_t>(b0 & 0x07U) << 18) |
+                               (static_cast<uint32_t>(static_cast<unsigned char>(p[1]) & 0x3FU) << 12) |
+                               (static_cast<uint32_t>(static_cast<unsigned char>(p[2]) & 0x3FU) << 6) |
+                               static_cast<uint32_t>(static_cast<unsigned char>(p[3]) & 0x3FU);
+            p += 4;
+            return c;
+          }
+          ++p;
+          return b0;
+        };
+        bool found = false;
+        const char *a = s->allowlist;
+        while (*a != '\0') {
+          if (next_cp(a) == cp) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) return false;
+      }
       const int h = s->px_h;
       const int sc = std::max(1, (h * 3 + 14) / 28);
       const int w_px = std::min(20, 5 * sc);

@@ -703,8 +703,10 @@ class TouchGestureEngine {
   void navigate_to_start_screen(uint32_t now_ms);
   bool navigate_route(std::string_view token, uint32_t now_ms);
   DeviceUiCommandEffects execute_device_ui_command(std::string_view cmd, uint32_t now_ms);
-  DeviceUiCommandEffects clear_showcase(uint32_t now_ms);
+  DeviceUiCommandEffects clear_showcase(uint32_t now_ms, bool return_to_start_on_reel = true);
   DeviceUiCommandEffects tick_showcase(uint32_t now_ms);
+  void clear_game_drag_state() noexcept { snake_drag_active_ = false; }
+  void scrub_security_modals(bool schedule_redraw = false);
 
   // Internal cross-TU helpers (implemented in touch_engine.cpp / touch_dispatch_*.cpp / showcase_engine.cpp)
   void teardown_before_remote_nav_(latter_core::DeviceRuntimeState &rs, uint32_t now_ms, bool target_is_camera);

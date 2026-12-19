@@ -494,6 +494,66 @@ int main() {
     fb_clear_bind_raw(nullptr, nullptr);
   }
 
+  // 4. Wave 4 (A1 + B4): Unaligned PSRAM cache-line M2C safety (zero unaligned M2C + sentinels preserved)
+  //    and speculative between-frames fb_clear_start() gating.
+  {
+    const uint16_t kSentinel = 0xA55AU;
+    auto *pad_fb = static_cast<uint16_t *>(ui_psram_aligned_calloc(fb_px + 64U, sizeof(uint16_t)));
+    LATTER_CHECK(pad_fb != nullptr);
+    std::fill_n(pad_fb, fb_px + 64U, kSentinel);
+    ppa_host_mock_reset();
+
+    // Unaligned sub-span inside pad_fb: must writeback partial edge cache lines and never issue unaligned M2C
+    ui_psram_cache_invalidate(pad_fb + 16, 4096U);
+    LATTER_CHECK(ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+    for (int i = 0; i < 16; ++i) {
+      LATTER_CHECK(pad_fb[static_cast<size_t>(i)] == kSentinel);
+    }
+
+    // Unaligned render_album_art_canvas_view via PPA: leading & trailing sentinels untouched and zero unaligned M2C
+    const int art_w = 128;
+    const int art_h = 128;
+    auto *art_px = static_cast<uint16_t *>(ui_psram_calloc(static_cast<size_t>(art_w * art_h), sizeof(uint16_t)));
+    LATTER_CHECK(art_px != nullptr);
+    const uint16_t art_c = encode_hw_rgb565(UiColor{40, 180, 220});
+    std::fill_n(art_px, static_cast<size_t>(art_w * art_h), art_c);
+    ArtImageView av{art_px, art_w, art_h};
+    ppa_host_mock_reset();
+    Rgb565Surface unaligned_surf = bind_host_surface(pad_fb + 16, SCREEN_W, SCREEN_H, 1);
+    frame_base_begin();
+    art_canvas_drop_all();
+    LATTER_CHECK(render_album_art_canvas_view(unaligned_surf, av, SCREEN_CX, false, false, false, false, 0));
+    LATTER_CHECK(ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+    for (int i = 0; i < 16; ++i) {
+      LATTER_CHECK(pad_fb[static_cast<size_t>(i)] == kSentinel);
+      LATTER_CHECK(pad_fb[16U + fb_px + static_cast<size_t>(i)] == kSentinel);
+    }
+    art_canvas_drop_all();
+    ui_psram_free(art_px);
+    ui_psram_free(pad_fb);
+    surf = bind_host_surface(fb, SCREEN_W, SCREEN_H, 1);
+
+    // B4: Speculative between-frames fb_clear_start() suppressed when ui_anim_poller is idle
+    int dummy_owner2 = 2;
+    ppa_host_mock_reset();
+    fb_clear_bind_raw(&dummy_owner2, fb);
+    set_fb_speculative_clear_allowed(false);
+    frame_base_begin();
+    frame_base(surf, UiColor{10, 12, 16});
+    fb_clear_frame_end();
+    fb_clear_after_update();
+    fb_clear_wait();
+    LATTER_CHECK(ppa_host_mock_stats().fill_calls == 0U);
+    set_fb_speculative_clear_allowed(true);
+    frame_base_begin();
+    frame_base(surf, UiColor{10, 12, 16});
+    fb_clear_frame_end();
+    fb_clear_after_update();
+    fb_clear_wait();
+    LATTER_CHECK(ppa_host_mock_stats().fill_calls == 1U);
+    fb_clear_bind_raw(nullptr, nullptr);
+  }
+
   evict_registered_psram_caches();
   ui_psram_free(fb);
   std::printf("[HOST P4 PPA MOCK + LPK2 FUZZ] All checks passed on %dx%d\n", SCREEN_W, SCREEN_H);

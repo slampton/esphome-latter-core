@@ -11,11 +11,13 @@
 #include "ui_types.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace latter_ui {
@@ -24,6 +26,12 @@ namespace latter_ui {
 // 1. Retryable PSRAM / Host Heap Helpers & Framebuffer Clear Hooks
 //    (ESP-IDF guarded inside ui_gfx.cpp only)
 // ------------------------------------------------------------------------------
+#if defined(CONFIG_CACHE_L2_CACHE_LINE_128B)
+inline constexpr size_t kPsramCacheLineAlign = 128U;
+#else
+inline constexpr size_t kPsramCacheLineAlign = 64U;
+#endif
+
 struct PsramPhaseBuf {
   void *raw = nullptr;
   uint16_t *px = nullptr;
@@ -62,6 +70,8 @@ void fb_clear_after_update();
 void fb_clear_wait();
 bool fb_clear_consume(uint16_t hw);
 void fb_clear_frame_end();
+void set_fb_speculative_clear_allowed(bool allowed) noexcept;
+bool fb_speculative_clear_allowed() noexcept;
 
 #ifdef LATTER_HOST_TEST
 struct PpaHostMockStats {
@@ -70,11 +80,54 @@ struct PpaHostMockStats {
   uint32_t fill_calls = 0U;
   uint32_t srm_calls = 0U;
   uint32_t blend_calls = 0U;
+  uint32_t m2c_unaligned_calls = 0U;
+  uintptr_t last_m2c_lo = 0U;
+  uintptr_t last_m2c_hi = 0U;
   bool active = false;
 };
 PpaHostMockStats ppa_host_mock_stats() noexcept;
 void ppa_host_mock_reset() noexcept;
 #endif
+
+// Shared 257-entry .rodata LUT for exp(-x), x in [0..8] (~1 KB Flash, 0 B RAM).
+namespace detail {
+constexpr float ce_exp_neg_scalar(double x) noexcept {
+  // Range-reduced exp(-x) = (exp(-x/16))^16 via 8-term Taylor series (~1e-7 accuracy).
+  const double t = -x * (1.0 / 16.0);
+  double term = 1.0;
+  double sum = 1.0;
+  for (int k = 1; k <= 8; ++k) {
+    term *= t / static_cast<double>(k);
+    sum += term;
+  }
+  sum *= sum;
+  sum *= sum;
+  sum *= sum;
+  sum *= sum;
+  return static_cast<float>(sum);
+}
+
+constexpr std::array<float, 257> make_fast_exp_neg_lut() noexcept {
+  std::array<float, 257> lut{};
+  for (size_t i = 0; i < lut.size(); ++i) {
+    lut[i] = ce_exp_neg_scalar(static_cast<double>(i) * (8.0 / 256.0));
+  }
+  return lut;
+}
+
+inline constexpr std::array<float, 257> kFastExpNegLut = make_fast_exp_neg_lut();
+}  // namespace detail
+
+inline float fast_exp_neg(float x) noexcept {
+  if (!(x > 0.0f)) return 1.0f;
+  if (x >= 8.0f) return 0.0f;
+  const float s = x * (256.0f / 8.0f);
+  const int idx = static_cast<int>(s);
+  if (idx >= 256) return detail::kFastExpNegLut[256];
+  const float frac = s - static_cast<float>(idx);
+  const float v0 = detail::kFastExpNegLut[static_cast<size_t>(idx)];
+  return v0 + (detail::kFastExpNegLut[static_cast<size_t>(idx + 1)] - v0) * frac;
+}
 
 // ------------------------------------------------------------------------------
 // 2. Row-Major RGB565 Fast Drawing Primitives, Active Y-Band Scissor & Bayer Dither
@@ -801,6 +854,7 @@ struct TextCacheEntry {
   char text[96];
 };
 
+bool font_supports_all_glyphs(UiFontView font, std::string_view text) noexcept;
 std::string sanitize_utf8_for_font(const std::string &str, UiFontView font);
 std::string fit_text_to_width_font(const std::string &raw_str, int max_w, UiFontView font);
 int text_ink_right_edge_impl(UiFontView font, const char *text);

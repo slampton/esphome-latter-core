@@ -341,11 +341,12 @@ script:
           // 1 s during static screensaver (Clock Face / Photo Frame) or screen-off pending alert; stopped otherwise.
           static uint32_t ui_fast_ms = UINT32_MAX;
           const bool static_ss_quiet =
-              (rs.nav.display_power_state == 1) && !want_ss_anim && !ss_cam_active && !va_ui_busy && !sc_active_p && !alerts_pending;
+              (rs.nav.display_power_state == 1) && !want_ss_anim && !ss_cam_active && !va_ui_busy &&
+              !sc_active_p && !rs.showcase.active && !alerts_pending;
           const uint32_t want_fast_ms =
               static_ss_quiet
                   ? 1000U
-                  : ((rs.nav.display_power_state != 2 || va_ui_busy || sc_active_p)
+                  : ((rs.nav.display_power_state != 2 || va_ui_busy || sc_active_p || rs.showcase.active)
                          ? 250U
                          : (alerts_pending ? 1000U : 0U));
           if (want_fast_ms != ui_fast_ms) {

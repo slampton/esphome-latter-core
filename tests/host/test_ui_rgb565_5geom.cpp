@@ -1839,7 +1839,6 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     ms.speaker_name = "Test Speaker";
     fix.ctx.now_ms = 9000U;
     fix.ctx.spk_vol_pct = 35;
-    fix.ctx.vol_step_pct = 5;
     fix.ctx.album_art = gen_view;
     fix.ctx.music_fullscreen_art_opt = UiStrView{};
 
@@ -5758,6 +5757,133 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
   reset_runtime_state();
 }
 
+void test_wave4_ui_regressions_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  prefs = PersistedDevicePrefs{};
+  HostSurfaceFixture fix{};
+
+  // 1. A2: Climate "Off"/"Auto"/"Fan"/"Dry" render non-empty visible pixels under real gui.yaml subset fonts
+  {
+    auto &ac = area_ctx_state();
+    for (const char *hvac_mode : {"off", "auto", "fan_only", "dry"}) {
+      ac.thermostats_summary = std::string("climate.hall|Hallway|hall|") + hvac_mode + "|68|70.0|127";
+      home_hub_state() = HomeHubState{};
+      home_hub_state().thermostat_count = 1;
+      home_hub_state().thermostat_idx = 0;
+      rs.nav.gui_page = PageId::HOME_HUB;
+      home_hub_tab() = HomeHubTab::THERMOSTAT;
+      fix.fill(0U);
+      render_page_full_and_check(fix, PageId::HOME_HUB, "WAVE4_CLIMATE_SUBSET_FONT");
+      // Verify pick_fitting_font rejects font_time for text-only labels and falls back to a full font
+      const UiFontView picked = ui::pick_fitting_font(
+          "Off", layout().max_content_w(), fix.ctx.font_time, fix.ctx.font_date, fix.ctx.font_small);
+      LATTER_CHECK(picked.handle != fix.ctx.font_time.handle);
+      LATTER_CHECK(font_supports_all_glyphs(picked, "Off"));
+      LATTER_CHECK(!font_supports_all_glyphs(fix.ctx.font_time, "Off"));
+      LATTER_CHECK(!font_supports_all_glyphs(fix.ctx.font_time, "Fan"));
+      LATTER_CHECK(!font_supports_all_glyphs(fix.ctx.font_time, "Dry"));
+    }
+  }
+
+  // 2. A3: Volume popover & Music Action Sheet Pass-1 backdrop carving never steals padded control taps
+  {
+    FrameHitTable ht{};
+    const VolumePopoverGeom vg = compute_volume_popover_geom(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+        kMusicPeerTabCount, true, true, true, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const VolumePopoverWidgetIds vwids{
+        WidgetId::MUSIC_TAKEOVER_BACKDROP,
+        WidgetId::MUSIC_VOL_MUTE_BTN,
+        WidgetId::MUSIC_VOL_UP_STEP,
+        WidgetId::MUSIC_VOL_DOWN_STEP,
+    };
+    register_volume_popover_hits(ht, vg, vwids);
+    if (vg.has_step && vg.orb_pad > 0) {
+      const int tx = vg.pop_cx;
+      const int ty = std::min(SCREEN_H - 1, vg.down_cy + vg.orb_r + vg.orb_pad - 1);
+      const HitRegion *h = ht.hit_test(tx, ty);
+      LATTER_CHECK(h != nullptr && h->widget_id == WidgetId::MUSIC_VOL_DOWN_STEP);
+    }
+    if (vg.has_mute && vg.mute_pad > 0) {
+      const int tx = vg.pop_cx;
+      const int ty = std::max(0, vg.mute_cy - vg.mute_r - vg.mute_pad + 1);
+      const HitRegion *h = ht.hit_test(tx, ty);
+      LATTER_CHECK(h != nullptr && h->widget_id == WidgetId::MUSIC_VOL_MUTE_BTN);
+    }
+
+    ht.clear();
+    const MusicActionSheetGeom ag = compute_music_action_sheet_geom(
+        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+        3, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+    const uint16_t act_ids[3] = {
+        WidgetId::MUSIC_ACTION_PLAY_NOW,
+        WidgetId::MUSIC_ACTION_PLAY_NEXT,
+        WidgetId::MUSIC_ACTION_ADD_QUEUE,
+    };
+    register_music_action_sheet_hits(ht, ag, act_ids);
+    if (ag.item_hit_pad[0] > 0) {
+      const int tx = ag.cx;
+      const int ty = std::max(0, ag.item_y0[0] - ag.item_hit_pad[0] + 1);
+      const HitRegion *h = ht.hit_test(tx, ty);
+      LATTER_CHECK(h != nullptr && h->widget_id == WidgetId::MUSIC_ACTION_PLAY_NOW);
+    }
+  }
+
+  // 3. A4: Multi-page Pinned 2-row header_pager_bar vs top-row tile AABB strictly disjoint across all 9 geometries
+  {
+    auto &sc = shortcuts_state();
+    sc.clear();
+    for (int i = 0; i < 16; ++i) {
+      ShortcutItem item{};
+      item.kind = ShortcutKind::ENTITY;
+      item.label = "Pin " + std::to_string(i + 1);
+      item.target = "light.pin_" + std::to_string(i);
+      item.action = "toggle";
+      item.icon = "mdi:lightbulb";
+      sc.pinned_items.push_back(item);
+    }
+    rs.nav.gui_page = PageId::PINNED;
+    rs.nav.pinned_menu_page = 0;
+    render_page_full_and_check(fix, PageId::PINNED, "WAVE4_PINNED_2ROW_HEADER_PAGER");
+    const HitRegion *left_chev = frame_hits().find_by_id(WidgetId::CHEVRON_LEFT);
+    const HitRegion *right_chev = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
+    const HitRegion *tile0 = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE);
+    LATTER_CHECK(tile0 != nullptr);
+    if (left_chev != nullptr) {
+      LATTER_CHECK(left_chev->y1 <= tile0->y0);
+    }
+    if (right_chev != nullptr) {
+      LATTER_CHECK(right_chev->y1 <= tile0->y0);
+    }
+    sc.clear();
+  }
+
+  // 4. A12: MultiTimerSlot::name renders in Timer grid + >= 1h timer detail auto-fits readout
+  {
+    rs.timers.active_count = 2;
+    rs.timers.slots[0] = MultiTimerSlot{};
+    rs.timers.slots[0].duration_sec = 4500;  // 1:15:00
+    rs.timers.slots[0].remaining_sec = 4500;
+    rs.timers.slots[0].name = "Sourdough";
+    rs.timers.slots[1] = MultiTimerSlot{};
+    rs.timers.slots[1].duration_sec = 300;
+    rs.timers.slots[1].remaining_sec = 300;
+    rs.nav.gui_page = PageId::TIME;
+    rs.nav.time_subpage = TimeSubpage::TIMERS;
+    rs.timers.view_slot = 0;
+    render_page_full_and_check(fix, PageId::TIME, "WAVE4_TIMER_NAMED_GRID");
+    rs.timers.view_slot = 1;
+    render_page_full_and_check(fix, PageId::TIME, "WAVE4_TIMER_1HR_DETAIL");
+  }
+
+  reset_runtime_state();
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -5783,6 +5909,7 @@ void run_ui_rgb565_5geom_tests() {
   test_d128_weather_polish_9geom();
   test_d130_wake_greeting_9geom();
   test_d132_vstack_autofit_and_proportion_9geom();
+  test_wave4_ui_regressions_9geom();
   run_lpk2_fuzz_tests();
 }
 

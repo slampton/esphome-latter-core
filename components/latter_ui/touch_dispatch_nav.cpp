@@ -72,9 +72,10 @@ void leave_active_app(DeviceRuntimeState &rs,
                       int next_page,
                       bool force_stop_intercom) {
   const int prev_page = rs.nav.gui_page;
-  if (rs.nav.active_game > 0 && next_page != PageId::GAMES) {
+  if ((rs.nav.active_game > 0 || prev_page == PageId::GAMES) && next_page != PageId::GAMES) {
     rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
-    game_input().clear();
+    teardown_active_game_session();
+    touch_engine().clear_game_drag_state();
   }
   if (next_page != PageId::CAMERAS) {
     if (is_camera_view_active(rs) || rs.cameras.doorbell_live_popup_active) {
@@ -105,10 +106,15 @@ void leave_active_app(DeviceRuntimeState &rs,
     rs.nav.pending_settings_route = RouteId::NONE;
     rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
   }
-  if (prev_page == PageId::TOOLS &&
-      rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT &&
-      next_page != PageId::TOOLS) {
-    rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+  if (prev_page == PageId::TOOLS && next_page != PageId::TOOLS) {
+    const int prev_tool = rs.nav.tools_subpage;
+    rs.nav.tools_subpage = 0;
+    if (prev_tool == ToolsSubpage::FLASHLIGHT) {
+      rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+    }
+    if (prev_tool == ToolsSubpage::LEVEL) {
+      rt.apply_power_policy();
+    }
   }
   shortcut_confirm_state().clear();
   rs.nav.quick_actions_open = false;

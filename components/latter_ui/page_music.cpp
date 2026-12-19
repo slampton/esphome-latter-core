@@ -527,9 +527,20 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
       const char *raw_ptr = (sl.off + sl.len < LyricWrapCache::kTextPoolCap)
                                 ? (wc->text_pool + sl.off)
                                 : "";
-      const std::string clamped_line = fit_text_to_width_font(std::string(raw_ptr, sl.len), row_span, f);
-      draw_lyrics_alpha_print(it, ctx.cx, draw_cy, f, fg_c, TextAlign::CENTER,
-                              clamped_line.c_str(), alpha_q8);
+      char slice_buf[160];
+      const size_t copy_n = std::min<size_t>(sl.len, sizeof(slice_buf) - 1U);
+      if (copy_n > 0U) {
+        std::memcpy(slice_buf, raw_ptr, copy_n);
+      }
+      slice_buf[copy_n] = '\0';
+      if (row_span >= wrap_w) {
+        draw_lyrics_alpha_print(it, ctx.cx, draw_cy, f, fg_c, TextAlign::CENTER,
+                                slice_buf, alpha_q8);
+      } else {
+        const std::string clamped_line = fit_text_to_width_font(slice_buf, row_span, f);
+        draw_lyrics_alpha_print(it, ctx.cx, draw_cy, f, fg_c, TextAlign::CENTER,
+                                clamped_line.c_str(), alpha_q8);
+      }
     }
 
     if (!show_hud && lyr.synced && lyr.lines[static_cast<size_t>(i)].t_ms >= 0 && hit_slot < kMaxMusicLyricHitSlots) {

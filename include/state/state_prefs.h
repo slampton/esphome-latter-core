@@ -820,7 +820,7 @@ inline constexpr int tools_subpage_for_token(std::string_view tok) noexcept {
 
 inline constexpr const char *tools_launcher_label_for_subpage(int subpage_id) noexcept {
   switch (subpage_id) {
-    case ToolsSubpage::STOPWATCH: return "Stopwatch";
+    case ToolsSubpage::STOPWATCH: return "Chronograph";
     case ToolsSubpage::LEVEL: return "Level";
     case ToolsSubpage::FLASHLIGHT: return "Flashlight";
     case ToolsSubpage::CALCULATOR: return "Calculator";

@@ -86,6 +86,13 @@ void text_cache_drop() noexcept {
   }
 }
 
+struct MdiPsramEvictorRegistrar {
+  MdiPsramEvictorRegistrar() noexcept {
+    register_psram_cache_evictor(&mdi_raster_cache_drop, true);
+  }
+};
+const MdiPsramEvictorRegistrar kMdiPsramEvictorRegistrar{};
+
 // Retryable allocation — never permanently latches nullptr on transient OOM.
 TextCacheEntry *text_cache_entries() {
   static const bool s_evictor_reg = register_psram_cache_evictor(&text_cache_drop);
@@ -383,16 +390,91 @@ void rasterize_glyph_pixels(uint16_t *fb, const UiFontView &font, const char *te
 
 }  // namespace
 
+bool font_supports_all_glyphs(UiFontView font, std::string_view text) noexcept {
+  if (font == nullptr) return false;
+  if (text.empty()) return true;
+  const size_t n = text.size();
+  size_t i = 0U;
+  while (i < n) {
+    const unsigned char b0 = static_cast<unsigned char>(text[i]);
+    if (b0 < 0x80U) {
+      ++i;
+      if (b0 < 0x20U || b0 > 0x7EU) continue;
+      if (!font_supports_cp(font, b0)) return false;
+      continue;
+    }
+    uint32_t cp = 0U;
+    size_t len = 0U;
+    if ((b0 & 0xE0U) == 0xC0U && i + 1U < n) {
+      const unsigned char b1 = static_cast<unsigned char>(text[i + 1U]);
+      if ((b1 & 0xC0U) == 0x80U) {
+        cp = (static_cast<uint32_t>(b0 & 0x1FU) << 6) | static_cast<uint32_t>(b1 & 0x3FU);
+        if (cp >= 0x80U) len = 2U;
+      }
+    } else if ((b0 & 0xF0U) == 0xE0U && i + 2U < n) {
+      const unsigned char b1 = static_cast<unsigned char>(text[i + 1U]);
+      const unsigned char b2 = static_cast<unsigned char>(text[i + 2U]);
+      if ((b1 & 0xC0U) == 0x80U && (b2 & 0xC0U) == 0x80U) {
+        cp = (static_cast<uint32_t>(b0 & 0x0FU) << 12) |
+             (static_cast<uint32_t>(b1 & 0x3FU) << 6) |
+             static_cast<uint32_t>(b2 & 0x3FU);
+        if (cp >= 0x800U && !(cp >= 0xD800U && cp <= 0xDFFFU)) len = 3U;
+      }
+    } else if ((b0 & 0xF8U) == 0xF0U && i + 3U < n) {
+      const unsigned char b1 = static_cast<unsigned char>(text[i + 1U]);
+      const unsigned char b2 = static_cast<unsigned char>(text[i + 2U]);
+      const unsigned char b3 = static_cast<unsigned char>(text[i + 3U]);
+      if ((b1 & 0xC0U) == 0x80U && (b2 & 0xC0U) == 0x80U && (b3 & 0xC0U) == 0x80U) {
+        cp = (static_cast<uint32_t>(b0 & 0x07U) << 18) |
+             (static_cast<uint32_t>(b1 & 0x3FU) << 12) |
+             (static_cast<uint32_t>(b2 & 0x3FU) << 6) |
+             static_cast<uint32_t>(b3 & 0x3FU);
+        if (cp >= 0x10000U && cp <= 0x10FFFFU) len = 4U;
+      }
+    }
+    if (len == 0U) {
+      ++i;
+      continue;
+    }
+    i += len;
+    if (cp == 0x00A0U || (cp >= 0x2000U && cp <= 0x200AU) || cp == 0x202FU || cp == 0x205FU || cp == 0x3000U) {
+      if (!font_supports_cp(font, ' ')) return false;
+    } else if (cp == 0x00ADU || (cp >= 0x200BU && cp <= 0x200FU) || (cp >= 0x202AU && cp <= 0x202EU) ||
+               (cp >= 0xFE00U && cp <= 0xFE0FU) || cp == 0xFEFFU) {
+      continue;
+    } else if (font_supports_cp(font, cp)) {
+      continue;
+    } else if (cp == 0x2010U || cp == 0x2011U || cp == 0x2012U || cp == 0x2013U ||
+               cp == 0x2014U || cp == 0x2015U || cp == 0x2212U || cp == 0xFF0DU) {
+      if (!font_supports_cp(font, '-')) return false;
+    } else if (cp == 0x2018U || cp == 0x2019U) {
+      if (!font_supports_cp(font, '\'')) return false;
+    } else if (cp == 0x201CU || cp == 0x201DU) {
+      if (!font_supports_cp(font, '"')) return false;
+    } else if (cp == 0x2026U) {
+      if (!font_supports_cp(font, '.')) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::string sanitize_utf8_for_font(const std::string &str, UiFontView font) {
   if (str.empty()) return str;
   std::string out;
   out.reserve(str.size());
+  auto push_ascii_if_supported = [&](char ch) {
+    if (font == nullptr || font_supports_cp(font, static_cast<unsigned char>(ch))) {
+      out.push_back(ch);
+    }
+  };
   const size_t n = str.size();
   size_t i = 0;
   while (i < n) {
     const unsigned char b0 = static_cast<unsigned char>(str[i]);
     if (b0 < 0x80) {
-      if (b0 >= 0x20 && b0 <= 0x7E) out.push_back(static_cast<char>(b0));
+      if (b0 >= 0x20 && b0 <= 0x7E) push_ascii_if_supported(static_cast<char>(b0));
       i++;
       continue;
     }
@@ -432,34 +514,34 @@ std::string sanitize_utf8_for_font(const std::string &str, UiFontView font) {
     i += len;
 
     if (cp == 0x00A0 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F || cp == 0x3000) {
-      out.push_back(' ');
+      push_ascii_if_supported(' ');
     } else if (cp == 0x00AD || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E) ||
                (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF) {
       continue;
     } else if (cp == 0x2010 || cp == 0x2011 || cp == 0x2012 || cp == 0x2212 || cp == 0xFF0D) {
-      out.push_back('-');
+      push_ascii_if_supported('-');
     } else if (cp == 0x2015) {
       if (font_supports_cp(font, 0x2014U)) append_utf8_cp(out, 0x2014U);
-      else out.push_back('-');
+      else push_ascii_if_supported('-');
     } else if (cp == 0x02B9 || cp == 0x02BB || cp == 0x02BC || cp == 0x201A || cp == 0x2032 ||
                cp == 0x2039 || cp == 0x203A || cp == 0xFF07) {
-      out.push_back('\'');
+      push_ascii_if_supported('\'');
     } else if (cp == 0x201E || cp == 0x2033 || cp == 0xFF02) {
-      out.push_back('"');
+      push_ascii_if_supported('"');
     } else if (cp == 0xFF01) {
-      out.push_back('!');
+      push_ascii_if_supported('!');
     } else if (cp == 0xFF1F) {
-      out.push_back('?');
+      push_ascii_if_supported('?');
     } else if (font_supports_cp(font, cp)) {
       append_utf8_cp(out, cp);
     } else if (cp == 0x2018U || cp == 0x2019U) {
-      out.push_back('\'');
+      push_ascii_if_supported('\'');
     } else if (cp == 0x201CU || cp == 0x201DU) {
-      out.push_back('"');
+      push_ascii_if_supported('"');
     } else if (cp == 0x2013U || cp == 0x2014U) {
-      out.push_back('-');
+      push_ascii_if_supported('-');
     } else if (cp == 0x2026U) {
-      out.append("...");
+      if (font == nullptr || font_supports_cp(font, '.')) out.append("...");
     }
   }
   return out;
@@ -1127,7 +1209,9 @@ void art_row_span(int y, int cx, int &start_x, int &end_x) {
 #endif
 }
 
-#if defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4) && !LATTER_ROUND_DISPLAY
+#if ((defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4)) || \
+     (defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))) && \
+    !LATTER_ROUND_DISPLAY
 int uniform_art_dim_q8(bool show_controls, bool show_metadata, int dim_level) noexcept {
   if (dim_level == kArtDimWallLight) return 184;
   if (dim_level == kArtDimWallDark) return 84;
@@ -1402,7 +1486,9 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
   }
 
   if (src_w == SCREEN_W && src_h == SCREEN_H) {
-#if defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4) && !LATTER_ROUND_DISPLAY
+#if ((defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4)) || \
+     (defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))) && \
+    !LATTER_ROUND_DISPLAY
     uint16_t *const fb_tgt = active_frame_buf16();
     if (fb_tgt != nullptr && !is_letterbox && start_y == 0 && end_y == SCREEN_H &&
         clip_y0() <= 0 && clip_y1() >= SCREEN_H - 1) {
@@ -1483,7 +1569,9 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
     const int src_y0_fp = std::max(0, ((src_h << 12) - vis_src_h_fp) / 2);
 
     bool ppa_scaled = false;
-#if defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4) && !LATTER_ROUND_DISPLAY
+#if ((defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4)) || \
+     (defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))) && \
+    !LATTER_ROUND_DISPLAY
     uint16_t *const fb_tgt = active_frame_buf16();
     if (fb_tgt != nullptr && !is_letterbox && start_y == 0 && end_y == SCREEN_H &&
         clip_y0() <= 0 && clip_y1() >= SCREEN_H - 1) {
@@ -1493,15 +1581,18 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
       const int crop_y0 = std::clamp((src_h - crop_h) / 2, 0, src_h - crop_h);
       const int uni_mul = uniform_art_dim_q8(apply_scrim, show_metadata, dim_level);
       const size_t frame_bytes = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) * sizeof(uint16_t);
+      const bool fb_aligned64 =
+          ((reinterpret_cast<uintptr_t>(fb_tgt) & static_cast<uintptr_t>(kPsramCacheLineAlign - 1U)) == 0U) &&
+          ((frame_bytes & static_cast<size_t>(kPsramCacheLineAlign - 1U)) == 0U);
+      const bool scale_sync_m2c = (uni_mul == 256) || !fb_aligned64;
       if (ppa_srm_scale_rgb565(fb_tgt, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
                                src_data, src_w, src_h, crop_x0, crop_y0, crop_w, crop_h,
-                               /*sync_m2c=*/false)) {
+                               scale_sync_m2c)) {
         ppa_scaled = true;
         if (uni_mul == 256) {
           if (out_path_tag != nullptr) *out_path_tag = "ppa_scale";
-          ui_psram_cache_invalidate(fb_tgt, frame_bytes);
           if (out_psram_coherent != nullptr) {
-            *out_psram_coherent = true;
+            *out_psram_coherent = fb_aligned64;
           } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
             for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
               const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
@@ -1543,7 +1634,9 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
             return;
           }
         }
-        ui_psram_cache_invalidate(fb_tgt, frame_bytes);
+        if (!scale_sync_m2c) {
+          ui_psram_cache_invalidate(fb_tgt, frame_bytes);
+        }
         for (int y = 0; y < SCREEN_H; ++y) {
           const int mul_q8 = compute_art_row_scale_q8(y, apply_scrim, show_metadata, dim_level);
           uint16_t *const dst_row = fb_tgt + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
@@ -2057,8 +2150,6 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
   bool mirrored_to_fb = false;
 
   if (hit == nullptr) {
-    static const bool s_mdi_evictor_reg = register_psram_cache_evictor(&mdi_raster_cache_drop);
-    (void)s_mdi_evictor_reg;
     const bool full_rect_overwrite = full_bleed && (LATTER_ROUND_DISPLAY == 0);
     const size_t px_count = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
     const size_t frame_bytes = px_count * sizeof(uint16_t);

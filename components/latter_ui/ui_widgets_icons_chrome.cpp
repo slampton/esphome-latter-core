@@ -1238,9 +1238,9 @@ void render_analog_chapter_ring(Rgb565Surface &it, int cx, int cy, int r_dial,
   const float len_min = 8.5f * ds;
 
   for (int i = 0; i < 60; ++i) {
-    const float rad = (static_cast<float>(i) / 60.0f) * 2.0f * PI_F - HALF_PI_F;
-    const float s = std::sin(rad);
-    const float c = std::cos(rad);
+    // 60-step chapter ring: angle = i * 2*PI/60 - PI/2 -> cos = DIAL_SIN[i], sin = -DIAL_COS[i]
+    const float c = DIAL_SIN[i];
+    const float s = -DIAL_COS[i];
     if (i == 0 && double_twelve) {
       const float sep = 3.4f * ds;
       const float nx = -s;

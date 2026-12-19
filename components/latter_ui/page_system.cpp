@@ -124,12 +124,6 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     render_back_button(it, cx, font_small, ly.back_y, "< Back");
   };
 
-  auto add_row_hit = [&](int y_mid, uint16_t wid, uint8_t flags, int16_t param) {
-    if (!menu_scroll_active && wid != WidgetId::NONE) {
-      frame_hits().add_centered_rect(cx, y_mid, row_w, row_h, wid, flags, param);
-    }
-  };
-
   auto draw_cycle_card_y = [&](int y_mid, const char *label, bool enabled = true,
                                uint16_t wid = WidgetId::NONE,
                                uint8_t flags = kHitTap,
@@ -160,10 +154,9 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                                 UiColor txt_c, UiColor bg_c,
                                 uint16_t wid = WidgetId::NONE,
                                 int16_t param = 0) {
-    const std::string fit_lbl = fit_text_to_width_font(label != nullptr ? label : "", row_w - dp_px(20), font_small);
-    render_card_box(it, cx - row_w / 2, y_mid - row_h / 2, row_w, row_h, bg_c, brd_c, kRadiusCardPx());
-    ui::shadow_print(it, cx, y_mid, font_small, txt_c, TextAlign::CENTER, fit_lbl.c_str());
-    add_row_hit(y_mid, wid, kHitTap, param);
+    ui::list_row(it, cx, y_mid, row_w, row_h, label != nullptr ? label : "", nullptr,
+                 bg_c, brd_c, txt_c, col_slate, font_small,
+                 menu_scroll_active ? WidgetId::NONE : wid, kHitTap, param);
   };
 
   auto draw_right_chevrons = [&](bool show_up, bool show_down) {

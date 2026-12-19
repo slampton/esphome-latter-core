@@ -41,6 +41,8 @@ void render_clock_face(Rgb565Surface &it, const UiFrameContext &ctx,
 bool is_split_flap_animating(uint32_t now_ms) noexcept;
 void reset_split_flap_state() noexcept;
 void split_flap_cache_drop() noexcept;
+void nixie_cache_drop() noexcept;
+void release_va_overlay_buffers() noexcept;
 bool is_nixie_animating(uint32_t now_ms) noexcept;
 void reset_nixie_anim_state() noexcept;
 bool clock_face_needs_live_anim(uint8_t face_idx,
@@ -62,6 +64,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_tools_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_time_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx);
+void teardown_active_game_session() noexcept;
 void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_calendar_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx);

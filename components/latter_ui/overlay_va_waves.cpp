@@ -88,6 +88,14 @@ struct VaWavesPsramEvictorRegistrar {
 };
 const VaWavesPsramEvictorRegistrar kVaWavesPsramEvictorRegistrar{};
 
+}  // namespace
+
+void drop_va_waves_buffers() noexcept {
+  va_waves_cache_drop();
+}
+
+namespace {
+
 bool ensure_va_wave_buffers(VaWaveBuffers &bufs) noexcept {
   if (bufs.col_i16 == nullptr) {
     bufs.col_i16 = static_cast<int16_t *>(ui_psram_calloc(static_cast<size_t>(SCREEN_W) * 8U, sizeof(int16_t)));

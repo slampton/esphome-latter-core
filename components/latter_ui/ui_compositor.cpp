@@ -533,7 +533,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   if (ctx.ble_active) sig |= (1U << 19);
   if (!rs.nav.pinned_feedback.empty() && (ctx.now_ms - rs.nav.pinned_feedback_ms < 1800U)) sig |= (1U << 27);
 
-  if (rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == HomeSubpage::MAIN) {
+  if (rs.nav.gui_page == PageId::HOME) {
+    sig ^= (static_cast<uint32_t>(rs.nav.home_subpage + 1) * 0x517CC1B7U);
     const uint32_t home_prefs_bits =
         (prefs.home_show_date ? (1U << 0) : 0U) |
         (prefs.home_show_time ? (1U << 1) : 0U) |
@@ -615,13 +616,49 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         has_pending_home_activity_fade_settle(ctx.now_ms)) {
       act_mask |= (1U << 5);
     }
+    if (is_playing_eff) act_mask |= (1U << 6);
+    if (is_paused_st) act_mask |= (1U << 7);
     sig ^= (act_mask * 0x27D4EB2FU);
     sig ^= (alarm_act_bits * 0x9E3779B9U);
+    sig ^= (calendar_state().rev * 0x6C8E9CF5U);
+    sig ^= (weather_state().rev * 0x3C6EF372U);
+    {
+      uint32_t mh = 2166136261U;
+      const std::string_view eff_t =
+          !ms.title.empty() ? std::string_view(ms.title)
+                            : std::string_view(ctx.track_title.data(), ctx.track_title.size());
+      const std::string_view eff_a =
+          !ms.artist.empty() ? std::string_view(ms.artist)
+                             : std::string_view(ctx.track_artist.data(), ctx.track_artist.size());
+      for (char c : eff_t) mh = (mh ^ static_cast<unsigned char>(c)) * 16777619U;
+      mh = (mh ^ 0xFFU) * 16777619U;
+      for (char c : eff_a) mh = (mh ^ static_cast<unsigned char>(c)) * 16777619U;
+      sig ^= (mh | 1U);
+    }
     sig ^= (compute_shortcuts_ui_sig() | 1U);
     const uint32_t dock_vis_bits =
         (has_effective_remote_available() ? 1U : 0U) |
         (has_effective_cameras_available() ? 2U : 0U);
     sig ^= (dock_vis_bits * 0x85EBCA6BU);
+  } else if (rs.nav.gui_page == PageId::CLOCK) {
+    uint32_t ch = 2166136261U;
+    ch = (ch ^ weather_state().rev) * 16777619U;
+    ch = (ch ^ static_cast<uint32_t>(effective_clock_face(prefs, rs, ctx.now_ms) + 1U)) * 16777619U;
+    ch = (ch ^ ((prefs.show_clock_seconds ? 1U : 0U) |
+                (prefs.clock_show_weather ? 2U : 0U) |
+                (prefs.clock_show_alarm ? 4U : 0U))) * 16777619U;
+    ch = (ch ^ rs.alarms.snooze_until) * 16777619U;
+    ch = (ch ^ static_cast<uint32_t>(prefs.alarm_count)) * 16777619U;
+    const std::string_view sim_sv = effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms);
+    for (char c : sim_sv) ch = (ch ^ static_cast<unsigned char>(c)) * 16777619U;
+    sig ^= (ch | 1U);
+  } else if (rs.nav.gui_page == PageId::WEATHER) {
+    uint32_t wh = 2166136261U;
+    wh = (wh ^ weather_state().rev) * 16777619U;
+    wh = (wh ^ static_cast<uint32_t>(rs.nav.sky_weather_subpage + 1)) * 16777619U;
+    const std::string_view sim_sv = effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms);
+    for (char c : sim_sv) wh = (wh ^ static_cast<unsigned char>(c)) * 16777619U;
+    sig ^= (wh | 1U);
   } else if (rs.nav.gui_page == PageId::PINNED) {
     sig ^= (compute_shortcuts_ui_sig() | 1U);
     sig ^= (static_cast<uint32_t>(rs.nav.pinned_menu_page + 1) * 2654435761U);
@@ -1084,16 +1121,6 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   if (rs.nav.gui_page != PageId::MUSIC ||
       rs.music.takeover != MusicTakeover::VOLUME) {
     s_last_music_audio_vol_pct = -1;
-  }
-  if (rs.nav.display_power_state == 1 && !ctx.prefs().bedtime_active && ctx.prefs().show_clock_seconds) {
-    const std::string_view eff_ss_style = effective_screensaver_style_cstr(ctx.prefs(), rs, ctx.now_ms);
-    if (eff_ss_style == "Clock Face") {
-      const uint8_t ss_face = effective_screensaver_clock_face(ctx.prefs(), rs, ctx.now_ms);
-      if (ss_face == static_cast<uint8_t>(ClockFaceStyle::HybridRing) ||
-          ss_face == static_cast<uint8_t>(ClockFaceStyle::Chronograph)) {
-        return true;
-      }
-    }
   }
   if (rs.nav.gui_page == PageId::CLOCK) return ctx.prefs().show_clock_seconds;
   if (rs.nav.gui_page == PageId::TIME) {
@@ -2120,9 +2147,6 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.spk_vol_pct = static_cast<int>(std::round(rs.audio.local_mp_volume_or(0.0f) * 100.0f));
   ctx.alert_vol_pct = (prefs.alert_volume < 20) ? kPrefDefaultAlertVolume
                                                 : static_cast<int>(prefs.alert_volume);
-  ctx.vol_step_pct = (prefs.volume_step_size < 1 || prefs.volume_step_size > 10)
-                         ? 5
-                         : static_cast<int>(prefs.volume_step_size);
 
   ctx.track_title = rs.music.last_sendspin_title;
   ctx.track_artist = rs.music.last_sendspin_artist;
@@ -2144,9 +2168,6 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.hibernate_timeout_opt = pref_battery_hibernate_timeout_cstr(prefs);
   ctx.bedtime_display_opt = pref_bedtime_display_cstr(prefs);
   ctx.auto_brightness_opt = pref_auto_brightness_mode_cstr(prefs);
-  ctx.manual_brightness_pct = static_cast<int>(prefs.manual_brightness_pct());
-  ctx.day_brightness_pct = static_cast<int>(prefs.day_brightness_pct());
-  ctx.night_brightness_pct = static_cast<int>(prefs.night_brightness_pct());
   ctx.va_wake_word_mode_opt = pref_wake_word_mode_cstr(prefs);
   ctx.va_visual_profile_opt = effective_va_visual_profile_cstr(prefs, rs, ctx.now_ms);
 
@@ -2233,6 +2254,32 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
 
   out.takeover_st = acquire_takeover_state(ctx);
   out.takeover_sig = compute_takeover_signature(out.takeover_st, rs);
+  set_fb_speculative_clear_allowed(ui_anim_poller_running());
+  {
+    static bool s_prev_va_active = false;
+    const bool va_now = out.takeover_st.va_active || !out.takeover_st.va_status_text.empty();
+    if (s_prev_va_active && !va_now) {
+      release_va_overlay_buffers();
+    }
+    s_prev_va_active = va_now;
+
+    static bool s_prev_on_clock_face = false;
+    static uint8_t s_prev_clock_face = 0xFFU;
+    const bool on_clock_face =
+        (rs.nav.display_power_state == 0 && rs.nav.gui_page == PageId::CLOCK) ||
+        (rs.nav.display_power_state == 1 && out.takeover_st.screensaver_style_opt == "Clock Face");
+    const uint8_t eff_clock_face =
+        (rs.nav.display_power_state == 1)
+            ? effective_screensaver_clock_face(prefs, rs, ctx.now_ms)
+            : cur_clock_face_plan;
+    if ((s_prev_on_clock_face && !on_clock_face) ||
+        (on_clock_face && s_prev_clock_face != 0xFFU && s_prev_clock_face != eff_clock_face)) {
+      split_flap_cache_drop();
+      nixie_cache_drop();
+    }
+    s_prev_on_clock_face = on_clock_face;
+    s_prev_clock_face = on_clock_face ? eff_clock_face : 0xFFU;
+  }
   const bool photo_frame_art_ready =
       resolve_photo_frame_art(
           ctx.screensaver_photo_art, ctx.home_wallpaper_art,

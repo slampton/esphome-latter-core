@@ -36,7 +36,14 @@ esphome:
             latter_core::touch_wake_bridge().bind(
                 +[]() -> bool { return latter_core::runtime_state().nav.display_power_state != 0; },
                 +[](uint32_t now_ms) { latter_core::pm_wake_grace_arm(now_ms); },
-                &latter_core::pm_wake_loop_from_isr);
+                &latter_core::pm_wake_loop_from_isr,
+                +[]() -> bool {
+                  const auto &r = latter_core::runtime_state();
+                  return latter_core::is_screen_off_touch_wake_blocked(
+                      r.nav.display_power_state,
+                      latter_core::pref_tap_to_wake_cstr(latter_core::persisted_prefs()),
+                      r.hw_usb_connected);
+                });
             latter_core::hal_release_pwr_key_wake_pad();
             latter_core::display_lifecycle().on_boot_active(
                 millis(), rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
@@ -597,7 +604,8 @@ script:
           auto &rs = latter_core::runtime_state();
           rs.nav.ota_in_progress = true;
           latter_core::reset_transient_display_ui_state(rs);
-          latter_ui::ui::pin_pad_scrub();
+          latter_ui::touch_engine().scrub_security_modals(false);
+          latter_ui::teardown_active_game_session();
           (void)latter_core::video_client().stop_and_wait();
       - script.execute:
           id: stop_and_release_all_fetchers
@@ -664,6 +672,7 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           if (!rs.alarms.find_my_active) {
+            latter_ui::touch_engine().scrub_security_modals(false);
             rs.audio.preempt_va_for_alert_now();
             rs.alarms.find_my_active = true;
             rs.alarms.find_my_start_ms = millis();

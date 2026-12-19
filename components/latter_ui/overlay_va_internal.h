@@ -273,5 +273,8 @@ bool validate_and_decode_lpk2_pack(const uint8_t *pack_bytes, size_t pack_len,
                                    bool apply_all_layers = true) noexcept;
 const uint8_t *va_jazzy_lpk2_data() noexcept;
 size_t va_jazzy_lpk2_size() noexcept;
+void drop_va_waves_buffers() noexcept;
+void drop_va_volumetric_buffers() noexcept;
+void drop_va_character_buffers() noexcept;
 
 }  // namespace latter_ui::va_detail

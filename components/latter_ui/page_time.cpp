@@ -429,7 +429,7 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
   const int grid_bot = show_add ? grid_bot_with_add : cb.bot;
   ui::ControlTileItem *tiles = ui::control_tile_scratch();
   char time_bufs[9][20]{};
-  std::string sub_strs[9]{};
+  char sub_bufs[9][64]{};
 
   for (int local_i = 0; local_i < page_cnt && local_i < 9; ++local_i) {
     const int g_idx = start_i + local_i;
@@ -449,12 +449,25 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
       std::snprintf(time_bufs[local_i], 20, "%02d:%02d", disp_s / 60, disp_s % 60);
     }
     const char *st_lbl = s.running ? "Running" : (s.paused ? "Paused" : "Ready");
-    sub_strs[local_i] = format_timer_slot_label(g_idx) + " \xE2\x80\xA2 " + st_lbl;
+    if (!s.name.empty()) {
+      std::snprintf(sub_bufs[local_i], sizeof(sub_bufs[local_i]), "%s \xE2\x80\xA2 %s",
+                    s.name.c_str(), st_lbl);
+    } else {
+      const int mins = s.duration_sec / 60;
+      const int secs = s.duration_sec % 60;
+      if (secs == 0) {
+        std::snprintf(sub_bufs[local_i], sizeof(sub_bufs[local_i]), "%d Min Timer \xE2\x80\xA2 %s",
+                      mins, st_lbl);
+      } else {
+        std::snprintf(sub_bufs[local_i], sizeof(sub_bufs[local_i]), "%dm %ds Timer \xE2\x80\xA2 %s",
+                      mins, secs, st_lbl);
+      }
+    }
 
     const Color accent = s.running ? ctx.theme_primary
                                    : (s.paused ? ctx.col_gold : ui::chrome_card_brd_off());
     t.title = time_bufs[local_i];
-    t.subtitle = sub_strs[local_i].c_str();
+    t.subtitle = sub_bufs[local_i];
     t.active = active;
     t.medallion_lit = active;
     t.is_two_zone = true;
@@ -535,7 +548,10 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
   if (disp_sec >= 3600) {
     std::snprintf(t_buf, sizeof(t_buf), "%d:%02d:%02d",
                   disp_sec / 3600, (disp_sec % 3600) / 60, disp_sec % 60);
-    render_time_readout(it, cx, t_buf, ctx.font_chrono_time, ctx.col_white, readout_y);
+    const UiFontView hr_font = ui::pick_fitting_font(
+        t_buf, ly.safe_span(readout_y, dp_px(16)),
+        ctx.font_chrono_time, ctx.font_date, ctx.font_btn_bold);
+    render_time_readout(it, cx, t_buf, hr_font, ctx.col_white, readout_y);
   } else {
     std::snprintf(t_buf, sizeof(t_buf), "%02d:%02d", disp_sec / 60, disp_sec % 60);
     render_time_readout(it, cx, t_buf, ctx.font_time, ctx.col_white, readout_y);

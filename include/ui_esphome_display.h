@@ -112,6 +112,7 @@ struct DisplayUpdateScheduler {
   static void run_disp_update_(DispT *disp) {
     disp->update();
     latter_core::hal_touch_pump();
+    latter_core::cancel_core_timeout(kTimeoutFbClearId);
     fb_clear_after_update();
   }
 

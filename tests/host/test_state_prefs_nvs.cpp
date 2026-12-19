@@ -604,7 +604,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
     int n = collect_tools_launcher_items_for("level,stopwatch,coin_flip", true, true, items);
     LATTER_CHECK(n == 3);
     LATTER_CHECK(items[0].id == ToolsSubpage::LEVEL && std::string_view(items[0].label) == "Level");
-    LATTER_CHECK(items[1].id == ToolsSubpage::STOPWATCH && std::string_view(items[1].label) == "Stopwatch");
+    LATTER_CHECK(items[1].id == ToolsSubpage::STOPWATCH && std::string_view(items[1].label) == "Chronograph");
     LATTER_CHECK(items[2].id == ToolsSubpage::COIN_FLIP && std::string_view(items[2].label) == "Coin Flip");
 
     n = collect_tools_launcher_items_for("stopwatch,level", false, false, items, kMaxToolsLauncherItems);

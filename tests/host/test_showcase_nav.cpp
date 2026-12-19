@@ -908,6 +908,41 @@ void test_showcase_verifier_regressions() {
     (void)eng.tick_showcase(90000U);
     LATTER_CHECK(rs.nav.gui_page == PageId::WEATHER && rs.nav.sky_weather_subpage == 3);
   }
+
+  // Regression #8 (Wave 4 A6 + B5): Showcase timer preserves & restores user Timer Slot 0,
+  // expires strictly silently on TTL race, and Reel expiry returns to start screen.
+  {
+    reset_runtime_state();
+    persisted_prefs() = PersistedDevicePrefs{};
+    bind_showcase_test_runtime(eng, pri);
+    auto &s0 = timer_slots()[0];
+    s0.duration_sec = 900;
+    s0.remaining_sec = 420;
+    s0.paused = true;
+    s0.running = false;
+    s0.name = "Pasta";
+    rs.timers.active_count = 1;
+
+    (void)eng.execute_device_ui_command("showcase:timer:5", 100000U);
+    LATTER_CHECK(rs.showcase.timer_owned && s0.running && s0.duration_sec == 5);
+
+    // Showcase timer reaches 0: must NEVER ring or trigger alert banner
+    const auto tick_eff = timer_alarm_controller().tick_timers_250ms(106000U);
+    LATTER_CHECK(!tick_eff.any_expired && !rs.timers.ringing && !rs.alert.active);
+
+    // showcase:off cleanly restores user's original Slot 0 timer!
+    (void)eng.execute_device_ui_command("showcase:off", 106100U);
+    LATTER_CHECK(!rs.showcase.timer_owned);
+    LATTER_CHECK(s0.duration_sec == 900 && s0.remaining_sec == 420 && s0.paused && !s0.running && s0.name == "Pasta");
+
+    // Highlight Reel TTL expiry (non-touch) returns to start screen (B5)
+    prefs.home_screen_enabled = true;
+    prefs.start_screen = 0U;  // Home
+    (void)eng.execute_device_ui_command("showcase:reel:3", 110000U);
+    LATTER_CHECK(rs.showcase.reel_active);
+    (void)eng.execute_device_ui_command("showcase:off", 111000U);
+    LATTER_CHECK(!rs.showcase.reel_active && rs.nav.gui_page == PageId::HOME);
+  }
 }
 
 }  // namespace

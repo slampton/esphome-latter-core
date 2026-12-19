@@ -725,6 +725,13 @@ void render_va_bloom(Rgb565Surface &it, const VaRenderCtx &vc) {
 
 }  // namespace
 
+void release_va_overlay_buffers() noexcept {
+  va_bloom_cache_drop();
+  va_detail::drop_va_waves_buffers();
+  va_detail::drop_va_volumetric_buffers();
+  va_detail::drop_va_character_buffers();
+}
+
 void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState &st) {
   const uint32_t now_ms = st.now_ms;
   const bool is_speaking = st.va_tts_received || st.va_status_text == "Responding...";
@@ -799,6 +806,16 @@ void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState
   vc.theme_primary = st.theme_primary;
   vc.col_white = st.col_white;
   vc.col_solaris_gold = st.col_solaris_gold;
+
+  static uint32_t s_last_va_profile_hash = 0U;
+  uint32_t prof_h = 2166136261U;
+  for (size_t i = 0; i < profile_opt.size(); ++i) {
+    prof_h = (prof_h ^ static_cast<unsigned char>(profile_opt.data()[i])) * 16777619U;
+  }
+  if (s_last_va_profile_hash != 0U && s_last_va_profile_hash != prof_h) {
+    release_va_overlay_buffers();
+  }
+  s_last_va_profile_hash = prof_h;
 
   if (profile_opt == "Reticle") {
     render_va_reticle(it, vc);

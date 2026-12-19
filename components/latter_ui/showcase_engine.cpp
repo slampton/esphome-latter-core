@@ -260,13 +260,37 @@ inline void merge_effects(DeviceUiCommandEffects &dst, const DeviceUiCommandEffe
   dst.mark_dirty_full |= src.mark_dirty_full;
 }
 
+struct SavedShowcaseTimerSlot0 {
+  bool valid = false;
+  bool paused = false;
+  int duration_sec = 300;
+  int remaining_sec = 300;
+  std::string name{};
+};
+
+SavedShowcaseTimerSlot0 &saved_showcase_timer_slot0() {
+  static SavedShowcaseTimerSlot0 st{};
+  return st;
+}
+
 inline void reset_showcase_timer_slot0() {
   auto &s0 = timer_slots()[0];
+  auto &saved = saved_showcase_timer_slot0();
   s0.running = false;
   s0.paused = false;
-  s0.remaining_sec = s0.duration_sec;
   s0.target_ms = 0U;
-  s0.name.clear();
+  if (saved.valid) {
+    s0.duration_sec = saved.duration_sec;
+    s0.remaining_sec = saved.remaining_sec;
+    s0.paused = saved.paused;
+    s0.name = saved.name;
+    saved.valid = false;
+    saved.paused = false;
+    saved.name.clear();
+  } else {
+    s0.remaining_sec = s0.duration_sec;
+    s0.name.clear();
+  }
   sync_multi_timer_state();
 }
 
@@ -470,7 +494,7 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
   return true;
 }
 
-DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms) {
+DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms, bool return_to_start_on_reel) {
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   DeviceUiCommandEffects eff{};
@@ -481,6 +505,7 @@ DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms) {
   const bool had_stopwatch = rs.showcase.stopwatch_owned;
   const bool had_hud_lock = rs.showcase.music_hud_lock;
   const bool had_ss_override = (rs.showcase.screensaver_style_override >= 0);
+  const bool had_reel = rs.showcase.reel_active;
 
   rs.showcase.clear_all();
 
@@ -496,6 +521,12 @@ DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms) {
   }
   if (had_hud_lock) {
     rs.music.hud_timer = now_ms;
+  }
+  if (had_reel) {
+    rs.nav.quick_actions_open = false;
+    if (return_to_start_on_reel) {
+      navigate_to_start_screen(now_ms);
+    }
   }
 
   if (rt_.theme_primary != nullptr) {
@@ -869,6 +900,14 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     auto &s0 = timer_slots()[0];
+    auto &saved = saved_showcase_timer_slot0();
+    if (!rs.showcase.timer_owned) {
+      saved.valid = true;
+      saved.paused = s0.paused;
+      saved.duration_sec = s0.duration_sec;
+      saved.remaining_sec = s0.remaining_sec;
+      saved.name = s0.name;
+    }
     s0.duration_sec = sec;
     s0.remaining_sec = sec;
     s0.running = true;

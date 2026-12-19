@@ -97,24 +97,13 @@ inline float ss_hash_f01(uint32_t x) noexcept {
   return static_cast<float>(ss_hash_u32(x) & 0xFFFFU) * (1.0f / 65535.0f);
 }
 
-// 256-entry exp(-x) LUT for x in [0..8] — ~8x faster than libc expf() in coarse field loops.
+// Delegate to shared 257-entry .rodata LUT in ui_gfx.h (0 B RAM).
 inline const float *ss_exp_neg_lut() noexcept {
-  static float lut[256]{};
-  static bool ready = false;
-  if (!ready) {
-    for (int i = 0; i < 256; ++i) {
-      lut[i] = std::exp(-static_cast<float>(i) * (8.0f / 255.0f));
-    }
-    ready = true;
-  }
-  return lut;
+  return detail::kFastExpNegLut.data();
 }
 
-inline float ss_fast_exp_neg(const float *lut, float x) noexcept {
-  if (!(x > 0.0f)) return 1.0f;
-  if (x >= 8.0f) return 0.0f;
-  const int idx = std::clamp<int>(static_cast<int>(x * (255.0f / 8.0f) + 0.5f), 0, 255);
-  return lut[idx];
+inline float ss_fast_exp_neg(const float *, float x) noexcept {
+  return fast_exp_neg(x);
 }
 
 inline uint16_t encode_dithered_hw_rgb565(float r_f, float g_f, float b_f, int gx, int gy) noexcept {
@@ -671,21 +660,29 @@ LATTER_SS_NOINLINE void render_screensaver_fireworks(Rgb565Surface &it, uint32_t
                                  bool willow_dust, uint32_t layer_salt) {
       // Smooth exponential drag expansion (ball-cohesive)
       const float drag_k = (shell_kind == 1) ? 3.2f : 3.9f;
-      const float exp_now = (1.0f - std::exp(-bp * drag_k)) / (1.0f - std::exp(-drag_k));
+      const float inv_drag_den = 1.0f / std::max(0.001f, 1.0f - fast_exp_neg(drag_k));
+      const float exp_now = (1.0f - fast_exp_neg(bp * drag_k)) * inv_drag_den;
       const float bp_prev = std::max<float>(0.0f, bp - (willow_dust ? 0.068f : 0.052f));
-      const float exp_prev = (1.0f - std::exp(-bp_prev * drag_k)) / (1.0f - std::exp(-drag_k));
+      const float exp_prev = (1.0f - fast_exp_neg(bp_prev * drag_k)) * inv_drag_den;
       const float grav_now = grav * bp * bp;
       const float grav_prev = grav * bp_prev * bp_prev;
 
-      constexpr float kGoldenAng = 2.39996323f;
+      // Golden-angle rotation recurrence avoids per-spark std::sin/std::cos calls.
+      constexpr float kCosGolden = -0.737368878f;  // cos(2.39996323)
+      constexpr float kSinGolden = 0.675490294f;   // sin(2.39996323)
+      float cos_t = 1.0f;
+      float sin_t = 0.0f;
       for (int k = 0; k < n_stars; ++k) {
         // Fibonacci 3D sphere distribution with cohesive +-4.5% radial variance
         const float y_u = 1.0f - (2.0f * (static_cast<float>(k) + 0.5f) / static_cast<float>(n_stars));
         const float rad_xz = std::sqrt(std::max<float>(0.0f, 1.0f - y_u * y_u));
-        const float theta = kGoldenAng * static_cast<float>(k);
-        float dx = rad_xz * std::cos(theta);
+        float dx = rad_xz * cos_t;
         float dy = y_u;
-        float dz = rad_xz * std::sin(theta);
+        float dz = rad_xz * sin_t;
+        const float next_cos = cos_t * kCosGolden - sin_t * kSinGolden;
+        const float next_sin = sin_t * kCosGolden + cos_t * kSinGolden;
+        cos_t = next_cos;
+        sin_t = next_sin;
 
         // Rotate sphere in 3D
         const float rx1 = dx * cy_r + dz * sy_r;
@@ -1602,6 +1599,16 @@ void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
   const UiStrView ss_style = st.screensaver_style_opt;
   const auto &rs = ctx.state();
   const auto &prefs = ctx.prefs();
+
+  static uint32_t s_last_ss_style_hash = 0U;
+  uint32_t ss_h = 2166136261U;
+  for (size_t i = 0; i < ss_style.size(); ++i) {
+    ss_h = (ss_h ^ static_cast<unsigned char>(ss_style.data()[i])) * 16777619U;
+  }
+  if (s_last_ss_style_hash != 0U && s_last_ss_style_hash != ss_h) {
+    release_screensaver_heavy_buffers();
+  }
+  s_last_ss_style_hash = ss_h;
 
   static constexpr int8_t kMicroOrbit[12] = {-3, -2, -1, 0, 1, 2, 3, 2, 1, 0, -1, -2};
   const uint32_t min_idx = ctx.now.is_valid()

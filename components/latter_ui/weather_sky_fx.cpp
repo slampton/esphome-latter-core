@@ -1096,42 +1096,6 @@ inline int fast_floor_i(float x) noexcept {
   return (x < static_cast<float>(i)) ? (i - 1) : i;
 }
 
-constexpr float ce_exp_neg_scalar(double t) noexcept {
-  const double u = t * (1.0 / 16.0);
-  double term = 1.0;
-  double sum = 1.0;
-  for (int k = 1; k <= 10; ++k) {
-    term *= -u / static_cast<double>(k);
-    sum += term;
-  }
-  sum *= sum;
-  sum *= sum;
-  sum *= sum;
-  sum *= sum;
-  return static_cast<float>(sum);
-}
-
-constexpr std::array<float, 129> make_exp_neg_lut() noexcept {
-  std::array<float, 129> lut{};
-  for (size_t i = 0; i < lut.size(); ++i) {
-    lut[i] = ce_exp_neg_scalar(static_cast<double>(i) * (1.0 / 16.0));
-  }
-  return lut;
-}
-
-static constexpr std::array<float, 129> kExpNegLut = make_exp_neg_lut();
-
-inline float fast_exp_neg(float t) noexcept {
-  if (t <= 0.0f) return 1.0f;
-  if (t >= 8.0f) return 0.0f;
-  const float s = t * 16.0f;
-  const int idx = static_cast<int>(s);
-  if (idx >= 128) return kExpNegLut[128];
-  const float frac = s - static_cast<float>(idx);
-  const float v0 = kExpNegLut[static_cast<size_t>(idx)];
-  return v0 + (kExpNegLut[static_cast<size_t>(idx + 1)] - v0) * frac;
-}
-
 inline float wx_smoothstep(float e0, float e1, float x) noexcept {
   const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
   return t * t * (3.0f - 2.0f * t);
@@ -2305,6 +2269,7 @@ void blit_or_bake_sky_base(Rgb565Surface &it, int cx, int cy, std::string_view c
       if (victim->buf.px == nullptr) {
         if (LATTER_CHIP_P4 == 0 || bytes > 1536U * 1024U) {
           if (psram_headroom_below(bytes + 512U * 1024U, bytes + 64U * 1024U)) {
+            evict_heavy_psram_caches();
             art_canvas_trim_to_one();
           }
           if (psram_headroom_below(bytes + 384U * 1024U, bytes + 64U * 1024U)) {
@@ -2313,7 +2278,12 @@ void blit_or_bake_sky_base(Rgb565Surface &it, int cx, int cy, std::string_view c
         }
         victim->buf = ui_psram_phase_alloc(bytes, nullptr, false);
         if (victim->buf.px == nullptr) {
+          evict_heavy_psram_caches();
           art_canvas_drop_all();
+          victim->buf = ui_psram_phase_alloc(bytes, nullptr, false);
+        }
+        if (victim->buf.px == nullptr) {
+          evict_registered_psram_caches();
           victim->buf = ui_psram_phase_alloc(bytes, nullptr, false);
         }
         if (victim->buf.px == nullptr) {

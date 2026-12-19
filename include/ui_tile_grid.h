@@ -47,7 +47,8 @@ inline constexpr TileGridGeom compute_tile_grid_geom(int w, int h, int corner_r,
                                                      int ppi = LATTER_PANEL_PPI,
                                                      int view_scale_pct = 0,
                                                      bool is_stationary = (LATTER_IS_STATIONARY != 0),
-                                                     bool has_back_btn = false) noexcept {
+                                                     bool has_back_btn = false,
+                                                     int min_y_top = 0) noexcept {
   TileGridGeom g{};
   const int eff_cols = (cols < 1) ? 1 : ((cols > latter_core::kTileGridMaxCols) ? latter_core::kTileGridMaxCols : cols);
   const int eff_rows = (rows < 1) ? 1 : ((rows > latter_core::kTileGridMaxRows) ? latter_core::kTileGridMaxRows : rows);
@@ -75,6 +76,9 @@ inline constexpr TileGridGeom compute_tile_grid_geom(int w, int h, int corner_r,
   if (has_back_btn) {
     const int back_lim = ly.back_y - dp_px_for(26, s);
     if (back_lim < y_bot) y_bot = back_lim;
+  }
+  if (min_y_top > y_top) {
+    y_top = min_y_top;
   }
   if (y_bot < y_top + eff_rows * 32) {
     y_bot = y_top + eff_rows * 32;

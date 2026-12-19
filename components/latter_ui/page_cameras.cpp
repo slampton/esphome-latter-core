@@ -108,7 +108,8 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
     render_sub_header(it, ctx.cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.col_silver);
   }
 
-  std::vector<std::string> replies;
+  static std::vector<std::string> replies;
+  replies.clear();
   const int reply_cnt = parse_doorbell_reply_phrases(area_ctx_state().doorbell_reply_phrases, replies);
   const bool can_unlock = (cam != nullptr) && cam->has_unlock();
   const int total_rows = reply_cnt + (can_unlock ? 1 : 0);
@@ -126,11 +127,13 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
     const int idx = start_i + slot;
     const int y = ly.list_row_y(slot) + bounce_y;
     if (idx < reply_cnt) {
+      const uint16_t reply_wid = (slot < kMaxCamReplyHitSlots)
+                                     ? static_cast<uint16_t>(WidgetId::CAM_REPLY_BASE + slot)
+                                     : WidgetId::NONE;
       ui::list_row(it, ctx.cx, y, ly.list_card_w, row_h, replies[static_cast<size_t>(idx)].c_str(), nullptr,
                    ui::chrome_card_bg_off(), ui::chrome_card_brd_on(),
                    ctx.col_white, ctx.col_slate, ctx.font_small,
-                   static_cast<uint16_t>(WidgetId::CAM_REPLY_BASE + slot),
-                   kHitTap, static_cast<int16_t>(idx));
+                   reply_wid, kHitTap, static_cast<int16_t>(idx));
     } else if (can_unlock) {
       const char *lbl = cam->unlock_is_lock() ? "Unlock Door" : "Open Garage";
       ui::list_row(it, ctx.cx, y, ly.list_card_w, row_h, lbl, nullptr,

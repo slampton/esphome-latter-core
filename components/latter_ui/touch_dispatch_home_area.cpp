@@ -110,6 +110,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
   home_dock_page() = 0;
   if (kind == 1) {
     const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    touch_detail::leave_active_app(rs, rt, now_ms, PageId::TIME);
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     rs.nav.gui_page = PageId::TIME;
     rs.nav.time_subpage = TimeSubpage::TIMERS;
@@ -119,12 +120,14 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
   } else if (kind == 2) {
 #if LATTER_ROUND_DISPLAY
     if (rs.stopwatch.started_in_analog) {
+      touch_detail::leave_active_app(rs, rt, now_ms, PageId::TOOLS);
       rs.nav.shortcut_origin = ShortcutOrigin::HOME_DOCK;
       rs.nav.gui_page = PageId::TOOLS;
       rs.nav.tools_subpage = ToolsSubpage::STOPWATCH;
     } else
 #endif
     {
+      touch_detail::leave_active_app(rs, rt, now_ms, PageId::TIME);
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
       rs.nav.gui_page = PageId::TIME;
       rs.nav.time_subpage = TimeSubpage::STOPWATCH;
@@ -133,6 +136,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
       snap_mode_bar_entry(0, rs.nav.time_subpage);
     }
   } else if (kind == 3) {
+    touch_detail::leave_active_app(rs, rt, now_ms, PageId::MUSIC);
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     rs.nav.gui_page = PageId::MUSIC;
     reset_music_to_now_playing(rs, now_ms, true);
@@ -144,6 +148,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
     }
   } else if (kind == 4) {
     const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+    touch_detail::leave_active_app(rs, rt, now_ms, PageId::TIME);
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     rs.nav.gui_page = PageId::TIME;
     rs.nav.time_subpage = TimeSubpage::ALARMS;
@@ -266,6 +271,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
 
   if (rs.nav.gui_page == PageId::CLOCK) {
     if (prefs.home_screen_enabled && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      touch_detail::leave_active_app(rs, rt_, now_rel, PageId::HOME);
       rs.nav.gui_page = PageId::HOME;
       rs.nav.home_subpage = 0;
       mark_dirty_full();
@@ -281,6 +287,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
       const HomeActivityItem *act_items =
           TouchGestureEngine::resolve_home_activities_(now_rel, rs, prefs, rt_, act_count, act_fallback);
       if (wid == WidgetId::HOME_QUICK_BTN && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        touch_detail::leave_active_app(rs, rt_, now_rel, PageId::WEATHER);
         rs.nav.gui_page = PageId::WEATHER;
         const bool tapped_moon = (hit != nullptr) ? (hit->param != 0)
                                                   : (weather_state().sun_state == "below_horizon");
@@ -300,12 +307,14 @@ bool TouchGestureEngine::handle_tap_home_area_(
         if (prefs.home_clock_tap_action == 0U) {
           TouchGestureEngine::launch_dock_app_(PageId::TIME, rs, rt_, now_rel);
         } else {
+          touch_detail::leave_active_app(rs, rt_, now_rel, PageId::CLOCK);
           rs.nav.gui_page = PageId::CLOCK;
           mark_dirty_full();
           rt_.schedule_disp();
         }
       } else if (wid == WidgetId::HOME_WEATHER_HERO && prefs.home_show_weather && prefs.home_weather_tap_action != 2U &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        touch_detail::leave_active_app(rs, rt_, now_rel, PageId::WEATHER);
         rs.nav.gui_page = PageId::WEATHER;
         rs.nav.sky_weather_subpage = (prefs.home_weather_tap_action == 1U) ? 1 : 0;
         snap_mode_bar_entry(0, rs.nav.sky_weather_subpage);
@@ -739,7 +748,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
       home_hub_broadcast_page() = std::clamp(
           home_hub_broadcast_page() + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
       rt_.schedule_disp();
-    } else if (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + 5 &&
+    } else if (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       stop_broadcast_dictation_if_active(rs, rt_, now_rel);
       std::vector<std::string> phrases;

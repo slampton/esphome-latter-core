@@ -754,6 +754,110 @@ def _check_layout_and_font_discipline(failures: list[str]) -> None:
             )
 
 
+_SUBSET_FONT_HOST_MAP: Final[tuple[tuple[str, str], ...]] = (
+    ("font_time", "kHostSubsetFontTime"),
+    ("font_chrono_time", "kHostSubsetFontChronoTime"),
+    ("font_games_title", "kHostSubsetFontGamesTitle"),
+    ("font_ambient_time", "kHostSubsetFontAmbientTime"),
+    ("font_ambient_date", "kHostSubsetFontAmbientDate"),
+    ("font_home_weather", "kHostSubsetFontHomeWeather"),
+)
+_DIRECT_DISP_UPDATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:disp\s*->\s*update|id\s*\(\s*disp1\s*\)\s*\.\s*update)\s*\("
+)
+_DIRECT_DISP_UPDATE_ALLOW: Final[frozenset[str]] = frozenset(
+    {"include/ui_esphome_display.h", "include/esphome_bridge.h"}
+)
+_GUI_PAGE_ASSIGN_RE: Final[re.Pattern[str]] = re.compile(r"\bgui_page\s*=(?!=)")
+
+
+def _decode_cpp_utf8_literals(expr: str) -> str:
+    raw_bytes = bytearray()
+    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', expr):
+        s = m.group(1)
+        i = 0
+        while i < len(s):
+            if s[i] == "\\" and i + 3 < len(s) and s[i + 1] == "x":
+                raw_bytes.append(int(s[i + 2 : i + 4], 16))
+                i += 4
+            elif s[i] == "\\" and i + 1 < len(s):
+                raw_bytes.extend(s[i + 1].encode("utf-8"))
+                i += 2
+            else:
+                raw_bytes.extend(s[i].encode("utf-8"))
+                i += 1
+    return raw_bytes.decode("utf-8")
+
+
+def _check_subset_font_host_parity(gui_uncommented: str, failures: list[str]) -> None:
+    harness_h = ROOT / "tests" / "host" / "test_harness.h"
+    if not harness_h.is_file():
+        failures.append("[SUBSET FONT HOST PARITY] tests/host/test_harness.h missing")
+        return
+    harness_txt = strip_cpp_comments(harness_h.read_text(encoding="utf-8"))
+    for font_id, const_name in _SUBSET_FONT_HOST_MAP:
+        m_yaml = re.search(
+            rf"id:\s*{re.escape(font_id)}\s*\n(?:\s+\w+:\s*[^\n]+\n)*?\s+glyphs:\s*\n\s*-\s*'((?:[^']|'')*)'",
+            gui_uncommented,
+        )
+        m_cpp = re.search(rf"\b{re.escape(const_name)}\s*=\s*([^;]+);", harness_txt)
+        if not m_yaml:
+            failures.append(f"[SUBSET FONT HOST PARITY] modules/gui.yaml missing glyphs list for '{font_id}'")
+            continue
+        if not m_cpp:
+            failures.append(f"[SUBSET FONT HOST PARITY] tests/host/test_harness.h missing '{const_name}'")
+            continue
+        yaml_glyphs = m_yaml.group(1).replace("''", "'")
+        cpp_glyphs = _decode_cpp_utf8_literals(m_cpp.group(1))
+        if yaml_glyphs != cpp_glyphs:
+            failures.append(
+                f"[SUBSET FONT HOST PARITY] {font_id} glyphs mismatch between modules/gui.yaml and {const_name}"
+            )
+
+
+def _check_leave_active_app_guard(failures: list[str]) -> None:
+    ui_dir = ROOT / "components" / "latter_ui"
+    for path in sorted(ui_dir.glob("touch_dispatch_*.cpp")):
+        if path.name == "touch_dispatch_nav.cpp":
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        lines = strip_cpp_strings_and_comments(path.read_text(encoding="utf-8")).splitlines()
+        for idx, line in enumerate(lines):
+            if _GUI_PAGE_ASSIGN_RE.search(line):
+                window = "\n".join(lines[max(0, idx - 6) : idx + 1])
+                if "leave_active_app(" not in window:
+                    failures.append(
+                        f"[LEAVE ACTIVE APP GUARD] {rel}:{idx + 1} mutates gui_page without preceding leave_active_app()"
+                    )
+
+
+def _check_no_direct_disp_update(failures: list[str]) -> None:
+    cpp_paths = (
+        sorted((ROOT / "include").glob("*.h"))
+        + sorted((ROOT / "include" / "state").glob("*.h"))
+        + sorted((ROOT / "components" / "latter_core").glob("*.cpp"))
+        + sorted((ROOT / "components" / "latter_ui").glob("*.cpp"))
+    )
+    for path in cpp_paths:
+        rel = path.relative_to(ROOT).as_posix()
+        if rel in _DIRECT_DISP_UPDATE_ALLOW:
+            continue
+        clean = strip_cpp_strings_and_comments(path.read_text(encoding="utf-8"))
+        if _DIRECT_DISP_UPDATE_RE.search(clean):
+            failures.append(
+                f"[NO DIRECT DISP UPDATE] {rel} calls disp->update() / id(disp1).update() directly "
+                "(use request_display_update() / DisplayUpdateScheduler)"
+            )
+    for yml in sorted((ROOT / "modules").glob("*.yaml")):
+        rel = yml.relative_to(ROOT).as_posix()
+        clean_y = strip_yaml_comments(yml.read_text(encoding="utf-8"))
+        if _DIRECT_DISP_UPDATE_RE.search(clean_y):
+            failures.append(
+                f"[NO DIRECT DISP UPDATE] {rel} calls disp->update() / id(disp1).update() directly "
+                "(use request_display_update() / DisplayUpdateScheduler)"
+            )
+
+
 def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073/D-101/D-132 tokens, contrast, and mm sizing."""
     gui_yaml_path = ROOT / "modules" / "gui.yaml"
@@ -768,3 +872,6 @@ def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     _check_layout_and_font_discipline(failures)
     _check_contrast_fonts_and_ui_doc(gui_uncommented, failures)
     _check_auto_font_python_parity(failures)
+    _check_subset_font_host_parity(gui_uncommented, failures)
+    _check_leave_active_app_guard(failures)
+    _check_no_direct_disp_update(failures)

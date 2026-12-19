@@ -215,6 +215,23 @@ void TouchGestureEngine::scrub_pin_and_pending_(TouchGestureEngine &eng, DeviceR
   }
 }
 
+void TouchGestureEngine::scrub_security_modals(bool schedule_redraw) {
+  auto &rs = runtime_state();
+  const bool had_modal = ui::pin_pad_state().open || shortcut_confirm_state().open ||
+                         pending_doorbell_unlock_ || rs.nav.settings_pin_unlocked;
+  TouchGestureEngine::scrub_pin_and_pending_(*this, rs, true);
+  shortcut_confirm_state().clear();
+  rs.nav.settings_pin_unlocked = false;
+  snake_drag_active_ = false;
+  cancel_core_timeout(kTimeoutTouchLongPressId);
+  cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
+  touch_gesture() = TouchGestureState{};
+  if (had_modal) {
+    mark_dirty_full();
+    if (schedule_redraw) rt_.schedule_disp();
+  }
+}
+
 bool TouchGestureEngine::handle_pin_pad_tap(int tx, int ty, uint32_t now_ms) {
   auto &st = ui::pin_pad_state();
   if (!st.open) return false;
@@ -522,8 +539,14 @@ int compute_touch_context(const DeviceRuntimeState &rs) noexcept {
   if (rs.nav.quick_actions_open) ctx |= (1 << 24);
   if (rs.nav.display_power_state != 0) ctx |= (1 << 25);
   if (rs.nav.ota_in_progress || rs.nav.is_hibernating) ctx |= (1 << 26);
-  if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active) ctx |= (1 << 27);
-  if (rs.voice.active || rs.voice.tts_received || !rs.voice.status_text.empty()) ctx |= (1 << 28);
+  if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
+      (rs.showcase.active && (rs.showcase.silent_alarm || rs.showcase.silent_find_my))) {
+    ctx |= (1 << 27);
+  }
+  if (rs.voice.active || rs.voice.tts_received || !rs.voice.status_text.empty() ||
+      (rs.showcase.active && rs.showcase.va_stage != 0U)) {
+    ctx |= (1 << 28);
+  }
   if (ui::pin_pad_state().open) ctx |= (1 << 29);
   if (rs.alert.active) ctx |= (1 << 30);
   return ctx;
@@ -1527,7 +1550,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
             TouchGestureEngine::do_fetch_area_list_browse_();
             mark_dirty_full();
           } else {
-            edge_bounce().trigger(GestureAxisLock::Horizontal, PageId::AREA, h_dir, now_ms);
+            edge_bounce().trigger(GestureAxisLock::Horizontal, h_dir, PageId::AREA, now_ms);
           }
           rt_.schedule_disp();
           return true;
@@ -1556,7 +1579,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
             rs.area.more_cat_page = next_pg;
             mark_dirty_full();
           } else {
-            edge_bounce().trigger(GestureAxisLock::Horizontal, PageId::AREA, h_dir, now_ms);
+            edge_bounce().trigger(GestureAxisLock::Horizontal, h_dir, PageId::AREA, now_ms);
           }
           rt_.schedule_disp();
           return true;
@@ -1986,6 +2009,13 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     rt_.schedule_band_disp(vy0, vy1);
   }
 
+  if (compute_touch_context(rs) != gest.start_context) {
+    if (allow_home_swipe_on_ctx_drift(rs, gest)) {
+      (void)try_commit_home_swipe_only_(false, now_u);
+    }
+    return;
+  }
+
   if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) {
     if (rs.nav.active_game >= 1 && rs.nav.active_game <= 4) {
       return;
@@ -2014,13 +2044,6 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     if (rs.nav.active_game == 7) {
       return;
     }
-  }
-
-  if (compute_touch_context(rs) != gest.start_context) {
-    if (allow_home_swipe_on_ctx_drift(rs, gest)) {
-      (void)try_commit_home_swipe_only_(false, now_u);
-    }
-    return;
   }
 
   if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::COLOR_WHEEL) {
@@ -2399,7 +2422,7 @@ bool TouchGestureEngine::allow_active_touch_down_(TouchGestureEngine &eng, int t
   // volatile showcase overrides while keeping the user on the current screen (D-077).
   if (rs.showcase.reel_active) {
     const bool was_dark = (rs.nav.display_power_state != 0 || !rt.panel_is_on);
-    (void)eng.clear_showcase(now_ms);
+    (void)eng.clear_showcase(now_ms, /*return_to_start_on_reel=*/false);
     rt.cmd(UiHostCmd::APPLY_THEME_PRESET);
     rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
     rt.apply_power_policy();

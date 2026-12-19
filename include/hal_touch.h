@@ -28,6 +28,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #ifdef USE_ESP32
 #include <esp_attr.h>
 #endif
@@ -236,6 +237,72 @@ struct TouchRecoveryPolicy {
   }
 };
 
+// Pure runtime stuck-contact & controller-reset guard: prevents transient I2C NACKs or
+// stuck GT911 NotReady loops from holding touch_hf_ (0 ms loop) indefinitely.
+struct TouchStuckContactGuard {
+  static constexpr uint32_t kStuckReleaseMs = 250U;
+  static constexpr uint16_t kStuckReleaseSkips = 12U;
+  static constexpr uint32_t kRuntimeResetBackoffMs = 5000U;
+
+  uint32_t first_skip_ms{0};
+  uint16_t consecutive_skips{0};
+  uint32_t last_runtime_reset_ms{0};
+  bool runtime_reset_needed{false};
+
+  constexpr void reset() noexcept {
+    first_skip_ms = 0U;
+    consecutive_skips = 0U;
+    last_runtime_reset_ms = 0U;
+    runtime_reset_needed = false;
+  }
+
+  constexpr void on_valid_frame() noexcept {
+    first_skip_ms = 0U;
+    consecutive_skips = 0U;
+  }
+
+  constexpr bool on_skip(bool finger_or_hf_active, uint32_t now_ms) noexcept {
+    if (!finger_or_hf_active) {
+      first_skip_ms = 0U;
+      consecutive_skips = 0U;
+      return false;
+    }
+    if (consecutive_skips == 0U) {
+      first_skip_ms = now_ms;
+    }
+    if (consecutive_skips < 0xFFFFU) ++consecutive_skips;
+    const bool elapsed_stuck = (consecutive_skips > 1U) && ((now_ms - first_skip_ms) >= kStuckReleaseMs);
+    if (consecutive_skips >= kStuckReleaseSkips || elapsed_stuck) {
+      first_skip_ms = 0U;
+      consecutive_skips = 0U;
+      runtime_reset_needed = true;
+      return true;
+    }
+    return false;
+  }
+
+  constexpr bool should_attempt_runtime_reset(bool has_reset_pin, uint32_t now_ms) noexcept {
+    if (!runtime_reset_needed || !has_reset_pin) return false;
+    if (last_runtime_reset_ms != 0U && (now_ms - last_runtime_reset_ms) < kRuntimeResetBackoffMs) {
+      return false;
+    }
+    runtime_reset_needed = false;
+    last_runtime_reset_ms = (now_ms == 0U) ? 1U : now_ms;
+    return true;
+  }
+};
+
+// Pure screen-off tap-to-wake block predicate: when screen is off (display_power_state == 2)
+// and tap_to_wake cannot wake the panel, Touch HAL drains IRQs silently without arming PM
+// wake grace or polling I2C.
+inline constexpr bool is_screen_off_touch_wake_blocked(
+    int display_power_state, std::string_view tap_to_wake_opt, bool usb_connected) noexcept {
+  if (display_power_state != 2) return false;
+  if (tap_to_wake_opt == "Single Tap" || tap_to_wake_opt == "Double Tap") return false;
+  if (tap_to_wake_opt == "Docked Only" && usb_connected) return false;
+  return true;
+}
+
 struct TouchHalTelemetry {
   uint32_t irq_edges{0};
   uint32_t i2c_reads{0};
@@ -322,21 +389,29 @@ inline void hal_touch_prepare_for_restart() noexcept {
 using TouchIsStandbyFn = bool (*)();
 using TouchWakeGraceFn = void (*)(uint32_t now_ms);
 using TouchIrqWakeFn = void (*)() noexcept;
+using TouchScreenOffBlockedFn = bool (*)();
 
 struct TouchWakeBridge {
   TouchIsStandbyFn is_standby_fn{nullptr};
   TouchWakeGraceFn wake_grace_fn{nullptr};
   TouchIrqWakeFn wake_isr_fn{nullptr};
+  TouchScreenOffBlockedFn screen_off_blocked_fn{nullptr};
 
   void bind(TouchIsStandbyFn is_standby, TouchWakeGraceFn wake_grace,
-            TouchIrqWakeFn wake_isr = nullptr) noexcept {
+            TouchIrqWakeFn wake_isr = nullptr,
+            TouchScreenOffBlockedFn screen_off_blocked = nullptr) noexcept {
     is_standby_fn = is_standby;
     wake_grace_fn = wake_grace;
     wake_isr_fn = wake_isr;
+    screen_off_blocked_fn = screen_off_blocked;
   }
 
   bool is_standby() const noexcept {
     return is_standby_fn != nullptr && is_standby_fn();
+  }
+
+  bool screen_off_wake_blocked() const noexcept {
+    return screen_off_blocked_fn != nullptr && screen_off_blocked_fn();
   }
 
   void arm_wake_grace(uint32_t now_ms) const noexcept {
@@ -365,7 +440,7 @@ struct LatterTouchIrqStore {
   std::atomic<bool> irq_pending{false};
   std::atomic<bool> hf_active{false};
   std::atomic<uint32_t> edge_count{0};
-  TouchIrqWakeFn wake_isr_fn{nullptr};
+  std::atomic<TouchIrqWakeFn> wake_isr_fn{nullptr};
 #ifdef USE_ESP32
   static void IRAM_ATTR gpio_intr(LatterTouchIrqStore *store);
 #else
@@ -376,8 +451,13 @@ struct LatterTouchIrqStore {
 // Keep <=4 B so ESP-IDF IRAM noflash stdatomic helpers handle ISR/main-loop access under -mdisable-hardware-atomics.
 static_assert(sizeof(LatterTouchIrqStore::irq_pending) <= 4U &&
                   sizeof(LatterTouchIrqStore::hf_active) <= 4U &&
-                  sizeof(LatterTouchIrqStore::edge_count) <= 4U,
-              "LatterTouchIrqStore atomics must stay <=4 B for IRAM ISR stdatomic access");
+                  sizeof(LatterTouchIrqStore::edge_count) <= 4U &&
+                  sizeof(LatterTouchIrqStore::wake_isr_fn) == sizeof(void *),
+              "LatterTouchIrqStore atomics must stay native-word-sized for IRAM ISR stdatomic access");
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST) && (UINTPTR_MAX == 0xFFFFFFFFu)
+static_assert(sizeof(LatterTouchIrqStore::wake_isr_fn) <= 4U,
+              "LatterTouchIrqStore::wake_isr_fn must stay <=4 B on 32-bit ESP32 for IRAM ISR access");
+#endif
 
 class LatterTouchscreen : public ::esphome::touchscreen::Touchscreen, public ::esphome::i2c::I2CDevice {
  public:
@@ -411,6 +491,7 @@ class LatterTouchscreen : public ::esphome::touchscreen::Touchscreen, public ::e
   LatterTouchIrqStore irq_store_{};
   ::esphome::HighFrequencyLoopRequester touch_hf_{};
   TouchRecoveryPolicy recovery_policy_{};
+  TouchStuckContactGuard stuck_guard_{};
   uint32_t last_edge_snapshot_{0};
   uint32_t last_service_ms_{0};
   uint32_t last_release_ms_{0};

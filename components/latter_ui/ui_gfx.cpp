@@ -146,7 +146,7 @@ struct ppa_client_t {
 };
 
 PpaHostMockStats &host_ppa_stats_mut() noexcept {
-  static PpaHostMockStats s{0U, 0U, 0U, 0U, 0U, true};
+  static PpaHostMockStats s{0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, true};
   return s;
 }
 
@@ -160,7 +160,16 @@ inline void esp_rom_delay_us(uint32_t) noexcept {}
 inline esp_err_t esp_cache_msync(void *addr, size_t size, int flags) noexcept {
   if (addr == nullptr || size == 0U) return ESP_ERR_INVALID_ARG;
   if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_C2M) != 0) ++host_ppa_stats_mut().writeback_calls;
-  if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_M2C) != 0) ++host_ppa_stats_mut().invalidate_calls;
+  if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_M2C) != 0) {
+    auto &st = host_ppa_stats_mut();
+    ++st.invalidate_calls;
+    const uintptr_t lo = reinterpret_cast<uintptr_t>(addr);
+    const uintptr_t hi = lo + size;
+    constexpr uintptr_t kAlignMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
+    if ((lo & kAlignMask) != 0U || (size & kAlignMask) != 0U) ++st.m2c_unaligned_calls;
+    st.last_m2c_lo = lo;
+    st.last_m2c_hi = hi;
+  }
   return ESP_OK;
 }
 
@@ -283,11 +292,6 @@ inline esp_err_t ppa_do_blend(ppa_client_handle_t handle, const ppa_blend_oper_c
   }
   return ESP_OK;
 }
-#endif
-#if defined(CONFIG_CACHE_L2_CACHE_LINE_128B)
-constexpr size_t kPsramCacheLineAlign = 128U;
-#else
-constexpr size_t kPsramCacheLineAlign = 64U;
 #endif
 inline constexpr size_t align_up_psram(size_t bytes) noexcept {
   return (bytes + (kPsramCacheLineAlign - 1U)) & ~(kPsramCacheLineAlign - 1U);
@@ -419,10 +423,24 @@ void ui_psram_cache_invalidate(const void *ptr, size_t bytes) noexcept {
   if (ptr == nullptr || bytes == 0U) return;
   constexpr uintptr_t kMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
   const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-  const uintptr_t lo = addr & ~kMask;
-  const uintptr_t hi = (addr + bytes + kMask) & ~kMask;
-  if (hi > lo) {
-    (void)esp_cache_msync(reinterpret_cast<void *>(lo), static_cast<size_t>(hi - lo),
+  const uintptr_t end = addr + bytes;
+  const uintptr_t lo_in = (addr + kMask) & ~kMask;
+  const uintptr_t hi_in = end & ~kMask;
+  // Never M2C-invalidate partial boundary cache lines (which may share a cache line with
+  // adjacent TLSF PSRAM heap headers or CPU-copied head/tail pixels); write back partials instead.
+  if (lo_in > addr) {
+    (void)esp_cache_msync(reinterpret_cast<void *>(addr & ~kMask), kPsramCacheLineAlign,
+                          ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+  }
+  if (end > hi_in) {
+    const uintptr_t tail_line = (end - 1U) & ~kMask;
+    if (tail_line != (addr & ~kMask) || lo_in <= addr) {
+      (void)esp_cache_msync(reinterpret_cast<void *>(tail_line), kPsramCacheLineAlign,
+                            ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    }
+  }
+  if (hi_in > lo_in) {
+    (void)esp_cache_msync(reinterpret_cast<void *>(lo_in), static_cast<size_t>(hi_in - lo_in),
                           ESP_CACHE_MSYNC_FLAG_DIR_M2C);
   }
 #else
@@ -463,6 +481,7 @@ struct FbClearState {
   void *owner = nullptr;
   PostFrameRequestFn post_frame_hook = nullptr;
   bool post_stamp_pending = false;
+  bool speculative_clear_allowed = true;
 #if LATTER_FB_PPA
   uint16_t *fb = nullptr;
   bool init_tried = false, ok = false;
@@ -571,6 +590,9 @@ void fb_clear_start() {
   st.error = false;
   st.ready = false;
   st.active = true;
+  // Discard dirty Frame-N L2 cache lines inside the strictly aligned interior before PPA fill
+  // so mid-DMA evictions cannot overwrite cleared PSRAM pixels.
+  (void)esp_cache_msync(st.interior, st.interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
   g_fb_clear_pending.store(1, std::memory_order_release);
   st.ppa_t0_us = esp_timer_get_time();
   const esp_err_t ppa_err = ppa_do_fill(st.ppa, &cfg);
@@ -672,11 +694,20 @@ void fb_clear_frame_end() {
 #if LATTER_FB_PPA
   auto &st = fb_clear_state();
   if (st.ready) { st.ready = false; st.active = false; }
+  if (!st.speculative_clear_allowed) return;
   if (frame_base_state().has_color && (st.owner == nullptr || st.fb == nullptr)) fb_clear_fail("no_fb");
   if (!frame_base_state().has_color || st.owner == nullptr || st.fb == nullptr || st.pending_start) return;
   if (st.init_tried && !st.ok) return;
   st.pending_start = true;
 #endif
+}
+
+void set_fb_speculative_clear_allowed(bool allowed) noexcept {
+  fb_clear_state().speculative_clear_allowed = allowed;
+}
+
+bool fb_speculative_clear_allowed() noexcept {
+  return fb_clear_state().speculative_clear_allowed;
 }
 
 #ifdef LATTER_HOST_TEST
@@ -696,6 +727,9 @@ void ppa_host_mock_reset() noexcept {
   s.fill_calls = 0U;
   s.srm_calls = 0U;
   s.blend_calls = 0U;
+  s.m2c_unaligned_calls = 0U;
+  s.last_m2c_lo = 0U;
+  s.last_m2c_hi = 0U;
   s.active = true;
 #endif
 }
@@ -1415,6 +1449,8 @@ void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t tot
         const size_t tail = total_bytes - head - interior_len;
         uint8_t *const dst_lo = dst_ptr + head;
         const uint8_t *const src_lo = src_ptr + head;
+        ui_psram_cache_writeback(src_lo, interior_len);
+        (void)esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
 
         // Prefer linear raster-scan PPA Blend (A4 fixed-alpha fg=0, bg=255) over tiled 16x16 PPA SRM:
         // on 720x720 MIPI-DSI, SRM thrashes PSRAM rows (~22 ms) while Blend saturates the bus (~10-11 ms).
@@ -1686,10 +1722,12 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
   int out_by0 = dst_y0;
   const char *mode_name = "staged";
 
-  if (rem == 0U) {
+  const size_t direct_bytes =
+      static_cast<size_t>(dst_stride_px) * static_cast<size_t>(out_pic_h) * sizeof(uint16_t);
+  if (rem == 0U && (direct_bytes & kMask) == 0U) {
     tmode = SrmTargetMode::DIRECT_ALIGNED;
     out_buf = dst_fb;
-    out_buf_bytes = align_up_psram(static_cast<size_t>(dst_stride_px) * static_cast<size_t>(out_pic_h) * sizeof(uint16_t));
+    out_buf_bytes = direct_bytes;
     mode_name = "direct";
   } else {
     const size_t avail_bytes =
@@ -1723,9 +1761,16 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
   auto &st = ppa_srm_blit_state();
   ui_psram_cache_writeback(src + static_cast<size_t>(crop_y0) * static_cast<size_t>(src_w),
                            static_cast<size_t>(crop_h) * static_cast<size_t>(src_w) * sizeof(uint16_t));
-  if (tmode != SrmTargetMode::STAGED) {
-    ui_psram_cache_writeback(out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w),
-                             static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t));
+  if (tmode == SrmTargetMode::STAGED) {
+    (void)esp_cache_msync(out_buf, out_buf_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  } else {
+    uint16_t *const out_span = out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w);
+    const size_t out_span_bytes = static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t);
+    if (out_bx0 == 0 && dst_w == out_pic_w) {
+      ui_psram_cache_invalidate(out_span, out_span_bytes);
+    } else {
+      ui_psram_cache_writeback(out_span, out_span_bytes);
+    }
   }
 
   ppa_srm_oper_config_t cfg = {};
@@ -1879,7 +1924,9 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   if (alpha_mask == nullptr) return false;
 
   ui_psram_cache_writeback(in_bg, total_bytes);
-  if (dst_buf != in_bg) ui_psram_cache_writeback(dst_buf, total_bytes);
+  if (dst_buf != in_bg) {
+    (void)esp_cache_msync(dst_buf, total_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  }
 
   ppa_blend_oper_config_t bcfg = {};
   bcfg.in_bg.buffer = in_bg;
@@ -1976,7 +2023,9 @@ bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   if (alpha_mask == nullptr) return false;
 
   ui_psram_cache_writeback(in_bg, total_bytes);
-  if (dst_buf != in_bg) ui_psram_cache_writeback(dst_buf, total_bytes);
+  if (dst_buf != in_bg) {
+    (void)esp_cache_msync(dst_buf, total_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  }
 
   ppa_blend_oper_config_t bcfg = {};
   bcfg.in_bg.buffer = in_bg;
@@ -2087,6 +2136,8 @@ bool blend_psram_vertical_wash_fast(uint16_t *dst_fb, const uint16_t *src_bg, in
           const size_t base_px = static_cast<size_t>(lo_y) * static_cast<size_t>(SCREEN_W);
           uint8_t *const dst_lo = dst_ptr + head_bytes;
           const uint8_t *const src_lo = src_ptr + head_bytes;
+          ui_psram_cache_writeback(src_lo, interior_len);
+          (void)esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
 
           auto &st = ppa_blend_wash_state();
           ppa_blend_oper_config_t bcfg = {};
@@ -2908,6 +2959,10 @@ struct GlassRimmedCornerRow {
   bool valid{false};
 };
 
+// Shared scratch tables hoisted out of template<int Mode> to reclaim 6.56 KB internal SRAM .bss.
+GlassCornerRow s_glass_corner_cache[kMaxCornerCacheRows]{};
+GlassRimmedCornerRow s_glass_rimmed_corner_cache[kMaxCornerCacheRows]{};
+
 inline void build_bayer_row_bases(const uint8_t *th, uint32_t tr_a, uint32_t tg_a, uint32_t tb_a,
                                   uint32_t base_rb[4], uint32_t base_g_s5[4]) noexcept {
   for (int k = 0; k < 4; ++k) {
@@ -2967,7 +3022,7 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
   const uint32_t tr = (static_cast<uint32_t>(tint.r) * 31U * 256U + 127U) / 255U;
   const uint32_t tg = (static_cast<uint32_t>(tint.g) * 63U * 256U + 127U) / 255U;
   const uint32_t tb = (static_cast<uint32_t>(tint.b) * 31U * 256U + 127U) / 255U;
-  static GlassCornerRow corner_cache[kMaxCornerCacheRows]{};
+  auto &corner_cache = s_glass_corner_cache;
   const int max_rad_rows = static_cast<int>(std::ceil(o.rad));
   const int clear_rows = std::min(max_rad_rows, kMaxCornerCacheRows);
   for (int i = 0; i < clear_rows; ++i) corner_cache[i].valid = false;
@@ -3128,7 +3183,7 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
   const uint32_t fg = (static_cast<uint32_t>(fill_tint.g) * 63U * 256U + 127U) / 255U;
   const uint32_t fb_c = (static_cast<uint32_t>(fill_tint.b) * 31U * 256U + 127U) / 255U;
 
-  static GlassRimmedCornerRow corner_cache[kMaxCornerCacheRows]{};
+  auto &corner_cache = s_glass_rimmed_corner_cache;
   const float max_r = has_in ? std::max(o.rad, 1.0f + std::max(in_rim.rad, in_fill.rad)) : o.rad;
   const int r_straight = static_cast<int>(std::ceil(max_r - 0.5f)) + 1;
   const int clear_rimmed = std::min(r_straight, kMaxCornerCacheRows);

@@ -968,11 +968,19 @@ TimerTickEffects TimerAlarmController::tick_timers_250ms(uint32_t now_ms) {
     for (int i = 0; i < t_cnt; i++) {
       if (!slots[i].running) continue;
       if (now_ms >= slots[i].target_ms) {
-        if (i == 0 && rs.showcase.is_active(now_ms) && rs.showcase.timer_owned) {
-          const int dur_s = std::clamp(slots[0].duration_sec, 5, 3600);
-          slots[0].duration_sec = dur_s;
-          slots[0].remaining_sec = dur_s;
-          slots[0].target_ms = now_ms + static_cast<uint32_t>(dur_s) * 1000U;
+        if (i == 0 && rs.showcase.timer_owned) {
+          if (rs.showcase.is_active(now_ms)) {
+            const int dur_s = std::clamp(slots[0].duration_sec, 5, 3600);
+            slots[0].duration_sec = dur_s;
+            slots[0].remaining_sec = dur_s;
+            slots[0].target_ms = now_ms + static_cast<uint32_t>(dur_s) * 1000U;
+          } else {
+            // Showcase TTL already expired before tick_showcase_engine ran; stop silently (never ring).
+            slots[0].running = false;
+            slots[0].paused = false;
+            slots[0].remaining_sec = slots[0].duration_sec;
+            slots[0].target_ms = 0U;
+          }
           sec_changed = true;
         } else {
           slots[i].running = false;

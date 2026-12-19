@@ -30,10 +30,11 @@ void IRAM_ATTR LatterTouchIrqStore::gpio_intr(LatterTouchIrqStore *store) {
 #else
 void LatterTouchIrqStore::gpio_intr(LatterTouchIrqStore *store) {
 #endif
-  store->irq_pending.store(true, std::memory_order_relaxed);
+  store->irq_pending.store(true, std::memory_order_release);
   store->edge_count.fetch_add(1U, std::memory_order_relaxed);
-  if (store->wake_isr_fn != nullptr && !store->hf_active.load(std::memory_order_relaxed)) {
-    store->wake_isr_fn();
+  const TouchIrqWakeFn wake_fn = store->wake_isr_fn.load(std::memory_order_acquire);
+  if (wake_fn != nullptr && !store->hf_active.load(std::memory_order_relaxed)) {
+    wake_fn();
   }
 }
 
@@ -153,9 +154,12 @@ void LatterTouchscreen::finish_cst9217_setup_() {
   if (this->read_register16(0xD1F8, res, 4) == i2c::ERROR_OK) {
     const int16_t rx = static_cast<int16_t>(static_cast<uint16_t>(res[0]) | (static_cast<uint16_t>(res[1]) << 8U));
     const int16_t ry = static_cast<int16_t>(static_cast<uint16_t>(res[2]) | (static_cast<uint16_t>(res[3]) << 8U));
-    if (rx > 10 && ry > 10) {
-      if (this->x_raw_max_ == this->x_raw_min_) this->x_raw_max_ = rx;
-      if (this->y_raw_max_ == this->y_raw_min_) this->y_raw_max_ = ry;
+    if (rx > 10 && ry > 10 && this->x_raw_max_ == this->x_raw_min_ && this->y_raw_max_ == this->y_raw_min_) {
+      this->x_raw_max_ = rx;
+      this->y_raw_max_ = ry;
+      if (this->swap_x_y_) {
+        std::swap(this->x_raw_max_, this->y_raw_max_);
+      }
     }
   }
 
@@ -187,7 +191,7 @@ void LatterTouchscreen::complete_setup_ready_() {
         (this->display_ != nullptr) ? this->display_->get_native_height() : this->display_height_);
   }
 
-  this->irq_store_.wake_isr_fn = touch_wake_bridge().wake_isr_fn;
+  this->irq_store_.wake_isr_fn.store(touch_wake_bridge().wake_isr_fn, std::memory_order_release);
   if (this->interrupt_pin_ != nullptr) {
     if (!this->store_.init) {
       this->interrupt_pin_->setup();
@@ -227,7 +231,7 @@ void LatterTouchscreen::consume_edge_delta_(uint32_t now) {
   if (edges != this->last_edge_snapshot_) {
     touch_hal_telemetry().irq_edges += (edges - this->last_edge_snapshot_);
     this->last_edge_snapshot_ = edges;
-    if (touch_wake_bridge().is_standby()) {
+    if (touch_wake_bridge().is_standby() && !touch_wake_bridge().screen_off_wake_blocked()) {
       touch_wake_bridge().arm_wake_grace(now);
     }
   }
@@ -244,7 +248,12 @@ void LatterTouchscreen::pump_from_host() {
   if (!this->setup_complete_ || this->is_failed() || this->in_service_) return;
   const uint32_t now = esphome::millis();
   this->consume_edge_delta_(now);
-  const bool has_irq = this->irq_store_.irq_pending.load(std::memory_order_relaxed);
+  if (!this->finger_down_ && !this->hf_held_ && touch_wake_bridge().screen_off_wake_blocked()) {
+    (void) this->irq_store_.irq_pending.exchange(false, std::memory_order_acquire);
+    this->poll_due_ = false;
+    return;
+  }
+  const bool has_irq = this->irq_store_.irq_pending.load(std::memory_order_acquire);
   const bool int_asserted =
       (this->interrupt_pin_ != nullptr) &&
       (this->interrupt_pin_->digital_read() == this->irq_active_high_);
@@ -263,12 +272,18 @@ void LatterTouchscreen::pump_from_host() {
 void LatterTouchscreen::loop() {
   if (!this->setup_complete_ || this->is_failed() || this->in_service_) return;
   const uint32_t now = esphome::millis();
-  if (this->irq_store_.wake_isr_fn == nullptr && touch_wake_bridge().wake_isr_fn != nullptr) {
-    this->irq_store_.wake_isr_fn = touch_wake_bridge().wake_isr_fn;
+  if (this->irq_store_.wake_isr_fn.load(std::memory_order_relaxed) == nullptr &&
+      touch_wake_bridge().wake_isr_fn != nullptr) {
+    this->irq_store_.wake_isr_fn.store(touch_wake_bridge().wake_isr_fn, std::memory_order_release);
   }
   this->consume_edge_delta_(now);
+  if (!this->finger_down_ && !this->hf_held_ && touch_wake_bridge().screen_off_wake_blocked()) {
+    (void) this->irq_store_.irq_pending.exchange(false, std::memory_order_acquire);
+    this->poll_due_ = false;
+    return;
+  }
 
-  const bool has_irq = this->irq_store_.irq_pending.load(std::memory_order_relaxed);
+  const bool has_irq = this->irq_store_.irq_pending.load(std::memory_order_acquire);
   const bool int_asserted =
       (this->interrupt_pin_ != nullptr) &&
       (this->interrupt_pin_->digital_read() == this->irq_active_high_);
@@ -327,12 +342,19 @@ void LatterTouchscreen::set_sleep_mode(bool sleep) {
 }
 
 void LatterTouchscreen::recover_if_failed(uint32_t now_ms) {
-  if (!this->recovery_policy_.should_attempt(this->is_failed(), now_ms)) return;
-  ESP_LOGW(TAG, "Touch HAL (%s @ 0x%02X) failed at boot; re-running setup (attempt %u)",
-           touch_hal_protocol_name(this->protocol_), this->address_,
-           static_cast<unsigned>(this->recovery_policy_.attempts));
-  this->status_clear_error();
-  this->setup();
+  if (this->recovery_policy_.should_attempt(this->is_failed(), now_ms)) {
+    ESP_LOGW(TAG, "Touch HAL (%s @ 0x%02X) failed at boot; re-running setup (attempt %u)",
+             touch_hal_protocol_name(this->protocol_), this->address_,
+             static_cast<unsigned>(this->recovery_policy_.attempts));
+    this->status_clear_error();
+    this->setup();
+    return;
+  }
+  if (!this->in_service_ && this->stuck_guard_.should_attempt_runtime_reset(this->reset_pin_ != nullptr, now_ms)) {
+    ESP_LOGW(TAG, "Touch HAL (%s @ 0x%02X) runtime stuck-contact recovery; resetting controller",
+             touch_hal_protocol_name(this->protocol_), this->address_);
+    this->setup();
+  }
 }
 
 void LatterTouchscreen::prepare_for_restart() {
@@ -425,7 +447,7 @@ bool LatterTouchscreen::init_controller_() {
 
 void LatterTouchscreen::service_once_(uint32_t now) {
   this->in_service_ = true;
-  const bool had_irq = this->irq_store_.irq_pending.exchange(false, std::memory_order_relaxed);
+  const bool had_irq = this->irq_store_.irq_pending.exchange(false, std::memory_order_acquire);
   this->poll_due_ = false;
   this->had_irq_this_pass_ = had_irq;
 
@@ -455,12 +477,31 @@ void LatterTouchscreen::service_once_(uint32_t now) {
   this->update_touches();
 
   if (this->skip_update_) {
+    if (this->stuck_guard_.on_skip(this->finger_down_ || this->hf_held_, now)) {
+      ESP_LOGW(TAG, "Touch HAL (%s @ 0x%02X) stuck-contact skip timeout; synthesizing release",
+               touch_hal_protocol_name(this->protocol_), this->address_);
+      this->is_touched_ = false;
+      this->finger_down_ = false;
+      this->last_release_ms_ = (now == 0U) ? 1U : now;
+      if (this->hf_held_) {
+        this->touch_hf_.stop();
+        this->hf_held_ = false;
+        this->irq_store_.hf_active.store(false, std::memory_order_relaxed);
+      }
+      this->send_touches_();
+      for (auto &tp : this->touches_) {
+        tp.second.state = touchscreen::STATE_RELEASED;
+      }
+      this->in_service_ = false;
+      return;
+    }
     for (auto &tp : this->touches_) {
       tp.second.state &= ~touchscreen::STATE_RELEASING;
     }
     this->in_service_ = false;
     return;
   }
+  this->stuck_guard_.on_valid_frame();
 
   const bool was_down = this->finger_down_;
   this->finger_down_ = this->is_touched_;

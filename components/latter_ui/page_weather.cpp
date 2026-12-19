@@ -731,7 +731,7 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
     if (!std::isnan(ws.low)) std::snprintf(lo_str, sizeof(lo_str), "%.0f°", ws.low);
     else std::snprintf(lo_str, sizeof(lo_str), "%s°", kUnknownGlyph);
 
-    const UiFontView hilo_font = font_date;
+    UiFontView hilo_font = font_date;
     const int arr_r = std::max(7, dp_px(10));
     const int arr_size = std::max(12, 2 * arr_r);
     int up_x0 = 0, up_x1 = arr_size, dn_x0 = 0, dn_x1 = arr_size;
@@ -740,11 +740,24 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
     const int up_w = std::max(1, up_x1 - up_x0);
     const int dn_w = std::max(1, dn_x1 - dn_x0);
 
+    const int max_hilo_w = std::min(ly.max_content_w(), ly.safe_span(hilo_y, dp_px(14)));
     int hi_x0 = 0, lo_x0 = 0;
-    const int w_hi = measure_text_ink_w(hilo_font, hi_str, hi_x0);
-    const int w_lo = measure_text_ink_w(hilo_font, lo_str, lo_x0);
-    const int arr_pad = dp_px(7), pair_gap = dp_px(26);
-    const int total_hilo_w = up_w + arr_pad + w_hi + pair_gap + dn_w + arr_pad + w_lo;
+    int w_hi = measure_text_ink_w(hilo_font, hi_str, hi_x0);
+    int w_lo = measure_text_ink_w(hilo_font, lo_str, lo_x0);
+    const int arr_pad = dp_px(7);
+    int pair_gap = dp_px(26);
+    int total_hilo_w = up_w + arr_pad + w_hi + pair_gap + dn_w + arr_pad + w_lo;
+    if (total_hilo_w > max_hilo_w) {
+      hilo_font = font_small;
+      pair_gap = dp_px(16);
+      w_hi = measure_text_ink_w(hilo_font, hi_str, hi_x0);
+      w_lo = measure_text_ink_w(hilo_font, lo_str, lo_x0);
+      total_hilo_w = up_w + arr_pad + w_hi + pair_gap + dn_w + arr_pad + w_lo;
+      if (total_hilo_w > max_hilo_w) {
+        pair_gap = std::max(dp_px(8), pair_gap - (total_hilo_w - max_hilo_w));
+        total_hilo_w = up_w + arr_pad + w_hi + pair_gap + dn_w + arr_pad + w_lo;
+      }
+    }
     const int hilo_left = cx - (total_hilo_w / 2);
     const int up_arr_x = hilo_left + (arr_size / 2) - up_x0;
     const int hi_ink_x = hilo_left + up_w + arr_pad;
@@ -772,7 +785,7 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
   } else {
     std::snprintf(wind_str, sizeof(wind_str), "%s %s", kUnknownGlyph, wind_unit);
   }
-  const UiFontView tele_font = large_cur ? ctx.font_btn_bold : font_small;
+  UiFontView tele_font = large_cur ? ctx.font_btn_bold : font_small;
   const int drop_r = std::max(7, dp_px(10));
   const int drop_size = std::max(12, 2 * drop_r);
   const int wind_r = std::max(9, dp_px(12));
@@ -783,12 +796,35 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
   const int dr_w = std::max(1, dr_x1 - dr_x0);
   const int wi_w = std::max(1, wi_x1 - wi_x0);
 
+  const int max_tele_w = std::min(ly.max_content_w(), ly.safe_span(tele_y, dp_px(14)));
+  std::string wind_draw = wind_str;
   int hum_x0 = 0, wnd_x0 = 0;
-  const int w_hum = measure_text_ink_w(tele_font, hum_str, hum_x0);
-  const int w_wind = measure_text_ink_w(tele_font, wind_str, wnd_x0);
+  int w_hum = measure_text_ink_w(tele_font, hum_str, hum_x0);
+  int w_wind = measure_text_ink_w(tele_font, wind_draw.c_str(), wnd_x0);
   const int ic_gap = dp_px(7);
-  const int mid_gap = dp_px(24);
-  const int tele_w = dr_w + ic_gap + w_hum + mid_gap + wi_w + ic_gap + w_wind;
+  int mid_gap = dp_px(24);
+  int tele_w = dr_w + ic_gap + w_hum + mid_gap + wi_w + ic_gap + w_wind;
+  if (tele_w > max_tele_w && tele_font.handle != font_small.handle) {
+    tele_font = font_small;
+    mid_gap = dp_px(16);
+    w_hum = measure_text_ink_w(tele_font, hum_str, hum_x0);
+    w_wind = measure_text_ink_w(tele_font, wind_draw.c_str(), wnd_x0);
+    tele_w = dr_w + ic_gap + w_hum + mid_gap + wi_w + ic_gap + w_wind;
+  }
+  if (tele_w > max_tele_w && ctx.font_micro != nullptr) {
+    tele_font = ctx.font_micro;
+    mid_gap = dp_px(12);
+    w_hum = measure_text_ink_w(tele_font, hum_str, hum_x0);
+    w_wind = measure_text_ink_w(tele_font, wind_draw.c_str(), wnd_x0);
+    tele_w = dr_w + ic_gap + w_hum + mid_gap + wi_w + ic_gap + w_wind;
+  }
+  if (tele_w > max_tele_w) {
+    mid_gap = std::max(dp_px(8), mid_gap - (tele_w - max_tele_w));
+    const int avail_wind = std::max(24, max_tele_w - (dr_w + ic_gap + w_hum + mid_gap + wi_w + ic_gap));
+    wind_draw = fit_text_to_width_font(wind_draw, avail_wind, tele_font);
+    w_wind = measure_text_ink_w(tele_font, wind_draw.c_str(), wnd_x0);
+    tele_w = dr_w + ic_gap + w_hum + mid_gap + wi_w + ic_gap + w_wind;
+  }
   const int tele_left = cx - (tele_w / 2);
   const int drop_x = tele_left + (drop_size / 2) - dr_x0;
   const int hum_ink_x = tele_left + dr_w + ic_gap;
@@ -798,7 +834,7 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
   ui::draw_icon_droplet(it, drop_x, tele_y, drop_r, icon_c, has_bd_shadow);
   ui::shadow_print(it, hum_ink_x - hum_x0, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, hum_str, true);
   ui::draw_icon_wind(it, w_icon_x, tele_y, wind_r, icon_c, has_bd_shadow);
-  ui::shadow_print(it, wnd_ink_x - wnd_x0, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, wind_str, true);
+  ui::shadow_print(it, wnd_ink_x - wnd_x0, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, wind_draw.c_str(), true);
 }
 
 LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const UiFrameContext &ctx,

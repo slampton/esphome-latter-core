@@ -661,9 +661,19 @@ void game_arena_drop() noexcept {
 
 namespace {
 
+int s_prev_active_game = 0;
+
+void game_arena_evict_if_inactive() noexcept {
+  const auto &rs = runtime_state();
+  if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) {
+    return;
+  }
+  game_arena_drop();
+}
+
 struct GameArenaPsramEvictorRegistrar {
   GameArenaPsramEvictorRegistrar() noexcept {
-    register_psram_cache_evictor(&game_arena_drop, true);
+    register_psram_cache_evictor(&game_arena_evict_if_inactive, true);
   }
 };
 const GameArenaPsramEvictorRegistrar kGameArenaPsramEvictorRegistrar{};
@@ -755,6 +765,16 @@ GameInputQueue &game_input() {
   return queue;
 }
 
+void teardown_active_game_session() noexcept {
+  auto &rs = runtime_state();
+  rs.nav.active_game = 0;
+  rs.nav.game_btn_pressed = false;
+  s_prev_active_game = 0;
+  game_input().clear();
+  game_arena_drop();
+  flush_persisted_prefs_if_dirty();
+}
+
 void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   if (!frame_base_state().painted) {
     frame_base(it, ctx.col_bg);
@@ -762,14 +782,10 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
-  static int s_prev_active_game = 0;
 
   if (rs.nav.active_game <= 0) {
     if (s_prev_active_game != 0) {
-      s_prev_active_game = 0;
-      game_input().clear();
-      game_arena_drop();
-      flush_persisted_prefs_if_dirty();
+      teardown_active_game_session();
     }
     render_games_launcher(it, ctx, rs.nav.game_carousel_idx,
                           rs.nav.menu_scroll_active, rs.nav.menu_scroll_dir,

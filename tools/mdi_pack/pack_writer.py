@@ -157,9 +157,16 @@ struct MdiRasterCache {
   MdiSpan spans[kRasterCacheSlots][kMaxCachedSpans]{};
 };
 
+#if defined(USE_ESP32) || defined(ESP_PLATFORM)
+MdiRuntimeScratch *&mdi_scratch_ptr() noexcept {
+  static MdiRuntimeScratch *s_ptr = nullptr;
+  return s_ptr;
+}
+#endif
+
 MdiRuntimeScratch *mdi_scratch() noexcept {
 #if defined(USE_ESP32) || defined(ESP_PLATFORM)
-  static MdiRuntimeScratch *s_ptr = nullptr;
+  MdiRuntimeScratch *&s_ptr = mdi_scratch_ptr();
   if (s_ptr == nullptr) {
 """
     "    void *p = heap_caps_calloc("
@@ -410,6 +417,11 @@ void mdi_raster_cache_drop() noexcept {
   if (s_ptr != nullptr) {
     heap_caps_free(s_ptr);
     s_ptr = nullptr;
+  }
+  MdiRuntimeScratch *&sc_ptr = mdi_scratch_ptr();
+  if (sc_ptr != nullptr) {
+    heap_caps_free(sc_ptr);
+    sc_ptr = nullptr;
   }
 #else
   auto &rc = mdi_raster_cache_host();

@@ -254,6 +254,21 @@ def _check_ui_headers_manifest(failures: list[str]) -> None:
             f"got {global_incs}"
         )
 
+    init_txt = init_py.read_text(encoding="utf-8")
+    m_hot = re.search(r"latter_ui/\(([^)]+)\)\\\\\.cpp\$", init_txt)
+    if not m_hot:
+        failures.append("[UI MANIFEST] components/latter_ui/__init__.py missing _HOT_UI_OPT_CMAKE TU allowlist regex")
+    else:
+        ui_dir = ROOT / "components" / "latter_ui"
+        hot_tus = [tu.strip() for tu in m_hot.group(1).split("|") if tu.strip()]
+        if not hot_tus or len(hot_tus) != len(set(hot_tus)):
+            failures.append("[UI MANIFEST] _HOT_UI_OPT_CMAKE TU allowlist must be non-empty and unique")
+        for tu in hot_tus:
+            if not (ui_dir / f"{tu}.cpp").is_file():
+                failures.append(
+                    f"[UI MANIFEST] _HOT_UI_OPT_CMAKE lists non-existent TU 'components/latter_ui/{tu}.cpp'"
+                )
+
 
 def _check_core_headers_manifest(failures: list[str]) -> None:
     """Verify `components/latter_core/__init__.py` STAGED_HEADERS & GLOBAL_YAML_INCLUDES match disk 1:1."""

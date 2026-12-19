@@ -75,6 +75,7 @@ interval:
             const uint32_t now_t_ms = millis();
             const auto t_eff = latter_core::timer_alarm_controller().tick_timers_250ms(now_t_ms);
             if (t_eff.any_expired) {
+              latter_ui::touch_engine().scrub_security_modals(false);
               latter_core::video_client().stop();
               rs.audio.preempt_va_for_alert_now();
               latter_core::note_wake_reason(latter_core::WakeReason::ALERT);
@@ -206,6 +207,7 @@ script:
               t_valid ? static_cast<int>(now.day_of_week) : 0,
               now_ms);
           if (a_eff.snooze_fired || a_eff.triggered_idx > 0) {
+            latter_ui::touch_engine().scrub_security_modals(false);
             const auto &au = latter_core::runtime_state().audio;
             au.preempt_va_for_alert_now();
             latter_core::note_wake_reason(latter_core::WakeReason::ALERT);

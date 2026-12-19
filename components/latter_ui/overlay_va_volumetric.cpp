@@ -79,6 +79,14 @@ struct VaVolumetricPsramEvictorRegistrar {
 };
 const VaVolumetricPsramEvictorRegistrar kVaVolumetricPsramEvictorRegistrar{};
 
+}  // namespace
+
+void drop_va_volumetric_buffers() noexcept {
+  va_volumetric_cache_drop();
+}
+
+namespace {
+
 inline uint16_t pack_raw_rgb565(UiColor c) noexcept {
   return static_cast<uint16_t>(((static_cast<uint16_t>(c.r) & 0xF8U) << 8) |
                                ((static_cast<uint16_t>(c.g) & 0xFCU) << 3) |

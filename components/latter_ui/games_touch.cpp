@@ -513,12 +513,25 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
 
     render_card_box(it, hx, stats_y, hw, stats_h, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
                     GlassVariant::Clear, ctx.col_white);
-    ui::shadow_print(it, hcx, stats_y + (stats_h * 11) / 100, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SCORE");
-    ui::shadow_print(it, hcx, stats_y + (stats_h * 24) / 100, ctx.font_date, ctx.col_white, UiTextAlign::CENTER, score_buf);
-    ui::shadow_print(it, hcx, stats_y + (stats_h * 41) / 100, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "BEST");
-    ui::shadow_print(it, hcx, stats_y + (stats_h * 54) / 100, ctx.font_small, ctx.col_gold, UiTextAlign::CENTER, best_buf);
-    ui::shadow_print(it, hcx, stats_y + (stats_h * 72) / 100, ctx.font_small, ctx.col_cyan, UiTextAlign::CENTER, lv_buf);
-    ui::shadow_print(it, hcx, stats_y + (stats_h * 86) / 100, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, ln_buf);
+    {
+      const int sm_h = std::max(12, kAutoFonts.small);
+      const int dt_h = std::max(16, kAutoFonts.date);
+      const VStackItem items[6] = {
+          {sm_h, 0, -1},
+          {dt_h, dp_px(2), 1},
+          {sm_h, dp_px(6), 2},
+          {sm_h, dp_px(2), 1},
+          {sm_h, dp_px(6), 2},
+          {sm_h, dp_px(2), 1},
+      };
+      const VStackLayout sv = solve_vstack(stats_y + dp_px(6), stats_y + stats_h - dp_px(6), items, 6, true);
+      ui::shadow_print(it, hcx, sv.cy[0], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SCORE");
+      ui::shadow_print(it, hcx, sv.cy[1], ctx.font_date, ctx.col_white, UiTextAlign::CENTER, score_buf);
+      ui::shadow_print(it, hcx, sv.cy[2], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "BEST");
+      ui::shadow_print(it, hcx, sv.cy[3], ctx.font_small, ctx.col_gold, UiTextAlign::CENTER, best_buf);
+      ui::shadow_print(it, hcx, sv.cy[4], ctx.font_small, ctx.col_cyan, UiTextAlign::CENTER, lv_buf);
+      ui::shadow_print(it, hcx, sv.cy[5], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, ln_buf);
+    }
 
     // Bottom 4 tactile >= 7.0 mm frosted-glass controls
     const int bh = std::max(dp_px(48), min_hit);
@@ -573,13 +586,25 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     render_card_box(it, rx, stats_y, rw, stats_h, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
                     GlassVariant::Clear, ctx.col_white);
     const int rcx = rx + rw / 2;
-    ui::shadow_print(it, rcx, stats_y + (stats_h * 14) / 100, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SCORE");
-    ui::shadow_print(it, rcx, stats_y + (stats_h * 32) / 100, ctx.font_date, ctx.col_white, UiTextAlign::CENTER, score_buf);
-    ui::shadow_print(it, rcx, stats_y + (stats_h * 52) / 100, ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "BEST");
-    ui::shadow_print(it, rcx, stats_y + (stats_h * 66) / 100, ctx.font_small, ctx.col_gold, UiTextAlign::CENTER, best_buf);
     char lv_ln[36];
     std::snprintf(lv_ln, sizeof(lv_ln), "LV %d • %d LN", st.level, st.lines);
-    ui::shadow_print(it, rcx, stats_y + (stats_h * 84) / 100, ctx.font_small, ctx.col_cyan, UiTextAlign::CENTER, lv_ln);
+    {
+      const int sm_h = std::max(12, kAutoFonts.small);
+      const int dt_h = std::max(16, kAutoFonts.date);
+      const VStackItem items[5] = {
+          {sm_h, 0, -1},
+          {dt_h, dp_px(2), 1},
+          {sm_h, dp_px(5), 2},
+          {sm_h, dp_px(2), 1},
+          {sm_h, dp_px(5), 2},
+      };
+      const VStackLayout sv = solve_vstack(stats_y + dp_px(5), stats_y + stats_h - dp_px(5), items, 5, true);
+      ui::shadow_print(it, rcx, sv.cy[0], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SCORE");
+      ui::shadow_print(it, rcx, sv.cy[1], ctx.font_date, ctx.col_white, UiTextAlign::CENTER, score_buf);
+      ui::shadow_print(it, rcx, sv.cy[2], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "BEST");
+      ui::shadow_print(it, rcx, sv.cy[3], ctx.font_small, ctx.col_gold, UiTextAlign::CENTER, best_buf);
+      ui::shadow_print(it, rcx, sv.cy[4], ctx.font_small, ctx.col_cyan, UiTextAlign::CENTER, lv_ln);
+    }
 
     const int ctrl_y = stats_y + stats_h + gap;
     const int bh = std::max(dp_px(48), (well_y + well_h - ctrl_y - gap) / 2);

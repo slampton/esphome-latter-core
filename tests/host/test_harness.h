@@ -226,16 +226,25 @@ struct HostSurfaceFixture {
     ctx.now.minute = 35;
     ctx.now.second = 20;
     ctx.now.timestamp = 1795271720LL;
-    ctx.font_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.time);
-    ctx.font_chrono_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.chrono);
+    // Exact subset glyph allowlists mirrored from modules/gui.yaml (enforced by ui_checks.py).
+    static constexpr const char *kHostSubsetFontTime = "0123456789:.- \xC2\xB0%\xE2\x80\x94";
+    static constexpr const char *kHostSubsetFontChronoTime = "0123456789:.- sAMP\xC2\xB0%\xE2\x80\x94";
+    static constexpr const char *kHostSubsetFontGamesTitle = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:.-\xE2\x80\xA2!";
+    static constexpr const char *kHostSubsetFontAmbientTime = "0123456789:-\xE2\x80\x94";
+    static constexpr const char *kHostSubsetFontAmbientDate =
+        " ,0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\xE2\x80\x94";
+    static constexpr const char *kHostSubsetFontHomeWeather =
+        " !&-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\xC2\xB0\xE2\x80\xA2\xE2\x80\x94\xE2\x80\xA6";
+    ctx.font_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.time, kHostSubsetFontTime);
+    ctx.font_chrono_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.chrono, kHostSubsetFontChronoTime);
     ctx.font_date = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.date);
     ctx.font_btn_bold = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.btn_bold);
     ctx.font_small = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.small);
     ctx.font_micro = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.micro);
-    ctx.font_games_title = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.games);
-    ctx.font_ambient_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.ambient_time);
-    ctx.font_ambient_date = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.ambient_date);
-    ctx.font_home_weather = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.home_weather);
+    ctx.font_games_title = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.games, kHostSubsetFontGamesTitle);
+    ctx.font_ambient_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.ambient_time, kHostSubsetFontAmbientTime);
+    ctx.font_ambient_date = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.ambient_date, kHostSubsetFontAmbientDate);
+    ctx.font_home_weather = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.home_weather, kHostSubsetFontHomeWeather);
   }
 
   ~HostSurfaceFixture() {
