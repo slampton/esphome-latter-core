@@ -397,6 +397,9 @@ bool publish_display_state_if_changed(bool time_valid, int hour) {
       prefs, weather_state().sun_state, time_valid, time_valid ? hour : 12,
       area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
   const int pwr = std::clamp<int>(rs.nav.display_power_state, 0, 2);
+  if (pwr == 2 && rs.nav.last_pub_display_power_state == 2) {
+    return false;
+  }
   const int bri_pct = std::clamp<int>(bri_tgt.pct, 1, 100);
   if (pwr == rs.nav.last_pub_display_power_state &&
       bri_pct == rs.nav.last_pub_display_bri_pct) {
@@ -418,6 +421,10 @@ DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms) {
   ab.camera_entity.clear();
   ab.loaded_camera_url.clear();
   rs.cameras.doorbell_live_popup_active = false;
+  if (!is_camera_view_active(rs) &&
+      (cam_call_active() || cam_listen_active() || cam_intercom_ptt_active())) {
+    intercom_session().stop_call_with_hw(now_ms);
+  }
   if (!is_camera_view_active(rs) &&
       !is_screensaver_camera_active(rs, persisted_prefs(), area_ctx_state(), now_ms)) {
     video_client().stop();

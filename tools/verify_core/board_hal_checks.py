@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import importlib.util
 import json
 import re
+import sys
+import tempfile
 import threading
+import types
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from .common import (
     LOSSY_UI_RE,
@@ -342,6 +347,13 @@ def _check_single_board_target(bf: Path, sound_refs: list[str], beacon_init_py: 
     _check_board_wifi_and_audio(bf.name, uncommented, sound_refs, failures)
     _check_board_light_sleep(bf.name, uncommented, beacon_init_py, failures)
     _check_board_p4_and_dsi(bf.name, uncommented, flags, failures)
+    if flags.get("LATTER_HAS_BATTERY") == "1":
+        subs = extract_substitutions(collect_yaml_include_chain(bf))
+        if subs.get("api_reboot_timeout") != "0s":
+            failures.append(
+                f'[BATTERY API] {bf.name} with capabilities.battery: true must set '
+                f'substitutions.api_reboot_timeout: "0s" (got {subs.get("api_reboot_timeout")!r})'
+            )
 
 
 def _check_board_wifi_and_audio(
@@ -606,6 +618,7 @@ def verify_board_hal_and_security(failures: list[str]) -> None:
         _check_single_board_target(bf, sound_refs, beacon_init_py, failures)
 
     _verify_core_cpp_and_prof_gates(failures)
+    _verify_latter_core_to_code(board_files, failures)
     _verify_hal_module_isolation(failures)
     verify_strapping_pins(failures)
     verify_component_deps(failures)
@@ -654,3 +667,345 @@ def _verify_duplex_rpc_and_lossy_ui(failures: list[str]) -> None:
                 uncommented = strip_cpp_comments_cached(path) if suffix != ".yaml" else strip_yaml_comments_cached(path)
                 if LOSSY_UI_RE.search(uncommented):
                     failures.append(f"[UI INVARIANT] {rel} uses forbidden it.image/draw_pixels_at or lossy mask")
+
+
+_UNSET = object()
+
+
+def _parse_yaml_scalar(raw: str) -> Any:
+    val = raw.strip()
+    if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+        return val[1:-1]
+    low = val.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+", val):
+        return int(val, 16)
+    if re.fullmatch(r"-?\d+", val):
+        return int(val, 10)
+    if re.fullmatch(r"-?\d+\.\d+", val):
+        return float(val)
+    return val
+
+
+def _parse_latter_core_dict(yaml_text: str) -> dict[str, Any]:
+    """Parse the 2-level typed `latter_core:` block from a board YAML file."""
+    cfg: dict[str, Any] = {}
+    in_core = False
+    section: str | None = None
+    for raw_line in strip_yaml_comments(yaml_text).splitlines():
+        if not raw_line.strip():
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        stripped = raw_line.strip()
+        if indent == 0:
+            in_core = stripped == "latter_core:"
+            section = None
+            continue
+        if not in_core:
+            continue
+        if indent == 2:
+            if stripped.endswith(":") and ":" not in stripped[:-1]:
+                section = stripped[:-1].strip()
+                cfg.setdefault(section, {})
+            elif ":" in stripped:
+                section = None
+                k, v = stripped.split(":", 1)
+                cfg[k.strip()] = _parse_yaml_scalar(v)
+        elif indent >= 4 and section is not None and ":" in stripped:
+            k, v = stripped.split(":", 1)
+            cfg[section][k.strip()] = _parse_yaml_scalar(v)
+    return cfg
+
+
+def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleType], dict[str, Any]]:
+    """Build lightweight in-process mock `esphome.*` modules for `latter_core` schema + `to_code`."""
+    state: dict[str, Any] = {
+        "defines": {},
+        "http_client_calls": 0,
+        "socket_calls": [],
+        "ledc_calls": 0,
+    }
+
+    class _Invalid(Exception):
+        def __init__(self, message: str, path: Any = None) -> None:
+            super().__init__(message)
+            self.path = path
+
+    class _Key:
+        def __init__(self, key: str, default: Any = _UNSET, required: bool = False) -> None:
+            self.key = key
+            self.default = default
+            self.required = required
+
+    class _Schema:
+        def __init__(self, schema: dict[Any, Any]) -> None:
+            self._schema = dict(schema)
+
+        def extend(self, other: Any) -> _Schema:
+            merged = dict(self._schema)
+            merged.update(other._schema if isinstance(other, _Schema) else dict(other))
+            return _Schema(merged)
+
+        def __call__(self, value: Any) -> dict[str, Any]:
+            if not isinstance(value, dict):
+                raise _Invalid(f"expected dict, got {type(value).__name__}")
+            out: dict[str, Any] = {}
+            by_name = {k.key if isinstance(k, _Key) else str(k): (k, v) for k, v in self._schema.items()}
+            for raw_k in value:
+                if raw_k not in by_name:
+                    raise _Invalid(f"unknown key: {raw_k}")
+            for name, (k_spec, validator) in by_name.items():
+                if name in value:
+                    out[name] = validator(value[name])
+                elif isinstance(k_spec, _Key) and k_spec.required:
+                    raise _Invalid(f"missing required key: {name}")
+                elif isinstance(k_spec, _Key) and k_spec.default is not _UNSET:
+                    default_val = k_spec.default() if callable(k_spec.default) else (
+                        dict(k_spec.default) if isinstance(k_spec.default, dict) else k_spec.default
+                    )
+                    out[name] = validator(default_val)
+            return out
+
+    def _boolean(v: Any) -> bool:
+        if isinstance(v, bool):
+            return v
+        raise _Invalid(f"expected bool, got {v!r}")
+
+    def _int_range(min: int | None = None, max: int | None = None) -> Any:
+        def _v(val: Any) -> int:
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise _Invalid(f"expected int, got {val!r}")
+            if (min is not None and val < min) or (max is not None and val > max):
+                raise _Invalid(f"int {val} out of range [{min}, {max}]")
+            return val
+
+        return _v
+
+    def _float_range(min: float | None = None, max: float | None = None) -> Any:
+        def _v(val: Any) -> float:
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise _Invalid(f"expected float, got {val!r}")
+            fval = float(val)
+            if (min is not None and fval < min) or (max is not None and fval > max):
+                raise _Invalid(f"float {fval} out of range [{min}, {max}]")
+            return fval
+
+        return _v
+
+    def _one_of(*choices: Any, lower: bool = False, int: bool = False) -> Any:
+        def _v(val: Any) -> Any:
+            if int:
+                val = int_type(val)
+            elif lower and isinstance(val, str):
+                val = val.lower()
+            if val not in choices:
+                raise _Invalid(f"expected one of {choices}, got {val!r}")
+            return val
+
+        int_type = builtins_int = __builtins__["int"] if isinstance(__builtins__, dict) else __builtins__.int
+        _ = builtins_int
+        return _v
+
+    def _all(*validators: Any) -> Any:
+        def _v(val: Any) -> Any:
+            cur = val
+            for fn in validators:
+                cur = fn(cur)
+            return cur
+
+        return _v
+
+    cv_mod = types.ModuleType("esphome.config_validation")
+    cv_mod.Invalid = _Invalid  # type: ignore[attr-defined]
+    cv_mod.Schema = _Schema  # type: ignore[attr-defined]
+    cv_mod.Required = lambda k: _Key(k, required=True)  # type: ignore[attr-defined]
+    cv_mod.Optional = lambda k, default=_UNSET: _Key(k, default=default)  # type: ignore[attr-defined]
+    cv_mod.GenerateID = lambda: _Key("id", default="latter_core_probe")  # type: ignore[attr-defined]
+    cv_mod.declare_id = lambda _cls: lambda v: str(v)  # type: ignore[attr-defined]
+    cv_mod.string_strict = lambda v: v if isinstance(v, str) else (_ for _ in ()).throw(_Invalid("expected str"))  # type: ignore[attr-defined]
+    cv_mod.boolean = _boolean  # type: ignore[attr-defined]
+    cv_mod.int_range = _int_range  # type: ignore[attr-defined]
+    cv_mod.float_range = _float_range  # type: ignore[attr-defined]
+    cv_mod.one_of = _one_of  # type: ignore[attr-defined]
+    cv_mod.All = _all  # type: ignore[attr-defined]
+    cv_mod.COMPONENT_SCHEMA = _Schema({})  # type: ignore[attr-defined]
+    cv_mod.only_on_esp32 = lambda v: v  # type: ignore[attr-defined]
+    cv_mod.only_with_framework = lambda _fw: lambda v: v  # type: ignore[attr-defined]
+
+    class _Ns:
+        def namespace(self, _name: str) -> _Ns:
+            return self
+
+        def class_(self, name: str, *_bases: Any) -> str:
+            return name
+
+    async def _register_component(_var: Any, _cfg: Any) -> None:
+        return None
+
+    cg_mod = types.ModuleType("esphome.codegen")
+    cg_mod.global_ns = _Ns()  # type: ignore[attr-defined]
+    cg_mod.Component = object  # type: ignore[attr-defined]
+    cg_mod.RawStatement = lambda s: s  # type: ignore[attr-defined]
+    cg_mod.add_define = lambda name, value=True: state["defines"].__setitem__(name, value)  # type: ignore[attr-defined]
+    cg_mod.add_global = lambda _stmt: None  # type: ignore[attr-defined]
+    cg_mod.add_build_flag = lambda _flag: None  # type: ignore[attr-defined]
+    cg_mod.new_Pvariable = lambda id_: id_  # type: ignore[attr-defined]
+    cg_mod.register_component = _register_component  # type: ignore[attr-defined]
+
+    const_mod = types.ModuleType("esphome.const")
+    const_mod.CONF_HEIGHT = "height"  # type: ignore[attr-defined]
+    const_mod.CONF_ID = "id"  # type: ignore[attr-defined]
+    const_mod.CONF_PIN = "pin"  # type: ignore[attr-defined]
+    const_mod.CONF_WIDTH = "width"  # type: ignore[attr-defined]
+    const_mod.Framework = types.SimpleNamespace(ESP_IDF="esp-idf")  # type: ignore[attr-defined]
+
+    core_obj = types.SimpleNamespace(
+        is_esp32=True,
+        config={"wifi": {}, "sendspin": {}, "logger": {"level": "INFO"}},
+        relative_src_path=lambda rel: str(src_root / rel) if rel else str(src_root),
+        add_job=lambda _fn: None,
+    )
+    core_mod = types.ModuleType("esphome.core")
+    core_mod.CORE = core_obj  # type: ignore[attr-defined]
+    core_mod.CoroPriority = types.SimpleNamespace(WORKAROUNDS=-999)  # type: ignore[attr-defined]
+    core_mod.coroutine_with_priority = lambda _prio: lambda fn: fn  # type: ignore[attr-defined]
+
+    fv_mod = types.ModuleType("esphome.final_validate")
+    fv_mod.full_config = types.SimpleNamespace(get=lambda default=None: core_obj.config)  # type: ignore[attr-defined]
+
+    esp32_mod = types.ModuleType("esphome.components.esp32")
+    esp32_mod.add_idf_sdkconfig_option = lambda _k, _v: None  # type: ignore[attr-defined]
+    esp32_mod.RawSdkconfigValue = lambda s: s  # type: ignore[attr-defined]
+    esp32_mod.include_builtin_idf_component = lambda name: (  # type: ignore[attr-defined]
+        state.__setitem__("ledc_calls", state["ledc_calls"] + (1 if name == "esp_driver_ledc" else 0))
+    )
+    esp32_mod.request_http_client = lambda: state.__setitem__("http_client_calls", state["http_client_calls"] + 1)  # type: ignore[attr-defined]
+    esp32_mod.add_src_cmake = lambda _s: None  # type: ignore[attr-defined]
+
+    socket_mod = types.ModuleType("esphome.components.socket")
+    socket_mod.consume_sockets = lambda n, name: lambda cfg: (state["socket_calls"].append((n, name)), cfg)[1]  # type: ignore[attr-defined]
+
+    wifi_mod = types.ModuleType("esphome.components.wifi")
+    wifi_mod.enable_runtime_power_save_control = lambda: None  # type: ignore[attr-defined]
+    wifi_mod.request_wifi_power_save_listener = lambda: None  # type: ignore[attr-defined]
+    wifi_mod.enable_runtime_roaming_suppression = lambda: None  # type: ignore[attr-defined]
+
+    comps_pkg = types.ModuleType("esphome.components")
+    comps_pkg.esp32 = esp32_mod  # type: ignore[attr-defined]
+    comps_pkg.socket = socket_mod  # type: ignore[attr-defined]
+    comps_pkg.wifi = wifi_mod  # type: ignore[attr-defined]
+
+    root_pkg = types.ModuleType("esphome")
+    root_pkg.codegen = cg_mod  # type: ignore[attr-defined]
+    root_pkg.config_validation = cv_mod  # type: ignore[attr-defined]
+    root_pkg.const = const_mod  # type: ignore[attr-defined]
+    root_pkg.core = core_mod  # type: ignore[attr-defined]
+    root_pkg.final_validate = fv_mod  # type: ignore[attr-defined]
+    root_pkg.components = comps_pkg  # type: ignore[attr-defined]
+
+    mods = {
+        "esphome": root_pkg,
+        "esphome.codegen": cg_mod,
+        "esphome.config_validation": cv_mod,
+        "esphome.const": const_mod,
+        "esphome.core": core_mod,
+        "esphome.final_validate": fv_mod,
+        "esphome.components": comps_pkg,
+        "esphome.components.esp32": esp32_mod,
+        "esphome.components.socket": socket_mod,
+        "esphome.components.wifi": wifi_mod,
+    }
+    return mods, state
+
+
+def _run_to_code_edge_cases(
+    mod: types.ModuleType,
+    state: dict[str, Any],
+    invalid_exc: type[Exception],
+    base_cfg: dict[str, Any],
+    failures: list[str],
+) -> None:
+    def _reset() -> None:
+        state["defines"].clear()
+        state["http_client_calls"] = 0
+        state["socket_calls"].clear()
+
+    # 1. video_stream: False skips request_http_client and socket reservation
+    cfg_no_vid = {**base_cfg, "capabilities": {**base_cfg.get("capabilities", {}), "video_stream": False}}
+    _reset()
+    validated = mod.CONFIG_SCHEMA(cfg_no_vid)
+    asyncio.run(mod.to_code(validated))
+    if state["http_client_calls"] != 0 or state["socket_calls"] or state["defines"].get("LATTER_HAS_VIDEO_STREAM") != 0:
+        failures.append("[CODEGEN] video_stream: False must skip request_http_client/socket and define LATTER_HAS_VIDEO_STREAM=0")
+
+    # 2. video_max_dim: 1280 emits LATTER_VIDEO_MAX_VIEWPORT_DIM=1280
+    cfg_1280 = {**base_cfg, "capabilities": {**base_cfg.get("capabilities", {}), "video_max_dim": 1280}}
+    _reset()
+    validated = mod.CONFIG_SCHEMA(cfg_1280)
+    asyncio.run(mod.to_code(validated))
+    if state["defines"].get("LATTER_VIDEO_MAX_VIEWPORT_DIM") != 1280:
+        failures.append("[CODEGEN] capabilities.video_max_dim: 1280 failed to emit LATTER_VIDEO_MAX_VIEWPORT_DIM=1280")
+
+    # 3. Invalid schema cases must raise cv.Invalid
+    bad_cases = (
+        ("non-multiple-of-16 video_max_dim", {**base_cfg, "capabilities": {**base_cfg.get("capabilities", {}), "video_max_dim": 770}}),
+        ("P4 non-LP pwr_key_deep_sleep_wake", {**base_cfg, "chip": "esp32p4", "power": {"pwr_key_pin": 49, "pwr_key_deep_sleep_wake": True}}),
+        ("S3 non-RTC pwr_key_deep_sleep_wake", {**base_cfg, "chip": "esp32s3", "power": {"pwr_key_pin": 22, "pwr_key_deep_sleep_wake": True}}),
+        ("missing pwr_key_pin with deep_sleep_wake", {**base_cfg, "chip": "esp32s3", "power": {"pwr_key_deep_sleep_wake": True}}),
+    )
+    for label, bad_cfg in bad_cases:
+        try:
+            mod.CONFIG_SCHEMA(bad_cfg)
+        except invalid_exc:
+            continue
+        failures.append(f"[CODEGEN] CONFIG_SCHEMA failed to reject invalid case: {label}")
+
+
+def _verify_latter_core_to_code(board_files: list[Path], failures: list[str]) -> None:
+    """Execute components/latter_core/__init__.py CONFIG_SCHEMA + to_code() against every board YAML."""
+    init_path = ROOT / "components" / "latter_core" / "__init__.py"
+    with tempfile.TemporaryDirectory(prefix="latter_codegen_") as tmpdir:
+        mock_mods, state = _build_mock_esphome_modules(Path(tmpdir))
+        saved_mods = {name: sys.modules.get(name) for name in mock_mods}
+        try:
+            sys.modules.update(mock_mods)
+            spec = importlib.util.spec_from_file_location("_latter_core_codegen_check", init_path)
+            if spec is None or spec.loader is None:
+                failures.append("[CODEGEN] Failed to load components/latter_core/__init__.py")
+                return
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            invalid_exc = mock_mods["esphome.config_validation"].Invalid
+
+            sample_cfg: dict[str, Any] | None = None
+            for bf in board_files:
+                raw_cfg = _parse_latter_core_dict(bf.read_text(encoding="utf-8"))
+                if sample_cfg is None:
+                    sample_cfg = raw_cfg
+                state["defines"].clear()
+                state["http_client_calls"] = 0
+                state["socket_calls"].clear()
+                try:
+                    validated = mod.CONFIG_SCHEMA(raw_cfg)
+                    asyncio.run(mod.to_code(validated))
+                except (invalid_exc, KeyError, TypeError, ValueError, AttributeError, RuntimeError) as exc:
+                    failures.append(f"[CODEGEN] {bf.name} failed CONFIG_SCHEMA/to_code: {type(exc).__name__}: {exc}")
+                    continue
+                if state["http_client_calls"] != 1:
+                    failures.append(
+                        f"[CODEGEN] {bf.name} to_code() expected 1 esp32.request_http_client() call "
+                        f"(got {state['http_client_calls']})"
+                    )
+                if state["defines"].get("LATTER_HAS_VIDEO_STREAM") != 1:
+                    failures.append(f"[CODEGEN] {bf.name} did not emit LATTER_HAS_VIDEO_STREAM=1")
+            if sample_cfg is not None:
+                _run_to_code_edge_cases(mod, state, invalid_exc, sample_cfg, failures)
+        finally:
+            for name, prev in saved_mods.items():
+                if prev is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = prev

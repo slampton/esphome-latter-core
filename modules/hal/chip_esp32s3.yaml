@@ -105,3 +105,19 @@ power_management:
     min_frequency: 80MHz
     enable_light_sleep: true
     profiling: ${pm_profiling}
+
+sensor:
+  - platform: wifi_signal
+    name: "Wi-Fi Signal"
+    id: latter_wifi_signal
+    entity_category: diagnostic
+    update_interval: 60s
+    filters:
+      - delta: 2.0
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+      id: latter_ip_address
+      entity_category: diagnostic

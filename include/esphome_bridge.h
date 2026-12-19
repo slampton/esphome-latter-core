@@ -202,7 +202,7 @@ inline void handle_ota_progress(DispT *disp, float raw_pct, uint32_t now_m,
                                 DeviceRuntimeState &rt = runtime_state()) {
   static uint32_t last_ota_draw_ms = 0;
   const int pct = static_cast<int>(raw_pct);
-#if defined(LATTER_DSI_IRAM_SAFE)
+#if defined(LATTER_DSI_IRAM_SAFE) && LATTER_DSI_IRAM_SAFE
   constexpr int min_step_pct = 10;
   constexpr uint32_t min_step_ms = 800U;
 #else

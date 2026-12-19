@@ -544,7 +544,6 @@ def _render_touch_block(facts: dict[str, Any]) -> list[str]:
     t_spec = facts.get("touch")
     if not isinstance(t_spec, dict) or not t_spec.get("protocol"):
         return ["# BRINGUP-STEP touchscreen: id touch_screen, platform: latter_core."]
-    t_ms = int(t_spec.get("active_poll_ms", 10))
     lines = [
         "touchscreen:",
         "  - platform: latter_core",
@@ -555,6 +554,7 @@ def _render_touch_block(facts: dict[str, Any]) -> list[str]:
         f"    address: {t_spec['address']}",
     ]
     if t_spec.get("delivery") == "irq" and t_spec.get("int_gpio") is not None:
+        t_ms = int(t_spec.get("active_poll_ms", 10))
         lines += [
             "    interrupt_pin:",
             f"      number: GPIO{t_spec['int_gpio']}",
@@ -567,6 +567,7 @@ def _render_touch_block(facts: dict[str, Any]) -> list[str]:
             "    update_interval: never",
         ]
     else:
+        t_ms = int(t_spec.get("active_poll_ms", 12))
         lines += [
             f"    active_poll_interval: {t_ms}ms",
             f"    update_interval: {t_ms}ms",
@@ -597,7 +598,8 @@ def render_board(facts: dict[str, Any]) -> str:
     stationary = _flag_bool(flags, "LATTER_IS_STATIONARY")
     w_px = int(flags.get("LATTER_SCREEN_W", 466))
     h_px = int(flags.get("LATTER_SCREEN_H", 466))
-    art_sq = f"{max(w_px, h_px)}x{max(w_px, h_px)}"
+    art_half = max(120, max(w_px, h_px) // 2)
+    art_sq = f"{art_half}x{art_half}"
     body = [
         "",
         "substitutions:",
@@ -610,6 +612,7 @@ def render_board(facts: dict[str, Any]) -> str:
         f'  sendspin_buffer_size: "{"1048576" if is_p4(facts) else "262144"}"',
         # Safe PSRAM default; opt into "true" only after bench-verifying headroom.
         '  mww_internal_ram: "false"',
+        f'  mww_task_stack_in_psram: "{"false" if is_p4(facts) else "true"}"',
         '  announcement_buffer_size: "131072"',
         '  audio_out_rate: "48000"',
         '  audio_out_channels: "1"',

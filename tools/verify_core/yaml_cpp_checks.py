@@ -149,6 +149,7 @@ struct AnyCall {
   template <typename... Args> AnyCall &set_command(Args &&...) { return *this; }
   template <typename... Args> AnyCall &set_transition_length(Args &&...) { return *this; }
   template <typename... Args> AnyCall &set_media_url(Args &&...) { return *this; }
+  template <typename... Args> AnyCall &set_announcement(Args &&...) { return *this; }
   void perform() {}
 };
 

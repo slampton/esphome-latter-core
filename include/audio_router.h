@@ -194,6 +194,17 @@ inline float voice_output_volume(float media_volume) noexcept {
   return std::clamp(media_dac_volume(media_volume), kVoiceFloorDacVolume, kMediaVolumeMax);
 }
 
+// True only when switching from music to a chime/alarm or voice announcement requires a > ~2 dB
+// upward ES8311 DAC boost jump (avoids unnecessary 300 ms pre-mute when music is already loud).
+inline bool needs_pre_boost_dma_drain_mute(float media_vol_0_to_1,
+                                           float alert_vol_pct,
+                                           bool is_chime_or_alarm) noexcept {
+  const float cur_dac = media_dac_volume(media_vol_0_to_1);
+  const float target_dac =
+      is_chime_or_alarm ? alarm_output_volume(alert_vol_pct) : voice_output_volume(media_vol_0_to_1);
+  return (target_dac - cur_dac) > 0.015f;
+}
+
 struct AudioOutputVolumeInputs {
   float media_volume{0.60f};
   float alert_volume_pct{80.0f};
@@ -325,6 +336,7 @@ struct AudioArbitratorActions {
   bool unmute_mic{false};
   bool run_media_idle_finish{false};
   bool log_announce_stall{false};
+  bool clear_expired_dma_mute{false};
 };
 
 class AudioPathArbitrator {
@@ -364,12 +376,19 @@ class AudioPathArbitrator {
   void arm_announce_stall_check(uint32_t now_ms) noexcept;
   void cancel_announce_stall_check() noexcept;
 
-  void set_dma_drain_mute(bool v) noexcept { dma_drain_mute_ = v; }
-  bool dma_drain_mute_active() const noexcept { return dma_drain_mute_; }
+  void arm_dma_drain_mute(uint32_t now_ms, uint32_t duration_ms = 400U) noexcept {
+    dma_drain_mute_until_ms_ = non_zero_ms_(now_ms + duration_ms);
+  }
+  void clear_dma_drain_mute() noexcept { dma_drain_mute_until_ms_ = 0U; }
+  bool dma_drain_mute_active(uint32_t now_ms) const noexcept {
+    return dma_drain_mute_until_ms_ != 0U &&
+           static_cast<int32_t>(dma_drain_mute_until_ms_ - now_ms) > 0;
+  }
 
   bool has_pending_work() const noexcept {
     return echo_stage_ != EchoGateStage::Inactive || idle_debounce_start_ms_ != 0U ||
-           pause_settle_start_ms_ != 0U || stall_check_start_ms_ != 0U;
+           pause_settle_start_ms_ != 0U || stall_check_start_ms_ != 0U ||
+           dma_drain_mute_until_ms_ != 0U;
   }
 
   bool needs_fast_loop() const noexcept {
@@ -396,7 +415,7 @@ class AudioPathArbitrator {
   uint32_t pause_settle_start_ms_{0U};
   uint32_t explicit_pause_ms_{0U};
   uint32_t stall_check_start_ms_{0U};
-  bool dma_drain_mute_{false};
+  uint32_t dma_drain_mute_until_ms_{0U};
 };
 
 AudioPathArbitrator &audio_arbitrator() noexcept;
@@ -564,6 +583,7 @@ class Audio1sSupervisorController {
  private:
   bool ww_model_initialized_{false};
   bool prev_phys_audio_running_{false};
+  bool prev_game_active_{false};
   uint32_t va_stuck_since_ms_{0U};
 };
 

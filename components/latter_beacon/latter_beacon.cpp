@@ -476,6 +476,18 @@ void LatterBeacon::loop() {
   }
 
   if (!this->configured_) {
+    if (this->adv_enabled_) {
+      if (this->transport_can_send_()) {
+        if (!this->send_adv_enable_(false, now)) {
+          this->stop_(nullptr);
+          this->fail_("LE_Set_Adv_Enable(0) reconfig send", -1);
+        }
+      } else if (static_cast<uint32_t>(now - this->step_wait_ms_) > STEP_TIMEOUT_MS) {
+        this->stop_(nullptr);
+        this->fail_("HCI reconfig pause TX stall", 0);
+      }
+      return;
+    }
     if (!this->transport_can_send_()) {
       if (static_cast<uint32_t>(now - this->step_wait_ms_) > STEP_TIMEOUT_MS) {
         const uint8_t stalled_step = this->step_;

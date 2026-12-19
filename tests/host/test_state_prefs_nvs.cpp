@@ -1901,6 +1901,50 @@ void test_settings_audit_prefs_policies_and_ui() {
   reset_runtime_state(true);
 }
 
+void test_wave3_nvs_coalescing_and_zero_padding() {
+  using namespace latter_core;
+  reset_runtime_state(true);
+
+  // 1. A12: Rapid custom-color & local pref key edits coalesce via schedule_persisted_prefs_save
+  uint32_t eff = 0U;
+  LATTER_CHECK(!device_prefs_state().nvs_save_pending);
+  LATTER_CHECK(record_local_custom_color_save(0x112233UL, 1000U, eff));
+  LATTER_CHECK(device_prefs_state().nvs_save_pending);
+  LATTER_CHECK(device_prefs_state().nvs_dirty_since_ms == 1000U);
+  LATTER_CHECK((eff & kPrefEffectThemePreset) != 0U);
+
+  // Unchanged custom color save is a no-op (returns false, no effects)
+  LATTER_CHECK(!record_local_custom_color_save(0x112233UL, 1050U, eff));
+  LATTER_CHECK(eff == kPrefEffectNone);
+
+  // 10 rapid local pref edits stay coalesced under the same pending dirty timestamp
+  for (uint32_t i = 0; i < 10U; ++i) {
+    LATTER_CHECK(record_local_custom_color_save(0x200000UL + i, 1100U + i * 20U, eff));
+    sync_local_pref_key_edit(PrefKey::ALARMS_SUMMARY);
+    LATTER_CHECK(device_prefs_state().nvs_save_pending);
+  }
+  LATTER_CHECK(!tick_persisted_prefs_flush(2000U, 1500U));
+  LATTER_CHECK(device_prefs_state().nvs_save_pending);
+  LATTER_CHECK(tick_persisted_prefs_flush(2600U, 1500U));
+  LATTER_CHECK(!device_prefs_state().nvs_save_pending);
+
+  // 2. A12: Zero-padding determinism across dirty stack memory
+  alignas(PersistedDevicePrefs) unsigned char raw_a[sizeof(PersistedDevicePrefs)];
+  alignas(PersistedDevicePrefs) unsigned char raw_b[sizeof(PersistedDevicePrefs)];
+  std::memset(raw_a, 0xAA, sizeof(raw_a));
+  std::memset(raw_b, 0x55, sizeof(raw_b));
+  auto *pa = reinterpret_cast<PersistedDevicePrefs *>(raw_a);
+  auto *pb = reinterpret_cast<PersistedDevicePrefs *>(raw_b);
+  reset_zeroed_persisted_prefs(*pa);
+  reset_zeroed_persisted_prefs(*pb);
+  LATTER_CHECK(std::memcmp(pa, pb, sizeof(PersistedDevicePrefs)) == 0);
+  LATTER_CHECK(hash_persisted_prefs(*pa) == hash_persisted_prefs(*pb));
+  const PersistedDevicePrefs zeroed_val = make_zeroed_persisted_prefs();
+  LATTER_CHECK(hash_persisted_prefs(zeroed_val) == hash_persisted_prefs(*pa));
+
+  reset_runtime_state(true);
+}
+
 }  // namespace
 
 void run_state_prefs_nvs_tests() {
@@ -1915,6 +1959,7 @@ void run_state_prefs_nvs_tests() {
   test_reconnect_dirty_prefs_and_contract_wiring();
   test_core_store_consolidation();
   test_settings_audit_prefs_policies_and_ui();
+  test_wave3_nvs_coalescing_and_zero_padding();
 }
 
 }  // namespace latter_test

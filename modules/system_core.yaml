@@ -160,6 +160,16 @@ api:
           const bool is_ha = client_info.find("Home Assistant") != std::string::npos;
           latter_core::apply_api_ha_disconnected_state(is_ha, now_ms);
           auto &r = latter_core::runtime_state();
+          if (!latter_core::link_state().ha_connected) {
+            if (latter_core::cam_call_active() || latter_core::cam_listen_active() ||
+                latter_core::cam_intercom_ptt_active()) {
+              latter_core::intercom_session().stop_call_with_hw(now_ms);
+            }
+            if (r.voice.active || r.voice.wake_word_verifying || r.voice.tts_received ||
+                latter_core::is_any_dictation_or_ptt_active()) {
+              id(cancel_voice_assistant).execute();
+            }
+          }
           if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
             latter_ui::schedule_disp_update(&id(disp1));
           }
@@ -218,12 +228,16 @@ api:
         - logger.log:
             level: WARN
             format: "Reset to defaults requested by Latter: erasing saved settings and rebooting"
-        - lambda: 'latter_core::runtime_state().nav.is_restarting = true;'
+        - lambda: |-
+            latter_core::runtime_state().nav.is_restarting = true;
+            latter_core::video_client().stop();
         - script.execute: apply_power_policy
         - script.execute:
             id: panel_prepare_power_down
             update_lifecycle: false
             wait_dcs_sleep: true
+        - lambda: 'latter_core::hal_touch_prepare_for_restart();'
+        - delay: 20ms
         - button.press: internal_factory_reset
 
     - action: latter_set_beacon_uuid
@@ -430,15 +444,6 @@ time:
       then:
         - script.execute: handle_time_sync
 
-sensor:
-  - platform: wifi_signal
-    name: "Wi-Fi Signal"
-    id: latter_wifi_signal
-    entity_category: diagnostic
-    update_interval: 60s
-    filters:
-      - delta: 2.0
-
 button:
   - platform: restart
     name: "Internal Restart"
@@ -459,6 +464,7 @@ button:
     on_press:
       - lambda: |-
           latter_core::runtime_state().nav.is_restarting = true;
+          latter_core::video_client().stop();
           latter_core::flush_persisted_prefs_if_dirty();
           latter_core::save_hibernate_snapshot();
           latter_core::hal_rtc_sync_from_system_clock(id(bus_internal));
@@ -515,12 +521,6 @@ text_sensor:
     icon: "mdi:swap-horizontal"
     entity_category: diagnostic
     update_interval: never
-
-  - platform: wifi_info
-    ip_address:
-      name: "IP Address"
-      id: latter_ip_address
-      entity_category: diagnostic
 
 interval:
   - interval: 60s
@@ -598,7 +598,7 @@ script:
           rs.nav.ota_in_progress = true;
           latter_core::reset_transient_display_ui_state(rs);
           latter_ui::ui::pin_pad_scrub();
-          (void)latter_core::video_client().stop_and_wait(2000U);
+          (void)latter_core::video_client().stop_and_wait();
       - script.execute:
           id: stop_and_release_all_fetchers
           keep_wallpaper: false

@@ -2,6 +2,9 @@
 
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
+#ifdef USE_ESP32
+#include <esp_rom_sys.h>
+#endif
 
 namespace latter_core {
 
@@ -31,7 +34,9 @@ bool rd(esphome::i2c::I2CBus *bus, uint8_t reg, uint8_t *out, size_t n = 1) {
   return bus->write_readv(kAddr, &reg, 1, out, n) == esphome::i2c::ERROR_OK;
 }
 
-bool ctrl9(esphome::i2c::I2CBus *bus, uint8_t cmd, uint32_t timeout_ms = 100) {
+constexpr uint32_t kWomFailBackoffMs = 30000U;
+
+bool ctrl9(esphome::i2c::I2CBus *bus, uint8_t cmd, uint32_t timeout_ms = 15) {
   if (!wr(bus, kCtrl9, cmd)) return false;
   uint8_t s = 0;
   uint32_t t0 = esphome::millis();
@@ -39,7 +44,11 @@ bool ctrl9(esphome::i2c::I2CBus *bus, uint8_t cmd, uint32_t timeout_ms = 100) {
     if (!rd(bus, kStatusInt, &s)) return false;
     if (s & 0x80) break;
     if (esphome::millis() - t0 > timeout_ms) return false;
-    esphome::delay(1);
+#ifdef USE_ESP32
+    esp_rom_delay_us(250);
+#else
+    esphome::delayMicroseconds(250);
+#endif
   }
   if (!wr(bus, kCtrl9, kCmdAck)) return false;
   t0 = esphome::millis();
@@ -47,7 +56,11 @@ bool ctrl9(esphome::i2c::I2CBus *bus, uint8_t cmd, uint32_t timeout_ms = 100) {
     if (!rd(bus, kStatusInt, &s)) return false;
     if (!(s & 0x80)) return true;
     if (esphome::millis() - t0 > timeout_ms) return false;
-    esphome::delay(1);
+#ifdef USE_ESP32
+    esp_rom_delay_us(250);
+#else
+    esphome::delayMicroseconds(250);
+#endif
   }
 }
 
@@ -67,7 +80,8 @@ bool hal_imu_wom_enter(esphome::i2c::I2CBus *bus, uint8_t threshold_mg) {
 #if LATTER_DRV_IMU_QMI8658
   using namespace qmi8658_wom;
   ImuWomState &st = imu_wom();
-  if (bus == nullptr || st.failed) return false;
+  const uint32_t now_ms = esphome::millis();
+  if (bus == nullptr || imu_wom_in_backoff(now_ms)) return false;
 
   if (!st.armed) {
     if (!rd(bus, kCtrl1, st.snap, 7)) return false;
@@ -84,12 +98,13 @@ bool hal_imu_wom_enter(esphome::i2c::I2CBus *bus, uint8_t threshold_mg) {
   uint8_t s1 = 0;
   ok = ok && rd(bus, kStatus1, &s1);
   if (!ok) {
-    st.failed = true;
+    st.retry_after_ms = (esphome::millis() + kWomFailBackoffMs) | 1U;
     st.armed = false;
     restore_by_reset(bus, st.snap);
-    ESP_LOGW("PROF", "[PROF:IMU] wom=fail: CTRL9 handshake failed, staying on polled raise-to-wake");
+    ESP_LOGW("PROF", "[PROF:IMU] wom=fail: CTRL9 handshake failed, backing off 30s on polled raise-to-wake");
     return false;
   }
+  st.retry_after_ms = 0U;
   st.armed = true;
   st.threshold_mg = threshold_mg;
   LATTER_PROF_LOGI("[PROF:IMU] wom=armed thr=%umg", static_cast<unsigned>(threshold_mg));
@@ -118,7 +133,7 @@ void hal_imu_wom_exit(esphome::i2c::I2CBus *bus) {
     wr(bus, kCtrl1, st.snap[0]);
   } else {
     restore_by_reset(bus, st.snap);
-    st.failed = true;
+    st.retry_after_ms = (esphome::millis() + kWomFailBackoffMs) | 1U;
     ESP_LOGW("PROF", "[PROF:IMU] wom=fail: disarm handshake failed, IMU reset and restored");
   }
   uint8_t s1 = 0;

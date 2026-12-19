@@ -33,7 +33,7 @@ inline constexpr uint8_t qmi8658_ctrl7_for_power_mode(ImuPowerMode mode) noexcep
 
 struct ImuWomState {
   bool armed = false;
-  bool failed = false;
+  uint32_t retry_after_ms = 0U;
   bool snap_valid = false;
   uint8_t snap[7] = {0};
   uint32_t qualify_until_ms = 0;
@@ -53,6 +53,11 @@ inline ImuWomState &imu_wom() {
 inline uint8_t imu_wom_threshold_mg(float software_thresh_g) {
   const int mg = static_cast<int>(software_thresh_g * 1000.0f * 0.5f);
   return static_cast<uint8_t>(std::max(32, std::min(255, mg)));
+}
+
+inline bool imu_wom_in_backoff(uint32_t now_ms) noexcept {
+  const uint32_t until = imu_wom().retry_after_ms;
+  return until != 0U && static_cast<int32_t>(until - now_ms) > 0;
 }
 
 inline bool imu_wom_qualifying(uint32_t now_ms) {

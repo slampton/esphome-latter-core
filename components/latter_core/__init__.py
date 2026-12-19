@@ -82,6 +82,7 @@ CONF_RTC = "rtc"
 CONF_STATIONARY = "stationary"
 CONF_WEARABLE = "wearable"
 CONF_VIDEO_STREAM = "video_stream"
+CONF_VIDEO_MAX_DIM = "video_max_dim"
 CONF_HW_JPEG = "hw_jpeg"
 
 # Optional peripheral driver-identity keys
@@ -173,6 +174,15 @@ _AUDIO_SCHEMA = cv.Schema(
     }
 )
 
+def _validate_video_max_dim(value: Any) -> int:
+    dim = int(cv.int_range(min=256, max=1280)(value))
+    if dim % 16 != 0:
+        raise cv.Invalid(
+            f"capabilities.video_max_dim must be a multiple of 16 (got {dim})"
+        )
+    return dim
+
+
 _CAPABILITIES_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_IMU, default=False): cv.boolean,
@@ -180,7 +190,8 @@ _CAPABILITIES_SCHEMA = cv.Schema(
         cv.Optional(CONF_RTC, default=False): cv.boolean,
         cv.Optional(CONF_STATIONARY, default=False): cv.boolean,
         cv.Optional(CONF_WEARABLE, default=False): cv.boolean,
-        cv.Optional(CONF_VIDEO_STREAM): cv.boolean,
+        cv.Optional(CONF_VIDEO_STREAM, default=True): cv.boolean,
+        cv.Optional(CONF_VIDEO_MAX_DIM): _validate_video_max_dim,
         cv.Optional(CONF_HW_JPEG): cv.boolean,
     }
 )
@@ -347,6 +358,22 @@ def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
             raise cv.Invalid(
                 "power.battery_mah (100..20000) is required when capabilities.battery is true",
                 path=[CONF_POWER, CONF_BATTERY_MAH],
+            )
+
+    if power.get(CONF_PWR_KEY_DEEP_SLEEP_WAKE, False):
+        if CONF_PWR_KEY_PIN not in power:
+            raise cv.Invalid(
+                "power.pwr_key_pin is required when power.pwr_key_deep_sleep_wake is true",
+                path=[CONF_POWER, CONF_PWR_KEY_PIN],
+            )
+        wake_pin = int(power[CONF_PWR_KEY_PIN])
+        chip = str(config.get(CONF_CHIP, "")).lower()
+        max_wake_pin = 15 if chip == "esp32p4" else 21
+        if not (0 <= wake_pin <= max_wake_pin):
+            raise cv.Invalid(
+                f"power.pwr_key_pin={wake_pin} is not deep-sleep wake-capable on "
+                f"{chip or 'esp32s3'} (valid LP/RTC GPIO range: 0..{max_wake_pin})",
+                path=[CONF_POWER, CONF_PWR_KEY_PIN],
             )
 
     if (
@@ -599,6 +626,8 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
     _add_bool_define("LATTER_IS_WEARABLE", bool(caps[CONF_WEARABLE]))
     if CONF_VIDEO_STREAM in caps:
         _add_bool_define("LATTER_HAS_VIDEO_STREAM", bool(caps[CONF_VIDEO_STREAM]))
+    if CONF_VIDEO_MAX_DIM in caps:
+        cg.add_define("LATTER_VIDEO_MAX_VIEWPORT_DIM", int(caps[CONF_VIDEO_MAX_DIM]))
     if CONF_HW_JPEG in caps:
         _add_bool_define("LATTER_HAS_HW_JPEG", bool(caps[CONF_HW_JPEG]))
 
@@ -685,7 +714,7 @@ async def to_code(config: dict[str, Any]) -> None:
 
         # video_client_esp.cpp uses esp_http_client directly; request it explicitly so
         # latter_core stays self-contained under ESPHome 2026.12's default IDF exclusions.
-        if config[CONF_CAPABILITIES][CONF_VIDEO_STREAM] and hasattr(
+        if config[CONF_CAPABILITIES].get(CONF_VIDEO_STREAM, True) and hasattr(
             esp32, "request_http_client"
         ):
             esp32.request_http_client()

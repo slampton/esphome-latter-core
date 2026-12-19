@@ -118,6 +118,7 @@ PrefsNvsSyncState &prefs_nvs_sync_state() noexcept {
   static PrefsNvsSyncState s{};
   return s;
 }
+}  // namespace
 
 uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept {
   const auto *bytes = reinterpret_cast<const uint8_t *>(&p);
@@ -128,7 +129,6 @@ uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept {
   }
   return h;
 }
-}  // namespace
 
 bool load_persisted_prefs() {
   auto &st = device_prefs_state();
@@ -158,7 +158,7 @@ bool load_persisted_prefs() {
     }
   }
 #endif
-  persisted_prefs() = PersistedDevicePrefs{};
+  reset_zeroed_persisted_prefs(persisted_prefs());
   clamp_prefs_to_capabilities(persisted_prefs());
   return false;
 }

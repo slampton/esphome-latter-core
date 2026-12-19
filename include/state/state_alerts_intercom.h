@@ -48,13 +48,14 @@ struct AlertBannerState {
 };
 
 
+inline constexpr std::string_view kDefaultCamNoiseReduction = "strong";
+
 struct IntercomRuntimeState {
   std::string broadcast_message = "Dinner is ready";
   std::string broadcast_feedback = "";
   uint32_t broadcast_feedback_ms = 0;
   std::string cam_action = "listen_start";
   std::string cam_message = "Please leave it at the door.";
-  std::string cam_noise_reduction = "strong";
   std::string active_audio_cam_entity = "";
   bool cam_resume_listen = false;
   uint32_t cam_status_ms = 0;
@@ -297,8 +298,11 @@ inline void resolve_camera_stream_dims(int panel_w, int panel_h, bool is_round,
                                        bool is_grid, bool is_p4, bool low_bw,
                                        uint16_t &out_w, uint16_t &out_h,
                                        bool rot90 = false, bool fill = false,
-                                       int grid_frame_w = 0, int grid_frame_h = 0) noexcept {
-  const int max_dim = is_p4 ? (low_bw ? 512 : 768) : (low_bw ? 320 : 480);
+                                       int grid_frame_w = 0, int grid_frame_h = 0,
+                                       int p4_max_dim = (LATTER_HAS_HW_JPEG
+                                                             ? static_cast<int>(LATTER_VIDEO_MAX_VIEWPORT_DIM)
+                                                             : 768)) noexcept {
+  const int max_dim = is_p4 ? (low_bw ? std::min(512, p4_max_dim) : p4_max_dim) : (low_bw ? 320 : 480);
   auto scale_box = [&](int src_w, int src_h) {
     src_w = std::max(64, src_w);
     src_h = std::max(64, src_h);
@@ -355,10 +359,11 @@ inline void resolve_camera_stream_dims(int panel_w, int panel_h, bool is_round,
 }
 
 inline constexpr uint8_t resolve_camera_stream_fps(bool is_p4, bool is_grid,
-                                                   bool low_bw, bool audio_or_ptt_active) noexcept {
+                                                   bool low_bw, bool audio_or_ptt_active,
+                                                   bool on_battery = false) noexcept {
   if (is_p4) {
-    if (is_grid) return low_bw ? 4U : 6U;
-    return low_bw ? 6U : 12U;
+    if (is_grid) return low_bw ? 4U : (on_battery ? 5U : 6U);
+    return low_bw ? 6U : (on_battery ? 10U : 12U);
   }
   if (audio_or_ptt_active) return 2U;
   if (is_grid) return 2U;
@@ -494,7 +499,7 @@ inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
     std::string_view screensaver_cameras_wire,
     uint8_t layout_idx) {
   ScreensaverCameraSelection out{};
-  CameraRecord cams[MAX_CAMERA_SLOTS]{};
+  CameraRecord *cams = camera_records_scratch();
   const int cam_cnt = parse_cameras_records(cameras_summary, cams, MAX_CAMERA_SLOTS);
   if (cam_cnt <= 0) {
     return out;

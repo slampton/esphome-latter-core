@@ -1,11 +1,13 @@
 #if __has_include("latter_actions.h")
 #include "latter_actions.h"
 #include "hal_manifest.h"
+#include "latter_prof.h"
 #include "latter_rpc.h"
 #include "state/device_runtime_state.h"
 #else
 #include "../../include/latter_actions.h"
 #include "../../include/hal_manifest.h"
+#include "../../include/latter_prof.h"
 #include "../../include/latter_rpc.h"
 #include "../../include/state/device_runtime_state.h"
 #endif
@@ -580,15 +582,19 @@ void emit_save_custom_color_rgb_impl(uint32_t rgb24, uint32_t client_seq) {
 }
 
 bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32_t &out_effects) {
-  (void)now_ms;
   auto &p = persisted_prefs();
-  p.custom_theme_rgb = rgb24 & 0xFFFFFFUL;
+  const uint32_t clamped_rgb = rgb24 & 0xFFFFFFUL;
+  if (p.custom_theme_rgb == clamped_rgb && p.accent_color == 4U) {
+    out_effects = kPrefEffectNone;
+    return false;
+  }
+  p.custom_theme_rgb = clamped_rgb;
   p.accent_color = 4U;  // Custom
   const PrefMask mask =
       pref_key_bit(PrefKey::ACCENT_COLOR) | pref_key_bit(PrefKey::THEME_COLOR_HEX);
   const uint32_t seq = stamp_local_pref_dirty(mask, p, device_prefs_state());
   out_effects = kPrefEffectThemePreset | kPrefEffectRedraw;
-  save_persisted_prefs();
+  schedule_persisted_prefs_save(now_ms);
   if (link_state().ha_connected) {
     emit_save_custom_color_rgb_impl(p.custom_theme_rgb, seq);
   }
@@ -800,7 +806,7 @@ void sync_local_pref_key_edit_impl(PrefKey key) {
   auto &p = persisted_prefs();
   const PrefMask bit = pref_key_bit(key);
   const uint32_t seq = stamp_local_pref_dirty(bit, p, device_prefs_state());
-  save_persisted_prefs();
+  schedule_persisted_prefs_save(hal_millis_now());
   if (link_state().ha_connected) {
     const std::string changes = encode_prefs_mask(bit, p);
     emit_set_device_prefs_impl(p.prefs_seq, changes, seq);

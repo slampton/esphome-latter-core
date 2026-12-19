@@ -18,7 +18,7 @@
 
 namespace latter_core {
 
-#if defined(USE_I2C) && LATTER_DRV_CODEC_ES8311 && (!defined(LATTER_IS_STATIONARY) || !LATTER_IS_STATIONARY)
+#if defined(USE_I2C) && LATTER_DRV_CODEC_ES8311
 namespace {
 // Full-duplex ESPHome I2S keeps TX/RX channels permanently initialized after boot, and ESP-IDF's
 // i2s_channel_disable() leaves I2S module clocks active so MCLK (12.288 MHz) runs 24/7 even when
@@ -91,7 +91,6 @@ bool write_reg_with_retry(esphome::i2c::I2CBus *bus, uint8_t addr, const uint8_t
   return bus->write(addr, data, len) == esphome::i2c::ERROR_OK;
 }
 
-#if !defined(LATTER_IS_STATIONARY) || !LATTER_IS_STATIONARY
 bool read_reg_with_retry(esphome::i2c::I2CBus *bus, uint8_t addr, uint8_t reg, uint8_t &out) {
   if (bus->write_readv(addr, &reg, 1, &out, 1) == esphome::i2c::ERROR_OK) return true;
 #ifdef USE_ESP32
@@ -117,12 +116,11 @@ CodecStandbyState &codec_standby_state() noexcept {
   static CodecStandbyState s{};
   return s;
 }
-#endif
 #endif  // LATTER_DRV_CODEC_ES8311
 }  // namespace
 
 void hal_reset_audio_codec_standby_state() noexcept {
-#if LATTER_DRV_CODEC_ES8311 && (!defined(LATTER_IS_STATIONARY) || !LATTER_IS_STATIONARY)
+#if LATTER_DRV_CODEC_ES8311
   codec_standby_state() = CodecStandbyState{};
 #endif
   audio_codecs_just_woke() = false;
@@ -149,14 +147,6 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
 #if LATTER_DRV_CODEC_ES8311
   if (bus == nullptr) return;
 
-#if defined(LATTER_IS_STATIONARY) && LATTER_IS_STATIONARY
-  (void)standby;
-  (void)has_es7210;
-  (void)i2s_port;
-  audio_codecs_just_woke() = false;
-  audio_codec_wake_retry_pending() = false;
-  return;
-#else
   auto &st = codec_standby_state();
   auto snapshot = [bus](uint8_t addr, const uint8_t *regs, size_t n, uint8_t *out) -> bool {
     for (size_t i = 0; i < n; i++) {
@@ -286,7 +276,6 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
 #endif
     }
   }
-#endif
 #else
   (void)bus;
   (void)standby;

@@ -361,6 +361,7 @@ _CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool]]]] = {
         "stationary": ("LATTER_IS_STATIONARY", True),
         "wearable": ("LATTER_IS_WEARABLE", True),
         "video_stream": ("LATTER_HAS_VIDEO_STREAM", True),
+        "video_max_dim": ("LATTER_VIDEO_MAX_VIEWPORT_DIM", False),
         "hw_jpeg": ("LATTER_HAS_HW_JPEG", True),
     },
     "drivers": {

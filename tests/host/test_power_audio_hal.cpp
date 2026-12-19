@@ -2117,6 +2117,8 @@ void test_profiler_timer_and_logging_policy() {
   const std::string sleep_yaml = read_repo_file("../../modules/sleep_lifecycle.yaml");
   const std::string axp_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
   const std::string batt_svc_yaml = read_repo_file("../../modules/battery_service.yaml");
+  const std::string s3_chip_yaml = read_repo_file("../../modules/hal/chip_esp32s3.yaml");
+  const std::string c6_radio_yaml = read_repo_file("../../modules/hal/radio_esp32c6_sdio.yaml");
 
   LATTER_CHECK(prof_h.find("log_heap_summary()") != std::string::npos);
   LATTER_CHECK(prof_h.find("log_memory_report") == std::string::npos);
@@ -2134,7 +2136,12 @@ void test_profiler_timer_and_logging_policy() {
   LATTER_CHECK(pwr_yaml.find("profiler_stop()") != std::string::npos);
   LATTER_CHECK(sleep_yaml.find("Entering hibernate (reason=%s") != std::string::npos);
   LATTER_CHECK(sys_core_yaml.find("900000U") != std::string::npos);
-  LATTER_CHECK(sys_core_yaml.find("delta: 2.0") != std::string::npos);
+  LATTER_CHECK(sys_core_yaml.find("platform: wifi_signal") == std::string::npos);
+  LATTER_CHECK(sys_core_yaml.find("platform: wifi_info") == std::string::npos);
+  LATTER_CHECK(s3_chip_yaml.find("delta: 2.0") != std::string::npos);
+  LATTER_CHECK(s3_chip_yaml.find("latter_ip_address") != std::string::npos);
+  LATTER_CHECK(c6_radio_yaml.find("delta: 2.0") != std::string::npos);
+  LATTER_CHECK(c6_radio_yaml.find("latter_ip_address") != std::string::npos);
   LATTER_CHECK(batt_svc_yaml.find("delta: 0.01") != std::string::npos);
   LATTER_CHECK(axp_yaml.find("!bm.fault && latter_core::profiler_enabled()") != std::string::npos);
 
@@ -2599,14 +2606,29 @@ void test_compiled_camera_and_power_supervisors() {
     cam_listen_active() = false;
     cam_call_active() = false;
 
-    // 8. dma_drain_mute holds DAC muted while speaker path remains enabled
+    // 8. Self-expiring dma_drain_mute holds DAC muted while speaker path remains enabled
     hw.mp_playing = true;
-    audio_arbitrator().set_dma_drain_mute(true);
-    d = resolve_audio_hw_state(28000U, hw);
-    LATTER_CHECK(d.speaker_path_on && d.dac_muted);
-    audio_arbitrator().set_dma_drain_mute(false);
+    audio_arbitrator().arm_dma_drain_mute(28000U, 400U);
     d = resolve_audio_hw_state(28100U, hw);
+    LATTER_CHECK(d.speaker_path_on && d.dac_muted);
+    LATTER_CHECK(audio_arbitrator().has_pending_work());
+    // Auto-expires after 400 ms even without explicit clear_dma_drain_mute()
+    d = resolve_audio_hw_state(28450U, hw);
     LATTER_CHECK(d.speaker_path_on && !d.dac_muted);
+    AudioArbitratorInputs arb_in{};
+    const auto arb_act = audio_arbitrator().step(28450U, arb_in);
+    LATTER_CHECK(arb_act.clear_expired_dma_mute);
+    // Explicit clear also unmutes immediately
+    audio_arbitrator().arm_dma_drain_mute(28500U, 400U);
+    LATTER_CHECK(audio_arbitrator().dma_drain_mute_active(28600U));
+    audio_arbitrator().clear_dma_drain_mute();
+    d = resolve_audio_hw_state(28600U, hw);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted);
+    // Pre-boost DMA drain mute gating: skips when music volume is already near/above target DAC level
+    LATTER_CHECK(needs_pre_boost_dma_drain_mute(0.15f, 80.0f, false));   // 15% < ~38% voice floor -> boost needed
+    LATTER_CHECK(!needs_pre_boost_dma_drain_mute(0.50f, 80.0f, false));  // 50% >= voice floor -> no boost jump
+    LATTER_CHECK(needs_pre_boost_dma_drain_mute(0.40f, 80.0f, true));    // 40% -> 80% chime -> boost needed
+    LATTER_CHECK(!needs_pre_boost_dma_drain_mute(0.85f, 80.0f, true));   // 85% >= 80% chime -> no boost jump
 
     // 9. Hibernation forces all audio actuators off
     rs_hw.nav.is_hibernating = true;
@@ -3182,6 +3204,126 @@ void test_hibernate_wake_boot_sync_gate_and_timing() {
   reset_runtime_state();
 }
 
+void test_wave3_audio_intercom_and_screenoff_hardening() {
+  using namespace latter_core;
+  reset_runtime_state();
+  audio_arbitrator().reset();
+  audio_1s_supervisor().reset();
+  intercom_session().reset();
+
+  // 1. A5: Multi-turn continue_conversation_ echo-gate DrainSources/QuietSpeaker keeps speaker_path_on while mic_muted
+  {
+    auto &rs = runtime_state();
+    rs.voice.active = true;
+    rs.voice.tts_received = false;
+    AudioHwSnapshot hw{};
+    hw.va_running = true;
+    hw.phys_spk_buffered = true;
+    audio_arbitrator().arm_echo_gate(1000U, 1500U);
+    LATTER_CHECK(audio_arbitrator().echo_stage() == EchoGateStage::DrainSources);
+    auto d = resolve_audio_hw_state(1050U, hw, kHwHintCaptureMute);
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.mic_muted);
+
+    // Transition DrainSources -> QuietSpeaker: speaker still stays on while phys_spk_buffered
+    AudioArbitratorInputs ain{};
+    ain.phys_spk_has_buffered = true;
+    echo_last_loud_ms().store(1060U, std::memory_order_relaxed);
+    (void)audio_arbitrator().step(1060U, ain);
+    LATTER_CHECK(audio_arbitrator().echo_stage() == EchoGateStage::QuietSpeaker);
+    d = resolve_audio_hw_state(1080U, hw, kHwHintCaptureMute);
+    LATTER_CHECK(d.speaker_path_on && d.mic_muted);
+
+    // Transition QuietSpeaker -> SettleUnmute: mute_speaker_path fires, speaker turns off while mic stays muted
+    ain.phys_spk_has_buffered = false;
+    hw.phys_spk_buffered = false;
+    const auto a2 = audio_arbitrator().step(1200U, ain);
+    LATTER_CHECK(a2.mute_speaker_path);
+    LATTER_CHECK(audio_arbitrator().echo_stage() == EchoGateStage::SettleUnmute);
+    d = resolve_audio_hw_state(1210U, hw, kHwHintCaptureMute);
+    LATTER_CHECK(!d.speaker_path_on && d.dac_muted && d.mic_muted);
+    audio_arbitrator().cancel_echo_gate();
+    rs.voice.active = false;
+  }
+
+  // 2. A7: active_game > 0 -> 0 falling edge triggers Audio1sSupervisorController sync_ww
+  {
+    auto &rs = runtime_state();
+    audio_1s_supervisor().reset();
+    audio_1s_supervisor().mark_ww_initialized();
+    AudioHwSnapshot hw{};
+    hw.wifi_connected = true;
+    hw.mww_running = false;
+    rs.nav.active_game = 1;
+    (void)audio_1s_supervisor().step_1s(20000U, hw);
+    rs.nav.active_game = 0;
+    const auto act = audio_1s_supervisor().step_1s(21000U, hw);
+    LATTER_CHECK(act.sync_ww);
+  }
+
+  // 3. B1: should_audio_codecs_standby works uniformly (including stationary panels) when WW is Disabled / Bedtime-muted
+  {
+    auto &p = persisted_prefs();
+    PrefMask cm{};
+    uint32_t eff = 0U;
+    (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "Disabled", cm, eff);
+    LATTER_CHECK(should_audio_codecs_standby(/*usb_connected=*/true, /*local_audio_busy=*/false));
+    LATTER_CHECK(!should_audio_codecs_standby(/*usb_connected=*/true, /*local_audio_busy=*/true));
+    (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "Always On", cm, eff);
+    p.bedtime_active = true;
+    p.bedtime_mute_wake_word = true;
+    LATTER_CHECK(should_audio_codecs_standby(/*usb_connected=*/true, /*local_audio_busy=*/false));
+    p.bedtime_active = false;
+  }
+
+  // 4. A6: dismiss_active_alert_banner stops orphaned popup intercom when not on Cameras page
+  {
+    auto &rs = runtime_state();
+    int stop_hw_calls = 0;
+    static int *s_stop_ptr = nullptr;
+    s_stop_ptr = &stop_hw_calls;
+    intercom_session().bind_host_stop_hw(+[](uint32_t) {
+      if (s_stop_ptr != nullptr) (*s_stop_ptr)++;
+    });
+    rs.nav.gui_page = PageId::HOME;
+    rs.alert.active = true;
+    rs.alert.camera_entity = "camera.front_door";
+    rs.cameras.doorbell_live_popup_active = true;
+    intercom_session().start_listen(30000U);
+    LATTER_CHECK(cam_listen_active());
+    (void)dismiss_active_alert_banner(30500U);
+    LATTER_CHECK(!cam_listen_active() && !cam_call_active() && stop_hw_calls == 1);
+    intercom_session().bind_host_stop_hw(nullptr);
+  }
+
+  // 5. A11: publish_display_state_if_changed suppresses redundant RPCs while screen remains off (pwr == 2)
+  {
+    auto &rs = runtime_state();
+    auto &p = persisted_prefs();
+    link_state().ha_connected = true;
+    rs.nav.display_power_state = 2;
+    rs.nav.last_pub_display_power_state = -1;
+    rs.nav.last_pub_display_bri_pct = -1;
+    p.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::TimeSchedule);
+    p.day_brightness = 80U;
+    p.night_brightness = 25U;
+    p.day_start_hour = 7U;
+    p.night_start_hour = 21U;
+    // First screen-off transition publishes once
+    LATTER_CHECK(publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/12));
+    LATTER_CHECK(rs.nav.last_pub_display_power_state == 2);
+    // Subsequent day->night brightness target shift while still screen-off must NOT emit RPC
+    LATTER_CHECK(!publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/23));
+    // Waking back to active (pwr == 0) immediately publishes
+    rs.nav.display_power_state = 0;
+    LATTER_CHECK(publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/23));
+    LATTER_CHECK(rs.nav.last_pub_display_power_state == 0 && rs.nav.last_pub_display_bri_pct == 25);
+  }
+
+  reset_runtime_state();
+  audio_arbitrator().reset();
+  audio_1s_supervisor().reset();
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -3197,6 +3339,7 @@ void run_power_audio_hal_tests() {
   test_video_fetchers_and_intercom();
   test_manual_screensaver_preview_and_battery_clock_sweep();
   test_hibernate_wake_boot_sync_gate_and_timing();
+  test_wave3_audio_intercom_and_screenoff_hardening();
 }
 
 }  // namespace latter_test

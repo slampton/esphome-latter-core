@@ -68,6 +68,7 @@ struct SnapshotDstRule {
   uint8_t month = 0;
   uint8_t week = 0;
   uint8_t day_of_week = 0;
+  uint16_t _pad = 0U;
 
   constexpr bool operator==(const SnapshotDstRule &o) const noexcept = default;
 };

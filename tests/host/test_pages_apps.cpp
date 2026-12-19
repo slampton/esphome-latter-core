@@ -450,15 +450,20 @@ void test_cameras_app_and_live_video_d066() {
     LATTER_CHECK(rw == 288U && rh == 160U);
     resolve_camera_stream_dims(360, 360, true, true, false, false, rw, rh);
     LATTER_CHECK(rw == 240U && rh == 240U);
-    // Non-round proportional bounding boxes (1280x800 P4 -> 768x480, 800x480 S3 -> 480x288, 320x480 S3 -> 320x480)
+    // Non-round proportional bounding boxes (1280x800 P4 -> 768x480 default, 1280x800 when board overrides video_max_dim=1280)
     resolve_camera_stream_dims(1280, 800, false, false, true, false, rw, rh);
     LATTER_CHECK(rw == 768U && rh == 480U);
+    resolve_camera_stream_dims(1280, 800, false, false, true, false, rw, rh, false, false, 0, 0, 1280);
+    LATTER_CHECK(rw == 1280U && rh == 800U);
     resolve_camera_stream_dims(800, 480, false, false, false, false, rw, rh);
     LATTER_CHECK(rw == 480U && rh == 288U);
     resolve_camera_stream_dims(320, 480, false, false, false, false, rw, rh, true);
     LATTER_CHECK(rw == 320U && rh == 480U);
     LATTER_CHECK(resolve_camera_stream_fps(false, false, false, true) == 2U);
     LATTER_CHECK(resolve_camera_stream_fps(true, false, false, true) == 12U);
+    LATTER_CHECK(resolve_camera_stream_fps(true, true, false, false) == 6U);
+    LATTER_CHECK(resolve_camera_stream_fps(true, false, false, false, /*on_battery=*/true) == 10U);
+    LATTER_CHECK(resolve_camera_stream_fps(true, true, false, false, /*on_battery=*/true) == 5U);
 
     // Grid URL includes &fit=fill / &fit=contain
     const std::string ents[2] = {"camera.front", "camera.back"};

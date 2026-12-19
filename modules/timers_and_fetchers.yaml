@@ -8,7 +8,11 @@
 interval:
   - interval: 5min
     then:
-      - script.execute: sync_display_brightness
+      - if:
+          condition:
+            lambda: 'return latter_core::runtime_state().nav.display_power_state != 2;'
+          then:
+            - script.execute: sync_display_brightness
 
   - interval: 20ms
     id: ui_anim_tick
@@ -443,18 +447,17 @@ script:
           const bool is_hw_jpeg = (LATTER_HAS_HW_JPEG != 0);
           const bool is_round = (LATTER_ROUND_DISPLAY != 0);
           const bool low_bw = (prefs.camera_stream_mode == 1U);
+          const bool on_battery = (LATTER_HAS_BATTERY != 0) && !rs.hw_usb_connected;
           const bool audio_busy = latter_core::cam_call_active() || latter_core::cam_listen_active() ||
                                   latter_core::cam_intercom_ptt_active() || rs.voice.intercom_turn;
 
-          latter_core::CameraRecord cams[latter_core::MAX_CAMERA_SLOTS]{};
-          const int cam_cnt = latter_core::parse_cameras_records(ac.cameras_summary, cams, latter_core::MAX_CAMERA_SLOTS);
           uint16_t req_w = 0, req_h = 0;
           std::string url;
 
           if (live_popup) {
             latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
                                                   /*is_grid=*/false, is_hw_jpeg, low_bw, req_w, req_h);
-            const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy);
+            const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy, on_battery);
             const std::string ent = !rs.alert.camera_entity.empty()
                                         ? rs.alert.camera_entity
                                         : latter_core::resolve_active_carousel_camera_id(ac.cameras_summary, rs.alert.camera_url);
@@ -468,7 +471,7 @@ script:
                                                         /*is_grid=*/true, is_hw_jpeg, low_bw, req_w, req_h,
                                                         /*rot90=*/false, /*fill=*/true,
                                                         latter_ui::SCREEN_W, latter_ui::SCREEN_H);
-                const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy);
+                const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy, on_battery);
                 url = latter_core::build_camera_grid_stream_url(
                     ac.camera_stream_url, sel.entity_ids, sel.count, req_w, req_h, fps, /*fill=*/true);
               } else {
@@ -476,30 +479,36 @@ script:
                 latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
                                                         /*is_grid=*/false, is_hw_jpeg, low_bw, req_w, req_h,
                                                         /*rot90=*/false, eff_fill);
-                const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy);
+                const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy, on_battery);
                 url = latter_core::build_camera_single_stream_url(
                     ac.camera_stream_url, sel.entity_ids[0], req_w, req_h, fps, eff_fill, /*rot90=*/false);
               }
             }
-          } else if (rs.cameras.tab == latter_core::CamerasTab::GRID && cam_cnt > 1) {
-            const int total_pg = std::max(1, (cam_cnt + 3) / 4);
-            rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pg - 1);
-            const auto g = latter_ui::compute_camera_grid_geom(
-                latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-                LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, total_pg > 1);
-            const bool grid_fill = true;
-            latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
-                                                  /*is_grid=*/true, is_hw_jpeg, low_bw, req_w, req_h,
-                                                  /*rot90=*/false, grid_fill, g.frame.w, g.frame.h);
-            const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy);
-            const int pg_start = rs.cameras.grid_page * 4;
-            std::string ents[4];
-            int vis_cnt = 0;
-            for (int q = 0; q < 4 && (pg_start + q) < cam_cnt; ++q) {
-              ents[vis_cnt++] = cams[pg_start + q].entity_id;
+          } else if (rs.cameras.tab == latter_core::CamerasTab::GRID &&
+                     latter_core::count_configured_cameras(ac) > 1) {
+            latter_core::CameraRecord *cams = latter_core::camera_records_scratch();
+            const int cam_cnt = latter_core::parse_cameras_records(
+                ac.cameras_summary, cams, latter_core::MAX_CAMERA_SLOTS);
+            if (cam_cnt > 1) {
+              const int total_pg = std::max(1, (cam_cnt + 3) / 4);
+              rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pg - 1);
+              const auto g = latter_ui::compute_camera_grid_geom(
+                  latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+                  LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, total_pg > 1);
+              const bool grid_fill = true;
+              latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
+                                                    /*is_grid=*/true, is_hw_jpeg, low_bw, req_w, req_h,
+                                                    /*rot90=*/false, grid_fill, g.frame.w, g.frame.h);
+              const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy, on_battery);
+              const int pg_start = rs.cameras.grid_page * 4;
+              std::string ents[4];
+              int vis_cnt = 0;
+              for (int q = 0; q < 4 && (pg_start + q) < cam_cnt; ++q) {
+                ents[vis_cnt++] = cams[pg_start + q].entity_id;
+              }
+              url = latter_core::build_camera_grid_stream_url(
+                  ac.camera_stream_url, ents, vis_cnt, req_w, req_h, fps, grid_fill);
             }
-            url = latter_core::build_camera_grid_stream_url(
-                ac.camera_stream_url, ents, vis_cnt, req_w, req_h, fps, grid_fill);
           } else {
             const bool eff_fill = rs.cameras.effective_fill(prefs);
             const bool eff_rot90 =
@@ -507,7 +516,7 @@ script:
             latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
                                                   /*is_grid=*/false, is_hw_jpeg, low_bw, req_w, req_h,
                                                   eff_rot90, eff_fill);
-            const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy);
+            const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy, on_battery);
             const std::string ent = latter_core::resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
             url = latter_core::build_camera_single_stream_url(
                 ac.camera_stream_url, ent, req_w, req_h, fps,
@@ -590,7 +599,7 @@ script:
                   ac.camera_snapshot_url, sel.entity_ids[0], eff_fill, false, now_snap_ms);
             }
           } else {
-          latter_core::CameraRecord cams[latter_core::MAX_CAMERA_SLOTS]{};
+          latter_core::CameraRecord *cams = latter_core::camera_records_scratch();
           const int cam_cnt = latter_core::parse_cameras_records(ac.cameras_summary, cams, latter_core::MAX_CAMERA_SLOTS);
           if (rs.cameras.tab == latter_core::CamerasTab::GRID && cam_cnt > 1 && !ac.camera_stream_url.empty()) {
             const bool is_hw_jpeg = (LATTER_HAS_HW_JPEG != 0);

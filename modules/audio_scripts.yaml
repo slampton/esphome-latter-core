@@ -110,8 +110,19 @@ esphome:
               id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
             };
             au.on_prepare_hibernate = +[]() {
+              id(play_alarm_sound).stop();
+              id(play_alert_chime).stop();
+              id(va_tts_drain_and_finish).stop();
+              id(start_doorbell_ptt).stop();
+              id(start_dictation).stop();
               if (id(mww).is_running()) id(mww).stop();
               latter_core::abort_voice_assistant(id(va));
+              latter_core::intercom_session().reset();
+              (void)latter_core::handle_device_cmd_dismiss_ringing(millis());
+              latter_core::audio_arbitrator().clear_dma_drain_mute();
+              latter_core::cancel_va_session_state(true);
+              id(latter_sound_player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).perform();
+              id(latter_media_player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_STOP).set_announcement(true).perform();
               id(latter_media_player).make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_PAUSE).perform();
               id(sync_audio_hw_state).execute(latter_core::kHwHintForceMute);
             };
@@ -457,6 +468,7 @@ script:
       - script.stop: va_restore_display
       - script.stop: resume_music_after_va
       - lambda: |-
+          latter_core::audio_arbitrator().clear_dma_drain_mute();
           if (latter_core::preempt_va_for_alert_state(millis(), id(va).is_running())) {
             latter_core::abort_voice_assistant(id(va));
           }
@@ -475,18 +487,26 @@ script:
     then:
       - script.execute: preempt_va_for_alert
       - script.stop: stop_alarm_sound
-      - lambda: 'latter_core::runtime_state().alert.chime_active = false;'
+      - lambda: |-
+          latter_core::runtime_state().alert.chime_active = false;
+          latter_core::audio_arbitrator().clear_dma_drain_mute();
       - script.stop: play_alert_chime
       - if:
           condition:
-            media_player.is_playing: latter_media_player
+            lambda: |-
+              const auto &rs = latter_core::runtime_state();
+              return (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) &&
+                     (rs.alarms.find_my_active ||
+                      latter_core::needs_pre_boost_dma_drain_mute(
+                          id(latter_media_player).volume,
+                          static_cast<float>(latter_core::persisted_prefs().alert_volume), true));
           then:
             - lambda: |-
-                latter_core::audio_arbitrator().set_dma_drain_mute(true);
+                latter_core::audio_arbitrator().arm_dma_drain_mute(millis());
                 id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);
             # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed (has_buffered_data stays true).
             - delay: 300ms
-            - lambda: 'latter_core::audio_arbitrator().set_dma_drain_mute(false);'
+            - lambda: 'latter_core::audio_arbitrator().clear_dma_drain_mute();'
       - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);'
       - script.wait: sync_audio_hw_state
       - while:
@@ -531,18 +551,23 @@ script:
           then:
             - lambda: |-
                 latter_core::runtime_state().alert.chime_active = true;
+                latter_core::audio_arbitrator().clear_dma_drain_mute();
                 latter_core::audio_arbitrator().cancel_media_idle_debounce();
             - if:
                 condition:
-                  media_player.is_playing: latter_media_player
+                  lambda: |-
+                    return (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING) &&
+                           latter_core::needs_pre_boost_dma_drain_mute(
+                               id(latter_media_player).volume,
+                               static_cast<float>(latter_core::persisted_prefs().alert_volume), true);
                 then:
                   - lambda: |-
-                      latter_core::audio_arbitrator().set_dma_drain_mute(true);
+                      latter_core::audio_arbitrator().arm_dma_drain_mute(millis());
                       id(sync_audio_hw_state).execute(
                           latter_core::kHwHintForceSpeaker | latter_core::kHwHintAlertChimeVol);
                   # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed.
                   - delay: 300ms
-                  - lambda: 'latter_core::audio_arbitrator().set_dma_drain_mute(false);'
+                  - lambda: 'latter_core::audio_arbitrator().clear_dma_drain_mute();'
             - lambda: |-
                 id(sync_audio_hw_state).execute(
                     latter_core::kHwHintForceSpeaker | latter_core::kHwHintAlertChimeVol);
@@ -631,7 +656,7 @@ script:
             media_player.is_playing: latter_media_player
           then:
             - lambda: |-
-                latter_core::audio_arbitrator().set_dma_drain_mute(true);
+                latter_core::audio_arbitrator().arm_dma_drain_mute(millis());
                 id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
       - media_player.stop: latter_sound_player
       - lambda: 'latter_core::runtime_state().alert.chime_active = false;'
@@ -651,10 +676,10 @@ script:
             # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed (has_buffered_data stays true).
             - delay: 300ms
             - lambda: |-
-                latter_core::audio_arbitrator().set_dma_drain_mute(false);
+                latter_core::audio_arbitrator().clear_dma_drain_mute();
                 id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
           else:
-            - lambda: 'latter_core::audio_arbitrator().set_dma_drain_mute(false);'
+            - lambda: 'latter_core::audio_arbitrator().clear_dma_drain_mute();'
             - if:
                 condition:
                   lambda: |-

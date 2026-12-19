@@ -1262,7 +1262,7 @@ void reset_runtime_state(bool preserve_hooks) {
   reset_calendar_window_store();
   reinit_in_place(shortcuts_state());
   reinit_in_place(device_prefs_state());
-  reinit_in_place(persisted_prefs());
+  reset_zeroed_persisted_prefs(persisted_prefs());
   clamp_prefs_to_capabilities(persisted_prefs());
   proto_mismatch_warn_count() = 0;
 
@@ -1582,12 +1582,14 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
       display_lifecycle().note_activity(now_ms);
       act.note_activity = true;
     }
+    const bool popup_intercom_active =
+        rs.alert.active && (cam_call_active() || cam_listen_active() || cam_intercom_ptt_active());
     if (!rs.hw_usb_connected &&
         ((rs.nav.gui_page == PageId::TOOLS &&
           (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rs.nav.tools_subpage == ToolsSubpage::LEVEL)) ||
-         is_camera_view_active(rs)) &&
+         is_camera_view_active(rs) || popup_intercom_active) &&
         touch_idle_ms >= 300000U) {
-      ESP_LOGD("power", "Tool/Camera untouched on battery for 5 min: exiting to idle");
+      ESP_LOGD("power", "Tool/Camera/Intercom untouched on battery for 5 min: exiting to idle");
       if (is_camera_view_active(rs)) {
         if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
           intercom_session().stop_call_with_hw(now_ms);
@@ -1596,6 +1598,8 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
         video_client().stop();
         rs.alert.loaded_camera_url.clear();
         act.exit_camera_home = true;
+      } else if (popup_intercom_active) {
+        intercom_session().stop_call_with_hw(now_ms);
       } else {
         rs.nav.tools_subpage = 0;
       }

@@ -425,18 +425,6 @@ struct LatterVideoClient::Impl {
     if (video_wifi_is_offline()) {
       return true;
     }
-    if (!ensure_stream_buffers(max_w, max_h)) {
-      if (ctrl_mtx != nullptr && xSemaphoreTake(ctrl_mtx, portMAX_DELAY) == pdTRUE) {
-        if (!owner->stop_requested_.load(std::memory_order_acquire) &&
-            owner->generation_.load(std::memory_order_acquire) == local_gen) {
-          owner->state_.store(static_cast<uint8_t>(VideoStreamState::ERROR), std::memory_order_release);
-        }
-        xSemaphoreGive(ctrl_mtx);
-      }
-      return false;
-    }
-
-    VideoRoamingGuard roaming_guard;
 
     HttpHeaderCtx http_ctx{};
     esp_http_client_config_t cfg{};
@@ -486,6 +474,26 @@ struct LatterVideoClient::Impl {
       cleanup_client();
       return video_wifi_is_offline();
     }
+
+    if (owner->stop_requested_.load(std::memory_order_acquire) ||
+        owner->generation_.load(std::memory_order_acquire) != local_gen) {
+      cleanup_client();
+      return false;
+    }
+
+    if (!ensure_stream_buffers(max_w, max_h)) {
+      cleanup_client();
+      if (ctrl_mtx != nullptr && xSemaphoreTake(ctrl_mtx, portMAX_DELAY) == pdTRUE) {
+        if (!owner->stop_requested_.load(std::memory_order_acquire) &&
+            owner->generation_.load(std::memory_order_acquire) == local_gen) {
+          owner->state_.store(static_cast<uint8_t>(VideoStreamState::ERROR), std::memory_order_release);
+        }
+        xSemaphoreGive(ctrl_mtx);
+      }
+      return false;
+    }
+
+    VideoRoamingGuard roaming_guard;
 
     (void)esp_http_client_set_timeout_ms(client, static_cast<int>(kVideoHttpReadPollMs));
 

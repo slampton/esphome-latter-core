@@ -95,7 +95,10 @@ script:
             if (plan.outcome == latter_core::StandbyOutcome::KeepCurrent) {
               return;
             }
-            rs.nav.active_game = 0;
+            if (rs.nav.active_game > 0) {
+              rs.nav.active_game = 0;
+              rs.audio.sync_audio_hw_now(latter_core::kHwHintNone);
+            }
             latter_core::video_client().stop();
             latter_ui::release_art(id(camera_snapshot_art));
             rs.alert.loaded_camera_url = "";
@@ -277,7 +280,7 @@ script:
           rs.nav.hibernate_countdown_val = countdown_sec;
           rs.nav.is_hibernating = true;
           rs.nav.active_game = 0;
-          (void)latter_core::video_client().stop_and_wait(2000U);
+          (void)latter_core::video_client().stop_and_wait();
           latter_ui::release_screensaver_heavy_buffers();
       - script.execute:
           id: stop_and_release_all_fetchers

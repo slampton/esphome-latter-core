@@ -350,14 +350,19 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_LATTER_LOOP_PROBE",
             "CONFIG_IDF_TARGET_ESP32S3=1",
             "CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=1",
+            "CONFIG_PM_ENABLE=1",
             "LATTER_SCREEN_W=466",
             "LATTER_SCREEN_H=466",
             "LATTER_PANEL_PPI=266",
+            "LATTER_PANEL_DCS_SLEEP=1",
             "LATTER_HAS_BATTERY=1",
             "LATTER_BATTERY_MAH=500",
             "LATTER_HAS_IMU=1",
             "LATTER_HAS_RTC=0",
             "LATTER_IS_STATIONARY=0",
+            "LATTER_DRV_PMU_AXP2101=1",
+            "LATTER_DRV_IMU_QMI8658=1",
+            "LATTER_DRV_CODEC_ES8311=1",
             "LATTER_PWR_KEY_PIN=16",
             "LATTER_PWR_KEY_ACTIVE_HIGH=1",
             "LATTER_PWR_KEY_DEEP_SLEEP_WAKE=1",
@@ -378,14 +383,20 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_LATTER_LOOP_PROBE",
             "CONFIG_IDF_TARGET_ESP32S3=1",
             "CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=1",
+            "CONFIG_PM_ENABLE=1",
             "LATTER_SCREEN_W=410",
             "LATTER_SCREEN_H=502",
             "LATTER_PANEL_PPI=315",
+            "LATTER_PANEL_DCS_SLEEP=1",
             "LATTER_HAS_BATTERY=1",
             "LATTER_BATTERY_MAH=400",
             "LATTER_HAS_IMU=1",
             "LATTER_HAS_RTC=1",
             "LATTER_IS_STATIONARY=0",
+            "LATTER_DRV_PMU_AXP2101=1",
+            "LATTER_DRV_RTC_PCF85063=1",
+            "LATTER_DRV_IMU_QMI8658=1",
+            "LATTER_DRV_CODEC_ES8311=1",
             "LATTER_PWR_KEY_PIN=10",
             "LATTER_PWR_KEY_ACTIVE_HIGH=1",
             "LATTER_PWR_KEY_DEEP_SLEEP_WAKE=1",
@@ -409,6 +420,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_ESP32_VARIANT_ESP32P4=1",
             "LATTER_CHIP_P4=1",
             "LATTER_PANEL_IPS=1",
+            "LATTER_BACKLIGHT_PIN=26",
             "LATTER_SCREEN_W=320",
             "LATTER_SCREEN_H=480",
             "LATTER_PANEL_PPI=165",
@@ -418,6 +430,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_HAS_IMU=0",
             "LATTER_HAS_RTC=0",
             "LATTER_IS_STATIONARY=0",
+            "LATTER_DRV_CODEC_ES8311=1",
         ),
     ),
     (
@@ -439,6 +452,8 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_ESP32_VARIANT_ESP32P4=1",
             "LATTER_CHIP_P4=1",
             "LATTER_PANEL_IPS=1",
+            "LATTER_BACKLIGHT_PIN=26",
+            "LATTER_DSI_IRAM_SAFE=1",
             "LATTER_SCREEN_W=720",
             "LATTER_SCREEN_H=720",
             "LATTER_PANEL_PPI=254",
@@ -447,6 +462,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_HAS_IMU=0",
             "LATTER_HAS_RTC=0",
             "LATTER_IS_STATIONARY=1",
+            "LATTER_DRV_CODEC_ES8311=1",
         ),
     ),
 )
@@ -876,6 +892,7 @@ def _is_real_gcc_gpp(gpp: str, td_path: Path) -> bool:
 def _submit_gpp_stack_usage_tasks(
     pool: ThreadPoolExecutor,
     gpp: str,
+    td_path: Path,
     stub_dir: Path,
     futs: list[Future[str | None]],
 ) -> None:
@@ -884,6 +901,7 @@ def _submit_gpp_stack_usage_tasks(
     beacon_inc = ROOT / "components" / "latter_beacon"
     core_cpps = sorted(core_inc.glob("*.cpp"))
     ui_cpps = [p for p in sorted(ui_inc.glob("*.cpp")) if p.name != "ui_mdi.cpp"]
+    full_lam_esp = td_path / "yaml_full_lambdas_esp32.cpp"
     stack_flag = f"-Wstack-usage={STACK_USAGE_LIMIT_BYTES}"
 
     for cfg_lbl, defs in CORE_TRAIT_MATRICES:
@@ -901,13 +919,14 @@ def _submit_gpp_stack_usage_tasks(
             )
 
     ui_stack_cfgs = [c for c in UI_TRAIT_MATRICES if c[0] in ("S3_ESP32", "P4_ESP32")]
+    ui_and_yaml_cpps = [*ui_cpps, *([full_lam_esp] if full_lam_esp.is_file() else [])]
     for cfg_lbl, defs in ui_stack_cfgs:
         base = [
             gpp, "-std=c++20", "-O2", "-S", stack_flag, "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror",
             f"-I{ROOT / 'include'}", f"-I{core_inc}", f"-I{ui_inc}", f"-I{beacon_inc}", f"-I{stub_dir}",
             *[f"-D{d}" for d in defs],
         ]
-        for cpp in ui_cpps:
+        for cpp in ui_and_yaml_cpps:
             futs.append(
                 pool.submit(
                     _run_cmd_gate,
@@ -970,7 +989,7 @@ def _submit_gpp_syntax_and_beacon_tasks(
 
     _submit_gpp_ui_matrix_tasks(pool, gpp, td_path, stub_dir, futs, skip_stack_covered=is_real_gcc)
     if is_real_gcc:
-        _submit_gpp_stack_usage_tasks(pool, gpp, stub_dir, futs)
+        _submit_gpp_stack_usage_tasks(pool, gpp, td_path, stub_dir, futs)
     return futs
 
 

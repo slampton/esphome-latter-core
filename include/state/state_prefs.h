@@ -8,6 +8,9 @@
 #include "latter_traits.h"
 #include "state/state_common.h"
 
+#include <cstring>
+#include <new>
+
 namespace latter_core {
 
 // Versioned Persisted Device Preferences (Variable-length ESP-IDF NVS POD Blob)
@@ -491,6 +494,17 @@ struct PersistedDevicePrefs {
 static_assert(std::is_trivially_copyable_v<PersistedDevicePrefs> &&
                   std::is_standard_layout_v<PersistedDevicePrefs>,
               "PersistedDevicePrefs must remain standard-layout and trivially copyable for NVS.");
+
+inline void reset_zeroed_persisted_prefs(PersistedDevicePrefs &dst) noexcept {
+  std::memset(static_cast<void *>(&dst), 0, sizeof(dst));
+  new (&dst) PersistedDevicePrefs{};
+}
+
+inline PersistedDevicePrefs make_zeroed_persisted_prefs() noexcept {
+  PersistedDevicePrefs out;
+  reset_zeroed_persisted_prefs(out);
+  return out;
+}
 static_assert(std::char_traits<char>::length(kDefaultToolsItems) < sizeof(PersistedDevicePrefs::tools_items),
               "PersistedDevicePrefs::tools_items must fit kDefaultToolsItems.");
 static_assert(std::char_traits<char>::length(kDefaultGamesItems) < sizeof(PersistedDevicePrefs::games_items),
@@ -1013,7 +1027,8 @@ inline bool load_persisted_prefs_from_buffer(const void *buf, size_t len,
   if (buf == nullptr || len != sizeof(PersistedDevicePrefs)) {
     return false;
   }
-  PersistedDevicePrefs loaded{};
+  PersistedDevicePrefs loaded;
+  std::memset(static_cast<void *>(&loaded), 0, sizeof(PersistedDevicePrefs));
   std::memcpy(&loaded, buf, sizeof(PersistedDevicePrefs));
   if (loaded.magic != kPersistedPrefsMagic || loaded.version != kPersistedPrefsVersion) {
     return false;
@@ -1027,7 +1042,7 @@ inline bool load_persisted_prefs_from_buffer(const void *buf, size_t len,
     if (a.recurrence > 3) a.recurrence = 0;
   }
   clamp_prefs_to_capabilities(loaded);
-  out = loaded;
+  std::memcpy(static_cast<void *>(&out), &loaded, sizeof(PersistedDevicePrefs));
   return true;
 }
 
@@ -1046,6 +1061,7 @@ inline uint32_t stamp_local_pref_dirty(PrefMask mask,
 }
 
 
+uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept;
 bool load_persisted_prefs();
 void ensure_persisted_prefs_loaded();
 bool save_persisted_prefs();

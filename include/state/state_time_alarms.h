@@ -277,11 +277,7 @@ inline std::string sanitize_clock_label(std::string_view sv, size_t max_bytes = 
     cleaned.pop_back();
   }
   if (cleaned.size() > max_bytes) {
-    size_t cut = max_bytes;
-    while (cut > 0 && (static_cast<unsigned char>(cleaned[cut]) & 0xC0U) == 0x80U) {
-      --cut;
-    }
-    cleaned.resize(cut);
+    cleaned.resize(utf8_safe_prefix(cleaned, max_bytes).size());
     while (!cleaned.empty() && cleaned.back() == ' ') {
       cleaned.pop_back();
     }
@@ -295,17 +291,6 @@ struct WorldClockSpecItem {
 };
 
 inline int parse_world_clocks_spec(std::string_view spec, WorldClockSpecItem out_items[kMaxWorldClocks]) {
-  auto eq_ascii_ci = [](std::string_view a, std::string_view b) noexcept -> bool {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-      unsigned char ca = static_cast<unsigned char>(a[i]);
-      unsigned char cb = static_cast<unsigned char>(b[i]);
-      if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca + ('a' - 'A'));
-      if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb + ('a' - 'A'));
-      if (ca != cb) return false;
-    }
-    return true;
-  };
   int count = 0;
   size_t start = 0;
   while (start <= spec.size() && count < kMaxWorldClocks) {
@@ -324,7 +309,7 @@ inline int parse_world_clocks_spec(std::string_view spec, WorldClockSpecItem out
     if (lbl.empty()) lbl = city_from_iana_fallback(iana);
     bool dup = false;
     for (int i = 0; i < count; ++i) {
-      if (out_items[i].iana == iana && eq_ascii_ci(out_items[i].label, lbl)) {
+      if (out_items[i].iana == iana && eq_ascii_ci_sv(out_items[i].label, lbl)) {
         dup = true;
         break;
       }

@@ -178,9 +178,11 @@ script:
             uint8_t vbuf[2] = {0, 0};
             if (id(bus_internal).write_readv(0x34, &vreg, 1, vbuf, 2) == esphome::i2c::ERROR_OK) {
               const int vbat_mv = ((vbuf[0] & 0x3F) << 8) | vbuf[1];
-              const int hw_gauge = latter_core::hal_axp2101_read_gauge_pct(id(bus_internal));
-              if (hw_gauge >= 0) {
-                latter_core::pmu_telemetry().gauge_raw = hw_gauge;
+              if (latter_core::profiler_enabled()) {
+                const int hw_gauge = latter_core::hal_axp2101_read_gauge_pct(id(bus_internal));
+                if (hw_gauge >= 0) {
+                  latter_core::pmu_telemetry().gauge_raw = hw_gauge;
+                }
               }
               latter_core::BattLoad load = latter_core::BattLoad::QUIET;
               if (audio_load) {

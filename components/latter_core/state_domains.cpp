@@ -317,7 +317,6 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
   st.alert_title              = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_TITLE)]);
   st.alert_message            = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_MESSAGE)]);
   st.alert_priority           = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_PRIORITY)]);
-  st.alert_priority_level     = parse_alert_priority(st.alert_priority);
   st.alert_duration           = proto_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_DURATION)], 10);
   st.alert_chime              = proto_parse_bool(f[static_cast<size_t>(AreaCtxField::ALERT_CHIME)]);
   st.alert_camera_url         = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_CAMERA_URL)]);
@@ -550,15 +549,6 @@ bool parse_strict_nonneg_int(std::string_view raw, int &out) noexcept {
   return true;
 }
 
-std::string clamp_utf8_prefix(std::string_view sv, size_t max_bytes) {
-  if (sv.size() <= max_bytes) return std::string(sv);
-  size_t cut = max_bytes;
-  while (cut > 0U && (static_cast<uint8_t>(sv[cut]) & 0xC0U) == 0x80U) {
-    --cut;
-  }
-  return std::string(sv.substr(0U, cut));
-}
-
 void parse_pinned_page_titles_blob(std::string_view blob, std::vector<PinnedPageTitle> &dst) {
   dst.clear();
   if (blob.empty()) return;
@@ -575,7 +565,7 @@ void parse_pinned_page_titles_blob(std::string_view blob, std::vector<PinnedPage
         const std::string unescaped = proto_unescape_subfield(rec.substr(bar + 1U));
         const std::string_view trimmed = trim_ascii_ws(unescaped);
         if (!trimmed.empty()) {
-          std::string clamped = clamp_utf8_prefix(trimmed, 24U);
+          std::string clamped(utf8_safe_prefix(trimmed, 24U));
           bool updated = false;
           for (auto &existing : dst) {
             if (static_cast<int>(existing.page) == pg_idx) {

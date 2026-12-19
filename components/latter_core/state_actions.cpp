@@ -92,22 +92,10 @@ int parse_calendar_locations_catalog(std::string_view raw,
 
 namespace {
 
-bool eq_ascii_icase(std::string_view a, std::string_view b) noexcept {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0; i < a.size(); ++i) {
-    unsigned char ca = static_cast<unsigned char>(a[i]);
-    unsigned char cb = static_cast<unsigned char>(b[i]);
-    if (ca >= 'a' && ca <= 'z') ca = static_cast<unsigned char>(ca - 'a' + 'A');
-    if (cb >= 'a' && cb <= 'z') cb = static_cast<unsigned char>(cb - 'a' + 'A');
-    if (ca != cb) return false;
-  }
-  return true;
-}
-
 int parse_summary_weekday_sun0(std::string_view tok) noexcept {
   static constexpr const char *kDays[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
   for (int i = 0; i < 7; ++i) {
-    if (eq_ascii_icase(tok, kDays[i])) return i;
+    if (eq_ascii_ci_sv(tok, kDays[i])) return i;
   }
   return -1;
 }
@@ -117,7 +105,7 @@ int parse_summary_month_1to12(std::string_view tok) noexcept {
       "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
       "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
   for (int i = 0; i < 12; ++i) {
-    if (eq_ascii_icase(tok, kMonths[i])) return i + 1;
+    if (eq_ascii_ci_sv(tok, kMonths[i])) return i + 1;
   }
   return 0;
 }
@@ -154,9 +142,9 @@ void parse_summary_time_label(std::string_view raw_time,
   if (ntok == 0U) return;
 
   size_t time_idx = 1U;
-  if (eq_ascii_icase(toks[0], "TODAY")) {
+  if (eq_ascii_ci_sv(toks[0], "TODAY")) {
     out_ymd = today_ymd;
-  } else if (eq_ascii_icase(toks[0], "TOM") || eq_ascii_icase(toks[0], "TOMORROW")) {
+  } else if (eq_ascii_ci_sv(toks[0], "TOM") || eq_ascii_ci_sv(toks[0], "TOMORROW")) {
     out_ymd = add_days_ymd(today_ymd, 1);
   } else {
     const int wd = parse_summary_weekday_sun0(toks[0]);

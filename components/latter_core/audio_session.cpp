@@ -310,6 +310,13 @@ AudioArbitratorActions AudioPathArbitrator::step(uint32_t now_ms,
     }
   }
 
+  // 5. Self-expiring DMA drain mute safety net (unmutes DAC if a caller script was aborted mid-delay)
+  if (dma_drain_mute_until_ms_ != 0U &&
+      static_cast<int32_t>(dma_drain_mute_until_ms_ - now_ms) <= 0) {
+    dma_drain_mute_until_ms_ = 0U;
+    out.clear_expired_dma_mute = true;
+  }
+
   return out;
 }
 
@@ -346,7 +353,7 @@ void IntercomSessionController::emit_current_cmd() {
   ic.cam_resume_listen = false;
   latter_core::emit_doorbell_intercom(
       ic.cam_action, cam_ent, rs.cameras.selected_idx,
-      ic.cam_message, ic.cam_noise_reduction, resume_flag);
+      ic.cam_message, kDefaultCamNoiseReduction, resume_flag);
 }
 
 void IntercomSessionController::start_listen(uint32_t now_ms) {
@@ -962,7 +969,7 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
   const bool slow_unduck = (hint_flags & kHwHintSlowUnduck) != 0;
   const bool force_mute = (hint_flags & kHwHintForceMute) != 0;
   const bool force_dma_mute =
-      ((hint_flags & kHwHintDmaMute) != 0) || audio_arbitrator().dma_drain_mute_active();
+      ((hint_flags & kHwHintDmaMute) != 0) || audio_arbitrator().dma_drain_mute_active(now_ms);
 
   const bool tts_or_ann =
       rs.voice.tts_received || hw.mp_announcing || hw.ann_mix_running || voice_hint;
@@ -972,12 +979,18 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
       (force_capture ||
        ((rs.voice.active || (hw.va_running && !rs.voice.wake_word_verifying) || any_dictation || cam_ptt) &&
         !tts_or_ann));
+  const auto echo_st = audio_arbitrator().echo_stage();
+  const bool echo_draining_spk =
+      !alert_ringing &&
+      (echo_st == EchoGateStage::DrainSources || echo_st == EchoGateStage::QuietSpeaker) &&
+      (hw.phys_spk_buffered || hw.ann_mix_running || hw.snd_mix_running);
   const bool speaker_needed =
       alert_ringing || sfx_or_sound || tts_or_ann || hw.mp_playing || hw.media_mix_running ||
       cam_listen || (rs.nav.active_game > 0) || force_speaker;
 
   AudioHwDesiredState out{};
-  out.speaker_path_on = !hibernating && !force_mute && !va_capturing && speaker_needed;
+  out.speaker_path_on =
+      !hibernating && !force_mute && ((!va_capturing && speaker_needed) || echo_draining_spk);
   out.dac_muted = hibernating || !out.speaker_path_on || force_dma_mute;
   out.media_ducked =
       !hibernating && (alert_ringing || chime_active || rs.voice.active || tts_or_ann || cam_listen || va_capturing);
@@ -1007,20 +1020,25 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
   const bool phys_audio_just_stopped = prev_phys_audio_running_ && !phys_audio_running;
   prev_phys_audio_running_ = phys_audio_running;
 
+  const bool game_active = rs.nav.active_game > 0;
+  const bool game_just_stopped = prev_game_active_ && !game_active;
+  prev_game_active_ = game_active;
+
   if (!ww_model_initialized_ && (boot_sync_settled_for_audio() || now_ms > 12000U) && hw.wifi_connected) {
     ww_model_initialized_ = true;
     act.init_ww = true;
   } else if (audio_codec_wake_retry_pending()) {
     act.sync_ww = true;
   } else if (!rs.voice.active && !rs.voice.wake_word_verifying && !rs.voice.tts_received) {
-    if (phys_audio_just_stopped ||
+    if (phys_audio_just_stopped || game_just_stopped ||
         ((boot_sync_settled_for_audio() || now_ms > 12500U) && (should_wake_word_run(now_ms, hw) != hw.mww_running))) {
       act.sync_ww = true;
     }
   }
 
   // Voice Assistant stuck-open watchdog (auto-recovers mic/speaker if HA drops >35s).
-  if (rs.voice.active || rs.voice.wake_word_verifying || !rs.voice.status_text.empty()) {
+  if (rs.voice.active || rs.voice.wake_word_verifying || rs.voice.tts_received ||
+      is_any_dictation_or_ptt_active() || !rs.voice.status_text.empty()) {
     if (va_stuck_since_ms_ == 0U) {
       va_stuck_since_ms_ = (now_ms == 0U) ? 1U : now_ms;
     } else if ((now_ms - va_stuck_since_ms_ > 35000U) &&
@@ -1298,7 +1316,7 @@ bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept {
   audio_arbitrator().cancel_echo_gate();
   audio_arbitrator().cancel_media_idle_debounce();
   audio_arbitrator().cancel_announce_stall_check();
-  audio_arbitrator().set_dma_drain_mute(false);
+  audio_arbitrator().clear_dma_drain_mute();
   audio_session().preempt_for_alert(now_ms);
   audio_session().set_paused_for_va(false, now_ms);
   va_display_restore().armed = false;
@@ -1335,7 +1353,7 @@ void cancel_va_session_state(bool clear_radio_boost) noexcept {
   audio_arbitrator().cancel_echo_gate();
   audio_arbitrator().cancel_media_idle_debounce();
   audio_arbitrator().cancel_announce_stall_check();
-  audio_arbitrator().set_dma_drain_mute(false);
+  audio_arbitrator().clear_dma_drain_mute();
   if (!clear_radio_boost) {
     audio_session().note_va_phase(AudioSessionPhase::Idle);
   }

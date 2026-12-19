@@ -139,7 +139,6 @@ struct AreaContextState {
   std::string alert_title = "";
   std::string alert_message = "";
   std::string alert_priority = "normal";
-  AlertPriority alert_priority_level = AlertPriority::Normal;
   int alert_duration = 10;
   bool alert_chime = true;
   std::string alert_camera_url = "";

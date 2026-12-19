@@ -19,6 +19,16 @@
 #define LATTER_CORE_REV 2026121802L
 #endif
 
+#ifndef LATTER_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define LATTER_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LATTER_NOINLINE __declspec(noinline)
+#else
+#define LATTER_NOINLINE
+#endif
+#endif
+
 namespace latter_core {
 
 inline constexpr int kManifestProtocolContractVersion = 1;
@@ -67,7 +77,7 @@ inline bool crash_record_present() { return false; }
 inline bool firmware_rolled_back() { return false; }
 #endif
 
-inline std::string build_hardware_manifest_json() {
+LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
   const int disp_w = LATTER_SCREEN_W;
   const int disp_h = LATTER_SCREEN_H;
   const int disp_ppi = static_cast<int>(LATTER_PANEL_PPI);
@@ -95,9 +105,9 @@ inline std::string build_hardware_manifest_json() {
                               ? (((LATTER_SCREEN_H < video_max_dim) ? LATTER_SCREEN_H : video_max_dim) & ~15)
                               : 0;
   const int video_max_fps =
-      !LATTER_HAS_VIDEO_STREAM ? 0 : (LATTER_HAS_HW_JPEG ? (LATTER_HAS_BATTERY ? 10 : 15) : 5);
+      !LATTER_HAS_VIDEO_STREAM ? 0 : (LATTER_HAS_HW_JPEG ? (LATTER_HAS_BATTERY ? 12 : 15) : 5);
   const int video_grid_fps =
-      !LATTER_HAS_VIDEO_STREAM ? 0 : (LATTER_HAS_HW_JPEG ? (LATTER_HAS_BATTERY ? 5 : 8) : 2);
+      !LATTER_HAS_VIDEO_STREAM ? 0 : (LATTER_HAS_HW_JPEG ? (LATTER_HAS_BATTERY ? 6 : 8) : 2);
   char audio_buf[96];
   std::snprintf(audio_buf, sizeof(audio_buf),
                 "{\"out_rate\":%d,\"out_ch\":%d,\"out_bits\":%d,\"in_rate\":%d}",

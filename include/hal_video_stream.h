@@ -42,9 +42,12 @@ namespace latter_core {
 // 1. Pure C++20 Video Streaming Helpers & Constants
 // ------------------------------------------------------------------------------
 
-inline constexpr size_t kMaxJpegBytes = LATTER_HAS_HW_JPEG ? (192U * 1024U) : (96U * 1024U);
-// kVideoMaxViewportDim (768U with HW JPEG, 512U otherwise) is canonically exported by hal_manifest.h.
+inline constexpr size_t kMaxJpegBytes =
+    LATTER_HAS_HW_JPEG ? ((LATTER_VIDEO_MAX_VIEWPORT_DIM > 768) ? (256U * 1024U) : (192U * 1024U)) : (96U * 1024U);
+// kVideoMaxViewportDim (768U default with HW JPEG, 512U otherwise; board-overridable via capabilities.video_max_dim)
+// is canonically exported by hal_manifest.h.
 inline constexpr uint32_t kVideoHttpConnectTimeoutMs = 3000U;
+inline constexpr uint32_t kVideoStopWaitTimeoutMs = kVideoHttpConnectTimeoutMs + 500U;
 inline constexpr uint32_t kVideoHttpReadPollMs = 150U;
 inline constexpr uint32_t kVideoStreamStallTimeoutMs = 4000U;
 inline constexpr uint32_t kVideoOfflineBackoffMs = 15000U;
@@ -207,7 +210,7 @@ class LatterVideoClient {
 
   void start(std::string_view url, uint16_t max_w, uint16_t max_h);
   void stop();
-  bool stop_and_wait(uint32_t timeout_ms = 2000U) noexcept;
+  bool stop_and_wait(uint32_t timeout_ms = kVideoStopWaitTimeoutMs) noexcept;
 
   bool is_active() const noexcept;
   bool is_quiesced() const noexcept;

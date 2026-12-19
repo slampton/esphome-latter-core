@@ -118,12 +118,13 @@ script:
           static int last_mode = -1;
           static uint32_t last_imu_ms = 100U;
           Mode mode = static_cast<Mode>(mode_id);
-          if (mode == Mode::WakeOnMotion && latter_core::imu_wom().failed) {
+          const uint32_t now_imu_ms = millis();
+          if (mode == Mode::WakeOnMotion && latter_core::imu_wom_in_backoff(now_imu_ms)) {
             mode = Mode::AccelOnly;
           }
           const bool polled = (mode == Mode::AccelOnly || mode == Mode::AccelAndGyro);
           const uint32_t want_imu_ms =
-              (polled && latter_core::imu_wom_qualifying(millis())) ? 50U : 100U;
+              (polled && latter_core::imu_wom_qualifying(now_imu_ms)) ? 50U : 100U;
           if (polled && want_imu_ms != last_imu_ms) {
             last_imu_ms = want_imu_ms;
             id(imu).set_update_interval(want_imu_ms);
@@ -132,7 +133,6 @@ script:
             }
           }
           if (static_cast<int>(mode) == last_mode) return;
-          last_mode = static_cast<int>(mode);
           auto &rs = latter_core::runtime_state();
           if (mode == Mode::WakeOnMotion) {
             rs.hw_motion_mag = 0.0f;
@@ -142,9 +142,11 @@ script:
             }
             float thresh = latter_core::get_pickup_motion_threshold(false);
             if (rs.audio.speaker_enabled() && thresh < 0.22f) thresh = 0.22f;
-            if (latter_core::hal_imu_wom_enter(id(bus_internal), latter_core::imu_wom_threshold_mg(thresh))) return;
+            if (latter_core::hal_imu_wom_enter(id(bus_internal), latter_core::imu_wom_threshold_mg(thresh))) {
+              last_mode = static_cast<int>(Mode::WakeOnMotion);
+              return;
+            }
             mode = Mode::AccelOnly;
-            last_mode = static_cast<int>(Mode::AccelOnly);
           }
           latter_core::hal_imu_wom_exit(id(bus_internal));
           if (mode != Mode::Off) {
@@ -164,4 +166,6 @@ script:
             }
           }
           uint8_t qmi_ctrl7[2] = {0x08, latter_core::qmi8658_ctrl7_for_power_mode(mode)};
-          id(bus_internal).write(0x6B, qmi_ctrl7, 2);
+          if (id(bus_internal).write(0x6B, qmi_ctrl7, 2) == esphome::i2c::ERROR_OK) {
+            last_mode = static_cast<int>(mode);
+          }

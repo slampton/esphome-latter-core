@@ -464,6 +464,7 @@ script:
           if (dismiss_out.resync_camera_stream) {
             id(sync_camera_stream).execute();
           }
+          id(apply_power_policy).execute();
           latter_ui::schedule_disp_update(&id(disp1));
 
   - id: throttled_disp_update
