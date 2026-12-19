@@ -133,9 +133,9 @@ inline int parse_cameras_records(std::string_view raw, CameraRecord *out, int ma
   const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
   int idx = 0;
   for (size_t r = 0; r < n && idx < cap; ++r) {
-    std::string_view f[6]{};
-    const size_t fc = proto_split_fields(recs[r], f, 6, '|');
-    if (fc != 5U || f[0].empty()) continue;
+    std::string_view f[5]{};
+    const size_t fc = proto_split_fields(recs[r], f, 5, '|');
+    if (fc < 5U || f[0].empty()) continue;
     out[idx].entity_id = proto_unescape_subfield(f[0]);
     out[idx].name = f[1].empty() ? out[idx].entity_id : proto_unescape_subfield(f[1]);
     out[idx].area_id = proto_unescape_subfield(f[2]);
@@ -174,9 +174,9 @@ inline int count_configured_cameras(const AreaContextState &ac = area_ctx_state(
     const size_t n = proto_split_fields(ac.cameras_summary, recs, static_cast<size_t>(MAX_CAMERA_SLOTS), kProtocolRecordSep);
     int valid = 0;
     for (size_t r = 0; r < n; ++r) {
-      std::string_view f[6]{};
-      const size_t fc = proto_split_fields(recs[r], f, 6, '|');
-      if (fc == 5U && !f[0].empty()) ++valid;
+      std::string_view f[5]{};
+      const size_t fc = proto_split_fields(recs[r], f, 5, '|');
+      if (fc >= 5U && !f[0].empty()) ++valid;
     }
     if (valid > 0) return valid;
   }
@@ -398,6 +398,16 @@ inline std::string strip_query_param(std::string_view url, std::string_view key)
   return out;
 }
 
+inline bool is_safe_camera_entity_id(std::string_view sv) noexcept {
+  if (sv.empty() || sv.size() > 128U) return false;
+  for (unsigned char ch : sv) {
+    const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                    (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
 inline std::string build_camera_single_stream_url(std::string_view base_stream_url,
                                                   std::string_view entity_id,
                                                   uint16_t w, uint16_t h, uint8_t fps,
@@ -406,6 +416,7 @@ inline std::string build_camera_single_stream_url(std::string_view base_stream_u
   std::string out = strip_query_param(base_stream_url, "entity_id");
   const char sep = (out.find('?') == std::string::npos) ? '?' : '&';
   if (!entity_id.empty()) {
+    if (!is_safe_camera_entity_id(entity_id)) return "";
     out.push_back(sep);
     out.append("entity_id=");
     out.append(entity_id);
@@ -437,7 +448,7 @@ inline std::string build_camera_grid_stream_url(std::string_view base_stream_url
   std::string cams_csv;
   const int lim = std::min(count, 4);
   for (int i = 0; i < lim; ++i) {
-    if (entities[i].empty()) continue;
+    if (entities[i].empty() || !is_safe_camera_entity_id(entities[i])) continue;
     if (!cams_csv.empty()) cams_csv.push_back(',');
     cams_csv.append(entities[i]);
   }
@@ -481,7 +492,10 @@ inline std::string build_camera_snapshot_url(std::string_view base_snap_url,
     out.push_back('=');
     out.append(v);
   };
-  if (!entity_id.empty()) append_kv("entity_id", entity_id);
+  if (!entity_id.empty()) {
+    if (!is_safe_camera_entity_id(entity_id)) return "";
+    append_kv("entity_id", entity_id);
+  }
   append_kv("fit", fill ? "fill" : "contain");
   if (rot90) append_kv("rot", "90");
   append_kv("ts", std::to_string(ts_ms));

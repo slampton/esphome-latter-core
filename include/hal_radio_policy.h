@@ -299,6 +299,7 @@ inline int beacon_mode_index(const std::string &opt) {
 
 inline constexpr uint32_t kHaConnectWaitMs = 30000U;
 inline constexpr uint32_t kHaPostConnectSettleMs = 20000U;
+inline constexpr uint32_t kHaPostHelloSettleHoldMs = 3000U;
 inline constexpr uint32_t kHelloInFlightCapMs = 31000U;
 inline constexpr uint32_t kBeaconPostHelloSettleMs = 3000U;
 inline constexpr uint32_t kBleColdBootStaggerMs = 3000U;
@@ -453,13 +454,21 @@ inline constexpr bool ha_link_settling_active(bool wifi_connected, bool ota_in_p
                                               uint32_t last_wifi_connect_ms,
                                               uint32_t last_ha_connect_ms,
                                               uint32_t last_ha_disconnect_ms,
-                                              uint32_t now_ms) {
+                                              uint32_t now_ms,
+                                              bool post_hello_settled = false,
+                                              uint32_t post_hello_settled_ms = 0U) {
   if (!wifi_connected || ota_in_progress) return false;
   if (!api_subscribed) {
     return ha_connect_wait_active(wifi_connected, false, last_wifi_connect_ms, last_ha_disconnect_ms, now_ms);
   }
-  return last_ha_connect_ms != 0U &&
-         static_cast<uint32_t>(now_ms - last_ha_connect_ms) < kHaPostConnectSettleMs;
+  if (last_ha_connect_ms == 0U ||
+      static_cast<uint32_t>(now_ms - last_ha_connect_ms) >= kHaPostConnectSettleMs) {
+    return false;
+  }
+  if (post_hello_settled && post_hello_settled_ms != 0U) {
+    return static_cast<uint32_t>(now_ms - post_hello_settled_ms) < kHaPostHelloSettleHoldMs;
+  }
+  return true;
 }
 
 inline constexpr bool hello_sync_in_progress(bool hello_in_flight, uint32_t hello_started_ms,

@@ -68,6 +68,24 @@ template struct BridgeRob<MipiDsiBufferTag, &esphome::mipi_dsi::MipiDsi::buffer_
 
 namespace latter_core {
 
+#if defined(USE_API) && defined(USE_API_HOMEASSISTANT_SERVICES)
+bool emit_api_rpc_event(std::string_view frame) {
+  if (esphome::api::global_api_server == nullptr ||
+      !esphome::api::global_api_server->is_connected()) {
+    return false;
+  }
+  esphome::api::HomeassistantActionRequest req;
+  req.service = esphome::StringRef::from_lit("esphome.latter_rpc");
+  req.is_event = true;
+  req.data.init(1);
+  auto &kv = req.data.emplace_back();
+  kv.key = esphome::StringRef::from_lit("p");
+  kv.value = esphome::StringRef(frame.data(), frame.size());
+  esphome::api::global_api_server->send_homeassistant_action(req);
+  return true;
+}
+#endif
+
 #ifdef USE_VOICE_ASSISTANT
 void stop_va_microphone(esphome::voice_assistant::VoiceAssistant *va) {
   if (va == nullptr) return;

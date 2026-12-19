@@ -431,6 +431,7 @@ struct LatterVideoClient::Impl {
     cfg.url = url.c_str();
     cfg.method = HTTP_METHOD_GET;
     cfg.timeout_ms = static_cast<int>(kVideoHttpConnectTimeoutMs);
+    cfg.disable_auto_redirect = true;
     cfg.keep_alive_enable = true;
     cfg.buffer_size = static_cast<int>(kVideoHttpRxBufBytes);
     cfg.buffer_size_tx = 1024;

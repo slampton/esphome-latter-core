@@ -166,7 +166,7 @@ inline constexpr ShortcutRouteSpec kShortcutRoutes[] = {
     {RouteId::MUSIC_LYRICS, "music:lyrics", "Music Lyrics", false, ShortcutRouteCap::NONE},
     {RouteId::MUSIC_INFO, "music:info", "Track Info", false, ShortcutRouteCap::NONE},
     {RouteId::REMOTE_DEVICES, "remote:devices", "Remote Devices", false, ShortcutRouteCap::NONE},
-    {RouteId::TOOLS_STOPWATCH, "tools:stopwatch", "Analog Chronograph", false, ShortcutRouteCap::ROUND},
+    {RouteId::TOOLS_STOPWATCH, "tools:stopwatch", "Chronograph", false, ShortcutRouteCap::ROUND},
     {RouteId::TOOLS_LEVEL, "tools:level", "Bubble Level", false, ShortcutRouteCap::IMU},
     {RouteId::TOOLS_FLASHLIGHT, "tools:flashlight", "Flashlight", false, ShortcutRouteCap::NONE},
     {RouteId::TOOLS_CALCULATOR, "tools:calculator", "Calculator", false, ShortcutRouteCap::NONE},

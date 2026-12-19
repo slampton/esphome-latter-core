@@ -330,11 +330,11 @@ struct CalendarWindowEvent {
   int16_t end_min = -1;     // 0..1440 local minutes from midnight (-1 when all_day)
   uint8_t all_day = 0;
   uint8_t cal_idx = 0;
-  char uid[72]{};
-  char recurrence_id[40]{};
-  char title[60]{};
+  char uid[128]{};
+  char recurrence_id[64]{};
+  char title[65]{};
   char location[68]{};
-  char description[144]{};
+  char description[161]{};
 
   void reset_in_place() noexcept {
     start_ymd = 0;

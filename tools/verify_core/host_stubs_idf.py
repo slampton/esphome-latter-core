@@ -616,6 +616,7 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "  http_event_handle_cb event_handler;\n"
         "  void *user_data;\n"
         "  esp_err_t (*crt_bundle_attach)(void *);\n"
+        "  bool disable_auto_redirect;\n"
         "} esp_http_client_config_t;\n"
         "inline esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *) {\n"
         "  return reinterpret_cast<esp_http_client_handle_t>(1);\n"

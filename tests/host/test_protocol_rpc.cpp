@@ -161,57 +161,37 @@ void test_protocol_v1_and_rpc() {
     void publish_state(const std::string &s) { frames.push_back(s); }
   } outbox;
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  LATTER_CHECK(latter_rpc::kMaxRpcFrameBytes <= 240);
 
   latter_rpc::emit(&outbox, "set_active_area", {{"area_id", "kitchen"}});
   LATTER_CHECK(outbox.frames.size() == 1);
-  LATTER_CHECK(outbox.frames[0].size() <= 240 && outbox.frames[0].size() <= latter_rpc::kMaxRpcFrameBytes);
+  LATTER_CHECK(outbox.frames[0].find("|{\"s\":\"set_active_area\"") != std::string::npos);
 
   std::string utf8_stress;
   for (int i = 0; i < 95; ++i) {
     utf8_stress += (i % 2 == 0) ? "\xE2\x80\x94" : "\xF0\x9F\x8E\xB5";
     utf8_stress += "ab";
   }
-  uint32_t now_ms = 1000;
-  latter_rpc::step_outbox_loop(now_ms);
-  now_ms += 40;
-  latter_rpc::step_outbox_loop(now_ms);
   latter_rpc::emit(&outbox, "device_hello", {
       {"contract", "1"},
       {"boot_id", "777"},
       {"manifest", utf8_stress},
   });
-  LATTER_CHECK(latter_rpc::has_pending_frames());
-  static_assert(latter_rpc::kMinInterFrameMs == 18U, "Outbox pacing must stay at 18 ms");
-  const size_t after_emit_count = outbox.frames.size();
-  now_ms += 2;
-  latter_rpc::step_outbox_loop(now_ms);
-  now_ms += 10;
-  latter_rpc::step_outbox_loop(now_ms);
-  LATTER_CHECK(outbox.frames.size() == after_emit_count);
-  while (latter_rpc::has_pending_frames()) {
-    now_ms += 20;
-    latter_rpc::step_outbox_loop(now_ms);
-  }
-  std::string joined;
-  for (size_t i = 1; i < outbox.frames.size(); ++i) {
-    LATTER_CHECK(outbox.frames[i].size() <= 240);
-    LATTER_CHECK(outbox.frames[i].size() <= latter_rpc::kMaxRpcFrameBytes);
-    LATTER_CHECK(is_valid_utf8(outbox.frames[i]));
-    const size_t bar = outbox.frames[i].find('|');
-    LATTER_CHECK(bar != std::string::npos);
-    joined += outbox.frames[i].substr(bar + 1);
-  }
-  LATTER_CHECK(joined.find(utf8_stress) != std::string::npos);
+  LATTER_CHECK(outbox.frames.size() == 2);
+  LATTER_CHECK(is_valid_utf8(outbox.frames[1]));
+  const size_t bar = outbox.frames[1].find('|');
+  LATTER_CHECK(bar != std::string::npos);
+  LATTER_CHECK(outbox.frames[1].substr(bar + 1).find(utf8_stress) != std::string::npos);
 
-  for (size_t k = 0; k < latter_rpc::kRpcQueueCapacity + 8; ++k) {
+  // Oversized payload beyond kMaxRpcPayloadBytes is rejected cleanly.
+  std::string huge(latter_rpc::kMaxRpcPayloadBytes + 64U, 'x');
+  latter_rpc::emit(&outbox, "device_hello", {{"manifest", huge}});
+  LATTER_CHECK(outbox.frames.size() == 2);
+
+  // Sequence counter advances monotonically on repeated emissions.
+  for (size_t k = 0; k < 8; ++k) {
     latter_rpc::emit(&outbox, "area_action", {{"entity_id", "light.flood"}, {"action", "toggle"}});
   }
-  LATTER_CHECK(latter_rpc::rpc_state().count <= latter_rpc::kRpcQueueCapacity);
-  while (latter_rpc::has_pending_frames()) {
-    now_ms += 20;
-    latter_rpc::step_outbox_loop(now_ms);
-  }
+  LATTER_CHECK(outbox.frames.size() == 10);
 
   LATTER_CHECK(latter_rpc::classify_browse_mode("areas") == latter_rpc::SlotChannel::AREA_LIST);
   LATTER_CHECK(latter_rpc::classify_browse_mode("entities") == latter_rpc::SlotChannel::AREA_ENTITIES);
@@ -912,10 +892,11 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121802L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121803L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
-    LATTER_CHECK(sys_core.find("latter_rpc_outbox") != std::string::npos);
+    LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
+    LATTER_CHECK(sys_core.find("latter_rpc_outbox") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_ha_client_connected") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_proto_domain_pushed") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_device_command") == std::string::npos);
@@ -1001,13 +982,15 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(cmd_prof_off.set_ble_prof_log && !cmd_prof_off.ble_prof_log_val && !profiler_enabled());
     LATTER_CHECK(profiler_timer_state().last_logged_pwr_state == -1);
 
-    // 410 B device_telemetry packs into 2 frames <= kMaxRpcFrameBytes, and 10+ part & max-seq frames never exceed cap
+    // Atomic single-packet device_telemetry & uint32_t seq wraparound (0xFFFFFFFF -> 1)
     {
       latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
       latter_rpc::rpc_state().boot_id = 0xec1b416eU;
       latter_rpc::rpc_state().next_seq = 11U;
+      latter_rpc::bind_sensor_sink(&default_box);
+      default_box.published.clear();
       std::string link_p(240, 'a');
-      const std::string tel_json = latter_rpc::build_rpc_json("device_telemetry", {
+      latter_rpc::emit(nullptr, "device_telemetry", {
           {"link_json", link_p},
           {"int_ram_free_kb", "91"},
           {"int_ram_min_kb", "54"},
@@ -1016,76 +999,17 @@ void test_proto_wire_escaping_and_base_fold() {
           {"ble_active", "1"},
           {"profiler_on", "0"},
       });
-      LATTER_CHECK(tel_json.size() > 400U && tel_json.size() <= 426U);
-      LATTER_CHECK(latter_rpc::enqueue_chunked_json(tel_json));
-      LATTER_CHECK(latter_rpc::rpc_state().count == 2U);
-
-      latter_rpc::bind_sensor_sink(&default_box);
-      default_box.published.clear();
-      latter_rpc::step_outbox_loop(1000U);
-      latter_rpc::step_outbox_loop(1001U);
       LATTER_CHECK(default_box.published.size() == 1U);
-      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1010U) == 8U);
-      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1019U) >= 1U);
-      latter_rpc::step_outbox_loop(1019U);
-      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1019U) == 0U);
-      latter_rpc::step_outbox_loop(1020U);
-      LATTER_CHECK(default_box.published.size() == 2U);
-      for (const auto &f : default_box.published) {
-        LATTER_CHECK(f.size() <= latter_rpc::kMaxRpcFrameBytes);
-      }
+      LATTER_CHECK(default_box.published[0].rfind("ec1b416e:11|{", 0) == 0);
+      LATTER_CHECK(default_box.published[0].size() > 400U);
 
-      latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-      latter_rpc::rpc_state().boot_id = 0xdeadbeefU;
       latter_rpc::rpc_state().next_seq = 0xFFFFFFFFU;
-      latter_rpc::bind_sensor_sink(&default_box);
       default_box.published.clear();
-      std::string many_parts(2200U, 'z');
-      LATTER_CHECK(latter_rpc::enqueue_chunked_json(many_parts));
-      LATTER_CHECK(latter_rpc::rpc_state().count >= 10U);
-      uint32_t t_drain = 2000U;
-      while (latter_rpc::has_pending_frames()) {
-        latter_rpc::step_outbox_loop(t_drain);
-        t_drain += 20U;
-      }
-      LATTER_CHECK(default_box.published.size() >= 10U);
-      for (const auto &f : default_box.published) {
-        LATTER_CHECK(f.size() <= latter_rpc::kMaxRpcFrameBytes);
-      }
-      latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-      latter_rpc::bind_sensor_sink(&default_box);
-    }
-
-    // Sleep-gap bypass (> kSleepBypassPassesMs): awake 2-pass delay stays active at 36 ms,
-    // while screen-off sleep (>= 200 ms) publishes the next frame immediately on pass 1.
-    {
-      latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-      latter_rpc::rpc_state().boot_id = 0xec1b416eU;
-      latter_rpc::rpc_state().next_seq = 21U;
-      std::string link_p(240, 'b');
-      const std::string tel_json = latter_rpc::build_rpc_json("device_telemetry", {
-          {"link_json", link_p},
-          {"int_ram_free_kb", "80"},
-          {"int_ram_min_kb", "40"},
-          {"int_ram_largest_kb", "38"},
-          {"psram_min_kb", "553"},
-          {"ble_active", "1"},
-          {"profiler_on", "1"},
-      });
-      LATTER_CHECK(latter_rpc::enqueue_chunked_json(tel_json));
-      LATTER_CHECK(latter_rpc::rpc_state().count == 2U);
-
-      latter_rpc::bind_sensor_sink(&default_box);
-      default_box.published.clear();
-      latter_rpc::step_outbox_loop(1000U);
-      LATTER_CHECK(default_box.published.size() == 1U);
-      latter_rpc::step_outbox_loop(1036U);
-      LATTER_CHECK(default_box.published.size() == 1U);
-      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1036U) == 1U);
-      LATTER_CHECK(latter_rpc::outbox_next_delay_ms(1250U) == 0U);
-      latter_rpc::rpc_state().passes_since_publish = 0U;
-      latter_rpc::step_outbox_loop(2000U);
+      latter_rpc::emit(nullptr, "set_active_area", {{"area_id", "studio"}});
+      latter_rpc::emit(nullptr, "set_active_area", {{"area_id", "kitchen"}});
       LATTER_CHECK(default_box.published.size() == 2U);
+      LATTER_CHECK(default_box.published[0].rfind("ec1b416e:4294967295|{", 0) == 0);
+      LATTER_CHECK(default_box.published[1].rfind("ec1b416e:1|{", 0) == 0);
 
       latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
       latter_rpc::bind_sensor_sink(&default_box);
@@ -1235,11 +1159,6 @@ void test_area_light_color_slots_and_rpc() {
   latter_rpc::bind_sensor_sink(&box);
 
   emit_area_action("light.desk_lamp", "set_color", -1, "office", "#3388FF");
-  uint32_t t_drain = 1000U;
-  while (latter_rpc::has_pending_frames()) {
-    t_drain += 50U;
-    latter_rpc::step_outbox_loop(t_drain);
-  }
   LATTER_CHECK(box.frames.size() == 1U);
   LATTER_CHECK(box.frames[0].find("\"action\":\"set_color\"") != std::string::npos);
   LATTER_CHECK(box.frames[0].find("\"code\":\"#3388FF\"") != std::string::npos);
@@ -1247,26 +1166,14 @@ void test_area_light_color_slots_and_rpc() {
 
   box.frames.clear();
   emit_area_action("light.desk_lamp", "set_color", -1, "office", "123456");
-  while (latter_rpc::has_pending_frames()) {
-    t_drain += 50U;
-    latter_rpc::step_outbox_loop(t_drain);
-  }
   LATTER_CHECK(box.frames.empty());  // non-hex rejected
 
   emit_area_action("lock.front_door", "unlock", -1, "entry", "123456");
-  while (latter_rpc::has_pending_frames()) {
-    t_drain += 50U;
-    latter_rpc::step_outbox_loop(t_drain);
-  }
   LATTER_CHECK(box.frames.empty());  // security PIN blocked without session key
 
   LATTER_CHECK(latter_rpc::set_pin_session_key(
       "a1b2c3d4", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
   emit_area_action("lock.front_door", "unlock", -1, "entry", "123456");
-  while (latter_rpc::has_pending_frames()) {
-    t_drain += 50U;
-    latter_rpc::step_outbox_loop(t_drain);
-  }
   LATTER_CHECK(box.frames.size() == 1U);
   LATTER_CHECK(box.frames[0].find("\"code\":\"v1:a1b2c3d4:") != std::string::npos);
 
@@ -1284,20 +1191,12 @@ void test_area_light_color_slots_and_rpc() {
     latter_rpc::bind_sensor_sink(&box);
 
     emit_remote_action(2, "volume_set", "", nullptr, 0.0f, 118);
-    while (latter_rpc::has_pending_frames()) {
-      t_drain += 50U;
-      latter_rpc::step_outbox_loop(t_drain);
-    }
     LATTER_CHECK(box.frames.size() == 1U);
     LATTER_CHECK(box.frames[0].find("\"action\":\"volume_set\"") != std::string::npos);
     LATTER_CHECK(box.frames[0].find("\"volume_level\":\"100\"") != std::string::npos);
 
     box.frames.clear();
     emit_remote_action(2, "command", "up");
-    while (latter_rpc::has_pending_frames()) {
-      t_drain += 50U;
-      latter_rpc::step_outbox_loop(t_drain);
-    }
     LATTER_CHECK(box.frames.size() == 1U);
     LATTER_CHECK(box.frames[0].find("\"command\":\"up\"") != std::string::npos);
     LATTER_CHECK(box.frames[0].find("volume_level") == std::string::npos);
@@ -1306,10 +1205,6 @@ void test_area_light_color_slots_and_rpc() {
     // 4b. Remote voice dictation RPC (send_text) + STT trailing punctuation / UTF-8 cap + slot/cap cancellation
     box.frames.clear();
     emit_remote_action(1, "send_text", "", nullptr, 0.0f, -1, "latter test");
-    while (latter_rpc::has_pending_frames()) {
-      t_drain += 50U;
-      latter_rpc::step_outbox_loop(t_drain);
-    }
     LATTER_CHECK(box.frames.size() == 1U);
     LATTER_CHECK(box.frames[0].find("\"action\":\"send_text\"") != std::string::npos);
     LATTER_CHECK(box.frames[0].find("\"text\":\"latter test\"") != std::string::npos);
@@ -1581,7 +1476,8 @@ void test_protocol_and_optimistic_sync() {
     LATTER_CHECK(hello_seq > seq2);
     LATTER_CHECK(dp.key_edit_seq[static_cast<size_t>(PrefKey::HOME_SUN)] == hello_seq);
 
-    // Single-RPC record_local_custom_color_save marks THEME_COLOR_HEX + ACCENT_COLOR dirty
+    // record_local_custom_color_save flushes sibling dirty bits first so cumulative ACK never wipes them,
+    // and emits only save_custom_color when no sibling dirty bits are pending.
     box.published.clear();
     link_state().ha_connected = true;
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
@@ -1591,13 +1487,19 @@ void test_protocol_and_optimistic_sync() {
     LATTER_CHECK(p.custom_theme_rgb == 0x112233U && p.accent_color == 4U);
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::THEME_COLOR_HEX)).any());
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::ACCENT_COLOR)).any());
-    uint32_t t = 2050U;
-    while (latter_rpc::has_pending_frames()) latter_rpc::step_outbox_loop(t += 40U);
     std::string joined;
     for (const auto &fr : box.published) joined += fr;
     LATTER_CHECK(joined.find("save_custom_color") != std::string::npos);
     LATTER_CHECK(joined.find("\"client_seq\":") != std::string::npos);
-    LATTER_CHECK(joined.find("set_device_prefs") == std::string::npos);
+    LATTER_CHECK(joined.find("set_device_prefs") != std::string::npos);
+
+    p.dirty_mask.clear();
+    box.published.clear();
+    record_local_custom_color_save(0x445566U, 2100U, eff);
+    std::string joined2;
+    for (const auto &fr : box.published) joined2 += fr;
+    LATTER_CHECK(joined2.find("save_custom_color") != std::string::npos);
+    LATTER_CHECK(joined2.find("set_device_prefs") == std::string::npos);
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   }
 
@@ -1809,6 +1711,152 @@ void test_adversarial_mjpeg_and_protocol() {
   }
 }
 
+void test_wave5_comm_layer_hardening() {
+  using namespace latter_core;
+
+  // [A-1] Cross-reload area_context epoch change resets ephemeral push_seq & alert_id guards
+  {
+    reset_runtime_state();
+    reset_all_proto_rev_guards();
+    auto &rs = runtime_state();
+    std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
+    ac_tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "office";
+    ac_tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Office";
+    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(100U, 1U, ac_tok)));
+    rs.slot_last_push_seq[0] = 42;
+    rs.music.lyrics.last_applied_push_seq = 17;
+    calendar_window_store().last_applied_push_seq = 9;
+    rs.alert.last_seen_alert_id = 55;
+
+    // New non-zero epoch (HA reload while TCP stays up) resets ephemeral action guards
+    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(200U, 1U, ac_tok)));
+    LATTER_CHECK(rs.slot_last_push_seq[0] == 0);
+    LATTER_CHECK(rs.music.lyrics.last_applied_push_seq == 0);
+    LATTER_CHECK(calendar_window_store().last_applied_push_seq == 0);
+    LATTER_CHECK(rs.alert.last_seen_alert_id == -1);
+  }
+
+  // [A-2] build_music_track_key applies 96 B / 64 B UTF-8 pre-escape truncation
+  {
+    const std::string long_title(120, 'A');
+    const std::string long_artist(90, 'B');
+    const std::string key = build_music_track_key(long_title, long_artist);
+    LATTER_CHECK(key == (std::string(96, 'A') + "|" + std::string(64, 'B')));
+    // Escapes after truncation never split an escape sequence
+    const std::string piped_title = std::string(95, 'X') + "|";
+    const std::string key2 = build_music_track_key(piped_title, "Y");
+    LATTER_CHECK(key2 == (std::string(95, 'X') + "\\p|Y"));
+  }
+
+  // [A-3] CalendarWindowEvent preserves 96+ byte UID & recurrence_id
+  {
+    const std::string long_uid(96, 'u');
+    const std::string long_rec(48, 'r');
+    const std::string rec = std::string("2026-12-20") + kProtocolFieldSep + "2026-12-20" +
+                            kProtocolFieldSep + "540" + kProtocolFieldSep + "600" +
+                            kProtocolFieldSep + "0" + kProtocolFieldSep + "1" +
+                            kProtocolFieldSep + long_uid + kProtocolFieldSep + long_rec +
+                            kProtocolFieldSep + "Title" + kProtocolFieldSep + "Loc" +
+                            kProtocolFieldSep + "Desc" + kProtocolFieldSep + "v010_future_col";
+    CalendarWindowEvent ev{};
+    LATTER_CHECK(parse_calendar_window_event_record(rec, ev));
+    LATTER_CHECK(std::string(ev.uid) == long_uid);
+    LATTER_CHECK(std::string(ev.recurrence_id) == long_rec);
+  }
+
+  // [A-4] Forward-compat trailing columns tolerated on shortcut, camera, calendar sources, and alarms parsers
+  {
+    ShortcutItem si{};
+    const std::string sc_rec =
+        "entity|light.a|toggle|Lamp|mdi:lightbulb|0|1|glass|default|0|0|0|1|1|v010_extra";
+    LATTER_CHECK(parse_shortcut_record(sc_rec, si));
+    LATTER_CHECK(si.target == "light.a");
+
+    CameraRecord cams[2]{};
+    const std::string cam_rec = "camera.front|Front|foyer|15|lock.front|v010_extra";
+    LATTER_CHECK(parse_cameras_records(cam_rec, cams, 2) == 1);
+    area_ctx_state().cameras_summary = cam_rec;
+    LATTER_CHECK(count_configured_cameras() == 1);
+
+    CalendarSourceMeta srcs[2]{};
+    const std::string cal_src = "calendar.work|Work|1|1|1|v010_extra";
+    LATTER_CHECK(parse_calendar_sources_meta(cal_src, srcs, 2) == 1);
+    LATTER_CHECK(collect_writable_calendar_sources(cal_src, srcs, nullptr, 2) == 1);
+
+    PersistedAlarmPref alarms[kMaxAlarms]{};
+    uint8_t acnt = 0U;
+    LATTER_CHECK(parse_alarms_summary("07:30|1|1|v010_extra", alarms, acnt));
+    LATTER_CHECK(acnt == 1U && alarms[0].hour == 7U && alarms[0].minute == 30U);
+
+    // apply_music_lyrics_action rejects chunk_count <= 0
+    MusicLyricsState lyr{};
+    LATTER_CHECK(!apply_music_lyrics_action(1, 1, 0, 0, "A|B", false, "0\x1fhi", lyr));
+  }
+
+  // [A-6] Cumulative dirty_mask sent on back-to-back local pref edits
+  {
+    reset_runtime_state();
+    MockRpcOutbox box{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::bind_sensor_sink(&box);
+    link_state().ha_connected = true;
+    auto &p = persisted_prefs();
+    p = PersistedDevicePrefs{};
+    uint32_t eff = 0U;
+    LATTER_CHECK(record_local_pref_edit(PrefKey::NIGHT_BRIGHTNESS, "25", 1000U, eff));
+    box.published.clear();
+    LATTER_CHECK(record_local_pref_edit(PrefKey::DAY_BRIGHTNESS, "88", 1100U, eff));
+    LATTER_CHECK(box.published.size() == 1U);
+    LATTER_CHECK(box.published[0].find("night_brightness=25") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("day_brightness=88") != std::string::npos);
+  }
+
+  // [A-8], [A-9], [A-12], [B-2], [B-3] Reconnect retention, ping rescue, PIN scrub/relock, early settle release
+  {
+    reset_runtime_state();
+    reset_all_proto_rev_guards();
+    device_prefs_state().epoch = 500U;
+    device_prefs_state().rev = 3U;
+    area_ctx_state().epoch = 500U;
+    shortcuts_state().epoch = 500U;
+    LATTER_CHECK(latter_rpc::set_pin_session_key(
+        "11223344", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    runtime_state().nav.settings_pin_unlocked = true;
+
+    // [A-12] Key rotation to different key_id relocks settings_pin_unlocked
+    LATTER_CHECK(try_handle_pin_session_key_command(
+        "set_pin_key:55667788:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    LATTER_CHECK(!runtime_state().nav.settings_pin_unlocked);
+
+    // [A-13] wrap_pin_code rejects '|' and control characters in entity_id/action
+    LATTER_CHECK(latter_rpc::wrap_pin_code("lock.a|b", "unlock", "1234").empty());
+    LATTER_CHECK(latter_rpc::wrap_pin_code("lock.a", "un\nlock", "1234").empty());
+    LATTER_CHECK(build_camera_single_stream_url("http://ha/api/latter/camera_stream/d?sig=1", "camera.a&x=1", 320, 240, 5, false).empty());
+
+    // [B-2] Same-boot connect retains (epoch, rev) and pre-seeds synced_domains_mask
+    apply_api_ha_connected_state(2000U);
+    LATTER_CHECK(device_prefs_state().epoch == 500U && device_prefs_state().rev == 3U);
+    LATTER_CHECK((hello_sync_state().synced_domains_mask & kBootSyncRequiredMask) == kBootSyncRequiredMask);
+
+    // [A-8] Ping rescues hello before prefs hydrate even within 1500 ms of last_sent_ms
+    reset_hello_sync_on_connect();
+    mark_hello_sent(3000U, PrefMask{}, 0U);
+    LATTER_CHECK(should_trigger_hello_on_ping(3200U, PrefMask{}, 0U));
+    LATTER_CHECK(!should_trigger_hello_on_ping(3400U, PrefMask{}, 0U));  // 500 ms ping burst guard
+
+    // [B-3] ha_link_settling_active releases 3000 ms after post_hello_settled
+    LATTER_CHECK(ha_link_settling_active(true, false, true, 1000U, 2000U, 0U, 4000U, true, 2200U));
+    LATTER_CHECK(!ha_link_settling_active(true, false, true, 1000U, 2000U, 0U, 5300U, true, 2200U));
+    LATTER_CHECK(ha_link_settling_active(true, false, true, 1000U, 2000U, 0U, 5300U, false, 0U));
+
+    // [A-12] Disconnect clears PIN session key when ha_clients == 0
+    link_report().ha_clients = 1U;
+    apply_api_ha_disconnected_state(true, 6000U);
+    LATTER_CHECK(!link_state().ha_connected);
+    LATTER_CHECK(!latter_rpc::has_pin_session_key());
+  }
+}
+
 }  // namespace
 
 void run_protocol_rpc_tests() {
@@ -1820,6 +1868,7 @@ void run_protocol_rpc_tests() {
   test_area_light_color_slots_and_rpc();
   test_protocol_and_optimistic_sync();
   test_adversarial_mjpeg_and_protocol();
+  test_wave5_comm_layer_hardening();
 }
 
 }  // namespace latter_test

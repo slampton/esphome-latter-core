@@ -206,12 +206,13 @@ struct AudioRuntimeHooks {
 
 struct DeviceRuntimeState {
   static constexpr size_t kSlotChannelCount = static_cast<size_t>(latter_rpc::SlotChannel::COUNT);
+  static constexpr size_t kActiveBrowseSlotChannels = 3U;  // MUSIC, AREA_LIST, AREA_ENTITIES (CALENDAR uses CalendarWindowStore)
   static constexpr size_t kListSlotsPerPage = static_cast<size_t>(LATTER_SLOT_COUNT);
   static constexpr size_t kCardSlotsPerPage = static_cast<size_t>(effective_card_slot_count());
   static constexpr size_t kSlotsPerPage =
       (kListSlotsPerPage > kCardSlotsPerPage) ? kListSlotsPerPage : kCardSlotsPerPage;
 
-  BrowseSlotItem slots[kSlotChannelCount][kSlotsPerPage]{};
+  BrowseSlotItem slots[kActiveBrowseSlotChannels][kSlotsPerPage]{};
   int slot_page[kSlotChannelCount] = {1, 1, 1, 1};
   int slot_total_pages[kSlotChannelCount] = {1, 1, 1, 1};
   int slot_last_push_seq[kSlotChannelCount] = {0, 0, 0, 0};
@@ -276,11 +277,16 @@ struct DeviceRuntimeState {
     slots[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)][0].type = "text";
   }
 
+  static constexpr size_t slot_storage_index(latter_rpc::SlotChannel ch) noexcept {
+    const size_t idx = static_cast<size_t>(ch);
+    return (idx < kActiveBrowseSlotChannels) ? idx : 0U;
+  }
+
   BrowseSlotItem *slots_for(latter_rpc::SlotChannel ch) {
-    return slots[static_cast<size_t>(ch)];
+    return slots[slot_storage_index(ch)];
   }
   const BrowseSlotItem *slots_for(latter_rpc::SlotChannel ch) const {
-    return slots[static_cast<size_t>(ch)];
+    return slots[slot_storage_index(ch)];
   }
   BrowseSlotItem *music_slots() { return slots_for(latter_rpc::SlotChannel::MUSIC); }
   const BrowseSlotItem *music_slots() const { return slots_for(latter_rpc::SlotChannel::MUSIC); }
@@ -288,8 +294,6 @@ struct DeviceRuntimeState {
   const BrowseSlotItem *area_list_slots() const { return slots_for(latter_rpc::SlotChannel::AREA_LIST); }
   BrowseSlotItem *area_entity_slots() { return slots_for(latter_rpc::SlotChannel::AREA_ENTITIES); }
   const BrowseSlotItem *area_entity_slots() const { return slots_for(latter_rpc::SlotChannel::AREA_ENTITIES); }
-  BrowseSlotItem *calendar_slots() { return slots_for(latter_rpc::SlotChannel::CALENDAR); }
-  const BrowseSlotItem *calendar_slots() const { return slots_for(latter_rpc::SlotChannel::CALENDAR); }
 
   int &slot_page_for(latter_rpc::SlotChannel ch) { return slot_page[static_cast<size_t>(ch)]; }
   int slot_page_for(latter_rpc::SlotChannel ch) const { return slot_page[static_cast<size_t>(ch)]; }
@@ -379,11 +383,22 @@ inline void reset_transient_display_ui_state(DeviceRuntimeState &rs = runtime_st
 }
 
 
+inline void reset_ephemeral_action_seq_guards(DeviceRuntimeState &rt = runtime_state()) {
+  rt.alert.last_seen_alert_id = -1;
+  rt.music.lyrics.clear_staging();
+  rt.music.lyrics.last_applied_push_seq = 0;
+  calendar_window_store().clear_staging();
+  calendar_window_store().last_applied_push_seq = 0;
+  for (int &seq : rt.slot_last_push_seq) {
+    seq = 0;
+  }
+}
+
+
 inline void reset_all_proto_rev_guards() {
   area_ctx_state().epoch = 0;
   area_ctx_state().rev = 0;
   area_ctx_state().alert_id = -1;
-  runtime_state().alert.last_seen_alert_id = -1;
   media_state().epoch = 0;
   media_state().rev = 0;
   remote_state().epoch = 0;
@@ -404,13 +419,7 @@ inline void reset_all_proto_rev_guards() {
   shortcuts_state().staging_dock_items.clear();
   shortcuts_state().staging_pinned_items.clear();
   shortcuts_state().staged_pinned_page_titles.clear();
-  runtime_state().music.lyrics.clear_staging();
-  runtime_state().music.lyrics.last_applied_push_seq = 0;
-  calendar_window_store().clear_staging();
-  calendar_window_store().last_applied_push_seq = 0;
-  for (int &seq : runtime_state().slot_last_push_seq) {
-    seq = 0;
-  }
+  reset_ephemeral_action_seq_guards();
   proto_mismatch_warn_count() = 0;
 }
 
@@ -923,6 +932,7 @@ inline void reset_hello_sync_on_connect() {
   st.in_flight = false;
   st.started_ms = 0;
   st.last_sent_ms = 0;
+  st.last_ping_ms = 0;
   st.hello_client_seq = 0;
   st.last_sent_dirty_mask.clear();
   st.synced_domains_mask = 0;
@@ -992,9 +1002,18 @@ inline bool boot_sync_settled_for_audio() noexcept {
 inline bool should_trigger_hello_on_ping(uint32_t now_ms,
                                          PrefMask dirty_mask,
                                          uint32_t current_edit_seq = device_prefs_state().local_edit_seq) {
-  const auto &st = hello_sync_state();
+  auto &st = hello_sync_state();
   if (st.in_flight && (st.started_ms == 0U || static_cast<uint32_t>(now_ms - st.started_ms) < 31000U)) {
     return false;
+  }
+  // If HA has not yet hydrated prefs after connect, always answer latter_ping (subject only to a
+  // brief 500 ms ping-burst guard) so a device_hello sent right before HA attached is never stranded.
+  if (!st.post_hello_settled && (st.synced_domains_mask & kBootSyncDomPrefs) == 0U) {
+    if (st.last_ping_ms != 0U && static_cast<uint32_t>(now_ms - st.last_ping_ms) < 500U) {
+      return false;
+    }
+    st.last_ping_ms = (now_ms == 0U) ? 1U : now_ms;
+    return true;
   }
   if (st.last_sent_ms != 0U &&
       static_cast<uint32_t>(now_ms - st.last_sent_ms) < 1500U &&
@@ -1002,6 +1021,7 @@ inline bool should_trigger_hello_on_ping(uint32_t now_ms,
       (dirty_mask.empty() || current_edit_seq == st.hello_client_seq)) {
     return false;
   }
+  st.last_ping_ms = (now_ms == 0U) ? 1U : now_ms;
   return true;
 }
 

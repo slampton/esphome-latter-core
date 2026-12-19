@@ -95,7 +95,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121802") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121803") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -740,11 +740,6 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   dirty_band().begin_frame(PageId::TIME, 2, 0U, false);
   LATTER_CHECK(dirty_band().is_full());
 
-  uint32_t pump_ms = 35100U;
-  while (latter_rpc::has_pending_frames()) {
-    latter_rpc::step_outbox_loop(pump_ms);
-    pump_ms += 25U;
-  }
   std::string all_frames;
   for (const auto &fr : sw_box.published) all_frames += fr;
   LATTER_CHECK(all_frames.find("set_device_prefs") != std::string::npos);
@@ -1378,7 +1373,7 @@ void test_manifest_and_sync_contracts() {
   using namespace latter_core;
 
   // 1. Static schema & limit invariants
-  static_assert(latter_rpc::kMaxRpcSlices == 32U);
+  static_assert(latter_rpc::kMaxRpcPayloadBytes == 16384U);
   static_assert(FrameHitTable::kMaxRegions == 128U);
   static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 97U);
   static_assert(static_cast<size_t>(PrefKey::COUNT) == 90U);
@@ -1400,12 +1395,7 @@ void test_manifest_and_sync_contracts() {
     MockRpcOutbox outbox{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     emit_device_hello(&outbox);
-    uint32_t t = 100U;
-    while (latter_rpc::has_pending_frames()) {
-      latter_rpc::step_outbox_loop(t);
-      t += 50U;
-    }
-    LATTER_CHECK(!outbox.published.empty() && outbox.published.size() <= 5U);
+    LATTER_CHECK(outbox.published.size() == 1U);
     size_t total_bytes = 0U;
     std::string combined;
     for (const auto &fr : outbox.published) {

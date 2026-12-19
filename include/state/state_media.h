@@ -122,9 +122,12 @@ inline constexpr const char *music_repeat_mode_label(uint8_t mode) noexcept {
   return "Off";
 }
 
+inline constexpr size_t kLyricsTrackTitleMaxBytes = 96U;
+inline constexpr size_t kLyricsTrackArtistMaxBytes = 64U;
+
 inline std::string build_music_track_key(std::string_view title, std::string_view artist) {
-  title = trim_ascii_ws(title);
-  artist = trim_ascii_ws(artist);
+  title = utf8_safe_prefix(trim_ascii_ws(title), kLyricsTrackTitleMaxBytes);
+  artist = utf8_safe_prefix(trim_ascii_ws(artist), kLyricsTrackArtistMaxBytes);
   if (title.empty()) return "";
   const std::string esc_title = proto_escape_subfield(title);
   const std::string esc_artist = proto_escape_subfield(artist);

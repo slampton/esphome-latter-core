@@ -1438,7 +1438,7 @@
       }
     },
     "latter_set_slots": {
-      "description": "Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined name\\x1fid\\x1ftype\\x1factive\\x1flevel[\\x1fqueue_item_id\\x1fis_current[\\x1fcolor_hex\\x1fkelvin]] records; light color_hex is uppercase #RRGGBB and kelvin is integer color_temp_kelvin when active)",
+      "description": "Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined 14-column records: name\\x1fid\\x1ftype\\x1factive\\x1flevel[\\x1fqueue_item_id\\x1fis_current[\\x1fcolor_hex\\x1fkelvin[\\x1fcaps\\x1fmin_kelvin\\x1fmax_kelvin\\x1ficon\\x1fsubtitle]]]; light color_hex is uppercase #RRGGBB and kelvin/min_kelvin/max_kelvin are integer Kelvin values)",
       "variables": {
         "is_area_slots": "bool",
         "req_id": "int",
@@ -1463,7 +1463,7 @@
       }
     },
     "latter_set_calendar_view": {
-      "description": "Push chunked windowed calendar events (up to 128 events across multi-chunk frames) to the device",
+      "description": "Push chunked windowed calendar events (up to 128 events across multi-chunk frames; events is 0x1E-joined 11-column records: start_ymd\\x1fend_ymd\\x1fstart_min\\x1fend_min\\x1fall_day\\x1fcal_idx\\x1fuid\\x1frecurrence_id\\x1fsummary\\x1flocation\\x1fdescription)",
       "variables": {
         "req_id": "int",
         "push_seq": "int",
@@ -1697,7 +1697,7 @@
       },
       {
         "token": "tools:stopwatch",
-        "label": "Analog Chronograph",
+        "label": "Chronograph",
         "capability": "round"
       },
       {

@@ -1051,7 +1051,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026121802L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026121803L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1315,11 +1315,6 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   eff = 0U;
   LATTER_CHECK(latter_core::record_local_pref_edit(
       latter_core::PrefKey::BLE_BEACON_MODE, "Handheld + Screen Off", 3000U, eff, &roam_outbox));
-  uint32_t pump_t = 3100U;
-  while (latter_rpc::has_pending_frames()) {
-    latter_rpc::step_outbox_loop(pump_t);
-    pump_t += 50U;
-  }
   std::string combined_rpc;
   for (const auto &chunk : roam_outbox.published) combined_rpc += chunk;
   LATTER_CHECK(combined_rpc.find("ble_beacon_mode=Handheld + Screen Off") != std::string::npos);
@@ -1422,9 +1417,15 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   latter_core::mark_hello_in_flight(true, 1000U);
   LATTER_CHECK(!latter_core::should_trigger_hello_on_ping(1150U, 0ULL));
   latter_core::mark_hello_sent(1300U, 0ULL);
-  LATTER_CHECK(!latter_core::should_trigger_hello_on_ping(1800U, 0ULL));
-  LATTER_CHECK(latter_core::should_trigger_hello_on_ping(1800U, 4ULL));
-  LATTER_CHECK(latter_core::should_trigger_hello_on_ping(2900U, 0ULL));
+  // Before device_prefs hydrates, pings within 500ms burst-guard are suppressed,
+  // while a later ping re-triggers hello so a pre-attach hello is never stranded.
+  LATTER_CHECK(!latter_core::should_trigger_hello_on_ping(1400U, 0ULL));
+  LATTER_CHECK(latter_core::should_trigger_hello_on_ping(1800U, 0ULL));
+  latter_core::mark_hello_sent(1800U, 0ULL);
+  latter_core::note_boot_sync_domain_pushed("device_prefs", false, 1850U);
+  LATTER_CHECK(!latter_core::should_trigger_hello_on_ping(2300U, 0ULL));
+  LATTER_CHECK(latter_core::should_trigger_hello_on_ping(2300U, 4ULL));
+  LATTER_CHECK(latter_core::should_trigger_hello_on_ping(3400U, 0ULL));
 
   MockAnimPoller anim{};
   latter_core::ui_anim_poller_running() = true;
@@ -1554,14 +1555,6 @@ void test_panel_dcs_timeout_isolation_and_wake_grace() {
   using namespace latter_core;
 
   static_assert(kTimeoutPanelDcsId == 0x4C410010U);
-  static_assert(latter_rpc::kTimeoutRpcDrainId == 0x4C410011U);
-  static_assert(latter_rpc::kTimeoutRpcDrainId != kTimeoutPanelDcsId);
-  static_assert(latter_rpc::kTimeoutRpcDrainId != kTimeoutAsyncDrawId);
-  static_assert(latter_rpc::kTimeoutRpcDrainId != kTimeoutFbClearId);
-  static_assert(latter_rpc::kTimeoutRpcDrainId != kTimeoutWeatherStepId);
-  static_assert(latter_rpc::kTimeoutRpcDrainId != kTimeoutActivityRotateId);
-  static_assert(latter_rpc::kTimeoutRpcDrainId != kTimeoutTouchLongPressId);
-  static_assert(latter_rpc::kTimeoutRpcDrainId != kTimeoutMusicPeerBrowseId);
   static_assert(kTimeoutPanelDcsId != kTimeoutAsyncDrawId);
   static_assert(kTimeoutPanelDcsId != kTimeoutFbClearId);
   static_assert(kTimeoutPanelDcsId != kTimeoutWeatherStepId);

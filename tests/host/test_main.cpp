@@ -351,10 +351,6 @@ void test_music_app_v3_d059() {
     latter_core::emit_media_queue_play("q_item_7", "media_player.office", &mbox);
     latter_core::emit_media_seek(20, &mbox);
 
-    uint32_t pump_ms = 1100U;
-    while (latter_rpc::has_pending_frames()) {
-      latter_rpc::step_outbox_loop(pump_ms += 40U);
-    }
     std::string all_rpc;
     for (const auto &f : mbox.published) all_rpc += f;
     LATTER_CHECK(all_rpc.find("\"mode\":\"lyrics_fetch\"") != std::string::npos);
@@ -362,18 +358,13 @@ void test_music_app_v3_d059() {
     LATTER_CHECK(all_rpc.find("\"command\":\"queue_play\"") != std::string::npos);
     LATTER_CHECK(all_rpc.find("\"seek_position\":\"20\"") != std::string::npos);
 
-    // Slim music_browse / lyrics_fetch payloads must omit empty/default/irrelevant keys so typical
-    // requests fit in a single 1/1 RPC outbox frame while preserving non-default mode-relevant sorts.
+    // Slim music_browse / lyrics_fetch payloads omit empty/default/irrelevant keys while preserving non-default mode-relevant sorts.
     auto check_single_chunk = [](auto fn, const char *must_have, const char *must_omit) {
       MockRpcOutbox box{};
       latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
       fn(&box);
-      uint32_t t = 2000U;
-      while (latter_rpc::has_pending_frames()) {
-        latter_rpc::step_outbox_loop(t += 40U);
-      }
       LATTER_CHECK(box.published.size() == 1U);
-      LATTER_CHECK(box.published[0].find(":1/1|") != std::string::npos);
+      LATTER_CHECK(box.published[0].find("|{\"s\":") != std::string::npos);
       if (must_have != nullptr) LATTER_CHECK(box.published[0].find(must_have) != std::string::npos);
       if (must_omit != nullptr) LATTER_CHECK(box.published[0].find(must_omit) == std::string::npos);
     };

@@ -374,11 +374,6 @@ void test_live_touch_engine_end_to_end_5geom() {
   LATTER_CHECK(!ui::pin_pad_state().open);
   LATTER_CHECK(ui::pin_pad_state().len == 0U);
 
-  uint32_t drain_t = tap_t + 100U;
-  while (latter_rpc::has_pending_frames()) {
-    latter_rpc::step_outbox_loop(drain_t);
-    drain_t += 30U;
-  }
   std::string pin_wire;
   for (const auto &f : pin_box.published) pin_wire += f;
   LATTER_CHECK(pin_wire.find("v1:cafebabe:") != std::string::npos);
@@ -468,11 +463,6 @@ void test_live_touch_engine_end_to_end_5geom() {
     eng.on_touch_up(13020U);
     LATTER_CHECK(!rs.music.hud_active);
     {
-      uint32_t seek_t = 13030U;
-      while (latter_rpc::has_pending_frames()) {
-        latter_rpc::step_outbox_loop(seek_t);
-        seek_t += 20U;
-      }
       std::string seek_wire;
       for (const auto &f : lyr_box.published) seek_wire += f;
       LATTER_CHECK(seek_wire.find("\"command\":\"seek\"") != std::string::npos);
@@ -540,11 +530,6 @@ void test_live_touch_engine_end_to_end_5geom() {
     eng.on_touch_up(13460U);
     eng.on_touch_down(prev_r->cx(), prev_r->cy(), 13600U);
     eng.on_touch_up(13620U);
-    uint32_t rpc_t = 13660U;
-    while (latter_rpc::has_pending_frames()) {
-      latter_rpc::step_outbox_loop(rpc_t);
-      rpc_t += 30U;
-    }
     std::string lyr_wire;
     for (const auto &f : lyr_box.published) lyr_wire += f;
     LATTER_CHECK(lyr_wire.find("\"command\":\"next\"") != std::string::npos);
@@ -573,11 +558,6 @@ void test_live_touch_engine_end_to_end_5geom() {
       eng.on_touch_up(13960U);
       LATTER_CHECK(!rs.music.hud_active);
       LATTER_CHECK(rs.music.lyrics.scroll_px == scroll_before_dismiss);
-      uint32_t chk_t = 13980U;
-      while (latter_rpc::has_pending_frames()) {
-        latter_rpc::step_outbox_loop(chk_t);
-        chk_t += 20U;
-      }
       std::string dismiss_wire;
       for (const auto &f : lyr_box.published) dismiss_wire += f;
       LATTER_CHECK(dismiss_wire.find("\"command\":\"seek\"") == std::string::npos);
@@ -1083,10 +1063,6 @@ void test_live_touch_engine_end_to_end_5geom() {
       activate_music_peer_tab(MusicView::NOW_PLAYING, 16700U);
 
       // Zero RPCs emitted during rapid traversal across SPEAKERS.
-      uint32_t pump_t = 16750U;
-      while (latter_rpc::has_pending_frames()) {
-        latter_rpc::step_outbox_loop(pump_t += 40U);
-      }
       LATTER_CHECK(deb_box.published.empty());
       LATTER_CHECK(!d_sink.pending);
 
@@ -1095,11 +1071,8 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(d_sink.armed_id == kTimeoutMusicPeerBrowseId && d_sink.armed_delay == 380U && d_sink.pending);
       auto cb = std::move(d_sink.pending);
       cb();
-      while (latter_rpc::has_pending_frames()) {
-        latter_rpc::step_outbox_loop(pump_t += 40U);
-      }
       LATTER_CHECK(deb_box.published.size() == 1U);
-      LATTER_CHECK(deb_box.published[0].find(":1/1|") != std::string::npos);
+      LATTER_CHECK(deb_box.published[0].find("|{\"s\":") != std::string::npos);
       LATTER_CHECK(deb_box.published[0].find("\"mode\":\"speakers\"") != std::string::npos);
 
       // D-121 Music Volume HUD Popover: 0 ms touch-down + 320/140 ms repeat, Mute orb, 480 ms long-press quick mute,
@@ -1404,11 +1377,7 @@ void test_area_media_player_switches_active_speaker() {
     frame_base_begin();
     render_active_page(surf, ctx);
   };
-  auto drain_rpc = [&](uint32_t t_ms) {
-    while (latter_rpc::has_pending_frames()) {
-      latter_rpc::step_outbox_loop(t_ms);
-      t_ms += 40U;
-    }
+  auto drain_rpc = [&](uint32_t) {
   };
 
   render_area_frame();
@@ -1873,11 +1842,6 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   box.frames.clear();
   eng.on_touch_down(wg.cx, pick_y, 1400U);
   eng.on_touch_up(1450U);
-  uint32_t t_drain = 1500U;
-  while (latter_rpc::has_pending_frames()) {
-    t_drain += 50U;
-    latter_rpc::step_outbox_loop(t_drain);
-  }
   LATTER_CHECK(box.frames.size() == 1U);
   LATTER_CHECK(box.frames[0].find("\"s\":\"area_action\"") != std::string::npos);
   LATTER_CHECK(box.frames[0].find("\"entity_id\":\"light.office_lamp\"") != std::string::npos);
@@ -1895,10 +1859,6 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   box.frames.clear();
   eng.on_touch_down(bri_hit->x0 + 2, bri_hit->cy(), 1600U);
   eng.on_touch_up(1640U);
-  while (latter_rpc::has_pending_frames()) {
-    t_drain += 50U;
-    latter_rpc::step_outbox_loop(t_drain);
-  }
   LATTER_CHECK(rs.area.light_insp_bri_pct == 0);
   LATTER_CHECK(!rs.area.light_insp_active);
   LATTER_CHECK(box.frames.size() == 1U);
@@ -1970,10 +1930,6 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
     box.frames.clear();
     eng.on_touch_down(sp2_tog->cx(), sp2_tog->cy(), 2095U);
     eng.on_touch_up(2100U);
-    while (latter_rpc::has_pending_frames()) {
-      t_drain += 50U;
-      latter_rpc::step_outbox_loop(t_drain);
-    }
     LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
     LATTER_CHECK(!rs.area_entity_slots()[2].active);
     LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"action\":\"turn_off\"") != std::string::npos);
@@ -1993,10 +1949,6 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   box.frames.clear();
   eng.on_touch_down(sw_tog->cx(), sw_tog->cy(), 2200U);
   eng.on_touch_up(2230U);
-  while (latter_rpc::has_pending_frames()) {
-    t_drain += 50U;
-    latter_rpc::step_outbox_loop(t_drain);
-  }
   LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
   LATTER_CHECK(rs.area_entity_slots()[0].active);
   LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"action\":\"turn_on\"") != std::string::npos);
@@ -2017,10 +1969,6 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   box.frames.clear();
   eng.on_touch_down(sw_pwr->cx(), sw_pwr->cy(), 2460U);
   eng.on_touch_up(2490U);
-  while (latter_rpc::has_pending_frames()) {
-    t_drain += 50U;
-    latter_rpc::step_outbox_loop(t_drain);
-  }
   LATTER_CHECK(!rs.area.light_insp_active);
   LATTER_CHECK(rs.area.light_insp_bri_pct == -1);
   LATTER_CHECK(!rs.area_entity_slots()[0].active);
@@ -2053,12 +2001,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   latter_rpc::rpc_state().boot_id = 0xCAFEBABEU;
   latter_rpc::bind_sensor_sink(&box);
-  auto drain_rpc = [&](uint32_t t0) {
-    uint32_t t = t0;
-    while (latter_rpc::has_pending_frames()) {
-      t += 50U;
-      latter_rpc::step_outbox_loop(t);
-    }
+  auto drain_rpc = [&](uint32_t) {
   };
 
   rem = RemoteState{};
@@ -2570,12 +2513,7 @@ void test_music_assistant_audit_behaviors() {
     std::vector<std::string> frames;
     void publish_state(const std::string &s) { frames.push_back(s); }
   } box;
-  auto drain_rpc = [&](uint32_t t0) {
-    uint32_t t = t0;
-    while (latter_rpc::has_pending_frames()) {
-      t += 50U;
-      latter_rpc::step_outbox_loop(t);
-    }
+  auto drain_rpc = [&](uint32_t) {
   };
   HostSurfaceFixture fix{};
   auto render_music = [&](uint32_t t_ms) {

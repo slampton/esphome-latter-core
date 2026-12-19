@@ -59,14 +59,14 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026121802L;
+            constexpr long LATTER_YAML_REV = 2026121803L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
                           "(docs/flashing.md) and rebuild.");
             latter_core::boot_timing_note(latter_core::BootMilestone::BOOT_LATE, millis());
             latter_core::ensure_persisted_prefs_loaded();
-            latter_rpc::bind_sensor_sink(&id(latter_rpc_outbox));
+            latter_rpc::bind_sink(nullptr, &latter_core::emit_api_rpc_event_sink);
             ESP_LOGI("latter", "Latter v%s ready (core_rev %ld, reset: %s)", "${version}", (long)LATTER_CORE_REV,
                      latter_core::last_reset_reason());
             latter_core::start_stall_guard();
@@ -130,6 +130,7 @@ api:
   reboot_timeout: ${api_reboot_timeout}
   keepalive: ${api_keepalive}
   batch_delay: 0ms
+  homeassistant_services: true
   encryption:
   outgoing_connection:
     delay: ${api_outgoing_delay}
@@ -168,6 +169,7 @@ api:
           latter_core::apply_api_ha_disconnected_state(is_ha, now_ms);
           auto &r = latter_core::runtime_state();
           if (!latter_core::link_state().ha_connected) {
+            latter_ui::touch_engine().scrub_security_modals(false);
             if (latter_core::cam_call_active() || latter_core::cam_listen_active() ||
                 latter_core::cam_intercom_ptt_active()) {
               latter_core::intercom_session().stop_call_with_hw(now_ms);
@@ -521,14 +523,6 @@ binary_sensor:
                   else:
                     - lambda: 'latter_core::runtime_state().audio.toggle_va_now();'
 
-text_sensor:
-  - platform: template
-    name: "System: RPC Outbox"
-    id: latter_rpc_outbox
-    icon: "mdi:swap-horizontal"
-    entity_category: diagnostic
-    update_interval: never
-
 interval:
   - interval: 60s
     then:
@@ -560,8 +554,8 @@ interval:
           }
 
 script:
-  # Publish device_hello over the bound System: RPC Outbox text_sensor once Home Assistant has subscribed
-  # to entity states (zero allow_service_calls privilege needed).
+  # Emit device_hello over native esphome.latter_rpc event once Home Assistant has subscribed
+  # (zero allow_service_calls privilege and zero entity/recorder overhead).
   - id: send_device_hello
     mode: restart
     then:
@@ -573,7 +567,7 @@ script:
           then:
             - lambda: |-
                 const uint32_t now_ms = millis();
-                latter_rpc::bind_sensor_sink(&id(latter_rpc_outbox));
+                latter_core::invalidate_published_display_state(latter_core::runtime_state());
                 const uint32_t hello_seq = latter_core::emit_device_hello();
                 latter_core::check_and_emit_timer_alarm_state(now_ms, true);
                 id(publish_device_telemetry).execute();

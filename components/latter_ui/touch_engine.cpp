@@ -1052,7 +1052,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
             rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
           } else {
             const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
-            rt_.set_num_val(pk, static_cast<float>(next_pct));
+            rt_.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
           }
           rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
           rt_.schedule_disp();
@@ -1065,7 +1065,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
         if (gest.axis_lock == GestureAxisLock::Slider) {
           const int raw = static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 80.0f));
           const int next_pct = std::clamp(20 + ((raw + 2) / 5) * 5, 20, 100);
-          rt_.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(next_pct));
+          rt_.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(next_pct), /*force_emit=*/true);
           rt_.schedule_slider_band_disp(*start_slider);
           gest.tap_cancelled = true;
         } else {
@@ -2094,8 +2094,8 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     const int next_pct = std::clamp(1 + static_cast<int>(std::lround(sl->norm_x(tx) * 99.0f)), 1, 100);
     const int cur_pct = static_cast<int>(std::lround(rt_.num_val(pk)));
     if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
-      rt_.set_num_val(pk, static_cast<float>(next_pct));
-      rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+      rt_.preview_num_val(pk, static_cast<float>(next_pct));
+      rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS, 1);
       rt_.schedule_slider_band_disp(*sl);
     }
   };
@@ -2122,7 +2122,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
           if (next_pct != static_cast<int>(bri.pct) && (now_u - last_disp_update_ms() >= 42U)) {
             const bool entering_override = (bri.kind == ActiveBrightnessTargetKind::AMBIENT);
             rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
-            rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+            rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS, 1);
             if (entering_override) {
               rt_.schedule_disp();
             } else {
@@ -2243,7 +2243,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
         const int next_pct = std::clamp(1 + static_cast<int>(std::lround(sl_hit->norm_x(tx) * 99.0f)), 1, 100);
         if (next_pct != static_cast<int>(bri.pct) && (now_u - last_disp_update_ms() >= 42U)) {
           rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
-          rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+          rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS, 1);
           rt_.schedule_slider_band_disp(*sl_hit);
         }
         return;
@@ -2257,7 +2257,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
       const int next_pct = std::clamp(20 + ((raw + 2) / 5) * 5, 20, 100);
       const int cur_pct = static_cast<int>(std::lround(rt_.num_val(PrefKey::ALERT_VOLUME)));
       if (next_pct != cur_pct && (now_u - last_disp_update_ms() >= 42U)) {
-        rt_.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(next_pct));
+        rt_.preview_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(next_pct));
         rt_.schedule_slider_band_disp(*sl_hit);
       }
       return;
@@ -2669,7 +2669,34 @@ float UiTouchRuntime::num_val(PrefKey pk) const noexcept {
   }
 }
 
-void UiTouchRuntime::set_num_val(PrefKey pk, float val) const {
+void UiTouchRuntime::preview_num_val(PrefKey pk, float val) const noexcept {
+  auto &p = persisted_prefs();
+  const int cl_val = static_cast<int>(std::lround(val));
+  switch (pk) {
+    case PrefKey::VOLUME_STEP_SIZE:
+      p.volume_step_size = static_cast<uint8_t>(std::clamp(cl_val, 1, 10));
+      break;
+    case PrefKey::ALERT_VOLUME:
+      p.alert_volume = static_cast<uint8_t>(std::clamp(cl_val, 20, 100));
+      break;
+    case PrefKey::MANUAL_BRIGHTNESS:
+      p.manual_brightness = static_cast<uint8_t>(std::clamp(cl_val, 1, 100));
+      break;
+    case PrefKey::DAY_BRIGHTNESS:
+      p.day_brightness = static_cast<uint8_t>(std::clamp(cl_val, 1, 100));
+      break;
+    case PrefKey::NIGHT_BRIGHTNESS:
+      p.night_brightness = static_cast<uint8_t>(std::clamp(cl_val, 1, 100));
+      break;
+    case PrefKey::BEDTIME_BRIGHTNESS:
+      p.bedtime_brightness = static_cast<uint8_t>(std::clamp(cl_val, 1, 100));
+      break;
+    default:
+      break;
+  }
+}
+
+void UiTouchRuntime::set_num_val(PrefKey pk, float val, bool force_emit) const {
   const uint32_t now_ms = TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms());
   int cl_val = static_cast<int>(std::lround(val));
   switch (pk) {
@@ -2688,6 +2715,8 @@ void UiTouchRuntime::set_num_val(PrefKey pk, float val) const {
   if (latter_core::record_local_pref_edit(pk, std::string_view(buf, static_cast<size_t>(n)), now_ms, eff)) {
     device_prefs_state().last_effects |= eff;
     cmd(UiHostCmd::APPLY_DEVICE_PREFS_EFFECTS);
+  } else if (force_emit) {
+    latter_core::sync_local_pref_key_edit(pk);
   }
 }
 

@@ -226,6 +226,7 @@ struct NavRuntimeState {
   uint32_t standby_entered_ms = 0;
   int8_t ambient_bri_override_pct = -1;  // -1 = none, 1..100 = temporary Quick Actions override in Ambient Light mode
   bool ambient_bri_ramp_pending = false; // true when sync_display_brightness should ramp smoothly (600 ms)
+  bool brightness_preview_skip_publish = false; // true during live slider drag preview to skip display_state RPC
   bool wake_greeting_pending = true;
   bool is_hibernating = false;
   bool is_restarting = false;
@@ -257,6 +258,7 @@ struct HelloSyncState {
   bool in_flight = false;
   uint32_t started_ms = 0;
   uint32_t last_sent_ms = 0;
+  uint32_t last_ping_ms = 0;
   uint32_t hello_client_seq = 0;
   PrefMask last_sent_dirty_mask{};
   // Per-connection Protocol v1 hydration + cold wallpaper settle gate:

@@ -131,7 +131,7 @@ def scan_yaml_file(
         if stripped in ("- homeassistant.action:", "homeassistant.action:"):
             errors.append(
                 f"{rel}:{n + 1}: forbidden homeassistant.action block "
-                "(use latter_rpc::emit on latter_rpc_outbox)"
+                "(use latter_rpc::emit over esphome.latter_rpc)"
             )
         m = re.match(r"^(\s*)-\s+action:\s+([a-z_][a-z0-9_]*)\s*$", line)
         if m:

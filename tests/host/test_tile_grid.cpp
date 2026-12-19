@@ -364,11 +364,6 @@ void test_tile_grid_render_and_horizontal_touch() {
     LATTER_CHECK(slot7 != nullptr && slot7->param == 7);
     eng.on_touch_down(slot7->cx(), slot7->cy(), 10000U);
     eng.on_touch_up(10035U);
-    uint32_t t_drain = 10050U;
-    while (latter_rpc::has_pending_frames()) {
-      latter_rpc::step_outbox_loop(t_drain);
-      t_drain += 30U;
-    }
     std::string wire;
     for (const auto &f : rpc_box.published) wire += f;
     LATTER_CHECK(wire.find("light.pin_7") != std::string::npos);

@@ -861,7 +861,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
         rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
       } else {
         const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
-        rt.set_num_val(pk, static_cast<float>(next_pct));
+        rt.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
       }
       rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
       if (entering_override) {

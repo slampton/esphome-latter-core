@@ -596,6 +596,11 @@ bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32
   out_effects = kPrefEffectThemePreset | kPrefEffectRedraw;
   schedule_persisted_prefs_save(now_ms);
   if (link_state().ha_connected) {
+    const PrefMask sibling_dirty = p.dirty_mask & ~mask;
+    if (!sibling_dirty.empty()) {
+      const std::string changes = encode_prefs_mask(p.dirty_mask, p);
+      emit_set_device_prefs_impl(p.prefs_seq, changes, seq);
+    }
     emit_save_custom_color_rgb_impl(p.custom_theme_rgb, seq);
   }
   return true;
@@ -672,7 +677,7 @@ bool record_local_pref_edit_impl(PrefKey key,
   const uint32_t seq = stamp_local_pref_dirty(changed_mask, p, device_prefs_state());
   schedule_persisted_prefs_save(now_ms);
   if (link_state().ha_connected) {
-    const std::string changes = encode_prefs_mask(changed_mask, p);
+    const std::string changes = encode_prefs_mask(p.dirty_mask, p);
     emit_set_device_prefs_impl(p.prefs_seq, changes, seq);
   }
   return true;
@@ -808,7 +813,7 @@ void sync_local_pref_key_edit_impl(PrefKey key) {
   const uint32_t seq = stamp_local_pref_dirty(bit, p, device_prefs_state());
   schedule_persisted_prefs_save(hal_millis_now());
   if (link_state().ha_connected) {
-    const std::string changes = encode_prefs_mask(bit, p);
+    const std::string changes = encode_prefs_mask(p.dirty_mask, p);
     emit_set_device_prefs_impl(p.prefs_seq, changes, seq);
   }
 }

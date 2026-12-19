@@ -839,8 +839,11 @@ void ProtoDomainReducer::reduce_other_domains_(std::string_view sv_dom, const Pr
     }
     eff.weather_sim_dirty = true;
     eff.reset_ambient_frame_ms = true;
+    const bool weather_page =
+        (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::WEATHER ||
+         r.nav.gui_page == PageId::CLOCK);
     if (r.nav.display_power_state == 0 && !r.nav.is_hibernating &&
-        (!r.nav.quick_actions_open || sun_changed)) {
+        (sun_changed || (weather_page && !r.nav.quick_actions_open))) {
       eff.mark_dirty_full = true;
       if (!r.nav.quick_actions_open) {
         eff.ensure_anim_poller = true;
@@ -1313,26 +1316,26 @@ void reset_runtime_state(bool preserve_hooks) {
 void apply_api_ha_connected_state(uint32_t now_ms) {
   auto &r = runtime_state();
   boot_timing_note(BootMilestone::API_HA, now_ms);
-  const bool was_connected = link_state().ha_connected;
-  reset_all_proto_rev_guards();
   reset_hello_sync_on_connect();
+  auto &hs = hello_sync_state();
+  if (device_prefs_state().epoch != 0U) hs.synced_domains_mask |= kBootSyncDomPrefs;
+  if (area_ctx_state().epoch != 0U) hs.synced_domains_mask |= kBootSyncDomArea;
+  if (shortcuts_state().epoch != 0U) hs.synced_domains_mask |= kBootSyncDomShortcuts;
   mark_hello_in_flight(true, now_ms);
   link_state().ha_connected = true;
   link_state().last_ha_connect_ms = (now_ms == 0U) ? 1U : now_ms;
   r.alert.last_seen_alert_id = -1;
-  if (!was_connected) {
-    invalidate_published_display_state(r);
-  }
+  invalidate_published_display_state(r);
 }
 
 void apply_api_ha_disconnected_state(bool is_ha, uint32_t now_ms) {
-  if (is_ha) {
-    mark_hello_in_flight(false);
-  }
   link_report_api_disconnected(is_ha, now_ms);
   if (is_ha && link_report().ha_clients == 0U) {
     link_state().ha_connected = false;
     link_state().last_ha_disconnect_ms = (now_ms == 0U) ? 1U : now_ms;
+    mark_hello_in_flight(false);
+    latter_rpc::clear_pin_session_key();
+    runtime_state().nav.settings_pin_unlocked = false;
   }
 }
 

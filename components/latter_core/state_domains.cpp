@@ -117,7 +117,11 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
   if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(AreaCtxField::HEADER_VERSION)] != "v1") return false;
   uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_EPOCH)], 0);
   uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(AreaCtxField::HEADER_REV)], 0);
+  const uint32_t prev_epoch = st.epoch;
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+  if (prev_epoch != 0U && epoch != 0U && epoch != prev_epoch) {
+    reset_ephemeral_action_seq_guards();
+  }
   proto_check_field_count("area_context", payload, kCount);
   st.cold_has_cameras = false;
 
@@ -589,9 +593,9 @@ void parse_pinned_page_titles_blob(std::string_view blob, std::vector<PinnedPage
 
 bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
   if (rec.empty()) return false;
-  std::string_view cols[15]{};
-  const size_t n = proto_split_fields(rec, cols, 15, '|');
-  if (n != 14U) return false;
+  std::string_view cols[14]{};
+  const size_t n = proto_split_fields(rec, cols, 14, '|');
+  if (n < 14U) return false;
   out_item = ShortcutItem{};
   const std::string_view kind_sv = cols[0];
   const std::string_view target_sv = cols[1];

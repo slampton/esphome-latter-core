@@ -236,40 +236,11 @@ inline void bytes_to_lower_hex(const uint8_t *src, size_t n, char *dst) noexcept
   }
 }
 
-uint32_t current_rpc_millis(const RpcQueueState &st) noexcept {
-#if defined(USE_ESP32) && __has_include("esphome/core/hal.h")
-  const uint32_t hw_ms = ::esphome::millis();
-  if (hw_ms != 0U) return hw_ms;
-#endif
-  return st.last_loop_ms;
-}
-
-// Extract "<boot_hex>:<seq>:" prefix length so ring eviction drops all remaining slices of an evicted RPC atomically.
-size_t frame_msg_prefix_len(std::string_view frame) noexcept {
-  const size_t c1 = frame.find(':');
-  if (c1 == std::string_view::npos) return 0U;
-  const size_t c2 = frame.find(':', c1 + 1U);
-  if (c2 == std::string_view::npos) return 0U;
-  return c2 + 1U;
-}
-
-void evict_oldest_rpc_message(RpcQueueState &st) noexcept {
-  if (st.count == 0U) return;
-  const std::string &oldest = st.ring[st.head];
-  const size_t plen = frame_msg_prefix_len(oldest);
-  char prefix_buf[32]{};
-  const bool match_seq = (plen > 0U && plen < sizeof(prefix_buf));
-  if (match_seq) {
-    std::memcpy(prefix_buf, oldest.data(), plen);
+inline bool has_pin_binding_forbidden_char(std::string_view sv) noexcept {
+  for (unsigned char ch : sv) {
+    if (ch == '|' || ch < 0x20U || ch == 0x7FU) return true;
   }
-  const std::string_view target_prefix(prefix_buf, match_seq ? plen : 0U);
-
-  do {
-    secure_zero_string(st.ring[st.head]);
-    st.head = (st.head + 1U) % kRpcQueueCapacity;
-    --st.count;
-  } while (match_seq && st.count > 0U &&
-           std::string_view(st.ring[st.head]).substr(0U, plen) == target_prefix);
+  return false;
 }
 
 }  // namespace
@@ -353,6 +324,13 @@ std::string wrap_pin_code(
     if (ch < '0' || ch > '9') return {};
   }
 
+  const std::string_view ent_sv = detail::trim_ascii_ws(entity_id);
+  const std::string_view act_sv = detail::trim_ascii_ws(action);
+  if (detail::has_pin_binding_forbidden_char(ent_sv) ||
+      detail::has_pin_binding_forbidden_char(act_sv)) {
+    return {};
+  }
+
   const uint32_t next_nonce = st.nonce + 1U;
   if (next_nonce == 0U) {
     clear_pin_session_key();
@@ -364,8 +342,6 @@ std::string wrap_pin_code(
   std::snprintf(nonce_hex, sizeof(nonce_hex), "%08x", static_cast<unsigned>(next_nonce));
   const std::string_view kid_sv(st.key_id, 8U);
   const std::string_view nonce_sv(nonce_hex, 8U);
-  const std::string_view ent_sv = detail::trim_ascii_ws(entity_id);
-  const std::string_view act_sv = detail::trim_ascii_ws(action);
 
   uint8_t keystream[32]{};
   detail::hmac_sha256_parts(st.key_bytes, kPinSessionKeyBytes, {"stream|", kid_sv, "|", nonce_sv}, keystream);
@@ -483,177 +459,39 @@ std::string build_rpc_json(
   return out;
 }
 
-size_t utf8_safe_cut(std::string_view sv, size_t start, size_t max_bytes) {
-  if (start >= sv.size()) return sv.size();
-  size_t remaining = sv.size() - start;
-  if (remaining <= max_bytes) return sv.size();
-  size_t end = start + max_bytes;
-  size_t min_back = (end > start + 3) ? (end - 3) : start;
-  while (end > min_back && (static_cast<unsigned char>(sv[end]) & 0xC0U) == 0x80U) {
-    --end;
-  }
-  return (end > start) ? end : (start + max_bytes);
-}
-
-static size_t dec_digits(uint32_t v) noexcept {
-  size_t d = 1U;
-  while (v >= 10U) {
-    v /= 10U;
-    ++d;
-  }
-  return d;
-}
-
-bool enqueue_chunked_json(std::string_view json_body) {
-  RpcQueueState &st = rpc_state();
-  const uint32_t seq = st.next_seq;
-  // Header "<8hex>:<seq>:<part>/<total>|" has 12 fixed chars + dec_digits(seq) + 2 * part_digits.
-  const size_t base_hdr_bytes = 12U + dec_digits(seq);
-
-  std::array<std::string_view, kMaxRpcSlices> slices{};
-  size_t total_parts = 0;
-  size_t pos = 0;
-  auto slice_with_reserve = [&](size_t hdr_reserve) {
-    total_parts = 0;
-    pos = 0;
-    const size_t max_slice = (kMaxRpcFrameBytes > hdr_reserve) ? (kMaxRpcFrameBytes - hdr_reserve) : 1U;
-    while (pos < json_body.size() && total_parts < slices.size()) {
-      size_t next_pos = utf8_safe_cut(json_body, pos, max_slice);
-      slices[total_parts++] = json_body.substr(pos, next_pos - pos);
-      pos = next_pos;
-    }
-  };
-
-  slice_with_reserve(base_hdr_bytes + 2U);
-  if (total_parts >= 10U || pos < json_body.size()) {
-    slice_with_reserve(base_hdr_bytes + 4U);
-  }
-  if (pos < json_body.size()) {
-#ifdef ESP_LOGW
-    ESP_LOGW("latter_rpc", "Dropping oversized RPC payload (%u B exceeds %u-slice outbox cap)",
-             static_cast<unsigned>(json_body.size()), static_cast<unsigned>(kMaxRpcSlices));
-#endif
-    return false;
-  }
-  if (total_parts == 0) {
-    slices[0] = json_body;
-    total_parts = 1;
-  }
-
-  st.next_seq = seq + 1U;
-  if (st.next_seq == 0) st.next_seq = 1;
-
-  while (st.count > 0U && st.count + total_parts > kRpcQueueCapacity) {
-    detail::evict_oldest_rpc_message(st);
-  }
-
-  for (size_t i = 0; i < total_parts; ++i) {
-    char hdr[36];
-    int hlen = std::snprintf(
-        hdr, sizeof(hdr), "%08x:%u:%u/%u|",
-        static_cast<unsigned>(st.boot_id),
-        static_cast<unsigned>(seq),
-        static_cast<unsigned>(i + 1),
-        static_cast<unsigned>(total_parts));
-    std::string frame;
-    frame.reserve(static_cast<size_t>(hlen > 0 ? hlen : 0) + slices[i].size());
-    if (hlen > 0) frame.append(hdr, static_cast<size_t>(hlen));
-    frame.append(slices[i]);
-
-    st.ring[st.tail] = std::move(frame);
-    st.tail = (st.tail + 1) % kRpcQueueCapacity;
-    ++st.count;
-  }
-  return true;
-}
-
-bool has_pending_frames() {
-  return rpc_state().count > 0;
-}
-
-uint32_t outbox_next_delay_ms(uint32_t now_ms) noexcept {
-  const RpcQueueState &st = rpc_state();
-  if (st.count == 0U || st.sink_fn == nullptr || st.sink_ctx == nullptr) return 0U;
-  if (st.last_publish_ms == 0U) {
-    return (st.passes_since_publish < 2U) ? 1U : 0U;
-  }
-  const uint32_t elapsed = static_cast<uint32_t>(now_ms - st.last_publish_ms);
-  if (elapsed < kMinInterFrameMs) {
-    return kMinInterFrameMs - elapsed;
-  }
-  if (elapsed >= kSleepBypassPassesMs && st.passes_since_publish >= 1U) {
-    return 0U;
-  }
-  return (st.passes_since_publish < 2U) ? 1U : 0U;
-}
-
-bool step_outbox_loop(uint32_t now_ms) {
-  RpcQueueState &st = rpc_state();
-  st.last_loop_ms = now_ms;
-  st.published_in_pass = false;
-  if (st.awaiting_publish_stamp) {
-    st.last_publish_ms = (now_ms == 0) ? 1U : now_ms;
-    st.awaiting_publish_stamp = false;
-  }
-  if (st.passes_since_publish < 1000U) {
-    ++st.passes_since_publish;
-  }
-  if (!has_pending_frames() || st.sink_fn == nullptr || st.sink_ctx == nullptr) return false;
-  const uint32_t elapsed =
-      (st.last_publish_ms != 0U) ? static_cast<uint32_t>(now_ms - st.last_publish_ms) : 0U;
-  const bool sleep_gap_ready = (st.last_publish_ms != 0U) && (elapsed >= kSleepBypassPassesMs);
-  if (st.passes_since_publish < 2U && !sleep_gap_ready) return true;
-  if (st.last_publish_ms != 0U && elapsed < kMinInterFrameMs) {
-    return true;
-  }
-  std::string next_frame = std::move(st.ring[st.head]);
-  secure_zero_string(st.ring[st.head]);
-  st.head = (st.head + 1) % kRpcQueueCapacity;
-  --st.count;
-  st.published_in_pass = true;
-  st.passes_since_publish = 0;
-  st.awaiting_publish_stamp = false;
-  st.last_publish_ms = (now_ms == 0) ? 1U : now_ms;
-  st.sink_fn(st.sink_ctx, next_frame);
-  secure_zero_string(next_frame);
-  return has_pending_frames();
-}
-
-void flush_first_frame_if_idle() {
-  RpcQueueState &st = rpc_state();
-  if (st.published_in_pass || st.passes_since_publish < 2U ||
-      st.count == 0U || st.sink_fn == nullptr || st.sink_ctx == nullptr) {
-    return;
-  }
-  const uint32_t now_ms = detail::current_rpc_millis(st);
-  if (st.last_publish_ms != 0U &&
-      (now_ms == 0U || static_cast<uint32_t>(now_ms - st.last_publish_ms) < kMinInterFrameMs)) {
-    return;
-  }
-  std::string first_frame = std::move(st.ring[st.head]);
-  secure_zero_string(st.ring[st.head]);
-  st.head = (st.head + 1) % kRpcQueueCapacity;
-  --st.count;
-  st.published_in_pass = true;
-  st.passes_since_publish = 0;
-  if (now_ms != 0U) {
-    st.last_publish_ms = now_ms;
-    st.awaiting_publish_stamp = false;
-  } else {
-    st.awaiting_publish_stamp = true;
-  }
-  st.sink_fn(st.sink_ctx, first_frame);
-  secure_zero_string(first_frame);
-}
-
 void emit(
     std::nullptr_t,
     std::string_view service,
     std::initializer_list<RpcField> fields) {
+  RpcQueueState &st = rpc_state();
   std::string body = build_rpc_json(service, fields);
-  const bool queued = enqueue_chunked_json(body);
+  if (body.size() > kMaxRpcPayloadBytes) {
+#ifdef ESP_LOGW
+    ESP_LOGW("latter_rpc", "Dropping oversized RPC payload (%u B exceeds %u B cap)",
+             static_cast<unsigned>(body.size()), static_cast<unsigned>(kMaxRpcPayloadBytes));
+#endif
+    secure_zero_string(body);
+    return;
+  }
+  const uint32_t seq = st.next_seq;
+  st.next_seq = seq + 1U;
+  if (st.next_seq == 0U) st.next_seq = 1U;
+
+  char hdr[28];
+  const int hlen = std::snprintf(
+      hdr, sizeof(hdr), "%08x:%u|",
+      static_cast<unsigned>(st.boot_id),
+      static_cast<unsigned>(seq));
+  std::string frame;
+  frame.reserve(static_cast<size_t>(hlen > 0 ? hlen : 0) + body.size());
+  if (hlen > 0) frame.append(hdr, static_cast<size_t>(hlen));
+  frame.append(body);
   secure_zero_string(body);
-  if (queued) flush_first_frame_if_idle();
+
+  if (st.sink_fn != nullptr) {
+    st.sink_fn(st.sink_ctx, frame);
+  }
+  secure_zero_string(frame);
 }
 
 }  // namespace latter_rpc

@@ -187,7 +187,8 @@ script:
           // so off-site battery carry never stays pinned awake waiting for an unreachable AP or server.
           const bool ha_link_settling = latter_core::ha_link_settling_active(
               wifi_up, rs.nav.ota_in_progress, api_connected,
-              link.last_wifi_connect_ms, link.last_ha_connect_ms, link.last_ha_disconnect_ms, now_p);
+              link.last_wifi_connect_ms, link.last_ha_connect_ms, link.last_ha_disconnect_ms, now_p,
+              hs.post_hello_settled, hs.post_hello_settled_ms);
           const bool ota_hs_wake = latter_core::ota_handshake_wake().active(now_p);
           const uint32_t ble_settle_stagger_ms =
               (!LATTER_CHIP_P4) ? latter_core::kBleColdBootStaggerMs : 0U;

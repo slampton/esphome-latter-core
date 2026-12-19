@@ -744,6 +744,9 @@ async def to_code(config: dict[str, Any]) -> None:
         wifi.request_wifi_power_save_listener()
         wifi.enable_runtime_roaming_suppression()
 
+    if "api" in CORE.config:
+        cg.add_define("USE_API_HOMEASSISTANT_SERVICES")
+
     cg.add_global(
         cg.RawStatement('#include "esphome/components/latter_core/latter_core.h"')
     )

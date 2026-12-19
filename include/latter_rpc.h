@@ -1,12 +1,12 @@
 #pragma once
 
 // ==============================================================================
-// Latter Core: Zero-Privilege Diagnostic Outbox RPC Framing & PIN Wrap Crypto
+// Latter Core: Zero-Privilege Native Event RPC Transport & PIN Wrap Crypto
 // (include/latter_rpc.h)
-// Encodes Device -> Home Assistant RPC calls onto the bound "System: RPC Outbox"
-// text_sensor (<boot_hex>:<seq>:<part>/<total>|<json_slice>, <= 230 bytes/frame,
-// UTF-8 codepoint-boundary safe, paced >= 18 ms per frame, atomic (seq) eviction,
-// and v1:<key_id>:<nonce_hex8>:<ct_hex>:<mac_hex32> HMAC-SHA256 PIN session wrap).
+// Encodes Device -> Home Assistant RPC calls onto the native `esphome.latter_rpc`
+// event (`<boot_hex>:<seq>|<json>`, atomic single-packet protobuf frame, zero
+// entities, zero SQLite recorder writes, and v1:<key_id>:<nonce_hex8>:<ct_hex>:<mac_hex32>
+// HMAC-SHA256 PIN session wrap).
 // ==============================================================================
 
 #include <array>
@@ -21,12 +21,7 @@
 
 namespace latter_rpc {
 
-static constexpr size_t kMaxRpcFrameBytes = 230;
-static constexpr size_t kMaxRpcSlices = 32;
-static constexpr size_t kRpcQueueCapacity = 64;
-static constexpr uint32_t kMinInterFrameMs = 18U;
-static constexpr uint32_t kSleepBypassPassesMs = 200U;
-inline constexpr uint32_t kTimeoutRpcDrainId = 0x4C410011U;
+static constexpr size_t kMaxRpcPayloadBytes = 16384;
 
 static constexpr size_t kPinSessionKeyBytes = 32;
 static constexpr size_t kMinPinDigits = 4;
@@ -59,29 +54,21 @@ bool has_pin_session_key() noexcept;
 bool set_pin_session_key(std::string_view key_id, std::string_view hex_key) noexcept;
 
 // Wrap a 4..12 digit PIN into `v1:<key_id>:<nonce_hex8>:<ct_hex>:<mac_hex32>` bound to `(entity_id, action)`.
-// Returns an empty string if no session key is provisioned or `plain_code` is outside 4..12 ASCII digits.
+// Returns an empty string if no session key is provisioned, `entity_id`/`action` contain delimiters/control chars,
+// or `plain_code` is outside 4..12 ASCII digits.
 std::string wrap_pin_code(
     std::string_view entity_id,
     std::string_view action,
     std::string_view plain_code);
 
 // ------------------------------------------------------------------------------
-// Paced Multi-Slice RPC Outbox Queue
+// Atomic Single-Packet RPC Event Transport
 // ------------------------------------------------------------------------------
 using PublishSinkFn = void (*)(void *ctx, const std::string &frame);
 
 struct RpcQueueState {
-  std::array<std::string, kRpcQueueCapacity> ring{};
-  size_t head = 0;
-  size_t tail = 0;
-  size_t count = 0;
   uint32_t boot_id = 0;
   uint32_t next_seq = 1;
-  uint32_t last_publish_ms = 0;
-  uint32_t last_loop_ms = 0;
-  uint32_t passes_since_publish = 2;
-  bool published_in_pass = false;
-  bool awaiting_publish_stamp = false;
   void *sink_ctx = nullptr;
   PublishSinkFn sink_fn = nullptr;
   std::array<int, static_cast<size_t>(SlotChannel::COUNT)> latest_req_id{{0, 0, 0, 0}};
@@ -106,30 +93,27 @@ std::string build_rpc_json(
     std::string_view service,
     std::initializer_list<RpcField> fields);
 
-// Back up from `max_end` so we never split a multi-byte UTF-8 codepoint across two text_sensor frames.
-size_t utf8_safe_cut(std::string_view sv, size_t start, size_t max_bytes);
-bool enqueue_chunked_json(std::string_view json_body);
-bool has_pending_frames();
-uint32_t outbox_next_delay_ms(uint32_t now_ms) noexcept;
-bool step_outbox_loop(uint32_t now_ms);
+inline void bind_sink(void *ctx, PublishSinkFn fn) noexcept {
+  RpcQueueState &st = rpc_state();
+  st.sink_ctx = ctx;
+  st.sink_fn = fn;
+}
 
 template <typename SensorT>
   requires(!std::is_pointer_v<SensorT>)
 inline void bind_sensor_sink(SensorT *sensor) {
   if (sensor == nullptr) return;
-  RpcQueueState &st = rpc_state();
-  st.sink_ctx = static_cast<void *>(sensor);
-  st.sink_fn = [](void *ctx, const std::string &frame) {
-    static_cast<SensorT *>(ctx)->publish_state(frame);
-  };
+  bind_sink(
+      static_cast<void *>(sensor),
+      [](void *ctx, const std::string &frame) {
+        static_cast<SensorT *>(ctx)->publish_state(frame);
+      });
 }
 
 template <typename SensorT>
 inline void bind_sensor_sink(SensorT *const *sensor_ptr) {
   if (sensor_ptr != nullptr) bind_sensor_sink(*sensor_ptr);
 }
-
-void flush_first_frame_if_idle();
 
 void emit(
     std::nullptr_t,

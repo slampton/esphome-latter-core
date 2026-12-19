@@ -11,6 +11,7 @@
 #include "hal_radio_policy.h"
 #include "hal_sleep_pm.h"
 #include "hal_touch.h"
+#include "esphome_bridge.h"
 #include "latter_prof.h"
 #include "latter_rpc.h"
 
@@ -31,6 +32,9 @@ class LatterLoopProbe : public ::esphome::Component
 
   void setup() override {
     this->bind_timeout_bridge_();
+    if (::latter_rpc::rpc_state().sink_fn == nullptr) {
+      ::latter_rpc::bind_sink(nullptr, &emit_api_rpc_event_sink);
+    }
 #if defined(USE_WIFI) && defined(USE_WIFI_POWER_SAVE_LISTENERS)
     if (!this->ps_listener_registered_ && ::esphome::wifi::global_wifi_component != nullptr) {
       ::esphome::wifi::global_wifi_component->add_power_save_listener(this);
@@ -67,18 +71,6 @@ class LatterLoopProbe : public ::esphome::Component
     s.passes++;
     if (::esphome::HighFrequencyLoopRequester::is_high_frequency()) s.hf_passes++;
 
-    // Drain paced multi-chunk RPC outbox frames & deterministic audio path deadlines with zero busy-spinning.
-    const bool more_rpc = ::latter_rpc::step_outbox_loop(now);
-    if (more_rpc) {
-      if (!this->rpc_drain_armed_) {
-        const uint32_t delay_ms = std::max<uint32_t>(1U, ::latter_rpc::outbox_next_delay_ms(now));
-        this->rpc_drain_armed_ = true;
-        this->set_timeout(::latter_rpc::kTimeoutRpcDrainId, delay_ms, [this]() { this->rpc_drain_armed_ = false; });
-      }
-    } else if (this->rpc_drain_armed_) {
-      this->cancel_timeout(::latter_rpc::kTimeoutRpcDrainId);
-      this->rpc_drain_armed_ = false;
-    }
     audio_arbitrator().poll_loop(now);
     const bool need_hf = audio_arbitrator().needs_fast_loop();
     if (need_hf && !this->rpc_hf_held_) {
@@ -105,7 +97,6 @@ class LatterLoopProbe : public ::esphome::Component
 
   ::esphome::HighFrequencyLoopRequester rpc_hf_{};
   bool rpc_hf_held_{false};
-  bool rpc_drain_armed_{false};
 #if defined(USE_WIFI) && defined(USE_WIFI_POWER_SAVE_LISTENERS)
   bool ps_listener_registered_{false};
 #endif

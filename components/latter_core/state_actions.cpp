@@ -24,9 +24,9 @@ int parse_calendar_sources_meta(std::string_view raw,
   const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
   int count = 0;
   for (size_t i = 0; i < n; ++i) {
-    std::string_view cols[6]{};
-    const size_t cn = proto_split_fields(recs[i], cols, 6, '|');
-    if (cn != 5U || cols[0].empty()) continue;
+    std::string_view cols[5]{};
+    const size_t cn = proto_split_fields(recs[i], cols, 5, '|');
+    if (cn < 5U || cols[0].empty()) continue;
     CalendarSourceMeta item{};
     copy_bounded_cstr(item.entity_id, proto_unescape_subfield(cols[0]));
     copy_bounded_cstr(item.label, proto_unescape_subfield(cols[1].empty() ? cols[0] : cols[1]));
@@ -48,9 +48,9 @@ int collect_writable_calendar_sources(std::string_view raw,
   int src_idx = 0;
   int wcnt = 0;
   for (size_t i = 0; i < n; ++i) {
-    std::string_view cols[6]{};
-    const size_t cn = proto_split_fields(recs[i], cols, 6, '|');
-    if (cn != 5U || cols[0].empty()) continue;
+    std::string_view cols[5]{};
+    const size_t cn = proto_split_fields(recs[i], cols, 5, '|');
+    if (cn < 5U || cols[0].empty()) continue;
     const bool can_create = (cols[3] == "1" || cols[3] == "true");
     if (can_create && wcnt < max_out) {
       if (out != nullptr) {
@@ -223,9 +223,9 @@ int populate_calendar_summary_preview(
 
 bool parse_calendar_window_event_record(std::string_view rec, CalendarWindowEvent &out) noexcept {
   if (rec.empty()) return false;
-  std::string_view f[12]{};
-  const size_t n = proto_split_fields(rec, f, 12, kProtocolFieldSep);
-  if (n != 11U) return false;
+  std::string_view f[11]{};
+  const size_t n = proto_split_fields(rec, f, 11, kProtocolFieldSep);
+  if (n < 11U) return false;
   const int32_t s_ymd = parse_ymd_iso(f[0]);
   if (s_ymd == 0) return false;
   int32_t e_ymd = parse_ymd_iso(f[1]);
@@ -502,11 +502,11 @@ bool apply_music_lyrics_action(int req_id,
   if (push_seq > 0 && st.last_applied_push_seq > 0 && push_seq < st.last_applied_push_seq) {
     return false;
   }
-  const int eff_chunk_count = (chunk_count <= 0) ? 1 : chunk_count;
-  const int eff_chunk_index = (chunk_count <= 0) ? 0 : chunk_index;
-  if (eff_chunk_index < 0 || eff_chunk_index >= eff_chunk_count || eff_chunk_count > 16) {
+  if (chunk_count <= 0 || chunk_index < 0 || chunk_index >= chunk_count || chunk_count > 16) {
     return false;
   }
+  const int eff_chunk_count = chunk_count;
+  const int eff_chunk_index = chunk_index;
 
   if (eff_chunk_index == 0) {
     if (st.staging_expected_chunks > 0 && push_seq > 0 && st.staging_push_seq > 0 &&
@@ -895,7 +895,14 @@ bool try_handle_pin_session_key_command(std::string_view cmd) {
   const std::string_view rest = cmd.substr(kPrefix.size());
   const size_t sep = rest.find(':');
   if (sep != std::string_view::npos) {
-    (void)latter_rpc::set_pin_session_key(rest.substr(0U, sep), rest.substr(sep + 1U));
+    const auto &prev_pin = latter_rpc::detail::pin_session_state();
+    const bool had_active = prev_pin.active;
+    const std::string prev_kid = had_active ? std::string(prev_pin.key_id, 8U) : std::string{};
+    const std::string_view new_kid = rest.substr(0U, sep);
+    if (latter_rpc::set_pin_session_key(new_kid, rest.substr(sep + 1U)) &&
+        had_active && std::string_view(prev_pin.key_id, 8U) != prev_kid) {
+      runtime_state().nav.settings_pin_unlocked = false;
+    }
   }
   return true;
 }

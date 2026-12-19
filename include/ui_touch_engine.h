@@ -618,7 +618,8 @@ struct UiTouchRuntime {
   bool sw_state(latter_core::PrefKey pk) const noexcept;
   void sw_toggle(latter_core::PrefKey pk) const;
   float num_val(latter_core::PrefKey pk) const noexcept;
-  void set_num_val(latter_core::PrefKey pk, float v) const;
+  void preview_num_val(latter_core::PrefKey pk, float v) const noexcept;
+  void set_num_val(latter_core::PrefKey pk, float v, bool force_emit = false) const;
   int speaker_vol_pct() const noexcept;
   void set_speaker_vol_pct(int pct) const;
 };

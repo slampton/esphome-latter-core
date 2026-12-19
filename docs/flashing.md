@@ -23,7 +23,7 @@ There are two ways to install Latter firmware:
 
 When flashing finishes, the installer asks for your Wi-Fi network and password and sends them to the device over the same USB cable ([Improv Serial](https://www.improv-wifi.com/serial/)). This works on all five devices. If you close the dialog, click **Connect** again with the device plugged in and choose **Configure Wi-Fi**.
 
-Once the device is on Wi-Fi, continue with [Getting started](https://github.com/slampton/ha-latter/blob/main/docs/getting-started.md#2-add-it-to-home-assistant-through-esphome). Because Latter uses a bound diagnostic RPC outbox and direct Native API pushes, you **do not** need to enable *"Allow the device to perform Home Assistant actions"* in Home Assistant.
+Once the device is on Wi-Fi, continue with [Getting started](https://github.com/slampton/ha-latter/blob/main/docs/getting-started.md#2-add-it-to-home-assistant-through-esphome). Because Latter uses bound native `esphome.latter_rpc` events and direct Native API pushes, you **do not** need to enable *"Allow the device to perform Home Assistant actions"* in Home Assistant.
 
 Web Installer builds compile with `-s name_add_mac_suffix true`, so each flashed unit appends a 6-character MAC suffix (`<name>-<mac6>`, e.g. `desk-assistant-a1b2c3`). Multiple identical Devices onboard cleanly side-by-side without mDNS or Home Assistant name collisions and keep their hostname across **Project Firmware** HTTPS pull-OTA updates.
 

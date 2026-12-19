@@ -222,7 +222,10 @@ script:
                 case C::SYNC_AUDIO_HW_STATE: au.sync_audio_hw_now(latter_core::kHwHintNone); break;
                 case C::DISMISS_NOTIFICATION: id(dismiss_notification).execute(); break;
                 case C::STOP_ALARM_SOUND: au.stop_alarm(); break;
-                case C::SYNC_DISPLAY_BRIGHTNESS: id(sync_display_brightness).execute(); break;
+                case C::SYNC_DISPLAY_BRIGHTNESS:
+                  latter_core::runtime_state().nav.brightness_preview_skip_publish = (arg0 != 0);
+                  id(sync_display_brightness).execute();
+                  break;
                 case C::PAUSE_LOCAL_MEDIA_PLAYER: au.pause_local_mp_now(); break;
                 case C::TOGGLE_HA_MUSIC: {
                   const auto hw_act = latter_core::media_toggle_playback(au.local_mp_playing(), millis());
@@ -501,6 +504,8 @@ script:
     mode: restart
     then:
       - lambda: |-
+          const bool skip_pub = latter_core::runtime_state().nav.brightness_preview_skip_publish;
+          latter_core::runtime_state().nav.brightness_preview_skip_publish = false;
           auto now = id(ha_time).now();
           if (!now.is_valid()) now = id(sntp_time).now();
           const bool art_active = latter_ui::has_screensaver_photo_frame_art(
@@ -515,7 +520,9 @@ script:
             call.set_transition_length(plan.transition_ms);
             call.perform();
           }
-          id(publish_display_state).execute();
+          if (!skip_pub) {
+            id(publish_display_state).execute();
+          }
 
   - id: publish_display_state
     mode: restart

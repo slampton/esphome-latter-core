@@ -477,8 +477,8 @@ inline bool parse_alarms_summary(std::string_view sv,
   const size_t n = proto_split_fields(trimmed, recs, kMaxAlarms + 1, ';');
   if (n == 0 || n > kMaxAlarms) return false;
   for (size_t i = 0; i < n; ++i) {
-    std::string_view cols[4];
-    if (proto_split_fields(recs[i], cols, 4, '|') != 3) return false;
+    std::string_view cols[3];
+    if (proto_split_fields(recs[i], cols, 3, '|') < 3U) return false;
     const size_t colon = cols[0].find(':');
     if (colon == std::string_view::npos || colon == 0 || colon + 1 >= cols[0].size()) return false;
     const int hh = proto_parse_int(cols[0].substr(0, colon), -1);
