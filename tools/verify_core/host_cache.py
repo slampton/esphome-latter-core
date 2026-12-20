@@ -222,7 +222,7 @@ def get_gpp_banner(gpp: str) -> str:
 
 def find_msvc_vcvars() -> Path | None:
     """Locate MSVC `vcvars64.bat` via `vswhere.exe` first, then standard VS install paths."""
-    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    pf86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
     vswhere = Path(pf86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
     if vswhere.is_file():
         res = run_trusted_cmd(
@@ -249,7 +249,7 @@ def find_msvc_vcvars() -> Path | None:
     editions = ("BuildTools", "Community", "Professional", "Enterprise")
     roots = (
         Path(pf86) / "Microsoft Visual Studio",
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft Visual Studio",
+        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Microsoft Visual Studio",
     )
     for vs_root in roots:
         for ver in ("18", "2022"):

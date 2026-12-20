@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Final
 
@@ -16,6 +17,7 @@ from .common import (
     extract_substitutions,
     iter_repo_files,
     read_text_cached,
+    run_trusted_cmd,
     strip_cpp_comments_cached,
     strip_yaml_comments,
 )
@@ -119,8 +121,39 @@ def _check_yaml_noise_keys(rel: str, txt: str, failures: list[str]) -> None:
                 )
 
 
+def _verify_git_executable_modes(failures: list[str]) -> None:
+    """Enforce git index 100755 on shebang scripts and 100644 on non-shebang Python modules."""
+    git_bin = shutil.which("git")
+    if not git_bin or not (ROOT / ".git").exists():
+        return
+    res = run_trusted_cmd([git_bin, "ls-files", "-s"], cwd=ROOT)
+    if res.returncode != 0:
+        return
+    for line in res.stdout.splitlines():
+        meta, sep, rel = line.partition("\t")
+        if not sep:
+            continue
+        mode = meta.split(" ", 1)[0]
+        if not rel.endswith((".py", ".sh")):
+            continue
+        fpath = ROOT / rel
+        if not fpath.is_file():
+            continue
+        has_shebang = fpath.read_bytes().startswith(b"#!")
+        if has_shebang and mode != "100755":
+            failures.append(
+                f"[EXEC BIT] {rel} has shebang '#!' but git index mode is {mode} "
+                f"(run `git update-index --chmod=+x {rel}`)"
+            )
+        elif rel.endswith(".py") and not has_shebang and mode == "100755":
+            failures.append(
+                f"[EXEC BIT] {rel} has git index mode 100755 without a '#!' shebang "
+                f"(run `git update-index --chmod=-x {rel}`)"
+            )
+
+
 def verify_encoding_and_hygiene(failures: list[str]) -> None:
-    """Enforce UTF-8 no-BOM, JSON syntax, LF shell endings, Markdown links, and Noise keys."""
+    """Enforce UTF-8 no-BOM, JSON syntax, LF shell endings, Markdown links, Noise keys, and git exec modes."""
     for path in iter_repo_files(ROOT):
         suffix = path.suffix.lower()
         if suffix not in TEXT_EXTS:
@@ -145,6 +178,7 @@ def verify_encoding_and_hygiene(failures: list[str]) -> None:
             _check_markdown_links_in_file(path, rel, txt, failures)
         elif suffix in {".yaml", ".yml"}:
             _check_yaml_noise_keys(rel, txt, failures)
+    _verify_git_executable_modes(failures)
 
 
 def verify_agents_md(failures: list[str]) -> None:
