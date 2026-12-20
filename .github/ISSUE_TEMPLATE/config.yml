@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/slampton/esphome-latter-core/security/advisories/new
+    about: Privately report security vulnerabilities via GitHub Security Advisories.
+  - name: Latter Home Assistant Integration & Studio Issues (ha-latter)
+    url: https://github.com/slampton/ha-latter/issues
+    about: Open issues for Home Assistant entities, Latter Studio UI, BLE presence, or automations in ha-latter.
+  - name: Flashing & Hardware Documentation
+    url: https://github.com/slampton/esphome-latter-core/blob/main/docs/flashing.md
+    about: Check the flashing, recovery, and hardware guides before opening a support issue.

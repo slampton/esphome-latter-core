@@ -8,9 +8,6 @@ Turnkey firmware and an open-source compiled C++20 companion OS for five off-the
 
 Built on [ESPHome](https://esphome.io) and paired with the **[Latter (`ha-latter`)](https://github.com/slampton/ha-latter)** Home Assistant integration, every supported display runs the **exact same compiled OS**—flashed from your browser in ~2 minutes and configured live from Home Assistant with **zero hardcoded entity IDs and zero YAML reflashing**.
 
-<!-- TODO(v0.9.0): Add Desk Assistant + 5-device hero photo here once captured -->
-<!-- ![Latter Core running across Desk Assistant and supported handhelds](docs/media/latter-hardware-hero.jpg) -->
-
 | Repository | Runs on | Responsibility |
 | :--- | :--- | :--- |
 | **[ha-latter](https://github.com/slampton/ha-latter)** | Home Assistant | Integration and **Latter Studio**: live entity mapping, visual tile-grid editor, BLE Area presence, signed LAN media proxy, and automations. **Start there** if you're setting up a home. |

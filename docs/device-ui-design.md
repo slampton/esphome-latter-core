@@ -439,7 +439,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-074 | Quick Actions | Universal top-edge / 1 s Crown-hold Quick Actions overlay (brightness, `0%` mute, DND, bedtime); `hold_crown_power_off` retired. | Active (D-076, D-096) |
 | D-077 | Remote Nav | Public `nav:*` / `nav_silent:*` remote navigation and volatile RAM-only `showcase:*` filming engine. | Active |
 | D-078 | Shortcuts/MDI | Solid silhouette route icons with outline↔solid state feedback, per-shortcut `badge_style` & semantic `accent`. | Active |
-| D-080 | Music UX | Default-speaker `music_auto_open` (Now Playing / Lyrics / Off), 5-tab Music consolidation, corner Lyrics menu orb, paused HUD persistence, anchored Volume HUD popover. | Active (D-088, D-089, D-095, D-098, D-121, D-126, D-127) |
+| D-080 | Music UX | Default-speaker `music_auto_open` (Now Playing / Lyrics / Off), 4-slot Music consolidation, corner Lyrics menu orb, paused HUD persistence, anchored Volume HUD popover. | Active (D-088, D-089, D-095, D-098, D-121, D-126, D-127) |
 | D-081 | Games | Capability-gated dual 4-game catalog (`IMU` vs `NO_IMU`), zero-idle-SRAM PSRAM `GameArena`, cross-geometry physics scaling. | Active |
 | D-084 | Home Config | Independent visibility toggles for Date, Time, Weather, Battery + `None` tap actions + `5-Day Forecast` tap; fixed anchors. | Active |
 | D-085 | Cold Boot | Additive-only `HibernateSnapshot` v1 cold-boot hydration, pure-gradient pre-sync sky, zero-pop-in dock hydration. | Active (D-093) |

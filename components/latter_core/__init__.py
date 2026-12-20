@@ -144,7 +144,7 @@ _BACKLIGHT_SCHEMA = cv.Schema(
         cv.Optional(CONF_PWM_HZ): cv.int_range(min=100, max=40000),
         cv.Optional(CONF_PWM_BITS): cv.int_range(min=8, max=13),
         cv.Optional(CONF_DUTY_MIN_PM): cv.int_range(min=0, max=1000),
-        cv.Optional(CONF_DUTY_MAX_PM): cv.int_range(min=0, max=1000),
+        cv.Optional(CONF_DUTY_MAX_PM): cv.int_range(min=1, max=1000),
     }
 )
 
@@ -300,7 +300,43 @@ def _sync_audio_dac_volume_bounds(
             mp_entry["volume_max"] = dac_max
 
 
+def _validate_esp32_variant_and_wake(config: dict[str, Any]) -> None:
+    from esphome.components import esp32
+    from esphome.components.esp32.const import VARIANT_ESP32P4, VARIANT_ESP32S3
+
+    variant = esp32.get_esp32_variant()
+    expected_chip = {
+        VARIANT_ESP32P4: "esp32p4",
+        VARIANT_ESP32S3: "esp32s3",
+    }.get(variant)
+    cfg_chip = str(config.get(CONF_CHIP, "")).lower()
+    if cfg_chip and cfg_chip != expected_chip:
+        if expected_chip is not None:
+            raise cv.Invalid(
+                f"latter_core.chip={cfg_chip!r} does not match esp32 variant "
+                f"{variant!r} (expected {expected_chip!r})",
+                path=[CONF_CHIP],
+            )
+        raise cv.Invalid(
+            f"latter_core.chip={cfg_chip!r} does not match esp32 variant {variant!r}",
+            path=[CONF_CHIP],
+        )
+
+    power = config.get(CONF_POWER) or {}
+    if power.get(CONF_PWR_KEY_DEEP_SLEEP_WAKE, False) and CONF_PWR_KEY_PIN in power:
+        wake_pin = int(power[CONF_PWR_KEY_PIN])
+        eff_chip = cfg_chip or expected_chip or "esp32s3"
+        max_wake_pin = 15 if eff_chip == "esp32p4" else 21
+        if not (0 <= wake_pin <= max_wake_pin):
+            raise cv.Invalid(
+                f"power.pwr_key_pin={wake_pin} is not deep-sleep wake-capable on "
+                f"{eff_chip} (valid LP/RTC GPIO range: 0..{max_wake_pin})",
+                path=[CONF_POWER, CONF_PWR_KEY_PIN],
+            )
+
+
 def _final_validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
+    _validate_esp32_variant_and_wake(config)
     full_cfg = fv.full_config.get(None) or CORE.config or {}
     _sync_audio_dac_volume_bounds(config, full_cfg)
     caps = config.get(CONF_CAPABILITIES) or {}
@@ -376,13 +412,19 @@ def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
                 path=[CONF_POWER, CONF_PWR_KEY_PIN],
             )
 
+    if int(disp.get(CONF_BRI_DCS_MIN, 4)) >= int(disp.get(CONF_BRI_DCS_MAX, 255)):
+        raise cv.Invalid(
+            "display.bri_dcs_min must be strictly less than display.bri_dcs_max",
+            path=[CONF_DISPLAY, CONF_BRI_DCS_MIN],
+        )
+
     if (
         CONF_DUTY_MIN_PM in bl
         and CONF_DUTY_MAX_PM in bl
-        and bl[CONF_DUTY_MIN_PM] > bl[CONF_DUTY_MAX_PM]
+        and bl[CONF_DUTY_MIN_PM] >= bl[CONF_DUTY_MAX_PM]
     ):
         raise cv.Invalid(
-            "backlight.duty_min_pm must be <= backlight.duty_max_pm",
+            "backlight.duty_min_pm must be strictly less than backlight.duty_max_pm",
             path=[CONF_BACKLIGHT, CONF_DUTY_MIN_PM],
         )
 
@@ -714,9 +756,7 @@ async def to_code(config: dict[str, Any]) -> None:
 
         # video_client_esp.cpp uses esp_http_client directly; request it explicitly so
         # latter_core stays self-contained under ESPHome 2026.12's default IDF exclusions.
-        if config[CONF_CAPABILITIES].get(CONF_VIDEO_STREAM, True) and hasattr(
-            esp32, "request_http_client"
-        ):
+        if config[CONF_CAPABILITIES].get(CONF_VIDEO_STREAM, True):
             esp32.request_http_client()
 
         # Flash-write counters for System: Link Report (pm_telemetry_stall.cpp).

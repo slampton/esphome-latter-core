@@ -42,7 +42,7 @@
       --input-bg: #f5f5f5;
       --text: #212121;
       --text-strong: #212121;
-      --muted: #6e6e6e;
+      --muted: #5f5f5f;
       --accent: #0277bd;
       --accent-subtle: rgba(2, 119, 189, 0.1);
     }
@@ -720,8 +720,24 @@ const DEVICES = [
   }
 ];
 
+function readStorage(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key, val) {
+  try {
+    window.localStorage.setItem(key, val);
+  } catch {
+    // Storage unavailable (private browsing / restricted context)
+  }
+}
+
 let SELECTED_SLUG = "desk-assistant";
-let THEME_PREF = localStorage.getItem("latter_installer_theme") || "auto";
+let THEME_PREF = readStorage("latter_installer_theme") || "auto";
 const sysDark = window.matchMedia("(prefers-color-scheme: dark)");
 sysDark.addEventListener("change", () => {
   if (THEME_PREF === "auto") setTheme("auto");
@@ -729,7 +745,7 @@ sysDark.addEventListener("change", () => {
 
 function setTheme(pref) {
   THEME_PREF = pref || "auto";
-  localStorage.setItem("latter_installer_theme", THEME_PREF);
+  writeStorage("latter_installer_theme", THEME_PREF);
   const eff = THEME_PREF === "auto" ? (sysDark.matches ? "dark" : "light") : THEME_PREF;
   document.documentElement.setAttribute("data-theme", eff);
   document.querySelectorAll("[data-theme-btn]").forEach(btn => {
@@ -776,7 +792,7 @@ function selectDevice(slug) {
     document.getElementById("install-btn-label").textContent = `Connect & Install ${dev.title}`;
   }
 
-  renderCards();
+  updateCardSelection();
 }
 
 function selectVariant(variantId) {
@@ -789,22 +805,28 @@ function selectVariant(variantId) {
   document.getElementById("install-btn-label").textContent = `Connect & Install ${dev.title} (${variant.shortLabel})`;
 }
 
-function renderCards() {
+function initCards() {
   const grid = document.getElementById("device-grid");
-  grid.innerHTML = DEVICES.map(d => {
-    const isSel = d.slug === SELECTED_SLUG;
-    return `
-    <article class="dev-card ${isSel ? "selected" : ""}">
+  grid.innerHTML = DEVICES.map(d => `
+    <article class="dev-card">
       <header>
         <h2>
-          <button type="button" class="card-select-btn" data-device-slug="${d.slug}" aria-pressed="${isSel}">${d.title}</button>
+          <button type="button" class="card-select-btn" data-device-slug="${d.slug}" aria-pressed="false">${d.title}</button>
         </h2>
         <span class="chip-tag">${d.chip}</span>
       </header>
       <p class="dev-sub">${d.subtitle}</p>
       <p class="dev-hw">${d.hardware}</p>
-    </article>`;
-  }).join("");
+    </article>`).join("");
+}
+
+function updateCardSelection() {
+  document.querySelectorAll("#device-grid .dev-card").forEach(card => {
+    const btn = card.querySelector(".card-select-btn");
+    const isSel = Boolean(btn && btn.getAttribute("data-device-slug") === SELECTED_SLUG);
+    card.classList.toggle("selected", isSel);
+    if (btn) btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+  });
 }
 
 document.querySelector(".theme-icon-group").addEventListener("click", evt => {
@@ -823,6 +845,7 @@ document.getElementById("rev-options").addEventListener("change", evt => {
 });
 
 setTheme(THEME_PREF);
+initCards();
 selectDevice(SELECTED_SLUG);
 </script>
 </body>

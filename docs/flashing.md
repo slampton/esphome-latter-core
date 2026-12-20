@@ -66,7 +66,8 @@ wifi:
 | Mobile Assistant | `devices/mobile-assistant.yaml` |
 | Wrist Assist | `devices/wrist-assist.yaml` |
 | Remote Assistant | `devices/remote-assistant.yaml` |
-| Desk Assistant | `devices/desk-assistant.yaml` |
+| Desk Assistant (ESP32-P4 rev1.x, 360 MHz) | `devices/desk-assistant.yaml` |
+| Desk Assistant (ESP32-P4 rev3.x, 400 MHz) | `devices/desk-assistant-rev3.yaml` |
 
 3. Click **Install → Plug into this computer** for the first flash (or **Wirelessly** if adopting an already-paired Web-Installer device). After that, wireless updates go over Noise-encrypted OTA authenticated by `api.encryption.key`—no separate OTA password is needed.
 
@@ -79,13 +80,7 @@ If the device was flashed with the web installer and paired with Home Assistant,
 - **If Device Builder omitted `api:`** (the default when taking control without a pending Home Assistant key handoff, because `modules/system_core.yaml` already defines bare `api: encryption:`): Native API Noise encryption is **already active** using Home Assistant's NVS-provisioned key across OTA rebuilds. Do **not** add the `ota:` `encryption:` extension unless you also add a static `api: encryption: key:` (ESPHome rejects build-time `ota: encryption:` with a runtime-provisioned API key). If you want a static YAML key (survives factory resets, enables direct Device Builder wireless logs, and enforces `ota_esphome` `encryption:`), copy the existing key from Home Assistant or generate a fresh one (`openssl rand -base64 32`)—changing the key requires re-entering it once in Home Assistant's ESPHome integration.
 
 > [!IMPORTANT]
-> **Desk Assistant (`rev3` ESP32-P4 silicon) in Device Builder & 1-click Adopt.** `devices/desk-assistant.yaml` defaults to `rev1` (`v1.x`, 360 MHz). If your `ESP32-P4-86-Panel-ETH-2RO` or `4B` board has newer `v3.x` silicon—including when clicking **Adopt** in Device Builder on a unit flashed with the Web Installer's `rev3` build—add these three overrides to your `substitutions:` block before compiling or pushing OTA:
-> ```yaml
-> substitutions:
->   p4_silicon: "rev3"
->   p4_engineering_sample: "false"
->   p4_cpu_frequency: "400MHz"
-> ```
+> **Desk Assistant (`rev3` ESP32-P4 silicon) in Device Builder & 1-click Adopt.** `devices/desk-assistant.yaml` targets `rev1` (`v1.x`, 360 MHz) silicon. For newer `v3.x` (`400 MHz`) `ESP32-P4-86-Panel-ETH-2RO` or `4B` units in Device Builder, include `devices/desk-assistant-rev3.yaml` in your `packages:` block (no manual `p4_*` substitution overrides needed). Units flashed with the Web Installer's `rev3` build automatically import `devices/desk-assistant-rev3.yaml` when you click **Adopt** in Device Builder.
 
 > [!WARNING]
 > **Use `refresh: 0s` on the package.** The firmware's C++ code always comes from `main`, but ESPHome caches `github://` packages for a day. Without `refresh: 0s` a build can combine new C++ code with day-old YAML. The build stops with a "different revisions" error when that happens.

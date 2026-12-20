@@ -1,0 +1,41 @@
+name: Feature request or board port
+description: Propose a firmware capability, on-device UI improvement, or new board port
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Request category
+      options:
+        - New board port (hardware HAL)
+        - On-device UI / UX
+        - Audio, voice, or Sendspin media
+        - Power management, sleep, or BLE beacon
+        - Protocol v1 / Home Assistant bridge
+        - Tooling / CI / Web Installer
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe the workflow, hardware requirement, or limitation you are addressing.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the desired behavior, capability traits (`LATTER_*`), or board specifications (for new boards, include product link, schematic/pinout reference, SoC, flash/PSRAM size, display, touch, audio codec, and PMU).
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative designs you considered.
+    validations:
+      required: false

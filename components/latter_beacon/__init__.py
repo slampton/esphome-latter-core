@@ -21,13 +21,14 @@ import esphome.config_validation as cv
 import esphome.final_validate as fv
 from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
+    execute_from_psram,
     get_esp32_variant,
     is_idf_sdkconfig_option_enabled,
     request_bluetooth,
     request_software_coexistence,
 )
 from esphome.components.esp32.const import VARIANT_ESP32P4
-from esphome.const import CONF_ID, CONF_TX_POWER, CONF_UUID
+from esphome.const import CONF_ID, CONF_TX_POWER, CONF_UUID, Framework
 from esphome.core import CORE, TimePeriod
 from esphome.types import ConfigType
 
@@ -87,6 +88,8 @@ CONFIG_SCHEMA = cv.All(
             ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
+    cv.only_on_esp32,
+    cv.only_with_framework(Framework.ESP_IDF),
     _validate_intervals,
 )
 
@@ -120,21 +123,6 @@ def _sdkconfig_flag_enabled(options: dict[str, object], key: str) -> bool:
     raw = options.get(key)
     val = getattr(raw, "value", raw)
     return val is True or str(val).strip().strip('"').lower() == "y"
-
-
-def _code_runs_from_psram() -> bool:
-    """Code and rodata execute from PSRAM (XIP)."""
-    core_cfg = CORE.config or {}
-    framework = core_cfg.get("esp32", {}).get("framework", {})
-    if framework.get("advanced", {}).get("execute_from_psram", False):
-        return True
-    options = framework.get("sdkconfig_options", {})
-    if _sdkconfig_flag_enabled(options, "CONFIG_SPIRAM_XIP_FROM_PSRAM"):
-        return True
-    return all(
-        _sdkconfig_flag_enabled(options, key)
-        for key in ("CONFIG_SPIRAM_FETCH_INSTRUCTIONS", "CONFIG_SPIRAM_RODATA")
-    )
 
 
 def _light_sleep_enabled() -> bool:
@@ -183,7 +171,7 @@ async def to_code(config: ConfigType) -> None:
     tx_power = config.get(CONF_TX_POWER, DEFAULT_TX_POWER_DBM)
     cg.add(var.set_tx_power(cg.RawExpression(TX_POWER_LEVELS[tx_power])))
     request_bluetooth()
-    if "wifi" in core_cfg or ESP32_HOSTED_DOMAIN in core_cfg:
+    if "wifi" in core_cfg:
         request_software_coexistence()
     add_idf_sdkconfig_option("CONFIG_BT_CONTROLLER_ONLY", True)
     add_idf_sdkconfig_option("CONFIG_BT_BLUEDROID_ENABLED", False)
@@ -195,5 +183,5 @@ async def to_code(config: ConfigType) -> None:
     add_idf_sdkconfig_option("CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL", True)
     if _light_sleep_enabled():
         add_idf_sdkconfig_option("CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP", True)
-    if _code_runs_from_psram():
+    if execute_from_psram():
         add_idf_sdkconfig_option("CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY", True)

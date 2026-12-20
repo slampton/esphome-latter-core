@@ -40,8 +40,8 @@ jobs:
           cache-dependency-glob: devices/*.yaml
           cache-suffix: esphome-2026.12.1
 
-      - name: Install ESPHome 2026.12.1
-        run: uv pip install --system esphome==2026.12.1
+      - name: Install ESPHome 2026.12.1 and ruff
+        run: uv pip install --system esphome==2026.12.1 ruff
 
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -56,6 +56,9 @@ jobs:
           key: external-files-esphome-2026.12.1-${{ hashFiles('modules/**/*.yaml', 'examples/**/*.yaml') }}
           restore-keys: |
             external-files-esphome-2026.12.1-
+
+      - name: Lint Python components and tools with ruff
+        run: ruff check components tools
 
       - name: Verify static architecture, Tarjan DAG, HAL, UI, and YAML/C++ contracts
         run: python tools/verify_core.py --fast
@@ -191,7 +194,7 @@ jobs:
             chip: esp32p4
             subs: "-s name_add_mac_suffix true -s p4_silicon rev1 -s p4_engineering_sample true -s p4_cpu_frequency 360MHz"
           - slug: desk-assistant-rev3
-            file: desk-assistant
+            file: desk-assistant-rev3
             chip: esp32p4
             subs: "-s name_add_mac_suffix true -s p4_silicon rev3 -s p4_engineering_sample false -s p4_cpu_frequency 400MHz"
     steps:
@@ -225,8 +228,6 @@ jobs:
         with:
           path: ~/.cache/esphome
           key: idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-esphome-2026.12.1
-          restore-keys: |
-            idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-esphome-2026.12.1
 
       # Dedicated rolling ccache kept outside ~/.cache/esphome so ESP-IDF/TFLite/ESPHome objects stay warm
       # without polluting the static toolchain cache; ESPHome 2026.11 automatically wires depend mode + PCH sloppiness.

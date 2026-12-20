@@ -1,0 +1,81 @@
+name: Bug report
+description: Report a firmware, board HAL, audio/RF/sleep, Web Installer, or on-device UI defect
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug in `esphome-latter-core`!
+        For security vulnerabilities, please **do not** open a public issue—use [GitHub Security Advisories](https://github.com/slampton/esphome-latter-core/security/advisories/new).
+
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board / Hardware SKU
+      description: Select the device or board where the issue occurs.
+      options:
+        - Desk Assistant — Waveshare ESP32-P4-86-Panel-ETH-2RO / 4B (SKU 31570 / 31416)
+        - Remote Assistant — Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 (SKU 33360)
+        - Mobile Assistant — Waveshare ESP32-S3-Touch-AMOLED-2.16 (SKU 33969)
+        - Pocket Assistant — Waveshare ESP32-S3-Touch-AMOLED-1.75C
+        - Wrist Assist — Waveshare ESP32-S3-Touch-AMOLED-2.06
+        - Custom / New board port
+    validations:
+      required: true
+
+  - type: dropdown
+    id: p4_silicon
+    attributes:
+      label: ESP32-P4 Silicon Revision (if applicable)
+      description: "Check serial boot logs for `chip revision: v1.x` or `v3.x`."
+      options:
+        - Not applicable (ESP32-S3)
+        - rev1 (v1.x, 360 MHz)
+        - rev3 (v3.x, 400 MHz)
+        - Unknown
+    validations:
+      required: true
+
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions & Install Method
+      description: List your firmware version/core_rev, ESPHome version, Home Assistant version, `ha-latter` version, and install method (Web Installer vs. Device Builder).
+      placeholder: |
+        - Install method: Web Installer / ESPHome Device Builder
+        - Latter Core version / core_rev: (e.g. v0.9.0 / core_rev ...)
+        - ESPHome version: (e.g. 2026.12.1)
+        - Home Assistant version: (e.g. 2026.x.x)
+        - ha-latter version: (e.g. v0.9.0)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to reproduce the issue.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "[PROF:*] Flight Recorder / Serial Logs"
+      description: |
+        Enable **Telemetry profiler** in **Latter Studio -> Devices -> System -> Developer & telemetry** (or capture USB serial logs) and paste the relevant `[PROF:*]` lines, boot banner, or panic backtrace. Redact Wi-Fi passwords or API keys before pasting.
+      render: text
+    validations:
+      required: false

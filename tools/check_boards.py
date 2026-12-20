@@ -221,6 +221,12 @@ _CORE_SECTION_FLAG_MAP: dict[str, dict[str, tuple[str, bool, bool]]] = {
         "pmu_dcdc_keep_mask": ("LATTER_PMU_DCDC_KEEP_MASK", False, False),
         "pmu_ldo_keep_mask": ("LATTER_PMU_LDO_KEEP_MASK", False, False),
     },
+    "audio": {
+        "out_rate": ("LATTER_AUDIO_OUT_RATE", False, False),
+        "out_channels": ("LATTER_AUDIO_OUT_CH", False, False),
+        "out_bits": ("LATTER_AUDIO_OUT_BITS", False, False),
+        "in_rate": ("LATTER_AUDIO_IN_RATE", False, False),
+    },
     "capabilities": {
         "imu": ("LATTER_HAS_IMU", True, False),
         "battery": ("LATTER_HAS_BATTERY", True, False),
@@ -793,6 +799,27 @@ def check_board(
 
     # 6c. Driver-identity parity (LATTER_DRV_* vs real hardware facts).
     _check_driver_identity_parity(facts, scan, err)
+
+    # 6d. Audio substitution vs latter_core.audio parity.
+    board_subs = _parse_top_level_substitutions(scan["text"])
+    for sub_key, core_flag in (
+        ("audio_out_rate", "LATTER_AUDIO_OUT_RATE"),
+        ("audio_out_channels", "LATTER_AUDIO_OUT_CH"),
+        ("audio_out_bits", "LATTER_AUDIO_OUT_BITS"),
+        ("audio_in_rate", "LATTER_AUDIO_IN_RATE"),
+    ):
+        audio_field = sub_key.removeprefix("audio_")
+        sub_val = board_subs.get(sub_key)
+        core_val = scan["flags"].get(core_flag)
+        if sub_val is None:
+            err(f"substitutions.{sub_key} is missing")
+        elif core_val is None:
+            err(f"latter_core.audio.{audio_field} is missing")
+        elif str(sub_val) != str(core_val):
+            err(
+                f"substitutions.{sub_key}={sub_val} disagrees with "
+                f"latter_core.audio.{audio_field}={core_val}"
+            )
 
     # 7. Backlight PWM floor.
     bl = facts.get("backlight") or {}

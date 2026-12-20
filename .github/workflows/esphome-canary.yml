@@ -154,7 +154,7 @@ jobs:
             chip: esp32p4
             subs: "-s name_add_mac_suffix true -s p4_silicon rev1 -s p4_engineering_sample true -s p4_cpu_frequency 360MHz"
           - slug: desk-assistant-rev3
-            file: desk-assistant
+            file: desk-assistant-rev3
             chip: esp32p4
             subs: "-s name_add_mac_suffix true -s p4_silicon rev3 -s p4_engineering_sample false -s p4_cpu_frequency 400MHz"
     steps:

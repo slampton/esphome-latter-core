@@ -12,7 +12,7 @@ from esphome.core import CORE
 CODEOWNERS = ["@slampton"]
 DEPENDENCIES = ["latter_core"]
 
-CONFIG_SCHEMA = cv.Schema({}).extend(cv.COMPONENT_SCHEMA)
+CONFIG_SCHEMA = cv.Schema({})
 
 # All Latter UI C++20 headers staged into ESPHome's build src/ tree.
 STAGED_HEADERS: tuple[str, ...] = (

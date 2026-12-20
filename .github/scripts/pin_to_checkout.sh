@@ -20,7 +20,7 @@ COMPONENTS_DIR = (ROOT / 'components').resolve()
 GIT_SOURCE_RE = re.compile(
     r'(?m)^(?P<indent>[ ]*)-[ ]+source:\n'
     r'(?P=indent)[ ]+type:[ ]*git\n'
-    r'(?P=indent)[ ]+url:[ ]*https://github\.com/[^/]+/esphome-latter-core(?:\.git)?\n'
+    r'(?P=indent)[ ]+url:[ ]*https://github\.com/(?:[^/]+/esphome-latter-core|\$\{latter_repo\})(?:\.git)?\n'
     r'(?P=indent)[ ]+ref:[ ]*[^\n]+\n'
     r'(?P<comp>(?P=indent)[ ]+components:[ ]*\[[^\]]+\]\n)'
     r'(?:(?P=indent)[ ]+refresh:[ ]*[^\n]+\n)?'

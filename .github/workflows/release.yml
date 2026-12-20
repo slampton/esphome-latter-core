@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # slug = published artifact/manifest name, file = devices/<file>.yaml (also the ESPHome
-        # build dir name), subs = ESPHome -s substitution overrides (MAC suffix + P4 silicon profiles).
+        # slug = published artifact/manifest name, file = devices/<file>.yaml,
+        # subs = ESPHome -s substitution overrides (MAC suffix + P4 silicon profiles).
         # Remote Assistant (SKU 33360) ships exclusively with rev3.x production silicon; Desk Assistant
         # (SKU 31570 / 4B) ships in both rev1.x and rev3.x batches (binaries are not cross-compatible).
         device:
@@ -46,7 +46,7 @@ jobs:
             chip: "ESP32-P4"
             subs: "-s name_add_mac_suffix true -s p4_silicon rev1 -s p4_engineering_sample true -s p4_cpu_frequency 360MHz"
           - slug: desk-assistant-rev3
-            file: desk-assistant
+            file: desk-assistant-rev3
             name: "Latter — Desk Assistant (P4 86-Panel / 4B, chip rev 3.x)"
             chip: "ESP32-P4"
             subs: "-s name_add_mac_suffix true -s p4_silicon rev3 -s p4_engineering_sample false -s p4_cpu_frequency 400MHz"
@@ -74,6 +74,13 @@ jobs:
               -e "s/latter_ref:[[:space:]]*[\"']*main[\"']*/latter_ref: \"${TAG_NAME}\"/g" \
               -e "s/ref:[[:space:]]*main$/ref: ${TAG_NAME}/g" \
               -e "s#/esphome-latter-core/main/#/esphome-latter-core/${TAG_NAME}/#g" {} +
+          elif [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            VERSION="${BASE_VER}"
+            find devices modules examples -name '*.yaml' -exec sed -i \
+              -e "s/@main/@${GITHUB_SHA}/g" \
+              -e "s/latter_ref:[[:space:]]*[\"']*main[\"']*/latter_ref: \"${GITHUB_SHA}\"/g" \
+              -e "s/ref:[[:space:]]*main$/ref: ${GITHUB_SHA}/g" \
+              -e "s#/esphome-latter-core/main/#/esphome-latter-core/${GITHUB_SHA}/#g" {} +
           else
             VERSION="${BASE_VER}"
           fi
@@ -110,14 +117,26 @@ jobs:
         shell: bash
         run: |
           VERSION="${{ steps.rel_meta.outputs.version }}"
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
           mkdir -p dist/firmware dist/manifests
           BUILD_DIR="devices/.esphome/build/${{ matrix.device.file }}/build"
+          if [[ ! -d "${BUILD_DIR}" ]]; then
+            BUILD_DIR=$(find devices/.esphome/build -mindepth 2 -maxdepth 2 -type d -name build | head -n1)
+          fi
+          if [[ -z "${BUILD_DIR}" || ! -d "${BUILD_DIR}" ]]; then
+            echo "::error::Could not locate ESPHome build directory under devices/.esphome/build"
+            exit 1
+          fi
           cp "${BUILD_DIR}/firmware.factory.bin" "dist/firmware/${{ matrix.device.slug }}.factory.bin"
           cp "${BUILD_DIR}/firmware.ota.bin" "dist/firmware/${{ matrix.device.slug }}.ota.bin"
           # Debug symbols for this exact binary: decode the crash backtrace a device logs after a panic.
           mkdir -p elf
           cp "${BUILD_DIR}/firmware.elf" "elf/${{ matrix.device.slug }}-${VERSION}.elf"
           MD5_SUM=$(md5sum "dist/firmware/${{ matrix.device.slug }}.ota.bin" | awk '{print $1}')
+          OTA_RELEASE_URL=""
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            OTA_RELEASE_URL=$(printf ',\n          "release_url": "https://github.com/%s/releases/tag/%s"' "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}")
+          fi
           cat <<EOF > "dist/manifests/${{ matrix.device.slug }}.json"
           {
             "name": "${{ matrix.device.name }}",
@@ -128,13 +147,13 @@ jobs:
               {
                 "chipFamily": "${{ matrix.device.chip }}",
                 "ota": {
-                  "path": "../firmware/${{ matrix.device.slug }}.ota.bin",
+                  "path": "/${REPO_NAME}/firmware/${{ matrix.device.slug }}.ota.bin",
                   "md5": "${MD5_SUM}",
-                  "summary": "Latter OS v${VERSION} for ${{ matrix.device.name }}"
+                  "summary": "${{ matrix.device.name }} — Latter OS v${VERSION}"${OTA_RELEASE_URL}
                 },
                 "parts": [
                   {
-                    "path": "../firmware/${{ matrix.device.slug }}.factory.bin",
+                    "path": "/${REPO_NAME}/firmware/${{ matrix.device.slug }}.factory.bin",
                     "offset": 0
                   }
                 ]
@@ -142,6 +161,7 @@ jobs:
             ]
           }
           EOF
+          python3 -m json.tool "dist/manifests/${{ matrix.device.slug }}.json" > /dev/null
 
       - name: Upload artifact for ${{ matrix.device.slug }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -174,13 +194,15 @@ jobs:
       - name: Attach debug symbols to the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" elf/*.elf --clobber
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG_NAME" elf/*.elf --clobber
 
   # Upload and deploy run as separate jobs (GitHub's two-job Pages architecture) so the
   # Actions artifact index settles before actions/deploy-pages lists artifacts, and so
   # re-running a failed deploy_pages job never re-uploads a duplicate github-pages artifact.
   package_pages:
     name: Stage Unified Web Installer Artifact
+    if: (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: build_device
     runs-on: ubuntu-latest
     permissions:
@@ -207,7 +229,7 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
             VERSION="${BASE_VER}"
           fi
-          sed -E "s#<span class=\"nav-badge\">v[0-9]+\.[0-9]+\.[0-9]+</span>#<span class=\"nav-badge\">v${VERSION}</span>#g" index.html > _site/index.html
+          sed -E "s#<span class=\"nav-badge\">v[0-9]+\.[0-9]+\.[0-9]+[-A-Za-z0-9.]*</span>#<span class=\"nav-badge\">v${VERSION}</span>#g" index.html > _site/index.html
           grep -Fq "<span class=\"nav-badge\">v${VERSION}</span>" _site/index.html
 
       - name: Configure Pages
@@ -221,6 +243,7 @@ jobs:
 
   deploy_pages:
     name: Deploy Unified Web Installer to GitHub Pages
+    if: (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: package_pages
     runs-on: ubuntu-latest
     concurrency:
@@ -259,21 +282,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
-
-  promote_stable:
-    name: Fast-Forward stable Branch on Tagged Release
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: deploy_pages
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-
-      - name: Fast-forward stable branch on tagged release
-        shell: bash
-        run: |
-          git push origin "HEAD:refs/heads/stable" --force
