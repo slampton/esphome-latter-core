@@ -378,9 +378,76 @@ void test_frame_cadence_and_typed_prefs() {
   static_assert(FrameCadenceController::va_frame_gap_for(false, false) == 54U);
   static_assert(FrameCadenceController::va_frame_gap_for(false, true) == 94U);
 
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, false, false, false, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1080U, 1000U, 1020U, false, false, false, false, false, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, true, false, false, false, true));
+  static_assert(ambient_frame_gap_for(true, true, false, false, false, false) == 36U);
+  static_assert(ambient_frame_gap_for(true, true, true, false, false, false) == 54U);
+  static_assert(ambient_frame_gap_for(true, false, false, false, false, false) == 46U);
+  static_assert(ambient_frame_gap_for(true, false, true, false, false, false) == 64U);
+  static_assert(ambient_frame_gap_for(false, false, false, false, false, false) == 46U);
+  static_assert(ambient_frame_gap_for(false, false, false, false, false, true) == 54U);
+  static_assert(ambient_frame_gap_for(false, false, true, false, false, true) == 74U);
+  static_assert(ambient_frame_gap_for(true, true, false, false, true, false) == 120U);
+  static_assert(ambient_frame_gap_for(false, false, false, true, false, false) == 120U);
+
+  // S3 passive wake-word runs at 54 ms with >= 20 ms post-QSPI quiet window; speaker audio stays 74 ms / 32 ms.
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1050U, 1000U, 1020U, false, false, false, false, false, true));
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1056U, 1000U, 1040U, false, false, false, false, false, true));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, false, false, false, true));
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, true, false, false, true));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1080U, 1000U, 1020U, false, false, true, false, false, true));
+  // P4 MIPI-DSI runs 36 ms idle (10 ms post-idle); P4 SPI runs 46 ms idle (12 ms post-idle).
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1034U, 1000U, 1020U, false, true, false, false, false, true, true));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1036U, 1000U, 1020U, false, true, false, false, false, true, true));
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1044U, 1000U, 1020U, false, true, false, false, false, true, false));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1046U, 1000U, 1020U, false, true, false, false, false, true, false));
+
+  // Clock -> Live Weather (ActiveApp & Screensaver) routes through post-frame weather_full scheduling.
+  {
+    reset_runtime_state();
+    auto &rs_clk = runtime_state();
+    auto &prefs_clk = persisted_prefs();
+    const auto saved_prefs = prefs_clk;
+    prefs_clk.clock_face = static_cast<uint8_t>(ClockFaceStyle::LiveWeather);
+    prefs_clk.screensaver_style = 0U;        // "Clock Face"
+    prefs_clk.screensaver_clock_face = 0U;   // "Match Clock Face"
+    rs_clk.hw_usb_connected = true;
+    rs_clk.nav.gui_page = PageId::CLOCK;
+    rs_clk.nav.display_power_state = 0;
+
+    auto &ws_clk = weather_state();
+    ws_clk.temperature = 62.0f;
+    ws_clk.sun_state = "above_horizon";
+    UiFrameContext ctx_clk{};
+    ctx_clk.now_ms = 5000U;
+    ctx_clk.weather_sim_opt = "Live (Home Assistant)";
+    FrameRenderPlan plan_clk{};
+
+    ws_clk.condition = "cloudy";
+    const auto sched_calm = compute_post_frame_schedule(ctx_clk, plan_clk);
+    LATTER_CHECK(!sched_calm.anim_full && sched_calm.weather_full &&
+                 sched_calm.weather_gap_ms == kCalmSkyFrameGapMs);
+
+    ws_clk.condition = "rainy";
+    const auto sched_fast = compute_post_frame_schedule(ctx_clk, plan_clk);
+    LATTER_CHECK(!sched_fast.anim_full && sched_fast.weather_full &&
+                 sched_fast.weather_gap_ms == min_ambient_frame_gap_ms(false, false, false, false));
+
+    FrameRenderPlan plan_ss{};
+    plan_ss.takeover_sig = (1U << 3);
+    plan_ss.takeover_st.screensaver_style_opt = "Clock Face";
+    rs_clk.nav.display_power_state = 1;
+    const auto sched_ss_fast = compute_post_frame_schedule(ctx_clk, plan_ss);
+    LATTER_CHECK(!sched_ss_fast.anim_full && sched_ss_fast.weather_full &&
+                 sched_ss_fast.weather_gap_ms ==
+                     FrameCadenceController::screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
+
+    ws_clk.condition = "cloudy";
+    const auto sched_ss_calm = compute_post_frame_schedule(ctx_clk, plan_ss);
+    LATTER_CHECK(!sched_ss_calm.anim_full && sched_ss_calm.weather_full &&
+                 sched_ss_calm.weather_gap_ms == kCalmSkyFrameGapMs);
+
+    prefs_clk = saved_prefs;
+    reset_runtime_state();
+  }
 
   FrameCadenceController fc;
   fc.reset();

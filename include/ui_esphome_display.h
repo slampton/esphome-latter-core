@@ -108,12 +108,71 @@ struct DisplayUpdateScheduler {
     request_post_frame(static_cast<const esphome::Component *>(comp), fn);
   }
 
+  struct PendingWeatherArm {
+    bool pending = false;
+    uint32_t target_period_ms = 0U;
+    bool is_band = false;
+    int y0 = 0;
+    int y1 = 0;
+  };
+
+  static inline PendingWeatherArm &pending_weather_arm_() noexcept {
+    static PendingWeatherArm st{};
+    return st;
+  }
+
+  static inline uint32_t compute_weather_post_idle_ms_() noexcept {
+    const auto &rs = latter_core::runtime_state();
+    const bool spk_busy = rs.audio.speaker_busy();
+#if LATTER_CHIP_P4
+    return spk_busy ? 20U : (LATTER_DSI_IRAM_SAFE ? 8U : 12U);
+#else
+    const bool mww_busy = !spk_busy && rs.audio.mww_running();
+    return spk_busy ? 32U : (mww_busy ? 20U : 14U);
+#endif
+  }
+
+  template <typename DispT>
+  static void arm_weather_timeout_(DispT *disp, uint32_t target_period_ms, bool is_band, int y0, int y1) {
+    if (disp == nullptr || latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
+    const uint32_t min_post_idle_ms = compute_weather_post_idle_ms_();
+    const uint32_t now_m = esphome::millis();
+    const bool inside_render = disp_render_in_flight(now_m);
+    const uint32_t elapsed_start = now_m - last_disp_update_ms();
+    uint32_t delay_ms = (elapsed_start < target_period_ms) ? (target_period_ms - elapsed_start) : 0U;
+    if (inside_render) {
+      delay_ms = std::max<uint32_t>(delay_ms, min_post_idle_ms);
+    } else {
+      const uint32_t elapsed_end = now_m - last_disp_update_end_ms();
+      if (elapsed_end < min_post_idle_ms) {
+        delay_ms = std::max<uint32_t>(delay_ms, min_post_idle_ms - elapsed_end);
+      }
+    }
+    weather_due_ms_ref() = (now_m + delay_ms == 0U) ? 1U : (now_m + delay_ms);
+    latter_core::schedule_core_timeout(
+        kTimeoutWeatherStepId, delay_ms, [disp, is_band, y0, y1]() {
+          weather_due_ms_ref() = 0U;
+          pending_weather_arm_().pending = false;
+          if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
+          if (disp_render_in_flight(esphome::millis())) return;
+          if (is_band) mark_dirty_band(y0, y1);
+          else mark_dirty_full();
+          run_disp_update_(disp);
+        });
+  }
+
   template <typename DispT>
   static void run_disp_update_(DispT *disp) {
+    pending_weather_arm_().pending = false;
     disp->update();
     latter_core::hal_touch_pump();
     latter_core::cancel_core_timeout(kTimeoutFbClearId);
     fb_clear_after_update();
+    if (pending_weather_arm_().pending) {
+      const PendingWeatherArm arm = pending_weather_arm_();
+      pending_weather_arm_().pending = false;
+      arm_weather_timeout_(disp, arm.target_period_ms, arm.is_band, arm.y0, arm.y1);
+    }
   }
 
   template <typename DispT>
@@ -214,33 +273,10 @@ struct DisplayUpdateScheduler {
   template <typename DispT>
   static void request_weather_impl_(DispT *disp, uint32_t target_period_ms, bool is_band, int y0, int y1) {
     if (disp != nullptr && !latter_core::screen_is_off_standby() && !latter_core::disp_poller_held()) {
-#if defined(CONFIG_IDF_TARGET_ESP32P4)
-      constexpr uint32_t kMinPostIdleMs = 8U;
-#else
-      constexpr uint32_t kMinPostIdleMs = 12U;
-#endif
-      const uint32_t now_m = esphome::millis();
-      const bool inside_render = disp_render_in_flight(now_m);
-      const uint32_t elapsed_start = now_m - last_disp_update_ms();
-      uint32_t delay_ms = (elapsed_start < target_period_ms) ? (target_period_ms - elapsed_start) : 0U;
-      if (inside_render) {
-        delay_ms = std::max<uint32_t>(delay_ms, kMinPostIdleMs);
-      } else {
-        const uint32_t elapsed_end = now_m - last_disp_update_end_ms();
-        if (elapsed_end < kMinPostIdleMs) {
-          delay_ms = std::max<uint32_t>(delay_ms, kMinPostIdleMs - elapsed_end);
-        }
+      if (disp_render_in_flight(esphome::millis())) {
+        pending_weather_arm_() = {true, target_period_ms, is_band, y0, y1};
       }
-      weather_due_ms_ref() = (now_m + delay_ms == 0U) ? 1U : (now_m + delay_ms);
-      latter_core::schedule_core_timeout(
-          kTimeoutWeatherStepId, delay_ms, [disp, is_band, y0, y1]() {
-            weather_due_ms_ref() = 0U;
-            if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
-            if (disp_render_in_flight(esphome::millis())) return;
-            if (is_band) mark_dirty_band(y0, y1);
-            else mark_dirty_full();
-            run_disp_update_(disp);
-          });
+      arm_weather_timeout_(disp, target_period_ms, is_band, y0, y1);
     }
   }
 

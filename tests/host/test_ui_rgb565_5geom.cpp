@@ -4373,6 +4373,47 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     LATTER_CHECK(min_sun_luma * 100 <= max_sun_luma * 72);
   }
 
+  // 7. Cloud-composite cache sub-pixel hit + banded clip isolation + sub-pixel AA snowfall
+  {
+    evict_registered_psram_caches();
+    fix.fill(0U);
+    reset_clip_y_band();
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 290000U, "rainy", false,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    const std::vector<uint16_t> rain_t0 = fix.pixels;
+
+    // 20 ms later: cloud integer pose stays cached while rain streaks advance smoothly
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 290020U, "rainy", false,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    LATTER_CHECK(fix.pixels != rain_t0);
+
+    // Banded render from cached cloud composite preserves out-of-band sentinels
+    fix.fill(kSentinel);
+    frame_base_begin();
+    set_clip_y_band(band_y0, band_y1);
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 290035U, "rainy", false,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    reset_clip_y_band();
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CX)] == kSentinel);
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_H - 1) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] == kSentinel);
+
+    // Sub-pixel AA snowfall updates anti-aliased edge weights cleanly across a 12 ms fractional step
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 291000U, "snowy", true,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    const std::vector<uint16_t> snow_t0 = fix.pixels;
+
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 291012U, "snowy", true,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    LATTER_CHECK(fix.pixels != snow_t0);
+  }
+
   rs.hw_usb_connected = prev_usb;
   evict_registered_psram_caches();
 }

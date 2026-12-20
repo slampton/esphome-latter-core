@@ -1458,14 +1458,16 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
     }
   }
 
-  // 1b. Standalone Clock Face smooth ~20 FPS mechanical second-hand sweep (power-aware)
+  // 1b. Standalone Clock Face smooth mechanical second-hand sweep & Live Weather (power-aware)
   if (in.panel_on && in.display_power_state == 0 && in.gui_page == PageId::CLOCK &&
       in.clock_smooth_sweep && !in.va_visible) {
     out.anim_driving_disp = true;
-    if (ambient_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
+    if (!in.weather_step_pending &&
+        ambient_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
                            in.render_in_flight, in.is_chip_p4, in.speaker_audio_busy,
                            in.va_visible, in.ringing_or_critical,
-                           !in.speaker_audio_busy && !in.is_chip_p4 && in.mww_running)) {
+                           !in.speaker_audio_busy && !in.is_chip_p4 && in.mww_running,
+                           in.is_dsi_panel)) {
       out.record_ambient_ms = true;
       out.schedule_anim_full = true;
     }
@@ -1587,7 +1589,8 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
                   ambient_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
                                      in.render_in_flight, in.is_chip_p4, in.speaker_audio_busy,
                                      in.va_visible, in.ringing_or_critical,
-                                     !in.speaker_audio_busy && !in.is_chip_p4 && in.mww_running) &&
+                                     !in.speaker_audio_busy && !in.is_chip_p4 && in.mww_running,
+                                     in.is_dsi_panel) &&
                   (in.sky_fast_motion || !in.sky_stepping ||
                    (in.now_ms - in.last_ambient_ms >= kCalmSkyFrameGapMs)))) {
         out.record_ambient_ms = true;
@@ -1729,7 +1732,8 @@ CadenceScreensaverActions FrameCadenceController::evaluate_screensaver_20ms(
         in.screensaver_style != "Camera View" &&
         (!is_clock_ss || in.clock_face_anim)) {
       driving = true;
-      if (screensaver_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
+      if (!in.weather_step_pending &&
+          screensaver_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
                                  in.render_in_flight, in.is_chip_p4, in.usb_or_stationary,
                                  in.speaker_audio_busy, in.va_visible, in.alert_ringing,
                                  !in.speaker_audio_busy && !in.is_chip_p4 && in.mww_running)) {
@@ -1866,8 +1870,10 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.menu_scroll_active = rs.nav.menu_scroll_active;
   in.mww_running = mww_running;
   in.is_chip_p4 = (LATTER_CHIP_P4 != 0);
+  in.is_dsi_panel = (LATTER_DSI_IRAM_SAFE != 0);
   in.speaker_audio_busy = speaker_audio_busy;
   in.render_in_flight = disp_render_in_flight(now_ms);
+  in.weather_step_pending = is_weather_step_pending(now_ms);
   in.last_ambient_ms = last_ambient_anim_ms();
   in.last_disp_end_ms = last_disp_update_end_ms();
   in.weather_step_pending = is_weather_step_pending(now_ms);
@@ -2132,6 +2138,7 @@ CadenceScreensaverActions FrameCadenceController::step_screensaver_20ms(
   in.mww_running = mww_running;
   in.is_chip_p4 = (LATTER_CHIP_P4 != 0);
   in.render_in_flight = disp_render_in_flight(now_ms);
+  in.weather_step_pending = is_weather_step_pending(now_ms);
   in.last_ambient_ms = last_ambient_anim_ms();
   in.last_disp_end_ms = last_disp_update_end_ms();
   return evaluate_screensaver_20ms(in);
@@ -2431,7 +2438,28 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
     if (plan.takeover_sig == (1U << 3) &&
         plan.takeover_st.screensaver_style_opt == "Clock Face" &&
         screensaver_clock_needs_anim_tick(ctx.prefs(), ctx.state(), ctx.now_ms)) {
-      out.anim_full = true;
+      const auto &rs_ss = ctx.state();
+      const uint8_t ss_face = effective_screensaver_clock_face(ctx.prefs(), rs_ss, ctx.now_ms);
+      if (ss_face == static_cast<uint8_t>(ClockFaceStyle::SplitFlap) ||
+          ss_face == static_cast<uint8_t>(ClockFaceStyle::NixieTube)) {
+        out.anim_full = true;
+      } else {
+        const bool usb_or_stat = (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY ||
+                                 rs_ss.hw_usb_connected || rs_ss.showcase.is_active(ctx.now_ms);
+        const bool spk_busy = rs_ss.audio.speaker_busy();
+        const uint32_t ss_gap = FrameCadenceController::screensaver_frame_gap_for(
+            LATTER_CHIP_P4 != 0, usb_or_stat, spk_busy, plan.alert_ringing);
+        if (ss_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
+          const auto &ws_ss = weather_state();
+          const bool ss_fast = evaluate_sky_has_fast_motion(
+              ctx.weather_sim_opt, ws_ss.condition, ws_ss.sun_state, ctx.now_ms);
+          out.weather_gap_ms = weather_sky_frame_gap_ms(ss_gap, ss_fast);
+        } else {
+          out.weather_gap_ms = ss_gap;
+        }
+        out.record_ambient_ms = true;
+        out.weather_full = true;
+      }
     }
     return out;
   }
@@ -2470,6 +2498,23 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
       } else {
         out.weather_full = true;
       }
+    }
+  } else if (rs.nav.gui_page == PageId::CLOCK && !plan.va_visible && !plan.alert_ringing) {
+    const uint8_t clk_face = effective_clock_face(ctx.prefs(), rs, ctx.now_ms);
+    if (clock_face_needs_live_anim(clk_face, ctx.prefs(), rs, ctx.now_ms, false)) {
+      const bool spk_busy = rs.audio.speaker_busy();
+      const bool mww_busy = !spk_busy && !LATTER_CHIP_P4 && rs.audio.mww_running();
+      const uint32_t target_gap_ms = min_ambient_frame_gap_ms(spk_busy, false, false, mww_busy);
+      if (clk_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
+        const auto &ws_clk = weather_state();
+        const bool clk_fast = evaluate_sky_has_fast_motion(
+            ctx.weather_sim_opt, ws_clk.condition, ws_clk.sun_state, ctx.now_ms);
+        out.weather_gap_ms = weather_sky_frame_gap_ms(target_gap_ms, clk_fast);
+      } else {
+        out.weather_gap_ms = target_gap_ms;
+      }
+      out.record_ambient_ms = true;
+      out.weather_full = true;
     }
   } else if (act_sliding_now && plan.has_act_band) {
     out.anim_band = true;

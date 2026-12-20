@@ -237,16 +237,25 @@ inline bool disp_render_in_flight(uint32_t now_ms) {
          ((now_ms - start_ms) < 250U);
 }
 
+inline constexpr uint32_t ambient_frame_gap_for(bool is_chip_p4, bool is_dsi_panel,
+                                                bool speaker_audio_busy,
+                                                bool va_busy = false,
+                                                bool alert_busy = false,
+                                                bool mww_passive_busy = false) noexcept {
+  if (va_busy || alert_busy) return 120U;
+  if (is_chip_p4) {
+    if (is_dsi_panel) return speaker_audio_busy ? 54U : 36U;
+    return speaker_audio_busy ? 64U : 46U;
+  }
+  if (speaker_audio_busy) return 74U;
+  return mww_passive_busy ? 54U : 46U;
+}
+
 inline constexpr uint32_t min_ambient_frame_gap_ms(bool speaker_audio_busy,
                                                    bool va_busy = false, bool alert_busy = false,
                                                    bool mww_passive_busy = false) noexcept {
-  if (va_busy || alert_busy) return 120U;
-#if LATTER_CHIP_P4
-  (void)mww_passive_busy;
-  return speaker_audio_busy ? 74U : 54U;
-#else
-  return (speaker_audio_busy || mww_passive_busy) ? 74U : 54U;
-#endif
+  return ambient_frame_gap_for(LATTER_CHIP_P4 != 0, LATTER_DSI_IRAM_SAFE != 0,
+                               speaker_audio_busy, va_busy, alert_busy, mww_passive_busy);
 }
 
 inline int menu_scroll_shift_elapsed(int span_px, uint32_t elapsed_ms) {

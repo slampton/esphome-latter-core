@@ -41,6 +41,7 @@ struct Cadence20msInputs {
   bool menu_scroll_active = false;
   bool mww_running = false;
   bool is_chip_p4 = false;
+  bool is_dsi_panel = false;
   bool speaker_audio_busy = false;
   bool render_in_flight = false;
   uint32_t last_ambient_ms = 0U;
@@ -143,6 +144,7 @@ struct CadenceScreensaverInputs {
   bool mww_running = false;
   bool is_chip_p4 = false;
   bool render_in_flight = false;
+  bool weather_step_pending = false;
   uint32_t last_ambient_ms = 0U;
   uint32_t last_disp_end_ms = 0U;
 };
@@ -347,18 +349,18 @@ class FrameCadenceController {
                                            uint32_t last_disp_end_ms, bool render_in_flight,
                                            bool is_chip_p4, bool speaker_audio_busy,
                                            bool va_busy, bool alert_busy,
-                                           bool mww_running) noexcept {
+                                           bool mww_running,
+                                           bool is_dsi_panel = false) noexcept {
     if (va_busy || render_in_flight) return false;
-    uint32_t min_post_idle = 18U;
-    uint32_t min_period = 54U;
+    uint32_t min_post_idle = 16U;
     if (is_chip_p4) {
-      min_post_idle = speaker_audio_busy ? 26U : 16U;
-      min_period = alert_busy ? 120U : (speaker_audio_busy ? 74U : 54U);
+      min_post_idle = speaker_audio_busy ? 20U : (is_dsi_panel ? 10U : 12U);
     } else {
-      const bool audio_or_mww = speaker_audio_busy || mww_running;
-      min_post_idle = audio_or_mww ? 32U : 18U;
-      min_period = alert_busy ? 120U : (audio_or_mww ? 74U : 54U);
+      min_post_idle = speaker_audio_busy ? 32U : (mww_running ? 20U : 16U);
     }
+    const uint32_t min_period = ambient_frame_gap_for(
+        is_chip_p4, is_dsi_panel, speaker_audio_busy, va_busy, alert_busy,
+        !speaker_audio_busy && !is_chip_p4 && mww_running);
     if (now_ms - last_disp_end_ms < min_post_idle) return false;
     return (now_ms - last_ambient_ms >= min_period);
   }
