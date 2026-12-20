@@ -155,7 +155,9 @@ inline constexpr RemModeSlot map_remote_mode_bar_slot(int global_idx, bool has_m
   return RemModeSlot::VOLUME;
 }
 
-int step_brightness_tap_10pct(int cur_pct) noexcept;
+void step_quick_actions_local_volume(int dir,
+                                     const UiTouchRuntime &rt,
+                                     bool from_render_frame = false);
 inline void stop_remote_dictation_if_active(latter_core::DeviceRuntimeState &rs,
                                             const UiTouchRuntime &rt,
                                             uint32_t now_ms,

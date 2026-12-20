@@ -406,6 +406,7 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
 
   if (token == "quick_actions") {
     clear_transient_overlays();
+    rs.nav.reset_qa_hib_slide();
     rs.nav.quick_actions_open = true;
     touch_gesture().last_touch_ms = now_ms;
     mark_dirty_full();
@@ -419,7 +420,7 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
     if (rs.nav.gui_page != PageId::HOME || rs.nav.home_subpage != 0) return false;
 
     clear_transient_overlays();
-    rs.nav.quick_actions_open = false;
+    rs.nav.clear_quick_actions();
 
     ShortcutItem *dock_items = dock_items_scratch();
     const int dock_cnt = collect_effective_dock_items(dock_items, kMaxEffectiveDockItems);

@@ -1618,13 +1618,19 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
       rs.audio.local_mp_playing() || (media_state().state == "playing");
   const bool cam_busy_1s =
       cam_call_active() || cam_listen_active() || cam_intercom_ptt_active();
-  if (rs.nav.display_power_state != 2 && rth_ms > 0U &&
+  if (!in.touch_active && rs.nav.display_power_state != 2 && rth_ms > 0U &&
       touch_idle_ms >= rth_ms &&
       should_return_to_home_on_idle(rs, prefs, media_playing_1s, cam_busy_1s)) {
     ESP_LOGD("power", "Idle exceeded Return to Home timeout (%s): returning to Home",
              pref_return_to_home_timeout_cstr(prefs));
     act.navigate_home = true;
     act.apply_power_policy = true;
+  } else if (!in.touch_active && rs.nav.display_power_state == 0 &&
+             !showcase_active_1s && rs.nav.quick_actions_open &&
+             touch_idle_ms >= quick_actions_idle_timeout_ms(prefs)) {
+    ESP_LOGD("power", "Quick Actions idle exceeded timeout: closing overlay");
+    rs.nav.clear_quick_actions();
+    act.dismiss_quick_actions = true;
   }
 
   const bool camera_keep_awake =

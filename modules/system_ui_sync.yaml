@@ -90,7 +90,7 @@ script:
             const auto &rs_qa = latter_core::runtime_state();
             if (rs_qa.nav.quick_actions_open && rs_qa.nav.display_power_state == 0 && !rs_qa.nav.is_hibernating) {
               int qy0 = 0, qy1 = 0;
-              latter_ui::quick_actions_row_dirty_band(0, qy0, qy1);
+              latter_ui::quick_actions_row_dirty_band(latter_ui::kQuickActionsVolRowIdx, qy0, qy1);
               latter_ui::schedule_band_disp_update(&id(disp1), qy0, qy1);
             }
           }
@@ -327,7 +327,7 @@ script:
                   if (rs_v.nav.display_power_state == 0) {
                     if (rs_v.nav.quick_actions_open) {
                       int qy0 = 0, qy1 = 0;
-                      latter_ui::quick_actions_row_dirty_band(0, qy0, qy1);
+                      latter_ui::quick_actions_row_dirty_band(latter_ui::kQuickActionsVolRowIdx, qy0, qy1);
                       latter_ui::schedule_band_disp_update(&id(disp1), qy0, qy1);
                     } else if (rs_v.nav.gui_page == latter_core::PageId::MUSIC &&
                                rs_v.music.takeover == latter_core::MusicTakeover::VOLUME) {

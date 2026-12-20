@@ -359,7 +359,7 @@ void test_frame_cadence_and_typed_prefs() {
   static_assert(kDefPrefs.screensaver_style_enum() == ScreensaverStyle::ClockFace);
   static_assert(kDefPrefs.auto_brightness_enum() == AutoBrightnessMode::SunSynchronized);
   static_assert(kDefPrefs.battery_screen_timeout_ms() == 30000U);
-  static_assert(kDefPrefs.return_to_home_ms() == 120000U);
+  static_assert(kDefPrefs.return_to_home_ms() == 30000U);
   static_assert(FrameCadenceController::screensaver_frame_gap_for(true, true, false, false) == 38U);
   static_assert(FrameCadenceController::screensaver_frame_gap_for(false, true, false, false) == 54U);
   static_assert(FrameCadenceController::screensaver_frame_gap_for(true, false, false, false) == 94U);
@@ -369,7 +369,7 @@ void test_frame_cadence_and_typed_prefs() {
   PersistedDevicePrefs corrupt = kDefPrefs;
   corrupt.battery_screen_timeout = 99U;
   corrupt.return_to_home_timeout = 99U;
-  LATTER_CHECK(corrupt.battery_screen_timeout_ms() == 30000U && corrupt.return_to_home_ms() == 120000U);
+  LATTER_CHECK(corrupt.battery_screen_timeout_ms() == 30000U && corrupt.return_to_home_ms() == 30000U);
 
   static_assert(FrameCadenceController::interactive_gap_for(true, true) == 36U);
   static_assert(FrameCadenceController::interactive_gap_for(false, true) == 54U);
@@ -2019,30 +2019,48 @@ void test_horizontal_slider_dirty_bands() {
                                           compute_live_sec_active(ctx)));
     LATTER_CHECK(dirty_band().is_full());
 
-    // Volume change -> Row 0 dirty band only.
+    // Volume change -> kQuickActionsVolRowIdx (Row 1) dirty band only.
     ctx.spk_vol_pct = 75;
     LATTER_CHECK(compute_idle_state_signature(ctx) == qa_sig);
     LATTER_CHECK(!compute_live_sec_active(ctx));
     LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, qa_sig, 100, false));
     LATTER_CHECK(!dirty_band().is_full());
-    int r0_y0 = 0, r0_y1 = 0, a0_y0 = 0, a0_y1 = 0;
-    quick_actions_row_dirty_band(0, r0_y0, r0_y1);
-    DirtyBandTracker::align_band(r0_y0, r0_y1, SCREEN_H, a0_y0, a0_y1);
-    LATTER_CHECK(dirty_band().band_y0() == a0_y0 && dirty_band().band_y1() == a0_y1);
+    int rv_y0 = 0, rv_y1 = 0, av_y0 = 0, av_y1 = 0;
+    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, rv_y0, rv_y1);
+    DirtyBandTracker::align_band(rv_y0, rv_y1, SCREEN_H, av_y0, av_y1);
+    LATTER_CHECK(dirty_band().band_y0() == av_y0 && dirty_band().band_y1() == av_y1);
 
-    // Brightness change in Manual mode -> Row 1 dirty band only.
+    // Brightness change in Manual mode -> kQuickActionsBriRowIdx (Row 0) dirty band only.
     prefs.manual_brightness = 80U;
     LATTER_CHECK(compute_idle_state_signature(ctx) == qa_sig);
     LATTER_CHECK(!compute_live_sec_active(ctx));
     LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, qa_sig, 100, false));
     LATTER_CHECK(!dirty_band().is_full());
-    int r1_y0 = 0, r1_y1 = 0, a1_y0 = 0, a1_y1 = 0;
-    quick_actions_row_dirty_band(1, r1_y0, r1_y1);
-    DirtyBandTracker::align_band(r1_y0, r1_y1, SCREEN_H, a1_y0, a1_y1);
-    LATTER_CHECK(dirty_band().band_y0() == a1_y0 && dirty_band().band_y1() == a1_y1);
+    int rb_y0 = 0, rb_y1 = 0, ab_y0 = 0, ab_y1 = 0;
+    quick_actions_row_dirty_band(kQuickActionsBriRowIdx, rb_y0, rb_y1);
+    DirtyBandTracker::align_band(rb_y0, rb_y1, SCREEN_H, ab_y0, ab_y1);
+    LATTER_CHECK(dirty_band().band_y0() == ab_y0 && dirty_band().band_y1() == ab_y1);
+
+    // Quick Actions live status header: unchanged hhmm_key skips (0 FPS idle), minute rollover redraws.
+    LATTER_CHECK(!dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, 815, qa_sig, 100, false) ||
+                 dirty_band().is_full());
+    LATTER_CHECK(!dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, 815, qa_sig, 100, false));
+    LATTER_CHECK(dirty_band().is_idle_skip());
+    LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, 816, qa_sig, 100, false));
+    LATTER_CHECK(dirty_band().is_full());
+
+    // Slide-to-hibernate snap-back animates for 210 ms then settles cleanly to 0 FPS idle.
+    rs.nav.qa_hib_release_q8 = 150U;
+    rs.nav.qa_hib_release_ms = 8000U;
+    LATTER_CHECK(is_qa_hib_snapback_active(rs, 8050U));
+    LATTER_CHECK(effective_qa_hib_slide_q8(rs, 8050U) > 0U &&
+                 effective_qa_hib_slide_q8(rs, 8050U) < 150U);
+    LATTER_CHECK(effective_qa_hib_slide_q8(rs, 8220U) == 0U);
+    LATTER_CHECK(!is_qa_hib_snapback_active(rs, 8260U));
+    rs.nav.reset_qa_hib_slide();
 
     // Ambient mode -> first drag changes bri.kind (AMBIENT -> AMBIENT_OVERRIDE) -> full-frame for sub-header;
-    // subsequent drags stay Row 1 band-only.
+    // subsequent drags stay kQuickActionsBriRowIdx band-only.
     prefs.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::AmbientLight);
     ac.area_ambient_pct = 35;
     rs.nav.ambient_bri_override_pct = -1;
@@ -2062,7 +2080,7 @@ void test_horizontal_slider_dirty_bands() {
     LATTER_CHECK(!compute_live_sec_active(ctx));
     LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, sig_ovr, 100, false));
     LATTER_CHECK(!dirty_band().is_full());
-    LATTER_CHECK(dirty_band().band_y0() == a1_y0 && dirty_band().band_y1() == a1_y1);
+    LATTER_CHECK(dirty_band().band_y0() == ab_y0 && dirty_band().band_y1() == ab_y1);
 
     // evaluate_device_prefs_effects marks brightness-only redraw vs non-brightness prefs.
     uint32_t eff = 0U;
@@ -2114,7 +2132,7 @@ void test_horizontal_slider_dirty_bands() {
     (void)compute_live_sec_active(ctx);
   }
 
-  // 2. Quick Actions Row 0 volume mute (0%) transition stays on Row 0 dirty band (Settings Sound vol retired).
+  // 2. Quick Actions Volume mute (0%) transition stays on kQuickActionsVolRowIdx dirty band.
   {
     rs.nav = std::decay_t<decltype(rs.nav)>{};
     rs.nav.gui_page = PageId::HOME;
@@ -2133,10 +2151,10 @@ void test_horizontal_slider_dirty_bands() {
     LATTER_CHECK(dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), false, -1, sig_qa, 100, false));
     LATTER_CHECK(!dirty_band().is_full());
     int vy0 = 0, vy1 = 0, av0 = 0, av1 = 0;
-    quick_actions_row_dirty_band(0, vy0, vy1);
+    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, vy0, vy1);
     DirtyBandTracker::align_band(vy0, vy1, SCREEN_H, av0, av1);
     LATTER_CHECK(dirty_band().band_y0() == av0 && dirty_band().band_y1() == av1);
-    rs.nav.quick_actions_open = false;
+    rs.nav.clear_quick_actions();
   }
 
   // 3. Area -> Light Inspector White Temp & Brightness sliders stay single-card dirty bands for "light",

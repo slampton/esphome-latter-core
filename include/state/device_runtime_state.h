@@ -364,7 +364,7 @@ inline void invalidate_published_display_state(DeviceRuntimeState &rs = runtime_
 }
 
 inline void reset_transient_display_ui_state(DeviceRuntimeState &rs = runtime_state()) noexcept {
-  rs.nav.quick_actions_open = false;
+  rs.nav.clear_quick_actions();
   rs.cameras.quick_reply_open = false;
   rs.nav.settings_pin_unlocked = false;
   rs.nav.pending_settings_route = RouteId::NONE;
@@ -883,7 +883,7 @@ inline bool should_return_to_home_on_idle(const DeviceRuntimeState &rt,
     return false;
   }
   if (rt.voice.active || rt.voice.tts_received || !rt.voice.status_text.empty() ||
-      cam_session_active || rt.nav.shortcut_confirm.open || rt.nav.quick_actions_open) {
+      cam_session_active || rt.nav.shortcut_confirm.open) {
     return false;
   }
   if (rt.nav.gui_page == PageId::GAMES && rt.nav.active_game > 0) return false;
@@ -913,6 +913,11 @@ inline bool should_return_to_home_on_idle(const DeviceRuntimeState &rt,
     }
   }
   return true;
+}
+
+inline constexpr uint32_t quick_actions_idle_timeout_ms(const PersistedDevicePrefs &p) noexcept {
+  const uint32_t rth = return_to_home_timeout_ms(p);
+  return (rth > 0U) ? rth : 30000U;
 }
 
 
@@ -1491,6 +1496,7 @@ CameraSupervisorController &camera_supervisor_controller() noexcept;
 struct PowerSupervisor1sInputs {
   bool panel_brightness_on{true};
   uint32_t last_touch_ms{0U};
+  bool touch_active{false};
 };
 
 struct PowerSupervisor1sActions {
@@ -1498,6 +1504,7 @@ struct PowerSupervisor1sActions {
   bool sync_brightness{false};
   bool note_activity{false};
   bool navigate_home{false};
+  bool dismiss_quick_actions{false};
   bool apply_power_policy{false};
   bool turn_screen_off{false};
   bool enter_standby{false};

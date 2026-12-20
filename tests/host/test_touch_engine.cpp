@@ -125,7 +125,8 @@ void test_quick_actions_d074() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  LATTER_CHECK(WidgetId::QUICK_VOL_SLIDER == 70);
+  LATTER_CHECK(WidgetId::QUICK_VOL_DOWN_BTN == 78);
+  LATTER_CHECK(WidgetId::QUICK_VOL_UP_BTN == 79);
   LATTER_CHECK(WidgetId::QUICK_DND_TOGGLE == 76);
 
   PersistedDevicePrefs p{};
@@ -159,11 +160,57 @@ void test_quick_actions_d074() {
   rs.nav.gui_page = PageId::AREA;
   p = PersistedDevicePrefs{};
   p.home_screen_enabled = true;
-  p.return_to_home_timeout = 3U;
+  p.return_to_home_timeout = 1U;  // 30s default
   const int ctx_closed = compute_touch_context(rs);
   rs.nav.quick_actions_open = true;
-  LATTER_CHECK(!should_return_to_home_on_idle(rs, p, false));
+  LATTER_CHECK(should_return_to_home_on_idle(rs, p, false));
   LATTER_CHECK(compute_touch_context(rs) != ctx_closed);
+  LATTER_CHECK(quick_actions_idle_timeout_ms(p) == 30000U);
+
+  // Power supervisor 1s idle auto-close matrix (D-134):
+  // 1. On AREA with Quick Actions open -> RTH fires after 30s (unless touch_active).
+  {
+    auto &rt_g = runtime_state();
+    auto &pr_g = persisted_prefs();
+    const auto saved_rt = rt_g;
+    const auto saved_pr = pr_g;
+    rt_g = DeviceRuntimeState{};
+    pr_g = PersistedDevicePrefs{};
+    pr_g.home_screen_enabled = true;
+    pr_g.return_to_home_timeout = 1U;  // 30s
+    rt_g.nav.gui_page = PageId::AREA;
+    rt_g.nav.quick_actions_open = true;
+    PowerSupervisor1sInputs in{};
+    in.last_touch_ms = 10000U;  // 40s idle at 50000U
+    in.panel_brightness_on = true;
+    in.touch_active = true;
+    const auto act_held = evaluate_power_supervisor_1s(50000U, in);
+    LATTER_CHECK(!act_held.navigate_home && !act_held.dismiss_quick_actions && rt_g.nav.quick_actions_open);
+    in.touch_active = false;
+    const auto act_rth = evaluate_power_supervisor_1s(50000U, in);
+    LATTER_CHECK(act_rth.navigate_home && !act_rth.dismiss_quick_actions);
+
+    // 2. On HOME, CAMERAS, REMOTE, or RTH=="Never" -> dismiss_quick_actions closes overlay after 30s.
+    for (int pg : {static_cast<int>(PageId::HOME), static_cast<int>(PageId::CAMERAS), static_cast<int>(PageId::REMOTE)}) {
+      rt_g = DeviceRuntimeState{};
+      rt_g.nav.gui_page = pg;
+      rt_g.nav.quick_actions_open = true;
+      const auto act_wait = evaluate_power_supervisor_1s(39000U, in);  // 29s idle -> still open
+      LATTER_CHECK(!act_wait.dismiss_quick_actions && rt_g.nav.quick_actions_open);
+      const auto act_close = evaluate_power_supervisor_1s(41000U, in);  // 31s idle -> auto-dismissed
+      LATTER_CHECK(act_close.dismiss_quick_actions && !act_close.navigate_home && !rt_g.nav.quick_actions_open);
+    }
+    pr_g.return_to_home_timeout = 6U;  // Never -> 30s Quick Actions fallback
+    LATTER_CHECK(quick_actions_idle_timeout_ms(pr_g) == 30000U);
+    rt_g = DeviceRuntimeState{};
+    rt_g.nav.gui_page = PageId::AREA;
+    rt_g.nav.quick_actions_open = true;
+    const auto act_never = evaluate_power_supervisor_1s(41000U, in);
+    LATTER_CHECK(act_never.dismiss_quick_actions && !act_never.navigate_home && !rt_g.nav.quick_actions_open);
+
+    rt_g = saved_rt;
+    pr_g = saved_pr;
+  }
 
   const std::string layout_h = read_repo_file("../../include/ui_layout.h");
   const std::string state_h = read_repo_glob("../../include/state", "", ".h");
@@ -315,7 +362,15 @@ void test_live_touch_engine_end_to_end_5geom() {
   eng.on_touch_up(5060U);
   LATTER_CHECK(rs.nav.quick_actions_open);
 
-  // 2. Render Quick Actions overlay and tap QUICK_DND_TOGGLE -> toggles Do Not Disturb!
+  // 2. Render Quick Actions Control Shade (D-134) and exercise every zone end-to-end!
+  prefs.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
+  prefs.manual_brightness = 30U;
+  prefs.volume_step_size = 5U;
+  prefs.bedtime_active = false;
+  prefs.do_not_disturb = false;
+  eng.runtime().local_mp_volume = 0.50f;
+  fix.ctx.spk_vol_pct = 50;
+
   dirty_band() = DirtyBandTracker{};
   (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), true);
   frame_hits().clear();
@@ -323,17 +378,91 @@ void test_live_touch_engine_end_to_end_5geom() {
   qa_st.quick_actions_open = true;
   LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, qa_st));
 
+  // 2a. Direct tap-to-position on Brightness slider (right quarter -> ~80%, not +10% step)
+  const HitRegion *bri_hit = frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER);
+  LATTER_CHECK(bri_hit != nullptr);
+  const int bri_tap_x = bri_hit->x0 + ((bri_hit->x1 - bri_hit->x0) * 4) / 5;
+  eng.on_touch_down(bri_tap_x, bri_hit->cy(), 5500U);
+  eng.on_touch_up(5540U);
+  LATTER_CHECK(prefs.manual_brightness >= 75U && prefs.manual_brightness <= 85U);
+
+  // 2b. Volume Stepper Deck: 0 ms touch-down step + press-and-hold repeat + Mute toggle + 0% clamp
+  const HitRegion *vol_up = frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN);
+  const HitRegion *vol_dn = frame_hits().find_by_id(WidgetId::QUICK_VOL_DOWN_BTN);
+  const HitRegion *vol_mute = frame_hits().find_by_id(WidgetId::QUICK_VOL_MUTE_BTN);
+  LATTER_CHECK(vol_up != nullptr && vol_dn != nullptr && vol_mute != nullptr);
+  eng.on_touch_down(vol_up->cx(), vol_up->cy(), 5600U);
+  LATTER_CHECK(eng.runtime().speaker_vol_pct() == 55);
+  eng.tick(5600U + 320U + 10U);
+  LATTER_CHECK(eng.runtime().speaker_vol_pct() == 60);
+  eng.tick(5600U + 320U + 10U + 140U + 10U);
+  LATTER_CHECK(eng.runtime().speaker_vol_pct() == 65);
+  eng.on_touch_up(6120U);
+  LATTER_CHECK(eng.runtime().speaker_vol_pct() == 65);  // no double step on release
+
+  eng.runtime().local_mp_volume = 0.03f;
+  eng.on_touch_down(vol_dn->cx(), vol_dn->cy(), 6250U);
+  eng.on_touch_up(6290U);
+  LATTER_CHECK(eng.runtime().speaker_vol_pct() == 0);  // clamped to 0%, never wraps
+
+  eng.on_touch_down(vol_mute->cx(), vol_mute->cy(), 6450U);
+  eng.on_touch_up(6490U);
+  LATTER_CHECK(eng.runtime().speaker_vol_pct() == 65);  // restored from pre_mute_volume_pct
+
+  // 2c. 2-up Bento toggles (Bedtime + Do Not Disturb)
+  const HitRegion *bed_hit = frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE);
   const HitRegion *dnd_hit = frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE);
-  LATTER_CHECK(dnd_hit != nullptr);
-  eng.on_touch_down(dnd_hit->cx(), dnd_hit->cy(), 6000U);
-  eng.on_touch_up(6040U);
+  LATTER_CHECK(bed_hit != nullptr && dnd_hit != nullptr);
+  eng.on_touch_down(bed_hit->cx(), bed_hit->cy(), 6650U);
+  eng.on_touch_up(6690U);
+  LATTER_CHECK(prefs.bedtime_active);
+  eng.on_touch_down(dnd_hit->cx(), dnd_hit->cy(), 6850U);
+  eng.on_touch_up(6890U);
   LATTER_CHECK(prefs.do_not_disturb);
 
-  // Close Quick Actions via BACK_BUTTON
+  // 2d. Power Stage (Option P1)
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_SCREEN_OFF_BTN) != nullptr);
+#if LATTER_HAS_BATTERY
+  {
+    const HitRegion *hib_hit = frame_hits().find_by_id(WidgetId::QUICK_HIBERNATE_BTN);
+    LATTER_CHECK(hib_hit != nullptr);
+    const auto qag = compute_quick_actions_geom();
+    s_cmds.clear();
+    // Right-side tap must NOT arm or trigger hibernate
+    eng.on_touch_down(qag.hib_thumb_max_x, hib_hit->cy(), 7000U);
+    LATTER_CHECK(!rs.nav.qa_hib_drag_armed);
+    eng.on_touch_up(7040U);
+    LATTER_CHECK(rs.nav.quick_actions_open);
+    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) == s_cmds.end());
+
+    // Partial slide (< 210/255) snaps back without hibernating
+    eng.on_touch_down(qag.hib_thumb_min_x, hib_hit->cy(), 7200U);
+    LATTER_CHECK(rs.nav.qa_hib_drag_armed);
+    const int half_x = (qag.hib_thumb_min_x + qag.hib_thumb_max_x) / 2;
+    eng.on_touch_move(half_x, hib_hit->cy(), 7240U);
+    LATTER_CHECK(rs.nav.qa_hib_slide_q8 > 0U && rs.nav.qa_hib_slide_q8 < 210U);
+    eng.on_touch_up(7280U);
+    LATTER_CHECK(rs.nav.quick_actions_open);
+    LATTER_CHECK(is_qa_hib_snapback_active(rs, 7320U));
+    LATTER_CHECK(!is_qa_hib_snapback_active(rs, 7550U));
+    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) == s_cmds.end());
+
+    // Full slide (>= 210/255) commits START_INSTANT_HIBERNATION and clears Quick Actions
+    eng.on_touch_down(qag.hib_thumb_min_x, hib_hit->cy(), 7600U);
+    eng.on_touch_move(qag.hib_thumb_max_x, hib_hit->cy(), 7660U);
+    LATTER_CHECK(rs.nav.qa_hib_slide_q8 >= 210U);
+    eng.on_touch_up(7680U);
+    LATTER_CHECK(!rs.nav.quick_actions_open);
+    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) != s_cmds.end());
+    rs.nav.quick_actions_open = true;
+  }
+#endif
+
+  // Close Quick Actions via bottom Pull-Shade Handle (BACK_BUTTON)
   const HitRegion *qa_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
   LATTER_CHECK(qa_back != nullptr);
-  eng.on_touch_down(qa_back->cx(), qa_back->cy(), 7000U);
-  eng.on_touch_up(7040U);
+  eng.on_touch_down(qa_back->cx(), qa_back->cy(), 7850U);
+  eng.on_touch_up(7890U);
   LATTER_CHECK(!rs.nav.quick_actions_open);
 
   // 3. Live PIN Gate entry (6-digit PIN + v1: session-key wrapping + zero plaintext leak)
@@ -3197,9 +3326,10 @@ void test_security_touch_and_compositor() {
   }
 
   // 5. Remote DPAD keeps idle_state_sig stable, ALARMS snooze ticks & guards >86400s,
-  //    kQuickActionsBriRowIdx == 1, touch prioritizes PIN pad over alert
+  //    kQuickActionsBriRowIdx == 0, kQuickActionsVolRowIdx == 1, touch prioritizes PIN pad over alert
   {
-    static_assert(kQuickActionsBriRowIdx == 1);
+    static_assert(kQuickActionsBriRowIdx == 0);
+    static_assert(kQuickActionsVolRowIdx == 1);
 
     reset_runtime_state();
     auto &rs = runtime_state();

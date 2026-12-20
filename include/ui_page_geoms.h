@@ -1308,4 +1308,166 @@ inline constexpr WeatherSunGeom compute_weather_sun_geom(
   return g;
 }
 
+// ==============================================================================
+// Quick Actions Control Shade Geometry & Slide-to-Hibernate Helpers (D-134)
+// ==============================================================================
+struct QuickActionsGeom {
+  int cx{SCREEN_CX};
+  int min_hit{73};
+  int row_cy[4]{};
+  int row_h[4]{};
+  int row_w[4]{};
+  // Zone 0: Brightness tactile thumb capsule
+  int bri_x0{0};
+  int bri_y0{0};
+  int bri_track_x0{0};
+  int bri_track_w{120};
+  int bri_bar_h{12};
+  int bri_thumb_r{10};
+  // Zone 1: Volume stepper deck (Mute orb + [- | % | +] rocker)
+  int vol_mute_cx{0};
+  int vol_mute_r{22};
+  int vol_card_x0{0};
+  int vol_card_w{160};
+  int vol_btn_w{48};
+  // Zone 2: 2-Up Bento toggles (Bedtime + Do Not Disturb)
+  int tile_gap{10};
+  int bento_tile_w{120};
+  int bento_left_cx{0};
+  int bento_right_cx{0};
+  // Zone 3: Power stage (Battery: Screen Off orb + Slide to Hibernate; Mains: 2-Up or Centered Screen Off)
+  int pwr_orb_cx{0};
+  int pwr_orb_r{22};
+  int hib_x0{0};
+  int hib_w{160};
+  int hib_thumb_r{18};
+  int hib_thumb_min_x{0};
+  int hib_thumb_max_x{0};
+  int pwr_tile_w{120};
+  int pwr_left_cx{0};
+  int pwr_right_cx{0};
+  int pwr_single_w{200};
+  // Bottom Pull-Shade dismiss handle
+  int handle_y{426};
+  int handle_hit_w{120};
+  int handle_hit_h{24};
+};
+
+inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
+  QuickActionsGeom g{};
+  constexpr int w = LATTER_SCREEN_W;
+  constexpr int h = LATTER_SCREEN_H;
+  constexpr bool round = (LATTER_ROUND_DISPLAY != 0);
+  constexpr bool wearable = (LATTER_IS_WEARABLE != 0);
+  constexpr int ppi = LATTER_PANEL_PPI;
+  constexpr int corner_r = LATTER_CORNER_R;
+  constexpr int view_scale_pct = LATTER_VIEW_SCALE_PCT;
+  constexpr bool is_stationary = (LATTER_IS_STATIONARY != 0);
+  const UiPanelLayout ly = compute_panel_layout(
+      w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary);
+  const int s = ly.scale_milli;
+  g.cx = ly.cx;
+  g.min_hit = mm_to_px_for(7.0f, ppi);
+
+  const int band_top = ly.hdr_y + std::max(dp_px_for(20, s), kAutoFonts.small / 2 + dp_px_for(10, s));
+  const int band_bot = ly.back_y - dp_px_for(20, s);
+  const int avail_h = std::max(140, band_bot - band_top);
+  const int min_gap = std::max(5, dp_px_for(7, s));
+  const int pref_gap = std::max(min_gap + 2, dp_px_for(LATTER_IS_STATIONARY ? 14 : 11, s));
+
+  int bri_h = std::clamp(dp_px_for(LATTER_IS_STATIONARY ? 52 : 46, s), 34, dp_px_for(58, s));
+  int vol_h = bri_h;
+  int pwr_h = (LATTER_HAS_BATTERY != 0)
+                  ? bri_h
+                  : std::clamp(dp_px_for(LATTER_IS_STATIONARY ? 58 : 50, s), 36, dp_px_for(64, s));
+  const int pref_bento = dp_px_for(LATTER_IS_STATIONARY ? 72 : 60, s);
+  const int max_bento_budget = avail_h - (bri_h + vol_h + pwr_h + 3 * min_gap);
+  int bento_h = std::clamp(pref_bento, std::min(bri_h, std::max(34, max_bento_budget)),
+                           std::max(34, std::min(dp_px_for(82, s), max_bento_budget)));
+
+  const int min_total = bri_h + vol_h + bento_h + pwr_h + 3 * min_gap;
+  if (min_total > avail_h) {
+    const int row_budget = std::max(128, avail_h - 3 * min_gap);
+    const int base_row = std::max(32, row_budget / 4);
+    bri_h = base_row;
+    vol_h = base_row;
+    pwr_h = base_row;
+    bento_h = std::max(base_row, row_budget - 3 * base_row);
+  }
+
+  const VStackItem items[4] = {
+      {bri_h, 0, -1},
+      {vol_h, pref_gap, min_gap},
+      {bento_h, pref_gap, min_gap},
+      {pwr_h, pref_gap, min_gap},
+  };
+  const VStackLayout vs = solve_vstack(band_top, band_bot, items, 4, true);
+  const int hs[4] = {bri_h, vol_h, bento_h, pwr_h};
+  const int side_inset = dp_px_for(14, s);
+  const int col_cap = std::min(ly.w - 2 * side_inset, dp_px_for(420, s));
+
+  for (int i = 0; i < 4; ++i) {
+    g.row_cy[i] = vs.cy[i];
+    g.row_h[i] = hs[i];
+    const int safe_w = band_safe_span_for(vs.cy[i], hs[i], w, h, round, wearable, side_inset, ly.corner_r);
+    int rw = std::min(col_cap, safe_w);
+    if (rw < 160) rw = std::min(ly.w - 16, 160);
+    g.row_w[i] = rw & ~1;
+  }
+
+  // Zone 0: Brightness capsule
+  g.bri_x0 = g.cx - g.row_w[0] / 2;
+  g.bri_y0 = g.row_cy[0] - g.row_h[0] / 2;
+  g.bri_bar_h = std::clamp(dp_px_for(12, s), 8, 18);
+  g.bri_thumb_r = std::clamp(g.bri_bar_h / 2 + dp_px_for(4, s), 8, 16);
+  const int bri_ic_space = dp_px_for(36, s);
+  const int bri_lbl_space = (g.row_w[0] >= dp_px_for(320, s)) ? dp_px_for(104, s) : dp_px_for(54, s);
+  g.bri_track_x0 = g.bri_x0 + bri_ic_space + dp_px_for(4, s);
+  g.bri_track_w = std::max(dp_px_for(72, s), (g.bri_x0 + g.row_w[0] - bri_lbl_space) - g.bri_track_x0);
+
+  // Zone 1: Volume Stepper Deck (Option V1)
+  g.tile_gap = std::max(8, dp_px_for(10, s));
+  g.vol_mute_r = std::max(16, g.row_h[1] / 2);
+  const int mute_d = 2 * g.vol_mute_r + 1;
+  const int vol_x0 = g.cx - g.row_w[1] / 2;
+  g.vol_mute_cx = vol_x0 + g.vol_mute_r;
+  g.vol_card_x0 = vol_x0 + mute_d + g.tile_gap;
+  g.vol_card_w = std::max(dp_px_for(120, s), g.row_w[1] - mute_d - g.tile_gap);
+  g.vol_btn_w = std::clamp(std::max(g.row_h[1], g.min_hit), g.row_h[1], std::max(g.row_h[1], g.vol_card_w / 3));
+
+  // Zone 2: 2-Up Bento Toggles
+  g.bento_tile_w = std::max(dp_px_for(72, s), (g.row_w[2] - g.tile_gap) / 2);
+  const int bento_span = 2 * g.bento_tile_w + g.tile_gap;
+  g.bento_left_cx = g.cx - bento_span / 2 + g.bento_tile_w / 2;
+  g.bento_right_cx = g.cx + bento_span / 2 - g.bento_tile_w / 2;
+
+  // Zone 3: Power Stage (Option P1)
+  g.pwr_orb_r = std::max(16, g.row_h[3] / 2);
+  const int pwr_orb_d = 2 * g.pwr_orb_r + 1;
+  const int pwr_x0 = g.cx - g.row_w[3] / 2;
+  g.pwr_orb_cx = pwr_x0 + g.pwr_orb_r;
+  g.hib_x0 = pwr_x0 + pwr_orb_d + g.tile_gap;
+  g.hib_w = std::max(dp_px_for(110, s), g.row_w[3] - pwr_orb_d - g.tile_gap);
+  const int hib_inset = std::max(3, dp_px_for(4, s));
+  g.hib_thumb_r = std::max(12, g.row_h[3] / 2 - hib_inset);
+  g.hib_thumb_min_x = g.hib_x0 + hib_inset + g.hib_thumb_r;
+  g.hib_thumb_max_x = std::max(g.hib_thumb_min_x + 1, g.hib_x0 + g.hib_w - hib_inset - g.hib_thumb_r);
+
+  g.pwr_tile_w = std::max(dp_px_for(72, s), (g.row_w[3] - g.tile_gap) / 2);
+  const int pwr_span = 2 * g.pwr_tile_w + g.tile_gap;
+  g.pwr_left_cx = g.cx - pwr_span / 2 + g.pwr_tile_w / 2;
+  g.pwr_right_cx = g.cx + pwr_span / 2 - g.pwr_tile_w / 2;
+  g.pwr_single_w = std::min(g.row_w[3], std::max(dp_px_for(210, s), g.min_hit * 2));
+
+  // Bottom Pull-Shade Handle
+  g.handle_y = ly.back_y;
+  g.handle_hit_h = std::max(18, dp_px_for(24, s));
+  const int handle_safe = band_safe_span_for(
+      g.handle_y, g.handle_hit_h, w, h, round, wearable, dp_px_for(12, s), ly.corner_r);
+  g.handle_hit_w = std::min(handle_safe, std::max(g.min_hit, dp_px_for(110, s)));
+  if (g.handle_hit_w < 44) g.handle_hit_w = std::min(ly.w - 16, 44);
+
+  return g;
+}
+
 }  // namespace latter_ui

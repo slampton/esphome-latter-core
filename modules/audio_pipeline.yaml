@@ -300,7 +300,7 @@ media_player:
                   rs.nav.display_power_state == 0 && !rs.voice.active) {
                 if (!state_changed && vol_changed && rs.nav.quick_actions_open) {
                   int qy0 = 0, qy1 = 0;
-                  latter_ui::quick_actions_row_dirty_band(0, qy0, qy1);
+                  latter_ui::quick_actions_row_dirty_band(latter_ui::kQuickActionsVolRowIdx, qy0, qy1);
                   latter_ui::schedule_anim_band_disp_update(&id(disp1), qy0, qy1);
                 } else if (!state_changed && vol_changed && !rs.nav.quick_actions_open &&
                            rs.nav.gui_page == latter_core::PageId::MUSIC &&

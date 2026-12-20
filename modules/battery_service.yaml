@@ -295,7 +295,9 @@ script:
               latter_core::note_wake_reason(latter_core::WakeReason::CROWN);
               id(wake_to_active_state).execute();
             }
+            rs.nav.reset_qa_hib_slide();
             rs.nav.quick_actions_open = true;
+            latter_ui::touch_gesture().last_touch_ms = (now_c != 0U) ? now_c : 1U;
             latter_core::display_lifecycle().note_activity(now_c);
             latter_ui::mark_dirty_full();
             latter_ui::schedule_disp_update(&id(disp1));
@@ -336,7 +338,8 @@ script:
           }
 
           if (rs.nav.quick_actions_open) {
-            rs.nav.quick_actions_open = false;
+            rs.nav.clear_quick_actions();
+            latter_ui::touch_gesture().last_touch_ms = (now_c != 0U) ? now_c : 1U;
             latter_core::display_lifecycle().note_activity(now_c);
             latter_ui::mark_dirty_full();
             latter_ui::schedule_disp_update(&id(disp1));

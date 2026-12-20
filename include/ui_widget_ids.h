@@ -45,8 +45,7 @@ namespace WidgetId {
   static constexpr uint16_t NOTIF_EXPAND_BTN    = 61;
   static constexpr uint16_t CAM_PTT_BANNER_STOP = 62;
 
-  // Quick Actions Overlay (Priority 9 Takeover — D-074)
-  static constexpr uint16_t QUICK_VOL_SLIDER      = 70;
+  // Quick Actions Control Shade (Priority 9 Takeover — D-074 / D-134)
   static constexpr uint16_t QUICK_BRI_SLIDER      = 71;
   static constexpr uint16_t QUICK_BEDTIME_TOGGLE  = 72;
   static constexpr uint16_t QUICK_HIBERNATE_BTN   = 73;
@@ -54,6 +53,8 @@ namespace WidgetId {
   static constexpr uint16_t QUICK_SCREENSAVER_BTN = 75;
   static constexpr uint16_t QUICK_DND_TOGGLE      = 76;
   static constexpr uint16_t QUICK_VOL_MUTE_BTN    = 77;
+  static constexpr uint16_t QUICK_VOL_DOWN_BTN    = 78;
+  static constexpr uint16_t QUICK_VOL_UP_BTN      = 79;
 
   static constexpr uint16_t CONFIRM_CANCEL     = 100;
   static constexpr uint16_t CONFIRM_ACCEPT     = 101;

@@ -98,6 +98,7 @@ interval:
           latter_core::PowerSupervisor1sInputs pw_in{};
           pw_in.panel_brightness_on = id(display_brightness).current_values.is_on();
           pw_in.last_touch_ms = latter_ui::touch_gesture().last_touch_ms;
+          pw_in.touch_active = latter_ui::touch_gesture().active;
           const auto pw_act = latter_core::evaluate_power_supervisor_1s(now_1s_ms, pw_in);
           if (pw_act.stop_alarm_sound) {
             rs.audio.stop_alarm();
@@ -108,6 +109,13 @@ interval:
           if (pw_act.navigate_home) {
             id(sync_ui_touch_runtime).execute();
             latter_ui::touch_engine().navigate_home(now_1s_ms);
+          } else if (pw_act.dismiss_quick_actions) {
+            if (latter_core::is_camera_view_active(rs) ||
+                (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+              id(sync_camera_stream).execute();
+            }
+            latter_ui::mark_dirty_full();
+            latter_ui::schedule_disp_update(&id(disp1));
           }
           if (pw_act.apply_power_policy) {
             id(apply_power_policy).execute();

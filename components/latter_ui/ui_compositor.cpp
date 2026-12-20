@@ -338,7 +338,7 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
     }
     const bool page_shows_hhmm =
         (overlay_sig == 0U) && is_valid_page_id(page) && app_descriptor(page).shows_hhmm(subpage);
-    if (overlay_sig == (1U << 3) || page_shows_hhmm) {
+    if (overlay_sig == (1U << 3) || overlay_sig == (1U << 11) || page_shows_hhmm) {
       active_y0 = 0;
       active_y1 = SCREEN_H - 1;
       active_full = true;
@@ -371,8 +371,14 @@ inline void card_row_dirty_band(int cy, int h, int &out_y0, int &out_y1) noexcep
 }  // namespace
 
 void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcept {
-  const auto &ly = layout();
-  card_row_dirty_band(ly.slot5_y(row_idx), ly.slot5_h, out_y0, out_y1);
+  const auto g = compute_quick_actions_geom();
+  const int idx = std::clamp(row_idx, 0, 3);
+  const int eff_h = std::max(28, g.row_h[idx]);
+  const int pad = std::max(4, dp_px(4));
+  const int y0 = g.row_cy[idx] - eff_h / 2 - pad;
+  const int y1 = g.row_cy[idx] + eff_h / 2 + pad;
+  out_y0 = std::max(0, y0);
+  out_y1 = std::min(SCREEN_H - 1, y1);
 }
 
 void light_detail_slider_dirty_band(bool /*is_kelvin*/, int &out_y0, int &out_y1) noexcept {
@@ -484,9 +490,12 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     // so slider drags never force full-screen invalidation; bri.kind stays here because sub-header changes.
     qa_sig = (qa_sig ^ static_cast<uint32_t>(bri.kind)) * 16777619U;
     for (unsigned char c : ac_qa.area_ambient_light) qa_sig = (qa_sig ^ c) * 16777619U;
+    for (unsigned char c : ac_qa.area_name) qa_sig = (qa_sig ^ c) * 16777619U;
+    qa_sig = (qa_sig ^ (prefs.is_24h_format ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ (prefs.do_not_disturb ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.screensaver_mode)) * 16777619U;
+    qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.screensaver_style)) * 16777619U;
     if (is_day_night_sky_wallpaper_url(area_ctx_state().wallpaper_url)) {
       const auto &ws_qa = weather_state();
       if (has_known_day_night_phase(ws_qa.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
@@ -1048,7 +1057,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     if (cur_vol != s_last_qa_vol_pct) {
       s_last_qa_vol_pct = cur_vol;
       int qy0 = 0, qy1 = SCREEN_H - 1;
-      quick_actions_row_dirty_band(0, qy0, qy1);
+      quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1);
       mark_dirty_band(qy0, qy1);
     }
     if (cur_bri != s_last_qa_bri_pct) {
@@ -2328,7 +2337,8 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
        ((out.takeover_st.screensaver_style_opt == "Clock Face" ||
          (out.takeover_st.screensaver_style_opt == "Camera View" && !cam_ss_ready)) &&
         !screensaver_clock_needs_anim_tick(prefs, rs, ctx.now_ms)));
-  const bool quick_actions_only = (out.takeover_sig == (1U << 11));
+  const bool qa_hib_anim = is_qa_hib_snapback_active(rs, ctx.now_ms);
+  const bool quick_actions_only = (out.takeover_sig == (1U << 11)) && !qa_hib_anim;
   const bool anim_or_scroll =
       ((out.takeover_sig != 0U) && !static_screensaver_only && !quick_actions_only) ||
       (!static_screensaver_only && !quick_actions_only &&
@@ -2355,7 +2365,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       (rs.nav.gui_page == PageId::HOME) &&
       (rs.nav.home_subpage == HomeSubpage::MAIN) &&
       !prefs.home_show_date && !prefs.home_show_time;
-  const int hhmm_key = (photo_frame_no_clock || cam_ss_no_clock || quick_actions_only || home_no_clock_or_date)
+  const int hhmm_key = (photo_frame_no_clock || cam_ss_no_clock || home_no_clock_or_date)
                            ? -1
                            : compute_hhmm_key(ctx.now);
   const uint32_t idle_state_sig = compute_idle_state_signature(ctx);
@@ -2435,7 +2445,10 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
 PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const FrameRenderPlan &plan) {
   PostFrameSchedule out{};
   if (plan.takeover_sig != 0U) {
-    if (plan.takeover_sig == (1U << 3) &&
+    if (plan.takeover_sig == (1U << 11) &&
+        is_qa_hib_snapback_active(ctx.state(), ctx.now_ms)) {
+      out.anim_full = true;
+    } else if (plan.takeover_sig == (1U << 3) &&
         plan.takeover_st.screensaver_style_opt == "Clock Face" &&
         screensaver_clock_needs_anim_tick(ctx.prefs(), ctx.state(), ctx.now_ms)) {
       const auto &rs_ss = ctx.state();

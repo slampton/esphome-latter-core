@@ -220,8 +220,8 @@ void test_device_prefs_v2_and_event_timer_sync() {
   p = latter_core::PersistedDevicePrefs{};
   LATTER_CHECK(p.home_screen_enabled);
   LATTER_CHECK(std::string_view(latter_core::pref_start_screen_cstr(p)) == "Home");
-  LATTER_CHECK(std::string_view(latter_core::pref_return_to_home_timeout_cstr(p)) == "2 min");
-  LATTER_CHECK(latter_core::return_to_home_timeout_ms(p) == 120000U);
+  LATTER_CHECK(std::string_view(latter_core::pref_return_to_home_timeout_cstr(p)) == "30s");
+  LATTER_CHECK(latter_core::return_to_home_timeout_ms(p) == 30000U);
 
   latter_core::PrefMask nav_chg{};
   uint32_t nav_eff = 0;

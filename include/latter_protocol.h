@@ -515,8 +515,8 @@ inline constexpr std::array<std::string_view, 13> kPrefOptsStartScreen = {{"Home
 inline constexpr uint8_t kPrefDefaultStartScreenIdx = 0U;
 inline constexpr std::string_view kPrefDefaultStartScreen = "Home";
 inline constexpr std::array<std::string_view, 7> kPrefOptsReturnToHomeTimeout = {{"15s", "30s", "1 min", "2 min", "5 min", "10 min", "Never"}};
-inline constexpr uint8_t kPrefDefaultReturnToHomeTimeoutIdx = 3U;
-inline constexpr std::string_view kPrefDefaultReturnToHomeTimeout = "2 min";
+inline constexpr uint8_t kPrefDefaultReturnToHomeTimeoutIdx = 1U;
+inline constexpr std::string_view kPrefDefaultReturnToHomeTimeout = "30s";
 inline constexpr std::array<std::string_view, 8> kPrefOptsClockFace = {{"Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"}};
 inline constexpr uint8_t kPrefDefaultClockFaceIdx = 0U;
 inline constexpr std::string_view kPrefDefaultClockFace = "Minimal Digital";
@@ -717,7 +717,7 @@ inline constexpr std::array<PrefContractSpec, 87> kPrefContractSpecs = {{
     {DevicePrefsField::VA_VISUAL_PROFILE, "va_visual_profile", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsVaVisualProfile}, kPrefDefaultVaVisualProfile, false, 0, kPrefDefaultVaVisualProfileIdx, false, 0, 0, 0},
     {DevicePrefsField::HOME_SCREEN_ENABLED, "home_screen_enabled", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "1", kPrefDefaultHomeScreenEnabled, 1, 0U, false, 0, 0, 0},
     {DevicePrefsField::START_SCREEN, "start_screen", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsStartScreen}, kPrefDefaultStartScreen, false, 0, kPrefDefaultStartScreenIdx, false, 0, 0, 0},
-    {DevicePrefsField::RETURN_TO_HOME_TIMEOUT, "return_to_home_timeout", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsReturnToHomeTimeout}, kPrefDefaultReturnToHomeTimeout, false, 3, kPrefDefaultReturnToHomeTimeoutIdx, false, 0, 0, 0},
+    {DevicePrefsField::RETURN_TO_HOME_TIMEOUT, "return_to_home_timeout", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsReturnToHomeTimeout}, kPrefDefaultReturnToHomeTimeout, false, 1, kPrefDefaultReturnToHomeTimeoutIdx, false, 0, 0, 0},
     {DevicePrefsField::CLOCK_FACE, "clock_face", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsClockFace}, kPrefDefaultClockFace, false, 0, kPrefDefaultClockFaceIdx, false, 0, 0, 0},
     {DevicePrefsField::TIME_FORMAT, "time_format", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsTimeFormat}, kPrefDefaultTimeFormat, false, 0, kPrefDefaultTimeFormatIdx, false, 0, 0, 0},
     {DevicePrefsField::WEATHER_BACKGROUND, "weather_background", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "1", kPrefDefaultWeatherBackground, 1, 0U, false, 0, 0, 0},

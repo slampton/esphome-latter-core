@@ -11,6 +11,8 @@
 #include "ui_frame_context.h"
 #include "ui_widgets.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace latter_ui {
@@ -165,7 +167,37 @@ struct PostFrameSchedule {
   int activity_rotate_y1{0};
 };
 
-inline constexpr int kQuickActionsBriRowIdx = 1;
+inline constexpr int kQuickActionsBriRowIdx = 0;
+inline constexpr int kQuickActionsVolRowIdx = 1;
+inline constexpr uint32_t kQaHibSnapbackMs = 210U;
+
+inline uint8_t effective_qa_hib_slide_q8(const latter_core::DeviceRuntimeState &rs,
+                                         uint32_t now_ms) noexcept {
+  if (rs.nav.qa_hib_drag_armed || rs.nav.qa_hib_slide_q8 > 0U) {
+    return rs.nav.qa_hib_slide_q8;
+  }
+  if (rs.nav.qa_hib_release_ms == 0U || rs.nav.qa_hib_release_q8 == 0U) {
+    return 0U;
+  }
+  const uint32_t dt = static_cast<uint32_t>(now_ms - rs.nav.qa_hib_release_ms);
+  if (dt >= kQaHibSnapbackMs) {
+    return 0U;
+  }
+  const float t = static_cast<float>(dt) / static_cast<float>(kQaHibSnapbackMs);
+  const float inv = 1.0f - t;
+  const float rem = inv * inv * inv;  // 1 - ease_out_cubic(t)
+  return static_cast<uint8_t>(std::clamp<int>(
+      static_cast<int>(std::lround(static_cast<float>(rs.nav.qa_hib_release_q8) * rem)), 0, 255));
+}
+
+inline bool is_qa_hib_snapback_active(const latter_core::DeviceRuntimeState &rs,
+                                      uint32_t now_ms) noexcept {
+  if (!rs.nav.quick_actions_open || rs.nav.qa_hib_drag_armed ||
+      rs.nav.qa_hib_release_ms == 0U || rs.nav.qa_hib_release_q8 == 0U) {
+    return false;
+  }
+  return static_cast<uint32_t>(now_ms - rs.nav.qa_hib_release_ms) < (kQaHibSnapbackMs + 40U);
+}
 
 void populate_frame_context_state(UiFrameContext &ctx);
 void music_volume_dirty_band(int &out_y0, int &out_y1) noexcept;

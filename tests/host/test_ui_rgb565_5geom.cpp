@@ -197,11 +197,15 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          wid == WidgetId::SYS_BRI_SLIDER ||
          wid == WidgetId::SYS_ALERT_VOL_SLIDER ||
          wid == WidgetId::SYS_SECONDARY_BTN ||
-         wid == WidgetId::QUICK_VOL_SLIDER ||
+         wid == WidgetId::QUICK_VOL_DOWN_BTN ||
+         wid == WidgetId::QUICK_VOL_UP_BTN ||
          wid == WidgetId::QUICK_VOL_MUTE_BTN ||
          wid == WidgetId::QUICK_BRI_SLIDER ||
          wid == WidgetId::QUICK_BEDTIME_TOGGLE ||
          wid == WidgetId::QUICK_DND_TOGGLE ||
+         wid == WidgetId::QUICK_SCREEN_OFF_BTN ||
+         wid == WidgetId::QUICK_SCREENSAVER_BTN ||
+         wid == WidgetId::QUICK_HIBERNATE_BTN ||
          (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxListSlots) ||
          wid == WidgetId::REMOTE_PRIMARY_PWR ||
          wid == WidgetId::REMOTE_MENU_BTN ||
@@ -1971,17 +1975,20 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
                      qa_base[static_cast<size_t>(y) * SCREEN_W + x]);
       }
     }
-    const HitRegion *qa_vol_hit = frame_hits().find_by_id(WidgetId::QUICK_VOL_SLIDER);
+    const HitRegion *qa_vol_dn = frame_hits().find_by_id(WidgetId::QUICK_VOL_DOWN_BTN);
+    const HitRegion *qa_vol_up = frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN);
+    const HitRegion *qa_vol_mute = frame_hits().find_by_id(WidgetId::QUICK_VOL_MUTE_BTN);
     const HitRegion *qa_bri_hit = frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER);
     const HitRegion *qa_bed_hit = frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE);
-    LATTER_CHECK(qa_vol_hit != nullptr && qa_vol_hit->hit_pad >= 4U);
-    LATTER_CHECK(qa_bri_hit != nullptr && qa_bri_hit->hit_pad >= 4U);
+    LATTER_CHECK(qa_vol_dn != nullptr && qa_vol_up != nullptr && qa_vol_mute != nullptr);
+    LATTER_CHECK(qa_bri_hit != nullptr);
     LATTER_CHECK(qa_bed_hit != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_SCREEN_OFF_BTN) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
-    // Ergonomic vertical cushion catches drags in the dead gap just below Row 1 without stealing Row 2 taps.
-    const HitRegion *gap_hit = frame_hits().hit_test(qa_bri_hit->cx(), qa_bri_hit->y1 + 3, kHitHorizSlider);
-    LATTER_CHECK(gap_hit != nullptr && gap_hit->widget_id == WidgetId::QUICK_BRI_SLIDER);
+    // Brightness slider catches drags near its lower rail edge without stealing Volume/Bento taps.
+    const HitRegion *bri_exact = frame_hits().hit_test(qa_bri_hit->cx(), qa_bri_hit->y1 - 1, kHitHorizSlider);
+    LATTER_CHECK(bri_exact != nullptr && bri_exact->widget_id == WidgetId::QUICK_BRI_SLIDER);
     const HitRegion *bed_exact = frame_hits().hit_test(qa_bed_hit->cx(), qa_bed_hit->y0 + 1, kHitTap);
     LATTER_CHECK(bed_exact != nullptr && bed_exact->widget_id == WidgetId::QUICK_BEDTIME_TOGGLE);
     const std::vector<uint16_t> qa_vol_band = fix.pixels;

@@ -493,6 +493,13 @@ void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
     if (fill_w > 0) {
       fill_round_rect_glass(it, inner_x0, inner_y0, fill_w, inner_h, inner_r, fill_c, 96, 68);
     }
+    const int knob_w = std::max(4, dp_px(4));
+    const int knob_h = std::max(12, inner_h - dp_px(12));
+    const int knob_x = std::clamp(inner_x0 + fill_w - knob_w - dp_px(3),
+                                  inner_x0 + dp_px(3),
+                                  inner_x0 + inner_w - knob_w - dp_px(3));
+    fill_round_rect_aa(it, knob_x, cy - knob_h / 2, knob_w, knob_h,
+                       static_cast<float>(knob_w) * 0.5f, kChromeSliderThumb);
     if (widget_id != WidgetId::NONE) {
       const int sl_pad = std::clamp(dp_px(6), 4, 8);
       frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id,

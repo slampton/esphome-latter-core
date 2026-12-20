@@ -63,15 +63,6 @@ inline uint32_t next_rng_u32() {
 
 }  // namespace
 
-namespace touch_detail {
-
-int step_brightness_tap_10pct(int cur_pct) noexcept {
-  if (cur_pct < 10 || cur_pct >= 100) return 10;
-  return std::min(100, ((cur_pct / 10) + 1) * 10);
-}
-
-}  // namespace touch_detail
-
 int TouchGestureEngine::remote_key_for_widget_(uint16_t wid) noexcept {
   switch (wid) {
     case WidgetId::REMOTE_DPAD_UP:    return 0;
@@ -488,7 +479,7 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
 }
 
 bool TouchGestureEngine::handle_tap_system_tools_(
-    int /*tx*/, int /*ty*/, uint32_t now_rel, const HitRegion *hit, uint16_t wid) {
+    int tx, int /*ty*/, uint32_t now_rel, const HitRegion *hit, uint16_t wid) {
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
@@ -628,14 +619,14 @@ bool TouchGestureEngine::handle_tap_system_tools_(
               prefs, weather_state().sun_state, rt_.time_valid,
               rt_.time_valid ? rt_.time_hour : 12,
               area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+          const int next_pct = std::clamp(
+              1 + static_cast<int>(std::lround(hit->norm_x(tx) * 99.0f)), 1, 100);
           if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
               bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
-            rs.nav.ambient_bri_override_pct = static_cast<int8_t>(
-                step_brightness_tap_10pct(static_cast<int>(bri.pct)));
+            rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
           } else {
             const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
-            const int cur_pct = static_cast<int>(std::lround(rt_.num_val(pk)));
-            rt_.set_num_val(pk, static_cast<float>(step_brightness_tap_10pct(cur_pct)));
+            rt_.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
           }
           rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
           rt_.schedule_disp();
@@ -738,12 +729,9 @@ bool TouchGestureEngine::handle_tap_system_tools_(
     } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::AUDIO) {
       if (wid == WidgetId::SYS_ALERT_VOL_SLIDER &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const float cur_a_f = rt_.num_val(PrefKey::ALERT_VOLUME);
-        const int cur_a = (std::isnan(cur_a_f) || cur_a_f < 20.0f)
-                              ? latter_core::kPrefDefaultAlertVolume
-                              : static_cast<int>(std::round(cur_a_f));
-        const int nxt_a = static_cast<int>(step_wrap_range(static_cast<float>(cur_a), 10.0f, 20.0f, 100.0f));
-        rt_.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(nxt_a));
+        const int raw = static_cast<int>(std::lround(hit->norm_x(tx) * 80.0f));
+        const int nxt_a = std::clamp(20 + ((raw + 2) / 5) * 5, 20, 100);
+        rt_.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(nxt_a), /*force_emit=*/true);
         rt_.schedule_disp();
       } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
