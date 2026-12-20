@@ -365,6 +365,7 @@ inline void invalidate_published_display_state(DeviceRuntimeState &rs = runtime_
 
 inline void reset_transient_display_ui_state(DeviceRuntimeState &rs = runtime_state()) noexcept {
   rs.nav.quick_actions_open = false;
+  rs.cameras.quick_reply_open = false;
   rs.nav.settings_pin_unlocked = false;
   rs.nav.pending_settings_route = RouteId::NONE;
   rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
@@ -872,6 +873,7 @@ inline bool should_return_to_home_on_idle(const DeviceRuntimeState &rt,
                                           bool cam_session_active = false,
                                           bool is_stationary = (LATTER_IS_STATIONARY != 0),
                                           uint32_t now_ms = 0U) {
+  (void)is_stationary;
   if (rt.showcase.active && (now_ms == 0U || rt.showcase.is_active(now_ms))) return false;
   if (!p.home_screen_enabled) return false;
   if (return_to_home_timeout_ms(p) == 0U) return false;
@@ -893,15 +895,7 @@ inline bool should_return_to_home_on_idle(const DeviceRuntimeState &rt,
       media_playing) {
     return false;
   }
-  if (rt.nav.gui_page == PageId::CAMERAS) {
-    if (is_stationary &&
-        (rt.cameras.tab == CamerasTab::CAROUSEL ||
-         rt.cameras.tab == CamerasTab::GRID ||
-         rt.cameras.tab == CamerasTab::PINNED ||
-         (rt.cameras.tab == CamerasTab::SINGLE && count_configured_cameras() <= 1))) {
-      return false;
-    }
-  }
+  if (rt.nav.gui_page == PageId::CAMERAS) return false;
   if (rt.nav.gui_page == PageId::TIME) {
     if (rt.nav.time_subpage == 1 && rt.timers.running) return false;
     if (rt.nav.time_subpage == 3 && rt.stopwatch.running) return false;
@@ -1501,7 +1495,6 @@ struct PowerSupervisor1sInputs {
 
 struct PowerSupervisor1sActions {
   bool stop_alarm_sound{false};
-  bool exit_camera_home{false};
   bool sync_brightness{false};
   bool note_activity{false};
   bool navigate_home{false};

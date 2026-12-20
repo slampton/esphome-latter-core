@@ -234,7 +234,7 @@ Pick the widget from the role — never hand-draw a one-off glass box or custom 
 | 10 | `TIME` | Time | `time_subpage`: `TimeSubpage` 0–3 (`Clock` + World Clocks, `Timers`, `Alarms`, `Stopwatch`), switched by the mode bar; drawn by `render_time_page` (D-042) |
 | 11 | `PINNED` | Pinned | `pinned_menu_page`: `0 .. N-1` (`pinned_total_pages()`, adaptive `2×2`/`2×3`/`3×3`/`4×2`/`4×3` horizontal tile-grid pages, D-086); drawn by `render_pinned_page` (`page_pinned.cpp`, D-054, D-086) |
 | 12 | `CALENDAR` | Calendar | `cal.subpage`: `CalendarSubpage` 0–3 (`Overview`, `Day`, `Week`, `Month`) + `cal.drilldown` (`Detail`, `+ Add Event`); drawn by `render_calendar_page` (`page_calendar.cpp`, D-058) |
-| 13 | `CAMERAS` | Cameras | `cameras.tab`: `CamerasTab` 0–3 (`Grid` 2×2 live MJPEG honoring `camera_framing`, `Single` uncropped/fill live view + configurable auto-hiding HUD + doorbell intercom, `Carousel` auto-rotating live feed, optional 4th `Pinned` tab locked to a Studio-pinned camera via `kCamCapPinned = 0x40`); mode bar hidden when `cam_count <= 1`; drawn by `render_cameras_page` (`page_cameras.cpp`, D-066, D-096, D-097) |
+| 13 | `CAMERAS` | Cameras | `cameras.tab`: `CamerasTab` 0–3 (`Grid` 2×2 live MJPEG honoring `camera_framing`, `Single` uncropped/fill live view + configurable auto-hiding HUD + doorbell intercom, `Carousel` auto-rotating live feed, optional 4th `Pinned` tab locked to a Studio-pinned camera via `kCamCapPinned = 0x40`); mode bar hidden when `cam_count <= 1`; exempt from idle Return to Home (staying active on stationary/docked devices and preserving exact view across mobile screen-off/wake); drawn by `render_cameras_page` (`page_cameras.cpp`, D-066, D-096, D-097) |
 
 ### 3.2 Home dock vs in-app mode bar
 

@@ -458,6 +458,8 @@ struct LatterVideoClient::Impl {
       return false;
     }
 
+    VideoRoamingGuard roaming_guard;
+
     errno = 0;
     const esp_err_t open_err = esp_http_client_open(client, 0);
     if (open_err != ESP_OK) {
@@ -493,8 +495,6 @@ struct LatterVideoClient::Impl {
       }
       return false;
     }
-
-    VideoRoamingGuard roaming_guard;
 
     (void)esp_http_client_set_timeout_ms(client, static_cast<int>(kVideoHttpReadPollMs));
 

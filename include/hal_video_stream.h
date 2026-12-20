@@ -46,8 +46,8 @@ inline constexpr size_t kMaxJpegBytes =
     LATTER_HAS_HW_JPEG ? ((LATTER_VIDEO_MAX_VIEWPORT_DIM > 768) ? (256U * 1024U) : (192U * 1024U)) : (96U * 1024U);
 // kVideoMaxViewportDim (768U default with HW JPEG, 512U otherwise; board-overridable via capabilities.video_max_dim)
 // is canonically exported by hal_manifest.h.
-inline constexpr uint32_t kVideoHttpConnectTimeoutMs = 3000U;
-inline constexpr uint32_t kVideoStopWaitTimeoutMs = kVideoHttpConnectTimeoutMs + 500U;
+inline constexpr uint32_t kVideoHttpConnectTimeoutMs = 8000U;
+inline constexpr uint32_t kVideoStopWaitTimeoutMs = 2500U;
 inline constexpr uint32_t kVideoHttpReadPollMs = 150U;
 inline constexpr uint32_t kVideoStreamStallTimeoutMs = 4000U;
 inline constexpr uint32_t kVideoOfflineBackoffMs = 15000U;

@@ -99,6 +99,9 @@ script:
               latter_ui::teardown_active_game_session();
               rs.audio.sync_audio_hw_now(latter_core::kHwHintNone);
             }
+            if (latter_core::cam_call_active() || latter_core::cam_intercom_ptt_active() || latter_core::cam_listen_active()) {
+              latter_core::intercom_session().stop_call_with_hw(now_ss_ms);
+            }
             latter_core::video_client().stop();
             latter_ui::release_art(id(camera_snapshot_art));
             rs.alert.loaded_camera_url = "";
@@ -260,7 +263,17 @@ script:
           }
           if (latter_core::is_camera_view_active(rs) ||
               (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+            if (latter_core::is_camera_view_active(rs)) {
+              const uint32_t cam_wake_ms = millis();
+              rs.cameras.hud_timer = cam_wake_ms;
+              rs.cameras.carousel_last_advance_ms = cam_wake_ms;
+            }
             id(sync_camera_stream).execute();
+            if (latter_core::is_camera_view_active(rs) &&
+                (latter_core::persisted_prefs().camera_stream_mode == 2U ||
+                 latter_core::area_ctx_state().camera_stream_url.empty())) {
+              id(fetch_on_demand_camera).execute();
+            }
           } else {
             latter_core::video_client().stop();
             id(release_hidden_camera).execute();

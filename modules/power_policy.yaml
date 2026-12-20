@@ -84,7 +84,7 @@ interval:
           latter_core::hal_panel_dcs_poll(&id(disp1));
 
           // 10. Bedtime schedule edge evaluation, auto-exit forgotten Games (>3m untouched),
-          // Battery Flashlight/Level/Camera (>5m untouched), and Return-to-Home idle navigation reset.
+          // Battery Flashlight/Level/Intercom (>5m untouched), and Return-to-Home idle navigation reset.
           auto now_bt = id(ha_time).now();
           if (!now_bt.is_valid()) {
             now_bt = id(sntp_time).now();
@@ -93,7 +93,7 @@ interval:
                   now_bt.is_valid(), now_bt.is_valid() ? now_bt.hour : 0, now_1s_ms)) {
             id(apply_device_prefs_effects).execute();
           }
-          // 11. 1 s Power & DisplayLifecycle supervisor: forgotten games/tools/cameras,
+          // 11. 1 s Power & DisplayLifecycle supervisor: forgotten games/tools,
           // Return-to-Home idle check, DisplayLifecycleController, and battery hibernate descent.
           latter_core::PowerSupervisor1sInputs pw_in{};
           pw_in.panel_brightness_on = id(display_brightness).current_values.is_on();
@@ -101,11 +101,6 @@ interval:
           const auto pw_act = latter_core::evaluate_power_supervisor_1s(now_1s_ms, pw_in);
           if (pw_act.stop_alarm_sound) {
             rs.audio.stop_alarm();
-          }
-          if (pw_act.exit_camera_home) {
-            latter_ui::release_art(id(camera_snapshot_art));
-            id(sync_ui_touch_runtime).execute();
-            latter_ui::touch_engine().navigate_home(now_1s_ms);
           }
           if (pw_act.sync_brightness) {
             id(sync_display_brightness).execute();

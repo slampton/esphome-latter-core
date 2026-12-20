@@ -2278,6 +2278,46 @@ void test_compiled_camera_and_power_supervisors() {
   LATTER_CHECK(rs.nav.active_game == 0);
   LATTER_CHECK(p_act.stop_alarm_sound && p_act.note_activity);
 
+  // Video client connect timeout budget (D-068) decoupled from teardown wait
+  LATTER_CHECK(kVideoHttpConnectTimeoutMs == 8000U);
+  LATTER_CHECK(kVideoStopWaitTimeoutMs == 2500U);
+
+  // Power supervisor 1s: Cameras stay open indefinitely on USB/stationary and sleep in-place on battery
+  reset_runtime_state();
+  prefs = PersistedDevicePrefs{};
+  prefs.home_screen_enabled = true;
+  prefs.return_to_home_timeout = 1U;  // 2 min
+  prefs.battery_screen_timeout = 1U;  // 30 s
+  rs.nav.display_power_state = 0;
+  rs.nav.gui_page = PageId::CAMERAS;
+  rs.cameras.tab = CamerasTab::SINGLE;
+  rs.cameras.selected_idx = 2;
+  area_ctx_state().cameras_summary =
+      "camera.front|Front||9|\x1e"
+      "camera.back|Back||9|\x1e"
+      "camera.driveway|Driveway||9|";
+  last_screen_wake_ms() = 1000U;
+  display_lifecycle().on_boot_active(1000U, rs.nav.display_power_state, rs.nav.sleep_start_time,
+                                     rs.nav.standby_entered_ms);
+  rs.hw_usb_connected = true;
+  const auto cam_usb_act = evaluate_power_supervisor_1s(306000U, p_in);
+  LATTER_CHECK(!cam_usb_act.navigate_home && !cam_usb_act.enter_standby && !cam_usb_act.turn_screen_off);
+  LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::SINGLE &&
+               rs.cameras.selected_idx == 2);
+#if !LATTER_IS_STATIONARY
+  rs.hw_usb_connected = false;
+  display_lifecycle().on_boot_active(1000U, rs.nav.display_power_state, rs.nav.sleep_start_time,
+                                     rs.nav.standby_entered_ms);
+  const auto cam_batt_mid = evaluate_power_supervisor_1s(125000U, p_in);
+  LATTER_CHECK(!cam_batt_mid.navigate_home && !cam_batt_mid.enter_standby);
+  display_lifecycle().on_boot_active(1000U, rs.nav.display_power_state, rs.nav.sleep_start_time,
+                                     rs.nav.standby_entered_ms);
+  const auto cam_batt_cap = evaluate_power_supervisor_1s(306000U, p_in);
+  LATTER_CHECK(!cam_batt_cap.navigate_home && cam_batt_cap.enter_standby);
+  LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::SINGLE &&
+               rs.cameras.selected_idx == 2);
+#endif
+
   // Extracted audio lifecycle & 1s supervisor helpers
   reset_runtime_state();
   auto &r_au = runtime_state();

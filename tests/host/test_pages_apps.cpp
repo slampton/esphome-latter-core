@@ -485,19 +485,33 @@ void test_cameras_app_and_live_video_d066() {
     LATTER_CHECK(!recs[0].is_pinned() && recs[1].is_pinned());
     LATTER_CHECK(find_pinned_camera_index(recs, n) == 1);
 
+    // Universal Cameras RTH exemptions (GRID, SINGLE, CAROUSEL, PINNED stay active on both stationary and mobile)
     DeviceRuntimeState rth_rs{};
     PersistedDevicePrefs rth_p{};
     rth_p.home_screen_enabled = true;
     rth_p.return_to_home_timeout = 1U;
     rth_rs.nav.gui_page = PageId::CAMERAS;
-    rth_rs.cameras.tab = CamerasTab::PINNED;
+    rth_rs.cameras.selected_idx = 1;
     area_ctx_state().cameras_summary = wire;
-    LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
-    LATTER_CHECK(should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/false));
-    rth_rs.cameras.tab = CamerasTab::SINGLE;
-    LATTER_CHECK(should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
+    for (int cam_tab : {CamerasTab::GRID, CamerasTab::SINGLE, CamerasTab::CAROUSEL, CamerasTab::PINNED}) {
+      rth_rs.cameras.tab = cam_tab;
+      LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
+      LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/false));
+    }
     area_ctx_state().cameras_summary = "camera.front|Front||9|";
+    rth_rs.cameras.tab = CamerasTab::SINGLE;
     LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
+    LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/false));
+
+    // Screen-off transient reset clears quick_reply_open while preserving camera spot (page, tab, selection)
+    rth_rs.cameras.tab = CamerasTab::SINGLE;
+    rth_rs.cameras.selected_idx = 1;
+    rth_rs.cameras.quick_reply_open = true;
+    reset_transient_display_ui_state(rth_rs);
+    LATTER_CHECK(!rth_rs.cameras.quick_reply_open);
+    LATTER_CHECK(rth_rs.nav.gui_page == PageId::CAMERAS);
+    LATTER_CHECK(rth_rs.cameras.tab == CamerasTab::SINGLE);
+    LATTER_CHECK(rth_rs.cameras.selected_idx == 1);
   }
 
   LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::CAMERAS, false));

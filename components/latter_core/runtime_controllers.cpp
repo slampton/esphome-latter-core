@@ -1584,8 +1584,9 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
   const uint32_t last_user_act_ms =
       std::max<uint32_t>(last_screen_wake_ms(), in.last_touch_ms);
 
-  if (rs.nav.display_power_state == 0 && !showcase_active_1s && (now_ms > last_user_act_ms)) {
-    const uint32_t touch_idle_ms = now_ms - last_user_act_ms;
+  const uint32_t touch_idle_ms = (now_ms > last_user_act_ms) ? (now_ms - last_user_act_ms) : 0U;
+
+  if (rs.nav.display_power_state == 0 && !showcase_active_1s && touch_idle_ms > 0U) {
     if (rs.nav.active_game > 0 && touch_idle_ms >= 180000U) {
       ESP_LOGD("power", "Game untouched for 3 min: exiting to launcher so screen can sleep");
       rs.nav.active_game = 0;
@@ -1598,18 +1599,10 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
     if (!rs.hw_usb_connected &&
         ((rs.nav.gui_page == PageId::TOOLS &&
           (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rs.nav.tools_subpage == ToolsSubpage::LEVEL)) ||
-         is_camera_view_active(rs) || popup_intercom_active) &&
+         popup_intercom_active) &&
         touch_idle_ms >= 300000U) {
-      ESP_LOGD("power", "Tool/Camera/Intercom untouched on battery for 5 min: exiting to idle");
-      if (is_camera_view_active(rs)) {
-        if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
-          intercom_session().stop_call_with_hw(now_ms);
-        }
-        cam_quick_reply_open() = false;
-        video_client().stop();
-        rs.alert.loaded_camera_url.clear();
-        act.exit_camera_home = true;
-      } else if (popup_intercom_active) {
+      ESP_LOGD("power", "Tool/Intercom untouched on battery for 5 min: exiting to idle");
+      if (popup_intercom_active) {
         intercom_session().stop_call_with_hw(now_ms);
       } else {
         rs.nav.tools_subpage = 0;
@@ -1625,9 +1618,8 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
       rs.audio.local_mp_playing() || (media_state().state == "playing");
   const bool cam_busy_1s =
       cam_call_active() || cam_listen_active() || cam_intercom_ptt_active();
-  if (!act.exit_camera_home && rs.nav.display_power_state != 2 && rth_ms > 0U &&
-      (now_ms > last_user_act_ms) &&
-      (now_ms - last_user_act_ms >= rth_ms) &&
+  if (rs.nav.display_power_state != 2 && rth_ms > 0U &&
+      touch_idle_ms >= rth_ms &&
       should_return_to_home_on_idle(rs, prefs, media_playing_1s, cam_busy_1s)) {
     ESP_LOGD("power", "Idle exceeded Return to Home timeout (%s): returning to Home",
              pref_return_to_home_timeout_cstr(prefs));
@@ -1635,11 +1627,14 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
     act.apply_power_policy = true;
   }
 
+  const bool camera_keep_awake =
+      is_camera_view_active(rs) &&
+      ((LATTER_IS_STATIONARY != 0) || rs.hw_usb_connected || (touch_idle_ms < 300000U));
   const bool active_tool_awake =
-      !act.exit_camera_home && !act.navigate_home &&
+      !act.navigate_home &&
       ((rs.nav.gui_page == PageId::TOOLS &&
         (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rs.nav.tools_subpage == ToolsSubpage::LEVEL)) ||
-       is_camera_view_active(rs));
+       camera_keep_awake);
   const uint32_t since_touch_ms =
       now_ms - std::max<uint32_t>(last_screen_wake_ms(), in.last_touch_ms);
   const bool in_hand_hold =
