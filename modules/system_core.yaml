@@ -59,7 +59,7 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026121803L;
+            constexpr long LATTER_YAML_REV = 2026121901L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
@@ -67,6 +67,13 @@ esphome:
             latter_core::boot_timing_note(latter_core::BootMilestone::BOOT_LATE, millis());
             latter_core::ensure_persisted_prefs_loaded();
             latter_rpc::bind_sink(nullptr, &latter_core::emit_api_rpc_event_sink);
+            #ifdef USE_LATTER_BEACON
+            {
+              char beacon_uuid_buf[37] = {};
+              id(ble_ctrl).format_uuid_cstr(beacon_uuid_buf);
+              latter_core::set_manifest_beacon_uuid(beacon_uuid_buf);
+            }
+            #endif
             ESP_LOGI("latter", "Latter v%s ready (core_rev %ld, reset: %s)", "${version}", (long)LATTER_CORE_REV,
                      latter_core::last_reset_reason());
             latter_core::start_stall_guard();
@@ -256,7 +263,11 @@ api:
       then:
         - lambda: |-
             #ifdef USE_LATTER_BEACON
-            id(ble_ctrl).set_uuid_hex(std::string_view(uuid.c_str(), uuid.size()));
+            if (id(ble_ctrl).set_uuid_hex(std::string_view(uuid.c_str(), uuid.size()))) {
+              char beacon_uuid_buf[37] = {};
+              id(ble_ctrl).format_uuid_cstr(beacon_uuid_buf);
+              latter_core::set_manifest_beacon_uuid(beacon_uuid_buf);
+            }
             #else
             (void)uuid;
             #endif

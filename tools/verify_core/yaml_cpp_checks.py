@@ -192,7 +192,8 @@ struct AnyId : esphome::display::Display, esphome::display::BaseImage, esphome::
   AnyI2sPinCfg get_pin_config() const { return {}; }
   bool is_connected() const { return true; }
   void set_profile_logging(bool) {}
-  void set_uuid_hex(std::string_view) {}
+  bool set_uuid_hex(std::string_view) { return true; }
+  void format_uuid_cstr(char out[37]) const { if (out) out[0] = '\\0'; }
   void set_mute_state(bool) {}
   bool get_mute_state() const { return false; }
   void set_mute_on() {}

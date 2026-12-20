@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 
 #include <esp_heap_caps.h>
@@ -224,6 +225,15 @@ bool LatterBeacon::set_uuid_hex(std::string_view uuid_str) {
     }
   }
   return true;
+}
+
+void LatterBeacon::format_uuid_cstr(char out[37]) const {
+  if (out == nullptr) return;
+  const auto &u = this->uuid_;
+  std::snprintf(out, 37,
+                "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+                u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
+                u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
 }
 
 bool LatterBeacon::is_failed() const {

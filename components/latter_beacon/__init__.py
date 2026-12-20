@@ -172,6 +172,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_min_interval(config[CONF_MIN_INTERVAL].total_milliseconds))
     cg.add(var.set_max_interval(config[CONF_MAX_INTERVAL].total_milliseconds))
     cg.add_define("USE_LATTER_BEACON")
+    cg.add_define("LATTER_BLE_MEASURED_POWER", int(config[CONF_MEASURED_POWER]))
 
     core_cfg = CORE.config or {}
     if _is_hosted(core_cfg):

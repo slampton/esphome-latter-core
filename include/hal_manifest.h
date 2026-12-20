@@ -10,13 +10,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <string_view>
 
 #include "latter_traits.h"
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026121803L
+#define LATTER_CORE_REV 2026121901L
 #endif
 
 #ifndef LATTER_NOINLINE
@@ -33,6 +35,23 @@ namespace latter_core {
 
 inline constexpr int kManifestProtocolContractVersion = 1;
 inline constexpr uint16_t kVideoMaxViewportDim = static_cast<uint16_t>(LATTER_VIDEO_MAX_VIEWPORT_DIM);
+
+inline char (&manifest_beacon_uuid_storage())[37] {
+  static char uuid_buf[37] = "4C415454-4552-434F-5245-000000000220";
+  return uuid_buf;
+}
+
+inline void set_manifest_beacon_uuid(std::string_view uuid) {
+  if (uuid.size() == 36U) {
+    char (&buf)[37] = manifest_beacon_uuid_storage();
+    std::memcpy(buf, uuid.data(), 36U);
+    buf[36] = '\0';
+  }
+}
+
+inline const char *manifest_beacon_uuid_cstr() {
+  return manifest_beacon_uuid_storage();
+}
 
 inline constexpr const char *detect_chip_name() noexcept {
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
@@ -113,11 +132,12 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
                 "{\"out_rate\":%d,\"out_ch\":%d,\"out_bits\":%d,\"in_rate\":%d}",
                 static_cast<int>(LATTER_AUDIO_OUT_RATE), static_cast<int>(LATTER_AUDIO_OUT_CH),
                 static_cast<int>(LATTER_AUDIO_OUT_BITS), static_cast<int>(LATTER_AUDIO_IN_RATE));
-  char beacon_buf[112];
+  char beacon_buf[144];
 #if defined(USE_LATTER_BEACON)
   std::snprintf(beacon_buf, sizeof(beacon_buf),
-                "{\"uuid\":\"4C415454-4552-434F-5245-000000000220\",\"major\":1,\"minor\":%d}",
-                static_cast<int>(LATTER_BLE_MINOR));
+                "{\"uuid\":\"%s\",\"major\":1,\"minor\":%d,\"measured_power\":%d}",
+                manifest_beacon_uuid_cstr(), static_cast<int>(LATTER_BLE_MINOR),
+                static_cast<int>(LATTER_BLE_MEASURED_POWER));
 #else
   std::snprintf(beacon_buf, sizeof(beacon_buf), "null");
 #endif

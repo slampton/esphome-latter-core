@@ -702,6 +702,7 @@ def write_beacon_host_test(out_cpp: Path) -> None:
         '#include "latter_beacon.h"\n'
         "#include <array>\n"
         "#include <cstdlib>\n"
+        "#include <cstring>\n"
         "\n"
         "#define BEACON_CHECK(cond) do { if (!(cond)) std::abort(); } while (0)\n"
         "\n"
@@ -752,6 +753,8 @@ def write_beacon_host_test(out_cpp: Path) -> None:
         "\n"
         '  BEACON_CHECK(!b.set_uuid_hex("invalid"));\n'
         '  BEACON_CHECK(b.set_uuid_hex("f7826da6-4fa2-4e98-8024-bc5b71e0893e"));\n'
+        '  { char ubuf[37] = {}; b.format_uuid_cstr(ubuf);\n'
+        '    BEACON_CHECK(std::strcmp(ubuf, "F7826DA6-4FA2-4E98-8024-BC5B71E0893E") == 0); }\n'
         "  for (int i = 0; i < 6; ++i) b.loop();\n"
         "  BEACON_CHECK(b.is_active() && b.is_transport_up());\n"
         "  BEACON_CHECK(latter_bt_stub::illegal_params_while_adv() == 0);\n"

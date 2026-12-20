@@ -95,12 +95,17 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121803") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026121901") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"max_payload_bytes\"") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"beacon\":null") != std::string::npos);
+  latter_core::set_manifest_beacon_uuid("F7826DA6-4FA2-4E98-8024-BC5B71E0893E");
+  LATTER_CHECK(std::string_view(latter_core::manifest_beacon_uuid_cstr()) == "F7826DA6-4FA2-4E98-8024-BC5B71E0893E");
+  latter_core::set_manifest_beacon_uuid("invalid");
+  LATTER_CHECK(std::string_view(latter_core::manifest_beacon_uuid_cstr()) == "F7826DA6-4FA2-4E98-8024-BC5B71E0893E");
+  latter_core::set_manifest_beacon_uuid("4C415454-4552-434F-5245-000000000220");
 
   std::string parsed_cats[8];
   const int parsed_n = latter_core::parse_area_categories_csv("media,light,unknown,media,pinned,all", parsed_cats, 8);

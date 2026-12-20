@@ -75,14 +75,13 @@ bool emit_api_rpc_event(std::string_view frame) {
     return false;
   }
   esphome::api::HomeassistantActionRequest req;
-  req.service = esphome::StringRef::from_lit("esphome.latter_rpc");
+  req.service = esphome::ProgmemStringRef::from_lit("esphome.latter_rpc");
   req.is_event = true;
   req.data.init(1);
   auto &kv = req.data.emplace_back();
-  kv.key = esphome::StringRef::from_lit("p");
-  kv.value = esphome::StringRef(frame.data(), frame.size());
-  esphome::api::global_api_server->send_homeassistant_action(req);
-  return true;
+  kv.key = esphome::ProgmemStringRef::from_lit("p");
+  kv.value = esphome::ProgmemStringRef(frame.data(), frame.size());
+  return esphome::api::global_api_server->send_homeassistant_action(req);
 }
 #endif
 
