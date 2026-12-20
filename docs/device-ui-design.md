@@ -419,7 +419,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-031 | Architecture | Compiled flat `components/latter_ui/` TUs (`recursive_sources = False`), co-located `FrameHitTable` (`kMaxRegions = 128`), `TouchGestureEngine`. | Active (D-032) |
 | D-033 | Media | Support `None` album art style on Music; allow system wallpaper across Remote. | Active |
 | D-036 | Home | Single-App Mode (`home_screen_enabled`), expanded `start_screen`, `return_to_home_timeout` (Remote exempt while active). | Active (D-079, D-084) |
-| D-038 | Sky/Backdrop | Single `resolve_backdrop_mode()`, PSRAM `WeatherSkyEngine`, volumetric Mie sun/moon, zero-copy `UiStrView`, latched Wake Greeting. | Active (D-047, D-085, D-107, D-130) |
+| D-038 | Sky/Backdrop | Single `resolve_backdrop_mode()`, PSRAM `WeatherSkyEngine`, volumetric Mie sun/moon, zero-copy `UiStrView`, latched Wake Greeting. | Active (D-047, D-085, D-107, D-130, D-133) |
 | D-039 | Audio | `AudioSessionController` arbitration, intent-gated `PageId::MUSIC` navigation, 5-minute paused Home Activity Card fade. | Active |
 | D-042 | Time | Consolidated 4-tab `Time` app (`Clock`, `Timer`, `Stopwatch`, `Alarms`), dynamic 1–6 timers & 0–6 alarms (`PersistedDevicePrefs` v1), unified 8-face clock engine. | Active (D-044, D-105, D-114, D-118) |
 | D-049 | Touch HAL | Unified first-party `latter_core` Touch HAL (`IRAM_ATTR`), `kHitLongPress` (`480 ms`), `EdgeBounceState` pagers, 4-option `tap_to_wake`. | Active (D-052, D-087) |
@@ -457,8 +457,14 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-127 | Action Pills | 3-tier semantic frosted-glass action pills (`resolve_action_pill_glass`): system accent (`theme_primary`) for routine actions, crimson strictly for destructive/live-transmission controls. | Active (D-125, D-131) |
 | D-128 | Weather | Ink-accurate horizontal centering, content-height vertical rhythm, balanced wide forecast, centered portrait sun arc, 256×256 lunar albedo LUT, dedicated `font_home_weather`. | Active (D-129) |
 | D-132 | Layout Lint | Metric vertical stack solver (`solve_vstack`) + measurement-driven `ui::pick_fitting_font`; raw percentage Y splits and blind `SizeClass::Compact` font downgrades blocked by CI lint gates (procedural 3D canvas stage centers in `page_tools.cpp` Dice/Coin and `clock_faces.cpp`/`overlay_va_*` remain explicit carve-outs). | Active |
+| D-133 | Sky/Clouds | Scalloped fluffy-bottom opaque-core cumulus billows, moonlit nocturnal cloud bodies with celestial occlusion, and phase-locked 2-plane anti-clumping drift (amends D-107). | Active |
 
 **Key Superseded Chains (see archive for full context):** `D-014 → D-027` · `D-024 → D-087` · `D-034 → D-117` · `D-055 → D-056` · `D-059/D-060 → D-089/D-121` · `D-102/D-104 → D-106`.
+
+### D-133: Scalloped Opaque-Core Cumulus Clouds, Nocturnal Body Contrast & Phase-Locked Anti-Clumping Drift (Amends D-107)
+- **Decision:** Replace `D-107`'s flat LCL bottom cut (`base_flat`) and pancake bottom lobe with smooth-maximum (`wx_smax`) scalloped multi-puff bottoms and core-shielded Perlin-Worley density (`wx_smoothstep(0.020, 0.38, d)`) so cumulus bodies reach full `a_tex = 255` opacity with soft feathered edges. Remove the nighttime `7/8` opacity penalty, lift night cloud body palettes above the dark sky (`RGB(28..56, 42..78, 68..112)`), and align foreground hero layers (`opacity_q8 = 254..256`) to periodically occlude the Moon and Sun. Drive cloud drift with `double s_sky_phase_s` and phase-locked 2-plane normalized `cycle_hz` conveyors (`0.50` / `1/3` spacing per altitude plane plus bounded `0.012` breeze modulation).
+- **Why:** Semi-translucent cores (`30–55%` effective night alpha) and dark night tints made cloud bodies vanish into the sky leaving only a top rim while letting the Moon/Sun shine straight through; independent incommensurate layer speeds caused periodic 3–5 cloud left-side pile-ups; flat horizontal bottoms read overly stark vs. the fluffy crowns.
+- **Rejected alternative:** Stateful per-cloud repulsion/respawn timers (breaks stateless determinism across PSRAM eviction redraws at fixed `now_ms`) or hard-edged vector cloud masks (loses volumetric Beer-Lambert depth and soft edges).
 
 ## Known gaps
 

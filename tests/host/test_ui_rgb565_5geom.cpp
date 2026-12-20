@@ -4277,6 +4277,102 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     LATTER_CHECK(storm_peak > storm_dark + (static_cast<uint64_t>(SCREEN_W) * SCREEN_H));
   }
 
+  // 6. D-133 opaque fluffy-bottom clouds: visible night body, scalloped non-flat bottoms & Moon/Sun occlusion
+  {
+    const int cel_x = layout().celestial_x;
+    const int cel_y = layout().celestial_y;
+    const int canopy_y1 = (SCREEN_H * 45) / 100;
+
+    // 6a. Night Partly Cloudy renders a clearly visible cloud body well above the dark night sky
+    // with non-flat scalloped lower puff relief (zero flat LCL bottom cut).
+    fix.fill(0U);
+    reset_clip_y_band();
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 122000U, "partlycloudy", true,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, false);
+    auto px_luma = [&](int x, int y) -> int {
+      int r = 0, g = 0, b = 0;
+      decode_px(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)], r, g, b);
+      return r + g + b;
+    };
+    size_t night_body_px = 0U;
+    for (int y = 0; y <= canopy_y1; ++y) {
+      for (int x = 0; x < SCREEN_W; ++x) {
+        const int lum = px_luma(x, y);
+        if (lum >= 55 && lum <= 320) ++night_body_px;
+      }
+    }
+    LATTER_CHECK(night_body_px >= static_cast<size_t>(SCREEN_W * SCREEN_H) / 45U);
+
+    int min_bot_y = SCREEN_H;
+    int max_bot_y = -1;
+    int cloud_cols = 0;
+    for (int x = 8; x < SCREEN_W - 8; ++x) {
+      for (int y = canopy_y1; y >= 4; --y) {
+        const int l0 = px_luma(x, y);
+        const int l1 = px_luma(x, y - 1);
+        const int l2 = px_luma(x, y - 2);
+        if (l0 >= 55 && l0 <= 320 && l1 >= 55 && l1 <= 320 && l2 >= 55 && l2 <= 320) {
+          min_bot_y = std::min(min_bot_y, y);
+          max_bot_y = std::max(max_bot_y, y);
+          ++cloud_cols;
+          break;
+        }
+      }
+    }
+    LATTER_CHECK(cloud_cols >= SCREEN_W / 4);
+    LATTER_CHECK(max_bot_y - min_bot_y >= std::max<int>(6, SCREEN_H / 40));
+
+    // 6b. Banded 155 s transit sweeps verify opaque clouds periodically occlude both Moon and Sun
+    // while cleanly revealing them again in clear sky gaps.
+    auto patch_luma_3x3 = [&](int cx_p, int cy_p) -> int {
+      int sum = 0;
+      for (int oy = -1; oy <= 1; ++oy) {
+        const int py = std::clamp(cy_p + oy, 0, SCREEN_H - 1);
+        for (int ox = -1; ox <= 1; ++ox) {
+          const int px = std::clamp(cx_p + ox, 0, SCREEN_W - 1);
+          sum += px_luma(px, py);
+        }
+      }
+      return sum;
+    };
+
+    const int band_lo = std::max<int>(0, cel_y - 4);
+    const int band_hi = std::min<int>(SCREEN_H - 1, cel_y + 4);
+    uint32_t sweep_ms = 123000U;
+    int min_moon_luma = 1000000;
+    int max_moon_luma = 0;
+    for (int step = 0; step < 450; ++step) {
+      sweep_ms += 350U;
+      set_clip_y_band(band_lo, band_hi);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, sweep_ms, "partlycloudy", true,
+                                      0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+      const int lum = patch_luma_3x3(cel_x, cel_y);
+      min_moon_luma = std::min(min_moon_luma, lum);
+      max_moon_luma = std::max(max_moon_luma, lum);
+    }
+    reset_clip_y_band();
+    LATTER_CHECK(max_moon_luma >= 9 * 380);
+    LATTER_CHECK(min_moon_luma * 100 <= max_moon_luma * 52);
+
+    int min_sun_luma = 1000000;
+    int max_sun_luma = 0;
+    for (int step = 0; step < 450; ++step) {
+      sweep_ms += 350U;
+      set_clip_y_band(band_lo, band_hi);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, sweep_ms, "partlycloudy", false,
+                                      0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+      const int lum = patch_luma_3x3(cel_x, cel_y);
+      min_sun_luma = std::min(min_sun_luma, lum);
+      max_sun_luma = std::max(max_sun_luma, lum);
+    }
+    reset_clip_y_band();
+    LATTER_CHECK(max_sun_luma >= 9 * 640);
+    LATTER_CHECK(min_sun_luma * 100 <= max_sun_luma * 72);
+  }
+
   rs.hw_usb_connected = prev_usb;
   evict_registered_psram_caches();
 }
