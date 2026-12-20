@@ -4419,6 +4419,83 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 291012U, "snowy", true,
                                     0.5, 0, 0, 0.0f, 0.0f, false);
     LATTER_CHECK(fix.pixels != snow_t0);
+
+    // 8. Round 2: Wu AA rain/hail/wind clip-band isolation, 8 Hz composite rebake, & canopy luma ceilings
+    const int cel_x = layout().celestial_x;
+    const int cel_y = layout().celestial_y;
+    for (const char *cond_aa : {"pouring", "hail", "windy"}) {
+      fix.fill(kSentinel);
+      frame_base_begin();
+      set_clip_y_band(band_y0, band_y1);
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 292000U, cond_aa, false,
+                                      0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+      reset_clip_y_band();
+      LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CX)] == kSentinel);
+      LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_H - 1) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] == kSentinel);
+    }
+
+    // 8 Hz [Sky + Sun Rays + Clouds] top-band rebake preserves lower sky rows cleanly across >= 150 ms;
+    // across 3 consecutive 32 ms steps (96 ms < 125 ms bucket), at least 2 steps must hit the same 8 Hz pose.
+    evict_registered_psram_caches();
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 293000U, "cloudy", false,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    std::vector<uint16_t> cl_prev = fix.pixels;
+    const std::vector<uint16_t> cl_t0 = cl_prev;
+    int cl_hits = 0;
+    for (int step = 1; step <= 3; ++step) {
+      fix.fill(0U);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy,
+                                      293000U + static_cast<uint32_t>(step) * 32U, "cloudy", false,
+                                      0.5, 0, 0, 0.0f, 0.0f, false);
+      if (fix.pixels == cl_prev) ++cl_hits;
+      cl_prev = fix.pixels;
+    }
+    LATTER_CHECK(cl_hits >= 2);
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 293300U, "cloudy", false,
+                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    const size_t bot_probe = static_cast<size_t>((SCREEN_H * 82) / 100) * SCREEN_W + static_cast<size_t>(SCREEN_CX);
+    LATTER_CHECK(fix.pixels[bot_probe] == cl_t0[bot_probe]);
+
+    // 2-slot builds also composite [Sky + Sun Rays + Clouds] on daytime partlycloudy
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 293500U, "partlycloudy", false,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+    std::vector<uint16_t> pc_prev = fix.pixels;
+    const std::vector<uint16_t> pc_t0 = pc_prev;
+    int pc_hits = 0;
+    for (int step = 1; step <= 3; ++step) {
+      fix.fill(0U);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy,
+                                      293500U + static_cast<uint32_t>(step) * 32U, "partlycloudy", false,
+                                      0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+      if (fix.pixels == pc_prev) ++pc_hits;
+      pc_prev = fix.pixels;
+    }
+    if constexpr (kSkyCacheActiveSlots >= 2) {
+      LATTER_CHECK(pc_hits >= 2);
+    }
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 293800U, "partlycloudy", false,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(fix.pixels[bot_probe] == pc_t0[bot_probe]);
+
+    // Night rain propagates provable dark canopy ceiling (<= 140) even with show_celestial=true; sunny day stays 256
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 294000U, "rainy", true,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(backdrop_max_lum_q8() <= 140);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 294032U, "sunny", false,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(backdrop_max_lum_q8() == 256);
   }
 
   rs.hw_usb_connected = prev_usb;

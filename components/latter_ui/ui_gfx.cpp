@@ -1432,8 +1432,10 @@ void blend_vertical_wash_cpu_mode(uint16_t *dst_fb, const uint16_t *src_bg, int 
   }
 }
 
-void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t total_bytes) noexcept {
+void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t total_bytes,
+                            bool src_cache_clean = false) noexcept {
   if (dst_ptr == nullptr || src_ptr == nullptr || total_bytes == 0U) return;
+  (void)src_cache_clean;
 #if LATTER_FB_PPA
   constexpr size_t kMinPpaBytes = 32768U;
   constexpr uintptr_t kAlignMask = static_cast<uintptr_t>(kPpaSrmBufAlign - 1U);
@@ -1449,7 +1451,9 @@ void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t tot
         const size_t tail = total_bytes - head - interior_len;
         uint8_t *const dst_lo = dst_ptr + head;
         const uint8_t *const src_lo = src_ptr + head;
-        ui_psram_cache_writeback(src_lo, interior_len);
+        if (!src_cache_clean) {
+          ui_psram_cache_writeback(src_lo, interior_len);
+        }
         (void)esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
 
         // Prefer linear raster-scan PPA Blend (A4 fixed-alpha fg=0, bg=255) over tiled 16x16 PPA SRM:
@@ -1623,7 +1627,8 @@ void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t tot
 
 }  // namespace
 
-void blit_psram_band_fast(uint16_t *dst_fb, const uint16_t *src_cache, int y0, int y1) noexcept {
+void blit_psram_band_fast(uint16_t *dst_fb, const uint16_t *src_cache, int y0, int y1,
+                          bool src_cache_clean) noexcept {
   if (dst_fb == nullptr || src_cache == nullptr) return;
   const int lo_y = std::max(0, y0);
   const int hi_y = std::min(SCREEN_H - 1, y1);
@@ -1633,7 +1638,8 @@ void blit_psram_band_fast(uint16_t *dst_fb, const uint16_t *src_cache, int y0, i
   const size_t off_bytes = static_cast<size_t>(lo_y) * row_bytes;
   const size_t total_bytes = static_cast<size_t>(hi_y - lo_y + 1) * row_bytes;
   blit_psram_linear_fast(reinterpret_cast<uint8_t *>(dst_fb) + off_bytes,
-                         reinterpret_cast<const uint8_t *>(src_cache) + off_bytes, total_bytes);
+                         reinterpret_cast<const uint8_t *>(src_cache) + off_bytes, total_bytes,
+                         src_cache_clean);
 }
 
 void blit_psram_rows_fast(uint16_t *dst_fb, int dst_y0, const uint16_t *src_rows, int row_count) noexcept {
@@ -1657,7 +1663,7 @@ void blit_psram_rows_fast(uint16_t *dst_fb, int dst_y0, const uint16_t *src_rows
   constexpr uintptr_t kAlignMask = static_cast<uintptr_t>(kPpaSrmBufAlign - 1U);
   if ((reinterpret_cast<uintptr_t>(dst_ptr) & kAlignMask) ==
       (reinterpret_cast<uintptr_t>(src_ptr) & kAlignMask)) {
-    blit_psram_linear_fast(dst_ptr, src_ptr, total_bytes);
+    blit_psram_linear_fast(dst_ptr, src_ptr, total_bytes, true);
     return;
   }
 #endif
@@ -2458,7 +2464,9 @@ GlassBackdrop sample_glass_backdrop_mode(const uint16_t *fb, int xs, int xe, int
     }
   }
   if (n == 0) return out;
-  const uint32_t want = std::max<uint32_t>(1U, (n * kGlassBrightPercent + 99U) / 100U);
+  const uint32_t min_bright_samples = (n >= 16U) ? 4U : 1U;
+  const uint32_t want = std::min<uint32_t>(
+      n, std::max<uint32_t>(min_bright_samples, (n * kGlassBrightPercent + 99U) / 100U));
   uint32_t acc = 0, ar = 0, ag = 0, ab = 0;
   for (int bin = 31; bin >= 0 && acc < want; bin--) {
     acc += cnt[bin];

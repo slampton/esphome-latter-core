@@ -244,11 +244,11 @@ inline constexpr uint32_t ambient_frame_gap_for(bool is_chip_p4, bool is_dsi_pan
                                                 bool mww_passive_busy = false) noexcept {
   if (va_busy || alert_busy) return 120U;
   if (is_chip_p4) {
-    if (is_dsi_panel) return speaker_audio_busy ? 54U : 36U;
-    return speaker_audio_busy ? 64U : 46U;
+    if (is_dsi_panel) return speaker_audio_busy ? 54U : 32U;
+    return speaker_audio_busy ? 64U : 42U;
   }
   if (speaker_audio_busy) return 74U;
-  return mww_passive_busy ? 54U : 46U;
+  return mww_passive_busy ? 52U : 42U;
 }
 
 inline constexpr uint32_t min_ambient_frame_gap_ms(bool speaker_audio_busy,

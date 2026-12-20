@@ -378,27 +378,27 @@ void test_frame_cadence_and_typed_prefs() {
   static_assert(FrameCadenceController::va_frame_gap_for(false, false) == 54U);
   static_assert(FrameCadenceController::va_frame_gap_for(false, true) == 94U);
 
-  static_assert(ambient_frame_gap_for(true, true, false, false, false, false) == 36U);
+  static_assert(ambient_frame_gap_for(true, true, false, false, false, false) == 32U);
   static_assert(ambient_frame_gap_for(true, true, true, false, false, false) == 54U);
-  static_assert(ambient_frame_gap_for(true, false, false, false, false, false) == 46U);
+  static_assert(ambient_frame_gap_for(true, false, false, false, false, false) == 42U);
   static_assert(ambient_frame_gap_for(true, false, true, false, false, false) == 64U);
-  static_assert(ambient_frame_gap_for(false, false, false, false, false, false) == 46U);
-  static_assert(ambient_frame_gap_for(false, false, false, false, false, true) == 54U);
+  static_assert(ambient_frame_gap_for(false, false, false, false, false, false) == 42U);
+  static_assert(ambient_frame_gap_for(false, false, false, false, false, true) == 52U);
   static_assert(ambient_frame_gap_for(false, false, true, false, false, true) == 74U);
   static_assert(ambient_frame_gap_for(true, true, false, false, true, false) == 120U);
   static_assert(ambient_frame_gap_for(false, false, false, true, false, false) == 120U);
 
-  // S3 passive wake-word runs at 54 ms with >= 20 ms post-QSPI quiet window; speaker audio stays 74 ms / 32 ms.
+  // S3 passive wake-word runs at 52 ms with >= 20 ms post-QSPI quiet window; speaker audio stays 74 ms / 32 ms.
   LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1050U, 1000U, 1020U, false, false, false, false, false, true));
   LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1056U, 1000U, 1040U, false, false, false, false, false, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, false, false, false, true));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1052U, 1000U, 1020U, false, false, false, false, false, true));
   LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, true, false, false, true));
   LATTER_CHECK(FrameCadenceController::ambient_step_ready(1080U, 1000U, 1020U, false, false, true, false, false, true));
-  // P4 MIPI-DSI runs 36 ms idle (10 ms post-idle); P4 SPI runs 46 ms idle (12 ms post-idle).
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1034U, 1000U, 1020U, false, true, false, false, false, true, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1036U, 1000U, 1020U, false, true, false, false, false, true, true));
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1044U, 1000U, 1020U, false, true, false, false, false, true, false));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1046U, 1000U, 1020U, false, true, false, false, false, true, false));
+  // P4 MIPI-DSI runs 32 ms idle (60 Hz 1:2 lock, 10 ms post-idle); P4 SPI runs 42 ms idle (12 ms post-idle).
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1030U, 1000U, 1020U, false, true, false, false, false, true, true));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1032U, 1000U, 1020U, false, true, false, false, false, true, true));
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1040U, 1000U, 1020U, false, true, false, false, false, true, false));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1042U, 1000U, 1020U, false, true, false, false, false, true, false));
 
   // Clock -> Live Weather (ActiveApp & Screensaver) routes through post-frame weather_full scheduling.
   {
@@ -444,6 +444,24 @@ void test_frame_cadence_and_typed_prefs() {
     const auto sched_ss_calm = compute_post_frame_schedule(ctx_clk, plan_ss);
     LATTER_CHECK(!sched_ss_calm.anim_full && sched_ss_calm.weather_full &&
                  sched_ss_calm.weather_gap_ms == kCalmSkyFrameGapMs);
+
+    // Non-Clock animated screensavers route through post-frame weather_full pacing; Photo Frame stays static.
+    plan_ss.takeover_st.screensaver_style_opt = "Rain on Glass";
+    const auto sched_ss_rain = compute_post_frame_schedule(ctx_clk, plan_ss);
+    LATTER_CHECK(!sched_ss_rain.anim_full && sched_ss_rain.weather_full &&
+                 sched_ss_rain.record_ambient_ms &&
+                 sched_ss_rain.weather_gap_ms ==
+                     FrameCadenceController::screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
+
+    plan_ss.takeover_st.screensaver_style_opt = "Aurora";
+    const auto sched_ss_aurora = compute_post_frame_schedule(ctx_clk, plan_ss);
+    LATTER_CHECK(!sched_ss_aurora.anim_full && sched_ss_aurora.weather_full &&
+                 sched_ss_aurora.weather_gap_ms ==
+                     FrameCadenceController::screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
+
+    plan_ss.takeover_st.screensaver_style_opt = "Photo Frame";
+    const auto sched_ss_photo = compute_post_frame_schedule(ctx_clk, plan_ss);
+    LATTER_CHECK(!sched_ss_photo.anim_full && !sched_ss_photo.weather_full);
 
     prefs_clk = saved_prefs;
     reset_runtime_state();
@@ -1177,6 +1195,17 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     const int y_lo = 11;
     const int y_hi = SCREEN_H - 19;
     blit_psram_band_fast(dst, src_buf.px, y_lo, y_hi);
+    for (int y = 0; y < SCREEN_H; ++y) {
+      const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+      const bool in_band = (y >= y_lo && y <= y_hi);
+      for (int x = 0; x < SCREEN_W; ++x) {
+        const size_t idx = row + static_cast<size_t>(x);
+        LATTER_CHECK(dst[idx] == (in_band ? src_buf.px[idx] : 0x5AA5U));
+      }
+    }
+    // Clean-source fast path skips redundant src cache writeback while producing bit-identical pixels
+    std::fill_n(dst, px_count, uint16_t{0x5AA5U});
+    blit_psram_band_fast(dst, src_buf.px, y_lo, y_hi, true);
     for (int y = 0; y < SCREEN_H; ++y) {
       const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
       const bool in_band = (y >= y_lo && y <= y_hi);

@@ -92,6 +92,183 @@ inline void blend_sky_pixel_q8(Rgb565Surface &it, uint16_t *fb, int x, int y,
                         mfg.r >> 3, mfg.g >> 2, mfg.b >> 3, alpha_q8, active_frame_endian_mode());
 }
 
+// Floating-point sub-pixel Wu anti-aliased tapered streak rasterizer (major-Y and major-X)
+// with fractional head/tail tip coverage and constant-energy 2-tap / 3-tap minor-axis AA.
+inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
+                                      float tx, float ty, float hx, float hy,
+                                      UiColor col_tail, UiColor col_head,
+                                      int a_tail_q8, int a_head_q8,
+                                      int width_q8 = 256) {
+  if (a_tail_q8 <= 0 && a_head_q8 <= 0) return;
+  const float adx = std::fabs(hx - tx);
+  const float ady = std::fabs(hy - ty);
+  const bool steep = (ady >= adx);
+  float m0 = steep ? ty : tx;
+  float n0 = steep ? tx : ty;
+  float m1 = steep ? hy : hx;
+  float n1 = steep ? hx : hy;
+  if (m1 < m0) {
+    std::swap(m0, m1);
+    std::swap(n0, n1);
+    std::swap(col_tail, col_head);
+    std::swap(a_tail_q8, a_head_q8);
+  }
+  const float span = m1 - m0;
+  if (span < 0.05f) return;
+
+  const int y_lo = clip_y0(), y_hi = clip_y1();
+  const int eff_w_q8 = std::clamp(width_q8, 256, 512);
+  const float pad = (eff_w_q8 > 256) ? 2.0f : 1.0f;
+  const float min_y_f = (steep ? m0 : std::min(n0, n1)) - pad;
+  const float max_y_f = (steep ? m1 : std::max(n0, n1)) + pad;
+  const float min_x_f = (steep ? std::min(n0, n1) : m0) - pad;
+  const float max_x_f = (steep ? std::max(n0, n1) : m1) + pad;
+  if (max_y_f < static_cast<float>(y_lo) || min_y_f > static_cast<float>(y_hi) ||
+      max_x_f < 0.0f || min_x_f > static_cast<float>(SCREEN_W - 1)) {
+    return;
+  }
+
+  const int i0 = static_cast<int>(std::floor(m0));
+  const int i1 = static_cast<int>(std::floor(m1));
+  const int i_start = steep ? std::max(i0, y_lo) : std::max(i0, 0);
+  const int i_end = steep ? std::min(i1, y_hi) : std::min(i1, SCREEN_W - 1);
+  if (i_start > i_end) return;
+
+  const float inv_span = 1.0f / span;
+  const float slope = (n1 - n0) * inv_span;
+  const float d_start = static_cast<float>(i_start) + 0.5f - m0;
+  const float t_start = std::clamp(d_start * inv_span, 0.0f, 1.0f);
+  const float n_start = n0 + d_start * slope;
+
+  int32_t minor_fp = static_cast<int32_t>(std::lround(n_start * 65536.0f));
+  const int32_t d_minor_fp = static_cast<int32_t>(std::lround(slope * 65536.0f));
+  int32_t a_fp = static_cast<int32_t>(std::lround(
+      (static_cast<float>(a_tail_q8) + static_cast<float>(a_head_q8 - a_tail_q8) * t_start) * 65536.0f));
+  const int32_t da_fp = static_cast<int32_t>(std::lround(
+      static_cast<float>(a_head_q8 - a_tail_q8) * inv_span * 65536.0f));
+
+  const bool same_col = (col_tail == col_head);
+  const UiColor m_tail = map_panel_color(col_tail);
+  const UiColor m_head = same_col ? m_tail : map_panel_color(col_head);
+  int32_t r_fp = static_cast<int32_t>(std::lround(
+      (static_cast<float>(m_tail.r) + static_cast<float>(static_cast<int>(m_head.r) - m_tail.r) * t_start) * 65536.0f));
+  int32_t g_fp = static_cast<int32_t>(std::lround(
+      (static_cast<float>(m_tail.g) + static_cast<float>(static_cast<int>(m_head.g) - m_tail.g) * t_start) * 65536.0f));
+  int32_t b_fp = static_cast<int32_t>(std::lround(
+      (static_cast<float>(m_tail.b) + static_cast<float>(static_cast<int>(m_head.b) - m_tail.b) * t_start) * 65536.0f));
+  const int32_t dr_fp = same_col ? 0 : static_cast<int32_t>(std::lround(static_cast<float>(static_cast<int>(m_head.r) - m_tail.r) * inv_span * 65536.0f));
+  const int32_t dg_fp = same_col ? 0 : static_cast<int32_t>(std::lround(static_cast<float>(static_cast<int>(m_head.g) - m_tail.g) * inv_span * 65536.0f));
+  const int32_t db_fp = same_col ? 0 : static_cast<int32_t>(std::lround(static_cast<float>(static_cast<int>(m_head.b) - m_tail.b) * inv_span * 65536.0f));
+
+  const int cov_first_q8 = (i0 == i1)
+      ? std::clamp(static_cast<int>((m1 - m0) * 256.0f + 0.5f), 0, 256)
+      : std::clamp(256 - static_cast<int>((m0 - static_cast<float>(i0)) * 256.0f), 0, 256);
+  const int cov_last_q8 = std::clamp(static_cast<int>((m1 - static_cast<float>(i1)) * 256.0f + 0.5f), 0, 256);
+  const int half_span_q8 = (eff_w_q8 + 256) >> 1;
+  const bool three_tap = (eff_w_q8 > 256);
+
+  if (fb != nullptr) {
+    const int endian_mode = active_frame_endian_mode();
+    const int sr5_c = m_head.r >> 3;
+    const int sg6_c = m_head.g >> 2;
+    const int sb5_c = m_head.b >> 3;
+#if !LATTER_ROUND_DISPLAY && (LATTER_CORNER_R == 0)
+    const bool fast_steep_inside =
+        steep && (min_x_f >= 1.0f) && (max_x_f <= static_cast<float>(SCREEN_W - 2));
+#else
+    static constexpr int kSkyInset = LATTER_ROUND_DISPLAY ? 5 : 0;
+    const bool fast_steep_inside = false;
+#endif
+    auto plot_fb = [&](int px, int py, int sr5, int sg6, int sb5, int tap_a) {
+      if (tap_a <= 1) return;
+      if (py < y_lo || py > y_hi) return;
+#if !LATTER_ROUND_DISPLAY && (LATTER_CORNER_R == 0)
+      if (static_cast<unsigned>(px) >= static_cast<unsigned>(SCREEN_W)) return;
+#else
+      if (!is_inside_bezel(px, py, kSkyInset)) return;
+#endif
+      blend_fb_px_mapped_q8(fb[static_cast<size_t>(py) * SCREEN_W + static_cast<size_t>(px)],
+                            sr5, sg6, sb5, tap_a, endian_mode);
+    };
+
+    for (int i = i_start; i <= i_end; ++i) {
+      int a_step = std::clamp(a_fp >> 16, 0, 256);
+      if (i == i0) a_step = (a_step * cov_first_q8) >> 8;
+      else if (i == i1) a_step = (a_step * cov_last_q8) >> 8;
+      if (a_step > 1) {
+        const int sr5 = same_col ? sr5_c : std::clamp(r_fp >> 19, 0, 31);
+        const int sg6 = same_col ? sg6_c : std::clamp(g_fp >> 18, 0, 63);
+        const int sb5 = same_col ? sb5_c : std::clamp(b_fp >> 19, 0, 31);
+        if (!three_tap) {
+          const int p0 = minor_fp >> 16;
+          const int w1 = (minor_fp >> 8) & 0xFF;
+          const int w0 = 256 - w1;
+          const int a0 = (a_step * w0) >> 8;
+          const int a1 = (a_step * w1) >> 8;
+          if (fast_steep_inside) {
+            uint16_t *const dst_row = fb + static_cast<size_t>(i) * static_cast<size_t>(SCREEN_W);
+            if (a0 > 1) blend_fb_px_mapped_q8(dst_row[p0], sr5, sg6, sb5, a0, endian_mode);
+            if (a1 > 1) blend_fb_px_mapped_q8(dst_row[p0 + 1], sr5, sg6, sb5, a1, endian_mode);
+          } else if (steep) {
+            plot_fb(p0, i, sr5, sg6, sb5, a0);
+            plot_fb(p0 + 1, i, sr5, sg6, sb5, a1);
+          } else {
+            plot_fb(i, p0, sr5, sg6, sb5, a0);
+            plot_fb(i, p0 + 1, sr5, sg6, sb5, a1);
+          }
+        } else {
+          const int pc = (minor_fp + 0x8000) >> 16;
+          const int off_q8 = (minor_fp - (pc << 16)) >> 8;
+          if (fast_steep_inside) {
+            uint16_t *const dst_row = fb + static_cast<size_t>(i) * static_cast<size_t>(SCREEN_W);
+            for (int k = -1; k <= 1; ++k) {
+              const int cov = std::clamp(half_span_q8 - std::abs((k << 8) - off_q8), 0, 256);
+              const int tap_a = (a_step * cov) >> 8;
+              if (tap_a > 1) blend_fb_px_mapped_q8(dst_row[pc + k], sr5, sg6, sb5, tap_a, endian_mode);
+            }
+          } else {
+            for (int k = -1; k <= 1; ++k) {
+              const int cov = std::clamp(half_span_q8 - std::abs((k << 8) - off_q8), 0, 256);
+              const int tap_a = (a_step * cov) >> 8;
+              if (steep) plot_fb(pc + k, i, sr5, sg6, sb5, tap_a);
+              else plot_fb(i, pc + k, sr5, sg6, sb5, tap_a);
+            }
+          }
+        }
+      }
+      minor_fp += d_minor_fp;
+      a_fp += da_fp;
+      if (!same_col) { r_fp += dr_fp; g_fp += dg_fp; b_fp += db_fp; }
+    }
+    return;
+  }
+
+  static constexpr int kSkyInsetFb = LATTER_ROUND_DISPLAY ? 5 : 0;
+  for (int i = i_start; i <= i_end; ++i) {
+    int a_step = std::clamp(a_fp >> 16, 0, 256);
+    if (i == i0) a_step = (a_step * cov_first_q8) >> 8;
+    else if (i == i1) a_step = (a_step * cov_last_q8) >> 8;
+    if (a_step > 1) {
+      const UiColor c = same_col ? col_head
+                                 : UiColor(static_cast<uint8_t>(std::clamp(r_fp >> 16, 0, 255)),
+                                           static_cast<uint8_t>(std::clamp(g_fp >> 16, 0, 255)),
+                                           static_cast<uint8_t>(std::clamp(b_fp >> 16, 0, 255)));
+      const int p0 = minor_fp >> 16;
+      const int w1 = (minor_fp >> 8) & 0xFF;
+      const int w0 = 256 - w1;
+      const int px0 = steep ? p0 : i;
+      const int py0 = steep ? i : p0;
+      const int px1 = steep ? (p0 + 1) : i;
+      const int py1 = steep ? i : (p0 + 1);
+      if (is_inside_bezel(px0, py0, kSkyInsetFb)) blend_sky_pixel_q8(it, nullptr, px0, py0, c, (a_step * w0) >> 8);
+      if (is_inside_bezel(px1, py1, kSkyInsetFb)) blend_sky_pixel_q8(it, nullptr, px1, py1, c, (a_step * w1) >> 8);
+    }
+    minor_fp += d_minor_fp;
+    a_fp += da_fp;
+    if (!same_col) { r_fp += dr_fp; g_fp += dg_fp; b_fp += db_fp; }
+  }
+}
+
 inline void draw_tapered_streak_q8(Rgb565Surface &it, uint16_t *fb,
                                    int tx, int ty, int hx, int hy,
                                    UiColor col_tail, UiColor col_head,
@@ -222,6 +399,7 @@ struct CloudFramePlan {
   CloudSpritePlacement cumulus[5]{};
   uint8_t cirrus_n = 0U;
   uint8_t cumulus_n = 0U;
+  int16_t max_y1 = -1;
   uint32_t pose_hash = 0U;
 
   bool has_any() const noexcept { return cirrus_n > 0U || cumulus_n > 0U; }
@@ -1058,12 +1236,14 @@ LATTER_WX_NOINLINE void render_night_shooting_star(Rgb565Surface &it, uint16_t *
   const float d_tail = total_dist * u_tail;
   const float d_mid  = d_tail + (d_head - d_tail) * 0.70f;
 
-  const int hx = static_cast<int>(x0 + vx * d_head);
-  const int hy = static_cast<int>(y0 + vy * d_head);
-  const int mx = static_cast<int>(x0 + vx * d_mid);
-  const int my = static_cast<int>(y0 + vy * d_mid);
-  const int tx = static_cast<int>(x0 + vx * d_tail);
-  const int ty = static_cast<int>(y0 + vy * d_tail);
+  const float hx_f = x0 + vx * d_head;
+  const float hy_f = y0 + vy * d_head;
+  const float mx_f = x0 + vx * d_mid;
+  const float my_f = y0 + vy * d_mid;
+  const float tx_f = x0 + vx * d_tail;
+  const float ty_f = y0 + vy * d_tail;
+  const int hx = static_cast<int>(std::lround(hx_f));
+  const int hy = static_cast<int>(std::lround(hy_f));
 
   const float fade = (u < 0.15f) ? (u * (1.0f / 0.15f))
                                  : ((u > 0.72f) ? ((1.0f - u) * (1.0f / 0.28f)) : 1.0f);
@@ -1075,12 +1255,10 @@ LATTER_WX_NOINLINE void render_night_shooting_star(Rgb565Surface &it, uint16_t *
   const int a_mid  = static_cast<int>(168.0f * fade);
   const int a_head = static_cast<int>(250.0f * fade);
 
-  // Smooth tapered glowing trail
-  draw_tapered_streak_q8(it, fb, tx, ty, mx, my, col_wake, col_mid, 0, a_mid);
-  draw_tapered_streak_q8(it, fb, mx, my, hx, hy, col_mid, col_head, a_mid, a_head);
-  if (SCREEN_MIN_DIM >= 600) {
-    draw_tapered_streak_q8(it, fb, mx, my + 1, hx, hy + 1, col_mid, col_mid, a_mid / 2, a_head / 2);
-  }
+  // Smooth sub-pixel Wu AA tapered glowing trail
+  const int head_w_q8 = (SCREEN_MIN_DIM >= 600) ? 360 : 272;
+  draw_tapered_streak_aa_q8(it, fb, tx_f, ty_f, mx_f, my_f, col_wake, col_mid, 0, a_mid, 256);
+  draw_tapered_streak_aa_q8(it, fb, mx_f, my_f, hx_f, hy_f, col_mid, col_head, a_mid, a_head, head_w_q8);
 
   // Luminous radial meteor head glow
   if (u > 0.08f && u < 0.86f) {
@@ -2024,6 +2202,9 @@ void compute_active_cloud_layout(const WeatherCondFlags &f, bool is_night,
           static_cast<uint8_t>(i), 255U,
           static_cast<uint16_t>(c_op), (i & 1) != 0,
       };
+      if (y + ch > 0 && x + cw > 0 && x < SCREEN_W) {
+        out.max_y1 = std::max<int16_t>(out.max_y1, static_cast<int16_t>(std::min<int>(SCREEN_H - 1, y + ch - 1)));
+      }
       fnv1a_mix_u32(h, (static_cast<uint32_t>(static_cast<uint16_t>(x)) << 16) |
                        static_cast<uint32_t>(static_cast<uint16_t>(y)));
     }
@@ -2056,6 +2237,9 @@ void compute_active_cloud_layout(const WeatherCondFlags &f, bool is_night,
           static_cast<int16_t>(cw), static_cast<int16_t>(ch),
           L.sprite_idx, L.depth_q8, L.opacity_q8, L.flip_x,
       };
+      if (y + ch > 0 && x + cw > 0 && x < SCREEN_W) {
+        out.max_y1 = std::max<int16_t>(out.max_y1, static_cast<int16_t>(std::min<int>(SCREEN_H - 1, y + ch - 1)));
+      }
       fnv1a_mix_u32(h, (static_cast<uint32_t>(static_cast<uint16_t>(x)) << 16) |
                        static_cast<uint32_t>(static_cast<uint16_t>(y)));
     }
@@ -2221,6 +2405,7 @@ struct SkyBaseCacheSlot {
   uint32_t cloud_pose_hash = 0U;
   uint32_t last_use = 0U;
   int16_t cel_cx = -1, cel_cy = -1;
+  int16_t dirty_overlay_y1 = -1;
   uint8_t quantized_moon_phase = 255U, dim_mode = 255U;
 };
 
@@ -2304,15 +2489,26 @@ bool has_fast_weather_motion_sv(std::string_view cond, bool is_night, uint32_t n
 
 int compute_sky_base_max_lum_q8(std::string_view cond, bool is_night, bool show_celestial,
                                 int wash_sheet_q8) noexcept {
-  if (wash_sheet_q8 > 0 || show_celestial) return 256;
+  const bool eff_celestial = show_celestial && weather_condition_shows_celestial(cond, is_night);
+  if (wash_sheet_q8 > 0 || eff_celestial) return 256;
   if (cond == "neutral") return is_night ? 40 : 112;
   const WeatherCondFlags f = classify_weather_condition(cond, is_night);
-  if (f.is_snow_precip || f.is_hail_precip || f.is_windy || f.is_rain_precip) return 256;
   if (is_night) {
-    return (!f.is_fog_mist && !f.is_overcast_canopy && !f.is_storm && !f.is_partly) ? 44 : 138;
+    if (!f.is_fog_mist && !f.is_overcast_canopy && !f.is_storm && !f.is_partly &&
+        !f.is_rain_precip && !f.is_snow_precip && !f.is_hail_precip && !f.is_windy) {
+      return 44;
+    }
+    if (f.is_rain_precip || f.is_storm || f.is_hail_precip) {
+      return 124;  // Provable night storm/rain/hail sky + cloud ceiling (<= 114 RGB)
+    }
+    return f.is_snow_precip ? 184 : 138;
   }
-  if (f.is_clear_day && !f.is_fog_mist && !f.is_overcast_canopy && !f.is_storm && !f.is_partly) {
+  if (f.is_clear_day && !f.is_fog_mist && !f.is_overcast_canopy && !f.is_storm && !f.is_partly &&
+      !f.is_windy) {
     return 116;  // Provable Rec.709 ceiling for glare-free sapphire clear-day horizon (48, 112, 166)
+  }
+  if (f.is_storm || f.is_pouring_precip || f.is_hail_precip) {
+    return 132;  // Provable daytime dark anvil canopy + slate horizon ceiling (<= 123 RGB)
   }
   return 256;
 }
@@ -2448,7 +2644,9 @@ LATTER_WX_NOINLINE void bake_static_sky_base(Rgb565Surface &it, int cx, int cy, 
   }
 
   const int h_m1 = std::max(1, SCREEN_H - 1);
-  for (int y = 0; y < SCREEN_H; y++) {
+  const int y_lo = std::max(0, clip_y0());
+  const int y_hi = std::min(SCREEN_H - 1, clip_y1());
+  for (int y = y_lo; y <= y_hi; y++) {
     const uint32_t pos_q8 = (static_cast<uint32_t>(y) * 256U) / static_cast<uint32_t>(h_m1);
     int seg = 0;
     while (seg + 2 < n_stops && pos_q8 > stops[seg + 1].pos_q8) ++seg;
@@ -2569,7 +2767,7 @@ void blit_sky_slot_to_fb_(uint16_t *fb, const uint16_t *src_px, int cx, int wash
       }
     }
 #else
-    blit_psram_band_fast(fb, src_px, y0, y1);
+    blit_psram_band_fast(fb, src_px, y0, y1, true);
 #endif
   }
 }
@@ -2651,24 +2849,26 @@ void blit_or_bake_sky_base(Rgb565Surface &it, int cx, int cy, std::string_view c
   backdrop_max_lum_q8() = compute_sky_base_max_lum_q8(cond, is_night, show_celestial, wash_sheet_q8);
 }
 
-// Zero-extra-PSRAM composite cache for [Static Sky Base + Volumetric Clouds]:
+// Zero-extra-PSRAM composite cache for [Static Sky Base + Crepuscular Rays + Volumetric Clouds]:
 // - 2-slot builds (P4 32 MB): Slot A retains pure static sky base (Sun/Moon/stars), Slot B caches
-//   [Slot A + Clouds] keyed on exact integer cloud pose hash (0 ms cloud CPU on sub-pixel drift frames).
+//   [Slot A + Rays + Clouds] keyed on synchronized 8 Hz pose hash with top-band-only restore.
 // - 1-slot builds (S3 8 MB / 1280x800): non-celestial/non-starry overcast & precip skies bake
-//   [Gradient + Clouds] directly into Slot 0 (0 B extra PSRAM, 0 ms cloud CPU on sub-pixel drift frames).
+//   [Gradient + Clouds] directly into Slot 0 (0 B extra PSRAM, top-band-only rebake on drift steps).
 bool blit_or_bake_sky_with_clouds(Rgb565Surface &it, int cx, int cy, std::string_view cond,
                                   const WeatherCondFlags &f, bool is_night,
                                   double moon_cycle, int cel_cx, int cel_cy, bool show_celestial,
+                                  bool has_crepuscular_rays, float ray_phase_s,
                                   const CloudFramePlan &cloud_plan) {
   uint16_t *fb = active_frame_buf16();
   if (fb == nullptr || kSkyCacheActiveSlots <= 0 ||
       !sky_base_cache_allowed(SCREEN_W, SCREEN_H, LATTER_PSRAM_MB) ||
-      !cloud_plan.has_any()) {
+      (!cloud_plan.has_any() && !has_crepuscular_rays)) {
     return false;
   }
 
   auto &pool = sky_base_cache_pool();
-  const size_t bytes = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) * sizeof(uint16_t);
+  const size_t row_bytes = static_cast<size_t>(SCREEN_W) * sizeof(uint16_t);
+  const size_t bytes = static_cast<size_t>(SCREEN_H) * row_bytes;
   const uint32_t cond_hash = fnv1a_sky_str(cond);
   const uint8_t quant_moon = (show_celestial && is_night)
       ? static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::lround(moon_cycle * 64.0)), 0, 64)) : 0U;
@@ -2691,6 +2891,9 @@ bool blit_or_bake_sky_with_clouds(Rgb565Surface &it, int cx, int cy, std::string
   }
 
   SkyBaseCacheSlot *comp_slot = nullptr;
+  size_t writeback_bytes = bytes;
+  const int new_overlay_y1 = std::clamp<int>(cloud_plan.max_y1, -1, SCREEN_H - 1);
+
   if constexpr (SkyBaseCachePool::kSlotCap >= 2) {
     SkyBaseCacheSlot *base_slot = ensure_static_sky_base_slot_(
         it, fb, cx, cy, cond, is_night, moon_cycle, cel_cx, cel_cy, show_celestial,
@@ -2711,27 +2914,62 @@ bool blit_or_bake_sky_with_clouds(Rgb565Surface &it, int cx, int cy, std::string
       base_slot->last_use = ++pool.use_seq;
     }
 
-    std::memcpy(comp_slot->buf.px, base_slot->buf.px, bytes);
+    const bool same_base =
+        comp_slot->valid && comp_slot->includes_clouds &&
+        comp_slot->cond_hash == cond_hash && comp_slot->is_night == is_night &&
+        comp_slot->show_celestial == show_celestial &&
+        comp_slot->cel_cx == key_cel_x && comp_slot->cel_cy == key_cel_y &&
+        comp_slot->quantized_moon_phase == quant_moon && comp_slot->dim_mode == cur_dim_mode &&
+        comp_slot->dirty_overlay_y1 >= 0 && new_overlay_y1 >= 0;
+    const int restore_y1 = same_base
+        ? std::clamp<int>(std::max<int>(comp_slot->dirty_overlay_y1, new_overlay_y1), 0, SCREEN_H - 1)
+        : (SCREEN_H - 1);
+    const size_t copy_bytes = static_cast<size_t>(restore_y1 + 1) * row_bytes;
+    writeback_bytes = copy_bytes;
+
+    std::memcpy(comp_slot->buf.px, base_slot->buf.px, copy_bytes);
     const int saved_y0 = clip_y0(), saved_y1 = clip_y1();
-    reset_clip_y_band();
+    set_clip_y_band(0, restore_y1);
     active_frame_buf16() = comp_slot->buf.px;
-    render_volumetric_clouds_plan(it, comp_slot->buf.px, f, is_night, 0.0f, cloud_plan);
+    if (has_crepuscular_rays) {
+      render_sun_crepuscular_rays(it, comp_slot->buf.px, cel_cx, cel_cy, ray_phase_s, !f.is_windy);
+    }
+    if (cloud_plan.has_any()) {
+      render_volumetric_clouds_plan(it, comp_slot->buf.px, f, is_night, 0.0f, cloud_plan);
+    }
     active_frame_buf16() = fb;
     set_clip_y_band(saved_y0, saved_y1);
   } else {
     comp_slot = &pool.slots[0];
     if (!ensure_sky_cache_slot_buf_(pool, comp_slot, bytes, nullptr)) return false;
+    const bool same_base =
+        comp_slot->valid && comp_slot->includes_clouds &&
+        comp_slot->cond_hash == cond_hash && comp_slot->is_night == is_night &&
+        comp_slot->show_celestial == show_celestial &&
+        comp_slot->cel_cx == key_cel_x && comp_slot->cel_cy == key_cel_y &&
+        comp_slot->quantized_moon_phase == quant_moon && comp_slot->dim_mode == cur_dim_mode &&
+        comp_slot->dirty_overlay_y1 >= 0 && new_overlay_y1 >= 0;
+    const int restore_y1 = same_base
+        ? std::clamp<int>(std::max<int>(comp_slot->dirty_overlay_y1, new_overlay_y1), 0, SCREEN_H - 1)
+        : (SCREEN_H - 1);
+    writeback_bytes = static_cast<size_t>(restore_y1 + 1) * row_bytes;
+
     const int saved_y0 = clip_y0(), saved_y1 = clip_y1();
-    reset_clip_y_band();
+    set_clip_y_band(0, restore_y1);
     active_frame_buf16() = comp_slot->buf.px;
     bake_static_sky_base(it, cx, cy, cond, is_night, moon_cycle, cel_cx, cel_cy, show_celestial);
-    render_volumetric_clouds_plan(it, comp_slot->buf.px, f, is_night, 0.0f, cloud_plan);
+    if (has_crepuscular_rays) {
+      render_sun_crepuscular_rays(it, comp_slot->buf.px, cel_cx, cel_cy, ray_phase_s, !f.is_windy);
+    }
+    if (cloud_plan.has_any()) {
+      render_volumetric_clouds_plan(it, comp_slot->buf.px, f, is_night, 0.0f, cloud_plan);
+    }
     active_frame_buf16() = fb;
     set_clip_y_band(saved_y0, saved_y1);
   }
 
 #if !LATTER_ROUND_DISPLAY
-  ui_psram_cache_writeback(comp_slot->buf.px, bytes);
+  ui_psram_cache_writeback(comp_slot->buf.px, writeback_bytes);
 #endif
   comp_slot->valid = true;
   comp_slot->includes_clouds = true;
@@ -2741,6 +2979,7 @@ bool blit_or_bake_sky_with_clouds(Rgb565Surface &it, int cx, int cy, std::string
   comp_slot->show_celestial = show_celestial;
   comp_slot->cel_cx = key_cel_x;
   comp_slot->cel_cy = key_cel_y;
+  comp_slot->dirty_overlay_y1 = static_cast<int16_t>(new_overlay_y1);
   comp_slot->quantized_moon_phase = quant_moon;
   comp_slot->dim_mode = cur_dim_mode;
   comp_slot->last_use = ++pool.use_seq;
@@ -2908,9 +3147,12 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
   }
 
   static float par_x = 0.0f, par_y = 0.0f;
+  static float cloud_par_x = 0.0f, cloud_par_y = 0.0f;
   if (!std::isnan(accel_x) && !std::isnan(accel_y)) {
     par_x += (std::clamp(accel_x * 20.0f, -18.0f, 18.0f) - par_x) * 0.22f;
     par_y += (std::clamp(accel_y * 20.0f, -18.0f, 18.0f) - par_y) * 0.22f;
+    if (std::fabs(par_x - cloud_par_x) >= 0.40f) cloud_par_x = par_x;
+    if (std::fabs(par_y - cloud_par_y) >= 0.40f) cloud_par_y = par_y;
   }
 
   const WeatherCondFlags f = classify_weather_condition(cond, is_night);
@@ -2939,24 +3181,43 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
       step_storm_lightning_envelope(now_ms, precip_alpha, eng_ptr->lightning,
                                     storm_env, storm_sheet_q8, storm_cloud_glow);
 
-  CloudFramePlan cloud_plan{};
-  compute_active_cloud_layout(f, is_night, s_sky_phase_s, par_x, par_y, cloud_plan);
   const bool has_crepuscular_rays =
       (!is_night && show_celestial && cel_cx > 0 && cel_cy > 0 &&
        (f.is_clear_day || f.is_partly || f.is_windy) && !f.is_fog_mist);
   const bool sky_has_celestial_or_stars =
       f.is_starry_night ||
       (show_celestial && cel_cx > 0 && cel_cy > 0 && weather_condition_shows_celestial(cond, is_night));
-  const bool can_composite_clouds =
-      cloud_plan.has_any() && !has_crepuscular_rays && !f.is_fog_mist &&
-      !storm_flash_active && storm_sheet_q8 == 0 && storm_cloud_glow <= 0.001f &&
+  const bool composite_mode_ok =
+      !f.is_fog_mist && !storm_flash_active && storm_sheet_q8 == 0 && storm_cloud_glow <= 0.001f &&
       ((SkyBaseCachePool::kSlotCap >= 2) || !sky_has_celestial_or_stars);
+  // Synchronize slow volumetric clouds & sun rays onto an 8 Hz (125 ms, <0.5 source-texel)
+  // composite phase grid so multi-layer cloud edges step together without per-frame cache thrash.
+  const double bg_phase_s =
+      (composite_mode_ok && precip_alpha > 0.0f) ? (std::floor(s_sky_phase_s * 8.0) * 0.125) : s_sky_phase_s;
+  const float bg_trig_phase_s = static_cast<float>(std::fmod(bg_phase_s, 62831.85307179586));
+
+  CloudFramePlan cloud_plan{};
+  compute_active_cloud_layout(f, is_night, bg_phase_s, cloud_par_x, cloud_par_y, cloud_plan);
+  if (has_crepuscular_rays) {
+    uint32_t h_ray = (cloud_plan.pose_hash == 0U) ? 2166136261U : cloud_plan.pose_hash;
+    fnv1a_mix_u32(h_ray, static_cast<uint32_t>(std::llround(bg_phase_s * 8.0)) ^ 0x52415953U);
+    cloud_plan.pose_hash = (h_ray == 0U) ? 1U : h_ray;
+    const float max_ray_len = std::min(static_cast<float>(std::max(layout().celestial_r, 18)) * 3.3f,
+                                       static_cast<float>(SCREEN_MIN_DIM) * 0.28f);
+    const int ray_y1 = !f.is_windy
+        ? std::min(SCREEN_H - 1, (SCREEN_H * 45) / 100)
+        : std::min(SCREEN_H - 1, cel_cy + static_cast<int>(std::ceil(max_ray_len)) + 2);
+    cloud_plan.max_y1 = std::max<int16_t>(cloud_plan.max_y1, static_cast<int16_t>(ray_y1));
+  }
+  const bool can_composite_clouds =
+      composite_mode_ok && (cloud_plan.has_any() || has_crepuscular_rays);
 
   uint16_t *fb = active_frame_buf16();
   const uint32_t cond_hash = fnv1a_sky_str(cond);
   if (can_composite_clouds &&
       blit_or_bake_sky_with_clouds(it, cx, cy, cond, f, is_night, moon_cycle,
-                                   cel_cx, cel_cy, show_celestial, cloud_plan)) {
+                                   cel_cx, cel_cy, show_celestial,
+                                   has_crepuscular_rays, bg_trig_phase_s, cloud_plan)) {
     lap.mark(ProfSect::BG_SKY);
     lap.mark(ProfSect::BG_CLOUDS);
   } else {
@@ -3079,6 +3340,9 @@ void draw_soft_snowflake_q8(Rgb565Surface &it, uint16_t *fb,
   const UiColor m_core = map_panel_color(c_core);
   const UiColor m_arm = map_panel_color(c_arm);
   const UiColor m_shd = map_panel_color(kChromeShadow);
+  const int core_r5 = m_core.r >> 3, core_g6 = m_core.g >> 2, core_b5 = m_core.b >> 3;
+  const int arm_r5 = m_arm.r >> 3, arm_g6 = m_arm.g >> 2, arm_b5 = m_arm.b >> 3;
+  const int shd_r5 = m_shd.r >> 3, shd_g6 = m_shd.g >> 2, shd_b5 = m_shd.b >> 3;
   const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
 
   for (int py = y_lo; py <= y_hi; py++) {
@@ -3123,7 +3387,7 @@ void draw_soft_snowflake_q8(Rgb565Surface &it, uint16_t *fb,
         const int rim_q8 = static_cast<int>((0.42f - cov) * 58.0f);
         if (rim_q8 > 1) {
           if (dst_row != nullptr) {
-            blend_fb_px_mapped_q8(dst_row[px], m_shd.r >> 3, m_shd.g >> 2, m_shd.b >> 3, rim_q8, endian_mode);
+            blend_fb_px_mapped_q8(dst_row[px], shd_r5, shd_g6, shd_b5, rim_q8, endian_mode);
           } else {
             blend_sky_pixel_q8(it, nullptr, px, py, kChromeShadow, rim_q8);
           }
@@ -3132,8 +3396,11 @@ void draw_soft_snowflake_q8(Rgb565Surface &it, uint16_t *fb,
       const int a_q8 = std::min(256, static_cast<int>(static_cast<float>(peak_q8) * cov));
       if (a_q8 <= 1) continue;
       if (dst_row != nullptr) {
-        const UiColor &mc = (cov >= 0.52f) ? m_core : m_arm;
-        blend_fb_px_mapped_q8(dst_row[px], mc.r >> 3, mc.g >> 2, mc.b >> 3, a_q8, endian_mode);
+        if (cov >= 0.52f) {
+          blend_fb_px_mapped_q8(dst_row[px], core_r5, core_g6, core_b5, a_q8, endian_mode);
+        } else {
+          blend_fb_px_mapped_q8(dst_row[px], arm_r5, arm_g6, arm_b5, a_q8, endian_mode);
+        }
       } else {
         blend_sky_pixel_q8(it, nullptr, px, py, (cov >= 0.52f) ? c_core : c_arm, a_q8);
       }
@@ -3280,6 +3547,7 @@ void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainT
   const UiColor far_col   = is_night ? UiColor(126, 166, 214) : UiColor(156, 196, 238);
   const UiColor near_tail = is_night ? UiColor(112, 158, 212) : UiColor(142, 188, 236);
   const UiColor near_head = is_night ? UiColor(204, 234, 255) : UiColor(228, 246, 255);
+  static constexpr int kHeroWidthQ8 = (SCREEN_MIN_DIM >= 600) ? 344 : 272;
   for (int i = 0; i < ts.far_cnt; i++) {
     RainStreak &st = eng.far_veil[i];
     st.y += st.vy * dt_s;
@@ -3288,11 +3556,11 @@ void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainT
       st.pass_seq++;
       spawn_rain_streak(eng.far_veil, ts.far_cnt, i, false, tier, rain_slant, false);
     }
-    const int hx = static_cast<int>(st.x + par_x * 0.25f), hy = static_cast<int>(st.y + par_y * 0.25f);
-    draw_tapered_streak_q8(it, fb, hx + static_cast<int>(st.len * rain_slant), hy - static_cast<int>(st.len),
-                           hx, hy, far_col, far_col,
-                           static_cast<int>(static_cast<float>(st.alpha_peak) * 0.34f * precip_alpha),
-                           static_cast<int>(static_cast<float>(st.alpha_peak) * precip_alpha));
+    const float hx = st.x + par_x * 0.25f, hy = st.y + par_y * 0.25f;
+    draw_tapered_streak_aa_q8(it, fb, hx + st.len * rain_slant, hy - st.len,
+                              hx, hy, far_col, far_col,
+                              static_cast<int>(static_cast<float>(st.alpha_peak) * 0.34f * precip_alpha),
+                              static_cast<int>(static_cast<float>(st.alpha_peak) * precip_alpha), 256);
   }
   for (int i = 0; i < ts.near_cnt; i++) {
     RainStreak &st = eng.near_hero[i];
@@ -3302,11 +3570,11 @@ void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainT
       st.pass_seq++;
       spawn_rain_streak(eng.near_hero, ts.near_cnt, i, true, tier, rain_slant, false);
     }
-    const int hx = static_cast<int>(st.x + par_x * 0.72f), hy = static_cast<int>(st.y + par_y * 0.72f);
-    draw_tapered_streak_q8(it, fb, hx + static_cast<int>(st.len * rain_slant), hy - static_cast<int>(st.len),
-                           hx, hy, near_tail, near_head,
-                           static_cast<int>(ts.hero_tail * precip_alpha),
-                           static_cast<int>(static_cast<float>(st.alpha_peak) * precip_alpha));
+    const float hx = st.x + par_x * 0.72f, hy = st.y + par_y * 0.72f;
+    draw_tapered_streak_aa_q8(it, fb, hx + st.len * rain_slant, hy - st.len,
+                              hx, hy, near_tail, near_head,
+                              static_cast<int>(ts.hero_tail * precip_alpha),
+                              static_cast<int>(static_cast<float>(st.alpha_peak) * precip_alpha), kHeroWidthQ8);
   }
   // Subtle damp horizon mist sheen at bottom 22% of frame (hoisted pre-multiplied row blend)
   if (fb != nullptr && precip_alpha > 0.05f) {
@@ -3471,24 +3739,20 @@ LATTER_WX_NOINLINE void render_wind_gusts_and_leaves(Rgb565Surface &it, uint16_t
     const float amp = (13.0f + static_cast<float>(r) * 3.0f) * dp_s;
 
     static constexpr int kSegs = 16;
-    int prev_x = 0, prev_y = 0, prev_a = 0;
+    float prev_xf = 0.0f, prev_yf = 0.0f;
+    int prev_a = 0;
     for (int s = 0; s <= kSegs; ++s) {
       const float f = static_cast<float>(s) * (1.0f / static_cast<float>(kSegs));
       const float xf = head_x - ribbon_len * (1.0f - f);
       const float yf = base_y + fast_sin(xf * 0.011f + static_cast<float>(r) * 2.1f - eng.phase_s * 1.4f) * amp;
-      const int sx = static_cast<int>(xf);
-      const int sy = static_cast<int>(yf);
       const float taper = fast_sin(f * PI_F);
       const int seg_a = static_cast<int>(base_a * fade * taper);
       if (s > 0 && (prev_a > 2 || seg_a > 2)) {
-        draw_tapered_streak_q8(it, fb, prev_x, prev_y, sx, sy, gust_c, gust_c, prev_a, seg_a);
-        if (SCREEN_MIN_DIM >= 600 && taper > 0.45f) {
-          draw_tapered_streak_q8(it, fb, prev_x, prev_y + 1, sx, sy + 1, gust_c, gust_c,
-                                 (prev_a * 2) / 3, (seg_a * 2) / 3);
-        }
+        const int rib_w_q8 = (SCREEN_MIN_DIM >= 600 && taper > 0.45f) ? 384 : 272;
+        draw_tapered_streak_aa_q8(it, fb, prev_xf, prev_yf, xf, yf, gust_c, gust_c, prev_a, seg_a, rib_w_q8);
       }
-      prev_x = sx;
-      prev_y = sy;
+      prev_xf = xf;
+      prev_yf = yf;
       prev_a = seg_a;
     }
   }
@@ -3598,52 +3862,70 @@ LATTER_WX_NOINLINE void render_hail_sleet_fx(Rgb565Surface &it, uint16_t *fb, bo
   // 1. Steeply slanted translucent sleet mix streaks (calibrated for 60-78% frame-to-frame overlap)
   const UiColor sleet_c = is_night ? UiColor(182, 210, 242) : UiColor(216, 234, 252);
   const int sleet_a = static_cast<int>((is_night ? 92.0f : 112.0f) * precip_alpha);
-  const int sleet_len = std::max(16, static_cast<int>(28.0f * dp_s));
+  const float sleet_len_f = std::max(16.0f, 28.0f * dp_s);
   for (int i = 0; i < 34; ++i) {
     const int seed = i * 59 + 17;
     const float vy = (270.0f + hash2d_01(seed, 11) * 80.0f) * dp_s;
     const float vx = vy * kSlant;
     const float x = std::fmod(hash2d_01(seed, 23) * w_span + phase_s * vx + par_x * 0.35f, w_span) - 16.0f * dp_s;
     const float y = std::fmod(hash2d_01(seed, 37) * h_span + phase_s * vy + par_y * 0.35f, h_span) - 16.0f * dp_s;
-    const int hx = static_cast<int>(x);
-    const int hy = static_cast<int>(y);
-    draw_tapered_streak_q8(it, fb, hx - static_cast<int>(static_cast<float>(sleet_len) * kSlant),
-                           hy - sleet_len, hx, hy, sleet_c, sleet_c, sleet_a / 4, sleet_a);
+    draw_tapered_streak_aa_q8(it, fb, x - sleet_len_f * kSlant, y - sleet_len_f,
+                              x, y, sleet_c, sleet_c, sleet_a / 4, sleet_a, 256);
   }
 
-  // 2. Crisp specular white-ice hail pellets with subtle trailing motion wake
+  // 2. Crisp specular white-ice hail pellets with sub-pixel AA rims & trailing motion wake
   const UiColor ice_body(216, 236, 255);
   const UiColor ice_glint(255, 255, 255);
+  const UiColor m_body = map_panel_color(ice_body);
+  const UiColor m_glint = map_panel_color(ice_glint);
+  const int body_r5 = m_body.r >> 3, body_g6 = m_body.g >> 2, body_b5 = m_body.b >> 3;
+  const int glint_r5 = m_glint.r >> 3, glint_g6 = m_glint.g >> 2, glint_b5 = m_glint.b >> 3;
+  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
   const int body_a = static_cast<int>(224.0f * precip_alpha);
   const int glint_a = static_cast<int>(252.0f * precip_alpha);
-  const int wake_len = std::max(6, static_cast<int>(10.0f * dp_s));
+  const float wake_len_f = std::max(6.0f, 10.0f * dp_s);
+  const int y_clip_lo = clip_y0(), y_clip_hi = clip_y1();
   for (int i = 0; i < 32; ++i) {
     const int seed = i * 101 + 29;
     const float vy = (300.0f + hash2d_01(seed, 13) * 95.0f) * dp_s;
     const float vx = vy * kSlant;
     const float x = std::fmod(hash2d_01(seed, 29) * w_span + phase_s * vx + par_x * 0.65f, w_span) - 16.0f * dp_s;
     const float y = std::fmod(hash2d_01(seed, 43) * h_span + phase_s * vy + par_y * 0.65f, h_span) - 16.0f * dp_s;
-    const int px_c = static_cast<int>(x);
-    const int py_c = static_cast<int>(y);
-    const int r = std::max(2, static_cast<int>((2.0f + 1.6f * hash2d_01(seed, 59)) * dp_s));
-    if (py_c + r < clip_y0() || py_c - r - wake_len > clip_y1() || px_c + r < 0 || px_c - r >= SCREEN_W) continue;
-    draw_tapered_streak_q8(it, fb, px_c - static_cast<int>(static_cast<float>(wake_len) * kSlant),
-                           py_c - wake_len, px_c, py_c, ice_body, ice_body, 0, body_a / 3);
+    const float r_f = std::max(1.85f, (2.0f + 1.6f * hash2d_01(seed, 59)) * dp_s);
+    const float r_bound = r_f + 1.0f;
+    if (y + r_bound < static_cast<float>(y_clip_lo) || y - r_bound - wake_len_f > static_cast<float>(y_clip_hi) ||
+        x + r_bound < 0.0f || x - r_bound >= static_cast<float>(SCREEN_W)) {
+      continue;
+    }
+    draw_tapered_streak_aa_q8(it, fb, x - wake_len_f * kSlant, y - wake_len_f,
+                              x, y, ice_body, ice_body, 0, body_a / 3, 256);
 
-    for (int dy = -r; dy <= r; ++dy) {
-      const int py = py_c + dy;
-      if (py < clip_y0() || py > clip_y1()) continue;
-      for (int dx = -r; dx <= r; ++dx) {
-        const int px = px_c + dx;
+    const int py0 = std::max(y_clip_lo, static_cast<int>(std::floor(y - r_bound)));
+    const int py1 = std::min(y_clip_hi, static_cast<int>(std::ceil(y + r_bound)));
+    const int px0 = std::max(0, static_cast<int>(std::floor(x - r_bound)));
+    const int px1 = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(x + r_bound)));
+    const float glint_r2 = std::max(1.0f, r_f * r_f * 0.34f);
+    for (int py = py0; py <= py1; ++py) {
+      const float dy = static_cast<float>(py) - y;
+      const float ey = dy * (4.0f * 0.23570226f);
+      const float ey2 = ey * ey;
+      uint16_t *dst_row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
+      for (int px = px0; px <= px1; ++px) {
         if (!is_inside_bezel(px, py, kSkyInset)) continue;
-        // Slightly elongated ice pellet aligned with fall slant
-        const int ex = dx * 5 - dy;
-        const int ey = dy * 4;
-        const int d2 = ex * ex + ey * ey;
-        const int r2 = r * r * 18;
-        if (d2 > r2) continue;
-        const bool is_glint = (dx <= 0 && dy <= 0 && (dx * dx + dy * dy) <= std::max(1, (r * r) / 3));
-        blend_sky_pixel_q8(it, fb, px, py, is_glint ? ice_glint : ice_body, is_glint ? glint_a : body_a);
+        const float dx = static_cast<float>(px) - x;
+        const float ex = (dx * 5.0f - dy) * 0.23570226f;
+        const float dist = fast_sqrtf_lunar(ex * ex + ey2);
+        const float cov = std::clamp(r_f + 0.5f - dist, 0.0f, 1.0f);
+        if (cov <= 0.02f) continue;
+        const bool is_glint = (dx <= 0.25f && dy <= 0.25f && (dx * dx + dy * dy) <= glint_r2);
+        const int a_q8 = std::min(256, static_cast<int>(static_cast<float>(is_glint ? glint_a : body_a) * cov));
+        if (a_q8 <= 1) continue;
+        if (dst_row != nullptr) {
+          if (is_glint) blend_fb_px_mapped_q8(dst_row[px], glint_r5, glint_g6, glint_b5, a_q8, endian_mode);
+          else blend_fb_px_mapped_q8(dst_row[px], body_r5, body_g6, body_b5, a_q8, endian_mode);
+        } else {
+          blend_sky_pixel_q8(it, nullptr, px, py, is_glint ? ice_glint : ice_body, a_q8);
+        }
       }
     }
   }

@@ -95,6 +95,11 @@ struct DisplayUpdateScheduler {
     return weather_step_due_ms_ref();
   }
 
+  static inline bool &weather_step_is_band_ref() noexcept {
+    static bool is_band = false;
+    return is_band;
+  }
+
   static inline bool weather_step_pending(uint32_t now_ms) {
     return is_weather_step_pending(now_ms);
   }
@@ -149,9 +154,11 @@ struct DisplayUpdateScheduler {
       }
     }
     weather_due_ms_ref() = (now_m + delay_ms == 0U) ? 1U : (now_m + delay_ms);
+    weather_step_is_band_ref() = is_band;
     latter_core::schedule_core_timeout(
         kTimeoutWeatherStepId, delay_ms, [disp, is_band, y0, y1]() {
           weather_due_ms_ref() = 0U;
+          weather_step_is_band_ref() = false;
           pending_weather_arm_().pending = false;
           if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
           if (disp_render_in_flight(esphome::millis())) return;
@@ -164,6 +171,13 @@ struct DisplayUpdateScheduler {
   template <typename DispT>
   static void run_disp_update_(DispT *disp) {
     pending_weather_arm_().pending = false;
+    const bool full_frame_due = dirty_band().force_full || !dirty_band().has_pending_band;
+    if (full_frame_due) {
+      latter_core::cancel_core_timeout(kTimeoutAsyncDrawId);
+      latter_core::cancel_core_timeout(kTimeoutWeatherStepId);
+      weather_due_ms_ref() = 0U;
+      weather_step_is_band_ref() = false;
+    }
     disp->update();
     latter_core::hal_touch_pump();
     latter_core::cancel_core_timeout(kTimeoutFbClearId);
@@ -192,8 +206,16 @@ struct DisplayUpdateScheduler {
   template <typename DispT>
   static void request_coalesced_ptr(DispT *disp, uint32_t coalesce_ms = 28U) {
     if (disp != nullptr && !latter_core::screen_is_off_standby() && !latter_core::disp_poller_held()) {
+      const uint32_t now_m = ::esphome::millis();
+      const uint32_t w_due = weather_due_ms_ref();
+      if (w_due != 0U && !weather_step_is_band_ref()) {
+        const int32_t rem_ms = static_cast<int32_t>(w_due - now_m);
+        if (rem_ms >= -2 && rem_ms <= static_cast<int32_t>(coalesce_ms + 20U)) {
+          return;
+        }
+      }
       const uint32_t delay_ms = std::max<uint32_t>(
-          coalesce_ms, disp_render_in_flight(::esphome::millis()) ? 4U : 0U);
+          coalesce_ms, disp_render_in_flight(now_m) ? 4U : 0U);
       latter_core::schedule_core_timeout(
           kTimeoutAsyncDrawId, delay_ms, [disp]() {
             if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;

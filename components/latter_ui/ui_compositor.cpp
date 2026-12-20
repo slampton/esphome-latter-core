@@ -2448,21 +2448,37 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
     if (plan.takeover_sig == (1U << 11) &&
         is_qa_hib_snapback_active(ctx.state(), ctx.now_ms)) {
       out.anim_full = true;
-    } else if (plan.takeover_sig == (1U << 3) &&
-        plan.takeover_st.screensaver_style_opt == "Clock Face" &&
-        screensaver_clock_needs_anim_tick(ctx.prefs(), ctx.state(), ctx.now_ms)) {
+    } else if (plan.takeover_sig == (1U << 3)) {
       const auto &rs_ss = ctx.state();
-      const uint8_t ss_face = effective_screensaver_clock_face(ctx.prefs(), rs_ss, ctx.now_ms);
-      if (ss_face == static_cast<uint8_t>(ClockFaceStyle::SplitFlap) ||
-          ss_face == static_cast<uint8_t>(ClockFaceStyle::NixieTube)) {
-        out.anim_full = true;
-      } else {
+      const auto &prefs_ss = ctx.prefs();
+      const std::string_view ss_style = plan.takeover_st.screensaver_style_opt;
+      const bool cam_ss_ready =
+          (ss_style == "Camera View") &&
+          is_screensaver_camera_active(rs_ss, prefs_ss, area_ctx_state(), ctx.now_ms);
+      const bool is_clock_ss =
+          (ss_style == "Clock Face") || (ss_style == "Camera View" && !cam_ss_ready);
+      const bool needs_ss_anim =
+          !ss_style.empty() &&
+          (ss_style != "Photo Frame") &&
+          !cam_ss_ready &&
+          (!is_clock_ss || screensaver_clock_needs_anim_tick(prefs_ss, rs_ss, ctx.now_ms));
+      if (needs_ss_anim) {
+        if (is_clock_ss) {
+          const uint8_t ss_face = effective_screensaver_clock_face(prefs_ss, rs_ss, ctx.now_ms);
+          if (ss_face == static_cast<uint8_t>(ClockFaceStyle::SplitFlap) ||
+              ss_face == static_cast<uint8_t>(ClockFaceStyle::NixieTube)) {
+            out.anim_full = true;
+            return out;
+          }
+        }
         const bool usb_or_stat = (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY ||
                                  rs_ss.hw_usb_connected || rs_ss.showcase.is_active(ctx.now_ms);
         const bool spk_busy = rs_ss.audio.speaker_busy();
         const uint32_t ss_gap = FrameCadenceController::screensaver_frame_gap_for(
             LATTER_CHIP_P4 != 0, usb_or_stat, spk_busy, plan.alert_ringing);
-        if (ss_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
+        if (is_clock_ss &&
+            effective_screensaver_clock_face(prefs_ss, rs_ss, ctx.now_ms) ==
+                static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
           const auto &ws_ss = weather_state();
           const bool ss_fast = evaluate_sky_has_fast_motion(
               ctx.weather_sim_opt, ws_ss.condition, ws_ss.sun_state, ctx.now_ms);

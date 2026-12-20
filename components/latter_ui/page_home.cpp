@@ -1243,13 +1243,35 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
   };
 
+  struct HomeHeroTextMemo {
+    const void *date_font = nullptr;
+    char date_str[32]{};
+    int date_tw = 0;
+
+    const void *time_font = nullptr;
+    char time_str[16]{};
+    int time_tw = 0;
+
+    const void *wx_font = nullptr;
+    int wx_max_w = 0;
+    char wx_raw[64]{};
+    char wx_fit[64]{};
+    int wx_tw = 0;
+  };
+  static HomeHeroTextMemo s_hero_memo{};
+
   ProfLap home_lap;
   if (prefs.home_show_date && ctx.now.is_valid()) {
     char date_bar[32];
     ctx.now.strftime(date_bar, sizeof(date_bar), "%a, %b %d");
     ui::shadow_print(it, cx, z_date_y, ctx.font_date, ctx.col_white, UiTextAlign::CENTER, date_bar);
     if (prefs.home_date_tap_action != 2U) {
-      const int date_tw = measure_hero_w(ctx.font_date, date_bar, (kAutoFonts.date * 56) / 10);
+      if (s_hero_memo.date_font != ctx.font_date.handle || std::strcmp(s_hero_memo.date_str, date_bar) != 0) {
+        s_hero_memo.date_font = ctx.font_date.handle;
+        copy_bounded_cstr(s_hero_memo.date_str, date_bar);
+        s_hero_memo.date_tw = measure_hero_w(ctx.font_date, date_bar, (kAutoFonts.date * 56) / 10);
+      }
+      const int date_tw = s_hero_memo.date_tw;
       const int date_hit_w = std::min(std::max(dp_px(88), date_tw + dp_px(24)), safe_span(z_date_y, 16));
       const int max_date_h = std::max(24, (clk_hit_top - hero_hit_buf - z_date_y) * 2);
       const int date_hit_h = std::min(std::max(dp_px(38), kAutoFonts.date + dp_px(12)), max_date_h);
@@ -1263,7 +1285,12 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (ctx.now.is_valid()) format_time_hhmm(ctx.now.hour, ctx.now.minute, is_24h_format, time_str, sizeof(time_str));
     ui::shadow_print(it, cx, z_clock_y, ctx.font_time, ctx.col_white, UiTextAlign::CENTER, time_str);
     if (prefs.home_clock_tap_action != 2U) {
-      const int time_tw = measure_hero_w(ctx.font_time, time_str, (kAutoFonts.time * 220) / 100);
+      if (s_hero_memo.time_font != ctx.font_time.handle || std::strcmp(s_hero_memo.time_str, time_str) != 0) {
+        s_hero_memo.time_font = ctx.font_time.handle;
+        copy_bounded_cstr(s_hero_memo.time_str, time_str);
+        s_hero_memo.time_tw = measure_hero_w(ctx.font_time, time_str, (kAutoFonts.time * 220) / 100);
+      }
+      const int time_tw = s_hero_memo.time_tw;
       const int clk_hit_w = std::min(std::max(dp_px(120), time_tw + dp_px(28)), safe_span(z_clock_y, 16));
       add_hero_text_hit(z_clock_y, clk_hit_w, clk_hit_h, WidgetId::HOME_TIME_READOUT);
     }
@@ -1275,17 +1302,26 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     if (!std::isnan(ws.temperature)) std::snprintf(w_line, sizeof(w_line), "%.0f° • %s", ws.temperature, cond_title.c_str());
     else std::snprintf(w_line, sizeof(w_line), "%s", cond_title.c_str());
     const int max_w_span = std::min(std::max(dp_px(340), ly_hero.max_content_w(420)), safe_span(z_weath_y));
-    const std::string fit_w = fit_text_to_width_font(std::string(w_line), max_w_span, wx_font);
+    if (s_hero_memo.wx_font != wx_font.handle || s_hero_memo.wx_max_w != max_w_span ||
+        std::strcmp(s_hero_memo.wx_raw, w_line) != 0) {
+      s_hero_memo.wx_font = wx_font.handle;
+      s_hero_memo.wx_max_w = max_w_span;
+      copy_bounded_cstr(s_hero_memo.wx_raw, w_line);
+      const std::string fit_tmp = fit_text_to_width_font(std::string(w_line), max_w_span, wx_font);
+      copy_bounded_cstr(s_hero_memo.wx_fit, fit_tmp);
+      s_hero_memo.wx_tw = measure_hero_w(wx_font, s_hero_memo.wx_fit, (kAutoFonts.home_weather * 65) / 10);
+    }
+    const char *const fit_w_cstr = s_hero_memo.wx_fit;
     if (is_night) {
       ui::glow_print(it, cx, z_weath_y, wx_font, fg_home_cond,
-                     kChromeNightGlow, 48, UiTextAlign::CENTER, fit_w.c_str(),
+                     kChromeNightGlow, 48, UiTextAlign::CENTER, fit_w_cstr,
                      /*backdrop_shadow=*/backdrop_active());
     } else {
-      ui::shadow_print(it, cx, z_weath_y, wx_font, fg_home_cond, UiTextAlign::CENTER, fit_w.c_str(),
+      ui::shadow_print(it, cx, z_weath_y, wx_font, fg_home_cond, UiTextAlign::CENTER, fit_w_cstr,
                        /*double_shadow=*/backdrop_active());
     }
     if (prefs.home_weather_tap_action != 2U) {
-      const int weath_tw = measure_hero_w(wx_font, fit_w.c_str(), (kAutoFonts.home_weather * 65) / 10);
+      const int weath_tw = s_hero_memo.wx_tw;
       const int weath_hit_w = std::min(std::max(dp_px(110), weath_tw + dp_px(28)), max_w_span);
       const int dock_top_lim = ly_hero.dock_y - ly_hero.dock_r - dp_px(4);
       const int max_weath_half = std::max(12, std::min(z_weath_y - clk_hit_bot - hero_hit_buf, dock_top_lim - z_weath_y));
