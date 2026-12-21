@@ -1497,7 +1497,7 @@ inline float eval_cumulus_env(float px, float py, int arch) noexcept {
       const float top = gauss2(px, py, -0.08f, -0.32f + kCrownLift, 2.25f, 1.62f, 0.84f * kCrownGain) +
                         gauss2(px, py,  0.28f, -0.15f + kCrownLift * 0.7f, 2.40f, 1.85f, 0.72f * kCrownGain) +
                         gauss2(px, py, -0.44f, -0.04f, 2.50f, 1.95f, 0.68f);
-      const float core = gauss2(px, py, -0.02f, 0.02f, 1.55f, 2.85f, 0.76f);
+      const float core = gauss2(px, py, -0.01f, 0.05f, 1.42f, 2.25f, 0.86f);
       const float b0 = gauss2(px, py, -0.42f, 0.22f, 3.00f, 2.15f, 0.80f);
       const float b1 = gauss2(px, py,  0.00f, 0.29f, 2.80f, 2.00f, 0.86f);
       const float b2 = gauss2(px, py,  0.42f, 0.21f, 2.95f, 2.15f, 0.78f);
@@ -1510,7 +1510,7 @@ inline float eval_cumulus_env(float px, float py, int arch) noexcept {
       const float top = gauss2(px, py,  0.14f, -0.31f + kCrownLift, 2.20f, 1.64f, 0.84f * kCrownGain) +
                         gauss2(px, py, -0.24f, -0.16f + kCrownLift * 0.5f, 2.30f, 1.84f, 0.74f) +
                         gauss2(px, py,  0.48f,  0.00f, 2.60f, 2.05f, 0.64f);
-      const float core = gauss2(px, py, 0.02f, 0.03f, 1.55f, 2.85f, 0.76f);
+      const float core = gauss2(px, py, 0.02f, 0.05f, 1.42f, 2.25f, 0.86f);
       const float b0 = gauss2(px, py, -0.46f, 0.18f, 3.10f, 2.25f, 0.76f);
       const float b1 = gauss2(px, py, -0.08f, 0.28f, 2.75f, 2.00f, 0.86f);
       const float b2 = gauss2(px, py,  0.34f, 0.24f, 2.90f, 2.05f, 0.82f);
@@ -1522,7 +1522,7 @@ inline float eval_cumulus_env(float px, float py, int arch) noexcept {
       // Playful 4-Puff Twin-Tuft Cluster: twin upper domes + 4 scalloped lower billows
       const float top = gauss2(px, py, -0.28f, -0.24f + kCrownLift * 0.8f, 2.35f, 1.70f, 0.82f * kCrownGain) +
                         gauss2(px, py,  0.25f, -0.14f + kCrownLift * 0.6f, 2.30f, 1.82f, 0.78f);
-      const float core = gauss2(px, py, -0.01f, 0.02f, 1.50f, 2.95f, 0.76f);
+      const float core = gauss2(px, py, -0.01f, 0.04f, 1.38f, 2.20f, 0.88f);
       const float b0 = gauss2(px, py, -0.53f, 0.15f, 3.40f, 2.30f, 0.72f);
       const float b1 = gauss2(px, py, -0.18f, 0.27f, 3.10f, 2.02f, 0.84f);
       const float b2 = gauss2(px, py,  0.18f, 0.25f, 3.10f, 2.05f, 0.82f);
@@ -1536,7 +1536,7 @@ inline float eval_cumulus_env(float px, float py, int arch) noexcept {
       const float top = gauss2(px, py, -0.35f, -0.23f + kCrownLift * 0.6f, 2.15f, 1.75f, 0.78f) +
                         gauss2(px, py,  0.07f, -0.29f + kCrownLift * 0.8f, 2.05f, 1.68f, 0.86f) +
                         gauss2(px, py,  0.45f, -0.14f + kCrownLift * 0.5f, 2.25f, 1.85f, 0.72f);
-      const float core = gauss2(px, py, 0.02f, 0.02f, 1.35f, 2.90f, 0.78f);
+      const float core = gauss2(px, py, 0.02f, 0.05f, 1.30f, 2.25f, 0.88f);
       const float b0 = gauss2(px, py, -0.51f, 0.18f, 3.25f, 2.20f, 0.76f);
       const float b1 = gauss2(px, py, -0.16f, 0.29f, 3.00f, 2.00f, 0.86f);
       const float b2 = gauss2(px, py,  0.19f, 0.26f, 3.00f, 2.02f, 0.84f);
@@ -1655,8 +1655,8 @@ LATTER_WX_NOINLINE void bake_cumulus_sprite(CloudTexel *dst, int archetype_idx, 
         // Core-shielded Perlin-Worley sculpting (74% Worley billows + 26% 4-octave FBM edge erosion)
         const float fbm = wx_fbm4_2d(px * 3.25f + 5.2f, py * 3.05f + 2.7f, seed + 59);
         const float sculpt = fbm + (worley - fbm) * 0.74f;
-        const float core_shield = wx_smoothstep(0.46f, 0.80f, env);
-        const float erode_w = (0.44f + 0.30f * (1.0f - env)) * (1.0f - 0.78f * core_shield);
+        const float core_shield = wx_smoothstep(0.36f, 0.68f, env);
+        const float erode_w = (0.44f + 0.30f * (1.0f - env)) * (1.0f - 0.86f * core_shield);
         const float tether = wx_smoothstep(0.12f, 0.26f, env);
         const float eroded = (env - (1.0f - sculpt) * erode_w) * tether;
         const float edge_x = wx_smoothstep(0.98f, 0.76f, ax);
@@ -1716,7 +1716,7 @@ LATTER_WX_NOINLINE void bake_cumulus_sprite(CloudTexel *dst, int archetype_idx, 
         dst_row[x] = {0U, 0U, 0U};
         continue;
       }
-      const float a = wx_smoothstep(0.020f, 0.38f, d);
+      const float a = wx_smoothstep(0.020f, 0.32f, d);
       const uint8_t a_u8 = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(a * 255.0f + 0.5f), 0, 255));
       const uint8_t lum_l = march_lum_u8(x, y, -kAbsStepPx, d, amb_y);
       const uint8_t lum_r = march_lum_u8(x, y, +kAbsStepPx, d, amb_y);
@@ -1994,15 +1994,15 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
         const int l1 = (wr == 0) ? s1_l : ((s1_l * (255 - wr) + s1_r * wr + 127) >> 8);
         int l_q4 = l0 * iwy + l1 * wy;
 
-        // Backlit silver/gold lining on translucent scalloped edges crossing the Sun or Moon
-        // (zero boost on opaque cores a_u8 >= 236 so D-133 eclipse occlusion stays intact).
+        // Backlit silver/gold lining strictly on thin outer translucent wisps crossing the Sun or Moon
+        // (zero boost on >=56%-opaque cloud bodies/shoulders so eclipse occlusion stays 100% solid).
         if (cel_y_q8 > 0 && cel_x_u8[sx] > 0U) {
           const int a_u8 = a_q4 >> 4;
-          if (a_u8 > 16 && a_u8 < 236) {
+          if (a_u8 > 12 && a_u8 < 144) {
             const int g_cel = (static_cast<int>(cel_x_u8[sx]) * cel_y_q8) >> 8;
             const int g2 = (g_cel * g_cel) >> 8;
-            const int fringe = (a_u8 * (236 - a_u8)) >> 6;
-            l_q4 += (fringe * g2 * 14) >> 8;
+            const int fringe = (a_u8 * (144 - a_u8)) >> 6;
+            l_q4 += (fringe * g2 * 5) >> 8;
           }
         }
         v_light[sx] = static_cast<uint16_t>(std::clamp<int>(l_q4, 0, 4080));
@@ -2240,32 +2240,32 @@ void compute_active_cloud_layout(const WeatherCondFlags &f, bool is_night,
   // cohesive single-belt y_frac heights, and continuous sub-pixel floating-point (xf, yf) positioning.
   static constexpr int kAspectPct[4] = {56, 54, 52, 48};
   static constexpr CloudDeckLayer kPartlyLayers[4] = {
-      {3, false, 0.08f, 0.05f, 0.44f, 1.0f / 150.0f, 0.018f, 0.061f, 0.3f, 236, 192},
-      {2, true,  0.58f, 0.08f, 0.42f, 1.0f / 150.0f, 0.018f, 0.073f, 2.4f, 240, 208},
+      {3, false, 0.08f, 0.05f, 0.44f, 1.0f / 150.0f, 0.018f, 0.061f, 0.3f, 256, 192},
+      {2, true,  0.58f, 0.08f, 0.42f, 1.0f / 150.0f, 0.018f, 0.073f, 2.4f, 256, 208},
       {0, false, 0.33f, 0.10f, 0.48f, 1.0f / 150.0f, 0.018f, 0.053f, 4.1f, 256, 255},
-      {1, false, 0.83f, 0.12f, 0.45f, 1.0f / 150.0f, 0.018f, 0.067f, 5.5f, 254, 246},
+      {1, false, 0.83f, 0.12f, 0.45f, 1.0f / 150.0f, 0.018f, 0.067f, 5.5f, 256, 246},
   };
   static constexpr CloudDeckLayer kCloudyLayers[5] = {
-      {3, false, 0.24f, 0.02f, 0.58f, 1.0f / 175.0f, 0.016f, 0.057f, 0.5f, 236, 192},
-      {1, true,  0.64f, 0.05f, 0.55f, 1.0f / 175.0f, 0.016f, 0.071f, 2.1f, 240, 208},
-      {0, false, 0.04f, 0.07f, 0.56f, 1.0f / 175.0f, 0.018f, 0.049f, 3.8f, 254, 238},
+      {3, false, 0.24f, 0.02f, 0.58f, 1.0f / 175.0f, 0.016f, 0.057f, 0.5f, 256, 192},
+      {1, true,  0.64f, 0.05f, 0.55f, 1.0f / 175.0f, 0.016f, 0.071f, 2.1f, 256, 208},
+      {0, false, 0.04f, 0.07f, 0.56f, 1.0f / 175.0f, 0.018f, 0.049f, 3.8f, 256, 238},
       {3, true,  0.44f, 0.10f, 0.60f, 1.0f / 175.0f, 0.016f, 0.063f, 1.3f, 256, 250},
-      {2, false, 0.84f, 0.08f, 0.54f, 1.0f / 175.0f, 0.018f, 0.053f, 5.0f, 252, 255},
+      {2, false, 0.84f, 0.08f, 0.54f, 1.0f / 175.0f, 0.018f, 0.053f, 5.0f, 256, 255},
   };
   static constexpr CloudDeckLayer kStormLayers[4] = {
-      {3, false, 0.08f, -0.02f, 0.66f, 1.0f / 135.0f, 0.010f, 0.083f, 0.4f, 244, 196},
-      {1, true,  0.58f,  0.02f, 0.64f, 1.0f / 135.0f, 0.010f, 0.097f, 2.6f, 248, 216},
+      {3, false, 0.08f, -0.02f, 0.66f, 1.0f / 135.0f, 0.010f, 0.083f, 0.4f, 256, 196},
+      {1, true,  0.58f,  0.02f, 0.64f, 1.0f / 135.0f, 0.010f, 0.097f, 2.6f, 256, 216},
       {3, true,  0.33f,  0.05f, 0.63f, 1.0f / 135.0f, 0.010f, 0.071f, 4.2f, 256, 242},
       {0, false, 0.83f,  0.07f, 0.66f, 1.0f / 135.0f, 0.010f, 0.089f, 1.5f, 256, 255},
   };
   static constexpr CloudDeckLayer kSnowLayers[3] = {
-      {3, false, 0.100f, 0.01f, 0.60f, 1.0f / 180.0f, 0.014f, 0.053f, 0.7f, 228, 212},
-      {0, true,  0.433f, 0.06f, 0.56f, 1.0f / 180.0f, 0.014f, 0.067f, 2.9f, 242, 240},
-      {1, false, 0.767f, 0.09f, 0.54f, 1.0f / 180.0f, 0.014f, 0.059f, 4.8f, 238, 255},
+      {3, false, 0.100f, 0.01f, 0.60f, 1.0f / 180.0f, 0.014f, 0.053f, 0.7f, 256, 212},
+      {0, true,  0.433f, 0.06f, 0.56f, 1.0f / 180.0f, 0.014f, 0.067f, 2.9f, 256, 240},
+      {1, false, 0.767f, 0.09f, 0.54f, 1.0f / 180.0f, 0.014f, 0.059f, 4.8f, 256, 255},
   };
   static constexpr CloudDeckLayer kWindyLayers[2] = {
-      {1, false, 0.08f, 0.07f, 0.48f, 1.0f / 30.0f, 0.016f, 0.190f, 0.5f, 232, 236},
-      {2, true,  0.58f, 0.12f, 0.44f, 1.0f / 30.0f, 0.016f, 0.230f, 3.1f, 226, 250},
+      {1, false, 0.08f, 0.07f, 0.48f, 1.0f / 30.0f, 0.016f, 0.190f, 0.5f, 256, 236},
+      {2, true,  0.58f, 0.12f, 0.44f, 1.0f / 30.0f, 0.016f, 0.230f, 3.1f, 256, 250},
   };
 
   const CloudDeckLayer *deck = nullptr;

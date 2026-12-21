@@ -4683,6 +4683,103 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
       ui_psram_free(raw_fb);
     }
 #endif
+
+    // 9. Centered-cloud Moon occlusion zero-bleed regression (D-133, D-135):
+    // Comparing Full Moon (moon_cycle=0.5) vs New Moon (moon_cycle=0.0) at identical timestamps
+    // with show_celestial=true keeps cloud poses, w_right_u8 lighting, and perimeter fringe
+    // bit-identical so any pixel difference inside an opaque cumulus core proves lunar bleed-through.
+    {
+      const int lr = layout().lunar_r;
+      const int disc_r = std::max<int>(6, lr - 3);
+      const int disc_r2 = disc_r * disc_r;
+      const int bx0 = std::max<int>(0, cel_x - disc_r - 2);
+      const int bx1 = std::min<int>(SCREEN_W - 1, cel_x + disc_r + 2);
+      const int by0 = std::max<int>(0, cel_y - disc_r - 2);
+      const int by1 = std::min<int>(SCREEN_H - 1, cel_y + disc_r + 2);
+      const int bw = bx1 - bx0 + 1;
+      const int bh = by1 - by0 + 1;
+      std::vector<uint16_t> full_patch(static_cast<size_t>(bw) * static_cast<size_t>(bh), 0U);
+      std::vector<uint16_t> new_patch(static_cast<size_t>(bw) * static_cast<size_t>(bh), 0U);
+      auto px_lum = [&](uint16_t raw) -> int {
+        int r = 0, g = 0, b = 0;
+        decode_px(raw, r, g, b);
+        return r + g + b;
+      };
+
+      uint32_t occ_ms = 300000U;
+      auto verify_night_moon_occlusion = [&](const char *cond_name, int steps, int sample_stride, int min_heavy_pct) {
+        int clear_frames = 0;
+        int heavy_eclipse_frames = 0;
+        int checked_eclipse_frames = 0;
+        int bad_eclipse_frames = 0;
+        for (int step = 0; step < steps; ++step) {
+          occ_ms += 500U;
+          if ((step % sample_stride) != 0) {
+            set_clip_y_band(0, 1);
+            frame_base_begin();
+            render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, occ_ms, cond_name, true,
+                                            0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+            continue;
+          }
+          set_clip_y_band(by0, by1);
+          frame_base_begin();
+          render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, occ_ms, cond_name, true,
+                                          0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+          for (int y = by0; y <= by1; ++y) {
+            std::memcpy(full_patch.data() + static_cast<size_t>(y - by0) * static_cast<size_t>(bw),
+                        fix.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(bx0),
+                        static_cast<size_t>(bw) * sizeof(uint16_t));
+          }
+
+          // Re-render at identical occ_ms with New Moon (0.0) so s_sky_phase_s and cloud pose stay frozen
+          frame_base_begin();
+          render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, occ_ms, cond_name, true,
+                                          0.0, cel_x, cel_y, 0.0f, 0.0f, true);
+          for (int y = by0; y <= by1; ++y) {
+            std::memcpy(new_patch.data() + static_cast<size_t>(y - by0) * static_cast<size_t>(bw),
+                        fix.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(bx0),
+                        static_cast<size_t>(bw) * sizeof(uint16_t));
+          }
+
+          int total_disc_px = 0;
+          int uncovered_px = 0;
+          int occluded_px = 0;
+          int exact_zero_bleed_px = 0;
+          for (int y = by0 + 2; y <= by1 - 2; ++y) {
+            const int dy = y - cel_y;
+            for (int x = bx0 + 2; x <= bx1 - 2; ++x) {
+              const int dx = x - cel_x;
+              if (dx * dx + dy * dy > disc_r2) continue;
+              ++total_disc_px;
+              const size_t idx = static_cast<size_t>(y - by0) * static_cast<size_t>(bw) + static_cast<size_t>(x - bx0);
+              const int lf = px_lum(full_patch[idx]);
+              const int ln = px_lum(new_patch[idx]);
+              if (lf >= 260 && (lf - ln) >= 120) ++uncovered_px;
+              // Cumulus-occluded pixel (excludes uncovered Moon & cirrus wisps which keep lf - ln >= 140,
+              // while catching both 0-bleed opaque cores and any semi-transparent opacity_q8 < 250 cloud).
+              if (lf < 340 && (lf - ln) <= 72) {
+                ++occluded_px;
+                if (full_patch[idx] == new_patch[idx]) ++exact_zero_bleed_px;
+              }
+            }
+          }
+          if (total_disc_px > 0 && uncovered_px * 100 >= total_disc_px * 70) ++clear_frames;
+          if (total_disc_px > 0 && occluded_px * 100 >= total_disc_px * min_heavy_pct) ++heavy_eclipse_frames;
+          if (total_disc_px > 0 && occluded_px * 100 >= total_disc_px * 45) {
+            ++checked_eclipse_frames;
+            if (exact_zero_bleed_px * 100 < occluded_px * 70) ++bad_eclipse_frames;
+          }
+        }
+        reset_clip_y_band();
+        LATTER_CHECK(clear_frames > 0);
+        LATTER_CHECK(heavy_eclipse_frames > 0);
+        LATTER_CHECK(checked_eclipse_frames > 0);
+        LATTER_CHECK(bad_eclipse_frames == 0);
+      };
+
+      verify_night_moon_occlusion("partlycloudy", 310, 2, 85);
+      verify_night_moon_occlusion("windy", 68, 1, 45);
+    }
   }
 
   rs.hw_usb_connected = prev_usb;
