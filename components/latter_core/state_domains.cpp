@@ -487,6 +487,7 @@ bool parse_proto_remote_payload(std::string_view payload, RemoteState &st) {
   st.vol_caps         = static_cast<uint16_t>(raw_vcaps & 0xFFFFU);
   const uint32_t raw_rcaps = proto_parse_u32(f[static_cast<size_t>(RemoteField::REMOTE_CAPS)], 0U);
   st.remote_caps      = static_cast<uint16_t>(raw_rcaps & 0xFFFFU);
+  st.session_active   = proto_parse_bool(f[static_cast<size_t>(RemoteField::SESSION_ACTIVE)]);
   return true;
 }
 

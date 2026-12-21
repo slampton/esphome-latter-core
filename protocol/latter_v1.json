@@ -548,6 +548,13 @@
           "cpp_enum": "REMOTE_CAPS",
           "type": "u16",
           "description": "Active remote control capability bitmask (1=text_input)"
+        },
+        {
+          "index": 11,
+          "name": "session_active",
+          "cpp_enum": "SESSION_ACTIVE",
+          "type": "bool",
+          "description": "1 when Home Assistant packed this snapshot while the Device's Remote session is active, else 0"
         }
       ]
     },
@@ -1953,11 +1960,12 @@
       ]
     },
     "display_state": {
-      "description": "Report physical display power, perceptual brightness percentage, and screensaver transitions to Home Assistant",
+      "description": "Report physical display power, perceptual brightness percentage, screensaver transitions, and active Remote app session state to Home Assistant",
       "fields": [
         "power_state",
         "brightness_pct",
-        "screensaver_active"
+        "screensaver_active",
+        "remote_active"
       ]
     },
     "music_browse": {

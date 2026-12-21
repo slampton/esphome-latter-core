@@ -572,6 +572,7 @@ enum class UiHostCmd : uint8_t {
   APPLY_DEVICE_PREFS_EFFECTS,
   SET_LOCAL_SPEAKER_VOL_PCT,
   ENSURE_UI_ANIM_POLLER,
+  PUBLISH_DISPLAY_STATE,
 };
 
 struct UiTouchRuntime {
@@ -610,6 +611,13 @@ struct UiTouchRuntime {
     const int by0 = std::max(0, static_cast<int>(sl.y0) - 2);
     const int by1 = std::min(SCREEN_H - 1, static_cast<int>(sl.y1) + 2);
     schedule_band_disp(by0, by1);
+  }
+  void sync_remote_session_if_changed(const latter_core::DeviceRuntimeState &rs) const {
+    const int rem_act =
+        (rs.nav.gui_page == latter_core::PageId::REMOTE && !rs.nav.is_hibernating) ? 1 : 0;
+    if (rem_act != rs.nav.last_pub_remote_active) {
+      cmd(UiHostCmd::PUBLISH_DISPLAY_STATE);
+    }
   }
   void apply_power_policy() const { cmd(UiHostCmd::APPLY_POWER_POLICY); }
 
@@ -736,6 +744,27 @@ class TouchGestureEngine {
   friend void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms, bool immediate_fetch);
   friend void enter_music_drilldown(latter_core::MusicView tab, latter_core::MusicDrilldown drill, uint32_t now_ms);
 
+  struct ScopedRemoteSessionSync {
+    TouchGestureEngine &eng;
+    explicit ScopedRemoteSessionSync(TouchGestureEngine &e) noexcept : eng(e) {
+      if (eng.remote_sync_depth_++ == 0U) {
+        const auto &rs = latter_core::runtime_state();
+        eng.remote_sync_entry_active_ =
+            (rs.nav.gui_page == latter_core::PageId::REMOTE && !rs.nav.is_hibernating);
+      }
+    }
+    ~ScopedRemoteSessionSync() {
+      if (--eng.remote_sync_depth_ == 0U) {
+        const auto &rs = latter_core::runtime_state();
+        const bool now_active =
+            (rs.nav.gui_page == latter_core::PageId::REMOTE && !rs.nav.is_hibernating);
+        if (now_active != eng.remote_sync_entry_active_) {
+          eng.rt_.sync_remote_session_if_changed(rs);
+        }
+      }
+    }
+  };
+
   static uint32_t now_or_hal_ms_(uint32_t fallback_ms = 0U) noexcept {
     const uint32_t h = latter_core::hal_millis_now();
     return (h != 0U) ? h : fallback_ms;
@@ -844,6 +873,8 @@ class TouchGestureEngine {
   int snake_drag_x_{0};
   int snake_drag_y_{0};
   bool snake_drag_active_{false};
+  uint8_t remote_sync_depth_{0U};
+  bool remote_sync_entry_active_{false};
   std::string pending_pin_feedback_{};
 };
 

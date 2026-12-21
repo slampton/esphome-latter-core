@@ -113,6 +113,14 @@ script:
             id(sync_ui_touch_runtime).execute();
             latter_ui::touch_engine().navigate_to_start_screen(now_ms);
           }
+          {
+            const auto &rs_rem = latter_core::runtime_state();
+            const int rem_act =
+                (rs_rem.nav.gui_page == latter_core::PageId::REMOTE && !rs_rem.nav.is_hibernating) ? 1 : 0;
+            if (rem_act != rs_rem.nav.last_pub_remote_active) {
+              id(publish_display_state).execute();
+            }
+          }
           if (eff.sync_display_brightness) {
             latter_core::runtime_state().nav.ambient_bri_ramp_pending = eff.sync_display_brightness_smooth;
             id(sync_display_brightness).execute();
@@ -345,6 +353,9 @@ script:
                     latter_core::ensure_ui_anim_poller(id(ui_anim_tick));
                   }
                   break;
+                case C::PUBLISH_DISPLAY_STATE:
+                  id(publish_display_state).execute();
+                  break;
               }
             };
           }
@@ -392,6 +403,13 @@ script:
               latter_ui::schedule_disp_update(&id(disp1));
             }
           }
+          {
+            const int rem_act_eff =
+                (rs_eff.nav.gui_page == latter_core::PageId::REMOTE && !rs_eff.nav.is_hibernating) ? 1 : 0;
+            if (rem_act_eff != rs_eff.nav.last_pub_remote_active) {
+              id(publish_display_state).execute();
+            }
+          }
 
   - id: dispatch_device_ui_command
     mode: queued
@@ -431,6 +449,13 @@ script:
           if (act.navigate_to_start_screen) {
             id(sync_ui_touch_runtime).execute();
             latter_ui::touch_engine().navigate_to_start_screen(now_ms);
+          }
+          {
+            const int rem_act_p =
+                (rs.nav.gui_page == latter_core::PageId::REMOTE && !rs.nav.is_hibernating) ? 1 : 0;
+            if (rem_act_p != rs.nav.last_pub_remote_active) {
+              id(publish_display_state).execute();
+            }
           }
           if (act.sync_camera_stream) id(sync_camera_stream).execute();
           if (act.fetch_on_demand_camera) id(fetch_on_demand_camera).execute();

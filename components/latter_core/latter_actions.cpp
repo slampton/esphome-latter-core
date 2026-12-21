@@ -102,16 +102,18 @@ void emit_device_telemetry_impl(std::string_view link_json,
   });
 }
 
-// 1c. display_state (screen light & screensaver state sync)
+// 1c. display_state (screen light, screensaver & active Remote session sync)
 void emit_display_state_impl(int power_state,
                              int brightness_pct,
-                             bool screensaver_active) {
+                             bool screensaver_active,
+                             bool remote_active) {
   const std::string pwr_str = std::to_string(std::clamp(power_state, 0, 2));
   const std::string bri_str = std::to_string(std::clamp(brightness_pct, 1, 100));
   latter_rpc::emit(nullptr, "display_state", {
     {"power_state", pwr_str},
     {"brightness_pct", bri_str},
     {"screensaver_active", screensaver_active ? "1" : "0"},
+    {"remote_active", remote_active ? "1" : "0"},
   });
 }
 

@@ -592,6 +592,7 @@ TouchGestureEngine &touch_engine() {
 }
 
 void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   cancel_core_timeout(kTimeoutTouchLongPressId);
   cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
   if (!TouchGestureEngine::allow_active_touch_down_(*this, tx, ty, now_touch)) {
@@ -943,6 +944,7 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
 }
 
 void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   game_input().release_held();
   auto &gest = touch_gesture();
   if (!gest.active) {
@@ -1952,6 +1954,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
 }
 
 void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   auto &gest = touch_gesture();
   if (!gest.active) return;
 

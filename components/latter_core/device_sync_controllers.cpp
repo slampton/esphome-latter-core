@@ -397,17 +397,21 @@ bool publish_display_state_if_changed(bool time_valid, int hour) {
       prefs, weather_state().sun_state, time_valid, time_valid ? hour : 12,
       area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
   const int pwr = std::clamp<int>(rs.nav.display_power_state, 0, 2);
-  if (pwr == 2 && rs.nav.last_pub_display_power_state == 2) {
+  const int rem_act = (rs.nav.gui_page == PageId::REMOTE && !rs.nav.is_hibernating) ? 1 : 0;
+  if (pwr == 2 && rs.nav.last_pub_display_power_state == 2 &&
+      rem_act == rs.nav.last_pub_remote_active) {
     return false;
   }
   const int bri_pct = std::clamp<int>(bri_tgt.pct, 1, 100);
   if (pwr == rs.nav.last_pub_display_power_state &&
-      bri_pct == rs.nav.last_pub_display_bri_pct) {
+      bri_pct == rs.nav.last_pub_display_bri_pct &&
+      rem_act == rs.nav.last_pub_remote_active) {
     return false;
   }
   rs.nav.last_pub_display_power_state = pwr;
   rs.nav.last_pub_display_bri_pct = bri_pct;
-  emit_display_state(pwr, bri_pct, pwr == 1);
+  rs.nav.last_pub_remote_active = rem_act;
+  emit_display_state(pwr, bri_pct, pwr == 1, rem_act != 0);
   return true;
 }
 

@@ -57,7 +57,10 @@ void emit_device_telemetry_impl(std::string_view link_json,
                                 int psram_min_kb,
                                 bool ble_active,
                                 bool profiler_on);
-void emit_display_state_impl(int power_state, int brightness_pct, bool screensaver_active);
+void emit_display_state_impl(int power_state,
+                             int brightness_pct,
+                             bool screensaver_active,
+                             bool remote_active = false);
 int emit_music_browse_impl(std::string_view mode,
                            int page,
                            std::string_view search,
@@ -183,14 +186,15 @@ inline void emit_device_telemetry(std::string_view link_json,
       psram_min_kb, ble_active, profiler_on);
 }
 
-// 1c. display_state (screen light & screensaver state sync)
+// 1c. display_state (screen light, screensaver & active Remote session sync)
 template <typename OutboxT = std::nullptr_t>
 inline void emit_display_state(int power_state,
                                int brightness_pct,
                                bool screensaver_active,
+                               bool remote_active = false,
                                OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
-  detail::emit_display_state_impl(power_state, brightness_pct, screensaver_active);
+  detail::emit_display_state_impl(power_state, brightness_pct, screensaver_active, remote_active);
 }
 
 // 2. music_browse (wires MediaState::last_speaker by default when last_speaker is omitted)

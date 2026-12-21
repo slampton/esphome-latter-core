@@ -361,6 +361,7 @@ inline bool &ui_dirty_full() noexcept {
 inline void invalidate_published_display_state(DeviceRuntimeState &rs = runtime_state()) noexcept {
   rs.nav.last_pub_display_power_state = -1;
   rs.nav.last_pub_display_bri_pct = -1;
+  rs.nav.last_pub_remote_active = -1;
 }
 
 inline void reset_transient_display_ui_state(DeviceRuntimeState &rs = runtime_state()) noexcept {
@@ -1250,6 +1251,7 @@ LyricsAutoViewResult reconcile_lyrics_auto_view(
 class ProtoDomainReducer {
  public:
   void reset();
+  void sync_remote_availability(bool has_remote) noexcept;
   ProtoDomainEffects reduce(std::string_view domain, const ProtoReduceContext &ctx);
 
  private:
@@ -1593,6 +1595,7 @@ struct DismissAlertOutcome {
 };
 
 bool publish_display_state_if_changed(bool time_valid, int hour);
+void reconcile_deferred_remote_config_on_exit(uint32_t now_ms);
 bool reconcile_bedtime_schedule_hour(bool time_valid, int hour, uint32_t now_ms,
                                      bool queue_prefs_effects = true);
 DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms);

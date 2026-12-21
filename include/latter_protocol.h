@@ -288,7 +288,8 @@ enum class RemoteField : size_t {
   VOL_MUTED = 8,  // vol_muted (bool)
   VOL_CAPS = 9,  // vol_caps (u16)
   REMOTE_CAPS = 10,  // remote_caps (u16)
-  COUNT = 11
+  SESSION_ACTIVE = 11,  // session_active (bool)
+  COUNT = 12
 };
 
 // Domain: weather_forecast

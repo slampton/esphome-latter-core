@@ -228,7 +228,7 @@ Pick the widget from the role — never hand-draw a one-off glass box or custom 
 | 4 | `SYSTEM` | Settings | `system_menu_mode`: 0 dashboard + Display, Interface, Audio, Power, Presence, System Info, Software Update menus |
 | 5 | `WEATHER` | Sky & Weather | `sky_weather_subpage`: 0–3, switched by the mode bar |
 | 6 | `AREA` | Area Control | `area_subpage`: 0 entity cards, 1 Area picker; categories switched by the mode bar |
-| 7 | `REMOTE` | Remote | `remote_subpage`: 0 remote, 1 control list (master power and up to 10 devices); exempt from idle Return to Home (D-079) |
+| 7 | `REMOTE` | Remote | `remote_subpage`: 0 remote, 1 control list (master power and up to 10 devices); exempt from idle Return to Home (D-079); active sessions pin their resolved Area Remote Group across screen-off/standby BLE drift until exiting `PageId::REMOTE` or entering another Area with its own Remote Group |
 | 8 | `TOOLS` | Tools | `tools_subpage`: `ToolsSubpage` (0 N-page launcher via `active_tools_launcher_page_count()`, 1 stopwatch, 2 dice, 3 flashlight, 4 calculator, 5 level, 6 coin flip) |
 | 9 | `HOME_HUB` | Home Hub | `home_hub_tab()`: `HomeHubTab` 0–4 (`alarm`, `intercom` **Broadcast** with inline STT `Speak` + paginated Quick Phrases, `thermostat`, `entry` via `ui::ControlTileGrid` / action pills, `vacuum`), switched by the 4-slot conveyor mode bar strictly from synced `area_context.home_categories` (rendering passive empty states with zero placeholder tabs or controls before sync or when unassigned); drawn by `render_home_hub_page` (`page_home_hub.cpp`, D-046, D-048, D-066, D-073) |
 | 10 | `TIME` | Time | `time_subpage`: `TimeSubpage` 0–3 (`Clock` + World Clocks, `Timers`, `Alarms`, `Stopwatch`), switched by the mode bar; drawn by `render_time_page` (D-042) |

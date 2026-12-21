@@ -259,6 +259,7 @@ struct NavRuntimeState {
   bool game_btn_pressed = false;
   int last_pub_display_power_state = -1;
   int last_pub_display_bri_pct = -1;
+  int last_pub_remote_active = -1;
 };
 
 

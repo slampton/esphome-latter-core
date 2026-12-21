@@ -371,6 +371,7 @@ inline DeviceUiCommandEffects apply_reel_step(TouchGestureEngine &eng,
 }  // namespace
 
 bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   token = trim_ascii_ws(token);
   if (token.empty()) return false;
 
@@ -496,6 +497,7 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
 }
 
 DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms, bool return_to_start_on_reel) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   DeviceUiCommandEffects eff{};
@@ -563,6 +565,7 @@ DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms, bool 
 }
 
 DeviceUiCommandEffects TouchGestureEngine::tick_showcase(uint32_t now_ms) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   auto &rs = runtime_state();
   DeviceUiCommandEffects eff{};
   if (!rs.showcase.active) return eff;
@@ -586,6 +589,7 @@ DeviceUiCommandEffects TouchGestureEngine::tick_showcase(uint32_t now_ms) {
 }
 
 DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command(std::string_view cmd, uint32_t now_ms) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   return execute_device_ui_command_impl_(cmd, now_ms, false);
 }
 

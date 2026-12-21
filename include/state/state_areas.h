@@ -170,6 +170,7 @@ struct RemoteState {
   bool vol_muted = false;
   uint16_t vol_caps = 0;
   uint16_t remote_caps = 0;
+  bool session_active = false;           // Causal echo: true when HA packed this frame while Remote app session is active
   bool cold_has_remote = false;          // Cold-boot structural hint from HibernateSnapshot until live remote_config arrives
 };
 

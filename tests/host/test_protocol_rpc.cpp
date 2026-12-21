@@ -10,7 +10,8 @@ void test_protocol_v1_and_rpc() {
   static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_MUTED) == 8U);
   static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_CAPS) == 9U);
   static_assert(static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS) == 10U);
-  static_assert(static_cast<size_t>(latter_core::RemoteField::COUNT) == 11U);
+  static_assert(static_cast<size_t>(latter_core::RemoteField::SESSION_ACTIVE) == 11U);
+  static_assert(static_cast<size_t>(latter_core::RemoteField::COUNT) == 12U);
 
   latter_core::reset_all_proto_rev_guards();
   auto &rem = latter_core::remote_state();
@@ -25,19 +26,23 @@ void test_protocol_v1_and_rpc() {
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "1";
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "15";
   r_tok[static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS)] = "1";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::SESSION_ACTIVE)] = "1";
 
   LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 1, r_tok)));
   LATTER_CHECK(rem.epoch == 100 && rem.rev == 1 && rem.active_slot == 1 && rem.configured_count == 2);
   LATTER_CHECK(rem.vol_target_name == "Marantz AVR" && rem.vol_pct == 42 && rem.vol_muted &&
-               rem.vol_caps == 15U && rem.remote_caps == latter_core::kRemCapTextInput);
+               rem.vol_caps == 15U && rem.remote_caps == latter_core::kRemCapTextInput &&
+               rem.session_active);
 
   // Nullable/empty vol_pct -> -1; out-of-range vol_pct clamps to 0..100
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "";
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "0";
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "2";
   r_tok[static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS)] = "0";
+  r_tok[static_cast<size_t>(latter_core::RemoteField::SESSION_ACTIVE)] = "0";
   LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 2, r_tok)));
-  LATTER_CHECK(rem.vol_pct == -1 && !rem.vol_muted && rem.vol_caps == 2U && rem.remote_caps == 0U);
+  LATTER_CHECK(rem.vol_pct == -1 && !rem.vol_muted && rem.vol_caps == 2U && rem.remote_caps == 0U &&
+               !rem.session_active);
 
   r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "135";
   LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 3, r_tok)));
@@ -892,7 +897,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026121901L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122001L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
@@ -1854,6 +1859,118 @@ void test_wave5_comm_layer_hardening() {
     apply_api_ha_disconnected_state(true, 6000U);
     LATTER_CHECK(!link_state().ha_connected);
     LATTER_CHECK(!latter_rpc::has_pin_session_key());
+  }
+
+  // Active Remote session: display_state remote_active sync & causal session_active guard
+  {
+    reset_runtime_state();
+    reset_all_proto_rev_guards();
+    MockRpcOutbox box{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::bind_sensor_sink(&box);
+    link_state().ha_connected = true;
+
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.display_power_state = 0;
+
+    // 1. display_state publishes remote_active=0 on Home and re-publishes remote_active=1 on PageId::REMOTE
+    LATTER_CHECK(publish_display_state_if_changed(true, 12));
+    LATTER_CHECK(box.published.size() == 1U);
+    LATTER_CHECK(box.published.back().find("\"remote_active\":\"0\"") != std::string::npos);
+    LATTER_CHECK(!publish_display_state_if_changed(true, 12));  // deduped
+
+    rs.nav.gui_page = PageId::REMOTE;
+    LATTER_CHECK(publish_display_state_if_changed(true, 12));
+    LATTER_CHECK(box.published.size() == 2U);
+    LATTER_CHECK(box.published.back().find("\"remote_active\":\"1\"") != std::string::npos);
+
+    // Also publishes remote_active change even while screen is off (power_state == 2)
+    rs.nav.display_power_state = 2;
+    LATTER_CHECK(publish_display_state_if_changed(true, 12));
+    LATTER_CHECK(box.published.back().find("\"power_state\":\"2\"") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("\"remote_active\":\"1\"") != std::string::npos);
+    LATTER_CHECK(!publish_display_state_if_changed(true, 12));  // deduped while screen off
+
+    rs.nav.gui_page = PageId::HOME;
+    LATTER_CHECK(publish_display_state_if_changed(true, 12));
+    LATTER_CHECK(box.published.back().find("\"power_state\":\"2\"") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("\"remote_active\":\"0\"") != std::string::npos);
+
+    // 2. Causal session_active guard on PageId::REMOTE
+    rs.nav.display_power_state = 0;
+    rs.nav.gui_page = PageId::REMOTE;
+    LATTER_CHECK(publish_display_state_if_changed(true, 12));
+    std::vector<std::string> tok(static_cast<size_t>(RemoteField::COUNT), "");
+    tok[static_cast<size_t>(RemoteField::ACTIVE_SLOT)] = "2";
+    tok[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "2";
+    tok[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] =
+        "1|Shield TV|remote.shield_tv|remote|living_room|on\x1e"
+        "2|LG TV|media_player.lg_tv|media_player|living_room|on";
+    tok[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "1";
+    LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(10, 1, tok)));
+    ProtoReduceContext rctx{};
+    rctx.now_ms = 5000U;
+    const auto eff_pop = proto_domain_reducer().reduce("remote_config", rctx);
+    LATTER_CHECK(!eff_pop.navigate_home_from_remote);
+    LATTER_CHECK(has_any_configured_remote());
+    LATTER_CHECK(rs.remote.active_slot == 1);
+
+    // Pre-pin un-acked empty remote_config (session_active=0) must NOT evict PageId::REMOTE
+    tok[static_cast<size_t>(RemoteField::ACTIVE_SLOT)] = "1";
+    tok[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "0";
+    tok[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] = "";
+    tok[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "0";
+    LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(10, 2, tok)));
+    rctx.now_ms = 6000U;
+    const auto eff_unacked = proto_domain_reducer().reduce("remote_config", rctx);
+    LATTER_CHECK(!eff_unacked.navigate_home_from_remote);
+    LATTER_CHECK(has_any_configured_remote());
+    LATTER_CHECK(rs.remote.active_slot == 1);
+
+    // Leaving PageId::REMOTE via TouchGestureEngine::navigate_home reconciles held empty slots
+    // and emits UiHostCmd::PUBLISH_DISPLAY_STATE
+    static int s_pub_display_cmds = 0;
+    s_pub_display_cmds = 0;
+    auto &eng = latter_ui::touch_engine();
+    const auto saved_exec = eng.runtime().exec_cmd;
+    eng.runtime().exec_cmd = +[](latter_ui::UiHostCmd cmd, int, int) {
+      if (cmd == latter_ui::UiHostCmd::PUBLISH_DISPLAY_STATE) {
+        ++s_pub_display_cmds;
+        (void)publish_display_state_if_changed(true, 12);
+      }
+    };
+    eng.navigate_home(7000U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
+    LATTER_CHECK(!has_any_configured_remote());
+    LATTER_CHECK(s_pub_display_cmds == 1);
+
+    // Re-populate and enter PageId::REMOTE via navigate_route; Studio deletion (session_active=1 + empty) exits to Home
+    tok[static_cast<size_t>(RemoteField::ACTIVE_SLOT)] = "1";
+    tok[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "1";
+    tok[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] =
+        "1|Shield TV|remote.shield_tv|remote|living_room|on";
+    tok[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "0";
+    LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(10, 3, tok)));
+    (void)proto_domain_reducer().reduce("remote_config", rctx);
+    LATTER_CHECK(has_any_configured_remote());
+
+    s_pub_display_cmds = 0;
+    LATTER_CHECK(eng.navigate_route("app:remote", 8000U));
+    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE);
+    LATTER_CHECK(s_pub_display_cmds == 1);
+
+    tok[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "0";
+    tok[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] = "";
+    tok[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "1";
+    LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(10, 4, tok)));
+    rctx.now_ms = 9000U;
+    const auto eff_deleted = proto_domain_reducer().reduce("remote_config", rctx);
+    LATTER_CHECK(eff_deleted.navigate_home_from_remote);
+    LATTER_CHECK(!has_any_configured_remote());
+
+    eng.runtime().exec_cmd = saved_exec;
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   }
 }
 

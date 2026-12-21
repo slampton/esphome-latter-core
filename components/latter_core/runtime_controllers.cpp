@@ -49,6 +49,28 @@ void ProtoDomainReducer::reset() {
   reinit_in_place(*this);
 }
 
+void ProtoDomainReducer::sync_remote_availability(bool has_remote) noexcept {
+  remote_cfg_primed_ = true;
+  prev_has_remote_ = has_remote;
+}
+
+void reconcile_deferred_remote_config_on_exit(uint32_t now_ms) {
+  const auto &rem = remote_state();
+  if (rem.epoch == 0U || !rem.slots_summary.empty() || !has_any_configured_remote()) {
+    return;
+  }
+  parse_latter_remote_slots_summary(rem.slots_summary);
+  const bool now_has_remote = has_any_configured_remote();
+  proto_domain_reducer().sync_remote_availability(now_has_remote);
+  ShortcutItem *dock_buf = dock_items_scratch();
+  const int dock_cnt = collect_effective_dock_items(dock_buf, kMaxEffectiveDockItems);
+  const int max_dock_pages = std::max(1, (dock_cnt + 3) / 4);
+  if (home_dock_page() < 0 || home_dock_page() >= max_dock_pages) {
+    home_dock_page() = std::max(0, max_dock_pages - 1);
+  }
+  schedule_hibernate_snapshot_save(now_ms);
+}
+
 MusicAutoOpenResult try_auto_open_music_on_playback_start(
     DeviceRuntimeState &rs,
     const MediaState &ms,
@@ -760,6 +782,18 @@ void ProtoDomainReducer::reduce_remote_config_(const ProtoReduceContext &ctx, Pr
   auto &prefs = persisted_prefs();
   {
     const auto &rem = remote_state();
+    // Causal session-ack guard: while actively in PageId::REMOTE with populated slots, hold back
+    // any pre-pin empty remote_config packed before HA observed remote_active=1. When all remotes
+    // are genuinely removed in Studio, HA echoes session_active=1 with empty slots and exits cleanly.
+    const bool hold_active_remote_slots =
+        (r.nav.gui_page == PageId::REMOTE) &&
+        !r.nav.is_hibernating &&
+        rem.slots_summary.empty() &&
+        !rem.session_active &&
+        has_any_configured_remote();
+    if (hold_active_remote_slots) {
+      return;
+    }
     parse_latter_remote_slots_summary(rem.slots_summary);
     const bool now_has_remote = has_any_configured_remote();
     const bool first_remote_cfg = !remote_cfg_primed_;

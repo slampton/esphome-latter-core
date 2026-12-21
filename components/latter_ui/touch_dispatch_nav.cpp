@@ -97,6 +97,9 @@ void leave_active_app(DeviceRuntimeState &rs,
     rs.music.clear_lyrics_auto_state();
   }
   if (next_page != PageId::REMOTE) {
+    if (prev_page == PageId::REMOTE) {
+      reconcile_deferred_remote_config_on_exit(now_ms);
+    }
     rs.remote.mode_bar_win_start = 0;
     rs.remote.vol_subpage_enter_ms = 0U;
   }
@@ -644,6 +647,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
 }
 
 void TouchGestureEngine::navigate_to_start_screen(uint32_t now_ms) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const int anchor = resolve_anchor_dock_app(prefs);
@@ -693,6 +697,7 @@ void TouchGestureEngine::teardown_before_remote_nav_(DeviceRuntimeState &rs,
 }
 
 void TouchGestureEngine::navigate_home(uint32_t now_ms) {
+  ScopedRemoteSessionSync remote_sync_guard(*this);
   if (!persisted_prefs().home_screen_enabled) {
     navigate_to_start_screen(now_ms);
     return;
