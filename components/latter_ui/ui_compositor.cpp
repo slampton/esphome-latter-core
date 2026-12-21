@@ -831,6 +831,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     uint32_t gm_sig = 2166136261U;
     for (unsigned char c : effective_games_items_sv(prefs)) gm_sig = (gm_sig ^ c) * 16777619U;
     gm_sig = (gm_sig ^ static_cast<uint32_t>(rs.nav.game_carousel_idx)) * 16777619U;
+    gm_sig = (gm_sig ^ active_game_idle_sig()) * 16777619U;
     sig ^= (gm_sig | 1U);
   } else if (rs.nav.gui_page == PageId::CALENDAR) {
     uint32_t cl_sig = 2166136261U;
@@ -1497,10 +1498,15 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
     }
   }
   if (in.panel_on && in.display_power_state == 0 && cur_audio_game > 0 && !in.va_visible) {
-    out.anim_driving_disp = true;
-    if (!in.render_in_flight && (in.now_ms - in.last_ambient_ms >= interactive_gap)) {
-      out.record_ambient_ms = true;
-      out.schedule_anim_full = true;
+    if (cur_audio_game >= 1 && cur_audio_game <= 4 && in.motion_mag > 0.055f) {
+      out.bump_user_touch_ms = true;
+    }
+    if (in.game_anim_active) {
+      out.anim_driving_disp = true;
+      if (!in.render_in_flight && (in.now_ms - in.last_ambient_ms >= interactive_gap)) {
+        out.record_ambient_ms = true;
+        out.schedule_anim_full = true;
+      }
     }
   }
 
@@ -1690,14 +1696,16 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
       }
     }
 
-    if (in.sky_canvas_active && in.motion_mag > 0.055f) {
+    if ((in.sky_canvas_active ||
+         (in.gui_page == PageId::GAMES && in.active_game >= 1 && in.active_game <= 4)) &&
+        in.motion_mag > 0.055f) {
       out.bump_user_touch_ms = true;
     }
 
     if (!in.anim_poller_running) {
       const bool need_anim_wake =
           in.va_busy || in.alert_or_critical_busy || in.video_stream_active ||
-          (in.gui_page == PageId::GAMES && in.active_game > 0) ||
+          (in.gui_page == PageId::GAMES && in.active_game > 0 && in.game_anim_due) ||
           in.tool_anim_due || in.time_anim_due || in.clock_sweep_due ||
           in.greet_fade_due || home_rotate_imminent || in.sky_motion_due ||
           pause_exp_imminent || pause_exp_crossed ||
@@ -1841,6 +1849,8 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.gui_page = rs.nav.gui_page;
   in.home_subpage = rs.nav.home_subpage;
   in.active_game = rs.nav.active_game;
+  in.game_anim_active =
+      (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) && active_game_needs_anim(now_ms);
   in.game_sfx_enabled = prefs.game_sound_effects;
   in.pending_game_sfx = pending_game_sfx();
   in.tools_anim_active =
@@ -1970,6 +1980,8 @@ Cadence250msActions FrameCadenceController::step_250ms(
   in.home_subpage = rs.nav.home_subpage;
   in.system_menu_mode = rs.nav.system_menu_mode;
   in.active_game = rs.nav.active_game;
+  in.game_anim_due =
+      (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) && active_game_needs_anim(now_ms);
   in.activity_mask = activity_source_mask();
   in.rotate_period_ms = rotate_period_ms;
 
@@ -2350,7 +2362,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
         out.vert_bounce_now ||
         out.page_horiz_bounce_now ||
         rs.nav.menu_scroll_active ||
-        (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0)));
+        (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0 && active_game_needs_anim(ctx.now_ms))));
   const bool photo_frame_no_clock =
       static_screensaver_only &&
       (out.takeover_st.screensaver_style_opt == "Photo Frame") &&
@@ -2501,6 +2513,7 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
 
   if (rs.nav.menu_scroll_active || plan.vert_bounce_now || plan.page_horiz_bounce_now ||
       coin_toss_active || plan.greet_fading_now || plan.lyrics_anim_now ||
+      (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0 && active_game_needs_anim(ctx.now_ms)) ||
       (rs.nav.gui_page == PageId::CLOCK &&
        (is_split_flap_animating(ctx.now_ms) || is_nixie_animating(ctx.now_ms)))) {
     out.anim_full = true;

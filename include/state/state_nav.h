@@ -17,7 +17,7 @@ struct ToolsLauncherItemSpec {
 };
 
 inline constexpr int kMaxToolsLauncherItems = 6;
-inline constexpr int kMaxGamesLauncherItems = 7;
+inline constexpr int kMaxGamesLauncherItems = 6;
 
 inline int collect_tools_launcher_items_for(std::string_view csv,
                                             bool round_display,
@@ -144,9 +144,9 @@ inline int active_games_launcher_count(const PersistedDevicePrefs &p = persisted
 }
 
 
-// Unified 7-game high-score accessors:
-// 1=Marbles (universal), 2=Archery (IMU), 3=Bricks (IMU), 4=Chomp (IMU),
-// 5=Blocks (non-IMU), 6=Snake (non-IMU), 7=Drop Four (non-IMU).
+// Unified 6-game high-score accessors:
+// 1=Marbles (universal), 2=Archery (IMU), 3=Bricks (universal), 4=Chomp (IMU),
+// 5=Blocks (non-IMU), 6=Drop Four (non-IMU).
 inline int get_game_high_score(int game_id) {
   const auto &p = persisted_prefs();
   switch (game_id) {
@@ -155,8 +155,7 @@ inline int get_game_high_score(int game_id) {
     case 3: return p.high_score_bricks;
     case 4: return p.high_score_chomp;
     case 5: return p.high_score_blocks;
-    case 6: return p.high_score_snake;
-    case 7: return p.high_score_drop_four;
+    case 6: return p.high_score_drop_four;
     default: return 0;
   }
 }

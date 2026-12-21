@@ -1837,7 +1837,7 @@ void test_phase1_touch_unification_and_bugfixes() {
   eng.on_touch_up(2640U);
   LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC);
 
-  // 4. Blocks & Snake kinematic swipes through eval_kinematic_*_swipe.
+  // 4. Blocks kinematic swipes & release-flick fallback through eval_kinematic_*_swipe.
   rs.nav.gui_page = PageId::GAMES;
   rs.nav.active_game = 5;  // Blocks
   frame_hits().clear();
@@ -1854,8 +1854,7 @@ void test_phase1_touch_unification_and_bugfixes() {
   eng.on_touch_up(3380U);
   LATTER_CHECK(game_input().pop(gev) && gev.cmd == GameInputCmd::HARD_DROP);
 
-  // Snake release-flick fallback (quick flick commits on release via eval_kinematic_horiz_swipe).
-  rs.nav.active_game = 6;
+  // Blocks release-flick fallback (quick flick commits on release via eval_kinematic_horiz_swipe).
   game_input().clear();
   const int flick_px = std::max(layout().flick_min(), layout().swipe_min() - 2);
   eng.on_touch_down(SCREEN_CX, SCREEN_H / 2, 3900U);

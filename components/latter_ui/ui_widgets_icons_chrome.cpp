@@ -208,7 +208,6 @@ const char *route_icon_slug(RouteId route) noexcept {
     case RouteId::GAMES_BRICKS:        return "mdi:wall";
     case RouteId::GAMES_CHOMP:         return "mdi:pac-man";
     case RouteId::GAMES_BLOCKS:        return "mdi:toy-brick";
-    case RouteId::GAMES_SNAKE:         return "mdi:snake";
     case RouteId::GAMES_DROP_FOUR:     return "mdi:dots-grid";
     case RouteId::SETTINGS_DISPLAY:    return "mdi:brightness-6";
     case RouteId::SETTINGS_INTERFACE:  return "mdi:apps";
@@ -295,7 +294,6 @@ void draw_route_icon(Rgb565Surface &it, RouteId route, int cx, int cy, int r,
     case RouteId::GAMES_BRICKS:        fb = "mdi:view-grid"; break;
     case RouteId::GAMES_CHOMP:         fb = "mdi:ghost"; break;
     case RouteId::GAMES_BLOCKS:        fb = "mdi:view-grid"; break;
-    case RouteId::GAMES_SNAKE:         fb = "mdi:gamepad-variant"; break;
     case RouteId::GAMES_DROP_FOUR:     fb = "mdi:circle-multiple"; break;
     default:                           fb = "mdi:cog"; break;
   }

@@ -1,4 +1,5 @@
 #include "games_internal.h"
+#include "ui_touch_engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,8 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     st.last_sink_ms = 0U;
     st.wave_clear_ms = 0U;
     st.popup_ms = 0U;
+    st.last_bump_ms = 0U;
+    st.over_since_ms = 0U;
     st.combo_streak = 0;
     st.game_score = 0;
     st.round_over = false;
@@ -76,6 +79,7 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     if (st.time_left_f <= 0.0f) {
       st.time_left_f = 0.0f;
       st.round_over = true;
+      st.over_since_ms = now_ms;
       if (st.game_score > high_score_marbles) {
         high_score_marbles = st.game_score;
         st.is_new_high = true;
@@ -102,31 +106,44 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     peg_y[p] = static_cast<float>(cy) + s_p * peg_ring_r;
   }
 
+  GameInputEvent qev{};
+  while (game_input().pop(qev)) {
+    if (qev.cmd == GameInputCmd::PLAY_AGAIN && st.round_over &&
+        (now_ms - st.over_since_ms >= 400U)) {
+      reset_full_game();
+      game_imu_retare_flag() = true;
+    }
+  }
+
   if (marble_touch_x >= 0.0f || game_btn_pressed) {
+    const bool from_hw_btn = game_btn_pressed;
     const float tx = (marble_touch_x >= 0.0f) ? marble_touch_x : static_cast<float>(cx);
     const float ty = (marble_touch_y >= 0.0f) ? marble_touch_y : static_cast<float>(cy);
     marble_touch_x = -1.0f;
     game_btn_pressed = false;
 
     if (st.round_over) {
-      reset_full_game();
-      game_imu_retare_flag() = true;
-    } else {
+      if (from_hw_btn && (now_ms - st.over_since_ms >= 400U)) {
+        reset_full_game();
+        game_imu_retare_flag() = true;
+      }
+    } else if (st.last_bump_ms == 0U || (now_ms - st.last_bump_ms >= 1500U)) {
+      // Gentle localized table-bump on 1.5 s cooldown (assists unstuck marbles without auto-clearing waves)
+      st.last_bump_ms = now_ms;
       st.ring_wave_x = tx;
       st.ring_wave_y = ty;
       st.ring_wave_r = game_f(12.0f);
       const float ref_r = game_f(16.0f);
       const float near_d = game_f(22.0f);
-      const float imp_near = game_f(620.0f);
-      const float imp_base = game_f(480.0f);
-      const float imp_peak = game_f(680.0f);
-      const float imp_cap = game_f(820.0f);
-      const float falloff_ref = std::max(1.0f, game_f(12.5f));
+      const float max_b_dist = game_f(185.0f);
+      const float imp_near = game_f(220.0f);
+      const float imp_cap = game_f(255.0f);
       for (int i = 0; i < 5; i++) {
         if (balls[i].sunk) continue;
         const float tdx = balls[i].x - tx;
         const float tdy = balls[i].y - ty;
         const float tdist = std::sqrt(tdx * tdx + tdy * tdy);
+        if (tdist >= max_b_dist) continue;
         const float mass_scale = ref_r / std::max(1.0f, balls[i].r);
         if (tdist < near_d) {
           const float rnd_angle = static_cast<float>(static_cast<uint32_t>(i * 72) + (now_ms % 360U)) * (PI_F / 180.0f);
@@ -135,7 +152,8 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
           balls[i].vx += c_rnd * imp_near * mass_scale;
           balls[i].vy += s_rnd * imp_near * mass_scale;
         } else {
-          const float impulse = std::min(imp_cap, (imp_base + (imp_peak / (tdist / falloff_ref + 1.0f))) * mass_scale);
+          const float falloff = 1.0f - (tdist / max_b_dist);
+          const float impulse = std::min(imp_cap, game_f(100.0f + 145.0f * falloff) * mass_scale);
           balls[i].vx += (tdx / tdist) * impulse;
           balls[i].vy += (tdy / tdist) * impulse;
         }
@@ -168,27 +186,47 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
       const float dist_hole = std::sqrt(dx * dx + dy * dy);
 
       if (dist_hole < hole_cap_r) {
-        balls[i].sunk = true;
-        balls[i].sink_start_ms = now_ms;
-        balls[i].sink_x = balls[i].x;
-        balls[i].sink_y = balls[i].y;
-        balls[i].vx = 0.0f;
-        balls[i].vy = 0.0f;
-        sunk_count++;
-
-        if (st.last_sink_ms > 0U && (now_ms - st.last_sink_ms < 3500U)) {
-          st.combo_streak = std::min(4, st.combo_streak + 1);
+        const float ball_spd = std::sqrt(balls[i].vx * balls[i].vx + balls[i].vy * balls[i].vy);
+        const float max_sink_spd = game_f(240.0f);
+        if (ball_spd > max_sink_spd && dist_hole > 0.5f) {
+          // Rim-out / lip-out: balls moving too fast deflect off the hole lip instead of vacuuming in
+          const float rnx = dx / dist_hole;
+          const float rny = dy / dist_hole;
+          balls[i].x = static_cast<float>(cx) + rnx * (hole_cap_r + 1.0f);
+          balls[i].y = static_cast<float>(cy) + rny * (hole_cap_r + 1.0f);
+          const float lip_spd = ball_spd * 0.55f;
+          const float tang = (((i + st.wave_num) & 1) != 0) ? 0.22f : -0.22f;
+          balls[i].vx = (rnx - rny * tang) * lip_spd;
+          balls[i].vy = (rny + rnx * tang) * lip_spd;
+          if (pending_game_sfx() == 0) pending_game_sfx() = 7;
         } else {
-          st.combo_streak = 1;
+          balls[i].sunk = true;
+          balls[i].sink_start_ms = now_ms;
+          balls[i].sink_x = balls[i].x;
+          balls[i].sink_y = balls[i].y;
+          balls[i].vx = 0.0f;
+          balls[i].vy = 0.0f;
+          sunk_count++;
+
+          if (st.last_sink_ms > 0U && (now_ms - st.last_sink_ms < 3500U)) {
+            st.combo_streak = std::min(4, st.combo_streak + 1);
+          } else {
+            st.combo_streak = 1;
+          }
+          st.last_sink_ms = now_ms;
+          const int pts = 200 + (st.combo_streak - 1) * 150;
+          st.game_score += pts;
+          if (st.game_score > high_score_marbles) {
+            high_score_marbles = st.game_score;
+            st.is_new_high = true;
+            schedule_persisted_prefs_save(now_ms);
+          }
+          st.popup_pts = pts;
+          st.popup_combo = st.combo_streak;
+          st.popup_ms = now_ms;
+          pending_game_sfx() = 6;
+          continue;
         }
-        st.last_sink_ms = now_ms;
-        const int pts = 200 + (st.combo_streak - 1) * 150;
-        st.game_score += pts;
-        st.popup_pts = pts;
-        st.popup_combo = st.combo_streak;
-        st.popup_ms = now_ms;
-        pending_game_sfx() = 6;
-        continue;
       }
 
       if (dist_hole < hole_bevel_r && dist_hole >= hole_cap_r) {
@@ -253,6 +291,14 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
         if (v_dot_n > 0.0f) {
           balls[i].vx -= (1.0f + bounce) * v_dot_n * nx;
           balls[i].vy -= (1.0f + bounce) * v_dot_n * ny;
+          // Subtle tangential scatter prevents center taps from parabolic-focusing all balls straight back to (cx, cy)
+          const float scat = (((i + st.wave_num) & 1) != 0) ? 0.13f : -0.13f;
+          float ss = 0.0f, cs = 1.0f;
+          fast_sincos(scat, ss, cs);
+          const float rvx = balls[i].vx * cs - balls[i].vy * ss;
+          const float rvy = balls[i].vx * ss + balls[i].vy * cs;
+          balls[i].vx = rvx;
+          balls[i].vy = rvy;
         }
         const float tx_w = -ny;
         const float ty_w = nx;
@@ -332,11 +378,15 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   render_game_hud_footer(it, cx, hud_buf, ctx.font_small, time_remaining < 10 ? ctx.col_orange : ctx.col_gold);
   render_back_button(it, cx, ctx.font_small, layout().back_y, "Exit");
 
-  fast_circle(it, cx, cy, game_px(34), ctx.col_dark_gray);
-  fast_circle(it, cx, cy, game_px(30), ctx.col_slate);
-  fast_circle(it, cx, cy, game_px(29), ctx.col_white);
-  fast_circle(it, cx, cy, game_px(28), ctx.col_white);
-  fast_filled_circle(it, cx, cy, game_px(25), ctx.col_bg);
+  fast_circle_aa(it, cx, cy, static_cast<float>(game_px(34)), ctx.col_dark_gray, 1.3f);
+  fast_circle_aa(it, cx, cy, static_cast<float>(game_px(30)), ctx.col_slate, 1.4f);
+  fast_circle_aa(it, cx, cy, static_cast<float>(game_px(28)), ctx.col_white, 1.8f);
+  fast_filled_circle_aa(it, cx, cy, game_px(25), ctx.col_bg);
+  if (st.last_bump_ms > 0U && (now_ms - st.last_bump_ms < 1500U)) {
+    const float frac = static_cast<float>(now_ms - st.last_bump_ms) / 1500.0f;
+    const UiColor cd_col = mix_color_q8(ctx.col_slate, ctx.col_cyan, static_cast<int>(frac * 255.0f));
+    fast_circle_aa(it, cx, cy, static_cast<float>(game_px(38)), cd_col, 1.4f);
+  }
 
   const float swirl = static_cast<float>((now_ms / 25U) % 360U) * (PI_F / 180.0f);
   for (int s = 0; s < 4; s++) {
@@ -410,18 +460,18 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     } else {
       std::snprintf(pop_buf, sizeof(pop_buf), "+%d", st.popup_pts);
     }
-    fast_print(it, cx, py, ctx.font_small, st.popup_combo > 1 ? ctx.col_white : ctx.col_gold,
-               UiTextAlign::CENTER, pop_buf);
+    ui::shadow_print(it, cx, py, ctx.font_small, st.popup_combo > 1 ? ctx.col_white : ctx.col_gold,
+                     UiTextAlign::CENTER, pop_buf);
   }
 
   if (!st.round_over && in_wave_pause) {
     char w_buf[36];
     if (now_ms - st.wave_clear_ms < 1100U) {
       std::snprintf(w_buf, sizeof(w_buf), "WAVE %d CLEAR! +6s", st.wave_num - 1);
-      fast_print(it, cx, cy - game_px(107), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, w_buf);
+      ui::shadow_print(it, cx, cy - game_px(107), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, w_buf);
     } else {
       std::snprintf(w_buf, sizeof(w_buf), "GET READY! WAVE %d", st.wave_num);
-      fast_print(it, cx, cy - game_px(107), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, w_buf);
+      ui::shadow_print(it, cx, cy - game_px(107), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, w_buf);
     }
   }
 
@@ -484,6 +534,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     st.feedback_b = ctx.col_gold.b;
     st.feedback_timer = 0U;
     st.round_banner_ms = 0U;
+    st.over_since_ms = 0U;
     st.round_over = false;
     st.is_new_high = false;
     clear_pinned();
@@ -513,21 +564,42 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   const float max_aim_dx = game_f(173.0f);
   const float min_aim_y = static_cast<float>(dp_px(48));
   const float max_aim_y = bow_y - static_cast<float>(dp_px(50));
-  const float raw_ax = std::clamp(static_cast<float>(cx) + roll_delta * game_f(6.8f),
-                                  static_cast<float>(cx) - max_aim_dx, static_cast<float>(cx) + max_aim_dx);
-  const float raw_ay = std::clamp(target_base_y - pitch_delta * game_f(6.8f), min_aim_y, max_aim_y);
+  float raw_ax = std::clamp(static_cast<float>(cx) + roll_delta * game_f(6.8f),
+                            static_cast<float>(cx) - max_aim_dx, static_cast<float>(cx) + max_aim_dx);
+  float raw_ay = std::clamp(target_base_y - pitch_delta * game_f(6.8f), min_aim_y, max_aim_y);
+  // Clamp reticle inside circular bezel / SafeFrame arena radius so Pocket 466x466R never clips reticle
+  const float max_aim_r = static_cast<float>(std::min(SCREEN_W, SCREEN_H) / 2 - game_px(26));
+  const float rad_dx = raw_ax - static_cast<float>(cx);
+  const float rad_dy = raw_ay - static_cast<float>(cy);
+  const float rad_d = std::sqrt(rad_dx * rad_dx + rad_dy * rad_dy);
+  if (rad_d > max_aim_r && rad_d > 0.1f) {
+    raw_ax = static_cast<float>(cx) + (rad_dx / rad_d) * max_aim_r;
+    raw_ay = static_cast<float>(cy) + (rad_dy / rad_d) * max_aim_r;
+  }
   st.smooth_ax += (raw_ax - st.smooth_ax) * 0.45f;
   st.smooth_ay += (raw_ay - st.smooth_ay) * 0.45f;
 
   const int round_goal = 20 + std::min(5, st.round_num - 1) * 4;
 
+  GameInputEvent qev{};
+  while (game_input().pop(qev)) {
+    if (qev.cmd == GameInputCmd::PLAY_AGAIN && st.round_over &&
+        (now_ms - st.over_since_ms >= 400U)) {
+      reset_full_game();
+      game_imu_retare_flag() = true;
+    }
+  }
+
   if (game_btn_pressed || marble_touch_x >= 0.0f) {
+    const bool from_hw_btn = game_btn_pressed;
     game_btn_pressed = false;
     marble_touch_x = -1.0f;
 
     if (st.round_over) {
-      reset_full_game();
-      game_imu_retare_flag() = true;
+      if (from_hw_btn && (now_ms - st.over_since_ms >= 400U)) {
+        reset_full_game();
+        game_imu_retare_flag() = true;
+      }
     } else if (!st.arrow_in_flight && st.arrows_left > 0 &&
                (st.round_banner_ms == 0U || now_ms - st.round_banner_ms >= 3000U)) {
       st.arrow_in_flight = true;
@@ -623,6 +695,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
       if (st.arch_score > high_score_archery) {
         high_score_archery = st.arch_score;
         st.is_new_high = true;
+        schedule_persisted_prefs_save(now_ms);
       }
 
       if (st.arrows_left <= 0) {
@@ -631,14 +704,15 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
           if (st.arch_score > high_score_archery) {
             high_score_archery = st.arch_score;
             st.is_new_high = true;
+            schedule_persisted_prefs_save(now_ms);
           }
-          if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
           st.round_num++;
           st.round_pts = 0;
           st.round_banner_ms = now_ms;
           pending_game_sfx() = 5;
         } else {
           st.round_over = true;
+          st.over_since_ms = now_ms;
           if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
         }
       }
@@ -670,7 +744,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   const int ret_r = std::max(6, game_px(13));
   const int ret_in = std::max(2, game_px(5));
   const int ret_out = std::max(8, game_px(17));
-  fast_circle(it, rx_i, ry_i, ret_r, ctx.col_cyan);
+  fast_circle_aa(it, rx_i, ry_i, static_cast<float>(ret_r), ctx.col_cyan, 1.3f);
   fast_line(it, rx_i - ret_out, ry_i, rx_i - ret_in, ry_i, ctx.col_cyan);
   fast_line(it, rx_i + ret_in, ry_i, rx_i + ret_out, ry_i, ctx.col_cyan);
   fast_line(it, rx_i, ry_i - ret_out, rx_i, ry_i - ret_in, ctx.col_cyan);
@@ -755,14 +829,14 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     char rb[36];
     if (now_ms - st.round_banner_ms < 1100U) {
       std::snprintf(rb, sizeof(rb), "ROUND %d CLEAR!", st.round_num - 1);
-      fast_print(it, cx, cy - dp_px(8), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, rb);
+      ui::shadow_print(it, cx, cy - dp_px(8), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, rb);
     } else {
       std::snprintf(rb, sizeof(rb), "ROUND %d! GOAL %d", st.round_num, round_goal);
-      fast_print(it, cx, cy - dp_px(8), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, rb);
+      ui::shadow_print(it, cx, cy - dp_px(8), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, rb);
     }
   } else if (!st.round_over && st.hit_feedback[0] != '\0' && (now_ms - st.feedback_timer < 1100U)) {
-    fast_print(it, cx, cy - dp_px(8), ctx.font_date,
-               UiColor(st.feedback_r, st.feedback_g, st.feedback_b), UiTextAlign::CENTER, st.hit_feedback);
+    ui::shadow_print(it, cx, cy - dp_px(8), ctx.font_date,
+                     UiColor(st.feedback_r, st.feedback_g, st.feedback_b), UiTextAlign::CENTER, st.hit_feedback);
   }
 
   char wind_buf[20];
@@ -797,6 +871,11 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   }
 }
 
+#endif  // LATTER_HAS_IMU
+
+// ==============================================================================
+// 3B. Game 3: Bricks (Universal — IMU Tilt or Non-IMU Touch Slider)
+// ==============================================================================
 void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                         bool game_just_entered, float roll_delta,
                         float &marble_touch_x, bool &game_btn_pressed, int32_t &high_score_bricks) {
@@ -841,11 +920,21 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     }
   };
 
+#if LATTER_HAS_IMU
   const int paddle_y = std::min(layout().back_y - dp_px(76), cy + game_px(117));
+#else
+  const int paddle_y = std::min(layout().back_y - dp_px(88), cy + game_px(108));
+#endif
   const int paddle_w = game_px(58);
   const int paddle_h = game_px(10);
   const float ball_r = game_f(6.0f);
   const float paddle_rest_off = static_cast<float>(paddle_h) * 0.5f + ball_r;
+#if LATTER_HAS_IMU
+  const int max_pad_dx = game_px(136);
+#else
+  const int max_pad_dx = std::max(
+      dp_px(40), std::min(game_px(136), layout().safe_span(paddle_y, dp_px(16)) / 2 - paddle_w / 2));
+#endif
 
   auto reset_ball_on_paddle = [&]() {
     st.ball_launched = false;
@@ -862,15 +951,19 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
 
   auto reset_bricks_game = [&]() {
     st.last_phys_ms = now_ms;
+    st.over_since_ms = 0U;
     st.wave_num = 1;
     st.lives_left = 3;
     st.bricks_score = 0;
     st.rally_combo = 0;
     st.wall_bounces = 0;
     st.hit_brick_since_paddle = false;
+    st.ball_launched = false;
     st.round_over = false;
     st.is_new_high = false;
     st.smooth_paddle_x = static_cast<float>(cx);
+    st.touch_target_x = static_cast<float>(cx);
+    st.has_touch_target = false;
     st.debris_ms = 0U;
     st.popup_ms = 0U;
     st.banner_ms = 0U;
@@ -890,22 +983,53 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   st.last_phys_ms = now_ms;
   dt = std::clamp(dt, 0.012f, 0.075f);
 
-  const int max_pad_dx = game_px(136);
+#if LATTER_HAS_IMU
   const float raw_target_x = std::clamp(static_cast<float>(cx) + roll_delta * game_f(8.4f),
                                         static_cast<float>(cx - max_pad_dx),
                                         static_cast<float>(cx + max_pad_dx));
   st.smooth_paddle_x += (raw_target_x - st.smooth_paddle_x) * 0.34f;
+#else
+  (void)roll_delta;
+  if (!st.round_over && touch_gesture().active && touch_gesture().last_y < layout().back_y - dp_px(24)) {
+    st.touch_target_x = std::clamp(static_cast<float>(touch_gesture().last_x),
+                                   static_cast<float>(cx - max_pad_dx),
+                                   static_cast<float>(cx + max_pad_dx));
+    st.has_touch_target = true;
+  }
+  const float raw_target_x = st.has_touch_target
+      ? std::clamp(st.touch_target_x, static_cast<float>(cx - max_pad_dx), static_cast<float>(cx + max_pad_dx))
+      : static_cast<float>(cx);
+  st.smooth_paddle_x += (raw_target_x - st.smooth_paddle_x) * 0.72f;
+#endif
   const float paddle_x = st.smooth_paddle_x;
   const float target_speed = game_f(std::min(285.0f, 215.0f + static_cast<float>(st.wave_num - 1) * 14.0f));
 
+  GameInputEvent qev{};
+  while (game_input().pop(qev)) {
+    if (qev.cmd == GameInputCmd::PLAY_AGAIN && st.round_over &&
+        (now_ms - st.over_since_ms >= 400U)) {
+      reset_bricks_game();
+      game_imu_retare_flag() = true;
+    }
+  }
+
   if (marble_touch_x >= 0.0f || game_btn_pressed) {
+    const bool from_hw_btn = game_btn_pressed;
     marble_touch_x = -1.0f;
     game_btn_pressed = false;
     if (st.round_over) {
-      reset_bricks_game();
-      game_imu_retare_flag() = true;
+      if (from_hw_btn && (now_ms - st.over_since_ms >= 400U)) {
+        reset_bricks_game();
+        game_imu_retare_flag() = true;
+      }
     } else if (!st.ball_launched && (st.banner_ms == 0U || now_ms - st.banner_ms >= 3000U)) {
+#if LATTER_HAS_IMU
       float launch_ang = std::clamp(roll_delta * 0.025f, -0.52f, 0.52f);
+#else
+      float launch_ang = std::clamp(
+          ((paddle_x - static_cast<float>(cx)) / std::max(1.0f, static_cast<float>(max_pad_dx))) * 0.48f,
+          -0.48f, 0.48f);
+#endif
       if (std::fabs(launch_ang) < 0.14f) launch_ang = (now_ms & 1U) ? 0.22f : -0.22f;
       st.ball_vx = target_speed * fast_sin(launch_ang);
       st.ball_vy = -target_speed * fast_cos(launch_ang);
@@ -1018,6 +1142,7 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
           if (st.bricks_score > high_score_bricks) {
             high_score_bricks = st.bricks_score;
             st.is_new_high = true;
+            schedule_persisted_prefs_save(now_ms);
           }
           st.popup_x = bricks[b].x;
           st.popup_y = bricks[b].y;
@@ -1063,8 +1188,8 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         if (st.bricks_score > high_score_bricks) {
           high_score_bricks = st.bricks_score;
           st.is_new_high = true;
+          schedule_persisted_prefs_save(now_ms);
         }
-        if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
         st.wave_num++;
         if (st.lives_left < 3) st.lives_left++;
         std::snprintf(st.banner_text, sizeof(st.banner_text), "WAVE %d CLEAR! +%d", st.wave_num - 1, wave_bonus);
@@ -1079,11 +1204,12 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         reset_ball_on_paddle();
         if (st.lives_left <= 0) {
           st.round_over = true;
+          st.over_since_ms = now_ms;
           if (st.bricks_score > high_score_bricks) {
             high_score_bricks = st.bricks_score;
             st.is_new_high = true;
+            schedule_persisted_prefs_save(now_ms);
           }
-          if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
         }
       }
     }
@@ -1099,8 +1225,8 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   }
 
   const int dome_r = game_px(208);
-  fast_circle(it, cx, cy, dome_r, ctx.col_dark_gray);
-  fast_circle(it, cx, cy, dome_r - 1, scale_color(ctx.col_slate, 0.35f));
+  fast_circle_aa(it, cx, cy, static_cast<float>(dome_r), ctx.col_dark_gray, 1.3f);
+  fast_circle_aa(it, cx, cy, static_cast<float>(dome_r - 1), scale_color(ctx.col_slate, 0.35f), 1.0f);
 
   int bricks_remaining = 0;
   for (int b = 0; b < NUM_BRICKS; b++) {
@@ -1142,8 +1268,8 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   }
   if (st.popup_ms > 0U && (now_ms - st.popup_ms < 650U)) {
     const int py_off = static_cast<int>((now_ms - st.popup_ms) * static_cast<uint32_t>(game_px(22)) / 650U);
-    fast_print(it, st.popup_x, st.popup_y - py_off, ctx.font_small,
-               UiColor(st.popup_r, st.popup_g, st.popup_b), UiTextAlign::CENTER, st.popup_text);
+    ui::shadow_print(it, st.popup_x, st.popup_y - py_off, ctx.font_small,
+                     UiColor(st.popup_r, st.popup_g, st.popup_b), UiTextAlign::CENTER, st.popup_text);
   }
   if (st.banner_ms > 0U) {
     const uint32_t b_el = now_ms - st.banner_ms;
@@ -1151,31 +1277,55 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     if (b_el >= 3000U) {
       st.banner_ms = 0U;
     } else if (b_el < 1100U) {
-      fast_print(it, cx, cy - dp_px(21), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, st.banner_text);
+      ui::shadow_print(it, cx, cy - dp_px(21), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, st.banner_text);
     } else {
       char rdy_buf[32];
       std::snprintf(rdy_buf, sizeof(rdy_buf), "GET READY! WAVE %d", st.wave_num);
-      fast_print(it, cx, cy - dp_px(21), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, rdy_buf);
+      ui::shadow_print(it, cx, cy - dp_px(21), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, rdy_buf);
     }
   }
 
   render_brick_paddle(it, static_cast<int>(paddle_x), paddle_y, paddle_w, paddle_h,
                       ctx.theme_primary, ctx.col_white);
 
+#if !LATTER_HAS_IMU
+  // Non-IMU 1:1 touch-slider rail & pill thumb directly beneath the paddle
+  const int slider_y = std::min(layout().back_y - dp_px(54), paddle_y + dp_px(24));
+  const int track_x = cx - max_pad_dx;
+  const int track_w = std::max(dp_px(80), 2 * max_pad_dx);
+  const int track_h = std::max(6, dp_px(8));
+  fill_round_rect_aa(it, track_x, slider_y - track_h / 2, track_w, track_h,
+                     static_cast<float>(track_h) * 0.5f, kChromeTrack);
+  stroke_round_rect_aa(it, track_x, slider_y - track_h / 2, track_w, track_h,
+                       static_cast<float>(track_h) * 0.5f, kChromeCardBorder, kChromeCardBorder, 1);
+  const int thumb_w = std::max(dp_px(30), paddle_w / 2);
+  const int thumb_h = std::max(12, dp_px(14));
+  const int thumb_x = std::clamp(static_cast<int>(paddle_x) - thumb_w / 2, track_x, track_x + track_w - thumb_w);
+  fill_round_rect_aa(it, thumb_x, slider_y - thumb_h / 2, thumb_w, thumb_h,
+                     static_cast<float>(thumb_h) * 0.5f, ctx.theme_primary);
+  stroke_round_rect_aa(it, thumb_x, slider_y - thumb_h / 2, thumb_w, thumb_h,
+                       static_cast<float>(thumb_h) * 0.5f, ctx.col_white, ctx.col_white, 1);
+  if (!st.ball_launched && !st.round_over && st.banner_ms == 0U) {
+    ui::shadow_print(it, cx, cy + game_px(44), ctx.font_small, ctx.col_slate,
+                     UiTextAlign::CENTER, "SLIDE TO AIM · LIFT TO LAUNCH");
+  }
+#endif
+
   const int ball_r_px = std::max(3, static_cast<int>(std::round(ball_r)));
   if (st.ball_launched) {
-    fast_filled_circle(it, static_cast<int>(st.trail_x[3]), static_cast<int>(st.trail_y[3]),
-                       std::max(1, game_px(2)), UiColor(65, 52, 18));
-    fast_filled_circle(it, static_cast<int>(st.trail_x[2]), static_cast<int>(st.trail_y[2]),
-                       std::max(2, game_px(3)), UiColor(120, 95, 25));
-    fast_filled_circle(it, static_cast<int>(st.trail_x[0]), static_cast<int>(st.trail_y[0]),
-                       std::max(2, game_px(4)), UiColor(185, 145, 35));
+    fast_filled_circle_aa(it, static_cast<int>(st.trail_x[3]), static_cast<int>(st.trail_y[3]),
+                          std::max(1, game_px(2)), UiColor(65, 52, 18));
+    fast_filled_circle_aa(it, static_cast<int>(st.trail_x[2]), static_cast<int>(st.trail_y[2]),
+                          std::max(2, game_px(3)), UiColor(120, 95, 25));
+    fast_filled_circle_aa(it, static_cast<int>(st.trail_x[0]), static_cast<int>(st.trail_y[0]),
+                          std::max(2, game_px(4)), UiColor(185, 145, 35));
   }
-  fast_filled_circle(it, static_cast<int>(st.ball_x), static_cast<int>(st.ball_y), ball_r_px, ctx.col_gold);
-  fast_circle(it, static_cast<int>(st.ball_x), static_cast<int>(st.ball_y), ball_r_px, ctx.col_white);
+  fast_filled_circle_aa(it, static_cast<int>(st.ball_x), static_cast<int>(st.ball_y), ball_r_px, ctx.col_gold);
+  fast_circle_aa(it, static_cast<int>(st.ball_x), static_cast<int>(st.ball_y),
+                 static_cast<float>(ball_r_px), ctx.col_white, 1.2f);
   const int spec_off = std::max(1, ball_r_px / 3);
-  fast_filled_circle(it, static_cast<int>(st.ball_x) - spec_off, static_cast<int>(st.ball_y) - spec_off,
-                     std::max(1, game_px(2)), ctx.col_white);
+  fast_filled_circle_aa(it, static_cast<int>(st.ball_x) - spec_off, static_cast<int>(st.ball_y) - spec_off,
+                        std::max(1, game_px(2)), ctx.col_white);
 
   if (st.round_over) {
     char title_buf[32];
@@ -1197,6 +1347,8 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
                         ctx.theme_primary, ctx.col_white, ctx.col_gold, ctx.col_slate, WidgetId::GAME_OVER_CTA);
   }
 }
+
+#if LATTER_HAS_IMU
 
 void render_game_chomp(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                        bool game_just_entered, float roll_delta, float pitch_delta,
@@ -1389,7 +1541,10 @@ void render_game_chomp(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &
         st.snack_score++;
         st.chomp_timer = now_ms;
         st.chomp_word_idx = (st.chomp_word_idx + 1) % 5;
-        if (st.snack_score > high_score_chomp) high_score_chomp = st.snack_score;
+        if (st.snack_score > high_score_chomp) {
+          high_score_chomp = st.snack_score;
+          schedule_persisted_prefs_save(now_ms);
+        }
         if (st.snacks_left <= 0) {
           st.snack_score += 3;
           if (st.snack_score > high_score_chomp) {
@@ -1434,7 +1589,7 @@ void render_game_chomp(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &
   const bool is_chomping = in_celebration || (st.chomp_timer > 0U && (now_ms - st.chomp_timer < 520U));
   const bool mouth_open = (!in_celebration && nearest_dist < game_f(82.0f));
 
-  fast_circle(it, cx, cy, game_px(208), ctx.col_dark_gray);
+  fast_circle_aa(it, cx, cy, static_cast<float>(game_px(208)), ctx.col_dark_gray, 1.3f);
   fast_line(it, cx - game_px(151), bot_wall_y, cx + game_px(151), bot_wall_y, ctx.col_dark_gray);
   char t_buf[56];
   std::snprintf(t_buf, sizeof(t_buf), "Lv %d  •  Left:%d/7  •  Score:%d  •  Best:%d",
@@ -1466,17 +1621,17 @@ void render_game_chomp(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &
                            UiColor(confetti[c].r, confetti[c].g, confetti[c].b));
       }
       std::snprintf(p_msg, sizeof(p_msg), "LEVEL %d CLEAR!", st.level_num);
-      fast_print(it, cx, imy - game_px(62), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, p_msg);
+      ui::shadow_print(it, cx, imy - game_px(62), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, p_msg);
     } else {
       std::snprintf(p_msg, sizeof(p_msg), "GET READY! LEVEL %d", st.level_num + 1);
-      fast_print(it, cx, imy - game_px(62), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, p_msg);
+      ui::shadow_print(it, cx, imy - game_px(62), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, p_msg);
     }
   } else if (is_chomping) {
     static constexpr const char *CHOMP_WORDS[5] = {
         "NOM NOM!", "YUMMY!", "COOKIE!", "CHOMP!", "DELICIOUS!"};
     const int pop_y = (imy > (SCREEN_H * 32) / 100) ? (imy - game_px(52)) : (imy + game_px(52));
     const int pop_x = std::clamp(imx, dp_px(100), SCREEN_W - dp_px(100));
-    fast_print(it, pop_x, pop_y, ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, CHOMP_WORDS[st.chomp_word_idx]);
+    ui::shadow_print(it, pop_x, pop_y, ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, CHOMP_WORDS[st.chomp_word_idx]);
     fast_filled_circle(it, imx - game_px(42), imy - game_px(16), std::max(2, game_px(3)), ctx.col_gold);
     fast_filled_circle(it, imx + game_px(42), imy - game_px(16), std::max(2, game_px(3)), ctx.col_cyan);
   }

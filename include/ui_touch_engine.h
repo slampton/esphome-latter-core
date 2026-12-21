@@ -714,7 +714,10 @@ class TouchGestureEngine {
   DeviceUiCommandEffects execute_device_ui_command(std::string_view cmd, uint32_t now_ms);
   DeviceUiCommandEffects clear_showcase(uint32_t now_ms, bool return_to_start_on_reel = true);
   DeviceUiCommandEffects tick_showcase(uint32_t now_ms);
-  void clear_game_drag_state() noexcept { snake_drag_active_ = false; }
+  void clear_game_drag_state() noexcept {
+    blocks_drag_active_ = false;
+    blocks_drag_stepped_ = false;
+  }
   void scrub_security_modals(bool schedule_redraw = false);
 
   // Internal cross-TU helpers (implemented in touch_engine.cpp / touch_dispatch_*.cpp / showcase_engine.cpp)
@@ -870,9 +873,10 @@ class TouchGestureEngine {
   bool wheel_drag_dirty_{false};
   bool pending_doorbell_unlock_{false};
   int music_scroll_last_y_{0};
-  int snake_drag_x_{0};
-  int snake_drag_y_{0};
-  bool snake_drag_active_{false};
+  int blocks_drag_x_{0};
+  int blocks_drag_y_{0};
+  bool blocks_drag_active_{false};
+  bool blocks_drag_stepped_{false};
   uint8_t remote_sync_depth_{0U};
   bool remote_sync_entry_active_{false};
   std::string pending_pin_feedback_{};

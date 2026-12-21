@@ -30,7 +30,7 @@
 | **Sky & Weather** | Current conditions, 5-day forecast, solar arc, and 3D lunar phase over animated clouds, fog, rain, snow, plasma-bolt storms, tumbling leaves, and night shooting stars |
 | **Calendar** | 4-tab agenda app with configurable default tab (**Overview**, **Day**, **Week**, **Month**), session-only Overview `<`/`>` lookahead stepping, event detail, deletion, and `+ Add Event` composer (including voice dictation and Home Assistant `zone.*` location picker) |
 | **Tools & Pinned** | Calculator, Dice, Coin Flip, and Flashlight on all boards, plus Bubble Level (IMU boards), classic Analog Chronograph (round displays), and multi-page variable-span **Pinned** shortcut grids |
-| **Games** | Marbles (universal), Archery, Bricks, and Chomp on IMU displays; Blocks, Snake, and Drop Four (1P AI & 2P) on non-IMU touch displays, with a quick-mute icon on the launcher header |
+| **Games** | Universal Marbles and Bricks (IMU tilt or non-IMU touch slider), Archery and Chomp on IMU displays; Blocks and Drop Four (1P AI & 2P) on non-IMU touch displays, with a centered Play pill and right-flank mute button |
 | **Settings** | Single-page `2×3` tile grid aligned 1:1 with Latter Studio (**Display**, **Interface**, **Audio**, **Power**, **Presence** on roaming BLE displays, and **System** for Device Info, Software Update, and Restart), optional PIN or Studio-Only access lock, zero `"N/A"` rows, and 2-way sync with Latter Studio |
 
 ---

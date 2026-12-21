@@ -12,7 +12,7 @@ using namespace latter_core;
 
 #if !LATTER_HAS_IMU
 // ==============================================================================
-// 5. Touch-Native Games (Blocks, Snake, Drop Four — Stationary / No-IMU Boards)
+// 5. Touch-Native Games (Blocks & Drop Four — Stationary / No-IMU Boards)
 // ==============================================================================
 namespace {
 
@@ -150,6 +150,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     st.lock_resets = 0;
     if (!blocks_can_place(st.board, st.cur_piece, st.cur_rot, st.cur_x, st.cur_y)) {
       st.game_over = true;
+      st.over_since_ms = now_ms;
       if (st.score > high_score_blocks) {
         high_score_blocks = st.score;
         st.is_new_high = true;
@@ -172,6 +173,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     st.level = 1;
     st.game_over = false;
     st.is_new_high = false;
+    st.over_since_ms = 0U;
     st.clearing_mask = 0U;
     st.clear_start_ms = 0U;
     game_input().clear();
@@ -259,7 +261,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   GameInputEvent ev{};
   while (qin.pop(ev)) {
     if (ev.cmd == GameInputCmd::PLAY_AGAIN) {
-      if (st.game_over) reset_game();
+      if (st.game_over && (now_ms - st.over_since_ms >= 400U)) reset_game();
       continue;
     }
     if (st.game_over || st.clearing_mask != 0U) continue;
@@ -355,45 +357,31 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     }
   }
 
-  // Responsive multi-geometry layout driven by aspect ratio & SizeClass
+  // Unified canonical GUI across all non-IMU geometries (320x480, 720x720, 800x480..1280x800):
+  // Centered [ 10x20 Well | Right HUD (NEXT, HOLD, SCORE/BEST/LV/LN) ] above one bottom 1x4 control bar.
   const auto &ly = layout();
   const int min_hit = ly.min_hit_px();
-  const bool is_portrait_compact = (SCREEN_H > SCREEN_W) && (ly.size_class == SizeClass::Compact);
-  const bool is_landscape = (SCREEN_W > SCREEN_H);
+  const int ctrl_h = std::max(dp_px(44), min_hit);
+  const int ctrl_y = ly.back_y - dp_px(22) - ctrl_h;
+  const int ctrl_gap = dp_px(8);
+  const int row_safe = ly.band_safe_span(ctrl_y + ctrl_h / 2, ctrl_h, dp_px(10));
+  const int deck_w = std::min(row_safe, dp_px(420));
+  const int ctrl_bw = std::max(min_hit, (deck_w - 3 * ctrl_gap) / 4);
 
-  int cell = 18;
-  int well_x = dp_px(12);
-  int well_y = dp_px(14);
-  int well_w = 180;
-  int well_h = 360;
-  int right_col_w = 0;
-
-  if (is_portrait_compact) {
-    const int btn_h_est = std::max(dp_px(48), min_hit);
-    const int avail_h = std::max(200, ly.back_y - dp_px(24) - btn_h_est - dp_px(14));
-    const int avail_w = (SCREEN_W * 58) / 100;
-    cell = std::clamp(std::min(avail_w / 10, avail_h / 20), 12, 28);
-    well_w = 10 * cell;
-    well_h = 20 * cell;
-    well_x = dp_px(10);
-    well_y = dp_px(14);
-  } else if (is_landscape) {
-    cell = std::clamp((ly.back_y - dp_px(36)) / 20, 12, 30);
-    well_w = 10 * cell;
-    well_h = 20 * cell;
-    well_x = (SCREEN_W - well_w) / 2;
-    well_y = dp_px(14);
-  } else {
-    const int avail_h = std::max(240, ly.back_y - dp_px(56));
-    cell = std::clamp(std::min((SCREEN_W * 40) / 100 / 10, avail_h / 20), 14, 34);
-    well_w = 10 * cell;
-    well_h = 20 * cell;
-    const int col_gap = dp_px(18);
-    right_col_w = std::min(dp_px(192), std::max(dp_px(136), SCREEN_W - well_w - col_gap - dp_px(36)));
-    const int total_w = well_w + col_gap + right_col_w;
-    well_x = std::max(dp_px(16), (SCREEN_W - total_w) / 2);
-    well_y = std::max(dp_px(16), (ly.back_y - dp_px(24) - well_h) / 2);
-  }
+  const int top_y = dp_px(12);
+  const int stage_bot = ctrl_y - dp_px(8);
+  const int avail_h = std::max(160, stage_bot - top_y);
+  const int col_gap = dp_px(10);
+  const int stage_safe_w = ly.band_safe_span((top_y + stage_bot) / 2, avail_h, dp_px(10));
+  const int side_w = std::clamp(dp_px(96), std::max(72, min_hit), std::min(dp_px(140), stage_safe_w / 3));
+  const int avail_well_w = std::max(100, stage_safe_w - side_w - col_gap);
+  const int cell = std::clamp(std::min(avail_well_w / 10, avail_h / 20), 10, dp_px(28));
+  st.cell_px = static_cast<int16_t>(cell);
+  const int well_w = 10 * cell;
+  const int well_h = 20 * cell;
+  const int total_stage_w = well_w + col_gap + side_w;
+  const int well_x = std::max(dp_px(8), (SCREEN_W - total_stage_w) / 2);
+  const int well_y = top_y + std::max(0, (avail_h - well_h) / 2);
 
   // Well backdrop & subtle grid
   fill_rect_row_major(it, well_x, well_y, well_w, well_h, kChromeTrack);
@@ -494,124 +482,52 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   std::snprintf(lv_buf, sizeof(lv_buf), "LV %d", st.level);
   std::snprintf(ln_buf, sizeof(ln_buf), "%d LN", st.lines);
 
-  if (is_portrait_compact) {
-    const int hx = well_x + well_w + dp_px(10);
-    const int hw = std::max(dp_px(84), SCREEN_W - hx - dp_px(10));
+  // Unified right HUD column (NEXT, HOLD, SCORE/BEST/LV/LN)
+  {
+    const int hx = well_x + well_w + col_gap;
+    const int hw = side_w;
     const int hcx = hx + hw / 2;
     const int card_gap = dp_px(8);
-    const int next_h = dp_px(80);
-    const int hold_h = dp_px(76);
+    const int next_h = std::clamp((well_h * 24) / 100, dp_px(56), dp_px(86));
+    const int hold_h = std::clamp((well_h * 24) / 100, std::max(min_hit, dp_px(56)), dp_px(86));
     const int stats_y = well_y + next_h + hold_h + 2 * card_gap;
-    const int stats_h = std::max(dp_px(140), well_y + well_h - stats_y);
+    const int stats_h = std::max(dp_px(84), well_y + well_h - stats_y);
 
     render_card_box(it, hx, well_y, hw, next_h, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
                     GlassVariant::Clear, ctx.col_white);
     ui::shadow_print(it, hcx, well_y + dp_px(13), ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "NEXT");
-    draw_blocks_mini_piece(it, hx + 4, well_y + dp_px(24), hw - 8, next_h - dp_px(30), peek_next_piece(), ctx);
+    draw_blocks_mini_piece(it, hx + 4, well_y + dp_px(22), hw - 8, next_h - dp_px(26), peek_next_piece(), ctx);
 
     draw_hold_card(hx, well_y + next_h + card_gap, hw, hold_h);
 
     render_card_box(it, hx, stats_y, hw, stats_h, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
                     GlassVariant::Clear, ctx.col_white);
-    {
-      const int sm_h = std::max(12, kAutoFonts.small);
-      const int dt_h = std::max(16, kAutoFonts.date);
-      const VStackItem items[6] = {
-          {sm_h, 0, -1},
-          {dt_h, dp_px(2), 1},
-          {sm_h, dp_px(6), 2},
-          {sm_h, dp_px(2), 1},
-          {sm_h, dp_px(6), 2},
-          {sm_h, dp_px(2), 1},
-      };
-      const VStackLayout sv = solve_vstack(stats_y + dp_px(6), stats_y + stats_h - dp_px(6), items, 6, true);
-      ui::shadow_print(it, hcx, sv.cy[0], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SCORE");
-      ui::shadow_print(it, hcx, sv.cy[1], ctx.font_date, ctx.col_white, UiTextAlign::CENTER, score_buf);
-      ui::shadow_print(it, hcx, sv.cy[2], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "BEST");
-      ui::shadow_print(it, hcx, sv.cy[3], ctx.font_small, ctx.col_gold, UiTextAlign::CENTER, best_buf);
-      ui::shadow_print(it, hcx, sv.cy[4], ctx.font_small, ctx.col_cyan, UiTextAlign::CENTER, lv_buf);
-      ui::shadow_print(it, hcx, sv.cy[5], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, ln_buf);
-    }
+    const int sm_h = std::max(12, kAutoFonts.small);
+    const int dt_h = std::max(16, kAutoFonts.date);
+    const VStackItem items[6] = {
+        {sm_h, 0, -1},
+        {dt_h, dp_px(2), 1},
+        {sm_h, dp_px(5), 2},
+        {sm_h, dp_px(2), 1},
+        {sm_h, dp_px(5), 2},
+        {sm_h, dp_px(2), 1},
+    };
+    const VStackLayout sv = solve_vstack(stats_y + dp_px(5), stats_y + stats_h - dp_px(5), items, 6, true);
+    ui::shadow_print(it, hcx, sv.cy[0], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SCORE");
+    ui::shadow_print(it, hcx, sv.cy[1], ctx.font_date, ctx.col_white, UiTextAlign::CENTER, score_buf);
+    ui::shadow_print(it, hcx, sv.cy[2], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "BEST");
+    ui::shadow_print(it, hcx, sv.cy[3], ctx.font_small, ctx.col_gold, UiTextAlign::CENTER, best_buf);
+    ui::shadow_print(it, hcx, sv.cy[4], ctx.font_small, ctx.col_cyan, UiTextAlign::CENTER, lv_buf);
+    ui::shadow_print(it, hcx, sv.cy[5], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, ln_buf);
+  }
 
-    // Bottom 4 tactile >= 7.0 mm frosted-glass controls
-    const int bh = std::max(dp_px(48), min_hit);
-    const int by = std::min(ly.back_y - dp_px(18) - bh, well_y + well_h + dp_px(8));
-    const int gap = dp_px(8);
-    const int row_safe = ly.band_safe_span(by + bh / 2, bh, dp_px(8));
-    const int bw = std::max(40, (row_safe - 3 * gap) / 4);
-    const int x0_btn = ctx.cx - (4 * bw + 3 * gap) / 2;
-    draw_ctrl_btn(x0_btn + 0 * (bw + gap), by, bw, bh, "mdi:chevron-left", WidgetId::GAME_CTRL_LEFT);
-    draw_ctrl_btn(x0_btn + 1 * (bw + gap), by, bw, bh, "mdi:rotate-right", WidgetId::GAME_CTRL_ROTATE, true);
-    draw_ctrl_btn(x0_btn + 2 * (bw + gap), by, bw, bh, "mdi:arrow-collapse-down", WidgetId::GAME_CTRL_DROP);
-    draw_ctrl_btn(x0_btn + 3 * (bw + gap), by, bw, bh, "mdi:chevron-right", WidgetId::GAME_CTRL_RIGHT);
-  } else if (is_landscape) {
-    // Landscape: left column NEXT/HOLD/stats, center well, right column 2x2 controls
-    const int col_w = std::max(dp_px(76), well_x - dp_px(16));
-    const int lx = dp_px(8);
-    const int rx = well_x + well_w + dp_px(8);
-    const int box_h = dp_px(78);
-    render_card_box(it, lx, well_y, col_w, box_h, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
-                    GlassVariant::Clear, ctx.col_white);
-    ui::shadow_print(it, lx + col_w / 2, well_y + dp_px(14), ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "NEXT");
-    draw_blocks_mini_piece(it, lx + 4, well_y + dp_px(24), col_w - 8, box_h - dp_px(30), peek_next_piece(), ctx);
-    draw_hold_card(lx, well_y + box_h + dp_px(8), col_w, box_h);
-    ui::shadow_print(it, lx + col_w / 2, well_y + 2 * box_h + dp_px(32), ctx.font_small, ctx.col_white, UiTextAlign::CENTER, score_buf);
-    ui::shadow_print(it, lx + col_w / 2, well_y + 2 * box_h + dp_px(58), ctx.font_small, ctx.col_gold, UiTextAlign::CENTER, lv_buf);
-
-    const int gap = dp_px(8);
-    const int bw = std::max(min_hit, (SCREEN_W - rx - dp_px(8) - gap) / 2);
-    const int bh = std::max(min_hit, (well_h - gap) / 2);
-    draw_ctrl_btn(rx, well_y, bw, bh, "mdi:chevron-left", WidgetId::GAME_CTRL_LEFT);
-    draw_ctrl_btn(rx + bw + gap, well_y, bw, bh, "mdi:chevron-right", WidgetId::GAME_CTRL_RIGHT);
-    draw_ctrl_btn(rx, well_y + bh + gap, bw, bh, "mdi:rotate-right", WidgetId::GAME_CTRL_ROTATE, true);
-    draw_ctrl_btn(rx + bw + gap, well_y + bh + gap, bw, bh, "mdi:arrow-collapse-down", WidgetId::GAME_CTRL_DROP);
-  } else {
-    // Square / Regular side-by-side layout (Desk 720x720, 480x480, etc.)
-    const int col_gap = dp_px(16);
-    const int rx = well_x + well_w + col_gap;
-    const int rw = std::max(dp_px(136), right_col_w);
-    const int gap = dp_px(10);
-    const int half_w = std::max(dp_px(60), (rw - gap) / 2);
-    const int top_h = std::max(dp_px(76), (well_h * 21) / 100);
-    const int stats_h = std::max(dp_px(100), (well_h * 34) / 100);
-
-    render_card_box(it, rx, well_y, half_w, top_h, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
-                    GlassVariant::Clear, ctx.col_white);
-    ui::shadow_print(it, rx + half_w / 2, well_y + dp_px(14), ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "NEXT");
-    draw_blocks_mini_piece(it, rx + 4, well_y + dp_px(26), half_w - 8, top_h - dp_px(32), peek_next_piece(), ctx);
-
-    draw_hold_card(rx + half_w + gap, well_y, half_w, top_h);
-
-    const int stats_y = well_y + top_h + gap;
-    render_card_box(it, rx, stats_y, rw, stats_h, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
-                    GlassVariant::Clear, ctx.col_white);
-    const int rcx = rx + rw / 2;
-    char lv_ln[36];
-    std::snprintf(lv_ln, sizeof(lv_ln), "LV %d • %d LN", st.level, st.lines);
-    {
-      const int sm_h = std::max(12, kAutoFonts.small);
-      const int dt_h = std::max(16, kAutoFonts.date);
-      const VStackItem items[5] = {
-          {sm_h, 0, -1},
-          {dt_h, dp_px(2), 1},
-          {sm_h, dp_px(5), 2},
-          {sm_h, dp_px(2), 1},
-          {sm_h, dp_px(5), 2},
-      };
-      const VStackLayout sv = solve_vstack(stats_y + dp_px(5), stats_y + stats_h - dp_px(5), items, 5, true);
-      ui::shadow_print(it, rcx, sv.cy[0], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "SCORE");
-      ui::shadow_print(it, rcx, sv.cy[1], ctx.font_date, ctx.col_white, UiTextAlign::CENTER, score_buf);
-      ui::shadow_print(it, rcx, sv.cy[2], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, "BEST");
-      ui::shadow_print(it, rcx, sv.cy[3], ctx.font_small, ctx.col_gold, UiTextAlign::CENTER, best_buf);
-      ui::shadow_print(it, rcx, sv.cy[4], ctx.font_small, ctx.col_cyan, UiTextAlign::CENTER, lv_ln);
-    }
-
-    const int ctrl_y = stats_y + stats_h + gap;
-    const int bh = std::max(dp_px(48), (well_y + well_h - ctrl_y - gap) / 2);
-    draw_ctrl_btn(rx, ctrl_y, half_w, bh, "mdi:chevron-left", WidgetId::GAME_CTRL_LEFT);
-    draw_ctrl_btn(rx + half_w + gap, ctrl_y, half_w, bh, "mdi:chevron-right", WidgetId::GAME_CTRL_RIGHT);
-    draw_ctrl_btn(rx, ctrl_y + bh + gap, half_w, bh, "mdi:rotate-right", WidgetId::GAME_CTRL_ROTATE, true);
-    draw_ctrl_btn(rx + half_w + gap, ctrl_y + bh + gap, half_w, bh, "mdi:arrow-collapse-down", WidgetId::GAME_CTRL_DROP);
+  // Unified bottom 1x4 tactile frosted-glass control bar
+  {
+    const int x0_btn = ctx.cx - (4 * ctrl_bw + 3 * ctrl_gap) / 2;
+    draw_ctrl_btn(x0_btn + 0 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:chevron-left", WidgetId::GAME_CTRL_LEFT);
+    draw_ctrl_btn(x0_btn + 1 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:rotate-right", WidgetId::GAME_CTRL_ROTATE, true);
+    draw_ctrl_btn(x0_btn + 2 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:arrow-collapse-down", WidgetId::GAME_CTRL_DROP);
+    draw_ctrl_btn(x0_btn + 3 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:chevron-right", WidgetId::GAME_CTRL_RIGHT);
   }
 
   render_back_button(it, ctx.cx, ctx.font_small, ly.back_y, "Exit");
@@ -629,312 +545,6 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   }
 }
 
-void render_game_snake(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
-                       bool game_just_entered, int32_t &high_score_snake) {
-  const int cx = ctx.cx;
-  const int cy = ctx.cy;
-  const uint32_t now_ms = ctx.now_ms;
-  auto &st = arena.snake;
-  const auto &ly = layout();
-
-  const int avail_w = std::max(dp_px(160), ly.safe_span(cy, dp_px(12)));
-  const int avail_h = std::max(dp_px(140), ly.back_y - dp_px(56));
-  const int target_cell = safe_clamp(dp_px(22), 14, 34);
-  const int cols = std::clamp(avail_w / target_cell, 12, 22);
-  const int rows = std::clamp(avail_h / target_cell, 10, 22);
-  const int cell = std::max(12, std::min(avail_w / cols, avail_h / rows));
-
-  const int board_w = cols * cell;
-  const int board_h = rows * cell;
-  const int board_x = (SCREEN_W - board_w) / 2;
-  const int board_y = std::max(dp_px(12), ((ly.back_y - dp_px(48)) - board_h) / 2);
-
-  auto cell_occupied = [&](int x, int y, bool check_apple, bool check_bonus) -> bool {
-    for (int i = 0; i < st.len; ++i) {
-      if (st.body_x[i] == x && st.body_y[i] == y) return true;
-    }
-    if (check_apple && st.apple_x == x && st.apple_y == y) return true;
-    if (check_bonus && st.bonus_active && st.bonus_x == x && st.bonus_y == y) return true;
-    return false;
-  };
-
-  auto spawn_free_cell = [&](int8_t &out_x, int8_t &out_y, bool check_apple, bool check_bonus) -> bool {
-    const int total = st.cols * st.rows;
-    if (st.len >= total) return false;
-    const int start = static_cast<int>(xorshift32_step(st.rng_state, now_ms) % static_cast<uint32_t>(total));
-    for (int k = 0; k < total; ++k) {
-      const int idx = (start + k) % total;
-      const int rx = idx % st.cols;
-      const int ry = idx / st.cols;
-      if (!cell_occupied(rx, ry, check_apple, check_bonus)) {
-        out_x = static_cast<int8_t>(rx);
-        out_y = static_cast<int8_t>(ry);
-        return true;
-      }
-    }
-    return false;
-  };
-
-  auto spawn_burst = [&](int gx, int gy, UiColor primary, UiColor secondary) {
-    const float bx = static_cast<float>(board_x + gx * cell + cell / 2);
-    const float by = static_cast<float>(board_y + gy * cell + cell / 2);
-    st.burst_count = 8;
-    st.burst_ms = now_ms;
-    for (int i = 0; i < 8; ++i) {
-      const float ang = static_cast<float>(i) * (2.0f * PI_F / 8.0f) + 0.25f;
-      const float spd = static_cast<float>(cell) * (2.2f + static_cast<float>(i & 1) * 0.9f);
-      st.burst[i].x = bx;
-      st.burst[i].y = by;
-      st.burst[i].vx = fast_cos(ang) * spd;
-      st.burst[i].vy = fast_sin(ang) * spd;
-      const UiColor pc = (i & 1) ? secondary : primary;
-      st.burst[i].r = pc.r;
-      st.burst[i].g = pc.g;
-      st.burst[i].b = pc.b;
-    }
-  };
-
-  auto reset_game = [&]() {
-    st.cols = cols;
-    st.rows = rows;
-    st.rng_state = (now_ms != 0U) ? (now_ms ^ 0x5A1C3E91U) : 0x5A1C3E91U;
-    st.len = 4;
-    const int sx = cols / 2;
-    const int sy = rows / 2;
-    for (int i = 0; i < st.len; ++i) {
-      st.body_x[i] = static_cast<int8_t>(sx - i);
-      st.body_y[i] = static_cast<int8_t>(sy);
-    }
-    st.dir = 1;  // RIGHT
-    st.turn_q_len = 0;
-    st.bonus_active = false;
-    st.bonus_expire_ms = 0U;
-    st.apples_eaten = 0;
-    st.score = 0;
-    st.game_over = false;
-    st.is_new_high = false;
-    st.last_step_ms = now_ms;
-    st.burst_ms = 0U;
-    st.burst_count = 0;
-    st.apple_x = -1;
-    st.apple_y = -1;
-    (void)spawn_free_cell(st.apple_x, st.apple_y, false, false);
-    game_input().clear();
-  };
-
-  if (game_just_entered || st.cols != cols || st.rows != rows) {
-    reset_game();
-  }
-
-  // Drain input events into 2-deep turn queue
-  GameInputEvent ev{};
-  while (game_input().pop(ev)) {
-    if (ev.cmd == GameInputCmd::PLAY_AGAIN) {
-      if (st.game_over) reset_game();
-      continue;
-    }
-    if (st.game_over) continue;
-    int8_t nd = -1;
-    if (ev.cmd == GameInputCmd::UP) nd = 0;
-    else if (ev.cmd == GameInputCmd::RIGHT) nd = 1;
-    else if (ev.cmd == GameInputCmd::DOWN) nd = 2;
-    else if (ev.cmd == GameInputCmd::LEFT) nd = 3;
-    if (nd >= 0) {
-      (void)snake_enqueue_turn(st.turn_q, st.turn_q_len, st.dir, nd);
-    }
-  }
-
-  // Expire bonus fruit after 6 seconds
-  if (st.bonus_active && now_ms >= st.bonus_expire_ms) {
-    st.bonus_active = false;
-  }
-
-  // Step snake simulation
-  const uint32_t step_ms =
-      std::max<uint32_t>(90U, uint32_t{210} - static_cast<uint32_t>(std::clamp(st.apples_eaten, 0, 24)) * uint32_t{5});
-  if (!st.game_over && now_ms >= st.last_step_ms && (now_ms - st.last_step_ms >= step_ms)) {
-    st.last_step_ms = now_ms;
-    if (st.turn_q_len > 0) {
-      st.dir = st.turn_q[0];
-      st.turn_q[0] = st.turn_q[1];
-      st.turn_q_len--;
-    }
-    static constexpr int8_t DX[4] = {0, 1, 0, -1};
-    static constexpr int8_t DY[4] = {-1, 0, 1, 0};
-    const int nx = static_cast<int>(st.body_x[0]) + DX[st.dir];
-    const int ny = static_cast<int>(st.body_y[0]) + DY[st.dir];
-
-    const bool ate_apple = (nx == st.apple_x && ny == st.apple_y);
-    const bool ate_bonus = (st.bonus_active && nx == st.bonus_x && ny == st.bonus_y);
-    const bool growing = (ate_apple || ate_bonus) && (st.len < SnakeState::kMaxCells);
-
-    bool crashed = (nx < 0 || nx >= st.cols || ny < 0 || ny >= st.rows);
-    if (!crashed) {
-      const int check_len = growing ? st.len : (st.len - 1);
-      for (int i = 0; i < check_len; ++i) {
-        if (st.body_x[i] == nx && st.body_y[i] == ny) {
-          crashed = true;
-          break;
-        }
-      }
-    }
-
-    if (crashed) {
-      st.game_over = true;
-      if (st.score > high_score_snake) {
-        high_score_snake = st.score;
-        st.is_new_high = true;
-      }
-      if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
-      pending_game_sfx() = 14;
-    } else {
-      if (growing) st.len++;
-      for (int i = st.len - 1; i > 0; --i) {
-        st.body_x[i] = st.body_x[i - 1];
-        st.body_y[i] = st.body_y[i - 1];
-      }
-      st.body_x[0] = static_cast<int8_t>(nx);
-      st.body_y[0] = static_cast<int8_t>(ny);
-
-      if (ate_apple) {
-        st.apples_eaten++;
-        st.score += 10;
-        spawn_burst(nx, ny, ctx.col_red, ctx.col_gold);
-        pending_game_sfx() = 1 + (st.apples_eaten & 3);
-        if (!spawn_free_cell(st.apple_x, st.apple_y, false, true)) {
-          st.game_over = true;  // Board filled!
-        } else if ((st.apples_eaten % 5) == 0 && !st.bonus_active) {
-          if (spawn_free_cell(st.bonus_x, st.bonus_y, true, false)) {
-            st.bonus_active = true;
-            st.bonus_expire_ms = now_ms + 6000U;
-          }
-        }
-      } else if (ate_bonus) {
-        st.bonus_active = false;
-        st.score += 50;
-        spawn_burst(nx, ny, ctx.col_gold, ctx.col_white);
-        pending_game_sfx() = 9;
-      }
-
-      if (st.score > high_score_snake) {
-        high_score_snake = st.score;
-        st.is_new_high = true;
-        schedule_persisted_prefs_save(now_ms);
-      }
-    }
-  }
-
-  // Render arena
-  const float br = static_cast<float>(kRadiusCardPx());
-  fill_round_rect_aa(it, board_x - 3, board_y - 3, board_w + 6, board_h + 6, br, kChromeTrack);
-  stroke_round_rect_aa(it, board_x - 3, board_y - 3, board_w + 6, board_h + 6, br,
-                       kChromeCardBorder, kChromeCardBorder, 1);
-
-  // Subtle checkerboard grid cells for clean lane alignment
-  const UiColor tile_alt(20, 27, 38);
-  for (int r = 0; r < st.rows; ++r) {
-    for (int c = (r & 1); c < st.cols; c += 2) {
-      fill_rect_row_major(it, board_x + c * cell, board_y + r * cell, cell, cell, tile_alt);
-    }
-  }
-
-  // Pulsing apple
-  const float pulse = 0.5f + 0.5f * fast_sin(static_cast<float>(now_ms % 6283U) * 0.006f);
-  if (st.apple_x >= 0 && st.apple_y >= 0) {
-    const int ax = board_x + st.apple_x * cell + cell / 2;
-    const int ay = board_y + st.apple_y * cell + cell / 2;
-    const int ar = std::max(5, (cell * 36) / 100 + static_cast<int>(pulse * 1.5f));
-    fast_filled_circle_aa(it, ax, ay + 1, ar, ctx.col_red);
-    fast_filled_circle_aa(it, ax - ar / 3, ay - ar / 4, std::max(1, ar / 4), UiColor(255, 190, 190));
-    fast_filled_triangle(it, ax, ay - ar, ax + ar / 2, ay - ar - std::max(2, ar / 2),
-                         ax + ar / 3, ay - ar + 1, ctx.col_green);
-  }
-
-  // Timed golden bonus fruit with countdown ring
-  if (st.bonus_active && now_ms < st.bonus_expire_ms) {
-    const int bx = board_x + st.bonus_x * cell + cell / 2;
-    const int by = board_y + st.bonus_y * cell + cell / 2;
-    const float frac = static_cast<float>(st.bonus_expire_ms - now_ms) / 6000.0f;
-    const int br_core = std::max(5, (cell * 34) / 100);
-    const int br_ring = br_core + std::max(2, static_cast<int>(frac * static_cast<float>(cell) * 0.24f));
-    fast_circle_aa(it, bx, by, static_cast<float>(br_ring), ctx.col_gold, 1.8f);
-    fast_filled_circle_aa(it, bx, by, br_core, ctx.col_gold);
-    fast_filled_circle_aa(it, bx - br_core / 3, by - br_core / 3, std::max(1, br_core / 3), ctx.col_white);
-  }
-
-  // Anti-aliased emerald-to-cyan gradient snake body (tail -> head)
-  const UiColor col_head(36, 232, 168);
-  const UiColor col_tail(28, 172, 238);
-  const int max_r = std::max(5, (cell * 44) / 100);
-  const int min_r = std::max(3, (cell * 28) / 100);
-  for (int i = st.len - 1; i >= 0; --i) {
-    const float t = (st.len > 1) ? (static_cast<float>(i) / static_cast<float>(st.len - 1)) : 0.0f;
-    const int mix_q = static_cast<int>(t * 255.0f + 0.5f);
-    const UiColor seg_c = mix_color_q8(col_head, col_tail, mix_q);
-    const int sx = board_x + st.body_x[i] * cell + cell / 2;
-    const int sy = board_y + st.body_y[i] * cell + cell / 2;
-    const int sr = max_r - static_cast<int>(t * static_cast<float>(max_r - min_r));
-    if (i < st.len - 1) {
-      const int nx = board_x + st.body_x[i + 1] * cell + cell / 2;
-      const int ny = board_y + st.body_y[i + 1] * cell + cell / 2;
-      const int mx = (sx + nx) / 2;
-      const int my = (sy + ny) / 2;
-      fast_filled_circle_aa(it, mx, my, std::max(min_r, sr - 1), seg_c);
-    }
-    fast_filled_circle_aa(it, sx, sy, sr, seg_c);
-    if (i == 0) {
-      // Directional eyes on head
-      const int eye_off_fwd = std::max(2, sr / 3);
-      const int eye_off_side = std::max(2, (sr * 45) / 100);
-      const int eye_r = std::max(2, sr / 3);
-      const int pup_r = std::max(1, eye_r / 2);
-      static constexpr int8_t FX[4] = {0, 1, 0, -1};
-      static constexpr int8_t FY[4] = {-1, 0, 1, 0};
-      const int fx = FX[st.dir];
-      const int fy = FY[st.dir];
-      const int px = -fy;
-      const int py = fx;
-      const int e1x = sx + fx * eye_off_fwd + px * eye_off_side;
-      const int e1y = sy + fy * eye_off_fwd + py * eye_off_side;
-      const int e2x = sx + fx * eye_off_fwd - px * eye_off_side;
-      const int e2y = sy + fy * eye_off_fwd - py * eye_off_side;
-      fast_filled_circle_aa(it, e1x, e1y, eye_r, ctx.col_white);
-      fast_filled_circle_aa(it, e2x, e2y, eye_r, ctx.col_white);
-      fast_filled_circle(it, e1x + fx, e1y + fy, pup_r, ctx.col_black);
-      fast_filled_circle(it, e2x + fx, e2y + fy, pup_r, ctx.col_black);
-    }
-  }
-
-  // Eat particle burst
-  if (st.burst_ms > 0U && now_ms >= st.burst_ms && (now_ms - st.burst_ms < 320U)) {
-    const float t = static_cast<float>(now_ms - st.burst_ms) * 0.001f;
-    const int pr = std::max(2, static_cast<int>(static_cast<float>(cell) * 0.16f * (1.0f - t / 0.34f)));
-    for (int i = 0; i < st.burst_count; ++i) {
-      const int px = static_cast<int>(st.burst[i].x + st.burst[i].vx * t);
-      const int py = static_cast<int>(st.burst[i].y + st.burst[i].vy * t);
-      fast_filled_circle(it, px, py, pr, UiColor(st.burst[i].r, st.burst[i].g, st.burst[i].b));
-    }
-  }
-
-  char hud_buf[64];
-  std::snprintf(hud_buf, sizeof(hud_buf), "Score: %d  •  Best: %d  •  Len: %d",
-                static_cast<int>(st.score), static_cast<int>(high_score_snake), st.len);
-  render_game_hud_footer(it, cx, hud_buf, ctx.font_small, ctx.col_gold);
-  render_back_button(it, cx, ctx.font_small, ly.back_y, "Exit");
-
-  if (st.game_over) {
-    char sc_str[32], bs_str[32];
-    std::snprintf(sc_str, sizeof(sc_str), "Score: %d  •  Len: %d", static_cast<int>(st.score), st.len);
-    std::snprintf(bs_str, sizeof(bs_str), "Best: %d", static_cast<int>(high_score_snake));
-    ui::game_over_sheet(it, cx, cy,
-                        st.is_new_high ? "NEW HIGH SCORE!" : "GAME OVER",
-                        st.is_new_high ? ctx.col_gold : ctx.col_red,
-                        sc_str, bs_str, st.is_new_high,
-                        "PLAY AGAIN", ctx.font_date, ctx.font_small,
-                        ctx.theme_primary, ctx.col_white, ctx.col_gold, ctx.col_slate, WidgetId::GAME_OVER_CTA);
-  }
-}
-
 void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                            bool game_just_entered, int32_t &high_score_drop_four) {
   const int cx = ctx.cx;
@@ -944,33 +554,42 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
   const auto &ly = layout();
   const int min_hit = ly.min_hit_px();
 
-  // Layout geometry
-  const int toggle_h = std::max(dp_px(36), ly.min_row_hit_px());
-  const int toggle_cy = std::max(ly.hdr_y, toggle_h / 2 + dp_px(12));
+  // Compact header & wider column pitch on Regular/Expanded displays for arm's-length tap accuracy
+  const int toggle_h = std::max(dp_px(34), ly.min_row_hit_px());
+  const int toggle_cy = std::max(dp_px(10) + toggle_h / 2, ly.hdr_y - dp_px(4));
   const int toggle_w = std::min({dp_px(260), ly.band_safe_span(toggle_cy, toggle_h, dp_px(16)), ly.max_content_w()});
-  const int status_y = toggle_cy + toggle_h / 2 + dp_px(14);
+  const int status_y = toggle_cy + toggle_h / 2 + dp_px(12);
 
   const int avail_top = status_y + dp_px(14);
-  const int avail_bot = ly.back_y - dp_px(44);
+  const int avail_bot = ly.back_y - dp_px(42);
   const int avail_h = std::max(dp_px(140), avail_bot - avail_top);
   const int avail_w = ly.band_safe_span((avail_top + avail_bot) / 2, avail_h, dp_px(8));
 
-  const int col_w = std::clamp(std::min(avail_w / 7, (avail_h - dp_px(12)) / 6), 24, dp_px(64));
-  const int board_pad_y = std::max(4, col_w / 10);
+  const int row_h = std::clamp((avail_h - dp_px(20)) / 6, 24, dp_px(64));
+  const int max_col_w = (ly.size_class == SizeClass::Compact) ? row_h : std::min((row_h * 6) / 5, dp_px(72));
+  const int col_w = std::clamp(avail_w / 7, std::min(row_h, avail_w / 7), max_col_w);
+  const int board_pad_y = std::max(4, row_h / 10);
 
   const int board_w = 7 * col_w;
-  const int board_h = 6 * col_w + 2 * board_pad_y;
+  const int board_h = 6 * row_h + 2 * board_pad_y;
   const int board_x = (SCREEN_W - board_w) / 2;
-  const int board_y = avail_top + std::max(0, (avail_h - board_h) / 2);
-  const int disc_r = std::max(8, (col_w * 39) / 100);
+  const int board_y = avail_top + std::max(dp_px(8), (avail_h - board_h) / 2);
+  const int disc_r = std::max(8, (std::min(col_w, row_h) * 39) / 100);
+
+  st.board_x = static_cast<int16_t>(board_x);
+  st.board_y = static_cast<int16_t>(board_y);
+  st.board_w = static_cast<int16_t>(board_w);
+  st.board_h = static_cast<int16_t>(board_h);
+  st.col_w = static_cast<int16_t>(col_w);
 
   auto row_center_y = [&](int r) -> float {
-    return static_cast<float>(board_y + board_pad_y + r * col_w + col_w / 2);
+    return static_cast<float>(board_y + board_pad_y + r * row_h + row_h / 2);
   };
 
   auto reset_board = [&](bool keep_streak) {
     std::memset(st.board, 0, sizeof(st.board));
     st.cur_player = 1U;
+    st.hover_col = -1;
     st.p1_moves = 0;
     st.winner = 0U;
     st.is_draw = false;
@@ -978,6 +597,8 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
     st.ai_thinking = false;
     st.ai_ready_ms = 0U;
     st.last_phys_ms = now_ms;
+    st.over_since_ms = 0U;
+    st.win_since_ms = 0U;
     st.is_new_high = false;
     if (!keep_streak) {
       st.ai_streak = 0;
@@ -995,6 +616,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
       }
     }
     if (target_r < 0) return false;
+    st.hover_col = -1;
     st.falling = true;
     st.fall_col = col;
     st.fall_target_row = target_r;
@@ -1030,7 +652,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
         pending_game_sfx() = 11;
       }
     } else if (ev.cmd == GameInputCmd::PLAY_AGAIN) {
-      if (st.winner != 0U || st.is_draw) {
+      if ((st.winner != 0U || st.is_draw) && (now_ms - st.over_since_ms >= 400U)) {
         const bool keep = (!st.mode_2p && (st.winner == 1U || st.is_draw));
         reset_board(keep);
       }
@@ -1051,13 +673,13 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
 
   // Animate gravity drop + micro-bounce physics
   if (st.falling) {
-    const float gravity = static_cast<float>(col_w) * 44.0f;
+    const float gravity = static_cast<float>(row_h) * 44.0f;
     const float target_y = row_center_y(st.fall_target_row);
     st.fall_vy += gravity * dt;
     st.fall_y += st.fall_vy * dt;
     if (st.fall_y >= target_y) {
       st.fall_y = target_y;
-      if (st.bounce_count < 2 && st.fall_vy > static_cast<float>(col_w) * 2.2f) {
+      if (st.bounce_count < 2 && st.fall_vy > static_cast<float>(row_h) * 2.2f) {
         st.fall_vy = -st.fall_vy * 0.34f;
         st.bounce_count++;
         if (st.bounce_count == 1) pending_game_sfx() = 13;
@@ -1069,6 +691,8 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
         const int w = drop4_find_winner(st.board, st.win_cells);
         if (w != 0) {
           st.winner = static_cast<uint8_t>(w);
+          st.over_since_ms = now_ms;
+          st.win_since_ms = now_ms;
           if (!st.mode_2p) {
             if (w == 1) {
               st.ai_streak++;
@@ -1096,6 +720,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
           }
           if (full) {
             st.is_draw = true;
+            st.over_since_ms = now_ms;
             pending_game_sfx() = 10;
           } else {
             st.cur_player = (st.cur_player == 1U) ? 2U : 1U;
@@ -1158,10 +783,27 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
     fast_filled_circle_aa(it, dx - disc_r / 3, dy - disc_r / 3, std::max(2, disc_r / 5), hi);
   };
 
-  // Draw falling disc BEHIND the perforated board frame only while still protruding above board_y
+  const bool aim_active = (st.hover_col >= 0 && st.hover_col < 7 && st.winner == 0U &&
+                           !st.is_draw && !st.falling && !st.ai_thinking &&
+                           (st.mode_2p || st.cur_player == 1U));
+  int preview_r = -1;
+  if (aim_active) {
+    for (int r = 5; r >= 0; --r) {
+      if (st.board[r][st.hover_col] == 0U) {
+        preview_r = r;
+        break;
+      }
+    }
+  }
+
+  // Draw protruding top of falling disc (or aim-preview disc) BEHIND the perforated board frame
   if (st.falling && st.fall_y < static_cast<float>(board_y + disc_r)) {
     const int fx = board_x + st.fall_col * col_w + col_w / 2;
     draw_disc(fx, static_cast<int>(std::round(st.fall_y)), st.fall_player);
+  } else if (aim_active && preview_r >= 0) {
+    const int px = board_x + st.hover_col * col_w + col_w / 2;
+    const int py = std::max(status_y + dp_px(10) + disc_r / 2, board_y - disc_r / 2 - dp_px(2));
+    draw_disc(px, py, st.cur_player);
   }
 
   // Cobalt vertical board frame
@@ -1171,47 +813,74 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
   const UiColor slot_rim(16, 36, 86);
   const float br = static_cast<float>(kRadiusCardPx());
   fill_round_rect_aa(it, board_x, board_y, board_w, board_h, br, frame_bg);
+  if (aim_active) {
+    const UiColor tint_c = (preview_r >= 0) ? (turn_p1 ? p1_col : p2_col) : ctx.col_slate;
+    fill_round_rect_glass(it, board_x + st.hover_col * col_w + 2, board_y + 2,
+                          col_w - 4, board_h - 4, 4.0f, tint_c, 30, 18);
+  }
   stroke_round_rect_aa(it, board_x, board_y, board_w, board_h, br, frame_brd, frame_brd, 1);
 
+  const int fall_iy = static_cast<int>(std::round(st.fall_y));
+  const UiColor fall_base = (st.fall_player == 1U) ? p1_col : p2_col;
+  const UiColor fall_hi = (st.fall_player == 1U) ? UiColor(255, 245, 168) : UiColor(255, 152, 152);
+  const int r2_hole = disc_r * disc_r;
+
   for (int r = 0; r < 6; ++r) {
-    const int cy_cell = board_y + board_pad_y + r * col_w + col_w / 2;
+    const int cy_cell = board_y + board_pad_y + r * row_h + row_h / 2;
     for (int c = 0; c < 7; ++c) {
       const int cx_cell = board_x + c * col_w + col_w / 2;
       fast_filled_circle_aa(it, cx_cell, cy_cell, disc_r + 1, slot_rim);
-      fast_filled_circle_aa(it, cx_cell, cy_cell, disc_r, slot_hole);
       const uint8_t cell_v = st.board[r][c];
       if (cell_v != 0U) {
+        // Skip empty slot_hole fill underneath opaque placed discs (zero redundant overdraw)
         draw_disc(cx_cell, cy_cell, cell_v);
+      } else {
+        fast_filled_circle_aa(it, cx_cell, cy_cell, disc_r, slot_hole);
+        // Perforated Z-order: falling disc is visible strictly through circular empty slot cutouts
+        if (st.falling && c == st.fall_col && std::abs(fall_iy - cy_cell) < 2 * disc_r) {
+          for (int dy = -disc_r; dy <= disc_r; ++dy) {
+            const int y = cy_cell + dy;
+            const int fdy = y - fall_iy;
+            if (std::abs(fdy) > disc_r) continue;
+            const int rem_h = r2_hole - dy * dy;
+            const int rem_f = r2_hole - fdy * fdy;
+            const int hw = static_cast<int>(std::sqrt(static_cast<float>(std::min(rem_h, rem_f))));
+            if (hw > 0) {
+              const UiColor span_c = (fdy < -(disc_r / 3)) ? mix_color_q8(fall_base, fall_hi, 85) : fall_base;
+              fast_hline(it, cx_cell - hw, y, 2 * hw + 1, span_c);
+            }
+          }
+        } else if (aim_active && c == st.hover_col && r == preview_r) {
+          fast_circle_aa(it, cx_cell, cy_cell, static_cast<float>(disc_r - 2),
+                         turn_p1 ? p1_col : p2_col, 1.8f);
+        }
       }
     }
   }
 
-  // Re-draw falling disc clipped visually inside slots it passes through (smooth drop overlay)
-  if (st.falling && st.fall_y >= static_cast<float>(board_y - disc_r / 2)) {
-    const int fx = board_x + st.fall_col * col_w + col_w / 2;
-    draw_disc(fx, static_cast<int>(std::round(st.fall_y)), st.fall_player);
-  }
-
-  // Glowing 4-in-a-row winning ring highlight
+  // Winning 4-in-a-row ring highlight (pulses 1.2 s then settles static so screen drops to 0 FPS)
   if (st.winner != 0U) {
-    const float glow = 0.5f + 0.5f * fast_sin(static_cast<float>(now_ms % 6283U) * 0.008f);
-    const UiColor ring_c = mix_color_q8(ctx.col_gold, ctx.col_white, static_cast<int>(glow * 255.0f));
+    const bool pulsing = (now_ms - st.win_since_ms < 1200U);
+    const UiColor ring_c = pulsing
+        ? mix_color_q8(ctx.col_gold, ctx.col_white,
+                       static_cast<int>((0.5f + 0.5f * fast_sin(static_cast<float>(now_ms % 6283U) * 0.008f)) * 255.0f))
+        : ctx.col_gold;
     for (int i = 0; i < 4; ++i) {
       const int wr = st.win_cells[i][0];
       const int wc = st.win_cells[i][1];
       if (wr >= 0 && wr < 6 && wc >= 0 && wc < 7) {
         const int wx = board_x + wc * col_w + col_w / 2;
-        const int wy = board_y + board_pad_y + wr * col_w + col_w / 2;
+        const int wy = board_y + board_pad_y + wr * row_h + row_h / 2;
         fast_circle_aa(it, wx, wy, static_cast<float>(disc_r + 2), ring_c, 2.4f);
         fast_circle_aa(it, wx, wy, static_cast<float>(disc_r - 1), ctx.col_white, 1.4f);
       }
     }
   }
 
-  // Register full-column tap targets while round is live
+  // Register full-column non-overlapping aim/release targets while round is live
   const bool round_over = (st.winner != 0U || st.is_draw);
   if (!round_over) {
-    const int col_pad = std::max(0, (min_hit - col_w + 1) / 2);
+    const int col_pad = (col_w >= min_hit) ? 0 : std::max(0, (min_hit - col_w + 1) / 2);
     for (int c = 0; c < 7; ++c) {
       frame_hits().add_rect(board_x + c * col_w, board_y, col_w, board_h,
                             static_cast<uint16_t>(WidgetId::GAME_COL_BASE + c),
@@ -1450,14 +1119,6 @@ int blocks_guideline_clear_score(int lines_cleared, int level) noexcept {
     case 4: return 800 * lv;
     default: return (lines_cleared > 4) ? (800 * lv) : 0;
   }
-}
-
-bool snake_enqueue_turn(int8_t turn_q[2], int &turn_q_len, int8_t cur_dir, int8_t new_dir) noexcept {
-  if (new_dir < 0 || new_dir > 3 || turn_q_len >= 2) return false;
-  const int8_t eff_dir = (turn_q_len > 0) ? turn_q[turn_q_len - 1] : cur_dir;
-  if (new_dir == eff_dir || ((new_dir ^ 2) == eff_dir)) return false;
-  turn_q[turn_q_len++] = new_dir;
-  return true;
 }
 
 int drop4_find_winner(const uint8_t board[6][7], int out_cells[4][2]) noexcept {

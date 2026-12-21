@@ -239,7 +239,7 @@ namespace WidgetId {
   static constexpr uint16_t CAM_CAROUSEL_PAUSE_BTN     = 997;
   static constexpr uint16_t CAM_VIDEO_TAP              = 998;
 
-  // Non-IMU touch arcade controls (Blocks, Snake, Drop Four — D-081)
+  // Non-IMU touch arcade controls (Blocks, Bricks slider, Drop Four — D-081/D-136)
   static constexpr uint16_t GAME_CTRL_LEFT             = 1010;
   static constexpr uint16_t GAME_CTRL_RIGHT            = 1011;
   static constexpr uint16_t GAME_CTRL_ROTATE           = 1012;

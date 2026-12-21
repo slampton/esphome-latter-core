@@ -108,10 +108,10 @@ void test_launcher_and_marbles_universal() {
 #if LATTER_HAS_IMU
   LATTER_CHECK(enabled[0] == 1 && enabled[1] == 2 && enabled[2] == 3 && enabled[3] == 4);
 #else
-  LATTER_CHECK(enabled[0] == 5 && enabled[1] == 6 && enabled[2] == 7 && enabled[3] == 1);
+  LATTER_CHECK(enabled[0] == 5 && enabled[1] == 6 && enabled[2] == 1 && enabled[3] == 3);
 #endif
 
-  // Render every enabled launcher carousel card on this geometry
+  // Render every enabled launcher carousel card on this geometry + verify centered PLAY & right-flank MUTE
   rs.nav.gui_page = PageId::GAMES;
   rs.nav.active_game = 0;
   for (int i = 0; i < cnt; ++i) {
@@ -119,33 +119,97 @@ void test_launcher_and_marbles_universal() {
     render_games_frame(fix, 10000U + static_cast<uint32_t>(i) * 50U);
     assert_all_hits_valid_7mm(fix);
     const HitRegion *play_btn = frame_hits().find_by_id(WidgetId::GAMES_PLAY_BTN);
+    const HitRegion *snd_btn = frame_hits().find_by_id(WidgetId::GAMES_SOUND_BTN);
     LATTER_CHECK(play_btn != nullptr && play_btn->param == enabled[i]);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAMES_SOUND_BTN) != nullptr);
+    LATTER_CHECK(snd_btn != nullptr);
+    LATTER_CHECK(std::abs(play_btn->cx() - SCREEN_CX) <= 1);
+    LATTER_CHECK((snd_btn->x0 - static_cast<int>(snd_btn->hit_pad)) > play_btn->x1);
   }
 
-  // Marbles (universal across all 5 geometries): entry, tilt step, tap impulse wave, drag-without-spam, cleanup
+  // Marbles (universal across all 9 geometries): entry, tilt step, tap bump, drag-without-shockwave, cleanup
   setup_touch_runtime_for_games(12000U);
   rs.nav.active_game = 1;
   render_games_frame(fix, 12000U);
   assert_all_hits_valid_7mm(fix);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+  LATTER_CHECK(active_game_needs_anim(12000U));
 
   auto &eng = touch_engine();
+#if LATTER_HAS_IMU
   eng.on_touch_down(SCREEN_CX, SCREEN_CY, 12020U);
-  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f && rs.nav.game_btn_pressed);
+  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
   render_games_frame(fix, 12045U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f && !rs.nav.game_btn_pressed);
-  // Dragging must tilt via touch_gesture().last_x/last_y without re-arming marble_touch_x shockwaves
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
   eng.on_touch_move(SCREEN_CX + 30, SCREEN_CY - 20, 12070U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f && !rs.nav.game_btn_pressed);
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+  eng.on_touch_up(12095U);
+#else
+  // Non-IMU drag tilts cleanly without arming a bump on touch-down
+  eng.on_touch_down(SCREEN_CX, SCREEN_CY, 12020U);
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+  eng.on_touch_move(SCREEN_CX + 30, SCREEN_CY - 20, 12070U);
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
   LATTER_CHECK(touch_gesture().last_x == SCREEN_CX + 30 && touch_gesture().last_y == SCREEN_CY - 20);
   eng.on_touch_up(12095U);
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);  // dragged past tap_max -> no bump
+
+  // Quick stationary tap arms gentle table-bump on release
+  eng.on_touch_down(SCREEN_CX, SCREEN_CY, 12200U);
+  eng.on_touch_up(12240U);
+  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
+  render_games_frame(fix, 12260U);
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+#endif
 
   for (int step = 2; step <= 8; ++step) {
-    render_games_frame(fix, 12000U + static_cast<uint32_t>(step) * 45U);
+    render_games_frame(fix, 12300U + static_cast<uint32_t>(step) * 45U);
   }
   assert_all_hits_valid_7mm(fix);
   LATTER_CHECK(!rs.nav.game_btn_pressed);
+
+  rs.nav.active_game = 0;
+  game_arena_drop();
+}
+
+void test_bricks_universal() {
+  using namespace latter_ui;
+  using namespace latter_core;
+  reset_runtime_state();
+  game_arena_drop();
+  HostSurfaceFixture fix{};
+  auto &rs = runtime_state();
+  setup_touch_runtime_for_games(15000U);
+  rs.nav.active_game = 3;
+
+  render_games_frame(fix, 15000U);
+  assert_all_hits_valid_7mm(fix);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+
+  auto &eng = touch_engine();
+#if !LATTER_HAS_IMU
+  // Stationary before launch -> 0 FPS idle when untouched
+  LATTER_CHECK(!active_game_needs_anim(15020U));
+  // Drag touch slider to aim, then lift to launch ball
+  eng.on_touch_down(SCREEN_CX - 30, SCREEN_CY + 40, 15040U);
+  LATTER_CHECK(active_game_needs_anim(15040U));
+  eng.on_touch_move(SCREEN_CX + 35, SCREEN_CY + 40, 15080U);
+  render_games_frame(fix, 15085U);
+  eng.on_touch_up(15120U);
+  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
+  render_games_frame(fix, 15140U);
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+  LATTER_CHECK(active_game_needs_anim(15160U));  // ball in flight -> active anim
+#else
+  eng.on_touch_down(SCREEN_CX, SCREEN_CY, 15040U);
+  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
+  render_games_frame(fix, 15080U);
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+  eng.on_touch_up(15100U);
+#endif
+  for (int step = 0; step < 6; ++step) {
+    render_games_frame(fix, 15200U + static_cast<uint32_t>(step) * 40U);
+  }
+  assert_all_hits_valid_7mm(fix);
 
   rs.nav.active_game = 0;
   game_arena_drop();
@@ -213,8 +277,21 @@ void test_blocks_logic_and_e2e() {
   const HitRegion *r_hold = frame_hits().find_by_id(WidgetId::GAME_CTRL_HOLD);
   LATTER_CHECK(r_board != nullptr && r_left != nullptr && r_right != nullptr &&
                r_rot != nullptr && r_drop != nullptr && r_hold != nullptr);
+  // Verify unified canonical layout across all non-IMU geometries: 1x4 bottom bar + right-side HOLD HUD
+  LATTER_CHECK(r_left->cy() == r_rot->cy() && r_rot->cy() == r_drop->cy() && r_drop->cy() == r_right->cy());
+  LATTER_CHECK(r_left->x1 < r_rot->x0 && r_rot->x1 < r_drop->x0 && r_drop->x1 < r_right->x0);
+  LATTER_CHECK(r_hold->x0 > r_board->x1);
 
   auto &eng = touch_engine();
+  // Live horizontal drag across the well steps piece right without lifting finger
+  const int cell_step = blocks_drag_cell_px();
+  eng.on_touch_down(r_board->cx(), r_board->cy(), 20010U);
+  eng.on_touch_move(r_board->cx() + 2 * cell_step + 2, r_board->cy(), 20030U);
+  eng.on_touch_up(20040U);
+  GameInputEvent drag_e1{}, drag_e2{};
+  LATTER_CHECK(game_input().pop(drag_e1) && drag_e1.cmd == GameInputCmd::RIGHT);
+  LATTER_CHECK(game_input().pop(drag_e2) && drag_e2.cmd == GameInputCmd::RIGHT);
+  game_input().clear();
   // Press LEFT -> pushes LEFT + arms held DAS; release clears held
   eng.on_touch_down(r_left->cx(), r_left->cy(), 20050U);
   LATTER_CHECK(game_input().held_cmd == GameInputCmd::LEFT);
@@ -260,78 +337,21 @@ void test_blocks_logic_and_e2e() {
   }
   LATTER_CHECK(reached_over);
   assert_all_hits_valid_7mm(fix);
+  LATTER_CHECK(!active_game_needs_anim(t));
 
   const HitRegion *cta = frame_hits().find_by_id(WidgetId::GAME_OVER_CTA);
   LATTER_CHECK(cta != nullptr);
+  // Accidental-tap guard (< 400 ms after game over): CTA tap ignored cleanly
   eng.on_touch_down(cta->cx(), cta->cy(), t + 100U);
   eng.on_touch_up(t + 140U);
   render_games_frame(fix, t + 160U);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) != nullptr);
+  // After 400 ms grace period: PLAY AGAIN resets game cleanly
+  eng.on_touch_down(cta->cx(), cta->cy(), t + 450U);
+  eng.on_touch_up(t + 490U);
+  render_games_frame(fix, t + 510U);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) == nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_BOARD_TAP) != nullptr);
-
-  rs.nav.active_game = 0;
-  game_arena_drop();
-}
-
-void test_snake_logic_and_e2e() {
-  using namespace latter_ui;
-  using namespace latter_core;
-
-  // 1. Pure 2-deep turn queue + 180-degree reversal guard
-  int8_t tq[2]{0, 0};
-  int tq_len = 0;
-  LATTER_CHECK(!snake_enqueue_turn(tq, tq_len, 1, 1));  // same dir ignored
-  LATTER_CHECK(!snake_enqueue_turn(tq, tq_len, 1, 3));  // 180° opposite RIGHT->LEFT blocked!
-  LATTER_CHECK(snake_enqueue_turn(tq, tq_len, 1, 0));   // RIGHT -> UP accepted
-  LATTER_CHECK(!snake_enqueue_turn(tq, tq_len, 1, 2));  // opposite of queued UP -> DOWN blocked!
-  LATTER_CHECK(snake_enqueue_turn(tq, tq_len, 1, 3));   // rapid corner UP -> LEFT accepted!
-  LATTER_CHECK(tq_len == 2 && tq[0] == 0 && tq[1] == 3);
-  LATTER_CHECK(!snake_enqueue_turn(tq, tq_len, 1, 2));  // queue full (cap 2)
-
-  // 2. End-to-end Snake continuous-drag steering + wall crash + game over reset
-  reset_runtime_state();
-  game_arena_drop();
-  HostSurfaceFixture fix{};
-  auto &rs = runtime_state();
-  setup_touch_runtime_for_games(30000U);
-  rs.nav.active_game = 6;
-
-  render_games_frame(fix, 30000U);
-  assert_all_hits_valid_7mm(fix);
-
-  auto &eng = touch_engine();
-  const int step_px = layout().flick_min() + 6;
-  // Continuous drag UP then LEFT without lifting finger!
-  eng.on_touch_down(SCREEN_CX, SCREEN_CY, 30040U);
-  eng.on_touch_move(SCREEN_CX, SCREEN_CY - step_px, 30070U);
-  eng.on_touch_move(SCREEN_CX - step_px, SCREEN_CY - step_px, 30100U);
-  eng.on_touch_up(30130U);
-
-  GameInputEvent e1{}, e2{};
-  LATTER_CHECK(game_input().pop(e1) && e1.cmd == GameInputCmd::UP);
-  LATTER_CHECK(game_input().pop(e2) && e2.cmd == GameInputCmd::LEFT);
-  // Re-push UP so snake steers into the top wall cleanly
-  game_input().push(GameInputCmd::UP);
-
-  uint32_t t = 30150U;
-  bool crashed = false;
-  for (int ticks = 0; ticks < 25; ++ticks) {
-    t += 230U;
-    render_games_frame(fix, t);
-    if (frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) != nullptr) {
-      crashed = true;
-      break;
-    }
-  }
-  LATTER_CHECK(crashed);
-  assert_all_hits_valid_7mm(fix);
-
-  const HitRegion *cta = frame_hits().find_by_id(WidgetId::GAME_OVER_CTA);
-  LATTER_CHECK(cta != nullptr);
-  eng.on_touch_down(cta->cx(), cta->cy(), t + 100U);
-  eng.on_touch_up(t + 140U);
-  render_games_frame(fix, t + 160U);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) == nullptr);
 
   rs.nav.active_game = 0;
   game_arena_drop();
@@ -394,10 +414,12 @@ void test_drop_four_logic_and_e2e() {
   HostSurfaceFixture fix{};
   auto &rs = runtime_state();
   setup_touch_runtime_for_games(40000U);
-  rs.nav.active_game = 7;
+  rs.nav.active_game = 6;
 
   render_games_frame(fix, 40000U);
   assert_all_hits_valid_7mm(fix);
+  // Stationary between turns -> 0 FPS idle
+  LATTER_CHECK(!active_game_needs_anim(40000U));
 
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_MODE_AI) != nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_MODE_2P) != nullptr);
@@ -407,16 +429,33 @@ void test_drop_four_logic_and_e2e() {
 
   auto &eng = touch_engine();
   uint32_t t = 40040U;
+  const HitRegion *col2 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::GAME_COL_BASE + 2));
   const HitRegion *col3 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::GAME_COL_BASE + 3));
-  LATTER_CHECK(col3 != nullptr);
-  eng.on_touch_down(col3->cx(), col3->cy(), t);
+  LATTER_CHECK(col2 != nullptr && col3 != nullptr);
+
+  // Drag-off-board cancel: touch down on col2, drag outside board -> release drops nothing
+  eng.on_touch_down(col2->cx(), col2->cy(), t);
+  LATTER_CHECK(game_input().empty());
+  eng.on_touch_move(0, 0, t + 15U);
   eng.on_touch_up(t + 30U);
+  LATTER_CHECK(game_input().empty());
+
+  // Aim-preview + release-to-drop: touch down on col2, slide to col3 -> release commits col3
+  t += 50U;
+  eng.on_touch_down(col2->cx(), col2->cy(), t);
+  LATTER_CHECK(game_input().empty());
+  render_games_frame(fix, t + 10U);
+  eng.on_touch_move(col3->cx(), col3->cy(), t + 20U);
+  render_games_frame(fix, t + 25U);
+  eng.on_touch_up(t + 35U);
+  LATTER_CHECK(!game_input().empty());
   // Step physics until human disc lands and AI completes its 260 ms thought + drop
-  for (int i = 0; i < 45; ++i) {
+  for (int i = 0; i < 65; ++i) {
     t += 45U;
     render_games_frame(fix, t);
   }
   assert_all_hits_valid_7mm(fix);
+  LATTER_CHECK(!active_game_needs_anim(t));
 
   // Switch to 2P mode and play a quick P1 vertical win in col 0 vs P2 col 1
   const HitRegion *mode_2p = frame_hits().find_by_id(WidgetId::GAME_MODE_2P);
@@ -432,7 +471,7 @@ void test_drop_four_logic_and_e2e() {
     t += 60U;
     eng.on_touch_down(cr->cx(), cr->cy(), t);
     eng.on_touch_up(t + 20U);
-    for (int f = 0; f < 30; ++f) {
+    for (int f = 0; f < 35; ++f) {
       t += 45U;
       render_games_frame(fix, t);
     }
@@ -448,6 +487,8 @@ void test_drop_four_logic_and_e2e() {
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) != nullptr);
   // 2P win MUST NOT inflate AI high_score_drop_four!
   LATTER_CHECK(prefs.high_score_drop_four == 0);
+  // Once 1.2 s win highlight settles, Drop Four drops back to 0 FPS idle
+  LATTER_CHECK(!active_game_needs_anim(t + 1300U));
   assert_all_hits_valid_7mm(fix);
 
   rs.nav.active_game = 0;
@@ -460,9 +501,9 @@ void test_drop_four_logic_and_e2e() {
 void run_games_tests() {
   test_game_input_queue();
   test_launcher_and_marbles_universal();
+  test_bricks_universal();
 #if !LATTER_HAS_IMU
   test_blocks_logic_and_e2e();
-  test_snake_logic_and_e2e();
   test_drop_four_logic_and_e2e();
 #endif
 }

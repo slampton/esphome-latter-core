@@ -22,6 +22,7 @@ struct Cadence20msInputs {
   int gui_page = 1;
   int home_subpage = 0;
   int active_game = 0;
+  bool game_anim_active = true;
   bool game_sfx_enabled = true;
   int pending_game_sfx = 0;
   bool tools_anim_active = false;
@@ -94,6 +95,7 @@ struct Cadence250msInputs {
   int home_subpage = 0;
   int system_menu_mode = 0;
   int active_game = 0;
+  bool game_anim_due = true;
   uint8_t activity_mask = 0U;
   uint32_t rotate_period_ms = 8000U;
   uint32_t home_rotate_due_ms = 0U;
@@ -501,6 +503,8 @@ struct GameInputQueue {
   GameInputCmd held_cmd = GameInputCmd::NONE;
   uint32_t held_since_ms = 0U;
   uint32_t held_last_rep_ms = 0U;
+
+  bool empty() const noexcept { return count == 0U; }
 
   void clear() noexcept {
     head = 0U;

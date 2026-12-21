@@ -225,12 +225,20 @@ void handle_calculator_key_index(int key_idx);
 const char *calculator_display_text() noexcept;
 uint32_t calculator_state_sig() noexcept;
 
+bool active_game_needs_anim(uint32_t now_ms) noexcept;
+uint32_t active_game_idle_sig() noexcept;
+bool active_game_is_round_over() noexcept;
+bool bricks_touch_slider_event(int tx, int ty, bool is_release) noexcept;
+int blocks_drag_cell_px() noexcept;
+bool drop4_update_hover(int tx, int ty) noexcept;
+bool drop4_commit_hover() noexcept;
+void drop4_clear_hover() noexcept;
+
 #if !LATTER_HAS_IMU
 bool blocks_can_place(const int8_t board[20][10], int kind, int rot, int px, int py) noexcept;
 bool blocks_try_srs_rotate(const int8_t board[20][10], int kind, int &rot, int &px, int &py) noexcept;
 int blocks_clear_full_rows(int8_t board[20][10], uint32_t &out_mask) noexcept;
 int blocks_guideline_clear_score(int lines_cleared, int level) noexcept;
-bool snake_enqueue_turn(int8_t turn_q[2], int &turn_q_len, int8_t cur_dir, int8_t new_dir) noexcept;
 int drop4_find_winner(const uint8_t board[6][7], int out_cells[4][2] = nullptr) noexcept;
 int drop4_choose_ai_col(const uint8_t board[6][7], int streak, uint32_t &rng_state) noexcept;
 #endif

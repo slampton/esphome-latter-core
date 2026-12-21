@@ -222,7 +222,7 @@ void TouchGestureEngine::scrub_security_modals(bool schedule_redraw) {
   TouchGestureEngine::scrub_pin_and_pending_(*this, rs, true);
   shortcut_confirm_state().clear();
   rs.nav.settings_pin_unlocked = false;
-  snake_drag_active_ = false;
+  clear_game_drag_state();
   cancel_core_timeout(kTimeoutTouchLongPressId);
   cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
   touch_gesture() = TouchGestureState{};
@@ -948,7 +948,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
   game_input().release_held();
   auto &gest = touch_gesture();
   if (!gest.active) {
-    snake_drag_active_ = false;
+    clear_game_drag_state();
     return;
   }
 
@@ -1115,6 +1115,21 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
       (void)try_commit_kinematic_swipe_(true, now_rel);
     }
 
+    if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) {
+      if (rs.nav.active_game == 6) {
+        if (drop4_commit_hover()) {
+          mark_dirty_full();
+          rt_.schedule_disp();
+        }
+      } else if (rs.nav.active_game == 3) {
+#if !LATTER_HAS_IMU
+        if (bricks_touch_slider_event(tp.x, tp.y, true)) {
+          mark_dirty_full();
+          rt_.schedule_disp();
+        }
+#endif
+      }
+    }
     const bool was_dpad_arrow_press =
         gest.repeat_armed || gest.repeat_fired ||
         (gest.pressed_wid >= WidgetId::REMOTE_DPAD_UP &&
@@ -1122,7 +1137,12 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
     if (was_dpad_arrow_press) {
       gest.tap_cancelled = true;
     }
-    const bool tap_valid = !gest.swipe_committed && !gest.tap_cancelled && (gest.max_travel <= ly.tap_max());
+    const int eff_tap_max =
+        (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game == 5 &&
+         blocks_drag_active_ && !blocks_drag_stepped_)
+            ? std::max(ly.tap_max(), ly.mm_to_px(2.4f))
+            : ly.tap_max();
+    const bool tap_valid = !gest.swipe_committed && !gest.tap_cancelled && (gest.max_travel <= eff_tap_max);
     if (tap_valid) {
       const HitRegion *hit = frame_hits().hit_test(tp.x, tp.y, kHitTap);
       if (hit == nullptr) {
@@ -1155,7 +1175,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
   cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
   const uint16_t lp_wid = gest.long_press_wid;
   const uint16_t prev_pressed_wid = gest.pressed_wid;
-  snake_drag_active_ = false;
+  clear_game_drag_state();
   wheel_drag_dirty_ = false;
   gest.active = false;
   gest.long_press_armed = false;
@@ -1468,7 +1488,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       return true;
     }
     if (rs.nav.active_game == 5 &&
-        game_input().held_cmd == GameInputCmd::NONE) {
+        game_input().held_cmd == GameInputCmd::NONE && !blocks_drag_stepped_) {
       const HitRegion *start_hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
       const bool on_board = (start_hit == nullptr || start_hit->widget_id == WidgetId::GAME_BOARD_TAP);
       if (on_board) {
@@ -1484,21 +1504,6 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           rt_.schedule_disp();
           return true;
         }
-      }
-    }
-    if (rs.nav.active_game == 6 && snake_drag_active_ &&
-        snake_drag_x_ == gest.start_x && snake_drag_y_ == gest.start_y) {
-      if (h_dir != 0) {
-        commit_swipe();
-        game_input().push((h_dir < 0) ? GameInputCmd::RIGHT : GameInputCmd::LEFT);
-        rt_.schedule_disp();
-        return true;
-      }
-      if (v_dir != 0) {
-        commit_swipe();
-        game_input().push((v_dir < 0) ? GameInputCmd::DOWN : GameInputCmd::UP);
-        rt_.schedule_disp();
-        return true;
       }
     }
     return false;
@@ -2028,31 +2033,56 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
   }
 
   if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) {
-    if (rs.nav.active_game >= 1 && rs.nav.active_game <= 4) {
+    if (rs.nav.active_game == 3) {
+#if !LATTER_HAS_IMU
+      if (bricks_touch_slider_event(tx, ty, false)) {
+        gest.tap_cancelled = true;
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
+#endif
       return;
     }
-    if (rs.nav.active_game == 6) {
-      if (snake_drag_active_) {
-        const int sdx = tx - snake_drag_x_;
-        const int sdy = ty - snake_drag_y_;
-        const int thr = layout().flick_min();
-        if (std::abs(sdx) >= thr && is_axis_dominant(sdx, sdy)) {
-          game_input().push((sdx > 0) ? GameInputCmd::RIGHT : GameInputCmd::LEFT);
-          snake_drag_x_ = tx;
-          snake_drag_y_ = ty;
+    if (rs.nav.active_game == 1 || rs.nav.active_game == 2 || rs.nav.active_game == 4) {
+      return;
+    }
+    if (rs.nav.active_game == 5) {
+      if (blocks_drag_active_) {
+        const int step_px = std::max(12, blocks_drag_cell_px());
+        const int bdx = tx - blocks_drag_x_;
+        const int bdy = ty - blocks_drag_y_;
+        if (std::abs(bdx) >= step_px && std::abs(bdx) > std::abs(bdy)) {
+          const int dir = (bdx > 0) ? 1 : -1;
+          int steps = std::abs(bdx) / step_px;
+          steps = std::min(steps, 6);
+          for (int s = 0; s < steps; ++s) {
+            game_input().push((dir > 0) ? GameInputCmd::RIGHT : GameInputCmd::LEFT);
+          }
+          blocks_drag_x_ += dir * steps * step_px;
+          blocks_drag_y_ = ty;
+          blocks_drag_stepped_ = true;
           gest.tap_cancelled = true;
           rt_.schedule_disp();
-        } else if (std::abs(sdy) >= thr && is_axis_dominant(sdy, sdx)) {
-          game_input().push((sdy > 0) ? GameInputCmd::DOWN : GameInputCmd::UP);
-          snake_drag_x_ = tx;
-          snake_drag_y_ = ty;
-          gest.tap_cancelled = true;
-          rt_.schedule_disp();
+        } else {
+          const int tot_dy = ty - gest.start_y;
+          const int tot_dx = tx - gest.start_x;
+          const int drop_thr = std::max(dp_px(42), layout().mm_to_px(7.5f));
+          if (!blocks_drag_stepped_ && tot_dy >= drop_thr && tot_dy > std::abs(tot_dx) * 3 / 2) {
+            game_input().push(GameInputCmd::HARD_DROP);
+            blocks_drag_active_ = false;
+            blocks_drag_stepped_ = true;
+            gest.tap_cancelled = true;
+            rt_.schedule_disp();
+          }
         }
       }
       return;
     }
-    if (rs.nav.active_game == 7) {
+    if (rs.nav.active_game == 6) {
+      if (drop4_update_hover(tx, ty)) {
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
       return;
     }
   }

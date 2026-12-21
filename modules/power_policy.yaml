@@ -339,7 +339,7 @@ script:
             latter_core::set_ui_anim_poller(id(ui_anim_tick), false);
           } else if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active ||
                      sc_silent_alert_p ||
-                     rs.nav.active_game > 0 ||
+                     (rs.nav.gui_page == 3 && rs.nav.active_game > 0 && latter_ui::active_game_needs_anim(now_p)) ||
                      (rs.stopwatch.running &&
                       ((rs.nav.gui_page == 10 && rs.nav.time_subpage == 3) ||
                        (rs.nav.gui_page == 8 && rs.nav.tools_subpage == latter_core::ToolsSubpage::STOPWATCH))) ||

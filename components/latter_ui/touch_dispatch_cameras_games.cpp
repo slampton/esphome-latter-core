@@ -110,11 +110,21 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
       if (wid == WidgetId::BACK_BUTTON) {
         if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
           teardown_active_game_session();
-          eng.snake_drag_active_ = false;
+          eng.clear_game_drag_state();
           rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
           if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) {
             return true;
           }
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+        return true;
+      }
+      if (wid == WidgetId::GAME_OVER_CTA && active_game_is_round_over()) {
+        if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+          game_input().push(GameInputCmd::PLAY_AGAIN);
+          gest.tap_cancelled = true;
+          eng.clear_game_drag_state();
           mark_dirty_full();
           rt.schedule_disp();
         }
@@ -132,62 +142,88 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
           gest.tap_cancelled = true;
           rt.schedule_disp();
         } else if (wid == WidgetId::GAME_CTRL_ROTATE) {
-          game_input().push(GameInputCmd::ROTATE);
+          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
+            game_input().push(GameInputCmd::ROTATE);
+            rt.schedule_disp();
+          }
           gest.tap_cancelled = true;
-          rt.schedule_disp();
         } else if (wid == WidgetId::GAME_CTRL_DROP) {
-          game_input().push(GameInputCmd::HARD_DROP);
+          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
+            game_input().push(GameInputCmd::HARD_DROP);
+            rt.schedule_disp();
+          }
           gest.tap_cancelled = true;
-          rt.schedule_disp();
         } else if (wid == WidgetId::GAME_CTRL_HOLD) {
-          game_input().push(GameInputCmd::HOLD);
+          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
+            game_input().push(GameInputCmd::HOLD);
+            rt.schedule_disp();
+          }
           gest.tap_cancelled = true;
-          rt.schedule_disp();
-        } else if (wid == WidgetId::GAME_OVER_CTA) {
-          game_input().push(GameInputCmd::PLAY_AGAIN);
-          gest.tap_cancelled = true;
-          rt.schedule_disp();
+        } else if (wid == WidgetId::GAME_BOARD_TAP && !active_game_is_round_over()) {
+          eng.blocks_drag_x_ = tx;
+          eng.blocks_drag_y_ = ty;
+          eng.blocks_drag_active_ = true;
+          eng.blocks_drag_stepped_ = false;
         }
         return true;
       }
       if (rs.nav.active_game == 6) {
-        if (wid == WidgetId::GAME_OVER_CTA) {
-          game_input().push(GameInputCmd::PLAY_AGAIN);
-          gest.tap_cancelled = true;
-          eng.snake_drag_active_ = false;
-          rt.schedule_disp();
-        } else {
-          eng.snake_drag_x_ = tx;
-          eng.snake_drag_y_ = ty;
-          eng.snake_drag_active_ = true;
-        }
-        return true;
-      }
-      if (rs.nav.active_game == 7) {
         if (wid == WidgetId::GAME_MODE_AI) {
+          drop4_clear_hover();
           game_input().push(GameInputCmd::MODE_AI);
           gest.tap_cancelled = true;
+          mark_dirty_full();
           rt.schedule_disp();
         } else if (wid == WidgetId::GAME_MODE_2P) {
+          drop4_clear_hover();
           game_input().push(GameInputCmd::MODE_2P);
           gest.tap_cancelled = true;
+          mark_dirty_full();
           rt.schedule_disp();
-        } else if (wid >= WidgetId::GAME_COL_BASE && wid < WidgetId::GAME_COL_BASE + 7) {
-          game_input().push(GameInputCmd::COL_TAP, static_cast<int8_t>(wid - WidgetId::GAME_COL_BASE));
+        } else if (!active_game_is_round_over()) {
+          if (drop4_update_hover(tx, ty)) {
+            mark_dirty_full();
+            rt.schedule_disp();
+          }
           gest.tap_cancelled = true;
-          rt.schedule_disp();
-        } else if (wid == WidgetId::GAME_OVER_CTA) {
-          game_input().push(GameInputCmd::PLAY_AGAIN);
-          gest.tap_cancelled = true;
-          rt.schedule_disp();
         }
         return true;
       }
-      if (rs.nav.active_game >= 1 && rs.nav.active_game <= 4) {
-        rs.nav.marble_touch_x = static_cast<float>(tx);
-        rs.nav.marble_touch_y = static_cast<float>(ty);
-        rs.nav.game_btn_pressed = true;
+      if (rs.nav.active_game == 3) {
+#if LATTER_HAS_IMU
+        if (!active_game_is_round_over()) {
+          rs.nav.marble_touch_x = static_cast<float>(tx);
+          rs.nav.marble_touch_y = static_cast<float>(ty);
+          rt.schedule_disp();
+        }
+#else
+        if (!active_game_is_round_over() && bricks_touch_slider_event(tx, ty, false)) {
+          gest.tap_cancelled = true;
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+#endif
+        return true;
+      }
+      if (rs.nav.active_game == 1) {
+#if LATTER_HAS_IMU
+        if (!active_game_is_round_over()) {
+          rs.nav.marble_touch_x = static_cast<float>(tx);
+          rs.nav.marble_touch_y = static_cast<float>(ty);
+          rt.schedule_disp();
+        }
+#else
+        // Non-IMU Marbles: dragging tilts the board via compute_3d_game_tilt; only quick stationary tap triggers bump
         rt.schedule_disp();
+#endif
+        return true;
+      }
+      if (rs.nav.active_game == 2 || rs.nav.active_game == 4) {
+        if (!active_game_is_round_over()) {
+          rs.nav.marble_touch_x = static_cast<float>(tx);
+          rs.nav.marble_touch_y = static_cast<float>(ty);
+          rt.schedule_disp();
+        }
       }
     }
     return true;
@@ -235,17 +271,24 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
   const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
 
   if (rs.nav.gui_page == PageId::GAMES) {
-    if (rs.nav.active_game == 5) {
-      if (wid == WidgetId::GAME_BOARD_TAP) {
-        game_input().push(GameInputCmd::ROTATE);
-        rt_.schedule_disp();
-      } else if (wid == WidgetId::GAME_OVER_CTA) {
+    if (wid == WidgetId::GAME_OVER_CTA && rs.nav.active_game > 0 && active_game_is_round_over()) {
+      if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         game_input().push(GameInputCmd::PLAY_AGAIN);
+        mark_dirty_full();
         rt_.schedule_disp();
       }
-    } else if (rs.nav.active_game == 6) {
-      if (wid == WidgetId::GAME_OVER_CTA) {
-        game_input().push(GameInputCmd::PLAY_AGAIN);
+      return true;
+    }
+    if (rs.nav.active_game == 1 && !active_game_is_round_over() &&
+        wid != WidgetId::BACK_BUTTON && wid != WidgetId::GAME_OVER_CTA) {
+#if !LATTER_HAS_IMU
+      rs.nav.marble_touch_x = static_cast<float>(tx);
+      rs.nav.marble_touch_y = static_cast<float>(ty);
+      rt_.schedule_disp();
+#endif
+    } else if (rs.nav.active_game == 5) {
+      if (wid == WidgetId::GAME_BOARD_TAP && !blocks_drag_stepped_) {
+        game_input().push(GameInputCmd::ROTATE);
         rt_.schedule_disp();
       }
     } else if (rs.nav.active_game == 0 && !rs.nav.menu_scroll_active) {
@@ -261,7 +304,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
           const int slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
           rs.nav.game_carousel_idx = slot;
           const int resolved_game =
-              (hit != nullptr && hit->param >= 1 && hit->param <= 7 &&
+              (hit != nullptr && hit->param >= 1 && hit->param <= 6 &&
                game_supported_for_imu(static_cast<int>(hit->param), LATTER_HAS_IMU != 0))
                   ? static_cast<int>(hit->param)
                   : enabled_ids[slot];
