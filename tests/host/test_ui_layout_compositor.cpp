@@ -378,7 +378,7 @@ void test_frame_cadence_and_typed_prefs() {
   static_assert(FrameCadenceController::va_frame_gap_for(false, false) == 54U);
   static_assert(FrameCadenceController::va_frame_gap_for(false, true) == 94U);
 
-  static_assert(ambient_frame_gap_for(true, true, false, false, false, false) == 32U);
+  static_assert(ambient_frame_gap_for(true, true, false, false, false, false) == 34U);
   static_assert(ambient_frame_gap_for(true, true, true, false, false, false) == 54U);
   static_assert(ambient_frame_gap_for(true, false, false, false, false, false) == 42U);
   static_assert(ambient_frame_gap_for(true, false, true, false, false, false) == 64U);
@@ -394,9 +394,9 @@ void test_frame_cadence_and_typed_prefs() {
   LATTER_CHECK(FrameCadenceController::ambient_step_ready(1052U, 1000U, 1020U, false, false, false, false, false, true));
   LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, true, false, false, true));
   LATTER_CHECK(FrameCadenceController::ambient_step_ready(1080U, 1000U, 1020U, false, false, true, false, false, true));
-  // P4 MIPI-DSI runs 32 ms idle (60 Hz 1:2 lock, 10 ms post-idle); P4 SPI runs 42 ms idle (12 ms post-idle).
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1030U, 1000U, 1020U, false, true, false, false, false, true, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1032U, 1000U, 1020U, false, true, false, false, false, true, true));
+  // P4 MIPI-DSI runs 34 ms idle (59.2 Hz 1:2 lock, 10 ms post-idle); P4 SPI runs 42 ms idle (12 ms post-idle).
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1032U, 1000U, 1020U, false, true, false, false, false, true, true));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1034U, 1000U, 1020U, false, true, false, false, false, true, true));
   LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1040U, 1000U, 1020U, false, true, false, false, false, true, false));
   LATTER_CHECK(FrameCadenceController::ambient_step_ready(1042U, 1000U, 1020U, false, true, false, false, false, true, false));
 
@@ -1216,6 +1216,50 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     }
     ui_psram_phase_free(src_buf);
     LATTER_CHECK(src_buf.px == nullptr && src_buf.raw == nullptr);
+#if LATTER_FB_PPA
+    // TLSF-offset framebuffer (+16 B, non-cache-line aligned) still hits hardware PPA Blend
+    // when source is phase-matched, and mismatched-phase calls fall back without poisoning PPA.
+    {
+      auto *raw_dst = static_cast<uint16_t *>(ui_psram_aligned_calloc(px_count + 32U, sizeof(uint16_t)));
+      LATTER_CHECK(raw_dst != nullptr);
+      uint16_t *unaligned_fb = raw_dst + 8;  // +16 B offset
+      PsramPhaseBuf phased_src = ui_psram_phase_alloc(bytes, unaligned_fb, false);
+      LATTER_CHECK(phased_src.px != nullptr);
+      for (size_t i = 0; i < px_count; ++i) {
+        phased_src.px[i] = static_cast<uint16_t>((i * 131U + 29U) & 0xFFFFU);
+        unaligned_fb[i] = 0x3C3CU;
+      }
+      ppa_host_mock_reset();
+      blit_psram_band_fast(unaligned_fb, phased_src.px, 0, SCREEN_H - 1, true);
+      LATTER_CHECK(ppa_host_mock_stats().blend_calls > 0U);
+      for (size_t i = 0; i < px_count; ++i) {
+        LATTER_CHECK(unaligned_fb[i] == phased_src.px[i]);
+      }
+
+      // Mismatched phase source (raw_dst & 63 == 0 vs unaligned_fb & 63 == 16) falls back to memcpy
+      // without disabling PPA for the subsequent phase-matched call.
+      auto *mismatched_src = static_cast<uint16_t *>(ui_psram_aligned_calloc(px_count, sizeof(uint16_t)));
+      LATTER_CHECK(mismatched_src != nullptr);
+      for (size_t i = 0; i < px_count; ++i) mismatched_src[i] = static_cast<uint16_t>((i * 37U + 7U) & 0xFFFFU);
+      ppa_host_mock_reset();
+      blit_psram_band_fast(unaligned_fb, mismatched_src, 0, SCREEN_H - 1, true);
+      LATTER_CHECK(ppa_host_mock_stats().blend_calls == 0U);
+      for (size_t i = 0; i < px_count; ++i) {
+        LATTER_CHECK(unaligned_fb[i] == mismatched_src[i]);
+      }
+
+      ppa_host_mock_reset();
+      blit_psram_band_fast(unaligned_fb, phased_src.px, 0, SCREEN_H - 1, true);
+      LATTER_CHECK(ppa_host_mock_stats().blend_calls > 0U);
+      for (size_t i = 0; i < px_count; ++i) {
+        LATTER_CHECK(unaligned_fb[i] == phased_src.px[i]);
+      }
+
+      ui_psram_free(mismatched_src);
+      ui_psram_phase_free(phased_src);
+      ui_psram_free(raw_dst);
+    }
+#endif
     uint8_t row_alpha[SCREEN_H]{};
     LATTER_CHECK(!ppa_blend_row_dim_rgb565(nullptr, nullptr, SCREEN_W, SCREEN_H, row_alpha, 1U));
     LATTER_CHECK(!ppa_blend_row_dim_rgb565(dst, dst, SCREEN_W, SCREEN_H, nullptr, 1U));

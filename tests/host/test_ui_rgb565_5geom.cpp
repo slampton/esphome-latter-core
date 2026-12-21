@@ -4378,6 +4378,46 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     reset_clip_y_band();
     LATTER_CHECK(max_sun_luma >= 9 * 640);
     LATTER_CHECK(min_sun_luma * 100 <= max_sun_luma * 72);
+
+    // 6c. Full 150 s wind-cycle check: single-belt staggered cumulus clouds never stack vertically into
+    // two co-moving upper/lower rows (every column's opaque cumulus body span stays <= 26% SCREEN_H;
+    // luma >= 150 isolates opaque cumulus bodies >= 183 from faint <= 136 high-altitude cirrus wisps).
+    const int max_single_cloud_span = (SCREEN_H * 26) / 100;
+    size_t checked_cloud_cols = 0U;
+    for (int step = 0; step < 450; ++step) {
+      sweep_ms += 350U;
+      if ((step % 30) != 0) {
+        set_clip_y_band(0, 1);
+        frame_base_begin();
+        render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, sweep_ms, "partlycloudy", true,
+                                        0.5, cel_x, cel_y, 0.0f, 0.0f, false);
+        continue;
+      }
+      reset_clip_y_band();
+      fix.fill(0U);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, sweep_ms, "partlycloudy", true,
+                                      0.5, cel_x, cel_y, 0.0f, 0.0f, false);
+      for (int x = 8; x < SCREEN_W - 8; ++x) {
+        int col_min_y = SCREEN_H;
+        int col_max_y = -1;
+        for (int y = 4; y <= canopy_y1; ++y) {
+          const int l0 = px_luma(x, y);
+          const int l1 = px_luma(x, y - 1);
+          const int l2 = px_luma(x, y - 2);
+          if (l0 >= 150 && l0 <= 360 && l1 >= 150 && l1 <= 360 && l2 >= 150 && l2 <= 360) {
+            col_min_y = std::min(col_min_y, y - 2);
+            col_max_y = std::max(col_max_y, y);
+          }
+        }
+        if (col_max_y >= col_min_y) {
+          ++checked_cloud_cols;
+          LATTER_CHECK((col_max_y - col_min_y) <= max_single_cloud_span);
+        }
+      }
+    }
+    LATTER_CHECK(checked_cloud_cols >= static_cast<size_t>(SCREEN_W) * 4U);
+    reset_clip_y_band();
   }
 
   // 7. Cloud-composite cache sub-pixel hit + banded clip isolation + sub-pixel AA snowfall
@@ -4496,6 +4536,71 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 294032U, "sunny", false,
                                     0.5, cel_x, cel_y, 0.0f, 0.0f, true);
     LATTER_CHECK(backdrop_max_lum_q8() == 256);
+
+    // Stateless 3D Poisson rain distribution & 3-slice cloud staging regression:
+    // stepping pouring rain across 24 frames (34 ms) must keep drops distributed across upper,
+    // middle, and lower vertical thirds simultaneously (no empty wave troughs) while preserving
+    // dark-night backdrop ceiling; 2-slot PPA builds must hit hardware PPA Blend on +16 B offset fb.
+    evict_registered_psram_caches();
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 295000U, "pouring", true,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, false);
+    const std::vector<uint16_t> pour_base = fix.pixels;
+    int all_thirds_frames = 0;
+    for (int f_i = 1; f_i <= 24; ++f_i) {
+      fix.fill(0U);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy,
+                                      295000U + static_cast<uint32_t>(f_i) * 34U, "pouring", true,
+                                      0.5, cel_x, cel_y, 0.0f, 0.0f, false);
+      LATTER_CHECK(backdrop_max_lum_q8() <= 140);
+      int third_diffs[3] = {0, 0, 0};
+      const int y_t1 = SCREEN_H / 3;
+      const int y_t2 = (SCREEN_H * 2) / 3;
+      for (int y = 8; y < SCREEN_H - 8; y += 2) {
+        const int t = (y < y_t1) ? 0 : ((y < y_t2) ? 1 : 2);
+        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+        for (int x = 8; x < SCREEN_W - 8; x += 2) {
+          if (fix.pixels[row + static_cast<size_t>(x)] != pour_base[row + static_cast<size_t>(x)]) {
+            third_diffs[t]++;
+          }
+        }
+      }
+      if (third_diffs[0] > 0 && third_diffs[1] > 0 && third_diffs[2] > 0) {
+        ++all_thirds_frames;
+      }
+    }
+    LATTER_CHECK(all_thirds_frames >= 20);
+
+#if LATTER_FB_PPA
+    if constexpr (kSkyCacheActiveSlots >= 2) {
+      evict_registered_psram_caches();
+      const size_t px_count = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
+      auto *raw_fb = static_cast<uint16_t *>(ui_psram_aligned_calloc(px_count + 32U, sizeof(uint16_t)));
+      LATTER_CHECK(raw_fb != nullptr);
+      uint16_t *unaligned_fb = raw_fb + 8;  // +16 B TLSF-like offset
+      uint16_t *saved_fb = active_frame_buf16();
+      active_frame_buf16() = unaligned_fb;
+      ppa_host_mock_reset();
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 297000U, "cloudy", false,
+                                      0.5, 0, 0, 0.0f, 0.0f, false);
+      LATTER_CHECK(ppa_host_mock_stats().blend_calls > 0U);
+      const uint16_t bot_ref = unaligned_fb[bot_probe];
+      // Advance past 125 ms bucket and step 4 frames so 3-slice staging completes and swaps cleanly
+      for (int s = 0; s < 4; ++s) {
+        ppa_host_mock_reset();
+        frame_base_begin();
+        render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy,
+                                        297200U + static_cast<uint32_t>(s) * 34U, "cloudy", false,
+                                        0.5, 0, 0, 0.0f, 0.0f, false);
+        LATTER_CHECK(ppa_host_mock_stats().blend_calls > 0U);
+        LATTER_CHECK(unaligned_fb[bot_probe] == bot_ref);
+      }
+      active_frame_buf16() = saved_fb;
+      ui_psram_free(raw_fb);
+    }
+#endif
   }
 
   rs.hw_usb_connected = prev_usb;

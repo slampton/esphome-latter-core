@@ -216,6 +216,11 @@ inline esp_err_t ppa_do_scale_rotate_mirror(ppa_client_handle_t handle,
   if (handle == nullptr || cfg == nullptr || cfg->in.buffer == nullptr || cfg->out.buffer == nullptr) {
     return ESP_ERR_INVALID_ARG;
   }
+  constexpr uintptr_t kCacheMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
+  if (((reinterpret_cast<uintptr_t>(cfg->in.buffer) |
+        reinterpret_cast<uintptr_t>(cfg->out.buffer)) & kCacheMask) != 0U) {
+    return ESP_ERR_INVALID_ARG;
+  }
   if (cfg->scale_x <= 0.0f || cfg->scale_y <= 0.0f) return ESP_ERR_INVALID_ARG;
   ++host_ppa_stats_mut().srm_calls;
   const auto *src = static_cast<const uint16_t *>(cfg->in.buffer);
@@ -243,6 +248,11 @@ inline esp_err_t ppa_do_scale_rotate_mirror(ppa_client_handle_t handle,
 inline esp_err_t ppa_do_blend(ppa_client_handle_t handle, const ppa_blend_oper_config_t *cfg) noexcept {
   if (handle == nullptr || cfg == nullptr || cfg->in_bg.buffer == nullptr ||
       cfg->in_fg.buffer == nullptr || cfg->out.buffer == nullptr) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  constexpr uintptr_t kCacheMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
+  if (((reinterpret_cast<uintptr_t>(cfg->in_bg.buffer) | reinterpret_cast<uintptr_t>(cfg->in_fg.buffer) |
+        reinterpret_cast<uintptr_t>(cfg->out.buffer)) & kCacheMask) != 0U) {
     return ESP_ERR_INVALID_ARG;
   }
   ++host_ppa_stats_mut().blend_calls;
@@ -370,15 +380,16 @@ PsramPhaseBuf ui_psram_phase_alloc(size_t bytes, const void *match_addr, bool ze
   PsramPhaseBuf out{};
   if (bytes == 0U) return out;
 #if LATTER_FB_PPA
+  constexpr size_t kPhaseAlign = (kPsramCacheLineAlign > 256U) ? kPsramCacheLineAlign : 256U;
   const size_t phase =
-      (reinterpret_cast<uintptr_t>(match_addr) & (kPsramCacheLineAlign - 1U)) & ~static_cast<size_t>(1U);
-  const size_t total = align_up_psram(phase + bytes);
+      (reinterpret_cast<uintptr_t>(match_addr) & (kPhaseAlign - 1U)) & ~static_cast<size_t>(1U);
+  const size_t total = (phase + bytes + (kPhaseAlign - 1U)) & ~(kPhaseAlign - 1U);
 #ifdef USE_ESP32
-  void *raw = heap_caps_aligned_alloc(kPsramCacheLineAlign, total, MALLOC_CAP_SPIRAM);
+  void *raw = heap_caps_aligned_alloc(kPhaseAlign, total, MALLOC_CAP_SPIRAM);
 #elif defined(_WIN32)
-  void *raw = _aligned_malloc(total, kPsramCacheLineAlign);
+  void *raw = _aligned_malloc(total, kPhaseAlign);
 #else
-  void *raw = std::aligned_alloc(kPsramCacheLineAlign, total);
+  void *raw = std::aligned_alloc(kPhaseAlign, total);
 #endif
   if (raw == nullptr) return out;
   if (zero_init) std::memset(raw, 0, total);
@@ -1451,6 +1462,9 @@ void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t tot
         const size_t tail = total_bytes - head - interior_len;
         uint8_t *const dst_lo = dst_ptr + head;
         const uint8_t *const src_lo = src_ptr + head;
+        const bool src_ppa_aligned =
+            ((reinterpret_cast<uintptr_t>(src_lo) & (kPsramCacheLineAlign - 1U)) == 0U);
+        if (src_ppa_aligned) {
         if (!src_cache_clean) {
           ui_psram_cache_writeback(src_lo, interior_len);
         }
@@ -1616,6 +1630,7 @@ void blit_psram_linear_fast(uint8_t *dst_ptr, const uint8_t *src_ptr, size_t tot
             ESP_LOGW("disp_fb", "PSRAM PPA SRM blit failed (err=%d); disabling",
                      static_cast<int>(srm_err));
           }
+        }
         }
       }
     }
@@ -2142,6 +2157,9 @@ bool blend_psram_vertical_wash_fast(uint16_t *dst_fb, const uint16_t *src_bg, in
           const size_t base_px = static_cast<size_t>(lo_y) * static_cast<size_t>(SCREEN_W);
           uint8_t *const dst_lo = dst_ptr + head_bytes;
           const uint8_t *const src_lo = src_ptr + head_bytes;
+          const bool src_ppa_aligned =
+              ((reinterpret_cast<uintptr_t>(src_lo) & (kPsramCacheLineAlign - 1U)) == 0U);
+          if (src_ppa_aligned) {
           ui_psram_cache_writeback(src_lo, interior_len);
           (void)esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
 
@@ -2218,6 +2236,7 @@ bool blend_psram_vertical_wash_fast(uint16_t *dst_fb, const uint16_t *src_bg, in
             st.ok = false;
             ESP_LOGW("disp_fb", "PSRAM PPA Blend wash failed (err=%d); disabling",
                      static_cast<int>(blend_err));
+          }
           }
         }
       }

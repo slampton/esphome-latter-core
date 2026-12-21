@@ -2170,11 +2170,23 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
           victim = oldest_alloc;
         }
       }
+#if LATTER_FB_PPA
+      if (victim->px != nullptr && fb != nullptr) {
+        constexpr uintptr_t kPhaseMask =
+            (static_cast<uintptr_t>((kPsramCacheLineAlign > 256U) ? kPsramCacheLineAlign : 256U) - 1U) &
+            ~static_cast<uintptr_t>(1U);
+        if (((reinterpret_cast<uintptr_t>(victim->px) ^ reinterpret_cast<uintptr_t>(fb)) & kPhaseMask) != 0U) {
+          ui_psram_free((victim->px_raw != nullptr) ? victim->px_raw : static_cast<void *>(victim->px));
+          victim->px_raw = nullptr;
+          victim->px = nullptr;
+        }
+      }
+#endif
       if (victim->px == nullptr) {
-        PsramPhaseBuf pb = ui_psram_phase_alloc(frame_bytes, nullptr, !full_rect_overwrite);
+        PsramPhaseBuf pb = ui_psram_phase_alloc(frame_bytes, fb, !full_rect_overwrite);
         if (pb.px == nullptr) {
           evict_registered_psram_caches();
-          pb = ui_psram_phase_alloc(frame_bytes, nullptr, !full_rect_overwrite);
+          pb = ui_psram_phase_alloc(frame_bytes, fb, !full_rect_overwrite);
         }
         victim->px_raw = pb.raw;
         victim->px = pb.px;
