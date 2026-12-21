@@ -4460,7 +4460,7 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
                                     0.5, 0, 0, 0.0f, 0.0f, false);
     LATTER_CHECK(fix.pixels != snow_t0);
 
-    // 8. Round 2: Wu AA rain/hail/wind clip-band isolation, 8 Hz composite rebake, & canopy luma ceilings
+    // 8. D-135: Wu AA clip-band isolation, live sub-pixel per-frame cloud motion, celestial lighting & canopy ceilings
     const int cel_x = layout().celestial_x;
     const int cel_y = layout().celestial_y;
     for (const char *cond_aa : {"pouring", "hail", "windy"}) {
@@ -4474,8 +4474,8 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
       LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_H - 1) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] == kSentinel);
     }
 
-    // 8 Hz [Sky + Sun Rays + Clouds] top-band rebake preserves lower sky rows cleanly across >= 150 ms;
-    // across 3 consecutive 32 ms steps (96 ms < 125 ms bucket), at least 2 steps must hit the same 8 Hz pose.
+    // Live sub-pixel Q4 cloud motion: every consecutive 34 ms step advances smoothly (zero 8 Hz freezing
+    // or integer-pixel stalls) while preserving lower sky rows below the cloud belt.
     evict_registered_psram_caches();
     fix.fill(0U);
     frame_base_begin();
@@ -4483,49 +4483,92 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
                                     0.5, 0, 0, 0.0f, 0.0f, false);
     std::vector<uint16_t> cl_prev = fix.pixels;
     const std::vector<uint16_t> cl_t0 = cl_prev;
-    int cl_hits = 0;
+    int cl_moved = 0;
     for (int step = 1; step <= 3; ++step) {
       fix.fill(0U);
       frame_base_begin();
       render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy,
-                                      293000U + static_cast<uint32_t>(step) * 32U, "cloudy", false,
+                                      293000U + static_cast<uint32_t>(step) * 34U, "cloudy", false,
                                       0.5, 0, 0, 0.0f, 0.0f, false);
-      if (fix.pixels == cl_prev) ++cl_hits;
+      if (fix.pixels != cl_prev) ++cl_moved;
       cl_prev = fix.pixels;
     }
-    LATTER_CHECK(cl_hits >= 2);
-    fix.fill(0U);
-    frame_base_begin();
-    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 293300U, "cloudy", false,
-                                    0.5, 0, 0, 0.0f, 0.0f, false);
+    LATTER_CHECK(cl_moved == 3);
     const size_t bot_probe = static_cast<size_t>((SCREEN_H * 82) / 100) * SCREEN_W + static_cast<size_t>(SCREEN_CX);
     LATTER_CHECK(fix.pixels[bot_probe] == cl_t0[bot_probe]);
 
-    // 2-slot builds also composite [Sky + Sun Rays + Clouds] on daytime partlycloudy
     fix.fill(0U);
     frame_base_begin();
     render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 293500U, "partlycloudy", false,
                                     0.5, cel_x, cel_y, 0.0f, 0.0f, true);
     std::vector<uint16_t> pc_prev = fix.pixels;
     const std::vector<uint16_t> pc_t0 = pc_prev;
-    int pc_hits = 0;
+    int pc_moved = 0;
     for (int step = 1; step <= 3; ++step) {
       fix.fill(0U);
       frame_base_begin();
       render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy,
-                                      293500U + static_cast<uint32_t>(step) * 32U, "partlycloudy", false,
+                                      293500U + static_cast<uint32_t>(step) * 34U, "partlycloudy", false,
                                       0.5, cel_x, cel_y, 0.0f, 0.0f, true);
-      if (fix.pixels == pc_prev) ++pc_hits;
+      if (fix.pixels != pc_prev) ++pc_moved;
       pc_prev = fix.pixels;
     }
-    if constexpr (kSkyCacheActiveSlots >= 2) {
-      LATTER_CHECK(pc_hits >= 2);
-    }
-    fix.fill(0U);
-    frame_base_begin();
-    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 293800U, "partlycloudy", false,
-                                    0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(pc_moved == 3);
     LATTER_CHECK(fix.pixels[bot_probe] == pc_t0[bot_probe]);
+
+    // Celestial-aware dual-ray cloud lighting (D-135):
+    // At the exact same cloud pose (same timestamp, New Moon so halo stays tiny), shifting the
+    // celestial light source from far-left to far-right shifts cloud billow illumination in the
+    // center sky cleanly from left-lit to right-lit, while canonical non-celestial clouds match
+    // left-side lighting on the far-right sky (zero flipped right-lit clouds).
+    {
+      const int left_cel_x = std::max<int>(16, SCREEN_W / 10);
+      const int right_cel_x = SCREEN_W - left_cel_x;
+      const int probe_y0 = 4;
+      const int probe_y1 = (SCREEN_H * 36) / 100;
+      const int mid_x0 = (SCREEN_W * 32) / 100;
+      const int mid_x1 = (SCREEN_W * 68) / 100;
+      const int mid_split = SCREEN_W / 2;
+
+      auto measure_lr_bias = [&](int lx, bool show_cel, int x_lo, int x_hi, int x_mid,
+                                 std::vector<uint16_t> *out_snap = nullptr) -> int64_t {
+        fix.fill(0U);
+        frame_base_begin();
+        render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 293900U, "partlycloudy", true,
+                                        0.0, lx, cel_y, 0.0f, 0.0f, show_cel);
+        if (out_snap != nullptr) *out_snap = fix.pixels;
+        int64_t sum_l = 0, sum_r = 0;
+        for (int y = probe_y0; y <= probe_y1; ++y) {
+          for (int x = x_lo; x <= x_hi; ++x) {
+            int r = 0, g = 0, b = 0;
+            decode_px(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)], r, g, b);
+            const int lum = r + g + b;
+            if (x < x_mid) sum_l += lum;
+            else sum_r += lum;
+          }
+        }
+        return sum_l - sum_r;
+      };
+
+      std::vector<uint16_t> left_lit_px, no_cel_px;
+      const int64_t bias_left_src = measure_lr_bias(left_cel_x, true, mid_x0, mid_x1, mid_split, &left_lit_px);
+      const int64_t bias_right_src = measure_lr_bias(right_cel_x, true, mid_x0, mid_x1, mid_split);
+      (void)measure_lr_bias(0, false, mid_x0, mid_x1, mid_split, &no_cel_px);
+      // Shifting the light source from left to right must shift illumination rightward (bias_left_src > bias_right_src)
+      LATTER_CHECK(bias_left_src > bias_right_src);
+      // Far to the right of a left celestial orb (x >= 55% W), celestial lighting settles to canonical upper-left
+      int right_zone_diffs = 0;
+      const int rx_lo = (SCREEN_W * 55) / 100;
+      for (int y = probe_y0; y <= probe_y1; ++y) {
+        for (int x = rx_lo; x < SCREEN_W - 16; ++x) {
+          if (left_lit_px[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] !=
+              no_cel_px[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)]) {
+            ++right_zone_diffs;
+          }
+        }
+      }
+      LATTER_CHECK(right_zone_diffs == 0);
+    }
 
     // Night rain propagates provable dark canopy ceiling (<= 140) even with show_celestial=true; sunny day stays 256
     frame_base_begin();
@@ -4537,17 +4580,24 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
                                     0.5, cel_x, cel_y, 0.0f, 0.0f, true);
     LATTER_CHECK(backdrop_max_lum_q8() == 256);
 
-    // Stateless 3D Poisson rain distribution & 3-slice cloud staging regression:
-    // stepping pouring rain across 24 frames (34 ms) must keep drops distributed across upper,
-    // middle, and lower vertical thirds simultaneously (no empty wave troughs) while preserving
-    // dark-night backdrop ceiling; 2-slot PPA builds must hit hardware PPA Blend on +16 B offset fb.
+    // Trajectory-aware blue-noise rain anti-wave & anti-clumping regression (D-135):
+    // stepping pouring rain across 48 frames (34 ms = 1.63 s, past full drop wrap/respawn cycles)
+    // must keep drops distributed across all vertical thirds and horizontal quarters without dense
+    // vertical-strip pile-ups while preserving the dark-night backdrop ceiling.
     evict_registered_psram_caches();
     frame_base_begin();
     render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 295000U, "pouring", true,
                                     0.5, cel_x, cel_y, 0.0f, 0.0f, false);
     const std::vector<uint16_t> pour_base = fix.pixels;
     int all_thirds_frames = 0;
-    for (int f_i = 1; f_i <= 24; ++f_i) {
+    int balanced_horiz_frames = 0;
+    int unclumped_frames = 0;
+    const int rain_y0 = (SCREEN_H * 44) / 100;
+    const int rain_y1 = (SCREEN_H * 76) / 100;
+    const int rain_x0 = 16;
+    const int rain_x1 = SCREEN_W - 16;
+    const int rain_w = std::max<int>(16, rain_x1 - rain_x0);
+    for (int f_i = 1; f_i <= 48; ++f_i) {
       fix.fill(0U);
       frame_base_begin();
       render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy,
@@ -4569,8 +4619,39 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
       if (third_diffs[0] > 0 && third_diffs[1] > 0 && third_diffs[2] > 0) {
         ++all_thirds_frames;
       }
+
+      // Isolate pure rain streak pixels in the cloud-free / mist-free middle band [44%..76% H]
+      int q_hits[4] = {0, 0, 0, 0};
+      int strip_hits[128]{};
+      const int strip_cnt = std::clamp<int>(rain_w / 12, 4, 128);
+      int total_rain_px = 0;
+      for (int y = rain_y0; y <= rain_y1; y += 2) {
+        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+        for (int x = rain_x0; x < rain_x1; ++x) {
+          int r = 0, g = 0, b = 0;
+          decode_px(fix.pixels[row + static_cast<size_t>(x)], r, g, b);
+          if (r + g + b >= 84) {
+            ++total_rain_px;
+            const int rel_x = x - rain_x0;
+            const int q = std::clamp<int>((rel_x * 4) / rain_w, 0, 3);
+            q_hits[q]++;
+            const int sb = std::clamp<int>((rel_x * strip_cnt) / rain_w, 0, strip_cnt - 1);
+            strip_hits[sb]++;
+          }
+        }
+      }
+      if (q_hits[0] > 0 && q_hits[1] > 0 && q_hits[2] > 0 && q_hits[3] > 0) {
+        ++balanced_horiz_frames;
+      }
+      int max_strip = 0;
+      for (int sb = 0; sb < strip_cnt; ++sb) max_strip = std::max(max_strip, strip_hits[sb]);
+      if (total_rain_px < 40 || max_strip * 100 <= total_rain_px * 40) {
+        ++unclumped_frames;
+      }
     }
-    LATTER_CHECK(all_thirds_frames >= 20);
+    LATTER_CHECK(all_thirds_frames >= 42);
+    LATTER_CHECK(balanced_horiz_frames >= 38);
+    LATTER_CHECK(unclumped_frames >= 44);
 
 #if LATTER_FB_PPA
     if constexpr (kSkyCacheActiveSlots >= 2) {
@@ -4587,12 +4668,13 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
                                       0.5, 0, 0, 0.0f, 0.0f, false);
       LATTER_CHECK(ppa_host_mock_stats().blend_calls > 0U);
       const uint16_t bot_ref = unaligned_fb[bot_probe];
-      // Advance past 125 ms bucket and step 4 frames so 3-slice staging completes and swaps cleanly
-      for (int s = 0; s < 4; ++s) {
+      // Subsequent 34 ms frames reuse the phase-matched static sky base via hardware PPA Blend
+      // while blitting sub-pixel clouds cleanly above bot_probe.
+      for (int s = 1; s <= 4; ++s) {
         ppa_host_mock_reset();
         frame_base_begin();
         render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy,
-                                        297200U + static_cast<uint32_t>(s) * 34U, "cloudy", false,
+                                        297000U + static_cast<uint32_t>(s) * 34U, "cloudy", false,
                                         0.5, 0, 0, 0.0f, 0.0f, false);
         LATTER_CHECK(ppa_host_mock_stats().blend_calls > 0U);
         LATTER_CHECK(unaligned_fb[bot_probe] == bot_ref);
