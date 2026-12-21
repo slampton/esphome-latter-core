@@ -6292,6 +6292,93 @@ void test_wave4_ui_regressions_9geom() {
   reset_runtime_state();
 }
 
+void test_weather_sky_psram_eviction_uaf_guard_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  struct ScopedHostPsramSim {
+    ~ScopedHostPsramSim() {
+      set_host_psram_low_headroom_for_test(false);
+      set_host_psram_fail_allocs_for_test(0);
+      flush_host_psram_quarantine_for_test();
+    }
+  } sim_guard{};
+
+  HostSurfaceFixture fix{};
+  populate_rich_host_state(fix.ctx);
+  fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
+  auto &rs = runtime_state();
+  rs.hw_usb_connected = true;
+  rs.nav.display_power_state = 0;
+
+  auto render_sky_frame = [&](const std::string &cond, bool is_night, uint32_t now_ms) {
+    fix.fill(0U);
+    reset_clip_y_band();
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, now_ms, cond, is_night,
+                                    0.45, layout().celestial_x, layout().celestial_y,
+                                    0.05f, -0.04f, true);
+    size_t non_black = 0U;
+    for (size_t i = 0U; i < fix.pixels.size(); i += 7U) {
+      if (fix.pixels[i] != 0U) ++non_black;
+    }
+    LATTER_CHECK(non_black > 64U);
+  };
+
+  // 1. Standby wake + low PSRAM headroom: ensures ensure_sky_cache_slot_buf_() heavy eviction
+  //    never frees a WeatherParticleEngine pointer held across blit_or_bake_sky_base().
+  const char *const kConds[] = {
+      "rainy", "pouring", "lightning-rainy", "snowy", "hail", "windy", "clear-night",
+  };
+  uint32_t t_ms = 626000U;
+  for (const char *cond_c : kConds) {
+    const std::string cond(cond_c);
+    evict_registered_psram_caches();
+    flush_host_psram_quarantine_for_test();
+    set_host_psram_low_headroom_for_test(true);
+
+    // Frame 1 (cold sky base under low headroom) + Frame 2 (warm sky base)
+    render_sky_frame(cond, true, t_ms);
+    flush_host_psram_quarantine_for_test();
+    t_ms += 52U;
+    render_sky_frame(cond, true, t_ms);
+    flush_host_psram_quarantine_for_test();
+    t_ms += 52U;
+  }
+
+  // Step lightning-rainy through pre-glow and active bolt strike under low headroom
+  set_host_psram_low_headroom_for_test(true);
+  evict_registered_psram_caches();
+  flush_host_psram_quarantine_for_test();
+  render_sky_frame("lightning-rainy", true, 1000U);
+  flush_host_psram_quarantine_for_test();
+  render_sky_frame("lightning-rainy", true, 1900U);
+  flush_host_psram_quarantine_for_test();
+  render_sky_frame("lightning-rainy", true, 2200U);
+  flush_host_psram_quarantine_for_test();
+  set_host_psram_low_headroom_for_test(false);
+
+  // 2. Transient OOM full-eviction retry (exercises both evict_heavy_psram_caches() AND
+  //    evict_registered_psram_caches() inside ensure_sky_cache_slot_buf_() on all 9 geometries,
+  //    including 32 MB P4 where LATTER_PSRAM_MB >= 16).
+  evict_registered_psram_caches();
+  render_sky_frame("lightning-rainy", true, 5000U);
+  render_sky_frame("lightning-rainy", true, 5900U);
+  sky_base_cache_drop();
+  flush_host_psram_quarantine_for_test();
+
+  set_host_psram_fail_allocs_for_test(2);
+  render_sky_frame("lightning-rainy", true, 6200U);
+  set_host_psram_fail_allocs_for_test(0);
+  flush_host_psram_quarantine_for_test();
+
+  render_sky_frame("lightning-rainy", true, 6252U);
+  flush_host_psram_quarantine_for_test();
+
+  evict_registered_psram_caches();
+  reset_runtime_state();
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -6318,6 +6405,7 @@ void run_ui_rgb565_5geom_tests() {
   test_d130_wake_greeting_9geom();
   test_d132_vstack_autofit_and_proportion_9geom();
   test_wave4_ui_regressions_9geom();
+  test_weather_sky_psram_eviction_uaf_guard_9geom();
   run_lpk2_fuzz_tests();
 }
 

@@ -46,6 +46,11 @@ void ui_psram_phase_free(PsramPhaseBuf &buf) noexcept;
 void ui_psram_cache_writeback(const void *ptr, size_t bytes) noexcept;
 void ui_psram_cache_invalidate(const void *ptr, size_t bytes) noexcept;
 void ui_psram_free(void *ptr) noexcept;
+#ifndef USE_ESP32
+void set_host_psram_low_headroom_for_test(bool force) noexcept;
+void set_host_psram_fail_allocs_for_test(int count) noexcept;
+void flush_host_psram_quarantine_for_test() noexcept;
+#endif
 bool psram_headroom_below(size_t min_free_bytes, size_t min_largest_block_bytes = 0U) noexcept;
 void blit_psram_band_fast(uint16_t *dst_fb, const uint16_t *src_cache, int y0, int y1,
                           bool src_cache_clean = false) noexcept;

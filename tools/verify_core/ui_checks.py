@@ -858,6 +858,63 @@ def _check_no_direct_disp_update(failures: list[str]) -> None:
             )
 
 
+_EVICTABLE_CACHE_ACQUIRE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:acquire_particle_engine|acquire_lyrics_wrap_cache|"
+    r"acquire_ss_field_buf|acquire_ss_aurora_cols|acquire_ss_bilinear_rows)\s*\("
+)
+_EVICTING_BACKDROP_CALL_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:blit_or_bake_sky_base|render_weather_motion_wallpaper|"
+    r"render_static_day_night_sky_base|render_neutral_day_night_sky_base|"
+    r"render_album_art_canvas(?:_view)?|render_lyrics_art_backdrop(?:_view)?|"
+    r"render_page_wallpaper_base(?:_view)?)\s*\("
+)
+_WEATHER_PRE_SKY_ACQUIRE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:acquire_particle_engine|ensure_cumulus_sprite|ensure_cirrus_sprite)\s*\("
+)
+
+
+def _check_psram_eviction_order(failures: list[str]) -> None:
+    ui_dir = ROOT / "components" / "latter_ui"
+    wx_path = ui_dir / "weather_sky_fx.cpp"
+    if wx_path.is_file():
+        wx_clean = strip_cpp_strings_and_comments_cached(wx_path)
+        if re.search(r"\bLATTER_CHIP_P4\b", wx_clean):
+            failures.append(
+                "[CAPABILITY TRAIT] components/latter_ui/weather_sky_fx.cpp branches PSRAM budgeting "
+                "on LATTER_CHIP_P4 (use LATTER_PSRAM_MB < 16)"
+            )
+        m_fn = re.search(r"\bvoid\s+render_weather_motion_wallpaper\s*\(", wx_clean)
+        if m_fn:
+            body_tail = wx_clean[m_fn.start() :]
+            end_m = re.search(r"(?m)^}\s*$", body_tail)
+            fn_body = body_tail[: end_m.start()] if end_m else body_tail
+            m_sky = re.search(r"\bblit_or_bake_sky_base\s*\(", fn_body)
+            m_acq = _WEATHER_PRE_SKY_ACQUIRE_RE.search(fn_body)
+            if m_sky and m_acq and m_acq.start() < m_sky.start():
+                failures.append(
+                    "[PSRAM EVICT ORDER] components/latter_ui/weather_sky_fx.cpp acquires an evictable "
+                    "PSRAM cache pointer before blit_or_bake_sky_base() inside render_weather_motion_wallpaper()"
+                )
+
+    skip = {"ui_gfx.cpp", "ui_gfx_text_art.cpp", "ui_mdi.cpp", "lunar_albedo_lut.cpp"}
+    for path in sorted(ui_dir.glob("*.cpp")):
+        if path.name in skip:
+            continue
+        clean = strip_cpp_strings_and_comments_cached(path)
+        rel = path.relative_to(ROOT).as_posix()
+        for block in re.split(r"(?m)^}\s*$", clean):
+            m_acq = _EVICTABLE_CACHE_ACQUIRE_RE.search(block)
+            if not m_acq:
+                continue
+            backdrop_matches = list(_EVICTING_BACKDROP_CALL_RE.finditer(block))
+            if backdrop_matches and backdrop_matches[-1].start() > m_acq.start():
+                failures.append(
+                    f"[PSRAM EVICT ORDER] {rel} acquires an evictable PSRAM cache pointer "
+                    f"({m_acq.group(0).rstrip('(')}) before eviction-capable backdrop call "
+                    f"({backdrop_matches[-1].group(0).rstrip('(')})"
+                )
+
+
 def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073/D-101/D-132 tokens, contrast, and mm sizing."""
     gui_yaml_path = ROOT / "modules" / "gui.yaml"
@@ -875,3 +932,4 @@ def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     _check_subset_font_host_parity(gui_uncommented, failures)
     _check_leave_active_app_guard(failures)
     _check_no_direct_disp_update(failures)
+    _check_psram_eviction_order(failures)

@@ -15,6 +15,8 @@
 #ifdef USE_ESP32
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
+#elif defined(_WIN32)
+#include <malloc.h>
 #endif
 // Hardware framebuffer acceleration is restricted to ESP32-P4, whose 2D PPA Fill/SRM/Blend engines
 // stream AXI PSRAM via DMA2D without Flash XIP stalls or GDMA IRAM-safe conflicts. On Octal-PSRAM XIP
@@ -29,9 +31,6 @@
 #elif defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0)
 #undef LATTER_FB_PPA
 #define LATTER_FB_PPA 1
-#ifdef _WIN32
-#include <malloc.h>
-#endif
 #else
 #undef LATTER_FB_PPA
 #define LATTER_FB_PPA 0
@@ -307,6 +306,162 @@ inline constexpr size_t align_up_psram(size_t bytes) noexcept {
   return (bytes + (kPsramCacheLineAlign - 1U)) & ~(kPsramCacheLineAlign - 1U);
 }
 #endif
+#ifndef USE_ESP32
+constexpr size_t kHostPsramGuardStride = 256U;
+constexpr uint32_t kHostPsramMagicLive = 0x50535241U;
+constexpr uint32_t kHostPsramMagicQuarantined = 0x50535251U;
+constexpr uint8_t kHostPsramPoisonUninit = 0xCDU;
+constexpr uint8_t kHostPsramPoisonFreed = 0xDDU;
+constexpr uint8_t kHostPsramPoisonRedzone = 0xFDU;
+constexpr size_t kHostPsramQuarantineCap = 64U;
+constexpr size_t kHostPsramQuarantineMaxBytes = 16U * 1024U * 1024U;
+
+struct HostPsramHdr {
+  void *base;
+  size_t user_bytes;
+  size_t padded_bytes;
+  uint32_t magic;
+};
+static_assert(sizeof(HostPsramHdr) <= kHostPsramGuardStride, "HostPsramHdr must fit in guard prefix");
+
+struct HostPsramQuarantineState {
+  HostPsramHdr *ring[kHostPsramQuarantineCap]{};
+  size_t head = 0U;
+  size_t count = 0U;
+  size_t total_bytes = 0U;
+  bool force_low_headroom = false;
+  int fail_allocs = 0;
+
+  ~HostPsramQuarantineState() { flush_all(); }
+
+  static void os_free(void *base) noexcept {
+#ifdef _WIN32
+    _aligned_free(base);
+#else
+    std::free(base);
+#endif
+  }
+
+  static void verify_quarantined_and_release(HostPsramHdr *hdr) noexcept {
+    if (hdr == nullptr) return;
+    auto *const user = reinterpret_cast<uint8_t *>(hdr + 1);
+    if (hdr->magic != kHostPsramMagicQuarantined) {
+      std::fprintf(stderr,
+                   "[HOST PSRAM UAF] Quarantined block %p (%zu B) header corrupted (magic=0x%08X)\n",
+                   static_cast<void *>(user), hdr->user_bytes, static_cast<unsigned>(hdr->magic));
+      std::abort();
+    }
+    for (size_t i = 0U; i < hdr->user_bytes; ++i) {
+      if (user[i] != kHostPsramPoisonFreed) {
+        std::fprintf(stderr,
+                     "[HOST PSRAM UAF] Freed block %p (%zu B) modified at offset +%zu (0x%02X != 0x%02X)\n",
+                     static_cast<void *>(user), hdr->user_bytes, i,
+                     static_cast<unsigned>(user[i]), static_cast<unsigned>(kHostPsramPoisonFreed));
+        std::abort();
+      }
+    }
+    for (size_t i = hdr->user_bytes; i < hdr->padded_bytes; ++i) {
+      if (user[i] != kHostPsramPoisonRedzone) {
+        std::fprintf(stderr,
+                     "[HOST PSRAM OVERFLOW] Quarantined block %p (%zu B) tail redzone corrupted at +%zu (0x%02X != 0x%02X)\n",
+                     static_cast<void *>(user), hdr->user_bytes, i,
+                     static_cast<unsigned>(user[i]), static_cast<unsigned>(kHostPsramPoisonRedzone));
+        std::abort();
+      }
+    }
+    void *const base = hdr->base;
+    hdr->magic = 0U;
+    os_free(base);
+  }
+
+  void pop_oldest() noexcept {
+    if (count == 0U) return;
+    HostPsramHdr *const old_hdr = ring[head];
+    ring[head] = nullptr;
+    head = (head + 1U) % kHostPsramQuarantineCap;
+    --count;
+    if (old_hdr != nullptr) {
+      total_bytes = (total_bytes >= old_hdr->padded_bytes) ? (total_bytes - old_hdr->padded_bytes) : 0U;
+      verify_quarantined_and_release(old_hdr);
+    }
+  }
+
+  void push(HostPsramHdr *hdr) noexcept {
+    while (count >= kHostPsramQuarantineCap ||
+           (count > 0U && (total_bytes + hdr->padded_bytes > kHostPsramQuarantineMaxBytes))) {
+      pop_oldest();
+    }
+    const size_t tail = (head + count) % kHostPsramQuarantineCap;
+    ring[tail] = hdr;
+    ++count;
+    total_bytes += hdr->padded_bytes;
+  }
+
+  void flush_all() noexcept {
+    while (count > 0U) {
+      pop_oldest();
+    }
+  }
+};
+
+HostPsramQuarantineState &host_psram_quarantine() noexcept {
+  static HostPsramQuarantineState st{};
+  return st;
+}
+
+void *host_psram_alloc(size_t bytes, size_t align, bool zero_init) noexcept {
+  if (bytes == 0U || bytes > (SIZE_MAX / 2U)) return nullptr;
+  auto &q = host_psram_quarantine();
+  if (q.fail_allocs > 0) {
+    --q.fail_allocs;
+    return nullptr;
+  }
+  const size_t eff_align = (align > kHostPsramGuardStride) ? align : kHostPsramGuardStride;
+  const size_t padded_payload = (bytes + (eff_align - 1U)) & ~(eff_align - 1U);
+  const size_t total_os_bytes = eff_align + padded_payload;
+#ifdef _WIN32
+  void *const base = _aligned_malloc(total_os_bytes, eff_align);
+#else
+  void *const base = std::aligned_alloc(eff_align, total_os_bytes);
+#endif
+  if (base == nullptr) return nullptr;
+  auto *const user = static_cast<uint8_t *>(base) + eff_align;
+  auto *const hdr = reinterpret_cast<HostPsramHdr *>(user - sizeof(HostPsramHdr));
+  hdr->base = base;
+  hdr->user_bytes = bytes;
+  hdr->padded_bytes = padded_payload;
+  hdr->magic = kHostPsramMagicLive;
+  std::memset(user, zero_init ? 0x00 : kHostPsramPoisonUninit, bytes);
+  if (padded_payload > bytes) {
+    std::memset(user + bytes, kHostPsramPoisonRedzone, padded_payload - bytes);
+  }
+  return user;
+}
+
+void host_psram_free(void *ptr) noexcept {
+  if (ptr == nullptr) return;
+  auto *const user = static_cast<uint8_t *>(ptr);
+  auto *const hdr = reinterpret_cast<HostPsramHdr *>(user - sizeof(HostPsramHdr));
+  if (hdr->magic != kHostPsramMagicLive) {
+    std::fprintf(stderr,
+                 "[HOST PSRAM FREE] Invalid or double free of %p (magic=0x%08X)\n",
+                 ptr, static_cast<unsigned>(hdr->magic));
+    std::abort();
+  }
+  for (size_t i = hdr->user_bytes; i < hdr->padded_bytes; ++i) {
+    if (user[i] != kHostPsramPoisonRedzone) {
+      std::fprintf(stderr,
+                   "[HOST PSRAM OVERFLOW] Block %p (%zu B) tail redzone corrupted at +%zu (0x%02X != 0x%02X)\n",
+                   ptr, hdr->user_bytes, i,
+                   static_cast<unsigned>(user[i]), static_cast<unsigned>(kHostPsramPoisonRedzone));
+      std::abort();
+    }
+  }
+  std::memset(user, kHostPsramPoisonFreed, hdr->user_bytes);
+  hdr->magic = kHostPsramMagicQuarantined;
+  host_psram_quarantine().push(hdr);
+}
+#endif
 }  // namespace
 
 // 1. Retryable PSRAM / Host Heap Helpers
@@ -314,10 +469,8 @@ void *ui_psram_malloc(size_t bytes) noexcept {
   if (bytes == 0U) return nullptr;
 #ifdef USE_ESP32
   return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-#elif LATTER_FB_PPA && defined(_WIN32)
-  return _aligned_malloc(align_up_psram(bytes), kPsramCacheLineAlign);
 #else
-  return std::malloc(bytes);
+  return host_psram_alloc(bytes, kHostPsramGuardStride, false);
 #endif
 }
 
@@ -325,14 +478,9 @@ void *ui_psram_calloc(size_t count, size_t elem_size) noexcept {
   if (count == 0U || elem_size == 0U) return nullptr;
 #ifdef USE_ESP32
   return heap_caps_calloc(count, elem_size, MALLOC_CAP_SPIRAM);
-#elif LATTER_FB_PPA && defined(_WIN32)
-  if (count > (SIZE_MAX / elem_size)) return nullptr;
-  const size_t aligned = align_up_psram(count * elem_size);
-  void *p = _aligned_malloc(aligned, kPsramCacheLineAlign);
-  if (p != nullptr) std::memset(p, 0, aligned);
-  return p;
 #else
-  return std::calloc(count, elem_size);
+  if (count > (SIZE_MAX / elem_size)) return nullptr;
+  return host_psram_alloc(count * elem_size, kHostPsramGuardStride, true);
 #endif
 }
 
@@ -347,11 +495,7 @@ void *ui_psram_aligned_alloc(size_t bytes) noexcept {
 #endif
 #elif LATTER_FB_PPA
   const size_t aligned = align_up_psram(bytes);
-#ifdef _WIN32
-  return _aligned_malloc(aligned, kPsramCacheLineAlign);
-#else
-  return std::aligned_alloc(kPsramCacheLineAlign, aligned);
-#endif
+  return host_psram_alloc(aligned, kPsramCacheLineAlign, false);
 #else
   return ui_psram_malloc(bytes);
 #endif
@@ -364,13 +508,11 @@ void *ui_psram_aligned_calloc(size_t count, size_t elem_size) noexcept {
   const size_t aligned = align_up_psram(count * elem_size);
 #ifdef USE_ESP32
   void *p = heap_caps_aligned_alloc(kPsramCacheLineAlign, aligned, MALLOC_CAP_SPIRAM);
-#elif defined(_WIN32)
-  void *p = _aligned_malloc(aligned, kPsramCacheLineAlign);
-#else
-  void *p = std::aligned_alloc(kPsramCacheLineAlign, aligned);
-#endif
   if (p != nullptr) std::memset(p, 0, aligned);
   return p;
+#else
+  return host_psram_alloc(aligned, kPsramCacheLineAlign, true);
+#endif
 #else
   return ui_psram_calloc(count, elem_size);
 #endif
@@ -386,13 +528,12 @@ PsramPhaseBuf ui_psram_phase_alloc(size_t bytes, const void *match_addr, bool ze
   const size_t total = (phase + bytes + (kPhaseAlign - 1U)) & ~(kPhaseAlign - 1U);
 #ifdef USE_ESP32
   void *raw = heap_caps_aligned_alloc(kPhaseAlign, total, MALLOC_CAP_SPIRAM);
-#elif defined(_WIN32)
-  void *raw = _aligned_malloc(total, kPhaseAlign);
-#else
-  void *raw = std::aligned_alloc(kPhaseAlign, total);
-#endif
   if (raw == nullptr) return out;
   if (zero_init) std::memset(raw, 0, total);
+#else
+  void *raw = host_psram_alloc(total, kPhaseAlign, zero_init);
+  if (raw == nullptr) return out;
+#endif
   out.raw = raw;
   out.px = reinterpret_cast<uint16_t *>(static_cast<uint8_t *>(raw) + phase);
   return out;
@@ -464,12 +605,24 @@ void ui_psram_free(void *ptr) noexcept {
   if (ptr == nullptr) return;
 #ifdef USE_ESP32
   heap_caps_free(ptr);
-#elif LATTER_FB_PPA && defined(_WIN32)
-  _aligned_free(ptr);
 #else
-  std::free(ptr);
+  host_psram_free(ptr);
 #endif
 }
+
+#ifndef USE_ESP32
+void set_host_psram_low_headroom_for_test(bool force) noexcept {
+  host_psram_quarantine().force_low_headroom = force;
+}
+
+void set_host_psram_fail_allocs_for_test(int count) noexcept {
+  host_psram_quarantine().fail_allocs = (count > 0) ? count : 0;
+}
+
+void flush_host_psram_quarantine_for_test() noexcept {
+  host_psram_quarantine().flush_all();
+}
+#endif
 
 bool psram_headroom_below(size_t min_free_bytes, size_t min_largest_block_bytes) noexcept {
 #ifdef USE_ESP32
@@ -481,7 +634,7 @@ bool psram_headroom_below(size_t min_free_bytes, size_t min_largest_block_bytes)
 #else
   (void)min_free_bytes;
   (void)min_largest_block_bytes;
-  return false;
+  return host_psram_quarantine().force_low_headroom;
 #endif
 }
 

@@ -52,7 +52,6 @@ struct WeatherParticleEngine {
   float snow_y[kSnowCount]{};
   uint16_t snow_pass[kSnowCount]{};
   float leaf_x[kLeafCount]{};
-  LightningFlashState lightning{};
 };
 
 inline uint32_t wx_next_u32(uint32_t &state) noexcept {
@@ -2489,6 +2488,11 @@ WeatherSkyFadeState &sky_fade_state() {
   return st;
 }
 
+LightningFlashState &storm_lightning_state() noexcept {
+  static LightningFlashState st{};
+  return st;
+}
+
 void step_weather_battery_fade(bool usb_connected, uint32_t now_ms, uint32_t latest_input_ms) {
   auto &st = sky_fade_state();
   const bool want_motion = battery_motion_allowed(usb_connected, now_ms, latest_input_ms);
@@ -2843,7 +2847,7 @@ bool ensure_sky_cache_slot_buf_(SkyBaseCachePool &pool, SkyBaseCacheSlot *&victi
     victim->valid = false;
   }
   if (victim->buf.px != nullptr) return true;
-  if (LATTER_CHIP_P4 == 0 || bytes > 1536U * 1024U) {
+  if (LATTER_PSRAM_MB < 16 || bytes > 1536U * 1024U) {
     if (psram_headroom_below(bytes + 512U * 1024U, bytes + 64U * 1024U)) {
       evict_heavy_psram_caches();
       art_canvas_trim_to_one();
@@ -2997,6 +3001,7 @@ void weather_particle_engine_drop() noexcept {
     ui_psram_free(ptr);
     ptr = nullptr;
   }
+  storm_lightning_state() = LightningFlashState{};
 }
 
 void init_particle_engine(WeatherParticleEngine &eng, uint32_t cond_hash, RainTier tier) {
@@ -3047,12 +3052,13 @@ void sky_base_cache_drop() noexcept {
 namespace {
 struct WeatherPsramEvictorRegistrar {
   WeatherPsramEvictorRegistrar() noexcept {
-    // Evict heavy full-screen sky base (434 KB - 1 MB) and particle engine under normal heavy eviction;
-    // register cloud sprite bank (~110 KB) and lunar disc (~60 KB) as heavy=false so Music/Camera visits
-    // stay warm while critical/OOM/OTA eviction (evict_registered_psram_caches) still reclaims them.
+    // Evict heavy full-screen sky base (450 KB - 1 MB) under normal heavy eviction;
+    // register cloud sprite bank (~165 KB), lunar disc (~60 KB), and particle engine (~2 KB) as
+    // heavy=false so Music/Camera/sky-cache trims keep them warm while critical/OOM/OTA eviction
+    // (evict_registered_psram_caches) still reclaims them.
     register_psram_cache_evictor(&sky_base_cache_evict, true);
     register_psram_cache_evictor(&weather_cloud_cache_drop, false);
-    register_psram_cache_evictor(&weather_particle_engine_drop, true);
+    register_psram_cache_evictor(&weather_particle_engine_drop, false);
     register_psram_cache_evictor(&lunar_disc_cache_drop, false);
   }
 };
@@ -3146,7 +3152,6 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
   }
 
   const WeatherCondFlags f = classify_weather_condition(cond, is_night);
-  WeatherParticleEngine *eng_ptr = (precip_alpha > 0.0f) ? acquire_particle_engine() : nullptr;
 
   // Persistent settled sky phase so volumetric clouds, breathing rays & fog strata
   // continue rendering cleanly at 0 FPS when battery-settled (D-085) without vanishing.
@@ -3170,10 +3175,14 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
   float storm_env = 0.0f;
   int storm_sheet_q8 = 0;
   float storm_cloud_glow = 0.0f;
-  const bool storm_flash_active =
-      f.is_storm && precip_alpha > 0.0f && eng_ptr != nullptr &&
-      step_storm_lightning_envelope(now_ms, precip_alpha, eng_ptr->lightning,
-                                    storm_env, storm_sheet_q8, storm_cloud_glow);
+  LightningFlashState lt_snap{};
+  bool storm_flash_active = false;
+  if (f.is_storm && precip_alpha > 0.0f) {
+    auto &lt = storm_lightning_state();
+    storm_flash_active = step_storm_lightning_envelope(
+        now_ms, precip_alpha, lt, storm_env, storm_sheet_q8, storm_cloud_glow);
+    lt_snap = lt;
+  }
 
   const bool has_crepuscular_rays =
       (!is_night && show_celestial && cel_cx > 0 && cel_cy > 0 &&
@@ -3205,18 +3214,36 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
   }
   lap.mark(ProfSect::BG_CLOUDS);
 
-  if (precip_alpha <= 0.0f || eng_ptr == nullptr) {
+  if (precip_alpha <= 0.0f) {
+    lap.mark(ProfSect::BG_PRECIP);
+    return;
+  }
+
+  if (storm_flash_active && storm_env > 0.02f) {
+    render_storm_lightning_bolts(it, fb, now_ms, storm_env, lt_snap);
+    backdrop_max_lum_q8() = 256;
+  }
+
+  const bool is_windy = f.is_windy;
+  const bool is_rain = f.is_rain_precip || f.is_storm;
+  const bool is_snow = f.is_snow_precip;
+  const bool is_hail = f.is_hail_precip;
+  const bool is_clear_or_partly_night = f.is_starry_night;
+  if (!is_windy && !is_rain && !is_snow && !is_hail && !is_clear_or_partly_night) {
+    lap.mark(ProfSect::BG_PRECIP);
+    return;
+  }
+
+  // Acquire evictable PSRAM particle state strictly AFTER blit_or_bake_sky_base() so sky-cache
+  // headroom/OOM eviction can never free an active WeatherParticleEngine pointer mid-frame.
+  WeatherParticleEngine *eng_ptr = acquire_particle_engine();
+  if (eng_ptr == nullptr) {
     lap.mark(ProfSect::BG_PRECIP);
     return;
   }
 
   auto &eng = *eng_ptr;
-  const bool is_windy = f.is_windy;
-  const bool is_rain = f.is_rain_precip || f.is_storm;
   const RainTier rain_tier = classify_rain_tier(cond, f.is_storm);
-  const bool is_snow = f.is_snow_precip;
-  const bool is_hail = f.is_hail_precip;
-  const bool is_clear_or_partly_night = f.is_starry_night;
 
   float dt_s = 0.0f;
   float phase_dt_s = 0.0f;
@@ -3246,11 +3273,6 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
                          static_cast<int>((tw - 0.55f) * 148.0f * precip_alpha));
     }
     if (precip_alpha > 0.35f) render_night_shooting_star(it, fb, now_ms);
-  }
-
-  if (storm_flash_active && storm_env > 0.02f) {
-    render_storm_lightning_bolts(it, fb, now_ms, storm_env, eng.lightning);
-    backdrop_max_lum_q8() = 256;
   }
 
   if (is_windy) render_wind_gusts_and_leaves(it, fb, cy, is_night, dt_s, precip_alpha, par_x, par_y, eng);
@@ -3614,7 +3636,9 @@ bool step_storm_lightning_envelope(uint32_t now_ms, float precip_alpha, Lightnin
   out_env = 0.0f;
   out_sheet_q8 = 0;
   out_cloud_glow = 0.0f;
-  if (lt.next_flash_ms == 0U || static_cast<int32_t>(now_ms - lt.next_flash_ms) > 10000) {
+  if (lt.next_flash_ms == 0U ||
+      static_cast<int32_t>(now_ms - lt.next_flash_ms) > 10000 ||
+      static_cast<int32_t>(lt.next_flash_ms - now_ms) > 10000) {
     lt.next_flash_ms = now_ms + 850U;
     lt.active = false;
   }
