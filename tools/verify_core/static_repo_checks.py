@@ -195,6 +195,59 @@ def verify_agents_md(failures: list[str]) -> None:
         failures.append(f"[AGENTS MD] AGENTS.md ({size_bytes} B) exceeds {AGENTS_MD_MAX_BYTES} B cap")
 
 
+def _split_top_level_args(expr: str) -> list[str]:
+    out: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    for ch in expr:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if cur:
+        out.append("".join(cur).strip())
+    return out
+
+
+def _arg_has_unwrapped_i32(arg: str, vpat: re.Pattern[str] | None) -> bool:
+    if "static_cast<int32_t>" in arg:
+        return True
+    if vpat is None:
+        return False
+    stripped = re.sub(r"static_cast<[^>]+>\s*\([^()]*\)", "", arg)
+    stripped = re.sub(r"[A-Za-z_]\w*\s*\([^()]*\)", "", stripped)
+    return bool(vpat.search(stripped))
+
+
+def _find_esp32_int32_deduction_mismatch(clean_cpp: str) -> str | None:
+    for block in re.split(r"(?m)^}\s*$", clean_cpp):
+        if "std::" not in block or "int32_t" not in block:
+            continue
+        i32_vars = set(re.findall(r"\bint32_t\s+(?:const\s+)?([A-Za-z_]\w*)\s*(?:=|\{|;|,)", block))
+        vpat = re.compile(r"\b(?:" + "|".join(sorted(i32_vars)) + r")\b") if i32_vars else None
+        for m in re.finditer(r"std::(?:min|max|clamp)\s*\(", block):
+            pos, depth = m.end(), 1
+            while pos < len(block) and depth > 0:
+                if block[pos] == "(":
+                    depth += 1
+                elif block[pos] == ")":
+                    depth -= 1
+                pos += 1
+            if depth != 0:
+                continue
+            args = _split_top_level_args(block[m.end() : pos - 1])
+            if not any(re.fullmatch(r"-?\d+", a) for a in args):
+                continue
+            if any(_arg_has_unwrapped_i32(a, vpat) for a in args):
+                return block[m.start() : pos].strip()
+    return None
+
+
 def _check_cpp_hygiene_file(path: Path, rel: str, failures: list[str]) -> None:
     if rel in GENERATED_CPP_HYGIENE_SKIP:
         return
@@ -226,6 +279,12 @@ def _check_cpp_hygiene_file(path: Path, rel: str, failures: list[str]) -> None:
         failures.append(
             f"[ESP32 UINT32 DEDUCTION] {rel} passes unsigned int literal to untyped {m_u32_minmax.group(0).strip()!r} "
             "(fails on 32-bit ESP-IDF where uint32_t is unsigned long; use std::min<uint32_t>/std::max<uint32_t>/std::clamp<uint32_t>)"
+        )
+    i32_mismatch = _find_esp32_int32_deduction_mismatch(clean_cpp)
+    if i32_mismatch:
+        failures.append(
+            f"[ESP32 INT32 DEDUCTION] {rel} passes int32_t with plain int literal to untyped {i32_mismatch!r} "
+            "(fails on 32-bit ESP-IDF Newlib where int32_t is long int; use std::min<int>/std::max<int>/std::clamp<int> or static_cast<int>)"
         )
     if re.search(r"\bis_always_lock_free\b", clean_cpp):
         failures.append(

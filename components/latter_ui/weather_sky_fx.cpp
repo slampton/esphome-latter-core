@@ -117,7 +117,7 @@ inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
   if (span < 0.05f) return;
 
   const int y_lo = clip_y0(), y_hi = clip_y1();
-  const int eff_w_q8 = std::clamp(width_q8, 256, 512);
+  const int eff_w_q8 = std::clamp<int>(width_q8, 256, 512);
   const float pad = (eff_w_q8 > 256) ? 2.0f : 1.0f;
   const float min_y_f = (steep ? m0 : std::min(n0, n1)) - pad;
   const float max_y_f = (steep ? m1 : std::max(n0, n1)) + pad;
@@ -161,9 +161,9 @@ inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
   const int32_t db_fp = same_col ? 0 : static_cast<int32_t>(std::lround(static_cast<float>(static_cast<int>(m_head.b) - m_tail.b) * inv_span * 65536.0f));
 
   const int cov_first_q8 = (i0 == i1)
-      ? std::clamp(static_cast<int>((m1 - m0) * 256.0f + 0.5f), 0, 256)
-      : std::clamp(256 - static_cast<int>((m0 - static_cast<float>(i0)) * 256.0f), 0, 256);
-  const int cov_last_q8 = std::clamp(static_cast<int>((m1 - static_cast<float>(i1)) * 256.0f + 0.5f), 0, 256);
+      ? std::clamp<int>(static_cast<int>((m1 - m0) * 256.0f + 0.5f), 0, 256)
+      : std::clamp<int>(256 - static_cast<int>((m0 - static_cast<float>(i0)) * 256.0f), 0, 256);
+  const int cov_last_q8 = std::clamp<int>(static_cast<int>((m1 - static_cast<float>(i1)) * 256.0f + 0.5f), 0, 256);
   const int half_span_q8 = (eff_w_q8 + 256) >> 1;
   const bool three_tap = (eff_w_q8 > 256);
 
@@ -192,16 +192,16 @@ inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
     };
 
     for (int i = i_start; i <= i_end; ++i) {
-      int a_step = std::clamp(a_fp >> 16, 0, 256);
+      int a_step = std::clamp<int>(static_cast<int>(a_fp >> 16), 0, 256);
       if (i == i0) a_step = (a_step * cov_first_q8) >> 8;
       else if (i == i1) a_step = (a_step * cov_last_q8) >> 8;
       if (a_step > 1) {
-        const int sr5 = same_col ? sr5_c : std::clamp(r_fp >> 19, 0, 31);
-        const int sg6 = same_col ? sg6_c : std::clamp(g_fp >> 18, 0, 63);
-        const int sb5 = same_col ? sb5_c : std::clamp(b_fp >> 19, 0, 31);
+        const int sr5 = same_col ? sr5_c : std::clamp<int>(static_cast<int>(r_fp >> 19), 0, 31);
+        const int sg6 = same_col ? sg6_c : std::clamp<int>(static_cast<int>(g_fp >> 18), 0, 63);
+        const int sb5 = same_col ? sb5_c : std::clamp<int>(static_cast<int>(b_fp >> 19), 0, 31);
         if (!three_tap) {
-          const int p0 = minor_fp >> 16;
-          const int w1 = (minor_fp >> 8) & 0xFF;
+          const int p0 = static_cast<int>(minor_fp >> 16);
+          const int w1 = static_cast<int>((minor_fp >> 8) & 0xFF);
           const int w0 = 256 - w1;
           const int a0 = (a_step * w0) >> 8;
           const int a1 = (a_step * w1) >> 8;
@@ -217,18 +217,18 @@ inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
             plot_fb(i, p0 + 1, sr5, sg6, sb5, a1);
           }
         } else {
-          const int pc = (minor_fp + 0x8000) >> 16;
-          const int off_q8 = (minor_fp - (pc << 16)) >> 8;
+          const int pc = static_cast<int>((minor_fp + 0x8000) >> 16);
+          const int off_q8 = static_cast<int>((minor_fp - (static_cast<int32_t>(pc) << 16)) >> 8);
           if (fast_steep_inside) {
             uint16_t *const dst_row = fb + static_cast<size_t>(i) * static_cast<size_t>(SCREEN_W);
             for (int k = -1; k <= 1; ++k) {
-              const int cov = std::clamp(half_span_q8 - std::abs((k << 8) - off_q8), 0, 256);
+              const int cov = std::clamp<int>(half_span_q8 - std::abs((k << 8) - off_q8), 0, 256);
               const int tap_a = (a_step * cov) >> 8;
               if (tap_a > 1) blend_fb_px_mapped_q8(dst_row[pc + k], sr5, sg6, sb5, tap_a, endian_mode);
             }
           } else {
             for (int k = -1; k <= 1; ++k) {
-              const int cov = std::clamp(half_span_q8 - std::abs((k << 8) - off_q8), 0, 256);
+              const int cov = std::clamp<int>(half_span_q8 - std::abs((k << 8) - off_q8), 0, 256);
               const int tap_a = (a_step * cov) >> 8;
               if (steep) plot_fb(pc + k, i, sr5, sg6, sb5, tap_a);
               else plot_fb(i, pc + k, sr5, sg6, sb5, tap_a);
@@ -245,16 +245,16 @@ inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
 
   static constexpr int kSkyInsetFb = LATTER_ROUND_DISPLAY ? 5 : 0;
   for (int i = i_start; i <= i_end; ++i) {
-    int a_step = std::clamp(a_fp >> 16, 0, 256);
+    int a_step = std::clamp<int>(static_cast<int>(a_fp >> 16), 0, 256);
     if (i == i0) a_step = (a_step * cov_first_q8) >> 8;
     else if (i == i1) a_step = (a_step * cov_last_q8) >> 8;
     if (a_step > 1) {
       const UiColor c = same_col ? col_head
-                                 : UiColor(static_cast<uint8_t>(std::clamp(r_fp >> 16, 0, 255)),
-                                           static_cast<uint8_t>(std::clamp(g_fp >> 16, 0, 255)),
-                                           static_cast<uint8_t>(std::clamp(b_fp >> 16, 0, 255)));
-      const int p0 = minor_fp >> 16;
-      const int w1 = (minor_fp >> 8) & 0xFF;
+                                 : UiColor(static_cast<uint8_t>(std::clamp<int>(static_cast<int>(r_fp >> 16), 0, 255)),
+                                           static_cast<uint8_t>(std::clamp<int>(static_cast<int>(g_fp >> 16), 0, 255)),
+                                           static_cast<uint8_t>(std::clamp<int>(static_cast<int>(b_fp >> 16), 0, 255)));
+      const int p0 = static_cast<int>(minor_fp >> 16);
+      const int w1 = static_cast<int>((minor_fp >> 8) & 0xFF);
       const int w0 = 256 - w1;
       const int px0 = steep ? p0 : i;
       const int py0 = steep ? i : p0;
