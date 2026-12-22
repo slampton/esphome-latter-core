@@ -367,10 +367,15 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
                           ? (SCREEN_H - ly.back_y + dp_px(4))
                           : std::max(dp_px(14), UiLayout::mm_to_px(2.4f));
   const int ctrl_y = SCREEN_H - bot_pad - ctrl_h;
-  const int ctrl_gap = dp_px(8);
+  const int pair_gap = std::max(4, dp_px(6));
   const int row_safe = ly.band_safe_span(ctrl_y + ctrl_h / 2, ctrl_h, dp_px(10));
-  const int deck_w = std::min(row_safe, dp_px(420));
-  const int ctrl_bw = std::max(min_hit, (deck_w - 3 * ctrl_gap) / 4);
+  const int max_deck_w = std::min(row_safe, dp_px(440));
+  const int min_cluster_gap = std::max(pair_gap + dp_px(8), dp_px(16));
+  const int target_cluster_gap = std::clamp(max_deck_w / 10, min_cluster_gap, dp_px(36));
+  const int cluster_gap = std::max(
+      pair_gap + 2,
+      std::min(target_cluster_gap, max_deck_w - 4 * min_hit - 2 * pair_gap));
+  const int ctrl_bw = std::max(min_hit, (max_deck_w - 2 * pair_gap - cluster_gap) / 4);
 
   const int stage_bot = ctrl_y - dp_px(10);
   const int col_gap = dp_px(10);
@@ -534,13 +539,19 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     ui::shadow_print(it, hcx, sv.cy[5], ctx.font_small, ctx.col_slate, UiTextAlign::CENTER, ln_buf);
   }
 
-  // Unified bottom 1x4 tactile frosted-glass control bar
+  // Split 2-cluster gamepad deck: Left D-pad pair [ <  > ]  +  center split  +  Right Action pair [ Rotate  Drop ]
   {
-    const int x0_btn = ctx.cx - (4 * ctrl_bw + 3 * ctrl_gap) / 2;
-    draw_ctrl_btn(x0_btn + 0 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:chevron-left", WidgetId::GAME_CTRL_LEFT);
-    draw_ctrl_btn(x0_btn + 1 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:rotate-right", WidgetId::GAME_CTRL_ROTATE, true);
-    draw_ctrl_btn(x0_btn + 2 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:arrow-collapse-down", WidgetId::GAME_CTRL_DROP);
-    draw_ctrl_btn(x0_btn + 3 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:chevron-right", WidgetId::GAME_CTRL_RIGHT);
+    const int total_deck_w = 4 * ctrl_bw + 2 * pair_gap + cluster_gap;
+    const int x_left = ctx.cx - total_deck_w / 2;
+    const int x_right = x_left + 2 * ctrl_bw + pair_gap + cluster_gap;
+    draw_ctrl_btn(x_left, ctrl_y, ctrl_bw, ctrl_h,
+                  "mdi:chevron-left", WidgetId::GAME_CTRL_LEFT, qin.held_cmd == GameInputCmd::LEFT);
+    draw_ctrl_btn(x_left + ctrl_bw + pair_gap, ctrl_y, ctrl_bw, ctrl_h,
+                  "mdi:chevron-right", WidgetId::GAME_CTRL_RIGHT, qin.held_cmd == GameInputCmd::RIGHT);
+    draw_ctrl_btn(x_right, ctrl_y, ctrl_bw, ctrl_h,
+                  "mdi:rotate-right", WidgetId::GAME_CTRL_ROTATE, true);
+    draw_ctrl_btn(x_right + ctrl_bw + pair_gap, ctrl_y, ctrl_bw, ctrl_h,
+                  "mdi:arrow-collapse-down", WidgetId::GAME_CTRL_DROP, false);
   }
 
   render_game_exit_button(it, ctx);

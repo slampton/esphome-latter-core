@@ -2080,6 +2080,32 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
             rt_.schedule_disp();
           }
         }
+      } else {
+        const HitRegion *start_hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
+        const uint16_t start_wid = (start_hit != nullptr) ? start_hit->widget_id : WidgetId::NONE;
+        if (start_wid == WidgetId::GAME_CTRL_LEFT || start_wid == WidgetId::GAME_CTRL_RIGHT) {
+          const HitRegion *cur_hit = frame_hits().hit_test(tx, ty, kHitTap);
+          const uint16_t cur_wid = (cur_hit != nullptr) ? cur_hit->widget_id : WidgetId::NONE;
+          if (cur_wid == WidgetId::GAME_CTRL_LEFT) {
+            if (game_input().held_cmd != GameInputCmd::LEFT) {
+              game_input().push(GameInputCmd::LEFT);
+              game_input().set_held(GameInputCmd::LEFT, now_u);
+              mark_dirty_full();
+              rt_.schedule_disp();
+            }
+          } else if (cur_wid == WidgetId::GAME_CTRL_RIGHT) {
+            if (game_input().held_cmd != GameInputCmd::RIGHT) {
+              game_input().push(GameInputCmd::RIGHT);
+              game_input().set_held(GameInputCmd::RIGHT, now_u);
+              mark_dirty_full();
+              rt_.schedule_disp();
+            }
+          } else if (game_input().held_cmd != GameInputCmd::NONE) {
+            game_input().release_held();
+            mark_dirty_full();
+            rt_.schedule_disp();
+          }
+        }
       }
       return;
     }

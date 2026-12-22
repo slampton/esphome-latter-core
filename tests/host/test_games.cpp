@@ -472,6 +472,20 @@ void test_blocks_logic_and_e2e() {
   LATTER_CHECK(blocks_guideline_clear_score(3, 2) == 1000);
   LATTER_CHECK(blocks_guideline_clear_score(4, 3) == 2400);
 
+  // Classic Tetris rigid-row gravity: clearing a full row above a row with a buried hole shifts
+  // rows above down as a solid layer by 1 without collapsing blocks into the buried hole below.
+  std::memset(board, 0, sizeof(board));
+  for (int c = 0; c < 10; ++c) {
+    board[19][c] = (c == 4) ? 0 : 1;
+    board[18][c] = 2;
+  }
+  board[17][4] = 5;
+  uint32_t rigid_mask = 0U;
+  LATTER_CHECK(blocks_clear_full_rows(board, rigid_mask) == 1);
+  LATTER_CHECK(rigid_mask == (1U << 18U));
+  LATTER_CHECK(board[18][4] == 5);
+  LATTER_CHECK(board[19][4] == 0);
+
   // 2. End-to-end Blocks render, hit targets, touch controls, DAS/ARR, hard drop & game over
   reset_runtime_state();
   game_arena_drop();
@@ -495,9 +509,14 @@ void test_blocks_logic_and_e2e() {
   LATTER_CHECK(r_board != nullptr && r_left != nullptr && r_right != nullptr &&
                r_rot != nullptr && r_drop != nullptr && r_hold != nullptr);
   LATTER_CHECK(blocks_exit->x1 < r_board->x0 || blocks_exit->y1 < r_board->y0);
-  // Verify unified canonical layout across all non-IMU geometries: 1x4 bottom bar + right-side HOLD HUD
-  LATTER_CHECK(r_left->cy() == r_rot->cy() && r_rot->cy() == r_drop->cy() && r_drop->cy() == r_right->cy());
-  LATTER_CHECK(r_left->x1 < r_rot->x0 && r_rot->x1 < r_drop->x0 && r_drop->x1 < r_right->x0);
+  // Verify split 2-cluster gamepad deck across all non-IMU geometries:
+  // Left D-pad pair [ <  > ]  +  wider center split  +  Right Action pair [ Rotate  Drop ]
+  LATTER_CHECK(r_left->cy() == r_right->cy() && r_right->cy() == r_rot->cy() && r_rot->cy() == r_drop->cy());
+  LATTER_CHECK(r_left->x1 < r_right->x0 && r_right->x1 < r_rot->x0 && r_rot->x1 < r_drop->x0);
+  const int left_pair_gap = r_right->x0 - r_left->x1;
+  const int right_pair_gap = r_drop->x0 - r_rot->x1;
+  const int center_split_gap = r_rot->x0 - r_right->x1;
+  LATTER_CHECK(center_split_gap > left_pair_gap && center_split_gap > right_pair_gap);
   LATTER_CHECK(r_hold->x0 > r_board->x1);
 
   auto &eng = touch_engine();
@@ -510,10 +529,17 @@ void test_blocks_logic_and_e2e() {
   LATTER_CHECK(game_input().pop(drag_e1) && drag_e1.cmd == GameInputCmd::RIGHT);
   LATTER_CHECK(game_input().pop(drag_e2) && drag_e2.cmd == GameInputCmd::RIGHT);
   game_input().clear();
-  // Press LEFT -> pushes LEFT + arms held DAS; release clears held
+  // Press LEFT -> pushes LEFT + arms held DAS; rocking thumb right onto RIGHT switches direction
+  // without lifting, and sliding into the center split stops DAS cleanly.
   eng.on_touch_down(r_left->cx(), r_left->cy(), 20050U);
   LATTER_CHECK(game_input().held_cmd == GameInputCmd::LEFT);
   render_games_frame(fix, 20250U);  // DAS elapsed (>= 175 ms)
+  eng.on_touch_move(r_right->cx(), r_right->cy(), 20260U);
+  LATTER_CHECK(game_input().held_cmd == GameInputCmd::RIGHT);
+  GameInputEvent rock_ev{};
+  LATTER_CHECK(game_input().pop(rock_ev) && rock_ev.cmd == GameInputCmd::RIGHT);
+  eng.on_touch_move((r_right->x1 + r_rot->x0) / 2, r_right->cy(), 20270U);
+  LATTER_CHECK(game_input().held_cmd == GameInputCmd::NONE);
   eng.on_touch_up(20280U);
   LATTER_CHECK(game_input().held_cmd == GameInputCmd::NONE);
 
