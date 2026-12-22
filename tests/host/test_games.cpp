@@ -187,12 +187,16 @@ void test_bricks_universal() {
   const GameArena *ba = peek_game_arena();
   const BricksCourtGeom cg = compute_bricks_court_geom();
   LATTER_CHECK(ba != nullptr && ba->initialized_game_id == 3);
-  if (layout().is_round) {
-    LATTER_CHECK(ba->bricks.brick_count == 18);
-  } else {
-    // Rectangular-first full-width 5-row court across Remote, Wrist, Mobile, Desk & 7"-10" panels
-    LATTER_CHECK(ba->bricks.brick_count >= 24 && ba->bricks.brick_count <= BricksState::kMaxBricks);
-    LATTER_CHECK(cg.court_w >= SCREEN_W - 2 * std::max(6, dp_px(10)) - 2);
+  // Canonical 18-brick Wave 1 across ALL 9 geometries (4-5-5-4 round dome or 6x3 rectangular wall)
+  LATTER_CHECK(ba->bricks.brick_count == 18);
+  if (!layout().is_round) {
+    // Aspect-locked canonical horizontal court (~1.28:1 .. 1.45:1) across portrait, square & wide panels
+    const float ratio = static_cast<float>(cg.court_w) / static_cast<float>(cg.court_h);
+    LATTER_CHECK(ratio >= 1.22f && ratio <= 1.50f);
+#if !LATTER_HAS_IMU
+    // Unobstructed finger clearance between touch-slider track and paddle
+    LATTER_CHECK((cg.slider_y - cg.paddle_y) >= mm_to_px(7.5f));
+#endif
   }
 
   auto &eng = touch_engine();

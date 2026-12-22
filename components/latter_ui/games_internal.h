@@ -60,7 +60,7 @@ struct GameBrickPod {
 };
 
 struct BricksState {
-  static constexpr int kMaxBricks = 56;
+  static constexpr int kMaxBricks = 32;
   GameBrickPod bricks[kMaxBricks];
   int brick_count;
   GameParticlePod debris[6];
@@ -131,29 +131,51 @@ inline BricksCourtGeom compute_bricks_court_geom() noexcept {
     g.max_pad_dx = std::max(
         dp_px(40), std::min(game_px(136), ly.safe_span(g.paddle_y, dp_px(16)) / 2 - g.paddle_w / 2));
 #endif
-    g.speed_scale = game_f(1.0f);
+    g.speed_scale = game_f(1.06f);
     return g;
   }
 
   g.is_round = false;
   const int side_m = std::max(6, dp_px(10));
-  g.court_w = std::max(dp_px(200), SCREEN_W - 2 * side_m);
+  const int avail_top = std::max(8, dp_px(14));
+  const int hud_y = ly.back_y - dp_px(34);
+#if LATTER_HAS_IMU
+  const int max_pad_y = hud_y - dp_px(26);
+#else
+  const int min_finger_gap = std::max(dp_px(62), UiLayout::mm_to_px(8.5f));
+  const int slider_bot_lim = hud_y - dp_px(24);
+  const int max_pad_y = slider_bot_lim - min_finger_gap;
+#endif
+  const int avail_w = std::max(dp_px(200), SCREEN_W - 2 * side_m);
+  const int avail_h = std::max(dp_px(150), max_pad_y - avail_top);
+
+  // Lock canonical horizontal arcade court aspect ratio (~1.28:1 .. 1.45:1) so bounce angles
+  // feel identical across narrow portrait (Remote), square (Mobile/Desk), and wide 7"-10" panels.
+  g.court_h = std::max(dp_px(150), std::min(avail_h, (avail_w * 100) / 128));
+  g.court_w = std::max(dp_px(190), std::min(avail_w, (g.court_h * 145) / 100));
   g.court_l = (SCREEN_W - g.court_w) / 2;
   g.court_r = g.court_l + g.court_w;
-  g.court_top = std::max(8, dp_px(12));
-  g.court_cr = std::max(kRadiusCardPx(), (ly.spec.corner_r > side_m) ? (ly.spec.corner_r - side_m) : 0);
-  g.slider_y = ly.back_y - dp_px(56);
+  const int extra_v = std::max(0, avail_h - g.court_h);
 #if LATTER_HAS_IMU
-  g.paddle_y = ly.back_y - dp_px(64);
+  g.court_top = avail_top + extra_v / 2;
 #else
-  g.paddle_y = g.slider_y - dp_px(26);
+  g.court_top = avail_top + std::min(dp_px(24), extra_v / 3);
 #endif
-  g.court_h = std::max(dp_px(160), g.paddle_y - g.court_top);
-  g.paddle_w = std::clamp(g.court_w / 6, std::max(44, dp_px(52)), dp_px(220));
+  g.paddle_y = g.court_top + g.court_h;
+  g.court_cr = std::max(kRadiusCardPx(),
+                        (ly.spec.corner_r > side_m)
+                            ? std::max(0, ly.spec.corner_r - std::max(g.court_l, g.court_top))
+                            : 0);
+#if LATTER_HAS_IMU
+  g.slider_y = hud_y - dp_px(20);
+#else
+  g.slider_y = std::min(slider_bot_lim, g.paddle_y + std::max(min_finger_gap, dp_px(90)));
+#endif
+  g.paddle_w = std::clamp(g.court_w / 6, std::max(44, dp_px(50)), dp_px(200));
   g.paddle_h = std::clamp(dp_px(11), 8, 20);
   g.max_pad_dx = std::max(dp_px(40), g.court_w / 2 - g.paddle_w / 2 - std::max(4, dp_px(5)));
   g.dome_r = g.court_w / 2;
-  g.speed_scale = std::max(0.75f, static_cast<float>(g.court_h) / 330.0f);
+  g.speed_scale = std::max(0.65f, static_cast<float>(g.court_h) / 290.0f);
   return g;
 }
 

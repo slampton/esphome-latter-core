@@ -1097,33 +1097,31 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         }
       }
     } else {
-      // Rectangular-first full-width 5-row arcade brick wall across Remote, Wrist, Mobile, Desk & 7"-10" panels
-      static constexpr int NUM_ROWS = 5;
+      // Canonical 6-column arcade brick wall across all non-round displays (larger bricks on larger screens):
+      // Wave 1 = 3x6 (18 bricks, matching round-display pace), Wave 2+ = 4x6 (24 bricks max).
+      static constexpr int COLS = 6;
+      const int num_rows = (wv <= 1) ? 3 : 4;
       const int pad_x = std::max(6, dp_px(10));
       const int inner_w = std::max(120, cg.court_w - 2 * pad_x);
-      const int cols = std::clamp(inner_w / std::max(38, dp_px(54)), 6, 10);
-      const int gap_x = std::max(3, dp_px(4));
-      const int brk_w = std::max(18, (inner_w - (cols - 1) * gap_x) / cols);
+      const int gap_x = std::max(4, dp_px(6));
+      const int brk_w = std::max(20, (inner_w - (COLS - 1) * gap_x) / COLS);
       const int brk_pitch = brk_w + gap_x;
-      const int brk_h = std::clamp(cg.court_h / 24, std::max(11, dp_px(13)), dp_px(22));
-      const int gap_y = std::max(3, dp_px(4));
-      const int top_row_cy = cg.court_top + std::max(dp_px(20), cg.court_h / 12) + brk_h / 2;
-      const int start_x = cx - ((cols - 1) * brk_pitch) / 2;
-      const int safe_margin = std::max(8, dp_px(12));
-      for (int r = 0; r < NUM_ROWS; ++r) {
+      const int brk_h = std::clamp(cg.court_h / 18, std::max(12, dp_px(14)), dp_px(28));
+      const int gap_y = std::max(3, dp_px(5));
+      const int top_row_cy = cg.court_top + std::max(dp_px(20), cg.court_h / 11) + brk_h / 2;
+      const int start_x = cx - ((COLS - 1) * brk_pitch) / 2;
+      const int safe_margin = std::max(8, dp_px(10));
+      for (int r = 0; r < num_rows; ++r) {
         const int row_y = top_row_cy + r * (brk_h + gap_y);
-        const int row_safe_w = ly.band_safe_span(row_y, brk_h + 4, safe_margin);
-        for (int c = 0; c < cols && idx < BricksState::kMaxBricks; ++c) {
+        const int row_safe_w = ly.band_safe_span(row_y, brk_h + 2, safe_margin);
+        for (int c = 0; c < COLS && idx < BricksState::kMaxBricks; ++c) {
           const int bx = start_x + c * brk_pitch;
           if (std::abs(bx - cx) + brk_w / 2 > row_safe_w / 2) continue;
           uint8_t hp = 1;
-          if (wv == 2 && r == 0) {
+          if (wv == 3 && r == 0) {
             hp = 2;
-          } else if (wv == 3 && r <= 1) {
+          } else if (wv == 4 && r <= 1) {
             hp = 2;
-          } else if (wv == 4) {
-            if (r == 0) hp = 3;
-            else if (r == 1) hp = 2;
           } else if (wv >= 5) {
             if (r == 0) hp = 3;
             else if (r == 1) hp = 2;
@@ -1213,7 +1211,8 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   st.smooth_paddle_x += (raw_target_x - st.smooth_paddle_x) * 0.72f;
 #endif
   const float paddle_x = st.smooth_paddle_x;
-  const float target_speed = cg.speed_scale * std::min(295.0f, 225.0f + static_cast<float>(st.wave_num - 1) * 14.0f);
+  const float base_spd = cg.is_round ? 235.0f : 260.0f;
+  const float target_speed = cg.speed_scale * std::min(335.0f, base_spd + static_cast<float>(st.wave_num - 1) * 15.0f);
 
   GameInputEvent qev{};
   while (game_input().pop(qev)) {
@@ -1578,17 +1577,18 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     ui::shadow_print(it, st.popup_x, st.popup_y - py_off, ctx.font_small,
                      UiColor(st.popup_r, st.popup_g, st.popup_b), UiTextAlign::CENTER, st.popup_text);
   }
+  const int court_mid_y = cg.is_round ? cy : (cg.court_top + (cg.court_h * 56) / 100);
   if (st.banner_ms > 0U) {
     const uint32_t b_el = now_ms - st.banner_ms;
     if (b_el >= 1100U && bricks_remaining == 0) init_brick_wave(st.wave_num);
     if (b_el >= 3000U) {
       st.banner_ms = 0U;
     } else if (b_el < 1100U) {
-      ui::shadow_print(it, cx, cy - dp_px(21), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, st.banner_text);
+      ui::shadow_print(it, cx, court_mid_y, ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, st.banner_text);
     } else {
       char rdy_buf[32];
       std::snprintf(rdy_buf, sizeof(rdy_buf), "GET READY! WAVE %d", st.wave_num);
-      ui::shadow_print(it, cx, cy - dp_px(21), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, rdy_buf);
+      ui::shadow_print(it, cx, court_mid_y, ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, rdy_buf);
     }
   }
 
@@ -1596,24 +1596,39 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
                       ctx.theme_primary, ctx.col_white);
 
 #if !LATTER_HAS_IMU
-  // Non-IMU 1:1 touch-slider rail & pill thumb spanning the full court beneath the paddle
+  // Crisp center alignment tick just under the paddle (stays visible well above the fingertip)
+  const int tick_x = static_cast<int>(paddle_x);
+  fast_line(it, tick_x, paddle_y + paddle_h / 2 + 2, tick_x, paddle_y + paddle_h / 2 + 5, ctx.col_cyan);
+
+  // Dedicated unobstructed touch-track capsule & 1:1 slider thumb (>= 8.5 mm below paddle)
   const int slider_y = cg.slider_y;
+  const int thumb_w = std::max(dp_px(36), (paddle_w * 3) / 4);
+  const int thumb_h = std::max(14, dp_px(16));
+  const int pad_w = std::max(dp_px(110), cg.court_w);
+  const int pad_x = cx - pad_w / 2;
+  const int pad_h = std::max(dp_px(28), thumb_h + dp_px(12));
+  fill_round_rect_aa(it, pad_x, slider_y - pad_h / 2, pad_w, pad_h,
+                     static_cast<float>(pad_h) * 0.5f, UiColor(15, 21, 30));
+  stroke_round_rect_aa(it, pad_x, slider_y - pad_h / 2, pad_w, pad_h,
+                       static_cast<float>(pad_h) * 0.5f, kChromeCardBorder, kChromeCardBorder, 1);
   const int track_x = cx - max_pad_dx;
   const int track_w = std::max(dp_px(80), 2 * max_pad_dx);
   const int track_h = std::max(6, dp_px(8));
   fill_round_rect_aa(it, track_x, slider_y - track_h / 2, track_w, track_h,
                      static_cast<float>(track_h) * 0.5f, kChromeTrack);
-  stroke_round_rect_aa(it, track_x, slider_y - track_h / 2, track_w, track_h,
-                       static_cast<float>(track_h) * 0.5f, kChromeCardBorder, kChromeCardBorder, 1);
-  const int thumb_w = std::max(dp_px(30), paddle_w / 2);
-  const int thumb_h = std::max(12, dp_px(14));
-  const int thumb_x = std::clamp(static_cast<int>(paddle_x) - thumb_w / 2, track_x, track_x + track_w - thumb_w);
+  const int thumb_x = std::clamp(tick_x - thumb_w / 2, track_x, track_x + track_w - thumb_w);
   fill_round_rect_aa(it, thumb_x, slider_y - thumb_h / 2, thumb_w, thumb_h,
                      static_cast<float>(thumb_h) * 0.5f, ctx.theme_primary);
   stroke_round_rect_aa(it, thumb_x, slider_y - thumb_h / 2, thumb_w, thumb_h,
                        static_cast<float>(thumb_h) * 0.5f, ctx.col_white, ctx.col_white, 1);
+  // Tactile grip ticks inside thumb
+  const int grip_cx = thumb_x + thumb_w / 2;
+  const int grip_hh = std::max(3, thumb_h / 4);
+  fast_line(it, grip_cx - 4, slider_y - grip_hh, grip_cx - 4, slider_y + grip_hh, ctx.col_white);
+  fast_line(it, grip_cx, slider_y - grip_hh, grip_cx, slider_y + grip_hh, ctx.col_white);
+  fast_line(it, grip_cx + 4, slider_y - grip_hh, grip_cx + 4, slider_y + grip_hh, ctx.col_white);
   if (!st.ball_launched && !st.round_over && st.banner_ms == 0U) {
-    const int hint_y = std::min(paddle_y - dp_px(34), cy + dp_px(44));
+    const int hint_y = std::min(paddle_y - dp_px(28), court_mid_y + dp_px(24));
     ui::shadow_print(it, cx, hint_y, ctx.font_small, ctx.col_slate,
                      UiTextAlign::CENTER, "SLIDE TO AIM · LIFT TO LAUNCH");
   }
