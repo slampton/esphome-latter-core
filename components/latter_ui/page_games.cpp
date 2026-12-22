@@ -514,6 +514,21 @@ struct GameArenaPsramEvictorRegistrar {
 };
 const GameArenaPsramEvictorRegistrar kGameArenaPsramEvictorRegistrar{};
 
+#if LATTER_HAS_IMU
+bool active_game_should_retare_imu(int eff_game, const GameArena &arena) noexcept {
+  if (eff_game == GameId::MARBLES) {
+    return arena.marbles.round_over || (arena.marbles.wave_clear_ms > 0U);
+  }
+  if (eff_game == GameId::ARCHERY) {
+    return arena.archery.round_over || (arena.archery.round_banner_ms > 0U);
+  }
+  if (eff_game == GameId::BRICKS) {
+    return arena.bricks.round_over || (arena.bricks.banner_ms > 0U);
+  }
+  return false;
+}
+#endif
+
 void compute_3d_game_tilt(float raw_ax, float raw_ay, float raw_az,
                           float euler_roll_deg, float euler_pitch_deg,
                           bool game_just_entered,
@@ -646,6 +661,12 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   if (game_just_entered) {
     game_input().clear();
   }
+
+#if LATTER_HAS_IMU
+  if (!game_just_entered && active_game_should_retare_imu(eff_game, *arena)) {
+    game_imu_retare_flag() = true;
+  }
+#endif
 
   float roll_delta = 0.0f;
   float pitch_delta = 0.0f;

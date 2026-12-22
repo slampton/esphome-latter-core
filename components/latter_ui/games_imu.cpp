@@ -777,12 +777,24 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   const int ret_r = std::max(6, game_px(13));
   const int ret_in = std::max(2, game_px(5));
   const int ret_out = std::max(8, game_px(17));
-  fast_circle_aa(it, rx_i, ry_i, static_cast<float>(ret_r), ctx.col_cyan, 1.3f);
-  fast_line(it, rx_i - ret_out, ry_i, rx_i - ret_in, ry_i, ctx.col_cyan);
-  fast_line(it, rx_i + ret_in, ry_i, rx_i + ret_out, ry_i, ctx.col_cyan);
-  fast_line(it, rx_i, ry_i - ret_out, rx_i, ry_i - ret_in, ctx.col_cyan);
-  fast_line(it, rx_i, ry_i + ret_in, rx_i, ry_i + ret_out, ctx.col_cyan);
-  fast_pixel(it, rx_i, ry_i, ctx.col_gold);
+  const int pip_r = std::max(1, game_px(2));
+  const UiColor ret_halo(10, 14, 20);
+  const UiColor ret_fg = ctx.col_white;
+  // Dark contrast halo (invisible on black sky, keeps white sight crisp over white/gold target rings)
+  fast_circle_aa(it, rx_i, ry_i, static_cast<float>(ret_r), ret_halo, 2.8f);
+  for (int off = -1; off <= 1; off += 2) {
+    fast_line(it, rx_i - ret_out, ry_i + off, rx_i - ret_in, ry_i + off, ret_halo);
+    fast_line(it, rx_i + ret_in, ry_i + off, rx_i + ret_out, ry_i + off, ret_halo);
+    fast_line(it, rx_i + off, ry_i - ret_out, rx_i + off, ry_i - ret_in, ret_halo);
+    fast_line(it, rx_i + off, ry_i + ret_in, rx_i + off, ry_i + ret_out, ret_halo);
+  }
+  fast_circle_aa(it, rx_i, ry_i, static_cast<float>(ret_r), ret_fg, 1.5f);
+  fast_line(it, rx_i - ret_out, ry_i, rx_i - ret_in, ry_i, ret_fg);
+  fast_line(it, rx_i + ret_in, ry_i, rx_i + ret_out, ry_i, ret_fg);
+  fast_line(it, rx_i, ry_i - ret_out, rx_i, ry_i - ret_in, ret_fg);
+  fast_line(it, rx_i, ry_i + ret_in, rx_i, ry_i + ret_out, ret_fg);
+  fast_filled_circle(it, rx_i, ry_i, pip_r + 1, ret_halo);
+  fast_filled_circle(it, rx_i, ry_i, pip_r, ret_fg);
 
   const float aim_dx = st.smooth_ax - static_cast<float>(cx);
   const float aim_dy = st.smooth_ay - bow_y;
@@ -1484,12 +1496,18 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   fast_line(it, grip_cx - 4, slider_y - grip_hh, grip_cx - 4, slider_y + grip_hh, ctx.col_white);
   fast_line(it, grip_cx, slider_y - grip_hh, grip_cx, slider_y + grip_hh, ctx.col_white);
   fast_line(it, grip_cx + 4, slider_y - grip_hh, grip_cx + 4, slider_y + grip_hh, ctx.col_white);
+#endif
+
   if (!st.ball_launched && !st.round_over && st.banner_ms == 0U) {
     const int hint_y = std::min(paddle_y - dp_px(28), court_mid_y + dp_px(24));
-    ui::shadow_print(it, cx, hint_y, ctx.font_small, ctx.col_slate,
-                     UiTextAlign::CENTER, "SLIDE TO AIM · LIFT TO LAUNCH");
-  }
+#if LATTER_HAS_IMU
+    constexpr const char *kLaunchHint = "TAP TO LAUNCH";
+#else
+    constexpr const char *kLaunchHint = "SLIDE TO AIM · LIFT TO LAUNCH";
 #endif
+    ui::shadow_print(it, cx, hint_y, ctx.font_small, ctx.col_silver,
+                     UiTextAlign::CENTER, kLaunchHint);
+  }
 
   const int ball_r_px = std::max(3, static_cast<int>(std::round(ball_r)));
   if (st.ball_launched) {

@@ -210,6 +210,33 @@ void test_launcher_and_marbles_and_fallback() {
   }
   LATTER_CHECK(ma->marbles.balls[0].vx > 20.0f);
   assert_all_hits_valid_7mm(fix);
+
+  // Inter-wave IMU balance auto-zeroing: clear Wave 1, settle into a new posture during the 3s
+  // breather, and confirm Wave 2 spawns stationary at the new posture and responds relative to it.
+  GameArena *ma_mut = acquire_game_arena();
+  LATTER_CHECK(ma_mut != nullptr);
+  for (int i = 0; i < 5; ++i) {
+    ma_mut->marbles.balls[i].sunk = true;
+    ma_mut->marbles.balls[i].sink_start_ms = 12400U;
+  }
+  render_games_frame(fix, 12700U);
+  LATTER_CHECK(ma_mut->marbles.wave_num == 2 && ma_mut->marbles.wave_clear_ms == 12700U);
+  rs.hw_imu_roll = -18.0f;
+  rs.hw_imu_pitch = -55.0f;
+  render_games_frame(fix, 14000U);
+  render_games_frame(fix, 15750U);
+  LATTER_CHECK(ma_mut->marbles.wave_clear_ms == 0U && !ma_mut->marbles.balls[0].sunk);
+  for (int step = 1; step <= 3; ++step) {
+    render_games_frame(fix, 15750U + static_cast<uint32_t>(step) * 45U);
+  }
+  LATTER_CHECK(std::fabs(ma_mut->marbles.balls[0].vx) < 0.01f &&
+               std::fabs(ma_mut->marbles.balls[0].vy) < 0.01f);
+  rs.hw_imu_roll = 2.0f;  // +20 deg right relative to newly zeroed -18 deg resting roll
+  for (int step = 1; step <= 5; ++step) {
+    render_games_frame(fix, 15900U + static_cast<uint32_t>(step) * 45U);
+  }
+  LATTER_CHECK(ma_mut->marbles.balls[0].vx > 10.0f);
+
   rs.hw_imu_roll = 0.0f;
   rs.hw_imu_pitch = 0.0f;
 #endif
@@ -217,6 +244,77 @@ void test_launcher_and_marbles_and_fallback() {
   rs.nav.active_game = 0;
   game_arena_drop();
 }
+
+#if LATTER_HAS_IMU
+void test_archery_sight_and_inter_round_retare() {
+  using namespace latter_ui;
+  using namespace latter_core;
+  reset_runtime_state();
+  game_arena_drop();
+  HostSurfaceFixture fix{};
+  auto &rs = runtime_state();
+  setup_touch_runtime_for_games(13000U);
+  rs.nav.active_game = GameId::ARCHERY;
+  rs.hw_imu_roll = 0.0f;
+  rs.hw_imu_pitch = 0.0f;
+
+  render_games_frame(fix, 13000U);
+  assert_all_hits_valid_7mm(fix);
+  (void)assert_top_game_exit_valid();
+  const GameArena *aa = peek_game_arena();
+  LATTER_CHECK(aa != nullptr && aa->initialized_game_id == GameId::ARCHERY);
+
+  // High-contrast white aiming sight: center pip and crosshair ticks render in col_white
+  const int rx = static_cast<int>(std::round(aa->archery.smooth_ax));
+  const int ry = static_cast<int>(std::round(aa->archery.smooth_ay));
+  const uint16_t white565 = encode_hw_rgb565(fix.ctx.col_white);
+  const int ret_in = std::max(2, game_px(5));
+  const int ret_out = std::max(8, game_px(17));
+  LATTER_CHECK(fix.pixels[static_cast<size_t>(ry) * SCREEN_W + static_cast<size_t>(rx)] == white565);
+  bool found_tick_white = false;
+  for (int dx = ret_in; dx <= ret_out; ++dx) {
+    if (fix.pixels[static_cast<size_t>(ry) * SCREEN_W + static_cast<size_t>(rx + dx)] == white565) {
+      found_tick_white = true;
+      break;
+    }
+  }
+  LATTER_CHECK(found_tick_white);
+
+  // Inter-round IMU balance auto-zeroing: clear Round 1, settle into a new posture during the 3s
+  // breather, and confirm Round 2 starts centered at the player's new resting hand angle.
+  GameArena *aa_mut = acquire_game_arena();
+  LATTER_CHECK(aa_mut != nullptr);
+  aa_mut->archery.round_pts = 30;
+  aa_mut->archery.arrows_left = 1;
+  rs.nav.marble_touch_x = static_cast<float>(SCREEN_CX);
+  render_games_frame(fix, 13050U);
+  LATTER_CHECK(aa_mut->archery.arrow_in_flight && aa_mut->archery.arrows_left == 0);
+  uint32_t t = 13050U;
+  for (int step = 0; step < 12 && aa_mut->archery.arrow_in_flight; ++step) {
+    t += 50U;
+    render_games_frame(fix, t);
+  }
+  LATTER_CHECK(!aa_mut->archery.arrow_in_flight && aa_mut->archery.round_num == 2 &&
+               aa_mut->archery.round_banner_ms > 0U);
+  rs.hw_imu_roll = 21.0f;
+  rs.hw_imu_pitch = -62.0f;
+  const uint32_t banner_start = aa_mut->archery.round_banner_ms;
+  for (int step = 1; step <= 14; ++step) {
+    render_games_frame(fix, banner_start + static_cast<uint32_t>(step) * 200U);
+  }
+  render_games_frame(fix, banner_start + 3050U);
+  LATTER_CHECK(aa_mut->archery.round_banner_ms == 0U && aa_mut->archery.arrows_left == 6);
+  for (int step = 1; step <= 4; ++step) {
+    render_games_frame(fix, banner_start + 3050U + static_cast<uint32_t>(step) * 45U);
+  }
+  LATTER_CHECK(std::fabs(aa_mut->archery.smooth_ax - static_cast<float>(SCREEN_CX)) < 1.5f);
+
+  rs.hw_imu_roll = 0.0f;
+  rs.hw_imu_pitch = 0.0f;
+  rs.nav.active_game = 0;
+  game_arena_drop();
+}
+#endif
 
 void test_bricks_universal() {
   using namespace latter_ui;
@@ -264,6 +362,20 @@ void test_bricks_universal() {
   LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
   LATTER_CHECK(active_game_needs_anim(15160U));  // ball in flight -> active anim
 #else
+  // Pre-launch "TAP TO LAUNCH" prompt renders in the open mid-court band on IMU boards
+  const int court_mid_y = cg.is_round ? SCREEN_CY : (cg.court_top + (cg.court_h * 56) / 100);
+  const int hint_y = std::min(cg.paddle_y - dp_px(28), court_mid_y + dp_px(24));
+  const int hint_band_half = std::max(8, dp_px(12));
+  const int hint_x0 = std::max(0, SCREEN_CX - dp_px(55));
+  const int hint_x1 = std::min(SCREEN_W - 1, SCREEN_CX + dp_px(55));
+  size_t hint_lit = 0U;
+  for (int y = std::max(0, hint_y - hint_band_half); y <= std::min(SCREEN_H - 1, hint_y + hint_band_half); ++y) {
+    for (int x = hint_x0; x <= hint_x1; ++x) {
+      if (fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] != 0U) ++hint_lit;
+    }
+  }
+  LATTER_CHECK(hint_lit > 0U);
+
   eng.on_touch_down(SCREEN_CX, SCREEN_CY, 15040U);
   LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
   render_games_frame(fix, 15080U);
@@ -275,24 +387,46 @@ void test_bricks_universal() {
   }
   assert_all_hits_valid_7mm(fix);
 
+#if LATTER_HAS_IMU
+  // Inter-wave IMU balance auto-zeroing in Bricks: clear Wave 1 while tilted, settle at a new
+  // resting roll angle during the 3s breather, and confirm Wave 2 centers the paddle cleanly.
+  GameArena *ba_mut = acquire_game_arena();
+  LATTER_CHECK(ba_mut != nullptr);
+  rs.hw_imu_roll = 16.0f;
+  for (int b = 0; b < ba_mut->bricks.brick_count; ++b) ba_mut->bricks.bricks[b].hp = 0U;
+  render_games_frame(fix, 15450U);
+  LATTER_CHECK(ba_mut->bricks.wave_num == 2 && ba_mut->bricks.banner_ms == 15450U);
+  rs.hw_imu_roll = -19.0f;
+  for (int step = 1; step <= 14; ++step) {
+    render_games_frame(fix, 15450U + static_cast<uint32_t>(step) * 200U);
+  }
+  render_games_frame(fix, 18500U);
+  LATTER_CHECK(ba_mut->bricks.banner_ms == 0U && !ba_mut->bricks.ball_launched);
+  for (int step = 1; step <= 4; ++step) {
+    render_games_frame(fix, 18500U + static_cast<uint32_t>(step) * 45U);
+  }
+  LATTER_CHECK(std::fabs(ba_mut->bricks.smooth_paddle_x - static_cast<float>(SCREEN_CX)) < 1.5f);
+  rs.hw_imu_roll = 0.0f;
+#endif
+
   // Bottom-of-screen taps and swipes never accidentally close an active game
-  eng.on_touch_down(SCREEN_CX, layout().back_y, 15500U);
-  eng.on_touch_move(SCREEN_CX + 32, layout().back_y - 24, 15530U);
-  eng.on_touch_up(15560U);
+  eng.on_touch_down(SCREEN_CX, layout().back_y, 18900U);
+  eng.on_touch_move(SCREEN_CX + 32, layout().back_y - 24, 18930U);
+  eng.on_touch_up(18960U);
   LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
 
   // Brushing/dragging off top < Exit cancels the tap and keeps the game running
   const HitRegion *exit_btn = assert_top_game_exit_valid();
-  eng.on_touch_down(exit_btn->cx(), exit_btn->cy(), 15700U);
+  eng.on_touch_down(exit_btn->cx(), exit_btn->cy(), 19100U);
   LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
-  eng.on_touch_move(SCREEN_CX, SCREEN_CY, 15730U);
-  eng.on_touch_up(15760U);
+  eng.on_touch_move(SCREEN_CX, SCREEN_CY, 19130U);
+  eng.on_touch_up(19160U);
   LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
 
   // Deliberate tap release on top < Exit exits cleanly to launcher
-  eng.on_touch_down(exit_btn->cx(), exit_btn->cy(), 15950U);
+  eng.on_touch_down(exit_btn->cx(), exit_btn->cy(), 19350U);
   LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
-  eng.on_touch_up(15980U);
+  eng.on_touch_up(19380U);
   LATTER_CHECK(rs.nav.active_game == 0);
   game_arena_drop();
 }
@@ -592,6 +726,9 @@ void test_drop_four_logic_and_e2e() {
 void run_games_tests() {
   test_game_input_queue();
   test_launcher_and_marbles_and_fallback();
+#if LATTER_HAS_IMU
+  test_archery_sight_and_inter_round_retare();
+#endif
   test_bricks_universal();
 #if !LATTER_HAS_IMU
   test_blocks_logic_and_e2e();
