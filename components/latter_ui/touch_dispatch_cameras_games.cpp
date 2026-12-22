@@ -206,16 +206,12 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
         return true;
       }
       if (rs.nav.active_game == 1) {
-#if LATTER_HAS_IMU
-        if (!active_game_is_round_over()) {
+        if (!active_game_is_round_over() && ty < layout().back_y - dp_px(28)) {
           rs.nav.marble_touch_x = static_cast<float>(tx);
           rs.nav.marble_touch_y = static_cast<float>(ty);
+          gest.tap_cancelled = true;
           rt.schedule_disp();
         }
-#else
-        // Non-IMU Marbles: dragging tilts the board via compute_3d_game_tilt; only quick stationary tap triggers bump
-        rt.schedule_disp();
-#endif
         return true;
       }
       if (rs.nav.active_game == 2 || rs.nav.active_game == 4) {
@@ -279,14 +275,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
       }
       return true;
     }
-    if (rs.nav.active_game == 1 && !active_game_is_round_over() &&
-        wid != WidgetId::BACK_BUTTON && wid != WidgetId::GAME_OVER_CTA) {
-#if !LATTER_HAS_IMU
-      rs.nav.marble_touch_x = static_cast<float>(tx);
-      rs.nav.marble_touch_y = static_cast<float>(ty);
-      rt_.schedule_disp();
-#endif
-    } else if (rs.nav.active_game == 5) {
+    if (rs.nav.active_game == 5) {
       if (wid == WidgetId::GAME_BOARD_TAP && !blocks_drag_stepped_) {
         game_input().push(GameInputCmd::ROTATE);
         rt_.schedule_disp();

@@ -229,6 +229,7 @@ bool active_game_needs_anim(uint32_t now_ms) noexcept;
 uint32_t active_game_idle_sig() noexcept;
 bool active_game_is_round_over() noexcept;
 bool bricks_touch_slider_event(int tx, int ty, bool is_release) noexcept;
+bool marbles_touch_flick_event(int prev_x, int prev_y, int tx, int ty, uint32_t now_ms) noexcept;
 int blocks_drag_cell_px() noexcept;
 bool drop4_update_hover(int tx, int ty) noexcept;
 bool drop4_commit_hover() noexcept;

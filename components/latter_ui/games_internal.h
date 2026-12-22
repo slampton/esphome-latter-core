@@ -36,6 +36,7 @@ struct MarblesState {
   uint32_t popup_ms;
   uint32_t last_bump_ms;
   uint32_t over_since_ms;
+  uint32_t last_flick_ms[5];
   int popup_pts;
   int popup_combo;
   int combo_streak;
@@ -44,6 +45,7 @@ struct MarblesState {
   int game_score;
   bool round_over;
   bool is_new_high;
+  bool has_interacted;
   float ring_wave_r;
   float ring_wave_x;
   float ring_wave_y;
@@ -58,7 +60,9 @@ struct GameBrickPod {
 };
 
 struct BricksState {
-  GameBrickPod bricks[18];
+  static constexpr int kMaxBricks = 56;
+  GameBrickPod bricks[kMaxBricks];
+  int brick_count;
   GameParticlePod debris[6];
   uint32_t last_phys_ms;
   uint32_t over_since_ms;
@@ -83,6 +87,75 @@ struct BricksState {
   uint8_t popup_r, popup_g, popup_b;
   char banner_text[32];
 };
+
+struct BricksCourtGeom {
+  bool is_round;
+  int court_l;
+  int court_r;
+  int court_top;
+  int court_w;
+  int court_h;
+  int court_cr;
+  int dome_r;
+  int paddle_y;
+  int paddle_w;
+  int paddle_h;
+  int max_pad_dx;
+  int slider_y;
+  float speed_scale;
+};
+
+inline BricksCourtGeom compute_bricks_court_geom() noexcept {
+  const auto &ly = layout();
+  BricksCourtGeom g{};
+  if (ly.is_round) {
+    g.is_round = true;
+    g.dome_r = game_px(208);
+    g.court_l = SCREEN_CX - g.dome_r;
+    g.court_r = SCREEN_CX + g.dome_r;
+    g.court_top = SCREEN_CY - g.dome_r;
+    g.court_w = 2 * g.dome_r;
+    g.court_cr = g.dome_r;
+#if LATTER_HAS_IMU
+    g.paddle_y = std::min(ly.back_y - dp_px(76), SCREEN_CY + game_px(117));
+#else
+    g.paddle_y = std::min(ly.back_y - dp_px(88), SCREEN_CY + game_px(108));
+#endif
+    g.slider_y = std::min(ly.back_y - dp_px(54), g.paddle_y + dp_px(24));
+    g.court_h = std::max(120, g.paddle_y - g.court_top);
+    g.paddle_w = game_px(58);
+    g.paddle_h = std::max(8, game_px(10));
+#if LATTER_HAS_IMU
+    g.max_pad_dx = game_px(136);
+#else
+    g.max_pad_dx = std::max(
+        dp_px(40), std::min(game_px(136), ly.safe_span(g.paddle_y, dp_px(16)) / 2 - g.paddle_w / 2));
+#endif
+    g.speed_scale = game_f(1.0f);
+    return g;
+  }
+
+  g.is_round = false;
+  const int side_m = std::max(6, dp_px(10));
+  g.court_w = std::max(dp_px(200), SCREEN_W - 2 * side_m);
+  g.court_l = (SCREEN_W - g.court_w) / 2;
+  g.court_r = g.court_l + g.court_w;
+  g.court_top = std::max(8, dp_px(12));
+  g.court_cr = std::max(kRadiusCardPx(), (ly.spec.corner_r > side_m) ? (ly.spec.corner_r - side_m) : 0);
+  g.slider_y = ly.back_y - dp_px(56);
+#if LATTER_HAS_IMU
+  g.paddle_y = ly.back_y - dp_px(64);
+#else
+  g.paddle_y = g.slider_y - dp_px(26);
+#endif
+  g.court_h = std::max(dp_px(160), g.paddle_y - g.court_top);
+  g.paddle_w = std::clamp(g.court_w / 6, std::max(44, dp_px(52)), dp_px(220));
+  g.paddle_h = std::clamp(dp_px(11), 8, 20);
+  g.max_pad_dx = std::max(dp_px(40), g.court_w / 2 - g.paddle_w / 2 - std::max(4, dp_px(5)));
+  g.dome_r = g.court_w / 2;
+  g.speed_scale = std::max(0.75f, static_cast<float>(g.court_h) / 330.0f);
+  return g;
+}
 
 #if LATTER_HAS_IMU
 struct GamePinnedPod {

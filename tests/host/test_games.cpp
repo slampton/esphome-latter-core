@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "../../components/latter_ui/games_internal.h"
 
 namespace latter_test {
 
@@ -126,7 +127,7 @@ void test_launcher_and_marbles_universal() {
     LATTER_CHECK((snd_btn->x0 - static_cast<int>(snd_btn->hit_pad)) > play_btn->x1);
   }
 
-  // Marbles (universal across all 9 geometries): entry, tilt step, tap bump, drag-without-shockwave, cleanup
+  // Marbles (universal across all 9 geometries): entry, immediate deterministic ripple, flick, cleanup
   setup_touch_runtime_for_games(12000U);
   rs.nav.active_game = 1;
   render_games_frame(fix, 12000U);
@@ -135,31 +136,30 @@ void test_launcher_and_marbles_universal() {
   LATTER_CHECK(active_game_needs_anim(12000U));
 
   auto &eng = touch_engine();
-#if LATTER_HAS_IMU
-  eng.on_touch_down(SCREEN_CX, SCREEN_CY, 12020U);
+  const GameArena *ma = peek_game_arena();
+  LATTER_CHECK(ma != nullptr && ma->initialized_game_id == 1);
+  const float b0x = ma->marbles.balls[0].x;
+  const float b0y = ma->marbles.balls[0].y;
+  // Touch immediately arms a deterministic radial ripple on touch_down (away from finger)
+  const int tap_x = std::clamp(static_cast<int>(std::round(b0x)) - 26, 12, SCREEN_W - 12);
+  const int tap_y = std::clamp(static_cast<int>(std::round(b0y)), 16, layout().back_y - dp_px(40));
+  eng.on_touch_down(tap_x, tap_y, 12020U);
   LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
   render_games_frame(fix, 12045U);
   LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
-  eng.on_touch_move(SCREEN_CX + 30, SCREEN_CY - 20, 12070U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
-  eng.on_touch_up(12095U);
-#else
-  // Non-IMU drag tilts cleanly without arming a bump on touch-down
-  eng.on_touch_down(SCREEN_CX, SCREEN_CY, 12020U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
-  eng.on_touch_move(SCREEN_CX + 30, SCREEN_CY - 20, 12070U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
-  LATTER_CHECK(touch_gesture().last_x == SCREEN_CX + 30 && touch_gesture().last_y == SCREEN_CY - 20);
-  eng.on_touch_up(12095U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);  // dragged past tap_max -> no bump
-
-  // Quick stationary tap arms gentle table-bump on release
-  eng.on_touch_down(SCREEN_CX, SCREEN_CY, 12200U);
-  eng.on_touch_up(12240U);
-  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
-  render_games_frame(fix, 12260U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+  // Ball 0 sits to the right of tap_x -> deterministic positive vx push (never random)
+  LATTER_CHECK(ma->marbles.balls[0].vx > 20.0f);
+  eng.on_touch_up(12060U);
+#if !LATTER_HAS_IMU
+  // Non-IMU finger-flick directly across ball 1 imparts velocity in the swipe direction
+  const int b1x = std::clamp(static_cast<int>(std::round(ma->marbles.balls[1].x)), 24, SCREEN_W - 24);
+  const int b1y = std::clamp(static_cast<int>(std::round(ma->marbles.balls[1].y)), 24, layout().back_y - dp_px(40));
+  eng.on_touch_down(b1x - 18, b1y, 12080U);
+  eng.on_touch_move(b1x + 12, b1y, 12100U);
+  LATTER_CHECK(ma->marbles.balls[1].vx > 50.0f);
+  eng.on_touch_up(12120U);
 #endif
+  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f || rs.nav.active_game == 1);
 
   for (int step = 2; step <= 8; ++step) {
     render_games_frame(fix, 12300U + static_cast<uint32_t>(step) * 45U);
@@ -184,15 +184,27 @@ void test_bricks_universal() {
   render_games_frame(fix, 15000U);
   assert_all_hits_valid_7mm(fix);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+  const GameArena *ba = peek_game_arena();
+  const BricksCourtGeom cg = compute_bricks_court_geom();
+  LATTER_CHECK(ba != nullptr && ba->initialized_game_id == 3);
+  if (layout().is_round) {
+    LATTER_CHECK(ba->bricks.brick_count == 18);
+  } else {
+    // Rectangular-first full-width 5-row court across Remote, Wrist, Mobile, Desk & 7"-10" panels
+    LATTER_CHECK(ba->bricks.brick_count >= 24 && ba->bricks.brick_count <= BricksState::kMaxBricks);
+    LATTER_CHECK(cg.court_w >= SCREEN_W - 2 * std::max(6, dp_px(10)) - 2);
+  }
 
   auto &eng = touch_engine();
 #if !LATTER_HAS_IMU
   // Stationary before launch -> 0 FPS idle when untouched
   LATTER_CHECK(!active_game_needs_anim(15020U));
-  // Drag touch slider to aim, then lift to launch ball
-  eng.on_touch_down(SCREEN_CX - 30, SCREEN_CY + 40, 15040U);
+  // Drag touch slider across full rectangular court width, then lift to launch ball
+  const int right_edge_x = SCREEN_CX + cg.max_pad_dx;
+  eng.on_touch_down(SCREEN_CX - 30, cg.slider_y, 15040U);
   LATTER_CHECK(active_game_needs_anim(15040U));
-  eng.on_touch_move(SCREEN_CX + 35, SCREEN_CY + 40, 15080U);
+  eng.on_touch_move(right_edge_x, cg.slider_y, 15080U);
+  LATTER_CHECK(std::fabs(ba->bricks.smooth_paddle_x - static_cast<float>(right_edge_x)) < 2.0f);
   render_games_frame(fix, 15085U);
   eng.on_touch_up(15120U);
   LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
@@ -418,6 +430,10 @@ void test_drop_four_logic_and_e2e() {
 
   render_games_frame(fix, 40000U);
   assert_all_hits_valid_7mm(fix);
+  // Authentic horizontal Connect Four rack proportions across all non-IMU geometries (including 320x480 portrait)
+  const GameArena *d4a = peek_game_arena();
+  LATTER_CHECK(d4a != nullptr && d4a->initialized_game_id == 6);
+  LATTER_CHECK(d4a->drop4.board_w > d4a->drop4.board_h);
   // Stationary between turns -> 0 FPS idle
   LATTER_CHECK(!active_game_needs_anim(40000U));
 

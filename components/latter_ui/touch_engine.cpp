@@ -1973,6 +1973,8 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
     display_lifecycle().note_activity(now_u);
   }
 
+  const int prev_tx = gest.last_x;
+  const int prev_ty = gest.last_y;
   const uint16_t prev_pressed = gest.pressed_wid;
   const bool prev_lp_armed = gest.long_press_armed;
   const bool prev_rep_armed = gest.repeat_armed;
@@ -2043,7 +2045,19 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
 #endif
       return;
     }
-    if (rs.nav.active_game == 1 || rs.nav.active_game == 2 || rs.nav.active_game == 4) {
+    if (rs.nav.active_game == 1) {
+#if !LATTER_HAS_IMU
+      if (marbles_touch_flick_event(prev_tx, prev_ty, tx, ty, now_u)) {
+        gest.tap_cancelled = true;
+        rt_.schedule_disp();
+      }
+#else
+      (void)prev_tx;
+      (void)prev_ty;
+#endif
+      return;
+    }
+    if (rs.nav.active_game == 2 || rs.nav.active_game == 4) {
       return;
     }
     if (rs.nav.active_game == 5) {

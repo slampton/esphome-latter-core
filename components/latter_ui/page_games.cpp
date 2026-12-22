@@ -710,12 +710,7 @@ void compute_3d_game_tilt(float raw_ax, float raw_ay, float raw_az,
   (void)game_just_entered;
   out_roll_delta = 0.0f;
   out_pitch_delta = 0.0f;
-  // Universal Marbles touch-tilt fallback on stationary / no-IMU displays
-  if (touch_gesture().active && touch_gesture().last_y < (layout().back_y - dp_px(50))) {
-    const float span = static_cast<float>(std::max(dp_px(110), game_px(160)));
-    out_roll_delta = std::clamp((static_cast<float>(touch_gesture().last_x - SCREEN_CX) / span) * 28.0f, -35.0f, 35.0f);
-    out_pitch_delta = std::clamp((static_cast<float>(SCREEN_CY - touch_gesture().last_y) / span) * 28.0f, -35.0f, 35.0f);
-  }
+  // Non-IMU Marbles uses direct touch ripple waves + finger flick (zero conflicting pull-tilt).
 #endif
 }
 
@@ -958,9 +953,8 @@ bool bricks_touch_slider_event(int tx, int ty, bool is_release) noexcept {
   const int max_y = layout().back_y - dp_px(24);
   if (ty >= max_y && !is_release) return false;
   auto &st = arena->bricks;
-  const int paddle_w = game_px(58);
-  const int paddle_y = std::min(layout().back_y - dp_px(88), SCREEN_CY + game_px(108));
-  const int max_pad_dx = std::max(dp_px(40), std::min(game_px(136), layout().safe_span(paddle_y, dp_px(16)) / 2 - paddle_w / 2));
+  const BricksCourtGeom cg = compute_bricks_court_geom();
+  const int max_pad_dx = cg.max_pad_dx;
   const float clamped_x = std::clamp(static_cast<float>(tx),
                                      static_cast<float>(SCREEN_CX - max_pad_dx),
                                      static_cast<float>(SCREEN_CX + max_pad_dx));

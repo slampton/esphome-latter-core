@@ -563,18 +563,22 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
   const int avail_top = status_y + dp_px(14);
   const int avail_bot = ly.back_y - dp_px(42);
   const int avail_h = std::max(dp_px(140), avail_bot - avail_top);
-  const int avail_w = ly.band_safe_span((avail_top + avail_bot) / 2, avail_h, dp_px(8));
+  const int side_pad = ly.is_round ? dp_px(10) : std::max(3, dp_px(4));
+  const int avail_w = ly.band_safe_span((avail_top + avail_bot) / 2, avail_h, side_pad);
 
-  const int row_h = std::clamp((avail_h - dp_px(20)) / 6, 24, dp_px(64));
-  const int max_col_w = (ly.size_class == SizeClass::Compact) ? row_h : std::min((row_h * 6) / 5, dp_px(72));
-  const int col_w = std::clamp(avail_w / 7, std::min(row_h, avail_w / 7), max_col_w);
+  // Authentic horizontal 7x6 Connect Four rack proportions (col_w >= row_h, board_w > board_h)
+  // across narrow portrait (320x480), square (720x720), and wide (800x480..1280x800) displays.
+  const int row_h_avail = std::clamp((avail_h - dp_px(20)) / 6, 22, dp_px(68));
+  const int max_col_w = std::min((row_h_avail * 6) / 5, dp_px(76));
+  const int col_w = std::clamp(avail_w / 7, 24, max_col_w);
+  const int row_h = std::clamp(std::min(row_h_avail, (col_w * 91 + 50) / 100), 22, col_w);
   const int board_pad_y = std::max(4, row_h / 10);
 
   const int board_w = 7 * col_w;
   const int board_h = 6 * row_h + 2 * board_pad_y;
   const int board_x = (SCREEN_W - board_w) / 2;
   const int board_y = avail_top + std::max(dp_px(8), (avail_h - board_h) / 2);
-  const int disc_r = std::max(8, (std::min(col_w, row_h) * 39) / 100);
+  const int disc_r = std::max(8, (row_h * 41) / 100);
 
   st.board_x = static_cast<int16_t>(board_x);
   st.board_y = static_cast<int16_t>(board_y);
@@ -806,12 +810,22 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
     draw_disc(px, py, st.cur_player);
   }
 
-  // Cobalt vertical board frame
+  // Cobalt vertical board frame + subtle tabletop support feet
   const UiColor frame_bg(24, 52, 118);
   const UiColor frame_brd(64, 112, 198);
   const UiColor slot_hole(11, 16, 26);
   const UiColor slot_rim(16, 36, 86);
   const float br = static_cast<float>(kRadiusCardPx());
+  if (avail_bot - (board_y + board_h) >= dp_px(6)) {
+    const int foot_w = std::max(10, col_w / 3);
+    const int foot_h = std::clamp(dp_px(6), 4, avail_bot - (board_y + board_h));
+    const int foot_y = board_y + board_h - 2;
+    const UiColor foot_bg(18, 42, 98);
+    fill_round_rect_aa(it, board_x + dp_px(4), foot_y, foot_w, foot_h + 2, 3.0f, foot_bg);
+    stroke_round_rect_aa(it, board_x + dp_px(4), foot_y, foot_w, foot_h + 2, 3.0f, frame_brd, frame_brd, 1);
+    fill_round_rect_aa(it, board_x + board_w - dp_px(4) - foot_w, foot_y, foot_w, foot_h + 2, 3.0f, foot_bg);
+    stroke_round_rect_aa(it, board_x + board_w - dp_px(4) - foot_w, foot_y, foot_w, foot_h + 2, 3.0f, frame_brd, frame_brd, 1);
+  }
   fill_round_rect_aa(it, board_x, board_y, board_w, board_h, br, frame_bg);
   if (aim_active) {
     const UiColor tint_c = (preview_r >= 0) ? (turn_p1 ? p1_col : p2_col) : ctx.col_slate;
