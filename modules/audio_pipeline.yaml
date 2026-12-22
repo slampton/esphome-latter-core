@@ -221,7 +221,8 @@ media_player:
             static int last_ss_state = -1;
             int cur_ss = static_cast<int>(id(sendspin_group_media_player).state);
             if (cur_ss == static_cast<int>(media_player::MEDIA_PLAYER_STATE_PLAYING)) {
-              if (id(mww).is_running()) {
+              if (last_ss_state != cur_ss) {
+                latter_core::audio_arbitrator().cancel_media_idle_debounce();
                 id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
               }
             } else if (last_ss_state == static_cast<int>(media_player::MEDIA_PLAYER_STATE_PLAYING)) {

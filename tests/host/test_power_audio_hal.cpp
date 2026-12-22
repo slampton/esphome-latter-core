@@ -1045,8 +1045,19 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(audio_scr_yaml.find("cam_listen_active()") != std::string::npos);
   LATTER_CHECK(audio_scr_yaml.find("!id(physical_speaker).has_buffered_data()") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("GPIO_DRIVE_CAP_0") != std::string::npos);
-  LATTER_CHECK(audio_cpp.find("i2s_ll_tx_disable_clock") != std::string::npos);
-  LATTER_CHECK(audio_cpp.find("i2s_ll_rx_disable_clock") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("esp_rom_gpio_connect_out_signal") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("SIG_GPIO_OUT_IDX") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("mck_out_sig") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("i2s_ll_tx_disable_clock") == std::string::npos);
+  LATTER_CHECK(audio_cpp.find("i2s_ll_rx_disable_clock") == std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("!id(physical_speaker).is_stopped()") != std::string::npos);
+  LATTER_CHECK(audio_scr_yaml.find("!latter_core::audio_codec_wake_retry_pending()") != std::string::npos);
+  const size_t ss_mp_pos = audio_pipe_yaml.find("id: sendspin_group_media_player");
+  const size_t local_mp_pos = audio_pipe_yaml.find("id: latter_media_player", ss_mp_pos);
+  LATTER_CHECK(ss_mp_pos != std::string::npos && local_mp_pos != std::string::npos);
+  const std::string ss_block = audio_pipe_yaml.substr(ss_mp_pos, local_mp_pos - ss_mp_pos);
+  LATTER_CHECK(ss_block.find("if (id(mww).is_running())") == std::string::npos);
+  LATTER_CHECK(ss_block.find("id(sync_audio_hw_state).execute(latter_core::kHwHintNone)") != std::string::npos);
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
@@ -2479,6 +2490,23 @@ void test_compiled_camera_and_power_supervisors() {
   // Media idle finish + dictation start
   AudioHwSnapshot idle_hw{};
   LATTER_CHECK(can_finish_media_idle(idle_hw));
+  {
+    AudioHwSnapshot busy = idle_hw;
+    busy.phys_spk_running = true;
+    LATTER_CHECK(!can_finish_media_idle(busy));
+    busy = idle_hw;
+    busy.phys_spk_buffered = true;
+    LATTER_CHECK(!can_finish_media_idle(busy));
+    busy = idle_hw;
+    busy.snd_mix_running = true;
+    LATTER_CHECK(!can_finish_media_idle(busy));
+    busy = idle_hw;
+    busy.sound_player_playing = true;
+    LATTER_CHECK(!can_finish_media_idle(busy));
+    r_au.alert.chime_active = true;
+    LATTER_CHECK(!can_finish_media_idle(idle_hw));
+    r_au.alert.chime_active = false;
+  }
   r_au.nav.display_power_state = 2;
   r_au.hw_usb_connected = false;
   r_au.nav.sleep_start_time = 0U;

@@ -1,6 +1,8 @@
 #include "audio_router.h"
 #include "hal_imu_qmi8658.h"
 
+#include <atomic>
+
 #include "esphome/core/defines.h"
 #if __has_include("esphome/core/log.h")
 #include "esphome/core/log.h"
@@ -8,42 +10,58 @@
 
 #ifdef USE_ESP32
 #include <driver/gpio.h>
+#include <esp_rom_gpio.h>
 #include <esp_rom_sys.h>
+#include <soc/gpio_sig_map.h>
 #include <soc/soc_caps.h>
 #if defined(SOC_I2S_HW_VERSION_2) && SOC_I2S_HW_VERSION_2
-#include <esp_private/periph_ctrl.h>
-#include <hal/i2s_ll.h>
+#if __has_include(<hal/i2s_periph.h>)
+#include <hal/i2s_periph.h>
+#elif __has_include(<soc/i2s_periph.h>)
+#include <soc/i2s_periph.h>
+#endif
 #endif
 #endif
 
 namespace latter_core {
 
+#ifdef USE_ESP32
+namespace {
+std::atomic<int> &cached_i2s_mclk_pin() noexcept {
+  static std::atomic<int> pin{-1};
+  return pin;
+}
+}  // namespace
+#endif
+
 #if defined(USE_I2C) && LATTER_DRV_CODEC_ES8311
 namespace {
 // Full-duplex ESPHome I2S keeps TX/RX channels permanently initialized after boot, and ESP-IDF's
-// i2s_channel_disable() leaves I2S module clocks active so MCLK (12.288 MHz) runs 24/7 even when
-// codecs are in standby. Its 200th/201st harmonics (2457.6/2469.9 MHz) fall inside 2.4 GHz Wi-Fi
-// Ch 11. Gate the I2S RX/TX module clocks off while codecs are in standby and restore them before
-// waking the codecs.
-void set_i2s_bus_clocks_enabled(int i2s_port, bool enabled) noexcept {
+// i2s_channel_disable() leaves MCLK (12.288 MHz) toggling 24/7 even when codecs are in standby.
+// Its 200th/201st harmonics (2457.6/2469.9 MHz) fall inside 2.4 GHz Wi-Fi Ch 11. Gate ONLY the
+// external MCLK pad at the GPIO Matrix (clamping it to 0 V DC via SIG_GPIO_OUT_IDX in standby and
+// reconnecting mck_out_sig before codec wake) rather than clearing internal tx_clk_active —
+// disabling internal I2S clocks while ESP-IDF owns live handles causes i2s_ll_tx_update() to
+// spin-deadlock on Core 1 if speaker_task calls i2s_channel_enable() asynchronously.
+void set_i2s_mclk_pad_enabled(int i2s_port, bool enabled) noexcept {
 #if defined(USE_ESP32) && defined(SOC_I2S_HW_VERSION_2) && SOC_I2S_HW_VERSION_2
-#if defined(I2S_LL_INST_NUM)
-  constexpr int kI2sPortCount = I2S_LL_INST_NUM;
-#elif defined(SOC_I2S_NUM)
+#if defined(SOC_I2S_NUM)
   constexpr int kI2sPortCount = SOC_I2S_NUM;
 #else
   constexpr int kI2sPortCount = 1;
 #endif
   if (i2s_port < 0 || i2s_port >= kI2sPortCount) return;
-  i2s_dev_t *hw = I2S_LL_GET_HW(i2s_port);
-  PERIPH_RCC_ATOMIC() {
-    if (enabled) {
-      i2s_ll_tx_enable_clock(hw);
-      i2s_ll_rx_enable_clock(hw);
-    } else {
-      i2s_ll_tx_disable_clock(hw);
-      i2s_ll_rx_disable_clock(hw);
-    }
+  const int mclk_pin = cached_i2s_mclk_pin().load(std::memory_order_relaxed);
+  if (mclk_pin < 0 || !GPIO_IS_VALID_OUTPUT_GPIO(static_cast<gpio_num_t>(mclk_pin))) return;
+  const int mck_sig = static_cast<int>(i2s_periph_signal[i2s_port].mck_out_sig);
+  if (mck_sig < 0) return;
+  if (enabled) {
+    esp_rom_gpio_connect_out_signal(
+        static_cast<uint32_t>(mclk_pin), static_cast<uint32_t>(mck_sig), false, false);
+  } else {
+    gpio_set_level(static_cast<gpio_num_t>(mclk_pin), 0);
+    esp_rom_gpio_connect_out_signal(
+        static_cast<uint32_t>(mclk_pin), SIG_GPIO_OUT_IDX, false, false);
   }
 #else
   (void)i2s_port;
@@ -67,6 +85,11 @@ std::atomic<bool> &echo_meter_active() {
 
 void hal_set_i2s_clock_pins_low_emi(int mclk_pin, int bclk_pin, int lrclk_pin) noexcept {
 #ifdef USE_ESP32
+  if (mclk_pin >= 0 && GPIO_IS_VALID_OUTPUT_GPIO(static_cast<gpio_num_t>(mclk_pin))) {
+    cached_i2s_mclk_pin().store(mclk_pin, std::memory_order_relaxed);
+  } else {
+    cached_i2s_mclk_pin().store(-1, std::memory_order_relaxed);
+  }
   const int pins[3] = {mclk_pin, bclk_pin, lrclk_pin};
   for (int pin : pins) {
     if (pin >= 0 && GPIO_IS_VALID_OUTPUT_GPIO(static_cast<gpio_num_t>(pin))) {
@@ -205,7 +228,7 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
         (void)write_reg_with_retry(bus, 0x40, reg, 2);
       }
     }
-    set_i2s_bus_clocks_enabled(i2s_port, false);
+    set_i2s_mclk_pad_enabled(i2s_port, false);
   } else {
     if (st.last_stby <= 0) {
       st.last_stby = 0;
@@ -216,7 +239,7 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
     }
     const int prev_stby = st.last_stby;
     const bool waking_from_standby = (prev_stby == 1);
-    set_i2s_bus_clocks_enabled(i2s_port, true);
+    set_i2s_mclk_pad_enabled(i2s_port, true);
     if (waking_from_standby) {
 #ifdef USE_ESP32
       esp_rom_delay_us(1000);
@@ -263,7 +286,7 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
       st.last_stby = prev_stby;
       audio_codecs_just_woke() = false;
       if (waking_from_standby) {
-        set_i2s_bus_clocks_enabled(i2s_port, false);
+        set_i2s_mclk_pad_enabled(i2s_port, false);
       }
       if (st.consecutive_wake_failures < 255U) {
         st.consecutive_wake_failures++;

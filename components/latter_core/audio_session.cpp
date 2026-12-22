@@ -1379,6 +1379,11 @@ bool can_finish_media_idle(const AudioHwSnapshot &hw) noexcept {
          !hw.mp_announcing &&
          !hw.sendspin_playing &&
          !hw.media_mix_running &&
+         !hw.sound_player_playing &&
+         !hw.snd_mix_running &&
+         !hw.phys_spk_running &&
+         !hw.phys_spk_buffered &&
+         !rs.alert.chime_active &&
          !hw.va_running &&
          !rs.voice.active &&
          !rs.voice.wake_word_verifying &&

@@ -77,11 +77,11 @@ esphome:
                   id(sound_mixing_input).is_running() && !id(sound_mixing_input).is_played_out();
               hw.sound_player_playing =
                   (id(latter_sound_player).state == media_player::MEDIA_PLAYER_STATE_PLAYING);
-              hw.phys_spk_running = id(physical_speaker).is_running();
+              hw.phys_spk_running = !id(physical_speaker).is_stopped();
               hw.phys_spk_buffered =
                   id(physical_speaker).has_buffered_data() ||
-                  (id(physical_speaker).is_running() && !id(physical_speaker).is_played_out());
-              hw.mic_running = id(latter_mic).is_running();
+                  (!id(physical_speaker).is_stopped() && !id(physical_speaker).is_played_out());
+              hw.mic_running = !id(latter_mic).is_stopped() || !id(latter_mic_i2s).is_stopped();
               hw.speaker_enabled = id(speaker_enable).state;
               #ifdef USE_WIFI
               hw.wifi_connected = id(wifi_ctrl).is_connected();
@@ -290,7 +290,9 @@ script:
                 duration: 1s
       - if:
           condition:
-            lambda: 'return latter_core::audio_hw_sync_scratch().desired.speaker_path_on;'
+            lambda: |-
+              return !latter_core::audio_codec_wake_retry_pending() &&
+                     latter_core::audio_hw_sync_scratch().desired.speaker_path_on;
           then:
             - if:
                 condition:
@@ -298,9 +300,11 @@ script:
                 then:
                   - lambda: |-
                       id(speaker_enable).turn_off();
-                      id(physical_speaker).set_audio_stream_info(
-                          audio::AudioStreamInfo(${audio_out_bits}, ${audio_out_channels}, ${audio_out_rate}));
-                      id(physical_speaker).start();
+                      if (id(physical_speaker).is_stopped()) {
+                        id(physical_speaker).set_audio_stream_info(
+                            audio::AudioStreamInfo(${audio_out_bits}, ${audio_out_channels}, ${audio_out_rate}));
+                        id(physical_speaker).start();
+                      }
                   - wait_until:
                       condition:
                         lambda: 'return id(physical_speaker).is_running();'
@@ -313,7 +317,9 @@ script:
                           millis(), latter_core::capture_audio_hw_snapshot(), flags);
             - if:
                 condition:
-                  lambda: 'return latter_core::audio_hw_sync_scratch().desired.speaker_path_on;'
+                  lambda: |-
+                    return !latter_core::audio_codec_wake_retry_pending() &&
+                           latter_core::audio_hw_sync_scratch().desired.speaker_path_on;
                 then:
                   - switch.turn_on: speaker_enable
                   - lambda: |-

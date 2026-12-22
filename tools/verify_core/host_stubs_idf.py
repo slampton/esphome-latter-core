@@ -357,6 +357,8 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
     "soc/soc_caps.h": (
         "#pragma once\n"
         "#define SOC_RTCIO_INPUT_OUTPUT_SUPPORTED 1\n"
+        "#define SOC_I2S_HW_VERSION_2 1\n"
+        "#define SOC_I2S_NUM 2\n"
         "#ifdef CONFIG_IDF_TARGET_ESP32P4\n"
         "#define SOC_PM_SUPPORT_EXT0_WAKEUP 0\n"
         "#define SOC_PM_SUPPORT_EXT1_WAKEUP 1\n"
@@ -364,6 +366,20 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "#define SOC_PM_SUPPORT_EXT0_WAKEUP 1\n"
         "#define SOC_PM_SUPPORT_EXT1_WAKEUP 1\n"
         "#endif\n"
+    ),
+    "esp_rom_gpio.h": (
+        "#pragma once\n"
+        "#include <cstdint>\n"
+        "inline void esp_rom_gpio_connect_out_signal(uint32_t, uint32_t, bool, bool) {}\n"
+    ),
+    "soc/gpio_sig_map.h": (
+        "#pragma once\n"
+        "#define SIG_GPIO_OUT_IDX 256\n"
+    ),
+    "hal/i2s_periph.h": (
+        "#pragma once\n"
+        "typedef struct { int mck_out_sig; } i2s_signal_conn_t;\n"
+        "inline constexpr i2s_signal_conn_t i2s_periph_signal[2] = {{23}, {24}};\n"
     ),
     "driver/ledc.h": (
         "#pragma once\n"
