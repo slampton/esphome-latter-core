@@ -20,7 +20,7 @@ static constexpr const char *kDefaultActivitySources = "calendar,music_queue,sto
 static constexpr const char *kDefaultAreaCategories = "pinned,scene,light,cover,fan,switch,climate,media";  // defaults.area_categories
 static constexpr const char *kDefaultHomeCategories = "alarm,intercom,thermostat,entry,vacuum";  // defaults.home_categories
 static constexpr const char *kDefaultToolsItems = "stopwatch,level,flashlight,calculator,dice,coin_flip";  // defaults.tools_items
-static constexpr const char *kDefaultGamesItems = "blocks,drop_four,marbles,archery,bricks,chomp";  // defaults.games_items
+static constexpr const char *kDefaultGamesItems = "blocks,drop_four,marbles,archery,bricks";  // defaults.games_items
 
 enum class ShortcutRouteCap : uint8_t {
   NONE = 0,
@@ -91,17 +91,16 @@ enum class RouteId : uint8_t {
   GAMES_MARBLES = 58,
   GAMES_ARCHERY = 59,
   GAMES_BRICKS = 60,
-  GAMES_CHOMP = 61,
-  GAMES_BLOCKS = 62,
-  GAMES_DROP_FOUR = 63,
-  SETTINGS_DISPLAY = 64,
-  SETTINGS_INTERFACE = 65,
-  SETTINGS_AUDIO = 66,
-  SETTINGS_POWER = 67,
-  SETTINGS_PRESENCE = 68,
-  SETTINGS_SYSTEM = 69,
-  SETTINGS_UPDATE = 70,
-  SETTINGS_INFO = 71,
+  GAMES_BLOCKS = 61,
+  GAMES_DROP_FOUR = 62,
+  SETTINGS_DISPLAY = 63,
+  SETTINGS_INTERFACE = 64,
+  SETTINGS_AUDIO = 65,
+  SETTINGS_POWER = 66,
+  SETTINGS_PRESENCE = 67,
+  SETTINGS_SYSTEM = 68,
+  SETTINGS_UPDATE = 69,
+  SETTINGS_INFO = 70,
   SETTINGS_ROOT = 250,
 };
 
@@ -171,10 +170,9 @@ inline constexpr ShortcutRouteSpec kShortcutRoutes[] = {
     {RouteId::TOOLS_CALCULATOR, "tools:calculator", "Calculator", false, ShortcutRouteCap::NONE},
     {RouteId::TOOLS_DICE, "tools:dice", "Dice Roll", false, ShortcutRouteCap::NONE},
     {RouteId::TOOLS_COIN_FLIP, "tools:coin_flip", "Coin Flip", false, ShortcutRouteCap::NONE},
-    {RouteId::GAMES_MARBLES, "games:marbles", "Marbles", false, ShortcutRouteCap::NONE},
+    {RouteId::GAMES_MARBLES, "games:marbles", "Marbles", false, ShortcutRouteCap::IMU},
     {RouteId::GAMES_ARCHERY, "games:archery", "Archery", false, ShortcutRouteCap::IMU},
     {RouteId::GAMES_BRICKS, "games:bricks", "Bricks", false, ShortcutRouteCap::NONE},
-    {RouteId::GAMES_CHOMP, "games:chomp", "Chomp", false, ShortcutRouteCap::IMU},
     {RouteId::GAMES_BLOCKS, "games:blocks", "Blocks", false, ShortcutRouteCap::NO_IMU},
     {RouteId::GAMES_DROP_FOUR, "games:drop_four", "Drop Four", false, ShortcutRouteCap::NO_IMU},
     {RouteId::SETTINGS_DISPLAY, "settings:display", "Display", false, ShortcutRouteCap::NONE},

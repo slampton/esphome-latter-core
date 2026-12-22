@@ -1498,7 +1498,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
     }
   }
   if (in.panel_on && in.display_power_state == 0 && cur_audio_game > 0 && !in.va_visible) {
-    if (cur_audio_game >= 1 && cur_audio_game <= 4 && in.motion_mag > 0.055f) {
+    if (cur_audio_game >= GameId::MARBLES && cur_audio_game <= GameId::BRICKS && in.motion_mag > 0.055f) {
       out.bump_user_touch_ms = true;
     }
     if (in.game_anim_active) {
@@ -1697,7 +1697,8 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
     }
 
     if ((in.sky_canvas_active ||
-         (in.gui_page == PageId::GAMES && in.active_game >= 1 && in.active_game <= 4)) &&
+         (in.gui_page == PageId::GAMES &&
+          in.active_game >= GameId::MARBLES && in.active_game <= GameId::BRICKS)) &&
         in.motion_mag > 0.055f) {
       out.bump_user_touch_ms = true;
     }

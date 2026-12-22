@@ -41,6 +41,7 @@ bool &game_imu_retare_flag() noexcept {
 // ==============================================================================
 // 2. Shared Procedural Sprites (Active Games & Games Launcher Previews)
 // ==============================================================================
+#if LATTER_HAS_IMU
 void render_glass_marble(Rgb565Surface &it, int bx, int by, int br,
                          UiColor base_col, UiColor hi_col,
                          int sh_x, int sh_y) {
@@ -65,6 +66,7 @@ void render_glass_marble(Rgb565Surface &it, int bx, int by, int br,
     fast_filled_circle_aa(it, bx + (br / 3), by + (br / 3), std::max(1, br / 6), hi_col);
   }
 }
+#endif
 
 void render_brick_tile(Rgb565Surface &it, int cx_b, int cy_b, int w, int h,
                        UiColor body_col, UiColor hi_col, int hp, int max_hp, UiColor col_white) {
@@ -137,158 +139,12 @@ void render_archery_target(Rgb565Surface &it, int tx, int ty, int r_outer,
   fast_filled_circle_aa(it, tx, ty, r_gold, col_gold);
   fast_pixel(it, tx, ty, col_red);
 }
-
-void render_chomp_snack(Rgb565Surface &it, int tx, int ty, int kind,
-                        UiColor col_white, UiColor col_red, UiColor col_gold,
-                        UiColor col_cyan, UiColor col_green, UiColor col_magenta, UiColor col_bg) {
-  const int k = kind % 5;
-  auto sc = [](int v) -> int { return game_px(v); };
-  const int r13 = std::max(6, sc(13));
-  const int r12 = std::max(5, sc(12));
-  const int r10 = std::max(5, sc(10));
-  const int r2 = std::max(1, sc(2));
-  fast_filled_circle(it, tx, ty + std::max(2, sc(3)), r13, UiColor(14, 18, 26));
-  if (k == 0) {
-    const UiColor dough(218, 162, 84), crust(168, 114, 46), chip(58, 34, 18);
-    fast_filled_circle(it, tx, ty, r13, dough);
-    fast_circle(it, tx, ty, r13, crust);
-    fast_circle(it, tx, ty, std::max(4, r13 - 1), UiColor(238, 188, 112));
-    fast_filled_circle(it, tx - sc(5), ty - sc(4), r2, chip);
-    fast_filled_circle(it, tx + sc(4), ty - sc(5), r2, chip);
-    fast_filled_circle(it, tx, ty + sc(1), r2, chip);
-    fast_filled_circle(it, tx - sc(6), ty + sc(4), r2, chip);
-    fast_filled_circle(it, tx + sc(5), ty + sc(4), r2, chip);
-    fast_pixel(it, tx - sc(1), ty - sc(7), chip);
-    fast_pixel(it, tx + sc(2), ty + sc(7), chip);
-  } else if (k == 1) {
-    fast_filled_circle(it, tx, ty + std::max(1, sc(1)), r12, col_red);
-    fast_circle(it, tx, ty + std::max(1, sc(1)), r12, UiColor(255, 130, 130));
-    fast_filled_triangle(it, tx - sc(8), ty - sc(8), tx, ty - sc(3), tx - sc(2), ty - sc(12), col_green);
-    fast_filled_triangle(it, tx + sc(8), ty - sc(8), tx, ty - sc(3), tx + sc(2), ty - sc(12), col_green);
-    fast_filled_triangle(it, tx - sc(4), ty - sc(12), tx + sc(4), ty - sc(12), tx, ty - sc(5), col_green);
-    fast_line(it, tx, ty - sc(11), tx, ty - sc(15), col_green);
-    fast_pixel(it, tx - sc(4), ty - sc(1), col_gold);
-    fast_pixel(it, tx + sc(4), ty - sc(1), col_gold);
-    fast_pixel(it, tx, ty + sc(3), col_gold);
-    fast_pixel(it, tx - sc(5), ty + sc(5), col_gold);
-    fast_pixel(it, tx + sc(5), ty + sc(5), col_gold);
-    fast_pixel(it, tx, ty + sc(8), col_gold);
-    fast_filled_circle(it, tx - sc(4), ty - sc(3), r2, col_white);
-  } else if (k == 2) {
-    fast_filled_circle(it, tx, ty, r13, UiColor(215, 155, 78));
-    fast_filled_circle(it, tx, ty, std::max(4, sc(11)), UiColor(255, 110, 178));
-    fast_circle(it, tx, ty, r13, UiColor(160, 105, 42));
-    const int hole_r = std::max(2, sc(4));
-    fast_filled_circle(it, tx, ty, hole_r, col_bg);
-    fast_circle(it, tx, ty, hole_r, UiColor(180, 70, 125));
-    fast_line(it, tx - sc(7), ty - sc(5), tx - sc(5), ty - sc(7), col_cyan);
-    fast_line(it, tx + sc(5), ty - sc(7), tx + sc(7), ty - sc(5), col_gold);
-    fast_line(it, tx - sc(8), ty + sc(3), tx - sc(6), ty + sc(5), col_white);
-    fast_line(it, tx + sc(6), ty + sc(4), tx + sc(8), ty + sc(2), col_green);
-    fast_line(it, tx - sc(2), ty + sc(8), tx + sc(2), ty + sc(8), col_gold);
-  } else if (k == 3) {
-    fast_filled_triangle(it, tx - sc(9), ty, tx - sc(17), ty - sc(7), tx - sc(17), ty + sc(7), col_magenta);
-    fast_filled_triangle(it, tx + sc(9), ty, tx + sc(17), ty - sc(7), tx + sc(17), ty + sc(7), col_magenta);
-    fast_line(it, tx - sc(16), ty - sc(5), tx - sc(10), ty, col_white);
-    fast_line(it, tx + sc(16), ty - sc(5), tx + sc(10), ty, col_white);
-    fast_filled_circle(it, tx, ty, r10, col_magenta);
-    fast_circle(it, tx, ty, r10, col_white);
-    fast_line(it, tx - sc(5), ty - sc(6), tx + sc(5), ty + sc(6), col_white);
-    fast_line(it, tx - sc(4), ty - sc(6), tx + sc(6), ty + sc(6), UiColor(255, 190, 230));
-    fast_filled_circle(it, tx - sc(3), ty - sc(3), r2, col_white);
-  } else {
-    fast_filled_circle(it, tx, ty, r12, col_cyan);
-    fast_circle(it, tx, ty, r12, col_white);
-    fast_filled_circle(it, tx - sc(4), ty - sc(4), std::max(2, sc(3)), col_white);
-    fast_line(it, tx, ty - sc(6), tx, ty + sc(6), col_gold);
-    fast_line(it, tx - sc(6), ty, tx + sc(6), ty, col_gold);
-    fast_filled_circle(it, tx, ty, r2, col_gold);
-  }
-}
-
-void render_chomp_character(Rgb565Surface &it, int mx, int my, int mr,
-                            float look_dx, float look_dy, bool mouth_open, bool is_chomping,
-                            uint32_t now_ms, UiColor col_white, UiColor col_black, UiColor col_dark_gray) {
-  const UiColor fur_main(28, 148, 248), fur_dark(16, 96, 182), fur_hi(110, 198, 255);
-  const UiColor ear_inner(255, 158, 188), tongue_pink(255, 128, 166);
-  const int cy_m = my + (is_chomping ? (((now_ms / 70U) & 1U) ? -game_px(3) : game_px(2)) : 0);
-
-  fast_filled_circle(it, mx, cy_m + std::max(2, game_px(4)), mr, UiColor(12, 16, 24));
-  const int ear_r = (mr * 34) / 100, ear_inner_r = (mr * 19) / 100;
-  const int ear_dx = (mr * 74) / 100, ear_dy = (mr * 68) / 100;
-  fast_filled_circle(it, mx - ear_dx, cy_m - ear_dy, ear_r, fur_dark);
-  fast_filled_circle(it, mx - ear_dx, cy_m - ear_dy, ear_r - 1, fur_main);
-  fast_circle(it, mx - ear_dx, cy_m - ear_dy, ear_r, fur_hi);
-  fast_filled_circle(it, mx - ear_dx + 1, cy_m - ear_dy + 1, ear_inner_r, ear_inner);
-  fast_filled_circle(it, mx + ear_dx, cy_m - ear_dy, ear_r, fur_dark);
-  fast_filled_circle(it, mx + ear_dx, cy_m - ear_dy, ear_r - 1, fur_main);
-  fast_circle(it, mx + ear_dx, cy_m - ear_dy, ear_r, fur_hi);
-  fast_filled_circle(it, mx + ear_dx - 1, cy_m - ear_dy + 1, ear_inner_r, ear_inner);
-
-  const int tuft_r = (mr * 28) / 100;
-  fast_filled_circle(it, mx - mr + game_px(5), cy_m - game_px(4), tuft_r, fur_main);
-  fast_filled_circle(it, mx + mr - game_px(5), cy_m - game_px(4), tuft_r, fur_main);
-  fast_filled_circle(it, mx - mr + game_px(7), cy_m + game_px(10), tuft_r, fur_main);
-  fast_filled_circle(it, mx + mr - game_px(7), cy_m + game_px(10), tuft_r, fur_main);
-  fast_filled_circle(it, mx, cy_m - mr + game_px(3), tuft_r, fur_main);
-
-  fast_filled_circle_aa(it, mx, cy_m, mr, fur_main);
-  fast_circle_aa(it, mx, cy_m, static_cast<float>(mr), fur_hi, 1.3f);
-  fast_circle_aa(it, mx, cy_m, static_cast<float>(mr - 1), fur_dark, 1.0f);
-
-  const int eye_dx = (mr * 30) / 100;
-  const int eye_y = cy_m - (mr * 34) / 100;
-  const int eye_r = std::max(7, (mr * 27) / 100);
-  const int pup_r = std::max(3, (eye_r * 48) / 100);
-  fast_filled_circle_aa(it, mx - eye_dx, eye_y, eye_r, col_white);
-  fast_circle_aa(it, mx - eye_dx, eye_y, static_cast<float>(eye_r), col_dark_gray, 1.1f);
-  fast_filled_circle_aa(it, mx + eye_dx, eye_y, eye_r, col_white);
-  fast_circle_aa(it, mx + eye_dx, eye_y, static_cast<float>(eye_r), col_dark_gray, 1.1f);
-
-  int pdx_l = static_cast<int>(look_dx * static_cast<float>(eye_r - pup_r - 1));
-  int pdy_l = static_cast<int>(look_dy * static_cast<float>(eye_r - pup_r - 1));
-  int pdx_r = pdx_l, pdy_r = pdy_l;
-  if (is_chomping) {
-    pdx_l = ((now_ms / 90U) & 1U) ? -2 : 2;
-    pdy_l = -2;
-    pdx_r = -pdx_l;
-    pdy_r = 1;
-  }
-  fast_filled_circle(it, mx - eye_dx + pdx_l, eye_y + pdy_l, pup_r, col_black);
-  fast_filled_circle(it, mx + eye_dx + pdx_r, eye_y + pdy_r, pup_r, col_black);
-  fast_pixel(it, mx - eye_dx + pdx_l - 1, eye_y + pdy_l - 1, col_white);
-  fast_pixel(it, mx + eye_dx + pdx_r - 1, eye_y + pdy_r - 1, col_white);
-
-  const int mouth_y = cy_m + (mr * 26) / 100;
-  if (is_chomping) {
-    const int mr_open = (((now_ms / 85U) & 1U) != 0) ? ((mr * 36) / 100) : ((mr * 20) / 100);
-    fast_filled_circle(it, mx, mouth_y, mr_open, col_black);
-    fast_filled_circle(it, mx, mouth_y + mr_open / 2, mr_open / 2, ear_inner);
-    const UiColor crumb(218, 162, 84);
-    const int c_off = static_cast<int>((now_ms / 60U) % 8U);
-    fast_filled_circle(it, mx - mr / 2 - c_off, mouth_y - 2 + c_off / 2, std::max(1, game_px(2)), crumb);
-    fast_filled_circle(it, mx + mr / 2 + c_off, mouth_y - 4 + c_off / 2, std::max(1, game_px(2)), crumb);
-    fast_filled_circle(it, mx + 3, mouth_y + mr / 2 + c_off / 2, std::max(1, game_px(2)), crumb);
-  } else if (mouth_open) {
-    const int m_rad = (mr * 44) / 100;
-    fast_filled_circle(it, mx, mouth_y + 2, m_rad, col_black);
-    fast_circle(it, mx, mouth_y + 2, m_rad, fur_dark);
-    const int t_rad = (m_rad * 56) / 100;
-    fast_filled_circle(it, mx, mouth_y + 2 + m_rad - t_rad - 1, t_rad, tongue_pink);
-  } else {
-    const int sw = (mr * 48) / 100;
-    fast_filled_circle(it, mx, mouth_y - 2, sw, col_black);
-    fill_rect_row_major(it, mx - sw, mouth_y - sw - 2, sw * 2 + 1, sw, fur_main);
-    fast_hline(it, mx - sw, mouth_y - 2, sw * 2 + 1, fur_dark);
-    fast_filled_circle(it, mx, mouth_y + sw / 2, sw / 3, tongue_pink);
-  }
-}
 #endif
 
 namespace {
 
 // ==============================================================================
-// 6. Games Launcher Carousel (6 Games, Filtered by Hardware IMU Capability)
+// 6. Games Launcher Carousel (5 Games: 3 IMU Motion / 3 Non-IMU Touch)
 // ==============================================================================
 void draw_games_speaker_icon(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow, void *user_ctx) {
   const bool sound_on = (user_ctx != nullptr);
@@ -320,29 +176,8 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
 
   auto gs = [](int v) constexpr -> int { return game_px(v); };
 
-  auto draw_game_icon = [&](int g_idx, int icon_x, int icon_y) {
-    if (g_idx == 0) {
-      // Marbles (universal)
-      fast_filled_circle_aa(it, icon_x, icon_y, gs(52), UiColor(18, 24, 28));
-      fast_circle_aa(it, icon_x, icon_y, static_cast<float>(gs(52)), ctx.col_slate, 1.8f);
-      fast_circle_aa(it, icon_x, icon_y, static_cast<float>(gs(46)), UiColor(30, 40, 48), 1.0f);
-      fast_filled_circle_aa(it, icon_x, icon_y, gs(15), ctx.col_black);
-      fast_circle_aa(it, icon_x, icon_y, static_cast<float>(gs(15)), UiColor(45, 55, 65), 1.6f);
-      for (int a = 0; a < 4; a++) {
-        const float sa = static_cast<float>(a) * 1.570796f;
-        fast_line(it, icon_x + static_cast<int>(fast_cos(sa) * game_f(18.0f)),
-                  icon_y + static_cast<int>(fast_sin(sa) * game_f(18.0f)),
-                  icon_x + static_cast<int>(fast_cos(sa + 0.8f) * game_f(40.0f)),
-                  icon_y + static_cast<int>(fast_sin(sa + 0.8f) * game_f(40.0f)),
-                  UiColor(35, 45, 55));
-      }
-      render_glass_marble(it, icon_x - gs(24), icon_y - gs(18), gs(13), ctx.col_red, UiColor(255, 138, 128));
-      render_glass_marble(it, icon_x + gs(22), icon_y - gs(22), gs(12), ctx.col_cyan, UiColor(180, 255, 255));
-      render_glass_marble(it, icon_x - gs(20), icon_y + gs(22), gs(11), ctx.col_green, UiColor(185, 246, 202));
-      render_glass_marble(it, icon_x + gs(24), icon_y + gs(18), gs(13), ctx.col_gold, UiColor(255, 245, 157));
-      render_glass_marble(it, icon_x + gs(2), icon_y - gs(31), gs(10), ctx.col_magenta, UiColor(248, 187, 208));
-
-    } else if (g_idx == 2) {
+  auto draw_game_icon = [&](int game_id, int icon_x, int icon_y) {
+    if (game_id == GameId::BRICKS) {
       // Bricks (universal — IMU tilt or non-IMU touch slider)
       const int b_w = gs(26), b_h = gs(11), gap_x = gs(4), gap_y = gs(5);
       const int start_bx = icon_x - static_cast<int>(2.0f * static_cast<float>(b_w) + 1.5f * static_cast<float>(gap_x)) + b_w / 2;
@@ -380,7 +215,28 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
       fast_filled_circle_aa(it, bx - gs(2), by - gs(2), std::max(1, gs(1)), ctx.col_white);
 
 #if LATTER_HAS_IMU
-    } else if (g_idx == 1) {
+    } else if (game_id == GameId::MARBLES) {
+      // Marbles (IMU-only pure motion)
+      fast_filled_circle_aa(it, icon_x, icon_y, gs(52), UiColor(18, 24, 28));
+      fast_circle_aa(it, icon_x, icon_y, static_cast<float>(gs(52)), ctx.col_slate, 1.8f);
+      fast_circle_aa(it, icon_x, icon_y, static_cast<float>(gs(46)), UiColor(30, 40, 48), 1.0f);
+      fast_filled_circle_aa(it, icon_x, icon_y, gs(15), ctx.col_black);
+      fast_circle_aa(it, icon_x, icon_y, static_cast<float>(gs(15)), UiColor(45, 55, 65), 1.6f);
+      for (int a = 0; a < 4; a++) {
+        const float sa = static_cast<float>(a) * 1.570796f;
+        fast_line(it, icon_x + static_cast<int>(fast_cos(sa) * game_f(18.0f)),
+                  icon_y + static_cast<int>(fast_sin(sa) * game_f(18.0f)),
+                  icon_x + static_cast<int>(fast_cos(sa + 0.8f) * game_f(40.0f)),
+                  icon_y + static_cast<int>(fast_sin(sa + 0.8f) * game_f(40.0f)),
+                  UiColor(35, 45, 55));
+      }
+      render_glass_marble(it, icon_x - gs(24), icon_y - gs(18), gs(13), ctx.col_red, UiColor(255, 138, 128));
+      render_glass_marble(it, icon_x + gs(22), icon_y - gs(22), gs(12), ctx.col_cyan, UiColor(180, 255, 255));
+      render_glass_marble(it, icon_x - gs(20), icon_y + gs(22), gs(11), ctx.col_green, UiColor(185, 246, 202));
+      render_glass_marble(it, icon_x + gs(24), icon_y + gs(18), gs(13), ctx.col_gold, UiColor(255, 245, 157));
+      render_glass_marble(it, icon_x + gs(2), icon_y - gs(31), gs(10), ctx.col_magenta, UiColor(248, 187, 208));
+
+    } else if (game_id == GameId::ARCHERY) {
       // Archery
       render_archery_target(it, icon_x, icon_y, gs(46), ctx.col_white, ctx.col_black,
                             ctx.col_cyan, ctx.col_red, ctx.col_gold, ctx.col_slate, ctx.col_dark_gray);
@@ -404,22 +260,8 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
       }
       fast_filled_circle_aa(it, tail_x + 1, tail_y - 1, std::max(2, gs(2)), ctx.col_white);
 
-    } else if (g_idx == 3) {
-      // Chomp
-      render_chomp_snack(it, icon_x + gs(30), icon_y - gs(22), 0,
-                         ctx.col_white, ctx.col_red, ctx.col_gold, ctx.col_cyan,
-                         ctx.col_green, ctx.col_magenta, ctx.col_bg);
-      render_chomp_snack(it, icon_x + gs(38), icon_y + gs(18), 2,
-                         ctx.col_white, ctx.col_red, ctx.col_gold, ctx.col_cyan,
-                         ctx.col_green, ctx.col_magenta, ctx.col_bg);
-      render_chomp_snack(it, icon_x - gs(34), icon_y - gs(26), 1,
-                         ctx.col_white, ctx.col_red, ctx.col_gold, ctx.col_cyan,
-                         ctx.col_green, ctx.col_magenta, ctx.col_bg);
-      render_chomp_character(it, icon_x - gs(8), icon_y + gs(6), gs(32), 0.85f, -0.25f,
-                             true, false, 0U, ctx.col_white, ctx.col_black, ctx.col_dark_gray);
-
 #else
-    } else if (g_idx == 4) {
+    } else if (game_id == GameId::BLOCKS) {
       // Blocks preview (scaled with scale_min, interlocking beveled polyominoes in dark well)
       const int bsz = gs(98);
       const int x0 = icon_x - bsz / 2;
@@ -497,14 +339,14 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
     }
   };
 
-  auto draw_game_card = [&](int g_idx, int icon_x, int icon_y, int text_center_x, int title_y, int score_y) {
-    static constexpr const char *kGameTitles[6] = {
-        "MARBLES", "ARCHERY", "BRICKS", "CHOMP", "BLOCKS", "DROP FOUR"};
-    const int safe_idx = std::clamp(g_idx, 0, 5);
-    const char *title = kGameTitles[safe_idx];
-    const int score = get_game_high_score(safe_idx + 1);
+  auto draw_game_card = [&](int game_id, int icon_x, int icon_y, int text_center_x, int title_y, int score_y) {
+    static constexpr const char *kGameTitles[GameId::COUNT] = {
+        "MARBLES", "ARCHERY", "BRICKS", "BLOCKS", "DROP FOUR"};
+    const int safe_id = std::clamp(game_id, 1, GameId::COUNT);
+    const char *title = kGameTitles[safe_id - 1];
+    const int score = get_game_high_score(safe_id);
 
-    draw_game_icon(safe_idx, icon_x, icon_y);
+    draw_game_icon(safe_id, icon_x, icon_y);
     ui::shadow_print(it, text_center_x, title_y, ctx.font_btn_bold, ctx.col_white, UiTextAlign::CENTER, title);
 
     const char *lbl_str = "HIGH SCORE:";
@@ -529,28 +371,51 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::shadow_print(it, start_x + w_lbl + gap_px, score_y, ctx.font_small, ctx.col_white, UiTextAlign::CENTER_LEFT, val_str);
   };
 
-  // Lift pips & action row toward the active center stage so pagination pips frame the scrollable hero card
+  // Solve 3-cushion vertical layout [top_zone -> hero -> stepper capsule -> PLAY row] so the bold
+  // arcade carousel capsule groups cleanly with the swipeable hero above it (~1.4x larger gap to PLAY).
   const int play_h = std::max(ly.slot5_h, dp_px(44));
   const int spk_r = std::max(dp_px(20), play_h / 2);
-  const int top_zone = hdr_y + dp_px(24);
-  const int lift_px = std::clamp((ly.app_dock_y - top_zone) / 7, dp_px(18), dp_px(38));
+  const int top_zone = hdr_y + dp_px(22);
+  const int lift_px = std::clamp((ly.app_dock_y - top_zone) / 8, dp_px(14), dp_px(32));
   const int btn_row_y = ly.app_dock_y - lift_px;
-  const int pips_y = btn_row_y - play_h / 2 - dp_px(20);
-  const int zone_h = std::max(dp_px(108), pips_y - dp_px(12) - top_zone);
-  const int hero_mid_y = top_zone + (zone_h * 54) / 100;
-  const int hero_span = std::min(dp_px(340), ly.safe_span(hero_mid_y, dp_px(18)));
+  const int play_top_y = btn_row_y - play_h / 2;
+  const int stepper_h = (game_count > 1) ? std::max(22, dp_px(28)) : 0;
+  const int avail_stage_h = std::max(dp_px(112), play_top_y - top_zone);
 
+  int card_cy = 0;
+  int base_title_y = 0;
+  int base_score_y = 0;
+  int pips_y = play_top_y - dp_px(16);
+  if (stacked_hero) {
+    const int icon_half = gs(48);
+    const int stack_h = 2 * icon_half + dp_px(48);
+    const int free_air = std::max(dp_px(12), avail_stage_h - stack_h - stepper_h);
+    const int top_air = (game_count > 1) ? ((free_air * 24) / 100) : (free_air / 2);
+    const int mid_air = (game_count > 1) ? std::max(dp_px(8), (free_air * 32) / 100) : 0;
+    card_cy = top_zone + top_air + icon_half;
+    base_title_y = card_cy + icon_half + dp_px(14);
+    base_score_y = base_title_y + dp_px(24);
+    if (game_count > 1) {
+      pips_y = std::min(play_top_y - stepper_h / 2 - dp_px(10),
+                        base_score_y + dp_px(10) + mid_air + stepper_h / 2);
+    }
+  } else {
+    const int hero_half = std::max(gs(52), dp_px(32));
+    const int free_air = std::max(dp_px(16), avail_stage_h - 2 * hero_half - stepper_h);
+    const int top_air = (game_count > 1) ? ((free_air * 26) / 100) : (free_air / 2);
+    const int mid_air = (game_count > 1) ? std::max(dp_px(10), (free_air * 31) / 100) : 0;
+    card_cy = top_zone + top_air + hero_half;
+    base_title_y = card_cy - dp_px(16);
+    base_score_y = card_cy + dp_px(22);
+    if (game_count > 1) {
+      pips_y = std::min(play_top_y - stepper_h / 2 - dp_px(12),
+                        card_cy + hero_half + mid_air + stepper_h / 2);
+    }
+  }
+  const int hero_span = std::min(dp_px(340), ly.safe_span(card_cy, dp_px(18)));
   const int icon_cx = stacked_hero ? cx : (cx - (hero_span * 32) / 100);
-  const int card_cy = stacked_hero ? (top_zone + (zone_h * 38) / 100) : hero_mid_y;
   const int text_cx = stacked_hero ? cx : (cx + (hero_span * 17) / 100);
-  const int base_title_y = stacked_hero
-      ? std::min(pips_y - dp_px(42), card_cy + game_px(54) + dp_px(16))
-      : (card_cy - dp_px(16));
-  const int base_score_y = stacked_hero
-      ? std::min(pips_y - dp_px(16), base_title_y + dp_px(26))
-      : (card_cy + dp_px(22));
   const int cur_game_id = enabled_ids[game_carousel_idx];
-  const int cur_g_idx = cur_game_id - 1;
 
   if (menu_scroll_active && game_count > 1) {
     const int full_span = dp_px(252);
@@ -558,18 +423,19 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
     const int out_dx = -menu_scroll_dir * offset;
     const int in_dx = menu_scroll_dir * (full_span - offset);
     const int tgt_slot = std::clamp(menu_scroll_target_page, 0, game_count - 1);
-    const int tgt_g_idx = enabled_ids[tgt_slot] - 1;
+    const int tgt_game_id = enabled_ids[tgt_slot];
 
-    draw_game_card(cur_g_idx, icon_cx + out_dx, card_cy, text_cx + out_dx, base_title_y, base_score_y);
-    draw_game_card(tgt_g_idx, icon_cx + in_dx, card_cy, text_cx + in_dx, base_title_y, base_score_y);
+    draw_game_card(cur_game_id, icon_cx + out_dx, card_cy, text_cx + out_dx, base_title_y, base_score_y);
+    draw_game_card(tgt_game_id, icon_cx + in_dx, card_cy, text_cx + in_dx, base_title_y, base_score_y);
   } else {
     const int bounce_x = edge_bounce().offset_px(
         PageId::GAMES, GestureAxisLock::Horizontal, ctx.now_ms, LATTER_PANEL_PPI);
-    draw_game_card(cur_g_idx, icon_cx + bounce_x, card_cy, text_cx + bounce_x, base_title_y, base_score_y);
+    draw_game_card(cur_game_id, icon_cx + bounce_x, card_cy, text_cx + bounce_x, base_title_y, base_score_y);
 
     const int flank_w = dp_px(72);
     const int hero_top = top_zone;
-    const int hero_h = std::max(dp_px(80), pips_y - hero_top - dp_px(8));
+    const int stepper_top = (game_count > 1) ? (pips_y - stepper_h / 2) : play_top_y;
+    const int hero_h = std::max(dp_px(76), stepper_top - hero_top - dp_px(4));
     if (game_count > 1) {
       frame_hits().add_rect(0, hero_top, flank_w, hero_h, WidgetId::GAMES_PREV_BTN, kHitTap, -1);
       frame_hits().add_rect(SCREEN_W - flank_w, hero_top, flank_w, hero_h, WidgetId::GAMES_NEXT_BTN, kHitTap, 1);
@@ -587,7 +453,11 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
   const int active_pip = (menu_scroll_active && game_count > 1)
                              ? std::clamp(menu_scroll_target_page, 0, game_count - 1)
                              : game_carousel_idx;
-  render_dock_page_pips(it, cx, pips_y, game_count, active_pip, ctx.col_white, kChromePipInactive);
+  ui::carousel_stepper_pill(
+      it, cx, pips_y, game_count, active_pip,
+      ctx.theme_primary, ctx.col_white, kChromePipInactive,
+      (!menu_scroll_active && game_count > 1) ? WidgetId::GAMES_PREV_BTN : WidgetId::NONE,
+      (!menu_scroll_active && game_count > 1) ? WidgetId::GAMES_NEXT_BTN : WidgetId::NONE);
 
   // Center PLAY on SCREEN_CX and place MUTE on the right flank with generous non-overlapping clearance
   const int spk_pad = std::max(4, (ly.min_hit_px() - (2 * spk_r + 1) + 1) / 2);
@@ -761,10 +631,11 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     return;
   }
 
-  // Clamp unsupported game IDs gracefully to Marbles (1, universal across all boards)
+  // Clamp unsupported game IDs gracefully to Bricks (3, sole universal game across all boards)
   int eff_game = rs.nav.active_game;
   if (!game_supported_for_imu(eff_game, LATTER_HAS_IMU != 0)) {
-    eff_game = 1;
+    eff_game = GameId::BRICKS;
+    rs.nav.active_game = GameId::BRICKS;
   }
 
   const bool game_just_entered =
@@ -778,46 +649,40 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   float roll_delta = 0.0f;
   float pitch_delta = 0.0f;
-  if (eff_game >= 1 && eff_game <= 4) {
+  if (eff_game >= GameId::MARBLES && eff_game <= GameId::BRICKS) {
     compute_3d_game_tilt(rs.hw_accel_x, rs.hw_accel_y, rs.hw_accel_z,
                          rs.hw_imu_roll, rs.hw_imu_pitch,
                          game_just_entered, roll_delta, pitch_delta);
   }
 
   switch (eff_game) {
-    case 1:
-      render_game_marbles(it, ctx, *arena, game_just_entered, roll_delta, pitch_delta,
-                          rs.nav.marble_touch_x, rs.nav.marble_touch_y,
-                          rs.nav.game_btn_pressed, prefs.high_score_marbles);
-      break;
-    case 3:
+    case GameId::BRICKS:
       render_game_bricks(it, ctx, *arena, game_just_entered, roll_delta,
                          rs.nav.marble_touch_x, rs.nav.game_btn_pressed,
                          prefs.high_score_bricks);
       break;
 #if LATTER_HAS_IMU
-    case 2:
+    case GameId::MARBLES:
+      render_game_marbles(it, ctx, *arena, game_just_entered, roll_delta, pitch_delta,
+                          rs.nav.game_btn_pressed, prefs.high_score_marbles);
+      break;
+    case GameId::ARCHERY:
       render_game_archery(it, ctx, *arena, game_just_entered, roll_delta, pitch_delta,
                           rs.nav.marble_touch_x, rs.nav.game_btn_pressed,
                           prefs.high_score_archery);
       break;
-    case 4:
-      render_game_chomp(it, ctx, *arena, game_just_entered, roll_delta, pitch_delta,
-                        rs.nav.marble_touch_x, rs.nav.game_btn_pressed,
-                        prefs.high_score_chomp);
-      break;
 #else
-    case 5:
+    case GameId::BLOCKS:
       render_game_blocks(it, ctx, *arena, game_just_entered, prefs.high_score_blocks);
       break;
-    case 6:
+    case GameId::DROP_FOUR:
       render_game_drop_four(it, ctx, *arena, game_just_entered, prefs.high_score_drop_four);
       break;
 #endif
     default:
-      render_game_marbles(it, ctx, *arena, game_just_entered, roll_delta, pitch_delta,
-                          rs.nav.marble_touch_x, rs.nav.marble_touch_y,
-                          rs.nav.game_btn_pressed, prefs.high_score_marbles);
+      render_game_bricks(it, ctx, *arena, game_just_entered, roll_delta,
+                         rs.nav.marble_touch_x, rs.nav.game_btn_pressed,
+                         prefs.high_score_bricks);
       break;
   }
 }
@@ -832,14 +697,12 @@ bool active_game_needs_anim(uint32_t now_ms) noexcept {
   }
   const GameArena *arena = peek_game_arena();
   int eff_game = rs.nav.active_game;
-  if (!game_supported_for_imu(eff_game, LATTER_HAS_IMU != 0)) eff_game = 1;
+  if (!game_supported_for_imu(eff_game, LATTER_HAS_IMU != 0)) eff_game = GameId::BRICKS;
   if (arena == nullptr || arena->initialized_game_id != eff_game) {
     return true;
   }
   switch (eff_game) {
-    case 1:
-      return !arena->marbles.round_over;
-    case 3:
+    case GameId::BRICKS:
       if (arena->bricks.round_over) return false;
 #if LATTER_HAS_IMU
       return true;
@@ -851,21 +714,21 @@ bool active_game_needs_anim(uint32_t now_ms) noexcept {
              touch_gesture().active;
 #endif
 #if LATTER_HAS_IMU
-    case 2:
+    case GameId::MARBLES:
+      return !arena->marbles.round_over;
+    case GameId::ARCHERY:
       return !arena->archery.round_over;
-    case 4:
-      return true;
 #else
-    case 5:
+    case GameId::BLOCKS:
       return !arena->blocks.game_over;
-    case 6: {
+    case GameId::DROP_FOUR: {
       const auto &d4 = arena->drop4;
       const bool win_pulsing = (d4.winner != 0U) && (now_ms - d4.win_since_ms < 1200U);
       return d4.falling || d4.ai_thinking || win_pulsing;
     }
 #endif
     default:
-      return !arena->marbles.round_over;
+      return !arena->bricks.round_over;
   }
 }
 
@@ -889,16 +752,16 @@ uint32_t active_game_idle_sig() noexcept {
   mix(static_cast<uint32_t>(get_game_high_score(rs.nav.active_game)));
   const GameArena *arena = peek_game_arena();
   if (arena == nullptr) return sig;
-  if (rs.nav.active_game == 3) {
+  if (rs.nav.active_game == GameId::BRICKS) {
     mix(static_cast<uint32_t>(static_cast<int>(std::round(arena->bricks.smooth_paddle_x))));
     mix(arena->bricks.ball_launched ? 1U : 0U);
     mix(arena->bricks.round_over ? 1U : 0U);
   }
 #if !LATTER_HAS_IMU
-  if (rs.nav.active_game == 5) {
+  if (rs.nav.active_game == GameId::BLOCKS) {
     mix(arena->blocks.game_over ? 1U : 0U);
     mix(static_cast<uint32_t>(arena->blocks.score));
-  } else if (rs.nav.active_game == 6) {
+  } else if (rs.nav.active_game == GameId::DROP_FOUR) {
     const auto &d4 = arena->drop4;
     mix(static_cast<uint32_t>(d4.hover_col + 2));
     mix(d4.mode_2p ? 1U : 0U);
@@ -921,17 +784,16 @@ bool active_game_is_round_over() noexcept {
     return false;
   }
   int eff_game = rs.nav.active_game;
-  if (!game_supported_for_imu(eff_game, LATTER_HAS_IMU != 0)) eff_game = 1;
+  if (!game_supported_for_imu(eff_game, LATTER_HAS_IMU != 0)) eff_game = GameId::BRICKS;
   if (arena->initialized_game_id != eff_game) return false;
   switch (eff_game) {
-    case 1: return arena->marbles.round_over;
-    case 3: return arena->bricks.round_over;
+    case GameId::BRICKS: return arena->bricks.round_over;
 #if LATTER_HAS_IMU
-    case 2: return arena->archery.round_over;
-    case 4: return false;
+    case GameId::MARBLES: return arena->marbles.round_over;
+    case GameId::ARCHERY: return arena->archery.round_over;
 #else
-    case 5: return arena->blocks.game_over;
-    case 6: return arena->drop4.winner != 0U || arena->drop4.is_draw;
+    case GameId::BLOCKS: return arena->blocks.game_over;
+    case GameId::DROP_FOUR: return arena->drop4.winner != 0U || arena->drop4.is_draw;
 #endif
     default: return false;
   }
@@ -945,9 +807,9 @@ bool bricks_touch_slider_event(int tx, int ty, bool is_release) noexcept {
   return false;
 #else
   auto &rs = runtime_state();
-  if (rs.nav.gui_page != PageId::GAMES || rs.nav.active_game != 3) return false;
+  if (rs.nav.gui_page != PageId::GAMES || rs.nav.active_game != GameId::BRICKS) return false;
   GameArena *arena = peek_game_arena();
-  if (arena == nullptr || arena->initialized_game_id != 3 || arena->bricks.round_over) {
+  if (arena == nullptr || arena->initialized_game_id != GameId::BRICKS || arena->bricks.round_over) {
     return false;
   }
   const int max_y = layout().back_y - dp_px(24);
@@ -973,7 +835,7 @@ bool bricks_touch_slider_event(int tx, int ty, bool is_release) noexcept {
 int blocks_drag_cell_px() noexcept {
 #if !LATTER_HAS_IMU
   const GameArena *arena = peek_game_arena();
-  if (arena != nullptr && arena->initialized_game_id == 5 && arena->blocks.cell_px >= 12) {
+  if (arena != nullptr && arena->initialized_game_id == GameId::BLOCKS && arena->blocks.cell_px >= 12) {
     return static_cast<int>(arena->blocks.cell_px);
   }
 #endif
@@ -983,9 +845,9 @@ int blocks_drag_cell_px() noexcept {
 bool drop4_update_hover(int tx, int ty) noexcept {
 #if !LATTER_HAS_IMU
   const auto &rs = runtime_state();
-  if (rs.nav.gui_page != PageId::GAMES || rs.nav.active_game != 6) return false;
+  if (rs.nav.gui_page != PageId::GAMES || rs.nav.active_game != GameId::DROP_FOUR) return false;
   GameArena *arena = peek_game_arena();
-  if (arena == nullptr || arena->initialized_game_id != 6) return false;
+  if (arena == nullptr || arena->initialized_game_id != GameId::DROP_FOUR) return false;
   auto &d4 = arena->drop4;
   int8_t next_col = -1;
   if (d4.winner == 0U && !d4.is_draw && !d4.falling && !d4.ai_thinking &&
@@ -1009,9 +871,9 @@ bool drop4_update_hover(int tx, int ty) noexcept {
 bool drop4_commit_hover() noexcept {
 #if !LATTER_HAS_IMU
   const auto &rs = runtime_state();
-  if (rs.nav.gui_page != PageId::GAMES || rs.nav.active_game != 6) return false;
+  if (rs.nav.gui_page != PageId::GAMES || rs.nav.active_game != GameId::DROP_FOUR) return false;
   GameArena *arena = peek_game_arena();
-  if (arena == nullptr || arena->initialized_game_id != 6) return false;
+  if (arena == nullptr || arena->initialized_game_id != GameId::DROP_FOUR) return false;
   auto &d4 = arena->drop4;
   if (d4.hover_col >= 0 && d4.hover_col < 7) {
     const int8_t col = d4.hover_col;
@@ -1026,7 +888,7 @@ bool drop4_commit_hover() noexcept {
 void drop4_clear_hover() noexcept {
 #if !LATTER_HAS_IMU
   GameArena *arena = peek_game_arena();
-  if (arena != nullptr && arena->initialized_game_id == 6) {
+  if (arena != nullptr && arena->initialized_game_id == GameId::DROP_FOUR) {
     arena->drop4.hover_col = -1;
   }
 #endif

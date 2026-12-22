@@ -593,16 +593,15 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
     }
 
     case RouteId::GAMES_MARBLES: case RouteId::GAMES_ARCHERY:
-    case RouteId::GAMES_BRICKS: case RouteId::GAMES_CHOMP:
+    case RouteId::GAMES_BRICKS:
     case RouteId::GAMES_BLOCKS: case RouteId::GAMES_DROP_FOUR: {
-      int g_id = 1;
+      int g_id = GameId::BRICKS;
       switch (route_id) {
-        case RouteId::GAMES_MARBLES:   g_id = 1; break;
-        case RouteId::GAMES_ARCHERY:   g_id = 2; break;
-        case RouteId::GAMES_BRICKS:    g_id = 3; break;
-        case RouteId::GAMES_CHOMP:     g_id = 4; break;
-        case RouteId::GAMES_BLOCKS:    g_id = 5; break;
-        case RouteId::GAMES_DROP_FOUR: g_id = 6; break;
+        case RouteId::GAMES_MARBLES:   g_id = GameId::MARBLES; break;
+        case RouteId::GAMES_ARCHERY:   g_id = GameId::ARCHERY; break;
+        case RouteId::GAMES_BRICKS:    g_id = GameId::BRICKS; break;
+        case RouteId::GAMES_BLOCKS:    g_id = GameId::BLOCKS; break;
+        case RouteId::GAMES_DROP_FOUR: g_id = GameId::DROP_FOUR; break;
         default: break;
       }
       if (!is_route_supported_on_board(route_id) ||

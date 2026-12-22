@@ -6,7 +6,7 @@ namespace {
 
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
-  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 3U);
+  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 4U);
   LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 90U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 97U);
   LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 45U);
@@ -95,7 +95,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122101") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122102") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -398,7 +398,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   using namespace latter_core;
   reset_runtime_state();
 
-  static_assert(kPersistedPrefsVersion == 3U, "PersistedDevicePrefs Wave 3 NVS baseline == 3");
+  static_assert(kPersistedPrefsVersion == 4U, "PersistedDevicePrefs Wave 4 NVS baseline == 4");
   static_assert(static_cast<size_t>(DevicePrefsField::TOOLS_ITEMS) == 95U);
   static_assert(static_cast<size_t>(DevicePrefsField::GAMES_ITEMS) == 96U);
   static_assert(static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB) == 89U);
@@ -438,7 +438,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(std::string_view(kDefaultToolsItems) ==
                "stopwatch,level,flashlight,calculator,dice,coin_flip");
   LATTER_CHECK(std::string_view(kDefaultGamesItems) ==
-               "blocks,drop_four,marbles,archery,bricks,chomp");
+               "blocks,drop_four,marbles,archery,bricks");
   LATTER_CHECK(std::string_view(persisted_prefs().tools_items) == kDefaultToolsItems);
   LATTER_CHECK(std::string_view(persisted_prefs().games_items) == kDefaultGamesItems);
   LATTER_CHECK(persisted_prefs().home_date_tap_action == 1U);
@@ -450,7 +450,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(normalize_tools_items_csv("calendar,unknown") == kDefaultToolsItems);
 
   LATTER_CHECK(normalize_games_items_csv(" drop_four , blocks , snake , chomp , drop_four , 2048 , memory ") ==
-               "drop_four,blocks,chomp");
+               "drop_four,blocks");
   LATTER_CHECK(normalize_games_items_csv("") == kDefaultGamesItems);
   LATTER_CHECK(normalize_games_items_csv("2048,memory,chess") == kDefaultGamesItems);
 
@@ -463,15 +463,16 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(r_blocks != nullptr && r_blocks->cap == ShortcutRouteCap::NO_IMU);
   LATTER_CHECK(r_drop4 != nullptr && r_drop4->cap == ShortcutRouteCap::NO_IMU);
   LATTER_CHECK(r_archery != nullptr && r_archery->cap == ShortcutRouteCap::IMU);
-  LATTER_CHECK(r_marbles != nullptr && r_marbles->cap == ShortcutRouteCap::NONE);
+  LATTER_CHECK(r_marbles != nullptr && r_marbles->cap == ShortcutRouteCap::IMU);
   LATTER_CHECK(r_bricks != nullptr && r_bricks->cap == ShortcutRouteCap::NONE);
   LATTER_CHECK(find_shortcut_route("games:snake") == nullptr);
+  LATTER_CHECK(find_shortcut_route("games:chomp") == nullptr);
   LATTER_CHECK(find_shortcut_route("games:2048") == nullptr);
   LATTER_CHECK(find_shortcut_route("games:memory") == nullptr);
   LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_BLOCKS) == (LATTER_HAS_IMU == 0));
   LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_DROP_FOUR) == (LATTER_HAS_IMU == 0));
   LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_ARCHERY) == (LATTER_HAS_IMU != 0));
-  LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_MARBLES));
+  LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_MARBLES) == (LATTER_HAS_IMU != 0));
   LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_BRICKS));
 
   {
@@ -490,30 +491,30 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   std::vector<std::string> dp_tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
   dp_tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "21";
   dp_tok[static_cast<size_t>(DevicePrefsField::TOOLS_ITEMS)] = "dice,flashlight";
-  dp_tok[static_cast<size_t>(DevicePrefsField::GAMES_ITEMS)] = "blocks,bricks,marbles,chomp";
+  dp_tok[static_cast<size_t>(DevicePrefsField::GAMES_ITEMS)] = "blocks,bricks,marbles,archery";
   uint32_t eff = 0U;
   LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(90, 1, dp_tok), eff, 1200U));
   LATTER_CHECK((eff & kPrefEffectNavPolicy) != 0U && (eff & kPrefEffectRedraw) != 0U);
   LATTER_CHECK(std::string_view(persisted_prefs().tools_items) == "dice,flashlight");
-  LATTER_CHECK(std::string_view(persisted_prefs().games_items) == "blocks,bricks,marbles,chomp");
+  LATTER_CHECK(std::string_view(persisted_prefs().games_items) == "blocks,bricks,marbles,archery");
   LATTER_CHECK(device_prefs_state().nvs_save_pending);
 
   ProtoReduceContext rctx{};
   rctx.now_ms = 1200U;
   const auto red_eff = proto_domain_reducer().reduce("device_prefs", rctx);
   LATTER_CHECK(red_eff.apply_device_prefs_effects);
-  LATTER_CHECK(rt.nav.game_carousel_idx == 2);
+  LATTER_CHECK(rt.nav.game_carousel_idx == (LATTER_HAS_IMU ? 2 : 1));
   LATTER_CHECK(rt.nav.tools_menu_page == 0);
 
   // High score fields + exact sizeof(PersistedDevicePrefs) NVS compatibility
   persisted_prefs().high_score_blocks = 12400;
   persisted_prefs().high_score_bricks = 320;
   persisted_prefs().high_score_drop_four = 740;
-  LATTER_CHECK(get_game_high_score(5) == 12400);
-  LATTER_CHECK(get_game_high_score(3) == 320);
-  LATTER_CHECK(get_game_high_score(6) == 740);
+  LATTER_CHECK(get_game_high_score(GameId::BLOCKS) == 12400);
+  LATTER_CHECK(get_game_high_score(GameId::BRICKS) == 320);
+  LATTER_CHECK(get_game_high_score(GameId::DROP_FOUR) == 740);
   persisted_prefs().high_score_drop_four = 890;
-  LATTER_CHECK(get_game_high_score(6) == 890);
+  LATTER_CHECK(get_game_high_score(GameId::DROP_FOUR) == 890);
 
   // Scoped kPrefEffectWeatherSky fires only on weather sky / sim preferences, not unrelated toggles.
   {
@@ -538,7 +539,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(restored.magic == kPersistedPrefsMagic && restored.version == kPersistedPrefsVersion);
   clamp_prefs_to_capabilities(restored);
   LATTER_CHECK(std::string_view(restored.tools_items) == "dice,flashlight");
-  LATTER_CHECK(std::string_view(restored.games_items) == "blocks,bricks,marbles,chomp");
+  LATTER_CHECK(std::string_view(restored.games_items) == "blocks,bricks,marbles,archery");
   LATTER_CHECK(restored.high_score_blocks == 12400);
   LATTER_CHECK(restored.high_score_bricks == 320);
   LATTER_CHECK(restored.high_score_drop_four == 890);
@@ -630,12 +631,14 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
 
     int g_ids[kMaxGamesLauncherItems]{};
     const int gc_no_imu = collect_enabled_games_for(kDefaultGamesItems, false, g_ids);
-    LATTER_CHECK(gc_no_imu == 4 && g_ids[0] == 5 && g_ids[1] == 6 && g_ids[2] == 1 && g_ids[3] == 3);
+    LATTER_CHECK(gc_no_imu == 3 && g_ids[0] == GameId::BLOCKS &&
+                 g_ids[1] == GameId::DROP_FOUR && g_ids[2] == GameId::BRICKS);
     const int gc_imu = collect_enabled_games_for(kDefaultGamesItems, true, g_ids);
-    LATTER_CHECK(gc_imu == 4 && g_ids[0] == 1 && g_ids[1] == 2 && g_ids[2] == 3 && g_ids[3] == 4);
+    LATTER_CHECK(gc_imu == 3 && g_ids[0] == GameId::MARBLES &&
+                 g_ids[1] == GameId::ARCHERY && g_ids[2] == GameId::BRICKS);
     const int gc_custom = collect_enabled_games_for("drop_four,bricks,chomp,marbles", true, g_ids);
-    LATTER_CHECK(gc_custom == 3 && g_ids[0] == 3 && g_ids[1] == 4 && g_ids[2] == 1);
-    LATTER_CHECK(collect_enabled_games_for("unknown,2048,memory", false, g_ids) == 0);
+    LATTER_CHECK(gc_custom == 2 && g_ids[0] == GameId::BRICKS && g_ids[1] == GameId::MARBLES);
+    LATTER_CHECK(collect_enabled_games_for("unknown,2048,memory,chomp", false, g_ids) == 0);
   }
 
   reset_runtime_state();

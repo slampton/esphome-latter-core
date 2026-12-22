@@ -78,10 +78,10 @@ std::string normalize_tools_items_csv(std::string_view sv) {
 }
 
 std::string normalize_games_items_csv(std::string_view sv) {
-  std::string_view seen[6]{};
+  std::string_view seen[5]{};
   int count = 0;
   size_t start = 0;
-  while (start <= sv.size() && count < 6) {
+  while (start <= sv.size() && count < 5) {
     const size_t pos = sv.find(',', start);
     const std::string_view tok = trim_ascii_ws(
         (pos == std::string_view::npos) ? sv.substr(start) : sv.substr(start, pos - start));

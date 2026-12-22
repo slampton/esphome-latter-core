@@ -206,7 +206,6 @@ const char *route_icon_slug(RouteId route) noexcept {
     case RouteId::GAMES_MARBLES:       return "mdi:billiards";
     case RouteId::GAMES_ARCHERY:       return "mdi:bullseye-arrow";
     case RouteId::GAMES_BRICKS:        return "mdi:wall";
-    case RouteId::GAMES_CHOMP:         return "mdi:pac-man";
     case RouteId::GAMES_BLOCKS:        return "mdi:toy-brick";
     case RouteId::GAMES_DROP_FOUR:     return "mdi:dots-grid";
     case RouteId::SETTINGS_DISPLAY:    return "mdi:brightness-6";
@@ -292,7 +291,6 @@ void draw_route_icon(Rgb565Surface &it, RouteId route, int cx, int cy, int r,
     case RouteId::GAMES_MARBLES:       fb = "mdi:circle-multiple"; break;
     case RouteId::GAMES_ARCHERY:       fb = "mdi:target"; break;
     case RouteId::GAMES_BRICKS:        fb = "mdi:view-grid"; break;
-    case RouteId::GAMES_CHOMP:         fb = "mdi:ghost"; break;
     case RouteId::GAMES_BLOCKS:        fb = "mdi:view-grid"; break;
     case RouteId::GAMES_DROP_FOUR:     fb = "mdi:circle-multiple"; break;
     default:                           fb = "mdi:cog"; break;
@@ -848,6 +846,69 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
   const std::string fit = fit_text_to_width_font(title, title_max_w, font);
   shadow_print(it, cx, cy, font, col_white, UiTextAlign::CENTER, fit.c_str());
   return cy + std::max(font_hh, btn_r + hit_pad);
+}
+
+void carousel_stepper_pill(Rgb565Surface &it, int cx, int y_mid,
+                           int total_pages, int active_page,
+                           UiColor theme_primary, UiColor col_white,
+                           UiColor col_inactive,
+                           uint16_t prev_wid, uint16_t next_wid) {
+  if (total_pages <= 1) return;
+  const auto &ly = layout();
+  const int pill_h = std::max(22, dp_px(28));
+  const int pill_r = pill_h / 2;
+  const int dot_r = std::max(3, dp_px(4));
+  const int dot_d = 2 * dot_r + 1;
+  const int act_w = std::max(16, dp_px(22));
+  const int act_h = dot_d;
+  const int pip_gap = std::max(8, dp_px(12));
+  const int chev_r = std::max(4, dp_px(5));
+  const int side_gap = std::max(10, dp_px(14));
+  const int outer_pad = std::max(10, dp_px(13));
+
+  const int vis_count = std::clamp(total_pages, 2, 6);
+  const int clamped_act = std::clamp(active_page, 0, vis_count - 1);
+  const int pips_span = act_w + (vis_count - 1) * dot_d + (vis_count - 1) * pip_gap;
+  const int max_w = std::max(dp_px(96), ly.band_safe_span(y_mid, pill_h + 2, dp_px(16)));
+  const int pill_w = std::min(max_w, pips_span + 2 * (side_gap + 2 * chev_r + outer_pad));
+  const int pill_x0 = cx - pill_w / 2;
+  const int pill_y0 = y_mid - pill_h / 2;
+
+  render_card_box(it, pill_x0, pill_y0, pill_w, pill_h,
+                  chrome_card_bg_off(), chrome_card_brd_off(), pill_r);
+
+  const int lx = pill_x0 + outer_pad + chev_r;
+  const int rx = pill_x0 + pill_w - outer_pad - chev_r;
+  const UiColor chev_col = mix_color_q8(kChromeMuted, col_white, 140);
+  draw_icon_chevron(it, lx, y_mid, chev_r, false, chev_col, true);
+  draw_icon_chevron(it, rx, y_mid, chev_r, true, chev_col, true);
+
+  int cur_x = cx - pips_span / 2;
+  const float act_cap = static_cast<float>(dot_r) + 0.5f;
+  const UiColor act_hi = mix_color_q8(theme_primary, col_white, 165);
+  const UiColor act_lo = mix_color_q8(theme_primary, col_white, 90);
+  for (int i = 0; i < vis_count; ++i) {
+    if (i == clamped_act) {
+      fill_round_rect_aa(it, cur_x + 1, y_mid - dot_r + 1, act_w, act_h, act_cap, kChromeShadow);
+      fill_round_rect_aa(it, cur_x, y_mid - dot_r, act_w, act_h, act_cap, theme_primary);
+      stroke_round_rect_aa(it, cur_x, y_mid - dot_r, act_w, act_h, act_cap, act_hi, act_lo, 1);
+      cur_x += act_w + pip_gap;
+    } else {
+      const int dcx = cur_x + dot_r;
+      fast_filled_circle_aa(it, dcx + 1, y_mid + 1, dot_r, kChromeShadow);
+      fast_filled_circle_aa(it, dcx, y_mid, dot_r, col_inactive);
+      fast_circle_aa(it, dcx, y_mid, static_cast<float>(dot_r), kChromeCardBorder, 1.0f);
+      cur_x += dot_d + pip_gap;
+    }
+  }
+
+  const int half_w = pill_w / 2;
+  if (prev_wid != WidgetId::NONE) {
+    frame_hits().add_rect(pill_x0, pill_y0, half_w, pill_h, prev_wid, kHitTap, -1);
+  }
+  if (next_wid != WidgetId::NONE) {
+    frame_hits().add_rect(pill_x0 + half_w, pill_y0, pill_w - half_w, pill_h, next_wid, kHitTap, 1);
+  }
 }
 
 // ==============================================================================

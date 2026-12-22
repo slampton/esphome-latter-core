@@ -130,7 +130,7 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
         }
         return true;
       }
-      if (rs.nav.active_game == 5) {
+      if (rs.nav.active_game == GameId::BLOCKS) {
         if (wid == WidgetId::GAME_CTRL_LEFT) {
           game_input().push(GameInputCmd::LEFT);
           game_input().set_held(GameInputCmd::LEFT, now_ms);
@@ -167,7 +167,7 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
         }
         return true;
       }
-      if (rs.nav.active_game == 6) {
+      if (rs.nav.active_game == GameId::DROP_FOUR) {
         if (wid == WidgetId::GAME_MODE_AI) {
           drop4_clear_hover();
           game_input().push(GameInputCmd::MODE_AI);
@@ -189,7 +189,7 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
         }
         return true;
       }
-      if (rs.nav.active_game == 3) {
+      if (rs.nav.active_game == GameId::BRICKS) {
 #if LATTER_HAS_IMU
         if (!active_game_is_round_over()) {
           rs.nav.marble_touch_x = static_cast<float>(tx);
@@ -205,16 +205,12 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
 #endif
         return true;
       }
-      if (rs.nav.active_game == 1) {
-        if (!active_game_is_round_over() && ty < layout().back_y - dp_px(28)) {
-          rs.nav.marble_touch_x = static_cast<float>(tx);
-          rs.nav.marble_touch_y = static_cast<float>(ty);
-          gest.tap_cancelled = true;
-          rt.schedule_disp();
-        }
+      if (rs.nav.active_game == GameId::MARBLES) {
+        // Pure IMU tilt control: playfield screen touches are ignored so gripping never bumps marbles.
+        gest.tap_cancelled = true;
         return true;
       }
-      if (rs.nav.active_game == 2 || rs.nav.active_game == 4) {
+      if (rs.nav.active_game == GameId::ARCHERY) {
         if (!active_game_is_round_over()) {
           rs.nav.marble_touch_x = static_cast<float>(tx);
           rs.nav.marble_touch_y = static_cast<float>(ty);
@@ -275,7 +271,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
       }
       return true;
     }
-    if (rs.nav.active_game == 5) {
+    if (rs.nav.active_game == GameId::BLOCKS) {
       if (wid == WidgetId::GAME_BOARD_TAP && !blocks_drag_stepped_) {
         game_input().push(GameInputCmd::ROTATE);
         rt_.schedule_disp();
@@ -293,7 +289,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
           const int slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
           rs.nav.game_carousel_idx = slot;
           const int resolved_game =
-              (hit != nullptr && hit->param >= 1 && hit->param <= 6 &&
+              (hit != nullptr && hit->param >= 1 && hit->param <= GameId::COUNT &&
                game_supported_for_imu(static_cast<int>(hit->param), LATTER_HAS_IMU != 0))
                   ? static_cast<int>(hit->param)
                   : enabled_ids[slot];

@@ -53,7 +53,7 @@ All five boards share one **universal GUI and C++20 OS**. Each board file declar
 | **Time & Clock** | 4-tab **Time** app (local clock + up to 4 custom-city World Clocks, up to 6 local + Assist Timers, 0–6 recurring 2-way NVS Alarms, Stopwatch) plus 8 zero-chrome **Clock** faces (Minimal Digital, Split-Flap, Hybrid Ring, Chronograph, Poster Stack, Nixie Tube, Word Clock, Live Weather) |
 | **Calendar & Tools** | Dedicated 4-tab **Calendar** (`Overview`, `Day`, `Week`, `Month` + `+ Add Event` composer & `zone.*` location picker), plus **Tools** (Calculator, Dice, Coin Flip, Flashlight, Bubble Level on IMU boards, Analog Chronograph on round displays) |
 | **Voice** | On-device [microWakeWord](https://github.com/kahrendt/microWakeWord) (*Okay Nabu*, *Hey Jarvis*, *Hey Mycroft*, with Voice PE-calibrated Next-generation voice presets & custom per-model cutoffs) into Home Assistant Assist with **9 reactive visual overlays** (up to 25 FPS with hardware 2D PPA on ESP32-P4) |
-| **Games** | Optional hardware-matched mini-games: universal Marbles and Bricks (all displays: IMU tilt or touch slider), Archery and Chomp (IMU displays), plus touch-native Blocks and Drop Four with 1P AI & 2P (non-IMU displays) |
+| **Games** | Optional hardware-matched mini-games: 3 IMU motion games (pure-tilt Marbles, Archery, Bricks) on IMU displays, and 3 touch-native games (Blocks, Drop Four with 1P AI & 2P, and touch-slider Bricks) on non-IMU displays |
 
 → [Using your device](docs/using-your-device.md)
 

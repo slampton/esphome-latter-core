@@ -15,6 +15,7 @@ inline constexpr int game_px(int v466) noexcept {
   return canvas_px(v466);
 }
 
+#if LATTER_HAS_IMU
 struct GameBallPod {
   float x, y, vx, vy, r;
   int col_idx;
@@ -23,20 +24,13 @@ struct GameBallPod {
   float sink_x, sink_y;
 };
 
-struct GameParticlePod {
-  float x, y, vx, vy;
-  uint8_t r, g, b;
-};
-
 struct MarblesState {
   GameBallPod balls[5];
   uint32_t last_phys_ms;
   uint32_t last_sink_ms;
   uint32_t wave_clear_ms;
   uint32_t popup_ms;
-  uint32_t last_bump_ms;
   uint32_t over_since_ms;
-  uint32_t last_flick_ms[5];
   int popup_pts;
   int popup_combo;
   int combo_streak;
@@ -45,11 +39,13 @@ struct MarblesState {
   int game_score;
   bool round_over;
   bool is_new_high;
-  bool has_interacted;
-  float ring_wave_r;
-  float ring_wave_x;
-  float ring_wave_y;
   uint32_t peg_hit_ms[4];
+};
+#endif
+
+struct GameParticlePod {
+  float x, y, vx, vy;
+  uint8_t r, g, b;
 };
 
 struct GameBrickPod {
@@ -185,12 +181,6 @@ struct GamePinnedPod {
   bool active;
 };
 
-struct GameSnackPod {
-  float x, y, vx, vy;
-  int kind;
-  bool eaten;
-};
-
 struct ArcheryState {
   GamePinnedPod pinned[10];
   int pinned_count;
@@ -216,15 +206,6 @@ struct ArcheryState {
   uint32_t round_banner_ms;
   bool round_over;
   bool is_new_high;
-};
-
-struct ChompState {
-  GameSnackPod snacks[7];
-  GameParticlePod confetti[16];
-  float mon_x, mon_y, mon_vx, mon_vy;
-  uint32_t last_phys_ms, entry_ms, chomp_timer, level_clear_until_ms;
-  bool post_play_tared;
-  int level_num, snacks_left, snack_score, next_kind, chomp_word_idx;
 };
 #else
 struct BlocksState {
@@ -288,11 +269,10 @@ struct DropFourState {
 
 struct GameArena {
   int initialized_game_id;
-  MarblesState marbles;
   BricksState bricks;
 #if LATTER_HAS_IMU
+  MarblesState marbles;
   ArcheryState archery;
-  ChompState chomp;
 #else
   BlocksState blocks;
   DropFourState drop4;
@@ -320,25 +300,19 @@ inline void render_game_hud_footer(Rgb565Surface &it, int cx, const char *text,
   ui::shadow_print(it, cx, hud_y, font, col, UiTextAlign::CENTER, fit.c_str());
 }
 
-void render_glass_marble(Rgb565Surface &it, int bx, int by, int br,
-                         UiColor base_col, UiColor hi_col,
-                         int sh_x = 2, int sh_y = 3);
 void render_brick_tile(Rgb565Surface &it, int cx_b, int cy_b, int w, int h,
                        UiColor body_col, UiColor hi_col, int hp, int max_hp, UiColor col_white);
 void render_brick_paddle(Rgb565Surface &it, int px, int py, int pw, int ph,
                          UiColor pad_col, UiColor col_white);
 #if LATTER_HAS_IMU
+void render_glass_marble(Rgb565Surface &it, int bx, int by, int br,
+                         UiColor base_col, UiColor hi_col,
+                         int sh_x = 2, int sh_y = 3);
 void render_archery_target(Rgb565Surface &it, int tx, int ty, int r_outer,
                            UiColor col_white, UiColor col_black,
                            UiColor col_cyan, UiColor col_red,
                            UiColor col_gold, UiColor col_slate,
                            UiColor col_dark_gray);
-void render_chomp_snack(Rgb565Surface &it, int tx, int ty, int kind,
-                        UiColor col_white, UiColor col_red, UiColor col_gold,
-                        UiColor col_cyan, UiColor col_green, UiColor col_magenta, UiColor col_bg);
-void render_chomp_character(Rgb565Surface &it, int mx, int my, int mr,
-                            float look_dx, float look_dy, bool mouth_open, bool is_chomping,
-                            uint32_t now_ms, UiColor col_white, UiColor col_black, UiColor col_dark_gray);
 #else
 inline void render_bevel_block_cell(Rgb565Surface &it, int x0, int y0, int sz,
                                     UiColor base_c, UiColor hi_c, UiColor lo_c) {
@@ -354,23 +328,18 @@ inline void render_bevel_block_cell(Rgb565Surface &it, int x0, int y0, int sz,
 }
 #endif
 
-void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
-                         bool game_just_entered, float roll_delta, float pitch_delta,
-                         float &marble_touch_x, float &marble_touch_y,
-                         bool &game_btn_pressed, int32_t &high_score_marbles);
 void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                         bool game_just_entered, float roll_delta,
                         float &marble_touch_x, bool &game_btn_pressed,
                         int32_t &high_score_bricks);
 #if LATTER_HAS_IMU
+void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
+                         bool game_just_entered, float roll_delta, float pitch_delta,
+                         bool &game_btn_pressed, int32_t &high_score_marbles);
 void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                          bool game_just_entered, float roll_delta, float pitch_delta,
                          float &marble_touch_x, bool &game_btn_pressed,
                          int32_t &high_score_archery);
-void render_game_chomp(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
-                       bool game_just_entered, float roll_delta, float pitch_delta,
-                       float &marble_touch_x, bool &game_btn_pressed,
-                       int32_t &high_score_chomp);
 #else
 void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                         bool game_just_entered, int32_t &high_score_blocks);

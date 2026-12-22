@@ -10,7 +10,7 @@
     "area_categories": "pinned,scene,light,cover,fan,switch,climate,media",
     "home_categories": "alarm,intercom,thermostat,entry,vacuum",
     "tools_items": "stopwatch,level,flashlight,calculator,dice,coin_flip",
-    "games_items": "blocks,drop_four,marbles,archery,bricks,chomp"
+    "games_items": "blocks,drop_four,marbles,archery,bricks"
   },
   "header": [
     {
@@ -1363,7 +1363,7 @@
           "name": "games_items",
           "cpp_enum": "GAMES_ITEMS",
           "type": "csv",
-          "description": "Comma-separated enabled and ordered Games launcher items (blocks,drop_four,marbles,archery,bricks,chomp)"
+          "description": "Comma-separated enabled and ordered Games launcher items (blocks,drop_four,marbles,archery,bricks)"
         }
       ]
     },
@@ -1730,7 +1730,8 @@
       },
       {
         "token": "games:marbles",
-        "label": "Marbles"
+        "label": "Marbles",
+        "capability": "imu"
       },
       {
         "token": "games:archery",
@@ -1740,11 +1741,6 @@
       {
         "token": "games:bricks",
         "label": "Bricks"
-      },
-      {
-        "token": "games:chomp",
-        "label": "Chomp",
-        "capability": "imu"
       },
       {
         "token": "games:blocks",
@@ -1881,7 +1877,8 @@
         "capability": "no_imu"
       },
       {
-        "token": "marbles"
+        "token": "marbles",
+        "capability": "imu"
       },
       {
         "token": "archery",
@@ -1889,10 +1886,6 @@
       },
       {
         "token": "bricks"
-      },
-      {
-        "token": "chomp",
-        "capability": "imu"
       }
     ],
     "shortcut_badge_styles": [

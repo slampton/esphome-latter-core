@@ -11,12 +11,12 @@
 namespace latter_ui {
 using namespace latter_core;
 
+#if LATTER_HAS_IMU
 // ==============================================================================
-// 3. Game 1: Marbles (Universal — All Hardware Traits)
+// 3. Game 1: Marbles (IMU-Only — Pure 3D Motion Tilt)
 // ==============================================================================
 void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                          bool game_just_entered, float roll_delta, float pitch_delta,
-                         float &marble_touch_x, float &marble_touch_y,
                          bool &game_btn_pressed, int32_t &high_score_marbles) {
   const int cx = ctx.cx;
   const int cy = ctx.cy;
@@ -67,17 +67,11 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     st.last_sink_ms = 0U;
     st.wave_clear_ms = 0U;
     st.popup_ms = 0U;
-    st.last_bump_ms = 0U;
     st.over_since_ms = 0U;
-    for (int i = 0; i < 5; ++i) st.last_flick_ms[i] = 0U;
     st.combo_streak = 0;
     st.game_score = 0;
     st.round_over = false;
     st.is_new_high = false;
-    st.has_interacted = false;
-    st.ring_wave_r = -1.0f;
-    st.ring_wave_x = static_cast<float>(hole_cx);
-    st.ring_wave_y = static_cast<float>(hole_cy);
     for (int p = 0; p < 4; p++) st.peg_hit_ms[p] = 0U;
     spawn_wave_balls(1);
   };
@@ -120,8 +114,8 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   static constexpr float PEG_BASE_ANG[4] = {-1.5707963f, 1.5707963f, 3.1415926f, 0.0f};
   float peg_x[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   float peg_y[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-  const float orbit_offset = (st.wave_num >= 6)
-      ? (static_cast<float>(now_ms % 60000U) * 0.001f * 0.30f * static_cast<float>(std::min(4, st.wave_num - 5)))
+  const float orbit_offset = (st.wave_num >= 5)
+      ? (static_cast<float>(now_ms % 60000U) * 0.001f * 0.30f * static_cast<float>(std::min(4, st.wave_num - 4)))
       : 0.0f;
   for (int p = 0; p < num_pegs; p++) {
     float s_p = 0.0f, c_p = 1.0f;
@@ -139,67 +133,16 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     }
   }
 
-  if (marble_touch_x >= 0.0f || game_btn_pressed) {
-    const bool from_hw_btn = game_btn_pressed;
-    const float tx = (marble_touch_x >= 0.0f) ? marble_touch_x : static_cast<float>(hole_cx);
-    const float ty = (marble_touch_y >= 0.0f) ? marble_touch_y : static_cast<float>(hole_cy);
-    marble_touch_x = -1.0f;
+  if (game_btn_pressed) {
     game_btn_pressed = false;
-
     if (st.round_over) {
-      if (from_hw_btn && (now_ms - st.over_since_ms >= 400U)) {
+      if (now_ms - st.over_since_ms >= 400U) {
         reset_full_game();
         game_imu_retare_flag() = true;
       }
     } else {
-      constexpr uint32_t kBumpCooldownMs = (LATTER_HAS_IMU != 0) ? 1500U : 260U;
-      if (st.last_bump_ms == 0U || (now_ms - st.last_bump_ms >= kBumpCooldownMs)) {
-        // Deterministic radial ripple wave: pushes marbles strictly away from (tx, ty)
-        // (and toward the center pocket if tapped dead-center on a marble).
-        st.last_bump_ms = now_ms;
-        st.has_interacted = true;
-        st.ring_wave_x = tx;
-        st.ring_wave_y = ty;
-        st.ring_wave_r = 10.0f * phys_scale;
-        const float ref_r = 16.0f * phys_scale;
-        const float max_b_dist = (LATTER_HAS_IMU != 0)
-            ? (195.0f * phys_scale)
-            : std::hypot(static_cast<float>(table_w), static_cast<float>(table_h));
-        for (int i = 0; i < 5; i++) {
-          if (balls[i].sunk) continue;
-          const float tdx = balls[i].x - tx;
-          const float tdy = balls[i].y - ty;
-          const float tdist = std::sqrt(tdx * tdx + tdy * tdy);
-          if (tdist >= max_b_dist) continue;
-          const float mass_scale = ref_r / std::max(1.0f, balls[i].r);
-          float ux = 0.0f, uy = 0.0f;
-          if (tdist >= 5.0f) {
-            ux = tdx / tdist;
-            uy = tdy / tdist;
-          } else {
-            const float hdx = static_cast<float>(hole_cx) - balls[i].x;
-            const float hdy = static_cast<float>(hole_cy) - balls[i].y;
-            const float hdist = std::sqrt(hdx * hdx + hdy * hdy);
-            if (hdist > 0.5f) {
-              ux = hdx / hdist;
-              uy = hdy / hdist;
-            } else {
-              ux = 1.0f;
-              uy = 0.0f;
-            }
-          }
-#if LATTER_HAS_IMU
-          const float falloff = 1.0f - (tdist / max_b_dist);
-          const float impulse = std::min(255.0f * phys_scale, phys_scale * (100.0f + 145.0f * falloff) * mass_scale);
-#else
-          const float norm_d = std::min(1.0f, tdist / std::max(1.0f, 340.0f * phys_scale));
-          const float falloff = (1.0f - norm_d) * (1.0f - 0.45f * norm_d);
-          const float impulse = phys_scale * (75.0f + 295.0f * falloff) * mass_scale;
-#endif
-          balls[i].vx += ux * impulse;
-          balls[i].vy += uy * impulse;
-        }
-      }
+      // Pure-motion level re-tare via physical Action Button
+      game_imu_retare_flag() = true;
     }
   }
 
@@ -227,47 +170,32 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
       const float dist_hole = std::sqrt(dx * dx + dy * dy);
 
       if (dist_hole < hole_cap_r) {
-        const float ball_spd = std::sqrt(balls[i].vx * balls[i].vx + balls[i].vy * balls[i].vy);
-        const float max_sink_spd = phys_scale * ((LATTER_HAS_IMU != 0) ? 245.0f : 300.0f);
-        if (ball_spd > max_sink_spd && dist_hole > 0.5f) {
-          // Rim-out / lip-out: balls moving too fast deflect off the hole lip instead of vacuuming in
-          const float rnx = dx / dist_hole;
-          const float rny = dy / dist_hole;
-          balls[i].x = static_cast<float>(hole_cx) + rnx * (hole_cap_r + 1.0f);
-          balls[i].y = static_cast<float>(hole_cy) + rny * (hole_cap_r + 1.0f);
-          const float lip_spd = ball_spd * 0.55f;
-          const float tang = (((i + st.wave_num) & 1) != 0) ? 0.22f : -0.22f;
-          balls[i].vx = (rnx - rny * tang) * lip_spd;
-          balls[i].vy = (rny + rnx * tang) * lip_spd;
-          if (pending_game_sfx() == 0) pending_game_sfx() = 7;
-        } else {
-          balls[i].sunk = true;
-          balls[i].sink_start_ms = now_ms;
-          balls[i].sink_x = balls[i].x;
-          balls[i].sink_y = balls[i].y;
-          balls[i].vx = 0.0f;
-          balls[i].vy = 0.0f;
-          sunk_count++;
+        balls[i].sunk = true;
+        balls[i].sink_start_ms = now_ms;
+        balls[i].sink_x = balls[i].x;
+        balls[i].sink_y = balls[i].y;
+        balls[i].vx = 0.0f;
+        balls[i].vy = 0.0f;
+        sunk_count++;
 
-          if (st.last_sink_ms > 0U && (now_ms - st.last_sink_ms < 3500U)) {
-            st.combo_streak = std::min(4, st.combo_streak + 1);
-          } else {
-            st.combo_streak = 1;
-          }
-          st.last_sink_ms = now_ms;
-          const int pts = 200 + (st.combo_streak - 1) * 150;
-          st.game_score += pts;
-          if (st.game_score > high_score_marbles) {
-            high_score_marbles = st.game_score;
-            st.is_new_high = true;
-            schedule_persisted_prefs_save(now_ms);
-          }
-          st.popup_pts = pts;
-          st.popup_combo = st.combo_streak;
-          st.popup_ms = now_ms;
-          pending_game_sfx() = 6;
-          continue;
+        if (st.last_sink_ms > 0U && (now_ms - st.last_sink_ms < 3500U)) {
+          st.combo_streak = std::min(4, st.combo_streak + 1);
+        } else {
+          st.combo_streak = 1;
         }
+        st.last_sink_ms = now_ms;
+        const int pts = 200 + (st.combo_streak - 1) * 150;
+        st.game_score += pts;
+        if (st.game_score > high_score_marbles) {
+          high_score_marbles = st.game_score;
+          st.is_new_high = true;
+          schedule_persisted_prefs_save(now_ms);
+        }
+        st.popup_pts = pts;
+        st.popup_combo = st.combo_streak;
+        st.popup_ms = now_ms;
+        pending_game_sfx() = 6;
+        continue;
       }
 
       if (dist_hole < hole_bevel_r && dist_hole >= hole_cap_r) {
@@ -483,13 +411,6 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   fast_circle_aa(it, hole_cx, hole_cy, 30.0f * phys_scale, ctx.col_slate, 1.4f);
   fast_circle_aa(it, hole_cx, hole_cy, 28.0f * phys_scale, ctx.col_white, 1.8f);
   fast_filled_circle_aa(it, hole_cx, hole_cy, std::max(8, static_cast<int>(std::round(25.0f * phys_scale))), ctx.col_bg);
-#if LATTER_HAS_IMU
-  if (st.last_bump_ms > 0U && (now_ms - st.last_bump_ms < 1500U)) {
-    const float frac = static_cast<float>(now_ms - st.last_bump_ms) / 1500.0f;
-    const UiColor cd_col = mix_color_q8(ctx.col_slate, ctx.col_cyan, static_cast<int>(frac * 255.0f));
-    fast_circle_aa(it, hole_cx, hole_cy, 38.0f * phys_scale, cd_col, 1.4f);
-  }
-#endif
 
   const float swirl = static_cast<float>((now_ms / 25U) % 360U) * (PI_F / 180.0f);
   for (int s = 0; s < 4; s++) {
@@ -520,26 +441,6 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
     fast_filled_circle(it, px - std::max(1, peg_r_px / 4), py - std::max(1, peg_r_px / 4),
                        peg_hi_r, peg_flashing ? ctx.col_white : ctx.col_cyan);
   }
-
-  if (st.ring_wave_r >= 0.0f) {
-    const int r_int = static_cast<int>(st.ring_wave_r);
-    fast_circle(it, static_cast<int>(st.ring_wave_x), static_cast<int>(st.ring_wave_y), r_int, ctx.col_gold);
-    fast_circle(it, static_cast<int>(st.ring_wave_x), static_cast<int>(st.ring_wave_y),
-                r_int + std::max(1, static_cast<int>(std::round(2.0f * phys_scale))), ctx.col_cyan);
-    st.ring_wave_r += 28.0f * phys_scale;
-    const float max_ring_r = is_round_table
-        ? game_f(190.0f)
-        : (static_cast<float>(std::max(table_w, table_h)) * 0.68f);
-    if (st.ring_wave_r > max_ring_r) st.ring_wave_r = -1.0f;
-  }
-
-#if !LATTER_HAS_IMU
-  if (!st.round_over && !st.has_interacted && st.wave_num == 1 && st.time_left_f > 41.0f) {
-    const int hint_y = is_round_table ? (wall_y - dp_px(18)) : (table_bot - dp_px(18));
-    ui::shadow_print(it, cx, hint_y, ctx.font_small, ctx.col_slate,
-                     UiTextAlign::CENTER, "TAP BEHIND OR FLICK MARBLES");
-  }
-#endif
 
   const UiColor base_cols[5] = {ctx.col_gold, ctx.col_cyan, ctx.col_green, ctx.col_red, ctx.col_magenta};
   const UiColor hi_cols[5] = {
@@ -612,69 +513,8 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   }
 }
 
-bool marbles_touch_flick_event(int prev_x, int prev_y, int tx, int ty, uint32_t now_ms) noexcept {
-#if LATTER_HAS_IMU
-  (void)prev_x;
-  (void)prev_y;
-  (void)tx;
-  (void)ty;
-  (void)now_ms;
-  return false;
-#else
-  const auto &rs = runtime_state();
-  if (rs.nav.gui_page != PageId::GAMES || rs.nav.active_game != 1) return false;
-  GameArena *arena = peek_game_arena();
-  if (arena == nullptr || arena->initialized_game_id != 1 || arena->marbles.round_over) {
-    return false;
-  }
-  const auto &ly = layout();
-  if (ty >= ly.back_y - dp_px(28)) return false;
-
-  const float dx = static_cast<float>(tx - prev_x);
-  const float dy = static_cast<float>(ty - prev_y);
-  const float step_len = std::sqrt(dx * dx + dy * dy);
-  if (step_len < 3.0f) return false;
-
-  const float ux = dx / step_len;
-  const float uy = dy / step_len;
-  const int table_side = std::max(6, dp_px(10));
-  const int table_w = std::max(160, SCREEN_W - 2 * table_side);
-  const int table_h = std::max(160, (ly.back_y - dp_px(52)) - std::max(8, dp_px(12)));
-  const float phys_scale = ly.is_round
-      ? std::max(0.25f, game_f(1.0f))
-      : std::max(0.68f, static_cast<float>(std::min(table_w, table_h)) / 416.0f);
-  const float ref_r = 16.0f * phys_scale;
-  const float pad_reach = static_cast<float>(std::max(18, dp_px(24)));
-  const float mx = 0.5f * static_cast<float>(prev_x + tx);
-  const float my = 0.5f * static_cast<float>(prev_y + ty);
-
-  auto &st = arena->marbles;
-  bool hit_any = false;
-  for (int i = 0; i < 5; ++i) {
-    auto &b = st.balls[i];
-    if (b.sunk) continue;
-    if (st.last_flick_ms[i] != 0U && (now_ms - st.last_flick_ms[i] < 140U)) continue;
-    const float reach = b.r + pad_reach;
-    const float d1_2 = (b.x - static_cast<float>(tx)) * (b.x - static_cast<float>(tx)) +
-                       (b.y - static_cast<float>(ty)) * (b.y - static_cast<float>(ty));
-    const float d2_2 = (b.x - mx) * (b.x - mx) + (b.y - my) * (b.y - my);
-    if (d1_2 <= reach * reach || d2_2 <= reach * reach) {
-      const float mass_scale = ref_r / std::max(1.0f, b.r);
-      const float imp = phys_scale * std::clamp(85.0f + step_len * 11.0f, 155.0f, 350.0f) * mass_scale;
-      b.vx = b.vx * 0.35f + ux * imp;
-      b.vy = b.vy * 0.35f + uy * imp;
-      st.last_flick_ms[i] = now_ms;
-      st.has_interacted = true;
-      hit_any = true;
-    }
-  }
-  return hit_any;
-#endif
-}
-
-#if LATTER_HAS_IMU
 // ==============================================================================
-// 4. IMU-Exclusive Games (Archery, Bricks, Chomp)
+// 4. Game 2: Archery (IMU-Only)
 // ==============================================================================
 void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                          bool game_just_entered, float roll_delta, float pitch_delta,
@@ -1670,295 +1510,5 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
                         ctx.theme_primary, ctx.col_white, ctx.col_gold, ctx.col_slate, WidgetId::GAME_OVER_CTA);
   }
 }
-
-#if LATTER_HAS_IMU
-
-void render_game_chomp(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
-                       bool game_just_entered, float roll_delta, float pitch_delta,
-                       float &marble_touch_x, bool &game_btn_pressed, int32_t &high_score_chomp) {
-  static constexpr int NUM_SNACKS = 7;
-  const int cx = ctx.cx;
-  const int cy = ctx.cy;
-  const uint32_t now_ms = ctx.now_ms;
-  auto &st = arena.chomp;
-  auto *snacks = st.snacks;
-  auto *confetti = st.confetti;
-  const int bot_wall_y = layout().back_y - dp_px(60);
-
-  auto spawn_level_platter = [&](int lv, uint32_t seed_base) {
-    st.snacks_left = NUM_SNACKS;
-    const float base_ang = static_cast<float>(lv) * 0.45f;
-    for (int i = 0; i < NUM_SNACKS; i++) {
-      const int s = static_cast<int>(seed_base + static_cast<uint32_t>(i) * 73U + static_cast<uint32_t>(lv) * 37U);
-      const float ang = base_ang + static_cast<float>(i) * (2.0f * PI_F / static_cast<float>(NUM_SNACKS)) +
-                        (hash2d_01(s, 11) - 0.5f) * 0.35f;
-      const float rad = game_f(76.0f + (static_cast<float>((i * 3) % 4) * 26.0f) + hash2d_01(s, 29) * 18.0f);
-      float tx = static_cast<float>(cx) + fast_cos(ang) * rad;
-      float ty = std::min(static_cast<float>(bot_wall_y - game_px(18)),
-                          static_cast<float>(cy) + fast_sin(ang) * rad);
-      const float dmx = tx - st.mon_x, dmy = ty - st.mon_y, min_sep = game_f(70.0f);
-      if (dmx * dmx + dmy * dmy < min_sep * min_sep) {
-        tx = static_cast<float>(cx) - dmx * 1.1f;
-        ty = static_cast<float>(cy) - dmy * 1.1f;
-      }
-      const float drift_spd = (lv <= 1) ? 0.0f : game_f(std::min(68.0f, 22.0f + static_cast<float>(lv - 2) * 12.0f));
-      const float v_ang = hash2d_01(s, 47) * (2.0f * PI_F);
-      snacks[i] = {tx, ty, fast_cos(v_ang) * drift_spd, fast_sin(v_ang) * drift_spd, st.next_kind++, false};
-    }
-  };
-
-  if (game_just_entered) {
-    st.last_phys_ms = now_ms;
-    st.entry_ms = now_ms;
-    st.post_play_tared = false;
-    st.mon_x = static_cast<float>(cx);
-    st.mon_y = static_cast<float>(cy);
-    st.mon_vx = 0.0f;
-    st.mon_vy = 0.0f;
-    st.level_num = 1;
-    st.snack_score = 0;
-    st.next_kind = 0;
-    st.chomp_word_idx = 0;
-    st.chomp_timer = 0U;
-    st.level_clear_until_ms = 0U;
-    pending_game_sfx() = 0;
-    spawn_level_platter(1, now_ms);
-  } else if (!st.post_play_tared && (now_ms - st.entry_ms >= 220U)) {
-    st.post_play_tared = true;
-    game_imu_retare_flag() = true;
-  }
-
-  float dt = (now_ms >= st.last_phys_ms) ? (static_cast<float>(now_ms - st.last_phys_ms) * 0.001f) : 0.05f;
-  st.last_phys_ms = now_ms;
-  dt = std::clamp(dt, 0.012f, 0.075f);
-
-  bool in_celebration = (st.level_clear_until_ms > 0U && now_ms < st.level_clear_until_ms);
-  if (in_celebration) {
-    st.mon_vx = 0.0f;
-    st.mon_vy = 0.0f;
-    st.mon_x += (static_cast<float>(cx) - st.mon_x) * 0.25f;
-    st.mon_y += (static_cast<float>(cy) - st.mon_y) * 0.25f;
-  } else if (st.level_clear_until_ms > 0U && now_ms >= st.level_clear_until_ms) {
-    st.level_clear_until_ms = 0U;
-    st.mon_x = static_cast<float>(cx);
-    st.mon_y = static_cast<float>(cy);
-    st.mon_vx = 0.0f;
-    st.mon_vy = 0.0f;
-    st.level_num++;
-    spawn_level_platter(st.level_num, now_ms);
-    in_celebration = false;
-  }
-
-  if (!in_celebration && st.level_num >= 2) {
-    const float evade_r = game_f(82.0f);
-    const float evade_r2 = evade_r * evade_r;
-    const float evade_cap = game_f(std::min(110.0f, static_cast<float>(st.level_num - 2) * 32.0f));
-    const float max_t_spd = game_f(std::min(78.0f, 24.0f + static_cast<float>(st.level_num - 2) * 14.0f));
-    const float snack_rim_r = game_f(180.0f);
-    const float max_snack_y = static_cast<float>(bot_wall_y - game_px(16));
-    for (int i = 0; i < NUM_SNACKS; i++) {
-      if (snacks[i].eaten) continue;
-      if (st.level_num >= 3) {
-        const float edx = snacks[i].x - st.mon_x, edy = snacks[i].y - st.mon_y;
-        const float ed2 = edx * edx + edy * edy;
-        if (ed2 < evade_r2 && ed2 > 1.0f) {
-          const float ed = std::sqrt(ed2);
-          const float evade = (1.0f - ed / evade_r) * evade_cap;
-          snacks[i].vx += (edx / ed) * evade * dt;
-          snacks[i].vy += (edy / ed) * evade * dt;
-        }
-      }
-      const float cur_spd = std::sqrt(snacks[i].vx * snacks[i].vx + snacks[i].vy * snacks[i].vy);
-      if (cur_spd > max_t_spd && cur_spd > 0.1f) {
-        snacks[i].vx = (snacks[i].vx / cur_spd) * max_t_spd;
-        snacks[i].vy = (snacks[i].vy / cur_spd) * max_t_spd;
-      }
-      snacks[i].x += snacks[i].vx * dt;
-      snacks[i].y += snacks[i].vy * dt;
-      if (snacks[i].y > max_snack_y) {
-        snacks[i].y = max_snack_y;
-        if (snacks[i].vy > 0.0f) snacks[i].vy = -snacks[i].vy * 0.9f;
-      }
-      const float bdx = snacks[i].x - static_cast<float>(cx), bdy = snacks[i].y - static_cast<float>(cy);
-      const float bd = std::sqrt(bdx * bdx + bdy * bdy);
-      if (bd > snack_rim_r && bd > 0.1f) {
-        const float nx = bdx / bd, ny = bdy / bd;
-        snacks[i].x = static_cast<float>(cx) + nx * snack_rim_r;
-        snacks[i].y = static_cast<float>(cy) + ny * snack_rim_r;
-        const float v_dot = snacks[i].vx * nx + snacks[i].vy * ny;
-        if (v_dot > 0.0f) {
-          snacks[i].vx -= 1.9f * v_dot * nx;
-          snacks[i].vy -= 1.9f * v_dot * ny;
-        }
-      }
-    }
-  }
-
-  float nearest_dist = game_f(999.0f), look_dx = 0.0f, look_dy = 0.0f;
-  for (int i = 0; i < NUM_SNACKS; i++) {
-    if (snacks[i].eaten) continue;
-    const float dx = snacks[i].x - st.mon_x, dy = snacks[i].y - st.mon_y;
-    const float d = std::sqrt(dx * dx + dy * dy);
-    if (d < nearest_dist) {
-      nearest_dist = d;
-      look_dx = dx / (d + 0.1f);
-      look_dy = dy / (d + 0.1f);
-    }
-  }
-
-  if (marble_touch_x >= 0.0f || game_btn_pressed) {
-    marble_touch_x = -1.0f;
-    game_btn_pressed = false;
-    if (!in_celebration && nearest_dist < game_f(900.0f)) {
-      const float lunge = game_f(165.0f);
-      st.mon_vx += look_dx * lunge;
-      st.mon_vy += look_dy * lunge;
-    }
-  }
-
-  const float grav_lim = game_f(620.0f);
-  const float ax = std::clamp(roll_delta * game_f(32.0f), -grav_lim, grav_lim);
-  const float ay = std::clamp(-pitch_delta * game_f(32.0f), -grav_lim, grav_lim);
-  const float pull_r = game_f(38.0f);
-  float pull_x = 0.0f, pull_y = 0.0f;
-  if (!in_celebration && nearest_dist < pull_r) {
-    const float pull_mag = (1.0f - nearest_dist / pull_r) * game_f(110.0f);
-    pull_x = look_dx * pull_mag;
-    pull_y = look_dy * pull_mag;
-  }
-
-  const float damping = std::pow(0.925f, dt / 0.05f);
-  st.mon_vx = (st.mon_vx + (ax + pull_x) * dt) * damping;
-  st.mon_vy = (st.mon_vy + (ay + pull_y) * dt) * damping;
-  st.mon_x += st.mon_vx * dt;
-  st.mon_y += st.mon_vy * dt;
-
-  const int mon_r = game_px(34);
-  const float max_mon_y = static_cast<float>(bot_wall_y - mon_r);
-  if (st.mon_y > max_mon_y) {
-    st.mon_y = max_mon_y;
-    if (st.mon_vy > 0.0f) st.mon_vy = -st.mon_vy * 0.6f;
-  }
-  const float mdx = st.mon_x - static_cast<float>(cx), mdy = st.mon_y - static_cast<float>(cy);
-  const float mdist = std::sqrt(mdx * mdx + mdy * mdy);
-  const float max_mon_r = game_f(172.0f);
-  if (mdist > max_mon_r && mdist > 0.001f) {
-    const float nx = mdx / mdist, ny = mdy / mdist;
-    st.mon_x = static_cast<float>(cx) + nx * max_mon_r;
-    st.mon_y = static_cast<float>(cy) + ny * max_mon_r;
-    const float v_dot = st.mon_vx * nx + st.mon_vy * ny;
-    if (v_dot > 0.0f) {
-      st.mon_vx -= 1.6f * v_dot * nx;
-      st.mon_vy -= 1.6f * v_dot * ny;
-    }
-  }
-
-  const float chomp_cap_r = game_f(36.0f);
-  if (!in_celebration) {
-    for (int i = 0; i < NUM_SNACKS; i++) {
-      if (snacks[i].eaten) continue;
-      const float dx = snacks[i].x - st.mon_x, dy = snacks[i].y - st.mon_y;
-      if (std::sqrt(dx * dx + dy * dy) < chomp_cap_r) {
-        snacks[i].eaten = true;
-        st.snacks_left--;
-        st.snack_score++;
-        st.chomp_timer = now_ms;
-        st.chomp_word_idx = (st.chomp_word_idx + 1) % 5;
-        if (st.snack_score > high_score_chomp) {
-          high_score_chomp = st.snack_score;
-          schedule_persisted_prefs_save(now_ms);
-        }
-        if (st.snacks_left <= 0) {
-          st.snack_score += 3;
-          if (st.snack_score > high_score_chomp) {
-            high_score_chomp = st.snack_score;
-            schedule_persisted_prefs_save(now_ms);
-          }
-          st.level_clear_until_ms = now_ms + 3000U;
-          in_celebration = true;
-          pending_game_sfx() = 5;
-          const UiColor p_cols[5] = {ctx.col_gold, ctx.col_cyan, ctx.col_magenta, ctx.col_green, ctx.col_orange};
-          const float c_off = game_f(20.0f);
-          const float c_up = game_f(40.0f);
-          for (int c = 0; c < 16; c++) {
-            const float ang = static_cast<float>(c) * (2.0f * PI_F / 16.0f);
-            const float spd = game_f(105.0f + static_cast<float>((c % 3) * 34));
-            confetti[c].x = st.mon_x + fast_cos(ang) * c_off;
-            confetti[c].y = st.mon_y + fast_sin(ang) * c_off;
-            confetti[c].vx = fast_cos(ang) * spd;
-            confetti[c].vy = fast_sin(ang) * spd - c_up;
-            const UiColor pc = p_cols[c % 5];
-            confetti[c].r = pc.r;
-            confetti[c].g = pc.g;
-            confetti[c].b = pc.b;
-          }
-        } else {
-          pending_game_sfx() = 1 + ((st.snack_score + snacks[i].kind) & 3);
-        }
-        break;
-      }
-    }
-  }
-
-  if (in_celebration) {
-    const float conf_g = game_f(110.0f) * dt;
-    for (int c = 0; c < 16; c++) {
-      confetti[c].x += confetti[c].vx * dt;
-      confetti[c].y += confetti[c].vy * dt;
-      confetti[c].vy += conf_g;
-    }
-  }
-
-  const bool is_chomping = in_celebration || (st.chomp_timer > 0U && (now_ms - st.chomp_timer < 520U));
-  const bool mouth_open = (!in_celebration && nearest_dist < game_f(82.0f));
-
-  fast_circle_aa(it, cx, cy, static_cast<float>(game_px(208)), ctx.col_dark_gray, 1.3f);
-  fast_line(it, cx - game_px(151), bot_wall_y, cx + game_px(151), bot_wall_y, ctx.col_dark_gray);
-  char t_buf[56];
-  std::snprintf(t_buf, sizeof(t_buf), "Lv %d  •  Left:%d/7  •  Score:%d  •  Best:%d",
-                st.level_num, st.snacks_left, st.snack_score, static_cast<int>(high_score_chomp));
-  render_game_hud_footer(it, cx, t_buf, ctx.font_small, ctx.col_gold);
-  render_back_button(it, cx, ctx.font_small, layout().back_y, "Exit");
-
-  const float t_bob = static_cast<float>(now_ms) * 0.0045f;
-  const float bob_amp = game_f(2.5f);
-  for (int i = 0; i < NUM_SNACKS; i++) {
-    if (snacks[i].eaten) continue;
-    const int bob_y = static_cast<int>(fast_sin(t_bob + static_cast<float>(i) * 1.15f) * bob_amp);
-    render_chomp_snack(it, static_cast<int>(snacks[i].x), static_cast<int>(snacks[i].y) + bob_y,
-                       snacks[i].kind, ctx.col_white, ctx.col_red, ctx.col_gold, ctx.col_cyan,
-                       ctx.col_green, ctx.col_magenta, ctx.col_bg);
-  }
-
-  const int imx = static_cast<int>(st.mon_x), imy = static_cast<int>(st.mon_y);
-  render_chomp_character(it, imx, imy, mon_r, look_dx, look_dy, mouth_open, is_chomping,
-                         now_ms, ctx.col_white, ctx.col_black, ctx.col_dark_gray);
-
-  if (in_celebration) {
-    const uint32_t rem_cel = st.level_clear_until_ms - now_ms;
-    char p_msg[36];
-    if (rem_cel > 1900U) {
-      const int conf_r = std::max(2, game_px(3));
-      for (int c = 0; c < 16; c++) {
-        fast_filled_circle(it, static_cast<int>(confetti[c].x), static_cast<int>(confetti[c].y), conf_r,
-                           UiColor(confetti[c].r, confetti[c].g, confetti[c].b));
-      }
-      std::snprintf(p_msg, sizeof(p_msg), "LEVEL %d CLEAR!", st.level_num);
-      ui::shadow_print(it, cx, imy - game_px(62), ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, p_msg);
-    } else {
-      std::snprintf(p_msg, sizeof(p_msg), "GET READY! LEVEL %d", st.level_num + 1);
-      ui::shadow_print(it, cx, imy - game_px(62), ctx.font_date, ctx.col_cyan, UiTextAlign::CENTER, p_msg);
-    }
-  } else if (is_chomping) {
-    static constexpr const char *CHOMP_WORDS[5] = {
-        "NOM NOM!", "YUMMY!", "COOKIE!", "CHOMP!", "DELICIOUS!"};
-    const int pop_y = (imy > (SCREEN_H * 32) / 100) ? (imy - game_px(52)) : (imy + game_px(52));
-    const int pop_x = std::clamp(imx, dp_px(100), SCREEN_W - dp_px(100));
-    ui::shadow_print(it, pop_x, pop_y, ctx.font_date, ctx.col_gold, UiTextAlign::CENTER, CHOMP_WORDS[st.chomp_word_idx]);
-    fast_filled_circle(it, imx - game_px(42), imy - game_px(16), std::max(2, game_px(3)), ctx.col_gold);
-    fast_filled_circle(it, imx + game_px(42), imy - game_px(16), std::max(2, game_px(3)), ctx.col_cyan);
-  }
-}
-#endif  // LATTER_HAS_IMU
 
 }  // namespace latter_ui

@@ -93,7 +93,7 @@ void test_game_input_queue() {
   LATTER_CHECK(q.count == 0U);
 }
 
-void test_launcher_and_marbles_universal() {
+void test_launcher_and_marbles_and_fallback() {
   using namespace latter_ui;
   using namespace latter_core;
   reset_runtime_state();
@@ -105,31 +105,66 @@ void test_launcher_and_marbles_universal() {
 
   int enabled[kMaxGamesLauncherItems]{};
   const int cnt = collect_enabled_games(enabled, prefs);
-  LATTER_CHECK(cnt == 4);
+  LATTER_CHECK(cnt == 3);
 #if LATTER_HAS_IMU
-  LATTER_CHECK(enabled[0] == 1 && enabled[1] == 2 && enabled[2] == 3 && enabled[3] == 4);
+  LATTER_CHECK(enabled[0] == GameId::MARBLES && enabled[1] == GameId::ARCHERY &&
+               enabled[2] == GameId::BRICKS);
 #else
-  LATTER_CHECK(enabled[0] == 5 && enabled[1] == 6 && enabled[2] == 1 && enabled[3] == 3);
+  LATTER_CHECK(enabled[0] == GameId::BLOCKS && enabled[1] == GameId::DROP_FOUR &&
+               enabled[2] == GameId::BRICKS);
 #endif
 
-  // Render every enabled launcher carousel card on this geometry + verify centered PLAY & right-flank MUTE
+  // Render every enabled launcher carousel card on this geometry + verify centered PLAY,
+  // right-flank MUTE, and bold frosted-glass arcade stepper capsule between hero and PLAY.
   rs.nav.gui_page = PageId::GAMES;
   rs.nav.active_game = 0;
   for (int i = 0; i < cnt; ++i) {
     rs.nav.game_carousel_idx = i;
     render_games_frame(fix, 10000U + static_cast<uint32_t>(i) * 50U);
     assert_all_hits_valid_7mm(fix);
+    const HitRegion *hero = frame_hits().find_by_id(WidgetId::GAMES_HERO_CARD);
     const HitRegion *play_btn = frame_hits().find_by_id(WidgetId::GAMES_PLAY_BTN);
     const HitRegion *snd_btn = frame_hits().find_by_id(WidgetId::GAMES_SOUND_BTN);
+    LATTER_CHECK(hero != nullptr);
     LATTER_CHECK(play_btn != nullptr && play_btn->param == enabled[i]);
     LATTER_CHECK(snd_btn != nullptr);
     LATTER_CHECK(std::abs(play_btn->cx() - SCREEN_CX) <= 1);
     LATTER_CHECK((snd_btn->x0 - static_cast<int>(snd_btn->hit_pad)) > play_btn->x1);
+
+    const HitRegion *stepper_prev = nullptr;
+    const HitRegion *stepper_next = nullptr;
+    const auto &ht = frame_hits();
+    for (uint8_t hi = 0; hi < ht.count; ++hi) {
+      const auto &r = ht.regions[hi];
+      if (r.y0 >= hero->y1) {
+        if (r.widget_id == WidgetId::GAMES_PREV_BTN) stepper_prev = &r;
+        if (r.widget_id == WidgetId::GAMES_NEXT_BTN) stepper_next = &r;
+      }
+    }
+    LATTER_CHECK(stepper_prev != nullptr && stepper_next != nullptr);
+    LATTER_CHECK(stepper_prev->y1 < play_btn->y0 && stepper_next->y1 < play_btn->y0);
+    LATTER_CHECK(stepper_prev->x1 < stepper_next->x0 + 2);
   }
 
-  // Marbles (universal across all 9 geometries): entry, immediate deterministic ripple, flick, cleanup
+  // Unsupported game IDs fall back cleanly to universal Bricks (GameId::BRICKS == 3)
+  setup_touch_runtime_for_games(11500U);
+#if LATTER_HAS_IMU
+  rs.nav.active_game = GameId::BLOCKS;
+#else
+  rs.nav.active_game = GameId::MARBLES;
+#endif
+  render_games_frame(fix, 11500U);
+  LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
+  rs.nav.active_game = 0;
+  game_arena_drop();
+
+#if LATTER_HAS_IMU
+  // Marbles (IMU-only pure motion): playfield touches ignored, side button re-tares level, IMU tilt drives marbles
   setup_touch_runtime_for_games(12000U);
-  rs.nav.active_game = 1;
+  rs.nav.active_game = GameId::MARBLES;
+  rs.hw_imu_roll = 0.0f;
+  rs.hw_imu_pitch = 0.0f;
+  game_imu_retare_flag() = false;
   render_games_frame(fix, 12000U);
   assert_all_hits_valid_7mm(fix);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
@@ -137,35 +172,33 @@ void test_launcher_and_marbles_universal() {
 
   auto &eng = touch_engine();
   const GameArena *ma = peek_game_arena();
-  LATTER_CHECK(ma != nullptr && ma->initialized_game_id == 1);
-  const float b0x = ma->marbles.balls[0].x;
-  const float b0y = ma->marbles.balls[0].y;
-  // Touch immediately arms a deterministic radial ripple on touch_down (away from finger)
-  const int tap_x = std::clamp(static_cast<int>(std::round(b0x)) - 26, 12, SCREEN_W - 12);
-  const int tap_y = std::clamp(static_cast<int>(std::round(b0y)), 16, layout().back_y - dp_px(40));
+  LATTER_CHECK(ma != nullptr && ma->initialized_game_id == GameId::MARBLES);
+  const int tap_x = std::clamp(static_cast<int>(std::round(ma->marbles.balls[0].x)) - 26, 12, SCREEN_W - 12);
+  const int tap_y = std::clamp(static_cast<int>(std::round(ma->marbles.balls[0].y)), 16, layout().back_y - dp_px(40));
   eng.on_touch_down(tap_x, tap_y, 12020U);
-  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
-  render_games_frame(fix, 12045U);
   LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
-  // Ball 0 sits to the right of tap_x -> deterministic positive vx push (never random)
-  LATTER_CHECK(ma->marbles.balls[0].vx > 20.0f);
+  render_games_frame(fix, 12045U);
+  LATTER_CHECK(std::fabs(ma->marbles.balls[0].vx) < 0.01f);
   eng.on_touch_up(12060U);
-#if !LATTER_HAS_IMU
-  // Non-IMU finger-flick directly across ball 1 imparts velocity in the swipe direction
-  const int b1x = std::clamp(static_cast<int>(std::round(ma->marbles.balls[1].x)), 24, SCREEN_W - 24);
-  const int b1y = std::clamp(static_cast<int>(std::round(ma->marbles.balls[1].y)), 24, layout().back_y - dp_px(40));
-  eng.on_touch_down(b1x - 18, b1y, 12080U);
-  eng.on_touch_move(b1x + 12, b1y, 12100U);
-  LATTER_CHECK(ma->marbles.balls[1].vx > 50.0f);
-  eng.on_touch_up(12120U);
-#endif
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f || rs.nav.active_game == 1);
 
-  for (int step = 2; step <= 8; ++step) {
-    render_games_frame(fix, 12300U + static_cast<uint32_t>(step) * 45U);
-  }
-  assert_all_hits_valid_7mm(fix);
+  // Physical side Action Button re-tares neutral IMU level mid-round
+  rs.nav.game_btn_pressed = true;
+  render_games_frame(fix, 12090U);
   LATTER_CHECK(!rs.nav.game_btn_pressed);
+  LATTER_CHECK(game_imu_retare_flag());
+  game_imu_retare_flag() = false;
+
+  // Pure IMU tilt (degrees) accelerates marbles cleanly
+  rs.hw_imu_roll = 25.0f;
+  rs.hw_imu_pitch = 0.0f;
+  for (int step = 1; step <= 6; ++step) {
+    render_games_frame(fix, 12120U + static_cast<uint32_t>(step) * 45U);
+  }
+  LATTER_CHECK(ma->marbles.balls[0].vx > 20.0f);
+  assert_all_hits_valid_7mm(fix);
+  rs.hw_imu_roll = 0.0f;
+  rs.hw_imu_pitch = 0.0f;
+#endif
 
   rs.nav.active_game = 0;
   game_arena_drop();
@@ -280,7 +313,7 @@ void test_blocks_logic_and_e2e() {
   HostSurfaceFixture fix{};
   auto &rs = runtime_state();
   setup_touch_runtime_for_games(20000U);
-  rs.nav.active_game = 5;
+  rs.nav.active_game = GameId::BLOCKS;
 
   render_games_frame(fix, 20000U);
   assert_all_hits_valid_7mm(fix);
@@ -430,13 +463,13 @@ void test_drop_four_logic_and_e2e() {
   HostSurfaceFixture fix{};
   auto &rs = runtime_state();
   setup_touch_runtime_for_games(40000U);
-  rs.nav.active_game = 6;
+  rs.nav.active_game = GameId::DROP_FOUR;
 
   render_games_frame(fix, 40000U);
   assert_all_hits_valid_7mm(fix);
   // Authentic horizontal Connect Four rack proportions across all non-IMU geometries (including 320x480 portrait)
   const GameArena *d4a = peek_game_arena();
-  LATTER_CHECK(d4a != nullptr && d4a->initialized_game_id == 6);
+  LATTER_CHECK(d4a != nullptr && d4a->initialized_game_id == GameId::DROP_FOUR);
   LATTER_CHECK(d4a->drop4.board_w > d4a->drop4.board_h);
   // Stationary between turns -> 0 FPS idle
   LATTER_CHECK(!active_game_needs_anim(40000U));
@@ -520,7 +553,7 @@ void test_drop_four_logic_and_e2e() {
 
 void run_games_tests() {
   test_game_input_queue();
-  test_launcher_and_marbles_universal();
+  test_launcher_and_marbles_and_fallback();
   test_bricks_universal();
 #if !LATTER_HAS_IMU
   test_blocks_logic_and_e2e();

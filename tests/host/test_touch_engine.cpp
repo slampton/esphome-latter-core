@@ -1839,7 +1839,7 @@ void test_phase1_touch_unification_and_bugfixes() {
 
   // 4. Blocks kinematic swipes & release-flick fallback through eval_kinematic_*_swipe.
   rs.nav.gui_page = PageId::GAMES;
-  rs.nav.active_game = 5;  // Blocks
+  rs.nav.active_game = GameId::BLOCKS;  // Blocks
   frame_hits().clear();
   game_input().clear();
   const int sw_px = layout().swipe_min() + 14;
@@ -3757,11 +3757,11 @@ void test_wave4_lifecycle_and_dirty_sig() {
   //    whereas navigate_home() (via leave_active_app) tears down active_game cleanly.
   HostSurfaceFixture fix{};
   rs.nav.gui_page = PageId::GAMES;
-  rs.nav.active_game = 5;  // Blocks
+  rs.nav.active_game = GameId::BRICKS;  // Universal Bricks (valid on all 9 geometries)
   fix.ctx.now_ms = 3000U;
   render_active_page(fix.surf, fix.ctx);
   evict_heavy_psram_caches();
-  LATTER_CHECK(rs.nav.active_game == 5);
+  LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
   eng.navigate_home(3500U);
   LATTER_CHECK(rs.nav.active_game == 0);
 

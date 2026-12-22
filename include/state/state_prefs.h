@@ -16,7 +16,7 @@ namespace latter_core {
 // Versioned Persisted Device Preferences (Variable-length ESP-IDF NVS POD Blob)
 // ==============================================================================
 static constexpr uint32_t kPersistedPrefsMagic = 0x4C505246U;  // "LPRF"
-static constexpr uint16_t kPersistedPrefsVersion = 3U;
+static constexpr uint16_t kPersistedPrefsVersion = 4U;
 static constexpr uint8_t kMaxAlarms = 6U;
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
@@ -235,11 +235,10 @@ struct PersistedDevicePrefs {
   PrefMask dirty_mask{};
   uint32_t custom_theme_rgb = 0x3898FFU;
 
-  // Game high scores (all 6 games contiguous)
+  // Game high scores (all 5 games contiguous)
   int32_t high_score_marbles = 0;
   int32_t high_score_archery = 0;
   int32_t high_score_bricks = 0;
-  int32_t high_score_chomp = 0;
   int32_t high_score_blocks = 0;
   int32_t high_score_drop_four = 0;
 
@@ -804,8 +803,8 @@ inline const char *pref_screensaver_camera_layout_cstr(const PersistedDevicePref
 
 inline constexpr const char *const kCanonicalToolsItemTokens[6] = {
     "stopwatch", "level", "flashlight", "calculator", "dice", "coin_flip"};
-inline constexpr const char *const kCanonicalGamesItemTokens[6] = {
-    "blocks", "drop_four", "marbles", "archery", "bricks", "chomp"};
+inline constexpr const char *const kCanonicalGamesItemTokens[5] = {
+    "blocks", "drop_four", "marbles", "archery", "bricks"};
 
 inline constexpr int tools_subpage_for_token(std::string_view tok) noexcept {
   if (tok == "stopwatch") return ToolsSubpage::STOPWATCH;
@@ -830,22 +829,30 @@ inline constexpr const char *tools_launcher_label_for_subpage(int subpage_id) no
 }
 
 // 1-based game IDs matching NavRuntimeState::active_game:
-// 1=Marbles (universal), 2=Archery (IMU), 3=Bricks (universal), 4=Chomp (IMU),
-// 5=Blocks (non-IMU), 6=Drop Four (non-IMU).
+// 1=Marbles (IMU), 2=Archery (IMU), 3=Bricks (universal),
+// 4=Blocks (non-IMU), 5=Drop Four (non-IMU).
+namespace GameId {
+inline constexpr int MARBLES = 1;
+inline constexpr int ARCHERY = 2;
+inline constexpr int BRICKS = 3;
+inline constexpr int BLOCKS = 4;
+inline constexpr int DROP_FOUR = 5;
+inline constexpr int COUNT = 5;
+}  // namespace GameId
+
 inline constexpr int game_id_for_token(std::string_view tok) noexcept {
-  if (tok == "marbles") return 1;
-  if (tok == "archery") return 2;
-  if (tok == "bricks") return 3;
-  if (tok == "chomp") return 4;
-  if (tok == "blocks") return 5;
-  if (tok == "drop_four") return 6;
+  if (tok == "marbles") return GameId::MARBLES;
+  if (tok == "archery") return GameId::ARCHERY;
+  if (tok == "bricks") return GameId::BRICKS;
+  if (tok == "blocks") return GameId::BLOCKS;
+  if (tok == "drop_four") return GameId::DROP_FOUR;
   return 0;
 }
 
 inline constexpr bool game_supported_for_imu(int game_id, bool has_imu) noexcept {
-  if (game_id == 1 || game_id == 3) return true;      // Marbles & Bricks: universal
-  if (game_id == 2 || game_id == 4) return has_imu;   // Archery & Chomp: IMU-only
-  if (game_id == 5 || game_id == 6) return !has_imu;  // Blocks & Drop Four: non-IMU touch-only
+  if (game_id == GameId::BRICKS) return true;
+  if (game_id == GameId::MARBLES || game_id == GameId::ARCHERY) return has_imu;
+  if (game_id == GameId::BLOCKS || game_id == GameId::DROP_FOUR) return !has_imu;
   return false;
 }
 

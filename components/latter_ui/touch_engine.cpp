@@ -1116,12 +1116,12 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
     }
 
     if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) {
-      if (rs.nav.active_game == 6) {
+      if (rs.nav.active_game == GameId::DROP_FOUR) {
         if (drop4_commit_hover()) {
           mark_dirty_full();
           rt_.schedule_disp();
         }
-      } else if (rs.nav.active_game == 3) {
+      } else if (rs.nav.active_game == GameId::BRICKS) {
 #if !LATTER_HAS_IMU
         if (bricks_touch_slider_event(tp.x, tp.y, true)) {
           mark_dirty_full();
@@ -1138,7 +1138,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
       gest.tap_cancelled = true;
     }
     const int eff_tap_max =
-        (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game == 5 &&
+        (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game == GameId::BLOCKS &&
          blocks_drag_active_ && !blocks_drag_stepped_)
             ? std::max(ly.tap_max(), ly.mm_to_px(2.4f))
             : ly.tap_max();
@@ -1487,7 +1487,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       return true;
     }
-    if (rs.nav.active_game == 5 &&
+    if (rs.nav.active_game == GameId::BLOCKS &&
         game_input().held_cmd == GameInputCmd::NONE && !blocks_drag_stepped_) {
       const HitRegion *start_hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
       const bool on_board = (start_hit == nullptr || start_hit->widget_id == WidgetId::GAME_BOARD_TAP);
@@ -2035,7 +2035,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
   }
 
   if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0) {
-    if (rs.nav.active_game == 3) {
+    if (rs.nav.active_game == GameId::BRICKS) {
 #if !LATTER_HAS_IMU
       if (bricks_touch_slider_event(tx, ty, false)) {
         gest.tap_cancelled = true;
@@ -2045,22 +2045,12 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
 #endif
       return;
     }
-    if (rs.nav.active_game == 1) {
-#if !LATTER_HAS_IMU
-      if (marbles_touch_flick_event(prev_tx, prev_ty, tx, ty, now_u)) {
-        gest.tap_cancelled = true;
-        rt_.schedule_disp();
-      }
-#else
+    if (rs.nav.active_game == GameId::MARBLES || rs.nav.active_game == GameId::ARCHERY) {
       (void)prev_tx;
       (void)prev_ty;
-#endif
       return;
     }
-    if (rs.nav.active_game == 2 || rs.nav.active_game == 4) {
-      return;
-    }
-    if (rs.nav.active_game == 5) {
+    if (rs.nav.active_game == GameId::BLOCKS) {
       if (blocks_drag_active_) {
         const int step_px = std::max(12, blocks_drag_cell_px());
         const int bdx = tx - blocks_drag_x_;
@@ -2092,7 +2082,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
       }
       return;
     }
-    if (rs.nav.active_game == 6) {
+    if (rs.nav.active_game == GameId::DROP_FOUR) {
       if (drop4_update_hover(tx, ty)) {
         mark_dirty_full();
         rt_.schedule_disp();
