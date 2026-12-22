@@ -512,20 +512,28 @@ def parse_geom_shard(spec: str) -> tuple[int, int]:
     return shard_idx, shard_total
 
 
-def _select_host_geoms(
+def _select_host_targets(
+    rel_sources: tuple[str, ...],
     geom_shard: tuple[int, int] | None,
     *,
     quick_geoms: bool = False,
-) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    pool = (
+    suite_filter: str | None = None,
+) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...], bool], ...]:
+    """Return `(label, defs, sources, apply_filter)` across geometries + standalone PPA mock, uniformly sharded."""
+    base_geoms = (
         tuple(cfg for cfg in HOST_GEOM_CONFIGS if cfg[0] in QUICK_GEOM_LABELS)
         if quick_geoms
         else HOST_GEOM_CONFIGS
     )
+    targets: list[tuple[str, tuple[str, ...], tuple[str, ...], bool]] = [
+        (geom_lbl, defs, rel_sources, True) for geom_lbl, defs in base_geoms
+    ]
+    for m_lbl, m_defs, m_srcs in _extra_matrix_specs(rel_sources, base_geoms, suite_filter=suite_filter):
+        targets.append((m_lbl, m_defs, m_srcs, False))
     if geom_shard is None:
-        return pool
+        return tuple(targets)
     shard_idx, shard_total = geom_shard
-    return pool[shard_idx - 1 :: shard_total]
+    return tuple(targets[shard_idx - 1 :: shard_total])
 
 
 def _run_py_tool_gates(failures: list[str]) -> None:
@@ -1153,13 +1161,11 @@ def _run_gpp_gates(
                 rel_sources=rel_sources,
                 suite_filter=suite_filter,
             )
-            selected = _select_host_geoms(geom_shard, quick_geoms=quick_geoms)
-            for geom_lbl, defs in selected:
-                objs, keys, tfuts = _submit_gpp_source_batch(pool, build_ctx, geom_lbl, defs, rel_sources)
-                geom_jobs.append((geom_lbl, objs, keys, tfuts, True))
-            for m_lbl, m_defs, m_srcs in _extra_matrix_specs(rel_sources, selected, suite_filter=suite_filter):
-                objs, keys, tfuts = _submit_gpp_source_batch(pool, build_ctx, m_lbl, m_defs, m_srcs)
-                geom_jobs.append((m_lbl, objs, keys, tfuts, False))
+            for t_lbl, t_defs, t_srcs, apply_filter in _select_host_targets(
+                rel_sources, geom_shard, quick_geoms=quick_geoms, suite_filter=suite_filter
+            ):
+                objs, keys, tfuts = _submit_gpp_source_batch(pool, build_ctx, t_lbl, t_defs, t_srcs)
+                geom_jobs.append((t_lbl, objs, keys, tfuts, apply_filter))
 
         extra_futs = _submit_gpp_syntax_and_beacon_tasks(pool, gpp, td_path) if run_syntax else []
 
@@ -1504,13 +1510,11 @@ def _run_msvc_gates(
                     use_atomic=cache_root is not None,
                     inc_flags=("/Iinclude",),
                 )
-            selected = _select_host_geoms(geom_shard, quick_geoms=quick_geoms)
-            for geom_lbl, defs in selected:
-                objs, keys, tfuts = _submit_msvc_source_batch(pool, build_ctx, geom_lbl, defs, rel_sources)
-                geom_jobs.append((geom_lbl, objs, keys, tfuts, True))
-            for m_lbl, m_defs, m_srcs in _extra_matrix_specs(rel_sources, selected, suite_filter=suite_filter):
-                objs, keys, tfuts = _submit_msvc_source_batch(pool, build_ctx, m_lbl, m_defs, m_srcs)
-                geom_jobs.append((m_lbl, objs, keys, tfuts, False))
+            for t_lbl, t_defs, t_srcs, apply_filter in _select_host_targets(
+                rel_sources, geom_shard, quick_geoms=quick_geoms, suite_filter=suite_filter
+            ):
+                objs, keys, tfuts = _submit_msvc_source_batch(pool, build_ctx, t_lbl, t_defs, t_srcs)
+                geom_jobs.append((t_lbl, objs, keys, tfuts, apply_filter))
 
         extra_futs = _submit_msvc_syntax_and_beacon_tasks(pool, msvc_env, td_path) if run_syntax else []
 

@@ -26,6 +26,7 @@ NOISE_KEY_BYTES: Final[int] = 32
 AGENTS_MD_MAX_BYTES: Final[int] = 16384
 MIN_CORE_REV: Final[int] = 2026010101
 MAX_MAC_SUFFIX_BASE_NAME_LEN: Final[int] = 24
+WORKFLOW_JOB_TIMEOUT_MAX_MIN: Final[int] = 60
 GENERATED_CPP_HYGIENE_SKIP: Final[frozenset[str]] = frozenset(
     {
         "components/latter_ui/ui_mdi.cpp",
@@ -514,6 +515,44 @@ def _verify_workflow_mac_suffix_matrix(wf_rel: str, wf_txt: str, failures: list[
         )
 
 
+def _verify_workflow_job_timeouts(wf_rel: str, wf_txt: str, failures: list[str]) -> None:
+    in_jobs = False
+    cur_job: str | None = None
+    cur_timeout: int | None = None
+    for line in strip_yaml_comments(wf_txt).splitlines():
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            if cur_job is not None and cur_timeout is None:
+                failures.append(
+                    f"[CI TIMEOUT] {wf_rel} job {cur_job!r} must declare timeout-minutes (1..{WORKFLOW_JOB_TIMEOUT_MAX_MIN})"
+                )
+            cur_job = None
+            cur_timeout = None
+            in_jobs = line.strip() == "jobs:"
+            continue
+        if not in_jobs:
+            continue
+        if indent == 2:
+            m_job = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+            if m_job:
+                if cur_job is not None and cur_timeout is None:
+                    failures.append(
+                        f"[CI TIMEOUT] {wf_rel} job {cur_job!r} must declare timeout-minutes (1..{WORKFLOW_JOB_TIMEOUT_MAX_MIN})"
+                    )
+                cur_job = m_job.group(1)
+                cur_timeout = None
+        elif indent == 4 and cur_job is not None:
+            m_to = re.match(r"^    timeout-minutes:\s*([1-9]\d*)\s*$", line)
+            if m_to and 1 <= int(m_to.group(1)) <= WORKFLOW_JOB_TIMEOUT_MAX_MIN:
+                cur_timeout = int(m_to.group(1))
+    if cur_job is not None and cur_timeout is None:
+        failures.append(
+            f"[CI TIMEOUT] {wf_rel} job {cur_job!r} must declare timeout-minutes (1..{WORKFLOW_JOB_TIMEOUT_MAX_MIN})"
+        )
+
+
 def _verify_ci_and_device_pins(failures: list[str]) -> None:
     val_txt = (ROOT / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
     rel_txt = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
@@ -525,6 +564,7 @@ def _verify_ci_and_device_pins(failures: list[str]) -> None:
         wf_txt = wf_path.read_text(encoding="utf-8")
         if not re.search(r"(?m)^permissions:\s*\n\s+contents:\s*read\b", wf_txt):
             failures.append(f"[CI PERMISSIONS] {wf_rel} must set workflow-level `permissions: contents: read`")
+        _verify_workflow_job_timeouts(wf_rel, wf_txt, failures)
         for line_no, raw_ln in enumerate(wf_txt.splitlines(), 1):
             m_uses = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", raw_ln)
             if not m_uses:

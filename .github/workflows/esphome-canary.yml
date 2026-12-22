@@ -26,6 +26,7 @@ jobs:
   canary_preflight:
     name: Upstream Preflight & 5-Device Config Sweep
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       esphome_spec: ${{ steps.meta.outputs.esphome_spec }}
       esphome_ref: ${{ steps.meta.outputs.esphome_ref }}
@@ -137,6 +138,7 @@ jobs:
     name: Canary Compile (${{ matrix.target.slug }}) on ${{ needs.canary_preflight.outputs.esphome_ref }}
     needs: canary_preflight
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:

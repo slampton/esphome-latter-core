@@ -69,6 +69,7 @@ STRAPPING_PINS: Final[dict[str, set[int]]] = {
     "ESP32-P4": {34, 35, 36, 37, 38},
 }
 MAX_SUB_PASSES: Final[int] = 4
+DEFAULT_CMD_TIMEOUT_S: Final[float] = 180.0
 
 
 def run_trusted_cmd(
@@ -76,16 +77,34 @@ def run_trusted_cmd(
     *,
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
+    timeout: float | None = DEFAULT_CMD_TIMEOUT_S,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute a trusted verification tool or host compiler command."""
-    return subprocess.run(  # noqa: S603, RUF100
-        cmd,
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    """Execute a trusted verification tool or host compiler command with bounded timeout."""
+    try:
+        return subprocess.run(  # noqa: S603, RUF100
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = (
+            exc.stdout.decode("utf-8", errors="replace")
+            if isinstance(exc.stdout, bytes)
+            else (exc.stdout or "")
+        )
+        err = (
+            exc.stderr.decode("utf-8", errors="replace")
+            if isinstance(exc.stderr, bytes)
+            else (exc.stderr or "")
+        )
+        msg = f"Command timed out after {timeout}s: {' '.join(cmd)}"
+        err = f"{err}\n{msg}".strip() if err else msg
+        return subprocess.CompletedProcess(args=cmd, returncode=124, stdout=out, stderr=err)
 
 
 def iter_repo_files(base: Path) -> list[Path]:
