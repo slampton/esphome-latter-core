@@ -453,7 +453,7 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
   const int active_pip = (menu_scroll_active && game_count > 1)
                              ? std::clamp(menu_scroll_target_page, 0, game_count - 1)
                              : game_carousel_idx;
-  ui::carousel_stepper_pill(
+  ui::arcade_carousel_stepper(
       it, cx, pips_y, game_count, active_pip,
       ctx.theme_primary, ctx.col_white, kChromePipInactive,
       (!menu_scroll_active && game_count > 1) ? WidgetId::GAMES_PREV_BTN : WidgetId::NONE,
@@ -627,7 +627,7 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   GameArena *arena = acquire_game_arena();
   if (arena == nullptr) {
     render_empty_state(it, ctx.cx, ctx.cy, "Memory busy", ctx.font_small, ctx.col_slate);
-    render_back_button(it, ctx.cx, ctx.font_small, layout().back_y, "Exit");
+    render_game_exit_button(it, ctx);
     return;
   }
 
@@ -812,20 +812,20 @@ bool bricks_touch_slider_event(int tx, int ty, bool is_release) noexcept {
   if (arena == nullptr || arena->initialized_game_id != GameId::BRICKS || arena->bricks.round_over) {
     return false;
   }
-  const int max_y = layout().back_y - dp_px(24);
-  if (ty >= max_y && !is_release) return false;
+  const int min_y = compute_game_exit_geom().y1 + dp_px(2);
+  if (ty < min_y && !is_release) return false;
   auto &st = arena->bricks;
   const BricksCourtGeom cg = compute_bricks_court_geom();
   const int max_pad_dx = cg.max_pad_dx;
   const float clamped_x = std::clamp(static_cast<float>(tx),
                                      static_cast<float>(SCREEN_CX - max_pad_dx),
                                      static_cast<float>(SCREEN_CX + max_pad_dx));
-  if (ty < max_y) {
+  if (ty >= min_y) {
     st.touch_target_x = clamped_x;
     st.has_touch_target = true;
     st.smooth_paddle_x = clamped_x;
   }
-  if (is_release && !st.ball_launched && ty < max_y) {
+  if (is_release && !st.ball_launched && ty >= min_y) {
     rs.nav.marble_touch_x = clamped_x;
   }
   return true;

@@ -620,7 +620,8 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
   const uint16_t wid = (hit != nullptr) ? hit->widget_id : WidgetId::NONE;
   const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
 
-  if (wid == WidgetId::BACK_BUTTON) {
+  if (wid == WidgetId::BACK_BUTTON &&
+      !(rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0)) {
     gest.active = false;
   }
 

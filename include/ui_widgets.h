@@ -230,12 +230,12 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                      bool prev_enabled = true, bool next_enabled = true,
                      const char *page_badge = nullptr);
 
-void carousel_stepper_pill(Rgb565Surface &it, int cx, int y_mid,
-                           int total_pages, int active_page,
-                           UiColor theme_primary, UiColor col_white,
-                           UiColor col_inactive,
-                           uint16_t prev_wid = WidgetId::NONE,
-                           uint16_t next_wid = WidgetId::NONE);
+void arcade_carousel_stepper(Rgb565Surface &it, int cx, int y_mid,
+                             int total_pages, int active_page,
+                             UiColor theme_primary, UiColor col_white,
+                             UiColor col_inactive,
+                             uint16_t prev_wid = WidgetId::NONE,
+                             uint16_t next_wid = WidgetId::NONE);
 
 void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
                  UiColor border_c, UiColor bg_c,

@@ -45,6 +45,20 @@ void assert_all_hits_valid_7mm(const HostSurfaceFixture &fix) {
   LATTER_CHECK(lit > 0U);
 }
 
+const latter_ui::HitRegion *assert_top_game_exit_valid() {
+  using namespace latter_ui;
+  using namespace latter_core;
+  const HitRegion *back_btn = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+  LATTER_CHECK(back_btn != nullptr);
+  LATTER_CHECK(back_btn->cy() < SCREEN_H / 4);
+#if LATTER_ROUND_DISPLAY
+  LATTER_CHECK(std::abs(back_btn->cx() - SCREEN_CX) <= 1);
+#else
+  LATTER_CHECK(back_btn->x1 < SCREEN_CX);
+#endif
+  return back_btn;
+}
+
 void setup_touch_runtime_for_games(uint32_t now_ms) {
   using namespace latter_ui;
   using namespace latter_core;
@@ -167,7 +181,7 @@ void test_launcher_and_marbles_and_fallback() {
   game_imu_retare_flag() = false;
   render_games_frame(fix, 12000U);
   assert_all_hits_valid_7mm(fix);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+  (void)assert_top_game_exit_valid();
   LATTER_CHECK(active_game_needs_anim(12000U));
 
   auto &eng = touch_engine();
@@ -216,13 +230,14 @@ void test_bricks_universal() {
 
   render_games_frame(fix, 15000U);
   assert_all_hits_valid_7mm(fix);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+  const HitRegion *bricks_exit = assert_top_game_exit_valid();
   const GameArena *ba = peek_game_arena();
   const BricksCourtGeom cg = compute_bricks_court_geom();
   LATTER_CHECK(ba != nullptr && ba->initialized_game_id == 3);
   // Canonical 18-brick Wave 1 across ALL 9 geometries (4-5-5-4 round dome or 6x3 rectangular wall)
   LATTER_CHECK(ba->bricks.brick_count == 18);
   if (!layout().is_round) {
+    LATTER_CHECK(bricks_exit->x1 < cg.court_l || bricks_exit->y1 < cg.court_top);
     // Aspect-locked canonical horizontal court (~1.28:1 .. 1.45:1) across portrait, square & wide panels
     const float ratio = static_cast<float>(cg.court_w) / static_cast<float>(cg.court_h);
     LATTER_CHECK(ratio >= 1.22f && ratio <= 1.50f);
@@ -260,7 +275,25 @@ void test_bricks_universal() {
   }
   assert_all_hits_valid_7mm(fix);
 
-  rs.nav.active_game = 0;
+  // Bottom-of-screen taps and swipes never accidentally close an active game
+  eng.on_touch_down(SCREEN_CX, layout().back_y, 15500U);
+  eng.on_touch_move(SCREEN_CX + 32, layout().back_y - 24, 15530U);
+  eng.on_touch_up(15560U);
+  LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
+
+  // Brushing/dragging off top < Exit cancels the tap and keeps the game running
+  const HitRegion *exit_btn = assert_top_game_exit_valid();
+  eng.on_touch_down(exit_btn->cx(), exit_btn->cy(), 15700U);
+  LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
+  eng.on_touch_move(SCREEN_CX, SCREEN_CY, 15730U);
+  eng.on_touch_up(15760U);
+  LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
+
+  // Deliberate tap release on top < Exit exits cleanly to launcher
+  eng.on_touch_down(exit_btn->cx(), exit_btn->cy(), 15950U);
+  LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
+  eng.on_touch_up(15980U);
+  LATTER_CHECK(rs.nav.active_game == 0);
   game_arena_drop();
 }
 
@@ -318,6 +351,7 @@ void test_blocks_logic_and_e2e() {
   render_games_frame(fix, 20000U);
   assert_all_hits_valid_7mm(fix);
 
+  const HitRegion *blocks_exit = assert_top_game_exit_valid();
   const HitRegion *r_board = frame_hits().find_by_id(WidgetId::GAME_BOARD_TAP);
   const HitRegion *r_left = frame_hits().find_by_id(WidgetId::GAME_CTRL_LEFT);
   const HitRegion *r_right = frame_hits().find_by_id(WidgetId::GAME_CTRL_RIGHT);
@@ -326,6 +360,7 @@ void test_blocks_logic_and_e2e() {
   const HitRegion *r_hold = frame_hits().find_by_id(WidgetId::GAME_CTRL_HOLD);
   LATTER_CHECK(r_board != nullptr && r_left != nullptr && r_right != nullptr &&
                r_rot != nullptr && r_drop != nullptr && r_hold != nullptr);
+  LATTER_CHECK(blocks_exit->x1 < r_board->x0 || blocks_exit->y1 < r_board->y0);
   // Verify unified canonical layout across all non-IMU geometries: 1x4 bottom bar + right-side HOLD HUD
   LATTER_CHECK(r_left->cy() == r_rot->cy() && r_rot->cy() == r_drop->cy() && r_drop->cy() == r_right->cy());
   LATTER_CHECK(r_left->x1 < r_rot->x0 && r_rot->x1 < r_drop->x0 && r_drop->x1 < r_right->x0);
@@ -474,7 +509,10 @@ void test_drop_four_logic_and_e2e() {
   // Stationary between turns -> 0 FPS idle
   LATTER_CHECK(!active_game_needs_anim(40000U));
 
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_MODE_AI) != nullptr);
+  const HitRegion *d4_exit = assert_top_game_exit_valid();
+  const HitRegion *mode_ai = frame_hits().find_by_id(WidgetId::GAME_MODE_AI);
+  LATTER_CHECK(mode_ai != nullptr);
+  LATTER_CHECK(d4_exit->x1 < mode_ai->x0 || d4_exit->y1 < mode_ai->y0);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_MODE_2P) != nullptr);
   for (int c = 0; c < 7; ++c) {
     LATTER_CHECK(frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::GAME_COL_BASE + c)) != nullptr);

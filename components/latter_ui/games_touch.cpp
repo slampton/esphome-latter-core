@@ -360,28 +360,41 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   // Unified canonical GUI across all non-IMU geometries (320x480, 720x720, 800x480..1280x800):
   // Centered [ 10x20 Well | Right HUD (NEXT, HOLD, SCORE/BEST/LV/LN) ] above one bottom 1x4 control bar.
   const auto &ly = layout();
+  const GameExitGeom eg = compute_game_exit_geom(ctx.font_small);
   const int min_hit = ly.min_hit_px();
   const int ctrl_h = std::max(dp_px(44), min_hit);
-  const int ctrl_y = ly.back_y - dp_px(22) - ctrl_h;
+  const int bot_pad = (ly.spec.corner_r > dp_px(24))
+                          ? (SCREEN_H - ly.back_y + dp_px(4))
+                          : std::max(dp_px(14), UiLayout::mm_to_px(2.4f));
+  const int ctrl_y = SCREEN_H - bot_pad - ctrl_h;
   const int ctrl_gap = dp_px(8);
   const int row_safe = ly.band_safe_span(ctrl_y + ctrl_h / 2, ctrl_h, dp_px(10));
   const int deck_w = std::min(row_safe, dp_px(420));
   const int ctrl_bw = std::max(min_hit, (deck_w - 3 * ctrl_gap) / 4);
 
-  const int top_y = dp_px(12);
-  const int stage_bot = ctrl_y - dp_px(8);
-  const int avail_h = std::max(160, stage_bot - top_y);
+  const int stage_bot = ctrl_y - dp_px(10);
   const int col_gap = dp_px(10);
-  const int stage_safe_w = ly.band_safe_span((top_y + stage_bot) / 2, avail_h, dp_px(10));
-  const int side_w = std::clamp(dp_px(96), std::max(72, min_hit), std::min(dp_px(140), stage_safe_w / 3));
-  const int avail_well_w = std::max(100, stage_safe_w - side_w - col_gap);
-  const int cell = std::clamp(std::min(avail_well_w / 10, avail_h / 20), 10, dp_px(28));
+  int top_y = dp_px(12);
+  int avail_h = 0, stage_safe_w = 0, side_w = 0, avail_well_w = 0;
+  int cell = 10, well_w = 0, well_h = 0, total_stage_w = 0, well_x = 0, well_y = 0;
+  auto solve_blocks_stage = [&](int stage_top) {
+    top_y = stage_top;
+    avail_h = std::max(160, stage_bot - top_y);
+    stage_safe_w = ly.band_safe_span((top_y + stage_bot) / 2, avail_h, dp_px(10));
+    side_w = std::clamp(dp_px(96), std::max(72, min_hit), std::min(dp_px(140), stage_safe_w / 3));
+    avail_well_w = std::max(100, stage_safe_w - side_w - col_gap);
+    cell = std::clamp(std::min(avail_well_w / 10, avail_h / 20), 10, dp_px(28));
+    well_w = 10 * cell;
+    well_h = 20 * cell;
+    total_stage_w = well_w + col_gap + side_w;
+    well_x = std::max(dp_px(8), (SCREEN_W - total_stage_w) / 2);
+    well_y = top_y + std::max(0, (avail_h - well_h) / 2);
+  };
+  solve_blocks_stage(dp_px(12));
+  if (well_x < eg.x1 + dp_px(10)) {
+    solve_blocks_stage(eg.y1 + dp_px(6));
+  }
   st.cell_px = static_cast<int16_t>(cell);
-  const int well_w = 10 * cell;
-  const int well_h = 20 * cell;
-  const int total_stage_w = well_w + col_gap + side_w;
-  const int well_x = std::max(dp_px(8), (SCREEN_W - total_stage_w) / 2);
-  const int well_y = top_y + std::max(0, (avail_h - well_h) / 2);
 
   // Well backdrop & subtle grid
   fill_rect_row_major(it, well_x, well_y, well_w, well_h, kChromeTrack);
@@ -530,7 +543,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
     draw_ctrl_btn(x0_btn + 3 * (ctrl_bw + ctrl_gap), ctrl_y, ctrl_bw, ctrl_h, "mdi:chevron-right", WidgetId::GAME_CTRL_RIGHT);
   }
 
-  render_back_button(it, ctx.cx, ctx.font_small, ly.back_y, "Exit");
+  render_game_exit_button(it, ctx);
 
   if (st.game_over) {
     char sc_str[32], bs_str[32];
@@ -554,14 +567,24 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
   const auto &ly = layout();
   const int min_hit = ly.min_hit_px();
 
-  // Compact header & wider column pitch on Regular/Expanded displays for arm's-length tap accuracy
-  const int toggle_h = std::max(dp_px(34), ly.min_row_hit_px());
-  const int toggle_cy = std::max(dp_px(10) + toggle_h / 2, ly.hdr_y - dp_px(4));
-  const int toggle_w = std::min({dp_px(260), ly.band_safe_span(toggle_cy, toggle_h, dp_px(16)), ly.max_content_w()});
-  const int status_y = toggle_cy + toggle_h / 2 + dp_px(12);
+  // Top header row: top-left < Exit + [ 1P AI | 2P ] toggle (centered on wide/square panels, side-by-side on narrow portrait)
+  const GameExitGeom eg = compute_game_exit_geom(ctx.font_small);
+  const int toggle_h = std::max(eg.h, ly.min_row_hit_px());
+  const int toggle_cy = std::max(eg.cy, eg.y0 + toggle_h / 2);
+  const int pref_w = std::min({dp_px(244), ly.band_safe_span(toggle_cy, toggle_h, dp_px(14)), ly.max_content_w()});
+  const int min_left = eg.x1 + dp_px(10);
+  const int max_right = SCREEN_W - eg.x0;
+  int toggle_w = pref_w;
+  int toggle_cx = cx;
+  if (cx - pref_w / 2 < min_left) {
+    toggle_w = std::max(2 * min_hit + dp_px(6), std::min(pref_w, max_right - min_left));
+    toggle_cx = min_left + toggle_w / 2;
+  }
+  const int status_y = toggle_cy + toggle_h / 2 + dp_px(14);
 
+  const int hud_y = game_hud_footer_y();
   const int avail_top = status_y + dp_px(14);
-  const int avail_bot = ly.back_y - dp_px(42);
+  const int avail_bot = hud_y - dp_px(20);
   const int avail_h = std::max(dp_px(140), avail_bot - avail_top);
   const int side_pad = ly.is_round ? dp_px(10) : std::max(3, dp_px(4));
   const int avail_w = ly.band_safe_span((avail_top + avail_bot) / 2, avail_h, side_pad);
@@ -745,7 +768,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
   }
 
   // Mode toggle ("1P AI" | "2P")
-  ui::segmented_toggle(it, cx, toggle_cy, toggle_w, toggle_h,
+  ui::segmented_toggle(it, toggle_cx, toggle_cy, toggle_w, toggle_h,
                        "1P AI", "2P", st.mode_2p, ctx.font_small,
                        ctx.theme_primary, ctx.col_white, ctx.col_slate,
                        WidgetId::GAME_MODE_AI, WidgetId::GAME_MODE_2P);
@@ -911,7 +934,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
                   st.ai_streak, static_cast<int>(st.streak_score), static_cast<int>(high_score_drop_four));
   }
   render_game_hud_footer(it, cx, hud_buf, ctx.font_small, ctx.col_gold);
-  render_back_button(it, cx, ctx.font_small, ly.back_y, "Exit");
+  render_game_exit_button(it, ctx);
 
   if (round_over) {
     const char *title = "DRAW!";

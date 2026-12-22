@@ -25,12 +25,14 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   auto *balls = st.balls;
   const auto &ly = layout();
   const bool is_round_table = ly.is_round;
+  const GameExitGeom eg = compute_game_exit_geom(ctx.font_small);
+  const int hud_y = game_hud_footer_y();
 
   const int table_side = std::max(6, dp_px(10));
   const int table_l = table_side;
   const int table_r = SCREEN_W - table_side;
-  const int table_top = std::max(8, dp_px(12));
-  const int table_bot = ly.back_y - dp_px(52);
+  const int table_top = eg.y1 + dp_px(6);
+  const int table_bot = hud_y - dp_px(20);
   const int table_w = std::max(160, table_r - table_l);
   const int table_h = std::max(160, table_bot - table_top);
   const int table_cr = is_round_table
@@ -110,7 +112,8 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   const int num_pegs = std::min(4, std::max(0, st.wave_num - 1));
   const float peg_ring_r = 56.0f * phys_scale;
   const float peg_r = 6.0f * phys_scale;
-  const int wall_y = is_round_table ? (ly.back_y - dp_px(60)) : table_bot;
+  const int top_wall_y = eg.y1 + dp_px(6);
+  const int wall_y = is_round_table ? (hud_y - dp_px(22)) : table_bot;
   static constexpr float PEG_BASE_ANG[4] = {-1.5707963f, 1.5707963f, 3.1415926f, 0.0f};
   float peg_x[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   float peg_y[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -242,6 +245,11 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
       }
 
       if (is_round_table) {
+        const float min_top_y = static_cast<float>(top_wall_y) + balls[i].r;
+        if (balls[i].y < min_top_y) {
+          balls[i].y = min_top_y;
+          if (balls[i].vy < 0.0f) balls[i].vy = -balls[i].vy * bounce;
+        }
         const float max_bot_y = static_cast<float>(wall_y) - balls[i].r;
         if (balls[i].y > max_bot_y) {
           balls[i].y = max_bot_y;
@@ -390,9 +398,16 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
 
   if (is_round_table) {
     fast_circle_aa(it, cx, cy, arena_r, ctx.col_dark_gray, 1.3f);
-    const int wall_hw = game_px(151);
-    fast_line(it, cx - wall_hw, wall_y, cx + wall_hw, wall_y, scale_color(ctx.col_slate, 0.45f));
-    fast_line(it, cx - wall_hw + 2, wall_y + 1, cx + wall_hw - 2, wall_y + 1, ctx.col_dark_gray);
+    const int top_wall_hw = scale_chord_half_span(static_cast<int>(arena_r), std::abs(cy - top_wall_y), false);
+    if (top_wall_hw > 8) {
+      fast_line(it, cx - top_wall_hw, top_wall_y, cx + top_wall_hw, top_wall_y, scale_color(ctx.col_slate, 0.45f));
+      fast_line(it, cx - top_wall_hw + 2, top_wall_y - 1, cx + top_wall_hw - 2, top_wall_y - 1, ctx.col_dark_gray);
+    }
+    const int bot_wall_hw = scale_chord_half_span(static_cast<int>(arena_r), std::abs(wall_y - cy), false);
+    if (bot_wall_hw > 8) {
+      fast_line(it, cx - bot_wall_hw, wall_y, cx + bot_wall_hw, wall_y, scale_color(ctx.col_slate, 0.45f));
+      fast_line(it, cx - bot_wall_hw + 2, wall_y + 1, cx + bot_wall_hw - 2, wall_y + 1, ctx.col_dark_gray);
+    }
   } else {
     const float tr_f = static_cast<float>(table_cr);
     stroke_round_rect_aa(it, table_l, table_top, table_w, table_h, tr_f,
@@ -405,7 +420,7 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   std::snprintf(hud_buf, sizeof(hud_buf), "W%d  •  %d/5  •  %ds  •  %d",
                 st.wave_num, sunk_count, time_remaining, st.game_score);
   render_game_hud_footer(it, cx, hud_buf, ctx.font_small, time_remaining < 10 ? ctx.col_orange : ctx.col_gold);
-  render_back_button(it, cx, ctx.font_small, layout().back_y, "Exit");
+  render_game_exit_button(it, ctx);
 
   fast_circle_aa(it, hole_cx, hole_cy, 34.0f * phys_scale, ctx.col_dark_gray, 1.3f);
   fast_circle_aa(it, hole_cx, hole_cy, 30.0f * phys_scale, ctx.col_slate, 1.4f);
@@ -525,7 +540,9 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   const uint32_t now_ms = ctx.now_ms;
   auto &st = arena.archery;
   auto *pinned = st.pinned;
-  const float target_base_y = static_cast<float>(std::max(dp_px(72), (SCREEN_H * 24) / 100));
+  const GameExitGeom eg = compute_game_exit_geom(ctx.font_small);
+  const int hud_y = game_hud_footer_y();
+  const float target_base_y = static_cast<float>(std::max({eg.y1 + game_px(62), dp_px(76), (SCREEN_H * 25) / 100}));
 
   auto clear_pinned = [&]() {
     st.pinned_count = 0;
@@ -570,7 +587,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   const float sway_spd = 0.78f + static_cast<float>(std::min(6, st.round_num - 1)) * 0.16f;
   st.target_phase += sway_spd * dt;
 
-  const float bow_y = static_cast<float>(layout().back_y - dp_px(88));
+  const float bow_y = static_cast<float>(hud_y - dp_px(44));
   const float target_x = static_cast<float>(cx) + fast_sin(st.target_phase) * game_f(102.0f);
   const float target_y = target_base_y + fast_cos(st.target_phase * 1.4f) * game_f(24.0f);
 
@@ -578,7 +595,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   st.wind_speed = fast_sin(static_cast<float>(now_ms % 62832U) * 0.00065f) * max_wind;
 
   const float max_aim_dx = game_f(173.0f);
-  const float min_aim_y = static_cast<float>(dp_px(48));
+  const float min_aim_y = static_cast<float>(eg.y1 + dp_px(12));
   const float max_aim_y = bow_y - static_cast<float>(dp_px(50));
   float raw_ax = std::clamp(static_cast<float>(cx) + roll_delta * game_f(6.8f),
                             static_cast<float>(cx) - max_aim_dx, static_cast<float>(cx) + max_aim_dx);
@@ -867,7 +884,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
   std::snprintf(hud_buf, sizeof(hud_buf), "R%d  •  %d Arr  •  %s  •  %d",
                 st.round_num, st.arrows_left, wind_buf, st.arch_score);
   render_game_hud_footer(it, cx, hud_buf, ctx.font_small, ctx.col_gold);
-  render_back_button(it, cx, ctx.font_small, layout().back_y, "Exit");
+  render_game_exit_button(it, ctx);
 
   if (st.round_over) {
     char title_buf[32];
@@ -1039,7 +1056,7 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
   st.smooth_paddle_x += (raw_target_x - st.smooth_paddle_x) * 0.34f;
 #else
   (void)roll_delta;
-  if (!st.round_over && touch_gesture().active && touch_gesture().last_y < ly.back_y - dp_px(24)) {
+  if (!st.round_over && touch_gesture().active && touch_gesture().last_y > compute_game_exit_geom(ctx.font_small).y1) {
     st.touch_target_x = std::clamp(static_cast<float>(touch_gesture().last_x),
                                    static_cast<float>(cx - max_pad_dx),
                                    static_cast<float>(cx + max_pad_dx));
@@ -1386,7 +1403,7 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
                   st.wave_num, st.lives_left, bricks_remaining, st.bricks_score);
   }
   render_game_hud_footer(it, cx, bo_hud, ctx.font_small, ctx.col_gold);
-  render_back_button(it, cx, ctx.font_small, ly.back_y, "Exit");
+  render_game_exit_button(it, ctx);
 
   for (int b = 0; b < st.brick_count; b++) {
     if (bricks[b].hp == 0) continue;

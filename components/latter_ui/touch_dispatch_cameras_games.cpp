@@ -108,16 +108,8 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
     const uint32_t tkey = make_tap_target_key(PageId::GAMES, wid, 0);
     if (rs.nav.active_game > 0) {
       if (wid == WidgetId::BACK_BUTTON) {
-        if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-          teardown_active_game_session();
-          eng.clear_game_drag_state();
-          rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
-          if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) {
-            return true;
-          }
-          mark_dirty_full();
-          rt.schedule_disp();
-        }
+        // Resolve active-game Exit on deliberate tap release (on_touch_up) so accidental
+        // brushes/swipes never abort a game mid-round, and block playfield actions on down.
         return true;
       }
       if (wid == WidgetId::GAME_OVER_CTA && active_game_is_round_over()) {
@@ -263,6 +255,19 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
   const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
 
   if (rs.nav.gui_page == PageId::GAMES) {
+    if (rs.nav.active_game > 0 && wid == WidgetId::BACK_BUTTON) {
+      if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        teardown_active_game_session();
+        clear_game_drag_state();
+        rt_.cmd(UiHostCmd::STOP_ALARM_SOUND);
+        if (TouchGestureEngine::return_from_shortcut_origin_(rs, rt_, now_rel)) {
+          return true;
+        }
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
+      return true;
+    }
     if (wid == WidgetId::GAME_OVER_CTA && rs.nav.active_game > 0 && active_game_is_round_over()) {
       if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         game_input().push(GameInputCmd::PLAY_AGAIN);

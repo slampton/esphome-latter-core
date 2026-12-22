@@ -84,6 +84,70 @@ struct BricksState {
   char banner_text[32];
 };
 
+struct GameExitGeom {
+  int x0;
+  int y0;
+  int w;
+  int h;
+  int cx;
+  int cy;
+  int x1;
+  int y1;
+  bool top_center;
+};
+
+inline GameExitGeom compute_game_exit_geom(UiFontView font = nullptr) noexcept {
+  const auto &ly = layout();
+  const int h = std::clamp(dp_px(32), 26, dp_px(44));
+  const int r_cap = h / 2;
+  const int w = (font != nullptr)
+                    ? std::clamp(ui::action_pill_fit_w("< Exit", font, dp_px(108)), dp_px(64), dp_px(108))
+                    : std::clamp(dp_px(82), 60, dp_px(108));
+  const int margin = std::max(8, dp_px(10));
+  int x0 = margin;
+  int y0 = margin;
+  const bool top_center = ly.is_round;
+  if (top_center) {
+    const int r_outer = SCREEN_MIN_DIM / 2;
+    const int r_allow = std::max(1, r_outer - margin - r_cap);
+    const int dx_cap = std::max(0, w / 2 - r_cap);
+    const int max_dy = (dx_cap < r_allow) ? scale_chord_half_span(r_allow, dx_cap, false) : 0;
+    const int cy_fit = std::max(margin + r_cap, SCREEN_CY - max_dy);
+    x0 = SCREEN_CX - w / 2;
+    y0 = cy_fit - r_cap;
+  } else if (ly.spec.corner_r > margin + r_cap) {
+    // Concentric 45-degree nest inside rounded-rect top-left corner (Mobile R=76, Wrist R=116)
+    const int r_allow = std::max(0, ly.spec.corner_r - margin - r_cap);
+    const int d45 = (r_allow * 707) / 1000;
+    const int cap_c = ly.spec.corner_r - d45;
+    x0 = std::max(margin, cap_c - r_cap);
+    y0 = std::max(margin, cap_c - r_cap);
+  }
+  return GameExitGeom{
+      x0, y0, w, h,
+      x0 + w / 2, y0 + h / 2,
+      x0 + w, y0 + h,
+      top_center,
+  };
+}
+
+inline void render_game_exit_button(Rgb565Surface &it, const UiFrameContext &ctx) {
+  const GameExitGeom eg = compute_game_exit_geom(ctx.font_small);
+  ui::action_pill(it, eg.x0, eg.w, eg.cy, eg.h,
+                  ui::chrome_card_brd_on(), ui::chrome_card_bg_off(),
+                  "< Exit", ctx.col_silver, ctx.font_small,
+                  WidgetId::NONE);
+  const int pad = std::max(0, (layout().min_hit_px() - std::min(eg.w, eg.h) + 1) / 2);
+  frame_hits().add_rect(eg.x0, eg.y0, eg.w, eg.h, WidgetId::BACK_BUTTON, kHitTap, 0, pad);
+}
+
+inline int game_hud_footer_y() noexcept {
+  const auto &ly = layout();
+  if (ly.is_round) return ly.back_y - dp_px(10);
+  if (ly.spec.corner_r > dp_px(24)) return ly.back_y - dp_px(6);
+  return SCREEN_H - std::max(dp_px(18), UiLayout::mm_to_px(2.8f));
+}
+
 struct BricksCourtGeom {
   bool is_round;
   int court_l;
@@ -103,6 +167,8 @@ struct BricksCourtGeom {
 
 inline BricksCourtGeom compute_bricks_court_geom() noexcept {
   const auto &ly = layout();
+  const GameExitGeom eg = compute_game_exit_geom();
+  const int hud_y = game_hud_footer_y();
   BricksCourtGeom g{};
   if (ly.is_round) {
     g.is_round = true;
@@ -113,11 +179,11 @@ inline BricksCourtGeom compute_bricks_court_geom() noexcept {
     g.court_w = 2 * g.dome_r;
     g.court_cr = g.dome_r;
 #if LATTER_HAS_IMU
-    g.paddle_y = std::min(ly.back_y - dp_px(76), SCREEN_CY + game_px(117));
+    g.paddle_y = std::min(hud_y - dp_px(36), SCREEN_CY + game_px(122));
 #else
-    g.paddle_y = std::min(ly.back_y - dp_px(88), SCREEN_CY + game_px(108));
+    g.paddle_y = std::min(hud_y - dp_px(54), SCREEN_CY + game_px(108));
 #endif
-    g.slider_y = std::min(ly.back_y - dp_px(54), g.paddle_y + dp_px(24));
+    g.slider_y = std::min(hud_y - dp_px(18), g.paddle_y + dp_px(24));
     g.court_h = std::max(120, g.paddle_y - g.court_top);
     g.paddle_w = game_px(58);
     g.paddle_h = std::max(8, game_px(10));
@@ -133,31 +199,36 @@ inline BricksCourtGeom compute_bricks_court_geom() noexcept {
 
   g.is_round = false;
   const int side_m = std::max(6, dp_px(10));
-  const int avail_top = std::max(8, dp_px(14));
-  const int hud_y = ly.back_y - dp_px(34);
 #if LATTER_HAS_IMU
-  const int max_pad_y = hud_y - dp_px(26);
+  const int max_pad_y = hud_y - dp_px(24);
 #else
   const int min_finger_gap = std::max(dp_px(62), UiLayout::mm_to_px(8.5f));
   const int slider_bot_lim = hud_y - dp_px(24);
   const int max_pad_y = slider_bot_lim - min_finger_gap;
 #endif
   const int avail_w = std::max(dp_px(200), SCREEN_W - 2 * side_m);
-  const int avail_h = std::max(dp_px(150), max_pad_y - avail_top);
 
-  // Lock canonical horizontal arcade court aspect ratio (~1.28:1 .. 1.45:1) so bounce angles
-  // feel identical across narrow portrait (Remote), square (Mobile/Desk), and wide 7"-10" panels.
-  g.court_h = std::max(dp_px(150), std::min(avail_h, (avail_w * 100) / 128));
-  g.court_w = std::max(dp_px(190), std::min(avail_w, (g.court_h * 145) / 100));
-  g.court_l = (SCREEN_W - g.court_w) / 2;
-  g.court_r = g.court_l + g.court_w;
-  const int extra_v = std::max(0, avail_h - g.court_h);
+  auto solve_rect_court = [&](int avail_top) {
+    const int avail_h = std::max(dp_px(150), max_pad_y - avail_top);
+    // Lock canonical horizontal arcade court aspect ratio (~1.28:1 .. 1.45:1) so bounce angles
+    // feel identical across narrow portrait (Remote), square (Mobile/Desk), and wide 7"-10" panels.
+    g.court_h = std::max(dp_px(150), std::min(avail_h, (avail_w * 100) / 128));
+    g.court_w = std::max(dp_px(190), std::min(avail_w, (g.court_h * 145) / 100));
+    g.court_l = (SCREEN_W - g.court_w) / 2;
+    g.court_r = g.court_l + g.court_w;
+    const int extra_v = std::max(0, avail_h - g.court_h);
 #if LATTER_HAS_IMU
-  g.court_top = avail_top + extra_v / 2;
+    g.court_top = avail_top + extra_v / 2;
 #else
-  g.court_top = avail_top + std::min(dp_px(24), extra_v / 3);
+    g.court_top = avail_top + std::min(dp_px(24), extra_v / 3);
 #endif
-  g.paddle_y = g.court_top + g.court_h;
+    g.paddle_y = g.court_top + g.court_h;
+  };
+
+  solve_rect_court(std::max(8, dp_px(12)));
+  if (g.court_l < eg.x1 + dp_px(8)) {
+    solve_rect_court(eg.y1 + dp_px(6));
+  }
   g.court_cr = std::max(kRadiusCardPx(),
                         (ly.spec.corner_r > side_m)
                             ? std::max(0, ly.spec.corner_r - std::max(g.court_l, g.court_top))
@@ -294,9 +365,9 @@ inline uint32_t xorshift32_step(uint32_t &state, uint32_t salt = 0U) noexcept {
 inline void render_game_hud_footer(Rgb565Surface &it, int cx, const char *text,
                                    UiFontView font, UiColor col) {
   const auto &ly = layout();
-  const int hud_y = ly.back_y - dp_px(34);
+  const int hud_y = game_hud_footer_y();
   const std::string fit = fit_text_to_width_font(
-      text != nullptr ? text : "", ly.safe_span(hud_y, dp_px(16)), font);
+      text != nullptr ? text : "", ly.safe_span(hud_y, dp_px(14)), font);
   ui::shadow_print(it, cx, hud_y, font, col, UiTextAlign::CENTER, fit.c_str());
 }
 
