@@ -688,7 +688,7 @@ enum class ActiveBrightnessTargetKind : uint8_t {
 struct ActiveBrightnessTarget {
   ActiveBrightnessTargetKind kind{ActiveBrightnessTargetKind::MANUAL};
   PrefKey pref_key{PrefKey::MANUAL_BRIGHTNESS};
-  uint8_t pct{80};
+  uint8_t pct{static_cast<uint8_t>(kPrefDefaultManualBrightness)};
   const char *context_label{"Manual"};  // "Bedtime", "Manual", "Auto · Day", "Auto · Night", "Ambient", "Ambient · Override"
 };
 
@@ -996,8 +996,8 @@ inline void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p, boo
     p.battery_hibernate_timeout = 2;
     p.ble_beacon_mode = 1;
     p.screensaver_mode = 0;  // "Docked Only"
-    p.day_brightness = 80;
-    p.night_brightness = 25;
+    p.day_brightness = 70;
+    p.night_brightness = 15;
   } else if (is_round_display && has_battery) {
     p.wake_word_mode = 0;
     p.tap_to_wake = 2;

@@ -481,15 +481,15 @@ inline constexpr std::string_view kPrefDefaultScreensaverStyle = "Clock Face";
 inline constexpr std::array<std::string_view, 4> kPrefOptsAutoBrightnessMode = {{"Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"}};
 inline constexpr uint8_t kPrefDefaultAutoBrightnessModeIdx = 1U;
 inline constexpr std::string_view kPrefDefaultAutoBrightnessMode = "Sun Synchronized";
-inline constexpr int32_t kPrefDefaultManualBrightness = 80;  // [1..100, step 1]
+inline constexpr int32_t kPrefDefaultManualBrightness = 70;  // [1..100, step 1]
 inline constexpr int32_t kPrefMinManualBrightness = 1;
 inline constexpr int32_t kPrefMaxManualBrightness = 100;
 inline constexpr int32_t kPrefStepManualBrightness = 1;
-inline constexpr int32_t kPrefDefaultDayBrightness = 90;  // [1..100, step 1]
+inline constexpr int32_t kPrefDefaultDayBrightness = 80;  // [1..100, step 1]
 inline constexpr int32_t kPrefMinDayBrightness = 1;
 inline constexpr int32_t kPrefMaxDayBrightness = 100;
 inline constexpr int32_t kPrefStepDayBrightness = 1;
-inline constexpr int32_t kPrefDefaultNightBrightness = 35;  // [1..100, step 1]
+inline constexpr int32_t kPrefDefaultNightBrightness = 20;  // [1..100, step 1]
 inline constexpr int32_t kPrefMinNightBrightness = 1;
 inline constexpr int32_t kPrefMaxNightBrightness = 100;
 inline constexpr int32_t kPrefStepNightBrightness = 1;
@@ -597,7 +597,7 @@ inline constexpr int32_t kPrefDefaultBedtimeEndHour = 7;  // [0..23, step 1]
 inline constexpr int32_t kPrefMinBedtimeEndHour = 0;
 inline constexpr int32_t kPrefMaxBedtimeEndHour = 23;
 inline constexpr int32_t kPrefStepBedtimeEndHour = 1;
-inline constexpr int32_t kPrefDefaultBedtimeBrightness = 15;  // [1..100, step 1]
+inline constexpr int32_t kPrefDefaultBedtimeBrightness = 5;  // [1..100, step 1]
 inline constexpr int32_t kPrefMinBedtimeBrightness = 1;
 inline constexpr int32_t kPrefMaxBedtimeBrightness = 100;
 inline constexpr int32_t kPrefStepBedtimeBrightness = 1;
@@ -705,9 +705,9 @@ inline constexpr std::array<PrefContractSpec, 87> kPrefContractSpecs = {{
     {DevicePrefsField::SCREENSAVER_MODE, "screensaver_mode", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsScreensaverMode}, kPrefDefaultScreensaverMode, false, 0, kPrefDefaultScreensaverModeIdx, false, 0, 0, 0},
     {DevicePrefsField::SCREENSAVER_STYLE, "screensaver_style", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsScreensaverStyle}, kPrefDefaultScreensaverStyle, false, 0, kPrefDefaultScreensaverStyleIdx, false, 0, 0, 0},
     {DevicePrefsField::AUTO_BRIGHTNESS_MODE, "auto_brightness_mode", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsAutoBrightnessMode}, kPrefDefaultAutoBrightnessMode, false, 1, kPrefDefaultAutoBrightnessModeIdx, false, 0, 0, 0},
-    {DevicePrefsField::MANUAL_BRIGHTNESS, "manual_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "80", false, kPrefDefaultManualBrightness, 0U, true, kPrefMinManualBrightness, kPrefMaxManualBrightness, kPrefStepManualBrightness},
-    {DevicePrefsField::DAY_BRIGHTNESS, "day_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "90", false, kPrefDefaultDayBrightness, 0U, true, kPrefMinDayBrightness, kPrefMaxDayBrightness, kPrefStepDayBrightness},
-    {DevicePrefsField::NIGHT_BRIGHTNESS, "night_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "35", false, kPrefDefaultNightBrightness, 0U, true, kPrefMinNightBrightness, kPrefMaxNightBrightness, kPrefStepNightBrightness},
+    {DevicePrefsField::MANUAL_BRIGHTNESS, "manual_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "70", false, kPrefDefaultManualBrightness, 0U, true, kPrefMinManualBrightness, kPrefMaxManualBrightness, kPrefStepManualBrightness},
+    {DevicePrefsField::DAY_BRIGHTNESS, "day_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "80", false, kPrefDefaultDayBrightness, 0U, true, kPrefMinDayBrightness, kPrefMaxDayBrightness, kPrefStepDayBrightness},
+    {DevicePrefsField::NIGHT_BRIGHTNESS, "night_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "20", false, kPrefDefaultNightBrightness, 0U, true, kPrefMinNightBrightness, kPrefMaxNightBrightness, kPrefStepNightBrightness},
     {DevicePrefsField::DAY_START_HOUR, "day_start_hour", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "7", false, kPrefDefaultDayStartHour, 0U, true, kPrefMinDayStartHour, kPrefMaxDayStartHour, kPrefStepDayStartHour},
     {DevicePrefsField::NIGHT_START_HOUR, "night_start_hour", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "20", false, kPrefDefaultNightStartHour, 0U, true, kPrefMinNightStartHour, kPrefMaxNightStartHour, kPrefStepNightStartHour},
     {DevicePrefsField::ACCENT_COLOR, "accent_color", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsAccentColor}, kPrefDefaultAccentColor, false, 0, kPrefDefaultAccentColorIdx, false, 0, 0, 0},
@@ -749,7 +749,7 @@ inline constexpr std::array<PrefContractSpec, 87> kPrefContractSpecs = {{
     {DevicePrefsField::BEDTIME_SCHEDULE, "bedtime_schedule", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "0", kPrefDefaultBedtimeSchedule, 0, 0U, false, 0, 0, 0},
     {DevicePrefsField::BEDTIME_START_HOUR, "bedtime_start_hour", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "22", false, kPrefDefaultBedtimeStartHour, 0U, true, kPrefMinBedtimeStartHour, kPrefMaxBedtimeStartHour, kPrefStepBedtimeStartHour},
     {DevicePrefsField::BEDTIME_END_HOUR, "bedtime_end_hour", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "7", false, kPrefDefaultBedtimeEndHour, 0U, true, kPrefMinBedtimeEndHour, kPrefMaxBedtimeEndHour, kPrefStepBedtimeEndHour},
-    {DevicePrefsField::BEDTIME_BRIGHTNESS, "bedtime_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "15", false, kPrefDefaultBedtimeBrightness, 0U, true, kPrefMinBedtimeBrightness, kPrefMaxBedtimeBrightness, kPrefStepBedtimeBrightness},
+    {DevicePrefsField::BEDTIME_BRIGHTNESS, "bedtime_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "5", false, kPrefDefaultBedtimeBrightness, 0U, true, kPrefMinBedtimeBrightness, kPrefMaxBedtimeBrightness, kPrefStepBedtimeBrightness},
     {DevicePrefsField::CAMERA_DEFAULT_VIEW, "camera_default_view", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsCameraDefaultView}, kPrefDefaultCameraDefaultView, false, 0, kPrefDefaultCameraDefaultViewIdx, false, 0, 0, 0},
     {DevicePrefsField::CAMERA_CAROUSEL_INTERVAL, "camera_carousel_interval", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsCameraCarouselInterval}, kPrefDefaultCameraCarouselInterval, false, 1, kPrefDefaultCameraCarouselIntervalIdx, false, 0, 0, 0},
     {DevicePrefsField::CAMERA_FRAMING, "camera_framing", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsCameraFraming}, kPrefDefaultCameraFraming, false, 0, kPrefDefaultCameraFramingIdx, false, 0, 0, 0},

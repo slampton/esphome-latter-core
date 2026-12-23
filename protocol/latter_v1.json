@@ -2274,7 +2274,7 @@
     {
       "key": "manual_brightness",
       "domain": "number",
-      "default": 80,
+      "default": 70,
       "options": [],
       "min": 1,
       "max": 100,
@@ -2284,7 +2284,7 @@
     {
       "key": "day_brightness",
       "domain": "number",
-      "default": 90,
+      "default": 80,
       "options": [],
       "min": 1,
       "max": 100,
@@ -2294,7 +2294,7 @@
     {
       "key": "night_brightness",
       "domain": "number",
-      "default": 35,
+      "default": 20,
       "options": [],
       "min": 1,
       "max": 100,
@@ -2841,7 +2841,7 @@
     {
       "key": "bedtime_brightness",
       "domain": "number",
-      "default": 15,
+      "default": 5,
       "options": [],
       "min": 1,
       "max": 100,

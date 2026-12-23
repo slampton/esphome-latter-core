@@ -205,5 +205,5 @@ light:
     gamma_correct: 1.0
     default_transition_length: 0s
     initial_state:
-      brightness: 90%
+      brightness: 80%
     restore_mode: ALWAYS_ON

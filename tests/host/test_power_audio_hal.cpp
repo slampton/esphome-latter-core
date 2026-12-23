@@ -1280,6 +1280,8 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     LATTER_CHECK(std::string_view(latter_core::pref_screensaver_mode_cstr(p_wall)) == "Never");
     LATTER_CHECK(std::string_view(latter_core::pref_ble_beacon_mode_cstr(p_wall)) == "Handheld Only");
     LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_wall)) == "Minimal Digital");
+    LATTER_CHECK(p_wall.day_brightness_pct() == 80U && p_wall.night_brightness_pct() == 20U &&
+                 p_wall.manual_brightness_pct() == 70U && p_wall.bedtime_brightness_pct() == 5U);
 
     latter_core::PersistedDevicePrefs p_pocket{};
     latter_core::seed_hardware_sleep_defaults_for_traits(p_pocket, false, false, true, true);
@@ -1290,7 +1292,8 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     latter_core::PersistedDevicePrefs p_wear{};
     latter_core::seed_hardware_sleep_defaults_for_traits(p_wear, false, true, false, true);
     LATTER_CHECK(std::string_view(latter_core::pref_tap_to_wake_cstr(p_wear)) == "Double Tap");
-    LATTER_CHECK(p_wear.day_brightness_pct() == 80U && p_wear.night_brightness_pct() == 25U);
+    LATTER_CHECK(p_wear.day_brightness_pct() == 70U && p_wear.night_brightness_pct() == 15U &&
+                 p_wear.bedtime_brightness_pct() == 5U);
     LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_wear)) == "Minimal Digital");
 
     latter_core::PersistedDevicePrefs p_hand{};
