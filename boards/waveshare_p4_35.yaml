@@ -66,7 +66,7 @@ latter_core:
     pin: 28
     pwm_hz: 5000
     pwm_bits: 12
-    duty_min_pm: 3
+    duty_min_pm: 1
     duty_max_pm: 1000
   power:
     # Fitted cell (boards/facts power.battery_mah): the charge profile, state of charge and cutoff derive

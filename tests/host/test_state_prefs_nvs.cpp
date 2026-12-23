@@ -95,7 +95,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122102") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122201") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -953,7 +953,9 @@ void test_full_spectrum_brightness_d065() {
   LATTER_CHECK(hal_map_perceptual_u32(0.00005f, 10U, 255U, 2.20f) == 0U);
 
   LATTER_CHECK(hal_map_dcs_brightness(0.0f) == 0U);
-  LATTER_CHECK(hal_map_dcs_brightness(0.01f) == 10U);
+  LATTER_CHECK(hal_map_dcs_brightness(0.01f) == 2U);
+  LATTER_CHECK(hal_map_dcs_brightness(0.02f) > hal_map_dcs_brightness(0.01f));
+  LATTER_CHECK(hal_map_dcs_brightness(0.03f) > hal_map_dcs_brightness(0.02f));
   LATTER_CHECK(hal_map_dcs_brightness(1.00f) == 255U);
   const uint8_t dcs_35 = hal_map_dcs_brightness(0.35f);
   const uint8_t dcs_50 = hal_map_dcs_brightness(0.50f);
@@ -962,39 +964,82 @@ void test_full_spectrum_brightness_d065() {
   uint8_t prev_dcs = 0U;
   for (int pct = 1; pct <= 100; ++pct) {
     const uint8_t cur = hal_map_dcs_brightness(static_cast<float>(pct) * 0.01f);
-    LATTER_CHECK(cur >= 10U && cur >= prev_dcs);
+    LATTER_CHECK(cur >= 2U && cur > prev_dcs);
     prev_dcs = cur;
   }
 
   LATTER_CHECK(hal_backlight_max_duty(12U) == 4095U);
-  LATTER_CHECK(hal_map_pwm_on_duty(0.0f, 12U, 3U, 1000U) == 0U);
-  const uint32_t pwm_fet_1 = hal_map_pwm_on_duty(0.01f, 12U, 3U, 1000U);
-  const uint32_t pwm_fet_35 = hal_map_pwm_on_duty(0.35f, 12U, 3U, 1000U);
-  const uint32_t pwm_fet_50 = hal_map_pwm_on_duty(0.50f, 12U, 3U, 1000U);
-  const uint32_t pwm_fet_100 = hal_map_pwm_on_duty(1.00f, 12U, 3U, 1000U);
-  LATTER_CHECK(pwm_fet_1 == 12U);
-  LATTER_CHECK(pwm_fet_35 > 350U && pwm_fet_35 < 450U);
+  LATTER_CHECK(hal_map_pwm_on_duty(0.0f, 12U, 1U, 1000U) == 0U);
+  const uint32_t pwm_fet_1 = hal_map_pwm_on_duty(0.01f, 12U, 1U, 1000U);
+  const uint32_t pwm_fet_2 = hal_map_pwm_on_duty(0.02f, 12U, 1U, 1000U);
+  const uint32_t pwm_fet_3 = hal_map_pwm_on_duty(0.03f, 12U, 1U, 1000U);
+  const uint32_t pwm_fet_35 = hal_map_pwm_on_duty(0.35f, 12U, 1U, 1000U);
+  const uint32_t pwm_fet_50 = hal_map_pwm_on_duty(0.50f, 12U, 1U, 1000U);
+  const uint32_t pwm_fet_100 = hal_map_pwm_on_duty(1.00f, 12U, 1U, 1000U);
+  LATTER_CHECK(pwm_fet_1 == 4U);
+  LATTER_CHECK(pwm_fet_2 > pwm_fet_1 && pwm_fet_3 > pwm_fet_2);
+  LATTER_CHECK(pwm_fet_35 > 500U && pwm_fet_35 < 650U);
   LATTER_CHECK(pwm_fet_50 > pwm_fet_35 && pwm_fet_50 < 2048U);
   LATTER_CHECK(pwm_fet_100 == 4095U);
 
-  LATTER_CHECK(hal_map_pwm_on_duty(0.0f, 12U, 480U, 1000U) == 0U);
-  const uint32_t pwm_rc_1 = hal_map_pwm_on_duty(0.01f, 12U, 480U, 1000U);
-  const uint32_t pwm_rc_35 = hal_map_pwm_on_duty(0.35f, 12U, 480U, 1000U);
-  const uint32_t pwm_rc_50 = hal_map_pwm_on_duty(0.50f, 12U, 480U, 1000U);
-  const uint32_t pwm_rc_100 = hal_map_pwm_on_duty(1.00f, 12U, 480U, 1000U);
-  LATTER_CHECK(pwm_rc_1 == 1965U);
+  LATTER_CHECK(hal_map_pwm_on_duty(0.0f, 12U, 452U, 1000U) == 0U);
+  const uint32_t pwm_rc_1 = hal_map_pwm_on_duty(0.01f, 12U, 452U, 1000U);
+  const uint32_t pwm_rc_2 = hal_map_pwm_on_duty(0.02f, 12U, 452U, 1000U);
+  const uint32_t pwm_rc_3 = hal_map_pwm_on_duty(0.03f, 12U, 452U, 1000U);
+  const uint32_t pwm_rc_5 = hal_map_pwm_on_duty(0.05f, 12U, 452U, 1000U);
+  const uint32_t pwm_rc_35 = hal_map_pwm_on_duty(0.35f, 12U, 452U, 1000U);
+  const uint32_t pwm_rc_50 = hal_map_pwm_on_duty(0.50f, 12U, 452U, 1000U);
+  const uint32_t pwm_rc_100 = hal_map_pwm_on_duty(1.00f, 12U, 452U, 1000U);
+  LATTER_CHECK(pwm_rc_1 == 1850U);
+  LATTER_CHECK(pwm_rc_2 > pwm_rc_1 && pwm_rc_3 > pwm_rc_2 && pwm_rc_5 > pwm_rc_3);
   LATTER_CHECK(pwm_rc_35 > 2100U && pwm_rc_35 < 2250U);
   LATTER_CHECK(pwm_rc_50 > pwm_rc_35 && pwm_rc_50 < 3030U);
   LATTER_CHECK(pwm_rc_100 == 4095U);
 
   LATTER_CHECK(std::fabs(resolve_screensaver_brightness(1.00f) - 0.45f) < 1e-4f);
   LATTER_CHECK(std::fabs(resolve_screensaver_brightness(0.80f) - 0.36f) < 1e-4f);
-  LATTER_CHECK(std::fabs(resolve_screensaver_brightness(0.10f) - 0.05f) < 1e-4f);
-  LATTER_CHECK(std::fabs(resolve_screensaver_brightness(0.03f) - 0.03f) < 1e-4f);
+  LATTER_CHECK(std::fabs(resolve_screensaver_brightness(0.10f) - 0.045f) < 1e-4f);
+  LATTER_CHECK(std::fabs(resolve_screensaver_brightness(0.02f) - 0.01f) < 1e-4f);
   LATTER_CHECK(std::fabs(resolve_screensaver_brightness(0.01f) - 0.01f) < 1e-4f);
+  LATTER_CHECK(std::fabs(resolve_screensaver_brightness(0.08f, true) - 0.056f) < 1e-4f);
   LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.15f) - 0.0525f) < 1e-4f);
-  LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.05f) - 0.02f) < 1e-4f);
+  LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.05f) - 0.0175f) < 1e-4f);
+  LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.02f) - 0.01f) < 1e-4f);
   LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.01f) - 0.01f) < 1e-4f);
+
+  // Volatile raw-duty bench command (`bri_raw:<N>` / `bri_raw:off`) & pure-C++ sync plan
+  persisted_prefs() = PersistedDevicePrefs{};
+  persisted_prefs().auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
+  persisted_prefs().manual_brightness = 1U;
+  runtime_state().nav.display_power_state = 0;
+  runtime_state().nav.bench_raw_bri = -1;
+  runtime_state().nav.last_applied_bench_raw_bri = -1;
+  const auto bri_raw_set = evaluate_device_command("bri_raw:450", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 450 && bri_raw_set.sync_brightness && !bri_raw_set.wake_to_active);
+  const auto plan_bench_apply = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
+  LATTER_CHECK(!plan_bench_apply.apply_call && plan_bench_apply.apply_hal_direct);
+  const auto plan_bench_noop = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
+  LATTER_CHECK(!plan_bench_noop.apply_call && !plan_bench_noop.apply_hal_direct);
+  // Sub-percent low-end transition (0.014f -> 0.010f, delta=0.004f) must not be swallowed
+  const auto plan_subpct = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.014f);
+  LATTER_CHECK(plan_subpct.apply_call && std::fabs(plan_subpct.target_bri - 0.01f) < 1e-4f);
+  // Non-canonical `bri_raw:clear` is rejected; `bri_raw:off` clears cleanly
+  (void)evaluate_device_command("bri_raw:clear", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 450);
+  runtime_state().nav.display_power_state = 2;
+  const auto bri_raw_wake = evaluate_device_command("bri_raw:445", 1000U, false, false, "test", 720, 720);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 445 && bri_raw_wake.wake_to_active);
+  runtime_state().nav.display_power_state = 0;
+  const auto bri_raw_off = evaluate_device_command("bri_raw:off", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == -1 && bri_raw_off.sync_brightness);
+  const auto plan_bench_clear = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
+  LATTER_CHECK(!plan_bench_clear.apply_call && plan_bench_clear.apply_hal_direct);
+  // Studio / HA preference brightness update also clears bench_raw_bri
+  runtime_state().nav.bench_raw_bri = 452;
+  device_prefs_state().last_effects = kPrefEffectBrightness;
+  const auto prefs_bri_plan = evaluate_device_prefs_effects(1100U, 0U, true);
+  LATTER_CHECK(prefs_bri_plan.sync_display_brightness && runtime_state().nav.bench_raw_bri == -1);
+  runtime_state().nav.last_applied_bench_raw_bri = -1;
 
   PersistedDevicePrefs p{};
   PrefMask chg{};
@@ -1812,7 +1857,7 @@ void test_settings_audit_prefs_policies_and_ui() {
   LATTER_CHECK(!p.dnd_allow_critical);
 
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SCREENSAVER_BRIGHTNESS, "3", chg, eff));
-  LATTER_CHECK(p.screensaver_brightness == 5U);
+  LATTER_CHECK(p.screensaver_brightness == 3U);
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SCREENSAVER_BRIGHTNESS, "25", chg, eff));
   LATTER_CHECK(p.screensaver_brightness == 25U);
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SCREENSAVER_BRIGHTNESS, "0", chg, eff));

@@ -414,7 +414,6 @@ struct PersistedDevicePrefs {
   }
   constexpr uint8_t screensaver_brightness_pct() const noexcept {
     if (screensaver_brightness == 0U) return 0U;
-    if (screensaver_brightness < 5U) return 5U;
     return (screensaver_brightness <= 100U) ? screensaver_brightness : 100U;
   }
   constexpr GlassStyle glass_style_enum() const noexcept {
@@ -665,14 +664,14 @@ inline constexpr float resolve_screensaver_brightness(float active_bri,
                                                       bool photo_frame = false) noexcept {
   const float b = std::clamp(active_bri, 0.0f, 1.0f);
   if (photo_frame) {
-    return std::min(b, std::max(0.08f, b * 0.70f));
+    return std::min(b, std::max(0.01f, b * 0.70f));
   }
-  return std::min(b, std::max(0.05f, b * 0.45f));
+  return std::min(b, std::max(0.01f, b * 0.45f));
 }
 
 inline constexpr float resolve_bedtime_ambient_brightness(float bedtime_bri) noexcept {
   const float b = std::clamp(bedtime_bri, 0.0f, 1.0f);
-  return std::min(b, std::max(0.02f, b * 0.35f));
+  return std::min(b, std::max(0.01f, b * 0.35f));
 }
 
 inline const char *pref_auto_brightness_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAutoBrightnessMode, p.auto_brightness_mode, kPrefDefaultAutoBrightnessModeIdx); }

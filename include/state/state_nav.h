@@ -237,6 +237,8 @@ struct NavRuntimeState {
   uint32_t sleep_start_time = 0;
   uint32_t standby_entered_ms = 0;
   int8_t ambient_bri_override_pct = -1;  // -1 = none, 1..100 = temporary Quick Actions override in Ambient Light mode
+  int16_t bench_raw_bri = -1;            // -1 = disabled; >= 0 = volatile raw duty override (0..1000 permille PWM, 0..255 DCS, 0..100 custom)
+  int16_t last_applied_bench_raw_bri = -1; // last bench_raw_bri applied to panel HAL
   bool ambient_bri_ramp_pending = false; // true when sync_display_brightness should ramp smoothly (600 ms)
   bool brightness_preview_skip_publish = false; // true during live slider drag preview to skip display_state RPC
   bool wake_greeting_pending = true;

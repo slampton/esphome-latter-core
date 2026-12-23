@@ -412,7 +412,7 @@ def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
                 path=[CONF_POWER, CONF_PWR_KEY_PIN],
             )
 
-    if int(disp.get(CONF_BRI_DCS_MIN, 4)) >= int(disp.get(CONF_BRI_DCS_MAX, 255)):
+    if int(disp.get(CONF_BRI_DCS_MIN, 2)) >= int(disp.get(CONF_BRI_DCS_MAX, 255)):
         raise cv.Invalid(
             "display.bri_dcs_min must be strictly less than display.bri_dcs_max",
             path=[CONF_DISPLAY, CONF_BRI_DCS_MIN],

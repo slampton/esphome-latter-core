@@ -130,7 +130,7 @@ output:
   - platform: ledc
     id: backlight_pwm
     pin: GPIO26
-    frequency: 5000Hz
+    frequency: 19500Hz
     inverted: true
 
 light:

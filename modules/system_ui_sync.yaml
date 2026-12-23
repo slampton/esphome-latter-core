@@ -231,6 +231,7 @@ script:
                 case C::DISMISS_NOTIFICATION: id(dismiss_notification).execute(); break;
                 case C::STOP_ALARM_SOUND: au.stop_alarm(); break;
                 case C::SYNC_DISPLAY_BRIGHTNESS:
+                  latter_core::runtime_state().nav.bench_raw_bri = -1;
                   latter_core::runtime_state().nav.brightness_preview_skip_publish = (arg0 != 0);
                   id(sync_display_brightness).execute();
                   break;
@@ -544,6 +545,8 @@ script:
             call.set_brightness(plan.target_bri);
             call.set_transition_length(plan.transition_ms);
             call.perform();
+          } else if (plan.apply_hal_direct) {
+            latter_core::hal_set_display_brightness_f(&id(disp1), plan.target_bri);
           }
           if (!skip_pub) {
             id(publish_display_state).execute();

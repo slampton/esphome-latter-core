@@ -591,7 +591,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       if (parsed == -9999) return false;
       uint8_t cl = 0U;
       if (parsed > 0) {
-        cl = static_cast<uint8_t>(std::clamp<int32_t>(parsed, 5, 100));
+        cl = static_cast<uint8_t>(std::clamp<int32_t>(parsed, 1, 100));
       }
       if (p.screensaver_brightness == cl) return false;
       p.screensaver_brightness = cl;

@@ -880,7 +880,7 @@
           "name": "screensaver_brightness",
           "cpp_enum": "SCREENSAVER_BRIGHTNESS",
           "type": "u16",
-          "description": "Dedicated screensaver brightness percentage (0 = match active brightness, 5..100 = override %)"
+          "description": "Dedicated screensaver brightness percentage (0 = automatic proportional dimming from active brightness, 1..100 = override %)"
         },
         {
           "index": 28,
@@ -3072,7 +3072,7 @@
       "options": [],
       "min": 0,
       "max": 100,
-      "step": 5,
+      "step": 1,
       "capability": "always"
     },
     {

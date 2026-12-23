@@ -1399,6 +1399,7 @@ bool apply_remote_screen_brightness_cmd(std::string_view sv_cmd,
   }
   const int pct = std::clamp(parsed_pct, 1, 100);
   auto &r = runtime_state();
+  r.nav.bench_raw_bri = -1;
   const auto &prefs = persisted_prefs();
   const auto bri = resolve_active_brightness_target(
       prefs, weather_state().sun_state, time_valid, time_hour,

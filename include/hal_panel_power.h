@@ -47,7 +47,7 @@
 #endif
 #endif
 #ifndef LATTER_BRI_DCS_MIN
-#define LATTER_BRI_DCS_MIN 10
+#define LATTER_BRI_DCS_MIN 2
 #endif
 #ifndef LATTER_BRI_DCS_MAX
 #define LATTER_BRI_DCS_MAX 255
@@ -275,8 +275,27 @@ inline void hal_panel_dcs_set_brightness(DispT *disp, uint8_t bri_byte) {
   hal_panel_dcs_service(disp);
 }
 
+// C1-continuous linear toe on [0, kToeT0] smoothly joined (value + first derivative)
+// to ((t + a) / (1 + a))^gamma on [kToeT0, 1], where a = (gamma - 1) * kToeT0.
+// Eliminates the zero-slope bottom dead-zone of pure t^gamma across 1..15% while
+// preserving mid/high-range calibration.
+inline float hal_perceptual_curve(float t, float gamma) noexcept {
+  if (t <= 0.0f) return 0.0f;
+  if (t >= 1.0f) return 1.0f;
+  const float g = (gamma > 0.05f) ? gamma : 1.0f;
+  if (g <= 1.0f) return std::pow(t, g);
+  constexpr float kToeT0 = 0.10f;
+  const float a = (g - 1.0f) * kToeT0;
+  const float inv_denom = 1.0f / (1.0f + a);
+  if (t <= kToeT0) {
+    const float f_t0 = std::pow((kToeT0 + a) * inv_denom, g);
+    return (f_t0 / kToeT0) * t;
+  }
+  return std::pow((t + a) * inv_denom, g);
+}
+
 // Maps perceptual brightness fraction pct in [0.0f, 1.0f] onto hardware range [hw_min, hw_max]
-// using a CIE/Weber-Fechner power curve (gamma = 2.20 for linear PWM IPS; 1.50 for DCS AMOLED).
+// using a C1 linear-toe perceptual power curve (gamma = 2.20 for linear PWM IPS; 1.50 for DCS AMOLED).
 // pct <= 0.0001f returns 0 (screen off); any positive pct maps into [max(1u, hw_min), hw_max].
 inline uint32_t hal_map_perceptual_u32(float pct, uint32_t hw_min, uint32_t hw_max,
                                        float gamma = static_cast<float>(LATTER_BRI_PWM_GAMMA_X100) / 100.0f) {
@@ -284,8 +303,7 @@ inline uint32_t hal_map_perceptual_u32(float pct, uint32_t hw_min, uint32_t hw_m
   if (hw_min > hw_max) hw_min = hw_max;
   const float clamped = std::clamp(pct, 0.01f, 1.0f);
   const float t = (clamped - 0.01f) / 0.99f;
-  const float g = (gamma > 0.05f) ? gamma : 1.0f;
-  const float curve = std::pow(t, g);
+  const float curve = hal_perceptual_curve(t, gamma);
   const float raw = static_cast<float>(hw_min) + static_cast<float>(hw_max - hw_min) * curve;
   const uint32_t floor_val = (hw_min > 1U) ? hw_min : 1U;
   const uint32_t rounded = static_cast<uint32_t>(std::lround(raw));
@@ -406,9 +424,11 @@ template <bool CustomBacklight, typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void hal_set_display_brightness_impl(DispT *disp, float pct) {
   [[maybe_unused]] const bool is_on = (pct > 0.0001f);
+  const int16_t raw_bench = is_on ? runtime_state().nav.bench_raw_bri : static_cast<int16_t>(-1);
+  [[maybe_unused]] const bool effective_en_on = (raw_bench >= 0) ? (raw_bench > 0) : is_on;
 #if defined(USE_ESP32) && defined(LATTER_BACKLIGHT_EN_PIN)
   static int s_last_en = -1;
-  const int want_en = hal_backlight_en_gpio_level(is_on);
+  const int want_en = hal_backlight_en_gpio_level(effective_en_on);
   if (s_last_en != want_en) {
     gpio_set_direction(static_cast<gpio_num_t>(LATTER_BACKLIGHT_EN_PIN), GPIO_MODE_OUTPUT);
     gpio_set_level(static_cast<gpio_num_t>(LATTER_BACKLIGHT_EN_PIN), want_en);
@@ -416,11 +436,23 @@ inline void hal_set_display_brightness_impl(DispT *disp, float pct) {
   }
 #endif
   if constexpr (CustomBacklight) {
+    const uint8_t custom_lvl = (raw_bench >= 0)
+        ? static_cast<uint8_t>(std::clamp<int>(raw_bench, 0, 100))
+        : hal_backlight_float_to_pct(pct);
+    if (raw_bench >= 0) {
+      static int s_last_bench_custom = -1;
+      if (s_last_bench_custom != static_cast<int>(custom_lvl)) {
+        s_last_bench_custom = static_cast<int>(custom_lvl);
+#ifdef ESP_LOGI
+        ESP_LOGI("power", "Bench raw custom brightness: %u%%", static_cast<unsigned>(custom_lvl));
+#endif
+      }
+    }
     if (auto fn = runtime_state().hw_set_backlight_level; fn != nullptr) {
-      fn(hal_backlight_float_to_pct(pct));
+      fn(custom_lvl);
     }
 #if defined(LATTER_PANEL_DCS_SLEEP) && LATTER_PANEL_DCS_SLEEP
-    const uint8_t dcs_wake = is_on
+    const uint8_t dcs_wake = effective_en_on
         ? static_cast<uint8_t>(std::max<uint32_t>(1U, static_cast<uint32_t>(std::lround(std::clamp(pct, 0.0f, 1.0f) * 255.0f))))
         : static_cast<uint8_t>(0U);
     if (disp != nullptr) hal_panel_dcs_set_brightness(disp, dcs_wake);
@@ -434,12 +466,28 @@ inline void hal_set_display_brightness_impl(DispT *disp, float pct) {
     static_assert(LATTER_BACKLIGHT_DUTY_MIN_PM >= 0 && LATTER_BACKLIGHT_DUTY_MIN_PM < LATTER_BACKLIGHT_DUTY_MAX_PM &&
                       LATTER_BACKLIGHT_DUTY_MAX_PM <= 1000,
                   "LATTER_BACKLIGHT_DUTY_MIN_PM/_MAX_PM must satisfy 0 <= MIN < MAX <= 1000");
-    const uint32_t on_duty = hal_map_pwm_on_duty(
-        pct, kPwmBits, static_cast<uint32_t>(LATTER_BACKLIGHT_DUTY_MIN_PM),
-        static_cast<uint32_t>(LATTER_BACKLIGHT_DUTY_MAX_PM));
-    hal_ledc_apply_on_duty(on_duty, is_on);
+    uint32_t on_duty = 0U;
+    if (raw_bench >= 0) {
+      const uint32_t raw_pm = static_cast<uint32_t>(std::clamp<int>(raw_bench, 0, 1000));
+      constexpr uint32_t kMaxDuty = hal_backlight_max_duty(kPwmBits);
+      on_duty = (kMaxDuty * raw_pm) / 1000UL;
+      static int s_last_bench_pm = -1;
+      if (s_last_bench_pm != static_cast<int>(raw_pm)) {
+        s_last_bench_pm = static_cast<int>(raw_pm);
+#ifdef ESP_LOGI
+        ESP_LOGI("power", "Bench raw PWM: %lu permille -> on_duty=%lu/%lu",
+                 static_cast<unsigned long>(raw_pm), static_cast<unsigned long>(on_duty),
+                 static_cast<unsigned long>(kMaxDuty));
+#endif
+      }
+    } else {
+      on_duty = hal_map_pwm_on_duty(
+          pct, kPwmBits, static_cast<uint32_t>(LATTER_BACKLIGHT_DUTY_MIN_PM),
+          static_cast<uint32_t>(LATTER_BACKLIGHT_DUTY_MAX_PM));
+    }
+    hal_ledc_apply_on_duty(on_duty, effective_en_on);
 #if defined(LATTER_PANEL_DCS_SLEEP) && LATTER_PANEL_DCS_SLEEP
-    const uint8_t dcs_wake = is_on
+    const uint8_t dcs_wake = effective_en_on
         ? static_cast<uint8_t>(std::max<uint32_t>(1U, static_cast<uint32_t>(std::lround(std::clamp(pct, 0.0f, 1.0f) * 255.0f))))
         : static_cast<uint8_t>(0U);
     if (disp != nullptr) hal_panel_dcs_set_brightness(disp, dcs_wake);
@@ -449,7 +497,19 @@ inline void hal_set_display_brightness_impl(DispT *disp, float pct) {
 #else
     static_assert(requires(DispT *d, uint8_t v) { d->set_brightness(v); },
                   "Display driver lacks set_brightness() and neither LATTER_BACKLIGHT_PIN nor LATTER_BACKLIGHT_CUSTOM is configured");
-    const uint8_t bri_byte = hal_map_dcs_brightness(pct);
+    uint8_t bri_byte = 0U;
+    if (raw_bench >= 0) {
+      bri_byte = static_cast<uint8_t>(std::clamp<int>(raw_bench, 0, 255));
+      static int s_last_bench_dcs = -1;
+      if (s_last_bench_dcs != static_cast<int>(bri_byte)) {
+        s_last_bench_dcs = static_cast<int>(bri_byte);
+#ifdef ESP_LOGI
+        ESP_LOGI("power", "Bench raw DCS DBV: %u/255", static_cast<unsigned>(bri_byte));
+#endif
+      }
+    } else {
+      bri_byte = hal_map_dcs_brightness(pct);
+    }
     if (disp != nullptr) hal_panel_dcs_set_brightness(disp, bri_byte);
 #endif
   }

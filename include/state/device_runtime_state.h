@@ -1578,6 +1578,7 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
 
 struct DisplayBrightnessPlan {
   bool apply_call{false};
+  bool apply_hal_direct{false};
   float target_bri{1.0f};
   uint32_t transition_ms{0U};
 };

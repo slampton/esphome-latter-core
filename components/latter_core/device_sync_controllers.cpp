@@ -74,6 +74,33 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
       }
       out.publish_display_state = true;
     }
+  } else if (sv_cmd.size() > 8U && sv_cmd.starts_with("bri_raw:")) {
+    const std::string_view arg = sv_cmd.substr(8U);
+    if (arg == "off") {
+      r.nav.bench_raw_bri = -1;
+      out.sync_brightness = true;
+    } else {
+      bool valid_digits = !arg.empty();
+      int parsed_raw = 0;
+      for (char ch : arg) {
+        if (ch < '0' || ch > '9') {
+          valid_digits = false;
+          break;
+        }
+        if (parsed_raw <= 1000) {
+          parsed_raw = parsed_raw * 10 + (ch - '0');
+        }
+      }
+      if (valid_digits) {
+        r.nav.bench_raw_bri = static_cast<int16_t>(std::clamp(parsed_raw, 0, 1000));
+        if (r.nav.display_power_state != 0 || !panel_is_on) {
+          note_wake_reason(WakeReason::NOTIFY);
+          out.wake_to_active = true;
+        } else {
+          out.sync_brightness = true;
+        }
+      }
+    }
   } else if (sv_cmd == "set_profiler_on") {
     const bool already_on = profiler_enabled();
     profiler_start(now_ms);
@@ -170,6 +197,7 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
   }
   if (eff & kPrefEffectBrightness) {
     rs.nav.ambient_bri_override_pct = -1;
+    rs.nav.bench_raw_bri = -1;
     plan.sync_display_brightness = true;
   }
   if (eff & kPrefEffectScreensaverChange) {
@@ -330,18 +358,23 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
                                                        bool photo_frame_art_active,
                                                        bool cur_panel_on,
                                                        float cur_panel_bri) {
+  constexpr float kPanelBriDeadband = 0.0005f;
   DisplayBrightnessPlan plan{};
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto &ac = area_ctx_state();
   const bool smooth_ramp = rs.nav.ambient_bri_ramp_pending;
   rs.nav.ambient_bri_ramp_pending = false;
+  const bool bench_changed = (rs.nav.bench_raw_bri != rs.nav.last_applied_bench_raw_bri);
   if (rs.nav.ota_in_progress) {
     constexpr float kOtaPanelBri = 0.90f;
-    if (!cur_panel_on || std::fabs(cur_panel_bri - kOtaPanelBri) >= 0.005f) {
+    plan.target_bri = kOtaPanelBri;
+    rs.nav.last_applied_bench_raw_bri = rs.nav.bench_raw_bri;
+    if (!cur_panel_on || std::fabs(cur_panel_bri - kOtaPanelBri) >= kPanelBriDeadband) {
       plan.apply_call = true;
-      plan.target_bri = kOtaPanelBri;
       plan.transition_ms = 0U;
+    } else if (bench_changed && cur_panel_on) {
+      plan.apply_hal_direct = true;
     }
     return plan;
   }
@@ -357,10 +390,13 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
     const float target_bri = resolve_effective_panel_brightness(
         rs, prefs, b_target, photo_frame_art_active, now_ms,
         is_screensaver_camera_active(rs, prefs, ac, now_ms));
-    if (!cur_panel_on || std::fabs(cur_panel_bri - target_bri) >= 0.005f) {
+    plan.target_bri = target_bri;
+    rs.nav.last_applied_bench_raw_bri = rs.nav.bench_raw_bri;
+    if (!cur_panel_on || std::fabs(cur_panel_bri - target_bri) >= kPanelBriDeadband) {
       plan.apply_call = true;
-      plan.target_bri = target_bri;
       plan.transition_ms = (smooth_ramp && cur_panel_on && rs.nav.display_power_state == 0) ? 600U : 0U;
+    } else if (bench_changed && cur_panel_on) {
+      plan.apply_hal_direct = true;
     }
   }
   return plan;
