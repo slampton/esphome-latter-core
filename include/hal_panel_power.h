@@ -55,7 +55,7 @@
 
 #ifdef USE_ESP32
 #include <driver/gpio.h>
-#if defined(LATTER_BACKLIGHT_PIN)
+#if defined(LATTER_BACKLIGHT_PIN) || defined(LATTER_BACKLIGHT_EN_PIN)
 #include <driver/ledc.h>
 #endif
 #include <sdkconfig.h>
@@ -333,10 +333,14 @@ inline uint8_t hal_map_dcs_brightness(float pct,
 }
 
 #if defined(USE_ESP32) && defined(LATTER_BACKLIGHT_PIN)
-inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on) {
+inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on, uint32_t override_hz = 0U) {
   constexpr uint32_t kPwmBits = static_cast<uint32_t>(LATTER_BACKLIGHT_PWM_BITS);
   static_assert(kPwmBits >= 8 && kPwmBits <= 13, "LATTER_BACKLIGHT_PWM_BITS must be 8..13");
   constexpr uint32_t kMaxDuty = hal_backlight_max_duty(kPwmBits);
+  constexpr uint32_t kMaxLegalHz = 80000000UL / (1UL << kPwmBits);
+  const uint32_t want_hz = (override_hz > 0U)
+      ? std::clamp<uint32_t>(override_hz, 100U, kMaxLegalHz)
+      : static_cast<uint32_t>(LATTER_BACKLIGHT_PWM_HZ);
 #if defined(LATTER_BACKLIGHT_INVERTED) && LATTER_BACKLIGHT_INVERTED
   const uint32_t hw_duty = kMaxDuty - on_duty;
   const int gpio_on_lvl = 0;
@@ -349,23 +353,40 @@ inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on) {
   static bool ledc_timer_inited = false;
   static bool ledc_channel_inited = false;
   static bool ledc_warned = false;
+  static uint32_t last_timer0_hz = 0U;
   static int64_t last_hw_duty = -1;
+  bool freq_changed = false;
   if (!ledc_timer_inited) {
     ledc_timer_config_t ledc_timer = {};
     ledc_timer.speed_mode = LEDC_LOW_SPEED_MODE;
     ledc_timer.duty_resolution = static_cast<ledc_timer_bit_t>(kPwmBits);
     ledc_timer.timer_num = LEDC_TIMER_0;
-    ledc_timer.freq_hz = static_cast<uint32_t>(LATTER_BACKLIGHT_PWM_HZ);
+    ledc_timer.freq_hz = want_hz;
     ledc_timer.clk_cfg = LEDC_AUTO_CLK;
     const esp_err_t err = ledc_timer_config(&ledc_timer);
     if (err == ESP_OK) {
       ledc_timer_inited = true;
+      last_timer0_hz = want_hz;
     } else if (!ledc_warned) {
       ledc_warned = true;
 #ifdef ESP_LOGW
       ESP_LOGW("power", "Backlight LEDC timer init failed (err=%d, hz=%lu, bits=%lu)",
-               static_cast<int>(err), static_cast<unsigned long>(LATTER_BACKLIGHT_PWM_HZ),
+               static_cast<int>(err), static_cast<unsigned long>(want_hz),
                static_cast<unsigned long>(kPwmBits));
+#endif
+    }
+  } else if (last_timer0_hz != want_hz) {
+    const esp_err_t ferr = ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, want_hz);
+    if (ferr == ESP_OK) {
+      last_timer0_hz = want_hz;
+      freq_changed = true;
+#ifdef ESP_LOGI
+      ESP_LOGI("power", "Backlight PWM timer0 freq -> %lu Hz", static_cast<unsigned long>(want_hz));
+#endif
+    } else {
+#ifdef ESP_LOGW
+      ESP_LOGW("power", "Backlight ledc_set_freq(%lu Hz) failed (err=%d)",
+               static_cast<unsigned long>(want_hz), static_cast<int>(ferr));
 #endif
     }
   }
@@ -393,7 +414,7 @@ inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on) {
                  static_cast<int>(err), static_cast<int>(LATTER_BACKLIGHT_PIN));
 #endif
       }
-    } else if (last_hw_duty != static_cast<int64_t>(hw_duty)) {
+    } else if (freq_changed || last_hw_duty != static_cast<int64_t>(hw_duty)) {
       ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, hw_duty);
       ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
       last_hw_duty = hw_duty;
@@ -413,6 +434,111 @@ inline constexpr int hal_backlight_en_gpio_level(
   return en_inverted ? (is_on ? 0 : 1) : (is_on ? 1 : 0);
 }
 
+#if defined(USE_ESP32) && defined(LATTER_BACKLIGHT_EN_PIN)
+inline void hal_apply_backlight_en(bool effective_en_on, int16_t ctrl_pm, uint16_t ctrl_hz) {
+  constexpr uint32_t kCtrlBits = 10U;
+  constexpr uint32_t kCtrlFullDuty = 1UL << kCtrlBits;  // 1024 = 100% steady DC HIGH in ESP-IDF LEDC
+  static int s_last_en = -1;
+  static bool ctrl_ledc_timer_inited = false;
+  static bool ctrl_ledc_chan_inited = false;
+  static uint32_t last_ctrl_hz = 0U;
+  static int64_t last_ctrl_hw_duty = -1;
+
+  if (!ctrl_ledc_chan_inited && ctrl_pm < 0) {
+    const int want_en = hal_backlight_en_gpio_level(effective_en_on);
+    if (s_last_en != want_en) {
+      gpio_set_direction(static_cast<gpio_num_t>(LATTER_BACKLIGHT_EN_PIN), GPIO_MODE_OUTPUT);
+      gpio_set_level(static_cast<gpio_num_t>(LATTER_BACKLIGHT_EN_PIN), want_en);
+      s_last_en = want_en;
+    }
+    return;
+  }
+
+  uint32_t active_duty = 0U;
+  if (!effective_en_on) {
+    active_duty = 0U;
+  } else if (ctrl_pm < 0 || ctrl_pm >= 1000) {
+    active_duty = kCtrlFullDuty;
+  } else if (ctrl_pm == 0) {
+    active_duty = 0U;
+  } else {
+    active_duty = std::max<uint32_t>(1U, (kCtrlFullDuty * static_cast<uint32_t>(ctrl_pm)) / 1000UL);
+  }
+  const uint32_t hw_ctrl_duty =
+      (LATTER_BACKLIGHT_EN_INVERTED != 0) ? (kCtrlFullDuty - active_duty) : active_duty;
+  const uint32_t want_ctrl_hz = std::clamp<uint32_t>(ctrl_hz, 100U, 50000U);
+  bool ctrl_freq_changed = false;
+
+  if (!ctrl_ledc_timer_inited) {
+    ledc_timer_config_t tcfg = {};
+    tcfg.speed_mode = LEDC_LOW_SPEED_MODE;
+    tcfg.duty_resolution = static_cast<ledc_timer_bit_t>(kCtrlBits);
+    tcfg.timer_num = LEDC_TIMER_1;
+    tcfg.freq_hz = want_ctrl_hz;
+    tcfg.clk_cfg = LEDC_AUTO_CLK;
+    const esp_err_t err = ledc_timer_config(&tcfg);
+    if (err == ESP_OK) {
+      ctrl_ledc_timer_inited = true;
+      last_ctrl_hz = want_ctrl_hz;
+    } else {
+#ifdef ESP_LOGW
+      ESP_LOGW("power", "Backlight CTRL LEDC timer1 init failed (err=%d, hz=%lu)",
+               static_cast<int>(err), static_cast<unsigned long>(want_ctrl_hz));
+#endif
+    }
+  } else if (last_ctrl_hz != want_ctrl_hz) {
+    const esp_err_t ferr = ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_1, want_ctrl_hz);
+    if (ferr == ESP_OK) {
+      last_ctrl_hz = want_ctrl_hz;
+      ctrl_freq_changed = true;
+    } else {
+#ifdef ESP_LOGW
+      ESP_LOGW("power", "Backlight CTRL ledc_set_freq(%lu Hz) failed (err=%d)",
+               static_cast<unsigned long>(want_ctrl_hz), static_cast<int>(ferr));
+#endif
+    }
+  }
+
+  if (ctrl_ledc_timer_inited) {
+    if (!ctrl_ledc_chan_inited) {
+      ledc_channel_config_t ccfg = {};
+      ccfg.gpio_num = LATTER_BACKLIGHT_EN_PIN;
+      ccfg.speed_mode = LEDC_LOW_SPEED_MODE;
+      ccfg.channel = LEDC_CHANNEL_1;
+      ccfg.timer_sel = LEDC_TIMER_1;
+      ccfg.duty = hw_ctrl_duty;
+      ccfg.hpoint = 0;
+      const esp_err_t err = ledc_channel_config(&ccfg);
+      if (err == ESP_OK) {
+        ctrl_ledc_chan_inited = true;
+        last_ctrl_hw_duty = hw_ctrl_duty;
+#ifdef ESP_LOGI
+        ESP_LOGI("power", "Bench CTRL PWM init (GPIO%d): pm=%d hz=%lu -> hw_duty=%lu/%lu",
+                 static_cast<int>(LATTER_BACKLIGHT_EN_PIN), static_cast<int>(ctrl_pm),
+                 static_cast<unsigned long>(want_ctrl_hz), static_cast<unsigned long>(hw_ctrl_duty),
+                 static_cast<unsigned long>(kCtrlFullDuty));
+#endif
+      } else {
+#ifdef ESP_LOGW
+        ESP_LOGW("power", "Backlight CTRL LEDC channel1 init failed (err=%d, pin=%d)",
+                 static_cast<int>(err), static_cast<int>(LATTER_BACKLIGHT_EN_PIN));
+#endif
+      }
+    } else if (ctrl_freq_changed || last_ctrl_hw_duty != static_cast<int64_t>(hw_ctrl_duty)) {
+      ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, hw_ctrl_duty);
+      ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
+      last_ctrl_hw_duty = hw_ctrl_duty;
+#ifdef ESP_LOGI
+      ESP_LOGI("power", "Bench CTRL PWM (GPIO%d): pm=%d hz=%lu -> hw_duty=%lu/%lu",
+               static_cast<int>(LATTER_BACKLIGHT_EN_PIN), static_cast<int>(ctrl_pm),
+               static_cast<unsigned long>(want_ctrl_hz), static_cast<unsigned long>(hw_ctrl_duty),
+               static_cast<unsigned long>(kCtrlFullDuty));
+#endif
+    }
+  }
+}
+#endif
+
 inline uint8_t hal_backlight_float_to_pct(float pct) noexcept {
   if (pct <= 0.0001f) return 0U;
   const float clamped = std::clamp(pct, 0.0f, 1.0f);
@@ -424,16 +550,13 @@ template <bool CustomBacklight, typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void hal_set_display_brightness_impl(DispT *disp, float pct) {
   [[maybe_unused]] const bool is_on = (pct > 0.0001f);
-  const int16_t raw_bench = is_on ? runtime_state().nav.bench_raw_bri : static_cast<int16_t>(-1);
+  const auto &nav = runtime_state().nav;
+  const int16_t raw_bench = is_on ? nav.bench_raw_bri : static_cast<int16_t>(-1);
+  [[maybe_unused]] const int16_t ctrl_bench = is_on ? nav.bench_ctrl_pm : static_cast<int16_t>(-1);
+  [[maybe_unused]] const uint16_t pwm_hz_bench = is_on ? nav.bench_pwm_hz : 0U;
   [[maybe_unused]] const bool effective_en_on = (raw_bench >= 0) ? (raw_bench > 0) : is_on;
 #if defined(USE_ESP32) && defined(LATTER_BACKLIGHT_EN_PIN)
-  static int s_last_en = -1;
-  const int want_en = hal_backlight_en_gpio_level(effective_en_on);
-  if (s_last_en != want_en) {
-    gpio_set_direction(static_cast<gpio_num_t>(LATTER_BACKLIGHT_EN_PIN), GPIO_MODE_OUTPUT);
-    gpio_set_level(static_cast<gpio_num_t>(LATTER_BACKLIGHT_EN_PIN), want_en);
-    s_last_en = want_en;
-  }
+  hal_apply_backlight_en(effective_en_on, ctrl_bench, nav.bench_ctrl_hz);
 #endif
   if constexpr (CustomBacklight) {
     const uint8_t custom_lvl = (raw_bench >= 0)
@@ -485,7 +608,7 @@ inline void hal_set_display_brightness_impl(DispT *disp, float pct) {
           pct, kPwmBits, static_cast<uint32_t>(LATTER_BACKLIGHT_DUTY_MIN_PM),
           static_cast<uint32_t>(LATTER_BACKLIGHT_DUTY_MAX_PM));
     }
-    hal_ledc_apply_on_duty(on_duty, effective_en_on);
+    hal_ledc_apply_on_duty(on_duty, effective_en_on, pwm_hz_bench);
 #if defined(LATTER_PANEL_DCS_SLEEP) && LATTER_PANEL_DCS_SLEEP
     const uint8_t dcs_wake = effective_en_on
         ? static_cast<uint8_t>(std::max<uint32_t>(1U, static_cast<uint32_t>(std::lround(std::clamp(pct, 0.0f, 1.0f) * 255.0f))))

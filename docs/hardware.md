@@ -105,7 +105,7 @@ Confidence: **H** validated on hardware, **M** schematic or vendor code, **L** u
 | 18 | c6_sdio_clk |  | H |
 | 19 | c6_sdio_cmd |  | H |
 | 23 | touch_reset | not driven (GT911 INT unrouted, so no reset sequence) | M |
-| 26 | backlight_analog_dim | inverted; 10k/100nF RC into the AP3032 FB; 19.5 kHz / 12-bit, usable 45.2-100 % on-duty | H |
+| 26 | backlight_analog_dim | inverted; 10k/100nF RC into the AP3032 FB; 19.5 kHz / 12-bit, usable 47.8-100 % on-duty | H |
 | 27 | display_reset |  | M |
 | 28 | reserved | IP101 Ethernet RMII (bottom board) | M |
 | 29 | reserved | IP101 Ethernet RMII (bottom board) | M |

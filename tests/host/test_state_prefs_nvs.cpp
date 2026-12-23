@@ -982,17 +982,17 @@ void test_full_spectrum_brightness_d065() {
   LATTER_CHECK(pwm_fet_50 > pwm_fet_35 && pwm_fet_50 < 2048U);
   LATTER_CHECK(pwm_fet_100 == 4095U);
 
-  LATTER_CHECK(hal_map_pwm_on_duty(0.0f, 12U, 452U, 1000U) == 0U);
-  const uint32_t pwm_rc_1 = hal_map_pwm_on_duty(0.01f, 12U, 452U, 1000U);
-  const uint32_t pwm_rc_2 = hal_map_pwm_on_duty(0.02f, 12U, 452U, 1000U);
-  const uint32_t pwm_rc_3 = hal_map_pwm_on_duty(0.03f, 12U, 452U, 1000U);
-  const uint32_t pwm_rc_5 = hal_map_pwm_on_duty(0.05f, 12U, 452U, 1000U);
-  const uint32_t pwm_rc_35 = hal_map_pwm_on_duty(0.35f, 12U, 452U, 1000U);
-  const uint32_t pwm_rc_50 = hal_map_pwm_on_duty(0.50f, 12U, 452U, 1000U);
-  const uint32_t pwm_rc_100 = hal_map_pwm_on_duty(1.00f, 12U, 452U, 1000U);
-  LATTER_CHECK(pwm_rc_1 == 1850U);
+  LATTER_CHECK(hal_map_pwm_on_duty(0.0f, 12U, 478U, 1000U) == 0U);
+  const uint32_t pwm_rc_1 = hal_map_pwm_on_duty(0.01f, 12U, 478U, 1000U);
+  const uint32_t pwm_rc_2 = hal_map_pwm_on_duty(0.02f, 12U, 478U, 1000U);
+  const uint32_t pwm_rc_3 = hal_map_pwm_on_duty(0.03f, 12U, 478U, 1000U);
+  const uint32_t pwm_rc_5 = hal_map_pwm_on_duty(0.05f, 12U, 478U, 1000U);
+  const uint32_t pwm_rc_35 = hal_map_pwm_on_duty(0.35f, 12U, 478U, 1000U);
+  const uint32_t pwm_rc_50 = hal_map_pwm_on_duty(0.50f, 12U, 478U, 1000U);
+  const uint32_t pwm_rc_100 = hal_map_pwm_on_duty(1.00f, 12U, 478U, 1000U);
+  LATTER_CHECK(pwm_rc_1 == 1957U);
   LATTER_CHECK(pwm_rc_2 > pwm_rc_1 && pwm_rc_3 > pwm_rc_2 && pwm_rc_5 > pwm_rc_3);
-  LATTER_CHECK(pwm_rc_35 > 2100U && pwm_rc_35 < 2250U);
+  LATTER_CHECK(pwm_rc_35 > 2200U && pwm_rc_35 < 2350U);
   LATTER_CHECK(pwm_rc_50 > pwm_rc_35 && pwm_rc_50 < 3030U);
   LATTER_CHECK(pwm_rc_100 == 4095U);
 
@@ -1007,15 +1007,15 @@ void test_full_spectrum_brightness_d065() {
   LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.02f) - 0.01f) < 1e-4f);
   LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.01f) - 0.01f) < 1e-4f);
 
-  // Volatile raw-duty bench command (`bri_raw:<N>` / `bri_raw:off`) & pure-C++ sync plan
+  // Volatile raw-duty bench commands (`bri_raw:`, `bri_ctrl:`, `bri_hz:`) & pure-C++ sync plan
   persisted_prefs() = PersistedDevicePrefs{};
   persisted_prefs().auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
   persisted_prefs().manual_brightness = 1U;
   runtime_state().nav.display_power_state = 0;
-  runtime_state().nav.bench_raw_bri = -1;
-  runtime_state().nav.last_applied_bench_raw_bri = -1;
-  const auto bri_raw_set = evaluate_device_command("bri_raw:450", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 450 && bri_raw_set.sync_brightness && !bri_raw_set.wake_to_active);
+  runtime_state().nav.clear_bench_bri();
+  runtime_state().nav.last_applied_bench_sig = runtime_state().nav.bench_bri_signature();
+  const auto bri_raw_set = evaluate_device_command("bri_raw:480", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 480 && bri_raw_set.sync_brightness && !bri_raw_set.wake_to_active);
   const auto plan_bench_apply = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
   LATTER_CHECK(!plan_bench_apply.apply_call && plan_bench_apply.apply_hal_direct);
   const auto plan_bench_noop = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
@@ -1025,21 +1025,46 @@ void test_full_spectrum_brightness_d065() {
   LATTER_CHECK(plan_subpct.apply_call && std::fabs(plan_subpct.target_bri - 0.01f) < 1e-4f);
   // Non-canonical `bri_raw:clear` is rejected; `bri_raw:off` clears cleanly
   (void)evaluate_device_command("bri_raw:clear", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 450);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 480);
   runtime_state().nav.display_power_state = 2;
-  const auto bri_raw_wake = evaluate_device_command("bri_raw:445", 1000U, false, false, "test", 720, 720);
-  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 445 && bri_raw_wake.wake_to_active);
+  const auto bri_raw_wake = evaluate_device_command("bri_raw:478", 1000U, false, false, "test", 720, 720);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 478 && bri_raw_wake.wake_to_active);
   runtime_state().nav.display_power_state = 0;
   const auto bri_raw_off = evaluate_device_command("bri_raw:off", 1000U, true, false, "test", 720, 720);
   LATTER_CHECK(runtime_state().nav.bench_raw_bri == -1 && bri_raw_off.sync_brightness);
   const auto plan_bench_clear = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
   LATTER_CHECK(!plan_bench_clear.apply_call && plan_bench_clear.apply_hal_direct);
-  // Studio / HA preference brightness update also clears bench_raw_bri
-  runtime_state().nav.bench_raw_bri = 452;
+  // AP3032 CTRL probe (`bri_ctrl:<pm>[:<hz>]`) auto-parks FB at 480 permille and triggers direct HAL apply
+  const auto bri_ctrl_set = evaluate_device_command("bri_ctrl:50:25000", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(bri_ctrl_set.sync_brightness && runtime_state().nav.bench_raw_bri == 480 &&
+               runtime_state().nav.bench_ctrl_pm == 50 && runtime_state().nav.bench_ctrl_hz == 25000U);
+  const auto plan_ctrl_apply = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
+  LATTER_CHECK(!plan_ctrl_apply.apply_call && plan_ctrl_apply.apply_hal_direct);
+  const auto bri_ctrl_2k = evaluate_device_command("bri_ctrl:20:2000", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(bri_ctrl_2k.sync_brightness && runtime_state().nav.bench_ctrl_pm == 20 &&
+               runtime_state().nav.bench_ctrl_hz == 2000U);
+  const auto plan_ctrl_2k = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
+  LATTER_CHECK(!plan_ctrl_2k.apply_call && plan_ctrl_2k.apply_hal_direct);
+  const auto bri_ctrl_off = evaluate_device_command("bri_ctrl:off", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(bri_ctrl_off.sync_brightness && runtime_state().nav.bench_ctrl_pm == -1 &&
+               runtime_state().nav.bench_raw_bri == -1);
+  // Sub-RC burst frequency probe (`bri_hz:<hz|off>`) updates bench_pwm_hz & triggers direct HAL apply
+  (void)evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
+  const auto bri_hz_set = evaluate_device_command("bri_hz:200", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(bri_hz_set.sync_brightness && runtime_state().nav.bench_pwm_hz == 200U);
+  const auto plan_hz_apply = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
+  LATTER_CHECK(!plan_hz_apply.apply_call && plan_hz_apply.apply_hal_direct);
+  const auto bri_hz_off = evaluate_device_command("bri_hz:off", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(bri_hz_off.sync_brightness && runtime_state().nav.bench_pwm_hz == 0U);
+  // Studio / HA preference brightness update also clears all bench probes
+  runtime_state().nav.bench_raw_bri = 480;
+  runtime_state().nav.bench_ctrl_pm = 30;
+  runtime_state().nav.bench_pwm_hz = 200U;
   device_prefs_state().last_effects = kPrefEffectBrightness;
   const auto prefs_bri_plan = evaluate_device_prefs_effects(1100U, 0U, true);
-  LATTER_CHECK(prefs_bri_plan.sync_display_brightness && runtime_state().nav.bench_raw_bri == -1);
-  runtime_state().nav.last_applied_bench_raw_bri = -1;
+  LATTER_CHECK(prefs_bri_plan.sync_display_brightness && runtime_state().nav.bench_raw_bri == -1 &&
+               runtime_state().nav.bench_ctrl_pm == -1 && runtime_state().nav.bench_pwm_hz == 0U);
+  runtime_state().nav.last_applied_bench_sig = runtime_state().nav.bench_bri_signature();
 
   PersistedDevicePrefs p{};
   PrefMask chg{};

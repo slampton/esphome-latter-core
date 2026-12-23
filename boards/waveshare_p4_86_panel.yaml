@@ -7,8 +7,9 @@
 #          TE: test point only (unrouted). PHY: esp_ldo channel 3 @ 2.5V.
 # Backlight: AP3032 boost, analog dimming GPIO26 -> 10k/100nF RC (tau ~1ms) -> 30k -> FB (higher duty = dimmer),
 #            BL_EN GPIO33 (100k pull-up to 5V; LOW = boost fully off). PWM 19.5kHz / 12-bit (~4x less FB RC ripple
-#            than 5kHz). KCL at FB (V_FB=0.2V, R61=5.1k, R38+R42=40k, R62=5.1R) + empirical bench knee gives a
-#            usable window of 45.2..100.0% on-duty (452..1000 permille). 0% switches BL_EN off.
+#            than 5kHz). KCL at FB (V_FB=0.2V, R61=5.1k, R38+R42=40k, R62=5.1R) + empirical ~473-474 permille
+#            minimum-switching-current cutoff gives a DC analog window of 47.8..100.0% on-duty (478..1000 permille).
+#            0% switches BL_EN off.
 # Touch:   GT911 @ 0x5D/0x14 (I2C SDA: GPIO7, SCL: GPIO8). RST GPIO23 not driven; INT on test point only.
 # Audio:   ES8311 DAC @ 0x18 (DOUT: GPIO9) + ES7210 ADC @ 0x40 (DIN: GPIO11), PA (NS4150B): GPIO53
 #          ES7210 mics: MIC1=FL, MIC2=FR, MIC3=AEC loopback of ES8311 output (TDM only; unused until on-device echo cancellation), MIC4=NC
@@ -76,7 +77,7 @@ latter_core:
     inverted: true
     pwm_hz: 19500
     pwm_bits: 12
-    duty_min_pm: 452
+    duty_min_pm: 478
     duty_max_pm: 1000
   power:
     c6_reset_pin: 54  # C6 CHIP_PU (esp32_hosted reset_pin)

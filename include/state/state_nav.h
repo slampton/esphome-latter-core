@@ -238,7 +238,22 @@ struct NavRuntimeState {
   uint32_t standby_entered_ms = 0;
   int8_t ambient_bri_override_pct = -1;  // -1 = none, 1..100 = temporary Quick Actions override in Ambient Light mode
   int16_t bench_raw_bri = -1;            // -1 = disabled; >= 0 = volatile raw duty override (0..1000 permille PWM, 0..255 DCS, 0..100 custom)
-  int16_t last_applied_bench_raw_bri = -1; // last bench_raw_bri applied to panel HAL
+  int16_t bench_ctrl_pm = -1;            // -1 = disabled; 0..1000 = volatile BL_EN / AP3032 CTRL PWM permille on LEDC_CHANNEL_1
+  uint16_t bench_ctrl_hz = 25000U;       // BL_EN / AP3032 CTRL PWM frequency in Hz (100..50000)
+  uint16_t bench_pwm_hz = 0U;            // 0 = board default LATTER_BACKLIGHT_PWM_HZ; 100..25000 = volatile LEDC_TIMER_0 Hz override
+  uint64_t last_applied_bench_sig = (25000ULL << 16);
+  constexpr uint64_t bench_bri_signature() const noexcept {
+    return (static_cast<uint64_t>(static_cast<uint16_t>(bench_raw_bri + 1)) << 48) |
+           (static_cast<uint64_t>(static_cast<uint16_t>(bench_ctrl_pm + 1)) << 32) |
+           (static_cast<uint64_t>(bench_ctrl_hz) << 16) |
+           static_cast<uint64_t>(bench_pwm_hz);
+  }
+  constexpr void clear_bench_bri() noexcept {
+    bench_raw_bri = -1;
+    bench_ctrl_pm = -1;
+    bench_ctrl_hz = 25000U;
+    bench_pwm_hz = 0U;
+  }
   bool ambient_bri_ramp_pending = false; // true when sync_display_brightness should ramp smoothly (600 ms)
   bool brightness_preview_skip_publish = false; // true during live slider drag preview to skip display_state RPC
   bool wake_greeting_pending = true;

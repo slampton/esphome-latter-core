@@ -231,7 +231,7 @@ script:
                 case C::DISMISS_NOTIFICATION: id(dismiss_notification).execute(); break;
                 case C::STOP_ALARM_SOUND: au.stop_alarm(); break;
                 case C::SYNC_DISPLAY_BRIGHTNESS:
-                  latter_core::runtime_state().nav.bench_raw_bri = -1;
+                  latter_core::runtime_state().nav.clear_bench_bri();
                   latter_core::runtime_state().nav.brightness_preview_skip_publish = (arg0 != 0);
                   id(sync_display_brightness).execute();
                   break;

@@ -24,6 +24,23 @@
 
 namespace latter_core {
 
+namespace {
+
+bool parse_bench_uint(std::string_view sv, int max_clamp, int &out_val) noexcept {
+  if (sv.empty()) return false;
+  int acc = 0;
+  for (char ch : sv) {
+    if (ch < '0' || ch > '9') return false;
+    if (acc <= max_clamp) {
+      acc = acc * 10 + (ch - '0');
+    }
+  }
+  out_val = std::clamp(acc, 0, max_clamp);
+  return true;
+}
+
+}  // namespace
+
 DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
                                               uint32_t now_ms,
                                               bool panel_is_on,
@@ -77,22 +94,58 @@ DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
   } else if (sv_cmd.size() > 8U && sv_cmd.starts_with("bri_raw:")) {
     const std::string_view arg = sv_cmd.substr(8U);
     if (arg == "off") {
-      r.nav.bench_raw_bri = -1;
+      r.nav.clear_bench_bri();
       out.sync_brightness = true;
     } else {
-      bool valid_digits = !arg.empty();
       int parsed_raw = 0;
-      for (char ch : arg) {
-        if (ch < '0' || ch > '9') {
-          valid_digits = false;
-          break;
-        }
-        if (parsed_raw <= 1000) {
-          parsed_raw = parsed_raw * 10 + (ch - '0');
+      if (parse_bench_uint(arg, 1000, parsed_raw)) {
+        r.nav.bench_raw_bri = static_cast<int16_t>(parsed_raw);
+        if (r.nav.display_power_state != 0 || !panel_is_on) {
+          note_wake_reason(WakeReason::NOTIFY);
+          out.wake_to_active = true;
+        } else {
+          out.sync_brightness = true;
         }
       }
-      if (valid_digits) {
-        r.nav.bench_raw_bri = static_cast<int16_t>(std::clamp(parsed_raw, 0, 1000));
+    }
+  } else if (sv_cmd.size() > 9U && sv_cmd.starts_with("bri_ctrl:")) {
+    const std::string_view arg = sv_cmd.substr(9U);
+    if (arg == "off") {
+      r.nav.clear_bench_bri();
+      out.sync_brightness = true;
+    } else {
+      const size_t sep = arg.find(':');
+      const std::string_view pm_sv = (sep == std::string_view::npos) ? arg : arg.substr(0U, sep);
+      int parsed_pm = 0;
+      int parsed_hz = static_cast<int>(r.nav.bench_ctrl_hz);
+      bool ok = parse_bench_uint(pm_sv, 1000, parsed_pm);
+      if (ok && sep != std::string_view::npos) {
+        ok = parse_bench_uint(arg.substr(sep + 1U), 50000, parsed_hz);
+        if (ok) parsed_hz = std::clamp(parsed_hz, 100, 50000);
+      }
+      if (ok) {
+        if (r.nav.bench_raw_bri < 0) {
+          r.nav.bench_raw_bri = 480;
+        }
+        r.nav.bench_ctrl_pm = static_cast<int16_t>(parsed_pm);
+        r.nav.bench_ctrl_hz = static_cast<uint16_t>(parsed_hz);
+        if (r.nav.display_power_state != 0 || !panel_is_on) {
+          note_wake_reason(WakeReason::NOTIFY);
+          out.wake_to_active = true;
+        } else {
+          out.sync_brightness = true;
+        }
+      }
+    }
+  } else if (sv_cmd.size() > 7U && sv_cmd.starts_with("bri_hz:")) {
+    const std::string_view arg = sv_cmd.substr(7U);
+    if (arg == "off") {
+      r.nav.bench_pwm_hz = 0U;
+      out.sync_brightness = true;
+    } else {
+      int parsed_hz = 0;
+      if (parse_bench_uint(arg, 25000, parsed_hz)) {
+        r.nav.bench_pwm_hz = static_cast<uint16_t>(std::clamp(parsed_hz, 100, 25000));
         if (r.nav.display_power_state != 0 || !panel_is_on) {
           note_wake_reason(WakeReason::NOTIFY);
           out.wake_to_active = true;
@@ -197,7 +250,7 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
   }
   if (eff & kPrefEffectBrightness) {
     rs.nav.ambient_bri_override_pct = -1;
-    rs.nav.bench_raw_bri = -1;
+    rs.nav.clear_bench_bri();
     plan.sync_display_brightness = true;
   }
   if (eff & kPrefEffectScreensaverChange) {
@@ -365,11 +418,12 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
   const auto &ac = area_ctx_state();
   const bool smooth_ramp = rs.nav.ambient_bri_ramp_pending;
   rs.nav.ambient_bri_ramp_pending = false;
-  const bool bench_changed = (rs.nav.bench_raw_bri != rs.nav.last_applied_bench_raw_bri);
+  const uint64_t cur_bench_sig = rs.nav.bench_bri_signature();
+  const bool bench_changed = (cur_bench_sig != rs.nav.last_applied_bench_sig);
   if (rs.nav.ota_in_progress) {
     constexpr float kOtaPanelBri = 0.90f;
     plan.target_bri = kOtaPanelBri;
-    rs.nav.last_applied_bench_raw_bri = rs.nav.bench_raw_bri;
+    rs.nav.last_applied_bench_sig = cur_bench_sig;
     if (!cur_panel_on || std::fabs(cur_panel_bri - kOtaPanelBri) >= kPanelBriDeadband) {
       plan.apply_call = true;
       plan.transition_ms = 0U;
@@ -391,7 +445,7 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
         rs, prefs, b_target, photo_frame_art_active, now_ms,
         is_screensaver_camera_active(rs, prefs, ac, now_ms));
     plan.target_bri = target_bri;
-    rs.nav.last_applied_bench_raw_bri = rs.nav.bench_raw_bri;
+    rs.nav.last_applied_bench_sig = cur_bench_sig;
     if (!cur_panel_on || std::fabs(cur_panel_bri - target_bri) >= kPanelBriDeadband) {
       plan.apply_call = true;
       plan.transition_ms = (smooth_ramp && cur_panel_on && rs.nav.display_power_state == 0) ? 600U : 0U;
