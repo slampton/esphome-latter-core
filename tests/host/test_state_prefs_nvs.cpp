@@ -1007,13 +1007,119 @@ void test_full_spectrum_brightness_d065() {
   LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.02f) - 0.01f) < 1e-4f);
   LATTER_CHECK(std::fabs(resolve_bedtime_ambient_brightness(0.01f) - 0.01f) < 1e-4f);
 
-  // Volatile raw-duty bench commands (`bri_raw:`, `bri_ctrl:`, `bri_hz:`) & pure-C++ sync plan
+  // Hybrid hardware backlight + Bayer-dithered RGB565 sub-floor luma toe (D-137)
+  // Non-subfloor boards (subfloor_toe_pct = 0) keep unity 256/256 gain and unchanged hardware duty
+  LATTER_CHECK(hal_map_subfloor_gain_q8(0.0f, 0U, 42U) == 256U);
+  LATTER_CHECK(hal_map_subfloor_gain_q8(0.01f, 0U, 42U) == 256U);
+  LATTER_CHECK(hal_map_subfloor_gain_q8(0.10f, 0U, 42U) == 256U);
+  LATTER_CHECK(hal_map_pwm_on_duty_with_subfloor(0.05f, 12U, 1U, 1000U, 0U) ==
+               hal_map_pwm_on_duty(0.05f, 12U, 1U, 1000U));
+
+  // Desk analog boost profile: duty_min_pm=478 (1957/4095), subfloor_toe_pct=15, subfloor_min_q8=42
+  LATTER_CHECK(hal_map_subfloor_gain_q8(0.0f, 15U, 42U) == 256U);
+  LATTER_CHECK(hal_map_pwm_on_duty_with_subfloor(0.0f, 12U, 478U, 1000U, 15U) == 0U);
+  uint16_t prev_gain = 0U;
+  for (int pct = 1; pct <= 14; ++pct) {
+    const float f = static_cast<float>(pct) * 0.01f;
+    const uint32_t duty = hal_map_pwm_on_duty_with_subfloor(f, 12U, 478U, 1000U, 15U);
+    const uint16_t gain = hal_map_subfloor_gain_q8(f, 15U, 42U);
+    LATTER_CHECK(duty == 1957U);
+    LATTER_CHECK(gain >= 42U && gain < 256U && gain > prev_gain);
+    prev_gain = gain;
+  }
+  LATTER_CHECK(hal_map_subfloor_gain_q8(0.01f, 15U, 42U) == 42U);
+  LATTER_CHECK(hal_map_subfloor_gain_q8(0.14f, 15U, 42U) == 241U);
+  LATTER_CHECK(hal_map_subfloor_gain_q8(0.15f, 15U, 42U) == 256U);
+  LATTER_CHECK(hal_map_pwm_on_duty_with_subfloor(0.15f, 12U, 478U, 1000U, 15U) == 1957U);
+  uint32_t prev_hw = 1957U;
+  for (int pct = 16; pct <= 100; ++pct) {
+    const float f = static_cast<float>(pct) * 0.01f;
+    const uint32_t duty = hal_map_pwm_on_duty_with_subfloor(f, 12U, 478U, 1000U, 15U);
+    const uint16_t gain = hal_map_subfloor_gain_q8(f, 15U, 42U);
+    LATTER_CHECK(gain == 256U);
+    LATTER_CHECK(duty > prev_hw && duty <= 4095U);
+    prev_hw = duty;
+  }
+  LATTER_CHECK(prev_hw == 4095U);
+
+  // 4x4 Bayer-dithered SWAR RGB565 scanline scaling: exact black preservation, zero channel bleed,
+  // unbiased spatial mean, and byte-swap endianness parity
+  {
+    std::vector<uint16_t> fb(static_cast<size_t>(SCREEN_W) * 8U, 0x0000U);
+    for (int mode : {1, 2, 3, 4}) {
+      std::fill(fb.begin(), fb.end(), 0x0000U);
+      apply_subfloor_gain_rgb565_band(fb.data(), 0, 7, 42U, mode);
+      for (uint16_t px : fb) LATTER_CHECK(px == 0x0000U);
+    }
+
+    auto bswap16 = [](uint16_t v) -> uint16_t { return static_cast<uint16_t>((v << 8) | (v >> 8)); };
+    for (uint16_t gain : {uint16_t{1U}, uint16_t{42U}, uint16_t{128U}, uint16_t{255U}}) {
+      for (uint16_t pure_ch : {uint16_t{0xF800U}, uint16_t{0x07E0U}, uint16_t{0x001FU}}) {
+        std::fill(fb.begin(), fb.end(), pure_ch);
+        apply_subfloor_gain_rgb565_band(fb.data(), 0, 3, gain, 1);
+        for (int y = 0; y < 4; ++y) {
+          for (int x = 0; x < 16; ++x) {
+            const uint16_t out = fb[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)];
+            LATTER_CHECK((out & static_cast<uint16_t>(~pure_ch)) == 0U);
+          }
+        }
+      }
+    }
+
+    // 4x4 Bayer spatial mean on white (0xFFFF) at gain_q8 = 42 in native (1) & swapped (2) modes
+    std::fill(fb.begin(), fb.end(), 0xFFFFU);
+    apply_subfloor_gain_rgb565_band(fb.data(), 0, 3, 42U, 1);
+    int sum_r = 0, sum_g = 0, sum_b = 0;
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < 4; ++x) {
+        const uint16_t p = fb[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)];
+        sum_r += (p >> 11) & 0x1F;
+        sum_g += (p >> 5) & 0x3F;
+        sum_b += p & 0x1F;
+      }
+    }
+    LATTER_CHECK(std::fabs(static_cast<float>(sum_r) / 16.0f - (31.0f * 42.0f / 256.0f)) <= 0.25f);
+    LATTER_CHECK(std::fabs(static_cast<float>(sum_g) / 16.0f - (63.0f * 42.0f / 256.0f)) <= 0.25f);
+    LATTER_CHECK(std::fabs(static_cast<float>(sum_b) / 16.0f - (31.0f * 42.0f / 256.0f)) <= 0.25f);
+    // Rows outside [y0, y1] must remain untouched
+    LATTER_CHECK(fb[static_cast<size_t>(4) * static_cast<size_t>(SCREEN_W)] == 0xFFFFU);
+
+    std::vector<uint16_t> fb_sw(static_cast<size_t>(SCREEN_W) * 4U, 0xFFFFU);
+    apply_subfloor_gain_rgb565_band(fb_sw.data(), 0, 3, 42U, 2);
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < 16; ++x) {
+        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
+        LATTER_CHECK(bswap16(fb_sw[idx]) == fb[idx]);
+      }
+    }
+
+    // DirtyBandTracker promotes partial band to full frame whenever subfloor_gain_q8 changes
+    DirtyBandTracker dbt{};
+    runtime_state().nav.subfloor_gain_q8 = 256U;
+    runtime_state().nav.ui_dirty_full = false;
+    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
+    LATTER_CHECK(dbt.is_full());
+    dbt.mark_band(40, 80);
+    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
+    LATTER_CHECK(!dbt.is_full() && dbt.band_y0() == 40 && dbt.band_y1() == 81);
+    runtime_state().nav.subfloor_gain_q8 = 42U;
+    dbt.mark_band(40, 80);
+    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
+    LATTER_CHECK(dbt.is_full() && dbt.band_y0() == 0 && dbt.band_y1() == SCREEN_H - 1);
+    dbt.mark_band(40, 80);
+    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
+    LATTER_CHECK(!dbt.is_full() && dbt.band_y0() == 40 && dbt.band_y1() == 81);
+    runtime_state().nav.subfloor_gain_q8 = 256U;
+  }
+
+  // Volatile raw-duty bench command (`bri_raw:`) & pure-C++ sync plan
   persisted_prefs() = PersistedDevicePrefs{};
   persisted_prefs().auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
   persisted_prefs().manual_brightness = 1U;
   runtime_state().nav.display_power_state = 0;
-  runtime_state().nav.clear_bench_bri();
-  runtime_state().nav.last_applied_bench_sig = runtime_state().nav.bench_bri_signature();
+  runtime_state().nav.bench_raw_bri = -1;
+  runtime_state().nav.last_applied_bench_raw_bri = -1;
+  runtime_state().nav.subfloor_gain_q8 = 256U;
   const auto bri_raw_set = evaluate_device_command("bri_raw:480", 1000U, true, false, "test", 720, 720);
   LATTER_CHECK(runtime_state().nav.bench_raw_bri == 480 && bri_raw_set.sync_brightness && !bri_raw_set.wake_to_active);
   const auto plan_bench_apply = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
@@ -1023,9 +1129,13 @@ void test_full_spectrum_brightness_d065() {
   // Sub-percent low-end transition (0.014f -> 0.010f, delta=0.004f) must not be swallowed
   const auto plan_subpct = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.014f);
   LATTER_CHECK(plan_subpct.apply_call && std::fabs(plan_subpct.target_bri - 0.01f) < 1e-4f);
-  // Non-canonical `bri_raw:clear` is rejected; `bri_raw:off` clears cleanly
+  // Non-canonical `bri_raw:clear` and retired `bri_ctrl:` / `bri_hz:` are rejected; `bri_raw:off` clears cleanly
   (void)evaluate_device_command("bri_raw:clear", 1000U, true, false, "test", 720, 720);
   LATTER_CHECK(runtime_state().nav.bench_raw_bri == 480);
+  const auto retired_ctrl = evaluate_device_command("bri_ctrl:50:25000", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(!retired_ctrl.sync_brightness && !retired_ctrl.wake_to_active);
+  const auto retired_hz = evaluate_device_command("bri_hz:200", 1000U, true, false, "test", 720, 720);
+  LATTER_CHECK(!retired_hz.sync_brightness && !retired_hz.wake_to_active);
   runtime_state().nav.display_power_state = 2;
   const auto bri_raw_wake = evaluate_device_command("bri_raw:478", 1000U, false, false, "test", 720, 720);
   LATTER_CHECK(runtime_state().nav.bench_raw_bri == 478 && bri_raw_wake.wake_to_active);
@@ -1034,37 +1144,13 @@ void test_full_spectrum_brightness_d065() {
   LATTER_CHECK(runtime_state().nav.bench_raw_bri == -1 && bri_raw_off.sync_brightness);
   const auto plan_bench_clear = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
   LATTER_CHECK(!plan_bench_clear.apply_call && plan_bench_clear.apply_hal_direct);
-  // AP3032 CTRL probe (`bri_ctrl:<pm>[:<hz>]`) auto-parks FB at 480 permille and triggers direct HAL apply
-  const auto bri_ctrl_set = evaluate_device_command("bri_ctrl:50:25000", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(bri_ctrl_set.sync_brightness && runtime_state().nav.bench_raw_bri == 480 &&
-               runtime_state().nav.bench_ctrl_pm == 50 && runtime_state().nav.bench_ctrl_hz == 25000U);
-  const auto plan_ctrl_apply = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
-  LATTER_CHECK(!plan_ctrl_apply.apply_call && plan_ctrl_apply.apply_hal_direct);
-  const auto bri_ctrl_2k = evaluate_device_command("bri_ctrl:20:2000", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(bri_ctrl_2k.sync_brightness && runtime_state().nav.bench_ctrl_pm == 20 &&
-               runtime_state().nav.bench_ctrl_hz == 2000U);
-  const auto plan_ctrl_2k = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
-  LATTER_CHECK(!plan_ctrl_2k.apply_call && plan_ctrl_2k.apply_hal_direct);
-  const auto bri_ctrl_off = evaluate_device_command("bri_ctrl:off", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(bri_ctrl_off.sync_brightness && runtime_state().nav.bench_ctrl_pm == -1 &&
-               runtime_state().nav.bench_raw_bri == -1);
-  // Sub-RC burst frequency probe (`bri_hz:<hz|off>`) updates bench_pwm_hz & triggers direct HAL apply
-  (void)evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
-  const auto bri_hz_set = evaluate_device_command("bri_hz:200", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(bri_hz_set.sync_brightness && runtime_state().nav.bench_pwm_hz == 200U);
-  const auto plan_hz_apply = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
-  LATTER_CHECK(!plan_hz_apply.apply_call && plan_hz_apply.apply_hal_direct);
-  const auto bri_hz_off = evaluate_device_command("bri_hz:off", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(bri_hz_off.sync_brightness && runtime_state().nav.bench_pwm_hz == 0U);
-  // Studio / HA preference brightness update also clears all bench probes
+  // Studio / HA preference brightness update also clears volatile bri_raw override
   runtime_state().nav.bench_raw_bri = 480;
-  runtime_state().nav.bench_ctrl_pm = 30;
-  runtime_state().nav.bench_pwm_hz = 200U;
   device_prefs_state().last_effects = kPrefEffectBrightness;
   const auto prefs_bri_plan = evaluate_device_prefs_effects(1100U, 0U, true);
-  LATTER_CHECK(prefs_bri_plan.sync_display_brightness && runtime_state().nav.bench_raw_bri == -1 &&
-               runtime_state().nav.bench_ctrl_pm == -1 && runtime_state().nav.bench_pwm_hz == 0U);
-  runtime_state().nav.last_applied_bench_sig = runtime_state().nav.bench_bri_signature();
+  LATTER_CHECK(prefs_bri_plan.sync_display_brightness && runtime_state().nav.bench_raw_bri == -1);
+  runtime_state().nav.last_applied_bench_raw_bri = -1;
+  runtime_state().nav.subfloor_gain_q8 = 256U;
 
   PersistedDevicePrefs p{};
   PrefMask chg{};

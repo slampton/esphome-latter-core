@@ -287,14 +287,17 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
   const bool nav_changed = (page != last_page) || (subpage != last_subpage) || (overlay_sig != last_overlay_sig);
   const bool hhmm_changed = (hhmm_key != last_hhmm);
   const bool state_changed = (idle_state_sig != last_idle_state_sig);
+  const uint16_t cur_subfloor_q8 = runtime_state().nav.subfloor_gain_q8;
+  const bool gain_changed = (cur_subfloor_q8 != last_subfloor_gain_q8);
 
   last_page = page;
   last_subpage = subpage;
   last_overlay_sig = overlay_sig;
   last_hhmm = hhmm_key;
   last_idle_state_sig = idle_state_sig;
+  last_subfloor_gain_q8 = cur_subfloor_q8;
 
-  if (nav_changed || force_full || anim_or_scroll_active || live_sec_active || state_changed) {
+  if (nav_changed || force_full || anim_or_scroll_active || live_sec_active || state_changed || gain_changed) {
     active_y0 = 0;
     active_y1 = SCREEN_H - 1;
     active_full = true;
@@ -2400,7 +2403,19 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
 }
 
 void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const FrameRenderPlan &plan) {
+  auto apply_subfloor_if_needed = [&]() noexcept {
+#if (LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT > 0) || !defined(USE_ESP32)
+    if (plan.takeover_st.display_power_state == 2 || !plan.takeover_st.panel_is_on) return;
+    const uint16_t gain_q8 = ctx.state().nav.subfloor_gain_q8;
+    uint16_t *const fb = active_frame_buf16();
+    if (gain_q8 < 256U && fb != nullptr) {
+      apply_subfloor_gain_rgb565_band(fb, plan.band_y0, plan.band_y1, gain_q8,
+                                      active_frame_endian_mode());
+    }
+#endif
+  };
   if (render_system_takeovers(it, ctx, plan.takeover_st)) {
+    apply_subfloor_if_needed();
     return;
   }
 
@@ -2453,6 +2468,7 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
   if (!rs.nav.is_hibernating && !rs.nav.ota_in_progress && rs.nav.display_power_state == 0) {
     render_offline_pill(it, ctx);
   }
+  apply_subfloor_if_needed();
 }
 
 PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const FrameRenderPlan &plan) {

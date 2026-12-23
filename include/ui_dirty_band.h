@@ -29,6 +29,7 @@ struct DirtyBandTracker {
   uint32_t last_overlay_sig{0xFFFFFFFFU};
   int last_hhmm{-2};
   uint32_t last_idle_state_sig{0xFFFFFFFFU};
+  uint16_t last_subfloor_gain_q8{256U};
 
   // Aligns any vertical span to 2px-aligned full-width rows:
   //   y0 -> even row (y0 & ~1), y1 -> odd row (min(SCREEN_H - 1, y1 | 1))

@@ -210,6 +210,8 @@ def _render_core_backlight(flags: dict[str, Any]) -> list[str]:
         ("LATTER_BACKLIGHT_PWM_BITS", "pwm_bits", False),
         ("LATTER_BACKLIGHT_DUTY_MIN_PM", "duty_min_pm", False),
         ("LATTER_BACKLIGHT_DUTY_MAX_PM", "duty_max_pm", False),
+        ("LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT", "subfloor_toe_pct", False),
+        ("LATTER_BACKLIGHT_SUBFLOOR_MIN_Q8", "subfloor_min_q8", False),
     ):
         if flag_key not in flags:
             continue

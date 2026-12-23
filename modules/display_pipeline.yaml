@@ -192,7 +192,9 @@ output:
     type: float
     write_action:
       - lambda: |-
-          latter_core::hal_set_display_brightness_f(&id(disp1), state);
+          if (latter_core::hal_set_display_brightness_f(&id(disp1), state)) {
+            latter_ui::schedule_disp_update(&id(disp1));
+          }
 
 light:
   - platform: monochromatic

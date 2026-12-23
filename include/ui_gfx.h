@@ -198,6 +198,11 @@ inline uint16_t blend_black_q8_px(uint16_t hw, uint32_t inv) noexcept {
   return blend_swar_q8_px<Mode>(hw, inv, (128U << 16) | 128U, 128U << 5);
 }
 
+// 4x4 Bayer-dithered SWAR RGB565 sub-floor luma scaling over rows [y0, y1] (in-place).
+// Preserves pure black (0x0000 -> 0x0000) across all Bayer phases with zero channel overflow.
+void apply_subfloor_gain_rgb565_band(uint16_t *fb, int y0, int y1, uint16_t gain_q8,
+                                     int endian_mode) noexcept;
+
 template <typename DisplayT>
 inline void fast_pixel(DisplayT &it, int x, int y, UiColor c) {
   if (x < 0 || x >= SCREEN_W || !row_in_clip_band(y)) return;

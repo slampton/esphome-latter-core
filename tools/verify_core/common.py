@@ -360,6 +360,8 @@ _CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool]]]] = {
         "pwm_bits": ("LATTER_BACKLIGHT_PWM_BITS", False),
         "duty_min_pm": ("LATTER_BACKLIGHT_DUTY_MIN_PM", False),
         "duty_max_pm": ("LATTER_BACKLIGHT_DUTY_MAX_PM", False),
+        "subfloor_toe_pct": ("LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT", False),
+        "subfloor_min_q8": ("LATTER_BACKLIGHT_SUBFLOOR_MIN_Q8", False),
     },
     "power": {
         "battery_mah": ("LATTER_BATTERY_MAH", False),

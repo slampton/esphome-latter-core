@@ -387,8 +387,8 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "#include \"esp_err.h\"\n"
         "typedef enum { LEDC_LOW_SPEED_MODE = 0 } ledc_mode_t;\n"
         "typedef int ledc_timer_bit_t;\n"
-        "typedef enum { LEDC_TIMER_0 = 0, LEDC_TIMER_1 = 1 } ledc_timer_t;\n"
-        "typedef enum { LEDC_CHANNEL_0 = 0, LEDC_CHANNEL_1 = 1 } ledc_channel_t;\n"
+        "typedef enum { LEDC_TIMER_0 = 0 } ledc_timer_t;\n"
+        "typedef enum { LEDC_CHANNEL_0 = 0 } ledc_channel_t;\n"
         "typedef enum { LEDC_INTR_DISABLE = 0 } ledc_intr_type_t;\n"
         "typedef enum { LEDC_AUTO_CLK = 0 } ledc_clk_cfg_t;\n"
         "typedef struct {\n"
@@ -409,7 +409,6 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "} ledc_channel_config_t;\n"
         "inline esp_err_t ledc_timer_config(const ledc_timer_config_t *) { return ESP_OK; }\n"
         "inline esp_err_t ledc_channel_config(const ledc_channel_config_t *) { return ESP_OK; }\n"
-        "inline esp_err_t ledc_set_freq(ledc_mode_t, ledc_timer_t, uint32_t) { return ESP_OK; }\n"
         "inline esp_err_t ledc_set_duty(ledc_mode_t, ledc_channel_t, uint32_t) { return ESP_OK; }\n"
         "inline esp_err_t ledc_update_duty(ledc_mode_t, ledc_channel_t) { return ESP_OK; }\n"
     ),

@@ -3905,4 +3905,93 @@ bool frame_base_impl(Rgb565Surface &it, UiColor c) {
   return true;
 }
 
+namespace {
+
+inline constexpr uint16_t bswap16_u16(uint16_t v) noexcept {
+  return static_cast<uint16_t>((v << 8) | (v >> 8));
+}
+
+template <bool SwapBytes>
+inline uint16_t scale_subfloor_swar_q8_px(uint16_t hw, uint32_t g, uint32_t d_rb, uint32_t d_g_s5) noexcept {
+  if (hw == 0U) return 0U;
+  const uint16_t p = SwapBytes ? bswap16_u16(hw) : hw;
+  const uint32_t rb =
+      ((static_cast<uint32_t>(p & 0xF800U) << 5) | static_cast<uint32_t>(p & 0x001FU)) * g + d_rb;
+  const uint32_t gs = static_cast<uint32_t>(p & 0x07E0U) * g + d_g_s5;
+  const uint16_t out = static_cast<uint16_t>(((rb >> 13) & 0xF800U) |
+                                             ((gs >> 8) & 0x07E0U) |
+                                             ((rb >> 8) & 0x001FU));
+  return SwapBytes ? bswap16_u16(out) : out;
+}
+
+template <bool SwapBytes>
+void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_y, int hi_y, uint32_t g) noexcept {
+  for (int py = lo_y; py <= hi_y; ++py) {
+    uint16_t *const row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
+    const uint8_t *const bayer = kBayer4[py & 3];
+    uint32_t d_rb[4];
+    uint32_t d_g_s5[4];
+    for (int k = 0; k < 4; ++k) {
+      const uint32_t dk = (static_cast<uint32_t>(bayer[k]) << 4) | 8U;
+      d_rb[k] = (dk << 16) | dk;
+      d_g_s5[k] = dk << 5;
+    }
+    int px = 0;
+    if (px < SCREEN_W && (reinterpret_cast<uintptr_t>(row) & 2U) != 0U) {
+      if (row[0] != 0U) {
+        row[0] = scale_subfloor_swar_q8_px<SwapBytes>(row[0], g, d_rb[0], d_g_s5[0]);
+      }
+      ++px;
+    }
+    const int phase = px & 3;
+    const uint32_t rb0 = d_rb[phase];
+    const uint32_t rb1 = d_rb[(phase + 1) & 3];
+    const uint32_t rb2 = d_rb[(phase + 2) & 3];
+    const uint32_t rb3 = d_rb[(phase + 3) & 3];
+    const uint32_t g0 = d_g_s5[phase];
+    const uint32_t g1 = d_g_s5[(phase + 1) & 3];
+    const uint32_t g2 = d_g_s5[(phase + 2) & 3];
+    const uint32_t g3 = d_g_s5[(phase + 3) & 3];
+    auto *dst8 = reinterpret_cast<uint8_t *>(row + px);
+    const int x_end4 = SCREEN_W - 4;
+    for (; px <= x_end4; px += 4, dst8 += 8) {
+      uint32_t in01 = 0U;
+      uint32_t in23 = 0U;
+      std::memcpy(&in01, dst8, 4U);
+      std::memcpy(&in23, dst8 + 4, 4U);
+      if ((in01 | in23) == 0U) continue;
+      const uint32_t out0 = scale_subfloor_swar_q8_px<SwapBytes>(static_cast<uint16_t>(in01), g, rb0, g0);
+      const uint32_t out1 = scale_subfloor_swar_q8_px<SwapBytes>(static_cast<uint16_t>(in01 >> 16), g, rb1, g1);
+      const uint32_t out2 = scale_subfloor_swar_q8_px<SwapBytes>(static_cast<uint16_t>(in23), g, rb2, g2);
+      const uint32_t out3 = scale_subfloor_swar_q8_px<SwapBytes>(static_cast<uint16_t>(in23 >> 16), g, rb3, g3);
+      const uint32_t p01 = out0 | (out1 << 16);
+      const uint32_t p23 = out2 | (out3 << 16);
+      std::memcpy(dst8, &p01, 4U);
+      std::memcpy(dst8 + 4, &p23, 4U);
+    }
+    for (; px < SCREEN_W; ++px) {
+      if (row[px] != 0U) {
+        const int k = px & 3;
+        row[px] = scale_subfloor_swar_q8_px<SwapBytes>(row[px], g, d_rb[k], d_g_s5[k]);
+      }
+    }
+  }
+}
+
+}  // namespace
+
+void apply_subfloor_gain_rgb565_band(uint16_t *fb, int y0, int y1, uint16_t gain_q8,
+                                     int endian_mode) noexcept {
+  if (fb == nullptr || gain_q8 >= 256U || SCREEN_W <= 0 || SCREEN_H <= 0) return;
+  const int lo_y = std::max(0, y0);
+  const int hi_y = std::min(SCREEN_H - 1, y1);
+  if (hi_y < lo_y) return;
+  const uint32_t g = std::max<uint32_t>(1U, static_cast<uint32_t>(gain_q8));
+  if (endian_mode == 2 || endian_mode == 4) {
+    apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_y, hi_y, g);
+  } else {
+    apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_y, hi_y, g);
+  }
+}
+
 }  // namespace latter_ui

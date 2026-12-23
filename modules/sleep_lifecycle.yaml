@@ -166,8 +166,8 @@ script:
           latter_ui::touch_engine().scrub_security_modals(false);
           latter_ui::teardown_active_game_session();
           rs.nav.ambient_bri_override_pct = -1;
-          rs.nav.clear_bench_bri();
-          rs.nav.last_applied_bench_sig = rs.nav.bench_bri_signature();
+          rs.nav.bench_raw_bri = -1;
+          rs.nav.last_applied_bench_raw_bri = -1;
           rs.nav.ambient_bri_ramp_pending = false;
           // Cut panel/backlight synchronously before audio/IMU I2C and pm_apply() so LightState::loop()
           // is never delayed by the quiet-loop interval (250/1000 ms), and skip a wasted full-frame blit

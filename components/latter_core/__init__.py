@@ -54,6 +54,8 @@ CONF_PWM_HZ = "pwm_hz"
 CONF_PWM_BITS = "pwm_bits"
 CONF_DUTY_MIN_PM = "duty_min_pm"
 CONF_DUTY_MAX_PM = "duty_max_pm"
+CONF_SUBFLOOR_TOE_PCT = "subfloor_toe_pct"
+CONF_SUBFLOOR_MIN_Q8 = "subfloor_min_q8"
 
 # Power keys
 CONF_BATTERY_MAH = "battery_mah"
@@ -145,6 +147,8 @@ _BACKLIGHT_SCHEMA = cv.Schema(
         cv.Optional(CONF_PWM_BITS): cv.int_range(min=8, max=13),
         cv.Optional(CONF_DUTY_MIN_PM): cv.int_range(min=0, max=1000),
         cv.Optional(CONF_DUTY_MAX_PM): cv.int_range(min=1, max=1000),
+        cv.Optional(CONF_SUBFLOOR_TOE_PCT): cv.int_range(min=0, max=50),
+        cv.Optional(CONF_SUBFLOOR_MIN_Q8): cv.int_range(min=1, max=255),
     }
 )
 
@@ -624,6 +628,12 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
         cg.add_define("LATTER_BACKLIGHT_DUTY_MIN_PM", int(bl[CONF_DUTY_MIN_PM]))
     if CONF_DUTY_MAX_PM in bl:
         cg.add_define("LATTER_BACKLIGHT_DUTY_MAX_PM", int(bl[CONF_DUTY_MAX_PM]))
+    if CONF_SUBFLOOR_TOE_PCT in bl:
+        cg.add_define(
+            "LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT", int(bl[CONF_SUBFLOOR_TOE_PCT])
+        )
+    if CONF_SUBFLOOR_MIN_Q8 in bl:
+        cg.add_define("LATTER_BACKLIGHT_SUBFLOOR_MIN_Q8", int(bl[CONF_SUBFLOOR_MIN_Q8]))
 
     # Power & wake-pin traits
     if CONF_BATTERY_MAH in power:
