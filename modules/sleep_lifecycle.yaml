@@ -72,8 +72,10 @@ script:
           auto &rs = latter_core::runtime_state();
           const uint32_t now_ss_ms = millis();
           const auto &prefs = latter_core::persisted_prefs();
+          const bool eff_manual_ss =
+              !refresh_only ? manual : latter_core::display_lifecycle().manual_screensaver;
           const std::string_view ss_style =
-              latter_core::effective_screensaver_style_cstr(prefs, rs, now_ss_ms);
+              latter_core::effective_screensaver_style_cstr(prefs, rs, now_ss_ms, eff_manual_ss);
           if (!refresh_only) {
             id(va_restore_display).stop();
             latter_core::reset_transient_display_ui_state(rs);

@@ -544,13 +544,12 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
   const int date_h = is_ss ? kAutoFonts.ambient_date : kAutoFonts.date;
 
   if (!ctx.now.is_valid()) {
-    fast_print(it, cx, cy, time_font, is_bedtime ? UiColor(92, 100, 108) : ctx.col_slate,
-               UiTextAlign::CENTER, kUnknownGlyph);
+    fast_print(it, cx, cy, time_font, ctx.col_slate, UiTextAlign::CENTER, kUnknownGlyph);
     return;
   }
 
-  const UiColor time_col = is_bedtime ? UiColor(112, 118, 126) : (is_ss ? ctx.col_slate : ctx.col_white);
-  const UiColor date_col = is_bedtime ? UiColor(64, 72, 80) : ctx.theme_primary;
+  const UiColor time_col = is_ss ? ctx.col_slate : ctx.col_white;
+  const UiColor date_col = ctx.theme_primary;
   const int time_cy = cy - (is_bedtime ? dp_px(4) : dp_px(10));
   const int date_cy = time_cy - (time_h / 2) - (date_h / 2) - dp_px(16);
 
@@ -568,15 +567,15 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
     const int b_span = measure_clock_tabular_width(dig_buf, b_dw, b_cw);
     draw_clock_tabular_digits(it, cx - b_span / 2, time_cy, time_font, time_col, dig_buf, b_dw, b_cw);
 
-    // D-063: Zero animated/bright widgets in Bedtime; only tiny muted armed-alarm indicator.
+    // D-063 / D-137: Zero animated/bright widgets in Bedtime; panel dimming owns ultra-dim luma
+    // while canonical tokens keep digits, date, and armed-alarm readout crisp down to 1%.
     if (comp.has_alarm) {
       const int alarm_y = time_cy + (time_h / 2) + dp_px(26);
-      const UiColor dim_gold(112, 92, 46);
       const int icon_sz = std::max(12, dp_px(15));
       const int txt_px = measure_clock_text_w(ctx.font_micro, kAutoFonts.micro, comp.alarm_text);
       const int x0 = cx - (txt_px + icon_sz + dp_px(5)) / 2;
-      render_mdi_icon(it, "mdi:alarm", x0 + icon_sz / 2, alarm_y, icon_sz, dim_gold, false);
-      fast_print(it, x0 + icon_sz + dp_px(5), alarm_y, ctx.font_micro, dim_gold,
+      render_mdi_icon(it, "mdi:alarm", x0 + icon_sz / 2, alarm_y, icon_sz, ctx.col_gold, false);
+      fast_print(it, x0 + icon_sz + dp_px(5), alarm_y, ctx.font_micro, ctx.col_gold,
                  UiTextAlign::CENTER_LEFT, comp.alarm_text);
     }
     return;

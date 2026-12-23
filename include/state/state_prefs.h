@@ -559,8 +559,9 @@ inline const char *pref_screensaver_style_cstr(const PersistedDevicePrefs &p = p
 inline const char *pref_screensaver_clock_face_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverClockFace, p.screensaver_clock_face, kPrefDefaultScreensaverClockFaceIdx); }
 inline const char *pref_bedtime_display_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBedtimeDisplay, p.bedtime_display, kPrefDefaultBedtimeDisplayIdx); }
 inline const char *pref_glass_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsGlassStyle, p.glass_style, kPrefDefaultGlassStyleIdx); }
-inline const char *effective_screensaver_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) {
-  return p.bedtime_active ? "Clock Face" : pref_screensaver_style_cstr(p);
+inline const char *effective_screensaver_style_cstr(const PersistedDevicePrefs &p = persisted_prefs(),
+                                                    bool manual_override = false) {
+  return (!manual_override && p.bedtime_active) ? "Clock Face" : pref_screensaver_style_cstr(p);
 }
 
 inline constexpr bool is_hour_in_bedtime_window(uint8_t hour, uint8_t start_h, uint8_t end_h) noexcept {

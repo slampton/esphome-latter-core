@@ -78,18 +78,18 @@ constexpr StandbyTransitionPlan plan_standby_transition(
     }
     return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
   }
+  if (trigger == StandbyTrigger::Manual) {
+    if (effective_ss_style == "Screen Off") {
+      return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
+    }
+    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "Photo Frame"};
+  }
   if (bedtime_active) {
     const bool bt_clock = (is_stationary || usb_connected) && (bedtime_display_opt == "Ambient Clock");
     if (bt_clock) {
       return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, true};
     }
     return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
-  }
-  if (trigger == StandbyTrigger::Manual) {
-    if (effective_ss_style == "Screen Off") {
-      return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
-    }
-    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "Photo Frame"};
   }
   // StandbyTrigger::Idle
   if (screensaver_allowed_for_power(screensaver_mode, is_stationary, usb_connected)) {

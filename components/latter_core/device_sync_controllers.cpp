@@ -208,7 +208,7 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
     plan.sync_display_brightness = true;
   }
   if (eff & kPrefEffectScreensaverChange) {
-    if (rs.nav.display_power_state == 1 && !p.bedtime_active) {
+    if (rs.nav.display_power_state == 1 && !is_bedtime_standby_screensaver(p, rs, now_ms)) {
       const bool keep_manual_preview =
           display_lifecycle().manual_screensaver && (p.screensaver_mode != 2U);
       if (!keep_manual_preview &&
@@ -248,9 +248,13 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
     plan.sync_wake_word = true;
     if (p.bedtime_active) {
       if (rs.nav.display_power_state == 1) {
-        if (std::string_view(pref_bedtime_display_cstr(p)) == "Screen Off") {
+        const bool bt_clock_allowed =
+            ((LATTER_IS_STATIONARY != 0) || rs.hw_usb_connected) &&
+            (std::string_view(pref_bedtime_display_cstr(p)) == "Ambient Clock");
+        if (!bt_clock_allowed) {
           plan.turn_screen_off = true;
         } else {
+          display_lifecycle().manual_screensaver = false;
           plan.apply_power_policy = true;
           plan.sync_camera_stream = true;
           plan.release_camera_snapshot_art = true;

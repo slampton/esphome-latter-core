@@ -214,17 +214,16 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
   st.notif_camera_url = rs.alert.camera_url;
   st.notif_camera_entity = rs.alert.camera_entity;
   st.current_loaded_camera_url = rs.alert.loaded_camera_url;
-  const bool sc_ss_override =
-      sc_on && rs.showcase.screensaver_style_override >= 0 &&
-      rs.showcase.screensaver_style_override < static_cast<int>(kPrefOptsScreensaverStyle.size());
+  const bool sc_ss_override = has_showcase_screensaver_override(rs, ctx.now_ms);
+  const bool bt_ss = is_bedtime_standby_screensaver(prefs, rs, ctx.now_ms);
   st.screensaver_style_opt =
       sc_ss_override
           ? UiStrView(pref_opt_cstr(
                 kPrefOptsScreensaverStyle,
                 static_cast<uint8_t>(rs.showcase.screensaver_style_override)))
-          : (prefs.bedtime_active ? UiStrView("Clock Face") : ctx.screensaver_style_opt);
-  st.screensaver_photo_clock = (!prefs.bedtime_active || sc_ss_override) && prefs.screensaver_photo_clock;
-  st.screensaver_camera_clock = (!prefs.bedtime_active || sc_ss_override) && prefs.screensaver_camera_clock;
+          : (bt_ss ? UiStrView("Clock Face") : ctx.screensaver_style_opt);
+  st.screensaver_photo_clock = !bt_ss && prefs.screensaver_photo_clock;
+  st.screensaver_camera_clock = !bt_ss && prefs.screensaver_camera_clock;
   st.screensaver_camera_layout = prefs.screensaver_camera_layout;
   st.quick_actions_open = rs.nav.quick_actions_open;
   st.theme_primary = ctx.theme_primary;
@@ -419,9 +418,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     const std::string_view ss_style(effective_screensaver_style_cstr(prefs, rs, ctx.now_ms));
     if (ss_style == "Photo Frame" || ss_style == "Clock Face" || ss_style == "Camera View") {
       uint32_t ss_sig = (ss_style == "Camera View") ? 3U : ((ss_style == "Photo Frame") ? 2U : 1U);
-      const bool sc_ss_override =
-          rs.showcase.is_active(ctx.now_ms) && rs.showcase.screensaver_style_override >= 0;
-      if ((!prefs.bedtime_active || sc_ss_override) && prefs.screensaver_photo_clock) ss_sig |= (1U << 2);
+      const bool bt_ss = is_bedtime_standby_screensaver(prefs, rs, ctx.now_ms);
+      if (!bt_ss && prefs.screensaver_photo_clock) ss_sig |= (1U << 2);
       if (ctx.screensaver_photo_art.valid()) ss_sig |= (1U << 3);
       if (prefs.is_24h_format) ss_sig |= (1U << 4);
       const uint8_t ss_face = effective_screensaver_clock_face(prefs, rs, ctx.now_ms);
@@ -433,7 +431,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
                                  static_cast<uint32_t>(ctx.theme_primary.b);
       uh = (uh ^ theme_rgb) * 16777619U;
       uh = (uh ^ static_cast<uint32_t>(ss_face)) * 16777619U;
-      uh = (uh ^ ((prefs.bedtime_active ? 1U : 0U) |
+      uh = (uh ^ ((bt_ss ? 1U : 0U) |
                   (prefs.clock_show_weather ? 2U : 0U) |
                   (prefs.clock_show_alarm ? 4U : 0U) |
                   (prefs.show_clock_seconds ? 8U : 0U))) * 16777619U;
@@ -441,7 +439,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         const bool cam_ss_ready = is_screensaver_camera_active(rs, prefs, ac, ctx.now_ms);
         uh = (uh ^ (cam_ss_ready ? 0xA5U : 0x5AU)) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(prefs.screensaver_camera_layout & 3U)) * 16777619U;
-        uh = (uh ^ (((!prefs.bedtime_active || sc_ss_override) && prefs.screensaver_camera_clock) ? 1U : 0U)) * 16777619U;
+        uh = (uh ^ ((!bt_ss && prefs.screensaver_camera_clock) ? 1U : 0U)) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(prefs.camera_framing & 1U)) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(prefs.camera_stream_mode & 3U)) * 16777619U;
         uh = (uh ^ (rs.hw_usb_connected ? 1U : 0U)) * 16777619U;

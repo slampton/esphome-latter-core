@@ -3007,6 +3007,48 @@ void test_screensaver_and_clock_minute_rollover() {
       LATTER_CHECK(rolled_pixels == ref.pixels);
     }
 
+    // Bedtime Ambient Clock stays visibly legible (non-black) even under 1% Desk sub-floor gain (42/256).
+    {
+      HostSurfaceFixture bt{};
+      bt.fill(0U);
+      prefs.bedtime_active = true;
+      prefs.bedtime_display = 1U;  // "Ambient Clock"
+      prefs.clock_show_alarm = true;
+      prefs.alarm_count = 1U;
+      prefs.alarms[0] = PersistedAlarmPref{7, 0, true, 0};
+      display_lifecycle().on_enter_screensaver(
+          170000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, false);
+      rs.nav.subfloor_gain_q8 = 42U;
+      bt.ctx.panel_is_on = true;
+      bt.ctx.now.year = 2026;
+      bt.ctx.now.month = 11;
+      bt.ctx.now.day_of_month = 30;
+      bt.ctx.now.day_of_week = 2;
+      bt.ctx.now.day_of_year = 334;
+      bt.ctx.now.hour = 21;
+      bt.ctx.now.minute = 56;
+      bt.ctx.now.second = 0;
+      bt.ctx.now.timestamp = 1796104560LL;
+      bt.ctx.now_ms = 170000U;
+      populate_frame_context_state(bt.ctx);
+      dirty_band() = DirtyBandTracker{};
+      FrameRenderPlan bt_plan{};
+      LATTER_CHECK(prepare_frame_plan(bt.ctx, bt_plan));
+      set_clip_y_band(bt_plan.band_y0, bt_plan.band_y1);
+      frame_base_begin();
+      render_composed_frame(bt.surf, bt.ctx, bt_plan);
+      reset_clip_y_band();
+      size_t lit_px = 0U;
+      for (uint16_t px : bt.pixels) {
+        if (px != 0U) ++lit_px;
+      }
+      LATTER_CHECK(lit_px > 50U);
+      rs.nav.subfloor_gain_q8 = 256U;
+      prefs.bedtime_active = false;
+      display_lifecycle().reset();
+      rs.nav.display_power_state = 1;
+    }
+
     // Photo Frame with clock enabled updates full screen on minute rollover; with clock disabled idle-skips.
     {
       HostSurfaceFixture pf{};

@@ -1708,10 +1708,23 @@ void test_display_lifecycle_controller() {
         StandbyTrigger::UsbUnplug, false, false, 1U, true, "Ambient Clock", "Ambient Clock");
     static_assert(p_usb_bt.outcome == StandbyOutcome::TurnScreenOff);
 
-    // Portable battery + Bedtime (Ambient Clock) + Manual -> TurnScreenOff
+    // Portable battery + Bedtime (Ambient Clock) + Idle -> TurnScreenOff (unplugged battery stays Screen Off)
+    constexpr auto p_idle_bt_batt = plan_standby_transition(
+        StandbyTrigger::Idle, false, false, 1U, true, "Ambient Clock", "Clock Face");
+    static_assert(p_idle_bt_batt.outcome == StandbyOutcome::TurnScreenOff);
+
+    // Stationary + Bedtime (Screen Off) + Idle -> TurnScreenOff
+    constexpr auto p_idle_bt_off = plan_standby_transition(
+        StandbyTrigger::Idle, true, true, 1U, true, "Screen Off", "Aurora");
+    static_assert(p_idle_bt_off.outcome == StandbyOutcome::TurnScreenOff);
+
+    // Manual preview during Bedtime (even Screen Off or portable battery) enters configured Screensaver
     constexpr auto p_man_bt_batt = plan_standby_transition(
-        StandbyTrigger::Manual, false, false, 1U, true, "Ambient Clock", "Ambient Clock");
-    static_assert(p_man_bt_batt.outcome == StandbyOutcome::TurnScreenOff);
+        StandbyTrigger::Manual, false, false, 1U, true, "Screen Off", "Aurora");
+    static_assert(p_man_bt_batt.outcome == StandbyOutcome::EnterScreensaver && p_man_bt_batt.clear_non_photo_art);
+    constexpr auto p_man_bt_pf = plan_standby_transition(
+        StandbyTrigger::Manual, true, true, 1U, true, "Screen Off", "Photo Frame");
+    static_assert(p_man_bt_pf.outcome == StandbyOutcome::EnterScreensaver && !p_man_bt_pf.clear_non_photo_art);
 
     // Docked / Stationary + Bedtime (Ambient Clock) + Manual/Idle -> EnterScreensaver & clear non-photo art
     constexpr auto p_man_bt_dock = plan_standby_transition(
@@ -3180,6 +3193,67 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
   LATTER_CHECK(screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
   prefs.bedtime_active = true;
   LATTER_CHECK(!screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+
+  // 5. Default bedtime_display is "Ambient Clock"; manual screensaver preview during Bedtime
+  //    renders the configured style & screensaver_brightness and updates live on pref changes.
+  {
+    PersistedDevicePrefs def_prefs{};
+    LATTER_CHECK(std::string_view(pref_bedtime_display_cstr(def_prefs)) == "Ambient Clock");
+
+    prefs = PersistedDevicePrefs{};
+    display_lifecycle().reset();
+    prefs.bedtime_active = true;
+    prefs.bedtime_display = 0U;         // "Screen Off"
+    prefs.screensaver_mode = 1U;        // "Always"
+    prefs.screensaver_style = static_cast<uint8_t>(ScreensaverStyle::Aurora);
+    prefs.screensaver_brightness = 76U; // Explicit manual 76%
+    rs.hw_usb_connected = true;
+
+    // Automatic Idle follows Bedtime "Screen Off"
+    const auto idle_plan = plan_standby_transition(
+        StandbyTrigger::Idle, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected,
+        prefs.screensaver_mode, prefs.bedtime_active,
+        pref_bedtime_display_cstr(prefs),
+        effective_screensaver_style_cstr(prefs, rs, 20000U, false));
+    LATTER_CHECK(idle_plan.outcome == StandbyOutcome::TurnScreenOff);
+
+    // Manual Preview enters configured Aurora at 76% brightness even while Bedtime is active
+    const std::string_view manual_style = effective_screensaver_style_cstr(prefs, rs, 20000U, true);
+    LATTER_CHECK(manual_style == "Aurora");
+    const auto manual_plan = plan_standby_transition(
+        StandbyTrigger::Manual, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected,
+        prefs.screensaver_mode, prefs.bedtime_active,
+        pref_bedtime_display_cstr(prefs), manual_style);
+    LATTER_CHECK(manual_plan.outcome == StandbyOutcome::EnterScreensaver);
+    display_lifecycle().on_enter_screensaver(
+        20000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, true);
+    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(prefs, rs, 20000U)) == "Aurora");
+    const float manual_bri = resolve_effective_panel_brightness(rs, prefs, 0.05f, false, 20000U);
+    LATTER_CHECK(std::fabs(manual_bri - 0.76f) < 0.001f);
+
+    // Editing screensaver style during manual preview under Bedtime updates live without turning off
+    PrefMask chg{};
+    uint32_t eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Starfield", chg, eff));
+    device_prefs_state().last_effects = eff;
+    const auto edit_plan = evaluate_device_prefs_effects(21000U, 1000U, true);
+    LATTER_CHECK(!edit_plan.turn_screen_off && !edit_plan.wake_to_active);
+    LATTER_CHECK(edit_plan.apply_power_policy && edit_plan.sync_display_brightness && edit_plan.schedule_disp);
+
+    // Waking clears manual_screensaver; subsequent automatic Idle Bedtime uses Ambient Clock at 0.35x dim
+    bool wake_greet = false;
+    display_lifecycle().on_wake_active(
+        22000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, false, wake_greet);
+    LATTER_CHECK(!display_lifecycle().manual_screensaver);
+    prefs.bedtime_display = 1U;  // "Ambient Clock"
+    display_lifecycle().on_enter_screensaver(
+        23000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, false);
+    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(prefs, rs, 23000U)) == "Clock Face");
+    LATTER_CHECK(effective_screensaver_clock_face(prefs, rs, 23000U) ==
+                 static_cast<uint8_t>(ClockFaceStyle::MinimalDigital));
+    const float bt_bri = resolve_effective_panel_brightness(rs, prefs, 0.05f, false, 23000U);
+    LATTER_CHECK(std::fabs(bt_bri - resolve_bedtime_ambient_brightness(0.05f)) < 0.001f);
+  }
 
   display_lifecycle().reset();
   reset_runtime_state();

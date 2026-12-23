@@ -1649,10 +1649,8 @@ void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 
   if (ss_style == "Clock Face" || ss_style == "Photo Frame" || ss_style == "Camera View") {
-    const bool sc_ss_override =
-        rs.showcase.is_active(now_ms) && rs.showcase.screensaver_style_override >= 0;
     const ClockRenderMode mode =
-        (prefs.bedtime_active && !sc_ss_override) ? ClockRenderMode::Bedtime : ClockRenderMode::Screensaver;
+        is_bedtime_standby_screensaver(prefs, rs, now_ms) ? ClockRenderMode::Bedtime : ClockRenderMode::Screensaver;
     const uint8_t ss_face = effective_screensaver_clock_face(prefs, rs, now_ms);
     render_clock_face(it, ctx, ss_face, mode);
     return;

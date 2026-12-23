@@ -734,15 +734,31 @@ inline int step_music_volume_feedback(int dir, float step_pct_cfg, bool is_local
 }
 
 
-inline const char *effective_screensaver_style_cstr(const PersistedDevicePrefs &p,
-                                                    const DeviceRuntimeState &rs,
-                                                    uint32_t now_ms) noexcept {
-  if (rs.showcase.is_active(now_ms) &&
-      rs.showcase.screensaver_style_override >= 0 &&
-      rs.showcase.screensaver_style_override < static_cast<int>(kPrefOptsScreensaverStyle.size())) {
+inline bool has_showcase_screensaver_override(const DeviceRuntimeState &rs,
+                                              uint32_t now_ms) noexcept {
+  return rs.showcase.is_active(now_ms) &&
+         rs.showcase.screensaver_style_override >= 0 &&
+         rs.showcase.screensaver_style_override <
+             static_cast<int>(kPrefOptsScreensaverStyle.size());
+}
+
+inline bool is_bedtime_standby_screensaver(
+    const PersistedDevicePrefs &p,
+    const DeviceRuntimeState &rs,
+    uint32_t now_ms,
+    bool manual_override = display_lifecycle().manual_screensaver) noexcept {
+  return p.bedtime_active && !has_showcase_screensaver_override(rs, now_ms) && !manual_override;
+}
+
+inline const char *effective_screensaver_style_cstr(
+    const PersistedDevicePrefs &p,
+    const DeviceRuntimeState &rs,
+    uint32_t now_ms,
+    bool manual_override = display_lifecycle().manual_screensaver) noexcept {
+  if (has_showcase_screensaver_override(rs, now_ms)) {
     return pref_opt_cstr(kPrefOptsScreensaverStyle, static_cast<size_t>(rs.showcase.screensaver_style_override));
   }
-  return effective_screensaver_style_cstr(p);
+  return effective_screensaver_style_cstr(p, manual_override);
 }
 
 inline uint8_t effective_clock_face(const PersistedDevicePrefs &p,
@@ -765,12 +781,8 @@ inline const char *effective_clock_face_cstr(const PersistedDevicePrefs &p,
 inline uint8_t effective_screensaver_clock_face(const PersistedDevicePrefs &p,
                                                 const DeviceRuntimeState &rs,
                                                 uint32_t now_ms) noexcept {
-  const bool sc_ss_override =
-      rs.showcase.is_active(now_ms) &&
-      rs.showcase.screensaver_style_override >= 0 &&
-      rs.showcase.screensaver_style_override < static_cast<int>(kPrefOptsScreensaverStyle.size());
-  if (p.bedtime_active && !sc_ss_override) {
-    return 0U;  // D-063: Bedtime Mode always renders dim 0-FPS Minimal Digital
+  if (is_bedtime_standby_screensaver(p, rs, now_ms)) {
+    return 0U;  // D-063: Bedtime Mode standby always renders dim 0-FPS Minimal Digital
   }
   if (p.screensaver_clock_face == 0U || p.screensaver_clock_face > kPrefOptsClockFace.size()) {
     return effective_clock_face(p, rs, now_ms);
@@ -840,9 +852,8 @@ inline float resolve_effective_panel_brightness(const DeviceRuntimeState &rs,
     return active_bri;
   }
   const std::string_view ss_style(effective_screensaver_style_cstr(prefs, rs, now_ms));
-  const bool sc_ss_override =
-      rs.showcase.is_active(now_ms) && rs.showcase.screensaver_style_override >= 0;
-  const bool use_bedtime_dim = prefs.bedtime_active && !sc_ss_override;
+  const bool sc_ss_override = has_showcase_screensaver_override(rs, now_ms);
+  const bool use_bedtime_dim = is_bedtime_standby_screensaver(prefs, rs, now_ms);
   const bool is_media_screensaver =
       !use_bedtime_dim &&
       ((ss_style == "Photo Frame" && photo_frame_art_active) ||
@@ -1396,11 +1407,7 @@ inline bool is_screensaver_camera_active(const DeviceRuntimeState &rs = runtime_
       rs.showcase.has_va_preview(now_ms) || rs.showcase.has_silent_alert(now_ms)) {
     return false;
   }
-  const bool sc_ss_override =
-      rs.showcase.is_active(now_ms) &&
-      rs.showcase.screensaver_style_override >= 0 &&
-      rs.showcase.screensaver_style_override < static_cast<int>(kPrefOptsScreensaverStyle.size());
-  if (prefs.bedtime_active && !sc_ss_override) {
+  if (is_bedtime_standby_screensaver(prefs, rs, now_ms)) {
     return false;
   }
   if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) != "Camera View") {

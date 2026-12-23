@@ -586,8 +586,8 @@ inline constexpr uint8_t kPrefDefaultCalendarWeekStartIdx = 0U;
 inline constexpr std::string_view kPrefDefaultCalendarWeekStart = "Sunday";
 inline constexpr bool kPrefDefaultBedtimeActive = false;
 inline constexpr std::array<std::string_view, 2> kPrefOptsBedtimeDisplay = {{"Screen Off", "Ambient Clock"}};
-inline constexpr uint8_t kPrefDefaultBedtimeDisplayIdx = 0U;
-inline constexpr std::string_view kPrefDefaultBedtimeDisplay = "Screen Off";
+inline constexpr uint8_t kPrefDefaultBedtimeDisplayIdx = 1U;
+inline constexpr std::string_view kPrefDefaultBedtimeDisplay = "Ambient Clock";
 inline constexpr bool kPrefDefaultBedtimeSchedule = false;
 inline constexpr int32_t kPrefDefaultBedtimeStartHour = 22;  // [0..23, step 1]
 inline constexpr int32_t kPrefMinBedtimeStartHour = 0;
@@ -745,7 +745,7 @@ inline constexpr std::array<PrefContractSpec, 87> kPrefContractSpecs = {{
     {DevicePrefsField::CALENDAR_LOOKAHEAD_DAYS, "calendar_lookahead_days", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "30", false, kPrefDefaultCalendarLookaheadDays, 0U, true, kPrefMinCalendarLookaheadDays, kPrefMaxCalendarLookaheadDays, kPrefStepCalendarLookaheadDays},
     {DevicePrefsField::CALENDAR_WEEK_START, "calendar_week_start", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsCalendarWeekStart}, kPrefDefaultCalendarWeekStart, false, 0, kPrefDefaultCalendarWeekStartIdx, false, 0, 0, 0},
     {DevicePrefsField::BEDTIME_ACTIVE, "bedtime_active", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "0", kPrefDefaultBedtimeActive, 0, 0U, false, 0, 0, 0},
-    {DevicePrefsField::BEDTIME_DISPLAY, "bedtime_display", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsBedtimeDisplay}, kPrefDefaultBedtimeDisplay, false, 0, kPrefDefaultBedtimeDisplayIdx, false, 0, 0, 0},
+    {DevicePrefsField::BEDTIME_DISPLAY, "bedtime_display", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsBedtimeDisplay}, kPrefDefaultBedtimeDisplay, false, 1, kPrefDefaultBedtimeDisplayIdx, false, 0, 0, 0},
     {DevicePrefsField::BEDTIME_SCHEDULE, "bedtime_schedule", PrefContractDomain::SWITCH, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "0", kPrefDefaultBedtimeSchedule, 0, 0U, false, 0, 0, 0},
     {DevicePrefsField::BEDTIME_START_HOUR, "bedtime_start_hour", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "22", false, kPrefDefaultBedtimeStartHour, 0U, true, kPrefMinBedtimeStartHour, kPrefMaxBedtimeStartHour, kPrefStepBedtimeStartHour},
     {DevicePrefsField::BEDTIME_END_HOUR, "bedtime_end_hour", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, "7", false, kPrefDefaultBedtimeEndHour, 0U, true, kPrefMinBedtimeEndHour, kPrefMaxBedtimeEndHour, kPrefStepBedtimeEndHour},
