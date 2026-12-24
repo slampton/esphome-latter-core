@@ -371,7 +371,7 @@ def _check_board_wifi_and_audio(
             failures.append(f"[WIFI RX BA WIN] {bname} WIFI_RX_BA_WIN ({ba_win}) > DYNAMIC_RX ({m_dyn_rx.group(1)})")
     failures.extend(
         f"[BOARD AUDIO TRAITS] {bname} missing substitution '{sub}'"
-        for sub in ("sendspin_buffer_size", "mww_internal_ram", "audio_out_rate", "audio_out_channels")
+        for sub in ("device_model", "sendspin_buffer_size", "mww_internal_ram", "audio_out_rate", "audio_out_channels")
         if not re.search(rf"(?m)^\s+{sub}:\s*\S", uncommented)
     )
     if re.search(r"platform:\s*resampler[\s\S]{0,300}?output_speaker:", uncommented):

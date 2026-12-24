@@ -605,6 +605,7 @@ def render_board(facts: dict[str, Any]) -> str:
     body = [
         "",
         "substitutions:",
+        f'  device_model: "{facts["latter_device"]}"',
         *p4_substitutions(facts),
         f'  art_resize: "{w_px}x{h_px}"',
         f'  sendspin_art_resize: "{art_sq}"',

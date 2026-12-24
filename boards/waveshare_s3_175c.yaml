@@ -14,6 +14,7 @@
 # ==============================================================================
 
 substitutions:
+  device_model: "Pocket Assistant"
   art_resize: "466x466"
   # 4x fewer pixels decoded & 326 KB less PSRAM per album art buffer (exact 2x upscale in draw_album_art)
   sendspin_art_resize: "233x233"

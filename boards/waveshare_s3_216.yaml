@@ -14,6 +14,7 @@
 # ==============================================================================
 
 substitutions:
+  device_model: "Mobile Assistant"
   art_resize: "480x480"
   # 4x fewer pixels decoded & ~345 KB less PSRAM per album art buffer (exact 2x upscale in draw_album_art)
   sendspin_art_resize: "240x240"

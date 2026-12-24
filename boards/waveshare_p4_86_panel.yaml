@@ -24,6 +24,7 @@
 # ==============================================================================
 
 substitutions:
+  device_model: "Desk Assistant"
   # P4 silicon profile (one source of truth; CI publishes both variants):
   #   rev1 -> p4_engineering_sample: "true",  p4_cpu_frequency: "360MHz"  (v1.x silicon)
   #   rev3 -> p4_engineering_sample: "false", p4_cpu_frequency: "400MHz"  (v3.x silicon)

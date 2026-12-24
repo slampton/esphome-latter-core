@@ -14,6 +14,7 @@
 # ==============================================================================
 
 substitutions:
+  device_model: "Remote Assistant"
   # SKU 33360 ships with ESP32-P4 v3.x production silicon (400 MHz, engineering_sample: false).
   p4_engineering_sample: "false"
   p4_cpu_frequency: "400MHz"

@@ -144,7 +144,7 @@ audio_file:
 sendspin:
   id: sendspin_hub
   manufacturer: "Latter"
-  model: "${friendly_name}"
+  model: "${device_model}"
   task_stack_in_psram: true
 
 image:

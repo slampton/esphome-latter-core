@@ -17,6 +17,7 @@
 # ==============================================================================
 
 substitutions:
+  device_model: "Wrist Assist"
   art_resize: "410x502"
   # 4x fewer pixels decoded & ~345 KB less PSRAM per album art buffer (clean upscale in draw_album_art)
   sendspin_art_resize: "240x240"

@@ -802,8 +802,17 @@ def check_board(
     # 6c. Driver-identity parity (LATTER_DRV_* vs real hardware facts).
     _check_driver_identity_parity(facts, scan, err)
 
-    # 6d. Audio substitution vs latter_core.audio parity.
+    # 6d. Audio substitution vs latter_core.audio parity + Sendspin hardware device_model parity.
     board_subs = _parse_top_level_substitutions(scan["text"])
+    want_model = str(facts.get("latter_device") or "").strip()
+    actual_model = board_subs.get("device_model")
+    if not actual_model:
+        err("substitutions.device_model is missing")
+    elif want_model and actual_model != want_model:
+        err(
+            f"substitutions.device_model={actual_model!r} disagrees with "
+            f"facts.latter_device={want_model!r}"
+        )
     for sub_key, core_flag in (
         ("audio_out_rate", "LATTER_AUDIO_OUT_RATE"),
         ("audio_out_channels", "LATTER_AUDIO_OUT_CH"),
