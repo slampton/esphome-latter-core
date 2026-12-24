@@ -991,6 +991,169 @@ bool TimerAlarmController::should_redraw_va_timer_(const DeviceRuntimeState &rs)
          (rs.nav.gui_page == PageId::HOME && (rs.nav.home_subpage == 0 || rs.nav.home_subpage == 2));
 }
 
+bool TimerAlarmController::is_showcase_timer_slot_(const DeviceRuntimeState &rs, int slot_idx) noexcept {
+  return slot_idx == 0 && rs.showcase.active && rs.showcase.timer_owned;
+}
+
+void TimerAlarmController::note_cancelled_va_id(std::string_view id) noexcept {
+  if (id.empty()) return;
+  for (int i = 0; i < kMaxTimers; ++i) {
+    if (cancelled_va_ids_[i] == id) return;
+  }
+  cancelled_va_ids_[cancelled_va_head_ % kMaxTimers].assign(id.data(), id.size());
+  cancelled_va_head_ = static_cast<uint8_t>((cancelled_va_head_ + 1U) % kMaxTimers);
+}
+
+void TimerAlarmController::clear_cancelled_va_id_(std::string_view id) noexcept {
+  if (id.empty()) return;
+  for (int i = 0; i < kMaxTimers; ++i) {
+    if (cancelled_va_ids_[i] == id) {
+      cancelled_va_ids_[i].clear();
+    }
+  }
+}
+
+bool TimerAlarmController::was_cancelled_va_id_(std::string_view id) const noexcept {
+  if (id.empty()) return false;
+  for (int i = 0; i < kMaxTimers; ++i) {
+    if (cancelled_va_ids_[i] == id) return true;
+  }
+  return false;
+}
+
+void TimerAlarmController::note_finished_va_id_(std::string_view id, uint32_t now_ms) noexcept {
+  if (id.empty()) return;
+  const uint32_t stamp = (now_ms == 0U) ? 1U : now_ms;
+  for (int i = 0; i < kMaxTimers; ++i) {
+    if (finished_va_ids_[i] == id) {
+      finished_va_ms_[i] = stamp;
+      return;
+    }
+  }
+  const int idx = static_cast<int>(finished_va_head_ % kMaxTimers);
+  finished_va_ids_[idx].assign(id.data(), id.size());
+  finished_va_ms_[idx] = stamp;
+  finished_va_head_ = static_cast<uint8_t>((finished_va_head_ + 1U) % kMaxTimers);
+}
+
+bool TimerAlarmController::was_recently_finished_va_id_(std::string_view id, uint32_t now_ms) const noexcept {
+  if (id.empty()) return false;
+  const uint32_t stamp = (now_ms == 0U) ? 1U : now_ms;
+  for (int i = 0; i < kMaxTimers; ++i) {
+    if (finished_va_ids_[i] == id && finished_va_ms_[i] != 0U &&
+        static_cast<uint32_t>(stamp - finished_va_ms_[i]) <= kFinishedDedupeMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void TimerAlarmController::toggle_slot_run(int slot_idx, uint32_t now_ms) {
+  auto &rs = runtime_state();
+  const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+  if (slot_idx < 0 || slot_idx >= t_cnt) return;
+  auto &s = timer_slots()[slot_idx];
+  const uint32_t stamp = (now_ms == 0U) ? 1U : now_ms;
+  const bool showcase_slot = is_showcase_timer_slot_(rs, slot_idx);
+
+  if (!s.running && !s.paused) {
+    s.id.clear();
+    s.running = true;
+    s.paused = false;
+    s.remaining_sec = s.duration_sec;
+    s.target_ms = now_ms + static_cast<uint32_t>(s.duration_sec) * 1000U;
+    s.last_local_edit_ms = stamp;
+    if (!showcase_slot) {
+      s.pending_ha_adopt = true;
+      s.pending_adopt_ms = stamp;
+      latter_core::emit_timer_action("start", slot_idx, "", s.duration_sec, 0, s.name);
+    }
+  } else if (s.running) {
+    s.running = false;
+    s.paused = true;
+    s.remaining_sec = (s.target_ms > now_ms)
+                          ? static_cast<int>((s.target_ms - now_ms + 999U) / 1000U)
+                          : 0;
+    s.last_local_edit_ms = stamp;
+    if (!showcase_slot) {
+      latter_core::emit_timer_action("pause", slot_idx, s.id, s.duration_sec, 0, s.name);
+    }
+  } else {
+    s.running = true;
+    s.paused = false;
+    s.target_ms = now_ms + static_cast<uint32_t>(s.remaining_sec) * 1000U;
+    s.last_local_edit_ms = stamp;
+    if (!showcase_slot) {
+      latter_core::emit_timer_action("resume", slot_idx, s.id, s.duration_sec, 0, s.name);
+    }
+  }
+  sync_multi_timer_state();
+  latter_core::check_and_emit_timer_alarm_state(now_ms);
+}
+
+void TimerAlarmController::add_time_to_slot(int slot_idx, int delta_sec, uint32_t now_ms) {
+  auto &rs = runtime_state();
+  const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+  if (slot_idx < 0 || slot_idx >= t_cnt || delta_sec <= 0) return;
+  auto &s = timer_slots()[slot_idx];
+  if (!s.running && !s.paused) return;
+
+  const int cur_rem = s.running
+                          ? ((s.target_ms > now_ms)
+                                 ? static_cast<int>((s.target_ms - now_ms + 999U) / 1000U)
+                                 : 0)
+                          : s.remaining_sec;
+  const int next_rem = std::min(36000, cur_rem + delta_sec);
+  const int applied = next_rem - cur_rem;
+  s.remaining_sec = next_rem;
+  if (s.running) {
+    s.target_ms = now_ms + static_cast<uint32_t>(next_rem) * 1000U;
+  }
+  s.duration_sec = std::max(s.duration_sec, s.remaining_sec);
+  s.last_local_edit_ms = (now_ms == 0U) ? 1U : now_ms;
+  if (applied > 0 && !is_showcase_timer_slot_(rs, slot_idx)) {
+    latter_core::emit_timer_action("add_time", slot_idx, s.id, s.duration_sec, applied, s.name);
+  }
+  sync_multi_timer_state();
+  latter_core::check_and_emit_timer_alarm_state(now_ms);
+}
+
+void TimerAlarmController::reset_or_cancel_slot(int slot_idx, uint32_t now_ms) {
+  auto &rs = runtime_state();
+  const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+  if (slot_idx < 0 || slot_idx >= t_cnt) return;
+  auto &s = timer_slots()[slot_idx];
+  const bool showcase_slot = is_showcase_timer_slot_(rs, slot_idx);
+
+  if (s.running || s.paused) {
+    const std::string old_id = s.id;
+    const bool had_pending = s.pending_ha_adopt;
+    if (!old_id.empty()) {
+      note_cancelled_va_id(old_id);
+    }
+    s.id.clear();
+    s.pending_ha_adopt = false;
+    s.pending_adopt_ms = 0U;
+    s.last_local_edit_ms = 0U;
+    s.running = false;
+    s.paused = false;
+    s.remaining_sec = s.duration_sec;
+    if ((!old_id.empty() || had_pending) && !showcase_slot) {
+      latter_core::emit_timer_action("cancel", slot_idx, old_id, s.duration_sec, 0, s.name);
+    }
+  } else {
+    s.name.clear();
+    s.id.clear();
+    s.pending_ha_adopt = false;
+    s.pending_adopt_ms = 0U;
+    s.last_local_edit_ms = 0U;
+    s.duration_sec = (slot_idx + 1) * 300;
+    s.remaining_sec = s.duration_sec;
+  }
+  sync_multi_timer_state();
+  latter_core::check_and_emit_timer_alarm_state(now_ms);
+}
+
 TimerTickEffects TimerAlarmController::tick_timers_250ms(uint32_t now_ms) {
   TimerTickEffects eff{};
   auto &rs = runtime_state();
@@ -1020,6 +1183,13 @@ TimerTickEffects TimerAlarmController::tick_timers_250ms(uint32_t now_ms) {
           }
           sec_changed = true;
         } else {
+          if (!slots[i].id.empty()) {
+            note_finished_va_id_(slots[i].id, now_ms);
+            slots[i].id.clear();
+          }
+          slots[i].pending_ha_adopt = false;
+          slots[i].pending_adopt_ms = 0U;
+          slots[i].last_local_edit_ms = 0U;
           slots[i].running = false;
           slots[i].paused = false;
           slots[i].remaining_sec = slots[i].duration_sec;  // Preserve duration for 1-tap reuse!
@@ -1143,6 +1313,7 @@ VaTimerEffects TimerAlarmController::on_va_timer_started(const std::string &id,
                                                          bool is_active, uint32_t now_ms) {
   VaTimerEffects eff{};
   auto &rs = runtime_state();
+  clear_cancelled_va_id_(id);
   upsert_voice_timer_slot(id, name, total_sec, left_sec, is_active, now_ms);
   rs.timers.va_timer_name = name;
   sync_multi_timer_state();
@@ -1173,9 +1344,17 @@ VaTimerEffects TimerAlarmController::on_va_timer_cancelled(const std::string &id
   auto &rs = runtime_state();
   auto *slots = timer_slots();
   const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+  if (!id.empty()) {
+    note_cancelled_va_id(id);
+  }
   for (int i = 0; i < t_cnt; i++) {
-    if ((!id.empty() && slots[i].id == id) || (!name.empty() && slots[i].name == name)) {
+    const bool id_match = (!id.empty() && slots[i].id == id);
+    const bool name_match = (id.empty() && slots[i].id.empty() && !name.empty() && slots[i].name == name);
+    if (id_match || name_match) {
       slots[i].id.clear();
+      slots[i].pending_ha_adopt = false;
+      slots[i].pending_adopt_ms = 0U;
+      slots[i].last_local_edit_ms = 0U;
       slots[i].running = false;
       slots[i].paused = false;
       slots[i].remaining_sec = slots[i].duration_sec;
@@ -1198,20 +1377,40 @@ VaTimerEffects TimerAlarmController::on_va_timer_finished(const std::string &id,
                                                           const std::string &name,
                                                           uint32_t now_ms) {
   VaTimerEffects eff{};
+  if (!id.empty() && (was_cancelled_va_id_(id) || was_recently_finished_va_id_(id, now_ms))) {
+    return eff;
+  }
   auto &rs = runtime_state();
   auto *slots = timer_slots();
   const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
   std::string fired_name = name;
+  bool matched_slot = false;
+  bool matched_running = false;
   for (int i = 0; i < t_cnt; i++) {
-    if ((!id.empty() && slots[i].id == id) || (!name.empty() && slots[i].name == name)) {
+    const bool id_match = (!id.empty() && slots[i].id == id);
+    const bool name_match = (id.empty() && slots[i].id.empty() && !name.empty() && slots[i].name == name);
+    if (id_match || name_match) {
+      matched_slot = true;
+      matched_running = matched_running || slots[i].running;
       if (fired_name.empty()) fired_name = slots[i].name;
       slots[i].id.clear();
+      slots[i].pending_ha_adopt = false;
+      slots[i].pending_adopt_ms = 0U;
+      slots[i].last_local_edit_ms = 0U;
       slots[i].running = false;
       slots[i].paused = false;
       slots[i].remaining_sec = slots[i].duration_sec;  // Keep duration & name saved as a reusable preset!
     }
   }
   sync_multi_timer_state();
+  if (matched_slot && !matched_running) {
+    latter_core::check_and_emit_timer_alarm_state(now_ms);
+    eff.schedule_disp = should_redraw_va_timer_(rs);
+    return eff;
+  }
+  if (!id.empty()) {
+    note_finished_va_id_(id, now_ms);
+  }
   if (rs.nav.home_subpage == 2) {
     rs.nav.home_subpage = 0;
   }

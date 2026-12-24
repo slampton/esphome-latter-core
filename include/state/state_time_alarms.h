@@ -21,6 +21,9 @@ struct MultiTimerSlot {
   uint32_t target_ms = 0;
   bool running = false;
   bool paused = false;
+  bool pending_ha_adopt = false;
+  uint32_t pending_adopt_ms = 0;
+  uint32_t last_local_edit_ms = 0;
 };
 
 struct TimerRuntimeState {

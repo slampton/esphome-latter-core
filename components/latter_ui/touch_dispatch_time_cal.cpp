@@ -122,24 +122,8 @@ inline void submit_calendar_draft_event(DeviceRuntimeState &rs,
   st.loading_started_ms = now_ms;
 }
 
-inline void toggle_timer_slot_run(MultiTimerSlot &s, uint32_t now_ms, const UiTouchRuntime &rt) {
-  if (!s.running && !s.paused) {
-    s.running = true;
-    s.paused = false;
-    s.remaining_sec = s.duration_sec;
-    s.target_ms = now_ms + static_cast<uint32_t>(s.duration_sec) * 1000U;
-  } else if (s.running) {
-    s.running = false;
-    s.paused = true;
-    s.remaining_sec = (s.target_ms > now_ms)
-                          ? static_cast<int>((s.target_ms - now_ms + 999U) / 1000U)
-                          : 0;
-  } else {
-    s.running = true;
-    s.paused = false;
-    s.target_ms = now_ms + static_cast<uint32_t>(s.remaining_sec) * 1000U;
-  }
-  sync_multi_timer_state();
+inline void toggle_timer_slot_run(int slot_idx, uint32_t now_ms, const UiTouchRuntime &rt) {
+  timer_alarm_controller().toggle_slot_run(slot_idx, now_ms);
   rt.apply_power_policy();
   rt.schedule_disp();
 }
@@ -258,7 +242,7 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
       auto &s = timer_slots()[s_idx];
       if (wid == WidgetId::TIMER_PRIMARY_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         gest.active = false;
-        toggle_timer_slot_run(s, now_ms, rt);
+        toggle_timer_slot_run(s_idx, now_ms, rt);
         return true;
       }
       if (wid == WidgetId::TIMER_DELETE_BTN && !s.running && !s.paused && t_cnt > 1 &&
@@ -293,35 +277,14 @@ bool TouchGestureEngine::handle_down_time_cal_(TouchGestureEngine &eng, int /*tx
       if (wid == WidgetId::TIMER_PLUS_1M_BTN && (s.running || s.paused) &&
           touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
         gest.active = false;
-        if (s.running) {
-          const int cur_rem = (s.target_ms > now_ms)
-                                  ? static_cast<int>((s.target_ms - now_ms + 999U) / 1000U)
-                                  : 0;
-          const int next_rem = std::min(36000, cur_rem + 60);
-          s.remaining_sec = next_rem;
-          s.target_ms = now_ms + static_cast<uint32_t>(next_rem) * 1000U;
-        } else {
-          s.remaining_sec = std::min(36000, s.remaining_sec + 60);
-        }
-        s.duration_sec = std::max(s.duration_sec, s.remaining_sec);
-        sync_multi_timer_state();
+        timer_alarm_controller().add_time_to_slot(s_idx, 60, now_ms);
         rt.apply_power_policy();
         rt.schedule_disp();
         return true;
       }
       if (wid == WidgetId::TIMER_RESET_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         gest.active = false;
-        if (s.running || s.paused) {
-          s.running = false;
-          s.paused = false;
-          s.remaining_sec = s.duration_sec;
-        } else {
-          s.name.clear();
-          s.id.clear();
-          s.duration_sec = (s_idx + 1) * 300;
-          s.remaining_sec = s.duration_sec;
-        }
-        sync_multi_timer_state();
+        timer_alarm_controller().reset_or_cancel_slot(s_idx, now_ms);
         rt.apply_power_policy();
         rt.schedule_disp();
       }
@@ -558,7 +521,7 @@ bool TouchGestureEngine::handle_tap_time_cal_(
       } else if (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 9 &&
                  touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         const int idx = std::clamp(static_cast<int>(hit->param), 0, t_cnt - 1);
-        toggle_timer_slot_run(timer_slots()[idx], now_rel, rt_);
+        toggle_timer_slot_run(idx, now_rel, rt_);
       }
     } else if (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx == 0) {
       const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);

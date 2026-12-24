@@ -4,7 +4,7 @@
 #         P4 silicon is selected by the p4_silicon profile in boards/waveshare_p4_86_panel.yaml
 #         (default rev1 = v1.x 360 MHz). For rev3.x (400 MHz) units in Device Builder—and for
 #         1-click Adopt on rev3 Web-Installer builds—use devices/desk-assistant-rev3.yaml.
-# Framework: ESPHome 2026.12.1+ (ESP-IDF 6.1+)
+# Framework: ESPHome 2026.12.2+ (ESP-IDF 6.1+)
 # Repository: https://github.com/slampton/esphome-latter-core
 # ==============================================================================
 
@@ -34,7 +34,7 @@ esphome:
   name: ${name}
   name_add_mac_suffix: ${name_add_mac_suffix}
   friendly_name: ${friendly_name}
-  min_version: 2026.12.1
+  min_version: 2026.12.2
   project:
     name: "latter.desk-assistant-p4-86"
     version: "${version}"

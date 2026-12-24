@@ -155,6 +155,12 @@ void emit_timer_alarm_state_impl(bool timer_running,
                                  bool stopwatch_running,
                                  bool stopwatch_paused,
                                  int stopwatch_elapsed_sec);
+void emit_timer_action_impl(std::string_view action,
+                            int slot,
+                            std::string_view timer_id,
+                            int duration_sec,
+                            int delta_sec,
+                            std::string_view name);
 bool check_and_emit_timer_alarm_state_impl(uint32_t now_ms, bool force_if_active, bool force_emit);
 void sync_local_pref_key_edit_impl(PrefKey key);
 DeviceCommandEffects handle_device_cmd_dismiss_ringing_impl(uint32_t now_ms);
@@ -502,6 +508,19 @@ inline bool check_and_emit_timer_alarm_state(uint32_t now_ms, bool force_if_acti
                                              OutboxT outbox = nullptr, bool force_emit = false) {
   detail::bind_outbox_if_present(outbox);
   return detail::check_and_emit_timer_alarm_state_impl(now_ms, force_if_active, force_emit);
+}
+
+// 17b. timer_action (two-way Home Assistant timer_list synchronization)
+template <typename OutboxT = std::nullptr_t>
+inline void emit_timer_action(std::string_view action,
+                              int slot,
+                              std::string_view timer_id,
+                              int duration_sec,
+                              int delta_sec,
+                              std::string_view name,
+                              OutboxT outbox = nullptr) {
+  detail::bind_outbox_if_present(outbox);
+  detail::emit_timer_action_impl(action, slot, timer_id, duration_sec, delta_sec, name);
 }
 
 // Persist local alarm mutations (Time App toggle/editor, Home quick-disable, Once auto-clear)

@@ -398,8 +398,8 @@ def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
 
     for bridge_rel in ("include/esphome_bridge.h", "components/latter_core/esphome_bridge.cpp"):
         bridge_p = ROOT / bridge_rel
-        if not bridge_p.is_file() or "VERSION_CODE(2026, 12, 1)" not in bridge_p.read_text(encoding="utf-8"):
-            failures.append(f"[ESPHOME PIN LOCKSTEP] {bridge_rel} must static_assert VERSION_CODE(2026, 12, 1)")
+        if not bridge_p.is_file() or "VERSION_CODE(2026, 12, 2)" not in bridge_p.read_text(encoding="utf-8"):
+            failures.append(f"[ESPHOME PIN LOCKSTEP] {bridge_rel} must static_assert VERSION_CODE(2026, 12, 2)")
 
     sys_core_txt = (ROOT / "modules" / "system_core.yaml").read_text(encoding="utf-8")
     if not re.search(r'(?m)^\s*latter_ref:\s*"main"\s*$', sys_core_txt):

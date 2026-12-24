@@ -1,7 +1,7 @@
 # ==============================================================================
 # Wrist Assist — Latter Modular Firmware
 # Target: Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502 Rectangular Watch)
-# Framework: ESPHome 2026.12.1+ (ESP-IDF 6.1+)
+# Framework: ESPHome 2026.12.2+ (ESP-IDF 6.1+)
 # Repository: https://github.com/slampton/esphome-latter-core
 # ==============================================================================
 
@@ -31,7 +31,7 @@ esphome:
   name: ${name}
   name_add_mac_suffix: ${name_add_mac_suffix}
   friendly_name: ${friendly_name}
-  min_version: 2026.12.1
+  min_version: 2026.12.2
   project:
     name: "latter.wrist-assist-206"
     version: "${version}"

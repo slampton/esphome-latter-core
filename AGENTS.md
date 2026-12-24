@@ -1,6 +1,6 @@
 # esphome-latter-core Agent Engineering Guide
 
-Open-source ESPHome smart companion OS platform, Hardware Catalog, and compiled C++20 UI/OS for Latter displays with internal raw-HCI `latter_beacon` (ESPHome `2026.12.1+`, ESP-IDF 6.1+, C++20).
+Open-source ESPHome smart companion OS platform, Hardware Catalog, and compiled C++20 UI/OS for Latter displays with internal raw-HCI `latter_beacon` (ESPHome `2026.12.2+`, ESP-IDF 6.1+, C++20).
 
 ## 1. Acyclic Repository Architecture (Tarjan SCC DAG & Coarse Component Boundaries)
 

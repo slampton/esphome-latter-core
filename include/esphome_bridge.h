@@ -26,8 +26,8 @@
 #endif
 
 #if defined(ESPHOME_VERSION_CODE) && defined(VERSION_CODE)
-static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 1),
-              "Latter requires ESPHome 2026.12.1 or newer (devices/*.yaml min_version).");
+static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 2),
+              "Latter requires ESPHome 2026.12.2 or newer (devices/*.yaml min_version).");
 #endif
 
 #ifdef USE_ESP32
@@ -41,7 +41,7 @@ static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 1),
 #include "state/device_runtime_state.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026122201L
+#define LATTER_CORE_REV 2026122301L
 #endif
 
 namespace esphome {

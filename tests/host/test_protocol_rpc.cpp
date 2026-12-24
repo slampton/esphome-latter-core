@@ -393,6 +393,124 @@ void test_proto_domain_reducer_and_timer_alarm() {
   LATTER_CHECK(remote_vol_pct() == 70);
   LATTER_CHECK(latter_site_id() == "primary");
   LATTER_CHECK(home_dock_page() == 0);
+
+  // Two-way HA timer_list sync (D-138): touchscreen start -> adopt -> rapid +1m echo guard -> cancel/pause/dedupe guards
+  {
+    reset_runtime_state();
+    MockRpcOutbox tbox{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_core::link_state().ha_connected = true;
+    (void)latter_core::check_and_emit_timer_alarm_state(1000U, false, &tbox);
+    tbox.published.clear();
+
+    auto &tctrl = timer_alarm_controller();
+    auto &rts = runtime_state();
+    auto *ts = timer_slots();
+    LATTER_CHECK(rts.timers.active_count == 2U);
+
+    // 1. Touchscreen Start on Slot 0 emits timer_action("start") and sets pending_ha_adopt
+    tctrl.toggle_slot_run(0, 10000U);
+    LATTER_CHECK(ts[0].running && !ts[0].paused && ts[0].pending_ha_adopt);
+    LATTER_CHECK(ts[0].duration_sec == 300 && ts[0].target_ms == 310000U);
+    bool saw_start = false;
+    for (const auto &frame : tbox.published) {
+      if (frame.find("\"s\":\"timer_action\"") != std::string::npos &&
+          frame.find("\"action\":\"start\"") != std::string::npos &&
+          frame.find("\"slot\":\"0\"") != std::string::npos &&
+          frame.find("\"duration_sec\":\"300\"") != std::string::npos) {
+        saw_start = true;
+      }
+    }
+    LATTER_CHECK(saw_start);
+
+    // 2. Echoed on_va_timer_started adopts ULID into Slot 0 in place (zero duplicate Slot 1, zero target_ms jitter)
+    (void)tctrl.on_va_timer_started("01J_ADOPT", "", 300, 299, true, 10050U);
+    LATTER_CHECK(rts.timers.active_count == 2U);
+    LATTER_CHECK(ts[0].id == "01J_ADOPT" && !ts[0].pending_ha_adopt);
+    LATTER_CHECK(ts[0].running && ts[0].target_ms == 310000U);
+    LATTER_CHECK(!ts[1].running && ts[1].id.empty());
+
+    // 3. Rapid +1m x2 emits two add_time RPCs and resists stale intermediate echo while honoring external HA pause
+    tbox.published.clear();
+    tctrl.add_time_to_slot(0, 60, 10200U);
+    tctrl.add_time_to_slot(0, 60, 10400U);
+    LATTER_CHECK(ts[0].remaining_sec == 420 && ts[0].duration_sec == 420);
+    int add_time_count = 0;
+    for (const auto &frame : tbox.published) {
+      if (frame.find("\"s\":\"timer_action\"") != std::string::npos &&
+          frame.find("\"action\":\"add_time\"") != std::string::npos &&
+          frame.find("\"timer_id\":\"01J_ADOPT\"") != std::string::npos &&
+          frame.find("\"delta_sec\":\"60\"") != std::string::npos) {
+        ++add_time_count;
+      }
+    }
+    LATTER_CHECK(add_time_count == 2);
+
+    // Stale +60s echo within 1200ms rapid-tap window does NOT snap remaining_sec backward from 420 to 360
+    (void)tctrl.on_va_timer_updated("01J_ADOPT", "", 360, 360, true, 10600U);
+    LATTER_CHECK(ts[0].remaining_sec == 420 && ts[0].running);
+
+    // External HA Pause (state transition active -> paused) applies immediately even within 1200ms
+    (void)tctrl.on_va_timer_updated("01J_ADOPT", "", 420, 419, false, 10700U);
+    LATTER_CHECK(!ts[0].running && ts[0].paused && ts[0].remaining_sec == 419);
+
+    // 4. Touchscreen Cancel emits timer_action("cancel"), clears id, and suppresses phantom ring on late finish
+    tbox.published.clear();
+    tctrl.reset_or_cancel_slot(0, 12000U);
+    LATTER_CHECK(!ts[0].running && !ts[0].paused && ts[0].id.empty());
+    bool saw_cancel = false;
+    for (const auto &frame : tbox.published) {
+      if (frame.find("\"s\":\"timer_action\"") != std::string::npos &&
+          frame.find("\"action\":\"cancel\"") != std::string::npos &&
+          frame.find("\"timer_id\":\"01J_ADOPT\"") != std::string::npos) {
+        saw_cancel = true;
+      }
+    }
+    LATTER_CHECK(saw_cancel);
+    auto late_fin = tctrl.on_va_timer_finished("01J_ADOPT", "", 15000U);
+    LATTER_CHECK(!late_fin.fire_alert && !rts.timers.ringing);
+
+    // 5. Locally paused slot suppresses phantom ring on late on_va_timer_finished
+    (void)tctrl.on_va_timer_started("01J_PAU", "Eggs", 180, 180, true, 20000U);
+    tctrl.toggle_slot_run(0, 21000U);  // Pause
+    LATTER_CHECK(ts[0].paused && !ts[0].running && ts[0].id == "01J_PAU");
+    auto paused_fin = tctrl.on_va_timer_finished("01J_PAU", "Eggs", 22000U);
+    LATTER_CHECK(!paused_fin.fire_alert && !rts.timers.ringing && ts[0].id.empty());
+
+    // 6. Local tick_timers_250ms expiration suppresses duplicate ring on trailing on_va_timer_finished within 5s
+    (void)tctrl.on_va_timer_started("01J_DUP", "Steep", 5, 2, true, 30000U);
+    auto loc_exp = tctrl.tick_timers_250ms(32100U);
+    LATTER_CHECK(loc_exp.any_expired && rts.timers.ringing && ts[0].id.empty());
+    LATTER_CHECK(tctrl.dismiss_ringing() && !rts.timers.ringing);
+    auto dup_fin = tctrl.on_va_timer_finished("01J_DUP", "Steep", 32500U);
+    LATTER_CHECK(!dup_fin.fire_alert && !rts.timers.ringing);
+
+    // 7. Two simultaneous voice timers with the same name occupy distinct slots without overwriting
+    reset_runtime_state();
+    (void)tctrl.on_va_timer_started("01J_TEA1", "Tea", 180, 180, true, 40000U);
+    (void)tctrl.on_va_timer_started("01J_TEA2", "Tea", 300, 300, true, 40100U);
+    LATTER_CHECK(ts[0].id == "01J_TEA1" && ts[0].duration_sec == 180 && ts[0].running);
+    LATTER_CHECK(ts[1].id == "01J_TEA2" && ts[1].duration_sec == 300 && ts[1].running);
+
+    // Cancelling TEA1 by id must NOT touch TEA2 even though both are named "Tea"
+    (void)tctrl.on_va_timer_cancelled("01J_TEA1", "Tea", 41000U);
+    LATTER_CHECK(ts[0].id.empty() && !ts[0].running);
+    LATTER_CHECK(ts[1].id == "01J_TEA2" && ts[1].running);
+
+    // 8. Showcase-owned Slot 0 emits zero timer_action RPCs
+    reset_runtime_state();
+    latter_core::link_state().ha_connected = true;
+    tbox.published.clear();
+    rts.showcase.active = true;
+    rts.showcase.timer_owned = true;
+    tctrl.toggle_slot_run(0, 50000U);
+    tctrl.add_time_to_slot(0, 60, 50200U);
+    tctrl.reset_or_cancel_slot(0, 50400U);
+    for (const auto &frame : tbox.published) {
+      LATTER_CHECK(frame.find("\"s\":\"timer_action\"") == std::string::npos);
+    }
+    reset_runtime_state();
+  }
 }
 
 void test_phase4_security_dnd_hit_targets_and_iso_tz() {
@@ -897,7 +1015,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122201L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122301L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);

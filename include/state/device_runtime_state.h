@@ -1334,6 +1334,7 @@ class TimerAlarmController {
  public:
   static constexpr uint32_t kAutoSilenceMs = 300000U;
   static constexpr uint32_t kSnoozeSeconds = 300U;
+  static constexpr uint32_t kFinishedDedupeMs = 5000U;
 
   void reset() noexcept { *this = TimerAlarmController{}; }
 
@@ -1341,6 +1342,11 @@ class TimerAlarmController {
   AlarmTickEffects tick_alarms_1s(bool time_valid, uint32_t now_epoch,
                                   int hour, int minute, int second, int day_of_week,
                                   uint32_t now_ms);
+
+  void toggle_slot_run(int slot_idx, uint32_t now_ms);
+  void add_time_to_slot(int slot_idx, int delta_sec, uint32_t now_ms);
+  void reset_or_cancel_slot(int slot_idx, uint32_t now_ms);
+  void note_cancelled_va_id(std::string_view id) noexcept;
 
   VaTimerEffects on_va_timer_started(const std::string &id, const std::string &name,
                                      int total_sec, int left_sec, bool is_active,
@@ -1362,8 +1368,18 @@ class TimerAlarmController {
   }
   bool check_auto_silence_(uint32_t now_ms) noexcept;
   static bool should_redraw_va_timer_(const DeviceRuntimeState &rs) noexcept;
+  static bool is_showcase_timer_slot_(const DeviceRuntimeState &rs, int slot_idx) noexcept;
+  void clear_cancelled_va_id_(std::string_view id) noexcept;
+  bool was_cancelled_va_id_(std::string_view id) const noexcept;
+  void note_finished_va_id_(std::string_view id, uint32_t now_ms) noexcept;
+  bool was_recently_finished_va_id_(std::string_view id, uint32_t now_ms) const noexcept;
 
   uint32_t ringing_started_ms_{0U};
+  std::string cancelled_va_ids_[kMaxTimers]{};
+  uint8_t cancelled_va_head_{0U};
+  std::string finished_va_ids_[kMaxTimers]{};
+  uint32_t finished_va_ms_[kMaxTimers]{};
+  uint8_t finished_va_head_{0U};
 };
 
 TimerAlarmController &timer_alarm_controller() noexcept;

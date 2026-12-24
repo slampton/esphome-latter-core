@@ -48,20 +48,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
   if (quick_btn_tap) {
     const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
     if (kind == 1 && s_idx >= 0 && s_idx < t_cnt) {
-      auto &s = timer_slots()[s_idx];
-      if (s.running) {
-        s.running = false;
-        s.paused = true;
-        s.remaining_sec = (s.target_ms > now_ms)
-                              ? static_cast<int>((s.target_ms - now_ms + 999U) / 1000U)
-                              : 0;
-      } else if (s.paused) {
-        s.running = true;
-        s.paused = false;
-        s.target_ms = now_ms + static_cast<uint32_t>(s.remaining_sec) * 1000U;
-      }
-      sync_multi_timer_state();
-      latter_core::check_and_emit_timer_alarm_state(now_ms);
+      timer_alarm_controller().toggle_slot_run(s_idx, now_ms);
       rt.apply_power_policy();
     } else if (kind == 2) {
       if (rs.stopwatch.running) {

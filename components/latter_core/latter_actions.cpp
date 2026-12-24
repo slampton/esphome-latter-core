@@ -706,6 +706,27 @@ void emit_timer_alarm_state_impl(bool timer_running,
   });
 }
 
+// 17b. timer_action (two-way Home Assistant timer_list synchronization)
+void emit_timer_action_impl(std::string_view action,
+                            int slot,
+                            std::string_view timer_id,
+                            int duration_sec,
+                            int delta_sec,
+                            std::string_view name) {
+  if (!link_state().ha_connected || action.empty()) return;
+  const std::string slot_str = std::to_string(std::clamp(slot, 0, kMaxTimers - 1));
+  const std::string dur_str = std::to_string(std::max(0, duration_sec));
+  const std::string delta_str = std::to_string(delta_sec);
+  latter_rpc::emit(nullptr, "timer_action", {
+    {"action", action},
+    {"slot", slot_str},
+    {"timer_id", timer_id},
+    {"duration_sec", dur_str},
+    {"delta_sec", delta_str},
+    {"name", name},
+  });
+}
+
 bool check_and_emit_timer_alarm_state_impl(uint32_t now_ms, bool force_if_active, bool force_emit) {
   const auto &rs = runtime_state();
   const bool sc_active = rs.showcase.active;
@@ -852,19 +873,25 @@ DeviceCommandEffects handle_device_cmd_dismiss_ringing_impl(uint32_t now_ms) {
 DeviceCommandEffects handle_device_cmd_cancel_timer_impl(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto *slots = timer_slots();
+  const bool was_ringing = rs.timers.ringing;
+  rs.timers.ringing = false;
+  if (was_ringing && !rs.alarms.ringing && !rs.alarms.find_my_active) {
+    (void)timer_alarm_controller().dismiss_ringing();
+  }
   for (int i = 0; i < kMaxTimers; ++i) {
+    if (!slots[i].id.empty()) {
+      timer_alarm_controller().note_cancelled_va_id(slots[i].id);
+    }
     slots[i].id.clear();
     slots[i].running = false;
     slots[i].paused = false;
     slots[i].remaining_sec = slots[i].duration_sec;
     slots[i].target_ms = 0;
+    slots[i].pending_ha_adopt = false;
+    slots[i].pending_adopt_ms = 0;
+    slots[i].last_local_edit_ms = 0;
   }
   rs.timers.va_timer_name.clear();
-  const bool was_ringing = rs.timers.ringing;
-  rs.timers.ringing = false;
-  if (was_ringing && !rs.alarms.ringing && !rs.alarms.find_my_active) {
-    timer_alarm_controller().reset();
-  }
   sync_multi_timer_state();
   if (rs.nav.home_subpage == 2 && !rs.timers.running && !rs.stopwatch.running) {
     rs.nav.home_subpage = 0;

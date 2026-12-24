@@ -696,18 +696,53 @@ int upsert_voice_timer_slot(const std::string &id_str, const std::string &name_s
   auto *slots = ts.slots;
   int cnt = std::clamp<int>(ts.active_count, 1, kMaxTimers);
   ts.active_count = static_cast<uint8_t>(cnt);
-  int target = -1;
+  if (total_sec <= 0) total_sec = std::max(60, left_sec);
 
-  for (int i = 0; i < cnt; i++) {
-    if (!id_str.empty() && slots[i].id == id_str) { target = i; break; }
-    if (!name_str.empty() && !slots[i].name.empty()) {
-      std::string a = slots[i].name, b = name_str;
-      for (char &c : a) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-      for (char &c : b) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-      if (a == b) { target = i; break; }
+  for (int i = 0; i < cnt; ++i) {
+    if (slots[i].pending_ha_adopt &&
+        static_cast<uint32_t>(now_ms - slots[i].pending_adopt_ms) > 5000U) {
+      slots[i].pending_ha_adopt = false;
+      slots[i].pending_adopt_ms = 0U;
     }
   }
 
+  int target = -1;
+
+  // 1. Exact timer_id match
+  if (!id_str.empty()) {
+    for (int i = 0; i < cnt; ++i) {
+      if (slots[i].id == id_str) {
+        target = i;
+        break;
+      }
+    }
+  }
+
+  // 2. Adopt HA timer_id echoed back for a locally started touchscreen timer
+  if (target < 0 && !id_str.empty()) {
+    for (int i = 0; i < cnt; ++i) {
+      if (slots[i].id.empty() && slots[i].pending_ha_adopt &&
+          slots[i].duration_sec == total_sec &&
+          (name_str.empty() || slots[i].name.empty() || eq_ascii_ci_sv(slots[i].name, name_str))) {
+        target = i;
+        break;
+      }
+    }
+  }
+
+  // 3. Idle preset name match (never overwrite a running/paused slot with a distinct timer_id)
+  if (target < 0 && !name_str.empty()) {
+    for (int i = 0; i < cnt; ++i) {
+      if (!slots[i].name.empty() && slots[i].id.empty() &&
+          (id_str.empty() || (!slots[i].running && !slots[i].paused)) &&
+          eq_ascii_ci_sv(slots[i].name, name_str)) {
+        target = i;
+        break;
+      }
+    }
+  }
+
+  // 4. First idle slot or append up to kMaxTimers
   if (target < 0) {
     for (int i = 0; i < cnt; ++i) {
       if (!slots[i].running && !slots[i].paused) {
@@ -734,17 +769,32 @@ int upsert_voice_timer_slot(const std::string &id_str, const std::string &name_s
         for (int i = cnt; i > 0; --i) {
           slots[i] = slots[i - 1];
         }
+        slots[0].pending_ha_adopt = false;
+        slots[0].pending_adopt_ms = 0U;
+        slots[0].last_local_edit_ms = 0U;
         ts.active_count = static_cast<uint8_t>(cnt + 1);
       }
     }
   }
 
-  if (total_sec <= 0) total_sec = std::max(60, left_sec);
-  bool same_id = (!id_str.empty() && slots[target].id == id_str);
+  const bool same_id = (!id_str.empty() && slots[target].id == id_str);
+  const bool was_pending_adopt = (!same_id && !id_str.empty() && slots[target].pending_ha_adopt);
   slots[target].id = id_str;
-  if (!name_str.empty() || !same_id) {
+  slots[target].pending_ha_adopt = false;
+  slots[target].pending_adopt_ms = 0U;
+  if (!name_str.empty() || (!same_id && !was_pending_adopt)) {
     slots[target].name = name_str;
   }
+
+  const bool recent_local_edit =
+      (slots[target].last_local_edit_ms != 0U) &&
+      (static_cast<uint32_t>(now_ms - slots[target].last_local_edit_ms) < 1200U);
+  if ((was_pending_adopt || (same_id && recent_local_edit)) &&
+      (slots[target].running == is_act) && (slots[target].paused == !is_act)) {
+    slots[target].duration_sec = std::max(slots[target].duration_sec, total_sec);
+    return target;
+  }
+
   slots[target].duration_sec  = total_sec;
   slots[target].remaining_sec = left_sec;
   slots[target].target_ms     = now_ms + static_cast<uint32_t>(left_sec) * 1000U;

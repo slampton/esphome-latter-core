@@ -4,7 +4,7 @@
 #         Configured for ESP32-P4 rev3.x (400 MHz) production silicon.
 #         1-click Adopt in ESPHome Device Builder on a rev3 Web-Installer device automatically
 #         imports this file; rev1.x (360 MHz) units use devices/desk-assistant.yaml.
-# Framework: ESPHome 2026.12.1+ (ESP-IDF 6.1+)
+# Framework: ESPHome 2026.12.2+ (ESP-IDF 6.1+)
 # Repository: https://github.com/slampton/esphome-latter-core
 # ==============================================================================
 
@@ -37,7 +37,7 @@ esphome:
   name: ${name}
   name_add_mac_suffix: ${name_add_mac_suffix}
   friendly_name: ${friendly_name}
-  min_version: 2026.12.1
+  min_version: 2026.12.2
   project:
     name: "latter.desk-assistant-p4-86"
     version: "${version}"

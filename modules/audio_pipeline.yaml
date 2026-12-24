@@ -143,6 +143,8 @@ audio_file:
 # internal stacks for timing.
 sendspin:
   id: sendspin_hub
+  manufacturer: "Latter"
+  model: "${friendly_name}"
   task_stack_in_psram: true
 
 image:

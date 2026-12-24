@@ -7,8 +7,8 @@
 #include <vector>
 
 #if defined(ESPHOME_VERSION_CODE) && defined(VERSION_CODE)
-static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 1),
-              "Latter requires ESPHome 2026.12.1 or newer (devices/*.yaml min_version).");
+static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 2),
+              "Latter requires ESPHome 2026.12.2 or newer (devices/*.yaml min_version).");
 #endif
 
 #ifdef USE_API
@@ -32,8 +32,8 @@ namespace {
 //      (replacing set_state_ and mic_source_; see components/latter_core/README.md).
 //   2. MipiDsi public framebuffer pointer getter
 //      (replacing MipiDsi::buffer_ for zero-copy RGB565 scanlines on ESP32-P4 MIPI-DSI panels).
-// Guarded by the ESPHOME_VERSION_CODE >= 2026.12.1 static_assert above and the weekly
-// .github/workflows/esphome-canary.yml build against upstream esphome:dev (validated on 2026.12.1).
+// Guarded by the ESPHOME_VERSION_CODE >= 2026.12.2 static_assert above and the weekly
+// .github/workflows/esphome-canary.yml build against upstream esphome:dev (validated on 2026.12.2).
 template <typename Tag, typename Tag::type M>
 struct BridgeRob {
   friend constexpr typename Tag::type bridge_get(Tag) { return M; }

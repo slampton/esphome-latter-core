@@ -2118,6 +2118,17 @@
         "stopwatch_elapsed_sec"
       ]
     },
+    "timer_action": {
+      "description": "Synchronize on-device countdown timer mutations (start, pause, resume, cancel, add_time) with Home Assistant timer_list",
+      "fields": [
+        "action",
+        "slot",
+        "timer_id",
+        "duration_sec",
+        "delta_sec",
+        "name"
+      ]
+    },
     "verify_settings_pin": {
       "description": "Verify a wrapped Device/System Security PIN to unlock on-device Settings when settings_access_policy is Require PIN",
       "fields": [

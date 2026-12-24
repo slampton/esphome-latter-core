@@ -39,10 +39,10 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: devices/*.yaml
-          cache-suffix: esphome-2026.12.1
+          cache-suffix: esphome-2026.12.2
 
-      - name: Install ESPHome 2026.12.1 and ruff
-        run: uv pip install --system esphome==2026.12.1 ruff
+      - name: Install ESPHome 2026.12.2 and ruff
+        run: uv pip install --system esphome==2026.12.2 ruff
 
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -54,9 +54,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: '**/.esphome/external_files'
-          key: external-files-esphome-2026.12.1-${{ hashFiles('modules/**/*.yaml', 'examples/**/*.yaml') }}
+          key: external-files-esphome-2026.12.2-${{ hashFiles('modules/**/*.yaml', 'examples/**/*.yaml') }}
           restore-keys: |
-            external-files-esphome-2026.12.1-
+            external-files-esphome-2026.12.2-
 
       - name: Lint Python components and tools with ruff
         run: ruff check components tools
@@ -217,10 +217,10 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: devices/*.yaml
-          cache-suffix: esphome-2026.12.1
+          cache-suffix: esphome-2026.12.2
 
-      - name: Install ESPHome 2026.12.1
-        run: uv pip install --system esphome==2026.12.1
+      - name: Install ESPHome 2026.12.2
+        run: uv pip install --system esphome==2026.12.2
 
       - name: Install ccache
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
@@ -232,7 +232,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/esphome
-          key: idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-esphome-2026.12.1
+          key: idf-${{ runner.os }}-py${{ steps.py.outputs.python-version }}-${{ matrix.target.chip }}-esphome-2026.12.2
 
       # Dedicated rolling ccache kept outside ~/.cache/esphome so ESP-IDF/TFLite/ESPHome objects stay warm
       # without polluting the static toolchain cache; ESPHome 2026.11 automatically wires depend mode + PCH sloppiness.
@@ -241,9 +241,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/latter-fw-ccache
-          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.12.1-${{ github.sha }}
+          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.12.2-${{ github.sha }}
           restore-keys: |
-            fw-ccache-${{ matrix.target.slug }}-esphome-2026.12.1-
+            fw-ccache-${{ matrix.target.slug }}-esphome-2026.12.2-
 
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -252,9 +252,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: '**/.esphome/external_files'
-          key: external-files-esphome-2026.12.1-${{ hashFiles('modules/**/*.yaml', 'examples/**/*.yaml') }}
+          key: external-files-esphome-2026.12.2-${{ hashFiles('modules/**/*.yaml', 'examples/**/*.yaml') }}
           restore-keys: |
-            external-files-esphome-2026.12.1-
+            external-files-esphome-2026.12.2-
 
       - name: Compile
         env:
@@ -273,7 +273,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/latter-fw-ccache
-          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.12.1-${{ github.sha }}
+          key: fw-ccache-${{ matrix.target.slug }}-esphome-2026.12.2-${{ github.sha }}
 
   promote:
     name: Fast-forward main to this commit
