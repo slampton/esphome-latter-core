@@ -1,4 +1,5 @@
 #include "esphome_bridge.h"
+#include "state/device_runtime_state.h"
 
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
@@ -70,7 +71,8 @@ namespace latter_core {
 
 #if defined(USE_API) && defined(USE_API_HOMEASSISTANT_SERVICES)
 bool emit_api_rpc_event(std::string_view frame) {
-  if (esphome::api::global_api_server == nullptr ||
+  if (link_state().ha_actions_pending ||
+      esphome::api::global_api_server == nullptr ||
       !esphome::api::global_api_server->is_connected()) {
     return false;
   }

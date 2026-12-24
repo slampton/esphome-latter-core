@@ -3511,6 +3511,93 @@ void test_wave4_touch_hal_stuck_and_wake_gate() {
   }
 }
 
+void test_pocket_telemetry_va_rpc_and_usb_soc_slew() {
+  using namespace latter_core;
+
+  // 1. USB plug-in SoC slew anchor: transitioning from audio discharge (~23%) onto 200 mA CC charging
+  //    must not jump instantaneously to 46-50% on VBUS attach, even after a 60 s quiet sleep interval.
+  {
+    BatteryModel bm;
+    LATTER_CHECK(!bm.update(3672, true, ChargePhase::IDLE, BattLoad::AUDIO, 10000U, -1, 500, 200));
+    const float pre_plug_soc = bm.soc_display;
+    LATTER_CHECK(pre_plug_soc >= 20.0f && pre_plug_soc <= 26.0f);
+
+    // Plug in USB after 3 s -> 0% jump on the battery->VBUS edge despite +235 mV terminal step
+    LATTER_CHECK(!bm.update(3907, false, ChargePhase::CC, BattLoad::SCREEN, 13000U, -1, 500, 200));
+    LATTER_CHECK(std::fabs(bm.soc_display - pre_plug_soc) < 0.05f);
+
+    // 40 s of 200 mA CC charging into 500 mAh rises smoothly (< 25%), never jumping to 46-50%
+    for (uint32_t t = 23000U; t <= 53000U; t += 10000U) {
+      LATTER_CHECK(!bm.update(3925, false, ChargePhase::CC, BattLoad::SCREEN, t, -1, 500, 200));
+    }
+    LATTER_CHECK(bm.soc_display > pre_plug_soc && bm.soc_display < pre_plug_soc + 2.0f);
+
+    // Sustained 15 min of CC charging climbs steadily toward OCV model
+    const float after_40s_soc = bm.soc_display;
+    for (uint32_t t = 63000U; t <= 953000U; t += 10000U) {
+      LATTER_CHECK(!bm.update(3950, false, ChargePhase::CC, BattLoad::SCREEN, t, -1, 500, 200));
+    }
+    LATTER_CHECK(bm.soc_display > after_40s_soc + 10.0f && bm.soc_display <= bm.soc_model + 0.05f);
+
+    // ChargePhase::DONE with valid full voltage still latches 100%
+    LATTER_CHECK(!bm.update(4180, false, ChargePhase::DONE, BattLoad::SCREEN, 963000U, -1, 500, 200));
+    LATTER_CHECK(bm.full_latched && std::fabs(bm.soc_display - 100.0f) < 0.01f);
+
+    // 60 s quiet sleep on battery before USB plug-in still yields 0.0% jump on the plug-in edge,
+    // and a transient ChargePhase::IDLE tick on VBUS also holds pre-plug SoC.
+    BatteryModel quiet_bm;
+    LATTER_CHECK(!quiet_bm.update(3672, true, ChargePhase::IDLE, BattLoad::AUDIO, 10000U, -1, 500, 200));
+    const float q_soc = quiet_bm.soc_display;
+    LATTER_CHECK(!quiet_bm.update(3907, false, ChargePhase::IDLE, BattLoad::SCREEN, 70000U, -1, 500, 200));
+    LATTER_CHECK(std::fabs(quiet_bm.soc_display - q_soc) < 0.05f);
+    LATTER_CHECK(!quiet_bm.update(3907, false, ChargePhase::CC, BattLoad::SCREEN, 71000U, -1, 500, 200));
+    LATTER_CHECK(quiet_bm.soc_display < q_soc + 0.1f);
+  }
+
+  // 2. VA pre-listen media-idle drain guard & abort teardown guard
+  {
+    reset_runtime_state();
+    (void)begin_va_session_state(1000U, true, /*mark_active=*/true);
+    LATTER_CHECK(runtime_state().voice.active && !runtime_state().voice.tts_received);
+    LATTER_CHECK(!should_drain_va_on_media_idle());
+    LATTER_CHECK(!should_abort_va_drain_teardown(false, false));
+    LATTER_CHECK(should_abort_va_drain_teardown(true, false));
+    LATTER_CHECK(should_abort_va_drain_teardown(false, true));
+
+    (void)begin_va_tts_response_state(2000U, true);
+    LATTER_CHECK(should_drain_va_on_media_idle());
+
+    begin_va_wake_word_verify_state(3000U);
+    LATTER_CHECK(!should_drain_va_on_media_idle());
+    LATTER_CHECK(should_abort_va_drain_teardown(false, false));
+  }
+
+  // 3. Early-boot ha_actions_pending RPC gate between on_client_connected and on_client_synced
+  {
+    reset_runtime_state();
+    MockRpcOutbox box{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::bind_sensor_sink(&box);
+
+    link_report_api_connected(true, 2000U);
+    apply_api_ha_connected_state(2000U);
+    LATTER_CHECK(link_state().ha_connected && link_state().ha_actions_pending);
+    LATTER_CHECK(!link_state().ha_rpc_ready());
+    LATTER_CHECK(!publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/12));
+    LATTER_CHECK(box.published.empty());
+
+    mark_api_ha_actions_ready();
+    LATTER_CHECK(link_state().ha_rpc_ready());
+    LATTER_CHECK(publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/12));
+    LATTER_CHECK(!box.published.empty());
+
+    apply_api_ha_disconnected_state(true, 5000U);
+    LATTER_CHECK(!link_state().ha_connected && !link_state().ha_actions_pending);
+    latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+    reset_runtime_state();
+  }
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -3528,6 +3615,7 @@ void run_power_audio_hal_tests() {
   test_hibernate_wake_boot_sync_gate_and_timing();
   test_wave3_audio_intercom_and_screenoff_hardening();
   test_wave4_touch_hal_stuck_and_wake_gate();
+  test_pocket_telemetry_va_rpc_and_usb_soc_slew();
 }
 
 }  // namespace latter_test

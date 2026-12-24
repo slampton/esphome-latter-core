@@ -781,7 +781,7 @@ bool check_and_emit_timer_alarm_state_impl(uint32_t now_ms, bool force_if_active
   } else if (force_if_active && any_active) {
     should_emit = true;
   } else if (!tr.inited) {
-    if (!any_active && link_state().ha_connected) {
+    if (!any_active && link_state().ha_rpc_ready()) {
       tr.inited = true;
     }
     should_emit = any_active;
@@ -811,7 +811,7 @@ bool check_and_emit_timer_alarm_state_impl(uint32_t now_ms, bool force_if_active
   }
 
   if (!should_emit) return false;
-  if (!link_state().ha_connected) {
+  if (!link_state().ha_rpc_ready()) {
     tr.pending_sync = true;
     return false;
   }

@@ -1311,6 +1311,14 @@ bool finish_va_tts_drain_state() noexcept {
   return rs.nav.gui_page == PageId::MUSIC;
 }
 
+bool should_drain_va_on_media_idle() noexcept {
+  return runtime_state().voice.tts_received;
+}
+
+bool should_abort_va_drain_teardown(bool va_running, bool va_start_pending) noexcept {
+  return va_running || va_start_pending || runtime_state().voice.wake_word_verifying;
+}
+
 bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept {
   auto &rs = runtime_state();
   audio_arbitrator().cancel_echo_gate();

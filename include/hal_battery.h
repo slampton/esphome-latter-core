@@ -202,6 +202,9 @@ struct BatteryModel {
   static constexpr uint32_t kSettleMs = 180000U;
   static constexpr uint32_t kCvNominalMs = 40U * 60U * 1000U;
   static constexpr float kCvRampCeilPct = 99.0f;
+  // Max upward display SoC catch-up factor relative to ideal coulomb rate (I_chg / C_nom)
+  // while on VBUS without a dedicated fuel-gauge IC, preventing plug-in polarization jumps.
+  static constexpr float kChargeSlewFactor = 1.75f;
   static constexpr float kLowPct = 10.0f;
   static constexpr float kLowClearPct = 15.0f;
   static constexpr int kCutoffRestMv = 3400;
@@ -332,10 +335,11 @@ struct BatteryModel {
     phase = ph;
     load = ld;
 
+    const int chg_ma = (active_chg_ma > 0) ? active_chg_ma : charge_ma_for_capacity(capacity_mah);
+    const int pre_ma = precharge_ma_for_capacity(capacity_mah);
+
     if (valid_vbat) {
       const int path_mohm = kPathFixedMilliohm + (capacity_mah > 0 ? kCellIrMilliohmAh * 1000 / capacity_mah : 0);
-      const int chg_ma = (active_chg_ma > 0) ? active_chg_ma : charge_ma_for_capacity(capacity_mah);
-      const int pre_ma = precharge_ma_for_capacity(capacity_mah);
 
       int comp_mv = 0;
       if (batt) {
@@ -371,7 +375,6 @@ struct BatteryModel {
     // (e.g. AXP2101 REG A4) pass -1 to remain on the rest-voltage OCV model.
     soc_model = have_hw_gauge ? static_cast<float>(hw_gauge_pct)
                               : ocv_to_soc_for_capacity(ema_mv, capacity_mah);
-    const bool settle = settling(now_ms);
 
     if (batt) {
       cv_start_ms = 0;
@@ -435,10 +438,23 @@ struct BatteryModel {
       } else if (charge_phase_is_charging(ph)) {
         cv_start_ms = 0;
         const float s = soc_model > kCvRampCeilPct ? kCvRampCeilPct : soc_model;
-        if (first || settle || std::isnan(soc_display) || s > soc_display) soc_display = s;
+        if (first || std::isnan(soc_display)) {
+          soc_display = s;
+        } else if (s > soc_display) {
+          // On the battery -> VBUS transition edge, dt_ms elapsed on battery, not charging (0% jump).
+          const uint32_t chg_dt_ms = plug_change ? 0U : dt_ms;
+          const int eff_ma = (ph == ChargePhase::PRECHARGE || ph == ChargePhase::TRICKLE) ? pre_ma : chg_ma;
+          const int eff_cap = (capacity_mah >= 100) ? capacity_mah : kBattCapacityMah;
+          // Ideal rate = (eff_ma / eff_cap) * (100% / 3,600,000 ms) = eff_ma / (eff_cap * 36000) %/ms.
+          const float max_step = (static_cast<float>(chg_dt_ms) * static_cast<float>(eff_ma) * kChargeSlewFactor) /
+                                 (static_cast<float>(eff_cap) * 36000.0f);
+          soc_display = std::min(s, soc_display + max_step);
+        }
       } else {
         cv_start_ms = 0;
-        soc_display = soc_model;
+        if (first || std::isnan(soc_display)) {
+          soc_display = soc_model;
+        }
       }
     }
     if (!std::isnan(soc_display)) {

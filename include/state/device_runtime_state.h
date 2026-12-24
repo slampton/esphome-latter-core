@@ -1489,6 +1489,7 @@ bool dispatch_proto_domain_push(std::string_view domain, std::string_view payloa
 bool try_handle_pin_session_key_command(std::string_view cmd);
 
 void apply_api_ha_connected_state(uint32_t now_ms);
+inline void mark_api_ha_actions_ready() noexcept { link_state().ha_actions_pending = false; }
 void apply_api_ha_disconnected_state(bool is_ha, uint32_t now_ms);
 bool apply_remote_screen_brightness_cmd(std::string_view sv_cmd,
                                         uint32_t now_ms,

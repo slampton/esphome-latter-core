@@ -3805,6 +3805,160 @@ void test_wave4_lifecycle_and_dirty_sig() {
   reset_runtime_state();
 }
 
+void test_d139_thumb_roll_capture_and_dense_row_halos() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  reset_runtime_state();
+  touch_router() = TouchRouter{};
+
+  auto &eng = touch_engine();
+  static std::vector<UiHostCmd> s_cmds;
+  s_cmds.clear();
+  eng.runtime() = UiTouchRuntime{};
+  eng.runtime().panel_is_on = true;
+  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) { s_cmds.push_back(cmd); };
+
+  MockRpcOutbox box{};
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  latter_rpc::bind_sensor_sink(&box);
+  link_state().ha_connected = true;
+
+  auto &rs = runtime_state();
+  auto &ms = media_state();
+  ms = MediaState{};
+  ms.playing = true;
+  ms.state = "playing";
+  ms.title = "Nightcall";
+  ms.artist = "Kavinsky";
+  ms.active_speaker = "media_player.office";
+  ms.speaker_name = "Office";
+  ms.duration = 258.0f;
+  ms.position = 40.0f;
+  ms.position_updated_ms = 20000U;
+
+  rs.nav.gui_page = PageId::MUSIC;
+  rs.music.view = MusicView::NOW_PLAYING;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  rs.music.takeover = MusicTakeover::NONE;
+  rs.music.hud_active = true;
+  rs.music.hud_timer = 20000U;
+
+  fix.ctx.now_ms = 20000U;
+  dirty_band() = DirtyBandTracker{};
+  (void)dirty_band().begin_frame(PageId::MUSIC, compute_active_subpage_id(), 0U, true);
+  frame_hits().clear();
+  render_active_page(fix.surf, fix.ctx);
+
+  const HitRegion *next_r = frame_hits().find_by_id(WidgetId::MUSIC_NEXT_BTN);
+  const HitRegion *play_r = frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE);
+  LATTER_CHECK(next_r != nullptr && play_r != nullptr);
+
+  const auto &ly = layout();
+  // 1. Monotonic thumb roll past tap_max() (3.2 mm, 170 ms) onto empty art space inside 1.5 mm halo -> fires Next
+  {
+    const int sx = next_r->cx() + std::max(2, next_r->radius() / 4);
+    const int sy = next_r->cy() + std::max(2, next_r->radius() / 3);
+    const int roll_dx = std::min(ly.mm_to_px(3.2f), std::max(ly.tap_max() + 2, (SCREEN_W - 4) - sx));
+    const int roll_dy = -std::max(2, ly.mm_to_px(1.2f));
+    const int ex = std::min(SCREEN_W - 2, sx + roll_dx);
+    const int ey = std::max(2, sy + roll_dy);
+    LATTER_CHECK(roll_dx > ly.tap_max());
+
+    eng.on_touch_down(sx, sy, 21000U);
+    eng.on_touch_move((sx + ex) / 2, (sy + ey) / 2, 21080U);
+    eng.on_touch_move(ex, ey, 21160U);
+    eng.on_touch_up(21170U);
+
+    std::string wire;
+    for (const auto &f : box.published) wire += f;
+    LATTER_CHECK(wire.find("\"command\":\"next\"") != std::string::npos);
+    box.published.clear();
+  }
+
+  // 2. Aborted out-and-back swipe on the same button must STILL be rejected (D-049 preserved)
+  {
+    const int sx = next_r->cx();
+    const int sy = next_r->cy();
+    const int peak_x = std::min(SCREEN_W - 2, sx + ly.mm_to_px(3.0f));
+    const int ret_x = sx + std::max(1, ly.mm_to_px(0.3f));
+
+    eng.on_touch_down(sx, sy, 22000U);
+    eng.on_touch_move(peak_x, sy, 22090U);
+    eng.on_touch_move(ret_x, sy, 22170U);
+    eng.on_touch_up(22180U);
+
+    std::string wire;
+    for (const auto &f : box.published) wire += f;
+    LATTER_CHECK(wire.find("\"command\":\"next\"") == std::string::npos);
+    box.published.clear();
+  }
+
+  // 3. Cross-button roll (start on MUSIC_NEXT_BTN, release on MUSIC_PLAY_PAUSE) must NOT fire either button
+  {
+    s_cmds.clear();
+    const int sx = next_r->x0 + 2;
+    const int sy = next_r->cy();
+    const int ex = play_r->x1 - 2;
+    const int ey = play_r->cy();
+
+    eng.on_touch_down(sx, sy, 23000U);
+    eng.on_touch_move((sx + ex) / 2, sy, 23080U);
+    eng.on_touch_move(ex, ey, 23150U);
+    eng.on_touch_up(23160U);
+
+    std::string wire;
+    for (const auto &f : box.published) wire += f;
+    LATTER_CHECK(wire.find("\"command\":\"next\"") == std::string::npos);
+    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::TOGGLE_HA_MUSIC) == s_cmds.end());
+    box.published.clear();
+  }
+
+  // 4. Dense list-row 5.5 mm Pass-2 hit_pad halos (MusicListRowGeom & ui::list_row)
+  {
+    frame_hits().clear();
+    const int rows = std::clamp(ly.list_rows, 4, kMaxListSlots);
+    const int top = ly.hdr_y + dp_px(30);
+    const int bot = ly.back_y - dp_px(18);
+    MusicListRowGeom last_g{};
+    for (int i = 0; i < rows; ++i) {
+      const auto g = compute_music_list_row_geom(
+          i, rows, top, bot, false, SCREEN_W, SCREEN_H,
+          LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI);
+      register_music_list_row_hits(frame_hits(), g, i, false);
+      if (i == rows - 1) last_g = g;
+    }
+    const HitRegion *last_reg = frame_hits().find_by_id(
+        static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + (rows - 1)));
+    LATTER_CHECK(last_reg != nullptr);
+    if (last_g.card_h < ly.min_row_hit_px()) {
+      LATTER_CHECK(last_g.row_hit_pad > 0 && last_reg->hit_pad == last_g.row_hit_pad);
+      const HitRegion *halo_hit = frame_hits().hit_test(last_reg->cx(), last_reg->y1 + 1, kHitTap);
+      LATTER_CHECK(halo_hit != nullptr &&
+                   halo_hit->widget_id == static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + (rows - 1)));
+    }
+
+    frame_hits().clear();
+    const int row_h = ly.list_h;
+    ui::list_row(fix.surf, SCREEN_CX, SCREEN_CY, ly.list_card_w, row_h,
+                 "Playlist Row", nullptr, kPalBg, kPalWhite, kPalWhite, kPalSlate,
+                 fix.ctx.font_small, WidgetId::LIST_SLOT_BASE, kHitTap, 0);
+    const HitRegion *ui_reg = frame_hits().find_by_id(WidgetId::LIST_SLOT_BASE);
+    LATTER_CHECK(ui_reg != nullptr);
+    const int want_pad = std::clamp((ly.min_row_hit_px() - std::max(28, row_h) + 1) / 2, 0, std::max(0, dp_px(6)));
+    LATTER_CHECK(ui_reg->hit_pad == want_pad);
+    if (want_pad > 0) {
+      const HitRegion *ui_halo = frame_hits().hit_test(SCREEN_CX, ui_reg->y1 + 1, kHitTap);
+      LATTER_CHECK(ui_halo != nullptr && ui_halo->widget_id == WidgetId::LIST_SLOT_BASE);
+    }
+  }
+
+  latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+  eng.runtime().exec_cmd = nullptr;
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -3825,6 +3979,7 @@ void run_touch_engine_tests() {
   test_d122_home_swipe_reliability();
   test_d123_cameras_swipe_and_video_holdoff();
   test_wave4_lifecycle_and_dirty_sig();
+  test_d139_thumb_roll_capture_and_dense_row_halos();
 }
 
 }  // namespace latter_test

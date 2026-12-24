@@ -89,6 +89,10 @@ voice_assistant:
           id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
   on_listening:
     then:
+      - script.stop: begin_va_tts_response
+      - script.stop: finish_announcement
+      - script.stop: va_tts_drain_and_finish
+      - script.stop: resume_music_after_va
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           rs.voice.wake_word_verifying = false;

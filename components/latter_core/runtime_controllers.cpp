@@ -1556,6 +1556,7 @@ void apply_api_ha_connected_state(uint32_t now_ms) {
   if (shortcuts_state().epoch != 0U) hs.synced_domains_mask |= kBootSyncDomShortcuts;
   mark_hello_in_flight(true, now_ms);
   link_state().ha_connected = true;
+  link_state().ha_actions_pending = true;
   link_state().last_ha_connect_ms = (now_ms == 0U) ? 1U : now_ms;
   r.alert.last_seen_alert_id = -1;
   invalidate_published_display_state(r);
@@ -1565,6 +1566,7 @@ void apply_api_ha_disconnected_state(bool is_ha, uint32_t now_ms) {
   link_report_api_disconnected(is_ha, now_ms);
   if (is_ha && link_report().ha_clients == 0U) {
     link_state().ha_connected = false;
+    link_state().ha_actions_pending = false;
     link_state().last_ha_disconnect_ms = (now_ms == 0U) ? 1U : now_ms;
     mark_hello_in_flight(false);
     latter_rpc::clear_pin_session_key();

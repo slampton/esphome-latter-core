@@ -167,6 +167,7 @@ api:
           condition:
             lambda: 'return client_info.find("Home Assistant") != std::string::npos;'
           then:
+            - lambda: 'latter_core::mark_api_ha_actions_ready();'
             - script.execute: send_device_hello
   on_client_disconnected:
     then:
@@ -202,6 +203,7 @@ api:
         - if:
             condition:
               lambda: |-
+                latter_core::mark_api_ha_actions_ready();
                 const uint32_t now_ms = millis();
                 if (!latter_core::should_trigger_hello_on_ping(
                         now_ms,
@@ -544,7 +546,7 @@ interval:
           if (latter_core::profiler_enabled()) {
             (void)latter_core::link_report_log_line(now_60s_ms, latter_core::last_reset_reason());
           }
-          if (latter_core::link_state().ha_connected) {
+          if (latter_core::link_state().ha_rpc_ready()) {
             const auto &rs = latter_core::runtime_state();
             static uint32_t last_tel_pub_ms = 0U;
             static uint32_t last_seen_ha_conn_ms = 0U;
@@ -578,6 +580,7 @@ script:
           then:
             - lambda: |-
                 const uint32_t now_ms = millis();
+                latter_core::mark_api_ha_actions_ready();
                 latter_core::invalidate_published_display_state(latter_core::runtime_state());
                 const uint32_t hello_seq = latter_core::emit_device_hello();
                 latter_core::check_and_emit_timer_alarm_state(now_ms, true);
@@ -697,7 +700,7 @@ script:
     mode: restart
     then:
       - lambda: |-
-          if (!latter_core::link_state().ha_connected) return;
+          if (!latter_core::link_state().ha_rpc_ready()) return;
           latter_core::link_report_init();
           const std::string link_j = latter_core::link_report_json(
               millis(), latter_core::last_reset_reason(),

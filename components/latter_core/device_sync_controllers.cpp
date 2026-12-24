@@ -438,7 +438,7 @@ bool reconcile_bedtime_schedule_hour(bool time_valid,
 }
 
 bool publish_display_state_if_changed(bool time_valid, int hour) {
-  if (!link_state().ha_connected) return false;
+  if (!link_state().ha_rpc_ready()) return false;
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto bri_tgt = resolve_active_brightness_target(

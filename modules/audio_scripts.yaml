@@ -413,7 +413,10 @@ script:
           timeout: 350ms
       - if:
           condition:
-            lambda: 'return id(va).is_running();'
+            lambda: |-
+              return latter_core::should_abort_va_drain_teardown(
+                  id(va).is_running(),
+                  id(start_voice_assistant).is_running() || id(trigger_va_from_wake_word).is_running());
           then:
             - lambda: 'id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);'
             - script.stop: va_tts_drain_and_finish
@@ -430,6 +433,10 @@ script:
   - id: trigger_va_from_wake_word
     mode: restart
     then:
+      - script.stop: begin_va_tts_response
+      - script.stop: finish_announcement
+      - script.stop: va_tts_drain_and_finish
+      - script.stop: resume_music_after_va
       - if:
           condition:
             lambda: 'return id(va).is_wake_word_audio_active();'
@@ -727,6 +734,10 @@ script:
                 level: WARN
                 format: "Assist pipeline not connected to Home Assistant yet; ignoring VA start"
             - script.stop: start_voice_assistant
+      - script.stop: begin_va_tts_response
+      - script.stop: finish_announcement
+      - script.stop: va_tts_drain_and_finish
+      - script.stop: resume_music_after_va
       - lambda: |-
           const bool wake = latter_core::begin_va_session_state(
               millis(), id(display_brightness).current_values.is_on(), true);

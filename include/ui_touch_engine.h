@@ -231,6 +231,7 @@ struct MusicListRowGeom {
   int play_vis_w{0};
   int play_hit_w{0};
   int min_hit{73};
+  int row_hit_pad{0};
 };
 
 inline constexpr MusicListRowGeom compute_music_list_row_geom(
@@ -261,6 +262,9 @@ inline constexpr MusicListRowGeom compute_music_list_row_geom(
   g.cy_row = start_y0 + idx * (g.card_h + gap) + g.card_h / 2;
   g.card_y0 = g.cy_row - g.card_h / 2;
 
+  const int target_pad = std::max(0, (min_row_hit_px_for(ppi) - g.card_h + 1) / 2);
+  g.row_hit_pad = (rows > 1) ? std::min(target_pad, std::max(2, (gap + 1) / 2)) : target_pad;
+
   if (has_leading_play) {
     g.play_vis_w = std::clamp(dp_px_for(44, ly.scale_milli), 34, g.card_w / 3);
     g.play_hit_w = std::clamp(std::max(g.play_vis_w, g.min_hit), g.play_vis_w, g.card_w / 2);
@@ -275,14 +279,14 @@ inline void register_music_list_row_hits(
   if (g.play_hit_w > 0 && g.card_w > g.play_hit_w + 24) {
     ht.add_rect(g.card_x0, g.card_y0, g.play_hit_w, g.card_h,
                 static_cast<uint16_t>(WidgetId::MUSIC_ROW_PLAY_BASE + row_idx),
-                flags, static_cast<int16_t>(row_idx));
+                flags, static_cast<int16_t>(row_idx), g.row_hit_pad);
     ht.add_rect(g.card_x0 + g.play_hit_w, g.card_y0, g.card_w - g.play_hit_w, g.card_h,
                 static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + row_idx),
-                flags, static_cast<int16_t>(row_idx));
+                flags, static_cast<int16_t>(row_idx), g.row_hit_pad);
   } else {
     ht.add_rect(g.card_x0, g.card_y0, g.card_w, g.card_h,
                 static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + row_idx),
-                flags, static_cast<int16_t>(row_idx));
+                flags, static_cast<int16_t>(row_idx), g.row_hit_pad);
   }
 }
 

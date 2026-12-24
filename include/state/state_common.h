@@ -230,10 +230,13 @@ inline constexpr AlertPriority parse_alert_priority(std::string_view sv) noexcep
 
 struct LinkState {
   bool ha_connected = false;
+  bool ha_actions_pending = false;
   bool wifi_connected = false;
   uint32_t last_ha_connect_ms = 0;
   uint32_t last_ha_disconnect_ms = 0;
   uint32_t last_wifi_connect_ms = 0;
+
+  constexpr bool ha_rpc_ready() const noexcept { return ha_connected && !ha_actions_pending; }
 };
 
 namespace HomeHubTab {

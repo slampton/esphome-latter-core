@@ -41,6 +41,44 @@ inline constexpr uint32_t kTimeoutRemoteDpadRepeatId = 0x4C410007U;
 inline constexpr uint32_t kRemoteDpadRepeatDelayMs = 320U;
 inline constexpr uint32_t kRemoteDpadRepeatIntervalMs = 140U;
 
+bool is_thumb_roll_eligible_button(const DeviceRuntimeState &rs, const HitRegion *h) noexcept {
+  if (h == nullptr || h->widget_id == WidgetId::NONE) return false;
+  if ((h->flags & (kHitHorizSlider | kHitVertSlider)) != 0U) return false;
+  switch (h->widget_id) {
+    case WidgetId::VA_CANCEL_BTN:
+    case WidgetId::MUSIC_ART_TAP:
+    case WidgetId::MUSIC_TAKEOVER_BACKDROP:
+    case WidgetId::REMOTE_VOL_BACKDROP:
+    case WidgetId::CAM_VIDEO_TAP:
+    case WidgetId::GAME_BOARD_TAP:
+    case WidgetId::COLOR_WHEEL_RING:
+    case WidgetId::QUICK_HIBERNATE_BTN:
+      return false;
+    default:
+      break;
+  }
+  if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0 &&
+      h->widget_id != WidgetId::BACK_BUTTON && h->widget_id != WidgetId::GAME_OVER_CTA) {
+    return false;
+  }
+  if (h->width() >= (SCREEN_W * 4) / 5 && h->height() >= (SCREEN_H * 3) / 5) {
+    return false;
+  }
+  return true;
+}
+
+bool hit_region_contains_with_halo(const HitRegion &reg, int tx, int ty, int halo_px) noexcept {
+  if ((reg.flags & kHitCircle) != 0U) {
+    const int dx = tx - reg.cx();
+    const int dy = ty - reg.cy();
+    const int r = reg.radius() + std::max(4, static_cast<int>(reg.hit_pad)) + halo_px;
+    return (dx * dx + dy * dy) <= (r * r);
+  }
+  const int pad = static_cast<int>(reg.hit_pad) + halo_px;
+  return tx >= (static_cast<int>(reg.x0) - pad) && tx <= (static_cast<int>(reg.x1) + pad) &&
+         ty >= (static_cast<int>(reg.y0) - pad) && ty <= (static_cast<int>(reg.y1) + pad);
+}
+
 inline void update_light_inspector_hex(float hue_deg, float sat) {
   const UiColor rgb = hsv_to_rgb(hue_deg / 360.0f, sat, 1.0f);
   char hex_buf[12];
@@ -1143,19 +1181,51 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
          blocks_drag_active_ && !blocks_drag_stepped_)
             ? std::max(ly.tap_max(), ly.mm_to_px(2.4f))
             : ly.tap_max();
-    const bool tap_valid = !gest.swipe_committed && !gest.tap_cancelled && (gest.max_travel <= eff_tap_max);
-    if (tap_valid) {
-      const HitRegion *hit = frame_hits().hit_test(tp.x, tp.y, kHitTap);
-      if (hit == nullptr) {
-        hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
+    bool tap_valid = !gest.swipe_committed && !gest.tap_cancelled && (gest.max_travel <= eff_tap_max);
+    const HitRegion *roll_hit = nullptr;
+    if (!tap_valid && !gest.swipe_committed && !was_dpad_arrow_press &&
+        !gest.long_press_fired && !wheel_drag_dirty_ &&
+        gest.axis_lock != GestureAxisLock::Slider) {
+      const uint32_t dur_ms = (now_rel >= gest.start_ms) ? (now_rel - gest.start_ms) : 0U;
+      const int roll_max_px = std::max(eff_tap_max, ly.mm_to_px(kinematics::kButtonRollMaxMm));
+      const int rev_tol_px = std::max(2, ly.mm_to_px(kinematics::kButtonRollReversalTolMm));
+      const int net_major = std::max(std::abs(dx), std::abs(dy));
+      if (dur_ms <= kinematics::kButtonRollMaxMs &&
+          gest.max_travel <= roll_max_px &&
+          (net_major + rev_tol_px) >= gest.max_travel) {
+        const HitRegion *start_hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
+        if (is_thumb_roll_eligible_button(rs, start_hit)) {
+          const HitRegion *end_hit = frame_hits().hit_test(tp.x, tp.y, kHitTap);
+          const int halo_px = std::max(4, ly.mm_to_px(kinematics::kButtonRollReleaseHaloMm));
+          if (end_hit == start_hit ||
+              (end_hit == nullptr && hit_region_contains_with_halo(*start_hit, tp.x, tp.y, halo_px))) {
+            tap_valid = true;
+            roll_hit = start_hit;
+          }
+        }
       }
+    }
+    if (tap_valid) {
+      const HitRegion *hit = roll_hit;
+      if (hit == nullptr) {
+        hit = frame_hits().hit_test(tp.x, tp.y, kHitTap);
+        if (hit == nullptr) {
+          hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
+        }
+      }
+      const int tap_x = (roll_hit != nullptr)
+                            ? std::clamp(tp.x, static_cast<int>(roll_hit->x0), static_cast<int>(roll_hit->x1))
+                            : tp.x;
+      const int tap_y = (roll_hit != nullptr)
+                            ? std::clamp(tp.y, static_cast<int>(roll_hit->y0), static_cast<int>(roll_hit->y1))
+                            : tp.y;
       const uint16_t wid = (hit != nullptr) ? hit->widget_id : WidgetId::NONE;
-      (void)(handle_tap_nav_and_takeovers_(tp.x, tp.y, now_rel, hit, wid) ||
-             handle_tap_music_(tp.x, tp.y, now_rel, hit, wid) ||
-             handle_tap_home_area_(tp.x, tp.y, now_rel, hit, wid) ||
-             handle_tap_time_cal_(tp.x, tp.y, now_rel, hit, wid) ||
-             handle_tap_system_tools_(tp.x, tp.y, now_rel, hit, wid) ||
-             handle_tap_cameras_games_(tp.x, tp.y, now_rel, hit, wid));
+      (void)(handle_tap_nav_and_takeovers_(tap_x, tap_y, now_rel, hit, wid) ||
+             handle_tap_music_(tap_x, tap_y, now_rel, hit, wid) ||
+             handle_tap_home_area_(tap_x, tap_y, now_rel, hit, wid) ||
+             handle_tap_time_cal_(tap_x, tap_y, now_rel, hit, wid) ||
+             handle_tap_system_tools_(tap_x, tap_y, now_rel, hit, wid) ||
+             handle_tap_cameras_games_(tap_x, tap_y, now_rel, hit, wid));
     }
   } else if (allow_home_swipe_on_ctx_drift(rs, gest)) {
     (void)try_commit_home_swipe_only_(true, now_rel);

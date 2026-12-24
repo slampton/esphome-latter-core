@@ -24,6 +24,10 @@ inline constexpr float kFlickMinVelMmPerSec = 38.0f;
 inline constexpr float kEdgeBouncePeakMm = 1.35f;
 inline constexpr uint32_t kEdgeBounceDurationMs = 135U;
 inline constexpr uint32_t kLongPressHoldMs = 480U;
+inline constexpr float kButtonRollMaxMm = 3.80f;
+inline constexpr float kButtonRollReleaseHaloMm = 1.50f;
+inline constexpr float kButtonRollReversalTolMm = 0.60f;
+inline constexpr uint32_t kButtonRollMaxMs = 360U;
 }  // namespace kinematics
 
 enum class GestureAxisLock : uint8_t {

@@ -459,7 +459,8 @@ void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
     draw_icon_chevron(it, x0 + chv_inset, cy, chv_r, false, chevron_col, true);
     draw_icon_chevron(it, x0 + eff_w - chv_inset, cy, chv_r, true, chevron_col, true);
     if (widget_id != WidgetId::NONE) {
-      frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param);
+      const int row_pad = std::clamp((layout().min_row_hit_px() - eff_h + 1) / 2, 0, std::max(0, dp_px(6)));
+      frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param, row_pad);
     }
   }
 }
@@ -704,7 +705,8 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
     }
   }
 
-  frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param);
+  const int row_pad = std::clamp((layout().min_row_hit_px() - eff_h + 1) / 2, 0, std::max(0, dp_px(6)));
+  frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param, row_pad);
 }
 
 void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
@@ -975,7 +977,8 @@ void toggle_card_row(Rgb565Surface &it, int cx, int y_mid, int w, int h,
   toggle_switch(it, sw_cx, y_mid, is_on, active_col);
 
   if (widget_id != WidgetId::NONE) {
-    frame_hits().add_centered_rect(cx, y_mid, eff_w, eff_h, widget_id, kHitTap, param);
+    const int row_pad = std::clamp((layout().min_row_hit_px() - eff_h + 1) / 2, 0, std::max(0, dp_px(6)));
+    frame_hits().add_centered_rect(cx, y_mid, eff_w, eff_h, widget_id, kHitTap, param, row_pad);
   }
 }
 

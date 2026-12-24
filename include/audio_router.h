@@ -617,6 +617,8 @@ void begin_va_wake_word_verify_state(uint32_t now_ms) noexcept;
 void finish_va_wake_word_rejected_state() noexcept;
 bool begin_va_session_state(uint32_t now_ms, bool panel_is_on, bool mark_active) noexcept;
 bool finish_va_tts_drain_state() noexcept;
+bool should_drain_va_on_media_idle() noexcept;
+bool should_abort_va_drain_teardown(bool va_running, bool va_start_pending) noexcept;
 bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept;
 void cancel_va_session_state(bool clear_radio_boost) noexcept;
 

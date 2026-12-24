@@ -442,9 +442,7 @@ media_player:
       then:
         - if:
             condition:
-              lambda: |-
-                const auto &v = latter_core::runtime_state().voice;
-                return v.active || v.tts_received || !v.status_text.empty();
+              lambda: 'return latter_core::should_drain_va_on_media_idle();'
             then:
               - script.execute: va_tts_drain_and_finish
               - lambda: |-
@@ -471,10 +469,13 @@ media_player:
                     latter_core::audio_session().note_local_playback_stopped();
                   }
                   latter_core::sync_audio_session_media_observation(false, false, now_idle_ms);
-                  if (latter_core::runtime_state().nav.display_power_state == 0) {
-                    latter_core::display_lifecycle().note_activity(now_idle_ms);
+                  const auto &rs = latter_core::runtime_state();
+                  if (!rs.voice.active && !rs.voice.wake_word_verifying) {
+                    if (rs.nav.display_power_state == 0) {
+                      latter_core::display_lifecycle().note_activity(now_idle_ms);
+                    }
+                    latter_core::audio_arbitrator().arm_media_idle_debounce(now_idle_ms);
                   }
-                  latter_core::audio_arbitrator().arm_media_idle_debounce(now_idle_ms);
 
 text_sensor:
   - platform: sendspin
