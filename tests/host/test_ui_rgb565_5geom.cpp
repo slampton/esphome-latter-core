@@ -4077,16 +4077,22 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
         }
       }
     };
-    int nr = 0, ng = 0, nb = 0, mr = 0, mg = 0, mb = 0, or_ = 0, og = 0, ob = 0;
+    int nr = 0, ng = 0, nb = 0, flr = 0, flg = 0, flb = 0, mr = 0, mg = 0, mb = 0, or_ = 0, og = 0, ob = 0;
     block_rgb(fix.ctx.cx + hero_r + 2, fix.ctx.cy - 2, nr, ng, nb);
+    block_rgb(fix.ctx.cx - hero_r - 5, fix.ctx.cy - 2, flr, flg, flb);
     block_rgb(fix.ctx.cx + hero_r + halo_reach / 2, fix.ctx.cy - 2, mr, mg, mb);
     block_rgb(fix.ctx.cx + hero_r + halo_reach + 4, fix.ctx.cy - 2, or_, og, ob);
     LATTER_CHECK(nb > nr && nb >= 16 * 24);
     LATTER_CHECK((nr + ng + nb) > (mr + mg + mb) && (mr + mg + mb) > 0);
     LATTER_CHECK((or_ + og + ob) == 0);
 
-    // New Moon (cycle = 0.0) renders a subtle whisper halo strictly dimmer (< 35%) than Full Moon (cycle = 0.5).
+    // Full Moon stays restrained (never glaring at max backlight) and symmetric left-vs-right.
     const int full_luma = nr + ng + nb;
+    const int full_l_luma = flr + flg + flb;
+    LATTER_CHECK(full_luma <= 16 * 155);
+    LATTER_CHECK(std::abs(full_l_luma - full_luma) * 100 <= full_luma * 10);
+
+    // New Moon (cycle = 0.0) renders a subtle whisper halo strictly dimmer (< 35%) than Full Moon (cycle = 0.5).
     fix.fill(0U);
     frame_base_begin();
     render_lunar_halo(fix.surf, fix.ctx.cx, fix.ctx.cy, hero_r, false, 0.0);
@@ -4094,6 +4100,28 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     block_rgb(fix.ctx.cx + hero_r + 2, fix.ctx.cy - 2, nm_r, nm_g, nm_b);
     const int new_luma = nm_r + nm_g + nm_b;
     LATTER_CHECK(new_luma > 0 && new_luma * 100 < full_luma * 35);
+
+    // 96% Waxing Gibbous (dark left sliver) spatially absorbs glow on the unlit left side (>= 58% dimmer
+    // than the sunlit right limb), and 96% Waning Gibbous mirrors cleanly onto the unlit right side.
+    fix.fill(0U);
+    frame_base_begin();
+    render_lunar_halo(fix.surf, fix.ctx.cx, fix.ctx.cy, hero_r, false, 0.436);
+    int wxl_r = 0, wxl_g = 0, wxl_b = 0, wxr_r = 0, wxr_g = 0, wxr_b = 0;
+    block_rgb(fix.ctx.cx - hero_r - 5, fix.ctx.cy - 2, wxl_r, wxl_g, wxl_b);
+    block_rgb(fix.ctx.cx + hero_r + 2, fix.ctx.cy - 2, wxr_r, wxr_g, wxr_b);
+    const int wax_l_luma = wxl_r + wxl_g + wxl_b;
+    const int wax_r_luma = wxr_r + wxr_g + wxr_b;
+    LATTER_CHECK(wax_r_luma > 0 && wax_l_luma > 0 && wax_l_luma * 100 <= wax_r_luma * 42);
+
+    fix.fill(0U);
+    frame_base_begin();
+    render_lunar_halo(fix.surf, fix.ctx.cx, fix.ctx.cy, hero_r, false, 0.564);
+    int wnl_r = 0, wnl_g = 0, wnl_b = 0, wnr_r = 0, wnr_g = 0, wnr_b = 0;
+    block_rgb(fix.ctx.cx - hero_r - 5, fix.ctx.cy - 2, wnl_r, wnl_g, wnl_b);
+    block_rgb(fix.ctx.cx + hero_r + 2, fix.ctx.cy - 2, wnr_r, wnr_g, wnr_b);
+    const int wan_l_luma = wnl_r + wnl_g + wnl_b;
+    const int wan_r_luma = wnr_r + wnr_g + wnr_b;
+    LATTER_CHECK(wan_l_luma > 0 && wan_r_luma > 0 && wan_r_luma * 100 <= wan_l_luma * 42);
 
 #if LATTER_ROUND_DISPLAY
     // Round-bezel edge feathering prevents corner Moon halo from touching curved bezel rim (zero bounce-back).

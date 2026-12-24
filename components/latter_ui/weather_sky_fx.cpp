@@ -486,7 +486,7 @@ struct LunarShade {
   }
 };
 
-inline float fast_sqrtf_lunar(float x) noexcept {
+inline float fast_inv_sqrtf_lunar(float x) noexcept {
   if (x <= 0.0f) return 0.0f;
   uint32_t i = 0U;
   std::memcpy(&i, &x, sizeof(i));
@@ -496,7 +496,11 @@ inline float fast_sqrtf_lunar(float x) noexcept {
   const float half_x = 0.5f * x;
   y = y * (1.5f - half_x * y * y);
   y = y * (1.5f - half_x * y * y);
-  return x * y;
+  return y;
+}
+
+inline float fast_sqrtf_lunar(float x) noexcept {
+  return x * fast_inv_sqrtf_lunar(x);
 }
 
 inline uint32_t clamp_u8_f(float v) noexcept {
@@ -695,11 +699,15 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
   if (moon_r <= 0) return;
   uint16_t *fb = active_frame_buf16();
 
-  // Phase-coupled atmospheric scattering: New Moon casts only a whisper-soft limb breath,
-  // scaling smoothly up to full silver-blue corona at Full Moon.
+  // Phase- and 3D-limb-coupled atmospheric scattering:
+  // Matches LunarShade's 3D Sun vector (sun_x, 0, sun_z) so the inner glow emanates from the
+  // sunlit lunar limb while unlit dark slivers (especially 95-99% gibbous limbs) spatially absorb
+  // adjacent glow amplitude and reach instead of floating a bright Full-Moon ring behind black shadow.
   const float cyc_f = static_cast<float>(moon_cycle - std::floor(moon_cycle));
-  const float illum = std::clamp(0.5f * (1.0f - std::cos(cyc_f * 2.0f * PI_F)), 0.0f, 1.0f);
-  const float phase_a = 0.16f + 0.84f * std::pow(illum, 0.72f);
+  const float ang = cyc_f * (2.0f * PI_F);
+  const float sun_x = std::sin(ang);
+  const float sun_z = -std::cos(ang);
+  const float illum = std::clamp(0.5f * (1.0f + sun_z), 0.0f, 1.0f);
   const float phase_reach = 0.48f + 0.52f * std::sqrt(illum);
 
   // Keep sky Moons at ~2.6x corona while capping large Weather -> Moon hero halos to a refined limb aura
@@ -710,40 +718,41 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
   const int r_halo = moon_r + halo_reach;
   // Tuck 2 px under the antialiased lunar limb and skip the opaque disc interior completely
   const int r_in = std::max<int>(0, moon_r - 2);
-  const int r_in2 = r_in * r_in;
   const int r_out2 = r_halo * r_halo;
-  const uint32_t span_d2 = std::max<uint32_t>(1U, static_cast<uint32_t>(r_out2 - r_in2));
-  const uint32_t inv_span_q20 = static_cast<uint32_t>((127ULL << 20) / span_d2);
 
-  // 128-entry squared-distance LUT (512 B stack): single continuous C-infinity falloff, zero float in pixel loop
-  struct LunarHaloLut {
+  // 128-entry unit radial LUT (512 B stack): continuous C-infinity falloff indexed by contracted u_eff
+  struct LunarHaloUnitLut {
     uint8_t r5;
     uint8_t g6;
     uint8_t b5;
-    uint8_t a_q8;
+    uint8_t g_q8;
   };
-  LunarHaloLut lut[128];
+  LunarHaloUnitLut lut[128];
   const UiColor c_inner(214, 234, 255);
   const UiColor c_outer(132, 174, 232);
-  const float peak_a = (is_fog_mist ? 108.0f : 78.0f) * phase_a;
-  const float r_in2_f = static_cast<float>(r_in2);
-  const float span_d2_f = static_cast<float>(span_d2);
-  const float moon_r_f = static_cast<float>(moon_r);
-  const float inv_reach_f = 1.0f / static_cast<float>(std::max<int>(1, halo_reach));
   for (int i = 0; i < 127; ++i) {
-    const float d2_f = r_in2_f + (static_cast<float>(i) * (1.0f / 127.0f)) * span_d2_f;
-    const float dist_f = std::sqrt(d2_f);
-    const float u = std::clamp((dist_f - moon_r_f) * inv_reach_f, 0.0f, 1.0f);
-    const float g = std::exp(-u * u * 4.2f) * (1.0f - u);
+    const float u = static_cast<float>(i) * (1.0f / 127.0f);
+    const float g = std::exp(-u * u * 4.6f) * (1.0f - u);
     const UiColor mc = map_panel_color(lerp_color(c_outer, c_inner, g));
     lut[i] = {
         static_cast<uint8_t>(mc.r >> 3),
         static_cast<uint8_t>(mc.g >> 2),
         static_cast<uint8_t>(mc.b >> 3),
-        static_cast<uint8_t>(std::clamp<int>(static_cast<int>(peak_a * g + 0.5f), 0, 255)),
+        static_cast<uint8_t>(std::clamp<int>(static_cast<int>(g * 255.0f + 0.5f), 0, 255)),
     };
   }
   lut[127] = {0U, 0U, 0U, 0U};
+
+  // Precompute 3D rim solar-incidence FMA (~4.5% rim depth inside moon_r) and restrained peak alpha
+  static constexpr float kRimXi = 0.955f;
+  static constexpr float kRimNz = 0.2966058f;  // sqrt(1 - 0.955^2)
+  const float nd_bias = (kRimNz * sun_z + 0.03f) * (1.0f / 0.25f);
+  const float nd_slope = (kRimXi * sun_x) * (1.0f / 0.25f);
+  const float peak_base = is_fog_mist ? 80.0f : 52.0f;
+  const float base_amp = (peak_base * (0.16f + 0.14f * illum)) * (1.0f / 255.0f);
+  const float dir_amp = (peak_base * (0.70f * illum)) * (1.0f / 255.0f);
+  const float moon_r_f = static_cast<float>(moon_r);
+  const float inv_reach_f = 1.0f / static_cast<float>(std::max<int>(1, halo_reach));
 
   // 4x4 ordered Bayer thresholds (0..240 in Q8) applied directly to RGB565 blend channels to eliminate rings
   static constexpr uint8_t kBayer4x4_q8[16] = {
@@ -809,6 +818,24 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
       return a;
     };
 
+    auto eval_halo_sample = [&](int px, int dx, int d2, LunarHaloUnitLut &out_e) -> int {
+      const float d2_f = static_cast<float>(d2);
+      const float inv_d = fast_inv_sqrtf_lunar(d2_f);
+      const float dist = d2_f * inv_d;
+      const float cos_th = static_cast<float>(dx) * inv_d;
+      const float t_rim = std::clamp(nd_bias + cos_th * nd_slope, 0.0f, 1.0f);
+      const float rim_lit = t_rim * t_rim * (3.0f - 2.0f * t_rim);
+      const float raw_u = std::max(0.0f, (dist - moon_r_f) * inv_reach_f);
+      const float u_eff = raw_u * (1.28f - 0.28f * rim_lit);
+      if (u_eff >= 1.0f) return 0;
+      const uint32_t li = std::min<uint32_t>(127U, static_cast<uint32_t>(u_eff * 127.0f));
+      out_e = lut[li];
+      if (out_e.g_q8 == 0U) return 0;
+      const int a_raw = static_cast<int>((base_amp + dir_amp * rim_lit) * static_cast<float>(out_e.g_q8) + 0.5f);
+      if (a_raw <= 0) return 0;
+      return feather_alpha(px, a_raw);
+    };
+
     auto draw_span = [&](int sx0, int sx1) {
       if (sx0 > sx1) return;
       if (dst_row != nullptr) {
@@ -816,12 +843,8 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
           const int dx = px - moon_cx;
           const int d2 = dx * dx + dy2;
           if (d2 >= r_out2) continue;
-          const uint32_t li = (d2 <= r_in2)
-              ? 0U
-              : std::min<uint32_t>(127U, (static_cast<uint32_t>(d2 - r_in2) * inv_span_q20) >> 20);
-          const LunarHaloLut e = lut[li];
-          if (e.a_q8 == 0U) continue;
-          const int a = feather_alpha(px, static_cast<int>(e.a_q8));
+          LunarHaloUnitLut e{};
+          const int a = eval_halo_sample(px, dx, d2, e);
           if (a <= 0) continue;
           const uint16_t dst = decode_hw_rgb565_raw(dst_row[px]);
           const int dr = (dst >> 11) & 0x1F;
@@ -839,12 +862,8 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
           const int dx = px - moon_cx;
           const int d2 = dx * dx + dy2;
           if (d2 >= r_out2) continue;
-          const uint32_t li = (d2 <= r_in2)
-              ? 0U
-              : std::min<uint32_t>(127U, (static_cast<uint32_t>(d2 - r_in2) * inv_span_q20) >> 20);
-          const LunarHaloLut e = lut[li];
-          if (e.a_q8 == 0U) continue;
-          const int a = feather_alpha(px, static_cast<int>(e.a_q8));
+          LunarHaloUnitLut e{};
+          const int a = eval_halo_sample(px, dx, d2, e);
           if (a <= 0) continue;
           const UiColor col(static_cast<uint8_t>((e.r5 << 3) | (e.r5 >> 2)),
                             static_cast<uint8_t>((e.g6 << 2) | (e.g6 >> 4)),
@@ -2955,7 +2974,7 @@ void blit_or_bake_sky_base(Rgb565Surface &it, int cx, int cy, std::string_view c
 
   const uint32_t cond_hash = fnv1a_sky_str(cond);
   const uint8_t quant_moon = (show_celestial && is_night)
-      ? static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::lround(moon_cycle * 64.0)), 0, 64)) : 0U;
+      ? static_cast<uint8_t>(std::clamp<int>(static_cast<int>(std::lround(moon_cycle * 128.0)), 0, 128)) : 0U;
   const uint8_t cur_dim_mode = static_cast<uint8_t>(active_frame_endian_mode() & 0x0F);
   const int16_t key_cel_x = show_celestial ? static_cast<int16_t>(cel_cx) : static_cast<int16_t>(0);
   const int16_t key_cel_y = show_celestial ? static_cast<int16_t>(cel_cy) : static_cast<int16_t>(0);
