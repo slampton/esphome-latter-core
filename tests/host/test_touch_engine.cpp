@@ -2374,19 +2374,20 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::REMOTE_DPAD_OK) == nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::REMOTE_VOL_BACKDROP) != nullptr);
 
-  // 5a. Press-and-hold Vol+ fires immediately on touch-down (0ms), then repeats at 320ms and +140ms
+  // 5a. Press-and-hold Vol+ on a kRemVolStep target fires native volume_up at 0ms, 320ms, +140ms
+  // without applying local volume_step_size to remote_target_vol_pct()
   const HitRegion *vup_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_UP);
   const HitRegion *vdn_hit = frame_hits().find_by_id(WidgetId::REMOTE_VOL_DOWN);
   LATTER_CHECK(vup_hit != nullptr && vdn_hit != nullptr);
-  set_remote_local_volume(50, 9210U);
+  remote_target_vol_pct() = 50;
+  remote_has_local_vol_tap() = false;
   box.frames.clear();
   eng.on_touch_down(vup_hit->cx(), vup_hit->cy(), 9300U);
   drain_rpc(9305U);
   LATTER_CHECK(box.frames.size() == 1U);
-  LATTER_CHECK(box.frames[0].find("\"volume_set\"") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"volume_up\"") != std::string::npos);
   LATTER_CHECK(touch_gesture().repeat_armed && touch_gesture().pressed_wid == WidgetId::REMOTE_VOL_UP);
-  const int vol_after_down = remote_target_vol_pct();
-  LATTER_CHECK(vol_after_down > 50);
+  LATTER_CHECK(remote_target_vol_pct() == 50 && !remote_has_local_vol_tap());
 
   eng.tick(9619U);  // < 320ms: no repeat yet
   drain_rpc(9619U);
@@ -2394,22 +2395,44 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   eng.tick(9620U);  // == 320ms: first repeat
   drain_rpc(9625U);
   LATTER_CHECK(box.frames.size() == 2U);
-  LATTER_CHECK(remote_target_vol_pct() > vol_after_down);
+  LATTER_CHECK(box.frames[1].find("\"volume_up\"") != std::string::npos);
   eng.tick(9760U);  // +140ms: second repeat
   drain_rpc(9765U);
   LATTER_CHECK(box.frames.size() == 3U);
+  LATTER_CHECK(box.frames[2].find("\"volume_up\"") != std::string::npos);
   eng.on_touch_up(9780U);
   LATTER_CHECK(!touch_gesture().repeat_armed && touch_gesture().pressed_wid == WidgetId::NONE);
 
-  // 5b. Tap Vol- fires step down immediately on touch-down (no double fire on release)
-  const int vol_before_dn = remote_target_vol_pct();
+  // 5b. Tap Vol- fires native volume_down immediately on touch-down (no double fire on release)
   box.frames.clear();
   eng.on_touch_down(vdn_hit->cx(), vdn_hit->cy(), 9900U);
   drain_rpc(9905U);
-  LATTER_CHECK(box.frames.size() == 1U && remote_target_vol_pct() < vol_before_dn);
+  LATTER_CHECK(box.frames.size() == 1U &&
+               box.frames[0].find("\"volume_down\"") != std::string::npos);
   eng.on_touch_up(9940U);
   drain_rpc(9950U);
   LATTER_CHECK(box.frames.size() == 1U);
+
+  // 5b2. kRemVolSet-only target (without kRemVolStep) falls back to volume_set by +/-5%
+  // independent of local volume_step_size
+  {
+    const uint16_t saved_caps = remote_vol_caps();
+    const uint8_t saved_local_step = persisted_prefs().volume_step_size;
+    persisted_prefs().volume_step_size = 2U;
+    remote_vol_caps() = kRemVolSet | kRemVolMute;
+    remote_target_vol_pct() = 50;
+    remote_has_local_vol_tap() = false;
+    box.frames.clear();
+    eng.on_touch_down(vup_hit->cx(), vup_hit->cy(), 9960U);
+    drain_rpc(9965U);
+    LATTER_CHECK(box.frames.size() == 1U);
+    LATTER_CHECK(box.frames[0].find("\"volume_set\"") != std::string::npos);
+    LATTER_CHECK(remote_target_vol_pct() == 55 && remote_has_local_vol_tap());
+    eng.on_touch_up(9980U);
+    remote_vol_caps() = saved_caps;
+    remote_has_local_vol_tap() = false;
+    persisted_prefs().volume_step_size = saved_local_step;
+  }
 
   // 5c. DPAD top & bottom rim touch-down fire UP/DOWN and are never stolen by bottom REMOTE_SLOT_PILL
   rs.nav.remote_subpage = RemoteSubpage::DPAD;

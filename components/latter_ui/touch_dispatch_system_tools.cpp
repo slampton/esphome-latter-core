@@ -119,10 +119,11 @@ void TouchGestureEngine::do_remote_step_volume_(int dir, int act_slot, const UiT
   const uint16_t caps = remote_vol_caps();
   const bool was_muted = remote_vol_muted();
   bool unmuted = false;
-  if ((caps & kRemVolSet) != 0U && remote_target_vol_pct() >= 0) {
-    const int step_sz = std::clamp(
-        static_cast<int>(std::round(rt.num_val(PrefKey::VOLUME_STEP_SIZE))), 1, 10);
-    const int next_pct = std::clamp(remote_target_vol_pct() + dir * step_sz, 0, 100);
+  if ((caps & kRemVolStep) != 0U) {
+    TouchGestureEngine::do_remote_send_key_((dir > 0) ? 7 : 8, act_slot, false, now_ms);
+  } else if ((caps & kRemVolSet) != 0U && remote_target_vol_pct() >= 0) {
+    constexpr int kRemoteSetOnlyStepPct = 5;
+    const int next_pct = std::clamp(remote_target_vol_pct() + dir * kRemoteSetOnlyStepPct, 0, 100);
     set_remote_local_volume(next_pct, now_ms);
     if (was_muted && dir > 0 && next_pct > 0) {
       set_remote_local_mute(false, now_ms);

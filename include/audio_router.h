@@ -468,11 +468,10 @@ enum class LocalMediaHwAction : uint8_t {
   StopLocalMww = 2,
 };
 
-// Applies volume step in direction dir (+1 / -1). Local speakers step by volume_step_size;
-// remote speakers supporting VOLUME_SET with a known level step remote_vol_pct() by
-// volume_step_size and emit "set" with the target percentage (matching Remote volume);
-// step-only remote speakers emit native "up"/"down" (volume_pct = -1) without fabricating
-// a remote_vol_pct() delta.
+// Applies volume step in direction dir (+1 / -1). Local speakers step by volume_step_size
+// ("Local volume step"); remote speakers always emit native "up"/"down" (volume_pct = -1)
+// without modifying remote_vol_pct() or arming has_local_vol_tap so HA's reported level
+// stays in sync with the target device's own native step.
 // When step_already_recorded is false, also updates action_feedback via step_music_volume_feedback.
 // Returns new local player volume [0.00..1.00] when local, or -1.0f when remote RPC was emitted.
 float media_step_volume(int dir,

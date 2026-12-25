@@ -554,23 +554,6 @@ float media_step_volume(int dir,
   const std::string_view spk =
       !m.active_speaker_entity.empty() ? std::string_view(m.active_speaker_entity)
                                        : std::string_view(ms.active_speaker);
-  const bool can_remote_set =
-      ((ms.media_caps & kMediaCapVolumeSet) != 0U) && ms.has_volume;
-  if (can_remote_set) {
-    const int v_step = (std::isnan(step_pct) || step_pct <= 0.0f)
-                           ? 5
-                           : std::clamp(static_cast<int>(std::lround(step_pct)), 1, 10);
-    const int next_rem_pct = std::clamp(m.remote_vol_pct + (step_dir * v_step), 0, 100);
-    m.remote_vol_pct = next_rem_pct;
-    last_local_vol_tap_ms() = now_ms;
-    m.has_local_vol_tap = true;
-    m.action_feedback =
-        (next_rem_pct == 0) ? "Volume: Muted" : ("Volume: " + std::to_string(next_rem_pct) + "%");
-    m.feedback_timer = now_ms;
-    latter_core::emit_media_volume(spk, "set", next_rem_pct);
-    return -1.0f;
-  }
-
   m.action_feedback = (step_dir > 0) ? "Volume +" : "Volume -";
   m.feedback_timer = now_ms;
   latter_core::emit_media_volume(spk, (step_dir > 0) ? "up" : "down", -1);
