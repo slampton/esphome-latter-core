@@ -14,7 +14,8 @@ void remote_dpad_feedback_dirty_band(int &out_y0, int &out_y1) noexcept {
   const UiDisplaySpec spec = current_display_spec();
   const RemoteDpadGeom dp = compute_remote_dpad_geom(spec);
   const AutoFontSizes fonts = compute_auto_font_sizes(spec);
-  const int half_h = std::max(dp_px(16), (fonts.small + 1) / 2 + dp_px(6));
+  const int half_h = std::max({dp_px(16), (fonts.small + 1) / 2 + dp_px(6),
+                               (inline_icon_px_for(fonts.small) + 1) / 2 + 2});
   const int lo = std::max(0, std::max(dp.cy + dp.r_out + 1, dp.hdr_y - half_h));
   const int hi = std::min(SCREEN_H - 1, std::min(dp.mode_bar_top - 1, dp.hdr_y + half_h));
   out_y0 = lo;
@@ -351,23 +352,9 @@ LATTER_NOINLINE void render_remote_dpad_subpage(Rgb565Surface &it, const UiFrame
       const std::string fit_fb = fit_text_to_width_font(remote_action_feedback, sw_span, font_small);
       ui::shadow_print(it, cx, sw_y, font_small, col_silver, TextAlign::CENTER, fit_fb.c_str());
     } else {
-      const int ic_sz = std::clamp(dp_px(17), 14, 26);
-      const int ic_gap = dp_px(6);
-      const int cs = std::max(3, dp_px(4));
-      const int caret_gap = dp_px(8);
-      const std::string fit_name = fit_text_to_width_font(
-          rem_name, std::max(48, sw_span - ic_sz - ic_gap - caret_gap - 2 * cs), font_small);
-      int tw = 0, xo = 0, bl = 0, nth = 0;
-      if (font_small != nullptr) font_small->measure(fit_name.c_str(), &tw, &xo, &bl, &nth);
-      sw_vis_w = ic_sz + ic_gap + tw + caret_gap + 2 * cs;
-      const int sx0 = cx - sw_vis_w / 2;
-      render_mdi_icon(it, "mdi:power", sx0 + ic_sz / 2, sw_y, ic_sz, col_silver, true);
-      ui::shadow_print(it, sx0 + ic_sz + ic_gap, sw_y, font_small, col_silver,
-                       TextAlign::CENTER_LEFT, fit_name.c_str());
-      const int caret_x = sx0 + ic_sz + ic_gap + tw + caret_gap + cs;
-      const int caret_y = sw_y + dp_px(1);
-      fast_line(it, caret_x - cs, caret_y - cs / 2, caret_x, caret_y + cs / 2, col_slate);
-      fast_line(it, caret_x, caret_y + cs / 2, caret_x + cs, caret_y - cs / 2, col_slate);
+      sw_vis_w = ui::context_switcher_row(it, cx, sw_y, sw_span, "mdi:power", rem_name,
+                                          font_small, kAutoFonts.small, col_silver, col_slate,
+                                          "mdi:power");
     }
     if (register_hits) {
       const int dpad_outer_bot = dp.cy + dp.r_out + dp.outer_pad;

@@ -805,15 +805,16 @@ void render_music_action_sheet_takeover(Rgb565Surface &it, const UiFrameContext 
     const int row_cx = g.item_x0[i] + g.item_w[i] / 2;
     render_card_box(it, g.item_x0[i], row_cy - eh / 2, g.item_w[i], eh,
                     bg, brd, kRadiusCardPx(), GlassVariant::Clear, ctx.col_white);
-    const int icon_px = std::clamp(dp_px(17), 14, eh - 10);
-    const int max_txt_w = std::max(24, g.item_w[i] - icon_px - 20);
+    const int icon_px = std::min(ui::inline_icon_px(kAutoFonts.small), std::max(14, eh - dp_px(10)));
+    const int icon_gap = dp_px(6);
+    const int max_txt_w = std::max(24, g.item_w[i] - icon_px - dp_px(20));
     const std::string fit_l = fit_text_to_width_font(std::string(labels[i]), max_txt_w, ctx.font_small);
     int tw = 0, xo = 0, b = 0, th = 0;
     if (ctx.font_small != nullptr) ctx.font_small->measure(fit_l.c_str(), &tw, &xo, &b, &th);
-    const int tot_w = icon_px + 6 + tw;
+    const int tot_w = icon_px + icon_gap + tw;
     const int start_x = row_cx - tot_w / 2;
     render_mdi_icon(it, icons[i], start_x + icon_px / 2, row_cy, icon_px, ctx.col_white, true);
-    ui::shadow_print(it, start_x + icon_px + 6, row_cy, ctx.font_small, ctx.col_white,
+    ui::shadow_print(it, start_x + icon_px + icon_gap, row_cy, ctx.font_small, ctx.col_white,
                      TextAlign::CENTER_LEFT, fit_l.c_str());
   }
 
@@ -1353,25 +1354,10 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx,
       ui::shadow_print(it, ctx.cx, g.spk_caption_y, ctx.font_small, ctx.col_gold,
                        TextAlign::CENTER, fit_fb.c_str());
     } else {
-      const UiColor spk_col = ctx.col_silver;
-      const int spk_ic = std::clamp(dp_px(17), 14, 26);
-      const int ic_gap = dp_px(6);
-      const int cs = std::max(3, dp_px(4));
-      const int caret_gap = dp_px(8);
-      const std::string fit_spk = fit_text_to_width_font(
-          trk.speaker_name, std::max(40, cap_span - spk_ic - ic_gap - caret_gap - 2 * cs), ctx.font_small);
-      int tw = 0, xo = 0, b = 0, th = 0;
-      if (ctx.font_small != nullptr) ctx.font_small->measure(fit_spk.c_str(), &tw, &xo, &b, &th);
-      const int tot_w = spk_ic + ic_gap + tw + caret_gap + 2 * cs;
-      const int sx0 = ctx.cx - tot_w / 2;
-      render_mdi_icon(it, ms.is_local ? "mdi:speaker" : "mdi:speaker-wireless",
-                      sx0 + spk_ic / 2, g.spk_caption_y, spk_ic, spk_col, true);
-      ui::shadow_print(it, sx0 + spk_ic + ic_gap, g.spk_caption_y, ctx.font_small, spk_col,
-                       TextAlign::CENTER_LEFT, fit_spk.c_str());
-      const int caret_x = sx0 + spk_ic + ic_gap + tw + caret_gap + cs;
-      const int caret_y = g.spk_caption_y + dp_px(1);
-      fast_line(it, caret_x - cs, caret_y - cs / 2, caret_x, caret_y + cs / 2, ctx.col_slate);
-      fast_line(it, caret_x, caret_y + cs / 2, caret_x + cs, caret_y - cs / 2, ctx.col_slate);
+      ui::context_switcher_row(it, ctx.cx, g.spk_caption_y, cap_span,
+                               ms.is_local ? "mdi:speaker" : "mdi:speaker-wireless",
+                               trk.speaker_name, ctx.font_small, kAutoFonts.small,
+                               ctx.col_silver, ctx.col_slate, "mdi:speaker");
     }
 
     register_music_now_playing_hits(frame_hits(), g, show_metadata, show_controls,

@@ -111,6 +111,29 @@ inline constexpr int hero_icon_r_for(int hero_h, int scale_milli = kUiScaleMilli
   return (raw < lo) ? lo : ((raw > hi) ? hi : raw);
 }
 
+// Canonical inline-with-text MDI icon box size (1.25x paired font em-size, min 16 px, no fixed-px ceiling).
+// Compensates for Material Design 24x24 viewBox padding (~62-83% live vertical fill, e.g. mdi:garage = 15/24)
+// so even compact/wide icons match or slightly exceed Roboto cap height ("G") while tall icons stay cleanly
+// inside the 1.17x em line box across all geometries.
+inline constexpr int inline_icon_px_for(int font_em_px = kAutoFonts.small) noexcept {
+  const int eff = (font_em_px > 12) ? font_em_px : 12;
+  const int px = (eff * 5 + 2) / 4;
+  return (px < 16) ? 16 : px;
+}
+
+// Single-source vertical anchor for inline context switcher rows above an app's bottom mode bar
+// (shared by Area Control, Music Now Playing, and Remote D-Pad).
+inline constexpr int compute_context_switcher_y(
+    int mode_bar_top, int screen_h, bool is_round,
+    int font_small_px, int scale_milli) noexcept {
+  const int sw_bottom_gap = (!is_round && screen_h >= 480)
+                                ? dp_px_for(10, scale_milli)
+                                : dp_px_for(6, scale_milli);
+  const int sw_text_h = std::max(dp_px_for(20, scale_milli), font_small_px + dp_px_for(6, scale_milli));
+  const int sw_vis_h = std::max(sw_text_h, inline_icon_px_for(font_small_px));
+  return mode_bar_top - std::max(dp_px_for(18, scale_milli), (sw_vis_h + 1) / 2 + sw_bottom_gap);
+}
+
 inline constexpr int chord_half_span_constexpr(int r, int dy, bool round_nearest = false) {
   return scale_chord_half_span(r, dy, round_nearest);
 }

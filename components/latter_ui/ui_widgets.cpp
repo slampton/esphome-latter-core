@@ -225,6 +225,30 @@ float color_wheel_scale(const ColorWheelGeom &geom) noexcept {
 // ==============================================================================
 // 1. Functional Action Pills, Toggles, Sliders, Lists, Grids & Keypads (D-070)
 // ==============================================================================
+int context_switcher_row(Rgb565Surface &it, int cx, int cy, int max_span,
+                         std::string_view leading_mdi,
+                         const std::string &label,
+                         UiFontView font, int font_em_px,
+                         UiColor text_col, UiColor caret_col,
+                         std::string_view mdi_fallback) {
+  const int ic_sz = inline_icon_px(font_em_px);
+  const int ic_gap = dp_px(5);
+  const int caret_sz = std::max(14, (ic_sz * 8 + 5) / 10);
+  const int caret_vis_w = std::max(8, (caret_sz + 1) / 2);
+  const int caret_gap = dp_px(5);
+  const int max_lbl_w = std::max(40, max_span - ic_sz - ic_gap - caret_gap - caret_vis_w);
+  const std::string fit_lbl = fit_text_to_width_font(label, max_lbl_w, font);
+  int tw = 0, xo = 0, bl = 0, th = 0;
+  if (font != nullptr) font->measure(fit_lbl.c_str(), &tw, &xo, &bl, &th);
+  const int vis_w = ic_sz + ic_gap + tw + caret_gap + caret_vis_w;
+  const int sx0 = cx - vis_w / 2;
+  render_mdi_icon(it, leading_mdi, sx0 + ic_sz / 2, cy, ic_sz, text_col, true, mdi_fallback);
+  shadow_print(it, sx0 + ic_sz + ic_gap, cy, font, text_col, UiTextAlign::CENTER_LEFT, fit_lbl.c_str());
+  const int caret_cx = sx0 + ic_sz + ic_gap + tw + caret_gap + caret_vis_w / 2;
+  render_mdi_icon(it, "mdi:chevron-down", caret_cx, cy + dp_px(1), caret_sz, caret_col, true);
+  return vis_w;
+}
+
 void toggle_switch(Rgb565Surface &it, int cx_sw, int cy_sw, bool is_on, UiColor active_col) {
   const int sw_h = std::max(18, dp_px(22));
   const int sw_w = (sw_h * 40 + 11) / 22;
@@ -275,8 +299,8 @@ void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
     const bool has_lbl = (label != nullptr && label[0] != '\0' && font != nullptr);
     const bool has_mdi = (leading_mdi != nullptr && leading_mdi[0] != '\0');
     if (has_mdi && has_lbl) {
-      const int icon_px = std::clamp(eff_h - dp_px(14), 14, dp_px(20));
-      const int icon_gap = dp_px(6);
+      const int icon_px = std::min(inline_icon_px(kAutoFonts.small), std::max(14, eff_h - dp_px(10)));
+      const int icon_gap = dp_px(5);
       const int max_txt_w = std::max(24, eff_w - icon_px - icon_gap - dp_px(18));
       const std::string fit = fit_text_to_width_font(std::string(label), max_txt_w, font);
       int tw = 0, x_off = 0, base = 0, th = 0;
@@ -286,7 +310,7 @@ void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
       render_mdi_icon(it, leading_mdi, start_x + icon_px / 2, y_mid, icon_px, text_c, true);
       shadow_print(it, start_x + icon_px + icon_gap, y_mid, font, text_c, UiTextAlign::CENTER_LEFT, fit.c_str());
     } else if (has_mdi) {
-      const int icon_px = std::clamp(eff_h - dp_px(12), 14, dp_px(22));
+      const int icon_px = std::min(inline_icon_px(kAutoFonts.small), std::max(14, eff_h - dp_px(10)));
       render_mdi_icon(it, leading_mdi, cx, y_mid, icon_px, text_c, true);
     } else if (has_lbl) {
       const int max_txt_w = std::max(24, eff_w - dp_px(14));
@@ -319,7 +343,7 @@ int action_pill_fit_w(const char *label, UiFontView font, int max_w, bool has_le
   if (label != nullptr && label[0] != '\0' && font != nullptr) {
     int tw = 0, x_off = 0, base = 0, th = 0;
     font->measure(label, &tw, &x_off, &base, &th);
-    const int need_w = tw + dp_px(has_leading_mdi ? 52 : 28);
+    const int need_w = tw + dp_px(has_leading_mdi ? 58 : 28);
     if (need_w > want_w) want_w = need_w;
   }
   return std::min(eff_max, std::max(std::min(eff_max, 64), want_w));
@@ -523,7 +547,8 @@ void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
   const int eff_w = std::max(120, w);
   const int eff_hit_h = std::max(hit_h, ly.min_hit_px());
   const int x0 = cx - eff_w / 2;
-  const int left_ic_w = (left_mdi != nullptr && left_mdi[0] != '\0') ? dp_px(26) : 0;
+  const int ic_px = inline_icon_px(kAutoFonts.small);
+  const int left_ic_w = (left_mdi != nullptr && left_mdi[0] != '\0') ? (ic_px + dp_px(2)) : 0;
   int right_txt_w = 0;
   if (right_text != nullptr && right_text[0] != '\0' && font != nullptr) {
     right_txt_w = dp_px(is_kelvin ? 54 : 42);
@@ -538,7 +563,6 @@ void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
 
   if ((cy + eff_hit_h / 2) > clip_y0() && (cy - eff_hit_h / 2) <= clip_y1()) {
     if (left_ic_w > 0) {
-      const int ic_px = std::clamp(dp_px(20), 14, 28);
       render_mdi_icon(it, left_mdi, x0 + left_ic_w / 2, cy, ic_px, text_col, true);
     }
 
@@ -675,7 +699,7 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
   int pad_r = dp_px(14);
 
   if (has_mdi) {
-    const int icon_px = std::clamp(eff_h - dp_px(16), 16, dp_px(22));
+    const int icon_px = std::min(inline_icon_px(kAutoFonts.small), std::max(16, eff_h - dp_px(12)));
     render_mdi_icon(it, leading_mdi, x0 + pad_l + icon_px / 2, cy, icon_px, text_c, true);
     pad_l += icon_px + dp_px(10);
   }

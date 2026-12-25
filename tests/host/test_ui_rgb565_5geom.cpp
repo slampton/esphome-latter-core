@@ -6504,6 +6504,88 @@ void test_weather_sky_psram_eviction_uaf_guard_9geom() {
   reset_runtime_state();
 }
 
+void test_inline_icon_standard_and_context_switchers_9geom() {
+  using namespace latter_core;
+  using namespace latter_ui;
+
+  // 1. Canonical inline_icon_px_for() standard: 1.25x paired font em-size, >= 16 px floor,
+  //    zero fixed-pixel ceiling across all 9 geometries.
+  const int small_ic = ui::inline_icon_px(kAutoFonts.small);
+  const int micro_ic = ui::inline_icon_px(kAutoFonts.micro);
+  LATTER_CHECK(small_ic >= 16);
+  LATTER_CHECK(micro_ic >= 16);
+  LATTER_CHECK(small_ic == std::max(16, (kAutoFonts.small * 5 + 2) / 4));
+  LATTER_CHECK(inline_icon_px_for(29) == 36);
+  LATTER_CHECK(inline_icon_px_for(32) == 40);
+
+  // 2. Real MDI raster ink height check: even wide/compact icons like mdi:garage (15/24 viewBox)
+  //    must render at least as tall as Roboto capital "G" (~0.71 * font_em) at inline_icon_px(),
+  //    while mdi:power and mdi:speaker stay cleanly within the switcher band.
+  auto measure_mdi_ink_h = [](std::string_view slug, int sz) -> int {
+    const MdiSpanListView sv = get_mdi_raster_spans(slug, sz);
+    LATTER_CHECK(sv.count > 0U && sv.spans != nullptr);
+    int min_y = 255;
+    int max_y = -1;
+    for (uint16_t i = 0; i < sv.count; ++i) {
+      if (sv.spans[i].alpha >= 64U) {
+        if (static_cast<int>(sv.spans[i].y) < min_y) min_y = static_cast<int>(sv.spans[i].y);
+        if (static_cast<int>(sv.spans[i].y) > max_y) max_y = static_cast<int>(sv.spans[i].y);
+      }
+    }
+    return (max_y >= min_y) ? (max_y - min_y + 1) : 0;
+  };
+
+  const int cap_h_px = (kAutoFonts.small * 71) / 100;
+  const int garage_ink_h = measure_mdi_ink_h("mdi:garage", small_ic);
+  const int power_ink_h = measure_mdi_ink_h("mdi:power", small_ic);
+  const int speaker_ink_h = measure_mdi_ink_h("mdi:speaker", small_ic);
+  const int spk_wl_ink_h = measure_mdi_ink_h("mdi:speaker-wireless", small_ic);
+  LATTER_CHECK(garage_ink_h >= cap_h_px);
+  LATTER_CHECK(power_ink_h >= cap_h_px);
+  LATTER_CHECK(speaker_ink_h >= cap_h_px);
+  LATTER_CHECK(spk_wl_ink_h >= cap_h_px);
+
+  // 3. Canonical ui::context_switcher_row renders non-zero pixels for leading icon, label, and
+  //    AA mdi:chevron-down caret, and Area / Music / Remote share the exact same switcher Y anchor.
+  const auto ly = layout();
+  const int mode_top = std::min(ly.app_dock_y - ly.dock_hit_r(), ly.mode_bar_zone_top());
+  const int sw_y = compute_context_switcher_y(
+      mode_top, SCREEN_H, LATTER_ROUND_DISPLAY != 0, kAutoFonts.small, kUiScaleMilli);
+  const MusicNowPlayingGeom np = compute_music_now_playing_geom(
+      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
+      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const RemoteDpadGeom dp = compute_remote_dpad_geom(current_display_spec());
+  LATTER_CHECK(np.spk_caption_y == sw_y);
+  LATTER_CHECK(dp.hdr_y == sw_y);
+
+  HostSurfaceFixture fix{};
+  fix.fill(0U);
+  frame_base_begin();
+  const int vis_w = ui::context_switcher_row(
+      fix.surf, fix.ctx.cx, sw_y, ly.safe_span(sw_y, dp_px(16)),
+      "mdi:garage", "Garage", fix.ctx.font_small, kAutoFonts.small,
+      fix.ctx.col_silver, fix.ctx.col_slate, "mdi:map-marker");
+  LATTER_CHECK(vis_w > small_ic + dp_px(20));
+
+  const int sx0 = fix.ctx.cx - vis_w / 2;
+  const int sx1 = sx0 + vis_w;
+  const int y0 = std::max(0, sw_y - small_ic / 2 - 2);
+  const int y1 = std::min(SCREEN_H - 1, sw_y + small_ic / 2 + 2);
+  int icon_px = 0;
+  int caret_px = 0;
+  for (int py = y0; py <= y1; ++py) {
+    const size_t row_off = static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
+    for (int px = std::max(0, sx0); px < std::min(SCREEN_W, sx0 + small_ic); ++px) {
+      if (fix.pixels[row_off + static_cast<size_t>(px)] != 0U) ++icon_px;
+    }
+    for (int px = std::max(0, sx1 - small_ic); px < std::min(SCREEN_W, sx1 + 4); ++px) {
+      if (fix.pixels[row_off + static_cast<size_t>(px)] != 0U) ++caret_px;
+    }
+  }
+  LATTER_CHECK(icon_px > 20);
+  LATTER_CHECK(caret_px > 6);
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -6531,6 +6613,7 @@ void run_ui_rgb565_5geom_tests() {
   test_d132_vstack_autofit_and_proportion_9geom();
   test_wave4_ui_regressions_9geom();
   test_weather_sky_psram_eviction_uaf_guard_9geom();
+  test_inline_icon_standard_and_context_switchers_9geom();
   run_lpk2_fuzz_tests();
 }
 

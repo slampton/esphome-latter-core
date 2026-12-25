@@ -118,9 +118,10 @@ inline constexpr MusicNowPlayingGeom compute_music_now_playing_geom(
   g.mode_bar_pad = std::max(dp_px_for(8, s), min_r - g.mode_bar_r);
   const int mode_bar_zone_top = ly.app_dock_y - ly.dock_r - dp_px_for(14, s);
   const int mode_bar_top = std::min(ly.app_dock_y - ly.dock_hit_r, mode_bar_zone_top);
-  const int sw_bottom_gap = (!round && h >= 480) ? dp_px_for(10, s) : dp_px_for(6, s);
-  const int sw_vis_h = std::max(dp_px_for(20, s), fonts.small + dp_px_for(6, s));
-  g.spk_caption_y = mode_bar_top - std::max(dp_px_for(18, s), (sw_vis_h + 1) / 2 + sw_bottom_gap);
+  const int sw_vis_h = std::max(
+      std::max(dp_px_for(20, s), fonts.small + dp_px_for(6, s)),
+      inline_icon_px_for(fonts.small));
+  g.spk_caption_y = compute_context_switcher_y(mode_bar_top, h, round, fonts.small, s);
 
   g.play_r = std::clamp(dp_px_for(38, s), 28, 62);
   g.side_r = std::clamp(dp_px_for(28, s), 22, 46);

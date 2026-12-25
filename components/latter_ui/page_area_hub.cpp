@@ -719,23 +719,26 @@ LATTER_NOINLINE void render_area_overview_subpage(
       it, ctx, area_header_title(area_domain_filter), cur_pg_0, browse_total_pages,
       /*show_pips=*/true);
 
-  const int mode_top = has_mode_bar ? ly.mode_bar_zone_top() : (ly.home_bar_y - dp_px(8));
-  const int sw_bottom_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(10) : dp_px(6);
-  const int area_sw_y = mode_top - std::max(dp_px(18), kAutoFonts.small / 2 + sw_bottom_gap);
+  const int mode_top = has_mode_bar
+                           ? std::min(ly.app_dock_y - ly.dock_hit_r(), ly.mode_bar_zone_top())
+                           : (ly.home_bar_y - dp_px(8));
+  const int area_sw_y = compute_context_switcher_y(
+      mode_top, SCREEN_H, LATTER_ROUND_DISPLAY != 0, kAutoFonts.small, kUiScaleMilli);
   const int grid_bot_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(18) : dp_px(10);
-  const int grid_bot = area_sw_y - std::max(dp_px(18), kAutoFonts.small / 2 + grid_bot_gap);
+  const int sw_half_h = std::max(kAutoFonts.small / 2, (ui::inline_icon_px(kAutoFonts.small) + 1) / 2);
+  const int grid_bot = area_sw_y - std::max(dp_px(18), sw_half_h + grid_bot_gap);
   {
     const int tele_margin = (!LATTER_ROUND_DISPLAY && ly.frame.w_dp >= 420) ? dp_px(24) : dp_px(14);
-    const int band_span = ly.band_safe_span(area_sw_y, std::max(dp_px(20), kAutoFonts.small), tele_margin);
+    const int band_span = ly.band_safe_span(area_sw_y, std::max(dp_px(20), ui::inline_icon_px(kAutoFonts.small)), tele_margin);
     const int edge_left_x = cx - band_span / 2;
     const int edge_right_x = cx + band_span / 2;
     const bool compact_tele = (band_span < dp_px(380));
     const UiFontView tele_font = (compact_tele && font_micro != nullptr) ? font_micro : font_small;
+    const int tele_font_em = (compact_tele && font_micro != nullptr) ? kAutoFonts.micro : kAutoFonts.small;
     const Color tele_icon_c = kChromeTeleIce;
-    const bool tele_sh = backdrop_active();
-    const int tele_r = compact_tele ? std::max(5, dp_px(6)) : std::max(6, dp_px(8));
-    const int tele_icon_slot = 2 * tele_r;
-    const int tele_txt_pad = compact_tele ? dp_px(3) : dp_px(5);
+    const int tele_ic = std::max(16, tele_font_em);
+    const int tele_icon_slot = std::max(12, (tele_ic * 3 + 2) / 4);
+    const int tele_txt_pad = compact_tele ? dp_px(3) : dp_px(4);
     char t_str[16] = "", h_str[16] = "";
     int w_t = 0, w_h = 0, x_off = 0, base = 0, th = 0;
     if (has_t) {
@@ -752,13 +755,15 @@ LATTER_NOINLINE void render_area_overview_subpage(
     int sw_span = band_span;
     if (has_t || has_h) {
       if (has_t) {
-        ui::draw_icon_thermometer(it, edge_left_x + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
+        render_mdi_icon(it, "mdi:thermometer", edge_left_x + tele_icon_slot / 2, area_sw_y,
+                        tele_ic, tele_icon_c, true, "mdi:thermostat");
         ui::chrome_print(it, edge_left_x + tele_icon_slot + tele_txt_pad, area_sw_y, tele_font,
                          col_silver, TextAlign::CENTER_LEFT, t_str);
       }
       if (has_h) {
         const int drop_x = edge_right_x - w_h - tele_txt_pad - tele_icon_slot;
-        ui::draw_icon_droplet(it, drop_x + tele_r, area_sw_y, tele_r, tele_icon_c, tele_sh);
+        render_mdi_icon(it, "mdi:water", drop_x + tele_icon_slot / 2, area_sw_y,
+                        tele_ic, tele_icon_c, true);
         ui::chrome_print(it, drop_x + tele_icon_slot + tele_txt_pad, area_sw_y, tele_font,
                          col_silver, TextAlign::CENTER_LEFT, h_str);
       }
@@ -772,26 +777,12 @@ LATTER_NOINLINE void render_area_overview_subpage(
       ui::shadow_print(it, cx, area_sw_y, font_small, col_gold, TextAlign::CENTER, fit_fb.c_str());
     } else {
       const std::string area_lbl = active_area_name.empty() ? std::string("Select Area") : active_area_name;
-      const int ic_sz = std::clamp(dp_px(17), 14, 26);
-      const int ic_gap = dp_px(6);
-      const int cs = std::max(3, dp_px(4));
-      const int caret_gap = dp_px(8);
-      const std::string fit_area = fit_text_to_width_font(
-          area_lbl, std::max(48, sw_span - ic_sz - ic_gap - caret_gap - 2 * cs), font_small);
-      int tw = 0, xo = 0, bl = 0, ath = 0;
-      if (font_small != nullptr) font_small->measure(fit_area.c_str(), &tw, &xo, &bl, &ath);
-      sw_vis_w = ic_sz + ic_gap + tw + caret_gap + 2 * cs;
-      const int sx0 = cx - sw_vis_w / 2;
       const std::string_view area_ic = ac.area_icon.empty()
                                            ? std::string_view("mdi:map-marker")
                                            : std::string_view(ac.area_icon);
-      render_mdi_icon(it, area_ic, sx0 + ic_sz / 2, area_sw_y, ic_sz, col_silver, true, "mdi:map-marker");
-      ui::shadow_print(it, sx0 + ic_sz + ic_gap, area_sw_y, font_small, col_silver,
-                       TextAlign::CENTER_LEFT, fit_area.c_str());
-      const int caret_x = sx0 + ic_sz + ic_gap + tw + caret_gap + cs;
-      const int caret_y = area_sw_y + dp_px(1);
-      fast_line(it, caret_x - cs, caret_y - cs / 2, caret_x, caret_y + cs / 2, col_slate);
-      fast_line(it, caret_x, caret_y + cs / 2, caret_x + cs, caret_y - cs / 2, col_slate);
+      sw_vis_w = ui::context_switcher_row(it, cx, area_sw_y, sw_span, area_ic, area_lbl,
+                                          font_small, kAutoFonts.small, col_silver, col_slate,
+                                          "mdi:map-marker");
     }
     const int sw_h = std::min(dp_px(32), std::max(24, (mode_top - grid_bot) - 4));
     const int sw_pad = std::max(0, (ly.min_hit_px() - sw_h + 1) / 2);

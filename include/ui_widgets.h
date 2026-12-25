@@ -131,6 +131,9 @@ inline constexpr int card_icon_r(int card_h) {
 inline constexpr int hero_icon_r(int hero_h) {
   return hero_icon_r_for(hero_h, kUiScaleMilli);
 }
+inline constexpr int inline_icon_px(int font_em_px = kAutoFonts.small) noexcept {
+  return inline_icon_px_for(font_em_px);
+}
 
 void draw_icon_power(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_clock_solid(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
@@ -229,6 +232,16 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                      int16_t prev_param = -1, int16_t next_param = 1,
                      bool prev_enabled = true, bool next_enabled = true,
                      const char *page_badge = nullptr);
+
+// Canonical inline context switcher above an app mode bar: [leading_mdi] Label [mdi:chevron-down].
+// Uses ui::inline_icon_px(font_em_px) for the leading icon and an AA shadowed MDI chevron.
+// Returns total optical visual width in pixels for caller hit-region sizing.
+int context_switcher_row(Rgb565Surface &it, int cx, int cy, int max_span,
+                         std::string_view leading_mdi,
+                         const std::string &label,
+                         UiFontView font, int font_em_px,
+                         UiColor text_col, UiColor caret_col,
+                         std::string_view mdi_fallback = "mdi:apps");
 
 void arcade_carousel_stepper(Rgb565Surface &it, int cx, int y_mid,
                              int total_pages, int active_page,

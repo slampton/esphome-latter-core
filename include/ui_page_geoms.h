@@ -876,11 +876,12 @@ inline constexpr RemoteDpadGeom compute_remote_dpad_geom(
   g.mode_bar_top = std::min(ly.app_dock_y - ly.dock_hit_r, mode_bar_zone_top);
 
   const int margin = dp_px_for(10, s);
-  const int sw_bottom_gap = (!round && h >= 480) ? dp_px_for(10, s) : dp_px_for(6, s);
-  const int sw_vis_h = std::max(dp_px_for(20, s), fonts.small + dp_px_for(6, s));
+  const int sw_vis_h = std::max(
+      std::max(dp_px_for(20, s), fonts.small + dp_px_for(6, s)),
+      inline_icon_px_for(fonts.small));
   // Bottom selector pill [mdi:power] Device Name ▾ right above the mode bar (D-115 / D-120; Area/Music parity).
   g.show_header = true;
-  g.hdr_y = g.mode_bar_top - std::max(dp_px_for(18, s), (sw_vis_h + 1) / 2 + sw_bottom_gap);
+  g.hdr_y = compute_context_switcher_y(g.mode_bar_top, h, round, fonts.small, s);
   const int pill_half_span = (sw_vis_h + 1) / 2 + dp_px_for(4, s);
   const int top_bound = dp_px_for(10, s);
   const int bot_bound = std::max(top_bound + 24, g.hdr_y - pill_half_span - 2);

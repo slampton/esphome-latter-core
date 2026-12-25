@@ -431,7 +431,7 @@ inline void draw_complication_strip(Rgb565Surface &it, const UiFrameContext &ctx
                                     UiColor weather_col, UiColor alarm_col,
                                     bool with_shadow = false) {
   if (!comp.has_weather && !comp.has_alarm) return;
-  const int icon_sz = std::max(14, dp_px(18));
+  const int icon_sz = ui::inline_icon_px(kAutoFonts.small);
   auto print_lbl = [&](int x, int y, UiColor c, UiTextAlign align, const char *txt) {
     if (with_shadow) {
       fast_print(it, x + 1, y + 1, ctx.font_small, UiColor(0, 0, 0), align, txt);
@@ -492,7 +492,7 @@ inline void draw_complication_side_stack(Rgb565Surface &it, const UiFrameContext
                UiTextAlign::CENTER, sub_buf);
   }
   int comp_y = base_y + dp_px(26);
-  const int icon_sz = std::max(16, dp_px(20));
+  const int icon_sz = ui::inline_icon_px(kAutoFonts.small);
   const int icon_gap = dp_px(6);
   if (comp.has_weather) {
     const int txt_px = measure_clock_text_w(ctx.font_small, kAutoFonts.small, comp.weather_text);
@@ -571,7 +571,7 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
     // while canonical tokens keep digits, date, and armed-alarm readout crisp down to 1%.
     if (comp.has_alarm) {
       const int alarm_y = time_cy + (time_h / 2) + dp_px(26);
-      const int icon_sz = std::max(12, dp_px(15));
+      const int icon_sz = ui::inline_icon_px(kAutoFonts.micro);
       const int txt_px = measure_clock_text_w(ctx.font_micro, kAutoFonts.micro, comp.alarm_text);
       const int x0 = cx - (txt_px + icon_sz + dp_px(5)) / 2;
       render_mdi_icon(it, "mdi:alarm", x0 + icon_sz / 2, alarm_y, icon_sz, ctx.col_gold, false);
