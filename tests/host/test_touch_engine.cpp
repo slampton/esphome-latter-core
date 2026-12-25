@@ -703,7 +703,6 @@ void test_live_touch_engine_end_to_end_5geom() {
     // D-127: Paused HUD stays up on Lyrics & Now Playing, external pause edge-wakes ambient HUD,
     // and resuming playback while awake inside Music preserves the active view before fading at 6 s.
     {
-      auto &prefs = persisted_prefs();
       const uint8_t saved_auto_open = prefs.music_auto_open;
       const uint8_t saved_ov_style = prefs.music_overlay_style;
       const std::string saved_ms_state = ms.state;
@@ -1238,13 +1237,13 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(rs.music.takeover == MusicTakeover::VOLUME);
       frame_hits().clear();
       render_active_page(fix.surf, fix.ctx);
-      const HitRegion *vol_up = frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP);
-      const HitRegion *vol_dn = frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP);
+      const HitRegion *pop_vol_up = frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP);
+      const HitRegion *pop_vol_dn = frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP);
       const HitRegion *vol_mt = frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN);
-      LATTER_CHECK(vol_up != nullptr && vol_dn != nullptr && vol_mt != nullptr);
+      LATTER_CHECK(pop_vol_up != nullptr && pop_vol_dn != nullptr && vol_mt != nullptr);
 
       const size_t step_before = std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME);
-      eng.on_touch_down(vol_up->cx(), vol_up->cy(), 26200U);
+      eng.on_touch_down(pop_vol_up->cx(), pop_vol_up->cy(), 26200U);
       LATTER_CHECK(std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME) ==
                    static_cast<std::ptrdiff_t>(step_before + 1U));
       LATTER_CHECK(!media_state().muted);
@@ -2538,9 +2537,9 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
     render_remote(enter_t + 6735U);
-    const HitRegion *dev_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
-    LATTER_CHECK(dev_back != nullptr);
-    eng.on_touch_down(dev_back->cx(), dev_back->cy(), enter_t + 6740U);
+    const HitRegion *dev_back_btn = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+    LATTER_CHECK(dev_back_btn != nullptr);
+    eng.on_touch_down(dev_back_btn->cx(), dev_back_btn->cy(), enter_t + 6740U);
     eng.on_touch_up(enter_t + 6760U);
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE && rs.nav.remote_subpage == RemoteSubpage::DPAD);
   }

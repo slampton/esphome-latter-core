@@ -1047,7 +1047,7 @@ void test_full_spectrum_brightness_d065() {
   {
     std::vector<uint16_t> fb(static_cast<size_t>(SCREEN_W) * 8U, 0x0000U);
     for (int mode : {1, 2, 3, 4}) {
-      std::fill(fb.begin(), fb.end(), 0x0000U);
+      std::fill(fb.begin(), fb.end(), uint16_t{0x0000U});
       apply_subfloor_gain_rgb565_band(fb.data(), 0, 7, 42U, mode);
       for (uint16_t px : fb) LATTER_CHECK(px == 0x0000U);
     }
@@ -1067,7 +1067,7 @@ void test_full_spectrum_brightness_d065() {
     }
 
     // 4x4 Bayer spatial mean on white (0xFFFF) at gain_q8 = 42 in native (1) & swapped (2) modes
-    std::fill(fb.begin(), fb.end(), 0xFFFFU);
+    std::fill(fb.begin(), fb.end(), uint16_t{0xFFFFU});
     apply_subfloor_gain_rgb565_band(fb.data(), 0, 3, 42U, 1);
     int sum_r = 0, sum_g = 0, sum_b = 0;
     for (int y = 0; y < 4; ++y) {

@@ -5042,10 +5042,10 @@ void test_nixie_physical_clock_d118_9geom() {
         const int r_top = (tr.w * 44) / 100;
         const int y_sh = tr.y0 + r_top;
         const int y_sb = tr.y0 + tr.h + tr.base_h - 1;
-        LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sh, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
-        LATTER_CHECK(is_inside_bezel_for(tr.x0 + tr.w - 1, y_sh, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
-        LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sb, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
-        LATTER_CHECK(is_inside_bezel_for(tr.x0 + tr.w - 1, y_sb, SCREEN_W, SCREEN_H, true, LATTER_CORNER_R, 2));
+        LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sh, SCREEN_W, SCREEN_H, true, LATTER_IS_WEARABLE != 0, 2, LATTER_CORNER_R));
+        LATTER_CHECK(is_inside_bezel_for(tr.x0 + tr.w - 1, y_sh, SCREEN_W, SCREEN_H, true, LATTER_IS_WEARABLE != 0, 2, LATTER_CORNER_R));
+        LATTER_CHECK(is_inside_bezel_for(tr.x0, y_sb, SCREEN_W, SCREEN_H, true, LATTER_IS_WEARABLE != 0, 2, LATTER_CORNER_R));
+        LATTER_CHECK(is_inside_bezel_for(tr.x0 + tr.w - 1, y_sb, SCREEN_W, SCREEN_H, true, LATTER_IS_WEARABLE != 0, 2, LATTER_CORNER_R));
       }
     }
   };

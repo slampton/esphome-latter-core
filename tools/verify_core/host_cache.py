@@ -19,8 +19,18 @@ def _default_host_cache_dir() -> Path:
     if explicit:
         return Path(explicit)
     if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
-        return Path(base) / "latter_host_test_cache"
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        if local_app:
+            cand = Path(local_app) / "latter_host_test_cache"
+            try:
+                cand.mkdir(parents=True, exist_ok=True)
+                probe = cand / f".probe_{os.getpid()}"
+                probe.write_bytes(b"")
+                probe.unlink(missing_ok=True)
+                return cand
+            except OSError:
+                pass
+        return Path(tempfile.gettempdir()) / "latter_host_test_cache"
     xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
     if xdg_cache:
         return Path(xdg_cache) / "latter_host_test_cache"
@@ -263,9 +273,13 @@ def find_msvc_vcvars() -> Path | None:
 def capture_msvc_env(vcvars: Path) -> tuple[dict[str, str], str]:
     """Invoke `vcvars64.bat` once and return `(msvc_env, cl_compiler_banner)`."""
     marker = "__LATTER_VCVARS_ENV_START__"
-    res = run_trusted_cmd(
-        ["cmd.exe", "/d", "/s", "/c", f'call "{vcvars}" >nul && echo {marker} && set']
-    )
+    with tempfile.TemporaryDirectory(prefix="latter_vcvars_") as td:
+        batch_path = Path(td) / "capture_env.cmd"
+        batch_path.write_text(
+            f'@echo off\r\ncall "{vcvars}" >nul || exit /b 1\r\necho {marker}\r\nset\r\n',
+            encoding="utf-8",
+        )
+        res = run_trusted_cmd(["cmd.exe", "/d", "/c", str(batch_path)])
     if res.returncode != 0:
         detail = (res.stderr or res.stdout).strip()
         raise RuntimeError(f"vcvars64.bat failed ({vcvars}): {detail}")

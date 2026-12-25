@@ -30,10 +30,14 @@
 
 #include "latter_protocol.h"
 
+#ifndef LATTER_NOINLINE
 #if defined(__GNUC__) || defined(__clang__)
 #define LATTER_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LATTER_NOINLINE __declspec(noinline)
 #else
 #define LATTER_NOINLINE
+#endif
 #endif
 
 namespace latter_core {

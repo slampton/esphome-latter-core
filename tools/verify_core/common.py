@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from functools import cache
 from pathlib import Path
@@ -80,9 +81,14 @@ def run_trusted_cmd(
     timeout: float | None = DEFAULT_CMD_TIMEOUT_S,
 ) -> subprocess.CompletedProcess[str]:
     """Execute a trusted verification tool or host compiler command with bounded timeout."""
+    resolved_cmd = cmd
+    if os.name == "nt" and env and cmd and not os.path.isabs(cmd[0]):
+        env_path = next((v for k, v in env.items() if k.lower() == "path"), None)
+        if env_path and (exe := shutil.which(cmd[0], path=env_path)):
+            resolved_cmd = [exe, *cmd[1:]]
     try:
         return subprocess.run(  # noqa: S603, RUF100
-            cmd,
+            resolved_cmd,
             cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,
