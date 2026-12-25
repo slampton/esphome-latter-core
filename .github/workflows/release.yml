@@ -58,6 +58,12 @@ jobs:
       - name: Board facts release gate (no L-confidence facts)
         run: python3 tools/check_boards.py --release --check-docs
 
+      # Compile sounds, models, packages, and external_components from this exact checkout so 6 parallel
+      # runners never hammer raw.githubusercontent.com (avoiding Fastly 503 Backend.max_conn errors),
+      # while preserving dashboard_import.package_import_url for rel_meta pinning below.
+      - name: Point remote references at this checkout
+        run: bash .github/scripts/pin_to_checkout.sh "${GITHUB_SHA}"
+
       - name: Resolve and verify release version & pin @main / ${latter_ref} refs on releases
         id: rel_meta
         shell: bash
