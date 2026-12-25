@@ -1678,7 +1678,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
                                        &area_cat_dock_page(), rt_, commit_swipe)) {
         return true;
       }
-      const int swipe_bot_y = (cat_cnt > 1) ? ly.mode_bar_zone_top() : SCREEN_H;
+      const int swipe_bot_y = ly.mode_bar_zone_top();
       if (gest.start_y < swipe_bot_y) {
         int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
         const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES));

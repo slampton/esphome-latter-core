@@ -719,12 +719,10 @@ LATTER_NOINLINE void render_area_overview_subpage(
       it, ctx, area_header_title(area_domain_filter), cur_pg_0, browse_total_pages,
       /*show_pips=*/true);
 
-  const int mode_top = has_mode_bar
-                           ? std::min(ly.app_dock_y - ly.dock_hit_r(), ly.mode_bar_zone_top())
-                           : (ly.home_bar_y - dp_px(8));
+  const int mode_top = std::min(ly.app_dock_y - ly.dock_hit_r(), ly.mode_bar_zone_top());
   const int area_sw_y = compute_context_switcher_y(
       mode_top, SCREEN_H, LATTER_ROUND_DISPLAY != 0, kAutoFonts.small, kUiScaleMilli);
-  const int grid_bot_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(18) : dp_px(10);
+  const int grid_bot_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480) ? dp_px(18) : dp_px(6);
   const int sw_half_h = std::max(kAutoFonts.small / 2, (ui::inline_icon_px(kAutoFonts.small) + 1) / 2);
   const int grid_bot = area_sw_y - std::max(dp_px(18), sw_half_h + grid_bot_gap);
   {
@@ -990,7 +988,7 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const auto ly = layout();
   std::string cats[8];
   const int cat_count = collect_area_categories(cats);
-  const bool has_mode_bar = (cat_count > 1);
+  const bool has_mode_bar = (cat_count >= 1);
   const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
   const bool use_more_menu =
       (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);

@@ -3095,7 +3095,7 @@ void test_app_architecture_unification_d101() {
   render_active_page(surf, ctx);
   LATTER_CHECK(frame_hits().count >= 4);
 
-  // 6. D-108 Q3 Area Control: <=1 category hides mode bar; >dock_slot_count opens More sheet + < Back
+  // 6. Area Control mode bar: 0 categories hides bar, 1 category renders 1-slot bar; >dock_slot_count opens More sheet + < Back
   {
     rs.nav.gui_page = PageId::AREA;
     rs.nav.area_subpage = AreaSubpage::OVERVIEW;
@@ -3108,7 +3108,17 @@ void test_app_architecture_unification_d101() {
     frame_hits().clear();
     frame_base_begin();
     render_active_page(surf, ctx);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + 1)) == nullptr);
+
+    ac.available_domains.clear();
+    area_available_domains_csv().clear();
+    rs.area.domain_filter.clear();
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) == nullptr);
+    rs.area.domain_filter = "light";
 
     prefs.nav_bar_overflow = static_cast<uint8_t>(NavBarOverflowMode::MoreMenu);
     ac.available_domains = "scene,light,switch,cover,fan,climate,media";
@@ -3177,6 +3187,7 @@ void test_app_architecture_unification_d101() {
     render_active_page(surf, ctx);
     const HitRegion *sw_pill = frame_hits().find_by_id(WidgetId::AREA_PICKER_PILL);
     LATTER_CHECK(sw_pill != nullptr && sw_pill->cy() < layout().mode_bar_zone_top());
+    const int multi_sw_cy = sw_pill->cy();
     eng.on_touch_down(sw_pill->cx(), sw_pill->cy(), 9000U);
     eng.on_touch_up(9030U);
     LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::PICKER);
@@ -3217,6 +3228,35 @@ void test_app_architecture_unification_d101() {
     LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
     LATTER_CHECK(rs.area.active_area_id == "garage");
     LATTER_CHECK(rs.area.active_area_name == "Garage");
+
+    // Single-category Area renders 1-slot mode bar (no-op tap) & enforces mode_bar_zone_top() swipe separation
+    ac.epoch = 1U;
+    ac.available_domains = "switch";
+    area_available_domains_csv() = ac.available_domains;
+    rs.area.domain_filter = "switch";
+    rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(surf, ctx);
+    const HitRegion *single_sw = frame_hits().find_by_id(WidgetId::AREA_PICKER_PILL);
+    const HitRegion *single_mb = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE);
+    LATTER_CHECK(single_sw != nullptr && single_sw->cy() == multi_sw_cy);
+    LATTER_CHECK(single_mb != nullptr);
+    eng.on_touch_down(single_mb->cx(), single_mb->cy(), 10000U);
+    eng.on_touch_up(10030U);
+    LATTER_CHECK(rs.area.domain_filter == "switch");
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::OVERVIEW);
+
+    // Swipe inside bottom mode-bar zone must not page AREA_ENTITIES; canvas swipe above mode_bar_zone_top() does
+    eng.on_touch_down(SCREEN_W * 3 / 4, layout().app_dock_y, 10200U);
+    eng.on_touch_move(SCREEN_W / 4, layout().app_dock_y, 10240U);
+    eng.on_touch_up(10260U);
+    LATTER_CHECK(rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) == 1);
+    eng.on_touch_down(SCREEN_W * 3 / 4, SCREEN_CY, 10500U);
+    eng.on_touch_move(SCREEN_W / 4, SCREEN_CY, 10540U);
+    eng.on_touch_up(10560U);
+    LATTER_CHECK(rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) == 2);
   }
 
   reset_runtime_state();

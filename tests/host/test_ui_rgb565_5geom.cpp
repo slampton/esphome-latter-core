@@ -2923,6 +2923,45 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
                    mid_hit->widget_id == static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + i));
     }
 
+    // Single-category Area keeps a 1-slot centered bottom mode bar and pixel-locked AREA_PICKER_PILL
+    {
+      const uint32_t saved_epoch = ac.epoch;
+      const std::string saved_doms = ac.available_domains;
+      const std::string saved_filter = rs.area.domain_filter;
+      ac.epoch = 1U;
+      ac.available_domains = "switch";
+      area_available_domains_csv() = ac.available_domains;
+      rs.area.domain_filter = "switch";
+      fix.fill(0U);
+      frame_base_begin();
+      frame_hits().clear();
+      render_area_control_page(fix.surf, fix.ctx);
+      const HitRegion *sw1_hit = frame_hits().find_by_id(WidgetId::AREA_PICKER_PILL);
+      const HitRegion *mb0_hit = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE);
+      const HitRegion *mb1_hit = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + 1));
+      LATTER_CHECK(sw1_hit != nullptr && sw1_hit->cy() == sw_cy);
+      LATTER_CHECK(mb0_hit != nullptr && mb0_hit->cx() == fix.ctx.cx && mb0_hit->cy() == layout().app_dock_y);
+      LATTER_CHECK(mb1_hit == nullptr);
+      LATTER_CHECK(!mode_bar_anim().is_animating());
+
+      // Truly empty Area (0 categories) hides the mode bar but preserves the exact same switcher thumb position
+      ac.available_domains.clear();
+      area_available_domains_csv().clear();
+      rs.area.domain_filter.clear();
+      fix.fill(0U);
+      frame_base_begin();
+      frame_hits().clear();
+      render_area_control_page(fix.surf, fix.ctx);
+      const HitRegion *sw0_hit = frame_hits().find_by_id(WidgetId::AREA_PICKER_PILL);
+      LATTER_CHECK(sw0_hit != nullptr && sw0_hit->cy() == sw_cy);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) == nullptr);
+
+      ac.epoch = saved_epoch;
+      ac.available_domains = saved_doms;
+      area_available_domains_csv() = saved_doms;
+      rs.area.domain_filter = saved_filter;
+    }
+
     // Select Area ControlTileGrid renders up to control_tile_grid_per_page() Area tiles cleanly above < Back (D-114)
     rs.nav.area_subpage = AreaSubpage::PICKER;
     const int p_cap = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),

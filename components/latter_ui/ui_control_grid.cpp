@@ -80,7 +80,7 @@ int render_control_grid_header(Rgb565Surface &it, const UiFrameContext &ctx,
       const int font_hh = std::max(10, font_lh / 2);
       const int sub_y = std::max(ly.sub_hdr_y + dp_px(6), ly.hdr_y + font_hh + btn_r + dp_px(6));
       const int pager_vis_bot = sub_y + btn_r;
-      grid_top = std::max(grid_top, std::max(pager_bot + dp_px(4),
+      grid_top = std::max(grid_top, std::max(pager_bot + 1,
                                              std::max(ly.sub_hdr_y + dp_px(16), pager_vis_bot + dp_px(8))));
     } else {
       grid_top = std::max(grid_top, pager_bot + dp_px(6));

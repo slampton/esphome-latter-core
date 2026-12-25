@@ -543,7 +543,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
         if (cats[i] == rs.area.domain_filter) { cur_cat_idx = i; break; }
       }
       const int vis_active = (has_more_overflow && cur_cat_idx >= more_slot) ? more_slot : cur_cat_idx;
-      if (cat_cnt > 1 &&
+      if (cat_cnt >= 1 &&
           handle_mode_bar_tap(wid, hit, now_rel, PageId::AREA, bar_slots, vis_active,
                               has_more_overflow ? nullptr : &area_cat_dock_page(), rt_,
                               [&](int bar_idx) {

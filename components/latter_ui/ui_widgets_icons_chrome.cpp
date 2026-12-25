@@ -433,6 +433,9 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
                                 ? explicit_win_start
                                 : ((active_vis_idx >= 0) ? (active_global_idx - active_vis_idx) : 0);
   mode_bar_anim().sync_page(latter_core::runtime_state().nav.gui_page, win_start_idx, active_global_idx);
+  if (total_count <= 1) {
+    mode_bar_anim().snap(win_start_idx, active_global_idx);
+  }
   const float anim_start = mode_bar_anim().step_window(win_start_idx, eff_now);
   const float anim_active = mode_bar_anim().step_active(active_global_idx, eff_now);
 
