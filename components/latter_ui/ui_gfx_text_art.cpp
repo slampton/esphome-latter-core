@@ -1583,7 +1583,7 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
       const size_t frame_bytes = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) * sizeof(uint16_t);
       const bool fb_aligned64 =
           ((reinterpret_cast<uintptr_t>(fb_tgt) & static_cast<uintptr_t>(kPsramCacheLineAlign - 1U)) == 0U) &&
-          ((frame_bytes & static_cast<size_t>(kPsramCacheLineAlign - 1U)) == 0U);
+          ((frame_bytes & 511U) == 0U);
       const bool scale_sync_m2c = (uni_mul == 256) || !fb_aligned64;
       if (ppa_srm_scale_rgb565(fb_tgt, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
                                src_data, src_w, src_h, crop_x0, crop_y0, crop_w, crop_h,
@@ -2021,13 +2021,43 @@ void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint16_t *lut,
     uint16_t *const mrow =
         (mirror_fb != nullptr && y >= mirror_lo && y <= mirror_hi) ? (mirror_fb + row_off) : nullptr;
     if (mrow != nullptr) {
-      for (int x = x0; x <= x1; ++x) {
+      int x = x0;
+      if (x <= x1 && (reinterpret_cast<uintptr_t>(row + x) & 2U) != 0U) {
+        const uint16_t px = lut[row[x]];
+        row[x] = px;
+        mrow[x] = px;
+        ++x;
+      }
+      if ((reinterpret_cast<uintptr_t>(mrow + x) & 2U) == 0U) {
+        while (x + 1 <= x1) {
+          const uint32_t in2 = *reinterpret_cast<const uint32_t *>(row + x);
+          const uint32_t out2 =
+              static_cast<uint32_t>(lut[in2 & 0xFFFFU]) |
+              (static_cast<uint32_t>(lut[in2 >> 16]) << 16);
+          *reinterpret_cast<uint32_t *>(row + x) = out2;
+          *reinterpret_cast<uint32_t *>(mrow + x) = out2;
+          x += 2;
+        }
+      }
+      for (; x <= x1; ++x) {
         const uint16_t px = lut[row[x]];
         row[x] = px;
         mrow[x] = px;
       }
     } else {
-      for (int x = x0; x <= x1; ++x) {
+      int x = x0;
+      if (x <= x1 && (reinterpret_cast<uintptr_t>(row + x) & 2U) != 0U) {
+        row[x] = lut[row[x]];
+        ++x;
+      }
+      while (x + 1 <= x1) {
+        const uint32_t in2 = *reinterpret_cast<const uint32_t *>(row + x);
+        *reinterpret_cast<uint32_t *>(row + x) =
+            static_cast<uint32_t>(lut[in2 & 0xFFFFU]) |
+            (static_cast<uint32_t>(lut[in2 >> 16]) << 16);
+        x += 2;
+      }
+      for (; x <= x1; ++x) {
         row[x] = lut[row[x]];
       }
     }

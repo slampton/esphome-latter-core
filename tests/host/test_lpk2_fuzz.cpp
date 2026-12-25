@@ -447,9 +447,81 @@ int main() {
     ppa_host_mock_reset();
     LATTER_CHECK(ppa_blend_row_dim_rgb565(fb, fb, SCREEN_W, SCREEN_H, row_alpha.data(), 0x1234U));
     const PpaHostMockStats sr = ppa_host_mock_stats();
-    LATTER_CHECK(sr.blend_calls == 1U && sr.writeback_calls >= 2U && sr.invalidate_calls >= 1U);
+    LATTER_CHECK(sr.blend_calls == 1U && sr.writeback_calls >= 2U && sr.invalidate_calls >= 1U &&
+                 sr.m2c_unaligned_calls == 0U);
     LATTER_CHECK(fb[10U] == bright);
     LATTER_CHECK(fb[static_cast<size_t>(SCREEN_H - 10) * SCREEN_W + 10U] < bright);
+
+    // 2b. Unaligned phase-matched buffers (rem=28 mod 64, matching MIPI-DSI phase-allocated ArtCanvasCache):
+    // must accelerate the aligned interior via PPA Blend with zero unaligned M2C calls and dim head/tail on CPU.
+    auto *raw_unaligned = static_cast<uint16_t *>(ui_psram_aligned_calloc(fb_px + 32U, sizeof(uint16_t)));
+    auto *raw_phase_src = static_cast<uint16_t *>(ui_psram_aligned_calloc(fb_px + 32U, sizeof(uint16_t)));
+    LATTER_CHECK(raw_unaligned != nullptr && raw_phase_src != nullptr);
+    uint16_t *const unaligned_dst = raw_unaligned + 14U;  // +28 bytes (rem=28 mod 64, head_px=18)
+    uint16_t *const phased_src = raw_phase_src + 14U;     // matching rem=28 phase
+    std::fill_n(unaligned_dst, fb_px, bright);
+    std::fill_n(phased_src, fb_px, bright);
+
+    // In-place uniform dim on rem=28 buffer
+    ppa_host_mock_reset();
+    LATTER_CHECK(ppa_blend_uniform_dim_rgb565(unaligned_dst, unaligned_dst, SCREEN_W, SCREEN_H, 128));
+    const PpaHostMockStats su_un = ppa_host_mock_stats();
+    LATTER_CHECK(su_un.blend_calls == 1U && su_un.m2c_unaligned_calls == 0U && su_un.writeback_calls >= 3U);
+    LATTER_CHECK(unaligned_dst[0U] != bright && unaligned_dst[0U] != 0U);           // head
+    LATTER_CHECK(unaligned_dst[17U] != bright && unaligned_dst[17U] != 0U);         // last head px
+    LATTER_CHECK(unaligned_dst[18U] != bright && unaligned_dst[18U] != 0U);         // first interior px
+    LATTER_CHECK(unaligned_dst[fb_px / 2U] != bright && unaligned_dst[fb_px / 2U] != 0U);
+    LATTER_CHECK(unaligned_dst[fb_px - 1U] != bright && unaligned_dst[fb_px - 1U] != 0U);  // tail
+
+    // Out-of-place phase-matched uniform dim & phase-mismatch rejection
+    std::fill_n(unaligned_dst, fb_px, uint16_t{0U});
+    ppa_host_mock_reset();
+    LATTER_CHECK(ppa_blend_uniform_dim_rgb565(unaligned_dst, phased_src, SCREEN_W, SCREEN_H, 128));
+    LATTER_CHECK(ppa_host_mock_stats().blend_calls == 1U && ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+    LATTER_CHECK(unaligned_dst[0U] != 0U && unaligned_dst[fb_px - 1U] != 0U);
+    LATTER_CHECK(!ppa_blend_uniform_dim_rgb565(unaligned_dst, raw_phase_src, SCREEN_W, SCREEN_H, 128));
+
+    // In-place row dim on rem=28 buffer (row 0 alpha=0 stays bright across head + interior, tail row dimmed)
+    std::fill_n(unaligned_dst, fb_px, bright);
+    ppa_host_mock_reset();
+    LATTER_CHECK(ppa_blend_row_dim_rgb565(unaligned_dst, unaligned_dst, SCREEN_W, SCREEN_H, row_alpha.data(), 0x1234U));
+    const PpaHostMockStats sr_un = ppa_host_mock_stats();
+    LATTER_CHECK(sr_un.blend_calls == 1U && sr_un.m2c_unaligned_calls == 0U && sr_un.writeback_calls >= 3U);
+    LATTER_CHECK(unaligned_dst[0U] == bright && unaligned_dst[17U] == bright && unaligned_dst[18U] == bright);
+    LATTER_CHECK(unaligned_dst[fb_px - 1U] < bright && unaligned_dst[fb_px - 1U] != 0U);
+
+    // End-to-end phase-aligned ArtCanvasCache misses on unaligned rem=28 fb (2x PPA scale + uniform & row dim)
+    const int half_w = SCREEN_W / 2;
+    const int half_h = SCREEN_H / 2;
+    auto *art_src = static_cast<uint16_t *>(ui_psram_aligned_calloc(
+        static_cast<size_t>(half_w) * static_cast<size_t>(half_h), sizeof(uint16_t)));
+    LATTER_CHECK(art_src != nullptr);
+    std::fill_n(art_src, static_cast<size_t>(half_w) * static_cast<size_t>(half_h), bright);
+    art_canvas_drop_all();
+    Rgb565Surface unaligned_surf = bind_host_surface(unaligned_dst, SCREEN_W, SCREEN_H, 1);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::MUSIC, 0, 0U, true);
+    frame_base_begin();
+    ppa_host_mock_reset();
+    LATTER_CHECK(render_album_art_canvas_view(
+        unaligned_surf, ArtImageView{art_src, half_w, half_h}, SCREEN_CX,
+        false, false, true, false, kArtDimMusicHud));
+    const PpaHostMockStats sa_un = ppa_host_mock_stats();
+    LATTER_CHECK(sa_un.srm_calls >= 1U && sa_un.blend_calls >= 1U && sa_un.m2c_unaligned_calls == 0U);
+    ppa_host_mock_reset();
+    LATTER_CHECK(render_album_art_canvas_view(
+        unaligned_surf, ArtImageView{art_src, half_w, half_h}, SCREEN_CX,
+        false, false, false, true, kArtDimMusicHud));
+    const PpaHostMockStats sa_scrim = ppa_host_mock_stats();
+    LATTER_CHECK(sa_scrim.srm_calls >= 1U && sa_scrim.blend_calls >= 1U && sa_scrim.m2c_unaligned_calls == 0U);
+    art_canvas_drop_all();
+    surf = bind_host_surface(fb, SCREEN_W, SCREEN_H, 1);
+    dirty_band() = DirtyBandTracker{};
+    frame_base_begin();
+
+    ui_psram_free(art_src);
+    ui_psram_free(raw_phase_src);
+    ui_psram_free(raw_unaligned);
   }
 
   // 3. Test async PPA fb_clear lifecycle + adaptive glass blend rect + VA Rim Aura / Jazzy PPA paths.

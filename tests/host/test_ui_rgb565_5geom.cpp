@@ -4847,6 +4847,38 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
       verify_night_moon_occlusion("partlycloudy", 310, 2, 85);
       verify_night_moon_occlusion("windy", 68, 1, 45);
     }
+
+    // 10. Multi-endian SWAR parity (modes 1..4) across band-tiled clouds, rain streaks, and horizon mist.
+    {
+      const int saved_mode = active_frame_endian_mode();
+      std::vector<uint16_t> ref_rgb565(static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H), 0U);
+      auto render_rain_decoded = [&](int mode, std::vector<uint16_t> &out_raw) {
+        evict_registered_psram_caches();
+        fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
+        fix.fill(0U);
+        reset_clip_y_band();
+        dirty_band().mark_full();
+        (void)dirty_band().begin_frame(PageId::HOME, 0, 0xFFFFU, true);
+        frame_base_begin();
+        render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, 72000U, "pouring", false,
+                                        0.5, 0, 0, 0.0f, 0.0f, false);
+        for (size_t i = 0U; i < fix.pixels.size(); ++i) {
+          out_raw[i] = decode_hw_rgb565_raw(fix.pixels[i]);
+        }
+      };
+      render_rain_decoded(1, ref_rgb565);
+      std::vector<uint16_t> cmp_rgb565(ref_rgb565.size(), 0U);
+      for (int mode : {2, 3, 4}) {
+        render_rain_decoded(mode, cmp_rgb565);
+        int mismatches = 0;
+        for (size_t i = 0U; i < ref_rgb565.size(); ++i) {
+          if (ref_rgb565[i] != cmp_rgb565[i]) ++mismatches;
+        }
+        LATTER_CHECK(mismatches == 0);
+      }
+      fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, saved_mode > 0 ? saved_mode : 1);
+      sky_base_cache_drop();
+    }
   }
 
   rs.hw_usb_connected = prev_usb;

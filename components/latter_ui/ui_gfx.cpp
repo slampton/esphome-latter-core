@@ -1067,18 +1067,28 @@ uint8_t *ppa_blend_wash_ensure_mask(int falloff_drop) noexcept {
 }
 
 uint8_t *ppa_blend_row_dim_ensure_mask(int w, int h, const uint8_t *row_alpha_u8,
+                                       size_t head_px, size_t interior_px,
                                        uint32_t profile_key) noexcept {
   auto &st = ppa_blend_wash_state();
   uint8_t *const mask = ppa_blend_ensure_raw_mask();
-  if (mask == nullptr) return nullptr;
-  const size_t mask_bytes = static_cast<size_t>(w) * static_cast<size_t>(h);
-  const uint32_t key = 0x20000000U | (profile_key & 0x0FFFFFFFU);
+  if (mask == nullptr || w <= 0 || h <= 0 || interior_px == 0U) return nullptr;
+  const uint32_t key =
+      0x20000000U | ((static_cast<uint32_t>(head_px) & 0x3FU) << 20) | (profile_key & 0x000FFFFFU);
   if (st.alpha_mask_key != key) {
-    for (int py = 0; py < h; ++py) {
-      std::memset(mask + static_cast<size_t>(py) * static_cast<size_t>(w), row_alpha_u8[py],
-                  static_cast<size_t>(w));
+    const size_t row_w = static_cast<size_t>(w);
+    const size_t total_px = row_w * static_cast<size_t>(h);
+    const size_t end_px = std::min(total_px, head_px + interior_px);
+    size_t dst_off = 0U;
+    size_t px_idx = head_px;
+    while (px_idx < end_px) {
+      const size_t py = px_idx / row_w;
+      const size_t col = px_idx - py * row_w;
+      const size_t chunk = std::min(row_w - col, end_px - px_idx);
+      std::memset(mask + dst_off, row_alpha_u8[py], chunk);
+      dst_off += chunk;
+      px_idx += chunk;
     }
-    ui_psram_cache_writeback(mask, mask_bytes);
+    ui_psram_cache_writeback(mask, dst_off);
     st.alpha_mask_key = key;
   }
   return mask;
@@ -2069,21 +2079,11 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
 
   auto &st = ppa_blend_wash_state();
   if (!st.uniform_ok) return false;
-  constexpr uintptr_t kMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
-  if ((reinterpret_cast<uintptr_t>(dst_buf) & kMask) != 0U) {
-    if (!st.uniform_warned) {
-      st.uniform_warned = true;
-      ESP_LOGW("disp_fb", "PSRAM PPA Blend uniform dim skipped: dst=%p unaligned (rem=%u)",
-               static_cast<const void *>(dst_buf),
-               static_cast<unsigned>(reinterpret_cast<uintptr_t>(dst_buf) & kMask));
-    }
-    return false;
-  }
 
   const size_t px_count = static_cast<size_t>(w) * static_cast<size_t>(h);
   const size_t max_mask_px = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
   const size_t total_bytes = px_count * sizeof(uint16_t);
-  if (px_count > max_mask_px || total_bytes < 32768U || (total_bytes % kPpaCopyRowBytes) != 0U) {
+  if (px_count > max_mask_px || total_bytes < 32768U) {
     if (!st.uniform_warned) {
       st.uniform_warned = true;
       ESP_LOGW("disp_fb", "PSRAM PPA Blend uniform dim skipped: %dx%d (%u bytes) unsupported",
@@ -2091,19 +2091,41 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
     }
     return false;
   }
-  const size_t rows = total_bytes / kPpaCopyRowBytes;
+
+  constexpr uintptr_t kMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
+  const uintptr_t dst_addr = reinterpret_cast<uintptr_t>(dst_buf);
+  if ((dst_addr & 1U) != 0U) return false;
+  const uintptr_t lo = (dst_addr + kMask) & ~kMask;
+  const size_t head_bytes = static_cast<size_t>(lo - dst_addr);
+  if (head_bytes >= total_bytes) return false;
+  const size_t rows = (total_bytes - head_bytes) / kPpaCopyRowBytes;
   if (rows == 0U || rows > kFbPpaMaxRows) return false;
+
+  const size_t interior_len = rows * kPpaCopyRowBytes;
+  const size_t head_px = head_bytes >> 1;
+  const size_t interior_px = rows * kPpaCopyRowPx;
+  const size_t tail_px = px_count - head_px - interior_px;
+  uint8_t *const dst_lo = reinterpret_cast<uint8_t *>(dst_buf) + head_bytes;
+  const uint8_t *const src_lo = reinterpret_cast<const uint8_t *>(in_bg) + head_bytes;
+  if ((reinterpret_cast<uintptr_t>(src_lo) & kMask) != 0U) {
+    if (!st.uniform_warned) {
+      st.uniform_warned = true;
+      ESP_LOGW("disp_fb", "PSRAM PPA Blend uniform dim skipped: src=%p dst=%p phase mismatch",
+               static_cast<const void *>(in_bg), static_cast<const void *>(dst_buf));
+    }
+    return false;
+  }
 
   uint8_t *const alpha_mask = ppa_blend_ensure_raw_mask();
   if (alpha_mask == nullptr) return false;
 
-  ui_psram_cache_writeback(in_bg, total_bytes);
+  ui_psram_cache_writeback(src_lo, interior_len);
   if (dst_buf != in_bg) {
-    (void)esp_cache_msync(dst_buf, total_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    (void)esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
   }
 
   ppa_blend_oper_config_t bcfg = {};
-  bcfg.in_bg.buffer = in_bg;
+  bcfg.in_bg.buffer = src_lo;
   bcfg.in_bg.pic_w = kPpaCopyRowPx;
   bcfg.in_bg.pic_h = static_cast<uint32_t>(rows);
   bcfg.in_bg.block_w = kPpaCopyRowPx;
@@ -2117,8 +2139,8 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   bcfg.in_fg.block_h = static_cast<uint32_t>(rows);
   bcfg.in_fg.blend_cm = PPA_BLEND_COLOR_MODE_A4;
 
-  bcfg.out.buffer = dst_buf;
-  bcfg.out.buffer_size = static_cast<uint32_t>(total_bytes);
+  bcfg.out.buffer = dst_lo;
+  bcfg.out.buffer_size = static_cast<uint32_t>(interior_len);
   bcfg.out.pic_w = kPpaCopyRowPx;
   bcfg.out.pic_h = static_cast<uint32_t>(rows);
   bcfg.out.blend_cm = PPA_BLEND_COLOR_MODE_RGB565;
@@ -2140,20 +2162,42 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
     ESP_LOGW("disp_fb", "PSRAM PPA Blend uniform dim failed (err=%d); disabling", static_cast<int>(blend_err));
     return false;
   }
-  const esp_err_t post_err = esp_cache_msync(dst_buf, total_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  const esp_err_t post_err = esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
   const int64_t t_post_us = esp_timer_get_time();
   if (post_err != ESP_OK) {
     st.uniform_ok = false;
     ESP_LOGW("disp_fb", "PSRAM PPA Blend uniform dim post-msync failed (err=%d); disabling", static_cast<int>(post_err));
     return false;
   }
+  auto dim_edge_cpu = [&](size_t start_px, size_t count_px) noexcept {
+    const uint32_t inv = static_cast<uint32_t>(mul_q8);
+    if (endian == 3) {
+      for (size_t i = 0U; i < count_px; ++i) {
+        dst_buf[start_px + i] = blend_black_q8_px<3>(in_bg[start_px + i], inv);
+      }
+    } else {
+      for (size_t i = 0U; i < count_px; ++i) {
+        dst_buf[start_px + i] = blend_black_q8_px<1>(in_bg[start_px + i], inv);
+      }
+    }
+  };
+  if (head_px > 0U) {
+    dim_edge_cpu(0U, head_px);
+    ui_psram_cache_writeback(dst_buf, head_bytes);
+  }
+  if (tail_px > 0U) {
+    const size_t tail_start = head_px + interior_px;
+    dim_edge_cpu(tail_start, tail_px);
+    ui_psram_cache_writeback(dst_buf + tail_start, tail_px * sizeof(uint16_t));
+  }
   st.washes++;
   if (!st.uniform_verified) {
     st.uniform_verified = true;
     ESP_LOGI("disp_fb",
-             "PSRAM PPA Blend uniform dim verified: %u KB (%dx%d q8=%d, %s) in %ld us (blend=%ldus post=%ldus)",
-             static_cast<unsigned>(total_bytes / 1024U), w, h, mul_q8,
+             "PSRAM PPA Blend uniform dim verified: %u KB (%dx%d q8=%d, %s, head=%u tail=%u) in %ld us (blend=%ldus post=%ldus)",
+             static_cast<unsigned>(interior_len / 1024U), w, h, mul_q8,
              (in_bg == dst_buf) ? "in-place" : "direct",
+             static_cast<unsigned>(head_px), static_cast<unsigned>(tail_px),
              static_cast<long>(t_post_us - t0_us),
              static_cast<long>(t_blend_us - t0_us),
              static_cast<long>(t_post_us - t_blend_us));
@@ -2181,28 +2225,40 @@ bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
 
   auto &st = ppa_blend_wash_state();
   if (!st.row_dim_ok) return false;
-  constexpr uintptr_t kMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
-  if ((reinterpret_cast<uintptr_t>(dst_buf) & kMask) != 0U) return false;
 
   const size_t px_count = static_cast<size_t>(w) * static_cast<size_t>(h);
   const size_t max_mask_px = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
   const size_t total_bytes = px_count * sizeof(uint16_t);
-  if (px_count > max_mask_px || total_bytes < 32768U || (total_bytes % kPpaCopyRowBytes) != 0U) {
-    return false;
-  }
-  const size_t rows = total_bytes / kPpaCopyRowBytes;
+  if (px_count > max_mask_px || total_bytes < 32768U) return false;
+
+  constexpr uintptr_t kMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
+  const uintptr_t dst_addr = reinterpret_cast<uintptr_t>(dst_buf);
+  if ((dst_addr & 1U) != 0U) return false;
+  const uintptr_t lo = (dst_addr + kMask) & ~kMask;
+  const size_t head_bytes = static_cast<size_t>(lo - dst_addr);
+  if (head_bytes >= total_bytes) return false;
+  const size_t rows = (total_bytes - head_bytes) / kPpaCopyRowBytes;
   if (rows == 0U || rows > kFbPpaMaxRows) return false;
 
-  uint8_t *const alpha_mask = ppa_blend_row_dim_ensure_mask(w, h, row_alpha_u8, profile_key);
+  const size_t interior_len = rows * kPpaCopyRowBytes;
+  const size_t head_px = head_bytes >> 1;
+  const size_t interior_px = rows * kPpaCopyRowPx;
+  const size_t tail_px = px_count - head_px - interior_px;
+  uint8_t *const dst_lo = reinterpret_cast<uint8_t *>(dst_buf) + head_bytes;
+  const uint8_t *const src_lo = reinterpret_cast<const uint8_t *>(in_bg) + head_bytes;
+  if ((reinterpret_cast<uintptr_t>(src_lo) & kMask) != 0U) return false;
+
+  uint8_t *const alpha_mask =
+      ppa_blend_row_dim_ensure_mask(w, h, row_alpha_u8, head_px, interior_px, profile_key);
   if (alpha_mask == nullptr) return false;
 
-  ui_psram_cache_writeback(in_bg, total_bytes);
+  ui_psram_cache_writeback(src_lo, interior_len);
   if (dst_buf != in_bg) {
-    (void)esp_cache_msync(dst_buf, total_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    (void)esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
   }
 
   ppa_blend_oper_config_t bcfg = {};
-  bcfg.in_bg.buffer = in_bg;
+  bcfg.in_bg.buffer = src_lo;
   bcfg.in_bg.pic_w = kPpaCopyRowPx;
   bcfg.in_bg.pic_h = static_cast<uint32_t>(rows);
   bcfg.in_bg.block_w = kPpaCopyRowPx;
@@ -2216,8 +2272,8 @@ bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   bcfg.in_fg.block_h = static_cast<uint32_t>(rows);
   bcfg.in_fg.blend_cm = PPA_BLEND_COLOR_MODE_A8;
 
-  bcfg.out.buffer = dst_buf;
-  bcfg.out.buffer_size = static_cast<uint32_t>(total_bytes);
+  bcfg.out.buffer = dst_lo;
+  bcfg.out.buffer_size = static_cast<uint32_t>(interior_len);
   bcfg.out.pic_w = kPpaCopyRowPx;
   bcfg.out.pic_h = static_cast<uint32_t>(rows);
   bcfg.out.blend_cm = PPA_BLEND_COLOR_MODE_RGB565;
@@ -2238,7 +2294,7 @@ bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
     ESP_LOGW("disp_fb", "PSRAM PPA Blend vertical dim failed (err=%d); disabling", static_cast<int>(blend_err));
     return false;
   }
-  const esp_err_t post_err = esp_cache_msync(dst_buf, total_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  const esp_err_t post_err = esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
   const int64_t t_post_us = esp_timer_get_time();
   if (post_err != ESP_OK) {
     st.row_dim_ok = false;
@@ -2246,13 +2302,37 @@ bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
              static_cast<int>(post_err));
     return false;
   }
+  const size_t row_w = static_cast<size_t>(w);
+  auto dim_row_edge_cpu = [&](size_t start_px, size_t count_px) noexcept {
+    for (size_t i = 0U; i < count_px; ++i) {
+      const size_t idx = start_px + i;
+      const uint8_t a8 = row_alpha_u8[idx / row_w];
+      if (a8 == 0U) {
+        dst_buf[idx] = in_bg[idx];
+      } else {
+        const uint32_t inv = 256U - static_cast<uint32_t>(a8);
+        dst_buf[idx] = (endian == 3) ? blend_black_q8_px<3>(in_bg[idx], inv)
+                                     : blend_black_q8_px<1>(in_bg[idx], inv);
+      }
+    }
+  };
+  if (head_px > 0U) {
+    dim_row_edge_cpu(0U, head_px);
+    ui_psram_cache_writeback(dst_buf, head_bytes);
+  }
+  if (tail_px > 0U) {
+    const size_t tail_start = head_px + interior_px;
+    dim_row_edge_cpu(tail_start, tail_px);
+    ui_psram_cache_writeback(dst_buf + tail_start, tail_px * sizeof(uint16_t));
+  }
   st.washes++;
   if (!st.row_dim_verified) {
     st.row_dim_verified = true;
     ESP_LOGI("disp_fb",
-             "PSRAM PPA Blend vertical dim verified: %u KB (%dx%d, %s) in %ld us (blend=%ldus post=%ldus)",
-             static_cast<unsigned>(total_bytes / 1024U), w, h,
+             "PSRAM PPA Blend vertical dim verified: %u KB (%dx%d, %s, head=%u tail=%u) in %ld us (blend=%ldus post=%ldus)",
+             static_cast<unsigned>(interior_len / 1024U), w, h,
              (in_bg == dst_buf) ? "in-place" : "direct",
+             static_cast<unsigned>(head_px), static_cast<unsigned>(tail_px),
              static_cast<long>(t_post_us - t0_us),
              static_cast<long>(t_blend_us - t0_us),
              static_cast<long>(t_post_us - t_blend_us));
