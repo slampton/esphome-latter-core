@@ -1740,7 +1740,9 @@ void test_protocol_and_optimistic_sync() {
     LATTER_CHECK(rs.music.expire_optimistic_holdoffs(ms, 3800U));
     LATTER_CHECK(!ms.shuffle);
 
-    // Remote volume step updates remote_vol_pct optimistically & sets has_local_vol_tap
+    // Remote volume step with VOLUME_SET + known volume updates remote_vol_pct optimistically,
+    // emits action="set" with target volume_level, confirms early on matching HA push, and
+    // reconciles back to canonical HA volume when holdoff expires on clamped/divergent targets.
     rs.music.active_speaker_entity = "media_player.office";
     rs.music.remote_vol_pct = 50;
     persisted_prefs().volume_step_size = 5U;
@@ -1749,6 +1751,63 @@ void test_protocol_and_optimistic_sync() {
     latter_rpc::bind_sensor_sink(&vbox);
     LATTER_CHECK(media_step_volume(+1, 0.5f, 4000U, false) < 0.0f);
     LATTER_CHECK(rs.music.remote_vol_pct == 55 && rs.music.has_local_vol_tap);
+    LATTER_CHECK(!vbox.published.empty());
+    LATTER_CHECK(vbox.published.back().find("\"s\":\"media_volume\"") != std::string::npos);
+    LATTER_CHECK(vbox.published.back().find("\"action\":\"set\"") != std::string::npos);
+    LATTER_CHECK(vbox.published.back().find("\"volume_level\":\"55\"") != std::string::npos);
+
+    // Matching HA echo within 3000ms clears holdoff early
+    proto_domain_reducer().reset();
+    ProtoReduceContext vctx{};
+    vctx.now_ms = 3900U;
+    ms.volume = 0.50f;
+    ms.has_volume = true;
+    (void)proto_domain_reducer().reduce("active_media", vctx);
+    rs.music.remote_vol_pct = 55;
+    rs.music.has_local_vol_tap = true;
+    last_local_vol_tap_ms() = 4000U;
+    ms.volume = 0.55f;
+    vctx.now_ms = 4300U;
+    (void)proto_domain_reducer().reduce("active_media", vctx);
+    LATTER_CHECK(!rs.music.has_local_vol_tap && rs.music.remote_vol_pct == 55);
+
+    // Clamped/divergent HA echo held during <= 3000ms, then reconciled on holdoff expiry
+    vbox.published.clear();
+    LATTER_CHECK(media_step_volume(-1, 0.5f, 5000U, false) < 0.0f);
+    LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
+    LATTER_CHECK(vbox.published.back().find("\"action\":\"set\"") != std::string::npos);
+    LATTER_CHECK(vbox.published.back().find("\"volume_level\":\"50\"") != std::string::npos);
+    mt[static_cast<size_t>(MediaField::VOLUME)] = "54";
+    LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 3U, mt), ms, 5300U));
+    vctx.now_ms = 5300U;
+    (void)proto_domain_reducer().reduce("active_media", vctx);
+    LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
+    LATTER_CHECK(!rs.music.expire_optimistic_holdoffs(ms, 8000U));
+    LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
+    LATTER_CHECK(rs.music.expire_optimistic_holdoffs(ms, 8001U));
+    LATTER_CHECK(rs.music.remote_vol_pct == 54 && !rs.music.has_local_vol_tap);
+
+    // Step-only remote speaker (no kMediaCapVolumeSet) emits native down without fabricating remote_vol_pct
+    vbox.published.clear();
+    ms.media_caps = kMediaCapPause;
+    rs.music.remote_vol_pct = 54;
+    LATTER_CHECK(media_step_volume(-1, 0.5f, 9000U, false) < 0.0f);
+    LATTER_CHECK(rs.music.remote_vol_pct == 54 && !rs.music.has_local_vol_tap);
+    LATTER_CHECK(vbox.published.back().find("\"action\":\"down\"") != std::string::npos);
+    LATTER_CHECK(vbox.published.back().find("\"volume_level\":\"\"") != std::string::npos);
+
+    // Remote page volume holdoff reconciles back to canonical RemoteState on expiry
+    remote_state().epoch = 1U;
+    remote_state().vol_pct = 60;
+    remote_state().vol_muted = false;
+    set_remote_local_volume(65, 10000U);
+    LATTER_CHECK(rs.remote.vol_pct == 65 && rs.remote.has_local_vol_tap);
+    LATTER_CHECK(!rs.remote.expire_vol_holdoff(remote_state(), 13000U));
+    LATTER_CHECK(rs.remote.vol_pct == 65 && rs.remote.has_local_vol_tap);
+    LATTER_CHECK(rs.remote.expire_vol_holdoff(remote_state(), 13001U));
+    LATTER_CHECK(rs.remote.vol_pct == 60 && !rs.remote.has_local_vol_tap);
+
+    latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   }
 }

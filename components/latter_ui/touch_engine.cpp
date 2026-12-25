@@ -2625,7 +2625,9 @@ void TouchGestureEngine::tick(uint32_t now_ms, bool from_render_frame) {
     mark_dirty_full();
     if (!from_render_frame) rt_.schedule_disp();
   }
-  if (rs.music.expire_optimistic_holdoffs(media_state(), now_ms)) {
+  const bool music_opt_reverted = rs.music.expire_optimistic_holdoffs(media_state(), now_ms);
+  const bool remote_vol_reverted = rs.remote.expire_vol_holdoff(remote_state(), now_ms);
+  if (music_opt_reverted || remote_vol_reverted) {
     mark_dirty_full();
     if (!from_render_frame) rt_.schedule_disp();
   }

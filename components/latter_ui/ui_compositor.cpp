@@ -2010,6 +2010,12 @@ Cadence250msActions FrameCadenceController::step_250ms(
   const bool va_visible = rs.voice.active || !rs.voice.status_text.empty() || rs.showcase.has_va_preview(now_ms);
   bool music_hud_changed = false;
   bool remote_vol_auto_returned = false;
+  const bool music_holdoff_reconciled =
+      rs.music.expire_optimistic_holdoffs(media_state(), now_ms);
+  const bool remote_holdoff_reconciled =
+      rs.remote.expire_vol_holdoff(remote_state(), now_ms);
+  const bool vol_holdoff_reconciled =
+      music_holdoff_reconciled || remote_holdoff_reconciled;
   if (rs.nav.gui_page != PageId::REMOTE) {
     rs.remote.mode_bar_win_start = 0;
   } else if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating && !va_visible &&
@@ -2129,7 +2135,9 @@ Cadence250msActions FrameCadenceController::step_250ms(
   in.latest_fw_version = latest_fw_version;
 
   auto out = evaluate_250ms(in);
-  if (music_hud_changed || remote_vol_auto_returned) {
+  const bool holdoff_visible_dirty =
+      vol_holdoff_reconciled && rs.nav.display_power_state == 0 && !rs.nav.is_hibernating;
+  if (music_hud_changed || remote_vol_auto_returned || holdoff_visible_dirty) {
     mark_dirty_full();
     out.schedule_disp_now = true;
   }

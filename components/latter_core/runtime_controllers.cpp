@@ -596,13 +596,18 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
     }
 
     if (ms.has_volume && ms.volume >= 0.0f && ms.volume <= 1.0f) {
+      const int in_vol_pct =
+          std::clamp(static_cast<int>(std::lround(ms.volume * 100.0f)), 0, 100);
       const bool local_vol_holdoff =
           r.music.has_local_vol_tap &&
           (ms.active_speaker == prev_spk_) &&
-          (static_cast<uint32_t>(ctx.now_ms - last_local_vol_tap_ms()) <= 3000U);
-      if (!local_vol_holdoff) {
+          (static_cast<uint32_t>(ctx.now_ms - last_local_vol_tap_ms()) <=
+           MusicRuntimeState::kVolHoldoffMs);
+      const bool remote_vol_confirmed =
+          !ms.is_local && r.music.has_local_vol_tap && (in_vol_pct == remote_vol_pct());
+      if (!local_vol_holdoff || remote_vol_confirmed) {
         r.music.has_local_vol_tap = false;
-        remote_vol_pct() = static_cast<int>(std::round(ms.volume * 100.0f));
+        remote_vol_pct() = in_vol_pct;
         const bool local_vol_differs =
             std::isnan(ctx.local_mp_volume) || std::fabs(ms.volume - ctx.local_mp_volume) >= 0.005f;
         if (ms.is_local && local_vol_differs) {
@@ -829,8 +834,13 @@ void ProtoDomainReducer::reduce_remote_config_(const ProtoReduceContext &ctx, Pr
     }
     const bool guard_open =
         !r.remote.has_local_vol_tap ||
-        (static_cast<uint32_t>(ctx.now_ms - r.remote.last_local_vol_tap_ms) > 3000U);
-    if (slot_changed || guard_open) {
+        (static_cast<uint32_t>(ctx.now_ms - r.remote.last_local_vol_tap_ms) >
+         RemoteRuntimeState::kVolHoldoffMs);
+    const bool vol_confirmed =
+        r.remote.has_local_vol_tap &&
+        (rem.vol_pct == r.remote.vol_pct) &&
+        (rem.vol_muted == r.remote.vol_muted);
+    if (slot_changed || guard_open || vol_confirmed) {
       r.remote.has_local_vol_tap = false;
       r.remote.vol_pct = rem.vol_pct;
       r.remote.vol_muted = rem.vol_muted;

@@ -105,9 +105,10 @@ struct MusicModeBarIconCtx {
 };
 
 inline VolumePopoverGeom compute_music_volume_popover_geom(const MediaState &ms) noexcept {
+  const bool has_hdr = ms.is_local || ms.has_volume || music_has_mute_cap(ms);
   return compute_volume_popover_geom(
       SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      kMusicPeerTabCount, /*has_step=*/true, music_has_mute_cap(ms), /*has_hdr=*/true,
+      kMusicPeerTabCount, /*has_step=*/true, music_has_mute_cap(ms), has_hdr,
       LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
 }
 
@@ -1414,7 +1415,7 @@ void render_music_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
     ui::VolumePopoverViewSpec vspec{};
     vspec.vol_pct = std::clamp(ms.is_local ? ctx.spk_vol_pct : rs.music.remote_vol_pct, 0, 100);
-    vspec.has_pct = true;
+    vspec.has_pct = ms.is_local || ms.has_volume;
     vspec.muted = music_has_mute_cap(ms) && ms.muted;
     vspec.pressed_wid = pressed_wid;
     vspec.wids = VolumePopoverWidgetIds{

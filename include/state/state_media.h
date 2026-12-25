@@ -340,8 +340,10 @@ struct MusicRuntimeState {
   uint32_t remote_play_override_ms = 0;
   bool remote_play_override_state = false;
 
-  // 2500ms optimistic holdoffs for toggle/seek actions (reverts to HA canonical on timeout)
+  // 2500ms optimistic holdoffs for toggle/seek actions and 3000ms holdoff for
+  // volume taps (all reconcile back to HA canonical state on timeout).
   static constexpr uint32_t kOptimisticHoldoffMs = 2500U;
+  static constexpr uint32_t kVolHoldoffMs = 3000U;
   uint32_t opt_shuffle_ms = 0;
   bool opt_shuffle_canonical = false;
   uint32_t opt_repeat_ms = 0;
@@ -440,6 +442,20 @@ struct MusicRuntimeState {
         pos_base = opt_pos_canonical;
         pos_sync_time = opt_pos_canonical_updated_ms;
         reverted = true;
+      }
+    }
+    if (has_local_vol_tap) {
+      const uint32_t dt = static_cast<uint32_t>(now_ms - last_local_vol_tap_ms);
+      if (dt > kVolHoldoffMs && dt < 0x80000000U) {
+        has_local_vol_tap = false;
+        if (!ms.is_local && ms.has_volume && ms.volume >= 0.0f && ms.volume <= 1.0f) {
+          const int canon_pct =
+              std::clamp(static_cast<int>(std::lround(ms.volume * 100.0f)), 0, 100);
+          if (remote_vol_pct != canon_pct) {
+            remote_vol_pct = canon_pct;
+            reverted = true;
+          }
+        }
       }
     }
     return reverted;

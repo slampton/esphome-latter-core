@@ -336,9 +336,28 @@ struct RemoteRuntimeState {
   uint16_t remote_caps = 0;
   bool dictation_active = false;
   std::string dictation_text = "";
+  static constexpr uint32_t kVolHoldoffMs = 3000U;
   uint32_t last_local_vol_tap_ms = 0U;
   bool has_local_vol_tap = false;
   uint32_t vol_subpage_enter_ms = 0U;
+
+  bool expire_vol_holdoff(const RemoteState &rem, uint32_t now_ms) noexcept {
+    if (!has_local_vol_tap) return false;
+    const uint32_t dt = static_cast<uint32_t>(now_ms - last_local_vol_tap_ms);
+    if (dt <= kVolHoldoffMs || dt >= 0x80000000U) return false;
+    has_local_vol_tap = false;
+    if (rem.epoch == 0U) return false;
+    bool changed = false;
+    if (vol_pct != rem.vol_pct) {
+      vol_pct = rem.vol_pct;
+      changed = true;
+    }
+    if (vol_muted != rem.vol_muted) {
+      vol_muted = rem.vol_muted;
+      changed = true;
+    }
+    return changed;
+  }
 };
 
 
