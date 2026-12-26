@@ -1012,7 +1012,8 @@ LATTER_NOINLINE void render_home_dock(
       const bool item_unavail = is_entity && (item.state == 2);
       const bool is_inverted = (item.badge_style == ShortcutBadgeStyle::INVERTED);
       const bool has_accent = (item.accent != ShortcutAccent::DEFAULT);
-      const UiColor accent_col = ui::resolve_shortcut_accent_color(item.accent, ctx, ctx.theme_primary);
+      const UiColor accent_col = ui::resolve_shortcut_accent_color(
+          item.accent, ctx, ctx.theme_primary, item.custom_accent_rgb);
       const int d = 2 * dock_r + 1;
 
       UiColor slot_fg_c = ctx.col_white;
@@ -1034,7 +1035,8 @@ LATTER_NOINLINE void render_home_dock(
           fill_round_rect_glass(it, bx - dock_r, dock_y - dock_r, d, d,
                                 static_cast<float>(dock_r) + 0.5f, kChromeGlassSheen, rim_top, rim_bot, 1);
         }
-        slot_fg_c = (alpha >= 0.99f) ? kChromeShadow : lerp_color(base_orb, kChromeShadow, alpha);
+        const UiColor inv_glyph = inverted_badge_glyph_color(base_orb);
+        slot_fg_c = (alpha >= 0.99f) ? inv_glyph : lerp_color(base_orb, inv_glyph, alpha);
         icon_shadow = false;
       } else {
         const bool show_tint = !item_unavail && (item_active || (has_accent && !item_off));

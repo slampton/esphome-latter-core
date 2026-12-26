@@ -41,20 +41,24 @@ namespace latter_core {
 // Hibernate Snapshot POD & Cold-Boot Hydration (NVS-backed Frame #1 Seed)
 // ==============================================================================
 static constexpr uint32_t kHibernateSnapshotMagic   = 0x4C485350U;  // "LHSP"
-static constexpr uint16_t kHibernateSnapshotVersion = 2U;
+static constexpr uint16_t kHibernateSnapshotVersion = 3U;
 static constexpr uint32_t kHibernateSnapshotHash    = 0x4C484942U;  // "LHIB"
 static constexpr size_t kHibernateDockSlots         = 10U;
 static constexpr size_t kHibernatePinnedPage1Slots  = 12U;
 
 struct DockSnapshotSlot {
   uint8_t kind = 0;         // 0 = empty, 1 = ROUTE, 2 = ENTITY, 3 = PAGE
-  uint8_t confirm = 0;      // 0 = direct, 1 = confirm
+  uint8_t confirm = 0;      // bit 0 = confirm, bit 1 = inverted, bits 4..6 = ShortcutAccent (0..6)
   uint8_t route_id = 0;     // RouteId when kind == 1, page_target (0..31) when kind == 3
   int8_t state = -1;        // -1 = neutral/pending (live entity state arrives via HA shortcuts)
   int8_t col = -1;          // Resolved page-0 column (0..3) or -1 = auto-flow
   int8_t row = -1;          // Resolved page-0 row (0..2) or -1 = auto-flow
   uint8_t col_span = 1;     // Column span (1..4)
   uint8_t row_span = 1;     // Row span (1..3)
+  uint8_t custom_r = 0;     // Custom accent R when ShortcutAccent::CUSTOM
+  uint8_t custom_g = 0;     // Custom accent G when ShortcutAccent::CUSTOM
+  uint8_t custom_b = 0;     // Custom accent B when ShortcutAccent::CUSTOM
+  uint8_t _pad_rgb = 0;
   char icon_slug[24]{};     // MDI slug without "mdi:" prefix (or empty for default route glyph)
   char label[22]{};         // Display label
   char target[38]{};        // Entity ID when kind == 2 (route token resolved via route_id)
@@ -129,6 +133,11 @@ inline void pack_snapshot_shortcut_slot(const ShortcutItem &src,
   const uint8_t inv_bit = (src.badge_style == ShortcutBadgeStyle::INVERTED) ? 0x02U : 0x00U;
   const uint8_t acc_bits = static_cast<uint8_t>((static_cast<uint8_t>(src.accent) & 0x07U) << 4);
   dst.confirm = static_cast<uint8_t>(confirm_bit | inv_bit | acc_bits);
+  if (src.accent == ShortcutAccent::CUSTOM) {
+    dst.custom_r = static_cast<uint8_t>((src.custom_accent_rgb >> 16) & 0xFFU);
+    dst.custom_g = static_cast<uint8_t>((src.custom_accent_rgb >> 8) & 0xFFU);
+    dst.custom_b = static_cast<uint8_t>(src.custom_accent_rgb & 0xFFU);
+  }
   dst.route_id = (src.kind == ShortcutKind::PAGE)
                      ? static_cast<uint8_t>(src.page_target)
                      : static_cast<uint8_t>(src.route_id);
@@ -157,9 +166,15 @@ inline bool unpack_snapshot_shortcut_slot(const DockSnapshotSlot &src, ShortcutI
       ((src.confirm & 0x02U) != 0U) ? ShortcutBadgeStyle::INVERTED : ShortcutBadgeStyle::GLASS;
   const uint8_t raw_acc = static_cast<uint8_t>((src.confirm >> 4) & 0x07U);
   const ShortcutAccent unpacked_accent =
-      (raw_acc <= static_cast<uint8_t>(ShortcutAccent::ORANGE))
+      (raw_acc <= static_cast<uint8_t>(ShortcutAccent::CUSTOM))
           ? static_cast<ShortcutAccent>(raw_acc)
           : ShortcutAccent::DEFAULT;
+  const uint32_t unpacked_custom_rgb =
+      (unpacked_accent == ShortcutAccent::CUSTOM)
+          ? ((static_cast<uint32_t>(src.custom_r) << 16) |
+             (static_cast<uint32_t>(src.custom_g) << 8) |
+             static_cast<uint32_t>(src.custom_b))
+          : 0U;
 
   const char *icon_end = static_cast<const char *>(std::memchr(src.icon_slug, '\0', sizeof(src.icon_slug)));
   const size_t icon_len = (icon_end != nullptr) ? static_cast<size_t>(icon_end - src.icon_slug) : (sizeof(src.icon_slug) - 1U);
@@ -199,6 +214,7 @@ inline bool unpack_snapshot_shortcut_slot(const DockSnapshotSlot &src, ShortcutI
     dst.state = -1;
     dst.badge_style = unpacked_badge;
     dst.accent = unpacked_accent;
+    dst.custom_accent_rgb = unpacked_custom_rgb;
     dst.page = unpacked_page;
     dst.col = unpacked_col;
     dst.row = unpacked_row;
@@ -221,6 +237,7 @@ inline bool unpack_snapshot_shortcut_slot(const DockSnapshotSlot &src, ShortcutI
     dst.state = -1;
     dst.badge_style = unpacked_badge;
     dst.accent = unpacked_accent;
+    dst.custom_accent_rgb = unpacked_custom_rgb;
     dst.page = unpacked_page;
     dst.col = unpacked_col;
     dst.row = unpacked_row;
@@ -249,6 +266,7 @@ inline bool unpack_snapshot_shortcut_slot(const DockSnapshotSlot &src, ShortcutI
   dst.state = -1;  // Neutral/pending until live HA shortcuts arrive (D-085)
   dst.badge_style = unpacked_badge;
   dst.accent = unpacked_accent;
+  dst.custom_accent_rgb = unpacked_custom_rgb;
   dst.page = unpacked_page;
   dst.col = unpacked_col;
   dst.row = unpacked_row;

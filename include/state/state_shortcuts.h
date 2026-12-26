@@ -35,6 +35,7 @@ enum class ShortcutAccent : uint8_t {
   GREEN = 3,
   RED = 4,
   ORANGE = 5,
+  CUSTOM = 6,
 };
 
 struct ShortcutItem {
@@ -55,6 +56,7 @@ struct ShortcutItem {
   uint8_t row_span = 1;    // 1..3 row span
   int8_t page_target = -1; // 0..31 when kind == ShortcutKind::PAGE
   std::string value_text = "";  // Optional live formatted readout (up to 24 UTF-8 bytes)
+  uint32_t custom_accent_rgb = 0U;  // 0x00RRGGBB when accent == ShortcutAccent::CUSTOM
 };
 
 inline constexpr std::string_view shortcut_entity_domain(std::string_view target) noexcept {
@@ -197,6 +199,7 @@ inline uint32_t compute_shortcuts_ui_sig(const ShortcutsState &st = shortcuts_st
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.state + 2))) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.badge_style)) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.accent)) * 16777619U;
+    h = (h ^ it.custom_accent_rgb) * 16777619U;
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.page_target + 1))) * 16777619U;
     for (unsigned char c : it.value_text) {
       h = (h ^ static_cast<uint32_t>(c)) * 16777619U;
@@ -208,6 +211,7 @@ inline uint32_t compute_shortcuts_ui_sig(const ShortcutsState &st = shortcuts_st
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.state + 2))) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.badge_style)) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.accent)) * 16777619U;
+    h = (h ^ it.custom_accent_rgb) * 16777619U;
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.page + 1))) * 16777619U;
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.col + 1))) * 16777619U;
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.row + 1))) * 16777619U;

@@ -425,6 +425,15 @@ inline constexpr UiColor rgb24_to_ui_color(uint32_t rgb) noexcept {
                  static_cast<uint8_t>(rgb & 0xFFU)};
 }
 
+// Contrast-safe glyph polarity for solid inverted badges and dock orbs:
+// perceptual luminance (299*R + 587*G + 114*B) >= 128000 -> dark shadow glyph, else crisp white.
+inline constexpr UiColor inverted_badge_glyph_color(UiColor disc_c) noexcept {
+  const int lum = 299 * static_cast<int>(disc_c.r) +
+                  587 * static_cast<int>(disc_c.g) +
+                  114 * static_cast<int>(disc_c.b);
+  return (lum >= 128000) ? kChromeShadow : kPalWhite;
+}
+
 inline void apply_custom_rgb_slot(uint32_t rgb, UiThemeSlot out_primary) noexcept {
   out_primary.assign(rgb24_to_ui_color(rgb));
 }

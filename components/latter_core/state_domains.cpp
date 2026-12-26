@@ -649,12 +649,30 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     if (eq_ascii_ci_sv(sv, "inverted")) return ShortcutBadgeStyle::INVERTED;
     return ShortcutBadgeStyle::GLASS;
   };
-  auto parse_accent = [](std::string_view sv) noexcept -> ShortcutAccent {
+  auto parse_hex_rgb = [](std::string_view sv, uint32_t &out_rgb) noexcept -> bool {
+    if (sv.size() != 7U || sv[0] != '#') return false;
+    uint32_t rgb = 0U;
+    for (size_t i = 1U; i < 7U; ++i) {
+      const char ch = sv[i];
+      uint32_t nib = 0U;
+      if (ch >= '0' && ch <= '9') nib = static_cast<uint32_t>(ch - '0');
+      else if (ch >= 'a' && ch <= 'f') nib = static_cast<uint32_t>(10 + (ch - 'a'));
+      else if (ch >= 'A' && ch <= 'F') nib = static_cast<uint32_t>(10 + (ch - 'A'));
+      else return false;
+      rgb = (rgb << 4) | nib;
+    }
+    out_rgb = rgb;
+    return true;
+  };
+  uint32_t parsed_custom_rgb = 0U;
+  auto parse_accent = [&](std::string_view sv) noexcept -> ShortcutAccent {
     if (eq_ascii_ci_sv(sv, "primary")) return ShortcutAccent::PRIMARY;
     if (eq_ascii_ci_sv(sv, "gold")) return ShortcutAccent::GOLD;
     if (eq_ascii_ci_sv(sv, "green")) return ShortcutAccent::GREEN;
     if (eq_ascii_ci_sv(sv, "red")) return ShortcutAccent::RED;
     if (eq_ascii_ci_sv(sv, "orange")) return ShortcutAccent::ORANGE;
+    if (parse_hex_rgb(sv, parsed_custom_rgb)) return ShortcutAccent::CUSTOM;
+    parsed_custom_rgb = 0U;
     return ShortcutAccent::DEFAULT;
   };
   const ShortcutBadgeStyle parsed_badge = parse_badge_style(badge_sv);
@@ -678,6 +696,7 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     out_item.state = -1;
     out_item.badge_style = parsed_badge;
     out_item.accent = parsed_accent;
+    out_item.custom_accent_rgb = parsed_custom_rgb;
     out_item.page = parsed_page;
     out_item.col = parsed_col;
     out_item.row = parsed_row;
@@ -703,6 +722,7 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     out_item.state = static_cast<int8_t>(std::clamp(parsed_state, -1, 2));
     out_item.badge_style = parsed_badge;
     out_item.accent = parsed_accent;
+    out_item.custom_accent_rgb = parsed_custom_rgb;
     out_item.page = parsed_page;
     out_item.col = parsed_col;
     out_item.row = parsed_row;
@@ -730,6 +750,7 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     out_item.state = -1;
     out_item.badge_style = parsed_badge;
     out_item.accent = parsed_accent;
+    out_item.custom_accent_rgb = parsed_custom_rgb;
     out_item.page = parsed_page;
     out_item.col = parsed_col;
     out_item.row = parsed_row;

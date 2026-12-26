@@ -93,7 +93,8 @@ void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     e.state = (item.kind == ShortcutKind::ENTITY) ? item.state : static_cast<int8_t>(-1);
     e.inverted_badge = (item.badge_style == ShortcutBadgeStyle::INVERTED);
     e.has_accent = (item.accent != ShortcutAccent::DEFAULT);
-    e.accent_c = ui::resolve_shortcut_accent_color(item.accent, ctx, ctx.theme_primary);
+    e.accent_c = ui::resolve_shortcut_accent_color(
+        item.accent, ctx, ctx.theme_primary, item.custom_accent_rgb);
     e.text_c = is_unavail ? ctx.col_gray : ctx.col_white;
     e.draw_icon_fn = draw_pinned_tile_icon;
     e.icon_ctx = const_cast<ShortcutItem *>(&item);

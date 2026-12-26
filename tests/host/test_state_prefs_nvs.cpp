@@ -95,7 +95,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122601") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122602") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -1546,7 +1546,7 @@ void test_manifest_and_sync_contracts() {
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 69U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 79U);
   static_assert(static_cast<uint8_t>(PrefKey::THEME_COLOR_HEX) == 80U);
-  static_assert(kHibernateSnapshotVersion == 2U);
+  static_assert(kHibernateSnapshotVersion == 3U);
 
   // 2. device_hello clean-boot byte ceiling (zero unchanged defaults dumped; compact RPC payload)
   {
@@ -1647,7 +1647,7 @@ void test_manifest_and_sync_contracts() {
     LATTER_CHECK(!flush_persisted_prefs_if_dirty());
 
     // HibernateSnapshot version mismatch rejection & magic validation (Zero-Legacy D-019)
-    for (uint16_t bad_v : {uint16_t{0U}, uint16_t{1U}, uint16_t{3U}, uint16_t{4U}}) {
+    for (uint16_t bad_v : {uint16_t{0U}, uint16_t{1U}, uint16_t{2U}, uint16_t{4U}}) {
       reset_hibernate_snapshot_for_test();
       auto &hstore = host_hibernate_snapshot_store();
       hstore.has_saved = true;
@@ -1661,6 +1661,40 @@ void test_manifest_and_sync_contracts() {
     host_hibernate_snapshot_store().blob.version = kHibernateSnapshotVersion;
     LATTER_CHECK(!load_hibernate_snapshot_if_cold());
     reset_hibernate_snapshot_for_test();
+
+    // HibernateSnapshot v3 roundtrip preserves ShortcutAccent::CUSTOM RGB on dock & pinned slots
+    {
+      reset_hibernate_snapshot_for_test();
+      auto &sc = shortcuts_state();
+      sc.clear();
+      sc.epoch = 33U;
+      sc.rev = 1U;
+      sc.dock_configured = true;
+      sc.live_received = true;
+      ShortcutItem d_custom{};
+      LATTER_CHECK(parse_shortcut_record(
+          "route|app:music||Music||0|-1|inverted|#1E1B4B||||||", d_custom));
+      LATTER_CHECK(d_custom.accent == ShortcutAccent::CUSTOM && d_custom.custom_accent_rgb == 0x1E1B4BU);
+      sc.dock_items.push_back(d_custom);
+
+      ShortcutItem p_custom{};
+      LATTER_CHECK(parse_shortcut_record(
+          "entity|light.accent_bar|toggle|Accent|mdi:led-strip|0|1|glass|#38BDF8|0|0|0|1|1|80%", p_custom));
+      LATTER_CHECK(p_custom.accent == ShortcutAccent::CUSTOM && p_custom.custom_accent_rgb == 0x38BDF8U);
+      sc.pinned_items.push_back(p_custom);
+
+      LATTER_CHECK(save_hibernate_snapshot());
+      sc.clear();
+      LATTER_CHECK(load_hibernate_snapshot_if_cold());
+      LATTER_CHECK(sc.dock_items.size() == 1U);
+      LATTER_CHECK(sc.dock_items[0].badge_style == ShortcutBadgeStyle::INVERTED);
+      LATTER_CHECK(sc.dock_items[0].accent == ShortcutAccent::CUSTOM);
+      LATTER_CHECK(sc.dock_items[0].custom_accent_rgb == 0x1E1B4BU);
+      LATTER_CHECK(sc.pinned_items.size() == 1U);
+      LATTER_CHECK(sc.pinned_items[0].accent == ShortcutAccent::CUSTOM);
+      LATTER_CHECK(sc.pinned_items[0].custom_accent_rgb == 0x38BDF8U);
+      reset_hibernate_snapshot_for_test();
+    }
 
     src.home_show_date = false;
     src.home_show_time = false;

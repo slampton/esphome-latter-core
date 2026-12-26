@@ -338,13 +338,15 @@ using TileDrawIconFn = void (*)(Rgb565Surface &it, int cx, int cy,
 
 inline UiColor resolve_shortcut_accent_color(latter_core::ShortcutAccent accent,
                                              const UiFrameContext &ctx,
-                                             UiColor fallback) noexcept {
+                                             UiColor fallback,
+                                             uint32_t custom_rgb = 0U) noexcept {
   switch (accent) {
     case latter_core::ShortcutAccent::PRIMARY: return ctx.theme_primary;
     case latter_core::ShortcutAccent::GOLD:    return ctx.col_gold;
     case latter_core::ShortcutAccent::GREEN:   return ctx.col_green;
     case latter_core::ShortcutAccent::RED:     return ctx.col_red;
     case latter_core::ShortcutAccent::ORANGE:  return ctx.col_orange;
+    case latter_core::ShortcutAccent::CUSTOM:  return rgb24_to_ui_color(custom_rgb);
     case latter_core::ShortcutAccent::DEFAULT:
     default:                                   return fallback;
   }

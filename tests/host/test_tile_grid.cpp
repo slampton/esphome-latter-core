@@ -898,6 +898,173 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
   }
 }
 
+void test_pinned_phase2_custom_accent_and_inverted_contrast() {
+  using namespace latter_core;
+  using namespace latter_ui;
+
+  // 1. 15-col shortcut wire parsing for valid/invalid #RRGGBB custom accents
+  {
+    ShortcutItem sky{};
+    LATTER_CHECK(parse_shortcut_record(
+        "entity|light.sky|toggle|Sky|mdi:lightbulb|0|1|glass|#38BDF8|0|0|0|1|1|90%", sky));
+    LATTER_CHECK(sky.accent == ShortcutAccent::CUSTOM);
+    LATTER_CHECK(sky.custom_accent_rgb == 0x38BDF8U);
+
+    ShortcutItem amber{};
+    LATTER_CHECK(parse_shortcut_record(
+        "route|app:music||Music||0|-1|inverted|#ff6600||||||", amber));
+    LATTER_CHECK(amber.accent == ShortcutAccent::CUSTOM);
+    LATTER_CHECK(amber.custom_accent_rgb == 0xFF6600U);
+
+    ShortcutItem pg_dark{};
+    LATTER_CHECK(parse_shortcut_record(
+        "page|2||Cinema|mdi:movie|0|-1|inverted|#1E1B4B|0|1|0|1|1|", pg_dark));
+    LATTER_CHECK(pg_dark.kind == ShortcutKind::PAGE);
+    LATTER_CHECK(pg_dark.accent == ShortcutAccent::CUSTOM);
+    LATTER_CHECK(pg_dark.custom_accent_rgb == 0x1E1B4BU);
+
+    // Invalid hex accents fall back cleanly to DEFAULT with custom_accent_rgb == 0U
+    const char *const kBadAccents[] = {"#123", "#GGGGGG", "38BDF8", "#1234567", "#"};
+    for (const char *bad : kBadAccents) {
+      ShortcutItem fb{};
+      const std::string rec =
+          std::string("entity|light.test|toggle|Test|mdi:lightbulb|0|1|glass|") + bad + "||||||";
+      LATTER_CHECK(parse_shortcut_record(rec, fb));
+      LATTER_CHECK(fb.accent == ShortcutAccent::DEFAULT);
+      LATTER_CHECK(fb.custom_accent_rgb == 0U);
+    }
+  }
+
+  // 2. compute_shortcuts_ui_sig() reacts to custom_accent_rgb changes on dock & pinned items
+  {
+    ShortcutsState st{};
+    st.epoch = 4U;
+    st.rev = 1U;
+    ShortcutItem d0{};
+    LATTER_CHECK(parse_shortcut_record("route|app:music||Music||0|-1|glass|#38BDF8||||||", d0));
+    ShortcutItem p0{};
+    LATTER_CHECK(parse_shortcut_record(
+        "entity|light.desk|toggle|Desk|mdi:lightbulb|0|1|inverted|#1E1B4B|0|0|0|1|1|", p0));
+    st.dock_items.push_back(d0);
+    st.pinned_items.push_back(p0);
+
+    const uint32_t sig0 = compute_shortcuts_ui_sig(st);
+    st.dock_items[0].custom_accent_rgb = 0xFF6600U;
+    const uint32_t sig1 = compute_shortcuts_ui_sig(st);
+    LATTER_CHECK(sig1 != sig0);
+    st.pinned_items[0].custom_accent_rgb = 0x10B981U;
+    const uint32_t sig2 = compute_shortcuts_ui_sig(st);
+    LATTER_CHECK(sig2 != sig1 && sig2 != sig0);
+  }
+
+  // 3. HibernateSnapshot v3 pack/unpack roundtrip preserves ShortcutAccent::CUSTOM + exact RGB
+  {
+    static_assert(kHibernateSnapshotVersion == 3U);
+    static_assert(std::is_trivially_copyable_v<HibernateSnapshot>);
+
+    auto check_roundtrip = [](const ShortcutItem &src) {
+      DockSnapshotSlot slot{};
+      pack_snapshot_shortcut_slot(src, slot, 0, 0, 1, 1);
+      LATTER_CHECK(((slot.confirm >> 4) & 0x07U) == static_cast<uint8_t>(ShortcutAccent::CUSTOM));
+      LATTER_CHECK(slot.custom_r == static_cast<uint8_t>((src.custom_accent_rgb >> 16) & 0xFFU));
+      LATTER_CHECK(slot.custom_g == static_cast<uint8_t>((src.custom_accent_rgb >> 8) & 0xFFU));
+      LATTER_CHECK(slot.custom_b == static_cast<uint8_t>(src.custom_accent_rgb & 0xFFU));
+      ShortcutItem out{};
+      LATTER_CHECK(unpack_snapshot_shortcut_slot(slot, out));
+      LATTER_CHECK(out.accent == ShortcutAccent::CUSTOM);
+      LATTER_CHECK(out.custom_accent_rgb == src.custom_accent_rgb);
+      LATTER_CHECK(out.badge_style == src.badge_style);
+    };
+
+    ShortcutItem r_src{};
+    LATTER_CHECK(parse_shortcut_record("route|weather:moon||Moon||0|-1|inverted|#38BDF8||||||", r_src));
+    check_roundtrip(r_src);
+
+    ShortcutItem e_src{};
+    LATTER_CHECK(parse_shortcut_record(
+        "entity|light.office|toggle|Office|mdi:lightbulb|1|1|glass|#FF6600|0|0|0|1|1|", e_src));
+    check_roundtrip(e_src);
+
+    ShortcutItem p_src{};
+    LATTER_CHECK(parse_shortcut_record("page|3||Suite|mdi:bed|0|-1|inverted|#2E1065|0|0|0|1|1|", p_src));
+    check_roundtrip(p_src);
+  }
+
+  // 4. resolve_shortcut_accent_color() & inverted_badge_glyph_color() contrast polarity
+  {
+    static_assert(inverted_badge_glyph_color(UiColor{0x1E1B4BU}) == kPalWhite);
+    static_assert(inverted_badge_glyph_color(UiColor{0x3B0764U}) == kPalWhite);
+    static_assert(inverted_badge_glyph_color(UiColor{0x000000U}) == kPalWhite);
+    static_assert(inverted_badge_glyph_color(UiColor{0x38BDF8U}) == kChromeShadow);
+    static_assert(inverted_badge_glyph_color(UiColor{0xFDE047U}) == kChromeShadow);
+    static_assert(inverted_badge_glyph_color(UiColor{0xFFFFFFU}) == kChromeShadow);
+
+    HostSurfaceFixture fix{};
+    const UiColor c_sky = ui::resolve_shortcut_accent_color(
+        ShortcutAccent::CUSTOM, fix.ctx, fix.ctx.theme_primary, 0x38BDF8U);
+    LATTER_CHECK(c_sky == UiColor(0x38, 0xBD, 0xF8));
+    const UiColor c_def = ui::resolve_shortcut_accent_color(
+        ShortcutAccent::DEFAULT, fix.ctx, fix.ctx.theme_primary);
+    LATTER_CHECK(c_def == fix.ctx.theme_primary);
+  }
+
+  // 5. Render PageId::PINNED with custom-colored glass tile + custom dark-colored inverted tile
+  {
+    HostSurfaceFixture fix{};
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    auto &sc = shortcuts_state();
+    sc.clear();
+    sc.epoch = 12U;
+    sc.rev = 1U;
+    sc.dock_configured = true;
+    sc.live_received = true;
+
+    ShortcutItem t_glass{};
+    LATTER_CHECK(parse_shortcut_record(
+        "entity|light.sky|toggle|Sky Lamp|mdi:lightbulb|0|1|glass|#38BDF8|0|0|0|1|1|85%", t_glass));
+    ShortcutItem t_dark_inv{};
+    LATTER_CHECK(parse_shortcut_record(
+        "entity|scene.night|turn_on|Night|mdi:weather-night|0|1|inverted|#1E1B4B|0|1|0|1|1|", t_dark_inv));
+    sc.pinned_items = {t_glass, t_dark_inv};
+
+    rs.nav.gui_page = PageId::PINNED;
+    rs.nav.pinned_menu_page = 0;
+    rs.nav.menu_scroll_active = false;
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::PINNED, 0, 0U, true);
+    frame_hits().clear();
+    render_active_page(fix.surf, fix.ctx);
+    const std::vector<uint16_t> custom_px = fix.pixels;
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 1) != nullptr);
+
+    // Change custom dark inverted tile to a light custom color and confirm pixels differ
+    sc.pinned_items[1].custom_accent_rgb = 0xFDE047U;
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::PINNED, 0, 0U, true);
+    frame_hits().clear();
+    render_active_page(fix.surf, fix.ctx);
+    LATTER_CHECK(fix.pixels != custom_px);
+
+    // Also render Home Dock with a custom dark inverted orb cleanly
+    ShortcutItem d_inv{};
+    LATTER_CHECK(parse_shortcut_record(
+        "route|app:pinned||Pinned||0|-1|inverted|#1E1B4B||||||", d_inv));
+    sc.dock_items = {d_inv};
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.home_subpage = 0;
+    fix.fill(0U);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
+    frame_hits().clear();
+    render_active_page(fix.surf, fix.ctx);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::DOCK_SLOT_BASE + 0) != nullptr);
+  }
+}
+
 }  // namespace
 
 void run_tile_grid_tests() {
@@ -906,6 +1073,7 @@ void run_tile_grid_tests() {
   test_protocol_v1_15col_titles_and_hibernate_v3();
   test_tile_grid_render_and_horizontal_touch();
   test_pinned_phase1_subtitles_subpages_and_inspector();
+  test_pinned_phase2_custom_accent_and_inverted_contrast();
 }
 
 }  // namespace latter_test

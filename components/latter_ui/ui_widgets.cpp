@@ -774,7 +774,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
       fast_filled_circle_aa(it, ix, iy, disc_r, disc_c);
       if (draw_icon_fn != nullptr) {
         const int inset_r = std::max(7, std::max(14, (icon_r * 16) / 10) / 2);
-        draw_icon_fn(it, ix, iy, inset_r, kChromeShadow, false, user_ctx);
+        draw_icon_fn(it, ix, iy, inset_r, inverted_badge_glyph_color(disc_c), false, user_ctx);
       }
     } else if (draw_icon_fn != nullptr) {
       const UiColor icon_c = disabled ? text_c : ((active || has_accent) ? accent_c : text_c);
