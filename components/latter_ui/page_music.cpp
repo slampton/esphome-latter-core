@@ -1415,6 +1415,10 @@ void render_music_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
     ui::VolumePopoverViewSpec vspec{};
     vspec.vol_pct = std::clamp(ms.is_local ? ctx.spk_vol_pct : rs.music.remote_vol_pct, 0, 100);
+    vspec.half_step = !ms.is_local && ((ms.media_caps & kMediaCapVolumeHalfStep) != 0U);
+    vspec.vol_half_pct = ms.is_local
+                             ? (vspec.vol_pct * 2)
+                             : std::clamp(rs.music.remote_vol_half_pct, 0, 200);
     vspec.has_pct = ms.is_local || ms.has_volume;
     vspec.muted = music_has_mute_cap(ms) && ms.muted;
     vspec.pressed_wid = pressed_wid;

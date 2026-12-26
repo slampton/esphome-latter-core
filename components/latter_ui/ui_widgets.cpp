@@ -1781,19 +1781,28 @@ void render_volume_popover(Rgb565Surface &it, const UiFrameContext &ctx,
     if (spec.muted) {
       std::snprintf(hdr_buf, sizeof(hdr_buf), "Muted");
     } else if (spec.has_pct) {
-      std::snprintf(hdr_buf, sizeof(hdr_buf), "%d%%", vol_pct);
+      if (spec.half_step) {
+        const int hp = (spec.vol_half_pct >= 0)
+                           ? std::clamp(spec.vol_half_pct, 0, 200)
+                           : (vol_pct * 2);
+        std::snprintf(hdr_buf, sizeof(hdr_buf), "%d.%d%%", hp / 2, (hp & 1) ? 5 : 0);
+      } else {
+        std::snprintf(hdr_buf, sizeof(hdr_buf), "%d%%", vol_pct);
+      }
     } else {
       hdr_buf[0] = '\0';
     }
     if (hdr_buf[0] != '\0') {
-      const UiFontView hdr_f =
-          ((g.hdr_beside || g.orb_r >= dp_px(32)) && ctx.font_small != nullptr)
-              ? ctx.font_small
-              : ctx.font_micro;
       const UiColor hdr_c = spec.muted ? ctx.col_red : ctx.col_white;
       const int max_hdr_w = g.hdr_beside
                                 ? std::max(44, g.hdr_x - dp_px(12))
                                 : std::max(48, 2 * g.orb_r + dp_px(16));
+      const UiFontView pref_f =
+          ((g.hdr_beside || g.orb_r >= dp_px(32)) && ctx.font_small != nullptr)
+              ? ctx.font_small
+              : ctx.font_micro;
+      const UiFontView hdr_f =
+          pick_fitting_font(hdr_buf, max_hdr_w, pref_f, ctx.font_micro);
       const std::string fit_hdr = fit_text_to_width_font(hdr_buf, max_hdr_w, hdr_f);
       const UiTextAlign hdr_align = g.hdr_beside ? UiTextAlign::CENTER_RIGHT : UiTextAlign::CENTER;
       shadow_print(it, g.hdr_x, g.hdr_cy, hdr_f, hdr_c, hdr_align, fit_hdr.c_str());

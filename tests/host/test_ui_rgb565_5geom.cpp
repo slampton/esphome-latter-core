@@ -568,13 +568,27 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   }
   {
     const uint16_t saved_caps = media_state().media_caps;
-    media_state().media_caps = static_cast<uint16_t>(saved_caps & ~kMediaCapVolumeMute);
+    const bool saved_local = media_state().is_local;
+    const int saved_vol = rs.music.remote_vol_pct;
+    const int saved_half = rs.music.remote_vol_half_pct;
+    media_state().is_local = false;
+    media_state().has_volume = true;
+    media_state().media_caps = static_cast<uint16_t>(saved_caps | kMediaCapVolumeHalfStep);
+    rs.music.remote_vol_pct = 62;
+    rs.music.remote_vol_half_pct = 123;  // 61.5%
     rs.music.view = MusicView::NOW_PLAYING;
     rs.music.drilldown = MusicDrilldown::NONE;
+    render_page_full_and_check(fix, PageId::MUSIC, "MusicTakeover::VOLUME half-step 61.5%");
+    rs.music.remote_vol_half_pct = 122;  // 61.0%
+    render_page_full_and_check(fix, PageId::MUSIC, "MusicTakeover::VOLUME half-step 61.0%");
+    media_state().media_caps = static_cast<uint16_t>(saved_caps & ~kMediaCapVolumeMute);
     render_page_full_and_check(fix, PageId::MUSIC, "MusicTakeover::VOLUME no-mute");
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) == nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
     media_state().media_caps = saved_caps;
+    media_state().is_local = saved_local;
+    rs.music.remote_vol_pct = saved_vol;
+    rs.music.remote_vol_half_pct = saved_half;
   }
   rs.music.takeover = MusicTakeover::NONE;
 
@@ -1347,7 +1361,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026122301L, "LATTER_CORE_REV must match 2026122301L");
+  static_assert(LATTER_CORE_REV == 2026122501L, "LATTER_CORE_REV must match 2026122501L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);

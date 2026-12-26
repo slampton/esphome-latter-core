@@ -386,8 +386,8 @@
           "index": 9,
           "name": "volume",
           "cpp_enum": "VOLUME",
-          "type": "u16",
-          "description": "Volume percentage (0..100)"
+          "type": "f32",
+          "description": "Volume percentage (0..100; .0/.5 half-step precision when media_caps bit 2048 is set)"
         },
         {
           "index": 10,
@@ -478,7 +478,7 @@
           "name": "media_caps",
           "cpp_enum": "MEDIA_CAPS",
           "type": "u16",
-          "description": "Active speaker capability bitmask (1=pause, 2=seek, 4=volume_set, 8=volume_mute, 16=previous_track, 32=next_track, 64=shuffle_set, 128=repeat_set, 256=grouping, 512=music_assistant, 1024=favorite)"
+          "description": "Active speaker capability bitmask (1=pause, 2=seek, 4=volume_set, 8=volume_mute, 16=previous_track, 32=next_track, 64=shuffle_set, 128=repeat_set, 256=grouping, 512=music_assistant, 1024=favorite, 2048=volume_half_step)"
         },
         {
           "index": 23,
@@ -525,8 +525,8 @@
           "index": 7,
           "name": "vol_pct",
           "cpp_enum": "VOL_PCT",
-          "type": "u16",
-          "description": "Resolved remote volume target percentage (0..100); empty when unknown or unsupported"
+          "type": "f32",
+          "description": "Resolved remote volume target percentage (0..100; .0/.5 half-step precision when vol_caps bit 16 is set); empty when unknown or unsupported"
         },
         {
           "index": 8,
@@ -540,7 +540,7 @@
           "name": "vol_caps",
           "cpp_enum": "VOL_CAPS",
           "type": "u16",
-          "description": "Resolved remote volume capability bitmask (1=volume_set, 2=volume_step, 4=volume_mute, 8=has_level)"
+          "description": "Resolved remote volume capability bitmask (1=volume_set, 2=volume_step, 4=volume_mute, 8=has_level, 16=half_step)"
         },
         {
           "index": 10,

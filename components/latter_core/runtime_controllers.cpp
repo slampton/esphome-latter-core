@@ -598,16 +598,22 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
     if (ms.has_volume && ms.volume >= 0.0f && ms.volume <= 1.0f) {
       const int in_vol_pct =
           std::clamp(static_cast<int>(std::lround(ms.volume * 100.0f)), 0, 100);
+      const int in_vol_half_pct =
+          std::clamp(static_cast<int>(std::lround(ms.volume * 200.0f)), 0, 200);
       const bool local_vol_holdoff =
           r.music.has_local_vol_tap &&
           (ms.active_speaker == prev_spk_) &&
           (static_cast<uint32_t>(ctx.now_ms - last_local_vol_tap_ms()) <=
            MusicRuntimeState::kVolHoldoffMs);
       const bool remote_vol_confirmed =
-          !ms.is_local && r.music.has_local_vol_tap && (in_vol_pct == remote_vol_pct());
+          !ms.is_local && r.music.has_local_vol_tap &&
+          (((ms.media_caps & kMediaCapVolumeHalfStep) != 0U)
+               ? (in_vol_half_pct == remote_vol_half_pct())
+               : (in_vol_pct == remote_vol_pct()));
       if (!local_vol_holdoff || remote_vol_confirmed) {
         r.music.has_local_vol_tap = false;
         remote_vol_pct() = in_vol_pct;
+        remote_vol_half_pct() = in_vol_half_pct;
         const bool local_vol_differs =
             std::isnan(ctx.local_mp_volume) || std::fabs(ms.volume - ctx.local_mp_volume) >= 0.005f;
         if (ms.is_local && local_vol_differs) {
@@ -738,7 +744,11 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
     }
 
     const bool pos_jumped = (ms.position >= 0.0f) && (std::fabs(ms.position - prev_interp_pos) > 2.5f);
-    const bool media_ui_changed =
+    const bool vol_changed =
+        (remote_vol_pct() != prev_vol_pct_) ||
+        (remote_vol_half_pct() != prev_vol_half_pct_);
+    const bool mute_changed = (ms.muted != prev_muted_);
+    const bool non_vol_media_changed =
         (ms.title != prev_title_) ||
         (ms.artist != prev_artist_) ||
         (ms.album != prev_album_) ||
@@ -747,14 +757,13 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
         (ms.speaker_name != prev_spk_name_) ||
         (ms.art_url != prev_art_) ||
         (ms.is_local != prev_is_local_) ||
-        (remote_vol_pct() != prev_vol_pct_) ||
         (ms.shuffle != prev_shuffle_) ||
         (ms.repeat_mode != prev_repeat_mode_) ||
-        (ms.muted != prev_muted_) ||
         (ms.favorite != prev_favorite_) ||
         (ms.queue_count != prev_queue_count_) ||
         (ms.media_caps != prev_media_caps_) ||
         pos_jumped;
+    const bool media_ui_changed = non_vol_media_changed || vol_changed || mute_changed;
 
     prev_title_ = ms.title;
     prev_artist_ = ms.artist;
@@ -765,6 +774,7 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
     prev_art_ = ms.art_url;
     prev_is_local_ = ms.is_local;
     prev_vol_pct_ = remote_vol_pct();
+    prev_vol_half_pct_ = remote_vol_half_pct();
     prev_shuffle_ = ms.shuffle;
     prev_repeat_mode_ = ms.repeat_mode;
     prev_muted_ = ms.muted;
@@ -774,10 +784,20 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
 
     if (media_ui_changed && !r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
         (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::MUSIC)) {
-      if (r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
-        eff.ensure_anim_poller = true;
+      if (r.nav.gui_page == PageId::MUSIC && r.music.takeover == MusicTakeover::VOLUME &&
+          (vol_changed || mute_changed)) {
+        if (!non_vol_media_changed && !mute_changed) {
+          eff.schedule_music_vol_band = true;
+        } else {
+          eff.mark_dirty_full = true;
+          eff.schedule_disp_update = true;
+        }
+      } else {
+        if (r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
+          eff.ensure_anim_poller = true;
+        }
+        eff.throttled_disp_update = true;
       }
-      eff.throttled_disp_update = true;
     }
   }
 }
@@ -838,11 +858,14 @@ void ProtoDomainReducer::reduce_remote_config_(const ProtoReduceContext &ctx, Pr
          RemoteRuntimeState::kVolHoldoffMs);
     const bool vol_confirmed =
         r.remote.has_local_vol_tap &&
-        (rem.vol_pct == r.remote.vol_pct) &&
+        (((rem.vol_caps & kRemVolHalfStep) != 0U)
+             ? (rem.vol_half_pct == r.remote.vol_half_pct)
+             : (rem.vol_pct == r.remote.vol_pct)) &&
         (rem.vol_muted == r.remote.vol_muted);
     if (slot_changed || guard_open || vol_confirmed) {
       r.remote.has_local_vol_tap = false;
       r.remote.vol_pct = rem.vol_pct;
+      r.remote.vol_half_pct = rem.vol_half_pct;
       r.remote.vol_muted = rem.vol_muted;
     }
 

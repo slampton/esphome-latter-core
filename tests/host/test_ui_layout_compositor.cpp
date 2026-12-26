@@ -1910,7 +1910,7 @@ void test_aa_font_live_fb_blending_no_halo() {
     DirtyBandTracker::align_band(exp_y0, exp_y1, SCREEN_H, got_y0, got_y1);
     LATTER_CHECK(dirty_band().band_y0() == got_y0 && dirty_band().band_y1() == got_y1);
 
-    // Remote volume change also stays partial-band.
+    // Remote volume change also stays partial-band (including half-step 62.0% -> 61.5%).
     ms.is_local = false;
     rs.music.remote_vol_pct = 50;
     const uint32_t sig_rem50 = compute_idle_state_signature(ctx);
@@ -1922,6 +1922,20 @@ void test_aa_font_live_fb_blending_no_halo() {
     LATTER_CHECK(!compute_live_sec_active(ctx));
     LATTER_CHECK(dirty_band().begin_frame(latter_core::PageId::MUSIC, sub_audio, 0U, false, 1200, sig_rem50, 100, false));
     LATTER_CHECK(!dirty_band().is_full());
+
+    ms.media_caps |= latter_core::kMediaCapVolumeHalfStep;
+    rs.music.remote_vol_pct = 62;
+    rs.music.remote_vol_half_pct = 124;  // 62.0%
+    const uint32_t sig_half = compute_idle_state_signature(ctx);
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(latter_core::PageId::MUSIC, sub_audio, 0U, false, 1200, sig_half, 100,
+                                   compute_live_sec_active(ctx));
+    rs.music.remote_vol_half_pct = 123;  // 61.5% (same rounded integer 62)
+    LATTER_CHECK(compute_idle_state_signature(ctx) == sig_half);
+    LATTER_CHECK(!compute_live_sec_active(ctx));
+    LATTER_CHECK(dirty_band().begin_frame(latter_core::PageId::MUSIC, sub_audio, 0U, false, 1200, sig_half, 100, false));
+    LATTER_CHECK(!dirty_band().is_full());
+    ms.media_caps &= static_cast<uint16_t>(~latter_core::kMediaCapVolumeHalfStep);
 
     // Muted toggle still changes idle_state_sig -> full redraw.
     ms.muted = true;

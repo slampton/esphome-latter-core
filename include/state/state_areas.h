@@ -41,6 +41,7 @@ inline constexpr uint16_t kRemVolSet      = 0x01U;
 inline constexpr uint16_t kRemVolStep     = 0x02U;
 inline constexpr uint16_t kRemVolMute     = 0x04U;
 inline constexpr uint16_t kRemVolHasLevel = 0x08U;
+inline constexpr uint16_t kRemVolHalfStep = 0x10U;
 
 inline constexpr uint16_t kRemCapTextInput = 0x01U;
 
@@ -167,6 +168,7 @@ struct RemoteState {
   std::string slots_summary = "";
   std::string vol_target_name = "";
   int vol_pct = -1;
+  int vol_half_pct = -1;
   bool vol_muted = false;
   uint16_t vol_caps = 0;
   uint16_t remote_caps = 0;
@@ -331,6 +333,7 @@ struct RemoteRuntimeState {
   uint32_t feedback_timer = 0;
   std::string vol_target_name = "";
   int vol_pct = -1;
+  int vol_half_pct = -1;
   bool vol_muted = false;
   uint16_t vol_caps = 0;
   uint16_t remote_caps = 0;
@@ -350,6 +353,10 @@ struct RemoteRuntimeState {
     bool changed = false;
     if (vol_pct != rem.vol_pct) {
       vol_pct = rem.vol_pct;
+      changed = true;
+    }
+    if (vol_half_pct != rem.vol_half_pct) {
+      vol_half_pct = rem.vol_half_pct;
       changed = true;
     }
     if (vol_muted != rem.vol_muted) {

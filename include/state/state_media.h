@@ -153,8 +153,9 @@ inline constexpr uint16_t kMediaCapNextTrack      = 0x0020U;
 inline constexpr uint16_t kMediaCapShuffleSet     = 0x0040U;
 inline constexpr uint16_t kMediaCapRepeatSet      = 0x0080U;
 inline constexpr uint16_t kMediaCapGrouping       = 0x0100U;
-inline constexpr uint16_t kMediaCapMusicAssistant = 0x0200U;
-inline constexpr uint16_t kMediaCapFavorite       = 0x0400U;
+inline constexpr uint16_t kMediaCapMusicAssistant  = 0x0200U;
+inline constexpr uint16_t kMediaCapFavorite        = 0x0400U;
+inline constexpr uint16_t kMediaCapVolumeHalfStep  = 0x0800U;
 inline constexpr uint16_t kMediaCapDefault        =
     kMediaCapPause | kMediaCapSeek | kMediaCapVolumeSet | kMediaCapVolumeMute |
     kMediaCapPreviousTrack | kMediaCapNextTrack;
@@ -335,6 +336,7 @@ struct MusicRuntimeState {
   int skip_burst_count = 0;
   uint32_t skip_last_tap_ms = 0;
   int remote_vol_pct = 70;
+  int remote_vol_half_pct = 140;
   uint32_t last_local_vol_tap_ms = 0;
   bool has_local_vol_tap = false;
   uint32_t remote_play_override_ms = 0;
@@ -451,8 +453,11 @@ struct MusicRuntimeState {
         if (!ms.is_local && ms.has_volume && ms.volume >= 0.0f && ms.volume <= 1.0f) {
           const int canon_pct =
               std::clamp(static_cast<int>(std::lround(ms.volume * 100.0f)), 0, 100);
-          if (remote_vol_pct != canon_pct) {
+          const int canon_half_pct =
+              std::clamp(static_cast<int>(std::lround(ms.volume * 200.0f)), 0, 200);
+          if (remote_vol_pct != canon_pct || remote_vol_half_pct != canon_half_pct) {
             remote_vol_pct = canon_pct;
+            remote_vol_half_pct = canon_half_pct;
             reverted = true;
           }
         }

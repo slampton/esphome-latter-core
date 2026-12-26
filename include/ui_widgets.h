@@ -541,7 +541,9 @@ void render_center_arbor_aa(Rgb565Surface &it, int cx, int cy,
 
 struct VolumePopoverViewSpec {
   int vol_pct{-1};
+  int vol_half_pct{-1};
   bool has_pct{false};
+  bool half_step{false};
   bool muted{false};
   uint16_t pressed_wid{WidgetId::NONE};
   VolumePopoverWidgetIds wids{};

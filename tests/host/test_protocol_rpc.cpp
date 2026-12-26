@@ -1015,7 +1015,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122301L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122501L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
@@ -1802,13 +1802,70 @@ void test_protocol_and_optimistic_sync() {
     // Remote page volume holdoff reconciles back to canonical RemoteState on expiry
     remote_state().epoch = 1U;
     remote_state().vol_pct = 60;
+    remote_state().vol_half_pct = 120;
     remote_state().vol_muted = false;
     set_remote_local_volume(65, 11000U);
-    LATTER_CHECK(rs.remote.vol_pct == 65 && rs.remote.has_local_vol_tap);
+    LATTER_CHECK(rs.remote.vol_pct == 65 && rs.remote.vol_half_pct == 130 && rs.remote.has_local_vol_tap);
     LATTER_CHECK(!rs.remote.expire_vol_holdoff(remote_state(), 14000U));
     LATTER_CHECK(rs.remote.vol_pct == 65 && rs.remote.has_local_vol_tap);
     LATTER_CHECK(rs.remote.expire_vol_holdoff(remote_state(), 14001U));
-    LATTER_CHECK(rs.remote.vol_pct == 60 && !rs.remote.has_local_vol_tap);
+    LATTER_CHECK(rs.remote.vol_pct == 60 && rs.remote.vol_half_pct == 120 && !rs.remote.has_local_vol_tap);
+
+    // Half-step (0.5%) volume parsing & immediate Music Volume popover band redraw
+    {
+      proto_domain_reducer().reset();
+      rs.nav.gui_page = PageId::MUSIC;
+      rs.nav.display_power_state = 0;
+      rs.nav.quick_actions_open = false;
+      rs.music.takeover = MusicTakeover::VOLUME;
+      mt[static_cast<size_t>(MediaField::VOLUME)] = "62.0";
+      mt[static_cast<size_t>(MediaField::MEDIA_CAPS)] =
+          std::to_string(kMediaCapVolumeSet | kMediaCapVolumeMute | kMediaCapVolumeHalfStep);
+      LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 5U, mt), ms, 15000U));
+      vctx.now_ms = 15000U;
+      (void)proto_domain_reducer().reduce("active_media", vctx);
+      LATTER_CHECK(rs.music.remote_vol_pct == 62 && rs.music.remote_vol_half_pct == 124);
+
+      // Stepping 62.0 -> 61.5 keeps rounded int pct at 62, yet changes remote_vol_half_pct (124 -> 123)
+      // and triggers an immediate volume-band redraw without waiting on throttled_disp_update.
+      mt[static_cast<size_t>(MediaField::VOLUME)] = "61.5";
+      LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 6U, mt), ms, 15100U));
+      vctx.now_ms = 15100U;
+      const auto eff_half = proto_domain_reducer().reduce("active_media", vctx);
+      LATTER_CHECK(rs.music.remote_vol_half_pct == 123);
+      LATTER_CHECK(eff_half.schedule_music_vol_band && !eff_half.throttled_disp_update);
+
+      // Mute toggle while volume popover is open schedules immediate full redraw (not throttled)
+      mt[static_cast<size_t>(MediaField::MUTED)] = "1";
+      LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 7U, mt), ms, 15200U));
+      vctx.now_ms = 15200U;
+      const auto eff_mute = proto_domain_reducer().reduce("active_media", vctx);
+      LATTER_CHECK(ms.muted && eff_mute.schedule_disp_update && !eff_mute.throttled_disp_update);
+      mt[static_cast<size_t>(MediaField::MUTED)] = "0";
+      rs.music.takeover = MusicTakeover::NONE;
+    }
+
+    // Half-step remote_config vol_pct parsing & reduction
+    {
+      std::vector<std::string> rt(static_cast<size_t>(RemoteField::COUNT));
+      rt[static_cast<size_t>(RemoteField::ACTIVE_SLOT)] = "1";
+      rt[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "1";
+      rt[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] = "1|AVR|media_player.avr|media_player|garage|on";
+      rt[static_cast<size_t>(RemoteField::VOL_TARGET_NAME)] = "AVR";
+      rt[static_cast<size_t>(RemoteField::VOL_PCT)] = "61.5";
+      rt[static_cast<size_t>(RemoteField::VOL_MUTED)] = "0";
+      rt[static_cast<size_t>(RemoteField::VOL_CAPS)] =
+          std::to_string(kRemVolSet | kRemVolStep | kRemVolHasLevel | kRemVolHalfStep);
+      rt[static_cast<size_t>(RemoteField::REMOTE_CAPS)] = "0";
+      rt[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "1";
+      RemoteState rem_st{};
+      LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(1U, 1U, rt), rem_st));
+      LATTER_CHECK(rem_st.vol_pct == 62 && rem_st.vol_half_pct == 123);
+      LATTER_CHECK((rem_st.vol_caps & kRemVolHalfStep) != 0U);
+      rt[static_cast<size_t>(RemoteField::VOL_PCT)] = "61.0";
+      LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(1U, 2U, rt), rem_st));
+      LATTER_CHECK(rem_st.vol_pct == 61 && rem_st.vol_half_pct == 122);
+    }
 
     latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};

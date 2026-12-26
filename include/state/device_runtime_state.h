@@ -667,6 +667,7 @@ inline bool trigger_alert_banner(std::string_view title, std::string_view messag
 // ==============================================================================
 
 inline int &remote_vol_pct() { return runtime_state().music.remote_vol_pct; }
+inline int &remote_vol_half_pct() { return runtime_state().music.remote_vol_half_pct; }
 inline uint32_t &last_local_vol_tap_ms() { return runtime_state().music.last_local_vol_tap_ms; }
 inline uint32_t &remote_play_override_ms() { return runtime_state().music.remote_play_override_ms; }
 inline bool &remote_play_override_state() { return runtime_state().music.remote_play_override_state; }
@@ -1075,6 +1076,7 @@ inline bool *remote_slot_states_on() { return runtime_state().remote.slot_states
 inline int &remote_control_page() { return runtime_state().remote.control_page; }
 inline std::string &remote_vol_target_name() { return runtime_state().remote.vol_target_name; }
 inline int &remote_target_vol_pct() { return runtime_state().remote.vol_pct; }
+inline int &remote_target_vol_half_pct() { return runtime_state().remote.vol_half_pct; }
 inline bool &remote_vol_muted() { return runtime_state().remote.vol_muted; }
 inline uint16_t &remote_vol_caps() { return runtime_state().remote.vol_caps; }
 inline uint16_t &remote_caps() { return runtime_state().remote.remote_caps; }
@@ -1084,7 +1086,9 @@ inline bool &remote_has_local_vol_tap() { return runtime_state().remote.has_loca
 inline void set_remote_local_volume(int pct,
                                     uint32_t now_ms,
                                     RemoteRuntimeState &rem = runtime_state().remote) {
-  rem.vol_pct = std::clamp(pct, 0, 100);
+  const int cl = std::clamp(pct, 0, 100);
+  rem.vol_pct = cl;
+  rem.vol_half_pct = cl * 2;
   rem.last_local_vol_tap_ms = now_ms;
   rem.has_local_vol_tap = true;
 }
@@ -1216,6 +1220,7 @@ struct ProtoDomainEffects {
   bool reset_ambient_frame_ms{false};
   bool ensure_anim_poller{false};
   bool schedule_disp_update{false};
+  bool schedule_music_vol_band{false};
   bool throttled_disp_update{false};
   bool sync_local_volume{false};
   float local_volume_0_to_1{0.0f};
@@ -1286,6 +1291,7 @@ class ProtoDomainReducer {
   bool active_media_primed_{false};
   bool prev_default_playing_{false};
   int prev_vol_pct_{-1};
+  int prev_vol_half_pct_{-1};
   bool prev_shuffle_{false};
   uint8_t prev_repeat_mode_{0};
   bool prev_muted_{false};

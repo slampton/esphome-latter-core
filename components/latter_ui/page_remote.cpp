@@ -221,6 +221,9 @@ LATTER_NOINLINE void render_remote_volume_popover(Rgb565Surface &it, const UiFra
 
   ui::VolumePopoverViewSpec spec{};
   spec.vol_pct = (raw_pct >= 0) ? std::clamp(raw_pct, 0, 100) : 0;
+  spec.half_step = (caps & kRemVolHalfStep) != 0U;
+  const int raw_half = remote_target_vol_half_pct();
+  spec.vol_half_pct = (raw_half >= 0) ? std::clamp(raw_half, 0, 200) : (spec.vol_pct * 2);
   spec.has_pct = (raw_pct >= 0) || ((caps & kRemVolHasLevel) != 0U);
   spec.muted = muted;
   spec.pressed_wid = pressed_wid;

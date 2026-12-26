@@ -480,8 +480,15 @@ bool parse_proto_remote_payload(std::string_view payload, RemoteState &st) {
   st.configured_count = proto_parse_int(f[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)], 0);
   st.slots_summary    = std::string(f[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)]);
   st.vol_target_name  = std::string(f[static_cast<size_t>(RemoteField::VOL_TARGET_NAME)]);
-  const int raw_vol_pct = proto_parse_int(f[static_cast<size_t>(RemoteField::VOL_PCT)], -1);
-  st.vol_pct          = (raw_vol_pct >= 0) ? std::clamp(raw_vol_pct, 0, 100) : -1;
+  const float raw_vol = proto_parse_float(f[static_cast<size_t>(RemoteField::VOL_PCT)], NAN);
+  if (!std::isnan(raw_vol) && raw_vol >= 0.0f) {
+    const float clamped_vol = std::clamp(raw_vol, 0.0f, 100.0f);
+    st.vol_half_pct = std::clamp(static_cast<int>(std::lround(clamped_vol * 2.0f)), 0, 200);
+    st.vol_pct      = std::clamp(static_cast<int>(std::lround(clamped_vol)), 0, 100);
+  } else {
+    st.vol_half_pct = -1;
+    st.vol_pct      = -1;
+  }
   st.vol_muted        = proto_parse_bool(f[static_cast<size_t>(RemoteField::VOL_MUTED)]);
   const uint32_t raw_vcaps = proto_parse_u32(f[static_cast<size_t>(RemoteField::VOL_CAPS)], 0U);
   st.vol_caps         = static_cast<uint16_t>(raw_vcaps & 0xFFFFU);

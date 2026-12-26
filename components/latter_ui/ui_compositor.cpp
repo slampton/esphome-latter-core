@@ -1005,9 +1005,12 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.mode_bar_win_start)) * 16777619U;
     }
     rm_sig = (rm_sig ^ rem.rev ^ static_cast<uint32_t>(rem.configured_count)) * 16777619U;
+    const int rem_vol_sig_src = ((rs.remote.vol_caps & kRemVolHalfStep) != 0U)
+                                    ? remote_target_vol_half_pct()
+                                    : remote_target_vol_pct();
     const uint32_t vol_sig_val = (rs.nav.remote_subpage == RemoteSubpage::VOLUME)
                                      ? ((remote_target_vol_pct() >= 0) ? 1U : 0U)
-                                     : static_cast<uint32_t>(remote_target_vol_pct());
+                                     : static_cast<uint32_t>(rem_vol_sig_src);
     rm_sig = (rm_sig ^ vol_sig_val) * 16777619U;
     rm_sig = (rm_sig ^ (rs.remote.vol_muted ? 1U : 0U)) * 16777619U;
     rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.vol_caps)) * 16777619U;
@@ -1211,7 +1214,12 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
           (ctx.now_ms - rs.music.takeover_interacted_ms) >= 4800U) {
         return true;
       }
-      const int cur_vol = std::clamp(ms.is_local ? ctx.spk_vol_pct : rs.music.remote_vol_pct, 0, 100);
+      const int cur_vol =
+          ms.is_local
+              ? (std::clamp(ctx.spk_vol_pct, 0, 100) * 2)
+              : (((ms.media_caps & kMediaCapVolumeHalfStep) != 0U)
+                     ? std::clamp(rs.music.remote_vol_half_pct, 0, 200)
+                     : (std::clamp(rs.music.remote_vol_pct, 0, 100) * 2));
       const int cur_sub = compute_active_subpage_id(rs);
       if (dirty_band().last_page != PageId::MUSIC || dirty_band().last_subpage != cur_sub ||
           s_last_music_audio_vol_pct < 0) {
@@ -1380,7 +1388,11 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
       return false;
     }
     if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
-      const int cur_vol = std::clamp(remote_target_vol_pct(), -1, 100);
+      const int cur_vol = ((remote_vol_caps() & kRemVolHalfStep) != 0U)
+                              ? std::clamp(remote_target_vol_half_pct(), -1, 200)
+                              : ((remote_target_vol_pct() >= 0)
+                                     ? (std::clamp(remote_target_vol_pct(), 0, 100) * 2)
+                                     : -1);
       if (dirty_band().last_page != PageId::REMOTE || dirty_band().last_subpage != cur_sub ||
           !s_has_remote_vol_pct) {
         s_last_remote_vol_pct = cur_vol;
