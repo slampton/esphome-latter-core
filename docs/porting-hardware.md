@@ -130,9 +130,11 @@ Optional `latter_core:` keys:
 | :--- | :--- |
 | `backlight.{pin, en_pin, en_inverted, inverted, custom}` | `LATTER_BACKLIGHT_*` — LCD panels with PWM/analog-dimmed backlight, active-low `EN` (`en_inverted: true`), or custom driver (`custom: true` binding `rs.hw_set_backlight_level`) |
 | `backlight.{pwm_hz, pwm_bits, duty_min_pm, duty_max_pm}` | `LATTER_BACKLIGHT_PWM_*` / `DUTY_*_PM` — PWM frequency, resolution, and usable duty window in permille (`0..1000`; use `>= 5000 Hz` for RC-filtered analog-dimming boost converters) |
-| `display.{dc_pin, corner_r, dsi_iram_safe, bri_gamma_x100, bri_dcs_min, bri_dcs_max}` | 1-lane SPI DC pin, custom bezel corner radius, MIPI-DSI IRAM-safe OTA throttling, and panel brightness curve overrides |
+| `backlight.{subfloor_toe_pct, subfloor_min_q8}` | `LATTER_BACKLIGHT_SUBFLOOR_*` — RGB565 Bayer-dithered sub-floor luma toe (`0..50%` toe / `1..255` Q8 minimum gain) for bistable analog-dimming drivers |
+| `display.{dc_pin, corner_r, view_scale, dsi_iram_safe, bri_gamma_x100, bri_dcs_min, bri_dcs_max}` | 1-lane SPI DC pin, custom bezel corner radius, isotropic `view_scale` multiplier (`0.75..2.0`, `LATTER_VIEW_SCALE_PCT`), MIPI-DSI IRAM-safe OTA throttling, and panel brightness curve overrides |
 | `power.{c6_reset_pin, battery_mah, pmu_*}` | ESP32-C6 co-processor reset pin, cell capacity (`<= 20000` mAh; AXP2101 0.5C charge current, OCV curve & empty cutoff), and AXP2101 rail keep-masks |
-| `capabilities.{video_stream, hw_jpeg}` | Video streaming and hardware JPEG decode capability flags (gating Live Doorbell Popup cleanly) |
+| `audio.{dac_vol_min, dac_vol_max}` | `LATTER_DAC_VOL_MIN` / `LATTER_DAC_VOL_MAX` — hardware DAC volume floor (`0.05..0.70`) and ceiling (`0.40..0.85`) |
+| `capabilities.{video_stream, video_max_dim, hw_jpeg}` | Video streaming, maximum decode dimension (`256..1280` multiple of `16`, `LATTER_VIDEO_MAX_DIM`), and hardware JPEG decode capability flags (gating Live Doorbell Popup cleanly) |
 | `diagnostics.{nvs_guard, twdt_breadcrumb}` | Enable/disable NVS write-guard linker wraps (`--wrap=nvs_set_blob` / `esp_flash_erase_region`) and TWDT ISR breadcrumbs (both `true` by default) |
 
 ### Light sleep (ESP32-S3 battery boards)

@@ -526,7 +526,7 @@ DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms, bool 
     rs.music.hud_timer = now_ms;
   }
   if (had_reel) {
-    rs.nav.quick_actions_open = false;
+    rs.nav.clear_quick_actions();
     if (return_to_start_on_reel) {
       navigate_to_start_screen(now_ms);
     }
@@ -763,7 +763,7 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     rs.showcase.va_stage = 0U;
     rs.showcase.silent_find_my = false;
     rs.showcase.silent_alarm = false;
-    rs.nav.quick_actions_open = false;
+    rs.nav.clear_quick_actions();
     rs.showcase.screensaver_style_override = static_cast<int8_t>(style_idx);
 
     const bool is_photo = (style_idx == find_pref_option_index(kPrefOptsScreensaverStyle, "Photo Frame"));
@@ -952,9 +952,7 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
       if (!from_reel) rs.showcase.reel_active = false;
       rs.showcase.touch_keep_awake(now_ms);
       if (rs.stopwatch.running) {
-        rs.stopwatch.elapsed_ms = (now_ms >= rs.stopwatch.start_time_ms)
-                                      ? (now_ms - rs.stopwatch.start_time_ms)
-                                      : rs.stopwatch.elapsed_ms;
+        rs.stopwatch.elapsed_ms = static_cast<uint32_t>(now_ms - rs.stopwatch.start_time_ms);
         rs.stopwatch.running = false;
       }
       rs.showcase.stopwatch_owned = true;

@@ -34,13 +34,13 @@ void test_tile_grid_traits_and_6geom_bezel_invariants() {
   };
 
   // Extra edge-case trait checks
-  static_assert(tile_grid_cols_for(800, 480, false) == 4);
-  static_assert(tile_grid_rows_for(800, 480, false) == 2);
-  static_assert(tile_grid_cols_for(360, 360, true) == 2);
-  static_assert(tile_grid_rows_for(360, 360, true) == 2);
-  static_assert(tile_grid_cols_for(1280, 800, false) == 4);
-  static_assert(tile_grid_cols_for(800, 800, true) == 2);
-  static_assert(tile_grid_rows_for(1024, 600, false) == 3);
+  static_assert(tile_grid_cols_for(800, 480, false, 266, 0, false) == 4);
+  static_assert(tile_grid_rows_for(800, 480, false, 266, 0, false) == 2);
+  static_assert(tile_grid_cols_for(360, 360, true, 266, 0, false) == 2);
+  static_assert(tile_grid_rows_for(360, 360, true, 266, 0, false) == 2);
+  static_assert(tile_grid_cols_for(1280, 800, false, 266, 0, false) == 4);
+  static_assert(tile_grid_cols_for(800, 800, true, 266, 0, false) == 2);
+  static_assert(tile_grid_rows_for(1024, 600, false, 266, 0, false) == 3);
 
   for (const auto &b : kBoards) {
     const int cols = tile_grid_cols_for(b.w, b.h, b.round, b.ppi, b.view_scale_pct, b.stationary);
@@ -281,8 +281,8 @@ void test_protocol_v1_15col_titles_and_hibernate_v3() {
     sc.clear();
     LATTER_CHECK(load_hibernate_snapshot_if_cold());
 
-    const int cols = tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-    const int rows = tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    const int cols = effective_tile_grid_cols();
+    const int rows = effective_tile_grid_rows();
     // Page 0 holds 1 wide (2 cells) + (cols*rows - 2) 1x1 items = cols*rows - 1 items!
     const size_t expected_pg0 = static_cast<size_t>(cols * rows - 1);
     LATTER_CHECK(sc.pinned_items.size() == expected_pg0);
@@ -323,8 +323,8 @@ void test_tile_grid_render_and_horizontal_touch() {
 
   // Page 0: mix of 1x1, 2x1 wide, 1x2 tall, plus extra items to verify >6 slot taps on 3x3/4x3
   // and multi-page horizontal navigation across all 6 boards.
-  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+  const int cols = effective_tile_grid_cols();
+  const int rows = effective_tile_grid_rows();
   const int per_pg = cols * rows;
   for (int i = 0; i < per_pg + 4; ++i) {
     ShortcutItem it{};
@@ -359,7 +359,7 @@ void test_tile_grid_render_and_horizontal_touch() {
   // On 3x3 (9 slots) / 4x3 (12 slots), verify slots >= 6 exist and dispatch cleanly!
   MockRpcOutbox rpc_box{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  latter_rpc::bind_sensor_sink(&rpc_box);
+  bind_test_rpc_outbox(&rpc_box);
   link_state().ha_connected = true;
 
   if (per_pg > 6) {
@@ -372,7 +372,7 @@ void test_tile_grid_render_and_horizontal_touch() {
     for (const auto &f : rpc_box.published) wire += f;
     LATTER_CHECK(wire.find("light.pin_7") != std::string::npos);
   }
-  latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+  reset_test_rpc_outbox();
 
   // 2. Horizontal swipe RIGHT on page 0 -> boundary edge bounce (Horizontal) & full-frame bounce flag!
   const int swipe_dx = KinematicMetrics::for_ppi(LATTER_PANEL_PPI).swipe_live_px + 14;
@@ -665,8 +665,8 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
       uint8_t cs;
       uint8_t rs;
     };
-    const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-    const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    const int cols = effective_tile_grid_cols();
+    const int rows = effective_tile_grid_rows();
     const auto geom = compute_tile_grid_geom(SCREEN_W, SCREEN_H, LATTER_CORNER_R,
                                              LATTER_ROUND_DISPLAY != 0, cols, rows);
     const TileRect r11 = tile_grid_cell_rect(geom, 0, 0, 1, 1);
@@ -720,7 +720,7 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
 
     MockRpcOutbox rpc_box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&rpc_box);
+    bind_test_rpc_outbox(&rpc_box);
     link_state().ha_connected = true;
 
     auto &rs = runtime_state();
@@ -894,7 +894,36 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
     LATTER_CHECK(rs.nav.pinned_menu_page == 0);
 
-    latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+    // FW-23: Jump Page 0 -> Page 1 (visual), open entity inspector from Page 1, tap < Back ->
+    // returns to Page 1 with pinned_return_page == 0 preserved (second < Back returns to Page 0).
+    rs.nav.pinned_menu_page = 0;
+    rs.nav.pinned_return_page = 0;
+    rs.nav.pinned_menu_page = 1;
+    ShortcutItem insp_tile{};
+    insp_tile.kind = ShortcutKind::ENTITY;
+    insp_tile.target = "light.desk";
+    insp_tile.action = "inspect";
+    insp_tile.label = "Desk";
+    insp_tile.state = 1;
+    sc.pinned_items.push_back(insp_tile);
+    render_now(7600U);
+    const HitRegion *jump_slot = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE);
+    if (jump_slot != nullptr) {
+      eng.on_touch_down(jump_slot->cx(), jump_slot->cy(), 7700U);
+      eng.on_touch_up(7730U);
+      if (rs.nav.gui_page == PageId::AREA) {
+        render_now(7800U);
+        const HitRegion *ret1 = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+        LATTER_CHECK(ret1 != nullptr);
+        eng.on_touch_down(ret1->cx(), ret1->cy(), 7900U);
+        eng.on_touch_up(7930U);
+        LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
+        LATTER_CHECK(rs.nav.pinned_menu_page == 1);
+        LATTER_CHECK(rs.nav.pinned_return_page == 0);
+      }
+    }
+
+    reset_test_rpc_outbox();
   }
 }
 
@@ -957,9 +986,9 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
     LATTER_CHECK(sig2 != sig1 && sig2 != sig0);
   }
 
-  // 3. HibernateSnapshot v3 pack/unpack roundtrip preserves ShortcutAccent::CUSTOM + exact RGB
+  // 3. HibernateSnapshot v1 pack/unpack roundtrip preserves ShortcutAccent::CUSTOM + exact RGB
   {
-    static_assert(kHibernateSnapshotVersion == 3U);
+    static_assert(kHibernateSnapshotVersion == 1U);
     static_assert(std::is_trivially_copyable_v<HibernateSnapshot>);
 
     auto check_roundtrip = [](const ShortcutItem &src) {

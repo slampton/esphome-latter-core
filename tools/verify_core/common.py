@@ -56,7 +56,7 @@ LOSSY_UI_RE: Final[re.Pattern[str]] = re.compile(
 RAW_IT_DRAW_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w.>])it\.(?:line|rectangle|filled_rectangle|circle|filled_circle|triangle|filled_triangle|print|printf)\s*\("
 )
-BANNED_TERMS_RE: Final[re.Pattern[str]] = re.compile(r"\b(household|households)\b", re.IGNORECASE)
+BANNED_TERMS_RE: Final[re.Pattern[str]] = re.compile(r"\b(households?|fleets?)\b", re.IGNORECASE)
 DEVICE_SLUG_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:pocket-assistant|wrist-assist|mobile-assistant|remote-assistant|desk-assistant)\b",
     re.IGNORECASE,
@@ -338,89 +338,103 @@ def resolve_substitutions(value: str, subs: dict[str, str]) -> str:
     return out
 
 
-_CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool]]]] = {
+CORE_BOOL_TRUE: Final[frozenset[str]] = frozenset({"true", "yes", "on", "1"})
+CORE_BOOL_FALSE: Final[frozenset[str]] = frozenset({"false", "no", "off", "0"})
+
+# Authoritative schema-to-macro mapping mirroring components/latter_core/__init__.py
+# section -> yaml_key -> (LATTER_* macro, is_bool, is_gpio_pin)
+CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool, bool]]]] = {
     "display": {
-        "width": ("LATTER_SCREEN_W", False),
-        "height": ("LATTER_SCREEN_H", False),
-        "ppi": ("LATTER_PANEL_PPI", False),
-        "round": ("LATTER_ROUND_DISPLAY", True),
-        "ips": ("LATTER_PANEL_IPS", True),
-        "dcs_sleep": ("LATTER_PANEL_DCS_SLEEP", True),
-        "dc_pin": ("LATTER_DISPLAY_DC_PIN", False),
-        "corner_r": ("LATTER_CORNER_R", False),
-        "view_scale": ("LATTER_VIEW_SCALE_PCT", False),
-        "dsi_iram_safe": ("LATTER_DSI_IRAM_SAFE", True),
-        "bri_gamma_x100": ("LATTER_BRI_GAMMA_X100", False),
-        "bri_dcs_min": ("LATTER_BRI_DCS_MIN", False),
-        "bri_dcs_max": ("LATTER_BRI_DCS_MAX", False),
-        "touch_int_pin": ("LATTER_TOUCH_INT_PIN", False),
-        "touch_rst_pin": ("LATTER_TOUCH_RST_PIN", False),
+        "width": ("LATTER_SCREEN_W", False, False),
+        "height": ("LATTER_SCREEN_H", False, False),
+        "ppi": ("LATTER_PANEL_PPI", False, False),
+        "round": ("LATTER_ROUND_DISPLAY", True, False),
+        "ips": ("LATTER_PANEL_IPS", True, False),
+        "dcs_sleep": ("LATTER_PANEL_DCS_SLEEP", True, False),
+        "dc_pin": ("LATTER_DISPLAY_DC_PIN", False, True),
+        "corner_r": ("LATTER_CORNER_R", False, False),
+        "view_scale": ("LATTER_VIEW_SCALE_PCT", False, False),
+        "dsi_iram_safe": ("LATTER_DSI_IRAM_SAFE", True, False),
+        "bri_gamma_x100": ("LATTER_BRI_GAMMA_X100", False, False),
+        "bri_dcs_min": ("LATTER_BRI_DCS_MIN", False, False),
+        "bri_dcs_max": ("LATTER_BRI_DCS_MAX", False, False),
+        "touch_int_pin": ("LATTER_TOUCH_INT_PIN", False, True),
+        "touch_rst_pin": ("LATTER_TOUCH_RST_PIN", False, True),
     },
     "backlight": {
-        "pin": ("LATTER_BACKLIGHT_PIN", False),
-        "en_pin": ("LATTER_BACKLIGHT_EN_PIN", False),
-        "en_inverted": ("LATTER_BACKLIGHT_EN_INVERTED", True),
-        "inverted": ("LATTER_BACKLIGHT_INVERTED", True),
-        "custom": ("LATTER_BACKLIGHT_CUSTOM", True),
-        "pwm_hz": ("LATTER_BACKLIGHT_PWM_HZ", False),
-        "pwm_bits": ("LATTER_BACKLIGHT_PWM_BITS", False),
-        "duty_min_pm": ("LATTER_BACKLIGHT_DUTY_MIN_PM", False),
-        "duty_max_pm": ("LATTER_BACKLIGHT_DUTY_MAX_PM", False),
-        "subfloor_toe_pct": ("LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT", False),
-        "subfloor_min_q8": ("LATTER_BACKLIGHT_SUBFLOOR_MIN_Q8", False),
+        "pin": ("LATTER_BACKLIGHT_PIN", False, True),
+        "en_pin": ("LATTER_BACKLIGHT_EN_PIN", False, True),
+        "en_inverted": ("LATTER_BACKLIGHT_EN_INVERTED", True, False),
+        "inverted": ("LATTER_BACKLIGHT_INVERTED", True, False),
+        "custom": ("LATTER_BACKLIGHT_CUSTOM", True, False),
+        "pwm_hz": ("LATTER_BACKLIGHT_PWM_HZ", False, False),
+        "pwm_bits": ("LATTER_BACKLIGHT_PWM_BITS", False, False),
+        "duty_min_pm": ("LATTER_BACKLIGHT_DUTY_MIN_PM", False, False),
+        "duty_max_pm": ("LATTER_BACKLIGHT_DUTY_MAX_PM", False, False),
+        "subfloor_toe_pct": ("LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT", False, False),
+        "subfloor_min_q8": ("LATTER_BACKLIGHT_SUBFLOOR_MIN_Q8", False, False),
     },
     "power": {
-        "battery_mah": ("LATTER_BATTERY_MAH", False),
-        "pwr_key_pin": ("LATTER_PWR_KEY_PIN", False),
-        "pwr_key_active_high": ("LATTER_PWR_KEY_ACTIVE_HIGH", True),
-        "pwr_key_deep_sleep_wake": ("LATTER_PWR_KEY_DEEP_SLEEP_WAKE", True),
-        "action_btn_pin": ("LATTER_ACTION_BTN_PIN", False),
-        "imu_int1_pin": ("LATTER_IMU_INT1_PIN", False),
-        "c6_reset_pin": ("LATTER_C6_RESET_PIN", False),
-        "pmu_ts_disable": ("LATTER_PMU_TS_DISABLE", True),
-        "pmu_dcdc_keep_mask": ("LATTER_PMU_DCDC_KEEP_MASK", False),
-        "pmu_ldo_keep_mask": ("LATTER_PMU_LDO_KEEP_MASK", False),
+        "battery_mah": ("LATTER_BATTERY_MAH", False, False),
+        "pwr_key_pin": ("LATTER_PWR_KEY_PIN", False, True),
+        "pwr_key_active_high": ("LATTER_PWR_KEY_ACTIVE_HIGH", True, False),
+        "pwr_key_deep_sleep_wake": ("LATTER_PWR_KEY_DEEP_SLEEP_WAKE", True, False),
+        "action_btn_pin": ("LATTER_ACTION_BTN_PIN", False, True),
+        "imu_int1_pin": ("LATTER_IMU_INT1_PIN", False, True),
+        "c6_reset_pin": ("LATTER_C6_RESET_PIN", False, True),
+        "pmu_ts_disable": ("LATTER_PMU_TS_DISABLE", True, False),
+        "pmu_dcdc_keep_mask": ("LATTER_PMU_DCDC_KEEP_MASK", False, False),
+        "pmu_ldo_keep_mask": ("LATTER_PMU_LDO_KEEP_MASK", False, False),
+    },
+    "audio": {
+        "out_rate": ("LATTER_AUDIO_OUT_RATE", False, False),
+        "out_channels": ("LATTER_AUDIO_OUT_CH", False, False),
+        "out_bits": ("LATTER_AUDIO_OUT_BITS", False, False),
+        "in_rate": ("LATTER_AUDIO_IN_RATE", False, False),
+        "dac_vol_min": ("LATTER_AUDIO_DAC_VOL_MIN_PM", False, False),
+        "dac_vol_max": ("LATTER_AUDIO_DAC_VOL_MAX_PM", False, False),
     },
     "capabilities": {
-        "imu": ("LATTER_HAS_IMU", True),
-        "battery": ("LATTER_HAS_BATTERY", True),
-        "rtc": ("LATTER_HAS_RTC", True),
-        "stationary": ("LATTER_IS_STATIONARY", True),
-        "wearable": ("LATTER_IS_WEARABLE", True),
-        "video_stream": ("LATTER_HAS_VIDEO_STREAM", True),
-        "video_max_dim": ("LATTER_VIDEO_MAX_VIEWPORT_DIM", False),
-        "hw_jpeg": ("LATTER_HAS_HW_JPEG", True),
+        "imu": ("LATTER_HAS_IMU", True, False),
+        "battery": ("LATTER_HAS_BATTERY", True, False),
+        "rtc": ("LATTER_HAS_RTC", True, False),
+        "stationary": ("LATTER_IS_STATIONARY", True, False),
+        "wearable": ("LATTER_IS_WEARABLE", True, False),
+        "video_stream": ("LATTER_HAS_VIDEO_STREAM", True, False),
+        "video_max_dim": ("LATTER_VIDEO_MAX_VIEWPORT_DIM", False, False),
+        "hw_jpeg": ("LATTER_HAS_HW_JPEG", True, False),
     },
     "drivers": {
-        "pmu_axp2101": ("LATTER_DRV_PMU_AXP2101", True),
-        "rtc_pcf85063": ("LATTER_DRV_RTC_PCF85063", True),
-        "imu_qmi8658": ("LATTER_DRV_IMU_QMI8658", True),
-        "codec_es8311": ("LATTER_DRV_CODEC_ES8311", True),
+        "pmu_axp2101": ("LATTER_DRV_PMU_AXP2101", True, False),
+        "rtc_pcf85063": ("LATTER_DRV_RTC_PCF85063", True, False),
+        "imu_qmi8658": ("LATTER_DRV_IMU_QMI8658", True, False),
+        "codec_es8311": ("LATTER_DRV_CODEC_ES8311", True, False),
     },
     "diagnostics": {
-        "nvs_guard": ("LATTER_DIAG_NVS_GUARD", True),
-        "twdt_breadcrumb": ("LATTER_DIAG_TWDT_BREADCRUMB", True),
+        "nvs_guard": ("LATTER_DIAG_NVS_GUARD", True, False),
+        "twdt_breadcrumb": ("LATTER_DIAG_TWDT_BREADCRUMB", True, False),
     },
 }
 
 
-def parse_latter_core_flags(yaml_text: str) -> dict[str, str]:
-    """Extract effective LATTER_* defines from typed `latter_core:` YAML."""
-    code = strip_yaml_comments(yaml_text)
+def norm_core_val(raw: str, is_bool: bool) -> str:
+    val = raw.strip().strip('"').strip("'")
+    if is_bool:
+        low = val.lower()
+        if low in CORE_BOOL_TRUE:
+            return "1"
+        if low in CORE_BOOL_FALSE:
+            return "0"
+    return val
+
+
+def parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
+    """Parse comment-stripped `latter_core:` YAML into LATTER_* flags and referenced GPIO numbers."""
     flags: dict[str, str] = {}
+    pins: set[int] = set()
     in_core = False
     section: str | None = None
     saw_core = False
-
-    def _norm(raw: str, is_bool: bool) -> str:
-        val = raw.strip().strip('"').strip("'")
-        if is_bool:
-            low = val.lower()
-            if low in {"true", "yes", "on", "1"}:
-                return "1"
-            if low in {"false", "no", "off", "0"}:
-                return "0"
-        return val
 
     for raw_line in code.splitlines():
         if not raw_line.strip():
@@ -444,7 +458,7 @@ def parse_latter_core_flags(yaml_text: str) -> dict[str, str]:
                 continue
             key, val = stripped.split(":", 1)
             key = key.strip()
-            val_clean = _norm(val, False)
+            val_clean = norm_core_val(val, False)
             if key == "board_id":
                 flags["LATTER_BOARD_ID"] = val_clean
             elif key == "ble_minor":
@@ -453,15 +467,24 @@ def parse_latter_core_flags(yaml_text: str) -> dict[str, str]:
                 flags["LATTER_CHIP_P4"] = "1" if val_clean.lower() == "esp32p4" else "0"
             elif key == "psram_mb":
                 flags["LATTER_PSRAM_MB"] = val_clean
-        elif indent >= 4 and section in _CORE_SECTION_FLAG_MAP and ":" in stripped:
+        elif indent >= 4 and section in CORE_SECTION_FLAG_MAP and ":" in stripped:
             key, val = stripped.split(":", 1)
             k_clean = key.strip()
-            spec = _CORE_SECTION_FLAG_MAP[section].get(k_clean)
-            if spec is not None:
-                norm_v = _norm(val, spec[1])
-                if section == "display" and k_clean == "view_scale":
-                    norm_v = str(round(float(norm_v) * 100.0))
-                flags[spec[0]] = norm_v
+            spec = CORE_SECTION_FLAG_MAP[section].get(k_clean)
+            if spec is None:
+                continue
+            macro, is_bool, is_pin = spec
+            norm_v = norm_core_val(val, is_bool)
+            if section == "display" and k_clean == "view_scale":
+                norm_v = str(round(float(norm_v) * 100.0))
+            elif section == "audio" and k_clean in {"dac_vol_min", "dac_vol_max"}:
+                norm_v = str(round(float(norm_v) * 1000.0))
+            flags[macro] = norm_v
+            if is_pin:
+                try:
+                    pins.add(int(norm_v, 0))
+                except ValueError:
+                    pass
 
     if saw_core:
         flags.setdefault("LATTER_ROUND_DISPLAY", "0")
@@ -472,4 +495,10 @@ def parse_latter_core_flags(yaml_text: str) -> dict[str, str]:
         flags.setdefault("LATTER_IS_STATIONARY", "0")
         flags.setdefault("LATTER_IS_WEARABLE", "0")
 
+    return flags, pins
+
+
+def parse_latter_core_flags(yaml_text: str) -> dict[str, str]:
+    """Extract effective LATTER_* defines from typed `latter_core:` YAML."""
+    flags, _ = parse_latter_core_block(strip_yaml_comments(yaml_text))
     return flags

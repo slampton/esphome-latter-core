@@ -44,8 +44,6 @@ void remote_volume_dirty_band(int &out_y0, int &out_y1) noexcept {
 
 namespace {
 
-inline constexpr uint32_t kRemoteFeedbackDurationMs = 1800U;
-
 struct RemoteModeBarIconCtx {
   bool has_mic{false};
   bool muted{false};
@@ -404,7 +402,8 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const bool is_dictating = remote_dictation_active(rs);
   const bool is_fb = !remote_action_feedback.empty() &&
                      (is_dictating ||
-                      (static_cast<uint32_t>(now_ms - remote_feedback_timer) < kRemoteFeedbackDurationMs));
+                      is_feedback_active(now_ms, remote_feedback_timer,
+                                         kRemoteFeedbackDurationMs, remote_action_feedback));
 
   if (remote_subpage == RemoteSubpage::DEVICES) {
     render_remote_devices_subpage(it, ctx, slot, rem_name, is_fb, remote_action_feedback);

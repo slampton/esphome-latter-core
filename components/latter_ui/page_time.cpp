@@ -151,9 +151,9 @@ LATTER_NOINLINE void render_time_world_clock_rows(
                                     rem_h, rem_m, day_delta);
       char hhmm[12];
       char ap[6] = "";
-      format_time_hhmm(rem_h, rem_m, prefs.is_24h_format, hhmm, sizeof(hhmm), ap,
-                       wc.is_pinned_utc || prefs.is_24h_format);
-      if (prefs.is_24h_format || wc.is_pinned_utc) {
+      format_time_hhmm(rem_h, rem_m, prefs.is_24h(), hhmm, sizeof(hhmm), ap,
+                       wc.is_pinned_utc || prefs.is_24h());
+      if (prefs.is_24h() || wc.is_pinned_utc) {
         std::snprintf(rem_time_buf, sizeof(rem_time_buf), "%s", hhmm);
       } else {
         std::snprintf(rem_time_buf, sizeof(rem_time_buf), "%s %s", hhmm, ap);
@@ -238,8 +238,8 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
   if (ctx.now.is_valid()) {
     char hhmm_buf[16];
     char ap_buf[8] = "";
-    format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
-                     hhmm_buf, sizeof(hhmm_buf), ap_buf, prefs.is_24h_format);
+    format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h(),
+                     hhmm_buf, sizeof(hhmm_buf), ap_buf, prefs.is_24h());
     char ss_buf[8];
     std::snprintf(ss_buf, sizeof(ss_buf), ":%02d", std::clamp<int>(ctx.now.second, 0, 59));
 
@@ -251,12 +251,12 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
     measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
 
     int ap_w = 0, ax_off = 0, base = 0, th = 0;
-    if (!prefs.is_24h_format) {
+    if (!prefs.is_24h()) {
       it.get_text_bounds(0, 0, ap_buf, ctx.font_small, TextAlign::TOP_LEFT, &ax_off, &base, &ap_w, &th);
     }
     int main_span = measure_tabular_width(hhmm_buf, m_dw, m_cw, m_ptw);
     int sec_span = s_cw + 2 * s_dw;
-    const int ap_span = prefs.is_24h_format ? 0 : std::max(ap_w, ax_off + ap_w);
+    const int ap_span = prefs.is_24h() ? 0 : std::max(ap_w, ax_off + ap_w);
     const int gap = dp_px(10);
     const int max_row_w = ly.safe_span(time_y, dp_px(14));
 
@@ -290,7 +290,7 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
     const int main_cap = (main_font != nullptr && main_font->get_height() > 0)
                              ? main_font->get_height()
                              : kAutoFonts.time;
-    if (prefs.is_24h_format) {
+    if (prefs.is_24h()) {
       const int ss_y = time_y + std::max(dp_px(2), main_cap / 14);
       draw_tabular_digits(it, stack_x, ss_y, sec_font, ctx.theme_primary, ss_buf,
                           s_dw, s_cw, s_ptw, has_bd_shadow);
@@ -386,9 +386,7 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
   int arc_rem = 999999;
   for (int i = 0; i < t_cnt; ++i) {
     if (ts[i].running && ts[i].duration_sec > 0) {
-      const int r_s = (ts[i].target_ms > ctx.now_ms)
-                          ? static_cast<int>((ts[i].target_ms - ctx.now_ms + 999U) / 1000U)
-                          : 0;
+      const int r_s = timer_remaining_sec(ctx.now_ms, ts[i].target_ms);
       if (r_s < arc_rem) {
         arc_rem = r_s;
         arc_slot = i;
@@ -397,8 +395,9 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
   }
   if (arc_slot >= 0) {
     float prog = 0.0f;
-    if (ctx.now_ms < ts[arc_slot].target_ms) {
-      prog = static_cast<float>(ts[arc_slot].target_ms - ctx.now_ms) /
+    const int32_t rem_ms = timer_remaining_ms(ctx.now_ms, ts[arc_slot].target_ms);
+    if (rem_ms > 0) {
+      prog = static_cast<float>(rem_ms) /
              (static_cast<float>(ts[arc_slot].duration_sec) * 1000.0f);
     }
     render_progress_arc_r224(it, cx, ctx.cy, prog, ctx.theme_primary);
@@ -439,7 +438,7 @@ LATTER_NOINLINE void render_time_timers_grid(Rgb565Surface &it, const UiFrameCon
     const auto &s = ts[g_idx];
     const bool active = s.running || s.paused;
     const int disp_s = s.running
-        ? ((s.target_ms > ctx.now_ms) ? static_cast<int>((s.target_ms - ctx.now_ms + 999U) / 1000U) : 0)
+        ? timer_remaining_sec(ctx.now_ms, s.target_ms)
         : (s.paused ? s.remaining_sec : s.duration_sec);
 
     if (disp_s >= 3600) {
@@ -515,9 +514,12 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
 
   if ((s.running || s.paused) && s.duration_sec > 0) {
     float prog = 0.0f;
-    if (s.running && ctx.now_ms < s.target_ms) {
-      prog = static_cast<float>(s.target_ms - ctx.now_ms) /
-             (static_cast<float>(s.duration_sec) * 1000.0f);
+    if (s.running) {
+      const int32_t rem_ms = timer_remaining_ms(ctx.now_ms, s.target_ms);
+      if (rem_ms > 0) {
+        prog = static_cast<float>(rem_ms) /
+               (static_cast<float>(s.duration_sec) * 1000.0f);
+      }
     } else if (s.paused) {
       prog = static_cast<float>(s.remaining_sec) / static_cast<float>(s.duration_sec);
     }
@@ -542,7 +544,7 @@ LATTER_NOINLINE void render_time_timer_detail(Rgb565Surface &it, const UiFrameCo
   const int readout_y = y0 + readout_h / 2;
 
   const int disp_sec = s.running
-      ? ((s.target_ms > ctx.now_ms) ? static_cast<int>((s.target_ms - ctx.now_ms + 999U) / 1000U) : 0)
+      ? timer_remaining_sec(ctx.now_ms, s.target_ms)
       : (s.paused ? s.remaining_sec : s.duration_sec);
   char t_buf[20];
   if (disp_sec >= 3600) {
@@ -664,8 +666,8 @@ LATTER_NOINLINE void render_time_alarms_grid(Rgb565Surface &it, const UiFrameCon
       const auto &ap = prefs.alarms[g_idx];
       char t_str[16];
       char ap_str[8] = "";
-      format_time_hhmm(ap.hour, ap.minute, prefs.is_24h_format, t_str, sizeof(t_str), ap_str);
-      if (prefs.is_24h_format) {
+      format_time_hhmm(ap.hour, ap.minute, prefs.is_24h(), t_str, sizeof(t_str), ap_str);
+      if (prefs.is_24h()) {
         std::snprintf(full_ts[local_i], 24, "%s", t_str);
       } else {
         std::snprintf(full_ts[local_i], 24, "%s %s", t_str, ap_str);
@@ -725,7 +727,7 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
   char hh_buf[8];
   char mm_buf[8];
   char ap_buf[8] = "";
-  if (prefs.is_24h_format) {
+  if (prefs.is_24h()) {
     std::snprintf(hh_buf, sizeof(hh_buf), "%02u", static_cast<unsigned>(ap.hour));
   } else {
     int h12 = ap.hour % 12;
@@ -753,14 +755,14 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
   it.get_text_bounds(0, 0, hh_buf, num_font, TextAlign::TOP_LEFT, &hx_off, &base, &hh_w, &num_th);
   it.get_text_bounds(0, 0, ":", num_font, TextAlign::TOP_LEFT, &cx_off, &base, &col_w, &num_th);
   it.get_text_bounds(0, 0, mm_buf, num_font, TextAlign::TOP_LEFT, &mx_off, &base, &mm_w, &num_th);
-  if (!prefs.is_24h_format) {
+  if (!prefs.is_24h()) {
     it.get_text_bounds(0, 0, ap_buf, ctx.font_date, TextAlign::TOP_LEFT, &ax_off, &base, &ap_w, &ap_th);
   }
   const int hh_span = std::max(hh_w, hx_off + hh_w);
   const int col_span = std::max(col_w, cx_off + col_w) + dp_px(4);
   const int mm_span = std::max(mm_w, mx_off + mm_w);
-  const int ap_span = prefs.is_24h_format ? 0 : std::max(ap_w, ax_off + ap_w);
-  const int ap_gap = prefs.is_24h_format ? 0 : dp_px(14);
+  const int ap_span = prefs.is_24h() ? 0 : std::max(ap_w, ax_off + ap_w);
+  const int ap_gap = prefs.is_24h() ? 0 : dp_px(14);
   const int total_w = hh_span + col_span + mm_span + ap_gap + ap_span;
   const int x_start = cx - (total_w / 2);
   const int col_x = x_start + hh_span + dp_px(2);
@@ -785,7 +787,7 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
   fast_print(it, x_start, time_y, num_font, hh_col, TextAlign::CENTER_LEFT, hh_buf);
   fast_print(it, col_x, time_y, num_font, ctx.col_slate, TextAlign::CENTER_LEFT, ":");
   fast_print(it, mm_x, time_y, num_font, mm_col, TextAlign::CENTER_LEFT, mm_buf);
-  if (!prefs.is_24h_format) {
+  if (!prefs.is_24h()) {
     const int ap_x = mm_x + mm_span + ap_gap;
     if (has_bd_shadow) {
       fast_print(it, ap_x + 1, time_y + dp_px(8) + 1, ctx.font_date,

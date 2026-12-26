@@ -15,7 +15,6 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
-#include <type_traits>
 
 #include "latter_protocol.h"
 
@@ -99,43 +98,8 @@ inline void bind_sink(void *ctx, PublishSinkFn fn) noexcept {
   st.sink_fn = fn;
 }
 
-template <typename SensorT>
-  requires(!std::is_pointer_v<SensorT>)
-inline void bind_sensor_sink(SensorT *sensor) {
-  if (sensor == nullptr) return;
-  bind_sink(
-      static_cast<void *>(sensor),
-      [](void *ctx, const std::string &frame) {
-        static_cast<SensorT *>(ctx)->publish_state(frame);
-      });
-}
-
-template <typename SensorT>
-inline void bind_sensor_sink(SensorT *const *sensor_ptr) {
-  if (sensor_ptr != nullptr) bind_sensor_sink(*sensor_ptr);
-}
-
 void emit(
-    std::nullptr_t,
     std::string_view service,
     std::initializer_list<RpcField> fields = {});
-
-template <typename SensorT>
-  requires(!std::is_pointer_v<SensorT>)
-inline void emit(
-    SensorT *sensor,
-    std::string_view service,
-    std::initializer_list<RpcField> fields = {}) {
-  bind_sensor_sink(sensor);
-  emit(nullptr, service, fields);
-}
-
-template <typename SensorT>
-inline void emit(
-    SensorT *const *sensor_ptr,
-    std::string_view service,
-    std::initializer_list<RpcField> fields = {}) {
-  if (sensor_ptr != nullptr) emit(*sensor_ptr, service, fields);
-}
 
 }  // namespace latter_rpc

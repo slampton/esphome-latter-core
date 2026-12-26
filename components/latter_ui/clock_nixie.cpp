@@ -1284,7 +1284,7 @@ void render_nixie_clock_bank(Rgb565Surface &it, const UiFrameContext &ctx,
   out_bot_y1 = ly.bot_y1;
   out_six_tube = ly.six_tube;
 
-  const int disp_h = prefs.is_24h_format ? ctx.now.hour
+  const int disp_h = prefs.is_24h() ? ctx.now.hour
                                          : ((ctx.now.hour % 12 == 0) ? 12 : (ctx.now.hour % 12));
   const uint8_t target_d[6] = {
       static_cast<uint8_t>((disp_h / 10) % 10),

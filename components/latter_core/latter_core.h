@@ -1,6 +1,6 @@
 #pragma once
 
-// Latter Core main-loop probe for [PROF:WAKE] (include/latter_prof.h) & paced RPC outbox drain.
+// Latter Core main-loop probe for [PROF:WAKE] (include/latter_prof.h) & audio fast-loop cadence.
 
 #include "esphome/core/defines.h"
 #include "esphome/core/component.h"
@@ -73,12 +73,12 @@ class LatterLoopProbe : public ::esphome::Component
 
     audio_arbitrator().poll_loop(now);
     const bool need_hf = audio_arbitrator().needs_fast_loop();
-    if (need_hf && !this->rpc_hf_held_) {
-      this->rpc_hf_.start();
-      this->rpc_hf_held_ = true;
-    } else if (!need_hf && this->rpc_hf_held_) {
-      this->rpc_hf_.stop();
-      this->rpc_hf_held_ = false;
+    if (need_hf && !this->audio_hf_held_) {
+      this->audio_hf_.start();
+      this->audio_hf_held_ = true;
+    } else if (!need_hf && this->audio_hf_held_) {
+      this->audio_hf_.stop();
+      this->audio_hf_held_ = false;
     }
   }
   float get_setup_priority() const override { return ::esphome::setup_priority::LATE; }
@@ -95,8 +95,8 @@ class LatterLoopProbe : public ::esphome::Component
         });
   }
 
-  ::esphome::HighFrequencyLoopRequester rpc_hf_{};
-  bool rpc_hf_held_{false};
+  ::esphome::HighFrequencyLoopRequester audio_hf_{};
+  bool audio_hf_held_{false};
 #if defined(USE_WIFI) && defined(USE_WIFI_POWER_SAVE_LISTENERS)
   bool ps_listener_registered_{false};
 #endif

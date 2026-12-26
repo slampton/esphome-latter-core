@@ -525,16 +525,11 @@ IntercomSessionController &intercom_session() noexcept {
 
 float media_step_volume(int dir,
                         float current_local_vol,
-                        uint32_t now_ms,
-                        bool step_already_recorded) {
+                        uint32_t now_ms) {
   auto &m = runtime_state().music;
   const auto &ms = media_state();
   const float step_pct = static_cast<float>(persisted_prefs().volume_step_size);
   const int step_dir = (dir >= 0) ? 1 : -1;
-
-  if (!step_already_recorded) {
-    step_music_volume_feedback(step_dir, step_pct, ms.is_local, current_local_vol, now_ms, m);
-  }
 
   if (ms.is_local) {
     float step = step_pct / 100.0f;
@@ -1150,7 +1145,7 @@ DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint3
     if (finish_remote_dictation(stt_text, now_ms)) {
       const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
       if (!remote_state().slots_summary.empty()) {
-        emit_remote_action(act_slot + 1, "send_text", "", nullptr, 0.0f, -1,
+        emit_remote_action(act_slot + 1, "send_text", "", 0.0f, -1,
                            rs.remote.dictation_text);
       }
     }

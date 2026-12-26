@@ -54,7 +54,7 @@ _SEARCH_BASE_DIRS: Final[tuple[Path, ...]] = (
 
 
 def cache_enabled(*, no_cache: bool = False) -> bool:
-    """Return True when the persistent local `.esphome/host_test_cache` should be used."""
+    """Return True when the persistent host cache (`_default_host_cache_dir()`) should be used."""
     if no_cache:
         return False
     if os.environ.get("LATTER_DISABLE_HOST_CACHE") == "1":
@@ -218,7 +218,7 @@ def _prune_dir_by_mtime(base_dir: Path, max_files: int, *, recursive: bool) -> N
 
 
 def prune_host_cache(cache_root: Path = HOST_CACHE_DIR) -> None:
-    """Keep `.esphome/host_test_cache` bounded in size across repeated local runs."""
+    """Keep the persistent host cache (`_default_host_cache_dir()`) bounded in size across repeated local runs."""
     _prune_dir_by_mtime(cache_root / "objs", MAX_CACHED_OBJS, recursive=True)
     _prune_dir_by_mtime(cache_root / "bins", MAX_CACHED_BINS, recursive=False)
 

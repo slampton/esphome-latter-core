@@ -334,7 +334,7 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
   st.world_clocks_summary     = std::string(f[static_cast<size_t>(AreaCtxField::WORLD_CLOCKS_SUMMARY)]);
   st.screensaver_photo_url    = std::string(f[static_cast<size_t>(AreaCtxField::SCREENSAVER_PHOTO_URL)]);
   st.area_ambient_light       = std::string(f[static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT)]);
-  parse_area_ambient_light(st.area_ambient_light, st.area_ambient_pct, st.area_lux_display);
+  parse_area_ambient_light(st.area_ambient_light, st.area_ambient_pct);
   const uint32_t raw_alarm_caps = proto_parse_u32(f[static_cast<size_t>(AreaCtxField::ALARM_CAPS)], 0U);
   st.alarm_caps = st.alarm_entity.empty()
                       ? 0U
@@ -649,21 +649,6 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     if (eq_ascii_ci_sv(sv, "inverted")) return ShortcutBadgeStyle::INVERTED;
     return ShortcutBadgeStyle::GLASS;
   };
-  auto parse_hex_rgb = [](std::string_view sv, uint32_t &out_rgb) noexcept -> bool {
-    if (sv.size() != 7U || sv[0] != '#') return false;
-    uint32_t rgb = 0U;
-    for (size_t i = 1U; i < 7U; ++i) {
-      const char ch = sv[i];
-      uint32_t nib = 0U;
-      if (ch >= '0' && ch <= '9') nib = static_cast<uint32_t>(ch - '0');
-      else if (ch >= 'a' && ch <= 'f') nib = static_cast<uint32_t>(10 + (ch - 'a'));
-      else if (ch >= 'A' && ch <= 'F') nib = static_cast<uint32_t>(10 + (ch - 'A'));
-      else return false;
-      rgb = (rgb << 4) | nib;
-    }
-    out_rgb = rgb;
-    return true;
-  };
   uint32_t parsed_custom_rgb = 0U;
   auto parse_accent = [&](std::string_view sv) noexcept -> ShortcutAccent {
     if (eq_ascii_ci_sv(sv, "primary")) return ShortcutAccent::PRIMARY;
@@ -671,7 +656,11 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     if (eq_ascii_ci_sv(sv, "green")) return ShortcutAccent::GREEN;
     if (eq_ascii_ci_sv(sv, "red")) return ShortcutAccent::RED;
     if (eq_ascii_ci_sv(sv, "orange")) return ShortcutAccent::ORANGE;
-    if (parse_hex_rgb(sv, parsed_custom_rgb)) return ShortcutAccent::CUSTOM;
+    const uint32_t rgb = parse_hex_rgb_u24(sv, 0xFFFFFFFFU);
+    if (rgb != 0xFFFFFFFFU) {
+      parsed_custom_rgb = rgb;
+      return ShortcutAccent::CUSTOM;
+    }
     parsed_custom_rgb = 0U;
     return ShortcutAccent::DEFAULT;
   };

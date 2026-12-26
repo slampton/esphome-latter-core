@@ -116,16 +116,6 @@ struct UiLayout {
   int slot5_cy = base.slot5_cy;
   constexpr int slot5_y(int idx_0_to_4) const { return base.slot5_y(idx_0_to_4); }
 
-  int area_card3_stride = base.area_card3_stride;
-  int area_card3_h = base.area_card3_h;
-  int area_card3_w = base.area_card3_w;
-  int area_card3_cy = base.area_card3_cy;
-  constexpr int area_card3_y(int idx_0_to_2) const { return base.area_card3_y(idx_0_to_2); }
-  constexpr int area_card_left() const { return cx - (area_card3_w / 2); }
-  constexpr int area_card_right() const { return cx + (area_card3_w / 2); }
-
-  int tool_card3_stride = base.tool_card3_stride;
-
   int home_date_y = base.home_date_y;
   int home_clock_y = base.home_clock_y;
   int home_weather_y = base.home_weather_y;
@@ -156,7 +146,6 @@ struct UiLayout {
   constexpr int light_slider_card_w() const {
     return std::min(max_content_w(380), frame.safe_span(cy, dp_px(12)));
   }
-  constexpr int light_kelvin_bar_w() const { return light_slider_card_w() - dp_px(32); }
 
   constexpr int sys_color_swatch_x() const { return cx + (list_card_w / 2) - dp_px(34); }
   constexpr int sys_info_x() const {

@@ -75,6 +75,40 @@ RETIRED_UI_TOKENS: Final[tuple[str, ...]] = (
     "MUSIC_ROW_MORE_BASE",
     "remote_mode_bar_win_start",
     "LIGHT_ORB_BTN",
+    "marble_touch_y",
+    "SkyCloudSlice",
+    "step_wrap_range",
+    "card_row_dirty_band",
+    "is_music_playing_for_compositor",
+    "QUICK_VOL_SLIDER",
+    "GameInputCmd::UP",
+    "GameInputCmd::DOWN",
+    "kChromeWarmKelvin",
+    "kChromeCoolKelvin",
+    "kChromeRgbRed",
+    "kChromeRgbGreen",
+    "kChromeRgbBlue",
+    "kChromeCaptionBg",
+    "kChromePlayGlyph",
+    "step_music_peer_tab",
+    "draw_icon_power",
+    "mark_music_progress_dirty_band",
+    "area_card3_stride",
+    "area_card3_h",
+    "area_card3_w",
+    "area_card3_cy",
+    "area_card3_y",
+    "area_card_left",
+    "area_card_right",
+    "tool_card3_stride",
+    "light_kelvin_bar_w",
+    "compute_area_card_div_offset",
+)
+UINT32_PTR_ALIAS_RE: Final[re.Pattern[str]] = re.compile(
+    r"\breinterpret_cast\s*<\s*[^>\n]*\buint32_t\s*\*"
+)
+DIRECT_QA_CLOSE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<!\bbool\s)\bquick_actions_open\s*=\s*false\b"
 )
 RETIRED_SCALE_CALL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<!\.)\bscale_(?:x|y|s|w|min|min_f)(?:_for)?\s*\("
@@ -155,6 +189,13 @@ def _read_display_pipeline(gui_uncommented: str) -> tuple[str, str]:
 
 
 def _check_ui_source_primitives(failures: list[str]) -> None:
+    for path in sorted((ROOT / "include" / "state").glob("*.h")):
+        rel = path.relative_to(ROOT).as_posix()
+        masked = strip_cpp_strings_and_comments_cached(path)
+        for retired_tok in RETIRED_UI_TOKENS:
+            if re.search(rf"\b{re.escape(retired_tok)}\b", masked):
+                failures.append(f"[RETIRED UI TOKEN FW-26] {rel} references retired '{retired_tok}'")
+
     skip_generated = {"ui_mdi.cpp", "lunar_albedo_lut.cpp"}
     for path in list((ROOT / "include").glob("ui_*.h")) + list((ROOT / "components" / "latter_ui").glob("*.cpp")):
         if path.name in skip_generated:
@@ -175,6 +216,14 @@ def _check_ui_source_primitives(failures: list[str]) -> None:
         ):
             if re.search(rf"\b{retired_color_tok}\b", masked):
                 failures.append(f"[UI COLOR TOKENS D-124] {rel} references retired '{retired_color_tok}'")
+        for retired_tok in RETIRED_UI_TOKENS:
+            if re.search(rf"\b{re.escape(retired_tok)}\b", masked):
+                failures.append(f"[RETIRED UI TOKEN FW-26] {rel} references retired '{retired_tok}'")
+        if UINT32_PTR_ALIAS_RE.search(masked):
+            failures.append(
+                f"[STRICT ALIASING FW-14] {rel} uses reinterpret_cast<...uint32_t*> on framebuffer "
+                "(use 4-byte std::memcpy)"
+            )
         if path.name in LOW_LEVEL_GFX_FILES:
             continue
         clean = strip_cpp_comments_cached(path)
@@ -249,13 +298,6 @@ def _check_takeover_and_touch_tokens(gui_uncommented: str, failures: list[str]) 
         if tok not in (color_h + types_h)
     )
 
-    te_masked = strip_cpp_strings_and_comments(touch_cpps)
-    failures.extend(
-        f"[UI LIST STANDARD] components/latter_ui/touch_*.cpp references retired '{retired_tok}'"
-        for retired_tok in RETIRED_UI_TOKENS
-        if re.search(rf"\b{retired_tok}\b", te_masked)
-    )
-
 
 def _read_opt(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -299,11 +341,6 @@ def _check_single_page_file(page_cpp: Path, family: str, failures: list[str]) ->
             failures.append(f"[UI NO MICRO BUTTONS] {rel} passes font_micro to interactive {fn_name}()")
     if family in CHROME_TOKEN_FAMILIES and re.search(r"\b(?:Ui)?Color\s*\(\s*\d+\s*,", pclean):
         failures.append(f"[UI CHROME TOKENS] {rel} contains raw Color(r, g, b) chrome literal (D-070)")
-    failures.extend(
-        f"[UI LIST STANDARD] {rel} references retired '{retired_tok}' (D-072 / D-073)"
-        for retired_tok in RETIRED_UI_TOKENS
-        if re.search(rf"\b{retired_tok}\b", pclean)
-    )
     return pclean
 
 
@@ -717,11 +754,7 @@ PCT_VSTACK_RE = re.compile(
 COMPACT_FONT_RE = re.compile(r"SizeClass::Compact[^\n;]*\bfont_")
 _PCT_VSTACK_EXEMPT = frozenset({
     "clock_faces.cpp",
-    "overlay_voice_assistant.cpp",
-    "page_games.cpp",
-    "page_home.cpp",
     "page_music.cpp",
-    "page_weather.cpp",
 })
 
 
@@ -732,6 +765,7 @@ def _check_layout_and_font_discipline(failures: list[str]) -> None:
         + sorted(ui_dir.glob("overlay_*.cpp"))
         + [ui_dir / "clock_faces.cpp", ui_dir / "ui_widgets.cpp"]
     )
+    matched_exempt: set[str] = set()
     for path in scan_paths:
         if not path.is_file():
             continue
@@ -744,14 +778,23 @@ def _check_layout_and_font_discipline(failures: list[str]) -> None:
                 f"[UI FONT AUTO-FIT D-132] {rel} downgrades a font via SizeClass::Compact "
                 f"({m_font.group(0)!r}); use ui::pick_fitting_font() or measured width"
             )
-        if name in _PCT_VSTACK_EXEMPT or name.startswith("overlay_va_"):
-            continue
         m_pct = PCT_VSTACK_RE.search(masked)
+        if name in _PCT_VSTACK_EXEMPT:
+            if m_pct:
+                matched_exempt.add(name)
+            continue
+        if name.startswith("overlay_va_"):
+            continue
         if m_pct:
             failures.append(
                 f"[UI NO PCT VSTACK D-132] {rel} uses raw percentage vertical split "
                 f"({m_pct.group(0)!r}); use ContentBand + solve_vstack()"
             )
+    stale_exempt = sorted(_PCT_VSTACK_EXEMPT - matched_exempt)
+    if stale_exempt:
+        failures.append(
+            f"[UI NO PCT VSTACK PC-18] _PCT_VSTACK_EXEMPT contains stale entries with 0 matches: {stale_exempt}"
+        )
 
 
 _SUBSET_FONT_HOST_MAP: Final[tuple[tuple[str, str], ...]] = (
@@ -915,6 +958,71 @@ def _check_psram_eviction_order(failures: list[str]) -> None:
                 )
 
 
+def _check_post_wave8_invariants(failures: list[str]) -> None:
+    prod_cpp_paths = (
+        sorted((ROOT / "include").glob("*.h"))
+        + sorted((ROOT / "include" / "state").glob("*.h"))
+        + sorted((ROOT / "components" / "latter_core").glob("*.cpp"))
+        + sorted((ROOT / "components" / "latter_ui").glob("*.cpp"))
+    )
+    skip_gen = {"ui_mdi.cpp", "lunar_albedo_lut.cpp"}
+    for path in prod_cpp_paths:
+        if path.name in skip_gen:
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        masked = strip_cpp_strings_and_comments_cached(path)
+        if path.name != "state_nav.h" and DIRECT_QA_CLOSE_RE.search(masked):
+            failures.append(
+                f"[QUICK ACTIONS CLEAR FW-13] {rel} assigns quick_actions_open = false directly "
+                "(call rs.nav.clear_quick_actions())"
+            )
+        for fn_name, arg_str in _iter_balanced_calls(masked, r"\b(tile_grid_(?:cols|rows)_for)"):
+            if len(_split_top_level_args(arg_str)) < 6:
+                failures.append(
+                    f"[TILE GRID DIMS FW-12] {rel} calls {fn_name}() with fewer than 6 args "
+                    "(use effective_tile_grid_cols()/rows())"
+                )
+    for yml in sorted((ROOT / "modules").glob("*.yaml")):
+        rel = yml.relative_to(ROOT).as_posix()
+        clean_y = strip_yaml_comments(yml.read_text(encoding="utf-8"))
+        if DIRECT_QA_CLOSE_RE.search(clean_y):
+            failures.append(
+                f"[QUICK ACTIONS CLEAR FW-13] {rel} assigns quick_actions_open = false directly "
+                "(call rs.nav.clear_quick_actions())"
+            )
+
+    audio_pipe = strip_yaml_comments(_read_opt(ROOT / "modules" / "audio_pipeline.yaml"))
+    audio_scripts = strip_yaml_comments(_read_opt(ROOT / "modules" / "audio_scripts.yaml"))
+    defined_sfx = sorted({int(m.group(1)) for m in re.finditer(r"\bid:\s*sound_sfx_(\d+)\b", audio_pipe)})
+    if not defined_sfx:
+        failures.append("[GAME SFX PC-04] No sound_sfx_<N> entries found in modules/audio_pipeline.yaml")
+        return
+    if "audio-file://sound_sfx_" not in audio_scripts or f"sfx_id <= {max(defined_sfx)}" not in audio_scripts:
+        failures.append(
+            f"[GAME SFX PC-04] modules/audio_scripts.yaml missing audio-file://sound_sfx_ dispatch or sfx_id <= {max(defined_sfx)}"
+        )
+    game_src = "\n".join(
+        strip_cpp_strings_and_comments_cached(ROOT / "components" / "latter_ui" / fn)
+        for fn in ("games_imu.cpp", "games_touch.cpp")
+        if (ROOT / "components" / "latter_ui" / fn).is_file()
+    )
+    used_sfx: set[int] = set()
+    for m_rhs in re.finditer(r"\bpending_game_sfx\s*\(\s*\)\s*(?<![=!<>])=(?!=)\s*([^;]+);", game_src):
+        rhs = m_rhs.group(1)
+        val_expr = rhs.split("?", 1)[1] if "?" in rhs else rhs
+        used_sfx.update(int(n) for n in re.findall(r"\b(\d+)\b", val_expr))
+    missing_refs = sorted(set(defined_sfx) - used_sfx)
+    if missing_refs:
+        failures.append(
+            f"[GAME SFX PC-04] modules/audio_pipeline.yaml defines unused sound_sfx_* IDs: {missing_refs}"
+        )
+    undefined_refs = sorted(used_sfx - set(defined_sfx))
+    if undefined_refs:
+        failures.append(
+            f"[GAME SFX PC-04] game code emits undefined sound_sfx_* IDs: {undefined_refs}"
+        )
+
+
 def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073/D-101/D-132 tokens, contrast, and mm sizing."""
     gui_yaml_path = ROOT / "modules" / "gui.yaml"
@@ -933,3 +1041,4 @@ def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     _check_leave_active_app_guard(failures)
     _check_no_direct_disp_update(failures)
     _check_psram_eviction_order(failures)
+    _check_post_wave8_invariants(failures)

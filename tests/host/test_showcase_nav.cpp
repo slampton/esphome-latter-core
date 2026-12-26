@@ -304,8 +304,8 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
     DisplaySupervisorInputs d_in{};
     d_in.has_battery = true;
     d_in.usb_connected = false;
-    d_in.battery_timeout_opt = "10s";
-    d_in.hibernate_timeout_opt = "5 min";
+    d_in.idle_timeout_ms = 10000U;
+    d_in.hibernate_timeout_ms = 300000U;
     d_in.showcase_active = true;
     int pwr = 0;
     uint32_t sleep_t = 0U, sb_t = 0U;
@@ -812,15 +812,16 @@ void test_showcase_verifier_regressions() {
     link_state().ha_connected = true;
     latter_core::timer_alarm_sync_tracker() = latter_core::TimerAlarmSyncTracker{};
     MockRpcOutbox outbox{};
+    bind_test_rpc_outbox(&outbox);
 
     // Baseline idle init
-    LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(40000U, false, &outbox));
+    LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(40000U, false));
     LATTER_CHECK(outbox.published.empty());
 
     // Showcase-owned timer slot 0 + stopwatch must emit ZERO RPCs to HA!
     (void)eng.execute_device_ui_command("showcase:timer:300", 40100U);
     (void)eng.execute_device_ui_command("showcase:stopwatch:start", 40200U);
-    LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(41000U, false, &outbox));
+    LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(41000U, false));
     LATTER_CHECK(outbox.published.empty());
 
     // Real user timer on slot 1 DOES emit cleanly (with slot 1 remaining 120, not slot 0's 300, and sw_run=0)
@@ -830,7 +831,8 @@ void test_showcase_verifier_regressions() {
     s1.running = true;
     s1.target_ms = 41000U + 120000U;
     sync_multi_timer_state();
-    LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(41500U, false, &outbox));
+    LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(41500U, false));
+    reset_test_rpc_outbox();
     LATTER_CHECK(outbox.published.size() == 1U);
     LATTER_CHECK(latter_core::timer_alarm_sync_tracker().last_emitted_rem == 120);
     LATTER_CHECK(!latter_core::timer_alarm_sync_tracker().sw_running);

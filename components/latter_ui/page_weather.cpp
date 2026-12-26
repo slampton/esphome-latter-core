@@ -283,8 +283,8 @@ LATTER_NOINLINE void render_weather_sun_subpage(Rgb565Surface &it, const UiFrame
   }
 
   char s_rise[24], s_set[24];
-  format_iso_time_to(ws.sun_next_rising, prefs.is_24h_format, s_rise, sizeof(s_rise));
-  format_iso_time_to(ws.sun_next_setting, prefs.is_24h_format, s_set, sizeof(s_set));
+  format_iso_time_to(ws.sun_next_rising, prefs.is_24h(), s_rise, sizeof(s_rise));
+  format_iso_time_to(ws.sun_next_setting, prefs.is_24h(), s_set, sizeof(s_set));
 
   const int avail_w = std::min(ly.max_content_w(480), ly.safe_span(rise_set_y, dp_px(16)));
   const int lbl_val_gap = dp_px(6);

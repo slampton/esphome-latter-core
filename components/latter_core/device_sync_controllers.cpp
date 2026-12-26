@@ -469,6 +469,8 @@ DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms) {
   auto &ab = rs.alert;
   const bool was_live_popup = rs.cameras.doorbell_live_popup_active;
   ab.active = false;
+  ab.priority = "normal";
+  ab.priority_level = AlertPriority::Normal;
   ab.camera_url.clear();
   ab.camera_entity.clear();
   ab.loaded_camera_url.clear();

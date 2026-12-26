@@ -450,17 +450,6 @@ struct MusicRuntimeState {
       const uint32_t dt = static_cast<uint32_t>(now_ms - last_local_vol_tap_ms);
       if (dt > kVolHoldoffMs && dt < 0x80000000U) {
         has_local_vol_tap = false;
-        if (!ms.is_local && ms.has_volume && ms.volume >= 0.0f && ms.volume <= 1.0f) {
-          const int canon_pct =
-              std::clamp(static_cast<int>(std::lround(ms.volume * 100.0f)), 0, 100);
-          const int canon_half_pct =
-              std::clamp(static_cast<int>(std::lround(ms.volume * 200.0f)), 0, 200);
-          if (remote_vol_pct != canon_pct || remote_vol_half_pct != canon_half_pct) {
-            remote_vol_pct = canon_pct;
-            remote_vol_half_pct = canon_half_pct;
-            reverted = true;
-          }
-        }
       }
     }
     return reverted;

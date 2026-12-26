@@ -130,7 +130,7 @@ void TouchGestureEngine::do_remote_step_volume_(int dir, int act_slot, const UiT
       unmuted = true;
     }
     if (!remote_state().slots_summary.empty()) {
-      latter_core::emit_remote_action(act_slot + 1, "volume_set", "", nullptr, 0.0f, next_pct);
+      latter_core::emit_remote_action(act_slot + 1, "volume_set", "", 0.0f, next_pct);
     }
   } else {
     TouchGestureEngine::do_remote_send_key_((dir > 0) ? 7 : 8, act_slot, false, now_ms);
@@ -697,7 +697,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         switch (row_id) {
           case SysInterfaceRowId::FORMAT:
             rt_.set_select_opt(PrefKey::TIME_FORMAT,
-                               prefs.is_24h_format ? "12-Hour (AM/PM)" : "24-Hour");
+                               prefs.is_24h() ? "12-Hour (AM/PM)" : "24-Hour");
             break;
           case SysInterfaceRowId::CLOCK_FACE: {
             const int cur_i = find_pref_option_index(

@@ -132,15 +132,10 @@ esphome:
                 bm.low_notice_pending = false;
                 char msg[48];
                 snprintf(msg, sizeof(msg), "%.0f%% left. Charge soon.", bm.soc_display);
-                s.alert.title = "Battery Low";
-                s.alert.message = msg;
-                s.alert.priority = "warning";
-                s.alert.duration_ms = 10000U;
-                s.alert.start_ms = millis();
-                s.alert.camera_url = "";
-                s.alert.loaded_camera_url = "";
+                latter_core::trigger_alert_banner(
+                    "Battery Low", msg, "warning", 10, "", 0, millis(), false, s.alert);
+                s.alert.loaded_camera_url.clear();
                 latter_ui::release_art(id(camera_snapshot_art));
-                s.alert.active = true;
                 latter_core::display_lifecycle().note_activity(millis());
                 latter_ui::schedule_disp_update(&id(disp1));
               }
@@ -318,7 +313,7 @@ script:
               id(dismiss_notification).execute();
               return;
             }
-            latter_core::timer_alarm_controller().dismiss_ringing();
+            (void)latter_core::handle_device_cmd_dismiss_ringing(now_c);
             rs.audio.stop_alarm();
             id(sync_display_brightness).execute();
             latter_ui::schedule_disp_update(&id(disp1));

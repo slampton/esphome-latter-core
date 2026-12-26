@@ -111,7 +111,6 @@ void test_ui_layout_hit_table_and_dirty_band() {
     LATTER_CHECK(ly.hdr_y > 0 && ly.hdr_y < ly.sub_hdr_y && ly.sub_hdr_y < ly.dock_y);
     LATTER_CHECK(ly.dock_y < ly.back_y && ly.back_y < ly.home_bar_y && ly.home_bar_y < p.h);
     LATTER_CHECK(ly.list_card_w > 0 && ly.list_card_w <= p.w);
-    LATTER_CHECK(ly.area_card3_w > 0 && ly.area_card3_w <= p.w);
     LATTER_CHECK(ly.scale_milli >= 760);
 
     for (int frac : {18, 35, 50, 72, 85}) {
@@ -597,7 +596,7 @@ void test_custom_icon_tiers_and_d051() {
   LATTER_CHECK(w_hdr.find("draw_icon_clock_solid") != std::string::npos);
   LATTER_CHECK(w_hdr.find("draw_icon_shield_home") != std::string::npos);
 
-  const size_t glyph_sec_start = w_chrome.find("void draw_icon_power(");
+  const size_t glyph_sec_start = w_chrome.find("void draw_icon_clock_solid(");
   const size_t glyph_sec_end = w_chrome.find("void draw_route_icon(");
   LATTER_CHECK(glyph_sec_start != std::string::npos && glyph_sec_end != std::string::npos);
   LATTER_CHECK(w_chrome.substr(glyph_sec_start, glyph_sec_end - glyph_sec_start).find("scale_s(") == std::string::npos);
@@ -2315,7 +2314,7 @@ void test_horizontal_slider_dirty_bands() {
     LATTER_CHECK(dirty_band().begin_frame(PageId::AREA, sub_ld, 0U, false, 1200, sig_ld, 100, false));
     LATTER_CHECK(!dirty_band().is_full());
     int ky0 = 0, ky1 = 0, ak0 = 0, ak1 = 0;
-    light_detail_slider_dirty_band(true, ky0, ky1);
+    light_detail_slider_dirty_band(ky0, ky1);
     DirtyBandTracker::align_band(ky0, ky1, SCREEN_H, ak0, ak1);
     LATTER_CHECK(dirty_band().band_y0() == ak0 && dirty_band().band_y1() == ak1);
 
@@ -2325,7 +2324,7 @@ void test_horizontal_slider_dirty_bands() {
     LATTER_CHECK(dirty_band().begin_frame(PageId::AREA, sub_ld, 0U, false, 1200, sig_ld, 100, false));
     LATTER_CHECK(!dirty_band().is_full());
     int by0 = 0, by1 = 0, ab0 = 0, ab1 = 0;
-    light_detail_slider_dirty_band(false, by0, by1);
+    light_detail_slider_dirty_band(by0, by1);
     DirtyBandTracker::align_band(by0, by1, SCREEN_H, ab0, ab1);
     LATTER_CHECK(dirty_band().band_y0() == ab0 && dirty_band().band_y1() == ab1);
 

@@ -24,6 +24,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
+from verify_core.common import CORE_SECTION_FLAG_MAP  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 FACTS_DIR = REPO / "boards" / "facts"
 BRINGUP_DIR = REPO / "examples" / "bringup"
@@ -168,80 +174,35 @@ def gpio_pin_lines(
     return lines
 
 
-def _render_core_display(flags: dict[str, Any]) -> list[str]:
-    lines = [
-        "  display:",
-        f"    width: {int(flags.get('LATTER_SCREEN_W', 466))}",
-        f"    height: {int(flags.get('LATTER_SCREEN_H', 466))}",
-        f"    ppi: {int(flags.get('LATTER_PANEL_PPI', 266))}",
-        f"    round: {_yaml_bool(_flag_bool(flags, 'LATTER_ROUND_DISPLAY'))}",
-        f"    ips: {_yaml_bool(_flag_bool(flags, 'LATTER_PANEL_IPS'))}",
-    ]
-    if _flag_bool(flags, "LATTER_PANEL_DCS_SLEEP"):
-        lines.append("    dcs_sleep: true")
-    for flag_key, yaml_key in (
-        ("LATTER_DISPLAY_DC_PIN", "dc_pin"),
-        ("LATTER_CORNER_R", "corner_r"),
-        ("LATTER_BRI_GAMMA_X100", "bri_gamma_x100"),
-        ("LATTER_BRI_DCS_MIN", "bri_dcs_min"),
-        ("LATTER_BRI_DCS_MAX", "bri_dcs_max"),
-        ("LATTER_TOUCH_INT_PIN", "touch_int_pin"),
-        ("LATTER_TOUCH_RST_PIN", "touch_rst_pin"),
-    ):
-        if flag_key in flags:
-            lines.append(f"    {yaml_key}: {flags[flag_key]}")
-    if "LATTER_VIEW_SCALE_PCT" in flags:
-        vs_f = int(flags["LATTER_VIEW_SCALE_PCT"]) / 100.0
-        lines.append(f"    view_scale: {vs_f:.2f}")
-    if _flag_bool(flags, "LATTER_DSI_IRAM_SAFE"):
-        lines.append("    dsi_iram_safe: true")
-    return lines
-
-
-def _render_core_backlight(flags: dict[str, Any]) -> list[str]:
+def _render_core_section(
+    section: str,
+    flags: dict[str, Any],
+    *,
+    defaults: dict[str, Any] | None = None,
+    always_emit: set[str] | None = None,
+    emit_false_bools: bool = False,
+) -> list[str]:
     entries: list[str] = []
-    for flag_key, yaml_key, is_bool in (
-        ("LATTER_BACKLIGHT_PIN", "pin", False),
-        ("LATTER_BACKLIGHT_EN_PIN", "en_pin", False),
-        ("LATTER_BACKLIGHT_EN_INVERTED", "en_inverted", True),
-        ("LATTER_BACKLIGHT_INVERTED", "inverted", True),
-        ("LATTER_BACKLIGHT_CUSTOM", "custom", True),
-        ("LATTER_BACKLIGHT_PWM_HZ", "pwm_hz", False),
-        ("LATTER_BACKLIGHT_PWM_BITS", "pwm_bits", False),
-        ("LATTER_BACKLIGHT_DUTY_MIN_PM", "duty_min_pm", False),
-        ("LATTER_BACKLIGHT_DUTY_MAX_PM", "duty_max_pm", False),
-        ("LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT", "subfloor_toe_pct", False),
-        ("LATTER_BACKLIGHT_SUBFLOOR_MIN_Q8", "subfloor_min_q8", False),
-    ):
-        if flag_key not in flags:
+    defaults = defaults or {}
+    always_emit = always_emit or set()
+    for yaml_key, (macro, is_bool, _is_pin) in CORE_SECTION_FLAG_MAP[section].items():
+        if macro in flags:
+            raw_val = flags[macro]
+        elif yaml_key in defaults:
+            raw_val = defaults[yaml_key]
+        else:
             continue
         if is_bool:
-            if _flag_bool(flags, flag_key):
-                entries.append(f"    {yaml_key}: true")
+            bval = _flag_bool(flags, macro, bool(raw_val))
+            if bval or emit_false_bools or yaml_key in always_emit:
+                entries.append(f"    {yaml_key}: {_yaml_bool(bval)}")
+        elif section == "display" and yaml_key == "view_scale":
+            entries.append(f"    {yaml_key}: {int(raw_val) / 100.0:.2f}")
+        elif section == "audio" and yaml_key in {"dac_vol_min", "dac_vol_max"}:
+            entries.append(f"    {yaml_key}: {int(raw_val) / 1000.0:.2f}")
         else:
-            entries.append(f"    {yaml_key}: {flags[flag_key]}")
-    return ["  backlight:", *entries] if entries else []
-
-
-def _render_core_power(flags: dict[str, Any]) -> list[str]:
-    entries: list[str] = []
-    for flag_key, yaml_key, is_bool in (
-        ("LATTER_BATTERY_MAH", "battery_mah", False),
-        ("LATTER_PWR_KEY_PIN", "pwr_key_pin", False),
-        ("LATTER_PWR_KEY_ACTIVE_HIGH", "pwr_key_active_high", True),
-        ("LATTER_PWR_KEY_DEEP_SLEEP_WAKE", "pwr_key_deep_sleep_wake", True),
-        ("LATTER_ACTION_BTN_PIN", "action_btn_pin", False),
-        ("LATTER_IMU_INT1_PIN", "imu_int1_pin", False),
-        ("LATTER_C6_RESET_PIN", "c6_reset_pin", False),
-        ("LATTER_PMU_TS_DISABLE", "pmu_ts_disable", True),
-        ("LATTER_PMU_DCDC_KEEP_MASK", "pmu_dcdc_keep_mask", False),
-        ("LATTER_PMU_LDO_KEEP_MASK", "pmu_ldo_keep_mask", False),
-    ):
-        if flag_key not in flags:
-            continue
-        val = _yaml_bool(_flag_bool(flags, flag_key)) if is_bool else str(flags[flag_key])
-        entries.append(f"    {yaml_key}: {val}")
-    return ["  power:", *entries] if entries else []
+            entries.append(f"    {yaml_key}: {raw_val}")
+    return [f"  {section}:", *entries] if entries else []
 
 
 def _render_latter_core_block(facts: dict[str, Any], drivers: dict[str, bool]) -> list[str]:
@@ -256,35 +217,30 @@ def _render_latter_core_block(facts: dict[str, Any], drivers: dict[str, bool]) -
         f"  chip: {chip}",
         f"  psram_mb: {psram_mb}",
     ]
-    lines += _render_core_display(flags)
-    lines += _render_core_backlight(flags)
-    lines += _render_core_power(flags)
-    lines += [
-        "  audio:",
-        "    out_rate: 48000",
-        "    out_channels: 1",
-        "    out_bits: 16",
-        "    in_rate: 16000",
-        "  capabilities:",
-        f"    imu: {_yaml_bool(_flag_bool(flags, 'LATTER_HAS_IMU'))}",
-        f"    battery: {_yaml_bool(_flag_bool(flags, 'LATTER_HAS_BATTERY'))}",
-        f"    rtc: {_yaml_bool(_flag_bool(flags, 'LATTER_HAS_RTC'))}",
-        f"    stationary: {_yaml_bool(_flag_bool(flags, 'LATTER_IS_STATIONARY'))}",
-        f"    wearable: {_yaml_bool(_flag_bool(flags, 'LATTER_IS_WEARABLE'))}",
-    ]
-    for opt_flag, opt_key in (
-        ("LATTER_HAS_VIDEO_STREAM", "video_stream"),
-        ("LATTER_HAS_HW_JPEG", "hw_jpeg"),
-    ):
-        if opt_flag in flags:
-            lines.append(f"    {opt_key}: {_yaml_bool(_flag_bool(flags, opt_flag))}")
-    lines += [
-        "  drivers:",
-        f"    pmu_axp2101: {_yaml_bool(drivers['pmu_axp2101'])}",
-        f"    rtc_pcf85063: {_yaml_bool(drivers['rtc_pcf85063'])}",
-        f"    imu_qmi8658: {_yaml_bool(drivers['imu_qmi8658'])}",
-        f"    codec_es8311: {_yaml_bool(drivers['codec_es8311'])}",
-    ]
+    lines += _render_core_section(
+        "display",
+        flags,
+        defaults={"width": 466, "height": 466, "ppi": 266, "round": False, "ips": False},
+        always_emit={"width", "height", "ppi", "round", "ips"},
+    )
+    lines += _render_core_section("backlight", flags)
+    lines += _render_core_section("power", flags, emit_false_bools=True)
+    lines += _render_core_section(
+        "audio",
+        flags,
+        defaults={"out_rate": 48000, "out_channels": 1, "out_bits": 16, "in_rate": 16000},
+    )
+    lines += _render_core_section(
+        "capabilities",
+        flags,
+        defaults={"imu": False, "battery": False, "rtc": False, "stationary": False, "wearable": False},
+        always_emit={"imu", "battery", "rtc", "stationary", "wearable"},
+        emit_false_bools=True,
+    )
+    lines.append("  drivers:")
+    for drv_key in CORE_SECTION_FLAG_MAP["drivers"]:
+        lines.append(f"    {drv_key}: {_yaml_bool(drivers[drv_key])}")
+    lines += _render_core_section("diagnostics", flags, emit_false_bools=True)
     return lines
 
 

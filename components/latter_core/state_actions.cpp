@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -364,8 +365,25 @@ bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem 
           (col_cnt >= 8U) ? parse_hex_rgb_u24(cols[7], 0xFFFFFFFFU) : 0xFFFFFFFFU;
       const bool has_color = (parsed_rgb != 0xFFFFFFFFU);
       const uint32_t color_rgb = has_color ? parsed_rgb : 0U;
-      const int raw_kelvin = (col_cnt >= 9U) ? proto_parse_int(cols[8], 0) : 0;
-      const int kelvin = (raw_kelvin > 0) ? raw_kelvin : 0;
+      int parsed_kelvin = 0;
+      bool has_valid_kelvin_int = false;
+      if (col_cnt >= 9U) {
+        std::string_view ksv = trim_ascii_ws(cols[8]);
+        if (!ksv.empty()) {
+          if (ksv.size() >= 2U && ksv.front() == '+' && ksv[1] != '-' && ksv[1] != '+') {
+            ksv.remove_prefix(1);
+          }
+          int val = 0;
+          const auto [ptr, ec] = std::from_chars(ksv.data(), ksv.data() + ksv.size(), val, 10);
+          if (ec == std::errc{} && ptr == ksv.data() + ksv.size()) {
+            parsed_kelvin = val;
+            has_valid_kelvin_int = true;
+          }
+        }
+      }
+      const bool has_kelvin =
+          has_valid_kelvin_int && ((type == "climate") || parsed_kelvin > 0);
+      const int kelvin = has_kelvin ? parsed_kelvin : 0;
       const uint16_t caps = static_cast<uint16_t>(
           (col_cnt >= 10U) ? std::clamp(proto_parse_int(cols[9], 0), 0, 65535) : 0);
       const uint16_t min_kelvin = static_cast<uint16_t>(
@@ -398,6 +416,10 @@ bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem 
       }
       if (dst.kelvin != kelvin) {
         dst.kelvin = kelvin;
+        changed = true;
+      }
+      if (dst.has_kelvin != has_kelvin) {
+        dst.has_kelvin = has_kelvin;
         changed = true;
       }
       if (dst.caps != caps) {
@@ -442,7 +464,7 @@ bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem 
   for (size_t i = valid_cnt; i < max_slots; ++i) {
     BrowseSlotItem &dst = out_slots[i];
     if (dst.active || dst.level != -1 || dst.is_current || dst.has_color || dst.color_rgb != 0U ||
-        dst.kelvin != 0 || dst.caps != 0U || dst.min_kelvin != 0U || dst.max_kelvin != 0U ||
+        dst.kelvin != 0 || dst.has_kelvin || dst.caps != 0U || dst.min_kelvin != 0U || dst.max_kelvin != 0U ||
         !dst.name.empty() || !dst.id.empty() || !dst.type.empty() ||
         !dst.queue_item_id.empty() || !dst.icon.empty() || !dst.subtitle.empty()) {
       dst = BrowseSlotItem{};
@@ -705,7 +727,7 @@ bool apply_slots_action(int req_id,
                 zone->mode = cur[i].active ? "heat" : "off";
                 changed = true;
               }
-              if (cur[i].kelvin > 0) {
+              if (cur[i].has_kelvin) {
                 const float parsed_cur = static_cast<float>(cur[i].kelvin);
                 if (std::isnan(zone->current_temp) || std::fabs(zone->current_temp - parsed_cur) > 0.05f) {
                   zone->current_temp = parsed_cur;

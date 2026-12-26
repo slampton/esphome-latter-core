@@ -323,11 +323,12 @@ voice_assistant:
   on_timer_finished:
     then:
       - lambda: |-
-          ESP_LOGI("va_timer", "Timer finished via Assist: %s", timer.name.c_str());
-          id(preempt_va_for_alert).execute();
+          ESP_LOGD("va_timer", "Timer finished via Assist (pre-filter): %s", timer.name.c_str());
           const auto eff = latter_core::timer_alarm_controller().on_va_timer_finished(
               timer.id, timer.name, millis());
           if (eff.fire_alert) {
+            ESP_LOGI("va_timer", "Timer finished via Assist: %s", timer.name.c_str());
+            id(preempt_va_for_alert).execute();
             latter_core::note_wake_reason(latter_core::WakeReason::ALERT);
             id(wake_to_active_state).execute();
             id(play_alarm_sound).execute();

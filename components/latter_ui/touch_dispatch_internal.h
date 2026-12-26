@@ -10,11 +10,86 @@
 #include "audio_router.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace latter_ui::touch_detail {
+
+inline bool is_thumb_roll_eligible_button(const latter_core::DeviceRuntimeState &rs,
+                                          const HitRegion *h) noexcept {
+  if (h == nullptr || h->widget_id == WidgetId::NONE) return false;
+  if ((h->flags & (kHitHorizSlider | kHitVertSlider)) != 0U) return false;
+  switch (h->widget_id) {
+    case WidgetId::VA_CANCEL_BTN:
+    case WidgetId::MUSIC_ART_TAP:
+    case WidgetId::MUSIC_TAKEOVER_BACKDROP:
+    case WidgetId::REMOTE_VOL_BACKDROP:
+    case WidgetId::CAM_VIDEO_TAP:
+    case WidgetId::GAME_BOARD_TAP:
+    case WidgetId::COLOR_WHEEL_RING:
+    case WidgetId::QUICK_HIBERNATE_BTN:
+      return false;
+    default:
+      break;
+  }
+  if (rs.nav.gui_page == latter_core::PageId::GAMES && rs.nav.active_game > 0 &&
+      h->widget_id != WidgetId::BACK_BUTTON && h->widget_id != WidgetId::GAME_OVER_CTA) {
+    return false;
+  }
+  if (h->width() >= (SCREEN_W * 4) / 5 && h->height() >= (SCREEN_H * 3) / 5) {
+    return false;
+  }
+  return true;
+}
+
+inline bool hit_region_contains_with_halo(const HitRegion &reg, int tx, int ty, int halo_px) noexcept {
+  if ((reg.flags & kHitCircle) != 0U) {
+    const int dx = tx - reg.cx();
+    const int dy = ty - reg.cy();
+    const int r = reg.radius() + std::max(4, static_cast<int>(reg.hit_pad)) + halo_px;
+    return (dx * dx + dy * dy) <= (r * r);
+  }
+  const int pad = static_cast<int>(reg.hit_pad) + halo_px;
+  return tx >= (static_cast<int>(reg.x0) - pad) && tx <= (static_cast<int>(reg.x1) + pad) &&
+         ty >= (static_cast<int>(reg.y0) - pad) && ty <= (static_cast<int>(reg.y1) + pad);
+}
+
+inline const HitRegion *try_recover_thumb_roll_tap(const latter_core::DeviceRuntimeState &rs,
+                                                    const TouchGestureState &gest,
+                                                    int tx, int ty,
+                                                    uint32_t now_rel,
+                                                    int eff_tap_max,
+                                                    bool extra_blocked) noexcept {
+  if (extra_blocked || gest.swipe_committed || gest.long_press_fired ||
+      gest.axis_lock == GestureAxisLock::Slider) {
+    return nullptr;
+  }
+  const auto &ly = layout();
+  const int dx = tx - gest.start_x;
+  const int dy = ty - gest.start_y;
+  const uint32_t dur_ms = (now_rel >= gest.start_ms) ? (now_rel - gest.start_ms) : 0U;
+  const int roll_max_px = std::max(eff_tap_max, ly.mm_to_px(kinematics::kButtonRollMaxMm));
+  const int rev_tol_px = std::max(2, ly.mm_to_px(kinematics::kButtonRollReversalTolMm));
+  const int net_major = std::max(std::abs(dx), std::abs(dy));
+  if (dur_ms > kinematics::kButtonRollMaxMs ||
+      gest.max_travel > roll_max_px ||
+      (net_major + rev_tol_px) < gest.max_travel) {
+    return nullptr;
+  }
+  const HitRegion *start_hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
+  if (!is_thumb_roll_eligible_button(rs, start_hit)) {
+    return nullptr;
+  }
+  const HitRegion *end_hit = frame_hits().hit_test(tx, ty, kHitTap);
+  const int halo_px = std::max(4, ly.mm_to_px(kinematics::kButtonRollReleaseHaloMm));
+  if (end_hit == start_hit ||
+      (end_hit == nullptr && hit_region_contains_with_halo(*start_hit, tx, ty, halo_px))) {
+    return start_hit;
+  }
+  return nullptr;
+}
 
 // Unified app-exit teardown & mode-bar/tile-grid archetype controllers (D-101)
 void leave_active_app(latter_core::DeviceRuntimeState &rs,

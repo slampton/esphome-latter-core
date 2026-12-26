@@ -202,7 +202,7 @@ inline bool is_qa_hib_snapback_active(const latter_core::DeviceRuntimeState &rs,
 void populate_frame_context_state(UiFrameContext &ctx);
 void music_volume_dirty_band(int &out_y0, int &out_y1) noexcept;
 void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcept;
-void light_detail_slider_dirty_band(bool is_kelvin, int &out_y0, int &out_y1) noexcept;
+void light_detail_slider_dirty_band(int &out_y0, int &out_y1) noexcept;
 bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out);
 void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const FrameRenderPlan &plan);
 PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const FrameRenderPlan &plan);

@@ -135,7 +135,6 @@ inline constexpr int inline_icon_px(int font_em_px = kAutoFonts.small) noexcept 
   return inline_icon_px_for(font_em_px);
 }
 
-void draw_icon_power(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_clock_solid(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_hourglass(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
 void draw_icon_alarm_clock(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);

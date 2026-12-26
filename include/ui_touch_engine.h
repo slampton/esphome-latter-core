@@ -209,16 +209,6 @@ inline constexpr int music_browse_page_size_for(
   return std::clamp(ly.peer_list_rows, 4, kMaxListSlots);
 }
 
-inline constexpr latter_core::MusicView step_music_peer_tab(
-    latter_core::MusicView cur, int h_dir, int dock_slot_count = 4) noexcept {
-  constexpr int kNavTabs = latter_core::kMusicPeerTabCount - 1;
-  const int slot = latter_core::mode_bar_slot_for_music_view(cur, dock_slot_count);
-  if (slot < 0 || slot >= kNavTabs) return cur;
-  int next = (slot + h_dir) % kNavTabs;
-  if (next < 0) next += kNavTabs;
-  return latter_core::music_view_for_mode_bar_slot(next, dock_slot_count);
-}
-
 inline constexpr bool is_music_playable_container_type(std::string_view media_type) noexcept {
   return media_type == "album" || media_type == "artist" || media_type == "playlist";
 }
@@ -486,7 +476,7 @@ inline void step_music_lyrics_auto_scroll(
   }
 
   const int act = lyr.find_active_line(pos_ms);
-  const bool manual_override = (now_ms < lyr.manual_override_until_ms);
+  const bool manual_override = is_deadline_active(now_ms, lyr.manual_override_until_ms);
   if (manual_override) {
     lyr.active_line_idx = act;
     lyr.scroll_px = std::clamp(lyr.scroll_px, 0, clamped_max);

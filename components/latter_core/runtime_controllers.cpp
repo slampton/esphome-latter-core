@@ -601,16 +601,11 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
       const int in_vol_half_pct =
           std::clamp(static_cast<int>(std::lround(ms.volume * 200.0f)), 0, 200);
       const bool local_vol_holdoff =
-          r.music.has_local_vol_tap &&
+          ms.is_local && r.music.has_local_vol_tap &&
           (ms.active_speaker == prev_spk_) &&
           (static_cast<uint32_t>(ctx.now_ms - last_local_vol_tap_ms()) <=
            MusicRuntimeState::kVolHoldoffMs);
-      const bool remote_vol_confirmed =
-          !ms.is_local && r.music.has_local_vol_tap &&
-          (((ms.media_caps & kMediaCapVolumeHalfStep) != 0U)
-               ? (in_vol_half_pct == remote_vol_half_pct())
-               : (in_vol_pct == remote_vol_pct()));
-      if (!local_vol_holdoff || remote_vol_confirmed) {
+      if (!local_vol_holdoff) {
         r.music.has_local_vol_tap = false;
         remote_vol_pct() = in_vol_pct;
         remote_vol_half_pct() = in_vol_half_pct;
@@ -1104,9 +1099,8 @@ void TimerAlarmController::toggle_slot_run(int slot_idx, uint32_t now_ms) {
   } else if (s.running) {
     s.running = false;
     s.paused = true;
-    s.remaining_sec = (s.target_ms > now_ms)
-                          ? static_cast<int>((s.target_ms - now_ms + 999U) / 1000U)
-                          : 0;
+    const int32_t rem_ms = static_cast<int32_t>(s.target_ms - now_ms);
+    s.remaining_sec = (rem_ms > 0) ? ((rem_ms + 999) / 1000) : 0;
     s.last_local_edit_ms = stamp;
     if (!showcase_slot) {
       latter_core::emit_timer_action("pause", slot_idx, s.id, s.duration_sec, 0, s.name);
@@ -1131,11 +1125,11 @@ void TimerAlarmController::add_time_to_slot(int slot_idx, int delta_sec, uint32_
   auto &s = timer_slots()[slot_idx];
   if (!s.running && !s.paused) return;
 
-  const int cur_rem = s.running
-                          ? ((s.target_ms > now_ms)
-                                 ? static_cast<int>((s.target_ms - now_ms + 999U) / 1000U)
-                                 : 0)
-                          : s.remaining_sec;
+  int cur_rem = s.remaining_sec;
+  if (s.running) {
+    const int32_t rem_ms = static_cast<int32_t>(s.target_ms - now_ms);
+    cur_rem = (rem_ms > 0) ? ((rem_ms + 999) / 1000) : 0;
+  }
   const int next_rem = std::min(36000, cur_rem + delta_sec);
   const int applied = next_rem - cur_rem;
   s.remaining_sec = next_rem;
@@ -1200,7 +1194,8 @@ TimerTickEffects TimerAlarmController::tick_timers_250ms(uint32_t now_ms) {
     const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
     for (int i = 0; i < t_cnt; i++) {
       if (!slots[i].running) continue;
-      if (now_ms >= slots[i].target_ms) {
+      const int32_t rem_ms = static_cast<int32_t>(slots[i].target_ms - now_ms);
+      if (rem_ms <= 0) {
         if (i == 0 && rs.showcase.timer_owned) {
           if (rs.showcase.is_active(now_ms)) {
             const int dur_s = std::clamp(slots[0].duration_sec, 5, 3600);
@@ -1230,7 +1225,7 @@ TimerTickEffects TimerAlarmController::tick_timers_250ms(uint32_t now_ms) {
           any_expired = true;
         }
       } else {
-        const int rem = static_cast<int>((slots[i].target_ms - now_ms + 999U) / 1000U);
+        const int rem = (rem_ms + 999) / 1000;
         if (rem != slots[i].remaining_sec) {
           slots[i].remaining_sec = rem;
           sec_changed = true;
@@ -1910,10 +1905,8 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
       ((rs.nav.gui_page == PageId::TOOLS &&
         (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rs.nav.tools_subpage == ToolsSubpage::LEVEL)) ||
        camera_keep_awake);
-  const uint32_t since_touch_ms =
-      now_ms - std::max<uint32_t>(last_screen_wake_ms(), in.last_touch_ms);
   const bool in_hand_hold =
-      (since_touch_ms < 90000U) &&
+      (touch_idle_ms < 90000U) &&
       should_in_hand_block_sleep(
           !rs.hw_usb_connected && !rs.audio.speaker_enabled() && rs.hw_pickup_detected);
   const bool voice_or_announce_busy =
@@ -1935,9 +1928,12 @@ PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
   dl_in.has_battery = (LATTER_HAS_BATTERY != 0);
   dl_in.usb_connected = rs.hw_usb_connected;
   dl_in.screensaver_mode = prefs.screensaver_mode;
-  dl_in.docked_timeout_opt = pref_docked_idle_timeout_cstr(prefs);
-  dl_in.battery_timeout_opt = pref_battery_screen_timeout_cstr(prefs);
-  dl_in.hibernate_timeout_opt = pref_battery_hibernate_timeout_cstr(prefs);
+  dl_in.idle_timeout_ms = clamp_idle_timeout_for_bedtime(
+      (LATTER_IS_STATIONARY != 0 || rs.hw_usb_connected)
+          ? prefs.docked_idle_timeout_ms()
+          : prefs.battery_screen_timeout_ms(),
+      prefs.bedtime_active);
+  dl_in.hibernate_timeout_ms = prefs.battery_hibernate_timeout_ms();
   dl_in.wake_greeting_enabled = prefs.wake_greeting && !prefs.bedtime_active;
   dl_in.bedtime_active = prefs.bedtime_active;
   dl_in.panel_brightness_on = in.panel_brightness_on;

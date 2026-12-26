@@ -128,14 +128,6 @@ audio_file:
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_9.flac
   - id: sound_sfx_10
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_10.flac
-  - id: sound_sfx_11
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_11.flac
-  - id: sound_sfx_12
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_12.flac
-  - id: sound_sfx_13
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_13.flac
-  - id: sound_sfx_14
-    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_14.flac
 
 # Internal RAM is the scarce resource on the S3 boards (measured with System: Log Memory Report), so the
 # Sendspin hub's protocol, artwork and HTTP-server stacks live in PSRAM: they stay allocated whenever

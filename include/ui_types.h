@@ -277,12 +277,30 @@ inline int step_wrap_1based(int val, int delta, int count) {
   return zero_based + 1;
 }
 
-template <typename ValT, typename DeltaT, typename MinT, typename MaxT>
-inline auto step_wrap_range(ValT val, DeltaT delta, MinT min_val, MaxT max_val) {
-  auto next = val + delta;
-  if (next > max_val + 0.001f) return static_cast<decltype(next)>(min_val);
-  if (next < min_val - 0.001f) return static_cast<decltype(next)>(max_val);
-  return next;
+inline constexpr uint32_t kAreaFeedbackDurationMs = 1800U;
+inline constexpr uint32_t kPinnedFeedbackDurationMs = 1800U;
+inline constexpr uint32_t kRemoteFeedbackDurationMs = 1800U;
+inline constexpr uint32_t kBroadcastFeedbackDurationMs = 2200U;
+inline constexpr uint32_t kMusicFeedbackDurationMs = 2500U;
+inline constexpr uint32_t kCalFeedbackDurationMs = 2400U;
+
+inline constexpr bool is_feedback_active(uint32_t now_ms, uint32_t start_ms,
+                                         uint32_t duration_ms,
+                                         std::string_view text) noexcept {
+  return !text.empty() && static_cast<uint32_t>(now_ms - start_ms) < duration_ms;
+}
+
+inline constexpr bool is_deadline_active(uint32_t now_ms, uint32_t until_ms) noexcept {
+  return until_ms != 0U && static_cast<int32_t>(until_ms - now_ms) > 0;
+}
+
+inline constexpr int32_t timer_remaining_ms(uint32_t now_ms, uint32_t target_ms) noexcept {
+  return static_cast<int32_t>(target_ms - now_ms);
+}
+
+inline constexpr int timer_remaining_sec(uint32_t now_ms, uint32_t target_ms) noexcept {
+  const int32_t rem_ms = timer_remaining_ms(now_ms, target_ms);
+  return (rem_ms > 0) ? static_cast<int>((static_cast<uint32_t>(rem_ms) + 999U) / 1000U) : 0;
 }
 
 template <typename CurT>

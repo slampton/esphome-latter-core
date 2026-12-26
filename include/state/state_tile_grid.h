@@ -31,8 +31,8 @@ constexpr int core_ui_scale_milli_for(int w, int h, int ppi = 266,
 }
 
 constexpr int tile_grid_cols_for(int w, int h, bool is_round,
-                                 int ppi = 266, int view_scale_pct = 0,
-                                 bool is_stationary = false) noexcept {
+                                 int ppi, int view_scale_pct,
+                                 bool is_stationary) noexcept {
   if (is_round) return 2;
   const int s = core_ui_scale_milli_for(w, h, ppi, view_scale_pct, is_stationary);
   const int w_dp = (w * 1000 + s / 2) / s;
@@ -42,8 +42,8 @@ constexpr int tile_grid_cols_for(int w, int h, bool is_round,
 }
 
 constexpr int tile_grid_rows_for(int w, int h, bool is_round,
-                                 int ppi = 266, int view_scale_pct = 0,
-                                 bool is_stationary = false) noexcept {
+                                 int ppi, int view_scale_pct,
+                                 bool is_stationary) noexcept {
   const int s = core_ui_scale_milli_for(w, h, ppi, view_scale_pct, is_stationary);
   const int h_dp = (h * 1000 + s / 2) / s;
   if (is_round && (h < 400 || h_dp < 400)) return 2;
@@ -99,6 +99,26 @@ constexpr int resolve_card_slot_count(int override_cnt, int w, int h, bool is_ro
 }
 
 #ifdef LATTER_SCREEN_W
+constexpr int effective_tile_grid_cols() noexcept {
+  return tile_grid_cols_for(
+      static_cast<int>(LATTER_SCREEN_W),
+      static_cast<int>(LATTER_SCREEN_H),
+      LATTER_ROUND_DISPLAY != 0,
+      static_cast<int>(LATTER_PANEL_PPI),
+      static_cast<int>(LATTER_VIEW_SCALE_PCT),
+      LATTER_IS_STATIONARY != 0);
+}
+
+constexpr int effective_tile_grid_rows() noexcept {
+  return tile_grid_rows_for(
+      static_cast<int>(LATTER_SCREEN_W),
+      static_cast<int>(LATTER_SCREEN_H),
+      LATTER_ROUND_DISPLAY != 0,
+      static_cast<int>(LATTER_PANEL_PPI),
+      static_cast<int>(LATTER_VIEW_SCALE_PCT),
+      LATTER_IS_STATIONARY != 0);
+}
+
 constexpr int effective_card_slot_count() noexcept {
   return resolve_card_slot_count(
       0,

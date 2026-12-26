@@ -214,10 +214,8 @@ LATTER_NOINLINE void render_area_more_categories_subpage(
     const std::string *cats, int cat_count, bool has_more_overflow, int max_bar_slots) {
   const int start_i = has_more_overflow ? (max_bar_slots - 1) : 0;
   const int over_cnt = std::max(0, cat_count - start_i);
-  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int cols = effective_tile_grid_cols();
+  const int rows = effective_tile_grid_rows();
   const int per_pg = std::max(1, cols * rows);
   const int total_pages = std::max(1, (over_cnt + per_pg - 1) / per_pg);
   const int cur_pg = std::clamp(rs.area.more_cat_page, 0, total_pages - 1);
@@ -694,7 +692,7 @@ LATTER_NOINLINE void render_area_overview_subpage(
   const float area_humidity = ac.area_humidity;
   const std::string &area_action_feedback = rs.area.action_feedback;
   const uint32_t area_feedback_timer = rs.area.feedback_timer;
-  const bool is_fb = (now_ms - area_feedback_timer < 1500U && !area_action_feedback.empty());
+  const bool is_fb = is_feedback_active(now_ms, area_feedback_timer, kAreaFeedbackDurationMs, area_action_feedback);
 
   const UiFontView font_small = ctx.font_small;
   const UiFontView font_micro = ctx.font_micro;

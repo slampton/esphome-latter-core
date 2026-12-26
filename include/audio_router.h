@@ -215,7 +215,7 @@ struct AudioOutputVolumeInputs {
 };
 
 // Single canonical hardware DAC output-volume resolver:
-//   Find My (0.0 dB unity) > Alarm/Timer/AlertChime (alert_volume) > Voice/TTS (1:1 media, -14 dB floor) > Media/GameSFX/CamListen.
+//   Find My (kMediaVolumeMax, +6.5 dB) > Alarm/Timer/AlertChime (alert_volume) > Voice/TTS (1:1 media, -14 dB floor) > Media/GameSFX/CamListen.
 inline float resolve_output_dac_volume(const AudioOutputVolumeInputs &in) noexcept {
   if (in.find_my_active) return kFindMyDacVolume;
   if (in.alarm_or_timer_ringing || in.alert_chime_active) {
@@ -472,12 +472,10 @@ enum class LocalMediaHwAction : uint8_t {
 // ("Local volume step"); remote speakers always emit native "up"/"down" (volume_pct = -1)
 // without modifying remote_vol_pct() or arming has_local_vol_tap so HA's reported level
 // stays in sync with the target device's own native step.
-// When step_already_recorded is false, also updates action_feedback via step_music_volume_feedback.
 // Returns new local player volume [0.00..1.00] when local, or -1.0f when remote RPC was emitted.
 float media_step_volume(int dir,
                         float current_local_vol,
-                        uint32_t now_ms,
-                        bool step_already_recorded = false);
+                        uint32_t now_ms);
 
 LocalMediaHwAction media_toggle_playback(bool local_mp_playing, uint32_t now_ms);
 bool media_clear_queue(uint32_t now_ms);

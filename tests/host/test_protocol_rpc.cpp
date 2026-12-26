@@ -166,8 +166,9 @@ void test_protocol_v1_and_rpc() {
     void publish_state(const std::string &s) { frames.push_back(s); }
   } outbox;
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  bind_test_rpc_outbox(&outbox);
 
-  latter_rpc::emit(&outbox, "set_active_area", {{"area_id", "kitchen"}});
+  latter_rpc::emit("set_active_area", {{"area_id", "kitchen"}});
   LATTER_CHECK(outbox.frames.size() == 1);
   LATTER_CHECK(outbox.frames[0].find("|{\"s\":\"set_active_area\"") != std::string::npos);
 
@@ -176,7 +177,7 @@ void test_protocol_v1_and_rpc() {
     utf8_stress += (i % 2 == 0) ? "\xE2\x80\x94" : "\xF0\x9F\x8E\xB5";
     utf8_stress += "ab";
   }
-  latter_rpc::emit(&outbox, "device_hello", {
+  latter_rpc::emit("device_hello", {
       {"contract", "1"},
       {"boot_id", "777"},
       {"manifest", utf8_stress},
@@ -189,13 +190,14 @@ void test_protocol_v1_and_rpc() {
 
   // Oversized payload beyond kMaxRpcPayloadBytes is rejected cleanly.
   std::string huge(latter_rpc::kMaxRpcPayloadBytes + 64U, 'x');
-  latter_rpc::emit(&outbox, "device_hello", {{"manifest", huge}});
+  latter_rpc::emit("device_hello", {{"manifest", huge}});
   LATTER_CHECK(outbox.frames.size() == 2);
 
   // Sequence counter advances monotonically on repeated emissions.
   for (size_t k = 0; k < 8; ++k) {
-    latter_rpc::emit(&outbox, "area_action", {{"entity_id", "light.flood"}, {"action", "toggle"}});
+    latter_rpc::emit("area_action", {{"entity_id", "light.flood"}, {"action", "toggle"}});
   }
+  reset_test_rpc_outbox();
   LATTER_CHECK(outbox.frames.size() == 10);
 
   LATTER_CHECK(latter_rpc::classify_browse_mode("areas") == latter_rpc::SlotChannel::AREA_LIST);
@@ -323,7 +325,9 @@ void test_proto_domain_reducer_and_timer_alarm() {
   LATTER_CHECK(eff.fetch_remote_art);
   LATTER_CHECK(eff.throttled_disp_update);
 
+  // FW-08: local speakers honor the local volume tap holdoff window.
   rt.music.loaded_art_url = ms.art_url;
+  ms.is_local = true;
   last_local_vol_tap_ms() = 5200U;
   rt.music.has_local_vol_tap = true;
   remote_vol_pct() = 80;
@@ -331,7 +335,7 @@ void test_proto_domain_reducer_and_timer_alarm() {
   ms.position = 0.5f;
   rctx.now_ms = 5500U;
   eff = proto_domain_reducer().reduce("active_media", rctx);
-  LATTER_CHECK(remote_vol_pct() == 80);
+  LATTER_CHECK(remote_vol_pct() == 80 && rt.music.has_local_vol_tap);
 
   ms.position = 1.0f;
   rctx.now_ms = 6000U;
@@ -341,6 +345,17 @@ void test_proto_domain_reducer_and_timer_alarm() {
   ms.position = 45.0f;
   eff = proto_domain_reducer().reduce("active_media", rctx);
   LATTER_CHECK(eff.throttled_disp_update);
+
+  // FW-08: remote speakers accept HA volume immediately without local holdoff even if
+  // local tap flags were armed.
+  ms.is_local = false;
+  last_local_vol_tap_ms() = 6100U;
+  rt.music.has_local_vol_tap = true;
+  remote_vol_pct() = 80;
+  ms.volume = 0.40f;
+  rctx.now_ms = 6200U;
+  eff = proto_domain_reducer().reduce("active_media", rctx);
+  LATTER_CHECK(remote_vol_pct() == 40 && !rt.music.has_local_vol_tap);
 
   weather_state().sun_state = "below_horizon";
   eff = proto_domain_reducer().reduce("weather_forecast", rctx);
@@ -399,8 +414,9 @@ void test_proto_domain_reducer_and_timer_alarm() {
     reset_runtime_state();
     MockRpcOutbox tbox{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    bind_test_rpc_outbox(&tbox);
     latter_core::link_state().ha_connected = true;
-    (void)latter_core::check_and_emit_timer_alarm_state(1000U, false, &tbox);
+    (void)latter_core::check_and_emit_timer_alarm_state(1000U, false);
     tbox.published.clear();
 
     auto &tctrl = timer_alarm_controller();
@@ -701,17 +717,13 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
         LATTER_CHECK(!is_inside_bezel_for(18, 18, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
       }
 
-      const int min_hit = std::max(dp_px_for(36, compute_ui_scale_milli(g.ppi, g.view_scale_pct, g.stationary)),
-                                   mm_to_px_for(7.0f, g.ppi));
-      const int div_off = compute_area_card_div_offset(g.ppi, g.view_scale_pct, g.stationary);
-      LATTER_CHECK(div_off >= min_hit);
-
+      const int min_row_hit = min_row_hit_px_for(g.ppi);
       const auto ly = compute_panel_layout(g.w, g.h, g.round, g.wearable, g.ppi, g.corner_r, g.view_scale_pct,
                                            g.stationary);
-      const int card_max_pad = std::max(0, (ly.area_card3_stride - ly.area_card3_h - 1) / 2);
-      const int card_pad = std::min(card_max_pad, std::max(0, (min_hit - ly.area_card3_h + 1) / 2));
-      const int expected_card_floor = (g.h >= 460) ? min_hit : min_row_hit_px_for(g.ppi);
-      LATTER_CHECK(ly.area_card3_h + 2 * card_pad >= expected_card_floor);
+      const int row_max_pad = std::max(0, (ly.list_stride - ly.list_h - 1) / 2);
+      const int row_pad = std::min(row_max_pad, std::max(0, (min_row_hit - ly.list_h + 1) / 2));
+      LATTER_CHECK(ly.list_h + 2 * row_pad >= min_row_hit);
+      LATTER_CHECK(ly.list_stride > ly.list_h && ly.list_card_w > 0 && ly.list_card_w <= g.w);
     }
 
     FrameHitTable ht{};
@@ -961,7 +973,8 @@ void test_proto_wire_escaping_and_base_fold() {
     media_state().artist = artist;
     MockRpcOutbox rpc_box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    const int req_id = emit_music_lyrics_fetch("", "media_player.desk", 1500U, &rpc_box);
+    bind_test_rpc_outbox(&rpc_box);
+    const int req_id = emit_music_lyrics_fetch("", "media_player.desk", 1500U);
     LATTER_CHECK(req_id > 0 && !rpc_box.published.empty());
     std::string joined;
     for (const auto &f : rpc_box.published) joined += f;
@@ -1016,7 +1029,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122602L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122603L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
@@ -1074,17 +1087,17 @@ void test_proto_wire_escaping_and_base_fold() {
                  runtime_state().nav.ambient_bri_override_pct == -1);
     LATTER_CHECK(!apply_remote_screen_brightness_cmd("set_screen_bri:abc", 6200U, true, need_wake));
 
-    // Out-of-line latter_actions default nullptr sink after explicit bind_sensor_sink
+    // Out-of-line latter_actions default sink after explicit bind_test_rpc_outbox
     MockRpcOutbox default_box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&default_box);
+    bind_test_rpc_outbox(&default_box);
     emit_media_command("play");
     LATTER_CHECK(!default_box.published.empty());
     LATTER_CHECK(default_box.published[0].find("\"s\":\"media_command\"") != std::string::npos);
 
     // Extracted device_sync_controllers helpers
     reset_runtime_state();
-    latter_rpc::bind_sensor_sink(&default_box);
+    bind_test_rpc_outbox(&default_box);
     auto &rs = runtime_state();
     auto &dp = persisted_prefs();
     dp = PersistedDevicePrefs{};
@@ -1111,10 +1124,10 @@ void test_proto_wire_escaping_and_base_fold() {
       latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
       latter_rpc::rpc_state().boot_id = 0xec1b416eU;
       latter_rpc::rpc_state().next_seq = 11U;
-      latter_rpc::bind_sensor_sink(&default_box);
+      bind_test_rpc_outbox(&default_box);
       default_box.published.clear();
       std::string link_p(240, 'a');
-      latter_rpc::emit(nullptr, "device_telemetry", {
+      latter_rpc::emit("device_telemetry", {
           {"link_json", link_p},
           {"int_ram_free_kb", "91"},
           {"int_ram_min_kb", "54"},
@@ -1129,14 +1142,14 @@ void test_proto_wire_escaping_and_base_fold() {
 
       latter_rpc::rpc_state().next_seq = 0xFFFFFFFFU;
       default_box.published.clear();
-      latter_rpc::emit(nullptr, "set_active_area", {{"area_id", "studio"}});
-      latter_rpc::emit(nullptr, "set_active_area", {{"area_id", "kitchen"}});
+      latter_rpc::emit("set_active_area", {{"area_id", "studio"}});
+      latter_rpc::emit("set_active_area", {{"area_id", "kitchen"}});
       LATTER_CHECK(default_box.published.size() == 2U);
       LATTER_CHECK(default_box.published[0].rfind("ec1b416e:4294967295|{", 0) == 0);
       LATTER_CHECK(default_box.published[1].rfind("ec1b416e:1|{", 0) == 0);
 
       latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-      latter_rpc::bind_sensor_sink(&default_box);
+      bind_test_rpc_outbox(&default_box);
       default_box.published.clear();
     }
 
@@ -1271,6 +1284,37 @@ void test_area_light_color_slots_and_rpc() {
   LATTER_CHECK(rt.area.light_insp_min_kelvin == 2200);
   LATTER_CHECK(rt.area.light_insp_max_kelvin == 6000);
 
+  // 2c. PC-02: Signed <= 0 C current_temp hydration on type == "climate" slots
+  {
+    rt.nav.gui_page = PageId::AREA;
+    rt.nav.area_subpage = 2;
+    rt.area.light_insp_domain = "climate";
+    rt.area.light_insp_entity_id = "climate.garage";
+    rt.area.light_insp_local_edit_ms = 0U;
+    home_hub_state().area_climate_count = 0;
+
+    const std::string rec_zero =
+        "Garage\x1f" "climate.garage\x1f" "climate\x1f" "1\x1f" "5\x1f\x1f" "0\x1f\x1f" "0\x1f" "195\x1f" "0\x1f" "0\x1f\x1f" "heat";
+    LATTER_CHECK(apply_slots_action(20, 20, "", "entities", 1, 1, rec_zero, 7000U, true, rt, &changed));
+    LATTER_CHECK(rt.area_entity_slots()[0].has_kelvin && rt.area_entity_slots()[0].kelvin == 0);
+    const auto *z0 = find_climate_item_by_id_const("climate.garage");
+    LATTER_CHECK(z0 != nullptr && std::fabs(z0->current_temp - 0.0f) < 0.01f);
+
+    const std::string rec_neg =
+        "Garage\x1f" "climate.garage\x1f" "climate\x1f" "1\x1f" "5\x1f\x1f" "0\x1f\x1f" "-5\x1f" "195\x1f" "0\x1f" "0\x1f\x1f" "heat";
+    LATTER_CHECK(apply_slots_action(21, 21, "", "entities", 1, 1, rec_neg, 7100U, true, rt, &changed));
+    LATTER_CHECK(rt.area_entity_slots()[0].has_kelvin && rt.area_entity_slots()[0].kelvin == -5);
+    const auto *zneg = find_climate_item_by_id_const("climate.garage");
+    LATTER_CHECK(zneg != nullptr && std::fabs(zneg->current_temp - (-5.0f)) < 0.01f);
+
+    // Non-climate slots keep > 0 kelvin requirement
+    const std::string rec_light_zero =
+        "Lamp\x1f" "light.lamp\x1f" "light\x1f" "1\x1f" "50\x1f\x1f" "0\x1f\x1f" "0";
+    LATTER_CHECK(apply_slots_action(22, 22, "", "entities", 1, 1, rec_light_zero, 7200U, true, rt, &changed));
+    LATTER_CHECK(!rt.area_entity_slots()[0].has_kelvin && rt.area_entity_slots()[0].kelvin == 0);
+    rt.nav.area_subpage = 0;
+  }
+
   // 3. emit_area_action allows validated #RRGGBB for set_color without PIN key,
   //    rejects invalid hex for set_color, and still enforces PIN wrapping for security actions.
   struct FakeOutbox {
@@ -1280,7 +1324,7 @@ void test_area_light_color_slots_and_rpc() {
   latter_rpc::clear_pin_session_key();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   latter_rpc::rpc_state().boot_id = 0x12345678U;
-  latter_rpc::bind_sensor_sink(&box);
+  bind_test_rpc_outbox(&box);
 
   emit_area_action("light.desk_lamp", "set_color", -1, "office", "#3388FF");
   LATTER_CHECK(box.frames.size() == 1U);
@@ -1312,9 +1356,9 @@ void test_area_light_color_slots_and_rpc() {
 
     box.frames.clear();
     latter_rpc::rpc_state().boot_id = 0x12345678U;
-    latter_rpc::bind_sensor_sink(&box);
+    bind_test_rpc_outbox(&box);
 
-    emit_remote_action(2, "volume_set", "", nullptr, 0.0f, 118);
+    emit_remote_action(2, "volume_set", "", 0.0f, 118);
     LATTER_CHECK(box.frames.size() == 1U);
     LATTER_CHECK(box.frames[0].find("\"action\":\"volume_set\"") != std::string::npos);
     LATTER_CHECK(box.frames[0].find("\"volume_level\":\"100\"") != std::string::npos);
@@ -1328,7 +1372,7 @@ void test_area_light_color_slots_and_rpc() {
 
     // 4b. Remote voice dictation RPC (send_text) + STT trailing punctuation / UTF-8 cap + slot/cap cancellation
     box.frames.clear();
-    emit_remote_action(1, "send_text", "", nullptr, 0.0f, -1, "latter test");
+    emit_remote_action(1, "send_text", "", 0.0f, -1, "latter test");
     LATTER_CHECK(box.frames.size() == 1U);
     LATTER_CHECK(box.frames[0].find("\"action\":\"send_text\"") != std::string::npos);
     LATTER_CHECK(box.frames[0].find("\"text\":\"latter test\"") != std::string::npos);
@@ -1561,7 +1605,7 @@ void test_protocol_and_optimistic_sync() {
     MockRpcOutbox box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     latter_rpc::rpc_state().boot_id = 0x55AA1234U;
-    latter_rpc::bind_sensor_sink(&box);
+    bind_test_rpc_outbox(&box);
 
     uint32_t eff = 0U;
     LATTER_CHECK(record_local_pref_edit(PrefKey::DO_NOT_DISTURB, "1", 1000U, eff));
@@ -1596,7 +1640,7 @@ void test_protocol_and_optimistic_sync() {
     // NVS-loaded offline dirty key (key_edit_seq == 0) gets stamped by emit_device_hello
     p.dirty_mask |= pref_key_bit(PrefKey::HOME_SUN);
     dp.key_edit_seq[static_cast<size_t>(PrefKey::HOME_SUN)] = 0U;
-    const uint32_t hello_seq = emit_device_hello(&box);
+    const uint32_t hello_seq = emit_device_hello();
     LATTER_CHECK(hello_seq > seq2);
     LATTER_CHECK(dp.key_edit_seq[static_cast<size_t>(PrefKey::HOME_SUN)] == hello_seq);
 
@@ -1606,7 +1650,7 @@ void test_protocol_and_optimistic_sync() {
     link_state().ha_connected = true;
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     latter_rpc::rpc_state().boot_id = 0x55AA1234U;
-    latter_rpc::bind_sensor_sink(&box);
+    bind_test_rpc_outbox(&box);
     record_local_custom_color_save(0x112233U, 2000U, eff);
     LATTER_CHECK(p.custom_theme_rgb == 0x112233U && p.accent_color == 4U);
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::THEME_COLOR_HEX)).any());
@@ -1749,8 +1793,8 @@ void test_protocol_and_optimistic_sync() {
     persisted_prefs().volume_step_size = 5U;
     MockRpcOutbox vbox{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&vbox);
-    LATTER_CHECK(media_step_volume(+1, 0.5f, 4000U, false) < 0.0f);
+    bind_test_rpc_outbox(&vbox);
+    LATTER_CHECK(media_step_volume(+1, 0.5f, 4000U) < 0.0f);
     LATTER_CHECK(rs.music.remote_vol_pct == 50 && !rs.music.has_local_vol_tap);
     LATTER_CHECK(!vbox.published.empty());
     LATTER_CHECK(vbox.published.back().find("\"s\":\"media_volume\"") != std::string::npos);
@@ -1772,24 +1816,17 @@ void test_protocol_and_optimistic_sync() {
 
     // Step down emits native "down" without overriding remote_vol_pct
     vbox.published.clear();
-    LATTER_CHECK(media_step_volume(-1, 0.5f, 5000U, false) < 0.0f);
+    LATTER_CHECK(media_step_volume(-1, 0.5f, 5000U) < 0.0f);
     LATTER_CHECK(rs.music.remote_vol_pct == 51 && !rs.music.has_local_vol_tap);
     LATTER_CHECK(vbox.published.back().find("\"action\":\"down\"") != std::string::npos);
     LATTER_CHECK(vbox.published.back().find("\"volume_level\":\"\"") != std::string::npos);
 
-    // If a music volume holdoff is armed, matching HA echo clears early and mismatched HA echo
-    // reconciles back to canonical HA volume on 3000ms expiry
-    rs.music.remote_vol_pct = 55;
-    rs.music.has_local_vol_tap = true;
-    last_local_vol_tap_ms() = 6000U;
-    ms.volume = 0.55f;
-    vctx.now_ms = 6300U;
-    (void)proto_domain_reducer().reduce("active_media", vctx);
-    LATTER_CHECK(!rs.music.has_local_vol_tap && rs.music.remote_vol_pct == 55);
-
+    // Local speaker volume holdoff suppresses stale HA echo within 3000 ms and clears on expiry (FW-08)
+    ms.is_local = true;
     rs.music.remote_vol_pct = 50;
     rs.music.has_local_vol_tap = true;
     last_local_vol_tap_ms() = 7000U;
+    mt[static_cast<size_t>(MediaField::IS_LOCAL)] = "1";
     mt[static_cast<size_t>(MediaField::VOLUME)] = "54";
     LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 4U, mt), ms, 7300U));
     vctx.now_ms = 7300U;
@@ -1797,8 +1834,10 @@ void test_protocol_and_optimistic_sync() {
     LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
     LATTER_CHECK(!rs.music.expire_optimistic_holdoffs(ms, 10000U));
     LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
-    LATTER_CHECK(rs.music.expire_optimistic_holdoffs(ms, 10001U));
-    LATTER_CHECK(rs.music.remote_vol_pct == 54 && !rs.music.has_local_vol_tap);
+    LATTER_CHECK(!rs.music.expire_optimistic_holdoffs(ms, 10001U));
+    LATTER_CHECK(!rs.music.has_local_vol_tap);
+    mt[static_cast<size_t>(MediaField::IS_LOCAL)] = "0";
+    ms.is_local = false;
 
     // Remote page volume holdoff reconciles back to canonical RemoteState on expiry
     remote_state().epoch = 1U;
@@ -1868,7 +1907,7 @@ void test_protocol_and_optimistic_sync() {
       LATTER_CHECK(rem_st.vol_pct == 61 && rem_st.vol_half_pct == 122);
     }
 
-    latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+    reset_test_rpc_outbox();
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   }
 }
@@ -2041,7 +2080,7 @@ void test_wave5_comm_layer_hardening() {
     reset_runtime_state();
     MockRpcOutbox box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&box);
+    bind_test_rpc_outbox(&box);
     link_state().ha_connected = true;
     auto &p = persisted_prefs();
     p = PersistedDevicePrefs{};
@@ -2105,7 +2144,7 @@ void test_wave5_comm_layer_hardening() {
     reset_all_proto_rev_guards();
     MockRpcOutbox box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&box);
+    bind_test_rpc_outbox(&box);
     link_state().ha_connected = true;
 
     auto &rs = runtime_state();

@@ -149,7 +149,7 @@ LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const U
   } else {
     format_cal_short_date(ev.start_ymd, today_ymd, dt_buf, sizeof(dt_buf));
   }
-  format_cal_event_time_range(ev, prefs.is_24h_format, tm_buf, sizeof(tm_buf));
+  format_cal_event_time_range(ev, prefs.is_24h(), tm_buf, sizeof(tm_buf));
   char when_buf[128];
   std::snprintf(when_buf, sizeof(when_buf), "%s  •  %s", dt_buf, tm_buf);
   const std::string fit_when = fit_text_to_width_font(
@@ -240,9 +240,9 @@ LATTER_NOINLINE void render_calendar_add_step1(Rgb565Surface &it, const UiFrameC
   const auto &ly = layout();
   const int cx = ctx.cx;
   const bool dictating = cal_dictation_active(rs);
-  const bool show_fb = !dictating && !rs.cal.feedback_text.empty() &&
-                       (ctx.now_ms >= rs.cal.feedback_ms) &&
-                       ((ctx.now_ms - rs.cal.feedback_ms) < 2400U);
+  const bool show_fb = !dictating &&
+                       is_feedback_active(ctx.now_ms, rs.cal.feedback_ms,
+                                          kCalFeedbackDurationMs, rs.cal.feedback_text);
 
   if (dictating) {
     if (!rs.cal.feedback_text.empty()) {
@@ -403,8 +403,8 @@ LATTER_NOINLINE void render_calendar_add_step2(Rgb565Surface &it, const UiFrameC
     const int e_x0 = cx + gap / 2;
 
     char s_tm[16], e_tm[16], s_lbl[28], e_lbl[28];
-    format_cal_clock_min(rs.cal.draft_start_min, prefs.is_24h_format, s_tm, sizeof(s_tm), true);
-    format_cal_clock_min(rs.cal.draft_end_min, prefs.is_24h_format, e_tm, sizeof(e_tm), true);
+    format_cal_clock_min(rs.cal.draft_start_min, prefs.is_24h(), s_tm, sizeof(s_tm), true);
+    format_cal_clock_min(rs.cal.draft_end_min, prefs.is_24h(), e_tm, sizeof(e_tm), true);
     std::snprintf(s_lbl, sizeof(s_lbl), "Start %s", s_tm);
     std::snprintf(e_lbl, sizeof(e_lbl), "End %s", e_tm);
 
@@ -595,9 +595,8 @@ CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameConte
   const auto &ly = layout();
   const int cx = ctx.cx;
 
-  const bool show_fb = !rs.cal.feedback_text.empty() &&
-                       (ctx.now_ms >= rs.cal.feedback_ms) &&
-                       ((ctx.now_ms - rs.cal.feedback_ms) < 2400U);
+  const bool show_fb = is_feedback_active(ctx.now_ms, rs.cal.feedback_ms,
+                                          kCalFeedbackDurationMs, rs.cal.feedback_text);
   if (show_fb) {
     const std::string fit_fb = fit_text_to_width_font(rs.cal.feedback_text, safe_span(ly.hdr_y, dp_px(24)), ctx.font_small);
     render_page_header(it, cx, fit_fb, ctx.font_small);
@@ -611,7 +610,7 @@ CalSubheaderGeom render_calendar_subheader(Rgb565Surface &it, const UiFrameConte
   const int hit_pad = std::max(4, (ly.min_hit_px() - btn_d + 1) / 2);
   const int add_reserve = reserve_right_add ? (4 * (btn_r + hit_pad) + 2 * hit_pad + dp_px(16)) : 0;
   const int safe_w = std::max(dp_px(160), ly.band_safe_span(sub_y, btn_d, dp_px(14)) - add_reserve);
-  const int bar_w = std::min(safe_w, ly.cal_wide_layout() ? std::min(ly.area_card3_w, dp_px(440)) : dp_px(348));
+  const int bar_w = std::min(safe_w, ly.cal_wide_layout() ? std::min(ly.max_content_w(400), dp_px(440)) : dp_px(348));
   const int bar_x0 = cx - bar_w / 2;
   const int bar_x1 = bar_x0 + bar_w;
 
@@ -694,7 +693,7 @@ LATTER_NOINLINE void render_event_list_cards(Rgb565Surface &it, const UiFrameCon
   const int stack_safe_w = std::min(
       ly.band_safe_span(first_cy, card_h, dp_px(14) + pip_reserve),
       ly.band_safe_span(last_cy, card_h, dp_px(14) + pip_reserve));
-  const int card_w = std::min(stack_safe_w, ly.cal_wide_layout() ? ly.area_card3_w : ly.max_content_w(356));
+  const int card_w = std::min(stack_safe_w, ly.cal_wide_layout() ? ly.max_content_w(400) : ly.max_content_w(356));
   const int card_x = ctx.cx - (card_w / 2) - (pip_reserve / 3);
 
   const int fab_x0 = (fab != nullptr) ? (fab->cx - fab->hit_r - 2) : SCREEN_W;
@@ -817,7 +816,7 @@ LATTER_NOINLINE void render_overview_tab(Rgb565Surface &it, const UiFrameContext
     if (preview_cnt > 0) {
       static constexpr int kPreviewIdxs[kMaxCalendarSummaryPreviewEvents] = {0, 1, 2, 3, 4};
       render_event_list_cards(it, ctx, geom, kPreviewIdxs, preview_cnt, rs.cal.overview_page,
-                              today_ymd, now_min, prefs.is_24h_format, true,
+                              today_ymd, now_min, prefs.is_24h(), true,
                               preview_evs, preview_cnt, false,
                               sources, source_cnt, empty_msg, /*interactive=*/false, fab);
       return;
@@ -828,7 +827,7 @@ LATTER_NOINLINE void render_overview_tab(Rgb565Surface &it, const UiFrameContext
   const int cnt = collect_calendar_overview_events(
       today_ymd, now_min, lookahead, idxs, kMaxCalendarWindowEvents, store);
   render_event_list_cards(it, ctx, geom, idxs, cnt, rs.cal.overview_page,
-                          today_ymd, now_min, prefs.is_24h_format, true,
+                          today_ymd, now_min, prefs.is_24h(), true,
                           store.events, store.count, syncing_empty,
                           sources, source_cnt, empty_msg, /*interactive=*/true, fab);
 }
@@ -846,7 +845,7 @@ LATTER_NOINLINE void render_day_tab(Rgb565Surface &it, const UiFrameContext &ctx
   const int cnt = collect_calendar_day_events(rs.cal.selected_ymd, idxs, kMaxCalendarWindowEvents, store);
   const char *empty_msg = can_add ? "No events on this day — tap +" : "No events on this day";
   render_event_list_cards(it, ctx, geom, idxs, cnt, rs.cal.day_page,
-                          today_ymd, now_min, prefs.is_24h_format, false,
+                          today_ymd, now_min, prefs.is_24h(), false,
                           store.events, store.count, syncing_active && store.window_start_ymd == 0,
                           sources, source_cnt, empty_msg, /*interactive=*/true, fab);
 }
@@ -952,7 +951,7 @@ LATTER_NOINLINE void render_week_tab(Rgb565Surface &it, const UiFrameContext &ct
         if (ev.all_day != 0U) {
           std::snprintf(t_short, sizeof(t_short), "All Day");
         } else if (ev.start_min >= 0) {
-          format_cal_clock_min(ev.start_min, prefs.is_24h_format, t_short, sizeof(t_short), !prefs.is_24h_format);
+          format_cal_clock_min(ev.start_min, prefs.is_24h(), t_short, sizeof(t_short), !prefs.is_24h());
         } else {
           std::snprintf(t_short, sizeof(t_short), "Event");
         }
@@ -1041,7 +1040,7 @@ LATTER_NOINLINE void render_week_tab(Rgb565Surface &it, const UiFrameContext &ct
     list_geom.content_top = strip_cy + strip_h / 2 + dp_px(8);
     const char *empty_msg = can_add ? "No events this week — tap +" : "No events this week";
     render_event_list_cards(it, ctx, list_geom, week_idxs, week_cnt, rs.cal.week_page,
-                            today_ymd, now_min, prefs.is_24h_format, true,
+                            today_ymd, now_min, prefs.is_24h(), true,
                             store.events, store.count, syncing_active && store.window_start_ymd == 0,
                             sources, source_cnt, empty_msg, /*interactive=*/true, fab);
   }

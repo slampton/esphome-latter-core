@@ -468,7 +468,7 @@ void test_live_touch_engine_end_to_end_5geom() {
   // 3. Live PIN Gate entry (6-digit PIN + v1: session-key wrapping + zero plaintext leak)
   MockRpcOutbox pin_box{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  latter_rpc::bind_sensor_sink(&pin_box);
+  bind_test_rpc_outbox(&pin_box);
   link_state().ha_connected = true;
   LATTER_CHECK(latter_rpc::set_pin_session_key(
       "cafebabe", "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"));
@@ -508,7 +508,7 @@ void test_live_touch_engine_end_to_end_5geom() {
   LATTER_CHECK(pin_wire.find("v1:cafebabe:") != std::string::npos);
   LATTER_CHECK(pin_wire.find("246810") == std::string::npos);
   latter_rpc::clear_pin_session_key();
-  latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+  reset_test_rpc_outbox();
 
   // 4. Home Dock renders interactive touch targets
   rs.nav.gui_page = PageId::HOME;
@@ -524,7 +524,7 @@ void test_live_touch_engine_end_to_end_5geom() {
     s_cmds.clear();
     MockRpcOutbox lyr_box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&lyr_box);
+    bind_test_rpc_outbox(&lyr_box);
     link_state().ha_connected = true;
 
     auto &ms = media_state();
@@ -1174,7 +1174,7 @@ void test_live_touch_engine_end_to_end_5geom() {
 
       MockRpcOutbox deb_box{};
       latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-      latter_rpc::bind_sensor_sink(&deb_box);
+      bind_test_rpc_outbox(&deb_box);
       rs.nav.gui_page = PageId::MUSIC;
       rs.music.drilldown = MusicDrilldown::NONE;
       rs.music.takeover = MusicTakeover::NONE;
@@ -1277,10 +1277,10 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(rs.music.takeover == MusicTakeover::NONE);
 
       core_timeout_bridge().reset();
-      latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+      reset_test_rpc_outbox();
     }
 
-    latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+    reset_test_rpc_outbox();
   }
   eng.runtime().exec_cmd = nullptr;
 }
@@ -1369,7 +1369,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   // 2. Settings -> Display: BACK_BUTTON & CHEVRON_DOWN tappable, pagination, and "Glass Style" cycling
   MockRpcOutbox pref_box{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  latter_rpc::bind_sensor_sink(&pref_box);
+  bind_test_rpc_outbox(&pref_box);
   link_state().ha_connected = true;
 
   rs.nav.gui_page = PageId::SYSTEM;
@@ -1427,7 +1427,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
     LATTER_CHECK(chev_dn == nullptr);
   }
 
-  latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+  reset_test_rpc_outbox();
   eng.runtime().exec_cmd = nullptr;
 }
 
@@ -1458,7 +1458,7 @@ void test_area_media_player_switches_active_speaker() {
   s_area_cmds.clear();
   MockRpcOutbox rpc_box{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  latter_rpc::bind_sensor_sink(&rpc_box);
+  bind_test_rpc_outbox(&rpc_box);
   link_state().ha_connected = true;
 
   auto &eng = touch_engine();
@@ -1583,7 +1583,7 @@ void test_area_media_player_switches_active_speaker() {
   rs.music.target_speaker_id = "media_player.living_room_tv";
   LATTER_CHECK(speaker_activate_selected(/*transfer_queue=*/true, /*local_mp_playing=*/true, false, 4100U));
 
-  latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+  reset_test_rpc_outbox();
   eng.runtime().exec_cmd = nullptr;
 }
 
@@ -1901,7 +1901,7 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   } box;
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   latter_rpc::rpc_state().boot_id = 0xCAFEBABEU;
-  latter_rpc::bind_sensor_sink(&box);
+  bind_test_rpc_outbox(&box);
 
   rs.nav.display_power_state = 0;
   rs.nav.gui_page = PageId::AREA;
@@ -2102,6 +2102,7 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   LATTER_CHECK(rs.area_entity_slots()[0].level == -1);
   LATTER_CHECK(box.frames.size() == 1U && box.frames[0].find("\"action\":\"turn_off\"") != std::string::npos);
 
+  reset_test_rpc_outbox();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
 }
 
@@ -2127,7 +2128,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   } box;
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   latter_rpc::rpc_state().boot_id = 0xCAFEBABEU;
-  latter_rpc::bind_sensor_sink(&box);
+  bind_test_rpc_outbox(&box);
   auto drain_rpc = [&](uint32_t) {
   };
 
@@ -2650,6 +2651,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     eng.runtime().exec_cmd = prev_exec;
   }
 
+  reset_test_rpc_outbox();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   reset_runtime_state();
   touch_gesture() = TouchGestureState{};
@@ -2683,7 +2685,7 @@ void test_music_assistant_audit_behaviors() {
   prefs = PersistedDevicePrefs{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   latter_rpc::rpc_state().boot_id = 0xCAFEBABEU;
-  latter_rpc::bind_sensor_sink(&box);
+  bind_test_rpc_outbox(&box);
   touch_router().clear_tap();
   touch_gesture() = TouchGestureState{};
 
@@ -2798,7 +2800,7 @@ void test_music_assistant_audit_behaviors() {
   LATTER_CHECK(unjoin_wire.find("\"s\":\"set_active_speaker\"") == std::string::npos);
   LATTER_CHECK(rs.music.active_speaker_entity == ms.local_speaker);
 
-  latter_rpc::bind_sensor_sink(static_cast<CaptureBox *>(nullptr));
+  reset_test_rpc_outbox();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   reset_runtime_state();
   touch_gesture() = TouchGestureState{};
@@ -3884,7 +3886,7 @@ void test_d139_thumb_roll_capture_and_dense_row_halos() {
 
   MockRpcOutbox box{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  latter_rpc::bind_sensor_sink(&box);
+  bind_test_rpc_outbox(&box);
   link_state().ha_connected = true;
 
   auto &rs = runtime_state();
@@ -4016,7 +4018,44 @@ void test_d139_thumb_roll_capture_and_dense_row_halos() {
     }
   }
 
-  latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+  // 5. Quick Actions Bento thumb-roll recovery & QUICK_HIBERNATE_BTN exclusion (FW-04 / FW-24)
+  {
+    rs.nav.quick_actions_open = true;
+    fix.ctx.now_ms = 21000U;
+    dirty_band() = DirtyBandTracker{};
+    (void)dirty_band().begin_frame(PageId::MUSIC, compute_active_subpage_id(), 0U, true);
+    frame_hits().clear();
+    SystemTakeoverState qa_st{};
+    qa_st.quick_actions_open = true;
+    qa_st.panel_is_on = true;
+    qa_st.cx = SCREEN_CX;
+    qa_st.cy = SCREEN_CY;
+    qa_st.now_ms = fix.ctx.now_ms;
+    qa_st.col_bg = kPalBg;
+    qa_st.col_white = kPalWhite;
+    qa_st.col_slate = kPalSlate;
+    qa_st.col_red = kPalRed;
+    qa_st.col_gold = kPalGold;
+    qa_st.theme_primary = fix.ctx.theme_primary;
+    render_quick_actions_overlay(fix.surf, fix.ctx, qa_st);
+
+    const HitRegion *dnd_r = frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE);
+    LATTER_CHECK(dnd_r != nullptr);
+    const bool was_dnd = persisted_prefs().do_not_disturb;
+    const int dnd_release_y = std::min(SCREEN_H - 1, dnd_r->y1 + dnd_r->hit_pad + 3);
+    eng.on_touch_down(dnd_r->cx(), dnd_r->y1, 21010U);
+    eng.on_touch_move(dnd_r->cx(), dnd_release_y, 21030U);
+    eng.on_touch_up(21060U);
+    LATTER_CHECK(persisted_prefs().do_not_disturb == !was_dnd);
+
+    const HitRegion *hib_r = frame_hits().find_by_id(WidgetId::QUICK_HIBERNATE_BTN);
+    if (hib_r != nullptr) {
+      LATTER_CHECK((hib_r->flags & kHitTap) == 0U && (hib_r->flags & kHitHorizSlider) != 0U);
+    }
+    rs.nav.clear_quick_actions();
+  }
+
+  reset_test_rpc_outbox();
   eng.runtime().exec_cmd = nullptr;
   reset_runtime_state();
 }

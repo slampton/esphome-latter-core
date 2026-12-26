@@ -18,13 +18,6 @@ namespace {
 
 DirtyBandTracker g_dirty_band{};
 
-bool is_music_playing_for_compositor(const MediaState &ms, bool local_media_playing, uint32_t now_ms) {
-  return is_music_playing_effective(!ms.is_local, local_media_playing, ms.state, now_ms) ||
-         (ms.is_local && (local_media_playing || ms.playing ||
-                          ms.playback_state == MediaPlaybackState::Playing || ms.state == "playing")) ||
-         (!ms.is_local && (ms.playing || ms.playback_state == MediaPlaybackState::Playing));
-}
-
 }  // namespace
 
 void remote_dpad_feedback_dirty_band(int &y0, int &y1) noexcept;
@@ -161,7 +154,7 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
   st.cx = ctx.cx;
   st.cy = ctx.cy;
   st.now_ms = ctx.now_ms;
-  st.is_24h_format = prefs.is_24h_format;
+  st.is_24h_format = prefs.is_24h();
   st.ota_in_progress = rs.nav.ota_in_progress;
   st.ota_progress_pct = rs.nav.ota_progress_pct;
   st.is_hibernating = rs.nav.is_hibernating;
@@ -359,18 +352,6 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
 
 void mark_dirty_band(int y0, int y1) { dirty_band().mark_band(y0, y1); }
 void mark_dirty_full() { dirty_band().mark_full(); }
-void mark_music_progress_dirty_band(int y0, int y1) { dirty_band().mark_band(y0, y1); }
-
-namespace {
-
-inline void card_row_dirty_band(int cy, int h, int &out_y0, int &out_y1) noexcept {
-  const int eff_h = std::max(28, h);
-  const int y0 = cy - eff_h / 2;
-  out_y0 = std::max(0, y0 - 2);
-  out_y1 = std::min(SCREEN_H - 1, y0 + eff_h + 1);
-}
-
-}  // namespace
 
 void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcept {
   const auto g = compute_quick_actions_geom();
@@ -383,7 +364,7 @@ void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcep
   out_y1 = std::min(SCREEN_H - 1, y1);
 }
 
-void light_detail_slider_dirty_band(bool /*is_kelvin*/, int &out_y0, int &out_y1) noexcept {
+void light_detail_slider_dirty_band(int &out_y0, int &out_y1) noexcept {
   const auto &ly = layout();
   const int y0 = std::clamp(ly.hdr_y + ((SCREEN_H < 400) ? dp_px(6) : dp_px(10)), 2, std::max(2, SCREEN_H - 4));
   const int y1 = std::clamp(ly.back_y - dp_px(14), y0 + 2, SCREEN_H - 3);
@@ -401,9 +382,9 @@ bool is_music_lyrics_anim_active(uint32_t now_ms, bool local_media_playing) {
   const auto &lyr = rs.music.lyrics;
   if (lyr.scroll_px != lyr.target_scroll_px) return true;
   if (lyr.scroll_anim_start_ms > 0U && (now_ms - lyr.scroll_anim_start_ms) < 260U) return true;
-  if (lyr.synced && !lyr.lines.empty() && now_ms >= lyr.manual_override_until_ms) {
+  if (lyr.synced && !lyr.lines.empty() && !is_deadline_active(now_ms, lyr.manual_override_until_ms)) {
     const auto &ms = media_state();
-    if (is_music_playing_for_compositor(ms, local_media_playing, now_ms)) {
+    if (is_music_playing_effective(!ms.is_local, local_media_playing, ms.state, now_ms)) {
       const uint32_t pos_ms = ms.interpolated_position_ms(now_ms);
       if (lyr.find_active_line(pos_ms) != lyr.active_line_idx) return true;
     }
@@ -421,7 +402,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       const bool bt_ss = is_bedtime_standby_screensaver(prefs, rs, ctx.now_ms);
       if (!bt_ss && prefs.screensaver_photo_clock) ss_sig |= (1U << 2);
       if (ctx.screensaver_photo_art.valid()) ss_sig |= (1U << 3);
-      if (prefs.is_24h_format) ss_sig |= (1U << 4);
+      if (prefs.is_24h()) ss_sig |= (1U << 4);
       const uint8_t ss_face = effective_screensaver_clock_face(prefs, rs, ctx.now_ms);
       const auto &ac = area_ctx_state();
       uint32_t uh = 2166136261U;
@@ -492,7 +473,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     qa_sig = (qa_sig ^ static_cast<uint32_t>(bri.kind)) * 16777619U;
     for (unsigned char c : ac_qa.area_ambient_light) qa_sig = (qa_sig ^ c) * 16777619U;
     for (unsigned char c : ac_qa.area_name) qa_sig = (qa_sig ^ c) * 16777619U;
-    qa_sig = (qa_sig ^ (prefs.is_24h_format ? 1U : 0U)) * 16777619U;
+    qa_sig = (qa_sig ^ (prefs.is_24h() ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ (prefs.do_not_disturb ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.screensaver_mode)) * 16777619U;
@@ -530,18 +511,28 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   const bool music_shows_action_fb =
       (rs.nav.gui_page == PageId::MUSIC) && (rs.music.view == MusicView::NOW_PLAYING) &&
       (rs.music.drilldown == MusicDrilldown::NONE) && (rs.music.takeover == MusicTakeover::NONE);
-  if (music_shows_action_fb && !rs.music.action_feedback.empty() && (ctx.now_ms - rs.music.feedback_timer < 2500U)) sig |= (1U << 14);
-  if (!rs.area.action_feedback.empty() && (ctx.now_ms - rs.area.feedback_timer < 3200U)) sig |= (1U << 15);
+  if (music_shows_action_fb &&
+      is_feedback_active(ctx.now_ms, rs.music.feedback_timer, kMusicFeedbackDurationMs, rs.music.action_feedback)) {
+    sig |= (1U << 14);
+  }
+  if (is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback)) {
+    sig |= (1U << 15);
+  }
   if (rs.nav.gui_page == PageId::REMOTE &&
       (rs.remote.dictation_active ||
        (rs.nav.remote_subpage != RemoteSubpage::DPAD &&
-        !rs.remote.action_feedback.empty() && ((ctx.now_ms - rs.remote.feedback_timer) < 1800U)))) {
+        is_feedback_active(ctx.now_ms, rs.remote.feedback_timer, kRemoteFeedbackDurationMs, rs.remote.action_feedback)))) {
     sig |= (1U << 16);
   }
-  if (!rs.intercom.broadcast_feedback.empty() && (ctx.now_ms - rs.intercom.broadcast_feedback_ms < 2200U)) sig |= (1U << 17);
+  if (is_feedback_active(ctx.now_ms, rs.intercom.broadcast_feedback_ms, kBroadcastFeedbackDurationMs, rs.intercom.broadcast_feedback)) {
+    sig |= (1U << 17);
+  }
   if (rs.music.hud_active) sig |= (1U << 18);
   if (ctx.ble_active) sig |= (1U << 19);
-  if (!rs.nav.pinned_feedback.empty() && (ctx.now_ms - rs.nav.pinned_feedback_ms < 1800U)) sig |= (1U << 27);
+  if (rs.nav.pinned_feedback_ms > 0U &&
+      is_feedback_active(ctx.now_ms, rs.nav.pinned_feedback_ms, kPinnedFeedbackDurationMs, rs.nav.pinned_feedback)) {
+    sig |= (1U << 27);
+  }
 
   if (rs.nav.gui_page == PageId::HOME) {
     sig ^= (static_cast<uint32_t>(rs.nav.home_subpage + 1) * 0x517CC1B7U);
@@ -787,7 +778,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     if (!mode_bar_anim().is_animating()) {
       ar_sig = (ar_sig ^ static_cast<uint32_t>(area_cat_dock_page() + 1)) * 16777619U;
     }
-    if (!rs.area.action_feedback.empty() && (ctx.now_ms - rs.area.feedback_timer < 3200U)) {
+    if (is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback)) {
       hash_ar(rs.area.action_feedback);
     }
     if (!on_light_detail) {
@@ -853,10 +844,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     cl_sig = (cl_sig ^ static_cast<uint32_t>(prefs.calendar_lookahead_days)) * 16777619U;
     cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.nav.session_calendar_lookahead_days)) * 16777619U;
     cl_sig = (cl_sig ^ static_cast<uint32_t>(prefs.calendar_week_start)) * 16777619U;
-    cl_sig = (cl_sig ^ (prefs.is_24h_format ? 1U : 0U)) * 16777619U;
-    const bool fb_vis = !rs.cal.feedback_text.empty() &&
-                        (ctx.now_ms >= rs.cal.feedback_ms) &&
-                        ((ctx.now_ms - rs.cal.feedback_ms) < 2400U);
+    cl_sig = (cl_sig ^ (prefs.is_24h() ? 1U : 0U)) * 16777619U;
+    const bool fb_vis = is_feedback_active(ctx.now_ms, rs.cal.feedback_ms, kCalFeedbackDurationMs, rs.cal.feedback_text);
     cl_sig = (cl_sig ^ (fb_vis ? 1U : 0U)) * 16777619U;
     if (fb_vis) {
       for (unsigned char c : rs.cal.feedback_text) cl_sig = (cl_sig ^ c) * 16777619U;
@@ -918,7 +907,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     };
     hash_art(ctx.album_art);
     hash_art(ctx.remote_album_art);
-    if (music_shows_action_fb && !rs.music.action_feedback.empty() && (ctx.now_ms - rs.music.feedback_timer < 2500U)) {
+    if (music_shows_action_fb &&
+        is_feedback_active(ctx.now_ms, rs.music.feedback_timer, kMusicFeedbackDurationMs, rs.music.action_feedback)) {
       hash_sv(rs.music.action_feedback);
     }
     if (rs.music.view == MusicView::LYRICS && rs.music.drilldown == MusicDrilldown::NONE) {
@@ -929,7 +919,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       mu_sig = (mu_sig ^ static_cast<uint32_t>(lyr.active_line_idx + 2)) * 16777619U;
       mu_sig = (mu_sig ^ static_cast<uint32_t>(lyr.scroll_px)) * 16777619U;
       mu_sig = (mu_sig ^ static_cast<uint32_t>(lyr.target_scroll_px)) * 16777619U;
-      mu_sig = (mu_sig ^ ((ctx.now_ms < lyr.manual_override_until_ms) ? 1U : 0U)) * 16777619U;
+      mu_sig = (mu_sig ^ (is_deadline_active(ctx.now_ms, lyr.manual_override_until_ms) ? 1U : 0U)) * 16777619U;
     } else if (rs.music.view != MusicView::NOW_PLAYING ||
                rs.music.drilldown != MusicDrilldown::NONE ||
                rs.music.takeover != MusicTakeover::NONE) {
@@ -1023,7 +1013,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.long_press_wid)) * 16777619U;
       const bool fb_vis = !rs.remote.action_feedback.empty() &&
                           (rs.remote.dictation_active ||
-                           ((ctx.now_ms - rs.remote.feedback_timer) < 1800U));
+                           is_feedback_active(ctx.now_ms, rs.remote.feedback_timer, kRemoteFeedbackDurationMs, rs.remote.action_feedback));
       rm_sig = (rm_sig ^ (fb_vis ? 1U : 0U)) * 16777619U;
       if (fb_vis) hash_rm_sv(rs.remote.action_feedback);
     }
@@ -1192,8 +1182,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
       }
     }
     if (rs.stopwatch.running) {
-      const uint32_t sw_el_ms =
-          (ctx.now_ms >= rs.stopwatch.start_time_ms) ? (ctx.now_ms - rs.stopwatch.start_time_ms) : 0U;
+      const uint32_t sw_el_ms = static_cast<uint32_t>(ctx.now_ms - rs.stopwatch.start_time_ms);
       mix_u32(0x40U);
       mix_u32(sw_el_ms / 1000U);
     }
@@ -1210,7 +1199,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   if (rs.nav.gui_page == PageId::MUSIC) {
     const auto &ms = media_state();
     const auto &prefs = ctx.prefs();
-    const bool is_playing_eff = is_music_playing_for_compositor(ms, ctx.local_media_playing, ctx.now_ms);
+    const bool is_playing_eff = is_music_playing_effective(!ms.is_local, ctx.local_media_playing, ms.state, ctx.now_ms);
     if (rs.music.takeover == MusicTakeover::VOLUME) {
       if (rs.music.takeover_interacted_ms > 0U &&
           (ctx.now_ms - rs.music.takeover_interacted_ms) >= 4800U) {
@@ -1296,7 +1285,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
             any_dock_anim_active(PageId::MUSIC, 0, ctx.now_ms) ||
             any_vert_bounce_active(PageId::MUSIC, ctx.now_ms);
         if (dock_or_scroll) return true;
-        mark_music_progress_dirty_band(music_metadata_band_y0(), music_metadata_band_y1());
+        mark_dirty_band(music_metadata_band_y0(), music_metadata_band_y1());
       }
       return false;
     }
@@ -1315,13 +1304,13 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     if (cur_k != s_last_light_kelvin) {
       s_last_light_kelvin = cur_k;
       int ly0 = 0, ly1 = SCREEN_H - 1;
-      light_detail_slider_dirty_band(true, ly0, ly1);
+      light_detail_slider_dirty_band(ly0, ly1);
       mark_dirty_band(ly0, ly1);
     }
     if (cur_b != s_last_light_bri_pct) {
       s_last_light_bri_pct = cur_b;
       int ly0 = 0, ly1 = SCREEN_H - 1;
-      light_detail_slider_dirty_band(false, ly0, ly1);
+      light_detail_slider_dirty_band(ly0, ly1);
       mark_dirty_band(ly0, ly1);
     }
     return false;
@@ -1351,9 +1340,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   if (rs.nav.gui_page == PageId::CALENDAR) {
     if (cal_dictation_active(rs)) return true;
     const int cur_sub = compute_active_subpage_id(rs);
-    const bool fb_vis = !rs.cal.feedback_text.empty() &&
-                        (ctx.now_ms >= rs.cal.feedback_ms) &&
-                        ((ctx.now_ms - rs.cal.feedback_ms) < 2400U);
+    const bool fb_vis = is_feedback_active(ctx.now_ms, rs.cal.feedback_ms, kCalFeedbackDurationMs, rs.cal.feedback_text);
     const bool loading_vis = is_calendar_window_loading_active(calendar_window_store(), ctx.now_ms);
     if (dirty_band().last_page != PageId::CALENDAR || dirty_band().last_subpage != cur_sub) {
       s_last_cal_fb_vis = fb_vis;
@@ -1376,7 +1363,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     if (rs.nav.remote_subpage == RemoteSubpage::DPAD) {
       const bool fb_vis = !rs.remote.action_feedback.empty() &&
                           (rs.remote.dictation_active ||
-                           ((ctx.now_ms - rs.remote.feedback_timer) < 1800U));
+                           is_feedback_active(ctx.now_ms, rs.remote.feedback_timer, kRemoteFeedbackDurationMs, rs.remote.action_feedback));
       if (dirty_band().last_page != PageId::REMOTE || dirty_band().last_subpage != cur_sub) {
         s_last_remote_fb_vis = fb_vis;
       } else if (fb_vis != s_last_remote_fb_vis) {
@@ -1436,9 +1423,9 @@ bool is_music_lyrics_sync_imminent(uint32_t now_ms, bool local_media_playing) {
     return false;
   }
   const auto &lyr = rs.music.lyrics;
-  if (!lyr.synced || lyr.lines.empty() || now_ms < lyr.manual_override_until_ms) return false;
+  if (!lyr.synced || lyr.lines.empty() || is_deadline_active(now_ms, lyr.manual_override_until_ms)) return false;
   const auto &ms = media_state();
-  if (!is_music_playing_for_compositor(ms, local_media_playing, now_ms)) return false;
+  if (!is_music_playing_effective(!ms.is_local, local_media_playing, ms.state, now_ms)) return false;
   const uint32_t pos_ms = ms.interpolated_position_ms(now_ms);
   return lyr.find_active_line(pos_ms + 280U) != lyr.active_line_idx;
 }
@@ -1513,7 +1500,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
     }
   }
   if (in.panel_on && in.display_power_state == 0 && cur_audio_game > 0 && !in.va_visible) {
-    if (cur_audio_game >= GameId::MARBLES && cur_audio_game <= GameId::BRICKS && in.motion_mag > 0.055f) {
+    if (game_uses_imu_tilt(cur_audio_game) && in.motion_mag > 0.055f) {
       out.bump_user_touch_ms = true;
     }
     if (in.game_anim_active) {
@@ -1712,8 +1699,7 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
     }
 
     if ((in.sky_canvas_active ||
-         (in.gui_page == PageId::GAMES &&
-          in.active_game >= GameId::MARBLES && in.active_game <= GameId::BRICKS)) &&
+         (in.gui_page == PageId::GAMES && game_uses_imu_tilt(in.active_game))) &&
         in.motion_mag > 0.055f) {
       out.bump_user_touch_ms = true;
     }
@@ -1911,7 +1897,6 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.weather_step_pending = is_weather_step_pending(now_ms);
   in.last_ambient_ms = last_ambient_anim_ms();
   in.last_disp_end_ms = last_disp_update_end_ms();
-  in.weather_step_pending = is_weather_step_pending(now_ms);
 
   const std::string_view sim_opt(effective_weather_sim_cstr(device_prefs_state(), rs, now_ms));
   const bool weather_sim_active = (sim_opt != "Live (Home Assistant)");

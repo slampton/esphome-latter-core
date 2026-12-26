@@ -82,6 +82,8 @@ struct BricksState {
   char popup_text[32];
   uint8_t popup_r, popup_g, popup_b;
   char banner_text[32];
+  int16_t exit_y1;
+  int16_t max_pad_dx;
 };
 
 struct GameExitGeom {
@@ -165,9 +167,9 @@ struct BricksCourtGeom {
   float speed_scale;
 };
 
-inline BricksCourtGeom compute_bricks_court_geom() noexcept {
+inline BricksCourtGeom compute_bricks_court_geom(UiFontView font = nullptr) noexcept {
   const auto &ly = layout();
-  const GameExitGeom eg = compute_game_exit_geom();
+  const GameExitGeom eg = compute_game_exit_geom(font);
   const int hud_y = game_hud_footer_y();
   BricksCourtGeom g{};
   if (ly.is_round) {
@@ -401,7 +403,7 @@ inline void render_bevel_block_cell(Rgb565Surface &it, int x0, int y0, int sz,
 
 void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                         bool game_just_entered, float roll_delta,
-                        float &marble_touch_x, bool &game_btn_pressed,
+                        bool &game_action_pending, bool &game_btn_pressed,
                         int32_t &high_score_bricks);
 #if LATTER_HAS_IMU
 void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
@@ -409,7 +411,7 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
                          bool &game_btn_pressed, int32_t &high_score_marbles);
 void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,
                          bool game_just_entered, float roll_delta, float pitch_delta,
-                         float &marble_touch_x, bool &game_btn_pressed,
+                         bool &game_action_pending, bool &game_btn_pressed,
                          int32_t &high_score_archery);
 #else
 void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena &arena,

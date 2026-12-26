@@ -474,9 +474,13 @@ void TouchGestureEngine::do_music_step_volume_(int dir, const UiTouchRuntime &rt
     m.note_opt_muted(ms, false, now_ms);
     unmuted = true;
   }
-  step_music_volume_feedback(dir, rt.num_val(PrefKey::VOLUME_STEP_SIZE),
-                             ms.is_local, rt.local_mp_volume, now_ms, m);
-  rt.cmd(UiHostCmd::MUSIC_STEP_VOLUME, dir);
+  const float new_vol = latter_core::media_step_volume(dir, rt.local_mp_volume, now_ms);
+  int sync_pct = -1;
+  if (new_vol >= 0.0f) {
+    rt.local_mp_volume = new_vol;
+    sync_pct = std::clamp(static_cast<int>(std::lround(new_vol * 100.0f)), 0, 100);
+  }
+  rt.cmd(UiHostCmd::MUSIC_STEP_VOLUME, dir, sync_pct);
   if (unmuted) {
     mark_dirty_full();
     if (!from_render_frame) rt.schedule_disp();

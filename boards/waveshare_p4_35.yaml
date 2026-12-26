@@ -226,7 +226,7 @@ script:
           latter_core::hal_power_down_audio_and_imu_for_hibernate(id(bus_internal), false, false);
 
           // Force Speaker Power Amplifier (GPIO53) and Backlight (GPIO28) LOW and hold
-          latter_core::hal_set_display_brightness(&id(disp1), 0);
+          latter_core::hal_set_display_brightness_f(&id(disp1), 0.0f);
           gpio_set_direction(GPIO_NUM_53, GPIO_MODE_OUTPUT);
           gpio_set_level(GPIO_NUM_53, 0);
           gpio_hold_en(GPIO_NUM_53);

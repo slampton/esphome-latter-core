@@ -251,7 +251,7 @@ ClockComplicationData collect_complications(const UiFrameContext &ctx,
     if (best_idx >= 0) {
       out.has_alarm = true;
       format_hhmm_clock_to(prefs.alarms[best_idx].hour, prefs.alarms[best_idx].minute,
-                           prefs.is_24h_format, out.alarm_text, sizeof(out.alarm_text));
+                           prefs.is_24h(), out.alarm_text, sizeof(out.alarm_text));
     }
   }
   return out;
@@ -558,7 +558,7 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
   fast_print(it, cx, date_cy, date_font, date_col, UiTextAlign::CENTER, date_buf);
 
   char dig_buf[16], ap_str[8] = "";
-  format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
+  format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h(),
                    dig_buf, sizeof(dig_buf), ap_str);
 
   if (is_bedtime) {
@@ -587,7 +587,7 @@ LATTER_CF_NOINLINE void render_face_minimal_digital(Rgb565Surface &it, const UiF
                          time_font, time_h, time_col, ctx.theme_primary,
                          is_ss ? ctx.col_slate : ctx.col_silver,
                          dig_buf, ap_str, ctx.now.second,
-                         prefs.is_24h_format, show_live_sec);
+                         prefs.is_24h(), show_live_sec);
 
   const int next_y = time_cy + (time_h / 2) + (kAutoFonts.small / 2) + dp_px(20);
   draw_complication_strip(it, ctx, cx, next_y, comp, ctx.col_slate, ctx.col_gold, false);
@@ -947,8 +947,8 @@ LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameC
     }
   }
 
-  const int disp_h = prefs.is_24h_format ? ctx.now.hour : ((ctx.now.hour % 12 == 0) ? 12 : (ctx.now.hour % 12));
-  const int prev_disp_h = prefs.is_24h_format ? fs.prev_h : ((fs.prev_h % 12 == 0) ? 12 : (fs.prev_h % 12));
+  const int disp_h = prefs.is_24h() ? ctx.now.hour : ((ctx.now.hour % 12 == 0) ? 12 : (ctx.now.hour % 12));
+  const int prev_disp_h = prefs.is_24h() ? fs.prev_h : ((fs.prev_h % 12 == 0) ? 12 : (fs.prev_h % 12));
   const bool hour_flipping = (flip_p < 1.0f) && (disp_h != prev_disp_h);
   const bool min_flipping = (flip_p < 1.0f) && (ctx.now.minute != fs.prev_m);
 
@@ -1066,7 +1066,7 @@ LATTER_CF_NOINLINE void render_face_split_flap(Rgb565Surface &it, const UiFrameC
   draw_flap_card(1, right_x0, prev_m_buf, m_buf, min_flipping);
 
   // Subtle AM/PM corner tag inside hour card when 12h
-  if (!prefs.is_24h_format) {
+  if (!prefs.is_24h()) {
     fast_print(it, left_x0 + dp_px(11), card_y0 + card_h - dp_px(12), ctx.font_micro,
                ctx.theme_primary, UiTextAlign::CENTER_LEFT, (ctx.now.hour >= 12) ? "PM" : "AM");
   }
@@ -1141,7 +1141,7 @@ LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrame
   char date_buf[32];
   ctx.now.strftime(date_buf, sizeof(date_buf), "%a, %b %d");
   char dig_buf[16], ap_str[8] = "";
-  format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
+  format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h(),
                    dig_buf, sizeof(dig_buf), ap_str);
 
   const UiColor time_col = (mode == ClockRenderMode::Screensaver) ? UiColor(232, 236, 242) : ctx.col_white;
@@ -1151,7 +1151,7 @@ LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrame
                            ctx.font_time, kAutoFonts.time,
                            time_col, ctx.theme_primary, ctx.col_silver,
                            dig_buf, ap_str, ctx.now.second,
-                           prefs.is_24h_format, prefs.show_clock_seconds);
+                           prefs.is_24h(), prefs.show_clock_seconds);
     const int right_cx = (SCREEN_W * 74) / 100 + ox;
     draw_complication_side_stack(it, ctx, right_cx, dial_cy, date_buf, nullptr, comp, ctx.theme_primary);
   } else {
@@ -1161,7 +1161,7 @@ LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrame
                            ctx.font_time, kAutoFonts.time,
                            time_col, ctx.theme_primary, ctx.col_silver,
                            dig_buf, ap_str, ctx.now.second,
-                           prefs.is_24h_format, prefs.show_clock_seconds);
+                           prefs.is_24h(), prefs.show_clock_seconds);
     const int bot_y = dial_cy + (r_dial * 30) / 100;
     draw_complication_strip(it, ctx, dial_cx, bot_y, comp, ctx.col_slate, ctx.col_gold, false);
   }
@@ -1214,7 +1214,7 @@ LATTER_CF_NOINLINE void render_face_chronograph(Rgb565Surface &it, const UiFrame
   char date_buf[32];
   ctx.now.strftime(date_buf, sizeof(date_buf), "%a, %b %d");
   char time_buf[24];
-  format_hhmm_clock_to(hour, min, prefs.is_24h_format, time_buf, sizeof(time_buf));
+  format_hhmm_clock_to(hour, min, prefs.is_24h(), time_buf, sizeof(time_buf));
 
   if (is_wide) {
     // Sub-dial date aperture at 6 o'clock + full right-hand complication column
@@ -1297,14 +1297,14 @@ LATTER_CF_NOINLINE void render_face_poster_stack(Rgb565Surface &it, const UiFram
     return;
   }
 
-  const int disp_h = prefs.is_24h_format ? ctx.now.hour : ((ctx.now.hour % 12 == 0) ? 12 : (ctx.now.hour % 12));
+  const int disp_h = prefs.is_24h() ? ctx.now.hour : ((ctx.now.hour % 12 == 0) ? 12 : (ctx.now.hour % 12));
   char h_buf[8], m_buf[8], date_buf[32];
   std::snprintf(h_buf, sizeof(h_buf), "%02d", disp_h);
   std::snprintf(m_buf, sizeof(m_buf), "%02d", ctx.now.minute);
   ctx.now.strftime(date_buf, sizeof(date_buf), "%A, %b %d");
-  const char *ap_str = prefs.is_24h_format ? "" : ((ctx.now.hour >= 12) ? "PM" : "AM");
+  const char *ap_str = prefs.is_24h() ? "" : ((ctx.now.hour >= 12) ? "PM" : "AM");
   const bool has_sec = prefs.show_clock_seconds && (mode == ClockRenderMode::ActiveApp);
-  const bool has_ap = (!prefs.is_24h_format && ap_str[0] != '\0');
+  const bool has_ap = (!prefs.is_24h() && ap_str[0] != '\0');
   const bool has_meta = has_sec || has_ap;
 
   const int stack_cx = is_wide ? ((SCREEN_W * 35) / 100 + ox) : cx;
@@ -1415,15 +1415,15 @@ LATTER_CF_NOINLINE void render_face_nixie_tube(Rgb565Surface &it, const UiFrameC
   const bool both_comp = comp.has_weather && comp.has_alarm;
   int bot_y = bot_y1 + (kAutoFonts.small / 2) + dp_px(18);
   if (six_tube) {
-    if (!prefs.is_24h_format) {
+    if (!prefs.is_24h()) {
       const char *ap_str = (ctx.now.hour >= 12) ? "PM" : "AM";
       fast_print(it, cx, bot_y, ctx.font_small, UiColor(202, 136, 78), UiTextAlign::CENTER, ap_str);
       bot_y += dp_px(24);
     }
-  } else if (show_live_sec || !prefs.is_24h_format) {
+  } else if (show_live_sec || !prefs.is_24h()) {
     char sub_buf[32];
-    const char *ap_str = prefs.is_24h_format ? "" : ((ctx.now.hour >= 12) ? "PM" : "AM");
-    format_clock_sec_subline(ctx.now.second, prefs.is_24h_format,
+    const char *ap_str = prefs.is_24h() ? "" : ((ctx.now.hour >= 12) ? "PM" : "AM");
+    format_clock_sec_subline(ctx.now.second, prefs.is_24h(),
                              show_live_sec, ap_str, sub_buf, sizeof(sub_buf));
     if (sub_buf[0] != '\0') {
       fast_print(it, cx, bot_y, ctx.font_small, UiColor(202, 136, 78), UiTextAlign::CENTER, sub_buf);
@@ -1623,7 +1623,7 @@ LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFram
   ui::shadow_print(it, cx, date_cy, ctx.font_date, UiColor(236, 242, 248), UiTextAlign::CENTER, date_buf, has_bd);
 
   char dig_buf[16], ap_str[8] = "";
-  format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
+  format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h(),
                    dig_buf, sizeof(dig_buf), ap_str);
   int lw_dw = 0, lw_cw = 0;
   measure_clock_tabular_metrics(time_font, lw_dw, lw_cw);

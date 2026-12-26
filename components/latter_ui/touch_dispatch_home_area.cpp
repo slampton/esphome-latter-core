@@ -242,7 +242,7 @@ const HomeActivityItem *TouchGestureEngine::resolve_home_activities_(uint32_t no
   const std::string &m_t = (!ms_hm.is_local || rt.track_title.empty()) ? ms_hm.title : rt.track_title;
   const std::string &m_a = (!ms_hm.is_local || rt.track_artist.empty()) ? ms_hm.artist : rt.track_artist;
   out_count = collect_home_activities(
-      now_ms, prefs.is_24h_format,
+      now_ms, prefs.is_24h(),
       rs.stopwatch.running, rs.stopwatch.start_time_ms, rs.stopwatch.elapsed_ms,
       m_play, m_t, m_a, rs.alarms.snooze_until,
       fallback_items, rt.time_hour, rt.time_minute, calendar_state().summary,
@@ -499,10 +499,8 @@ bool TouchGestureEngine::handle_tap_home_area_(
       const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
       const int start_i = has_more_overflow ? (max_bar_slots - 1) : 0;
       const int over_cnt = std::max(0, cat_cnt - start_i);
-      const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-      const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+      const int cols = effective_tile_grid_cols();
+      const int rows = effective_tile_grid_rows();
       const int per_pg = std::max(1, cols * rows);
       const int total_pages = std::max(1, (over_cnt + per_pg - 1) / per_pg);
       if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&

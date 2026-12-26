@@ -634,7 +634,7 @@ LATTER_NOINLINE const HomeActivityItem *collect_home_activities_cached(
   const auto &cs = calendar_state();
   const auto *ts_chk = timer_slots();
   const uint32_t now_ms = ctx.now_ms;
-  const bool is_24h = prefs.is_24h_format;
+  const bool is_24h = prefs.is_24h();
   const bool eff_cleared = music_playing ? false : music_queue_cleared();
   const bool eff_paused = !eff_cleared && is_music_paused_effective(music_playing, ms.is_local, ms.state);
 
@@ -1095,7 +1095,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int cx = ctx.cx, cy = ctx.cy;
   const uint32_t now_ms = ctx.now_ms;
   const int home_subpage = rs.nav.home_subpage;
-  const bool is_24h_format = prefs.is_24h_format;
+  const bool is_24h_format = prefs.is_24h();
   const bool show_weather_bg = ctx.home_weather_bg;
   const bool show_wake_greeting = ctx.home_wake_greeting;
 

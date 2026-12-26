@@ -700,8 +700,8 @@ void render_tools_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
     return;
   }
 
-  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+  const int cols = effective_tile_grid_cols();
+  const int rows = effective_tile_grid_rows();
   const int per_page = std::max(1, cols * rows);
   const int total_pages = (total_items <= per_page) ? 1 : ((total_items + per_page - 1) / per_page);
   const int cur_pg = std::clamp(rs.nav.tools_menu_page, 0, total_pages - 1);

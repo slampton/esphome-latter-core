@@ -44,10 +44,8 @@ void draw_qa_bento_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   const int x0 = cx - w / 2;
   const int y0 = cy - h / 2;
   const UiColor bg_c = active ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off();
-  const UiColor brd_c = active
-                            ? theme_primary
-                            : (inverted_medallion ? ui::chrome_card_brd_on() : ui::chrome_card_brd_on());
-  const UiColor text_c = (active || inverted_medallion) ? col_white : col_white;
+  const UiColor brd_c = active ? theme_primary : ui::chrome_card_brd_on();
+  const UiColor text_c = col_white;
   const UiColor sub_c = active ? theme_primary : col_slate;
 
   render_card_box(it, x0, y0, w, h, bg_c, brd_c, kRadiusCardPx(), GlassVariant::Clear, text_c);
@@ -143,9 +141,9 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     char ampm_buf[8] = "";
     char time_full[28];
     if (ctx.now.is_valid()) {
-      format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h_format,
+      format_time_hhmm(ctx.now.hour, ctx.now.minute, prefs.is_24h(),
                        t_buf, sizeof(t_buf), ampm_buf);
-      if (!prefs.is_24h_format && ampm_buf[0] != '\0') {
+      if (!prefs.is_24h() && ampm_buf[0] != '\0') {
         std::snprintf(time_full, sizeof(time_full), "%s %s", t_buf, ampm_buf);
       } else {
         std::snprintf(time_full, sizeof(time_full), "%s", t_buf);
@@ -441,7 +439,7 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       render_mdi_icon(it, "mdi:power", thumb_x, y_mid, ic_sz, st.col_white, true);
 
       frame_hits().add_rect(x0, y0, g.hib_w, row_h,
-                            WidgetId::QUICK_HIBERNATE_BTN, kHitTap | kHitHorizSlider, 0,
+                            WidgetId::QUICK_HIBERNATE_BTN, kHitHorizSlider, 0,
                             qa_required_hit_pad(g.hib_w, row_h, g.min_hit));
     }
 #else

@@ -41,44 +41,6 @@ inline constexpr uint32_t kTimeoutRemoteDpadRepeatId = 0x4C410007U;
 inline constexpr uint32_t kRemoteDpadRepeatDelayMs = 320U;
 inline constexpr uint32_t kRemoteDpadRepeatIntervalMs = 140U;
 
-bool is_thumb_roll_eligible_button(const DeviceRuntimeState &rs, const HitRegion *h) noexcept {
-  if (h == nullptr || h->widget_id == WidgetId::NONE) return false;
-  if ((h->flags & (kHitHorizSlider | kHitVertSlider)) != 0U) return false;
-  switch (h->widget_id) {
-    case WidgetId::VA_CANCEL_BTN:
-    case WidgetId::MUSIC_ART_TAP:
-    case WidgetId::MUSIC_TAKEOVER_BACKDROP:
-    case WidgetId::REMOTE_VOL_BACKDROP:
-    case WidgetId::CAM_VIDEO_TAP:
-    case WidgetId::GAME_BOARD_TAP:
-    case WidgetId::COLOR_WHEEL_RING:
-    case WidgetId::QUICK_HIBERNATE_BTN:
-      return false;
-    default:
-      break;
-  }
-  if (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0 &&
-      h->widget_id != WidgetId::BACK_BUTTON && h->widget_id != WidgetId::GAME_OVER_CTA) {
-    return false;
-  }
-  if (h->width() >= (SCREEN_W * 4) / 5 && h->height() >= (SCREEN_H * 3) / 5) {
-    return false;
-  }
-  return true;
-}
-
-bool hit_region_contains_with_halo(const HitRegion &reg, int tx, int ty, int halo_px) noexcept {
-  if ((reg.flags & kHitCircle) != 0U) {
-    const int dx = tx - reg.cx();
-    const int dy = ty - reg.cy();
-    const int r = reg.radius() + std::max(4, static_cast<int>(reg.hit_pad)) + halo_px;
-    return (dx * dx + dy * dy) <= (r * r);
-  }
-  const int pad = static_cast<int>(reg.hit_pad) + halo_px;
-  return tx >= (static_cast<int>(reg.x0) - pad) && tx <= (static_cast<int>(reg.x1) + pad) &&
-         ty >= (static_cast<int>(reg.y0) - pad) && ty <= (static_cast<int>(reg.y1) + pad);
-}
-
 inline void update_light_inspector_hex(float hue_deg, float sat) {
   const UiColor rgb = hsv_to_rgb(hue_deg / 360.0f, sat, 1.0f);
   char hex_buf[12];
@@ -192,10 +154,12 @@ bool TouchGestureEngine::open_entity_inspector_from_shortcut_(
   if (!is_inspectable_shortcut_entity(item.target)) return false;
 
   const int saved_pinned_pg = rs.nav.pinned_menu_page;
+  const int saved_pinned_ret_pg = rs.nav.pinned_return_page;
   leave_active_app(rs, rt, now_ms, PageId::AREA);
   rs.nav.shortcut_origin = origin;
   if (origin == ShortcutOrigin::PINNED_APP) {
     rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
+    rs.nav.shortcut_origin_pinned_return_page = saved_pinned_ret_pg;
   }
   rs.nav.gui_page = PageId::AREA;
   rs.nav.home_subpage = 0;
@@ -238,8 +202,8 @@ void TouchGestureEngine::activate_shortcut_item_(const ShortcutItem &item, Short
   if (item.kind == ShortcutKind::PAGE) {
     if (item.page_target < 0 || item.page_target >= kTileGridMaxLogicalPages) return;
     const auto &sc = shortcuts_state();
-    const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-    const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    const int cols = effective_tile_grid_cols();
+    const int rows = effective_tile_grid_rows();
     int8_t page_sources[kTileGridMaxLogicalPages]{};
     const auto res = resolve_pinned_grid_layout(
         sc, cols, rows, nullptr, 0, page_sources, kTileGridMaxLogicalPages);
@@ -1292,27 +1256,11 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
             : ly.tap_max();
     bool tap_valid = !gest.swipe_committed && !gest.tap_cancelled && (gest.max_travel <= eff_tap_max);
     const HitRegion *roll_hit = nullptr;
-    if (!tap_valid && !gest.swipe_committed && !was_dpad_arrow_press &&
-        !gest.long_press_fired && !wheel_drag_dirty_ &&
-        gest.axis_lock != GestureAxisLock::Slider) {
-      const uint32_t dur_ms = (now_rel >= gest.start_ms) ? (now_rel - gest.start_ms) : 0U;
-      const int roll_max_px = std::max(eff_tap_max, ly.mm_to_px(kinematics::kButtonRollMaxMm));
-      const int rev_tol_px = std::max(2, ly.mm_to_px(kinematics::kButtonRollReversalTolMm));
-      const int net_major = std::max(std::abs(dx), std::abs(dy));
-      if (dur_ms <= kinematics::kButtonRollMaxMs &&
-          gest.max_travel <= roll_max_px &&
-          (net_major + rev_tol_px) >= gest.max_travel) {
-        const HitRegion *start_hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
-        if (is_thumb_roll_eligible_button(rs, start_hit)) {
-          const HitRegion *end_hit = frame_hits().hit_test(tp.x, tp.y, kHitTap);
-          const int halo_px = std::max(4, ly.mm_to_px(kinematics::kButtonRollReleaseHaloMm));
-          if (end_hit == start_hit ||
-              (end_hit == nullptr && hit_region_contains_with_halo(*start_hit, tp.x, tp.y, halo_px))) {
-            tap_valid = true;
-            roll_hit = start_hit;
-          }
-        }
-      }
+    if (!tap_valid) {
+      roll_hit = try_recover_thumb_roll_tap(
+          rs, gest, tp.x, tp.y, now_rel, eff_tap_max,
+          was_dpad_arrow_press || wheel_drag_dirty_);
+      tap_valid = (roll_hit != nullptr);
     }
     if (tap_valid) {
       const HitRegion *hit = roll_hit;
@@ -1756,10 +1704,8 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
             (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
         const int start_i = (use_more_menu && cat_cnt > max_bar_slots) ? (max_bar_slots - 1) : 0;
         const int over_cnt = std::max(0, cat_cnt - start_i);
-        const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                            LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-        const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                            LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+        const int cols = effective_tile_grid_cols();
+        const int rows = effective_tile_grid_rows();
         const int tot_pg = std::max(1, (over_cnt + std::max(1, cols * rows) - 1) / std::max(1, cols * rows));
         if (tot_pg > 1) {
           const int next_pg = std::clamp(rs.area.more_cat_page + h_dir, 0, tot_pg - 1);
@@ -2946,6 +2892,7 @@ void UiTouchRuntime::set_speaker_vol_pct(int pct) const {
   }
   local_mp_volume = static_cast<float>(cl_pct) * 0.01f;
   last_local_vol_tap_ms() = now_ms;
+  runtime_state().music.has_local_vol_tap = true;
   cmd(UiHostCmd::SET_LOCAL_SPEAKER_VOL_PCT, cl_pct);
 }
 

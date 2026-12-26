@@ -13,10 +13,10 @@
 
 namespace latter_core {
 
-// Versioned Persisted Device Preferences (Variable-length ESP-IDF NVS POD Blob)
+// Versioned Persisted Device Preferences (Exact-size ESP-IDF NVS POD Blob)
 // ==============================================================================
 static constexpr uint32_t kPersistedPrefsMagic = 0x4C505246U;  // "LPRF"
-static constexpr uint16_t kPersistedPrefsVersion = 4U;
+static constexpr uint16_t kPersistedPrefsVersion = 1U;
 static constexpr uint8_t kMaxAlarms = 6U;
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
@@ -229,7 +229,6 @@ struct PersistedDevicePrefs {
   // Header & Protocol v1 sync tracking
   uint32_t magic = kPersistedPrefsMagic;
   uint16_t version = kPersistedPrefsVersion;
-  bool is_24h_format = (kPrefDefaultTimeFormatIdx == 1U);
   bool defaults_seeded = false;
   uint32_t prefs_seq = 0;
   PrefMask dirty_mask{};
@@ -416,6 +415,7 @@ struct PersistedDevicePrefs {
     if (screensaver_brightness == 0U) return 0U;
     return (screensaver_brightness <= 100U) ? screensaver_brightness : 100U;
   }
+  constexpr bool is_24h() const noexcept { return time_format == 1U; }
   constexpr GlassStyle glass_style_enum() const noexcept {
     return static_cast<GlassStyle>((glass_style < kPrefOptsGlassStyle.size()) ? glass_style : kPrefDefaultGlassStyleIdx);
   }
@@ -447,6 +447,13 @@ struct PersistedDevicePrefs {
     return kMs[(docked_idle_timeout < kPrefOptsDockedIdleTimeout.size())
                    ? docked_idle_timeout
                    : kPrefDefaultDockedIdleTimeoutIdx];
+  }
+  constexpr uint32_t battery_hibernate_timeout_ms() const noexcept {
+    constexpr uint32_t kMs[5] = {300000U, 600000U, 900000U, 1800000U, 0U};
+    static_assert(kPrefOptsBatteryHibernateTimeout.size() == 5U);
+    return kMs[(battery_hibernate_timeout < kPrefOptsBatteryHibernateTimeout.size())
+                   ? battery_hibernate_timeout
+                   : kPrefDefaultBatteryHibernateTimeoutIdx];
   }
   constexpr uint8_t manual_brightness_pct() const noexcept {
     return (manual_brightness >= static_cast<uint8_t>(kPrefMinManualBrightness) &&
@@ -694,7 +701,7 @@ struct ActiveBrightnessTarget {
 };
 
 
-bool parse_area_ambient_light(std::string_view raw, int8_t &out_pct, std::string &out_lux);
+bool parse_area_ambient_light(std::string_view raw, int8_t &out_pct);
 
 inline ActiveBrightnessTarget resolve_active_brightness_target(
     const PersistedDevicePrefs &prefs,
@@ -856,6 +863,10 @@ inline constexpr bool game_supported_for_imu(int game_id, bool has_imu) noexcept
   return false;
 }
 
+inline constexpr bool game_uses_imu_tilt(int game_id) noexcept {
+  return game_id >= GameId::MARBLES && game_id <= GameId::BRICKS;
+}
+
 
 std::string normalize_tools_items_csv(std::string_view sv);
 std::string normalize_games_items_csv(std::string_view sv);
@@ -970,9 +981,6 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
       find_pref_option_index(std::span<const std::string_view>{kPrefOptsBatteryHibernateTimeout}, "Disabled"));
   p.battery_hibernate_timeout = kHibernateDisabledIdx;  // Disabled
 #endif
-  constexpr uint8_t kTime24hIdx = static_cast<uint8_t>(
-      find_pref_option_index(std::span<const std::string_view>{kPrefOptsTimeFormat}, "24-Hour"));
-  p.is_24h_format = (p.time_format == kTime24hIdx);
 }
 
 inline void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p, bool is_stationary,

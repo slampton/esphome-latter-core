@@ -49,8 +49,8 @@ void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     return;
   }
 
-  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+  const int cols = effective_tile_grid_cols();
+  const int rows = effective_tile_grid_rows();
   TileGridPlacement *placements = pinned_grid_placements_scratch();
   int8_t page_sources[kTileGridMaxLogicalPages]{};
   const auto layout_res = resolve_pinned_grid_layout(
@@ -112,9 +112,9 @@ void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const std::string title_upper =
       custom_title.empty() ? std::string("PINNED") : to_ascii_upper(custom_title);
 
-  const bool show_fb = !rs.nav.pinned_feedback.empty() &&
-                       rs.nav.pinned_feedback_ms > 0U &&
-                       static_cast<uint32_t>(ctx.now_ms - rs.nav.pinned_feedback_ms) < 1800U;
+  const bool show_fb = rs.nav.pinned_feedback_ms > 0U &&
+                       is_feedback_active(ctx.now_ms, rs.nav.pinned_feedback_ms,
+                                          kPinnedFeedbackDurationMs, rs.nav.pinned_feedback);
 
   ui::TileGridPageSpec spec{};
   spec.page_id = PageId::PINNED;

@@ -188,8 +188,8 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   char buf[64];
 
   if (system_menu_mode == SystemMenuMode::DASHBOARD) {
-    const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-    const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    const int cols = effective_tile_grid_cols();
+    const int rows = effective_tile_grid_rows();
     const int per_page = std::max(1, cols * rows);
     SysDashboardTileSpec tiles[kMaxSystemDashboardItems]{};
     const int tile_cnt = collect_system_dashboard_tiles(tiles);
@@ -363,7 +363,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         const int16_t rparam = static_cast<int16_t>(rid);
         switch (rid) {
           case SysInterfaceRowId::FORMAT:
-            std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h_format ? "24-Hour" : "12-Hour");
+            std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h() ? "24-Hour" : "12-Hour");
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           case SysInterfaceRowId::CLOCK_FACE: {

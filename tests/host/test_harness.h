@@ -73,6 +73,23 @@ struct MockRpcOutbox {
   void publish_state(const std::string &payload) { published.push_back(payload); }
 };
 
+template <typename BoxT>
+inline void bind_test_rpc_outbox(BoxT *box) noexcept {
+  if (box == nullptr) {
+    latter_rpc::bind_sink(nullptr, nullptr);
+    return;
+  }
+  latter_rpc::bind_sink(
+      static_cast<void *>(box),
+      [](void *ctx, const std::string &frame) {
+        static_cast<BoxT *>(ctx)->publish_state(frame);
+      });
+}
+
+inline void reset_test_rpc_outbox() noexcept {
+  latter_rpc::bind_sink(nullptr, nullptr);
+}
+
 struct PanelSpec5 {
   const char *name;
   int w;

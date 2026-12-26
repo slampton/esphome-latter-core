@@ -25,9 +25,8 @@
 
 namespace latter_core {
 
-bool parse_area_ambient_light(std::string_view raw, int8_t &out_pct, std::string &out_lux) {
+bool parse_area_ambient_light(std::string_view raw, int8_t &out_pct) {
   out_pct = -1;
-  out_lux.clear();
   if (raw.empty()) return false;
   const size_t sep = raw.find('|');
   const std::string_view pct_sv = (sep == std::string_view::npos) ? raw : raw.substr(0, sep);
@@ -39,10 +38,6 @@ bool parse_area_ambient_light(std::string_view raw, int8_t &out_pct, std::string
     if (parsed > 100) return false;
   }
   out_pct = static_cast<int8_t>(parsed);
-  if (sep != std::string_view::npos && sep + 1 < raw.size()) {
-    const std::string_view lux_sv = utf8_safe_prefix(raw.substr(sep + 1), 12U);
-    out_lux.assign(lux_sv.data(), lux_sv.size());
-  }
   return true;
 }
 
@@ -349,7 +344,6 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
     slot = u;
     changed_mask |= pref_key_bit(key);
     effects_mask |= (eff | kPrefEffectRedraw);
-    if (key == PrefKey::TIME_FORMAT) p.is_24h_format = (p.time_format == 1);
     return true;
   };
   auto apply_bool = [&](bool &slot, uint32_t eff) -> bool {

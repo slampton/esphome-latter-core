@@ -40,6 +40,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
+          # ESPHome upstream / PlatformIO wheels pin Python 3.13
           python-version: "3.13"
 
       - name: Set up uv
@@ -93,7 +94,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Point remote references at this checkout
-        run: bash .github/scripts/pin_to_checkout.sh "${GITHUB_SHA}"
+        run: bash .github/scripts/pin_to_checkout.sh
 
       - name: Restore downloaded remote files
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -167,6 +168,7 @@ jobs:
         id: py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
+          # ESPHome upstream / PlatformIO wheels pin Python 3.13
           python-version: "3.13"
 
       - name: Set up uv
@@ -204,7 +206,7 @@ jobs:
             fw-ccache-canary-${{ matrix.target.slug }}-
 
       - name: Point remote references at this checkout
-        run: bash .github/scripts/pin_to_checkout.sh "${GITHUB_SHA}"
+        run: bash .github/scripts/pin_to_checkout.sh
 
       - name: Restore downloaded remote files
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

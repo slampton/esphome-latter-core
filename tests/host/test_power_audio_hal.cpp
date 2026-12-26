@@ -873,8 +873,9 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(pwr_yaml.find("hal_touch_recover_if_failed(") != std::string::npos);
   LATTER_CHECK(pwr_yaml.find("hal_touch_set_sleep_mode(") != std::string::npos);
   LATTER_CHECK(gui_yaml.find("on_touch_down(") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("emit_device_telemetry(") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("/*hibernating=*/true") != std::string::npos);
+  LATTER_CHECK(sys_yaml.find("emit_device_telemetry(") != std::string::npos);
+  LATTER_CHECK(sys_yaml.find("nav.is_hibernating") != std::string::npos);
+  LATTER_CHECK(pwr_yaml.find("publish_device_telemetry") != std::string::npos);
 
   // Explicit driver-identity I2C guards, FocalTech 0x38 chip-ID filter, ImuPowerMode,
   // backlight en_inverted / custom callback, and #ifdef USE_WIFI guards.
@@ -1062,8 +1063,8 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026122602L);
-  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 3U);
+  LATTER_CHECK(LATTER_CORE_REV == 2026122603L);
+  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 1U);
 
   latter_core::reset_hibernate_snapshot_for_test();
   latter_core::reset_all_proto_rev_guards();
@@ -1324,11 +1325,13 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
 
   MockRpcOutbox roam_outbox{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  bind_test_rpc_outbox(&roam_outbox);
   latter_core::link_state().ha_connected = true;
   prefs.dirty_mask = 0ULL;
   eff = 0U;
   LATTER_CHECK(latter_core::record_local_pref_edit(
-      latter_core::PrefKey::BLE_BEACON_MODE, "Handheld + Screen Off", 3000U, eff, &roam_outbox));
+      latter_core::PrefKey::BLE_BEACON_MODE, "Handheld + Screen Off", 3000U, eff));
+  reset_test_rpc_outbox();
   std::string combined_rpc;
   for (const auto &chunk : roam_outbox.published) combined_rpc += chunk;
   LATTER_CHECK(combined_rpc.find("ble_beacon_mode=Handheld + Screen Off") != std::string::npos);
@@ -1614,10 +1617,19 @@ void test_display_lifecycle_controller() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(resolve_idle_screen_timeout_ms(false, true, "15s", "30s") == 15000U);
-  static_assert(resolve_idle_screen_timeout_ms(false, false, "5 min", "2 min") == 120000U);
-  static_assert(resolve_battery_hibernate_timeout_ms("5 min") == 300000U);
-  static_assert(resolve_battery_hibernate_timeout_ms("Disabled") == 0U);
+  {
+    PersistedDevicePrefs tp{};
+    tp.docked_idle_timeout = 1U;  // "15s"
+    tp.battery_screen_timeout = 4U;  // "2 min"
+    tp.battery_hibernate_timeout = 0U;  // "5 min"
+    LATTER_CHECK(tp.docked_idle_timeout_ms() == 15000U);
+    LATTER_CHECK(tp.battery_screen_timeout_ms() == 120000U);
+    LATTER_CHECK(tp.battery_hibernate_timeout_ms() == 300000U);
+    tp.battery_hibernate_timeout = 4U;  // "Disabled"
+    LATTER_CHECK(tp.battery_hibernate_timeout_ms() == 0U);
+    static_assert(clamp_idle_timeout_for_bedtime(0U, true) == kBedtimeIdleTimeoutMs);
+    static_assert(clamp_idle_timeout_for_bedtime(10000U, true) == 10000U);
+  }
 
   struct MockBridgeSink {
     uint32_t last_id{0U};
@@ -1652,8 +1664,8 @@ void test_display_lifecycle_controller() {
   DisplaySupervisorInputs in{};
   in.has_battery = true;
   in.usb_connected = false;
-  in.battery_timeout_opt = "30s";
-  in.hibernate_timeout_opt = "5 min";
+  in.idle_timeout_ms = 30000U;
+  in.hibernate_timeout_ms = 300000U;
   in.panel_brightness_on = true;
 
   dl.note_activity(1000U);
@@ -2026,7 +2038,7 @@ void test_audio_path_and_intercom_arbitrator() {
     void publish_state(const std::string &s) { frames.push_back(s); }
   } outbox;
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  latter_rpc::bind_sensor_sink(&outbox);
+  bind_test_rpc_outbox(&outbox);
 
   auto &ic = intercom_session();
   ic.reset();
@@ -2039,7 +2051,7 @@ void test_audio_path_and_intercom_arbitrator() {
   LATTER_CHECK(ic.begin_ptt(21000U, true));
   outbox.frames.clear();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  latter_rpc::bind_sensor_sink(&outbox);
+  bind_test_rpc_outbox(&outbox);
   LATTER_CHECK(ic.finish_ptt_stt("Leave it on the porch", 21500U));
   LATTER_CHECK(!outbox.frames.empty() && outbox.frames.back().find("talk_message") != std::string::npos);
   ic.reset();
@@ -3060,7 +3072,7 @@ void test_video_fetchers_and_intercom() {
       void publish_state(const std::string &s) { frames.push_back(s); }
     } outbox;
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&outbox);
+    bind_test_rpc_outbox(&outbox);
 
     intercom_session().start_call_ptt(1000U);
     LATTER_CHECK(outbox.frames.empty());  // No premature listen_start during active PTT mic capture!
@@ -3077,7 +3089,7 @@ void test_video_fetchers_and_intercom() {
     LATTER_CHECK(outbox.frames[0].find("\"resume_listen\":\"true\"") != std::string::npos);
 
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&outbox);
+    bind_test_rpc_outbox(&outbox);
     intercom_session().stop_call(2000U);
     LATTER_CHECK(outbox.frames.size() == 2U);
     LATTER_CHECK(outbox.frames[1].find("\"listen_stop\"") != std::string::npos);
@@ -3577,7 +3589,7 @@ void test_pocket_telemetry_va_rpc_and_usb_soc_slew() {
     reset_runtime_state();
     MockRpcOutbox box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    latter_rpc::bind_sensor_sink(&box);
+    bind_test_rpc_outbox(&box);
 
     link_report_api_connected(true, 2000U);
     apply_api_ha_connected_state(2000U);
@@ -3593,7 +3605,7 @@ void test_pocket_telemetry_va_rpc_and_usb_soc_slew() {
 
     apply_api_ha_disconnected_state(true, 5000U);
     LATTER_CHECK(!link_state().ha_connected && !link_state().ha_actions_pending);
-    latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+    reset_test_rpc_outbox();
     reset_runtime_state();
   }
 }

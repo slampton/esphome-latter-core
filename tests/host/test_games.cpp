@@ -190,7 +190,7 @@ void test_launcher_and_marbles_and_fallback() {
   const int tap_x = std::clamp(static_cast<int>(std::round(ma->marbles.balls[0].x)) - 26, 12, SCREEN_W - 12);
   const int tap_y = std::clamp(static_cast<int>(std::round(ma->marbles.balls[0].y)), 16, layout().back_y - dp_px(40));
   eng.on_touch_down(tap_x, tap_y, 12020U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+  LATTER_CHECK(!rs.nav.game_action_pending);
   render_games_frame(fix, 12045U);
   LATTER_CHECK(std::fabs(ma->marbles.balls[0].vx) < 0.01f);
   eng.on_touch_up(12060U);
@@ -286,7 +286,7 @@ void test_archery_sight_and_inter_round_retare() {
   LATTER_CHECK(aa_mut != nullptr);
   aa_mut->archery.round_pts = 30;
   aa_mut->archery.arrows_left = 1;
-  rs.nav.marble_touch_x = static_cast<float>(SCREEN_CX);
+  rs.nav.game_action_pending = true;
   render_games_frame(fix, 13050U);
   LATTER_CHECK(aa_mut->archery.arrow_in_flight && aa_mut->archery.arrows_left == 0);
   uint32_t t = 13050U;
@@ -330,8 +330,9 @@ void test_bricks_universal() {
   assert_all_hits_valid_7mm(fix);
   const HitRegion *bricks_exit = assert_top_game_exit_valid();
   const GameArena *ba = peek_game_arena();
-  const BricksCourtGeom cg = compute_bricks_court_geom();
+  const BricksCourtGeom cg = compute_bricks_court_geom(fix.ctx.font_small);
   LATTER_CHECK(ba != nullptr && ba->initialized_game_id == 3);
+  LATTER_CHECK(ba->bricks.max_pad_dx == cg.max_pad_dx);
   // Canonical 18-brick Wave 1 across ALL 9 geometries (4-5-5-4 round dome or 6x3 rectangular wall)
   LATTER_CHECK(ba->bricks.brick_count == 18);
   if (!layout().is_round) {
@@ -357,9 +358,9 @@ void test_bricks_universal() {
   LATTER_CHECK(std::fabs(ba->bricks.smooth_paddle_x - static_cast<float>(right_edge_x)) < 2.0f);
   render_games_frame(fix, 15085U);
   eng.on_touch_up(15120U);
-  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
+  LATTER_CHECK(rs.nav.game_action_pending);
   render_games_frame(fix, 15140U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+  LATTER_CHECK(!rs.nav.game_action_pending);
   LATTER_CHECK(active_game_needs_anim(15160U));  // ball in flight -> active anim
 #else
   // Pre-launch "TAP TO LAUNCH" prompt renders in the open mid-court band on IMU boards
@@ -377,9 +378,9 @@ void test_bricks_universal() {
   LATTER_CHECK(hint_lit > 0U);
 
   eng.on_touch_down(SCREEN_CX, SCREEN_CY, 15040U);
-  LATTER_CHECK(rs.nav.marble_touch_x >= 0.0f);
+  LATTER_CHECK(rs.nav.game_action_pending);
   render_games_frame(fix, 15080U);
-  LATTER_CHECK(rs.nav.marble_touch_x < 0.0f);
+  LATTER_CHECK(!rs.nav.game_action_pending);
   eng.on_touch_up(15100U);
 #endif
   for (int step = 0; step < 6; ++step) {

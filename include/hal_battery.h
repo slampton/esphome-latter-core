@@ -444,7 +444,7 @@ struct BatteryModel {
           // On the battery -> VBUS transition edge, dt_ms elapsed on battery, not charging (0% jump).
           const uint32_t chg_dt_ms = plug_change ? 0U : dt_ms;
           const int eff_ma = (ph == ChargePhase::PRECHARGE || ph == ChargePhase::TRICKLE) ? pre_ma : chg_ma;
-          const int eff_cap = (capacity_mah >= 100) ? capacity_mah : kBattCapacityMah;
+          const int eff_cap = std::max(100, (capacity_mah >= 100) ? capacity_mah : kBattCapacityMah);
           // Ideal rate = (eff_ma / eff_cap) * (100% / 3,600,000 ms) = eff_ma / (eff_cap * 36000) %/ms.
           const float max_step = (static_cast<float>(chg_dt_ms) * static_cast<float>(eff_ma) * kChargeSlewFactor) /
                                  (static_cast<float>(eff_cap) * 36000.0f);

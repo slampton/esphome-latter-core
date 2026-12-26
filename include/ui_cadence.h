@@ -478,8 +478,6 @@ enum class GameInputCmd : uint8_t {
   NONE = 0,
   LEFT = 1,
   RIGHT = 2,
-  UP = 3,
-  DOWN = 4,
   ROTATE = 5,
   HARD_DROP = 6,
   HOLD = 7,

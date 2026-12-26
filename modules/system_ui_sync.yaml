@@ -261,8 +261,8 @@ script:
                   break;
                 }
                 case C::MUSIC_STEP_VOLUME: {
-                  const float new_vol = latter_core::media_step_volume(arg0, au.local_mp_volume_or(0.0f), millis(), true);
-                  if (new_vol >= 0.0f) {
+                  if (arg1 >= 0) {
+                    const float new_vol = static_cast<float>(std::clamp(arg1, 0, 100)) * 0.01f;
                     au.sync_local_volume(new_vol, /*update_player=*/true, /*un_duck=*/true);
                   }
                   break;

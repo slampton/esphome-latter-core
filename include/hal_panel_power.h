@@ -576,17 +576,6 @@ inline bool hal_set_display_brightness_f(DispT *const *disp_pp, float pct) {
   return (disp_pp != nullptr) && hal_set_display_brightness_f(*disp_pp, pct);
 }
 
-template <typename DispT>
-  requires(!std::is_pointer_v<DispT>)
-inline bool hal_set_display_brightness(DispT *disp, uint8_t bri_byte) {
-  return hal_set_display_brightness_f(disp, (bri_byte == 0U) ? 0.0f : (static_cast<float>(bri_byte) / 255.0f));
-}
-
-template <typename DispT>
-inline bool hal_set_display_brightness(DispT *const *disp_pp, uint8_t bri) {
-  return (disp_pp != nullptr) && hal_set_display_brightness(*disp_pp, bri);
-}
-
 // Completes a pending DCS transition now, waiting out the SLPOUT settle time (OTA begin/end only).
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)

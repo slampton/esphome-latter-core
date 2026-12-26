@@ -41,7 +41,7 @@ namespace latter_core {
 // Hibernate Snapshot POD & Cold-Boot Hydration (NVS-backed Frame #1 Seed)
 // ==============================================================================
 static constexpr uint32_t kHibernateSnapshotMagic   = 0x4C485350U;  // "LHSP"
-static constexpr uint16_t kHibernateSnapshotVersion = 3U;
+static constexpr uint16_t kHibernateSnapshotVersion = 1U;
 static constexpr uint32_t kHibernateSnapshotHash    = 0x4C484942U;  // "LHIB"
 static constexpr size_t kHibernateDockSlots         = 10U;
 static constexpr size_t kHibernatePinnedPage1Slots  = 12U;
@@ -50,7 +50,6 @@ struct DockSnapshotSlot {
   uint8_t kind = 0;         // 0 = empty, 1 = ROUTE, 2 = ENTITY, 3 = PAGE
   uint8_t confirm = 0;      // bit 0 = confirm, bit 1 = inverted, bits 4..6 = ShortcutAccent (0..6)
   uint8_t route_id = 0;     // RouteId when kind == 1, page_target (0..31) when kind == 3
-  int8_t state = -1;        // -1 = neutral/pending (live entity state arrives via HA shortcuts)
   int8_t col = -1;          // Resolved page-0 column (0..3) or -1 = auto-flow
   int8_t row = -1;          // Resolved page-0 row (0..2) or -1 = auto-flow
   uint8_t col_span = 1;     // Column span (1..4)
@@ -58,7 +57,6 @@ struct DockSnapshotSlot {
   uint8_t custom_r = 0;     // Custom accent R when ShortcutAccent::CUSTOM
   uint8_t custom_g = 0;     // Custom accent G when ShortcutAccent::CUSTOM
   uint8_t custom_b = 0;     // Custom accent B when ShortcutAccent::CUSTOM
-  uint8_t _pad_rgb = 0;
   char icon_slug[24]{};     // MDI slug without "mdi:" prefix (or empty for default route glyph)
   char label[22]{};         // Display label
   char target[38]{};        // Entity ID when kind == 2 (route token resolved via route_id)
@@ -141,7 +139,6 @@ inline void pack_snapshot_shortcut_slot(const ShortcutItem &src,
   dst.route_id = (src.kind == ShortcutKind::PAGE)
                      ? static_cast<uint8_t>(src.page_target)
                      : static_cast<uint8_t>(src.route_id);
-  dst.state = -1;  // Never persist volatile live entity states across cold boots (D-085)
   dst.col = (resolved_col >= 0 && resolved_col < kTileGridMaxCols &&
              resolved_row >= 0 && resolved_row < kTileGridMaxRows)
                 ? resolved_col
@@ -410,8 +407,12 @@ inline bool save_hibernate_snapshot(const SnapshotParsedTimezone *tz_override = 
                           ? static_cast<uint16_t>(std::min<size_t>(sc.pinned_items.size(), ShortcutsState::kMaxPinnedItems))
                           : sc.cold_pinned_total;
   if (!sc.pinned_items.empty()) {
-    const int grid_cols = tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-    const int grid_rows = tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    const int grid_cols = tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                             LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT,
+                                             LATTER_IS_STATIONARY != 0);
+    const int grid_rows = tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+                                             LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT,
+                                             LATTER_IS_STATIONARY != 0);
     TileGridPlacement *placements = pinned_grid_placements_scratch();
     int8_t page_sources[kTileGridMaxLogicalPages]{};
     const auto layout_res = resolve_pinned_grid_layout(

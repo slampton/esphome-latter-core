@@ -568,23 +568,11 @@ def _render_notify_urgent(rate: int) -> list[int]:
 
 
 # ==============================================================================
-# Game SFX Recipes (14 cohesive modern-arcade/organic micro-SFX)
+# Game SFX Recipes (10 cohesive modern-arcade/organic micro-SFX)
 # ==============================================================================
 
 
-def _render_pickup(rate: int, f_base: float, seed: int) -> list[int]:
-    """Organic pitch-swept marimba/bubble pickup pop (sfx_1..4)."""
-    buf = [0.0] * int(0.19 * rate)
-    _add_noise_burst(buf, rate, 0.00, 0.008, 0.20, 2200.0, 1.8, 0.002, seed=seed)
-    _add_pitch_sweep(
-        buf, rate, 0.00, 0.11, f_base * 0.78, f_base * 1.16, 0.85,
-        ((1.0, 1.0), (2.0, 0.28), (3.0, 0.08)), attack_ms=1.8, tau_s=0.055,
-    )
-    _add_modal(buf, rate, 0.045, f_base * 1.5, 0.35, 0.055, attack_ms=2.0)
-    return _master(buf, rate, target_peak=0.74, fade_out_ms=12.0)
-
-
-def _render_sfx_5_win(rate: int) -> list[int]:
+def _render_sfx_1_win(rate: int) -> list[int]:
     """Lush ascending major-9th celesta/marimba win fanfare."""
     buf = [0.0] * int(0.70 * rate)
     parts: tuple[PartialSpec, ...] = (
@@ -609,7 +597,7 @@ def _render_sfx_5_win(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.78, fade_out_ms=20.0)
 
 
-def _render_sfx_6_sink(rate: int) -> list[int]:
+def _render_sfx_2_sink(rate: int) -> list[int]:
     """Marbles pocket clack + warm rising two-note chime (G5 -> C6)."""
     buf = [0.0] * int(0.26 * rate)
     parts: tuple[PartialSpec, ...] = ((1.0, 1.0, 0.10), (2.0, 0.30, 0.05), (3.0, 0.10, 0.03))
@@ -619,7 +607,7 @@ def _render_sfx_6_sink(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.76, fade_out_ms=14.0)
 
 
-def _render_sfx_7_peg(rate: int) -> list[int]:
+def _render_sfx_3_peg(rate: int) -> list[int]:
     """Tight dry wooden-pin / glass marble 'tock'."""
     buf = [0.0] * int(0.10 * rate)
     parts: tuple[PartialSpec, ...] = ((1.0, 1.0, 0.026), (2.76, 0.35, 0.012), (4.4, 0.14, 0.007))
@@ -628,7 +616,7 @@ def _render_sfx_7_peg(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.72, fade_out_ms=10.0)
 
 
-def _render_sfx_8_bow(rate: int) -> list[int]:
+def _render_sfx_4_bow(rate: int) -> list[int]:
     """Archery plucked bowstring twang + short air whoosh."""
     buf = [0.0] * int(0.18 * rate)
     _add_pitch_sweep(
@@ -639,8 +627,8 @@ def _render_sfx_8_bow(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.76, fade_out_ms=14.0)
 
 
-def _render_sfx_9_bullseye(rate: int) -> list[int]:
-    """Archery bullseye / Snake golden bonus shimmering bell-chord flourish."""
+def _render_sfx_5_bullseye(rate: int) -> list[int]:
+    """Archery bullseye shimmering bell-chord flourish."""
     buf = [0.0] * int(0.44 * rate)
     parts: tuple[PartialSpec, ...] = (
         (1.000, 1.00, 0.18),
@@ -661,7 +649,7 @@ def _render_sfx_9_bullseye(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.78, fade_out_ms=18.0)
 
 
-def _render_sfx_10_hit(rate: int) -> list[int]:
+def _render_sfx_6_hit(rate: int) -> list[int]:
     """Target hit / Blocks line clear: impact thud + rising harmonic chime."""
     buf = [0.0] * int(0.23 * rate)
     parts: tuple[PartialSpec, ...] = ((1.0, 1.0, 0.09), (2.0, 0.28, 0.045))
@@ -671,7 +659,7 @@ def _render_sfx_10_hit(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.76, fade_out_ms=12.0)
 
 
-def _render_sfx_11_tap(rate: int) -> list[int]:
+def _render_sfx_7_tap(rate: int) -> list[int]:
     """Ultra-tight 55 ms tactile wood/rubber micro-click (DAS-friendly)."""
     buf = [0.0] * int(0.055 * rate)
     _add_noise_burst(buf, rate, 0.00, 0.006, 0.35, 2100.0, 2.0, 0.0018, seed=770)
@@ -682,7 +670,7 @@ def _render_sfx_11_tap(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.70, fade_in_ms=0.8, fade_out_ms=8.0)
 
 
-def _render_sfx_12_brick(rate: int) -> list[int]:
+def _render_sfx_8_brick(rate: int) -> list[int]:
     """Snappy crystalline pop + ceramic sparkle burst for brick destroy."""
     buf = [0.0] * int(0.14 * rate)
     _add_pitch_sweep(
@@ -694,7 +682,7 @@ def _render_sfx_12_brick(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.76, fade_out_ms=12.0)
 
 
-def _render_sfx_13_armor(rate: int) -> list[int]:
+def _render_sfx_9_armor(rate: int) -> list[int]:
     """Firm damped metallic/wood 'thock' for armor hit, piece lock, disc land."""
     buf = [0.0] * int(0.12 * rate)
     _add_pitch_sweep(
@@ -705,7 +693,7 @@ def _render_sfx_13_armor(rate: int) -> list[int]:
     return _master(buf, rate, target_peak=0.74, fade_out_ms=10.0)
 
 
-def _render_sfx_14_lose(rate: int) -> list[int]:
+def _render_sfx_10_lose(rate: int) -> list[int]:
     """Smooth descending muted-marimba minor resolution (G5 -> Eb5 -> C5)."""
     buf = [0.0] * int(0.52 * rate)
     parts: tuple[PartialSpec, ...] = ((1.0, 1.0, 0.16), (2.0, 0.22, 0.08))
@@ -726,20 +714,16 @@ SOUNDS: dict[str, Callable[[int], list[int]]] = {
     "find_my": _render_find_my,
     "notify": _render_notify,
     "notify_urgent": _render_notify_urgent,
-    "sfx_1": lambda r: _render_pickup(r, _C6, 701),
-    "sfx_2": lambda r: _render_pickup(r, _D6, 702),
-    "sfx_3": lambda r: _render_pickup(r, _E6, 703),
-    "sfx_4": lambda r: _render_pickup(r, _G6, 704),
-    "sfx_5": _render_sfx_5_win,
-    "sfx_6": _render_sfx_6_sink,
-    "sfx_7": _render_sfx_7_peg,
-    "sfx_8": _render_sfx_8_bow,
-    "sfx_9": _render_sfx_9_bullseye,
-    "sfx_10": _render_sfx_10_hit,
-    "sfx_11": _render_sfx_11_tap,
-    "sfx_12": _render_sfx_12_brick,
-    "sfx_13": _render_sfx_13_armor,
-    "sfx_14": _render_sfx_14_lose,
+    "sfx_1": _render_sfx_1_win,
+    "sfx_2": _render_sfx_2_sink,
+    "sfx_3": _render_sfx_3_peg,
+    "sfx_4": _render_sfx_4_bow,
+    "sfx_5": _render_sfx_5_bullseye,
+    "sfx_6": _render_sfx_6_hit,
+    "sfx_7": _render_sfx_7_tap,
+    "sfx_8": _render_sfx_8_brick,
+    "sfx_9": _render_sfx_9_armor,
+    "sfx_10": _render_sfx_10_lose,
 }
 
 
@@ -955,11 +939,11 @@ def _levinson_durbin_lpc(samples: list[int], max_order: int) -> dict[int, list[f
         return {}
     limit = min(max_order, n - 2)
     win = _hann_window(n)
-    w = list(map(operator.mul, samples, win))
-    r0 = sum(map(operator.mul, w, w))
+    w = list(map(operator.mul, samples, win, strict=True))
+    r0 = sum(map(operator.mul, w, w, strict=True))
     if r0 <= 1e-9:
         return {}
-    ac = [r0 * (1.0 + 1e-10)] + [sum(map(operator.mul, w[lag:], w)) for lag in range(1, limit + 1)]
+    ac = [r0 * (1.0 + 1e-10)] + [sum(map(operator.mul, w[lag:], w, strict=False)) for lag in range(1, limit + 1)]
 
     a: list[float] = []
     err = ac[0]
@@ -1345,8 +1329,13 @@ def _render_rate(
             path.write_bytes(data)
         if wav_dir is not None and not check:
             _write_wav(wav_dir / f"{sound_id}.wav", pcm, rate)
+    expected_names = {f"{s}.flac" for s in SOUNDS}
     if check:
-        _check_unexpected_files(root, out_dir, {f"{s}.flac" for s in SOUNDS}, stale)
+        _check_unexpected_files(root, out_dir, expected_names, stale)
+    else:
+        for child in sorted(out_dir.iterdir()):
+            if child.is_file() and child.name not in expected_names:
+                child.unlink()
     if total_bytes > MAX_TOTAL_FLAC_BYTES:
         raise RuntimeError(
             f"sounds/{rate} total {total_bytes / 1024:.1f} KB exceeds S3 PSRAM cap "

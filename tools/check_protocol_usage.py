@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that firmware and protocol/latter_v1.json describe the same contract.
 
-Outbound: every `latter_rpc::emit(..., "<rpc_method>", { ... })` call must name
+Outbound: every `latter_rpc::emit("<rpc_method>", { ... })` call must name
 a method in `rpc_methods` and send only that method's `fields`; every protocol
 RPC method must be called by the firmware; every declared field must be emitted
 by at least one call; and legacy `homeassistant.action` calls are forbidden.
@@ -25,7 +25,7 @@ YAML_SCAN_DIRS = ("modules", "devices", "boards", "examples")
 CPP_SCAN_DIRS = ("include", "components")
 KEY_RE = re.compile(r"^(\s*)(?:-\s+)?([A-Za-z_][A-Za-z0-9_]*):(?:\s+(.*))?$")
 EMIT_HEAD_RE = re.compile(
-    r'(?:::)?latter_rpc::emit\s*\([^,\r\n]+,\s*"([a-z_][a-z0-9_]*)"'
+    r'(?:::)?latter_rpc::emit\s*\(\s*"([a-z_][a-z0-9_]*)"'
 )
 PAIR_KEY_RE = re.compile(r'\{\s*"([a-z_][a-z0-9_]*)"\s*,')
 CPP_COMMENT_OR_STR_RE = re.compile(

@@ -156,7 +156,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         st.is_new_high = true;
       }
       if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
-      pending_game_sfx() = 14;
+      pending_game_sfx() = 10;
     }
   };
 
@@ -208,9 +208,9 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
       st.clearing_mask = mask;
       st.clear_start_ms = now_ms;
       const int next_level = 1 + (st.lines + full_cnt) / 10;
-      pending_game_sfx() = (full_cnt >= 4 || next_level > st.level) ? 5 : 10;
+      pending_game_sfx() = (full_cnt >= 4 || next_level > st.level) ? 1 : 6;
     } else {
-      pending_game_sfx() = 13;
+      pending_game_sfx() = 9;
       spawn_piece(pop_bag_piece());
     }
   };
@@ -222,7 +222,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         st.lock_start_ms = now_ms;
         st.lock_resets++;
       }
-      pending_game_sfx() = 11;
+      pending_game_sfx() = 7;
       return true;
     }
     return false;
@@ -244,7 +244,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         const int next_lvl = 1 + st.lines / 10;
         if (next_lvl > st.level) {
           st.level = next_lvl;
-          pending_game_sfx() = 5;
+          pending_game_sfx() = 1;
         }
         if (st.score > high_score_blocks) {
           high_score_blocks = st.score;
@@ -284,7 +284,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
             st.lock_start_ms = now_ms;
             st.lock_resets++;
           }
-          pending_game_sfx() = 11;
+          pending_game_sfx() = 7;
         }
         break;
       }
@@ -293,7 +293,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
           const int8_t prev_hold = st.hold_piece;
           st.hold_piece = st.cur_piece;
           st.hold_used = true;
-          pending_game_sfx() = 11;
+          pending_game_sfx() = 7;
           spawn_piece((prev_hold >= 0) ? prev_hold : pop_bag_piece());
         }
         break;
@@ -663,7 +663,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
     st.fall_vy = 0.0f;
     st.bounce_count = 0;
     if (st.cur_player == 1U) st.p1_moves++;
-    pending_game_sfx() = 11;
+    pending_game_sfx() = 7;
     return true;
   };
 
@@ -681,13 +681,13 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
       if (st.mode_2p) {
         st.mode_2p = false;
         reset_board(false);
-        pending_game_sfx() = 11;
+        pending_game_sfx() = 7;
       }
     } else if (ev.cmd == GameInputCmd::MODE_2P) {
       if (!st.mode_2p) {
         st.mode_2p = true;
         reset_board(false);
-        pending_game_sfx() = 11;
+        pending_game_sfx() = 7;
       }
     } else if (ev.cmd == GameInputCmd::PLAY_AGAIN) {
       if ((st.winner != 0U || st.is_draw) && (now_ms - st.over_since_ms >= 400U)) {
@@ -720,11 +720,11 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
       if (st.bounce_count < 2 && st.fall_vy > static_cast<float>(row_h) * 2.2f) {
         st.fall_vy = -st.fall_vy * 0.34f;
         st.bounce_count++;
-        if (st.bounce_count == 1) pending_game_sfx() = 13;
+        if (st.bounce_count == 1) pending_game_sfx() = 9;
       } else {
         st.falling = false;
         st.board[st.fall_target_row][st.fall_col] = st.fall_player;
-        if (st.bounce_count == 0) pending_game_sfx() = 13;
+        if (st.bounce_count == 0) pending_game_sfx() = 9;
 
         const int w = drop4_find_winner(st.board, st.win_cells);
         if (w != 0) {
@@ -741,12 +741,12 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
                 st.is_new_high = true;
                 schedule_persisted_prefs_save(now_ms);
               }
-              pending_game_sfx() = 5;
+              pending_game_sfx() = 1;
             } else {
-              pending_game_sfx() = 14;
+              pending_game_sfx() = 10;
             }
           } else {
-            pending_game_sfx() = 5;
+            pending_game_sfx() = 1;
           }
         } else {
           bool full = true;
@@ -759,7 +759,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
           if (full) {
             st.is_draw = true;
             st.over_since_ms = now_ms;
-            pending_game_sfx() = 10;
+            pending_game_sfx() = 6;
           } else {
             st.cur_player = (st.cur_player == 1U) ? 2U : 1U;
             if (!st.mode_2p && st.cur_player == 2U) {

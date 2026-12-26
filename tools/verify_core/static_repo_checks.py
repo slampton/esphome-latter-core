@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import json
 import re
@@ -11,6 +12,7 @@ from typing import Final
 
 from .common import (
     BANNED_TERMS_RE,
+    CORE_SECTION_FLAG_MAP,
     DEVICE_SLUG_RE,
     ROOT,
     TEXT_EXTS,
@@ -347,7 +349,7 @@ def verify_terminology_and_yaml_globals(failures: list[str]) -> None:
                 continue
             rel = path.relative_to(ROOT).as_posix()
             txt = read_text_cached(path)
-            if folder != "examples" and rel not in GENERATED_CPP_HYGIENE_SKIP and "household" in txt.lower():
+            if folder != "examples" and rel not in GENERATED_CPP_HYGIENE_SKIP:
                 m_term = BANNED_TERMS_RE.search(txt)
                 if m_term:
                     failures.append(f"[TERMINOLOGY] {rel} contains banned term {m_term.group(0)!r}")
@@ -396,10 +398,35 @@ def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
     elif min(core_revs) < MIN_CORE_REV:
         failures.append(f"[CORE REV LOCKSTEP] LATTER_CORE_REV ({core_revs[0]}) must be >= {MIN_CORE_REV}")
 
-    for bridge_rel in ("include/esphome_bridge.h", "components/latter_core/esphome_bridge.cpp"):
-        bridge_p = ROOT / bridge_rel
-        if not bridge_p.is_file() or "VERSION_CODE(2026, 12, 2)" not in bridge_p.read_text(encoding="utf-8"):
-            failures.append(f"[ESPHOME PIN LOCKSTEP] {bridge_rel} must static_assert VERSION_CODE(2026, 12, 2)")
+    dev_mins: set[str] = set()
+    for dev_file in sorted((ROOT / "devices").glob("*.yaml")):
+        dtxt = dev_file.read_text(encoding="utf-8")
+        mm = re.search(r"min_version:\s*(\S+)", dtxt)
+        dev_mins.add(mm.group(1) if mm else f"<missing:{dev_file.name}>")
+    expected_esphome_ver = next(iter(dev_mins)) if len(dev_mins) == 1 else None
+    expected_ver_code: str | None = None
+    if expected_esphome_ver and re.fullmatch(r"\d+\.\d+\.\d+", expected_esphome_ver):
+        parts = expected_esphome_ver.split(".")
+        expected_ver_code = f"VERSION_CODE({parts[0]}, {parts[1]}, {parts[2]})"
+
+    if expected_ver_code is None:
+        failures.append(
+            f"[ESPHOME PIN LOCKSTEP] devices/*.yaml min_version must share one X.Y.Z pin (got {sorted(dev_mins)})"
+        )
+    else:
+        for code_rel in (
+            "include/esphome_bridge.h",
+            "components/latter_core/esphome_bridge.cpp",
+            "tools/verify_core/host_stubs_esphome.py",
+        ):
+            code_p = ROOT / code_rel
+            if not code_p.is_file() or expected_ver_code not in code_p.read_text(encoding="utf-8"):
+                failures.append(f"[ESPHOME PIN LOCKSTEP] {code_rel} must reference {expected_ver_code}")
+        nb_p = ROOT / "tools" / "new_board.py"
+        if not nb_p.is_file() or f"min_version: {expected_esphome_ver}" not in nb_p.read_text(encoding="utf-8"):
+            failures.append(
+                f"[ESPHOME PIN LOCKSTEP] tools/new_board.py must scaffold min_version: {expected_esphome_ver}"
+            )
 
     sys_core_txt = (ROOT / "modules" / "system_core.yaml").read_text(encoding="utf-8")
     if not re.search(r'(?m)^\s*latter_ref:\s*"main"\s*$', sys_core_txt):
@@ -630,9 +657,53 @@ def _verify_ci_and_device_pins(failures: list[str]) -> None:
             )
 
 
+def _verify_core_schema_macro_parity(failures: list[str]) -> None:
+    """Verify components/latter_core/__init__.py schema keys stay 1:1 with CORE_SECTION_FLAG_MAP."""
+    init_path = ROOT / "components" / "latter_core" / "__init__.py"
+    tree = ast.parse(init_path.read_text(encoding="utf-8"), filename=str(init_path))
+    conf_values: dict[str, str] = {
+        "CONF_WIDTH": "width",
+        "CONF_HEIGHT": "height",
+        "CONF_PIN": "pin",
+    }
+    schema_keys: dict[str, set[str]] = {}
+    schema_var_to_section = {
+        "_DISPLAY_SCHEMA": "display",
+        "_BACKLIGHT_SCHEMA": "backlight",
+        "_POWER_SCHEMA": "power",
+        "_AUDIO_SCHEMA": "audio",
+        "_CAPABILITIES_SCHEMA": "capabilities",
+        "_DRIVERS_SCHEMA": "drivers",
+        "_DIAGNOSTICS_SCHEMA": "diagnostics",
+    }
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name.startswith("CONF_") and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                conf_values[name] = node.value.value
+            elif name in schema_var_to_section and isinstance(node.value, ast.Call):
+                sec = schema_var_to_section[name]
+                if node.value.args and isinstance(node.value.args[0], ast.Dict):
+                    keys: set[str] = set()
+                    for k_node in node.value.args[0].keys:
+                        if isinstance(k_node, ast.Call) and k_node.args:
+                            arg0 = k_node.args[0]
+                            if isinstance(arg0, ast.Name):
+                                keys.add(conf_values.get(arg0.id, arg0.id))
+                    schema_keys[sec] = keys
+    for sec, expected_keys in schema_keys.items():
+        mapped_keys = set(CORE_SECTION_FLAG_MAP.get(sec, ()))
+        if mapped_keys != expected_keys:
+            failures.append(
+                f"[CORE SCHEMA PARITY] CORE_SECTION_FLAG_MAP[{sec!r}] ({sorted(mapped_keys)}) "
+                f"!= components/latter_core/__init__.py ({sorted(expected_keys)})"
+            )
+
+
 def verify_static_repo_invariants(failures: list[str]) -> None:
     """Run all general static repository hygiene and lockstep checks."""
     verify_encoding_and_hygiene(failures)
     verify_agents_md(failures)
     verify_terminology_and_yaml_globals(failures)
     verify_core_rev_and_version_lockstep(failures)
+    _verify_core_schema_macro_parity(failures)

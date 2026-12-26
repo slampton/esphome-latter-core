@@ -276,11 +276,6 @@ struct UiPanelLayout {
   int slot5_stride{63};
   int slot5_h{44};
   int slot5_cy{236};
-  int area_card3_stride{76};
-  int area_card3_h{64};
-  int area_card3_w{316};
-  int area_card3_cy{208};
-  int tool_card3_stride{100};
   int home_date_y{52};
   int home_clock_y{116};
   int home_weather_y{174};
@@ -307,9 +302,6 @@ struct UiPanelLayout {
   }
   constexpr int peer_list_row_y(int idx) const {
     return peer_list_top_cy + idx * peer_list_stride;
-  }
-  constexpr int area_card3_y(int idx_0_to_2) const {
-    return area_card3_cy + (idx_0_to_2 - 1) * area_card3_stride;
   }
 };
 
@@ -627,24 +619,6 @@ inline constexpr UiPanelLayout compute_panel_layout(int w, int h, bool is_round,
   L.list_card_w = std::min({target_list_w, min_stack_span_w, chev_safe_w, sf.max_content_w(460)});
   if (L.list_card_w < 160) L.list_card_w = std::min(w - 16, 160);
   L.list_card_left = L.cx - (L.list_card_w / 2);
-
-  // 3-card Area & Tool stack geometry (strictly >= 7.0 mm hit height when space permits)
-  const int min_7mm = mm_to_px_for(kHitFloorPrimaryMm, ppi);
-  const int area_top = L.sub_hdr_y + dp_px_for(14, s);
-  const int area_bot = (L.app_dock_y - L.dock_r) - dp_px_for(14, s);
-  const int area_avail_h = std::max(120, area_bot - area_top);
-  L.area_card3_stride = std::min(std::max(dp_px_for(76, s), min_7mm + dp_px_for(8, s)), area_avail_h / 3);
-  if (L.area_card3_stride < 44) L.area_card3_stride = 44;
-  const int max_area_h = std::max(34, L.area_card3_stride - std::max(6, dp_px_for(10, s)));
-  L.area_card3_h = std::clamp(std::max(dp_px_for(62, s), min_7mm), 34, max_area_h);
-  L.area_card3_cy = area_top + area_avail_h / 2;
-  const int area_safe_w = sf.band_safe_span(L.area_card3_cy, 2 * L.area_card3_stride + L.area_card3_h, dp_px_for(12, s));
-  L.area_card3_w = std::min({dp_px_for(is_round ? 326 : 400, s), area_safe_w, chev_safe_w, sf.max_content_w(460)});
-  if (L.area_card3_w < 160) L.area_card3_w = std::min(w - 16, 160);
-
-  const int tool_avail_h = std::max(140, (L.back_y - dp_px_for(20, s)) - (L.hdr_y + dp_px_for(26, s)));
-  L.tool_card3_stride = std::min(std::max(dp_px_for(96, s), min_7mm + dp_px_for(14, s)), tool_avail_h / 3);
-  if (L.tool_card3_stride < 48) L.tool_card3_stride = 48;
   return L;
 }
 
@@ -654,18 +628,6 @@ inline constexpr int compute_top_edge_zone_y(int w, int h, bool is_round,
   const auto L = compute_panel_layout(w, h, is_round, is_wearable, ppi, corner_r);
   if (is_round) return std::max(dp_px_for(44, L.scale_milli), (h * 116) / 1000);
   return std::min(mm_to_px_for(5.2f, ppi), std::max(16, L.sub_hdr_y - 8));
-}
-
-inline constexpr int compute_area_card_div_offset(int ppi, int view_scale_pct = 0,
-                                                  bool is_stationary = false,
-                                                  int w = 0, int h = 0) noexcept {
-  const int eff_w = (w > 0) ? w : LATTER_SCREEN_W;
-  const int eff_h = (h > 0) ? h : LATTER_SCREEN_H;
-  const int eff_vs = resolve_view_scale_pct_for(eff_w, eff_h, ppi, LATTER_ROUND_DISPLAY != 0,
-                                                view_scale_pct, is_stationary);
-  const int s = compute_ui_scale_milli(ppi, eff_vs, is_stationary, eff_w, eff_h);
-  const int min_hit = std::max(dp_px_for(36, s), mm_to_px_for(kHitFloorPrimaryMm, ppi));
-  return std::max(dp_px_for(64, s), min_hit);
 }
 
 inline constexpr void compute_vertical_page_pips_x(

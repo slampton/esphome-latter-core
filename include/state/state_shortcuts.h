@@ -284,9 +284,7 @@ inline int pinned_total_pages_for(const ShortcutsState &st, int cols, int rows) 
 }
 
 inline int pinned_total_pages(const ShortcutsState &st = shortcuts_state()) noexcept {
-  const int cols = tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-  const int rows = tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0);
-  return pinned_total_pages_for(st, cols, rows);
+  return pinned_total_pages_for(st, effective_tile_grid_cols(), effective_tile_grid_rows());
 }
 
 inline std::string_view resolve_pinned_page_title(const ShortcutsState &st, int logical_page) noexcept {

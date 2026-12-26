@@ -711,30 +711,6 @@ void sync_audio_session_media_observation(bool local_mp_playing,
                                           const MediaState &ms = media_state(),
                                           const AreaContextState &ac = area_ctx_state());
 
-inline int step_music_volume_feedback(int dir, float step_pct_cfg, bool is_local,
-                                      float local_mp_vol, uint32_t now_ms,
-                                      MusicRuntimeState &m = runtime_state().music) {
-  int next_pct = -1;
-  if (is_local) {
-    const int v_step = (std::isnan(step_pct_cfg) || step_pct_cfg <= 0.0f)
-                           ? 5
-                           : std::max(1, static_cast<int>(std::lround(step_pct_cfg)));
-    const int delta = (dir >= 0) ? v_step : -v_step;
-    last_local_vol_tap_ms() = now_ms;
-    m.has_local_vol_tap = true;
-    const int cur_pct = (std::isnan(local_mp_vol) || local_mp_vol < 0.0f)
-                            ? 70
-                            : static_cast<int>(std::lround(local_mp_vol * 100.0f));
-    next_pct = std::clamp(cur_pct + delta, 0, 100);
-    m.action_feedback = (next_pct == 0) ? "Volume: Muted" : ("Volume: " + std::to_string(next_pct) + "%");
-  } else {
-    m.action_feedback = (dir >= 0) ? "Volume +" : "Volume -";
-  }
-  m.feedback_timer = now_ms;
-  return next_pct;
-}
-
-
 inline bool has_showcase_screensaver_override(const DeviceRuntimeState &rs,
                                               uint32_t now_ms) noexcept {
   return rs.showcase.is_active(now_ms) &&

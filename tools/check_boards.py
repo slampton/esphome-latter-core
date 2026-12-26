@@ -28,6 +28,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
+from verify_core.common import parse_latter_core_block  # noqa: E402
+
 REPO = Path(__file__).resolve().parent.parent
 BOARDS_DIR = REPO / "boards"
 FACTS_DIR = BOARDS_DIR / "facts"
@@ -176,164 +182,12 @@ def strip_comments(text: str) -> str:
     return "\n".join(out)
 
 
-_CORE_BOOL_TRUE = {"true", "yes", "on", "1"}
-_CORE_BOOL_FALSE = {"false", "no", "off", "0"}
-
-_CORE_SECTION_FLAG_MAP: dict[str, dict[str, tuple[str, bool, bool]]] = {
-    # section -> yaml_key -> (LATTER_* macro, is_bool, is_gpio_pin)
-    "display": {
-        "width": ("LATTER_SCREEN_W", False, False),
-        "height": ("LATTER_SCREEN_H", False, False),
-        "ppi": ("LATTER_PANEL_PPI", False, False),
-        "round": ("LATTER_ROUND_DISPLAY", True, False),
-        "ips": ("LATTER_PANEL_IPS", True, False),
-        "dcs_sleep": ("LATTER_PANEL_DCS_SLEEP", True, False),
-        "dc_pin": ("LATTER_DISPLAY_DC_PIN", False, True),
-        "corner_r": ("LATTER_CORNER_R", False, False),
-        "view_scale": ("LATTER_VIEW_SCALE_PCT", False, False),
-        "dsi_iram_safe": ("LATTER_DSI_IRAM_SAFE", True, False),
-        "bri_gamma_x100": ("LATTER_BRI_GAMMA_X100", False, False),
-        "bri_dcs_min": ("LATTER_BRI_DCS_MIN", False, False),
-        "bri_dcs_max": ("LATTER_BRI_DCS_MAX", False, False),
-        "touch_int_pin": ("LATTER_TOUCH_INT_PIN", False, True),
-        "touch_rst_pin": ("LATTER_TOUCH_RST_PIN", False, True),
-    },
-    "backlight": {
-        "pin": ("LATTER_BACKLIGHT_PIN", False, True),
-        "en_pin": ("LATTER_BACKLIGHT_EN_PIN", False, True),
-        "en_inverted": ("LATTER_BACKLIGHT_EN_INVERTED", True, False),
-        "inverted": ("LATTER_BACKLIGHT_INVERTED", True, False),
-        "custom": ("LATTER_BACKLIGHT_CUSTOM", True, False),
-        "pwm_hz": ("LATTER_BACKLIGHT_PWM_HZ", False, False),
-        "pwm_bits": ("LATTER_BACKLIGHT_PWM_BITS", False, False),
-        "duty_min_pm": ("LATTER_BACKLIGHT_DUTY_MIN_PM", False, False),
-        "duty_max_pm": ("LATTER_BACKLIGHT_DUTY_MAX_PM", False, False),
-        "subfloor_toe_pct": ("LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT", False, False),
-        "subfloor_min_q8": ("LATTER_BACKLIGHT_SUBFLOOR_MIN_Q8", False, False),
-    },
-    "power": {
-        "battery_mah": ("LATTER_BATTERY_MAH", False, False),
-        "pwr_key_pin": ("LATTER_PWR_KEY_PIN", False, True),
-        "pwr_key_active_high": ("LATTER_PWR_KEY_ACTIVE_HIGH", True, False),
-        "pwr_key_deep_sleep_wake": ("LATTER_PWR_KEY_DEEP_SLEEP_WAKE", True, False),
-        "action_btn_pin": ("LATTER_ACTION_BTN_PIN", False, True),
-        "imu_int1_pin": ("LATTER_IMU_INT1_PIN", False, True),
-        "c6_reset_pin": ("LATTER_C6_RESET_PIN", False, True),
-        "pmu_ts_disable": ("LATTER_PMU_TS_DISABLE", True, False),
-        "pmu_dcdc_keep_mask": ("LATTER_PMU_DCDC_KEEP_MASK", False, False),
-        "pmu_ldo_keep_mask": ("LATTER_PMU_LDO_KEEP_MASK", False, False),
-    },
-    "audio": {
-        "out_rate": ("LATTER_AUDIO_OUT_RATE", False, False),
-        "out_channels": ("LATTER_AUDIO_OUT_CH", False, False),
-        "out_bits": ("LATTER_AUDIO_OUT_BITS", False, False),
-        "in_rate": ("LATTER_AUDIO_IN_RATE", False, False),
-    },
-    "capabilities": {
-        "imu": ("LATTER_HAS_IMU", True, False),
-        "battery": ("LATTER_HAS_BATTERY", True, False),
-        "rtc": ("LATTER_HAS_RTC", True, False),
-        "stationary": ("LATTER_IS_STATIONARY", True, False),
-        "wearable": ("LATTER_IS_WEARABLE", True, False),
-        "video_stream": ("LATTER_HAS_VIDEO_STREAM", True, False),
-        "hw_jpeg": ("LATTER_HAS_HW_JPEG", True, False),
-    },
-    "drivers": {
-        "pmu_axp2101": ("LATTER_DRV_PMU_AXP2101", True, False),
-        "rtc_pcf85063": ("LATTER_DRV_RTC_PCF85063", True, False),
-        "imu_qmi8658": ("LATTER_DRV_IMU_QMI8658", True, False),
-        "codec_es8311": ("LATTER_DRV_CODEC_ES8311", True, False),
-    },
-    "diagnostics": {
-        "nvs_guard": ("LATTER_DIAG_NVS_GUARD", True, False),
-        "twdt_breadcrumb": ("LATTER_DIAG_TWDT_BREADCRUMB", True, False),
-    },
-}
-
-
-def _norm_core_val(raw: str, is_bool: bool) -> str:
-    val = raw.strip().strip('"').strip("'")
-    if is_bool:
-        low = val.lower()
-        if low in _CORE_BOOL_TRUE:
-            return "1"
-        if low in _CORE_BOOL_FALSE:
-            return "0"
-    return val
-
-
-def _parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
-    """Parse typed `latter_core:` YAML config into LATTER_* flags and referenced GPIO numbers."""
-    flags: dict[str, str] = {}
-    pins: set[int] = set()
-    in_core = False
-    section: str | None = None
-    saw_core = False
-
-    for raw_line in code.splitlines():
-        if not raw_line.strip():
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        stripped = raw_line.strip()
-        if indent == 0:
-            in_core = stripped == "latter_core:"
-            section = None
-            if in_core:
-                saw_core = True
-            continue
-        if not in_core:
-            continue
-        if indent == 2:
-            if stripped.endswith(":") and ":" not in stripped[:-1]:
-                section = stripped[:-1].strip()
-                continue
-            section = None
-            if ":" not in stripped:
-                continue
-            key, val = stripped.split(":", 1)
-            key = key.strip()
-            val_clean = _norm_core_val(val, False)
-            if key == "board_id":
-                flags["LATTER_BOARD_ID"] = val_clean
-            elif key == "ble_minor":
-                flags["LATTER_BLE_MINOR"] = val_clean
-            elif key == "chip":
-                flags["LATTER_CHIP_P4"] = "1" if val_clean.lower() == "esp32p4" else "0"
-            elif key == "psram_mb":
-                flags["LATTER_PSRAM_MB"] = val_clean
-        elif indent >= 4 and section in _CORE_SECTION_FLAG_MAP and ":" in stripped:
-            key, val = stripped.split(":", 1)
-            k_clean = key.strip()
-            spec = _CORE_SECTION_FLAG_MAP[section].get(k_clean)
-            if spec is None:
-                continue
-            macro, is_bool, is_pin = spec
-            norm = _norm_core_val(val, is_bool)
-            if section == "display" and k_clean == "view_scale":
-                norm = str(round(float(norm) * 100.0))
-            flags[macro] = norm
-            if is_pin:
-                pin_num = _safe_int(norm)
-                if pin_num is not None:
-                    pins.add(pin_num)
-
-    if saw_core:
-        flags.setdefault("LATTER_ROUND_DISPLAY", "0")
-        flags.setdefault("LATTER_PANEL_IPS", "0")
-        flags.setdefault("LATTER_HAS_IMU", "0")
-        flags.setdefault("LATTER_HAS_BATTERY", "0")
-        flags.setdefault("LATTER_HAS_RTC", "0")
-        flags.setdefault("LATTER_IS_STATIONARY", "0")
-        flags.setdefault("LATTER_IS_WEARABLE", "0")
-    return flags, pins
-
-
 def scan_board_yaml(board_id: str, board_path: Path | None = None) -> dict[str, Any]:
     path = board_path if board_path is not None else (BOARDS_DIR / f"{board_id}.yaml")
     text = path.read_text(encoding="utf-8")
     expanded = _expand_board_hal_includes(text)
     code = strip_comments(expanded)
-    core_flags, core_pins = _parse_latter_core_block(code)
+    core_flags, core_pins = parse_latter_core_block(code)
     pins = {int(m) for m in PIN_RE.findall(code)} | core_pins
     flags: dict[str, str] = dict(core_flags)
     addrs = {a.lower() for a in ADDR_RE.findall(code)}

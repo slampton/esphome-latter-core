@@ -18,7 +18,7 @@ void test_music_remote_override_and_volume_feedback() {
 
   const std::string touch_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
   LATTER_CHECK(touch_cpp.find("set_remote_play_override(") == std::string::npos);
-  LATTER_CHECK(touch_cpp.find("step_music_volume_feedback(") != std::string::npos);
+  LATTER_CHECK(touch_cpp.find("media_step_volume(") != std::string::npos);
   LATTER_CHECK(touch_cpp.find("touch_router().note_tap(") == std::string::npos);
   LATTER_CHECK(touch_cpp.find(".last_tap_ms") == std::string::npos);
   LATTER_CHECK(touch_cpp.find("QUICK_VOL_MUTE_BTN") != std::string::npos);
@@ -52,23 +52,37 @@ void test_music_remote_override_and_volume_feedback() {
   LATTER_CHECK(!latter_ui::touch_router().allow_tap(10080U, latter_ui::TOUCH_DEBOUNCE_BUTTON));
   LATTER_CHECK(latter_ui::touch_router().allow_tap(10200U, latter_ui::TOUCH_DEBOUNCE_BUTTON));
 
-  latter_core::MusicRuntimeState m{};
-  LATTER_CHECK(latter_core::step_music_volume_feedback(1, 5.0f, true, 0.55f, 5000U, m) == 60);
-  LATTER_CHECK(m.action_feedback == "Volume: 60%" && m.feedback_timer == 5000U);
-  LATTER_CHECK(latter_core::step_music_volume_feedback(-1, 5.0f, true, 0.12f, 5200U, m) == 7);
-  LATTER_CHECK(m.action_feedback == "Volume: 7%");
-  LATTER_CHECK(latter_core::step_music_volume_feedback(-1, 5.0f, true, 0.03f, 5300U, m) == 0);
-  LATTER_CHECK(m.action_feedback == "Volume: Muted");
+  latter_core::reset_runtime_state();
+  latter_core::persisted_prefs() = latter_core::PersistedDevicePrefs{};
+  latter_core::persisted_prefs().volume_step_size = 5U;
+  latter_core::media_state().is_local = true;
+  auto &rs_vol = latter_core::runtime_state();
+  LATTER_CHECK(std::fabs(latter_core::media_step_volume(1, 0.55f, 5000U) - 0.60f) < 0.01f);
+  LATTER_CHECK(rs_vol.music.action_feedback == "Volume: 60%" && rs_vol.music.feedback_timer == 5000U &&
+               rs_vol.music.has_local_vol_tap);
+  LATTER_CHECK(std::fabs(latter_core::media_step_volume(-1, 0.12f, 5200U) - 0.07f) < 0.01f);
+  LATTER_CHECK(rs_vol.music.action_feedback == "Volume: 7%");
+  LATTER_CHECK(std::fabs(latter_core::media_step_volume(-1, 0.03f, 5300U) - 0.0f) < 0.01f);
+  LATTER_CHECK(rs_vol.music.action_feedback == "Volume: Muted");
 
-  latter_core::remote_vol_pct() = 55;
-  LATTER_CHECK(latter_core::step_music_volume_feedback(1, 5.0f, false, 0.55f, 6000U, m) == -1);
-  LATTER_CHECK(latter_core::remote_vol_pct() == 55 &&
+  latter_core::media_state().is_local = false;
+  rs_vol.music.active_speaker_entity = "media_player.office";
+  rs_vol.music.remote_vol_pct = 55;
+  rs_vol.music.has_local_vol_tap = false;
+  LATTER_CHECK(latter_core::media_step_volume(1, 0.55f, 6000U) < 0.0f);
+  LATTER_CHECK(rs_vol.music.remote_vol_pct == 55 && !rs_vol.music.has_local_vol_tap &&
                latter_core::last_local_vol_tap_ms() == 5300U &&
-               m.action_feedback == "Volume +" && m.feedback_timer == 6000U);
-  LATTER_CHECK(latter_core::step_music_volume_feedback(-1, 5.0f, false, 0.55f, 6200U, m) == -1);
-  LATTER_CHECK(latter_core::remote_vol_pct() == 55 &&
+               rs_vol.music.action_feedback == "Volume +" && rs_vol.music.feedback_timer == 6000U);
+  LATTER_CHECK(latter_core::media_step_volume(-1, 0.55f, 6200U) < 0.0f);
+  LATTER_CHECK(rs_vol.music.remote_vol_pct == 55 &&
                latter_core::last_local_vol_tap_ms() == 5300U &&
-               m.action_feedback == "Volume -" && m.feedback_timer == 6200U);
+               rs_vol.music.action_feedback == "Volume -" && rs_vol.music.feedback_timer == 6200U);
+
+  // FW-08: set_speaker_vol_pct() arms has_local_vol_tap alongside last_local_vol_tap_ms()
+  rs_vol.music.has_local_vol_tap = false;
+  latter_ui::touch_engine().runtime().set_speaker_vol_pct(42);
+  LATTER_CHECK(rs_vol.music.has_local_vol_tap && latter_core::persisted_prefs().speaker_volume_pct == 42U);
+  latter_core::reset_runtime_state();
 }
 
 void test_phase3_weather_sky_backdrop_and_home_scene() {
@@ -198,26 +212,29 @@ void test_home_hub_v6_alarm_caps_and_tools_pagination() {
   MockRpcOutbox rpc_box{};
   latter_rpc::clear_pin_session_key();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  latter_core::emit_alarm_action("disarm", "2468", &rpc_box);
+  bind_test_rpc_outbox(&rpc_box);
+  latter_core::link_state().ha_connected = true;
+  latter_core::emit_alarm_action("disarm", "2468");
   for (const auto &f : rpc_box.published) LATTER_CHECK(f.find("2468") == std::string::npos);
 
   LATTER_CHECK(latter_rpc::set_pin_session_key(
       "01020304", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  bind_test_rpc_outbox(&rpc_box);
   rpc_box.published.clear();
-  latter_core::emit_alarm_action("disarm", "2468", &rpc_box);
+  latter_core::emit_alarm_action("disarm", "2468");
   std::string alarm_joined;
   for (const auto &f : rpc_box.published) alarm_joined += f;
   LATTER_CHECK(alarm_joined.find("\"code\":\"v1:01020304:") != std::string::npos);
   LATTER_CHECK(alarm_joined.find("\"2468\"") == std::string::npos);
+  reset_test_rpc_outbox();
   latter_rpc::clear_pin_session_key();
 
-  static_assert(tile_grid_cols_for(466, 466, true) == 2 && tile_grid_rows_for(466, 466, true) == 3);
-  static_assert(tile_grid_cols_for(720, 720, false) == 3 && tile_grid_rows_for(720, 720, false) == 3);
-  const int per_pg = std::max(
-      1,
-      tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0) *
-          tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0));
+  static_assert(tile_grid_cols_for(466, 466, true, 266, 0, false) == 2 &&
+                tile_grid_rows_for(466, 466, true, 266, 0, false) == 3);
+  static_assert(tile_grid_cols_for(720, 720, false, 254, 145, true) == 3 &&
+                tile_grid_rows_for(720, 720, false, 254, 145, true) == 3);
+  const int per_pg = std::max(1, effective_tile_grid_cols() * effective_tile_grid_rows());
   const int active_cnt = active_tools_launcher_item_count(persisted_prefs());
   LATTER_CHECK(active_tools_launcher_page_count(persisted_prefs()) ==
                std::max(1, (active_cnt + per_pg - 1) / per_pg));
@@ -542,11 +559,11 @@ void test_compiled_compositor_and_frame_ctx() {
   DeviceRuntimeState ro_rs{};
   ro_rs.nav.gui_page = PageId::CLOCK;
   PersistedDevicePrefs ro_prefs{};
-  ro_prefs.is_24h_format = true;
+  ro_prefs.time_format = 1U;
   fix.ctx.rs_ptr = &ro_rs;
   fix.ctx.prefs_ptr = &ro_prefs;
   LATTER_CHECK(fix.ctx.state().nav.gui_page == PageId::CLOCK);
-  LATTER_CHECK(fix.ctx.prefs().is_24h_format);
+  LATTER_CHECK(fix.ctx.prefs().is_24h());
 
   fix.ctx.rs_ptr = &rs;
   fix.ctx.prefs_ptr = &prefs;
@@ -714,6 +731,47 @@ void test_9geom_hittable_and_gestures_d112_d116() {
   }
 }
 
+void test_timer_rollover_parity_fw05() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  auto render_timer_view = [](int v_slot, uint32_t now_ms, uint32_t target_ms,
+                              std::vector<uint16_t> &out_buf, uint8_t &out_hits) {
+    reset_runtime_state();
+    HostSurfaceFixture fix{};
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::TIME;
+    rs.nav.time_subpage = TimeSubpage::TIMERS;
+    rs.nav.timer_page = 0;
+    rs.timers.active_count = 1;
+    timer_view_slot() = v_slot;
+    auto &t0 = timer_slots()[0];
+    t0 = MultiTimerSlot{};
+    t0.running = true;
+    t0.duration_sec = 120;
+    t0.target_ms = target_ms;
+
+    fix.ctx.now_ms = now_ms;
+    fix.fill(0U);
+    frame_hits().clear();
+    frame_base_begin();
+    render_active_page(fix.surf, fix.ctx);
+    out_buf = fix.pixels;
+    out_hits = frame_hits().count;
+  };
+
+  for (int v_slot : {0, 1}) {
+    std::vector<uint16_t> base_buf;
+    std::vector<uint16_t> wrapped_buf;
+    uint8_t base_hits = 0U;
+    uint8_t wrapped_hits = 0U;
+    render_timer_view(v_slot, 1000U, 61000U, base_buf, base_hits);
+    render_timer_view(v_slot, 0xFFFFFF00U, 59744U, wrapped_buf, wrapped_hits);
+    LATTER_CHECK(base_hits == wrapped_hits);
+    LATTER_CHECK(base_buf == wrapped_buf);
+  }
+}
+
 }  // namespace
 
 void run_pages_apps_tests() {
@@ -725,6 +783,7 @@ void run_pages_apps_tests() {
   test_cameras_app_and_live_video_d066();
   test_compiled_compositor_and_frame_ctx();
   test_9geom_hittable_and_gestures_d112_d116();
+  test_timer_rollover_parity_fw05();
 }
 
 }  // namespace latter_test

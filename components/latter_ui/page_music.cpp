@@ -318,7 +318,8 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
   int vp_top = LATTER_ROUND_DISPLAY ? dp_px(28) : dp_px(20);
   int vp_bot = SCREEN_H - (LATTER_ROUND_DISPLAY ? dp_px(28) : dp_px(20));
 
-  const bool manual_override = lyr.synced && !lyr.lines.empty() && (ctx.now_ms < lyr.manual_override_until_ms);
+  const bool manual_override =
+      lyr.synced && !lyr.lines.empty() && is_deadline_active(ctx.now_ms, lyr.manual_override_until_ms);
   int sync_hit_bottom = 0;
   if (show_hud) {
     std::string hdr_txt = trk.title.empty() ? std::string("Lyrics") : trk.title;
@@ -1346,9 +1347,8 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx,
     render_music_transport_row(it, ctx, trk, g.prev_cx, g.play_cx, g.next_cx,
                                g.transport_cy, g.side_r, g.play_r);
 
-    const bool show_toast = !rs.music.action_feedback.empty() &&
-                            (ctx.now_ms >= rs.music.feedback_timer) &&
-                            ((ctx.now_ms - rs.music.feedback_timer) < 2500U);
+    const bool show_toast = is_feedback_active(ctx.now_ms, rs.music.feedback_timer,
+                                               kMusicFeedbackDurationMs, rs.music.action_feedback);
     const int cap_span = safe_span(g.spk_caption_y, 24);
     if (show_toast) {
       const std::string fit_fb = fit_text_to_width_font(rs.music.action_feedback, cap_span, ctx.font_small);

@@ -2030,12 +2030,13 @@ void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint16_t *lut,
       }
       if ((reinterpret_cast<uintptr_t>(mrow + x) & 2U) == 0U) {
         while (x + 1 <= x1) {
-          const uint32_t in2 = *reinterpret_cast<const uint32_t *>(row + x);
+          uint32_t in2 = 0U;
+          std::memcpy(&in2, row + x, sizeof(uint32_t));
           const uint32_t out2 =
               static_cast<uint32_t>(lut[in2 & 0xFFFFU]) |
               (static_cast<uint32_t>(lut[in2 >> 16]) << 16);
-          *reinterpret_cast<uint32_t *>(row + x) = out2;
-          *reinterpret_cast<uint32_t *>(mrow + x) = out2;
+          std::memcpy(row + x, &out2, sizeof(uint32_t));
+          std::memcpy(mrow + x, &out2, sizeof(uint32_t));
           x += 2;
         }
       }
@@ -2051,10 +2052,12 @@ void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint16_t *lut,
         ++x;
       }
       while (x + 1 <= x1) {
-        const uint32_t in2 = *reinterpret_cast<const uint32_t *>(row + x);
-        *reinterpret_cast<uint32_t *>(row + x) =
+        uint32_t in2 = 0U;
+        std::memcpy(&in2, row + x, sizeof(uint32_t));
+        const uint32_t out2 =
             static_cast<uint32_t>(lut[in2 & 0xFFFFU]) |
             (static_cast<uint32_t>(lut[in2 >> 16]) << 16);
+        std::memcpy(row + x, &out2, sizeof(uint32_t));
         x += 2;
       }
       for (; x <= x1; ++x) {
@@ -2165,7 +2168,8 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
   ArtCanvasCache *victim = &entries[0];
   for (int i = 0; i < kArtCacheActiveSlots; i++) {
     ArtCanvasCache &e = entries[i];
-    if (e.px != nullptr && e.data == src_data && e.w == src_w && e.h == src_h &&
+    if (e.px != nullptr && psram_phase_matches_fb(e.px, fb) &&
+        e.data == src_data && e.w == src_w && e.h == src_h &&
         e.sample == sample && e.mode == mode) {
       hit = &e;
       break;
@@ -2200,27 +2204,20 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
           victim = oldest_alloc;
         }
       }
-#if LATTER_FB_PPA
-      if (victim->px != nullptr && fb != nullptr) {
-        constexpr uintptr_t kPhaseMask =
-            (static_cast<uintptr_t>((kPsramCacheLineAlign > 256U) ? kPsramCacheLineAlign : 256U) - 1U) &
-            ~static_cast<uintptr_t>(1U);
-        if (((reinterpret_cast<uintptr_t>(victim->px) ^ reinterpret_cast<uintptr_t>(fb)) & kPhaseMask) != 0U) {
-          ui_psram_free((victim->px_raw != nullptr) ? victim->px_raw : static_cast<void *>(victim->px));
-          victim->px_raw = nullptr;
-          victim->px = nullptr;
-        }
+    }
+    if (victim->px != nullptr && !psram_phase_matches_fb(victim->px, fb)) {
+      ui_psram_free((victim->px_raw != nullptr) ? victim->px_raw : static_cast<void *>(victim->px));
+      victim->px_raw = nullptr;
+      victim->px = nullptr;
+    }
+    if (victim->px == nullptr) {
+      PsramPhaseBuf pb = ui_psram_phase_alloc(frame_bytes, fb, !full_rect_overwrite);
+      if (pb.px == nullptr) {
+        evict_registered_psram_caches();
+        pb = ui_psram_phase_alloc(frame_bytes, fb, !full_rect_overwrite);
       }
-#endif
-      if (victim->px == nullptr) {
-        PsramPhaseBuf pb = ui_psram_phase_alloc(frame_bytes, fb, !full_rect_overwrite);
-        if (pb.px == nullptr) {
-          evict_registered_psram_caches();
-          pb = ui_psram_phase_alloc(frame_bytes, fb, !full_rect_overwrite);
-        }
-        victim->px_raw = pb.raw;
-        victim->px = pb.px;
-      }
+      victim->px_raw = pb.raw;
+      victim->px = pb.px;
     }
     if (victim->px == nullptr) {
       if (full_bleed) fill_rect_row_major(it, 0, 0, SCREEN_W, SCREEN_H, kChromeShadow);
@@ -2289,7 +2286,7 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
 
   if (!mirrored_to_fb && y_hi >= y_lo) {
     if (full_bleed && LATTER_ROUND_DISPLAY == 0) {
-      blit_psram_band_fast(fb, hit->px, y_lo, y_hi);
+      blit_psram_band_fast(fb, hit->px, y_lo, y_hi, true);
     } else {
       for (int y = y_lo; y <= y_hi; y++) {
         const int len = hit->row_len[y];

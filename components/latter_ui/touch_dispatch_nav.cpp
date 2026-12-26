@@ -340,6 +340,8 @@ bool TouchGestureEngine::return_from_shortcut_origin_(DeviceRuntimeState &rs, co
   rs.nav.shortcut_origin = ShortcutOrigin::NONE;
   if (orig == ShortcutOrigin::PINNED_APP) {
     const int ret_pg = rs.nav.shortcut_origin_pinned_page;
+    const int ret_back_pg = rs.nav.shortcut_origin_pinned_return_page;
+    rs.nav.shortcut_origin_pinned_return_page = -1;
     leave_active_app(rs, rt, now_ms, PageId::PINNED);
     rs.nav.tools_subpage = 0;
     rs.nav.remote_subpage = 0;
@@ -351,11 +353,17 @@ bool TouchGestureEngine::return_from_shortcut_origin_(DeviceRuntimeState &rs, co
     rs.music.direct_nav = false;
     rs.nav.menu_scroll_active = false;
     rs.nav.gui_page = PageId::PINNED;
-    rs.nav.pinned_menu_page = std::clamp(ret_pg, 0, std::max(0, pinned_total_pages() - 1));
+    const int total_pg = pinned_total_pages();
+    rs.nav.pinned_menu_page = std::clamp(ret_pg, 0, std::max(0, total_pg - 1));
+    rs.nav.pinned_return_page =
+        (ret_back_pg >= 0 && ret_back_pg != rs.nav.pinned_menu_page && ret_back_pg < total_pg)
+            ? ret_back_pg
+            : -1;
     mark_dirty_full();
     rt.schedule_disp();
     return true;
   }
+  rs.nav.shortcut_origin_pinned_return_page = -1;
   touch_engine().navigate_home(now_ms);
   return true;
 }
@@ -365,11 +373,13 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
                            uint32_t now_ms) {
   if (!is_route_supported_on_board(route_id)) return;
   const int saved_pinned_pg = rs.nav.pinned_menu_page;
+  const int saved_pinned_ret_pg = rs.nav.pinned_return_page;
   shortcut_confirm_state().clear();
-  rs.nav.quick_actions_open = false;
+  rs.nav.clear_quick_actions();
   auto save_origin = [&]() {
     rs.nav.shortcut_origin = origin;
     rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
+    rs.nav.shortcut_origin_pinned_return_page = saved_pinned_ret_pg;
   };
 
   switch (route_id) {
@@ -381,6 +391,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
     case RouteId::APP_GAMES:    TouchGestureEngine::launch_dock_app_(PageId::GAMES, rs, rt, now_ms); return;
     case RouteId::SETTINGS_ROOT:
       rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
+      rs.nav.shortcut_origin_pinned_return_page = saved_pinned_ret_pg;
       TouchGestureEngine::enter_settings_route_(RouteId::SETTINGS_ROOT, ShortcutOrigin::NONE, rs, rt, now_ms);
       return;
 
@@ -841,18 +852,7 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     rs.nav.qa_hib_drag_armed = false;
     const HitRegion *qa_hit = frame_hits().hit_test(tx, ty, kHitTap);
     const uint16_t qwid = (qa_hit != nullptr) ? qa_hit->widget_id : WidgetId::NONE;
-    if (qwid == WidgetId::BACK_BUTTON) {
-      gest.active = false;
-      const uint32_t qtkey = make_tap_target_key(rs.nav.gui_page, qwid, 0);
-      if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, qtkey)) {
-        rs.nav.clear_quick_actions();
-        if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
-          rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
-        }
-        mark_dirty_full();
-        rt.schedule_disp();
-      }
-    } else if (qwid == WidgetId::QUICK_VOL_UP_BTN || qwid == WidgetId::QUICK_VOL_DOWN_BTN) {
+    if (qwid == WidgetId::QUICK_VOL_UP_BTN || qwid == WidgetId::QUICK_VOL_DOWN_BTN) {
       gest.pressed_wid = qwid;
       gest.arm_repeat(qwid);
       arm_remote_dpad_repeat_timeout();
@@ -956,15 +956,26 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
     (void)eng.try_commit_kinematic_swipe_(true, now_rel);
   }
 
-  const bool tap_valid =
+  bool tap_valid =
       rs.nav.quick_actions_open && !gest.swipe_committed && !gest.tap_cancelled &&
       (gest.max_travel <= ly.tap_max());
+  const HitRegion *roll_hit = nullptr;
+  if (!tap_valid && rs.nav.quick_actions_open) {
+    roll_hit = try_recover_thumb_roll_tap(rs, gest, tp.x, tp.y, now_rel, ly.tap_max(), false);
+    tap_valid = (roll_hit != nullptr);
+  }
   if (!tap_valid) return;
 
-  const HitRegion *hit = frame_hits().hit_test(tp.x, tp.y, kHitTap);
+  const HitRegion *hit = roll_hit;
   if (hit == nullptr) {
-    hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
+    hit = frame_hits().hit_test(tp.x, tp.y, kHitTap);
+    if (hit == nullptr) {
+      hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
+    }
   }
+  const int tap_x = (roll_hit != nullptr)
+                        ? std::clamp(tp.x, static_cast<int>(roll_hit->x0), static_cast<int>(roll_hit->x1))
+                        : tp.x;
   const uint16_t wid = (hit != nullptr) ? hit->widget_id : WidgetId::NONE;
   const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
 
@@ -989,7 +1000,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
         area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
     const bool entering_override = (bri.kind == ActiveBrightnessTargetKind::AMBIENT);
     const int next_pct = std::clamp(
-        1 + static_cast<int>(std::lround(hit->norm_x(tp.x) * 99.0f)), 1, 100);
+        1 + static_cast<int>(std::lround(hit->norm_x(tap_x) * 99.0f)), 1, 100);
     if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
         bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
       rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);

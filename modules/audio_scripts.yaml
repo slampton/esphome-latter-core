@@ -653,7 +653,7 @@ script:
             - media_player.play_media:
                 id: latter_sound_player
                 media_url: !lambda |-
-                  const int n = (sfx_id >= 1 && sfx_id <= 14) ? sfx_id : 1;
+                  const int n = (sfx_id >= 1 && sfx_id <= 10) ? sfx_id : 1;
                   return "audio-file://sound_sfx_" + std::to_string(n);
             - if:
                 condition:

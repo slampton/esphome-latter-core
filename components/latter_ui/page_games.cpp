@@ -527,13 +527,11 @@ bool active_game_should_retare_imu(int eff_game, const GameArena &arena) noexcep
   }
   return false;
 }
-#endif
 
 void compute_3d_game_tilt(float raw_ax, float raw_ay, float raw_az,
                           float euler_roll_deg, float euler_pitch_deg,
                           bool game_just_entered,
                           float &out_roll_delta, float &out_pitch_delta) {
-#if LATTER_HAS_IMU
   constexpr float DEG_TO_RAD = 3.14159265f / 180.0f;
   constexpr float RAD_TO_DEG = 180.0f / 3.14159265f;
 
@@ -586,18 +584,8 @@ void compute_3d_game_tilt(float raw_ax, float raw_ay, float raw_az,
   } else {
     out_pitch_delta = clean_pitch - zero_pitch;
   }
-#else
-  (void)raw_ax;
-  (void)raw_ay;
-  (void)raw_az;
-  (void)euler_roll_deg;
-  (void)euler_pitch_deg;
-  (void)game_just_entered;
-  out_roll_delta = 0.0f;
-  out_pitch_delta = 0.0f;
-  // Non-IMU Marbles uses direct touch ripple waves + finger flick (zero conflicting pull-tilt).
-#endif
 }
+#endif
 
 }  // namespace
 
@@ -614,6 +602,7 @@ GameInputQueue &game_input() {
 void teardown_active_game_session() noexcept {
   auto &rs = runtime_state();
   rs.nav.active_game = 0;
+  rs.nav.game_action_pending = false;
   rs.nav.game_btn_pressed = false;
   s_prev_active_game = 0;
   game_input().clear();
@@ -660,26 +649,28 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   arena->initialized_game_id = eff_game;
   if (game_just_entered) {
     game_input().clear();
+    rs.nav.game_action_pending = false;
   }
 
+  float roll_delta = 0.0f;
+  float pitch_delta = 0.0f;
 #if LATTER_HAS_IMU
   if (!game_just_entered && active_game_should_retare_imu(eff_game, *arena)) {
     game_imu_retare_flag() = true;
   }
-#endif
-
-  float roll_delta = 0.0f;
-  float pitch_delta = 0.0f;
-  if (eff_game >= GameId::MARBLES && eff_game <= GameId::BRICKS) {
+  if (game_uses_imu_tilt(eff_game)) {
     compute_3d_game_tilt(rs.hw_accel_x, rs.hw_accel_y, rs.hw_accel_z,
                          rs.hw_imu_roll, rs.hw_imu_pitch,
                          game_just_entered, roll_delta, pitch_delta);
   }
+#else
+  (void)pitch_delta;
+#endif
 
   switch (eff_game) {
     case GameId::BRICKS:
       render_game_bricks(it, ctx, *arena, game_just_entered, roll_delta,
-                         rs.nav.marble_touch_x, rs.nav.game_btn_pressed,
+                         rs.nav.game_action_pending, rs.nav.game_btn_pressed,
                          prefs.high_score_bricks);
       break;
 #if LATTER_HAS_IMU
@@ -689,7 +680,7 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       break;
     case GameId::ARCHERY:
       render_game_archery(it, ctx, *arena, game_just_entered, roll_delta, pitch_delta,
-                          rs.nav.marble_touch_x, rs.nav.game_btn_pressed,
+                          rs.nav.game_action_pending, rs.nav.game_btn_pressed,
                           prefs.high_score_archery);
       break;
 #else
@@ -702,7 +693,7 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 #endif
     default:
       render_game_bricks(it, ctx, *arena, game_just_entered, roll_delta,
-                         rs.nav.marble_touch_x, rs.nav.game_btn_pressed,
+                         rs.nav.game_action_pending, rs.nav.game_btn_pressed,
                          prefs.high_score_bricks);
       break;
   }
@@ -713,7 +704,7 @@ bool active_game_needs_anim(uint32_t now_ms) noexcept {
   const auto &rs = runtime_state();
   if (rs.nav.gui_page != PageId::GAMES || rs.nav.active_game <= 0) return false;
   if (!game_input().empty() || game_input().held_cmd != GameInputCmd::NONE ||
-      rs.nav.game_btn_pressed || rs.nav.marble_touch_x >= 0.0f) {
+      rs.nav.game_btn_pressed || rs.nav.game_action_pending) {
     return true;
   }
   const GameArena *arena = peek_game_arena();
@@ -833,11 +824,11 @@ bool bricks_touch_slider_event(int tx, int ty, bool is_release) noexcept {
   if (arena == nullptr || arena->initialized_game_id != GameId::BRICKS || arena->bricks.round_over) {
     return false;
   }
-  const int min_y = compute_game_exit_geom().y1 + dp_px(2);
-  if (ty < min_y && !is_release) return false;
   auto &st = arena->bricks;
-  const BricksCourtGeom cg = compute_bricks_court_geom();
-  const int max_pad_dx = cg.max_pad_dx;
+  const int exit_y1 = (st.exit_y1 > 0) ? static_cast<int>(st.exit_y1) : compute_game_exit_geom().y1;
+  const int min_y = exit_y1 + dp_px(2);
+  if (ty < min_y && !is_release) return false;
+  const int max_pad_dx = (st.max_pad_dx > 0) ? static_cast<int>(st.max_pad_dx) : compute_bricks_court_geom().max_pad_dx;
   const float clamped_x = std::clamp(static_cast<float>(tx),
                                      static_cast<float>(SCREEN_CX - max_pad_dx),
                                      static_cast<float>(SCREEN_CX + max_pad_dx));
@@ -847,7 +838,7 @@ bool bricks_touch_slider_event(int tx, int ty, bool is_release) noexcept {
     st.smooth_paddle_x = clamped_x;
   }
   if (is_release && !st.ball_launched && ty >= min_y) {
-    rs.nav.marble_touch_x = clamped_x;
+    rs.nav.game_action_pending = true;
   }
   return true;
 #endif
@@ -872,10 +863,11 @@ bool drop4_update_hover(int tx, int ty) noexcept {
   auto &d4 = arena->drop4;
   int8_t next_col = -1;
   if (d4.winner == 0U && !d4.is_draw && !d4.falling && !d4.ai_thinking &&
-      (d4.mode_2p || d4.cur_player == 1U) && d4.board_w > 0 && d4.col_w > 0) {
-    if (tx >= d4.board_x && tx < d4.board_x + d4.board_w &&
-        ty >= d4.board_y - dp_px(36) && ty <= d4.board_y + d4.board_h + dp_px(16)) {
-      next_col = static_cast<int8_t>(std::clamp((tx - d4.board_x) / static_cast<int>(d4.col_w), 0, 6));
+      (d4.mode_2p || d4.cur_player == 1U)) {
+    const HitRegion *hit = frame_hits().hit_test(tx, ty, kHitTap);
+    if (hit != nullptr && hit->widget_id >= WidgetId::GAME_COL_BASE &&
+        hit->widget_id < WidgetId::GAME_COL_BASE + 7) {
+      next_col = static_cast<int8_t>(hit->widget_id - WidgetId::GAME_COL_BASE);
     }
   }
   if (next_col != d4.hover_col) {

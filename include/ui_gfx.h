@@ -43,6 +43,19 @@ void *ui_psram_aligned_alloc(size_t bytes) noexcept;
 void *ui_psram_aligned_calloc(size_t count, size_t elem_size) noexcept;
 PsramPhaseBuf ui_psram_phase_alloc(size_t bytes, const void *match_addr, bool zero_init = false) noexcept;
 void ui_psram_phase_free(PsramPhaseBuf &buf) noexcept;
+
+inline bool psram_phase_matches_fb(const void *buf_px, const void *match_fb) noexcept {
+#if LATTER_FB_PPA
+  if (buf_px == nullptr || match_fb == nullptr) return true;
+  constexpr uintptr_t kPhaseAlign = (kPsramCacheLineAlign > 256U) ? kPsramCacheLineAlign : 256U;
+  constexpr uintptr_t kMask = (kPhaseAlign - 1U) & ~static_cast<uintptr_t>(1U);
+  return ((reinterpret_cast<uintptr_t>(buf_px) ^ reinterpret_cast<uintptr_t>(match_fb)) & kMask) == 0U;
+#else
+  (void)buf_px;
+  (void)match_fb;
+  return true;
+#endif
+}
 void ui_psram_cache_writeback(const void *ptr, size_t bytes) noexcept;
 void ui_psram_cache_invalidate(const void *ptr, size_t bytes) noexcept;
 void ui_psram_free(void *ptr) noexcept;
@@ -221,21 +234,21 @@ inline void fill_hw16_span(uint16_t *dst, int len, uint16_t hw) noexcept {
     --len;
   }
   const uint32_t pair = static_cast<uint32_t>(hw) | (static_cast<uint32_t>(hw) << 16);
-  uint32_t *d32 = reinterpret_cast<uint32_t *>(dst);
   int pairs = len >> 1;
   while (pairs >= 4) {
-    d32[0] = pair;
-    d32[1] = pair;
-    d32[2] = pair;
-    d32[3] = pair;
-    d32 += 4;
+    std::memcpy(dst, &pair, sizeof(uint32_t));
+    std::memcpy(dst + 2, &pair, sizeof(uint32_t));
+    std::memcpy(dst + 4, &pair, sizeof(uint32_t));
+    std::memcpy(dst + 6, &pair, sizeof(uint32_t));
+    dst += 8;
     pairs -= 4;
   }
   while (pairs-- > 0) {
-    *d32++ = pair;
+    std::memcpy(dst, &pair, sizeof(uint32_t));
+    dst += 2;
   }
   if ((len & 1) != 0) {
-    *reinterpret_cast<uint16_t *>(d32) = hw;
+    *dst = hw;
   }
 }
 
@@ -556,17 +569,15 @@ inline void fast_hline_dither(DisplayT &it, int x, int y, int w, uint32_t r88, u
                       (static_cast<uint32_t>(pat[(phase + 1) & 3]) << 16);
   const uint32_t p1 = static_cast<uint32_t>(pat[(phase + 2) & 3]) |
                       (static_cast<uint32_t>(pat[(phase + 3) & 3]) << 16);
-  uint32_t *d32 = reinterpret_cast<uint32_t *>(dst + i);
   int pairs = (w - i) >> 1;
   while (pairs >= 2) {
-    d32[0] = p0;
-    d32[1] = p1;
-    d32 += 2;
+    std::memcpy(dst + i, &p0, sizeof(uint32_t));
+    std::memcpy(dst + i + 2, &p1, sizeof(uint32_t));
     pairs -= 2;
     i += 4;
   }
   if (pairs == 1) {
-    *d32 = p0;
+    std::memcpy(dst + i, &p0, sizeof(uint32_t));
     i += 2;
   }
   while (i < w) {

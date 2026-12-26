@@ -270,12 +270,7 @@ void test_music_app_v3_d059() {
     LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::TRACK, 4) == 2);
     LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::SPEAKERS, 4) == -1);
     LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::LYRICS, 4) == -1);
-    LATTER_CHECK(step_music_peer_tab(MusicView::NOW_PLAYING, +1, 4) == MusicView::LIBRARY);
-    LATTER_CHECK(step_music_peer_tab(MusicView::TRACK, +1, 4) == MusicView::NOW_PLAYING);
-    LATTER_CHECK(step_music_peer_tab(MusicView::NOW_PLAYING, -1, 4) == MusicView::TRACK);
     LATTER_CHECK(mode_bar_slot_for_music_view(MusicView::SPEAKERS, 5) == -1);
-    LATTER_CHECK(step_music_peer_tab(MusicView::TRACK, +1, 5) == MusicView::NOW_PLAYING);
-    LATTER_CHECK(step_music_peer_tab(MusicView::NOW_PLAYING, -1, 5) == MusicView::TRACK);
 
     int mb_win = 0;
     LATTER_CHECK(!step_mode_bar_window_page(mb_win, +1, kMusicPeerTabCount, 4));
@@ -346,10 +341,12 @@ void test_music_app_v3_d059() {
   {
     MockRpcOutbox mbox{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    (void)latter_core::emit_music_lyrics_fetch("Midnight City|M83", "media_player.office", 1000U, &mbox);
-    latter_core::emit_media_play_item("media_player.office", "library://track/42", "track", "next", false, &mbox);
-    latter_core::emit_media_queue_play("q_item_7", "media_player.office", &mbox);
-    latter_core::emit_media_seek(20, &mbox);
+    bind_test_rpc_outbox(&mbox);
+    link_state().ha_connected = true;
+    (void)latter_core::emit_music_lyrics_fetch("Midnight City|M83", "media_player.office", 1000U);
+    latter_core::emit_media_play_item("media_player.office", "library://track/42", "track", "next", false);
+    latter_core::emit_media_queue_play("q_item_7", "media_player.office");
+    latter_core::emit_media_seek(20);
 
     std::string all_rpc;
     for (const auto &f : mbox.published) all_rpc += f;
@@ -362,53 +359,56 @@ void test_music_app_v3_d059() {
     auto check_single_chunk = [](auto fn, const char *must_have, const char *must_omit) {
       MockRpcOutbox box{};
       latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-      fn(&box);
+      bind_test_rpc_outbox(&box);
+      fn();
+      reset_test_rpc_outbox();
       LATTER_CHECK(box.published.size() == 1U);
       LATTER_CHECK(box.published[0].find("|{\"s\":") != std::string::npos);
       if (must_have != nullptr) LATTER_CHECK(box.published[0].find(must_have) != std::string::npos);
       if (must_omit != nullptr) LATTER_CHECK(box.published[0].find(must_omit) == std::string::npos);
     };
     check_single_chunk(
-        [](MockRpcOutbox *b) {
+        []() {
           (void)latter_core::emit_music_browse(
               "speakers", 1, "", "media_player.pocket_assistant_music", "media_player.garage_hifi",
-              "name", "year", "newest", 4, 2000U, b);
+              "name", "year", "newest", 4, 2000U);
         },
         "\"last_speaker\":\"media_player.garage_hifi\"", "\"album_sort\"");
     check_single_chunk(
-        [](MockRpcOutbox *b) {
+        []() {
           (void)latter_core::emit_music_browse(
               "active_queue", 1, "", "media_player.pocket_assistant_music", "media_player.garage_hifi",
-              "name", "year", "newest", 4, 2000U, b);
+              "name", "year", "newest", 4, 2000U);
         },
         "\"mode\":\"active_queue\"", "\"last_speaker\"");
     check_single_chunk(
-        [](MockRpcOutbox *b) {
+        []() {
           (void)latter_core::emit_music_browse(
               "album", 1, "", "media_player.pocket_assistant_music", "media_player.garage_hifi",
-              "year_desc", "year", "newest", 5, 2000U, b);
+              "year_desc", "year", "newest", 5, 2000U);
         },
         "\"album_sort\":\"year_desc\"", "\"podcast_sort\"");
     check_single_chunk(
-        [](MockRpcOutbox *b) {
+        []() {
           (void)latter_core::emit_music_browse(
               "artist_albums", 1, "Fugazi", "media_player.pocket_assistant_music", "",
-              "name", "name", "newest", 5, 2000U, b);
+              "name", "name", "newest", 5, 2000U);
         },
         "\"artist_album_sort\":\"name\"", "\"album_sort\"");
     check_single_chunk(
-        [](MockRpcOutbox *b) {
+        []() {
           (void)latter_core::emit_music_browse(
               "podcast_episodes", 1, "library://podcast/9", "media_player.pocket_assistant_music", "",
-              "name", "year", "oldest", 5, 2000U, b);
+              "name", "year", "oldest", 5, 2000U);
         },
         "\"podcast_sort\":\"oldest\"", "\"artist_album_sort\"");
     check_single_chunk(
-        [](MockRpcOutbox *b) {
+        []() {
           (void)latter_core::emit_music_lyrics_fetch(
-              "Waiting Room|Fugazi", "media_player.pocket_assistant_music", 2000U, b);
+              "Waiting Room|Fugazi", "media_player.pocket_assistant_music", 2000U);
         },
         "\"search\":\"Waiting Room|Fugazi\"", "\"album_sort\"");
+    reset_test_rpc_outbox();
   }
 
   // Zero-legacy & D-043 / D-048 / D-059 / D-060 source-level invariants across Music & UI TUs
@@ -473,7 +473,7 @@ void test_music_app_v3_d059() {
     LATTER_CHECK(art_fn.find("ramp(y, dp_px(104), 140, dp_px(148), 256)") != std::string::npos);
 
     LATTER_CHECK(comp_src.find("if (!show_metadata && !show_controls)") != std::string::npos);
-    LATTER_CHECK(comp_src.find("mark_music_progress_dirty_band(") != std::string::npos);
+    LATTER_CHECK(comp_src.find("mark_dirty_band(music_metadata_band_y0(), music_metadata_band_y1());") != std::string::npos);
 
     auto slice_in = [](const std::string &src, std::string_view sig, std::string_view next_sig) -> std::string {
       const size_t s = src.find(sig);
@@ -828,8 +828,6 @@ std::string build_verify_wire_dump() {
   json_append_escaped(out, ac.site_id);
   out += ",\"ambient_light_pct\":";
   out += std::to_string(static_cast<int>(ac.area_ambient_pct));
-  out += ",\"ambient_lux\":";
-  json_append_escaped(out, ac.area_lux_display);
   out += ",\"security_pin_policy\":";
   json_append_escaped(out, ac.security_pin_policy);
   out += ",\"alarm_entity\":";
@@ -1110,6 +1108,16 @@ int run_verify_wire_cli() {
       json_append_escaped(resp, wrapped);
       resp += "}\n";
       std::cout << resp << std::flush;
+    } else if (op == "tile_grid_dims") {
+      const int w = static_cast<int>(json_get_int(line, "w", 0));
+      const int h = static_cast<int>(json_get_int(line, "h", 0));
+      const bool is_round = json_get_bool(line, "is_round", false);
+      const int ppi = static_cast<int>(json_get_int(line, "ppi", 266));
+      const int view_scale_pct = static_cast<int>(json_get_int(line, "view_scale_pct", 0));
+      const bool is_stationary = json_get_bool(line, "is_stationary", false);
+      const int cols = tile_grid_cols_for(w, h, is_round, ppi, view_scale_pct, is_stationary);
+      const int rows = tile_grid_rows_for(w, h, is_round, ppi, view_scale_pct, is_stationary);
+      std::cout << "{\"ok\":true,\"cols\":" << cols << ",\"rows\":" << rows << "}\n" << std::flush;
     } else if (op == "dump") {
       std::cout << build_verify_wire_dump() << "\n" << std::flush;
     } else {

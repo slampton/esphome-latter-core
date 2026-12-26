@@ -113,13 +113,7 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
         return true;
       }
       if (wid == WidgetId::GAME_OVER_CTA && active_game_is_round_over()) {
-        if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-          game_input().push(GameInputCmd::PLAY_AGAIN);
-          gest.tap_cancelled = true;
-          eng.clear_game_drag_state();
-          mark_dirty_full();
-          rt.schedule_disp();
-        }
+        // Resolve GAME_OVER_CTA exclusively on touch-up so taps and D-139 thumb-rolls share one path.
         return true;
       }
       if (rs.nav.active_game == GameId::BLOCKS) {
@@ -184,8 +178,7 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
       if (rs.nav.active_game == GameId::BRICKS) {
 #if LATTER_HAS_IMU
         if (!active_game_is_round_over()) {
-          rs.nav.marble_touch_x = static_cast<float>(tx);
-          rs.nav.marble_touch_y = static_cast<float>(ty);
+          rs.nav.game_action_pending = true;
           rt.schedule_disp();
         }
 #else
@@ -204,8 +197,7 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
       }
       if (rs.nav.active_game == GameId::ARCHERY) {
         if (!active_game_is_round_over()) {
-          rs.nav.marble_touch_x = static_cast<float>(tx);
-          rs.nav.marble_touch_y = static_cast<float>(ty);
+          rs.nav.game_action_pending = true;
           rt.schedule_disp();
         }
       }

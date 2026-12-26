@@ -119,7 +119,7 @@ LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &c
       !ac.alarm_state.empty() ? ac.alarm_state : rs.area.alarm_state;
   const uint16_t caps = effective_alarm_caps(ac);
   const bool pulse = ((ctx.now_ms / 400U) % 2U) != 0U;
-  const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
+  const bool is_fb = is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback);
 
   const char *badge_txt = kUnknownGlyph;
   Color badge_col = ctx.col_slate;
@@ -262,8 +262,8 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   const int cx = ctx.cx;
   const bool dictating = broadcast_dictation_active(rs);
   const bool show_fb = dictating ||
-                       (!rs.intercom.broadcast_feedback.empty() &&
-                        (ctx.now_ms - rs.intercom.broadcast_feedback_ms < 2200U));
+                       is_feedback_active(ctx.now_ms, rs.intercom.broadcast_feedback_ms,
+                                          kBroadcastFeedbackDurationMs, rs.intercom.broadcast_feedback);
   if (show_fb && !rs.intercom.broadcast_feedback.empty()) {
     const std::string fit_fb = fit_text_to_width_font(
         rs.intercom.broadcast_feedback, safe_span(layout().hdr_y, 16), ctx.font_small);
@@ -406,7 +406,7 @@ LATTER_NOINLINE void render_entry_tab(Rgb565Surface &it, const UiFrameContext &c
   const int total_pages = std::max(1, (hub.entry_count + per_pg - 1) / per_pg);
   const int page = std::clamp(hub.entry_page, 0, total_pages - 1);
 
-  const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
+  const bool is_fb = is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback);
   std::string hdr_txt = "ENTRY";
   if (is_fb) {
     hdr_txt = fit_text_to_width_font(rs.area.action_feedback, safe_span(ly.hdr_y, 16), ctx.font_small);
@@ -519,7 +519,7 @@ LATTER_NOINLINE void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &
                      : (is_ret ? ctx.col_silver
                      : (is_dck ? ctx.col_accent_cyan
                      : (is_err ? ctx.col_red : ctx.col_slate))));
-  const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
+  const bool is_fb = is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback);
 
   const int avail_h = std::max(120, content_bot - top_y);
   const int icon_r = ui::hero_icon_r(dp_px(124));
@@ -598,10 +598,8 @@ LATTER_NOINLINE void render_home_hub_more_subpage(
     const int *tabs, int tab_count, int tab, int max_bar_slots) {
   const int start_i = max_bar_slots - 1;
   const int over_cnt = std::max(0, tab_count - start_i);
-  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int cols = effective_tile_grid_cols();
+  const int rows = effective_tile_grid_rows();
   const int per_pg = std::max(1, cols * rows);
   ui::TileGridEntry entries[kMaxHomeHubTabs]{};
   int entry_cnt = 0;
@@ -653,7 +651,7 @@ void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int tab_count = collect_home_hub_tabs(tabs, ac);
   if (tab_count <= 0) {
     render_page_header(it, ctx.cx, "HOME HUB", ctx.font_small);
-    render_empty_state(it, ctx.cx, layout().area_card3_y(1),
+    render_empty_state(it, ctx.cx, layout().slot5_cy,
                        "No Home Controls configured", ctx.font_small, ctx.col_slate);
     return;
   }
@@ -802,7 +800,7 @@ void render_climate_controls_deck(Rgb565Surface &it,
   temp_h = std::max(dp_px(24), temp_h);
 
   char sub_buf[48];
-  const bool is_fb = (ctx.now_ms - rs.area.feedback_timer < 1800U && !rs.area.action_feedback.empty());
+  const bool is_fb = is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback);
   const float cur_t = clim.current_temp;
   const bool has_cur = !std::isnan(cur_t) && cur_t > -40.0f && cur_t < 150.0f;
   if (is_fb) {

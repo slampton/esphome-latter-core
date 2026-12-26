@@ -283,6 +283,7 @@ struct BrowseSlotItem {
   uint32_t color_rgb = 0U;
   bool has_color = false;
   int kelvin = 0;
+  bool has_kelvin = false;
   uint16_t caps = 0U;
   uint16_t min_kelvin = 0U;
   uint16_t max_kelvin = 0U;

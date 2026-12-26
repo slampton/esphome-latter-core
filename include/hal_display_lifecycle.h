@@ -98,33 +98,9 @@ constexpr StandbyTransitionPlan plan_standby_transition(
   return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
 }
 
-constexpr uint32_t resolve_idle_screen_timeout_ms(bool is_stationary, bool usb_connected,
-                                                  std::string_view docked_opt,
-                                                  std::string_view battery_opt,
-                                                  bool bedtime_active = false) noexcept {
-  uint32_t normal_ms = 0U;
-  const std::string_view opt = (is_stationary || usb_connected) ? docked_opt : battery_opt;
-  if (opt == "10s") normal_ms = 10000U;
-  else if (opt == "15s") normal_ms = 15000U;
-  else if (opt == "30s") normal_ms = 30000U;
-  else if (opt == "1 min") normal_ms = 60000U;
-  else if (opt == "2 min") normal_ms = 120000U;
-  else if (opt == "5 min") normal_ms = 300000U;
-  else if (opt == "Never") normal_ms = 0U;
-  else normal_ms = (is_stationary || usb_connected) ? 60000U : 30000U;
-  if (bedtime_active) {
-    return (normal_ms > 0U && normal_ms < kBedtimeIdleTimeoutMs) ? normal_ms : kBedtimeIdleTimeoutMs;
-  }
-  return normal_ms;
-}
-
-constexpr uint32_t resolve_battery_hibernate_timeout_ms(std::string_view opt) noexcept {
-  if (opt == "5 min") return 300000U;
-  if (opt == "10 min") return 600000U;
-  if (opt == "15 min") return 900000U;
-  if (opt == "30 min") return 1800000U;
-  if (opt == "Disabled") return 0U;
-  return 900000U;
+constexpr uint32_t clamp_idle_timeout_for_bedtime(uint32_t normal_ms, bool bedtime_active) noexcept {
+  if (!bedtime_active) return normal_ms;
+  return (normal_ms > 0U && normal_ms < kBedtimeIdleTimeoutMs) ? normal_ms : kBedtimeIdleTimeoutMs;
 }
 
 struct DisplaySupervisorInputs {
@@ -133,9 +109,8 @@ struct DisplaySupervisorInputs {
   bool usb_connected{true};
   uint8_t screensaver_mode{0U};  // 0 = "Docked Only", 1 = "Always", 2 = "Never"
   bool bedtime_active{false};
-  std::string_view docked_timeout_opt{"1 min"};
-  std::string_view battery_timeout_opt{"30s"};
-  std::string_view hibernate_timeout_opt{"15 min"};
+  uint32_t idle_timeout_ms{60000U};
+  uint32_t hibernate_timeout_ms{900000U};
   bool wake_greeting_enabled{true};
   bool panel_brightness_on{true};
   bool is_hibernating{false};

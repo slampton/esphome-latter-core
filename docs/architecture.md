@@ -33,7 +33,7 @@ packages:
   latter_firmware: !include ../modules/latter_display_firmware.yaml
 ```
 
-Device files define only what varies per SKU: `wifi` (`id: wifi_ctrl`), `latter_beacon` (`id: ble_ctrl` + `minor`), `improv_serial`, the `Project Firmware` HTTPS OTA manifest URL, and product default substitutions. All volatile runtime state lives in `DeviceRuntimeState` (`latter_core::runtime_state()`, `include/state/device_runtime_state.h`) and all persisted device preferences live in `PersistedDevicePrefs` v1 (variable-length NVS blob) + cold-boot `HibernateSnapshot` v1 (`include/state/state_nvs_snapshot.h`), with **zero YAML `globals:`**.
+Device files define only what varies per SKU: `wifi` (`id: wifi_ctrl`), `latter_beacon` (`id: ble_ctrl` + `minor`), `improv_serial`, the `Project Firmware` HTTPS OTA manifest URL, and product default substitutions. All volatile runtime state lives in `DeviceRuntimeState` (`latter_core::runtime_state()`, `include/state/device_runtime_state.h`) and all persisted device preferences live in `PersistedDevicePrefs` v1 (exact-size NVS POD blob in `include/state/state_prefs.h`) + cold-boot `HibernateSnapshot` v1 (`include/state/state_nvs_snapshot.h`), with **zero YAML `globals:`**.
 
 ---
 
@@ -43,7 +43,7 @@ LVGL is a solid general-purpose widget toolkit, and ESPHome ships first-class in
 
 - **Contiguous `stride == W` `2px` dirty-band DMA:** `DirtyBandTracker` aligns partial redraws (clock ticks, timers, sliders, dock focus) to even-to-odd full-width scanline bands `[y0, y1]` across `0 .. W - 1`, preserving `MipiSpiBuffer`'s zero-copy contiguous DMA fast path while cutting SPI/QSPI bus traffic 5–12× without tile-stitching stalls.
 - **One 9-geometry responsive engine with zero object-tree RAM overhead:** All 14 apps share a single immediate-mode layout and co-located `FrameHitTable` (`kMaxRegions = 128`, physical millimetre targets from `LATTER_PANEL_PPI`) scaling isotropically from compact wearables to `720×720` square and `1024×600` / `1280×800` landscape panels—with zero retained widget trees, per-object style allocations, or heap fragmentation across view transitions.
-- **PSRAM-budgeted `SkyBaseCache` procedural weather:** Static sky gradients, star domes, cumulus layers, and a 256×256 spherical-terminator lunar disc bake once into PSRAM (`SkyBaseCache`, mutually coordinated with `ArtCache` via `register_psram_cache_evictor()`), letting stateless Q8 fixed-point rain, snow, and plasma-corona lightning composite directly over RGB565 scanlines with zero floating-point trig in per-pixel loops.
+- **PSRAM-budgeted `SkyBaseCache` procedural weather:** Static sky gradients, star domes, and a 256×256 spherical-terminator lunar disc bake once into PSRAM (`SkyBaseCache`, mutually coordinated with `ArtCache` via `register_psram_cache_evictor()`), while live sub-pixel Q4 SWAR cloud blitting and stateless Q8 fixed-point rain, snow, and plasma-corona lightning composite directly over RGB565 scanlines with zero floating-point trig in per-pixel loops.
 - **Native 9-geometry ASan/UBSan C++20 host tests:** Because every UI header except `ui_esphome_display.h` has zero ESPHome or ESP-IDF includes, CI compiles and executes all 14 page renderers, hit-table geometry invariants, and touch dispatch natively on the host across all 9 panel geometries (5 flagships + `360×360` round, `800×480`, `1024×600`, and `1280×800`) under AddressSanitizer and UndefinedBehaviorSanitizer in seconds—no simulator harness or device-in-the-loop required.
 
 ---

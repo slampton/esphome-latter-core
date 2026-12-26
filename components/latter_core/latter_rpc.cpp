@@ -460,7 +460,6 @@ std::string build_rpc_json(
 }
 
 void emit(
-    std::nullptr_t,
     std::string_view service,
     std::initializer_list<RpcField> fields) {
   RpcQueueState &st = rpc_state();

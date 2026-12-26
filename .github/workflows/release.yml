@@ -62,7 +62,7 @@ jobs:
       # runners never hammer raw.githubusercontent.com (avoiding Fastly 503 Backend.max_conn errors),
       # while preserving dashboard_import.package_import_url for rel_meta pinning below.
       - name: Point remote references at this checkout
-        run: bash .github/scripts/pin_to_checkout.sh "${GITHUB_SHA}"
+        run: bash .github/scripts/pin_to_checkout.sh
 
       - name: Resolve and verify release version & pin @main / ${latter_ref} refs on releases
         id: rel_meta
@@ -78,16 +78,12 @@ jobs:
             fi
             find devices modules examples -name '*.yaml' -exec sed -i \
               -e "s/@main/@${TAG_NAME}/g" \
-              -e "s/latter_ref:[[:space:]]*[\"']*main[\"']*/latter_ref: \"${TAG_NAME}\"/g" \
-              -e "s/ref:[[:space:]]*main$/ref: ${TAG_NAME}/g" \
-              -e "s#/esphome-latter-core/main/#/esphome-latter-core/${TAG_NAME}/#g" {} +
+              -e "s/latter_ref:[[:space:]]*[\"']*main[\"']*/latter_ref: \"${TAG_NAME}\"/g" {} +
           elif [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
             VERSION="${BASE_VER}"
             find devices modules examples -name '*.yaml' -exec sed -i \
               -e "s/@main/@${GITHUB_SHA}/g" \
-              -e "s/latter_ref:[[:space:]]*[\"']*main[\"']*/latter_ref: \"${GITHUB_SHA}\"/g" \
-              -e "s/ref:[[:space:]]*main$/ref: ${GITHUB_SHA}/g" \
-              -e "s#/esphome-latter-core/main/#/esphome-latter-core/${GITHUB_SHA}/#g" {} +
+              -e "s/latter_ref:[[:space:]]*[\"']*main[\"']*/latter_ref: \"${GITHUB_SHA}\"/g" {} +
           else
             VERSION="${BASE_VER}"
           fi

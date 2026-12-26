@@ -2649,19 +2649,6 @@ SkyBaseCachePool &sky_base_cache_pool() {
   return pool;
 }
 
-inline bool psram_phase_matches_fb(const void *buf_px, const void *match_fb) noexcept {
-#if LATTER_FB_PPA
-  if (buf_px == nullptr || match_fb == nullptr) return true;
-  constexpr uintptr_t kPhaseAlign = (kPsramCacheLineAlign > 256U) ? kPsramCacheLineAlign : 256U;
-  constexpr uintptr_t kMask = (kPhaseAlign - 1U) & ~static_cast<uintptr_t>(1U);
-  return ((reinterpret_cast<uintptr_t>(buf_px) ^ reinterpret_cast<uintptr_t>(match_fb)) & kMask) == 0U;
-#else
-  (void)buf_px;
-  (void)match_fb;
-  return true;
-#endif
-}
-
 WeatherCondFlags classify_weather_condition(std::string_view cond, bool is_night) noexcept {
   WeatherCondFlags f{};
   if (cond.empty() || cond == "neutral") return f;
@@ -3745,9 +3732,12 @@ void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainT
           ++px;
         }
         while (px + 3 <= x1) {
-          uint32_t *const d32 = reinterpret_cast<uint32_t *>(dst_row + px);
-          const uint32_t in01 = d32[0];
-          const uint32_t in23 = d32[1];
+          uint32_t in01 = 0U;
+          uint32_t in23 = 0U;
+          std::memcpy(&in01, dst_row + px, sizeof(uint32_t));
+          std::memcpy(&in23, dst_row + px + 2, sizeof(uint32_t));
+          uint32_t out01 = 0U;
+          uint32_t out23 = 0U;
           if constexpr (Mode == 2) {
             const uint32_t sw01 = bswap16x2_u32(in01);
             const uint32_t sw23 = bswap16x2_u32(in23);
@@ -3755,16 +3745,18 @@ void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainT
             const uint32_t o1 = blend_swar_q8_px<1>(static_cast<uint16_t>(sw01 >> 16), inv, base_rb, base_g_s5);
             const uint32_t o2 = blend_swar_q8_px<1>(static_cast<uint16_t>(sw23), inv, base_rb, base_g_s5);
             const uint32_t o3 = blend_swar_q8_px<1>(static_cast<uint16_t>(sw23 >> 16), inv, base_rb, base_g_s5);
-            d32[0] = bswap16x2_u32(o0 | (o1 << 16));
-            d32[1] = bswap16x2_u32(o2 | (o3 << 16));
+            out01 = bswap16x2_u32(o0 | (o1 << 16));
+            out23 = bswap16x2_u32(o2 | (o3 << 16));
           } else {
             const uint32_t o0 = blend_swar_q8_px<Mode>(static_cast<uint16_t>(in01), inv, base_rb, base_g_s5);
             const uint32_t o1 = blend_swar_q8_px<Mode>(static_cast<uint16_t>(in01 >> 16), inv, base_rb, base_g_s5);
             const uint32_t o2 = blend_swar_q8_px<Mode>(static_cast<uint16_t>(in23), inv, base_rb, base_g_s5);
             const uint32_t o3 = blend_swar_q8_px<Mode>(static_cast<uint16_t>(in23 >> 16), inv, base_rb, base_g_s5);
-            d32[0] = o0 | (o1 << 16);
-            d32[1] = o2 | (o3 << 16);
+            out01 = o0 | (o1 << 16);
+            out23 = o2 | (o3 << 16);
           }
+          std::memcpy(dst_row + px, &out01, sizeof(uint32_t));
+          std::memcpy(dst_row + px + 2, &out23, sizeof(uint32_t));
           px += 4;
         }
         for (; px <= x1; ++px) {

@@ -23,9 +23,6 @@ inline void draw_mdi_r(Rgb565Surface &it, const char *slug, int cx, int cy, int 
 
 }  // namespace
 
-void draw_icon_power(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:power", cx, cy, r, col, shadow, "mdi:power");
-}
 void draw_icon_clock_solid(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
   draw_mdi_r(it, "mdi:clock", cx, cy, r, col, shadow, "mdi:clock");
 }
@@ -902,11 +899,12 @@ void arcade_carousel_stepper(Rgb565Surface &it, int cx, int y_mid,
   const int hit_x0 = cx - hit_w / 2;
   const int hit_y0 = y_mid - hit_h / 2;
   const int half_w = hit_w / 2;
+  const int hit_pad = std::max(4, (ly.min_hit_px() - hit_h + 1) / 2);
   if (prev_wid != WidgetId::NONE) {
-    frame_hits().add_rect(hit_x0, hit_y0, half_w, hit_h, prev_wid, kHitTap, -1);
+    frame_hits().add_rect(hit_x0, hit_y0, half_w, hit_h, prev_wid, kHitTap, -1, hit_pad);
   }
   if (next_wid != WidgetId::NONE) {
-    frame_hits().add_rect(hit_x0 + half_w, hit_y0, hit_w - half_w, hit_h, next_wid, kHitTap, 1);
+    frame_hits().add_rect(hit_x0 + half_w, hit_y0, hit_w - half_w, hit_h, next_wid, kHitTap, 1, hit_pad);
   }
 }
 

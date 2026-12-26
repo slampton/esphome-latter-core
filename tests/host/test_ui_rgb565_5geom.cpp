@@ -1361,7 +1361,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026122602L, "LATTER_CORE_REV must match 2026122602L");
+  static_assert(LATTER_CORE_REV == 2026122603L, "LATTER_CORE_REV must match 2026122603L");
   static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
   static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
@@ -1489,7 +1489,6 @@ void test_wcag_palette_and_surface_contrast_5geom() {
       kChromeCardBgOn,
       kChromeModalBg,
       kChromeKeyBg,
-      kChromeCaptionBg,
       kChromeGridBg,
   };
   const UiColor text_tokens[] = {
@@ -1507,16 +1506,10 @@ void test_wcag_palette_and_surface_contrast_5geom() {
       kChromeSubtle,
       kPalSilver,
       kPalSlate,
-      kChromePlayGlyph,
       kChromeDegSilver,
       kChromeTeleIce,
       kChromeDayGold,
       kChromeNightBlue,
-      kChromeWarmKelvin,
-      kChromeCoolKelvin,
-      kChromeRgbRed,
-      kChromeRgbGreen,
-      kChromeRgbBlue,
       kChromeFanAccent,
   };
 
@@ -5114,7 +5107,7 @@ void test_nixie_physical_clock_d118_9geom() {
   prefs.clock_face = static_cast<uint8_t>(ClockFaceStyle::NixieTube);
   prefs.screensaver_style = 0U;        // "Clock Face"
   prefs.screensaver_clock_face = 0U;   // "Match Clock Face"
-  prefs.is_24h_format = true;
+  prefs.time_format = 1U;
   fix.ctx.clock_face_style_opt = "Nixie Tube";
   fix.ctx.now.hour = 9;
   fix.ctx.now.minute = 58;
@@ -5280,7 +5273,7 @@ void test_clock_faces_tabular_centering_and_single_twelve_9geom() {
   auto &ws = weather_state();
 
   // 1. Minimal Digital: zero-jitter 8:50 -> 8:51 (12h, inline AM/PM & :SS lockup)
-  prefs.is_24h_format = false;
+  prefs.time_format = 0U;
   prefs.clock_show_weather = false;
   prefs.clock_show_alarm = false;
   fix.ctx.now.hour = 8;
@@ -5408,7 +5401,7 @@ void test_split_flap_mechanical_flip_d118_9geom() {
   populate_rich_host_state(fix.ctx);
   auto &prefs = persisted_prefs();
   prefs.clock_face = static_cast<uint8_t>(ClockFaceStyle::SplitFlap);
-  prefs.is_24h_format = false;
+  prefs.time_format = 0U;
   prefs.show_clock_seconds = true;
   prefs.clock_show_weather = true;
   prefs.clock_show_alarm = false;

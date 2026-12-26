@@ -7,7 +7,7 @@
 #   - sounds, models (${latter_ref} / main), and github:// package includes: rewritten to local relative paths;
 #   - dashboard_import package_import_url keeps @main (metadata only, not part of the build).
 #
-# Usage: .github/scripts/pin_to_checkout.sh [commit_sha]
+# Usage: .github/scripts/pin_to_checkout.sh
 set -euo pipefail
 
 python3 - <<'PY'

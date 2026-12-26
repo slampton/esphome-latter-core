@@ -82,10 +82,8 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
                           ctx.col_white, kChromePipInactive);
   }
 
-  const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                                      LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+  const int cols = effective_tile_grid_cols();
+  const int rows = effective_tile_grid_rows();
   const TileGridGeom geom = compute_tile_grid_geom(
       SCREEN_W, SCREEN_H, LATTER_CORNER_R, LATTER_ROUND_DISPLAY != 0, cols, rows,
       LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0, spec.has_back_btn,

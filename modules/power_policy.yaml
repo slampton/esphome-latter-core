@@ -136,7 +136,7 @@ interval:
           {
             const int want_rem_pub =
                 (rs.nav.gui_page == latter_core::PageId::REMOTE && !rs.nav.is_hibernating) ? 1 : 0;
-            if (latter_core::link_state().ha_connected && want_rem_pub != rs.nav.last_pub_remote_active) {
+            if (latter_core::link_state().ha_rpc_ready() && want_rem_pub != rs.nav.last_pub_remote_active) {
               id(publish_display_state).execute();
             }
           }
@@ -263,11 +263,9 @@ script:
           static int8_t s_prev_ble_active = -1;
           const int8_t cur_ble_active =
               latter_core::ble_beacon_logically_active(id(ble_ctrl).is_active()) ? 1 : 0;
-          if (s_prev_ble_active != cur_ble_active) {
+          if (s_prev_ble_active != cur_ble_active && link.ha_rpc_ready() && !ota_hs_wake) {
             s_prev_ble_active = cur_ble_active;
-            if (link.ha_connected && !ota_hs_wake) {
-              id(publish_device_telemetry).execute();
-            }
+            id(publish_device_telemetry).execute();
           }
           #endif
 
@@ -284,8 +282,11 @@ script:
               rs.hw_set_imu_power_mode(!pw_allowed ? Mode::Off
                   : (latter_core::imu_wom_qualifying(now_p) ? Mode::AccelOnly : Mode::WakeOnMotion));
             } else {
-              const bool need_gyro = (rs.nav.gui_page == 3 && rs.nav.active_game >= 1 && rs.nav.active_game <= 4) ||
-                                     (rs.nav.gui_page == 8 && rs.nav.tools_subpage == latter_core::ToolsSubpage::LEVEL);
+              const bool need_gyro =
+                  (rs.nav.gui_page == latter_core::PageId::GAMES &&
+                   latter_core::game_uses_imu_tilt(rs.nav.active_game)) ||
+                  (rs.nav.gui_page == latter_core::PageId::TOOLS &&
+                   rs.nav.tools_subpage == latter_core::ToolsSubpage::LEVEL);
               const bool need_accel = pw_allowed ||
                                       (rs.nav.gui_page == 1 && rs.nav.home_subpage == 0) ||
                                       (rs.nav.gui_page == 5) ||

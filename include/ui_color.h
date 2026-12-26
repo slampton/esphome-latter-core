@@ -180,8 +180,6 @@ inline constexpr UiColor kChromeCoverFill{34, 68, 96};
 inline constexpr UiColor kChromeFanFill{24, 76, 64};
 inline constexpr UiColor kChromeFanAccent{48, 196, 156};
 inline constexpr UiColor kChromeTeleIce{185, 225, 255};
-inline constexpr UiColor kChromeWarmKelvin{255, 168, 72};
-inline constexpr UiColor kChromeCoolKelvin{185, 222, 255};
 inline constexpr UiColor kChromeKelvinWarm{255, 154, 64};
 inline constexpr UiColor kChromeKelvinNeutral{255, 242, 224};
 inline constexpr UiColor kChromeKelvinCool{194, 226, 255};
@@ -221,13 +219,8 @@ inline constexpr UiColor kChromeDegSilver{204, 214, 228};
 inline constexpr UiColor kChromeDayGold{255, 198, 58};
 inline constexpr UiColor kChromeNightBlue{147, 197, 253};
 inline constexpr UiColor kChromeNightGlow{214, 232, 255};
-inline constexpr UiColor kChromeRgbRed{255, 95, 95};
-inline constexpr UiColor kChromeRgbGreen{90, 225, 135};
-inline constexpr UiColor kChromeRgbBlue{95, 165, 255};
 inline constexpr UiColor kChromeGridBg{14, 18, 24};
-inline constexpr UiColor kChromeCaptionBg{10, 14, 20};
 inline constexpr UiColor kChromeDwellTrack{48, 56, 72};
-inline constexpr UiColor kChromePlayGlyph{245, 248, 252};
 inline constexpr UiColor kChromePauseGlyph{12, 16, 22};
 
 inline UiColor hsv_to_rgb(float h, float s, float v) noexcept {

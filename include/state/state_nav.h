@@ -71,10 +71,7 @@ inline int active_tools_launcher_item_count(const PersistedDevicePrefs &p = pers
 
 inline int active_tools_launcher_page_count(const PersistedDevicePrefs &p = persisted_prefs()) noexcept {
   const int cnt = active_tools_launcher_item_count(p);
-  const int per_page = std::max(
-      1,
-      tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0) *
-          tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0));
+  const int per_page = std::max(1, effective_tile_grid_cols() * effective_tile_grid_rows());
   return (cnt <= per_page) ? 1 : ((cnt + per_page - 1) / per_page);
 }
 
@@ -95,10 +92,7 @@ inline constexpr int system_dashboard_item_count() noexcept {
 
 inline constexpr int system_dashboard_page_count() noexcept {
   const int cnt = system_dashboard_item_count();
-  const int per_page = std::max(
-      1,
-      tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0) *
-          tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0));
+  const int per_page = std::max(1, effective_tile_grid_cols() * effective_tile_grid_rows());
   return (cnt <= per_page) ? 1 : ((cnt + per_page - 1) / per_page);
 }
 
@@ -199,6 +193,7 @@ struct NavRuntimeState {
   int pinned_return_page = -1;
   ShortcutOrigin shortcut_origin = ShortcutOrigin::NONE;
   int shortcut_origin_pinned_page = 0;
+  int shortcut_origin_pinned_return_page = -1;
   std::string pinned_feedback = "";
   uint32_t pinned_feedback_ms = 0;
   ShortcutConfirmState shortcut_confirm{};
@@ -256,8 +251,7 @@ struct NavRuntimeState {
   uint32_t update_check_timer = 0;
   int game_carousel_idx = 0;
   int active_game = 0;
-  float marble_touch_x = -1.0f;
-  float marble_touch_y = -1.0f;
+  bool game_action_pending = false;
   bool game_btn_pressed = false;
   int last_pub_display_power_state = -1;
   int last_pub_display_bri_pct = -1;
