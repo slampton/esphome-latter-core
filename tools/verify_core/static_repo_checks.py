@@ -656,6 +656,40 @@ def _verify_ci_and_device_pins(failures: list[str]) -> None:
                 "[CI CANARY] esphome-canary.yml must compile both desk-assistant-rev1 and desk-assistant-rev3"
             )
 
+    # Guardrail: ruff.toml target-version must not exceed the lowest Python version in validate.yml,
+    # and Python 3.14+ stdlib features like `map(..., strict=...)` are forbidden while CI runs 3.13.
+    ruff_toml = ROOT / "ruff.toml"
+    ci_py_versions = [
+        (int(m.group(1)), int(m.group(2)))
+        for m in re.finditer(r'python-version:\s*["\']?(\d+)\.(\d+)["\']?', strip_yaml_comments(val_txt))
+    ]
+    if ruff_toml.is_file() and ci_py_versions:
+        min_ci_py = min(ci_py_versions)
+        m_tv = re.search(r'target-version\s*=\s*"py(\d)(\d+)"', ruff_toml.read_text(encoding="utf-8"))
+        if m_tv:
+            ruff_py = (int(m_tv.group(1)), int(m_tv.group(2)))
+            if ruff_py > min_ci_py:
+                failures.append(
+                    f"[PYTHON CI PARITY] ruff.toml target-version py{ruff_py[0]}{ruff_py[1]} exceeds "
+                    f"lowest validate.yml python-version {min_ci_py[0]}.{min_ci_py[1]}"
+                )
+        if min_ci_py < (3, 14):
+            for py_dir in (ROOT / "tools", ROOT / "components"):
+                for py_file in sorted(py_dir.rglob("*.py")):
+                    ptree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+                    for node in ast.walk(ptree):
+                        if (
+                            isinstance(node, ast.Call)
+                            and isinstance(node.func, ast.Name)
+                            and node.func.id == "map"
+                            and any(kw.arg == "strict" for kw in node.keywords)
+                        ):
+                            rel_py = py_file.relative_to(ROOT).as_posix()
+                            failures.append(
+                                f"[PYTHON CI PARITY] {rel_py}:{node.lineno} uses Python 3.14+ map(..., strict=...) "
+                                f"incompatible with validate.yml Python {min_ci_py[0]}.{min_ci_py[1]}"
+                            )
+
 
 def _verify_core_schema_macro_parity(failures: list[str]) -> None:
     """Verify components/latter_core/__init__.py schema keys stay 1:1 with CORE_SECTION_FLAG_MAP."""

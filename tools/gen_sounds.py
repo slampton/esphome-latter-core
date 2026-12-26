@@ -939,11 +939,11 @@ def _levinson_durbin_lpc(samples: list[int], max_order: int) -> dict[int, list[f
         return {}
     limit = min(max_order, n - 2)
     win = _hann_window(n)
-    w = list(map(operator.mul, samples, win, strict=True))
-    r0 = sum(map(operator.mul, w, w, strict=True))
+    w = list(map(operator.mul, samples, win))
+    r0 = sum(map(operator.mul, w, w))
     if r0 <= 1e-9:
         return {}
-    ac = [r0 * (1.0 + 1e-10)] + [sum(map(operator.mul, w[lag:], w, strict=False)) for lag in range(1, limit + 1)]
+    ac = [r0 * (1.0 + 1e-10)] + [sum(map(operator.mul, w[lag:], w)) for lag in range(1, limit + 1)]
 
     a: list[float] = []
     err = ac[0]
