@@ -601,9 +601,9 @@ void parse_pinned_page_titles_blob(std::string_view blob, std::vector<PinnedPage
 
 bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
   if (rec.empty()) return false;
-  std::string_view cols[14]{};
-  const size_t n = proto_split_fields(rec, cols, 14, '|');
-  if (n < 14U) return false;
+  std::string_view cols[15]{};
+  const size_t n = proto_split_fields(rec, cols, 15, '|');
+  if (n < 15U) return false;
   out_item = ShortcutItem{};
   const std::string_view kind_sv = cols[0];
   const std::string_view target_sv = cols[1];
@@ -635,6 +635,15 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
       parse_strict_nonneg_int(cols[13], rs_val)
           ? static_cast<uint8_t>(std::clamp(rs_val, 1, kTileGridMaxRows))
           : 1U;
+
+  std::string parsed_value_text;
+  if (!cols[14].empty()) {
+    const std::string unescaped_val = proto_unescape_subfield(cols[14]);
+    const std::string_view trimmed_val = trim_ascii_ws(unescaped_val);
+    if (!trimmed_val.empty()) {
+      parsed_value_text.assign(utf8_safe_prefix(trimmed_val, 24U));
+    }
+  }
 
   auto parse_badge_style = [](std::string_view sv) noexcept -> ShortcutBadgeStyle {
     if (eq_ascii_ci_sv(sv, "inverted")) return ShortcutBadgeStyle::INVERTED;
@@ -674,6 +683,8 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     out_item.row = parsed_row;
     out_item.col_span = parsed_col_span;
     out_item.row_span = parsed_row_span;
+    out_item.page_target = -1;
+    out_item.value_text = std::move(parsed_value_text);
     return true;
   }
 
@@ -697,6 +708,34 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     out_item.row = parsed_row;
     out_item.col_span = parsed_col_span;
     out_item.row_span = parsed_row_span;
+    out_item.page_target = -1;
+    out_item.value_text = std::move(parsed_value_text);
+    return true;
+  }
+
+  if (kind_sv == "page") {
+    int pg_target = -1;
+    if (!parse_strict_nonneg_int(target_sv, pg_target) ||
+        pg_target < 0 || pg_target >= kTileGridMaxLogicalPages) {
+      return false;
+    }
+    out_item.kind = ShortcutKind::PAGE;
+    out_item.route_id = RouteId::NONE;
+    out_item.page_target = static_cast<int8_t>(pg_target);
+    out_item.target = std::to_string(pg_target);
+    out_item.action.clear();
+    out_item.label = label_sv.empty() ? ("Page " + std::to_string(pg_target + 1)) : proto_unescape_subfield(label_sv);
+    out_item.icon = proto_unescape_subfield(icon_sv);
+    out_item.confirm = false;
+    out_item.state = -1;
+    out_item.badge_style = parsed_badge;
+    out_item.accent = parsed_accent;
+    out_item.page = parsed_page;
+    out_item.col = parsed_col;
+    out_item.row = parsed_row;
+    out_item.col_span = parsed_col_span;
+    out_item.row_span = parsed_row_span;
+    out_item.value_text = std::move(parsed_value_text);
     return true;
   }
 
@@ -714,9 +753,12 @@ void append_shortcut_records_blob(std::string_view blob,
     std::string_view rec = (pos == std::string_view::npos) ? blob.substr(start) : blob.substr(start, pos - start);
     ShortcutItem item{};
     if (parse_shortcut_record(rec, item)) {
-      if (!(is_pinned_list && item.kind == ShortcutKind::ROUTE &&
-            (item.route_id == RouteId::APP_PINNED ||
-             (shortcut_route_spec(item.route_id) != nullptr && shortcut_route_spec(item.route_id)->dock_only)))) {
+      const bool skip_page_on_dock = (!is_pinned_list && item.kind == ShortcutKind::PAGE);
+      const bool skip_dock_only_on_pinned =
+          (is_pinned_list && item.kind == ShortcutKind::ROUTE &&
+           (item.route_id == RouteId::APP_PINNED ||
+            (shortcut_route_spec(item.route_id) != nullptr && shortcut_route_spec(item.route_id)->dock_only)));
+      if (!skip_page_on_dock && !skip_dock_only_on_pinned) {
         dst.push_back(std::move(item));
       }
     }
@@ -909,6 +951,7 @@ int collect_effective_dock_items(ShortcutItem *out_items,
 
   auto push_item = [&](const ShortcutItem &src) {
     if (count >= max_items - 1) return;  // Reserve final slot for Settings
+    if (src.kind == ShortcutKind::PAGE) return;
     if (src.kind == ShortcutKind::ROUTE) {
       if (src.route_id == RouteId::SETTINGS_ROOT) return;
       if (!is_route_supported_on_board(src.route_id)) return;

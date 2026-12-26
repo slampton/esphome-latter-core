@@ -47,9 +47,9 @@ static constexpr size_t kHibernateDockSlots         = 10U;
 static constexpr size_t kHibernatePinnedPage1Slots  = 12U;
 
 struct DockSnapshotSlot {
-  uint8_t kind = 0;         // 0 = empty, 1 = ROUTE, 2 = ENTITY
+  uint8_t kind = 0;         // 0 = empty, 1 = ROUTE, 2 = ENTITY, 3 = PAGE
   uint8_t confirm = 0;      // 0 = direct, 1 = confirm
-  uint8_t route_id = 0;     // RouteId when kind == 1
+  uint8_t route_id = 0;     // RouteId when kind == 1, page_target (0..31) when kind == 3
   int8_t state = -1;        // -1 = neutral/pending (live entity state arrives via HA shortcuts)
   int8_t col = -1;          // Resolved page-0 column (0..3) or -1 = auto-flow
   int8_t row = -1;          // Resolved page-0 row (0..2) or -1 = auto-flow
@@ -119,12 +119,19 @@ inline void pack_snapshot_shortcut_slot(const ShortcutItem &src,
                                         uint8_t resolved_col_span = 1,
                                         uint8_t resolved_row_span = 1) {
   dst = DockSnapshotSlot{};
-  dst.kind = (src.kind == ShortcutKind::ENTITY) ? 2U : 1U;
+  if (src.kind == ShortcutKind::PAGE) {
+    if (src.page_target < 0 || src.page_target >= kTileGridMaxLogicalPages) return;
+    dst.kind = 3U;
+  } else {
+    dst.kind = (src.kind == ShortcutKind::ENTITY) ? 2U : 1U;
+  }
   const uint8_t confirm_bit = (src.kind == ShortcutKind::ENTITY && src.confirm) ? 0x01U : 0x00U;
   const uint8_t inv_bit = (src.badge_style == ShortcutBadgeStyle::INVERTED) ? 0x02U : 0x00U;
   const uint8_t acc_bits = static_cast<uint8_t>((static_cast<uint8_t>(src.accent) & 0x07U) << 4);
   dst.confirm = static_cast<uint8_t>(confirm_bit | inv_bit | acc_bits);
-  dst.route_id = static_cast<uint8_t>(src.route_id);
+  dst.route_id = (src.kind == ShortcutKind::PAGE)
+                     ? static_cast<uint8_t>(src.page_target)
+                     : static_cast<uint8_t>(src.route_id);
   dst.state = -1;  // Never persist volatile live entity states across cold boots (D-085)
   dst.col = (resolved_col >= 0 && resolved_col < kTileGridMaxCols &&
              resolved_row >= 0 && resolved_row < kTileGridMaxRows)
@@ -144,7 +151,7 @@ inline void pack_snapshot_shortcut_slot(const ShortcutItem &src,
 }
 
 inline bool unpack_snapshot_shortcut_slot(const DockSnapshotSlot &src, ShortcutItem &dst) {
-  if (src.kind != 1U && src.kind != 2U) return false;
+  if (src.kind != 1U && src.kind != 2U && src.kind != 3U) return false;
   dst = ShortcutItem{};
   const ShortcutBadgeStyle unpacked_badge =
       ((src.confirm & 0x02U) != 0U) ? ShortcutBadgeStyle::INVERTED : ShortcutBadgeStyle::GLASS;
@@ -197,6 +204,29 @@ inline bool unpack_snapshot_shortcut_slot(const DockSnapshotSlot &src, ShortcutI
     dst.row = unpacked_row;
     dst.col_span = unpacked_col_span;
     dst.row_span = unpacked_row_span;
+    return true;
+  }
+
+  if (src.kind == 3U) {
+    if (src.route_id >= static_cast<uint8_t>(kTileGridMaxLogicalPages)) return false;
+    const int pg = static_cast<int>(src.route_id);
+    dst.kind = ShortcutKind::PAGE;
+    dst.route_id = RouteId::NONE;
+    dst.page_target = static_cast<int8_t>(pg);
+    dst.target = std::to_string(pg);
+    dst.action.clear();
+    dst.label = lbl_sv.empty() ? ("Page " + std::to_string(pg + 1)) : std::string(lbl_sv);
+    dst.icon = slug_sv.empty() ? "" : ("mdi:" + std::string(slug_sv));
+    dst.confirm = false;
+    dst.state = -1;
+    dst.badge_style = unpacked_badge;
+    dst.accent = unpacked_accent;
+    dst.page = unpacked_page;
+    dst.col = unpacked_col;
+    dst.row = unpacked_row;
+    dst.col_span = unpacked_col_span;
+    dst.row_span = unpacked_row_span;
+    dst.value_text.clear();
     return true;
   }
 

@@ -359,7 +359,8 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
                bool inverted_badge = false, bool has_accent = false,
                uint8_t col_span = 1, uint8_t row_span = 1,
                int8_t entity_state = -1, UiFontView hero_font = nullptr,
-               const char *subtitle = nullptr);
+               const char *subtitle = nullptr,
+               bool enable_long_press = false);
 
 void icon_circle_button(Rgb565Surface &it, int cx, int cy, int r,
                         UiColor bg_c, UiColor brd_c,

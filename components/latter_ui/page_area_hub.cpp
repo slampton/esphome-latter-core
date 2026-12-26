@@ -212,8 +212,6 @@ void build_color_swatches(UiColor out_c[4]) noexcept {
 LATTER_NOINLINE void render_area_more_categories_subpage(
     Rgb565Surface &it, const UiFrameContext &ctx, const DeviceRuntimeState &rs,
     const std::string *cats, int cat_count, bool has_more_overflow, int max_bar_slots) {
-  const auto ly = layout();
-  const int cx = ctx.cx;
   const int start_i = has_more_overflow ? (max_bar_slots - 1) : 0;
   const int over_cnt = std::max(0, cat_count - start_i);
   const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
@@ -263,8 +261,6 @@ LATTER_NOINLINE void render_area_more_categories_subpage(
   spec.entries = entries;
   spec.entry_count = entry_cnt;
   ui::render_tile_grid_page(it, ctx, spec);
-
-  render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
 }
 
 LATTER_NOINLINE void render_area_climate_detail(Rgb565Surface &it, const UiFrameContext &ctx,

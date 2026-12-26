@@ -529,7 +529,7 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     std::string dock24;
     for (int i = 0; i < 24; ++i) {
       if (i > 0) dock24.push_back(kProtocolRecordSep);
-      dock24 += "entity|light.item_" + std::to_string(i) + "|toggle|Light " + std::to_string(i) + "|mdi:lightbulb|0|0|||||||";
+      dock24 += "entity|light.item_" + std::to_string(i) + "|toggle|Light " + std::to_string(i) + "|mdi:lightbulb|0|0||||||||";
     }
     std::vector<std::string> sc_tok(static_cast<size_t>(ShortcutsField::COUNT), "");
     sc_tok[static_cast<size_t>(ShortcutsField::CHUNK_INDEX)] = "0";
@@ -1016,7 +1016,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122501L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122601L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
@@ -2011,9 +2011,9 @@ void test_wave5_comm_layer_hardening() {
   {
     ShortcutItem si{};
     const std::string sc_rec =
-        "entity|light.a|toggle|Lamp|mdi:lightbulb|0|1|glass|default|0|0|0|1|1|v010_extra";
+        "entity|light.a|toggle|Lamp|mdi:lightbulb|0|1|glass|default|0|0|0|1|1|75%|v010_extra";
     LATTER_CHECK(parse_shortcut_record(sc_rec, si));
-    LATTER_CHECK(si.target == "light.a");
+    LATTER_CHECK(si.target == "light.a" && si.value_text == "75%");
 
     CameraRecord cams[2]{};
     const std::string cam_rec = "camera.front|Front|foyer|15|lock.front|v010_extra";

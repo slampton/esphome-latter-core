@@ -103,6 +103,7 @@ int emit_area_browse_entities_impl(std::string_view area_id,
                                    int page,
                                    int page_size);
 int emit_area_browse_list_impl(std::string_view area_id, int page, int page_size);
+int emit_area_browse_entity_impl(std::string_view entity_id);
 void emit_area_action_impl(std::string_view entity_id,
                            std::string_view action,
                            int level,
@@ -368,6 +369,13 @@ inline int emit_area_browse_list(std::string_view area_id,
                                  OutboxT outbox = nullptr) {
   detail::bind_outbox_if_present(outbox);
   return detail::emit_area_browse_list_impl(area_id, page, page_size);
+}
+
+template <typename OutboxT = std::nullptr_t>
+inline int emit_area_browse_entity(std::string_view entity_id,
+                                   OutboxT outbox = nullptr) {
+  detail::bind_outbox_if_present(outbox);
+  return detail::emit_area_browse_entity_impl(entity_id);
 }
 
 // 7. area_action (entity control + alarm panel service)

@@ -741,7 +741,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
                bool inverted_badge, bool has_accent,
                uint8_t col_span, uint8_t row_span,
                int8_t entity_state, UiFontView hero_font,
-               const char *subtitle) {
+               const char *subtitle, bool enable_long_press) {
   const int eff_w = std::max(48, w);
   const int eff_h = std::max(48, h);
   const int x0 = cx - eff_w / 2;
@@ -756,10 +756,14 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   const bool is_hero = (col_span >= 2U && row_span >= 2U);
   const bool is_wide = !is_hero && ((col_span >= 2U && row_span == 1U) || (eff_w * 10 >= eff_h * 16));
   const bool is_tall = !is_hero && !is_wide && ((col_span == 1U && row_span >= 2U) || (eff_h * 10 >= eff_w * 14));
-  const char *state_caption = (entity_state == 1)
-                                  ? "On"
-                                  : ((entity_state == 0) ? "Off" : ((entity_state == 2) ? "Unavailable" : nullptr));
-  const UiColor state_caption_c = active ? accent_c : kPalSlate;
+  const bool has_custom_sub = (subtitle != nullptr && subtitle[0] != '\0');
+  const char *state_caption =
+      has_custom_sub
+          ? subtitle
+          : ((entity_state == 1)
+                 ? "On"
+                 : ((entity_state == 0) ? "Off" : ((entity_state == 2) ? "Unavailable" : nullptr)));
+  const UiColor state_caption_c = disabled ? kPalGray : (active ? accent_c : kPalSlate);
   const bool has_label = (label != nullptr && label[0] != '\0' && font != nullptr);
 
   auto draw_glyph_badge = [&](int ix, int iy, int icon_r, int max_disc_r) {
@@ -786,7 +790,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   };
 
   if (is_hero) {
-    // Hero (2x2+): oversized icon + medium/bold title (falling back to font_small) + centered state subtitle
+    // Hero (2x2+): oversized icon + medium/bold title (falling back to font_small) + centered subtitle/state
     const int icon_r = std::clamp(std::min(eff_w, eff_h) / 5, std::max(16, dp_px(20)), dp_px(42));
     const int icon_cy = y0 + (eff_h * 34) / 100;
     const int max_disc_r = std::min((icon_cy - y0) - std::max(4, dp_px(6)), eff_w / 2 - dp_px(10));
@@ -824,7 +828,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
       shadow_print(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, fit_sub.c_str());
     }
   } else if (is_wide) {
-    // Wide (2x1+): left-anchored icon + left-aligned 1-2 line label + right-edge state dot when stateful
+    // Wide (2x1+): left-anchored icon + left-aligned label (+ live subtitle when present) + right-edge state dot
     const int pad_x = std::max(12, dp_px(14));
     const int icon_r = std::clamp(std::min(card_icon_r(eff_h), (eff_h * 26) / 100), 10, dp_px(26));
     const int disc_extra = inverted_badge ? dp_px(4) : 0;
@@ -842,10 +846,31 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
       right_limit = dot_cx - dot_r - std::max(8, dp_px(10));
     }
 
-    if (has_label) {
-      const int txt_x0 = icon_cx + icon_r + disc_extra + std::max(10, dp_px(12));
-      const int max_txt_w = std::max(36, right_limit - txt_x0);
-      const int line_h = measure_line_h(font);
+    const int txt_x0 = icon_cx + icon_r + disc_extra + std::max(10, dp_px(12));
+    const int max_txt_w = std::max(36, right_limit - txt_x0);
+    const int line_h = measure_line_h(font);
+    if (has_custom_sub && font != nullptr) {
+      if (eff_h >= 2 * line_h + 12) {
+        const int half_step = std::min(eff_h / 4, (line_h + 4) / 2);
+        if (has_label) {
+          const std::string fit_l = fit_text_to_width_font(std::string(label), max_txt_w, font);
+          shadow_print(it, txt_x0, cy - half_step, font, text_c, UiTextAlign::CENTER_LEFT, fit_l.c_str());
+        }
+        const std::string fit_s = fit_text_to_width_font(std::string(subtitle), max_txt_w, font);
+        shadow_print(it, txt_x0, cy + half_step, font, state_caption_c, UiTextAlign::CENTER_LEFT, fit_s.c_str());
+      } else {
+        const int sub_max_w = std::max(24, max_txt_w / 2);
+        const std::string fit_s = fit_text_to_width_font(std::string(subtitle), sub_max_w, font);
+        int sw = 0, sxo = 0, sbl = 0, sh = 0;
+        font->measure(fit_s.c_str(), &sw, &sxo, &sbl, &sh);
+        shadow_print(it, right_limit, cy, font, state_caption_c, UiTextAlign::CENTER_RIGHT, fit_s.c_str());
+        if (has_label) {
+          const int lbl_w = std::max(24, max_txt_w - sw - dp_px(8));
+          const std::string fit_l = fit_text_to_width_font(std::string(label), lbl_w, font);
+          shadow_print(it, txt_x0, cy, font, text_c, UiTextAlign::CENTER_LEFT, fit_l.c_str());
+        }
+      }
+    } else if (has_label) {
       std::string lines[2];
       const int n = (eff_h >= 2 * line_h + 22)
                         ? wrap_text_lines(std::string(label), max_txt_w, font, lines, 2)
@@ -860,7 +885,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
       }
     }
   } else if (is_tall) {
-    // Tall (1x2+): larger upper icon + wrapped 2-line label + optional On/Off/Unavailable caption
+    // Tall (1x2+): larger upper icon + wrapped 2-line label + optional live subtitle or On/Off/Unavailable caption
     const int icon_r = std::clamp(std::min(eff_w / 4, eff_h / 6), 14, dp_px(34));
     const int icon_cy = y0 + (eff_h * 30) / 100;
     const int max_disc_r = std::min((icon_cy - y0) - std::max(4, dp_px(5)), eff_w / 2 - dp_px(8));
@@ -889,15 +914,15 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
     // 1x1 standard tile: centered icon above centered 1-2 line font_small label (or label + optional subtitle)
     const int line_h = measure_line_h(font);
     const int lbl_max_w = std::max(32, eff_w - dp_px(14));
-    const bool show_sub = (subtitle != nullptr && subtitle[0] != '\0' && font != nullptr &&
-                           eff_h >= 2 * line_h + dp_px(30));
+    const bool show_sub = (has_custom_sub && font != nullptr &&
+                           eff_h >= 2 * line_h + dp_px(22));
     if (show_sub) {
-      const int icon_r = std::min(card_icon_r(eff_h), std::max(9, (eff_h * 19) / 100));
-      const int icon_cy = y0 + (eff_h * 27) / 100;
-      const int lbl_y = y0 + (eff_h * 60) / 100;
+      const int icon_r = std::min(card_icon_r(eff_h), std::max(8, (eff_h * 17) / 100));
+      const int icon_cy = y0 + (eff_h * 25) / 100;
+      const int lbl_y = y0 + (eff_h * 59) / 100;
       const int sub_y = y0 + (eff_h * 83) / 100;
       const int max_top = (icon_cy - y0) - std::max(3, dp_px(4));
-      const int max_bot = (lbl_y - icon_cy) - std::max(9, line_h / 2 + dp_px(3));
+      const int max_bot = (lbl_y - icon_cy) - std::max(8, line_h / 2 + dp_px(2));
       const int max_disc_r = std::min({max_top, max_bot, eff_w / 2 - dp_px(6)});
       draw_glyph_badge(cx, icon_cy, icon_r, max_disc_r);
       if (has_label) {
@@ -905,7 +930,7 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
         shadow_print(it, cx, lbl_y, font, text_c, UiTextAlign::CENTER, fit_l.c_str());
       }
       const std::string fit_s = fit_text_to_width_font(std::string(subtitle), lbl_max_w, font);
-      shadow_print(it, cx, sub_y, font, active ? accent_c : kPalSlate, UiTextAlign::CENTER, fit_s.c_str());
+      shadow_print(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, fit_s.c_str());
     } else {
       const int icon_r = std::min(card_icon_r(eff_h), std::max(10, eff_h / 4));
       std::string lines[2];
@@ -936,7 +961,9 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   }
 
   if (widget_id != WidgetId::NONE && !disabled) {
-    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, kHitTap, param);
+    const uint8_t hit_flags =
+        enable_long_press ? static_cast<uint8_t>(kHitTap | kHitLongPress) : kHitTap;
+    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, hit_flags, param);
   }
 }
 

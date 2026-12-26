@@ -22,6 +22,9 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
     if (spec.empty_message != nullptr && spec.empty_message[0] != '\0') {
       render_empty_state(it, ctx.cx, ctx.cy, spec.empty_message, ctx.font_small, ctx.col_slate);
     }
+    if (spec.has_back_btn) {
+      render_back_button(it, ctx.cx, ctx.font_small, ly.back_y, "< Back");
+    }
     return;
   }
 
@@ -108,7 +111,8 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
                     e.label, e.active, e.disabled, e.accent_c, e.text_c,
                     ctx.font_small, e.draw_icon_fn, e.icon_ctx,
                     wid, e.widget_param, e.inverted_badge, e.has_accent,
-                    e.col_span, e.row_span, e.state, ctx.font_date, e.subtitle);
+                    e.col_span, e.row_span, e.state, ctx.font_date, e.subtitle,
+                    e.enable_long_press);
       ++slot_on_page;
     }
   };
@@ -124,6 +128,10 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
     const int bounce_x = edge_bounce().offset_px(
         spec.page_id, GestureAxisLock::Horizontal, ctx.now_ms, LATTER_PANEL_PPI);
     draw_page_tiles(cur_pg, bounce_x, true);
+  }
+
+  if (spec.has_back_btn) {
+    render_back_button(it, ctx.cx, ctx.font_small, ly.back_y, "< Back");
   }
 }
 

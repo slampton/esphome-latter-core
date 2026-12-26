@@ -349,6 +349,9 @@ bool TouchGestureEngine::handle_tap_home_area_(
       const int total_pages = pinned_total_pages();
       if (handle_tile_grid_chevron_tap(wid, hit, now_rel, PageId::PINNED,
                                        rs.nav.pinned_menu_page, total_pages, rs, rt_)) {
+        if (rs.nav.menu_scroll_active) {
+          rs.nav.pinned_return_page = -1;
+        }
         return true;
       }
       if (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16 &&

@@ -41,7 +41,7 @@ static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 2),
 #include "state/device_runtime_state.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026122501L
+#define LATTER_CORE_REV 2026122601L
 #endif
 
 namespace esphome {

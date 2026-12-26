@@ -20,6 +20,10 @@ void draw_pinned_tile_icon(Rgb565Surface &it, int ix, int iy, int ir,
     } else {
       ui::draw_route_icon(it, item->route_id, ix, iy, ir, icon_c, shadow);
     }
+  } else if (item->kind == ShortcutKind::PAGE) {
+    const std::string_view slug =
+        !item->icon.empty() ? std::string_view(item->icon) : std::string_view("mdi:folder-open");
+    render_mdi_icon(it, slug, ix, iy, mdi_px, icon_c, shadow, "mdi:folder-open");
   } else {
     char state_slug_buf[96];
     const std::string_view eff_slug =
@@ -40,6 +44,7 @@ void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     empty_spec.card_widget_base = WidgetId::PINNED_CARD_BASE;
     empty_spec.page_title_upper = "PINNED";
     empty_spec.empty_message = "Add pinned items in Latter Studio";
+    empty_spec.has_back_btn = (rs.nav.pinned_return_page >= 0);
     ui::render_tile_grid_page(it, ctx, empty_spec);
     return;
   }
@@ -71,8 +76,20 @@ void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     const bool is_unavail = (item.kind == ShortcutKind::ENTITY && item.state == 2);
     ui::TileGridEntry e{};
     e.label = item.label.c_str();
+    if (item.kind == ShortcutKind::ENTITY) {
+      e.subtitle = !item.value_text.empty() ? item.value_text.c_str() : nullptr;
+    } else if (item.kind == ShortcutKind::PAGE) {
+      if (!item.value_text.empty()) {
+        e.subtitle = item.value_text.c_str();
+      } else {
+        const char *pt_cstr = sc.find_pinned_page_title_cstr(item.page_target);
+        e.subtitle = (pt_cstr != nullptr && item.label != pt_cstr) ? pt_cstr : nullptr;
+      }
+    }
     e.active = is_active;
     e.disabled = is_unavail;
+    e.enable_long_press =
+        (item.kind == ShortcutKind::ENTITY && !is_unavail && is_inspectable_shortcut_entity(item.target));
     e.state = (item.kind == ShortcutKind::ENTITY) ? item.state : static_cast<int8_t>(-1);
     e.inverted_badge = (item.badge_style == ShortcutBadgeStyle::INVERTED);
     e.has_accent = (item.accent != ShortcutAccent::DEFAULT);
@@ -106,6 +123,7 @@ void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   spec.page_title_upper = title_upper.c_str();
   spec.empty_message = "Add pinned items in Latter Studio";
   spec.feedback_text = show_fb ? rs.nav.pinned_feedback.c_str() : nullptr;
+  spec.has_back_btn = (rs.nav.pinned_return_page >= 0);
   spec.entries = entries;
   spec.entry_count = entry_count;
   ui::render_tile_grid_page(it, ctx, spec);

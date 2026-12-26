@@ -160,41 +160,45 @@ void test_tile_grid_solver_reflow_and_compaction() {
   }
 }
 
-void test_protocol_v1_14col_titles_and_hibernate_v3() {
+void test_protocol_v1_15col_titles_and_hibernate_v3() {
   using namespace latter_core;
 
-  // 1. 14-column shortcut record parsing + partial coordinate auto-flow fallback + span clamping
+  // 1. 15-column shortcut record parsing + partial coordinate auto-flow fallback + span clamping + value_text
   {
     ShortcutItem it{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|light.kitchen|toggle|Kitchen|mdi:lightbulb|0|1|glass|gold|2|1|0|2|2", it));
+        "entity|light.kitchen|toggle|Kitchen|mdi:lightbulb|0|1|glass|gold|2|1|0|2|2|75%", it));
     LATTER_CHECK(it.page == 2 && it.col == 1 && it.row == 0 && it.col_span == 2 && it.row_span == 2);
+    LATTER_CHECK(it.value_text == "75%");
 
     // Missing row -> auto-flow (-1,-1,-1) while still honoring explicit span
     ShortcutItem partial{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|switch.coffee|toggle|Coffee|mdi:coffee|0|0|inverted|green|1|0||2|1", partial));
+        "entity|switch.coffee|toggle|Coffee|mdi:coffee|0|0|inverted|green|1|0||2|1|", partial));
     LATTER_CHECK(partial.page == -1 && partial.col == -1 && partial.row == -1);
     LATTER_CHECK(partial.col_span == 2 && partial.row_span == 1);
+    LATTER_CHECK(partial.value_text.empty());
 
-    // Strict 14-col enforcement rejects 9-col records; 14-col empty grid cols auto-flow 1x1
+    // Strict 15-col enforcement rejects 9-col and 14-col records; 15-col empty grid cols auto-flow 1x1
     ShortcutItem legacy{};
     LATTER_CHECK(!parse_shortcut_record(
         "route|app:music||Music||0|-1|glass|primary", legacy));
-    LATTER_CHECK(parse_shortcut_record(
+    LATTER_CHECK(!parse_shortcut_record(
         "route|app:music||Music||0|-1|glass|primary|||||", legacy));
+    LATTER_CHECK(parse_shortcut_record(
+        "route|app:music||Music||0|-1|glass|primary||||||", legacy));
     LATTER_CHECK(legacy.page == -1 && legacy.col == -1 && legacy.row == -1 &&
-                 legacy.col_span == 1 && legacy.row_span == 1);
+                 legacy.col_span == 1 && legacy.row_span == 1 && legacy.value_text.empty());
   }
 
   // 2. Multi-chunk shortcuts commit with PINNED_PAGE_TITLES (index 8) + UTF-8 clamp
   {
     shortcuts_state().clear();
     const std::string p0 =
-        std::string("entity|light.a|toggle|Lamp A|mdi:lamp|0|1|glass|gold|0|0|0|2|1") + kProtocolRecordSep +
-        "entity|light.b|toggle|Lamp B|mdi:lamp|0|0|glass|default|0|0|1|1|2";
+        std::string("entity|light.a|toggle|Lamp A|mdi:lamp|0|1|glass|gold|0|0|0|2|1|80%") + kProtocolRecordSep +
+        "entity|light.b|toggle|Lamp B|mdi:lamp|0|0|glass|default|0|0|1|1|2|";
     const std::string p1 =
-        std::string("entity|scene.movie|turn_on|Movie|mdi:movie|0|-1|inverted|primary|3|0|0|2|2");
+        std::string("entity|scene.movie|turn_on|Movie|mdi:movie|0|-1|inverted|primary|3|0|0|2|2|");
     const std::string titles =
         std::string("0|Living Area") + kProtocolRecordSep +
         "3|Cinema Night Super Long Title Exceeding 24 Bytes" + kProtocolRecordSep +
@@ -205,7 +209,7 @@ void test_protocol_v1_14col_titles_and_hibernate_v3() {
       std::vector<std::string> tok(static_cast<size_t>(ShortcutsField::COUNT), "");
       tok[static_cast<size_t>(ShortcutsField::CHUNK_INDEX)] = std::to_string(idx);
       tok[static_cast<size_t>(ShortcutsField::CHUNK_COUNT)] = std::to_string(cnt);
-      tok[static_cast<size_t>(ShortcutsField::DOCK_ITEMS)] = (idx == 0) ? "route|app:pinned||Pinned||0|-1|||||||" : "";
+      tok[static_cast<size_t>(ShortcutsField::DOCK_ITEMS)] = (idx == 0) ? "route|app:pinned||Pinned||0|-1||||||||" : "";
       tok[static_cast<size_t>(ShortcutsField::PINNED_TOTAL)] = "3";
       tok[static_cast<size_t>(ShortcutsField::PINNED_ITEMS)] = pin_blob;
       tok[static_cast<size_t>(ShortcutsField::PINNED_PAGE_TITLES)] = titles_blob;
@@ -553,13 +557,355 @@ void test_tile_grid_render_and_horizontal_touch() {
   LATTER_CHECK(rs.nav.system_menu_mode == SystemMenuMode::DISPLAY);
 }
 
+void test_pinned_phase1_subtitles_subpages_and_inspector() {
+  using namespace latter_core;
+  using namespace latter_ui;
+
+  // 1. 15-col value_text parsing (UTF-8 24B clamp), kind="page" parsing, App Dock filtering, & UI sig changes
+  {
+    ShortcutItem sens{};
+    LATTER_CHECK(parse_shortcut_record(
+        "entity|sensor.living_temp|none|Living Temp|mdi:thermometer|0|-1|glass|gold|0|0|0|1|1|  72.5\xC2\xB0""F  ",
+        sens));
+    LATTER_CHECK(sens.kind == ShortcutKind::ENTITY && sens.action == "none");
+    LATTER_CHECK(sens.value_text == "72.5\xC2\xB0""F");
+
+    // Overlong value_text clamped cleanly on UTF-8 boundary (<= 24 bytes)
+    ShortcutItem long_val{};
+    LATTER_CHECK(parse_shortcut_record(
+        "entity|sensor.status|none|Status||0|-1|glass|default||||||1234567890123456789012\xC2\xB0""F_extra",
+        long_val));
+    LATTER_CHECK(long_val.value_text.size() <= 24U && is_valid_utf8(long_val.value_text));
+
+    // action="inspect" accepted
+    ShortcutItem insp{};
+    LATTER_CHECK(parse_shortcut_record(
+        "entity|climate.master|inspect|Master HVAC|mdi:thermostat|0|1|glass|primary|0|1|0|1|1|71\xC2\xB0""F",
+        insp));
+    LATTER_CHECK(insp.kind == ShortcutKind::ENTITY && insp.action == "inspect" && insp.value_text == "71\xC2\xB0""F");
+
+    // kind="page": default label ("Page N"), custom label, invalid targets rejected, skipped on App Dock
+    ShortcutItem pg_def{};
+    LATTER_CHECK(parse_shortcut_record("page|2|||mdi:silverware-fork-knife|1|1|inverted|gold|0|0|1|2|1|4 lights", pg_def));
+    LATTER_CHECK(pg_def.kind == ShortcutKind::PAGE && pg_def.page_target == 2);
+    LATTER_CHECK(pg_def.label == "Page 3" && pg_def.icon == "mdi:silverware-fork-knife");
+    LATTER_CHECK(!pg_def.confirm && pg_def.state == -1 && pg_def.value_text == "4 lights");
+
+    ShortcutItem pg_bad{};
+    LATTER_CHECK(!parse_shortcut_record("page|-1||Bad||0|-1||||||||", pg_bad));
+    LATTER_CHECK(!parse_shortcut_record("page|32||Bad||0|-1||||||||", pg_bad));
+    LATTER_CHECK(!parse_shortcut_record("page|abc||Bad||0|-1||||||||", pg_bad));
+
+    std::vector<ShortcutItem> dock_dst{};
+    std::vector<ShortcutItem> pin_dst{};
+    const std::string mix_blob =
+        std::string("page|1||Kitchen||0|-1||||||||") + kProtocolRecordSep +
+        "route|app:music||Music||0|-1||||||||";
+    append_shortcut_records_blob(mix_blob, dock_dst, 24U, /*is_pinned_list=*/false);
+    append_shortcut_records_blob(mix_blob, pin_dst, 256U, /*is_pinned_list=*/true);
+    LATTER_CHECK(dock_dst.size() == 1U && dock_dst[0].kind == ShortcutKind::ROUTE);
+    LATTER_CHECK(pin_dst.size() == 2U && pin_dst[0].kind == ShortcutKind::PAGE && pin_dst[0].page_target == 1);
+
+    // compute_shortcuts_ui_sig() reacts to value_text and page_target mutations
+    ShortcutsState sig_st{};
+    sig_st.epoch = 3U;
+    sig_st.rev = 1U;
+    sig_st.pinned_items.push_back(sens);
+    sig_st.pinned_items.push_back(pg_def);
+    const uint32_t s0 = compute_shortcuts_ui_sig(sig_st);
+    sig_st.pinned_items[0].value_text = "73.0\xC2\xB0""F";
+    const uint32_t s1 = compute_shortcuts_ui_sig(sig_st);
+    LATTER_CHECK(s1 != s0);
+    sig_st.pinned_items[1].page_target = 3;
+    const uint32_t s2 = compute_shortcuts_ui_sig(sig_st);
+    LATTER_CHECK(s2 != s1 && s2 != s0);
+  }
+
+  // 2. NVS HibernateSnapshot roundtrip for ShortcutKind::PAGE (never persists volatile value_text)
+  {
+    ShortcutItem src_pg{};
+    src_pg.kind = ShortcutKind::PAGE;
+    src_pg.page_target = 4;
+    src_pg.target = "4";
+    src_pg.label = "Upstairs";
+    src_pg.icon = "mdi:stairs-up";
+    src_pg.badge_style = ShortcutBadgeStyle::INVERTED;
+    src_pg.accent = ShortcutAccent::GOLD;
+    src_pg.value_text = "3 On";
+
+    DockSnapshotSlot packed{};
+    pack_snapshot_shortcut_slot(src_pg, packed, /*resolved_col=*/1, /*resolved_row=*/0, /*cs=*/2, /*rs=*/1);
+    LATTER_CHECK(packed.kind == 3U && packed.route_id == 4U);
+
+    ShortcutItem unpacked{};
+    LATTER_CHECK(unpack_snapshot_shortcut_slot(packed, unpacked));
+    LATTER_CHECK(unpacked.kind == ShortcutKind::PAGE && unpacked.page_target == 4);
+    LATTER_CHECK(unpacked.label == "Upstairs" && unpacked.icon == "mdi:stairs-up");
+    LATTER_CHECK(unpacked.badge_style == ShortcutBadgeStyle::INVERTED && unpacked.accent == ShortcutAccent::GOLD);
+    LATTER_CHECK(unpacked.col == 1 && unpacked.row == 0 && unpacked.col_span == 2 && unpacked.row_span == 1);
+    LATTER_CHECK(unpacked.value_text.empty());
+
+    // Invalid route_id >= kTileGridMaxLogicalPages rejected on unpack
+    DockSnapshotSlot bad_slot = packed;
+    bad_slot.route_id = static_cast<uint8_t>(kTileGridMaxLogicalPages);
+    ShortcutItem dummy{};
+    LATTER_CHECK(!unpack_snapshot_shortcut_slot(bad_slot, dummy));
+  }
+
+  // 3. ui::grid_tile subtitle rendering across all 4 aspect layouts (1x1, 2x1, 1x2, 2x2)
+  {
+    HostSurfaceFixture fix{};
+    auto draw_dummy_icon = +[](Rgb565Surface &surf, int ix, int iy, int ir,
+                               UiColor col, bool sh, void *) {
+      render_mdi_icon(surf, "mdi:lightbulb", ix, iy, std::max(14, 2 * ir), col, sh);
+    };
+    struct TileCase {
+      int w;
+      int h;
+      uint8_t cs;
+      uint8_t rs;
+    };
+    const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    const auto geom = compute_tile_grid_geom(SCREEN_W, SCREEN_H, LATTER_CORNER_R,
+                                             LATTER_ROUND_DISPLAY != 0, cols, rows);
+    const TileRect r11 = tile_grid_cell_rect(geom, 0, 0, 1, 1);
+    const TileRect r21 = tile_grid_cell_rect(geom, 0, 0, std::min(2, cols), 1);
+    const TileRect r12 = tile_grid_cell_rect(geom, 0, 0, 1, std::min(2, rows));
+    const TileRect r22 = tile_grid_cell_rect(geom, 0, 0, std::min(2, cols), std::min(2, rows));
+    const TileCase cases[4] = {
+        {r11.w, r11.h, 1, 1},
+        {r21.w, r21.h, 2, 1},
+        {r12.w, r12.h, 1, 2},
+        {r22.w, r22.h, 2, 2},
+    };
+    for (const auto &tc : cases) {
+      fix.fill(0U);
+      frame_hits().clear();
+      ui::grid_tile(fix.surf, SCREEN_CX, SCREEN_CY, tc.w, tc.h,
+                    "Desk Lamp", true, false, fix.ctx.col_gold, fix.ctx.col_white,
+                    fix.ctx.font_small, draw_dummy_icon, nullptr,
+                    WidgetId::PINNED_CARD_BASE, 0, false, true, tc.cs, tc.rs,
+                    /*entity_state=*/1, fix.ctx.font_date, /*subtitle=*/nullptr, false);
+      const std::vector<uint16_t> px_no_sub = fix.pixels;
+      const HitRegion *h_no_lp = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE);
+      LATTER_CHECK(h_no_lp != nullptr && (h_no_lp->flags & kHitLongPress) == 0U);
+
+      fix.fill(0U);
+      frame_hits().clear();
+      ui::grid_tile(fix.surf, SCREEN_CX, SCREEN_CY, tc.w, tc.h,
+                    "Desk Lamp", true, false, fix.ctx.col_gold, fix.ctx.col_white,
+                    fix.ctx.font_small, draw_dummy_icon, nullptr,
+                    WidgetId::PINNED_CARD_BASE, 0, false, true, tc.cs, tc.rs,
+                    /*entity_state=*/1, fix.ctx.font_date, /*subtitle=*/"75%", true);
+      LATTER_CHECK(fix.pixels != px_no_sub);
+      const HitRegion *h_lp = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE);
+      LATTER_CHECK(h_lp != nullptr && (h_lp->flags & kHitLongPress) != 0U);
+    }
+  }
+
+  // 4. End-to-end touch flow: subpage jump + < Back, action="none", action="inspect" & long-press ->
+  //    latter_set_slots hydration (light + climate) -> < Back return to exact Pinned page!
+  {
+    HostSurfaceFixture fix{};
+    reset_runtime_state();
+    reset_all_proto_rev_guards();
+    home_hub_state() = HomeHubState{};
+    touch_router() = TouchRouter{};
+    edge_bounce().clear();
+
+    auto &eng = touch_engine();
+    eng.runtime() = UiTouchRuntime{};
+    eng.runtime().panel_is_on = true;
+
+    MockRpcOutbox rpc_box{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    latter_rpc::bind_sensor_sink(&rpc_box);
+    link_state().ha_connected = true;
+
+    auto &rs = runtime_state();
+    auto &sc = shortcuts_state();
+    sc.clear();
+    sc.epoch = 9U;
+    sc.rev = 1U;
+    sc.dock_configured = true;
+    sc.live_received = true;
+    sc.pinned_page_titles.push_back(PinnedPageTitle{0U, "Main"});
+    sc.pinned_page_titles.push_back(PinnedPageTitle{3U, "Kitchen"});
+
+    // Page 0: [0] page jump -> logical page 3 ("Kitchen"), [1] read-only sensor (action="none"),
+    //         [2] toggleable light (supports long-press inspector), [3] inspectable climate (action="inspect")
+    ShortcutItem p_jump{};
+    LATTER_CHECK(parse_shortcut_record("page|3||Kitchen||0|-1|glass|gold|0|0|0|1|1|", p_jump));
+    ShortcutItem p_sensor{};
+    LATTER_CHECK(parse_shortcut_record("entity|sensor.temp|none|Temp|mdi:thermometer|0|-1|glass|default|0|1|0|1|1|72\xC2\xB0""F", p_sensor));
+    ShortcutItem p_light{};
+    LATTER_CHECK(parse_shortcut_record("entity|light.office|toggle|Office|mdi:lightbulb|0|1|glass|gold|0|0|1|1|1|60%", p_light));
+    ShortcutItem p_clim{};
+    LATTER_CHECK(parse_shortcut_record("entity|climate.office|inspect|HVAC|mdi:thermostat|0|1|glass|primary|0|1|1|1|1|71\xC2\xB0""F", p_clim));
+    // Logical page 3 (compacted to visual page 1): [4] a kitchen light
+    ShortcutItem p_kit{};
+    LATTER_CHECK(parse_shortcut_record("entity|light.kitchen|toggle|Island|mdi:lightbulb|0|0|glass|default|3|0|0|1|1|", p_kit));
+    sc.pinned_items = {p_jump, p_sensor, p_light, p_clim, p_kit};
+
+    auto render_now = [&](uint32_t ts) {
+      fix.ctx.now_ms = ts;
+      dirty_band() = DirtyBandTracker{};
+      (void)dirty_band().begin_frame(rs.nav.gui_page, 0, 0U, true);
+      frame_hits().clear();
+      render_active_page(fix.surf, fix.ctx);
+    };
+
+    rs.nav.gui_page = PageId::PINNED;
+    rs.nav.pinned_menu_page = 0;
+    rs.nav.pinned_return_page = -1;
+    render_now(1000U);
+
+    LATTER_CHECK(can_go_home(rs));
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) == nullptr);
+
+    // Check long-press hit flags: page jump (0) and sensor (1) have NO kHitLongPress; light (2) & climate (3) DO!
+    const HitRegion *h_jump = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0);
+    const HitRegion *h_sens = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 1);
+    const HitRegion *h_lgt = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 2);
+    const HitRegion *h_clim = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 3);
+    LATTER_CHECK(h_jump != nullptr && (h_jump->flags & kHitLongPress) == 0U);
+    LATTER_CHECK(h_sens != nullptr && (h_sens->flags & kHitLongPress) == 0U);
+    LATTER_CHECK(h_lgt != nullptr && (h_lgt->flags & kHitLongPress) != 0U);
+    LATTER_CHECK(h_clim != nullptr && (h_clim->flags & kHitLongPress) != 0U);
+
+    // 4a. Tap action="none" sensor -> silent no-op (no RPC, no feedback)
+    rpc_box.published.clear();
+    rs.nav.pinned_feedback.clear();
+    eng.on_touch_down(h_sens->cx(), h_sens->cy(), 2000U);
+    eng.on_touch_up(2030U);
+    LATTER_CHECK(rpc_box.published.empty());
+    LATTER_CHECK(rs.nav.pinned_feedback.empty());
+    LATTER_CHECK(rs.nav.gui_page == PageId::PINNED && rs.nav.pinned_menu_page == 0);
+
+    // 4b. Tap ShortcutKind::PAGE tile -> jumps to visual page 1 (logical page 3), shows < Back, hides home pill
+    eng.on_touch_down(h_jump->cx(), h_jump->cy(), 3000U);
+    eng.on_touch_up(3030U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
+    LATTER_CHECK(rs.nav.pinned_menu_page == 1);
+    LATTER_CHECK(rs.nav.pinned_return_page == 0);
+    LATTER_CHECK(!can_go_home(rs));
+
+    render_now(3100U);
+    const HitRegion *h_pin_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+    LATTER_CHECK(h_pin_back != nullptr);
+
+    // Tap < Back on Pinned subpage -> returns to page 0 and restores can_go_home()
+    eng.on_touch_down(h_pin_back->cx(), h_pin_back->cy(), 3500U);
+    eng.on_touch_up(3530U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
+    LATTER_CHECK(rs.nav.pinned_menu_page == 0);
+    LATTER_CHECK(rs.nav.pinned_return_page == -1);
+    LATTER_CHECK(can_go_home(rs));
+
+    // Jump again, then long-press light on subpage 1 -> opens Light Inspector -> hydrate -> < Back returns to page 1!
+    render_now(4000U);
+    h_jump = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0);
+    LATTER_CHECK(h_jump != nullptr);
+    eng.on_touch_down(h_jump->cx(), h_jump->cy(), 4100U);
+    eng.on_touch_up(4130U);
+    LATTER_CHECK(rs.nav.pinned_menu_page == 1 && rs.nav.pinned_return_page == 0);
+
+    render_now(4200U);
+    const HitRegion *h_kit = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0);
+    LATTER_CHECK(h_kit != nullptr && (h_kit->flags & kHitLongPress) != 0U);
+    rpc_box.published.clear();
+    eng.on_touch_down(h_kit->cx(), h_kit->cy(), 5000U);
+    eng.tick(5000U + kinematics::kLongPressHoldMs + 10U);
+    eng.on_touch_up(5000U + kinematics::kLongPressHoldMs + 40U);
+
+    LATTER_CHECK(rs.nav.gui_page == PageId::AREA);
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
+    LATTER_CHECK(rs.area.light_insp_entity_id == "light.kitchen");
+    LATTER_CHECK(rs.area.light_insp_domain == "light");
+    LATTER_CHECK(rs.nav.shortcut_origin == ShortcutOrigin::PINNED_APP);
+    LATTER_CHECK(rs.nav.shortcut_origin_pinned_page == 1);
+    LATTER_CHECK(rs.nav.pinned_return_page == -1);
+    std::string rpc_wire;
+    for (const auto &f : rpc_box.published) rpc_wire += f;
+    LATTER_CHECK(rpc_wire.find("\"s\":\"area_browse\"") != std::string::npos);
+    LATTER_CHECK(rpc_wire.find("\"mode\":\"entity\"") != std::string::npos);
+    LATTER_CHECK(rpc_wire.find("\"domain_filter\":\"light.kitchen\"") != std::string::npos);
+
+    // Hydrate light via apply_slots_action(mode="area_entity")
+    const std::string light_slot =
+        "Island\x1flight.kitchen\x1flight\x1f""1\x1f""65\x1f\x1f""0\x1f#FF8800\x1f""3200\x1f""15\x1f""2200\x1f""6500";
+    bool changed = false;
+    LATTER_CHECK(apply_slots_action(0, 1, "kitchen", "area_entity", 1, 1, light_slot, 5700U, false, rs, &changed));
+    LATTER_CHECK(changed);
+    LATTER_CHECK(rs.area.light_insp_active);
+    LATTER_CHECK(rs.area.light_insp_bri_pct == 65);
+    LATTER_CHECK(rs.area.light_insp_kelvin == 3200);
+    LATTER_CHECK(rs.area.light_insp_caps == 15U);
+
+    // Render Light Inspector and press < Back -> returns straight to Pinned page 1!
+    render_now(5800U);
+    const HitRegion *h_insp_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+    LATTER_CHECK(h_insp_back != nullptr);
+    eng.on_touch_down(h_insp_back->cx(), h_insp_back->cy(), 6000U);
+    eng.on_touch_up(6030U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
+    LATTER_CHECK(rs.nav.pinned_menu_page == 1);
+
+    // 4c. Tap action="inspect" climate tile on page 0 -> opens Climate Inspector -> hydrates area_climates -> < Back to page 0!
+    rs.nav.pinned_menu_page = 0;
+    render_now(7000U);
+    h_clim = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 3);
+    LATTER_CHECK(h_clim != nullptr);
+    rpc_box.published.clear();
+    eng.on_touch_down(h_clim->cx(), h_clim->cy(), 7100U);
+    eng.on_touch_up(7130U);
+
+    LATTER_CHECK(rs.nav.gui_page == PageId::AREA);
+    LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
+    LATTER_CHECK(rs.area.light_insp_entity_id == "climate.office");
+    LATTER_CHECK(rs.area.light_insp_domain == "climate");
+    LATTER_CHECK(rs.nav.shortcut_origin == ShortcutOrigin::PINNED_APP);
+    LATTER_CHECK(rs.nav.shortcut_origin_pinned_page == 0);
+    rpc_wire.clear();
+    for (const auto &f : rpc_box.published) rpc_wire += f;
+    LATTER_CHECK(rpc_wire.find("\"domain_filter\":\"climate.office\"") != std::string::npos);
+
+    // Hydrate climate via apply_slots_action(mode="area_entity"):
+    // level (col 4)=target_temp, kelvin (col 8)=current_temp, caps (col 9)=caps, subtitle (col 13)=hvac_mode
+    const std::string clim_slot =
+        "Office HVAC\x1f""climate.office\x1f""climate\x1f""1\x1f""72\x1f\x1f""0\x1f\x1f""74\x1f""79\x1f\x1f\x1f\x1f""cool";
+    changed = false;
+    LATTER_CHECK(apply_slots_action(0, 2, "office", "area_entity", 1, 1, clim_slot, 7200U, false, rs, &changed));
+    LATTER_CHECK(changed);
+    LATTER_CHECK(rs.area.light_insp_active && rs.area.light_insp_bri_pct == 72 && rs.area.light_insp_caps == 79U);
+    const ThermostatZoneItem *clim_item = find_climate_item_by_id_const("climate.office");
+    LATTER_CHECK(clim_item != nullptr);
+    LATTER_CHECK(clim_item->target_temp == 72);
+    LATTER_CHECK(clim_item->mode == "cool");
+    LATTER_CHECK(std::fabs(clim_item->current_temp - 74.0f) < 0.1f);
+    LATTER_CHECK(clim_item->caps == 79U);
+
+    render_now(7300U);
+    h_insp_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
+    LATTER_CHECK(h_insp_back != nullptr);
+    eng.on_touch_down(h_insp_back->cx(), h_insp_back->cy(), 7500U);
+    eng.on_touch_up(7530U);
+    LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
+    LATTER_CHECK(rs.nav.pinned_menu_page == 0);
+
+    latter_rpc::bind_sensor_sink(static_cast<MockRpcOutbox *>(nullptr));
+  }
+}
+
 }  // namespace
 
 void run_tile_grid_tests() {
   test_tile_grid_traits_and_6geom_bezel_invariants();
   test_tile_grid_solver_reflow_and_compaction();
-  test_protocol_v1_14col_titles_and_hibernate_v3();
+  test_protocol_v1_15col_titles_and_hibernate_v3();
   test_tile_grid_render_and_horizontal_touch();
+  test_pinned_phase1_subtitles_subpages_and_inspector();
 }
 
 }  // namespace latter_test

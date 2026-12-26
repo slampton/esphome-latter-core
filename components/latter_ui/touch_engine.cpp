@@ -185,6 +185,48 @@ void TouchGestureEngine::apply_optimistic_shortcut_feedback_(const std::string &
   flip_list(shortcuts_state().pinned_items);
 }
 
+bool TouchGestureEngine::open_entity_inspector_from_shortcut_(
+    const ShortcutItem &item, ShortcutOrigin origin,
+    DeviceRuntimeState &rs, const UiTouchRuntime &rt, uint32_t now_ms) {
+  const std::string_view dom = shortcut_entity_domain(item.target);
+  if (!is_inspectable_shortcut_entity(item.target)) return false;
+
+  const int saved_pinned_pg = rs.nav.pinned_menu_page;
+  leave_active_app(rs, rt, now_ms, PageId::AREA);
+  rs.nav.shortcut_origin = origin;
+  if (origin == ShortcutOrigin::PINNED_APP) {
+    rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
+  }
+  rs.nav.gui_page = PageId::AREA;
+  rs.nav.home_subpage = 0;
+  rs.nav.area_subpage = AreaSubpage::LIGHT_DETAIL;
+  rs.area.browse_mode = "entities";
+
+  light_insp_entity_id() = item.target;
+  light_insp_name() = item.label.empty() ? fallback_entity_label_sv(item.target) : item.label;
+  light_insp_domain() = std::string(dom);
+  light_insp_slot() = -1;
+  light_insp_active() = (item.state == 1);
+  rs.area.light_insp_caps = 0U;
+  rs.area.light_insp_min_kelvin = 2000U;
+  rs.area.light_insp_max_kelvin = 6500U;
+  rs.area.light_insp_mode = 0;
+  rs.area.light_insp_local_edit_ms = 0U;
+  if (dom == "switch" || dom == "input_boolean") {
+    light_insp_bri_pct() = -1;
+  } else if (dom == "climate") {
+    const ThermostatZoneItem *ci = find_climate_item_by_id_const(item.target);
+    light_insp_bri_pct() = (ci != nullptr && ci->target_temp > 0) ? ci->target_temp : 70;
+  } else {
+    light_insp_bri_pct() = (item.state == 1) ? 100 : 0;
+  }
+
+  (void)latter_core::emit_area_browse_entity(item.target);
+  mark_dirty_full();
+  rt.schedule_disp();
+  return true;
+}
+
 void TouchGestureEngine::activate_shortcut_item_(const ShortcutItem &item, ShortcutOrigin origin,
                             DeviceRuntimeState &rs, const UiTouchRuntime &rt,
                             uint32_t now_ms) {
@@ -193,11 +235,50 @@ void TouchGestureEngine::activate_shortcut_item_(const ShortcutItem &item, Short
     return;
   }
 
+  if (item.kind == ShortcutKind::PAGE) {
+    if (item.page_target < 0 || item.page_target >= kTileGridMaxLogicalPages) return;
+    const auto &sc = shortcuts_state();
+    const int cols = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    const int rows = tile_grid_rows_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0);
+    int8_t page_sources[kTileGridMaxLogicalPages]{};
+    const auto res = resolve_pinned_grid_layout(
+        sc, cols, rows, nullptr, 0, page_sources, kTileGridMaxLogicalPages);
+    const int total_pages = std::max(1, res.total_pages);
+    int target_vp = -1;
+    for (int vp = 0; vp < total_pages && vp < kTileGridMaxLogicalPages; ++vp) {
+      if (static_cast<int>(page_sources[vp]) == static_cast<int>(item.page_target)) {
+        target_vp = vp;
+        break;
+      }
+    }
+    if (target_vp < 0) return;
+    const int cur_pg = std::clamp(rs.nav.pinned_menu_page, 0, total_pages - 1);
+    if (rs.nav.gui_page == PageId::PINNED && target_vp == cur_pg) return;
+    if (origin == ShortcutOrigin::PINNED_APP && rs.nav.gui_page == PageId::PINNED) {
+      rs.nav.pinned_return_page = cur_pg;
+    } else {
+      leave_active_app(rs, rt, now_ms, PageId::PINNED);
+      rs.nav.pinned_return_page = -1;
+    }
+    rs.nav.gui_page = PageId::PINNED;
+    rs.nav.home_subpage = 0;
+    rs.nav.pinned_menu_page = target_vp;
+    rs.nav.menu_scroll_active = false;
+    mark_dirty_full();
+    rt.schedule_disp();
+    return;
+  }
+
   if (item.target.empty() || item.action.empty()) return;
+  if (item.action == "none") return;
   if (item.state == 2) {
     rs.nav.pinned_feedback = "Unavailable: " + item.label;
     rs.nav.pinned_feedback_ms = (now_ms == 0U) ? 1U : now_ms;
     rt.schedule_disp();
+    return;
+  }
+  if (item.action == "inspect") {
+    (void)TouchGestureEngine::open_entity_inspector_from_shortcut_(item, origin, rs, rt, now_ms);
     return;
   }
 
@@ -555,6 +636,7 @@ int compute_touch_context(const DeviceRuntimeState &rs) noexcept {
       break;
     case PageId::PINNED:
       sub = rs.nav.pinned_menu_page;
+      drill = (rs.nav.pinned_return_page >= 0) ? 1 : 0;
       break;
     case PageId::CALENDAR:
       sub = rs.cal.subpage;
@@ -787,6 +869,29 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
     return;
   }
 
+  if (rs.nav.gui_page == PageId::PINNED) {
+    if (rs.nav.pinned_return_page >= 0 && wid == WidgetId::BACK_BUTTON) {
+      if (touch_router().allow_tap(now_touch, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int total_pages = pinned_total_pages();
+        rs.nav.pinned_menu_page = std::clamp(rs.nav.pinned_return_page, 0, std::max(0, total_pages - 1));
+        rs.nav.pinned_return_page = -1;
+        rs.nav.menu_scroll_active = false;
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
+      return;
+    }
+    if (!rs.nav.menu_scroll_active && hit != nullptr &&
+        (hit->flags & kHitLongPress) != 0U &&
+        wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16) {
+      gest.arm_long_press(wid, hit->param);
+      schedule_core_timeout(kTimeoutTouchLongPressId, kinematics::kLongPressHoldMs, []() {
+        touch_engine().tick(TouchGestureEngine::now_or_hal_ms_(last_user_touch_ms()));
+      });
+    }
+    return;
+  }
+
   if (rs.nav.gui_page == PageId::AREA) {
     const bool in_area_picker = (rs.nav.area_subpage == AreaSubpage::PICKER ||
                                  rs.area.browse_mode == "areas");
@@ -801,11 +906,15 @@ void TouchGestureEngine::on_touch_down(int tx, int ty, uint32_t now_touch) {
           navigate_home(now_touch);
           return;
         }
+        const bool was_light_detail = (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
         rs.nav.area_subpage = AreaSubpage::OVERVIEW;
         if (rs.area.browse_mode == "areas") {
           rs.area.browse_mode = "entities";
         }
-        if (in_area_picker && TouchGestureEngine::return_from_shortcut_origin_(rs, rt_, now_touch)) return;
+        if ((in_area_picker || was_light_detail) &&
+            TouchGestureEngine::return_from_shortcut_origin_(rs, rt_, now_touch)) {
+          return;
+        }
         mark_dirty_full();
         rt_.schedule_disp();
       }
@@ -1272,7 +1381,8 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
     int vy0 = 0, vy1 = SCREEN_H - 1;
     music_volume_dirty_band(vy0, vy1);
     rt_.schedule_band_disp(vy0, vy1);
-  } else if (lp_wid != 0U) {
+  } else if (lp_wid != 0U && !gest.swipe_committed &&
+             !(lp_wid >= WidgetId::PINNED_CARD_BASE && lp_wid < WidgetId::PINNED_CARD_BASE + 16)) {
     if (rs.nav.gui_page == PageId::REMOTE) {
       const HitRegion *lp_reg = frame_hits().find_by_id(lp_wid);
       if (lp_reg != nullptr) {
@@ -1950,6 +2060,12 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     if (!rs.nav.menu_scroll_active && h_dir != 0) {
       const int total_pages = pinned_total_pages();
       rs.nav.pinned_menu_page = std::clamp(rs.nav.pinned_menu_page, 0, total_pages - 1);
+      if (total_pages > 1) {
+        const int next_pg = std::clamp(rs.nav.pinned_menu_page + h_dir, 0, total_pages - 1);
+        if (next_pg != rs.nav.pinned_menu_page) {
+          rs.nav.pinned_return_page = -1;
+        }
+      }
       return step_anim_h_pager(rs.nav.pinned_menu_page, 0, total_pages - 1, PageId::PINNED);
     }
     return false;
@@ -2483,6 +2599,22 @@ bool TouchGestureEngine::try_commit_long_press_(uint32_t now_ms) {
       mark_dirty_full();
       rt_.schedule_disp();
       return true;
+    }
+  }
+
+  if (rs.nav.gui_page == PageId::PINNED &&
+      gest.long_press_wid >= WidgetId::PINNED_CARD_BASE &&
+      gest.long_press_wid < WidgetId::PINNED_CARD_BASE + 16) {
+    const auto &sc = shortcuts_state();
+    const int idx = static_cast<int>(gest.long_press_param);
+    if (idx >= 0 && static_cast<size_t>(idx) < sc.pinned_items.size()) {
+      const ShortcutItem item_copy = sc.pinned_items[static_cast<size_t>(idx)];
+      if (item_copy.kind == ShortcutKind::ENTITY && item_copy.state != 2) {
+        if (TouchGestureEngine::open_entity_inspector_from_shortcut_(
+                item_copy, ShortcutOrigin::PINNED_APP, rs, rt_, now_ms)) {
+          return true;
+        }
+      }
     }
   }
 

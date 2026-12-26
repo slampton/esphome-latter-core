@@ -585,8 +585,8 @@ bool apply_slots_action(int req_id,
     if (out_changed != nullptr) *out_changed = false;
     return false;
   }
-  if (ch == latter_rpc::SlotChannel::AREA_ENTITIES && req_id == 0 && !area_id.empty() &&
-      !rt.area.active_area_id.empty() && area_id != rt.area.active_area_id) {
+  if (ch == latter_rpc::SlotChannel::AREA_ENTITIES && req_id == 0 && mode != "area_entity" &&
+      !area_id.empty() && !rt.area.active_area_id.empty() && area_id != rt.area.active_area_id) {
     if (out_changed != nullptr) *out_changed = false;
     return false;
   }
@@ -624,21 +624,100 @@ bool apply_slots_action(int req_id,
     rt.area.browse_mode = new_browse_mode;
     if (rt.nav.gui_page == PageId::AREA &&
         rt.nav.area_subpage == 2 /* AreaSubpage::LIGHT_DETAIL */ &&
-        (rt.area.light_insp_domain == "light" ||
-         rt.area.light_insp_domain == "switch" ||
-         rt.area.light_insp_domain == "input_boolean" ||
-         rt.area.light_insp_domain == "cover" ||
-         rt.area.light_insp_domain == "fan") &&
         !rt.area.light_insp_entity_id.empty()) {
-      const bool local_edit_guard =
-          (rt.area.light_insp_local_edit_ms != 0U) && (now_ms != 0U) &&
-          static_cast<int32_t>(now_ms - rt.area.light_insp_local_edit_ms) >= 0 &&
-          static_cast<uint32_t>(now_ms - rt.area.light_insp_local_edit_ms) < 1500U;
-      for (size_t i = 0; i < max_items; ++i) {
-        if (cur[i].id == rt.area.light_insp_entity_id) {
+      const bool is_light_like =
+          (rt.area.light_insp_domain == "light" ||
+           rt.area.light_insp_domain == "switch" ||
+           rt.area.light_insp_domain == "input_boolean" ||
+           rt.area.light_insp_domain == "cover" ||
+           rt.area.light_insp_domain == "fan");
+      const bool is_climate = (rt.area.light_insp_domain == "climate");
+      if (is_light_like || is_climate) {
+        const bool local_edit_guard =
+            (rt.area.light_insp_local_edit_ms != 0U) && (now_ms != 0U) &&
+            static_cast<int32_t>(now_ms - rt.area.light_insp_local_edit_ms) >= 0 &&
+            static_cast<uint32_t>(now_ms - rt.area.light_insp_local_edit_ms) < 1500U;
+        for (size_t i = 0; i < max_items; ++i) {
+          if (cur[i].id != rt.area.light_insp_entity_id) continue;
+          const bool was_unlinked = (rt.area.light_insp_slot < 0);
           rt.area.light_insp_slot = static_cast<int>(i);
-          if (!local_edit_guard && sync_light_inspector_from_slot(cur[i], rt.area, false)) {
-            changed = true;
+          if (is_climate && cur[i].type == "climate") {
+            auto &hub = home_hub_state();
+            const bool hub_edit_guard =
+                !hub.local_edit_entity.empty() && hub.local_edit_entity == cur[i].id &&
+                hub.local_edit_ms != 0U && now_ms != 0U &&
+                static_cast<int32_t>(now_ms - hub.local_edit_ms) >= 0 &&
+                static_cast<uint32_t>(now_ms - hub.local_edit_ms) < 1500U;
+            if (!local_edit_guard && !hub_edit_guard) {
+              if (rt.area.light_insp_active != cur[i].active) {
+                rt.area.light_insp_active = cur[i].active;
+                changed = true;
+              }
+              if (rt.area.light_insp_caps != cur[i].caps) {
+                rt.area.light_insp_caps = cur[i].caps;
+                changed = true;
+              }
+              if (cur[i].level > 0 && rt.area.light_insp_bri_pct != cur[i].level) {
+                rt.area.light_insp_bri_pct = cur[i].level;
+                changed = true;
+              }
+              // Upsert ThermostatZoneItem in home_hub_state().area_climates so
+              // render_area_climate_detail() hydrates mode, caps, target_temp, and current_temp.
+              ThermostatZoneItem *zone = nullptr;
+              for (int ci = 0; ci < hub.area_climate_count; ++ci) {
+                if (hub.area_climates[ci].entity_id == cur[i].id) {
+                  zone = &hub.area_climates[ci];
+                  break;
+                }
+              }
+              if (zone == nullptr) {
+                if (hub.area_climate_count < kMaxAreaClimates) {
+                  zone = &hub.area_climates[hub.area_climate_count++];
+                } else {
+                  zone = &hub.area_climates[kMaxAreaClimates - 1];
+                }
+                *zone = ThermostatZoneItem{};
+                zone->entity_id = cur[i].id;
+                changed = true;
+              }
+              const std::string next_name =
+                  !cur[i].name.empty() ? cur[i].name : rt.area.light_insp_name;
+              if (!next_name.empty() && zone->name != next_name) {
+                zone->name = next_name;
+                changed = true;
+              }
+              const uint16_t next_caps = (cur[i].caps != 0U) ? cur[i].caps : kClimateCapDefault;
+              if (zone->caps != next_caps) {
+                zone->caps = next_caps;
+                changed = true;
+              }
+              if (cur[i].level > 0 && zone->target_temp != cur[i].level) {
+                zone->target_temp = cur[i].level;
+                changed = true;
+              }
+              const std::string_view raw_mode = trim_ascii_ws(cur[i].subtitle);
+              if (!raw_mode.empty()) {
+                if (zone->mode != raw_mode) {
+                  zone->mode.assign(raw_mode);
+                  changed = true;
+                }
+              } else if (zone->mode.empty()) {
+                zone->mode = cur[i].active ? "heat" : "off";
+                changed = true;
+              }
+              if (cur[i].kelvin > 0) {
+                const float parsed_cur = static_cast<float>(cur[i].kelvin);
+                if (std::isnan(zone->current_temp) || std::fabs(zone->current_temp - parsed_cur) > 0.05f) {
+                  zone->current_temp = parsed_cur;
+                  changed = true;
+                }
+              }
+            }
+          } else if (is_light_like) {
+            const bool init_open = (mode == "area_entity" && was_unlinked);
+            if (!local_edit_guard && sync_light_inspector_from_slot(cur[i], rt.area, init_open)) {
+              changed = true;
+            }
           }
           break;
         }

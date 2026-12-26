@@ -14,6 +14,7 @@ namespace latter_core {
 enum class ShortcutKind : uint8_t {
   ROUTE = 0,
   ENTITY = 1,
+  PAGE = 2,
 };
 
 enum class ShortcutOrigin : uint8_t {
@@ -52,7 +53,21 @@ struct ShortcutItem {
   int8_t row = -1;         // 0..2 explicit row, -1 = auto-flow
   uint8_t col_span = 1;    // 1..4 column span
   uint8_t row_span = 1;    // 1..3 row span
+  int8_t page_target = -1; // 0..31 when kind == ShortcutKind::PAGE
+  std::string value_text = "";  // Optional live formatted readout (up to 24 UTF-8 bytes)
 };
+
+inline constexpr std::string_view shortcut_entity_domain(std::string_view target) noexcept {
+  const size_t dot = target.find('.');
+  if (dot == std::string_view::npos || dot == 0U) return {};
+  return target.substr(0U, dot);
+}
+
+inline constexpr bool is_inspectable_shortcut_entity(std::string_view target) noexcept {
+  const std::string_view dom = shortcut_entity_domain(target);
+  return dom == "light" || dom == "cover" || dom == "fan" ||
+         dom == "climate" || dom == "switch" || dom == "input_boolean";
+}
 
 struct PinnedPageTitle {
   uint8_t page = 0;
@@ -93,6 +108,16 @@ struct ShortcutsState {
       }
     }
     return {};
+  }
+
+  const char *find_pinned_page_title_cstr(int logical_page) const noexcept {
+    if (logical_page < 0 || logical_page >= kTileGridMaxLogicalPages) return nullptr;
+    for (const auto &entry : pinned_page_titles) {
+      if (static_cast<int>(entry.page) == logical_page && !entry.title.empty()) {
+        return entry.title.c_str();
+      }
+    }
+    return nullptr;
   }
 };
 
@@ -168,11 +193,18 @@ inline uint32_t compute_shortcuts_ui_sig(const ShortcutsState &st = shortcuts_st
   h = (h ^ static_cast<uint32_t>(st.dock_items.size())) * 16777619U;
   h = (h ^ static_cast<uint32_t>(st.pinned_items.size())) * 16777619U;
   for (const auto &it : st.dock_items) {
+    h = (h ^ static_cast<uint32_t>(it.kind)) * 16777619U;
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.state + 2))) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.badge_style)) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.accent)) * 16777619U;
+    h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.page_target + 1))) * 16777619U;
+    for (unsigned char c : it.value_text) {
+      h = (h ^ static_cast<uint32_t>(c)) * 16777619U;
+    }
+    h = (h ^ 0xFFU) * 16777619U;
   }
   for (const auto &it : st.pinned_items) {
+    h = (h ^ static_cast<uint32_t>(it.kind)) * 16777619U;
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.state + 2))) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.badge_style)) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.accent)) * 16777619U;
@@ -181,6 +213,11 @@ inline uint32_t compute_shortcuts_ui_sig(const ShortcutsState &st = shortcuts_st
     h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.row + 1))) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.col_span)) * 16777619U;
     h = (h ^ static_cast<uint32_t>(it.row_span)) * 16777619U;
+    h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(it.page_target + 1))) * 16777619U;
+    for (unsigned char c : it.value_text) {
+      h = (h ^ static_cast<uint32_t>(c)) * 16777619U;
+    }
+    h = (h ^ 0xFFU) * 16777619U;
   }
   for (const auto &pt : st.pinned_page_titles) {
     h = (h ^ static_cast<uint32_t>(pt.page)) * 16777619U;

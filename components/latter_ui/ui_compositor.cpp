@@ -672,6 +672,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   } else if (rs.nav.gui_page == PageId::PINNED) {
     sig ^= (compute_shortcuts_ui_sig() | 1U);
     sig ^= (static_cast<uint32_t>(rs.nav.pinned_menu_page + 1) * 2654435761U);
+    sig ^= (static_cast<uint32_t>(rs.nav.pinned_return_page + 2) * 2246822519U);
   } else if (rs.nav.gui_page == PageId::TIME) {
     uint32_t th = 2166136261U;
     const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);

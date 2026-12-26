@@ -129,6 +129,7 @@ struct TileGridEntry {
   const char *subtitle{nullptr};
   bool active{false};
   bool disabled{false};
+  bool enable_long_press{false};
   int8_t state{-1};  // -1 = stateless, 0 = off, 1 = on, 2 = unavailable
   bool inverted_badge{false};
   bool has_accent{false};

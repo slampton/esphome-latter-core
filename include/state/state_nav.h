@@ -196,6 +196,7 @@ struct NavRuntimeState {
   int tools_subpage = 0;
   int tools_menu_page = 0;
   int pinned_menu_page = 0;
+  int pinned_return_page = -1;
   ShortcutOrigin shortcut_origin = ShortcutOrigin::NONE;
   int shortcut_origin_pinned_page = 0;
   std::string pinned_feedback = "";

@@ -58,6 +58,7 @@ inline void reset_common_nav_fields(DeviceRuntimeState &rs, uint32_t now_ms) {
   rs.nav.tools_subpage = 0;
   rs.nav.tools_menu_page = 0;
   rs.nav.pinned_menu_page = 0;
+  rs.nav.pinned_return_page = -1;
   rs.nav.sky_weather_subpage = 0;
   rs.nav.settings_pin_unlocked = false;
   rs.nav.pending_settings_route = RouteId::NONE;
@@ -105,6 +106,9 @@ void leave_active_app(DeviceRuntimeState &rs,
   }
   if (next_page != PageId::HOME_HUB) {
     home_hub_state().more_open = false;
+  }
+  if (next_page != PageId::PINNED) {
+    rs.nav.pinned_return_page = -1;
   }
   if (next_page != PageId::SYSTEM) {
     rs.nav.settings_pin_unlocked = false;
@@ -233,6 +237,7 @@ void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs
 
   if (chosen_app == PageId::PINNED) {
     rs.nav.pinned_menu_page = 0;
+    rs.nav.pinned_return_page = -1;
     rs.nav.menu_scroll_active = false;
   } else if (chosen_app == PageId::CALENDAR) {
     const auto &prefs = persisted_prefs();

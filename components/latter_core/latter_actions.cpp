@@ -375,6 +375,20 @@ int emit_area_browse_list_impl(std::string_view area_id, int page, int page_size
   return req_id;
 }
 
+int emit_area_browse_entity_impl(std::string_view entity_id) {
+  const int req_id = latter_rpc::issue_req_id(latter_rpc::SlotChannel::AREA_ENTITIES);
+  const std::string req_str = std::to_string(req_id);
+  latter_rpc::emit(nullptr, "area_browse", {
+    {"req_id", req_str},
+    {"mode", "entity"},
+    {"area_id", ""},
+    {"domain_filter", entity_id},
+    {"page", "1"},
+    {"page_size", "1"},
+  });
+  return req_id;
+}
+
 // 7. area_action (entity control + alarm panel service)
 void emit_area_action_impl(std::string_view entity_id,
                            std::string_view action,

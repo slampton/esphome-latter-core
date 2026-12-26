@@ -103,6 +103,11 @@ constexpr bool cameras_at_root(const latter_core::DeviceRuntimeState &rs,
   return !rs.cameras.quick_reply_open;
 }
 
+constexpr bool pinned_at_root(const latter_core::DeviceRuntimeState &rs,
+                              const latter_core::PersistedDevicePrefs &) noexcept {
+  return rs.nav.pinned_return_page < 0;
+}
+
 constexpr bool always_hhmm(int) noexcept { return true; }
 constexpr bool never_hhmm(int) noexcept { return false; }
 constexpr bool home_overlay_hhmm(int subpage) noexcept {
@@ -162,7 +167,7 @@ inline constexpr std::array<AppDescriptor, 14> kAppDescriptors = {{
     // 11: PageId::PINNED
     {latter_core::PageId::PINNED,
      false, true, false, true,
-     &app_registry_detail::always_root, &app_registry_detail::never_hhmm},
+     &app_registry_detail::pinned_at_root, &app_registry_detail::never_hhmm},
     // 12: PageId::CALENDAR
     {latter_core::PageId::CALENDAR,
      true, true, false, true,

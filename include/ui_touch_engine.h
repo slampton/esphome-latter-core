@@ -821,6 +821,11 @@ class TouchGestureEngine {
                                       latter_core::DeviceRuntimeState &rs,
                                       const UiTouchRuntime &rt,
                                       uint32_t now_ms);
+  static bool open_entity_inspector_from_shortcut_(const latter_core::ShortcutItem &item,
+                                                   latter_core::ShortcutOrigin origin,
+                                                   latter_core::DeviceRuntimeState &rs,
+                                                   const UiTouchRuntime &rt,
+                                                   uint32_t now_ms);
   static void launch_dock_app_(int chosen_app, latter_core::DeviceRuntimeState &rs,
                                const UiTouchRuntime &rt, uint32_t now_ms);
   static void enter_settings_route_(latter_core::RouteId route_id,

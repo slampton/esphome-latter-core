@@ -95,7 +95,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122501") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122601") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -322,21 +322,21 @@ void test_universal_shortcuts_and_pinned_app() {
       if (i > 0) out.push_back(kProtocolRecordSep);
       const int idx = start_i + i;
       if (idx == 0) {
-        out.append("route|weather:moon||Moon Phase||0|-1|||||||");
+        out.append("route|weather:moon||Moon Phase||0|-1||||||||");
       } else if (idx == 1) {
-        out.append("entity|light.nursery|toggle|Nursery Light|mdi:ceiling-light|0|1|||||||");
+        out.append("entity|light.nursery|toggle|Nursery Light|mdi:ceiling-light|0|1||||||||");
       } else {
         out.append("entity|script.helper_" + std::to_string(idx) + "|turn_on|Helper " +
-                   std::to_string(idx) + "|mdi:bell-ring|1|-1|||||||");
+                   std::to_string(idx) + "|mdi:bell-ring|1|-1||||||||");
       }
     }
     return out;
   };
 
   const std::string dock_blob =
-      std::string("route|app:pinned||Pinned||0|-1|||||||") + kProtocolRecordSep +
-      "entity|script.call_jordan|turn_on|Call Jordan|mdi:bell-ring|1|-1|||||||" + kProtocolRecordSep +
-      "route|weather:moon||Moon Phase||0|-1|||||||";
+      std::string("route|app:pinned||Pinned||0|-1||||||||") + kProtocolRecordSep +
+      "entity|script.call_jordan|turn_on|Call Jordan|mdi:bell-ring|1|-1||||||||" + kProtocolRecordSep +
+      "route|weather:moon||Moon Phase||0|-1||||||||";
 
   LATTER_CHECK(!parse_proto_shortcuts_payload(build_sc_chunk(7, 1, 0, 3, dock_blob, 60, make_pin_slice(0, 24))));
   LATTER_CHECK(shortcuts_state().pinned_items.empty());
