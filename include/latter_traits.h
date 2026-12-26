@@ -179,12 +179,12 @@
 #define LATTER_AUDIO_DAC_VOL_MIN_PM 480
 #endif
 #ifndef LATTER_AUDIO_DAC_VOL_MAX_PM
-#define LATTER_AUDIO_DAC_VOL_MAX_PM 750
+#define LATTER_AUDIO_DAC_VOL_MAX_PM 800
 #endif
 static_assert(LATTER_AUDIO_DAC_VOL_MIN_PM >= 50 &&
                   LATTER_AUDIO_DAC_VOL_MIN_PM < LATTER_AUDIO_DAC_VOL_MAX_PM &&
-                  LATTER_AUDIO_DAC_VOL_MAX_PM <= 750,
-              "LATTER_AUDIO_DAC_VOL_{MIN,MAX}_PM must stay within clean unclipped ES8311 range (50..750)");
+                  LATTER_AUDIO_DAC_VOL_MAX_PM <= 850,
+              "LATTER_AUDIO_DAC_VOL_{MIN,MAX}_PM must stay within calibrated ES8311 range (50..850)");
 #ifndef LATTER_BACKLIGHT_PWM_HZ
 #define LATTER_BACKLIGHT_PWM_HZ 2000
 #endif

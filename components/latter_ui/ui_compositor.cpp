@@ -865,7 +865,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     sig ^= (cl_sig | 1U);
   } else if (rs.nav.gui_page == PageId::MUSIC) {
     const auto &ms = media_state();
-    const bool is_playing_eff = is_music_playing_for_compositor(ms, ctx.local_media_playing, ctx.now_ms);
+    const bool is_playing_eff =
+        is_music_playing_effective(!ms.is_local, ctx.local_media_playing, ms.state, ctx.now_ms);
     uint32_t mu_sig = 2166136261U;
     auto hash_sv = [&](std::string_view sv) {
       for (unsigned char c : sv) mu_sig = (mu_sig ^ c) * 16777619U;

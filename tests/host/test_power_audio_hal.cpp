@@ -1038,7 +1038,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(audio_hal_es7210_yaml.find("hal_configure_es8311_soft_ramp(") != std::string::npos);
   LATTER_CHECK(audio_hal_es8311_yaml.find("hal_configure_es8311_soft_ramp(") != std::string::npos);
   LATTER_CHECK(audio_pipe_yaml.find("audio_dac_vol_min: \"48%\"") != std::string::npos);
-  LATTER_CHECK(audio_pipe_yaml.find("audio_dac_vol_max: \"75%\"") != std::string::npos);
+  LATTER_CHECK(audio_pipe_yaml.find("audio_dac_vol_max: \"80%\"") != std::string::npos);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "volume_min: ${audio_dac_vol_min}") == 2U);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "volume_max: ${audio_dac_vol_max}") == 2U);
   LATTER_CHECK(audio_pipe_yaml.find("volume_initial: 100%") == std::string::npos);

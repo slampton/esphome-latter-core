@@ -1954,6 +1954,50 @@ void test_aa_font_live_fb_blending_no_halo() {
     LATTER_CHECK(compute_idle_state_signature(ctx) != sig_np_nofb);
     rs.music.action_feedback.clear();
 
+    // Regression: local playback resume after VA when HA active_media ("playing") arrives
+    // before Sendspin starts latter_media_player (ctx.local_media_playing false -> true) must
+    // invalidate idle_state_sig and force a full redraw so the HUD switches from Play to Pause.
+    {
+      ms = latter_core::MediaState{};
+      ms.is_local = true;
+      ms.state = "playing";
+      ms.playback_state = latter_core::MediaPlaybackState::Playing;
+      ms.playing = true;
+      ms.title = "Heart-Shaped Box";
+      rs.music.view = latter_core::MusicView::NOW_PLAYING;
+      rs.music.drilldown = latter_core::MusicDrilldown::NONE;
+      rs.music.takeover = latter_core::MusicTakeover::NONE;
+      rs.music.hud_active = true;
+      rs.music.hud_timer = ctx.now_ms;
+      ctx.local_media_playing = false;
+
+      const int sub_np = compute_active_subpage_id(rs);
+      const uint32_t sig_pre_audio = compute_idle_state_signature(ctx);
+      dirty_band() = DirtyBandTracker{};
+      LATTER_CHECK(dirty_band().begin_frame(
+          latter_core::PageId::MUSIC, sub_np, 0U, false, 1200, sig_pre_audio, 100, false));
+
+      ctx.local_media_playing = true;
+      const uint32_t sig_local_playing = compute_idle_state_signature(ctx);
+      LATTER_CHECK(sig_local_playing != sig_pre_audio);
+      LATTER_CHECK(dirty_band().begin_frame(
+          latter_core::PageId::MUSIC, sub_np, 0U, false, 1200, sig_local_playing, 100, false));
+      LATTER_CHECK(dirty_band().is_full());
+
+      // Remote speaker optimistic pause override (and its 2.5s expiry) must also invalidate.
+      ms.is_local = false;
+      ctx.local_media_playing = false;
+      latter_core::clear_remote_play_override();
+      const uint32_t sig_rem_play = compute_idle_state_signature(ctx);
+      latter_core::set_remote_play_override(false, ctx.now_ms);
+      const uint32_t sig_rem_opt_pause = compute_idle_state_signature(ctx);
+      LATTER_CHECK(sig_rem_opt_pause != sig_rem_play);
+      ctx.now_ms += 3000U;
+      LATTER_CHECK(compute_idle_state_signature(ctx) == sig_rem_play);
+      ctx.now_ms -= 3000U;
+      latter_core::clear_remote_play_override();
+    }
+
     // Leave MusicTakeover::VOLUME cleanly so static s_last_music_audio_vol_pct resets.
     rs.nav.gui_page = latter_core::PageId::HOME;
     (void)compute_live_sec_active(ctx);

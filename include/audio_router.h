@@ -152,20 +152,20 @@ inline bool wake_word_should_run(std::string_view ww_mode,
 // Must match volume_min / volume_max of latter_media_player & latter_sound_player
 // (single-sourced from latter_core.audio.dac_vol_{min,max} in components/latter_core/__init__.py).
 // ES8311 REG32 is 0.5 dB/step linear-in-dB (0x00=-95.5 dB, 0xBF=191/255=0.75=0.0 dB unity,
-// 0xFF=+32.0 dB; 127.5 dB full register span). Default 0.48..0.75 (-34.5..0.0 dB unity) with a
+// 0xFF=+32.0 dB; 127.5 dB full register span). Default 0.48..0.80 (-34.5..+6.5 dB) with a
 // Sendspin/Sonos perceptual v^1.5 amplitude taper gives natural micro-speaker loudness from
-// 5% whisper (-30.5 dB) through 70% full (-4.5 dB) to 100% peak output (0.0 dB unity, zero clip).
+// 5% whisper (-27.5 dB) through 60% default (0.0 dB unity) to 100% peak output (+6.5 dB).
 inline constexpr float kMediaVolumeMin =
     static_cast<float>(LATTER_AUDIO_DAC_VOL_MIN_PM) / 1000.0f;
 inline constexpr float kMediaVolumeMax =
     static_cast<float>(LATTER_AUDIO_DAC_VOL_MAX_PM) / 1000.0f;
 // Voice/TTS tracks media_dac_volume() 1:1 (matching normalized media and neural TTS loudness
-// without an artificial boost jump), floored at -14.0 dB (0.64) when muted/whisper-quiet and
-// capped at kMediaVolumeMax (0.0 dB unity) so vocal peaks never clip in ES8311.
+// without an artificial boost jump), floored at 14.0 dB below kMediaVolumeMax (0.69 at 0.80 max)
+// when muted/whisper-quiet and capped at kMediaVolumeMax.
 inline constexpr float kVoiceFloorDacVolume =
-    (kMediaVolumeMax < 0.64f)
-        ? kMediaVolumeMax
-        : ((kMediaVolumeMin > 0.64f) ? kMediaVolumeMin : 0.64f);
+    ((kMediaVolumeMax - 0.11f) < kMediaVolumeMin)
+        ? kMediaVolumeMin
+        : (kMediaVolumeMax - 0.11f);
 inline constexpr float kFindMyDacVolume = kMediaVolumeMax;
 
 // Smooth perceptual Sendspin/Sonos amplitude taper (amp = a_min + (1 - a_min) * v^1.5)
