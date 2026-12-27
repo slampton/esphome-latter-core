@@ -1090,15 +1090,15 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
       LATTER_CHECK(prev_r != nullptr && next_r != nullptr && fab_r != nullptr);
       // Symmetric subheader arrows around screen center.
       LATTER_CHECK(std::abs(((prev_r->cx() + next_r->cx()) / 2) - (SCREEN_W / 2)) <= 1);
-      // Floating "+" FAB strictly right-side above the mode bar; on Wide Week/Month sits in top-right subheader (D-108 Q13).
+      // Floating "+" FAB always sits bottom-right strictly above the mode bar across all 4 tabs & 9 geometries (D-100 / D-140).
+      const CalendarAddFabGeom exp_fab = compute_calendar_add_fab_geom(
+          SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
+          LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY);
+      LATTER_CHECK(fab_r->cx() == exp_fab.cx);
+      LATTER_CHECK(fab_r->cy() == exp_fab.cy);
       LATTER_CHECK(fab_r->cx() > (SCREEN_W / 2));
+      LATTER_CHECK(fab_r->cy() > ly_cal.cal_sub_y());
       LATTER_CHECK((fab_r->y1 + static_cast<int>(fab_r->hit_pad)) < ly_cal.mode_bar_zone_top());
-      if (ly_cal.cal_wide_layout() &&
-          (rs.cal.subpage == CalendarSubpage::WEEK || rs.cal.subpage == CalendarSubpage::MONTH)) {
-        LATTER_CHECK(fab_r->cy() == ly_cal.cal_sub_y());
-        LATTER_CHECK((next_r->x1 + static_cast<int>(next_r->hit_pad)) <
-                     (fab_r->x0 - static_cast<int>(fab_r->hit_pad)));
-      }
       // Zero padded AABB overlap between FAB and CHEVRON_DOWN / underlying list/week/month hits.
       const int fx0 = fab_r->x0 - static_cast<int>(fab_r->hit_pad);
       const int fx1 = fab_r->x1 + static_cast<int>(fab_r->hit_pad);
