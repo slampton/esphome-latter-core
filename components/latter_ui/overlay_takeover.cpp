@@ -1,6 +1,7 @@
 #include "ui_compositor.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -51,7 +52,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const auto &ly = layout();
   const int cta_h = action_pill_std_h(kUiScaleMilli);
   const int hdr_y = ly.hdr_y;
-  const ContentBand band = ly.content_band(false, false, false);
+  const ContentBand band = ly.takeover_band(/*has_header=*/true);
 
   if (st.find_my_active) {
     const int base_r = std::max(32, SCREEN_MIN_R / 4);
@@ -72,7 +73,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
         {sub_h, dp_px(kGapRelatedDp), dp_px(4)},
         {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
     };
-    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true);
+    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
 
     ui::shadow_print(it, st.cx, vs.cy[0], ctx.font_date, st.col_white, UiTextAlign::CENTER, "LATTER");
     ui::shadow_print(it, st.cx, vs.cy[1], ctx.font_date, ctx.theme_primary, UiTextAlign::CENTER, "COMPANION");
@@ -109,7 +110,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
         {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
         {cta_h, pill_gap, pill_gap},
     };
-    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true);
+    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
 
     ui::shadow_print(it, st.cx, vs.cy[0], ctx.font_time, st.col_white, UiTextAlign::CENTER, cur_t_buf);
     if (!st.is_24h_format && ampm_buf[0] != '\0') {
@@ -150,7 +151,7 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       {lbl_h, dp_px(kGapRelatedDp), dp_px(4)},
       {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
   };
-  const VStackLayout vs = solve_vstack(band.top, band.bot, items, 3, true);
+  const VStackLayout vs = solve_vstack(band.top, band.bot, items, 3, true, kVStackOpticalTopPct);
 
   ui::shadow_print(it, st.cx, vs.cy[0], ctx.font_time, st.col_white, UiTextAlign::CENTER, "00:00");
   const std::string t_lbl = st.va_timer_name.empty()
@@ -174,58 +175,115 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
   // 1. OTA Firmware Update In Progress
   if (st.ota_in_progress) {
     frame_base(it, st.col_bg);
-    const int pct = std::max(0, std::min(100, st.ota_progress_pct));
+    const auto &ly = layout();
+    const int pct = std::clamp(st.ota_progress_pct, 0, 100);
     if constexpr (LATTER_ROUND_DISPLAY != 0) {
       const int r_in = std::max(24, SCREEN_MIN_R - dp_px(13));
       const int r_out = std::max(r_in + 4, SCREEN_MIN_R - dp_px(5));
-      for (int i = 0; i <= pct; i++) {
+      for (int i = 0; i < 100; ++i) {
         const float rad = (static_cast<float>(i) / 100.0f) * 2.0f * PI_F - HALF_PI_F;
         float s = 0.0f;
         float c = 1.0f;
         fast_sincos(rad, s, c);
-        fast_line(it, st.cx + static_cast<int>(static_cast<float>(r_in) * c),
-                  st.cy + static_cast<int>(static_cast<float>(r_in) * s),
-                  st.cx + static_cast<int>(static_cast<float>(r_out) * c),
-                  st.cy + static_cast<int>(static_cast<float>(r_out) * s), st.col_silver);
-      }
-    } else {
-      const int ota_bw = std::min(dp_px(280), SCREEN_W - 48);
-      const int ota_bx = st.cx - (ota_bw / 2);
-      const int ota_fill = (ota_bw * pct) / 100;
-      const int bar_y = st.cy + dp_px(104);
-      const int bar_h = std::max(6, dp_px(10));
-      fill_rect_row_major(it, ota_bx, bar_y, ota_bw, bar_h, st.col_dark_gray);
-      if (ota_fill > 0) {
-        fill_rect_row_major(it, ota_bx, bar_y, ota_fill, bar_h, st.theme_primary);
+        const UiColor tick_c = (i < pct) ? st.theme_primary : kChromeTrack;
+        fast_line(it,
+                  st.cx + static_cast<int>(std::lround(static_cast<float>(r_in) * c)),
+                  st.cy + static_cast<int>(std::lround(static_cast<float>(r_in) * s)),
+                  st.cx + static_cast<int>(std::lround(static_cast<float>(r_out) * c)),
+                  st.cy + static_cast<int>(std::lround(static_cast<float>(r_out) * s)),
+                  tick_c);
       }
     }
-    const int ota_prog_y = st.cy + dp_px(8);
-    const int ota_title_y = ota_prog_y - std::max(dp_px(68), (kAutoFonts.time * 40) / 100 + (kAutoFonts.date / 2) + dp_px(18));
-    const int ota_status_y = ota_prog_y + std::max(dp_px(57), (kAutoFonts.time * 40) / 100 + (kAutoFonts.small / 2) + dp_px(18));
-    fast_print(it, st.cx, ota_title_y, ctx.font_date, st.col_white, UiTextAlign::CENTER, "FIRMWARE UPDATE");
+    const ContentBand band = ly.takeover_band(/*has_header=*/false);
+    const int title_h = std::max(dp_px(24), kAutoFonts.date);
+    const int prog_h = std::max(dp_px(44), kAutoFonts.time);
+    const int status_h = std::max(dp_px(18), kAutoFonts.small);
+    const int bar_h = std::max(8, dp_px(10));
+    VStackItem items[4]{};
+    int n = 0;
+    items[n++] = {title_h, 0, -1};
+    items[n++] = {prog_h, dp_px(kGapRelatedDp), dp_px(6)};
+    items[n++] = {status_h, dp_px(kGapTightDp), dp_px(4)};
+    if constexpr (LATTER_ROUND_DISPLAY == 0) {
+      items[n++] = {bar_h, dp_px(kGapSectionDp), dp_px(12)};
+    }
+    const VStackLayout vs = solve_vstack(band.top, band.bot, items, n, true, kVStackOpticalTopPct);
+
+    const int title_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], title_h, dp_px(22)));
+    const UiFontView title_font = ui::pick_fitting_font(
+        "FIRMWARE UPDATE", title_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+    const std::string fit_title = fit_text_to_width_font("FIRMWARE UPDATE", title_max_w, title_font);
+    fast_print(it, st.cx, vs.cy[0], title_font, st.col_white, UiTextAlign::CENTER, fit_title.c_str());
+
     char prog_buf[32];
     std::snprintf(prog_buf, sizeof(prog_buf), "%d%%", pct);
-    fast_print(it, st.cx, ota_prog_y, ctx.font_time, st.col_white, UiTextAlign::CENTER, prog_buf);
+    fast_print(it, st.cx, vs.cy[1], ctx.font_time, st.col_white, UiTextAlign::CENTER, prog_buf);
+
     const char *status_msg = "Preparing flash...";
     if (pct >= 99) status_msg = "Rebooting device...";
     else if (pct >= 85) status_msg = "Verifying image...";
     else if (pct >= 10) status_msg = "Writing flash memory...";
-    fast_print(it, st.cx, ota_status_y, ctx.font_small, st.col_slate, UiTextAlign::CENTER, status_msg);
+    const int status_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], status_h, dp_px(22)));
+    const std::string fit_status = fit_text_to_width_font(status_msg, status_max_w, ctx.font_small);
+    fast_print(it, st.cx, vs.cy[2], ctx.font_small, st.col_slate, UiTextAlign::CENTER, fit_status.c_str());
+
+    if constexpr (LATTER_ROUND_DISPLAY == 0) {
+      const int bar_cy = vs.cy[3];
+      const int bar_w = std::min({ly.max_content_w(300),
+                                  ly.band_safe_span(bar_cy, bar_h, dp_px(24)),
+                                  dp_px(280)});
+      const int bar_x0 = st.cx - (bar_w / 2);
+      const int bar_y0 = bar_cy - (bar_h / 2);
+      const float bar_r = 0.5f * static_cast<float>(bar_h);
+      fill_round_rect_aa(it, bar_x0, bar_y0, bar_w, bar_h, bar_r, kChromeTrack);
+      const int bar_fill = (bar_w * pct) / 100;
+      if (bar_fill >= bar_h) {
+        fill_round_rect_aa(it, bar_x0, bar_y0, bar_fill, bar_h, bar_r, st.theme_primary);
+      } else if (bar_fill > 0) {
+        fill_round_rect_aa(it, bar_x0, bar_y0, std::min(bar_w, bar_h), bar_h, bar_r, st.theme_primary);
+      }
+    }
     return true;
   }
 
   // 2. Hibernation Shutdown Countdown
   if (st.is_hibernating) {
     frame_base(it, st.col_bg);
+    const auto &ly = layout();
+    const ContentBand band = ly.takeover_band(/*has_header=*/false);
+    const int title_h = std::max(dp_px(24), kAutoFonts.date);
+    const int sub_h = std::max(dp_px(18), kAutoFonts.small);
     if (st.hibernate_countdown_val > 0) {
-      fast_print(it, st.cx, st.cy - dp_px(65), ctx.font_date, st.col_white, UiTextAlign::CENTER, "HIBERNATING");
+      const int num_h = std::max(dp_px(34), kAutoFonts.chrono);
+      const VStackItem items[3] = {
+          {title_h, 0, -1},
+          {num_h, dp_px(kGapRelatedDp), dp_px(6)},
+          {sub_h, dp_px(kGapRelatedDp), dp_px(6)},
+      };
+      const VStackLayout vs = solve_vstack(band.top, band.bot, items, 3, true, kVStackOpticalTopPct);
+      const int title_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], title_h, dp_px(20)));
+      const UiFontView title_font = ui::pick_fitting_font(
+          "HIBERNATING", title_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+      fast_print(it, st.cx, vs.cy[0], title_font, st.col_white, UiTextAlign::CENTER, "HIBERNATING");
       char c_buf[16];
       std::snprintf(c_buf, sizeof(c_buf), "%d", st.hibernate_countdown_val);
-      fast_print(it, st.cx, st.cy + dp_px(5), ctx.font_chrono_time, st.col_silver, UiTextAlign::CENTER, c_buf);
-      fast_print(it, st.cx, st.cy + dp_px(65), ctx.font_small, st.col_slate, UiTextAlign::CENTER, "Tap screen to stay awake");
+      fast_print(it, st.cx, vs.cy[1], ctx.font_chrono_time, st.theme_primary, UiTextAlign::CENTER, c_buf);
+      const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], sub_h, dp_px(20)));
+      const std::string fit_sub = fit_text_to_width_font("Tap screen to stay awake", sub_max_w, ctx.font_small);
+      fast_print(it, st.cx, vs.cy[2], ctx.font_small, st.col_slate, UiTextAlign::CENTER, fit_sub.c_str());
     } else {
-      fast_print(it, st.cx, st.cy - dp_px(10), ctx.font_date, st.col_white, UiTextAlign::CENTER, "HIBERNATING");
-      fast_print(it, st.cx, st.cy + dp_px(30), ctx.font_small, st.col_slate, UiTextAlign::CENTER, "Shutting down...");
+      const VStackItem items[2] = {
+          {title_h, 0, -1},
+          {sub_h, dp_px(kGapRelatedDp), dp_px(6)},
+      };
+      const VStackLayout vs = solve_vstack(band.top, band.bot, items, 2, true, kVStackOpticalTopPct);
+      const int title_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], title_h, dp_px(20)));
+      const UiFontView title_font = ui::pick_fitting_font(
+          "HIBERNATING", title_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+      fast_print(it, st.cx, vs.cy[0], title_font, st.col_white, UiTextAlign::CENTER, "HIBERNATING");
+      const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], sub_h, dp_px(20)));
+      const std::string fit_sub = fit_text_to_width_font("Shutting down...", sub_max_w, ctx.font_small);
+      fast_print(it, st.cx, vs.cy[1], ctx.font_small, st.col_slate, UiTextAlign::CENTER, fit_sub.c_str());
     }
     return true;
   }

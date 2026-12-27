@@ -585,16 +585,36 @@ void render_camera_video_placeholder(Rgb565Surface &it, const UiFrameContext &ct
                                      const CameraRect &vp, const char *title, const char *subtitle,
                                      UiColor icon_col) {
   fill_rect_row_major(it, vp.x0, vp.y0, vp.w, vp.h, kChromeGridBg);
-  const int cy = vp.cy();
-  ui::draw_icon_camera(it, vp.cx(), cy - dp_px(22), dp_px(22), icon_col, true);
-  if (title != nullptr && title[0] != '\0') {
+  const bool has_title = (title != nullptr && title[0] != '\0');
+  const bool has_sub = (subtitle != nullptr && subtitle[0] != '\0');
+  const int icon_r = std::min(dp_px(22), std::max(12, vp.h / 6));
+  const int line_h = std::max(dp_px(18), kAutoFonts.small);
+  const int pad_y = std::min(dp_px(8), std::max(2, vp.h / 8));
+  VStackItem items[3]{};
+  int n = 0;
+  items[n++] = {2 * icon_r, 0, -1};
+  int title_idx = -1;
+  int sub_idx = -1;
+  if (has_title) {
+    title_idx = n;
+    items[n++] = {line_h, dp_px(kGapRelatedDp), dp_px(4)};
+  }
+  if (has_sub) {
+    sub_idx = n;
+    items[n++] = {line_h, has_title ? dp_px(kGapTightDp) : dp_px(kGapRelatedDp), dp_px(4)};
+  }
+  const VStackLayout vs = solve_vstack(
+      vp.y0 + pad_y, vp.y0 + vp.h - pad_y, items, n, true, kVStackOpticalTopPct);
+
+  ui::draw_icon_camera(it, vp.cx(), vs.cy[0], icon_r, icon_col, true);
+  if (title_idx >= 0) {
     const std::string fit = fit_text_to_width_font(std::string(title), std::max(60, vp.w - dp_px(24)), ctx.font_small);
-    ui::shadow_print(it, vp.cx(), cy + dp_px(16), ctx.font_small, ctx.col_white,
+    ui::shadow_print(it, vp.cx(), vs.cy[title_idx], ctx.font_small, ctx.col_white,
                      TextAlign::CENTER, fit.c_str());
   }
-  if (subtitle != nullptr && subtitle[0] != '\0') {
+  if (sub_idx >= 0) {
     const std::string fit = fit_text_to_width_font(std::string(subtitle), std::max(60, vp.w - dp_px(24)), ctx.font_small);
-    ui::shadow_print(it, vp.cx(), cy + dp_px(42), ctx.font_small, ctx.col_slate,
+    ui::shadow_print(it, vp.cx(), vs.cy[sub_idx], ctx.font_small, ctx.col_slate,
                      TextAlign::CENTER, fit.c_str());
   }
 }

@@ -6365,6 +6365,129 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
     area_ctx_state().world_clocks_summary = saved_wc_summary;
   }
 
+  // 9. Symmetric takeover_band(), optical centering (kVStackOpticalTopPct), OTA round/rect
+  //    theme_primary parity & optical vertical balance across all 9 geometries.
+  {
+    const ContentBand tb_hdr = ly.takeover_band(/*has_header=*/true);
+    const ContentBand tb_raw = ly.takeover_band(/*has_header=*/false);
+    LATTER_CHECK(std::abs((tb_hdr.top + tb_hdr.bot) - SCREEN_H) <= 1);
+    LATTER_CHECK(std::abs((tb_raw.top + tb_raw.bot) - SCREEN_H) <= 1);
+    {
+      const VStackItem opt_items[2] = {{40, 0, -1}, {40, 20, 4}};
+      const VStackLayout opt_vs = solve_vstack(0, 400, opt_items, 2, true, kVStackOpticalTopPct);
+      const int top_gap = opt_vs.top[0];
+      const int bot_gap = 400 - opt_vs.bot[1];
+      LATTER_CHECK(top_gap < bot_gap);
+    }
+
+    const UiColor custom_accent(0x20, 0xD8, 0x70);
+    const uint16_t accent_hw = encode_hw_rgb565(custom_accent);
+    const uint16_t track_hw = encode_hw_rgb565(kChromeTrack);
+    const UiColor saved_accent = fix.ctx.theme_primary;
+    fix.ctx.theme_primary = custom_accent;
+
+    // 9a. OTA Firmware Update at 50%: theme_primary progress on BOTH round & non-round + optical balance.
+    {
+      fix.fill(0U);
+      backdrop_active() = false;
+      frame_hits().clear();
+      frame_base_begin();
+      SystemTakeoverState st = SystemTakeoverState::from_context(fix.ctx);
+      st.ota_in_progress = true;
+      st.ota_progress_pct = 50;
+      set_clip_y_band(0, SCREEN_H - 1);
+      LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, st));
+      reset_clip_y_band();
+
+      if constexpr (LATTER_ROUND_DISPLAY != 0) {
+        const int r_in = std::max(24, SCREEN_MIN_R - dp_px(13));
+        const int r_in_sq = (r_in - 3) * (r_in - 3);
+        const int r_text_sq = (r_in - 6) * (r_in - 6);
+        int right_accent_px = 0;
+        int left_accent_px = 0;
+        int left_track_px = 0;
+        int text_min_y = SCREEN_H;
+        int text_max_y = -1;
+        for (int y = 0; y < SCREEN_H; ++y) {
+          const int dy = y - SCREEN_CY;
+          for (int x = 0; x < SCREEN_W; ++x) {
+            const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
+            if (px == 0U) continue;
+            const int dx = x - SCREEN_CX;
+            const int d2 = dx * dx + dy * dy;
+            if (d2 >= r_in_sq) {
+              if (dx > dp_px(8)) {
+                if (px == accent_hw) ++right_accent_px;
+              } else if (dx < -dp_px(8)) {
+                if (px == accent_hw) ++left_accent_px;
+                if (px == track_hw) ++left_track_px;
+              }
+            } else if (d2 < r_text_sq) {
+              if (y < text_min_y) text_min_y = y;
+              if (y > text_max_y) text_max_y = y;
+            }
+          }
+        }
+        LATTER_CHECK(right_accent_px > 40);
+        LATTER_CHECK(left_accent_px == 0);
+        LATTER_CHECK(left_track_px > 40);
+        LATTER_CHECK(text_min_y < text_max_y);
+        LATTER_CHECK(((text_min_y + text_max_y) / 2) <= SCREEN_CY);
+      } else {
+        int accent_px = 0;
+        int track_px = 0;
+        int min_y = SCREEN_H;
+        int max_y = -1;
+        for (int y = 0; y < SCREEN_H; ++y) {
+          for (int x = 0; x < SCREEN_W; ++x) {
+            const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
+            if (px == 0U) continue;
+            if (y < min_y) min_y = y;
+            if (y > max_y) max_y = y;
+            if (px == accent_hw) ++accent_px;
+            if (px == track_hw) ++track_px;
+          }
+        }
+        LATTER_CHECK(accent_px > 50);
+        LATTER_CHECK(track_px > 50);
+        LATTER_CHECK(min_y < max_y);
+        LATTER_CHECK(((min_y + max_y) / 2) <= SCREEN_CY);
+        LATTER_CHECK(min_y <= (SCREEN_H - 1 - max_y));
+      }
+    }
+
+    // 9b. Hibernation countdown & shutdown: optically centered at or above SCREEN_CY.
+    for (int cd : {3, 0}) {
+      fix.fill(0U);
+      backdrop_active() = false;
+      frame_hits().clear();
+      frame_base_begin();
+      SystemTakeoverState st = SystemTakeoverState::from_context(fix.ctx);
+      st.is_hibernating = true;
+      st.hibernate_countdown_val = cd;
+      set_clip_y_band(0, SCREEN_H - 1);
+      LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, st));
+      reset_clip_y_band();
+      int min_y = SCREEN_H;
+      int max_y = -1;
+      int accent_px = 0;
+      for (int y = 0; y < SCREEN_H; ++y) {
+        for (int x = 0; x < SCREEN_W; ++x) {
+          const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
+          if (px == 0U) continue;
+          if (y < min_y) min_y = y;
+          if (y > max_y) max_y = y;
+          if (px == accent_hw) ++accent_px;
+        }
+      }
+      LATTER_CHECK(min_y < max_y);
+      LATTER_CHECK(((min_y + max_y) / 2) <= SCREEN_CY);
+      if (cd > 0) LATTER_CHECK(accent_px > 10);
+    }
+
+    fix.ctx.theme_primary = saved_accent;
+  }
+
   reset_runtime_state();
 }
 

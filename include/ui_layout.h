@@ -182,6 +182,18 @@ struct UiLayout {
     return ContentBand{top, top + avail, avail, top + avail / 2};
   }
 
+  // Symmetric safe band for full-screen takeovers and modals (no Home pill or mode bar):
+  // mirrors top bezel/header clearance symmetrically at the bottom so centered stacks
+  // sit on SCREEN_CY (and pair cleanly with kVStackOpticalTopPct) instead of sagging low.
+  constexpr ContentBand takeover_band(bool has_header = true) const {
+    const int top = has_header
+                        ? (hdr_y + dp_px(22))
+                        : dp_px(is_round ? 26 : 22);
+    const int sym_bot = h - top;
+    const int avail = (sym_bot > top + 40) ? (sym_bot - top) : 40;
+    return ContentBand{top, top + avail, avail, top + avail / 2};
+  }
+
   constexpr bool cal_wide_layout() const {
     return (frame.w_dp >= 500) && !is_round && (spec.corner_r <= dp_px(32));
   }

@@ -116,6 +116,13 @@ inline constexpr int kGapRelatedDp = 14;  // related siblings (icon -> title, st
 inline constexpr int kGapSectionDp = 24;  // distinct logical sections (hero -> status -> deck)
 inline constexpr int kGapActionDp  = 30;  // hero / content -> primary CTA pill
 
+// Canonical vertical centering weights (% of remaining slack placed above the stack):
+//   - kVStackCenterTopPct  (50%): exact geometric centering.
+//   - kVStackOpticalTopPct (47%): subtle museum-mat optical poise (47/53 top/bottom) so
+//     full-screen takeovers & modals feel lifted and balanced rather than sagging below center.
+inline constexpr int kVStackCenterTopPct  = 50;
+inline constexpr int kVStackOpticalTopPct = 47;
+
 struct VStackItem {
   int h{0};           // item visual height in px
   int gap_before{0};  // preferred gap above this item in px (ignored for index 0)
@@ -136,8 +143,11 @@ struct VStackLayout {
 // Computes centered (or top-anchored) vertical positions for up to kMaxItems elements
 // inside [band_top, band_bot] using fixed dp gaps, compressing only gaps proportionally
 // above their per-item min_gap floor when the band is tighter than the natural height.
+// `top_weight_pct` controls the slack split above vs. below when `center == true`
+// (50 = geometric center; kVStackOpticalTopPct = 47 for optical gallery-mat poise).
 inline constexpr VStackLayout solve_vstack(
-    int band_top, int band_bot, const VStackItem *items, int count, bool center = true) noexcept {
+    int band_top, int band_bot, const VStackItem *items, int count,
+    bool center = true, int top_weight_pct = kVStackCenterTopPct) noexcept {
   VStackLayout out{};
   if (items == nullptr || count <= 0) return out;
   const int n = (count > VStackLayout::kMaxItems) ? VStackLayout::kMaxItems : count;
@@ -190,7 +200,8 @@ inline constexpr VStackLayout solve_vstack(
   out.total_h = sum_h + eff_sum_gap;
   int y = band_top;
   if (center && band_h > out.total_h) {
-    y = band_top + (band_h - out.total_h) / 2;
+    const int pct = (top_weight_pct < 0) ? 0 : ((top_weight_pct > 100) ? 100 : top_weight_pct);
+    y = band_top + ((band_h - out.total_h) * pct) / 100;
   }
   for (int i = 0; i < n; ++i) {
     if (i > 0) y += gaps[i];

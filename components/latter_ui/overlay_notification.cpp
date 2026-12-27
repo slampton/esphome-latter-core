@@ -228,7 +228,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   render_bezel_alert_border(it, cx, cy, ring_c);
   const char *hdr_lbl = is_crit ? "CRITICAL ALERT" : (is_warn ? "WARNING" : "NOTIFICATION");
   render_page_header(it, cx, hdr_lbl, ctx.font_small);
-  const ContentBand band = ly.content_band(false, false, false);
+  const ContentBand band = ly.takeover_band(/*has_header=*/true);
   const int icon_r = ui::hero_icon_r(dp_px(84));
   const int dis_h = action_pill_std_h(kUiScaleMilli);
   const int title_h = std::max(dp_px(24), kAutoFonts.date);
@@ -250,7 +250,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   }
   const int dis_idx = n;
   items[n++] = {dis_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)};
-  const VStackLayout vs = solve_vstack(band.top, band.bot, items, n, true);
+  const VStackLayout vs = solve_vstack(band.top, band.bot, items, n, true, kVStackOpticalTopPct);
 
   ui::draw_icon_bell(it, cx, vs.cy[0], icon_r, accent_c, true);
   ui::shadow_print(it, cx, vs.cy[1], ctx.font_date, st.col_white, UiTextAlign::CENTER, fit_title.c_str());

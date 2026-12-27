@@ -1330,35 +1330,41 @@ void confirm_modal(Rgb565Surface &it, int cx, const char *title,
 
   const bool has_l1 = (line1 != nullptr && line1[0] != '\0');
   const bool has_l2 = (line2 != nullptr && line2[0] != '\0');
+  const ContentBand band = ly.takeover_band(/*has_header=*/true);
   const int btn_h = action_pill_std_h(kUiScaleMilli);
-  const int line_step = dp_px(32);
-  const int gap_btn = dp_px(42);
-  const int text_h = (has_l1 ? dp_px(24) : 0) +
-                     ((has_l1 && has_l2) ? line_step : (has_l2 ? dp_px(24) : 0));
-  const int group_h = text_h + ((text_h > 0) ? gap_btn : 0) + btn_h;
-  const int band_top = ly.hdr_y + dp_px(30);
-  const int band_bot = ly.back_y - dp_px(16);
-  const int group_y0 = band_top + std::max(0, (band_bot - band_top - group_h) / 2);
+  const int line_h = std::max(dp_px(18), kAutoFonts.small);
 
-  const int y1 = group_y0 + dp_px(12);
-  const int y2 = has_l1 ? (y1 + line_step) : y1;
+  VStackItem items[3]{};
+  int n = 0;
+  int l1_idx = -1;
+  int l2_idx = -1;
   if (has_l1) {
-    const int w1 = std::min(ly.max_content_w(), ly.safe_span(y1, dp_px(18)));
-    const std::string f1 = fit_text_to_width_font(std::string(line1), w1, font_body);
-    shadow_print(it, cx, y1, font_body, col_white, UiTextAlign::CENTER, f1.c_str());
+    l1_idx = n;
+    items[n++] = {line_h, 0, -1};
   }
   if (has_l2) {
-    const int w2 = std::min(ly.max_content_w(), ly.safe_span(y2, dp_px(18)));
-    const std::string f2 = fit_text_to_width_font(std::string(line2), w2, font_body);
-    shadow_print(it, cx, y2, font_body, col_slate, UiTextAlign::CENTER, f2.c_str());
+    l2_idx = n;
+    items[n++] = {line_h, has_l1 ? dp_px(kGapTightDp) : 0, dp_px(2)};
   }
-  const int btn_y = std::min(band_bot - btn_h / 2,
-                             group_y0 + text_h + ((text_h > 0) ? gap_btn : 0) + btn_h / 2);
+  const int btn_idx = n;
+  items[n++] = {btn_h, (has_l1 || has_l2) ? dp_px(kGapActionDp) : 0, dp_px(kGapRelatedDp)};
+  const VStackLayout vs = solve_vstack(band.top, band.bot, items, n, true, kVStackOpticalTopPct);
+
+  if (l1_idx >= 0) {
+    const int w1 = std::min(ly.max_content_w(), ly.safe_span(vs.cy[l1_idx], dp_px(18)));
+    const std::string f1 = fit_text_to_width_font(std::string(line1), w1, font_body);
+    shadow_print(it, cx, vs.cy[l1_idx], font_body, col_white, UiTextAlign::CENTER, f1.c_str());
+  }
+  if (l2_idx >= 0) {
+    const int w2 = std::min(ly.max_content_w(), ly.safe_span(vs.cy[l2_idx], dp_px(18)));
+    const std::string f2 = fit_text_to_width_font(std::string(line2), w2, font_body);
+    shadow_print(it, cx, vs.cy[l2_idx], font_body, col_slate, UiTextAlign::CENTER, f2.c_str());
+  }
   const ActionPillSpec specs[2] = {
       {cancel_lbl, cancel_wid, chrome_card_brd_on(), chrome_card_bg_off(), col_white, 0, nullptr},
       {confirm_lbl, confirm_wid, confirm_border, confirm_bg, col_white, 1, nullptr},
   };
-  action_pill_row(it, btn_y, btn_h, std::min(ly.max_content_w(360), dp_px(348)),
+  action_pill_row(it, vs.cy[btn_idx], btn_h, std::min(ly.max_content_w(360), dp_px(348)),
                   action_pill_std_w(kUiScaleMilli), dp_px(12), specs, 2, font_body, dp_px(16));
 }
 
@@ -1399,7 +1405,7 @@ void game_over_sheet(Rgb565Surface &it, int cx, int cy,
   }
   const int cta_idx = n;
   items[n++] = {pill_h, dp_px(kGapSectionDp), dp_px(kGapTightDp)};
-  const VStackLayout vs = solve_vstack(scrim_top + pad_y, scrim_bot - pad_y, items, n, true);
+  const VStackLayout vs = solve_vstack(scrim_top + pad_y, scrim_bot - pad_y, items, n, true, kVStackOpticalTopPct);
 
   shadow_print(it, cx, vs.cy[0], font_hdr, title_col, UiTextAlign::CENTER, title, true);
   if (score_idx >= 0) {

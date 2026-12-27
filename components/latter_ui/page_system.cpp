@@ -535,7 +535,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         {line_h, dp_px(kGapRelatedDp), dp_px(4)},
         {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
     };
-    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true);
+    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
     const int y_inst = vs.cy[0];
     const int y_avail = vs.cy[1];
     const int y_summ = vs.cy[2];
