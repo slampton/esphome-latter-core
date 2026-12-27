@@ -125,6 +125,7 @@ void test_quick_actions_d074() {
   using namespace latter_ui;
   using namespace latter_core;
 
+  LATTER_CHECK(WidgetId::QUICK_ASSIST_BTN == 70);
   LATTER_CHECK(WidgetId::QUICK_VOL_DOWN_BTN == 78);
   LATTER_CHECK(WidgetId::QUICK_VOL_UP_BTN == 79);
   LATTER_CHECK(WidgetId::QUICK_DND_TOGGLE == 76);
@@ -409,10 +410,11 @@ void test_live_touch_engine_end_to_end_5geom() {
   eng.on_touch_up(6490U);
   LATTER_CHECK(eng.runtime().speaker_vol_pct() == 65);  // restored from pre_mute_volume_pct
 
-  // 2c. 2-up Bento toggles (Bedtime + Do Not Disturb)
+  // 2c. 3-up Quick Action tiles (Bedtime + Do Not Disturb + Voice Assist)
   const HitRegion *bed_hit = frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE);
   const HitRegion *dnd_hit = frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE);
-  LATTER_CHECK(bed_hit != nullptr && dnd_hit != nullptr);
+  const HitRegion *ast_hit = frame_hits().find_by_id(WidgetId::QUICK_ASSIST_BTN);
+  LATTER_CHECK(bed_hit != nullptr && dnd_hit != nullptr && ast_hit != nullptr);
   eng.on_touch_down(bed_hit->cx(), bed_hit->cy(), 6650U);
   eng.on_touch_up(6690U);
   LATTER_CHECK(prefs.bedtime_active);
@@ -420,38 +422,60 @@ void test_live_touch_engine_end_to_end_5geom() {
   eng.on_touch_up(6890U);
   LATTER_CHECK(prefs.do_not_disturb);
 
-  // 2d. Power Stage (Option P1)
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_SCREEN_OFF_BTN) != nullptr);
+  // Assist tile dismisses Quick Actions and invokes START_VOICE_ASSISTANT
+  s_cmds.clear();
+  eng.on_touch_down(ast_hit->cx(), ast_hit->cy(), 6940U);
+  eng.on_touch_up(6970U);
+  LATTER_CHECK(!rs.nav.quick_actions_open);
+  LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_VOICE_ASSISTANT) != s_cmds.end());
+  rs.nav.quick_actions_open = true;
+
+  // 2d. Power Stage (D-141: labeled Screen Off pill + safety gap + compact Slide-to-Hibernate)
+  const HitRegion *scr_off_hit = frame_hits().find_by_id(WidgetId::QUICK_SCREEN_OFF_BTN);
+  LATTER_CHECK(scr_off_hit != nullptr);
 #if LATTER_HAS_BATTERY
   {
     const HitRegion *hib_hit = frame_hits().find_by_id(WidgetId::QUICK_HIBERNATE_BTN);
     LATTER_CHECK(hib_hit != nullptr);
     const auto qag = compute_quick_actions_geom();
+    LATTER_CHECK(qag.pwr_gap > qag.tile_gap);
+    LATTER_CHECK(scr_off_hit->x1 < hib_hit->x0);
+
+    // Tapping near the right edge of Screen Off must NOT arm Hibernate and must fire TURN_SCREEN_OFF
     s_cmds.clear();
-    // Right-side tap must NOT arm or trigger hibernate
-    eng.on_touch_down(qag.hib_thumb_max_x, hib_hit->cy(), 7000U);
+    eng.on_touch_down(scr_off_hit->x1 - 2, scr_off_hit->cy(), 7100U);
     LATTER_CHECK(!rs.nav.qa_hib_drag_armed);
-    eng.on_touch_up(7040U);
+    eng.on_touch_up(7140U);
+    LATTER_CHECK(!rs.nav.quick_actions_open);
+    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::TURN_SCREEN_OFF) != s_cmds.end());
+    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) == s_cmds.end());
+    rs.nav.quick_actions_open = true;
+
+    s_cmds.clear();
+    // Right-side tap on Hibernate track must NOT arm or trigger hibernate
+    eng.on_touch_down(qag.hib_thumb_max_x, hib_hit->cy(), 7260U);
+    LATTER_CHECK(!rs.nav.qa_hib_drag_armed);
+    eng.on_touch_up(7300U);
     LATTER_CHECK(rs.nav.quick_actions_open);
     LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) == s_cmds.end());
 
     // Partial slide (< 210/255) snaps back without hibernating
-    eng.on_touch_down(qag.hib_thumb_min_x, hib_hit->cy(), 7200U);
+    eng.on_touch_down(qag.hib_thumb_min_x, hib_hit->cy(), 7400U);
     LATTER_CHECK(rs.nav.qa_hib_drag_armed);
     const int half_x = (qag.hib_thumb_min_x + qag.hib_thumb_max_x) / 2;
-    eng.on_touch_move(half_x, hib_hit->cy(), 7240U);
+    eng.on_touch_move(half_x, hib_hit->cy(), 7440U);
     LATTER_CHECK(rs.nav.qa_hib_slide_q8 > 0U && rs.nav.qa_hib_slide_q8 < 210U);
-    eng.on_touch_up(7280U);
+    eng.on_touch_up(7480U);
     LATTER_CHECK(rs.nav.quick_actions_open);
-    LATTER_CHECK(is_qa_hib_snapback_active(rs, 7320U));
-    LATTER_CHECK(!is_qa_hib_snapback_active(rs, 7550U));
+    LATTER_CHECK(is_qa_hib_snapback_active(rs, 7520U));
+    LATTER_CHECK(!is_qa_hib_snapback_active(rs, 7750U));
     LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) == s_cmds.end());
 
     // Full slide (>= 210/255) commits START_INSTANT_HIBERNATION and clears Quick Actions
-    eng.on_touch_down(qag.hib_thumb_min_x, hib_hit->cy(), 7600U);
-    eng.on_touch_move(qag.hib_thumb_max_x, hib_hit->cy(), 7660U);
+    eng.on_touch_down(qag.hib_thumb_min_x, hib_hit->cy(), 7800U);
+    eng.on_touch_move(qag.hib_thumb_max_x, hib_hit->cy(), 7860U);
     LATTER_CHECK(rs.nav.qa_hib_slide_q8 >= 210U);
-    eng.on_touch_up(7680U);
+    eng.on_touch_up(7880U);
     LATTER_CHECK(!rs.nav.quick_actions_open);
     LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) != s_cmds.end());
     rs.nav.quick_actions_open = true;
@@ -461,8 +485,8 @@ void test_live_touch_engine_end_to_end_5geom() {
   // Close Quick Actions via bottom Pull-Shade Handle (BACK_BUTTON)
   const HitRegion *qa_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
   LATTER_CHECK(qa_back != nullptr);
-  eng.on_touch_down(qa_back->cx(), qa_back->cy(), 7850U);
-  eng.on_touch_up(7890U);
+  eng.on_touch_down(qa_back->cx(), qa_back->cy(), 8020U);
+  eng.on_touch_up(8060U);
   LATTER_CHECK(!rs.nav.quick_actions_open);
 
   // 3. Live PIN Gate entry (6-digit PIN + v1: session-key wrapping + zero plaintext leak)

@@ -866,11 +866,11 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
       }
     }
 #if LATTER_HAS_BATTERY
-    else {
+    else if (qwid == WidgetId::NONE) {
       const HitRegion *sl_hit = frame_hits().hit_test(tx, ty, kHitHorizSlider);
       if (sl_hit != nullptr && sl_hit->widget_id == WidgetId::QUICK_HIBERNATE_BTN) {
         const auto g = compute_quick_actions_geom();
-        if (tx <= g.hib_thumb_min_x + g.hib_thumb_r + dp_px(24)) {
+        if (tx >= g.hib_x0 - dp_px(4) && tx <= g.hib_thumb_min_x + g.hib_thumb_r + dp_px(16)) {
           rs.nav.qa_hib_drag_armed = true;
           rs.nav.qa_hib_release_ms = 0U;
           rs.nav.qa_hib_release_q8 = 0U;
@@ -1024,6 +1024,12 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
   } else if (wid == WidgetId::QUICK_DND_TOGGLE &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rt.sw_toggle(PrefKey::DO_NOT_DISTURB);
+    rt.schedule_disp();
+  } else if (wid == WidgetId::QUICK_ASSIST_BTN &&
+             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+    rs.nav.clear_quick_actions();
+    rt.cmd(UiHostCmd::START_VOICE_ASSISTANT);
+    mark_dirty_full();
     rt.schedule_disp();
   } else if (wid == WidgetId::QUICK_SCREEN_OFF_BTN &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {

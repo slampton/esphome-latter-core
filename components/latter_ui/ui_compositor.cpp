@@ -476,6 +476,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     qa_sig = (qa_sig ^ (prefs.is_24h() ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ (prefs.do_not_disturb ? 1U : 0U)) * 16777619U;
+    qa_sig = (qa_sig ^ (ctx.ha_connected ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.screensaver_mode)) * 16777619U;
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.screensaver_style)) * 16777619U;
     if (is_day_night_sky_wallpaper_url(area_ctx_state().wallpaper_url)) {

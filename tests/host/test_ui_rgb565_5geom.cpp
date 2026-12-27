@@ -203,6 +203,7 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          wid == WidgetId::QUICK_BRI_SLIDER ||
          wid == WidgetId::QUICK_BEDTIME_TOGGLE ||
          wid == WidgetId::QUICK_DND_TOGGLE ||
+         wid == WidgetId::QUICK_ASSIST_BTN ||
          wid == WidgetId::QUICK_SCREEN_OFF_BTN ||
          wid == WidgetId::QUICK_SCREENSAVER_BTN ||
          wid == WidgetId::QUICK_HIBERNATE_BTN ||
@@ -1991,8 +1992,14 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     LATTER_CHECK(qa_bri_hit != nullptr);
     LATTER_CHECK(qa_bed_hit != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_ASSIST_BTN) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_SCREEN_OFF_BTN) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+    // Tiered vertical section spacing & volume visual level bar geometry (D-141).
+    const auto qag_check = compute_quick_actions_geom();
+    LATTER_CHECK(qag_check.gap_section > qag_check.gap_levels);
+    LATTER_CHECK(qag_check.vol_bar_w >= 24 && qag_check.vol_bar_h >= 5);
+    LATTER_CHECK(qag_check.pwr_gap > qag_check.tile_gap);
     // Brightness slider catches drags near its lower rail edge without stealing Volume/Bento taps.
     const HitRegion *bri_exact = frame_hits().hit_test(qa_bri_hit->cx(), qa_bri_hit->y1 - 1, kHitHorizSlider);
     LATTER_CHECK(bri_exact != nullptr && bri_exact->widget_id == WidgetId::QUICK_BRI_SLIDER);

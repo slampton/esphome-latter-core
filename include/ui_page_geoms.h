@@ -1321,7 +1321,7 @@ inline constexpr WeatherSunGeom compute_weather_sun_geom(
 }
 
 // ==============================================================================
-// Quick Actions Control Shade Geometry & Slide-to-Hibernate Helpers (D-134)
+// Quick Actions Control Shade Geometry & Slide-to-Hibernate Helpers (D-134 / D-141)
 // ==============================================================================
 struct QuickActionsGeom {
   int cx{SCREEN_CX};
@@ -1329,29 +1329,35 @@ struct QuickActionsGeom {
   int row_cy[4]{};
   int row_h[4]{};
   int row_w[4]{};
-  // Zone 0: Brightness tactile thumb capsule
+  int gap_levels{14};
+  int gap_section{22};
+  // Zone 0: Brightness tactile thumb capsule (clean % readout, zero mode-text clutter)
   int bri_x0{0};
   int bri_y0{0};
   int bri_track_x0{0};
   int bri_track_w{120};
   int bri_bar_h{12};
   int bri_thumb_r{10};
-  // Zone 1: Volume stepper deck (Mute orb + [- | % | +] rocker)
+  // Zone 1: Volume stepper deck (Mute orb + [- | % + level bar | +] rocker)
   int vol_mute_cx{0};
   int vol_mute_r{22};
   int vol_card_x0{0};
   int vol_card_w{160};
   int vol_btn_w{48};
-  // Zone 2: 2-Up Bento toggles (Bedtime + Do Not Disturb)
-  int tile_gap{10};
-  int bento_tile_w{120};
-  int bento_left_cx{0};
-  int bento_right_cx{0};
-  // Zone 3: Power stage (Battery: Screen Off orb + Slide to Hibernate; Mains: 2-Up or Centered Screen Off)
-  int pwr_orb_cx{0};
-  int pwr_orb_r{22};
+  int vol_bar_x0{0};
+  int vol_bar_w{64};
+  int vol_bar_h{6};
+  // Zone 2: 3-Up Quick Action tiles (Bedtime, Do Not Disturb, Assist)
+  int tile_gap{14};
+  int bento_tile_w{100};
+  int tile_cx[3]{};
+  // Zone 3: Power stage (Battery: Screen Off pill + safety gap + Slide to Hibernate;
+  //                       Mains: 2-Up Screensaver / Screen Off pills or centered Screen Off)
+  int pwr_gap{18};
+  int scr_x0{0};
+  int scr_w{120};
   int hib_x0{0};
-  int hib_w{160};
+  int hib_w{140};
   int hib_thumb_r{18};
   int hib_thumb_min_x{0};
   int hib_thumb_max_x{0};
@@ -1375,31 +1381,42 @@ inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
   constexpr int corner_r = LATTER_CORNER_R;
   constexpr int view_scale_pct = LATTER_VIEW_SCALE_PCT;
   constexpr bool is_stationary = (LATTER_IS_STATIONARY != 0);
+  constexpr bool compact_round = round && (h < 400);
   const UiPanelLayout ly = compute_panel_layout(
       w, h, round, wearable, ppi, corner_r, view_scale_pct, is_stationary);
   const int s = ly.scale_milli;
   g.cx = ly.cx;
   g.min_hit = mm_to_px_for(7.0f, ppi);
 
-  const int band_top = ly.hdr_y + std::max(dp_px_for(20, s), kAutoFonts.small / 2 + dp_px_for(10, s));
-  const int band_bot = ly.back_y - dp_px_for(20, s);
+  const int band_top = ly.hdr_y + std::max(dp_px_for(18, s), kAutoFonts.small / 2 + dp_px_for(10, s));
+  const int band_bot = ly.back_y - dp_px_for(18, s);
   const int avail_h = std::max(140, band_bot - band_top);
-  const int min_gap = std::max(5, dp_px_for(7, s));
-  const int pref_gap = std::max(min_gap + 2, dp_px_for(LATTER_IS_STATIONARY ? 14 : 11, s));
 
-  int bri_h = std::clamp(dp_px_for(LATTER_IS_STATIONARY ? 52 : 46, s), 34, dp_px_for(58, s));
+  // Tiered ergonomic vertical rhythm: sibling level rows (Brightness / Volume) stay paired
+  // while distinct functional groups (Modes & Assist, Power Stage) get generous section breaks.
+  const int min_g_lvl = std::max(6, dp_px_for(8, s));
+  const int min_g_sec = std::max(9, dp_px_for(12, s));
+  const int pref_g_lvl = std::max(min_g_lvl + 2, dp_px_for(is_stationary ? 24 : (round ? 15 : 18), s));
+  const int pref_g_sec = std::max(min_g_sec + 4, dp_px_for(is_stationary ? 40 : (round ? 23 : 28), s));
+  const int min_gaps_sum = min_g_lvl + 2 * min_g_sec;
+
+  int bri_h = compact_round
+                  ? std::clamp(dp_px_for(44, s), 36, dp_px_for(48, s))
+                  : std::clamp(dp_px_for(is_stationary ? 56 : 50, s), 38, dp_px_for(64, s));
   int vol_h = bri_h;
   int pwr_h = (LATTER_HAS_BATTERY != 0)
                   ? bri_h
-                  : std::clamp(dp_px_for(LATTER_IS_STATIONARY ? 58 : 50, s), 36, dp_px_for(64, s));
-  const int pref_bento = dp_px_for(LATTER_IS_STATIONARY ? 72 : 60, s);
-  const int max_bento_budget = avail_h - (bri_h + vol_h + pwr_h + 3 * min_gap);
-  int bento_h = std::clamp(pref_bento, std::min(bri_h, std::max(34, max_bento_budget)),
-                           std::max(34, std::min(dp_px_for(82, s), max_bento_budget)));
+                  : std::clamp(dp_px_for(is_stationary ? 60 : 50, s), 38, dp_px_for(66, s));
+  const int pref_bento = compact_round
+                             ? dp_px_for(56, s)
+                             : dp_px_for(is_stationary ? 78 : 66, s);
+  const int max_bento_budget = avail_h - (bri_h + vol_h + pwr_h + min_gaps_sum);
+  int bento_h = std::clamp(pref_bento, std::min(bri_h, std::max(36, max_bento_budget)),
+                           std::max(36, std::min(dp_px_for(88, s), max_bento_budget)));
 
-  const int min_total = bri_h + vol_h + bento_h + pwr_h + 3 * min_gap;
+  const int min_total = bri_h + vol_h + bento_h + pwr_h + min_gaps_sum;
   if (min_total > avail_h) {
-    const int row_budget = std::max(128, avail_h - 3 * min_gap);
+    const int row_budget = std::max(128, avail_h - min_gaps_sum);
     const int base_row = std::max(32, row_budget / 4);
     bri_h = base_row;
     vol_h = base_row;
@@ -1409,14 +1426,17 @@ inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
 
   const VStackItem items[4] = {
       {bri_h, 0, -1},
-      {vol_h, pref_gap, min_gap},
-      {bento_h, pref_gap, min_gap},
-      {pwr_h, pref_gap, min_gap},
+      {vol_h, pref_g_lvl, min_g_lvl},
+      {bento_h, pref_g_sec, min_g_sec},
+      {pwr_h, pref_g_sec, min_g_sec},
   };
   const VStackLayout vs = solve_vstack(band_top, band_bot, items, 4, true);
+  g.gap_levels = std::max(0, vs.top[1] - vs.bot[0]);
+  g.gap_section = std::max(0, vs.top[2] - vs.bot[1]);
+
   const int hs[4] = {bri_h, vol_h, bento_h, pwr_h};
   const int side_inset = dp_px_for(14, s);
-  const int col_cap = std::min(ly.w - 2 * side_inset, dp_px_for(420, s));
+  const int col_cap = std::min(ly.w - 2 * side_inset, dp_px_for(460, s));
 
   for (int i = 0; i < 4; ++i) {
     g.row_cy[i] = vs.cy[i];
@@ -1427,49 +1447,64 @@ inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
     g.row_w[i] = rw & ~1;
   }
 
-  // Zone 0: Brightness capsule
+  // Zone 0: Brightness capsule (clean % readout reserved strictly for "100%" — never cut off)
   g.bri_x0 = g.cx - g.row_w[0] / 2;
   g.bri_y0 = g.row_cy[0] - g.row_h[0] / 2;
   g.bri_bar_h = std::clamp(dp_px_for(12, s), 8, 18);
   g.bri_thumb_r = std::clamp(g.bri_bar_h / 2 + dp_px_for(4, s), 8, 16);
-  const int bri_ic_space = dp_px_for(36, s);
-  const int bri_lbl_space = (g.row_w[0] >= dp_px_for(320, s)) ? dp_px_for(104, s) : dp_px_for(54, s);
+  const int bri_ic_space = dp_px_for(40, s);
+  const int bri_lbl_space = std::max(dp_px_for(56, s), (kAutoFonts.small * 28) / 10 + dp_px_for(18, s));
   g.bri_track_x0 = g.bri_x0 + bri_ic_space + dp_px_for(4, s);
   g.bri_track_w = std::max(dp_px_for(72, s), (g.bri_x0 + g.row_w[0] - bri_lbl_space) - g.bri_track_x0);
 
-  // Zone 1: Volume Stepper Deck (Option V1)
-  g.tile_gap = std::max(8, dp_px_for(10, s));
+  // Zone 1: Volume Stepper Deck (Mute orb + [- | % + visual level bar | +] rocker)
+  g.tile_gap = std::max(10, dp_px_for(is_stationary ? 18 : (compact_round ? 10 : 13), s));
   g.vol_mute_r = std::max(16, g.row_h[1] / 2);
   const int mute_d = 2 * g.vol_mute_r + 1;
   const int vol_x0 = g.cx - g.row_w[1] / 2;
   g.vol_mute_cx = vol_x0 + g.vol_mute_r;
   g.vol_card_x0 = vol_x0 + mute_d + g.tile_gap;
   g.vol_card_w = std::max(dp_px_for(120, s), g.row_w[1] - mute_d - g.tile_gap);
-  g.vol_btn_w = std::clamp(std::max(g.row_h[1], g.min_hit), g.row_h[1], std::max(g.row_h[1], g.vol_card_w / 3));
+  const int min_vol_btn = std::max(g.row_h[1], std::max(g.min_hit, is_stationary ? dp_px_for(64, s) : 0));
+  const int max_vol_btn = std::max(g.row_h[1], (g.vol_card_w * 34) / 100);
+  g.vol_btn_w = std::clamp(min_vol_btn, g.row_h[1], max_vol_btn);
+  const int vol_well_x0 = g.vol_card_x0 + g.vol_btn_w;
+  const int vol_well_w = std::max(24, g.vol_card_w - 2 * g.vol_btn_w);
+  const int vol_bar_pad = std::clamp(dp_px_for(12, s), 6, std::max(6, vol_well_w / 6));
+  g.vol_bar_x0 = vol_well_x0 + vol_bar_pad;
+  g.vol_bar_w = std::max(24, vol_well_w - 2 * vol_bar_pad);
+  g.vol_bar_h = std::clamp(dp_px_for(8, s), 6, 12);
 
-  // Zone 2: 2-Up Bento Toggles
-  g.bento_tile_w = std::max(dp_px_for(72, s), (g.row_w[2] - g.tile_gap) / 2);
-  const int bento_span = 2 * g.bento_tile_w + g.tile_gap;
-  g.bento_left_cx = g.cx - bento_span / 2 + g.bento_tile_w / 2;
-  g.bento_right_cx = g.cx + bento_span / 2 - g.bento_tile_w / 2;
+  // Zone 2: 3-Up Quick Action Tiles (Bedtime, Do Not Disturb, Assist)
+  g.bento_tile_w = std::max(dp_px_for(64, s), (g.row_w[2] - 2 * g.tile_gap) / 3);
+  const int bento_span = 3 * g.bento_tile_w + 2 * g.tile_gap;
+  const int bento_x0 = g.cx - bento_span / 2;
+  g.tile_cx[0] = bento_x0 + g.bento_tile_w / 2;
+  g.tile_cx[1] = g.cx;
+  g.tile_cx[2] = bento_x0 + bento_span - g.bento_tile_w / 2;
 
-  // Zone 3: Power Stage (Option P1)
-  g.pwr_orb_r = std::max(16, g.row_h[3] / 2);
-  const int pwr_orb_d = 2 * g.pwr_orb_r + 1;
+  // Zone 3: Power Stage (Battery: labeled Screen Off pill + safety gap + compact Slide to Hibernate;
+  //                       Mains: 2-Up Screensaver / Screen Off pills or centered Screen Off)
+  g.pwr_gap = std::max(g.tile_gap + dp_px_for(4, s),
+                       dp_px_for(is_stationary ? 24 : (compact_round ? 14 : 18), s));
   const int pwr_x0 = g.cx - g.row_w[3] / 2;
-  g.pwr_orb_cx = pwr_x0 + g.pwr_orb_r;
-  g.hib_x0 = pwr_x0 + pwr_orb_d + g.tile_gap;
-  g.hib_w = std::max(dp_px_for(110, s), g.row_w[3] - pwr_orb_d - g.tile_gap);
+  const int avail_pwr = std::max(120, g.row_w[3] - g.pwr_gap);
+  const int min_hib = std::min(avail_pwr / 2, dp_px_for(110, s));
+  const int max_scr = std::max(g.min_hit, avail_pwr - min_hib);
+  g.scr_w = std::clamp((avail_pwr * 49) / 100, std::min(g.min_hit, max_scr), max_scr);
+  g.scr_x0 = pwr_x0;
+  g.hib_x0 = pwr_x0 + g.scr_w + g.pwr_gap;
+  g.hib_w = std::max(dp_px_for(96, s), (pwr_x0 + g.row_w[3]) - g.hib_x0);
   const int hib_inset = std::max(3, dp_px_for(4, s));
   g.hib_thumb_r = std::max(12, g.row_h[3] / 2 - hib_inset);
   g.hib_thumb_min_x = g.hib_x0 + hib_inset + g.hib_thumb_r;
   g.hib_thumb_max_x = std::max(g.hib_thumb_min_x + 1, g.hib_x0 + g.hib_w - hib_inset - g.hib_thumb_r);
 
-  g.pwr_tile_w = std::max(dp_px_for(72, s), (g.row_w[3] - g.tile_gap) / 2);
-  const int pwr_span = 2 * g.pwr_tile_w + g.tile_gap;
+  g.pwr_tile_w = std::max(dp_px_for(84, s), (g.row_w[3] - g.pwr_gap) / 2);
+  const int pwr_span = 2 * g.pwr_tile_w + g.pwr_gap;
   g.pwr_left_cx = g.cx - pwr_span / 2 + g.pwr_tile_w / 2;
   g.pwr_right_cx = g.cx + pwr_span / 2 - g.pwr_tile_w / 2;
-  g.pwr_single_w = std::min(g.row_w[3], std::max(dp_px_for(210, s), g.min_hit * 2));
+  g.pwr_single_w = std::min(g.row_w[3], std::max(dp_px_for(220, s), g.min_hit * 2));
 
   // Bottom Pull-Shade Handle
   g.handle_y = ly.back_y;

@@ -228,6 +228,7 @@ script:
                 case C::SCHEDULE_BAND_DISP_UPDATE: latter_ui::schedule_band_disp_update(&id(disp1), arg0, arg1); break;
                 case C::WAKE_TO_ACTIVE: id(wake_to_active_state).execute(); break;
                 case C::APPLY_POWER_POLICY: id(apply_power_policy).execute(); break;
+                case C::START_VOICE_ASSISTANT: au.start_va_now(); break;
                 case C::CANCEL_VOICE_ASSISTANT: au.cancel_va_now(); break;
                 case C::ABORT_VOICE_ASSISTANT: au.abort_va_now(); break;
                 case C::CYCLE_PRIMARY_WAKE_WORD: au.cycle_primary_ww(); break;
