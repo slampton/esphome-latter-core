@@ -216,24 +216,8 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                     ui::chrome_card_bg_on(), ui::chrome_card_brd_on(),
                     kRadiusCardPx(), GlassVariant::Clear, st.col_white);
 
-    const char *bri_mdi = "mdi:white-balance-sunny";
-    UiColor bri_ic_c = st.col_white;
-    if (bri.kind == ActiveBrightnessTargetKind::BEDTIME) {
-      bri_mdi = "mdi:weather-night";
-      bri_ic_c = st.col_gold;
-    } else if (bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
-      bri_mdi = "mdi:brightness-auto";
-      bri_ic_c = st.col_silver;
-    } else if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
-               bri.kind == ActiveBrightnessTargetKind::DAY ||
-               bri.kind == ActiveBrightnessTargetKind::NIGHT) {
-      bri_mdi = "mdi:brightness-auto";
-      bri_ic_c = st.theme_primary;
-    }
-
-    const int ic_sz = std::clamp(dp_px(20), 15, 28);
-    const int ic_cx = x0 + dp_px(22);
-    render_mdi_icon(it, bri_mdi, ic_cx, y_mid, ic_sz, bri_ic_c, true, "mdi:brightness-6");
+    render_mdi_icon(it, "mdi:white-balance-sunny", g.bri_ic_cx, y_mid, g.bri_ic_sz,
+                    st.col_white, true, "mdi:brightness-6");
 
     const int bar_h = g.bri_bar_h;
     const int bar_y0 = y_mid - bar_h / 2;
@@ -450,27 +434,57 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
 
       if (hib_q8 < 200U && ctx.font_small != nullptr) {
         const int lbl_x0 = g.hib_thumb_min_x + g.hib_thumb_r + dp_px(4);
-        const int lbl_x1 = x0 + g.hib_w - dp_px(10);
+        const int lbl_x1 = x0 + g.hib_w - dp_px(8);
         const int lbl_max_w = std::max(28, lbl_x1 - lbl_x0);
-        const char *const kHibCands[4] = {"Slide to Hibernate", "Hibernate >", "Hibernate", "Hib >"};
-        const char *hib_lbl = kHibCands[3];
-        for (const char *cand : kHibCands) {
+        const int lbl_cx = (lbl_x0 + lbl_x1) / 2;
+
+        const char *hib_lbl = "Hibernate";
+        UiFontView hib_font = ui::pick_fitting_font(hib_lbl, lbl_max_w, ctx.font_small, ctx.font_micro);
+        if (hib_font == nullptr) hib_font = ctx.font_small;
+
+        int hib_lh = kAutoFonts.small;
+        {
           int fw = 0, fxo = 0, fbase = 0, fh = 0;
-          ctx.font_small->measure(cand, &fw, &fxo, &fbase, &fh);
-          if (fw <= lbl_max_w) {
-            hib_lbl = cand;
-            break;
-          }
+          hib_font->measure(hib_lbl, &fw, &fxo, &fbase, &fh);
+          if (fh > 0) hib_lh = fh;
         }
-        const std::string fit_hib = fit_text_to_width_font(std::string(hib_lbl), lbl_max_w, ctx.font_small);
+        const int ch_hh_i = std::clamp(dp_px(4), 3, 6);
+        const int ch_h = 2 * ch_hh_i;
+        const int v_pad = std::max(3, dp_px(4));
+        const VStackItem hib_items[2] = {
+            {hib_lh, 0, -1},
+            {ch_h, std::max(2, dp_px(3)), 1},
+        };
+        const VStackLayout hv = solve_vstack(y0 + v_pad, y0 + row_h - v_pad, hib_items, 2, true);
+
+        const std::string fit_hib = fit_text_to_width_font(std::string(hib_lbl), lbl_max_w, hib_font);
         const UiColor lbl_c = (hib_q8 > 110U) ? st.col_slate : st.col_white;
-        ui::shadow_print(it, (lbl_x0 + lbl_x1) / 2, y_mid, ctx.font_small, lbl_c,
+        ui::shadow_print(it, lbl_cx, hv.cy[0], hib_font, lbl_c,
                          UiTextAlign::CENTER, fit_hib.c_str());
+
+        // Graduated left-to-right AA chevrons (`› › ›`) give an unmistakable slide affordance
+        // on every battery geometry without truncating or dropping the directional cue.
+        const int ch_alphas[3] = {105, 175, 250};
+        const float ch_hh = static_cast<float>(ch_hh_i);
+        const float ch_w = std::max(3.5f, ch_hh * 1.15f);
+        const float ch_thick = std::max(1.6f, dp_f(1.8f));
+        const int ch_step = std::clamp(dp_px(12), 10, 16);
+        const float ch_cy = static_cast<float>(hv.cy[1]);
+        const int fade_alpha = (hib_q8 > 110U) ? 140 : 255;
+        for (int ci = 0; ci < 3; ++ci) {
+          const int ccx = lbl_cx + (ci - 1) * ch_step;
+          if (ccx <= thumb_x + g.hib_thumb_r + dp_px(2)) continue;
+          const float x_l = static_cast<float>(ccx) - ch_w * 0.5f;
+          const float x_r = static_cast<float>(ccx) + ch_w * 0.5f;
+          const int eff_a = (ch_alphas[ci] * fade_alpha) / 255;
+          ui::draw_aa_line(it, x_l, ch_cy - ch_hh, x_r, ch_cy, ch_thick, st.col_white, eff_a);
+          ui::draw_aa_line(it, x_r, ch_cy, x_l, ch_cy + ch_hh, ch_thick, st.col_white, eff_a);
+        }
       }
 
       fast_filled_circle_aa(it, thumb_x + 1, y_mid + 1, g.hib_thumb_r + 1, kChromeShadow);
       fast_filled_circle_aa(it, thumb_x, y_mid, g.hib_thumb_r, st.col_red);
-      fast_circle_aa(it, thumb_x, y_mid, static_cast<float>(g.hib_thumb_r), kChromeGlassSheen, 1.5f);
+      fast_circle_aa(it, thumb_x, y_mid, static_cast<float>(g.hib_thumb_r), kChromeGlassSheen, 1.6f);
       const int ic_sz = std::clamp((g.hib_thumb_r * 13) / 10, 14, dp_px(24));
       render_mdi_icon(it, "mdi:power", thumb_x, y_mid, ic_sz, st.col_white, true);
 

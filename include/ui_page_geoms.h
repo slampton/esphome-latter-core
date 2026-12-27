@@ -1334,6 +1334,8 @@ struct QuickActionsGeom {
   // Zone 0: Brightness tactile thumb capsule (clean % readout, zero mode-text clutter)
   int bri_x0{0};
   int bri_y0{0};
+  int bri_ic_cx{0};
+  int bri_ic_sz{24};
   int bri_track_x0{0};
   int bri_track_w{120};
   int bri_bar_h{12};
@@ -1452,9 +1454,12 @@ inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
   g.bri_y0 = g.row_cy[0] - g.row_h[0] / 2;
   g.bri_bar_h = std::clamp(dp_px_for(12, s), 8, 18);
   g.bri_thumb_r = std::clamp(g.bri_bar_h / 2 + dp_px_for(4, s), 8, 16);
-  const int bri_ic_space = dp_px_for(40, s);
+  const int bri_pad_l = dp_px_for(12, s);
+  const int bri_ic_cap = std::max(20, g.row_h[0] - dp_px_for(14, s));
+  g.bri_ic_sz = std::clamp(std::min(inline_icon_px_for(kAutoFonts.small), bri_ic_cap), 20, dp_px_for(32, s));
+  g.bri_ic_cx = g.bri_x0 + bri_pad_l + g.bri_ic_sz / 2;
   const int bri_lbl_space = std::max(dp_px_for(56, s), (kAutoFonts.small * 28) / 10 + dp_px_for(18, s));
-  g.bri_track_x0 = g.bri_x0 + bri_ic_space + dp_px_for(4, s);
+  g.bri_track_x0 = g.bri_x0 + bri_pad_l + g.bri_ic_sz + dp_px_for(12, s);
   g.bri_track_w = std::max(dp_px_for(72, s), (g.bri_x0 + g.row_w[0] - bri_lbl_space) - g.bri_track_x0);
 
   // Zone 1: Volume Stepper Deck (Mute orb + [- | % + visual level bar | +] rocker)
