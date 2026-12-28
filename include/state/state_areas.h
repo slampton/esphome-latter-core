@@ -48,13 +48,13 @@ inline constexpr uint16_t kRemVolHalfStep = 0x10U;
 inline constexpr uint16_t kRemCapTextInput = 0x01U;
 
 
-inline constexpr int kMaxThermostatZones  = 32;
-inline constexpr int kMaxEntryLockItems   = 32;
-inline constexpr int kMaxEntryGarageItems = 16;
+inline constexpr int kMaxThermostatZones  = kLimitThermostatsMaxRecords;
+inline constexpr int kMaxEntryLockItems   = kLimitLocksMaxRecords;
+inline constexpr int kMaxEntryGarageItems = kLimitGaragesMaxRecords;
 inline constexpr int kMaxEntryItems       = kMaxEntryLockItems + kMaxEntryGarageItems;
-inline constexpr int kMaxVacuumUnits      = 16;
-inline constexpr int kMaxAreaClimates     = 16;
-inline constexpr int kMaxBroadcastPhrases = 32;
+inline constexpr int kMaxVacuumUnits      = kLimitVacuumsMaxRecords;
+inline constexpr int kMaxAreaClimates     = kLimitAreaClimatesMaxRecords;
+inline constexpr int kMaxBroadcastPhrases = kLimitBroadcastPhrasesMaxRecords;
 
 struct ThermostatZoneItem {
   std::string entity_id = "";
@@ -328,7 +328,7 @@ struct RemoteSlotItem {
 };
 
 struct RemoteRuntimeState {
-  static constexpr int kMaxSlots = 64;
+  static constexpr int kMaxSlots = kLimitRemotesMaxRecords;
   int active_slot = 0;
   int control_page = 0;
   int mode_bar_win_start = 0;

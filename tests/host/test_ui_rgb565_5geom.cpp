@@ -1357,7 +1357,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026122801L, "LATTER_CORE_REV must match 2026122801L");
+  static_assert(LATTER_CORE_REV == 2026122802L, "LATTER_CORE_REV must match 2026122802L");
   static_assert(static_cast<size_t>(AreaCtxField::AREA_CLIMATES_SUMMARY) == 13U);
   static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 29U);
   static_assert(static_cast<size_t>(AreaCtxField::COUNT) == 30U);

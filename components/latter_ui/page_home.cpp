@@ -465,6 +465,14 @@ int collect_home_activities(
     int cur_day_of_week,
     int snoozed_slot) {
   int count = 0;
+  const uint8_t mask = activity_source_mask();
+  auto source_enabled = [mask](int kind) noexcept -> bool {
+    return (kind == 6) || ((mask & (1U << kind)) != 0U);
+  };
+  auto push_item = [&](HomeActivityItem &&item) {
+    if (count >= kMaxHomeActivity || !source_enabled(item.kind)) return;
+    out_items[count++] = std::move(item);
+  };
 
   if (is_doorbell_or_intercom_active() && count < kMaxHomeActivity) {
     const auto &cs = cameras_state();
@@ -475,44 +483,46 @@ int collect_home_activities(
          cs.doorbell_talk_state != "unknown")) {
       lbl = "Doorbell • Live";
     }
-    out_items[count++] = {6, 0, true, true, true, lbl};
+    push_item({6, 0, true, true, true, std::move(lbl)});
   }
 
   auto *t_slots = timer_slots();
   const int t_cnt = std::clamp<int>(runtime_state().timers.active_count, 1, kMaxTimers);
-  int run_order[kMaxTimers]{};
-  int n_run = 0;
-  for (int i = 0; i < t_cnt; ++i) {
-    if (t_slots[i].running) run_order[n_run++] = i;
-  }
-  for (int a = 0; a < n_run - 1; ++a) {
-    for (int b = a + 1; b < n_run; ++b) {
-      if (t_slots[run_order[b]].remaining_sec < t_slots[run_order[a]].remaining_sec) {
-        std::swap(run_order[a], run_order[b]);
+  if (source_enabled(1)) {
+    int run_order[kMaxTimers]{};
+    int n_run = 0;
+    for (int i = 0; i < t_cnt; ++i) {
+      if (t_slots[i].running) run_order[n_run++] = i;
+    }
+    for (int a = 0; a < n_run - 1; ++a) {
+      for (int b = a + 1; b < n_run; ++b) {
+        if (t_slots[run_order[b]].remaining_sec < t_slots[run_order[a]].remaining_sec) {
+          std::swap(run_order[a], run_order[b]);
+        }
       }
     }
-  }
-  for (int k = 0; k < n_run && count < kMaxHomeActivity; ++k) {
-    const int i = run_order[k];
-    const auto &s = t_slots[i];
-    const std::string t_name = s.name.empty() ? ("Timer " + std::to_string(i + 1)) : s.name;
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%s • %02d:%02d", t_name.c_str(), s.remaining_sec / 60, s.remaining_sec % 60);
-    out_items[count++] = {1, i, true, true, true, std::string(buf)};
+    for (int k = 0; k < n_run && count < kMaxHomeActivity; ++k) {
+      const int i = run_order[k];
+      const auto &s = t_slots[i];
+      const std::string t_name = s.name.empty() ? ("Timer " + std::to_string(i + 1)) : s.name;
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "%s • %02d:%02d", t_name.c_str(), s.remaining_sec / 60, s.remaining_sec % 60);
+      push_item({1, i, true, true, true, std::string(buf)});
+    }
   }
 
-  if (alarm_snooze_until > 0 && count < kMaxHomeActivity) {
-    out_items[count++] = {4, 0, true, true, true, "Alarm • Snoozed"};
+  if (alarm_snooze_until > 0 && source_enabled(4)) {
+    push_item({4, 0, true, true, true, "Alarm • Snoozed"});
   }
 
   const uint32_t sw_ms = stopwatch_running ? (now_ms - stopwatch_start_time) : stopwatch_elapsed_ms;
   char sw_buf[48] = "";
-  if (stopwatch_running || sw_ms > 0) {
+  if (source_enabled(2) && (stopwatch_running || sw_ms > 0)) {
     std::snprintf(sw_buf, sizeof(sw_buf), "Stopwatch • %02d:%02d.%d",
                   static_cast<int>((sw_ms / 60000U) % 60U), static_cast<int>((sw_ms / 1000U) % 60U),
                   static_cast<int>((sw_ms / 100U) % 10U));
-    if (stopwatch_running && count < kMaxHomeActivity) {
-      out_items[count++] = {2, 0, true, true, true, std::string(sw_buf)};
+    if (stopwatch_running) {
+      push_item({2, 0, true, true, true, std::string(sw_buf)});
     }
   }
 
@@ -520,7 +530,7 @@ int collect_home_activities(
   PendingAlarmEntry pend_alarms[kMaxAlarms]{};
   int n_pend_alarms = 0;
   const int eff_snoozed = (alarm_snooze_until > 0) ? ((snoozed_slot >= 0) ? snoozed_slot : snoozed_alarm_slot()) : -1;
-  if (alarm_snooze_until == 0 || eff_snoozed >= 1) {
+  if (source_enabled(4) && (alarm_snooze_until == 0 || eff_snoozed >= 1)) {
     const auto &prefs = persisted_prefs();
     const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
     for (int i = 0; i < a_cnt; ++i) {
@@ -547,7 +557,7 @@ int collect_home_activities(
   for (int a = 0; a < n_pend_alarms && count < kMaxHomeActivity; ++a) {
     const int mu = pend_alarms[a].mins_until;
     if (mu > 0 && mu <= kUpcomingAlarmPinMinutes) {
-      out_items[count++] = {4, pend_alarms[a].slot_1based, false, true, true, pend_alarms[a].label};
+      push_item({4, pend_alarms[a].slot_1based, false, true, true, pend_alarms[a].label});
     }
   }
 
@@ -555,66 +565,62 @@ int collect_home_activities(
   if (music_playing) music_queue_cleared() = false;
   const bool is_paused_st = is_music_paused_effective(music_playing, ms.is_local, ms.state);
   const bool has_valid_track = !music_title.empty() || !ms.title.empty();
-  if ((music_playing || !music_queue_cleared()) &&
-      audio_session().is_music_visible_on_home_activity(music_playing, is_paused_st, has_valid_track, now_ms) &&
-      count < kMaxHomeActivity) {
+  if (source_enabled(3) && (music_playing || !music_queue_cleared()) &&
+      audio_session().is_music_visible_on_home_activity(music_playing, is_paused_st, has_valid_track, now_ms)) {
     std::string m_txt = !music_title.empty() ? music_title : ms.title;
     if (m_txt.empty()) m_txt = "Now Playing";
     else if (!music_artist.empty()) m_txt = music_artist + " • " + m_txt;
-    out_items[count++] = {3, 0, music_playing, false, true, m_txt};
+    push_item({3, 0, music_playing, false, true, std::move(m_txt)});
   }
 
   for (int a = 0; a < n_pend_alarms && count < kMaxHomeActivity; ++a) {
     const int mu = pend_alarms[a].mins_until;
     if (mu > kUpcomingAlarmPinMinutes && mu <= kUpcomingAlarmDeckMinutes) {
-      out_items[count++] = {4, pend_alarms[a].slot_1based, false, false, true, pend_alarms[a].label};
+      push_item({4, pend_alarms[a].slot_1based, false, false, true, pend_alarms[a].label});
     }
   }
 
-  for (int i = 0; i < t_cnt && count < kMaxHomeActivity; ++i) {
-    if (!t_slots[i].running && t_slots[i].paused) {
-      const auto &s = t_slots[i];
-      const std::string t_name = s.name.empty() ? ("Timer " + std::to_string(i + 1)) : s.name;
-      char buf[64];
-      std::snprintf(buf, sizeof(buf), "%s • %02d:%02d", t_name.c_str(), s.remaining_sec / 60, s.remaining_sec % 60);
-      out_items[count++] = {1, i, false, false, true, std::string(buf)};
+  if (source_enabled(1)) {
+    for (int i = 0; i < t_cnt && count < kMaxHomeActivity; ++i) {
+      if (!t_slots[i].running && t_slots[i].paused) {
+        const auto &s = t_slots[i];
+        const std::string t_name = s.name.empty() ? ("Timer " + std::to_string(i + 1)) : s.name;
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%s • %02d:%02d", t_name.c_str(), s.remaining_sec / 60, s.remaining_sec % 60);
+        push_item({1, i, false, false, true, std::string(buf)});
+      }
     }
   }
-  if (!stopwatch_running && sw_ms > 0 && count < kMaxHomeActivity) {
-    out_items[count++] = {2, 0, false, false, true, std::string(sw_buf)};
+  if (source_enabled(2) && !stopwatch_running && sw_ms > 0) {
+    push_item({2, 0, false, false, true, std::string(sw_buf)});
   }
 
   CalendarRecord cal_recs[8];
-  const size_t n_cal = parse_calendar_records(calendar_agenda_raw, cal_recs, 8);
+  size_t n_cal = 0U;
   int added_today = 0;
-  for (size_t c = 0; c < n_cal && added_today < 3 && count < kMaxHomeActivity; ++c) {
-    if (cal_recs[c].time.rfind("TODAY", 0) == 0) {
-      out_items[count++] = {5, static_cast<int>(c), false, false, true,
-                            format_agenda_time_label(cal_recs[c].time, is_24h_format) + " • " + std::string(cal_recs[c].title)};
-      ++added_today;
+  if (source_enabled(5)) {
+    n_cal = parse_calendar_records(calendar_agenda_raw, cal_recs, 8);
+    for (size_t c = 0; c < n_cal && added_today < 3 && count < kMaxHomeActivity; ++c) {
+      if (cal_recs[c].time.rfind("TODAY", 0) == 0) {
+        push_item({5, static_cast<int>(c), false, false, true,
+                   format_agenda_time_label(cal_recs[c].time, is_24h_format) + " • " + std::string(cal_recs[c].title)});
+        ++added_today;
+      }
     }
   }
 
   for (int a = 0; a < n_pend_alarms && count < kMaxHomeActivity; ++a) {
     const int mu = pend_alarms[a].mins_until;
     if (mu <= 0 || mu > kUpcomingAlarmDeckMinutes) {
-      out_items[count++] = {4, pend_alarms[a].slot_1based, false, false, false, pend_alarms[a].label};
+      push_item({4, pend_alarms[a].slot_1based, false, false, false, pend_alarms[a].label});
     }
   }
-  if (added_today == 0 && n_cal > 0 && count < kMaxHomeActivity) {
-    out_items[count++] = {5, 0, false, false, false,
-                          format_agenda_time_label(cal_recs[0].time, is_24h_format) + " • " + std::string(cal_recs[0].title)};
+  if (source_enabled(5) && added_today == 0 && n_cal > 0) {
+    push_item({5, 0, false, false, false,
+               format_agenda_time_label(cal_recs[0].time, is_24h_format) + " • " + std::string(cal_recs[0].title)});
   }
 
-  const uint8_t mask = activity_source_mask();
-  int kept = 0;
-  for (int i = 0; i < count; i++) {
-    if ((out_items[i].kind == 6) || ((mask & (1U << out_items[i].kind)) != 0U)) {
-      if (kept != i) out_items[kept] = out_items[i];
-      kept++;
-    }
-  }
-  return kept;
+  return count;
 }
 
 namespace {

@@ -698,7 +698,7 @@ void parse_pinned_page_titles_blob(std::string_view blob, std::vector<PinnedPage
         const std::string unescaped = proto_unescape_subfield(rec.substr(bar + 1U));
         const std::string_view trimmed = trim_ascii_ws(unescaped);
         if (!trimmed.empty()) {
-          std::string clamped(utf8_safe_prefix(trimmed, 24U));
+          std::string clamped(utf8_safe_prefix(trimmed, static_cast<size_t>(kLimitPinnedPageTitleMaxChars)));
           bool updated = false;
           for (auto &existing : dst) {
             if (static_cast<int>(existing.page) == pg_idx) {
@@ -762,7 +762,7 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     const std::string unescaped_val = proto_unescape_subfield(cols[14]);
     const std::string_view trimmed_val = trim_ascii_ws(unescaped_val);
     if (!trimmed_val.empty()) {
-      parsed_value_text.assign(utf8_safe_prefix(trimmed_val, 24U));
+      parsed_value_text.assign(utf8_safe_prefix(trimmed_val, static_cast<size_t>(kLimitShortcutValueTextMaxBytes)));
     }
   }
 
@@ -915,7 +915,8 @@ bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st)
 
   const int raw_chunk_idx = proto_parse_int(f[static_cast<size_t>(ShortcutsField::CHUNK_INDEX)], -1);
   const int raw_chunk_cnt = proto_parse_int(f[static_cast<size_t>(ShortcutsField::CHUNK_COUNT)], 0);
-  if (raw_chunk_idx < 0 || raw_chunk_cnt <= 0 || raw_chunk_idx >= raw_chunk_cnt || raw_chunk_cnt > 32) {
+  if (raw_chunk_idx < 0 || raw_chunk_cnt <= 0 || raw_chunk_idx >= raw_chunk_cnt ||
+      raw_chunk_cnt > kLimitShortcutsMaxChunks) {
     return false;
   }
   const uint16_t chunk_idx = static_cast<uint16_t>(raw_chunk_idx);

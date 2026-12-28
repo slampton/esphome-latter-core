@@ -8,13 +8,14 @@
 
 #include <algorithm>
 #include <cstdint>
+#include "latter_protocol.h"
 #include "latter_traits.h"
 
 namespace latter_core {
 
-static constexpr int kTileGridMaxCols = 4;
-static constexpr int kTileGridMaxRows = 3;
-static constexpr int kTileGridMaxLogicalPages = 32;
+static constexpr int kTileGridMaxCols = kLimitPinnedGridMaxCols;
+static constexpr int kTileGridMaxRows = kLimitPinnedGridMaxRows;
+static constexpr int kTileGridMaxLogicalPages = kLimitPinnedGridMaxPages;
 static constexpr int kTileGridMaxSlotsPerPage = 16;
 
 constexpr int core_ui_scale_milli_for(int w, int h, int ppi = 266,

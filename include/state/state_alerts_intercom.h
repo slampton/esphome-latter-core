@@ -107,8 +107,8 @@ struct CamerasRuntimeState {
 };
 
 
-inline constexpr int MAX_CAMERA_SLOTS = 64;
-inline constexpr int kMaxDoorbellReplyPhrases = 32;
+inline constexpr int MAX_CAMERA_SLOTS = kLimitCamerasMaxRecords;
+inline constexpr int kMaxDoorbellReplyPhrases = kLimitDoorbellReplyPhrasesMaxRecords;
 
 struct CameraRecord {
   std::string entity_id = "";
@@ -271,7 +271,7 @@ inline int parse_broadcast_phrases(const std::string &raw, std::vector<std::stri
       const std::string unescaped = proto_unescape_subfield(trimmed);
       const std::string_view cleaned = trim_ascii_ws(unescaped);
       if (!cleaned.empty()) {
-        out.emplace_back(utf8_safe_prefix(cleaned, 64U));
+        out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitBroadcastPhraseMaxBytes)));
       }
     }
     if (sep == std::string::npos) break;
@@ -293,7 +293,7 @@ inline int parse_doorbell_reply_phrases(const std::string &raw, std::vector<std:
       const std::string unescaped = proto_unescape_subfield(trimmed);
       const std::string_view cleaned = trim_ascii_ws(unescaped);
       if (!cleaned.empty()) {
-        out.emplace_back(utf8_safe_prefix(cleaned, 64U));
+        out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitDoorbellReplyPhraseMaxBytes)));
       }
     }
     if (sep == std::string::npos) break;

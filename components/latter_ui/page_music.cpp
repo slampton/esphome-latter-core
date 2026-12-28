@@ -205,8 +205,16 @@ struct LyricWrapEntry {
 };
 
 struct LyricWrapCache {
-  static constexpr size_t kTrackKeyCap = 128U;
-  static constexpr size_t kTextPoolCap = 20480U;
+  static constexpr size_t kTrackKeyCap = 192U;
+  static constexpr size_t kTextPoolCap = 57344U;
+  static_assert(kTrackKeyCap >=
+                    static_cast<size_t>(kLimitLyricsTrackTitleMaxBytes) + 1U +
+                        static_cast<size_t>(kLimitLyricsTrackArtistMaxBytes) + 1U,
+                "LyricWrapCache::track_key must fit full wire track_key + NUL");
+  static_assert(kTextPoolCap >=
+                    static_cast<size_t>(kLimitLyricsMaxLines) *
+                        static_cast<size_t>(kLimitLyricsLineMaxBytes) * 2U,
+                "LyricWrapCache::text_pool must fit dual-wrapped worst-case lyrics without silent drops");
   char track_key[kTrackKeyCap]{};
   uint16_t track_key_len{0};
   uint32_t rev{0xFFFFFFFFU};
@@ -529,7 +537,7 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
       const char *raw_ptr = (sl.off + sl.len < LyricWrapCache::kTextPoolCap)
                                 ? (wc->text_pool + sl.off)
                                 : "";
-      char slice_buf[160];
+      char slice_buf[static_cast<size_t>(kLimitLyricsLineMaxBytes) + 1U];
       const size_t copy_n = std::min<size_t>(sl.len, sizeof(slice_buf) - 1U);
       if (copy_n > 0U) {
         std::memcpy(slice_buf, raw_ptr, copy_n);

@@ -14,6 +14,100 @@ static constexpr size_t kProtocolMinRequiredFields = 3;
 static constexpr char kProtocolFieldSep = '\x1f';
 static constexpr char kProtocolRecordSep = '\x1e';
 
+// Single-source wire & firmware contract limits (protocol/latter_v1.json['limits'])
+inline constexpr int kLimitRpcMaxPayloadBytes = 16384;
+inline constexpr int kLimitPinMinDigits = 4;
+inline constexpr int kLimitPinMaxDigits = 12;
+inline constexpr int kLimitPinSessionKeyBytes = 32;
+inline constexpr int kLimitThermostatsMaxRecords = 32;
+inline constexpr int kLimitLocksMaxRecords = 32;
+inline constexpr int kLimitGaragesMaxRecords = 16;
+inline constexpr int kLimitVacuumsMaxRecords = 16;
+inline constexpr int kLimitAreaClimatesMaxRecords = 16;
+inline constexpr int kLimitHubEntityNameMaxBytes = 32;
+inline constexpr int kLimitHubEntityStateMaxBytes = 24;
+inline constexpr int kLimitBroadcastPhrasesMaxRecords = 32;
+inline constexpr int kLimitBroadcastPhraseMaxBytes = 64;
+inline constexpr int kLimitCamerasMaxRecords = 64;
+inline constexpr int kLimitCameraNameMaxBytes = 32;
+inline constexpr int kLimitDoorbellReplyPhrasesMaxRecords = 32;
+inline constexpr int kLimitDoorbellReplyPhraseMaxBytes = 64;
+inline constexpr int kLimitScreensaverCameraGridMax = 4;
+inline constexpr int kLimitRemotesMaxRecords = 64;
+inline constexpr int kLimitRemoteLabelMaxBytes = 32;
+inline constexpr int kLimitRemoteTextMaxBytes = 120;
+inline constexpr int kLimitForecastMaxRecords = 5;
+inline constexpr int kLimitForecastCondMaxBytes = 24;
+inline constexpr int kLimitCalendarSummaryMaxRecords = 5;
+inline constexpr int kLimitCalendarSummaryTimeMaxBytes = 16;
+inline constexpr int kLimitCalendarSummaryTitleMaxBytes = 48;
+inline constexpr int kLimitCalendarSummaryLocationMaxBytes = 64;
+inline constexpr int kLimitCalendarSourcesMaxRecords = 8;
+inline constexpr int kLimitCalendarSourceLabelMaxBytes = 32;
+inline constexpr int kLimitCalendarLocationsMaxRecords = 12;
+inline constexpr int kLimitCalendarLocationMaxBytes = 64;
+inline constexpr int kLimitCalendarWindowMaxEvents = 128;
+inline constexpr int kLimitCalendarWindowChunkSize = 12;
+inline constexpr int kLimitCalendarWindowMaxChunks = 16;
+inline constexpr int kLimitCalendarWindowUidMaxBytes = 96;
+inline constexpr int kLimitCalendarWindowTitleMaxBytes = 64;
+inline constexpr int kLimitCalendarWindowLocationMaxBytes = 64;
+inline constexpr int kLimitCalendarWindowDescMaxBytes = 160;
+inline constexpr int kLimitCalendarEntityIdMaxBytes = 128;
+inline constexpr int kLimitWorldClocksMax = 4;
+inline constexpr int kLimitClockLabelMaxBytes = 32;
+inline constexpr int kLimitIanaZoneMaxBytes = 48;
+inline constexpr int kLimitAlarmsMax = 6;
+inline constexpr int kLimitTimersMax = 6;
+inline constexpr int kLimitDockItemsMax = 24;
+inline constexpr int kLimitPinnedItemsMax = 256;
+inline constexpr int kLimitShortcutsChunkSize = 18;
+inline constexpr int kLimitShortcutsMaxChunks = 32;
+inline constexpr int kLimitShortcutLabelMaxChars = 24;
+inline constexpr int kLimitShortcutValueTextMaxBytes = 24;
+inline constexpr int kLimitPinnedPageTitleMaxChars = 24;
+inline constexpr int kLimitPinnedPageTitlesMax = 32;
+inline constexpr int kLimitPinnedGridMaxPages = 32;
+inline constexpr int kLimitPinnedGridMaxCols = 4;
+inline constexpr int kLimitPinnedGridMaxRows = 3;
+inline constexpr int kLimitLyricsMaxLines = 128;
+inline constexpr int kLimitLyricsChunkSize = 32;
+inline constexpr int kLimitLyricsMaxChunks = 16;
+inline constexpr int kLimitLyricsTrackTitleMaxBytes = 96;
+inline constexpr int kLimitLyricsTrackArtistMaxBytes = 64;
+inline constexpr int kLimitLyricsLineMaxBytes = 200;
+inline constexpr int kLimitNotifyDurationMinS = 2;
+inline constexpr int kLimitNotifyDurationMaxS = 60;
+inline constexpr int kLimitNotifyDurationDefaultS = 8;
+inline constexpr int kLimitNotifyTitleMaxBytes = 64;
+inline constexpr int kLimitNotifyMessageMaxBytes = 160;
+inline constexpr size_t kLimitWorldClocksSpecMinBytes = 328U;  // exact worst-case 4-clock wire length + NUL
+inline constexpr size_t kLimitWorldClocksSpecBufBytes = 328U;  // 4-byte aligned NVS POD buffer
+
+// Per-domain single-frame UTF-8 byte budgets (protocol/latter_v1.json['domains'])
+inline constexpr size_t kDomainMaxPayloadBytesAreaContext = 8192U;
+inline constexpr size_t kDomainMaxPayloadBytesHomeHub = 28672U;
+inline constexpr size_t kDomainMaxPayloadBytesCameras = 28672U;
+inline constexpr size_t kDomainMaxPayloadBytesActiveMedia = 4096U;
+inline constexpr size_t kDomainMaxPayloadBytesRemoteConfig = 20480U;
+inline constexpr size_t kDomainMaxPayloadBytesWeatherForecast = 2048U;
+inline constexpr size_t kDomainMaxPayloadBytesCalendarAgenda = 4096U;
+inline constexpr size_t kDomainMaxPayloadBytesDevicePrefs = 4096U;
+inline constexpr size_t kDomainMaxPayloadBytesShortcuts = 16384U;
+
+// Canonical per-model micro_wake_word sensitivity presets (protocol/latter_v1.json['wake_word_presets'])
+struct WakeWordPresetCutoffs {
+  uint8_t slightly;
+  uint8_t moderately;
+  uint8_t very;
+};
+inline constexpr WakeWordPresetCutoffs kWakeWordStandaloneOkayNabu = {217U, 176U, 143U};
+inline constexpr WakeWordPresetCutoffs kWakeWordVerifiedOkayNabu = {128U, 102U, 77U};
+inline constexpr WakeWordPresetCutoffs kWakeWordStandaloneHeyJarvis = {247U, 235U, 212U};
+inline constexpr WakeWordPresetCutoffs kWakeWordVerifiedHeyJarvis = {128U, 102U, 77U};
+inline constexpr WakeWordPresetCutoffs kWakeWordStandaloneHeyMycroft = {253U, 242U, 237U};
+inline constexpr WakeWordPresetCutoffs kWakeWordVerifiedHeyMycroft = {128U, 102U, 77U};
+
 static constexpr const char *kDefaultDockRoutes = "app:pinned,app:music,app:home_hub,app:cameras,app:area,app:remote,app:games,app:tools";  // defaults.dock_routes
 static constexpr const char *kDefaultActivityCard = "1";  // defaults.activity_card
 static constexpr const char *kDefaultActivitySources = "calendar,music_queue,stopwatch,alarms,timers";  // defaults.activity_sources

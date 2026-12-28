@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -13,6 +14,12 @@ from typing import Any, Final
 _CPP_IDENT_RE: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SETTINGS_ROOT_ROUTE_ID: Final = 250
 _MAX_UINT8_OPTIONS: Final = 255
+_MAX_DOMAIN_PAYLOAD_BYTES_CEILING: Final = 32768
+_WAKE_WORD_PRESET_LEVELS: Final[tuple[str, ...]] = (
+    "Slightly sensitive",
+    "Moderately sensitive",
+    "Very sensitive",
+)
 
 _FORBIDDEN_CORE_TOP_KEYS: Final[frozenset[str]] = frozenset(
     {"studio_contract", "ha_services", "world_clock_zones", "world_clock_aliases", "catalog_ui"}
@@ -204,14 +211,108 @@ def _validate_catalogs(schema: dict[str, Any]) -> None:
             seen_tokens.add(tok)
 
 
+def _validate_limits(schema: dict[str, Any]) -> dict[str, int]:
+    limits = schema.get("limits")
+    if not isinstance(limits, dict) or not limits:
+        raise ValueError("protocol/latter_v1.json must declare a non-empty 'limits' object")
+    out: dict[str, int] = {}
+    for key, raw_val in limits.items():
+        if not isinstance(key, str) or not _CPP_IDENT_RE.fullmatch(key):
+            raise ValueError(f"Invalid limit identifier {key!r} in limits")
+        if not _is_strict_int(raw_val) or raw_val <= 0:
+            raise ValueError(f"limits.{key} must be a positive integer, got {raw_val!r}")
+        out[key] = raw_val
+    if out.get("pin_min_digits", 0) >= out.get("pin_max_digits", 0):
+        raise ValueError("limits.pin_min_digits must be < limits.pin_max_digits")
+    if not (
+        out.get("notify_duration_min_s", 0)
+        <= out.get("notify_duration_default_s", 0)
+        <= out.get("notify_duration_max_s", 0)
+    ):
+        raise ValueError("limits.notify_duration_{min,default,max}_s ordering invalid")
+    for total_k, chunk_k, max_chunks_k in (
+        ("pinned_items_max", "shortcuts_chunk_size", "shortcuts_max_chunks"),
+        ("calendar_window_max_events", "calendar_window_chunk_size", "calendar_window_max_chunks"),
+        ("lyrics_max_lines", "lyrics_chunk_size", "lyrics_max_chunks"),
+    ):
+        if math.ceil(out[total_k] / out[chunk_k]) > out[max_chunks_k]:
+            raise ValueError(
+                f"limits.{max_chunks_k} ({out[max_chunks_k]}) cannot fit "
+                f"ceil({total_k}/{chunk_k}) = {math.ceil(out[total_k] / out[chunk_k])}"
+            )
+    return out
+
+
+def _validate_wake_word_presets(
+    schema: dict[str, Any],
+    pref_specs_by_key: dict[str, dict[str, Any]],
+) -> None:
+    presets = schema.get("wake_word_presets")
+    if not isinstance(presets, list) or not presets:
+        raise ValueError("protocol/latter_v1.json must declare a non-empty 'wake_word_presets' list")
+    seen_ids: set[str] = set()
+    for entry in presets:
+        if not isinstance(entry, dict):
+            raise TypeError("Each wake_word_presets entry must be a JSON object")
+        pid = str(entry.get("id") or "")
+        _assert_cpp_ident(pid, "wake_word_presets.id")
+        if pid in seen_ids:
+            raise ValueError(f"Duplicate wake_word_presets id {pid!r}")
+        seen_ids.add(pid)
+        if not str(entry.get("name") or "").strip():
+            raise ValueError(f"wake_word_presets[{pid!r}] missing name")
+        sens_key = str(entry.get("sens_key") or "")
+        cutoff_key = str(entry.get("cutoff_key") or "")
+        if sens_key not in pref_specs_by_key or cutoff_key not in pref_specs_by_key:
+            raise ValueError(
+                f"wake_word_presets[{pid!r}] references unknown pref key ({sens_key!r}, {cutoff_key!r})"
+            )
+        cutoff_spec = pref_specs_by_key[cutoff_key]
+        c_min = int(cutoff_spec["min"])
+        c_max = int(cutoff_spec["max"])
+        for mode_key in ("standalone", "verified"):
+            tier_map = entry.get(mode_key)
+            if not isinstance(tier_map, dict) or set(tier_map.keys()) != set(_WAKE_WORD_PRESET_LEVELS):
+                raise ValueError(
+                    f"wake_word_presets[{pid!r}].{mode_key} must define {_WAKE_WORD_PRESET_LEVELS}"
+                )
+            vals = [tier_map[lvl] for lvl in _WAKE_WORD_PRESET_LEVELS]
+            if not all(_is_strict_int(v) and c_min <= v <= c_max for v in vals):
+                raise ValueError(
+                    f"wake_word_presets[{pid!r}].{mode_key} cutoffs {vals} outside [{c_min}..{c_max}]"
+                )
+            if not (vals[0] >= vals[1] >= vals[2]):
+                raise ValueError(
+                    f"wake_word_presets[{pid!r}].{mode_key} must decrease as sensitivity rises: {vals}"
+                )
+
+
+def _validate_domain_budgets(dom_key: str, enum_name: str, dom: dict[str, Any], field_count: int) -> None:
+    max_fields = dom.get("max_fields")
+    max_bytes = dom.get("max_payload_bytes")
+    if not _is_strict_int(max_fields) or max_fields < 1:
+        raise ValueError(f"Domain {dom_key!r} ({enum_name}) must declare positive integer 'max_fields'")
+    if field_count > max_fields:
+        raise ValueError(
+            f"Domain {dom_key!r} ({enum_name}) has {field_count} body fields > max_fields={max_fields}"
+        )
+    if not _is_strict_int(max_bytes) or not (256 <= max_bytes <= _MAX_DOMAIN_PAYLOAD_BYTES_CEILING):
+        raise ValueError(
+            f"Domain {dom_key!r} ({enum_name}) max_payload_bytes={max_bytes!r} "
+            f"must be in 256..{_MAX_DOMAIN_PAYLOAD_BYTES_CEILING}"
+        )
+
+
 def validate_schema(schema: dict[str, Any]) -> None:
-    """Validate structural, ownership-split, index-contiguity, RouteId, and pref-spec invariants."""
+    """Validate structural, ownership-split, limits, budgets, index-contiguity, RouteId, and pref-spec invariants."""
     forbidden = sorted(_FORBIDDEN_CORE_TOP_KEYS.intersection(schema.keys()))
     if forbidden:
         raise ValueError(
             f"protocol/latter_v1.json must not contain HA/Studio-owned top-level keys {forbidden} "
             "(owned by ha-latter/custom_components/latter/studio_contract.json)"
         )
+
+    _validate_limits(schema)
 
     header_fields = schema.get("header") or []
     if len(header_fields) != 3:
@@ -239,6 +340,7 @@ def validate_schema(schema: dict[str, Any]) -> None:
         fields = dom.get("fields") or []
         if not fields:
             raise ValueError(f"Domain {dom_key!r} ({enum_name}) must declare at least one body field")
+        _validate_domain_budgets(dom_key, enum_name, dom, len(fields))
         indices = [int(f["index"]) for f in fields]
         expected_indices = list(range(start_idx, start_idx + len(fields)))
         if indices != expected_indices:
@@ -258,8 +360,11 @@ def validate_schema(schema: dict[str, Any]) -> None:
     }
     seen_keys: set[str] = set()
     seen_pascals: set[str] = set()
+    pref_specs_by_key: dict[str, dict[str, Any]] = {}
     for spec in pref_specs:
         _validate_pref_spec(spec, device_prefs_fields, seen_keys, seen_pascals)
+        pref_specs_by_key[str(spec["key"])] = spec
+    _validate_wake_word_presets(schema, pref_specs_by_key)
 
 
 def _append_pref_contracts_cpp(
@@ -431,6 +536,61 @@ def _append_pref_contracts_cpp(
     )
 
 
+def _append_limits_and_presets_cpp(lines: list[str], schema: dict[str, Any]) -> None:
+    """Emit single-source C++20 constexpr protocol limits, domain byte budgets, and wake-word presets."""
+    limits: dict[str, int] = schema["limits"]
+    lines.append("// Single-source wire & firmware contract limits (protocol/latter_v1.json['limits'])")
+    for key, val in limits.items():
+        ident = _assert_cpp_ident(f"kLimit{_pascal_case(key)}", f"limits.{key}")
+        lines.append(f"inline constexpr int {ident} = {int(val)};")
+    # Exact worst-case NUL-terminated buffer size for world_clocks_spec:
+    # N * (label_max + '|' + iana_max) + (N - 1) * ';' + '\0'
+    wc_n = int(limits["world_clocks_max"])
+    wc_lbl = int(limits["clock_label_max_bytes"])
+    wc_iana = int(limits["iana_zone_max_bytes"])
+    wc_buf = wc_n * (wc_lbl + 1 + wc_iana) + max(0, wc_n - 1) + 1
+    wc_buf_aligned = ((wc_buf + 3) // 4) * 4
+    lines.append(
+        f"inline constexpr size_t kLimitWorldClocksSpecMinBytes = {wc_buf}U;  "
+        "// exact worst-case 4-clock wire length + NUL"
+    )
+    lines.append(
+        f"inline constexpr size_t kLimitWorldClocksSpecBufBytes = {wc_buf_aligned}U;  "
+        "// 4-byte aligned NVS POD buffer"
+    )
+    lines.append("")
+
+    lines.append("// Per-domain single-frame UTF-8 byte budgets (protocol/latter_v1.json['domains'])")
+    for dom_key, dom in schema["domains"].items():
+        ident = _assert_cpp_ident(f"kDomainMaxPayloadBytes{_pascal_case(dom_key)}", f"domains.{dom_key}")
+        lines.append(f"inline constexpr size_t {ident} = {int(dom['max_payload_bytes'])}U;")
+    lines.append("")
+
+    lines.append("// Canonical per-model micro_wake_word sensitivity presets (protocol/latter_v1.json['wake_word_presets'])")
+    lines.extend(
+        [
+            "struct WakeWordPresetCutoffs {",
+            "  uint8_t slightly;",
+            "  uint8_t moderately;",
+            "  uint8_t very;",
+            "};",
+        ]
+    )
+    for preset in schema["wake_word_presets"]:
+        pid_pascal = _pascal_case(str(preset["id"]))
+        for mode_key, mode_pascal in (("standalone", "Standalone"), ("verified", "Verified")):
+            tmap = preset[mode_key]
+            ident = _assert_cpp_ident(
+                f"kWakeWord{mode_pascal}{pid_pascal}",
+                f"wake_word_presets.{preset['id']}.{mode_key}",
+            )
+            lines.append(
+                f"inline constexpr WakeWordPresetCutoffs {ident} = "
+                f"{{{int(tmap['Slightly sensitive'])}U, {int(tmap['Moderately sensitive'])}U, {int(tmap['Very sensitive'])}U}};"
+            )
+    lines.append("")
+
+
 def build_cpp_header(schema: dict[str, Any]) -> str:
     """Render include/latter_protocol.h from protocol/latter_v1.json."""
     validate_schema(schema)
@@ -457,6 +617,8 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
         "static constexpr char kProtocolRecordSep = '\\x1e';",
         "",
     ]
+
+    _append_limits_and_presets_cpp(lines, schema)
 
     # Shared defaults (one definition for both repos): kDefault<Name> string constants.
     for key, value in defaults.items():

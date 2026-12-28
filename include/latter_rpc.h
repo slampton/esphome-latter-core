@@ -20,11 +20,11 @@
 
 namespace latter_rpc {
 
-static constexpr size_t kMaxRpcPayloadBytes = 16384;
+static constexpr size_t kMaxRpcPayloadBytes = static_cast<size_t>(latter_core::kLimitRpcMaxPayloadBytes);
 
-static constexpr size_t kPinSessionKeyBytes = 32;
-static constexpr size_t kMinPinDigits = 4;
-static constexpr size_t kMaxPinDigits = 12;
+static constexpr size_t kPinSessionKeyBytes = static_cast<size_t>(latter_core::kLimitPinSessionKeyBytes);
+static constexpr size_t kMinPinDigits = static_cast<size_t>(latter_core::kLimitPinMinDigits);
+static constexpr size_t kMaxPinDigits = static_cast<size_t>(latter_core::kLimitPinMaxDigits);
 
 // ------------------------------------------------------------------------------
 // Compiler-Barrier Volatile RAM Zeroization

@@ -122,8 +122,8 @@ inline constexpr const char *music_repeat_mode_label(uint8_t mode) noexcept {
   return "Off";
 }
 
-inline constexpr size_t kLyricsTrackTitleMaxBytes = 96U;
-inline constexpr size_t kLyricsTrackArtistMaxBytes = 64U;
+inline constexpr size_t kLyricsTrackTitleMaxBytes = static_cast<size_t>(kLimitLyricsTrackTitleMaxBytes);
+inline constexpr size_t kLyricsTrackArtistMaxBytes = static_cast<size_t>(kLimitLyricsTrackArtistMaxBytes);
 
 inline std::string build_music_track_key(std::string_view title, std::string_view artist) {
   title = utf8_safe_prefix(trim_ascii_ws(title), kLyricsTrackTitleMaxBytes);
@@ -218,7 +218,7 @@ inline constexpr bool music_has_mute_cap(const MediaState &ms) noexcept {
   return ms.is_local || (ms.media_caps == 0U) || ((ms.media_caps & kMediaCapVolumeMute) != 0U);
 }
 
-inline constexpr size_t kMaxMusicLyricLines = 128;
+inline constexpr size_t kMaxMusicLyricLines = static_cast<size_t>(kLimitLyricsMaxLines);
 
 struct MusicLyricLine {
   int32_t t_ms = -1;  // >= 0 for LRC [mm:ss.xx] synced line; -1 for plain unsynced line

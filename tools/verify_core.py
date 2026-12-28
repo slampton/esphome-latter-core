@@ -18,6 +18,7 @@ import os
 import sys
 
 from verify_core.board_hal_checks import verify_board_hal_and_security
+from verify_core.contract_checks import verify_contract_limits_and_budgets
 from verify_core.dag_checks import verify_dag_and_layers
 from verify_core.static_repo_checks import verify_static_repo_invariants
 from verify_core.subprocess_gates import parse_geom_shard, run_subprocess_gates
@@ -117,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         verify_dag_and_layers(failures)
         verify_static_repo_invariants(failures)
+        verify_contract_limits_and_budgets(failures)
         verify_board_hal_and_security(failures)
         verify_device_ui_and_accessibility(failures)
         verify_yaml_cpp_and_ids(failures)

@@ -11,7 +11,7 @@
 
 namespace latter_core {
 
-static constexpr int kMaxTimers = 6;
+static constexpr int kMaxTimers = kLimitTimersMax;
 
 struct MultiTimerSlot {
   std::string id = "";
@@ -157,7 +157,7 @@ inline void format_schedule_range_label(int start_hr, int end_hr, bool is_24h, c
 // ==============================================================================
 // Time App: World Clock Catalog, TZ Metadata Parsers & Alarm Summary Codec
 // ==============================================================================
-static constexpr int kMaxWorldClocks = 4;
+static constexpr int kMaxWorldClocks = kLimitWorldClocksMax;
 
 struct WorldClockCatalogItem {
   const char *iana;

@@ -851,18 +851,28 @@ std::string build_verify_wire_dump() {
   json_append_escaped(out, rs.music_slots()[0].name);
   out += "}";
 
+  CalendarSourceMeta cal_srcs[kMaxCalendarSources]{};
+  const int cal_src_n = parse_calendar_sources_meta(cal.calendars_meta, cal_srcs, kMaxCalendarSources);
   out += ",\"calendar\":{\"event_count\":";
   out += std::to_string(cal.count);
   out += ",\"window_event_count\":";
   out += std::to_string(cwin.count);
   out += ",\"source_count\":";
-  out += std::to_string(count_non_empty_records(cal.calendars_meta, kProtocolRecordSep));
+  out += std::to_string(cal_src_n);
   out += ",\"location_count\":";
   out += std::to_string(count_non_empty_records(cal.locations_catalog, kProtocolRecordSep));
   out += ",\"first_title\":";
   json_append_escaped(out, first_cal_title);
   out += ",\"first_location\":";
   json_append_escaped(out, first_cal_loc);
+  out += ",\"first_uid\":";
+  json_append_escaped(out, cwin.count > 0 ? std::string_view(cwin.events[0].uid) : std::string_view{});
+  out += ",\"first_recurrence_id\":";
+  json_append_escaped(out, cwin.count > 0 ? std::string_view(cwin.events[0].recurrence_id) : std::string_view{});
+  out += ",\"first_source_entity\":";
+  json_append_escaped(out, cal_src_n > 0 ? std::string_view(cal_srcs[0].entity_id) : std::string_view{});
+  out += ",\"first_source_label\":";
+  json_append_escaped(out, cal_src_n > 0 ? std::string_view(cal_srcs[0].label) : std::string_view{});
   out += "}";
 
   const auto *slot0 = remote_slot_at(0);
@@ -870,12 +880,16 @@ std::string build_verify_wire_dump() {
   out += std::to_string(rem.active_slot);
   out += ",\"configured_count\":";
   out += std::to_string(rem.configured_count);
+  out += ",\"parsed_slot_count\":";
+  out += std::to_string(rs.remote.slots.size());
   out += ",\"slot0_name\":";
   json_append_escaped(out, slot0 != nullptr ? std::string_view(slot0->name) : std::string_view{});
   out += ",\"slot0_entity\":";
   json_append_escaped(out, slot0 != nullptr ? std::string_view(slot0->entity_id) : std::string_view{});
   out += "}";
 
+  std::vector<std::string> db_replies;
+  parse_doorbell_reply_phrases(cs.doorbell_reply_phrases, db_replies);
   out += ",\"home_hub\":{\"thermostat_count\":";
   out += std::to_string(hh.thermostat_count());
   out += ",\"first_thermostat_name\":";
@@ -888,8 +902,12 @@ std::string build_verify_wire_dump() {
   out += std::to_string(hh.vacuum_count());
   out += ",\"first_vacuum_name\":";
   json_append_escaped(out, !hh.vacuums.empty() ? std::string_view(hh.vacuums[0].name) : std::string_view{});
+  out += ",\"area_climate_count\":";
+  out += std::to_string(hh.area_climates.size());
   out += ",\"camera_count\":";
-  out += std::to_string(count_non_empty_records(cs.cameras_summary, kProtocolRecordSep));
+  out += std::to_string(cs.records.size());
+  out += ",\"doorbell_reply_count\":";
+  out += std::to_string(db_replies.size());
   out += "}";
 
   out += ",\"shortcuts\":{\"dock_count\":";

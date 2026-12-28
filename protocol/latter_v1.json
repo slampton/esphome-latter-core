@@ -12,6 +12,124 @@
     "tools_items": "stopwatch,level,flashlight,calculator,dice,coin_flip",
     "games_items": "blocks,drop_four,marbles,archery,bricks"
   },
+  "limits": {
+    "rpc_max_payload_bytes": 16384,
+    "pin_min_digits": 4,
+    "pin_max_digits": 12,
+    "pin_session_key_bytes": 32,
+    "thermostats_max_records": 32,
+    "locks_max_records": 32,
+    "garages_max_records": 16,
+    "vacuums_max_records": 16,
+    "area_climates_max_records": 16,
+    "hub_entity_name_max_bytes": 32,
+    "hub_entity_state_max_bytes": 24,
+    "broadcast_phrases_max_records": 32,
+    "broadcast_phrase_max_bytes": 64,
+    "cameras_max_records": 64,
+    "camera_name_max_bytes": 32,
+    "doorbell_reply_phrases_max_records": 32,
+    "doorbell_reply_phrase_max_bytes": 64,
+    "screensaver_camera_grid_max": 4,
+    "remotes_max_records": 64,
+    "remote_label_max_bytes": 32,
+    "remote_text_max_bytes": 120,
+    "forecast_max_records": 5,
+    "forecast_cond_max_bytes": 24,
+    "calendar_summary_max_records": 5,
+    "calendar_summary_time_max_bytes": 16,
+    "calendar_summary_title_max_bytes": 48,
+    "calendar_summary_location_max_bytes": 64,
+    "calendar_sources_max_records": 8,
+    "calendar_source_label_max_bytes": 32,
+    "calendar_locations_max_records": 12,
+    "calendar_location_max_bytes": 64,
+    "calendar_window_max_events": 128,
+    "calendar_window_chunk_size": 12,
+    "calendar_window_max_chunks": 16,
+    "calendar_window_uid_max_bytes": 96,
+    "calendar_window_title_max_bytes": 64,
+    "calendar_window_location_max_bytes": 64,
+    "calendar_window_desc_max_bytes": 160,
+    "calendar_entity_id_max_bytes": 128,
+    "world_clocks_max": 4,
+    "clock_label_max_bytes": 32,
+    "iana_zone_max_bytes": 48,
+    "alarms_max": 6,
+    "timers_max": 6,
+    "dock_items_max": 24,
+    "pinned_items_max": 256,
+    "shortcuts_chunk_size": 18,
+    "shortcuts_max_chunks": 32,
+    "shortcut_label_max_chars": 24,
+    "shortcut_value_text_max_bytes": 24,
+    "pinned_page_title_max_chars": 24,
+    "pinned_page_titles_max": 32,
+    "pinned_grid_max_pages": 32,
+    "pinned_grid_max_cols": 4,
+    "pinned_grid_max_rows": 3,
+    "lyrics_max_lines": 128,
+    "lyrics_chunk_size": 32,
+    "lyrics_max_chunks": 16,
+    "lyrics_track_title_max_bytes": 96,
+    "lyrics_track_artist_max_bytes": 64,
+    "lyrics_line_max_bytes": 200,
+    "notify_duration_min_s": 2,
+    "notify_duration_max_s": 60,
+    "notify_duration_default_s": 8,
+    "notify_title_max_bytes": 64,
+    "notify_message_max_bytes": 160
+  },
+  "wake_word_presets": [
+    {
+      "id": "okay_nabu",
+      "name": "Okay Nabu",
+      "sens_key": "ww_sens_okay_nabu",
+      "cutoff_key": "ww_cutoff_okay_nabu",
+      "standalone": {
+        "Slightly sensitive": 217,
+        "Moderately sensitive": 176,
+        "Very sensitive": 143
+      },
+      "verified": {
+        "Slightly sensitive": 128,
+        "Moderately sensitive": 102,
+        "Very sensitive": 77
+      }
+    },
+    {
+      "id": "hey_jarvis",
+      "name": "Hey Jarvis",
+      "sens_key": "ww_sens_hey_jarvis",
+      "cutoff_key": "ww_cutoff_hey_jarvis",
+      "standalone": {
+        "Slightly sensitive": 247,
+        "Moderately sensitive": 235,
+        "Very sensitive": 212
+      },
+      "verified": {
+        "Slightly sensitive": 128,
+        "Moderately sensitive": 102,
+        "Very sensitive": 77
+      }
+    },
+    {
+      "id": "hey_mycroft",
+      "name": "Hey Mycroft",
+      "sens_key": "ww_sens_hey_mycroft",
+      "cutoff_key": "ww_cutoff_hey_mycroft",
+      "standalone": {
+        "Slightly sensitive": 253,
+        "Moderately sensitive": 242,
+        "Very sensitive": 237
+      },
+      "verified": {
+        "Slightly sensitive": 128,
+        "Moderately sensitive": 102,
+        "Very sensitive": 77
+      }
+    }
+  ],
   "header": [
     {
       "index": 0,
@@ -38,6 +156,8 @@
   "domains": {
     "area_context": {
       "cpp_enum_name": "AreaCtxField",
+      "max_fields": 30,
+      "max_payload_bytes": 8192,
       "description": "Active Area state, climate/light/cover telemetry, alert banner, wallpaper, timezone/world clocks, and perimeter PIN policy",
       "fields": [
         {
@@ -233,6 +353,8 @@
     },
     "home_hub": {
       "cpp_enum_name": "HomeHubField",
+      "max_fields": 12,
+      "max_payload_bytes": 28672,
       "description": "Whole-System Home Hub categories, security alarm, thermostats, locks, garages, robot vacuums, and intercom broadcast phrases",
       "fields": [
         {
@@ -302,6 +424,8 @@
     },
     "cameras": {
       "cpp_enum_name": "CamerasField",
+      "max_fields": 10,
+      "max_payload_bytes": 28672,
       "description": "Per-Device visible camera directory, signed snapshot/MJPEG stream URLs, doorbell talkback state, quick reply phrases, and screensaver camera selection",
       "fields": [
         {
@@ -350,6 +474,8 @@
     },
     "active_media": {
       "cpp_enum_name": "MediaField",
+      "max_fields": 24,
+      "max_payload_bytes": 4096,
       "description": "Active media player state, metadata, playback progress, artwork URL, and speaker routing",
       "fields": [
         {
@@ -503,6 +629,8 @@
     },
     "remote_config": {
       "cpp_enum_name": "RemoteField",
+      "max_fields": 12,
+      "max_payload_bytes": 20480,
       "description": "Universal TV/AV remote slot directory and active remote selection",
       "fields": [
         {
@@ -572,6 +700,8 @@
     },
     "weather_forecast": {
       "cpp_enum_name": "WeatherField",
+      "max_fields": 18,
+      "max_payload_bytes": 2048,
       "description": "Current outdoor weather telemetry and 5-day daily forecast",
       "fields": [
         {
@@ -683,6 +813,8 @@
     },
     "calendar_agenda": {
       "cpp_enum_name": "CalendarField",
+      "max_fields": 8,
+      "max_payload_bytes": 4096,
       "description": "Upcoming calendar agenda events and next-event headline",
       "fields": [
         {
@@ -717,6 +849,8 @@
     },
     "device_prefs": {
       "cpp_enum_name": "DevicePrefsField",
+      "max_fields": 104,
+      "max_payload_bytes": 4096,
       "description": "Authoritative Device preferences, power/sleep policies, audio/wake-word tunables, and UI personalization synced between Latter and NVS",
       "fields": [
         {
@@ -1381,7 +1515,9 @@
     },
     "shortcuts": {
       "cpp_enum_name": "ShortcutsField",
-      "description": "App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant entity actions with live state), chunked across <=24-item frames for unlimited pages",
+      "max_fields": 8,
+      "max_payload_bytes": 16384,
+      "description": "App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant entity actions with live state), chunked across <=18-item frames for up to 256 pinned tiles across 32 pages",
       "fields": [
         {
           "index": 3,
@@ -1416,7 +1552,7 @@
           "name": "pinned_items",
           "cpp_enum": "PINNED_ITEMS",
           "type": "records",
-          "description": "0x1E-joined kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span|value_text Pinned App shortcut records for this chunk (up to 24 per chunk; kind is route|entity|page where page targets logical page 0..31; action may be none for read-only display or inspect to open native entity controls; badge_style is empty/glass or inverted; accent is empty/default, semantic primary|gold|green|red|orange, or custom #RRGGBB hex; page 0..31, col 0..3, row 0..2 empty when auto-flow; col_span 1..4, row_span 1..3 empty/1 for 1x1; value_text is optional formatted live entity/sensor readout up to 24 chars)"
+          "description": "0x1E-joined kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span|value_text Pinned App shortcut records for this chunk (up to 18 per chunk; kind is route|entity|page where page targets logical page 0..31; action may be none for read-only display or inspect to open native entity controls; badge_style is empty/glass or inverted; accent is empty/default, semantic primary|gold|green|red|orange, or custom #RRGGBB hex; page 0..31, col 0..3, row 0..2 empty when auto-flow; col_span 1..4, row_span 1..3 empty/1 for 1x1; value_text is optional formatted live entity/sensor readout up to 24 chars)"
         },
         {
           "index": 8,
@@ -1494,7 +1630,7 @@
       }
     },
     "latter_show_notification": {
-      "description": "Wake display, show an on-screen alert banner (priority normal|warning|critical, duration 3-60 s, default 10), optionally play the embedded FLAC chime and show a camera snapshot or live doorbell video; alert_id > 0 deduplicates repeats",
+      "description": "Wake display, show an on-screen alert banner (priority normal|warning|critical, duration 2-60 s, default 8), optionally play the embedded FLAC chime and show a camera snapshot or live doorbell video; alert_id > 0 deduplicates repeats",
       "variables": {
         "title": "string",
         "message": "string",

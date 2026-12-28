@@ -265,7 +265,8 @@ bool apply_calendar_view_action(int req_id,
   if (push_seq > 0 && store.last_applied_push_seq > 0 && push_seq < store.last_applied_push_seq) {
     return false;
   }
-  if (chunk_index < 0 || chunk_count <= 0 || chunk_index >= chunk_count || chunk_count > 16) {
+  if (chunk_index < 0 || chunk_count <= 0 || chunk_index >= chunk_count ||
+      chunk_count > kLimitCalendarWindowMaxChunks) {
     return false;
   }
   if (chunk_index == 0) {
@@ -524,7 +525,8 @@ bool apply_music_lyrics_action(int req_id,
   if (push_seq > 0 && st.last_applied_push_seq > 0 && push_seq < st.last_applied_push_seq) {
     return false;
   }
-  if (chunk_count <= 0 || chunk_index < 0 || chunk_index >= chunk_count || chunk_count > 16) {
+  if (chunk_count <= 0 || chunk_index < 0 || chunk_index >= chunk_count ||
+      chunk_count > kLimitLyricsMaxChunks) {
     return false;
   }
   const int eff_chunk_count = chunk_count;

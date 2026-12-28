@@ -77,9 +77,9 @@ struct PinnedPageTitle {
 };
 
 struct ShortcutsState {
-  static constexpr size_t kMaxDockItems = 24;
-  static constexpr size_t kMaxPinnedItems = 256;
-  static constexpr size_t kMaxPinnedPageTitles = 32;
+  static constexpr size_t kMaxDockItems = static_cast<size_t>(kLimitDockItemsMax);
+  static constexpr size_t kMaxPinnedItems = static_cast<size_t>(kLimitPinnedItemsMax);
+  static constexpr size_t kMaxPinnedPageTitles = static_cast<size_t>(kLimitPinnedPageTitlesMax);
   uint32_t epoch = 0;
   uint32_t rev = 0;
   bool dock_configured = false;

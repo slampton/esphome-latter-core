@@ -281,10 +281,10 @@ inline int32_t parse_ymd_iso(std::string_view sv) noexcept {
   return 0;
 }
 
-inline constexpr int kMaxCalendarSources = 8;
-inline constexpr int kMaxCalendarLocations = 12;
-inline constexpr int kMaxCalendarWindowEvents = 128;
-inline constexpr int kMaxCalendarSummaryPreviewEvents = 5;
+inline constexpr int kMaxCalendarSources = kLimitCalendarSourcesMaxRecords;
+inline constexpr int kMaxCalendarLocations = kLimitCalendarLocationsMaxRecords;
+inline constexpr int kMaxCalendarWindowEvents = kLimitCalendarWindowMaxEvents;
+inline constexpr int kMaxCalendarSummaryPreviewEvents = kLimitCalendarSummaryMaxRecords;
 inline constexpr uint32_t kCalendarLoadingTimeoutMs = 10000U;
 
 inline constexpr const char *const kCalTitlePresets[10] = {
@@ -304,12 +304,16 @@ inline constexpr const char *const kCalRepeatRrules[7] = {
     "FREQ=YEARLY"};
 
 struct CalendarSourceMeta {
-  char entity_id[64]{};
-  char label[32]{};
+  char entity_id[static_cast<size_t>(kLimitCalendarEntityIdMaxBytes) + 1U]{};
+  char label[static_cast<size_t>(kLimitCalendarSourceLabelMaxBytes) + 1U]{};
   uint8_t color_idx = 0;
   bool can_create = false;
   bool can_delete = false;
 };
+static_assert(sizeof(CalendarSourceMeta::entity_id) >= static_cast<size_t>(kLimitCalendarEntityIdMaxBytes) + 1U,
+              "CalendarSourceMeta::entity_id must fit kLimitCalendarEntityIdMaxBytes + NUL");
+static_assert(sizeof(CalendarSourceMeta::label) >= static_cast<size_t>(kLimitCalendarSourceLabelMaxBytes) + 1U,
+              "CalendarSourceMeta::label must fit kLimitCalendarSourceLabelMaxBytes + NUL");
 
 
 int parse_calendar_sources_meta(std::string_view raw,
@@ -331,10 +335,10 @@ struct CalendarWindowEvent {
   uint8_t all_day = 0;
   uint8_t cal_idx = 0;
   char uid[128]{};
-  char recurrence_id[64]{};
-  char title[65]{};
+  char recurrence_id[static_cast<size_t>(kLimitCalendarWindowUidMaxBytes) + 1U]{};
+  char title[static_cast<size_t>(kLimitCalendarWindowTitleMaxBytes) + 1U]{};
   char location[68]{};
-  char description[161]{};
+  char description[static_cast<size_t>(kLimitCalendarWindowDescMaxBytes) + 1U]{};
 
   void reset_in_place() noexcept {
     start_ymd = 0;

@@ -57,9 +57,10 @@ struct DockSnapshotSlot {
   uint8_t custom_r = 0;     // Custom accent R when ShortcutAccent::CUSTOM
   uint8_t custom_g = 0;     // Custom accent G when ShortcutAccent::CUSTOM
   uint8_t custom_b = 0;     // Custom accent B when ShortcutAccent::CUSTOM
-  char icon_slug[24]{};     // MDI slug without "mdi:" prefix (or empty for default route glyph)
-  char label[22]{};         // Display label
-  char target[38]{};        // Entity ID when kind == 2 (route token resolved via route_id)
+  // Cold-boot Frame #1 preview cache bounded to a single 4 KB NVS flash page (live sync replaces all fields).
+  char icon_slug[32]{};     // MDI slug without "mdi:" prefix (or empty for default route glyph)
+  char label[28]{};         // Display label (fits kLimitShortcutLabelMaxChars + multi-byte headroom)
+  char target[64]{};        // Entity ID when kind == 2 (route token resolved via route_id)
   char action[20]{};        // Explicit HA service action when kind == 2
 };
 
@@ -113,6 +114,10 @@ struct HibernateSnapshot {
 
 static_assert(std::is_trivially_copyable_v<HibernateSnapshot>,
               "HibernateSnapshot must remain a POD blob for ESPPreferenceObject.");
+static_assert(sizeof(HibernateSnapshot) <= 3900U,
+              "HibernateSnapshot cold-boot cache must fit comfortably inside one 4 KB NVS flash page.");
+static_assert(sizeof(DockSnapshotSlot::label) >= static_cast<size_t>(kLimitShortcutLabelMaxChars) + 1U,
+              "DockSnapshotSlot::label must fit kLimitShortcutLabelMaxChars + NUL.");
 
 inline void pack_snapshot_shortcut_slot(const ShortcutItem &src,
                                         DockSnapshotSlot &dst,

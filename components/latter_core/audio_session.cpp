@@ -892,18 +892,30 @@ WakeWordCutoffs resolve_wake_word_cutoffs(bool server_verified) noexcept {
   // 128 / 102 / 77) when verified, or use strict standalone baselines when disconnected/unverified.
   if (server_verified) {
     out.okay_nabu = map_ww_cutoff(
-        pref_ww_sens_cstr(prefs.ww_sens_okay_nabu), 128U, 102U, 77U, prefs.ww_cutoff_okay_nabu);
+        pref_ww_sens_cstr(prefs.ww_sens_okay_nabu),
+        kWakeWordVerifiedOkayNabu.slightly, kWakeWordVerifiedOkayNabu.moderately,
+        kWakeWordVerifiedOkayNabu.very, prefs.ww_cutoff_okay_nabu);
     out.hey_jarvis = map_ww_cutoff(
-        pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis), 128U, 102U, 77U, prefs.ww_cutoff_hey_jarvis);
+        pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis),
+        kWakeWordVerifiedHeyJarvis.slightly, kWakeWordVerifiedHeyJarvis.moderately,
+        kWakeWordVerifiedHeyJarvis.very, prefs.ww_cutoff_hey_jarvis);
     out.hey_mycroft = map_ww_cutoff(
-        pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft), 128U, 102U, 77U, prefs.ww_cutoff_hey_mycroft);
+        pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft),
+        kWakeWordVerifiedHeyMycroft.slightly, kWakeWordVerifiedHeyMycroft.moderately,
+        kWakeWordVerifiedHeyMycroft.very, prefs.ww_cutoff_hey_mycroft);
   } else {
     out.okay_nabu = map_ww_cutoff(
-        pref_ww_sens_cstr(prefs.ww_sens_okay_nabu), 217U, 176U, 143U, prefs.ww_cutoff_okay_nabu);
+        pref_ww_sens_cstr(prefs.ww_sens_okay_nabu),
+        kWakeWordStandaloneOkayNabu.slightly, kWakeWordStandaloneOkayNabu.moderately,
+        kWakeWordStandaloneOkayNabu.very, prefs.ww_cutoff_okay_nabu);
     out.hey_jarvis = map_ww_cutoff(
-        pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis), 247U, 235U, 212U, prefs.ww_cutoff_hey_jarvis);
+        pref_ww_sens_cstr(prefs.ww_sens_hey_jarvis),
+        kWakeWordStandaloneHeyJarvis.slightly, kWakeWordStandaloneHeyJarvis.moderately,
+        kWakeWordStandaloneHeyJarvis.very, prefs.ww_cutoff_hey_jarvis);
     out.hey_mycroft = map_ww_cutoff(
-        pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft), 253U, 242U, 237U, prefs.ww_cutoff_hey_mycroft);
+        pref_ww_sens_cstr(prefs.ww_sens_hey_mycroft),
+        kWakeWordStandaloneHeyMycroft.slightly, kWakeWordStandaloneHeyMycroft.moderately,
+        kWakeWordStandaloneHeyMycroft.very, prefs.ww_cutoff_hey_mycroft);
   }
   return out;
 }

@@ -17,7 +17,7 @@ namespace latter_core {
 // ==============================================================================
 static constexpr uint32_t kPersistedPrefsMagic = 0x4C505246U;  // "LPRF"
 static constexpr uint16_t kPersistedPrefsVersion = 1U;
-static constexpr uint8_t kMaxAlarms = 6U;
+static constexpr uint8_t kMaxAlarms = static_cast<uint8_t>(kLimitAlarmsMax);
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
 
@@ -355,9 +355,9 @@ struct PersistedDevicePrefs {
   bool ble_beacon_enabled = false;         // Off until Latter enables native_ble_tracking
   uint8_t ble_beacon_mode = kPrefDefaultBleBeaconModeIdx;
 
-  // Fixed-width string buffers
-  char local_clock_label[33]{};            // Optional user-defined label shown above local time (<= 32 bytes)
-  char world_clocks_spec[260]{};           // Up to 4 semicolon-delimited '<label>|<iana>' World Clock entries
+  // Fixed-width string buffers (sized directly from generated Protocol v1 wire limits)
+  char local_clock_label[static_cast<size_t>(kLimitClockLabelMaxBytes) + 1U]{};
+  char world_clocks_spec[kLimitWorldClocksSpecBufBytes]{};
   char tools_items[80]{};
   char games_items[64]{};
 
@@ -509,6 +509,11 @@ inline PersistedDevicePrefs make_zeroed_persisted_prefs() noexcept {
   reset_zeroed_persisted_prefs(out);
   return out;
 }
+static_assert(sizeof(PersistedDevicePrefs::local_clock_label) >=
+                  static_cast<size_t>(kLimitClockLabelMaxBytes) + 1U,
+              "PersistedDevicePrefs::local_clock_label must fit kLimitClockLabelMaxBytes + NUL");
+static_assert(sizeof(PersistedDevicePrefs::world_clocks_spec) >= kLimitWorldClocksSpecMinBytes,
+              "PersistedDevicePrefs::world_clocks_spec must fit all configured World Clocks without truncation");
 static_assert(std::char_traits<char>::length(kDefaultToolsItems) < sizeof(PersistedDevicePrefs::tools_items),
               "PersistedDevicePrefs::tools_items must fit kDefaultToolsItems.");
 static_assert(std::char_traits<char>::length(kDefaultGamesItems) < sizeof(PersistedDevicePrefs::games_items),
