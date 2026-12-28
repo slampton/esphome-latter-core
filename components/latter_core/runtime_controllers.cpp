@@ -345,91 +345,10 @@ void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, Pro
       }
     }
 
-    {
-      int hh_tabs[kMaxHomeHubTabs]{};
-      const int hh_cnt = collect_home_hub_tabs(hh_tabs, st);
-      if (hh_cnt > 0) {
-        int active_slot = -1;
-        for (int i = 0; i < hh_cnt; i++) {
-          if (hh_tabs[i] == home_hub_tab()) {
-            active_slot = i;
-            break;
-          }
-        }
-        if (active_slot < 0) {
-          home_hub_tab() = hh_tabs[0];
-          home_hub_mode_bar_page() = 0;
-          if (r.nav.gui_page == PageId::HOME_HUB) eff.mark_dirty_full = true;
-        } else {
-          const int vis_slots = dock_slot_count_for(
-              LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-              LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-          sync_mode_bar_window(home_hub_mode_bar_page(), active_slot, hh_cnt, vis_slots);
-        }
-      } else {
-        home_hub_mode_bar_page() = 0;
-        if (r.nav.gui_page == PageId::HOME_HUB) {
-          eff.mark_dirty_full = true;
-        }
-      }
-    }
-
-    const bool cams_changed =
-        (st.cameras_summary != prev_cameras_summary_) ||
-        (st.camera_stream_url != prev_camera_stream_url_);
-    const bool ss_cams_changed = (st.screensaver_cameras != prev_screensaver_cameras_);
-    prev_cameras_summary_ = st.cameras_summary;
-    prev_camera_stream_url_ = st.camera_stream_url;
-    prev_screensaver_cameras_ = st.screensaver_cameras;
-    if (cams_changed && is_camera_view_active(r)) {
-      CameraRecord cams[MAX_CAMERA_SLOTS]{};
-      const int c_cnt = parse_cameras_records(st.cameras_summary, cams, MAX_CAMERA_SLOTS);
-      if (r.cameras.tab == CamerasTab::PINNED &&
-          find_pinned_camera_index(cams, c_cnt) < 0) {
-        r.cameras.tab = CamerasTab::SINGLE;
-      }
-      if (c_cnt <= 1) {
-        r.cameras.tab = CamerasTab::SINGLE;
-      }
-      if (prefs.camera_stream_mode == 2U || st.camera_stream_url.empty()) {
-        r.alert.loaded_camera_url.clear();
-        r.cameras.loaded_snapshot_entity.clear();
-        eff.fetch_on_demand_camera = true;
-      } else {
-        eff.sync_camera_stream = true;
-      }
-      eff.mark_dirty_full = true;
-    } else if (is_camera_view_active(r) &&
-               prefs.camera_stream_mode == 2U &&
-               r.alert.loaded_camera_url.empty() &&
-               (!st.camera_snapshot_url.empty() || !st.cameras_summary.empty())) {
-      eff.fetch_on_demand_camera = true;
-    } else if ((cams_changed || ss_cams_changed) &&
-               is_screensaver_camera_active(r, prefs, st, ctx.now_ms)) {
-      r.alert.loaded_camera_url.clear();
-      r.cameras.loaded_snapshot_entity.clear();
-      r.cameras.loaded_snapshot_is_grid = false;
-      eff.sync_camera_stream = true;
-      if (screensaver_camera_uses_snapshots(r, prefs, st)) {
-        eff.fetch_on_demand_camera = true;
-      }
-      eff.mark_dirty_full = true;
-      eff.schedule_disp_update = true;
-    } else if (cams_changed && r.nav.display_power_state == 1 && !r.nav.is_hibernating &&
-               std::string_view(effective_screensaver_style_cstr(prefs, r, ctx.now_ms)) == "Camera View" &&
-               !is_screensaver_camera_active(r, prefs, st, ctx.now_ms)) {
-      // Camera pool went empty while on Camera View screensaver: stop stream and fall back to Clock Face.
-      eff.sync_camera_stream = true;
-      eff.mark_dirty_full = true;
-      eff.schedule_disp_update = true;
-    }
-
-    r.area.alarm_state = st.alarm_state;
     if (!st.site_id.empty()) {
       latter_site_id() = st.site_id;
     }
     latter_ble_proxy() = st.ble_closest_proxy;
-    intercom_session().sync_from_area_context(st.doorbell_talk_state);
 
     if (trigger_alert_banner(st.alert_title, st.alert_message, st.alert_priority, st.alert_duration,
                              st.alert_camera_url, st.alert_id, ctx.now_ms, true, r.alert,
@@ -456,7 +375,7 @@ void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, Pro
           eff.alert_chime = resolve_alert_chime(is_doorbell, r.alert.priority);
         }
       }
-      if (r.alert.active && is_p4_live_doorbell_popup_enabled(prefs, st, r.alert)) {
+      if (r.alert.active && is_p4_live_doorbell_popup_enabled(prefs, cameras_state(), r.alert)) {
         r.cameras.doorbell_live_popup_active = true;
       } else {
         r.cameras.doorbell_live_popup_active = false;
@@ -504,21 +423,10 @@ void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, Pro
       eff.fetch_screensaver_photo = true;
     }
 
-    const bool now_has_cameras = (count_configured_cameras(st) > 0);
-    const bool cameras_avail_changed = first_area_ctx || (now_has_cameras != prev_has_cameras_);
-    prev_has_cameras_ = now_has_cameras;
     const bool now_dns_wp = is_day_night_sky_wallpaper_url(st.wallpaper_url);
     const bool dns_wp_changed = first_area_ctx || (now_dns_wp != prev_dns_wallpaper_);
     prev_dns_wallpaper_ = now_dns_wp;
-    if (cameras_avail_changed) {
-      ShortcutItem *dock_buf = dock_items_scratch();
-      const int dock_cnt = collect_effective_dock_items(dock_buf, kMaxEffectiveDockItems);
-      const int max_dock_pages = std::max(1, (dock_cnt + 3) / 4);
-      if (home_dock_page() < 0 || home_dock_page() >= max_dock_pages) {
-        home_dock_page() = std::max(0, max_dock_pages - 1);
-      }
-    }
-    if (first_area_ctx || cameras_avail_changed || dns_wp_changed ||
+    if (first_area_ctx || dns_wp_changed ||
         ((LATTER_IS_STATIONARY != 0) && (area_name_changed || area_icon_changed))) {
       schedule_hibernate_snapshot_save(ctx.now_ms);
     }
@@ -528,20 +436,147 @@ void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, Pro
       const bool area_page_changed =
           area_changed || area_cleared || domains_changed || area_name_changed ||
           area_temp_changed || area_humidity_changed || climates_changed;
-      if (wallpaper_cleared || wallpaper_changed || first_area_ctx ||
-          (cameras_avail_changed && gp == PageId::HOME)) {
+      if (wallpaper_cleared || wallpaper_changed || first_area_ctx) {
         eff.mark_dirty_full = true;
       }
       if (wallpaper_cleared || wallpaper_changed || first_area_ctx || r.alert.active ||
           (!r.nav.quick_actions_open &&
-           (gp == 1 || gp == 4 || (gp == 6 && area_page_changed) || gp == 7 || gp == 9 ||
+           (gp == 1 || gp == 4 || (gp == 6 && area_page_changed) || gp == 7 ||
             (gp == 10 && r.nav.time_subpage == 0) ||
-            gp == PageId::PINNED || gp == PageId::CALENDAR || gp == PageId::CAMERAS || gp == PageId::WEATHER))) {
+            gp == PageId::PINNED || gp == PageId::CALENDAR || gp == PageId::WEATHER))) {
         if (!r.nav.quick_actions_open && gp == 1 && r.nav.home_subpage == 0) {
           eff.ensure_anim_poller = true;
         }
         eff.schedule_disp_update = true;
       }
+    }
+  }
+}
+
+void ProtoDomainReducer::reduce_home_hub_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
+  (void)ctx;
+  auto &r = runtime_state();
+  const auto &hub = home_hub_state();
+  int hh_tabs[kMaxHomeHubTabs]{};
+  const int hh_cnt = collect_home_hub_tabs(hh_tabs, hub);
+  if (hh_cnt > 0) {
+    int active_slot = -1;
+    for (int i = 0; i < hh_cnt; i++) {
+      if (hh_tabs[i] == home_hub_tab()) {
+        active_slot = i;
+        break;
+      }
+    }
+    if (active_slot < 0) {
+      home_hub_tab() = hh_tabs[0];
+      home_hub_mode_bar_page() = 0;
+      if (r.nav.gui_page == PageId::HOME_HUB) eff.mark_dirty_full = true;
+    } else {
+      const int vis_slots = dock_slot_count_for(
+          LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+      sync_mode_bar_window(home_hub_mode_bar_page(), active_slot, hh_cnt, vis_slots);
+    }
+  } else {
+    home_hub_mode_bar_page() = 0;
+    if (r.nav.gui_page == PageId::HOME_HUB) {
+      eff.mark_dirty_full = true;
+    }
+  }
+  r.area.alarm_state = hub.alarm_state;
+  if (r.nav.display_power_state == 0 && !r.nav.is_hibernating && !r.nav.quick_actions_open) {
+    const int gp = r.nav.gui_page;
+    if (gp == PageId::HOME_HUB || gp == PageId::PINNED) {
+      eff.schedule_disp_update = true;
+    }
+  }
+}
+
+void ProtoDomainReducer::reduce_cameras_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
+  auto &r = runtime_state();
+  const auto &prefs = persisted_prefs();
+  const auto &cs = cameras_state();
+  const bool first_cameras = !cameras_primed_;
+  cameras_primed_ = true;
+
+  const bool cams_changed =
+      (cs.cameras_summary != prev_cameras_summary_) ||
+      (cs.camera_stream_url != prev_camera_stream_url_);
+  const bool ss_cams_changed = (cs.screensaver_cameras != prev_screensaver_cameras_);
+  const bool talk_changed = (cs.doorbell_talk_state != prev_doorbell_talk_state_);
+  prev_cameras_summary_ = cs.cameras_summary;
+  prev_camera_stream_url_ = cs.camera_stream_url;
+  prev_screensaver_cameras_ = cs.screensaver_cameras;
+  prev_doorbell_talk_state_ = cs.doorbell_talk_state;
+
+  if (cams_changed && is_camera_view_active(r)) {
+    const auto &cams = resolved_camera_records(cs);
+    const int c_cnt = static_cast<int>(cams.size());
+    if (r.cameras.tab == CamerasTab::PINNED &&
+        find_pinned_camera_index(cams.data(), c_cnt) < 0) {
+      r.cameras.tab = CamerasTab::SINGLE;
+    }
+    if (c_cnt <= 1) {
+      r.cameras.tab = CamerasTab::SINGLE;
+    }
+    if (prefs.camera_stream_mode == 2U || cs.camera_stream_url.empty()) {
+      r.alert.loaded_camera_url.clear();
+      r.cameras.loaded_snapshot_entity.clear();
+      eff.fetch_on_demand_camera = true;
+    } else {
+      eff.sync_camera_stream = true;
+    }
+    eff.mark_dirty_full = true;
+  } else if (is_camera_view_active(r) &&
+             prefs.camera_stream_mode == 2U &&
+             r.alert.loaded_camera_url.empty() &&
+             (!cs.camera_snapshot_url.empty() || !cs.cameras_summary.empty())) {
+    eff.fetch_on_demand_camera = true;
+  } else if ((cams_changed || ss_cams_changed) &&
+             is_screensaver_camera_active(r, prefs, cs, ctx.now_ms)) {
+    r.alert.loaded_camera_url.clear();
+    r.cameras.loaded_snapshot_entity.clear();
+    r.cameras.loaded_snapshot_is_grid = false;
+    eff.sync_camera_stream = true;
+    if (screensaver_camera_uses_snapshots(r, prefs, cs)) {
+      eff.fetch_on_demand_camera = true;
+    }
+    eff.mark_dirty_full = true;
+    eff.schedule_disp_update = true;
+  } else if (cams_changed && r.nav.display_power_state == 1 && !r.nav.is_hibernating &&
+             std::string_view(effective_screensaver_style_cstr(prefs, r, ctx.now_ms)) == "Camera View" &&
+             !is_screensaver_camera_active(r, prefs, cs, ctx.now_ms)) {
+    // Camera pool went empty while on Camera View screensaver: stop stream and fall back to Clock Face.
+    eff.sync_camera_stream = true;
+    eff.mark_dirty_full = true;
+    eff.schedule_disp_update = true;
+  }
+
+  intercom_session().sync_from_area_context(cs.doorbell_talk_state);
+
+  const bool now_has_cameras = (count_configured_cameras(cs) > 0);
+  const bool cameras_avail_changed = first_cameras || (now_has_cameras != prev_has_cameras_);
+  prev_has_cameras_ = now_has_cameras;
+  if (cameras_avail_changed) {
+    ShortcutItem *dock_buf = dock_items_scratch();
+    const int dock_cnt = collect_effective_dock_items(dock_buf, kMaxEffectiveDockItems);
+    const int max_dock_pages = std::max(1, (dock_cnt + 3) / 4);
+    if (home_dock_page() < 0 || home_dock_page() >= max_dock_pages) {
+      home_dock_page() = std::max(0, max_dock_pages - 1);
+    }
+    schedule_hibernate_snapshot_save(ctx.now_ms);
+  }
+
+  if (r.nav.display_power_state == 0 && !r.nav.is_hibernating && !r.nav.quick_actions_open) {
+    const int gp = r.nav.gui_page;
+    if (cameras_avail_changed && gp == PageId::HOME) {
+      eff.mark_dirty_full = true;
+    }
+    if (gp == PageId::CAMERAS || (gp == PageId::HOME && (cameras_avail_changed || talk_changed))) {
+      if (gp == PageId::HOME && r.nav.home_subpage == 0) {
+        eff.ensure_anim_poller = true;
+      }
+      eff.schedule_disp_update = true;
     }
   }
 }
@@ -989,6 +1024,10 @@ ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
   ProtoDomainEffects eff{};
   if (sv_dom == "area_context") {
     reduce_area_context_(ctx, eff);
+  } else if (sv_dom == "home_hub") {
+    reduce_home_hub_(ctx, eff);
+  } else if (sv_dom == "cameras") {
+    reduce_cameras_(ctx, eff);
   } else if (sv_dom == "active_media") {
     reduce_active_media_(ctx, eff);
   } else if (sv_dom == "remote_config") {
@@ -1543,6 +1582,7 @@ void reset_runtime_state(bool preserve_hooks) {
   reinit_in_place(link_state());
   reinit_in_place(home_hub_state());
   reinit_in_place(area_ctx_state());
+  reinit_in_place(cameras_state());
   reinit_in_place(media_state());
   reinit_in_place(remote_state());
   reinit_in_place(weather_state());
@@ -1681,10 +1721,10 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
   CameraSupervisorActions act{};
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
   const bool cam_active_now = is_camera_view_active(rs);
   const bool live_popup_now = rs.alert.active && rs.cameras.doorbell_live_popup_active;
-  const bool ss_cam_now = is_screensaver_camera_active(rs, prefs, ac, now_ms);
+  const bool ss_cam_now = is_screensaver_camera_active(rs, prefs, cs, now_ms);
   const bool stream_vis_now = is_camera_stream_visible(rs, pin_pad_open, now_ms);
 
   if (!stream_vis_now && video_client().is_active()) {
@@ -1692,7 +1732,7 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
   }
 
   if (ss_cam_now && stream_vis_now) {
-    const bool snap_only = screensaver_camera_uses_snapshots(rs, prefs, ac);
+    const bool snap_only = screensaver_camera_uses_snapshots(rs, prefs, cs);
     if (!snap_only) {
       if (!video_client().is_active() && (now_ms - rs.cameras.last_stream_sync_ms >= 1000U)) {
         act.sync_stream = true;
@@ -1764,16 +1804,15 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
         !rs.cameras.carousel_paused && !rs.cameras.quick_reply_open &&
         !pin_pad_open && !rs.nav.quick_actions_open && !rs.nav.shortcut_confirm.open &&
         !touch_active) {
-      CameraRecord cams[MAX_CAMERA_SLOTS]{};
-      const int c_cnt = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
-      int car_idx[MAX_CAMERA_SLOTS]{};
-      const int car_cnt = collect_carousel_camera_indices(cams, c_cnt, car_idx, MAX_CAMERA_SLOTS);
+      const auto &cams = resolved_camera_records(cs);
+      std::vector<int> car_idx;
+      const int car_cnt = collect_carousel_camera_indices(cams.data(), static_cast<int>(cams.size()), car_idx);
       const uint32_t dwell_ms = prefs.camera_carousel_interval_ms();
       if (car_cnt > 1 && (now_ms - rs.cameras.carousel_last_advance_ms >= dwell_ms)) {
         rs.cameras.carousel_idx = (rs.cameras.carousel_idx + 1) % car_cnt;
         rs.cameras.carousel_last_advance_ms = now_ms;
         act.sync_stream = true;
-        if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
+        if (prefs.camera_stream_mode == 2U || cs.camera_stream_url.empty()) {
           act.release_snapshot_art = true;
           rs.alert.loaded_camera_url.clear();
           act.fetch_snapshot = true;
@@ -1803,7 +1842,7 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
             if (!rs.cameras.manual_orient_override && (imu_land != rs.cameras.landscape_mode)) {
               rs.cameras.landscape_mode = imu_land;
               act.sync_stream = true;
-              if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
+              if (prefs.camera_stream_mode == 2U || cs.camera_stream_url.empty()) {
                 act.release_snapshot_art = true;
                 act.fetch_snapshot = true;
               }
@@ -1816,7 +1855,7 @@ CameraSupervisorActions CameraSupervisorController::step_250ms(uint32_t now_ms,
     }
 
     // Keep live video stream synced (or fall back to paced snapshots ONLY in Snapshots mode)
-    const bool snap_only = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
+    const bool snap_only = (prefs.camera_stream_mode == 2U) || cs.camera_stream_url.empty();
     if (!snap_only && stream_vis_now) {
       if (!video_client().is_active() && (now_ms - rs.cameras.last_stream_sync_ms >= 1000U)) {
         act.sync_stream = true;

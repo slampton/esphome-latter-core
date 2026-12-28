@@ -11,7 +11,7 @@ using namespace latter_core;
 void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                  const SystemTakeoverState &st) {
   auto &rs = runtime_state();
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
   const auto &ly = layout();
   const int cx = st.cx;
   const int cy = st.cy;
@@ -27,10 +27,10 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const bool live_popup = rs.cameras.doorbell_live_popup_active && is_cam_notif;
 
   // Lookup matching CameraRecord for per-camera action gating
-  CameraRecord *cams = camera_records_scratch();
-  const int cam_cnt = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
-  const int cam_idx = has_cam_ent ? find_camera_index_by_entity(cams, cam_cnt, st.notif_camera_entity.sv()) : -1;
-  const CameraRecord *cam_rec = (cam_idx >= 0) ? &cams[cam_idx] : nullptr;
+  const auto &cams = resolved_camera_records(cs);
+  const int cam_cnt = static_cast<int>(cams.size());
+  const int cam_idx = has_cam_ent ? find_camera_index_by_entity(cams.data(), cam_cnt, st.notif_camera_entity.sv()) : -1;
+  const CameraRecord *cam_rec = (cam_idx >= 0) ? &cams[static_cast<size_t>(cam_idx)] : nullptr;
   const bool can_audio = (cam_rec != nullptr) && cam_rec->has_audio();
   const bool can_talk = (cam_rec != nullptr) && cam_rec->has_talkback();
   const bool can_reply = (cam_rec != nullptr) && cam_rec->show_reply();

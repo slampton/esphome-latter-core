@@ -1067,9 +1067,13 @@ inline uint32_t &last_music_page_req_ms() { return runtime_state().last_music_pa
 inline uint32_t &music_scroll_tap_lockout_until_ms() { return runtime_state().music.scroll_tap_lockout_until_ms; }
 
 
-inline std::string *remote_slots_ent() { return runtime_state().remote.slot_ents; }
-inline std::string *remote_slots_name() { return runtime_state().remote.slot_names; }
-inline bool *remote_slot_states_on() { return runtime_state().remote.slot_states_on; }
+inline std::vector<RemoteSlotItem> &remote_slots() { return runtime_state().remote.slots; }
+inline int remote_slot_count() noexcept { return static_cast<int>(runtime_state().remote.slots.size()); }
+inline const RemoteSlotItem *remote_slot_at(int idx) noexcept {
+  const auto &slots = runtime_state().remote.slots;
+  if (idx < 0 || static_cast<size_t>(idx) >= slots.size()) return nullptr;
+  return &slots[static_cast<size_t>(idx)];
+}
 inline int &remote_control_page() { return runtime_state().remote.control_page; }
 inline std::string &remote_vol_target_name() { return runtime_state().remote.vol_target_name; }
 inline int &remote_target_vol_pct() { return runtime_state().remote.vol_pct; }
@@ -1103,9 +1107,8 @@ inline bool is_configured_remote_slot(const std::string &ent) {
 }
 
 inline bool has_any_configured_remote() {
-  const std::string *t_ents = remote_slots_ent();
-  for (int i = 0; i < MAX_REMOTE_SLOTS; i++) {
-    if (is_configured_remote_slot(t_ents[i])) return true;
+  for (const auto &slot : runtime_state().remote.slots) {
+    if (is_configured_remote_slot(slot.entity_id)) return true;
   }
   return false;
 }
@@ -1117,9 +1120,9 @@ inline bool has_effective_remote_available() {
 }
 
 inline bool has_effective_cameras_available() noexcept {
-  const auto &ac = area_ctx_state();
-  if (count_configured_cameras(ac) > 0) return true;
-  return ac.epoch == 0U && ac.cold_has_cameras;
+  const auto &cs = cameras_state();
+  if (count_configured_cameras(cs) > 0) return true;
+  return cs.epoch == 0U && cs.cold_has_cameras;
 }
 
 inline std::string format_remote_entity_fallback(const std::string &ent) {
@@ -1142,8 +1145,8 @@ inline std::string format_remote_entity_fallback(const std::string &ent) {
 
 
 void parse_latter_remote_slots_summary(const std::string &summary);
-int collect_configured_remote_slots(int out_slots[MAX_REMOTE_SLOTS]);
-int collect_other_remote_slots(int active_slot, int out_slots[MAX_REMOTE_SLOTS]);
+int collect_configured_remote_slots(std::vector<int> &out_slots);
+int collect_other_remote_slots(int active_slot, std::vector<int> &out_slots);
 int resolve_active_remote_slot(int active_slot);
 
 inline std::string &area_available_domains_csv() { return runtime_state().area.available_domains_csv; }
@@ -1270,6 +1273,8 @@ class ProtoDomainReducer {
 
  private:
   LATTER_NOINLINE void reduce_area_context_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_home_hub_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_cameras_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
   LATTER_NOINLINE void reduce_active_media_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
   LATTER_NOINLINE void reduce_remote_config_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
   LATTER_NOINLINE void reduce_other_domains_(std::string_view sv_dom, const ProtoReduceContext &ctx,
@@ -1304,11 +1309,13 @@ class ProtoDomainReducer {
   std::string prev_climates_summary_{};
   int prev_remote_slot_{-1};
   bool remote_cfg_primed_{false};
+  bool cameras_primed_{false};
   bool prev_has_remote_{false};
   bool prev_has_cameras_{false};
   std::string prev_cameras_summary_{};
   std::string prev_camera_stream_url_{};
   std::string prev_screensaver_cameras_{};
+  std::string prev_doorbell_talk_state_{};
   std::string prev_calendars_meta_{};
   bool prev_dns_wallpaper_{false};
 };
@@ -1417,7 +1424,7 @@ inline bool can_fetch_online_art_now(const DeviceRuntimeState &rs = runtime_stat
 
 inline bool is_screensaver_camera_active(const DeviceRuntimeState &rs = runtime_state(),
                                          const PersistedDevicePrefs &prefs = persisted_prefs(),
-                                         const AreaContextState &ac = area_ctx_state(),
+                                         const CamerasState &cs = cameras_state(),
                                          uint32_t now_ms = 0U) noexcept {
   if (rs.nav.display_power_state != 1 || rs.nav.is_hibernating || rs.nav.ota_in_progress) {
     return false;
@@ -1433,16 +1440,16 @@ inline bool is_screensaver_camera_active(const DeviceRuntimeState &rs = runtime_
   if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) != "Camera View") {
     return false;
   }
-  if (ac.cameras_summary.empty()) {
+  if (cs.cameras_summary.empty()) {
     return false;
   }
-  return !ac.camera_stream_url.empty() || !ac.camera_snapshot_url.empty();
+  return !cs.camera_stream_url.empty() || !cs.camera_snapshot_url.empty();
 }
 
 inline bool screensaver_camera_uses_snapshots(const DeviceRuntimeState &rs = runtime_state(),
                                               const PersistedDevicePrefs &prefs = persisted_prefs(),
-                                              const AreaContextState &ac = area_ctx_state()) noexcept {
-  if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
+                                              const CamerasState &cs = cameras_state()) noexcept {
+  if (prefs.camera_stream_mode == 2U || cs.camera_stream_url.empty()) {
     return true;
   }
   return (LATTER_IS_STATIONARY == 0) && !rs.hw_usb_connected;
@@ -1456,7 +1463,7 @@ inline bool is_camera_stream_visible(const DeviceRuntimeState &rs = runtime_stat
     return false;
   }
   if (rs.nav.display_power_state == 1) {
-    return is_screensaver_camera_active(rs, persisted_prefs(), area_ctx_state(), now_ms);
+    return is_screensaver_camera_active(rs, persisted_prefs(), cameras_state(), now_ms);
   }
   if (rs.nav.display_power_state != 0 || rs.nav.quick_actions_open || rs.nav.shortcut_confirm.open) {
     return false;
@@ -1474,11 +1481,11 @@ inline bool is_camera_hud_visible(const DeviceRuntimeState &rs = runtime_state()
 
 inline bool is_p4_live_doorbell_popup_enabled(
     const PersistedDevicePrefs &p = persisted_prefs(),
-    const AreaContextState &ac = area_ctx_state(),
+    const CamerasState &cs = cameras_state(),
     const AlertBannerState &ab = runtime_state().alert,
     bool has_hw_jpeg = (LATTER_HAS_HW_JPEG != 0)) noexcept {
   if (!has_hw_jpeg || p.camera_doorbell_popup != 1U) return false;
-  if (ac.camera_stream_url.empty()) return false;
+  if (cs.camera_stream_url.empty()) return false;
   return !ab.camera_entity.empty() || !ab.camera_url.empty();
 }
 

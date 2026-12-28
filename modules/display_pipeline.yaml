@@ -143,7 +143,7 @@ image:
           auto &rs = latter_core::runtime_state();
           latter_core::cam_download_in_progress() = false;
           const bool ss_cam_now = latter_core::is_screensaver_camera_active(
-              rs, latter_core::persisted_prefs(), latter_core::area_ctx_state(), millis());
+              rs, latter_core::persisted_prefs(), latter_core::cameras_state(), millis());
           if (!latter_core::can_fetch_online_art_now(rs, !ss_cam_now)) {
             rs.alert.loaded_camera_url.clear();
             rs.cameras.inflight_snapshot_url.clear();

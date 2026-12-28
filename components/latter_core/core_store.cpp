@@ -1,4 +1,5 @@
 #include "state/device_runtime_state.h"
+#include "state/state_alerts_intercom.h"
 #include "state/state_areas.h"
 #include "state/state_common.h"
 #include "state/state_media.h"
@@ -30,12 +31,13 @@ constinit PersistedDevicePrefs g_persisted_prefs{};
 constinit BedtimeScheduleTracker g_bedtime_schedule_tracker{};
 
 // ---------------------------------------------------------------------------
-// 8 Dynamic (std::string / std::vector-bearing) domain globals
+// 9 Dynamic (std::string / std::vector-bearing) domain globals
 // ---------------------------------------------------------------------------
 DeviceRuntimeState g_runtime_state LATTER_CORE_INIT_EARLY{};
 MediaState g_media_state LATTER_CORE_INIT_EARLY{};
 HomeHubState g_home_hub_state LATTER_CORE_INIT_EARLY{};
 AreaContextState g_area_ctx_state LATTER_CORE_INIT_EARLY{};
+CamerasState g_cameras_state LATTER_CORE_INIT_EARLY{};
 RemoteState g_remote_state LATTER_CORE_INIT_EARLY{};
 WeatherState g_weather_state LATTER_CORE_INIT_EARLY{};
 CalendarState g_calendar_state LATTER_CORE_INIT_EARLY{};
@@ -49,6 +51,7 @@ CoreStoreFootprint core_store_footprint() noexcept {
                        sizeof(g_bedtime_schedule_tracker);
   constexpr size_t dyn = sizeof(g_runtime_state) + sizeof(g_media_state) +
                        sizeof(g_home_hub_state) + sizeof(g_area_ctx_state) +
+                       sizeof(g_cameras_state) +
                        sizeof(g_remote_state) + sizeof(g_weather_state) +
                        sizeof(g_calendar_state) + sizeof(g_shortcuts_state);
   return CoreStoreFootprint{pod, dyn, pod + dyn};

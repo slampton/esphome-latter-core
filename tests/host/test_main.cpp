@@ -686,6 +686,7 @@ std::string build_verify_wire_dump() {
   const auto &cwin = calendar_window_store();
   const auto &rem = remote_state();
   const auto &hh = home_hub_state();
+  const auto &cs = cameras_state();
   const auto &sc = shortcuts_state();
   const auto &rs = runtime_state();
 
@@ -718,7 +719,7 @@ std::string build_verify_wire_dump() {
                        : (cal_rec_n > 0U ? cal_recs[0].location : std::string_view{});
 
   std::vector<std::string> phrases;
-  const int phrase_cnt = parse_broadcast_phrases(ac.broadcast_phrases, phrases);
+  const int phrase_cnt = parse_broadcast_phrases(hh.broadcast_phrases, phrases);
 
   std::string out;
   out.reserve(4096U);
@@ -831,9 +832,9 @@ std::string build_verify_wire_dump() {
   out += ",\"security_pin_policy\":";
   json_append_escaped(out, ac.security_pin_policy);
   out += ",\"alarm_entity\":";
-  json_append_escaped(out, ac.alarm_entity);
+  json_append_escaped(out, hh.alarm_entity);
   out += ",\"alarm_caps\":";
-  out += std::to_string(ac.alarm_caps);
+  out += std::to_string(hh.alarm_caps);
   out += ",\"broadcast_phrase_count\":";
   out += std::to_string(phrase_cnt);
   out += ",\"slot_count\":";
@@ -864,30 +865,31 @@ std::string build_verify_wire_dump() {
   json_append_escaped(out, first_cal_loc);
   out += "}";
 
+  const auto *slot0 = remote_slot_at(0);
   out += ",\"remote\":{\"active_slot\":";
   out += std::to_string(rem.active_slot);
   out += ",\"configured_count\":";
   out += std::to_string(rem.configured_count);
   out += ",\"slot0_name\":";
-  json_append_escaped(out, rs.remote.slot_names[0]);
+  json_append_escaped(out, slot0 != nullptr ? std::string_view(slot0->name) : std::string_view{});
   out += ",\"slot0_entity\":";
-  json_append_escaped(out, rs.remote.slot_ents[0]);
+  json_append_escaped(out, slot0 != nullptr ? std::string_view(slot0->entity_id) : std::string_view{});
   out += "}";
 
   out += ",\"home_hub\":{\"thermostat_count\":";
-  out += std::to_string(hh.thermostat_count);
+  out += std::to_string(hh.thermostat_count());
   out += ",\"first_thermostat_name\":";
-  json_append_escaped(out, hh.thermostat_count > 0 ? hh.thermostats[0].name : std::string_view{});
+  json_append_escaped(out, !hh.thermostats.empty() ? std::string_view(hh.thermostats[0].name) : std::string_view{});
   out += ",\"entry_count\":";
-  out += std::to_string(hh.entry_count);
+  out += std::to_string(hh.entry_count());
   out += ",\"first_entry_name\":";
-  json_append_escaped(out, hh.entry_count > 0 ? hh.entries[0].name : std::string_view{});
+  json_append_escaped(out, !hh.entries.empty() ? std::string_view(hh.entries[0].name) : std::string_view{});
   out += ",\"vacuum_count\":";
-  out += std::to_string(hh.vacuum_count);
+  out += std::to_string(hh.vacuum_count());
   out += ",\"first_vacuum_name\":";
-  json_append_escaped(out, hh.vacuum_count > 0 ? hh.vacuums[0].name : std::string_view{});
+  json_append_escaped(out, !hh.vacuums.empty() ? std::string_view(hh.vacuums[0].name) : std::string_view{});
   out += ",\"camera_count\":";
-  out += std::to_string(count_non_empty_records(ac.cameras_summary, kProtocolRecordSep));
+  out += std::to_string(count_non_empty_records(cs.cameras_summary, kProtocolRecordSep));
   out += "}";
 
   out += ",\"shortcuts\":{\"dock_count\":";
@@ -969,7 +971,11 @@ int run_verify_wire_cli() {
       const uint32_t now_ms = static_cast<uint32_t>(json_get_int(line, "now_ms", 1000));
       bool parsed = false;
       if (domain == "area_context") {
-        parsed = parse_proto_area_ctx_payload(payload, area_ctx_state(), home_hub_state());
+        parsed = parse_proto_area_ctx_payload(payload, area_ctx_state());
+      } else if (domain == "home_hub") {
+        parsed = parse_proto_home_hub_payload(payload, home_hub_state());
+      } else if (domain == "cameras") {
+        parsed = parse_proto_cameras_payload(payload, cameras_state());
       } else if (domain == "active_media") {
         parsed = parse_proto_media_payload(payload, media_state());
       } else if (domain == "remote_config") {

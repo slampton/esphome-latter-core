@@ -68,8 +68,7 @@ void apply_optimistic_area_entity_dispatch(
     const std::string &entity_id, const std::string &action, DeviceRuntimeState &rs) {
   if (entity_id.empty()) return;
   auto &hub = home_hub_state();
-  for (int i = 0; i < hub.entry_count; ++i) {
-    auto &item = hub.entries[i];
+  for (auto &item : hub.entries) {
     if (item.entity_id != entity_id) continue;
     if (item.is_lock) {
       if (action == "lock") {
@@ -516,15 +515,15 @@ bool TouchGestureEngine::gate_or_dispatch_alarm_action(const std::string &action
 
 bool TouchGestureEngine::gate_or_dispatch_doorbell_unlock(uint32_t now_ms) {
   auto &rs = runtime_state();
-  const auto &ac = area_ctx_state();
-  CameraRecord cams[MAX_CAMERA_SLOTS]{};
-  const int cam_cnt = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
+  const auto &cs = cameras_state();
+  const auto &cams = resolved_camera_records(cs);
+  const int cam_cnt = static_cast<int>(cams.size());
   const std::string active_ent =
       (rs.alert.active && !rs.alert.camera_entity.empty())
           ? rs.alert.camera_entity
-          : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
-  const int cam_idx = find_camera_index_by_entity(cams, cam_cnt, active_ent);
-  const CameraRecord *cam = (cam_idx >= 0) ? &cams[cam_idx] : nullptr;
+          : resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url);
+  const int cam_idx = find_camera_index_by_entity(cams.data(), cam_cnt, active_ent);
+  const CameraRecord *cam = (cam_idx >= 0) ? &cams[static_cast<size_t>(cam_idx)] : nullptr;
   if (cam == nullptr || !cam->has_unlock()) {
     return false;
   }
@@ -1768,7 +1767,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     }
     if (rs.nav.remote_subpage == RemoteSubpage::DEVICES &&
         h_dir != 0 && gest.start_y < ly.back_y - dp_px(20)) {
-      int other_slots[MAX_REMOTE_SLOTS] = {0};
+      std::vector<int> other_slots;
       const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
       const int other_count = collect_other_remote_slots(act_slot, other_slots);
       const int per_pg = remote_devices_grid_per_page();
@@ -1805,7 +1804,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     if (home_hub_tab() == HomeHubTab::INTERCOM &&
         !broadcast_dictation_active(rs) && v_dir != 0 && gest.start_y < swipe_bot_y) {
       std::vector<std::string> phrases;
-      const int total_cnt = parse_broadcast_phrases(area_ctx_state().broadcast_phrases, phrases);
+      const int total_cnt = parse_broadcast_phrases(home_hub_state().broadcast_phrases, phrases);
       const int per_pg = home_hub_broadcast_per_page(hh_has_bar);
       const int tot_pg = std::max(1, (total_cnt + per_pg - 1) / per_pg);
       bool changed = false;
@@ -1826,11 +1825,11 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       }
       if (gest.start_y < swipe_bot_y) {
         auto &hub = home_hub_state();
-        if (home_hub_tab() == HomeHubTab::ENTRY && hub.entry_count > 0) {
+        if (home_hub_tab() == HomeHubTab::ENTRY && !hub.entries.empty()) {
           const int per_pg = control_tile_grid_per_page();
           bool changed = false;
           home_hub_entry_page() = step_h_pager(
-              home_hub_entry_page(), 0, std::max(1, (hub.entry_count + per_pg - 1) / per_pg) - 1,
+              home_hub_entry_page(), 0, std::max(1, (hub.entry_count() + per_pg - 1) / per_pg) - 1,
               false, PageId::HOME_HUB, changed);
           if (changed) {
             ++hub.local_mutation_seq;
@@ -1839,18 +1838,18 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
           rt_.schedule_disp();
           return true;
         }
-        if (home_hub_tab() == HomeHubTab::THERMOSTAT && hub.thermostat_count > 1) {
+        if (home_hub_tab() == HomeHubTab::THERMOSTAT && hub.thermostat_count() > 1) {
           commit_swipe();
-          hub.thermostat_idx = step_wrap(std::clamp(hub.thermostat_idx, 0, hub.thermostat_count - 1),
-                                         h_dir, hub.thermostat_count);
+          hub.thermostat_idx = step_wrap(std::clamp(hub.thermostat_idx, 0, hub.thermostat_count() - 1),
+                                         h_dir, hub.thermostat_count());
           mark_dirty_full();
           rt_.schedule_disp();
           return true;
         }
-        if (home_hub_tab() == HomeHubTab::VACUUM && hub.vacuum_count > 1) {
+        if (home_hub_tab() == HomeHubTab::VACUUM && hub.vacuum_count() > 1) {
           commit_swipe();
-          hub.vacuum_idx = step_wrap(std::clamp(hub.vacuum_idx, 0, hub.vacuum_count - 1),
-                                     h_dir, hub.vacuum_count);
+          hub.vacuum_idx = step_wrap(std::clamp(hub.vacuum_idx, 0, hub.vacuum_count() - 1),
+                                     h_dir, hub.vacuum_count());
           mark_dirty_full();
           rt_.schedule_disp();
           return true;
@@ -1863,18 +1862,19 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
   // 10b. Page 13: Dedicated Cameras App (Grid / Single / Carousel / Optional Pinned)
   if (rs.nav.gui_page == PageId::CAMERAS) {
     if (rs.voice.intercom_turn) return false;
-    CameraRecord *cams = camera_records_scratch();
-    const int c_total = parse_cameras_records(area_ctx_state().cameras_summary, cams, MAX_CAMERA_SLOTS);
-    const int pinned_idx = find_pinned_camera_index(cams, c_total);
+    const auto &cs = cameras_state();
+    const auto &cams = resolved_camera_records(cs);
+    const int c_total = static_cast<int>(cams.size());
+    const int pinned_idx = find_pinned_camera_index(cams.data(), c_total);
     if (rs.cameras.quick_reply_open) {
       if (v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
         std::vector<std::string> replies;
-        const int reply_cnt = parse_doorbell_reply_phrases(area_ctx_state().doorbell_reply_phrases, replies);
+        const int reply_cnt = parse_doorbell_reply_phrases(cs.doorbell_reply_phrases, replies);
         const int active_cam_idx =
             (rs.cameras.tab == CamerasTab::PINNED && pinned_idx >= 0)
                 ? pinned_idx
                 : std::clamp(rs.cameras.selected_idx, 0, std::max(0, c_total - 1));
-        const CameraRecord *cur_cam = (c_total > 0) ? &cams[active_cam_idx] : nullptr;
+        const CameraRecord *cur_cam = (c_total > 0) ? &cams[static_cast<size_t>(active_cam_idx)] : nullptr;
         const int total_rows = reply_cnt + ((cur_cam != nullptr && cur_cam->has_unlock()) ? 1 : 0);
         const int per_pg = camera_quick_reply_per_page();
         const int max_pg = std::max(0, (total_rows - 1) / per_pg);
@@ -1892,7 +1892,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         return false;
       }
       auto trigger_swipe_snap_refresh = [&]() {
-        if (persisted_prefs().camera_stream_mode == 2U || area_ctx_state().camera_stream_url.empty()) {
+        if (persisted_prefs().camera_stream_mode == 2U || cs.camera_stream_url.empty()) {
           rt_.cmd(UiHostCmd::RELEASE_CAMERA_ART);
           rs.alert.loaded_camera_url.clear();
           rs.cameras.loaded_snapshot_entity.clear();
@@ -1933,8 +1933,8 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
         return true;
       }
       if (rs.cameras.tab == CamerasTab::CAROUSEL) {
-        int car[MAX_CAMERA_SLOTS]{};
-        const int car_cnt = collect_carousel_camera_indices(cams, c_total, car, MAX_CAMERA_SLOTS);
+        std::vector<int> car;
+        const int car_cnt = collect_carousel_camera_indices(cams.data(), c_total, car);
         if (car_cnt > 1) {
           commit_swipe();
           if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {

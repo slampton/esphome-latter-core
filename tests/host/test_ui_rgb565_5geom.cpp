@@ -34,19 +34,26 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   ac.lights_on = 2;
   ac.covers_open = 1;
   ac.available_domains = "scene,light,cover,climate,fan,switch,media";
-  ac.home_categories = kDefaultHomeCategories;
-  ac.alarm_entity = "alarm_control_panel.home";
-  ac.alarm_state = "disarmed";
-  ac.alarm_caps = kAlarmCapDefault | kAlarmCapArmNight;
-  ac.cameras_summary =
+  ac.world_clocks_summary = "Asia/Tokyo|Kyoto|JST|540|0;Europe/London|London|GMT|0|0";
+
+  auto &cs = cameras_state();
+  cs = CamerasState{};
+  cs.epoch = 1U;
+  cs.rev = 1U;
+  cs.cameras_summary =
       std::string("camera.front_door|Front Door|porch|63|lock.front_door") + kProtocolRecordSep +
       "camera.patio|Patio|backyard|40|";
-  ac.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=test";
-  ac.world_clocks_summary = "Asia/Tokyo|Kyoto|JST|540|0;Europe/London|London|GMT|0|0";
+  cs.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=test";
 
   auto &hh = home_hub_state();
   hh = HomeHubState{};
-  hh.thermostat_count = 1;
+  hh.epoch = 1U;
+  hh.rev = 1U;
+  hh.home_categories = kDefaultHomeCategories;
+  hh.alarm_entity = "alarm_control_panel.home";
+  hh.alarm_state = "disarmed";
+  hh.alarm_caps = kAlarmCapDefault | kAlarmCapArmNight;
+  hh.thermostats.resize(1U);
   hh.thermostats[0].entity_id = "climate.living_room";
   hh.thermostats[0].name = "Living Room";
   hh.thermostats[0].area_id = "living_room";
@@ -54,7 +61,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   hh.thermostats[0].target_temp = 71;
   hh.thermostats[0].current_temp = 69.5f;
   hh.thermostats[0].caps = kClimateCapDefault;
-  hh.entry_count = 2;
+  hh.entries.resize(2U);
   hh.entries[0].is_lock = true;
   hh.entries[0].entity_id = "lock.front_door";
   hh.entries[0].name = "Front Door";
@@ -63,7 +70,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   hh.entries[1].entity_id = "cover.garage";
   hh.entries[1].name = "Main Garage";
   hh.entries[1].garage_state = GarageState::CLOSED;
-  hh.vacuum_count = 1;
+  hh.vacuums.resize(1U);
   hh.vacuums[0].entity_id = "vacuum.main_floor";
   hh.vacuums[0].name = "Main Floor";
   hh.vacuums[0].state = "Docked";
@@ -128,15 +135,11 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   rem.vol_muted = false;
   auto &rs_rem = runtime_state().remote;
   rs_rem.active_slot = 0;
-  rs_rem.slot_ents[0] = "remote.apple_tv";
-  rs_rem.slot_names[0] = "Apple TV";
-  rs_rem.slot_states_on[0] = true;
-  rs_rem.slot_ents[1] = "media_player.living_tv";
-  rs_rem.slot_names[1] = "Living Area TV";
-  rs_rem.slot_states_on[1] = false;
-  rs_rem.slot_ents[2] = "media_player.shield_tv";
-  rs_rem.slot_names[2] = "Shield TV";
-  rs_rem.slot_states_on[2] = true;
+  rs_rem.slots = {
+      {"remote.apple_tv", "Apple TV", true},
+      {"media_player.living_tv", "Living Area TV", false},
+      {"media_player.shield_tv", "Shield TV", true},
+  };
   rs_rem.vol_target_name = "Sonos Arc";
   rs_rem.vol_pct = 55;
   rs_rem.vol_caps = rem.vol_caps;
@@ -906,17 +909,12 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     }
   }
   {
-    // DEVICES regression across configured_count = 3, 5, 8 (all pages):
+    // DEVICES regression across configured_count = 1, 3, 5, 8, 15 (all pages, incl. >10 slots):
     // zero raw AABB overlap among all regions and zero Pass-2 hit_pad overlap
     // between row/power regions and CHEVRON_UP/CHEVRON_DOWN/MODE_BAR_*.
     auto &rem_cfg = remote_state();
     const RemoteState orig_rem = rem_cfg;
-    std::string orig_slots_ent[MAX_REMOTE_SLOTS];
-    std::string orig_slots_name[MAX_REMOTE_SLOTS];
-    for (int i = 0; i < MAX_REMOTE_SLOTS; ++i) {
-      orig_slots_ent[i] = rs.remote.slot_ents[i];
-      orig_slots_name[i] = rs.remote.slot_names[i];
-    }
+    const auto orig_slots = rs.remote.slots;
     const int orig_slot = rs.remote.active_slot;
     const int orig_cpage = rs.remote.control_page;
 
@@ -936,20 +934,19 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
 
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
     const int per_pg = remote_devices_grid_per_page();
-    for (int cnt : {1, 3, 5, 8}) {
+    for (int cnt : {1, 3, 5, 8, 15}) {
       rem_cfg.configured_count = cnt;
       rem_cfg.slots_summary.clear();
-      for (int i = 0; i < MAX_REMOTE_SLOTS; ++i) {
-        if (i < cnt) {
-          rs.remote.slot_ents[i] = "media_player.tv_" + std::to_string(i + 1);
-          rs.remote.slot_names[i] = "TV " + std::to_string(i + 1);
-          rs.remote.slot_states_on[i] = ((i % 2) == 0);
-          if (!rem_cfg.slots_summary.empty()) rem_cfg.slots_summary.push_back('\x1f');
-          rem_cfg.slots_summary += rs.remote.slot_names[i] + "\x1e" + rs.remote.slot_ents[i];
-        } else {
-          rs.remote.slot_ents[i].clear();
-          rs.remote.slot_names[i].clear();
-        }
+      rs.remote.slots.clear();
+      rs.remote.slots.reserve(static_cast<size_t>(cnt));
+      for (int i = 0; i < cnt; ++i) {
+        RemoteSlotItem item{};
+        item.entity_id = "media_player.tv_" + std::to_string(i + 1);
+        item.name = "TV " + std::to_string(i + 1);
+        item.is_on = ((i % 2) == 0);
+        if (!rem_cfg.slots_summary.empty()) rem_cfg.slots_summary.push_back('\x1f');
+        rem_cfg.slots_summary += item.name + "\x1e" + item.entity_id;
+        rs.remote.slots.push_back(std::move(item));
       }
       rs.remote.active_slot = 0;
       const int other_cnt = std::max(0, cnt - 1);
@@ -993,10 +990,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     }
 
     rem_cfg = orig_rem;
-    for (int i = 0; i < MAX_REMOTE_SLOTS; ++i) {
-      rs.remote.slot_ents[i] = orig_slots_ent[i];
-      rs.remote.slot_names[i] = orig_slots_name[i];
-    }
+    rs.remote.slots = orig_slots;
     rs.remote.active_slot = orig_slot;
     rs.remote.control_page = orig_cpage;
   }
@@ -1156,8 +1150,8 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   video_client().reset_for_test();
   video_client().start("http://ha.local/api/latter/camera_stream/dev?sig=test", 384U, 224U);
   video_client().inject_host_frame_for_test(cam_px, 4, 4);
-  const std::string saved_cams_summary = area_ctx_state().cameras_summary;
-  area_ctx_state().cameras_summary =
+  const std::string saved_cams_summary = cameras_state().cameras_summary;
+  cameras_state().cameras_summary =
       "camera.front|Front Door|entry|63|lock.front_door\x1e"
       "camera.nursery|Nursery|bedroom|73|";
   rs.cameras.hud_active = true;
@@ -1166,7 +1160,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS");
   }
   // Multi-page 2x2 Grid (>4 cameras) floating compact [‹ 1/2 ›] pager + zero-overlap D-019 tile targets (D-115)
-  area_ctx_state().cameras_summary =
+  cameras_state().cameras_summary =
       "camera.front|Front Door|entry|63|lock.front_door\x1e"
       "camera.nursery|Nursery|bedroom|73|\x1e"
       "camera.driveway|Driveway|exterior|8|\x1e"
@@ -1180,7 +1174,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_NEXT_BTN) != nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_TILE_BASE + 0) != nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_TILE_BASE + 3) != nullptr);
-  area_ctx_state().cameras_summary =
+  cameras_state().cameras_summary =
       "camera.front|Front Door|entry|63|lock.front_door\x1e"
       "camera.nursery|Nursery|bedroom|73|";
   // Paused Carousel with hidden HUD (no live dot, "• Paused" caption, dwell track hidden)
@@ -1192,11 +1186,11 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   rs.cameras.hud_active = true;
 
   // 1-camera setup hides mode bar completely and positions action pills cleanly
-  area_ctx_state().cameras_summary = "camera.front|Front Door|entry|63|lock.front_door";
+  cameras_state().cameras_summary = "camera.front|Front Door|entry|63|lock.front_door";
   rs.cameras.tab = CamerasTab::SINGLE;
   render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS::SingleCamOnly");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) == nullptr);
-  area_ctx_state().cameras_summary = saved_cams_summary;
+  cameras_state().cameras_summary = saved_cams_summary;
   video_client().stop();
   verify_scissor_band_isolation(fix, PageId::CAMERAS, 110, 269);
 
@@ -1270,15 +1264,15 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   {
     auto &rs_cv = runtime_state();
     auto &prefs_cv = persisted_prefs();
-    auto &ac_cv = area_ctx_state();
+    auto &cs_cv = cameras_state();
     const auto saved_prefs = prefs_cv;
-    const auto saved_ac = ac_cv;
+    const auto saved_cs = cs_cv;
 
     const std::string rec_sep(1, kProtocolRecordSep);
-    ac_cv.cameras_summary = "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|";
-    ac_cv.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
-    ac_cv.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
-    ac_cv.screensaver_cameras.clear();
+    cs_cv.cameras_summary = "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|";
+    cs_cv.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
+    cs_cv.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
+    cs_cv.screensaver_cameras.clear();
 
     std::vector<uint16_t> snap_art(32U * 32U, encode_hw_rgb565(UiColor{48, 128, 210}));
     prefs_cv.screensaver_style = static_cast<uint8_t>(ScreensaverStyle::CameraView);
@@ -1307,7 +1301,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
       prefs_cv.screensaver_camera_layout = layout_idx;
       prefs_cv.camera_framing = framing_idx;
       prefs_cv.bedtime_active = bedtime;
-      ac_cv.cameras_summary =
+      cs_cv.cameras_summary =
           with_cams ? ("camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|") : "";
       populate_frame_context_state(fx.ctx);
       SystemTakeoverState st = SystemTakeoverState::from_context(fx.ctx);
@@ -1345,7 +1339,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     LATTER_CHECK(bedtime_override != grid_with_clk);
 
     prefs_cv = saved_prefs;
-    ac_cv = saved_ac;
+    cs_cv = saved_cs;
     rs_cv.nav.display_power_state = 0;
     rs_cv.cameras.loaded_snapshot_is_grid = false;
     rs_cv.cameras.loaded_snapshot_grid_page = 0;
@@ -1363,28 +1357,32 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026122603L, "LATTER_CORE_REV must match 2026122603L");
-  static_assert(static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY) == 15U);
-  static_assert(static_cast<size_t>(AreaCtxField::ALARM_CAPS) == 38U);
-  static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 42U);
-  static_assert(static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES) == 43U);
-  static_assert(static_cast<size_t>(AreaCtxField::SCREENSAVER_CAMERAS) == 44U);
-  static_assert(static_cast<size_t>(AreaCtxField::COUNT) == 45U);
+  static_assert(LATTER_CORE_REV == 2026122801L, "LATTER_CORE_REV must match 2026122801L");
+  static_assert(static_cast<size_t>(AreaCtxField::AREA_CLIMATES_SUMMARY) == 13U);
+  static_assert(static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT) == 29U);
+  static_assert(static_cast<size_t>(AreaCtxField::COUNT) == 30U);
+  static_assert(static_cast<size_t>(HomeHubField::ALARM_CAPS) == 6U);
+  static_assert(static_cast<size_t>(HomeHubField::THERMOSTATS_SUMMARY) == 7U);
+  static_assert(static_cast<size_t>(HomeHubField::COUNT) == 12U);
+  static_assert(static_cast<size_t>(CamerasField::CAMERAS_SUMMARY) == 5U);
+  static_assert(static_cast<size_t>(CamerasField::DOORBELL_REPLY_PHRASES) == 7U);
+  static_assert(static_cast<size_t>(CamerasField::SCREENSAVER_CAMERAS) == 8U);
+  static_assert(static_cast<size_t>(CamerasField::COUNT) == 9U);
 
   reset_runtime_state();
 
   auto build_hub_caps_payload = [](uint32_t rev, std::string_view alarm_caps,
                                    std::string_view climate_caps, std::string_view vacuum_caps,
                                    std::string_view t_temp, std::string_view t_mode,
-                                   std::string_view vac_st, bool with_entities = true,
-                                   std::string_view area_id = "downstairs") {
+                                   std::string_view vac_st, bool with_entities = true) {
     std::string p = "v1\x1f" "1\x1f" + std::to_string(rev);
-    for (size_t i = 3; i < static_cast<size_t>(AreaCtxField::COUNT); ++i) {
+    for (size_t i = 3; i < static_cast<size_t>(HomeHubField::COUNT); ++i) {
       p.push_back(kProtocolFieldSep);
-      if (i == static_cast<size_t>(AreaCtxField::AREA_ID)) p.append(area_id);
-      else if (with_entities && i == static_cast<size_t>(AreaCtxField::ALARM_ENTITY)) {
+      if (i == static_cast<size_t>(HomeHubField::HOME_CATEGORIES)) {
+        p.append(kDefaultHomeCategories);
+      } else if (with_entities && i == static_cast<size_t>(HomeHubField::ALARM_ENTITY)) {
         p.append("alarm_control_panel.home");
-      } else if (with_entities && i == static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY)) {
+      } else if (with_entities && i == static_cast<size_t>(HomeHubField::THERMOSTATS_SUMMARY)) {
         p.append("climate.downstairs|Downstairs|downstairs|");
         p.append(t_mode);
         p.push_back('|');
@@ -1393,49 +1391,48 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
         p.append(climate_caps);
         p.push_back(kProtocolRecordSep);
         p.append("climate.upstairs|Upstairs|upstairs|cool|74|75.0|127");
-      } else if (with_entities && i == static_cast<size_t>(AreaCtxField::LOCKS_SUMMARY)) {
+      } else if (with_entities && i == static_cast<size_t>(HomeHubField::LOCKS_SUMMARY)) {
         p.append("lock.front_door|Front Door|foyer|locked");
         p.push_back(kProtocolRecordSep);
         p.append("lock.back_door|Back Door|patio|unlocked");
-      } else if (with_entities && i == static_cast<size_t>(AreaCtxField::GARAGES_SUMMARY)) {
+      } else if (with_entities && i == static_cast<size_t>(HomeHubField::GARAGES_SUMMARY)) {
         p.append("cover.main_garage|Main Garage|garage|closed");
         p.push_back(kProtocolRecordSep);
         p.append("cover.workshop_garage|Workshop Bay|garage|open");
-      } else if (with_entities && i == static_cast<size_t>(AreaCtxField::VACUUMS_SUMMARY)) {
+      } else if (with_entities && i == static_cast<size_t>(HomeHubField::VACUUMS_SUMMARY)) {
         p.append("vacuum.main_floor|Main Floor|downstairs|");
         p.append(vac_st);
         p.push_back('|');
         p.append(vacuum_caps);
         p.push_back(kProtocolRecordSep);
         p.append("vacuum.upstairs|Upstairs Vac|upstairs|docked|11");
-      } else if (with_entities && i == static_cast<size_t>(AreaCtxField::AREA_CLIMATES_SUMMARY)) {
-        p.append("climate.office_mini|Office Mini|cool|70|71.2|127");
-      } else if (i == static_cast<size_t>(AreaCtxField::ALARM_CAPS)) {
+      } else if (i == static_cast<size_t>(HomeHubField::ALARM_CAPS)) {
         p.append(alarm_caps);
       }
     }
     return p;
   };
 
-  AreaContextState ac{};
+  auto &ac = area_ctx_state();
+  ac.area_id = "downstairs";
   HomeHubState hub{};
-  LATTER_CHECK(parse_proto_area_ctx_payload(
-      build_hub_caps_payload(1U, "0", "0", "0", "72", "heat", "idle", true, "downstairs"), ac, hub));
-  LATTER_CHECK(effective_alarm_caps(ac) == kAlarmCapDefault);
-  LATTER_CHECK(hub.thermostat_count == 2 && hub.entry_count == 4 && hub.vacuum_count == 2);
+  LATTER_CHECK(parse_proto_home_hub_payload(
+      build_hub_caps_payload(1U, "0", "0", "0", "72", "heat", "idle", true), hub));
+  LATTER_CHECK(effective_alarm_caps(hub) == kAlarmCapDefault);
+  LATTER_CHECK(hub.thermostat_count() == 2 && hub.entry_count() == 4 && hub.vacuum_count() == 2);
   LATTER_CHECK(effective_climate_caps(hub) == kClimateCapDefault);
   LATTER_CHECK(effective_vacuum_caps(hub) == kVacuumCapDefault);
 
-  LATTER_CHECK(parse_proto_area_ctx_payload(
-      build_hub_caps_payload(2U, "63", "255", "63", "21.5", "heat_cool", "returning", true, "upstairs"), ac, hub));
+  ac.area_id = "upstairs";
+  LATTER_CHECK(parse_proto_home_hub_payload(
+      build_hub_caps_payload(2U, "63", "255", "63", "21.5", "heat_cool", "returning", true), hub));
   LATTER_CHECK(hub.thermostat_idx == 1 && hub.vacuum_idx == 1);
 
-  AreaContextState empty_ent_ac{};
   HomeHubState empty_ent_hub{};
-  LATTER_CHECK(parse_proto_area_ctx_payload(
+  LATTER_CHECK(parse_proto_home_hub_payload(
       build_hub_caps_payload(3U, "63", "255", "63", "72", "heat", "cleaning", false),
-      empty_ent_ac, empty_ent_hub));
-  LATTER_CHECK(effective_alarm_caps(empty_ent_ac) == 0U);
+      empty_ent_hub));
+  LATTER_CHECK(effective_alarm_caps(empty_ent_hub) == 0U);
   LATTER_CHECK(effective_climate_caps(empty_ent_hub) == 0U);
   LATTER_CHECK(effective_vacuum_caps(empty_ent_hub) == 0U);
 
@@ -3117,7 +3114,8 @@ void test_weather_forecast_and_music_lyrics_invariants_9geom() {
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::AREA_MORE_CAT_BASE) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
 
-    area_ctx_state().home_categories = "alarm,intercom,thermostat,entry,vacuum";
+    home_hub_state().epoch = 1U;
+    home_hub_state().home_categories = "alarm,intercom,thermostat,entry,vacuum";
     rs.nav.gui_page = PageId::HOME_HUB;
     home_hub_tab() = HomeHubTab::ALARM;
     if (5 > std::clamp(layout().dock_slot_count, 4, kMaxDockSlots)) {
@@ -5588,15 +5586,15 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   HostSurfaceFixture fix{};
   populate_rich_host_state(fix.ctx);
   auto &rs = runtime_state();
-  auto &ac = area_ctx_state();
+  auto &hh = home_hub_state();
   rs.nav.gui_page = PageId::HOME_HUB;
   home_hub_tab() = HomeHubTab::INTERCOM;
-  home_hub_state().more_open = false;
+  hh.more_open = false;
   home_hub_broadcast_page() = 0;
-  ac.home_categories = "alarm,intercom,thermostat,entry";
+  hh.home_categories = "alarm,intercom,thermostat,entry";
 
   auto render_bcast = [&](const char *phrases, const char *label) {
-    ac.broadcast_phrases = phrases;
+    hh.broadcast_phrases = phrases;
     home_hub_broadcast_page() = 0;
     fix.fill(0U);
     frame_base_begin();
@@ -5654,14 +5652,13 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   reset_runtime_state();
   populate_rich_host_state(fix.ctx);
   auto &rs = runtime_state();
-  auto &ac = area_ctx_state();
   auto &hub = home_hub_state();
   rs.nav.gui_page = PageId::HOME_HUB;
   hub.more_open = false;
-  ac.home_categories = "alarm,intercom,thermostat,entry,vacuum";
-  ac.alarm_entity = "alarm_control_panel.home";
-  ac.alarm_caps = 3U;  // Home + Away (2 buttons when disarmed, 1 Disarm button when armed)
-  hub.vacuum_count = 1;
+  hub.home_categories = "alarm,intercom,thermostat,entry,vacuum";
+  hub.alarm_entity = "alarm_control_panel.home";
+  hub.alarm_caps = 3U;  // Home + Away (2 buttons when disarmed, 1 Disarm button when armed)
+  hub.vacuums.resize(1U);
   hub.vacuum_idx = 0;
   hub.vacuums[0].entity_id = "vacuum.roborock";
   hub.vacuums[0].name = "Roborock";
@@ -5695,14 +5692,14 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   };
 
   // 2. Rendered Alarm (disarmed 2-btn + armed 1-btn Disarm), Vacuum (docked 1-btn Clean), Broadcast (Speak)
-  ac.alarm_state = "disarmed";
+  hub.alarm_state = "disarmed";
   render_hub(HomeHubTab::ALARM, "D125_ALARM_DISARMED");
   const HitRegion *arm_home = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 1);
   const HitRegion *arm_away = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 2);
   LATTER_CHECK(arm_home != nullptr && arm_away != nullptr);
   LATTER_CHECK(arm_home->height() == arm_away->height());
 
-  ac.alarm_state = "armed_home";
+  hub.alarm_state = "armed_home";
   render_hub(HomeHubTab::ALARM, "D125_ALARM_ARMED");
   const HitRegion *disarm = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 0);
   LATTER_CHECK(disarm != nullptr);
@@ -5715,7 +5712,7 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   LATTER_CHECK(clean_btn->width() == disarm_w);
   LATTER_CHECK(clean_btn->height() == disarm_h);
 
-  ac.broadcast_phrases = "Dinner is ready" "\x1e" "Time for bed";
+  hub.broadcast_phrases = "Dinner is ready" "\x1e" "Time for bed";
   home_hub_broadcast_page() = 0;
   render_hub(HomeHubTab::INTERCOM, "D125_BROADCAST_SPEAK");
   const HitRegion *speak_btn = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
@@ -6591,12 +6588,21 @@ void test_wave4_ui_regressions_9geom() {
 
   // 1. A2: Climate "Off"/"Auto"/"Fan"/"Dry" render non-empty visible pixels under real gui.yaml subset fonts
   {
-    auto &ac = area_ctx_state();
     for (const char *hvac_mode : {"off", "auto", "fan_only", "dry"}) {
-      ac.thermostats_summary = std::string("climate.hall|Hallway|hall|") + hvac_mode + "|68|70.0|127";
-      home_hub_state() = HomeHubState{};
-      home_hub_state().thermostat_count = 1;
-      home_hub_state().thermostat_idx = 0;
+      auto &hh = home_hub_state();
+      hh = HomeHubState{};
+      hh.epoch = 1U;
+      hh.home_categories = kDefaultHomeCategories;
+      hh.thermostats_summary = std::string("climate.hall|Hallway|hall|") + hvac_mode + "|68|70.0|127";
+      hh.thermostats.resize(1U);
+      hh.thermostats[0].entity_id = "climate.hall";
+      hh.thermostats[0].name = "Hallway";
+      hh.thermostats[0].area_id = "hall";
+      hh.thermostats[0].mode = hvac_mode;
+      hh.thermostats[0].target_temp = 68;
+      hh.thermostats[0].current_temp = 70.0f;
+      hh.thermostats[0].caps = 127U;
+      hh.thermostat_idx = 0;
       rs.nav.gui_page = PageId::HOME_HUB;
       home_hub_tab() = HomeHubTab::THERMOSTAT;
       fix.fill(0U);

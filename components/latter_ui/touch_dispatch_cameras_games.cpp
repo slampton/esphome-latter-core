@@ -41,10 +41,10 @@ void leave_home_hub_cameras_if_active(DeviceRuntimeState &rs, const UiTouchRunti
 void enter_cameras_app(int target_tab, std::string_view focus_entity, bool start_listen,
                        DeviceRuntimeState &rs, const UiTouchRuntime &rt, uint32_t now_ms) {
   const auto &prefs = persisted_prefs();
-  const auto &ac = area_ctx_state();
-  CameraRecord cams[MAX_CAMERA_SLOTS]{};
-  const int cam_cnt = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
-  const int pinned_idx = find_pinned_camera_index(cams, cam_cnt);
+  const auto &cs = cameras_state();
+  const auto &cams = resolved_camera_records(cs);
+  const int cam_cnt = static_cast<int>(cams.size());
+  const int pinned_idx = find_pinned_camera_index(cams.data(), cam_cnt);
 
   leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
   rs.nav.gui_page = PageId::CAMERAS;
@@ -59,7 +59,7 @@ void enter_cameras_app(int target_tab, std::string_view focus_entity, bool start
   rs.cameras.carousel_last_advance_ms = now_ms;
 
   if (!focus_entity.empty()) {
-    const int idx = find_camera_index_by_entity(cams, cam_cnt, focus_entity);
+    const int idx = find_camera_index_by_entity(cams.data(), cam_cnt, focus_entity);
     if (idx >= 0) {
       rs.cameras.selected_idx = idx;
     }
@@ -91,7 +91,7 @@ void enter_cameras_app(int target_tab, std::string_view focus_entity, bool start
   cam_error_backoff_until_ms() = 0;
   last_cam_live_fetch_ms() = now_ms;
   rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
-  if (prefs.camera_stream_mode == 2U || ac.camera_stream_url.empty()) {
+  if (prefs.camera_stream_mode == 2U || cs.camera_stream_url.empty()) {
     rt.cmd(UiHostCmd::FETCH_ON_DEMAND_CAMERA);
   }
 }
@@ -319,11 +319,11 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
 
   if (rs.nav.gui_page != PageId::CAMERAS) return false;
 
-  const auto &ac = area_ctx_state();
-  CameraRecord cams[MAX_CAMERA_SLOTS]{};
-  const int c_total = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
-  const int pinned_idx = find_pinned_camera_index(cams, c_total);
-  const bool snap_only = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
+  const auto &cs = cameras_state();
+  const auto &cams = resolved_camera_records(cs);
+  const int c_total = static_cast<int>(cams.size());
+  const int pinned_idx = find_pinned_camera_index(cams.data(), c_total);
+  const bool snap_only = (prefs.camera_stream_mode == 2U) || cs.camera_stream_url.empty();
 
   auto stop_active_audio_on_switch = [&]() {
     if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
@@ -346,12 +346,12 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
 
   if (rs.cameras.quick_reply_open) {
     std::vector<std::string> replies;
-    const int reply_cnt = parse_doorbell_reply_phrases(ac.doorbell_reply_phrases, replies);
+    const int reply_cnt = parse_doorbell_reply_phrases(cs.doorbell_reply_phrases, replies);
     const int active_cam_idx =
         (rs.cameras.tab == CamerasTab::PINNED && pinned_idx >= 0)
             ? pinned_idx
             : std::clamp(rs.cameras.selected_idx, 0, std::max(0, c_total - 1));
-    const CameraRecord *cur_cam = (c_total > 0) ? &cams[active_cam_idx] : nullptr;
+    const CameraRecord *cur_cam = (c_total > 0) ? &cams[static_cast<size_t>(active_cam_idx)] : nullptr;
     const int total_rows = reply_cnt + ((cur_cam != nullptr && cur_cam->has_unlock()) ? 1 : 0);
     const int per_pg = camera_quick_reply_per_page();
     const int max_pg = std::max(0, (total_rows - 1) / per_pg);
@@ -425,8 +425,8 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
       }
     }
   } else if (rs.cameras.tab == CamerasTab::CAROUSEL) {
-    int car[MAX_CAMERA_SLOTS]{};
-    const int car_cnt = collect_carousel_camera_indices(cams, c_total, car, MAX_CAMERA_SLOTS);
+    std::vector<int> car;
+    const int car_cnt = collect_carousel_camera_indices(cams.data(), c_total, car);
     if (wid == WidgetId::CAM_VIDEO_TAP &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.hud_active = !rs.cameras.hud_active;

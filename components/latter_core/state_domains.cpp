@@ -14,103 +14,137 @@
 namespace latter_core {
 
 int parse_thermostats_summary_records(std::string_view raw,
-                                      ThermostatZoneItem *out_items,
+                                      std::vector<ThermostatZoneItem> &out_items,
                                       int max_items,
                                       bool has_area_col) {
-  if (out_items == nullptr || max_items <= 0) return 0;
-  for (int i = 0; i < max_items; ++i) out_items[i] = ThermostatZoneItem{};
-  if (raw.empty()) return 0;
-  std::string_view recs[kMaxThermostatZones];
+  out_items.clear();
+  if (raw.empty() || max_items <= 0) return 0;
   const int cap = std::min(max_items, kMaxThermostatZones);
-  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
-  int cnt = 0;
   const size_t expected_cols = has_area_col ? 7U : 6U;
-  for (size_t r = 0; r < n && cnt < cap; ++r) {
-    std::string_view cols[8]{};
-    const size_t got = proto_split_fields(recs[r], cols, 8U, '|');
-    if (got < expected_cols || cols[0].empty()) continue;
-    auto &dst = out_items[cnt++];
-    dst.entity_id = proto_unescape_subfield(cols[0]);
-    dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-    const size_t off = has_area_col ? 1U : 0U;
-    dst.area_id = has_area_col ? proto_unescape_subfield(cols[2]) : std::string{};
-    dst.mode = proto_unescape_subfield(cols[2U + off]);
-    const uint32_t raw_caps = proto_parse_u32(cols[5U + off], 0U);
-    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kClimateCapDefault;
-    const bool is_celsius = (dst.caps & kClimateCapCelsius) != 0U;
-    const float min_valid_t = is_celsius ? 4.0f : 35.0f;
-    const float max_valid_t = is_celsius ? 45.0f : 110.0f;
-    const float th_temp = proto_parse_float(cols[3U + off], NAN);
-    dst.target_temp = (!std::isnan(th_temp) && th_temp >= min_valid_t && th_temp <= max_valid_t)
-                          ? static_cast<int>(std::round(th_temp))
-                          : -1;
-    dst.current_temp = proto_parse_float(cols[4U + off], NAN);
+  size_t pos = 0U;
+  while (pos <= raw.size() && static_cast<int>(out_items.size()) < cap) {
+    const size_t sep = raw.find(kProtocolRecordSep, pos);
+    const std::string_view rec =
+        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
+    if (!rec.empty()) {
+      std::string_view cols[8]{};
+      const size_t got = proto_split_fields(rec, cols, 8U, '|');
+      if (got >= expected_cols && !cols[0].empty()) {
+        ThermostatZoneItem dst{};
+        dst.entity_id = proto_unescape_subfield(cols[0]);
+        dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
+        const size_t off = has_area_col ? 1U : 0U;
+        dst.area_id = has_area_col ? proto_unescape_subfield(cols[2]) : std::string{};
+        dst.mode = proto_unescape_subfield(cols[2U + off]);
+        const uint32_t raw_caps = proto_parse_u32(cols[5U + off], 0U);
+        dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kClimateCapDefault;
+        const bool is_celsius = (dst.caps & kClimateCapCelsius) != 0U;
+        const float min_valid_t = is_celsius ? 4.0f : 35.0f;
+        const float max_valid_t = is_celsius ? 45.0f : 110.0f;
+        const float th_temp = proto_parse_float(cols[3U + off], NAN);
+        dst.target_temp = (!std::isnan(th_temp) && th_temp >= min_valid_t && th_temp <= max_valid_t)
+                              ? static_cast<int>(std::round(th_temp))
+                              : -1;
+        dst.current_temp = proto_parse_float(cols[4U + off], NAN);
+        out_items.push_back(std::move(dst));
+      }
+    }
+    if (sep == std::string_view::npos) break;
+    pos = sep + 1U;
   }
-  return cnt;
+  return static_cast<int>(out_items.size());
 }
 
 int parse_entry_controls_records(std::string_view locks_raw,
                                  std::string_view garages_raw,
-                                 EntryControlItem out_items[kMaxEntryItems]) {
-  for (int i = 0; i < kMaxEntryItems; ++i) out_items[i] = EntryControlItem{};
-  int cnt = 0;
+                                 std::vector<EntryControlItem> &out_items) {
+  out_items.clear();
   if (!locks_raw.empty()) {
-    std::string_view recs[kMaxEntryLockItems];
-    const size_t n = proto_split_fields(locks_raw, recs, kMaxEntryLockItems, kProtocolRecordSep);
-    for (size_t r = 0; r < n && cnt < kMaxEntryItems; ++r) {
-      std::string_view cols[5]{};
-      if (proto_split_fields(recs[r], cols, 5U, '|') < 4U || cols[0].empty()) continue;
-      auto &dst = out_items[cnt++];
-      dst.entity_id = proto_unescape_subfield(cols[0]);
-      dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-      dst.area_id = proto_unescape_subfield(cols[2]);
-      dst.is_lock = true;
-      dst.lock_state = parse_lock_state_str(cols[3]);
+    size_t pos = 0U;
+    int lock_cnt = 0;
+    while (pos <= locks_raw.size() && lock_cnt < kMaxEntryLockItems &&
+           static_cast<int>(out_items.size()) < kMaxEntryItems) {
+      const size_t sep = locks_raw.find(kProtocolRecordSep, pos);
+      const std::string_view rec =
+          (sep == std::string_view::npos) ? locks_raw.substr(pos) : locks_raw.substr(pos, sep - pos);
+      if (!rec.empty()) {
+        std::string_view cols[5]{};
+        if (proto_split_fields(rec, cols, 5U, '|') >= 4U && !cols[0].empty()) {
+          EntryControlItem dst{};
+          dst.entity_id = proto_unescape_subfield(cols[0]);
+          dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
+          dst.area_id = proto_unescape_subfield(cols[2]);
+          dst.is_lock = true;
+          dst.lock_state = parse_lock_state_str(cols[3]);
+          out_items.push_back(std::move(dst));
+          ++lock_cnt;
+        }
+      }
+      if (sep == std::string_view::npos) break;
+      pos = sep + 1U;
     }
   }
   if (!garages_raw.empty()) {
-    std::string_view recs[kMaxEntryGarageItems];
-    const size_t n = proto_split_fields(garages_raw, recs, kMaxEntryGarageItems, kProtocolRecordSep);
-    for (size_t r = 0; r < n && cnt < kMaxEntryItems; ++r) {
-      std::string_view cols[5]{};
-      if (proto_split_fields(recs[r], cols, 5U, '|') < 4U || cols[0].empty()) continue;
-      auto &dst = out_items[cnt++];
-      dst.entity_id = proto_unescape_subfield(cols[0]);
-      dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-      dst.area_id = proto_unescape_subfield(cols[2]);
-      dst.is_lock = false;
-      dst.garage_state = parse_garage_state_str(cols[3]);
+    size_t pos = 0U;
+    int garage_cnt = 0;
+    while (pos <= garages_raw.size() && garage_cnt < kMaxEntryGarageItems &&
+           static_cast<int>(out_items.size()) < kMaxEntryItems) {
+      const size_t sep = garages_raw.find(kProtocolRecordSep, pos);
+      const std::string_view rec =
+          (sep == std::string_view::npos) ? garages_raw.substr(pos) : garages_raw.substr(pos, sep - pos);
+      if (!rec.empty()) {
+        std::string_view cols[5]{};
+        if (proto_split_fields(rec, cols, 5U, '|') >= 4U && !cols[0].empty()) {
+          EntryControlItem dst{};
+          dst.entity_id = proto_unescape_subfield(cols[0]);
+          dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
+          dst.area_id = proto_unescape_subfield(cols[2]);
+          dst.is_lock = false;
+          dst.garage_state = parse_garage_state_str(cols[3]);
+          out_items.push_back(std::move(dst));
+          ++garage_cnt;
+        }
+      }
+      if (sep == std::string_view::npos) break;
+      pos = sep + 1U;
     }
   }
-  return cnt;
+  return static_cast<int>(out_items.size());
 }
 
 int parse_vacuums_summary_records(std::string_view raw,
-                                  VacuumUnitItem out_items[kMaxVacuumUnits]) {
-  for (int i = 0; i < kMaxVacuumUnits; ++i) out_items[i] = VacuumUnitItem{};
+                                  std::vector<VacuumUnitItem> &out_items) {
+  out_items.clear();
   if (raw.empty()) return 0;
-  std::string_view recs[kMaxVacuumUnits];
-  const size_t n = proto_split_fields(raw, recs, kMaxVacuumUnits, kProtocolRecordSep);
-  int cnt = 0;
-  for (size_t r = 0; r < n && cnt < kMaxVacuumUnits; ++r) {
-    std::string_view cols[6]{};
-    if (proto_split_fields(recs[r], cols, 6U, '|') < 5U || cols[0].empty()) continue;
-    auto &dst = out_items[cnt++];
-    dst.entity_id = proto_unescape_subfield(cols[0]);
-    dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-    dst.area_id = proto_unescape_subfield(cols[2]);
-    dst.state = normalize_vacuum_state_str(cols[3]);
-    const uint32_t raw_caps = proto_parse_u32(cols[4], 0U);
-    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kVacuumCapDefault;
+  size_t pos = 0U;
+  while (pos <= raw.size() && static_cast<int>(out_items.size()) < kMaxVacuumUnits) {
+    const size_t sep = raw.find(kProtocolRecordSep, pos);
+    const std::string_view rec =
+        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
+    if (!rec.empty()) {
+      std::string_view cols[6]{};
+      if (proto_split_fields(rec, cols, 6U, '|') >= 5U && !cols[0].empty()) {
+        VacuumUnitItem dst{};
+        dst.entity_id = proto_unescape_subfield(cols[0]);
+        dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
+        dst.area_id = proto_unescape_subfield(cols[2]);
+        dst.state = normalize_vacuum_state_str(cols[3]);
+        const uint32_t raw_caps = proto_parse_u32(cols[4], 0U);
+        dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kVacuumCapDefault;
+        out_items.push_back(std::move(dst));
+      }
+    }
+    if (sep == std::string_view::npos) break;
+    pos = sep + 1U;
   }
-  return cnt;
+  return static_cast<int>(out_items.size());
 }
 
 // Parse Protocol v1 area_context payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
 bool parse_proto_area_ctx_payload(std::string_view payload,
-                               AreaContextState &st,
-                               HomeHubState &hub,
-                               uint32_t now_ms) {
+                                  AreaContextState &st,
+                                  HomeHubState &hub,
+                                  uint32_t now_ms) {
   constexpr size_t kCount = static_cast<size_t>(AreaCtxField::COUNT);
   std::string_view f[kCount]{};
   size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
@@ -123,7 +157,112 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
     reset_ephemeral_action_seq_guards();
   }
   proto_check_field_count("area_context", payload, kCount);
-  st.cold_has_cameras = false;
+
+  const bool hub_edit_guard =
+      !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
+      static_cast<int32_t>(now_ms - hub.local_edit_ms) >= 0 &&
+      static_cast<uint32_t>(now_ms - hub.local_edit_ms) < 1500U;
+  bool saved_therm_opt = false;
+  std::string saved_therm_mode;
+  int saved_therm_target = -1;
+  if (hub_edit_guard && hub.local_edit_entity != "home_hub.alarm") {
+    for (const auto &ac_item : hub.area_climates) {
+      if (ac_item.entity_id == hub.local_edit_entity) {
+        saved_therm_opt = true;
+        saved_therm_mode = ac_item.mode;
+        saved_therm_target = ac_item.target_temp;
+        break;
+      }
+    }
+  }
+
+  const std::string prev_area_id = st.area_id;
+
+  st.area_id               = std::string(f[static_cast<size_t>(AreaCtxField::AREA_ID)]);
+  st.area_name             = std::string(f[static_cast<size_t>(AreaCtxField::AREA_NAME)]);
+  st.site_id               = std::string(f[static_cast<size_t>(AreaCtxField::SITE_ID)]);
+  st.ble_closest_proxy     = std::string(f[static_cast<size_t>(AreaCtxField::BLE_CLOSEST_PROXY)]);
+  st.wallpaper_url         = std::string(f[static_cast<size_t>(AreaCtxField::WALLPAPER_URL)]);
+  st.available_domains     = std::string(f[static_cast<size_t>(AreaCtxField::AVAILABLE_DOMAINS)]);
+  st.area_temp             = proto_parse_float(f[static_cast<size_t>(AreaCtxField::AREA_TEMP)], NAN);
+  st.area_humidity         = proto_parse_float(f[static_cast<size_t>(AreaCtxField::AREA_HUMIDITY)], NAN);
+  st.lights_on             = proto_parse_int(f[static_cast<size_t>(AreaCtxField::LIGHTS_ON)], 0);
+  st.covers_open           = proto_parse_int(f[static_cast<size_t>(AreaCtxField::COVERS_OPEN)], 0);
+  st.area_climates_summary = std::string(f[static_cast<size_t>(AreaCtxField::AREA_CLIMATES_SUMMARY)]);
+
+  (void)parse_thermostats_summary_records(
+      st.area_climates_summary, hub.area_climates, kMaxAreaClimates, /*has_area_col=*/false);
+
+  if (!st.area_id.empty() && (!st.boot_synced || st.area_id != prev_area_id)) {
+    sync_home_hub_for_active_area(st.area_id, hub);
+    if (!hub.thermostats.empty() || !hub.vacuums.empty()) {
+      hub.boot_synced = true;
+    }
+  }
+  if (!st.area_id.empty()) {
+    st.boot_synced = true;
+  }
+
+  if (hub_edit_guard && saved_therm_opt) {
+    bool matched_all = true;
+    for (auto &ac_item : hub.area_climates) {
+      if (ac_item.entity_id == hub.local_edit_entity) {
+        if (ac_item.mode != saved_therm_mode || ac_item.target_temp != saved_therm_target) {
+          matched_all = false;
+          ac_item.mode = saved_therm_mode;
+          ac_item.target_temp = saved_therm_target;
+        }
+      }
+    }
+    if (matched_all) {
+      bool in_hub_therms = false;
+      for (const auto &th_item : hub.thermostats) {
+        if (th_item.entity_id == hub.local_edit_entity &&
+            (th_item.mode != saved_therm_mode || th_item.target_temp != saved_therm_target)) {
+          in_hub_therms = true;
+          break;
+        }
+      }
+      if (!in_hub_therms) {
+        hub.local_edit_entity.clear();
+        hub.local_edit_ms = 0U;
+      }
+    }
+  }
+
+  st.alert_id              = proto_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_ID)], 0);
+  st.alert_title           = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_TITLE)]);
+  st.alert_message         = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_MESSAGE)]);
+  st.alert_priority        = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_PRIORITY)]);
+  st.alert_duration        = proto_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_DURATION)], 10);
+  st.alert_chime           = proto_parse_bool(f[static_cast<size_t>(AreaCtxField::ALERT_CHIME)]);
+  st.alert_camera_url      = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_CAMERA_URL)]);
+  st.alert_camera_entity   = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_CAMERA_ENTITY)]);
+  st.activity_card         = std::string(f[static_cast<size_t>(AreaCtxField::ACTIVITY_CARD)]);
+  st.activity_sources      = std::string(f[static_cast<size_t>(AreaCtxField::ACTIVITY_SOURCES)]);
+  st.security_pin_policy   = std::string(f[static_cast<size_t>(AreaCtxField::SECURITY_PIN_POLICY)]);
+  st.area_icon             = std::string(f[static_cast<size_t>(AreaCtxField::AREA_ICON)]);
+  st.local_tz_info         = std::string(f[static_cast<size_t>(AreaCtxField::LOCAL_TZ_INFO)]);
+  st.world_clocks_summary  = std::string(f[static_cast<size_t>(AreaCtxField::WORLD_CLOCKS_SUMMARY)]);
+  st.screensaver_photo_url = std::string(f[static_cast<size_t>(AreaCtxField::SCREENSAVER_PHOTO_URL)]);
+  st.area_ambient_light    = std::string(f[static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT)]);
+  parse_area_ambient_light(st.area_ambient_light, st.area_ambient_pct);
+  return true;
+}
+
+// Parse Protocol v1 home_hub payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+bool parse_proto_home_hub_payload(std::string_view payload,
+                                  HomeHubState &hub,
+                                  const AreaContextState &ac,
+                                  uint32_t now_ms) {
+  constexpr size_t kCount = static_cast<size_t>(HomeHubField::COUNT);
+  std::string_view f[kCount]{};
+  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(HomeHubField::HEADER_VERSION)] != "v1") return false;
+  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(HomeHubField::HEADER_EPOCH)], 0);
+  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(HomeHubField::HEADER_REV)], 0);
+  if (!apply_if_newer(hub.epoch, hub.rev, epoch, rev)) return false;
+  proto_check_field_count("home_hub", payload, kCount);
 
   const bool hub_edit_guard =
       !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
@@ -138,73 +277,66 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
   bool saved_vac_opt = false;
   std::string saved_vac_state;
   const bool saved_alarm_opt = hub_edit_guard && (hub.local_edit_entity == "home_hub.alarm");
-  const std::string saved_alarm_state = saved_alarm_opt ? st.alarm_state : std::string{};
+  const std::string saved_alarm_state = saved_alarm_opt ? hub.alarm_state : std::string{};
   if (hub_edit_guard && !saved_alarm_opt) {
     if (const auto *th = find_climate_item_by_id_const(hub.local_edit_entity, hub)) {
       saved_therm_opt = true;
       saved_therm_mode = th->mode;
       saved_therm_target = th->target_temp;
     }
-    for (int i = 0; i < hub.entry_count; ++i) {
-      if (hub.entries[i].entity_id == hub.local_edit_entity) {
+    for (const auto &entry : hub.entries) {
+      if (entry.entity_id == hub.local_edit_entity) {
         saved_entry_opt = true;
-        saved_lock_state = hub.entries[i].lock_state;
-        saved_garage_state = hub.entries[i].garage_state;
+        saved_lock_state = entry.lock_state;
+        saved_garage_state = entry.garage_state;
         break;
       }
     }
-    for (int i = 0; i < hub.vacuum_count; ++i) {
-      if (hub.vacuums[i].entity_id == hub.local_edit_entity) {
+    for (const auto &vac : hub.vacuums) {
+      if (vac.entity_id == hub.local_edit_entity) {
         saved_vac_opt = true;
-        saved_vac_state = hub.vacuums[i].state;
+        saved_vac_state = vac.state;
         break;
       }
     }
   }
 
-  const std::string prev_area_id = st.area_id;
   const std::string prev_therm_ent =
-      (hub.thermostat_idx >= 0 && hub.thermostat_idx < hub.thermostat_count)
-          ? hub.thermostats[hub.thermostat_idx].entity_id
+      (hub.thermostat_idx >= 0 && hub.thermostat_idx < hub.thermostat_count())
+          ? hub.thermostats[static_cast<size_t>(hub.thermostat_idx)].entity_id
           : std::string{};
   const std::string prev_vac_ent =
-      (hub.vacuum_idx >= 0 && hub.vacuum_idx < hub.vacuum_count)
-          ? hub.vacuums[hub.vacuum_idx].entity_id
+      (hub.vacuum_idx >= 0 && hub.vacuum_idx < hub.vacuum_count())
+          ? hub.vacuums[static_cast<size_t>(hub.vacuum_idx)].entity_id
           : std::string{};
 
-  st.area_id           = std::string(f[static_cast<size_t>(AreaCtxField::AREA_ID)]);
-  st.area_name         = std::string(f[static_cast<size_t>(AreaCtxField::AREA_NAME)]);
-  st.site_id           = std::string(f[static_cast<size_t>(AreaCtxField::SITE_ID)]);
-  st.ble_closest_proxy = std::string(f[static_cast<size_t>(AreaCtxField::BLE_CLOSEST_PROXY)]);
-  st.wallpaper_url     = std::string(f[static_cast<size_t>(AreaCtxField::WALLPAPER_URL)]);
-  st.available_domains = std::string(f[static_cast<size_t>(AreaCtxField::AVAILABLE_DOMAINS)]);
-  st.area_temp         = proto_parse_float(f[static_cast<size_t>(AreaCtxField::AREA_TEMP)], NAN);
-  st.area_humidity     = proto_parse_float(f[static_cast<size_t>(AreaCtxField::AREA_HUMIDITY)], NAN);
-  st.lights_on         = proto_parse_int(f[static_cast<size_t>(AreaCtxField::LIGHTS_ON)], 0);
-  st.covers_open       = proto_parse_int(f[static_cast<size_t>(AreaCtxField::COVERS_OPEN)], 0);
-  st.alarm_entity      = std::string(f[static_cast<size_t>(AreaCtxField::ALARM_ENTITY)]);
-  st.alarm_state       = std::string(f[static_cast<size_t>(AreaCtxField::ALARM_STATE)]);
+  hub.home_categories     = std::string(f[static_cast<size_t>(HomeHubField::HOME_CATEGORIES)]);
+  hub.alarm_entity        = std::string(f[static_cast<size_t>(HomeHubField::ALARM_ENTITY)]);
+  hub.alarm_state         = std::string(f[static_cast<size_t>(HomeHubField::ALARM_STATE)]);
+  const uint32_t raw_alarm_caps = proto_parse_u32(f[static_cast<size_t>(HomeHubField::ALARM_CAPS)], 0U);
+  hub.alarm_caps = hub.alarm_entity.empty()
+                       ? 0U
+                       : ((raw_alarm_caps != 0U)
+                              ? static_cast<uint16_t>(raw_alarm_caps & 0xFFFFU)
+                              : kAlarmCapDefault);
+  hub.thermostats_summary = std::string(f[static_cast<size_t>(HomeHubField::THERMOSTATS_SUMMARY)]);
+  hub.locks_summary       = std::string(f[static_cast<size_t>(HomeHubField::LOCKS_SUMMARY)]);
+  hub.garages_summary     = std::string(f[static_cast<size_t>(HomeHubField::GARAGES_SUMMARY)]);
+  hub.vacuums_summary     = std::string(f[static_cast<size_t>(HomeHubField::VACUUMS_SUMMARY)]);
+  hub.broadcast_phrases   = std::string(f[static_cast<size_t>(HomeHubField::BROADCAST_PHRASES)]);
 
-  st.thermostats_summary   = std::string(f[static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY)]);
-  st.locks_summary         = std::string(f[static_cast<size_t>(AreaCtxField::LOCKS_SUMMARY)]);
-  st.garages_summary       = std::string(f[static_cast<size_t>(AreaCtxField::GARAGES_SUMMARY)]);
-  st.vacuums_summary       = std::string(f[static_cast<size_t>(AreaCtxField::VACUUMS_SUMMARY)]);
-  st.area_climates_summary = std::string(f[static_cast<size_t>(AreaCtxField::AREA_CLIMATES_SUMMARY)]);
+  (void)parse_thermostats_summary_records(
+      hub.thermostats_summary, hub.thermostats, kMaxThermostatZones, /*has_area_col=*/true);
+  (void)parse_entry_controls_records(hub.locks_summary, hub.garages_summary, hub.entries);
+  (void)parse_vacuums_summary_records(hub.vacuums_summary, hub.vacuums);
 
-  hub.thermostat_count = parse_thermostats_summary_records(
-      st.thermostats_summary, hub.thermostats, kMaxThermostatZones, /*has_area_col=*/true);
-  hub.entry_count = parse_entry_controls_records(st.locks_summary, st.garages_summary, hub.entries);
-  hub.vacuum_count = parse_vacuums_summary_records(st.vacuums_summary, hub.vacuums);
-  hub.area_climate_count = parse_thermostats_summary_records(
-      st.area_climates_summary, hub.area_climates, kMaxAreaClimates, /*has_area_col=*/false);
-
-  if (hub.thermostat_count <= 0) {
+  if (hub.thermostats.empty()) {
     hub.thermostat_idx = 0;
   } else {
     int preserved = -1;
     if (!prev_therm_ent.empty()) {
-      for (int i = 0; i < hub.thermostat_count; ++i) {
-        if (hub.thermostats[i].entity_id == prev_therm_ent) {
+      for (int i = 0; i < hub.thermostat_count(); ++i) {
+        if (hub.thermostats[static_cast<size_t>(i)].entity_id == prev_therm_ent) {
           preserved = i;
           break;
         }
@@ -212,19 +344,19 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
     }
     hub.thermostat_idx = (preserved >= 0)
                              ? preserved
-                             : std::clamp(hub.thermostat_idx, 0, hub.thermostat_count - 1);
+                             : std::clamp(hub.thermostat_idx, 0, hub.thermostat_count() - 1);
   }
 
-  const int max_entry_pg = std::max(0, (hub.entry_count - 1) / 2);
+  const int max_entry_pg = std::max(0, (hub.entry_count() - 1) / 2);
   hub.entry_page = std::clamp(hub.entry_page, 0, max_entry_pg);
 
-  if (hub.vacuum_count <= 0) {
+  if (hub.vacuums.empty()) {
     hub.vacuum_idx = 0;
   } else {
     int preserved = -1;
     if (!prev_vac_ent.empty()) {
-      for (int i = 0; i < hub.vacuum_count; ++i) {
-        if (hub.vacuums[i].entity_id == prev_vac_ent) {
+      for (int i = 0; i < hub.vacuum_count(); ++i) {
+        if (hub.vacuums[static_cast<size_t>(i)].entity_id == prev_vac_ent) {
           preserved = i;
           break;
         }
@@ -232,41 +364,39 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
     }
     hub.vacuum_idx = (preserved >= 0)
                          ? preserved
-                         : std::clamp(hub.vacuum_idx, 0, hub.vacuum_count - 1);
+                         : std::clamp(hub.vacuum_idx, 0, hub.vacuum_count() - 1);
   }
 
-  if (!st.area_id.empty() && (!st.boot_synced || st.area_id != prev_area_id)) {
-    sync_home_hub_for_active_area(st.area_id, hub);
-  }
-  if (!st.area_id.empty()) {
-    st.boot_synced = true;
+  if (!ac.area_id.empty() && (!hub.boot_synced || ac.area_id != hub.last_synced_area_id)) {
+    sync_home_hub_for_active_area(ac.area_id, hub);
+    hub.boot_synced = true;
   }
 
   if (hub_edit_guard) {
     if (saved_alarm_opt && !saved_alarm_state.empty()) {
-      if (st.alarm_state == saved_alarm_state) {
+      if (hub.alarm_state == saved_alarm_state) {
         hub.local_edit_entity.clear();
         hub.local_edit_ms = 0U;
       } else {
-        st.alarm_state = saved_alarm_state;
+        hub.alarm_state = saved_alarm_state;
       }
     } else if (saved_therm_opt) {
       bool matched_all = true;
-      for (int i = 0; i < hub.thermostat_count; ++i) {
-        if (hub.thermostats[i].entity_id == hub.local_edit_entity) {
-          if (hub.thermostats[i].mode != saved_therm_mode || hub.thermostats[i].target_temp != saved_therm_target) {
+      for (auto &th : hub.thermostats) {
+        if (th.entity_id == hub.local_edit_entity) {
+          if (th.mode != saved_therm_mode || th.target_temp != saved_therm_target) {
             matched_all = false;
-            hub.thermostats[i].mode = saved_therm_mode;
-            hub.thermostats[i].target_temp = saved_therm_target;
+            th.mode = saved_therm_mode;
+            th.target_temp = saved_therm_target;
           }
         }
       }
-      for (int i = 0; i < hub.area_climate_count; ++i) {
-        if (hub.area_climates[i].entity_id == hub.local_edit_entity) {
-          if (hub.area_climates[i].mode != saved_therm_mode || hub.area_climates[i].target_temp != saved_therm_target) {
+      for (auto &ac_item : hub.area_climates) {
+        if (ac_item.entity_id == hub.local_edit_entity) {
+          if (ac_item.mode != saved_therm_mode || ac_item.target_temp != saved_therm_target) {
             matched_all = false;
-            hub.area_climates[i].mode = saved_therm_mode;
-            hub.area_climates[i].target_temp = saved_therm_target;
+            ac_item.mode = saved_therm_mode;
+            ac_item.target_temp = saved_therm_target;
           }
         }
       }
@@ -275,72 +405,63 @@ bool parse_proto_area_ctx_payload(std::string_view payload,
         hub.local_edit_ms = 0U;
       }
     } else if (saved_entry_opt) {
-      for (int i = 0; i < hub.entry_count; ++i) {
-        if (hub.entries[i].entity_id == hub.local_edit_entity) {
-          if (hub.entries[i].is_lock) {
-            if (hub.entries[i].lock_state == saved_lock_state) {
+      for (auto &entry : hub.entries) {
+        if (entry.entity_id == hub.local_edit_entity) {
+          if (entry.is_lock) {
+            if (entry.lock_state == saved_lock_state) {
               hub.local_edit_entity.clear();
               hub.local_edit_ms = 0U;
             } else {
-              hub.entries[i].lock_state = saved_lock_state;
+              entry.lock_state = saved_lock_state;
             }
           } else {
-            if (hub.entries[i].garage_state == saved_garage_state) {
+            if (entry.garage_state == saved_garage_state) {
               hub.local_edit_entity.clear();
               hub.local_edit_ms = 0U;
             } else {
-              hub.entries[i].garage_state = saved_garage_state;
+              entry.garage_state = saved_garage_state;
             }
           }
           break;
         }
       }
     } else if (saved_vac_opt) {
-      for (int i = 0; i < hub.vacuum_count; ++i) {
-        if (hub.vacuums[i].entity_id == hub.local_edit_entity) {
-          if (hub.vacuums[i].state == saved_vac_state) {
+      for (auto &vac : hub.vacuums) {
+        if (vac.entity_id == hub.local_edit_entity) {
+          if (vac.state == saved_vac_state) {
             hub.local_edit_entity.clear();
             hub.local_edit_ms = 0U;
           } else {
-            hub.vacuums[i].state = saved_vac_state;
+            vac.state = saved_vac_state;
           }
           break;
         }
       }
     }
   }
+  return true;
+}
 
-  st.camera_snapshot_url      = std::string(f[static_cast<size_t>(AreaCtxField::CAMERA_SNAPSHOT_URL)]);
-  st.camera_stream_url        = std::string(f[static_cast<size_t>(AreaCtxField::CAMERA_STREAM_URL)]);
-  st.cameras_summary          = std::string(f[static_cast<size_t>(AreaCtxField::CAMERAS_SUMMARY)]);
-  st.doorbell_talk_state      = std::string(f[static_cast<size_t>(AreaCtxField::DOORBELL_TALK_STATE)]);
-  st.broadcast_phrases        = std::string(f[static_cast<size_t>(AreaCtxField::BROADCAST_PHRASES)]);
-  st.doorbell_reply_phrases   = std::string(f[static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES)]);
-  st.screensaver_cameras      = std::string(f[static_cast<size_t>(AreaCtxField::SCREENSAVER_CAMERAS)]);
-  st.alert_id                 = proto_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_ID)], 0);
-  st.alert_title              = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_TITLE)]);
-  st.alert_message            = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_MESSAGE)]);
-  st.alert_priority           = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_PRIORITY)]);
-  st.alert_duration           = proto_parse_int(f[static_cast<size_t>(AreaCtxField::ALERT_DURATION)], 10);
-  st.alert_chime              = proto_parse_bool(f[static_cast<size_t>(AreaCtxField::ALERT_CHIME)]);
-  st.alert_camera_url         = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_CAMERA_URL)]);
-  st.alert_camera_entity      = std::string(f[static_cast<size_t>(AreaCtxField::ALERT_CAMERA_ENTITY)]);
-  st.activity_card            = std::string(f[static_cast<size_t>(AreaCtxField::ACTIVITY_CARD)]);
-  st.activity_sources         = std::string(f[static_cast<size_t>(AreaCtxField::ACTIVITY_SOURCES)]);
-  st.security_pin_policy      = std::string(f[static_cast<size_t>(AreaCtxField::SECURITY_PIN_POLICY)]);
-  st.home_categories          = std::string(f[static_cast<size_t>(AreaCtxField::HOME_CATEGORIES)]);
-  st.area_icon                = std::string(f[static_cast<size_t>(AreaCtxField::AREA_ICON)]);
-  st.local_tz_info            = std::string(f[static_cast<size_t>(AreaCtxField::LOCAL_TZ_INFO)]);
-  st.world_clocks_summary     = std::string(f[static_cast<size_t>(AreaCtxField::WORLD_CLOCKS_SUMMARY)]);
-  st.screensaver_photo_url    = std::string(f[static_cast<size_t>(AreaCtxField::SCREENSAVER_PHOTO_URL)]);
-  st.area_ambient_light       = std::string(f[static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT)]);
-  parse_area_ambient_light(st.area_ambient_light, st.area_ambient_pct);
-  const uint32_t raw_alarm_caps = proto_parse_u32(f[static_cast<size_t>(AreaCtxField::ALARM_CAPS)], 0U);
-  st.alarm_caps = st.alarm_entity.empty()
-                      ? 0U
-                      : ((raw_alarm_caps != 0U)
-                             ? static_cast<uint16_t>(raw_alarm_caps & 0xFFFFU)
-                             : kAlarmCapDefault);
+// Parse Protocol v1 cameras payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+bool parse_proto_cameras_payload(std::string_view payload, CamerasState &st) {
+  constexpr size_t kCount = static_cast<size_t>(CamerasField::COUNT);
+  std::string_view f[kCount]{};
+  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(CamerasField::HEADER_VERSION)] != "v1") return false;
+  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(CamerasField::HEADER_EPOCH)], 0);
+  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(CamerasField::HEADER_REV)], 0);
+  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+  proto_check_field_count("cameras", payload, kCount);
+  st.cold_has_cameras = false;
+
+  st.camera_snapshot_url    = std::string(f[static_cast<size_t>(CamerasField::CAMERA_SNAPSHOT_URL)]);
+  st.camera_stream_url      = std::string(f[static_cast<size_t>(CamerasField::CAMERA_STREAM_URL)]);
+  st.cameras_summary        = std::string(f[static_cast<size_t>(CamerasField::CAMERAS_SUMMARY)]);
+  st.doorbell_talk_state    = std::string(f[static_cast<size_t>(CamerasField::DOORBELL_TALK_STATE)]);
+  st.doorbell_reply_phrases = std::string(f[static_cast<size_t>(CamerasField::DOORBELL_REPLY_PHRASES)]);
+  st.screensaver_cameras    = std::string(f[static_cast<size_t>(CamerasField::SCREENSAVER_CAMERAS)]);
+  (void)parse_cameras_records(st.cameras_summary, st.records, MAX_CAMERA_SLOTS);
+  st.parsed_cameras_summary = st.cameras_summary;
   return true;
 }
 

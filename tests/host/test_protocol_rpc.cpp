@@ -1012,8 +1012,8 @@ void test_proto_wire_escaping_and_base_fold() {
         std::string("camera.front\\sdoor|Front \\p Entry|area\\\\foyer|0x3F|lock.front\\sdoor\\p1\\\\a") +
         kProtocolRecordSep +
         "camera.back|Back Yard|backyard|0x05|lock.back_gate";
-    CameraRecord cams[4]{};
-    const int n = parse_cameras_records(wire, cams, 4);
+    std::vector<CameraRecord> cams;
+    const int n = parse_cameras_records(wire, cams);
     LATTER_CHECK(n == 2);
     LATTER_CHECK(cams[0].entity_id == "camera.front;door");
     LATTER_CHECK(cams[0].name == "Front | Entry");
@@ -1029,7 +1029,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122603L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122801L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
@@ -1054,12 +1054,21 @@ void test_proto_wire_escaping_and_base_fold() {
     auto &prefs = persisted_prefs();
     prefs = PersistedDevicePrefs{};
 
-    // dispatch_proto_domain_push handles all 7 domains
+    // dispatch_proto_domain_push handles all 9 domains
     std::vector<std::string> w_tok(static_cast<size_t>(WeatherField::COUNT), "");
     w_tok[static_cast<size_t>(WeatherField::CONDITION)] = "rainy";
     w_tok[static_cast<size_t>(WeatherField::TEMPERATURE)] = "61.5";
     LATTER_CHECK(dispatch_proto_domain_push("weather_forecast", build_proto_packet(700, 1, w_tok), 5000U));
     LATTER_CHECK(weather_state().condition == "rainy");
+    std::vector<std::string> hh_tok(static_cast<size_t>(HomeHubField::COUNT), "");
+    hh_tok[static_cast<size_t>(HomeHubField::HOME_CATEGORIES)] = "alarm,thermostat";
+    hh_tok[static_cast<size_t>(HomeHubField::ALARM_ENTITY)] = "alarm_control_panel.home";
+    LATTER_CHECK(dispatch_proto_domain_push("home_hub", build_proto_packet(700, 1, hh_tok), 5000U));
+    LATTER_CHECK(home_hub_state().alarm_entity == "alarm_control_panel.home");
+    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasField::COUNT), "");
+    cam_tok[static_cast<size_t>(CamerasField::CAMERAS_SUMMARY)] = "camera.front|Front|entry|9|";
+    LATTER_CHECK(dispatch_proto_domain_push("cameras", build_proto_packet(700, 1, cam_tok), 5000U));
+    LATTER_CHECK(count_configured_cameras(cameras_state()) == 1);
     LATTER_CHECK(!dispatch_proto_domain_push("unknown_domain", "v1\x1f" "1\x1f" "1", 5000U));
 
     // try_handle_pin_session_key_command
@@ -1291,7 +1300,7 @@ void test_area_light_color_slots_and_rpc() {
     rt.area.light_insp_domain = "climate";
     rt.area.light_insp_entity_id = "climate.garage";
     rt.area.light_insp_local_edit_ms = 0U;
-    home_hub_state().area_climate_count = 0;
+    home_hub_state().area_climates.clear();
 
     const std::string rec_zero =
         "Garage\x1f" "climate.garage\x1f" "climate\x1f" "1\x1f" "5\x1f\x1f" "0\x1f\x1f" "0\x1f" "195\x1f" "0\x1f" "0\x1f\x1f" "heat";
@@ -1724,18 +1733,21 @@ void test_protocol_and_optimistic_sync() {
     std::vector<std::string> tok(static_cast<size_t>(AreaCtxField::COUNT), "");
     tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "office";
     tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Office";
-    tok[static_cast<size_t>(AreaCtxField::THERMOSTATS_SUMMARY)] = "climate.office|Office|office|heat|72|70|0";
-    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(1U, 1U, tok), ac, hub, 1000U));
+    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(1U, 1U, tok), ac));
     LATTER_CHECK(ac.boot_synced);
-    LATTER_CHECK(hub.thermostat_count == 1 && hub.thermostats[0].target_temp == 72);
+
+    std::vector<std::string> hh_tok(static_cast<size_t>(HomeHubField::COUNT), "");
+    hh_tok[static_cast<size_t>(HomeHubField::THERMOSTATS_SUMMARY)] = "climate.office|Office|office|heat|72|70|0";
+    LATTER_CHECK(parse_proto_home_hub_payload(build_proto_packet(1U, 1U, hh_tok), hub, ac, 1000U));
+    LATTER_CHECK(hub.thermostat_count() == 1 && hub.thermostats[0].target_temp == 72);
 
     // Local thermostat edit + stale HA packet within 1500ms -> preserved!
     hub.thermostats[0].target_temp = 75;
     hub.note_local_edit("climate.office", 2000U);
-    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(1U, 2U, tok), ac, hub, 2500U));
+    LATTER_CHECK(parse_proto_home_hub_payload(build_proto_packet(1U, 2U, hh_tok), hub, ac, 2500U));
     LATTER_CHECK(hub.thermostats[0].target_temp == 75);
     // After 1500ms -> accepts HA canonical value
-    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(1U, 3U, tok), ac, hub, 4000U));
+    LATTER_CHECK(parse_proto_home_hub_payload(build_proto_packet(1U, 3U, hh_tok), hub, ac, 4000U));
     LATTER_CHECK(hub.thermostats[0].target_temp == 72);
   }
 
@@ -1979,15 +1991,13 @@ void test_adversarial_mjpeg_and_protocol() {
     LATTER_CHECK(!set_pref_by_key_str(p, PrefKey::ALARMS_SUMMARY, seven, chg, eff));
     LATTER_CHECK(p.alarm_count == 6U && format_alarms_summary(p) == six);
 
-    // Doorbell reply phrases preserve escaped delimiters via area_context[43]
-    std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
-    ac_tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "front";
-    ac_tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Front";
-    ac_tok[static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES)] =
+    // Doorbell reply phrases preserve escaped delimiters via cameras[7]
+    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasField::COUNT), "");
+    cam_tok[static_cast<size_t>(CamerasField::DOORBELL_REPLY_PHRASES)] =
         std::string("One moment\\s please!") + kProtocolRecordSep + "Drop \\p leave \\\\ side";
-    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(88U, 1U, ac_tok)));
+    LATTER_CHECK(parse_proto_cameras_payload(build_proto_packet(88U, 1U, cam_tok)));
     std::vector<std::string> phrases;
-    LATTER_CHECK(parse_broadcast_phrases(area_ctx_state().doorbell_reply_phrases, phrases) == 2);
+    LATTER_CHECK(parse_doorbell_reply_phrases(cameras_state().doorbell_reply_phrases, phrases) == 2);
     LATTER_CHECK(phrases[0] == "One moment; please!");
     LATTER_CHECK(phrases[1] == "Drop | leave \\ side");
   }
@@ -2054,10 +2064,10 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(parse_shortcut_record(sc_rec, si));
     LATTER_CHECK(si.target == "light.a" && si.value_text == "75%");
 
-    CameraRecord cams[2]{};
+    std::vector<CameraRecord> cams;
     const std::string cam_rec = "camera.front|Front|foyer|15|lock.front|v010_extra";
-    LATTER_CHECK(parse_cameras_records(cam_rec, cams, 2) == 1);
-    area_ctx_state().cameras_summary = cam_rec;
+    LATTER_CHECK(parse_cameras_records(cam_rec, cams) == 1);
+    cameras_state().cameras_summary = cam_rec;
     LATTER_CHECK(count_configured_cameras() == 1);
 
     CalendarSourceMeta srcs[2]{};
@@ -2251,6 +2261,140 @@ void test_wave5_comm_layer_hardening() {
   }
 }
 
+void test_domain_split_and_dynamic_caps() {
+  using namespace latter_core;
+
+  reset_runtime_state();
+  reset_all_proto_rev_guards();
+  proto_domain_reducer().reset();
+
+  // 1. Dynamic remote slots: parse up to 64 slots, clamp extras cleanly
+  {
+    std::string slots_wire;
+    for (int i = 1; i <= 70; ++i) {
+      if (i > 1) slots_wire.push_back(kProtocolRecordSep);
+      slots_wire += std::to_string(i) + "|TV " + std::to_string(i) + "|media_player.tv_" +
+                    std::to_string(i) + "|media_player|living|on";
+    }
+    parse_latter_remote_slots_summary(slots_wire);
+    LATTER_CHECK(remote_slot_count() == MAX_REMOTE_SLOTS);
+    LATTER_CHECK(MAX_REMOTE_SLOTS == 64);
+    const auto *last_slot = remote_slot_at(63);
+    LATTER_CHECK(last_slot != nullptr && last_slot->entity_id == "media_player.tv_64" &&
+                 last_slot->name == "TV 64" && last_slot->is_on);
+    std::vector<int> cfg_slots;
+    LATTER_CHECK(collect_configured_remote_slots(cfg_slots) == 64);
+    std::vector<int> other_slots;
+    LATTER_CHECK(collect_other_remote_slots(0, other_slots) == 63);
+  }
+
+  // 2. Dynamic cameras (64 max) + doorbell reply phrases (32 max) via dedicated cameras domain
+  {
+    std::string cams_wire;
+    for (int i = 1; i <= 70; ++i) {
+      if (i > 1) cams_wire.push_back(kProtocolRecordSep);
+      cams_wire += "camera.c" + std::to_string(i) + "|Cam " + std::to_string(i) + "|yard|9|";
+    }
+    std::string reply_wire;
+    for (int i = 1; i <= 36; ++i) {
+      if (i > 1) reply_wire.push_back(kProtocolRecordSep);
+      reply_wire += "Reply " + std::to_string(i);
+    }
+    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasField::COUNT), "");
+    cam_tok[static_cast<size_t>(CamerasField::CAMERA_STREAM_URL)] = "http://ha.local/stream";
+    cam_tok[static_cast<size_t>(CamerasField::CAMERAS_SUMMARY)] = cams_wire;
+    cam_tok[static_cast<size_t>(CamerasField::DOORBELL_REPLY_PHRASES)] = reply_wire;
+    LATTER_CHECK(parse_proto_cameras_payload(build_proto_packet(50, 1, cam_tok)));
+    const auto &recs = resolved_camera_records(cameras_state());
+    LATTER_CHECK(static_cast<int>(recs.size()) == MAX_CAMERA_SLOTS);
+    LATTER_CHECK(recs.back().entity_id == "camera.c64");
+    LATTER_CHECK(count_configured_cameras(cameras_state()) == 64);
+    std::vector<std::string> replies;
+    LATTER_CHECK(parse_doorbell_reply_phrases(cameras_state().doorbell_reply_phrases, replies) == 32);
+    LATTER_CHECK(replies.back() == "Reply 32");
+  }
+
+  // 3. Dedicated home_hub domain dynamic vectors (32 thermostats, 32 locks + 16 garages, 16 vacuums, 32 phrases)
+  //    and area_context area_climates_summary (16 climates)
+  {
+    auto build_recs = [](int count, auto fmt_fn) {
+      std::string s;
+      for (int i = 1; i <= count; ++i) {
+        if (i > 1) s.push_back(kProtocolRecordSep);
+        s += fmt_fn(i);
+      }
+      return s;
+    };
+    std::vector<std::string> hh_tok(static_cast<size_t>(HomeHubField::COUNT), "");
+    hh_tok[static_cast<size_t>(HomeHubField::HOME_CATEGORIES)] = kDefaultHomeCategories;
+    hh_tok[static_cast<size_t>(HomeHubField::ALARM_ENTITY)] = "alarm_control_panel.home";
+    hh_tok[static_cast<size_t>(HomeHubField::ALARM_STATE)] = "disarmed";
+    hh_tok[static_cast<size_t>(HomeHubField::THERMOSTATS_SUMMARY)] = build_recs(36, [](int i) {
+      return "climate.z" + std::to_string(i) + "|Zone " + std::to_string(i) + "|a1|heat|70|69|127";
+    });
+    hh_tok[static_cast<size_t>(HomeHubField::LOCKS_SUMMARY)] = build_recs(36, [](int i) {
+      return "lock.l" + std::to_string(i) + "|Lock " + std::to_string(i) + "|a1|locked";
+    });
+    hh_tok[static_cast<size_t>(HomeHubField::GARAGES_SUMMARY)] = build_recs(20, [](int i) {
+      return "cover.g" + std::to_string(i) + "|Garage " + std::to_string(i) + "|a1|closed";
+    });
+    hh_tok[static_cast<size_t>(HomeHubField::VACUUMS_SUMMARY)] = build_recs(20, [](int i) {
+      return "vacuum.v" + std::to_string(i) + "|Vac " + std::to_string(i) + "|a1|docked|15";
+    });
+    hh_tok[static_cast<size_t>(HomeHubField::BROADCAST_PHRASES)] = build_recs(36, [](int i) {
+      return "Broadcast " + std::to_string(i);
+    });
+    LATTER_CHECK(parse_proto_home_hub_payload(build_proto_packet(50, 1, hh_tok)));
+    const auto &hub = home_hub_state();
+    LATTER_CHECK(hub.thermostat_count() == 32);
+    LATTER_CHECK(hub.entry_count() == 48);
+    LATTER_CHECK(hub.vacuum_count() == 16);
+    std::vector<std::string> bphrases;
+    LATTER_CHECK(parse_broadcast_phrases(hub.broadcast_phrases, bphrases) == 32);
+
+    std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
+    ac_tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "a1";
+    ac_tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Area 1";
+    ac_tok[static_cast<size_t>(AreaCtxField::AREA_CLIMATES_SUMMARY)] = build_recs(20, [](int i) {
+      return "climate.ac" + std::to_string(i) + "|Mini " + std::to_string(i) + "|cool|71|72|127";
+    });
+    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(50, 1, ac_tok)));
+    LATTER_CHECK(home_hub_state().area_climate_count() == 16);
+  }
+
+  // 4. Independent domain reduction: area_context tick does not trigger HOME_HUB/CAMERAS redraw
+  {
+    auto &rs = runtime_state();
+    rs.nav.display_power_state = 0;
+    rs.nav.gui_page = PageId::HOME_HUB;
+    ProtoReduceContext rctx{};
+    rctx.now_ms = 10000U;
+    (void)proto_domain_reducer().reduce("area_context", rctx);
+    (void)proto_domain_reducer().reduce("home_hub", rctx);
+    (void)proto_domain_reducer().reduce("cameras", rctx);
+
+    area_ctx_state().area_temp = 75.0f;
+    area_ctx_state().rev += 1U;
+    const auto eff_ac_on_hub = proto_domain_reducer().reduce("area_context", rctx);
+    LATTER_CHECK(!eff_ac_on_hub.schedule_disp_update && !eff_ac_on_hub.sync_camera_stream);
+
+    home_hub_state().alarm_state = "armed_home";
+    home_hub_state().rev += 1U;
+    const auto eff_hh_on_hub = proto_domain_reducer().reduce("home_hub", rctx);
+    LATTER_CHECK(eff_hh_on_hub.schedule_disp_update && !eff_hh_on_hub.sync_camera_stream);
+
+    rs.nav.gui_page = PageId::CAMERAS;
+    cameras_state().cameras_summary = "camera.c1|Cam 1|yard|9|";
+    cameras_state().rev += 1U;
+    const auto eff_cam_on_cams = proto_domain_reducer().reduce("cameras", rctx);
+    LATTER_CHECK(eff_cam_on_cams.schedule_disp_update && eff_cam_on_cams.sync_camera_stream);
+  }
+
+  reset_runtime_state();
+  reset_all_proto_rev_guards();
+  proto_domain_reducer().reset();
+}
+
 }  // namespace
 
 void run_protocol_rpc_tests() {
@@ -2263,6 +2407,7 @@ void run_protocol_rpc_tests() {
   test_protocol_and_optimistic_sync();
   test_adversarial_mjpeg_and_protocol();
   test_wave5_comm_layer_hardening();
+  test_domain_split_and_dynamic_caps();
 }
 
 }  // namespace latter_test

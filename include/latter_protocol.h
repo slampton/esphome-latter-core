@@ -207,39 +207,55 @@ enum class AreaCtxField : size_t {
   AREA_HUMIDITY = 10,  // area_humidity (string)
   LIGHTS_ON = 11,  // lights_on (u16)
   COVERS_OPEN = 12,  // covers_open (u16)
-  ALARM_ENTITY = 13,  // alarm_entity (entity_id)
-  ALARM_STATE = 14,  // alarm_state (string)
-  THERMOSTATS_SUMMARY = 15,  // thermostats_summary (records)
-  LOCKS_SUMMARY = 16,  // locks_summary (records)
-  GARAGES_SUMMARY = 17,  // garages_summary (records)
-  VACUUMS_SUMMARY = 18,  // vacuums_summary (records)
-  AREA_CLIMATES_SUMMARY = 19,  // area_climates_summary (records)
-  CAMERA_SNAPSHOT_URL = 20,  // camera_snapshot_url (url)
-  CAMERAS_SUMMARY = 21,  // cameras_summary (records)
-  DOORBELL_TALK_STATE = 22,  // doorbell_talk_state (string)
-  BROADCAST_PHRASES = 23,  // broadcast_phrases (records)
-  ALERT_ID = 24,  // alert_id (u32)
-  ALERT_TITLE = 25,  // alert_title (string)
-  ALERT_MESSAGE = 26,  // alert_message (string)
-  ALERT_PRIORITY = 27,  // alert_priority (string)
-  ALERT_DURATION = 28,  // alert_duration (u16)
-  ALERT_CHIME = 29,  // alert_chime (bool)
-  ALERT_CAMERA_URL = 30,  // alert_camera_url (url)
-  ACTIVITY_CARD = 31,  // activity_card (bool)
-  ACTIVITY_SOURCES = 32,  // activity_sources (csv)
-  SECURITY_PIN_POLICY = 33,  // security_pin_policy (string)
-  HOME_CATEGORIES = 34,  // home_categories (csv)
-  AREA_ICON = 35,  // area_icon (string)
-  LOCAL_TZ_INFO = 36,  // local_tz_info (string)
-  WORLD_CLOCKS_SUMMARY = 37,  // world_clocks_summary (string)
-  ALARM_CAPS = 38,  // alarm_caps (u16)
-  CAMERA_STREAM_URL = 39,  // camera_stream_url (url)
-  ALERT_CAMERA_ENTITY = 40,  // alert_camera_entity (entity_id)
-  SCREENSAVER_PHOTO_URL = 41,  // screensaver_photo_url (url)
-  AREA_AMBIENT_LIGHT = 42,  // area_ambient_light (string)
-  DOORBELL_REPLY_PHRASES = 43,  // doorbell_reply_phrases (records)
-  SCREENSAVER_CAMERAS = 44,  // screensaver_cameras (string)
-  COUNT = 45
+  AREA_CLIMATES_SUMMARY = 13,  // area_climates_summary (records)
+  ALERT_ID = 14,  // alert_id (u32)
+  ALERT_TITLE = 15,  // alert_title (string)
+  ALERT_MESSAGE = 16,  // alert_message (string)
+  ALERT_PRIORITY = 17,  // alert_priority (string)
+  ALERT_DURATION = 18,  // alert_duration (u16)
+  ALERT_CHIME = 19,  // alert_chime (bool)
+  ALERT_CAMERA_URL = 20,  // alert_camera_url (url)
+  ALERT_CAMERA_ENTITY = 21,  // alert_camera_entity (entity_id)
+  ACTIVITY_CARD = 22,  // activity_card (bool)
+  ACTIVITY_SOURCES = 23,  // activity_sources (csv)
+  SECURITY_PIN_POLICY = 24,  // security_pin_policy (string)
+  AREA_ICON = 25,  // area_icon (string)
+  LOCAL_TZ_INFO = 26,  // local_tz_info (string)
+  WORLD_CLOCKS_SUMMARY = 27,  // world_clocks_summary (string)
+  SCREENSAVER_PHOTO_URL = 28,  // screensaver_photo_url (url)
+  AREA_AMBIENT_LIGHT = 29,  // area_ambient_light (string)
+  COUNT = 30
+};
+
+// Domain: home_hub
+enum class HomeHubField : size_t {
+  HEADER_VERSION = 0,
+  HEADER_EPOCH = 1,
+  HEADER_REV = 2,
+  HOME_CATEGORIES = 3,  // home_categories (csv)
+  ALARM_ENTITY = 4,  // alarm_entity (entity_id)
+  ALARM_STATE = 5,  // alarm_state (string)
+  ALARM_CAPS = 6,  // alarm_caps (u16)
+  THERMOSTATS_SUMMARY = 7,  // thermostats_summary (records)
+  LOCKS_SUMMARY = 8,  // locks_summary (records)
+  GARAGES_SUMMARY = 9,  // garages_summary (records)
+  VACUUMS_SUMMARY = 10,  // vacuums_summary (records)
+  BROADCAST_PHRASES = 11,  // broadcast_phrases (records)
+  COUNT = 12
+};
+
+// Domain: cameras
+enum class CamerasField : size_t {
+  HEADER_VERSION = 0,
+  HEADER_EPOCH = 1,
+  HEADER_REV = 2,
+  CAMERA_SNAPSHOT_URL = 3,  // camera_snapshot_url (url)
+  CAMERA_STREAM_URL = 4,  // camera_stream_url (url)
+  CAMERAS_SUMMARY = 5,  // cameras_summary (records)
+  DOORBELL_TALK_STATE = 6,  // doorbell_talk_state (string)
+  DOORBELL_REPLY_PHRASES = 7,  // doorbell_reply_phrases (records)
+  SCREENSAVER_CAMERAS = 8,  // screensaver_cameras (string)
+  COUNT = 9
 };
 
 // Domain: active_media

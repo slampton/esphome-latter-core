@@ -493,14 +493,14 @@ void test_cameras_app_and_live_video_d066() {
     LATTER_CHECK(grid_contain.find("&fit=contain") != std::string::npos);
 
     // kCamCapPinned & find_pinned_camera_index + stationary RTH exemptions (PINNED & 1-camera SINGLE)
-    CameraRecord recs[2]{};
+    std::vector<CameraRecord> recs;
     const std::string wire =
         "camera.front|Front||9|\x1e"
         "camera.nursery|Nursery||72|";
-    const int n = parse_cameras_records(wire, recs, 2);
+    const int n = parse_cameras_records(wire, recs);
     LATTER_CHECK(n == 2);
     LATTER_CHECK(!recs[0].is_pinned() && recs[1].is_pinned());
-    LATTER_CHECK(find_pinned_camera_index(recs, n) == 1);
+    LATTER_CHECK(find_pinned_camera_index(recs.data(), n) == 1);
 
     // Universal Cameras RTH exemptions (GRID, SINGLE, CAROUSEL, PINNED stay active on both stationary and mobile)
     DeviceRuntimeState rth_rs{};
@@ -509,13 +509,13 @@ void test_cameras_app_and_live_video_d066() {
     rth_p.return_to_home_timeout = 1U;
     rth_rs.nav.gui_page = PageId::CAMERAS;
     rth_rs.cameras.selected_idx = 1;
-    area_ctx_state().cameras_summary = wire;
+    cameras_state().cameras_summary = wire;
     for (int cam_tab : {CamerasTab::GRID, CamerasTab::SINGLE, CamerasTab::CAROUSEL, CamerasTab::PINNED}) {
       rth_rs.cameras.tab = cam_tab;
       LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
       LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/false));
     }
-    area_ctx_state().cameras_summary = "camera.front|Front||9|";
+    cameras_state().cameras_summary = "camera.front|Front||9|";
     rth_rs.cameras.tab = CamerasTab::SINGLE;
     LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
     LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/false));
@@ -678,16 +678,16 @@ void test_9geom_hittable_and_gestures_d112_d116() {
 
   // 3. Home Hub Entry & More Menu context + leave_active_app teardown
   {
-    auto &ac = area_ctx_state();
-    ac.home_categories = "alarm,intercom,thermostat,entry,vacuum";
-    ac.alarm_entity = "alarm_control_panel.home";
     auto &hub = home_hub_state();
-    hub.entry_count = 9;
+    hub.epoch = 1U;
+    hub.home_categories = "alarm,intercom,thermostat,entry,vacuum";
+    hub.alarm_entity = "alarm_control_panel.home";
+    hub.entries.resize(9U);
     for (int i = 0; i < 9; ++i) {
-      hub.entries[i].entity_id = "lock.door_" + std::to_string(i);
-      hub.entries[i].name = "Door " + std::to_string(i);
-      hub.entries[i].is_lock = true;
-      hub.entries[i].lock_state = LockState::LOCKED;
+      hub.entries[static_cast<size_t>(i)].entity_id = "lock.door_" + std::to_string(i);
+      hub.entries[static_cast<size_t>(i)].name = "Door " + std::to_string(i);
+      hub.entries[static_cast<size_t>(i)].is_lock = true;
+      hub.entries[static_cast<size_t>(i)].lock_state = LockState::LOCKED;
     }
     rs.nav.gui_page = PageId::HOME_HUB;
     home_hub_tab() = HomeHubTab::ENTRY;

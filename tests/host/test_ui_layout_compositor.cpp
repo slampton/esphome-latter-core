@@ -681,12 +681,12 @@ void test_gui_standardization_d070() {
   }
 
   std::string raw_phrases;
-  for (int i = 1; i <= 14; ++i) {
+  for (int i = 1; i <= 36; ++i) {
     if (i > 1) raw_phrases.push_back('\x1e');
     raw_phrases += "  Phrase " + std::to_string(i) + "  ";
   }
   std::vector<std::string> phrases;
-  LATTER_CHECK(parse_broadcast_phrases(raw_phrases, phrases) == 12);
+  LATTER_CHECK(parse_broadcast_phrases(raw_phrases, phrases) == 32);
 
   DeviceRuntimeState brs{};
   start_broadcast_dictation(1000U, brs);
@@ -2093,7 +2093,7 @@ void test_aa_font_live_fb_blending_no_halo() {
 
       ac2.rev = 11U;
       ac2.local_tz_info = "EST";
-      ac2.alarm_state = "disarmed";
+      ac2.world_clocks_summary = "NYC|UTC-5";
       const auto eff_ar_noop = latter_core::proto_domain_reducer().reduce("area_context", rctx);
       LATTER_CHECK(!eff_ar_noop.schedule_disp_update && !eff_ar_noop.mark_dirty_full);
       LATTER_CHECK(compute_idle_state_signature(ctx) == sig_ar0);
@@ -2744,10 +2744,10 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   rem.vol_pct = 42;
   rem.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute;
   rem.vol_muted = false;
-  rs.remote.slot_ents[0] = "remote.apple_tv";
-  rs.remote.slot_names[0] = "Apple TV";
-  rs.remote.slot_ents[1] = "media_player.tv";
-  rs.remote.slot_names[1] = "Living Area TV";
+  rs.remote.slots = {
+      {"remote.apple_tv", "Apple TV", false},
+      {"media_player.tv", "Living Area TV", false},
+  };
   rs.remote.vol_target_name = "Sonos Arc";
   rs.remote.vol_pct = 42;
   rs.remote.vol_caps = rem.vol_caps;
@@ -2888,7 +2888,7 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   remote_state().cold_has_remote = true;
   const uint32_t sig_home_cold_rem = compute_idle_state_signature(ctx);
   LATTER_CHECK(sig_home_cold_rem != sig_home_none);
-  area_ctx_state().cold_has_cameras = true;
+  cameras_state().cold_has_cameras = true;
   const uint32_t sig_home_both = compute_idle_state_signature(ctx);
   LATTER_CHECK(sig_home_both != sig_home_cold_rem);
   LATTER_CHECK(sig_home_both != sig_home_none);
@@ -3157,13 +3157,13 @@ void test_screensaver_and_clock_minute_rollover() {
     // zero-camera fallback, and Bedtime override.
     {
       HostSurfaceFixture cv{};
-      auto &ac = area_ctx_state();
+      auto &cs = cameras_state();
       const std::string rec_sep(1, kProtocolRecordSep);
-      ac = AreaContextState{};
-      ac.cameras_summary = "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|";
-      ac.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
-      ac.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
-      ac.screensaver_cameras = "camera.back|camera.front,camera.back";
+      cs = CamerasState{};
+      cs.cameras_summary = "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|";
+      cs.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
+      cs.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
+      cs.screensaver_cameras = "camera.back|camera.front,camera.back";
       prefs = PersistedDevicePrefs{};
       prefs.screensaver_style = static_cast<uint8_t>(ScreensaverStyle::CameraView);
       prefs.screensaver_camera_layout = static_cast<uint8_t>(ScreensaverCameraLayout::Grid);
@@ -3172,23 +3172,23 @@ void test_screensaver_and_clock_minute_rollover() {
       rs.nav.display_power_state = 1;
       rs.hw_usb_connected = true;
 
-      LATTER_CHECK(is_screensaver_camera_active(rs, prefs, ac, 300000U));
-      LATTER_CHECK(!screensaver_camera_uses_snapshots(rs, prefs, ac));
+      LATTER_CHECK(is_screensaver_camera_active(rs, prefs, cs, 300000U));
+      LATTER_CHECK(!screensaver_camera_uses_snapshots(rs, prefs, cs));
       LATTER_CHECK(is_camera_stream_visible(rs, false, 300000U));
 
       // Battery unplug forces snapshot cadence on portable devices (stationary stays live)
       rs.hw_usb_connected = false;
-      LATTER_CHECK(screensaver_camera_uses_snapshots(rs, prefs, ac) == (LATTER_IS_STATIONARY == 0));
+      LATTER_CHECK(screensaver_camera_uses_snapshots(rs, prefs, cs) == (LATTER_IS_STATIONARY == 0));
       rs.hw_usb_connected = true;
 
       // Explicit Snapshots mode uses snapshots even when docked
       prefs.camera_stream_mode = 2U;
-      LATTER_CHECK(screensaver_camera_uses_snapshots(rs, prefs, ac));
+      LATTER_CHECK(screensaver_camera_uses_snapshots(rs, prefs, cs));
       prefs.camera_stream_mode = 0U;
 
       // Bedtime Mode overrides Camera View and stops stream visibility
       prefs.bedtime_active = true;
-      LATTER_CHECK(!is_screensaver_camera_active(rs, prefs, ac, 300000U));
+      LATTER_CHECK(!is_screensaver_camera_active(rs, prefs, cs, 300000U));
       LATTER_CHECK(!is_camera_stream_visible(rs, false, 300000U));
       prefs.bedtime_active = false;
 
@@ -3232,8 +3232,8 @@ void test_screensaver_and_clock_minute_rollover() {
       LATTER_CHECK(!prepare_frame_plan(cv.ctx, plan));  // minute rollover idle-skips when clock is off
 
       // Zero cameras falls back to Clock Face (is_screensaver_camera_active == false)
-      ac.cameras_summary.clear();
-      LATTER_CHECK(!is_screensaver_camera_active(rs, prefs, ac, cv.ctx.now_ms));
+      cs.cameras_summary.clear();
+      LATTER_CHECK(!is_screensaver_camera_active(rs, prefs, cs, cv.ctx.now_ms));
       populate_frame_context_state(cv.ctx);
       LATTER_CHECK(prepare_frame_plan(cv.ctx, plan));  // state_changed transitions to Clock Face
     }
@@ -3241,6 +3241,7 @@ void test_screensaver_and_clock_minute_rollover() {
     reset_runtime_state();
     persisted_prefs() = PersistedDevicePrefs{};
     area_ctx_state() = AreaContextState{};
+    cameras_state() = CamerasState{};
     weather_state() = WeatherState{};
     touch_gesture() = TouchGestureState{};
     dirty_band() = DirtyBandTracker{};

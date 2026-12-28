@@ -317,10 +317,10 @@ script:
             }
           };
           static int8_t ss_anim_on = -1;
-          const auto &ac_p = latter_core::area_ctx_state();
+          const auto &cs_p = latter_core::cameras_state();
           const std::string_view eff_ss_style = latter_core::effective_screensaver_style_cstr(prefs, rs, now_p);
-          const bool ss_cam_active = latter_core::is_screensaver_camera_active(rs, prefs, ac_p, now_p);
-          const bool ss_cam_live = ss_cam_active && !latter_core::screensaver_camera_uses_snapshots(rs, prefs, ac_p);
+          const bool ss_cam_active = latter_core::is_screensaver_camera_active(rs, prefs, cs_p, now_p);
+          const bool ss_cam_live = ss_cam_active && !latter_core::screensaver_camera_uses_snapshots(rs, prefs, cs_p);
           const bool want_ss_anim = (rs.nav.display_power_state == 1) &&
                                     !eff_ss_style.empty() &&
                                     (eff_ss_style != "Photo Frame") &&

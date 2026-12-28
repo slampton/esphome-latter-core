@@ -686,19 +686,20 @@ bool apply_slots_action(int req_id,
               // Upsert ThermostatZoneItem in home_hub_state().area_climates so
               // render_area_climate_detail() hydrates mode, caps, target_temp, and current_temp.
               ThermostatZoneItem *zone = nullptr;
-              for (int ci = 0; ci < hub.area_climate_count; ++ci) {
-                if (hub.area_climates[ci].entity_id == cur[i].id) {
-                  zone = &hub.area_climates[ci];
+              for (auto &ac_item : hub.area_climates) {
+                if (ac_item.entity_id == cur[i].id) {
+                  zone = &ac_item;
                   break;
                 }
               }
               if (zone == nullptr) {
-                if (hub.area_climate_count < kMaxAreaClimates) {
-                  zone = &hub.area_climates[hub.area_climate_count++];
+                if (hub.area_climate_count() < kMaxAreaClimates) {
+                  hub.area_climates.emplace_back();
+                  zone = &hub.area_climates.back();
                 } else {
-                  zone = &hub.area_climates[kMaxAreaClimates - 1];
+                  zone = &hub.area_climates.back();
+                  *zone = ThermostatZoneItem{};
                 }
-                *zone = ThermostatZoneItem{};
                 zone->entity_id = cur[i].id;
                 changed = true;
               }
@@ -905,61 +906,69 @@ int upsert_voice_timer_slot(const std::string &id_str, const std::string &name_s
 }
 
 void parse_latter_remote_slots_summary(const std::string &summary) {
-  std::string *t_ents = remote_slots_ent();
-  std::string *t_names = remote_slots_name();
-  bool *st_on = remote_slot_states_on();
-  for (int i = 0; i < MAX_REMOTE_SLOTS; i++) {
-    t_ents[i].clear();
-    t_names[i].clear();
-    st_on[i] = false;
-  }
-  if (!summary.empty()) {
-    std::string_view recs[MAX_REMOTE_SLOTS];
-    const size_t n = proto_split_fields(summary, recs, MAX_REMOTE_SLOTS, kProtocolRecordSep);
-    for (size_t r = 0; r < n; r++) {
+  auto &slots = remote_slots();
+  slots.clear();
+  if (summary.empty()) return;
+  size_t pos = 0U;
+  int parsed = 0;
+  while (pos <= summary.size() && parsed < MAX_REMOTE_SLOTS) {
+    const size_t sep = summary.find(kProtocolRecordSep, pos);
+    const std::string_view rec =
+        (sep == std::string_view::npos)
+            ? std::string_view(summary).substr(pos)
+            : std::string_view(summary).substr(pos, sep - pos);
+    if (!rec.empty()) {
       std::string_view f[6];
-      if (proto_split_fields(recs[r], f, 6, '|') != 6 || f[2].empty()) continue;
-      const int slot_num = proto_parse_int(f[0], 0);
-      if (slot_num < 1 || slot_num > MAX_REMOTE_SLOTS) continue;
-      const int idx = slot_num - 1;
-      const std::string_view st = f[5];
-      st_on[idx] = (st == "on" || st == "playing" || st == "paused" || st == "buffering" || st == "idle");
-      t_ents[idx] = proto_unescape_subfield(f[2]);
-      t_names[idx] = f[1].empty() ? format_remote_entity_fallback(t_ents[idx]) : proto_unescape_subfield(f[1]);
+      if (proto_split_fields(rec, f, 6, '|') == 6 && !f[2].empty()) {
+        const int slot_num = proto_parse_int(f[0], 0);
+        if (slot_num >= 1 && slot_num <= MAX_REMOTE_SLOTS) {
+          const size_t idx = static_cast<size_t>(slot_num - 1);
+          if (slots.size() <= idx) slots.resize(idx + 1U);
+          const std::string_view st = f[5];
+          auto &dst = slots[idx];
+          dst.is_on = (st == "on" || st == "playing" || st == "paused" || st == "buffering" || st == "idle");
+          dst.entity_id = proto_unescape_subfield(f[2]);
+          dst.name = f[1].empty() ? format_remote_entity_fallback(dst.entity_id) : proto_unescape_subfield(f[1]);
+          ++parsed;
+        }
+      }
     }
+    if (sep == std::string_view::npos) break;
+    pos = sep + 1U;
   }
 }
 
-int collect_configured_remote_slots(int out_slots[MAX_REMOTE_SLOTS]) {
-  const std::string *t_ents = remote_slots_ent();
-  int count = 0;
-  for (int i = 0; i < MAX_REMOTE_SLOTS; i++) {
-    if (is_configured_remote_slot(t_ents[i])) {
-      out_slots[count++] = i;
+int collect_configured_remote_slots(std::vector<int> &out_slots) {
+  out_slots.clear();
+  const auto &slots = remote_slots();
+  for (size_t i = 0; i < slots.size(); ++i) {
+    if (is_configured_remote_slot(slots[i].entity_id)) {
+      out_slots.push_back(static_cast<int>(i));
     }
   }
-  return count;
+  return static_cast<int>(out_slots.size());
 }
 
-int collect_other_remote_slots(int active_slot, int out_slots[MAX_REMOTE_SLOTS]) {
-  int valid_slots[MAX_REMOTE_SLOTS] = {0};
-  const int valid_count = collect_configured_remote_slots(valid_slots);
-  int count = 0;
-  for (int i = 0; i < valid_count; i++) {
-    if (valid_slots[i] != active_slot) {
-      out_slots[count++] = valid_slots[i];
+int collect_other_remote_slots(int active_slot, std::vector<int> &out_slots) {
+  out_slots.clear();
+  const auto &slots = remote_slots();
+  for (size_t i = 0; i < slots.size(); ++i) {
+    const int idx = static_cast<int>(i);
+    if (idx != active_slot && is_configured_remote_slot(slots[i].entity_id)) {
+      out_slots.push_back(idx);
     }
   }
-  return count;
+  return static_cast<int>(out_slots.size());
 }
 
 int resolve_active_remote_slot(int active_slot) {
-  const std::string *t_ents = remote_slots_ent();
-  if (active_slot >= 0 && active_slot < MAX_REMOTE_SLOTS && is_configured_remote_slot(t_ents[active_slot])) {
+  const auto &slots = remote_slots();
+  if (active_slot >= 0 && static_cast<size_t>(active_slot) < slots.size() &&
+      is_configured_remote_slot(slots[static_cast<size_t>(active_slot)].entity_id)) {
     return active_slot;
   }
-  for (int i = 0; i < MAX_REMOTE_SLOTS; i++) {
-    if (is_configured_remote_slot(t_ents[i])) return i;
+  for (size_t i = 0; i < slots.size(); ++i) {
+    if (is_configured_remote_slot(slots[i].entity_id)) return static_cast<int>(i);
   }
   return 0;
 }
@@ -970,17 +979,26 @@ std::string resolve_active_carousel_camera_id(const std::string &cameras_summary
   if (rs.alert.active && !rs.alert.camera_entity.empty()) {
     return rs.alert.camera_entity;
   }
-  CameraRecord *cams = camera_records_scratch();
-  const int cnt = parse_cameras_records(cameras_summary, cams, MAX_CAMERA_SLOTS);
+  std::vector<CameraRecord> parsed_buf;
+  const std::vector<CameraRecord> *cams_vec = nullptr;
+  const auto &cs = cameras_state();
+  if (&cameras_summary == &cs.cameras_summary && cs.parsed_cameras_summary == cs.cameras_summary) {
+    cams_vec = &cs.records;
+  } else {
+    parse_cameras_records(cameras_summary, parsed_buf, MAX_CAMERA_SLOTS);
+    cams_vec = &parsed_buf;
+  }
+  const int cnt = static_cast<int>(cams_vec->size());
   if (cnt > 0) {
+    const CameraRecord *cams = cams_vec->data();
     int idx = rs.cameras.selected_idx;
     if (rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::PINNED) {
       const int pidx = find_pinned_camera_index(cams, cnt);
       if (pidx >= 0) idx = pidx;
     } else if (rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::CAROUSEL) {
-      int car[MAX_CAMERA_SLOTS]{};
-      const int cc = collect_carousel_camera_indices(cams, cnt, car, MAX_CAMERA_SLOTS);
-      if (cc > 0) idx = car[std::clamp(rs.cameras.carousel_idx, 0, cc - 1)];
+      std::vector<int> car;
+      const int cc = collect_carousel_camera_indices(cams, cnt, car);
+      if (cc > 0) idx = car[static_cast<size_t>(std::clamp(rs.cameras.carousel_idx, 0, cc - 1))];
     }
     if (idx < 0 || idx >= cnt) {
       rs.cameras.selected_idx = 0;
@@ -1013,6 +1031,12 @@ std::string build_carousel_camera_url(const std::string &base_cam_url,
 bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms) {
   if (domain == "area_context") {
     return parse_proto_area_ctx_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
+  }
+  if (domain == "home_hub") {
+    return parse_proto_home_hub_payload(payload, home_hub_state(), area_ctx_state(), now_ms);
+  }
+  if (domain == "cameras") {
+    return parse_proto_cameras_payload(payload, cameras_state());
   }
   if (domain == "active_media") {
     return parse_proto_media_payload(payload, media_state(), now_ms);

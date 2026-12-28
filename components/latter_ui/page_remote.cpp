@@ -104,10 +104,9 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
   const Color &col_white = ctx.col_white;
   const Color &col_slate = ctx.col_slate;
   const Color &col_red = ctx.col_red;
-  const std::string *t_ents = remote_slots_ent();
-  const std::string *t_names = remote_slots_name();
+  const auto &slots = remote_slots();
 
-  int other_slots[MAX_REMOTE_SLOTS] = {0};
+  std::vector<int> other_slots;
   const int other_count = collect_other_remote_slots(slot, other_slots);
   const int max_rows = remote_devices_grid_rows();
   const int per_pg = remote_devices_grid_per_page();
@@ -159,11 +158,12 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
     ui::ControlTileItem *tiles = ui::control_tile_scratch();
     std::string dev_names[9]{};
     for (int row = 0; row < vis_count && row < 9; ++row) {
-      const int s_idx = other_slots[start_idx + row];
-      const bool is_dev_on = remote_slot_states_on()[s_idx];
+      const int s_idx = other_slots[static_cast<size_t>(start_idx + row)];
+      const auto &slot_item = slots[static_cast<size_t>(s_idx)];
+      const bool is_dev_on = slot_item.is_on;
 
-      dev_names[row] = t_names[s_idx];
-      if (dev_names[row].empty()) dev_names[row] = format_remote_entity_fallback(t_ents[s_idx]);
+      dev_names[row] = slot_item.name;
+      if (dev_names[row].empty()) dev_names[row] = format_remote_entity_fallback(slot_item.entity_id);
 
       tiles[row] = ui::ControlTileItem{};
       ui::ControlTileItem &t = tiles[row];
@@ -387,15 +387,13 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const std::string &remote_action_feedback = rs.remote.action_feedback;
   const uint32_t remote_feedback_timer = rs.remote.feedback_timer;
 
-  const std::string *t_ents = remote_slots_ent();
-  const std::string *t_names = remote_slots_name();
-
   const int slot = resolve_active_remote_slot(rs.remote.active_slot);
   rs.remote.active_slot = slot;
 
-  std::string rem_name = t_names[slot];
+  const auto *active_item = remote_slot_at(slot);
+  std::string rem_name = (active_item != nullptr) ? active_item->name : std::string{};
   if (rem_name.empty()) {
-    rem_name = format_remote_entity_fallback(t_ents[slot]);
+    rem_name = (active_item != nullptr) ? format_remote_entity_fallback(active_item->entity_id) : std::string{};
     if (rem_name.empty()) rem_name = "TV Remote";
   }
 

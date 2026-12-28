@@ -1500,14 +1500,14 @@ void render_screensaver_corner_clock(Rgb565Surface &it, const UiFrameContext &ct
 LATTER_SS_NOINLINE bool render_screensaver_camera_view(Rgb565Surface &it, const UiFrameContext &ctx,
                                                        const SystemTakeoverState &st,
                                                        int drift_x, int drift_y) {
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
   const auto &prefs = ctx.prefs();
   const auto &rs = ctx.state();
-  if (ac.cameras_summary.empty() || (ac.camera_stream_url.empty() && ac.camera_snapshot_url.empty())) {
+  if (cs.cameras_summary.empty() || (cs.camera_stream_url.empty() && cs.camera_snapshot_url.empty())) {
     return false;
   }
   const ScreensaverCameraSelection sel = resolve_screensaver_camera_targets(
-      ac.cameras_summary, ac.screensaver_cameras, st.screensaver_camera_layout);
+      cs.cameras_summary, cs.screensaver_cameras, st.screensaver_camera_layout);
   if (sel.count <= 0) {
     return false;
   }
@@ -1521,7 +1521,7 @@ LATTER_SS_NOINLINE bool render_screensaver_camera_view(Rgb565Surface &it, const 
   rs_mut.cameras.video_y0 = vp.y0;
   rs_mut.cameras.video_y1 = vp.y1();
 
-  const bool snapshot_mode = screensaver_camera_uses_snapshots(rs, prefs, ac);
+  const bool snapshot_mode = screensaver_camera_uses_snapshots(rs, prefs, cs);
   const bool clip_round = want_fill && (LATTER_ROUND_DISPLAY != 0);
   if (want_fill && (LATTER_ROUND_DISPLAY == 0)) {
     frame_base_skip();

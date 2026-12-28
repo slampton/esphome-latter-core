@@ -122,16 +122,17 @@ script:
             if (ss_style != "Photo Frame") {
               id(release_screensaver_photo_art).execute();
             }
-            if (!latter_core::is_screensaver_camera_active(rs, prefs, latter_core::area_ctx_state(), now_ss_ms)) {
+            if (!latter_core::is_screensaver_camera_active(rs, prefs, latter_core::cameras_state(), now_ss_ms)) {
               latter_core::video_client().stop();
               id(release_hidden_camera).execute();
             }
             id(apply_power_policy).execute();
           }
           const auto &ac_ss = latter_core::area_ctx_state();
-          const bool ss_cam_active = latter_core::is_screensaver_camera_active(rs, prefs, ac_ss, now_ss_ms);
+          const auto &cs_ss = latter_core::cameras_state();
+          const bool ss_cam_active = latter_core::is_screensaver_camera_active(rs, prefs, cs_ss, now_ss_ms);
           if (ss_cam_active) {
-            if (latter_core::screensaver_camera_uses_snapshots(rs, prefs, ac_ss)) {
+            if (latter_core::screensaver_camera_uses_snapshots(rs, prefs, cs_ss)) {
               latter_core::video_client().stop();
               rs.cameras.loaded_snapshot_entity.clear();
               rs.cameras.loaded_snapshot_is_grid = false;
@@ -275,7 +276,7 @@ script:
             id(sync_camera_stream).execute();
             if (latter_core::is_camera_view_active(rs) &&
                 (latter_core::persisted_prefs().camera_stream_mode == 2U ||
-                 latter_core::area_ctx_state().camera_stream_url.empty())) {
+                 latter_core::cameras_state().camera_stream_url.empty())) {
               id(fetch_on_demand_camera).execute();
             }
           } else {

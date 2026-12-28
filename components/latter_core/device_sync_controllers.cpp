@@ -223,14 +223,15 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
         plan.apply_power_policy = true;
         plan.sync_display_brightness = true;
         const auto &ac = area_ctx_state();
+        const auto &cs = cameras_state();
         const std::string_view eff_ss_style(effective_screensaver_style_cstr(p, rs, now_ms));
         if (eff_ss_style == "Photo Frame" && !ac.screensaver_photo_url.empty()) {
           rs.music.screensaver_photo_failed = false;
           plan.fetch_screensaver_photo = true;
         }
-        if (is_screensaver_camera_active(rs, p, ac, now_ms)) {
+        if (is_screensaver_camera_active(rs, p, cs, now_ms)) {
           plan.sync_camera_stream = true;
-          if (screensaver_camera_uses_snapshots(rs, p, ac)) {
+          if (screensaver_camera_uses_snapshots(rs, p, cs)) {
             rs.cameras.loaded_snapshot_entity.clear();
             rs.cameras.loaded_snapshot_is_grid = false;
             plan.fetch_on_demand_camera = true;
@@ -296,14 +297,15 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
           plan.apply_power_policy = true;
           plan.sync_display_brightness = true;
           const auto &ac = area_ctx_state();
+          const auto &cs = cameras_state();
           if (rs.nav.display_power_state == 1 &&
               std::string_view(effective_screensaver_style_cstr(p, rs, now_ms)) == "Photo Frame" &&
               !ac.screensaver_photo_url.empty()) {
             rs.music.screensaver_photo_failed = false;
             plan.fetch_screensaver_photo = true;
-          } else if (is_screensaver_camera_active(rs, p, ac, now_ms)) {
+          } else if (is_screensaver_camera_active(rs, p, cs, now_ms)) {
             plan.sync_camera_stream = true;
-            if (screensaver_camera_uses_snapshots(rs, p, ac)) {
+            if (screensaver_camera_uses_snapshots(rs, p, cs)) {
               rs.cameras.loaded_snapshot_entity.clear();
               rs.cameras.loaded_snapshot_is_grid = false;
               plan.fetch_on_demand_camera = true;
@@ -335,13 +337,13 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
     }
   }
   if ((eff & kPrefEffectRedraw) && rs.nav.display_power_state != 2 && !rs.nav.is_hibernating) {
-    const auto &ac_r = area_ctx_state();
+    const auto &cs_r = cameras_state();
     if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
       plan.sync_camera_stream = true;
-    } else if (is_screensaver_camera_active(rs, p, ac_r, now_ms)) {
+    } else if (is_screensaver_camera_active(rs, p, cs_r, now_ms)) {
       plan.apply_power_policy = true;
       plan.sync_camera_stream = true;
-      if (screensaver_camera_uses_snapshots(rs, p, ac_r)) {
+      if (screensaver_camera_uses_snapshots(rs, p, cs_r)) {
         rs.cameras.loaded_snapshot_entity.clear();
         rs.cameras.loaded_snapshot_is_grid = false;
         plan.fetch_on_demand_camera = true;
@@ -401,7 +403,7 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
   if (rs.nav.display_power_state == 0 || rs.nav.display_power_state == 1) {
     const float target_bri = resolve_effective_panel_brightness(
         rs, prefs, b_target, photo_frame_art_active, now_ms,
-        is_screensaver_camera_active(rs, prefs, ac, now_ms));
+        is_screensaver_camera_active(rs, prefs, cameras_state(), now_ms));
     plan.target_bri = target_bri;
     rs.nav.last_applied_bench_raw_bri = cur_bench;
     if (!cur_panel_on || std::fabs(cur_panel_bri - target_bri) >= kPanelBriDeadband) {
@@ -480,10 +482,10 @@ DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms) {
     intercom_session().stop_call_with_hw(now_ms);
   }
   if (!is_camera_view_active(rs) &&
-      !is_screensaver_camera_active(rs, persisted_prefs(), area_ctx_state(), now_ms)) {
+      !is_screensaver_camera_active(rs, persisted_prefs(), cameras_state(), now_ms)) {
     video_client().stop();
   } else if (was_live_popup ||
-             is_screensaver_camera_active(rs, persisted_prefs(), area_ctx_state(), now_ms)) {
+             is_screensaver_camera_active(rs, persisted_prefs(), cameras_state(), now_ms)) {
     out.resync_camera_stream = true;
   }
   out.resume_music =

@@ -47,16 +47,21 @@ void seed_full_nav_fixture() {
   ac.area_id = "living_area";
   ac.area_name = "Living Area";
   ac.available_domains = "pinned,scene,light,cover,fan,switch,climate,media";
-  ac.home_categories = "alarm,intercom,thermostat,entry,vacuum";
-  ac.thermostats_summary = "climate.main|Main HVAC|living_area|heat|70|68|79";
-  ac.cameras_summary =
+  ac.screensaver_photo_url = "http://127.0.0.1:8123/api/latter/photo/1?sig=test";
+  auto &hh = home_hub_state();
+  hh.epoch = 1U;
+  hh.rev = 1U;
+  hh.home_categories = "alarm,intercom,thermostat,entry,vacuum";
+  hh.thermostats_summary = "climate.main|Main HVAC|living_area|heat|70|68|79";
+  auto &cs = cameras_state();
+  cs.epoch = 1U;
+  cs.rev = 1U;
+  cs.cameras_summary =
       "camera.front|Front Door|front_entry|63|lock.front\x1e"
       "camera.drive|Driveway|driveway|9|";
-  ac.screensaver_photo_url = "http://127.0.0.1:8123/api/latter/photo/1?sig=test";
   rs.area.active_area_id = "living_area";
   rs.area.available_domains_csv = ac.available_domains;
-  rs.remote.slot_ents[0] = "media_player.living_tv";
-  rs.remote.slot_names[0] = "Living TV";
+  rs.remote.slots.assign(1U, RemoteSlotItem{"media_player.living_tv", "Living TV", false});
   auto &ms = media_state();
   ms.title = "Midnight City";
   ms.artist = "M83";
@@ -195,7 +200,7 @@ void test_nav_all_routes_and_trait_gating() {
 
   // Unconfigured Remote safely no-ops
   {
-    rs.remote.slot_ents[0].clear();
+    rs.remote.slots.clear();
     (void)eng.execute_device_ui_command("nav:home", 35000U);
     LATTER_CHECK(!eng.navigate_route("app:remote", 35100U));
     LATTER_CHECK(!eng.navigate_route("remote:devices", 35200U));

@@ -419,15 +419,16 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
                   (prefs.clock_show_alarm ? 4U : 0U) |
                   (prefs.show_clock_seconds ? 8U : 0U))) * 16777619U;
       if (ss_style == "Camera View") {
-        const bool cam_ss_ready = is_screensaver_camera_active(rs, prefs, ac, ctx.now_ms);
+        const auto &cs = cameras_state();
+        const bool cam_ss_ready = is_screensaver_camera_active(rs, prefs, cs, ctx.now_ms);
         uh = (uh ^ (cam_ss_ready ? 0xA5U : 0x5AU)) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(prefs.screensaver_camera_layout & 3U)) * 16777619U;
         uh = (uh ^ ((!bt_ss && prefs.screensaver_camera_clock) ? 1U : 0U)) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(prefs.camera_framing & 1U)) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(prefs.camera_stream_mode & 3U)) * 16777619U;
         uh = (uh ^ (rs.hw_usb_connected ? 1U : 0U)) * 16777619U;
-        uh = (uh ^ ac.rev) * 16777619U;
-        for (unsigned char c : ac.screensaver_cameras) uh = (uh ^ c) * 16777619U;
+        uh = (uh ^ cs.rev) * 16777619U;
+        for (unsigned char c : cs.screensaver_cameras) uh = (uh ^ c) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(video_client().state())) * 16777619U;
         uh = (uh ^ (video_client().has_frame() ? 1U : 0U)) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(ctx.camera_snapshot_art.width)) * 16777619U;
@@ -436,7 +437,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         for (unsigned char c : rs.cameras.loaded_snapshot_entity) uh = (uh ^ c) * 16777619U;
       }
       if ((ss_style == "Clock Face" ||
-           (ss_style == "Camera View" && !is_screensaver_camera_active(rs, prefs, ac, ctx.now_ms))) &&
+           (ss_style == "Camera View" && !is_screensaver_camera_active(rs, prefs, cameras_state(), ctx.now_ms))) &&
           !prefs.bedtime_active) {
         if (prefs.clock_show_weather || ss_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
           const auto &ws_ss = weather_state();
@@ -719,11 +720,12 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     }
     sig ^= (th | 1U);
   } else if (is_camera_view_active(rs) || rs.nav.gui_page == PageId::HOME_HUB) {
-    const auto &ac = area_ctx_state();
     const auto &hh = home_hub_state();
+    const auto &cs = cameras_state();
     uint32_t hh_sig = 2166136261U;
-    hh_sig = (hh_sig ^ ac.rev) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(ac.alarm_caps)) * 16777619U;
+    hh_sig = (hh_sig ^ hh.rev) * 16777619U;
+    hh_sig = (hh_sig ^ cs.rev) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.alarm_caps)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.thermostat_idx + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.entry_page + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.broadcast_page + 1)) * 16777619U;
@@ -1034,10 +1036,11 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       if (fb_vis) hash_rm_sv(rs.remote.action_feedback);
     }
     hash_rm_sv(rs.remote.vol_target_name);
-    for (int si = 0; si < MAX_REMOTE_SLOTS; ++si) {
-      hash_rm_sv(rs.remote.slot_ents[si]);
-      hash_rm_sv(rs.remote.slot_names[si]);
-      rm_sig = (rm_sig ^ (rs.remote.slot_states_on[si] ? 1U : 0U)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.slots.size())) * 16777619U;
+    for (const auto &slot : rs.remote.slots) {
+      hash_rm_sv(slot.entity_id);
+      hash_rm_sv(slot.name);
+      rm_sig = (rm_sig ^ (slot.is_on ? 1U : 0U)) * 16777619U;
     }
     sig ^= (rm_sig | 1U);
   }
@@ -1353,11 +1356,11 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
            (rs.cameras.tab == CamerasTab::CAROUSEL && !rs.cameras.carousel_paused);
   }
   if (rs.nav.gui_page == PageId::HOME_HUB) {
-    const auto &ac = area_ctx_state();
+    const auto &hub = home_hub_state();
     if (home_hub_tab() == HomeHubTab::ALARM &&
         (rs.area.alarm_state == "arming" || rs.area.alarm_state == "pending" ||
-         rs.area.alarm_state == "triggered" || ac.alarm_state == "arming" ||
-         ac.alarm_state == "pending" || ac.alarm_state == "triggered")) {
+         rs.area.alarm_state == "triggered" || hub.alarm_state == "arming" ||
+         hub.alarm_state == "pending" || hub.alarm_state == "triggered")) {
       return true;
     }
     if (home_hub_tab() == HomeHubTab::INTERCOM &&
@@ -2378,7 +2381,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
 
   const bool cam_ss_ready =
       (out.takeover_st.screensaver_style_opt == "Camera View") &&
-      is_screensaver_camera_active(rs, prefs, ac_wall, ctx.now_ms);
+      is_screensaver_camera_active(rs, prefs, cameras_state(), ctx.now_ms);
   const bool static_screensaver_only =
       (out.takeover_sig == (1U << 3)) &&
       (out.takeover_st.screensaver_style_opt == "Photo Frame" ||
@@ -2516,7 +2519,7 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
       const std::string_view ss_style = plan.takeover_st.screensaver_style_opt;
       const bool cam_ss_ready =
           (ss_style == "Camera View") &&
-          is_screensaver_camera_active(rs_ss, prefs_ss, area_ctx_state(), ctx.now_ms);
+          is_screensaver_camera_active(rs_ss, prefs_ss, cameras_state(), ctx.now_ms);
       const bool is_clock_ss =
           (ss_style == "Clock Face") || (ss_style == "Camera View" && !cam_ss_ready);
       const bool needs_ss_anim =

@@ -1185,7 +1185,8 @@ void test_live_touch_engine_end_to_end_5geom() {
       }
 
       // Home Hub (More Menu mode on 4-slot displays): More slot opens TileGrid More Controls sheet
-      area_ctx_state().home_categories = "alarm,intercom,thermostat,entry,vacuum";
+      home_hub_state().epoch = 1U;
+      home_hub_state().home_categories = "alarm,intercom,thermostat,entry,vacuum";
       rs.nav.gui_page = PageId::HOME_HUB;
       home_hub_tab() = HomeHubTab::ALARM;
       home_hub_state().more_open = false;
@@ -1233,11 +1234,11 @@ void test_live_touch_engine_end_to_end_5geom() {
 
       {
         auto &hub = home_hub_state();
-        const int saved_tcnt = hub.thermostat_count;
+        const auto saved_thermostats = hub.thermostats;
         const int saved_tidx = hub.thermostat_idx;
-        const int saved_vcnt = hub.vacuum_count;
+        const auto saved_vacuums = hub.vacuums;
         const int saved_vidx = hub.vacuum_idx;
-        hub.thermostat_count = 2;
+        hub.thermostats.resize(2U);
         hub.thermostat_idx = 0;
         home_hub_tab() = HomeHubTab::THERMOSTAT;
         eng.on_touch_down(start_x, canvas_y, 16705U);
@@ -1246,7 +1247,7 @@ void test_live_touch_engine_end_to_end_5geom() {
         LATTER_CHECK(home_hub_tab() == HomeHubTab::THERMOSTAT);
         LATTER_CHECK(hub.thermostat_idx == 1);
 
-        hub.vacuum_count = 2;
+        hub.vacuums.resize(2U);
         hub.vacuum_idx = 0;
         home_hub_tab() = HomeHubTab::VACUUM;
         eng.on_touch_down(start_x, canvas_y, 16730U);
@@ -1254,9 +1255,9 @@ void test_live_touch_engine_end_to_end_5geom() {
         eng.on_touch_up(16750U);
         LATTER_CHECK(home_hub_tab() == HomeHubTab::VACUUM);
         LATTER_CHECK(hub.vacuum_idx == 1);
-        hub.thermostat_count = saved_tcnt;
+        hub.thermostats = saved_thermostats;
         hub.thermostat_idx = saved_tidx;
-        hub.vacuum_count = saved_vcnt;
+        hub.vacuums = saved_vacuums;
         hub.vacuum_idx = saved_vidx;
         home_hub_tab() = HomeHubTab::ALARM;
       }
@@ -2326,15 +2327,11 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   rem.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute;
   rem.vol_muted = false;
   rs.remote.active_slot = 0;
-  rs.remote.slot_ents[0] = "remote.apple_tv";
-  rs.remote.slot_names[0] = "Apple TV";
-  rs.remote.slot_states_on[0] = true;
-  rs.remote.slot_ents[1] = "media_player.living_tv";
-  rs.remote.slot_names[1] = "Living Area TV";
-  rs.remote.slot_states_on[1] = false;
-  rs.remote.slot_ents[2] = "media_player.shield_tv";
-  rs.remote.slot_names[2] = "Shield TV";
-  rs.remote.slot_states_on[2] = true;
+  rs.remote.slots = {
+      {"remote.apple_tv", "Apple TV", true},
+      {"media_player.living_tv", "Living Area TV", false},
+      {"media_player.shield_tv", "Shield TV", true},
+  };
   rs.remote.vol_target_name = "Sonos Arc";
   rs.remote.vol_pct = 40;
   rs.remote.vol_caps = rem.vol_caps;
@@ -2994,14 +2991,15 @@ void test_cameras_overhaul_d097() {
   reset_runtime_state();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
-  auto &ac = area_ctx_state();
+  auto &cs = cameras_state();
   prefs = PersistedDevicePrefs{};
-  ac = AreaContextState{};
-  ac.cameras_summary =
+  cs = CamerasState{};
+  cs.epoch = 1U;
+  cs.cameras_summary =
       "camera.front|Front Door|entry|63|lock.front_door\x1e"
       "camera.nursery|Nursery|bedroom|73|";
-  ac.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=abc";
-  ac.camera_snapshot_url = "http://ha.local/api/latter/camera_snapshot/dev?sig=abc";
+  cs.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=abc";
+  cs.camera_snapshot_url = "http://ha.local/api/latter/camera_snapshot/dev?sig=abc";
   rs.nav.display_power_state = 0;
 
   TouchGestureEngine eng{};
@@ -3020,7 +3018,7 @@ void test_cameras_overhaul_d097() {
   LATTER_CHECK(rs.cameras.tab == CamerasTab::PINNED);
   LATTER_CHECK(rs.cameras.selected_idx == 0);
   LATTER_CHECK(s_sync_stream_calls >= 1);
-  LATTER_CHECK(resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url) == "camera.nursery");
+  LATTER_CHECK(resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url) == "camera.nursery");
 
   // 2. Horizontal swipe on PINNED is locked (both hidden-HUD and visible-HUD — D-112)
   rs.cameras.hud_active = false;
@@ -3061,8 +3059,8 @@ void test_cameras_overhaul_d097() {
   LATTER_CHECK(rs.cameras.carousel_idx == 1);
 
   {
-    const std::string saved_cams = ac.cameras_summary;
-    ac.cameras_summary =
+    const std::string saved_cams = cs.cameras_summary;
+    cs.cameras_summary =
         "camera.c1|Cam 1|entry|9|\x1e"
         "camera.c2|Cam 2|yard|9|\x1e"
         "camera.c3|Cam 3|drive|9|\x1e"
@@ -3079,7 +3077,7 @@ void test_cameras_overhaul_d097() {
     eng.on_touch_move(SCREEN_W / 2, SCREEN_H / 2 + 120, 1460U);
     eng.on_touch_up(1470U);
     LATTER_CHECK(rs.cameras.grid_page == 1);
-    ac.cameras_summary = saved_cams;
+    cs.cameras_summary = saved_cams;
     rs.cameras.tab = CamerasTab::PINNED;
     rs.cameras.hud_active = false;
   }
@@ -3091,15 +3089,15 @@ void test_cameras_overhaul_d097() {
   LATTER_CHECK(rs.cameras.hud_active);
   LATTER_CHECK(sup_act.mark_dirty_full && sup_act.schedule_disp);
 
-  // 5. ProtoDomainReducer::reduce("area_context") triggers sync_camera_stream on live summary change & clamps removed pin
+  // 5. ProtoDomainReducer::reduce("cameras") triggers sync_camera_stream on live summary change & clamps removed pin
   proto_domain_reducer().reset();
   ProtoReduceContext vctx{};
   vctx.now_ms = 2500U;
-  (void)proto_domain_reducer().reduce("area_context", vctx);
-  ac.cameras_summary =
+  (void)proto_domain_reducer().reduce("cameras", vctx);
+  cs.cameras_summary =
       "camera.front|Front Door|entry|63|lock.front_door\x1e"
       "camera.nursery|Nursery|bedroom|9|";  // pin cleared
-  const auto eff = proto_domain_reducer().reduce("area_context", vctx);
+  const auto eff = proto_domain_reducer().reduce("cameras", vctx);
   LATTER_CHECK(eff.sync_camera_stream);
   LATTER_CHECK(eff.mark_dirty_full);
   LATTER_CHECK(rs.cameras.tab == CamerasTab::SINGLE);
@@ -3170,11 +3168,15 @@ void test_app_architecture_unification_d101() {
   ac.epoch = 1U;
   ac.area_id = "office";
   ac.available_domains = "scene,light,switch";
-  ac.home_categories = kDefaultHomeCategories;
   area_available_domains_csv() = ac.available_domains;
-  ac.alarm_entity = "alarm_control_panel.home";
-  ac.thermostats_summary = "climate.main|Main|heat|70|72|1";
-  ac.cameras_summary = "camera.front|Front|entry|31|\x1e" "camera.back|Back|yard|9|";
+  auto &hh = home_hub_state();
+  hh.epoch = 1U;
+  hh.home_categories = kDefaultHomeCategories;
+  hh.alarm_entity = "alarm_control_panel.home";
+  hh.thermostats_summary = "climate.main|Main|heat|70|72|1";
+  auto &cs_nav = cameras_state();
+  cs_nav.epoch = 1U;
+  cs_nav.cameras_summary = "camera.front|Front|entry|31|\x1e" "camera.back|Back|yard|9|";
   remote_state().slots_summary = "1|TV|remote.tv|remote|office|on";
   remote_state().configured_count = 1;
   parse_latter_remote_slots_summary(remote_state().slots_summary);
@@ -3637,7 +3639,7 @@ void test_d122_home_swipe_reliability() {
   ac = AreaContextState{};
   ac.available_domains = "scene,light,fan,switch,cover,climate,media_player";
   area_available_domains_csv() = ac.available_domains;
-  ac.cameras_summary =
+  cameras_state().cameras_summary =
       "camera.front|Front Door|entry|31|\x1e"
       "camera.back|Backyard|yard|9|";
   auto &ms = media_state();
@@ -3815,7 +3817,6 @@ void test_d123_cameras_swipe_and_video_holdoff() {
   reset_runtime_state();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
-  auto &ac = area_ctx_state();
   auto &eng = touch_engine();
   prefs = PersistedDevicePrefs{};
   prefs.home_screen_enabled = true;
@@ -3828,7 +3829,7 @@ void test_d123_cameras_swipe_and_video_holdoff() {
 
   // 3 cameras including a pinned camera (kCamCapPinned = 0x40 -> caps 65 = 0x41)
   const std::string sep(1, kProtocolRecordSep);
-  ac.cameras_summary =
+  cameras_state().cameras_summary =
       "camera.front|Front|yard|1|" + sep +
       "camera.driveway|Driveway|yard|65|" + sep +
       "camera.patio|Patio|yard|1|";

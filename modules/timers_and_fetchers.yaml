@@ -428,7 +428,7 @@ script:
       - lambda: |-
           auto &rs = latter_core::runtime_state();
           const auto &prefs = latter_core::persisted_prefs();
-          const auto &ac = latter_core::area_ctx_state();
+          const auto &cs = latter_core::cameras_state();
           const uint32_t now_sync_ms = millis();
           rs.cameras.last_stream_sync_ms = now_sync_ms;
 
@@ -438,10 +438,10 @@ script:
           const bool app_live = latter_core::is_camera_view_active(rs) &&
                                 !rs.cameras.quick_reply_open &&
                                 (prefs.camera_stream_mode != 2U);
-          const bool ss_live = latter_core::is_screensaver_camera_active(rs, prefs, ac, now_sync_ms) &&
-                               !latter_core::screensaver_camera_uses_snapshots(rs, prefs, ac);
+          const bool ss_live = latter_core::is_screensaver_camera_active(rs, prefs, cs, now_sync_ms) &&
+                               !latter_core::screensaver_camera_uses_snapshots(rs, prefs, cs);
 
-          if (!stream_vis || (!live_popup && !app_live && !ss_live) || ac.camera_stream_url.empty()) {
+          if (!stream_vis || (!live_popup && !app_live && !ss_live) || cs.camera_stream_url.empty()) {
             latter_core::video_client().stop();
             return;
           }
@@ -462,11 +462,11 @@ script:
             const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy, on_battery);
             const std::string ent = !rs.alert.camera_entity.empty()
                                         ? rs.alert.camera_entity
-                                        : latter_core::resolve_active_carousel_camera_id(ac.cameras_summary, rs.alert.camera_url);
-            url = latter_core::build_camera_single_stream_url(ac.camera_stream_url, ent, req_w, req_h, fps, false, false);
+                                        : latter_core::resolve_active_carousel_camera_id(cs.cameras_summary, rs.alert.camera_url);
+            url = latter_core::build_camera_single_stream_url(cs.camera_stream_url, ent, req_w, req_h, fps, false, false);
           } else if (ss_live) {
             const auto sel = latter_core::resolve_screensaver_camera_targets(
-                ac.cameras_summary, ac.screensaver_cameras, prefs.screensaver_camera_layout);
+                cs.cameras_summary, cs.screensaver_cameras, prefs.screensaver_camera_layout);
             if (sel.count > 0) {
               if (sel.is_grid) {
                 latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
@@ -475,7 +475,7 @@ script:
                                                         latter_ui::SCREEN_W, latter_ui::SCREEN_H);
                 const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy, on_battery);
                 url = latter_core::build_camera_grid_stream_url(
-                    ac.camera_stream_url, sel.entity_ids, sel.count, req_w, req_h, fps, /*fill=*/true);
+                    cs.camera_stream_url, sel.entity_ids, sel.count, req_w, req_h, fps, /*fill=*/true);
               } else {
                 const bool eff_fill = (prefs.camera_framing == 1U);
                 latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
@@ -483,14 +483,13 @@ script:
                                                         /*rot90=*/false, eff_fill);
                 const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy, on_battery);
                 url = latter_core::build_camera_single_stream_url(
-                    ac.camera_stream_url, sel.entity_ids[0], req_w, req_h, fps, eff_fill, /*rot90=*/false);
+                    cs.camera_stream_url, sel.entity_ids[0], req_w, req_h, fps, eff_fill, /*rot90=*/false);
               }
             }
           } else if (rs.cameras.tab == latter_core::CamerasTab::GRID &&
-                     latter_core::count_configured_cameras(ac) > 1) {
-            latter_core::CameraRecord *cams = latter_core::camera_records_scratch();
-            const int cam_cnt = latter_core::parse_cameras_records(
-                ac.cameras_summary, cams, latter_core::MAX_CAMERA_SLOTS);
+                     latter_core::count_configured_cameras(cs) > 1) {
+            const auto &cams = latter_core::resolved_camera_records(cs);
+            const int cam_cnt = static_cast<int>(cams.size());
             if (cam_cnt > 1) {
               const int total_pg = std::max(1, (cam_cnt + 3) / 4);
               rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pg - 1);
@@ -506,10 +505,10 @@ script:
               std::string ents[4];
               int vis_cnt = 0;
               for (int q = 0; q < 4 && (pg_start + q) < cam_cnt; ++q) {
-                ents[vis_cnt++] = cams[pg_start + q].entity_id;
+                ents[vis_cnt++] = cams[static_cast<size_t>(pg_start + q)].entity_id;
               }
               url = latter_core::build_camera_grid_stream_url(
-                  ac.camera_stream_url, ents, vis_cnt, req_w, req_h, fps, grid_fill);
+                  cs.camera_stream_url, ents, vis_cnt, req_w, req_h, fps, grid_fill);
             }
           } else {
             const bool eff_fill = rs.cameras.effective_fill(prefs);
@@ -519,9 +518,9 @@ script:
                                                   /*is_grid=*/false, is_hw_jpeg, low_bw, req_w, req_h,
                                                   eff_rot90, eff_fill);
             const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy, on_battery);
-            const std::string ent = latter_core::resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
+            const std::string ent = latter_core::resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url);
             url = latter_core::build_camera_single_stream_url(
-                ac.camera_stream_url, ent, req_w, req_h, fps,
+                cs.camera_stream_url, ent, req_w, req_h, fps,
                 eff_fill, eff_rot90);
           }
 
@@ -561,23 +560,23 @@ script:
           auto &rs = latter_core::runtime_state();
           const uint32_t now_snap_ms = millis();
           latter_core::last_cam_live_fetch_ms() = now_snap_ms;
-          const auto &ac = latter_core::area_ctx_state();
+          const auto &cs = latter_core::cameras_state();
           const auto &prefs = latter_core::persisted_prefs();
           rs.cameras.inflight_snapshot_url.clear();
           rs.cameras.inflight_snapshot_entity.clear();
           rs.cameras.inflight_snapshot_is_grid = false;
-          const bool ss_cam = latter_core::is_screensaver_camera_active(rs, prefs, ac, now_snap_ms);
+          const bool ss_cam = latter_core::is_screensaver_camera_active(rs, prefs, cs, now_snap_ms);
           if (!latter_core::can_fetch_online_art_now(rs, !ss_cam) ||
               (!latter_core::is_camera_view_active(rs) && !ss_cam)) {
             return;
           }
           if (ss_cam) {
             const auto sel = latter_core::resolve_screensaver_camera_targets(
-                ac.cameras_summary, ac.screensaver_cameras, prefs.screensaver_camera_layout);
+                cs.cameras_summary, cs.screensaver_cameras, prefs.screensaver_camera_layout);
             if (sel.count <= 0) {
               return;
             }
-            if (sel.is_grid && !ac.camera_stream_url.empty()) {
+            if (sel.is_grid && !cs.camera_stream_url.empty()) {
               const bool is_hw_jpeg = (LATTER_HAS_HW_JPEG != 0);
               const bool is_round = (LATTER_ROUND_DISPLAY != 0);
               uint16_t req_w = 0, req_h = 0;
@@ -590,7 +589,7 @@ script:
               rs.cameras.inflight_snapshot_fill = true;
               rs.cameras.inflight_snapshot_rot90 = false;
               rs.cameras.inflight_snapshot_url = latter_core::build_camera_grid_snapshot_url(
-                  ac.camera_stream_url, sel.entity_ids, sel.count, req_w, req_h, /*fill=*/true, now_snap_ms);
+                  cs.camera_stream_url, sel.entity_ids, sel.count, req_w, req_h, /*fill=*/true, now_snap_ms);
             } else {
               const bool eff_fill = (prefs.camera_framing == 1U);
               rs.cameras.inflight_snapshot_is_grid = false;
@@ -598,12 +597,12 @@ script:
               rs.cameras.inflight_snapshot_fill = eff_fill;
               rs.cameras.inflight_snapshot_rot90 = false;
               rs.cameras.inflight_snapshot_url = latter_core::build_camera_snapshot_url(
-                  ac.camera_snapshot_url, sel.entity_ids[0], eff_fill, false, now_snap_ms);
+                  cs.camera_snapshot_url, sel.entity_ids[0], eff_fill, false, now_snap_ms);
             }
           } else {
-          latter_core::CameraRecord *cams = latter_core::camera_records_scratch();
-          const int cam_cnt = latter_core::parse_cameras_records(ac.cameras_summary, cams, latter_core::MAX_CAMERA_SLOTS);
-          if (rs.cameras.tab == latter_core::CamerasTab::GRID && cam_cnt > 1 && !ac.camera_stream_url.empty()) {
+          const auto &cams = latter_core::resolved_camera_records(cs);
+          const int cam_cnt = static_cast<int>(cams.size());
+          if (rs.cameras.tab == latter_core::CamerasTab::GRID && cam_cnt > 1 && !cs.camera_stream_url.empty()) {
             const bool is_hw_jpeg = (LATTER_HAS_HW_JPEG != 0);
             const bool is_round = (LATTER_ROUND_DISPLAY != 0);
             const int total_pg = std::max(1, (cam_cnt + 3) / 4);
@@ -620,23 +619,23 @@ script:
             std::string ents[4];
             int vis_cnt = 0;
             for (int q = 0; q < 4 && (pg_start + q) < cam_cnt; ++q) {
-              ents[vis_cnt++] = cams[pg_start + q].entity_id;
+              ents[vis_cnt++] = cams[static_cast<size_t>(pg_start + q)].entity_id;
             }
             rs.cameras.inflight_snapshot_is_grid = true;
             rs.cameras.inflight_snapshot_grid_page = rs.cameras.grid_page;
             rs.cameras.inflight_snapshot_fill = grid_fill;
             rs.cameras.inflight_snapshot_rot90 = false;
             rs.cameras.inflight_snapshot_url = latter_core::build_camera_grid_snapshot_url(
-                ac.camera_stream_url, ents, vis_cnt, req_w, req_h, grid_fill, now_snap_ms);
+                cs.camera_stream_url, ents, vis_cnt, req_w, req_h, grid_fill, now_snap_ms);
           } else {
             const bool eff_rot90 =
                 (rs.cameras.tab == latter_core::CamerasTab::CAROUSEL) ? false : latter_core::cam_landscape_mode();
             rs.cameras.inflight_snapshot_entity = latter_core::resolve_active_carousel_camera_id(
-                ac.cameras_summary, ac.camera_snapshot_url);
+                cs.cameras_summary, cs.camera_snapshot_url);
             rs.cameras.inflight_snapshot_fill = rs.cameras.effective_fill(prefs);
             rs.cameras.inflight_snapshot_rot90 = eff_rot90;
             rs.cameras.inflight_snapshot_url = latter_core::build_carousel_camera_url(
-                ac.camera_snapshot_url, ac.cameras_summary, now_snap_ms);
+                cs.camera_snapshot_url, cs.cameras_summary, now_snap_ms);
           }
           }
       - if:
@@ -644,8 +643,8 @@ script:
             lambda: |-
               const auto &rs = latter_core::runtime_state();
               const auto &prefs = latter_core::persisted_prefs();
-              const auto &ac = latter_core::area_ctx_state();
-              const bool ss_cam = latter_core::is_screensaver_camera_active(rs, prefs, ac, millis());
+              const auto &cs = latter_core::cameras_state();
+              const bool ss_cam = latter_core::is_screensaver_camera_active(rs, prefs, cs, millis());
               if (!latter_core::can_fetch_online_art_now(rs, !ss_cam) ||
                   rs.cameras.inflight_snapshot_url.empty() ||
                   (!latter_core::is_camera_view_active(rs) && !ss_cam)) {
@@ -675,14 +674,14 @@ script:
             lambda: |-
               const auto &rs = latter_core::runtime_state();
               const auto &prefs = latter_core::persisted_prefs();
-              const auto &ac = latter_core::area_ctx_state();
-              const bool ss_cam = latter_core::is_screensaver_camera_active(rs, prefs, ac, millis());
-              const bool ss_snap_ok = ss_cam && latter_core::screensaver_camera_uses_snapshots(rs, prefs, ac);
+              const auto &cs = latter_core::cameras_state();
+              const bool ss_cam = latter_core::is_screensaver_camera_active(rs, prefs, cs, millis());
+              const bool ss_snap_ok = ss_cam && latter_core::screensaver_camera_uses_snapshots(rs, prefs, cs);
               const bool live_superseded =
                   latter_core::video_client().has_frame() &&
                   !ss_snap_ok &&
                   prefs.camera_stream_mode != 2U &&
-                  !ac.camera_stream_url.empty();
+                  !cs.camera_stream_url.empty();
               return (!rs.alert.active && !latter_core::is_camera_view_active(rs) && !ss_snap_ok) || live_superseded;
           then:
             - lambda: |-

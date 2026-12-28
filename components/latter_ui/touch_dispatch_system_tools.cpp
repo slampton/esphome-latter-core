@@ -100,9 +100,9 @@ void TouchGestureEngine::do_remote_send_key_(int key_idx, int target_slot, bool 
                                     : ((k == 8) ? "volume_down"
                                                 : ((k == 9) ? "toggle" : "command")));
   const char *cmd = kCanonicalCmds[k];
-  const std::string *t_names = remote_slots_name();
-  if (k == 9 && !t_names[res_slot].empty()) {
-    rs.remote.action_feedback = "Power: " + t_names[res_slot];
+  const auto *slot_item = remote_slot_at(res_slot);
+  if (k == 9 && slot_item != nullptr && !slot_item->name.empty()) {
+    rs.remote.action_feedback = "Power: " + slot_item->name;
   } else {
     rs.remote.action_feedback = long_press ? kHoldFeedback[k] : kFeedback[k];
   }
@@ -942,7 +942,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
     } else if (rs.nav.remote_subpage == RemoteSubpage::DEVICES) {
       if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        int other_slots[MAX_REMOTE_SLOTS] = {0};
+        std::vector<int> other_slots;
         const int other_count = collect_other_remote_slots(act_slot, other_slots);
         const int per_pg = remote_devices_grid_per_page();
         const int max_pg = std::max(0, (other_count - 1) / per_pg);

@@ -110,7 +110,7 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
 
   static std::vector<std::string> replies;
   replies.clear();
-  const int reply_cnt = parse_doorbell_reply_phrases(area_ctx_state().doorbell_reply_phrases, replies);
+  const int reply_cnt = parse_doorbell_reply_phrases(cameras_state().doorbell_reply_phrases, replies);
   const bool can_unlock = (cam != nullptr) && cam->has_unlock();
   const int total_rows = reply_cnt + (can_unlock ? 1 : 0);
   const int per_pg = camera_quick_reply_per_page();
@@ -180,8 +180,8 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   // Blit live 2x2 server-composited MJPEG grid frame (or single-frame grid snapshot in Snapshots mode)
   // D-115: Always fill edge-to-edge in 2x2 Grid (clip to bezel on round panels); Single preserves native aspect.
   const auto &prefs = persisted_prefs();
-  const auto &ac = area_ctx_state();
-  const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
+  const auto &cs = cameras_state();
+  const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || cs.camera_stream_url.empty();
   const bool clip_round = (LATTER_ROUND_DISPLAY != 0);
   bool drew_live = false;
   if (!snapshot_mode) {
@@ -205,7 +205,7 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     fill_rect_row_major(it, g.frame.x0, g.frame.y0, g.frame.w, g.frame.h, ctx.col_black);
     const char *st_lbl =
         snapshot_mode
-            ? (ac.camera_stream_url.empty() ? "Stream unavailable" : "Loading...")
+            ? (cs.camera_stream_url.empty() ? "Stream unavailable" : "Loading...")
             : ((video_client().state() == VideoStreamState::ERROR) ? "Unavailable" : "Connecting...");
     for (int q = 0; q < vis_cnt; ++q) {
       const auto &tr = g.tiles[q];
@@ -291,7 +291,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto &ly = layout();
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
 
   const CameraRecord *cam = nullptr;
   if (is_pinned_tab && pinned_idx >= 0 && pinned_idx < cam_count) {
@@ -319,7 +319,7 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   fill_black_around_rect(it, vp, ctx.col_black);
 
   bool drew_frame = false;
-  const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
+  const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || cs.camera_stream_url.empty();
   if (!snapshot_mode) {
     ScopedVideoFrame frame;
     if (frame.valid()) {
@@ -468,14 +468,14 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto &ly = layout();
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
 
-  int car_indices[MAX_CAMERA_SLOTS]{};
-  const int car_cnt = collect_carousel_camera_indices(cams, cam_count, car_indices, MAX_CAMERA_SLOTS);
+  std::vector<int> car_indices;
+  const int car_cnt = collect_carousel_camera_indices(cams, cam_count, car_indices);
   const CameraRecord *cam = nullptr;
   if (car_cnt > 0) {
     rs.cameras.carousel_idx = std::clamp(rs.cameras.carousel_idx, 0, car_cnt - 1);
-    cam = &cams[car_indices[rs.cameras.carousel_idx]];
+    cam = &cams[car_indices[static_cast<size_t>(rs.cameras.carousel_idx)]];
   }
 
   const bool want_fill = rs.cameras.effective_fill(prefs);
@@ -487,7 +487,7 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   fill_black_around_rect(it, vp, ctx.col_black);
 
   bool drew_frame = false;
-  const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || ac.camera_stream_url.empty();
+  const bool snapshot_mode = (prefs.camera_stream_mode == 2U) || cs.camera_stream_url.empty();
   if (!snapshot_mode) {
     ScopedVideoFrame frame;
     if (frame.valid()) {
@@ -808,7 +808,7 @@ void render_doorbell_ptt_banner(Rgb565Surface &it, const UiFrameContext &ctx,
 
 void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   auto &rs = runtime_state();
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
 
   if constexpr (LATTER_PSRAM_MB < 16) {
     if (psram_headroom_below(768U * 1024U, 256U * 1024U)) {
@@ -816,10 +816,11 @@ void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     }
   }
 
-  CameraRecord *cams = camera_records_scratch();
-  const int cam_count = parse_cameras_records(ac.cameras_summary, cams, MAX_CAMERA_SLOTS);
+  const auto &cams_vec = resolved_camera_records(cs);
+  const CameraRecord *cams = cams_vec.data();
+  const int cam_count = static_cast<int>(cams_vec.size());
   const int pinned_idx = find_pinned_camera_index(cams, cam_count);
-  const bool has_fallback_src = !ac.camera_stream_url.empty() || !ac.camera_snapshot_url.empty();
+  const bool has_fallback_src = !cs.camera_stream_url.empty() || !cs.camera_snapshot_url.empty();
 
   // Empty state (0 cameras configured)
   if (cam_count == 0 && !has_fallback_src) {

@@ -104,20 +104,20 @@ LATTER_NOINLINE void render_home_hub_mode_bar(Rgb565Surface &it, const UiFrameCo
 }
 
 LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &ctx,
-                      const DeviceRuntimeState &rs, const AreaContextState &ac,
+                      const DeviceRuntimeState &rs, const HomeHubState &hub,
                       int content_top, int content_bot) {
   const auto &ly = layout();
   const int cx = ctx.cx;
   render_page_header(it, cx, "SECURITY ALARM", ctx.font_small);
-  if (ac.alarm_entity.empty()) {
+  if (hub.alarm_entity.empty()) {
     render_empty_state(it, cx, (content_top + content_bot) / 2,
                        "No Security Alarm configured", ctx.font_small, ctx.col_slate);
     return;
   }
 
   const std::string &alarm_state =
-      !ac.alarm_state.empty() ? ac.alarm_state : rs.area.alarm_state;
-  const uint16_t caps = effective_alarm_caps(ac);
+      !hub.alarm_state.empty() ? hub.alarm_state : rs.area.alarm_state;
+  const uint16_t caps = effective_alarm_caps(hub);
   const bool pulse = ((ctx.now_ms / 400U) % 2U) != 0U;
   const bool is_fb = is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback);
 
@@ -257,7 +257,7 @@ int render_hub_selector_pill(Rgb565Surface &it, const UiFrameContext &ctx,
 }
 
 LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext &ctx,
-                         const DeviceRuntimeState &rs, const AreaContextState &ac,
+                         const DeviceRuntimeState &rs, const HomeHubState &hub,
                          int content_top, int content_bot, bool has_mode_bar) {
   const int cx = ctx.cx;
   const bool dictating = broadcast_dictation_active(rs);
@@ -276,7 +276,7 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   const int min_hit = UiLayout::mm_to_px(7.0f);
   static std::vector<std::string> phrases;
   phrases.clear();
-  const int total_cnt = parse_broadcast_phrases(ac.broadcast_phrases, phrases);
+  const int total_cnt = parse_broadcast_phrases(hub.broadcast_phrases, phrases);
 
   const int speak_h = action_pill_std_h(kUiScaleMilli);
   const int std_speak_w = action_pill_std_w(kUiScaleMilli);
@@ -362,18 +362,19 @@ LATTER_NOINLINE void render_thermostat_tab(Rgb565Surface &it, const UiFrameConte
                            int content_top, int content_bot) {
   const int cx = ctx.cx;
   const auto &hub = home_hub_state();
-  if (hub.thermostat_count <= 0) {
+  const int th_cnt = hub.thermostat_count();
+  if (th_cnt <= 0) {
     render_page_header(it, cx, "THERMOSTAT", ctx.font_small);
     render_empty_state(it, cx, (content_top + content_bot) / 2,
                        "No Thermostat configured", ctx.font_small, ctx.col_slate);
     return;
   }
 
-  const int idx = std::clamp(hub.thermostat_idx, 0, hub.thermostat_count - 1);
-  const auto &z = hub.thermostats[idx];
+  const int idx = std::clamp(hub.thermostat_idx, 0, th_cnt - 1);
+  const auto &z = hub.thermostats[static_cast<size_t>(idx)];
   const int hdr_cy = layout().hdr_y + dp_px(2);
   const int pager_bot = render_hub_selector_pill(
-      it, ctx, idx, hub.thermostat_count, z.name,
+      it, ctx, idx, th_cnt, z.name,
       "THERMOSTAT", hdr_cy,
       WidgetId::THERMOSTAT_PREV_BTN, WidgetId::THERMOSTAT_NEXT_BTN);
   const int top_y = std::max(content_top, pager_bot);
@@ -402,8 +403,9 @@ LATTER_NOINLINE void render_entry_tab(Rgb565Surface &it, const UiFrameContext &c
   const auto &ly = layout();
   const int cx = ctx.cx;
   const auto &hub = home_hub_state();
+  const int ent_cnt = hub.entry_count();
   const int per_pg = control_tile_grid_per_page();
-  const int total_pages = std::max(1, (hub.entry_count + per_pg - 1) / per_pg);
+  const int total_pages = std::max(1, (ent_cnt + per_pg - 1) / per_pg);
   const int page = std::clamp(hub.entry_page, 0, total_pages - 1);
 
   const bool is_fb = is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback);
@@ -414,20 +416,20 @@ LATTER_NOINLINE void render_entry_tab(Rgb565Surface &it, const UiFrameContext &c
   const int hdr_grid_top = ui::render_control_grid_header(
       it, ctx, hdr_txt.c_str(), page, total_pages, /*show_pips=*/true);
 
-  if (hub.entry_count <= 0) {
+  if (ent_cnt <= 0) {
     render_empty_state(it, cx, (content_top + content_bot) / 2,
                        "No Entry Controls configured", ctx.font_small, ctx.col_slate);
     return;
   }
 
   const int start_i = page * per_pg;
-  const int vis_cnt = std::min(per_pg, hub.entry_count - start_i);
+  const int vis_cnt = std::min(per_pg, ent_cnt - start_i);
 
   ui::ControlTileItem *tiles = ui::control_tile_scratch();
   EntryIconCtx icon_ctxs[9]{};
   for (int slot = 0; slot < vis_cnt && slot < 9; ++slot) {
     const int global_i = start_i + slot;
-    const auto &item = hub.entries[global_i];
+    const auto &item = hub.entries[static_cast<size_t>(global_i)];
     const char *title = !item.name.empty()
         ? item.name.c_str()
         : (item.is_lock ? "Door Lock" : "Garage Door");
@@ -483,18 +485,19 @@ LATTER_NOINLINE void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &
   const auto &ly = layout();
   const int cx = ctx.cx;
   const auto &hub = home_hub_state();
-  if (hub.vacuum_count <= 0) {
+  const int vac_cnt = hub.vacuum_count();
+  if (vac_cnt <= 0) {
     render_page_header(it, cx, "ROBOT VACUUM", ctx.font_small);
     render_empty_state(it, cx, (content_top + content_bot) / 2,
                        "No Robot Vacuum configured", ctx.font_small, ctx.col_slate);
     return;
   }
 
-  const int idx = std::clamp(hub.vacuum_idx, 0, hub.vacuum_count - 1);
-  const auto &v = hub.vacuums[idx];
+  const int idx = std::clamp(hub.vacuum_idx, 0, vac_cnt - 1);
+  const auto &v = hub.vacuums[static_cast<size_t>(idx)];
   const int hdr_cy = layout().hdr_y + dp_px(2);
   const int pager_bot = render_hub_selector_pill(
-      it, ctx, idx, hub.vacuum_count, v.name,
+      it, ctx, idx, vac_cnt, v.name,
       "ROBOT VACUUM", hdr_cy,
       WidgetId::VACUUM_PREV_BTN, WidgetId::VACUUM_NEXT_BTN);
   const int top_y = std::max(content_top, pager_bot);
@@ -645,10 +648,10 @@ LATTER_NOINLINE void render_home_hub_more_subpage(
 
 void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const auto &rs = runtime_state();
-  const auto &ac = area_ctx_state();
+  const auto &hub = home_hub_state();
 
   int tabs[kMaxHomeHubTabs]{};
-  const int tab_count = collect_home_hub_tabs(tabs, ac);
+  const int tab_count = collect_home_hub_tabs(tabs, hub);
   if (tab_count <= 0) {
     render_page_header(it, ctx.cx, "HOME HUB", ctx.font_small);
     render_empty_state(it, ctx.cx, layout().slot5_cy,
@@ -688,10 +691,10 @@ void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   switch (tab) {
     case HomeHubTab::ALARM:
-      render_alarm_tab(it, ctx, rs, ac, content_top, content_bot);
+      render_alarm_tab(it, ctx, rs, hub, content_top, content_bot);
       break;
     case HomeHubTab::INTERCOM:
-      render_intercom_tab(it, ctx, rs, ac, content_top, content_bot, has_mode_bar);
+      render_intercom_tab(it, ctx, rs, hub, content_top, content_bot, has_mode_bar);
       break;
     case HomeHubTab::THERMOSTAT:
       render_thermostat_tab(it, ctx, rs, content_top, content_bot);
@@ -765,7 +768,7 @@ void render_climate_controls_deck(Rgb565Surface &it,
   const int hero_w = std::min({ly.max_content_w(380), dp_px(360), ly.band_safe_span(hero_cy, hero_h, dp_px(14))});
   const int hero_x0 = cx - hero_w / 2;
 
-  const int btn_hit_r = std::max(btn_r, std::min(min_hit / 2, hero_h / 2));
+  const int btn_hit_r = std::max(btn_r, (min_hit + 1) / 2);
   const int minus_cx = hero_x0 + btn_r + std::max(8, dp_px(12));
   const int plus_cx = hero_x0 + hero_w - btn_r - std::max(8, dp_px(12));
 

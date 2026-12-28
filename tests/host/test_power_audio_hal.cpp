@@ -1063,7 +1063,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026122603L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026122801L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 1U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1191,11 +1191,14 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     latter_core::reset_hibernate_snapshot_for_test();
     latter_core::reset_runtime_state();
     auto &ac = latter_core::area_ctx_state();
+    auto &cs = latter_core::cameras_state();
     auto &rem = latter_core::remote_state();
     auto &sc = latter_core::shortcuts_state();
     ac.epoch = 5U;
     ac.rev = 1U;
-    ac.cameras_summary = "camera.front_door|Front Door|0|1|";
+    cs.epoch = 5U;
+    cs.rev = 1U;
+    cs.cameras_summary = "camera.front_door|Front Door|0|1|";
     rem.epoch = 5U;
     rem.rev = 1U;
     rem.configured_count = 1;
@@ -1221,6 +1224,8 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
 
     auto simulate_cold_reboot = []() {
       latter_core::area_ctx_state() = latter_core::AreaContextState{};
+      latter_core::home_hub_state() = latter_core::HomeHubState{};
+      latter_core::cameras_state() = latter_core::CamerasState{};
       latter_core::remote_state() = latter_core::RemoteState{};
       latter_core::shortcuts_state() = latter_core::ShortcutsState{};
       latter_core::runtime_state().area = latter_core::AreaRuntimeState{};
@@ -1262,8 +1267,8 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     latter_core::parse_latter_remote_slots_summary(latter_core::remote_state().slots_summary);
     LATTER_CHECK(!latter_core::has_effective_remote_available());
 
-    std::vector<std::string> empty_ac(static_cast<size_t>(latter_core::AreaCtxField::COUNT), "");
-    LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(9, 1, empty_ac)));
+    std::vector<std::string> empty_cam(static_cast<size_t>(latter_core::CamerasField::COUNT), "");
+    LATTER_CHECK(latter_core::parse_proto_cameras_payload(build_proto_packet(9, 1, empty_cam)));
     LATTER_CHECK(!latter_core::has_effective_cameras_available());
 
     // Debounced flush writes once after 10s debounce
@@ -2042,7 +2047,7 @@ void test_audio_path_and_intercom_arbitrator() {
 
   auto &ic = intercom_session();
   ic.reset();
-  area_ctx_state().cameras_summary = "camera.front_door|Front Door|porch|0|";
+  cameras_state().cameras_summary = "camera.front_door|Front Door|porch|0|";
   runtime_state().cameras.selected_idx = 0;
   ic.start_call(20000U);
   LATTER_CHECK(ic.phase() == IntercomPhase::TwoWayListening && cam_call_active());
@@ -2300,7 +2305,7 @@ void test_compiled_camera_and_power_supervisors() {
   rs.cameras.tab = CamerasTab::SINGLE;
   rs.cameras.hud_active = true;
   rs.cameras.hud_timer = 1000U;
-  area_ctx_state().camera_stream_url = "http://127.0.0.1/mjpeg";
+  cameras_state().camera_stream_url = "http://127.0.0.1/mjpeg";
   const auto c_act = camera_supervisor_controller().step_250ms(7500U, false);
   LATTER_CHECK(!rs.cameras.hud_active);
   LATTER_CHECK(c_act.mark_dirty_full && c_act.schedule_disp && c_act.sync_stream);
@@ -2331,7 +2336,7 @@ void test_compiled_camera_and_power_supervisors() {
   rs.nav.gui_page = PageId::CAMERAS;
   rs.cameras.tab = CamerasTab::SINGLE;
   rs.cameras.selected_idx = 2;
-  area_ctx_state().cameras_summary =
+  cameras_state().cameras_summary =
       "camera.front|Front||9|\x1e"
       "camera.back|Back||9|\x1e"
       "camera.driveway|Driveway||9|";
@@ -2912,8 +2917,8 @@ void test_compiled_camera_and_power_supervisors() {
       intercom_session().sync_from_area_context("idle");
       LATTER_CHECK(!cam_listen_active() && intercom_session().phase() == IntercomPhase::Idle);
 
-      CameraRecord cams[MAX_CAMERA_SLOTS]{};
-      const int cam_n = parse_cameras_records("camera.front|Front|porch|257|lock.front", cams, MAX_CAMERA_SLOTS);
+      std::vector<CameraRecord> cams;
+      const int cam_n = parse_cameras_records("camera.front|Front|porch|257|lock.front", cams);
       LATTER_CHECK(cam_n == 1 && cams[0].caps == 257U && cams[0].has_audio());
 
       (void)upsert_voice_timer_slot("va_t1", "Pasta", 300, 300, true, 10000U);
@@ -3061,8 +3066,8 @@ void test_video_fetchers_and_intercom() {
   {
     reset_runtime_state();
     auto &rs = runtime_state();
-    auto &ac = area_ctx_state();
-    ac.cameras_summary = "camera.front|Front|entry|0x1F|lock.front\x1E" "camera.back|Back|yard|0x01|";
+    auto &cs = cameras_state();
+    cs.cameras_summary = "camera.front|Front|entry|0x1F|lock.front\x1E" "camera.back|Back|yard|0x01|";
     rs.nav.gui_page = PageId::CAMERAS;
     rs.cameras.tab = CamerasTab::SINGLE;
     rs.cameras.selected_idx = 0;

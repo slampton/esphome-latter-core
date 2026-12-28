@@ -59,7 +59,7 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026122603L;
+            constexpr long LATTER_YAML_REV = 2026122801L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
@@ -402,7 +402,7 @@ api:
               rs.audio.play_chime(latter_core::resolve_alert_chime(is_doorbell, rs.alert.priority));
             }
             if (latter_core::is_p4_live_doorbell_popup_enabled(
-                    latter_core::persisted_prefs(), latter_core::area_ctx_state(), rs.alert)) {
+                    latter_core::persisted_prefs(), latter_core::cameras_state(), rs.alert)) {
               rs.cameras.doorbell_live_popup_active = true;
               id(sync_camera_stream).execute();
             } else {

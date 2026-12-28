@@ -382,11 +382,11 @@ bool is_wake_greeting_fading(uint32_t now_ms, bool enabled) {
 }
 
 bool is_doorbell_or_intercom_active() {
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
   const auto &rs = runtime_state();
-  const bool db_live = !ac.doorbell_talk_state.empty() && ac.doorbell_talk_state != "idle" &&
-                       ac.doorbell_talk_state != "off" && ac.doorbell_talk_state != "unavailable" &&
-                       ac.doorbell_talk_state != "unknown";
+  const bool db_live = !cs.doorbell_talk_state.empty() && cs.doorbell_talk_state != "idle" &&
+                       cs.doorbell_talk_state != "off" && cs.doorbell_talk_state != "unavailable" &&
+                       cs.doorbell_talk_state != "unknown";
   return db_live || rs.voice.intercom_turn || cam_call_active() || cam_listen_active();
 }
 
@@ -467,12 +467,12 @@ int collect_home_activities(
   int count = 0;
 
   if (is_doorbell_or_intercom_active() && count < kMaxHomeActivity) {
-    const auto &ac = area_ctx_state();
+    const auto &cs = cameras_state();
     std::string lbl = "Intercom • Live";
     if (cam_call_active() || cam_listen_active() ||
-        (!ac.doorbell_talk_state.empty() && ac.doorbell_talk_state != "idle" &&
-         ac.doorbell_talk_state != "off" && ac.doorbell_talk_state != "unavailable" &&
-         ac.doorbell_talk_state != "unknown")) {
+        (!cs.doorbell_talk_state.empty() && cs.doorbell_talk_state != "idle" &&
+         cs.doorbell_talk_state != "off" && cs.doorbell_talk_state != "unavailable" &&
+         cs.doorbell_talk_state != "unknown")) {
       lbl = "Doorbell • Live";
     }
     out_items[count++] = {6, 0, true, true, true, lbl};
@@ -629,7 +629,6 @@ LATTER_NOINLINE const HomeActivityItem *collect_home_activities_cached(
 
   const auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
-  const auto &ac = area_ctx_state();
   const auto &ms = media_state();
   const auto &cs = calendar_state();
   const auto *ts_chk = timer_slots();
@@ -675,7 +674,7 @@ LATTER_NOINLINE const HomeActivityItem *collect_home_activities_cached(
   cur_key.src_mask = activity_source_mask();
   cur_key.cal_raw = cs.summary;
   cur_key.intercom_on = is_doorbell_or_intercom_active();
-  cur_key.doorbell_st = ac.doorbell_talk_state;
+  cur_key.doorbell_st = cameras_state().doorbell_talk_state;
 
   if (s_memo_count < 0 || !(s_memo_key == cur_key)) {
     s_memo_count = collect_home_activities(

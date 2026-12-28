@@ -340,11 +340,11 @@ void IntercomSessionController::reset() noexcept {
 void IntercomSessionController::emit_current_cmd() {
   auto &rs = runtime_state();
   auto &ic = rs.intercom;
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
   const std::string fallback_ent =
       (rs.alert.active && !rs.alert.camera_entity.empty())
           ? rs.alert.camera_entity
-          : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
+          : resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url);
   const std::string &cam_ent =
       (!ic.active_audio_cam_entity.empty() && ic.cam_action != "quick_reply")
           ? ic.active_audio_cam_entity
@@ -359,11 +359,11 @@ void IntercomSessionController::emit_current_cmd() {
 void IntercomSessionController::start_listen(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto &ic = rs.intercom;
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
   ic.active_audio_cam_entity =
       (rs.alert.active && !rs.alert.camera_entity.empty())
           ? rs.alert.camera_entity
-          : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
+          : resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url);
   phase_ = IntercomPhase::LiveListenOnly;
   cam_listen_active() = true;
   cam_intercom_status() = "DOOR AUDIO ON";
@@ -375,11 +375,11 @@ void IntercomSessionController::start_listen(uint32_t now_ms) {
 void IntercomSessionController::start_call(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto &ic = rs.intercom;
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
   ic.active_audio_cam_entity =
       (rs.alert.active && !rs.alert.camera_entity.empty())
           ? rs.alert.camera_entity
-          : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
+          : resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url);
   phase_ = IntercomPhase::TwoWayListening;
   cam_call_active() = true;
   cam_listen_active() = true;
@@ -393,11 +393,11 @@ void IntercomSessionController::start_call(uint32_t now_ms) {
 void IntercomSessionController::start_call_ptt(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto &ic = rs.intercom;
-  const auto &ac = area_ctx_state();
+  const auto &cs = cameras_state();
   ic.active_audio_cam_entity =
       (rs.alert.active && !rs.alert.camera_entity.empty())
           ? rs.alert.camera_entity
-          : resolve_active_carousel_camera_id(ac.cameras_summary, ac.camera_snapshot_url);
+          : resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url);
   phase_ = IntercomPhase::TwoWayPttTx;
   cam_call_active() = true;
   cam_listen_active() = false;

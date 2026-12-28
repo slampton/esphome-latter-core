@@ -199,8 +199,7 @@ inline bool is_camera_route_id(RouteId rid) noexcept {
 static constexpr uint8_t kShowcaseReelStepCount = 15U;
 
 inline int count_configured_cameras() {
-  CameraRecord cams[MAX_CAMERA_SLOTS]{};
-  return parse_cameras_records(area_ctx_state().cameras_summary, cams, MAX_CAMERA_SLOTS);
+  return latter_core::count_configured_cameras(cameras_state());
 }
 
 inline bool is_reel_step_eligible(uint8_t step, const DeviceRuntimeState &rs, const UiTouchRuntime &rt) {
@@ -217,7 +216,7 @@ inline bool is_reel_step_eligible(uint8_t step, const DeviceRuntimeState &rs, co
     case 5:   // Area Control
       return !rs.area.active_area_id.empty();
     case 6:   // Home Hub Thermostat
-      return !area_ctx_state().thermostats_summary.empty();
+      return !home_hub_state().thermostats_summary.empty() || !home_hub_state().thermostats.empty();
     case 7:   // Cameras Grid / Single
       return count_configured_cameras() > 0;
     case 8:   // Remote

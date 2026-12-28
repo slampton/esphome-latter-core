@@ -568,10 +568,11 @@ inline bool load_hibernate_snapshot_if_cold() {
     rem.cold_has_remote = snap.has_remote;
   }
 
-  auto &ac = area_ctx_state();
-  if (ac.epoch == 0U && count_configured_cameras(ac) == 0) {
-    ac.cold_has_cameras = snap.has_cameras;
+  auto &cs = cameras_state();
+  if (cs.epoch == 0U && count_configured_cameras(cs) == 0) {
+    cs.cold_has_cameras = snap.has_cameras;
   }
+  auto &ac = area_ctx_state();
   if (ac.area_name.empty() && snap.area_name[0] != '\0') {
     ac.area_name = snap.area_name;
     if (runtime_state().area.active_area_name.empty() ||

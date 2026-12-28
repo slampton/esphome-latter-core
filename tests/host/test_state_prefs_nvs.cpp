@@ -9,7 +9,9 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
   LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 90U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 97U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 45U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 30U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::HomeHubField::COUNT) == 12U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::CamerasField::COUNT) == 9U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 9U);
 
   LATTER_CHECK(latter_core::PageId::HOME_HUB == 9);
@@ -47,7 +49,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
 
   latter_core::home_hub_tab() = 2;
   LATTER_CHECK(latter_core::home_hub_tab() == 2);
-  latter_core::home_hub_state().thermostat_count = 1;
+  latter_core::home_hub_state().thermostats.resize(1U);
   latter_core::home_hub_state().thermostats[0].mode = "heat";
   LATTER_CHECK(latter_core::home_hub_state().thermostats[0].mode == "heat");
 
@@ -55,23 +57,23 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(!latter_core::is_configured_remote_slot(""));
 
   int hh_tabs[latter_core::kMaxHomeHubTabs] = {-1, -1, -1, -1, -1};
-  latter_core::AreaContextState uninit_ac{};
-  LATTER_CHECK(uninit_ac.epoch == 0U && uninit_ac.home_categories.empty());
-  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_ac) == 0);
-  uninit_ac.home_categories = latter_core::kDefaultHomeCategories;
-  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_ac) == 0);
-  uninit_ac.epoch = 1U;
-  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_ac) == 5);
+  latter_core::HomeHubState uninit_hh{};
+  LATTER_CHECK(uninit_hh.epoch == 0U && uninit_hh.home_categories.empty());
+  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 0);
+  uninit_hh.home_categories = latter_core::kDefaultHomeCategories;
+  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 0);
+  uninit_hh.epoch = 1U;
+  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 5);
   LATTER_CHECK(hh_tabs[0] == 0 && hh_tabs[1] == 1 && hh_tabs[2] == 2 &&
                hh_tabs[3] == 3 && hh_tabs[4] == 4);
-  uninit_ac.epoch = 10U;
-  uninit_ac.home_categories = "vacuum,thermostat,unknown,vacuum,intercom";
-  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_ac) == 3);
+  uninit_hh.epoch = 10U;
+  uninit_hh.home_categories = "vacuum,thermostat,unknown,vacuum,intercom";
+  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 3);
   LATTER_CHECK(hh_tabs[0] == latter_core::HomeHubTab::VACUUM &&
                hh_tabs[1] == latter_core::HomeHubTab::THERMOSTAT &&
                hh_tabs[2] == latter_core::HomeHubTab::INTERCOM);
-  uninit_ac.home_categories.clear();
-  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_ac) == 0);
+  uninit_hh.home_categories.clear();
+  LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 0);
 
   const std::string full_manifest = latter_core::build_hardware_manifest_json();
   LATTER_CHECK(full_manifest.find("\"slot_count\":" + std::to_string(LATTER_SLOT_COUNT)) != std::string::npos);
@@ -95,7 +97,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122603") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122801") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -2083,14 +2085,12 @@ void test_settings_audit_prefs_policies_and_ui() {
   static_assert(system_dashboard_item_count_for(true, true) == 5);
   static_assert(system_dashboard_item_count_for(false, true) == 5);
 
-  // 5. Doorbell reply phrases unpacked from area_context[43]
-  std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
-  ac_tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "front";
-  ac_tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Front Entry";
-  ac_tok[static_cast<size_t>(AreaCtxField::DOORBELL_REPLY_PHRASES)] =
+  // 5. Doorbell reply phrases unpacked from cameras[7]
+  std::vector<std::string> cam_tok(static_cast<size_t>(CamerasField::COUNT), "");
+  cam_tok[static_cast<size_t>(CamerasField::DOORBELL_REPLY_PHRASES)] =
       std::string("Coming out!") + '\x1E' + "Leave at door";
-  LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(77, 1, ac_tok)));
-  LATTER_CHECK(area_ctx_state().doorbell_reply_phrases.find("Coming out!") != std::string::npos);
+  LATTER_CHECK(parse_proto_cameras_payload(build_proto_packet(77, 1, cam_tok)));
+  LATTER_CHECK(cameras_state().doorbell_reply_phrases.find("Coming out!") != std::string::npos);
 
   // 6. Settings access policy: StudioOnly routes to SYSTEM_INFO; RequirePin unlocks on settings_unlock:ok
   auto &rs = runtime_state();
