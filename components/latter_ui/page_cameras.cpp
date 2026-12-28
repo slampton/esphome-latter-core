@@ -245,7 +245,7 @@ void render_cameras_grid_tab(Rgb565Surface &it, const UiFrameContext &ctx,
     frame_hits().add_circle(rx, ly.hdr_y, btn_r, WidgetId::CAM_GRID_NEXT_BTN,
                             kHitTap | kHitCircle, 1, hit_pad);
 
-    char badge[20];
+    char badge[32];
     std::snprintf(badge, sizeof(badge), "%d / %d", rs.cameras.grid_page + 1, total_pages);
     ui::shadow_print(it, ctx.cx, ly.hdr_y, ctx.font_small, ctx.col_white, TextAlign::CENTER, badge);
     pager_hit_bot = ly.hdr_y + btn_r + hit_pad;
@@ -513,7 +513,7 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   const int cap_y = ly.hdr_y;
   std::string cap_txt = (cam != nullptr) ? cam->name : std::string("Cameras");
   if (car_cnt > 1) {
-    char idx_buf[20];
+    char idx_buf[32];
     std::snprintf(idx_buf, sizeof(idx_buf), " (%d/%d)", rs.cameras.carousel_idx + 1, car_cnt);
     cap_txt += idx_buf;
   }
