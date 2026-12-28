@@ -1340,6 +1340,12 @@ struct QuickActionsGeom {
   int bri_track_w{120};
   int bri_bar_h{12};
   int bri_thumb_r{10};
+  // Zone 1a: Optional contextual Volume Target Switcher (D-142: shown only when
+  // a controllable remote speaker is actively playing)
+  bool has_vol_switcher{false};
+  int vol_sw_cy{0};
+  int vol_sw_h{0};
+  int vol_sw_max_w{160};
   // Zone 1: Volume stepper deck (Mute orb + [- | % + level bar | +] rocker)
   int vol_mute_cx{0};
   int vol_mute_r{22};
@@ -1373,7 +1379,7 @@ struct QuickActionsGeom {
   int handle_hit_h{24};
 };
 
-inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
+inline constexpr QuickActionsGeom compute_quick_actions_geom(bool show_vol_switcher = false) noexcept {
   QuickActionsGeom g{};
   constexpr int w = LATTER_SCREEN_W;
   constexpr int h = LATTER_SCREEN_H;
@@ -1389,6 +1395,7 @@ inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
   const int s = ly.scale_milli;
   g.cx = ly.cx;
   g.min_hit = mm_to_px_for(7.0f, ppi);
+  g.has_vol_switcher = show_vol_switcher;
 
   const int band_top = ly.hdr_y + std::max(dp_px_for(18, s), kAutoFonts.small / 2 + dp_px_for(10, s));
   const int band_bot = ly.back_y - dp_px_for(18, s);
@@ -1396,11 +1403,27 @@ inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
 
   // Tiered ergonomic vertical rhythm: sibling level rows (Brightness / Volume) stay paired
   // while distinct functional groups (Modes & Assist, Power Stage) get generous section breaks.
-  const int min_g_lvl = std::max(6, dp_px_for(8, s));
-  const int min_g_sec = std::max(9, dp_px_for(12, s));
-  const int pref_g_lvl = std::max(min_g_lvl + 2, dp_px_for(is_stationary ? 24 : (round ? 15 : 18), s));
-  const int pref_g_sec = std::max(min_g_sec + 4, dp_px_for(is_stationary ? 40 : (round ? 23 : 28), s));
-  const int min_gaps_sum = min_g_lvl + 2 * min_g_sec;
+  const int min_g_lvl = show_vol_switcher
+                            ? std::max(5, dp_px_for(6, s))
+                            : std::max(6, dp_px_for(8, s));
+  const int min_g_sec = show_vol_switcher
+                            ? std::max(min_g_lvl + 3, dp_px_for(10, s))
+                            : std::max(9, dp_px_for(12, s));
+  const int pref_g_lvl = show_vol_switcher
+                             ? std::max(min_g_lvl + 2, dp_px_for(is_stationary ? 20 : (round ? 11 : 14), s))
+                             : std::max(min_g_lvl + 2, dp_px_for(is_stationary ? 24 : (round ? 15 : 18), s));
+  const int pref_g_sec = show_vol_switcher
+                             ? std::max(min_g_sec + 4, dp_px_for(is_stationary ? 36 : (round ? 20 : 24), s))
+                             : std::max(min_g_sec + 4, dp_px_for(is_stationary ? 40 : (round ? 23 : 28), s));
+  const int vol_sw_h = show_vol_switcher
+                           ? std::clamp(kAutoFonts.small + dp_px_for(4, s),
+                                        dp_px_for(20, s), dp_px_for(34, s))
+                           : 0;
+  const int min_g_sw_vol = show_vol_switcher ? std::max(2, dp_px_for(2, s)) : 0;
+  const int pref_g_sw_vol = show_vol_switcher
+                                ? std::max(min_g_sw_vol + 1, dp_px_for(is_stationary ? 6 : 4, s))
+                                : 0;
+  const int min_gaps_sum = min_g_lvl + min_g_sw_vol + 2 * min_g_sec;
 
   int bri_h = compact_round
                   ? std::clamp(dp_px_for(44, s), 36, dp_px_for(48, s))
@@ -1412,41 +1435,68 @@ inline constexpr QuickActionsGeom compute_quick_actions_geom() noexcept {
   const int pref_bento = compact_round
                              ? dp_px_for(56, s)
                              : dp_px_for(is_stationary ? 78 : 66, s);
-  const int max_bento_budget = avail_h - (bri_h + vol_h + pwr_h + min_gaps_sum);
+  const int max_bento_budget = avail_h - (bri_h + vol_sw_h + vol_h + pwr_h + min_gaps_sum);
   int bento_h = std::clamp(pref_bento, std::min(bri_h, std::max(36, max_bento_budget)),
                            std::max(36, std::min(dp_px_for(88, s), max_bento_budget)));
 
-  const int min_total = bri_h + vol_h + bento_h + pwr_h + min_gaps_sum;
+  const int min_total = bri_h + vol_sw_h + vol_h + bento_h + pwr_h + min_gaps_sum;
   if (min_total > avail_h) {
-    const int row_budget = std::max(128, avail_h - min_gaps_sum);
-    const int base_row = std::max(32, row_budget / 4);
+    const int row_budget = std::max(120, avail_h - vol_sw_h - min_gaps_sum);
+    const int base_row = std::max(30, row_budget / 4);
     bri_h = base_row;
     vol_h = base_row;
     pwr_h = base_row;
     bento_h = std::max(base_row, row_budget - 3 * base_row);
   }
 
-  const VStackItem items[4] = {
-      {bri_h, 0, -1},
-      {vol_h, pref_g_lvl, min_g_lvl},
-      {bento_h, pref_g_sec, min_g_sec},
-      {pwr_h, pref_g_sec, min_g_sec},
-  };
-  const VStackLayout vs = solve_vstack(band_top, band_bot, items, 4, true);
-  g.gap_levels = std::max(0, vs.top[1] - vs.bot[0]);
-  g.gap_section = std::max(0, vs.top[2] - vs.bot[1]);
+  int solved_cy[4]{};
+  if (show_vol_switcher) {
+    const VStackItem items[5] = {
+        {bri_h, 0, -1},
+        {vol_sw_h, pref_g_lvl, min_g_lvl},
+        {vol_h, pref_g_sw_vol, min_g_sw_vol},
+        {bento_h, pref_g_sec, min_g_sec},
+        {pwr_h, pref_g_sec, min_g_sec},
+    };
+    const VStackLayout vs = solve_vstack(band_top, band_bot, items, 5, true);
+    solved_cy[0] = vs.cy[0];
+    solved_cy[1] = vs.cy[2];
+    solved_cy[2] = vs.cy[3];
+    solved_cy[3] = vs.cy[4];
+    g.vol_sw_cy = vs.cy[1];
+    g.vol_sw_h = vol_sw_h;
+    g.gap_levels = std::max(0, vs.top[1] - vs.bot[0]);
+    g.gap_section = std::max(0, vs.top[3] - vs.bot[2]);
+  } else {
+    const VStackItem items[4] = {
+        {bri_h, 0, -1},
+        {vol_h, pref_g_lvl, min_g_lvl},
+        {bento_h, pref_g_sec, min_g_sec},
+        {pwr_h, pref_g_sec, min_g_sec},
+    };
+    const VStackLayout vs = solve_vstack(band_top, band_bot, items, 4, true);
+    for (int i = 0; i < 4; ++i) solved_cy[i] = vs.cy[i];
+    g.gap_levels = std::max(0, vs.top[1] - vs.bot[0]);
+    g.gap_section = std::max(0, vs.top[2] - vs.bot[1]);
+  }
 
   const int hs[4] = {bri_h, vol_h, bento_h, pwr_h};
   const int side_inset = dp_px_for(14, s);
   const int col_cap = std::min(ly.w - 2 * side_inset, dp_px_for(460, s));
 
   for (int i = 0; i < 4; ++i) {
-    g.row_cy[i] = vs.cy[i];
+    g.row_cy[i] = solved_cy[i];
     g.row_h[i] = hs[i];
-    const int safe_w = band_safe_span_for(vs.cy[i], hs[i], w, h, round, wearable, side_inset, ly.corner_r);
+    const int safe_w = band_safe_span_for(solved_cy[i], hs[i], w, h, round, wearable, side_inset, ly.corner_r);
     int rw = std::min(col_cap, safe_w);
     if (rw < 160) rw = std::min(ly.w - 16, 160);
     g.row_w[i] = rw & ~1;
+  }
+  if (show_vol_switcher) {
+    const int sw_safe = band_safe_span_for(g.vol_sw_cy, g.vol_sw_h, w, h, round, wearable, side_inset, ly.corner_r);
+    int sw_w = std::min(col_cap, sw_safe);
+    if (sw_w < 120) sw_w = std::min(ly.w - 16, 120);
+    g.vol_sw_max_w = sw_w & ~1;
   }
 
   // Zone 0: Brightness capsule (clean % readout reserved strictly for "100%" — never cut off)

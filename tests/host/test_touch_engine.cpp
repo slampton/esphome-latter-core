@@ -125,6 +125,7 @@ void test_quick_actions_d074() {
   using namespace latter_ui;
   using namespace latter_core;
 
+  LATTER_CHECK(WidgetId::QUICK_VOL_TARGET_BTN == 69);
   LATTER_CHECK(WidgetId::QUICK_ASSIST_BTN == 70);
   LATTER_CHECK(WidgetId::QUICK_VOL_DOWN_BTN == 78);
   LATTER_CHECK(WidgetId::QUICK_VOL_UP_BTN == 79);
@@ -488,6 +489,162 @@ void test_live_touch_engine_end_to_end_5geom() {
   eng.on_touch_down(qa_back->cx(), qa_back->cy(), 8020U);
   eng.on_touch_up(8060U);
   LATTER_CHECK(!rs.nav.quick_actions_open);
+
+  // 2e. Contextual Remote-Volume Target Switcher (D-142, Option 1A):
+  // Idle/local playback hides switcher; actively playing controllable remote speaker smart-defaults
+  // to remote on shade open with 1-tap flip to This Device, resetting cleanly on close.
+  {
+    MockRpcOutbox qa_box{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    bind_test_rpc_outbox(&qa_box);
+
+    auto &ms = media_state();
+    const MediaState saved_ms = ms;
+    const auto saved_music = rs.music;
+
+    ms = MediaState{};
+    ms.is_local = false;
+    ms.state = "playing";
+    ms.playing = true;
+    ms.playback_state = MediaPlaybackState::Playing;
+    ms.active_speaker = "media_player.lounge_speaker";
+    ms.speaker_name = "Lounge Speaker";
+    ms.has_volume = true;
+    ms.volume = 0.425f;
+    ms.muted = false;
+    ms.media_caps = kMediaCapDefault | kMediaCapVolumeHalfStep;
+    rs.music.active_speaker_entity = "media_player.lounge_speaker";
+    rs.music.active_speaker_name = "Lounge Speaker";
+    rs.music.remote_vol_pct = 42;
+    rs.music.remote_vol_half_pct = 85;
+    eng.runtime().local_mp_volume = 0.50f;
+    fix.ctx.spk_vol_pct = 50;
+
+    rs.nav.open_quick_actions();
+    LATTER_CHECK(quick_actions_remote_vol_eligible(rs, ms, 8200U));
+    LATTER_CHECK(quick_actions_controls_remote_volume(rs, ms, 8200U));
+
+    auto render_qa_remote = [&](uint32_t t_ms) {
+      fix.ctx.now_ms = t_ms;
+      dirty_band() = DirtyBandTracker{};
+      (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), true);
+      frame_hits().clear();
+      SystemTakeoverState st_r = SystemTakeoverState::from_context(fix.ctx);
+      st_r.quick_actions_open = true;
+      LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, st_r));
+    };
+
+    render_qa_remote(8200U);
+    const HitRegion *sw_hit = frame_hits().find_by_id(WidgetId::QUICK_VOL_TARGET_BTN);
+    const HitRegion *r_bri = frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER);
+    const HitRegion *r_vup = frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN);
+    const HitRegion *r_vmute = frame_hits().find_by_id(WidgetId::QUICK_VOL_MUTE_BTN);
+    LATTER_CHECK(sw_hit != nullptr && r_bri != nullptr && r_vup != nullptr && r_vmute != nullptr);
+    LATTER_CHECK(r_bri->y1 < sw_hit->y0);
+    LATTER_CHECK(sw_hit->y1 < r_vup->y0);
+
+    // Step + hold-repeat targets remote speaker via media_volume RPC without altering built-in volume
+    qa_box.published.clear();
+    eng.on_touch_down(r_vup->cx(), r_vup->cy(), 8300U);
+    LATTER_CHECK(eng.runtime().speaker_vol_pct() == 50);
+    LATTER_CHECK(qa_box.published.size() == 1U);
+    LATTER_CHECK(qa_box.published[0].find("media_volume") != std::string::npos);
+    LATTER_CHECK(qa_box.published[0].find("media_player.lounge_speaker") != std::string::npos);
+    LATTER_CHECK(qa_box.published[0].find("\"up\"") != std::string::npos);
+    eng.tick(8300U + 320U + 10U);
+    LATTER_CHECK(qa_box.published.size() == 2U);
+    LATTER_CHECK(eng.runtime().speaker_vol_pct() == 50);
+    eng.on_touch_up(8680U);
+
+    // Mute button targets remote speaker & optimistically sets ms.muted; Vol+ optimistically unmutes
+    qa_box.published.clear();
+    eng.on_touch_down(r_vmute->cx(), r_vmute->cy(), 8800U);
+    eng.on_touch_up(8840U);
+    LATTER_CHECK(ms.muted);
+    LATTER_CHECK(eng.runtime().speaker_vol_pct() == 50);
+    LATTER_CHECK(qa_box.published.size() == 1U &&
+                 qa_box.published[0].find("media_command") != std::string::npos &&
+                 qa_box.published[0].find("mute_toggle") != std::string::npos);
+    qa_box.published.clear();
+    eng.on_touch_down(r_vup->cx(), r_vup->cy(), 9000U);
+    eng.on_touch_up(9040U);
+    LATTER_CHECK(!ms.muted);
+    LATTER_CHECK(qa_box.published.size() == 1U &&
+                 qa_box.published[0].find("media_volume") != std::string::npos);
+
+    // 1-tap on QUICK_VOL_TARGET_BTN flips to This Device -> steps & mutes built-in speaker only
+    eng.on_touch_down(sw_hit->cx(), sw_hit->cy(), 9200U);
+    eng.on_touch_up(9240U);
+    LATTER_CHECK(rs.nav.qa_vol_force_local);
+    LATTER_CHECK(!quick_actions_controls_remote_volume(rs, ms, 9250U));
+    render_qa_remote(9260U);
+    const HitRegion *loc_vup = frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN);
+    const HitRegion *loc_sw = frame_hits().find_by_id(WidgetId::QUICK_VOL_TARGET_BTN);
+    LATTER_CHECK(loc_vup != nullptr && loc_sw != nullptr);
+    qa_box.published.clear();
+    eng.on_touch_down(loc_vup->cx(), loc_vup->cy(), 9350U);
+    eng.on_touch_up(9390U);
+    LATTER_CHECK(eng.runtime().speaker_vol_pct() == 55);
+    LATTER_CHECK(qa_box.published.empty());
+
+    // Second tap flips back to remote; closing resets qa_vol_force_local to Auto (remote-first)
+    eng.on_touch_down(loc_sw->cx(), loc_sw->cy(), 9550U);
+    eng.on_touch_up(9590U);
+    LATTER_CHECK(!rs.nav.qa_vol_force_local);
+    LATTER_CHECK(quick_actions_controls_remote_volume(rs, ms, 9600U));
+    rs.nav.qa_vol_force_local = true;
+    rs.nav.clear_quick_actions();
+    LATTER_CHECK(!rs.nav.qa_vol_force_local);
+
+    // Paused remote playback or fixed-volume remote speaker hides switcher and falls back to local
+    rs.nav.open_quick_actions();
+    ms.state = "paused";
+    ms.playing = false;
+    ms.playback_state = MediaPlaybackState::Paused;
+    LATTER_CHECK(!quick_actions_remote_vol_eligible(rs, ms, 9700U));
+    render_qa_remote(9700U);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_VOL_TARGET_BTN) == nullptr);
+
+    ms.state = "playing";
+    ms.playing = true;
+    ms.playback_state = MediaPlaybackState::Playing;
+    ms.media_caps = kMediaCapPause;  // neither volume_set nor volume_mute
+    LATTER_CHECK(!quick_actions_remote_vol_eligible(rs, ms, 9800U));
+    render_qa_remote(9800U);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_VOL_TARGET_BTN) == nullptr);
+
+    // ProtoDomainReducer refreshes Quick Actions cleanly on remote media volume & playback changes
+    {
+      ProtoDomainReducer red{};
+      ProtoReduceContext rctx{};
+      rctx.now_ms = 9900U;
+      auto push_media = [&](const char *st_str, float vol_0_1, uint32_t t_ms) {
+        ms.state = st_str;
+        ms.playing = (std::string_view(st_str) == "playing");
+        ms.playback_state = ms.playing ? MediaPlaybackState::Playing : MediaPlaybackState::Paused;
+        ms.is_local = false;
+        ms.active_speaker = "media_player.lounge_speaker";
+        ms.speaker_name = "Lounge Speaker";
+        ms.has_volume = true;
+        ms.volume = vol_0_1;
+        ms.media_caps = kMediaCapDefault;
+        rctx.now_ms = t_ms;
+        return red.reduce("active_media", rctx);
+      };
+      ProtoDomainEffects eff1 = push_media("playing", 0.45f, 9900U);
+      LATTER_CHECK(eff1.mark_dirty_full && eff1.schedule_disp_update);
+      ProtoDomainEffects eff2 = push_media("playing", 0.55f, 9950U);
+      LATTER_CHECK(eff2.schedule_qa_vol_band);
+      LATTER_CHECK(!eff2.mark_dirty_full);
+      ProtoDomainEffects eff3 = push_media("paused", 0.55f, 10000U);
+      LATTER_CHECK(eff3.mark_dirty_full && eff3.schedule_disp_update);
+    }
+
+    rs.nav.clear_quick_actions();
+    ms = saved_ms;
+    rs.music = saved_music;
+    reset_test_rpc_outbox();
+  }
 
   // 3. Live PIN Gate entry (6-digit PIN + v1: session-key wrapping + zero plaintext leak)
   MockRpcOutbox pin_box{};

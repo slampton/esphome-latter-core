@@ -693,6 +693,27 @@ inline bool is_music_playing_effective(bool is_remote, bool local_playing,
   return (remote_state_str == "playing" || remote_state_str == "buffering");
 }
 
+// Quick Actions contextual remote-volume target predicates (D-142, amends D-134):
+// Shows the inline target switcher only when a controllable remote speaker is actively playing,
+// smart-defaulting to that speaker on shade open unless the user flips to `This Device`.
+inline bool quick_actions_remote_vol_eligible(const DeviceRuntimeState &rs,
+                                              const MediaState &ms,
+                                              uint32_t now_ms) noexcept {
+  if (ms.is_local) return false;
+  if (ms.active_speaker.empty() && rs.music.active_speaker_entity.empty()) return false;
+  if (!is_music_playing_effective(/*is_remote=*/true, /*local_playing=*/false, ms.state, now_ms)) {
+    return false;
+  }
+  return (ms.media_caps == 0U) ||
+         ((ms.media_caps & (kMediaCapVolumeSet | kMediaCapVolumeMute)) != 0U);
+}
+
+inline bool quick_actions_controls_remote_volume(const DeviceRuntimeState &rs,
+                                                 const MediaState &ms,
+                                                 uint32_t now_ms) noexcept {
+  return !rs.nav.qa_vol_force_local && quick_actions_remote_vol_eligible(rs, ms, now_ms);
+}
+
 inline bool &music_queue_cleared() noexcept { return runtime_state().music.queue_cleared; }
 
 inline bool is_music_paused_effective(bool is_effectively_playing,
@@ -1197,6 +1218,7 @@ struct ProtoDomainEffects {
   bool ensure_anim_poller{false};
   bool schedule_disp_update{false};
   bool schedule_music_vol_band{false};
+  bool schedule_qa_vol_band{false};
   bool throttled_disp_update{false};
   bool sync_local_volume{false};
   float local_volume_0_to_1{0.0f};

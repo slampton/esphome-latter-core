@@ -407,8 +407,7 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
 
   if (token == "quick_actions") {
     clear_transient_overlays();
-    rs.nav.reset_qa_hib_slide();
-    rs.nav.quick_actions_open = true;
+    rs.nav.open_quick_actions();
     touch_gesture().last_touch_ms = now_ms;
     mark_dirty_full();
     rt_.schedule_disp();

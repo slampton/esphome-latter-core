@@ -232,15 +232,16 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                      bool prev_enabled = true, bool next_enabled = true,
                      const char *page_badge = nullptr);
 
-// Canonical inline context switcher above an app mode bar: [leading_mdi] Label [mdi:chevron-down].
-// Uses ui::inline_icon_px(font_em_px) for the leading icon and an AA shadowed MDI chevron.
+// Canonical inline context switcher above an app mode bar / control deck: [leading_mdi] Label [trailing_mdi].
+// Uses ui::inline_icon_px(font_em_px) for the leading icon and an AA shadowed MDI trailing icon.
 // Returns total optical visual width in pixels for caller hit-region sizing.
 int context_switcher_row(Rgb565Surface &it, int cx, int cy, int max_span,
                          std::string_view leading_mdi,
                          const std::string &label,
                          UiFontView font, int font_em_px,
                          UiColor text_col, UiColor caret_col,
-                         std::string_view mdi_fallback = "mdi:apps");
+                         std::string_view mdi_fallback = "mdi:apps",
+                         std::string_view trailing_mdi = "mdi:chevron-down");
 
 void arcade_carousel_stepper(Rgb565Surface &it, int cx, int y_mid,
                              int total_pages, int active_page,

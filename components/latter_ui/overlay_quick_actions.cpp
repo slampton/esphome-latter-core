@@ -131,8 +131,11 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto &ac = area_ctx_state();
+  const auto &ms = media_state();
   const auto &ly = layout();
-  const auto g = compute_quick_actions_geom();
+  const bool show_vol_switcher = quick_actions_remote_vol_eligible(rs, ms, ctx.now_ms);
+  const bool controls_remote = quick_actions_controls_remote_volume(rs, ms, ctx.now_ms);
+  const auto g = compute_quick_actions_geom(show_vol_switcher);
   const int row_min_h = ly.min_row_hit_px();
   const int cx = st.cx;
   const int cy = st.cy;
@@ -257,33 +260,76 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                           qa_required_hit_pad(track_w, row_h, g.min_hit, row_min_h));
   }
 
+  // Zone 1a: Contextual Volume Target Switcher (D-142: shown only while a controllable
+  // remote speaker is actively playing; 1-tap flips between Remote Speaker and This Device).
+  if (g.has_vol_switcher) {
+    std::string target_lbl;
+    const char *lead_mdi = "mdi:speaker";
+    UiColor txt_col = st.col_silver;
+    UiColor swap_col = st.col_slate;
+    if (controls_remote) {
+      lead_mdi = "mdi:speaker-wireless";
+      txt_col = st.col_white;
+      swap_col = st.theme_primary;
+      if (!ms.speaker_name.empty()) {
+        target_lbl = ms.speaker_name;
+      } else if (!rs.music.active_speaker_name.empty()) {
+        target_lbl = rs.music.active_speaker_name;
+      } else {
+        target_lbl = "Music Speaker";
+      }
+    } else {
+      target_lbl = "This Device";
+    }
+    const int sw_vis_w = ui::context_switcher_row(
+        it, cx, g.vol_sw_cy, g.vol_sw_max_w,
+        lead_mdi, target_lbl, ctx.font_small, kAutoFonts.small,
+        txt_col, swap_col, "mdi:speaker", "mdi:swap-horizontal");
+    const int sw_hit_w = std::clamp(sw_vis_w + dp_px(24),
+                                    std::min(g.vol_sw_max_w, g.min_hit), g.vol_sw_max_w);
+    const int sw_y0 = g.vol_sw_cy - g.vol_sw_h / 2;
+    frame_hits().add_rect(cx - sw_hit_w / 2, sw_y0, sw_hit_w, g.vol_sw_h,
+                          WidgetId::QUICK_VOL_TARGET_BTN, kHitTap, 0,
+                          qa_required_hit_pad(sw_hit_w, g.vol_sw_h, g.min_hit, row_min_h));
+  }
+
   // Zone 1: Volume Stepper Deck (Mute orb + [ - | % + visual level meter | + ] rocker)
   {
-    const int vol_pct = std::clamp(ctx.spk_vol_pct, 0, 100);
-    const bool muted = (vol_pct == 0);
+    const bool can_step = !controls_remote ||
+                          (ms.media_caps == 0U) ||
+                          ((ms.media_caps & kMediaCapVolumeSet) != 0U);
+    const bool can_mute = !controls_remote || music_has_mute_cap(ms);
+    const bool has_pct = !controls_remote || ms.has_volume;
+    const bool half_step = controls_remote && ((ms.media_caps & kMediaCapVolumeHalfStep) != 0U);
+    const int vol_pct = std::clamp(controls_remote ? rs.music.remote_vol_pct : ctx.spk_vol_pct, 0, 100);
+    const int vol_half_pct = half_step ? std::clamp(rs.music.remote_vol_half_pct, 0, 200) : (vol_pct * 2);
+    const bool muted = controls_remote ? (can_mute && ms.muted) : (vol_pct == 0);
     const int y_mid = g.row_cy[kQuickActionsVolRowIdx];
     const int row_h = g.row_h[kQuickActionsVolRowIdx];
     const int y0 = y_mid - row_h / 2;
 
     ui::icon_circle_button(
         it, g.vol_mute_cx, y_mid, g.vol_mute_r,
-        muted ? ui::chrome_danger_bg() : ui::chrome_card_bg_off(),
-        muted ? st.col_red : ui::chrome_card_brd_on(),
-        muted ? st.col_red : st.col_white,
-        draw_qa_mute_icon, muted ? reinterpret_cast<void *>(1) : nullptr,
-        WidgetId::QUICK_VOL_MUTE_BTN,
-        kHitTap | kHitCircle, 0, -1);
+        !can_mute ? ui::chrome_card_bg_off()
+                  : (muted ? ui::chrome_danger_bg() : ui::chrome_card_bg_off()),
+        !can_mute ? ui::chrome_card_brd_off()
+                  : (muted ? st.col_red : ui::chrome_card_brd_on()),
+        !can_mute ? ctx.col_gray : (muted ? st.col_red : st.col_white),
+        draw_qa_mute_icon, (can_mute && muted) ? reinterpret_cast<void *>(1) : nullptr,
+        can_mute ? WidgetId::QUICK_VOL_MUTE_BTN : WidgetId::NONE,
+        can_mute ? (kHitTap | kHitCircle) : 0U, 0, -1);
 
     const auto &gest = touch_gesture();
     const uint16_t pressed_wid = (gest.active && !gest.swipe_committed && !gest.tap_cancelled)
                                      ? gest.pressed_wid
                                      : WidgetId::NONE;
-    const bool down_pressed = (pressed_wid == WidgetId::QUICK_VOL_DOWN_BTN);
-    const bool up_pressed = (pressed_wid == WidgetId::QUICK_VOL_UP_BTN);
+    const bool down_pressed = can_step && (pressed_wid == WidgetId::QUICK_VOL_DOWN_BTN);
+    const bool up_pressed = can_step && (pressed_wid == WidgetId::QUICK_VOL_UP_BTN);
 
     render_card_box(it, g.vol_card_x0, y0, g.vol_card_w, row_h,
-                    ui::chrome_card_bg_on(), ui::chrome_card_brd_on(),
-                    kRadiusCardPx(), GlassVariant::Clear, st.col_white);
+                    can_step ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
+                    can_step ? ui::chrome_card_brd_on() : ui::chrome_card_brd_off(),
+                    kRadiusCardPx(), GlassVariant::Clear, can_step ? st.col_white : ctx.col_gray);
 
     const int btn_w = g.vol_btn_w;
     const int down_x0 = g.vol_card_x0;
@@ -305,54 +351,72 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     fast_vline(it, up_x0 - 1, div_y0, div_h, ui::chrome_card_brd_off());
 
     const int step_ic = std::clamp(dp_px(20), 15, 28);
-    render_mdi_icon(it, "mdi:minus", down_x0 + btn_w / 2, y_mid, step_ic,
-                    (vol_pct <= 0) ? st.col_slate : st.col_white, true);
-    render_mdi_icon(it, "mdi:plus", up_x0 + btn_w / 2, y_mid, step_ic,
-                    (vol_pct >= 100) ? st.col_slate : st.col_white, true);
+    const UiColor minus_col = !can_step ? ctx.col_gray : ((has_pct && vol_half_pct <= 0) ? st.col_slate : st.col_white);
+    const UiColor plus_col = !can_step ? ctx.col_gray : ((has_pct && vol_half_pct >= 200) ? st.col_slate : st.col_white);
+    render_mdi_icon(it, "mdi:minus", down_x0 + btn_w / 2, y_mid, step_ic, minus_col, true);
+    render_mdi_icon(it, "mdi:plus", up_x0 + btn_w / 2, y_mid, step_ic, plus_col, true);
 
     char vol_buf[16];
     if (muted) {
       std::snprintf(vol_buf, sizeof(vol_buf), "Muted");
+    } else if (has_pct) {
+      if (half_step) {
+        std::snprintf(vol_buf, sizeof(vol_buf), "%d.%d%%", vol_half_pct / 2, (vol_half_pct & 1) ? 5 : 0);
+      } else {
+        std::snprintf(vol_buf, sizeof(vol_buf), "%d%%", vol_pct);
+      }
     } else {
-      std::snprintf(vol_buf, sizeof(vol_buf), "%d%%", vol_pct);
+      std::snprintf(vol_buf, sizeof(vol_buf), "%s", kUnknownGlyph);
     }
-    int vol_lh = kAutoFonts.small;
-    if (ctx.font_small != nullptr) {
-      int tw = 0, xo = 0, base = 0, th = 0;
-      ctx.font_small->measure("80%", &tw, &xo, &base, &th);
-      if (th > 0) vol_lh = th;
-    }
-    const int vol_vpad = std::max(4, dp_px(5));
-    const VStackItem vol_items[2] = {
-        {vol_lh, 0, -1},
-        {g.vol_bar_h, std::max(4, dp_px(6)), 3},
-    };
-    const VStackLayout vv = solve_vstack(y0 + vol_vpad, y0 + row_h - vol_vpad, vol_items, 2, true);
 
     const int mid_cx = g.vol_card_x0 + g.vol_card_w / 2;
     const int mid_max_w = std::max(36, g.vol_card_w - 2 * btn_w - dp_px(8));
-    const std::string fit_vol = fit_text_to_width_font(std::string(vol_buf), mid_max_w, ctx.font_small);
-    ui::shadow_print(it, mid_cx, vv.cy[0], ctx.font_small, muted ? st.col_red : st.col_white,
-                     UiTextAlign::CENTER, fit_vol.c_str());
+    const UiFontView vol_font =
+        ui::pick_fitting_font(vol_buf, mid_max_w, ctx.font_small, ctx.font_micro);
+    const std::string fit_vol = fit_text_to_width_font(std::string(vol_buf), mid_max_w, vol_font);
+    const UiColor vol_txt_col = muted ? st.col_red : (has_pct ? st.col_white : st.col_silver);
 
-    // Visual Volume Level Gauge Bar matching Brightness track styling (no thumb knob).
-    const int vb_h = g.vol_bar_h;
-    const float vb_r = 0.5f * static_cast<float>(vb_h);
-    fill_round_rect_aa(it, g.vol_bar_x0, vv.top[1], g.vol_bar_w, vb_h, vb_r, kChromeLightRailTrack);
-    stroke_round_rect_aa(it, g.vol_bar_x0, vv.top[1], g.vol_bar_w, vb_h, vb_r,
-                         ui::chrome_card_brd_off(), kChromeLightRailTrack, 1);
-    if (!muted) {
-      const float vol_frac = static_cast<float>(vol_pct) * 0.01f;
-      const int raw_fill = static_cast<int>(std::lround(vol_frac * static_cast<float>(g.vol_bar_w)));
-      const int v_fill_w = std::clamp(std::max(vb_h, raw_fill), vb_h, g.vol_bar_w);
-      fill_round_rect_aa(it, g.vol_bar_x0, vv.top[1], v_fill_w, vb_h, vb_r, st.theme_primary);
+    if (has_pct) {
+      int vol_lh = kAutoFonts.small;
+      if (vol_font != nullptr) {
+        int tw = 0, xo = 0, base = 0, th = 0;
+        vol_font->measure("80%", &tw, &xo, &base, &th);
+        if (th > 0) vol_lh = th;
+      }
+      const int vol_vpad = std::max(4, dp_px(5));
+      const VStackItem vol_items[2] = {
+          {vol_lh, 0, -1},
+          {g.vol_bar_h, std::max(4, dp_px(6)), 3},
+      };
+      const VStackLayout vv = solve_vstack(y0 + vol_vpad, y0 + row_h - vol_vpad, vol_items, 2, true);
+
+      ui::shadow_print(it, mid_cx, vv.cy[0], vol_font, vol_txt_col,
+                       UiTextAlign::CENTER, fit_vol.c_str());
+
+      // Visual Volume Level Gauge Bar matching Brightness track styling (no thumb knob).
+      const int vb_h = g.vol_bar_h;
+      const float vb_r = 0.5f * static_cast<float>(vb_h);
+      fill_round_rect_aa(it, g.vol_bar_x0, vv.top[1], g.vol_bar_w, vb_h, vb_r, kChromeLightRailTrack);
+      stroke_round_rect_aa(it, g.vol_bar_x0, vv.top[1], g.vol_bar_w, vb_h, vb_r,
+                           ui::chrome_card_brd_off(), kChromeLightRailTrack, 1);
+      if (!muted && vol_half_pct > 0) {
+        const float vol_frac = static_cast<float>(vol_half_pct) * 0.005f;
+        const int raw_fill = static_cast<int>(std::lround(vol_frac * static_cast<float>(g.vol_bar_w)));
+        const int v_fill_w = std::clamp(std::max(vb_h, raw_fill), vb_h, g.vol_bar_w);
+        fill_round_rect_aa(it, g.vol_bar_x0, vv.top[1], v_fill_w, vb_h, vb_r, st.theme_primary);
+      }
+    } else {
+      ui::shadow_print(it, mid_cx, y_mid, vol_font, vol_txt_col,
+                       UiTextAlign::CENTER, fit_vol.c_str());
     }
 
-    const int step_pad = qa_required_hit_pad(btn_w, row_h, g.min_hit, row_min_h);
-    frame_hits().add_rect(down_x0, y0, btn_w, row_h,
-                          WidgetId::QUICK_VOL_DOWN_BTN, kHitTap, -1, step_pad);
-    frame_hits().add_rect(up_x0, y0, btn_w, row_h,
-                          WidgetId::QUICK_VOL_UP_BTN, kHitTap, 1, step_pad);
+    if (can_step) {
+      const int step_pad = qa_required_hit_pad(btn_w, row_h, g.min_hit, row_min_h);
+      frame_hits().add_rect(down_x0, y0, btn_w, row_h,
+                            WidgetId::QUICK_VOL_DOWN_BTN, kHitTap, -1, step_pad);
+      frame_hits().add_rect(up_x0, y0, btn_w, row_h,
+                            WidgetId::QUICK_VOL_UP_BTN, kHitTap, 1, step_pad);
+    }
   }
 
   // Zone 2: 3-Up Quick Action Tiles (Bedtime, Do Not Disturb, Voice Assist)

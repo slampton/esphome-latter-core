@@ -45,7 +45,8 @@ namespace WidgetId {
   static constexpr uint16_t NOTIF_EXPAND_BTN    = 61;
   static constexpr uint16_t CAM_PTT_BANNER_STOP = 62;
 
-  // Quick Actions Control Shade (Priority 9 Takeover — D-074 / D-134 / D-141)
+  // Quick Actions Control Shade (Priority 9 Takeover — D-074 / D-134 / D-141 / D-142)
+  static constexpr uint16_t QUICK_VOL_TARGET_BTN  = 69;
   static constexpr uint16_t QUICK_ASSIST_BTN      = 70;
   static constexpr uint16_t QUICK_BRI_SLIDER      = 71;
   static constexpr uint16_t QUICK_BEDTIME_TOGGLE  = 72;

@@ -230,11 +230,14 @@ int context_switcher_row(Rgb565Surface &it, int cx, int cy, int max_span,
                          const std::string &label,
                          UiFontView font, int font_em_px,
                          UiColor text_col, UiColor caret_col,
-                         std::string_view mdi_fallback) {
+                         std::string_view mdi_fallback,
+                         std::string_view trailing_mdi) {
   const int ic_sz = inline_icon_px(font_em_px);
   const int ic_gap = dp_px(5);
-  const int caret_sz = std::max(14, (ic_sz * 8 + 5) / 10);
-  const int caret_vis_w = std::max(8, (caret_sz + 1) / 2);
+  const bool is_chevron = (trailing_mdi == "mdi:chevron-down");
+  const int caret_sz = is_chevron ? std::max(14, (ic_sz * 8 + 5) / 10)
+                                  : std::max(14, (ic_sz * 9 + 5) / 10);
+  const int caret_vis_w = is_chevron ? std::max(8, (caret_sz + 1) / 2) : caret_sz;
   const int caret_gap = dp_px(5);
   const int max_lbl_w = std::max(40, max_span - ic_sz - ic_gap - caret_gap - caret_vis_w);
   const std::string fit_lbl = fit_text_to_width_font(label, max_lbl_w, font);
@@ -245,7 +248,7 @@ int context_switcher_row(Rgb565Surface &it, int cx, int cy, int max_span,
   render_mdi_icon(it, leading_mdi, sx0 + ic_sz / 2, cy, ic_sz, text_col, true, mdi_fallback);
   shadow_print(it, sx0 + ic_sz + ic_gap, cy, font, text_col, UiTextAlign::CENTER_LEFT, fit_lbl.c_str());
   const int caret_cx = sx0 + ic_sz + ic_gap + tw + caret_gap + caret_vis_w / 2;
-  render_mdi_icon(it, "mdi:chevron-down", caret_cx, cy + dp_px(1), caret_sz, caret_col, true);
+  render_mdi_icon(it, trailing_mdi, caret_cx, cy + (is_chevron ? dp_px(1) : 0), caret_sz, caret_col, true);
   return vis_w;
 }
 

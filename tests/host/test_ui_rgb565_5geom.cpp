@@ -197,6 +197,7 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          wid == WidgetId::SYS_BRI_SLIDER ||
          wid == WidgetId::SYS_ALERT_VOL_SLIDER ||
          wid == WidgetId::SYS_SECONDARY_BTN ||
+         wid == WidgetId::QUICK_VOL_TARGET_BTN ||
          wid == WidgetId::QUICK_VOL_DOWN_BTN ||
          wid == WidgetId::QUICK_VOL_UP_BTN ||
          wid == WidgetId::QUICK_VOL_MUTE_BTN ||
@@ -2030,10 +2031,90 @@ void test_art_canvas_lut_and_dual_sink_parity_5geom() {
     }
     const std::vector<uint16_t> qa_bri_band = fix.pixels;
     LATTER_CHECK(qa_bri_band != qa_pre_bri);
+    // Compare against a clean full-frame render at vol=80, bri=85
     fix.fill(0U);
     dirty_band() = DirtyBandTracker{};
     render_qa_pass(true);
     LATTER_CHECK(qa_bri_band == fix.pixels);
+
+    // A2. Quick Actions with actively playing remote speaker (D-142 Option 1A):
+    // verifies switcher layout, non-overlap, half-step remote partial-band echo, local flip, and blind target.
+    {
+      auto &ms_qa = media_state();
+      const MediaState saved_ms_qa = ms_qa;
+      const auto saved_music_qa = rs.music;
+
+      ms_qa = MediaState{};
+      ms_qa.is_local = false;
+      ms_qa.state = "playing";
+      ms_qa.playing = true;
+      ms_qa.playback_state = MediaPlaybackState::Playing;
+      ms_qa.active_speaker = "media_player.lounge_speaker";
+      ms_qa.speaker_name = "Lounge Speaker";
+      ms_qa.has_volume = true;
+      ms_qa.volume = 0.425f;
+      ms_qa.muted = false;
+      ms_qa.media_caps = kMediaCapDefault | kMediaCapVolumeHalfStep;
+      rs.music.active_speaker_entity = "media_player.lounge_speaker";
+      rs.music.active_speaker_name = "Lounge Speaker";
+      rs.music.remote_vol_pct = 42;
+      rs.music.remote_vol_half_pct = 85;
+      rs.nav.qa_vol_force_local = false;
+
+      fix.fill(0U);
+      dirty_band() = DirtyBandTracker{};
+      render_qa_pass(true);
+      const std::vector<uint16_t> qa_rem_base = fix.pixels;
+
+      const auto qag_sw = compute_quick_actions_geom(true);
+      LATTER_CHECK(qag_sw.has_vol_switcher);
+      LATTER_CHECK(qag_sw.gap_section > qag_sw.gap_levels);
+      const HitRegion *sw_r = frame_hits().find_by_id(WidgetId::QUICK_VOL_TARGET_BTN);
+      const HitRegion *bri_r = frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER);
+      const HitRegion *vup_r = frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN);
+      LATTER_CHECK(sw_r != nullptr && bri_r != nullptr && vup_r != nullptr);
+      LATTER_CHECK(bri_r->y1 < sw_r->y0);
+      LATTER_CHECK(sw_r->y1 < vup_r->y0);
+
+      // Partial-band remote half-step volume echo (42.5% -> 65.5%) touches ONLY Volume row band
+      rs.music.remote_vol_pct = 65;
+      rs.music.remote_vol_half_pct = 131;
+      ms_qa.volume = 0.655f;
+      render_qa_pass(false);
+      LATTER_CHECK(!dirty_band().is_full());
+      const int rv_by0 = dirty_band().band_y0();
+      const int rv_by1 = dirty_band().band_y1();
+      for (int y = 0; y < SCREEN_H; ++y) {
+        if (y >= rv_by0 && y <= rv_by1) continue;
+        for (int x = 0; x < SCREEN_W; ++x) {
+          LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + x] ==
+                       qa_rem_base[static_cast<size_t>(y) * SCREEN_W + x]);
+        }
+      }
+      const std::vector<uint16_t> qa_rem_band = fix.pixels;
+      LATTER_CHECK(qa_rem_band != qa_rem_base);
+      fix.fill(0U);
+      dirty_band() = DirtyBandTracker{};
+      render_qa_pass(true);
+      LATTER_CHECK(qa_rem_band == fix.pixels);
+
+      // Flipping to This Device triggers a full redraw cleanly
+      rs.nav.qa_vol_force_local = true;
+      render_qa_pass(false);
+      LATTER_CHECK(dirty_band().is_full());
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_VOL_TARGET_BTN) != nullptr);
+
+      // Blind remote speaker (has_volume=false) renders cleanly with kUnknownGlyph
+      rs.nav.qa_vol_force_local = false;
+      ms_qa.has_volume = false;
+      render_qa_pass(false);
+      LATTER_CHECK(dirty_band().is_full());
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN) != nullptr);
+
+      rs.nav.qa_vol_force_local = false;
+      ms_qa = saved_ms_qa;
+      rs.music = saved_music_qa;
+    }
 
     // B. Light Inspector White Temp & Brightness sliders (light domain, mode 1)
     rs.nav.quick_actions_open = false;

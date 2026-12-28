@@ -198,6 +198,7 @@ struct NavRuntimeState {
   uint32_t pinned_feedback_ms = 0;
   ShortcutConfirmState shortcut_confirm{};
   bool quick_actions_open = false;
+  bool qa_vol_force_local = false;
   bool qa_hib_drag_armed = false;
   uint8_t qa_hib_slide_q8 = 0U;
   uint8_t qa_hib_release_q8 = 0U;
@@ -208,8 +209,14 @@ struct NavRuntimeState {
     qa_hib_release_q8 = 0U;
     qa_hib_release_ms = 0U;
   }
+  void open_quick_actions() noexcept {
+    reset_qa_hib_slide();
+    qa_vol_force_local = false;
+    quick_actions_open = true;
+  }
   void clear_quick_actions() noexcept {
     quick_actions_open = false;
+    qa_vol_force_local = false;
     reset_qa_hib_slide();
   }
   std::string pending_shortcut_entity_id = "";

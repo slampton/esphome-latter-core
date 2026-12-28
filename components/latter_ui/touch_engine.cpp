@@ -1477,8 +1477,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
       gest.start_y <= ly.top_edge_zone_y() && v_dir < 0 &&
       frame_hits().hit_test(gest.start_x, gest.start_y, kHitHorizSlider | kHitVertSlider) == nullptr) {
     commit_swipe();
-    rs.nav.reset_qa_hib_slide();
-    rs.nav.quick_actions_open = true;
+    rs.nav.open_quick_actions();
     if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
       rt_.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
     }
@@ -2156,7 +2155,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
              (prev_pressed == WidgetId::QUICK_VOL_UP_BTN ||
               prev_pressed == WidgetId::QUICK_VOL_DOWN_BTN)) {
     int qy0 = 0, qy1 = SCREEN_H - 1;
-    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1);
+    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_u);
     rt_.schedule_band_disp(qy0, qy1);
   }
 
@@ -2302,7 +2301,8 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
         }
         gest.axis_lock = GestureAxisLock::Slider;
         gest.tap_cancelled = true;
-        const auto g = compute_quick_actions_geom();
+        const auto g = compute_quick_actions_geom(
+            quick_actions_remote_vol_eligible(rs, media_state(), now_u));
         const float span = static_cast<float>(std::max(1, g.hib_thumb_max_x - g.hib_thumb_min_x));
         const float norm = std::clamp(static_cast<float>(tx - g.hib_thumb_min_x) / span, 0.0f, 1.0f);
         const uint8_t next_q8 = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(norm * 255.0f)), 0, 255));
@@ -2333,7 +2333,7 @@ void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {
               rt_.schedule_disp();
             } else {
               int qy0 = 0, qy1 = SCREEN_H - 1;
-              quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1);
+              quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1, now_u);
               rt_.schedule_band_disp(qy0, qy1);
             }
           }
@@ -2746,9 +2746,9 @@ void TouchGestureEngine::tick(uint32_t now_ms, bool from_render_frame) {
         cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
       } else if (gest.should_fire_repeat(now_ms, kRemoteDpadRepeatDelayMs, kRemoteDpadRepeatIntervalMs)) {
         if (valid_qa_vol) {
-          step_quick_actions_local_volume(
+          step_quick_actions_volume(
               (gest.repeat_wid == WidgetId::QUICK_VOL_UP_BTN) ? 1 : -1,
-              rt_, from_render_frame);
+              rt_, now_ms, from_render_frame);
           gest.last_touch_ms = (now_ms != 0U) ? now_ms : 1U;
           gest.mark_repeat_fired(now_ms);
           schedule_core_timeout(kTimeoutRemoteDpadRepeatId, kRemoteDpadRepeatIntervalMs, []() {

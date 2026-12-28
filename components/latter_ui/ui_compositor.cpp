@@ -353,8 +353,10 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
 void mark_dirty_band(int y0, int y1) { dirty_band().mark_band(y0, y1); }
 void mark_dirty_full() { dirty_band().mark_full(); }
 
-void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1) noexcept {
-  const auto g = compute_quick_actions_geom();
+void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1, uint32_t now_ms) noexcept {
+  const uint32_t t_ms = (now_ms != 0U) ? now_ms : hal_millis_now();
+  const bool show_sw = quick_actions_remote_vol_eligible(runtime_state(), media_state(), t_ms);
+  const auto g = compute_quick_actions_geom(show_sw);
   const int idx = std::clamp(row_idx, 0, 3);
   const int eff_h = std::max(28, g.row_h[idx]);
   const int pad = std::max(4, dp_px(4));
@@ -479,6 +481,19 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     qa_sig = (qa_sig ^ (ctx.ha_connected ? 1U : 0U)) * 16777619U;
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.screensaver_mode)) * 16777619U;
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.screensaver_style)) * 16777619U;
+    {
+      const auto &ms_qa = media_state();
+      const bool sw_vis = quick_actions_remote_vol_eligible(rs, ms_qa, ctx.now_ms);
+      const bool rem_vol = quick_actions_controls_remote_volume(rs, ms_qa, ctx.now_ms);
+      qa_sig = (qa_sig ^ (sw_vis ? 1U : 0U) ^ (rem_vol ? 2U : 0U) ^ (ms_qa.has_volume ? 4U : 0U)) * 16777619U;
+      if (sw_vis) {
+        qa_sig = (qa_sig ^ static_cast<uint32_t>(ms_qa.media_caps)) * 16777619U;
+        const std::string &spk_lbl = !ms_qa.speaker_name.empty()
+                                         ? ms_qa.speaker_name
+                                         : rs.music.active_speaker_name;
+        for (unsigned char c : spk_lbl) qa_sig = (qa_sig ^ c) * 16777619U;
+      }
+    }
     if (is_day_night_sky_wallpaper_url(area_ctx_state().wallpaper_url)) {
       const auto &ws_qa = weather_state();
       if (has_known_day_night_phase(ws_qa.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
@@ -1045,7 +1060,19 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
         prefs, weather_state().sun_state, ctx.now.is_valid(),
         ctx.now.is_valid() ? ctx.now.hour : 12,
         ac_qa.area_ambient_pct, rs.nav.ambient_bri_override_pct);
-    const int cur_vol = std::clamp(ctx.spk_vol_pct, 0, 100);
+    const auto &ms_qa = media_state();
+    const bool rem_vol = quick_actions_controls_remote_volume(rs, ms_qa, ctx.now_ms);
+    int cur_vol = 0;
+    if (rem_vol) {
+      const bool rem_muted = music_has_mute_cap(ms_qa) && ms_qa.muted;
+      const int rem_hp = ((ms_qa.media_caps & kMediaCapVolumeHalfStep) != 0U)
+                             ? std::clamp(rs.music.remote_vol_half_pct, 0, 200)
+                             : (std::clamp(rs.music.remote_vol_pct, 0, 100) * 2);
+      cur_vol = (1 << 12) | ((ms_qa.has_volume ? rem_hp : 255) << 1) | (rem_muted ? 1 : 0);
+    } else {
+      const int loc_pct = std::clamp(ctx.spk_vol_pct, 0, 100);
+      cur_vol = (loc_pct << 1) | ((loc_pct == 0) ? 1 : 0);
+    }
     const int cur_bri = std::clamp(static_cast<int>(bri.pct), 1, 100);
     if (dirty_band().last_overlay_sig != (1U << 11) || s_last_qa_vol_pct < 0 || s_last_qa_bri_pct < 0) {
       s_last_qa_vol_pct = cur_vol;
@@ -1055,13 +1082,13 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     if (cur_vol != s_last_qa_vol_pct) {
       s_last_qa_vol_pct = cur_vol;
       int qy0 = 0, qy1 = SCREEN_H - 1;
-      quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1);
+      quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, ctx.now_ms);
       mark_dirty_band(qy0, qy1);
     }
     if (cur_bri != s_last_qa_bri_pct) {
       s_last_qa_bri_pct = cur_bri;
       int qy0 = 0, qy1 = SCREEN_H - 1;
-      quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1);
+      quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1, ctx.now_ms);
       mark_dirty_band(qy0, qy1);
     }
     return false;

@@ -130,19 +130,31 @@ void leave_active_app(DeviceRuntimeState &rs,
   home_dock_page() = 0;
 }
 
-void step_quick_actions_local_volume(int dir,
-                                     const UiTouchRuntime &rt,
-                                     bool from_render_frame) {
+void step_quick_actions_volume(int dir,
+                               const UiTouchRuntime &rt,
+                               uint32_t now_ms,
+                               bool from_render_frame) {
   auto &rs = runtime_state();
-  const int step = std::clamp<int>(persisted_prefs().volume_step_size, 1, 25);
-  const int cur_pct = rt.speaker_vol_pct();
-  const int next_pct = std::clamp(cur_pct + ((dir >= 0) ? step : -step), 0, 100);
-  if (next_pct >= 10) {
-    rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(next_pct);
+  auto &ms = media_state();
+  if (quick_actions_controls_remote_volume(rs, ms, now_ms)) {
+    const bool can_step = (ms.media_caps == 0U) || ((ms.media_caps & kMediaCapVolumeSet) != 0U);
+    if (can_step) {
+      if (ms.muted && dir > 0) {
+        rs.music.note_opt_muted(ms, false, now_ms);
+      }
+      (void)latter_core::media_step_volume(dir, rt.local_mp_volume, now_ms);
+    }
+  } else {
+    const int step = std::clamp<int>(persisted_prefs().volume_step_size, 1, 25);
+    const int cur_pct = rt.speaker_vol_pct();
+    const int next_pct = std::clamp(cur_pct + ((dir >= 0) ? step : -step), 0, 100);
+    if (next_pct >= 10) {
+      rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(next_pct);
+    }
+    rt.set_speaker_vol_pct(next_pct);
   }
-  rt.set_speaker_vol_pct(next_pct);
   int qy0 = 0, qy1 = SCREEN_H - 1;
-  quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1);
+  quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_ms);
   if (from_render_frame) {
     mark_dirty_band(qy0, qy1);
   } else {
@@ -858,10 +870,10 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
       arm_remote_dpad_repeat_timeout();
       const uint32_t qtkey = make_tap_target_key(rs.nav.gui_page, qwid, 0);
       if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, qtkey)) {
-        step_quick_actions_local_volume((qwid == WidgetId::QUICK_VOL_UP_BTN) ? 1 : -1, rt);
+        step_quick_actions_volume((qwid == WidgetId::QUICK_VOL_UP_BTN) ? 1 : -1, rt, now_ms);
       } else {
         int qy0 = 0, qy1 = SCREEN_H - 1;
-        quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1);
+        quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_ms);
         rt.schedule_band_disp(qy0, qy1);
       }
     }
@@ -869,7 +881,8 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     else if (qwid == WidgetId::NONE) {
       const HitRegion *sl_hit = frame_hits().hit_test(tx, ty, kHitHorizSlider);
       if (sl_hit != nullptr && sl_hit->widget_id == WidgetId::QUICK_HIBERNATE_BTN) {
-        const auto g = compute_quick_actions_geom();
+        const auto g = compute_quick_actions_geom(
+            quick_actions_remote_vol_eligible(rs, media_state(), now_ms));
         if (tx >= g.hib_x0 - dp_px(4) && tx <= g.hib_thumb_min_x + g.hib_thumb_r + dp_px(16)) {
           rs.nav.qa_hib_drag_armed = true;
           rs.nav.qa_hib_release_ms = 0U;
@@ -899,7 +912,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       gest.repeat_armed || gest.repeat_fired) {
     gest.pressed_wid = WidgetId::NONE;
     int qy0 = 0, qy1 = SCREEN_H - 1;
-    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1);
+    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_rel);
     rt.schedule_band_disp(qy0, qy1);
     return;
   }
@@ -947,7 +960,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
         rt.schedule_disp();
       } else {
         int qy0 = 0, qy1 = SCREEN_H - 1;
-        quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1);
+        quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1, now_rel);
         rt.schedule_band_disp(qy0, qy1);
       }
       gest.tap_cancelled = true;
@@ -979,18 +992,33 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
   const uint16_t wid = (hit != nullptr) ? hit->widget_id : WidgetId::NONE;
   const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
 
-  if (wid == WidgetId::QUICK_VOL_MUTE_BTN &&
+  if (wid == WidgetId::QUICK_VOL_TARGET_BTN &&
       touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    const int cur_vol = rt.speaker_vol_pct();
-    if (cur_vol > 0) {
-      rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(std::clamp(cur_vol, 10, 100));
-      rt.set_speaker_vol_pct(0);
+    if (quick_actions_remote_vol_eligible(rs, media_state(), now_rel)) {
+      rs.nav.qa_vol_force_local = !rs.nav.qa_vol_force_local;
+      mark_dirty_full();
+      rt.schedule_disp();
+    }
+  } else if (wid == WidgetId::QUICK_VOL_MUTE_BTN &&
+             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+    auto &ms = media_state();
+    if (quick_actions_controls_remote_volume(rs, ms, now_rel)) {
+      if (music_has_mute_cap(ms)) {
+        rs.music.note_opt_muted(ms, !ms.muted, now_rel);
+        latter_core::emit_media_mute_toggle(TouchGestureEngine::resolve_music_speaker_entity_(rs));
+      }
     } else {
-      const int restore_pct = std::clamp<int>(rs.nav.pre_mute_volume_pct, 10, 100);
-      rt.set_speaker_vol_pct(restore_pct);
+      const int cur_vol = rt.speaker_vol_pct();
+      if (cur_vol > 0) {
+        rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(std::clamp(cur_vol, 10, 100));
+        rt.set_speaker_vol_pct(0);
+      } else {
+        const int restore_pct = std::clamp<int>(rs.nav.pre_mute_volume_pct, 10, 100);
+        rt.set_speaker_vol_pct(restore_pct);
+      }
     }
     int qy0 = 0, qy1 = SCREEN_H - 1;
-    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1);
+    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_rel);
     rt.schedule_band_disp(qy0, qy1);
   } else if (wid == WidgetId::QUICK_BRI_SLIDER &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
@@ -1013,7 +1041,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       rt.schedule_disp();
     } else {
       int qy0 = 0, qy1 = SCREEN_H - 1;
-      quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1);
+      quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1, now_rel);
       rt.schedule_band_disp(qy0, qy1);
     }
   } else if (wid == WidgetId::QUICK_BEDTIME_TOGGLE &&

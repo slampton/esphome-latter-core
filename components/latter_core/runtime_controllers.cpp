@@ -760,6 +760,13 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
         pos_jumped;
     const bool media_ui_changed = non_vol_media_changed || vol_changed || mute_changed;
 
+    const bool qa_struct_changed =
+        (ms.state != prev_state_) ||
+        (ms.active_speaker != prev_spk_) ||
+        (ms.speaker_name != prev_spk_name_) ||
+        (ms.is_local != prev_is_local_) ||
+        (ms.media_caps != prev_media_caps_);
+
     prev_title_ = ms.title;
     prev_artist_ = ms.artist;
     prev_album_ = ms.album;
@@ -777,21 +784,30 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
     prev_queue_count_ = ms.queue_count;
     prev_media_caps_ = ms.media_caps;
 
-    if (media_ui_changed && !r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
-        (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::MUSIC)) {
-      if (r.nav.gui_page == PageId::MUSIC && r.music.takeover == MusicTakeover::VOLUME &&
-          (vol_changed || mute_changed)) {
-        if (!non_vol_media_changed && !mute_changed) {
-          eff.schedule_music_vol_band = true;
-        } else {
+    if (media_ui_changed && r.nav.display_power_state == 0) {
+      if (r.nav.quick_actions_open) {
+        if (qa_struct_changed) {
           eff.mark_dirty_full = true;
           eff.schedule_disp_update = true;
+        } else if ((vol_changed || mute_changed) &&
+                   quick_actions_controls_remote_volume(r, ms, ctx.now_ms)) {
+          eff.schedule_qa_vol_band = true;
         }
-      } else {
-        if (r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
-          eff.ensure_anim_poller = true;
+      } else if (r.nav.gui_page == PageId::HOME || r.nav.gui_page == PageId::MUSIC) {
+        if (r.nav.gui_page == PageId::MUSIC && r.music.takeover == MusicTakeover::VOLUME &&
+            (vol_changed || mute_changed)) {
+          if (!non_vol_media_changed && !mute_changed) {
+            eff.schedule_music_vol_band = true;
+          } else {
+            eff.mark_dirty_full = true;
+            eff.schedule_disp_update = true;
+          }
+        } else {
+          if (r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
+            eff.ensure_anim_poller = true;
+          }
+          eff.throttled_disp_update = true;
         }
-        eff.throttled_disp_update = true;
       }
     }
   }
