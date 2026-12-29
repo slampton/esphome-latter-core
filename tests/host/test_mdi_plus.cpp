@@ -501,11 +501,9 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     LATTER_CHECK(fix.pixels != area_on);
 
     auto &hh = home_hub_state();
-    hh.epoch = 1U;
+    hh.catalog_epoch = 1U;
     hh.home_categories = "alarm";
-    hh.alarm_entity = "alarm_control_panel.home";
-    hh.alarm_caps = kAlarmCapDefault;
-    hh.alarm_state = "armed_away";
+    hh.alarms = {AlarmPanelItem{"alarm_control_panel.home", "Home Alarm", "", "armed_away", kAlarmCapDefault}};
     rs.nav.gui_page = PageId::HOME_HUB;
     home_hub_tab() = HomeHubTab::ALARM;
     fix.fill(0U);
@@ -514,7 +512,7 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 0) != nullptr);
     const std::vector<uint16_t> hub_armed = fix.pixels;
 
-    hh.alarm_state = "disarmed";
+    hh.alarms[0].state = "disarmed";
     fix.fill(0U);
     frame_hits().clear();
     render_home_hub_page(fix.surf, fix.ctx);

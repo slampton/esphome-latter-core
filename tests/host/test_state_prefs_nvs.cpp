@@ -6,12 +6,20 @@ namespace {
 
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
-  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
+  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 2U);
+  LATTER_CHECK(sizeof(latter_core::PrefMask) == 32U);
   LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 90U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 97U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::AreaCtxField::COUNT) == 30U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::HomeHubField::COUNT) == 12U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::CamerasField::COUNT) == 9U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsPatchField::COUNT) == 7U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT) == 14U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DeviceMediaUrlsField::COUNT) == 5U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DeviceRuntimeConfigField::COUNT) == 10U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::HomeHubCatalogField::COUNT) == 11U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::HomeHubLiveField::COUNT) == 9U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::CamerasCatalogField::COUNT) == 10U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::CamerasLiveField::COUNT) == 4U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::RemoteCatalogField::COUNT) == 7U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::RemoteLiveField::COUNT) == 13U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 9U);
 
   LATTER_CHECK(latter_core::PageId::HOME_HUB == 9);
@@ -58,15 +66,15 @@ void test_device_prefs_v2_and_event_timer_sync() {
 
   int hh_tabs[latter_core::kMaxHomeHubTabs] = {-1, -1, -1, -1, -1};
   latter_core::HomeHubState uninit_hh{};
-  LATTER_CHECK(uninit_hh.epoch == 0U && uninit_hh.home_categories.empty());
+  LATTER_CHECK(uninit_hh.catalog_epoch == 0U && uninit_hh.home_categories.empty());
   LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 0);
   uninit_hh.home_categories = latter_core::kDefaultHomeCategories;
   LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 0);
-  uninit_hh.epoch = 1U;
+  uninit_hh.catalog_epoch = 1U;
   LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 5);
   LATTER_CHECK(hh_tabs[0] == 0 && hh_tabs[1] == 1 && hh_tabs[2] == 2 &&
                hh_tabs[3] == 3 && hh_tabs[4] == 4);
-  uninit_hh.epoch = 10U;
+  uninit_hh.catalog_epoch = 10U;
   uninit_hh.home_categories = "vacuum,thermostat,unknown,vacuum,intercom";
   LATTER_CHECK(latter_core::collect_home_hub_tabs(hh_tabs, uninit_hh) == 3);
   LATTER_CHECK(hh_tabs[0] == latter_core::HomeHubTab::VACUUM &&
@@ -97,7 +105,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122802") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122803") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -408,7 +416,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   using namespace latter_core;
   reset_runtime_state();
 
-  static_assert(kPersistedPrefsVersion == 1U, "PersistedDevicePrefs NVS baseline == 1");
+  static_assert(kPersistedPrefsVersion == 2U, "PersistedDevicePrefs NVS baseline == 2");
   static_assert(static_cast<size_t>(DevicePrefsField::TOOLS_ITEMS) == 95U);
   static_assert(static_cast<size_t>(DevicePrefsField::GAMES_ITEMS) == 96U);
   static_assert(static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB) == 89U);
@@ -897,16 +905,24 @@ void test_bedtime_mode_d063() {
 
     // D-119: resolve_screensaver_camera_targets() unit tests
     {
-      const std::string rec_sep(1, kProtocolRecordSep);
-      const std::string cams5 =
-          "camera.front|Front|yard|1|" + rec_sep +
-          "camera.driveway|Driveway|yard|65|" + rec_sep +  // bit 6 = pinned (64) | rtsp (1)
-          "camera.back|Back|yard|1|" + rec_sep +
-          "camera.garage|Garage|garage|1|" + rec_sep +
-          "camera.side|Side|yard|1|";
+      const std::vector<CameraRecord> cams_empty{};
+      const std::vector<CameraRecord> cams5 = {
+          CameraRecord{"camera.front", "Front", "yard", 1U, ""},
+          CameraRecord{"camera.driveway", "Driveway", "yard", 65U, ""},  // bit 6 = pinned (64) | rtsp (1)
+          CameraRecord{"camera.back", "Back", "yard", 1U, ""},
+          CameraRecord{"camera.garage", "Garage", "garage", 1U, ""},
+          CameraRecord{"camera.side", "Side", "yard", 1U, ""},
+      };
+      const std::vector<CameraRecord> cams1 = {
+          CameraRecord{"camera.front", "Front", "yard", 1U, ""},
+      };
+      const std::vector<CameraRecord> cams2 = {
+          CameraRecord{"camera.front", "Front", "yard", 1U, ""},
+          CameraRecord{"camera.back", "Back", "yard", 1U, ""},
+      };
 
       // 0 cameras -> empty
-      const auto s_empty = resolve_screensaver_camera_targets("", "", 0U);
+      const auto s_empty = resolve_screensaver_camera_targets(cams_empty, "", 0U);
       LATTER_CHECK(!s_empty.is_grid && s_empty.count == 0);
 
       // Auto Grid -> first 4 visible
@@ -924,8 +940,7 @@ void test_bedtime_mode_d063() {
       LATTER_CHECK(s_grid_custom.entity_ids[2] == "camera.garage");
 
       // Single-camera Grid degrades cleanly to non-grid full-screen single
-      const auto s_grid_one = resolve_screensaver_camera_targets(
-          "camera.front|Front|yard|1|", "", 0U);
+      const auto s_grid_one = resolve_screensaver_camera_targets(cams1, "", 0U);
       LATTER_CHECK(!s_grid_one.is_grid && s_grid_one.count == 1 &&
                    s_grid_one.entity_ids[0] == "camera.front");
 
@@ -933,8 +948,7 @@ void test_bedtime_mode_d063() {
       const auto s_single_pin = resolve_screensaver_camera_targets(cams5, "", 1U);
       LATTER_CHECK(!s_single_pin.is_grid && s_single_pin.count == 1 &&
                    s_single_pin.entity_ids[0] == "camera.driveway");
-      const auto s_single_first = resolve_screensaver_camera_targets(
-          "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|", "", 1U);
+      const auto s_single_first = resolve_screensaver_camera_targets(cams2, "", 1U);
       LATTER_CHECK(!s_single_first.is_grid && s_single_first.count == 1 &&
                    s_single_first.entity_ids[0] == "camera.front");
 
@@ -1298,32 +1312,32 @@ void test_ambient_light_brightness_d075() {
 
   auto make_area_payload = [](uint32_t rev, std::string_view area_id, std::string_view amb) {
     std::string out = "v1\x1f" "1\x1f" + std::to_string(rev);
-    for (size_t i = 3; i < static_cast<size_t>(AreaCtxField::COUNT); ++i) {
+    for (size_t i = 3; i < static_cast<size_t>(AreaTelemetryField::COUNT); ++i) {
       out.push_back(kProtocolFieldSep);
-      if (i == static_cast<size_t>(AreaCtxField::AREA_ID)) out.append(area_id);
-      else if (i == static_cast<size_t>(AreaCtxField::AREA_AMBIENT_LIGHT)) out.append(amb);
+      if (i == static_cast<size_t>(AreaTelemetryField::AREA_ID)) out.append(area_id);
+      else if (i == static_cast<size_t>(AreaTelemetryField::AREA_AMBIENT_LIGHT)) out.append(amb);
     }
     return out;
   };
 
   ProtoReduceContext rctx{};
   rctx.now_ms = 5000U;
-  LATTER_CHECK(parse_proto_area_ctx_payload(make_area_payload(1U, "living_room", "58|5.6"),
-                                         area_ctx_state(), home_hub_state()));
+  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(1U, "living_room", "58|5.6"),
+                                                  area_ctx_state(), home_hub_state()));
   LATTER_CHECK(area_ctx_state().area_ambient_pct == 58);
-  const auto eff1 = proto_domain_reducer().reduce("area_context", rctx);
+  const auto eff1 = proto_domain_reducer().reduce("area_telemetry", rctx);
   LATTER_CHECK(eff1.sync_display_brightness && eff1.sync_display_brightness_smooth);
   LATTER_CHECK(runtime_state().area.active_area_id == "living_room");
   LATTER_CHECK(runtime_state().nav.ambient_bri_override_pct == -1);
 
-  LATTER_CHECK(parse_proto_area_ctx_payload(make_area_payload(2U, "living_room", "58|5.6"),
-                                         area_ctx_state(), home_hub_state()));
-  const auto eff2 = proto_domain_reducer().reduce("area_context", rctx);
+  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(2U, "living_room", "58|5.6"),
+                                                  area_ctx_state(), home_hub_state()));
+  const auto eff2 = proto_domain_reducer().reduce("area_telemetry", rctx);
   LATTER_CHECK(!eff2.sync_display_brightness);
 
-  LATTER_CHECK(parse_proto_area_ctx_payload(make_area_payload(3U, "living_room", "82|18"),
-                                         area_ctx_state(), home_hub_state()));
-  const auto eff3 = proto_domain_reducer().reduce("area_context", rctx);
+  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(3U, "living_room", "82|18"),
+                                                  area_ctx_state(), home_hub_state()));
+  const auto eff3 = proto_domain_reducer().reduce("area_telemetry", rctx);
   LATTER_CHECK(eff3.sync_display_brightness && eff3.sync_display_brightness_smooth);
   LATTER_CHECK(area_ctx_state().area_ambient_pct == 82);
 }
@@ -2085,12 +2099,15 @@ void test_settings_audit_prefs_policies_and_ui() {
   static_assert(system_dashboard_item_count_for(true, true) == 5);
   static_assert(system_dashboard_item_count_for(false, true) == 5);
 
-  // 5. Doorbell reply phrases unpacked from cameras[7]
-  std::vector<std::string> cam_tok(static_cast<size_t>(CamerasField::COUNT), "");
-  cam_tok[static_cast<size_t>(CamerasField::DOORBELL_REPLY_PHRASES)] =
+  // 5. Doorbell reply phrases unpacked from cameras_catalog[8]
+  std::vector<std::string> cam_tok(static_cast<size_t>(CamerasCatalogField::COUNT), "");
+  cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_INDEX)] = "0";
+  cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_COUNT)] = "1";
+  cam_tok[static_cast<size_t>(CamerasCatalogField::DOORBELL_REPLY_PHRASES)] =
       std::string("Coming out!") + '\x1E' + "Leave at door";
-  LATTER_CHECK(parse_proto_cameras_payload(build_proto_packet(77, 1, cam_tok)));
-  LATTER_CHECK(cameras_state().doorbell_reply_phrases.find("Coming out!") != std::string::npos);
+  LATTER_CHECK(parse_proto_cameras_catalog_payload(build_proto_packet(77, 1, cam_tok)));
+  LATTER_CHECK(!cameras_state().reply_phrases.empty() &&
+               cameras_state().reply_phrases[0] == "Coming out!");
 
   // 6. Settings access policy: StudioOnly routes to SYSTEM_INFO; RequirePin unlocks on settings_unlock:ok
   auto &rs = runtime_state();

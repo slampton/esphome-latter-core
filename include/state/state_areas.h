@@ -48,6 +48,7 @@ inline constexpr uint16_t kRemVolHalfStep = 0x10U;
 inline constexpr uint16_t kRemCapTextInput = 0x01U;
 
 
+inline constexpr int kMaxAlarmPanels      = kLimitAlarmsPanelsMax;
 inline constexpr int kMaxThermostatZones  = kLimitThermostatsMaxRecords;
 inline constexpr int kMaxEntryLockItems   = kLimitLocksMaxRecords;
 inline constexpr int kMaxEntryGarageItems = kLimitGaragesMaxRecords;
@@ -55,6 +56,14 @@ inline constexpr int kMaxEntryItems       = kMaxEntryLockItems + kMaxEntryGarage
 inline constexpr int kMaxVacuumUnits      = kLimitVacuumsMaxRecords;
 inline constexpr int kMaxAreaClimates     = kLimitAreaClimatesMaxRecords;
 inline constexpr int kMaxBroadcastPhrases = kLimitBroadcastPhrasesMaxRecords;
+
+struct AlarmPanelItem {
+  std::string entity_id = "";
+  std::string name = "";
+  std::string area_id = "";
+  std::string state = "";
+  uint16_t caps = 0;
+};
 
 struct ThermostatZoneItem {
   std::string entity_id = "";
@@ -84,17 +93,26 @@ struct VacuumUnitItem {
 };
 
 struct HomeHubState {
-  uint32_t epoch = 0;
-  uint32_t rev = 0;
+  uint32_t catalog_epoch = 0;
+  uint32_t catalog_rev = 0;
+  uint32_t live_epoch = 0;
+  uint32_t live_rev = 0;
+  uint64_t catalog_hash = 0ULL;
+  // Multi-chunk staging for home_hub_catalog atomic commit
+  uint32_t stage_epoch = 0;
+  uint32_t stage_rev = 0;
+  uint16_t stage_next_chunk = 0;
+  uint16_t stage_chunk_count = 0;
+  std::vector<AlarmPanelItem> stage_alarms{};
+  std::vector<ThermostatZoneItem> stage_thermostats{};
+  std::vector<EntryControlItem> stage_entries{};
+  std::vector<VacuumUnitItem> stage_vacuums{};
+  std::vector<std::string> stage_broadcast_phrases{};
+
   std::string home_categories = "";      // ordered available Home Hub category tokens ("alarm,intercom,thermostat,entry,vacuum")
-  std::string alarm_entity = "";
-  std::string alarm_state = "";
-  uint16_t alarm_caps = 0;
-  std::string thermostats_summary = "";
-  std::string locks_summary = "";
-  std::string garages_summary = "";
-  std::string vacuums_summary = "";
-  std::string broadcast_phrases = "";
+  int alarm_idx = 0;
+  std::vector<AlarmPanelItem> alarms{};
+  std::vector<std::string> broadcast_phrase_list{};
   int tab = 0;
   int mode_bar_page = 0;
   bool more_open = false;
@@ -112,10 +130,49 @@ struct HomeHubState {
   std::string last_synced_area_id = "";
   bool boot_synced = false;
 
+  int alarm_count() const noexcept { return static_cast<int>(alarms.size()); }
   int thermostat_count() const noexcept { return static_cast<int>(thermostats.size()); }
   int entry_count() const noexcept { return static_cast<int>(entries.size()); }
   int vacuum_count() const noexcept { return static_cast<int>(vacuums.size()); }
   int area_climate_count() const noexcept { return static_cast<int>(area_climates.size()); }
+  int broadcast_phrase_count() const noexcept { return static_cast<int>(broadcast_phrase_list.size()); }
+
+  const AlarmPanelItem *active_alarm() const noexcept {
+    if (alarms.empty()) return nullptr;
+    const int idx = std::clamp(alarm_idx, 0, alarm_count() - 1);
+    return &alarms[static_cast<size_t>(idx)];
+  }
+  AlarmPanelItem *active_alarm_mut() noexcept {
+    if (alarms.empty()) return nullptr;
+    const int idx = std::clamp(alarm_idx, 0, alarm_count() - 1);
+    return &alarms[static_cast<size_t>(idx)];
+  }
+  const AlarmPanelItem *find_alarm_by_id(std::string_view entity_id) const noexcept {
+    if (entity_id.empty()) return active_alarm();
+    for (const auto &a : alarms) {
+      if (a.entity_id == entity_id) return &a;
+    }
+    return nullptr;
+  }
+  AlarmPanelItem *find_alarm_by_id_mut(std::string_view entity_id) noexcept {
+    if (entity_id.empty()) return active_alarm_mut();
+    for (auto &a : alarms) {
+      if (a.entity_id == entity_id) return &a;
+    }
+    return nullptr;
+  }
+
+  void clear_catalog_staging() {
+    stage_epoch = 0U;
+    stage_rev = 0U;
+    stage_next_chunk = 0U;
+    stage_chunk_count = 0U;
+    stage_alarms.clear();
+    stage_thermostats.clear();
+    stage_entries.clear();
+    stage_vacuums.clear();
+    stage_broadcast_phrases.clear();
+  }
 
   void note_local_edit(std::string_view entity_id, uint32_t now_ms) {
     local_edit_entity = std::string(entity_id);
@@ -124,10 +181,15 @@ struct HomeHubState {
   }
 };
 
-// Protocol v1 area_context state.
+// Protocol v1 area_telemetry + device_media_urls + device_runtime_config state.
 struct AreaContextState {
-  uint32_t epoch = 0;
-  uint32_t rev = 0;
+  uint32_t telemetry_epoch = 0;
+  uint32_t telemetry_rev = 0;
+  uint32_t media_epoch = 0;
+  uint32_t media_rev = 0;
+  uint32_t config_epoch = 0;
+  uint32_t config_rev = 0;
+  uint64_t area_climates_hash = 0ULL;
   std::string area_id = "";
   std::string area_name = "";
   std::string site_id = "";
@@ -138,15 +200,6 @@ struct AreaContextState {
   float area_humidity = NAN;
   int lights_on = 0;
   int covers_open = 0;
-  std::string area_climates_summary = "";
-  int alert_id = -1;
-  std::string alert_title = "";
-  std::string alert_message = "";
-  std::string alert_priority = "normal";
-  int alert_duration = 10;
-  bool alert_chime = true;
-  std::string alert_camera_url = "";
-  std::string alert_camera_entity = "";
   std::string activity_card = "";        // "1" / "0"; empty = not set -> kDefaultActivityCard
   std::string activity_sources = "";     // csv of source keys; empty = not set -> kDefaultActivitySources
   std::string security_pin_policy = "";  // "allow" | "require_pin" | "block"
@@ -156,16 +209,32 @@ struct AreaContextState {
   std::string screensaver_photo_url = "";
   std::string area_ambient_light = "";   // "<norm_pct_0_100>|<formatted_lux>" (empty when unavailable)
   int8_t area_ambient_pct = -1;          // 0..100 parsed calibrated ambient light; -1 when unavailable
-  bool boot_synced = false;              // True once the first live area_context with a non-empty area_id has hydrated
+  bool boot_synced = false;              // True once the first live area_telemetry with a non-empty area_id has hydrated
 };
 
+struct RemoteSlotItem {
+  std::string entity_id = "";
+  std::string name = "";
+  bool is_on = false;
+};
 
 struct RemoteState {
-  uint32_t epoch = 0;
-  uint32_t rev = 0;
+  uint32_t catalog_epoch = 0;
+  uint32_t catalog_rev = 0;
+  uint32_t live_epoch = 0;
+  uint32_t live_rev = 0;
+  uint64_t catalog_hash = 0ULL;
+  // Multi-chunk staging for remote_catalog atomic commit
+  uint32_t stage_epoch = 0;
+  uint32_t stage_rev = 0;
+  uint16_t stage_next_chunk = 0;
+  uint16_t stage_chunk_count = 0;
+  int stage_total_count = 0;
+  std::vector<RemoteSlotItem> stage_slots{};
+
   int active_slot = 0;
   int configured_count = 0;
-  std::string slots_summary = "";
+  std::vector<RemoteSlotItem> catalog_slots{};
   std::string vol_target_name = "";
   int vol_pct = -1;
   int vol_half_pct = -1;
@@ -173,7 +242,16 @@ struct RemoteState {
   uint16_t vol_caps = 0;
   uint16_t remote_caps = 0;
   bool session_active = false;           // Causal echo: true when HA packed this frame while Remote app session is active
-  bool cold_has_remote = false;          // Cold-boot structural hint from HibernateSnapshot until live remote_config arrives
+  bool cold_has_remote = false;          // Cold-boot structural hint from HibernateSnapshot until live remote_catalog arrives
+
+  void clear_catalog_staging() {
+    stage_epoch = 0U;
+    stage_rev = 0U;
+    stage_next_chunk = 0U;
+    stage_chunk_count = 0U;
+    stage_total_count = 0;
+    stage_slots.clear();
+  }
 };
 
 
@@ -321,12 +399,6 @@ inline bool sync_light_inspector_from_slot(const BrowseSlotItem &slot,
   return changed;
 }
 
-struct RemoteSlotItem {
-  std::string entity_id = "";
-  std::string name = "";
-  bool is_on = false;
-};
-
 struct RemoteRuntimeState {
   static constexpr int kMaxSlots = kLimitRemotesMaxRecords;
   int active_slot = 0;
@@ -353,7 +425,7 @@ struct RemoteRuntimeState {
     const uint32_t dt = static_cast<uint32_t>(now_ms - last_local_vol_tap_ms);
     if (dt <= kVolHoldoffMs || dt >= 0x80000000U) return false;
     has_local_vol_tap = false;
-    if (rem.epoch == 0U) return false;
+    if (rem.live_epoch == 0U) return false;
     bool changed = false;
     if (vol_pct != rem.vol_pct) {
       vol_pct = rem.vol_pct;
@@ -527,6 +599,12 @@ int parse_vacuums_summary_records(std::string_view raw,
 inline void sync_home_hub_for_active_area(std::string_view active_area_id,
                                           HomeHubState &hub = home_hub_state()) {
   if (active_area_id.empty()) return;
+  for (size_t i = 0; i < hub.alarms.size(); ++i) {
+    if (hub.alarms[i].area_id == active_area_id) {
+      hub.alarm_idx = static_cast<int>(i);
+      break;
+    }
+  }
   for (size_t i = 0; i < hub.thermostats.size(); ++i) {
     if (hub.thermostats[i].area_id == active_area_id) {
       hub.thermostat_idx = static_cast<int>(i);
@@ -568,19 +646,33 @@ inline const ThermostatZoneItem *find_climate_item_by_id_const(
 }
 
 
-bool parse_proto_area_ctx_payload(std::string_view payload,
-                                  AreaContextState &st = area_ctx_state(),
-                                  HomeHubState &hub = home_hub_state(),
-                                  uint32_t now_ms = 0);
-bool parse_proto_home_hub_payload(std::string_view payload,
-                                  HomeHubState &hub = home_hub_state(),
-                                  const AreaContextState &ac = area_ctx_state(),
-                                  uint32_t now_ms = 0);
-bool parse_proto_remote_payload(std::string_view payload, RemoteState &st = remote_state());
+bool parse_proto_area_telemetry_payload(std::string_view payload,
+                                        AreaContextState &st = area_ctx_state(),
+                                        HomeHubState &hub = home_hub_state(),
+                                        uint32_t now_ms = 0);
+bool parse_proto_device_media_urls_payload(std::string_view payload,
+                                           AreaContextState &st = area_ctx_state());
+bool parse_proto_device_runtime_config_payload(std::string_view payload,
+                                               AreaContextState &st = area_ctx_state(),
+                                               HomeHubState &hub = home_hub_state());
+bool parse_proto_home_hub_catalog_payload(std::string_view payload,
+                                          HomeHubState &hub = home_hub_state(),
+                                          const AreaContextState &ac = area_ctx_state());
+bool parse_proto_home_hub_live_payload(std::string_view payload,
+                                       HomeHubState &hub = home_hub_state(),
+                                       uint32_t now_ms = 0);
+bool parse_proto_remote_catalog_payload(std::string_view payload, RemoteState &st = remote_state());
+bool parse_proto_remote_live_payload(std::string_view payload, RemoteState &st = remote_state());
 
-inline uint16_t effective_alarm_caps(const HomeHubState &hub = home_hub_state()) noexcept {
-  if (hub.alarm_entity.empty()) return 0U;
-  return (hub.alarm_caps != 0U) ? hub.alarm_caps : kAlarmCapDefault;
+inline uint16_t effective_alarm_caps(const HomeHubState &hub = home_hub_state(),
+                                     std::string_view entity_id = {}) noexcept {
+  const AlarmPanelItem *panel =
+      entity_id.empty() ? hub.active_alarm() : hub.find_alarm_by_id(entity_id);
+  if (panel == nullptr && !entity_id.empty()) {
+    panel = hub.active_alarm();
+  }
+  if (panel == nullptr || panel->entity_id.empty()) return 0U;
+  return (panel->caps != 0U) ? panel->caps : kAlarmCapDefault;
 }
 
 inline uint16_t effective_climate_caps(const HomeHubState &hub = home_hub_state()) noexcept {
@@ -744,7 +836,10 @@ inline uint8_t activity_source_mask(const AreaContextState &st = area_ctx_state(
 
 inline int collect_home_hub_tabs(int *out_tabs, const HomeHubState &hub = home_hub_state(),
                                  int max_tabs = kMaxHomeHubTabs) {
-  if (out_tabs == nullptr || max_tabs <= 0 || hub.epoch == 0U) return 0;
+  if (out_tabs == nullptr || max_tabs <= 0 ||
+      hub.catalog_epoch == 0U || hub.home_categories.empty()) {
+    return 0;
+  }
   return parse_home_categories_csv(hub.home_categories, out_tabs, max_tabs);
 }
 
@@ -776,7 +871,11 @@ inline bool is_sensitive_perimeter_action_impl(const std::string &domain_or_enti
     return true;
   }
   if (is_alarm_entity_target(domain_or_entity) && is_alarm_arm_action(action)) {
-    return (effective_alarm_caps() & kAlarmCapCodeArm) != 0U;
+    const std::string_view target_ent =
+        (domain_or_entity.rfind("alarm_control_panel.", 0) == 0)
+            ? std::string_view(domain_or_entity)
+            : std::string_view{};
+    return (effective_alarm_caps(home_hub_state(), target_ent) & kAlarmCapCodeArm) != 0U;
   }
   if (action == "unlock" || action == "open_cover") {
     return true;

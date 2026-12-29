@@ -110,7 +110,7 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
 
   static std::vector<std::string> replies;
   replies.clear();
-  const int reply_cnt = parse_doorbell_reply_phrases(cameras_state().doorbell_reply_phrases, replies);
+  const int reply_cnt = resolved_doorbell_reply_phrases(cameras_state(), replies);
   const bool can_unlock = (cam != nullptr) && cam->has_unlock();
   const int total_rows = reply_cnt + (can_unlock ? 1 : 0);
   const int per_pg = camera_quick_reply_per_page();

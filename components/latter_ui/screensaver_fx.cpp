@@ -1503,11 +1503,11 @@ LATTER_SS_NOINLINE bool render_screensaver_camera_view(Rgb565Surface &it, const 
   const auto &cs = cameras_state();
   const auto &prefs = ctx.prefs();
   const auto &rs = ctx.state();
-  if (cs.cameras_summary.empty() || (cs.camera_stream_url.empty() && cs.camera_snapshot_url.empty())) {
+  if (cs.records.empty() || (cs.camera_stream_url.empty() && cs.camera_snapshot_url.empty())) {
     return false;
   }
   const ScreensaverCameraSelection sel = resolve_screensaver_camera_targets(
-      cs.cameras_summary, cs.screensaver_cameras, st.screensaver_camera_layout);
+      cs.records, cs.screensaver_cameras, st.screensaver_camera_layout);
   if (sel.count <= 0) {
     return false;
   }

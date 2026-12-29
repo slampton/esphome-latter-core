@@ -346,7 +346,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
 
   if (rs.cameras.quick_reply_open) {
     std::vector<std::string> replies;
-    const int reply_cnt = parse_doorbell_reply_phrases(cs.doorbell_reply_phrases, replies);
+    const int reply_cnt = resolved_doorbell_reply_phrases(cs, replies);
     const int active_cam_idx =
         (rs.cameras.tab == CamerasTab::PINNED && pinned_idx >= 0)
             ? pinned_idx

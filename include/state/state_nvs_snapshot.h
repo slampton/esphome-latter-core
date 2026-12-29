@@ -569,12 +569,12 @@ inline bool load_hibernate_snapshot_if_cold() {
   }
 
   auto &rem = remote_state();
-  if (rem.epoch == 0U && !has_any_configured_remote()) {
+  if (rem.catalog_epoch == 0U && !has_any_configured_remote()) {
     rem.cold_has_remote = snap.has_remote;
   }
 
   auto &cs = cameras_state();
-  if (cs.epoch == 0U && count_configured_cameras(cs) == 0) {
+  if (cs.catalog_epoch == 0U && count_configured_cameras(cs) == 0) {
     cs.cold_has_cameras = snap.has_cameras;
   }
   auto &ac = area_ctx_state();
@@ -588,7 +588,7 @@ inline bool load_hibernate_snapshot_if_cold() {
   if (ac.area_icon.empty() && snap.area_icon[0] != '\0') {
     ac.area_icon = snap.area_icon;
   }
-  if (ac.epoch == 0U && ac.rev == 0U && ac.wallpaper_url.empty() && snap.wallpaper_is_day_night_sky) {
+  if (ac.media_epoch == 0U && ac.media_rev == 0U && ac.wallpaper_url.empty() && snap.wallpaper_is_day_night_sky) {
     ac.wallpaper_url = std::string(kDayNightSkyWallpaperUrl);
   }
   return true;

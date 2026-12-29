@@ -5,105 +5,127 @@ namespace latter_test {
 namespace {
 
 void test_protocol_v1_and_rpc() {
-  static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_TARGET_NAME) == 6U);
-  static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_PCT) == 7U);
-  static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_MUTED) == 8U);
-  static_assert(static_cast<size_t>(latter_core::RemoteField::VOL_CAPS) == 9U);
-  static_assert(static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS) == 10U);
-  static_assert(static_cast<size_t>(latter_core::RemoteField::SESSION_ACTIVE) == 11U);
-  static_assert(static_cast<size_t>(latter_core::RemoteField::COUNT) == 12U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::CATALOG_REV) == 3U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT) == 4U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::CONFIGURED_COUNT) == 5U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::SLOT_STATES) == 6U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_TARGET_NAME) == 7U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT) == 8U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_MUTED) == 9U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_CAPS) == 10U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::REMOTE_CAPS) == 11U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::SESSION_ACTIVE) == 12U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::COUNT) == 13U);
 
   latter_core::reset_all_proto_rev_guards();
   auto &rem = latter_core::remote_state();
-  LATTER_CHECK(rem.epoch == 0 && rem.rev == 0);
+  LATTER_CHECK(rem.catalog_epoch == 0 && rem.catalog_rev == 0);
+  LATTER_CHECK(rem.live_epoch == 0 && rem.live_rev == 0);
 
-  std::vector<std::string> r_tok(static_cast<size_t>(latter_core::RemoteField::COUNT), "");
-  r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "2";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::CONFIGURED_COUNT)] = "2";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::SLOTS_SUMMARY)] = "Apple TV\x1e" "remote.apple_tv";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_TARGET_NAME)] = "Marantz AVR";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "42";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "1";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "15";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS)] = "1";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::SESSION_ACTIVE)] = "1";
+  std::vector<std::string> rc_tok(static_cast<size_t>(latter_core::RemoteCatalogField::COUNT), "");
+  rc_tok[static_cast<size_t>(latter_core::RemoteCatalogField::CHUNK_INDEX)] = "0";
+  rc_tok[static_cast<size_t>(latter_core::RemoteCatalogField::CHUNK_COUNT)] = "1";
+  rc_tok[static_cast<size_t>(latter_core::RemoteCatalogField::TOTAL_COUNT)] = "2";
+  rc_tok[static_cast<size_t>(latter_core::RemoteCatalogField::SLOTS_META)] =
+      "1|Apple TV|remote.apple_tv|remote|living\x1e"
+      "2|Living TV|media_player.tv|media_player|living";
+  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_packet(100, 1, rc_tok)));
+  LATTER_CHECK(rem.catalog_epoch == 100 && rem.catalog_rev == 1 && rem.catalog_slots.size() == 2U);
 
-  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 1, r_tok)));
-  LATTER_CHECK(rem.epoch == 100 && rem.rev == 1 && rem.active_slot == 1 && rem.configured_count == 2);
+  std::vector<std::string> r_tok(static_cast<size_t>(latter_core::RemoteLiveField::COUNT), "");
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::CATALOG_REV)] = "1";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT)] = "2";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::CONFIGURED_COUNT)] = "2";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::SLOT_STATES)] = "10";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_TARGET_NAME)] = "Marantz AVR";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT)] = "42";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_MUTED)] = "1";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_CAPS)] = "15";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::REMOTE_CAPS)] = "1";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::SESSION_ACTIVE)] = "1";
+
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 1, r_tok)));
+  LATTER_CHECK(rem.live_epoch == 100 && rem.live_rev == 1 && rem.active_slot == 1 && rem.configured_count == 2);
+  LATTER_CHECK(rem.catalog_slots[0].is_on && !rem.catalog_slots[1].is_on);
   LATTER_CHECK(rem.vol_target_name == "Marantz AVR" && rem.vol_pct == 42 && rem.vol_muted &&
                rem.vol_caps == 15U && rem.remote_caps == latter_core::kRemCapTextInput &&
                rem.session_active);
 
   // Nullable/empty vol_pct -> -1; out-of-range vol_pct clamps to 0..100
-  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_MUTED)] = "0";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_CAPS)] = "2";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::REMOTE_CAPS)] = "0";
-  r_tok[static_cast<size_t>(latter_core::RemoteField::SESSION_ACTIVE)] = "0";
-  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 2, r_tok)));
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT)] = "";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_MUTED)] = "0";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_CAPS)] = "2";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::REMOTE_CAPS)] = "0";
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::SESSION_ACTIVE)] = "0";
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 2, r_tok)));
   LATTER_CHECK(rem.vol_pct == -1 && !rem.vol_muted && rem.vol_caps == 2U && rem.remote_caps == 0U &&
                !rem.session_active);
 
-  r_tok[static_cast<size_t>(latter_core::RemoteField::VOL_PCT)] = "135";
-  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 3, r_tok)));
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT)] = "135";
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 3, r_tok)));
   LATTER_CHECK(rem.vol_pct == 100);
 
-  r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "9";
-  LATTER_CHECK(!latter_core::parse_proto_remote_payload(build_proto_packet(100, 3, r_tok)));
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT)] = "9";
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 3, r_tok)));
   LATTER_CHECK(rem.active_slot == 1);
 
-  r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "3";
-  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(100, 4, r_tok)));
-  LATTER_CHECK(rem.epoch == 100 && rem.rev == 4 && rem.active_slot == 2);
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT)] = "3";
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 4, r_tok)));
+  LATTER_CHECK(rem.live_epoch == 100 && rem.live_rev == 4 && rem.active_slot == 2);
 
-  LATTER_CHECK(!latter_core::parse_proto_remote_payload(build_proto_packet(100, 3, r_tok)));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 3, r_tok)));
   LATTER_CHECK(rem.active_slot == 2);
 
-  r_tok[static_cast<size_t>(latter_core::RemoteField::ACTIVE_SLOT)] = "1";
-  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(200, 1, r_tok)));
-  LATTER_CHECK(rem.epoch == 200 && rem.rev == 1 && rem.active_slot == 0);
+  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_packet(200, 1, rc_tok)));
+  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT)] = "1";
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(200, 1, r_tok)));
+  LATTER_CHECK(rem.live_epoch == 200 && rem.live_rev == 1 && rem.active_slot == 0);
 
   latter_core::reset_all_proto_rev_guards();
-  LATTER_CHECK(rem.epoch == 0 && rem.rev == 0);
-  LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(200, 1, r_tok)));
+  LATTER_CHECK(rem.live_epoch == 0 && rem.live_rev == 0);
+  // Misaligned catalog_rev before catalog commits is rejected cleanly
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(build_proto_packet(200, 1, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_packet(200, 1, rc_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(200, 1, r_tok)));
 
   const std::string bad_v2 = std::string("v2\x1f") + "200\x1f" + "9\x1f" + "1\x1f" + "1\x1f" + "a";
   const std::string sub_floor = std::string("v1\x1f") + "200";
-  LATTER_CHECK(!latter_core::parse_proto_remote_payload(bad_v2));
-  LATTER_CHECK(!latter_core::parse_proto_remote_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_proto_area_ctx_payload(sub_floor));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(bad_v2));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(sub_floor));
+  LATTER_CHECK(!latter_core::parse_proto_area_telemetry_payload(sub_floor));
   LATTER_CHECK(!latter_core::parse_proto_media_payload(sub_floor));
   LATTER_CHECK(!latter_core::parse_proto_weather_payload(sub_floor));
   LATTER_CHECK(!latter_core::parse_proto_calendar_payload(sub_floor));
 
   latter_core::reset_all_proto_rev_guards();
 
-  std::vector<std::string> area_t(static_cast<size_t>(latter_core::AreaCtxField::COUNT), "");
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::AREA_ID)] = "office";
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::AREA_NAME)] = "Office";
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::AREA_TEMP)] = "71.5";
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::LIGHTS_ON)] = "2";
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::ALERT_ID)] = "42";
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::SECURITY_PIN_POLICY)] = "require_pin";
-  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(10, 1, area_t)));
+  std::vector<std::string> area_t(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT), "");
+  area_t[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_ID)] = "office";
+  area_t[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_NAME)] = "Office";
+  area_t[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_TEMP)] = "71.5";
+  area_t[static_cast<size_t>(latter_core::AreaTelemetryField::LIGHTS_ON)] = "2";
+  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(build_proto_packet(10, 1, area_t)));
   LATTER_CHECK(latter_core::area_ctx_state().area_id == "office");
   LATTER_CHECK(latter_core::area_ctx_state().lights_on == 2);
-  LATTER_CHECK(latter_core::area_ctx_state().alert_id == 42);
+
+  std::vector<std::string> cfg_t(static_cast<size_t>(latter_core::DeviceRuntimeConfigField::COUNT), "");
+  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::SECURITY_PIN_POLICY)] = "require_pin";
+  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(build_proto_packet(10, 1, cfg_t)));
   LATTER_CHECK(latter_core::area_ctx_state().security_pin_policy == "require_pin");
   LATTER_CHECK(latter_core::activity_source_mask() == latter_core::kActivitySourceAll);
 
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_CARD)] = "1";
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_SOURCES)] = "calendar,timers,future_key";
-  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(10, 2, area_t)));
+  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_CARD)] = "1";
+  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_SOURCES)] = "calendar,timers,future_key";
+  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(build_proto_packet(10, 2, cfg_t)));
   LATTER_CHECK(latter_core::activity_source_mask() == ((1U << 5) | (1U << 1)));
 
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_CARD)] = "0";
-  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(10, 3, area_t)));
+  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_CARD)] = "0";
+  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(build_proto_packet(10, 3, cfg_t)));
   LATTER_CHECK(latter_core::activity_source_mask() == 0);
 
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_CARD)] = "";
-  area_t[static_cast<size_t>(latter_core::AreaCtxField::ACTIVITY_SOURCES)] = "";
-  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(10, 4, area_t)));
+  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_CARD)] = "";
+  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_SOURCES)] = "";
+  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(build_proto_packet(10, 4, cfg_t)));
   LATTER_CHECK(latter_core::activity_source_mask() == latter_core::kActivitySourceAll);
 
   std::vector<std::string> media_t(static_cast<size_t>(latter_core::MediaField::COUNT), "");
@@ -241,8 +263,12 @@ void test_proto_domain_reducer_and_timer_alarm() {
   prefs.accent_color = 4;
 
   auto &ac = area_ctx_state();
-  ac.epoch = 1U;
-  ac.rev = 1U;
+  ac.telemetry_epoch = 1U;
+  ac.telemetry_rev = 1U;
+  ac.media_epoch = 1U;
+  ac.media_rev = 1U;
+  ac.config_epoch = 1U;
+  ac.config_rev = 1U;
   ac.area_id = "kitchen";
   ac.area_name = "Kitchen";
   ac.area_icon = "kitchen";
@@ -250,34 +276,28 @@ void test_proto_domain_reducer_and_timer_alarm() {
   ac.ble_closest_proxy = "proxy_kitchen";
   ac.available_domains = "light,climate";
   ac.wallpaper_url = "/api/latter/wp.jpg";
-  ac.alert_id = 0;
   rt.nav.gui_page = 6;
   rt.nav.area_subpage = 1;
 
   ProtoReduceContext rctx{};
   rctx.now_ms = 5000U;
   rctx.friendly_name = "Kitchen Display";
-  auto eff = proto_domain_reducer().reduce("area_context", rctx);
+  auto eff = proto_domain_reducer().reduce("area_telemetry", rctx);
   LATTER_CHECK(eff.mark_dirty_full);
   LATTER_CHECK(eff.fetch_area_browse);
-  LATTER_CHECK(eff.fetch_wallpaper);
-  LATTER_CHECK(!eff.alert_triggered);
   LATTER_CHECK(rt.area.active_area_id == "kitchen");
   LATTER_CHECK(rt.nav.area_subpage == 0);
   LATTER_CHECK(rt.area.domain_filter == "light");
+
+  eff = proto_domain_reducer().reduce("device_runtime_config", rctx);
   LATTER_CHECK(latter_site_id() == "example_site");
 
-  ac.alert_id = 1;
-  ac.alert_title = "Smoke Detected";
-  ac.alert_message = "Check kitchen";
-  ac.alert_priority = "critical";
-  ac.alert_chime = true;
+  eff = proto_domain_reducer().reduce("device_media_urls", rctx);
+  LATTER_CHECK(eff.fetch_wallpaper);
+
   ac.wallpaper_url.clear();
   rt.music.loaded_wallpaper_url = "/api/latter/wp.jpg";
-  eff = proto_domain_reducer().reduce("area_context", rctx);
-  LATTER_CHECK(eff.alert_triggered);
-  LATTER_CHECK(eff.alert_chime == AlertChimeId::NotifyUrgent);
-  LATTER_CHECK(rt.alert.is_critical());
+  eff = proto_domain_reducer().reduce("device_media_urls", rctx);
   LATTER_CHECK(eff.stop_wallpaper_fetch && eff.release_wallpaper_art);
 
   // Dedicated semantic alert chimes: Doorbell > NotifyUrgent > Notify
@@ -287,26 +307,23 @@ void test_proto_domain_reducer_and_timer_alarm() {
   LATTER_CHECK(resolve_alert_chime(false, "warning") == AlertChimeId::NotifyUrgent);
   LATTER_CHECK(resolve_alert_chime(false, "normal") == AlertChimeId::Notify);
 
-  ac.alert_id = 2;
-  ac.alert_title = "Front Door";
-  ac.alert_message = "Someone rang the doorbell";
-  ac.alert_priority = "critical";
-  ac.alert_chime = true;
-  ac.alert_camera_entity = "camera.front_door";
-  eff = proto_domain_reducer().reduce("area_context", rctx);
-  LATTER_CHECK(eff.alert_triggered);
-  LATTER_CHECK(eff.alert_chime == AlertChimeId::Doorbell);
+  // Direct alert delivery via trigger_alert_banner (area_context alert_* retired)
+  bool alert_act = false;
+  LATTER_CHECK(trigger_alert_banner("Smoke Detected", "Check kitchen", "critical", 15, "", 1, 5000U,
+                                    false, rt.alert, "", true, &alert_act));
+  LATTER_CHECK(alert_act && rt.alert.active && rt.alert.is_critical());
+  LATTER_CHECK(resolve_alert_chime(!rt.alert.camera_entity.empty(), rt.alert.priority) == AlertChimeId::NotifyUrgent);
+  (void)dismiss_active_alert_banner(5100U);
 
-  ac.alert_id = 3;
-  ac.alert_title = "Laundry Done";
-  ac.alert_message = "Washer finished";
-  ac.alert_priority = "normal";
-  ac.alert_chime = true;
-  ac.alert_camera_entity.clear();
-  ac.alert_camera_url.clear();
-  eff = proto_domain_reducer().reduce("area_context", rctx);
-  LATTER_CHECK(eff.alert_triggered);
-  LATTER_CHECK(eff.alert_chime == AlertChimeId::Notify);
+  LATTER_CHECK(trigger_alert_banner("Front Door", "Someone rang the doorbell", "critical", 15, "", 2, 5200U,
+                                    false, rt.alert, "camera.front_door", true, &alert_act));
+  LATTER_CHECK(alert_act && resolve_alert_chime(!rt.alert.camera_entity.empty(), rt.alert.priority) == AlertChimeId::Doorbell);
+  (void)dismiss_active_alert_banner(5300U);
+
+  LATTER_CHECK(trigger_alert_banner("Laundry Done", "Washer finished", "normal", 15, "", 3, 5400U,
+                                    false, rt.alert, "", true, &alert_act));
+  LATTER_CHECK(alert_act && resolve_alert_chime(!rt.alert.camera_entity.empty(), rt.alert.priority) == AlertChimeId::Notify);
+  (void)dismiss_active_alert_banner(5500U);
 
   rt.nav.gui_page = 2;
   auto &ms = media_state();
@@ -1029,7 +1046,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
     const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122802L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122803L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
@@ -1054,20 +1071,27 @@ void test_proto_wire_escaping_and_base_fold() {
     auto &prefs = persisted_prefs();
     prefs = PersistedDevicePrefs{};
 
-    // dispatch_proto_domain_push handles all 9 domains
+    // dispatch_proto_domain_push handles all 15 canonical domains
     std::vector<std::string> w_tok(static_cast<size_t>(WeatherField::COUNT), "");
     w_tok[static_cast<size_t>(WeatherField::CONDITION)] = "rainy";
     w_tok[static_cast<size_t>(WeatherField::TEMPERATURE)] = "61.5";
     LATTER_CHECK(dispatch_proto_domain_push("weather_forecast", build_proto_packet(700, 1, w_tok), 5000U));
     LATTER_CHECK(weather_state().condition == "rainy");
-    std::vector<std::string> hh_tok(static_cast<size_t>(HomeHubField::COUNT), "");
-    hh_tok[static_cast<size_t>(HomeHubField::HOME_CATEGORIES)] = "alarm,thermostat";
-    hh_tok[static_cast<size_t>(HomeHubField::ALARM_ENTITY)] = "alarm_control_panel.home";
-    LATTER_CHECK(dispatch_proto_domain_push("home_hub", build_proto_packet(700, 1, hh_tok), 5000U));
-    LATTER_CHECK(home_hub_state().alarm_entity == "alarm_control_panel.home");
-    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasField::COUNT), "");
-    cam_tok[static_cast<size_t>(CamerasField::CAMERAS_SUMMARY)] = "camera.front|Front|entry|9|";
-    LATTER_CHECK(dispatch_proto_domain_push("cameras", build_proto_packet(700, 1, cam_tok), 5000U));
+    std::vector<std::string> cfg_tok(static_cast<size_t>(DeviceRuntimeConfigField::COUNT), "");
+    cfg_tok[static_cast<size_t>(DeviceRuntimeConfigField::HOME_CATEGORIES)] = "alarm,thermostat";
+    LATTER_CHECK(dispatch_proto_domain_push("device_runtime_config", build_proto_packet(700, 1, cfg_tok), 5000U));
+    std::vector<std::string> hh_tok(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
+    hh_tok[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "0";
+    hh_tok[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "1";
+    hh_tok[static_cast<size_t>(HomeHubCatalogField::ALARMS_META)] = "alarm_control_panel.home|Home Alarm||63";
+    LATTER_CHECK(dispatch_proto_domain_push("home_hub_catalog", build_proto_packet(700, 1, hh_tok), 5000U));
+    LATTER_CHECK(home_hub_state().alarm_count() == 1 &&
+                 home_hub_state().alarms[0].entity_id == "alarm_control_panel.home");
+    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasCatalogField::COUNT), "");
+    cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_INDEX)] = "0";
+    cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_COUNT)] = "1";
+    cam_tok[static_cast<size_t>(CamerasCatalogField::CAMERAS_SUMMARY)] = "camera.front|Front|entry|9|";
+    LATTER_CHECK(dispatch_proto_domain_push("cameras_catalog", build_proto_packet(700, 1, cam_tok), 5000U));
     LATTER_CHECK(count_configured_cameras(cameras_state()) == 1);
     LATTER_CHECK(!dispatch_proto_domain_push("unknown_domain", "v1\x1f" "1\x1f" "1", 5000U));
 
@@ -1418,12 +1442,16 @@ void test_area_light_color_slots_and_rpc() {
     proto_domain_reducer().reset();
 
     auto &rem_st = remote_state();
-    rem_st.epoch = 1U;
-    rem_st.rev = 1U;
+    rem_st.catalog_epoch = 1U;
+    rem_st.catalog_rev = 1U;
+    rem_st.live_epoch = 1U;
+    rem_st.live_rev = 1U;
     rem_st.active_slot = 0;
     rem_st.configured_count = 2;
-    rem_st.slots_summary = "1|Shield TV|remote.shield|remote|living|on\x1e"
-                           "2|Primary Area TV|media_player.bed|media_player|bed|on";
+    rem_st.catalog_slots = {
+        {"remote.shield", "Shield TV", true},
+        {"media_player.bed", "Primary Area TV", true},
+    };
     rem_st.vol_target_name = "Marantz AVR";
     rem_st.vol_pct = 35;
     rem_st.vol_muted = false;
@@ -1432,7 +1460,7 @@ void test_area_light_color_slots_and_rpc() {
 
     ProtoReduceContext rem_ctx{};
     rem_ctx.now_ms = 5000U;
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_vol_target_name() == "Marantz AVR");
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
@@ -1446,11 +1474,11 @@ void test_area_light_color_slots_and_rpc() {
     runtime_state().voice.intercom_turn = true;
     rem_st.remote_caps = 0U;
     rem_ctx.now_ms = 5100U;
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(!remote_dictation_active() && !runtime_state().voice.intercom_turn);
     LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 3);
     rem_st.remote_caps = kRemCapTextInput;
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
 
     // now_ms == 0U is preserved faithfully and protected by has_local_vol_tap
     set_remote_local_volume(50, 0U);
@@ -1464,19 +1492,19 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_pct = 35;
     rem_st.vol_muted = false;
     rem_ctx.now_ms = 0U;
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 50);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 3000U;  // 3000 - 0 == 3000 <= 3000 -> protected
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 50);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 3001U;  // 3001 - 0 == 3001 > 3000 -> synced and guard disarmed
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1488,19 +1516,19 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 0U;  // 0U - 0xFFFFFF00U == 256U <= 3000U -> protected
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 66);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 2744U;  // 2744U - 0xFFFFFF00U == 3000U <= 3000U -> protected
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 66);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
     rem_ctx.now_ms = 2745U;  // 2745U - 0xFFFFFF00U == 3001U > 3000U -> synced and guard disarmed
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1514,13 +1542,13 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_pct = 35;
     rem_st.vol_muted = false;
     rem_ctx.now_ms = 8200U;  // 8200 - 5200 == 3000 <= 3000 -> protected
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 72);
     LATTER_CHECK(remote_vol_muted());
 
     // After > 3000ms, server state resumes
     rem_ctx.now_ms = 8201U;  // 8201 - 5200 == 3001 > 3000 -> synced
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1533,18 +1561,18 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_pct = 20;
     rem_st.vol_muted = false;
     rem_ctx.now_ms = 9100U;
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_vol_target_name() == "Primary Area TV");
     LATTER_CHECK(remote_target_vol_pct() == 20);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
     LATTER_CHECK(!remote_has_local_vol_tap());
 
-    // Follow-up remote_config push on the new slot within 3000ms of prior slot's tap is NOT suppressed
+    // Follow-up remote_live push on the new slot within 3000ms of prior slot's tap is NOT suppressed
     rem_st.vol_pct = 28;
     rem_st.vol_muted = true;
     rem_ctx.now_ms = 9400U;
-    proto_domain_reducer().reduce("remote_config", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", rem_ctx);
     LATTER_CHECK(remote_target_vol_pct() == 28);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
@@ -1557,7 +1585,7 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(!remote_has_local_vol_tap());
     LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
 
-    // Early boot (< 3000 ms) remote_config arrival redraws Home immediately & steady-state
+    // Early boot (< 3000 ms) remote_catalog arrival redraws Home immediately & steady-state
     // volume updates do not clobber home_dock_page() or force redundant Home redraws.
     reset_hibernate_snapshot_for_test();
     auto &rs_boot = runtime_state();
@@ -1565,14 +1593,16 @@ void test_area_light_color_slots_and_rpc() {
     rs_boot.nav.home_subpage = 0;
     rs_boot.nav.display_power_state = 0;
     auto &rem_boot = remote_state();
-    rem_boot.epoch = 1U;
-    rem_boot.rev = 1U;
+    rem_boot.catalog_epoch = 1U;
+    rem_boot.catalog_rev = 1U;
+    rem_boot.live_epoch = 1U;
+    rem_boot.live_rev = 1U;
     rem_boot.active_slot = 0;
     rem_boot.configured_count = 1;
-    rem_boot.slots_summary = "1|Apple TV|remote.apple_tv|remote|living_area|on";
+    rem_boot.catalog_slots = {{"remote.apple_tv", "Apple TV", true}};
     ProtoReduceContext early_ctx{};
     early_ctx.now_ms = 500U;
-    const auto eff_early = proto_domain_reducer().reduce("remote_config", early_ctx);
+    const auto eff_early = proto_domain_reducer().reduce("remote_catalog", early_ctx);
     LATTER_CHECK(eff_early.mark_dirty_full);
     LATTER_CHECK(eff_early.schedule_disp_update);
     LATTER_CHECK(eff_early.ensure_anim_poller);
@@ -1582,7 +1612,7 @@ void test_area_light_color_slots_and_rpc() {
     home_dock_page() = 1;
     rem_boot.vol_pct = 55;
     early_ctx.now_ms = 4500U;
-    const auto eff_steady = proto_domain_reducer().reduce("remote_config", early_ctx);
+    const auto eff_steady = proto_domain_reducer().reduce("remote_live", early_ctx);
     LATTER_CHECK(home_dock_page() == 1);
     LATTER_CHECK(!eff_steady.mark_dirty_full);
     LATTER_CHECK(!eff_steady.schedule_disp_update);
@@ -1590,7 +1620,7 @@ void test_area_light_color_slots_and_rpc() {
     // On PageId::REMOTE, steady-state updates still redraw immediately even at now_ms < 3000
     rs_boot.nav.gui_page = PageId::REMOTE;
     early_ctx.now_ms = 1200U;
-    const auto eff_rem_pg = proto_domain_reducer().reduce("remote_config", early_ctx);
+    const auto eff_rem_pg = proto_domain_reducer().reduce("remote_live", early_ctx);
     LATTER_CHECK(eff_rem_pg.mark_dirty_full);
     LATTER_CHECK(eff_rem_pg.schedule_disp_update);
 
@@ -1730,24 +1760,30 @@ void test_protocol_and_optimistic_sync() {
     reset_all_proto_rev_guards();
     auto &ac = area_ctx_state();
     auto &hub = home_hub_state();
-    std::vector<std::string> tok(static_cast<size_t>(AreaCtxField::COUNT), "");
-    tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "office";
-    tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Office";
-    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(1U, 1U, tok), ac));
+    std::vector<std::string> tok(static_cast<size_t>(AreaTelemetryField::COUNT), "");
+    tok[static_cast<size_t>(AreaTelemetryField::AREA_ID)] = "office";
+    tok[static_cast<size_t>(AreaTelemetryField::AREA_NAME)] = "Office";
+    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_packet(1U, 1U, tok), ac));
     LATTER_CHECK(ac.boot_synced);
 
-    std::vector<std::string> hh_tok(static_cast<size_t>(HomeHubField::COUNT), "");
-    hh_tok[static_cast<size_t>(HomeHubField::THERMOSTATS_SUMMARY)] = "climate.office|Office|office|heat|72|70|0";
-    LATTER_CHECK(parse_proto_home_hub_payload(build_proto_packet(1U, 1U, hh_tok), hub, ac, 1000U));
+    std::vector<std::string> hh_cat(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
+    hh_cat[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "0";
+    hh_cat[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "1";
+    hh_cat[static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META)] = "climate.office|Office|office|0";
+    LATTER_CHECK(parse_proto_home_hub_catalog_payload(build_proto_packet(1U, 1U, hh_cat), hub, ac));
+    std::vector<std::string> hh_live(static_cast<size_t>(HomeHubLiveField::COUNT), "");
+    hh_live[static_cast<size_t>(HomeHubLiveField::CATALOG_REV)] = "1";
+    hh_live[static_cast<size_t>(HomeHubLiveField::THERMOSTATS_STATE)] = "heat|72|70";
+    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_packet(1U, 1U, hh_live), hub, 1000U));
     LATTER_CHECK(hub.thermostat_count() == 1 && hub.thermostats[0].target_temp == 72);
 
     // Local thermostat edit + stale HA packet within 1500ms -> preserved!
     hub.thermostats[0].target_temp = 75;
     hub.note_local_edit("climate.office", 2000U);
-    LATTER_CHECK(parse_proto_home_hub_payload(build_proto_packet(1U, 2U, hh_tok), hub, ac, 2500U));
+    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_packet(1U, 2U, hh_live), hub, 2500U));
     LATTER_CHECK(hub.thermostats[0].target_temp == 75);
     // After 1500ms -> accepts HA canonical value
-    LATTER_CHECK(parse_proto_home_hub_payload(build_proto_packet(1U, 3U, hh_tok), hub, ac, 4000U));
+    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_packet(1U, 3U, hh_live), hub, 4000U));
     LATTER_CHECK(hub.thermostats[0].target_temp == 72);
   }
 
@@ -1852,7 +1888,7 @@ void test_protocol_and_optimistic_sync() {
     ms.is_local = false;
 
     // Remote page volume holdoff reconciles back to canonical RemoteState on expiry
-    remote_state().epoch = 1U;
+    remote_state().live_epoch = 1U;
     remote_state().vol_pct = 60;
     remote_state().vol_half_pct = 120;
     remote_state().vol_muted = false;
@@ -1897,25 +1933,33 @@ void test_protocol_and_optimistic_sync() {
       rs.music.takeover = MusicTakeover::NONE;
     }
 
-    // Half-step remote_config vol_pct parsing & reduction
+    // Half-step remote_live vol_pct parsing & reduction
     {
-      std::vector<std::string> rt(static_cast<size_t>(RemoteField::COUNT));
-      rt[static_cast<size_t>(RemoteField::ACTIVE_SLOT)] = "1";
-      rt[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "1";
-      rt[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] = "1|AVR|media_player.avr|media_player|garage|on";
-      rt[static_cast<size_t>(RemoteField::VOL_TARGET_NAME)] = "AVR";
-      rt[static_cast<size_t>(RemoteField::VOL_PCT)] = "61.5";
-      rt[static_cast<size_t>(RemoteField::VOL_MUTED)] = "0";
-      rt[static_cast<size_t>(RemoteField::VOL_CAPS)] =
-          std::to_string(kRemVolSet | kRemVolStep | kRemVolHasLevel | kRemVolHalfStep);
-      rt[static_cast<size_t>(RemoteField::REMOTE_CAPS)] = "0";
-      rt[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "1";
       RemoteState rem_st{};
-      LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(1U, 1U, rt), rem_st));
+      std::vector<std::string> rc(static_cast<size_t>(RemoteCatalogField::COUNT), "");
+      rc[static_cast<size_t>(RemoteCatalogField::CHUNK_INDEX)] = "0";
+      rc[static_cast<size_t>(RemoteCatalogField::CHUNK_COUNT)] = "1";
+      rc[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "1";
+      rc[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] = "1|AVR|media_player.avr|media_player|garage";
+      LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(1U, 1U, rc), rem_st));
+
+      std::vector<std::string> rt(static_cast<size_t>(RemoteLiveField::COUNT), "");
+      rt[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "1";
+      rt[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "1";
+      rt[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "1";
+      rt[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "1";
+      rt[static_cast<size_t>(RemoteLiveField::VOL_TARGET_NAME)] = "AVR";
+      rt[static_cast<size_t>(RemoteLiveField::VOL_PCT)] = "61.5";
+      rt[static_cast<size_t>(RemoteLiveField::VOL_MUTED)] = "0";
+      rt[static_cast<size_t>(RemoteLiveField::VOL_CAPS)] =
+          std::to_string(kRemVolSet | kRemVolStep | kRemVolHasLevel | kRemVolHalfStep);
+      rt[static_cast<size_t>(RemoteLiveField::REMOTE_CAPS)] = "0";
+      rt[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "1";
+      LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(1U, 1U, rt), rem_st));
       LATTER_CHECK(rem_st.vol_pct == 62 && rem_st.vol_half_pct == 123);
       LATTER_CHECK((rem_st.vol_caps & kRemVolHalfStep) != 0U);
-      rt[static_cast<size_t>(RemoteField::VOL_PCT)] = "61.0";
-      LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(1U, 2U, rt), rem_st));
+      rt[static_cast<size_t>(RemoteLiveField::VOL_PCT)] = "61.0";
+      LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(1U, 2U, rt), rem_st));
       LATTER_CHECK(rem_st.vol_pct == 61 && rem_st.vol_half_pct == 122);
     }
 
@@ -1991,37 +2035,38 @@ void test_adversarial_mjpeg_and_protocol() {
     LATTER_CHECK(!set_pref_by_key_str(p, PrefKey::ALARMS_SUMMARY, seven, chg, eff));
     LATTER_CHECK(p.alarm_count == 6U && format_alarms_summary(p) == six);
 
-    // Doorbell reply phrases preserve escaped delimiters via cameras[7]
-    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasField::COUNT), "");
-    cam_tok[static_cast<size_t>(CamerasField::DOORBELL_REPLY_PHRASES)] =
+    // Doorbell reply phrases preserve escaped delimiters via cameras_catalog[8]
+    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasCatalogField::COUNT), "");
+    cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_INDEX)] = "0";
+    cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_COUNT)] = "1";
+    cam_tok[static_cast<size_t>(CamerasCatalogField::DOORBELL_REPLY_PHRASES)] =
         std::string("One moment\\s please!") + kProtocolRecordSep + "Drop \\p leave \\\\ side";
-    LATTER_CHECK(parse_proto_cameras_payload(build_proto_packet(88U, 1U, cam_tok)));
-    std::vector<std::string> phrases;
-    LATTER_CHECK(parse_doorbell_reply_phrases(cameras_state().doorbell_reply_phrases, phrases) == 2);
-    LATTER_CHECK(phrases[0] == "One moment; please!");
-    LATTER_CHECK(phrases[1] == "Drop | leave \\ side");
+    LATTER_CHECK(parse_proto_cameras_catalog_payload(build_proto_packet(88U, 1U, cam_tok)));
+    LATTER_CHECK(cameras_state().reply_phrases.size() == 2U);
+    LATTER_CHECK(cameras_state().reply_phrases[0] == "One moment; please!");
+    LATTER_CHECK(cameras_state().reply_phrases[1] == "Drop | leave \\ side");
   }
 }
 
 void test_wave5_comm_layer_hardening() {
   using namespace latter_core;
 
-  // [A-1] Cross-reload area_context epoch change resets ephemeral push_seq & alert_id guards
+  // [A-1] Cross-reload area_telemetry epoch change resets ephemeral push_seq & alert_id guards
   {
     reset_runtime_state();
     reset_all_proto_rev_guards();
     auto &rs = runtime_state();
-    std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
-    ac_tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "office";
-    ac_tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Office";
-    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(100U, 1U, ac_tok)));
+    std::vector<std::string> ac_tok(static_cast<size_t>(AreaTelemetryField::COUNT), "");
+    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_ID)] = "office";
+    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_NAME)] = "Office";
+    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_packet(100U, 1U, ac_tok)));
     rs.slot_last_push_seq[0] = 42;
     rs.music.lyrics.last_applied_push_seq = 17;
     calendar_window_store().last_applied_push_seq = 9;
     rs.alert.last_seen_alert_id = 55;
 
     // New non-zero epoch (HA reload while TCP stays up) resets ephemeral action guards
-    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(200U, 1U, ac_tok)));
+    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_packet(200U, 1U, ac_tok)));
     LATTER_CHECK(rs.slot_last_push_seq[0] == 0);
     LATTER_CHECK(rs.music.lyrics.last_applied_push_seq == 0);
     LATTER_CHECK(calendar_window_store().last_applied_push_seq == 0);
@@ -2067,7 +2112,7 @@ void test_wave5_comm_layer_hardening() {
     std::vector<CameraRecord> cams;
     const std::string cam_rec = "camera.front|Front|foyer|15|lock.front|v010_extra";
     LATTER_CHECK(parse_cameras_records(cam_rec, cams) == 1);
-    cameras_state().cameras_summary = cam_rec;
+    cameras_state().records = cams;
     LATTER_CHECK(count_configured_cameras() == 1);
 
     CalendarSourceMeta srcs[2]{};
@@ -2109,7 +2154,7 @@ void test_wave5_comm_layer_hardening() {
     reset_all_proto_rev_guards();
     device_prefs_state().epoch = 500U;
     device_prefs_state().rev = 3U;
-    area_ctx_state().epoch = 500U;
+    area_ctx_state().telemetry_epoch = 500U;
     shortcuts_state().epoch = 500U;
     LATTER_CHECK(latter_rpc::set_pin_session_key(
         "11223344", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
@@ -2188,29 +2233,40 @@ void test_wave5_comm_layer_hardening() {
     rs.nav.display_power_state = 0;
     rs.nav.gui_page = PageId::REMOTE;
     LATTER_CHECK(publish_display_state_if_changed(true, 12));
-    std::vector<std::string> tok(static_cast<size_t>(RemoteField::COUNT), "");
-    tok[static_cast<size_t>(RemoteField::ACTIVE_SLOT)] = "2";
-    tok[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "2";
-    tok[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] =
-        "1|Shield TV|remote.shield_tv|remote|living_room|on\x1e"
-        "2|LG TV|media_player.lg_tv|media_player|living_room|on";
-    tok[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "1";
-    LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(10, 1, tok)));
+    std::vector<std::string> c_tok(static_cast<size_t>(RemoteCatalogField::COUNT), "");
+    c_tok[static_cast<size_t>(RemoteCatalogField::CHUNK_INDEX)] = "0";
+    c_tok[static_cast<size_t>(RemoteCatalogField::CHUNK_COUNT)] = "1";
+    c_tok[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "2";
+    c_tok[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] =
+        "1|Shield TV|remote.shield_tv|remote|living_room\x1e"
+        "2|LG TV|media_player.lg_tv|media_player|living_room";
+    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(10, 1, c_tok)));
+    std::vector<std::string> tok(static_cast<size_t>(RemoteLiveField::COUNT), "");
+    tok[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "1";
+    tok[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "2";
+    tok[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "2";
+    tok[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "11";
+    tok[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "1";
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(10, 1, tok)));
     ProtoReduceContext rctx{};
     rctx.now_ms = 5000U;
-    const auto eff_pop = proto_domain_reducer().reduce("remote_config", rctx);
+    const auto eff_pop = proto_domain_reducer().reduce("remote_live", rctx);
     LATTER_CHECK(!eff_pop.navigate_home_from_remote);
     LATTER_CHECK(has_any_configured_remote());
     LATTER_CHECK(rs.remote.active_slot == 1);
 
-    // Pre-pin un-acked empty remote_config (session_active=0) must NOT evict PageId::REMOTE
-    tok[static_cast<size_t>(RemoteField::ACTIVE_SLOT)] = "1";
-    tok[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "0";
-    tok[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] = "";
-    tok[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "0";
-    LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(10, 2, tok)));
+    // Pre-pin un-acked empty remote_catalog + remote_live (session_active=0) must NOT evict PageId::REMOTE
+    c_tok[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "0";
+    c_tok[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] = "";
+    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(10, 2, c_tok)));
+    tok[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "2";
+    tok[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "1";
+    tok[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "0";
+    tok[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "";
+    tok[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "0";
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(10, 2, tok)));
     rctx.now_ms = 6000U;
-    const auto eff_unacked = proto_domain_reducer().reduce("remote_config", rctx);
+    const auto eff_unacked = proto_domain_reducer().reduce("remote_live", rctx);
     LATTER_CHECK(!eff_unacked.navigate_home_from_remote);
     LATTER_CHECK(has_any_configured_remote());
     LATTER_CHECK(rs.remote.active_slot == 1);
@@ -2233,13 +2289,17 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(s_pub_display_cmds == 1);
 
     // Re-populate and enter PageId::REMOTE via navigate_route; Studio deletion (session_active=1 + empty) exits to Home
-    tok[static_cast<size_t>(RemoteField::ACTIVE_SLOT)] = "1";
-    tok[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "1";
-    tok[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] =
-        "1|Shield TV|remote.shield_tv|remote|living_room|on";
-    tok[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "0";
-    LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(10, 3, tok)));
-    (void)proto_domain_reducer().reduce("remote_config", rctx);
+    c_tok[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "1";
+    c_tok[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] =
+        "1|Shield TV|remote.shield_tv|remote|living_room";
+    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(10, 3, c_tok)));
+    tok[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "3";
+    tok[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "1";
+    tok[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "1";
+    tok[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "1";
+    tok[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "0";
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(10, 3, tok)));
+    (void)proto_domain_reducer().reduce("remote_catalog", rctx);
     LATTER_CHECK(has_any_configured_remote());
 
     s_pub_display_cmds = 0;
@@ -2247,12 +2307,16 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE);
     LATTER_CHECK(s_pub_display_cmds == 1);
 
-    tok[static_cast<size_t>(RemoteField::CONFIGURED_COUNT)] = "0";
-    tok[static_cast<size_t>(RemoteField::SLOTS_SUMMARY)] = "";
-    tok[static_cast<size_t>(RemoteField::SESSION_ACTIVE)] = "1";
-    LATTER_CHECK(parse_proto_remote_payload(build_proto_packet(10, 4, tok)));
+    c_tok[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "0";
+    c_tok[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] = "";
+    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(10, 4, c_tok)));
+    tok[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "4";
+    tok[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "0";
+    tok[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "";
+    tok[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "1";
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(10, 4, tok)));
     rctx.now_ms = 9000U;
-    const auto eff_deleted = proto_domain_reducer().reduce("remote_config", rctx);
+    const auto eff_deleted = proto_domain_reducer().reduce("remote_live", rctx);
     LATTER_CHECK(eff_deleted.navigate_home_from_remote);
     LATTER_CHECK(!has_any_configured_remote());
 
@@ -2268,15 +2332,31 @@ void test_domain_split_and_dynamic_caps() {
   reset_all_proto_rev_guards();
   proto_domain_reducer().reset();
 
-  // 1. Dynamic remote slots: parse up to 64 slots, clamp extras cleanly
+  // 1. Chunked remote_catalog (64 max across 4 chunks of 16) + remote_live slot_states bitstring
   {
-    std::string slots_wire;
-    for (int i = 1; i <= 70; ++i) {
-      if (i > 1) slots_wire.push_back(kProtocolRecordSep);
-      slots_wire += std::to_string(i) + "|TV " + std::to_string(i) + "|media_player.tv_" +
-                    std::to_string(i) + "|media_player|living|on";
+    for (int ch = 0; ch < 4; ++ch) {
+      std::string meta;
+      for (int j = 0; j < 16; ++j) {
+        const int idx = ch * 16 + j + 1;
+        if (j > 0) meta.push_back(kProtocolRecordSep);
+        meta += std::to_string(idx) + "|TV " + std::to_string(idx) + "|media_player.tv_" +
+                std::to_string(idx) + "|media_player|living";
+      }
+      std::vector<std::string> rc(static_cast<size_t>(RemoteCatalogField::COUNT), "");
+      rc[static_cast<size_t>(RemoteCatalogField::CHUNK_INDEX)] = std::to_string(ch);
+      rc[static_cast<size_t>(RemoteCatalogField::CHUNK_COUNT)] = "4";
+      rc[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "64";
+      rc[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] = meta;
+      const bool committed = parse_proto_remote_catalog_payload(build_proto_packet(50, 1, rc));
+      LATTER_CHECK(committed == (ch == 3));
     }
-    parse_latter_remote_slots_summary(slots_wire);
+    std::vector<std::string> rl(static_cast<size_t>(RemoteLiveField::COUNT), "");
+    rl[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "1";
+    rl[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "1";
+    rl[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "64";
+    rl[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = std::string(64U, '1');
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(50, 1, rl)));
+    remote_slots() = remote_state().catalog_slots;
     LATTER_CHECK(remote_slot_count() == MAX_REMOTE_SLOTS);
     LATTER_CHECK(MAX_REMOTE_SLOTS == 64);
     const auto *last_slot = remote_slot_at(63);
@@ -2288,106 +2368,264 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(collect_other_remote_slots(0, other_slots) == 63);
   }
 
-  // 2. Dynamic cameras (64 max) + doorbell reply phrases (32 max) via dedicated cameras domain
+  // 2. Chunked cameras_catalog (64 max across 6 chunks of 12) + 32 doorbell replies + cameras_live
   {
-    std::string cams_wire;
-    for (int i = 1; i <= 70; ++i) {
-      if (i > 1) cams_wire.push_back(kProtocolRecordSep);
-      cams_wire += "camera.c" + std::to_string(i) + "|Cam " + std::to_string(i) + "|yard|9|";
-    }
     std::string reply_wire;
     for (int i = 1; i <= 36; ++i) {
       if (i > 1) reply_wire.push_back(kProtocolRecordSep);
       reply_wire += "Reply " + std::to_string(i);
     }
-    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasField::COUNT), "");
-    cam_tok[static_cast<size_t>(CamerasField::CAMERA_STREAM_URL)] = "http://ha.local/stream";
-    cam_tok[static_cast<size_t>(CamerasField::CAMERAS_SUMMARY)] = cams_wire;
-    cam_tok[static_cast<size_t>(CamerasField::DOORBELL_REPLY_PHRASES)] = reply_wire;
-    LATTER_CHECK(parse_proto_cameras_payload(build_proto_packet(50, 1, cam_tok)));
-    const auto &recs = resolved_camera_records(cameras_state());
-    LATTER_CHECK(static_cast<int>(recs.size()) == MAX_CAMERA_SLOTS);
-    LATTER_CHECK(recs.back().entity_id == "camera.c64");
+    const uint32_t trunc_before = proto_truncated_records();
+    for (int ch = 0; ch < 6; ++ch) {
+      std::string cams_chunk;
+      const int start = ch * 12 + 1;
+      const int end = std::min(64, start + 11);
+      for (int i = start; i <= end; ++i) {
+        if (i > start) cams_chunk.push_back(kProtocolRecordSep);
+        cams_chunk += "camera.c" + std::to_string(i) + "|Cam " + std::to_string(i) + "|yard|9|";
+      }
+      std::vector<std::string> cam_tok(static_cast<size_t>(CamerasCatalogField::COUNT), "");
+      cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_INDEX)] = std::to_string(ch);
+      cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_COUNT)] = "6";
+      if (ch == 0) {
+        cam_tok[static_cast<size_t>(CamerasCatalogField::CAMERA_STREAM_URL)] = "http://ha.local/stream";
+        cam_tok[static_cast<size_t>(CamerasCatalogField::DOORBELL_REPLY_PHRASES)] = reply_wire;
+      }
+      cam_tok[static_cast<size_t>(CamerasCatalogField::CAMERAS_SUMMARY)] = cams_chunk;
+      const bool committed = parse_proto_cameras_catalog_payload(build_proto_packet(50, 1, cam_tok));
+      LATTER_CHECK(committed == (ch == 5));
+    }
+    LATTER_CHECK(static_cast<int>(cameras_state().records.size()) == MAX_CAMERA_SLOTS);
+    LATTER_CHECK(cameras_state().records.back().entity_id == "camera.c64");
     LATTER_CHECK(count_configured_cameras(cameras_state()) == 64);
-    std::vector<std::string> replies;
-    LATTER_CHECK(parse_doorbell_reply_phrases(cameras_state().doorbell_reply_phrases, replies) == 32);
-    LATTER_CHECK(replies.back() == "Reply 32");
+    LATTER_CHECK(cameras_state().reply_phrases.size() == 32U);
+    LATTER_CHECK(cameras_state().reply_phrases.back() == "Reply 32");
+    LATTER_CHECK(proto_truncated_records() > trunc_before);  // 4 extra reply phrases recorded as truncated
+
+    std::vector<std::string> cl_tok(static_cast<size_t>(CamerasLiveField::COUNT), "");
+    cl_tok[static_cast<size_t>(CamerasLiveField::DOORBELL_TALK_STATE)] = "talking";
+    LATTER_CHECK(parse_proto_cameras_live_payload(build_proto_packet(50, 1, cl_tok)));
+    LATTER_CHECK(cameras_state().doorbell_talk_state == "talking");
   }
 
-  // 3. Dedicated home_hub domain dynamic vectors (32 thermostats, 32 locks + 16 garages, 16 vacuums, 32 phrases)
-  //    and area_context area_climates_summary (16 climates)
+  // 3. Chunked home_hub_catalog (8 alarms, 32 thermostats, 32 locks + 16 garages, 16 vacuums, 32 phrases)
+  //    + home_hub_live catalog_rev alignment + area_telemetry area_climates_summary (16 climates)
   {
-    auto build_recs = [](int count, auto fmt_fn) {
-      std::string s;
-      for (int i = 1; i <= count; ++i) {
-        if (i > 1) s.push_back(kProtocolRecordSep);
-        s += fmt_fn(i);
+    auto build_range = [](int s, int e, auto fmt_fn) {
+      std::string out;
+      for (int i = s; i <= e; ++i) {
+        if (i > s) out.push_back(kProtocolRecordSep);
+        out += fmt_fn(i);
       }
-      return s;
+      return out;
     };
-    std::vector<std::string> hh_tok(static_cast<size_t>(HomeHubField::COUNT), "");
-    hh_tok[static_cast<size_t>(HomeHubField::HOME_CATEGORIES)] = kDefaultHomeCategories;
-    hh_tok[static_cast<size_t>(HomeHubField::ALARM_ENTITY)] = "alarm_control_panel.home";
-    hh_tok[static_cast<size_t>(HomeHubField::ALARM_STATE)] = "disarmed";
-    hh_tok[static_cast<size_t>(HomeHubField::THERMOSTATS_SUMMARY)] = build_recs(36, [](int i) {
-      return "climate.z" + std::to_string(i) + "|Zone " + std::to_string(i) + "|a1|heat|70|69|127";
+    // Push 2-chunk home_hub_catalog
+    std::vector<std::string> c0(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
+    c0[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "0";
+    c0[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "2";
+    c0[static_cast<size_t>(HomeHubCatalogField::ALARMS_META)] = build_range(1, 8, [](int i) {
+      return "alarm_control_panel.p" + std::to_string(i) + "|Zone " + std::to_string(i) + "|a1|63";
     });
-    hh_tok[static_cast<size_t>(HomeHubField::LOCKS_SUMMARY)] = build_recs(36, [](int i) {
-      return "lock.l" + std::to_string(i) + "|Lock " + std::to_string(i) + "|a1|locked";
+    c0[static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META)] = build_range(1, 16, [](int i) {
+      return "climate.z" + std::to_string(i) + "|Zone " + std::to_string(i) + "|a1|127";
     });
-    hh_tok[static_cast<size_t>(HomeHubField::GARAGES_SUMMARY)] = build_recs(20, [](int i) {
-      return "cover.g" + std::to_string(i) + "|Garage " + std::to_string(i) + "|a1|closed";
+    c0[static_cast<size_t>(HomeHubCatalogField::LOCKS_META)] = build_range(1, 16, [](int i) {
+      return "lock.l" + std::to_string(i) + "|Lock " + std::to_string(i) + "|a1";
     });
-    hh_tok[static_cast<size_t>(HomeHubField::VACUUMS_SUMMARY)] = build_recs(20, [](int i) {
-      return "vacuum.v" + std::to_string(i) + "|Vac " + std::to_string(i) + "|a1|docked|15";
+    c0[static_cast<size_t>(HomeHubCatalogField::GARAGES_META)] = build_range(1, 8, [](int i) {
+      return "cover.g" + std::to_string(i) + "|Garage " + std::to_string(i) + "|a1";
     });
-    hh_tok[static_cast<size_t>(HomeHubField::BROADCAST_PHRASES)] = build_recs(36, [](int i) {
+    c0[static_cast<size_t>(HomeHubCatalogField::VACUUMS_META)] = build_range(1, 8, [](int i) {
+      return "vacuum.v" + std::to_string(i) + "|Vac " + std::to_string(i) + "|a1|15";
+    });
+    c0[static_cast<size_t>(HomeHubCatalogField::BROADCAST_PHRASES)] = build_range(1, 32, [](int i) {
       return "Broadcast " + std::to_string(i);
     });
-    LATTER_CHECK(parse_proto_home_hub_payload(build_proto_packet(50, 1, hh_tok)));
+    LATTER_CHECK(!parse_proto_home_hub_catalog_payload(build_proto_packet(50, 1, c0)));
+
+    std::vector<std::string> c1(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
+    c1[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "1";
+    c1[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "2";
+    c1[static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META)] = build_range(17, 32, [](int i) {
+      return "climate.z" + std::to_string(i) + "|Zone " + std::to_string(i) + "|a1|127";
+    });
+    c1[static_cast<size_t>(HomeHubCatalogField::LOCKS_META)] = build_range(17, 32, [](int i) {
+      return "lock.l" + std::to_string(i) + "|Lock " + std::to_string(i) + "|a1";
+    });
+    c1[static_cast<size_t>(HomeHubCatalogField::GARAGES_META)] = build_range(9, 16, [](int i) {
+      return "cover.g" + std::to_string(i) + "|Garage " + std::to_string(i) + "|a1";
+    });
+    c1[static_cast<size_t>(HomeHubCatalogField::VACUUMS_META)] = build_range(9, 16, [](int i) {
+      return "vacuum.v" + std::to_string(i) + "|Vac " + std::to_string(i) + "|a1|15";
+    });
+    LATTER_CHECK(parse_proto_home_hub_catalog_payload(build_proto_packet(50, 1, c1)));
     const auto &hub = home_hub_state();
+    LATTER_CHECK(hub.alarm_count() == 8);
     LATTER_CHECK(hub.thermostat_count() == 32);
     LATTER_CHECK(hub.entry_count() == 48);
     LATTER_CHECK(hub.vacuum_count() == 16);
-    std::vector<std::string> bphrases;
-    LATTER_CHECK(parse_broadcast_phrases(hub.broadcast_phrases, bphrases) == 32);
+    LATTER_CHECK(hub.broadcast_phrase_count() == 32);
 
-    std::vector<std::string> ac_tok(static_cast<size_t>(AreaCtxField::COUNT), "");
-    ac_tok[static_cast<size_t>(AreaCtxField::AREA_ID)] = "a1";
-    ac_tok[static_cast<size_t>(AreaCtxField::AREA_NAME)] = "Area 1";
-    ac_tok[static_cast<size_t>(AreaCtxField::AREA_CLIMATES_SUMMARY)] = build_recs(20, [](int i) {
+    // Mismatched catalog_rev in home_hub_live is rejected cleanly
+    std::vector<std::string> hl(static_cast<size_t>(HomeHubLiveField::COUNT), "");
+    hl[static_cast<size_t>(HomeHubLiveField::CATALOG_REV)] = "99";
+    hl[static_cast<size_t>(HomeHubLiveField::ALARMS_STATE)] = "armed_home";
+    LATTER_CHECK(!parse_proto_home_hub_live_payload(build_proto_packet(50, 1, hl)));
+
+    // Matching catalog_rev updates live states across all 8 alarms & entities
+    hl[static_cast<size_t>(HomeHubLiveField::CATALOG_REV)] = "1";
+    hl[static_cast<size_t>(HomeHubLiveField::ALARMS_STATE)] = build_range(1, 8, [](int i) {
+      return (i == 2) ? std::string("armed_away") : std::string("disarmed");
+    });
+    hl[static_cast<size_t>(HomeHubLiveField::THERMOSTATS_STATE)] = build_range(1, 32, [](int) {
+      return std::string("heat|70|69");
+    });
+    hl[static_cast<size_t>(HomeHubLiveField::LOCKS_STATE)] = build_range(1, 32, [](int) {
+      return std::string("locked");
+    });
+    hl[static_cast<size_t>(HomeHubLiveField::GARAGES_STATE)] = build_range(1, 16, [](int) {
+      return std::string("closed");
+    });
+    hl[static_cast<size_t>(HomeHubLiveField::VACUUMS_STATE)] = build_range(1, 16, [](int) {
+      return std::string("docked");
+    });
+    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_packet(50, 1, hl)));
+    LATTER_CHECK(hub.alarms[0].state == "disarmed" && hub.alarms[1].state == "armed_away");
+    LATTER_CHECK(hub.thermostats[31].target_temp == 70);
+
+    // Per-panel emit_alarm_action binds target entity_id & PIN HMAC to selected panel
+    MockRpcOutbox al_box{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    bind_test_rpc_outbox(&al_box);
+    LATTER_CHECK(latter_rpc::set_pin_session_key(
+        "deadbeef", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    emit_alarm_action("disarm", "1234", "alarm_control_panel.p2");
+    LATTER_CHECK(al_box.published.size() == 1U);
+    LATTER_CHECK(al_box.published[0].find("\"entity_id\":\"alarm_control_panel.p2\"") != std::string::npos);
+    LATTER_CHECK(al_box.published[0].find("\"code\":\"v1:deadbeef:") != std::string::npos);
+    latter_rpc::clear_pin_session_key();
+    reset_test_rpc_outbox();
+
+    std::vector<std::string> ac_tok(static_cast<size_t>(AreaTelemetryField::COUNT), "");
+    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_ID)] = "a1";
+    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_NAME)] = "Area 1";
+    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_CLIMATES_SUMMARY)] = build_range(1, 20, [](int i) {
       return "climate.ac" + std::to_string(i) + "|Mini " + std::to_string(i) + "|cool|71|72|127";
     });
-    LATTER_CHECK(parse_proto_area_ctx_payload(build_proto_packet(50, 1, ac_tok)));
+    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_packet(50, 1, ac_tok)));
     LATTER_CHECK(home_hub_state().area_climate_count() == 16);
   }
 
-  // 4. Independent domain reduction: area_context tick does not trigger HOME_HUB/CAMERAS redraw
+  // 4. Independent domain reduction: area_telemetry tick does not trigger HOME_HUB/CAMERAS redraw
   {
     auto &rs = runtime_state();
     rs.nav.display_power_state = 0;
     rs.nav.gui_page = PageId::HOME_HUB;
     ProtoReduceContext rctx{};
     rctx.now_ms = 10000U;
-    (void)proto_domain_reducer().reduce("area_context", rctx);
-    (void)proto_domain_reducer().reduce("home_hub", rctx);
-    (void)proto_domain_reducer().reduce("cameras", rctx);
+    (void)proto_domain_reducer().reduce("area_telemetry", rctx);
+    (void)proto_domain_reducer().reduce("home_hub_live", rctx);
+    (void)proto_domain_reducer().reduce("cameras_catalog", rctx);
 
     area_ctx_state().area_temp = 75.0f;
-    area_ctx_state().rev += 1U;
-    const auto eff_ac_on_hub = proto_domain_reducer().reduce("area_context", rctx);
+    area_ctx_state().telemetry_rev += 1U;
+    const auto eff_ac_on_hub = proto_domain_reducer().reduce("area_telemetry", rctx);
     LATTER_CHECK(!eff_ac_on_hub.schedule_disp_update && !eff_ac_on_hub.sync_camera_stream);
 
-    home_hub_state().alarm_state = "armed_home";
-    home_hub_state().rev += 1U;
-    const auto eff_hh_on_hub = proto_domain_reducer().reduce("home_hub", rctx);
+    home_hub_state().alarms[0].state = "armed_home";
+    home_hub_state().live_rev += 1U;
+    const auto eff_hh_on_hub = proto_domain_reducer().reduce("home_hub_live", rctx);
     LATTER_CHECK(eff_hh_on_hub.schedule_disp_update && !eff_hh_on_hub.sync_camera_stream);
 
     rs.nav.gui_page = PageId::CAMERAS;
-    cameras_state().cameras_summary = "camera.c1|Cam 1|yard|9|";
-    cameras_state().rev += 1U;
-    const auto eff_cam_on_cams = proto_domain_reducer().reduce("cameras", rctx);
+    cameras_state().records = {CameraRecord{"camera.c1", "Cam 1", "yard", 9U, ""}};
+    cameras_state().catalog_rev += 1U;
+    const auto eff_cam_on_cams = proto_domain_reducer().reduce("cameras_catalog", rctx);
     LATTER_CHECK(eff_cam_on_cams.schedule_disp_update && eff_cam_on_cams.sync_camera_stream);
+  }
+
+  // 5. Incremental device_prefs_patch + 256-bit PrefMask + 8-slot AlertBannerState queue
+  {
+    reset_runtime_state();
+    reset_all_proto_rev_guards();
+    auto &p = persisted_prefs();
+    auto &dp = device_prefs_state();
+    p = PersistedDevicePrefs{};
+    dp = DevicePrefsState{};
+    dp.loaded = true;
+
+    // 256-bit PrefMask covers bits across all 4 words
+    const PrefMask m_w0(1ULL, 0ULL, 0ULL, 0ULL);
+    const PrefMask m_w1(0ULL, 2ULL, 0ULL, 0ULL);
+    const PrefMask m_w2(0ULL, 0ULL, 4ULL, 0ULL);
+    const PrefMask m_w3(0ULL, 0ULL, 0ULL, 1ULL << 63);
+    PrefMask m256 = m_w0 | m_w1 | m_w2 | m_w3;
+    LATTER_CHECK((m256 & m_w0).any() && (m256 & m_w1).any() && (m256 & m_w2).any() && (m256 & m_w3).any());
+    LATTER_CHECK((m256 & PrefMask(0ULL, 1ULL, 0ULL, 0ULL)).empty());
+    m256 &= ~m_w2;
+    LATTER_CHECK((m256 & m_w2).empty() && m256.any());
+
+    // device_prefs_patch rejected before baseline full device_prefs epoch is established
+    uint32_t eff_mask = 0U;
+    std::vector<std::string> patch_tok(static_cast<size_t>(DevicePrefsPatchField::COUNT), "");
+    patch_tok[static_cast<size_t>(DevicePrefsPatchField::PREFS_SEQ)] = "5";
+    patch_tok[static_cast<size_t>(DevicePrefsPatchField::CHANGES)] = "do_not_disturb=1";
+    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_packet(10U, 2U, patch_tok), eff_mask, 1000U));
+
+    // Establish epoch=10, rev=1 via full device_prefs snapshot
+    std::vector<std::string> full_tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
+    full_tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "1";
+    full_tok[static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB)] = "0";
+    full_tok[static_cast<size_t>(DevicePrefsField::DAY_BRIGHTNESS)] = "70";
+    LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(10U, 1U, full_tok), eff_mask, 1000U));
+    LATTER_CHECK(!p.do_not_disturb && p.day_brightness == 70U);
+
+    // Incremental patch advances shared rev (1 -> 2), applies 2 changed keys + weather_sim_condition
+    patch_tok[static_cast<size_t>(DevicePrefsPatchField::PREFS_SEQ)] = "2";
+    patch_tok[static_cast<size_t>(DevicePrefsPatchField::CHANGES)] =
+        std::string("do_not_disturb=1") + kProtocolRecordSep + "day_brightness=85" +
+        kProtocolRecordSep + "weather_sim_condition=Rainy (Day)";
+    LATTER_CHECK(parse_proto_device_prefs_patch_payload(build_proto_packet(10U, 2U, patch_tok), eff_mask, 1200U));
+    LATTER_CHECK(dp.rev == 2U && p.prefs_seq == 2U);
+    LATTER_CHECK(p.do_not_disturb && p.day_brightness == 85U);
+    LATTER_CHECK(std::string_view(pref_weather_sim_cstr()) == "Rainy (Day)");
+
+    // Stale patch (rev <= 2) or wrong epoch (epoch != 10) rejected cleanly
+    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_packet(10U, 2U, patch_tok), eff_mask, 1300U));
+    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_packet(11U, 3U, patch_tok), eff_mask, 1300U));
+
+    // 8-slot AlertBannerState queue: dedupe, critical preemption, overflow telemetry, dismiss advance
+    auto &rs = runtime_state();
+    bool act = false;
+    LATTER_CHECK(trigger_alert_banner("Info 1", "First", "normal", 10, "", 101, 1000U, false, rs.alert, "", false, &act));
+    LATTER_CHECK(act && rs.alert.active && rs.alert.title == "Info 1" && rs.alert.total_count() == 1);
+    // Second normal alert queues behind active Info 1
+    LATTER_CHECK(trigger_alert_banner("Info 2", "Second", "normal", 10, "", 102, 1100U, false, rs.alert, "", false, &act));
+    LATTER_CHECK(!act && rs.alert.title == "Info 1" && rs.alert.total_count() == 2);
+    // Dedupe same alert_id=102 updates in place without growing queue
+    LATTER_CHECK(trigger_alert_banner("Info 2 Updated", "Second+", "normal", 10, "", 102, 1150U, false, rs.alert, "", false, &act));
+    LATTER_CHECK(rs.alert.total_count() == 2 && rs.alert.queue[0].title == "Info 2 Updated");
+    // Critical alert preempts active normal alert (demoting Info 1 to front of queue)
+    LATTER_CHECK(trigger_alert_banner("Smoke", "Kitchen", "critical", 30, "", 103, 1200U, false, rs.alert, "", true, &act));
+    LATTER_CHECK(act && rs.alert.title == "Smoke" && rs.alert.total_count() == 3);
+    LATTER_CHECK(rs.alert.queue[0].title == "Info 1" && rs.alert.queue[1].title == "Info 2 Updated");
+    // Dismiss advances Smoke -> Info 1 -> Info 2 Updated -> closed
+    const auto d1 = dismiss_active_alert_banner(1300U);
+    LATTER_CHECK(d1.advanced_next && rs.alert.active && rs.alert.title == "Info 1" && rs.alert.total_count() == 2);
+    const auto d2 = dismiss_active_alert_banner(1400U);
+    LATTER_CHECK(d2.advanced_next && rs.alert.active && rs.alert.title == "Info 2 Updated" && rs.alert.total_count() == 1);
+    const auto d3 = dismiss_active_alert_banner(1500U);
+    LATTER_CHECK(!d3.advanced_next && !rs.alert.active && rs.alert.total_count() == 0);
+
+    // FrameHitTable::dropped_max tracks high-water overflow across frames
+    latter_ui::FrameHitTable ht{};
+    ht.clear();
+    for (int i = 0; i < latter_ui::FrameHitTable::kMaxRegions + 3; ++i) {
+      ht.add_rect(i, 0, 2, 2, static_cast<uint16_t>(100 + i), latter_ui::kHitTap, 0);
+    }
+    LATTER_CHECK(ht.dropped_count == 3U && ht.dropped_max == 3U);
+    ht.clear();
+    LATTER_CHECK(ht.dropped_count == 0U && ht.dropped_max == 3U);
   }
 
   reset_runtime_state();

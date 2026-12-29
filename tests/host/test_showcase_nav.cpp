@@ -42,23 +42,28 @@ void seed_full_nav_fixture() {
   using namespace latter_core;
   auto &rs = runtime_state();
   auto &ac = area_ctx_state();
-  ac.epoch = 1U;
-  ac.rev = 1U;
+  ac.telemetry_epoch = 1U;
+  ac.telemetry_rev = 1U;
+  ac.media_epoch = 1U;
+  ac.media_rev = 1U;
+  ac.config_epoch = 1U;
+  ac.config_rev = 1U;
   ac.area_id = "living_area";
   ac.area_name = "Living Area";
   ac.available_domains = "pinned,scene,light,cover,fan,switch,climate,media";
   ac.screensaver_photo_url = "http://127.0.0.1:8123/api/latter/photo/1?sig=test";
   auto &hh = home_hub_state();
-  hh.epoch = 1U;
-  hh.rev = 1U;
+  hh.catalog_epoch = 1U;
+  hh.catalog_rev = 1U;
   hh.home_categories = "alarm,intercom,thermostat,entry,vacuum";
-  hh.thermostats_summary = "climate.main|Main HVAC|living_area|heat|70|68|79";
+  hh.thermostats = {ThermostatZoneItem{"climate.main", "Main HVAC", "living_area", "heat", 70, 68.0f, 79U}};
   auto &cs = cameras_state();
-  cs.epoch = 1U;
-  cs.rev = 1U;
-  cs.cameras_summary =
-      "camera.front|Front Door|front_entry|63|lock.front\x1e"
-      "camera.drive|Driveway|driveway|9|";
+  cs.catalog_epoch = 1U;
+  cs.catalog_rev = 1U;
+  cs.records = {
+      CameraRecord{"camera.front", "Front Door", "front_entry", 63U, "lock.front"},
+      CameraRecord{"camera.drive", "Driveway", "driveway", 9U, ""},
+  };
   rs.area.active_area_id = "living_area";
   rs.area.available_domains_csv = ac.available_domains;
   rs.remote.slots.assign(1U, RemoteSlotItem{"media_player.living_tv", "Living TV", false});

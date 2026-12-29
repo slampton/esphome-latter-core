@@ -39,6 +39,18 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const int wrap_max_w = std::min(ly.max_content_w(), dp_px(280));
   const std::string fit_title = fit_text_to_width_font(
       st.notif_title.empty() ? std::string("Notification") : st.notif_title.str(), wrap_max_w, ctx.font_date);
+  std::string q_suffix;
+  if (st.notif_queue_total > 1) {
+    char qbuf[20];
+    std::snprintf(qbuf, sizeof(qbuf), "  1 / %d", st.notif_queue_total);
+    q_suffix = qbuf;
+  }
+  const auto header_with_queue = [&](const std::string &base) -> std::string {
+    if (q_suffix.empty()) return base;
+    const int hdr_w = std::max(80, safe_span(ly.hdr_y, 16));
+    const std::string combined = base + q_suffix;
+    return fit_text_to_width_font(combined, hdr_w, ctx.font_small);
+  };
 
   // --------------------------------------------------------------------------
   // Path A: ESP32-P4 Live Video Doorbell Popup (D-066)
@@ -83,7 +95,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     render_bezel_alert_border(it, cx, cy, ring_c);
 
     // Top title over live video (D-060 / D-070 canonical font_small col_white header)
-    render_page_header(it, cx, fit_title, ctx.font_small);
+    render_page_header(it, cx, header_with_queue(fit_title), ctx.font_small);
     if (!rs.intercom.cam_intercom_status.empty() && rs.intercom.cam_status_ms > 0U &&
         (now_ms - rs.intercom.cam_status_ms < 3200U)) {
       render_sub_header(it, cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.col_silver);
@@ -188,7 +200,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     }
 
     render_bezel_alert_border(it, cx, cy, ring_c);
-    render_page_header(it, cx, fit_title, ctx.font_small);
+    render_page_header(it, cx, header_with_queue(fit_title), ctx.font_small);
 
     if (!line1.empty()) {
       const int msg_y = snap_bot + dp_px(14);
@@ -227,7 +239,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   // Regular non-camera push notification (D-132 metric vstack)
   render_bezel_alert_border(it, cx, cy, ring_c);
   const char *hdr_lbl = is_crit ? "CRITICAL ALERT" : (is_warn ? "WARNING" : "NOTIFICATION");
-  render_page_header(it, cx, hdr_lbl, ctx.font_small);
+  render_page_header(it, cx, header_with_queue(std::string(hdr_lbl)), ctx.font_small);
   const ContentBand band = ly.takeover_band(/*has_header=*/true);
   const int icon_r = ui::hero_icon_r(dp_px(84));
   const int dis_h = action_pill_std_h(kUiScaleMilli);

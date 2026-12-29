@@ -705,16 +705,30 @@ bool TouchGestureEngine::handle_tap_home_area_(
                           })) {
     return true;
   }
-  if (home_hub_tab() == HomeHubTab::ALARM &&
-             !home_hub_state().alarm_entity.empty() &&
-             wid >= WidgetId::ALARM_MODE_BASE && wid < WidgetId::ALARM_MODE_BASE + 5 &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    static constexpr const char *kAlarmActs[5] = {
-        "disarm", "arm_home", "arm_away", "arm_night", "arm_vacation"};
-    static constexpr const char *kAlarmFb[5] = {
-        "Disarming System...", "Arming Home...", "Arming Away...", "Arming Night...", "Arming Vacation..."};
-    const int mode_i = static_cast<int>(wid - WidgetId::ALARM_MODE_BASE);
-    gate_or_dispatch_alarm_action(kAlarmActs[mode_i], now_rel, kAlarmFb[mode_i]);
+  if (home_hub_tab() == HomeHubTab::ALARM && !home_hub_state().alarms.empty()) {
+    auto &hub = home_hub_state();
+    const int alarm_cnt = hub.alarm_count();
+    hub.alarm_idx = std::clamp(hub.alarm_idx, 0, alarm_cnt - 1);
+    if ((wid == WidgetId::ALARM_PREV_BTN || wid == WidgetId::ALARM_NEXT_BTN) &&
+        touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+      if (alarm_cnt > 1) {
+        hub.alarm_idx = step_wrap(hub.alarm_idx, (wid == WidgetId::ALARM_NEXT_BTN) ? 1 : -1, alarm_cnt);
+        if (const auto *ap = hub.active_alarm()) {
+          rs.area.alarm_state = ap->state;
+        }
+        ++hub.local_mutation_seq;
+        mark_dirty_full();
+        rt_.schedule_disp();
+      }
+    } else if (wid >= WidgetId::ALARM_MODE_BASE && wid < WidgetId::ALARM_MODE_BASE + 5 &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      static constexpr const char *kAlarmActs[5] = {
+          "disarm", "arm_home", "arm_away", "arm_night", "arm_vacation"};
+      static constexpr const char *kAlarmFb[5] = {
+          "Disarming System...", "Arming Home...", "Arming Away...", "Arming Night...", "Arming Vacation..."};
+      const int mode_i = static_cast<int>(wid - WidgetId::ALARM_MODE_BASE);
+      gate_or_dispatch_alarm_action(kAlarmActs[mode_i], now_rel, kAlarmFb[mode_i]);
+    }
   } else if (home_hub_tab() == HomeHubTab::INTERCOM) {
     if (wid == WidgetId::INTERCOM_SPEAK_BTN &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
@@ -729,8 +743,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
     } else if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
                !broadcast_dictation_active(rs) &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      std::vector<std::string> phrases;
-      const int total_cnt = parse_broadcast_phrases(home_hub_state().broadcast_phrases, phrases);
+      const int total_cnt = home_hub_state().broadcast_phrase_count();
       const int per_pg = home_hub_broadcast_per_page(hh_tab_cnt > 1);
       const int max_pg = std::max(0, (total_cnt - 1) / per_pg);
       home_hub_broadcast_page() = std::clamp(
@@ -739,8 +752,8 @@ bool TouchGestureEngine::handle_tap_home_area_(
     } else if (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       stop_broadcast_dictation_if_active(rs, rt_, now_rel);
-      std::vector<std::string> phrases;
-      const int cnt = parse_broadcast_phrases(home_hub_state().broadcast_phrases, phrases);
+      const auto &phrases = home_hub_state().broadcast_phrase_list;
+      const int cnt = static_cast<int>(phrases.size());
       const int phrase_idx = (hit != nullptr) ? static_cast<int>(hit->param) : -1;
       if (phrase_idx >= 0 && phrase_idx < cnt) {
         const std::string &phrase = phrases[static_cast<size_t>(phrase_idx)];

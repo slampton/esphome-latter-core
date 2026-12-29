@@ -398,13 +398,33 @@ inline void reset_ephemeral_action_seq_guards(DeviceRuntimeState &rt = runtime_s
 
 
 inline void reset_all_proto_rev_guards() {
-  area_ctx_state().epoch = 0;
-  area_ctx_state().rev = 0;
-  area_ctx_state().alert_id = -1;
+  auto &ac = area_ctx_state();
+  ac.telemetry_epoch = 0;
+  ac.telemetry_rev = 0;
+  ac.media_epoch = 0;
+  ac.media_rev = 0;
+  ac.config_epoch = 0;
+  ac.config_rev = 0;
+  auto &hh = home_hub_state();
+  hh.catalog_epoch = 0;
+  hh.catalog_rev = 0;
+  hh.live_epoch = 0;
+  hh.live_rev = 0;
+  hh.clear_catalog_staging();
+  auto &cs = cameras_state();
+  cs.catalog_epoch = 0;
+  cs.catalog_rev = 0;
+  cs.live_epoch = 0;
+  cs.live_rev = 0;
+  cs.clear_catalog_staging();
   media_state().epoch = 0;
   media_state().rev = 0;
-  remote_state().epoch = 0;
-  remote_state().rev = 0;
+  auto &rem = remote_state();
+  rem.catalog_epoch = 0;
+  rem.catalog_rev = 0;
+  rem.live_epoch = 0;
+  rem.live_rev = 0;
+  rem.clear_catalog_staging();
   weather_state().epoch = 0;
   weather_state().rev = 0;
   calendar_state().epoch = 0;
@@ -423,6 +443,7 @@ inline void reset_all_proto_rev_guards() {
   shortcuts_state().staged_pinned_page_titles.clear();
   reset_ephemeral_action_seq_guards();
   proto_mismatch_warn_count() = 0;
+  proto_truncated_records() = 0;
 }
 
 
@@ -617,49 +638,70 @@ bool apply_slots_action(int req_id,
                         DeviceRuntimeState &rt = runtime_state(),
                         bool *out_changed = nullptr);
 
-// Shared notification/alert banner populator for area_context push and show_notification action.
+// Canonical notification/alert banner enqueue & activation helper (bounded 8-slot priority queue).
 inline bool trigger_alert_banner(std::string_view title, std::string_view message,
                                  std::string_view priority, int duration_s,
                                  std::string_view camera_url, int alert_id,
                                  uint32_t now_ms, bool seed_only_if_unseen = false,
                                  AlertBannerState &ab = runtime_state().alert,
-                                 std::string_view camera_entity = "") {
+                                 std::string_view camera_entity = "",
+                                 bool chime = true,
+                                 bool *out_activated = nullptr) {
+  if (out_activated != nullptr) *out_activated = false;
+  bool is_live_update = false;
+  if (alert_id > 0) {
+    if (ab.active && ab.active_alert_id == alert_id) {
+      is_live_update = true;
+    } else {
+      for (const auto &q : ab.queue) {
+        if (q.alert_id == alert_id) {
+          is_live_update = true;
+          break;
+        }
+      }
+    }
+  }
   if (seed_only_if_unseen) {
     if (alert_id < 0) return false;
     if (ab.last_seen_alert_id < 0) {
       ab.last_seen_alert_id = alert_id;
       return false;
     }
-    if (alert_id <= ab.last_seen_alert_id) return false;
-    ab.last_seen_alert_id = alert_id;
+    if (!is_live_update && alert_id <= ab.last_seen_alert_id) return false;
+    if (alert_id > ab.last_seen_alert_id) ab.last_seen_alert_id = alert_id;
   } else {
-    if (alert_id > 0 && alert_id <= ab.last_seen_alert_id) return false;
-    if (alert_id > 0) ab.last_seen_alert_id = alert_id;
+    if (!is_live_update && alert_id > 0 && alert_id <= ab.last_seen_alert_id) return false;
+    if (alert_id > ab.last_seen_alert_id) ab.last_seen_alert_id = alert_id;
   }
 
-  ab.title = title.empty() ? std::string("Notification") : std::string(title);
-  ab.message = std::string(message);
-  ab.priority = priority.empty() ? std::string("normal") : std::string(priority);
-  ab.priority_level = parse_alert_priority(ab.priority);
+  AlertQueueEntry entry{};
+  entry.alert_id = alert_id;
+  entry.title = title.empty() ? std::string("Notification") : std::string(title);
+  entry.message = std::string(message);
+  entry.priority = priority.empty() ? std::string("normal") : std::string(priority);
+  entry.priority_level = parse_alert_priority(entry.priority);
   int dur = (duration_s > 0) ? duration_s : 10;
-  if (dur < 3) dur = 3;
-  if (dur > 60) dur = 60;
-  ab.duration_ms = static_cast<uint32_t>(dur) * 1000U;
-  ab.start_ms = now_ms;
-  ab.camera_url = std::string(camera_url);
-  ab.camera_entity = std::string(camera_entity);
-  if (ab.camera_entity.empty() && !ab.camera_url.empty()) {
-    const size_t epos = ab.camera_url.find("entity_id=");
+  if (dur < kLimitNotifyDurationMinS) dur = kLimitNotifyDurationMinS;
+  if (dur > kLimitNotifyDurationMaxS) dur = kLimitNotifyDurationMaxS;
+  entry.duration_ms = static_cast<uint32_t>(dur) * 1000U;
+  entry.chime = chime;
+  entry.camera_url = std::string(camera_url);
+  entry.camera_entity = std::string(camera_entity);
+  if (entry.camera_entity.empty() && !entry.camera_url.empty()) {
+    const size_t epos = entry.camera_url.find("entity_id=");
     if (epos != std::string::npos) {
       const size_t start = epos + 10U;
-      const size_t amp = ab.camera_url.find('&', start);
-      ab.camera_entity = (amp == std::string::npos)
-                             ? ab.camera_url.substr(start)
-                             : ab.camera_url.substr(start, amp - start);
+      const size_t amp = entry.camera_url.find('&', start);
+      entry.camera_entity = (amp == std::string::npos)
+                                ? entry.camera_url.substr(start)
+                                : entry.camera_url.substr(start, amp - start);
     }
   }
-  ab.active = true;
-  return true;
+
+  bool activated = false;
+  const bool accepted = ab.enqueue_or_activate(std::move(entry), now_ms, activated);
+  if (out_activated != nullptr) *out_activated = activated;
+  return accepted;
 }
 
 // ==============================================================================
@@ -981,14 +1023,16 @@ inline bool try_settle_boot_sync(uint32_t now_ms) noexcept {
 inline bool note_boot_sync_domain_pushed(std::string_view domain, bool starts_cold_wallpaper,
                                          uint32_t now_ms) noexcept {
   auto &st = hello_sync_state();
-  if (domain == "device_prefs") {
+  if (domain == "device_prefs" || domain == "device_prefs_patch") {
     st.synced_domains_mask |= kBootSyncDomPrefs;
-  } else if (domain == "area_context") {
+  } else if (domain == "area_telemetry") {
     st.synced_domains_mask |= kBootSyncDomArea;
     boot_timing_note(BootMilestone::AREA_CTX, now_ms);
+  } else if (domain == "device_media_urls") {
     if (starts_cold_wallpaper) {
       st.wallpaper_fetch_pending = true;
     }
+    return try_settle_boot_sync(now_ms);
   } else if (domain == "shortcuts") {
     st.synced_domains_mask |= kBootSyncDomShortcuts;
   } else {
@@ -1116,13 +1160,13 @@ inline bool has_any_configured_remote() {
 inline bool has_effective_remote_available() {
   if (has_any_configured_remote()) return true;
   const auto &rem = remote_state();
-  return rem.epoch == 0U && rem.cold_has_remote;
+  return rem.catalog_epoch == 0U && rem.cold_has_remote;
 }
 
 inline bool has_effective_cameras_available() noexcept {
   const auto &cs = cameras_state();
   if (count_configured_cameras(cs) > 0) return true;
-  return cs.epoch == 0U && cs.cold_has_cameras;
+  return cs.catalog_epoch == 0U && cs.cold_has_cameras;
 }
 
 inline std::string format_remote_entity_fallback(const std::string &ent) {
@@ -1170,8 +1214,8 @@ inline int &home_hub_broadcast_page() { return home_hub_state().broadcast_page; 
 
 inline int collect_area_categories(std::string *out_cats) {
   const std::string_view src =
-      (area_ctx_state().epoch == 0U) ? std::string_view(kDefaultAreaCategories)
-                                     : std::string_view(area_available_domains_csv());
+      (area_ctx_state().telemetry_epoch == 0U) ? std::string_view(kDefaultAreaCategories)
+                                               : std::string_view(area_available_domains_csv());
   return parse_area_categories_csv(src, out_cats, 8);
 }
 
@@ -1207,10 +1251,6 @@ struct ProtoDomainEffects {
   bool fetch_area_browse{false};
   bool fetch_on_demand_camera{false};
   bool sync_camera_stream{false};
-  bool alert_triggered{false};
-  AlertChimeId alert_chime{AlertChimeId::None};
-  bool fetch_alert_camera{false};
-  bool release_alert_camera_art{false};
   bool stop_wallpaper_fetch{false};
   bool release_wallpaper_art{false};
   bool fetch_wallpaper{false};
@@ -1272,11 +1312,13 @@ class ProtoDomainReducer {
   ProtoDomainEffects reduce(std::string_view domain, const ProtoReduceContext &ctx);
 
  private:
-  LATTER_NOINLINE void reduce_area_context_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_area_telemetry_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_device_media_urls_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_device_runtime_config_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
   LATTER_NOINLINE void reduce_home_hub_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
   LATTER_NOINLINE void reduce_cameras_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
   LATTER_NOINLINE void reduce_active_media_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
-  LATTER_NOINLINE void reduce_remote_config_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_remote_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
   LATTER_NOINLINE void reduce_other_domains_(std::string_view sv_dom, const ProtoReduceContext &ctx,
                                              ProtoDomainEffects &eff);
 
@@ -1290,7 +1332,7 @@ class ProtoDomainReducer {
   std::string prev_spk_name_{};
   std::string prev_art_{};
   bool prev_is_local_{false};
-  bool area_ctx_primed_{false};
+  bool area_telemetry_primed_{false};
   bool active_media_primed_{false};
   bool prev_default_playing_{false};
   int prev_vol_pct_{-1};
@@ -1306,17 +1348,17 @@ class ProtoDomainReducer {
   std::string prev_area_name_{};
   float prev_area_temp_{NAN};
   float prev_area_humidity_{NAN};
-  std::string prev_climates_summary_{};
+  uint64_t prev_climates_hash_{0ULL};
   int prev_remote_slot_{-1};
   bool remote_cfg_primed_{false};
   bool cameras_primed_{false};
   bool prev_has_remote_{false};
   bool prev_has_cameras_{false};
-  std::string prev_cameras_summary_{};
+  uint64_t prev_cameras_catalog_hash_{0ULL};
   std::string prev_camera_stream_url_{};
   std::string prev_screensaver_cameras_{};
   std::string prev_doorbell_talk_state_{};
-  std::string prev_calendars_meta_{};
+  uint64_t prev_calendars_meta_hash_{0ULL};
   bool prev_dns_wallpaper_{false};
 };
 
@@ -1440,7 +1482,7 @@ inline bool is_screensaver_camera_active(const DeviceRuntimeState &rs = runtime_
   if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) != "Camera View") {
     return false;
   }
-  if (cs.cameras_summary.empty()) {
+  if (cs.records.empty()) {
     return false;
   }
   return !cs.camera_stream_url.empty() || !cs.camera_snapshot_url.empty();
@@ -1490,10 +1532,10 @@ inline bool is_p4_live_doorbell_popup_enabled(
 }
 
 
-std::string resolve_active_carousel_camera_id(const std::string &cameras_summary,
+std::string resolve_active_carousel_camera_id(const std::vector<CameraRecord> &cams,
                                               const std::string &fallback_cam_url);
 std::string build_carousel_camera_url(const std::string &base_cam_url,
-                                      const std::string &cameras_summary,
+                                      const std::vector<CameraRecord> &cams,
                                       uint32_t now_ms);
 
 bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms = 0U);
@@ -1628,6 +1670,8 @@ DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
 struct DismissAlertOutcome {
   bool resume_music{false};
   bool resync_camera_stream{false};
+  bool advanced_next{false};
+  bool fetch_next_camera{false};
 };
 
 bool publish_display_state_if_changed(bool time_valid, int hour);

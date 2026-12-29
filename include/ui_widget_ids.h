@@ -146,6 +146,8 @@ namespace WidgetId {
   static constexpr uint16_t VACUUM_ACTION_BASE  = 670;  // 670..675 (0=start..5=locate)
   static constexpr uint16_t VACUUM_PREV_BTN     = 676;
   static constexpr uint16_t VACUUM_NEXT_BTN     = 677;
+  static constexpr uint16_t ALARM_PREV_BTN      = 678;
+  static constexpr uint16_t ALARM_NEXT_BTN      = 679;
   static constexpr uint16_t AREA_MORE_CAT_BASE  = 680;  // 680..687 (overflow Area domain TileGrid)
   static constexpr uint16_t AREA_PICKER_TILE_BASE = 690;  // 690..701 (param = slot_idx; up to 12 Area TileGrid tiles)
   static constexpr uint16_t HOME_HUB_MORE_CAT_BASE = 702; // 702..709 (overflow Home Hub TileGrid)

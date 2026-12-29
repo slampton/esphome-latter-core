@@ -28,9 +28,28 @@ inline constexpr AlertChimeId resolve_alert_chime(bool is_doorbell, std::string_
   return AlertChimeId::Notify;
 }
 
+inline constexpr int kMaxAlertQueue = kLimitAlertQueueMax;
+
+struct AlertQueueEntry {
+  int alert_id = -1;
+  std::string title = "";
+  std::string message = "";
+  std::string priority = "normal";
+  AlertPriority priority_level = AlertPriority::Normal;
+  uint32_t duration_ms = 10000U;
+  bool chime = true;
+  std::string camera_url = "";
+  std::string camera_entity = "";
+
+  bool is_critical() const noexcept {
+    return priority_level == AlertPriority::Critical || priority == "critical";
+  }
+};
+
 struct AlertBannerState {
   bool active = false;
   bool chime_active = false;
+  int active_alert_id = -1;
   std::string title = "";
   std::string message = "";
   std::string priority = "normal";
@@ -41,9 +60,156 @@ struct AlertBannerState {
   uint32_t start_ms = 0;
   uint32_t duration_ms = 10000U;
   int last_seen_alert_id = -1;
+  std::vector<AlertQueueEntry> queue{};
 
   bool is_critical() const noexcept {
     return priority_level == AlertPriority::Critical || priority == "critical";
+  }
+  int queued_count() const noexcept { return static_cast<int>(queue.size()); }
+  int total_count() const noexcept { return (active ? 1 : 0) + queued_count(); }
+
+  void activate_entry(const AlertQueueEntry &entry, uint32_t now_ms) {
+    active = true;
+    active_alert_id = entry.alert_id;
+    title = entry.title;
+    message = entry.message;
+    priority = entry.priority;
+    priority_level = entry.priority_level;
+    duration_ms = entry.duration_ms;
+    chime_active = entry.chime;
+    if (camera_url != entry.camera_url) {
+      loaded_camera_url.clear();
+    }
+    camera_url = entry.camera_url;
+    camera_entity = entry.camera_entity;
+    start_ms = now_ms;
+    if (entry.alert_id > 0) {
+      last_seen_alert_id = entry.alert_id;
+    }
+  }
+
+  AlertQueueEntry snapshot_active() const {
+    AlertQueueEntry cur{};
+    cur.alert_id = active_alert_id;
+    cur.title = title;
+    cur.message = message;
+    cur.priority = priority;
+    cur.priority_level = priority_level;
+    cur.duration_ms = duration_ms;
+    cur.chime = chime_active;
+    cur.camera_url = camera_url;
+    cur.camera_entity = camera_entity;
+    return cur;
+  }
+
+  bool enqueue_or_activate(AlertQueueEntry entry, uint32_t now_ms, bool &out_activated) {
+    out_activated = false;
+    if (entry.alert_id > 0 && active && entry.alert_id == active_alert_id) {
+      activate_entry(entry, now_ms);
+      out_activated = true;
+      return true;
+    }
+    if (entry.alert_id > 0) {
+      for (auto &q : queue) {
+        if (q.alert_id == entry.alert_id) {
+          q = std::move(entry);
+          return true;
+        }
+      }
+    }
+    if (!active) {
+      activate_entry(entry, now_ms);
+      out_activated = true;
+      return true;
+    }
+    // Critical alert preempts non-critical active banner (demoting active alert to queue front).
+    if (entry.is_critical() && !is_critical()) {
+      AlertQueueEntry demoted = snapshot_active();
+      demoted.chime = false;
+      if (static_cast<int>(queue.size()) >= kMaxAlertQueue) {
+        // Evict oldest non-critical entry from tail if possible.
+        bool evicted = false;
+        for (int i = static_cast<int>(queue.size()) - 1; i >= 0; --i) {
+          if (!queue[static_cast<size_t>(i)].is_critical()) {
+            queue.erase(queue.begin() + i);
+            evicted = true;
+            break;
+          }
+        }
+        if (!evicted && !queue.empty()) {
+          queue.pop_back();
+        }
+      }
+      queue.insert(queue.begin(), std::move(demoted));
+      activate_entry(entry, now_ms);
+      out_activated = true;
+      return true;
+    }
+    // Queue bounded at kMaxAlertQueue; critical alerts insert ahead of non-critical entries.
+    if (static_cast<int>(queue.size()) >= kMaxAlertQueue) {
+      if (entry.is_critical()) {
+        bool evicted = false;
+        for (int i = static_cast<int>(queue.size()) - 1; i >= 0; --i) {
+          if (!queue[static_cast<size_t>(i)].is_critical()) {
+            queue.erase(queue.begin() + i);
+            evicted = true;
+            break;
+          }
+        }
+        if (!evicted) {
+          note_proto_truncated_records("alert_queue", 1U);
+          return false;
+        }
+      } else {
+        // Drop oldest non-critical to make space for newer alert, keeping queue fresh.
+        bool evicted = false;
+        for (size_t i = 0; i < queue.size(); ++i) {
+          if (!queue[i].is_critical()) {
+            queue.erase(queue.begin() + static_cast<ptrdiff_t>(i));
+            evicted = true;
+            break;
+          }
+        }
+        note_proto_truncated_records("alert_queue", 1U);
+        if (!evicted) return false;
+      }
+    }
+    if (entry.is_critical()) {
+      auto it = queue.begin();
+      while (it != queue.end() && it->is_critical()) {
+        ++it;
+      }
+      queue.insert(it, std::move(entry));
+    } else {
+      queue.push_back(std::move(entry));
+    }
+    return true;
+  }
+
+  bool advance_next(uint32_t now_ms) {
+    if (queue.empty()) {
+      active = false;
+      chime_active = false;
+      active_alert_id = -1;
+      camera_url.clear();
+      camera_entity.clear();
+      loaded_camera_url.clear();
+      return false;
+    }
+    AlertQueueEntry next = std::move(queue.front());
+    queue.erase(queue.begin());
+    activate_entry(next, now_ms);
+    return true;
+  }
+
+  void clear_all() {
+    active = false;
+    chime_active = false;
+    active_alert_id = -1;
+    camera_url.clear();
+    camera_entity.clear();
+    loaded_camera_url.clear();
+    queue.clear();
   }
 };
 
@@ -128,17 +294,41 @@ struct CameraRecord {
 };
 
 struct CamerasState {
-  uint32_t epoch = 0;
-  uint32_t rev = 0;
+  uint32_t catalog_epoch = 0;
+  uint32_t catalog_rev = 0;
+  uint32_t live_epoch = 0;
+  uint32_t live_rev = 0;
+  uint64_t catalog_hash = 0ULL;
+  // Multi-chunk staging for cameras_catalog atomic commit
+  uint32_t stage_epoch = 0;
+  uint32_t stage_rev = 0;
+  uint16_t stage_next_chunk = 0;
+  uint16_t stage_chunk_count = 0;
+  std::string stage_snapshot_url = "";
+  std::string stage_stream_url = "";
+  std::string stage_screensaver_cameras = "";
+  std::vector<CameraRecord> stage_records{};
+  std::vector<std::string> stage_reply_phrases{};
+
   std::string camera_snapshot_url = "";
   std::string camera_stream_url = "";
-  std::string cameras_summary = "";
   std::string doorbell_talk_state = "";
-  std::string doorbell_reply_phrases = "";
   std::string screensaver_cameras = "";
-  std::string parsed_cameras_summary = "";
   std::vector<CameraRecord> records{};
-  bool cold_has_cameras = false;  // Cold-boot structural hint from HibernateSnapshot until live cameras arrives
+  std::vector<std::string> reply_phrases{};
+  bool cold_has_cameras = false;  // Cold-boot structural hint from HibernateSnapshot until live cameras_catalog arrives
+
+  void clear_catalog_staging() {
+    stage_epoch = 0U;
+    stage_rev = 0U;
+    stage_next_chunk = 0U;
+    stage_chunk_count = 0U;
+    stage_snapshot_url.clear();
+    stage_stream_url.clear();
+    stage_screensaver_cameras.clear();
+    stage_records.clear();
+    stage_reply_phrases.clear();
+  }
 };
 
 extern CamerasState g_cameras_state;
@@ -147,92 +337,87 @@ inline CamerasState &cameras_state() noexcept {
   return g_cameras_state;
 }
 
-bool parse_proto_cameras_payload(std::string_view payload, CamerasState &st = cameras_state());
+bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState &st = cameras_state());
+bool parse_proto_cameras_live_payload(std::string_view payload, CamerasState &st = cameras_state());
 
-inline int parse_cameras_records(std::string_view raw, std::vector<CameraRecord> &out,
-                                 int max_slots = MAX_CAMERA_SLOTS) {
-  out.clear();
+inline int append_cameras_records(std::string_view raw, std::vector<CameraRecord> &out,
+                                  int max_slots = MAX_CAMERA_SLOTS) {
   if (raw.empty() || max_slots <= 0) return 0;
   const int cap = (max_slots < MAX_CAMERA_SLOTS) ? max_slots : MAX_CAMERA_SLOTS;
+  int added = 0;
+  uint32_t dropped = 0U;
   size_t pos = 0U;
-  while (pos <= raw.size() && static_cast<int>(out.size()) < cap) {
+  while (pos <= raw.size()) {
     const size_t sep = raw.find(kProtocolRecordSep, pos);
     const std::string_view rec =
         (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
     if (!rec.empty()) {
-      std::string_view f[5]{};
-      const size_t fc = proto_split_fields(rec, f, 5, '|');
-      if (fc >= 5U && !f[0].empty()) {
-        CameraRecord item{};
-        item.entity_id = proto_unescape_subfield(f[0]);
-        item.name = f[1].empty() ? item.entity_id : proto_unescape_subfield(f[1]);
-        item.area_id = proto_unescape_subfield(f[2]);
-        uint16_t parsed_caps = 0;
-        if (!f[3].empty()) {
-          const std::string_view cv = f[3];
-          if (cv.rfind("0x", 0) == 0 || cv.rfind("0X", 0) == 0) {
-            uint32_t acc = 0;
-            for (size_t i = 2; i < cv.size(); ++i) {
-              const char ch = cv[i];
-              if (ch >= '0' && ch <= '9') acc = (acc << 4) | static_cast<uint32_t>(ch - '0');
-              else if (ch >= 'a' && ch <= 'f') acc = (acc << 4) | static_cast<uint32_t>(10 + ch - 'a');
-              else if (ch >= 'A' && ch <= 'F') acc = (acc << 4) | static_cast<uint32_t>(10 + ch - 'A');
-              else break;
+      if (static_cast<int>(out.size()) >= cap) {
+        ++dropped;
+      } else {
+        std::string_view f[5]{};
+        const size_t fc = proto_split_fields(rec, f, 5, '|');
+        if (fc >= 5U && !f[0].empty()) {
+          CameraRecord item{};
+          item.entity_id = proto_unescape_subfield(f[0]);
+          item.name = f[1].empty() ? item.entity_id : proto_unescape_subfield(f[1]);
+          item.area_id = proto_unescape_subfield(f[2]);
+          uint16_t parsed_caps = 0;
+          if (!f[3].empty()) {
+            const std::string_view cv = f[3];
+            if (cv.rfind("0x", 0) == 0 || cv.rfind("0X", 0) == 0) {
+              uint32_t acc = 0;
+              for (size_t i = 2; i < cv.size(); ++i) {
+                const char ch = cv[i];
+                if (ch >= '0' && ch <= '9') acc = (acc << 4) | static_cast<uint32_t>(ch - '0');
+                else if (ch >= 'a' && ch <= 'f') acc = (acc << 4) | static_cast<uint32_t>(10 + ch - 'a');
+                else if (ch >= 'A' && ch <= 'F') acc = (acc << 4) | static_cast<uint32_t>(10 + ch - 'A');
+                else break;
+              }
+              parsed_caps = static_cast<uint16_t>(acc & 0xFFFFU);
+            } else if (cv[0] >= '0' && cv[0] <= '9') {
+              parsed_caps = static_cast<uint16_t>(proto_parse_u32(cv, 0U) & 0xFFFFU);
             }
-            parsed_caps = static_cast<uint16_t>(acc & 0xFFFFU);
-          } else if (cv[0] >= '0' && cv[0] <= '9') {
-            parsed_caps = static_cast<uint16_t>(proto_parse_u32(cv, 0U) & 0xFFFFU);
           }
+          item.caps = parsed_caps;
+          item.unlock_entity = proto_unescape_subfield(f[4]);
+          out.push_back(std::move(item));
+          ++added;
         }
-        item.caps = parsed_caps;
-        item.unlock_entity = proto_unescape_subfield(f[4]);
-        out.push_back(std::move(item));
       }
     }
     if (sep == std::string_view::npos) break;
     pos = sep + 1U;
   }
-  return static_cast<int>(out.size());
+  if (dropped > 0U) {
+    note_proto_truncated_records("cameras_catalog", dropped);
+  }
+  return added;
 }
 
-inline const std::vector<CameraRecord> &resolved_camera_records(const CamerasState &cs = cameras_state()) {
-  if (cs.parsed_cameras_summary == cs.cameras_summary) {
-    return cs.records;
-  }
-  static std::string s_cached_raw;
-  static std::vector<CameraRecord> s_cached_recs;
-  if (s_cached_raw != cs.cameras_summary) {
-    parse_cameras_records(cs.cameras_summary, s_cached_recs, MAX_CAMERA_SLOTS);
-    s_cached_raw = cs.cameras_summary;
-  }
-  return s_cached_recs;
+inline int parse_cameras_records(std::string_view raw, std::vector<CameraRecord> &out,
+                                 int max_slots = MAX_CAMERA_SLOTS) {
+  out.clear();
+  return append_cameras_records(raw, out, max_slots);
+}
+
+inline const std::vector<CameraRecord> &resolved_camera_records(const CamerasState &cs = cameras_state()) noexcept {
+  return cs.records;
 }
 
 inline int count_configured_cameras(const CamerasState &cs = cameras_state()) noexcept {
-  if (!cs.cameras_summary.empty()) {
-    if (cs.parsed_cameras_summary == cs.cameras_summary) {
-      if (!cs.records.empty()) return static_cast<int>(cs.records.size());
-    } else {
-      int valid = 0;
-      size_t pos = 0U;
-      while (pos <= cs.cameras_summary.size() && valid < MAX_CAMERA_SLOTS) {
-        const size_t sep = cs.cameras_summary.find(kProtocolRecordSep, pos);
-        const std::string_view rec =
-            (sep == std::string_view::npos)
-                ? std::string_view(cs.cameras_summary).substr(pos)
-                : std::string_view(cs.cameras_summary).substr(pos, sep - pos);
-        if (!rec.empty()) {
-          std::string_view f[5]{};
-          const size_t fc = proto_split_fields(rec, f, 5, '|');
-          if (fc >= 5U && !f[0].empty()) ++valid;
-        }
-        if (sep == std::string_view::npos) break;
-        pos = sep + 1U;
-      }
-      if (valid > 0) return valid;
-    }
-  }
+  if (!cs.records.empty()) return static_cast<int>(cs.records.size());
   return (!cs.camera_stream_url.empty() || !cs.camera_snapshot_url.empty()) ? 1 : 0;
+}
+
+inline int resolved_doorbell_reply_phrases(const CamerasState &cs, std::vector<std::string> &out) {
+  out = cs.reply_phrases;
+  if (out.empty()) {
+    out.emplace_back("Be right there.");
+    out.emplace_back("Leave it at the door.");
+    out.emplace_back("Not interested, thanks.");
+  }
+  return static_cast<int>(out.size());
 }
 
 
@@ -258,48 +443,63 @@ inline bool can_start_online_art_fetch(bool has_existing_buffer = false) noexcep
 }
 
 
-inline int parse_broadcast_phrases(const std::string &raw, std::vector<std::string> &out) {
+inline int parse_broadcast_phrases(std::string_view raw, std::vector<std::string> &out) {
   out.clear();
+  uint32_t dropped = 0U;
   size_t start = 0;
-  while (start < raw.size() && out.size() < static_cast<size_t>(kMaxBroadcastPhrases)) {
+  while (start < raw.size()) {
     const size_t sep = raw.find(kProtocolRecordSep, start);
     const std::string_view rec =
-        (sep == std::string::npos) ? std::string_view(raw).substr(start)
-                                   : std::string_view(raw).substr(start, sep - start);
+        (sep == std::string_view::npos) ? raw.substr(start) : raw.substr(start, sep - start);
     const std::string_view trimmed = trim_ascii_ws(rec);
     if (!trimmed.empty()) {
-      const std::string unescaped = proto_unescape_subfield(trimmed);
-      const std::string_view cleaned = trim_ascii_ws(unescaped);
-      if (!cleaned.empty()) {
-        out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitBroadcastPhraseMaxBytes)));
+      if (out.size() >= static_cast<size_t>(kMaxBroadcastPhrases)) {
+        ++dropped;
+      } else {
+        const std::string unescaped = proto_unescape_subfield(trimmed);
+        const std::string_view cleaned = trim_ascii_ws(unescaped);
+        if (!cleaned.empty()) {
+          out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitBroadcastPhraseMaxBytes)));
+        }
       }
     }
-    if (sep == std::string::npos) break;
+    if (sep == std::string_view::npos) break;
     start = sep + 1;
+  }
+  if (dropped > 0U) {
+    note_proto_truncated_records("broadcast_phrases", dropped);
   }
   return static_cast<int>(out.size());
 }
 
-inline int parse_doorbell_reply_phrases(const std::string &raw, std::vector<std::string> &out) {
+inline int parse_doorbell_reply_phrases(std::string_view raw, std::vector<std::string> &out,
+                                        bool include_defaults = true) {
   out.clear();
+  uint32_t dropped = 0U;
   size_t start = 0;
-  while (start < raw.size() && out.size() < static_cast<size_t>(kMaxDoorbellReplyPhrases)) {
+  while (start < raw.size()) {
     const size_t sep = raw.find(kProtocolRecordSep, start);
     const std::string_view rec =
-        (sep == std::string::npos) ? std::string_view(raw).substr(start)
-                                   : std::string_view(raw).substr(start, sep - start);
+        (sep == std::string_view::npos) ? raw.substr(start) : raw.substr(start, sep - start);
     const std::string_view trimmed = trim_ascii_ws(rec);
     if (!trimmed.empty()) {
-      const std::string unescaped = proto_unescape_subfield(trimmed);
-      const std::string_view cleaned = trim_ascii_ws(unescaped);
-      if (!cleaned.empty()) {
-        out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitDoorbellReplyPhraseMaxBytes)));
+      if (out.size() >= static_cast<size_t>(kMaxDoorbellReplyPhrases)) {
+        ++dropped;
+      } else {
+        const std::string unescaped = proto_unescape_subfield(trimmed);
+        const std::string_view cleaned = trim_ascii_ws(unescaped);
+        if (!cleaned.empty()) {
+          out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitDoorbellReplyPhraseMaxBytes)));
+        }
       }
     }
-    if (sep == std::string::npos) break;
+    if (sep == std::string_view::npos) break;
     start = sep + 1;
   }
-  if (out.empty()) {
+  if (dropped > 0U) {
+    note_proto_truncated_records("doorbell_reply_phrases", dropped);
+  }
+  if (include_defaults && out.empty()) {
     out.emplace_back("Be right there.");
     out.emplace_back("Leave it at the door.");
     out.emplace_back("Not interested, thanks.");
@@ -561,13 +761,12 @@ struct ScreensaverCameraSelection {
 };
 
 inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
-    std::string_view cameras_summary,
+    const std::vector<CameraRecord> &cams_vec,
     std::string_view screensaver_cameras_wire,
     uint8_t layout_idx) {
   ScreensaverCameraSelection out{};
-  static std::vector<CameraRecord> s_ss_cams;
-  const int cam_cnt = parse_cameras_records(cameras_summary, s_ss_cams, MAX_CAMERA_SLOTS);
-  const CameraRecord *cams = s_ss_cams.data();
+  const int cam_cnt = static_cast<int>(cams_vec.size());
+  const CameraRecord *cams = cams_vec.data();
   if (cam_cnt <= 0) {
     return out;
   }

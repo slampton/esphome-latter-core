@@ -59,7 +59,11 @@ BrowseSlotItem *find_area_entity_slot_by_id(DeviceRuntimeState &rs, std::string_
 
 void do_execute_alarm_action() {
   auto &ar = runtime_state().area;
-  latter_core::emit_alarm_action(ar.alarm_service, ar.target_code);
+  const AlarmPanelItem *panel = home_hub_state().active_alarm();
+  const std::string_view ent =
+      (panel != nullptr && !panel->entity_id.empty()) ? std::string_view(panel->entity_id)
+                                                      : std::string_view("home_hub.alarm");
+  latter_core::emit_alarm_action(ar.alarm_service, ar.target_code, ent);
   latter_rpc::secure_zero_string(ar.target_code);
   ar.target_code.clear();
 }
@@ -252,7 +256,8 @@ void TouchGestureEngine::activate_shortcut_item_(const ShortcutItem &item, Short
     rt.schedule_disp();
     return;
   }
-  if (ui::requires_perimeter_pin_prompt(pol, item.target, item.action, 100, effective_alarm_caps())) {
+  if (ui::requires_perimeter_pin_prompt(pol, item.target, item.action, 100,
+                                        effective_alarm_caps(home_hub_state(), item.target))) {
     rs.nav.pending_shortcut_entity_id = item.target;
     rs.nav.pending_shortcut_action = item.action;
     rs.nav.pending_shortcut_label = item.label;
@@ -483,8 +488,12 @@ bool TouchGestureEngine::gate_or_dispatch_area_action(const std::string &domain_
 bool TouchGestureEngine::gate_or_dispatch_alarm_action(const std::string &action, uint32_t now_ms,
                                                        std::string_view success_feedback) {
   auto &rs = runtime_state();
+  const auto &hub = home_hub_state();
+  const AlarmPanelItem *panel = hub.active_alarm();
+  const std::string target_ent =
+      (panel != nullptr && !panel->entity_id.empty()) ? panel->entity_id : std::string("home_hub.alarm");
   const std::string &pol = area_ctx_state().security_pin_policy;
-  if (ui::is_perimeter_action_blocked(pol, "home_hub.alarm", action, 100)) {
+  if (ui::is_perimeter_action_blocked(pol, target_ent, action, 100)) {
     pending_pin_feedback_.clear();
     rs.area.action_feedback = "Blocked by Security Policy";
     rs.area.feedback_timer = now_ms;
@@ -492,7 +501,8 @@ bool TouchGestureEngine::gate_or_dispatch_alarm_action(const std::string &action
     return false;
   }
   rs.area.alarm_service = action;
-  if (ui::requires_perimeter_pin_prompt(pol, "home_hub.alarm", action, 100)) {
+  if (ui::requires_perimeter_pin_prompt(pol, target_ent, action, 100,
+                                        effective_alarm_caps(hub, target_ent))) {
     pending_pin_feedback_ = std::string(success_feedback);
     rs.area.action_feedback.clear();
     ui::pin_pad_open(ui::PinPadTargetKind::ALARM_ACTION,
@@ -521,7 +531,7 @@ bool TouchGestureEngine::gate_or_dispatch_doorbell_unlock(uint32_t now_ms) {
   const std::string active_ent =
       (rs.alert.active && !rs.alert.camera_entity.empty())
           ? rs.alert.camera_entity
-          : resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url);
+          : resolve_active_carousel_camera_id(cs.records, cs.camera_snapshot_url);
   const int cam_idx = find_camera_index_by_entity(cams.data(), cam_cnt, active_ent);
   const CameraRecord *cam = (cam_idx >= 0) ? &cams[static_cast<size_t>(cam_idx)] : nullptr;
   if (cam == nullptr || !cam->has_unlock()) {
@@ -1803,8 +1813,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     const int swipe_bot_y = hh_has_bar ? ly.mode_bar_zone_top() : SCREEN_H;
     if (home_hub_tab() == HomeHubTab::INTERCOM &&
         !broadcast_dictation_active(rs) && v_dir != 0 && gest.start_y < swipe_bot_y) {
-      std::vector<std::string> phrases;
-      const int total_cnt = parse_broadcast_phrases(home_hub_state().broadcast_phrases, phrases);
+      const int total_cnt = home_hub_state().broadcast_phrase_count();
       const int per_pg = home_hub_broadcast_per_page(hh_has_bar);
       const int tot_pg = std::max(1, (total_cnt + per_pg - 1) / per_pg);
       bool changed = false;
@@ -1835,6 +1844,17 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
             ++hub.local_mutation_seq;
             mark_dirty_full();
           }
+          rt_.schedule_disp();
+          return true;
+        }
+        if (home_hub_tab() == HomeHubTab::ALARM && hub.alarm_count() > 1) {
+          commit_swipe();
+          hub.alarm_idx = step_wrap(std::clamp(hub.alarm_idx, 0, hub.alarm_count() - 1),
+                                    h_dir, hub.alarm_count());
+          if (const auto *ap = hub.active_alarm()) {
+            rs.area.alarm_state = ap->state;
+          }
+          mark_dirty_full();
           rt_.schedule_disp();
           return true;
         }
@@ -1869,7 +1889,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     if (rs.cameras.quick_reply_open) {
       if (v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
         std::vector<std::string> replies;
-        const int reply_cnt = parse_doorbell_reply_phrases(cs.doorbell_reply_phrases, replies);
+        const int reply_cnt = resolved_doorbell_reply_phrases(cs, replies);
         const int active_cam_idx =
             (rs.cameras.tab == CamerasTab::PINNED && pinned_idx >= 0)
                 ? pinned_idx

@@ -718,13 +718,16 @@ std::string build_verify_wire_dump() {
       (cwin.count > 0) ? std::string_view(cwin.events[0].location)
                        : (cal_rec_n > 0U ? cal_recs[0].location : std::string_view{});
 
-  std::vector<std::string> phrases;
-  const int phrase_cnt = parse_broadcast_phrases(hh.broadcast_phrases, phrases);
+  const int phrase_cnt = hh.broadcast_phrase_count();
 
   std::string out;
   out.reserve(4096U);
   out += "{\"ok\":true,\"core_rev\":";
   out += std::to_string(LATTER_CORE_REV);
+  out += ",\"proto_truncated_records\":";
+  out += std::to_string(proto_truncated_records());
+  out += ",\"hit_table_dropped_max\":";
+  out += std::to_string(frame_hits().dropped_max);
 
   out += ",\"prefs\":{\"prefs_seq\":";
   out += std::to_string(prefs.prefs_seq);
@@ -831,10 +834,13 @@ std::string build_verify_wire_dump() {
   out += std::to_string(static_cast<int>(ac.area_ambient_pct));
   out += ",\"security_pin_policy\":";
   json_append_escaped(out, ac.security_pin_policy);
+  const auto *active_al = hh.active_alarm();
   out += ",\"alarm_entity\":";
-  json_append_escaped(out, hh.alarm_entity);
+  json_append_escaped(out, active_al != nullptr ? std::string_view(active_al->entity_id) : std::string_view{});
   out += ",\"alarm_caps\":";
-  out += std::to_string(hh.alarm_caps);
+  out += std::to_string(active_al != nullptr ? active_al->caps : 0U);
+  out += ",\"alarm_state\":";
+  json_append_escaped(out, active_al != nullptr ? std::string_view(active_al->state) : std::string_view{});
   out += ",\"broadcast_phrase_count\":";
   out += std::to_string(phrase_cnt);
   out += ",\"slot_count\":";
@@ -886,11 +892,15 @@ std::string build_verify_wire_dump() {
   json_append_escaped(out, slot0 != nullptr ? std::string_view(slot0->name) : std::string_view{});
   out += ",\"slot0_entity\":";
   json_append_escaped(out, slot0 != nullptr ? std::string_view(slot0->entity_id) : std::string_view{});
+  out += ",\"slot0_is_on\":";
+  out += (slot0 != nullptr && slot0->is_on) ? "true" : "false";
   out += "}";
 
-  std::vector<std::string> db_replies;
-  parse_doorbell_reply_phrases(cs.doorbell_reply_phrases, db_replies);
-  out += ",\"home_hub\":{\"thermostat_count\":";
+  out += ",\"home_hub\":{\"alarm_count\":";
+  out += std::to_string(hh.alarm_count());
+  out += ",\"first_alarm_name\":";
+  json_append_escaped(out, !hh.alarms.empty() ? std::string_view(hh.alarms[0].name) : std::string_view{});
+  out += ",\"thermostat_count\":";
   out += std::to_string(hh.thermostat_count());
   out += ",\"first_thermostat_name\":";
   json_append_escaped(out, !hh.thermostats.empty() ? std::string_view(hh.thermostats[0].name) : std::string_view{});
@@ -907,7 +917,9 @@ std::string build_verify_wire_dump() {
   out += ",\"camera_count\":";
   out += std::to_string(cs.records.size());
   out += ",\"doorbell_reply_count\":";
-  out += std::to_string(db_replies.size());
+  out += std::to_string(cs.reply_phrases.size());
+  out += ",\"doorbell_talk_state\":";
+  json_append_escaped(out, cs.doorbell_talk_state);
   out += "}";
 
   out += ",\"shortcuts\":{\"dock_count\":";
@@ -987,29 +999,7 @@ int run_verify_wire_cli() {
       (void)json_get_string(line, "domain", domain);
       (void)json_get_string(line, "payload", payload);
       const uint32_t now_ms = static_cast<uint32_t>(json_get_int(line, "now_ms", 1000));
-      bool parsed = false;
-      if (domain == "area_context") {
-        parsed = parse_proto_area_ctx_payload(payload, area_ctx_state());
-      } else if (domain == "home_hub") {
-        parsed = parse_proto_home_hub_payload(payload, home_hub_state());
-      } else if (domain == "cameras") {
-        parsed = parse_proto_cameras_payload(payload, cameras_state());
-      } else if (domain == "active_media") {
-        parsed = parse_proto_media_payload(payload, media_state());
-      } else if (domain == "remote_config") {
-        parsed = parse_proto_remote_payload(payload, remote_state());
-        if (parsed) parse_latter_remote_slots_summary(remote_state().slots_summary);
-      } else if (domain == "weather_forecast") {
-        parsed = parse_proto_weather_payload(payload, weather_state());
-      } else if (domain == "calendar_agenda") {
-        parsed = parse_proto_calendar_payload(payload, calendar_state());
-      } else if (domain == "device_prefs") {
-        uint32_t eff_mask = 0U;
-        parsed = parse_proto_device_prefs_payload(payload, eff_mask, now_ms);
-        device_prefs_state().last_effects = eff_mask;
-      } else if (domain == "shortcuts") {
-        parsed = parse_proto_shortcuts_payload(payload, shortcuts_state());
-      }
+      const bool parsed = dispatch_proto_domain_push(domain, payload, now_ms);
       ProtoDomainEffects eff{};
       if (parsed) {
         ProtoReduceContext rctx{};
@@ -1018,7 +1008,8 @@ int run_verify_wire_cli() {
       }
       std::cout << "{\"ok\":true,\"parsed\":" << (parsed ? "true" : "false")
                 << ",\"sync_brightness\":" << (eff.sync_display_brightness ? "true" : "false")
-                << ",\"mismatch_warns\":" << proto_mismatch_warn_count() << "}\n"
+                << ",\"mismatch_warns\":" << proto_mismatch_warn_count()
+                << ",\"proto_truncated_records\":" << proto_truncated_records() << "}\n"
                 << std::flush;
     } else if (op == "set_slots") {
       std::string mode_str;

@@ -1484,7 +1484,8 @@ bool requires_perimeter_pin_prompt(const std::string &policy, const std::string 
 bool requires_perimeter_pin_prompt(const std::string &policy, const std::string &domain_or_entity,
                                    const std::string &action, int level) {
   return requires_perimeter_pin_prompt(
-      policy, domain_or_entity, action, level, effective_alarm_caps());
+      policy, domain_or_entity, action, level,
+      effective_alarm_caps(home_hub_state(), domain_or_entity));
 }
 
 void pin_pad_modal(Rgb565Surface &it, int cx, uint32_t now_ms,

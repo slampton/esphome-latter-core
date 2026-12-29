@@ -1063,7 +1063,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
-  LATTER_CHECK(LATTER_CORE_REV == 2026122802L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026122803L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 1U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1078,8 +1078,10 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   LATTER_CHECK(!latter_core::shortcuts_state().dock_configured);
   LATTER_CHECK(latter_core::weather_state().condition.empty());
 
-  latter_core::area_ctx_state().epoch = 42U;
-  latter_core::area_ctx_state().rev = 9U;
+  latter_core::area_ctx_state().telemetry_epoch = 42U;
+  latter_core::area_ctx_state().telemetry_rev = 9U;
+  latter_core::area_ctx_state().media_epoch = 42U;
+  latter_core::area_ctx_state().media_rev = 9U;
   latter_core::area_ctx_state().area_name = "Primary Suite";
   latter_core::area_ctx_state().wallpaper_url = std::string(latter_core::kDayNightSkyWallpaperUrl);
   latter_core::weather_state().epoch = 42U;
@@ -1130,15 +1132,17 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   LATTER_CHECK(latter_core::weather_state().condition.empty());
   LATTER_CHECK(std::isnan(latter_core::weather_state().temperature));
   LATTER_CHECK(latter_core::weather_state().sun_state.empty());
-  LATTER_CHECK(latter_core::area_ctx_state().epoch == 0U && latter_core::area_ctx_state().rev == 0U);
+  LATTER_CHECK(latter_core::area_ctx_state().telemetry_epoch == 0U && latter_core::area_ctx_state().telemetry_rev == 0U);
   LATTER_CHECK(latter_core::weather_state().epoch == 0U && latter_core::weather_state().rev == 0U);
   LATTER_CHECK(latter_core::shortcuts_state().epoch == 0U && latter_core::shortcuts_state().rev == 0U);
 
   latter_core::shortcuts_state().live_received = true;
   latter_core::shortcuts_state().dock_items.clear();
   latter_core::area_ctx_state().area_name = "Office";
-  latter_core::area_ctx_state().epoch = 1U;
-  latter_core::area_ctx_state().rev = 1U;
+  latter_core::area_ctx_state().telemetry_epoch = 1U;
+  latter_core::area_ctx_state().telemetry_rev = 1U;
+  latter_core::area_ctx_state().media_epoch = 1U;
+  latter_core::area_ctx_state().media_rev = 1U;
   latter_core::area_ctx_state().wallpaper_url.clear();
   LATTER_CHECK(latter_core::load_hibernate_snapshot_if_cold());
   LATTER_CHECK(latter_core::shortcuts_state().dock_items.empty());
@@ -1150,12 +1154,14 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   latter_core::shortcuts_state() = latter_core::ShortcutsState{};
   LATTER_CHECK(latter_core::load_hibernate_snapshot_if_cold());
 
-  std::vector<std::string> ac_tok(static_cast<size_t>(latter_core::AreaCtxField::COUNT), "");
-  ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_ID)] = "kitchen";
-  ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_NAME)] = "Kitchen";
-  ac_tok[static_cast<size_t>(latter_core::AreaCtxField::COVERS_OPEN)] = "3";
-  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(1, 1, ac_tok)));
+  std::vector<std::string> ac_tok(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT), "");
+  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_ID)] = "kitchen";
+  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_NAME)] = "Kitchen";
+  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::COVERS_OPEN)] = "3";
+  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(build_proto_packet(1, 1, ac_tok)));
   LATTER_CHECK(latter_core::area_ctx_state().area_name == "Kitchen" && latter_core::area_ctx_state().covers_open == 3);
+  std::vector<std::string> med_tok(static_cast<size_t>(latter_core::DeviceMediaUrlsField::COUNT), "");
+  LATTER_CHECK(latter_core::parse_proto_device_media_urls_payload(build_proto_packet(1, 1, med_tok)));
   LATTER_CHECK(latter_core::area_ctx_state().wallpaper_url.empty());
 
   std::vector<std::string> wx_tok(static_cast<size_t>(latter_core::WeatherField::COUNT), "");
@@ -1194,16 +1200,16 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     auto &cs = latter_core::cameras_state();
     auto &rem = latter_core::remote_state();
     auto &sc = latter_core::shortcuts_state();
-    ac.epoch = 5U;
-    ac.rev = 1U;
-    cs.epoch = 5U;
-    cs.rev = 1U;
-    cs.cameras_summary = "camera.front_door|Front Door|0|1|";
-    rem.epoch = 5U;
-    rem.rev = 1U;
+    ac.telemetry_epoch = 5U;
+    ac.telemetry_rev = 1U;
+    cs.catalog_epoch = 5U;
+    cs.catalog_rev = 1U;
+    cs.records = {latter_core::CameraRecord{"camera.front_door", "Front Door", "", 1U, ""}};
+    rem.catalog_epoch = 5U;
+    rem.catalog_rev = 1U;
     rem.configured_count = 1;
-    rem.slots_summary = "1|Apple TV|remote.apple_tv|remote|living_area|on";
-    latter_core::parse_latter_remote_slots_summary(rem.slots_summary);
+    rem.catalog_slots = {latter_core::RemoteSlotItem{"remote.apple_tv", "Apple TV", true}};
+    latter_core::remote_slots() = rem.catalog_slots;
     sc.epoch = 5U;
     sc.rev = 1U;
     sc.dock_configured = true;
@@ -1260,15 +1266,19 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     LATTER_CHECK(latter_core::has_effective_remote_available());
     LATTER_CHECK(latter_core::has_effective_cameras_available());
 
-    // Live empty remote_config & area_context immediately clear cold hints
-    std::vector<std::string> empty_rem(static_cast<size_t>(latter_core::RemoteField::COUNT), "");
-    empty_rem[static_cast<size_t>(latter_core::RemoteField::CONFIGURED_COUNT)] = "0";
-    LATTER_CHECK(latter_core::parse_proto_remote_payload(build_proto_packet(9, 1, empty_rem)));
-    latter_core::parse_latter_remote_slots_summary(latter_core::remote_state().slots_summary);
+    // Live empty remote_catalog & cameras_catalog immediately clear cold hints
+    std::vector<std::string> empty_rem(static_cast<size_t>(latter_core::RemoteCatalogField::COUNT), "");
+    empty_rem[static_cast<size_t>(latter_core::RemoteCatalogField::CHUNK_INDEX)] = "0";
+    empty_rem[static_cast<size_t>(latter_core::RemoteCatalogField::CHUNK_COUNT)] = "1";
+    empty_rem[static_cast<size_t>(latter_core::RemoteCatalogField::TOTAL_COUNT)] = "0";
+    LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_packet(9, 1, empty_rem)));
+    latter_core::remote_slots() = latter_core::remote_state().catalog_slots;
     LATTER_CHECK(!latter_core::has_effective_remote_available());
 
-    std::vector<std::string> empty_cam(static_cast<size_t>(latter_core::CamerasField::COUNT), "");
-    LATTER_CHECK(latter_core::parse_proto_cameras_payload(build_proto_packet(9, 1, empty_cam)));
+    std::vector<std::string> empty_cam(static_cast<size_t>(latter_core::CamerasCatalogField::COUNT), "");
+    empty_cam[static_cast<size_t>(latter_core::CamerasCatalogField::CHUNK_INDEX)] = "0";
+    empty_cam[static_cast<size_t>(latter_core::CamerasCatalogField::CHUNK_COUNT)] = "1";
+    LATTER_CHECK(latter_core::parse_proto_cameras_catalog_payload(build_proto_packet(9, 1, empty_cam)));
     LATTER_CHECK(!latter_core::has_effective_cameras_available());
 
     // Debounced flush writes once after 10s debounce
@@ -2047,7 +2057,7 @@ void test_audio_path_and_intercom_arbitrator() {
 
   auto &ic = intercom_session();
   ic.reset();
-  cameras_state().cameras_summary = "camera.front_door|Front Door|porch|0|";
+  cameras_state().records = {CameraRecord{"camera.front_door", "Front Door", "porch", 0U, ""}};
   runtime_state().cameras.selected_idx = 0;
   ic.start_call(20000U);
   LATTER_CHECK(ic.phase() == IntercomPhase::TwoWayListening && cam_call_active());
@@ -2336,10 +2346,11 @@ void test_compiled_camera_and_power_supervisors() {
   rs.nav.gui_page = PageId::CAMERAS;
   rs.cameras.tab = CamerasTab::SINGLE;
   rs.cameras.selected_idx = 2;
-  cameras_state().cameras_summary =
-      "camera.front|Front||9|\x1e"
-      "camera.back|Back||9|\x1e"
-      "camera.driveway|Driveway||9|";
+  cameras_state().records = {
+      CameraRecord{"camera.front", "Front", "", 9U, ""},
+      CameraRecord{"camera.back", "Back", "", 9U, ""},
+      CameraRecord{"camera.driveway", "Driveway", "", 9U, ""},
+  };
   last_screen_wake_ms() = 1000U;
   display_lifecycle().on_boot_active(1000U, rs.nav.display_power_state, rs.nav.sleep_start_time,
                                      rs.nav.standby_entered_ms);
@@ -3067,7 +3078,10 @@ void test_video_fetchers_and_intercom() {
     reset_runtime_state();
     auto &rs = runtime_state();
     auto &cs = cameras_state();
-    cs.cameras_summary = "camera.front|Front|entry|0x1F|lock.front\x1E" "camera.back|Back|yard|0x01|";
+    cs.records = {
+        CameraRecord{"camera.front", "Front", "entry", 0x1FU, "lock.front"},
+        CameraRecord{"camera.back", "Back", "yard", 0x01U, ""},
+    };
     rs.nav.gui_page = PageId::CAMERAS;
     rs.cameras.tab = CamerasTab::SINGLE;
     rs.cameras.selected_idx = 0;
@@ -3304,8 +3318,9 @@ void test_hibernate_wake_boot_sync_gate_and_timing() {
                                         hello_sync_state().post_hello_settled));
 
   LATTER_CHECK(!note_boot_sync_domain_pushed("device_prefs", false, 2400U));
-  LATTER_CHECK(!note_boot_sync_domain_pushed("area_context", /*starts_cold_wallpaper=*/true, 2500U));
+  LATTER_CHECK(!note_boot_sync_domain_pushed("area_telemetry", false, 2500U));
   LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::AREA_CTX)] == 2500U);
+  LATTER_CHECK(!note_boot_sync_domain_pushed("device_media_urls", /*starts_cold_wallpaper=*/true, 2550U));
   LATTER_CHECK(hello_sync_state().wallpaper_fetch_pending);
   LATTER_CHECK(!note_boot_sync_domain_pushed("shortcuts", false, 2600U));
   LATTER_CHECK(!hello_sync_state().post_hello_settled);
@@ -3341,7 +3356,8 @@ void test_hibernate_wake_boot_sync_gate_and_timing() {
 
   // 3. No cold wallpaper (day_night_sky / already loaded): settles immediately on shortcuts!
   LATTER_CHECK(!note_boot_sync_domain_pushed("device_prefs", false, 45200U));
-  LATTER_CHECK(!note_boot_sync_domain_pushed("area_context", false, 45250U));
+  LATTER_CHECK(!note_boot_sync_domain_pushed("area_telemetry", false, 45250U));
+  LATTER_CHECK(!note_boot_sync_domain_pushed("device_media_urls", false, 45260U));
   LATTER_CHECK(note_boot_sync_domain_pushed("shortcuts", false, 45300U));
   LATTER_CHECK(hello_sync_state().post_hello_settled);
   LATTER_CHECK(boot_timing_state().ms[static_cast<size_t>(BootMilestone::SYNC_SETTLED)] == 3600U);

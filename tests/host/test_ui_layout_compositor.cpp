@@ -2012,13 +2012,13 @@ void test_aa_font_live_fb_blending_no_halo() {
     LATTER_CHECK(!sched.anim_full && sched.anim_band && sched.anim_band_y0 == dock_dirty_band_y0());
     mode_bar_anim() = saved_mode_anim;
 
-    // area_context reducer does not schedule TIMERS/ALARMS redraws, while CLOCK still schedules and local_tz_info invalidates only CLOCK.
+    // device_runtime_config reducer does not schedule TIMERS/ALARMS redraws, while CLOCK still schedules and local_tz_info invalidates only CLOCK.
     const auto saved_ac = latter_core::area_ctx_state();
     latter_core::proto_domain_reducer().reset();
     auto &ac = latter_core::area_ctx_state();
     ac = latter_core::AreaContextState{};
-    ac.epoch = 1U;
-    ac.rev = 1U;
+    ac.config_epoch = 1U;
+    ac.config_rev = 1U;
     ac.local_tz_info = "UTC";
     rs.nav.display_power_state = 0;
     rs.nav.is_hibernating = false;
@@ -2026,25 +2026,25 @@ void test_aa_font_live_fb_blending_no_halo() {
     rs.nav.time_subpage = TimeSubpage::CLOCK;
     latter_core::ProtoReduceContext rctx{};
     rctx.now_ms = 6000U;
-    (void)latter_core::proto_domain_reducer().reduce("area_context", rctx);
+    (void)latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
 
-    ac.rev = 2U;
+    ac.config_rev = 2U;
     rs.nav.time_subpage = TimeSubpage::ALARMS;
-    const auto eff_alarms = latter_core::proto_domain_reducer().reduce("area_context", rctx);
+    const auto eff_alarms = latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
     LATTER_CHECK(!eff_alarms.mark_dirty_full && !eff_alarms.schedule_disp_update);
 
-    ac.rev = 3U;
+    ac.config_rev = 3U;
     rs.nav.time_subpage = TimeSubpage::TIMERS;
-    const auto eff_timers = latter_core::proto_domain_reducer().reduce("area_context", rctx);
+    const auto eff_timers = latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
     LATTER_CHECK(!eff_timers.mark_dirty_full && !eff_timers.schedule_disp_update);
 
-    ac.rev = 4U;
+    ac.config_rev = 4U;
     rs.nav.time_subpage = TimeSubpage::CLOCK;
     const uint32_t clk_sig_utc = compute_idle_state_signature(ctx);
     ac.local_tz_info = "PST";
     const uint32_t clk_sig_pst = compute_idle_state_signature(ctx);
     LATTER_CHECK(clk_sig_pst != clk_sig_utc);
-    const auto eff_clock = latter_core::proto_domain_reducer().reduce("area_context", rctx);
+    const auto eff_clock = latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
     LATTER_CHECK(eff_clock.schedule_disp_update);
 
     rs.nav.time_subpage = TimeSubpage::ALARMS;
@@ -2055,7 +2055,7 @@ void test_aa_font_live_fb_blending_no_halo() {
     latter_core::area_ctx_state() = saved_ac;
     latter_core::proto_domain_reducer().reset();
 
-    // 7. apply_slots_action(..., &changed) & PageId::AREA area_context coalescing.
+    // 7. apply_slots_action(..., &changed) & PageId::AREA area_telemetry coalescing.
     {
       latter_core::reset_all_proto_rev_guards();
       bool slot_changed = false;
@@ -2076,31 +2076,32 @@ void test_aa_font_live_fb_blending_no_halo() {
       latter_core::proto_domain_reducer().reset();
       auto &ac2 = latter_core::area_ctx_state();
       ac2 = latter_core::AreaContextState{};
-      ac2.epoch = 1U;
-      ac2.rev = 10U;
+      ac2.telemetry_epoch = 1U;
+      ac2.telemetry_rev = 10U;
       ac2.area_id = "kitchen";
       ac2.area_name = "Kitchen";
       ac2.available_domains = "light";
       ac2.area_temp = 72.0f;
       ac2.area_humidity = 45.0f;
-      ac2.area_climates_summary = "idle";
+      ac2.area_climates_hash = latter_core::fnv1a_64("idle");
       rs.nav.display_power_state = 0;
       rs.nav.is_hibernating = false;
       rs.nav.gui_page = latter_core::PageId::AREA;
       rs.nav.area_subpage = 0;
-      (void)latter_core::proto_domain_reducer().reduce("area_context", rctx);
+      (void)latter_core::proto_domain_reducer().reduce("area_telemetry", rctx);
       const uint32_t sig_ar0 = compute_idle_state_signature(ctx);
 
-      ac2.rev = 11U;
+      ac2.config_epoch = 1U;
+      ac2.config_rev = 11U;
       ac2.local_tz_info = "EST";
       ac2.world_clocks_summary = "NYC|UTC-5";
-      const auto eff_ar_noop = latter_core::proto_domain_reducer().reduce("area_context", rctx);
+      const auto eff_ar_noop = latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
       LATTER_CHECK(!eff_ar_noop.schedule_disp_update && !eff_ar_noop.mark_dirty_full);
       LATTER_CHECK(compute_idle_state_signature(ctx) == sig_ar0);
 
-      ac2.rev = 12U;
+      ac2.telemetry_rev = 12U;
       ac2.area_temp = 74.0f;
-      const auto eff_ar_temp = latter_core::proto_domain_reducer().reduce("area_context", rctx);
+      const auto eff_ar_temp = latter_core::proto_domain_reducer().reduce("area_telemetry", rctx);
       LATTER_CHECK(eff_ar_temp.schedule_disp_update);
       LATTER_CHECK(compute_idle_state_signature(ctx) != sig_ar0);
 
@@ -3158,9 +3159,11 @@ void test_screensaver_and_clock_minute_rollover() {
     {
       HostSurfaceFixture cv{};
       auto &cs = cameras_state();
-      const std::string rec_sep(1, kProtocolRecordSep);
       cs = CamerasState{};
-      cs.cameras_summary = "camera.front|Front|yard|1|" + rec_sep + "camera.back|Back|yard|1|";
+      cs.records = {
+          CameraRecord{"camera.front", "Front", "yard", 1U, ""},
+          CameraRecord{"camera.back", "Back", "yard", 1U, ""},
+      };
       cs.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
       cs.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
       cs.screensaver_cameras = "camera.back|camera.front,camera.back";
@@ -3232,7 +3235,7 @@ void test_screensaver_and_clock_minute_rollover() {
       LATTER_CHECK(!prepare_frame_plan(cv.ctx, plan));  // minute rollover idle-skips when clock is off
 
       // Zero cameras falls back to Clock Face (is_screensaver_camera_active == false)
-      cs.cameras_summary.clear();
+      cs.records.clear();
       LATTER_CHECK(!is_screensaver_camera_active(rs, prefs, cs, cv.ctx.now_ms));
       populate_frame_context_state(cv.ctx);
       LATTER_CHECK(prepare_frame_plan(cv.ctx, plan));  // state_changed transitions to Clock Face

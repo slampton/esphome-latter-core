@@ -234,12 +234,26 @@ def _validate_limits(schema: dict[str, Any]) -> dict[str, int]:
         ("pinned_items_max", "shortcuts_chunk_size", "shortcuts_max_chunks"),
         ("calendar_window_max_events", "calendar_window_chunk_size", "calendar_window_max_chunks"),
         ("lyrics_max_lines", "lyrics_chunk_size", "lyrics_max_chunks"),
+        ("cameras_max_records", "cameras_chunk_size", "cameras_max_chunks"),
+        ("remotes_max_records", "remote_chunk_size", "remote_max_chunks"),
     ):
         if math.ceil(out[total_k] / out[chunk_k]) > out[max_chunks_k]:
             raise ValueError(
                 f"limits.{max_chunks_k} ({out[max_chunks_k]}) cannot fit "
                 f"ceil({total_k}/{chunk_k}) = {math.ceil(out[total_k] / out[chunk_k])}"
             )
+    hh_total = (
+        out["alarms_panels_max"]
+        + out["thermostats_max_records"]
+        + out["locks_max_records"]
+        + out["garages_max_records"]
+        + out["vacuums_max_records"]
+    )
+    if math.ceil(hh_total / out["home_hub_chunk_size"]) > out["home_hub_max_chunks"]:
+        raise ValueError(
+            f"limits.home_hub_max_chunks ({out['home_hub_max_chunks']}) cannot fit "
+            f"ceil({hh_total}/{out['home_hub_chunk_size']})"
+        )
     return out
 
 

@@ -2555,14 +2555,17 @@ FrameProfileScope::~FrameProfileScope() {
   if (win_el >= 5000U && fr.window_frames > 0) {
     const float fps = (static_cast<float>(fr.window_frames) * 1000.0f) / static_cast<float>(win_el);
     const uint32_t avg_us = fr.window_render_us / fr.window_frames;
+    const uint16_t hit_drop_max = frame_hits().dropped_max;
+    const unsigned long proto_trunc = static_cast<unsigned long>(proto_truncated_records());
 #if LATTER_FB_PPA
     auto &fbc = fb_clear_state();
     auto &ppa_srm = ppa_srm_blit_state();
     auto &ppa_bld = ppa_blend_wash_state();
-    LATTER_PROF_LOGI("[PROF:FRAME_SUM] frames=%lu fps=%.1f avg=%luus max=%luus(p%d/%d) slow=%lu ppa_clear=%lu/%lu ppa=%lu/%lu%s%s%s",
+    LATTER_PROF_LOGI("[PROF:FRAME_SUM] frames=%lu fps=%.1f avg=%luus max=%luus(p%d/%d) slow=%lu proto_trunc=%lu hit_drop_max=%u ppa_clear=%lu/%lu ppa=%lu/%lu%s%s%s",
                      static_cast<unsigned long>(fr.window_frames), fps, static_cast<unsigned long>(avg_us),
                      static_cast<unsigned long>(fr.max_render_us), fr.max_render_page, fr.max_render_sub,
-                     static_cast<unsigned long>(fr.slow_frames), static_cast<unsigned long>(fbc.hits),
+                     static_cast<unsigned long>(fr.slow_frames), proto_trunc, static_cast<unsigned>(hit_drop_max),
+                     static_cast<unsigned long>(fbc.hits),
                      static_cast<unsigned long>(fbc.hits + fbc.misses),
                      static_cast<unsigned long>(ppa_srm.blits), static_cast<unsigned long>(ppa_bld.washes),
                      fbc.why != nullptr ? " ppa_off=" : "", fbc.why != nullptr ? fbc.why : "",
@@ -2571,10 +2574,10 @@ FrameProfileScope::~FrameProfileScope() {
     ppa_srm.blits = 0U;
     ppa_bld.washes = 0U;
 #else
-    LATTER_PROF_LOGI("[PROF:FRAME_SUM] frames=%lu fps=%.1f avg=%luus max=%luus(p%d/%d) slow=%lu",
+    LATTER_PROF_LOGI("[PROF:FRAME_SUM] frames=%lu fps=%.1f avg=%luus max=%luus(p%d/%d) slow=%lu proto_trunc=%lu hit_drop_max=%u",
                      static_cast<unsigned long>(fr.window_frames), fps, static_cast<unsigned long>(avg_us),
                      static_cast<unsigned long>(fr.max_render_us), fr.max_render_page, fr.max_render_sub,
-                     static_cast<unsigned long>(fr.slow_frames));
+                     static_cast<unsigned long>(fr.slow_frames), proto_trunc, static_cast<unsigned>(hit_drop_max));
 #endif
     uint32_t *sect = prof_sect_us(), any_sect = 0;
     for (size_t i = 0; i < static_cast<size_t>(ProfSect::COUNT); i++) any_sect |= sect[i];

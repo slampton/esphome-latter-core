@@ -113,11 +113,11 @@ void test_phase3_weather_sky_backdrop_and_home_scene() {
 
   latter_core::reset_all_proto_rev_guards();
   latter_core::area_ctx_state() = latter_core::AreaContextState{};
-  std::vector<std::string> ac_tok(static_cast<size_t>(latter_core::AreaCtxField::COUNT), "");
-  ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_ID)] = "kitchen";
-  ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_NAME)] = "Kitchen";
-  ac_tok[static_cast<size_t>(latter_core::AreaCtxField::AREA_ICON)] = "mdi:countertop";
-  LATTER_CHECK(latter_core::parse_proto_area_ctx_payload(build_proto_packet(500, 1, ac_tok)));
+  std::vector<std::string> ac_tok(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT), "");
+  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_ID)] = "kitchen";
+  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_NAME)] = "Kitchen";
+  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_ICON)] = "mdi:countertop";
+  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(build_proto_packet(500, 1, ac_tok)));
   LATTER_CHECK(std::string_view(latter_core::resolve_area_dock_icon(latter_core::area_ctx_state())) == "mdi:countertop");
 
   auto &prefs = latter_core::persisted_prefs();
@@ -509,13 +509,13 @@ void test_cameras_app_and_live_video_d066() {
     rth_p.return_to_home_timeout = 1U;
     rth_rs.nav.gui_page = PageId::CAMERAS;
     rth_rs.cameras.selected_idx = 1;
-    cameras_state().cameras_summary = wire;
+    cameras_state().records = recs;
     for (int cam_tab : {CamerasTab::GRID, CamerasTab::SINGLE, CamerasTab::CAROUSEL, CamerasTab::PINNED}) {
       rth_rs.cameras.tab = cam_tab;
       LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
       LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/false));
     }
-    cameras_state().cameras_summary = "camera.front|Front||9|";
+    cameras_state().records = {CameraRecord{"camera.front", "Front", "", 9U, ""}};
     rth_rs.cameras.tab = CamerasTab::SINGLE;
     LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/true));
     LATTER_CHECK(!should_return_to_home_on_idle(rth_rs, rth_p, false, false, /*is_stationary=*/false));
@@ -604,7 +604,7 @@ void test_9geom_hittable_and_gestures_d112_d116() {
   // 1. Worst-case FrameHitTable headroom across ControlTileGrid + complex pages (all 9 geometries)
   {
     auto &ac = area_ctx_state();
-    ac.epoch = 1U;
+    ac.telemetry_epoch = 1U;
     ac.area_name = "Living Room";
     ac.area_id = "living_room";
     ac.available_domains = "pinned,light,climate,cover,switch,fan,scene,media_player";
@@ -679,9 +679,9 @@ void test_9geom_hittable_and_gestures_d112_d116() {
   // 3. Home Hub Entry & More Menu context + leave_active_app teardown
   {
     auto &hub = home_hub_state();
-    hub.epoch = 1U;
+    hub.catalog_epoch = 1U;
     hub.home_categories = "alarm,intercom,thermostat,entry,vacuum";
-    hub.alarm_entity = "alarm_control_panel.home";
+    hub.alarms = {AlarmPanelItem{"alarm_control_panel.home", "Home Alarm", "", "disarmed", kAlarmCapDefault}};
     hub.entries.resize(9U);
     for (int i = 0; i < 9; ++i) {
       hub.entries[static_cast<size_t>(i)].entity_id = "lock.door_" + std::to_string(i);
@@ -704,12 +704,12 @@ void test_9geom_hittable_and_gestures_d112_d116() {
   // 4. Remote D-PAD & Devices (9 slots, D-115), Calendar Month (42 day cells), Calculator, PIN Pad
   {
     auto &rem = remote_state();
-    rem.slots_summary.clear();
+    rem.catalog_slots.clear();
     for (int i = 0; i < 9; ++i) {
-      if (i > 0) rem.slots_summary += '\x1e';
-      rem.slots_summary += "media_player.tv" + std::to_string(i) + "|TV " + std::to_string(i) + "|on|0|15";
+      rem.catalog_slots.push_back(RemoteSlotItem{
+          "media_player.tv" + std::to_string(i), "TV " + std::to_string(i), true});
     }
-    parse_latter_remote_slots_summary(rem.slots_summary);
+    remote_slots() = rem.catalog_slots;
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
     check_render("remote_dpad");

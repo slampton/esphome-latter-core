@@ -216,7 +216,7 @@ inline bool is_reel_step_eligible(uint8_t step, const DeviceRuntimeState &rs, co
     case 5:   // Area Control
       return !rs.area.active_area_id.empty();
     case 6:   // Home Hub Thermostat
-      return !home_hub_state().thermostats_summary.empty() || !home_hub_state().thermostats.empty();
+      return !home_hub_state().thermostats.empty();
     case 7:   // Cameras Grid / Single
       return count_configured_cameras() > 0;
     case 8:   // Remote

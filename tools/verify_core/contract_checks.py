@@ -8,7 +8,7 @@ from typing import Final
 
 from .common import ROOT, read_text_cached, strip_cpp_comments_cached
 
-MAX_PREF_MASK_HEADROOM: Final[int] = 112
+MAX_PREF_MASK_HEADROOM: Final[int] = 224
 MAX_DOMAIN_PAYLOAD_BYTES_CEILING: Final[int] = 32768
 
 # Contract-owned firmware constexpr declarations that must reference `kLimit*` (never bare ints).
@@ -25,6 +25,7 @@ CONTRACT_CPP_DECLS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     (
         "include/state/state_areas.h",
         (
+            "kMaxAlarmPanels",
             "kMaxThermostatZones",
             "kMaxEntryLockItems",
             "kMaxEntryGarageItems",
@@ -37,6 +38,7 @@ CONTRACT_CPP_DECLS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     (
         "include/state/state_alerts_intercom.h",
         (
+            "kMaxAlertQueue",
             "MAX_CAMERA_SLOTS",
             "kMaxDoorbellReplyPhrases",
         ),
@@ -104,7 +106,7 @@ def _check_domain_and_pref_budgets(proto: dict[str, object], failures: list[str]
     elif len(specs) > MAX_PREF_MASK_HEADROOM:
         failures.append(
             f"[DOMAIN FIELD BUDGET] device_pref_specs count {len(specs)} exceeds "
-            f"128-bit PrefMask headroom cap {MAX_PREF_MASK_HEADROOM}"
+            f"256-bit PrefMask headroom cap {MAX_PREF_MASK_HEADROOM}"
         )
 
     domains = proto.get("domains")

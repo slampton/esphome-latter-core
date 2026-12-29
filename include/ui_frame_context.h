@@ -345,6 +345,7 @@ struct SystemTakeoverState {
   bool va_intercom_turn{false};
   UiStrView va_visual_profile_opt{};
   bool notif_active{false};
+  int notif_queue_total{1};
   UiStrView notif_title{};
   UiStrView notif_message{};
   UiStrView notif_priority{};

@@ -201,6 +201,7 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
                 static_cast<uint8_t>(rs.showcase.va_profile_override)))
           : ctx.va_visual_profile_opt;
   st.notif_active = rs.alert.active;
+  st.notif_queue_total = rs.alert.total_count();
   st.notif_title = rs.alert.title;
   st.notif_message = rs.alert.message;
   st.notif_priority = rs.alert.priority;
@@ -427,7 +428,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         uh = (uh ^ static_cast<uint32_t>(prefs.camera_framing & 1U)) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(prefs.camera_stream_mode & 3U)) * 16777619U;
         uh = (uh ^ (rs.hw_usb_connected ? 1U : 0U)) * 16777619U;
-        uh = (uh ^ cs.rev) * 16777619U;
+        uh = (uh ^ (cs.catalog_rev ^ cs.live_rev)) * 16777619U;
         for (unsigned char c : cs.screensaver_cameras) uh = (uh ^ c) * 16777619U;
         uh = (uh ^ static_cast<uint32_t>(video_client().state())) * 16777619U;
         uh = (uh ^ (video_client().has_frame() ? 1U : 0U)) * 16777619U;
@@ -723,9 +724,10 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     const auto &hh = home_hub_state();
     const auto &cs = cameras_state();
     uint32_t hh_sig = 2166136261U;
-    hh_sig = (hh_sig ^ hh.rev) * 16777619U;
-    hh_sig = (hh_sig ^ cs.rev) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.alarm_caps)) * 16777619U;
+    hh_sig = (hh_sig ^ (hh.catalog_rev ^ hh.live_rev)) * 16777619U;
+    hh_sig = (hh_sig ^ (cs.catalog_rev ^ cs.live_rev)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(effective_alarm_caps(hh))) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.alarm_idx + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.thermostat_idx + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.entry_page + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.broadcast_page + 1)) * 16777619U;
@@ -772,7 +774,14 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     hash_ar(rs.area.domain_filter);
     hash_ar(rs.area.browse_mode);
     hash_ar(area_available_domains_csv());
-    hash_ar(ac.area_climates_summary);
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(ac.area_climates_hash & 0xFFFFFFFFULL)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(ac.area_climates_hash >> 32)) * 16777619U;
+    for (const auto &cl : home_hub_state().area_climates) {
+      hash_ar(cl.entity_id);
+      hash_ar(cl.mode);
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(cl.target_temp)) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(cl.current_temp * 10.0f))) * 16777619U;
+    }
     const int qt = std::isnan(ac.area_temp) ? 0x7FFF : static_cast<int>(std::lround(ac.area_temp * 10.0f));
     const int qh = std::isnan(ac.area_humidity) ? 0x7FFF : static_cast<int>(std::lround(ac.area_humidity * 10.0f));
     ar_sig = (ar_sig ^ static_cast<uint32_t>(qt)) * 16777619U;
@@ -1014,7 +1023,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     if (!mode_bar_anim().is_animating()) {
       rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.mode_bar_win_start)) * 16777619U;
     }
-    rm_sig = (rm_sig ^ rem.rev ^ static_cast<uint32_t>(rem.configured_count)) * 16777619U;
+    rm_sig = (rm_sig ^ (rem.catalog_rev ^ rem.live_rev) ^ static_cast<uint32_t>(rem.configured_count)) * 16777619U;
     const int rem_vol_sig_src = ((rs.remote.vol_caps & kRemVolHalfStep) != 0U)
                                     ? remote_target_vol_half_pct()
                                     : remote_target_vol_pct();
@@ -1357,10 +1366,13 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   }
   if (rs.nav.gui_page == PageId::HOME_HUB) {
     const auto &hub = home_hub_state();
+    const auto *active_al = hub.active_alarm();
+    const std::string_view hub_al_state =
+        (active_al != nullptr) ? std::string_view(active_al->state) : std::string_view{};
     if (home_hub_tab() == HomeHubTab::ALARM &&
         (rs.area.alarm_state == "arming" || rs.area.alarm_state == "pending" ||
-         rs.area.alarm_state == "triggered" || hub.alarm_state == "arming" ||
-         hub.alarm_state == "pending" || hub.alarm_state == "triggered")) {
+         rs.area.alarm_state == "triggered" || hub_al_state == "arming" ||
+         hub_al_state == "pending" || hub_al_state == "triggered")) {
       return true;
     }
     if (home_hub_tab() == HomeHubTab::INTERCOM &&

@@ -16,7 +16,7 @@ namespace latter_core {
 // Versioned Persisted Device Preferences (Exact-size ESP-IDF NVS POD Blob)
 // ==============================================================================
 static constexpr uint32_t kPersistedPrefsMagic = 0x4C505246U;  // "LPRF"
-static constexpr uint16_t kPersistedPrefsVersion = 1U;
+static constexpr uint16_t kPersistedPrefsVersion = 2U;
 static constexpr uint8_t kMaxAlarms = static_cast<uint8_t>(kLimitAlarmsMax);
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
@@ -114,51 +114,75 @@ enum class PrefKey : uint8_t {
   SCREENSAVER_CAMERA_CLOCK = 89,
   COUNT = 90,
 };
-static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 128U,
-              "PrefKey::COUNT must remain < 128 to fit in 128-bit PrefMask.");
+static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 256U,
+              "PrefKey::COUNT must remain < 256 to fit in 256-bit PrefMask.");
 
 struct PrefMask {
-  uint64_t lo = 0ULL;
-  uint64_t hi = 0ULL;
+  uint64_t words[4]{0ULL, 0ULL, 0ULL, 0ULL};
 
   constexpr PrefMask() noexcept = default;
-  constexpr PrefMask(uint64_t lo_v, uint64_t hi_v = 0ULL) noexcept : lo(lo_v), hi(hi_v) {}
+  constexpr PrefMask(uint64_t w0, uint64_t w1 = 0ULL, uint64_t w2 = 0ULL, uint64_t w3 = 0ULL) noexcept
+      : words{w0, w1, w2, w3} {}
 
-  constexpr bool empty() const noexcept { return lo == 0ULL && hi == 0ULL; }
+  constexpr bool empty() const noexcept {
+    return (words[0] | words[1] | words[2] | words[3]) == 0ULL;
+  }
   constexpr bool any() const noexcept { return !empty(); }
-  constexpr void clear() noexcept { lo = 0ULL; hi = 0ULL; }
+  constexpr void clear() noexcept {
+    words[0] = 0ULL;
+    words[1] = 0ULL;
+    words[2] = 0ULL;
+    words[3] = 0ULL;
+  }
 
-  constexpr PrefMask operator|(const PrefMask &o) const noexcept { return {lo | o.lo, hi | o.hi}; }
-  constexpr PrefMask operator&(const PrefMask &o) const noexcept { return {lo & o.lo, hi & o.hi}; }
-  constexpr PrefMask operator~() const noexcept { return {~lo, ~hi}; }
+  constexpr PrefMask operator|(const PrefMask &o) const noexcept {
+    return {words[0] | o.words[0], words[1] | o.words[1],
+            words[2] | o.words[2], words[3] | o.words[3]};
+  }
+  constexpr PrefMask operator&(const PrefMask &o) const noexcept {
+    return {words[0] & o.words[0], words[1] & o.words[1],
+            words[2] & o.words[2], words[3] & o.words[3]};
+  }
+  constexpr PrefMask operator~() const noexcept {
+    return {~words[0], ~words[1], ~words[2], ~words[3]};
+  }
   constexpr PrefMask &operator|=(const PrefMask &o) noexcept {
-    lo |= o.lo;
-    hi |= o.hi;
+    words[0] |= o.words[0];
+    words[1] |= o.words[1];
+    words[2] |= o.words[2];
+    words[3] |= o.words[3];
     return *this;
   }
   constexpr PrefMask &operator&=(const PrefMask &o) noexcept {
-    lo &= o.lo;
-    hi &= o.hi;
+    words[0] &= o.words[0];
+    words[1] &= o.words[1];
+    words[2] &= o.words[2];
+    words[3] &= o.words[3];
     return *this;
   }
   constexpr bool operator==(const PrefMask &o) const noexcept = default;
   constexpr bool operator!=(const PrefMask &o) const noexcept = default;
-  constexpr bool operator==(uint64_t v) const noexcept { return lo == v && hi == 0ULL; }
+  constexpr bool operator==(uint64_t v) const noexcept {
+    return words[0] == v && words[1] == 0ULL && words[2] == 0ULL && words[3] == 0ULL;
+  }
   constexpr bool operator!=(uint64_t v) const noexcept { return !(*this == v); }
   constexpr PrefMask &operator=(uint64_t v) noexcept {
-    lo = v;
-    hi = 0ULL;
+    words[0] = v;
+    words[1] = 0ULL;
+    words[2] = 0ULL;
+    words[3] = 0ULL;
     return *this;
   }
   constexpr explicit operator bool() const noexcept { return any(); }
 };
-static_assert(std::is_trivially_copyable_v<PrefMask>,
-              "PrefMask must remain trivially copyable for PersistedDevicePrefs POD.");
+static_assert(sizeof(PrefMask) == 32U && std::is_trivially_copyable_v<PrefMask>,
+              "PrefMask must remain 256-bit trivially copyable for PersistedDevicePrefs POD.");
 
 inline constexpr PrefMask pref_key_bit(PrefKey k) noexcept {
   const uint8_t idx = static_cast<uint8_t>(k);
-  return (idx < 64U) ? PrefMask{1ULL << idx, 0ULL}
-                     : PrefMask{0ULL, 1ULL << (idx - 64U)};
+  PrefMask m{};
+  m.words[idx >> 6U] = 1ULL << (idx & 63U);
+  return m;
 }
 
 // Side-effect bitmask returned when device_prefs or local preferences mutate.
@@ -1224,6 +1248,18 @@ static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_ALARM)) == "clo
 static_assert(std::string_view(pref_key_name(PrefKey::NAV_BAR_OVERFLOW)) == "nav_bar_overflow");
 static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CAMERA_LAYOUT)) == "screensaver_camera_layout");
 static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CAMERA_CLOCK)) == "screensaver_camera_clock");
+inline constexpr bool find_pref_key_by_name(std::string_view name, PrefKey &out_key) noexcept {
+  if (name.empty()) return false;
+  for (uint8_t idx = 0U; idx < static_cast<uint8_t>(PrefKey::COUNT); ++idx) {
+    const PrefKey k = static_cast<PrefKey>(idx);
+    if (std::string_view(pref_key_name(k)) == name) {
+      out_key = k;
+      return true;
+    }
+  }
+  return false;
+}
+
 std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p = persisted_prefs());
 bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view sv,
                          PrefMask &changed_mask, uint32_t &effects_mask);
@@ -1234,5 +1270,10 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
                                       uint32_t now_ms = 0,
                                       PersistedDevicePrefs &p = persisted_prefs(),
                                       DevicePrefsState &st = device_prefs_state());
+bool parse_proto_device_prefs_patch_payload(std::string_view payload,
+                                            uint32_t &out_effects,
+                                            uint32_t now_ms = 0,
+                                            PersistedDevicePrefs &p = persisted_prefs(),
+                                            DevicePrefsState &st = device_prefs_state());
 
 }  // namespace latter_core

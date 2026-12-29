@@ -17,21 +17,28 @@
     "pin_min_digits": 4,
     "pin_max_digits": 12,
     "pin_session_key_bytes": 32,
+    "alarms_panels_max": 8,
     "thermostats_max_records": 32,
     "locks_max_records": 32,
     "garages_max_records": 16,
     "vacuums_max_records": 16,
     "area_climates_max_records": 16,
+    "home_hub_chunk_size": 16,
+    "home_hub_max_chunks": 12,
     "hub_entity_name_max_bytes": 32,
     "hub_entity_state_max_bytes": 24,
     "broadcast_phrases_max_records": 32,
     "broadcast_phrase_max_bytes": 64,
     "cameras_max_records": 64,
+    "cameras_chunk_size": 12,
+    "cameras_max_chunks": 8,
     "camera_name_max_bytes": 32,
     "doorbell_reply_phrases_max_records": 32,
     "doorbell_reply_phrase_max_bytes": 64,
     "screensaver_camera_grid_max": 4,
     "remotes_max_records": 64,
+    "remote_chunk_size": 16,
+    "remote_max_chunks": 8,
     "remote_label_max_bytes": 32,
     "remote_text_max_bytes": 120,
     "forecast_max_records": 5,
@@ -74,6 +81,7 @@
     "lyrics_track_title_max_bytes": 96,
     "lyrics_track_artist_max_bytes": 64,
     "lyrics_line_max_bytes": 200,
+    "alert_queue_max": 8,
     "notify_duration_min_s": 2,
     "notify_duration_max_s": 60,
     "notify_duration_default_s": 8,
@@ -154,11 +162,11 @@
     }
   ],
   "domains": {
-    "area_context": {
-      "cpp_enum_name": "AreaCtxField",
-      "max_fields": 30,
-      "max_payload_bytes": 8192,
-      "description": "Active Area state, climate/light/cover telemetry, alert banner, wallpaper, timezone/world clocks, and perimeter PIN policy",
+    "area_telemetry": {
+      "cpp_enum_name": "AreaTelemetryField",
+      "max_fields": 14,
+      "max_payload_bytes": 4096,
+      "description": "High-churn active Area identity, climate/light/cover/ambient telemetry, and Area climate controls",
       "fields": [
         {
           "index": 3,
@@ -176,174 +184,62 @@
         },
         {
           "index": 5,
-          "name": "site_id",
-          "cpp_enum": "SITE_ID",
-          "type": "string",
-          "description": "Active Site ID"
-        },
-        {
-          "index": 6,
           "name": "ble_closest_proxy",
           "cpp_enum": "BLE_CLOSEST_PROXY",
           "type": "string",
           "description": "Friendly name of closest Bluetooth proxy"
         },
         {
-          "index": 7,
-          "name": "wallpaper_url",
-          "cpp_enum": "WALLPAPER_URL",
-          "type": "url",
-          "description": "Signed HTTP URL for active wallpaper, or \"latter://day_night_sky\" to select the native Day & Night Sky wallpaper"
-        },
-        {
-          "index": 8,
+          "index": 6,
           "name": "available_domains",
           "cpp_enum": "AVAILABLE_DOMAINS",
           "type": "csv",
           "description": "Comma-separated enabled Area categories with >= 1 entity in the active Area, in configured order (pinned, scene, light, cover, fan, switch, climate, media); empty when no categories have entities"
         },
         {
-          "index": 9,
+          "index": 7,
           "name": "area_temp",
           "cpp_enum": "AREA_TEMP",
           "type": "string",
           "description": "Formatted Area temperature"
         },
         {
-          "index": 10,
+          "index": 8,
           "name": "area_humidity",
           "cpp_enum": "AREA_HUMIDITY",
           "type": "string",
           "description": "Formatted Area relative humidity"
         },
         {
-          "index": 11,
+          "index": 9,
           "name": "lights_on",
           "cpp_enum": "LIGHTS_ON",
           "type": "u16",
           "description": "Count of active lights in Area"
         },
         {
-          "index": 12,
+          "index": 10,
           "name": "covers_open",
           "cpp_enum": "COVERS_OPEN",
           "type": "u16",
           "description": "Count of open covers in Area"
         },
         {
-          "index": 13,
+          "index": 11,
           "name": "area_climates_summary",
           "cpp_enum": "AREA_CLIMATES_SUMMARY",
           "type": "records",
           "description": "0x1E-joined entity_id|name|state|target_temp|current_temp|caps climate records for the active Area (up to 16)"
         },
         {
-          "index": 14,
-          "name": "alert_id",
-          "cpp_enum": "ALERT_ID",
-          "type": "u32",
-          "description": "Monotonic alert/notification identifier"
-        },
-        {
-          "index": 15,
-          "name": "alert_title",
-          "cpp_enum": "ALERT_TITLE",
-          "type": "string",
-          "description": "Alert banner title"
-        },
-        {
-          "index": 16,
-          "name": "alert_message",
-          "cpp_enum": "ALERT_MESSAGE",
-          "type": "string",
-          "description": "Alert banner message body"
-        },
-        {
-          "index": 17,
-          "name": "alert_priority",
-          "cpp_enum": "ALERT_PRIORITY",
-          "type": "string",
-          "description": "Alert priority level (normal|warning|critical)"
-        },
-        {
-          "index": 18,
-          "name": "alert_duration",
-          "cpp_enum": "ALERT_DURATION",
-          "type": "u16",
-          "description": "Alert display duration in seconds"
-        },
-        {
-          "index": 19,
-          "name": "alert_chime",
-          "cpp_enum": "ALERT_CHIME",
-          "type": "bool",
-          "description": "1 = play the embedded FLAC alert chime (doorbell chime when a camera is attached, urgent chime for warning/critical, otherwise normal chime), else 0"
-        },
-        {
-          "index": 20,
-          "name": "alert_camera_url",
-          "cpp_enum": "ALERT_CAMERA_URL",
-          "type": "url",
-          "description": "Signed HTTP URL for alert camera snapshot"
-        },
-        {
-          "index": 21,
-          "name": "alert_camera_entity",
-          "cpp_enum": "ALERT_CAMERA_ENTITY",
-          "type": "entity_id",
-          "description": "Camera entity ID associated with the active alert or doorbell notification"
-        },
-        {
-          "index": 22,
-          "name": "activity_card",
-          "cpp_enum": "ACTIVITY_CARD",
-          "type": "bool",
-          "description": "1 = show the Home Activity Card, 0 = hide it (also sent when every source is off); empty until set: the device uses defaults.activity_card"
-        },
-        {
-          "index": 23,
-          "name": "activity_sources",
-          "cpp_enum": "ACTIVITY_SOURCES",
-          "type": "csv",
-          "description": "Activity Card sources that are on, in this order: calendar, music_queue, stopwatch, alarms, timers (unknown keys are ignored); empty until set: the device uses defaults.activity_sources"
-        },
-        {
-          "index": 24,
-          "name": "security_pin_policy",
-          "cpp_enum": "SECURITY_PIN_POLICY",
-          "type": "string",
-          "description": "Perimeter action policy for unlock, disarm, and open_cover (allow|require_pin|block)"
-        },
-        {
-          "index": 25,
+          "index": 12,
           "name": "area_icon",
           "cpp_enum": "AREA_ICON",
           "type": "string",
           "description": "Home Assistant AreaEntry icon string (e.g. mdi:sofa) or inferred Area archetype icon; empty when unassigned"
         },
         {
-          "index": 26,
-          "name": "local_tz_info",
-          "cpp_enum": "LOCAL_TZ_INFO",
-          "type": "string",
-          "description": "Pipe-delimited local time zone status ('<iana>|<city>|<abbr>|<utc_offset_min>|<is_dst>')"
-        },
-        {
-          "index": 27,
-          "name": "world_clocks_summary",
-          "cpp_enum": "WORLD_CLOCKS_SUMMARY",
-          "type": "string",
-          "description": "Semicolon-delimited configured World Clocks ('<iana>|<label>|<abbr>|<utc_offset_min>|<is_dst>;...')"
-        },
-        {
-          "index": 28,
-          "name": "screensaver_photo_url",
-          "cpp_enum": "SCREENSAVER_PHOTO_URL",
-          "type": "url",
-          "description": "Signed HTTP URL for the active Photo Frame screensaver image (un-dimmed, darken=1.0); empty when screensaver_style is not Photo Frame or the photo pool is empty"
-        },
-        {
-          "index": 29,
+          "index": 13,
           "name": "area_ambient_light",
           "cpp_enum": "AREA_AMBIENT_LIGHT",
           "type": "string",
@@ -351,124 +247,268 @@
         }
       ]
     },
-    "home_hub": {
-      "cpp_enum_name": "HomeHubField",
-      "max_fields": 12,
-      "max_payload_bytes": 28672,
-      "description": "Whole-System Home Hub categories, security alarm, thermostats, locks, garages, robot vacuums, and intercom broadcast phrases",
+    "device_media_urls": {
+      "cpp_enum_name": "DeviceMediaUrlsField",
+      "max_fields": 6,
+      "max_payload_bytes": 2048,
+      "description": "Timer-rotated signed wallpaper and Photo Frame screensaver URLs",
       "fields": [
         {
           "index": 3,
+          "name": "wallpaper_url",
+          "cpp_enum": "WALLPAPER_URL",
+          "type": "url",
+          "description": "Signed HTTP URL for active wallpaper, or \"latter://day_night_sky\" to select the native Day & Night Sky wallpaper"
+        },
+        {
+          "index": 4,
+          "name": "screensaver_photo_url",
+          "cpp_enum": "SCREENSAVER_PHOTO_URL",
+          "type": "url",
+          "description": "Signed HTTP URL for the active Photo Frame screensaver image (un-dimmed, darken=1.0); empty when screensaver_style is not Photo Frame or the photo pool is empty"
+        }
+      ]
+    },
+    "device_runtime_config": {
+      "cpp_enum_name": "DeviceRuntimeConfigField",
+      "max_fields": 12,
+      "max_payload_bytes": 4096,
+      "description": "Low-churn Device site/runtime configuration, Home Activity Card, security PIN policy, Home Hub category ordering, and time zone tables",
+      "fields": [
+        {
+          "index": 3,
+          "name": "site_id",
+          "cpp_enum": "SITE_ID",
+          "type": "string",
+          "description": "Active Site ID"
+        },
+        {
+          "index": 4,
+          "name": "activity_card",
+          "cpp_enum": "ACTIVITY_CARD",
+          "type": "bool",
+          "description": "1 = show the Home Activity Card, 0 = hide it (also sent when every source is off); empty until set: the device uses defaults.activity_card"
+        },
+        {
+          "index": 5,
+          "name": "activity_sources",
+          "cpp_enum": "ACTIVITY_SOURCES",
+          "type": "csv",
+          "description": "Activity Card sources that are on, in this order: calendar, music_queue, stopwatch, alarms, timers (unknown keys are ignored); empty until set: the device uses defaults.activity_sources"
+        },
+        {
+          "index": 6,
+          "name": "security_pin_policy",
+          "cpp_enum": "SECURITY_PIN_POLICY",
+          "type": "string",
+          "description": "Perimeter action policy for unlock, disarm, and open_cover (allow|require_pin|block)"
+        },
+        {
+          "index": 7,
           "name": "home_categories",
           "cpp_enum": "HOME_CATEGORIES",
           "type": "csv",
           "description": "Comma-separated enabled Home Hub categories with >= 1 configured entity, in configured order (alarm, intercom, thermostat, entry, vacuum); empty when no categories have entities"
         },
         {
-          "index": 4,
-          "name": "alarm_entity",
-          "cpp_enum": "ALARM_ENTITY",
-          "type": "entity_id",
-          "description": "Primary alarm control panel entity ID"
-        },
-        {
-          "index": 5,
-          "name": "alarm_state",
-          "cpp_enum": "ALARM_STATE",
-          "type": "string",
-          "description": "Primary alarm state"
-        },
-        {
-          "index": 6,
-          "name": "alarm_caps",
-          "cpp_enum": "ALARM_CAPS",
-          "type": "u16",
-          "description": "Alarm capability & code bitmask (1=code_disarm_required, 2=code_arm_required, 4=supports_arm_home, 8=supports_arm_away, 16=supports_arm_night, 32=supports_arm_vacation)"
-        },
-        {
-          "index": 7,
-          "name": "thermostats_summary",
-          "cpp_enum": "THERMOSTATS_SUMMARY",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|state|target_temp|current_temp|caps thermostat zone records (up to 32, in configured order; caps is the u16 climate capability bitmask: 1=off, 2=heat, 4=cool, 8=heat_cool_or_auto, 16=fan_only, 32=dry, 64=target_temp, 128=celsius)"
-        },
-        {
           "index": 8,
-          "name": "locks_summary",
-          "cpp_enum": "LOCKS_SUMMARY",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|state door lock records (up to 32, in configured order)"
+          "name": "local_tz_info",
+          "cpp_enum": "LOCAL_TZ_INFO",
+          "type": "string",
+          "description": "Pipe-delimited local time zone status ('<iana>|<city>|<abbr>|<utc_offset_min>|<is_dst>')"
         },
         {
           "index": 9,
-          "name": "garages_summary",
-          "cpp_enum": "GARAGES_SUMMARY",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|state garage door cover records (up to 16, in configured order)"
-        },
-        {
-          "index": 10,
-          "name": "vacuums_summary",
-          "cpp_enum": "VACUUMS_SUMMARY",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|state|caps robot vacuum records (up to 16, in configured order; caps is the u16 VacuumEntityFeature bitmask: 1=start, 2=pause, 4=stop, 8=return_home, 16=clean_spot, 32=locate)"
-        },
-        {
-          "index": 11,
-          "name": "broadcast_phrases",
-          "cpp_enum": "BROADCAST_PHRASES",
-          "type": "records",
-          "description": "0x1E-joined ordered quick broadcast phrases (up to 32 phrases, max 64 chars each) configured in Latter Studio; empty when no quick phrases are configured"
+          "name": "world_clocks_summary",
+          "cpp_enum": "WORLD_CLOCKS_SUMMARY",
+          "type": "string",
+          "description": "Semicolon-delimited configured World Clocks ('<iana>|<label>|<abbr>|<utc_offset_min>|<is_dst>;...')"
         }
       ]
     },
-    "cameras": {
-      "cpp_enum_name": "CamerasField",
-      "max_fields": 10,
-      "max_payload_bytes": 28672,
-      "description": "Per-Device visible camera directory, signed snapshot/MJPEG stream URLs, doorbell talkback state, quick reply phrases, and screensaver camera selection",
+    "home_hub_catalog": {
+      "cpp_enum_name": "HomeHubCatalogField",
+      "max_fields": 12,
+      "max_payload_bytes": 8192,
+      "description": "Chunked static metadata directory for Whole-System Home Hub security alarms, thermostats, locks, garages, vacuums, and intercom broadcast phrases",
       "fields": [
         {
           "index": 3,
-          "name": "camera_snapshot_url",
-          "cpp_enum": "CAMERA_SNAPSHOT_URL",
-          "type": "url",
-          "description": "Signed HTTP URL for primary camera snapshot"
+          "name": "chunk_index",
+          "cpp_enum": "CHUNK_INDEX",
+          "type": "u16",
+          "description": "0-based chunk index (0 .. chunk_count - 1)"
         },
         {
           "index": 4,
-          "name": "camera_stream_url",
-          "cpp_enum": "CAMERA_STREAM_URL",
-          "type": "url",
-          "description": "Signed device-scoped base URL for live MJPEG single and 2x2 grid camera streaming"
+          "name": "chunk_count",
+          "cpp_enum": "CHUNK_COUNT",
+          "type": "u16",
+          "description": "Total chunks in this catalog snapshot (>= 1; commits atomically on chunk_index + 1 == chunk_count)"
         },
         {
           "index": 5,
-          "name": "cameras_summary",
-          "cpp_enum": "CAMERAS_SUMMARY",
+          "name": "alarms_meta",
+          "cpp_enum": "ALARMS_META",
           "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|caps|unlock_entity camera records (up to 64 visible per Device, in configured order; name uses custom label when configured; area_id and unlock_entity empty when unassigned; caps u16 bitmask: 1=show_listen, 2=show_talk, 4=is_doorbell, 8=in_carousel, 16=show_reply, 32=show_unlock, 64=pinned)"
+          "description": "0x1E-joined entity_id|name|area_id|caps security alarm partition metadata records (up to 8 across chunks, in configured order; caps bitmask: 1=code_disarm_required, 2=code_arm_required, 4=supports_arm_home, 8=supports_arm_away, 16=supports_arm_night, 32=supports_arm_vacation)"
         },
         {
           "index": 6,
+          "name": "thermostats_meta",
+          "cpp_enum": "THERMOSTATS_META",
+          "type": "records",
+          "description": "0x1E-joined entity_id|name|area_id|caps thermostat zone metadata records (up to 32 across chunks, in configured order; caps u16 bitmask: 1=off, 2=heat, 4=cool, 8=heat_cool_or_auto, 16=fan_only, 32=dry, 64=target_temp, 128=celsius)"
+        },
+        {
+          "index": 7,
+          "name": "locks_meta",
+          "cpp_enum": "LOCKS_META",
+          "type": "records",
+          "description": "0x1E-joined entity_id|name|area_id door lock metadata records (up to 32 across chunks, in configured order)"
+        },
+        {
+          "index": 8,
+          "name": "garages_meta",
+          "cpp_enum": "GARAGES_META",
+          "type": "records",
+          "description": "0x1E-joined entity_id|name|area_id garage door cover metadata records (up to 16 across chunks, in configured order)"
+        },
+        {
+          "index": 9,
+          "name": "vacuums_meta",
+          "cpp_enum": "VACUUMS_META",
+          "type": "records",
+          "description": "0x1E-joined entity_id|name|area_id|caps robot vacuum metadata records (up to 16 across chunks, in configured order; caps u16 VacuumEntityFeature bitmask: 1=start, 2=pause, 4=stop, 8=return_home, 16=clean_spot, 32=locate)"
+        },
+        {
+          "index": 10,
+          "name": "broadcast_phrases",
+          "cpp_enum": "BROADCAST_PHRASES",
+          "type": "records",
+          "description": "0x1E-joined ordered quick broadcast phrases (sent on chunk_index == 0, up to 32 phrases, max 64 bytes each) configured in Latter Studio; empty when no quick phrases are configured"
+        }
+      ]
+    },
+    "home_hub_live": {
+      "cpp_enum_name": "HomeHubLiveField",
+      "max_fields": 10,
+      "max_payload_bytes": 4096,
+      "description": "Fast-tick live state deltas aligned 1:1 with the committed home_hub_catalog",
+      "fields": [
+        {
+          "index": 3,
+          "name": "catalog_rev",
+          "cpp_enum": "CATALOG_REV",
+          "type": "u32",
+          "description": "Revision of the committed home_hub_catalog this live snapshot aligns with (0 acts as wildcard in synthetic tests)"
+        },
+        {
+          "index": 4,
+          "name": "alarms_state",
+          "cpp_enum": "ALARMS_STATE",
+          "type": "records",
+          "description": "0x1E-joined state strings aligned 1:1 with home_hub_catalog.alarms_meta (up to 8)"
+        },
+        {
+          "index": 5,
+          "name": "thermostats_state",
+          "cpp_enum": "THERMOSTATS_STATE",
+          "type": "records",
+          "description": "0x1E-joined state|target_temp|current_temp records aligned 1:1 with home_hub_catalog.thermostats_meta (up to 32)"
+        },
+        {
+          "index": 6,
+          "name": "locks_state",
+          "cpp_enum": "LOCKS_STATE",
+          "type": "records",
+          "description": "0x1E-joined state strings aligned 1:1 with home_hub_catalog.locks_meta (up to 32)"
+        },
+        {
+          "index": 7,
+          "name": "garages_state",
+          "cpp_enum": "GARAGES_STATE",
+          "type": "records",
+          "description": "0x1E-joined state strings aligned 1:1 with home_hub_catalog.garages_meta (up to 16)"
+        },
+        {
+          "index": 8,
+          "name": "vacuums_state",
+          "cpp_enum": "VACUUMS_STATE",
+          "type": "records",
+          "description": "0x1E-joined state strings aligned 1:1 with home_hub_catalog.vacuums_meta (up to 16)"
+        }
+      ]
+    },
+    "cameras_catalog": {
+      "cpp_enum_name": "CamerasCatalogField",
+      "max_fields": 10,
+      "max_payload_bytes": 8192,
+      "description": "Chunked per-Device visible camera directory, signed snapshot/MJPEG stream URLs, doorbell quick reply phrases, and screensaver camera selection",
+      "fields": [
+        {
+          "index": 3,
+          "name": "chunk_index",
+          "cpp_enum": "CHUNK_INDEX",
+          "type": "u16",
+          "description": "0-based chunk index (0 .. chunk_count - 1)"
+        },
+        {
+          "index": 4,
+          "name": "chunk_count",
+          "cpp_enum": "CHUNK_COUNT",
+          "type": "u16",
+          "description": "Total chunks in this camera catalog snapshot (>= 1; commits atomically on chunk_index + 1 == chunk_count)"
+        },
+        {
+          "index": 5,
+          "name": "camera_snapshot_url",
+          "cpp_enum": "CAMERA_SNAPSHOT_URL",
+          "type": "url",
+          "description": "Signed HTTP URL for primary camera snapshot (sent on chunk_index == 0)"
+        },
+        {
+          "index": 6,
+          "name": "camera_stream_url",
+          "cpp_enum": "CAMERA_STREAM_URL",
+          "type": "url",
+          "description": "Signed device-scoped base URL for live MJPEG single and 2x2 grid camera streaming (sent on chunk_index == 0)"
+        },
+        {
+          "index": 7,
+          "name": "cameras_summary",
+          "cpp_enum": "CAMERAS_SUMMARY",
+          "type": "records",
+          "description": "0x1E-joined entity_id|name|area_id|caps|unlock_entity camera records for this chunk (up to 12 per chunk, up to 64 visible per Device, in configured order; caps u16 bitmask: 1=show_listen, 2=show_talk, 4=is_doorbell, 8=in_carousel, 16=show_reply, 32=show_unlock, 64=pinned)"
+        },
+        {
+          "index": 8,
+          "name": "doorbell_reply_phrases",
+          "cpp_enum": "DOORBELL_REPLY_PHRASES",
+          "type": "records",
+          "description": "0x1E-joined ordered doorbell quick reply phrases (sent on chunk_index == 0, up to 32 phrases, max 64 bytes each); empty uses built-in defaults"
+        },
+        {
+          "index": 9,
+          "name": "screensaver_cameras",
+          "cpp_enum": "SCREENSAVER_CAMERAS",
+          "type": "string",
+          "description": "Optional screensaver camera selection wire format '<single_entity_id>|<grid_csv_up_to_4>' (sent on chunk_index == 0); empty parts default to Auto"
+        }
+      ]
+    },
+    "cameras_live": {
+      "cpp_enum_name": "CamerasLiveField",
+      "max_fields": 6,
+      "max_payload_bytes": 512,
+      "description": "Fast-tick doorbell talkback state",
+      "fields": [
+        {
+          "index": 3,
           "name": "doorbell_talk_state",
           "cpp_enum": "DOORBELL_TALK_STATE",
           "type": "string",
           "description": "Doorbell talkback state (idle|listening|talking)"
-        },
-        {
-          "index": 7,
-          "name": "doorbell_reply_phrases",
-          "cpp_enum": "DOORBELL_REPLY_PHRASES",
-          "type": "records",
-          "description": "0x1E-joined ordered doorbell quick reply phrases (up to 32 phrases, max 64 chars each) configured in Latter Studio; empty uses built-in defaults"
-        },
-        {
-          "index": 8,
-          "name": "screensaver_cameras",
-          "cpp_enum": "SCREENSAVER_CAMERAS",
-          "type": "string",
-          "description": "Optional screensaver camera selection wire format '<single_entity_id>|<grid_csv_up_to_4>'; empty parts default to Auto (pinned/first for single, first 4 visible for grid)"
         }
       ]
     },
@@ -627,70 +667,113 @@
         }
       ]
     },
-    "remote_config": {
-      "cpp_enum_name": "RemoteField",
-      "max_fields": 12,
-      "max_payload_bytes": 20480,
-      "description": "Universal TV/AV remote slot directory and active remote selection",
+    "remote_catalog": {
+      "cpp_enum_name": "RemoteCatalogField",
+      "max_fields": 8,
+      "max_payload_bytes": 8192,
+      "description": "Chunked universal TV/AV remote slot metadata directory",
       "fields": [
         {
           "index": 3,
+          "name": "chunk_index",
+          "cpp_enum": "CHUNK_INDEX",
+          "type": "u16",
+          "description": "0-based chunk index (0 .. chunk_count - 1)"
+        },
+        {
+          "index": 4,
+          "name": "chunk_count",
+          "cpp_enum": "CHUNK_COUNT",
+          "type": "u16",
+          "description": "Total chunks in this remote catalog snapshot (>= 1; commits atomically on chunk_index + 1 == chunk_count)"
+        },
+        {
+          "index": 5,
+          "name": "total_count",
+          "cpp_enum": "TOTAL_COUNT",
+          "type": "u16",
+          "description": "Total configured remotes across all chunks (0..64)"
+        },
+        {
+          "index": 6,
+          "name": "slots_meta",
+          "cpp_enum": "SLOTS_META",
+          "type": "records",
+          "description": "0x1E-joined index|label|entity_id|kind|area_id remote metadata records for this chunk (up to 16 per chunk, up to 64 total; index is 1-based slot; kind is remote or media_player)"
+        }
+      ]
+    },
+    "remote_live": {
+      "cpp_enum_name": "RemoteLiveField",
+      "max_fields": 12,
+      "max_payload_bytes": 2048,
+      "description": "Fast-tick active remote selection, compact per-slot power states, and resolved volume target state",
+      "fields": [
+        {
+          "index": 3,
+          "name": "catalog_rev",
+          "cpp_enum": "CATALOG_REV",
+          "type": "u32",
+          "description": "Revision of the committed remote_catalog this live snapshot aligns with (0 acts as wildcard in synthetic tests)"
+        },
+        {
+          "index": 4,
           "name": "active_slot",
           "cpp_enum": "ACTIVE_SLOT",
           "type": "u16",
           "description": "Currently selected 1-based remote slot index"
         },
         {
-          "index": 4,
+          "index": 5,
           "name": "configured_count",
           "cpp_enum": "CONFIGURED_COUNT",
           "type": "u16",
           "description": "Number of configured remotes in active group"
         },
         {
-          "index": 5,
-          "name": "slots_summary",
-          "cpp_enum": "SLOTS_SUMMARY",
-          "type": "records",
-          "description": "0x1E-joined index|label|entity_id|kind|area_id|state remote records (configured slots only, up to 64; index is the 1-based slot; kind is remote or media_player, the domain of entity_id)"
+          "index": 6,
+          "name": "slot_states",
+          "cpp_enum": "SLOT_STATES",
+          "type": "string",
+          "description": "Compact 0/1 ASCII bitstring indexed by 0-based slot position (up to 64 chars; '1' = active/on/playing/paused/buffering/idle, '0' = off/inactive)"
         },
         {
-          "index": 6,
+          "index": 7,
           "name": "vol_target_name",
           "cpp_enum": "VOL_TARGET_NAME",
           "type": "string",
           "description": "Friendly name of the resolved volume target for the active remote slot (override target if active, else active device); empty when unassigned"
         },
         {
-          "index": 7,
+          "index": 8,
           "name": "vol_pct",
           "cpp_enum": "VOL_PCT",
           "type": "f32",
           "description": "Resolved remote volume target percentage (0..100; .0/.5 half-step precision when vol_caps bit 16 is set); empty when unknown or unsupported"
         },
         {
-          "index": 8,
+          "index": 9,
           "name": "vol_muted",
           "cpp_enum": "VOL_MUTED",
           "type": "bool",
           "description": "1 if the resolved remote volume target is muted, else 0"
         },
         {
-          "index": 9,
+          "index": 10,
           "name": "vol_caps",
           "cpp_enum": "VOL_CAPS",
           "type": "u16",
           "description": "Resolved remote volume capability bitmask (1=volume_set, 2=volume_step, 4=volume_mute, 8=has_level, 16=half_step)"
         },
         {
-          "index": 10,
+          "index": 11,
           "name": "remote_caps",
           "cpp_enum": "REMOTE_CAPS",
           "type": "u16",
           "description": "Active remote control capability bitmask (1=text_input)"
         },
         {
-          "index": 11,
+          "index": 12,
           "name": "session_active",
           "cpp_enum": "SESSION_ACTIVE",
           "type": "bool",
@@ -1510,6 +1593,42 @@
           "cpp_enum": "GAMES_ITEMS",
           "type": "csv",
           "description": "Comma-separated enabled and ordered Games launcher items (blocks,drop_four,marbles,archery,bricks)"
+        }
+      ]
+    },
+    "device_prefs_patch": {
+      "cpp_enum_name": "DevicePrefsPatchField",
+      "max_fields": 8,
+      "max_payload_bytes": 2048,
+      "description": "Incremental HA-to-Device preference delta patch sharing the device_prefs epoch and rev sequence (full device_prefs snapshot is still pushed on boot, reconnect, epoch rotation, or forced resync)",
+      "fields": [
+        {
+          "index": 3,
+          "name": "prefs_seq",
+          "cpp_enum": "PREFS_SEQ",
+          "type": "u32",
+          "description": "Monotonic preference sequence counter incremented by Home Assistant on every preference update"
+        },
+        {
+          "index": 4,
+          "name": "acked_boot_id",
+          "cpp_enum": "ACKED_BOOT_ID",
+          "type": "u32",
+          "description": "Boot ID of the device whose client_seq is cumulatively acknowledged by Home Assistant"
+        },
+        {
+          "index": 5,
+          "name": "acked_client_seq",
+          "cpp_enum": "ACKED_CLIENT_SEQ",
+          "type": "u32",
+          "description": "Highest device-side client_seq from acked_boot_id cumulatively processed by Home Assistant"
+        },
+        {
+          "index": 6,
+          "name": "changes",
+          "cpp_enum": "CHANGES",
+          "type": "records",
+          "description": "0x1E-joined key=value preference delta entries (keys match device_pref_specs[*].key or weather_sim_condition; empty permitted for ack-only pushes)"
         }
       ]
     },

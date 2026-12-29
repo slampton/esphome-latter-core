@@ -101,7 +101,9 @@ void emit_area_action_impl(std::string_view entity_id,
                            int level,
                            std::string_view area_id,
                            std::string_view code);
-void emit_alarm_action_impl(std::string_view action, std::string_view code);
+void emit_alarm_action_impl(std::string_view action,
+                            std::string_view code,
+                            std::string_view entity_id);
 void emit_set_active_area_impl(std::string_view area_id);
 void emit_remote_action_impl(int slot_1based,
                              std::string_view action,
@@ -318,8 +320,9 @@ inline void emit_area_action(std::string_view entity_id,
 }
 
 inline void emit_alarm_action(std::string_view action,
-                              std::string_view code = "") {
-  detail::emit_alarm_action_impl(action, code);
+                              std::string_view code = "",
+                              std::string_view entity_id = "") {
+  detail::emit_alarm_action_impl(action, code, entity_id);
 }
 
 // 8. set_active_area

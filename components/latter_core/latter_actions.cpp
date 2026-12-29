@@ -441,15 +441,18 @@ void emit_area_action_impl(std::string_view entity_id,
   latter_rpc::secure_zero_string(wrapped);
 }
 
-void emit_alarm_action_impl(std::string_view action, std::string_view code) {
+void emit_alarm_action_impl(std::string_view action,
+                            std::string_view code,
+                            std::string_view entity_id) {
+  const std::string_view eff_ent = !entity_id.empty() ? entity_id : std::string_view("home_hub.alarm");
   if (code.empty()) {
     latter_rpc::emit("area_action", {
-      {"entity_id", "home_hub.alarm"},
+      {"entity_id", eff_ent},
       {"action", action},
     });
     return;
   }
-  std::string wrapped = latter_rpc::wrap_pin_code("home_hub.alarm", action, code);
+  std::string wrapped = latter_rpc::wrap_pin_code(eff_ent, action, code);
   if (wrapped.empty()) {
 #ifdef ESP_LOGW
     ESP_LOGW("latter_rpc", "Blocked alarm_action PIN dispatch: session key unavailable or invalid PIN");
@@ -457,7 +460,7 @@ void emit_alarm_action_impl(std::string_view action, std::string_view code) {
     return;
   }
   latter_rpc::emit("area_action", {
-    {"entity_id", "home_hub.alarm"},
+    {"entity_id", eff_ent},
     {"action", action},
     {"code", wrapped},
   });

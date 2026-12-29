@@ -655,6 +655,65 @@ std::string build_hello_dirty_prefs(const PersistedDevicePrefs &p) {
   return encode_prefs_mask(p.dirty_mask, p);
 }
 
+namespace {
+
+bool apply_prefs_ack_bits(uint32_t acked_boot_id,
+                          uint32_t acked_client_seq,
+                          PersistedDevicePrefs &p,
+                          DevicePrefsState &st) noexcept {
+  bool ack_cleared_any = false;
+  const uint32_t my_boot = device_boot_id();
+  if (acked_boot_id != 0U && acked_boot_id == my_boot && acked_client_seq != 0U && p.dirty_mask.any()) {
+    for (size_t i = 0; i < static_cast<size_t>(PrefKey::COUNT); ++i) {
+      const PrefMask bit = pref_key_bit(static_cast<PrefKey>(i));
+      if ((p.dirty_mask & bit).empty()) continue;
+      const uint32_t kseq = st.key_edit_seq[i];
+      if (kseq != 0U && static_cast<int32_t>(acked_client_seq - kseq) >= 0) {
+        p.dirty_mask &= ~bit;
+        st.key_edit_seq[i] = 0U;
+        ack_cleared_any = true;
+      }
+    }
+  }
+  return ack_cleared_any;
+}
+
+void finalize_prefs_sync(uint32_t in_seq,
+                         bool ack_cleared_any,
+                         PrefMask changed_mask,
+                         uint32_t now_ms,
+                         PersistedDevicePrefs &p) {
+  bool meta_changed = ack_cleared_any;
+  if (in_seq > p.prefs_seq && p.dirty_mask.empty()) {
+    p.prefs_seq = in_seq;
+    meta_changed = true;
+  }
+
+  if ((changed_mask & pref_key_bit(PrefKey::CALENDAR_LOOKAHEAD_DAYS)).any()) {
+    runtime_state().nav.session_calendar_lookahead_days = 0U;
+  }
+  if ((changed_mask & pref_key_bit(PrefKey::SETTINGS_ACCESS_POLICY)).any()) {
+    auto &nav = runtime_state().nav;
+    nav.settings_pin_unlocked = false;
+    nav.pending_settings_route = RouteId::NONE;
+    nav.pending_settings_origin = ShortcutOrigin::NONE;
+    if (p.settings_access_policy_enum() != SettingsAccessPolicy::Open &&
+        nav.gui_page == PageId::SYSTEM &&
+        nav.system_menu_mode != 7 /* SystemMenuMode::SYSTEM_INFO */) {
+      nav.system_menu_mode = 0;  // SystemMenuMode::DASHBOARD
+      nav.gui_page = p.home_screen_enabled ? PageId::HOME : PageId::CLOCK;
+      nav.home_subpage = 0;      // HomeSubpage::MAIN
+      nav.ui_dirty_full = true;
+    }
+  }
+
+  if (changed_mask.any() || meta_changed) {
+    schedule_persisted_prefs_save(now_ms);
+  }
+}
+
+}  // namespace
+
 // Parse Protocol v1 device_prefs payload ("v1\x1f<epoch>\x1f<rev>\x1f<prefs_seq>\x1f...")
 bool parse_proto_device_prefs_payload(std::string_view payload,
                                       uint32_t &out_effects,
@@ -674,21 +733,7 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
   const uint32_t in_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)], 0);
   const uint32_t acked_boot_id = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)], 0);
   const uint32_t acked_client_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)], 0);
-
-  bool ack_cleared_any = false;
-  const uint32_t my_boot = device_boot_id();
-  if (acked_boot_id != 0U && acked_boot_id == my_boot && acked_client_seq != 0U && p.dirty_mask.any()) {
-    for (size_t i = 0; i < static_cast<size_t>(PrefKey::COUNT); ++i) {
-      const PrefMask bit = pref_key_bit(static_cast<PrefKey>(i));
-      if ((p.dirty_mask & bit).empty()) continue;
-      const uint32_t kseq = st.key_edit_seq[i];
-      if (kseq != 0U && static_cast<int32_t>(acked_client_seq - kseq) >= 0) {
-        p.dirty_mask &= ~bit;
-        st.key_edit_seq[i] = 0U;
-        ack_cleared_any = true;
-      }
-    }
-  }
+  const bool ack_cleared_any = apply_prefs_ack_bits(acked_boot_id, acked_client_seq, p, st);
 
   PrefMask changed_mask{};
   auto apply_f = [&](DevicePrefsField df, PrefKey pk) {
@@ -799,33 +844,73 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
     }
   }
 
-  bool meta_changed = ack_cleared_any;
-  if (in_seq > p.prefs_seq && p.dirty_mask.empty()) {
-    p.prefs_seq = in_seq;
-    meta_changed = true;
-  }
+  finalize_prefs_sync(in_seq, ack_cleared_any, changed_mask, now_ms, p);
+  return true;
+}
 
-  if ((changed_mask & pref_key_bit(PrefKey::CALENDAR_LOOKAHEAD_DAYS)).any()) {
-    runtime_state().nav.session_calendar_lookahead_days = 0U;
+// Parse Protocol v1 incremental device_prefs_patch payload
+// ("v1\x1f<epoch>\x1f<rev>\x1f<prefs_seq>\x1f<acked_boot_id>\x1f<acked_client_seq>\x1f<changes>")
+// Shares the device_prefs epoch & monotonic rev space; requires an already-established epoch.
+bool parse_proto_device_prefs_patch_payload(std::string_view payload,
+                                            uint32_t &out_effects,
+                                            uint32_t now_ms,
+                                            PersistedDevicePrefs &p,
+                                            DevicePrefsState &st) {
+  out_effects = 0;
+  constexpr size_t kCount = static_cast<size_t>(DevicePrefsPatchField::COUNT);
+  std::string_view f[kCount]{};
+  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
+  if (n < kProtocolMinRequiredFields ||
+      f[static_cast<size_t>(DevicePrefsPatchField::HEADER_VERSION)] != "v1") {
+    return false;
   }
-  if ((changed_mask & pref_key_bit(PrefKey::SETTINGS_ACCESS_POLICY)).any()) {
-    auto &nav = runtime_state().nav;
-    nav.settings_pin_unlocked = false;
-    nav.pending_settings_route = RouteId::NONE;
-    nav.pending_settings_origin = ShortcutOrigin::NONE;
-    if (p.settings_access_policy_enum() != SettingsAccessPolicy::Open &&
-        nav.gui_page == PageId::SYSTEM &&
-        nav.system_menu_mode != 7 /* SystemMenuMode::SYSTEM_INFO */) {
-      nav.system_menu_mode = 0;  // SystemMenuMode::DASHBOARD
-      nav.gui_page = p.home_screen_enabled ? PageId::HOME : PageId::CLOCK;
-      nav.home_subpage = 0;      // HomeSubpage::MAIN
-      nav.ui_dirty_full = true;
+  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::HEADER_EPOCH)], 0);
+  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::HEADER_REV)], 0);
+  if (epoch == 0U || rev == 0U || st.epoch == 0U || st.epoch != epoch || rev <= st.rev) {
+    return false;
+  }
+  st.rev = rev;
+  proto_check_field_count("device_prefs_patch", payload, kCount);
+
+  const uint32_t in_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::PREFS_SEQ)], 0);
+  const uint32_t acked_boot_id = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::ACKED_BOOT_ID)], 0);
+  const uint32_t acked_client_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::ACKED_CLIENT_SEQ)], 0);
+  const bool ack_cleared_any = apply_prefs_ack_bits(acked_boot_id, acked_client_seq, p, st);
+
+  PrefMask changed_mask{};
+  const std::string_view changes = f[static_cast<size_t>(DevicePrefsPatchField::CHANGES)];
+  if (!changes.empty()) {
+    size_t pos = 0U;
+    while (pos <= changes.size()) {
+      const size_t sep = changes.find(kProtocolRecordSep, pos);
+      const std::string_view entry =
+          (sep == std::string_view::npos) ? changes.substr(pos) : changes.substr(pos, sep - pos);
+      const size_t eq = entry.find('=');
+      if (eq != std::string_view::npos && eq > 0U) {
+        const std::string_view key_sv = entry.substr(0U, eq);
+        const std::string_view val_sv = entry.substr(eq + 1U);
+        if (key_sv == "weather_sim_condition") {
+          if (!val_sv.empty()) {
+            const int sim_idx = find_pref_option_index(
+                std::span<const std::string_view>{kPrefOptsWeatherSimCondition}, val_sv);
+            if (sim_idx >= 0 && st.weather_sim_condition != static_cast<uint8_t>(sim_idx)) {
+              st.weather_sim_condition = static_cast<uint8_t>(sim_idx);
+              out_effects |= (kPrefEffectWeatherSky | kPrefEffectRedraw);
+            }
+          }
+        } else {
+          PrefKey pk = PrefKey::COUNT;
+          if (find_pref_key_by_name(key_sv, pk) && (p.dirty_mask & pref_key_bit(pk)).empty()) {
+            set_pref_by_key_str(p, pk, val_sv, changed_mask, out_effects);
+          }
+        }
+      }
+      if (sep == std::string_view::npos) break;
+      pos = sep + 1U;
     }
   }
 
-  if (changed_mask.any() || meta_changed) {
-    schedule_persisted_prefs_save(now_ms);
-  }
+  finalize_prefs_sync(in_seq, ack_cleared_any, changed_mask, now_ms, p);
   return true;
 }
 

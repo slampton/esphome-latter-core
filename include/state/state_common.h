@@ -472,10 +472,47 @@ inline bool apply_if_newer(uint32_t &cur_epoch, uint32_t &cur_rev, uint32_t in_e
   return false;
 }
 
+inline constexpr uint64_t kFnv1a64Offset = 14695981039346656037ULL;
+inline constexpr uint64_t kFnv1a64Prime  = 1099511628211ULL;
+
+inline constexpr uint64_t fnv1a_64_mix(uint64_t h, std::string_view sv) noexcept {
+  for (unsigned char ch : sv) {
+    h ^= static_cast<uint64_t>(ch);
+    h *= kFnv1a64Prime;
+  }
+  return h;
+}
+
+inline constexpr uint64_t fnv1a_64(std::string_view sv) noexcept {
+  return fnv1a_64_mix(kFnv1a64Offset, sv);
+}
+
 extern constinit uint32_t g_proto_mismatch_warn_count;
+extern constinit uint32_t g_proto_truncated_records;
 
 inline uint32_t &proto_mismatch_warn_count() noexcept {
   return g_proto_mismatch_warn_count;
+}
+
+inline uint32_t &proto_truncated_records() noexcept {
+  return g_proto_truncated_records;
+}
+
+inline void note_proto_truncated_records(const char *domain, uint32_t dropped = 1U) noexcept {
+  if (dropped == 0U) return;
+  const uint32_t prev = g_proto_truncated_records;
+  const uint32_t next = prev + dropped;
+  g_proto_truncated_records = next;
+#if defined(USE_ESP32) && defined(ESP_LOGW)
+  if (prev == 0U || (next <= 8U) || ((next / 64U) != (prev / 64U))) {
+    ESP_LOGW("latter_proto", "Domain '%s' capped %lu trailing record(s) (total_trunc=%lu)",
+             domain != nullptr ? domain : "?",
+             static_cast<unsigned long>(dropped),
+             static_cast<unsigned long>(next));
+  }
+#else
+  (void)domain;
+#endif
 }
 
 

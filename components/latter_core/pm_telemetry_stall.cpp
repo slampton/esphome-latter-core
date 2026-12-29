@@ -4,12 +4,14 @@
 #include "hal_imu_qmi8658.h"
 #include "hal_link_report.h"
 #include "hal_radio_policy.h"
+#include "state/state_common.h"
 #else
 #include "../../include/hal_sleep_pm.h"
 #include "../../include/hal_battery.h"
 #include "../../include/hal_imu_qmi8658.h"
 #include "../../include/hal_link_report.h"
 #include "../../include/hal_radio_policy.h"
+#include "../../include/state/state_common.h"
 #endif
 
 #if __has_include("esphome/core/defines.h")
@@ -509,9 +511,9 @@ void log_power_and_mem_profile(const char *trigger, int pwr_state, bool usb, boo
   size_t ps_min   = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024U;
   size_t int_min  = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024U;
   size_t dma_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) / 1024U;
-  LATTER_PROF_LOGI("[PROF:MEM] int_free=%luKB int_max_blk=%luKB int_min=%luKB dma_free=%luKB psram_free=%luKB psram_min=%luKB",
+  LATTER_PROF_LOGI("[PROF:MEM] int_free=%luKB int_max_blk=%luKB int_min=%luKB dma_free=%luKB psram_free=%luKB psram_min=%luKB proto_trunc=%lu",
                    (unsigned long)int_free, (unsigned long)int_max, (unsigned long)int_min, (unsigned long)dma_free,
-                   (unsigned long)ps_free, (unsigned long)ps_min);
+                   (unsigned long)ps_free, (unsigned long)ps_min, (unsigned long)proto_truncated_records());
 #endif
 }
 

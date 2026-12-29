@@ -57,10 +57,16 @@ struct FrameHitTable {
   HitRegion regions[kMaxRegions]{};
   uint8_t count{0};
   uint16_t dropped_count{0};
+  uint16_t dropped_max{0};
 
   void clear() {
     count = 0;
     dropped_count = 0;
+  }
+
+  void reset_stats() noexcept {
+    dropped_count = 0;
+    dropped_max = 0;
   }
 
   void add_rect(int x0, int y0, int w, int h, uint16_t widget_id,

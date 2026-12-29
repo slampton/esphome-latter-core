@@ -19,21 +19,28 @@ inline constexpr int kLimitRpcMaxPayloadBytes = 16384;
 inline constexpr int kLimitPinMinDigits = 4;
 inline constexpr int kLimitPinMaxDigits = 12;
 inline constexpr int kLimitPinSessionKeyBytes = 32;
+inline constexpr int kLimitAlarmsPanelsMax = 8;
 inline constexpr int kLimitThermostatsMaxRecords = 32;
 inline constexpr int kLimitLocksMaxRecords = 32;
 inline constexpr int kLimitGaragesMaxRecords = 16;
 inline constexpr int kLimitVacuumsMaxRecords = 16;
 inline constexpr int kLimitAreaClimatesMaxRecords = 16;
+inline constexpr int kLimitHomeHubChunkSize = 16;
+inline constexpr int kLimitHomeHubMaxChunks = 12;
 inline constexpr int kLimitHubEntityNameMaxBytes = 32;
 inline constexpr int kLimitHubEntityStateMaxBytes = 24;
 inline constexpr int kLimitBroadcastPhrasesMaxRecords = 32;
 inline constexpr int kLimitBroadcastPhraseMaxBytes = 64;
 inline constexpr int kLimitCamerasMaxRecords = 64;
+inline constexpr int kLimitCamerasChunkSize = 12;
+inline constexpr int kLimitCamerasMaxChunks = 8;
 inline constexpr int kLimitCameraNameMaxBytes = 32;
 inline constexpr int kLimitDoorbellReplyPhrasesMaxRecords = 32;
 inline constexpr int kLimitDoorbellReplyPhraseMaxBytes = 64;
 inline constexpr int kLimitScreensaverCameraGridMax = 4;
 inline constexpr int kLimitRemotesMaxRecords = 64;
+inline constexpr int kLimitRemoteChunkSize = 16;
+inline constexpr int kLimitRemoteMaxChunks = 8;
 inline constexpr int kLimitRemoteLabelMaxBytes = 32;
 inline constexpr int kLimitRemoteTextMaxBytes = 120;
 inline constexpr int kLimitForecastMaxRecords = 5;
@@ -76,6 +83,7 @@ inline constexpr int kLimitLyricsMaxChunks = 16;
 inline constexpr int kLimitLyricsTrackTitleMaxBytes = 96;
 inline constexpr int kLimitLyricsTrackArtistMaxBytes = 64;
 inline constexpr int kLimitLyricsLineMaxBytes = 200;
+inline constexpr int kLimitAlertQueueMax = 8;
 inline constexpr int kLimitNotifyDurationMinS = 2;
 inline constexpr int kLimitNotifyDurationMaxS = 60;
 inline constexpr int kLimitNotifyDurationDefaultS = 8;
@@ -85,14 +93,20 @@ inline constexpr size_t kLimitWorldClocksSpecMinBytes = 328U;  // exact worst-ca
 inline constexpr size_t kLimitWorldClocksSpecBufBytes = 328U;  // 4-byte aligned NVS POD buffer
 
 // Per-domain single-frame UTF-8 byte budgets (protocol/latter_v1.json['domains'])
-inline constexpr size_t kDomainMaxPayloadBytesAreaContext = 8192U;
-inline constexpr size_t kDomainMaxPayloadBytesHomeHub = 28672U;
-inline constexpr size_t kDomainMaxPayloadBytesCameras = 28672U;
+inline constexpr size_t kDomainMaxPayloadBytesAreaTelemetry = 4096U;
+inline constexpr size_t kDomainMaxPayloadBytesDeviceMediaUrls = 2048U;
+inline constexpr size_t kDomainMaxPayloadBytesDeviceRuntimeConfig = 4096U;
+inline constexpr size_t kDomainMaxPayloadBytesHomeHubCatalog = 8192U;
+inline constexpr size_t kDomainMaxPayloadBytesHomeHubLive = 4096U;
+inline constexpr size_t kDomainMaxPayloadBytesCamerasCatalog = 8192U;
+inline constexpr size_t kDomainMaxPayloadBytesCamerasLive = 512U;
 inline constexpr size_t kDomainMaxPayloadBytesActiveMedia = 4096U;
-inline constexpr size_t kDomainMaxPayloadBytesRemoteConfig = 20480U;
+inline constexpr size_t kDomainMaxPayloadBytesRemoteCatalog = 8192U;
+inline constexpr size_t kDomainMaxPayloadBytesRemoteLive = 2048U;
 inline constexpr size_t kDomainMaxPayloadBytesWeatherForecast = 2048U;
 inline constexpr size_t kDomainMaxPayloadBytesCalendarAgenda = 4096U;
 inline constexpr size_t kDomainMaxPayloadBytesDevicePrefs = 4096U;
+inline constexpr size_t kDomainMaxPayloadBytesDevicePrefsPatch = 2048U;
 inline constexpr size_t kDomainMaxPayloadBytesShortcuts = 16384U;
 
 // Canonical per-model micro_wake_word sensitivity presets (protocol/latter_v1.json['wake_word_presets'])
@@ -286,70 +300,102 @@ enum class ProtocolHeaderField : size_t {
   COUNT = 3
 };
 
-// Domain: area_context
-enum class AreaCtxField : size_t {
+// Domain: area_telemetry
+enum class AreaTelemetryField : size_t {
   HEADER_VERSION = 0,
   HEADER_EPOCH = 1,
   HEADER_REV = 2,
   AREA_ID = 3,  // area_id (string)
   AREA_NAME = 4,  // area_name (string)
-  SITE_ID = 5,  // site_id (string)
-  BLE_CLOSEST_PROXY = 6,  // ble_closest_proxy (string)
-  WALLPAPER_URL = 7,  // wallpaper_url (url)
-  AVAILABLE_DOMAINS = 8,  // available_domains (csv)
-  AREA_TEMP = 9,  // area_temp (string)
-  AREA_HUMIDITY = 10,  // area_humidity (string)
-  LIGHTS_ON = 11,  // lights_on (u16)
-  COVERS_OPEN = 12,  // covers_open (u16)
-  AREA_CLIMATES_SUMMARY = 13,  // area_climates_summary (records)
-  ALERT_ID = 14,  // alert_id (u32)
-  ALERT_TITLE = 15,  // alert_title (string)
-  ALERT_MESSAGE = 16,  // alert_message (string)
-  ALERT_PRIORITY = 17,  // alert_priority (string)
-  ALERT_DURATION = 18,  // alert_duration (u16)
-  ALERT_CHIME = 19,  // alert_chime (bool)
-  ALERT_CAMERA_URL = 20,  // alert_camera_url (url)
-  ALERT_CAMERA_ENTITY = 21,  // alert_camera_entity (entity_id)
-  ACTIVITY_CARD = 22,  // activity_card (bool)
-  ACTIVITY_SOURCES = 23,  // activity_sources (csv)
-  SECURITY_PIN_POLICY = 24,  // security_pin_policy (string)
-  AREA_ICON = 25,  // area_icon (string)
-  LOCAL_TZ_INFO = 26,  // local_tz_info (string)
-  WORLD_CLOCKS_SUMMARY = 27,  // world_clocks_summary (string)
-  SCREENSAVER_PHOTO_URL = 28,  // screensaver_photo_url (url)
-  AREA_AMBIENT_LIGHT = 29,  // area_ambient_light (string)
-  COUNT = 30
+  BLE_CLOSEST_PROXY = 5,  // ble_closest_proxy (string)
+  AVAILABLE_DOMAINS = 6,  // available_domains (csv)
+  AREA_TEMP = 7,  // area_temp (string)
+  AREA_HUMIDITY = 8,  // area_humidity (string)
+  LIGHTS_ON = 9,  // lights_on (u16)
+  COVERS_OPEN = 10,  // covers_open (u16)
+  AREA_CLIMATES_SUMMARY = 11,  // area_climates_summary (records)
+  AREA_ICON = 12,  // area_icon (string)
+  AREA_AMBIENT_LIGHT = 13,  // area_ambient_light (string)
+  COUNT = 14
 };
 
-// Domain: home_hub
-enum class HomeHubField : size_t {
+// Domain: device_media_urls
+enum class DeviceMediaUrlsField : size_t {
   HEADER_VERSION = 0,
   HEADER_EPOCH = 1,
   HEADER_REV = 2,
-  HOME_CATEGORIES = 3,  // home_categories (csv)
-  ALARM_ENTITY = 4,  // alarm_entity (entity_id)
-  ALARM_STATE = 5,  // alarm_state (string)
-  ALARM_CAPS = 6,  // alarm_caps (u16)
-  THERMOSTATS_SUMMARY = 7,  // thermostats_summary (records)
-  LOCKS_SUMMARY = 8,  // locks_summary (records)
-  GARAGES_SUMMARY = 9,  // garages_summary (records)
-  VACUUMS_SUMMARY = 10,  // vacuums_summary (records)
-  BROADCAST_PHRASES = 11,  // broadcast_phrases (records)
-  COUNT = 12
+  WALLPAPER_URL = 3,  // wallpaper_url (url)
+  SCREENSAVER_PHOTO_URL = 4,  // screensaver_photo_url (url)
+  COUNT = 5
 };
 
-// Domain: cameras
-enum class CamerasField : size_t {
+// Domain: device_runtime_config
+enum class DeviceRuntimeConfigField : size_t {
   HEADER_VERSION = 0,
   HEADER_EPOCH = 1,
   HEADER_REV = 2,
-  CAMERA_SNAPSHOT_URL = 3,  // camera_snapshot_url (url)
-  CAMERA_STREAM_URL = 4,  // camera_stream_url (url)
-  CAMERAS_SUMMARY = 5,  // cameras_summary (records)
-  DOORBELL_TALK_STATE = 6,  // doorbell_talk_state (string)
-  DOORBELL_REPLY_PHRASES = 7,  // doorbell_reply_phrases (records)
-  SCREENSAVER_CAMERAS = 8,  // screensaver_cameras (string)
+  SITE_ID = 3,  // site_id (string)
+  ACTIVITY_CARD = 4,  // activity_card (bool)
+  ACTIVITY_SOURCES = 5,  // activity_sources (csv)
+  SECURITY_PIN_POLICY = 6,  // security_pin_policy (string)
+  HOME_CATEGORIES = 7,  // home_categories (csv)
+  LOCAL_TZ_INFO = 8,  // local_tz_info (string)
+  WORLD_CLOCKS_SUMMARY = 9,  // world_clocks_summary (string)
+  COUNT = 10
+};
+
+// Domain: home_hub_catalog
+enum class HomeHubCatalogField : size_t {
+  HEADER_VERSION = 0,
+  HEADER_EPOCH = 1,
+  HEADER_REV = 2,
+  CHUNK_INDEX = 3,  // chunk_index (u16)
+  CHUNK_COUNT = 4,  // chunk_count (u16)
+  ALARMS_META = 5,  // alarms_meta (records)
+  THERMOSTATS_META = 6,  // thermostats_meta (records)
+  LOCKS_META = 7,  // locks_meta (records)
+  GARAGES_META = 8,  // garages_meta (records)
+  VACUUMS_META = 9,  // vacuums_meta (records)
+  BROADCAST_PHRASES = 10,  // broadcast_phrases (records)
+  COUNT = 11
+};
+
+// Domain: home_hub_live
+enum class HomeHubLiveField : size_t {
+  HEADER_VERSION = 0,
+  HEADER_EPOCH = 1,
+  HEADER_REV = 2,
+  CATALOG_REV = 3,  // catalog_rev (u32)
+  ALARMS_STATE = 4,  // alarms_state (records)
+  THERMOSTATS_STATE = 5,  // thermostats_state (records)
+  LOCKS_STATE = 6,  // locks_state (records)
+  GARAGES_STATE = 7,  // garages_state (records)
+  VACUUMS_STATE = 8,  // vacuums_state (records)
   COUNT = 9
+};
+
+// Domain: cameras_catalog
+enum class CamerasCatalogField : size_t {
+  HEADER_VERSION = 0,
+  HEADER_EPOCH = 1,
+  HEADER_REV = 2,
+  CHUNK_INDEX = 3,  // chunk_index (u16)
+  CHUNK_COUNT = 4,  // chunk_count (u16)
+  CAMERA_SNAPSHOT_URL = 5,  // camera_snapshot_url (url)
+  CAMERA_STREAM_URL = 6,  // camera_stream_url (url)
+  CAMERAS_SUMMARY = 7,  // cameras_summary (records)
+  DOORBELL_REPLY_PHRASES = 8,  // doorbell_reply_phrases (records)
+  SCREENSAVER_CAMERAS = 9,  // screensaver_cameras (string)
+  COUNT = 10
+};
+
+// Domain: cameras_live
+enum class CamerasLiveField : size_t {
+  HEADER_VERSION = 0,
+  HEADER_EPOCH = 1,
+  HEADER_REV = 2,
+  DOORBELL_TALK_STATE = 3,  // doorbell_talk_state (string)
+  COUNT = 4
 };
 
 // Domain: active_media
@@ -381,21 +427,34 @@ enum class MediaField : size_t {
   COUNT = 24
 };
 
-// Domain: remote_config
-enum class RemoteField : size_t {
+// Domain: remote_catalog
+enum class RemoteCatalogField : size_t {
   HEADER_VERSION = 0,
   HEADER_EPOCH = 1,
   HEADER_REV = 2,
-  ACTIVE_SLOT = 3,  // active_slot (u16)
-  CONFIGURED_COUNT = 4,  // configured_count (u16)
-  SLOTS_SUMMARY = 5,  // slots_summary (records)
-  VOL_TARGET_NAME = 6,  // vol_target_name (string)
-  VOL_PCT = 7,  // vol_pct (f32)
-  VOL_MUTED = 8,  // vol_muted (bool)
-  VOL_CAPS = 9,  // vol_caps (u16)
-  REMOTE_CAPS = 10,  // remote_caps (u16)
-  SESSION_ACTIVE = 11,  // session_active (bool)
-  COUNT = 12
+  CHUNK_INDEX = 3,  // chunk_index (u16)
+  CHUNK_COUNT = 4,  // chunk_count (u16)
+  TOTAL_COUNT = 5,  // total_count (u16)
+  SLOTS_META = 6,  // slots_meta (records)
+  COUNT = 7
+};
+
+// Domain: remote_live
+enum class RemoteLiveField : size_t {
+  HEADER_VERSION = 0,
+  HEADER_EPOCH = 1,
+  HEADER_REV = 2,
+  CATALOG_REV = 3,  // catalog_rev (u32)
+  ACTIVE_SLOT = 4,  // active_slot (u16)
+  CONFIGURED_COUNT = 5,  // configured_count (u16)
+  SLOT_STATES = 6,  // slot_states (string)
+  VOL_TARGET_NAME = 7,  // vol_target_name (string)
+  VOL_PCT = 8,  // vol_pct (f32)
+  VOL_MUTED = 9,  // vol_muted (bool)
+  VOL_CAPS = 10,  // vol_caps (u16)
+  REMOTE_CAPS = 11,  // remote_caps (u16)
+  SESSION_ACTIVE = 12,  // session_active (bool)
+  COUNT = 13
 };
 
 // Domain: weather_forecast
@@ -533,6 +592,18 @@ enum class DevicePrefsField : size_t {
   TOOLS_ITEMS = 95,  // tools_items (csv)
   GAMES_ITEMS = 96,  // games_items (csv)
   COUNT = 97
+};
+
+// Domain: device_prefs_patch
+enum class DevicePrefsPatchField : size_t {
+  HEADER_VERSION = 0,
+  HEADER_EPOCH = 1,
+  HEADER_REV = 2,
+  PREFS_SEQ = 3,  // prefs_seq (u32)
+  ACKED_BOOT_ID = 4,  // acked_boot_id (u32)
+  ACKED_CLIENT_SEQ = 5,  // acked_client_seq (u32)
+  CHANGES = 6,  // changes (records)
+  COUNT = 7
 };
 
 // Domain: shortcuts

@@ -462,11 +462,11 @@ script:
             const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy, on_battery);
             const std::string ent = !rs.alert.camera_entity.empty()
                                         ? rs.alert.camera_entity
-                                        : latter_core::resolve_active_carousel_camera_id(cs.cameras_summary, rs.alert.camera_url);
+                                        : latter_core::resolve_active_carousel_camera_id(cs.records, rs.alert.camera_url);
             url = latter_core::build_camera_single_stream_url(cs.camera_stream_url, ent, req_w, req_h, fps, false, false);
           } else if (ss_live) {
             const auto sel = latter_core::resolve_screensaver_camera_targets(
-                cs.cameras_summary, cs.screensaver_cameras, prefs.screensaver_camera_layout);
+                cs.records, cs.screensaver_cameras, prefs.screensaver_camera_layout);
             if (sel.count > 0) {
               if (sel.is_grid) {
                 latter_core::resolve_camera_stream_dims(latter_ui::SCREEN_W, latter_ui::SCREEN_H, is_round,
@@ -518,7 +518,7 @@ script:
                                                   /*is_grid=*/false, is_hw_jpeg, low_bw, req_w, req_h,
                                                   eff_rot90, eff_fill);
             const uint8_t fps = latter_core::resolve_camera_stream_fps(is_hw_jpeg, false, low_bw, audio_busy, on_battery);
-            const std::string ent = latter_core::resolve_active_carousel_camera_id(cs.cameras_summary, cs.camera_snapshot_url);
+            const std::string ent = latter_core::resolve_active_carousel_camera_id(cs.records, cs.camera_snapshot_url);
             url = latter_core::build_camera_single_stream_url(
                 cs.camera_stream_url, ent, req_w, req_h, fps,
                 eff_fill, eff_rot90);
@@ -572,7 +572,7 @@ script:
           }
           if (ss_cam) {
             const auto sel = latter_core::resolve_screensaver_camera_targets(
-                cs.cameras_summary, cs.screensaver_cameras, prefs.screensaver_camera_layout);
+                cs.records, cs.screensaver_cameras, prefs.screensaver_camera_layout);
             if (sel.count <= 0) {
               return;
             }
@@ -631,11 +631,11 @@ script:
             const bool eff_rot90 =
                 (rs.cameras.tab == latter_core::CamerasTab::CAROUSEL) ? false : latter_core::cam_landscape_mode();
             rs.cameras.inflight_snapshot_entity = latter_core::resolve_active_carousel_camera_id(
-                cs.cameras_summary, cs.camera_snapshot_url);
+                cs.records, cs.camera_snapshot_url);
             rs.cameras.inflight_snapshot_fill = rs.cameras.effective_fill(prefs);
             rs.cameras.inflight_snapshot_rot90 = eff_rot90;
             rs.cameras.inflight_snapshot_url = latter_core::build_carousel_camera_url(
-                cs.camera_snapshot_url, cs.cameras_summary, now_snap_ms);
+                cs.camera_snapshot_url, cs.records, now_snap_ms);
           }
           }
       - if:

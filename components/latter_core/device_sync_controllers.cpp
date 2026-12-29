@@ -470,17 +470,29 @@ DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto &ab = rs.alert;
   const bool was_live_popup = rs.cameras.doorbell_live_popup_active;
-  ab.active = false;
-  ab.priority = "normal";
-  ab.priority_level = AlertPriority::Normal;
-  ab.camera_url.clear();
-  ab.camera_entity.clear();
-  ab.loaded_camera_url.clear();
-  rs.cameras.doorbell_live_popup_active = false;
   if (!is_camera_view_active(rs) &&
       (cam_call_active() || cam_listen_active() || cam_intercom_ptt_active())) {
     intercom_session().stop_call_with_hw(now_ms);
   }
+  if (ab.advance_next(now_ms)) {
+    out.advanced_next = true;
+    const bool next_live = is_p4_live_doorbell_popup_enabled(persisted_prefs(), cameras_state(), ab);
+    rs.cameras.doorbell_live_popup_active = next_live;
+    if (next_live) {
+      out.resync_camera_stream = true;
+    } else {
+      if (was_live_popup) video_client().stop();
+      if (!ab.camera_url.empty()) {
+        out.fetch_next_camera = true;
+      }
+    }
+    display_lifecycle().note_activity(now_ms);
+    return out;
+  }
+
+  ab.priority = "normal";
+  ab.priority_level = AlertPriority::Normal;
+  rs.cameras.doorbell_live_popup_active = false;
   if (!is_camera_view_active(rs) &&
       !is_screensaver_camera_active(rs, persisted_prefs(), cameras_state(), now_ms)) {
     video_client().stop();

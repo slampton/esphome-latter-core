@@ -47,21 +47,9 @@ script:
           if (eff.sync_camera_stream) {
             id(sync_camera_stream).execute();
           }
-          if (eff.alert_triggered) {
-            au.preempt_va_for_alert_now();
-            latter_core::note_wake_reason(latter_core::WakeReason::NOTIFY);
-            id(wake_to_active_state).execute();
-            if (eff.alert_chime != latter_core::AlertChimeId::None) {
-              au.play_chime(eff.alert_chime);
-            }
-          }
           if (latter_core::runtime_state().alert.active &&
               latter_core::runtime_state().cameras.doorbell_live_popup_active) {
             id(sync_camera_stream).execute();
-          } else if (eff.fetch_alert_camera) {
-            id(fetch_camera_snapshot).execute();
-          } else if (eff.release_alert_camera_art) {
-            latter_ui::release_art(id(camera_snapshot_art));
           }
           if (eff.stop_wallpaper_fetch) {
             id(fetch_wallpaper_debounced).stop();
@@ -140,7 +128,7 @@ script:
           } else if (eff.throttled_disp_update) {
             id(throttled_disp_update).execute();
           } else if (eff.schedule_disp_update) {
-            if (eff.alert_triggered || eff.wake_from_screensaver) {
+            if (eff.wake_from_screensaver) {
               latter_ui::schedule_disp_update(&id(disp1));
             } else {
               latter_ui::schedule_coalesced_disp_update(&id(disp1));
@@ -495,6 +483,19 @@ script:
       - script.stop: fetch_camera_snapshot
       - lambda: |-
           const auto dismiss_out = latter_core::dismiss_active_alert_banner(millis());
+          if (dismiss_out.advanced_next) {
+            if (dismiss_out.resync_camera_stream) {
+              id(sync_camera_stream).execute();
+            } else if (dismiss_out.fetch_next_camera) {
+              latter_ui::release_art(id(camera_snapshot_art));
+              id(fetch_camera_snapshot).execute();
+            } else {
+              latter_ui::release_art(id(camera_snapshot_art));
+            }
+            latter_ui::mark_dirty_full();
+            latter_ui::schedule_disp_update(&id(disp1));
+            return;
+          }
           if (dismiss_out.resume_music) {
             latter_core::runtime_state().audio.resume_music_after_va_now();
           }
@@ -504,6 +505,7 @@ script:
             id(sync_camera_stream).execute();
           }
           id(apply_power_policy).execute();
+          latter_ui::mark_dirty_full();
           latter_ui::schedule_disp_update(&id(disp1));
 
   - id: throttled_disp_update

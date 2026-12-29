@@ -975,24 +975,15 @@ int resolve_active_remote_slot(int active_slot) {
   return 0;
 }
 
-std::string resolve_active_carousel_camera_id(const std::string &cameras_summary,
+std::string resolve_active_carousel_camera_id(const std::vector<CameraRecord> &cams_vec,
                                               const std::string &fallback_cam_url) {
   auto &rs = runtime_state();
   if (rs.alert.active && !rs.alert.camera_entity.empty()) {
     return rs.alert.camera_entity;
   }
-  std::vector<CameraRecord> parsed_buf;
-  const std::vector<CameraRecord> *cams_vec = nullptr;
-  const auto &cs = cameras_state();
-  if (&cameras_summary == &cs.cameras_summary && cs.parsed_cameras_summary == cs.cameras_summary) {
-    cams_vec = &cs.records;
-  } else {
-    parse_cameras_records(cameras_summary, parsed_buf, MAX_CAMERA_SLOTS);
-    cams_vec = &parsed_buf;
-  }
-  const int cnt = static_cast<int>(cams_vec->size());
+  const int cnt = static_cast<int>(cams_vec.size());
   if (cnt > 0) {
-    const CameraRecord *cams = cams_vec->data();
+    const CameraRecord *cams = cams_vec.data();
     int idx = rs.cameras.selected_idx;
     if (rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::PINNED) {
       const int pidx = find_pinned_camera_index(cams, cnt);
@@ -1020,31 +1011,46 @@ std::string resolve_active_carousel_camera_id(const std::string &cameras_summary
 }
 
 std::string build_carousel_camera_url(const std::string &base_cam_url,
-                                      const std::string &cameras_summary,
+                                      const std::vector<CameraRecord> &cams,
                                       uint32_t now_ms) {
   if (base_cam_url.empty()) return "";
   const auto &rs = runtime_state();
-  const std::string ent = resolve_active_carousel_camera_id(cameras_summary, base_cam_url);
+  const std::string ent = resolve_active_carousel_camera_id(cams, base_cam_url);
   const bool eff_rot90 = (rs.cameras.tab == CamerasTab::CAROUSEL) ? false : cam_landscape_mode();
   return build_camera_snapshot_url(
       base_cam_url, ent, rs.cameras.effective_fill(persisted_prefs()), eff_rot90, now_ms);
 }
 
 bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms) {
-  if (domain == "area_context") {
-    return parse_proto_area_ctx_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
+  if (domain == "area_telemetry") {
+    return parse_proto_area_telemetry_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
   }
-  if (domain == "home_hub") {
-    return parse_proto_home_hub_payload(payload, home_hub_state(), area_ctx_state(), now_ms);
+  if (domain == "device_media_urls") {
+    return parse_proto_device_media_urls_payload(payload, area_ctx_state());
   }
-  if (domain == "cameras") {
-    return parse_proto_cameras_payload(payload, cameras_state());
+  if (domain == "device_runtime_config") {
+    return parse_proto_device_runtime_config_payload(payload, area_ctx_state(), home_hub_state());
+  }
+  if (domain == "home_hub_catalog") {
+    return parse_proto_home_hub_catalog_payload(payload, home_hub_state(), area_ctx_state());
+  }
+  if (domain == "home_hub_live") {
+    return parse_proto_home_hub_live_payload(payload, home_hub_state(), now_ms);
+  }
+  if (domain == "cameras_catalog") {
+    return parse_proto_cameras_catalog_payload(payload, cameras_state());
+  }
+  if (domain == "cameras_live") {
+    return parse_proto_cameras_live_payload(payload, cameras_state());
   }
   if (domain == "active_media") {
     return parse_proto_media_payload(payload, media_state(), now_ms);
   }
-  if (domain == "remote_config") {
-    return parse_proto_remote_payload(payload, remote_state());
+  if (domain == "remote_catalog") {
+    return parse_proto_remote_catalog_payload(payload, remote_state());
+  }
+  if (domain == "remote_live") {
+    return parse_proto_remote_live_payload(payload, remote_state());
   }
   if (domain == "weather_forecast") {
     return parse_proto_weather_payload(payload, weather_state());
@@ -1055,6 +1061,12 @@ bool dispatch_proto_domain_push(std::string_view domain, std::string_view payloa
   if (domain == "device_prefs") {
     uint32_t eff_mask = 0U;
     const bool parsed = parse_proto_device_prefs_payload(payload, eff_mask, now_ms);
+    device_prefs_state().last_effects = eff_mask;
+    return parsed;
+  }
+  if (domain == "device_prefs_patch") {
+    uint32_t eff_mask = 0U;
+    const bool parsed = parse_proto_device_prefs_patch_payload(payload, eff_mask, now_ms);
     device_prefs_state().last_effects = eff_mask;
     return parsed;
   }

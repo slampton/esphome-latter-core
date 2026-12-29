@@ -48,7 +48,7 @@ inline void schedule_remote_dpad_and_feedback_band(const UiTouchRuntime &rt) noe
 }
 
 inline void do_remote_select_slot(int slot_num) {
-  if (!remote_state().slots_summary.empty()) {
+  if (!remote_slots().empty()) {
     latter_core::emit_remote_action(slot_num, "select_slot");
   }
 }
@@ -107,7 +107,7 @@ void TouchGestureEngine::do_remote_send_key_(int key_idx, int target_slot, bool 
     rs.remote.action_feedback = long_press ? kHoldFeedback[k] : kFeedback[k];
   }
   rs.remote.feedback_timer = TouchGestureEngine::now_or_hal_ms_(now_override_ms);
-  if (!remote_state().slots_summary.empty()) {
+  if (!remote_slots().empty()) {
     latter_core::emit_remote_action(slot_1based, act, cmd);
   }
 }
@@ -129,7 +129,7 @@ void TouchGestureEngine::do_remote_step_volume_(int dir, int act_slot, const UiT
       set_remote_local_mute(false, now_ms);
       unmuted = true;
     }
-    if (!remote_state().slots_summary.empty()) {
+    if (!remote_slots().empty()) {
       latter_core::emit_remote_action(act_slot + 1, "volume_set", "", 0.0f, next_pct);
     }
   } else {
@@ -154,7 +154,7 @@ void TouchGestureEngine::do_remote_toggle_mute_(int act_slot, const UiTouchRunti
   auto &rs = runtime_state();
   const bool next_m = !remote_vol_muted();
   set_remote_local_mute(next_m, now_ms);
-  if (!remote_state().slots_summary.empty()) {
+  if (!remote_slots().empty()) {
     latter_core::emit_remote_action(act_slot + 1, "volume_mute");
   }
   if (from_popover) {

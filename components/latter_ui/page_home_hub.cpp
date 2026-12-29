@@ -103,21 +103,54 @@ LATTER_NOINLINE void render_home_hub_mode_bar(Rgb565Surface &it, const UiFrameCo
   }
 }
 
+int render_hub_selector_pill(Rgb565Surface &it, const UiFrameContext &ctx,
+                             int active_idx, int item_count,
+                             const std::string &item_name, const char *fallback_hdr,
+                             int hdr_cy, uint16_t prev_wid, uint16_t next_wid) {
+  const int cx = ctx.cx;
+  if (item_count <= 1) {
+    const std::string hdr_txt = !item_name.empty() ? to_ascii_upper(item_name) : std::string(fallback_hdr);
+    render_page_header(it, cx, hdr_txt, ctx.font_small);
+    return layout().hdr_y + dp_px(22);
+  }
+
+  // Adaptive curved-chord header pager (D-108 / Q12): returns actual bottom Y so hero never overlaps.
+  const std::string title = !item_name.empty() ? to_ascii_upper(item_name) : std::string(fallback_hdr);
+  char badge[32];
+  std::snprintf(badge, sizeof(badge), "%d / %d", active_idx + 1, item_count);
+  const int bot_y = ui::header_pager_bar(
+      it, cx, hdr_cy, title, ctx.font_small, ctx.col_white, true,
+      prev_wid, next_wid, -1, 1, true, true, badge);
+  return bot_y + dp_px(6);
+}
+
 LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                       const DeviceRuntimeState &rs, const HomeHubState &hub,
                       int content_top, int content_bot) {
   const auto &ly = layout();
   const int cx = ctx.cx;
-  render_page_header(it, cx, "SECURITY ALARM", ctx.font_small);
-  if (hub.alarm_entity.empty()) {
+  const int alarm_cnt = hub.alarm_count();
+  if (alarm_cnt <= 0) {
+    render_page_header(it, cx, "SECURITY ALARM", ctx.font_small);
     render_empty_state(it, cx, (content_top + content_bot) / 2,
                        "No Security Alarm configured", ctx.font_small, ctx.col_slate);
     return;
   }
 
+  const int a_idx = std::clamp(hub.alarm_idx, 0, alarm_cnt - 1);
+  const auto &ap = hub.alarms[static_cast<size_t>(a_idx)];
+  if (alarm_cnt == 1) {
+    render_page_header(it, cx, "SECURITY ALARM", ctx.font_small);
+  } else {
+    const int pager_bot = render_hub_selector_pill(
+        it, ctx, a_idx, alarm_cnt, ap.name, "SECURITY ALARM",
+        ly.hdr_y + dp_px(2), WidgetId::ALARM_PREV_BTN, WidgetId::ALARM_NEXT_BTN);
+    content_top = std::max(content_top, pager_bot);
+  }
+
   const std::string &alarm_state =
-      !hub.alarm_state.empty() ? hub.alarm_state : rs.area.alarm_state;
-  const uint16_t caps = effective_alarm_caps(hub);
+      !ap.state.empty() ? ap.state : rs.area.alarm_state;
+  const uint16_t caps = effective_alarm_caps(hub, ap.entity_id);
   const bool pulse = ((ctx.now_ms / 400U) % 2U) != 0U;
   const bool is_fb = is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback);
 
@@ -235,27 +268,6 @@ LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &c
   register_home_hub_pill_deck_hits(frame_hits(), WidgetId::ALARM_MODE_BASE, codes, geoms, geom_cnt);
 }
 
-int render_hub_selector_pill(Rgb565Surface &it, const UiFrameContext &ctx,
-                             int active_idx, int item_count,
-                             const std::string &item_name, const char *fallback_hdr,
-                             int hdr_cy, uint16_t prev_wid, uint16_t next_wid) {
-  const int cx = ctx.cx;
-  if (item_count <= 1) {
-    const std::string hdr_txt = !item_name.empty() ? to_ascii_upper(item_name) : std::string(fallback_hdr);
-    render_page_header(it, cx, hdr_txt, ctx.font_small);
-    return layout().hdr_y + dp_px(22);
-  }
-
-  // Adaptive curved-chord header pager (D-108 / Q12): returns actual bottom Y so hero never overlaps.
-  const std::string title = !item_name.empty() ? to_ascii_upper(item_name) : std::string(fallback_hdr);
-  char badge[32];
-  std::snprintf(badge, sizeof(badge), "%d / %d", active_idx + 1, item_count);
-  const int bot_y = ui::header_pager_bar(
-      it, cx, hdr_cy, title, ctx.font_small, ctx.col_white, true,
-      prev_wid, next_wid, -1, 1, true, true, badge);
-  return bot_y + dp_px(6);
-}
-
 LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext &ctx,
                          const DeviceRuntimeState &rs, const HomeHubState &hub,
                          int content_top, int content_bot, bool has_mode_bar) {
@@ -274,9 +286,8 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
 
   const auto &ly = layout();
   const int min_hit = UiLayout::mm_to_px(7.0f);
-  static std::vector<std::string> phrases;
-  phrases.clear();
-  const int total_cnt = parse_broadcast_phrases(hub.broadcast_phrases, phrases);
+  const auto &phrases = hub.broadcast_phrase_list;
+  const int total_cnt = static_cast<int>(phrases.size());
 
   const int speak_h = action_pill_std_h(kUiScaleMilli);
   const int std_speak_w = action_pill_std_w(kUiScaleMilli);

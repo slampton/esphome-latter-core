@@ -32,6 +32,7 @@ void FrameHitTable::add_rect(int x0, int y0, int w, int h, uint16_t widget_id,
   }
   if (count >= kMaxRegions) {
     ++dropped_count;
+    if (dropped_count > dropped_max) dropped_max = dropped_count;
     return;
   }
   HitRegion &reg = regions[count++];

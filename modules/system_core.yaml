@@ -59,7 +59,7 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026122802L;
+            constexpr long LATTER_YAML_REV = 2026122803L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
@@ -103,7 +103,6 @@ esphome:
                 rs.nav.wake_greeting_pending = false;
               }
             }
-            latter_core::parse_latter_remote_slots_summary(latter_core::remote_state().slots_summary);
             rs.remote.active_slot = latter_core::resolve_active_remote_slot(rs.remote.active_slot);
             rs.audio.run_boot_init();
         - lambda: 'latter_ui::release_art(id(remote_album_art));'
@@ -367,29 +366,38 @@ api:
       then:
         - lambda: |-
             auto &rs = latter_core::runtime_state();
-            if (!latter_core::trigger_alert_banner(
-                    std::string_view(title.c_str(), title.size()),
-                    std::string_view(message.c_str(), message.size()),
-                    std::string_view(priority.c_str(), priority.size()),
-                    duration,
-                    std::string_view(camera_url.c_str(), camera_url.size()),
-                    alert_id, millis(), false, rs.alert,
-                    std::string_view(camera_entity.c_str(), camera_entity.size()))) {
-              return;
-            }
             const auto &prefs = latter_core::persisted_prefs();
-            const bool is_doorbell = !rs.alert.camera_entity.empty() || !rs.alert.camera_url.empty();
+            const std::string_view prio_sv(priority.c_str(), priority.size());
+            const auto prio_lvl = latter_core::parse_alert_priority(prio_sv);
+            const bool is_doorbell = !camera_entity.empty() || !camera_url.empty();
             const bool dnd_suppress = latter_core::should_suppress_alert_in_dnd(
-                prefs.do_not_disturb, static_cast<int>(rs.alert.priority_level), is_doorbell,
+                prefs.do_not_disturb, static_cast<int>(prio_lvl), is_doorbell,
                 prefs.dnd_allow_critical);
             const bool bt_suppress = latter_core::should_suppress_alert_in_bedtime(
-                prefs.bedtime_active, rs.alert.priority_level);
+                prefs.bedtime_active, prio_lvl);
             const bool wake_blocked =
                 (rs.nav.display_power_state != 0) &&
                 !latter_core::should_wake_display_for_alert(
-                    prefs.notify_wake_policy, rs.alert.priority_level, is_doorbell);
+                    prefs.notify_wake_policy, prio_lvl, is_doorbell);
             if (dnd_suppress || wake_blocked || (bt_suppress && rs.nav.display_power_state != 0)) {
-              rs.alert.active = false;
+              if (alert_id > rs.alert.last_seen_alert_id) rs.alert.last_seen_alert_id = alert_id;
+              return;
+            }
+            bool activated = false;
+            if (!latter_core::trigger_alert_banner(
+                    std::string_view(title.c_str(), title.size()),
+                    std::string_view(message.c_str(), message.size()),
+                    prio_sv,
+                    duration,
+                    std::string_view(camera_url.c_str(), camera_url.size()),
+                    alert_id, millis(), false, rs.alert,
+                    std::string_view(camera_entity.c_str(), camera_entity.size()),
+                    chime, &activated)) {
+              return;
+            }
+            if (!activated) {
+              latter_ui::mark_dirty_full();
+              latter_ui::schedule_disp_update(&id(disp1));
               return;
             }
             rs.audio.preempt_va_for_alert_now();
@@ -414,6 +422,7 @@ api:
                 latter_ui::release_art(id(camera_snapshot_art));
               }
             }
+            latter_ui::mark_dirty_full();
             latter_ui::schedule_disp_update(&id(disp1));
 
 # Both OTA paths share the display wake, progress takeover, and light-sleep awake-lock hooks.

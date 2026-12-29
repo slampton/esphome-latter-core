@@ -56,10 +56,10 @@ void ProtoDomainReducer::sync_remote_availability(bool has_remote) noexcept {
 
 void reconcile_deferred_remote_config_on_exit(uint32_t now_ms) {
   const auto &rem = remote_state();
-  if (rem.epoch == 0U || !rem.slots_summary.empty() || !has_any_configured_remote()) {
+  if (rem.catalog_epoch == 0U || !rem.catalog_slots.empty() || !has_any_configured_remote()) {
     return;
   }
-  parse_latter_remote_slots_summary(rem.slots_summary);
+  remote_slots().clear();
   const bool now_has_remote = has_any_configured_remote();
   proto_domain_reducer().sync_remote_availability(now_has_remote);
   ShortcutItem *dock_buf = dock_items_scratch();
@@ -236,219 +236,212 @@ LyricsAutoViewResult reconcile_lyrics_auto_view(
   return res;
 }
 
-void ProtoDomainReducer::reduce_area_context_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
+void ProtoDomainReducer::reduce_area_telemetry_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
   auto &r = runtime_state();
   auto &prefs = persisted_prefs();
+  const auto &st = area_ctx_state();
+  const bool first_area_tel = !area_telemetry_primed_;
+  area_telemetry_primed_ = true;
+  const bool area_icon_changed = (st.area_icon != prev_area_icon_);
+  prev_area_icon_ = st.area_icon;
+  const bool ambient_light_changed = (st.area_ambient_light != prev_area_ambient_light_);
+  prev_area_ambient_light_ = st.area_ambient_light;
+
+  r.area.active_area_name = st.area_name;
+  latter_area_label() = st.area_name;
+  latter_ble_proxy() = st.ble_closest_proxy;
+
+  const bool was_unassigned = r.area.active_area_id.empty();
+  const bool area_changed = !st.area_id.empty() && st.area_id != r.area.active_area_id;
+  const bool area_cleared = !area_changed && st.area_id.empty() && !r.area.active_area_id.empty();
+  auto same_opt_float = [](float a, float b) noexcept -> bool {
+    if (std::isnan(a) && std::isnan(b)) return true;
+    if (std::isnan(a) || std::isnan(b)) return false;
+    return std::fabs(a - b) < 0.05f;
+  };
+  const bool area_name_changed = (st.area_name != prev_area_name_);
+  prev_area_name_ = st.area_name;
+  const bool area_temp_changed = !same_opt_float(st.area_temp, prev_area_temp_);
+  prev_area_temp_ = st.area_temp;
+  const bool area_humidity_changed = !same_opt_float(st.area_humidity, prev_area_humidity_);
+  prev_area_humidity_ = st.area_humidity;
+  const bool climates_changed = (st.area_climates_hash != prev_climates_hash_);
+  prev_climates_hash_ = st.area_climates_hash;
+
+  if (area_changed) {
+    r.area.active_area_id = st.area_id;
+    r.nav.ambient_bri_override_pct = -1;
+    if (was_unassigned && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 1) {
+      r.nav.area_subpage = 0;
+      r.area.browse_mode = "entities";
+    }
+    r.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+    area_cat_dock_page() = 0;
+    eff.mark_dirty_full = true;
+  } else if (area_cleared) {
+    r.area.active_area_id.clear();
+    r.nav.ambient_bri_override_pct = -1;
+    eff.mark_dirty_full = true;
+  } else if (area_icon_changed && r.nav.gui_page == PageId::HOME) {
+    eff.mark_dirty_full = true;
+  }
+
+  if ((ambient_light_changed || area_changed) &&
+      std::string_view(pref_auto_brightness_mode_cstr(prefs)) == "Ambient Light" &&
+      !prefs.bedtime_active) {
+    eff.sync_display_brightness = true;
+    eff.sync_display_brightness_smooth = (r.nav.display_power_state == 0);
+    if ((r.nav.quick_actions_open ||
+         (r.nav.gui_page == PageId::SYSTEM && r.nav.system_menu_mode == 1 /* SystemMenuMode::DISPLAY */)) &&
+        r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
+      eff.schedule_disp_update = true;
+    }
+  }
+
+  sync_audio_session_media_observation(ctx.local_mp_playing, ctx.local_mp_paused, ctx.now_ms);
+
+  const bool domains_changed = (st.available_domains != area_available_domains_csv());
   {
-    const auto &st = area_ctx_state();
-    const bool first_area_ctx = !area_ctx_primed_;
-    area_ctx_primed_ = true;
-    const bool area_icon_changed = (st.area_icon != prev_area_icon_);
-    prev_area_icon_ = st.area_icon;
-    const bool ambient_light_changed = (st.area_ambient_light != prev_area_ambient_light_);
-    prev_area_ambient_light_ = st.area_ambient_light;
-
-    r.area.active_area_name = st.area_name;
-    latter_area_label() = st.area_name;
-
-    const bool was_unassigned = r.area.active_area_id.empty();
-    const bool area_changed = !st.area_id.empty() && st.area_id != r.area.active_area_id;
-    const bool area_cleared = !area_changed && st.area_id.empty() && !r.area.active_area_id.empty();
-    auto same_opt_float = [](float a, float b) noexcept -> bool {
-      if (std::isnan(a) && std::isnan(b)) return true;
-      if (std::isnan(a) || std::isnan(b)) return false;
-      return std::fabs(a - b) < 0.05f;
-    };
-    const bool area_name_changed = (st.area_name != prev_area_name_);
-    prev_area_name_ = st.area_name;
-    const bool area_temp_changed = !same_opt_float(st.area_temp, prev_area_temp_);
-    prev_area_temp_ = st.area_temp;
-    const bool area_humidity_changed = !same_opt_float(st.area_humidity, prev_area_humidity_);
-    prev_area_humidity_ = st.area_humidity;
-    const bool climates_changed = (st.area_climates_summary != prev_climates_summary_);
-    prev_climates_summary_ = st.area_climates_summary;
-
-    if (area_changed) {
-      r.area.active_area_id = st.area_id;
-      r.nav.ambient_bri_override_pct = -1;
-      if (was_unassigned && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 1) {
-        r.nav.area_subpage = 0;
-        r.area.browse_mode = "entities";
+    area_available_domains_csv() = st.available_domains;
+    std::string cats[8];
+    const int cnt = collect_area_categories(cats);
+    if (cnt <= 0) {
+      r.area.domain_filter.clear();
+      auto *eslots = r.slots_for(latter_rpc::SlotChannel::AREA_ENTITIES);
+      for (size_t si = 0; si < DeviceRuntimeState::kSlotsPerPage; ++si) {
+        eslots[si] = BrowseSlotItem{};
       }
       r.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+      r.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
       area_cat_dock_page() = 0;
-      eff.mark_dirty_full = true;
-    } else if (area_cleared) {
-      r.area.active_area_id.clear();
-      r.nav.ambient_bri_override_pct = -1;
-      eff.mark_dirty_full = true;
-    } else if (area_icon_changed && r.nav.gui_page == PageId::HOME) {
-      eff.mark_dirty_full = true;
-    }
-
-    if ((ambient_light_changed || area_changed) &&
-        std::string_view(pref_auto_brightness_mode_cstr(prefs)) == "Ambient Light" &&
-        !prefs.bedtime_active) {
-      eff.sync_display_brightness = true;
-      eff.sync_display_brightness_smooth = (r.nav.display_power_state == 0);
-      if ((r.nav.quick_actions_open ||
-           (r.nav.gui_page == PageId::SYSTEM && r.nav.system_menu_mode == 1 /* SystemMenuMode::DISPLAY */)) &&
-          r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
-        eff.schedule_disp_update = true;
-      }
-    }
-
-    sync_audio_session_media_observation(ctx.local_mp_playing, ctx.local_mp_paused, ctx.now_ms);
-
-    const bool domains_changed = (st.available_domains != area_available_domains_csv());
-    {
-      area_available_domains_csv() = st.available_domains;
-      std::string cats[8];
-      const int cnt = collect_area_categories(cats);
-      if (cnt <= 0) {
-        r.area.domain_filter.clear();
-        auto *eslots = r.slots_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-        for (size_t si = 0; si < DeviceRuntimeState::kSlotsPerPage; ++si) {
-          eslots[si] = BrowseSlotItem{};
-        }
-        r.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-        r.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-        area_cat_dock_page() = 0;
-        if (domains_changed && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
-          eff.mark_dirty_full = true;
-        }
-      } else {
-        bool cur_ok = false;
-        int act_idx = 0;
-        for (int i = 0; i < cnt; i++) {
-          if (cats[i] == r.area.domain_filter) {
-            cur_ok = true;
-            act_idx = i;
-            break;
-          }
-        }
-        if (area_changed || !cur_ok) {
-          r.area.domain_filter = cats[0];
-          act_idx = 0;
-        }
-        if ((area_changed || !cur_ok) && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
-          r.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-          eff.fetch_area_browse = true;
-        }
-        if (domains_changed && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
-          eff.mark_dirty_full = true;
-        }
-        const int vis_slots = dock_slot_count_for(
-            LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-            LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-        sync_mode_bar_window(area_cat_dock_page(), act_idx, cnt, vis_slots);
-      }
-    }
-
-    if (!st.site_id.empty()) {
-      latter_site_id() = st.site_id;
-    }
-    latter_ble_proxy() = st.ble_closest_proxy;
-
-    if (trigger_alert_banner(st.alert_title, st.alert_message, st.alert_priority, st.alert_duration,
-                             st.alert_camera_url, st.alert_id, ctx.now_ms, true, r.alert,
-                             st.alert_camera_entity)) {
-      const bool is_doorbell = !r.alert.camera_entity.empty() || !r.alert.camera_url.empty();
-      const bool dnd_suppressed = should_suppress_alert_in_dnd(
-          prefs.do_not_disturb, static_cast<int>(r.alert.priority_level), is_doorbell,
-          prefs.dnd_allow_critical);
-      const bool bedtime_suppressed =
-          should_suppress_alert_in_bedtime(prefs.bedtime_active, r.alert.priority_level);
-      const bool wake_blocked =
-          (r.nav.display_power_state != 0) &&
-          !should_wake_display_for_alert(prefs.notify_wake_policy, r.alert.priority_level, is_doorbell);
-      if (dnd_suppressed || bedtime_suppressed || wake_blocked) {
-        if (dnd_suppressed || wake_blocked || r.nav.display_power_state != 0) {
-          r.alert.active = false;
-        }
-      } else {
-        eff.alert_triggered = true;
-        const bool chime_suppressed = should_suppress_alert_chime_in_dnd(
-            prefs.do_not_disturb, static_cast<int>(r.alert.priority_level), is_doorbell,
-            prefs.dnd_allow_critical);
-        if (st.alert_chime && !chime_suppressed && !r.voice.active && !r.voice.tts_received) {
-          eff.alert_chime = resolve_alert_chime(is_doorbell, r.alert.priority);
-        }
-      }
-      if (r.alert.active && is_p4_live_doorbell_popup_enabled(prefs, cameras_state(), r.alert)) {
-        r.cameras.doorbell_live_popup_active = true;
-      } else {
-        r.cameras.doorbell_live_popup_active = false;
-      }
-      if (r.alert.active && !r.alert.camera_url.empty() && !r.cameras.doorbell_live_popup_active) {
-        eff.fetch_alert_camera = true;
-      } else if (!r.alert.active) {
-        r.alert.loaded_camera_url.clear();
-        eff.release_alert_camera_art = true;
-      }
-    }
-
-    bool wallpaper_changed = (st.wallpaper_url != prev_wallpaper_url_);
-    prev_wallpaper_url_ = st.wallpaper_url;
-    bool wallpaper_cleared = false;
-    if (st.wallpaper_url.empty() || is_day_night_sky_wallpaper_url(st.wallpaper_url)) {
-      if (!r.music.loaded_wallpaper_url.empty()) {
-        r.music.loaded_wallpaper_url.clear();
-        eff.stop_wallpaper_fetch = true;
-        eff.release_wallpaper_art = true;
-        eff.weather_sim_dirty = true;
-        eff.ensure_anim_poller = true;
-        wallpaper_cleared = true;
-      } else if (wallpaper_changed) {
-        eff.stop_wallpaper_fetch = true;
-        eff.weather_sim_dirty = true;
-        wallpaper_cleared = true;
-      }
-    } else if (r.nav.display_power_state == 0 && st.wallpaper_url != r.music.loaded_wallpaper_url) {
-      eff.fetch_wallpaper = true;
-    }
-
-    if (st.screensaver_photo_url.empty()) {
-      if (!r.music.loaded_screensaver_photo_url.empty()) {
-        r.music.loaded_screensaver_photo_url.clear();
-        eff.release_screensaver_photo_art = true;
-        if (r.nav.display_power_state == 1 && !r.nav.is_hibernating) {
-          eff.mark_dirty_full = true;
-          eff.schedule_disp_update = true;
-        }
-      }
-    } else if (r.nav.display_power_state == 1 && !r.nav.is_hibernating &&
-               std::string_view(effective_screensaver_style_cstr(prefs, r, ctx.now_ms)) == "Photo Frame" &&
-               st.screensaver_photo_url != r.music.loaded_screensaver_photo_url) {
-      eff.fetch_screensaver_photo = true;
-    }
-
-    const bool now_dns_wp = is_day_night_sky_wallpaper_url(st.wallpaper_url);
-    const bool dns_wp_changed = first_area_ctx || (now_dns_wp != prev_dns_wallpaper_);
-    prev_dns_wallpaper_ = now_dns_wp;
-    if (first_area_ctx || dns_wp_changed ||
-        ((LATTER_IS_STATIONARY != 0) && (area_name_changed || area_icon_changed))) {
-      schedule_hibernate_snapshot_save(ctx.now_ms);
-    }
-
-    if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
-      const int gp = r.nav.gui_page;
-      const bool area_page_changed =
-          area_changed || area_cleared || domains_changed || area_name_changed ||
-          area_temp_changed || area_humidity_changed || climates_changed;
-      if (wallpaper_cleared || wallpaper_changed || first_area_ctx) {
+      if (domains_changed && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
         eff.mark_dirty_full = true;
       }
-      if (wallpaper_cleared || wallpaper_changed || first_area_ctx || r.alert.active ||
-          (!r.nav.quick_actions_open &&
-           (gp == 1 || gp == 4 || (gp == 6 && area_page_changed) || gp == 7 ||
-            (gp == 10 && r.nav.time_subpage == 0) ||
-            gp == PageId::PINNED || gp == PageId::CALENDAR || gp == PageId::WEATHER))) {
-        if (!r.nav.quick_actions_open && gp == 1 && r.nav.home_subpage == 0) {
-          eff.ensure_anim_poller = true;
+    } else {
+      bool cur_ok = false;
+      int act_idx = 0;
+      for (int i = 0; i < cnt; i++) {
+        if (cats[i] == r.area.domain_filter) {
+          cur_ok = true;
+          act_idx = i;
+          break;
         }
+      }
+      if (area_changed || !cur_ok) {
+        r.area.domain_filter = cats[0];
+        act_idx = 0;
+      }
+      if ((area_changed || !cur_ok) && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
+        r.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+        eff.fetch_area_browse = true;
+      }
+      if (domains_changed && r.nav.gui_page == PageId::AREA && r.nav.area_subpage == 0) {
+        eff.mark_dirty_full = true;
+      }
+      const int vis_slots = dock_slot_count_for(
+          LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
+          LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+      sync_mode_bar_window(area_cat_dock_page(), act_idx, cnt, vis_slots);
+    }
+  }
+
+  if (first_area_tel || ((LATTER_IS_STATIONARY != 0) && (area_name_changed || area_icon_changed))) {
+    schedule_hibernate_snapshot_save(ctx.now_ms);
+  }
+
+  if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
+    const int gp = r.nav.gui_page;
+    const bool area_page_changed =
+        area_changed || area_cleared || domains_changed || area_name_changed ||
+        area_temp_changed || area_humidity_changed || climates_changed;
+    if (first_area_tel) {
+      eff.mark_dirty_full = true;
+    }
+    if (first_area_tel ||
+        (!r.nav.quick_actions_open &&
+         (gp == PageId::HOME || gp == PageId::SYSTEM ||
+          (gp == PageId::AREA && area_page_changed) || gp == PageId::REMOTE ||
+          gp == PageId::PINNED))) {
+      if (!r.nav.quick_actions_open && gp == PageId::HOME && r.nav.home_subpage == 0) {
+        eff.ensure_anim_poller = true;
+      }
+      eff.schedule_disp_update = true;
+    }
+  }
+}
+
+void ProtoDomainReducer::reduce_device_media_urls_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
+  auto &r = runtime_state();
+  const auto &prefs = persisted_prefs();
+  const auto &st = area_ctx_state();
+
+  const bool wallpaper_changed = (st.wallpaper_url != prev_wallpaper_url_);
+  prev_wallpaper_url_ = st.wallpaper_url;
+  bool wallpaper_cleared = false;
+  if (st.wallpaper_url.empty() || is_day_night_sky_wallpaper_url(st.wallpaper_url)) {
+    if (!r.music.loaded_wallpaper_url.empty()) {
+      r.music.loaded_wallpaper_url.clear();
+      eff.stop_wallpaper_fetch = true;
+      eff.release_wallpaper_art = true;
+      eff.weather_sim_dirty = true;
+      eff.ensure_anim_poller = true;
+      wallpaper_cleared = true;
+    } else if (wallpaper_changed) {
+      eff.stop_wallpaper_fetch = true;
+      eff.weather_sim_dirty = true;
+      wallpaper_cleared = true;
+    }
+  } else if (r.nav.display_power_state == 0 && st.wallpaper_url != r.music.loaded_wallpaper_url) {
+    eff.fetch_wallpaper = true;
+  }
+
+  if (st.screensaver_photo_url.empty()) {
+    if (!r.music.loaded_screensaver_photo_url.empty()) {
+      r.music.loaded_screensaver_photo_url.clear();
+      eff.release_screensaver_photo_art = true;
+      if (r.nav.display_power_state == 1 && !r.nav.is_hibernating) {
+        eff.mark_dirty_full = true;
         eff.schedule_disp_update = true;
       }
+    }
+  } else if (r.nav.display_power_state == 1 && !r.nav.is_hibernating &&
+             std::string_view(effective_screensaver_style_cstr(prefs, r, ctx.now_ms)) == "Photo Frame" &&
+             st.screensaver_photo_url != r.music.loaded_screensaver_photo_url) {
+    eff.fetch_screensaver_photo = true;
+  }
+
+  const bool now_dns_wp = is_day_night_sky_wallpaper_url(st.wallpaper_url);
+  if (now_dns_wp != prev_dns_wallpaper_) {
+    prev_dns_wallpaper_ = now_dns_wp;
+    schedule_hibernate_snapshot_save(ctx.now_ms);
+  }
+
+  if (r.nav.display_power_state == 0 && !r.nav.is_hibernating &&
+      (wallpaper_cleared || wallpaper_changed)) {
+    eff.mark_dirty_full = true;
+    if (!r.nav.quick_actions_open && r.nav.gui_page == PageId::HOME && r.nav.home_subpage == 0) {
+      eff.ensure_anim_poller = true;
+    }
+    eff.schedule_disp_update = true;
+  }
+}
+
+void ProtoDomainReducer::reduce_device_runtime_config_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
+  auto &r = runtime_state();
+  const auto &st = area_ctx_state();
+  if (!st.site_id.empty()) {
+    latter_site_id() = st.site_id;
+  }
+  reduce_home_hub_(ctx, eff);
+  if (r.nav.display_power_state == 0 && !r.nav.is_hibernating && !r.nav.quick_actions_open) {
+    const int gp = r.nav.gui_page;
+    if (gp == PageId::HOME || gp == PageId::HOME_HUB || gp == PageId::SYSTEM ||
+        (gp == PageId::TIME && r.nav.time_subpage == 0) ||
+        gp == PageId::CALENDAR || gp == PageId::WEATHER) {
+      if (gp == PageId::HOME && r.nav.home_subpage == 0) {
+        eff.ensure_anim_poller = true;
+      }
+      eff.schedule_disp_update = true;
     }
   }
 }
@@ -483,7 +476,8 @@ void ProtoDomainReducer::reduce_home_hub_(const ProtoReduceContext &ctx, ProtoDo
       eff.mark_dirty_full = true;
     }
   }
-  r.area.alarm_state = hub.alarm_state;
+  const AlarmPanelItem *act_alarm = hub.active_alarm();
+  r.area.alarm_state = (act_alarm != nullptr) ? act_alarm->state : std::string{};
   if (r.nav.display_power_state == 0 && !r.nav.is_hibernating && !r.nav.quick_actions_open) {
     const int gp = r.nav.gui_page;
     if (gp == PageId::HOME_HUB || gp == PageId::PINNED) {
@@ -499,12 +493,20 @@ void ProtoDomainReducer::reduce_cameras_(const ProtoReduceContext &ctx, ProtoDom
   const bool first_cameras = !cameras_primed_;
   cameras_primed_ = true;
 
+  uint64_t live_cams_hash = 14695981039346656037ULL;
+  for (const auto &rec : cs.records) {
+    live_cams_hash = fnv1a_64_mix(live_cams_hash, rec.entity_id);
+    live_cams_hash = fnv1a_64_mix(live_cams_hash, rec.name);
+    live_cams_hash = fnv1a_64_mix(live_cams_hash, rec.area_id);
+    live_cams_hash = (live_cams_hash ^ static_cast<uint64_t>(rec.caps)) * 1099511628211ULL;
+    live_cams_hash = fnv1a_64_mix(live_cams_hash, rec.unlock_entity);
+  }
   const bool cams_changed =
-      (cs.cameras_summary != prev_cameras_summary_) ||
+      (live_cams_hash != prev_cameras_catalog_hash_) ||
       (cs.camera_stream_url != prev_camera_stream_url_);
   const bool ss_cams_changed = (cs.screensaver_cameras != prev_screensaver_cameras_);
   const bool talk_changed = (cs.doorbell_talk_state != prev_doorbell_talk_state_);
-  prev_cameras_summary_ = cs.cameras_summary;
+  prev_cameras_catalog_hash_ = live_cams_hash;
   prev_camera_stream_url_ = cs.camera_stream_url;
   prev_screensaver_cameras_ = cs.screensaver_cameras;
   prev_doorbell_talk_state_ = cs.doorbell_talk_state;
@@ -530,7 +532,7 @@ void ProtoDomainReducer::reduce_cameras_(const ProtoReduceContext &ctx, ProtoDom
   } else if (is_camera_view_active(r) &&
              prefs.camera_stream_mode == 2U &&
              r.alert.loaded_camera_url.empty() &&
-             (!cs.camera_snapshot_url.empty() || !cs.cameras_summary.empty())) {
+             (!cs.camera_snapshot_url.empty() || !cs.records.empty())) {
     eff.fetch_on_demand_camera = true;
   } else if ((cams_changed || ss_cams_changed) &&
              is_screensaver_camera_active(r, prefs, cs, ctx.now_ms)) {
@@ -546,7 +548,6 @@ void ProtoDomainReducer::reduce_cameras_(const ProtoReduceContext &ctx, ProtoDom
   } else if (cams_changed && r.nav.display_power_state == 1 && !r.nav.is_hibernating &&
              std::string_view(effective_screensaver_style_cstr(prefs, r, ctx.now_ms)) == "Camera View" &&
              !is_screensaver_camera_active(r, prefs, cs, ctx.now_ms)) {
-    // Camera pool went empty while on Camera View screensaver: stop stream and fall back to Clock Face.
     eff.sync_camera_stream = true;
     eff.mark_dirty_full = true;
     eff.schedule_disp_update = true;
@@ -848,24 +849,24 @@ void ProtoDomainReducer::reduce_active_media_(const ProtoReduceContext &ctx, Pro
   }
 }
 
-void ProtoDomainReducer::reduce_remote_config_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
+void ProtoDomainReducer::reduce_remote_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff) {
   auto &r = runtime_state();
   auto &prefs = persisted_prefs();
   {
     const auto &rem = remote_state();
     // Causal session-ack guard: while actively in PageId::REMOTE with populated slots, hold back
-    // any pre-pin empty remote_config packed before HA observed remote_active=1. When all remotes
+    // any pre-pin empty remote_catalog packed before HA observed remote_active=1. When all remotes
     // are genuinely removed in Studio, HA echoes session_active=1 with empty slots and exits cleanly.
     const bool hold_active_remote_slots =
         (r.nav.gui_page == PageId::REMOTE) &&
         !r.nav.is_hibernating &&
-        rem.slots_summary.empty() &&
+        rem.catalog_slots.empty() &&
         !rem.session_active &&
         has_any_configured_remote();
     if (hold_active_remote_slots) {
       return;
     }
-    parse_latter_remote_slots_summary(rem.slots_summary);
+    r.remote.slots = rem.catalog_slots;
     const bool now_has_remote = has_any_configured_remote();
     const bool first_remote_cfg = !remote_cfg_primed_;
     const bool remote_avail_changed = first_remote_cfg || (now_has_remote != prev_has_remote_);
@@ -964,9 +965,11 @@ void ProtoDomainReducer::reduce_other_domains_(std::string_view sv_dom, const Pr
       eff.schedule_disp_update = true;
     }
   } else if (sv_dom == "calendar_agenda") {
+    const uint64_t cur_cal_hash =
+        calendar_state().calendars_meta.empty() ? 0ULL : fnv1a_64(calendar_state().calendars_meta);
     const bool meta_changed =
-        !prev_calendars_meta_.empty() && (calendar_state().calendars_meta != prev_calendars_meta_);
-    prev_calendars_meta_ = calendar_state().calendars_meta;
+        (prev_calendars_meta_hash_ != 0ULL) && (cur_cal_hash != prev_calendars_meta_hash_);
+    prev_calendars_meta_hash_ = cur_cal_hash;
     if (meta_changed) {
       r.cal.draft_cal_idx = 0U;
       if (r.nav.gui_page != PageId::CALENDAR) {
@@ -983,7 +986,7 @@ void ProtoDomainReducer::reduce_other_domains_(std::string_view sv_dom, const Pr
       }
       eff.schedule_disp_update = true;
     }
-  } else if (sv_dom == "device_prefs") {
+  } else if (sv_dom == "device_prefs" || sv_dom == "device_prefs_patch") {
     const int tot_tools_pg = std::max(1, active_tools_launcher_page_count(prefs));
     if (r.nav.tools_menu_page < 0 || r.nav.tools_menu_page >= tot_tools_pg) {
       r.nav.tools_menu_page = std::max(0, tot_tools_pg - 1);
@@ -1022,16 +1025,20 @@ void ProtoDomainReducer::reduce_other_domains_(std::string_view sv_dom, const Pr
 ProtoDomainEffects ProtoDomainReducer::reduce(std::string_view sv_dom,
                                               const ProtoReduceContext &ctx) {
   ProtoDomainEffects eff{};
-  if (sv_dom == "area_context") {
-    reduce_area_context_(ctx, eff);
-  } else if (sv_dom == "home_hub") {
+  if (sv_dom == "area_telemetry") {
+    reduce_area_telemetry_(ctx, eff);
+  } else if (sv_dom == "device_media_urls") {
+    reduce_device_media_urls_(ctx, eff);
+  } else if (sv_dom == "device_runtime_config") {
+    reduce_device_runtime_config_(ctx, eff);
+  } else if (sv_dom == "home_hub_catalog" || sv_dom == "home_hub_live") {
     reduce_home_hub_(ctx, eff);
-  } else if (sv_dom == "cameras") {
+  } else if (sv_dom == "cameras_catalog" || sv_dom == "cameras_live") {
     reduce_cameras_(ctx, eff);
   } else if (sv_dom == "active_media") {
     reduce_active_media_(ctx, eff);
-  } else if (sv_dom == "remote_config") {
-    reduce_remote_config_(ctx, eff);
+  } else if (sv_dom == "remote_catalog" || sv_dom == "remote_live") {
+    reduce_remote_(ctx, eff);
   } else {
     reduce_other_domains_(sv_dom, ctx, eff);
   }
@@ -1593,6 +1600,7 @@ void reset_runtime_state(bool preserve_hooks) {
   reset_zeroed_persisted_prefs(persisted_prefs());
   clamp_prefs_to_capabilities(persisted_prefs());
   proto_mismatch_warn_count() = 0;
+  proto_truncated_records() = 0;
 
   reinit_in_place(va_display_restore());
   radio_boost_until_ms() = 0U;
@@ -1636,7 +1644,7 @@ void apply_api_ha_connected_state(uint32_t now_ms) {
   reset_hello_sync_on_connect();
   auto &hs = hello_sync_state();
   if (device_prefs_state().epoch != 0U) hs.synced_domains_mask |= kBootSyncDomPrefs;
-  if (area_ctx_state().epoch != 0U) hs.synced_domains_mask |= kBootSyncDomArea;
+  if (area_ctx_state().telemetry_epoch != 0U) hs.synced_domains_mask |= kBootSyncDomArea;
   if (shortcuts_state().epoch != 0U) hs.synced_domains_mask |= kBootSyncDomShortcuts;
   mark_hello_in_flight(true, now_ms);
   link_state().ha_connected = true;
