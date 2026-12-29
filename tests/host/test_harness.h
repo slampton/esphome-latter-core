@@ -384,6 +384,7 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
   int scrub_security_modals_calls{0};
   int teardown_active_game_calls{0};
   int set_weather_sim_dirty_calls{0};
+  int cancel_ambient_weather_step_calls{0};
   int release_remote_album_art_calls{0};
   int release_home_wallpaper_art_calls{0};
   int release_screensaver_photo_art_buf_calls{0};
@@ -426,6 +427,7 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
   void scrub_security_modals(bool) noexcept override { ++scrub_security_modals_calls; }
   void teardown_active_game_session() noexcept override { ++teardown_active_game_calls; }
   void set_weather_sim_dirty() noexcept override { ++set_weather_sim_dirty_calls; }
+  void cancel_ambient_weather_step() noexcept override { ++cancel_ambient_weather_step_calls; }
   void release_remote_album_art() noexcept override { ++release_remote_album_art_calls; }
   void release_home_wallpaper_art() noexcept override { ++release_home_wallpaper_art_calls; }
   void release_screensaver_photo_art_buf() noexcept override { ++release_screensaver_photo_art_buf_calls; }

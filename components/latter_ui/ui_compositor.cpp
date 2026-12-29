@@ -1501,9 +1501,10 @@ void FrameCadenceController::reset() {
 Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs &in) {
   Cadence20msActions out{};
   const uint32_t interactive_gap = interactive_gap_for(in.is_chip_p4, in.mww_running);
+  const bool page_occluded = in.va_visible || in.overlay_occludes_page;
 
   // 1. Tools Suite (Stopwatch, Dice, Bubble Level, Coin Flip) & Time App Digital Stopwatch
-  if (in.panel_on && in.display_power_state == 0 && !in.va_visible &&
+  if (in.panel_on && in.display_power_state == 0 && !page_occluded &&
       ((in.gui_page == PageId::TOOLS && in.tools_anim_active) ||
        (in.gui_page == PageId::TIME && in.time_anim_active))) {
     out.anim_driving_disp = true;
@@ -1515,7 +1516,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
 
   // 1b. Standalone Clock Face smooth mechanical second-hand sweep & Live Weather (power-aware)
   if (in.panel_on && in.display_power_state == 0 && in.gui_page == PageId::CLOCK &&
-      in.clock_smooth_sweep && !in.va_visible) {
+      in.clock_smooth_sweep && !page_occluded) {
     out.anim_driving_disp = true;
     if (!in.weather_step_pending &&
         ambient_step_ready(in.now_ms, in.last_ambient_ms, in.last_disp_end_ms,
@@ -1542,7 +1543,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
       out.play_game_sfx_id = in.pending_game_sfx;
     }
   }
-  if (in.panel_on && in.display_power_state == 0 && cur_audio_game > 0 && !in.va_visible) {
+  if (in.panel_on && in.display_power_state == 0 && cur_audio_game > 0 && !page_occluded) {
     if (game_uses_imu_tilt(cur_audio_game) && in.motion_mag > 0.055f) {
       out.bump_user_touch_ms = true;
     }
@@ -1556,14 +1557,15 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
   }
 
   // 3. Dock slide (localized band), menu scroll, Find My radar, and ringing/critical alert pulse
-  if (in.panel_on && in.display_power_state == 0 && !in.va_visible &&
-      (in.interactive_slide || in.dock_anim_active || in.ringing_or_critical)) {
+  const bool page_slide_active = !page_occluded && (in.interactive_slide || in.dock_anim_active);
+  const bool urgent_alert_pulse = !in.va_visible && in.ringing_or_critical;
+  if (in.panel_on && in.display_power_state == 0 && (page_slide_active || urgent_alert_pulse)) {
     out.anim_driving_disp = true;
     const uint32_t gap =
-        (in.interactive_slide || in.dock_anim_active || in.find_my_active) ? interactive_gap : 120U;
+        (page_slide_active || in.find_my_active) ? interactive_gap : 120U;
     if (!in.render_in_flight && (in.now_ms - in.last_ambient_ms >= gap)) {
       out.record_ambient_ms = true;
-      if (in.dock_anim_active && !in.interactive_slide && !in.ringing_or_critical &&
+      if (in.dock_anim_active && !page_occluded && !in.interactive_slide && !in.ringing_or_critical &&
           in.dock_y1 > in.dock_y0) {
         out.band_y0 = in.dock_y0;
         out.band_y1 = in.dock_y1;
@@ -1602,7 +1604,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
       (on_home_main && prev_pause_exp_pending_20ms_ && in.pause_exp_due_ms == 0U);
   prev_pause_exp_pending_20ms_ = (on_home_main && in.pause_exp_due_ms > 0U);
 
-  if (in.panel_on && in.display_power_state == 0 && !in.va_visible &&
+  if (in.panel_on && in.display_power_state == 0 && !page_occluded &&
       ((in.pause_exp_due_ms > 0U && in.pause_exp_due_ms <= 25U) || pause_exp_crossed)) {
     if (in.has_act_band) {
       out.band_y0 = in.act_y0;
@@ -1629,7 +1631,7 @@ Cadence20msActions FrameCadenceController::evaluate_20ms(const Cadence20msInputs
   const bool app_weather_active = (in.gui_page == PageId::WEATHER && in.sky_enabled);
 
   if (in.panel_on && in.display_power_state == 0 &&
-      (home_weather_active || app_weather_active) && !in.va_visible) {
+      (home_weather_active || app_weather_active) && !page_occluded) {
     if (in.motion_mag > 0.055f) {
       out.bump_user_touch_ms = true;
     }
@@ -1700,12 +1702,12 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
     const bool home_slot_rotated = (on_home_main && cur_home_slot != prev_home_slot_);
     const bool deck_rotates = (in.activity_mask != 0U) && (in.home_rotate_due_ms > 0U);
     const bool home_rotate_imminent =
-        on_home_main && deck_rotates && (in.home_rotate_due_ms <= 300U);
+        !in.overlay_occludes_page && on_home_main && deck_rotates && (in.home_rotate_due_ms <= 300U);
     prev_home_slot_ = cur_home_slot;
     if (home_rotate_imminent) {
       out.ensure_anim_poller = true;
     }
-    if (home_slot_rotated && deck_rotates) {
+    if (!in.overlay_occludes_page && home_slot_rotated && deck_rotates) {
       out.ensure_anim_poller = true;
       if (in.has_act_band) {
         out.band_y0 = in.act_y0;
@@ -1717,7 +1719,8 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
     }
 
     const uint32_t pause_exp_due = on_home_main ? in.pause_exp_due_ms : 0U;
-    const bool pause_exp_imminent = (pause_exp_due > 0U && pause_exp_due <= 350U);
+    const bool pause_exp_imminent =
+        !in.overlay_occludes_page && (pause_exp_due > 0U && pause_exp_due <= 350U);
     const bool pause_exp_crossed =
         (on_home_main && prev_pause_exp_pending_250ms_ && pause_exp_due == 0U);
     prev_pause_exp_pending_250ms_ = on_home_main && (pause_exp_due > 0U);
@@ -1730,7 +1733,7 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
         out.schedule_activity_rotate = true;
         out.activity_rotate_delay_ms = pause_exp_due;
       }
-    } else if (pause_exp_crossed) {
+    } else if (!in.overlay_occludes_page && pause_exp_crossed) {
       out.ensure_anim_poller = true;
       if (in.has_act_band) {
         out.band_y0 = in.act_y0;
@@ -1741,20 +1744,23 @@ Cadence250msActions FrameCadenceController::evaluate_250ms(const Cadence250msInp
       }
     }
 
-    if ((in.sky_canvas_active ||
+    if (!in.overlay_occludes_page &&
+        (in.sky_canvas_active ||
          (in.gui_page == PageId::GAMES && game_uses_imu_tilt(in.active_game))) &&
         in.motion_mag > 0.055f) {
       out.bump_user_touch_ms = true;
     }
 
     if (!in.anim_poller_running) {
+      const bool page_anim_wake =
+          !in.overlay_occludes_page &&
+          ((in.gui_page == PageId::GAMES && in.active_game > 0 && in.game_anim_due) ||
+           in.tool_anim_due || in.time_anim_due || in.clock_sweep_due ||
+           in.greet_fade_due || home_rotate_imminent || in.sky_motion_due ||
+           pause_exp_imminent || pause_exp_crossed ||
+           in.home_overlay_motion_due || in.nav_scroll_or_sim_dirty);
       const bool need_anim_wake =
-          in.va_busy || in.alert_or_critical_busy || in.video_stream_active ||
-          (in.gui_page == PageId::GAMES && in.active_game > 0 && in.game_anim_due) ||
-          in.tool_anim_due || in.time_anim_due || in.clock_sweep_due ||
-          in.greet_fade_due || home_rotate_imminent || in.sky_motion_due ||
-          pause_exp_imminent || pause_exp_crossed ||
-          in.home_overlay_motion_due || in.nav_scroll_or_sim_dirty;
+          in.va_busy || in.alert_or_critical_busy || in.video_stream_active || page_anim_wake;
       if (need_anim_wake) {
         out.ensure_anim_poller = true;
       }
@@ -1787,7 +1793,7 @@ CadenceScreensaverActions FrameCadenceController::evaluate_screensaver_20ms(
     const CadenceScreensaverInputs &in) const {
   CadenceScreensaverActions out{};
   bool driving = false;
-  if (in.display_power_state == 1 && !in.va_visible && !in.is_hibernating) {
+  if (in.display_power_state == 1 && !in.va_visible && !in.wake_word_verifying && !in.is_hibernating) {
     const bool is_clock_ss = (in.screensaver_style == "Clock Face");
     if (!in.screensaver_style.empty() &&
         in.screensaver_style != "Photo Frame" &&
@@ -1966,10 +1972,16 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.act_sliding = home_activity_slide_active(now_ms);
   in.act_fade_settle = has_pending_home_activity_fade_settle(now_ms);
   in.video_stream_active = video_client().is_active();
+  const bool qa_static_occluding =
+      rs.nav.quick_actions_open && !is_qa_hib_snapback_active(rs, now_ms);
+  in.overlay_occludes_page =
+      qa_static_occluding || rs.nav.ota_in_progress || rs.nav.is_hibernating ||
+      rs.voice.wake_word_verifying;
 
   const bool home_or_weather_page =
       on_home_main || (rs.nav.gui_page == PageId::WEATHER && in.sky_enabled);
-  if (panel_on && rs.nav.display_power_state == 0 && home_or_weather_page && !va_visible) {
+  if (panel_on && rs.nav.display_power_state == 0 && home_or_weather_page &&
+      !va_visible && !in.overlay_occludes_page) {
     in.sim_just_changed = weather_sim_dirty() ||
                           (in.sky_enabled != last_sky_enabled_) ||
                           (in.last_ambient_ms == 0U);
@@ -2174,6 +2186,11 @@ Cadence250msActions FrameCadenceController::step_250ms(
       !is_day_night_sky_wallpaper_url(ac.wallpaper_url) &&
       ac.wallpaper_url != rs.music.loaded_wallpaper_url;
   in.video_stream_active = video_client().is_active();
+  const bool qa_static_occluding_250 =
+      rs.nav.quick_actions_open && !is_qa_hib_snapback_active(rs, now_ms);
+  in.overlay_occludes_page =
+      qa_static_occluding_250 || rs.nav.ota_in_progress || rs.nav.is_hibernating ||
+      rs.voice.wake_word_verifying;
   in.latest_fw_version = latest_fw_version;
 
   auto out = evaluate_250ms(in);
@@ -2202,6 +2219,7 @@ CadenceScreensaverActions FrameCadenceController::step_screensaver_20ms(
   in.display_power_state = rs.nav.display_power_state;
   in.is_hibernating = rs.nav.is_hibernating;
   in.va_visible = rs.voice.active || !rs.voice.status_text.empty() || rs.showcase.has_va_preview(now_ms);
+  in.wake_word_verifying = rs.voice.wake_word_verifying;
   in.screensaver_style = effective_screensaver_style_cstr(prefs, rs, now_ms);
   in.clock_face_anim = screensaver_clock_needs_anim_tick(prefs, rs, now_ms);
   in.usb_or_stationary = (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY || rs.hw_usb_connected || sc_on;
@@ -2314,7 +2332,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       w_has_motion &&
       evaluate_sky_is_fog(ctx.weather_sim_opt, ws_cad.condition, ws_cad.sun_state);
   out.weather_sky_stepping =
-      out.weather_sky_active && weather_ready_cad &&
+      out.weather_sky_active && weather_ready_cad && !rs.voice.wake_word_verifying &&
       weather_sky_motion_stepping(motion_power_gui, ctx.now_ms, latest_input_ms, w_has_motion);
   const bool weather_sky_full_hint =
       out.weather_sky_stepping && (out.w_has_fast_motion || !out.on_home_main);
@@ -2540,7 +2558,7 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
           (ss_style != "Photo Frame") &&
           !cam_ss_ready &&
           (!is_clock_ss || screensaver_clock_needs_anim_tick(prefs_ss, rs_ss, ctx.now_ms));
-      if (needs_ss_anim) {
+      if (needs_ss_anim && !rs_ss.voice.wake_word_verifying) {
         if (is_clock_ss) {
           const uint8_t ss_face = effective_screensaver_clock_face(prefs_ss, rs_ss, ctx.now_ms);
           if (ss_face == static_cast<uint8_t>(ClockFaceStyle::SplitFlap) ||
@@ -2587,7 +2605,8 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
     out.anim_band = true;
     out.anim_band_y0 = dock_dirty_band_y0();
     out.anim_band_y1 = SCREEN_H - 1;
-  } else if (plan.weather_sky_active && !plan.va_visible && !plan.alert_ringing) {
+  } else if (plan.weather_sky_active && !plan.va_visible && !plan.alert_ringing &&
+             !rs.voice.wake_word_verifying) {
     if (act_sliding_now) {
       out.anim_full = true;
     } else if (plan.weather_sky_stepping) {
@@ -2607,7 +2626,8 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
         out.weather_full = true;
       }
     }
-  } else if (rs.nav.gui_page == PageId::CLOCK && !plan.va_visible && !plan.alert_ringing) {
+  } else if (rs.nav.gui_page == PageId::CLOCK && !plan.va_visible && !plan.alert_ringing &&
+             !rs.voice.wake_word_verifying) {
     const uint8_t clk_face = effective_clock_face(ctx.prefs(), rs, ctx.now_ms);
     if (clock_face_needs_live_anim(clk_face, ctx.prefs(), rs, ctx.now_ms, false)) {
       const bool spk_busy = latter_runtime().is_speaker_busy();

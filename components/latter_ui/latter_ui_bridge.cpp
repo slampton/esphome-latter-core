@@ -246,6 +246,10 @@ void LatterUiBridge::release_camera_snapshot_art() noexcept {
 
 void LatterUiBridge::set_weather_sim_dirty() noexcept { weather_sim_dirty() = true; }
 
+void LatterUiBridge::cancel_ambient_weather_step() noexcept {
+  DisplayUpdateScheduler::cancel_weather_step();
+}
+
 void LatterUiBridge::record_ambient_frame_ms(uint32_t ms) noexcept {
   ::latter_ui::record_ambient_frame_ms(ms);
 }

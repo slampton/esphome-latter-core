@@ -27,6 +27,21 @@ enum class DisplayPowerState : uint8_t {
 
 static constexpr uint32_t kBedtimeIdleTimeoutMs = 15000U;
 
+// Advances a periodic loop() tick anchor without cumulative drift when a prior frame
+// overruns the tick boundary, while clamping catch-up bursts after stalls >= 2*period.
+inline constexpr bool poll_anchored_tick(uint32_t &anchor_ms, uint32_t now_ms,
+                                         uint32_t period_ms) noexcept {
+  if (period_ms == 0U) return false;
+  const uint32_t elapsed = now_ms - anchor_ms;
+  if (elapsed < period_ms) return false;
+  if (anchor_ms == 0U || elapsed >= (period_ms * 2U)) {
+    anchor_ms = now_ms;
+  } else {
+    anchor_ms += period_ms;
+  }
+  return true;
+}
+
 constexpr bool screensaver_allowed_for_power(uint8_t screensaver_mode,
                                              bool is_stationary,
                                              bool usb_connected) noexcept {

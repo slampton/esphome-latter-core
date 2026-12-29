@@ -393,11 +393,94 @@ void test_frame_cadence_and_typed_prefs() {
   LATTER_CHECK(FrameCadenceController::ambient_step_ready(1052U, 1000U, 1020U, false, false, false, false, false, true));
   LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, true, false, false, true));
   LATTER_CHECK(FrameCadenceController::ambient_step_ready(1080U, 1000U, 1020U, false, false, true, false, false, true));
-  // P4 MIPI-DSI runs 34 ms idle (59.2 Hz 1:2 lock, 10 ms post-idle); P4 SPI runs 42 ms idle (12 ms post-idle).
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1032U, 1000U, 1020U, false, true, false, false, false, true, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1034U, 1000U, 1020U, false, true, false, false, false, true, true));
+  // P4 MIPI-DSI runs 34 ms idle (20 ms min post-idle > 16 ms ESPHome Phase-B loop interval);
+  // P4 SPI runs 42 ms idle (20 ms min post-idle). Fast 14 ms frames still hit 34/42 ms, while
+  // heavy 70 ms frames must wait >= 20 ms post-end so APIServer/VA/Sendspin never starve.
+  static_assert(compute_weather_post_idle_ms(true, true, false, true, 0U) == 20U);
+  static_assert(compute_weather_post_idle_ms(true, true, false, true, 14U) == 20U);
+  static_assert(compute_weather_post_idle_ms(true, true, false, true, 72U) == 36U);
+  static_assert(compute_weather_post_idle_ms(true, true, false, true, 120U) == 48U);
+  static_assert(compute_weather_post_idle_ms(true, true, false, true, 600U) == 20U);
+  static_assert(compute_weather_post_idle_ms(true, true, true, false, 14U) == 24U);
+  static_assert(compute_weather_post_idle_ms(false, false, false, false, 14U) == 18U);
+  static_assert(compute_weather_post_idle_ms(false, false, false, true, 14U) == 20U);
+  static_assert(compute_weather_post_idle_ms(false, false, true, false, 14U) == 32U);
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1032U, 1000U, 1014U, false, true, false, false, false, true, true));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1034U, 1000U, 1014U, false, true, false, false, false, true, true));
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1084U, 1000U, 1070U, false, true, false, false, false, true, true));
+  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1090U, 1000U, 1070U, false, true, false, false, false, true, true));
   LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1040U, 1000U, 1020U, false, true, false, false, false, true, false));
   LATTER_CHECK(FrameCadenceController::ambient_step_ready(1042U, 1000U, 1020U, false, true, false, false, false, true, false));
+  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1084U, 1000U, 1070U, false, true, false, false, false, true, false));
+
+  // Bench Checkpoint A regressions:
+  // 1) Static Quick Actions overlay over Home Live Weather must NOT keep scheduling weather frames.
+  // 2) Silent HA wake-word verification (rs.voice.wake_word_verifying) must pause underlying
+  //    Home/Clock/Screensaver weather stepping so wake-word audio streams without frame stalls.
+  {
+    reset_runtime_state();
+    reset_test_spies();
+    auto &rs_qa = runtime_state();
+    auto &prefs_qa = persisted_prefs();
+    const auto saved_prefs = prefs_qa;
+    prefs_qa.weather_background = true;
+    rs_qa.hw_usb_connected = true;
+    rs_qa.nav.display_power_state = 0;
+    rs_qa.nav.gui_page = PageId::HOME;
+    rs_qa.nav.home_subpage = HomeSubpage::MAIN;
+    auto &ws_qa = weather_state();
+    ws_qa.temperature = 58.0f;
+    ws_qa.condition = "rainy";
+    ws_qa.sun_state = "above_horizon";
+
+    FrameCadenceController fc_qa{};
+    fc_qa.reset();
+    last_ambient_anim_ms() = 4000U;
+    last_disp_update_ms() = 4000U;
+    last_disp_update_end_ms() = 4060U;
+    weather_step_due_ms_ref() = 0U;
+
+    // Static Quick Actions open over rainy Home -> step_20ms & step_250ms stay completely quiet (0 fps).
+    rs_qa.nav.open_quick_actions();
+    const auto qa20 = fc_qa.step_20ms(5000U, true, false, true, false, false, false, kHomeActivityRotateMs);
+    LATTER_CHECK(!qa20.anim_driving_disp && !qa20.schedule_anim_full && !qa20.schedule_anim_band);
+    ui_anim_poller_running() = false;
+    const auto qa250 = fc_qa.step_250ms(5000U, false, false, "", kHomeActivityRotateMs);
+    LATTER_CHECK(!qa250.ensure_anim_poller && !qa250.schedule_disp_now && !qa250.schedule_band_now);
+    rs_qa.nav.clear_quick_actions();
+
+    // Wake-word verification active over rainy Home -> step_20ms, step_250ms, prepare_frame_plan,
+    // and compute_post_frame_schedule all suppress ambient weather stepping.
+    rs_qa.voice.wake_word_verifying = true;
+    const auto ww20 = fc_qa.step_20ms(5200U, true, false, false, true, false, false, kHomeActivityRotateMs);
+    LATTER_CHECK(!ww20.anim_driving_disp && !ww20.schedule_anim_full && !ww20.schedule_anim_band);
+    ui_anim_poller_running() = false;
+    const auto ww250 = fc_qa.step_250ms(5200U, false, true, "", kHomeActivityRotateMs);
+    LATTER_CHECK(!ww250.ensure_anim_poller && !ww250.schedule_disp_now);
+
+    UiFrameContext ctx_ww{};
+    ctx_ww.now_ms = 5200U;
+    ctx_ww.home_weather_bg = true;
+    ctx_ww.weather_sim_opt = "Live (Home Assistant)";
+    FrameRenderPlan plan_ww{};
+    LATTER_CHECK(prepare_frame_plan(ctx_ww, plan_ww));
+    LATTER_CHECK(!plan_ww.weather_sky_stepping);
+    const auto sched_ww = compute_post_frame_schedule(ctx_ww, plan_ww);
+    LATTER_CHECK(!sched_ww.weather_full && !sched_ww.weather_band && !sched_ww.anim_full);
+
+    // Screensaver Live Weather also pauses during wake-word verification.
+    FrameRenderPlan plan_ss_ww{};
+    plan_ss_ww.takeover_sig = (1U << 3);
+    plan_ss_ww.takeover_st.screensaver_style_opt = "Rain on Glass";
+    rs_qa.nav.display_power_state = 1;
+    const auto sched_ss_ww = compute_post_frame_schedule(ctx_ww, plan_ss_ww);
+    LATTER_CHECK(!sched_ss_ww.weather_full && !sched_ss_ww.anim_full);
+    const auto ss20_ww = fc_qa.step_screensaver_20ms(5250U, false, false);
+    LATTER_CHECK(!ss20_ww.schedule_anim_full);
+
+    prefs_qa = saved_prefs;
+    reset_runtime_state();
+  }
 
   // Clock -> Live Weather (ActiveApp & Screensaver) routes through post-frame weather_full scheduling.
   {

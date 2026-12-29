@@ -64,6 +64,7 @@ struct Cadence20msInputs {
   bool act_sliding = false;
   bool act_fade_settle = false;
   bool video_stream_active = false;
+  bool overlay_occludes_page = false;
 };
 
 struct Cadence20msActions {
@@ -117,6 +118,7 @@ struct Cadence250msInputs {
   bool nav_scroll_or_sim_dirty = false;
   bool pending_wallpaper_fetch = false;
   bool video_stream_active = false;
+  bool overlay_occludes_page = false;
   std::string_view latest_fw_version{};
 };
 
@@ -138,6 +140,7 @@ struct CadenceScreensaverInputs {
   int display_power_state = 0;
   bool is_hibernating = false;
   bool va_visible = false;
+  bool wake_word_verifying = false;
   std::string_view screensaver_style{};
   bool clock_face_anim = false;
   bool usb_or_stationary = true;
@@ -198,6 +201,27 @@ inline constexpr uint32_t weather_sky_frame_gap_ms(uint32_t target_gap_ms,
                                                    bool has_fast_motion) noexcept {
   return has_fast_motion ? target_gap_ms
                          : ((target_gap_ms > kCalmSkyFrameGapMs) ? target_gap_ms : kCalmSkyFrameGapMs);
+}
+
+// Minimum post-frame idle breathing budget before the next ambient weather frame fires.
+// Strictly above ESPHome's 16 ms Application::loop() Phase-B interval so APIServer,
+// VoiceAssistant, Sendspin, and Touch drivers always run cleanly between frames, and
+// scales adaptively with actual frame duration (50% of frame time, capped at 48 ms) so
+// heavy full-screen 720x720+ weather renders never starve Phase B.
+inline constexpr uint32_t compute_weather_post_idle_ms(bool is_chip_p4, bool is_dsi_panel,
+                                                       bool speaker_audio_busy, bool mww_running,
+                                                       uint32_t last_frame_ms = 0U) noexcept {
+  uint32_t base_ms = 18U;
+  if (is_chip_p4) {
+    (void)is_dsi_panel;
+    base_ms = speaker_audio_busy ? 24U : 20U;
+  } else {
+    base_ms = speaker_audio_busy ? 32U : (mww_running ? 20U : 18U);
+  }
+  const uint32_t bounded_frame = (last_frame_ms < 500U) ? last_frame_ms : 0U;
+  const uint32_t half_frame = bounded_frame / 2U;
+  if (half_frame <= base_ms) return base_ms;
+  return (half_frame < 48U) ? half_frame : 48U;
 }
 
 struct HomeActivityItem {
@@ -338,9 +362,9 @@ class FrameCadenceController {
     uint32_t min_period = screensaver_frame_gap_for(
         is_chip_p4, usb_or_stationary, speaker_audio_busy, alert_busy);
     if (is_chip_p4) {
-      min_post_idle = speaker_audio_busy ? 26U : 14U;
+      min_post_idle = speaker_audio_busy ? 26U : 20U;
     } else {
-      min_post_idle = speaker_audio_busy ? 32U : (mww_running ? 20U : 16U);
+      min_post_idle = speaker_audio_busy ? 32U : (mww_running ? 20U : 18U);
       if (speaker_audio_busy && min_period < 74U) min_period = 74U;
     }
     if (now_ms - last_disp_end_ms < min_post_idle) return false;
@@ -354,12 +378,8 @@ class FrameCadenceController {
                                            bool mww_running,
                                            bool is_dsi_panel = false) noexcept {
     if (va_busy || render_in_flight) return false;
-    uint32_t min_post_idle = 16U;
-    if (is_chip_p4) {
-      min_post_idle = speaker_audio_busy ? 20U : (is_dsi_panel ? 10U : 12U);
-    } else {
-      min_post_idle = speaker_audio_busy ? 32U : (mww_running ? 20U : 16U);
-    }
+    const uint32_t min_post_idle = compute_weather_post_idle_ms(
+        is_chip_p4, is_dsi_panel, speaker_audio_busy, mww_running, 0U);
     const uint32_t min_period = ambient_frame_gap_for(
         is_chip_p4, is_dsi_panel, speaker_audio_busy, va_busy, alert_busy,
         !speaker_audio_busy && !is_chip_p4 && mww_running);

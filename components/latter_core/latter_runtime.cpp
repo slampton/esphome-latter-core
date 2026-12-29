@@ -142,9 +142,15 @@ void LatterRuntime::loop() {
   if (this->power_stage_ != PowerStage::Idle) this->step_power_fsm_(now);
   if (this->remote_art_wait_stage_ != 0U) this->step_remote_art_wait_(now);
 
-  // High-frequency loop requester only while a fast FSM needs sub-16ms stepping
+  // High-frequency loop requester while fast audio/power FSMs or VA wake-word/mic streaming
+  // need sub-16ms stepping (keeps ESPHome VoiceAssistant & APIServer draining audio cleanly).
+  const auto &v_hf = runtime_state().voice;
+  const bool va_stream_hf =
+      v_hf.wake_word_verifying ||
+      (this->is_va_running() && !v_hf.tts_received);
   const bool need_hf =
       audio_arbitrator().needs_fast_loop() ||
+      va_stream_hf ||
       (this->audio_hw_stage_ != AudioHwStage::Idle) ||
       (this->va_drain_stage_ != VaDrainStage::Idle) ||
       (this->va_flow_stage_ != VaFlowStage::Idle) ||
@@ -161,8 +167,9 @@ void LatterRuntime::loop() {
     this->audio_hf_held_ = false;
   }
 
-  // 20 ms UI animation & live video frame consumer
-  if (ui_anim_poller_running() && (now - this->last_anim_20ms_ >= 20U)) {
+  // UI animation & live video frame consumer (15 ms gate aligns cleanly with ESPHome's 16 ms
+  // Phase-B loop tick without 2x aliasing to 32/64 ms; FrameCadenceController enforces exact gaps)
+  if (ui_anim_poller_running() && (now - this->last_anim_20ms_ >= 15U)) {
     this->last_anim_20ms_ = now;
     auto &ui = ui_bridge();
     ui.step_cadence_20ms(now);
@@ -174,42 +181,37 @@ void LatterRuntime::loop() {
     }
   }
 
-  // 20 ms screensaver animation cadence
-  if (this->ss_anim_on_ && (now - this->last_ss_anim_20ms_ >= 20U)) {
+  // Screensaver animation cadence (15 ms gate matches ESPHome 16 ms Phase-B cadence)
+  if (this->ss_anim_on_ && (now - this->last_ss_anim_20ms_ >= 15U)) {
     this->last_ss_anim_20ms_ = now;
     ui_bridge().step_cadence_screensaver_20ms(now);
   }
 
   // 200 ms IMU motion / raise-to-wake / shake tool detector
 #if LATTER_HAS_IMU
-  if (this->motion_poller_active_ && (now - this->last_motion_200ms_ >= 200U)) {
-    this->last_motion_200ms_ = now;
+  if (this->motion_poller_active_ && poll_anchored_tick(this->last_motion_200ms_, now, 200U)) {
     this->tick_motion_200ms_(now);
   }
 #endif
 
   // 250 ms / 1000 ms adaptive fast UI supervisor
   if (this->fast_tick_interval_ms_ > 0U &&
-      (now - this->last_fast_tick_ms_ >= this->fast_tick_interval_ms_)) {
-    this->last_fast_tick_ms_ = now;
+      poll_anchored_tick(this->last_fast_tick_ms_, now, this->fast_tick_interval_ms_)) {
     this->tick_250ms_(now);
   }
 
   // 1 s universal power, PMU, alarm & audio supervisor
-  if (now - this->last_1s_ms_ >= 1000U) {
-    this->last_1s_ms_ = now;
+  if (poll_anchored_tick(this->last_1s_ms_, now, 1000U)) {
     this->tick_1s_(now);
   }
 
   // 60 s link report & telemetry heartbeat
-  if (now - this->last_60s_ms_ >= 60000U) {
-    this->last_60s_ms_ = now;
+  if (poll_anchored_tick(this->last_60s_ms_, now, 60000U)) {
     this->tick_60s_(now);
   }
 
   // 5 min periodic display brightness sync (sun/schedule drift guard)
-  if (now - this->last_5min_ms_ >= 300000U) {
-    this->last_5min_ms_ = now;
+  if (poll_anchored_tick(this->last_5min_ms_, now, 300000U)) {
     if (runtime_state().nav.display_power_state != 2) {
       this->sync_display_brightness(false);
     }
@@ -1069,11 +1071,14 @@ void LatterRuntime::on_mww_detected_sv_(std::string_view wake_word) noexcept {
   rs.voice.last_detected_wake_word.assign(wake_word.data(), wake_word.size());
   ESP_LOGI("mww", "On-board wake word detected: %s", rs.voice.last_detected_wake_word.c_str());
 
+  this->mww_start_guard_.clear();
+  ui_bridge().cancel_ambient_weather_step();
   this->cancel_va_subflows_();
   const uint32_t now_ms = ::esphome::millis();
   const bool ww_audio =
       this->va_.is_ww_audio_active_fn != nullptr && this->va_.is_ww_audio_active_fn(this->va_.ctx);
   if (ww_audio) {
+    log_audio_profile("WW_VERIFY_START", rs.voice.last_detected_wake_word.c_str());
     begin_va_wake_word_verify_state(now_ms);
     this->apply_power_policy();
     if (this->va_.start_fn != nullptr) {
@@ -1110,6 +1115,7 @@ void LatterRuntime::on_va_client_disconnected() noexcept {
 void LatterRuntime::on_va_wake_word_detected() noexcept {
   auto &rs = runtime_state();
   if (!rs.voice.wake_word_verifying) return;
+  log_audio_profile("VA_WW_VERIFIED");
   const bool wake = begin_va_session_state(::esphome::millis(), this->panel_is_on(), true);
   rs.voice.status_text = "Listening...";
   this->apply_power_policy();
@@ -1119,7 +1125,8 @@ void LatterRuntime::on_va_wake_word_detected() noexcept {
 }
 
 void LatterRuntime::on_va_wake_word_rejected() noexcept {
-  ESP_LOGD("va", "Wake word rejected by Home Assistant — staying silent");
+  ESP_LOGI("va", "Wake word rejected by Home Assistant — staying silent");
+  log_audio_profile("VA_WW_REJECTED");
   finish_va_wake_word_rejected_state();
   this->apply_power_policy();
   this->sync_audio_hw(kHwHintNone);
@@ -1264,9 +1271,11 @@ void LatterRuntime::on_va_error_sv_(std::string_view code, std::string_view mess
   const uint32_t now_ms = ::esphome::millis();
   const auto &v = runtime_state().voice;
   if (v.wake_word_verifying && !v.active && !is_any_dictation_or_ptt_active()) {
-    ESP_LOGD("va", "Wake word verification ended silently (%.*s): %.*s",
+    ESP_LOGW("va", "Wake word verification failed (%.*s): %.*s",
              static_cast<int>(code.size()), code.data(),
              static_cast<int>(message.size()), message.data());
+    const std::string code_s(code);
+    log_audio_profile("VA_WW_VERIFY_ERR", code_s.c_str());
     this->abort_va();
     finish_va_wake_word_rejected_state();
     this->sync_audio_hw(kHwHintNone);
@@ -2229,7 +2238,11 @@ void LatterRuntime::start_sync_audio_hw_(int hint_flags, AudioHwCont cont) noexc
   const AudioHwDesiredState d = resolve_audio_hw_state(now_ms, hw, hint_flags);
   this->audio_hw_desired_ = d;
   this->audio_hw_flags_ = hint_flags;
-  this->audio_hw_cont_ = cont;
+  this->audio_hw_cont_ = merge_audio_hw_cont(this->audio_hw_cont_, cont, AudioHwCont::None);
+  if (cont == AudioHwCont::None && this->audio_hw_stage_ == AudioHwStage::WaitPaBiasSettle &&
+      d.speaker_path_on) {
+    return;
+  }
   this->audio_hw_stage_ = AudioHwStage::Idle;
 
   const int8_t want_duck = d.media_ducked ? 1 : 0;
@@ -2287,7 +2300,8 @@ void LatterRuntime::start_sync_audio_hw_(int hint_flags, AudioHwCont cont) noexc
 }
 
 void LatterRuntime::finish_audio_hw_mww_stage_(uint32_t now_ms) noexcept {
-  if (this->audio_hw_desired_.mww_should_run && !this->is_mww_running()) {
+  if (this->audio_hw_desired_.mww_should_run &&
+      this->mww_start_guard_.can_start(this->is_mww_running(), now_ms)) {
     if (audio_codecs_just_woke()) {
       audio_codecs_just_woke() = false;
       this->audio_hw_stage_ = AudioHwStage::WaitMwwAdcSettle;
@@ -2295,8 +2309,12 @@ void LatterRuntime::finish_audio_hw_mww_stage_(uint32_t now_ms) noexcept {
       return;
     }
     this->apply_wake_word_sensitivities();
-    if (!this->is_mww_running() && should_wake_word_run(now_ms, capture_audio_hw_snapshot())) {
-      if (this->mww_.start_fn != nullptr) this->mww_.start_fn(this->mww_.ctx);
+    if (this->mww_start_guard_.can_start(this->is_mww_running(), now_ms) &&
+        should_wake_word_run(now_ms, capture_audio_hw_snapshot())) {
+      if (this->mww_.start_fn != nullptr) {
+        this->mww_.start_fn(this->mww_.ctx);
+        this->mww_start_guard_.note_started(now_ms);
+      }
       this->audio_hw_stage_ = AudioHwStage::WaitMicRunning;
       this->audio_hw_stage_ms_ = now_ms;
       return;
@@ -2410,7 +2428,9 @@ void LatterRuntime::apply_wake_word_sensitivities() noexcept {
 }
 
 void LatterRuntime::stop_mww() noexcept {
-  if (this->is_mww_running() && this->mww_.stop_fn != nullptr) {
+  const bool was_pending = this->mww_start_guard_.pending;
+  this->mww_start_guard_.clear();
+  if ((this->is_mww_running() || was_pending) && this->mww_.stop_fn != nullptr) {
     this->mww_.stop_fn(this->mww_.ctx);
   }
   if (audio_session().phase() == AudioSessionPhase::WakeWordArmed) {
@@ -3584,8 +3604,12 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
     case AudioHwStage::WaitMwwAdcSettle:
       if (now_ms - this->audio_hw_stage_ms_ < 25U) return;
       this->apply_wake_word_sensitivities();
-      if (!this->is_mww_running() && should_wake_word_run(now_ms, capture_audio_hw_snapshot())) {
-        if (this->mww_.start_fn != nullptr) this->mww_.start_fn(this->mww_.ctx);
+      if (this->mww_start_guard_.can_start(this->is_mww_running(), now_ms) &&
+          should_wake_word_run(now_ms, capture_audio_hw_snapshot())) {
+        if (this->mww_.start_fn != nullptr) {
+          this->mww_.start_fn(this->mww_.ctx);
+          this->mww_start_guard_.note_started(now_ms);
+        }
         this->audio_hw_stage_ = AudioHwStage::WaitMicRunning;
         this->audio_hw_stage_ms_ = now_ms;
         return;

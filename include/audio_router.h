@@ -150,6 +150,41 @@ inline bool wake_word_should_run(std::string_view ww_mode,
   return mode_allowed && !va_busy && !media_busy && !alert_or_tool_busy && !sys_busy;
 }
 
+// Tracks an in-flight MicroWakeWord::start() request until MicroWakeWord::loop() transitions
+// state_ from STOPPED to STARTING/DETECTING, preventing duplicate start() warnings on re-entrant
+// sync_audio_hw() calls within the same main-loop turn.
+struct MwwStartGuard {
+  bool pending{false};
+  uint32_t started_ms{0U};
+  static constexpr uint32_t kPendingTimeoutMs = 500U;
+
+  bool can_start(bool hw_running, uint32_t now_ms) noexcept {
+    if (hw_running) {
+      pending = false;
+      return false;
+    }
+    if (pending && (now_ms - started_ms < kPendingTimeoutMs)) {
+      return false;
+    }
+    pending = false;
+    return true;
+  }
+
+  void note_started(uint32_t now_ms) noexcept {
+    pending = true;
+    started_ms = now_ms;
+  }
+
+  void clear() noexcept { pending = false; }
+};
+
+// Preserves an already-queued AudioHwCont continuation when a housekeeping sync_audio_hw(kHwHintNone)
+// arrives while the audio HW FSM is waiting on speaker/PA/mic settle.
+template <typename ContT>
+inline constexpr ContT merge_audio_hw_cont(ContT current, ContT incoming, ContT none_val) noexcept {
+  return (incoming != none_val) ? incoming : current;
+}
+
 // Must match volume_min / volume_max of latter_media_player & latter_sound_player
 // (single-sourced from latter_core.audio.dac_vol_{min,max} in components/latter_core/__init__.py).
 // ES8311 REG32 is 0.5 dB/step linear-in-dB (0x00=-95.5 dB, 0xBF=191/255=0.75=0.0 dB unity,

@@ -562,7 +562,7 @@ class LatterRuntime final : public ILatterRuntime,
     };
     va_.start_fn = +[](void *c, const std::string *ww) {
       auto *v = static_cast<VaT *>(c);
-      if (ww != nullptr) v->set_wake_word(*ww);
+      v->set_wake_word(ww != nullptr ? *ww : std::string{});
       v->request_start(false, true);
     };
     va_.stop_fn = +[](void *c) { static_cast<VaT *>(c)->request_stop(); };
@@ -1141,6 +1141,7 @@ class LatterRuntime final : public ILatterRuntime,
   AudioHwDesiredState audio_hw_desired_{};
   int audio_hw_flags_{0};
   uint32_t audio_hw_stage_ms_{0U};
+  MwwStartGuard mww_start_guard_{};
 
   VaDrainStage va_drain_stage_{VaDrainStage::Idle};
   uint32_t va_drain_stage_ms_{0U};

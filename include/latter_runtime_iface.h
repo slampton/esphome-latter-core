@@ -226,6 +226,7 @@ class IUiBridge {
 
   // Cadence, sky/ambient & shake UX
   virtual void set_weather_sim_dirty() noexcept = 0;
+  virtual void cancel_ambient_weather_step() noexcept = 0;
   virtual void record_ambient_frame_ms(uint32_t ms) noexcept = 0;
   virtual void step_cadence_20ms(uint32_t now_ms) noexcept = 0;
   virtual void step_cadence_250ms(uint32_t now_ms) noexcept = 0;
@@ -419,6 +420,7 @@ class NullUiBridge : public IUiBridge {
   void release_screensaver_photo_art_buf() noexcept override {}
   void release_camera_snapshot_art() noexcept override {}
   void set_weather_sim_dirty() noexcept override {}
+  void cancel_ambient_weather_step() noexcept override {}
   void record_ambient_frame_ms(uint32_t) noexcept override {}
   void step_cadence_20ms(uint32_t) noexcept override {}
   void step_cadence_250ms(uint32_t) noexcept override {}

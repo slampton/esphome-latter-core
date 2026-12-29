@@ -1014,7 +1014,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026122901L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026122902L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -3996,6 +3996,55 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
                  r_816.points[0].id == 0U && r_816.points[0].raw_x == 250 && r_816.points[0].raw_y == 260);
     const uint8_t c816_rel[6] = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU};
     LATTER_CHECK(decode_cst816s_multitouch(c816_rel).kind == TouchSampleKind::Released);
+  }
+
+  // 3. Bench Checkpoint A runtime primitives: anchored tick drift suppression,
+  //    MwwStartGuard duplicate-start suppression, and AudioHwCont preservation.
+  {
+    using namespace latter_core;
+
+    // 3a. poll_anchored_tick: zero cumulative drift across repeated 75 ms overruns,
+    //     catch-up clamp after long stalls >= 2*period, and wrap-safe uint32_t math.
+    uint32_t anchor = 0U;
+    LATTER_CHECK(!poll_anchored_tick(anchor, 500U, 1000U));
+    LATTER_CHECK(poll_anchored_tick(anchor, 1000U, 1000U) && anchor == 1000U);
+    LATTER_CHECK(poll_anchored_tick(anchor, 2075U, 1000U) && anchor == 2000U);
+    LATTER_CHECK(!poll_anchored_tick(anchor, 2999U, 1000U));
+    LATTER_CHECK(poll_anchored_tick(anchor, 3000U, 1000U) && anchor == 3000U);
+    // Stall >= 2*period snaps once without firing a burst of catch-up ticks.
+    LATTER_CHECK(poll_anchored_tick(anchor, 10000U, 1000U) && anchor == 10000U);
+    LATTER_CHECK(!poll_anchored_tick(anchor, 10999U, 1000U));
+    // Wrap-around across UINT32_MAX.
+    uint32_t wrap_anchor = 0xFFFFFF00U;
+    LATTER_CHECK(!poll_anchored_tick(wrap_anchor, 0x00000200U, 1000U));
+    LATTER_CHECK(poll_anchored_tick(wrap_anchor, 0x00000300U, 1000U) &&
+                 wrap_anchor == static_cast<uint32_t>(0xFFFFFF00U + 1000U));
+
+    // 3b. MwwStartGuard suppresses duplicate start() calls while MicroWakeWord::loop()
+    //     has not yet transitioned is_running() to true.
+    MwwStartGuard g{};
+    LATTER_CHECK(g.can_start(false, 1000U));
+    g.note_started(1000U);
+    LATTER_CHECK(!g.can_start(false, 1000U));
+    LATTER_CHECK(!g.can_start(false, 1499U));
+    // Timeout fallback after 500 ms if MWW never started.
+    LATTER_CHECK(g.can_start(false, 1500U));
+    g.note_started(1500U);
+    // Once hardware reports running, pending clears and start stays blocked while running.
+    LATTER_CHECK(!g.can_start(true, 1510U) && !g.pending);
+    // Explicit clear (stop_mww / on_mww_detected) allows immediate re-arm.
+    g.note_started(1600U);
+    g.clear();
+    LATTER_CHECK(g.can_start(false, 1605U));
+
+    // 3c. merge_audio_hw_cont preserves an in-flight continuation across None housekeeping calls.
+    enum class MockCont : uint8_t { None = 0, StartVa = 1, StartAlarm = 2 };
+    static_assert(merge_audio_hw_cont(MockCont::StartVa, MockCont::None, MockCont::None) ==
+                  MockCont::StartVa);
+    static_assert(merge_audio_hw_cont(MockCont::StartVa, MockCont::StartAlarm, MockCont::None) ==
+                  MockCont::StartAlarm);
+    static_assert(merge_audio_hw_cont(MockCont::None, MockCont::StartVa, MockCont::None) ==
+                  MockCont::StartVa);
   }
 }
 

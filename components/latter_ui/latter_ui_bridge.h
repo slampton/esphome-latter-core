@@ -225,6 +225,7 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
   void release_screensaver_photo_art_buf() noexcept override;
   void release_camera_snapshot_art() noexcept override;
   void set_weather_sim_dirty() noexcept override;
+  void cancel_ambient_weather_step() noexcept override;
   void record_ambient_frame_ms(uint32_t ms) noexcept override;
   void step_cadence_20ms(uint32_t now_ms) noexcept override;
   void step_cadence_250ms(uint32_t now_ms) noexcept override;

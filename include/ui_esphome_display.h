@@ -159,24 +159,34 @@ struct DisplayUpdateScheduler {
     return st;
   }
 
-  static inline uint32_t compute_weather_post_idle_ms_() noexcept {
+  static inline uint32_t compute_weather_post_idle_ms_(uint32_t last_frame_ms) noexcept {
     const auto &rt = latter_core::latter_runtime();
     const bool spk_busy = rt.is_speaker_busy();
-#if LATTER_CHIP_P4
-    return spk_busy ? 20U : (LATTER_DSI_IRAM_SAFE ? 8U : 12U);
-#else
     const bool mww_busy = !spk_busy && rt.is_mww_running();
-    return spk_busy ? 32U : (mww_busy ? 20U : 14U);
-#endif
+    return compute_weather_post_idle_ms(
+        LATTER_CHIP_P4 != 0, LATTER_DSI_IRAM_SAFE != 0, spk_busy, mww_busy, last_frame_ms);
+  }
+
+  static void cancel_weather_step() noexcept {
+    pending_weather_arm_().pending = false;
+    weather_due_ms_ref() = 0U;
+    weather_step_is_band_ref() = false;
+    latter_core::cancel_core_timeout(kTimeoutWeatherStepId);
   }
 
   template <typename DispT>
   static void arm_weather_timeout_(DispT *disp, uint32_t target_period_ms, bool is_band, int y0, int y1) {
-    if (disp == nullptr || latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
-    const uint32_t min_post_idle_ms = compute_weather_post_idle_ms_();
+    if (disp == nullptr || latter_core::screen_is_off_standby() || latter_core::disp_poller_held() ||
+        latter_core::runtime_state().voice.wake_word_verifying) {
+      return;
+    }
     const uint32_t now_m = esphome::millis();
     const bool inside_render = disp_render_in_flight(now_m);
     const uint32_t elapsed_start = now_m - last_disp_update_ms();
+    const uint32_t end_dur = last_disp_update_end_ms() - last_disp_update_ms();
+    const uint32_t last_frame_ms =
+        inside_render ? elapsed_start : ((end_dur < 500U) ? end_dur : elapsed_start);
+    const uint32_t min_post_idle_ms = compute_weather_post_idle_ms_(last_frame_ms);
     uint32_t delay_ms = (elapsed_start < target_period_ms) ? (target_period_ms - elapsed_start) : 0U;
     if (inside_render) {
       delay_ms = std::max<uint32_t>(delay_ms, min_post_idle_ms);
@@ -193,7 +203,10 @@ struct DisplayUpdateScheduler {
           weather_due_ms_ref() = 0U;
           weather_step_is_band_ref() = false;
           pending_weather_arm_().pending = false;
-          if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held()) return;
+          if (latter_core::screen_is_off_standby() || latter_core::disp_poller_held() ||
+              latter_core::runtime_state().voice.wake_word_verifying) {
+            return;
+          }
           if (disp_render_in_flight(esphome::millis())) return;
           if (is_band) mark_dirty_band(y0, y1);
           else mark_dirty_full();
@@ -271,11 +284,17 @@ struct DisplayUpdateScheduler {
       const bool inside_render = disp_render_in_flight(now_m);
       const uint32_t elapsed_start = now_m - last_disp_update_ms();
       const uint32_t elapsed_end = now_m - last_disp_update_end_ms();
+      const uint32_t end_dur = last_disp_update_end_ms() - last_disp_update_ms();
+      const uint32_t last_frame_ms =
+          inside_render ? elapsed_start : ((end_dur < 500U) ? end_dur : elapsed_start);
+      const uint32_t eff_post_idle =
+          (last_frame_ms >= 32U && last_frame_ms < 500U) ? std::max<uint32_t>(kMinPostIdleMs, 18U)
+                                                         : kMinPostIdleMs;
       uint32_t delay_ms = (elapsed_start < kFrameMs) ? (kFrameMs - elapsed_start) : 0U;
       if (inside_render) {
-        delay_ms = std::max<uint32_t>(delay_ms, 8U);
-      } else if (elapsed_end < kMinPostIdleMs) {
-        delay_ms = std::max<uint32_t>(delay_ms, kMinPostIdleMs - elapsed_end);
+        delay_ms = std::max<uint32_t>(delay_ms, std::max<uint32_t>(8U, eff_post_idle));
+      } else if (elapsed_end < eff_post_idle) {
+        delay_ms = std::max<uint32_t>(delay_ms, eff_post_idle - elapsed_end);
       }
       latter_core::schedule_core_timeout(
           kTimeoutAsyncDrawId, delay_ms, [disp]() {
@@ -403,8 +422,15 @@ inline Rgb565Surface bind_frame_buffer(DispT *disp, esphome::display::Display &i
   }
   uint8_t *raw = DispBufferAccessor<DispT>::get(disp);
   if (raw == nullptr) {
-    active_frame_buf16() = nullptr;
-    return make_esphome_surface(it);
+    // MipiDsi / MipiSpiBuffer allocate their framebuffer lazily inside check_buffer_() on the
+    // first draw_pixel_at(). Trigger lazy allocation once so Frame #1 binds the direct RGB565
+    // framebuffer instead of falling back to per-pixel virtual draw_pixel_at() calls.
+    it.draw_pixel_at(0, 0, esphome::Color(0, 0, 0));
+    raw = DispBufferAccessor<DispT>::get(disp);
+    if (raw == nullptr) {
+      active_frame_buf16() = nullptr;
+      return make_esphome_surface(it);
+    }
   }
   uint16_t *buf16 = reinterpret_cast<uint16_t *>(raw);
   if (active_frame_endian_mode() < 0) {
@@ -642,9 +668,10 @@ inline void render_esphome_display_frame(DispT *disp, esphome::display::Display 
       return;
     }
 
-    // Mark full-width 2px-aligned horizontal dirty band [band_y0, band_y1] cleanly via
-    // MipiSpiBuffer::x_low_/y_low_/x_high_/y_high_ or MipiDsi::mark_dirty_() so MipiSpi always
-    // takes its contiguous full-width DMA fast path without synthetic corner pixel pokes.
+    // Bind direct RGB565 framebuffer first (triggering lazy buffer allocation on Frame #1 if
+    // unallocated), then mark the full-width 2px-aligned horizontal dirty band [band_y0, band_y1]
+    // cleanly via MipiSpiBuffer::x_low_/y_low_/x_high_/y_high_ or MipiDsi::mark_dirty_().
+    Rgb565Surface surf = bind_frame_buffer(disp, it);
     const bool rect_marked =
         (it.get_rotation() == esphome::display::DISPLAY_ROTATION_0_DEGREES) &&
         DispBufferAccessor<DispT>::mark_dirty_rect(disp, 0, plan.band_y0, SCREEN_W - 1, plan.band_y1);
@@ -654,7 +681,6 @@ inline void render_esphome_display_frame(DispT *disp, esphome::display::Display 
       it.draw_pixel_at(SCREEN_W - 1, plan.band_y1, bg_c);
     }
 
-    Rgb565Surface surf = bind_frame_buffer(disp, it);
     frame_base_begin();
     render_composed_frame(surf, ctx, plan);
     latter_core::boot_timing_note(latter_core::BootMilestone::FRAME1, ::esphome::millis());
