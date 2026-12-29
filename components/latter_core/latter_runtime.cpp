@@ -345,8 +345,8 @@ void LatterRuntime::on_boot_late() noexcept {
 // API, OTA, Time & Boot Button Entry Points
 // ==============================================================================
 
-void LatterRuntime::on_api_client_connected(std::string_view client_info,
-                                            std::string_view client_address) noexcept {
+void LatterRuntime::on_api_client_connected_sv_(std::string_view client_info,
+                                                std::string_view client_address) noexcept {
   const uint32_t now_ms = ::esphome::millis();
   const bool is_ha = client_info.find("Home Assistant") != std::string_view::npos;
   if (is_ha) {
@@ -375,14 +375,14 @@ void LatterRuntime::on_api_client_connected(std::string_view client_info,
   }
 }
 
-void LatterRuntime::on_api_client_synced(std::string_view client_info) noexcept {
+void LatterRuntime::on_api_client_synced_sv_(std::string_view client_info) noexcept {
   if (client_info.find("Home Assistant") == std::string_view::npos) return;
   mark_api_ha_actions_ready();
   refresh_pin_session_key_from_api();
   this->send_device_hello_();
 }
 
-void LatterRuntime::on_api_client_disconnected(std::string_view client_info) noexcept {
+void LatterRuntime::on_api_client_disconnected_sv_(std::string_view client_info) noexcept {
   const uint32_t now_ms = ::esphome::millis();
   const bool is_ha = client_info.find("Home Assistant") != std::string_view::npos;
   apply_api_ha_disconnected_state(is_ha, now_ms);
@@ -434,18 +434,18 @@ void LatterRuntime::send_device_hello_() noexcept {
   }
 }
 
-void LatterRuntime::on_api_push_v1(std::string_view domain, std::string_view payload) noexcept {
+void LatterRuntime::on_api_push_v1_sv_(std::string_view domain, std::string_view payload) noexcept {
   const uint32_t now_ms = ::esphome::millis();
   if (dispatch_proto_domain_push(domain, payload, now_ms)) {
     proto_domain_reducer().reduce(domain, now_ms);
   }
 }
 
-void LatterRuntime::on_api_device_command(std::string_view cmd) noexcept {
+void LatterRuntime::on_api_device_command_sv_(std::string_view cmd) noexcept {
   execute_device_command(cmd, ::esphome::millis());
 }
 
-void LatterRuntime::on_api_set_beacon_uuid(std::string_view uuid) noexcept {
+void LatterRuntime::on_api_set_beacon_uuid_sv_(std::string_view uuid) noexcept {
   if (this->ble_.set_uuid_hex_fn != nullptr && this->ble_.set_uuid_hex_fn(this->ble_.ctx, uuid)) {
     char beacon_uuid_buf[37] = {};
     if (this->ble_.format_uuid_fn != nullptr) {
@@ -455,9 +455,9 @@ void LatterRuntime::on_api_set_beacon_uuid(std::string_view uuid) noexcept {
   }
 }
 
-void LatterRuntime::on_api_set_slots(bool is_area_slots, int req_id, int push_seq,
-                                     std::string_view area_id, std::string_view mode, int page,
-                                     int total_pages, std::string_view slots) noexcept {
+void LatterRuntime::on_api_set_slots_sv_(bool is_area_slots, int req_id, int push_seq,
+                                         std::string_view area_id, std::string_view mode, int page,
+                                         int total_pages, std::string_view slots) noexcept {
   bool slots_changed = false;
   if (apply_slots_action(req_id, push_seq, area_id, mode, page, total_pages, slots,
                          ::esphome::millis(), is_area_slots, runtime_state(), &slots_changed)) {
@@ -468,9 +468,9 @@ void LatterRuntime::on_api_set_slots(bool is_area_slots, int req_id, int push_se
   }
 }
 
-void LatterRuntime::on_api_set_music_lyrics(int req_id, int push_seq, int chunk_index,
-                                            int chunk_count, std::string_view track_key,
-                                            bool synced, std::string_view lines) noexcept {
+void LatterRuntime::on_api_set_music_lyrics_sv_(int req_id, int push_seq, int chunk_index,
+                                                int chunk_count, std::string_view track_key,
+                                                bool synced, std::string_view lines) noexcept {
   if (apply_music_lyrics_action(req_id, push_seq, chunk_index, chunk_count, track_key, synced,
                                 lines)) {
     const auto auto_res = reconcile_lyrics_auto_view();
@@ -489,10 +489,10 @@ void LatterRuntime::on_api_set_music_lyrics(int req_id, int push_seq, int chunk_
   }
 }
 
-void LatterRuntime::on_api_set_calendar_view(int req_id, int push_seq, int chunk_index,
-                                             int chunk_count, std::string_view window_start,
-                                             std::string_view window_end,
-                                             std::string_view events) noexcept {
+void LatterRuntime::on_api_set_calendar_view_sv_(int req_id, int push_seq, int chunk_index,
+                                                 int chunk_count, std::string_view window_start,
+                                                 std::string_view window_end,
+                                                 std::string_view events) noexcept {
   if (apply_calendar_view_action(req_id, push_seq, chunk_index, chunk_count, window_start,
                                  window_end, events)) {
     const auto &rs = runtime_state();
@@ -503,11 +503,11 @@ void LatterRuntime::on_api_set_calendar_view(int req_id, int push_seq, int chunk
   }
 }
 
-void LatterRuntime::on_api_show_notification(std::string_view title, std::string_view message,
-                                             std::string_view priority, int duration, bool chime,
-                                             std::string_view camera_url,
-                                             std::string_view camera_entity,
-                                             int alert_id) noexcept {
+void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::string_view message,
+                                                 std::string_view priority, int duration, bool chime,
+                                                 std::string_view camera_url,
+                                                 std::string_view camera_entity,
+                                                 int alert_id) noexcept {
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const auto prio_lvl = parse_alert_priority(priority);
@@ -1031,7 +1031,7 @@ void LatterRuntime::on_local_mp_idle() noexcept {
   }
 }
 
-void LatterRuntime::on_track_meta_changed(TrackMetaSlot slot, std::string_view value) noexcept {
+void LatterRuntime::on_track_meta_changed_sv_(TrackMetaSlot slot, std::string_view value) noexcept {
   auto &rs = runtime_state();
   std::string *target = nullptr;
   if (slot == TrackMetaSlot::Title) target = &rs.music.last_sendspin_title;
@@ -1064,7 +1064,7 @@ void LatterRuntime::on_track_meta_changed(TrackMetaSlot slot, std::string_view v
 // Wake Word & Voice Assistant Event Handlers
 // ==============================================================================
 
-void LatterRuntime::on_mww_detected(std::string_view wake_word) noexcept {
+void LatterRuntime::on_mww_detected_sv_(std::string_view wake_word) noexcept {
   auto &rs = runtime_state();
   rs.voice.last_detected_wake_word.assign(wake_word.data(), wake_word.size());
   ESP_LOGI("mww", "On-board wake word detected: %s", rs.voice.last_detected_wake_word.c_str());
@@ -1204,7 +1204,7 @@ void LatterRuntime::on_va_vad_changed(bool vad_start) noexcept {
   ui_bridge().schedule_disp_update();
 }
 
-void LatterRuntime::on_va_stt_end(std::string_view stt_text) noexcept {
+void LatterRuntime::on_va_stt_end_sv_(std::string_view stt_text) noexcept {
   display_lifecycle().disarm_idle();
   const uint32_t now_stt_ms = ::esphome::millis();
   const std::string stt_s(stt_text);
@@ -1229,7 +1229,7 @@ void LatterRuntime::on_va_stt_end(std::string_view stt_text) noexcept {
   ESP_LOGD("va", "STT End (hidden): %s", stt_s.c_str());
 }
 
-void LatterRuntime::on_va_intent_progress(std::string_view text) noexcept {
+void LatterRuntime::on_va_intent_progress_sv_(std::string_view text) noexcept {
   if (text.empty()) return;
   if (runtime_state().voice.intercom_turn) {
     auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
@@ -1245,7 +1245,7 @@ void LatterRuntime::on_va_tts_start() noexcept {
   this->begin_va_tts_response_();
 }
 
-void LatterRuntime::on_va_tts_end(std::string_view url) noexcept {
+void LatterRuntime::on_va_tts_end_sv_(std::string_view url) noexcept {
   if (runtime_state().voice.intercom_turn) {
     auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
     if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
@@ -1255,7 +1255,7 @@ void LatterRuntime::on_va_tts_end(std::string_view url) noexcept {
   this->begin_va_tts_response_();
 }
 
-void LatterRuntime::on_va_error(std::string_view code, std::string_view message) noexcept {
+void LatterRuntime::on_va_error_sv_(std::string_view code, std::string_view message) noexcept {
   this->va_drain_stage_ = VaDrainStage::Idle;
   if (this->audio_hw_cont_ == AudioHwCont::FinishBeginVaTts ||
       this->audio_hw_cont_ == AudioHwCont::FinishAnnouncement) {

@@ -38,25 +38,25 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
   void bind_display(DispT *disp) noexcept {
     if (disp == nullptr) return;
     disp_ctx_ = disp;
-    sched_full_fn_ = +[](void *c) { schedule_disp_update(static_cast<DispT *>(c)); };
-    sched_coalesced_fn_ = +[](void *c) { schedule_coalesced_disp_update(static_cast<DispT *>(c)); };
-    sched_anim_fn_ = +[](void *c) { schedule_anim_disp_update(static_cast<DispT *>(c)); };
-    req_anim_fn_ = +[](void *c) { request_anim_disp_update(static_cast<DispT *>(c)); };
+    sched_full_fn_ = +[](void *c) { ::latter_ui::schedule_disp_update(static_cast<DispT *>(c)); };
+    sched_coalesced_fn_ = +[](void *c) { ::latter_ui::schedule_coalesced_disp_update(static_cast<DispT *>(c)); };
+    sched_anim_fn_ = +[](void *c) { ::latter_ui::schedule_anim_disp_update(static_cast<DispT *>(c)); };
+    req_anim_fn_ = +[](void *c) { ::latter_ui::request_anim_disp_update(static_cast<DispT *>(c)); };
     sched_band_fn_ = +[](void *c, int y0, int y1) {
-      schedule_band_disp_update(static_cast<DispT *>(c), y0, y1);
+      ::latter_ui::schedule_band_disp_update(static_cast<DispT *>(c), y0, y1);
     };
     sched_anim_band_fn_ = +[](void *c, int y0, int y1) {
-      schedule_anim_band_disp_update(static_cast<DispT *>(c), y0, y1);
+      ::latter_ui::schedule_anim_band_disp_update(static_cast<DispT *>(c), y0, y1);
     };
     sched_video_band_fn_ = +[](void *c, int y0, int y1) {
-      schedule_video_band_disp_update(static_cast<DispT *>(c), y0, y1);
+      ::latter_ui::schedule_video_band_disp_update(static_cast<DispT *>(c), y0, y1);
     };
     sync_poller_anim_fn_ = +[](void *c, bool a) {
-      sync_disp_poller_for_anim(static_cast<DispT *>(c), a);
+      ::latter_ui::sync_disp_poller_for_anim(static_cast<DispT *>(c), a);
     };
     cadence_20ms_fn_ = +[](void *c, uint32_t now_ms) {
       auto &rt = ::latter_core::latter_runtime();
-      const auto act = frame_cadence().step_20ms(
+      const auto act = ::latter_ui::frame_cadence().step_20ms(
           now_ms, rt.panel_is_on(), rt.home_wallpaper_loaded(),
           rt.is_mww_running(), rt.is_va_running(), rt.is_tts_active(),
           rt.is_speaker_busy(), kHomeActivityRotateMs);
@@ -68,29 +68,29 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
       }
       auto *d = static_cast<DispT *>(c);
       if (act.va_transition_holdoff) {
-        sync_disp_poller_for_anim(d, true);
+        ::latter_ui::sync_disp_poller_for_anim(d, true);
         return;
       }
       if (act.schedule_activity_rotate) {
-        schedule_activity_rotate_disp_update(d, act.activity_rotate_delay_ms, act.band_y0, act.band_y1);
+        ::latter_ui::schedule_activity_rotate_disp_update(d, act.activity_rotate_delay_ms, act.band_y0, act.band_y1);
       } else if (act.schedule_band_now) {
-        schedule_band_disp_update(d, act.band_y0, act.band_y1);
+        ::latter_ui::schedule_band_disp_update(d, act.band_y0, act.band_y1);
       } else if (act.schedule_disp_now) {
-        schedule_disp_update(d);
+        ::latter_ui::schedule_disp_update(d);
       }
       if (act.record_ambient_ms) {
         ::latter_ui::record_ambient_frame_ms(now_ms);
       }
       if (act.schedule_anim_band) {
-        schedule_anim_band_disp_update(d, act.band_y0, act.band_y1);
+        ::latter_ui::schedule_anim_band_disp_update(d, act.band_y0, act.band_y1);
       } else if (act.schedule_anim_full) {
-        schedule_anim_disp_update(d);
+        ::latter_ui::schedule_anim_disp_update(d);
       }
       if (act.sync_disp_poller) {
-        sync_disp_poller_for_anim(d, act.sync_disp_poller_val);
+        ::latter_ui::sync_disp_poller_for_anim(d, act.sync_disp_poller_val);
       }
       if (act.stop_anim_poller) {
-        sync_disp_poller_for_anim(d, false);
+        ::latter_ui::sync_disp_poller_for_anim(d, false);
         rt.set_ui_anim_poller(false);
       }
     };
@@ -104,7 +104,7 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
           rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
         cur_fw = rt.fw_latest_version();
       }
-      const auto act = frame_cadence().step_250ms(
+      const auto act = ::latter_ui::frame_cadence().step_250ms(
           now_ms, rt.home_wallpaper_loaded(), rt.is_va_running(),
           cur_fw, kHomeActivityRotateMs);
       auto *d = static_cast<DispT *>(c);
@@ -112,12 +112,12 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
         rt.ensure_ui_anim_poller();
       }
       if (act.schedule_activity_rotate) {
-        schedule_activity_rotate_disp_update(d, act.activity_rotate_delay_ms, act.band_y0, act.band_y1);
+        ::latter_ui::schedule_activity_rotate_disp_update(d, act.activity_rotate_delay_ms, act.band_y0, act.band_y1);
       } else if (act.schedule_band_now) {
-        schedule_band_disp_update(d, act.band_y0, act.band_y1);
+        ::latter_ui::schedule_band_disp_update(d, act.band_y0, act.band_y1);
       }
       if (act.schedule_disp_now || act.fw_version_changed) {
-        schedule_disp_update(d);
+        ::latter_ui::schedule_disp_update(d);
       }
       if (act.fetch_wallpaper) {
         rt.fetch_wallpaper_debounced();
@@ -125,7 +125,7 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
     };
     cadence_ss_20ms_fn_ = +[](void *c, uint32_t now_ms) {
       auto &rt = ::latter_core::latter_runtime();
-      dispatch_cadence_screensaver_20ms(
+      ::latter_ui::dispatch_cadence_screensaver_20ms(
           now_ms, static_cast<DispT *>(c), rt.is_speaker_busy(), rt.is_mww_running());
     };
   }
@@ -141,7 +141,7 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
   void bind_online_image_release(uint8_t slot, ImgT *img) noexcept {
     if (img == nullptr || slot >= 4U) return;
     art_ctx_[slot] = img;
-    art_release_fn_[slot] = +[](void *c) { release_art(static_cast<ImgT *>(c)); };
+    art_release_fn_[slot] = +[](void *c) { ::latter_ui::release_art(static_cast<ImgT *>(c)); };
   }
 
   // Fallback listener for non-LatterTouchscreen ESPHome touchscreen platforms

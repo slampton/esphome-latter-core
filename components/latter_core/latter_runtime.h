@@ -42,6 +42,26 @@
 
 namespace latter_core {
 
+// Zero-alloc view adapter accepting std::string_view, std::string, const char*, and
+// esphome::StringRef (whose c_str() may be nullptr when empty() is true).
+struct StringViewArg {
+  std::string_view sv{};
+  constexpr StringViewArg() noexcept = default;
+  constexpr StringViewArg(std::string_view v) noexcept : sv(v) {}
+  StringViewArg(const std::string &s) noexcept : sv(s.data(), s.size()) {}
+  constexpr StringViewArg(const char *s) noexcept
+      : sv((s != nullptr) ? std::string_view(s) : std::string_view{}) {}
+  template <typename T>
+    requires requires(const T &t) {
+      t.empty();
+      t.c_str();
+      t.size();
+    } && (!std::is_same_v<std::remove_cvref_t<T>, std::string>) &&
+             (!std::is_same_v<std::remove_cvref_t<T>, std::string_view>)
+  constexpr StringViewArg(const T &ref) noexcept
+      : sv(ref.empty() ? std::string_view{} : std::string_view(ref.c_str(), ref.size())) {}
+};
+
 // Reserved LatterRuntime timeout IDs (0x4C410020U..0x4C41003FU; non-overlapping with UI & panel DCS IDs)
 inline constexpr uint32_t kTimeoutFetchRemoteArtId = 0x4C410020U;
 inline constexpr uint32_t kTimeoutFetchWallpaperId = 0x4C410021U;
@@ -279,19 +299,19 @@ class LatterRuntime final : public ILatterRuntime,
     if (disp == nullptr) return;
     disp_.ctx = disp;
     disp_.update_fn = +[](void *c) { static_cast<DispT *>(c)->update(); };
-    disp_.sync_poller_fn = +[](void *c, bool f) { sync_display_poller(static_cast<DispT *>(c), f); };
-    disp_.cut_off_fn = +[](void *c, bool w) { hal_panel_cut_off(static_cast<DispT *>(c), w); };
-    disp_.dcs_poll_fn = +[](void *c) { hal_panel_dcs_poll(static_cast<DispT *>(c)); };
+    disp_.sync_poller_fn = +[](void *c, bool f) { ::latter_core::sync_display_poller(static_cast<DispT *>(c), f); };
+    disp_.cut_off_fn = +[](void *c, bool w) { ::latter_core::hal_panel_cut_off(static_cast<DispT *>(c), w); };
+    disp_.dcs_poll_fn = +[](void *c) { ::latter_core::hal_panel_dcs_poll(static_cast<DispT *>(c)); };
     disp_.set_bri_f_fn = +[](void *c, float b) -> bool {
-      return hal_set_display_brightness_f(static_cast<DispT *>(c), b);
+      return ::latter_core::hal_set_display_brightness_f(static_cast<DispT *>(c), b);
     };
-    disp_.ota_begin_fn = +[](void *c) { handle_ota_begin(static_cast<DispT *>(c), runtime_state()); };
+    disp_.ota_begin_fn = +[](void *c) { ::latter_core::handle_ota_begin(static_cast<DispT *>(c), ::latter_core::runtime_state()); };
     disp_.ota_progress_fn = +[](void *c, float p, uint32_t m) {
-      handle_ota_progress(static_cast<DispT *>(c), p, m, runtime_state());
+      ::latter_core::handle_ota_progress(static_cast<DispT *>(c), p, m, ::latter_core::runtime_state());
     };
-    disp_.ota_end_fn = +[](void *c) { handle_ota_end(static_cast<DispT *>(c), runtime_state()); };
+    disp_.ota_end_fn = +[](void *c) { ::latter_core::handle_ota_end(static_cast<DispT *>(c), ::latter_core::runtime_state()); };
     disp_.ota_error_fn = +[](void *c, uint32_t m) {
-      handle_ota_error(static_cast<DispT *>(c), m, runtime_state());
+      ::latter_core::handle_ota_error(static_cast<DispT *>(c), m, ::latter_core::runtime_state());
     };
   }
 
@@ -355,13 +375,13 @@ class LatterRuntime final : public ILatterRuntime,
     if (upd == nullptr) return;
     fw_upd_.ctx = upd;
     fw_upd_.latest_ver_fn = +[](void *c) -> std::string {
-      return fw_update_latest_version(static_cast<UpdT *>(c));
+      return ::latter_core::fw_update_latest_version(static_cast<UpdT *>(c));
     };
     fw_upd_.summary_fn = +[](void *c) -> std::string {
-      return fw_update_release_summary(static_cast<UpdT *>(c));
+      return ::latter_core::fw_update_release_summary(static_cast<UpdT *>(c));
     };
     fw_upd_.check_fn = +[](void *c) { static_cast<UpdT *>(c)->check(); };
-    fw_upd_.perform_fn = +[](void *c) { static_cast<UpdT *>(c)->perform(); };
+    fw_upd_.perform_fn = +[](void *c) { static_cast<UpdT *>(c)->perform(false); };
   }
 
   template <typename OtaT>
@@ -431,7 +451,8 @@ class LatterRuntime final : public ILatterRuntime,
     };
     a.command_fn = +[](void *c, uint8_t cmd, bool announce) {
       auto call = static_cast<MpT *>(c)->make_call();
-      call.set_command(static_cast<decltype(call.get_command().value())>(cmd));
+      using CmdT = std::remove_cvref_t<decltype(call.get_command().value())>;
+      call.set_command(static_cast<CmdT>(cmd));
       if (announce) call.set_announcement(true);
       call.perform();
     };
@@ -512,7 +533,7 @@ class LatterRuntime final : public ILatterRuntime,
     mww_.start_fn = +[](void *c) { static_cast<MwwT *>(c)->start(); };
     mww_.stop_fn = +[](void *c) { static_cast<MwwT *>(c)->stop(); };
     mww_.primary_name_fn = +[](void *c) -> std::string {
-      return primary_wake_word_name(static_cast<MwwT *>(c));
+      return ::latter_core::primary_wake_word_name(static_cast<MwwT *>(c));
     };
     mww_.apply_cutoffs_fn = +[](void *c, uint8_t nabu, uint8_t jarvis, uint8_t mycroft) {
       for (auto *m : static_cast<MwwT *>(c)->get_wake_words()) {
@@ -545,16 +566,17 @@ class LatterRuntime final : public ILatterRuntime,
       v->request_start(false, true);
     };
     va_.stop_fn = +[](void *c) { static_cast<VaT *>(c)->request_stop(); };
-    va_.abort_fn = +[](void *c) { abort_voice_assistant(static_cast<VaT *>(c)); };
+    va_.abort_fn = +[](void *c) { ::latter_core::abort_voice_assistant(static_cast<VaT *>(c)); };
     va_.on_client_auth_fn = +[](void *c, std::string_view ci, std::string_view ca) {
-      on_api_client_authenticated(static_cast<VaT *>(c), ci, ca);
+      ::latter_core::on_api_client_authenticated(static_cast<VaT *>(c), ci, ca);
     };
     va_.clean_disconnect_fn = +[](void *c) {
-      clean_disconnect_api_before_hibernate(static_cast<VaT *>(c));
+      ::latter_core::clean_disconnect_api_before_hibernate(static_cast<VaT *>(c));
     };
     va_.cycle_primary_ww_fn = +[](void *vc, void *mc) {
-      cycle_primary_wake_word(static_cast<VaT *>(vc),
-                              static_cast<::esphome::micro_wake_word::MicroWakeWord *>(mc));
+      ::latter_core::cycle_primary_wake_word(
+          static_cast<VaT *>(vc),
+          static_cast<::esphome::micro_wake_word::MicroWakeWord *>(mc));
     };
   }
 
@@ -666,23 +688,47 @@ class LatterRuntime final : public ILatterRuntime,
   // Direct YAML 1-line event entry points (invoked from slimmed modules/*.yaml)
   void on_boot_early() noexcept;
   void on_boot_late() noexcept;
-  void on_api_client_connected(std::string_view client_info, std::string_view client_address) noexcept;
-  void on_api_client_synced(std::string_view client_info) noexcept;
-  void on_api_client_disconnected(std::string_view client_info) noexcept;
+  void on_api_client_connected(StringViewArg client_info, StringViewArg client_address) noexcept {
+    this->on_api_client_connected_sv_(client_info.sv, client_address.sv);
+  }
+  void on_api_client_synced(StringViewArg client_info) noexcept {
+    this->on_api_client_synced_sv_(client_info.sv);
+  }
+  void on_api_client_disconnected(StringViewArg client_info) noexcept {
+    this->on_api_client_disconnected_sv_(client_info.sv);
+  }
   void on_api_ping() noexcept;
-  void on_api_push_v1(std::string_view domain, std::string_view payload) noexcept;
-  void on_api_device_command(std::string_view cmd) noexcept;
-  void on_api_set_beacon_uuid(std::string_view uuid) noexcept;
-  void on_api_set_slots(bool is_area_slots, int req_id, int push_seq, std::string_view area_id,
-                        std::string_view mode, int page, int total_pages, std::string_view slots) noexcept;
+  void on_api_push_v1(StringViewArg domain, StringViewArg payload) noexcept {
+    this->on_api_push_v1_sv_(domain.sv, payload.sv);
+  }
+  void on_api_device_command(StringViewArg cmd) noexcept {
+    this->on_api_device_command_sv_(cmd.sv);
+  }
+  void on_api_set_beacon_uuid(StringViewArg uuid) noexcept {
+    this->on_api_set_beacon_uuid_sv_(uuid.sv);
+  }
+  void on_api_set_slots(bool is_area_slots, int req_id, int push_seq, StringViewArg area_id,
+                        StringViewArg mode, int page, int total_pages, StringViewArg slots) noexcept {
+    this->on_api_set_slots_sv_(is_area_slots, req_id, push_seq, area_id.sv, mode.sv, page,
+                               total_pages, slots.sv);
+  }
   void on_api_set_music_lyrics(int req_id, int push_seq, int chunk_index, int chunk_count,
-                               std::string_view track_key, bool synced, std::string_view lines) noexcept;
+                               StringViewArg track_key, bool synced, StringViewArg lines) noexcept {
+    this->on_api_set_music_lyrics_sv_(req_id, push_seq, chunk_index, chunk_count, track_key.sv,
+                                      synced, lines.sv);
+  }
   void on_api_set_calendar_view(int req_id, int push_seq, int chunk_index, int chunk_count,
-                                std::string_view window_start, std::string_view window_end,
-                                std::string_view events) noexcept;
-  void on_api_show_notification(std::string_view title, std::string_view message, std::string_view priority,
-                                int duration, bool chime, std::string_view camera_url,
-                                std::string_view camera_entity, int alert_id) noexcept;
+                                StringViewArg window_start, StringViewArg window_end,
+                                StringViewArg events) noexcept {
+    this->on_api_set_calendar_view_sv_(req_id, push_seq, chunk_index, chunk_count,
+                                       window_start.sv, window_end.sv, events.sv);
+  }
+  void on_api_show_notification(StringViewArg title, StringViewArg message, StringViewArg priority,
+                                int duration, bool chime, StringViewArg camera_url,
+                                StringViewArg camera_entity, int alert_id) noexcept {
+    this->on_api_show_notification_sv_(title.sv, message.sv, priority.sv, duration, chime,
+                                       camera_url.sv, camera_entity.sv, alert_id);
+  }
 
   void on_ota_begin() noexcept;
   void on_ota_progress(float pct) noexcept;
@@ -711,21 +757,33 @@ class LatterRuntime final : public ILatterRuntime,
   void on_local_mp_play() noexcept;
   void on_local_mp_pause() noexcept;
   void on_local_mp_idle() noexcept;
-  void on_track_meta_changed(TrackMetaSlot slot, std::string_view value) noexcept;
+  void on_track_meta_changed(TrackMetaSlot slot, StringViewArg value) noexcept {
+    this->on_track_meta_changed_sv_(slot, value.sv);
+  }
 
   // Wake word & Voice Assistant event hooks
-  void on_mww_detected(std::string_view wake_word) noexcept;
+  void on_mww_detected(StringViewArg wake_word) noexcept {
+    this->on_mww_detected_sv_(wake_word.sv);
+  }
   void on_va_client_connected() noexcept;
   void on_va_client_disconnected() noexcept;
   void on_va_wake_word_detected() noexcept;
   void on_va_wake_word_rejected() noexcept;
   void on_va_listening() noexcept;
   void on_va_vad_changed(bool vad_start) noexcept;
-  void on_va_stt_end(std::string_view stt_text) noexcept;
-  void on_va_intent_progress(std::string_view text) noexcept;
+  void on_va_stt_end(StringViewArg stt_text) noexcept {
+    this->on_va_stt_end_sv_(stt_text.sv);
+  }
+  void on_va_intent_progress(StringViewArg text) noexcept {
+    this->on_va_intent_progress_sv_(text.sv);
+  }
   void on_va_tts_start() noexcept;
-  void on_va_tts_end(std::string_view url) noexcept;
-  void on_va_error(std::string_view code, std::string_view message) noexcept;
+  void on_va_tts_end(StringViewArg url) noexcept {
+    this->on_va_tts_end_sv_(url.sv);
+  }
+  void on_va_error(StringViewArg code, StringViewArg message) noexcept {
+    this->on_va_error_sv_(code.sv, message.sv);
+  }
   void on_va_timer_started(const std::string &id, const std::string &name,
                            uint32_t total_sec, uint32_t left_sec, bool is_active) noexcept;
   void on_va_timer_updated(const std::string &id, const std::string &name,
@@ -862,6 +920,30 @@ class LatterRuntime final : public ILatterRuntime,
   void on_motion_poller_changed(bool active) noexcept override;
 
  protected:
+  void on_api_client_connected_sv_(std::string_view client_info, std::string_view client_address) noexcept;
+  void on_api_client_synced_sv_(std::string_view client_info) noexcept;
+  void on_api_client_disconnected_sv_(std::string_view client_info) noexcept;
+  void on_api_push_v1_sv_(std::string_view domain, std::string_view payload) noexcept;
+  void on_api_device_command_sv_(std::string_view cmd) noexcept;
+  void on_api_set_beacon_uuid_sv_(std::string_view uuid) noexcept;
+  void on_api_set_slots_sv_(bool is_area_slots, int req_id, int push_seq, std::string_view area_id,
+                            std::string_view mode, int page, int total_pages, std::string_view slots) noexcept;
+  void on_api_set_music_lyrics_sv_(int req_id, int push_seq, int chunk_index, int chunk_count,
+                                   std::string_view track_key, bool synced, std::string_view lines) noexcept;
+  void on_api_set_calendar_view_sv_(int req_id, int push_seq, int chunk_index, int chunk_count,
+                                    std::string_view window_start, std::string_view window_end,
+                                    std::string_view events) noexcept;
+  void on_api_show_notification_sv_(std::string_view title, std::string_view message,
+                                    std::string_view priority, int duration, bool chime,
+                                    std::string_view camera_url, std::string_view camera_entity,
+                                    int alert_id) noexcept;
+  void on_track_meta_changed_sv_(TrackMetaSlot slot, std::string_view value) noexcept;
+  void on_mww_detected_sv_(std::string_view wake_word) noexcept;
+  void on_va_stt_end_sv_(std::string_view stt_text) noexcept;
+  void on_va_intent_progress_sv_(std::string_view text) noexcept;
+  void on_va_tts_end_sv_(std::string_view url) noexcept;
+  void on_va_error_sv_(std::string_view code, std::string_view message) noexcept;
+
   // Non-blocking FSM enums replacing YAML delay / wait_until / script.wait blocks
   enum class AudioHwStage : uint8_t {
     Idle = 0,

@@ -78,6 +78,7 @@ YAML_FULL_LAMBDA_PREAMBLE: Final[str] = """\
 #include "hal_touch.h"
 #include "hal_video_stream.h"
 #include "latter_runtime.h"
+#include "latter_ui_bridge.h"
 #include "latter_beacon.h"
 #include "ui_esphome_display.h"
 
@@ -87,6 +88,7 @@ YAML_FULL_LAMBDA_PREAMBLE: Final[str] = """\
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -116,6 +118,7 @@ class Speaker {
   bool has_buffered_data() const { return false; }
   float get_volume() const { return 0.5f; }
   void set_volume(float) {}
+  audio::AudioStreamInfo get_audio_stream_info() const { return {}; }
   void set_audio_stream_info(const audio::AudioStreamInfo &) {}
   void start() {}
   void stop() {}
@@ -144,13 +147,26 @@ struct AudioCapture { StreamInfo stream_info; std::vector<uint8_t> data; };
 }  // namespace microphone
 
 struct AnyCall {
+  std::optional<media_player::MediaPlayerCommand> cmd_{media_player::MEDIA_PLAYER_COMMAND_PLAY};
   template <typename... Args> AnyCall &set_volume(Args &&...) { return *this; }
   template <typename... Args> AnyCall &set_brightness(Args &&...) { return *this; }
-  template <typename... Args> AnyCall &set_command(Args &&...) { return *this; }
+  AnyCall &set_command(media_player::MediaPlayerCommand c) { cmd_ = c; return *this; }
+  const std::optional<media_player::MediaPlayerCommand> &get_command() const { return cmd_; }
   template <typename... Args> AnyCall &set_transition_length(Args &&...) { return *this; }
   template <typename... Args> AnyCall &set_media_url(Args &&...) { return *this; }
   template <typename... Args> AnyCall &set_announcement(Args &&...) { return *this; }
   void perform() {}
+};
+
+// Mirrors ESPHome HttpRequestUpdate hiding UpdateEntity::perform() with perform(bool force).
+struct HostUpdateStub {
+  struct UpdateInfo { std::string latest_version, summary; } update_info{};
+  void check() {}
+  void perform(bool) {}
+};
+
+struct HostSafeModeStub {
+  void mark_successful() {}
 };
 
 struct AnyValues {
@@ -191,6 +207,8 @@ struct AnyId : esphome::display::Display, esphome::display::BaseImage, esphome::
   int get_port() const { return 0; }
   AnyI2sPinCfg get_pin_config() const { return {}; }
   bool is_connected() const { return true; }
+  void set_url(const std::string &) {}
+  const uint8_t *get_data_start() const { return nullptr; }
   void set_profile_logging(bool) {}
   bool set_uuid_hex(std::string_view) { return true; }
   void format_uuid_cstr(char out[37]) const { if (out) out[0] = '\\0'; }
@@ -280,10 +298,48 @@ struct HostApiStringRef {
   bool empty() const noexcept { return n == 0U; }
   std::string str() const { return std::string(p, n); }
   operator std::string() const { return str(); }
-  operator std::string_view() const noexcept { return std::string_view(p, n); }
+  // Intentionally NO operator std::string_view(): mirrors real esphome::StringRef.
   bool operator==(const char *o) const noexcept { return std::string_view(p, n) == (o ? o : ""); }
   bool operator!=(const char *o) const noexcept { return !(*this == o); }
 };
+
+[[maybe_unused]] inline void instantiate_runtime_and_ui_bindings_() {
+  auto &rt = runtime_comp_singleton();
+  auto &disp = any_id_singleton();
+  HostUpdateStub upd{};
+  HostSafeModeStub sm{};
+  rt.bind_display(&disp);
+  rt.bind_ble_beacon(&beacon_id_singleton());
+  rt.bind_backlight_light(&disp);
+  rt.bind_time_source(true, &disp);
+  rt.bind_firmware_update(&upd);
+  rt.bind_ota_esphome(&disp);
+  rt.bind_safe_mode(&sm);
+  rt.bind_internal_button(false, &disp);
+  rt.bind_online_image(::latter_core::OnlineImgSlot::RemoteAlbum, &disp);
+  rt.bind_local_album_art(&disp);
+  rt.bind_media_player(::latter_core::MediaPlayerSlot::Local, &disp);
+  rt.bind_physical_speaker(&disp);
+  rt.bind_mixer_source(::latter_core::MixerSlot::Media, &disp);
+  rt.bind_microphone(true, &disp);
+  rt.bind_speaker_enable(&disp);
+  rt.bind_mww(&mww_comp_singleton());
+  rt.bind_va(&va_comp_singleton());
+  rt.bind_track_meta(::latter_core::TrackMetaSlot::Title, &any_str_id_singleton());
+  rt.bind_wifi_signal(&any_flt_id_singleton());
+  rt.bind_wifi_ip(&any_str_id_singleton());
+  rt.bind_battery_binary_sensor(0U, &disp);
+  rt.bind_battery_float_sensor(0U, &any_flt_id_singleton());
+  rt.bind_battery_charge_state(&any_str_id_singleton());
+#ifdef USE_I2C
+  rt.bind_audio_codec_hw(&i2c_bus_singleton(), &disp, &disp, true);
+  rt.bind_imu_qmi8658(&i2c_bus_singleton(), &any_flt_id_singleton());
+#endif
+  static ::latter_ui::LatterUiBridge uib{};
+  uib.bind_display(&disp);
+  uib.bind_theme_primary(&any_color_singleton());
+  uib.bind_online_image_release(0U, &disp);
+}
 """
 
 
@@ -842,7 +898,7 @@ class _FullYamlState:
         if self.in_write_action:
             return [("state", "float")]
         if self.hook in ("on_client_connected", "on_client_synced", "on_client_disconnected") and self.section == "api":
-            return [("client_info", "std::string"), ("client_address", "std::string")]
+            return [("client_info", "HostApiStringRef"), ("client_address", "HostApiStringRef")]
         if self.hook == "on_error" and self.section == "voice_assistant":
             return [("code", "std::string"), ("message", "std::string")]
         if self.hook == "on_value" and self.section in {"text_sensor", "sensor"}:
@@ -866,7 +922,7 @@ def write_yaml_full_lambdas_syntax_harness(out_cpp: Path, *, include_hal_boards:
     for yf in yaml_files:
         if yf.is_file():
             fn_idx = _append_full_lambdas_from_yaml(yf, chunks, fn_idx)
-    chunks.append("int main() { (void)runtime_comp_singleton(); return 0; }")
+    chunks.append("int main() { instantiate_runtime_and_ui_bindings_(); return 0; }")
     out_cpp.write_text("\n".join(chunks) + "\n", encoding="utf-8")
     return fn_idx
 
@@ -883,7 +939,7 @@ def _append_full_lambdas_from_yaml(yf: Path, chunks: list[str], fn_idx: int) -> 
             idx += 1
             continue
 
-        m_block = re.match(r"^(\s*)(?:(-\s*)?lambda\s*:\s*\|-?|[A-Za-z0-9_]+\s*:\s*!lambda\s*\|-?)\s*$", raw_ln)
+        m_block = re.match(r"^(\s*)(?:(-\s*)?lambda\s*:\s*[|>]-?|[A-Za-z0-9_]+\s*:\s*!lambda\s*[|>]-?)\s*$", raw_ln)
         if m_block:
             is_cond = ("!lambda" in raw_ln) or (not raw_ln.lstrip().startswith("-"))
             base_ind = len(raw_ln) - len(raw_ln.lstrip(" "))
