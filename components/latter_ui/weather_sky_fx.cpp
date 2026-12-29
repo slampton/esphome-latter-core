@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <string>
 #include <string_view>
 
@@ -1632,8 +1633,27 @@ struct CloudRowSpan {
   uint8_t x_max;
 };
 
+struct CloudTintLut {
+  uint16_t hw[64];
+  uint32_t rb[64];
+  uint16_t g_s5[64];
+};
+
+struct CloudBlitScratch {
+  CloudTintLut lut;
+  uint8_t w_right_u8[160];
+  uint8_t cel_x_u8[160];
+  uint16_t v_alpha[161];
+  uint16_t v_light[161];
+};
+
+static constexpr size_t kCloudScratchOff =
+    ((kCloudSlabTexels * sizeof(CloudTexel)) + 63U) & ~size_t{63U};
+static constexpr size_t kCloudSlabAllocBytes = kCloudScratchOff + sizeof(CloudBlitScratch);
+
 struct VolumetricCloudBank {
   CloudTexel *slab = nullptr;
+  CloudBlitScratch *blit_scratch = nullptr;
   uint8_t cumulus_mask = 0U;
   uint8_t cirrus_mask = 0U;
   CloudRowSpan cumulus_spans[kCumulusCount][kCumulusH]{};
@@ -2060,7 +2080,9 @@ inline void compute_cloud_row_spans(const CloudTexel *src, int w, int h,
 LATTER_WX_NOINLINE bool ensure_cloud_slab() noexcept {
   auto &bank = volumetric_cloud_bank();
   if (bank.slab != nullptr) return true;
-  bank.slab = static_cast<CloudTexel *>(ui_psram_malloc(kCloudSlabTexels * sizeof(CloudTexel)));
+  auto *raw = static_cast<uint8_t *>(ui_psram_malloc(kCloudSlabAllocBytes));
+  bank.slab = reinterpret_cast<CloudTexel *>(raw);
+  bank.blit_scratch = (raw != nullptr) ? new (raw + kCloudScratchOff) CloudBlitScratch() : nullptr;
   bank.cumulus_mask = 0U;
   bank.cirrus_mask = 0U;
   return bank.slab != nullptr;
@@ -2102,12 +2124,6 @@ struct CloudTintSpec {
   UiColor top;
   UiColor rim;
   uint8_t rim_q8;
-};
-
-struct CloudTintLut {
-  uint16_t hw[64];
-  uint32_t rb[64];
-  uint16_t g_s5[64];
 };
 
 template <int Mode>
@@ -2182,7 +2198,7 @@ LATTER_WX_NOINLINE void blit_cloud_row_fb_swar(
 
 // Sub-pixel Q4 bilinear-filtered SWAR sprite blitter with per-row span clipping, exact flip_x
 // dual-ray lighting symmetry, and celestial-orb highlight rolling + backlit fringe scatter (D-135).
-// Total stack arrays = 1,476 B (< 2,048 B GCC -Wstack-usage limit), zero float in inner pixel loop.
+// Uses L1-hot CloudBlitScratch at the tail of the cloud slab (< 400 B stack frame, zero float in pixel loop).
 LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
     Rgb565Surface &it, uint16_t *fb,
     const CloudTexel *src, int src_w, int src_h,
@@ -2208,10 +2224,18 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
   const int base_x1 = std::min(SCREEN_W - 1, static_cast<int>(std::floor(max_dst_xf)));
   if (y_lo > y_hi || base_x0 > base_x1) return;
 
+  if (!ensure_cloud_slab()) return;
+  CloudBlitScratch *const sc = volumetric_cloud_bank().blit_scratch;
+  if (sc == nullptr) return;
+  CloudTintLut &lut = sc->lut;
+  uint8_t *const w_right_u8 = sc->w_right_u8;
+  uint8_t *const cel_x_u8 = sc->cel_x_u8;
+  uint16_t *const v_alpha = sc->v_alpha;
+  uint16_t *const v_light = sc->v_light;
+
   const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
 
-  // Build 64-entry panel-compensated RGB565 + SWAR tint LUT on stack (512 B total)
-  CloudTintLut lut;
+  // Build 64-entry panel-compensated RGB565 + SWAR tint LUT
   const float rim_str = static_cast<float>(tint.rim_q8) * (1.0f / 256.0f);
   for (int i = 0; i < 64; ++i) {
     const float l = static_cast<float>(i) * (1.0f / 63.0f);
@@ -2232,9 +2256,7 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
     lut.g_s5[i] = static_cast<uint16_t>(g6 << 5);
   }
 
-  // Precompute per-texel-column directional lighting blend & celestial proximity once per cloud (320 B stack).
-  uint8_t w_right_u8[160];
-  uint8_t cel_x_u8[160];
+  // Precompute per-texel-column directional lighting blend & celestial proximity once per cloud.
   const float r_rim = static_cast<float>(std::max(28, (layout().celestial_r * 22) / 10));
   const float inv_r_rim = 1.0f / r_rim;
   if (has_celestial_light) {
@@ -2259,8 +2281,6 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
   const int32_t dx_fp = max_sx_fp / (dst_w - 1);
   const int32_t dy_fp = max_sy_fp / (dst_h - 1);
   const float inv_dx_fp = (dx_fp > 0) ? (1.0f / static_cast<float>(dx_fp)) : 0.0f;
-  uint16_t v_alpha[161];
-  uint16_t v_light[161];
   v_alpha[src_w] = 0U;
   v_light[src_w] = 0U;
 
@@ -3417,6 +3437,7 @@ void weather_cloud_cache_drop() noexcept {
     ui_psram_free(bank.slab);
     bank.slab = nullptr;
   }
+  bank.blit_scratch = nullptr;
   bank.cumulus_mask = 0U;
   bank.cirrus_mask = 0U;
 }
