@@ -704,11 +704,9 @@ uint32_t &night_meteor_last_seen_ms() {
 
 struct LunarHaloUnitLut {
   uint32_t rb;
-  uint32_t g_s5;
-  uint8_t r5;
-  uint8_t g6;
-  uint8_t b5;
+  uint16_t g_s5;
   uint8_t g_q8;
+  uint8_t pad;
 };
 
 struct LunarHaloRowMeta {
@@ -791,14 +789,14 @@ inline void blit_lunar_halo_span_swar(uint16_t *dst_row, int sx0, int sx1,
     const uint32_t inv = 256U - ua;
     const uint32_t dth = static_cast<uint32_t>(b_row[px & 3]);
     const uint32_t rb_sum = e.rb * ua + d_rb * inv + ((dth << 16) | dth);
-    const uint32_t g_sum = e.g_s5 * ua + d_g * inv + (dth << 5);
+    const uint32_t g_sum = static_cast<uint32_t>(e.g_s5) * ua + d_g * inv + (dth << 5);
     const uint16_t raw = static_cast<uint16_t>(
         ((rb_sum >> 13) & 0xF800U) | ((g_sum >> 8) & 0x07E0U) | ((rb_sum >> 8) & 0x001FU));
     dst_row[px] = encode_hw_rgb565_mode<Mode>(raw);
   }
 }
 
-void blit_lunar_halo_cached_fb(uint16_t *fb, const LunarHaloCache &hc) noexcept {
+LATTER_WX_NOINLINE void blit_lunar_halo_cached_fb(uint16_t *fb, const LunarHaloCache &hc) noexcept {
   static constexpr uint8_t kBayer4x4_q8[16] = {
         0U, 128U,  32U, 160U,
       192U,  64U, 224U,  96U,
@@ -884,14 +882,12 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
     const uint8_t b5 = static_cast<uint8_t>(mc.b >> 3);
     local_lut[i] = {
         (static_cast<uint32_t>(r5) << 16) | static_cast<uint32_t>(b5),
-        static_cast<uint32_t>(g6) << 5,
-        r5,
-        g6,
-        b5,
+        static_cast<uint16_t>(static_cast<uint32_t>(g6) << 5),
         static_cast<uint8_t>(std::clamp<int>(static_cast<int>(g * 255.0f + 0.5f), 0, 255)),
+        0U,
     };
   }
-  local_lut[127] = {0U, 0U, 0U, 0U, 0U, 0U};
+  local_lut[127] = {0U, 0U, 0U, 0U};
 
   // Precompute 3D rim solar-incidence FMA (~4.5% rim depth inside moon_r) and restrained peak alpha
   static constexpr float kRimXi = 0.955f;
@@ -1106,7 +1102,7 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
             const uint32_t inv = 256U - ua;
             const uint32_t dth = static_cast<uint32_t>(b_row[px & 3]);
             const uint32_t rb_sum = e.rb * ua + d_rb * inv + ((dth << 16) | dth);
-            const uint32_t g_sum = e.g_s5 * ua + d_g * inv + (dth << 5);
+            const uint32_t g_sum = static_cast<uint32_t>(e.g_s5) * ua + d_g * inv + (dth << 5);
             const uint16_t raw = static_cast<uint16_t>(
                 ((rb_sum >> 13) & 0xF800U) | ((g_sum >> 8) & 0x07E0U) | ((rb_sum >> 8) & 0x001FU));
             dst_row[px] = encode_hw_rgb565_mode<Mode>(raw);
@@ -1125,9 +1121,12 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
           const int a = static_cast<int>(pack & 0xFFU);
           if (a <= 0) continue;
           const LunarHaloUnitLut &e = local_lut[pack >> 8];
-          const UiColor col(static_cast<uint8_t>((e.r5 << 3) | (e.r5 >> 2)),
-                            static_cast<uint8_t>((e.g6 << 2) | (e.g6 >> 4)),
-                            static_cast<uint8_t>((e.b5 << 3) | (e.b5 >> 2)));
+          const uint8_t r5 = static_cast<uint8_t>((e.rb >> 16) & 0x1FU);
+          const uint8_t g6 = static_cast<uint8_t>((e.g_s5 >> 5) & 0x3FU);
+          const uint8_t b5 = static_cast<uint8_t>(e.rb & 0x1FU);
+          const UiColor col(static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
+                            static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
+                            static_cast<uint8_t>((b5 << 3) | (b5 >> 2)));
           blend_sky_pixel_q8(it, nullptr, px, py, col, a);
         }
       }
@@ -2105,6 +2104,82 @@ struct CloudTintSpec {
   uint8_t rim_q8;
 };
 
+struct CloudTintLut {
+  uint16_t hw[64];
+  uint32_t rb[64];
+  uint16_t g_s5[64];
+};
+
+template <int Mode>
+LATTER_WX_NOINLINE void blit_cloud_row_fb_swar(
+    uint16_t *dst_row, int x0, int x1, int32_t sx_fp, int32_t sx_step,
+    const uint16_t *v_alpha, const uint16_t *v_light,
+    const CloudTintLut &lut, int b0, int b1) noexcept {
+  const int b_xor = b0 ^ b1;
+  int32_t cur_sx_fp = sx_fp;
+  int px = x0;
+  while (px <= x1) {
+    const int sx0 = static_cast<int>(cur_sx_fp >> 16);
+    const int va0 = static_cast<int>(v_alpha[sx0]);
+    const int va1 = static_cast<int>(v_alpha[sx0 + 1]);
+    // Fast path 1: transparent texel interval (max alpha <= 2 even with +2 Bayer dither)
+    if (va0 <= 15 && va1 <= 15) {
+      do {
+        ++px;
+        cur_sx_fp += sx_step;
+      } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
+      continue;
+    }
+    const int vl0 = static_cast<int>(v_light[sx0]);
+    const int vl1 = static_cast<int>(v_light[sx0 + 1]);
+    // Fast path 2: opaque cloud interior (min alpha >= 250 even with -2 Bayer dither) -> zero FB read, zero blend
+    if (va0 >= 4032 && va1 >= 4032) {
+      const int li0 = vl0 >> 6;
+      if (li0 == (vl1 >> 6)) {
+        const uint16_t hw = lut.hw[li0];
+        do {
+          dst_row[px++] = hw;
+          cur_sx_fp += sx_step;
+        } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
+      } else {
+        const int vl0_s4 = vl0 << 4;
+        const int dvl = vl1 - vl0;
+        do {
+          const int wx = static_cast<int>((cur_sx_fp >> 12) & 15);
+          dst_row[px++] = lut.hw[(vl0_s4 + dvl * wx) >> 10];
+          cur_sx_fp += sx_step;
+        } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
+      }
+      continue;
+    }
+    // Fast path 3: translucent cloud fringe (SWAR blend, hoisted per-texel deltas, branchless Bayer toggle)
+    const int va0_s4 = va0 << 4;
+    const int dva = va1 - va0;
+    const int vl0_s4 = vl0 << 4;
+    const int dvl = vl1 - vl0;
+    int b_cur = (px & 1) ? b1 : b0;
+    do {
+      const int wx = static_cast<int>((cur_sx_fp >> 12) & 15);
+      const int a = ((va0_s4 + dva * wx) >> 8) + b_cur;
+      b_cur ^= b_xor;
+      if (a > 2) {
+        const int li = (vl0_s4 + dvl * wx) >> 10;
+        if (a >= 250) {
+          dst_row[px] = lut.hw[li];
+        } else {
+          const uint32_t ua = static_cast<uint32_t>(a);
+          dst_row[px] = blend_swar_q8_px<Mode>(
+              dst_row[px], 256U - ua,
+              lut.rb[li] * ua,
+              static_cast<uint32_t>(lut.g_s5[li]) * ua);
+        }
+      }
+      ++px;
+      cur_sx_fp += sx_step;
+    } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
+  }
+}
+
 // Sub-pixel Q4 bilinear-filtered SWAR sprite blitter with per-row span clipping, exact flip_x
 // dual-ray lighting symmetry, and celestial-orb highlight rolling + backlit fringe scatter (D-135).
 // Total stack arrays = 1,476 B (< 2,048 B GCC -Wstack-usage limit), zero float in inner pixel loop.
@@ -2136,9 +2211,7 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
   const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
 
   // Build 64-entry panel-compensated RGB565 + SWAR tint LUT on stack (512 B total)
-  uint16_t lut_hw[64];
-  uint32_t lut_rb[64];
-  uint16_t lut_g_s5[64];
+  CloudTintLut lut;
   const float rim_str = static_cast<float>(tint.rim_q8) * (1.0f / 256.0f);
   for (int i = 0; i < 64; ++i) {
     const float l = static_cast<float>(i) * (1.0f / 63.0f);
@@ -2154,9 +2227,9 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
     const uint32_t g6 = static_cast<uint32_t>(mc.g >> 2);
     const uint32_t b5 = static_cast<uint32_t>(mc.b >> 3);
     const uint16_t raw565 = static_cast<uint16_t>((r5 << 11) | (g6 << 5) | b5);
-    lut_hw[i] = encode_fb_px_mode(raw565, endian_mode);
-    lut_rb[i] = (r5 << 16) | b5;
-    lut_g_s5[i] = static_cast<uint16_t>(g6 << 5);
+    lut.hw[i] = encode_fb_px_mode(raw565, endian_mode);
+    lut.rb[i] = (r5 << 16) | b5;
+    lut.g_s5[i] = static_cast<uint16_t>(g6 << 5);
   }
 
   // Precompute per-texel-column directional lighting blend & celestial proximity once per cloud (320 B stack).
@@ -2325,80 +2398,14 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
       uint16_t *dst_row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
       const int b0 = kBayer2x2[by_idx];
       const int b1 = kBayer2x2[by_idx | 1];
-      const int b_xor = b0 ^ b1;
-      auto blit_row_swar = [&]<int Mode>() {
-        int32_t cur_sx_fp = sx_fp;
-        int px = x0;
-        while (px <= x1) {
-          const int sx0 = static_cast<int>(cur_sx_fp >> 16);
-          const int va0 = static_cast<int>(v_alpha[sx0]);
-          const int va1 = static_cast<int>(v_alpha[sx0 + 1]);
-          // Fast path 1: transparent texel interval (max alpha <= 2 even with +2 Bayer dither)
-          if (va0 <= 15 && va1 <= 15) {
-            do {
-              ++px;
-              cur_sx_fp += sx_step;
-            } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
-            continue;
-          }
-          const int vl0 = static_cast<int>(v_light[sx0]);
-          const int vl1 = static_cast<int>(v_light[sx0 + 1]);
-          // Fast path 2: opaque cloud interior (min alpha >= 250 even with -2 Bayer dither) -> zero FB read, zero blend
-          if (va0 >= 4032 && va1 >= 4032) {
-            const int li0 = vl0 >> 6;
-            if (li0 == (vl1 >> 6)) {
-              const uint16_t hw = lut_hw[li0];
-              do {
-                dst_row[px++] = hw;
-                cur_sx_fp += sx_step;
-              } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
-            } else {
-              const int vl0_s4 = vl0 << 4;
-              const int dvl = vl1 - vl0;
-              do {
-                const int wx = static_cast<int>((cur_sx_fp >> 12) & 15);
-                dst_row[px++] = lut_hw[(vl0_s4 + dvl * wx) >> 10];
-                cur_sx_fp += sx_step;
-              } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
-            }
-            continue;
-          }
-          // Fast path 3: translucent cloud fringe (SWAR blend, hoisted per-texel deltas, branchless Bayer toggle)
-          const int va0_s4 = va0 << 4;
-          const int dva = va1 - va0;
-          const int vl0_s4 = vl0 << 4;
-          const int dvl = vl1 - vl0;
-          int b_cur = (px & 1) ? b1 : b0;
-          do {
-            const int wx = static_cast<int>((cur_sx_fp >> 12) & 15);
-            const int a = ((va0_s4 + dva * wx) >> 8) + b_cur;
-            b_cur ^= b_xor;
-            if (a > 2) {
-              const int li = (vl0_s4 + dvl * wx) >> 10;
-              if (a >= 250) {
-                dst_row[px] = lut_hw[li];
-              } else {
-                const uint32_t ua = static_cast<uint32_t>(a);
-                dst_row[px] = blend_swar_q8_px<Mode>(
-                    dst_row[px], 256U - ua,
-                    lut_rb[li] * ua,
-                    static_cast<uint32_t>(lut_g_s5[li]) * ua);
-              }
-            }
-            ++px;
-            cur_sx_fp += sx_step;
-          } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
-        }
-      };
-
       if (endian_mode == 1 || endian_mode < 0) {
-        blit_row_swar.template operator()<1>();
+        blit_cloud_row_fb_swar<1>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
       } else if (endian_mode == 2) {
-        blit_row_swar.template operator()<2>();
+        blit_cloud_row_fb_swar<2>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
       } else if (endian_mode == 4) {
-        blit_row_swar.template operator()<4>();
+        blit_cloud_row_fb_swar<4>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
       } else {
-        blit_row_swar.template operator()<3>();
+        blit_cloud_row_fb_swar<3>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
       }
     } else {
       for (int px = x0; px <= x1; ++px) {
@@ -2415,9 +2422,9 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
         const int wr = has_celestial_light ? static_cast<int>(w_right_u8[sx0]) : 0;
         const int l_u8 = (wr == 0) ? sl : ((sl * (255 - wr) + sr * wr + 127) >> 8);
         const int li = l_u8 >> 2;
-        const uint8_t r5 = static_cast<uint8_t>((lut_rb[li] >> 16) & 0x1FU);
-        const uint8_t g6 = static_cast<uint8_t>((lut_g_s5[li] >> 5) & 0x3FU);
-        const uint8_t b5 = static_cast<uint8_t>(lut_rb[li] & 0x1FU);
+        const uint8_t r5 = static_cast<uint8_t>((lut.rb[li] >> 16) & 0x1FU);
+        const uint8_t g6 = static_cast<uint8_t>((lut.g_s5[li] >> 5) & 0x3FU);
+        const uint8_t b5 = static_cast<uint8_t>(lut.rb[li] & 0x1FU);
         const UiColor c(static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
                         static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
                         static_cast<uint8_t>((b5 << 3) | (b5 >> 2)));
