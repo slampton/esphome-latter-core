@@ -727,6 +727,8 @@ def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleT
         "http_client_calls": 0,
         "socket_calls": [],
         "ledc_calls": 0,
+        "included_idf": set(),
+        "excluded_idf": set(),
     }
 
     class _Invalid(Exception):
@@ -880,8 +882,10 @@ def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleT
     esp32_mod.add_idf_sdkconfig_option = lambda _k, _v: None  # type: ignore[attr-defined]
     esp32_mod.RawSdkconfigValue = lambda s: s  # type: ignore[attr-defined]
     esp32_mod.include_builtin_idf_component = lambda name: (  # type: ignore[attr-defined]
-        state.__setitem__("ledc_calls", state["ledc_calls"] + (1 if name == "esp_driver_ledc" else 0))
+        state["included_idf"].add(name),
+        state.__setitem__("ledc_calls", state["ledc_calls"] + (1 if name == "esp_driver_ledc" else 0)),
     )
+    esp32_mod.exclude_builtin_idf_component = lambda name: state["excluded_idf"].add(name)  # type: ignore[attr-defined]
     esp32_mod.request_http_client = lambda: state.__setitem__("http_client_calls", state["http_client_calls"] + 1)  # type: ignore[attr-defined]
     esp32_mod.add_src_cmake = lambda _s: None  # type: ignore[attr-defined]
 
@@ -932,14 +936,40 @@ def _run_to_code_edge_cases(
         state["defines"].clear()
         state["http_client_calls"] = 0
         state["socket_calls"].clear()
+        state["included_idf"].clear()
+        state["excluded_idf"].clear()
 
-    # 1. video_stream: False skips request_http_client and socket reservation
-    cfg_no_vid = {**base_cfg, "capabilities": {**base_cfg.get("capabilities", {}), "video_stream": False}}
+    # 1. video_stream: False skips request_http_client, esp_driver_jpeg, and socket reservation
+    cfg_no_vid = {**base_cfg, "chip": "esp32p4", "capabilities": {**base_cfg.get("capabilities", {}), "video_stream": False}}
     _reset()
     validated = mod.CONFIG_SCHEMA(cfg_no_vid)
     asyncio.run(mod.to_code(validated))
-    if state["http_client_calls"] != 0 or state["socket_calls"] or state["defines"].get("LATTER_HAS_VIDEO_STREAM") != 0:
-        failures.append("[CODEGEN] video_stream: False must skip request_http_client/socket and define LATTER_HAS_VIDEO_STREAM=0")
+    if (
+        state["http_client_calls"] != 0
+        or state["socket_calls"]
+        or state["defines"].get("LATTER_HAS_VIDEO_STREAM") != 0
+        or "esp_driver_jpeg" in state["included_idf"]
+        or "esp_driver_ppa" not in state["included_idf"]
+    ):
+        failures.append(
+            "[CODEGEN] video_stream: False must skip request_http_client/socket/esp_driver_jpeg "
+            "while still pinning esp_driver_ppa on P4"
+        )
+
+    # 1b. internal_temperature sensor keeps esp_driver_tsens unexcluded
+    core_cfg = mod.CORE.config
+    orig_sensors = core_cfg.get("sensor")
+    try:
+        core_cfg["sensor"] = [{"platform": "internal_temperature"}]
+        _reset()
+        asyncio.run(mod.to_code(mod.CONFIG_SCHEMA(base_cfg)))
+        if "esp_driver_tsens" in state["excluded_idf"]:
+            failures.append("[CODEGEN] internal_temperature sensor must prevent esp_driver_tsens exclusion")
+    finally:
+        if orig_sensors is None:
+            core_cfg.pop("sensor", None)
+        else:
+            core_cfg["sensor"] = orig_sensors
 
     # 2. video_max_dim: 1280 emits LATTER_VIDEO_MAX_VIEWPORT_DIM=1280
     cfg_1280 = {**base_cfg, "capabilities": {**base_cfg.get("capabilities", {}), "video_max_dim": 1280}}
@@ -988,6 +1018,8 @@ def _verify_latter_core_to_code(board_files: list[Path], failures: list[str]) ->
                 state["defines"].clear()
                 state["http_client_calls"] = 0
                 state["socket_calls"].clear()
+                state["included_idf"].clear()
+                state["excluded_idf"].clear()
                 try:
                     validated = mod.CONFIG_SCHEMA(raw_cfg)
                     asyncio.run(mod.to_code(validated))
@@ -1001,6 +1033,14 @@ def _verify_latter_core_to_code(board_files: list[Path], failures: list[str]) ->
                     )
                 if state["defines"].get("LATTER_HAS_VIDEO_STREAM") != 1:
                     failures.append(f"[CODEGEN] {bf.name} did not emit LATTER_HAS_VIDEO_STREAM=1")
+                if raw_cfg.get("chip") == "esp32p4":
+                    for req_comp in ("esp_driver_jpeg", "esp_driver_ppa"):
+                        if req_comp not in state["included_idf"]:
+                            failures.append(f"[CODEGEN] {bf.name} (P4) must include built-in IDF component {req_comp}")
+                elif state["included_idf"] & {"esp_driver_jpeg", "esp_driver_ppa"}:
+                    failures.append(f"[CODEGEN] {bf.name} (non-P4) must not include P4-only jpeg/ppa IDF components")
+                if "esp_driver_isp" not in state["excluded_idf"] or "esp_driver_tsens" not in state["excluded_idf"]:
+                    failures.append(f"[CODEGEN] {bf.name} must exclude unused IDF drivers (esp_driver_isp/tsens)")
             if sample_cfg is not None:
                 _run_to_code_edge_cases(mod, state, invalid_exc, sample_cfg, failures)
         finally:

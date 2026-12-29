@@ -20,8 +20,10 @@ esp32:
     type: esp-idf
     sdkconfig_options:
       # ESP32-P4 boots at 0x2000 (24 KB max before 0x8000 partition table); QIO + 32-bit flash
-      # addressing on rev3 pushes INFO-level bootloader logs 336 B over 0x6000. Keep WARN/ERROR logs.
+      # addressing on rev3 pushes INFO-level bootloader logs 336 B over 0x6000. Keep WARN/ERROR logs
+      # and drop unused XMC flash startup code (re-enable on boards shipping XMC SPI flash) for extra margin.
       CONFIG_BOOTLOADER_LOG_LEVEL_WARN: "y"
+      CONFIG_BOOTLOADER_FLASH_XMC_SUPPORT: "n"
       # Skip redundant SHA-256 image re-hash on deep-sleep alarm wake only (cold power-on & OTA
       # still run full SHA-256 verification) and skip the 32 MB PSRAM sweep on every boot
       # (~200-450 ms saved; psram: ignore_not_found: false still verifies PSRAM init).

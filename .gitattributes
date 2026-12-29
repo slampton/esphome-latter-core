@@ -1,5 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+*.yaml text eol=lf
+*.yml text eol=lf
 
 # Generated files (excluded from GitHub Linguist language stats and collapsed in diffs)
 components/latter_ui/ui_mdi.cpp linguist-generated=true

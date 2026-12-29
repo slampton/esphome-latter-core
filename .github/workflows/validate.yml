@@ -262,7 +262,7 @@ jobs:
         env:
           IDF_CCACHE_ENABLE: "1"
           CCACHE_DIR: ${{ runner.temp }}/latter-fw-ccache
-          CCACHE_MAXSIZE: 400M
+          CCACHE_MAXSIZE: 800M
           CCACHE_COMPRESS: "1"
         run: |
           mkdir -p "${CCACHE_DIR}"

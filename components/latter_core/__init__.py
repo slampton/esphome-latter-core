@@ -748,6 +748,60 @@ async def _reapply_user_sdkconfig_options() -> None:
         esp32.add_idf_sdkconfig_option(name, esp32.RawSdkconfigValue(str(value)))
 
 
+# Unused ESP-IDF 6.x peripheral drivers not yet in ESPHome's DEFAULT_EXCLUDED_IDF_COMPONENTS.
+# ESP-IDF requirement expansion re-adds any excluded component automatically if required by another
+# IDF component; esp_driver_tsens is excluded separately only when no internal_temperature sensor exists.
+_UNUSED_IDF_DRIVERS: tuple[str, ...] = (
+    "esp_driver_isp",
+    "esp_driver_parlio",
+    "esp_driver_i3c",
+    "esp_driver_bitscrambler",
+    "esp_driver_ana_cmpr",
+)
+
+
+def _uses_internal_temperature_sensor(core_cfg: dict[str, Any]) -> bool:
+    sensors = core_cfg.get("sensor") or ()
+    return any(
+        isinstance(entry, dict) and entry.get("platform") == "internal_temperature"
+        for entry in sensors
+    )
+
+
+def _configure_idf_components(config: dict[str, Any], esp32: Any) -> None:
+    """Explicitly include required IDF drivers and exclude unused IDF 6.x drivers."""
+    # Boards with a PWM backlight pin use ESP-IDF LEDC directly in hal_panel_power.h;
+    # re-include esp_driver_ledc explicitly since ESPHome excludes it by default.
+    if CONF_PIN in config[CONF_BACKLIGHT]:
+        esp32.include_builtin_idf_component("esp_driver_ledc")
+
+    # video_client_esp.cpp uses esp_http_client directly; request it explicitly so
+    # latter_core stays self-contained under ESPHome 2026.12's default IDF exclusions.
+    caps = config[CONF_CAPABILITIES]
+    has_video = bool(caps.get(CONF_VIDEO_STREAM, True))
+    if has_video:
+        esp32.request_http_client()
+
+    # Pin ESP32-P4 hardware accelerators explicitly so future ESPHome exclusion-list
+    # expansions cannot silently fall back video_decoder.cpp's __has_include(<driver/jpeg_decode.h>)
+    # to software JPEGDEC or break ui_gfx.cpp's <driver/ppa.h> include.
+    is_p4 = config.get(CONF_CHIP) == "esp32p4" or (
+        CONF_CHIP not in config
+        and getattr(esp32, "get_esp32_variant", lambda: "")() == "ESP32P4"
+    )
+    has_hw_jpeg = bool(caps.get(CONF_HW_JPEG, is_p4))
+    if has_video and has_hw_jpeg:
+        esp32.include_builtin_idf_component("esp_driver_jpeg")
+    if is_p4:
+        esp32.include_builtin_idf_component("esp_driver_ppa")
+
+    # Skip unused ESP-IDF 6.x drivers not in ESPHome's default exclusion list.
+    for driver_comp in _UNUSED_IDF_DRIVERS:
+        esp32.exclude_builtin_idf_component(driver_comp)
+    if not _uses_internal_temperature_sensor(CORE.config or {}):
+        esp32.exclude_builtin_idf_component("esp_driver_tsens")
+
+
 async def to_code(config: dict[str, Any]) -> None:
     """Stage Latter Core headers and register ESP32 linker/sdkconfig/power hooks."""
     _stage_core_headers(config)
@@ -758,16 +812,7 @@ async def to_code(config: dict[str, Any]) -> None:
         # Required by pm_telemetry_stall.cpp (eTaskGetState in stall_loop_state).
         esp32.add_idf_sdkconfig_option("CONFIG_FREERTOS_USE_TRACE_FACILITY", True)
         CORE.add_job(_reapply_user_sdkconfig_options)
-
-        # Boards with a PWM backlight pin use ESP-IDF LEDC directly in hal_panel_power.h;
-        # re-include esp_driver_ledc explicitly since ESPHome excludes it by default.
-        if CONF_PIN in config[CONF_BACKLIGHT]:
-            esp32.include_builtin_idf_component("esp_driver_ledc")
-
-        # video_client_esp.cpp uses esp_http_client directly; request it explicitly so
-        # latter_core stays self-contained under ESPHome 2026.12's default IDF exclusions.
-        if config[CONF_CAPABILITIES].get(CONF_VIDEO_STREAM, True):
-            esp32.request_http_client()
+        _configure_idf_components(config, esp32)
 
         # Flash-write counters for System: Link Report (pm_telemetry_stall.cpp).
         if config[CONF_DIAGNOSTICS][CONF_NVS_GUARD]:
