@@ -139,13 +139,15 @@ struct ForecastDayRecord {
   std::string low;
 };
 
-inline size_t parse_weather_forecast_5d(std::string_view raw, ForecastDayRecord *out, size_t max_records) {
-  if (raw.empty() || out == nullptr || max_records == 0U) return 0U;
+template <typename Fn>
+inline size_t for_each_weather_forecast_5d(std::string_view raw, size_t max_records, Fn &&fn) {
+  if (raw.empty() || max_records == 0U) return 0U;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
   if (!cur.enter_array(arr)) return 0U;
   size_t count = 0U;
   std::string key_scratch;
+  ForecastDayRecord rec{};
   while (cur.next_elem(arr) && count < max_records) {
     if (cur.peek_type() != JsonType::Object) {
       if (!cur.skip_value()) break;
@@ -153,7 +155,10 @@ inline size_t parse_weather_forecast_5d(std::string_view raw, ForecastDayRecord 
     }
     JsonObjectIter obj{};
     if (!cur.enter_object(obj)) break;
-    ForecastDayRecord rec{};
+    rec.day.clear();
+    rec.cond.clear();
+    rec.high.clear();
+    rec.low.clear();
     std::string_view key;
     bool ok = true;
     while (cur.next_key(obj, key, key_scratch)) {
@@ -172,9 +177,19 @@ inline size_t parse_weather_forecast_5d(std::string_view raw, ForecastDayRecord 
     }
     if (!ok || !cur.ok()) break;
     if (!rec.day.empty() || !rec.cond.empty()) {
-      out[count++] = std::move(rec);
+      fn(rec);
+      ++count;
     }
   }
+  return count;
+}
+
+inline size_t parse_weather_forecast_5d(std::string_view raw, ForecastDayRecord *out, size_t max_records) {
+  if (out == nullptr || max_records == 0U) return 0U;
+  size_t count = 0U;
+  for_each_weather_forecast_5d(raw, max_records, [&](ForecastDayRecord &rec) {
+    out[count++] = std::move(rec);
+  });
   return count;
 }
 

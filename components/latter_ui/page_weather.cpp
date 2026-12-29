@@ -837,6 +837,37 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
   ui::shadow_print(it, wnd_ink_x - wnd_x0, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, wind_draw.c_str(), true);
 }
 
+struct ForecastDayView {
+  char day[12]{};
+  char hi_str[12]{};
+  char lo_str[12]{};
+  char cond_txt[32]{};
+  std::string cond;
+  float hi_f{0.0f};
+  float lo_f{0.0f};
+  bool has_hi{false};
+  bool has_lo{false};
+};
+
+LATTER_NOINLINE int load_weather_forecast_days(const WeatherState &ws, ForecastDayView *fc_days,
+                                               int max_days, float &week_min_f, float &week_max_f) {
+  const bool is_metric = (!ws.temp_unit.empty() && (ws.temp_unit.find('C') != std::string::npos ||
+                                                    ws.temp_unit.find('c') != std::string::npos));
+  int fc_count = 0;
+  for_each_weather_forecast_5d(ws.forecast_5d, static_cast<size_t>(max_days), [&](ForecastDayRecord &rec) {
+    ForecastDayView &df = fc_days[fc_count++];
+    copy_trunc(df.day, sizeof(df.day), rec.day);
+    df.cond = std::move(rec.cond);
+    copy_trunc_temp(df.hi_str, sizeof(df.hi_str), rec.high);
+    copy_trunc_temp(df.lo_str, sizeof(df.lo_str), rec.low);
+    df.has_hi = parse_forecast_temp_f(rec.high, is_metric, df.hi_f);
+    df.has_lo = parse_forecast_temp_f(rec.low, is_metric, df.lo_f);
+    if (df.has_lo) week_min_f = std::min(week_min_f, df.lo_f);
+    if (df.has_hi) week_max_f = std::max(week_max_f, df.hi_f);
+  });
+  return fc_count;
+}
+
 LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
                                                      const WeatherState &ws) {
   const int cx = ctx.cx;
@@ -846,38 +877,10 @@ LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const Ui
   const UiColor col_slate = ctx.col_slate;
   render_page_header(it, cx, "FORECAST", font_small);
 
-  struct DayForecast {
-    char day[12]{};
-    char hi_str[12]{};
-    char lo_str[12]{};
-    char cond_txt[32]{};
-    std::string cond;
-    float hi_f{0.0f};
-    float lo_f{0.0f};
-    bool has_hi{false};
-    bool has_lo{false};
-  };
-  const bool is_metric = (!ws.temp_unit.empty() && (ws.temp_unit.find('C') != std::string::npos ||
-                                                    ws.temp_unit.find('c') != std::string::npos));
-  DayForecast fc_days[5];
-  int fc_count = 0;
+  ForecastDayView fc_days[5];
   float week_min_f = 999.0f;
   float week_max_f = -999.0f;
-  {
-    ForecastDayRecord parsed_days[5];
-    const size_t n = parse_weather_forecast_5d(ws.forecast_5d, parsed_days, 5U);
-    for (size_t r = 0; r < n; r++) {
-      DayForecast &df = fc_days[fc_count++];
-      copy_trunc(df.day, sizeof(df.day), parsed_days[r].day);
-      df.cond = parsed_days[r].cond;
-      copy_trunc_temp(df.hi_str, sizeof(df.hi_str), parsed_days[r].high);
-      copy_trunc_temp(df.lo_str, sizeof(df.lo_str), parsed_days[r].low);
-      df.has_hi = parse_forecast_temp_f(parsed_days[r].high, is_metric, df.hi_f);
-      df.has_lo = parse_forecast_temp_f(parsed_days[r].low, is_metric, df.lo_f);
-      if (df.has_lo) week_min_f = std::min(week_min_f, df.lo_f);
-      if (df.has_hi) week_max_f = std::max(week_max_f, df.hi_f);
-    }
-  }
+  const int fc_count = load_weather_forecast_days(ws, fc_days, 5, week_min_f, week_max_f);
   if (fc_count == 0) {
     render_empty_state(it, cx, SCREEN_CY, "Forecast not available yet", font_small, col_slate);
   } else {

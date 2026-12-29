@@ -659,21 +659,6 @@ void json_append_escaped(std::string &dst, std::string_view sv) {
   dst.push_back('"');
 }
 
-size_t count_non_empty_records(std::string_view sv, char sep) noexcept {
-  if (sv.empty()) return 0U;
-  size_t count = 0U;
-  size_t pos = 0U;
-  while (pos <= sv.size()) {
-    const size_t next = sv.find(sep, pos);
-    const std::string_view tok =
-        (next == std::string_view::npos) ? sv.substr(pos) : sv.substr(pos, next - pos);
-    if (!tok.empty()) ++count;
-    if (next == std::string_view::npos) break;
-    pos = next + 1U;
-  }
-  return count;
-}
-
 std::string build_verify_wire_dump() {
   using namespace latter_ui;
   using namespace latter_core;

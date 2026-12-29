@@ -6,6 +6,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/version.h"
 
+#include <cstring>
 #include <vector>
 
 #if defined(ESPHOME_VERSION_CODE) && defined(VERSION_CODE)
@@ -95,7 +96,13 @@ bool refresh_pin_session_key_from_api() {
     return false;
   }
   const auto &noise_ctx = esphome::api::global_api_server->get_noise_ctx();
-  if (!noise_ctx.has_psk() || esphome::api::APINoiseContext::is_all_zeros(noise_ctx.get_psk())) {
+  if (!noise_ctx.has_psk()) {
+    latter_rpc::clear_pin_session_key();
+    return false;
+  }
+  esphome::noise::psk_t psk{};
+  noise_ctx.load_psk(psk);
+  if (esphome::noise::NoiseContext::is_all_zeros(psk)) {
     latter_rpc::clear_pin_session_key();
     return false;
   }
@@ -105,7 +112,11 @@ bool refresh_pin_session_key_from_api() {
   if (had_active) {
     std::memcpy(prev_kid, prev_pin.key_id, 9U);
   }
-  const bool ok = latter_rpc::derive_pin_session_key_u32(noise_ctx.get_psk().data(), device_boot_id());
+  const bool ok = latter_rpc::derive_pin_session_key_u32(psk.data(), device_boot_id());
+  volatile uint8_t *wipe = psk.data();
+  for (size_t i = 0U; i < psk.size(); ++i) {
+    wipe[i] = 0U;
+  }
   if (!ok || (had_active && std::memcmp(prev_pin.key_id, prev_kid, 8U) != 0)) {
     runtime_state().nav.settings_pin_unlocked = false;
   }
