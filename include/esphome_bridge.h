@@ -193,6 +193,8 @@ inline void handle_ota_begin(DispT *disp, DeviceRuntimeState &rt = runtime_state
   stall_guard_pause(true);
   wifi_power_ota_begin();
   rt.nav.ota_progress_pct = 0;
+  rt.nav.ota_last_draw_ms = 0U;
+  rt.nav.ota_draw_seeded = false;
   display_lifecycle().on_ota_begin(rt.nav.display_power_state, rt.nav.sleep_start_time);
   if (disp != nullptr) {
     sync_display_poller(disp, /*force=*/true);
@@ -206,25 +208,30 @@ inline void handle_ota_begin(DispT *const *disp_ptr, DeviceRuntimeState &rt = ru
   if (disp_ptr != nullptr) handle_ota_begin(*disp_ptr, rt);
 }
 
+// Pure time-gated OTA progress redraw: draws every >=1% step once the minimum inter-frame
+// interval has elapsed (eliminating double-gate pct-floor skipping against ESPHome's ~1 s
+// native OTA callback cadence while bounding flash-write redraw overhead).
+inline constexpr uint32_t ota_progress_min_step_ms() noexcept {
+#if defined(LATTER_DSI_IRAM_SAFE) && LATTER_DSI_IRAM_SAFE
+  return 500U;
+#else
+  return 250U;
+#endif
+}
+
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void handle_ota_progress(DispT *disp, float raw_pct, uint32_t now_m,
                                 DeviceRuntimeState &rt = runtime_state()) {
-  static uint32_t last_ota_draw_ms = 0;
-  const int pct = static_cast<int>(raw_pct);
-#if defined(LATTER_DSI_IRAM_SAFE) && LATTER_DSI_IRAM_SAFE
-  constexpr int min_step_pct = 10;
-  constexpr uint32_t min_step_ms = 800U;
-#else
-  constexpr int min_step_pct = 5;
-  constexpr uint32_t min_step_ms = 400U;
-#endif
+  const int pct = std::clamp(static_cast<int>(raw_pct), 0, 100);
+  const bool elapsed_ok =
+      !rt.nav.ota_draw_seeded ||
+      (static_cast<uint32_t>(now_m - rt.nav.ota_last_draw_ms) >= ota_progress_min_step_ms());
   if (pct != rt.nav.ota_progress_pct &&
-      (pct == 100 ||
-       (pct - rt.nav.ota_progress_pct >= min_step_pct && (now_m - last_ota_draw_ms >= min_step_ms)) ||
-       pct < rt.nav.ota_progress_pct)) {
+      (pct == 100 || pct < rt.nav.ota_progress_pct || elapsed_ok)) {
     rt.nav.ota_progress_pct = pct;
-    last_ota_draw_ms = now_m;
+    rt.nav.ota_last_draw_ms = now_m;
+    rt.nav.ota_draw_seeded = true;
     if (disp != nullptr) disp->update();
   }
 }
@@ -249,6 +256,8 @@ inline void handle_ota_end(DispT *disp, DeviceRuntimeState &rt = runtime_state()
     hal_panel_cut_off(disp, /*wait_dcs_sleep=*/true);
   }
   rt.nav.ota_in_progress = false;
+  rt.nav.ota_last_draw_ms = 0U;
+  rt.nav.ota_draw_seeded = false;
   stall_guard_pause(false);
   wifi_power_ota_end();
 }
@@ -263,6 +272,8 @@ template <typename DispT>
 inline void handle_ota_error(DispT *disp, uint32_t now_m, DeviceRuntimeState &rt = runtime_state()) {
   rt.nav.ota_in_progress = false;
   rt.nav.ota_progress_pct = 0;
+  rt.nav.ota_last_draw_ms = 0U;
+  rt.nav.ota_draw_seeded = false;
   rt.alert.title = "Update failed";
   rt.alert.message = "Firmware update interrupted";
   rt.alert.priority = "warning";

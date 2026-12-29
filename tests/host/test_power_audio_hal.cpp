@@ -3669,6 +3669,76 @@ void test_pwm_prof_log_throttle() {
   LATTER_CHECK(hal_pwm_prof_should_log(2005U, kMaxDuty, 0x00000160U, last_on, last_ms));
 }
 
+void test_ota_progress_redraw_cadence() {
+  using namespace latter_core;
+
+  struct MockOtaDisp {
+    int updates = 0;
+    int starts = 0;
+    int stops = 0;
+    uint8_t last_bri = 0U;
+    void update() { ++updates; }
+    void start_poller() { ++starts; }
+    void stop_poller() { ++stops; }
+    void set_brightness(uint8_t b) { last_bri = b; }
+  };
+
+  constexpr uint32_t kCadence = ota_progress_min_step_ms();
+#if defined(LATTER_DSI_IRAM_SAFE) && LATTER_DSI_IRAM_SAFE
+  static_assert(ota_progress_min_step_ms() == 500U);
+#else
+  static_assert(ota_progress_min_step_ms() == 250U);
+#endif
+
+  reset_runtime_state();
+  auto &rt = runtime_state();
+  MockOtaDisp disp{};
+
+  // 1. handle_ota_begin resets progress & throttle seed; first non-zero tick draws immediately (even <10%).
+  handle_ota_begin(&disp, rt);
+  LATTER_CHECK(rt.nav.ota_in_progress && rt.nav.ota_progress_pct == 0 && !rt.nav.ota_draw_seeded);
+  handle_ota_progress(&disp, 4.8f, 1000U, rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 4 && rt.nav.ota_draw_seeded && disp.updates == 1);
+
+  // 2. Sub-cadence HTTP chunk burst is throttled; once kCadence elapses, even a +1% step draws.
+  handle_ota_progress(&disp, 5.9f, 1000U + kCadence - 50U, rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 4 && disp.updates == 1);
+  handle_ota_progress(&disp, 5.9f, 1000U + kCadence, rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 5 && disp.updates == 2);
+
+  // 3. Duplicate integer percentage does not redraw; 1 s native OTA ticks draw every ~7% step without skipping.
+  handle_ota_progress(&disp, 5.95f, 1000U + kCadence + 1000U, rt);
+  LATTER_CHECK(disp.updates == 2);
+  handle_ota_progress(&disp, 12.1f, 2000U + kCadence, rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 12 && disp.updates == 3);
+  handle_ota_progress(&disp, 19.4f, 3000U + kCadence, rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 19 && disp.updates == 4);
+
+  // 4. Unsigned 32-bit millis() wraparound respects cadence cleanly.
+  rt.nav.ota_last_draw_ms = 0xFFFFFFF0U;
+  handle_ota_progress(&disp, 25.0f, 0xFFFFFFF0U + (kCadence - 10U), rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 19 && disp.updates == 4);
+  handle_ota_progress(&disp, 25.0f, 0xFFFFFFF0U + kCadence, rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 25 && disp.updates == 5);
+
+  // 5. Out-of-range clamping and immediate 100% completion draw regardless of elapsed time.
+  handle_ota_progress(&disp, 108.0f, rt.nav.ota_last_draw_ms + 10U, rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 100 && disp.updates == 6);
+
+  // 6. Error + immediate retry resets throttle seed so retry draws its first tick immediately.
+  const uint32_t err_ms = rt.nav.ota_last_draw_ms + 20U;
+  handle_ota_error(&disp, err_ms, rt);
+  LATTER_CHECK(!rt.nav.ota_in_progress && !rt.nav.ota_draw_seeded && rt.nav.ota_progress_pct == 0);
+  const int pre_retry_updates = disp.updates;
+  handle_ota_begin(&disp, rt);
+  handle_ota_progress(&disp, 2.0f, err_ms + 5U, rt);
+  LATTER_CHECK(rt.nav.ota_progress_pct == 2 && disp.updates == pre_retry_updates + 1);
+
+  handle_ota_end(&disp, rt);
+  LATTER_CHECK(!rt.nav.ota_in_progress && !rt.nav.ota_draw_seeded);
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -3688,6 +3758,7 @@ void run_power_audio_hal_tests() {
   test_wave4_touch_hal_stuck_and_wake_gate();
   test_pocket_telemetry_va_rpc_and_usb_soc_slew();
   test_pwm_prof_log_throttle();
+  test_ota_progress_redraw_cadence();
 }
 
 }  // namespace latter_test

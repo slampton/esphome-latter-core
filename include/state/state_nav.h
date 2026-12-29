@@ -254,6 +254,8 @@ struct NavRuntimeState {
   bool ui_dirty_full = false;
   bool ota_in_progress = false;
   int ota_progress_pct = 0;
+  uint32_t ota_last_draw_ms = 0U;
+  bool ota_draw_seeded = false;
   int update_check_state = 0;   // 0 = Idle, 1 = Checking..., 2 = Checked
   uint32_t update_check_timer = 0;
   int game_carousel_idx = 0;

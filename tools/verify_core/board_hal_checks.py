@@ -551,8 +551,13 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
     bridge_cpp = read_text_cached(ROOT / "components" / "latter_core" / "esphome_bridge.cpp")
     bridge_hdr = read_text_cached(ROOT / "include" / "esphome_bridge.h")
     bridge_combined = bridge_hdr + "\n" + bridge_cpp
-    if "stop_poller()" not in bridge_combined or "800U" not in bridge_combined or "400U" not in bridge_combined:
-        failures.append("[OTA SAFETY] esphome_bridge must call stop_poller() and throttle OTA redraws (400U/800U)")
+    if (
+        "stop_poller()" not in bridge_combined
+        or "ota_progress_min_step_ms()" not in bridge_combined
+        or "500U" not in bridge_combined
+        or "250U" not in bridge_combined
+    ):
+        failures.append("[OTA SAFETY] esphome_bridge must call stop_poller() and throttle OTA redraws (250U/500U)")
     if "continue_conversation_" in strip_cpp_comments(bridge_combined):
         failures.append("[VOICE LIFECYCLE] esphome_bridge must never mutate continue_conversation_")
 
