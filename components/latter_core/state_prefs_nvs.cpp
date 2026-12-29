@@ -636,16 +636,16 @@ std::string encode_prefs_mask(PrefMask mask, const PersistedDevicePrefs &p) {
   if (mask.empty()) return "";
   std::string out;
   out.reserve(128);
+  JsonWriter w(out);
+  w.begin_object();
   for (uint8_t i = 0; i < static_cast<uint8_t>(PrefKey::COUNT); ++i) {
     const auto key = static_cast<PrefKey>(i);
     if ((mask & pref_key_bit(key)).empty()) continue;
     const char *name = pref_key_name(key);
     if (name[0] == '\0') continue;
-    if (!out.empty()) out.push_back(kProtocolRecordSep);
-    out.append(name);
-    out.push_back('=');
-    out.append(get_pref_value_str(key, p));
+    w.kv_str(name, get_pref_value_str(key, p));
   }
+  w.end_object();
   return out;
 }
 
@@ -712,144 +712,99 @@ void finalize_prefs_sync(uint32_t in_seq,
   }
 }
 
+void apply_single_pref_kv(std::string_view key_sv,
+                          std::string_view val_sv,
+                          PersistedDevicePrefs &p,
+                          DevicePrefsState &st,
+                          PrefMask &changed_mask,
+                          uint32_t &out_effects) {
+  if (key_sv == "weather_sim_condition") {
+    if (!val_sv.empty()) {
+      const int sim_idx = find_pref_option_index(
+          std::span<const std::string_view>{kPrefOptsWeatherSimCondition}, val_sv);
+      if (sim_idx >= 0 && st.weather_sim_condition != static_cast<uint8_t>(sim_idx)) {
+        st.weather_sim_condition = static_cast<uint8_t>(sim_idx);
+        out_effects |= (kPrefEffectWeatherSky | kPrefEffectRedraw);
+      }
+    }
+    return;
+  }
+  PrefKey pk = PrefKey::COUNT;
+  if (find_pref_key_by_name(key_sv, pk) && (p.dirty_mask & pref_key_bit(pk)).empty()) {
+    set_pref_by_key_str(p, pk, val_sv, changed_mask, out_effects);
+  }
+}
+
 }  // namespace
 
-// Parse Protocol v1 device_prefs payload ("v1\x1f<epoch>\x1f<rev>\x1f<prefs_seq>\x1f...")
+// Parse Protocol v1 JSON device_prefs payload: {"v":1,"e":...,"r":...,"d":{...}}
 bool parse_proto_device_prefs_payload(std::string_view payload,
                                       uint32_t &out_effects,
                                       uint32_t now_ms,
                                       PersistedDevicePrefs &p,
                                       DevicePrefsState &st) {
   out_effects = 0;
-  constexpr size_t kCount = static_cast<size_t>(DevicePrefsField::COUNT);
-  std::string_view f[kCount]{};
-  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(DevicePrefsField::HEADER_VERSION)] != "v1") return false;
-  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::HEADER_EPOCH)], 0);
-  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::HEADER_REV)], 0);
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
+    return false;
+  }
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  proto_check_field_count("device_prefs", payload, kCount);
 
-  const uint32_t in_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)], 0);
-  const uint32_t acked_boot_id = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)], 0);
-  const uint32_t acked_client_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)], 0);
+  // Pass 1: extract sync metadata regardless of JSON key order so ACK bits clear before applying prefs.
+  uint32_t in_seq = 0U, acked_boot_id = 0U, acked_client_seq = 0U;
+  {
+    JsonCursor mcur(data_obj);
+    JsonObjectIter mobj{};
+    if (!mcur.enter_object(mobj)) return false;
+    std::string_view key;
+    std::string key_scratch;
+    while (mcur.next_key(mobj, key, key_scratch)) {
+      if (key == "prefs_seq") {
+        if (!mcur.read_u32_or(in_seq, 0U)) return false;
+      } else if (key == "acked_boot_id") {
+        if (!mcur.read_u32_or(acked_boot_id, 0U)) return false;
+      } else if (key == "acked_client_seq") {
+        if (!mcur.read_u32_or(acked_client_seq, 0U)) return false;
+      } else {
+        if (!mcur.skip_value()) return false;
+      }
+    }
+    if (!mcur.ok()) return false;
+  }
+
   const bool ack_cleared_any = apply_prefs_ack_bits(acked_boot_id, acked_client_seq, p, st);
 
+  // Pass 2: apply every pref key present in "d" (unknown future keys are ignored gracefully).
   PrefMask changed_mask{};
-  auto apply_f = [&](DevicePrefsField df, PrefKey pk) {
-    if (static_cast<size_t>(df) >= n) return;
-    if (!(p.dirty_mask & pref_key_bit(pk)).empty()) {
-      return;
+  {
+    JsonCursor cur(data_obj);
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) return false;
+    std::string_view key, val_sv;
+    std::string key_scratch, val_scratch;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "prefs_seq" || key == "acked_boot_id" || key == "acked_client_seq") {
+        if (!cur.skip_value()) return false;
+        continue;
+      }
+      const JsonType vt = cur.peek_type();
+      if (vt == JsonType::Object || vt == JsonType::Array) {
+        if (!cur.skip_value()) return false;
+        continue;
+      }
+      if (!cur.read_scalar_as_sv(val_sv, val_scratch)) return false;
+      apply_single_pref_kv(key, val_sv, p, st, changed_mask, out_effects);
     }
-    set_pref_by_key_str(p, pk, f[static_cast<size_t>(df)], changed_mask, out_effects);
-  };
-
-  apply_f(DevicePrefsField::WAKE_WORD_MODE, PrefKey::WAKE_WORD_MODE);
-  apply_f(DevicePrefsField::TAP_TO_WAKE, PrefKey::TAP_TO_WAKE);
-  apply_f(DevicePrefsField::PICKUP_TO_WAKE, PrefKey::PICKUP_TO_WAKE);
-  apply_f(DevicePrefsField::BATTERY_SCREEN_TIMEOUT, PrefKey::BATTERY_SCREEN_TIMEOUT);
-  apply_f(DevicePrefsField::DOCKED_IDLE_TIMEOUT, PrefKey::DOCKED_IDLE_TIMEOUT);
-  apply_f(DevicePrefsField::BATTERY_HIBERNATE_TIMEOUT, PrefKey::BATTERY_HIBERNATE_TIMEOUT);
-  apply_f(DevicePrefsField::SCREENSAVER_MODE, PrefKey::SCREENSAVER_MODE);
-  apply_f(DevicePrefsField::SCREENSAVER_STYLE, PrefKey::SCREENSAVER_STYLE);
-  apply_f(DevicePrefsField::AUTO_BRIGHTNESS_MODE, PrefKey::AUTO_BRIGHTNESS_MODE);
-  apply_f(DevicePrefsField::MANUAL_BRIGHTNESS, PrefKey::MANUAL_BRIGHTNESS);
-  apply_f(DevicePrefsField::DAY_BRIGHTNESS, PrefKey::DAY_BRIGHTNESS);
-  apply_f(DevicePrefsField::NIGHT_BRIGHTNESS, PrefKey::NIGHT_BRIGHTNESS);
-  apply_f(DevicePrefsField::DAY_START_HOUR, PrefKey::DAY_START_HOUR);
-  apply_f(DevicePrefsField::NIGHT_START_HOUR, PrefKey::NIGHT_START_HOUR);
-  apply_f(DevicePrefsField::ACCENT_COLOR, PrefKey::ACCENT_COLOR);
-  apply_f(DevicePrefsField::VA_VISUAL_PROFILE, PrefKey::VA_VISUAL_PROFILE);
-  apply_f(DevicePrefsField::HOME_SCREEN_ENABLED, PrefKey::HOME_SCREEN_ENABLED);
-  apply_f(DevicePrefsField::START_SCREEN, PrefKey::START_SCREEN);
-  apply_f(DevicePrefsField::RETURN_TO_HOME_TIMEOUT, PrefKey::RETURN_TO_HOME_TIMEOUT);
-  apply_f(DevicePrefsField::CLOCK_FACE, PrefKey::CLOCK_FACE);
-  apply_f(DevicePrefsField::TIME_FORMAT, PrefKey::TIME_FORMAT);
-  apply_f(DevicePrefsField::WEATHER_BACKGROUND, PrefKey::WEATHER_BACKGROUND);
-  apply_f(DevicePrefsField::HOME_SUN, PrefKey::HOME_SUN);
-  apply_f(DevicePrefsField::HOME_MOON, PrefKey::HOME_MOON);
-  apply_f(DevicePrefsField::WAKE_GREETING, PrefKey::WAKE_GREETING);
-  apply_f(DevicePrefsField::ALBUM_ART_STYLE, PrefKey::ALBUM_ART_STYLE);
-  apply_f(DevicePrefsField::MUSIC_OVERLAY_STYLE, PrefKey::MUSIC_OVERLAY_STYLE);
-  apply_f(DevicePrefsField::ALBUM_SORT_ORDER, PrefKey::ALBUM_SORT_ORDER);
-  apply_f(DevicePrefsField::ARTIST_ALBUM_SORT_ORDER, PrefKey::ARTIST_ALBUM_SORT_ORDER);
-  apply_f(DevicePrefsField::PODCAST_SORT_ORDER, PrefKey::PODCAST_SORT_ORDER);
-  apply_f(DevicePrefsField::WW_SENS_OKAY_NABU, PrefKey::WW_SENS_OKAY_NABU);
-  apply_f(DevicePrefsField::WW_SENS_HEY_JARVIS, PrefKey::WW_SENS_HEY_JARVIS);
-  apply_f(DevicePrefsField::WW_SENS_HEY_MYCROFT, PrefKey::WW_SENS_HEY_MYCROFT);
-  apply_f(DevicePrefsField::WAKE_SCREEN_ON_ASSIST, PrefKey::WAKE_SCREEN_ON_ASSIST);
-  apply_f(DevicePrefsField::ALERT_VOLUME, PrefKey::ALERT_VOLUME);
-  apply_f(DevicePrefsField::VOLUME_STEP_SIZE, PrefKey::VOLUME_STEP_SIZE);
-  apply_f(DevicePrefsField::GAME_SOUND_EFFECTS, PrefKey::GAME_SOUND_EFFECTS);
-  apply_f(DevicePrefsField::BLE_BEACON_ENABLED, PrefKey::BLE_BEACON_ENABLED);
-  apply_f(DevicePrefsField::BLE_BEACON_MODE, PrefKey::BLE_BEACON_MODE);
-  apply_f(DevicePrefsField::HOME_CLOCK_TAP_ACTION, PrefKey::HOME_CLOCK_TAP_ACTION);
-  apply_f(DevicePrefsField::SHOW_UTC_CLOCK, PrefKey::SHOW_UTC_CLOCK);
-  apply_f(DevicePrefsField::WORLD_CLOCKS, PrefKey::WORLD_CLOCKS);
-  apply_f(DevicePrefsField::ALARMS_SUMMARY, PrefKey::ALARMS_SUMMARY);
-  apply_f(DevicePrefsField::LOCAL_CLOCK_LABEL, PrefKey::LOCAL_CLOCK_LABEL);
-  apply_f(DevicePrefsField::TOOLS_ITEMS, PrefKey::TOOLS_ITEMS);
-  apply_f(DevicePrefsField::GAMES_ITEMS, PrefKey::GAMES_ITEMS);
-  apply_f(DevicePrefsField::HOME_DATE_TAP_ACTION, PrefKey::HOME_DATE_TAP_ACTION);
-  apply_f(DevicePrefsField::CALENDAR_LOOKAHEAD_DAYS, PrefKey::CALENDAR_LOOKAHEAD_DAYS);
-  apply_f(DevicePrefsField::CALENDAR_WEEK_START, PrefKey::CALENDAR_WEEK_START);
-  apply_f(DevicePrefsField::BEDTIME_ACTIVE, PrefKey::BEDTIME_ACTIVE);
-  apply_f(DevicePrefsField::BEDTIME_DISPLAY, PrefKey::BEDTIME_DISPLAY);
-  apply_f(DevicePrefsField::BEDTIME_SCHEDULE, PrefKey::BEDTIME_SCHEDULE);
-  apply_f(DevicePrefsField::BEDTIME_START_HOUR, PrefKey::BEDTIME_START_HOUR);
-  apply_f(DevicePrefsField::BEDTIME_END_HOUR, PrefKey::BEDTIME_END_HOUR);
-  apply_f(DevicePrefsField::BEDTIME_BRIGHTNESS, PrefKey::BEDTIME_BRIGHTNESS);
-  apply_f(DevicePrefsField::CAMERA_DEFAULT_VIEW, PrefKey::CAMERA_DEFAULT_VIEW);
-  apply_f(DevicePrefsField::CAMERA_CAROUSEL_INTERVAL, PrefKey::CAMERA_CAROUSEL_INTERVAL);
-  apply_f(DevicePrefsField::CAMERA_FRAMING, PrefKey::CAMERA_FRAMING);
-  apply_f(DevicePrefsField::CAMERA_STREAM_MODE, PrefKey::CAMERA_STREAM_MODE);
-  apply_f(DevicePrefsField::CAMERA_DOORBELL_POPUP, PrefKey::CAMERA_DOORBELL_POPUP);
-  apply_f(DevicePrefsField::SCREENSAVER_PHOTO_CLOCK, PrefKey::SCREENSAVER_PHOTO_CLOCK);
-  apply_f(DevicePrefsField::WEATHER_APP_BACKGROUND, PrefKey::WEATHER_APP_BACKGROUND);
-  apply_f(DevicePrefsField::DO_NOT_DISTURB, PrefKey::DO_NOT_DISTURB);
-  apply_f(DevicePrefsField::MUSIC_AUTO_OPEN, PrefKey::MUSIC_AUTO_OPEN);
-  apply_f(DevicePrefsField::GLASS_STYLE, PrefKey::GLASS_STYLE);
-  apply_f(DevicePrefsField::HOME_SHOW_DATE, PrefKey::HOME_SHOW_DATE);
-  apply_f(DevicePrefsField::HOME_SHOW_TIME, PrefKey::HOME_SHOW_TIME);
-  apply_f(DevicePrefsField::HOME_SHOW_WEATHER, PrefKey::HOME_SHOW_WEATHER);
-  apply_f(DevicePrefsField::HOME_WEATHER_TAP_ACTION, PrefKey::HOME_WEATHER_TAP_ACTION);
-  apply_f(DevicePrefsField::HOME_SHOW_BATTERY, PrefKey::HOME_SHOW_BATTERY);
-  apply_f(DevicePrefsField::SETTINGS_ACCESS_POLICY, PrefKey::SETTINGS_ACCESS_POLICY);
-  apply_f(DevicePrefsField::BEDTIME_MUTE_WAKE_WORD, PrefKey::BEDTIME_MUTE_WAKE_WORD);
-  apply_f(DevicePrefsField::NOTIFY_WAKE_POLICY, PrefKey::NOTIFY_WAKE_POLICY);
-  apply_f(DevicePrefsField::DND_ALLOW_CRITICAL, PrefKey::DND_ALLOW_CRITICAL);
-  apply_f(DevicePrefsField::SCREENSAVER_BRIGHTNESS, PrefKey::SCREENSAVER_BRIGHTNESS);
-  apply_f(DevicePrefsField::WALLPAPER_SCRIM, PrefKey::WALLPAPER_SCRIM);
-  apply_f(DevicePrefsField::CALENDAR_DEFAULT_TAB, PrefKey::CALENDAR_DEFAULT_TAB);
-  apply_f(DevicePrefsField::MUSIC_DEFAULT_TAB, PrefKey::MUSIC_DEFAULT_TAB);
-  apply_f(DevicePrefsField::CAMERA_HUD_TIMEOUT, PrefKey::CAMERA_HUD_TIMEOUT);
-  apply_f(DevicePrefsField::SHOW_CLOCK_SECONDS, PrefKey::SHOW_CLOCK_SECONDS);
-  apply_f(DevicePrefsField::THEME_COLOR_HEX, PrefKey::THEME_COLOR_HEX);
-  apply_f(DevicePrefsField::WW_CUTOFF_OKAY_NABU, PrefKey::WW_CUTOFF_OKAY_NABU);
-  apply_f(DevicePrefsField::WW_CUTOFF_HEY_JARVIS, PrefKey::WW_CUTOFF_HEY_JARVIS);
-  apply_f(DevicePrefsField::WW_CUTOFF_HEY_MYCROFT, PrefKey::WW_CUTOFF_HEY_MYCROFT);
-  apply_f(DevicePrefsField::SCREENSAVER_CLOCK_FACE, PrefKey::SCREENSAVER_CLOCK_FACE);
-  apply_f(DevicePrefsField::CLOCK_SHOW_WEATHER, PrefKey::CLOCK_SHOW_WEATHER);
-  apply_f(DevicePrefsField::CLOCK_SHOW_ALARM, PrefKey::CLOCK_SHOW_ALARM);
-  apply_f(DevicePrefsField::NAV_BAR_OVERFLOW, PrefKey::NAV_BAR_OVERFLOW);
-  apply_f(DevicePrefsField::SCREENSAVER_CAMERA_LAYOUT, PrefKey::SCREENSAVER_CAMERA_LAYOUT);
-  apply_f(DevicePrefsField::SCREENSAVER_CAMERA_CLOCK, PrefKey::SCREENSAVER_CAMERA_CLOCK);
-
-  const std::string_view sim_sv = f[static_cast<size_t>(DevicePrefsField::WEATHER_SIM_CONDITION)];
-  if (!sim_sv.empty()) {
-    const int sim_idx = find_pref_option_index(std::span<const std::string_view>{kPrefOptsWeatherSimCondition}, sim_sv);
-    if (sim_idx >= 0 && st.weather_sim_condition != static_cast<uint8_t>(sim_idx)) {
-      st.weather_sim_condition = static_cast<uint8_t>(sim_idx);
-      out_effects |= (kPrefEffectWeatherSky | kPrefEffectRedraw);
-    }
+    if (!cur.ok()) return false;
   }
 
   finalize_prefs_sync(in_seq, ack_cleared_any, changed_mask, now_ms, p);
   return true;
 }
 
-// Parse Protocol v1 incremental device_prefs_patch payload
-// ("v1\x1f<epoch>\x1f<rev>\x1f<prefs_seq>\x1f<acked_boot_id>\x1f<acked_client_seq>\x1f<changes>")
+// Parse Protocol v1 JSON incremental device_prefs_patch payload:
+// {"v":1,"e":...,"r":...,"d":{"prefs_seq":...,"acked_boot_id":...,"acked_client_seq":...,"changes":{...}}}
 // Shares the device_prefs epoch & monotonic rev space; requires an already-established epoch.
 bool parse_proto_device_prefs_patch_payload(std::string_view payload,
                                             uint32_t &out_effects,
@@ -857,56 +812,64 @@ bool parse_proto_device_prefs_patch_payload(std::string_view payload,
                                             PersistedDevicePrefs &p,
                                             DevicePrefsState &st) {
   out_effects = 0;
-  constexpr size_t kCount = static_cast<size_t>(DevicePrefsPatchField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields ||
-      f[static_cast<size_t>(DevicePrefsPatchField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::HEADER_REV)], 0);
-  if (epoch == 0U || rev == 0U || st.epoch == 0U || st.epoch != epoch || rev <= st.rev) {
+  if (st.epoch == 0U || st.epoch != epoch || rev <= st.rev) {
     return false;
   }
-  st.rev = rev;
-  proto_check_field_count("device_prefs_patch", payload, kCount);
 
-  const uint32_t in_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::PREFS_SEQ)], 0);
-  const uint32_t acked_boot_id = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::ACKED_BOOT_ID)], 0);
-  const uint32_t acked_client_seq = proto_parse_u32(f[static_cast<size_t>(DevicePrefsPatchField::ACKED_CLIENT_SEQ)], 0);
+  uint32_t in_seq = 0U, acked_boot_id = 0U, acked_client_seq = 0U;
+  std::string_view changes_obj;
+  {
+    JsonCursor cur(data_obj);
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) return false;
+    std::string_view key;
+    std::string key_scratch;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "prefs_seq") {
+        if (!cur.read_u32_or(in_seq, 0U)) return false;
+      } else if (key == "acked_boot_id") {
+        if (!cur.read_u32_or(acked_boot_id, 0U)) return false;
+      } else if (key == "acked_client_seq") {
+        if (!cur.read_u32_or(acked_client_seq, 0U)) return false;
+      } else if (key == "changes") {
+        if (cur.peek_type() == JsonType::Object) {
+          if (!cur.read_raw_value(changes_obj)) return false;
+        } else if (cur.peek_type() == JsonType::Null) {
+          if (!cur.read_null()) return false;
+        } else {
+          return false;
+        }
+      } else {
+        if (!cur.skip_value()) return false;
+      }
+    }
+    if (!cur.ok()) return false;
+  }
+
+  st.rev = rev;
   const bool ack_cleared_any = apply_prefs_ack_bits(acked_boot_id, acked_client_seq, p, st);
 
   PrefMask changed_mask{};
-  const std::string_view changes = f[static_cast<size_t>(DevicePrefsPatchField::CHANGES)];
-  if (!changes.empty()) {
-    size_t pos = 0U;
-    while (pos <= changes.size()) {
-      const size_t sep = changes.find(kProtocolRecordSep, pos);
-      const std::string_view entry =
-          (sep == std::string_view::npos) ? changes.substr(pos) : changes.substr(pos, sep - pos);
-      const size_t eq = entry.find('=');
-      if (eq != std::string_view::npos && eq > 0U) {
-        const std::string_view key_sv = entry.substr(0U, eq);
-        const std::string_view val_sv = entry.substr(eq + 1U);
-        if (key_sv == "weather_sim_condition") {
-          if (!val_sv.empty()) {
-            const int sim_idx = find_pref_option_index(
-                std::span<const std::string_view>{kPrefOptsWeatherSimCondition}, val_sv);
-            if (sim_idx >= 0 && st.weather_sim_condition != static_cast<uint8_t>(sim_idx)) {
-              st.weather_sim_condition = static_cast<uint8_t>(sim_idx);
-              out_effects |= (kPrefEffectWeatherSky | kPrefEffectRedraw);
-            }
-          }
-        } else {
-          PrefKey pk = PrefKey::COUNT;
-          if (find_pref_key_by_name(key_sv, pk) && (p.dirty_mask & pref_key_bit(pk)).empty()) {
-            set_pref_by_key_str(p, pk, val_sv, changed_mask, out_effects);
-          }
+  if (!changes_obj.empty()) {
+    JsonCursor ccur(changes_obj);
+    JsonObjectIter cobj{};
+    if (ccur.enter_object(cobj)) {
+      std::string_view key, val_sv;
+      std::string key_scratch, val_scratch;
+      while (ccur.next_key(cobj, key, key_scratch)) {
+        const JsonType vt = ccur.peek_type();
+        if (vt == JsonType::Object || vt == JsonType::Array) {
+          if (!ccur.skip_value()) break;
+          continue;
         }
+        if (!ccur.read_scalar_as_sv(val_sv, val_scratch)) break;
+        apply_single_pref_kv(key, val_sv, p, st, changed_mask, out_effects);
       }
-      if (sep == std::string_view::npos) break;
-      pos = sep + 1U;
     }
   }
 

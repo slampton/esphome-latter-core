@@ -165,28 +165,30 @@ void test_shortcut_record_parsing_and_ui_sig() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  // Strict 15-column enforcement: reject legacy 7/9/14-column records; 15-col empty tails default to GLASS + DEFAULT
+  // Compact JSON shortcut record parsing: reject legacy pipe-delimited records; minimal JSON defaults to GLASS + DEFAULT
   {
     ShortcutItem bad{};
     LATTER_CHECK(!parse_shortcut_record("route|app:music||Music||0|-1", bad));
     LATTER_CHECK(!parse_shortcut_record("entity|light.desk|toggle|Desk Lamp|mdi:lightbulb|1|1", bad));
     LATTER_CHECK(!parse_shortcut_record("route|app:music||Music||0|-1|glass|default", bad));
-    LATTER_CHECK(!parse_shortcut_record("route|app:music||Music||0|-1|||||||", bad));
+    LATTER_CHECK(!parse_shortcut_record("route|app:music||Music||0|-1||||||||", bad));
 
     ShortcutItem r15{};
-    LATTER_CHECK(parse_shortcut_record("route|app:music||Music||0|-1||||||||", r15));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:music","l":"Music"})", r15));
     LATTER_CHECK(r15.kind == ShortcutKind::ROUTE && r15.route_id == RouteId::APP_MUSIC);
     LATTER_CHECK(r15.badge_style == ShortcutBadgeStyle::GLASS);
     LATTER_CHECK(r15.accent == ShortcutAccent::DEFAULT);
 
     ShortcutItem e15{};
-    LATTER_CHECK(parse_shortcut_record("entity|light.desk|toggle|Desk Lamp|mdi:lightbulb|1|1||||||||", e15));
+    LATTER_CHECK(parse_shortcut_record(
+        R"({"k":"entity","t":"light.desk","a":"toggle","l":"Desk Lamp","i":"mdi:lightbulb","cf":1,"s":1})",
+        e15));
     LATTER_CHECK(e15.kind == ShortcutKind::ENTITY && e15.confirm && e15.state == 1);
     LATTER_CHECK(e15.badge_style == ShortcutBadgeStyle::GLASS);
     LATTER_CHECK(e15.accent == ShortcutAccent::DEFAULT);
   }
 
-  // 15-column route records across all badge_style & accent combinations
+  // JSON route & entity records across all badge_style & accent combinations
   struct AccentCase {
     const char *token;
     ShortcutAccent expected;
@@ -204,7 +206,8 @@ void test_shortcut_record_parsing_and_ui_sig() {
   };
   for (const auto &tc : kAccents) {
     ShortcutItem r9{};
-    const std::string rec = std::string("route|weather:moon||Moon||0|-1|inverted|") + tc.token + "||||||";
+    const std::string rec =
+        std::string(R"({"k":"route","t":"weather:moon","l":"Moon","bs":"inverted","ac":")") + tc.token + "\"}";
     LATTER_CHECK(parse_shortcut_record(rec, r9));
     LATTER_CHECK(r9.kind == ShortcutKind::ROUTE && r9.route_id == RouteId::WEATHER_MOON);
     LATTER_CHECK(r9.badge_style == ShortcutBadgeStyle::INVERTED);
@@ -212,7 +215,8 @@ void test_shortcut_record_parsing_and_ui_sig() {
 
     ShortcutItem e9{};
     const std::string erec =
-        std::string("entity|script.sos|turn_on|Emergency|mdi:bell-ring|1|0|glass|") + tc.token + "||||||";
+        std::string(R"({"k":"entity","t":"script.sos","a":"turn_on","l":"Emergency","i":"mdi:bell-ring","cf":1,"s":0,"bs":"glass","ac":")") +
+        tc.token + "\"}";
     LATTER_CHECK(parse_shortcut_record(erec, e9));
     LATTER_CHECK(e9.kind == ShortcutKind::ENTITY && e9.confirm && e9.state == 0);
     LATTER_CHECK(e9.badge_style == ShortcutBadgeStyle::GLASS);
@@ -223,7 +227,8 @@ void test_shortcut_record_parsing_and_ui_sig() {
   {
     ShortcutItem e_inv{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|light.porch|toggle|Porch|mdi:lightbulb|0|2|INVERTED|orange||||||", e_inv));
+        R"({"k":"entity","t":"light.porch","a":"toggle","l":"Porch","i":"mdi:lightbulb","s":2,"bs":"INVERTED","ac":"orange"})",
+        e_inv));
     LATTER_CHECK(e_inv.state == 2);
     LATTER_CHECK(e_inv.badge_style == ShortcutBadgeStyle::INVERTED);
     LATTER_CHECK(e_inv.accent == ShortcutAccent::ORANGE);
@@ -366,19 +371,19 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     sc.live_received = true;
 
     ShortcutItem d0{};
-    LATTER_CHECK(parse_shortcut_record("route|app:music||Music||0|-1|glass|default||||||", d0));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"default"})", d0));
     ShortcutItem d1{};
-    LATTER_CHECK(parse_shortcut_record("route|app:tools||Tools||0|-1|glass|gold||||||", d1));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:tools","l":"Tools","bs":"glass","ac":"gold"})", d1));
     ShortcutItem d2{};
-    LATTER_CHECK(parse_shortcut_record("entity|light.desk|toggle|Desk|mdi:lightbulb-outline|0|1|inverted|primary||||||", d2));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"light.desk","a":"toggle","l":"Desk","i":"mdi:lightbulb-outline","s":1,"bs":"inverted","ac":"primary"})", d2));
     ShortcutItem d3{};
-    LATTER_CHECK(parse_shortcut_record("entity|script.sos|turn_on|Alert|mdi:bell-ring|1|0|inverted|red||||||", d3));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"script.sos","a":"turn_on","l":"Alert","i":"mdi:bell-ring","cf":1,"s":0,"bs":"inverted","ac":"red"})", d3));
     ShortcutItem d4{};
-    LATTER_CHECK(parse_shortcut_record("entity|light.porch|toggle|Porch|mdi:lightbulb|0|2|inverted|green||||||", d4));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"light.porch","a":"toggle","l":"Porch","i":"mdi:lightbulb","s":2,"bs":"inverted","ac":"green"})", d4));
     ShortcutItem d5{};
-    LATTER_CHECK(parse_shortcut_record("route|app:weather||Weather||0|-1|glass|default||||||", d5));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:weather","l":"Weather","bs":"glass","ac":"default"})", d5));
     ShortcutItem d6{};
-    LATTER_CHECK(parse_shortcut_record("route|app:tools||Tools||0|-1|glass|default||||||", d6));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:tools","l":"Tools","bs":"glass","ac":"default"})", d6));
     sc.dock_items = {d0, d1, d2, d3, d4, d5, d6};
 
     fix.ctx.home_weather_bg = false;
@@ -434,12 +439,12 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     sc = ShortcutsState{};
     sc.live_received = true;
     const char *const kPinRecs[6] = {
-        "route|app:music||Music||0|-1|glass|default||||||",
-        "route|weather:sun||Sun||0|-1|glass|gold||||||",
-        "entity|light.lamp|toggle|Lamp On|mdi:lightbulb-outline|0|1|inverted|default||||||",
-        "entity|light.hall|toggle|Hall Off|mdi:lightbulb|0|0|inverted|primary||||||",
-        "entity|script.sos|turn_on|Emergency|mdi:bell-ring|1|-1|inverted|red||||||",
-        "entity|switch.shed|toggle|Shed|mdi:power|0|2|inverted|orange||||||",
+        R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"default"})",
+        R"({"k":"route","t":"weather:sun","l":"Sun","bs":"glass","ac":"gold"})",
+        R"({"k":"entity","t":"light.lamp","a":"toggle","l":"Lamp On","i":"mdi:lightbulb-outline","s":1,"bs":"inverted","ac":"default"})",
+        R"({"k":"entity","t":"light.hall","a":"toggle","l":"Hall Off","i":"mdi:lightbulb","s":0,"bs":"inverted","ac":"primary"})",
+        R"({"k":"entity","t":"script.sos","a":"turn_on","l":"Emergency","i":"mdi:bell-ring","cf":1,"s":-1,"bs":"inverted","ac":"red"})",
+        R"({"k":"entity","t":"switch.shed","a":"toggle","l":"Shed","i":"mdi:power","s":2,"bs":"inverted","ac":"orange"})",
     };
     for (const char *rec : kPinRecs) {
       ShortcutItem item{};
@@ -547,13 +552,13 @@ void test_home_dock_custom_shortcut_adaptive_glass() {
   sc.live_received = true;
 
   ShortcutItem d0{};
-  LATTER_CHECK(parse_shortcut_record("route|app:music||Music||0|-1|glass|default||||||", d0));
+  LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"default"})", d0));
   ShortcutItem d1{};
-  LATTER_CHECK(parse_shortcut_record("entity|automation.bear|trigger|Bear|mdi:teddy-bear|1|1|glass|default||||||", d1));
+  LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"automation.bear","a":"trigger","l":"Bear","i":"mdi:teddy-bear","cf":1,"s":1,"bs":"glass","ac":"default"})", d1));
   ShortcutItem d2{};
-  LATTER_CHECK(parse_shortcut_record("entity|light.desk|toggle|Desk|mdi:lightbulb|0|1|glass|primary||||||", d2));
+  LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"light.desk","a":"toggle","l":"Desk","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"primary"})", d2));
   ShortcutItem d3{};
-  LATTER_CHECK(parse_shortcut_record("entity|automation.bear|trigger|Bear|mdi:teddy-bear|1|-1|glass|default||||||", d3));
+  LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"automation.bear","a":"trigger","l":"Bear","i":"mdi:teddy-bear","cf":1,"s":-1,"bs":"glass","ac":"default"})", d3));
   sc.dock_items = {d0, d1, d2, d3};
 
   fix.ctx.home_weather_bg = false;

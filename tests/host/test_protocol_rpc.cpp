@@ -5,46 +5,52 @@ namespace latter_test {
 namespace {
 
 void test_protocol_v1_and_rpc() {
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::CATALOG_REV) == 3U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT) == 4U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::CONFIGURED_COUNT) == 5U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::SLOT_STATES) == 6U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_TARGET_NAME) == 7U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT) == 8U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_MUTED) == 9U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_CAPS) == 10U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::REMOTE_CAPS) == 11U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::SESSION_ACTIVE) == 12U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::COUNT) == 13U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::CATALOG_REV) == 0U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT) == 1U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::CONFIGURED_COUNT) == 2U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::SLOT_STATES) == 3U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_TARGET_NAME) == 4U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT) == 5U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_MUTED) == 6U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_CAPS) == 7U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::REMOTE_CAPS) == 8U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::SESSION_ACTIVE) == 9U);
+  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::COUNT) == 10U);
 
   latter_core::reset_all_proto_rev_guards();
   auto &rem = latter_core::remote_state();
   LATTER_CHECK(rem.catalog_epoch == 0 && rem.catalog_rev == 0);
   LATTER_CHECK(rem.live_epoch == 0 && rem.live_rev == 0);
 
-  std::vector<std::string> rc_tok(static_cast<size_t>(latter_core::RemoteCatalogField::COUNT), "");
-  rc_tok[static_cast<size_t>(latter_core::RemoteCatalogField::CHUNK_INDEX)] = "0";
-  rc_tok[static_cast<size_t>(latter_core::RemoteCatalogField::CHUNK_COUNT)] = "1";
-  rc_tok[static_cast<size_t>(latter_core::RemoteCatalogField::TOTAL_COUNT)] = "2";
-  rc_tok[static_cast<size_t>(latter_core::RemoteCatalogField::SLOTS_META)] =
-      "1|Apple TV|remote.apple_tv|remote|living\x1e"
-      "2|Living TV|media_player.tv|media_player|living";
-  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_packet(100, 1, rc_tok)));
+  const std::string rc_data =
+      R"({"chunk_index":0,"chunk_count":1,"total_count":2,"slots_meta":[)"
+      R"({"i":1,"n":"Apple TV","id":"remote.apple_tv","k":"remote","a":"living"},)"
+      R"({"i":2,"n":"Living TV","id":"media_player.tv","k":"media_player","a":"living"}]})";
+  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_json_packet(100, 1, rc_data)));
   LATTER_CHECK(rem.catalog_epoch == 100 && rem.catalog_rev == 1 && rem.catalog_slots.size() == 2U);
 
-  std::vector<std::string> r_tok(static_cast<size_t>(latter_core::RemoteLiveField::COUNT), "");
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::CATALOG_REV)] = "1";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT)] = "2";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::CONFIGURED_COUNT)] = "2";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::SLOT_STATES)] = "10";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_TARGET_NAME)] = "Marantz AVR";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT)] = "42";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_MUTED)] = "1";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_CAPS)] = "15";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::REMOTE_CAPS)] = "1";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::SESSION_ACTIVE)] = "1";
+  auto make_rl = [](int active_slot, const char *vol_pct_json, bool muted, int vol_caps,
+                    int rem_caps, bool sess_active) {
+    std::string d;
+    latter_core::JsonWriter jw(d);
+    jw.begin_object();
+    jw.kv_int("catalog_rev", 1);
+    jw.kv_int("active_slot", active_slot);
+    jw.kv_int("configured_count", 2);
+    jw.kv_str("slot_states", "10");
+    jw.kv_str("vol_target_name", "Marantz AVR");
+    jw.key("vol_pct");
+    jw.val_raw(vol_pct_json);
+    jw.kv_bool("vol_muted", muted);
+    jw.kv_int("vol_caps", vol_caps);
+    jw.kv_int("remote_caps", rem_caps);
+    jw.kv_bool("session_active", sess_active);
+    jw.end_object();
+    return d;
+  };
 
-  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 1, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(100, 1, make_rl(2, "42", true, 15, 1, true))));
   LATTER_CHECK(rem.live_epoch == 100 && rem.live_rev == 1 && rem.active_slot == 1 && rem.configured_count == 2);
   LATTER_CHECK(rem.catalog_slots[0].is_on && !rem.catalog_slots[1].is_on);
   LATTER_CHECK(rem.vol_target_name == "Marantz AVR" && rem.vol_pct == 42 && rem.vol_muted &&
@@ -52,136 +58,146 @@ void test_protocol_v1_and_rpc() {
                rem.session_active);
 
   // Nullable/empty vol_pct -> -1; out-of-range vol_pct clamps to 0..100
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT)] = "";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_MUTED)] = "0";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_CAPS)] = "2";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::REMOTE_CAPS)] = "0";
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::SESSION_ACTIVE)] = "0";
-  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 2, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(100, 2, make_rl(2, "null", false, 2, 0, false))));
   LATTER_CHECK(rem.vol_pct == -1 && !rem.vol_muted && rem.vol_caps == 2U && rem.remote_caps == 0U &&
                !rem.session_active);
 
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT)] = "135";
-  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 3, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(100, 3, make_rl(2, "135", false, 2, 0, false))));
   LATTER_CHECK(rem.vol_pct == 100);
 
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT)] = "9";
-  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 3, r_tok)));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(100, 3, make_rl(9, "135", false, 2, 0, false))));
   LATTER_CHECK(rem.active_slot == 1);
 
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT)] = "3";
-  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 4, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(100, 4, make_rl(3, "135", false, 2, 0, false))));
   LATTER_CHECK(rem.live_epoch == 100 && rem.live_rev == 4 && rem.active_slot == 2);
 
-  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(build_proto_packet(100, 3, r_tok)));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(100, 3, make_rl(3, "135", false, 2, 0, false))));
   LATTER_CHECK(rem.active_slot == 2);
 
-  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_packet(200, 1, rc_tok)));
-  r_tok[static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT)] = "1";
-  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(200, 1, r_tok)));
+  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_json_packet(200, 1, rc_data)));
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(200, 1, make_rl(1, "135", false, 2, 0, false))));
   LATTER_CHECK(rem.live_epoch == 200 && rem.live_rev == 1 && rem.active_slot == 0);
 
   latter_core::reset_all_proto_rev_guards();
   LATTER_CHECK(rem.live_epoch == 0 && rem.live_rev == 0);
   // Misaligned catalog_rev before catalog commits is rejected cleanly
-  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(build_proto_packet(200, 1, r_tok)));
-  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_packet(200, 1, rc_tok)));
-  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(build_proto_packet(200, 1, r_tok)));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(200, 1, make_rl(1, "135", false, 2, 0, false))));
+  LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_json_packet(200, 1, rc_data)));
+  LATTER_CHECK(latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(200, 1, make_rl(1, "135", false, 2, 0, false))));
 
-  const std::string bad_v2 = std::string("v2\x1f") + "200\x1f" + "9\x1f" + "1\x1f" + "1\x1f" + "a";
-  const std::string sub_floor = std::string("v1\x1f") + "200";
+  const std::string bad_v2 = R"({"v":2,"e":200,"r":9,"d":{"catalog_rev":1}})";
+  const std::string missing_d = R"({"v":1,"e":200,"r":9})";
+  const std::string legacy_delim = std::string("v1\x1f") + "200\x1f" + "1";
   LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(bad_v2));
-  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_proto_area_telemetry_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_proto_media_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_proto_weather_payload(sub_floor));
-  LATTER_CHECK(!latter_core::parse_proto_calendar_payload(sub_floor));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(missing_d));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(legacy_delim));
+  LATTER_CHECK(!latter_core::parse_proto_area_telemetry_payload(missing_d));
+  LATTER_CHECK(!latter_core::parse_proto_media_payload(missing_d));
+  LATTER_CHECK(!latter_core::parse_proto_weather_payload(missing_d));
+  LATTER_CHECK(!latter_core::parse_proto_calendar_payload(missing_d));
 
   latter_core::reset_all_proto_rev_guards();
 
-  std::vector<std::string> area_t(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT), "");
-  area_t[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_ID)] = "office";
-  area_t[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_NAME)] = "Office";
-  area_t[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_TEMP)] = "71.5";
-  area_t[static_cast<size_t>(latter_core::AreaTelemetryField::LIGHTS_ON)] = "2";
-  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(build_proto_packet(10, 1, area_t)));
+  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(
+      build_proto_kv_packet(10, 1,
+                            {{"area_id", "office"},
+                             {"area_name", "Office"},
+                             {"area_temp", "71.5"},
+                             {"lights_on", "2"}})));
   LATTER_CHECK(latter_core::area_ctx_state().area_id == "office");
   LATTER_CHECK(latter_core::area_ctx_state().lights_on == 2);
 
-  std::vector<std::string> cfg_t(static_cast<size_t>(latter_core::DeviceRuntimeConfigField::COUNT), "");
-  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::SECURITY_PIN_POLICY)] = "require_pin";
-  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(build_proto_packet(10, 1, cfg_t)));
+  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(
+      build_proto_kv_packet(10, 1, {{"security_pin_policy", "require_pin"}})));
   LATTER_CHECK(latter_core::area_ctx_state().security_pin_policy == "require_pin");
   LATTER_CHECK(latter_core::activity_source_mask() == latter_core::kActivitySourceAll);
 
-  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_CARD)] = "1";
-  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_SOURCES)] = "calendar,timers,future_key";
-  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(build_proto_packet(10, 2, cfg_t)));
+  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(
+      build_proto_kv_packet(10, 2,
+                            {{"security_pin_policy", "require_pin"},
+                             {"activity_card", "1"},
+                             {"activity_sources", "calendar,timers,future_key"}})));
   LATTER_CHECK(latter_core::activity_source_mask() == ((1U << 5) | (1U << 1)));
 
-  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_CARD)] = "0";
-  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(build_proto_packet(10, 3, cfg_t)));
+  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(
+      build_proto_kv_packet(10, 3, {{"activity_card", "0"}})));
   LATTER_CHECK(latter_core::activity_source_mask() == 0);
 
-  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_CARD)] = "";
-  cfg_t[static_cast<size_t>(latter_core::DeviceRuntimeConfigField::ACTIVITY_SOURCES)] = "";
-  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(build_proto_packet(10, 4, cfg_t)));
+  LATTER_CHECK(latter_core::parse_proto_device_runtime_config_payload(
+      build_proto_kv_packet(10, 4, {{"activity_card", ""}, {"activity_sources", ""}})));
   LATTER_CHECK(latter_core::activity_source_mask() == latter_core::kActivitySourceAll);
 
-  std::vector<std::string> media_t(static_cast<size_t>(latter_core::MediaField::COUNT), "");
-  media_t[static_cast<size_t>(latter_core::MediaField::STATE)] = "playing";
-  media_t[static_cast<size_t>(latter_core::MediaField::TITLE)] = "Time";
-  media_t[static_cast<size_t>(latter_core::MediaField::VOLUME)] = "1";
-  media_t[static_cast<size_t>(latter_core::MediaField::LAST_SPEAKER)] = "media_player.office_speaker";
-  media_t[static_cast<size_t>(latter_core::MediaField::IS_LOCAL)] = "1";
-  LATTER_CHECK(latter_core::parse_proto_media_payload(build_proto_packet(10, 1, media_t)));
+  LATTER_CHECK(latter_core::parse_proto_media_payload(
+      build_proto_kv_packet(10, 1,
+                            {{"state", "playing"},
+                             {"title", "Time"},
+                             {"volume", "1"},
+                             {"last_speaker", "media_player.office_speaker"},
+                             {"is_local", "1"}})));
   LATTER_CHECK(latter_core::media_state().has_volume);
   LATTER_CHECK(std::fabs(latter_core::media_state().volume - 0.01f) < 0.0005f);
   LATTER_CHECK(latter_core::media_state().last_speaker == "media_player.office_speaker");
   LATTER_CHECK(latter_core::media_state().is_local);
 
-  media_t[static_cast<size_t>(latter_core::MediaField::VOLUME)] = "";
-  LATTER_CHECK(latter_core::parse_proto_media_payload(build_proto_packet(10, 2, media_t)));
+  LATTER_CHECK(latter_core::parse_proto_media_payload(
+      build_proto_kv_packet(10, 2,
+                            {{"state", "playing"},
+                             {"title", "Time"},
+                             {"last_speaker", "media_player.office_speaker"},
+                             {"is_local", "1"}},
+                            {{"volume", "null"}})));
   LATTER_CHECK(!latter_core::media_state().has_volume);
   LATTER_CHECK(std::fabs(latter_core::media_state().volume - 0.01f) < 0.0005f);
 
-  media_t[static_cast<size_t>(latter_core::MediaField::VOLUME)] = "100";
-  LATTER_CHECK(latter_core::parse_proto_media_payload(build_proto_packet(10, 3, media_t)));
+  LATTER_CHECK(latter_core::parse_proto_media_payload(
+      build_proto_kv_packet(10, 3,
+                            {{"state", "playing"},
+                             {"title", "Time"},
+                             {"volume", "100"},
+                             {"last_speaker", "media_player.office_speaker"},
+                             {"is_local", "1"}})));
   LATTER_CHECK(latter_core::media_state().has_volume);
   LATTER_CHECK(std::fabs(latter_core::media_state().volume - 1.00f) < 0.0005f);
-  static_assert(static_cast<size_t>(latter_core::MediaField::IS_DEFAULT_SPEAKER) == 23U);
-  static_assert(static_cast<size_t>(latter_core::MediaField::COUNT) == 24U);
-  static_assert(static_cast<size_t>(latter_core::WeatherField::TEMP_UNIT) == 17U);
-  static_assert(static_cast<size_t>(latter_core::WeatherField::COUNT) == 18U);
+  static_assert(static_cast<size_t>(latter_core::MediaField::IS_DEFAULT_SPEAKER) == 20U);
+  static_assert(static_cast<size_t>(latter_core::MediaField::COUNT) == 21U);
+  static_assert(static_cast<size_t>(latter_core::WeatherField::TEMP_UNIT) == 14U);
+  static_assert(static_cast<size_t>(latter_core::WeatherField::COUNT) == 15U);
 
-  std::vector<std::string> weather_t(static_cast<size_t>(latter_core::WeatherField::COUNT), "");
-  weather_t[static_cast<size_t>(latter_core::WeatherField::CONDITION)] = "sunny";
-  weather_t[static_cast<size_t>(latter_core::WeatherField::TEMPERATURE)] = "68";
-  weather_t[static_cast<size_t>(latter_core::WeatherField::WIND_BEARING)] = "247.5";
-  weather_t[static_cast<size_t>(latter_core::WeatherField::SUN_STATE)] = "above_horizon";
-  weather_t[static_cast<size_t>(latter_core::WeatherField::MOON_PHASE)] = "waxing_gibbous";
-  weather_t[static_cast<size_t>(latter_core::WeatherField::TEMP_UNIT)] = "C";
-  LATTER_CHECK(latter_core::parse_proto_weather_payload(build_proto_packet(10, 1, weather_t)));
+  LATTER_CHECK(latter_core::parse_proto_weather_payload(
+      build_proto_kv_packet(10, 1,
+                            {{"condition", "sunny"},
+                             {"temperature", "68"},
+                             {"wind_bearing", "247.5"},
+                             {"sun_state", "above_horizon"},
+                             {"moon_phase", "waxing_gibbous"},
+                             {"temp_unit", "C"}})));
   LATTER_CHECK(latter_core::weather_state().condition == "sunny");
   LATTER_CHECK(latter_core::weather_state().sun_state == "above_horizon");
   LATTER_CHECK(std::fabs(latter_core::weather_state().wind_bearing - 247.5f) < 0.01f);
   LATTER_CHECK(latter_core::weather_state().temp_unit == "C");
   LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 0);
 
-  std::vector<std::string> min_weather(latter_core::kProtocolMinRequiredFields, "");
-  if (min_weather.size() > static_cast<size_t>(latter_core::WeatherField::CONDITION)) {
-    min_weather[static_cast<size_t>(latter_core::WeatherField::CONDITION)] = "clear-night";
-  }
-  LATTER_CHECK(latter_core::parse_proto_weather_payload(build_proto_packet(10, 2, min_weather)));
-  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 1);
+  // Sparse JSON payloads omit unchanged/empty optional keys without warning spam,
+  // and forward-extended unknown keys (nested objects/arrays/scalars) are skipped silently.
+  LATTER_CHECK(latter_core::parse_proto_weather_payload(
+      build_proto_json_packet(10, 2, R"({"condition":"clear-night"})")));
+  LATTER_CHECK(latter_core::weather_state().condition == "clear-night");
+  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 0);
 
-  std::vector<std::string> future_cal(static_cast<size_t>(latter_core::CalendarField::COUNT) + 3, "future_ext");
-  future_cal[static_cast<size_t>(latter_core::CalendarField::SUMMARY)] = "Today|09:00|Standup";
-  future_cal[static_cast<size_t>(latter_core::CalendarField::EVENT_COUNT)] = "1";
-  LATTER_CHECK(latter_core::parse_proto_calendar_payload(build_proto_packet(10, 1, future_cal)));
+  LATTER_CHECK(latter_core::parse_proto_calendar_payload(build_proto_json_packet(
+      10, 1,
+      R"({"count":1,"summary":[{"t":"TODAY 09:00","ti":"Standup","l":"","ad":0}],)"
+      R"("future_ext_obj":{"nested":[1,2,3],"ok":true},"future_ext_str":"v010"})")));
   LATTER_CHECK(latter_core::calendar_state().count == 1);
-  // Forward-extended tail fields (got > expected) are tolerated silently without warning spam.
-  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 1);
+  LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 0);
 
   struct FakeOutbox {
     std::vector<std::string> frames;
@@ -560,16 +576,33 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     reset_all_proto_rev_guards();
     shortcuts_state() = ShortcutsState{};
     std::string dock24;
-    for (int i = 0; i < 24; ++i) {
-      if (i > 0) dock24.push_back(kProtocolRecordSep);
-      dock24 += "entity|light.item_" + std::to_string(i) + "|toggle|Light " + std::to_string(i) + "|mdi:lightbulb|0|0||||||||";
+    {
+      JsonWriter jw(dock24);
+      jw.begin_array();
+      for (int i = 0; i < 24; ++i) {
+        jw.begin_object();
+        jw.kv_str("k", "entity");
+        jw.kv_str("t", "light.item_" + std::to_string(i));
+        jw.kv_str("a", "toggle");
+        jw.kv_str("l", "Light " + std::to_string(i));
+        jw.kv_str("i", "mdi:lightbulb");
+        jw.kv_int("s", 0);
+        jw.end_object();
+      }
+      jw.end_array();
     }
-    std::vector<std::string> sc_tok(static_cast<size_t>(ShortcutsField::COUNT), "");
-    sc_tok[static_cast<size_t>(ShortcutsField::CHUNK_INDEX)] = "0";
-    sc_tok[static_cast<size_t>(ShortcutsField::CHUNK_COUNT)] = "1";
-    sc_tok[static_cast<size_t>(ShortcutsField::DOCK_ITEMS)] = dock24;
-    sc_tok[static_cast<size_t>(ShortcutsField::PINNED_TOTAL)] = "0";
-    LATTER_CHECK(parse_proto_shortcuts_payload(build_proto_packet(24, 1, sc_tok)));
+    std::string sc_d;
+    {
+      JsonWriter jw(sc_d);
+      jw.begin_object();
+      jw.kv_int("chunk_index", 0);
+      jw.kv_int("chunk_count", 1);
+      jw.key("dock_items");
+      jw.val_raw(dock24);
+      jw.kv_int("pinned_total", 0);
+      jw.end_object();
+    }
+    LATTER_CHECK(parse_proto_shortcuts_payload(build_proto_json_packet(24, 1, sc_d)));
     LATTER_CHECK(shortcuts_state().dock_items.size() == 24U);
   }
 
@@ -601,15 +634,31 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     LATTER_CHECK(!latter_rpc::has_pin_session_key());
     LATTER_CHECK(latter_rpc::wrap_pin_code("lock.front_door", "unlock", "123456").empty());
 
-    LATTER_CHECK(latter_rpc::set_pin_session_key(
-        "11223344", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+    // HKDF-SHA256 rejects null/all-zero PSK and empty boot_id
+    const uint8_t zero_psk[latter_rpc::kPinSessionKeyBytes]{};
+    LATTER_CHECK(!latter_rpc::derive_pin_session_key(nullptr, "1001"));
+    LATTER_CHECK(!latter_rpc::derive_pin_session_key(zero_psk, "1001"));
+    uint8_t psk[latter_rpc::kPinSessionKeyBytes]{};
+    for (size_t i = 0; i < latter_rpc::kPinSessionKeyBytes; ++i) psk[i] = static_cast<uint8_t>(i + 1U);
+    LATTER_CHECK(!latter_rpc::derive_pin_session_key(psk, ""));
+    LATTER_CHECK(!latter_rpc::has_pin_session_key());
+
+    // HKDF-SHA256 deterministic derivation and boot_id rotation
+    LATTER_CHECK(latter_rpc::derive_pin_session_key(psk, "123456789"));
     LATTER_CHECK(latter_rpc::has_pin_session_key());
+    const std::string kid1 = latter_rpc::detail::pin_session_state().key_id;
+    LATTER_CHECK(kid1.size() == 8U);
     const std::string w1 = latter_rpc::wrap_pin_code("lock.front_door", "unlock", "987654321012");
     const std::string w2 = latter_rpc::wrap_pin_code("lock.front_door", "unlock", "987654321012");
-    LATTER_CHECK(w1.rfind("v1:11223344:", 0) == 0U);
-    LATTER_CHECK(w2.rfind("v1:11223344:", 0) == 0U);
+    LATTER_CHECK(w1.rfind("v1:" + kid1 + ":", 0) == 0U);
+    LATTER_CHECK(w2.rfind("v1:" + kid1 + ":", 0) == 0U);
     LATTER_CHECK(w1 != w2);
     LATTER_CHECK(w1.find("987654321012") == std::string::npos);
+
+    LATTER_CHECK(latter_rpc::derive_pin_session_key_u32(psk, 123456789U));
+    LATTER_CHECK(std::string(latter_rpc::detail::pin_session_state().key_id) == kid1);
+    LATTER_CHECK(latter_rpc::derive_pin_session_key(psk, "987654321"));
+    LATTER_CHECK(std::string(latter_rpc::detail::pin_session_state().key_id) != kid1);
 
     std::string secret = "123456789012";
     const char *raw_ptr = secret.data();
@@ -913,22 +962,23 @@ void test_sram_psram_budget_and_http_stall_guards() {
 void test_proto_wire_escaping_and_base_fold() {
   using namespace latter_core;
 
-  // 1. proto_escape_subfield / proto_unescape_subfield exact round-trip for \, |, ;
+  // 1. Compact JSON escaping / unescaping exact round-trip for quotes, \, |, ;, control chars
   {
-    const std::string raw = "A\\B|C;D\\\\|;";
-    const std::string esc = proto_escape_subfield(raw);
-    LATTER_CHECK(esc == "A\\\\B\\pC\\sD\\\\\\\\\\p\\s");
-    LATTER_CHECK(proto_unescape_subfield(esc) == raw);
-    LATTER_CHECK(proto_escape_subfield("").empty());
-    LATTER_CHECK(proto_unescape_subfield("").empty());
+    const std::string raw = "A\\B|C;D\"E\n\t\\\\|;";
+    std::string esc;
+    esc.push_back('"');
+    append_json_escaped(esc, raw);
+    esc.push_back('"');
+    JsonCursor cur(esc);
+    std::string dec;
+    LATTER_CHECK(cur.read_string(dec) && dec == raw);
   }
 
-  // 2. parse_calendar_records(): unescapes time, summary/title, and location subfields
+  // 2. parse_calendar_records(): decodes JSON objects preserving literal |, ;, \ and quotes
   {
     const std::string wire =
-        std::string("TODAY 09:00\\s PDT|Q1 \\p Review \\s Ops|Suite \\\\A\\p1|0") +
-        kProtocolRecordSep +
-        "TOMORROW|1:1 \\s Sync|HQ\\\\2\\sWest|1";
+        R"([{"t":"TODAY 09:00; PDT","ti":"Q1 | Review ; Ops","l":"Suite \\A|1","ad":0},)"
+        R"({"t":"TOMORROW","ti":"1:1 ; Sync","l":"HQ\\2;West","ad":1}])";
     CalendarRecord recs[4]{};
     const size_t n = parse_calendar_records(wire, recs, 4);
     LATTER_CHECK(n == 2U);
@@ -942,30 +992,30 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(recs[1].all_day);
   }
 
-  // 3. parse_broadcast_phrases(): unescapes BEFORE truncating to 64 bytes (escaped input > 64 B!)
+  // 3. parse_broadcast_phrases(): unescapes JSON BEFORE truncating to 64 bytes
   {
-    const std::string long_escaped = std::string(60U, 'a') + "\\s\\s\\s\\s";  // 68 wire bytes -> 64 raw bytes
-    LATTER_CHECK(long_escaped.size() == 68U);
-    const std::string wire =
-        std::string("Dinner\\s kids\\p now \\\\ home") +
-        kProtocolRecordSep + long_escaped +
-        kProtocolRecordSep + std::string(70U, 'b');
+    std::string wire;
+    {
+      JsonWriter jw(wire);
+      jw.begin_array();
+      jw.val_str("Dinner; kids| now \\ home");
+      jw.val_str(std::string(60U, 'a') + "\"\"\"\"");
+      jw.val_str(std::string(70U, 'b'));
+      jw.end_array();
+    }
     std::vector<std::string> phrases;
     const int n = parse_broadcast_phrases(wire, phrases);
     LATTER_CHECK(n == 3);
     LATTER_CHECK(phrases[0] == "Dinner; kids| now \\ home");
     LATTER_CHECK(phrases[1].size() == 64U);
-    LATTER_CHECK(phrases[1] == std::string(60U, 'a') + ";;;;");
+    LATTER_CHECK(phrases[1] == std::string(60U, 'a') + "\"\"\"\"");
     LATTER_CHECK(phrases[2].size() == 64U);
     LATTER_CHECK(phrases[2] == std::string(64U, 'b'));
   }
 
-  // 4. parse_calendar_locations_catalog(): unescapes \, |, ; in every entry
+  // 4. parse_calendar_locations_catalog(): decodes JSON string array preserving \, |, ;
   {
-    const std::string wire =
-        std::string("Office \\s East") + kProtocolRecordSep +
-        "Lab \\p B" + kProtocolRecordSep +
-        "Home \\\\ HQ";
+    const std::string wire = R"(["Office ; East","Lab | B","Home \\ HQ"])";
     std::string locs[4];
     const size_t n = parse_calendar_locations_catalog(wire, locs, 4);
     LATTER_CHECK(n == 3U);
@@ -974,16 +1024,20 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(locs[2] == "Home \\ HQ");
   }
 
-  // 5. build_music_track_key() & emit_music_lyrics_fetch(): escape title/artist symmetrically with HA lyrics.py
+  // 5. build_music_track_key() & emit_music_lyrics_fetch(): compact JSON 2-element array
   {
     const std::string title = "Run | Hide; Go\\Now";
     const std::string artist = "A|B;C\\D";
     const std::string key = build_music_track_key(title, artist);
-    LATTER_CHECK(key == "Run \\p Hide\\s Go\\\\Now|A\\pB\\sC\\\\D");
-    std::string_view parts[3];
-    LATTER_CHECK(proto_split_fields(key, parts, 3, '|') == 2U);
-    LATTER_CHECK(proto_unescape_subfield(parts[0]) == title);
-    LATTER_CHECK(proto_unescape_subfield(parts[1]) == artist);
+    LATTER_CHECK(key == R"(["Run | Hide; Go\\Now","A|B;C\\D"])");
+    JsonCursor cur(key);
+    JsonArrayIter ait{};
+    LATTER_CHECK(cur.enter_array(ait));
+    std::string k_title, k_artist;
+    LATTER_CHECK(cur.next_elem(ait) && cur.read_string(k_title));
+    LATTER_CHECK(cur.next_elem(ait) && cur.read_string(k_artist));
+    LATTER_CHECK(!cur.next_elem(ait) && cur.ok());
+    LATTER_CHECK(k_title == title && k_artist == artist);
 
     media_state() = MediaState{};
     media_state().title = title;
@@ -996,11 +1050,10 @@ void test_proto_wire_escaping_and_base_fold() {
     std::string joined;
     for (const auto &f : rpc_box.published) joined += f;
     LATTER_CHECK(joined.find("\"mode\":\"lyrics_fetch\"") != std::string::npos);
-    // JSON-escaped form of "Run \p Hide\s Go\\Now|A\pB\sC\\D"
-    LATTER_CHECK(joined.find("Run \\\\p Hide\\\\s Go\\\\\\\\Now|A\\\\pB\\\\sC\\\\\\\\D") != std::string::npos);
+    LATTER_CHECK(joined.find("Run | Hide; Go") != std::string::npos);
   }
 
-  // 6. collect_active_world_clocks(): unescapes cols[1] before matching custom_lbl
+  // 6. collect_active_world_clocks(): parses world_clocks_summary JSON array & matches custom_lbl
   {
     PersistedDevicePrefs p{};
     p.show_utc_clock = false;
@@ -1009,7 +1062,8 @@ void test_proto_wire_escaping_and_base_fold() {
                  sizeof(p.world_clocks_spec) - 1U);
     AreaContextState ac{};
     ac.world_clocks_summary =
-        "America/Los_Angeles|Other|PST|-480|0;America/Los_Angeles|HQ\\\\West|PDT|-420|1";
+        R"([{"z":"America/Los_Angeles","l":"Other","a":"PST","o":-480,"d":0},)"
+        R"({"z":"America/Los_Angeles","l":"HQ\\West","a":"PDT","o":-420,"d":1}])";
     WorldClockEntry entries[kMaxWorldClocks + 1]{};
     const int n = collect_active_world_clocks(p, ac, entries);
     LATTER_CHECK(n == 2);
@@ -1023,12 +1077,11 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(!entries[1].is_dst);
   }
 
-  // 7. parse_cameras_records(): unescapes f[4] (unlock_entity) alongside entity_id/name/area_id
+  // 7. parse_cameras_records(): parses JSON objects preserving \, |, ; in all fields
   {
     const std::string wire =
-        std::string("camera.front\\sdoor|Front \\p Entry|area\\\\foyer|0x3F|lock.front\\sdoor\\p1\\\\a") +
-        kProtocolRecordSep +
-        "camera.back|Back Yard|backyard|0x05|lock.back_gate";
+        R"([{"id":"camera.front;door","n":"Front | Entry","a":"area\\foyer","c":63,"u":"lock.front;door|1\\a"},)"
+        R"({"id":"camera.back","n":"Back Yard","a":"backyard","c":5,"u":"lock.back_gate"}])";
     std::vector<CameraRecord> cams;
     const int n = parse_cameras_records(wire, cams);
     LATTER_CHECK(n == 2);
@@ -1041,7 +1094,7 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(cams[1].unlock_entity == "lock.back_gate");
   }
 
-  // 8. modules/base.yaml fold & removed hook pointers / dead code source-level invariants
+  // 8. modules/base.yaml fold & removed hook pointers / set_pin_key zero-legacy source invariants
   {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
@@ -1050,6 +1103,9 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
+    LATTER_CHECK(sys_core.find("refresh_pin_session_key_from_api") != std::string::npos);
+    LATTER_CHECK(sys_core.find("try_handle_pin_session_key_command") == std::string::npos);
+    LATTER_CHECK(sys_core.find("set_pin_key") == std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_ha_client_connected") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_proto_domain_pushed") == std::string::npos);
@@ -1072,34 +1128,34 @@ void test_proto_wire_escaping_and_base_fold() {
     prefs = PersistedDevicePrefs{};
 
     // dispatch_proto_domain_push handles all 15 canonical domains
-    std::vector<std::string> w_tok(static_cast<size_t>(WeatherField::COUNT), "");
-    w_tok[static_cast<size_t>(WeatherField::CONDITION)] = "rainy";
-    w_tok[static_cast<size_t>(WeatherField::TEMPERATURE)] = "61.5";
-    LATTER_CHECK(dispatch_proto_domain_push("weather_forecast", build_proto_packet(700, 1, w_tok), 5000U));
+    LATTER_CHECK(dispatch_proto_domain_push(
+        "weather_forecast",
+        build_proto_kv_packet(700, 1, {{"condition", "rainy"}, {"temperature", "61.5"}}), 5000U));
     LATTER_CHECK(weather_state().condition == "rainy");
-    std::vector<std::string> cfg_tok(static_cast<size_t>(DeviceRuntimeConfigField::COUNT), "");
-    cfg_tok[static_cast<size_t>(DeviceRuntimeConfigField::HOME_CATEGORIES)] = "alarm,thermostat";
-    LATTER_CHECK(dispatch_proto_domain_push("device_runtime_config", build_proto_packet(700, 1, cfg_tok), 5000U));
-    std::vector<std::string> hh_tok(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
-    hh_tok[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "0";
-    hh_tok[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "1";
-    hh_tok[static_cast<size_t>(HomeHubCatalogField::ALARMS_META)] = "alarm_control_panel.home|Home Alarm||63";
-    LATTER_CHECK(dispatch_proto_domain_push("home_hub_catalog", build_proto_packet(700, 1, hh_tok), 5000U));
+    LATTER_CHECK(dispatch_proto_domain_push(
+        "device_runtime_config",
+        build_proto_kv_packet(700, 1, {{"home_categories", "alarm,thermostat"}}), 5000U));
+    LATTER_CHECK(dispatch_proto_domain_push(
+        "home_hub_catalog",
+        build_proto_json_packet(
+            700, 1,
+            R"({"chunk_index":0,"chunk_count":1,"alarms_meta":[{"id":"alarm_control_panel.home","n":"Home Alarm","a":"","c":63}]})"),
+        5000U));
     LATTER_CHECK(home_hub_state().alarm_count() == 1 &&
                  home_hub_state().alarms[0].entity_id == "alarm_control_panel.home");
-    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasCatalogField::COUNT), "");
-    cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_INDEX)] = "0";
-    cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_COUNT)] = "1";
-    cam_tok[static_cast<size_t>(CamerasCatalogField::CAMERAS_SUMMARY)] = "camera.front|Front|entry|9|";
-    LATTER_CHECK(dispatch_proto_domain_push("cameras_catalog", build_proto_packet(700, 1, cam_tok), 5000U));
+    LATTER_CHECK(dispatch_proto_domain_push(
+        "cameras_catalog",
+        build_proto_json_packet(
+            700, 1,
+            R"({"chunk_index":0,"chunk_count":1,"cameras_summary":[{"id":"camera.front","n":"Front","a":"entry","c":9,"u":""}]})"),
+        5000U));
     LATTER_CHECK(count_configured_cameras(cameras_state()) == 1);
-    LATTER_CHECK(!dispatch_proto_domain_push("unknown_domain", "v1\x1f" "1\x1f" "1", 5000U));
+    LATTER_CHECK(!dispatch_proto_domain_push("unknown_domain", R"({"v":1,"e":1,"r":1,"d":{}})", 5000U));
 
-    // try_handle_pin_session_key_command
+    // Legacy set_pin_key command is never accepted; HKDF derives from Noise PSK + boot_id
     latter_rpc::clear_pin_session_key();
-    LATTER_CHECK(!try_handle_pin_session_key_command("restart"));
-    LATTER_CHECK(try_handle_pin_session_key_command(
-        "set_pin_key:a1b2c3d4:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    LATTER_CHECK(!latter_rpc::has_pin_session_key());
+    (void)derive_test_pin_session_key(0x33U, "777");
     LATTER_CHECK(latter_rpc::has_pin_session_key());
     latter_rpc::clear_pin_session_key();
 
@@ -1238,29 +1294,27 @@ void test_area_light_color_slots_and_rpc() {
   LATTER_CHECK(std::fabs(sat) < 0.01f);
   LATTER_CHECK(format_hex_rgb_u24(0x3388FFU) == "#3388FF");
 
-  // 2. 9-column latter_set_slots parsing & live LIGHT_DETAIL sync outside local edit guard
+  // 2. JSON latter_set_slots parsing & live LIGHT_DETAIL sync outside local edit guard
   reset_runtime_state();
   reset_all_proto_rev_guards();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   auto &rt = runtime_state();
-  const std::string rec_on =
-      "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "1\x1f" "72\x1f\x1f" "0\x1f" "#00FF80\x1f" "3100";
-  const std::string rec_off =
-      "Floor Lamp\x1f" "light.floor_lamp\x1f" "light\x1f" "0\x1f" "0";
+  const std::string slots_init =
+      R"([{"n":"Desk Lamp","id":"light.desk_lamp","t":"light","a":1,"lv":72,"col":"#00FF80","k":3100},)"
+      R"({"n":"Floor Lamp","id":"light.floor_lamp","t":"light","a":0,"lv":0}])";
   bool changed = false;
   LATTER_CHECK(apply_slots_action(
-      1, 1, "", "entities", 1, 1, rec_on + "\x1e" + rec_off, 1000U, true, rt, &changed));
+      1, 1, "", "entities", 1, 1, slots_init, 1000U, true, rt, &changed));
   LATTER_CHECK(changed);
   LATTER_CHECK(rt.area_entity_slots()[0].has_color);
   LATTER_CHECK(rt.area_entity_slots()[0].color_rgb == 0x00FF80U);
   LATTER_CHECK(rt.area_entity_slots()[0].kelvin == 3100);
   LATTER_CHECK(!rt.area_entity_slots()[1].has_color && rt.area_entity_slots()[1].kelvin == 0);
 
-  // 2b. 14-column Area Picker slot parsing populates icon & subtitle and clears them on tail reset
+  // 2b. Area Picker slot parsing populates icon & subtitle and clears them on tail reset
   {
     const std::string rec_area =
-        "Garage\x1f" "garage\x1f" "area\x1f" "1\x1f" "-1\x1f\x1f" "0\x1f\x1f\x1f\x1f\x1f\x1f"
-        "mdi:garage\x1f" "71° · 2 on";
+        R"([{"n":"Garage","id":"garage","t":"area","a":1,"lv":-1,"i":"mdi:garage","sub":"71° · 2 on"}])";
     bool area_changed = false;
     LATTER_CHECK(apply_slots_action(
         10, 10, "", "areas", 1, 1, rec_area, 1200U, false, rt, &area_changed));
@@ -1269,7 +1323,7 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(rt.area_list_slots()[0].icon == "mdi:garage");
     LATTER_CHECK(rt.area_list_slots()[0].subtitle == "71° · 2 on");
     LATTER_CHECK(apply_slots_action(
-        11, 11, "", "areas", 1, 1, "", 1300U, false, rt, &area_changed));
+        11, 11, "", "areas", 1, 1, "[]", 1300U, false, rt, &area_changed));
     LATTER_CHECK(area_changed);
     LATTER_CHECK(rt.area_list_slots()[0].icon.empty() && rt.area_list_slots()[0].subtitle.empty());
   }
@@ -1284,7 +1338,7 @@ void test_area_light_color_slots_and_rpc() {
 
   // Push inside 1500 ms guard window (now = 2500 ms) keeps local state untouched
   const std::string rec_stale =
-      "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "1\x1f" "40\x1f\x1f" "0\x1f" "#FF0000\x1f" "4200";
+      R"([{"n":"Desk Lamp","id":"light.desk_lamp","t":"light","a":1,"lv":40,"col":"#FF0000","k":4200}])";
   LATTER_CHECK(apply_slots_action(2, 2, "", "entities", 1, 1, rec_stale, 2500U, true, rt, &changed));
   LATTER_CHECK(rt.area.color_hex_param == "#00FF80");
   LATTER_CHECK(rt.area.light_insp_kelvin == 3100);
@@ -1298,16 +1352,16 @@ void test_area_light_color_slots_and_rpc() {
   LATTER_CHECK(rt.area.light_insp_kelvin == 4200);
   LATTER_CHECK(rt.area.light_insp_bri_pct == 40);
 
-  // Turning light off clears color/kelvin in slot via 5-col payload
+  // Turning light off clears color/kelvin in slot
   LATTER_CHECK(apply_slots_action(
-      4, 4, "", "entities", 1, 1, "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "0\x1f" "0",
+      4, 4, "", "entities", 1, 1, R"([{"n":"Desk Lamp","id":"light.desk_lamp","t":"light","a":0,"lv":0}])",
       4500U, true, rt, &changed));
   LATTER_CHECK(changed);
   LATTER_CHECK(!rt.area_entity_slots()[0].has_color && rt.area_entity_slots()[0].kelvin == 0);
 
-  // 2b. 12-column packed slot parsing (D-108): col 9=caps, col 10=min_kelvin, col 11=max_kelvin
+  // 2b. Full-attribute slot parsing (D-108): caps, mk, xk
   const std::string rec_caps =
-      "Desk Lamp\x1f" "light.desk_lamp\x1f" "light\x1f" "1\x1f" "65\x1f\x1f" "0\x1f" "#22CCFF\x1f" "3200\x1f" "7\x1f" "2200\x1f" "6000";
+      R"([{"n":"Desk Lamp","id":"light.desk_lamp","t":"light","a":1,"lv":65,"col":"#22CCFF","k":3200,"caps":7,"mk":2200,"xk":6000}])";
   LATTER_CHECK(apply_slots_action(5, 5, "", "entities", 1, 1, rec_caps, 6500U, true, rt, &changed));
   LATTER_CHECK(changed);
   LATTER_CHECK(rt.area_entity_slots()[0].caps == 7U);
@@ -1327,14 +1381,14 @@ void test_area_light_color_slots_and_rpc() {
     home_hub_state().area_climates.clear();
 
     const std::string rec_zero =
-        "Garage\x1f" "climate.garage\x1f" "climate\x1f" "1\x1f" "5\x1f\x1f" "0\x1f\x1f" "0\x1f" "195\x1f" "0\x1f" "0\x1f\x1f" "heat";
+        R"([{"n":"Garage","id":"climate.garage","t":"climate","a":1,"lv":5,"k":0,"caps":195,"sub":"heat"}])";
     LATTER_CHECK(apply_slots_action(20, 20, "", "entities", 1, 1, rec_zero, 7000U, true, rt, &changed));
     LATTER_CHECK(rt.area_entity_slots()[0].has_kelvin && rt.area_entity_slots()[0].kelvin == 0);
     const auto *z0 = find_climate_item_by_id_const("climate.garage");
     LATTER_CHECK(z0 != nullptr && std::fabs(z0->current_temp - 0.0f) < 0.01f);
 
     const std::string rec_neg =
-        "Garage\x1f" "climate.garage\x1f" "climate\x1f" "1\x1f" "5\x1f\x1f" "0\x1f\x1f" "-5\x1f" "195\x1f" "0\x1f" "0\x1f\x1f" "heat";
+        R"([{"n":"Garage","id":"climate.garage","t":"climate","a":1,"lv":5,"k":-5,"caps":195,"sub":"heat"}])";
     LATTER_CHECK(apply_slots_action(21, 21, "", "entities", 1, 1, rec_neg, 7100U, true, rt, &changed));
     LATTER_CHECK(rt.area_entity_slots()[0].has_kelvin && rt.area_entity_slots()[0].kelvin == -5);
     const auto *zneg = find_climate_item_by_id_const("climate.garage");
@@ -1342,7 +1396,7 @@ void test_area_light_color_slots_and_rpc() {
 
     // Non-climate slots keep > 0 kelvin requirement
     const std::string rec_light_zero =
-        "Lamp\x1f" "light.lamp\x1f" "light\x1f" "1\x1f" "50\x1f\x1f" "0\x1f\x1f" "0";
+        R"([{"n":"Lamp","id":"light.lamp","t":"light","a":1,"lv":50,"k":0}])";
     LATTER_CHECK(apply_slots_action(22, 22, "", "entities", 1, 1, rec_light_zero, 7200U, true, rt, &changed));
     LATTER_CHECK(!rt.area_entity_slots()[0].has_kelvin && rt.area_entity_slots()[0].kelvin == 0);
     rt.nav.area_subpage = 0;
@@ -1372,11 +1426,10 @@ void test_area_light_color_slots_and_rpc() {
   emit_area_action("lock.front_door", "unlock", -1, "entry", "123456");
   LATTER_CHECK(box.frames.empty());  // security PIN blocked without session key
 
-  LATTER_CHECK(latter_rpc::set_pin_session_key(
-      "a1b2c3d4", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+  const std::string area_kid = derive_test_pin_session_key(0x77U, "305419896");
   emit_area_action("lock.front_door", "unlock", -1, "entry", "123456");
   LATTER_CHECK(box.frames.size() == 1U);
-  LATTER_CHECK(box.frames[0].find("\"code\":\"v1:a1b2c3d4:") != std::string::npos);
+  LATTER_CHECK(box.frames[0].find("\"code\":\"v1:" + area_kid + ":") != std::string::npos);
 
   latter_rpc::clear_pin_session_key();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
@@ -1656,23 +1709,31 @@ void test_protocol_and_optimistic_sync() {
     LATTER_CHECK(seq2 > seq1);
 
     // Partial ACK for seq1 clears DO_NOT_DISTURB, preserves newer WAKE_GREETING, and does NOT advance prefs_seq yet
-    std::vector<std::string> tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
-    tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "10";
-    tok[static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB)] = "1";
-    tok[static_cast<size_t>(DevicePrefsField::WAKE_GREETING)] = "1";  // stale HA value before seq2
-    tok[static_cast<size_t>(DevicePrefsField::ACKED_BOOT_ID)] = std::to_string(device_boot_id());
-    tok[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)] = std::to_string(seq1);
-    LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(1U, 1U, tok), eff, 1200U));
+    const std::string bid = std::to_string(device_boot_id());
+    const std::string s1 = std::to_string(seq1);
+    const std::string s2 = std::to_string(seq2);
+    LATTER_CHECK(parse_proto_device_prefs_payload(
+        build_proto_kv_packet(1U, 1U,
+                              {{"prefs_seq", "10"},
+                               {"do_not_disturb", "1"},
+                               {"wake_greeting", "1"},
+                               {"acked_boot_id", bid},
+                               {"acked_client_seq", s1}}),
+        eff, 1200U));
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::DO_NOT_DISTURB)).empty());
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::WAKE_GREETING)).any());
     LATTER_CHECK(!p.wake_greeting);  // preserved local edit
     LATTER_CHECK(p.prefs_seq == 0U);  // still dirty -> did not advance prefs_seq
 
     // Cumulative ACK for seq2 clears WAKE_GREETING and advances prefs_seq
-    tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "11";
-    tok[static_cast<size_t>(DevicePrefsField::WAKE_GREETING)] = "0";
-    tok[static_cast<size_t>(DevicePrefsField::ACKED_CLIENT_SEQ)] = std::to_string(seq2);
-    LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(1U, 2U, tok), eff, 1300U));
+    LATTER_CHECK(parse_proto_device_prefs_payload(
+        build_proto_kv_packet(1U, 2U,
+                              {{"prefs_seq", "11"},
+                               {"do_not_disturb", "1"},
+                               {"wake_greeting", "0"},
+                               {"acked_boot_id", bid},
+                               {"acked_client_seq", s2}}),
+        eff, 1300U));
     LATTER_CHECK(p.dirty_mask.empty());
     LATTER_CHECK(p.prefs_seq == 11U);
 
@@ -1717,12 +1778,12 @@ void test_protocol_and_optimistic_sync() {
     auto &rs = runtime_state();
     rs.area.active_area_id = "kitchen";
     bool changed = false;
-    const std::string blob_k = "Kitchen Blinds\x1f" "cover.k_blinds\x1f" "cover\x1f" "1\x1f" "50";
+    const std::string blob_k = R"([{"n":"Kitchen Blinds","id":"cover.k_blinds","t":"cover","a":1,"lv":50}])";
     LATTER_CHECK(apply_slots_action(0, 10, "kitchen", "entities", 1, 1, blob_k, 1000U, true, rs, &changed));
     LATTER_CHECK(changed && rs.area_entity_slots()[0].id == "cover.k_blinds");
     // Proactive push for another area is rejected
     LATTER_CHECK(!apply_slots_action(0, 11, "bedroom", "entities", 1, 1,
-                                     "Bed Light\x1f" "light.bed\x1f" "light\x1f" "1\x1f" "90",
+                                     R"([{"n":"Bed Light","id":"light.bed","t":"light","a":1,"lv":90}])",
                                      1100U, true, rs, &changed));
     // Older push_seq on same channel is rejected
     LATTER_CHECK(!apply_slots_action(0, 9, "kitchen", "entities", 1, 1, blob_k, 1200U, true, rs, &changed));
@@ -1740,7 +1801,8 @@ void test_protocol_and_optimistic_sync() {
 
     // Calendar & Lyrics stale chunk must NOT wipe newer in-flight staging
     reset_calendar_window_store();
-    const std::string ev1 = "2026-12-01\x1f" "2026-12-01\x1f" "600\x1f" "660\x1f" "0\x1f" "0\x1f" "u1\x1f\x1f" "New Ev\x1f\x1f";
+    const std::string ev1 =
+        R"([{"s":"2026-12-01","e":"2026-12-01","sm":600,"em":660,"ad":0,"ci":0,"u":"u1","r":"","t":"New Ev","l":"","d":""}])";
     LATTER_CHECK(!apply_calendar_view_action(5, 20, 0, 2, "2026-12-01", "2026-12-31", ev1));
     LATTER_CHECK(!apply_calendar_view_action(4, 19, 0, 1, "2026-12-01", "2026-12-31", ev1));  // stale ignored
     LATTER_CHECK(apply_calendar_view_action(5, 20, 1, 2, "2026-12-01", "2026-12-31", ev1));   // chunk 1 still commits!
@@ -1748,9 +1810,10 @@ void test_protocol_and_optimistic_sync() {
 
     auto &lyr = rs.music.lyrics;
     lyr.clear();
-    LATTER_CHECK(!apply_music_lyrics_action(7, 30, 0, 2, "Song|Artist", true, "0\x1fLine 1", lyr));
-    LATTER_CHECK(!apply_music_lyrics_action(6, 29, 0, 1, "Song|Artist", true, "0\x1fStale", lyr));
-    LATTER_CHECK(apply_music_lyrics_action(7, 30, 1, 2, "Song|Artist", true, "1000\x1fLine 2", lyr));
+    const std::string ltk = build_music_track_key("Song", "Artist");
+    LATTER_CHECK(!apply_music_lyrics_action(7, 30, 0, 2, ltk, true, R"([[0,"Line 1"]])", lyr));
+    LATTER_CHECK(!apply_music_lyrics_action(6, 29, 0, 1, ltk, true, R"([[0,"Stale"]])", lyr));
+    LATTER_CHECK(apply_music_lyrics_action(7, 30, 1, 2, ltk, true, R"([[1000,"Line 2"]])", lyr));
     LATTER_CHECK(lyr.lines.size() == 2U);
   }
 
@@ -1760,30 +1823,26 @@ void test_protocol_and_optimistic_sync() {
     reset_all_proto_rev_guards();
     auto &ac = area_ctx_state();
     auto &hub = home_hub_state();
-    std::vector<std::string> tok(static_cast<size_t>(AreaTelemetryField::COUNT), "");
-    tok[static_cast<size_t>(AreaTelemetryField::AREA_ID)] = "office";
-    tok[static_cast<size_t>(AreaTelemetryField::AREA_NAME)] = "Office";
-    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_packet(1U, 1U, tok), ac));
+    LATTER_CHECK(parse_proto_area_telemetry_payload(
+        build_proto_kv_packet(1U, 1U, {{"area_id", "office"}, {"area_name", "Office"}}), ac));
     LATTER_CHECK(ac.boot_synced);
 
-    std::vector<std::string> hh_cat(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
-    hh_cat[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "0";
-    hh_cat[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "1";
-    hh_cat[static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META)] = "climate.office|Office|office|0";
-    LATTER_CHECK(parse_proto_home_hub_catalog_payload(build_proto_packet(1U, 1U, hh_cat), hub, ac));
-    std::vector<std::string> hh_live(static_cast<size_t>(HomeHubLiveField::COUNT), "");
-    hh_live[static_cast<size_t>(HomeHubLiveField::CATALOG_REV)] = "1";
-    hh_live[static_cast<size_t>(HomeHubLiveField::THERMOSTATS_STATE)] = "heat|72|70";
-    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_packet(1U, 1U, hh_live), hub, 1000U));
+    LATTER_CHECK(parse_proto_home_hub_catalog_payload(
+        build_proto_json_packet(
+            1U, 1U,
+            R"({"chunk_index":0,"chunk_count":1,"thermostats_meta":[{"id":"climate.office","n":"Office","a":"office","c":0}]})"),
+        hub, ac));
+    const std::string hh_live_d = R"({"catalog_rev":1,"thermostats_state":[{"s":"heat","t":72,"c":70}]})";
+    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_json_packet(1U, 1U, hh_live_d), hub, 1000U));
     LATTER_CHECK(hub.thermostat_count() == 1 && hub.thermostats[0].target_temp == 72);
 
     // Local thermostat edit + stale HA packet within 1500ms -> preserved!
     hub.thermostats[0].target_temp = 75;
     hub.note_local_edit("climate.office", 2000U);
-    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_packet(1U, 2U, hh_live), hub, 2500U));
+    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_json_packet(1U, 2U, hh_live_d), hub, 2500U));
     LATTER_CHECK(hub.thermostats[0].target_temp == 75);
     // After 1500ms -> accepts HA canonical value
-    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_packet(1U, 3U, hh_live), hub, 4000U));
+    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_json_packet(1U, 3U, hh_live_d), hub, 4000U));
     LATTER_CHECK(hub.thermostats[0].target_temp == 72);
   }
 
@@ -1814,21 +1873,29 @@ void test_protocol_and_optimistic_sync() {
     reset_all_proto_rev_guards();
     auto &rs = runtime_state();
     auto &ms = media_state();
-    std::vector<std::string> mt(static_cast<size_t>(MediaField::COUNT), "");
-    mt[static_cast<size_t>(MediaField::STATE)] = "playing";
-    mt[static_cast<size_t>(MediaField::TITLE)] = "Track A";
-    mt[static_cast<size_t>(MediaField::ARTIST)] = "Artist A";
-    mt[static_cast<size_t>(MediaField::ACTIVE_SPEAKER)] = "media_player.office";
-    mt[static_cast<size_t>(MediaField::IS_LOCAL)] = "0";
-    mt[static_cast<size_t>(MediaField::SHUFFLE)] = "0";
-    mt[static_cast<size_t>(MediaField::VOLUME)] = "50";
-    LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 1U, mt), ms, 1000U));
+    auto make_media = [](const char *vol, bool is_local, bool muted = false, int caps = 0) {
+      std::string d;
+      JsonWriter jw(d);
+      jw.begin_object();
+      jw.kv_str("state", "playing");
+      jw.kv_str("title", "Track A");
+      jw.kv_str("artist", "Artist A");
+      jw.kv_str("active_speaker", "media_player.office");
+      jw.kv_bool("is_local", is_local);
+      jw.kv_bool("shuffle", false);
+      jw.kv_str("volume", vol);
+      jw.kv_bool("muted", muted);
+      if (caps != 0) jw.kv_int("media_caps", caps);
+      jw.end_object();
+      return d;
+    };
+    LATTER_CHECK(parse_proto_media_payload(build_proto_json_packet(1U, 1U, make_media("50", false)), ms, 1000U));
     LATTER_CHECK(!ms.shuffle);
 
     // Optimistic toggle -> stale HA echo within 2500ms suppressed -> reverts after 2500ms if unconfirmed
     rs.music.note_opt_shuffle(ms, true, 1200U);
     LATTER_CHECK(ms.shuffle);
-    LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 2U, mt), ms, 2000U));
+    LATTER_CHECK(parse_proto_media_payload(build_proto_json_packet(1U, 2U, make_media("50", false)), ms, 2000U));
     LATTER_CHECK(ms.shuffle);
     LATTER_CHECK(rs.music.expire_optimistic_holdoffs(ms, 3800U));
     LATTER_CHECK(!ms.shuffle);
@@ -1856,8 +1923,7 @@ void test_protocol_and_optimistic_sync() {
     ms.volume = 0.50f;
     ms.has_volume = true;
     (void)proto_domain_reducer().reduce("active_media", vctx);
-    mt[static_cast<size_t>(MediaField::VOLUME)] = "51";
-    LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 3U, mt), ms, 4200U));
+    LATTER_CHECK(parse_proto_media_payload(build_proto_json_packet(1U, 3U, make_media("51", false)), ms, 4200U));
     vctx.now_ms = 4200U;
     (void)proto_domain_reducer().reduce("active_media", vctx);
     LATTER_CHECK(rs.music.remote_vol_pct == 51 && !rs.music.has_local_vol_tap);
@@ -1874,9 +1940,7 @@ void test_protocol_and_optimistic_sync() {
     rs.music.remote_vol_pct = 50;
     rs.music.has_local_vol_tap = true;
     last_local_vol_tap_ms() = 7000U;
-    mt[static_cast<size_t>(MediaField::IS_LOCAL)] = "1";
-    mt[static_cast<size_t>(MediaField::VOLUME)] = "54";
-    LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 4U, mt), ms, 7300U));
+    LATTER_CHECK(parse_proto_media_payload(build_proto_json_packet(1U, 4U, make_media("54", true)), ms, 7300U));
     vctx.now_ms = 7300U;
     (void)proto_domain_reducer().reduce("active_media", vctx);
     LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
@@ -1884,7 +1948,6 @@ void test_protocol_and_optimistic_sync() {
     LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
     LATTER_CHECK(!rs.music.expire_optimistic_holdoffs(ms, 10001U));
     LATTER_CHECK(!rs.music.has_local_vol_tap);
-    mt[static_cast<size_t>(MediaField::IS_LOCAL)] = "0";
     ms.is_local = false;
 
     // Remote page volume holdoff reconciles back to canonical RemoteState on expiry
@@ -1906,60 +1969,70 @@ void test_protocol_and_optimistic_sync() {
       rs.nav.display_power_state = 0;
       rs.nav.quick_actions_open = false;
       rs.music.takeover = MusicTakeover::VOLUME;
-      mt[static_cast<size_t>(MediaField::VOLUME)] = "62.0";
-      mt[static_cast<size_t>(MediaField::MEDIA_CAPS)] =
-          std::to_string(kMediaCapVolumeSet | kMediaCapVolumeMute | kMediaCapVolumeHalfStep);
-      LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 5U, mt), ms, 15000U));
+      const int hcaps = static_cast<int>(kMediaCapVolumeSet | kMediaCapVolumeMute | kMediaCapVolumeHalfStep);
+      LATTER_CHECK(parse_proto_media_payload(
+          build_proto_json_packet(1U, 5U, make_media("62.0", false, false, hcaps)), ms, 15000U));
       vctx.now_ms = 15000U;
       (void)proto_domain_reducer().reduce("active_media", vctx);
       LATTER_CHECK(rs.music.remote_vol_pct == 62 && rs.music.remote_vol_half_pct == 124);
 
       // Stepping 62.0 -> 61.5 keeps rounded int pct at 62, yet changes remote_vol_half_pct (124 -> 123)
       // and triggers an immediate volume-band redraw without waiting on throttled_disp_update.
-      mt[static_cast<size_t>(MediaField::VOLUME)] = "61.5";
-      LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 6U, mt), ms, 15100U));
+      LATTER_CHECK(parse_proto_media_payload(
+          build_proto_json_packet(1U, 6U, make_media("61.5", false, false, hcaps)), ms, 15100U));
       vctx.now_ms = 15100U;
       const auto eff_half = proto_domain_reducer().reduce("active_media", vctx);
       LATTER_CHECK(rs.music.remote_vol_half_pct == 123);
       LATTER_CHECK(eff_half.schedule_music_vol_band && !eff_half.throttled_disp_update);
 
       // Mute toggle while volume popover is open schedules immediate full redraw (not throttled)
-      mt[static_cast<size_t>(MediaField::MUTED)] = "1";
-      LATTER_CHECK(parse_proto_media_payload(build_proto_packet(1U, 7U, mt), ms, 15200U));
+      LATTER_CHECK(parse_proto_media_payload(
+          build_proto_json_packet(1U, 7U, make_media("61.5", false, true, hcaps)), ms, 15200U));
       vctx.now_ms = 15200U;
       const auto eff_mute = proto_domain_reducer().reduce("active_media", vctx);
       LATTER_CHECK(ms.muted && eff_mute.schedule_disp_update && !eff_mute.throttled_disp_update);
-      mt[static_cast<size_t>(MediaField::MUTED)] = "0";
       rs.music.takeover = MusicTakeover::NONE;
     }
 
     // Half-step remote_live vol_pct parsing & reduction
     {
       RemoteState rem_st{};
-      std::vector<std::string> rc(static_cast<size_t>(RemoteCatalogField::COUNT), "");
-      rc[static_cast<size_t>(RemoteCatalogField::CHUNK_INDEX)] = "0";
-      rc[static_cast<size_t>(RemoteCatalogField::CHUNK_COUNT)] = "1";
-      rc[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "1";
-      rc[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] = "1|AVR|media_player.avr|media_player|garage";
-      LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(1U, 1U, rc), rem_st));
+      LATTER_CHECK(parse_proto_remote_catalog_payload(
+          build_proto_json_packet(
+              1U, 1U,
+              R"({"chunk_index":0,"chunk_count":1,"total_count":1,"slots_meta":[{"i":1,"n":"AVR","id":"media_player.avr","k":"media_player","a":"garage"}]})"),
+          rem_st));
 
-      std::vector<std::string> rt(static_cast<size_t>(RemoteLiveField::COUNT), "");
-      rt[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "1";
-      rt[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "1";
-      rt[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "1";
-      rt[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "1";
-      rt[static_cast<size_t>(RemoteLiveField::VOL_TARGET_NAME)] = "AVR";
-      rt[static_cast<size_t>(RemoteLiveField::VOL_PCT)] = "61.5";
-      rt[static_cast<size_t>(RemoteLiveField::VOL_MUTED)] = "0";
-      rt[static_cast<size_t>(RemoteLiveField::VOL_CAPS)] =
+      const std::string vcaps =
           std::to_string(kRemVolSet | kRemVolStep | kRemVolHasLevel | kRemVolHalfStep);
-      rt[static_cast<size_t>(RemoteLiveField::REMOTE_CAPS)] = "0";
-      rt[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "1";
-      LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(1U, 1U, rt), rem_st));
+      LATTER_CHECK(parse_proto_remote_live_payload(
+          build_proto_kv_packet(1U, 1U,
+                                {{"catalog_rev", "1"},
+                                 {"active_slot", "1"},
+                                 {"configured_count", "1"},
+                                 {"slot_states", "1"},
+                                 {"vol_target_name", "AVR"},
+                                 {"vol_pct", "61.5"},
+                                 {"vol_muted", "0"},
+                                 {"vol_caps", vcaps},
+                                 {"remote_caps", "0"},
+                                 {"session_active", "1"}}),
+          rem_st));
       LATTER_CHECK(rem_st.vol_pct == 62 && rem_st.vol_half_pct == 123);
       LATTER_CHECK((rem_st.vol_caps & kRemVolHalfStep) != 0U);
-      rt[static_cast<size_t>(RemoteLiveField::VOL_PCT)] = "61.0";
-      LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(1U, 2U, rt), rem_st));
+      LATTER_CHECK(parse_proto_remote_live_payload(
+          build_proto_kv_packet(1U, 2U,
+                                {{"catalog_rev", "1"},
+                                 {"active_slot", "1"},
+                                 {"configured_count", "1"},
+                                 {"slot_states", "1"},
+                                 {"vol_target_name", "AVR"},
+                                 {"vol_pct", "61.0"},
+                                 {"vol_muted", "0"},
+                                 {"vol_caps", vcaps},
+                                 {"remote_caps", "0"},
+                                 {"session_active", "1"}}),
+          rem_st));
       LATTER_CHECK(rem_st.vol_pct == 61 && rem_st.vol_half_pct == 122);
     }
 
@@ -2035,13 +2108,10 @@ void test_adversarial_mjpeg_and_protocol() {
     LATTER_CHECK(!set_pref_by_key_str(p, PrefKey::ALARMS_SUMMARY, seven, chg, eff));
     LATTER_CHECK(p.alarm_count == 6U && format_alarms_summary(p) == six);
 
-    // Doorbell reply phrases preserve escaped delimiters via cameras_catalog[8]
-    std::vector<std::string> cam_tok(static_cast<size_t>(CamerasCatalogField::COUNT), "");
-    cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_INDEX)] = "0";
-    cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_COUNT)] = "1";
-    cam_tok[static_cast<size_t>(CamerasCatalogField::DOORBELL_REPLY_PHRASES)] =
-        std::string("One moment\\s please!") + kProtocolRecordSep + "Drop \\p leave \\\\ side";
-    LATTER_CHECK(parse_proto_cameras_catalog_payload(build_proto_packet(88U, 1U, cam_tok)));
+    // Doorbell reply phrases preserve special chars via cameras_catalog.doorbell_reply_phrases JSON array
+    LATTER_CHECK(parse_proto_cameras_catalog_payload(build_proto_json_packet(
+        88U, 1U,
+        R"({"chunk_index":0,"chunk_count":1,"doorbell_reply_phrases":["One moment; please!","Drop | leave \\ side"]})")));
     LATTER_CHECK(cameras_state().reply_phrases.size() == 2U);
     LATTER_CHECK(cameras_state().reply_phrases[0] == "One moment; please!");
     LATTER_CHECK(cameras_state().reply_phrases[1] == "Drop | leave \\ side");
@@ -2056,67 +2126,77 @@ void test_wave5_comm_layer_hardening() {
     reset_runtime_state();
     reset_all_proto_rev_guards();
     auto &rs = runtime_state();
-    std::vector<std::string> ac_tok(static_cast<size_t>(AreaTelemetryField::COUNT), "");
-    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_ID)] = "office";
-    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_NAME)] = "Office";
-    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_packet(100U, 1U, ac_tok)));
+    const std::string ac_d = R"({"area_id":"office","area_name":"Office"})";
+    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_json_packet(100U, 1U, ac_d)));
     rs.slot_last_push_seq[0] = 42;
     rs.music.lyrics.last_applied_push_seq = 17;
     calendar_window_store().last_applied_push_seq = 9;
     rs.alert.last_seen_alert_id = 55;
 
     // New non-zero epoch (HA reload while TCP stays up) resets ephemeral action guards
-    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_packet(200U, 1U, ac_tok)));
+    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_json_packet(200U, 1U, ac_d)));
     LATTER_CHECK(rs.slot_last_push_seq[0] == 0);
     LATTER_CHECK(rs.music.lyrics.last_applied_push_seq == 0);
     LATTER_CHECK(calendar_window_store().last_applied_push_seq == 0);
     LATTER_CHECK(rs.alert.last_seen_alert_id == -1);
   }
 
-  // [A-2] build_music_track_key applies 96 B / 64 B UTF-8 pre-escape truncation
+  // [A-2] build_music_track_key applies 96 B / 64 B UTF-8 pre-JSON truncation
   {
     const std::string long_title(120, 'A');
     const std::string long_artist(90, 'B');
     const std::string key = build_music_track_key(long_title, long_artist);
-    LATTER_CHECK(key == (std::string(96, 'A') + "|" + std::string(64, 'B')));
-    // Escapes after truncation never split an escape sequence
-    const std::string piped_title = std::string(95, 'X') + "|";
-    const std::string key2 = build_music_track_key(piped_title, "Y");
-    LATTER_CHECK(key2 == (std::string(95, 'X') + "\\p|Y"));
+    LATTER_CHECK(key == ("[\"" + std::string(96, 'A') + "\",\"" + std::string(64, 'B') + "\"]"));
+    const std::string quoted_title = std::string(95, 'X') + "\"";
+    const std::string key2 = build_music_track_key(quoted_title, "Y");
+    LATTER_CHECK(key2 == ("[\"" + std::string(95, 'X') + "\\\"\",\"Y\"]"));
   }
 
-  // [A-3] CalendarWindowEvent preserves 96+ byte UID & recurrence_id
+  // [A-3] CalendarWindowEvent preserves 96+ byte UID & recurrence_id + ignores unknown forward-compat keys
   {
     const std::string long_uid(96, 'u');
     const std::string long_rec(48, 'r');
-    const std::string rec = std::string("2026-12-20") + kProtocolFieldSep + "2026-12-20" +
-                            kProtocolFieldSep + "540" + kProtocolFieldSep + "600" +
-                            kProtocolFieldSep + "0" + kProtocolFieldSep + "1" +
-                            kProtocolFieldSep + long_uid + kProtocolFieldSep + long_rec +
-                            kProtocolFieldSep + "Title" + kProtocolFieldSep + "Loc" +
-                            kProtocolFieldSep + "Desc" + kProtocolFieldSep + "v010_future_col";
+    std::string rec;
+    {
+      JsonWriter jw(rec);
+      jw.begin_object();
+      jw.kv_str("s", "2026-12-20");
+      jw.kv_str("e", "2026-12-20");
+      jw.kv_int("sm", 540);
+      jw.kv_int("em", 600);
+      jw.kv_int("ad", 0);
+      jw.kv_int("ci", 1);
+      jw.kv_str("u", long_uid);
+      jw.kv_str("r", long_rec);
+      jw.kv_str("t", "Title");
+      jw.kv_str("l", "Loc");
+      jw.kv_str("d", "Desc");
+      jw.kv_str("v010_future_col", "ignored");
+      jw.end_object();
+    }
     CalendarWindowEvent ev{};
     LATTER_CHECK(parse_calendar_window_event_record(rec, ev));
     LATTER_CHECK(std::string(ev.uid) == long_uid);
     LATTER_CHECK(std::string(ev.recurrence_id) == long_rec);
   }
 
-  // [A-4] Forward-compat trailing columns tolerated on shortcut, camera, calendar sources, and alarms parsers
+  // [A-4] Forward-compat unknown keys tolerated on shortcut, camera, calendar sources, and alarms parsers
   {
     ShortcutItem si{};
     const std::string sc_rec =
-        "entity|light.a|toggle|Lamp|mdi:lightbulb|0|1|glass|default|0|0|0|1|1|75%|v010_extra";
+        R"({"k":"entity","t":"light.a","a":"toggle","l":"Lamp","i":"mdi:lightbulb","cf":0,"s":1,"bs":"glass","ac":"default","p":0,"c":0,"r":0,"cs":1,"rs":1,"v":"75%","v010_extra":{"x":1}})";
     LATTER_CHECK(parse_shortcut_record(sc_rec, si));
     LATTER_CHECK(si.target == "light.a" && si.value_text == "75%");
 
     std::vector<CameraRecord> cams;
-    const std::string cam_rec = "camera.front|Front|foyer|15|lock.front|v010_extra";
+    const std::string cam_rec =
+        R"([{"id":"camera.front","n":"Front","a":"foyer","c":15,"u":"lock.front","v010_extra":true}])";
     LATTER_CHECK(parse_cameras_records(cam_rec, cams) == 1);
     cameras_state().records = cams;
     LATTER_CHECK(count_configured_cameras() == 1);
 
     CalendarSourceMeta srcs[2]{};
-    const std::string cal_src = "calendar.work|Work|1|1|1|v010_extra";
+    const std::string cal_src = R"([{"id":"calendar.work","l":"Work","ci":1,"cc":1,"cd":1,"v010_extra":42}])";
     LATTER_CHECK(parse_calendar_sources_meta(cal_src, srcs, 2) == 1);
     LATTER_CHECK(collect_writable_calendar_sources(cal_src, srcs, nullptr, 2) == 1);
 
@@ -2127,10 +2207,10 @@ void test_wave5_comm_layer_hardening() {
 
     // apply_music_lyrics_action rejects chunk_count <= 0
     MusicLyricsState lyr{};
-    LATTER_CHECK(!apply_music_lyrics_action(1, 1, 0, 0, "A|B", false, "0\x1fhi", lyr));
+    LATTER_CHECK(!apply_music_lyrics_action(1, 1, 0, 0, R"(["A","B"])", false, R"([[0,"hi"]])", lyr));
   }
 
-  // [A-6] Cumulative dirty_mask sent on back-to-back local pref edits
+  // [A-6] Cumulative dirty_mask sent on back-to-back local pref edits (JSON object)
   {
     reset_runtime_state();
     MockRpcOutbox box{};
@@ -2144,8 +2224,8 @@ void test_wave5_comm_layer_hardening() {
     box.published.clear();
     LATTER_CHECK(record_local_pref_edit(PrefKey::DAY_BRIGHTNESS, "88", 1100U, eff));
     LATTER_CHECK(box.published.size() == 1U);
-    LATTER_CHECK(box.published[0].find("night_brightness=25") != std::string::npos);
-    LATTER_CHECK(box.published[0].find("day_brightness=88") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("\\\"night_brightness\\\":\\\"25\\\"") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("\\\"day_brightness\\\":\\\"88\\\"") != std::string::npos);
   }
 
   // [A-8], [A-9], [A-12], [B-2], [B-3] Reconnect retention, ping rescue, PIN scrub/relock, early settle release
@@ -2156,14 +2236,13 @@ void test_wave5_comm_layer_hardening() {
     device_prefs_state().rev = 3U;
     area_ctx_state().telemetry_epoch = 500U;
     shortcuts_state().epoch = 500U;
-    LATTER_CHECK(latter_rpc::set_pin_session_key(
-        "11223344", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    (void)derive_test_pin_session_key(0x11U, "1001");
     runtime_state().nav.settings_pin_unlocked = true;
 
-    // [A-12] Key rotation to different key_id relocks settings_pin_unlocked
-    LATTER_CHECK(try_handle_pin_session_key_command(
-        "set_pin_key:55667788:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
-    LATTER_CHECK(!runtime_state().nav.settings_pin_unlocked);
+    // [A-12] Key derivation with a new boot_id rotates key_id cleanly; disconnect clears key
+    const std::string prev_kid = latter_rpc::detail::pin_session_state().key_id;
+    const std::string next_kid = derive_test_pin_session_key(0x11U, "1002");
+    LATTER_CHECK(next_kid != prev_kid);
 
     // [A-13] wrap_pin_code rejects '|' and control characters in entity_id/action
     LATTER_CHECK(latter_rpc::wrap_pin_code("lock.a|b", "unlock", "1234").empty());
@@ -2233,21 +2312,18 @@ void test_wave5_comm_layer_hardening() {
     rs.nav.display_power_state = 0;
     rs.nav.gui_page = PageId::REMOTE;
     LATTER_CHECK(publish_display_state_if_changed(true, 12));
-    std::vector<std::string> c_tok(static_cast<size_t>(RemoteCatalogField::COUNT), "");
-    c_tok[static_cast<size_t>(RemoteCatalogField::CHUNK_INDEX)] = "0";
-    c_tok[static_cast<size_t>(RemoteCatalogField::CHUNK_COUNT)] = "1";
-    c_tok[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "2";
-    c_tok[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] =
-        "1|Shield TV|remote.shield_tv|remote|living_room\x1e"
-        "2|LG TV|media_player.lg_tv|media_player|living_room";
-    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(10, 1, c_tok)));
-    std::vector<std::string> tok(static_cast<size_t>(RemoteLiveField::COUNT), "");
-    tok[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "1";
-    tok[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "2";
-    tok[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "2";
-    tok[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "11";
-    tok[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "1";
-    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(10, 1, tok)));
+    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_json_packet(
+        10, 1,
+        R"({"chunk_index":0,"chunk_count":1,"total_count":2,"slots_meta":[)"
+        R"({"i":1,"n":"Shield TV","id":"remote.shield_tv","k":"remote","a":"living_room"},)"
+        R"({"i":2,"n":"LG TV","id":"media_player.lg_tv","k":"media_player","a":"living_room"}]})")));
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_kv_packet(
+        10, 1,
+        {{"catalog_rev", "1"},
+         {"active_slot", "2"},
+         {"configured_count", "2"},
+         {"slot_states", "11"},
+         {"session_active", "1"}})));
     ProtoReduceContext rctx{};
     rctx.now_ms = 5000U;
     const auto eff_pop = proto_domain_reducer().reduce("remote_live", rctx);
@@ -2256,15 +2332,15 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(rs.remote.active_slot == 1);
 
     // Pre-pin un-acked empty remote_catalog + remote_live (session_active=0) must NOT evict PageId::REMOTE
-    c_tok[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "0";
-    c_tok[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] = "";
-    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(10, 2, c_tok)));
-    tok[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "2";
-    tok[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "1";
-    tok[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "0";
-    tok[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "";
-    tok[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "0";
-    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(10, 2, tok)));
+    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_json_packet(
+        10, 2, R"({"chunk_index":0,"chunk_count":1,"total_count":0,"slots_meta":[]})")));
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_kv_packet(
+        10, 2,
+        {{"catalog_rev", "2"},
+         {"active_slot", "1"},
+         {"configured_count", "0"},
+         {"slot_states", ""},
+         {"session_active", "0"}})));
     rctx.now_ms = 6000U;
     const auto eff_unacked = proto_domain_reducer().reduce("remote_live", rctx);
     LATTER_CHECK(!eff_unacked.navigate_home_from_remote);
@@ -2289,16 +2365,16 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(s_pub_display_cmds == 1);
 
     // Re-populate and enter PageId::REMOTE via navigate_route; Studio deletion (session_active=1 + empty) exits to Home
-    c_tok[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "1";
-    c_tok[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] =
-        "1|Shield TV|remote.shield_tv|remote|living_room";
-    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(10, 3, c_tok)));
-    tok[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "3";
-    tok[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "1";
-    tok[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "1";
-    tok[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "1";
-    tok[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "0";
-    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(10, 3, tok)));
+    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_json_packet(
+        10, 3,
+        R"({"chunk_index":0,"chunk_count":1,"total_count":1,"slots_meta":[{"i":1,"n":"Shield TV","id":"remote.shield_tv","k":"remote","a":"living_room"}]})")));
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_kv_packet(
+        10, 3,
+        {{"catalog_rev", "3"},
+         {"active_slot", "1"},
+         {"configured_count", "1"},
+         {"slot_states", "1"},
+         {"session_active", "0"}})));
     (void)proto_domain_reducer().reduce("remote_catalog", rctx);
     LATTER_CHECK(has_any_configured_remote());
 
@@ -2307,14 +2383,15 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE);
     LATTER_CHECK(s_pub_display_cmds == 1);
 
-    c_tok[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "0";
-    c_tok[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] = "";
-    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_packet(10, 4, c_tok)));
-    tok[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "4";
-    tok[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "0";
-    tok[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = "";
-    tok[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)] = "1";
-    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(10, 4, tok)));
+    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_json_packet(
+        10, 4, R"({"chunk_index":0,"chunk_count":1,"total_count":0,"slots_meta":[]})")));
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_kv_packet(
+        10, 4,
+        {{"catalog_rev", "4"},
+         {"active_slot", "1"},
+         {"configured_count", "0"},
+         {"slot_states", ""},
+         {"session_active", "1"}})));
     rctx.now_ms = 9000U;
     const auto eff_deleted = proto_domain_reducer().reduce("remote_live", rctx);
     LATTER_CHECK(eff_deleted.navigate_home_from_remote);
@@ -2335,27 +2412,38 @@ void test_domain_split_and_dynamic_caps() {
   // 1. Chunked remote_catalog (64 max across 4 chunks of 16) + remote_live slot_states bitstring
   {
     for (int ch = 0; ch < 4; ++ch) {
-      std::string meta;
-      for (int j = 0; j < 16; ++j) {
-        const int idx = ch * 16 + j + 1;
-        if (j > 0) meta.push_back(kProtocolRecordSep);
-        meta += std::to_string(idx) + "|TV " + std::to_string(idx) + "|media_player.tv_" +
-                std::to_string(idx) + "|media_player|living";
+      std::string rc_d;
+      {
+        JsonWriter jw(rc_d);
+        jw.begin_object();
+        jw.kv_int("chunk_index", ch);
+        jw.kv_int("chunk_count", 4);
+        jw.kv_int("total_count", 64);
+        jw.key("slots_meta");
+        jw.begin_array();
+        for (int j = 0; j < 16; ++j) {
+          const int idx = ch * 16 + j + 1;
+          jw.begin_object();
+          jw.kv_int("i", idx);
+          jw.kv_str("n", "TV " + std::to_string(idx));
+          jw.kv_str("id", "media_player.tv_" + std::to_string(idx));
+          jw.kv_str("k", "media_player");
+          jw.kv_str("a", "living");
+          jw.end_object();
+        }
+        jw.end_array();
+        jw.end_object();
       }
-      std::vector<std::string> rc(static_cast<size_t>(RemoteCatalogField::COUNT), "");
-      rc[static_cast<size_t>(RemoteCatalogField::CHUNK_INDEX)] = std::to_string(ch);
-      rc[static_cast<size_t>(RemoteCatalogField::CHUNK_COUNT)] = "4";
-      rc[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)] = "64";
-      rc[static_cast<size_t>(RemoteCatalogField::SLOTS_META)] = meta;
-      const bool committed = parse_proto_remote_catalog_payload(build_proto_packet(50, 1, rc));
+      const bool committed = parse_proto_remote_catalog_payload(build_proto_json_packet(50, 1, rc_d));
       LATTER_CHECK(committed == (ch == 3));
     }
-    std::vector<std::string> rl(static_cast<size_t>(RemoteLiveField::COUNT), "");
-    rl[static_cast<size_t>(RemoteLiveField::CATALOG_REV)] = "1";
-    rl[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)] = "1";
-    rl[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)] = "64";
-    rl[static_cast<size_t>(RemoteLiveField::SLOT_STATES)] = std::string(64U, '1');
-    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_packet(50, 1, rl)));
+    const std::string states64(64U, '1');
+    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_kv_packet(
+        50, 1,
+        {{"catalog_rev", "1"},
+         {"active_slot", "1"},
+         {"configured_count", "64"},
+         {"slot_states", states64}})));
     remote_slots() = remote_state().catalog_slots;
     LATTER_CHECK(remote_slot_count() == MAX_REMOTE_SLOTS);
     LATTER_CHECK(MAX_REMOTE_SLOTS == 64);
@@ -2370,29 +2458,37 @@ void test_domain_split_and_dynamic_caps() {
 
   // 2. Chunked cameras_catalog (64 max across 6 chunks of 12) + 32 doorbell replies + cameras_live
   {
-    std::string reply_wire;
-    for (int i = 1; i <= 36; ++i) {
-      if (i > 1) reply_wire.push_back(kProtocolRecordSep);
-      reply_wire += "Reply " + std::to_string(i);
-    }
     const uint32_t trunc_before = proto_truncated_records();
     for (int ch = 0; ch < 6; ++ch) {
-      std::string cams_chunk;
-      const int start = ch * 12 + 1;
-      const int end = std::min(64, start + 11);
-      for (int i = start; i <= end; ++i) {
-        if (i > start) cams_chunk.push_back(kProtocolRecordSep);
-        cams_chunk += "camera.c" + std::to_string(i) + "|Cam " + std::to_string(i) + "|yard|9|";
+      std::string cam_d;
+      {
+        JsonWriter jw(cam_d);
+        jw.begin_object();
+        jw.kv_int("chunk_index", ch);
+        jw.kv_int("chunk_count", 6);
+        if (ch == 0) {
+          jw.kv_str("camera_stream_url", "http://ha.local/stream");
+          jw.key("doorbell_reply_phrases");
+          jw.begin_array();
+          for (int i = 1; i <= 36; ++i) jw.val_str("Reply " + std::to_string(i));
+          jw.end_array();
+        }
+        jw.key("cameras_summary");
+        jw.begin_array();
+        const int start = ch * 12 + 1;
+        const int end = std::min(64, start + 11);
+        for (int i = start; i <= end; ++i) {
+          jw.begin_object();
+          jw.kv_str("id", "camera.c" + std::to_string(i));
+          jw.kv_str("n", "Cam " + std::to_string(i));
+          jw.kv_str("a", "yard");
+          jw.kv_int("c", 9);
+          jw.end_object();
+        }
+        jw.end_array();
+        jw.end_object();
       }
-      std::vector<std::string> cam_tok(static_cast<size_t>(CamerasCatalogField::COUNT), "");
-      cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_INDEX)] = std::to_string(ch);
-      cam_tok[static_cast<size_t>(CamerasCatalogField::CHUNK_COUNT)] = "6";
-      if (ch == 0) {
-        cam_tok[static_cast<size_t>(CamerasCatalogField::CAMERA_STREAM_URL)] = "http://ha.local/stream";
-        cam_tok[static_cast<size_t>(CamerasCatalogField::DOORBELL_REPLY_PHRASES)] = reply_wire;
-      }
-      cam_tok[static_cast<size_t>(CamerasCatalogField::CAMERAS_SUMMARY)] = cams_chunk;
-      const bool committed = parse_proto_cameras_catalog_payload(build_proto_packet(50, 1, cam_tok));
+      const bool committed = parse_proto_cameras_catalog_payload(build_proto_json_packet(50, 1, cam_d));
       LATTER_CHECK(committed == (ch == 5));
     }
     LATTER_CHECK(static_cast<int>(cameras_state().records.size()) == MAX_CAMERA_SLOTS);
@@ -2402,63 +2498,61 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(cameras_state().reply_phrases.back() == "Reply 32");
     LATTER_CHECK(proto_truncated_records() > trunc_before);  // 4 extra reply phrases recorded as truncated
 
-    std::vector<std::string> cl_tok(static_cast<size_t>(CamerasLiveField::COUNT), "");
-    cl_tok[static_cast<size_t>(CamerasLiveField::DOORBELL_TALK_STATE)] = "talking";
-    LATTER_CHECK(parse_proto_cameras_live_payload(build_proto_packet(50, 1, cl_tok)));
+    LATTER_CHECK(parse_proto_cameras_live_payload(
+        build_proto_kv_packet(50, 1, {{"doorbell_talk_state", "talking"}})));
     LATTER_CHECK(cameras_state().doorbell_talk_state == "talking");
   }
 
   // 3. Chunked home_hub_catalog (8 alarms, 32 thermostats, 32 locks + 16 garages, 16 vacuums, 32 phrases)
   //    + home_hub_live catalog_rev alignment + area_telemetry area_climates_summary (16 climates)
   {
-    auto build_range = [](int s, int e, auto fmt_fn) {
-      std::string out;
+    auto append_meta_range = [](JsonWriter &jw, const char *key, int s, int e,
+                                const char *id_pfx, const char *n_pfx, int caps) {
+      jw.key(key);
+      jw.begin_array();
       for (int i = s; i <= e; ++i) {
-        if (i > s) out.push_back(kProtocolRecordSep);
-        out += fmt_fn(i);
+        jw.begin_object();
+        jw.kv_str("id", std::string(id_pfx) + std::to_string(i));
+        jw.kv_str("n", std::string(n_pfx) + std::to_string(i));
+        jw.kv_str("a", "a1");
+        if (caps >= 0) jw.kv_int("c", caps);
+        jw.end_object();
       }
-      return out;
+      jw.end_array();
     };
     // Push 2-chunk home_hub_catalog
-    std::vector<std::string> c0(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
-    c0[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "0";
-    c0[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "2";
-    c0[static_cast<size_t>(HomeHubCatalogField::ALARMS_META)] = build_range(1, 8, [](int i) {
-      return "alarm_control_panel.p" + std::to_string(i) + "|Zone " + std::to_string(i) + "|a1|63";
-    });
-    c0[static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META)] = build_range(1, 16, [](int i) {
-      return "climate.z" + std::to_string(i) + "|Zone " + std::to_string(i) + "|a1|127";
-    });
-    c0[static_cast<size_t>(HomeHubCatalogField::LOCKS_META)] = build_range(1, 16, [](int i) {
-      return "lock.l" + std::to_string(i) + "|Lock " + std::to_string(i) + "|a1";
-    });
-    c0[static_cast<size_t>(HomeHubCatalogField::GARAGES_META)] = build_range(1, 8, [](int i) {
-      return "cover.g" + std::to_string(i) + "|Garage " + std::to_string(i) + "|a1";
-    });
-    c0[static_cast<size_t>(HomeHubCatalogField::VACUUMS_META)] = build_range(1, 8, [](int i) {
-      return "vacuum.v" + std::to_string(i) + "|Vac " + std::to_string(i) + "|a1|15";
-    });
-    c0[static_cast<size_t>(HomeHubCatalogField::BROADCAST_PHRASES)] = build_range(1, 32, [](int i) {
-      return "Broadcast " + std::to_string(i);
-    });
-    LATTER_CHECK(!parse_proto_home_hub_catalog_payload(build_proto_packet(50, 1, c0)));
+    std::string c0_d;
+    {
+      JsonWriter jw(c0_d);
+      jw.begin_object();
+      jw.kv_int("chunk_index", 0);
+      jw.kv_int("chunk_count", 2);
+      append_meta_range(jw, "alarms_meta", 1, 8, "alarm_control_panel.p", "Zone ", 63);
+      append_meta_range(jw, "thermostats_meta", 1, 16, "climate.z", "Zone ", 127);
+      append_meta_range(jw, "locks_meta", 1, 16, "lock.l", "Lock ", -1);
+      append_meta_range(jw, "garages_meta", 1, 8, "cover.g", "Garage ", -1);
+      append_meta_range(jw, "vacuums_meta", 1, 8, "vacuum.v", "Vac ", 15);
+      jw.key("broadcast_phrases");
+      jw.begin_array();
+      for (int i = 1; i <= 32; ++i) jw.val_str("Broadcast " + std::to_string(i));
+      jw.end_array();
+      jw.end_object();
+    }
+    LATTER_CHECK(!parse_proto_home_hub_catalog_payload(build_proto_json_packet(50, 1, c0_d)));
 
-    std::vector<std::string> c1(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
-    c1[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "1";
-    c1[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "2";
-    c1[static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META)] = build_range(17, 32, [](int i) {
-      return "climate.z" + std::to_string(i) + "|Zone " + std::to_string(i) + "|a1|127";
-    });
-    c1[static_cast<size_t>(HomeHubCatalogField::LOCKS_META)] = build_range(17, 32, [](int i) {
-      return "lock.l" + std::to_string(i) + "|Lock " + std::to_string(i) + "|a1";
-    });
-    c1[static_cast<size_t>(HomeHubCatalogField::GARAGES_META)] = build_range(9, 16, [](int i) {
-      return "cover.g" + std::to_string(i) + "|Garage " + std::to_string(i) + "|a1";
-    });
-    c1[static_cast<size_t>(HomeHubCatalogField::VACUUMS_META)] = build_range(9, 16, [](int i) {
-      return "vacuum.v" + std::to_string(i) + "|Vac " + std::to_string(i) + "|a1|15";
-    });
-    LATTER_CHECK(parse_proto_home_hub_catalog_payload(build_proto_packet(50, 1, c1)));
+    std::string c1_d;
+    {
+      JsonWriter jw(c1_d);
+      jw.begin_object();
+      jw.kv_int("chunk_index", 1);
+      jw.kv_int("chunk_count", 2);
+      append_meta_range(jw, "thermostats_meta", 17, 32, "climate.z", "Zone ", 127);
+      append_meta_range(jw, "locks_meta", 17, 32, "lock.l", "Lock ", -1);
+      append_meta_range(jw, "garages_meta", 9, 16, "cover.g", "Garage ", -1);
+      append_meta_range(jw, "vacuums_meta", 9, 16, "vacuum.v", "Vac ", 15);
+      jw.end_object();
+    }
+    LATTER_CHECK(parse_proto_home_hub_catalog_payload(build_proto_json_packet(50, 1, c1_d)));
     const auto &hub = home_hub_state();
     LATTER_CHECK(hub.alarm_count() == 8);
     LATTER_CHECK(hub.thermostat_count() == 32);
@@ -2467,29 +2561,44 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(hub.broadcast_phrase_count() == 32);
 
     // Mismatched catalog_rev in home_hub_live is rejected cleanly
-    std::vector<std::string> hl(static_cast<size_t>(HomeHubLiveField::COUNT), "");
-    hl[static_cast<size_t>(HomeHubLiveField::CATALOG_REV)] = "99";
-    hl[static_cast<size_t>(HomeHubLiveField::ALARMS_STATE)] = "armed_home";
-    LATTER_CHECK(!parse_proto_home_hub_live_payload(build_proto_packet(50, 1, hl)));
+    LATTER_CHECK(!parse_proto_home_hub_live_payload(
+        build_proto_json_packet(50, 1, R"({"catalog_rev":99,"alarms_state":["armed_home"]})")));
 
     // Matching catalog_rev updates live states across all 8 alarms & entities
-    hl[static_cast<size_t>(HomeHubLiveField::CATALOG_REV)] = "1";
-    hl[static_cast<size_t>(HomeHubLiveField::ALARMS_STATE)] = build_range(1, 8, [](int i) {
-      return (i == 2) ? std::string("armed_away") : std::string("disarmed");
-    });
-    hl[static_cast<size_t>(HomeHubLiveField::THERMOSTATS_STATE)] = build_range(1, 32, [](int) {
-      return std::string("heat|70|69");
-    });
-    hl[static_cast<size_t>(HomeHubLiveField::LOCKS_STATE)] = build_range(1, 32, [](int) {
-      return std::string("locked");
-    });
-    hl[static_cast<size_t>(HomeHubLiveField::GARAGES_STATE)] = build_range(1, 16, [](int) {
-      return std::string("closed");
-    });
-    hl[static_cast<size_t>(HomeHubLiveField::VACUUMS_STATE)] = build_range(1, 16, [](int) {
-      return std::string("docked");
-    });
-    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_packet(50, 1, hl)));
+    std::string hl_d;
+    {
+      JsonWriter jw(hl_d);
+      jw.begin_object();
+      jw.kv_int("catalog_rev", 1);
+      jw.key("alarms_state");
+      jw.begin_array();
+      for (int i = 1; i <= 8; ++i) jw.val_str(i == 2 ? "armed_away" : "disarmed");
+      jw.end_array();
+      jw.key("thermostats_state");
+      jw.begin_array();
+      for (int i = 1; i <= 32; ++i) {
+        jw.begin_object();
+        jw.kv_str("s", "heat");
+        jw.kv_int("t", 70);
+        jw.kv_int("c", 69);
+        jw.end_object();
+      }
+      jw.end_array();
+      jw.key("locks_state");
+      jw.begin_array();
+      for (int i = 1; i <= 32; ++i) jw.val_str("locked");
+      jw.end_array();
+      jw.key("garages_state");
+      jw.begin_array();
+      for (int i = 1; i <= 16; ++i) jw.val_str("closed");
+      jw.end_array();
+      jw.key("vacuums_state");
+      jw.begin_array();
+      for (int i = 1; i <= 16; ++i) jw.val_str("docked");
+      jw.end_array();
+      jw.end_object();
+    }
+    LATTER_CHECK(parse_proto_home_hub_live_payload(build_proto_json_packet(50, 1, hl_d)));
     LATTER_CHECK(hub.alarms[0].state == "disarmed" && hub.alarms[1].state == "armed_away");
     LATTER_CHECK(hub.thermostats[31].target_temp == 70);
 
@@ -2497,22 +2606,36 @@ void test_domain_split_and_dynamic_caps() {
     MockRpcOutbox al_box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     bind_test_rpc_outbox(&al_box);
-    LATTER_CHECK(latter_rpc::set_pin_session_key(
-        "deadbeef", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    const std::string al_kid = derive_test_pin_session_key(0x99U, "5005");
     emit_alarm_action("disarm", "1234", "alarm_control_panel.p2");
     LATTER_CHECK(al_box.published.size() == 1U);
     LATTER_CHECK(al_box.published[0].find("\"entity_id\":\"alarm_control_panel.p2\"") != std::string::npos);
-    LATTER_CHECK(al_box.published[0].find("\"code\":\"v1:deadbeef:") != std::string::npos);
+    LATTER_CHECK(al_box.published[0].find("\"code\":\"v1:" + al_kid + ":") != std::string::npos);
     latter_rpc::clear_pin_session_key();
     reset_test_rpc_outbox();
 
-    std::vector<std::string> ac_tok(static_cast<size_t>(AreaTelemetryField::COUNT), "");
-    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_ID)] = "a1";
-    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_NAME)] = "Area 1";
-    ac_tok[static_cast<size_t>(AreaTelemetryField::AREA_CLIMATES_SUMMARY)] = build_range(1, 20, [](int i) {
-      return "climate.ac" + std::to_string(i) + "|Mini " + std::to_string(i) + "|cool|71|72|127";
-    });
-    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_packet(50, 1, ac_tok)));
+    std::string ac_d;
+    {
+      JsonWriter jw(ac_d);
+      jw.begin_object();
+      jw.kv_str("area_id", "a1");
+      jw.kv_str("area_name", "Area 1");
+      jw.key("area_climates_summary");
+      jw.begin_array();
+      for (int i = 1; i <= 20; ++i) {
+        jw.begin_object();
+        jw.kv_str("id", "climate.ac" + std::to_string(i));
+        jw.kv_str("n", "Mini " + std::to_string(i));
+        jw.kv_str("s", "cool");
+        jw.kv_int("t", 71);
+        jw.kv_int("c", 72);
+        jw.kv_int("caps", 127);
+        jw.end_object();
+      }
+      jw.end_array();
+      jw.end_object();
+    }
+    LATTER_CHECK(parse_proto_area_telemetry_payload(build_proto_json_packet(50, 1, ac_d)));
     LATTER_CHECK(home_hub_state().area_climate_count() == 16);
   }
 
@@ -2567,32 +2690,27 @@ void test_domain_split_and_dynamic_caps() {
 
     // device_prefs_patch rejected before baseline full device_prefs epoch is established
     uint32_t eff_mask = 0U;
-    std::vector<std::string> patch_tok(static_cast<size_t>(DevicePrefsPatchField::COUNT), "");
-    patch_tok[static_cast<size_t>(DevicePrefsPatchField::PREFS_SEQ)] = "5";
-    patch_tok[static_cast<size_t>(DevicePrefsPatchField::CHANGES)] = "do_not_disturb=1";
-    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_packet(10U, 2U, patch_tok), eff_mask, 1000U));
+    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(
+        build_proto_json_packet(10U, 2U, R"({"prefs_seq":5,"changes":{"do_not_disturb":1}})"),
+        eff_mask, 1000U));
 
     // Establish epoch=10, rev=1 via full device_prefs snapshot
-    std::vector<std::string> full_tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
-    full_tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "1";
-    full_tok[static_cast<size_t>(DevicePrefsField::DO_NOT_DISTURB)] = "0";
-    full_tok[static_cast<size_t>(DevicePrefsField::DAY_BRIGHTNESS)] = "70";
-    LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(10U, 1U, full_tok), eff_mask, 1000U));
+    LATTER_CHECK(parse_proto_device_prefs_payload(
+        build_proto_kv_packet(10U, 1U, {{"prefs_seq", "1"}, {"do_not_disturb", "0"}, {"day_brightness", "70"}}),
+        eff_mask, 1000U));
     LATTER_CHECK(!p.do_not_disturb && p.day_brightness == 70U);
 
     // Incremental patch advances shared rev (1 -> 2), applies 2 changed keys + weather_sim_condition
-    patch_tok[static_cast<size_t>(DevicePrefsPatchField::PREFS_SEQ)] = "2";
-    patch_tok[static_cast<size_t>(DevicePrefsPatchField::CHANGES)] =
-        std::string("do_not_disturb=1") + kProtocolRecordSep + "day_brightness=85" +
-        kProtocolRecordSep + "weather_sim_condition=Rainy (Day)";
-    LATTER_CHECK(parse_proto_device_prefs_patch_payload(build_proto_packet(10U, 2U, patch_tok), eff_mask, 1200U));
+    const std::string patch_d =
+        R"json({"prefs_seq":2,"changes":{"do_not_disturb":1,"day_brightness":85,"weather_sim_condition":"Rainy (Day)"}})json";
+    LATTER_CHECK(parse_proto_device_prefs_patch_payload(build_proto_json_packet(10U, 2U, patch_d), eff_mask, 1200U));
     LATTER_CHECK(dp.rev == 2U && p.prefs_seq == 2U);
     LATTER_CHECK(p.do_not_disturb && p.day_brightness == 85U);
     LATTER_CHECK(std::string_view(pref_weather_sim_cstr()) == "Rainy (Day)");
 
     // Stale patch (rev <= 2) or wrong epoch (epoch != 10) rejected cleanly
-    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_packet(10U, 2U, patch_tok), eff_mask, 1300U));
-    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_packet(11U, 3U, patch_tok), eff_mask, 1300U));
+    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_json_packet(10U, 2U, patch_d), eff_mask, 1300U));
+    LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_json_packet(11U, 3U, patch_d), eff_mask, 1300U));
 
     // 8-slot AlertBannerState queue: dedupe, critical preemption, overflow telemetry, dismiss advance
     auto &rs = runtime_state();

@@ -38,7 +38,8 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   ac.lights_on = 2;
   ac.covers_open = 1;
   ac.available_domains = "scene,light,cover,climate,fan,switch,media";
-  ac.world_clocks_summary = "Asia/Tokyo|Kyoto|JST|540|0;Europe/London|London|GMT|0|0";
+  ac.world_clocks_summary =
+      R"([{"z":"Asia/Tokyo","l":"Kyoto","a":"JST","o":540,"d":0},{"z":"Europe/London","l":"London","a":"GMT","o":0,"d":0}])";
 
   auto &cs = cameras_state();
   cs = CamerasState{};
@@ -102,9 +103,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   {
     const std::string tkey = build_music_track_key(ms.title, ms.artist);
     const std::string lrc_blob =
-        std::string("0") + kProtocolFieldSep + "Waiting in a car" +
-        kProtocolRecordSep + "45000" + kProtocolFieldSep + "Waiting for a ride in the dark" +
-        kProtocolRecordSep + "90000" + kProtocolFieldSep + "The night city grows";
+        R"([[0,"Waiting in a car"],[45000,"Waiting for a ride in the dark"],[90000,"The night city grows"]])";
     (void)apply_music_lyrics_action(1, 1, 0, 1, tkey, true, lrc_blob, runtime_state().music.lyrics);
   }
 
@@ -124,7 +123,8 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   wx.sun_next_setting = "2026-11-21T16:56:00";
   wx.moon_phase = "waxing_gibbous";
   wx.temp_unit = "F";
-  wx.forecast_5d = "Sat|70|54|partlycloudy\x1e" "Sun|72|55|sunny\x1e" "Mon|66|51|rainy";
+  wx.forecast_5d =
+      R"([{"d":"Sat","h":70,"l":54,"c":"partlycloudy"},{"d":"Sun","h":72,"l":55,"c":"sunny"},{"d":"Mon","h":66,"l":51,"c":"rainy"}])";
 
   auto &rem = remote_state();
   rem = RemoteState{};
@@ -166,13 +166,10 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   cal.epoch = 1U;
   cal.rev = 1U;
   cal.count = 1;
-  cal.summary = "15:00|Design Review|Lab|0";
-  cal.calendars_meta = "calendar.family|Family|0|1|1";
+  cal.summary = R"([{"t":"15:00","ti":"Design Review","l":"Lab","ad":0}])";
+  cal.calendars_meta = R"([{"id":"calendar.family","l":"Family","ci":0,"cc":1,"cd":1}])";
   const std::string ev_chunk =
-      std::string("2026-11-21") + kProtocolFieldSep + "2026-11-21" + kProtocolFieldSep +
-      "900" + kProtocolFieldSep + "960" + kProtocolFieldSep + "0" + kProtocolFieldSep +
-      "0" + kProtocolFieldSep + "u1" + kProtocolFieldSep + "" + kProtocolFieldSep +
-      "Design Review" + kProtocolFieldSep + "Lab" + kProtocolFieldSep + "Phase 5";
+      R"([{"s":"2026-11-21","e":"2026-11-21","sm":900,"em":960,"ad":0,"ci":0,"u":"u1","r":"","t":"Design Review","l":"Lab","d":"Phase 5"}])";
   (void)apply_calendar_view_action(1, 1, 0, 1, "2026-11-01", "2026-12-31", ev_chunk);
 
   auto &rs = runtime_state();
@@ -1059,11 +1056,25 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     const std::string saved_cal_meta = calendar_state().calendars_meta;
     // Populate 9 events on today + upcoming days to exercise multi-page chevrons & Wide Week "+N more".
     std::string bulk_ev;
-    for (int i = 0; i < 9; ++i) {
-      if (i > 0) bulk_ev.push_back(kProtocolRecordSep);
-      bulk_ev += "2026-11-21\x1f" "2026-11-21\x1f" + std::to_string(540 + i * 30) + "\x1f" +
-                 std::to_string(570 + i * 30) + "\x1f" "0\x1f" "0\x1f" "u" + std::to_string(i) +
-                 "\x1f\x1f" "Standup " + std::to_string(i + 1) + "\x1f" "Main\x1f" "Notes";
+    {
+      JsonWriter jw(bulk_ev);
+      jw.begin_array();
+      for (int i = 0; i < 9; ++i) {
+        jw.begin_object();
+        jw.kv_str("s", "2026-11-21");
+        jw.kv_str("e", "2026-11-21");
+        jw.kv_int("sm", 540 + i * 30);
+        jw.kv_int("em", 570 + i * 30);
+        jw.kv_int("ad", 0);
+        jw.kv_int("ci", 0);
+        jw.kv_str("u", "u" + std::to_string(i));
+        jw.kv_str("r", "");
+        jw.kv_str("t", "Standup " + std::to_string(i + 1));
+        jw.kv_str("l", "Main");
+        jw.kv_str("d", "Notes");
+        jw.end_object();
+      }
+      jw.end_array();
     }
     reset_calendar_window_store();
     LATTER_CHECK(apply_calendar_view_action(2, 1, 0, 1, "2026-11-01", "2026-12-31", bulk_ev));
@@ -1381,20 +1392,12 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_core;
 
   static_assert(LATTER_CORE_REV == 2026122803L, "LATTER_CORE_REV must match 2026122803L");
-  static_assert(static_cast<size_t>(AreaTelemetryField::AREA_CLIMATES_SUMMARY) == 11U);
-  static_assert(static_cast<size_t>(AreaTelemetryField::AREA_AMBIENT_LIGHT) == 13U);
-  static_assert(static_cast<size_t>(AreaTelemetryField::COUNT) == 14U);
-  static_assert(static_cast<size_t>(HomeHubCatalogField::ALARMS_META) == 5U);
-  static_assert(static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META) == 6U);
-  static_assert(static_cast<size_t>(HomeHubCatalogField::COUNT) == 11U);
-  static_assert(static_cast<size_t>(HomeHubLiveField::CATALOG_REV) == 3U);
-  static_assert(static_cast<size_t>(HomeHubLiveField::COUNT) == 9U);
-  static_assert(static_cast<size_t>(CamerasCatalogField::CAMERAS_SUMMARY) == 7U);
-  static_assert(static_cast<size_t>(CamerasCatalogField::DOORBELL_REPLY_PHRASES) == 8U);
-  static_assert(static_cast<size_t>(CamerasCatalogField::SCREENSAVER_CAMERAS) == 9U);
-  static_assert(static_cast<size_t>(CamerasCatalogField::COUNT) == 10U);
-  static_assert(static_cast<size_t>(CamerasLiveField::DOORBELL_TALK_STATE) == 3U);
-  static_assert(static_cast<size_t>(CamerasLiveField::COUNT) == 4U);
+  static_assert(kProtocolRev == 1 && kMinProtocolRev == 1);
+  static_assert(static_cast<size_t>(AreaTelemetryField::COUNT) == 11U);
+  static_assert(static_cast<size_t>(HomeHubCatalogField::COUNT) == 8U);
+  static_assert(static_cast<size_t>(HomeHubLiveField::COUNT) == 6U);
+  static_assert(static_cast<size_t>(CamerasCatalogField::COUNT) == 7U);
+  static_assert(static_cast<size_t>(CamerasLiveField::COUNT) == 1U);
 
   reset_runtime_state();
 
@@ -1403,46 +1406,100 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
                           std::string_view climate_caps, std::string_view vacuum_caps,
                           std::string_view t_temp, std::string_view t_mode,
                           std::string_view vac_st, bool with_entities = true) {
-    std::vector<std::string> cat(static_cast<size_t>(HomeHubCatalogField::COUNT), "");
-    cat[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)] = "0";
-    cat[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)] = "1";
-    if (with_entities) {
-      cat[static_cast<size_t>(HomeHubCatalogField::ALARMS_META)] =
-          "alarm_control_panel.home|Home Alarm|downstairs|" + std::string(alarm_caps);
-      cat[static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META)] =
-          "climate.downstairs|Downstairs|downstairs|" + std::string(climate_caps) +
-          std::string(1, kProtocolRecordSep) +
-          "climate.upstairs|Upstairs|upstairs|127";
-      cat[static_cast<size_t>(HomeHubCatalogField::LOCKS_META)] =
-          "lock.front_door|Front Door|foyer" + std::string(1, kProtocolRecordSep) +
-          "lock.back_door|Back Door|patio";
-      cat[static_cast<size_t>(HomeHubCatalogField::GARAGES_META)] =
-          "cover.main_garage|Main Garage|garage" + std::string(1, kProtocolRecordSep) +
-          "cover.workshop_garage|Workshop Bay|garage";
-      cat[static_cast<size_t>(HomeHubCatalogField::VACUUMS_META)] =
-          "vacuum.main_floor|Main Floor|downstairs|" + std::string(vacuum_caps) +
-          std::string(1, kProtocolRecordSep) +
-          "vacuum.upstairs|Upstairs Vac|upstairs|11";
+    std::string cat_d;
+    {
+      JsonWriter jw(cat_d);
+      jw.begin_object();
+      jw.kv_int("chunk_index", 0);
+      jw.kv_int("chunk_count", 1);
+      if (with_entities) {
+        jw.key("alarms_meta");
+        jw.begin_array();
+        jw.begin_object();
+        jw.kv_str("id", "alarm_control_panel.home");
+        jw.kv_str("n", "Home Alarm");
+        jw.kv_str("a", "downstairs");
+        jw.kv_int("c", proto_parse_int(alarm_caps, 0));
+        jw.end_object();
+        jw.end_array();
+
+        jw.key("thermostats_meta");
+        jw.begin_array();
+        jw.begin_object();
+        jw.kv_str("id", "climate.downstairs");
+        jw.kv_str("n", "Downstairs");
+        jw.kv_str("a", "downstairs");
+        jw.kv_int("c", proto_parse_int(climate_caps, 0));
+        jw.end_object();
+        jw.begin_object();
+        jw.kv_str("id", "climate.upstairs");
+        jw.kv_str("n", "Upstairs");
+        jw.kv_str("a", "upstairs");
+        jw.kv_int("c", 127);
+        jw.end_object();
+        jw.end_array();
+
+        jw.key("locks_meta");
+        jw.val_raw(R"([{"id":"lock.front_door","n":"Front Door","a":"foyer"},{"id":"lock.back_door","n":"Back Door","a":"patio"}])");
+        jw.key("garages_meta");
+        jw.val_raw(R"([{"id":"cover.main_garage","n":"Main Garage","a":"garage"},{"id":"cover.workshop_garage","n":"Workshop Bay","a":"garage"}])");
+
+        jw.key("vacuums_meta");
+        jw.begin_array();
+        jw.begin_object();
+        jw.kv_str("id", "vacuum.main_floor");
+        jw.kv_str("n", "Main Floor");
+        jw.kv_str("a", "downstairs");
+        jw.kv_int("c", proto_parse_int(vacuum_caps, 0));
+        jw.end_object();
+        jw.begin_object();
+        jw.kv_str("id", "vacuum.upstairs");
+        jw.kv_str("n", "Upstairs Vac");
+        jw.kv_str("a", "upstairs");
+        jw.kv_int("c", 11);
+        jw.end_object();
+        jw.end_array();
+      }
+      jw.end_object();
     }
-    if (!parse_proto_home_hub_catalog_payload(build_proto_packet(1U, rev, cat), hub_dst, ac_ref)) {
+    if (!parse_proto_home_hub_catalog_payload(build_proto_json_packet(1U, rev, cat_d), hub_dst, ac_ref)) {
       return false;
     }
     hub_dst.home_categories = kDefaultHomeCategories;
-    std::vector<std::string> live(static_cast<size_t>(HomeHubLiveField::COUNT), "");
-    live[static_cast<size_t>(HomeHubLiveField::CATALOG_REV)] = std::to_string(rev);
-    if (with_entities) {
-      live[static_cast<size_t>(HomeHubLiveField::ALARMS_STATE)] = "disarmed";
-      live[static_cast<size_t>(HomeHubLiveField::THERMOSTATS_STATE)] =
-          std::string(t_mode) + "|" + std::string(t_temp) + "|68.5" +
-          std::string(1, kProtocolRecordSep) + "cool|74|75.0";
-      live[static_cast<size_t>(HomeHubLiveField::LOCKS_STATE)] =
-          "locked" + std::string(1, kProtocolRecordSep) + "unlocked";
-      live[static_cast<size_t>(HomeHubLiveField::GARAGES_STATE)] =
-          "closed" + std::string(1, kProtocolRecordSep) + "open";
-      live[static_cast<size_t>(HomeHubLiveField::VACUUMS_STATE)] =
-          std::string(vac_st) + std::string(1, kProtocolRecordSep) + "docked";
+    std::string live_d;
+    {
+      JsonWriter jw(live_d);
+      jw.begin_object();
+      jw.kv_u32("catalog_rev", rev);
+      if (with_entities) {
+        jw.key("alarms_state");
+        jw.val_raw(R"(["disarmed"])");
+        jw.key("thermostats_state");
+        jw.begin_array();
+        jw.begin_object();
+        jw.kv_str("s", t_mode);
+        jw.kv_str("t", t_temp);
+        jw.kv_str("c", "68.5");
+        jw.end_object();
+        jw.begin_object();
+        jw.kv_str("s", "cool");
+        jw.kv_str("t", "74");
+        jw.kv_str("c", "75.0");
+        jw.end_object();
+        jw.end_array();
+        jw.key("locks_state");
+        jw.val_raw(R"(["locked","unlocked"])");
+        jw.key("garages_state");
+        jw.val_raw(R"(["closed","open"])");
+        jw.key("vacuums_state");
+        jw.begin_array();
+        jw.val_str(vac_st);
+        jw.val_str("docked");
+        jw.end_array();
+      }
+      jw.end_object();
     }
-    return parse_proto_home_hub_live_payload(build_proto_packet(1U, rev, live), hub_dst);
+    return parse_proto_home_hub_live_payload(build_proto_json_packet(1U, rev, live_d), hub_dst);
   };
 
   auto &ac = area_ctx_state();
@@ -5642,7 +5699,7 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   LATTER_CHECK(sp_empty->cy() > layout().cy);
 
   // (b) 2 phrases: quick phrases on top, Speak strictly below last phrase and above mode bar
-  render_bcast("Dinner is ready" "\x1e" "Time for bed", "D122_BCAST_2PHRASES");
+  render_bcast(R"(["Dinner is ready","Time for bed"])", "D122_BCAST_2PHRASES");
   const HitRegion *r0 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 0);
   const HitRegion *r1 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 1);
   mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
@@ -5657,8 +5714,7 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   LATTER_CHECK(sp2->y1 < mb0->y0);
 
   // (c) 6 phrases (multi-page vertical pips + bottom Speak pill)
-  render_bcast("Dinner is ready" "\x1e" "Time for bed" "\x1e" "Heading out" "\x1e"
-               "Come downstairs" "\x1e" "Package arrived" "\x1e" "Movie night",
+  render_bcast(R"(["Dinner is ready","Time for bed","Heading out","Come downstairs","Package arrived","Movie night"])",
                "D122_BCAST_6PHRASES");
   int last_row_y1 = -1;
   for (int i = 0; i < 5; ++i) {
@@ -6121,11 +6177,9 @@ void test_d128_weather_polish_9geom() {
   ws.sun_state = "above_horizon";
   ws.moon_phase = "waxing_gibbous";
   ws.forecast_5d =
-      std::string("Sun|sunny|62|41") + kProtocolRecordSep +
-      "Mon|sunny|64|43" + kProtocolRecordSep +
-      "Tue|sunny|61|40" + kProtocolRecordSep +
-      "Wed|sunny|65|44" + kProtocolRecordSep +
-      "Fri|sunny|63|42";
+      R"([{"d":"Sun","c":"sunny","h":62,"l":41},{"d":"Mon","c":"sunny","h":64,"l":43},)"
+      R"({"d":"Tue","c":"sunny","h":61,"l":40},{"d":"Wed","c":"sunny","h":65,"l":44},)"
+      R"({"d":"Fri","c":"sunny","h":63,"l":42}])";
 
   auto render_subpage = [&](int sub) {
     rs.nav.gui_page = PageId::WEATHER;

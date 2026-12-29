@@ -21,19 +21,42 @@ int parse_calendar_sources_meta(std::string_view raw,
                                 int max_out) noexcept {
   if (raw.empty() || out == nullptr || max_out <= 0) return 0;
   const int cap = std::min(max_out, kMaxCalendarSources);
-  std::string_view recs[kMaxCalendarSources]{};
-  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0;
   int count = 0;
-  for (size_t i = 0; i < n; ++i) {
-    std::string_view cols[5]{};
-    const size_t cn = proto_split_fields(recs[i], cols, 5, '|');
-    if (cn < 5U || cols[0].empty()) continue;
+  std::string key_scratch;
+  while (cur.next_elem(arr) && count < cap) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
     CalendarSourceMeta item{};
-    copy_bounded_cstr(item.entity_id, proto_unescape_subfield(cols[0]));
-    copy_bounded_cstr(item.label, proto_unescape_subfield(cols[1].empty() ? cols[0] : cols[1]));
-    item.color_idx = static_cast<uint8_t>(std::clamp(proto_parse_int(cols[2], count), 0, 5));
-    item.can_create = proto_parse_bool(cols[3]);
-    item.can_delete = proto_parse_bool(cols[4]);
+    int ci = count;
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "id") {
+        ok = cur.read_bounded_cstr_or_null(item.entity_id);
+      } else if (key == "l") {
+        ok = cur.read_bounded_cstr_or_null(item.label);
+      } else if (key == "ci") {
+        ok = cur.read_int_or(ci, count);
+      } else if (key == "cc") {
+        ok = cur.read_bool_or(item.can_create, false);
+      } else if (key == "cd") {
+        ok = cur.read_bool_or(item.can_delete, false);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (item.entity_id[0] == '\0') continue;
+    if (item.label[0] == '\0') copy_bounded_cstr(item.label, item.entity_id);
+    item.color_idx = static_cast<uint8_t>(std::clamp(ci, 0, 5));
     out[count++] = item;
   }
   return count;
@@ -44,29 +67,14 @@ int collect_writable_calendar_sources(std::string_view raw,
                                       int *out_source_indices,
                                       int max_out) noexcept {
   if (raw.empty() || max_out <= 0) return 0;
-  std::string_view recs[kMaxCalendarSources]{};
-  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(kMaxCalendarSources), kProtocolRecordSep);
-  int src_idx = 0;
+  CalendarSourceMeta all[kMaxCalendarSources]{};
+  const int n = parse_calendar_sources_meta(raw, all, kMaxCalendarSources);
   int wcnt = 0;
-  for (size_t i = 0; i < n; ++i) {
-    std::string_view cols[5]{};
-    const size_t cn = proto_split_fields(recs[i], cols, 5, '|');
-    if (cn < 5U || cols[0].empty()) continue;
-    const bool can_create = (cols[3] == "1" || cols[3] == "true");
-    if (can_create && wcnt < max_out) {
-      if (out != nullptr) {
-        CalendarSourceMeta item{};
-        copy_bounded_cstr(item.entity_id, proto_unescape_subfield(cols[0]));
-        copy_bounded_cstr(item.label, proto_unescape_subfield(cols[1].empty() ? cols[0] : cols[1]));
-        item.color_idx = static_cast<uint8_t>(std::clamp(proto_parse_int(cols[2], src_idx), 0, 5));
-        item.can_create = true;
-        item.can_delete = (cols[4] == "1" || cols[4] == "true");
-        out[wcnt] = item;
-      }
-      if (out_source_indices != nullptr) out_source_indices[wcnt] = src_idx;
-      ++wcnt;
-    }
-    ++src_idx;
+  for (int i = 0; i < n && wcnt < max_out; ++i) {
+    if (!all[i].can_create) continue;
+    if (out != nullptr) out[wcnt] = all[i];
+    if (out_source_indices != nullptr) out_source_indices[wcnt] = i;
+    ++wcnt;
   }
   return wcnt;
 }
@@ -76,14 +84,18 @@ int parse_calendar_locations_catalog(std::string_view raw,
                                      int max_out) {
   if (raw.empty() || out == nullptr || max_out <= 0) return 0;
   const int cap = std::min(max_out, kMaxCalendarLocations);
-  std::string_view recs[kMaxCalendarLocations]{};
-  const size_t n = proto_split_fields(raw, recs, static_cast<size_t>(cap), kProtocolRecordSep);
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0;
   int count = 0;
-  for (size_t i = 0; i < n; ++i) {
-    const std::string_view sv = trim_ascii_ws(recs[i]);
-    if (sv.empty()) continue;
-    const std::string unescaped = proto_unescape_subfield(sv);
-    const std::string_view cleaned = trim_ascii_ws(unescaped);
+  std::string tmp;
+  while (cur.next_elem(arr) && count < cap) {
+    if (cur.peek_type() != JsonType::String) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    if (!cur.read_string(tmp)) break;
+    const std::string_view cleaned = trim_ascii_ws(tmp);
     if (!cleaned.empty()) {
       out[count++] = std::string(cleaned);
     }
@@ -197,26 +209,48 @@ int populate_calendar_summary_preview(
     int max_out) noexcept {
   if (summary.empty() || out_events == nullptr || max_out <= 0) return 0;
   const int cap = std::min(max_out, kMaxCalendarSummaryPreviewEvents);
-  std::string_view recs[kMaxCalendarSummaryPreviewEvents]{};
-  const size_t n = proto_split_fields(summary, recs, static_cast<size_t>(cap), kProtocolRecordSep);
+  JsonCursor cur(summary);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0;
   int count = 0;
-  for (size_t i = 0; i < n && count < cap; ++i) {
-    std::string_view f[4]{};
-    if (proto_split_fields(recs[i], f, 4, '|') != 4) continue;
+  std::string key_scratch, time_str;
+  while (cur.next_elem(arr) && count < cap) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
     auto &dst = out_events[count];
     dst.reset_in_place();
-    const bool all_day = (f[3] == "1");
+    time_str.clear();
+    bool all_day = false;
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "t") {
+        ok = cur.read_string_or_null(time_str);
+      } else if (key == "ti") {
+        ok = cur.read_bounded_cstr_or_null(dst.title);
+      } else if (key == "l") {
+        ok = cur.read_bounded_cstr_or_null(dst.location);
+      } else if (key == "ad") {
+        ok = cur.read_bool_or(all_day, false);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
     int32_t ev_ymd = today_ymd;
     int16_t ev_min = -1;
-    const std::string time_str = proto_unescape_subfield(f[0]);
     parse_summary_time_label(time_str, today_ymd, all_day, ev_ymd, ev_min);
     dst.start_ymd = ev_ymd;
     dst.end_ymd = ev_ymd;
     dst.start_min = ev_min;
     dst.end_min = -1;
     dst.all_day = all_day ? 1U : 0U;
-    copy_bounded_cstr(dst.title, f[1].empty() ? std::string("Event") : proto_unescape_subfield(f[1]));
-    copy_bounded_cstr(dst.location, proto_unescape_subfield(f[2]));
+    if (dst.title[0] == '\0') copy_bounded_cstr(dst.title, "Event");
     ++count;
   }
   return count;
@@ -224,26 +258,57 @@ int populate_calendar_summary_preview(
 
 bool parse_calendar_window_event_record(std::string_view rec, CalendarWindowEvent &out) noexcept {
   if (rec.empty()) return false;
-  std::string_view f[11]{};
-  const size_t n = proto_split_fields(rec, f, 11, kProtocolFieldSep);
-  if (n < 11U) return false;
-  const int32_t s_ymd = parse_ymd_iso(f[0]);
-  if (s_ymd == 0) return false;
-  int32_t e_ymd = parse_ymd_iso(f[1]);
-  if (e_ymd < s_ymd) e_ymd = s_ymd;
-
+  JsonCursor cur(rec);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
   out.reset_in_place();
+  char start_iso[16]{};
+  char end_iso[16]{};
+  int sm = -1, em = -1, ci = 0;
+  bool ad = false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "s") {
+      ok = cur.read_bounded_cstr_or_null(start_iso);
+    } else if (key == "e") {
+      ok = cur.read_bounded_cstr_or_null(end_iso);
+    } else if (key == "sm") {
+      ok = cur.read_int_or(sm, -1);
+    } else if (key == "em") {
+      ok = cur.read_int_or(em, -1);
+    } else if (key == "ad") {
+      ok = cur.read_bool_or(ad, false);
+    } else if (key == "ci") {
+      ok = cur.read_int_or(ci, 0);
+    } else if (key == "u") {
+      ok = cur.read_bounded_cstr_or_null(out.uid);
+    } else if (key == "r") {
+      ok = cur.read_bounded_cstr_or_null(out.recurrence_id);
+    } else if (key == "t") {
+      ok = cur.read_bounded_cstr_or_null(out.title);
+    } else if (key == "l") {
+      ok = cur.read_bounded_cstr_or_null(out.location);
+    } else if (key == "d") {
+      ok = cur.read_bounded_cstr_or_null(out.description);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+  const int32_t s_ymd = parse_ymd_iso(start_iso);
+  if (s_ymd == 0) return false;
+  int32_t e_ymd = parse_ymd_iso(end_iso);
+  if (e_ymd < s_ymd) e_ymd = s_ymd;
   out.start_ymd = s_ymd;
   out.end_ymd = e_ymd;
-  out.start_min = static_cast<int16_t>(std::clamp(proto_parse_int(f[2], -1), -1, 1439));
-  out.end_min = static_cast<int16_t>(std::clamp(proto_parse_int(f[3], -1), -1, 1440));
-  out.all_day = proto_parse_bool(f[4]) ? 1U : 0U;
-  out.cal_idx = static_cast<uint8_t>(std::clamp(proto_parse_int(f[5], 0), 0, 7));
-  copy_bounded_cstr(out.uid, f[6]);
-  copy_bounded_cstr(out.recurrence_id, f[7]);
-  copy_bounded_cstr(out.title, f[8].empty() ? std::string_view("Event") : f[8]);
-  copy_bounded_cstr(out.location, f[9]);
-  copy_bounded_cstr(out.description, f[10]);
+  out.start_min = static_cast<int16_t>(std::clamp(sm, -1, 1439));
+  out.end_min = static_cast<int16_t>(std::clamp(em, -1, 1440));
+  out.all_day = ad ? 1U : 0U;
+  out.cal_idx = static_cast<uint8_t>(std::clamp(ci, 0, 7));
+  if (out.title[0] == '\0') copy_bounded_cstr(out.title, "Event");
   return true;
 }
 
@@ -292,16 +357,16 @@ bool apply_calendar_view_action(int req_id,
   }
 
   if (!events.empty()) {
-    size_t pos = 0;
-    while (pos <= events.size() && store.staging_count < kMaxCalendarWindowEvents) {
-      const size_t sep = events.find(kProtocolRecordSep, pos);
-      const std::string_view rec =
-          (sep == std::string_view::npos) ? events.substr(pos) : events.substr(pos, sep - pos);
-      if (parse_calendar_window_event_record(rec, store.staging_events[store.staging_count])) {
-        store.staging_count++;
+    JsonCursor cur(events);
+    JsonArrayIter arr{};
+    if (cur.enter_array(arr)) {
+      std::string_view raw_ev;
+      while (cur.next_elem(arr) && store.staging_count < kMaxCalendarWindowEvents) {
+        if (!cur.read_raw_value(raw_ev)) break;
+        if (parse_calendar_window_event_record(raw_ev, store.staging_events[store.staging_count])) {
+          store.staging_count++;
+        }
       }
-      if (sep == std::string_view::npos) break;
-      pos = sep + 1;
     }
   }
 
@@ -338,9 +403,9 @@ bool apply_calendar_view_action(int req_id,
 
 namespace {
 
-// Parse packed browse/area slots directly into out_slots without stack-allocating a full page array.
+// Parse JSON browse/area slots directly into out_slots without stack-allocating a full page array.
 bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem *out_slots,
-                                 size_t max_slots, size_t *out_valid_cnt = nullptr) {
+                                    size_t max_slots, size_t *out_valid_cnt = nullptr) {
   if (out_slots == nullptr || max_slots == 0U) {
     if (out_valid_cnt != nullptr) *out_valid_cnt = 0U;
     return false;
@@ -348,118 +413,104 @@ bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem 
   bool changed = false;
   size_t valid_cnt = 0U;
   if (!slots_blob.empty()) {
-    std::string_view recs[16];
-    const size_t rec_cnt = proto_split_fields(slots_blob, recs, (max_slots < 16U) ? max_slots : 16U, '\x1e');
-    for (size_t i = 0; i < rec_cnt && valid_cnt < max_slots; ++i) {
-      if (recs[i].empty()) continue;
-      std::string_view cols[14];
-      const size_t col_cnt = proto_split_fields(recs[i], cols, 14, '\x1f');
-      if (col_cnt < 2U) continue;
-      const std::string_view name = cols[0];
-      const std::string_view id = cols[1];
-      const std::string_view type = (col_cnt >= 3U) ? cols[2] : std::string_view{};
-      const bool active = (col_cnt >= 4U) ? proto_parse_bool(cols[3]) : false;
-      const int level = (col_cnt >= 5U) ? proto_parse_int(cols[4], -1) : -1;
-      const std::string_view queue_item_id = (col_cnt >= 6U) ? cols[5] : std::string_view{};
-      const bool is_current = (col_cnt >= 7U) ? proto_parse_bool(cols[6]) : false;
-      const uint32_t parsed_rgb =
-          (col_cnt >= 8U) ? parse_hex_rgb_u24(cols[7], 0xFFFFFFFFU) : 0xFFFFFFFFU;
-      const bool has_color = (parsed_rgb != 0xFFFFFFFFU);
-      const uint32_t color_rgb = has_color ? parsed_rgb : 0U;
-      int parsed_kelvin = 0;
-      bool has_valid_kelvin_int = false;
-      if (col_cnt >= 9U) {
-        std::string_view ksv = trim_ascii_ws(cols[8]);
-        if (!ksv.empty()) {
-          if (ksv.size() >= 2U && ksv.front() == '+' && ksv[1] != '-' && ksv[1] != '+') {
-            ksv.remove_prefix(1);
-          }
-          int val = 0;
-          const auto [ptr, ec] = std::from_chars(ksv.data(), ksv.data() + ksv.size(), val, 10);
-          if (ec == std::errc{} && ptr == ksv.data() + ksv.size()) {
-            parsed_kelvin = val;
-            has_valid_kelvin_int = true;
-          }
+    JsonCursor cur(slots_blob);
+    JsonArrayIter arr{};
+    if (cur.enter_array(arr)) {
+      std::string key_scratch;
+      std::string name, id, type, queue_item_id, icon, subtitle;
+      std::string col_str;
+      while (cur.next_elem(arr) && valid_cnt < max_slots) {
+        if (cur.peek_type() != JsonType::Object) {
+          if (!cur.skip_value()) break;
+          continue;
         }
-      }
-      const bool has_kelvin =
-          has_valid_kelvin_int && ((type == "climate") || parsed_kelvin > 0);
-      const int kelvin = has_kelvin ? parsed_kelvin : 0;
-      const uint16_t caps = static_cast<uint16_t>(
-          (col_cnt >= 10U) ? std::clamp(proto_parse_int(cols[9], 0), 0, 65535) : 0);
-      const uint16_t min_kelvin = static_cast<uint16_t>(
-          (col_cnt >= 11U) ? std::clamp(proto_parse_int(cols[10], 0), 0, 65535) : 0);
-      const uint16_t max_kelvin = static_cast<uint16_t>(
-          (col_cnt >= 12U) ? std::clamp(proto_parse_int(cols[11], 0), 0, 65535) : 0);
-      const std::string_view icon = (col_cnt >= 13U) ? cols[12] : std::string_view{};
-      const std::string_view subtitle = (col_cnt >= 14U) ? cols[13] : std::string_view{};
+        JsonObjectIter obj{};
+        if (!cur.enter_object(obj)) break;
+        name.clear();
+        id.clear();
+        type.clear();
+        queue_item_id.clear();
+        icon.clear();
+        subtitle.clear();
+        col_str.clear();
+        bool active = false;
+        int level = -1;
+        bool is_current = false;
+        bool has_kelvin_field = false;
+        int parsed_kelvin = 0;
+        int caps_i = 0, mk_i = 0, xk_i = 0;
+        std::string_view key;
+        bool ok = true;
+        while (cur.next_key(obj, key, key_scratch)) {
+          if (key == "n") {
+            ok = cur.read_string_or_null(name);
+          } else if (key == "id") {
+            ok = cur.read_string_or_null(id);
+          } else if (key == "t") {
+            ok = cur.read_string_or_null(type);
+          } else if (key == "a") {
+            ok = cur.read_bool_or(active, false);
+          } else if (key == "lv") {
+            ok = cur.read_int_or(level, -1);
+          } else if (key == "qid") {
+            ok = cur.read_string_or_null(queue_item_id);
+          } else if (key == "cur") {
+            ok = cur.read_bool_or(is_current, false);
+          } else if (key == "col") {
+            ok = cur.read_string_or_null(col_str);
+          } else if (key == "k") {
+            if (cur.peek_type() == JsonType::Null) {
+              ok = cur.read_null();
+            } else {
+              ok = cur.read_int_or(parsed_kelvin, 0);
+              if (ok) has_kelvin_field = true;
+            }
+          } else if (key == "caps") {
+            ok = cur.read_int_or(caps_i, 0);
+          } else if (key == "mk") {
+            ok = cur.read_int_or(mk_i, 0);
+          } else if (key == "xk") {
+            ok = cur.read_int_or(xk_i, 0);
+          } else if (key == "i") {
+            ok = cur.read_string_or_null(icon);
+          } else if (key == "sub") {
+            ok = cur.read_string_or_null(subtitle);
+          } else {
+            ok = cur.skip_value();
+          }
+          if (!ok) break;
+        }
+        if (!ok || !cur.ok()) break;
+        if (name.empty() && id.empty()) continue;
 
-      BrowseSlotItem &dst = out_slots[valid_cnt];
-      if (dst.active != active) {
-        dst.active = active;
-        changed = true;
+        const uint32_t parsed_rgb = parse_hex_rgb_u24(col_str, 0xFFFFFFFFU);
+        const bool has_color = (parsed_rgb != 0xFFFFFFFFU);
+        const uint32_t color_rgb = has_color ? parsed_rgb : 0U;
+        const bool has_kelvin = has_kelvin_field && ((type == "climate") || parsed_kelvin > 0);
+        const int kelvin = has_kelvin ? parsed_kelvin : 0;
+        const uint16_t caps = static_cast<uint16_t>(std::clamp(caps_i, 0, 65535));
+        const uint16_t min_kelvin = static_cast<uint16_t>(std::clamp(mk_i, 0, 65535));
+        const uint16_t max_kelvin = static_cast<uint16_t>(std::clamp(xk_i, 0, 65535));
+
+        BrowseSlotItem &dst = out_slots[valid_cnt];
+        if (dst.active != active) { dst.active = active; changed = true; }
+        if (dst.level != level) { dst.level = level; changed = true; }
+        if (dst.is_current != is_current) { dst.is_current = is_current; changed = true; }
+        if (dst.has_color != has_color) { dst.has_color = has_color; changed = true; }
+        if (dst.color_rgb != color_rgb) { dst.color_rgb = color_rgb; changed = true; }
+        if (dst.kelvin != kelvin) { dst.kelvin = kelvin; changed = true; }
+        if (dst.has_kelvin != has_kelvin) { dst.has_kelvin = has_kelvin; changed = true; }
+        if (dst.caps != caps) { dst.caps = caps; changed = true; }
+        if (dst.min_kelvin != min_kelvin) { dst.min_kelvin = min_kelvin; changed = true; }
+        if (dst.max_kelvin != max_kelvin) { dst.max_kelvin = max_kelvin; changed = true; }
+        if (dst.name != name) { dst.name = name; changed = true; }
+        if (dst.id != id) { dst.id = id; changed = true; }
+        if (dst.type != type) { dst.type = type; changed = true; }
+        if (dst.queue_item_id != queue_item_id) { dst.queue_item_id = queue_item_id; changed = true; }
+        if (dst.icon != icon) { dst.icon = icon; changed = true; }
+        if (dst.subtitle != subtitle) { dst.subtitle = subtitle; changed = true; }
+        ++valid_cnt;
       }
-      if (dst.level != level) {
-        dst.level = level;
-        changed = true;
-      }
-      if (dst.is_current != is_current) {
-        dst.is_current = is_current;
-        changed = true;
-      }
-      if (dst.has_color != has_color) {
-        dst.has_color = has_color;
-        changed = true;
-      }
-      if (dst.color_rgb != color_rgb) {
-        dst.color_rgb = color_rgb;
-        changed = true;
-      }
-      if (dst.kelvin != kelvin) {
-        dst.kelvin = kelvin;
-        changed = true;
-      }
-      if (dst.has_kelvin != has_kelvin) {
-        dst.has_kelvin = has_kelvin;
-        changed = true;
-      }
-      if (dst.caps != caps) {
-        dst.caps = caps;
-        changed = true;
-      }
-      if (dst.min_kelvin != min_kelvin) {
-        dst.min_kelvin = min_kelvin;
-        changed = true;
-      }
-      if (dst.max_kelvin != max_kelvin) {
-        dst.max_kelvin = max_kelvin;
-        changed = true;
-      }
-      if (dst.name != name) {
-        dst.name.assign(name);
-        changed = true;
-      }
-      if (dst.id != id) {
-        dst.id.assign(id);
-        changed = true;
-      }
-      if (dst.type != type) {
-        dst.type.assign(type);
-        changed = true;
-      }
-      if (dst.queue_item_id != queue_item_id) {
-        dst.queue_item_id.assign(queue_item_id);
-        changed = true;
-      }
-      if (dst.icon != icon) {
-        dst.icon.assign(icon);
-        changed = true;
-      }
-      if (dst.subtitle != subtitle) {
-        dst.subtitle.assign(subtitle);
-        changed = true;
-      }
-      ++valid_cnt;
     }
   }
   for (size_t i = valid_cnt; i < max_slots; ++i) {
@@ -478,7 +529,7 @@ bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem 
 
 }  // namespace
 
-// Parse Contract v1 packed browse/area slots ("name\x1fid\x1ftype\x1factive\x1flevel[\x1fqueue_item_id\x1fis_current[\x1fcolor_hex\x1fkelvin]]\x1e...")
+// Parse Protocol v1 JSON browse/area slots array ([{n,id,t,a,lv,...}, ...])
 size_t parse_proto_slots_payload(std::string_view slots_blob, BrowseSlotItem *out_slots, size_t max_slots) {
   size_t valid_cnt = 0U;
   parse_proto_slots_payload_into(slots_blob, out_slots, max_slots, &valid_cnt);
@@ -491,23 +542,29 @@ void append_music_lyrics_records_blob(std::string_view blob,
   const std::string_view trimmed = trim_ascii_ws(blob);
   if (trimmed.empty() || dst.size() >= max_total) return;
 
-  // Canonical Protocol v1 record format: 0x1E-joined "<t_ms>\x1f<text>" lines.
-  size_t pos = 0;
-  while (pos <= blob.size() && dst.size() < max_total) {
-    const size_t sep = blob.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? blob.substr(pos) : blob.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      const size_t fsep = rec.find(kProtocolFieldSep);
-      if (fsep != std::string_view::npos) {
-        MusicLyricLine line{};
-        line.t_ms = static_cast<int32_t>(proto_parse_int(rec.substr(0, fsep), -1));
-        line.text = std::string(rec.substr(fsep + 1U));
-        dst.push_back(std::move(line));
-      }
+  // Canonical Protocol v1 JSON lyrics format: [[t_ms, "text"], ...]
+  JsonCursor cur(trimmed);
+  JsonArrayIter outer{};
+  if (!cur.enter_array(outer)) return;
+  while (cur.next_elem(outer) && dst.size() < max_total) {
+    if (cur.peek_type() != JsonType::Array) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
+    JsonArrayIter pair{};
+    if (!cur.enter_array(pair)) break;
+    int t_ms = -1;
+    std::string text;
+    if (!cur.next_elem(pair) || !cur.read_int_or(t_ms, -1)) break;
+    if (!cur.next_elem(pair) || !cur.read_string_or_null(text)) break;
+    while (cur.next_elem(pair)) {
+      if (!cur.skip_value()) return;
+    }
+    if (!cur.ok()) break;
+    MusicLyricLine line{};
+    line.t_ms = static_cast<int32_t>(t_ms);
+    line.text = std::move(text);
+    dst.push_back(std::move(line));
   }
 }
 
@@ -907,39 +964,6 @@ int upsert_voice_timer_slot(const std::string &id_str, const std::string &name_s
   return target;
 }
 
-void parse_latter_remote_slots_summary(const std::string &summary) {
-  auto &slots = remote_slots();
-  slots.clear();
-  if (summary.empty()) return;
-  size_t pos = 0U;
-  int parsed = 0;
-  while (pos <= summary.size() && parsed < MAX_REMOTE_SLOTS) {
-    const size_t sep = summary.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos)
-            ? std::string_view(summary).substr(pos)
-            : std::string_view(summary).substr(pos, sep - pos);
-    if (!rec.empty()) {
-      std::string_view f[6];
-      if (proto_split_fields(rec, f, 6, '|') == 6 && !f[2].empty()) {
-        const int slot_num = proto_parse_int(f[0], 0);
-        if (slot_num >= 1 && slot_num <= MAX_REMOTE_SLOTS) {
-          const size_t idx = static_cast<size_t>(slot_num - 1);
-          if (slots.size() <= idx) slots.resize(idx + 1U);
-          const std::string_view st = f[5];
-          auto &dst = slots[idx];
-          dst.is_on = (st == "on" || st == "playing" || st == "paused" || st == "buffering" || st == "idle");
-          dst.entity_id = proto_unescape_subfield(f[2]);
-          dst.name = f[1].empty() ? format_remote_entity_fallback(dst.entity_id) : proto_unescape_subfield(f[1]);
-          ++parsed;
-        }
-      }
-    }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
-  }
-}
-
 int collect_configured_remote_slots(std::vector<int> &out_slots) {
   out_slots.clear();
   const auto &slots = remote_slots();
@@ -1074,26 +1098,6 @@ bool dispatch_proto_domain_push(std::string_view domain, std::string_view payloa
     return parse_proto_shortcuts_payload(payload, shortcuts_state());
   }
   return false;
-}
-
-bool try_handle_pin_session_key_command(std::string_view cmd) {
-  static constexpr std::string_view kPrefix = "set_pin_key:";
-  if (cmd.size() <= kPrefix.size() || !cmd.starts_with(kPrefix)) {
-    return false;
-  }
-  const std::string_view rest = cmd.substr(kPrefix.size());
-  const size_t sep = rest.find(':');
-  if (sep != std::string_view::npos) {
-    const auto &prev_pin = latter_rpc::detail::pin_session_state();
-    const bool had_active = prev_pin.active;
-    const std::string prev_kid = had_active ? std::string(prev_pin.key_id, 8U) : std::string{};
-    const std::string_view new_kid = rest.substr(0U, sep);
-    if (latter_rpc::set_pin_session_key(new_kid, rest.substr(sep + 1U)) &&
-        had_active && std::string_view(prev_pin.key_id, 8U) != prev_kid) {
-      runtime_state().nav.settings_pin_unlocked = false;
-    }
-  }
-  return true;
 }
 
 }  // namespace latter_core

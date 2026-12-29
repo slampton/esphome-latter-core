@@ -256,7 +256,8 @@ void test_time_app_world_clocks_alarms_and_horology() {
                    "Bengaluru|Asia/Kolkata ; Hanoi|Asia/Bangkok ; Bangkok|Asia/Bangkok ")
                == "Kyoto|Asia/Tokyo;London|Europe/London;Bengaluru|Asia/Kolkata;Hanoi|Asia/Bangkok");
 
-  const LocalTzInfo tz = parse_local_tz_info("America/Los_Angeles|Example City|PDT|-420|1");
+  const LocalTzInfo tz =
+      parse_local_tz_info(R"({"z":"America/Los_Angeles","c":"Example City","a":"PDT","o":-420,"d":1})");
   LATTER_CHECK(tz.valid && tz.utc_offset_min == -420 && tz.is_dst);
 
   PrefMask chg{};
@@ -269,7 +270,9 @@ void test_time_app_world_clocks_alarms_and_horology() {
   auto &ac = area_ctx_state();
   ac = AreaContextState{};
   ac.world_clocks_summary =
-      "Asia/Tokyo|Kyoto|JST|540|0;Asia/Bangkok|Hanoi|ICT|420|0;Asia/Bangkok|Bangkok|ICT|420|0";
+      R"([{"z":"Asia/Tokyo","l":"Kyoto","a":"JST","o":540,"d":0},)"
+      R"({"z":"Asia/Bangkok","l":"Hanoi","a":"ICT","o":420,"d":0},)"
+      R"({"z":"Asia/Bangkok","l":"Bangkok","a":"ICT","o":420,"d":0}])";
 
   WorldClockEntry entries[kMaxWorldClocks + 1]{};
   LATTER_CHECK(collect_active_world_clocks(p, ac, entries) == 5);
@@ -651,8 +654,7 @@ void test_live_touch_engine_end_to_end_5geom() {
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&pin_box);
   link_state().ha_connected = true;
-  LATTER_CHECK(latter_rpc::set_pin_session_key(
-      "cafebabe", "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"));
+  const std::string pin_kid = derive_test_pin_session_key(0x55U, "5001");
 
   area_ctx_state().security_pin_policy = "require_pin";
   rs.area.target_entity_id = "lock.front_door";
@@ -686,7 +688,7 @@ void test_live_touch_engine_end_to_end_5geom() {
 
   std::string pin_wire;
   for (const auto &f : pin_box.published) pin_wire += f;
-  LATTER_CHECK(pin_wire.find("v1:cafebabe:") != std::string::npos);
+  LATTER_CHECK(pin_wire.find("v1:" + pin_kid + ":") != std::string::npos);
   LATTER_CHECK(pin_wire.find("246810") == std::string::npos);
   latter_rpc::clear_pin_session_key();
   reset_test_rpc_outbox();
@@ -728,11 +730,16 @@ void test_live_touch_engine_end_to_end_5geom() {
     rs.music.hud_timer = 0U;
     const std::string tkey = build_music_track_key(ms.title, ms.artist);
     std::string lrc_blob;
-    for (int i = 0; i < 16; ++i) {
-      if (i > 0) lrc_blob.push_back(kProtocolRecordSep);
-      lrc_blob += std::to_string(i * 10000);
-      lrc_blob.push_back(kProtocolFieldSep);
-      lrc_blob += "Lyric line " + std::to_string(i + 1) + " shining through the night";
+    {
+      JsonWriter jw(lrc_blob);
+      jw.begin_array();
+      for (int i = 0; i < 16; ++i) {
+        jw.begin_array();
+        jw.val_int(i * 10000);
+        jw.val_str("Lyric line " + std::to_string(i + 1) + " shining through the night");
+        jw.end_array();
+      }
+      jw.end_array();
     }
     (void)apply_music_lyrics_action(2, 1, 0, 1, tkey, true, lrc_blob, rs.music.lyrics);
     rs.music.lyrics.scroll_px = 0;
@@ -1575,13 +1582,13 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   };
   tap_region(glass_row, 6200U);
   LATTER_CHECK(prefs.glass_style_enum() == GlassStyle::Clear);
-  LATTER_CHECK(build_hello_dirty_prefs(prefs).find("glass_style=Clear") != std::string::npos);
+  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"Clear")") != std::string::npos);
   tap_region(glass_row, 6800U);
   LATTER_CHECK(prefs.glass_style_enum() == GlassStyle::Dark);
-  LATTER_CHECK(build_hello_dirty_prefs(prefs).find("glass_style=Dark") != std::string::npos);
+  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"Dark")") != std::string::npos);
   tap_region(glass_row, 7400U);
   LATTER_CHECK(prefs.glass_style_enum() == GlassStyle::Auto);
-  LATTER_CHECK(build_hello_dirty_prefs(prefs).find("glass_style=Auto") != std::string::npos);
+  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"Auto")") != std::string::npos);
 
   // Chevron pagination reaches every viewport-solved Display page cleanly (6 rows total when Saver Mode != Never)
   rs.nav.display_menu_page = 1;
@@ -2095,9 +2102,8 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   // Populate two bulbs: slot 0 active with #00AAFF (hue 200, sat 1.0), bri 65%, 2700K, full color+CT caps (15), 2200..5000K;
   // slot 1 off dimmable-only bulb (caps 1).
   const std::string slots_blob =
-      "Office Lamp\x1f" "light.office_lamp\x1f" "light\x1f" "1\x1f" "65\x1f\x1f" "0\x1f" "#00AAFF\x1f" "2700\x1f" "15\x1f" "2200\x1f" "5000"
-      "\x1e"
-      "Accent Light\x1f" "light.accent_light\x1f" "light\x1f" "0\x1f" "0\x1f\x1f" "0\x1f\x1f\x1f" "1\x1f\x1f";
+      R"([{"n":"Office Lamp","id":"light.office_lamp","t":"light","a":1,"lv":65,"col":"#00AAFF","k":2700,"caps":15,"mk":2200,"xk":5000},)"
+      R"({"n":"Accent Light","id":"light.accent_light","t":"light","a":0,"lv":0,"caps":1}])";
   LATTER_CHECK(apply_slots_action(1, 1, "", "entities", 1, 1, slots_blob, 1000U, true, rs, nullptr));
 
   HostSurfaceFixture fix{};
@@ -2213,9 +2219,9 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
     rs.nav.area_subpage = AreaSubpage::OVERVIEW;
     rs.area.domain_filter = "light";
     const std::string garage_blob =
-        "Garage Ceiling Light\x1f" "light.garage_ceiling\x1f" "light\x1f" "1\x1f" "20\x1f\x1f" "0\x1f" "FFA758\x1f" "2702\x1f" "7\x1f" "2000\x1f" "9009\x1e"
-        "Garage Spotlight 1\x1f" "light.garage_spotlight_1\x1f" "light\x1f" "1\x1f" "100\x1f\x1f" "0\x1f" "FF0060\x1f" "0\x1f" "15\x1f" "2000\x1f" "9009\x1e"
-        "Garage Spotlight 2\x1f" "light.garage_spotlight_2\x1f" "light\x1f" "1\x1f" "100\x1f\x1f" "0\x1f" "3A00FF\x1f" "0\x1f" "15\x1f" "2000\x1f" "9009";
+        R"([{"n":"Garage Ceiling Light","id":"light.garage_ceiling","t":"light","a":1,"lv":20,"col":"FFA758","k":2702,"caps":7,"mk":2000,"xk":9009},)"
+        R"({"n":"Garage Spotlight 1","id":"light.garage_spotlight_1","t":"light","a":1,"lv":100,"col":"FF0060","k":0,"caps":15,"mk":2000,"xk":9009},)"
+        R"({"n":"Garage Spotlight 2","id":"light.garage_spotlight_2","t":"light","a":1,"lv":100,"col":"3A00FF","k":0,"caps":15,"mk":2000,"xk":9009}])";
     LATTER_CHECK(apply_slots_action(2, 2, "", "entities", 1, 1, garage_blob, 2050U, true, rs, nullptr));
     render_area(2060U);
     const HitRegion *sp2_tog = frame_hits().find_by_id_param(
@@ -2249,7 +2255,7 @@ void test_area_light_inspector_color_sync_and_wheel_dispatch() {
   rs.nav.area_subpage = AreaSubpage::OVERVIEW;
   rs.area.domain_filter = "switch";
   const std::string sw_blob =
-      "Smart Plug - Left Side Media Cabinet\x1f" "switch.media_left\x1f" "switch\x1f" "0\x1f" "-1";
+      R"([{"n":"Smart Plug - Left Side Media Cabinet","id":"switch.media_left","t":"switch","a":0,"lv":-1}])";
   LATTER_CHECK(apply_slots_action(3, 3, "", "entities", 1, 1, sw_blob, 2150U, true, rs, nullptr));
   render_area(2150U);
   const HitRegion *sw_tog = frame_hits().find_by_id_param(WidgetId::AREA_CARD_TOGGLE, 0);
@@ -2879,11 +2885,9 @@ void test_music_assistant_audit_behaviors() {
   rs.nav.gui_page = PageId::MUSIC;
   rs.nav.display_power_state = 0;
 
-  // 1. TRACK_INFO escapes literal '|' delimiters in drilldown_album_id
+  // 1. TRACK_INFO encodes title/artist/album as a compact JSON array in drilldown_album_id
   enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_INFO, 100U);
-  LATTER_CHECK(rs.music.drilldown_album_id ==
-               proto_escape_subfield(ms.title) + "|" + proto_escape_subfield(ms.artist) + "|" +
-                   proto_escape_subfield(ms.album));
+  LATTER_CHECK(rs.music.drilldown_album_id == R"(["Song | Part 1","Artist | Live","Album | Deluxe"])");
 
   // 2. album_art_style == "None" skips remote art fetch even when auto-opening into MusicView::LYRICS
   ms.art_url = "https://ha.local/api/latter/art/1";
@@ -3500,11 +3504,10 @@ void test_security_touch_and_compositor() {
     p.settings_access_policy = static_cast<uint8_t>(SettingsAccessPolicy::Open);
     rs.nav.gui_page = PageId::SYSTEM;
     rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
-    std::vector<std::string> dp_tok(static_cast<size_t>(DevicePrefsField::COUNT), "");
-    dp_tok[static_cast<size_t>(DevicePrefsField::PREFS_SEQ)] = "5";
-    dp_tok[static_cast<size_t>(DevicePrefsField::SETTINGS_ACCESS_POLICY)] = "Studio Only";
     uint32_t eff = 0U;
-    LATTER_CHECK(parse_proto_device_prefs_payload(build_proto_packet(1U, 1U, dp_tok), eff, 1000U));
+    LATTER_CHECK(parse_proto_device_prefs_payload(
+        build_proto_kv_packet(1U, 1U, {{"prefs_seq", "5"}, {"settings_access_policy", "Studio Only"}}),
+        eff, 1000U));
     LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD);
     LATTER_CHECK(rs.nav.ui_dirty_full);
   }

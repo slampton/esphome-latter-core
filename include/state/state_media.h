@@ -129,13 +129,13 @@ inline std::string build_music_track_key(std::string_view title, std::string_vie
   title = utf8_safe_prefix(trim_ascii_ws(title), kLyricsTrackTitleMaxBytes);
   artist = utf8_safe_prefix(trim_ascii_ws(artist), kLyricsTrackArtistMaxBytes);
   if (title.empty()) return "";
-  const std::string esc_title = proto_escape_subfield(title);
-  const std::string esc_artist = proto_escape_subfield(artist);
   std::string out;
-  out.reserve(esc_title.size() + 1U + esc_artist.size());
-  out.append(esc_title);
-  out.push_back('|');
-  out.append(esc_artist);
+  out.reserve(title.size() + artist.size() + 8U);
+  JsonWriter w(out);
+  w.begin_array();
+  w.val_str(title);
+  w.val_str(artist);
+  w.end_array();
   return out;
 }
 

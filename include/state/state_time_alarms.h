@@ -340,13 +340,33 @@ inline std::string normalize_world_clocks_spec(std::string_view spec) {
 LATTER_NOINLINE inline LocalTzInfo parse_local_tz_info(std::string_view raw) {
   LocalTzInfo info{};
   if (raw.empty()) return info;
-  std::string_view cols[5];
-  if (proto_split_fields(raw, cols, 5, '|') != 5 || cols[0].empty()) return info;
-  info.iana = proto_unescape_subfield(cols[0]);
-  info.city = cols[1].empty() ? city_from_iana_fallback(info.iana) : proto_unescape_subfield(cols[1]);
-  info.utc_offset_min = std::clamp(proto_parse_int(cols[3], 0), -840, 840);
-  info.abbr = cols[2].empty() ? format_utc_offset_str(info.utc_offset_min) : proto_unescape_subfield(cols[2]);
-  info.is_dst = proto_parse_bool(cols[4]);
+  JsonCursor cur(raw);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return info;
+  std::string_view key;
+  std::string key_scratch;
+  int off = 0;
+  bool ok = true;
+  while (cur.next_key(obj, key, key_scratch)) {
+    if (key == "z") {
+      ok = cur.read_string_or_null(info.iana);
+    } else if (key == "c") {
+      ok = cur.read_string_or_null(info.city);
+    } else if (key == "a") {
+      ok = cur.read_string_or_null(info.abbr);
+    } else if (key == "o") {
+      ok = cur.read_int_or(off, 0);
+    } else if (key == "d") {
+      ok = cur.read_bool_or(info.is_dst, false);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return LocalTzInfo{};
+  }
+  if (!cur.ok() || info.iana.empty()) return LocalTzInfo{};
+  if (info.city.empty()) info.city = city_from_iana_fallback(info.iana);
+  info.utc_offset_min = std::clamp(off, -840, 840);
+  if (info.abbr.empty()) info.abbr = format_utc_offset_str(info.utc_offset_min);
   info.valid = true;
   return info;
 }
@@ -367,42 +387,81 @@ LATTER_NOINLINE inline int collect_active_world_clocks(const PersistedDevicePref
   const int z_cnt = parse_world_clocks_spec(p.world_clocks_spec, items);
   if (z_cnt == 0) return total;
 
-  std::string_view summary_recs[8];
-  const size_t s_cnt = ac.world_clocks_summary.empty()
-                           ? 0
-                           : proto_split_fields(ac.world_clocks_summary, summary_recs, 8, ';');
+  struct ParsedWcSummary {
+    std::string iana;
+    std::string label;
+    std::string abbr;
+    int offset_min = 0;
+    bool is_dst = false;
+  };
+  ParsedWcSummary summary_recs[8]{};
+  size_t s_cnt = 0U;
+  if (!ac.world_clocks_summary.empty()) {
+    JsonCursor cur(ac.world_clocks_summary);
+    JsonArrayIter arr{};
+    if (cur.enter_array(arr)) {
+      std::string key_scratch;
+      while (cur.next_elem(arr) && s_cnt < 8U) {
+        if (cur.peek_type() != JsonType::Object) {
+          if (!cur.skip_value()) break;
+          continue;
+        }
+        JsonObjectIter obj{};
+        if (!cur.enter_object(obj)) break;
+        ParsedWcSummary rec{};
+        std::string_view key;
+        bool ok = true;
+        while (cur.next_key(obj, key, key_scratch)) {
+          if (key == "z") {
+            ok = cur.read_string_or_null(rec.iana);
+          } else if (key == "l" || key == "c") {
+            ok = cur.read_string_or_null(rec.label);
+          } else if (key == "a") {
+            ok = cur.read_string_or_null(rec.abbr);
+          } else if (key == "o") {
+            ok = cur.read_int_or(rec.offset_min, 0);
+          } else if (key == "d") {
+            ok = cur.read_bool_or(rec.is_dst, false);
+          } else {
+            ok = cur.skip_value();
+          }
+          if (!ok) break;
+        }
+        if (!ok || !cur.ok()) break;
+        if (!rec.iana.empty()) {
+          summary_recs[s_cnt++] = std::move(rec);
+        }
+      }
+    }
+  }
   bool used_rec[8]{};
 
   for (int i = 0; i < z_cnt && total < (kMaxWorldClocks + 1); ++i) {
     const std::string &iana = items[i].iana;
     const std::string &custom_lbl = items[i].label;
     int match_r = -1;
-    std::string_view matched_cols[5];
     for (size_t r = 0; r < s_cnt; ++r) {
       if (used_rec[r]) continue;
-      std::string_view cols[5];
-      if (proto_split_fields(summary_recs[r], cols, 5, '|') == 5 &&
-          proto_unescape_subfield(cols[0]) == iana) {
-        if (proto_unescape_subfield(cols[1]) == custom_lbl) {
-          for (int c = 0; c < 5; ++c) matched_cols[c] = cols[c];
+      if (summary_recs[r].iana == iana) {
+        if (summary_recs[r].label == custom_lbl) {
           match_r = static_cast<int>(r);
           break;
         }
         if (match_r < 0) {
-          for (int c = 0; c < 5; ++c) matched_cols[c] = cols[c];
           match_r = static_cast<int>(r);
         }
       }
     }
     if (match_r >= 0) {
       used_rec[match_r] = true;
-      const int off = std::clamp(proto_parse_int(matched_cols[3], 0), -840, 840);
+      const auto &matched = summary_recs[match_r];
+      const int off = std::clamp(matched.offset_min, -840, 840);
       out_entries[total++] = WorldClockEntry{
           iana,
           custom_lbl.empty() ? city_from_iana_fallback(iana) : custom_lbl,
-          matched_cols[2].empty() ? format_utc_offset_str(off) : proto_unescape_subfield(matched_cols[2]),
+          matched.abbr.empty() ? format_utc_offset_str(off) : matched.abbr,
           off,
-          proto_parse_bool(matched_cols[4]),
+          matched.is_dst,
           false,
       };
     } else {

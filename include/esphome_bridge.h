@@ -64,6 +64,12 @@ bool emit_api_rpc_event(std::string_view frame);
 inline bool emit_api_rpc_event(std::string_view) { return false; }
 #endif
 
+#if defined(USE_API) && defined(USE_API_NOISE)
+bool refresh_pin_session_key_from_api();
+#else
+inline bool refresh_pin_session_key_from_api() { return false; }
+#endif
+
 inline void emit_api_rpc_event_sink(void *, const std::string &frame) {
   (void)emit_api_rpc_event(std::string_view(frame.data(), frame.size()));
 }

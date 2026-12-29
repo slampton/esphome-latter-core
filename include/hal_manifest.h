@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 
+#include "latter_protocol.h"
 #include "latter_traits.h"
 #include "state/state_tile_grid.h"
 
@@ -153,6 +154,7 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
       "\"slot_count\":%d,\"card_slot_count\":%d,"
       "\"grid_cols\":%d,\"grid_rows\":%d,"
       "\"beacon\":%s,"
+      "\"proto_rev\":%d,\"proto_caps\":%lu,"
       "\"core_rev\":%ld,\"reset\":\"%s\",\"crash\":%d,\"rollback\":%d}",
       LATTER_BOARD_ID, static_cast<unsigned long>(device_boot_id()),
       disp_w, disp_h, shape, disp_ppi, disp_corner_r, art_edge,
@@ -164,6 +166,7 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
       static_cast<int>(LATTER_SLOT_COUNT), effective_card_slot_count(),
       grid_cols, grid_rows,
       beacon_buf,
+      kProtocolRev, static_cast<unsigned long>(kFirmwareProtoCapsMask),
       static_cast<long>(LATTER_CORE_REV), last_reset_reason(),
       static_cast<int>(crash_record_present()), static_cast<int>(firmware_rolled_back()));
   if (len < 0 || static_cast<size_t>(len) >= sizeof(buf)) {

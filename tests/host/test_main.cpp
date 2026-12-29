@@ -326,9 +326,8 @@ void test_music_app_v3_d059() {
     ms.position = 10.0f;
     ms.position_updated_ms = 5000U;
     const std::string tkey = build_music_track_key(ms.title, ms.artist);
-    const std::string c0 = std::string("0") + kProtocolFieldSep + "Waiting in a car" +
-                           kProtocolRecordSep + "10000" + kProtocolFieldSep + "Waiting for a ride";
-    const std::string c1 = std::string("20000") + kProtocolFieldSep + "The night city grows";
+    const std::string c0 = R"([[0,"Waiting in a car"],[10000,"Waiting for a ride"]])";
+    const std::string c1 = R"([[20000,"The night city grows"]])";
     LATTER_CHECK(!apply_music_lyrics_action(4, 1, 0, 2, tkey, true, c0, lyr));
     LATTER_CHECK(apply_music_lyrics_action(4, 1, 1, 2, tkey, true, c1, lyr));
     LATTER_CHECK(lyr.synced && lyr.lines.size() == 3U);
@@ -724,6 +723,10 @@ std::string build_verify_wire_dump() {
   out.reserve(4096U);
   out += "{\"ok\":true,\"core_rev\":";
   out += std::to_string(LATTER_CORE_REV);
+  out += ",\"proto_rev\":";
+  out += std::to_string(kProtocolRev);
+  out += ",\"proto_caps\":";
+  out += std::to_string(kFirmwareProtoCapsMask);
   out += ",\"proto_truncated_records\":";
   out += std::to_string(proto_truncated_records());
   out += ",\"hit_table_dropped_max\":";
@@ -820,8 +823,9 @@ std::string build_verify_wire_dump() {
   json_append_escaped(out, wx.sun_state);
   out += ",\"moon_phase\":";
   json_append_escaped(out, wx.moon_phase);
+  ForecastDayRecord fc_recs[5]{};
   out += ",\"forecast_count\":";
-  out += std::to_string(count_non_empty_records(wx.forecast_5d, kProtocolRecordSep));
+  out += std::to_string(parse_weather_forecast_5d(wx.forecast_5d, fc_recs, 5U));
   out += "}";
 
   out += ",\"area\":{\"area_id\":";
@@ -865,8 +869,9 @@ std::string build_verify_wire_dump() {
   out += std::to_string(cwin.count);
   out += ",\"source_count\":";
   out += std::to_string(cal_src_n);
+  std::string cal_locs[16];
   out += ",\"location_count\":";
-  out += std::to_string(count_non_empty_records(cal.locations_catalog, kProtocolRecordSep));
+  out += std::to_string(parse_calendar_locations_catalog(cal.locations_catalog, cal_locs, 16U));
   out += ",\"first_title\":";
   json_append_escaped(out, first_cal_title);
   out += ",\"first_location\":";
@@ -1022,15 +1027,7 @@ int run_verify_wire_cli() {
         else mode_str = "entities";
       }
       std::string slots_blob;
-      if (!json_get_string(line, "slots", slots_blob)) {
-        for (int i = 0; i < 5; ++i) {
-          const std::string skey = "s" + std::to_string(i);
-          std::string sv;
-          if (!json_get_string(line, skey, sv)) break;
-          if (i > 0) slots_blob.push_back(kProtocolRecordSep);
-          slots_blob += sv;
-        }
-      }
+      (void)json_get_string(line, "slots", slots_blob);
       const int req_id = static_cast<int>(json_get_int(line, "req_id", 0));
       const int push_seq = static_cast<int>(json_get_int(line, "push_seq", 0));
       std::string area_id;
@@ -1097,28 +1094,47 @@ int run_verify_wire_cli() {
       json_append_escaped(resp, build_hello_dirty_prefs(persisted_prefs()));
       resp += "}\n";
       std::cout << resp << std::flush;
-    } else if (op == "wrap_pin") {
-      std::string key_id;
-      std::string key_hex;
+    } else if (op == "wrap_pin" || op == "derive_pin_key") {
+      std::string psk_hex;
+      std::string boot_id;
       std::string entity_id = "lock.front_door";
       std::string action = "unlock";
       std::string pin;
-      const bool has_key = json_get_string(line, "key_id", key_id) &&
-                           json_get_string(line, "key_hex", key_hex);
+      const bool has_derivation = json_get_string(line, "psk_hex", psk_hex) &&
+                                  json_get_string(line, "boot_id", boot_id);
       (void)json_get_string(line, "entity_id", entity_id);
       (void)json_get_string(line, "action", action);
       (void)json_get_string(line, "pin", pin);
       bool key_ok = latter_rpc::has_pin_session_key();
-      if (has_key) {
-        key_ok = latter_rpc::set_pin_session_key(key_id, key_hex);
+      if (has_derivation) {
+        auto hex_nibble = [](char c) -> int {
+          if (c >= '0' && c <= '9') return c - '0';
+          if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+          if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+          return -1;
+        };
+        uint8_t psk[latter_rpc::kPinSessionKeyBytes]{};
+        bool hex_ok = (psk_hex.size() == latter_rpc::kPinSessionKeyBytes * 2U);
+        for (size_t i = 0; hex_ok && i < latter_rpc::kPinSessionKeyBytes; ++i) {
+          const int hi = hex_nibble(psk_hex[i * 2U]);
+          const int lo = hex_nibble(psk_hex[i * 2U + 1U]);
+          if (hi < 0 || lo < 0) hex_ok = false;
+          else psk[i] = static_cast<uint8_t>((hi << 4) | lo);
+        }
+        key_ok = hex_ok && latter_rpc::derive_pin_session_key(psk, boot_id);
       }
       const int64_t nonce_arg = json_get_int(line, "nonce", -1);
       if (key_ok && nonce_arg >= 1) {
         latter_rpc::detail::pin_session_state().nonce = static_cast<uint32_t>(nonce_arg - 1);
       }
-      const std::string wrapped = key_ok ? latter_rpc::wrap_pin_code(entity_id, action, pin) : std::string{};
+      const std::string wrapped = (op == "wrap_pin" && key_ok)
+                                      ? latter_rpc::wrap_pin_code(entity_id, action, pin)
+                                      : std::string{};
       std::string resp = "{\"ok\":true,\"key_ok\":";
       resp += key_ok ? "true" : "false";
+      resp += ",\"key_id\":";
+      json_append_escaped(resp, key_ok ? std::string_view(latter_rpc::detail::pin_session_state().key_id)
+                                       : std::string_view{});
       resp += ",\"wrapped\":";
       json_append_escaped(resp, wrapped);
       resp += "}\n";
@@ -1188,6 +1204,7 @@ bool suite_matches_filter(std::string_view suite_name, std::string_view filter_c
 
 int main(int argc, char **argv) {
   static constexpr latter_test::NamedTestSuite kSuites[] = {
+      {"json_fuzz", latter_test::run_json_fuzz_tests},
       {"protocol_rpc", latter_test::run_protocol_rpc_tests},
       {"state_prefs_nvs", latter_test::run_state_prefs_nvs_tests},
       {"power_audio_hal", latter_test::run_power_audio_hal_tests},

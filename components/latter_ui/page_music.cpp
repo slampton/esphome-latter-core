@@ -207,12 +207,12 @@ struct LyricWrapEntry {
 };
 
 struct LyricWrapCache {
-  static constexpr size_t kTrackKeyCap = 192U;
+  static constexpr size_t kTrackKeyCap = 384U;
   static constexpr size_t kTextPoolCap = 57344U;
   static_assert(kTrackKeyCap >=
-                    static_cast<size_t>(kLimitLyricsTrackTitleMaxBytes) + 1U +
-                        static_cast<size_t>(kLimitLyricsTrackArtistMaxBytes) + 1U,
-                "LyricWrapCache::track_key must fit full wire track_key + NUL");
+                    static_cast<size_t>(kLimitLyricsTrackTitleMaxBytes) +
+                        static_cast<size_t>(kLimitLyricsTrackArtistMaxBytes) + 16U,
+                "LyricWrapCache::track_key must fit full JSON wire track_key + NUL");
   static_assert(kTextPoolCap >=
                     static_cast<size_t>(kLimitLyricsMaxLines) *
                         static_cast<size_t>(kLimitLyricsLineMaxBytes) * 2U,

@@ -317,8 +317,58 @@ def _validate_domain_budgets(dom_key: str, enum_name: str, dom: dict[str, Any], 
         )
 
 
+def _validate_capabilities(schema: dict[str, Any]) -> dict[str, int]:
+    caps = schema.get("capabilities")
+    if not isinstance(caps, dict) or not caps:
+        raise ValueError("protocol/latter_v1.json must declare a non-empty 'capabilities' map")
+    seen_bits: set[int] = set()
+    out: dict[str, int] = {}
+    for key, raw_bit in caps.items():
+        if not isinstance(key, str) or not _CPP_IDENT_RE.fullmatch(key):
+            raise ValueError(f"Invalid capability identifier {key!r}")
+        if not _is_strict_int(raw_bit) or not (0 <= raw_bit <= 31):
+            raise ValueError(f"capabilities.{key} bit must be integer in 0..31, got {raw_bit!r}")
+        if raw_bit in seen_bits:
+            raise ValueError(f"Duplicate capability bit {raw_bit} for {key!r}")
+        seen_bits.add(raw_bit)
+        out[key] = raw_bit
+    for required in ("json_v1", "hkdf_pin"):
+        if required not in out:
+            raise ValueError(f"capabilities missing required core bit {required!r}")
+    return out
+
+
+def validate_schema_compat(baseline: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    """Check forward-compatibility against a prior released schema when min_protocol_rev is unchanged."""
+    errors: list[str] = []
+    cur_min = int(current.get("min_protocol_rev", 1))
+    base_rev = int(baseline.get("protocol_rev", 1))
+    if cur_min > base_rev:
+        return errors  # Explicit breaking bump declared via min_protocol_rev
+
+    base_domains = baseline.get("domains") or {}
+    cur_domains = current.get("domains") or {}
+    for dom_name, base_dom in base_domains.items():
+        if dom_name not in cur_domains:
+            errors.append(f"[COMPAT] Removed domain {dom_name!r} without bumping min_protocol_rev")
+            continue
+        cur_fields = {f["name"]: f for f in cur_domains[dom_name].get("fields", [])}
+        for bf in base_dom.get("fields", []):
+            fname = bf["name"]
+            if fname not in cur_fields:
+                errors.append(
+                    f"[COMPAT] Removed field {dom_name}.{fname} without bumping min_protocol_rev"
+                )
+            elif cur_fields[fname].get("type") != bf.get("type"):
+                errors.append(
+                    f"[COMPAT] Changed type of {dom_name}.{fname} "
+                    f"({bf.get('type')} -> {cur_fields[fname].get('type')}) without bumping min_protocol_rev"
+                )
+    return errors
+
+
 def validate_schema(schema: dict[str, Any]) -> None:
-    """Validate structural, ownership-split, limits, budgets, index-contiguity, RouteId, and pref-spec invariants."""
+    """Validate structural, ownership-split, JSON envelope, limits, budgets, RouteId, and pref-spec invariants."""
     forbidden = sorted(_FORBIDDEN_CORE_TOP_KEYS.intersection(schema.keys()))
     if forbidden:
         raise ValueError(
@@ -326,17 +376,29 @@ def validate_schema(schema: dict[str, Any]) -> None:
             "(owned by ha-latter/custom_components/latter/studio_contract.json)"
         )
 
+    if schema.get("wire_encoding") != "json":
+        raise ValueError(f"protocol/latter_v1.json must set wire_encoding='json', got {schema.get('wire_encoding')!r}")
+    for retired in ("separator", "record_separator"):
+        if retired in schema:
+            raise ValueError(f"protocol/latter_v1.json must not declare retired delimiter key {retired!r}")
+
+    proto_rev = schema.get("protocol_rev")
+    min_proto_rev = schema.get("min_protocol_rev")
+    if not _is_strict_int(proto_rev) or proto_rev < 1:
+        raise ValueError(f"protocol_rev must be a positive integer, got {proto_rev!r}")
+    if not _is_strict_int(min_proto_rev) or not (1 <= min_proto_rev <= proto_rev):
+        raise ValueError(f"min_protocol_rev ({min_proto_rev!r}) must be in 1..protocol_rev ({proto_rev})")
+
+    _validate_capabilities(schema)
     _validate_limits(schema)
 
     header_fields = schema.get("header") or []
-    if len(header_fields) != 3:
-        raise ValueError(f"Expected 3 header fields, found {len(header_fields)}")
-    header_indices = [int(hf["index"]) for hf in header_fields]
-    if header_indices != list(range(len(header_fields))):
-        raise ValueError(
-            f"Header field indices must be contiguous 0..{len(header_fields) - 1}, got {header_indices}"
-        )
+    header_names = [str(hf.get("name") or "") for hf in header_fields]
+    if header_names != ["v", "e", "r", "d"]:
+        raise ValueError(f"Expected JSON envelope header fields ['v', 'e', 'r', 'd'], got {header_names}")
     for hf in header_fields:
+        if "index" in hf:
+            raise ValueError(f"Header field {hf['name']!r} must not declare retired positional 'index'")
         _assert_cpp_ident(str(hf["cpp_enum"]), "header.cpp_enum")
 
     _validate_catalogs(schema)
@@ -344,7 +406,6 @@ def validate_schema(schema: dict[str, Any]) -> None:
     domains = schema.get("domains") or {}
     if not domains:
         raise ValueError("Schema domains map must not be empty")
-    start_idx = len(header_fields)
     for dom_key, dom in domains.items():
         if "entity_suffix" in dom:
             raise ValueError(
@@ -355,15 +416,21 @@ def validate_schema(schema: dict[str, Any]) -> None:
         if not fields:
             raise ValueError(f"Domain {dom_key!r} ({enum_name}) must declare at least one body field")
         _validate_domain_budgets(dom_key, enum_name, dom, len(fields))
-        indices = [int(f["index"]) for f in fields]
-        expected_indices = list(range(start_idx, start_idx + len(fields)))
-        if indices != expected_indices:
-            raise ValueError(
-                f"Domain {dom_key!r} ({enum_name}) field indices must be contiguous "
-                f"{start_idx}..{start_idx + len(fields) - 1}, got {indices}"
-            )
+        seen_names: set[str] = set()
+        seen_enums: set[str] = set()
         for f in fields:
-            _assert_cpp_ident(str(f["cpp_enum"]), f"domains.{dom_key}.{f['name']}.cpp_enum")
+            if "index" in f:
+                raise ValueError(
+                    f"Domain {dom_key!r} field {f.get('name')!r} must not declare retired positional 'index'"
+                )
+            fname = str(f.get("name") or "")
+            if not fname or fname in seen_names:
+                raise ValueError(f"Domain {dom_key!r} has missing or duplicate field name {fname!r}")
+            seen_names.add(fname)
+            enum_ident = _assert_cpp_ident(str(f["cpp_enum"]), f"domains.{dom_key}.{fname}.cpp_enum")
+            if enum_ident in seen_enums:
+                raise ValueError(f"Domain {dom_key!r} has duplicate cpp_enum {enum_ident!r}")
+            seen_enums.add(enum_ident)
 
     pref_specs = schema.get("device_pref_specs") or []
     if not isinstance(pref_specs, list) or not pref_specs:
@@ -609,7 +676,9 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
     """Render include/latter_protocol.h from protocol/latter_v1.json."""
     validate_schema(schema)
     ver = int(schema["contract_version"])
-    header_fields = schema["header"]
+    proto_rev = int(schema["protocol_rev"])
+    min_proto_rev = int(schema["min_protocol_rev"])
+    caps: dict[str, int] = schema["capabilities"]
     domains = schema["domains"]
     defaults = schema.get("defaults") or {}
 
@@ -626,11 +695,18 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
         "namespace latter_core {",
         "",
         f"static constexpr int kProtocolContractVersion = {ver};",
-        f"static constexpr size_t kProtocolMinRequiredFields = {len(header_fields)};",
-        "static constexpr char kProtocolFieldSep = '\\x1f';",
-        "static constexpr char kProtocolRecordSep = '\\x1e';",
+        f"static constexpr int kProtocolRev = {proto_rev};",
+        f"static constexpr int kMinProtocolRev = {min_proto_rev};",
         "",
+        "// Protocol capability bitmasks (advertised in device_hello manifest['proto_caps'])",
     ]
+    for cap_key, bit in caps.items():
+        ident = _assert_cpp_ident(f"kProtoCap{_pascal_case(cap_key)}", f"capabilities.{cap_key}")
+        lines.append(f"inline constexpr uint32_t {ident} = (1U << {int(bit)}U);")
+    lines.append(
+        "inline constexpr uint32_t kFirmwareProtoCapsMask = kProtoCapJsonV1 | kProtoCapHkdfPin;"
+    )
+    lines.append("")
 
     _append_limits_and_presets_cpp(lines, schema)
 
@@ -690,31 +766,19 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
             )
         lines.extend(["};", ""])
 
-    lines.append("enum class ProtocolHeaderField : size_t {")
-    for hf in header_fields:
-        lines.append(f"  {hf['cpp_enum']} = {hf['index']},  // {hf['name']} ({hf['type']})")
-    lines.extend([f"  COUNT = {len(header_fields)}", "};", ""])
-
     for dom_key, dom in domains.items():
         enum_name = dom["cpp_enum_name"]
         fields = dom["fields"]
-        max_idx = max(int(f["index"]) for f in fields)
         seen_enums: set[str] = {"COUNT"}
         lines.append(f"// Domain: {dom_key}")
         lines.append(f"enum class {enum_name} : size_t {{")
-        for hf in header_fields:
-            ident = str(hf["cpp_enum"])
-            if ident in seen_enums:
-                raise ValueError(f"Duplicate enum identifier '{ident}' in {enum_name}")
-            seen_enums.add(ident)
-            lines.append(f"  {ident} = {hf['index']},")
-        for f in fields:
+        for idx, f in enumerate(fields):
             ident = str(f["cpp_enum"])
             if ident in seen_enums:
                 raise ValueError(f"Duplicate enum identifier '{ident}' in {enum_name}")
             seen_enums.add(ident)
-            lines.append(f"  {ident} = {f['index']},  // {f['name']} ({f['type']})")
-        lines.extend([f"  COUNT = {max_idx + 1}", "};", ""])
+            lines.append(f"  {ident} = {idx},  // {f['name']} ({f['type']})")
+        lines.extend([f"  COUNT = {len(fields)}", "};", ""])
 
     device_prefs_fields = {
         str(f["name"]): str(f["cpp_enum"])
@@ -755,6 +819,12 @@ def main() -> int:
         action="store_true",
         help="Fail when the sibling ha-latter repository directory is missing.",
     )
+    parser.add_argument(
+        "--check-compat",
+        type=Path,
+        default=None,
+        help="Verify forward-compatibility against a prior released protocol_v1.json file.",
+    )
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -770,6 +840,13 @@ def main() -> int:
 
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     validate_schema(schema)
+    if args.check_compat is not None:
+        baseline = json.loads(args.check_compat.read_text(encoding="utf-8"))
+        compat_errs = validate_schema_compat(baseline, schema)
+        if compat_errs:
+            for err in compat_errs:
+                print(err, file=sys.stderr)
+            return 1
     raw_json_bytes = schema_path.read_bytes()
     expected_header = build_cpp_header(schema)
 

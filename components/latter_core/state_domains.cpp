@@ -20,148 +20,63 @@ int parse_thermostats_summary_records(std::string_view raw,
   out_items.clear();
   if (raw.empty() || max_items <= 0) return 0;
   const int cap = std::min(max_items, kMaxThermostatZones);
-  const size_t expected_cols = has_area_col ? 7U : 6U;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0;
   uint32_t dropped = 0U;
-  size_t pos = 0U;
-  while (pos <= raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      if (static_cast<int>(out_items.size()) >= cap) {
-        ++dropped;
-      } else {
-        std::string_view cols[8]{};
-        const size_t got = proto_split_fields(rec, cols, 8U, '|');
-        if (got >= expected_cols && !cols[0].empty()) {
-          ThermostatZoneItem dst{};
-          dst.entity_id = proto_unescape_subfield(cols[0]);
-          dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-          const size_t off = has_area_col ? 1U : 0U;
-          dst.area_id = has_area_col ? proto_unescape_subfield(cols[2]) : std::string{};
-          dst.mode = proto_unescape_subfield(cols[2U + off]);
-          const uint32_t raw_caps = proto_parse_u32(cols[5U + off], 0U);
-          dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kClimateCapDefault;
-          const bool is_celsius = (dst.caps & kClimateCapCelsius) != 0U;
-          const float min_valid_t = is_celsius ? 4.0f : 35.0f;
-          const float max_valid_t = is_celsius ? 45.0f : 110.0f;
-          const float th_temp = proto_parse_float(cols[3U + off], NAN);
-          dst.target_temp = (!std::isnan(th_temp) && th_temp >= min_valid_t && th_temp <= max_valid_t)
-                                ? static_cast<int>(std::round(th_temp))
-                                : -1;
-          dst.current_temp = proto_parse_float(cols[4U + off], NAN);
-          out_items.push_back(std::move(dst));
-        }
-      }
+  std::string key_scratch;
+  while (cur.next_elem(arr)) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
+    if (static_cast<int>(out_items.size()) >= cap) {
+      ++dropped;
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    ThermostatZoneItem dst{};
+    float th_temp = NAN;
+    uint32_t raw_caps = 0U;
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "id") {
+        ok = cur.read_string_or_null(dst.entity_id);
+      } else if (key == "n") {
+        ok = cur.read_string_or_null(dst.name);
+      } else if (key == "a") {
+        ok = cur.read_string_or_null(dst.area_id);
+      } else if (key == "s") {
+        ok = cur.read_string_or_null(dst.mode);
+      } else if (key == "t") {
+        ok = cur.read_float_or(th_temp, NAN);
+      } else if (key == "c") {
+        ok = cur.read_float_or(dst.current_temp, NAN);
+      } else if (key == "caps") {
+        ok = cur.read_u32_or(raw_caps, 0U);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (dst.entity_id.empty()) continue;
+    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
+    if (!has_area_col) dst.area_id.clear();
+    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kClimateCapDefault;
+    const bool is_celsius = (dst.caps & kClimateCapCelsius) != 0U;
+    const float min_valid_t = is_celsius ? 4.0f : 35.0f;
+    const float max_valid_t = is_celsius ? 45.0f : 110.0f;
+    dst.target_temp = (!std::isnan(th_temp) && th_temp >= min_valid_t && th_temp <= max_valid_t)
+                          ? static_cast<int>(std::round(th_temp))
+                          : -1;
+    out_items.push_back(std::move(dst));
   }
   if (dropped > 0U) {
     note_proto_truncated_records(has_area_col ? "thermostats" : "area_climates", dropped);
-  }
-  return static_cast<int>(out_items.size());
-}
-
-int parse_entry_controls_records(std::string_view locks_raw,
-                                 std::string_view garages_raw,
-                                 std::vector<EntryControlItem> &out_items) {
-  out_items.clear();
-  uint32_t dropped = 0U;
-  if (!locks_raw.empty()) {
-    size_t pos = 0U;
-    int lock_cnt = 0;
-    while (pos <= locks_raw.size()) {
-      const size_t sep = locks_raw.find(kProtocolRecordSep, pos);
-      const std::string_view rec =
-          (sep == std::string_view::npos) ? locks_raw.substr(pos) : locks_raw.substr(pos, sep - pos);
-      if (!rec.empty()) {
-        if (lock_cnt >= kMaxEntryLockItems || static_cast<int>(out_items.size()) >= kMaxEntryItems) {
-          ++dropped;
-        } else {
-          std::string_view cols[5]{};
-          if (proto_split_fields(rec, cols, 5U, '|') >= 4U && !cols[0].empty()) {
-            EntryControlItem dst{};
-            dst.entity_id = proto_unescape_subfield(cols[0]);
-            dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-            dst.area_id = proto_unescape_subfield(cols[2]);
-            dst.is_lock = true;
-            dst.lock_state = parse_lock_state_str(cols[3]);
-            out_items.push_back(std::move(dst));
-            ++lock_cnt;
-          }
-        }
-      }
-      if (sep == std::string_view::npos) break;
-      pos = sep + 1U;
-    }
-  }
-  if (!garages_raw.empty()) {
-    size_t pos = 0U;
-    int garage_cnt = 0;
-    while (pos <= garages_raw.size()) {
-      const size_t sep = garages_raw.find(kProtocolRecordSep, pos);
-      const std::string_view rec =
-          (sep == std::string_view::npos) ? garages_raw.substr(pos) : garages_raw.substr(pos, sep - pos);
-      if (!rec.empty()) {
-        if (garage_cnt >= kMaxEntryGarageItems || static_cast<int>(out_items.size()) >= kMaxEntryItems) {
-          ++dropped;
-        } else {
-          std::string_view cols[5]{};
-          if (proto_split_fields(rec, cols, 5U, '|') >= 4U && !cols[0].empty()) {
-            EntryControlItem dst{};
-            dst.entity_id = proto_unescape_subfield(cols[0]);
-            dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-            dst.area_id = proto_unescape_subfield(cols[2]);
-            dst.is_lock = false;
-            dst.garage_state = parse_garage_state_str(cols[3]);
-            out_items.push_back(std::move(dst));
-            ++garage_cnt;
-          }
-        }
-      }
-      if (sep == std::string_view::npos) break;
-      pos = sep + 1U;
-    }
-  }
-  if (dropped > 0U) {
-    note_proto_truncated_records("entries", dropped);
-  }
-  return static_cast<int>(out_items.size());
-}
-
-int parse_vacuums_summary_records(std::string_view raw,
-                                  std::vector<VacuumUnitItem> &out_items) {
-  out_items.clear();
-  if (raw.empty()) return 0;
-  uint32_t dropped = 0U;
-  size_t pos = 0U;
-  while (pos <= raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      if (static_cast<int>(out_items.size()) >= kMaxVacuumUnits) {
-        ++dropped;
-      } else {
-        std::string_view cols[6]{};
-        if (proto_split_fields(rec, cols, 6U, '|') >= 5U && !cols[0].empty()) {
-          VacuumUnitItem dst{};
-          dst.entity_id = proto_unescape_subfield(cols[0]);
-          dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-          dst.area_id = proto_unescape_subfield(cols[2]);
-          dst.state = normalize_vacuum_state_str(cols[3]);
-          const uint32_t raw_caps = proto_parse_u32(cols[4], 0U);
-          dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kVacuumCapDefault;
-          out_items.push_back(std::move(dst));
-        }
-      }
-    }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
-  }
-  if (dropped > 0U) {
-    note_proto_truncated_records("vacuums", dropped);
   }
   return static_cast<int>(out_items.size());
 }
@@ -170,60 +85,92 @@ namespace {
 
 void append_alarms_meta_records(std::string_view raw, std::vector<AlarmPanelItem> &out) {
   if (raw.empty()) return;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return;
   uint32_t dropped = 0U;
-  size_t pos = 0U;
-  while (pos <= raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      if (static_cast<int>(out.size()) >= kMaxAlarmPanels) {
-        ++dropped;
-      } else {
-        std::string_view cols[4]{};
-        if (proto_split_fields(rec, cols, 4U, '|') >= 4U && !cols[0].empty()) {
-          AlarmPanelItem dst{};
-          dst.entity_id = proto_unescape_subfield(cols[0]);
-          dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-          dst.area_id = proto_unescape_subfield(cols[2]);
-          const uint32_t raw_caps = proto_parse_u32(cols[3], 0U);
-          dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kAlarmCapDefault;
-          out.push_back(std::move(dst));
-        }
-      }
+  std::string key_scratch;
+  while (cur.next_elem(arr)) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
+    if (static_cast<int>(out.size()) >= kMaxAlarmPanels) {
+      ++dropped;
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    AlarmPanelItem dst{};
+    uint32_t raw_caps = 0U;
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "id") {
+        ok = cur.read_string_or_null(dst.entity_id);
+      } else if (key == "n") {
+        ok = cur.read_string_or_null(dst.name);
+      } else if (key == "a") {
+        ok = cur.read_string_or_null(dst.area_id);
+      } else if (key == "c") {
+        ok = cur.read_u32_or(raw_caps, 0U);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (dst.entity_id.empty()) continue;
+    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
+    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kAlarmCapDefault;
+    out.push_back(std::move(dst));
   }
   if (dropped > 0U) note_proto_truncated_records("home_hub_alarms", dropped);
 }
 
 void append_thermostats_meta_records(std::string_view raw, std::vector<ThermostatZoneItem> &out) {
   if (raw.empty()) return;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return;
   uint32_t dropped = 0U;
-  size_t pos = 0U;
-  while (pos <= raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      if (static_cast<int>(out.size()) >= kMaxThermostatZones) {
-        ++dropped;
-      } else {
-        std::string_view cols[4]{};
-        if (proto_split_fields(rec, cols, 4U, '|') >= 4U && !cols[0].empty()) {
-          ThermostatZoneItem dst{};
-          dst.entity_id = proto_unescape_subfield(cols[0]);
-          dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-          dst.area_id = proto_unescape_subfield(cols[2]);
-          const uint32_t raw_caps = proto_parse_u32(cols[3], 0U);
-          dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kClimateCapDefault;
-          out.push_back(std::move(dst));
-        }
-      }
+  std::string key_scratch;
+  while (cur.next_elem(arr)) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
+    if (static_cast<int>(out.size()) >= kMaxThermostatZones) {
+      ++dropped;
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    ThermostatZoneItem dst{};
+    uint32_t raw_caps = 0U;
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "id") {
+        ok = cur.read_string_or_null(dst.entity_id);
+      } else if (key == "n") {
+        ok = cur.read_string_or_null(dst.name);
+      } else if (key == "a") {
+        ok = cur.read_string_or_null(dst.area_id);
+      } else if (key == "c") {
+        ok = cur.read_u32_or(raw_caps, 0U);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (dst.entity_id.empty()) continue;
+    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
+    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kClimateCapDefault;
+    out.push_back(std::move(dst));
   }
   if (dropped > 0U) note_proto_truncated_records("home_hub_thermostats", dropped);
 }
@@ -231,93 +178,139 @@ void append_thermostats_meta_records(std::string_view raw, std::vector<Thermosta
 void append_entry_meta_records(std::string_view raw, bool is_lock,
                                std::vector<EntryControlItem> &out, int max_of_kind) {
   if (raw.empty()) return;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return;
   int existing_of_kind = 0;
   for (const auto &it : out) {
     if (it.is_lock == is_lock) ++existing_of_kind;
   }
   uint32_t dropped = 0U;
-  size_t pos = 0U;
-  while (pos <= raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      if (existing_of_kind >= max_of_kind || static_cast<int>(out.size()) >= kMaxEntryItems) {
-        ++dropped;
-      } else {
-        std::string_view cols[3]{};
-        if (proto_split_fields(rec, cols, 3U, '|') >= 3U && !cols[0].empty()) {
-          EntryControlItem dst{};
-          dst.entity_id = proto_unescape_subfield(cols[0]);
-          dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-          dst.area_id = proto_unescape_subfield(cols[2]);
-          dst.is_lock = is_lock;
-          out.push_back(std::move(dst));
-          ++existing_of_kind;
-        }
-      }
+  std::string key_scratch;
+  while (cur.next_elem(arr)) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
+    if (existing_of_kind >= max_of_kind || static_cast<int>(out.size()) >= kMaxEntryItems) {
+      ++dropped;
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    EntryControlItem dst{};
+    dst.is_lock = is_lock;
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "id") {
+        ok = cur.read_string_or_null(dst.entity_id);
+      } else if (key == "n") {
+        ok = cur.read_string_or_null(dst.name);
+      } else if (key == "a") {
+        ok = cur.read_string_or_null(dst.area_id);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (dst.entity_id.empty()) continue;
+    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
+    out.push_back(std::move(dst));
+    ++existing_of_kind;
   }
   if (dropped > 0U) note_proto_truncated_records(is_lock ? "home_hub_locks" : "home_hub_garages", dropped);
 }
 
 void append_vacuums_meta_records(std::string_view raw, std::vector<VacuumUnitItem> &out) {
   if (raw.empty()) return;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return;
   uint32_t dropped = 0U;
-  size_t pos = 0U;
-  while (pos <= raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      if (static_cast<int>(out.size()) >= kMaxVacuumUnits) {
-        ++dropped;
-      } else {
-        std::string_view cols[4]{};
-        if (proto_split_fields(rec, cols, 4U, '|') >= 4U && !cols[0].empty()) {
-          VacuumUnitItem dst{};
-          dst.entity_id = proto_unescape_subfield(cols[0]);
-          dst.name = cols[1].empty() ? fallback_entity_label_sv(cols[0]) : proto_unescape_subfield(cols[1]);
-          dst.area_id = proto_unescape_subfield(cols[2]);
-          const uint32_t raw_caps = proto_parse_u32(cols[3], 0U);
-          dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kVacuumCapDefault;
-          out.push_back(std::move(dst));
-        }
-      }
+  std::string key_scratch;
+  while (cur.next_elem(arr)) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
+    if (static_cast<int>(out.size()) >= kMaxVacuumUnits) {
+      ++dropped;
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    VacuumUnitItem dst{};
+    uint32_t raw_caps = 0U;
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "id") {
+        ok = cur.read_string_or_null(dst.entity_id);
+      } else if (key == "n") {
+        ok = cur.read_string_or_null(dst.name);
+      } else if (key == "a") {
+        ok = cur.read_string_or_null(dst.area_id);
+      } else if (key == "c") {
+        ok = cur.read_u32_or(raw_caps, 0U);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (dst.entity_id.empty()) continue;
+    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
+    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kVacuumCapDefault;
+    out.push_back(std::move(dst));
   }
   if (dropped > 0U) note_proto_truncated_records("home_hub_vacuums", dropped);
 }
 
 void append_remote_meta_records(std::string_view raw, std::vector<RemoteSlotItem> &out) {
   if (raw.empty()) return;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return;
   uint32_t dropped = 0U;
-  size_t pos = 0U;
-  while (pos <= raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      std::string_view f[5]{};
-      if (proto_split_fields(rec, f, 5U, '|') >= 5U && !f[2].empty()) {
-        const int slot_num = proto_parse_int(f[0], 0);
-        if (slot_num >= 1 && slot_num <= MAX_REMOTE_SLOTS) {
-          const size_t idx = static_cast<size_t>(slot_num - 1);
-          if (out.size() <= idx) out.resize(idx + 1U);
-          auto &dst = out[idx];
-          dst.entity_id = proto_unescape_subfield(f[2]);
-          dst.name = f[1].empty() ? format_remote_entity_fallback(dst.entity_id) : proto_unescape_subfield(f[1]);
-        } else {
-          ++dropped;
-        }
-      }
+  std::string key_scratch;
+  while (cur.next_elem(arr)) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    int slot_num = 0;
+    std::string label, entity_id;
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "i") {
+        ok = cur.read_int_or(slot_num, 0);
+      } else if (key == "n") {
+        ok = cur.read_string_or_null(label);
+      } else if (key == "id") {
+        ok = cur.read_string_or_null(entity_id);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (entity_id.empty()) continue;
+    if (slot_num >= 1 && slot_num <= MAX_REMOTE_SLOTS) {
+      const size_t idx = static_cast<size_t>(slot_num - 1);
+      if (out.size() <= idx) out.resize(idx + 1U);
+      auto &dst = out[idx];
+      dst.entity_id = std::move(entity_id);
+      dst.name = label.empty() ? format_remote_entity_fallback(dst.entity_id) : std::move(label);
+    } else {
+      ++dropped;
+    }
   }
   if (dropped > 0U) note_proto_truncated_records("remote_catalog", dropped);
 }
@@ -381,27 +374,73 @@ uint64_t hash_remote_catalog(const RemoteState &st) noexcept {
   return h;
 }
 
+bool parse_strict_nonneg_int(std::string_view raw, int &out) noexcept {
+  const std::string_view sv = trim_ascii_ws(raw);
+  if (sv.empty()) return false;
+  int val = 0;
+  for (char ch : sv) {
+    if (ch < '0' || ch > '9') return false;
+    if (val > 100000) return false;
+    val = val * 10 + (ch - '0');
+  }
+  out = val;
+  return true;
+}
+
+void parse_pinned_page_titles_json(std::string_view raw_obj, std::vector<PinnedPageTitle> &dst) {
+  dst.clear();
+  if (raw_obj.empty()) return;
+  JsonCursor cur(raw_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return;
+  std::string_view key;
+  std::string key_scratch, val;
+  while (cur.next_key(obj, key, key_scratch)) {
+    if (dst.size() >= ShortcutsState::kMaxPinnedPageTitles) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    int pg_idx = -1;
+    if (!parse_strict_nonneg_int(key, pg_idx) || pg_idx < 0 || pg_idx >= kTileGridMaxLogicalPages) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    if (!cur.read_string_or_null(val)) break;
+    const std::string_view trimmed = trim_ascii_ws(val);
+    if (!trimmed.empty()) {
+      std::string clamped(utf8_safe_prefix(trimmed, static_cast<size_t>(kLimitPinnedPageTitleMaxChars)));
+      bool updated = false;
+      for (auto &existing : dst) {
+        if (static_cast<int>(existing.page) == pg_idx) {
+          existing.title = std::move(clamped);
+          updated = true;
+          break;
+        }
+      }
+      if (!updated) {
+        dst.push_back(PinnedPageTitle{static_cast<uint8_t>(pg_idx), std::move(clamped)});
+      }
+    }
+  }
+}
+
 }  // namespace
 
-// Parse Protocol v1 area_telemetry payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+// Parse Protocol v1 JSON area_telemetry payload
 bool parse_proto_area_telemetry_payload(std::string_view payload,
                                         AreaContextState &st,
                                         HomeHubState &hub,
                                         uint32_t now_ms) {
-  constexpr size_t kCount = static_cast<size_t>(AreaTelemetryField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(AreaTelemetryField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(AreaTelemetryField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(AreaTelemetryField::HEADER_REV)], 0);
   const uint32_t prev_epoch = st.telemetry_epoch;
   if (!apply_if_newer(st.telemetry_epoch, st.telemetry_rev, epoch, rev)) return false;
   if (prev_epoch != 0U && epoch != 0U && epoch != prev_epoch) {
     reset_ephemeral_action_seq_guards();
   }
-  proto_check_field_count("area_telemetry", payload, kCount);
 
   const bool hub_edit_guard =
       !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
@@ -422,16 +461,59 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
   }
 
   const std::string prev_area_id = st.area_id;
+  std::string area_id, area_name, ble_proxy, avail_doms, area_icon, area_ambient;
+  float area_temp = NAN, area_hum = NAN;
+  int lights_on = 0, covers_open = 0;
+  std::string_view climates_raw;
 
-  st.area_id            = std::string(f[static_cast<size_t>(AreaTelemetryField::AREA_ID)]);
-  st.area_name          = std::string(f[static_cast<size_t>(AreaTelemetryField::AREA_NAME)]);
-  st.ble_closest_proxy  = std::string(f[static_cast<size_t>(AreaTelemetryField::BLE_CLOSEST_PROXY)]);
-  st.available_domains  = std::string(f[static_cast<size_t>(AreaTelemetryField::AVAILABLE_DOMAINS)]);
-  st.area_temp          = proto_parse_float(f[static_cast<size_t>(AreaTelemetryField::AREA_TEMP)], NAN);
-  st.area_humidity      = proto_parse_float(f[static_cast<size_t>(AreaTelemetryField::AREA_HUMIDITY)], NAN);
-  st.lights_on          = proto_parse_int(f[static_cast<size_t>(AreaTelemetryField::LIGHTS_ON)], 0);
-  st.covers_open        = proto_parse_int(f[static_cast<size_t>(AreaTelemetryField::COVERS_OPEN)], 0);
-  const std::string_view climates_raw = f[static_cast<size_t>(AreaTelemetryField::AREA_CLIMATES_SUMMARY)];
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "area_id") {
+      ok = cur.read_string_or_null(area_id);
+    } else if (key == "area_name") {
+      ok = cur.read_string_or_null(area_name);
+    } else if (key == "ble_closest_proxy") {
+      ok = cur.read_string_or_null(ble_proxy);
+    } else if (key == "available_domains") {
+      ok = cur.read_string_or_null(avail_doms);
+    } else if (key == "area_temp") {
+      ok = cur.read_float_or(area_temp, NAN);
+    } else if (key == "area_humidity") {
+      ok = cur.read_float_or(area_hum, NAN);
+    } else if (key == "lights_on") {
+      ok = cur.read_int_or(lights_on, 0);
+    } else if (key == "covers_open") {
+      ok = cur.read_int_or(covers_open, 0);
+    } else if (key == "area_climates_summary") {
+      if (cur.peek_type() == JsonType::Array) {
+        ok = cur.read_raw_value(climates_raw);
+      } else {
+        ok = cur.skip_value();
+      }
+    } else if (key == "area_icon") {
+      ok = cur.read_string_or_null(area_icon);
+    } else if (key == "area_ambient_light") {
+      ok = cur.read_string_or_null(area_ambient);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
+  st.area_id = std::move(area_id);
+  st.area_name = std::move(area_name);
+  st.ble_closest_proxy = std::move(ble_proxy);
+  st.available_domains = std::move(avail_doms);
+  st.area_temp = area_temp;
+  st.area_humidity = area_hum;
+  st.lights_on = lights_on;
+  st.covers_open = covers_open;
   st.area_climates_hash = fnv1a_64(climates_raw);
   (void)parse_thermostats_summary_records(
       climates_raw, hub.area_climates, kMaxAreaClimates, /*has_area_col=*/false);
@@ -473,73 +555,146 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
     }
   }
 
-  st.area_icon          = std::string(f[static_cast<size_t>(AreaTelemetryField::AREA_ICON)]);
-  st.area_ambient_light = std::string(f[static_cast<size_t>(AreaTelemetryField::AREA_AMBIENT_LIGHT)]);
+  st.area_icon = std::move(area_icon);
+  st.area_ambient_light = std::move(area_ambient);
   parse_area_ambient_light(st.area_ambient_light, st.area_ambient_pct);
   return true;
 }
 
-// Parse Protocol v1 device_media_urls payload ("v1\x1f<epoch>\x1f<rev>\x1f<wallpaper_url>\x1f<screensaver_photo_url>")
+// Parse Protocol v1 JSON device_media_urls payload
 bool parse_proto_device_media_urls_payload(std::string_view payload, AreaContextState &st) {
-  constexpr size_t kCount = static_cast<size_t>(DeviceMediaUrlsField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(DeviceMediaUrlsField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(DeviceMediaUrlsField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(DeviceMediaUrlsField::HEADER_REV)], 0);
   if (!apply_if_newer(st.media_epoch, st.media_rev, epoch, rev)) return false;
-  proto_check_field_count("device_media_urls", payload, kCount);
 
-  st.wallpaper_url         = std::string(f[static_cast<size_t>(DeviceMediaUrlsField::WALLPAPER_URL)]);
-  st.screensaver_photo_url = std::string(f[static_cast<size_t>(DeviceMediaUrlsField::SCREENSAVER_PHOTO_URL)]);
+  std::string wp_url, ss_url;
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "wallpaper_url") {
+      ok = cur.read_string_or_null(wp_url);
+    } else if (key == "screensaver_photo_url") {
+      ok = cur.read_string_or_null(ss_url);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+  st.wallpaper_url = std::move(wp_url);
+  st.screensaver_photo_url = std::move(ss_url);
   return true;
 }
 
-// Parse Protocol v1 device_runtime_config payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+// Parse Protocol v1 JSON device_runtime_config payload
 bool parse_proto_device_runtime_config_payload(std::string_view payload,
                                                AreaContextState &st,
                                                HomeHubState &hub) {
-  constexpr size_t kCount = static_cast<size_t>(DeviceRuntimeConfigField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(DeviceRuntimeConfigField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(DeviceRuntimeConfigField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(DeviceRuntimeConfigField::HEADER_REV)], 0);
   if (!apply_if_newer(st.config_epoch, st.config_rev, epoch, rev)) return false;
-  proto_check_field_count("device_runtime_config", payload, kCount);
 
-  st.site_id              = std::string(f[static_cast<size_t>(DeviceRuntimeConfigField::SITE_ID)]);
-  st.activity_card        = std::string(f[static_cast<size_t>(DeviceRuntimeConfigField::ACTIVITY_CARD)]);
-  st.activity_sources     = std::string(f[static_cast<size_t>(DeviceRuntimeConfigField::ACTIVITY_SOURCES)]);
-  st.security_pin_policy  = std::string(f[static_cast<size_t>(DeviceRuntimeConfigField::SECURITY_PIN_POLICY)]);
-  hub.home_categories     = std::string(f[static_cast<size_t>(DeviceRuntimeConfigField::HOME_CATEGORIES)]);
-  st.local_tz_info        = std::string(f[static_cast<size_t>(DeviceRuntimeConfigField::LOCAL_TZ_INFO)]);
-  st.world_clocks_summary = std::string(f[static_cast<size_t>(DeviceRuntimeConfigField::WORLD_CLOCKS_SUMMARY)]);
+  std::string site_id, act_card, act_sources, pin_policy, home_cats;
+  std::string_view local_tz_raw, world_clocks_raw;
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "site_id") {
+      ok = cur.read_string_or_null(site_id);
+    } else if (key == "activity_card") {
+      ok = cur.read_scalar_as_string(act_card);
+    } else if (key == "activity_sources") {
+      ok = cur.read_string_or_null(act_sources);
+    } else if (key == "security_pin_policy") {
+      ok = cur.read_string_or_null(pin_policy);
+    } else if (key == "home_categories") {
+      ok = cur.read_string_or_null(home_cats);
+    } else if (key == "local_tz_info") {
+      if (cur.peek_type() == JsonType::Object) {
+        ok = cur.read_raw_value(local_tz_raw);
+      } else {
+        ok = cur.skip_value();
+      }
+    } else if (key == "world_clocks_summary") {
+      if (cur.peek_type() == JsonType::Array) {
+        ok = cur.read_raw_value(world_clocks_raw);
+      } else {
+        ok = cur.skip_value();
+      }
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
+  st.site_id = std::move(site_id);
+  st.activity_card = std::move(act_card);
+  st.activity_sources = std::move(act_sources);
+  st.security_pin_policy = std::move(pin_policy);
+  hub.home_categories = std::move(home_cats);
+  st.local_tz_info.assign(local_tz_raw);
+  st.world_clocks_summary.assign(world_clocks_raw);
   return true;
 }
 
-// Parse Protocol v1 chunked home_hub_catalog payload; returns true ONLY on atomic final-chunk commit.
+// Parse Protocol v1 JSON chunked home_hub_catalog payload; returns true ONLY on atomic final-chunk commit.
 bool parse_proto_home_hub_catalog_payload(std::string_view payload,
                                           HomeHubState &hub,
                                           const AreaContextState &ac) {
-  constexpr size_t kCount = static_cast<size_t>(HomeHubCatalogField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(HomeHubCatalogField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(HomeHubCatalogField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(HomeHubCatalogField::HEADER_REV)], 0);
-  if (epoch == 0U || rev == 0U) return false;
   if (epoch == hub.catalog_epoch && rev <= hub.catalog_rev) return false;
-  proto_check_field_count("home_hub_catalog", payload, kCount);
 
-  const int raw_cidx = proto_parse_int(f[static_cast<size_t>(HomeHubCatalogField::CHUNK_INDEX)], -1);
-  const int raw_ccnt = proto_parse_int(f[static_cast<size_t>(HomeHubCatalogField::CHUNK_COUNT)], 0);
+  int raw_cidx = -1, raw_ccnt = 0;
+  std::string_view alarms_raw, therms_raw, locks_raw, garages_raw, vacs_raw, phrases_raw;
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "chunk_index") {
+      ok = cur.read_int_or(raw_cidx, -1);
+    } else if (key == "chunk_count") {
+      ok = cur.read_int_or(raw_ccnt, 0);
+    } else if (key == "alarms_meta") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(alarms_raw) : cur.skip_value();
+    } else if (key == "thermostats_meta") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(therms_raw) : cur.skip_value();
+    } else if (key == "locks_meta") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(locks_raw) : cur.skip_value();
+    } else if (key == "garages_meta") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(garages_raw) : cur.skip_value();
+    } else if (key == "vacuums_meta") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(vacs_raw) : cur.skip_value();
+    } else if (key == "broadcast_phrases") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(phrases_raw) : cur.skip_value();
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
   if (raw_cidx < 0 || raw_ccnt <= 0 || raw_cidx >= raw_ccnt || raw_ccnt > kLimitHomeHubMaxChunks) {
     return false;
   }
@@ -555,9 +710,7 @@ bool parse_proto_home_hub_catalog_payload(std::string_view payload,
     hub.stage_rev = rev;
     hub.stage_chunk_count = chunk_cnt;
     hub.stage_next_chunk = 1U;
-    (void)parse_broadcast_phrases(
-        f[static_cast<size_t>(HomeHubCatalogField::BROADCAST_PHRASES)],
-        hub.stage_broadcast_phrases);
+    (void)parse_broadcast_phrases(phrases_raw, hub.stage_broadcast_phrases);
   } else {
     if (hub.stage_epoch != epoch || hub.stage_rev != rev) return false;
     if (hub.stage_chunk_count != chunk_cnt || chunk_idx != hub.stage_next_chunk) {
@@ -567,11 +720,11 @@ bool parse_proto_home_hub_catalog_payload(std::string_view payload,
     hub.stage_next_chunk = static_cast<uint16_t>(chunk_idx + 1U);
   }
 
-  append_alarms_meta_records(f[static_cast<size_t>(HomeHubCatalogField::ALARMS_META)], hub.stage_alarms);
-  append_thermostats_meta_records(f[static_cast<size_t>(HomeHubCatalogField::THERMOSTATS_META)], hub.stage_thermostats);
-  append_entry_meta_records(f[static_cast<size_t>(HomeHubCatalogField::LOCKS_META)], true, hub.stage_entries, kMaxEntryLockItems);
-  append_entry_meta_records(f[static_cast<size_t>(HomeHubCatalogField::GARAGES_META)], false, hub.stage_entries, kMaxEntryGarageItems);
-  append_vacuums_meta_records(f[static_cast<size_t>(HomeHubCatalogField::VACUUMS_META)], hub.stage_vacuums);
+  append_alarms_meta_records(alarms_raw, hub.stage_alarms);
+  append_thermostats_meta_records(therms_raw, hub.stage_thermostats);
+  append_entry_meta_records(locks_raw, true, hub.stage_entries, kMaxEntryLockItems);
+  append_entry_meta_records(garages_raw, false, hub.stage_entries, kMaxEntryGarageItems);
+  append_vacuums_meta_records(vacs_raw, hub.stage_vacuums);
 
   if (hub.stage_next_chunk < chunk_cnt) {
     return false;
@@ -670,28 +823,52 @@ bool parse_proto_home_hub_catalog_payload(std::string_view payload,
   return true;
 }
 
-// Parse Protocol v1 home_hub_live payload ("v1\x1f<epoch>\x1f<rev>\x1f<catalog_rev>\x1f...")
+// Parse Protocol v1 JSON home_hub_live payload
 bool parse_proto_home_hub_live_payload(std::string_view payload,
                                        HomeHubState &hub,
                                        uint32_t now_ms) {
-  constexpr size_t kCount = static_cast<size_t>(HomeHubLiveField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(HomeHubLiveField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(HomeHubLiveField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(HomeHubLiveField::HEADER_REV)], 0);
-  if (epoch == 0U || rev == 0U) return false;
   if (epoch == hub.live_epoch && rev <= hub.live_rev) return false;
 
-  const uint32_t cat_rev = proto_parse_u32(f[static_cast<size_t>(HomeHubLiveField::CATALOG_REV)], 0);
+  uint32_t cat_rev = 0U;
+  std::string_view alarms_raw, therms_raw, locks_raw, garages_raw, vacs_raw;
+  {
+    JsonCursor cur(data_obj);
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) return false;
+    std::string_view key;
+    std::string key_scratch;
+    while (cur.next_key(obj, key, key_scratch)) {
+      bool ok = true;
+      if (key == "catalog_rev") {
+        ok = cur.read_u32_or(cat_rev, 0U);
+      } else if (key == "alarms_state") {
+        ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(alarms_raw) : cur.skip_value();
+      } else if (key == "thermostats_state") {
+        ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(therms_raw) : cur.skip_value();
+      } else if (key == "locks_state") {
+        ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(locks_raw) : cur.skip_value();
+      } else if (key == "garages_state") {
+        ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(garages_raw) : cur.skip_value();
+      } else if (key == "vacuums_state") {
+        ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(vacs_raw) : cur.skip_value();
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) return false;
+    }
+    if (!cur.ok()) return false;
+  }
+
   if (cat_rev != 0U && (hub.catalog_epoch != epoch || hub.catalog_rev != cat_rev)) {
     return false;
   }
   hub.live_epoch = epoch;
   hub.live_rev = rev;
-  proto_check_field_count("home_hub_live", payload, kCount);
 
   const bool hub_edit_guard =
       !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
@@ -743,104 +920,111 @@ bool parse_proto_home_hub_live_payload(std::string_view payload,
     }
   }
 
-  // Apply alarms_state (0x1E-joined state strings aligned with hub.alarms)
-  {
-    const std::string_view raw = f[static_cast<size_t>(HomeHubLiveField::ALARMS_STATE)];
-    if (!raw.empty() && !hub.alarms.empty()) {
-      size_t pos = 0U;
+  // Apply alarms_state (JSON string array aligned with hub.alarms)
+  if (!alarms_raw.empty() && !hub.alarms.empty()) {
+    JsonCursor acur(alarms_raw);
+    JsonArrayIter aarr{};
+    if (acur.enter_array(aarr)) {
       size_t idx = 0U;
-      while (pos <= raw.size() && idx < hub.alarms.size()) {
-        const size_t sep = raw.find(kProtocolRecordSep, pos);
-        const std::string_view rec =
-            (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-        hub.alarms[idx].state = proto_unescape_subfield(rec);
+      while (acur.next_elem(aarr) && idx < hub.alarms.size()) {
+        if (!acur.read_string_or_null(hub.alarms[idx].state)) break;
         ++idx;
-        if (sep == std::string_view::npos) break;
-        pos = sep + 1U;
       }
     }
   }
 
-  // Apply thermostats_state (0x1E-joined state|target_temp|current_temp aligned with hub.thermostats)
-  {
-    const std::string_view raw = f[static_cast<size_t>(HomeHubLiveField::THERMOSTATS_STATE)];
-    if (!raw.empty() && !hub.thermostats.empty()) {
-      size_t pos = 0U;
+  // Apply thermostats_state (JSON array of {s,t,c} aligned with hub.thermostats)
+  if (!therms_raw.empty() && !hub.thermostats.empty()) {
+    JsonCursor tcur(therms_raw);
+    JsonArrayIter tarr{};
+    if (tcur.enter_array(tarr)) {
       size_t idx = 0U;
-      while (pos <= raw.size() && idx < hub.thermostats.size()) {
-        const size_t sep = raw.find(kProtocolRecordSep, pos);
-        const std::string_view rec =
-            (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-        std::string_view cols[3]{};
-        if (proto_split_fields(rec, cols, 3U, '|') >= 3U) {
-          auto &dst = hub.thermostats[idx];
-          dst.mode = proto_unescape_subfield(cols[0]);
-          const bool is_celsius = (dst.caps & kClimateCapCelsius) != 0U;
-          const float min_valid_t = is_celsius ? 4.0f : 35.0f;
-          const float max_valid_t = is_celsius ? 45.0f : 110.0f;
-          const float th_temp = proto_parse_float(cols[1], NAN);
-          dst.target_temp = (!std::isnan(th_temp) && th_temp >= min_valid_t && th_temp <= max_valid_t)
-                                ? static_cast<int>(std::round(th_temp))
-                                : -1;
-          dst.current_temp = proto_parse_float(cols[2], NAN);
+      std::string key_scratch;
+      while (tcur.next_elem(tarr) && idx < hub.thermostats.size()) {
+        if (tcur.peek_type() != JsonType::Object) {
+          if (!tcur.skip_value()) break;
+          ++idx;
+          continue;
         }
+        JsonObjectIter tobj{};
+        if (!tcur.enter_object(tobj)) break;
+        auto &dst = hub.thermostats[idx];
+        std::string mode;
+        float th_temp = NAN, cur_temp = NAN;
+        std::string_view key;
+        bool ok = true;
+        while (tcur.next_key(tobj, key, key_scratch)) {
+          if (key == "s") {
+            ok = tcur.read_string_or_null(mode);
+          } else if (key == "t") {
+            ok = tcur.read_float_or(th_temp, NAN);
+          } else if (key == "c") {
+            ok = tcur.read_float_or(cur_temp, NAN);
+          } else {
+            ok = tcur.skip_value();
+          }
+          if (!ok) break;
+        }
+        if (!ok || !tcur.ok()) break;
+        dst.mode = std::move(mode);
+        const bool is_celsius = (dst.caps & kClimateCapCelsius) != 0U;
+        const float min_valid_t = is_celsius ? 4.0f : 35.0f;
+        const float max_valid_t = is_celsius ? 45.0f : 110.0f;
+        dst.target_temp = (!std::isnan(th_temp) && th_temp >= min_valid_t && th_temp <= max_valid_t)
+                              ? static_cast<int>(std::round(th_temp))
+                              : -1;
+        dst.current_temp = cur_temp;
         ++idx;
-        if (sep == std::string_view::npos) break;
-        pos = sep + 1U;
       }
     }
   }
 
   // Apply locks_state & garages_state (aligned with lock items then garage items in hub.entries)
-  {
-    const std::string_view lraw = f[static_cast<size_t>(HomeHubLiveField::LOCKS_STATE)];
-    if (!lraw.empty()) {
-      size_t pos = 0U;
+  if (!locks_raw.empty()) {
+    JsonCursor lcur(locks_raw);
+    JsonArrayIter larr{};
+    if (lcur.enter_array(larr)) {
       size_t eidx = 0U;
-      while (pos <= lraw.size()) {
+      std::string_view sv;
+      std::string scratch;
+      while (lcur.next_elem(larr)) {
         while (eidx < hub.entries.size() && !hub.entries[eidx].is_lock) ++eidx;
         if (eidx >= hub.entries.size()) break;
-        const size_t sep = lraw.find(kProtocolRecordSep, pos);
-        const std::string_view rec =
-            (sep == std::string_view::npos) ? lraw.substr(pos) : lraw.substr(pos, sep - pos);
-        hub.entries[eidx].lock_state = parse_lock_state_str(rec);
+        if (!lcur.read_string_view_or_null(sv, scratch)) break;
+        hub.entries[eidx].lock_state = parse_lock_state_str(sv);
         ++eidx;
-        if (sep == std::string_view::npos) break;
-        pos = sep + 1U;
       }
     }
-    const std::string_view graw = f[static_cast<size_t>(HomeHubLiveField::GARAGES_STATE)];
-    if (!graw.empty()) {
-      size_t pos = 0U;
+  }
+  if (!garages_raw.empty()) {
+    JsonCursor gcur(garages_raw);
+    JsonArrayIter garr{};
+    if (gcur.enter_array(garr)) {
       size_t eidx = 0U;
-      while (pos <= graw.size()) {
+      std::string_view sv;
+      std::string scratch;
+      while (gcur.next_elem(garr)) {
         while (eidx < hub.entries.size() && hub.entries[eidx].is_lock) ++eidx;
         if (eidx >= hub.entries.size()) break;
-        const size_t sep = graw.find(kProtocolRecordSep, pos);
-        const std::string_view rec =
-            (sep == std::string_view::npos) ? graw.substr(pos) : graw.substr(pos, sep - pos);
-        hub.entries[eidx].garage_state = parse_garage_state_str(rec);
+        if (!gcur.read_string_view_or_null(sv, scratch)) break;
+        hub.entries[eidx].garage_state = parse_garage_state_str(sv);
         ++eidx;
-        if (sep == std::string_view::npos) break;
-        pos = sep + 1U;
       }
     }
   }
 
-  // Apply vacuums_state (0x1E-joined state strings aligned with hub.vacuums)
-  {
-    const std::string_view vraw = f[static_cast<size_t>(HomeHubLiveField::VACUUMS_STATE)];
-    if (!vraw.empty() && !hub.vacuums.empty()) {
-      size_t pos = 0U;
+  // Apply vacuums_state (JSON string array aligned with hub.vacuums)
+  if (!vacs_raw.empty() && !hub.vacuums.empty()) {
+    JsonCursor vcur(vacs_raw);
+    JsonArrayIter varr{};
+    if (vcur.enter_array(varr)) {
       size_t idx = 0U;
-      while (pos <= vraw.size() && idx < hub.vacuums.size()) {
-        const size_t sep = vraw.find(kProtocolRecordSep, pos);
-        const std::string_view rec =
-            (sep == std::string_view::npos) ? vraw.substr(pos) : vraw.substr(pos, sep - pos);
-        hub.vacuums[idx].state = normalize_vacuum_state_str(rec);
+      std::string_view sv;
+      std::string scratch;
+      while (vcur.next_elem(varr) && idx < hub.vacuums.size()) {
+        if (!vcur.read_string_view_or_null(sv, scratch)) break;
+        hub.vacuums[idx].state = normalize_vacuum_state_str(sv);
         ++idx;
-        if (sep == std::string_view::npos) break;
-        pos = sep + 1U;
       }
     }
   }
@@ -917,22 +1101,46 @@ bool parse_proto_home_hub_live_payload(std::string_view payload,
   return true;
 }
 
-// Parse Protocol v1 chunked cameras_catalog payload; returns true ONLY on atomic final-chunk commit.
+// Parse Protocol v1 JSON chunked cameras_catalog payload; returns true ONLY on atomic final-chunk commit.
 bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState &st) {
-  constexpr size_t kCount = static_cast<size_t>(CamerasCatalogField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(CamerasCatalogField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(CamerasCatalogField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(CamerasCatalogField::HEADER_REV)], 0);
-  if (epoch == 0U || rev == 0U) return false;
   if (epoch == st.catalog_epoch && rev <= st.catalog_rev) return false;
-  proto_check_field_count("cameras_catalog", payload, kCount);
 
-  const int raw_cidx = proto_parse_int(f[static_cast<size_t>(CamerasCatalogField::CHUNK_INDEX)], -1);
-  const int raw_ccnt = proto_parse_int(f[static_cast<size_t>(CamerasCatalogField::CHUNK_COUNT)], 0);
+  int raw_cidx = -1, raw_ccnt = 0;
+  std::string snap_url, stream_url, ss_cams;
+  std::string_view cams_raw, replies_raw;
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "chunk_index") {
+      ok = cur.read_int_or(raw_cidx, -1);
+    } else if (key == "chunk_count") {
+      ok = cur.read_int_or(raw_ccnt, 0);
+    } else if (key == "camera_snapshot_url") {
+      ok = cur.read_string_or_null(snap_url);
+    } else if (key == "camera_stream_url") {
+      ok = cur.read_string_or_null(stream_url);
+    } else if (key == "cameras_summary") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(cams_raw) : cur.skip_value();
+    } else if (key == "doorbell_reply_phrases") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(replies_raw) : cur.skip_value();
+    } else if (key == "screensaver_cameras") {
+      ok = cur.read_string_or_null(ss_cams);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
   if (raw_cidx < 0 || raw_ccnt <= 0 || raw_cidx >= raw_ccnt || raw_ccnt > kLimitCamerasMaxChunks) {
     return false;
   }
@@ -948,12 +1156,10 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
     st.stage_rev = rev;
     st.stage_chunk_count = chunk_cnt;
     st.stage_next_chunk = 1U;
-    st.stage_snapshot_url = std::string(f[static_cast<size_t>(CamerasCatalogField::CAMERA_SNAPSHOT_URL)]);
-    st.stage_stream_url   = std::string(f[static_cast<size_t>(CamerasCatalogField::CAMERA_STREAM_URL)]);
-    st.stage_screensaver_cameras = std::string(f[static_cast<size_t>(CamerasCatalogField::SCREENSAVER_CAMERAS)]);
-    (void)parse_doorbell_reply_phrases(
-        f[static_cast<size_t>(CamerasCatalogField::DOORBELL_REPLY_PHRASES)],
-        st.stage_reply_phrases, /*include_defaults=*/false);
+    st.stage_snapshot_url = std::move(snap_url);
+    st.stage_stream_url = std::move(stream_url);
+    st.stage_screensaver_cameras = std::move(ss_cams);
+    (void)parse_doorbell_reply_phrases(replies_raw, st.stage_reply_phrases, /*include_defaults=*/false);
   } else {
     if (st.stage_epoch != epoch || st.stage_rev != rev) return false;
     if (st.stage_chunk_count != chunk_cnt || chunk_idx != st.stage_next_chunk) {
@@ -963,8 +1169,7 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
     st.stage_next_chunk = static_cast<uint16_t>(chunk_idx + 1U);
   }
 
-  (void)append_cameras_records(f[static_cast<size_t>(CamerasCatalogField::CAMERAS_SUMMARY)],
-                               st.stage_records, MAX_CAMERA_SLOTS);
+  (void)append_cameras_records(cams_raw, st.stage_records, MAX_CAMERA_SLOTS);
   if (st.stage_next_chunk < chunk_cnt) {
     return false;
   }
@@ -973,76 +1178,142 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
   st.catalog_rev = rev;
   st.cold_has_cameras = false;
   st.camera_snapshot_url = std::move(st.stage_snapshot_url);
-  st.camera_stream_url   = std::move(st.stage_stream_url);
+  st.camera_stream_url = std::move(st.stage_stream_url);
   st.screensaver_cameras = std::move(st.stage_screensaver_cameras);
-  st.records             = std::move(st.stage_records);
-  st.reply_phrases       = std::move(st.stage_reply_phrases);
+  st.records = std::move(st.stage_records);
+  st.reply_phrases = std::move(st.stage_reply_phrases);
   st.clear_catalog_staging();
   st.catalog_hash = hash_cameras_catalog(st);
   return true;
 }
 
-// Parse Protocol v1 cameras_live payload ("v1\x1f<epoch>\x1f<rev>\x1f<doorbell_talk_state>")
+// Parse Protocol v1 JSON cameras_live payload
 bool parse_proto_cameras_live_payload(std::string_view payload, CamerasState &st) {
-  constexpr size_t kCount = static_cast<size_t>(CamerasLiveField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(CamerasLiveField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(CamerasLiveField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(CamerasLiveField::HEADER_REV)], 0);
   if (!apply_if_newer(st.live_epoch, st.live_rev, epoch, rev)) return false;
-  proto_check_field_count("cameras_live", payload, kCount);
 
-  st.doorbell_talk_state = std::string(f[static_cast<size_t>(CamerasLiveField::DOORBELL_TALK_STATE)]);
+  std::string talk_state;
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "doorbell_talk_state") {
+      ok = cur.read_string_or_null(talk_state);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+  st.doorbell_talk_state = std::move(talk_state);
   return true;
 }
 
-// Parse Protocol v1 active_media payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+// Parse Protocol v1 JSON active_media payload
 bool parse_proto_media_payload(std::string_view payload,
-                            MediaState &st,
-                            uint32_t now_ms) {
-  constexpr size_t kCount = static_cast<size_t>(MediaField::COUNT);
-  std::string_view f[kCount]{};
-  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(MediaField::HEADER_VERSION)] != "v1") return false;
-  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(MediaField::HEADER_EPOCH)], 0);
-  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(MediaField::HEADER_REV)], 0);
+                               MediaState &st,
+                               uint32_t now_ms) {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
+    return false;
+  }
   if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  proto_check_field_count("active_media", payload, kCount);
 
   const std::string prev_spk = st.active_speaker;
   const std::string prev_title = st.title;
   const std::string prev_artist = st.artist;
 
-  st.state          = std::string(f[static_cast<size_t>(MediaField::STATE)]);
+  std::string state_s, title, artist, album, media_type, art_url, active_spk, spk_name, last_spk, local_spk, repeat_s;
+  float duration = 0.0f, in_pos = 0.0f, raw_vol = NAN;
+  bool is_local = false, in_shuffle = false, in_muted = false, in_favorite = false, is_def_spk = false;
+  int queue_count = 0;
+  uint32_t raw_mcaps = 0U;
+
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "state") {
+      ok = cur.read_string_or_null(state_s);
+    } else if (key == "title") {
+      ok = cur.read_string_or_null(title);
+    } else if (key == "artist") {
+      ok = cur.read_string_or_null(artist);
+    } else if (key == "album") {
+      ok = cur.read_string_or_null(album);
+    } else if (key == "duration") {
+      ok = cur.read_float_or(duration, 0.0f);
+    } else if (key == "position") {
+      ok = cur.read_float_or(in_pos, 0.0f);
+    } else if (key == "volume") {
+      ok = cur.read_float_or(raw_vol, NAN);
+    } else if (key == "media_type") {
+      ok = cur.read_string_or_null(media_type);
+    } else if (key == "art_url") {
+      ok = cur.read_string_or_null(art_url);
+    } else if (key == "active_speaker") {
+      ok = cur.read_string_or_null(active_spk);
+    } else if (key == "speaker_name") {
+      ok = cur.read_string_or_null(spk_name);
+    } else if (key == "last_speaker") {
+      ok = cur.read_string_or_null(last_spk);
+    } else if (key == "local_speaker") {
+      ok = cur.read_string_or_null(local_spk);
+    } else if (key == "is_local") {
+      ok = cur.read_bool_or(is_local, false);
+    } else if (key == "shuffle") {
+      ok = cur.read_bool_or(in_shuffle, false);
+    } else if (key == "repeat") {
+      ok = cur.read_scalar_as_string(repeat_s);
+    } else if (key == "muted") {
+      ok = cur.read_bool_or(in_muted, false);
+    } else if (key == "favorite") {
+      ok = cur.read_bool_or(in_favorite, false);
+    } else if (key == "queue_count") {
+      ok = cur.read_int_or(queue_count, 0);
+    } else if (key == "media_caps") {
+      ok = cur.read_u32_or(raw_mcaps, 0U);
+    } else if (key == "is_default_speaker") {
+      ok = cur.read_bool_or(is_def_spk, false);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
+  st.state = std::move(state_s);
   st.playback_state = parse_media_playback_state(st.state);
-  st.playing        = (st.playback_state == MediaPlaybackState::Playing);
-  st.title          = std::string(f[static_cast<size_t>(MediaField::TITLE)]);
-  st.artist         = std::string(f[static_cast<size_t>(MediaField::ARTIST)]);
-  st.album          = std::string(f[static_cast<size_t>(MediaField::ALBUM)]);
-  st.duration       = proto_parse_float(f[static_cast<size_t>(MediaField::DURATION)], 0.0f);
-  const float in_pos = proto_parse_float(f[static_cast<size_t>(MediaField::POSITION)], 0.0f);
-  float raw_vol     = proto_parse_float(f[static_cast<size_t>(MediaField::VOLUME)], NAN);
+  st.playing = (st.playback_state == MediaPlaybackState::Playing);
+  st.title = std::move(title);
+  st.artist = std::move(artist);
+  st.album = std::move(album);
+  st.duration = duration;
   if (!std::isnan(raw_vol)) {
-    st.volume     = std::max(0.0f, std::min(1.0f, raw_vol * 0.01f));
+    st.volume = std::max(0.0f, std::min(1.0f, raw_vol * 0.01f));
     st.has_volume = true;
   } else {
     st.has_volume = false;
   }
-  st.media_type     = std::string(f[static_cast<size_t>(MediaField::MEDIA_TYPE)]);
-  st.art_url        = std::string(f[static_cast<size_t>(MediaField::ART_URL)]);
-  st.active_speaker = std::string(f[static_cast<size_t>(MediaField::ACTIVE_SPEAKER)]);
-  st.speaker_name   = std::string(f[static_cast<size_t>(MediaField::SPEAKER_NAME)]);
-  st.last_speaker   = std::string(f[static_cast<size_t>(MediaField::LAST_SPEAKER)]);
-  st.local_speaker  = std::string(f[static_cast<size_t>(MediaField::LOCAL_SPEAKER)]);
-  st.is_local       = proto_parse_bool(f[static_cast<size_t>(MediaField::IS_LOCAL)]);
-  const bool in_shuffle = proto_parse_bool(f[static_cast<size_t>(MediaField::SHUFFLE)]);
-  const std::string_view rep_sv = f[static_cast<size_t>(MediaField::REPEAT)];
-  const uint8_t in_repeat = parse_music_repeat_mode(rep_sv);
-  const bool in_muted = proto_parse_bool(f[static_cast<size_t>(MediaField::MUTED)]);
-  const bool in_favorite = proto_parse_bool(f[static_cast<size_t>(MediaField::FAVORITE)]);
+  st.media_type = std::move(media_type);
+  st.art_url = std::move(art_url);
+  st.active_speaker = std::move(active_spk);
+  st.speaker_name = std::move(spk_name);
+  st.last_speaker = std::move(last_spk);
+  st.local_speaker = std::move(local_spk);
+  st.is_local = is_local;
+  const uint8_t in_repeat = parse_music_repeat_mode(repeat_s);
 
   if (&st == &media_state()) {
     auto &m = runtime_state().music;
@@ -1109,38 +1380,53 @@ bool parse_proto_media_payload(std::string_view payload,
     st.favorite = in_favorite;
   }
 
-  st.queue_count    = std::max(0, proto_parse_int(f[static_cast<size_t>(MediaField::QUEUE_COUNT)], 0));
-  const uint32_t raw_mcaps = proto_parse_u32(f[static_cast<size_t>(MediaField::MEDIA_CAPS)], 0U);
-  st.media_caps     = (raw_mcaps != 0U)
-                          ? static_cast<uint16_t>(raw_mcaps & 0xFFFFU)
-                          : (st.active_speaker.empty() ? 0U : kMediaCapDefault);
-  st.is_default_speaker = proto_parse_bool(f[static_cast<size_t>(MediaField::IS_DEFAULT_SPEAKER)]);
+  st.queue_count = std::max(0, queue_count);
+  st.media_caps = (raw_mcaps != 0U)
+                      ? static_cast<uint16_t>(raw_mcaps & 0xFFFFU)
+                      : (st.active_speaker.empty() ? 0U : kMediaCapDefault);
+  st.is_default_speaker = is_def_spk;
   return true;
 }
 
-// Parse Protocol v1 chunked remote_catalog payload; returns true ONLY on atomic final-chunk commit.
+// Parse Protocol v1 JSON chunked remote_catalog payload; returns true ONLY on atomic final-chunk commit.
 bool parse_proto_remote_catalog_payload(std::string_view payload, RemoteState &st) {
-  constexpr size_t kCount = static_cast<size_t>(RemoteCatalogField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(RemoteCatalogField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(RemoteCatalogField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(RemoteCatalogField::HEADER_REV)], 0);
-  if (epoch == 0U || rev == 0U) return false;
   if (epoch == st.catalog_epoch && rev <= st.catalog_rev) return false;
-  proto_check_field_count("remote_catalog", payload, kCount);
 
-  const int raw_cidx = proto_parse_int(f[static_cast<size_t>(RemoteCatalogField::CHUNK_INDEX)], -1);
-  const int raw_ccnt = proto_parse_int(f[static_cast<size_t>(RemoteCatalogField::CHUNK_COUNT)], 0);
+  int raw_cidx = -1, raw_ccnt = 0, raw_total = 0;
+  std::string_view slots_raw;
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "chunk_index") {
+      ok = cur.read_int_or(raw_cidx, -1);
+    } else if (key == "chunk_count") {
+      ok = cur.read_int_or(raw_ccnt, 0);
+    } else if (key == "total_count") {
+      ok = cur.read_int_or(raw_total, 0);
+    } else if (key == "slots_meta") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(slots_raw) : cur.skip_value();
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
   if (raw_cidx < 0 || raw_ccnt <= 0 || raw_cidx >= raw_ccnt || raw_ccnt > kLimitRemoteMaxChunks) {
     return false;
   }
   const uint16_t chunk_idx = static_cast<uint16_t>(raw_cidx);
   const uint16_t chunk_cnt = static_cast<uint16_t>(raw_ccnt);
-  const int total_count = std::clamp(
-      proto_parse_int(f[static_cast<size_t>(RemoteCatalogField::TOTAL_COUNT)], 0), 0, MAX_REMOTE_SLOTS);
+  const int total_count = std::clamp(raw_total, 0, MAX_REMOTE_SLOTS);
 
   if (chunk_idx == 0U) {
     if (st.stage_chunk_count > 0U && st.stage_epoch == epoch && rev < st.stage_rev) {
@@ -1161,12 +1447,11 @@ bool parse_proto_remote_catalog_payload(std::string_view payload, RemoteState &s
     st.stage_next_chunk = static_cast<uint16_t>(chunk_idx + 1U);
   }
 
-  append_remote_meta_records(f[static_cast<size_t>(RemoteCatalogField::SLOTS_META)], st.stage_slots);
+  append_remote_meta_records(slots_raw, st.stage_slots);
   if (st.stage_next_chunk < chunk_cnt) {
     return false;
   }
 
-  // Preserve per-slot is_on by entity_id across catalog re-commits to avoid power icon flicker.
   for (auto &dst : st.stage_slots) {
     if (dst.entity_id.empty()) continue;
     for (const auto &old : st.catalog_slots) {
@@ -1187,239 +1472,324 @@ bool parse_proto_remote_catalog_payload(std::string_view payload, RemoteState &s
   return true;
 }
 
-// Parse Protocol v1 remote_live payload ("v1\x1f<epoch>\x1f<rev>\x1f<catalog_rev>\x1f...")
+// Parse Protocol v1 JSON remote_live payload
 bool parse_proto_remote_live_payload(std::string_view payload, RemoteState &st) {
-  constexpr size_t kCount = static_cast<size_t>(RemoteLiveField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(RemoteLiveField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(RemoteLiveField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(RemoteLiveField::HEADER_REV)], 0);
-  if (epoch == 0U || rev == 0U) return false;
   if (epoch == st.live_epoch && rev <= st.live_rev) return false;
 
-  const uint32_t cat_rev = proto_parse_u32(f[static_cast<size_t>(RemoteLiveField::CATALOG_REV)], 0);
+  uint32_t cat_rev = 0U, raw_vcaps = 0U, raw_rcaps = 0U;
+  int slot_1based = 1, configured_cnt = 0;
+  std::string bits, vol_target;
+  float raw_vol = NAN;
+  bool vol_muted = false, sess_active = false;
+
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "catalog_rev") {
+      ok = cur.read_u32_or(cat_rev, 0U);
+    } else if (key == "active_slot") {
+      ok = cur.read_int_or(slot_1based, 1);
+    } else if (key == "configured_count") {
+      ok = cur.read_int_or(configured_cnt, 0);
+    } else if (key == "slot_states") {
+      ok = cur.read_string_or_null(bits);
+    } else if (key == "vol_target_name") {
+      ok = cur.read_string_or_null(vol_target);
+    } else if (key == "vol_pct") {
+      ok = cur.read_float_or(raw_vol, NAN);
+    } else if (key == "vol_muted") {
+      ok = cur.read_bool_or(vol_muted, false);
+    } else if (key == "vol_caps") {
+      ok = cur.read_u32_or(raw_vcaps, 0U);
+    } else if (key == "remote_caps") {
+      ok = cur.read_u32_or(raw_rcaps, 0U);
+    } else if (key == "session_active") {
+      ok = cur.read_bool_or(sess_active, false);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
   if (cat_rev != 0U && (st.catalog_epoch != epoch || st.catalog_rev != cat_rev)) {
     return false;
   }
   st.live_epoch = epoch;
   st.live_rev = rev;
-  proto_check_field_count("remote_live", payload, kCount);
   st.cold_has_remote = false;
 
-  const int slot_1based = proto_parse_int(f[static_cast<size_t>(RemoteLiveField::ACTIVE_SLOT)], 1);
-  st.active_slot        = (slot_1based > 0) ? (slot_1based - 1) : 0;
-  st.configured_count   = proto_parse_int(f[static_cast<size_t>(RemoteLiveField::CONFIGURED_COUNT)], 0);
-  const std::string_view bits = f[static_cast<size_t>(RemoteLiveField::SLOT_STATES)];
+  st.active_slot = (slot_1based > 0) ? (slot_1based - 1) : 0;
+  st.configured_count = configured_cnt;
   for (size_t i = 0U; i < st.catalog_slots.size(); ++i) {
     if (i < bits.size()) {
       st.catalog_slots[i].is_on = (bits[i] == '1');
     }
   }
-  st.vol_target_name = std::string(f[static_cast<size_t>(RemoteLiveField::VOL_TARGET_NAME)]);
-  const float raw_vol = proto_parse_float(f[static_cast<size_t>(RemoteLiveField::VOL_PCT)], NAN);
+  st.vol_target_name = std::move(vol_target);
   if (!std::isnan(raw_vol) && raw_vol >= 0.0f) {
     const float clamped_vol = std::clamp(raw_vol, 0.0f, 100.0f);
     st.vol_half_pct = std::clamp(static_cast<int>(std::lround(clamped_vol * 2.0f)), 0, 200);
-    st.vol_pct      = std::clamp(static_cast<int>(std::lround(clamped_vol)), 0, 100);
+    st.vol_pct = std::clamp(static_cast<int>(std::lround(clamped_vol)), 0, 100);
   } else {
     st.vol_half_pct = -1;
-    st.vol_pct      = -1;
+    st.vol_pct = -1;
   }
-  st.vol_muted      = proto_parse_bool(f[static_cast<size_t>(RemoteLiveField::VOL_MUTED)]);
-  const uint32_t raw_vcaps = proto_parse_u32(f[static_cast<size_t>(RemoteLiveField::VOL_CAPS)], 0U);
-  st.vol_caps       = static_cast<uint16_t>(raw_vcaps & 0xFFFFU);
-  const uint32_t raw_rcaps = proto_parse_u32(f[static_cast<size_t>(RemoteLiveField::REMOTE_CAPS)], 0U);
-  st.remote_caps    = static_cast<uint16_t>(raw_rcaps & 0xFFFFU);
-  st.session_active = proto_parse_bool(f[static_cast<size_t>(RemoteLiveField::SESSION_ACTIVE)]);
+  st.vol_muted = vol_muted;
+  st.vol_caps = static_cast<uint16_t>(raw_vcaps & 0xFFFFU);
+  st.remote_caps = static_cast<uint16_t>(raw_rcaps & 0xFFFFU);
+  st.session_active = sess_active;
   return true;
 }
 
-// Parse Protocol v1 weather payload ("v1\x1f<epoch>\x1f<rev>\x1f...")
+// Parse Protocol v1 JSON weather_forecast payload
 bool parse_proto_weather_payload(std::string_view payload, WeatherState &st) {
-  constexpr size_t kCount = static_cast<size_t>(WeatherField::COUNT);
-  std::string_view f[kCount]{};
-  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(WeatherField::HEADER_VERSION)] != "v1") return false;
-  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(WeatherField::HEADER_EPOCH)], 0);
-  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(WeatherField::HEADER_REV)], 0);
-  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  proto_check_field_count("weather_forecast", payload, kCount);
-
-  st.condition        = std::string(f[static_cast<size_t>(WeatherField::CONDITION)]);
-  st.temperature      = proto_parse_float(f[static_cast<size_t>(WeatherField::TEMPERATURE)], NAN);
-  st.humidity         = proto_parse_float(f[static_cast<size_t>(WeatherField::HUMIDITY)], NAN);
-  st.wind_speed       = proto_parse_float(f[static_cast<size_t>(WeatherField::WIND_SPEED)], NAN);
-  st.wind_bearing     = proto_parse_float(f[static_cast<size_t>(WeatherField::WIND_BEARING)], NAN);
-  st.high             = proto_parse_float(f[static_cast<size_t>(WeatherField::HIGH)], NAN);
-  st.low              = proto_parse_float(f[static_cast<size_t>(WeatherField::LOW)], NAN);
-  st.forecast_5d      = std::string(f[static_cast<size_t>(WeatherField::FORECAST_5D)]);
-  st.sun_state        = std::string(f[static_cast<size_t>(WeatherField::SUN_STATE)]);
-  st.sun_elevation    = proto_parse_float(f[static_cast<size_t>(WeatherField::SUN_ELEVATION)], NAN);
-  st.sun_azimuth      = proto_parse_float(f[static_cast<size_t>(WeatherField::SUN_AZIMUTH)], NAN);
-  st.sun_next_rising  = std::string(f[static_cast<size_t>(WeatherField::SUN_NEXT_RISING)]);
-  st.sun_next_setting = std::string(f[static_cast<size_t>(WeatherField::SUN_NEXT_SETTING)]);
-  st.moon_phase       = std::string(f[static_cast<size_t>(WeatherField::MOON_PHASE)]);
-  st.temp_unit        = normalize_weather_temp_unit(f[static_cast<size_t>(WeatherField::TEMP_UNIT)]);
-  return true;
-}
-
-// Parse Protocol v1 calendar payload
-// ("v1\x1f<epoch>\x1f<rev>\x1f<summary>\x1f<count>\x1f<calendars_meta>\x1f<locations_catalog>")
-bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st) {
-  constexpr size_t kCount = static_cast<size_t>(CalendarField::COUNT);
-  std::string_view f[kCount]{};
-  size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(CalendarField::HEADER_VERSION)] != "v1") return false;
-  uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(CalendarField::HEADER_EPOCH)], 0);
-  uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(CalendarField::HEADER_REV)], 0);
-  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
-  proto_check_field_count("calendar_agenda", payload, kCount);
-
-  st.summary           = std::string(f[static_cast<size_t>(CalendarField::SUMMARY)]);
-  st.count             = proto_parse_int(f[static_cast<size_t>(CalendarField::EVENT_COUNT)], 0);
-  st.calendars_meta    = std::string(f[static_cast<size_t>(CalendarField::CALENDARS_META)]);
-  st.locations_catalog = std::string(f[static_cast<size_t>(CalendarField::LOCATIONS_CATALOG)]);
-  return true;
-}
-
-namespace {
-
-bool parse_strict_nonneg_int(std::string_view raw, int &out) noexcept {
-  const std::string_view sv = trim_ascii_ws(raw);
-  if (sv.empty()) return false;
-  int val = 0;
-  for (char ch : sv) {
-    if (ch < '0' || ch > '9') return false;
-    if (val > 100000) return false;
-    val = val * 10 + (ch - '0');
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
+    return false;
   }
-  out = val;
-  return true;
-}
+  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
 
-void parse_pinned_page_titles_blob(std::string_view blob, std::vector<PinnedPageTitle> &dst) {
-  dst.clear();
-  if (blob.empty()) return;
-  size_t start = 0;
-  while (start <= blob.size() && dst.size() < ShortcutsState::kMaxPinnedPageTitles) {
-    const size_t pos = blob.find(kProtocolRecordSep, start);
-    const std::string_view rec =
-        (pos == std::string_view::npos) ? blob.substr(start) : blob.substr(start, pos - start);
-    const size_t bar = rec.find('|');
-    if (bar != std::string_view::npos) {
-      int pg_idx = -1;
-      if (parse_strict_nonneg_int(rec.substr(0U, bar), pg_idx) &&
-          pg_idx >= 0 && pg_idx < kTileGridMaxLogicalPages) {
-        const std::string unescaped = proto_unescape_subfield(rec.substr(bar + 1U));
-        const std::string_view trimmed = trim_ascii_ws(unescaped);
-        if (!trimmed.empty()) {
-          std::string clamped(utf8_safe_prefix(trimmed, static_cast<size_t>(kLimitPinnedPageTitleMaxChars)));
-          bool updated = false;
-          for (auto &existing : dst) {
-            if (static_cast<int>(existing.page) == pg_idx) {
-              existing.title = std::move(clamped);
-              updated = true;
-              break;
-            }
-          }
-          if (!updated) {
-            dst.push_back(PinnedPageTitle{static_cast<uint8_t>(pg_idx), std::move(clamped)});
-          }
-        }
-      }
+  std::string cond, sun_state, sun_rise, sun_set, moon_phase, temp_unit;
+  std::string_view fc5_raw;
+  float temp = NAN, hum = NAN, wind_s = NAN, wind_b = NAN, hi = NAN, lo = NAN, sun_el = NAN, sun_az = NAN;
+
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "condition") {
+      ok = cur.read_string_or_null(cond);
+    } else if (key == "temperature") {
+      ok = cur.read_float_or(temp, NAN);
+    } else if (key == "humidity") {
+      ok = cur.read_float_or(hum, NAN);
+    } else if (key == "wind_speed") {
+      ok = cur.read_float_or(wind_s, NAN);
+    } else if (key == "wind_bearing") {
+      ok = cur.read_float_or(wind_b, NAN);
+    } else if (key == "high") {
+      ok = cur.read_float_or(hi, NAN);
+    } else if (key == "low") {
+      ok = cur.read_float_or(lo, NAN);
+    } else if (key == "forecast_5d") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(fc5_raw) : cur.skip_value();
+    } else if (key == "sun_state") {
+      ok = cur.read_string_or_null(sun_state);
+    } else if (key == "sun_elevation") {
+      ok = cur.read_float_or(sun_el, NAN);
+    } else if (key == "sun_azimuth") {
+      ok = cur.read_float_or(sun_az, NAN);
+    } else if (key == "sun_next_rising") {
+      ok = cur.read_string_or_null(sun_rise);
+    } else if (key == "sun_next_setting") {
+      ok = cur.read_string_or_null(sun_set);
+    } else if (key == "moon_phase") {
+      ok = cur.read_string_or_null(moon_phase);
+    } else if (key == "temp_unit") {
+      ok = cur.read_string_or_null(temp_unit);
+    } else {
+      ok = cur.skip_value();
     }
-    if (pos == std::string_view::npos) break;
-    start = pos + 1U;
+    if (!ok) return false;
   }
+  if (!cur.ok()) return false;
+
+  st.condition = std::move(cond);
+  st.temperature = temp;
+  st.humidity = hum;
+  st.wind_speed = wind_s;
+  st.wind_bearing = wind_b;
+  st.high = hi;
+  st.low = lo;
+  st.forecast_5d.assign(fc5_raw);
+  st.sun_state = std::move(sun_state);
+  st.sun_elevation = sun_el;
+  st.sun_azimuth = sun_az;
+  st.sun_next_rising = std::move(sun_rise);
+  st.sun_next_setting = std::move(sun_set);
+  st.moon_phase = std::move(moon_phase);
+  st.temp_unit = normalize_weather_temp_unit(temp_unit);
+  return true;
 }
 
-}  // namespace
+// Parse Protocol v1 JSON calendar_agenda payload
+bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st) {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
+    return false;
+  }
+  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
 
+  std::string_view sum_raw, meta_raw, locs_raw;
+  int cnt = 0;
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "summary") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(sum_raw) : cur.skip_value();
+    } else if (key == "count") {
+      ok = cur.read_int_or(cnt, 0);
+    } else if (key == "calendars_meta") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(meta_raw) : cur.skip_value();
+    } else if (key == "locations_catalog") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(locs_raw) : cur.skip_value();
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
+  st.summary.assign(sum_raw);
+  st.count = cnt;
+  st.calendars_meta.assign(meta_raw);
+  st.locations_catalog.assign(locs_raw);
+  return true;
+}
+
+// Parse one Protocol v1 JSON shortcut object ({k,t,a,l,i,cf,s,bs,ac,p,c,r,cs,rs,v})
 bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
   if (rec.empty()) return false;
-  std::string_view cols[15]{};
-  const size_t n = proto_split_fields(rec, cols, 15, '|');
-  if (n < 15U) return false;
-  out_item = ShortcutItem{};
-  const std::string_view kind_sv = cols[0];
-  const std::string_view target_sv = cols[1];
-  const std::string_view action_sv = cols[2];
-  const std::string_view label_sv = cols[3];
-  const std::string_view icon_sv = cols[4];
-  const std::string_view confirm_sv = cols[5];
-  const std::string_view state_sv = cols[6];
-  const std::string_view badge_sv = trim_ascii_ws(cols[7]);
-  const std::string_view accent_sv = trim_ascii_ws(cols[8]);
+  JsonCursor cur(rec);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
 
-  int p_val = -1;
-  int c_val = -1;
-  int r_val = -1;
+  std::string kind_s, target_s, action_s, label_s, icon_s, badge_s, accent_s, val_s;
+  bool confirm = false;
+  int state_i = -1;
+  bool has_p = false, has_c = false, has_r = false;
+  int p_val = -1, c_val = -1, r_val = -1;
+  int cs_val = 1, rs_val = 1;
+
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "k") {
+      ok = cur.read_string_or_null(kind_s);
+    } else if (key == "t") {
+      ok = cur.read_scalar_as_string(target_s);
+    } else if (key == "a") {
+      ok = cur.read_string_or_null(action_s);
+    } else if (key == "l") {
+      ok = cur.read_string_or_null(label_s);
+    } else if (key == "i") {
+      ok = cur.read_string_or_null(icon_s);
+    } else if (key == "cf") {
+      ok = cur.read_bool_or(confirm, false);
+    } else if (key == "s") {
+      ok = cur.read_int_or(state_i, -1);
+    } else if (key == "bs") {
+      ok = cur.read_string_or_null(badge_s);
+    } else if (key == "ac") {
+      ok = cur.read_string_or_null(accent_s);
+    } else if (key == "p") {
+      if (cur.peek_type() == JsonType::Null) {
+        ok = cur.read_null();
+      } else {
+        ok = cur.read_int_or(p_val, -1);
+        has_p = ok && p_val >= 0;
+      }
+    } else if (key == "c") {
+      if (cur.peek_type() == JsonType::Null) {
+        ok = cur.read_null();
+      } else {
+        ok = cur.read_int_or(c_val, -1);
+        has_c = ok && c_val >= 0;
+      }
+    } else if (key == "r") {
+      if (cur.peek_type() == JsonType::Null) {
+        ok = cur.read_null();
+      } else {
+        ok = cur.read_int_or(r_val, -1);
+        has_r = ok && r_val >= 0;
+      }
+    } else if (key == "cs") {
+      ok = cur.read_int_or(cs_val, 1);
+    } else if (key == "rs") {
+      ok = cur.read_int_or(rs_val, 1);
+    } else if (key == "v") {
+      ok = cur.read_string_or_null(val_s);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
+  out_item = ShortcutItem{};
   const bool explicit_pos =
-      parse_strict_nonneg_int(cols[9], p_val) && p_val >= 0 && p_val < kTileGridMaxLogicalPages &&
-      parse_strict_nonneg_int(cols[10], c_val) && c_val >= 0 && c_val < kTileGridMaxCols &&
-      parse_strict_nonneg_int(cols[11], r_val) && r_val >= 0 && r_val < kTileGridMaxRows;
+      has_p && has_c && has_r &&
+      p_val >= 0 && p_val < kTileGridMaxLogicalPages &&
+      c_val >= 0 && c_val < kTileGridMaxCols &&
+      r_val >= 0 && r_val < kTileGridMaxRows;
   const int8_t parsed_page = explicit_pos ? static_cast<int8_t>(p_val) : static_cast<int8_t>(-1);
   const int8_t parsed_col  = explicit_pos ? static_cast<int8_t>(c_val) : static_cast<int8_t>(-1);
   const int8_t parsed_row  = explicit_pos ? static_cast<int8_t>(r_val) : static_cast<int8_t>(-1);
-  int cs_val = 1;
-  int rs_val = 1;
-  const uint8_t parsed_col_span =
-      parse_strict_nonneg_int(cols[12], cs_val)
-          ? static_cast<uint8_t>(std::clamp(cs_val, 1, kTileGridMaxCols))
-          : 1U;
-  const uint8_t parsed_row_span =
-      parse_strict_nonneg_int(cols[13], rs_val)
-          ? static_cast<uint8_t>(std::clamp(rs_val, 1, kTileGridMaxRows))
-          : 1U;
+  const uint8_t parsed_col_span = static_cast<uint8_t>(std::clamp(cs_val, 1, kTileGridMaxCols));
+  const uint8_t parsed_row_span = static_cast<uint8_t>(std::clamp(rs_val, 1, kTileGridMaxRows));
 
   std::string parsed_value_text;
-  if (!cols[14].empty()) {
-    const std::string unescaped_val = proto_unescape_subfield(cols[14]);
-    const std::string_view trimmed_val = trim_ascii_ws(unescaped_val);
+  {
+    const std::string_view trimmed_val = trim_ascii_ws(val_s);
     if (!trimmed_val.empty()) {
       parsed_value_text.assign(utf8_safe_prefix(trimmed_val, static_cast<size_t>(kLimitShortcutValueTextMaxBytes)));
     }
   }
 
-  auto parse_badge_style = [](std::string_view sv) noexcept -> ShortcutBadgeStyle {
-    if (eq_ascii_ci_sv(sv, "inverted")) return ShortcutBadgeStyle::INVERTED;
-    return ShortcutBadgeStyle::GLASS;
-  };
+  const std::string_view badge_sv = trim_ascii_ws(badge_s);
+  const ShortcutBadgeStyle parsed_badge =
+      eq_ascii_ci_sv(badge_sv, "inverted") ? ShortcutBadgeStyle::INVERTED : ShortcutBadgeStyle::GLASS;
+
   uint32_t parsed_custom_rgb = 0U;
-  auto parse_accent = [&](std::string_view sv) noexcept -> ShortcutAccent {
-    if (eq_ascii_ci_sv(sv, "primary")) return ShortcutAccent::PRIMARY;
-    if (eq_ascii_ci_sv(sv, "gold")) return ShortcutAccent::GOLD;
-    if (eq_ascii_ci_sv(sv, "green")) return ShortcutAccent::GREEN;
-    if (eq_ascii_ci_sv(sv, "red")) return ShortcutAccent::RED;
-    if (eq_ascii_ci_sv(sv, "orange")) return ShortcutAccent::ORANGE;
-    const uint32_t rgb = parse_hex_rgb_u24(sv, 0xFFFFFFFFU);
+  const std::string_view accent_sv = trim_ascii_ws(accent_s);
+  ShortcutAccent parsed_accent = ShortcutAccent::DEFAULT;
+  if (eq_ascii_ci_sv(accent_sv, "primary")) parsed_accent = ShortcutAccent::PRIMARY;
+  else if (eq_ascii_ci_sv(accent_sv, "gold")) parsed_accent = ShortcutAccent::GOLD;
+  else if (eq_ascii_ci_sv(accent_sv, "green")) parsed_accent = ShortcutAccent::GREEN;
+  else if (eq_ascii_ci_sv(accent_sv, "red")) parsed_accent = ShortcutAccent::RED;
+  else if (eq_ascii_ci_sv(accent_sv, "orange")) parsed_accent = ShortcutAccent::ORANGE;
+  else {
+    const uint32_t rgb = parse_hex_rgb_u24(accent_sv, 0xFFFFFFFFU);
     if (rgb != 0xFFFFFFFFU) {
       parsed_custom_rgb = rgb;
-      return ShortcutAccent::CUSTOM;
+      parsed_accent = ShortcutAccent::CUSTOM;
     }
-    parsed_custom_rgb = 0U;
-    return ShortcutAccent::DEFAULT;
-  };
-  const ShortcutBadgeStyle parsed_badge = parse_badge_style(badge_sv);
-  const ShortcutAccent parsed_accent = parse_accent(accent_sv);
+  }
 
-  if (kind_sv == "route") {
+  if (kind_s == "route") {
     out_item.kind = ShortcutKind::ROUTE;
-    if (target_sv == "app:settings") {
+    if (target_s == "app:settings") {
       out_item.route_id = RouteId::SETTINGS_ROOT;
       out_item.target = "app:settings";
-      out_item.label = label_sv.empty() ? "Settings" : proto_unescape_subfield(label_sv);
+      out_item.label = label_s.empty() ? "Settings" : std::move(label_s);
     } else {
-      const auto *spec = find_shortcut_route(target_sv);
+      const auto *spec = find_shortcut_route(target_s);
       if (spec == nullptr) return false;
       out_item.route_id = spec->id;
       out_item.target = spec->token;
-      out_item.label = label_sv.empty() ? std::string(spec->label) : proto_unescape_subfield(label_sv);
+      out_item.label = label_s.empty() ? std::string(spec->label) : std::move(label_s);
     }
-    out_item.icon = proto_unescape_subfield(icon_sv);
+    out_item.icon = std::move(icon_s);
     out_item.confirm = false;
     out_item.state = -1;
     out_item.badge_style = parsed_badge;
@@ -1435,19 +1805,18 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     return true;
   }
 
-  if (kind_sv == "entity") {
-    if (target_sv.empty() || target_sv.find('.') == std::string_view::npos || action_sv.empty()) {
+  if (kind_s == "entity") {
+    if (target_s.empty() || target_s.find('.') == std::string::npos || action_s.empty()) {
       return false;
     }
     out_item.kind = ShortcutKind::ENTITY;
     out_item.route_id = RouteId::NONE;
-    out_item.target = proto_unescape_subfield(target_sv);
-    out_item.action = proto_unescape_subfield(action_sv);
-    out_item.label = label_sv.empty() ? out_item.target : proto_unescape_subfield(label_sv);
-    out_item.icon = proto_unescape_subfield(icon_sv);
-    out_item.confirm = proto_parse_bool(confirm_sv);
-    const int parsed_state = proto_parse_int(state_sv, -1);
-    out_item.state = static_cast<int8_t>(std::clamp(parsed_state, -1, 2));
+    out_item.target = std::move(target_s);
+    out_item.action = std::move(action_s);
+    out_item.label = label_s.empty() ? out_item.target : std::move(label_s);
+    out_item.icon = std::move(icon_s);
+    out_item.confirm = confirm;
+    out_item.state = static_cast<int8_t>(std::clamp(state_i, -1, 2));
     out_item.badge_style = parsed_badge;
     out_item.accent = parsed_accent;
     out_item.custom_accent_rgb = parsed_custom_rgb;
@@ -1461,9 +1830,9 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     return true;
   }
 
-  if (kind_sv == "page") {
+  if (kind_s == "page") {
     int pg_target = -1;
-    if (!parse_strict_nonneg_int(target_sv, pg_target) ||
+    if (!parse_strict_nonneg_int(target_s, pg_target) ||
         pg_target < 0 || pg_target >= kTileGridMaxLogicalPages) {
       return false;
     }
@@ -1472,8 +1841,8 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     out_item.page_target = static_cast<int8_t>(pg_target);
     out_item.target = std::to_string(pg_target);
     out_item.action.clear();
-    out_item.label = label_sv.empty() ? ("Page " + std::to_string(pg_target + 1)) : proto_unescape_subfield(label_sv);
-    out_item.icon = proto_unescape_subfield(icon_sv);
+    out_item.label = label_s.empty() ? ("Page " + std::to_string(pg_target + 1)) : std::move(label_s);
+    out_item.icon = std::move(icon_s);
     out_item.confirm = false;
     out_item.state = -1;
     out_item.badge_style = parsed_badge;
@@ -1496,62 +1865,79 @@ void append_shortcut_records_blob(std::string_view blob,
                                   size_t max_total,
                                   bool is_pinned_list) {
   if (blob.empty()) return;
+  JsonCursor cur(blob);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return;
   uint32_t dropped = 0U;
-  size_t start = 0;
-  while (start <= blob.size()) {
-    size_t pos = blob.find(kProtocolRecordSep, start);
-    std::string_view rec = (pos == std::string_view::npos) ? blob.substr(start) : blob.substr(start, pos - start);
-    if (!rec.empty()) {
-      if (dst.size() >= max_total) {
-        ++dropped;
-      } else {
-        ShortcutItem item{};
-        if (parse_shortcut_record(rec, item)) {
-          const bool skip_page_on_dock = (!is_pinned_list && item.kind == ShortcutKind::PAGE);
-          const bool skip_dock_only_on_pinned =
-              (is_pinned_list && item.kind == ShortcutKind::ROUTE &&
-               (item.route_id == RouteId::APP_PINNED ||
-                (shortcut_route_spec(item.route_id) != nullptr && shortcut_route_spec(item.route_id)->dock_only)));
-          if (!skip_page_on_dock && !skip_dock_only_on_pinned) {
-            dst.push_back(std::move(item));
-          }
-        }
+  std::string_view raw_item;
+  while (cur.next_elem(arr)) {
+    if (!cur.read_raw_value(raw_item)) break;
+    if (dst.size() >= max_total) {
+      ++dropped;
+      continue;
+    }
+    ShortcutItem item{};
+    if (parse_shortcut_record(raw_item, item)) {
+      const bool skip_page_on_dock = (!is_pinned_list && item.kind == ShortcutKind::PAGE);
+      const bool skip_dock_only_on_pinned =
+          (is_pinned_list && item.kind == ShortcutKind::ROUTE &&
+           (item.route_id == RouteId::APP_PINNED ||
+            (shortcut_route_spec(item.route_id) != nullptr && shortcut_route_spec(item.route_id)->dock_only)));
+      if (!skip_page_on_dock && !skip_dock_only_on_pinned) {
+        dst.push_back(std::move(item));
       }
     }
-    if (pos == std::string_view::npos) break;
-    start = pos + 1;
   }
   if (dropped > 0U) {
     note_proto_truncated_records(is_pinned_list ? "shortcuts_pinned" : "shortcuts_dock", dropped);
   }
 }
 
-// Parse Protocol v1 shortcuts payload ("v1\x1f<epoch>\x1f<rev>\x1f<chunk_index>\x1f<chunk_count>\x1f<dock_items>\x1f<pinned_total>\x1f<pinned_items>")
-// Returns true ONLY when the final chunk of a newer snapshot commits atomically.
+// Parse Protocol v1 JSON shortcuts payload; returns true ONLY when final chunk commits atomically.
 bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st) {
-  constexpr size_t kCount = static_cast<size_t>(ShortcutsField::COUNT);
-  std::string_view f[kCount]{};
-  const size_t n = proto_split_fields(payload, f, kCount, kProtocolFieldSep);
-  if (n < kProtocolMinRequiredFields || f[static_cast<size_t>(ShortcutsField::HEADER_VERSION)] != "v1") {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  const uint32_t epoch = proto_parse_u32(f[static_cast<size_t>(ShortcutsField::HEADER_EPOCH)], 0);
-  const uint32_t rev   = proto_parse_u32(f[static_cast<size_t>(ShortcutsField::HEADER_REV)], 0);
-  if (epoch == 0 || rev == 0) return false;
   if (epoch == st.epoch && rev <= st.rev) return false;
-  proto_check_field_count("shortcuts", payload, kCount);
 
-  const int raw_chunk_idx = proto_parse_int(f[static_cast<size_t>(ShortcutsField::CHUNK_INDEX)], -1);
-  const int raw_chunk_cnt = proto_parse_int(f[static_cast<size_t>(ShortcutsField::CHUNK_COUNT)], 0);
+  int raw_chunk_idx = -1, raw_chunk_cnt = 0, raw_pinned_total = 0;
+  std::string_view dock_raw, pinned_raw, titles_raw;
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "chunk_index") {
+      ok = cur.read_int_or(raw_chunk_idx, -1);
+    } else if (key == "chunk_count") {
+      ok = cur.read_int_or(raw_chunk_cnt, 0);
+    } else if (key == "dock_items") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(dock_raw) : cur.skip_value();
+    } else if (key == "pinned_total") {
+      ok = cur.read_int_or(raw_pinned_total, 0);
+    } else if (key == "pinned_items") {
+      ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(pinned_raw) : cur.skip_value();
+    } else if (key == "pinned_page_titles") {
+      ok = (cur.peek_type() == JsonType::Object) ? cur.read_raw_value(titles_raw) : cur.skip_value();
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+
   if (raw_chunk_idx < 0 || raw_chunk_cnt <= 0 || raw_chunk_idx >= raw_chunk_cnt ||
       raw_chunk_cnt > kLimitShortcutsMaxChunks) {
     return false;
   }
   const uint16_t chunk_idx = static_cast<uint16_t>(raw_chunk_idx);
   const uint16_t chunk_cnt = static_cast<uint16_t>(raw_chunk_cnt);
-  const int raw_pinned_total = std::max(0, proto_parse_int(f[static_cast<size_t>(ShortcutsField::PINNED_TOTAL)], 0));
   const uint16_t pinned_total = static_cast<uint16_t>(
-      std::min<size_t>(static_cast<size_t>(raw_pinned_total), ShortcutsState::kMaxPinnedItems));
+      std::min<size_t>(static_cast<size_t>(std::max(0, raw_pinned_total)), ShortcutsState::kMaxPinnedItems));
 
   if (chunk_idx == 0U) {
     if (st.staging_chunk_count > 0U && st.staging_epoch == epoch && rev < st.staging_rev) {
@@ -1568,12 +1954,9 @@ bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st)
     if (pinned_total > 0U) {
       st.staging_pinned_items.reserve(pinned_total);
     }
-    append_shortcut_records_blob(f[static_cast<size_t>(ShortcutsField::DOCK_ITEMS)],
-                                 st.staging_dock_items, ShortcutsState::kMaxDockItems, false);
-    append_shortcut_records_blob(f[static_cast<size_t>(ShortcutsField::PINNED_ITEMS)],
-                                 st.staging_pinned_items, ShortcutsState::kMaxPinnedItems, true);
-    parse_pinned_page_titles_blob(f[static_cast<size_t>(ShortcutsField::PINNED_PAGE_TITLES)],
-                                  st.staged_pinned_page_titles);
+    append_shortcut_records_blob(dock_raw, st.staging_dock_items, ShortcutsState::kMaxDockItems, false);
+    append_shortcut_records_blob(pinned_raw, st.staging_pinned_items, ShortcutsState::kMaxPinnedItems, true);
+    parse_pinned_page_titles_json(titles_raw, st.staged_pinned_page_titles);
   } else {
     if (st.staging_epoch != epoch || st.staging_rev != rev) {
       return false;
@@ -1590,8 +1973,7 @@ bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st)
       return false;
     }
     st.staging_next_chunk = static_cast<uint16_t>(chunk_idx + 1U);
-    append_shortcut_records_blob(f[static_cast<size_t>(ShortcutsField::PINNED_ITEMS)],
-                                 st.staging_pinned_items, ShortcutsState::kMaxPinnedItems, true);
+    append_shortcut_records_blob(pinned_raw, st.staging_pinned_items, ShortcutsState::kMaxPinnedItems, true);
   }
 
   if (st.staging_next_chunk < chunk_cnt) {

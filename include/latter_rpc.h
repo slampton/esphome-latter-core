@@ -50,7 +50,13 @@ PinSessionState &pin_session_state() noexcept;
 
 void clear_pin_session_key() noexcept;
 bool has_pin_session_key() noexcept;
-bool set_pin_session_key(std::string_view key_id, std::string_view hex_key) noexcept;
+// Derive per-boot 256-bit HMAC PIN session key + 8-hex key_id via RFC 5869 HKDF-SHA256
+// from ESPHome's 32-byte Noise API PSK and the device's boot_id string (zero secrets on hass.bus).
+// Returns false and clears active key if psk is null/all-zeros or boot_id is empty/invalid.
+bool derive_pin_session_key(const uint8_t psk[kPinSessionKeyBytes],
+                            std::string_view boot_id) noexcept;
+bool derive_pin_session_key_u32(const uint8_t psk[kPinSessionKeyBytes],
+                                uint32_t boot_id) noexcept;
 
 // Wrap a 4..12 digit PIN into `v1:<key_id>:<nonce_hex8>:<ct_hex>:<mac_hex32>` bound to `(entity_id, action)`.
 // Returns an empty string if no session key is provisioned, `entity_id`/`action` contain delimiters/control chars,

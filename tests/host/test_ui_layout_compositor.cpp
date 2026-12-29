@@ -681,9 +681,13 @@ void test_gui_standardization_d070() {
   }
 
   std::string raw_phrases;
-  for (int i = 1; i <= 36; ++i) {
-    if (i > 1) raw_phrases.push_back('\x1e');
-    raw_phrases += "  Phrase " + std::to_string(i) + "  ";
+  {
+    JsonWriter jw(raw_phrases);
+    jw.begin_array();
+    for (int i = 1; i <= 36; ++i) {
+      jw.val_str("  Phrase " + std::to_string(i) + "  ");
+    }
+    jw.end_array();
   }
   std::vector<std::string> phrases;
   LATTER_CHECK(parse_broadcast_phrases(raw_phrases, phrases) == 32);
@@ -2059,7 +2063,7 @@ void test_aa_font_live_fb_blending_no_halo() {
     {
       latter_core::reset_all_proto_rev_guards();
       bool slot_changed = false;
-      const std::string blob1 = "Light 1\x1flight.l1\x1flight\x1f" "1\x1f" "80";
+      const std::string blob1 = R"([{"n":"Light 1","id":"light.l1","t":"light","a":1,"lv":80}])";
       LATTER_CHECK(latter_core::apply_slots_action(
           100, 1, "", "entities", 1, 2, blob1, 6000U, true, rs, &slot_changed));
       LATTER_CHECK(slot_changed);
@@ -2068,7 +2072,7 @@ void test_aa_font_live_fb_blending_no_halo() {
           101, 2, "", "entities", 1, 2, blob1, 6100U, true, rs, &slot_changed));
       LATTER_CHECK(!slot_changed);
 
-      const std::string blob2 = "Light 1\x1flight.l1\x1flight\x1f" "0\x1f" "0";
+      const std::string blob2 = R"([{"n":"Light 1","id":"light.l1","t":"light","a":0,"lv":0}])";
       LATTER_CHECK(latter_core::apply_slots_action(
           102, 3, "", "entities", 1, 2, blob2, 6200U, true, rs, &slot_changed));
       LATTER_CHECK(slot_changed);

@@ -113,11 +113,8 @@ void test_phase3_weather_sky_backdrop_and_home_scene() {
 
   latter_core::reset_all_proto_rev_guards();
   latter_core::area_ctx_state() = latter_core::AreaContextState{};
-  std::vector<std::string> ac_tok(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT), "");
-  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_ID)] = "kitchen";
-  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_NAME)] = "Kitchen";
-  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_ICON)] = "mdi:countertop";
-  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(build_proto_packet(500, 1, ac_tok)));
+  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(
+      build_proto_kv_packet(500, 1, {{"area_id", "kitchen"}, {"area_name", "Kitchen"}, {"area_icon", "mdi:countertop"}})));
   LATTER_CHECK(std::string_view(latter_core::resolve_area_dock_icon(latter_core::area_ctx_state())) == "mdi:countertop");
 
   auto &prefs = latter_core::persisted_prefs();
@@ -217,15 +214,14 @@ void test_home_hub_v6_alarm_caps_and_tools_pagination() {
   latter_core::emit_alarm_action("disarm", "2468");
   for (const auto &f : rpc_box.published) LATTER_CHECK(f.find("2468") == std::string::npos);
 
-  LATTER_CHECK(latter_rpc::set_pin_session_key(
-      "01020304", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+  const std::string pin_kid = derive_test_pin_session_key(0x11U, "4001");
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&rpc_box);
   rpc_box.published.clear();
   latter_core::emit_alarm_action("disarm", "2468");
   std::string alarm_joined;
   for (const auto &f : rpc_box.published) alarm_joined += f;
-  LATTER_CHECK(alarm_joined.find("\"code\":\"v1:01020304:") != std::string::npos);
+  LATTER_CHECK(alarm_joined.find("\"code\":\"v1:" + pin_kid + ":") != std::string::npos);
   LATTER_CHECK(alarm_joined.find("\"2468\"") == std::string::npos);
   reset_test_rpc_outbox();
   latter_rpc::clear_pin_session_key();
@@ -259,37 +255,46 @@ void test_calendar_app_d058() {
   LATTER_CHECK(weekday_sun0_from_ymd(20261117) == 2);
   LATTER_CHECK(add_months_ymd(20280131, 1) == 20280229);
 
-  std::vector<std::string> cal_tok(static_cast<size_t>(CalendarField::COUNT), "");
-  cal_tok[static_cast<size_t>(CalendarField::SUMMARY)] = "TODAY 14:00|Design Review|Example HQ|0";
-  cal_tok[static_cast<size_t>(CalendarField::EVENT_COUNT)] = "1";
-  cal_tok[static_cast<size_t>(CalendarField::CALENDARS_META)] =
-      std::string("calendar.family|Family|0|1|1") + kProtocolRecordSep + "calendar.holidays|US Holidays|3|0|0";
-  LATTER_CHECK(parse_proto_calendar_payload(build_proto_packet(12, 1, cal_tok)));
+  LATTER_CHECK(parse_proto_calendar_payload(build_proto_json_packet(
+      12, 1,
+      R"({"count":1,"summary":[{"t":"TODAY 14:00","ti":"Design Review","l":"Example HQ","ad":0}],)"
+      R"("calendars_meta":[{"id":"calendar.family","l":"Family","ci":0,"cc":1,"cd":1},)"
+      R"({"id":"calendar.holidays","l":"US Holidays","ci":3,"cc":0,"cd":0}]})")));
 
-  auto make_ev_rec = [](const char *s_ymd, const char *e_ymd, int s_min, int e_min,
-                        int all_day, int cal_i, const char *uid, const char *rec_id,
-                        const char *title, const char *loc, const char *desc) {
-    std::string r;
-    r += s_ymd; r.push_back(kProtocolFieldSep);
-    r += e_ymd; r.push_back(kProtocolFieldSep);
-    r += std::to_string(s_min); r.push_back(kProtocolFieldSep);
-    r += std::to_string(e_min); r.push_back(kProtocolFieldSep);
-    r += std::to_string(all_day); r.push_back(kProtocolFieldSep);
-    r += std::to_string(cal_i); r.push_back(kProtocolFieldSep);
-    r += uid; r.push_back(kProtocolFieldSep);
-    r += rec_id; r.push_back(kProtocolFieldSep);
-    r += title; r.push_back(kProtocolFieldSep);
-    r += loc; r.push_back(kProtocolFieldSep);
-    r += desc;
-    return r;
+  auto append_ev_obj = [](JsonWriter &jw, const char *s_ymd, const char *e_ymd, int s_min, int e_min,
+                          int all_day, int cal_i, const char *uid, const char *rec_id,
+                          const char *title, const char *loc, const char *desc) {
+    jw.begin_object();
+    jw.kv_str("s", s_ymd);
+    jw.kv_str("e", e_ymd);
+    jw.kv_int("sm", s_min);
+    jw.kv_int("em", e_min);
+    jw.kv_int("ad", all_day);
+    jw.kv_int("ci", cal_i);
+    jw.kv_str("u", uid);
+    jw.kv_str("r", rec_id);
+    jw.kv_str("t", title);
+    jw.kv_str("l", loc);
+    jw.kv_str("d", desc);
+    jw.end_object();
   };
 
-  const std::string chunk0 =
-      make_ev_rec("2026-11-17", "2026-11-17", -1, -1, 1, 1, "u1", "", "Release Cut", "", "Lockstep") +
-      kProtocolRecordSep +
-      make_ev_rec("2026-11-17", "2026-11-17", 540, 600, 0, 0, "u2", "", "Morning Sync | Eng", "Lab", "");
-  const std::string chunk1 =
-      make_ev_rec("2026-11-17", "2026-11-17", 840, 900, 0, 0, "u3", "r3", "Design Review", "Example HQ", "Bring prototype");
+  std::string chunk0;
+  {
+    JsonWriter jw(chunk0);
+    jw.begin_array();
+    append_ev_obj(jw, "2026-11-17", "2026-11-17", -1, -1, 1, 1, "u1", "", "Release Cut", "", "Lockstep");
+    append_ev_obj(jw, "2026-11-17", "2026-11-17", 540, 600, 0, 0, "u2", "", "Morning Sync | Eng", "Lab", "");
+    jw.end_array();
+  }
+  std::string chunk1;
+  {
+    JsonWriter jw(chunk1);
+    jw.begin_array();
+    append_ev_obj(jw, "2026-11-17", "2026-11-17", 840, 900, 0, 0, "u3", "r3", "Design Review", "Example HQ",
+                  "Bring prototype");
+    jw.end_array();
+  }
 
   auto &store = calendar_window_store();
   reset_calendar_window_store();
@@ -313,23 +318,25 @@ void test_calendar_app_d058() {
   (void)preempt_va_for_alert_state(6500U, true);
   LATTER_CHECK(!cal_dictation_active(rt));
 
-  // 128-event PSRAM window across 11 chunks of 12 events (D-100).
+  // 128-event PSRAM window across 13 chunks of 10 events (JSON Phase 1).
   static_assert(kMaxCalendarWindowEvents == 128);
   reset_calendar_window_store();
-  constexpr int kChunkSize = 12;
+  constexpr int kChunkSize = 10;
   constexpr int kTotalEv = 128;
   constexpr int kNumChunks = (kTotalEv + kChunkSize - 1) / kChunkSize;
   for (int ci = 0; ci < kNumChunks; ++ci) {
     std::string chunk;
+    JsonWriter jw(chunk);
+    jw.begin_array();
     const int base = ci * kChunkSize;
     const int end = std::min(kTotalEv, base + kChunkSize);
     for (int ei = base; ei < end; ++ei) {
-      if (ei > base) chunk.push_back(kProtocolRecordSep);
       const std::string uid = "u" + std::to_string(ei);
       const std::string ttl = "Event " + std::to_string(ei);
-      chunk += make_ev_rec("2026-11-21", "2026-11-21", 480 + (ei % 12) * 30, 510 + (ei % 12) * 30,
-                           0, ei % 2, uid.c_str(), "", ttl.c_str(), "", "");
+      append_ev_obj(jw, "2026-11-21", "2026-11-21", 480 + (ei % 12) * 30, 510 + (ei % 12) * 30,
+                    0, ei % 2, uid.c_str(), "", ttl.c_str(), "", "");
     }
+    jw.end_array();
     const bool committed = apply_calendar_view_action(20, 2, ci, kNumChunks, "2026-10-15", "2027-01-20", chunk);
     LATTER_CHECK(committed == (ci + 1 == kNumChunks));
   }
@@ -339,10 +346,10 @@ void test_calendar_app_d058() {
   // Summary preview parses relative dates, weekdays, month/day, and HH:MM cleanly.
   CalendarWindowEvent prev_buf[kMaxCalendarSummaryPreviewEvents]{};
   const std::string summary_sample =
-      std::string("TODAY 14:30|Standup|HQ|0") + kProtocolRecordSep +
-      "TOM ALL DAY|Offsite||1" + kProtocolRecordSep +
-      "FRI 09:15|Review||0" + kProtocolRecordSep +
-      "DEC 05 18:00|Dinner|Downtown|0";
+      R"([{"t":"TODAY 14:30","ti":"Standup","l":"HQ","ad":0},)"
+      R"({"t":"TOM ALL DAY","ti":"Offsite","l":"","ad":1},)"
+      R"({"t":"FRI 09:15","ti":"Review","l":"","ad":0},)"
+      R"({"t":"DEC 05 18:00","ti":"Dinner","l":"Downtown","ad":0}])";
   // 2026-11-17 is Tuesday (wd=2); FRI (wd=5) is +3 days -> 2026-11-20.
   const int pcnt = populate_calendar_summary_preview(summary_sample, 20261117, prev_buf, kMaxCalendarSummaryPreviewEvents);
   LATTER_CHECK(pcnt == 4);
@@ -397,7 +404,7 @@ void test_calendar_app_d058() {
 
   // Read-only calendars ignore CAL_ADD_BTN tap.
   rt.cal.drilldown = CalDrilldown::NONE;
-  calendar_state().calendars_meta = "calendar.holidays|US Holidays|3|0|0";
+  calendar_state().calendars_meta = R"([{"id":"calendar.holidays","l":"US Holidays","ci":3,"cc":0,"cd":0}])";
   frame_hits().clear();
   frame_hits().add_circle(300, 300, 24, WidgetId::CAL_ADD_BTN, kHitTap | kHitCircle);
   engine.on_touch_down(300, 300, 12000U);
@@ -495,8 +502,8 @@ void test_cameras_app_and_live_video_d066() {
     // kCamCapPinned & find_pinned_camera_index + stationary RTH exemptions (PINNED & 1-camera SINGLE)
     std::vector<CameraRecord> recs;
     const std::string wire =
-        "camera.front|Front||9|\x1e"
-        "camera.nursery|Nursery||72|";
+        R"([{"id":"camera.front","n":"Front","a":"","c":9,"u":""},)"
+        R"({"id":"camera.nursery","n":"Nursery","a":"","c":72,"u":""}])";
     const int n = parse_cameras_records(wire, recs);
     LATTER_CHECK(n == 2);
     LATTER_CHECK(!recs[0].is_pinned() && recs[1].is_pinned());

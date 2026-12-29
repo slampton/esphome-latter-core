@@ -102,6 +102,7 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
     ),
     "esphome/core/helpers.h": (
         "#pragma once\n"
+        "#include <array>\n"
         "#include <cstddef>\n"
         "#include <cstdint>\n"
         "namespace esphome {\n"
@@ -201,6 +202,7 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
     ),
     "esphome/core/preferences.h": (
         "#pragma once\n"
+        "#include <array>\n"
         "#include <cstddef>\n"
         "#include <cstdint>\n"
         "namespace esphome {\n"
@@ -363,6 +365,7 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
     ),
     "esphome/components/api/api_server.h": (
         "#pragma once\n"
+        "#include <array>\n"
         "#include <cstddef>\n"
         "#include <cstring>\n"
         "#include <vector>\n"
@@ -413,12 +416,29 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
         " public:\n"
         "  template <typename MsgT> bool send_message(const MsgT &) { return true; }\n"
         "};\n"
+        "using psk_t = std::array<uint8_t, 32>;\n"
+        "class APINoiseContext {\n"
+        " public:\n"
+        "  static bool is_all_zeros(const psk_t &psk) {\n"
+        "    uint8_t acc = 0;\n"
+        "    for (uint8_t b : psk) acc |= b;\n"
+        "    return acc == 0;\n"
+        "  }\n"
+        "  const psk_t &get_psk() const { return psk_; }\n"
+        "  bool has_psk() const { return has_psk_; }\n"
+        " private:\n"
+        "  psk_t psk_{};\n"
+        "  bool has_psk_{false};\n"
+        "};\n"
         "class APIServer {\n"
         " public:\n"
         "  bool is_connected() const { return true; }\n"
         "  bool is_connected_with_state_subscription() const { return true; }\n"
         "  bool send_homeassistant_action(const HomeassistantActionRequest &) { return true; }\n"
+        "  const APINoiseContext &get_noise_ctx() const { return noise_ctx_; }\n"
         "  void on_shutdown() {}\n"
+        " private:\n"
+        "  APINoiseContext noise_ctx_{};\n"
         "};\n"
         "extern APIServer *global_api_server;\n"
         "}  // namespace esphome::api\n"
@@ -492,6 +512,7 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
     ),
     "esphome/components/i2c/i2c_bus.h": (
         "#pragma once\n"
+        "#include <array>\n"
         "#include <cstddef>\n"
         "#include <cstdint>\n"
         "namespace esphome::i2c {\n"

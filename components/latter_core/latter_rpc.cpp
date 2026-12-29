@@ -1,7 +1,9 @@
 #if __has_include("latter_rpc.h")
 #include "latter_rpc.h"
+#include "latter_json.h"
 #else
 #include "../../include/latter_rpc.h"
+#include "../../include/latter_json.h"
 #endif
 
 #if __has_include("esphome/core/defines.h")
@@ -264,51 +266,90 @@ bool has_pin_session_key() noexcept {
   return detail::pin_session_state().active;
 }
 
-bool set_pin_session_key(std::string_view key_id, std::string_view hex_key) noexcept {
-  const std::string_view kid = detail::trim_ascii_ws(key_id);
-  const std::string_view hkey = detail::trim_ascii_ws(hex_key);
-  if (kid.size() != 8U || hkey.size() != (kPinSessionKeyBytes * 2U)) {
-#ifdef ESP_LOGW
-    ESP_LOGW("latter_rpc", "Rejected malformed set_pin_key (kid_len=%u, hex_len=%u)",
-             static_cast<unsigned>(kid.size()), static_cast<unsigned>(hkey.size()));
-#endif
+bool derive_pin_session_key(const uint8_t psk[kPinSessionKeyBytes],
+                            std::string_view boot_id) noexcept {
+  if (psk == nullptr) {
+    clear_pin_session_key();
+    return false;
+  }
+  uint8_t acc = 0U;
+  for (size_t i = 0U; i < kPinSessionKeyBytes; ++i) {
+    acc |= psk[i];
+  }
+  if (acc == 0U) {
+    clear_pin_session_key();
+    return false;
+  }
+  const std::string_view bid = detail::trim_ascii_ws(boot_id);
+  if (bid.empty() || bid.size() > 32U || detail::has_pin_binding_forbidden_char(bid)) {
+    clear_pin_session_key();
     return false;
   }
 
-  char norm_kid[9]{};
-  for (size_t i = 0; i < 8U; ++i) {
-    const int nib = detail::hex_nibble(kid[i]);
-    if (nib < 0) {
-#ifdef ESP_LOGW
-      ESP_LOGW("latter_rpc", "Rejected set_pin_key with non-hex key_id");
-#endif
-      return false;
-    }
-    norm_kid[i] = (kid[i] >= 'A' && kid[i] <= 'F') ? static_cast<char>(kid[i] - 'A' + 'a') : kid[i];
+  // RFC 5869 HKDF-SHA256:
+  //   salt = "latter:pin-session:v1|" + boot_id
+  //   PRK  = HMAC-SHA256(key=salt, msg=psk)
+  //   key  = HMAC-SHA256(key=PRK,  msg="key\x01")
+  //   kid  = hex(HMAC-SHA256(key=PRK, msg="kid\x01")[0..3])
+  char salt_buf[64]{};
+  static constexpr std::string_view kSaltPrefix = "latter:pin-session:v1|";
+  const size_t salt_len = kSaltPrefix.size() + bid.size();
+  if (salt_len > sizeof(salt_buf)) {
+    clear_pin_session_key();
+    return false;
   }
+  std::memcpy(salt_buf, kSaltPrefix.data(), kSaltPrefix.size());
+  std::memcpy(salt_buf + kSaltPrefix.size(), bid.data(), bid.size());
+
+  uint8_t prk[32]{};
+  const std::string_view psk_sv(reinterpret_cast<const char *>(psk), kPinSessionKeyBytes);
+  detail::hmac_sha256_parts(
+      reinterpret_cast<const uint8_t *>(salt_buf), salt_len, {psk_sv}, prk);
+
+  uint8_t derived_key[32]{};
+  static constexpr char kKeyInfo[4] = {'k', 'e', 'y', '\x01'};
+  detail::hmac_sha256_parts(prk, sizeof(prk), {std::string_view(kKeyInfo, sizeof(kKeyInfo))}, derived_key);
+
+  uint8_t derived_kid[32]{};
+  static constexpr char kKidInfo[4] = {'k', 'i', 'd', '\x01'};
+  detail::hmac_sha256_parts(prk, sizeof(prk), {std::string_view(kKidInfo, sizeof(kKidInfo))}, derived_kid);
+
+  char norm_kid[9]{};
+  detail::bytes_to_lower_hex(derived_kid, 4U, norm_kid);
   norm_kid[8] = '\0';
 
-  uint8_t decoded[kPinSessionKeyBytes]{};
-  for (size_t i = 0; i < kPinSessionKeyBytes; ++i) {
-    const int hi = detail::hex_nibble(hkey[i * 2U]);
-    const int lo = detail::hex_nibble(hkey[i * 2U + 1U]);
-    if (hi < 0 || lo < 0) {
-      secure_zero_bytes(decoded, sizeof(decoded));
-#ifdef ESP_LOGW
-      ESP_LOGW("latter_rpc", "Rejected set_pin_key with non-hex key material");
-#endif
-      return false;
-    }
-    decoded[i] = static_cast<uint8_t>((hi << 4) | lo);
+  auto &st = detail::pin_session_state();
+  const bool same_key =
+      st.active &&
+      std::memcmp(st.key_id, norm_kid, 8U) == 0 &&
+      std::memcmp(st.key_bytes, derived_key, kPinSessionKeyBytes) == 0;
+  if (!same_key) {
+    std::memcpy(st.key_id, norm_kid, sizeof(norm_kid));
+    std::memcpy(st.key_bytes, derived_key, sizeof(derived_key));
+    st.nonce = 0U;
+    st.active = true;
   }
 
-  auto &st = detail::pin_session_state();
-  std::memcpy(st.key_id, norm_kid, sizeof(norm_kid));
-  std::memcpy(st.key_bytes, decoded, sizeof(decoded));
-  st.nonce = 0U;
-  st.active = true;
-  secure_zero_bytes(decoded, sizeof(decoded));
+  secure_zero_bytes(salt_buf, sizeof(salt_buf));
+  secure_zero_bytes(prk, sizeof(prk));
+  secure_zero_bytes(derived_key, sizeof(derived_key));
+  secure_zero_bytes(derived_kid, sizeof(derived_kid));
   return true;
+}
+
+bool derive_pin_session_key_u32(const uint8_t psk[kPinSessionKeyBytes],
+                                uint32_t boot_id) noexcept {
+  if (boot_id == 0U) {
+    clear_pin_session_key();
+    return false;
+  }
+  char buf[16]{};
+  const int n = std::snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(boot_id));
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof(buf)) {
+    clear_pin_session_key();
+    return false;
+  }
+  return derive_pin_session_key(psk, std::string_view(buf, static_cast<size_t>(n)));
 }
 
 std::string wrap_pin_code(
@@ -415,26 +456,7 @@ SlotChannel classify_browse_mode(std::string_view mode) {
 
 void append_json_escaped(std::string &out, std::string_view sv) {
   out.push_back('"');
-  for (unsigned char ch : sv) {
-    switch (ch) {
-      case '"':  out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\b': out += "\\b";  break;
-      case '\f': out += "\\f";  break;
-      case '\n': out += "\\n";  break;
-      case '\r': out += "\\r";  break;
-      case '\t': out += "\\t";  break;
-      default:
-        if (ch < 0x20U) {
-          char hex[7];
-          std::snprintf(hex, sizeof(hex), "\\u%04x", static_cast<unsigned>(ch));
-          out += hex;
-        } else {
-          out.push_back(static_cast<char>(ch));
-        }
-        break;
-    }
-  }
+  latter_core::append_json_escaped(out, sv);
   out.push_back('"');
 }
 
@@ -443,19 +465,17 @@ std::string build_rpc_json(
     std::initializer_list<RpcField> fields) {
   std::string out;
   out.reserve(160);
-  out += "{\"s\":";
-  append_json_escaped(out, service);
-  out += ",\"d\":{";
-  bool first = true;
+  latter_core::JsonWriter w(out);
+  w.begin_object();
+  w.kv_str("s", service);
+  w.key("d");
+  w.begin_object();
   for (const auto &kv : fields) {
     if (!kv.include || kv.key == nullptr) continue;
-    if (!first) out.push_back(',');
-    first = false;
-    append_json_escaped(out, kv.key);
-    out.push_back(':');
-    append_json_escaped(out, kv.value);
+    w.kv_str(kv.key, kv.value);
   }
-  out += "}}";
+  w.end_object();
+  w.end_object();
   return out;
 }
 

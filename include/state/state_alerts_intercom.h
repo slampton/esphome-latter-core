@@ -344,50 +344,51 @@ inline int append_cameras_records(std::string_view raw, std::vector<CameraRecord
                                   int max_slots = MAX_CAMERA_SLOTS) {
   if (raw.empty() || max_slots <= 0) return 0;
   const int cap = (max_slots < MAX_CAMERA_SLOTS) ? max_slots : MAX_CAMERA_SLOTS;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0;
   int added = 0;
   uint32_t dropped = 0U;
-  size_t pos = 0U;
-  while (pos <= raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, pos);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
-    if (!rec.empty()) {
-      if (static_cast<int>(out.size()) >= cap) {
-        ++dropped;
-      } else {
-        std::string_view f[5]{};
-        const size_t fc = proto_split_fields(rec, f, 5, '|');
-        if (fc >= 5U && !f[0].empty()) {
-          CameraRecord item{};
-          item.entity_id = proto_unescape_subfield(f[0]);
-          item.name = f[1].empty() ? item.entity_id : proto_unescape_subfield(f[1]);
-          item.area_id = proto_unescape_subfield(f[2]);
-          uint16_t parsed_caps = 0;
-          if (!f[3].empty()) {
-            const std::string_view cv = f[3];
-            if (cv.rfind("0x", 0) == 0 || cv.rfind("0X", 0) == 0) {
-              uint32_t acc = 0;
-              for (size_t i = 2; i < cv.size(); ++i) {
-                const char ch = cv[i];
-                if (ch >= '0' && ch <= '9') acc = (acc << 4) | static_cast<uint32_t>(ch - '0');
-                else if (ch >= 'a' && ch <= 'f') acc = (acc << 4) | static_cast<uint32_t>(10 + ch - 'a');
-                else if (ch >= 'A' && ch <= 'F') acc = (acc << 4) | static_cast<uint32_t>(10 + ch - 'A');
-                else break;
-              }
-              parsed_caps = static_cast<uint16_t>(acc & 0xFFFFU);
-            } else if (cv[0] >= '0' && cv[0] <= '9') {
-              parsed_caps = static_cast<uint16_t>(proto_parse_u32(cv, 0U) & 0xFFFFU);
-            }
-          }
-          item.caps = parsed_caps;
-          item.unlock_entity = proto_unescape_subfield(f[4]);
-          out.push_back(std::move(item));
-          ++added;
-        }
-      }
+  std::string key_scratch;
+  while (cur.next_elem(arr)) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    pos = sep + 1U;
+    if (static_cast<int>(out.size()) >= cap) {
+      ++dropped;
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    CameraRecord item{};
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "id") {
+        ok = cur.read_string_or_null(item.entity_id);
+      } else if (key == "n") {
+        ok = cur.read_string_or_null(item.name);
+      } else if (key == "a") {
+        ok = cur.read_string_or_null(item.area_id);
+      } else if (key == "c") {
+        uint32_t raw_caps = 0U;
+        ok = cur.read_u32_or(raw_caps, 0U);
+        item.caps = static_cast<uint16_t>(raw_caps & 0xFFFFU);
+      } else if (key == "u") {
+        ok = cur.read_string_or_null(item.unlock_entity);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (!item.entity_id.empty()) {
+      if (item.name.empty()) item.name = item.entity_id;
+      out.push_back(std::move(item));
+      ++added;
+    }
   }
   if (dropped > 0U) {
     note_proto_truncated_records("cameras_catalog", dropped);
@@ -445,26 +446,27 @@ inline bool can_start_online_art_fetch(bool has_existing_buffer = false) noexcep
 
 inline int parse_broadcast_phrases(std::string_view raw, std::vector<std::string> &out) {
   out.clear();
+  if (raw.empty()) return 0;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0;
   uint32_t dropped = 0U;
-  size_t start = 0;
-  while (start < raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, start);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(start) : raw.substr(start, sep - start);
-    const std::string_view trimmed = trim_ascii_ws(rec);
-    if (!trimmed.empty()) {
-      if (out.size() >= static_cast<size_t>(kMaxBroadcastPhrases)) {
-        ++dropped;
-      } else {
-        const std::string unescaped = proto_unescape_subfield(trimmed);
-        const std::string_view cleaned = trim_ascii_ws(unescaped);
-        if (!cleaned.empty()) {
-          out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitBroadcastPhraseMaxBytes)));
-        }
-      }
+  std::string tmp;
+  while (cur.next_elem(arr)) {
+    if (cur.peek_type() != JsonType::String) {
+      if (!cur.skip_value()) break;
+      continue;
     }
-    if (sep == std::string_view::npos) break;
-    start = sep + 1;
+    if (out.size() >= static_cast<size_t>(kMaxBroadcastPhrases)) {
+      ++dropped;
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    if (!cur.read_string(tmp)) break;
+    const std::string_view cleaned = trim_ascii_ws(tmp);
+    if (!cleaned.empty()) {
+      out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitBroadcastPhraseMaxBytes)));
+    }
   }
   if (dropped > 0U) {
     note_proto_truncated_records("broadcast_phrases", dropped);
@@ -475,29 +477,32 @@ inline int parse_broadcast_phrases(std::string_view raw, std::vector<std::string
 inline int parse_doorbell_reply_phrases(std::string_view raw, std::vector<std::string> &out,
                                         bool include_defaults = true) {
   out.clear();
-  uint32_t dropped = 0U;
-  size_t start = 0;
-  while (start < raw.size()) {
-    const size_t sep = raw.find(kProtocolRecordSep, start);
-    const std::string_view rec =
-        (sep == std::string_view::npos) ? raw.substr(start) : raw.substr(start, sep - start);
-    const std::string_view trimmed = trim_ascii_ws(rec);
-    if (!trimmed.empty()) {
-      if (out.size() >= static_cast<size_t>(kMaxDoorbellReplyPhrases)) {
-        ++dropped;
-      } else {
-        const std::string unescaped = proto_unescape_subfield(trimmed);
-        const std::string_view cleaned = trim_ascii_ws(unescaped);
+  if (!raw.empty()) {
+    JsonCursor cur(raw);
+    JsonArrayIter arr{};
+    if (cur.enter_array(arr)) {
+      uint32_t dropped = 0U;
+      std::string tmp;
+      while (cur.next_elem(arr)) {
+        if (cur.peek_type() != JsonType::String) {
+          if (!cur.skip_value()) break;
+          continue;
+        }
+        if (out.size() >= static_cast<size_t>(kMaxDoorbellReplyPhrases)) {
+          ++dropped;
+          if (!cur.skip_value()) break;
+          continue;
+        }
+        if (!cur.read_string(tmp)) break;
+        const std::string_view cleaned = trim_ascii_ws(tmp);
         if (!cleaned.empty()) {
           out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitDoorbellReplyPhraseMaxBytes)));
         }
       }
+      if (dropped > 0U) {
+        note_proto_truncated_records("doorbell_reply_phrases", dropped);
+      }
     }
-    if (sep == std::string_view::npos) break;
-    start = sep + 1;
-  }
-  if (dropped > 0U) {
-    note_proto_truncated_records("doorbell_reply_phrases", dropped);
   }
   if (include_defaults && out.empty()) {
     out.emplace_back("Be right there.");

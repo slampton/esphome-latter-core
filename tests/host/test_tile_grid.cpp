@@ -163,57 +163,59 @@ void test_tile_grid_solver_reflow_and_compaction() {
 void test_protocol_v1_15col_titles_and_hibernate_v3() {
   using namespace latter_core;
 
-  // 1. 15-column shortcut record parsing + partial coordinate auto-flow fallback + span clamping + value_text
+  // 1. JSON shortcut record parsing + partial coordinate auto-flow fallback + span clamping + value_text
   {
     ShortcutItem it{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|light.kitchen|toggle|Kitchen|mdi:lightbulb|0|1|glass|gold|2|1|0|2|2|75%", it));
+        R"({"k":"entity","t":"light.kitchen","a":"toggle","l":"Kitchen","i":"mdi:lightbulb","cf":0,"s":1,"bs":"glass","ac":"gold","p":2,"c":1,"r":0,"cs":2,"rs":2,"v":"75%"})",
+        it));
     LATTER_CHECK(it.page == 2 && it.col == 1 && it.row == 0 && it.col_span == 2 && it.row_span == 2);
     LATTER_CHECK(it.value_text == "75%");
 
     // Missing row -> auto-flow (-1,-1,-1) while still honoring explicit span
     ShortcutItem partial{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|switch.coffee|toggle|Coffee|mdi:coffee|0|0|inverted|green|1|0||2|1|", partial));
+        R"({"k":"entity","t":"switch.coffee","a":"toggle","l":"Coffee","i":"mdi:coffee","cf":0,"s":0,"bs":"inverted","ac":"green","p":1,"c":0,"cs":2,"rs":1})",
+        partial));
     LATTER_CHECK(partial.page == -1 && partial.col == -1 && partial.row == -1);
     LATTER_CHECK(partial.col_span == 2 && partial.row_span == 1);
     LATTER_CHECK(partial.value_text.empty());
 
-    // Strict 15-col enforcement rejects 9-col and 14-col records; 15-col empty grid cols auto-flow 1x1
-    ShortcutItem legacy{};
-    LATTER_CHECK(!parse_shortcut_record(
-        "route|app:music||Music||0|-1|glass|primary", legacy));
-    LATTER_CHECK(!parse_shortcut_record(
-        "route|app:music||Music||0|-1|glass|primary|||||", legacy));
-    LATTER_CHECK(parse_shortcut_record(
-        "route|app:music||Music||0|-1|glass|primary||||||", legacy));
-    LATTER_CHECK(legacy.page == -1 && legacy.col == -1 && legacy.row == -1 &&
-                 legacy.col_span == 1 && legacy.row_span == 1 && legacy.value_text.empty());
+    // Malformed / missing required keys rejected; minimal JSON object auto-flows 1x1 cleanly
+    ShortcutItem minimal{};
+    LATTER_CHECK(!parse_shortcut_record("route|app:music||Music||0|-1|glass|primary", minimal));
+    LATTER_CHECK(!parse_shortcut_record(R"({"k":"entity","t":""})", minimal));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"primary"})", minimal));
+    LATTER_CHECK(minimal.page == -1 && minimal.col == -1 && minimal.row == -1 &&
+                 minimal.col_span == 1 && minimal.row_span == 1 && minimal.value_text.empty());
   }
 
-  // 2. Multi-chunk shortcuts commit with PINNED_PAGE_TITLES (index 8) + UTF-8 clamp
+  // 2. Multi-chunk shortcuts commit with pinned_page_titles + UTF-8 clamp
   {
     shortcuts_state().clear();
     const std::string p0 =
-        std::string("entity|light.a|toggle|Lamp A|mdi:lamp|0|1|glass|gold|0|0|0|2|1|80%") + kProtocolRecordSep +
-        "entity|light.b|toggle|Lamp B|mdi:lamp|0|0|glass|default|0|0|1|1|2|";
+        R"([{"k":"entity","t":"light.a","a":"toggle","l":"Lamp A","i":"mdi:lamp","s":1,"bs":"glass","ac":"gold","p":0,"c":0,"r":0,"cs":2,"rs":1,"v":"80%"},)"
+        R"({"k":"entity","t":"light.b","a":"toggle","l":"Lamp B","i":"mdi:lamp","s":0,"bs":"glass","ac":"default","p":0,"c":0,"r":1,"cs":1,"rs":2}])";
     const std::string p1 =
-        std::string("entity|scene.movie|turn_on|Movie|mdi:movie|0|-1|inverted|primary|3|0|0|2|2|");
+        R"([{"k":"entity","t":"scene.movie","a":"turn_on","l":"Movie","i":"mdi:movie","s":-1,"bs":"inverted","ac":"primary","p":3,"c":0,"r":0,"cs":2,"rs":2}])";
     const std::string titles =
-        std::string("0|Living Area") + kProtocolRecordSep +
-        "3|Cinema Night Super Long Title Exceeding 24 Bytes" + kProtocolRecordSep +
-        "99|InvalidPage" + kProtocolRecordSep +
-        "1|   ";
+        R"({"0":"Living Area","3":"Cinema Night Super Long Title Exceeding 24 Bytes","99":"InvalidPage","1":"   "})";
 
-    auto make_chunk = [&](int idx, int cnt, const std::string &pin_blob, const std::string &titles_blob) {
-      std::vector<std::string> tok(static_cast<size_t>(ShortcutsField::COUNT), "");
-      tok[static_cast<size_t>(ShortcutsField::CHUNK_INDEX)] = std::to_string(idx);
-      tok[static_cast<size_t>(ShortcutsField::CHUNK_COUNT)] = std::to_string(cnt);
-      tok[static_cast<size_t>(ShortcutsField::DOCK_ITEMS)] = (idx == 0) ? "route|app:pinned||Pinned||0|-1||||||||" : "";
-      tok[static_cast<size_t>(ShortcutsField::PINNED_TOTAL)] = "3";
-      tok[static_cast<size_t>(ShortcutsField::PINNED_ITEMS)] = pin_blob;
-      tok[static_cast<size_t>(ShortcutsField::PINNED_PAGE_TITLES)] = titles_blob;
-      return build_proto_packet(10, 1, tok);
+    auto make_chunk = [&](int idx, int cnt, const std::string &pin_json, const std::string &titles_json) {
+      std::string d;
+      JsonWriter jw(d);
+      jw.begin_object();
+      jw.kv_int("chunk_index", idx);
+      jw.kv_int("chunk_count", cnt);
+      jw.key("dock_items");
+      jw.val_raw(idx == 0 ? R"([{"k":"route","t":"app:pinned","l":"Pinned"}])" : "[]");
+      jw.kv_int("pinned_total", 3);
+      jw.key("pinned_items");
+      jw.val_raw(pin_json.empty() ? "[]" : pin_json);
+      jw.key("pinned_page_titles");
+      jw.val_raw(titles_json.empty() ? "{}" : titles_json);
+      jw.end_object();
+      return build_proto_json_packet(10, 1, d);
     };
 
     // Chunk 0 stages titles without committing yet
@@ -565,7 +567,7 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
   {
     ShortcutItem sens{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|sensor.living_temp|none|Living Temp|mdi:thermometer|0|-1|glass|gold|0|0|0|1|1|  72.5\xC2\xB0""F  ",
+        "{\"k\":\"entity\",\"t\":\"sensor.living_temp\",\"a\":\"none\",\"l\":\"Living Temp\",\"i\":\"mdi:thermometer\",\"s\":-1,\"bs\":\"glass\",\"ac\":\"gold\",\"p\":0,\"c\":0,\"r\":0,\"cs\":1,\"rs\":1,\"v\":\"  72.5\xC2\xB0""F  \"}",
         sens));
     LATTER_CHECK(sens.kind == ShortcutKind::ENTITY && sens.action == "none");
     LATTER_CHECK(sens.value_text == "72.5\xC2\xB0""F");
@@ -573,34 +575,35 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     // Overlong value_text clamped cleanly on UTF-8 boundary (<= 24 bytes)
     ShortcutItem long_val{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|sensor.status|none|Status||0|-1|glass|default||||||1234567890123456789012\xC2\xB0""F_extra",
+        "{\"k\":\"entity\",\"t\":\"sensor.status\",\"a\":\"none\",\"l\":\"Status\",\"s\":-1,\"bs\":\"glass\",\"ac\":\"default\",\"v\":\"1234567890123456789012\xC2\xB0""F_extra\"}",
         long_val));
     LATTER_CHECK(long_val.value_text.size() <= 24U && is_valid_utf8(long_val.value_text));
 
     // action="inspect" accepted
     ShortcutItem insp{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|climate.master|inspect|Master HVAC|mdi:thermostat|0|1|glass|primary|0|1|0|1|1|71\xC2\xB0""F",
+        "{\"k\":\"entity\",\"t\":\"climate.master\",\"a\":\"inspect\",\"l\":\"Master HVAC\",\"i\":\"mdi:thermostat\",\"s\":1,\"bs\":\"glass\",\"ac\":\"primary\",\"p\":0,\"c\":1,\"r\":0,\"cs\":1,\"rs\":1,\"v\":\"71\xC2\xB0""F\"}",
         insp));
     LATTER_CHECK(insp.kind == ShortcutKind::ENTITY && insp.action == "inspect" && insp.value_text == "71\xC2\xB0""F");
 
     // kind="page": default label ("Page N"), custom label, invalid targets rejected, skipped on App Dock
     ShortcutItem pg_def{};
-    LATTER_CHECK(parse_shortcut_record("page|2|||mdi:silverware-fork-knife|1|1|inverted|gold|0|0|1|2|1|4 lights", pg_def));
+    LATTER_CHECK(parse_shortcut_record(
+        R"({"k":"page","t":"2","i":"mdi:silverware-fork-knife","cf":1,"s":1,"bs":"inverted","ac":"gold","p":0,"c":0,"r":1,"cs":2,"rs":1,"v":"4 lights"})",
+        pg_def));
     LATTER_CHECK(pg_def.kind == ShortcutKind::PAGE && pg_def.page_target == 2);
     LATTER_CHECK(pg_def.label == "Page 3" && pg_def.icon == "mdi:silverware-fork-knife");
     LATTER_CHECK(!pg_def.confirm && pg_def.state == -1 && pg_def.value_text == "4 lights");
 
     ShortcutItem pg_bad{};
-    LATTER_CHECK(!parse_shortcut_record("page|-1||Bad||0|-1||||||||", pg_bad));
-    LATTER_CHECK(!parse_shortcut_record("page|32||Bad||0|-1||||||||", pg_bad));
-    LATTER_CHECK(!parse_shortcut_record("page|abc||Bad||0|-1||||||||", pg_bad));
+    LATTER_CHECK(!parse_shortcut_record(R"({"k":"page","t":"-1","l":"Bad"})", pg_bad));
+    LATTER_CHECK(!parse_shortcut_record(R"({"k":"page","t":"32","l":"Bad"})", pg_bad));
+    LATTER_CHECK(!parse_shortcut_record(R"({"k":"page","t":"abc","l":"Bad"})", pg_bad));
 
     std::vector<ShortcutItem> dock_dst{};
     std::vector<ShortcutItem> pin_dst{};
     const std::string mix_blob =
-        std::string("page|1||Kitchen||0|-1||||||||") + kProtocolRecordSep +
-        "route|app:music||Music||0|-1||||||||";
+        R"([{"k":"page","t":"1","l":"Kitchen"},{"k":"route","t":"app:music","l":"Music"}])";
     append_shortcut_records_blob(mix_blob, dock_dst, 24U, /*is_pinned_list=*/false);
     append_shortcut_records_blob(mix_blob, pin_dst, 256U, /*is_pinned_list=*/true);
     LATTER_CHECK(dock_dst.size() == 1U && dock_dst[0].kind == ShortcutKind::ROUTE);
@@ -736,16 +739,25 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     // Page 0: [0] page jump -> logical page 3 ("Kitchen"), [1] read-only sensor (action="none"),
     //         [2] toggleable light (supports long-press inspector), [3] inspectable climate (action="inspect")
     ShortcutItem p_jump{};
-    LATTER_CHECK(parse_shortcut_record("page|3||Kitchen||0|-1|glass|gold|0|0|0|1|1|", p_jump));
+    LATTER_CHECK(parse_shortcut_record(
+        R"({"k":"page","t":"3","l":"Kitchen","bs":"glass","ac":"gold","p":0,"c":0,"r":0,"cs":1,"rs":1})", p_jump));
     ShortcutItem p_sensor{};
-    LATTER_CHECK(parse_shortcut_record("entity|sensor.temp|none|Temp|mdi:thermometer|0|-1|glass|default|0|1|0|1|1|72\xC2\xB0""F", p_sensor));
+    LATTER_CHECK(parse_shortcut_record(
+        "{\"k\":\"entity\",\"t\":\"sensor.temp\",\"a\":\"none\",\"l\":\"Temp\",\"i\":\"mdi:thermometer\",\"s\":-1,\"bs\":\"glass\",\"ac\":\"default\",\"p\":0,\"c\":1,\"r\":0,\"cs\":1,\"rs\":1,\"v\":\"72\xC2\xB0""F\"}",
+        p_sensor));
     ShortcutItem p_light{};
-    LATTER_CHECK(parse_shortcut_record("entity|light.office|toggle|Office|mdi:lightbulb|0|1|glass|gold|0|0|1|1|1|60%", p_light));
+    LATTER_CHECK(parse_shortcut_record(
+        R"({"k":"entity","t":"light.office","a":"toggle","l":"Office","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"gold","p":0,"c":0,"r":1,"cs":1,"rs":1,"v":"60%"})",
+        p_light));
     ShortcutItem p_clim{};
-    LATTER_CHECK(parse_shortcut_record("entity|climate.office|inspect|HVAC|mdi:thermostat|0|1|glass|primary|0|1|1|1|1|71\xC2\xB0""F", p_clim));
+    LATTER_CHECK(parse_shortcut_record(
+        "{\"k\":\"entity\",\"t\":\"climate.office\",\"a\":\"inspect\",\"l\":\"HVAC\",\"i\":\"mdi:thermostat\",\"s\":1,\"bs\":\"glass\",\"ac\":\"primary\",\"p\":0,\"c\":1,\"r\":1,\"cs\":1,\"rs\":1,\"v\":\"71\xC2\xB0""F\"}",
+        p_clim));
     // Logical page 3 (compacted to visual page 1): [4] a kitchen light
     ShortcutItem p_kit{};
-    LATTER_CHECK(parse_shortcut_record("entity|light.kitchen|toggle|Island|mdi:lightbulb|0|0|glass|default|3|0|0|1|1|", p_kit));
+    LATTER_CHECK(parse_shortcut_record(
+        R"({"k":"entity","t":"light.kitchen","a":"toggle","l":"Island","i":"mdi:lightbulb","s":0,"bs":"glass","ac":"default","p":3,"c":0,"r":0,"cs":1,"rs":1})",
+        p_kit));
     sc.pinned_items = {p_jump, p_sensor, p_light, p_clim, p_kit};
 
     auto render_now = [&](uint32_t ts) {
@@ -834,7 +846,7 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
 
     // Hydrate light via apply_slots_action(mode="area_entity")
     const std::string light_slot =
-        "Island\x1flight.kitchen\x1flight\x1f""1\x1f""65\x1f\x1f""0\x1f#FF8800\x1f""3200\x1f""15\x1f""2200\x1f""6500";
+        R"([{"n":"Island","id":"light.kitchen","t":"light","a":1,"lv":65,"col":"#FF8800","k":3200,"caps":15,"mk":2200,"xk":6500}])";
     bool changed = false;
     LATTER_CHECK(apply_slots_action(0, 1, "kitchen", "area_entity", 1, 1, light_slot, 5700U, false, rs, &changed));
     LATTER_CHECK(changed);
@@ -872,9 +884,9 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     LATTER_CHECK(rpc_wire.find("\"domain_filter\":\"climate.office\"") != std::string::npos);
 
     // Hydrate climate via apply_slots_action(mode="area_entity"):
-    // level (col 4)=target_temp, kelvin (col 8)=current_temp, caps (col 9)=caps, subtitle (col 13)=hvac_mode
+    // lv=target_temp, k=current_temp, caps=caps, sub=hvac_mode
     const std::string clim_slot =
-        "Office HVAC\x1f""climate.office\x1f""climate\x1f""1\x1f""72\x1f\x1f""0\x1f\x1f""74\x1f""79\x1f\x1f\x1f\x1f""cool";
+        R"([{"n":"Office HVAC","id":"climate.office","t":"climate","a":1,"lv":72,"k":74,"caps":79,"sub":"cool"}])";
     changed = false;
     LATTER_CHECK(apply_slots_action(0, 2, "office", "area_entity", 1, 1, clim_slot, 7200U, false, rs, &changed));
     LATTER_CHECK(changed);
@@ -931,23 +943,25 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
   using namespace latter_core;
   using namespace latter_ui;
 
-  // 1. 15-col shortcut wire parsing for valid/invalid #RRGGBB custom accents
+  // 1. JSON shortcut wire parsing for valid/invalid #RRGGBB custom accents
   {
     ShortcutItem sky{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|light.sky|toggle|Sky|mdi:lightbulb|0|1|glass|#38BDF8|0|0|0|1|1|90%", sky));
+        R"({"k":"entity","t":"light.sky","a":"toggle","l":"Sky","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"#38BDF8","p":0,"c":0,"r":0,"cs":1,"rs":1,"v":"90%"})",
+        sky));
     LATTER_CHECK(sky.accent == ShortcutAccent::CUSTOM);
     LATTER_CHECK(sky.custom_accent_rgb == 0x38BDF8U);
 
     ShortcutItem amber{};
     LATTER_CHECK(parse_shortcut_record(
-        "route|app:music||Music||0|-1|inverted|#ff6600||||||", amber));
+        R"({"k":"route","t":"app:music","l":"Music","bs":"inverted","ac":"#ff6600"})", amber));
     LATTER_CHECK(amber.accent == ShortcutAccent::CUSTOM);
     LATTER_CHECK(amber.custom_accent_rgb == 0xFF6600U);
 
     ShortcutItem pg_dark{};
     LATTER_CHECK(parse_shortcut_record(
-        "page|2||Cinema|mdi:movie|0|-1|inverted|#1E1B4B|0|1|0|1|1|", pg_dark));
+        R"({"k":"page","t":"2","l":"Cinema","i":"mdi:movie","bs":"inverted","ac":"#1E1B4B","p":0,"c":1,"r":0,"cs":1,"rs":1})",
+        pg_dark));
     LATTER_CHECK(pg_dark.kind == ShortcutKind::PAGE);
     LATTER_CHECK(pg_dark.accent == ShortcutAccent::CUSTOM);
     LATTER_CHECK(pg_dark.custom_accent_rgb == 0x1E1B4BU);
@@ -957,7 +971,8 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
     for (const char *bad : kBadAccents) {
       ShortcutItem fb{};
       const std::string rec =
-          std::string("entity|light.test|toggle|Test|mdi:lightbulb|0|1|glass|") + bad + "||||||";
+          std::string(R"({"k":"entity","t":"light.test","a":"toggle","l":"Test","i":"mdi:lightbulb","s":1,"bs":"glass","ac":")") +
+          bad + "\"}";
       LATTER_CHECK(parse_shortcut_record(rec, fb));
       LATTER_CHECK(fb.accent == ShortcutAccent::DEFAULT);
       LATTER_CHECK(fb.custom_accent_rgb == 0U);
@@ -970,10 +985,11 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
     st.epoch = 4U;
     st.rev = 1U;
     ShortcutItem d0{};
-    LATTER_CHECK(parse_shortcut_record("route|app:music||Music||0|-1|glass|#38BDF8||||||", d0));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"#38BDF8"})", d0));
     ShortcutItem p0{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|light.desk|toggle|Desk|mdi:lightbulb|0|1|inverted|#1E1B4B|0|0|0|1|1|", p0));
+        R"({"k":"entity","t":"light.desk","a":"toggle","l":"Desk","i":"mdi:lightbulb","s":1,"bs":"inverted","ac":"#1E1B4B","p":0,"c":0,"r":0,"cs":1,"rs":1})",
+        p0));
     st.dock_items.push_back(d0);
     st.pinned_items.push_back(p0);
 
@@ -1006,16 +1022,19 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
     };
 
     ShortcutItem r_src{};
-    LATTER_CHECK(parse_shortcut_record("route|weather:moon||Moon||0|-1|inverted|#38BDF8||||||", r_src));
+    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"weather:moon","l":"Moon","bs":"inverted","ac":"#38BDF8"})", r_src));
     check_roundtrip(r_src);
 
     ShortcutItem e_src{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|light.office|toggle|Office|mdi:lightbulb|1|1|glass|#FF6600|0|0|0|1|1|", e_src));
+        R"({"k":"entity","t":"light.office","a":"toggle","l":"Office","i":"mdi:lightbulb","cf":1,"s":1,"bs":"glass","ac":"#FF6600","p":0,"c":0,"r":0,"cs":1,"rs":1})",
+        e_src));
     check_roundtrip(e_src);
 
     ShortcutItem p_src{};
-    LATTER_CHECK(parse_shortcut_record("page|3||Suite|mdi:bed|0|-1|inverted|#2E1065|0|0|0|1|1|", p_src));
+    LATTER_CHECK(parse_shortcut_record(
+        R"({"k":"page","t":"3","l":"Suite","i":"mdi:bed","bs":"inverted","ac":"#2E1065","p":0,"c":0,"r":0,"cs":1,"rs":1})",
+        p_src));
     check_roundtrip(p_src);
   }
 
@@ -1051,10 +1070,12 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
 
     ShortcutItem t_glass{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|light.sky|toggle|Sky Lamp|mdi:lightbulb|0|1|glass|#38BDF8|0|0|0|1|1|85%", t_glass));
+        R"({"k":"entity","t":"light.sky","a":"toggle","l":"Sky Lamp","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"#38BDF8","p":0,"c":0,"r":0,"cs":1,"rs":1,"v":"85%"})",
+        t_glass));
     ShortcutItem t_dark_inv{};
     LATTER_CHECK(parse_shortcut_record(
-        "entity|scene.night|turn_on|Night|mdi:weather-night|0|1|inverted|#1E1B4B|0|1|0|1|1|", t_dark_inv));
+        R"({"k":"entity","t":"scene.night","a":"turn_on","l":"Night","i":"mdi:weather-night","s":1,"bs":"inverted","ac":"#1E1B4B","p":0,"c":1,"r":0,"cs":1,"rs":1})",
+        t_dark_inv));
     sc.pinned_items = {t_glass, t_dark_inv};
 
     rs.nav.gui_page = PageId::PINNED;
@@ -1081,7 +1102,7 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
     // Also render Home Dock with a custom dark inverted orb cleanly
     ShortcutItem d_inv{};
     LATTER_CHECK(parse_shortcut_record(
-        "route|app:pinned||Pinned||0|-1|inverted|#1E1B4B||||||", d_inv));
+        R"({"k":"route","t":"app:pinned","l":"Pinned","bs":"inverted","ac":"#1E1B4B"})", d_inv));
     sc.dock_items = {d_inv};
     rs.nav.gui_page = PageId::HOME;
     rs.nav.home_subpage = 0;

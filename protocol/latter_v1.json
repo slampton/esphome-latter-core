@@ -1,7 +1,16 @@
 {
   "contract_version": 1,
-  "separator": "\u001f",
-  "record_separator": "\u001e",
+  "wire_encoding": "json",
+  "protocol_rev": 1,
+  "min_protocol_rev": 1,
+  "capabilities": {
+    "json_v1": 0,
+    "hkdf_pin": 1,
+    "icon_cache": 2,
+    "multi_touch": 3,
+    "camera_roi": 4,
+    "two_way_audio": 5
+  },
   "absent_value": "A field with no value is the empty string, never a placeholder (none, NONE, None, unknown, unavailable, Idle, Unassigned) or a made-up number. A state field carries only the values its description lists.",
   "defaults": {
     "dock_routes": "app:pinned,app:music,app:home_hub,app:cameras,app:area,app:remote,app:games,app:tools",
@@ -52,7 +61,7 @@
     "calendar_locations_max_records": 12,
     "calendar_location_max_bytes": 64,
     "calendar_window_max_events": 128,
-    "calendar_window_chunk_size": 12,
+    "calendar_window_chunk_size": 10,
     "calendar_window_max_chunks": 16,
     "calendar_window_uid_max_bytes": 96,
     "calendar_window_title_max_bytes": 64,
@@ -66,7 +75,7 @@
     "timers_max": 6,
     "dock_items_max": 24,
     "pinned_items_max": 256,
-    "shortcuts_chunk_size": 18,
+    "shortcuts_chunk_size": 16,
     "shortcuts_max_chunks": 32,
     "shortcut_label_max_chars": 24,
     "shortcut_value_text_max_bytes": 24,
@@ -140,25 +149,28 @@
   ],
   "header": [
     {
-      "index": 0,
-      "name": "version",
+      "name": "v",
       "cpp_enum": "HEADER_VERSION",
-      "type": "string",
-      "description": "Protocol version literal ('v1')"
+      "type": "u16",
+      "description": "Protocol contract version integer (1)"
     },
     {
-      "index": 1,
-      "name": "epoch",
+      "name": "e",
       "cpp_enum": "HEADER_EPOCH",
       "type": "u32",
       "description": "Coordinator session epoch (non-zero random u31; resets rev guards on change)"
     },
     {
-      "index": 2,
-      "name": "rev",
+      "name": "r",
       "cpp_enum": "HEADER_REV",
       "type": "u32",
       "description": "Per-domain monotonic revision counter (>= 1; bumped only when domain body changes)"
+    },
+    {
+      "name": "d",
+      "cpp_enum": "HEADER_DATA",
+      "type": "object",
+      "description": "JSON object containing domain body fields keyed by canonical field name"
     }
   ],
   "domains": {
@@ -169,77 +181,66 @@
       "description": "High-churn active Area identity, climate/light/cover/ambient telemetry, and Area climate controls",
       "fields": [
         {
-          "index": 3,
           "name": "area_id",
           "cpp_enum": "AREA_ID",
           "type": "string",
           "description": "Active Home Assistant Area ID"
         },
         {
-          "index": 4,
           "name": "area_name",
           "cpp_enum": "AREA_NAME",
           "type": "string",
           "description": "Friendly display name of the active Area"
         },
         {
-          "index": 5,
           "name": "ble_closest_proxy",
           "cpp_enum": "BLE_CLOSEST_PROXY",
           "type": "string",
           "description": "Friendly name of closest Bluetooth proxy"
         },
         {
-          "index": 6,
           "name": "available_domains",
           "cpp_enum": "AVAILABLE_DOMAINS",
           "type": "csv",
           "description": "Comma-separated enabled Area categories with >= 1 entity in the active Area, in configured order (pinned, scene, light, cover, fan, switch, climate, media); empty when no categories have entities"
         },
         {
-          "index": 7,
           "name": "area_temp",
           "cpp_enum": "AREA_TEMP",
           "type": "string",
           "description": "Formatted Area temperature"
         },
         {
-          "index": 8,
           "name": "area_humidity",
           "cpp_enum": "AREA_HUMIDITY",
           "type": "string",
           "description": "Formatted Area relative humidity"
         },
         {
-          "index": 9,
           "name": "lights_on",
           "cpp_enum": "LIGHTS_ON",
           "type": "u16",
           "description": "Count of active lights in Area"
         },
         {
-          "index": 10,
           "name": "covers_open",
           "cpp_enum": "COVERS_OPEN",
           "type": "u16",
           "description": "Count of open covers in Area"
         },
         {
-          "index": 11,
           "name": "area_climates_summary",
           "cpp_enum": "AREA_CLIMATES_SUMMARY",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|state|target_temp|current_temp|caps climate records for the active Area (up to 16)"
+          "type": "array",
+          "description": "JSON array of Area climate objects [{id,n,s,t,c,caps}] (up to 16)"
         },
         {
-          "index": 12,
           "name": "area_icon",
           "cpp_enum": "AREA_ICON",
           "type": "string",
           "description": "Home Assistant AreaEntry icon string (e.g. mdi:sofa) or inferred Area archetype icon; empty when unassigned"
         },
         {
-          "index": 13,
           "name": "area_ambient_light",
           "cpp_enum": "AREA_AMBIENT_LIGHT",
           "type": "string",
@@ -254,14 +255,12 @@
       "description": "Timer-rotated signed wallpaper and Photo Frame screensaver URLs",
       "fields": [
         {
-          "index": 3,
           "name": "wallpaper_url",
           "cpp_enum": "WALLPAPER_URL",
           "type": "url",
           "description": "Signed HTTP URL for active wallpaper, or \"latter://day_night_sky\" to select the native Day & Night Sky wallpaper"
         },
         {
-          "index": 4,
           "name": "screensaver_photo_url",
           "cpp_enum": "SCREENSAVER_PHOTO_URL",
           "type": "url",
@@ -276,53 +275,46 @@
       "description": "Low-churn Device site/runtime configuration, Home Activity Card, security PIN policy, Home Hub category ordering, and time zone tables",
       "fields": [
         {
-          "index": 3,
           "name": "site_id",
           "cpp_enum": "SITE_ID",
           "type": "string",
           "description": "Active Site ID"
         },
         {
-          "index": 4,
           "name": "activity_card",
           "cpp_enum": "ACTIVITY_CARD",
           "type": "bool",
           "description": "1 = show the Home Activity Card, 0 = hide it (also sent when every source is off); empty until set: the device uses defaults.activity_card"
         },
         {
-          "index": 5,
           "name": "activity_sources",
           "cpp_enum": "ACTIVITY_SOURCES",
           "type": "csv",
           "description": "Activity Card sources that are on, in this order: calendar, music_queue, stopwatch, alarms, timers (unknown keys are ignored); empty until set: the device uses defaults.activity_sources"
         },
         {
-          "index": 6,
           "name": "security_pin_policy",
           "cpp_enum": "SECURITY_PIN_POLICY",
           "type": "string",
           "description": "Perimeter action policy for unlock, disarm, and open_cover (allow|require_pin|block)"
         },
         {
-          "index": 7,
           "name": "home_categories",
           "cpp_enum": "HOME_CATEGORIES",
           "type": "csv",
           "description": "Comma-separated enabled Home Hub categories with >= 1 configured entity, in configured order (alarm, intercom, thermostat, entry, vacuum); empty when no categories have entities"
         },
         {
-          "index": 8,
           "name": "local_tz_info",
           "cpp_enum": "LOCAL_TZ_INFO",
-          "type": "string",
-          "description": "Pipe-delimited local time zone status ('<iana>|<city>|<abbr>|<utc_offset_min>|<is_dst>')"
+          "type": "object",
+          "description": "JSON object for local time zone status {z,c,a,o,d} (iana, city, abbr, utc_offset_min, is_dst), or null when unknown"
         },
         {
-          "index": 9,
           "name": "world_clocks_summary",
           "cpp_enum": "WORLD_CLOCKS_SUMMARY",
-          "type": "string",
-          "description": "Semicolon-delimited configured World Clocks ('<iana>|<label>|<abbr>|<utc_offset_min>|<is_dst>;...')"
+          "type": "array",
+          "description": "JSON array of configured World Clock objects [{z,l,a,o,d}] (up to 4)"
         }
       ]
     },
@@ -333,60 +325,52 @@
       "description": "Chunked static metadata directory for Whole-System Home Hub security alarms, thermostats, locks, garages, vacuums, and intercom broadcast phrases",
       "fields": [
         {
-          "index": 3,
           "name": "chunk_index",
           "cpp_enum": "CHUNK_INDEX",
           "type": "u16",
           "description": "0-based chunk index (0 .. chunk_count - 1)"
         },
         {
-          "index": 4,
           "name": "chunk_count",
           "cpp_enum": "CHUNK_COUNT",
           "type": "u16",
           "description": "Total chunks in this catalog snapshot (>= 1; commits atomically on chunk_index + 1 == chunk_count)"
         },
         {
-          "index": 5,
           "name": "alarms_meta",
           "cpp_enum": "ALARMS_META",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|caps security alarm partition metadata records (up to 8 across chunks, in configured order; caps bitmask: 1=code_disarm_required, 2=code_arm_required, 4=supports_arm_home, 8=supports_arm_away, 16=supports_arm_night, 32=supports_arm_vacation)"
+          "type": "array",
+          "description": "JSON array of security alarm partition metadata objects [{id,n,a,c}] (up to 8)"
         },
         {
-          "index": 6,
           "name": "thermostats_meta",
           "cpp_enum": "THERMOSTATS_META",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|caps thermostat zone metadata records (up to 32 across chunks, in configured order; caps u16 bitmask: 1=off, 2=heat, 4=cool, 8=heat_cool_or_auto, 16=fan_only, 32=dry, 64=target_temp, 128=celsius)"
+          "type": "array",
+          "description": "JSON array of thermostat zone metadata objects [{id,n,a,c}] (up to 32)"
         },
         {
-          "index": 7,
           "name": "locks_meta",
           "cpp_enum": "LOCKS_META",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id door lock metadata records (up to 32 across chunks, in configured order)"
+          "type": "array",
+          "description": "JSON array of door lock metadata objects [{id,n,a}] (up to 32)"
         },
         {
-          "index": 8,
           "name": "garages_meta",
           "cpp_enum": "GARAGES_META",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id garage door cover metadata records (up to 16 across chunks, in configured order)"
+          "type": "array",
+          "description": "JSON array of garage door cover metadata objects [{id,n,a}] (up to 16)"
         },
         {
-          "index": 9,
           "name": "vacuums_meta",
           "cpp_enum": "VACUUMS_META",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|caps robot vacuum metadata records (up to 16 across chunks, in configured order; caps u16 VacuumEntityFeature bitmask: 1=start, 2=pause, 4=stop, 8=return_home, 16=clean_spot, 32=locate)"
+          "type": "array",
+          "description": "JSON array of robot vacuum metadata objects [{id,n,a,c}] (up to 16)"
         },
         {
-          "index": 10,
           "name": "broadcast_phrases",
           "cpp_enum": "BROADCAST_PHRASES",
-          "type": "records",
-          "description": "0x1E-joined ordered quick broadcast phrases (sent on chunk_index == 0, up to 32 phrases, max 64 bytes each) configured in Latter Studio; empty when no quick phrases are configured"
+          "type": "array",
+          "description": "JSON array of ordered quick broadcast phrase strings (sent on chunk_index == 0, up to 32)"
         }
       ]
     },
@@ -397,46 +381,40 @@
       "description": "Fast-tick live state deltas aligned 1:1 with the committed home_hub_catalog",
       "fields": [
         {
-          "index": 3,
           "name": "catalog_rev",
           "cpp_enum": "CATALOG_REV",
           "type": "u32",
           "description": "Revision of the committed home_hub_catalog this live snapshot aligns with (0 acts as wildcard in synthetic tests)"
         },
         {
-          "index": 4,
           "name": "alarms_state",
           "cpp_enum": "ALARMS_STATE",
-          "type": "records",
-          "description": "0x1E-joined state strings aligned 1:1 with home_hub_catalog.alarms_meta (up to 8)"
+          "type": "array",
+          "description": "JSON array of alarm state strings aligned 1:1 with home_hub_catalog.alarms_meta"
         },
         {
-          "index": 5,
           "name": "thermostats_state",
           "cpp_enum": "THERMOSTATS_STATE",
-          "type": "records",
-          "description": "0x1E-joined state|target_temp|current_temp records aligned 1:1 with home_hub_catalog.thermostats_meta (up to 32)"
+          "type": "array",
+          "description": "JSON array of thermostat state objects [{s,t,c}] aligned 1:1 with home_hub_catalog.thermostats_meta"
         },
         {
-          "index": 6,
           "name": "locks_state",
           "cpp_enum": "LOCKS_STATE",
-          "type": "records",
-          "description": "0x1E-joined state strings aligned 1:1 with home_hub_catalog.locks_meta (up to 32)"
+          "type": "array",
+          "description": "JSON array of lock state strings aligned 1:1 with home_hub_catalog.locks_meta"
         },
         {
-          "index": 7,
           "name": "garages_state",
           "cpp_enum": "GARAGES_STATE",
-          "type": "records",
-          "description": "0x1E-joined state strings aligned 1:1 with home_hub_catalog.garages_meta (up to 16)"
+          "type": "array",
+          "description": "JSON array of garage cover state strings aligned 1:1 with home_hub_catalog.garages_meta"
         },
         {
-          "index": 8,
           "name": "vacuums_state",
           "cpp_enum": "VACUUMS_STATE",
-          "type": "records",
-          "description": "0x1E-joined state strings aligned 1:1 with home_hub_catalog.vacuums_meta (up to 16)"
+          "type": "array",
+          "description": "JSON array of vacuum state strings aligned 1:1 with home_hub_catalog.vacuums_meta"
         }
       ]
     },
@@ -447,49 +425,42 @@
       "description": "Chunked per-Device visible camera directory, signed snapshot/MJPEG stream URLs, doorbell quick reply phrases, and screensaver camera selection",
       "fields": [
         {
-          "index": 3,
           "name": "chunk_index",
           "cpp_enum": "CHUNK_INDEX",
           "type": "u16",
           "description": "0-based chunk index (0 .. chunk_count - 1)"
         },
         {
-          "index": 4,
           "name": "chunk_count",
           "cpp_enum": "CHUNK_COUNT",
           "type": "u16",
           "description": "Total chunks in this camera catalog snapshot (>= 1; commits atomically on chunk_index + 1 == chunk_count)"
         },
         {
-          "index": 5,
           "name": "camera_snapshot_url",
           "cpp_enum": "CAMERA_SNAPSHOT_URL",
           "type": "url",
           "description": "Signed HTTP URL for primary camera snapshot (sent on chunk_index == 0)"
         },
         {
-          "index": 6,
           "name": "camera_stream_url",
           "cpp_enum": "CAMERA_STREAM_URL",
           "type": "url",
           "description": "Signed device-scoped base URL for live MJPEG single and 2x2 grid camera streaming (sent on chunk_index == 0)"
         },
         {
-          "index": 7,
           "name": "cameras_summary",
           "cpp_enum": "CAMERAS_SUMMARY",
-          "type": "records",
-          "description": "0x1E-joined entity_id|name|area_id|caps|unlock_entity camera records for this chunk (up to 12 per chunk, up to 64 visible per Device, in configured order; caps u16 bitmask: 1=show_listen, 2=show_talk, 4=is_doorbell, 8=in_carousel, 16=show_reply, 32=show_unlock, 64=pinned)"
+          "type": "array",
+          "description": "JSON array of camera metadata objects [{id,n,a,c,u}] (entity_id, name, area_id, caps, unlock_entity; up to 64 across chunks)"
         },
         {
-          "index": 8,
           "name": "doorbell_reply_phrases",
           "cpp_enum": "DOORBELL_REPLY_PHRASES",
-          "type": "records",
-          "description": "0x1E-joined ordered doorbell quick reply phrases (sent on chunk_index == 0, up to 32 phrases, max 64 bytes each); empty uses built-in defaults"
+          "type": "array",
+          "description": "JSON array of quick doorbell reply phrase strings (sent on chunk_index == 0, up to 32)"
         },
         {
-          "index": 9,
           "name": "screensaver_cameras",
           "cpp_enum": "SCREENSAVER_CAMERAS",
           "type": "string",
@@ -504,7 +475,6 @@
       "description": "Fast-tick doorbell talkback state",
       "fields": [
         {
-          "index": 3,
           "name": "doorbell_talk_state",
           "cpp_enum": "DOORBELL_TALK_STATE",
           "type": "string",
@@ -519,147 +489,126 @@
       "description": "Active media player state, metadata, playback progress, artwork URL, and speaker routing",
       "fields": [
         {
-          "index": 3,
           "name": "state",
           "cpp_enum": "STATE",
           "type": "string",
           "description": "Playback state (playing|paused|buffering|idle|off); empty while the speaker is missing or unavailable"
         },
         {
-          "index": 4,
           "name": "title",
           "cpp_enum": "TITLE",
           "type": "string",
           "description": "Track title"
         },
         {
-          "index": 5,
           "name": "artist",
           "cpp_enum": "ARTIST",
           "type": "string",
           "description": "Track artist"
         },
         {
-          "index": 6,
           "name": "album",
           "cpp_enum": "ALBUM",
           "type": "string",
           "description": "Album title"
         },
         {
-          "index": 7,
           "name": "duration",
           "cpp_enum": "DURATION",
           "type": "f32",
           "description": "Track duration in seconds"
         },
         {
-          "index": 8,
           "name": "position",
           "cpp_enum": "POSITION",
           "type": "f32",
           "description": "Track position in seconds"
         },
         {
-          "index": 9,
           "name": "volume",
           "cpp_enum": "VOLUME",
           "type": "f32",
           "description": "Volume percentage (0..100; .0/.5 half-step precision when media_caps bit 2048 is set)"
         },
         {
-          "index": 10,
           "name": "media_type",
           "cpp_enum": "MEDIA_TYPE",
           "type": "string",
           "description": "Media content type"
         },
         {
-          "index": 11,
           "name": "art_url",
           "cpp_enum": "ART_URL",
           "type": "url",
           "description": "Signed HTTP URL for album art proxy"
         },
         {
-          "index": 12,
           "name": "active_speaker",
           "cpp_enum": "ACTIVE_SPEAKER",
           "type": "entity_id",
           "description": "Active media_player entity ID"
         },
         {
-          "index": 13,
           "name": "speaker_name",
           "cpp_enum": "SPEAKER_NAME",
           "type": "string",
           "description": "Friendly name of active speaker"
         },
         {
-          "index": 14,
           "name": "last_speaker",
           "cpp_enum": "LAST_SPEAKER",
           "type": "entity_id",
           "description": "Previously active media_player entity ID"
         },
         {
-          "index": 15,
           "name": "local_speaker",
           "cpp_enum": "LOCAL_SPEAKER",
           "type": "entity_id",
           "description": "Device's own local media_player entity ID"
         },
         {
-          "index": 16,
           "name": "is_local",
           "cpp_enum": "IS_LOCAL",
           "type": "bool",
           "description": "1 if active_speaker is this device's own speaker, else 0"
         },
         {
-          "index": 17,
           "name": "shuffle",
           "cpp_enum": "SHUFFLE",
           "type": "bool",
           "description": "1 if shuffle is enabled on the active speaker/queue, else 0"
         },
         {
-          "index": 18,
           "name": "repeat",
           "cpp_enum": "REPEAT",
           "type": "string",
           "description": "Active speaker/queue repeat mode (off|all|one); empty when unknown"
         },
         {
-          "index": 19,
           "name": "muted",
           "cpp_enum": "MUTED",
           "type": "bool",
           "description": "1 if the active speaker or volume target is muted, else 0"
         },
         {
-          "index": 20,
           "name": "favorite",
           "cpp_enum": "FAVORITE",
           "type": "bool",
           "description": "1 if the current track is marked favorite in Music Assistant, else 0"
         },
         {
-          "index": 21,
           "name": "queue_count",
           "cpp_enum": "QUEUE_COUNT",
           "type": "u16",
           "description": "Total items in the active Music Assistant playback queue (0 when empty or non-MA)"
         },
         {
-          "index": 22,
           "name": "media_caps",
           "cpp_enum": "MEDIA_CAPS",
           "type": "u16",
           "description": "Active speaker capability bitmask (1=pause, 2=seek, 4=volume_set, 8=volume_mute, 16=previous_track, 32=next_track, 64=shuffle_set, 128=repeat_set, 256=grouping, 512=music_assistant, 1024=favorite, 2048=volume_half_step)"
         },
         {
-          "index": 23,
           "name": "is_default_speaker",
           "cpp_enum": "IS_DEFAULT_SPEAKER",
           "type": "bool",
@@ -674,32 +623,28 @@
       "description": "Chunked universal TV/AV remote slot metadata directory",
       "fields": [
         {
-          "index": 3,
           "name": "chunk_index",
           "cpp_enum": "CHUNK_INDEX",
           "type": "u16",
           "description": "0-based chunk index (0 .. chunk_count - 1)"
         },
         {
-          "index": 4,
           "name": "chunk_count",
           "cpp_enum": "CHUNK_COUNT",
           "type": "u16",
           "description": "Total chunks in this remote catalog snapshot (>= 1; commits atomically on chunk_index + 1 == chunk_count)"
         },
         {
-          "index": 5,
           "name": "total_count",
           "cpp_enum": "TOTAL_COUNT",
           "type": "u16",
           "description": "Total configured remotes across all chunks (0..64)"
         },
         {
-          "index": 6,
           "name": "slots_meta",
           "cpp_enum": "SLOTS_META",
-          "type": "records",
-          "description": "0x1E-joined index|label|entity_id|kind|area_id remote metadata records for this chunk (up to 16 per chunk, up to 64 total; index is 1-based slot; kind is remote or media_player)"
+          "type": "array",
+          "description": "JSON array of remote metadata objects [{i,n,id,k,a}] (1-based index, label, entity_id, kind, area_id; up to 64 across chunks)"
         }
       ]
     },
@@ -710,70 +655,60 @@
       "description": "Fast-tick active remote selection, compact per-slot power states, and resolved volume target state",
       "fields": [
         {
-          "index": 3,
           "name": "catalog_rev",
           "cpp_enum": "CATALOG_REV",
           "type": "u32",
           "description": "Revision of the committed remote_catalog this live snapshot aligns with (0 acts as wildcard in synthetic tests)"
         },
         {
-          "index": 4,
           "name": "active_slot",
           "cpp_enum": "ACTIVE_SLOT",
           "type": "u16",
           "description": "Currently selected 1-based remote slot index"
         },
         {
-          "index": 5,
           "name": "configured_count",
           "cpp_enum": "CONFIGURED_COUNT",
           "type": "u16",
           "description": "Number of configured remotes in active group"
         },
         {
-          "index": 6,
           "name": "slot_states",
           "cpp_enum": "SLOT_STATES",
           "type": "string",
           "description": "Compact 0/1 ASCII bitstring indexed by 0-based slot position (up to 64 chars; '1' = active/on/playing/paused/buffering/idle, '0' = off/inactive)"
         },
         {
-          "index": 7,
           "name": "vol_target_name",
           "cpp_enum": "VOL_TARGET_NAME",
           "type": "string",
           "description": "Friendly name of the resolved volume target for the active remote slot (override target if active, else active device); empty when unassigned"
         },
         {
-          "index": 8,
           "name": "vol_pct",
           "cpp_enum": "VOL_PCT",
           "type": "f32",
           "description": "Resolved remote volume target percentage (0..100; .0/.5 half-step precision when vol_caps bit 16 is set); empty when unknown or unsupported"
         },
         {
-          "index": 9,
           "name": "vol_muted",
           "cpp_enum": "VOL_MUTED",
           "type": "bool",
           "description": "1 if the resolved remote volume target is muted, else 0"
         },
         {
-          "index": 10,
           "name": "vol_caps",
           "cpp_enum": "VOL_CAPS",
           "type": "u16",
           "description": "Resolved remote volume capability bitmask (1=volume_set, 2=volume_step, 4=volume_mute, 8=has_level, 16=half_step)"
         },
         {
-          "index": 11,
           "name": "remote_caps",
           "cpp_enum": "REMOTE_CAPS",
           "type": "u16",
           "description": "Active remote control capability bitmask (1=text_input)"
         },
         {
-          "index": 12,
           "name": "session_active",
           "cpp_enum": "SESSION_ACTIVE",
           "type": "bool",
@@ -784,109 +719,94 @@
     "weather_forecast": {
       "cpp_enum_name": "WeatherField",
       "max_fields": 18,
-      "max_payload_bytes": 2048,
+      "max_payload_bytes": 4096,
       "description": "Current outdoor weather telemetry and 5-day daily forecast",
       "fields": [
         {
-          "index": 3,
           "name": "condition",
           "cpp_enum": "CONDITION",
           "type": "string",
           "description": "Current weather condition slug"
         },
         {
-          "index": 4,
           "name": "temperature",
           "cpp_enum": "TEMPERATURE",
           "type": "f32",
           "description": "Current outdoor temperature"
         },
         {
-          "index": 5,
           "name": "humidity",
           "cpp_enum": "HUMIDITY",
           "type": "f32",
           "description": "Current outdoor relative humidity percentage"
         },
         {
-          "index": 6,
           "name": "wind_speed",
           "cpp_enum": "WIND_SPEED",
           "type": "f32",
           "description": "Current wind speed"
         },
         {
-          "index": 7,
           "name": "wind_bearing",
           "cpp_enum": "WIND_BEARING",
           "type": "f32",
           "description": "Wind bearing in degrees (0..360)"
         },
         {
-          "index": 8,
           "name": "high",
           "cpp_enum": "HIGH",
           "type": "f32",
           "description": "Today's forecast high temperature"
         },
         {
-          "index": 9,
           "name": "low",
           "cpp_enum": "LOW",
           "type": "f32",
           "description": "Today's forecast low temperature"
         },
         {
-          "index": 10,
           "name": "forecast_5d",
           "cpp_enum": "FORECAST_5D",
-          "type": "records",
-          "description": "0x1E-joined day|cond|high|low daily forecast records (up to 5; day MON..SUN in local time; cond is the Home Assistant condition; high and low are whole degrees in the weather entity's unit, empty when unknown)"
+          "type": "array",
+          "description": "JSON array of daily forecast objects [{d,c,h,l}] (up to 5; day MON..SUN, condition, high, low)"
         },
         {
-          "index": 11,
           "name": "sun_state",
           "cpp_enum": "SUN_STATE",
           "type": "string",
           "description": "Sun horizon state from Home Assistant (above_horizon|below_horizon)"
         },
         {
-          "index": 12,
           "name": "sun_elevation",
           "cpp_enum": "SUN_ELEVATION",
           "type": "f32",
           "description": "Solar elevation angle in degrees"
         },
         {
-          "index": 13,
           "name": "sun_azimuth",
           "cpp_enum": "SUN_AZIMUTH",
           "type": "f32",
           "description": "Solar azimuth angle in degrees (0..360)"
         },
         {
-          "index": 14,
           "name": "sun_next_rising",
           "cpp_enum": "SUN_NEXT_RISING",
           "type": "string",
           "description": "Next sunrise ISO-8601 UTC timestamp"
         },
         {
-          "index": 15,
           "name": "sun_next_setting",
           "cpp_enum": "SUN_NEXT_SETTING",
           "type": "string",
           "description": "Next sunset ISO-8601 UTC timestamp"
         },
         {
-          "index": 16,
           "name": "moon_phase",
           "cpp_enum": "MOON_PHASE",
           "type": "string",
           "description": "Lunar phase slug (new_moon|waxing_crescent|first_quarter|waxing_gibbous|full_moon|waning_gibbous|last_quarter|waning_crescent)"
         },
         {
-          "index": 17,
           "name": "temp_unit",
           "cpp_enum": "TEMP_UNIT",
           "type": "string",
@@ -901,694 +821,596 @@
       "description": "Upcoming calendar agenda events and next-event headline",
       "fields": [
         {
-          "index": 3,
           "name": "summary",
           "cpp_enum": "SUMMARY",
-          "type": "records",
-          "description": "0x1E-joined time|title|location|all_day agenda records (up to 5; time is a local label such as TODAY 14:30, TOM ALL DAY or NOV 20 08:05; all_day 1 or 0)"
+          "type": "array",
+          "description": "JSON array of upcoming agenda summary objects [{t,ti,l,ad}] (up to 5; time label, title, location, all_day)"
         },
         {
-          "index": 4,
           "name": "count",
           "cpp_enum": "EVENT_COUNT",
           "type": "u16",
           "description": "Number of upcoming agenda events"
         },
         {
-          "index": 5,
           "name": "calendars_meta",
           "cpp_enum": "CALENDARS_META",
-          "type": "records",
-          "description": "0x1E-joined entity_id|label|color_idx|can_create|can_delete calendar source records (up to 8; color_idx 0..5, can_create and can_delete 1 or 0)"
+          "type": "array",
+          "description": "JSON array of calendar source metadata objects [{id,l,ci,cc,cd}] (entity_id, label, color_idx, can_create, can_delete; up to 8)"
         },
         {
-          "index": 6,
           "name": "locations_catalog",
           "cpp_enum": "LOCATIONS_CATALOG",
-          "type": "records",
-          "description": "0x1E-joined Home Assistant Zone friendly names and recent calendar locations (up to 12) for Add Event location selection"
+          "type": "array",
+          "description": "JSON array of Home Assistant Zone friendly name and recent calendar location strings (up to 12)"
         }
       ]
     },
     "device_prefs": {
       "cpp_enum_name": "DevicePrefsField",
       "max_fields": 104,
-      "max_payload_bytes": 4096,
+      "max_payload_bytes": 8192,
       "description": "Authoritative Device preferences, power/sleep policies, audio/wake-word tunables, and UI personalization synced between Latter and NVS",
       "fields": [
         {
-          "index": 3,
           "name": "prefs_seq",
           "cpp_enum": "PREFS_SEQ",
           "type": "u32",
           "description": "Monotonic preference sequence counter incremented by Home Assistant on every preference update"
         },
         {
-          "index": 4,
           "name": "acked_boot_id",
           "cpp_enum": "ACKED_BOOT_ID",
           "type": "u32",
           "description": "Boot ID of the device whose client_seq is cumulatively acknowledged by Home Assistant"
         },
         {
-          "index": 5,
           "name": "acked_client_seq",
           "cpp_enum": "ACKED_CLIENT_SEQ",
           "type": "u32",
           "description": "Highest device-side client_seq from acked_boot_id cumulatively processed by Home Assistant"
         },
         {
-          "index": 6,
           "name": "wake_word_mode",
           "cpp_enum": "WAKE_WORD_MODE",
           "type": "string",
           "description": "Wake word policy (Docked Only|Always On|Disabled)"
         },
         {
-          "index": 7,
           "name": "tap_to_wake",
           "cpp_enum": "TAP_TO_WAKE",
           "type": "string",
           "description": "Touch wake policy (Single Tap|Double Tap|Docked Only|Disabled)"
         },
         {
-          "index": 8,
           "name": "pickup_to_wake",
           "cpp_enum": "PICKUP_TO_WAKE",
           "type": "string",
           "description": "IMU pickup wake policy (Always On|Docked Only|Disabled)"
         },
         {
-          "index": 9,
           "name": "battery_screen_timeout",
           "cpp_enum": "BATTERY_SCREEN_TIMEOUT",
           "type": "string",
           "description": "Battery screen timeout (10s|15s|30s|1 min|2 min|Never)"
         },
         {
-          "index": 10,
           "name": "docked_idle_timeout",
           "cpp_enum": "DOCKED_IDLE_TIMEOUT",
           "type": "string",
           "description": "Docked idle timeout before screensaver/sleep (10s|15s|30s|1 min|2 min|5 min|Never)"
         },
         {
-          "index": 11,
           "name": "battery_hibernate_timeout",
           "cpp_enum": "BATTERY_HIBERNATE_TIMEOUT",
           "type": "string",
           "description": "Battery deep sleep / hibernate timeout (5 min|10 min|15 min|30 min|Disabled)"
         },
         {
-          "index": 12,
           "name": "auto_brightness_mode",
           "cpp_enum": "AUTO_BRIGHTNESS_MODE",
           "type": "string",
           "description": "Automatic brightness mode (Disabled|Sun Synchronized|Time Schedule|Ambient Light)"
         },
         {
-          "index": 13,
           "name": "manual_brightness",
           "cpp_enum": "MANUAL_BRIGHTNESS",
           "type": "u16",
           "description": "Manual brightness target when auto brightness is Disabled (1..100%)"
         },
         {
-          "index": 14,
           "name": "day_brightness",
           "cpp_enum": "DAY_BRIGHTNESS",
           "type": "u16",
           "description": "Daytime brightness target (1..100%)"
         },
         {
-          "index": 15,
           "name": "night_brightness",
           "cpp_enum": "NIGHT_BRIGHTNESS",
           "type": "u16",
           "description": "Nighttime brightness target (1..100%)"
         },
         {
-          "index": 16,
           "name": "day_start_hour",
           "cpp_enum": "DAY_START_HOUR",
           "type": "u16",
           "description": "Time schedule daytime start hour (0..23)"
         },
         {
-          "index": 17,
           "name": "night_start_hour",
           "cpp_enum": "NIGHT_START_HOUR",
           "type": "u16",
           "description": "Time schedule nighttime start hour (0..23)"
         },
         {
-          "index": 18,
           "name": "bedtime_active",
           "cpp_enum": "BEDTIME_ACTIVE",
           "type": "bool",
           "description": "1 = Bedtime Mode currently active (ultra-dim wake brightness, 15s idle -> bedtime_display, suppressed wake greeting, and silenced non-critical notification chimes/screen wakes), else 0"
         },
         {
-          "index": 19,
           "name": "bedtime_display",
           "cpp_enum": "BEDTIME_DISPLAY",
           "type": "string",
           "description": "Idle display behavior while Bedtime Mode is active (Screen Off|Ambient Clock)"
         },
         {
-          "index": 20,
           "name": "bedtime_brightness",
           "cpp_enum": "BEDTIME_BRIGHTNESS",
           "type": "u16",
           "description": "Bedtime Mode active wake brightness percentage (1..100%)"
         },
         {
-          "index": 21,
           "name": "bedtime_schedule",
           "cpp_enum": "BEDTIME_SCHEDULE",
           "type": "bool",
           "description": "1 = automatically toggle Bedtime Mode on at bedtime_start_hour and off at bedtime_end_hour (manual/HA switch overrides hold until next boundary), else 0"
         },
         {
-          "index": 22,
           "name": "bedtime_start_hour",
           "cpp_enum": "BEDTIME_START_HOUR",
           "type": "u16",
           "description": "Bedtime Mode schedule start hour in local 24h time (0..23)"
         },
         {
-          "index": 23,
           "name": "bedtime_end_hour",
           "cpp_enum": "BEDTIME_END_HOUR",
           "type": "u16",
           "description": "Bedtime Mode schedule end hour in local 24h time (0..23)"
         },
         {
-          "index": 24,
           "name": "bedtime_mute_wake_word",
           "cpp_enum": "BEDTIME_MUTE_WAKE_WORD",
           "type": "bool",
           "description": "1 = suppress wake-word listening automatically while Bedtime Mode is active, else 0"
         },
         {
-          "index": 25,
           "name": "screensaver_mode",
           "cpp_enum": "SCREENSAVER_MODE",
           "type": "string",
           "description": "Screensaver activation policy when idle (Docked Only|Always|Never)"
         },
         {
-          "index": 26,
           "name": "screensaver_style",
           "cpp_enum": "SCREENSAVER_STYLE",
           "type": "string",
           "description": "Ambient screensaver style (Clock Face|Photo Frame|Camera View|Aurora|Starfield|Digital Rain|Fireworks|Bioluminescent Reef|Orbital Orrery|Prism Silk|Rain on Glass)"
         },
         {
-          "index": 27,
           "name": "screensaver_brightness",
           "cpp_enum": "SCREENSAVER_BRIGHTNESS",
           "type": "u16",
           "description": "Dedicated screensaver brightness percentage (0 = automatic proportional dimming from active brightness, 1..100 = override %)"
         },
         {
-          "index": 28,
           "name": "screensaver_clock_face",
           "cpp_enum": "SCREENSAVER_CLOCK_FACE",
           "type": "string",
           "description": "Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather)"
         },
         {
-          "index": 29,
           "name": "screensaver_photo_clock",
           "cpp_enum": "SCREENSAVER_PHOTO_CLOCK",
           "type": "bool",
           "description": "1 = show subtle clock overlay on Photo Frame screensaver, else 0"
         },
         {
-          "index": 30,
           "name": "screensaver_camera_layout",
           "cpp_enum": "SCREENSAVER_CAMERA_LAYOUT",
           "type": "string",
           "description": "Camera View screensaver layout (Grid|Single)"
         },
         {
-          "index": 31,
           "name": "screensaver_camera_clock",
           "cpp_enum": "SCREENSAVER_CAMERA_CLOCK",
           "type": "bool",
           "description": "1 = show subtle corner clock over Camera View screensaver, else 0"
         },
         {
-          "index": 32,
           "name": "accent_color",
           "cpp_enum": "ACCENT_COLOR",
           "type": "string",
           "description": "Theme accent color preset (Steel Blue|Pink|Blue|Green|Custom)"
         },
         {
-          "index": 33,
           "name": "theme_color_hex",
           "cpp_enum": "THEME_COLOR_HEX",
           "type": "string",
           "description": "Custom theme accent color (#RRGGBB) synchronized with device_custom_color"
         },
         {
-          "index": 34,
           "name": "glass_style",
           "cpp_enum": "GLASS_STYLE",
           "type": "string",
           "description": "Glass chrome surface style (Auto|Clear|Dark); Auto adapts contrast over bright backdrops"
         },
         {
-          "index": 35,
           "name": "wallpaper_scrim",
           "cpp_enum": "WALLPAPER_SCRIM",
           "type": "string",
           "description": "Backdrop contrast scrim strength over wallpapers (Light|Medium|Dark)"
         },
         {
-          "index": 36,
           "name": "va_visual_profile",
           "cpp_enum": "VA_VISUAL_PROFILE",
           "type": "string",
           "description": "Voice assistant visual overlay style (Nebula|Solaris|Reticle|Filament|Mirage|Ridge|Bloom|Rim Aura|Jazzy)"
         },
         {
-          "index": 37,
           "name": "start_screen",
           "cpp_enum": "START_SCREEN",
           "type": "string",
           "description": "Boot / single-app start screen (Home|Pinned|Time App|Calendar|Clock Face|Media|Home Hub|Area Controls|Remote|Weather|Cameras|Games|Tools)"
         },
         {
-          "index": 38,
           "name": "return_to_home_timeout",
           "cpp_enum": "RETURN_TO_HOME_TIMEOUT",
           "type": "string",
           "description": "Idle timeout before resetting navigation back to the Home Screen (15s|30s|1 min|2 min|5 min|10 min|Never)"
         },
         {
-          "index": 39,
           "name": "nav_bar_overflow",
           "cpp_enum": "NAV_BAR_OVERFLOW",
           "type": "string",
           "description": "Overflow behavior for bottom app mode bars with more tabs than dock_slot_count (Scrollable|More Menu)"
         },
         {
-          "index": 40,
           "name": "home_screen_enabled",
           "cpp_enum": "HOME_SCREEN_ENABLED",
           "type": "bool",
           "description": "1 = enable the Home Screen and App Dock, 0 = single-app mode locked to start_screen"
         },
         {
-          "index": 41,
           "name": "home_show_date",
           "cpp_enum": "HOME_SHOW_DATE",
           "type": "bool",
           "description": "1 = show date readout on Home screen, else 0"
         },
         {
-          "index": 42,
           "name": "home_show_time",
           "cpp_enum": "HOME_SHOW_TIME",
           "type": "bool",
           "description": "1 = show clock readout on Home screen, else 0"
         },
         {
-          "index": 43,
           "name": "home_show_weather",
           "cpp_enum": "HOME_SHOW_WEATHER",
           "type": "bool",
           "description": "1 = show current weather summary text on Home screen, else 0"
         },
         {
-          "index": 44,
           "name": "home_show_battery",
           "cpp_enum": "HOME_SHOW_BATTERY",
           "type": "bool",
           "description": "1 = show battery indicator on Home screen on battery-powered devices, else 0"
         },
         {
-          "index": 45,
           "name": "home_clock_tap_action",
           "cpp_enum": "HOME_CLOCK_TAP_ACTION",
           "type": "string",
           "description": "Action when tapping the time readout on the Home Screen (Time App|Clock Face|None)"
         },
         {
-          "index": 46,
           "name": "home_date_tap_action",
           "cpp_enum": "HOME_DATE_TAP_ACTION",
           "type": "string",
           "description": "Action when tapping the date readout on the Home Screen (Day View|Overview|None)"
         },
         {
-          "index": 47,
           "name": "home_weather_tap_action",
           "cpp_enum": "HOME_WEATHER_TAP_ACTION",
           "type": "string",
           "description": "Action when tapping the weather summary on the Home Screen (Current Weather|5-Day Forecast|None)"
         },
         {
-          "index": 48,
           "name": "home_sun",
           "cpp_enum": "HOME_SUN",
           "type": "bool",
           "description": "1 = show daytime solar disc on Home screen, else 0"
         },
         {
-          "index": 49,
           "name": "home_moon",
           "cpp_enum": "HOME_MOON",
           "type": "bool",
           "description": "1 = show nighttime lunar phase disc on Home screen, else 0"
         },
         {
-          "index": 50,
           "name": "wake_greeting",
           "cpp_enum": "WAKE_GREETING",
           "type": "bool",
           "description": "1 = show time-of-day wake greeting toast, else 0"
         },
         {
-          "index": 51,
           "name": "weather_background",
           "cpp_enum": "WEATHER_BACKGROUND",
           "type": "bool",
           "description": "1 = animate ambient weather particles on Home screen, else 0"
         },
         {
-          "index": 52,
           "name": "weather_app_background",
           "cpp_enum": "WEATHER_APP_BACKGROUND",
           "type": "bool",
           "description": "1 = show live animated weather sky background in the Sky & Weather app, else 0"
         },
         {
-          "index": 53,
           "name": "weather_sim_condition",
           "cpp_enum": "WEATHER_SIM_CONDITION",
           "type": "string",
           "description": "Developer weather animation override (Live (Home Assistant) or simulated condition label)"
         },
         {
-          "index": 54,
           "name": "clock_face",
           "cpp_enum": "CLOCK_FACE",
           "type": "string",
           "description": "Clock face style (Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather)"
         },
         {
-          "index": 55,
           "name": "time_format",
           "cpp_enum": "TIME_FORMAT",
           "type": "string",
           "description": "Clock time format (12-Hour (AM/PM)|24-Hour)"
         },
         {
-          "index": 56,
           "name": "show_clock_seconds",
           "cpp_enum": "SHOW_CLOCK_SECONDS",
           "type": "bool",
           "description": "1 = show seconds readout/hand on Clock Face, else 0"
         },
         {
-          "index": 57,
           "name": "clock_show_weather",
           "cpp_enum": "CLOCK_SHOW_WEATHER",
           "type": "bool",
           "description": "1 = show compact live weather complication on eligible clock faces, else 0"
         },
         {
-          "index": 58,
           "name": "clock_show_alarm",
           "cpp_enum": "CLOCK_SHOW_ALARM",
           "type": "bool",
           "description": "1 = show next armed alarm complication on eligible clock faces, else 0"
         },
         {
-          "index": 59,
           "name": "show_utc_clock",
           "cpp_enum": "SHOW_UTC_CLOCK",
           "type": "bool",
           "description": "1 = show a dedicated UTC World Clock card on the Time App Clock tab, else 0"
         },
         {
-          "index": 60,
           "name": "local_clock_label",
           "cpp_enum": "LOCAL_CLOCK_LABEL",
           "type": "string",
           "description": "Optional user-defined label shown above local time on the Time App Clock tab (up to 32 chars)"
         },
         {
-          "index": 61,
           "name": "world_clocks",
           "cpp_enum": "WORLD_CLOCKS",
           "type": "string",
           "description": "Semicolon-delimited custom-labeled World Clock entries (up to 4, '<label>|<iana>;...') shown on the Time App Clock tab"
         },
         {
-          "index": 62,
           "name": "alarms_summary",
           "cpp_enum": "ALARMS_SUMMARY",
           "type": "string",
           "description": "Semicolon-delimited 0..6-slot device alarm schedule ('HH:MM|enabled|recurrence;...')"
         },
         {
-          "index": 63,
           "name": "calendar_default_tab",
           "cpp_enum": "CALENDAR_DEFAULT_TAB",
           "type": "string",
           "description": "Default tab opened by the Calendar app (Overview|Day|Week|Month)"
         },
         {
-          "index": 64,
           "name": "calendar_lookahead_days",
           "cpp_enum": "CALENDAR_LOOKAHEAD_DAYS",
           "type": "u16",
           "description": "Calendar Overview upcoming lookahead horizon in days (7|14|30|60)"
         },
         {
-          "index": 65,
           "name": "calendar_week_start",
           "cpp_enum": "CALENDAR_WEEK_START",
           "type": "string",
           "description": "First day of week in Calendar Week and Month views (Sunday|Monday)"
         },
         {
-          "index": 66,
           "name": "music_default_tab",
           "cpp_enum": "MUSIC_DEFAULT_TAB",
           "type": "string",
           "description": "Default view opened by the Music app (Now Playing|Library|Queue)"
         },
         {
-          "index": 67,
           "name": "music_auto_open",
           "cpp_enum": "MUSIC_AUTO_OPEN",
           "type": "string",
           "description": "Auto-open Music view when default speaker starts playing (Now Playing|Lyrics|Off)"
         },
         {
-          "index": 68,
           "name": "album_art_style",
           "cpp_enum": "ALBUM_ART_STYLE",
           "type": "string",
           "description": "Now Playing album art layout (Full Screen|Letterbox|Standard|None)"
         },
         {
-          "index": 69,
           "name": "music_overlay_style",
           "cpp_enum": "MUSIC_OVERLAY_STYLE",
           "type": "string",
           "description": "Now Playing controls overlay visibility (Art Only|Art + Metadata|Always Visible)"
         },
         {
-          "index": 70,
           "name": "album_sort_order",
           "cpp_enum": "ALBUM_SORT_ORDER",
           "type": "string",
           "description": "Album browser sort order (Alphabetical|Newest on Top|Oldest on Top)"
         },
         {
-          "index": 71,
           "name": "artist_album_sort_order",
           "cpp_enum": "ARTIST_ALBUM_SORT_ORDER",
           "type": "string",
           "description": "Artist discography sort order (Oldest on Top|Newest on Top|Alphabetical)"
         },
         {
-          "index": 72,
           "name": "podcast_sort_order",
           "cpp_enum": "PODCAST_SORT_ORDER",
           "type": "string",
           "description": "Podcast episode sort order (Newest on Top|Oldest on Top)"
         },
         {
-          "index": 73,
           "name": "camera_default_view",
           "cpp_enum": "CAMERA_DEFAULT_VIEW",
           "type": "string",
           "description": "Default view when opening the Cameras app (Grid|Single|Carousel|Pinned)"
         },
         {
-          "index": 74,
           "name": "camera_carousel_interval",
           "cpp_enum": "CAMERA_CAROUSEL_INTERVAL",
           "type": "string",
           "description": "Auto-cycle interval in Cameras Carousel view (10s|15s|30s|60s)"
         },
         {
-          "index": 75,
           "name": "camera_framing",
           "cpp_enum": "CAMERA_FRAMING",
           "type": "string",
           "description": "Camera video framing mode (Uncropped|Fill)"
         },
         {
-          "index": 76,
           "name": "camera_stream_mode",
           "cpp_enum": "CAMERA_STREAM_MODE",
           "type": "string",
           "description": "Camera live streaming quality and bandwidth mode (Auto|Low Bandwidth|Snapshots)"
         },
         {
-          "index": 77,
           "name": "camera_doorbell_popup",
           "cpp_enum": "CAMERA_DOORBELL_POPUP",
           "type": "string",
           "description": "Doorbell ring popup media mode on hardware-JPEG devices (Snapshot|Live Video)"
         },
         {
-          "index": 78,
           "name": "camera_hud_timeout",
           "cpp_enum": "CAMERA_HUD_TIMEOUT",
           "type": "string",
           "description": "Auto-hide timeout for the Single camera overlay HUD (3s|6s|10s|Always On)"
         },
         {
-          "index": 79,
           "name": "wake_screen_on_assist",
           "cpp_enum": "WAKE_SCREEN_ON_ASSIST",
           "type": "bool",
           "description": "1 = wake display automatically when voice assistant triggers, else 0"
         },
         {
-          "index": 80,
           "name": "ww_sens_okay_nabu",
           "cpp_enum": "WW_SENS_OKAY_NABU",
           "type": "string",
           "description": "Okay Nabu wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
-          "index": 81,
           "name": "ww_sens_hey_jarvis",
           "cpp_enum": "WW_SENS_HEY_JARVIS",
           "type": "string",
           "description": "Hey Jarvis wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
-          "index": 82,
           "name": "ww_sens_hey_mycroft",
           "cpp_enum": "WW_SENS_HEY_MYCROFT",
           "type": "string",
           "description": "Hey Mycroft wake word sensitivity (Slightly sensitive|Moderately sensitive|Very sensitive|Custom)"
         },
         {
-          "index": 83,
           "name": "ww_cutoff_okay_nabu",
           "cpp_enum": "WW_CUTOFF_OKAY_NABU",
           "type": "u16",
           "description": "Custom quantized probability cutoff for Okay Nabu (77..254; 254 = 0.996 strictest; used when ww_sens_okay_nabu is Custom)"
         },
         {
-          "index": 84,
           "name": "ww_cutoff_hey_jarvis",
           "cpp_enum": "WW_CUTOFF_HEY_JARVIS",
           "type": "u16",
           "description": "Custom quantized probability cutoff for Hey Jarvis (77..254; 254 = 0.996 strictest; used when ww_sens_hey_jarvis is Custom)"
         },
         {
-          "index": 85,
           "name": "ww_cutoff_hey_mycroft",
           "cpp_enum": "WW_CUTOFF_HEY_MYCROFT",
           "type": "u16",
           "description": "Custom quantized probability cutoff for Hey Mycroft (77..254; 254 = 0.996 strictest; used when ww_sens_hey_mycroft is Custom)"
         },
         {
-          "index": 86,
           "name": "alert_volume",
           "cpp_enum": "ALERT_VOLUME",
           "type": "u16",
           "description": "Timer, alarm, and notification chime volume percentage (20..100)"
         },
         {
-          "index": 87,
           "name": "volume_step_size",
           "cpp_enum": "VOLUME_STEP_SIZE",
           "type": "u16",
           "description": "Local built-in speaker volume increment step percentage (1..10); remote speakers use native volume_up/volume_down"
         },
         {
-          "index": 88,
           "name": "game_sound_effects",
           "cpp_enum": "GAME_SOUND_EFFECTS",
           "type": "bool",
           "description": "1 = play arcade game sound effects, else 0"
         },
         {
-          "index": 89,
           "name": "do_not_disturb",
           "cpp_enum": "DO_NOT_DISTURB",
           "type": "bool",
           "description": "1 = Do Not Disturb active, else 0"
         },
         {
-          "index": 90,
           "name": "dnd_allow_critical",
           "cpp_enum": "DND_ALLOW_CRITICAL",
           "type": "bool",
           "description": "1 = allow critical-priority notifications to bypass Do Not Disturb, else 0"
         },
         {
-          "index": 91,
           "name": "notify_wake_policy",
           "cpp_enum": "NOTIFY_WAKE_POLICY",
           "type": "string",
           "description": "Notification display wake policy (Always|Warning & Critical|Critical Only|Never)"
         },
         {
-          "index": 92,
           "name": "settings_access_policy",
           "cpp_enum": "SETTINGS_ACCESS_POLICY",
           "type": "string",
           "description": "On-device Settings access policy (Open|Require PIN|Studio Only)"
         },
         {
-          "index": 93,
           "name": "ble_beacon_enabled",
           "cpp_enum": "BLE_BEACON_ENABLED",
           "type": "bool",
           "description": "1 = enable BLE iBeacon presence advertising (derived from native_ble_tracking), else 0"
         },
         {
-          "index": 94,
           "name": "ble_beacon_mode",
           "cpp_enum": "BLE_BEACON_MODE",
           "type": "string",
           "description": "BLE beacon advertising duty policy (Handheld Only|Handheld + Screen Off|Always)"
         },
         {
-          "index": 95,
           "name": "tools_items",
           "cpp_enum": "TOOLS_ITEMS",
           "type": "csv",
           "description": "Comma-separated enabled and ordered Tools launcher items (stopwatch,level,flashlight,calculator,dice,coin_flip)"
         },
         {
-          "index": 96,
           "name": "games_items",
           "cpp_enum": "GAMES_ITEMS",
           "type": "csv",
@@ -1603,32 +1425,28 @@
       "description": "Incremental HA-to-Device preference delta patch sharing the device_prefs epoch and rev sequence (full device_prefs snapshot is still pushed on boot, reconnect, epoch rotation, or forced resync)",
       "fields": [
         {
-          "index": 3,
           "name": "prefs_seq",
           "cpp_enum": "PREFS_SEQ",
           "type": "u32",
           "description": "Monotonic preference sequence counter incremented by Home Assistant on every preference update"
         },
         {
-          "index": 4,
           "name": "acked_boot_id",
           "cpp_enum": "ACKED_BOOT_ID",
           "type": "u32",
           "description": "Boot ID of the device whose client_seq is cumulatively acknowledged by Home Assistant"
         },
         {
-          "index": 5,
           "name": "acked_client_seq",
           "cpp_enum": "ACKED_CLIENT_SEQ",
           "type": "u32",
           "description": "Highest device-side client_seq from acked_boot_id cumulatively processed by Home Assistant"
         },
         {
-          "index": 6,
           "name": "changes",
           "cpp_enum": "CHANGES",
-          "type": "records",
-          "description": "0x1E-joined key=value preference delta entries (keys match device_pref_specs[*].key or weather_sim_condition; empty permitted for ack-only pushes)"
+          "type": "object",
+          "description": "JSON object mapping changed device_pref_specs key names to their updated scalar values"
         }
       ]
     },
@@ -1639,46 +1457,40 @@
       "description": "App Dock and Pinned App shortcut tables (Latter OS routes and Home Assistant entity actions with live state), chunked across <=18-item frames for up to 256 pinned tiles across 32 pages",
       "fields": [
         {
-          "index": 3,
           "name": "chunk_index",
           "cpp_enum": "CHUNK_INDEX",
           "type": "u16",
           "description": "0-based chunk index (0 .. chunk_count - 1)"
         },
         {
-          "index": 4,
           "name": "chunk_count",
           "cpp_enum": "CHUNK_COUNT",
           "type": "u16",
           "description": "Total chunks in this shortcuts snapshot (>= 1; commits atomically on chunk_index + 1 == chunk_count)"
         },
         {
-          "index": 5,
           "name": "dock_items",
           "cpp_enum": "DOCK_ITEMS",
-          "type": "records",
-          "description": "0x1E-joined kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span|value_text App Dock shortcut records (sent on chunk_index == 0, up to 24; kind is route|entity; action may be none for display-only or inspect for native controls; badge_style is empty/glass or inverted; accent is empty/default, semantic primary|gold|green|red|orange, or custom #RRGGBB hex; page/col/row/col_span/row_span empty on App Dock; value_text is optional formatted live value up to 24 chars; empty until configured so device uses defaults.dock_routes; Settings is always appended last)"
+          "type": "array",
+          "description": "JSON array of App Dock shortcut objects [{k,t,a,l,i,cf,s,bs,ac,v}] (sent on chunk_index == 0, up to 24; optional defaults omitted; Settings appended last)"
         },
         {
-          "index": 6,
           "name": "pinned_total",
           "cpp_enum": "PINNED_TOTAL",
           "type": "u16",
           "description": "Total configured Pinned App items across all chunks (0 auto-hides app:pinned on the App Dock)"
         },
         {
-          "index": 7,
           "name": "pinned_items",
           "cpp_enum": "PINNED_ITEMS",
-          "type": "records",
-          "description": "0x1E-joined kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span|value_text Pinned App shortcut records for this chunk (up to 18 per chunk; kind is route|entity|page where page targets logical page 0..31; action may be none for read-only display or inspect to open native entity controls; badge_style is empty/glass or inverted; accent is empty/default, semantic primary|gold|green|red|orange, or custom #RRGGBB hex; page 0..31, col 0..3, row 0..2 empty when auto-flow; col_span 1..4, row_span 1..3 empty/1 for 1x1; value_text is optional formatted live entity/sensor readout up to 24 chars)"
+          "type": "array",
+          "description": "JSON array of Pinned App shortcut objects [{k,t,a,l,i,cf,s,bs,ac,p,c,r,cs,rs,v}] for this chunk (up to 16 per chunk; optional defaults omitted)"
         },
         {
-          "index": 8,
           "name": "pinned_page_titles",
           "cpp_enum": "PINNED_PAGE_TITLES",
-          "type": "records",
-          "description": "0x1E-joined page_index|title optional custom titles for Pinned App pages (sent on chunk_index == 0, up to 32 entries, title max 24 chars; absent pages render the default PINNED header)"
+          "type": "object",
+          "description": "JSON object mapping logical page index string ('0'..'31') to optional custom Pinned page title (sent on chunk_index == 0, up to 32 entries)"
         }
       ]
     }
@@ -1689,7 +1501,7 @@
       "variables": {}
     },
     "latter_push_v1": {
-      "description": "Push a revision-guarded Protocol v1 domain payload directly to the bound Device over the ESPHome Native API",
+      "description": "Push a revision-guarded Protocol v1 compact JSON domain payload ({'v':1,'e':<epoch>,'r':<rev>,'d':{...}}) directly to the bound Device over the ESPHome Native API",
       "variables": {
         "domain": "string",
         "payload": "string"
@@ -1706,13 +1518,13 @@
       "variables": {}
     },
     "latter_device_command": {
-      "description": "Execute a typed Device lifecycle, display, telemetry, security, remote navigation, or volatile showcase command (restart|find_my|activate_screensaver|deactivate_screensaver|wake_screen|screen_off|set_screen_bri:<1..100>|bri_raw:<0..1000|off>|set_profiler_on|set_profiler_off|request_telemetry|set_pin_key:<key_id>:<hex_key>|settings_unlock:<ok|denied|locked|no_pin>|trigger_va|dismiss_ringing|cancel_timer|reset_stopwatch|nav:<route>|nav_silent:<route>|showcase:<on[:sec]|off|va:<stage>[:profile]|screensaver:<style>|weather:<cond>|clock:<style>|theme:<preset|#RRGGBB>|brightness:<0..100>|timer:<sec|off>|stopwatch:<start|stop|reset>|roll|find_my:<on|off>|alarm:<on|off>|reel[:sec]>)",
+      "description": "Execute a typed Device lifecycle, display, telemetry, security, remote navigation, or volatile showcase command (restart|find_my|activate_screensaver|deactivate_screensaver|wake_screen|screen_off|set_screen_bri:<1..100>|bri_raw:<0..1000|off>|set_profiler_on|set_profiler_off|request_telemetry|settings_unlock:<ok|denied|locked|no_pin>|trigger_va|dismiss_ringing|cancel_timer|reset_stopwatch|nav:<route>|nav_silent:<route>|showcase:<on[:sec]|off|va:<stage>[:profile]|screensaver:<style>|weather:<cond>|clock:<style>|theme:<preset|#RRGGBB>|brightness:<0..100>|timer:<sec|off>|stopwatch:<start|stop|reset>|roll|find_my:<on|off>|alarm:<on|off>|reel[:sec]>)",
       "variables": {
         "command": "string"
       }
     },
     "latter_set_slots": {
-      "description": "Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (0x1E-joined 14-column records: name\\x1fid\\x1ftype\\x1factive\\x1flevel[\\x1fqueue_item_id\\x1fis_current[\\x1fcolor_hex\\x1fkelvin[\\x1fcaps\\x1fmin_kelvin\\x1fmax_kelvin\\x1ficon\\x1fsubtitle]]]; light color_hex is uppercase #RRGGBB and kelvin/min_kelvin/max_kelvin are integer Kelvin values)",
+      "description": "Push paginated media/speaker/queue/search browse slots or Area/Site entity control slots to the device (slots is a compact JSON array of objects [{n,id,t,a,lv,qid,cur,col,k,caps,mk,xk,i,sub}] with default/empty optional keys omitted)",
       "variables": {
         "is_area_slots": "bool",
         "req_id": "int",
@@ -1725,7 +1537,7 @@
       }
     },
     "latter_set_music_lyrics": {
-      "description": "Push full-track LRC timestamp-synced or plain lyrics (up to 128 lines across multi-chunk frames; lines is 0x1E-joined '<t_ms>\\x1f<text>' records where t_ms >= 0 for synced LRC lines and -1 for plain unsynced lines)",
+      "description": "Push full-track LRC timestamp-synced or plain lyrics (up to 128 lines across multi-chunk frames; lines is a compact JSON array of [t_ms, text] 2-element pairs where t_ms >= 0 for synced LRC lines and -1 for plain lines)",
       "variables": {
         "req_id": "int",
         "push_seq": "int",
@@ -1737,7 +1549,7 @@
       }
     },
     "latter_set_calendar_view": {
-      "description": "Push chunked windowed calendar events (up to 128 events across multi-chunk frames; events is 0x1E-joined 11-column records: start_ymd\\x1fend_ymd\\x1fstart_min\\x1fend_min\\x1fall_day\\x1fcal_idx\\x1fuid\\x1frecurrence_id\\x1fsummary\\x1flocation\\x1fdescription)",
+      "description": "Push chunked windowed calendar events (up to 128 events across multi-chunk frames; events is a compact JSON array of objects [{s,e,sm,em,ad,ci,u,r,t,l,d}])",
       "variables": {
         "req_id": "int",
         "push_seq": "int",

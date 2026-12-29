@@ -359,9 +359,15 @@ void enter_music_drilldown(MusicView tab, MusicDrilldown drill, uint32_t now_ms)
       break;
     case MusicDrilldown::TRACK_INFO:
       m.info_scroll_px = 0;
-      m.drilldown_album_id = proto_escape_subfield(t_title) + "|" +
-                             proto_escape_subfield(t_artist) + "|" +
-                             proto_escape_subfield(t_album);
+      m.drilldown_album_id.clear();
+      {
+        JsonWriter w(m.drilldown_album_id);
+        w.begin_array();
+        w.val_str(t_title);
+        w.val_str(t_artist);
+        w.val_str(t_album);
+        w.end_array();
+      }
       fetch_now("bio", "TRACK INFO", "Loading...");
       break;
     default:

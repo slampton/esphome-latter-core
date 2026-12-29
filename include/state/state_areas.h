@@ -590,11 +590,6 @@ int parse_thermostats_summary_records(std::string_view raw,
                                       std::vector<ThermostatZoneItem> &out_items,
                                       int max_items = kMaxThermostatZones,
                                       bool has_area_col = true);
-int parse_entry_controls_records(std::string_view locks_raw,
-                                 std::string_view garages_raw,
-                                 std::vector<EntryControlItem> &out_items);
-int parse_vacuums_summary_records(std::string_view raw,
-                                  std::vector<VacuumUnitItem> &out_items);
 
 inline void sync_home_hub_for_active_area(std::string_view active_area_id,
                                           HomeHubState &hub = home_hub_state()) {

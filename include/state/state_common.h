@@ -29,6 +29,7 @@
 #endif
 
 #include "latter_protocol.h"
+#include "latter_json.h"
 
 #ifndef LATTER_NOINLINE
 #if defined(__GNUC__) || defined(__clang__)
@@ -324,54 +325,6 @@ inline constexpr std::string_view utf8_safe_prefix(std::string_view sv, size_t m
   return sv.substr(0U, end);
 }
 
-inline std::string proto_escape_subfield(std::string_view sv) {
-  std::string out;
-  out.reserve(sv.size());
-  for (char ch : sv) {
-    if (ch == '\\') {
-      out += "\\\\";
-    } else if (ch == '|') {
-      out += "\\p";
-    } else if (ch == ';') {
-      out += "\\s";
-    } else {
-      out.push_back(ch);
-    }
-  }
-  return out;
-}
-
-inline std::string proto_unescape_subfield(std::string_view sv) {
-  if (sv.find('\\') == std::string_view::npos) {
-    return std::string(sv);
-  }
-  std::string out;
-  out.reserve(sv.size());
-  for (size_t i = 0; i < sv.size(); ++i) {
-    if (sv[i] == '\\' && (i + 1U) < sv.size()) {
-      const char nxt = sv[i + 1U];
-      if (nxt == '\\') {
-        out.push_back('\\');
-        ++i;
-        continue;
-      }
-      if (nxt == 'p') {
-        out.push_back('|');
-        ++i;
-        continue;
-      }
-      if (nxt == 's') {
-        out.push_back(';');
-        ++i;
-        continue;
-      }
-    }
-    out.push_back(sv[i]);
-  }
-  return out;
-}
-
-
 template <size_t N>
 inline void copy_bounded_cstr(char (&dst)[N], std::string_view src) {
   static_assert(N > 0, "Destination buffer must be non-empty");
@@ -391,8 +344,8 @@ inline std::string_view trim_ascii_ws(std::string_view sv) noexcept {
 }
 
 
-// Zero-allocation tokenizer for \x1f-delimited Protocol v1 payloads
-inline size_t proto_split_fields(std::string_view payload, std::string_view *out, size_t max_fields, char sep = '\x1f') {
+// Zero-allocation tokenizer for explicit ASCII delimiter strings (CSV, alarms_summary, world_clocks_spec).
+inline size_t proto_split_fields(std::string_view payload, std::string_view *out, size_t max_fields, char sep) {
   if (payload.empty() || max_fields == 0) return 0;
   size_t count = 0;
   size_t start = 0;
@@ -515,35 +468,6 @@ inline void note_proto_truncated_records(const char *domain, uint32_t dropped = 
 #endif
 }
 
-
-inline void proto_check_field_count(const char *domain, std::string_view payload, size_t expected) {
-  const size_t got = payload.empty() ? 0 : (1U + static_cast<size_t>(
-      std::count(payload.begin(), payload.end(), kProtocolFieldSep)));
-  if (got < expected) {
-    const uint32_t count = ++proto_mismatch_warn_count();
-#if defined(USE_ESP32) && defined(ESP_LOGW)
-    if (count <= 8U || (count % 64U) == 0U) {
-      ESP_LOGW("latter_proto", "Domain '%s' truncated payload: got=%u expected=%u (total=%lu)",
-               domain != nullptr ? domain : "?",
-               static_cast<unsigned>(got),
-               static_cast<unsigned>(expected),
-               static_cast<unsigned long>(count));
-    }
-#else
-    (void)domain;
-    (void)count;
-#endif
-  } else if (got > expected) {
-#if defined(USE_ESP32) && defined(ESP_LOGD)
-    ESP_LOGD("latter_proto", "Domain '%s' forward-extended payload: got=%u expected=%u (tail ignored)",
-             domain != nullptr ? domain : "?",
-             static_cast<unsigned>(got),
-             static_cast<unsigned>(expected));
-#else
-    (void)domain;
-#endif
-  }
-}
 
 inline constexpr bool eq_ascii_ci_sv(std::string_view a, std::string_view b) noexcept {
   if (a.size() != b.size()) return false;

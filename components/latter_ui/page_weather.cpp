@@ -864,22 +864,16 @@ LATTER_NOINLINE void render_weather_forecast_subpage(Rgb565Surface &it, const Ui
   float week_min_f = 999.0f;
   float week_max_f = -999.0f;
   {
-    std::string_view recs[5];
-    const size_t n = proto_split_fields(ws.forecast_5d, recs, 5, kProtocolRecordSep);
+    ForecastDayRecord parsed_days[5];
+    const size_t n = parse_weather_forecast_5d(ws.forecast_5d, parsed_days, 5U);
     for (size_t r = 0; r < n; r++) {
-      std::string_view f[4];
-      if (proto_split_fields(recs[r], f, 4, '|') < 4U) continue;
       DayForecast &df = fc_days[fc_count++];
-      const std::string day_u = proto_unescape_subfield(f[0]);
-      const std::string cond_u = proto_unescape_subfield(f[1]);
-      const std::string hi_u = proto_unescape_subfield(f[2]);
-      const std::string lo_u = proto_unescape_subfield(f[3]);
-      copy_trunc(df.day, sizeof(df.day), day_u);
-      df.cond = cond_u;
-      copy_trunc_temp(df.hi_str, sizeof(df.hi_str), hi_u);
-      copy_trunc_temp(df.lo_str, sizeof(df.lo_str), lo_u);
-      df.has_hi = parse_forecast_temp_f(hi_u, is_metric, df.hi_f);
-      df.has_lo = parse_forecast_temp_f(lo_u, is_metric, df.lo_f);
+      copy_trunc(df.day, sizeof(df.day), parsed_days[r].day);
+      df.cond = parsed_days[r].cond;
+      copy_trunc_temp(df.hi_str, sizeof(df.hi_str), parsed_days[r].high);
+      copy_trunc_temp(df.lo_str, sizeof(df.lo_str), parsed_days[r].low);
+      df.has_hi = parse_forecast_temp_f(parsed_days[r].high, is_metric, df.hi_f);
+      df.has_lo = parse_forecast_temp_f(parsed_days[r].low, is_metric, df.lo_f);
       if (df.has_lo) week_min_f = std::min(week_min_f, df.lo_f);
       if (df.has_hi) week_max_f = std::max(week_max_f, df.hi_f);
     }

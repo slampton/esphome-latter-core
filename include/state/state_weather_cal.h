@@ -132,6 +132,52 @@ inline constexpr const char *normalize_weather_temp_unit(std::string_view sv) no
 bool parse_proto_weather_payload(std::string_view payload, WeatherState &st = weather_state());
 bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st = calendar_state());
 
+struct ForecastDayRecord {
+  std::string day;
+  std::string cond;
+  std::string high;
+  std::string low;
+};
+
+inline size_t parse_weather_forecast_5d(std::string_view raw, ForecastDayRecord *out, size_t max_records) {
+  if (raw.empty() || out == nullptr || max_records == 0U) return 0U;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0U;
+  size_t count = 0U;
+  std::string key_scratch;
+  while (cur.next_elem(arr) && count < max_records) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    ForecastDayRecord rec{};
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "d") {
+        ok = cur.read_scalar_as_string(rec.day);
+      } else if (key == "c") {
+        ok = cur.read_scalar_as_string(rec.cond);
+      } else if (key == "h") {
+        ok = cur.read_scalar_as_string(rec.high);
+      } else if (key == "l") {
+        ok = cur.read_scalar_as_string(rec.low);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (!rec.day.empty() || !rec.cond.empty()) {
+      out[count++] = std::move(rec);
+    }
+  }
+  return count;
+}
+
 struct CalendarRecord {
   std::string time;
   std::string title;
@@ -140,20 +186,38 @@ struct CalendarRecord {
 };
 
 inline size_t parse_calendar_records(std::string_view summary, CalendarRecord *out, size_t max_records) {
-  if (summary.empty() || out == nullptr || max_records == 0) return 0;
-  constexpr size_t kMaxRecords = 8;
-  std::string_view recs[kMaxRecords];
-  const size_t n = proto_split_fields(summary, recs, max_records < kMaxRecords ? max_records : kMaxRecords,
-                                   kProtocolRecordSep);
-  size_t count = 0;
-  for (size_t i = 0; i < n; i++) {
-    std::string_view f[4];
-    if (proto_split_fields(recs[i], f, 4, '|') != 4) continue;
-    out[count].time = proto_unescape_subfield(f[0]);
-    out[count].title = proto_unescape_subfield(f[1]);
-    out[count].location = proto_unescape_subfield(f[2]);
-    out[count].all_day = (f[3] == "1");
-    count++;
+  if (summary.empty() || out == nullptr || max_records == 0U) return 0U;
+  JsonCursor cur(summary);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0U;
+  size_t count = 0U;
+  std::string key_scratch;
+  while (cur.next_elem(arr) && count < max_records) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    CalendarRecord rec{};
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "t") {
+        ok = cur.read_string_or_null(rec.time);
+      } else if (key == "ti") {
+        ok = cur.read_string_or_null(rec.title);
+      } else if (key == "l") {
+        ok = cur.read_string_or_null(rec.location);
+      } else if (key == "ad") {
+        ok = cur.read_bool_or(rec.all_day, false);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    out[count++] = std::move(rec);
   }
   return count;
 }

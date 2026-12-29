@@ -1154,21 +1154,14 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   latter_core::shortcuts_state() = latter_core::ShortcutsState{};
   LATTER_CHECK(latter_core::load_hibernate_snapshot_if_cold());
 
-  std::vector<std::string> ac_tok(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT), "");
-  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_ID)] = "kitchen";
-  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::AREA_NAME)] = "Kitchen";
-  ac_tok[static_cast<size_t>(latter_core::AreaTelemetryField::COVERS_OPEN)] = "3";
-  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(build_proto_packet(1, 1, ac_tok)));
+  LATTER_CHECK(latter_core::parse_proto_area_telemetry_payload(
+      build_proto_kv_packet(1, 1, {{"area_id", "kitchen"}, {"area_name", "Kitchen"}, {"covers_open", "3"}})));
   LATTER_CHECK(latter_core::area_ctx_state().area_name == "Kitchen" && latter_core::area_ctx_state().covers_open == 3);
-  std::vector<std::string> med_tok(static_cast<size_t>(latter_core::DeviceMediaUrlsField::COUNT), "");
-  LATTER_CHECK(latter_core::parse_proto_device_media_urls_payload(build_proto_packet(1, 1, med_tok)));
+  LATTER_CHECK(latter_core::parse_proto_device_media_urls_payload(build_proto_json_packet(1, 1, "{}")));
   LATTER_CHECK(latter_core::area_ctx_state().wallpaper_url.empty());
 
-  std::vector<std::string> wx_tok(static_cast<size_t>(latter_core::WeatherField::COUNT), "");
-  wx_tok[static_cast<size_t>(latter_core::WeatherField::CONDITION)] = "rainy";
-  wx_tok[static_cast<size_t>(latter_core::WeatherField::TEMPERATURE)] = "59.0";
-  wx_tok[static_cast<size_t>(latter_core::WeatherField::SUN_STATE)] = "above_horizon";
-  LATTER_CHECK(latter_core::parse_proto_weather_payload(build_proto_packet(1, 1, wx_tok)));
+  LATTER_CHECK(latter_core::parse_proto_weather_payload(
+      build_proto_kv_packet(1, 1, {{"condition", "rainy"}, {"temperature", "59.0"}, {"sun_state", "above_horizon"}})));
   LATTER_CHECK(latter_core::weather_state().condition == "rainy");
 
   latter_core::area_ctx_state().area_name = std::string(80, 'y');
@@ -1267,18 +1260,13 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
     LATTER_CHECK(latter_core::has_effective_cameras_available());
 
     // Live empty remote_catalog & cameras_catalog immediately clear cold hints
-    std::vector<std::string> empty_rem(static_cast<size_t>(latter_core::RemoteCatalogField::COUNT), "");
-    empty_rem[static_cast<size_t>(latter_core::RemoteCatalogField::CHUNK_INDEX)] = "0";
-    empty_rem[static_cast<size_t>(latter_core::RemoteCatalogField::CHUNK_COUNT)] = "1";
-    empty_rem[static_cast<size_t>(latter_core::RemoteCatalogField::TOTAL_COUNT)] = "0";
-    LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_packet(9, 1, empty_rem)));
+    LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_json_packet(
+        9, 1, R"({"chunk_index":0,"chunk_count":1,"total_count":0,"slots_meta":[]})")));
     latter_core::remote_slots() = latter_core::remote_state().catalog_slots;
     LATTER_CHECK(!latter_core::has_effective_remote_available());
 
-    std::vector<std::string> empty_cam(static_cast<size_t>(latter_core::CamerasCatalogField::COUNT), "");
-    empty_cam[static_cast<size_t>(latter_core::CamerasCatalogField::CHUNK_INDEX)] = "0";
-    empty_cam[static_cast<size_t>(latter_core::CamerasCatalogField::CHUNK_COUNT)] = "1";
-    LATTER_CHECK(latter_core::parse_proto_cameras_catalog_payload(build_proto_packet(9, 1, empty_cam)));
+    LATTER_CHECK(latter_core::parse_proto_cameras_catalog_payload(build_proto_json_packet(
+        9, 1, R"({"chunk_index":0,"chunk_count":1,"cameras_summary":[]})")));
     LATTER_CHECK(!latter_core::has_effective_cameras_available());
 
     // Debounced flush writes once after 10s debounce
@@ -1349,7 +1337,7 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   reset_test_rpc_outbox();
   std::string combined_rpc;
   for (const auto &chunk : roam_outbox.published) combined_rpc += chunk;
-  LATTER_CHECK(combined_rpc.find("ble_beacon_mode=Handheld + Screen Off") != std::string::npos);
+  LATTER_CHECK(combined_rpc.find(R"(\"ble_beacon_mode\":\"Handheld + Screen Off\")") != std::string::npos);
 
   MockBleCtrl ble{};
   MockWifiCtrl wifi{};
@@ -2929,7 +2917,8 @@ void test_compiled_camera_and_power_supervisors() {
       LATTER_CHECK(!cam_listen_active() && intercom_session().phase() == IntercomPhase::Idle);
 
       std::vector<CameraRecord> cams;
-      const int cam_n = parse_cameras_records("camera.front|Front|porch|257|lock.front", cams);
+      const int cam_n = parse_cameras_records(
+          R"([{"id":"camera.front","n":"Front","a":"porch","c":257,"u":"lock.front"}])", cams);
       LATTER_CHECK(cam_n == 1 && cams[0].caps == 257U && cams[0].has_audio());
 
       (void)upsert_voice_timer_slot("va_t1", "Pasta", 300, 300, true, 10000U);

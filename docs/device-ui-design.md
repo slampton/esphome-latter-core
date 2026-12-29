@@ -454,7 +454,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-106 | Voice Visuals | 9-profile VA lineup (`Nebula`..`Jazzy`), P4 25 FPS hardware PPA + cached-LUT volumetric/perimeter engine, `LPK2` modular cel-sprite puppet (`Jazzy`), `Rings` retired. | Active (D-102, D-104, D-109) |
 | D-111 | Area UX | System per-Area `Pinned` category (`All Devices` retired), natural-alphabetical Area ordering, universal bottom Area telemetry bar, strict OS-wide gesture separation (`mode_bar_zone_top()`). | Active (D-112, D-113, D-116) |
 | D-114 | Control Grid | Unified `ui::ControlTileGrid` across 6 surfaces with compact 2-zone 38/62 header split. | Active (D-116) |
-| D-117 | Protocol | Protocol `v1` wire baseline (`latter_push_v1`, version-neutral internals; supersedes D-034 `v3` naming). | Active |
+| D-117 | Protocol | Protocol `v1` 100% Compact RFC 8259 JSON wire contract (`latter_push_v1`, zero-alloc `JsonCursor`/`JsonWriter`, `protocol_rev` + `proto_caps` decoupled from `LATTER_CORE_REV`, HKDF-SHA256 PIN session key derived from ESPHome Noise PSK). | Active |
 | D-120 | Remote | 3/4-slot non-scrolling Remote mode bar, single-source `DEVICES` switcher, long-press quick mute, anchored vertical Volume HUD popover, STT dictation slot. | Active (D-090, D-099, D-115) |
 | D-124 | Theme | Single-accent theme architecture (`accent_color` / `theme_primary`); `theme_secondary` retired; static `kPal*` palette consolidation. | Active |
 | D-127 | Action Pills | 3-tier semantic frosted-glass action pills (`resolve_action_pill_glass`): system accent (`theme_primary`) for routine actions, crimson strictly for destructive/live-transmission controls. | Active (D-125, D-131) |

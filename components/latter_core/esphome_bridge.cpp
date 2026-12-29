@@ -1,4 +1,5 @@
 #include "esphome_bridge.h"
+#include "latter_rpc.h"
 #include "state/device_runtime_state.h"
 
 #include "esphome/core/defines.h"
@@ -84,6 +85,31 @@ bool emit_api_rpc_event(std::string_view frame) {
   kv.key = esphome::ProgmemStringRef::from_lit("p");
   kv.value = esphome::ProgmemStringRef(frame.data(), frame.size());
   return esphome::api::global_api_server->send_homeassistant_action(req);
+}
+#endif
+
+#if defined(USE_API) && defined(USE_API_NOISE)
+bool refresh_pin_session_key_from_api() {
+  if (esphome::api::global_api_server == nullptr) {
+    latter_rpc::clear_pin_session_key();
+    return false;
+  }
+  const auto &noise_ctx = esphome::api::global_api_server->get_noise_ctx();
+  if (!noise_ctx.has_psk() || esphome::api::APINoiseContext::is_all_zeros(noise_ctx.get_psk())) {
+    latter_rpc::clear_pin_session_key();
+    return false;
+  }
+  const auto &prev_pin = latter_rpc::detail::pin_session_state();
+  const bool had_active = prev_pin.active;
+  char prev_kid[9]{};
+  if (had_active) {
+    std::memcpy(prev_kid, prev_pin.key_id, 9U);
+  }
+  const bool ok = latter_rpc::derive_pin_session_key_u32(noise_ctx.get_psk().data(), device_boot_id());
+  if (!ok || (had_active && std::memcmp(prev_pin.key_id, prev_kid, 8U) != 0)) {
+    runtime_state().nav.settings_pin_unlocked = false;
+  }
+  return ok;
 }
 #endif
 

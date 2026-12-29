@@ -34,6 +34,7 @@
 #include "../../include/hal_touch.h"
 #include "../../include/hal_video_stream.h"
 #include "../../include/latter_actions.h"
+#include "../../include/latter_json.h"
 #include "../../include/latter_protocol.h"
 #include "../../include/latter_rpc.h"
 #include "../../include/state/device_runtime_state.h"
@@ -123,14 +124,47 @@ inline constexpr PanelSpec5 kAllNinePanels[9] = {
     {"p4_1280x800_tab",   1280, 800, false, false,   0, 149, true,  150, true},
 };
 
-inline std::string build_proto_packet(uint32_t epoch, uint32_t rev,
-                                      const std::vector<std::string> &tokens) {
-  std::string out = "v1\x1f" + std::to_string(epoch) + "\x1f" + std::to_string(rev);
-  for (size_t i = 3; i < tokens.size(); ++i) {
-    out.push_back('\x1f');
-    out += tokens[i];
-  }
+inline std::string build_proto_json_packet(uint32_t epoch, uint32_t rev,
+                                           std::string_view data_json_object) {
+  std::string out;
+  out.reserve(data_json_object.size() + 48U);
+  latter_core::JsonWriter w(out);
+  w.begin_object();
+  w.kv_int("v", 1);
+  w.kv_u32("e", epoch);
+  w.kv_u32("r", rev);
+  w.key("d");
+  w.val_raw(data_json_object.empty() ? std::string_view("{}") : data_json_object);
+  w.end_object();
   return out;
+}
+
+inline std::string build_proto_kv_packet(
+    uint32_t epoch, uint32_t rev,
+    std::initializer_list<std::pair<std::string_view, std::string_view>> str_fields,
+    std::initializer_list<std::pair<std::string_view, std::string_view>> raw_fields = {}) {
+  std::string data;
+  latter_core::JsonWriter dw(data);
+  dw.begin_object();
+  for (const auto &kv : str_fields) {
+    dw.kv_str(kv.first, kv.second);
+  }
+  for (const auto &kv : raw_fields) {
+    dw.key(kv.first);
+    dw.val_raw(kv.second);
+  }
+  dw.end_object();
+  return build_proto_json_packet(epoch, rev, data);
+}
+
+inline std::string derive_test_pin_session_key(uint8_t seed_byte = 0x42U,
+                                               std::string_view boot_id = "1001") {
+  uint8_t psk[latter_rpc::kPinSessionKeyBytes]{};
+  for (size_t i = 0; i < latter_rpc::kPinSessionKeyBytes; ++i) {
+    psk[i] = static_cast<uint8_t>(seed_byte ^ static_cast<uint8_t>(i * 7U + 1U));
+  }
+  LATTER_CHECK(latter_rpc::derive_pin_session_key(psk, boot_id));
+  return std::string(latter_rpc::detail::pin_session_state().key_id);
 }
 
 inline bool is_valid_utf8(std::string_view sv) {
@@ -275,6 +309,7 @@ struct HostSurfaceFixture {
   }
 };
 
+void run_json_fuzz_tests();
 void run_protocol_rpc_tests();
 void run_state_prefs_nvs_tests();
 void run_power_audio_hal_tests();

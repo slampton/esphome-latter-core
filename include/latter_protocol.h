@@ -10,9 +10,17 @@
 namespace latter_core {
 
 static constexpr int kProtocolContractVersion = 1;
-static constexpr size_t kProtocolMinRequiredFields = 3;
-static constexpr char kProtocolFieldSep = '\x1f';
-static constexpr char kProtocolRecordSep = '\x1e';
+static constexpr int kProtocolRev = 1;
+static constexpr int kMinProtocolRev = 1;
+
+// Protocol capability bitmasks (advertised in device_hello manifest['proto_caps'])
+inline constexpr uint32_t kProtoCapJsonV1 = (1U << 0U);
+inline constexpr uint32_t kProtoCapHkdfPin = (1U << 1U);
+inline constexpr uint32_t kProtoCapIconCache = (1U << 2U);
+inline constexpr uint32_t kProtoCapMultiTouch = (1U << 3U);
+inline constexpr uint32_t kProtoCapCameraRoi = (1U << 4U);
+inline constexpr uint32_t kProtoCapTwoWayAudio = (1U << 5U);
+inline constexpr uint32_t kFirmwareProtoCapsMask = kProtoCapJsonV1 | kProtoCapHkdfPin;
 
 // Single-source wire & firmware contract limits (protocol/latter_v1.json['limits'])
 inline constexpr int kLimitRpcMaxPayloadBytes = 16384;
@@ -54,7 +62,7 @@ inline constexpr int kLimitCalendarSourceLabelMaxBytes = 32;
 inline constexpr int kLimitCalendarLocationsMaxRecords = 12;
 inline constexpr int kLimitCalendarLocationMaxBytes = 64;
 inline constexpr int kLimitCalendarWindowMaxEvents = 128;
-inline constexpr int kLimitCalendarWindowChunkSize = 12;
+inline constexpr int kLimitCalendarWindowChunkSize = 10;
 inline constexpr int kLimitCalendarWindowMaxChunks = 16;
 inline constexpr int kLimitCalendarWindowUidMaxBytes = 96;
 inline constexpr int kLimitCalendarWindowTitleMaxBytes = 64;
@@ -68,7 +76,7 @@ inline constexpr int kLimitAlarmsMax = 6;
 inline constexpr int kLimitTimersMax = 6;
 inline constexpr int kLimitDockItemsMax = 24;
 inline constexpr int kLimitPinnedItemsMax = 256;
-inline constexpr int kLimitShortcutsChunkSize = 18;
+inline constexpr int kLimitShortcutsChunkSize = 16;
 inline constexpr int kLimitShortcutsMaxChunks = 32;
 inline constexpr int kLimitShortcutLabelMaxChars = 24;
 inline constexpr int kLimitShortcutValueTextMaxBytes = 24;
@@ -103,9 +111,9 @@ inline constexpr size_t kDomainMaxPayloadBytesCamerasLive = 512U;
 inline constexpr size_t kDomainMaxPayloadBytesActiveMedia = 4096U;
 inline constexpr size_t kDomainMaxPayloadBytesRemoteCatalog = 8192U;
 inline constexpr size_t kDomainMaxPayloadBytesRemoteLive = 2048U;
-inline constexpr size_t kDomainMaxPayloadBytesWeatherForecast = 2048U;
+inline constexpr size_t kDomainMaxPayloadBytesWeatherForecast = 4096U;
 inline constexpr size_t kDomainMaxPayloadBytesCalendarAgenda = 4096U;
-inline constexpr size_t kDomainMaxPayloadBytesDevicePrefs = 4096U;
+inline constexpr size_t kDomainMaxPayloadBytesDevicePrefs = 8192U;
 inline constexpr size_t kDomainMaxPayloadBytesDevicePrefsPatch = 2048U;
 inline constexpr size_t kDomainMaxPayloadBytesShortcuts = 16384U;
 
@@ -293,331 +301,279 @@ inline constexpr ShortcutRouteSpec kShortcutRoutes[] = {
     {RouteId::SETTINGS_INFO, "settings:info", "Device Info", false, ShortcutRouteCap::NONE},
 };
 
-enum class ProtocolHeaderField : size_t {
-  HEADER_VERSION = 0,  // version (string)
-  HEADER_EPOCH = 1,  // epoch (u32)
-  HEADER_REV = 2,  // rev (u32)
-  COUNT = 3
-};
-
 // Domain: area_telemetry
 enum class AreaTelemetryField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  AREA_ID = 3,  // area_id (string)
-  AREA_NAME = 4,  // area_name (string)
-  BLE_CLOSEST_PROXY = 5,  // ble_closest_proxy (string)
-  AVAILABLE_DOMAINS = 6,  // available_domains (csv)
-  AREA_TEMP = 7,  // area_temp (string)
-  AREA_HUMIDITY = 8,  // area_humidity (string)
-  LIGHTS_ON = 9,  // lights_on (u16)
-  COVERS_OPEN = 10,  // covers_open (u16)
-  AREA_CLIMATES_SUMMARY = 11,  // area_climates_summary (records)
-  AREA_ICON = 12,  // area_icon (string)
-  AREA_AMBIENT_LIGHT = 13,  // area_ambient_light (string)
-  COUNT = 14
+  AREA_ID = 0,  // area_id (string)
+  AREA_NAME = 1,  // area_name (string)
+  BLE_CLOSEST_PROXY = 2,  // ble_closest_proxy (string)
+  AVAILABLE_DOMAINS = 3,  // available_domains (csv)
+  AREA_TEMP = 4,  // area_temp (string)
+  AREA_HUMIDITY = 5,  // area_humidity (string)
+  LIGHTS_ON = 6,  // lights_on (u16)
+  COVERS_OPEN = 7,  // covers_open (u16)
+  AREA_CLIMATES_SUMMARY = 8,  // area_climates_summary (array)
+  AREA_ICON = 9,  // area_icon (string)
+  AREA_AMBIENT_LIGHT = 10,  // area_ambient_light (string)
+  COUNT = 11
 };
 
 // Domain: device_media_urls
 enum class DeviceMediaUrlsField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  WALLPAPER_URL = 3,  // wallpaper_url (url)
-  SCREENSAVER_PHOTO_URL = 4,  // screensaver_photo_url (url)
-  COUNT = 5
+  WALLPAPER_URL = 0,  // wallpaper_url (url)
+  SCREENSAVER_PHOTO_URL = 1,  // screensaver_photo_url (url)
+  COUNT = 2
 };
 
 // Domain: device_runtime_config
 enum class DeviceRuntimeConfigField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  SITE_ID = 3,  // site_id (string)
-  ACTIVITY_CARD = 4,  // activity_card (bool)
-  ACTIVITY_SOURCES = 5,  // activity_sources (csv)
-  SECURITY_PIN_POLICY = 6,  // security_pin_policy (string)
-  HOME_CATEGORIES = 7,  // home_categories (csv)
-  LOCAL_TZ_INFO = 8,  // local_tz_info (string)
-  WORLD_CLOCKS_SUMMARY = 9,  // world_clocks_summary (string)
-  COUNT = 10
+  SITE_ID = 0,  // site_id (string)
+  ACTIVITY_CARD = 1,  // activity_card (bool)
+  ACTIVITY_SOURCES = 2,  // activity_sources (csv)
+  SECURITY_PIN_POLICY = 3,  // security_pin_policy (string)
+  HOME_CATEGORIES = 4,  // home_categories (csv)
+  LOCAL_TZ_INFO = 5,  // local_tz_info (object)
+  WORLD_CLOCKS_SUMMARY = 6,  // world_clocks_summary (array)
+  COUNT = 7
 };
 
 // Domain: home_hub_catalog
 enum class HomeHubCatalogField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  CHUNK_INDEX = 3,  // chunk_index (u16)
-  CHUNK_COUNT = 4,  // chunk_count (u16)
-  ALARMS_META = 5,  // alarms_meta (records)
-  THERMOSTATS_META = 6,  // thermostats_meta (records)
-  LOCKS_META = 7,  // locks_meta (records)
-  GARAGES_META = 8,  // garages_meta (records)
-  VACUUMS_META = 9,  // vacuums_meta (records)
-  BROADCAST_PHRASES = 10,  // broadcast_phrases (records)
-  COUNT = 11
+  CHUNK_INDEX = 0,  // chunk_index (u16)
+  CHUNK_COUNT = 1,  // chunk_count (u16)
+  ALARMS_META = 2,  // alarms_meta (array)
+  THERMOSTATS_META = 3,  // thermostats_meta (array)
+  LOCKS_META = 4,  // locks_meta (array)
+  GARAGES_META = 5,  // garages_meta (array)
+  VACUUMS_META = 6,  // vacuums_meta (array)
+  BROADCAST_PHRASES = 7,  // broadcast_phrases (array)
+  COUNT = 8
 };
 
 // Domain: home_hub_live
 enum class HomeHubLiveField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  CATALOG_REV = 3,  // catalog_rev (u32)
-  ALARMS_STATE = 4,  // alarms_state (records)
-  THERMOSTATS_STATE = 5,  // thermostats_state (records)
-  LOCKS_STATE = 6,  // locks_state (records)
-  GARAGES_STATE = 7,  // garages_state (records)
-  VACUUMS_STATE = 8,  // vacuums_state (records)
-  COUNT = 9
+  CATALOG_REV = 0,  // catalog_rev (u32)
+  ALARMS_STATE = 1,  // alarms_state (array)
+  THERMOSTATS_STATE = 2,  // thermostats_state (array)
+  LOCKS_STATE = 3,  // locks_state (array)
+  GARAGES_STATE = 4,  // garages_state (array)
+  VACUUMS_STATE = 5,  // vacuums_state (array)
+  COUNT = 6
 };
 
 // Domain: cameras_catalog
 enum class CamerasCatalogField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  CHUNK_INDEX = 3,  // chunk_index (u16)
-  CHUNK_COUNT = 4,  // chunk_count (u16)
-  CAMERA_SNAPSHOT_URL = 5,  // camera_snapshot_url (url)
-  CAMERA_STREAM_URL = 6,  // camera_stream_url (url)
-  CAMERAS_SUMMARY = 7,  // cameras_summary (records)
-  DOORBELL_REPLY_PHRASES = 8,  // doorbell_reply_phrases (records)
-  SCREENSAVER_CAMERAS = 9,  // screensaver_cameras (string)
-  COUNT = 10
+  CHUNK_INDEX = 0,  // chunk_index (u16)
+  CHUNK_COUNT = 1,  // chunk_count (u16)
+  CAMERA_SNAPSHOT_URL = 2,  // camera_snapshot_url (url)
+  CAMERA_STREAM_URL = 3,  // camera_stream_url (url)
+  CAMERAS_SUMMARY = 4,  // cameras_summary (array)
+  DOORBELL_REPLY_PHRASES = 5,  // doorbell_reply_phrases (array)
+  SCREENSAVER_CAMERAS = 6,  // screensaver_cameras (string)
+  COUNT = 7
 };
 
 // Domain: cameras_live
 enum class CamerasLiveField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  DOORBELL_TALK_STATE = 3,  // doorbell_talk_state (string)
-  COUNT = 4
+  DOORBELL_TALK_STATE = 0,  // doorbell_talk_state (string)
+  COUNT = 1
 };
 
 // Domain: active_media
 enum class MediaField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  STATE = 3,  // state (string)
-  TITLE = 4,  // title (string)
-  ARTIST = 5,  // artist (string)
-  ALBUM = 6,  // album (string)
-  DURATION = 7,  // duration (f32)
-  POSITION = 8,  // position (f32)
-  VOLUME = 9,  // volume (f32)
-  MEDIA_TYPE = 10,  // media_type (string)
-  ART_URL = 11,  // art_url (url)
-  ACTIVE_SPEAKER = 12,  // active_speaker (entity_id)
-  SPEAKER_NAME = 13,  // speaker_name (string)
-  LAST_SPEAKER = 14,  // last_speaker (entity_id)
-  LOCAL_SPEAKER = 15,  // local_speaker (entity_id)
-  IS_LOCAL = 16,  // is_local (bool)
-  SHUFFLE = 17,  // shuffle (bool)
-  REPEAT = 18,  // repeat (string)
-  MUTED = 19,  // muted (bool)
-  FAVORITE = 20,  // favorite (bool)
-  QUEUE_COUNT = 21,  // queue_count (u16)
-  MEDIA_CAPS = 22,  // media_caps (u16)
-  IS_DEFAULT_SPEAKER = 23,  // is_default_speaker (bool)
-  COUNT = 24
+  STATE = 0,  // state (string)
+  TITLE = 1,  // title (string)
+  ARTIST = 2,  // artist (string)
+  ALBUM = 3,  // album (string)
+  DURATION = 4,  // duration (f32)
+  POSITION = 5,  // position (f32)
+  VOLUME = 6,  // volume (f32)
+  MEDIA_TYPE = 7,  // media_type (string)
+  ART_URL = 8,  // art_url (url)
+  ACTIVE_SPEAKER = 9,  // active_speaker (entity_id)
+  SPEAKER_NAME = 10,  // speaker_name (string)
+  LAST_SPEAKER = 11,  // last_speaker (entity_id)
+  LOCAL_SPEAKER = 12,  // local_speaker (entity_id)
+  IS_LOCAL = 13,  // is_local (bool)
+  SHUFFLE = 14,  // shuffle (bool)
+  REPEAT = 15,  // repeat (string)
+  MUTED = 16,  // muted (bool)
+  FAVORITE = 17,  // favorite (bool)
+  QUEUE_COUNT = 18,  // queue_count (u16)
+  MEDIA_CAPS = 19,  // media_caps (u16)
+  IS_DEFAULT_SPEAKER = 20,  // is_default_speaker (bool)
+  COUNT = 21
 };
 
 // Domain: remote_catalog
 enum class RemoteCatalogField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  CHUNK_INDEX = 3,  // chunk_index (u16)
-  CHUNK_COUNT = 4,  // chunk_count (u16)
-  TOTAL_COUNT = 5,  // total_count (u16)
-  SLOTS_META = 6,  // slots_meta (records)
-  COUNT = 7
+  CHUNK_INDEX = 0,  // chunk_index (u16)
+  CHUNK_COUNT = 1,  // chunk_count (u16)
+  TOTAL_COUNT = 2,  // total_count (u16)
+  SLOTS_META = 3,  // slots_meta (array)
+  COUNT = 4
 };
 
 // Domain: remote_live
 enum class RemoteLiveField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  CATALOG_REV = 3,  // catalog_rev (u32)
-  ACTIVE_SLOT = 4,  // active_slot (u16)
-  CONFIGURED_COUNT = 5,  // configured_count (u16)
-  SLOT_STATES = 6,  // slot_states (string)
-  VOL_TARGET_NAME = 7,  // vol_target_name (string)
-  VOL_PCT = 8,  // vol_pct (f32)
-  VOL_MUTED = 9,  // vol_muted (bool)
-  VOL_CAPS = 10,  // vol_caps (u16)
-  REMOTE_CAPS = 11,  // remote_caps (u16)
-  SESSION_ACTIVE = 12,  // session_active (bool)
-  COUNT = 13
+  CATALOG_REV = 0,  // catalog_rev (u32)
+  ACTIVE_SLOT = 1,  // active_slot (u16)
+  CONFIGURED_COUNT = 2,  // configured_count (u16)
+  SLOT_STATES = 3,  // slot_states (string)
+  VOL_TARGET_NAME = 4,  // vol_target_name (string)
+  VOL_PCT = 5,  // vol_pct (f32)
+  VOL_MUTED = 6,  // vol_muted (bool)
+  VOL_CAPS = 7,  // vol_caps (u16)
+  REMOTE_CAPS = 8,  // remote_caps (u16)
+  SESSION_ACTIVE = 9,  // session_active (bool)
+  COUNT = 10
 };
 
 // Domain: weather_forecast
 enum class WeatherField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  CONDITION = 3,  // condition (string)
-  TEMPERATURE = 4,  // temperature (f32)
-  HUMIDITY = 5,  // humidity (f32)
-  WIND_SPEED = 6,  // wind_speed (f32)
-  WIND_BEARING = 7,  // wind_bearing (f32)
-  HIGH = 8,  // high (f32)
-  LOW = 9,  // low (f32)
-  FORECAST_5D = 10,  // forecast_5d (records)
-  SUN_STATE = 11,  // sun_state (string)
-  SUN_ELEVATION = 12,  // sun_elevation (f32)
-  SUN_AZIMUTH = 13,  // sun_azimuth (f32)
-  SUN_NEXT_RISING = 14,  // sun_next_rising (string)
-  SUN_NEXT_SETTING = 15,  // sun_next_setting (string)
-  MOON_PHASE = 16,  // moon_phase (string)
-  TEMP_UNIT = 17,  // temp_unit (string)
-  COUNT = 18
+  CONDITION = 0,  // condition (string)
+  TEMPERATURE = 1,  // temperature (f32)
+  HUMIDITY = 2,  // humidity (f32)
+  WIND_SPEED = 3,  // wind_speed (f32)
+  WIND_BEARING = 4,  // wind_bearing (f32)
+  HIGH = 5,  // high (f32)
+  LOW = 6,  // low (f32)
+  FORECAST_5D = 7,  // forecast_5d (array)
+  SUN_STATE = 8,  // sun_state (string)
+  SUN_ELEVATION = 9,  // sun_elevation (f32)
+  SUN_AZIMUTH = 10,  // sun_azimuth (f32)
+  SUN_NEXT_RISING = 11,  // sun_next_rising (string)
+  SUN_NEXT_SETTING = 12,  // sun_next_setting (string)
+  MOON_PHASE = 13,  // moon_phase (string)
+  TEMP_UNIT = 14,  // temp_unit (string)
+  COUNT = 15
 };
 
 // Domain: calendar_agenda
 enum class CalendarField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  SUMMARY = 3,  // summary (records)
-  EVENT_COUNT = 4,  // count (u16)
-  CALENDARS_META = 5,  // calendars_meta (records)
-  LOCATIONS_CATALOG = 6,  // locations_catalog (records)
-  COUNT = 7
+  SUMMARY = 0,  // summary (array)
+  EVENT_COUNT = 1,  // count (u16)
+  CALENDARS_META = 2,  // calendars_meta (array)
+  LOCATIONS_CATALOG = 3,  // locations_catalog (array)
+  COUNT = 4
 };
 
 // Domain: device_prefs
 enum class DevicePrefsField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  PREFS_SEQ = 3,  // prefs_seq (u32)
-  ACKED_BOOT_ID = 4,  // acked_boot_id (u32)
-  ACKED_CLIENT_SEQ = 5,  // acked_client_seq (u32)
-  WAKE_WORD_MODE = 6,  // wake_word_mode (string)
-  TAP_TO_WAKE = 7,  // tap_to_wake (string)
-  PICKUP_TO_WAKE = 8,  // pickup_to_wake (string)
-  BATTERY_SCREEN_TIMEOUT = 9,  // battery_screen_timeout (string)
-  DOCKED_IDLE_TIMEOUT = 10,  // docked_idle_timeout (string)
-  BATTERY_HIBERNATE_TIMEOUT = 11,  // battery_hibernate_timeout (string)
-  AUTO_BRIGHTNESS_MODE = 12,  // auto_brightness_mode (string)
-  MANUAL_BRIGHTNESS = 13,  // manual_brightness (u16)
-  DAY_BRIGHTNESS = 14,  // day_brightness (u16)
-  NIGHT_BRIGHTNESS = 15,  // night_brightness (u16)
-  DAY_START_HOUR = 16,  // day_start_hour (u16)
-  NIGHT_START_HOUR = 17,  // night_start_hour (u16)
-  BEDTIME_ACTIVE = 18,  // bedtime_active (bool)
-  BEDTIME_DISPLAY = 19,  // bedtime_display (string)
-  BEDTIME_BRIGHTNESS = 20,  // bedtime_brightness (u16)
-  BEDTIME_SCHEDULE = 21,  // bedtime_schedule (bool)
-  BEDTIME_START_HOUR = 22,  // bedtime_start_hour (u16)
-  BEDTIME_END_HOUR = 23,  // bedtime_end_hour (u16)
-  BEDTIME_MUTE_WAKE_WORD = 24,  // bedtime_mute_wake_word (bool)
-  SCREENSAVER_MODE = 25,  // screensaver_mode (string)
-  SCREENSAVER_STYLE = 26,  // screensaver_style (string)
-  SCREENSAVER_BRIGHTNESS = 27,  // screensaver_brightness (u16)
-  SCREENSAVER_CLOCK_FACE = 28,  // screensaver_clock_face (string)
-  SCREENSAVER_PHOTO_CLOCK = 29,  // screensaver_photo_clock (bool)
-  SCREENSAVER_CAMERA_LAYOUT = 30,  // screensaver_camera_layout (string)
-  SCREENSAVER_CAMERA_CLOCK = 31,  // screensaver_camera_clock (bool)
-  ACCENT_COLOR = 32,  // accent_color (string)
-  THEME_COLOR_HEX = 33,  // theme_color_hex (string)
-  GLASS_STYLE = 34,  // glass_style (string)
-  WALLPAPER_SCRIM = 35,  // wallpaper_scrim (string)
-  VA_VISUAL_PROFILE = 36,  // va_visual_profile (string)
-  START_SCREEN = 37,  // start_screen (string)
-  RETURN_TO_HOME_TIMEOUT = 38,  // return_to_home_timeout (string)
-  NAV_BAR_OVERFLOW = 39,  // nav_bar_overflow (string)
-  HOME_SCREEN_ENABLED = 40,  // home_screen_enabled (bool)
-  HOME_SHOW_DATE = 41,  // home_show_date (bool)
-  HOME_SHOW_TIME = 42,  // home_show_time (bool)
-  HOME_SHOW_WEATHER = 43,  // home_show_weather (bool)
-  HOME_SHOW_BATTERY = 44,  // home_show_battery (bool)
-  HOME_CLOCK_TAP_ACTION = 45,  // home_clock_tap_action (string)
-  HOME_DATE_TAP_ACTION = 46,  // home_date_tap_action (string)
-  HOME_WEATHER_TAP_ACTION = 47,  // home_weather_tap_action (string)
-  HOME_SUN = 48,  // home_sun (bool)
-  HOME_MOON = 49,  // home_moon (bool)
-  WAKE_GREETING = 50,  // wake_greeting (bool)
-  WEATHER_BACKGROUND = 51,  // weather_background (bool)
-  WEATHER_APP_BACKGROUND = 52,  // weather_app_background (bool)
-  WEATHER_SIM_CONDITION = 53,  // weather_sim_condition (string)
-  CLOCK_FACE = 54,  // clock_face (string)
-  TIME_FORMAT = 55,  // time_format (string)
-  SHOW_CLOCK_SECONDS = 56,  // show_clock_seconds (bool)
-  CLOCK_SHOW_WEATHER = 57,  // clock_show_weather (bool)
-  CLOCK_SHOW_ALARM = 58,  // clock_show_alarm (bool)
-  SHOW_UTC_CLOCK = 59,  // show_utc_clock (bool)
-  LOCAL_CLOCK_LABEL = 60,  // local_clock_label (string)
-  WORLD_CLOCKS = 61,  // world_clocks (string)
-  ALARMS_SUMMARY = 62,  // alarms_summary (string)
-  CALENDAR_DEFAULT_TAB = 63,  // calendar_default_tab (string)
-  CALENDAR_LOOKAHEAD_DAYS = 64,  // calendar_lookahead_days (u16)
-  CALENDAR_WEEK_START = 65,  // calendar_week_start (string)
-  MUSIC_DEFAULT_TAB = 66,  // music_default_tab (string)
-  MUSIC_AUTO_OPEN = 67,  // music_auto_open (string)
-  ALBUM_ART_STYLE = 68,  // album_art_style (string)
-  MUSIC_OVERLAY_STYLE = 69,  // music_overlay_style (string)
-  ALBUM_SORT_ORDER = 70,  // album_sort_order (string)
-  ARTIST_ALBUM_SORT_ORDER = 71,  // artist_album_sort_order (string)
-  PODCAST_SORT_ORDER = 72,  // podcast_sort_order (string)
-  CAMERA_DEFAULT_VIEW = 73,  // camera_default_view (string)
-  CAMERA_CAROUSEL_INTERVAL = 74,  // camera_carousel_interval (string)
-  CAMERA_FRAMING = 75,  // camera_framing (string)
-  CAMERA_STREAM_MODE = 76,  // camera_stream_mode (string)
-  CAMERA_DOORBELL_POPUP = 77,  // camera_doorbell_popup (string)
-  CAMERA_HUD_TIMEOUT = 78,  // camera_hud_timeout (string)
-  WAKE_SCREEN_ON_ASSIST = 79,  // wake_screen_on_assist (bool)
-  WW_SENS_OKAY_NABU = 80,  // ww_sens_okay_nabu (string)
-  WW_SENS_HEY_JARVIS = 81,  // ww_sens_hey_jarvis (string)
-  WW_SENS_HEY_MYCROFT = 82,  // ww_sens_hey_mycroft (string)
-  WW_CUTOFF_OKAY_NABU = 83,  // ww_cutoff_okay_nabu (u16)
-  WW_CUTOFF_HEY_JARVIS = 84,  // ww_cutoff_hey_jarvis (u16)
-  WW_CUTOFF_HEY_MYCROFT = 85,  // ww_cutoff_hey_mycroft (u16)
-  ALERT_VOLUME = 86,  // alert_volume (u16)
-  VOLUME_STEP_SIZE = 87,  // volume_step_size (u16)
-  GAME_SOUND_EFFECTS = 88,  // game_sound_effects (bool)
-  DO_NOT_DISTURB = 89,  // do_not_disturb (bool)
-  DND_ALLOW_CRITICAL = 90,  // dnd_allow_critical (bool)
-  NOTIFY_WAKE_POLICY = 91,  // notify_wake_policy (string)
-  SETTINGS_ACCESS_POLICY = 92,  // settings_access_policy (string)
-  BLE_BEACON_ENABLED = 93,  // ble_beacon_enabled (bool)
-  BLE_BEACON_MODE = 94,  // ble_beacon_mode (string)
-  TOOLS_ITEMS = 95,  // tools_items (csv)
-  GAMES_ITEMS = 96,  // games_items (csv)
-  COUNT = 97
+  PREFS_SEQ = 0,  // prefs_seq (u32)
+  ACKED_BOOT_ID = 1,  // acked_boot_id (u32)
+  ACKED_CLIENT_SEQ = 2,  // acked_client_seq (u32)
+  WAKE_WORD_MODE = 3,  // wake_word_mode (string)
+  TAP_TO_WAKE = 4,  // tap_to_wake (string)
+  PICKUP_TO_WAKE = 5,  // pickup_to_wake (string)
+  BATTERY_SCREEN_TIMEOUT = 6,  // battery_screen_timeout (string)
+  DOCKED_IDLE_TIMEOUT = 7,  // docked_idle_timeout (string)
+  BATTERY_HIBERNATE_TIMEOUT = 8,  // battery_hibernate_timeout (string)
+  AUTO_BRIGHTNESS_MODE = 9,  // auto_brightness_mode (string)
+  MANUAL_BRIGHTNESS = 10,  // manual_brightness (u16)
+  DAY_BRIGHTNESS = 11,  // day_brightness (u16)
+  NIGHT_BRIGHTNESS = 12,  // night_brightness (u16)
+  DAY_START_HOUR = 13,  // day_start_hour (u16)
+  NIGHT_START_HOUR = 14,  // night_start_hour (u16)
+  BEDTIME_ACTIVE = 15,  // bedtime_active (bool)
+  BEDTIME_DISPLAY = 16,  // bedtime_display (string)
+  BEDTIME_BRIGHTNESS = 17,  // bedtime_brightness (u16)
+  BEDTIME_SCHEDULE = 18,  // bedtime_schedule (bool)
+  BEDTIME_START_HOUR = 19,  // bedtime_start_hour (u16)
+  BEDTIME_END_HOUR = 20,  // bedtime_end_hour (u16)
+  BEDTIME_MUTE_WAKE_WORD = 21,  // bedtime_mute_wake_word (bool)
+  SCREENSAVER_MODE = 22,  // screensaver_mode (string)
+  SCREENSAVER_STYLE = 23,  // screensaver_style (string)
+  SCREENSAVER_BRIGHTNESS = 24,  // screensaver_brightness (u16)
+  SCREENSAVER_CLOCK_FACE = 25,  // screensaver_clock_face (string)
+  SCREENSAVER_PHOTO_CLOCK = 26,  // screensaver_photo_clock (bool)
+  SCREENSAVER_CAMERA_LAYOUT = 27,  // screensaver_camera_layout (string)
+  SCREENSAVER_CAMERA_CLOCK = 28,  // screensaver_camera_clock (bool)
+  ACCENT_COLOR = 29,  // accent_color (string)
+  THEME_COLOR_HEX = 30,  // theme_color_hex (string)
+  GLASS_STYLE = 31,  // glass_style (string)
+  WALLPAPER_SCRIM = 32,  // wallpaper_scrim (string)
+  VA_VISUAL_PROFILE = 33,  // va_visual_profile (string)
+  START_SCREEN = 34,  // start_screen (string)
+  RETURN_TO_HOME_TIMEOUT = 35,  // return_to_home_timeout (string)
+  NAV_BAR_OVERFLOW = 36,  // nav_bar_overflow (string)
+  HOME_SCREEN_ENABLED = 37,  // home_screen_enabled (bool)
+  HOME_SHOW_DATE = 38,  // home_show_date (bool)
+  HOME_SHOW_TIME = 39,  // home_show_time (bool)
+  HOME_SHOW_WEATHER = 40,  // home_show_weather (bool)
+  HOME_SHOW_BATTERY = 41,  // home_show_battery (bool)
+  HOME_CLOCK_TAP_ACTION = 42,  // home_clock_tap_action (string)
+  HOME_DATE_TAP_ACTION = 43,  // home_date_tap_action (string)
+  HOME_WEATHER_TAP_ACTION = 44,  // home_weather_tap_action (string)
+  HOME_SUN = 45,  // home_sun (bool)
+  HOME_MOON = 46,  // home_moon (bool)
+  WAKE_GREETING = 47,  // wake_greeting (bool)
+  WEATHER_BACKGROUND = 48,  // weather_background (bool)
+  WEATHER_APP_BACKGROUND = 49,  // weather_app_background (bool)
+  WEATHER_SIM_CONDITION = 50,  // weather_sim_condition (string)
+  CLOCK_FACE = 51,  // clock_face (string)
+  TIME_FORMAT = 52,  // time_format (string)
+  SHOW_CLOCK_SECONDS = 53,  // show_clock_seconds (bool)
+  CLOCK_SHOW_WEATHER = 54,  // clock_show_weather (bool)
+  CLOCK_SHOW_ALARM = 55,  // clock_show_alarm (bool)
+  SHOW_UTC_CLOCK = 56,  // show_utc_clock (bool)
+  LOCAL_CLOCK_LABEL = 57,  // local_clock_label (string)
+  WORLD_CLOCKS = 58,  // world_clocks (string)
+  ALARMS_SUMMARY = 59,  // alarms_summary (string)
+  CALENDAR_DEFAULT_TAB = 60,  // calendar_default_tab (string)
+  CALENDAR_LOOKAHEAD_DAYS = 61,  // calendar_lookahead_days (u16)
+  CALENDAR_WEEK_START = 62,  // calendar_week_start (string)
+  MUSIC_DEFAULT_TAB = 63,  // music_default_tab (string)
+  MUSIC_AUTO_OPEN = 64,  // music_auto_open (string)
+  ALBUM_ART_STYLE = 65,  // album_art_style (string)
+  MUSIC_OVERLAY_STYLE = 66,  // music_overlay_style (string)
+  ALBUM_SORT_ORDER = 67,  // album_sort_order (string)
+  ARTIST_ALBUM_SORT_ORDER = 68,  // artist_album_sort_order (string)
+  PODCAST_SORT_ORDER = 69,  // podcast_sort_order (string)
+  CAMERA_DEFAULT_VIEW = 70,  // camera_default_view (string)
+  CAMERA_CAROUSEL_INTERVAL = 71,  // camera_carousel_interval (string)
+  CAMERA_FRAMING = 72,  // camera_framing (string)
+  CAMERA_STREAM_MODE = 73,  // camera_stream_mode (string)
+  CAMERA_DOORBELL_POPUP = 74,  // camera_doorbell_popup (string)
+  CAMERA_HUD_TIMEOUT = 75,  // camera_hud_timeout (string)
+  WAKE_SCREEN_ON_ASSIST = 76,  // wake_screen_on_assist (bool)
+  WW_SENS_OKAY_NABU = 77,  // ww_sens_okay_nabu (string)
+  WW_SENS_HEY_JARVIS = 78,  // ww_sens_hey_jarvis (string)
+  WW_SENS_HEY_MYCROFT = 79,  // ww_sens_hey_mycroft (string)
+  WW_CUTOFF_OKAY_NABU = 80,  // ww_cutoff_okay_nabu (u16)
+  WW_CUTOFF_HEY_JARVIS = 81,  // ww_cutoff_hey_jarvis (u16)
+  WW_CUTOFF_HEY_MYCROFT = 82,  // ww_cutoff_hey_mycroft (u16)
+  ALERT_VOLUME = 83,  // alert_volume (u16)
+  VOLUME_STEP_SIZE = 84,  // volume_step_size (u16)
+  GAME_SOUND_EFFECTS = 85,  // game_sound_effects (bool)
+  DO_NOT_DISTURB = 86,  // do_not_disturb (bool)
+  DND_ALLOW_CRITICAL = 87,  // dnd_allow_critical (bool)
+  NOTIFY_WAKE_POLICY = 88,  // notify_wake_policy (string)
+  SETTINGS_ACCESS_POLICY = 89,  // settings_access_policy (string)
+  BLE_BEACON_ENABLED = 90,  // ble_beacon_enabled (bool)
+  BLE_BEACON_MODE = 91,  // ble_beacon_mode (string)
+  TOOLS_ITEMS = 92,  // tools_items (csv)
+  GAMES_ITEMS = 93,  // games_items (csv)
+  COUNT = 94
 };
 
 // Domain: device_prefs_patch
 enum class DevicePrefsPatchField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  PREFS_SEQ = 3,  // prefs_seq (u32)
-  ACKED_BOOT_ID = 4,  // acked_boot_id (u32)
-  ACKED_CLIENT_SEQ = 5,  // acked_client_seq (u32)
-  CHANGES = 6,  // changes (records)
-  COUNT = 7
+  PREFS_SEQ = 0,  // prefs_seq (u32)
+  ACKED_BOOT_ID = 1,  // acked_boot_id (u32)
+  ACKED_CLIENT_SEQ = 2,  // acked_client_seq (u32)
+  CHANGES = 3,  // changes (object)
+  COUNT = 4
 };
 
 // Domain: shortcuts
 enum class ShortcutsField : size_t {
-  HEADER_VERSION = 0,
-  HEADER_EPOCH = 1,
-  HEADER_REV = 2,
-  CHUNK_INDEX = 3,  // chunk_index (u16)
-  CHUNK_COUNT = 4,  // chunk_count (u16)
-  DOCK_ITEMS = 5,  // dock_items (records)
-  PINNED_TOTAL = 6,  // pinned_total (u16)
-  PINNED_ITEMS = 7,  // pinned_items (records)
-  PINNED_PAGE_TITLES = 8,  // pinned_page_titles (records)
-  COUNT = 9
+  CHUNK_INDEX = 0,  // chunk_index (u16)
+  CHUNK_COUNT = 1,  // chunk_count (u16)
+  DOCK_ITEMS = 2,  // dock_items (array)
+  PINNED_TOTAL = 3,  // pinned_total (u16)
+  PINNED_ITEMS = 4,  // pinned_items (array)
+  PINNED_PAGE_TITLES = 5,  // pinned_page_titles (object)
+  COUNT = 6
 };
 
 enum class PrefContractDomain : uint8_t {

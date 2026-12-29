@@ -1188,7 +1188,6 @@ inline std::string format_remote_entity_fallback(const std::string &ent) {
 }
 
 
-void parse_latter_remote_slots_summary(const std::string &summary);
 int collect_configured_remote_slots(std::vector<int> &out_slots);
 int collect_other_remote_slots(int active_slot, std::vector<int> &out_slots);
 int resolve_active_remote_slot(int active_slot);
@@ -1539,7 +1538,6 @@ std::string build_carousel_camera_url(const std::string &base_cam_url,
                                       uint32_t now_ms);
 
 bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms = 0U);
-bool try_handle_pin_session_key_command(std::string_view cmd);
 
 void apply_api_ha_connected_state(uint32_t now_ms);
 inline void mark_api_ha_actions_ready() noexcept { link_state().ha_actions_pending = false; }

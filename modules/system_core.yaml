@@ -67,6 +67,7 @@ esphome:
             latter_core::boot_timing_note(latter_core::BootMilestone::BOOT_LATE, millis());
             latter_core::ensure_persisted_prefs_loaded();
             latter_rpc::bind_sink(nullptr, &latter_core::emit_api_rpc_event_sink);
+            latter_core::refresh_pin_session_key_from_api();
             #ifdef USE_LATTER_BEACON
             {
               char beacon_uuid_buf[37] = {};
@@ -147,6 +148,7 @@ api:
           const bool is_ha = client_info.find("Home Assistant") != std::string::npos;
           if (is_ha) {
             latter_core::apply_api_ha_connected_state(now_ms);
+            latter_core::refresh_pin_session_key_from_api();
           }
           latter_core::link_report_api_connected(is_ha, now_ms);
           auto &r = latter_core::runtime_state();
@@ -166,7 +168,9 @@ api:
           condition:
             lambda: 'return client_info.find("Home Assistant") != std::string::npos;'
           then:
-            - lambda: 'latter_core::mark_api_ha_actions_ready();'
+            - lambda: |-
+                latter_core::mark_api_ha_actions_ready();
+                latter_core::refresh_pin_session_key_from_api();
             - script.execute: send_device_hello
   on_client_disconnected:
     then:
@@ -235,7 +239,6 @@ api:
       then:
         - lambda: |-
             const std::string_view sv_cmd(command.c_str(), command.size());
-            if (latter_core::try_handle_pin_session_key_command(sv_cmd)) return;
             id(handle_device_command).execute(std::string(sv_cmd));
 
     # Reset to defaults (Latter Studio / latter.reset_device). Same panel hand-off as Restart Device:
