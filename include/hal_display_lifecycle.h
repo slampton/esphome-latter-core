@@ -42,6 +42,18 @@ inline constexpr bool poll_anchored_tick(uint32_t &anchor_ms, uint32_t now_ms,
   return true;
 }
 
+// Guards ESPHome OnlineImage downloads: while a download is active (< timeout_ms), callers
+// must not overwrite inflight_url or invoke update() (which OnlineImage drops while busy,
+// corrupting loaded_url on completion). When the active download completes, its callback
+// compares desired_url != loaded_url and schedules the new URL cleanly.
+inline constexpr bool is_inflight_download_busy(std::string_view inflight_url,
+                                                uint32_t started_ms, uint32_t now_ms,
+                                                uint32_t timeout_ms = 15000U) noexcept {
+  if (inflight_url.empty()) return false;
+  if (started_ms == 0U) return true;
+  return (now_ms - started_ms) < timeout_ms;
+}
+
 constexpr bool screensaver_allowed_for_power(uint8_t screensaver_mode,
                                              bool is_stationary,
                                              bool usb_connected) noexcept {

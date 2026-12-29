@@ -657,6 +657,7 @@ void LatterRuntime::on_boot_button_press() noexcept {
 void LatterRuntime::on_remote_album_art_finished() noexcept {
   auto &rs = runtime_state();
   const auto &ms = media_state();
+  this->inflight_art_started_ms_ = 0U;
   if (!can_fetch_online_art_now(rs, true)) {
     rs.music.inflight_art_url.clear();
     rs.music.loaded_art_url.clear();
@@ -680,6 +681,7 @@ void LatterRuntime::on_remote_album_art_finished() noexcept {
 
 void LatterRuntime::on_remote_album_art_error() noexcept {
   auto &rs = runtime_state();
+  this->inflight_art_started_ms_ = 0U;
   rs.music.inflight_art_url.clear();
   rs.music.loaded_art_url.clear();
 }
@@ -687,6 +689,7 @@ void LatterRuntime::on_remote_album_art_error() noexcept {
 void LatterRuntime::on_home_wallpaper_finished() noexcept {
   const uint32_t now_ms = ::esphome::millis();
   auto &rs = runtime_state();
+  this->inflight_wp_started_ms_ = 0U;
   if (!can_fetch_online_art_now(rs, false)) {
     rs.music.inflight_wallpaper_url.clear();
     rs.music.loaded_wallpaper_url.clear();
@@ -701,6 +704,11 @@ void LatterRuntime::on_home_wallpaper_finished() noexcept {
                                       : area_ctx_state().wallpaper_url;
   rs.music.inflight_wallpaper_url.clear();
   boot_timing_note(BootMilestone::WALLPAPER_DONE, now_ms);
+  const auto &ac = area_ctx_state();
+  if (!ac.wallpaper_url.empty() && !is_day_night_sky_wallpaper_url(ac.wallpaper_url) &&
+      ac.wallpaper_url != rs.music.loaded_wallpaper_url) {
+    this->fetch_wallpaper_debounced();
+  }
   if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
     ui_bridge().mark_dirty_full();
     ui_bridge().schedule_disp_update();
@@ -712,6 +720,7 @@ void LatterRuntime::on_home_wallpaper_finished() noexcept {
 
 void LatterRuntime::on_home_wallpaper_error() noexcept {
   auto &rs = runtime_state();
+  this->inflight_wp_started_ms_ = 0U;
   rs.music.inflight_wallpaper_url.clear();
   rs.music.loaded_wallpaper_url.clear();
   const uint32_t now_ms = ::esphome::millis();
@@ -722,6 +731,7 @@ void LatterRuntime::on_home_wallpaper_error() noexcept {
 
 void LatterRuntime::on_screensaver_photo_finished() noexcept {
   auto &rs = runtime_state();
+  this->inflight_ss_started_ms_ = 0U;
   if (!can_fetch_online_art_now(rs, false)) {
     rs.music.inflight_screensaver_photo_url.clear();
     rs.music.loaded_screensaver_photo_url.clear();
@@ -733,6 +743,11 @@ void LatterRuntime::on_screensaver_photo_finished() noexcept {
                                              : area_ctx_state().screensaver_photo_url;
   rs.music.inflight_screensaver_photo_url.clear();
   rs.music.screensaver_photo_failed = false;
+  const auto &ac = area_ctx_state();
+  if (rs.nav.display_power_state == 1 && !ac.screensaver_photo_url.empty() &&
+      ac.screensaver_photo_url != rs.music.loaded_screensaver_photo_url) {
+    this->fetch_screensaver_photo_debounced();
+  }
   if (rs.nav.display_power_state == 1 && !rs.nav.is_hibernating) {
     this->sync_display_brightness(false);
     ui_bridge().mark_dirty_full();
@@ -750,6 +765,7 @@ void LatterRuntime::on_screensaver_photo_finished() noexcept {
 
 void LatterRuntime::on_screensaver_photo_error() noexcept {
   auto &rs = runtime_state();
+  this->inflight_ss_started_ms_ = 0U;
   rs.music.inflight_screensaver_photo_url.clear();
   rs.music.loaded_screensaver_photo_url.clear();
   rs.music.screensaver_photo_failed = true;
@@ -2793,10 +2809,12 @@ void LatterRuntime::speaker_activate_target(bool transfer_queue, uint32_t now_ms
                                 this->is_local_mp_paused(), now_ms)) {
     this->sync_audio_hw(kHwHintForceMute);
   }
-  if (!transfer_queue && spk_changed) {
+  if (spk_changed) {
     this->stop_remote_art_fetch();
-    ui_bridge().release_remote_album_art();
-    m_spk.loaded_art_url.clear();
+    if (!transfer_queue) {
+      ui_bridge().release_remote_album_art();
+      m_spk.loaded_art_url.clear();
+    }
   } else {
     this->fetch_remote_art_debounced();
   }
@@ -2879,8 +2897,12 @@ void LatterRuntime::execute_remote_art_fetch_check_() noexcept {
     return;
   }
   this->fetch_remote_art_pending_ = false;
+  const uint32_t now_ms = ::esphome::millis();
   const auto &rs = runtime_state();
   const auto &ms = media_state();
+  if (is_inflight_download_busy(rs.music.inflight_art_url, this->inflight_art_started_ms_, now_ms)) {
+    return;
+  }
   const auto &rem = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)];
   const bool loaded = rem.width_fn != nullptr && rem.width_fn(rem.ctx) > 0;
   if (!can_fetch_online_art_now(rs, true) || (rs.nav.gui_page != PageId::MUSIC) ||
@@ -2892,6 +2914,7 @@ void LatterRuntime::execute_remote_art_fetch_check_() noexcept {
   ui_bridge().prepare_online_art_psram_if_cold(loaded);
   if (!can_start_online_art_fetch(loaded)) return;
   runtime_state().music.inflight_art_url = ms.art_url;
+  this->inflight_art_started_ms_ = (now_ms != 0U) ? now_ms : 1U;
   if (rem.set_url_and_update_fn != nullptr) {
     rem.set_url_and_update_fn(rem.ctx, runtime_state().music.inflight_art_url);
   }
@@ -2909,6 +2932,10 @@ void LatterRuntime::step_remote_art_wait_(uint32_t now_ms) noexcept {
       this->fetch_remote_art_pending_ = false;
       const auto &rs = runtime_state();
       const auto &ms = media_state();
+      if (is_inflight_download_busy(
+              rs.music.inflight_art_url, this->inflight_art_started_ms_, now_ms)) {
+        return;
+      }
       const auto &rem = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)];
       const bool loaded = rem.width_fn != nullptr && rem.width_fn(rem.ctx) > 0;
       if (!can_fetch_online_art_now(rs, true) || (rs.nav.gui_page != PageId::MUSIC) ||
@@ -2920,6 +2947,7 @@ void LatterRuntime::step_remote_art_wait_(uint32_t now_ms) noexcept {
       ui_bridge().prepare_online_art_psram_if_cold(loaded);
       if (!can_start_online_art_fetch(loaded)) return;
       runtime_state().music.inflight_art_url = ms.art_url;
+      this->inflight_art_started_ms_ = (now_ms != 0U) ? now_ms : 1U;
       if (rem.set_url_and_update_fn != nullptr) {
         rem.set_url_and_update_fn(rem.ctx, runtime_state().music.inflight_art_url);
       }
@@ -2947,8 +2975,13 @@ void LatterRuntime::fetch_wallpaper_debounced() noexcept {
 }
 
 void LatterRuntime::execute_wallpaper_fetch_check_() noexcept {
+  const uint32_t now_ms = ::esphome::millis();
   const auto &rs = runtime_state();
   const auto &ac = area_ctx_state();
+  if (is_inflight_download_busy(
+          rs.music.inflight_wallpaper_url, this->inflight_wp_started_ms_, now_ms)) {
+    return;
+  }
   const bool loaded = this->home_wallpaper_loaded();
   bool can_go = can_fetch_online_art_now(rs, true) && !rs.voice.active &&
                 rs.voice.status_text.empty() && !this->is_local_mp_playing() &&
@@ -2959,13 +2992,13 @@ void LatterRuntime::execute_wallpaper_fetch_check_() noexcept {
     can_go = can_start_online_art_fetch(loaded);
   }
   if (!can_go) {
-    const uint32_t now_ms = ::esphome::millis();
     if (clear_boot_sync_wallpaper_pending(now_ms)) {
       this->on_boot_sync_settled(now_ms);
     }
     return;
   }
   runtime_state().music.inflight_wallpaper_url = ac.wallpaper_url;
+  this->inflight_wp_started_ms_ = (now_ms != 0U) ? now_ms : 1U;
   const auto &wp = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::HomeWallpaper)];
   if (wp.set_url_and_update_fn != nullptr) {
     wp.set_url_and_update_fn(wp.ctx, runtime_state().music.inflight_wallpaper_url);
@@ -2977,14 +3010,19 @@ void LatterRuntime::stop_wallpaper_fetch() noexcept {
 }
 
 void LatterRuntime::fetch_screensaver_photo_now() noexcept {
+  const uint32_t now_ms = ::esphome::millis();
   auto &rs = runtime_state();
   const auto &ac = area_ctx_state();
+  if (is_inflight_download_busy(
+          rs.music.inflight_screensaver_photo_url, this->inflight_ss_started_ms_, now_ms)) {
+    return;
+  }
   const bool ss_loaded = this->screensaver_photo_loaded();
   const bool wp_loaded = this->home_wallpaper_loaded();
   if (!can_fetch_online_art_now(rs, false) || (rs.nav.display_power_state != 1) ||
       rs.voice.active || !rs.voice.status_text.empty() || this->is_local_mp_playing() ||
       (std::string_view(effective_screensaver_style_cstr(
-           persisted_prefs(), rs, ::esphome::millis())) != "Photo Frame") ||
+           persisted_prefs(), rs, now_ms)) != "Photo Frame") ||
       ac.screensaver_photo_url.empty() ||
       (ac.screensaver_photo_url == rs.music.loaded_screensaver_photo_url && ss_loaded) ||
       ui_bridge().can_reuse_wallpaper_for_photo_frame(
@@ -3002,6 +3040,7 @@ void LatterRuntime::fetch_screensaver_photo_now() noexcept {
     return;
   }
   rs.music.inflight_screensaver_photo_url = ac.screensaver_photo_url;
+  this->inflight_ss_started_ms_ = (now_ms != 0U) ? now_ms : 1U;
   const auto &ss = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::ScreensaverPhoto)];
   if (ss.set_url_and_update_fn != nullptr) {
     ss.set_url_and_update_fn(ss.ctx, rs.music.inflight_screensaver_photo_url);
@@ -3268,6 +3307,8 @@ void LatterRuntime::stop_and_release_all_fetchers(bool keep_wallpaper) noexcept 
   this->cancel_scheduled_timeout(kTimeoutFetchOnDemandCamId);
   auto &rs = runtime_state();
   cam_download_in_progress() = false;
+  this->inflight_art_started_ms_ = 0U;
+  this->inflight_ss_started_ms_ = 0U;
   rs.music.inflight_art_url.clear();
   rs.music.loaded_art_url.clear();
   rs.music.inflight_screensaver_photo_url.clear();
@@ -3282,6 +3323,7 @@ void LatterRuntime::stop_and_release_all_fetchers(bool keep_wallpaper) noexcept 
   this->release_screensaver_photo_art();
   ui.release_camera_snapshot_art();
   if (!keep_wallpaper) {
+    this->inflight_wp_started_ms_ = 0U;
     rs.music.inflight_wallpaper_url.clear();
     rs.music.loaded_wallpaper_url.clear();
     ui.release_home_wallpaper_art();
@@ -4232,7 +4274,7 @@ void LatterRuntime::tick_1s_(uint32_t now_1s_ms) noexcept {
   }
   const auto &pt = profiler_timer_state();
   if (profiler_enabled() && (rs.nav.display_power_state != pt.last_logged_pwr_state ||
-                             (now_1s_ms - pt.last_10s_log_ms >= 10000U))) {
+                             (now_1s_ms - pt.last_10s_log_ms >= 9950U))) {
     const char *trig =
         (rs.nav.display_power_state != pt.last_logged_pwr_state) ? "STATE_CHG" : "10S_TICK";
     profiler_mark_power_logged(now_1s_ms, rs.nav.display_power_state);

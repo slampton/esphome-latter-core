@@ -1014,7 +1014,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026122902L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026122903L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -4045,6 +4045,14 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
                   MockCont::StartAlarm);
     static_assert(merge_audio_hw_cont(MockCont::None, MockCont::StartVa, MockCont::None) ==
                   MockCont::StartVa);
+
+    // 3d. is_inflight_download_busy guards ESPHome OnlineImage active downloads against
+    //     inflight_url overwrite (which otherwise corrupts loaded_url on completion).
+    static_assert(!is_inflight_download_busy("", 1000U, 1050U));
+    static_assert(is_inflight_download_busy("http://ha/art?v=1", 1000U, 1500U));
+    static_assert(is_inflight_download_busy("http://ha/art?v=1", 1000U, 15999U));
+    static_assert(!is_inflight_download_busy("http://ha/art?v=1", 1000U, 16000U));
+    static_assert(is_inflight_download_busy("http://ha/art?v=1", 0U, 16000U));
   }
 }
 

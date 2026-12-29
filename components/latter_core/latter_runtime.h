@@ -1133,6 +1133,9 @@ class LatterRuntime final : public ILatterRuntime,
   bool fetch_remote_art_pending_{false};
   uint8_t remote_art_wait_stage_{0U};  // 0=idle, 1=wait_not_playing, 2=delay_250ms
   uint32_t remote_art_wait_ms_{0U};
+  uint32_t inflight_art_started_ms_{0U};
+  uint32_t inflight_wp_started_ms_{0U};
+  uint32_t inflight_ss_started_ms_{0U};
   bool listening_after_pause_pending_{false};
 
   // Non-blocking FSM state
