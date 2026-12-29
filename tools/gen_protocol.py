@@ -29,8 +29,166 @@ _ALLOWED_SHORTCUT_ROUTE_KEYS: Final[frozenset[str]] = frozenset(
 )
 _ALLOWED_NON_FW_CATALOG_KEYS: Final[frozenset[str]] = frozenset({"token", "capability"})
 _REQUIRED_PREF_SPEC_KEYS: Final[frozenset[str]] = frozenset(
-    {"key", "domain", "default", "options", "min", "max", "step", "capability"}
+    {"key", "domain", "default", "options", "min", "max", "step", "capability", "tlv_id"}
 )
+_VOLATILE_PREF_KEYS: Final[frozenset[str]] = frozenset({"weather_sim_condition"})
+
+# Exact PrefKey enum order (matches include/state/state_prefs.h::PrefKey 0..89).
+_PREF_KEY_ORDER: Final[tuple[tuple[str, str], ...]] = (
+    ("WAKE_WORD_MODE", "wake_word_mode"),
+    ("TAP_TO_WAKE", "tap_to_wake"),
+    ("PICKUP_TO_WAKE", "pickup_to_wake"),
+    ("BATTERY_SCREEN_TIMEOUT", "battery_screen_timeout"),
+    ("DOCKED_IDLE_TIMEOUT", "docked_idle_timeout"),
+    ("BATTERY_HIBERNATE_TIMEOUT", "battery_hibernate_timeout"),
+    ("SCREENSAVER_MODE", "screensaver_mode"),
+    ("SCREENSAVER_STYLE", "screensaver_style"),
+    ("AUTO_BRIGHTNESS_MODE", "auto_brightness_mode"),
+    ("MANUAL_BRIGHTNESS", "manual_brightness"),
+    ("DAY_BRIGHTNESS", "day_brightness"),
+    ("NIGHT_BRIGHTNESS", "night_brightness"),
+    ("DAY_START_HOUR", "day_start_hour"),
+    ("NIGHT_START_HOUR", "night_start_hour"),
+    ("ACCENT_COLOR", "accent_color"),
+    ("VA_VISUAL_PROFILE", "va_visual_profile"),
+    ("START_SCREEN", "start_screen"),
+    ("CLOCK_FACE", "clock_face"),
+    ("TIME_FORMAT", "time_format"),
+    ("WEATHER_BACKGROUND", "weather_background"),
+    ("HOME_SUN", "home_sun"),
+    ("HOME_MOON", "home_moon"),
+    ("WAKE_GREETING", "wake_greeting"),
+    ("ALBUM_ART_STYLE", "album_art_style"),
+    ("MUSIC_OVERLAY_STYLE", "music_overlay_style"),
+    ("ALBUM_SORT_ORDER", "album_sort_order"),
+    ("ARTIST_ALBUM_SORT_ORDER", "artist_album_sort_order"),
+    ("PODCAST_SORT_ORDER", "podcast_sort_order"),
+    ("WW_SENS_OKAY_NABU", "ww_sens_okay_nabu"),
+    ("WW_SENS_HEY_JARVIS", "ww_sens_hey_jarvis"),
+    ("WW_SENS_HEY_MYCROFT", "ww_sens_hey_mycroft"),
+    ("WAKE_SCREEN_ON_ASSIST", "wake_screen_on_assist"),
+    ("ALERT_VOLUME", "alert_volume"),
+    ("VOLUME_STEP_SIZE", "volume_step_size"),
+    ("GAME_SOUND_EFFECTS", "game_sound_effects"),
+    ("BLE_BEACON_ENABLED", "ble_beacon_enabled"),
+    ("BLE_BEACON_MODE", "ble_beacon_mode"),
+    ("HOME_SCREEN_ENABLED", "home_screen_enabled"),
+    ("RETURN_TO_HOME_TIMEOUT", "return_to_home_timeout"),
+    ("HOME_CLOCK_TAP_ACTION", "home_clock_tap_action"),
+    ("SHOW_UTC_CLOCK", "show_utc_clock"),
+    ("WORLD_CLOCKS", "world_clocks"),
+    ("ALARMS_SUMMARY", "alarms_summary"),
+    ("LOCAL_CLOCK_LABEL", "local_clock_label"),
+    ("TOOLS_ITEMS", "tools_items"),
+    ("GAMES_ITEMS", "games_items"),
+    ("HOME_DATE_TAP_ACTION", "home_date_tap_action"),
+    ("CALENDAR_LOOKAHEAD_DAYS", "calendar_lookahead_days"),
+    ("CALENDAR_WEEK_START", "calendar_week_start"),
+    ("BEDTIME_ACTIVE", "bedtime_active"),
+    ("BEDTIME_DISPLAY", "bedtime_display"),
+    ("BEDTIME_SCHEDULE", "bedtime_schedule"),
+    ("BEDTIME_START_HOUR", "bedtime_start_hour"),
+    ("BEDTIME_END_HOUR", "bedtime_end_hour"),
+    ("BEDTIME_BRIGHTNESS", "bedtime_brightness"),
+    ("CAMERA_DEFAULT_VIEW", "camera_default_view"),
+    ("CAMERA_CAROUSEL_INTERVAL", "camera_carousel_interval"),
+    ("CAMERA_FRAMING", "camera_framing"),
+    ("CAMERA_STREAM_MODE", "camera_stream_mode"),
+    ("CAMERA_DOORBELL_POPUP", "camera_doorbell_popup"),
+    ("SCREENSAVER_PHOTO_CLOCK", "screensaver_photo_clock"),
+    ("WEATHER_APP_BACKGROUND", "weather_app_background"),
+    ("DO_NOT_DISTURB", "do_not_disturb"),
+    ("MUSIC_AUTO_OPEN", "music_auto_open"),
+    ("GLASS_STYLE", "glass_style"),
+    ("HOME_SHOW_DATE", "home_show_date"),
+    ("HOME_SHOW_TIME", "home_show_time"),
+    ("HOME_SHOW_WEATHER", "home_show_weather"),
+    ("HOME_WEATHER_TAP_ACTION", "home_weather_tap_action"),
+    ("HOME_SHOW_BATTERY", "home_show_battery"),
+    ("SETTINGS_ACCESS_POLICY", "settings_access_policy"),
+    ("BEDTIME_MUTE_WAKE_WORD", "bedtime_mute_wake_word"),
+    ("NOTIFY_WAKE_POLICY", "notify_wake_policy"),
+    ("DND_ALLOW_CRITICAL", "dnd_allow_critical"),
+    ("SCREENSAVER_BRIGHTNESS", "screensaver_brightness"),
+    ("WALLPAPER_SCRIM", "wallpaper_scrim"),
+    ("CALENDAR_DEFAULT_TAB", "calendar_default_tab"),
+    ("MUSIC_DEFAULT_TAB", "music_default_tab"),
+    ("CAMERA_HUD_TIMEOUT", "camera_hud_timeout"),
+    ("SHOW_CLOCK_SECONDS", "show_clock_seconds"),
+    ("THEME_COLOR_HEX", "theme_color_hex"),
+    ("WW_CUTOFF_OKAY_NABU", "ww_cutoff_okay_nabu"),
+    ("WW_CUTOFF_HEY_JARVIS", "ww_cutoff_hey_jarvis"),
+    ("WW_CUTOFF_HEY_MYCROFT", "ww_cutoff_hey_mycroft"),
+    ("SCREENSAVER_CLOCK_FACE", "screensaver_clock_face"),
+    ("CLOCK_SHOW_WEATHER", "clock_show_weather"),
+    ("CLOCK_SHOW_ALARM", "clock_show_alarm"),
+    ("NAV_BAR_OVERFLOW", "nav_bar_overflow"),
+    ("SCREENSAVER_CAMERA_LAYOUT", "screensaver_camera_layout"),
+    ("SCREENSAVER_CAMERA_CLOCK", "screensaver_camera_clock"),
+)
+
+_PREF_EFFECTS_CPP: Final[dict[str, str]] = {
+    "wake_word_mode": "kPrefEffectWakeWordSync",
+    "tap_to_wake": "kPrefEffectPowerPolicy",
+    "pickup_to_wake": "kPrefEffectPowerPolicy",
+    "battery_screen_timeout": "kPrefEffectSleepTimer",
+    "docked_idle_timeout": "kPrefEffectSleepTimer",
+    "battery_hibernate_timeout": "kPrefEffectPowerPolicy",
+    "screensaver_mode": "kPrefEffectSleepTimer | kPrefEffectScreensaverChange",
+    "screensaver_style": "kPrefEffectScreensaverChange",
+    "auto_brightness_mode": "kPrefEffectBrightness",
+    "manual_brightness": "kPrefEffectBrightness",
+    "day_brightness": "kPrefEffectBrightness",
+    "night_brightness": "kPrefEffectBrightness",
+    "day_start_hour": "kPrefEffectBrightness",
+    "night_start_hour": "kPrefEffectBrightness",
+    "accent_color": "kPrefEffectThemePreset",
+    "start_screen": "kPrefEffectNavPolicy",
+    "clock_face": "kPrefEffectPowerPolicy",
+    "weather_background": "kPrefEffectWeatherSky",
+    "ww_sens_okay_nabu": "kPrefEffectWakeWordSens",
+    "ww_sens_hey_jarvis": "kPrefEffectWakeWordSens",
+    "ww_sens_hey_mycroft": "kPrefEffectWakeWordSens",
+    "ww_cutoff_okay_nabu": "kPrefEffectWakeWordSens",
+    "ww_cutoff_hey_jarvis": "kPrefEffectWakeWordSens",
+    "ww_cutoff_hey_mycroft": "kPrefEffectWakeWordSens",
+    "ble_beacon_enabled": "kPrefEffectPowerPolicy",
+    "ble_beacon_mode": "kPrefEffectPowerPolicy",
+    "home_screen_enabled": "kPrefEffectNavPolicy",
+    "tools_items": "kPrefEffectNavPolicy",
+    "games_items": "kPrefEffectNavPolicy",
+    "bedtime_active": "kPrefEffectBedtime | kPrefEffectBrightness | kPrefEffectSleepTimer",
+    "bedtime_display": "kPrefEffectBedtime | kPrefEffectBrightness | kPrefEffectSleepTimer",
+    "bedtime_schedule": "kPrefEffectBedtime",
+    "bedtime_start_hour": "kPrefEffectBedtime",
+    "bedtime_end_hour": "kPrefEffectBedtime",
+    "bedtime_brightness": "kPrefEffectBrightness",
+    "screensaver_photo_clock": "kPrefEffectScreensaverChange",
+    "weather_app_background": "kPrefEffectWeatherSky",
+    "settings_access_policy": "kPrefEffectNavPolicy",
+    "bedtime_mute_wake_word": "kPrefEffectWakeWordSync",
+    "screensaver_brightness": "kPrefEffectBrightness",
+    "show_clock_seconds": "kPrefEffectPowerPolicy",
+    "screensaver_clock_face": "kPrefEffectScreensaverChange",
+    "screensaver_camera_layout": "kPrefEffectScreensaverChange",
+    "screensaver_camera_clock": "kPrefEffectScreensaverChange",
+    "theme_color_hex": "kPrefEffectThemePreset",
+}
+
+_PREF_FLAGS_CPP: Final[dict[str, str]] = {
+    "pickup_to_wake": "kPrefFlagClampImuPickup",
+    "battery_hibernate_timeout": "kPrefFlagClampBattHibernate",
+    "start_screen": "kPrefFlagCoerceStartScreen",
+    "camera_doorbell_popup": "kPrefFlagClampHwJpegDoorbell",
+    "home_screen_enabled": "kPrefFlagHomeScreenCoerce",
+    "calendar_lookahead_days": "kPrefFlagSnapLookahead",
+    "screensaver_brightness": "kPrefFlagZeroOr1To100",
+    "world_clocks": "kPrefFlagAllowEmpty",
+    "local_clock_label": "kPrefFlagAllowEmpty",
+    "alarms_summary": "kPrefFlagAllowEmpty",
+    "tools_items": "kPrefFlagAllowEmpty",
+    "games_items": "kPrefFlagAllowEmpty",
+}
 _PREF_DOMAIN_ENUM: Final[dict[str, str]] = {
     "select": "SELECT",
     "switch": "SWITCH",
@@ -338,31 +496,96 @@ def _validate_capabilities(schema: dict[str, Any]) -> dict[str, int]:
     return out
 
 
+def _validate_nvs_tlv(schema: dict[str, Any]) -> tuple[int, dict[str, int]]:
+    nvs_tlv = schema.get("nvs_tlv")
+    if not isinstance(nvs_tlv, dict):
+        raise ValueError("protocol/latter_v1.json must declare a 'nvs_tlv' object")
+    fmt_ver = nvs_tlv.get("format_version")
+    if not _is_strict_int(fmt_ver) or not (1 <= fmt_ver <= 0xFFFF):
+        raise ValueError(f"nvs_tlv.format_version must be in 1..65535, got {fmt_ver!r}")
+    raw_tags = nvs_tlv.get("internal_tags")
+    if not isinstance(raw_tags, dict) or not raw_tags:
+        raise ValueError("nvs_tlv.internal_tags must be a non-empty object")
+    out: dict[str, int] = {}
+    seen_ids: set[int] = set()
+    for name, tid in raw_tags.items():
+        _assert_cpp_ident(str(name), f"nvs_tlv.internal_tags.{name}")
+        if not _is_strict_int(tid) or not (1 <= tid <= 0x00FF):
+            raise ValueError(f"nvs_tlv.internal_tags.{name} must be in 1..255, got {tid!r}")
+        if tid in seen_ids:
+            raise ValueError(f"Duplicate NVS internal tag ID {tid} for {name!r}")
+        seen_ids.add(tid)
+        out[str(name)] = int(tid)
+    required_internal = (
+        "defaults_seeded",
+        "prefs_seq",
+        "dirty_mask",
+        "speaker_volume_pct",
+        "custom_theme_rgb",
+        "ble_beacon_enabled",
+        "tools_items",
+        "games_items",
+        "high_score_marbles",
+        "high_score_archery",
+        "high_score_bricks",
+        "high_score_blocks",
+        "high_score_drop_four",
+    )
+    for req in required_internal:
+        if req not in out:
+            raise ValueError(f"nvs_tlv.internal_tags missing required key {req!r}")
+    return int(fmt_ver), out
+
+
 def validate_schema_compat(baseline: dict[str, Any], current: dict[str, Any]) -> list[str]:
     """Check forward-compatibility against a prior released schema when min_protocol_rev is unchanged."""
     errors: list[str] = []
     cur_min = int(current.get("min_protocol_rev", 1))
     base_rev = int(baseline.get("protocol_rev", 1))
-    if cur_min > base_rev:
-        return errors  # Explicit breaking bump declared via min_protocol_rev
+    if cur_min <= base_rev:
+        base_domains = baseline.get("domains") or {}
+        cur_domains = current.get("domains") or {}
+        for dom_name, base_dom in base_domains.items():
+            if dom_name not in cur_domains:
+                errors.append(f"[COMPAT] Removed domain {dom_name!r} without bumping min_protocol_rev")
+                continue
+            cur_fields = {f["name"]: f for f in cur_domains[dom_name].get("fields", [])}
+            for bf in base_dom.get("fields", []):
+                fname = bf["name"]
+                if fname not in cur_fields:
+                    errors.append(
+                        f"[COMPAT] Removed field {dom_name}.{fname} without bumping min_protocol_rev"
+                    )
+                elif cur_fields[fname].get("type") != bf.get("type"):
+                    errors.append(
+                        f"[COMPAT] Changed type of {dom_name}.{fname} "
+                        f"({bf.get('type')} -> {cur_fields[fname].get('type')}) without bumping min_protocol_rev"
+                    )
 
-    base_domains = baseline.get("domains") or {}
-    cur_domains = current.get("domains") or {}
-    for dom_name, base_dom in base_domains.items():
-        if dom_name not in cur_domains:
-            errors.append(f"[COMPAT] Removed domain {dom_name!r} without bumping min_protocol_rev")
-            continue
-        cur_fields = {f["name"]: f for f in cur_domains[dom_name].get("fields", [])}
-        for bf in base_dom.get("fields", []):
-            fname = bf["name"]
-            if fname not in cur_fields:
+    # NVS TLV ID immutability check (unless nvs_tlv.format_version was explicitly bumped)
+    base_nvs = baseline.get("nvs_tlv") or {}
+    cur_nvs = current.get("nvs_tlv") or {}
+    if int(cur_nvs.get("format_version", 1)) <= int(base_nvs.get("format_version", 1)):
+        base_tags: dict[int, tuple[str, str]] = {
+            int(tid): (f"internal:{k}", "internal")
+            for k, tid in (base_nvs.get("internal_tags") or {}).items()
+        }
+        for spec in baseline.get("device_pref_specs") or []:
+            if spec.get("tlv_id") is not None:
+                base_tags[int(spec["tlv_id"])] = (str(spec["key"]), str(spec["domain"]))
+        cur_tags: dict[int, tuple[str, str]] = {
+            int(tid): (f"internal:{k}", "internal")
+            for k, tid in (cur_nvs.get("internal_tags") or {}).items()
+        }
+        for spec in current.get("device_pref_specs") or []:
+            if spec.get("tlv_id") is not None:
+                cur_tags[int(spec["tlv_id"])] = (str(spec["key"]), str(spec["domain"]))
+        for tid, (b_key, b_dom) in sorted(base_tags.items()):
+            if tid in cur_tags and cur_tags[tid] != (b_key, b_dom):
+                c_key, c_dom = cur_tags[tid]
                 errors.append(
-                    f"[COMPAT] Removed field {dom_name}.{fname} without bumping min_protocol_rev"
-                )
-            elif cur_fields[fname].get("type") != bf.get("type"):
-                errors.append(
-                    f"[COMPAT] Changed type of {dom_name}.{fname} "
-                    f"({bf.get('type')} -> {cur_fields[fname].get('type')}) without bumping min_protocol_rev"
+                    f"[COMPAT] NVS TLV tag {tid} reassigned or changed type "
+                    f"({b_key}/{b_dom} -> {c_key}/{c_dom}) without bumping nvs_tlv.format_version"
                 )
     return errors
 
@@ -390,6 +613,7 @@ def validate_schema(schema: dict[str, Any]) -> None:
         raise ValueError(f"min_protocol_rev ({min_proto_rev!r}) must be in 1..protocol_rev ({proto_rev})")
 
     _validate_capabilities(schema)
+    _, internal_tlv_tags = _validate_nvs_tlv(schema)
     _validate_limits(schema)
 
     header_fields = schema.get("header") or []
@@ -441,10 +665,22 @@ def validate_schema(schema: dict[str, Any]) -> None:
     }
     seen_keys: set[str] = set()
     seen_pascals: set[str] = set()
+    seen_tlv_ids: set[int] = set(internal_tlv_tags.values())
     pref_specs_by_key: dict[str, dict[str, Any]] = {}
     for spec in pref_specs:
         _validate_pref_spec(spec, device_prefs_fields, seen_keys, seen_pascals)
-        pref_specs_by_key[str(spec["key"])] = spec
+        key = str(spec["key"])
+        tid = spec["tlv_id"]
+        if key in _VOLATILE_PREF_KEYS:
+            if tid is not None:
+                raise ValueError(f"Volatile pref {key!r} must have tlv_id=null, got {tid!r}")
+        else:
+            if not _is_strict_int(tid) or not (256 <= tid <= 0xFFFF):
+                raise ValueError(f"Persisted pref {key!r} tlv_id must be in 256..65535, got {tid!r}")
+            if tid in seen_tlv_ids:
+                raise ValueError(f"Duplicate NVS tlv_id {tid} on pref {key!r}")
+            seen_tlv_ids.add(int(tid))
+        pref_specs_by_key[key] = spec
     _validate_wake_word_presets(schema, pref_specs_by_key)
 
 
@@ -807,6 +1043,221 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def build_prefs_codec_header(schema: dict[str, Any]) -> str:
+    """Render include/latter_prefs_codec.h with immutable NVS TLV tags and table-driven PrefKey codec rows."""
+    validate_schema(schema)
+    nvs_tlv = schema["nvs_tlv"]
+    fmt_ver = int(nvs_tlv["format_version"])
+    internal_tags: dict[str, int] = {str(k): int(v) for k, v in nvs_tlv["internal_tags"].items()}
+    spec_by_key: dict[str, dict[str, Any]] = {str(s["key"]): s for s in schema["device_pref_specs"]}
+
+    # Verify _PREF_KEY_ORDER covers every persisted device_pref_spec plus the 4 non-spec persisted PrefKeys.
+    expected_persisted = {k for k, s in spec_by_key.items() if s["tlv_id"] is not None} | {
+        "ble_beacon_enabled",
+        "tools_items",
+        "games_items",
+        "theme_color_hex",
+    }
+    ordered_keys = {k for _e, k in _PREF_KEY_ORDER}
+    if ordered_keys != expected_persisted:
+        missing = sorted(expected_persisted - ordered_keys)
+        extra = sorted(ordered_keys - expected_persisted)
+        raise ValueError(
+            f"_PREF_KEY_ORDER drift against protocol/latter_v1.json (missing={missing}, extra={extra})"
+        )
+
+    lines: list[str] = [
+        "#pragma once",
+        "// AUTO-GENERATED FROM protocol/latter_v1.json BY tools/gen_protocol.py — DO NOT EDIT MANUALLY.",
+        "",
+        "#include <array>",
+        "#include <cstddef>",
+        "#include <cstdint>",
+        "#include <span>",
+        "#include <string_view>",
+        "",
+        '#include "state/state_prefs.h"',
+        "",
+        "namespace latter_core {",
+        "",
+        "static constexpr uint32_t kNvsPrefsTlvMagic = 0x4C505456U;  // \"LPTV\"",
+        f"static constexpr uint16_t kNvsPrefsTlvFormatVersion = {fmt_ver}U;",
+        "static constexpr size_t kNvsPrefsMaxBlobBytes = 2048U;",
+        "",
+        "enum class NvsPrefTag : uint16_t {",
+        "  NONE = 0U,",
+    ]
+    for name, tid in sorted(internal_tags.items(), key=lambda kv: kv[1]):
+        enum_id = _assert_cpp_ident(name.upper(), f"nvs_tlv.internal_tags.{name}")
+        lines.append(f"  {enum_id} = {tid}U,")
+    for spec in sorted(
+        (s for s in schema["device_pref_specs"] if s["tlv_id"] is not None),
+        key=lambda s: int(s["tlv_id"]),
+    ):
+        enum_id = _assert_cpp_ident(str(spec["key"]).upper(), f"device_pref_specs.{spec['key']}.tlv_id")
+        lines.append(f"  {enum_id} = {int(spec['tlv_id'])}U,")
+    lines.extend(
+        [
+            "};",
+            "",
+            "enum class PrefCodecKind : uint8_t {",
+            "  ENUM_U8 = 0,",
+            "  BOOL = 1,",
+            "  NUM_U8 = 2,",
+            "  CSTR = 3,",
+            "  ALARMS = 4,",
+            "  THEME_RGB = 5,",
+            "};",
+            "",
+            "enum class PrefTextNorm : uint8_t {",
+            "  NONE = 0,",
+            "  WORLD_CLOCKS = 1,",
+            "  CLOCK_LABEL = 2,",
+            "  TOOLS_CSV = 3,",
+            "  GAMES_CSV = 4,",
+            "};",
+            "",
+            "static constexpr uint8_t kPrefFlagNone              = 0U;",
+            "static constexpr uint8_t kPrefFlagClampImuPickup    = 1U << 0;",
+            "static constexpr uint8_t kPrefFlagClampBattHibernate = 1U << 1;",
+            "static constexpr uint8_t kPrefFlagCoerceStartScreen = 1U << 2;",
+            "static constexpr uint8_t kPrefFlagClampHwJpegDoorbell = 1U << 3;",
+            "static constexpr uint8_t kPrefFlagSnapLookahead     = 1U << 4;",
+            "static constexpr uint8_t kPrefFlagZeroOr1To100      = 1U << 5;",
+            "static constexpr uint8_t kPrefFlagAllowEmpty        = 1U << 6;",
+            "static constexpr uint8_t kPrefFlagHomeScreenCoerce  = 1U << 7;",
+            "",
+            "struct PrefCodecRow {",
+            "  PrefKey key;",
+            "  NvsPrefTag tag;",
+            "  PrefCodecKind kind;",
+            "  PrefTextNorm text_norm;",
+            "  uint16_t offset;",
+            "  uint16_t capacity;",
+            "  std::span<const std::string_view> options;",
+            "  uint8_t default_idx;",
+            "  int32_t default_int;",
+            "  int32_t min_val;",
+            "  int32_t max_val;",
+            "  uint32_t effects_mask;",
+            "  uint8_t flags;",
+            "};",
+            "",
+            "inline constexpr std::array<PrefCodecRow, static_cast<size_t>(PrefKey::COUNT)> kPrefCodecTable = {{",
+        ]
+    )
+
+    for pref_enum, key in _PREF_KEY_ORDER:
+        eff_cpp = _PREF_EFFECTS_CPP.get(key, "kPrefEffectNone")
+        flags_cpp = _PREF_FLAGS_CPP.get(key, "kPrefFlagNone")
+        if key == "ble_beacon_enabled":
+            row = (
+                f"    {{PrefKey::{pref_enum}, NvsPrefTag::BLE_BEACON_ENABLED, PrefCodecKind::BOOL, "
+                f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, ble_beacon_enabled)), 0U, "
+                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 1, {eff_cpp}, {flags_cpp}}},"
+            )
+        elif key == "tools_items":
+            row = (
+                f"    {{PrefKey::{pref_enum}, NvsPrefTag::TOOLS_ITEMS, PrefCodecKind::CSTR, "
+                f"PrefTextNorm::TOOLS_CSV, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, tools_items)), "
+                f"static_cast<uint16_t>(sizeof(PersistedDevicePrefs::tools_items)), "
+                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
+            )
+        elif key == "games_items":
+            row = (
+                f"    {{PrefKey::{pref_enum}, NvsPrefTag::GAMES_ITEMS, PrefCodecKind::CSTR, "
+                f"PrefTextNorm::GAMES_CSV, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, games_items)), "
+                f"static_cast<uint16_t>(sizeof(PersistedDevicePrefs::games_items)), "
+                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
+            )
+        elif key == "theme_color_hex":
+            row = (
+                f"    {{PrefKey::{pref_enum}, NvsPrefTag::CUSTOM_THEME_RGB, PrefCodecKind::THEME_RGB, "
+                f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, custom_theme_rgb)), 0U, "
+                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
+            )
+        else:
+            spec = spec_by_key[key]
+            dom = str(spec["domain"])
+            pascal = _pascal_case(key)
+            tag_id = key.upper()
+            if dom == "select":
+                row = (
+                    f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::ENUM_U8, "
+                    f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, {key})), 0U, "
+                    f"std::span<const std::string_view>{{kPrefOpts{pascal}}}, kPrefDefault{pascal}Idx, "
+                    f"0, 0, 0, {eff_cpp}, {flags_cpp}}},"
+                )
+            elif dom == "switch":
+                def_i = 1 if bool(spec["default"]) else 0
+                row = (
+                    f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::BOOL, "
+                    f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, {key})), 0U, "
+                    f"std::span<const std::string_view>{{}}, 0U, {def_i}, 0, 1, {eff_cpp}, {flags_cpp}}},"
+                )
+            elif dom == "number":
+                row = (
+                    f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::NUM_U8, "
+                    f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, {key})), 0U, "
+                    f"std::span<const std::string_view>{{}}, 0U, kPrefDefault{pascal}, "
+                    f"kPrefMin{pascal}, kPrefMax{pascal}, {eff_cpp}, {flags_cpp}}},"
+                )
+            elif key == "alarms_summary":
+                row = (
+                    f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::ALARMS, "
+                    f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, alarms)), 0U, "
+                    f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
+                )
+            elif key == "world_clocks":
+                row = (
+                    f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::CSTR, "
+                    f"PrefTextNorm::WORLD_CLOCKS, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, world_clocks_spec)), "
+                    f"static_cast<uint16_t>(sizeof(PersistedDevicePrefs::world_clocks_spec)), "
+                    f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
+                )
+            elif key == "local_clock_label":
+                row = (
+                    f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::CSTR, "
+                    f"PrefTextNorm::CLOCK_LABEL, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, local_clock_label)), "
+                    f"static_cast<uint16_t>(sizeof(PersistedDevicePrefs::local_clock_label)), "
+                    f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
+                )
+            else:
+                raise ValueError(f"Unhandled text pref {key!r} in build_prefs_codec_header()")
+        lines.append(row)
+
+    lines.extend(
+        [
+            "}};",
+            "",
+            "inline constexpr bool validate_pref_codec_table_order_() noexcept {",
+            "  for (size_t i = 0; i < kPrefCodecTable.size(); ++i) {",
+            "    if (static_cast<size_t>(kPrefCodecTable[i].key) != i) return false;",
+            "  }",
+            "  return true;",
+            "}",
+            "static_assert(validate_pref_codec_table_order_(),",
+            '              "kPrefCodecTable must be indexed 1:1 by PrefKey.");',
+            "",
+            "inline constexpr const PrefCodecRow *find_pref_codec_by_key(PrefKey key) noexcept {",
+            "  const size_t idx = static_cast<size_t>(key);",
+            "  return (idx < kPrefCodecTable.size()) ? &kPrefCodecTable[idx] : nullptr;",
+            "}",
+            "",
+            "inline constexpr const PrefCodecRow *find_pref_codec_by_tag(uint16_t tag) noexcept {",
+            "  for (const auto &row : kPrefCodecTable) {",
+            "    if (static_cast<uint16_t>(row.tag) == tag) return &row;",
+            "  }",
+            "  return nullptr;",
+            "}",
+            "",
+            "}  // namespace latter_core",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -830,6 +1281,7 @@ def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     schema_path = repo_root / "protocol" / "latter_v1.json"
     header_path = repo_root / "include" / "latter_protocol.h"
+    prefs_codec_path = repo_root / "include" / "latter_prefs_codec.h"
 
     sibling_ha = repo_root.parent / "ha-latter"
     ha_json_path = sibling_ha / "custom_components" / "latter" / "protocol_v1.json"
@@ -849,11 +1301,15 @@ def main() -> int:
             return 1
     raw_json_bytes = schema_path.read_bytes()
     expected_header = build_cpp_header(schema)
+    expected_prefs_codec = build_prefs_codec_header(schema)
 
     if args.check:
         ok = True
         if not header_path.is_file() or header_path.read_text(encoding="utf-8") != expected_header:
             print(f"[PROTOCOL DRIFT] {header_path} is out of date with {schema_path}", file=sys.stderr)
+            ok = False
+        if not prefs_codec_path.is_file() or prefs_codec_path.read_text(encoding="utf-8") != expected_prefs_codec:
+            print(f"[PROTOCOL DRIFT] {prefs_codec_path} is out of date with {schema_path}", file=sys.stderr)
             ok = False
         if sibling_ha.is_dir() and (
             not ha_json_path.is_file() or ha_json_path.read_bytes() != raw_json_bytes
@@ -864,6 +1320,8 @@ def main() -> int:
 
     header_path.write_text(expected_header, encoding="utf-8", newline="\n")
     print(f"Generated {header_path.name} from {schema_path.name}")
+    prefs_codec_path.write_text(expected_prefs_codec, encoding="utf-8", newline="\n")
+    print(f"Generated {prefs_codec_path.name} from {schema_path.name}")
 
     if sibling_ha.is_dir():
         ha_json_path.parent.mkdir(parents=True, exist_ok=True)

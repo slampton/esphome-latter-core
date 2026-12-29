@@ -481,6 +481,8 @@ STAGED_HEADERS: tuple[str, ...] = (
     "latter_traits.h",
     "hal_manifest.h",
     "latter_protocol.h",
+    "latter_tlv.h",
+    "latter_prefs_codec.h",
     "latter_json.h",
     "latter_rpc.h",
     "audio_router.h",

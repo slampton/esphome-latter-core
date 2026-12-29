@@ -278,8 +278,16 @@ void test_shortcut_record_parsing_and_ui_sig() {
     LATTER_CHECK(sig_pin_red != sig_pin_inv && sig_pin_red != sig_base);
   }
 
-  // HibernateSnapshot cold-boot slot round-trip preserves badge_style & accent
+  // HibernateSnapshot TLV cold-boot slot round-trip preserves badge_style & accent
   {
+    reset_hibernate_snapshot_for_test();
+    auto &sc = shortcuts_state();
+    sc.clear();
+    sc.epoch = 50U;
+    sc.rev = 1U;
+    sc.dock_configured = true;
+    sc.live_received = true;
+
     ShortcutItem src_route{};
     src_route.kind = ShortcutKind::ROUTE;
     src_route.route_id = RouteId::APP_WEATHER;
@@ -287,13 +295,7 @@ void test_shortcut_record_parsing_and_ui_sig() {
     src_route.label = "Weather";
     src_route.badge_style = ShortcutBadgeStyle::INVERTED;
     src_route.accent = ShortcutAccent::GOLD;
-    DockSnapshotSlot slot_r{};
-    pack_snapshot_shortcut_slot(src_route, slot_r);
-    ShortcutItem out_r{};
-    LATTER_CHECK(unpack_snapshot_shortcut_slot(slot_r, out_r));
-    LATTER_CHECK(out_r.badge_style == ShortcutBadgeStyle::INVERTED);
-    LATTER_CHECK(out_r.accent == ShortcutAccent::GOLD);
-    LATTER_CHECK(!out_r.confirm);
+    sc.dock_items.push_back(src_route);
 
     ShortcutItem src_ent{};
     src_ent.kind = ShortcutKind::ENTITY;
@@ -305,15 +307,24 @@ void test_shortcut_record_parsing_and_ui_sig() {
     src_ent.state = 1;
     src_ent.badge_style = ShortcutBadgeStyle::INVERTED;
     src_ent.accent = ShortcutAccent::ORANGE;
-    DockSnapshotSlot slot_e{};
-    pack_snapshot_shortcut_slot(src_ent, slot_e);
-    ShortcutItem out_e{};
-    LATTER_CHECK(unpack_snapshot_shortcut_slot(slot_e, out_e));
+    sc.dock_items.push_back(src_ent);
+
+    LATTER_CHECK(save_hibernate_snapshot());
+    sc.clear();
+    LATTER_CHECK(load_hibernate_snapshot_if_cold());
+    LATTER_CHECK(sc.dock_items.size() == 2U);
+    const auto &out_r = sc.dock_items[0];
+    LATTER_CHECK(out_r.badge_style == ShortcutBadgeStyle::INVERTED);
+    LATTER_CHECK(out_r.accent == ShortcutAccent::GOLD);
+    LATTER_CHECK(!out_r.confirm);
+
+    const auto &out_e = sc.dock_items[1];
     LATTER_CHECK(out_e.confirm);
     LATTER_CHECK(out_e.badge_style == ShortcutBadgeStyle::INVERTED);
     LATTER_CHECK(out_e.accent == ShortcutAccent::ORANGE);
     // D-085: snapshot unpacks entity shortcuts neutral (-1) until live HA shortcuts arrive.
     LATTER_CHECK(out_e.state == -1);
+    reset_hibernate_snapshot_for_test();
   }
 }
 

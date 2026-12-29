@@ -310,6 +310,7 @@ struct HostSurfaceFixture {
 };
 
 void run_json_fuzz_tests();
+void run_nvs_tlv_migration_tests();
 void run_protocol_rpc_tests();
 void run_state_prefs_nvs_tests();
 void run_power_audio_hal_tests();

@@ -204,7 +204,7 @@ def _check_nvs_and_buffer_proofs(failures: list[str]) -> None:
             "include/state/state_nvs_snapshot.h",
             (
                 "kLimitShortcutLabelMaxChars",
-                "sizeof(HibernateSnapshot)",
+                "kHibernateSnapshotMaxBlobBytes",
                 "static_assert",
             ),
         ),

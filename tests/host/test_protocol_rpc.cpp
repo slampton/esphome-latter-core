@@ -611,22 +611,22 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     src.day_brightness = 77U;
     src.do_not_disturb = true;
     src.glass_style = 2U;
-    const size_t sub_floor_len = offsetof(PersistedDevicePrefs, do_not_disturb);
+    const std::vector<uint8_t> src_blob = encode_persisted_prefs_tlv(src);
     PersistedDevicePrefs dst{};
     dst.do_not_disturb = false;
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, sub_floor_len, dst));
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(src_blob.data(), src_blob.size() / 2U, dst));
 
     dst = PersistedDevicePrefs{};
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, sizeof(PersistedDevicePrefs) - 1U, dst));
-    LATTER_CHECK(load_persisted_prefs_from_buffer(&src, sizeof(PersistedDevicePrefs), dst));
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(src_blob.data(), src_blob.size() - 1U, dst));
+    LATTER_CHECK(load_persisted_prefs_from_buffer(src_blob.data(), src_blob.size(), dst));
     LATTER_CHECK(dst.day_brightness == 77U);
     LATTER_CHECK(dst.do_not_disturb);
     LATTER_CHECK(dst.glass_style == 2U);
 
-    PersistedDevicePrefs bad = src;
-    bad.version = 17U;
+    std::vector<uint8_t> bad = src_blob;
+    bad[4] = 17U;
     PersistedDevicePrefs clean{};
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&bad, sizeof(bad), clean));
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(bad.data(), bad.size(), clean));
   }
 
   {

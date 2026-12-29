@@ -1,10 +1,12 @@
-#if __has_include("state/state_nvs_snapshot.h")
+#if __has_include("latter_prefs_codec.h")
 #include "hal_manifest.h"
-#include "state/state_nvs_snapshot.h"
+#include "latter_prefs_codec.h"
+#include "latter_tlv.h"
 #include "state/device_runtime_state.h"
 #else
 #include "../../include/hal_manifest.h"
-#include "../../include/state/state_nvs_snapshot.h"
+#include "../../include/latter_prefs_codec.h"
+#include "../../include/latter_tlv.h"
 #include "../../include/state/device_runtime_state.h"
 #endif
 
@@ -19,9 +21,11 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace latter_core {
 
@@ -104,25 +108,311 @@ std::string normalize_games_items_csv(std::string_view sv) {
 }
 
 namespace {
+
 struct PrefsNvsSyncState {
-  bool has_saved_hash{false};
-  uint32_t saved_hash{0U};
+  bool has_saved{false};
+  uint32_t saved_crc{0U};
+  size_t saved_len{0U};
+  uint32_t write_count{0U};
+#ifndef USE_ESP32
+  std::vector<uint8_t> host_blob{};
+#endif
 };
 
 PrefsNvsSyncState &prefs_nvs_sync_state() noexcept {
   static PrefsNvsSyncState s{};
   return s;
 }
+
+template <typename T>
+inline T &pref_member_mut(PersistedDevicePrefs &p, uint16_t offset) noexcept {
+  return *reinterpret_cast<T *>(reinterpret_cast<uint8_t *>(&p) + offset);
+}
+
+template <typename T>
+inline const T &pref_member_ref(const PersistedDevicePrefs &p, uint16_t offset) noexcept {
+  return *reinterpret_cast<const T *>(reinterpret_cast<const uint8_t *>(&p) + offset);
+}
+
+inline char *pref_cstr_mut(PersistedDevicePrefs &p, uint16_t offset) noexcept {
+  return reinterpret_cast<char *>(reinterpret_cast<uint8_t *>(&p) + offset);
+}
+
+inline const char *pref_cstr_ref(const PersistedDevicePrefs &p, uint16_t offset) noexcept {
+  return reinterpret_cast<const char *>(reinterpret_cast<const uint8_t *>(&p) + offset);
+}
+
+inline std::string_view bounded_cstr_sv(const char *buf, size_t cap) noexcept {
+  if (buf == nullptr || cap == 0U) return {};
+  const void *nul = std::memchr(buf, '\0', cap);
+  const size_t len = (nul != nullptr) ? static_cast<size_t>(static_cast<const char *>(nul) - buf) : (cap - 1U);
+  return std::string_view(buf, len);
+}
+
+inline void write_bounded_cstr(char *dst, size_t cap, std::string_view sv) noexcept {
+  if (dst == nullptr || cap == 0U) return;
+  const size_t n = std::min(sv.size(), cap - 1U);
+  if (n > 0U) std::memcpy(dst, sv.data(), n);
+  dst[n] = '\0';
+}
+
+inline std::string normalize_pref_text(PrefTextNorm norm, std::string_view sv) {
+  switch (norm) {
+    case PrefTextNorm::WORLD_CLOCKS: return normalize_world_clocks_spec(sv);
+    case PrefTextNorm::CLOCK_LABEL: return sanitize_clock_label(sv);
+    case PrefTextNorm::TOOLS_CSV: return normalize_tools_items_csv(sv);
+    case PrefTextNorm::GAMES_CSV: return normalize_games_items_csv(sv);
+    case PrefTextNorm::NONE: break;
+  }
+  return std::string(sv);
+}
+
+inline uint8_t effective_num_value(const PrefCodecRow &row, uint8_t raw) noexcept {
+  if ((row.flags & kPrefFlagSnapLookahead) != 0U) {
+    return snap_calendar_lookahead_days(raw);
+  }
+  if ((row.flags & kPrefFlagZeroOr1To100) != 0U) {
+    if (raw == 0U) return 0U;
+    return (raw <= 100U) ? raw : 100U;
+  }
+  if (static_cast<int32_t>(raw) >= row.min_val && static_cast<int32_t>(raw) <= row.max_val) {
+    return raw;
+  }
+  return static_cast<uint8_t>(row.default_int);
+}
+
+void encode_alarms_bytes(const PersistedDevicePrefs &p, uint8_t *out, size_t &out_len) noexcept {
+  const uint8_t cnt = std::min<uint8_t>(p.alarm_count, kMaxAlarms);
+  out[0] = cnt;
+  for (uint8_t i = 0U; i < cnt; ++i) {
+    const size_t base = 1U + static_cast<size_t>(i) * 4U;
+    out[base + 0U] = p.alarms[i].hour;
+    out[base + 1U] = p.alarms[i].minute;
+    out[base + 2U] = p.alarms[i].enabled ? 1U : 0U;
+    out[base + 3U] = p.alarms[i].recurrence;
+  }
+  out_len = 1U + static_cast<size_t>(cnt) * 4U;
+}
+
+bool decode_alarms_bytes(const uint8_t *val, uint16_t len, PersistedDevicePrefs &out) noexcept {
+  if (len < 1U) return false;
+  const uint8_t cnt = val[0];
+  if (cnt > kMaxAlarms) {
+    out.alarm_count = 2U;
+    return true;
+  }
+  if (len != static_cast<uint16_t>(1U + static_cast<size_t>(cnt) * 4U)) return false;
+  out.alarm_count = cnt;
+  for (uint8_t i = 0U; i < cnt; ++i) {
+    const size_t base = 1U + static_cast<size_t>(i) * 4U;
+    out.alarms[i].hour = (val[base + 0U] <= 23U) ? val[base + 0U] : 7U;
+    out.alarms[i].minute = (val[base + 1U] <= 59U) ? val[base + 1U] : 0U;
+    out.alarms[i].enabled = (val[base + 2U] != 0U);
+    out.alarms[i].recurrence = (val[base + 3U] <= 3U) ? val[base + 3U] : 0U;
+  }
+  return true;
+}
+
+bool apply_internal_tlv_tag(uint16_t tag, const uint8_t *val, uint16_t len,
+                            PersistedDevicePrefs &loaded) noexcept {
+  switch (static_cast<NvsPrefTag>(tag)) {
+    case NvsPrefTag::DEFAULTS_SEEDED:
+      if (len != 1U) return false;
+      loaded.defaults_seeded = (val[0] != 0U);
+      return true;
+    case NvsPrefTag::PREFS_SEQ:
+      if (len != 4U) return false;
+      loaded.prefs_seq = tlv_read_u32_le(val);
+      return true;
+    case NvsPrefTag::DIRTY_MASK:
+      if (len != 32U) return false;
+      for (size_t w = 0; w < 4U; ++w) {
+        loaded.dirty_mask.words[w] = tlv_read_u64_le(val + w * 8U);
+      }
+      return true;
+    case NvsPrefTag::SPEAKER_VOLUME_PCT:
+      if (len != 1U) return false;
+      loaded.speaker_volume_pct = val[0];
+      return true;
+    case NvsPrefTag::HIGH_SCORE_MARBLES:
+      if (len != 4U) return false;
+      loaded.high_score_marbles = tlv_read_i32_le(val);
+      return true;
+    case NvsPrefTag::HIGH_SCORE_ARCHERY:
+      if (len != 4U) return false;
+      loaded.high_score_archery = tlv_read_i32_le(val);
+      return true;
+    case NvsPrefTag::HIGH_SCORE_BRICKS:
+      if (len != 4U) return false;
+      loaded.high_score_bricks = tlv_read_i32_le(val);
+      return true;
+    case NvsPrefTag::HIGH_SCORE_BLOCKS:
+      if (len != 4U) return false;
+      loaded.high_score_blocks = tlv_read_i32_le(val);
+      return true;
+    case NvsPrefTag::HIGH_SCORE_DROP_FOUR:
+      if (len != 4U) return false;
+      loaded.high_score_drop_four = tlv_read_i32_le(val);
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool is_internal_only_tag(uint16_t tag) noexcept {
+  switch (static_cast<NvsPrefTag>(tag)) {
+    case NvsPrefTag::DEFAULTS_SEEDED:
+    case NvsPrefTag::PREFS_SEQ:
+    case NvsPrefTag::DIRTY_MASK:
+    case NvsPrefTag::SPEAKER_VOLUME_PCT:
+    case NvsPrefTag::HIGH_SCORE_MARBLES:
+    case NvsPrefTag::HIGH_SCORE_ARCHERY:
+    case NvsPrefTag::HIGH_SCORE_BRICKS:
+    case NvsPrefTag::HIGH_SCORE_BLOCKS:
+    case NvsPrefTag::HIGH_SCORE_DROP_FOUR:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool apply_codec_row_tlv(const PrefCodecRow &row, const uint8_t *val, uint16_t len,
+                         PersistedDevicePrefs &loaded) noexcept {
+  switch (row.kind) {
+    case PrefCodecKind::ENUM_U8:
+    case PrefCodecKind::NUM_U8:
+      if (len != 1U) return false;
+      pref_member_mut<uint8_t>(loaded, row.offset) = val[0];
+      return true;
+    case PrefCodecKind::BOOL:
+      if (len != 1U) return false;
+      pref_member_mut<bool>(loaded, row.offset) = (val[0] != 0U);
+      return true;
+    case PrefCodecKind::THEME_RGB:
+      if (len != 4U) return false;
+      pref_member_mut<uint32_t>(loaded, row.offset) = tlv_read_u32_le(val) & 0xFFFFFFU;
+      return true;
+    case PrefCodecKind::CSTR:
+      write_bounded_cstr(pref_cstr_mut(loaded, row.offset), row.capacity,
+                         std::string_view(reinterpret_cast<const char *>(val), len));
+      return true;
+    case PrefCodecKind::ALARMS:
+      return decode_alarms_bytes(val, len, loaded);
+  }
+  return false;
+}
+
 }  // namespace
 
-uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept {
-  const auto *bytes = reinterpret_cast<const uint8_t *>(&p);
-  uint32_t h = 2166136261U;
-  for (size_t i = 0; i < sizeof(PersistedDevicePrefs); ++i) {
-    h ^= bytes[i];
-    h *= 16777619U;
+std::vector<uint8_t> encode_persisted_prefs_tlv(const PersistedDevicePrefs &p) {
+  std::vector<uint8_t> out;
+  out.reserve(768U);
+  TlvWriter w(out);
+  w.begin(kNvsPrefsTlvMagic, kNvsPrefsTlvFormatVersion, 0U);
+
+  // Core metadata & non-PrefKey fields in ascending tag order
+  w.put_bool(static_cast<uint16_t>(NvsPrefTag::DEFAULTS_SEEDED), p.defaults_seeded);
+  w.put_u32(static_cast<uint16_t>(NvsPrefTag::PREFS_SEQ), p.prefs_seq);
+  {
+    uint8_t mask_bytes[32];
+    for (size_t i = 0; i < 4U; ++i) {
+      tlv_write_u64_le(mask_bytes + i * 8U, p.dirty_mask.words[i]);
+    }
+    w.put_bytes(static_cast<uint16_t>(NvsPrefTag::DIRTY_MASK), mask_bytes, sizeof(mask_bytes));
   }
-  return h;
+  w.put_u8(static_cast<uint16_t>(NvsPrefTag::SPEAKER_VOLUME_PCT), p.speaker_volume_pct);
+  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_MARBLES), p.high_score_marbles);
+  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_ARCHERY), p.high_score_archery);
+  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_BRICKS), p.high_score_bricks);
+  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_BLOCKS), p.high_score_blocks);
+  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_DROP_FOUR), p.high_score_drop_four);
+
+  // All 90 code-generated PrefKey entries
+  for (const auto &row : kPrefCodecTable) {
+    const uint16_t tag = static_cast<uint16_t>(row.tag);
+    switch (row.kind) {
+      case PrefCodecKind::ENUM_U8:
+      case PrefCodecKind::NUM_U8:
+        w.put_u8(tag, pref_member_ref<uint8_t>(p, row.offset));
+        break;
+      case PrefCodecKind::BOOL:
+        w.put_bool(tag, pref_member_ref<bool>(p, row.offset));
+        break;
+      case PrefCodecKind::THEME_RGB:
+        w.put_u32(tag, pref_member_ref<uint32_t>(p, row.offset) & 0xFFFFFFU);
+        break;
+      case PrefCodecKind::CSTR:
+        w.put_str(tag, bounded_cstr_sv(pref_cstr_ref(p, row.offset), row.capacity));
+        break;
+      case PrefCodecKind::ALARMS: {
+        uint8_t abuf[1U + static_cast<size_t>(kMaxAlarms) * 4U]{};
+        size_t alen = 0U;
+        encode_alarms_bytes(p, abuf, alen);
+        w.put_bytes(tag, abuf, alen);
+        break;
+      }
+    }
+  }
+  w.finalize();
+  return out;
+}
+
+bool decode_persisted_prefs_tlv(const void *buf, size_t len, PersistedDevicePrefs &out) {
+  if (buf == nullptr || len < kTlvHeaderBytes || len > kNvsPrefsMaxBlobBytes) {
+    return false;
+  }
+  TlvReader reader(buf, len);
+  if (!reader.validate_header(kNvsPrefsTlvMagic, kNvsPrefsTlvFormatVersion)) {
+    return false;
+  }
+
+  // Seed hardware-trait defaults first so any pref added in a newer OTA gets sensible defaults
+  // while preserving every setting stored in an older firmware's TLV blob.
+  PersistedDevicePrefs loaded{};
+  seed_hardware_sleep_defaults(loaded);
+
+  uint16_t tag = 0U;
+  const uint8_t *val = nullptr;
+  uint16_t vlen = 0U;
+  while (reader.next(tag, val, vlen)) {
+    if (is_internal_only_tag(tag)) {
+      if (!apply_internal_tlv_tag(tag, val, vlen, loaded)) return false;
+      continue;
+    }
+    if (const PrefCodecRow *row = find_pref_codec_by_tag(tag)) {
+      if (!apply_codec_row_tlv(*row, val, vlen, loaded)) return false;
+      continue;
+    }
+    // Forward-compatibility: silently skip unknown tags from future firmware downgrades.
+  }
+  if (!reader.ok()) return false;
+
+  if (loaded.alarm_count > kMaxAlarms) {
+    loaded.alarm_count = 2U;
+  }
+  for (auto &a : loaded.alarms) {
+    if (a.hour > 23U) a.hour = 7U;
+    if (a.minute > 59U) a.minute = 0U;
+    if (a.recurrence > 3U) a.recurrence = 0U;
+  }
+  clamp_prefs_to_capabilities(loaded);
+  out = loaded;
+  return true;
+}
+
+uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept {
+  const std::vector<uint8_t> blob = encode_persisted_prefs_tlv(p);
+  if (blob.size() < kTlvHeaderBytes) return 0U;
+  // Combine deterministic TLV CRC-32 with encoded byte length; completely immune to C++ struct padding.
+  return tlv_read_u32_le(blob.data() + 8) ^ (static_cast<uint32_t>(blob.size()) * 2654435761U);
+}
+
+uint32_t persisted_prefs_write_count() noexcept {
+  return prefs_nvs_sync_state().write_count;
+}
+
+void reset_persisted_prefs_nvs_for_test() {
+  prefs_nvs_sync_state() = PrefsNvsSyncState{};
 }
 
 bool load_persisted_prefs() {
@@ -130,30 +420,44 @@ bool load_persisted_prefs() {
   auto &nvs_sync = prefs_nvs_sync_state();
   st.loaded = true;
   st.nvs_save_pending = false;
-  nvs_sync.has_saved_hash = false;
-  nvs_sync.saved_hash = 0U;
+  nvs_sync.has_saved = false;
+  nvs_sync.saved_crc = 0U;
+  nvs_sync.saved_len = 0U;
 #ifdef USE_ESP32
   nvs_handle_t nvs = 0;
   if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READONLY, &nvs) == ESP_OK) {
-    size_t required_size = 0;
+    size_t required_size = 0U;
     const esp_err_t sz_err = nvs_get_blob(nvs, kPersistedPrefsNvsKey, nullptr, &required_size);
     bool ok = false;
-    if (sz_err == ESP_OK && required_size == sizeof(PersistedDevicePrefs)) {
-      alignas(PersistedDevicePrefs) uint8_t raw[sizeof(PersistedDevicePrefs)]{};
-      size_t read_len = sizeof(PersistedDevicePrefs);
-      if (nvs_get_blob(nvs, kPersistedPrefsNvsKey, raw, &read_len) == ESP_OK) {
-        ok = load_persisted_prefs_from_buffer(raw, read_len, persisted_prefs());
+    std::vector<uint8_t> raw;
+    if (sz_err == ESP_OK && required_size >= kTlvHeaderBytes && required_size <= kNvsPrefsMaxBlobBytes) {
+      raw.resize(required_size);
+      size_t read_len = required_size;
+      if (nvs_get_blob(nvs, kPersistedPrefsNvsKey, raw.data(), &read_len) == ESP_OK) {
+        ok = decode_persisted_prefs_tlv(raw.data(), read_len, persisted_prefs());
       }
     }
     nvs_close(nvs);
     if (ok) {
-      nvs_sync.has_saved_hash = true;
-      nvs_sync.saved_hash = hash_persisted_prefs(persisted_prefs());
+      const std::vector<uint8_t> canon = encode_persisted_prefs_tlv(persisted_prefs());
+      nvs_sync.has_saved = true;
+      nvs_sync.saved_crc = tlv_read_u32_le(canon.data() + 8);
+      nvs_sync.saved_len = canon.size();
       return true;
     }
   }
+#else
+  if (!nvs_sync.host_blob.empty() &&
+      decode_persisted_prefs_tlv(nvs_sync.host_blob.data(), nvs_sync.host_blob.size(), persisted_prefs())) {
+    const std::vector<uint8_t> canon = encode_persisted_prefs_tlv(persisted_prefs());
+    nvs_sync.has_saved = true;
+    nvs_sync.saved_crc = tlv_read_u32_le(canon.data() + 8);
+    nvs_sync.saved_len = canon.size();
+    return true;
+  }
 #endif
-  reset_zeroed_persisted_prefs(persisted_prefs());
+  persisted_prefs() = PersistedDevicePrefs{};
+  seed_hardware_sleep_defaults(persisted_prefs());
   clamp_prefs_to_capabilities(persisted_prefs());
   return false;
 }
@@ -167,31 +471,39 @@ void ensure_persisted_prefs_loaded() {
 bool save_persisted_prefs() {
   auto &p = persisted_prefs();
   auto &nvs_sync = prefs_nvs_sync_state();
-  p.magic = kPersistedPrefsMagic;
-  p.version = kPersistedPrefsVersion;
   clamp_prefs_to_capabilities(p);
   device_prefs_state().nvs_save_pending = false;
-  const uint32_t h = hash_persisted_prefs(p);
-  if (nvs_sync.has_saved_hash && nvs_sync.saved_hash == h) {
+
+  const std::vector<uint8_t> blob = encode_persisted_prefs_tlv(p);
+  if (blob.size() < kTlvHeaderBytes || blob.size() > kNvsPrefsMaxBlobBytes) {
+    return false;
+  }
+  const uint32_t crc = tlv_read_u32_le(blob.data() + 8);
+  if (nvs_sync.has_saved && nvs_sync.saved_crc == crc && nvs_sync.saved_len == blob.size()) {
     return true;
   }
 #ifdef USE_ESP32
   nvs_handle_t nvs = 0;
   if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READWRITE, &nvs) != ESP_OK) return false;
-  esp_err_t err = nvs_set_blob(nvs, kPersistedPrefsNvsKey, &p, sizeof(p));
+  esp_err_t err = nvs_set_blob(nvs, kPersistedPrefsNvsKey, blob.data(), blob.size());
   if (err == ESP_OK) {
     err = nvs_commit(nvs);
   }
   nvs_close(nvs);
   if (err == ESP_OK) {
-    nvs_sync.has_saved_hash = true;
-    nvs_sync.saved_hash = h;
+    nvs_sync.has_saved = true;
+    nvs_sync.saved_crc = crc;
+    nvs_sync.saved_len = blob.size();
+    nvs_sync.write_count++;
     return true;
   }
   return false;
 #else
-  nvs_sync.has_saved_hash = true;
-  nvs_sync.saved_hash = h;
+  nvs_sync.host_blob = blob;
+  nvs_sync.has_saved = true;
+  nvs_sync.saved_crc = crc;
+  nvs_sync.saved_len = blob.size();
+  nvs_sync.write_count++;
   return true;
 #endif
 }
@@ -222,271 +534,117 @@ void seed_default_prefs_if_needed(PersistedDevicePrefs &p) {
 }
 
 std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p) {
-  switch (key) {
-    case PrefKey::WAKE_WORD_MODE: return pref_wake_word_mode_cstr(p);
-    case PrefKey::TAP_TO_WAKE: return pref_tap_to_wake_cstr(p);
-    case PrefKey::PICKUP_TO_WAKE: return pref_pickup_to_wake_cstr(p);
-    case PrefKey::BATTERY_SCREEN_TIMEOUT: return pref_battery_screen_timeout_cstr(p);
-    case PrefKey::DOCKED_IDLE_TIMEOUT: return pref_docked_idle_timeout_cstr(p);
-    case PrefKey::BATTERY_HIBERNATE_TIMEOUT: return pref_battery_hibernate_timeout_cstr(p);
-    case PrefKey::SCREENSAVER_MODE: return pref_screensaver_mode_cstr(p);
-    case PrefKey::SCREENSAVER_STYLE: return pref_screensaver_style_cstr(p);
-    case PrefKey::AUTO_BRIGHTNESS_MODE: return pref_auto_brightness_mode_cstr(p);
-    case PrefKey::MANUAL_BRIGHTNESS: return std::to_string(p.manual_brightness_pct());
-    case PrefKey::DAY_BRIGHTNESS: return std::to_string(p.day_brightness_pct());
-    case PrefKey::NIGHT_BRIGHTNESS: return std::to_string(p.night_brightness_pct());
-    case PrefKey::DAY_START_HOUR: return std::to_string(p.day_start_hour);
-    case PrefKey::NIGHT_START_HOUR: return std::to_string(p.night_start_hour);
-    case PrefKey::ACCENT_COLOR: return pref_accent_color_cstr(p);
-    case PrefKey::VA_VISUAL_PROFILE: return pref_va_visual_profile_cstr(p);
-    case PrefKey::START_SCREEN: return pref_start_screen_cstr(p);
-    case PrefKey::CLOCK_FACE: return pref_clock_face_cstr(p);
-    case PrefKey::TIME_FORMAT: return pref_time_format_cstr(p);
-    case PrefKey::WEATHER_BACKGROUND: return p.weather_background ? "1" : "0";
-    case PrefKey::HOME_SUN: return p.home_sun ? "1" : "0";
-    case PrefKey::HOME_MOON: return p.home_moon ? "1" : "0";
-    case PrefKey::WAKE_GREETING: return p.wake_greeting ? "1" : "0";
-    case PrefKey::ALBUM_ART_STYLE: return pref_album_art_style_cstr(p);
-    case PrefKey::MUSIC_OVERLAY_STYLE: return pref_music_overlay_style_cstr(p);
-    case PrefKey::MUSIC_AUTO_OPEN: return pref_music_auto_open_cstr(p);
-    case PrefKey::ALBUM_SORT_ORDER: return pref_album_sort_order_cstr(p);
-    case PrefKey::ARTIST_ALBUM_SORT_ORDER: return pref_artist_album_sort_order_cstr(p);
-    case PrefKey::PODCAST_SORT_ORDER: return pref_podcast_sort_order_cstr(p);
-    case PrefKey::WW_SENS_OKAY_NABU: return pref_ww_sens_cstr(p.ww_sens_okay_nabu);
-    case PrefKey::WW_SENS_HEY_JARVIS: return pref_ww_sens_cstr(p.ww_sens_hey_jarvis);
-    case PrefKey::WW_SENS_HEY_MYCROFT: return pref_ww_sens_cstr(p.ww_sens_hey_mycroft);
-    case PrefKey::WW_CUTOFF_OKAY_NABU: return std::to_string(p.ww_cutoff_okay_nabu);
-    case PrefKey::WW_CUTOFF_HEY_JARVIS: return std::to_string(p.ww_cutoff_hey_jarvis);
-    case PrefKey::WW_CUTOFF_HEY_MYCROFT: return std::to_string(p.ww_cutoff_hey_mycroft);
-    case PrefKey::WAKE_SCREEN_ON_ASSIST: return p.wake_screen_on_assist ? "1" : "0";
-    case PrefKey::ALERT_VOLUME: return std::to_string(p.alert_volume);
-    case PrefKey::VOLUME_STEP_SIZE: return std::to_string(p.volume_step_size);
-    case PrefKey::GAME_SOUND_EFFECTS: return p.game_sound_effects ? "1" : "0";
-    case PrefKey::BLE_BEACON_ENABLED: return p.ble_beacon_enabled ? "1" : "0";
-    case PrefKey::BLE_BEACON_MODE: return pref_ble_beacon_mode_cstr(p);
-    case PrefKey::HOME_SCREEN_ENABLED: return p.home_screen_enabled ? "1" : "0";
-    case PrefKey::RETURN_TO_HOME_TIMEOUT: return pref_return_to_home_timeout_cstr(p);
-    case PrefKey::HOME_CLOCK_TAP_ACTION: return pref_home_clock_tap_cstr(p);
-    case PrefKey::SHOW_UTC_CLOCK: return p.show_utc_clock ? "1" : "0";
-    case PrefKey::WORLD_CLOCKS: return std::string(p.world_clocks_spec);
-    case PrefKey::ALARMS_SUMMARY: return format_alarms_summary(p);
-    case PrefKey::LOCAL_CLOCK_LABEL: return std::string(p.local_clock_label);
-    case PrefKey::TOOLS_ITEMS: return std::string(effective_tools_items_sv(p));
-    case PrefKey::GAMES_ITEMS: return std::string(effective_games_items_sv(p));
-    case PrefKey::HOME_DATE_TAP_ACTION: return pref_home_date_tap_cstr(p);
-    case PrefKey::CALENDAR_LOOKAHEAD_DAYS: return std::to_string(snap_calendar_lookahead_days(p.calendar_lookahead_days));
-    case PrefKey::CALENDAR_WEEK_START: return pref_calendar_week_start_cstr(p);
-    case PrefKey::BEDTIME_ACTIVE: return p.bedtime_active ? "1" : "0";
-    case PrefKey::BEDTIME_DISPLAY: return pref_bedtime_display_cstr(p);
-    case PrefKey::BEDTIME_SCHEDULE: return p.bedtime_schedule ? "1" : "0";
-    case PrefKey::BEDTIME_START_HOUR: return std::to_string(p.bedtime_start_hour);
-    case PrefKey::BEDTIME_END_HOUR: return std::to_string(p.bedtime_end_hour);
-    case PrefKey::BEDTIME_BRIGHTNESS: return std::to_string(p.bedtime_brightness_pct());
-    case PrefKey::CAMERA_DEFAULT_VIEW: return pref_camera_default_view_cstr(p);
-    case PrefKey::CAMERA_CAROUSEL_INTERVAL: return pref_camera_carousel_interval_cstr(p);
-    case PrefKey::CAMERA_FRAMING: return pref_camera_framing_cstr(p);
-    case PrefKey::CAMERA_STREAM_MODE: return pref_camera_stream_mode_cstr(p);
-    case PrefKey::CAMERA_DOORBELL_POPUP: return pref_camera_doorbell_popup_cstr(p);
-    case PrefKey::SCREENSAVER_PHOTO_CLOCK: return p.screensaver_photo_clock ? "1" : "0";
-    case PrefKey::WEATHER_APP_BACKGROUND: return p.weather_app_background ? "1" : "0";
-    case PrefKey::DO_NOT_DISTURB: return p.do_not_disturb ? "1" : "0";
-    case PrefKey::GLASS_STYLE: return pref_glass_style_cstr(p);
-    case PrefKey::HOME_SHOW_DATE: return p.home_show_date ? "1" : "0";
-    case PrefKey::HOME_SHOW_TIME: return p.home_show_time ? "1" : "0";
-    case PrefKey::HOME_SHOW_WEATHER: return p.home_show_weather ? "1" : "0";
-    case PrefKey::HOME_WEATHER_TAP_ACTION: return pref_home_weather_tap_cstr(p);
-    case PrefKey::HOME_SHOW_BATTERY: return p.home_show_battery ? "1" : "0";
-    case PrefKey::SETTINGS_ACCESS_POLICY: return pref_settings_access_policy_cstr(p);
-    case PrefKey::BEDTIME_MUTE_WAKE_WORD: return p.bedtime_mute_wake_word ? "1" : "0";
-    case PrefKey::NOTIFY_WAKE_POLICY: return pref_notify_wake_policy_cstr(p);
-    case PrefKey::DND_ALLOW_CRITICAL: return p.dnd_allow_critical ? "1" : "0";
-    case PrefKey::SCREENSAVER_BRIGHTNESS: return std::to_string(p.screensaver_brightness_pct());
-    case PrefKey::WALLPAPER_SCRIM: return pref_wallpaper_scrim_cstr(p);
-    case PrefKey::CALENDAR_DEFAULT_TAB: return pref_calendar_default_tab_cstr(p);
-    case PrefKey::MUSIC_DEFAULT_TAB: return pref_music_default_tab_cstr(p);
-    case PrefKey::CAMERA_HUD_TIMEOUT: return pref_camera_hud_timeout_cstr(p);
-    case PrefKey::SHOW_CLOCK_SECONDS: return p.show_clock_seconds ? "1" : "0";
-    case PrefKey::SCREENSAVER_CLOCK_FACE: return pref_screensaver_clock_face_cstr(p);
-    case PrefKey::CLOCK_SHOW_WEATHER: return p.clock_show_weather ? "1" : "0";
-    case PrefKey::CLOCK_SHOW_ALARM: return p.clock_show_alarm ? "1" : "0";
-    case PrefKey::NAV_BAR_OVERFLOW: return pref_nav_bar_overflow_cstr(p);
-    case PrefKey::SCREENSAVER_CAMERA_LAYOUT: return pref_screensaver_camera_layout_cstr(p);
-    case PrefKey::SCREENSAVER_CAMERA_CLOCK: return p.screensaver_camera_clock ? "1" : "0";
-    case PrefKey::THEME_COLOR_HEX: {
+  const PrefCodecRow *row = find_pref_codec_by_key(key);
+  if (row == nullptr) return "";
+  switch (row->kind) {
+    case PrefCodecKind::ENUM_U8: {
+      const uint8_t idx = pref_member_ref<uint8_t>(p, row->offset);
+      const std::string_view sv = pref_option_at_clamped(row->options, idx, row->default_idx);
+      return std::string(sv);
+    }
+    case PrefCodecKind::BOOL:
+      return pref_member_ref<bool>(p, row->offset) ? "1" : "0";
+    case PrefCodecKind::NUM_U8:
+      return std::to_string(effective_num_value(*row, pref_member_ref<uint8_t>(p, row->offset)));
+    case PrefCodecKind::CSTR: {
+      if (row->text_norm == PrefTextNorm::TOOLS_CSV) return std::string(effective_tools_items_sv(p));
+      if (row->text_norm == PrefTextNorm::GAMES_CSV) return std::string(effective_games_items_sv(p));
+      return std::string(bounded_cstr_sv(pref_cstr_ref(p, row->offset), row->capacity));
+    }
+    case PrefCodecKind::ALARMS:
+      return format_alarms_summary(p);
+    case PrefCodecKind::THEME_RGB: {
       char buf[12];
-      std::snprintf(buf, sizeof(buf), "#%06lX", static_cast<unsigned long>(p.custom_theme_rgb & 0xFFFFFFUL));
+      std::snprintf(buf, sizeof(buf), "#%06lX",
+                    static_cast<unsigned long>(pref_member_ref<uint32_t>(p, row->offset) & 0xFFFFFFUL));
       return std::string(buf);
     }
-    case PrefKey::COUNT: break;
   }
   return "";
 }
 
 bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view sv,
                          PrefMask &changed_mask, uint32_t &effects_mask) {
-  if (sv.empty() &&
-      key != PrefKey::WORLD_CLOCKS &&
-      key != PrefKey::LOCAL_CLOCK_LABEL &&
-      key != PrefKey::ALARMS_SUMMARY &&
-      key != PrefKey::TOOLS_ITEMS &&
-      key != PrefKey::GAMES_ITEMS) {
+  const PrefCodecRow *row = find_pref_codec_by_key(key);
+  if (row == nullptr) return false;
+  if (sv.empty() && (row->flags & kPrefFlagAllowEmpty) == 0U) {
     return false;
   }
-  auto apply_enum = [&]<size_t N>(uint8_t &slot, const std::array<std::string_view, N> &opts, uint32_t eff) -> bool {
-    const int idx = find_pref_option_index(std::span<const std::string_view>{opts}, sv);
-    if (idx < 0) return false;
-    uint8_t u = static_cast<uint8_t>(idx);
-    if (key == PrefKey::PICKUP_TO_WAKE && (!LATTER_HAS_IMU || LATTER_IS_STATIONARY)) u = 2;
-    if (key == PrefKey::BATTERY_HIBERNATE_TIMEOUT && (!LATTER_HAS_BATTERY || LATTER_IS_STATIONARY)) u = 4;
-    if (key == PrefKey::START_SCREEN && !p.home_screen_enabled && u == 0) u = kStartScreenTimeAppIdx;
-    if (key == PrefKey::CAMERA_DOORBELL_POPUP && !LATTER_HAS_HW_JPEG) u = 0;
-    if (slot == u) return false;
-    slot = u;
-    changed_mask |= pref_key_bit(key);
-    effects_mask |= (eff | kPrefEffectRedraw);
-    return true;
-  };
-  auto apply_bool = [&](bool &slot, uint32_t eff) -> bool {
-    bool b = proto_parse_bool(sv);
-    if (slot == b) return false;
-    slot = b;
-    changed_mask |= pref_key_bit(key);
-    effects_mask |= (eff | kPrefEffectRedraw);
-    return true;
-  };
-  auto apply_num = [&](uint8_t &slot, int32_t lo, int32_t hi, uint32_t eff) -> bool {
-    int parsed = proto_parse_int(sv, -9999);
-    if (parsed == -9999) return false;
-    uint8_t cl = static_cast<uint8_t>(std::clamp<int32_t>(parsed, lo, hi));
-    if (slot == cl) return false;
-    slot = cl;
-    changed_mask |= pref_key_bit(key);
-    effects_mask |= (eff | kPrefEffectRedraw);
-    return true;
-  };
 
-  switch (key) {
-    case PrefKey::WAKE_WORD_MODE:
-      return apply_enum(p.wake_word_mode, kPrefOptsWakeWordMode, kPrefEffectWakeWordSync);
-    case PrefKey::TAP_TO_WAKE:
-      return apply_enum(p.tap_to_wake, kPrefOptsTapToWake, kPrefEffectPowerPolicy);
-    case PrefKey::PICKUP_TO_WAKE:
-      return apply_enum(p.pickup_to_wake, kPrefOptsPickupToWake, kPrefEffectPowerPolicy);
-    case PrefKey::BATTERY_SCREEN_TIMEOUT:
-      return apply_enum(p.battery_screen_timeout, kPrefOptsBatteryScreenTimeout, kPrefEffectSleepTimer);
-    case PrefKey::DOCKED_IDLE_TIMEOUT:
-      return apply_enum(p.docked_idle_timeout, kPrefOptsDockedIdleTimeout, kPrefEffectSleepTimer);
-    case PrefKey::BATTERY_HIBERNATE_TIMEOUT:
-      return apply_enum(p.battery_hibernate_timeout, kPrefOptsBatteryHibernateTimeout, kPrefEffectPowerPolicy);
-    case PrefKey::SCREENSAVER_MODE:
-      return apply_enum(p.screensaver_mode, kPrefOptsScreensaverMode,
-                        kPrefEffectSleepTimer | kPrefEffectScreensaverChange);
-    case PrefKey::SCREENSAVER_STYLE:
-      return apply_enum(p.screensaver_style, kPrefOptsScreensaverStyle, kPrefEffectScreensaverChange);
-    case PrefKey::AUTO_BRIGHTNESS_MODE:
-      return apply_enum(p.auto_brightness_mode, kPrefOptsAutoBrightnessMode, kPrefEffectBrightness);
-    case PrefKey::MANUAL_BRIGHTNESS:
-      return apply_num(p.manual_brightness, kPrefMinManualBrightness, kPrefMaxManualBrightness, kPrefEffectBrightness);
-    case PrefKey::DAY_BRIGHTNESS:
-      return apply_num(p.day_brightness, kPrefMinDayBrightness, kPrefMaxDayBrightness, kPrefEffectBrightness);
-    case PrefKey::NIGHT_BRIGHTNESS:
-      return apply_num(p.night_brightness, kPrefMinNightBrightness, kPrefMaxNightBrightness, kPrefEffectBrightness);
-    case PrefKey::DAY_START_HOUR:
-      return apply_num(p.day_start_hour, kPrefMinDayStartHour, kPrefMaxDayStartHour, kPrefEffectBrightness);
-    case PrefKey::NIGHT_START_HOUR:
-      return apply_num(p.night_start_hour, kPrefMinNightStartHour, kPrefMaxNightStartHour, kPrefEffectBrightness);
-    case PrefKey::ACCENT_COLOR:
-      return apply_enum(p.accent_color, kPrefOptsAccentColor, kPrefEffectThemePreset);
-    case PrefKey::VA_VISUAL_PROFILE:
-      return apply_enum(p.va_visual_profile, kPrefOptsVaVisualProfile, 0);
-    case PrefKey::START_SCREEN:
-      return apply_enum(p.start_screen, kPrefOptsStartScreen, kPrefEffectNavPolicy);
-    case PrefKey::CLOCK_FACE:
-      return apply_enum(p.clock_face, kPrefOptsClockFace, kPrefEffectPowerPolicy);
-    case PrefKey::TIME_FORMAT:
-      return apply_enum(p.time_format, kPrefOptsTimeFormat, 0);
-    case PrefKey::WEATHER_BACKGROUND:
-      return apply_bool(p.weather_background, kPrefEffectWeatherSky);
-    case PrefKey::HOME_SUN:
-      return apply_bool(p.home_sun, 0);
-    case PrefKey::HOME_MOON:
-      return apply_bool(p.home_moon, 0);
-    case PrefKey::WAKE_GREETING:
-      return apply_bool(p.wake_greeting, 0);
-    case PrefKey::ALBUM_ART_STYLE:
-      return apply_enum(p.album_art_style, kPrefOptsAlbumArtStyle, 0);
-    case PrefKey::MUSIC_OVERLAY_STYLE:
-      return apply_enum(p.music_overlay_style, kPrefOptsMusicOverlayStyle, 0);
-    case PrefKey::MUSIC_AUTO_OPEN:
-      return apply_enum(p.music_auto_open, kPrefOptsMusicAutoOpen, 0);
-    case PrefKey::ALBUM_SORT_ORDER:
-      return apply_enum(p.album_sort_order, kPrefOptsAlbumSortOrder, 0);
-    case PrefKey::ARTIST_ALBUM_SORT_ORDER:
-      return apply_enum(p.artist_album_sort_order, kPrefOptsArtistAlbumSortOrder, 0);
-    case PrefKey::PODCAST_SORT_ORDER:
-      return apply_enum(p.podcast_sort_order, kPrefOptsPodcastSortOrder, 0);
-    case PrefKey::WW_SENS_OKAY_NABU:
-      return apply_enum(p.ww_sens_okay_nabu, kPrefOptsWwSensOkayNabu, kPrefEffectWakeWordSens);
-    case PrefKey::WW_SENS_HEY_JARVIS:
-      return apply_enum(p.ww_sens_hey_jarvis, kPrefOptsWwSensHeyJarvis, kPrefEffectWakeWordSens);
-    case PrefKey::WW_SENS_HEY_MYCROFT:
-      return apply_enum(p.ww_sens_hey_mycroft, kPrefOptsWwSensHeyMycroft, kPrefEffectWakeWordSens);
-    case PrefKey::WW_CUTOFF_OKAY_NABU:
-      return apply_num(p.ww_cutoff_okay_nabu, kPrefMinWwCutoffOkayNabu, kPrefMaxWwCutoffOkayNabu, kPrefEffectWakeWordSens);
-    case PrefKey::WW_CUTOFF_HEY_JARVIS:
-      return apply_num(p.ww_cutoff_hey_jarvis, kPrefMinWwCutoffHeyJarvis, kPrefMaxWwCutoffHeyJarvis, kPrefEffectWakeWordSens);
-    case PrefKey::WW_CUTOFF_HEY_MYCROFT:
-      return apply_num(p.ww_cutoff_hey_mycroft, kPrefMinWwCutoffHeyMycroft, kPrefMaxWwCutoffHeyMycroft, kPrefEffectWakeWordSens);
-    case PrefKey::WAKE_SCREEN_ON_ASSIST:
-      return apply_bool(p.wake_screen_on_assist, 0);
-    case PrefKey::ALERT_VOLUME:
-      return apply_num(p.alert_volume, kPrefMinAlertVolume, kPrefMaxAlertVolume, 0);
-    case PrefKey::VOLUME_STEP_SIZE:
-      return apply_num(p.volume_step_size, kPrefMinVolumeStepSize, kPrefMaxVolumeStepSize, 0);
-    case PrefKey::GAME_SOUND_EFFECTS:
-      return apply_bool(p.game_sound_effects, 0);
-    case PrefKey::BLE_BEACON_ENABLED:
-      return apply_bool(p.ble_beacon_enabled, kPrefEffectPowerPolicy);
-    case PrefKey::BLE_BEACON_MODE:
-      return apply_enum(p.ble_beacon_mode, kPrefOptsBleBeaconMode, kPrefEffectPowerPolicy);
-    case PrefKey::HOME_SCREEN_ENABLED: {
-      const bool chg = apply_bool(p.home_screen_enabled, kPrefEffectNavPolicy);
-      if (!p.home_screen_enabled && p.start_screen == 0) {
-        p.start_screen = kStartScreenTimeAppIdx;  // Coerce Home -> Time App when Home Screen is disabled
+  switch (row->kind) {
+    case PrefCodecKind::ENUM_U8: {
+      const int idx = find_pref_option_index(row->options, sv);
+      if (idx < 0) return false;
+      uint8_t u = static_cast<uint8_t>(idx);
+      if ((row->flags & kPrefFlagClampImuPickup) != 0U && (!LATTER_HAS_IMU || LATTER_IS_STATIONARY)) u = 2U;
+      if ((row->flags & kPrefFlagClampBattHibernate) != 0U && (!LATTER_HAS_BATTERY || LATTER_IS_STATIONARY)) u = 4U;
+      if ((row->flags & kPrefFlagCoerceStartScreen) != 0U && !p.home_screen_enabled && u == 0U) {
+        u = kStartScreenTimeAppIdx;
+      }
+      if ((row->flags & kPrefFlagClampHwJpegDoorbell) != 0U && !LATTER_HAS_HW_JPEG) u = 0U;
+      uint8_t &slot = pref_member_mut<uint8_t>(p, row->offset);
+      if (slot == u) return false;
+      slot = u;
+      changed_mask |= pref_key_bit(key);
+      effects_mask |= (row->effects_mask | kPrefEffectRedraw);
+      return true;
+    }
+    case PrefCodecKind::BOOL: {
+      const bool b = proto_parse_bool(sv);
+      bool &slot = pref_member_mut<bool>(p, row->offset);
+      const bool chg = (slot != b);
+      if (chg) {
+        slot = b;
+        changed_mask |= pref_key_bit(key);
+        effects_mask |= (row->effects_mask | kPrefEffectRedraw);
+      }
+      if ((row->flags & kPrefFlagHomeScreenCoerce) != 0U && !p.home_screen_enabled && p.start_screen == 0U) {
+        p.start_screen = kStartScreenTimeAppIdx;
         changed_mask |= pref_key_bit(PrefKey::START_SCREEN);
         effects_mask |= (kPrefEffectNavPolicy | kPrefEffectRedraw);
       }
       return chg;
     }
-    case PrefKey::RETURN_TO_HOME_TIMEOUT:
-      return apply_enum(p.return_to_home_timeout, kPrefOptsReturnToHomeTimeout, 0);
-    case PrefKey::HOME_CLOCK_TAP_ACTION:
-      return apply_enum(p.home_clock_tap_action, kPrefOptsHomeClockTapAction, 0);
-    case PrefKey::SHOW_UTC_CLOCK:
-      return apply_bool(p.show_utc_clock, 0);
-    case PrefKey::WORLD_CLOCKS: {
-      const std::string norm = normalize_world_clocks_spec(sv);
-      if (std::string_view(p.world_clocks_spec) == norm) return false;
-      copy_bounded_cstr(p.world_clocks_spec, norm);
+    case PrefCodecKind::NUM_U8: {
+      const int parsed = proto_parse_int(sv, -9999);
+      if (parsed == -9999) return false;
+      uint8_t cl = 0U;
+      if ((row->flags & kPrefFlagSnapLookahead) != 0U) {
+        cl = snap_calendar_lookahead_days(parsed);
+      } else if ((row->flags & kPrefFlagZeroOr1To100) != 0U) {
+        cl = (parsed > 0) ? static_cast<uint8_t>(std::clamp<int32_t>(parsed, 1, 100)) : 0U;
+      } else {
+        cl = static_cast<uint8_t>(std::clamp<int32_t>(parsed, row->min_val, row->max_val));
+      }
+      uint8_t &slot = pref_member_mut<uint8_t>(p, row->offset);
+      if (slot == cl) return false;
+      slot = cl;
       changed_mask |= pref_key_bit(key);
-      effects_mask |= kPrefEffectRedraw;
+      effects_mask |= (row->effects_mask | kPrefEffectRedraw);
       return true;
     }
-    case PrefKey::LOCAL_CLOCK_LABEL: {
-      const std::string norm = sanitize_clock_label(sv);
-      if (std::string_view(p.local_clock_label) == norm) return false;
-      copy_bounded_cstr(p.local_clock_label, norm);
+    case PrefCodecKind::CSTR: {
+      const std::string norm = normalize_pref_text(row->text_norm, sv);
+      char *slot = pref_cstr_mut(p, row->offset);
+      if (row->text_norm == PrefTextNorm::TOOLS_CSV) {
+        if (effective_tools_items_sv(p) == norm && slot[0] != '\0') return false;
+      } else if (row->text_norm == PrefTextNorm::GAMES_CSV) {
+        if (effective_games_items_sv(p) == norm && slot[0] != '\0') return false;
+      } else if (bounded_cstr_sv(slot, row->capacity) == norm) {
+        return false;
+      }
+      write_bounded_cstr(slot, row->capacity, norm);
       changed_mask |= pref_key_bit(key);
-      effects_mask |= kPrefEffectRedraw;
+      effects_mask |= (row->effects_mask | kPrefEffectRedraw);
       return true;
     }
-    case PrefKey::ALARMS_SUMMARY: {
+    case PrefCodecKind::ALARMS: {
       PersistedAlarmPref parsed[kMaxAlarms]{};
       uint8_t parsed_count = 0U;
       if (!parse_alarms_summary(sv, parsed, parsed_count)) return false;
       bool diff = (p.alarm_count != parsed_count);
       if (diff) p.alarm_count = parsed_count;
-      for (uint8_t i = 0; i < parsed_count; ++i) {
+      for (uint8_t i = 0U; i < parsed_count; ++i) {
         if (p.alarms[i].hour != parsed[i].hour ||
             p.alarms[i].minute != parsed[i].minute ||
             p.alarms[i].enabled != parsed[i].enabled ||
@@ -497,137 +655,21 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       }
       if (!diff) return false;
       changed_mask |= pref_key_bit(key);
-      effects_mask |= kPrefEffectRedraw;
+      effects_mask |= (row->effects_mask | kPrefEffectRedraw);
       return true;
     }
-    case PrefKey::TOOLS_ITEMS: {
-      const std::string norm = normalize_tools_items_csv(sv);
-      if (effective_tools_items_sv(p) == norm && p.tools_items[0] != '\0') return false;
-      copy_bounded_cstr(p.tools_items, norm);
-      changed_mask |= pref_key_bit(key);
-      effects_mask |= (kPrefEffectNavPolicy | kPrefEffectRedraw);
-      return true;
-    }
-    case PrefKey::GAMES_ITEMS: {
-      const std::string norm = normalize_games_items_csv(sv);
-      if (effective_games_items_sv(p) == norm && p.games_items[0] != '\0') return false;
-      copy_bounded_cstr(p.games_items, norm);
-      changed_mask |= pref_key_bit(key);
-      effects_mask |= (kPrefEffectNavPolicy | kPrefEffectRedraw);
-      return true;
-    }
-    case PrefKey::HOME_DATE_TAP_ACTION:
-      return apply_enum(p.home_date_tap_action, kPrefOptsHomeDateTapAction, 0);
-    case PrefKey::CALENDAR_LOOKAHEAD_DAYS: {
-      const int parsed = proto_parse_int(sv, -9999);
-      if (parsed == -9999) return false;
-      const uint8_t snapped = snap_calendar_lookahead_days(parsed);
-      if (p.calendar_lookahead_days == snapped) return false;
-      p.calendar_lookahead_days = snapped;
-      changed_mask |= pref_key_bit(key);
-      effects_mask |= kPrefEffectRedraw;
-      return true;
-    }
-    case PrefKey::CALENDAR_WEEK_START:
-      return apply_enum(p.calendar_week_start, kPrefOptsCalendarWeekStart, 0);
-    case PrefKey::BEDTIME_ACTIVE:
-      return apply_bool(p.bedtime_active,
-                        kPrefEffectBedtime | kPrefEffectBrightness | kPrefEffectSleepTimer);
-    case PrefKey::BEDTIME_DISPLAY:
-      return apply_enum(p.bedtime_display, kPrefOptsBedtimeDisplay,
-                        kPrefEffectBedtime | kPrefEffectBrightness | kPrefEffectSleepTimer);
-    case PrefKey::BEDTIME_SCHEDULE:
-      return apply_bool(p.bedtime_schedule, kPrefEffectBedtime);
-    case PrefKey::BEDTIME_START_HOUR:
-      return apply_num(p.bedtime_start_hour, kPrefMinBedtimeStartHour, kPrefMaxBedtimeStartHour, kPrefEffectBedtime);
-    case PrefKey::BEDTIME_END_HOUR:
-      return apply_num(p.bedtime_end_hour, kPrefMinBedtimeEndHour, kPrefMaxBedtimeEndHour, kPrefEffectBedtime);
-    case PrefKey::BEDTIME_BRIGHTNESS:
-      return apply_num(p.bedtime_brightness, kPrefMinBedtimeBrightness, kPrefMaxBedtimeBrightness, kPrefEffectBrightness);
-    case PrefKey::CAMERA_DEFAULT_VIEW:
-      return apply_enum(p.camera_default_view, kPrefOptsCameraDefaultView, 0);
-    case PrefKey::CAMERA_CAROUSEL_INTERVAL:
-      return apply_enum(p.camera_carousel_interval, kPrefOptsCameraCarouselInterval, 0);
-    case PrefKey::CAMERA_FRAMING:
-      return apply_enum(p.camera_framing, kPrefOptsCameraFraming, 0);
-    case PrefKey::CAMERA_STREAM_MODE:
-      return apply_enum(p.camera_stream_mode, kPrefOptsCameraStreamMode, 0);
-    case PrefKey::CAMERA_DOORBELL_POPUP:
-      return apply_enum(p.camera_doorbell_popup, kPrefOptsCameraDoorbellPopup, 0);
-    case PrefKey::SCREENSAVER_PHOTO_CLOCK:
-      return apply_bool(p.screensaver_photo_clock, kPrefEffectScreensaverChange);
-    case PrefKey::WEATHER_APP_BACKGROUND:
-      return apply_bool(p.weather_app_background, kPrefEffectWeatherSky);
-    case PrefKey::DO_NOT_DISTURB:
-      return apply_bool(p.do_not_disturb, kPrefEffectNone);
-    case PrefKey::GLASS_STYLE:
-      return apply_enum(p.glass_style, kPrefOptsGlassStyle, 0);
-    case PrefKey::HOME_SHOW_DATE:
-      return apply_bool(p.home_show_date, 0);
-    case PrefKey::HOME_SHOW_TIME:
-      return apply_bool(p.home_show_time, 0);
-    case PrefKey::HOME_SHOW_WEATHER:
-      return apply_bool(p.home_show_weather, 0);
-    case PrefKey::HOME_WEATHER_TAP_ACTION:
-      return apply_enum(p.home_weather_tap_action, kPrefOptsHomeWeatherTapAction, 0);
-    case PrefKey::HOME_SHOW_BATTERY:
-      return apply_bool(p.home_show_battery, 0);
-    case PrefKey::SETTINGS_ACCESS_POLICY:
-      return apply_enum(p.settings_access_policy, kPrefOptsSettingsAccessPolicy, kPrefEffectNavPolicy);
-    case PrefKey::BEDTIME_MUTE_WAKE_WORD:
-      return apply_bool(p.bedtime_mute_wake_word, kPrefEffectWakeWordSync);
-    case PrefKey::NOTIFY_WAKE_POLICY:
-      return apply_enum(p.notify_wake_policy, kPrefOptsNotifyWakePolicy, kPrefEffectNone);
-    case PrefKey::DND_ALLOW_CRITICAL:
-      return apply_bool(p.dnd_allow_critical, kPrefEffectNone);
-    case PrefKey::SCREENSAVER_BRIGHTNESS: {
-      const int parsed = proto_parse_int(sv, -9999);
-      if (parsed == -9999) return false;
-      uint8_t cl = 0U;
-      if (parsed > 0) {
-        cl = static_cast<uint8_t>(std::clamp<int32_t>(parsed, 1, 100));
-      }
-      if (p.screensaver_brightness == cl) return false;
-      p.screensaver_brightness = cl;
-      changed_mask |= pref_key_bit(key);
-      effects_mask |= (kPrefEffectBrightness | kPrefEffectRedraw);
-      return true;
-    }
-    case PrefKey::WALLPAPER_SCRIM:
-      return apply_enum(p.wallpaper_scrim, kPrefOptsWallpaperScrim, kPrefEffectRedraw);
-    case PrefKey::CALENDAR_DEFAULT_TAB:
-      return apply_enum(p.calendar_default_tab, kPrefOptsCalendarDefaultTab, kPrefEffectNone);
-    case PrefKey::MUSIC_DEFAULT_TAB:
-      return apply_enum(p.music_default_tab, kPrefOptsMusicDefaultTab, kPrefEffectNone);
-    case PrefKey::CAMERA_HUD_TIMEOUT:
-      return apply_enum(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefEffectRedraw);
-    case PrefKey::SHOW_CLOCK_SECONDS:
-      return apply_bool(p.show_clock_seconds, kPrefEffectPowerPolicy | kPrefEffectRedraw);
-    case PrefKey::SCREENSAVER_CLOCK_FACE:
-      return apply_enum(p.screensaver_clock_face, kPrefOptsScreensaverClockFace, kPrefEffectScreensaverChange);
-    case PrefKey::CLOCK_SHOW_WEATHER:
-      return apply_bool(p.clock_show_weather, kPrefEffectRedraw);
-    case PrefKey::CLOCK_SHOW_ALARM:
-      return apply_bool(p.clock_show_alarm, kPrefEffectRedraw);
-    case PrefKey::NAV_BAR_OVERFLOW:
-      return apply_enum(p.nav_bar_overflow, kPrefOptsNavBarOverflow, kPrefEffectRedraw);
-    case PrefKey::SCREENSAVER_CAMERA_LAYOUT:
-      return apply_enum(p.screensaver_camera_layout, kPrefOptsScreensaverCameraLayout, kPrefEffectScreensaverChange);
-    case PrefKey::SCREENSAVER_CAMERA_CLOCK:
-      return apply_bool(p.screensaver_camera_clock, kPrefEffectScreensaverChange);
-    case PrefKey::THEME_COLOR_HEX: {
-      if (sv.size() != 7 || sv[0] != '#') return false;
+    case PrefCodecKind::THEME_RGB: {
+      if (sv.size() != 7U || sv[0] != '#') return false;
       const uint32_t new_rgb = parse_hex_rgb_u24(sv, 0xFFFFFFFFU);
-      if (new_rgb == 0xFFFFFFFFU || new_rgb == p.custom_theme_rgb) return false;
-      p.custom_theme_rgb = new_rgb;
+      uint32_t &slot = pref_member_mut<uint32_t>(p, row->offset);
+      if (new_rgb == 0xFFFFFFFFU || new_rgb == slot) return false;
+      slot = new_rgb;
       changed_mask |= pref_key_bit(key);
-      if (p.accent_color == 4) {
-        effects_mask |= (kPrefEffectThemePreset | kPrefEffectRedraw);
+      if (p.accent_color == 4U) {
+        effects_mask |= (row->effects_mask | kPrefEffectRedraw);
       }
       return true;
     }
-    case PrefKey::COUNT:
-      break;
   }
   return false;
 }

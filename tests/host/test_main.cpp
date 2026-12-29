@@ -1205,6 +1205,7 @@ bool suite_matches_filter(std::string_view suite_name, std::string_view filter_c
 int main(int argc, char **argv) {
   static constexpr latter_test::NamedTestSuite kSuites[] = {
       {"json_fuzz", latter_test::run_json_fuzz_tests},
+      {"nvs_tlv_migration", latter_test::run_nvs_tlv_migration_tests},
       {"protocol_rpc", latter_test::run_protocol_rpc_tests},
       {"state_prefs_nvs", latter_test::run_state_prefs_nvs_tests},
       {"power_audio_hal", latter_test::run_power_audio_hal_tests},

@@ -9,14 +9,14 @@
 #include "state/state_common.h"
 
 #include <cstring>
-#include <new>
+#include <vector>
 
 namespace latter_core {
 
-// Versioned Persisted Device Preferences (Exact-size ESP-IDF NVS POD Blob)
+// Versioned CRC-32 TLV Persisted Device Preferences (ESP-IDF NVS variable-length blob)
 // ==============================================================================
-static constexpr uint32_t kPersistedPrefsMagic = 0x4C505246U;  // "LPRF"
-static constexpr uint16_t kPersistedPrefsVersion = 2U;
+static constexpr uint32_t kPersistedPrefsMagic = 0x4C505456U;  // "LPTV"
+static constexpr uint16_t kPersistedPrefsVersion = 1U;
 static constexpr uint8_t kMaxAlarms = static_cast<uint8_t>(kLimitAlarmsMax);
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
@@ -250,9 +250,7 @@ struct PersistedAlarmPref {
 };
 
 struct PersistedDevicePrefs {
-  // Header & Protocol v1 sync tracking
-  uint32_t magic = kPersistedPrefsMagic;
-  uint16_t version = kPersistedPrefsVersion;
+  // Protocol v1 sync tracking & NVS default-seeding state (serialized via versioned TLV tags)
   bool defaults_seeded = false;
   uint32_t prefs_seq = 0;
   PrefMask dirty_mask{};
@@ -519,20 +517,8 @@ struct PersistedDevicePrefs {
   }
 };
 
-static_assert(std::is_trivially_copyable_v<PersistedDevicePrefs> &&
-                  std::is_standard_layout_v<PersistedDevicePrefs>,
-              "PersistedDevicePrefs must remain standard-layout and trivially copyable for NVS.");
-
-inline void reset_zeroed_persisted_prefs(PersistedDevicePrefs &dst) noexcept {
-  std::memset(static_cast<void *>(&dst), 0, sizeof(dst));
-  new (&dst) PersistedDevicePrefs{};
-}
-
-inline PersistedDevicePrefs make_zeroed_persisted_prefs() noexcept {
-  PersistedDevicePrefs out;
-  reset_zeroed_persisted_prefs(out);
-  return out;
-}
+static_assert(std::is_standard_layout_v<PersistedDevicePrefs>,
+              "PersistedDevicePrefs must remain standard-layout for generated offsetof() TLV codec.");
 static_assert(sizeof(PersistedDevicePrefs::local_clock_label) >=
                   static_cast<size_t>(kLimitClockLabelMaxBytes) + 1U,
               "PersistedDevicePrefs::local_clock_label must fit kLimitClockLabelMaxBytes + NUL");
@@ -1063,29 +1049,13 @@ inline void seed_hardware_sleep_defaults(PersistedDevicePrefs &p) {
 }
 
 
-// Exact-size NVS POD loader: rejects mismatched sizes, invalid magic/version, or null buffers.
+// Versioned CRC-32 TLV NVS codec (implemented in components/latter_core/state_prefs_nvs.cpp)
+std::vector<uint8_t> encode_persisted_prefs_tlv(const PersistedDevicePrefs &p = persisted_prefs());
+bool decode_persisted_prefs_tlv(const void *buf, size_t len,
+                                PersistedDevicePrefs &out = persisted_prefs());
 inline bool load_persisted_prefs_from_buffer(const void *buf, size_t len,
                                              PersistedDevicePrefs &out = persisted_prefs()) {
-  if (buf == nullptr || len != sizeof(PersistedDevicePrefs)) {
-    return false;
-  }
-  PersistedDevicePrefs loaded;
-  std::memset(static_cast<void *>(&loaded), 0, sizeof(PersistedDevicePrefs));
-  std::memcpy(&loaded, buf, sizeof(PersistedDevicePrefs));
-  if (loaded.magic != kPersistedPrefsMagic || loaded.version != kPersistedPrefsVersion) {
-    return false;
-  }
-  if (loaded.alarm_count > kMaxAlarms) {
-    loaded.alarm_count = 2U;
-  }
-  for (auto &a : loaded.alarms) {
-    if (a.hour > 23) a.hour = 7;
-    if (a.minute > 59) a.minute = 0;
-    if (a.recurrence > 3) a.recurrence = 0;
-  }
-  clamp_prefs_to_capabilities(loaded);
-  std::memcpy(static_cast<void *>(&out), &loaded, sizeof(PersistedDevicePrefs));
-  return true;
+  return decode_persisted_prefs_tlv(buf, len, out);
 }
 
 inline uint32_t stamp_local_pref_dirty(PrefMask mask,
@@ -1104,6 +1074,8 @@ inline uint32_t stamp_local_pref_dirty(PrefMask mask,
 
 
 uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept;
+uint32_t persisted_prefs_write_count() noexcept;
+void reset_persisted_prefs_nvs_for_test();
 bool load_persisted_prefs();
 void ensure_persisted_prefs_loaded();
 bool save_persisted_prefs();

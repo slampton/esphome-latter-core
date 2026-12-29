@@ -278,7 +278,8 @@ void test_protocol_v1_15col_titles_and_hibernate_v3() {
       sc.pinned_items.push_back(it);
     }
 
-    const SnapshotParsedTimezone kPstTz{28800, 25200, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}};
+    const SnapshotTimezoneInfo kPstTz{
+        28800, 25200, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}, "PST8PDT,M3.2.0,M11.1.0"};
     LATTER_CHECK(save_hibernate_snapshot(&kPstTz));
     sc.clear();
     LATTER_CHECK(load_hibernate_snapshot_if_cold());
@@ -635,24 +636,45 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     src_pg.badge_style = ShortcutBadgeStyle::INVERTED;
     src_pg.accent = ShortcutAccent::GOLD;
     src_pg.value_text = "3 On";
+    src_pg.page = 0;
+    src_pg.col = 0;
+    src_pg.row = 0;
+    src_pg.col_span = 2;
+    src_pg.row_span = 1;
 
-    DockSnapshotSlot packed{};
-    pack_snapshot_shortcut_slot(src_pg, packed, /*resolved_col=*/1, /*resolved_row=*/0, /*cs=*/2, /*rs=*/1);
-    LATTER_CHECK(packed.kind == 3U && packed.route_id == 4U);
+    reset_hibernate_snapshot_for_test();
+    auto &sc = shortcuts_state();
+    sc.clear();
+    sc.epoch = 60U;
+    sc.rev = 1U;
+    sc.dock_configured = true;
+    sc.live_received = true;
+    sc.pinned_items.push_back(src_pg);
+    LATTER_CHECK(save_hibernate_snapshot());
 
-    ShortcutItem unpacked{};
-    LATTER_CHECK(unpack_snapshot_shortcut_slot(packed, unpacked));
+    sc.clear();
+    LATTER_CHECK(load_hibernate_snapshot_if_cold());
+    LATTER_CHECK(sc.pinned_items.size() == 1U);
+    const auto &unpacked = sc.pinned_items[0];
     LATTER_CHECK(unpacked.kind == ShortcutKind::PAGE && unpacked.page_target == 4);
     LATTER_CHECK(unpacked.label == "Upstairs" && unpacked.icon == "mdi:stairs-up");
     LATTER_CHECK(unpacked.badge_style == ShortcutBadgeStyle::INVERTED && unpacked.accent == ShortcutAccent::GOLD);
-    LATTER_CHECK(unpacked.col == 1 && unpacked.row == 0 && unpacked.col_span == 2 && unpacked.row_span == 1);
+    LATTER_CHECK(unpacked.col == 0 && unpacked.row == 0 && unpacked.col_span == 2 && unpacked.row_span == 1);
     LATTER_CHECK(unpacked.value_text.empty());
 
-    // Invalid route_id >= kTileGridMaxLogicalPages rejected on unpack
-    DockSnapshotSlot bad_slot = packed;
-    bad_slot.route_id = static_cast<uint8_t>(kTileGridMaxLogicalPages);
-    ShortcutItem dummy{};
-    LATTER_CHECK(!unpack_snapshot_shortcut_slot(bad_slot, dummy));
+    // Invalid page_target >= kTileGridMaxLogicalPages is skipped safely on encode
+    sc.clear();
+    sc.epoch = 61U;
+    sc.rev = 1U;
+    sc.live_received = true;
+    ShortcutItem bad_pg = src_pg;
+    bad_pg.page_target = static_cast<int8_t>(kTileGridMaxLogicalPages);
+    sc.pinned_items.push_back(bad_pg);
+    LATTER_CHECK(save_hibernate_snapshot());
+    sc.clear();
+    LATTER_CHECK(load_hibernate_snapshot_if_cold());
+    LATTER_CHECK(sc.pinned_items.empty());
+    reset_hibernate_snapshot_for_test();
   }
 
   // 3. ui::grid_tile subtitle rendering across all 4 aspect layouts (1x1, 2x1, 1x2, 2x2)
@@ -1002,23 +1024,28 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
     LATTER_CHECK(sig2 != sig1 && sig2 != sig0);
   }
 
-  // 3. HibernateSnapshot v1 pack/unpack roundtrip preserves ShortcutAccent::CUSTOM + exact RGB
+  // 3. HibernateSnapshot TLV roundtrip preserves ShortcutAccent::CUSTOM + exact RGB
   {
-    static_assert(kHibernateSnapshotVersion == 1U);
-    static_assert(std::is_trivially_copyable_v<HibernateSnapshot>);
+    static_assert(kHibernateSnapshotVersion == 2U);
 
     auto check_roundtrip = [](const ShortcutItem &src) {
-      DockSnapshotSlot slot{};
-      pack_snapshot_shortcut_slot(src, slot, 0, 0, 1, 1);
-      LATTER_CHECK(((slot.confirm >> 4) & 0x07U) == static_cast<uint8_t>(ShortcutAccent::CUSTOM));
-      LATTER_CHECK(slot.custom_r == static_cast<uint8_t>((src.custom_accent_rgb >> 16) & 0xFFU));
-      LATTER_CHECK(slot.custom_g == static_cast<uint8_t>((src.custom_accent_rgb >> 8) & 0xFFU));
-      LATTER_CHECK(slot.custom_b == static_cast<uint8_t>(src.custom_accent_rgb & 0xFFU));
-      ShortcutItem out{};
-      LATTER_CHECK(unpack_snapshot_shortcut_slot(slot, out));
+      reset_hibernate_snapshot_for_test();
+      auto &sc = shortcuts_state();
+      sc.clear();
+      sc.epoch = 40U;
+      sc.rev = 1U;
+      sc.dock_configured = true;
+      sc.live_received = true;
+      sc.pinned_items.push_back(src);
+      LATTER_CHECK(save_hibernate_snapshot());
+      sc.clear();
+      LATTER_CHECK(load_hibernate_snapshot_if_cold());
+      LATTER_CHECK(sc.pinned_items.size() == 1U);
+      const auto &out = sc.pinned_items[0];
       LATTER_CHECK(out.accent == ShortcutAccent::CUSTOM);
       LATTER_CHECK(out.custom_accent_rgb == src.custom_accent_rgb);
       LATTER_CHECK(out.badge_style == src.badge_style);
+      reset_hibernate_snapshot_for_test();
     };
 
     ShortcutItem r_src{};

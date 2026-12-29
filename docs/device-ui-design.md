@@ -445,7 +445,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-080 | Music UX | Default-speaker `music_auto_open` (Now Playing / Lyrics / Off), 4-slot Music consolidation, corner Lyrics menu orb, paused HUD persistence, anchored Volume HUD popover. | Active (D-088, D-089, D-095, D-098, D-121, D-126, D-127) |
 | D-081 | Games | Capability-gated dual 3-game catalog (`IMU` vs `NO_IMU`), zero-idle-SRAM PSRAM `GameArena`, cross-geometry physics scaling. | Active (D-136) |
 | D-084 | Home Config | Independent visibility toggles for Date, Time, Weather, Battery + `None` tap actions + `5-Day Forecast` tap; fixed anchors. | Active |
-| D-085 | Cold Boot | Additive-only `HibernateSnapshot` v1 cold-boot hydration, pure-gradient pre-sync sky, zero-pop-in dock hydration. | Active (D-093) |
+| D-085 | Cold Boot | Additive-only CRC-32 TLV `HibernateSnapshot` v2 cold-boot hydration (semantic timezone rules + optional POSIX TZ via public APIs, zero private struct mirrors), pure-gradient pre-sync sky, zero-pop-in dock hydration. | Active (D-093) |
 | D-086 | Tile Grid | Unified variable-span tile-grid engine (`Pinned` & `Tools`): adaptive `2×3`/`3×3`/`4×3` grids, `1×1`–`4×3` spans, horizontal swipe paging, up to 32 titled pages. | Active |
 | D-087 | Scaling | Clean-sheet 3-layer scaling: isotropic `dp_px()`/`dp_f()`, `SafeFrame` radial SDF (`safe_span`/`max_content_w`), `SizeClass`, auto-derived 10-font ramp (`kAutoFonts`), 9-geometry host verification (supersedes D-024). | Active (D-108, D-129) |
 | D-091 | Color/IPS | Trait-gated IPS chroma compensation & bake-time RGB565 art LUT. | Active |

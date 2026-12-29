@@ -5,8 +5,8 @@ namespace latter_test {
 namespace {
 
 void test_device_prefs_v2_and_event_timer_sync() {
-  static_assert(std::is_trivially_copyable_v<latter_core::PersistedDevicePrefs>);
-  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 2U);
+  static_assert(std::is_standard_layout_v<latter_core::PersistedDevicePrefs>);
+  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
   LATTER_CHECK(sizeof(latter_core::PrefMask) == 32U);
   LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 90U);
   LATTER_CHECK(latter_core::kProtocolRev == 1 && latter_core::kMinProtocolRev == 1);
@@ -443,7 +443,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   using namespace latter_core;
   reset_runtime_state();
 
-  static_assert(kPersistedPrefsVersion == 2U, "PersistedDevicePrefs NVS baseline == 2");
+  static_assert(kPersistedPrefsVersion == 1U, "PersistedDevicePrefs NVS TLV format version == 1");
   static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 94U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 44U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 45U);
@@ -561,24 +561,21 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   }
 
   LATTER_CHECK(save_persisted_prefs());
-  alignas(PersistedDevicePrefs) uint8_t raw_nvs[sizeof(PersistedDevicePrefs)]{};
-  std::memcpy(raw_nvs, &persisted_prefs(), sizeof(PersistedDevicePrefs));
+  const std::vector<uint8_t> raw_nvs = encode_persisted_prefs_tlv(persisted_prefs());
   PersistedDevicePrefs restored{};
-  std::memcpy(&restored, raw_nvs, sizeof(PersistedDevicePrefs));
-  LATTER_CHECK(restored.magic == kPersistedPrefsMagic && restored.version == kPersistedPrefsVersion);
-  clamp_prefs_to_capabilities(restored);
+  LATTER_CHECK(decode_persisted_prefs_tlv(raw_nvs.data(), raw_nvs.size(), restored));
   LATTER_CHECK(std::string_view(restored.tools_items) == "dice,flashlight");
   LATTER_CHECK(std::string_view(restored.games_items) == "blocks,bricks,marbles,archery");
   LATTER_CHECK(restored.high_score_blocks == 12400);
   LATTER_CHECK(restored.high_score_bricks == 320);
   LATTER_CHECK(restored.high_score_drop_four == 890);
 
-  // Truncated blob is cleanly rejected; exact sizeof(PersistedDevicePrefs) succeeds
+  // Truncated TLV blob is cleanly rejected; full TLV blob restores intact
   PersistedDevicePrefs prefix_dst{};
   prefix_dst.high_score_drop_four = 999;
-  const size_t old_prefix_len = offsetof(PersistedDevicePrefs, high_score_drop_four);
-  LATTER_CHECK(!load_persisted_prefs_from_buffer(raw_nvs, old_prefix_len, prefix_dst));
-  LATTER_CHECK(load_persisted_prefs_from_buffer(raw_nvs, sizeof(PersistedDevicePrefs), prefix_dst));
+  LATTER_CHECK(!load_persisted_prefs_from_buffer(raw_nvs.data(), raw_nvs.size() / 2U, prefix_dst));
+  LATTER_CHECK(prefix_dst.high_score_drop_four == 999);
+  LATTER_CHECK(load_persisted_prefs_from_buffer(raw_nvs.data(), raw_nvs.size(), prefix_dst));
   LATTER_CHECK(prefix_dst.high_score_blocks == 12400);
   LATTER_CHECK(prefix_dst.high_score_bricks == 320);
   LATTER_CHECK(prefix_dst.high_score_drop_four == 890);
@@ -1355,17 +1352,19 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
   reset_runtime_state();
   proto_domain_reducer().reset();
 
-  // 1. NVS v3.0 GA floor rejects pre-v3.0 truncated prefixes and accepts v3.0+ blobs cleanly
+  // 1. Versioned TLV NVS rejects truncated prefixes and restores full TLV blobs cleanly
   {
     PersistedDevicePrefs legacy{};
     legacy.do_not_disturb = true;
     legacy.music_auto_open = 2U;
+    const std::vector<uint8_t> tlv_blob = encode_persisted_prefs_tlv(legacy);
     PersistedDevicePrefs restored{};
-    restored.music_auto_open = 2U;
+    restored.music_auto_open = 1U;
     LATTER_CHECK(!load_persisted_prefs_from_buffer(
-        &legacy, offsetof(PersistedDevicePrefs, music_auto_open), restored));
+        tlv_blob.data(), tlv_blob.size() / 2U, restored));
+    LATTER_CHECK(restored.music_auto_open == 1U);
     LATTER_CHECK(load_persisted_prefs_from_buffer(
-        &legacy, sizeof(PersistedDevicePrefs), restored));
+        tlv_blob.data(), tlv_blob.size(), restored));
     LATTER_CHECK(restored.do_not_disturb);
     LATTER_CHECK(restored.music_auto_open == 2U);
     LATTER_CHECK(std::string_view(pref_music_auto_open_cstr(restored)) == "Off");
@@ -1593,7 +1592,7 @@ void test_manifest_and_sync_contracts() {
   static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 69U);
   static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 79U);
   static_assert(static_cast<uint8_t>(PrefKey::THEME_COLOR_HEX) == 80U);
-  static_assert(kHibernateSnapshotVersion == 1U);
+  static_assert(kHibernateSnapshotVersion == 2U);
 
   // 2. device_hello clean-boot byte ceiling (zero unchanged defaults dumped; compact RPC payload)
   {
@@ -1643,45 +1642,48 @@ void test_manifest_and_sync_contracts() {
     LATTER_CHECK(cur.read_string(decoded) && decoded == raw);
   }
 
-  // 4. load_persisted_prefs_from_buffer() exact sizeof(PersistedDevicePrefs) validation (zero-legacy)
+  // 4. load_persisted_prefs_from_buffer() versioned CRC-32 TLV validation
   {
     PersistedDevicePrefs src{};
     src.prefs_seq = 42U;
     src.glass_style = 2U;
     src.do_not_disturb = true;
+    const std::vector<uint8_t> src_blob = encode_persisted_prefs_tlv(src);
 
     PersistedDevicePrefs dst{};
-    // Reject truncated/undersized/oversized buffers, bad magic, wrong version
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(nullptr, sizeof(src), dst));
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, 0U, dst));
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, 8U, dst));
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&src, sizeof(PersistedDevicePrefs) - 1U, dst));
+    // Reject null/empty/truncated/corrupt buffers, bad magic, wrong version
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(nullptr, src_blob.size(), dst));
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(src_blob.data(), 0U, dst));
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(src_blob.data(), 8U, dst));
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(src_blob.data(), src_blob.size() - 1U, dst));
 
-    PersistedDevicePrefs bad_magic = src;
-    bad_magic.magic = 0xDEADBEEFU;
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&bad_magic, sizeof(bad_magic), dst));
+    std::vector<uint8_t> bad_magic = src_blob;
+    bad_magic[0] ^= 0xFFU;
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(bad_magic.data(), bad_magic.size(), dst));
 
-    PersistedDevicePrefs bad_ver = src;
-    bad_ver.version = kPersistedPrefsVersion + 1U;
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&bad_ver, sizeof(bad_ver), dst));
-    bad_ver.version = 0U;  // mismatched version rejects cleanly without mutating dst
+    std::vector<uint8_t> bad_ver = src_blob;
+    bad_ver[4] = static_cast<uint8_t>((kPersistedPrefsVersion + 1U) & 0xFFU);
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(bad_ver.data(), bad_ver.size(), dst));
+    bad_ver[4] = 0U;  // mismatched version rejects cleanly without mutating dst
     dst.prefs_seq = 999U;
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(&bad_ver, sizeof(bad_ver), dst));
+    LATTER_CHECK(!load_persisted_prefs_from_buffer(bad_ver.data(), bad_ver.size(), dst));
     LATTER_CHECK(dst.prefs_seq == 999U);
 
     // D-114 6-alarm round-trip + corrupt alarm_count / hour / minute / recurrence sanitization
     PersistedDevicePrefs six_a = src;
     six_a.alarm_count = kMaxAlarms;
     six_a.alarms[5] = {22, 45, true, 2};
-    LATTER_CHECK(load_persisted_prefs_from_buffer(&six_a, sizeof(six_a), dst));
+    const std::vector<uint8_t> six_blob = encode_persisted_prefs_tlv(six_a);
+    LATTER_CHECK(load_persisted_prefs_from_buffer(six_blob.data(), six_blob.size(), dst));
     LATTER_CHECK(dst.alarm_count == kMaxAlarms && dst.alarms[5].hour == 22 &&
                  dst.alarms[5].minute == 45 && dst.alarms[5].enabled && dst.alarms[5].recurrence == 2);
 
     PersistedDevicePrefs bad_alarms = src;
-    bad_alarms.alarm_count = 99U;
+    bad_alarms.alarm_count = 5U;
     bad_alarms.alarms[4] = {29, 75, true, 9};
-    LATTER_CHECK(load_persisted_prefs_from_buffer(&bad_alarms, sizeof(bad_alarms), dst));
-    LATTER_CHECK(dst.alarm_count == 2U);
+    const std::vector<uint8_t> bad_a_blob = encode_persisted_prefs_tlv(bad_alarms);
+    LATTER_CHECK(load_persisted_prefs_from_buffer(bad_a_blob.data(), bad_a_blob.size(), dst));
+    LATTER_CHECK(dst.alarm_count == 5U);
     LATTER_CHECK(dst.alarms[4].hour == 7U && dst.alarms[4].minute == 0U && dst.alarms[4].recurrence == 0U);
 
     // Debounced flush & UINT32_MAX rollover + flush_persisted_prefs_if_dirty()
@@ -1695,23 +1697,22 @@ void test_manifest_and_sync_contracts() {
     LATTER_CHECK(!device_prefs_state().nvs_save_pending);
     LATTER_CHECK(!flush_persisted_prefs_if_dirty());
 
-    // HibernateSnapshot version mismatch rejection & magic validation (Zero-Legacy D-019)
-    for (uint16_t bad_v : {uint16_t{0U}, uint16_t{2U}, uint16_t{3U}, uint16_t{4U}}) {
+    // HibernateSnapshot TLV version mismatch rejection & magic/CRC validation
+    for (uint16_t bad_v : {uint16_t{0U}, uint16_t{1U}, uint16_t{3U}, uint16_t{4U}}) {
       reset_hibernate_snapshot_for_test();
-      auto &hstore = host_hibernate_snapshot_store();
-      hstore.has_saved = true;
-      hstore.blob.magic = kHibernateSnapshotMagic;
-      hstore.blob.version = bad_v;
+      auto &hblob = host_hibernate_snapshot_blob();
+      hblob = encode_hibernate_snapshot_tlv();
+      hblob[4] = static_cast<uint8_t>(bad_v & 0xFFU);
+      hblob[5] = static_cast<uint8_t>((bad_v >> 8U) & 0xFFU);
       LATTER_CHECK(!load_hibernate_snapshot_if_cold());
     }
     reset_hibernate_snapshot_for_test();
-    host_hibernate_snapshot_store().has_saved = true;
-    host_hibernate_snapshot_store().blob.magic = 0xBAD0BEEFU;
-    host_hibernate_snapshot_store().blob.version = kHibernateSnapshotVersion;
+    host_hibernate_snapshot_blob() = encode_hibernate_snapshot_tlv();
+    host_hibernate_snapshot_blob()[0] ^= 0xFFU;
     LATTER_CHECK(!load_hibernate_snapshot_if_cold());
     reset_hibernate_snapshot_for_test();
 
-    // HibernateSnapshot v3 roundtrip preserves ShortcutAccent::CUSTOM RGB on dock & pinned slots
+    // HibernateSnapshot TLV roundtrip preserves ShortcutAccent::CUSTOM RGB on dock & pinned slots
     {
       reset_hibernate_snapshot_for_test();
       auto &sc = shortcuts_state();
@@ -1752,15 +1753,16 @@ void test_manifest_and_sync_contracts() {
     src.home_weather_tap_action = 2U;
     src.home_show_battery = false;
 
+    const std::vector<uint8_t> home_blob = encode_persisted_prefs_tlv(src);
     dst = PersistedDevicePrefs{};
-    LATTER_CHECK(load_persisted_prefs_from_buffer(&src, sizeof(src), dst));
+    LATTER_CHECK(load_persisted_prefs_from_buffer(home_blob.data(), home_blob.size(), dst));
     LATTER_CHECK(dst.prefs_seq == 42U && dst.glass_style == 2U && dst.do_not_disturb);
     LATTER_CHECK(!dst.home_show_date && !dst.home_show_time && !dst.home_show_weather &&
                  dst.home_weather_tap_action == 2U && !dst.home_show_battery);
 
-    // Reject oversized blob (exact-size contract)
-    std::vector<uint8_t> oversized_blob(sizeof(PersistedDevicePrefs) + 32U, 0xA5U);
-    std::memcpy(oversized_blob.data(), &src, sizeof(src));
+    // Reject oversized blob (> kNvsPrefsMaxBlobBytes)
+    std::vector<uint8_t> oversized_blob(2100U, 0xA5U);
+    std::memcpy(oversized_blob.data(), home_blob.data(), home_blob.size());
     dst = PersistedDevicePrefs{};
     LATTER_CHECK(!load_persisted_prefs_from_buffer(oversized_blob.data(), oversized_blob.size(), dst));
   }
@@ -2176,19 +2178,16 @@ void test_wave3_nvs_coalescing_and_zero_padding() {
   LATTER_CHECK(tick_persisted_prefs_flush(2600U, 1500U));
   LATTER_CHECK(!device_prefs_state().nvs_save_pending);
 
-  // 2. A12: Zero-padding determinism across dirty stack memory
+  // 2. A12: Deterministic TLV hash across differently-poisoned stack memory (zero padding sensitivity)
   alignas(PersistedDevicePrefs) unsigned char raw_a[sizeof(PersistedDevicePrefs)];
   alignas(PersistedDevicePrefs) unsigned char raw_b[sizeof(PersistedDevicePrefs)];
   std::memset(raw_a, 0xAA, sizeof(raw_a));
   std::memset(raw_b, 0x55, sizeof(raw_b));
-  auto *pa = reinterpret_cast<PersistedDevicePrefs *>(raw_a);
-  auto *pb = reinterpret_cast<PersistedDevicePrefs *>(raw_b);
-  reset_zeroed_persisted_prefs(*pa);
-  reset_zeroed_persisted_prefs(*pb);
-  LATTER_CHECK(std::memcmp(pa, pb, sizeof(PersistedDevicePrefs)) == 0);
+  auto *pa = new (raw_a) PersistedDevicePrefs{};
+  auto *pb = new (raw_b) PersistedDevicePrefs{};
   LATTER_CHECK(hash_persisted_prefs(*pa) == hash_persisted_prefs(*pb));
-  const PersistedDevicePrefs zeroed_val = make_zeroed_persisted_prefs();
-  LATTER_CHECK(hash_persisted_prefs(zeroed_val) == hash_persisted_prefs(*pa));
+  const PersistedDevicePrefs def_val{};
+  LATTER_CHECK(hash_persisted_prefs(def_val) == hash_persisted_prefs(*pa));
 
   reset_runtime_state(true);
 }

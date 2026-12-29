@@ -1062,9 +1062,8 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  static_assert(std::is_trivially_copyable_v<latter_core::HibernateSnapshot>);
   LATTER_CHECK(LATTER_CORE_REV == 2026122803L);
-  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 1U);
+  LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
   latter_core::reset_all_proto_rev_guards();
@@ -1103,8 +1102,8 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   sc_save.pinned_items.push_back(latter_core::ShortcutItem{
       latter_core::ShortcutKind::ENTITY, latter_core::RouteId::NONE, "switch.fan", "toggle",
       "Fan", "mdi:fan", false, 0});
-  const latter_core::SnapshotParsedTimezone kPstTz{
-      28800, 25200, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}};
+  const latter_core::SnapshotTimezoneInfo kPstTz{
+      28800, 25200, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}, "PST8PDT,M3.2.0,M11.1.0"};
   LATTER_CHECK(latter_core::save_hibernate_snapshot(&kPstTz));
 
   latter_core::area_ctx_state() = latter_core::AreaContextState{};
@@ -1166,8 +1165,8 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
 
   latter_core::area_ctx_state().area_name = std::string(80, 'y');
   latter_core::area_ctx_state().wallpaper_url = "http://ha.local/api/latter/wallpaper/1";
-  const latter_core::SnapshotParsedTimezone kEstTz{
-      18000, 14400, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}};
+  const latter_core::SnapshotTimezoneInfo kEstTz{
+      18000, 14400, {7200, 0, 1U, 3U, 2U, 0U}, {7200, 0, 1U, 11U, 1U, 0U}, "EST5EDT,M3.2.0,M11.1.0"};
   LATTER_CHECK(latter_core::save_hibernate_snapshot(&kEstTz));
   latter_core::area_ctx_state() = latter_core::AreaContextState{};
   latter_core::weather_state() = latter_core::WeatherState{};
@@ -2869,7 +2868,7 @@ void test_compiled_camera_and_power_supervisors() {
       const std::string audio_pipe_yaml_chk = read_repo_file("../../modules/audio_pipeline.yaml");
       const std::string va_yaml_chk = read_repo_file("../../modules/voice_assistant.yaml");
       const std::string sys_core_chk = read_repo_file("../../modules/system_core.yaml");
-      const std::string nvs_snap_h = read_repo_file("../../include/state/state_nvs_snapshot.h");
+      const std::string nvs_snap_cpp = read_repo_file("../../components/latter_core/state_nvs_snapshot.cpp");
       LATTER_CHECK(audio_scripts_yaml.find("script.wait: pause_all_music") != std::string::npos);
       LATTER_CHECK(audio_scripts_yaml.find("script.stop: pause_all_music") != std::string::npos);
       LATTER_CHECK(audio_scripts_yaml.find("id(media_mixing_input).is_stopped() || id(media_mixing_input).is_played_out()") != std::string::npos);
@@ -2886,8 +2885,8 @@ void test_compiled_camera_and_power_supervisors() {
       LATTER_CHECK(va_yaml_chk.find("on_client_disconnected:") != std::string::npos);
       LATTER_CHECK(sys_core_chk.find("keepalive: ${api_keepalive}") != std::string::npos);
       LATTER_CHECK(sys_core_chk.find("on_client_synced:") != std::string::npos);
-      LATTER_CHECK(nvs_snap_h.find("pref.sync()") != std::string::npos);
-      LATTER_CHECK(nvs_snap_h.find("global_preferences->sync()") == std::string::npos);
+      LATTER_CHECK(nvs_snap_cpp.find("nvs_commit(nvs)") != std::string::npos);
+      LATTER_CHECK(nvs_snap_cpp.find("global_preferences->sync()") == std::string::npos);
       LATTER_CHECK(va_yaml_chk.find("delay: 200ms") == std::string::npos);
     }
 

@@ -1597,7 +1597,7 @@ void reset_runtime_state(bool preserve_hooks) {
   reset_calendar_window_store();
   reinit_in_place(shortcuts_state());
   reinit_in_place(device_prefs_state());
-  reset_zeroed_persisted_prefs(persisted_prefs());
+  reinit_in_place(persisted_prefs());
   clamp_prefs_to_capabilities(persisted_prefs());
   proto_mismatch_warn_count() = 0;
   proto_truncated_records() = 0;
