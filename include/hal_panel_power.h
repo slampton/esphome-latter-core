@@ -370,6 +370,26 @@ inline uint8_t hal_map_dcs_brightness(float pct,
   return static_cast<uint8_t>(hal_map_perceptual_u32(pct, dcs_min, dcs_max, gamma));
 }
 
+// Throttle [PROF:PANEL] bri_pwm telemetry during 600 ms Ambient Light ramps (16 ms ticks):
+// always emit on first call, off<->on transitions, >=5% duty jumps, or >=350 ms elapsed.
+inline bool hal_pwm_prof_should_log(uint32_t on_duty, uint32_t max_duty, uint32_t now_ms,
+                                    int64_t &last_logged_on, uint32_t &last_log_ms) noexcept {
+  const uint32_t step_thresh = std::max<uint32_t>(1U, max_duty / 20U);
+  const bool first = (last_logged_on < 0);
+  const bool on_off_edge = !first && ((on_duty == 0U) != (last_logged_on == 0));
+  const uint32_t delta = first
+      ? 0U
+      : static_cast<uint32_t>((static_cast<int64_t>(on_duty) >= last_logged_on)
+                                  ? (static_cast<int64_t>(on_duty) - last_logged_on)
+                                  : (last_logged_on - static_cast<int64_t>(on_duty)));
+  if (first || on_off_edge || delta >= step_thresh || (now_ms - last_log_ms) >= 350U) {
+    last_logged_on = static_cast<int64_t>(on_duty);
+    last_log_ms = now_ms;
+    return true;
+  }
+  return false;
+}
+
 #if defined(USE_ESP32) && defined(LATTER_BACKLIGHT_PIN)
 inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on) {
   constexpr uint32_t kPwmBits = static_cast<uint32_t>(LATTER_BACKLIGHT_PWM_BITS);
@@ -388,6 +408,8 @@ inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on) {
   static bool ledc_channel_inited = false;
   static bool ledc_warned = false;
   static int64_t last_hw_duty = -1;
+  static int64_t last_prof_on = -1;
+  static uint32_t last_prof_ms = 0U;
   if (!ledc_timer_inited) {
     ledc_timer_config_t ledc_timer = {};
     ledc_timer.speed_mode = LEDC_LOW_SPEED_MODE;
@@ -421,6 +443,8 @@ inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on) {
       if (err == ESP_OK) {
         ledc_channel_inited = true;
         last_hw_duty = hw_duty;
+        last_prof_on = static_cast<int64_t>(on_duty);
+        last_prof_ms = esphome::millis();
         LATTER_PROF_LOGI("[PROF:PANEL] bri_pwm init on=%lu/%lu hw=%lu",
                          static_cast<unsigned long>(on_duty), static_cast<unsigned long>(kMaxDuty),
                          static_cast<unsigned long>(hw_duty));
@@ -435,9 +459,12 @@ inline void hal_ledc_apply_on_duty(uint32_t on_duty, bool is_on) {
       ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, hw_duty);
       ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
       last_hw_duty = hw_duty;
-      LATTER_PROF_LOGI("[PROF:PANEL] bri_pwm on=%lu/%lu hw=%lu",
-                       static_cast<unsigned long>(on_duty), static_cast<unsigned long>(kMaxDuty),
-                       static_cast<unsigned long>(hw_duty));
+      if (profiler_enabled() &&
+          hal_pwm_prof_should_log(on_duty, kMaxDuty, esphome::millis(), last_prof_on, last_prof_ms)) {
+        LATTER_PROF_LOGI("[PROF:PANEL] bri_pwm on=%lu/%lu hw=%lu",
+                         static_cast<unsigned long>(on_duty), static_cast<unsigned long>(kMaxDuty),
+                         static_cast<unsigned long>(hw_duty));
+      }
     }
   } else {
     gpio_set_direction(static_cast<gpio_num_t>(LATTER_BACKLIGHT_PIN), GPIO_MODE_OUTPUT);

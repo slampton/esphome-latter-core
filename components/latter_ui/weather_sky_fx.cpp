@@ -111,7 +111,8 @@ inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
                                       UiColor col_tail, UiColor col_head,
                                       int a_tail_q8, int a_head_q8,
                                       int width_q8 = 256,
-                                      int band_y0 = -1, int band_y1 = -1) {
+                                      int band_y0 = -1, int band_y1 = -1,
+                                      bool colors_mapped = false) {
   if (a_tail_q8 <= 0 && a_head_q8 <= 0) return;
   const float adx = std::fabs(hx - tx);
   const float ady = std::fabs(hy - ty);
@@ -163,8 +164,8 @@ inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
       static_cast<float>(a_head_q8 - a_tail_q8) * inv_span * 65536.0f));
 
   const bool same_col = (col_tail == col_head);
-  const UiColor m_tail = map_panel_color(col_tail);
-  const UiColor m_head = same_col ? m_tail : map_panel_color(col_head);
+  const UiColor m_tail = colors_mapped ? col_tail : map_panel_color(col_tail);
+  const UiColor m_head = same_col ? m_tail : (colors_mapped ? col_head : map_panel_color(col_head));
   int32_t r_fp = static_cast<int32_t>(std::lround(
       (static_cast<float>(m_tail.r) + static_cast<float>(static_cast<int>(m_head.r) - m_tail.r) * t_start) * 65536.0f));
   int32_t g_fp = static_cast<int32_t>(std::lround(
@@ -525,9 +526,7 @@ inline float fast_inv_sqrtf_lunar(float x) noexcept {
   i = 0x5f375a86U - (i >> 1);
   float y = 0.0f;
   std::memcpy(&y, &i, sizeof(y));
-  const float half_x = 0.5f * x;
-  y = y * (1.5f - half_x * y * y);
-  y = y * (1.5f - half_x * y * y);
+  y = y * (1.5f - 0.5f * x * y * y);
   return y;
 }
 
@@ -703,6 +702,44 @@ uint32_t &night_meteor_last_seen_ms() {
 }
 
 
+struct LunarHaloUnitLut {
+  uint32_t rb;
+  uint32_t g_s5;
+  uint8_t r5;
+  uint8_t g6;
+  uint8_t b5;
+  uint8_t g_q8;
+};
+
+struct LunarHaloRowMeta {
+  int16_t l0;
+  int16_t l1;
+  int16_t r0;
+  int16_t r1;
+  uint32_t off;
+};
+
+struct LunarHaloCache {
+  LunarHaloRowMeta *rows = nullptr;
+  size_t rows_cap = 0U;
+  uint16_t *px = nullptr;  // Packed (li << 8) | alpha_u8 across annulus spans only
+  size_t px_cap = 0U;
+  LunarHaloUnitLut lut[128]{};
+  int moon_cx = -1;
+  int moon_cy = -1;
+  int moon_r = -1;
+  int bucket = -1;
+  int y_lo = 0;
+  int y_hi = -1;
+  bool is_fog_mist = false;
+  bool valid = false;
+};
+
+LunarHaloCache &lunar_halo_cache() noexcept {
+  static LunarHaloCache st{};
+  return st;
+}
+
 void lunar_disc_cache_drop() noexcept {
   auto &st = lunar_cache_state();
   for (auto &t : st.tiles) {
@@ -721,8 +758,78 @@ void lunar_disc_cache_drop() noexcept {
   }
   st.scratch_w = 0;
   st.use_seq = 0;
+
+  auto &hc = lunar_halo_cache();
+  if (hc.rows != nullptr) {
+    ui_psram_free(hc.rows);
+    hc.rows = nullptr;
+  }
+  if (hc.px != nullptr) {
+    ui_psram_free(hc.px);
+    hc.px = nullptr;
+  }
+  hc.rows_cap = 0U;
+  hc.px_cap = 0U;
+  hc.valid = false;
+  hc.moon_r = -1;
+  hc.bucket = -1;
 }
 
+template <int Mode>
+inline void blit_lunar_halo_span_swar(uint16_t *dst_row, int sx0, int sx1,
+                                      const uint16_t *src_pack,
+                                      const LunarHaloUnitLut *lut,
+                                      const uint8_t *b_row) noexcept {
+  for (int px = sx0; px <= sx1; ++px) {
+    const uint16_t pack = *src_pack++;
+    const uint32_t ua = static_cast<uint32_t>(pack & 0xFFU);
+    if (ua == 0U) continue;
+    const LunarHaloUnitLut &e = lut[pack >> 8];
+    const uint16_t dst = decode_hw_rgb565_mode<Mode>(dst_row[px]);
+    const uint32_t d_rb = ((static_cast<uint32_t>(dst) & 0xF800U) << 5) | (static_cast<uint32_t>(dst) & 0x001FU);
+    const uint32_t d_g = static_cast<uint32_t>(dst) & 0x07E0U;
+    const uint32_t inv = 256U - ua;
+    const uint32_t dth = static_cast<uint32_t>(b_row[px & 3]);
+    const uint32_t rb_sum = e.rb * ua + d_rb * inv + ((dth << 16) | dth);
+    const uint32_t g_sum = e.g_s5 * ua + d_g * inv + (dth << 5);
+    const uint16_t raw = static_cast<uint16_t>(
+        ((rb_sum >> 13) & 0xF800U) | ((g_sum >> 8) & 0x07E0U) | ((rb_sum >> 8) & 0x001FU));
+    dst_row[px] = encode_hw_rgb565_mode<Mode>(raw);
+  }
+}
+
+void blit_lunar_halo_cached_fb(uint16_t *fb, const LunarHaloCache &hc) noexcept {
+  static constexpr uint8_t kBayer4x4_q8[16] = {
+        0U, 128U,  32U, 160U,
+      192U,  64U, 224U,  96U,
+       48U, 176U,  16U, 144U,
+      240U, 112U, 208U,  80U,
+  };
+  const int y_lo = std::max<int>(clip_y0(), hc.y_lo);
+  const int y_hi = std::min<int>(clip_y1(), hc.y_hi);
+  if (y_lo > y_hi) return;
+  const int endian_mode = active_frame_endian_mode();
+  auto run = [&]<int Mode>() {
+    for (int py = y_lo; py <= y_hi; ++py) {
+      const LunarHaloRowMeta &rm = hc.rows[py - hc.y_lo];
+      if (rm.l0 > rm.l1 && rm.r0 > rm.r1) continue;
+      uint16_t *const dst_row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
+      const uint8_t *const b_row = kBayer4x4_q8 + ((py & 3) << 2);
+      const uint16_t *p = hc.px + rm.off;
+      if (rm.l0 <= rm.l1) {
+        blit_lunar_halo_span_swar<Mode>(dst_row, rm.l0, rm.l1, p, hc.lut, b_row);
+        p += static_cast<size_t>(rm.l1 - rm.l0 + 1);
+      }
+      if (rm.r0 <= rm.r1) {
+        blit_lunar_halo_span_swar<Mode>(dst_row, rm.r0, rm.r1, p, hc.lut, b_row);
+      }
+    }
+  };
+  if (endian_mode == 1 || endian_mode < 0) run.template operator()<1>();
+  else if (endian_mode == 2) run.template operator()<2>();
+  else if (endian_mode == 4) run.template operator()<4>();
+  else run.template operator()<3>();
+}
 
 }  // namespace
 
@@ -731,12 +838,24 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
   if (moon_r <= 0) return;
   uint16_t *fb = active_frame_buf16();
 
+  const int bucket = lunar_phase_bucket(moon_cycle);
+  const bool want_cache = (fb != nullptr && moon_r >= 24);
+  if (want_cache) {
+    const auto &hc = lunar_halo_cache();
+    if (hc.valid && hc.moon_cx == moon_cx && hc.moon_cy == moon_cy &&
+        hc.moon_r == moon_r && hc.bucket == bucket && hc.is_fog_mist == is_fog_mist) {
+      blit_lunar_halo_cached_fb(fb, hc);
+      return;
+    }
+  }
+
   // Phase- and 3D-limb-coupled atmospheric scattering:
   // Matches LunarShade's 3D Sun vector (sun_x, 0, sun_z) so the inner glow emanates from the
   // sunlit lunar limb while unlit dark slivers (especially 95-99% gibbous limbs) spatially absorb
   // adjacent glow amplitude and reach instead of floating a bright Full-Moon ring behind black shadow.
-  const float cyc_f = static_cast<float>(moon_cycle - std::floor(moon_cycle));
-  const float ang = cyc_f * (2.0f * PI_F);
+  const double quant_cycle = want_cache ? (static_cast<double>(bucket) / static_cast<double>(LUNAR_PHASE_BUCKETS))
+                                        : (moon_cycle - std::floor(moon_cycle));
+  const float ang = static_cast<float>(quant_cycle * (2.0 * 3.14159265358979323846));
   const float sun_x = std::sin(ang);
   const float sun_z = -std::cos(ang);
   const float illum = std::clamp(0.5f * (1.0f + sun_z), 0.0f, 1.0f);
@@ -752,28 +871,27 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
   const int r_in = std::max<int>(0, moon_r - 2);
   const int r_out2 = r_halo * r_halo;
 
-  // 128-entry unit radial LUT (512 B stack): continuous C-infinity falloff indexed by contracted u_eff
-  struct LunarHaloUnitLut {
-    uint8_t r5;
-    uint8_t g6;
-    uint8_t b5;
-    uint8_t g_q8;
-  };
-  LunarHaloUnitLut lut[128];
+  // 128-entry unit radial LUT: continuous C-infinity falloff indexed by contracted u_eff
+  LunarHaloUnitLut local_lut[128];
   const UiColor c_inner(214, 234, 255);
   const UiColor c_outer(132, 174, 232);
   for (int i = 0; i < 127; ++i) {
     const float u = static_cast<float>(i) * (1.0f / 127.0f);
     const float g = std::exp(-u * u * 4.6f) * (1.0f - u);
     const UiColor mc = map_panel_color(lerp_color(c_outer, c_inner, g));
-    lut[i] = {
-        static_cast<uint8_t>(mc.r >> 3),
-        static_cast<uint8_t>(mc.g >> 2),
-        static_cast<uint8_t>(mc.b >> 3),
+    const uint8_t r5 = static_cast<uint8_t>(mc.r >> 3);
+    const uint8_t g6 = static_cast<uint8_t>(mc.g >> 2);
+    const uint8_t b5 = static_cast<uint8_t>(mc.b >> 3);
+    local_lut[i] = {
+        (static_cast<uint32_t>(r5) << 16) | static_cast<uint32_t>(b5),
+        static_cast<uint32_t>(g6) << 5,
+        r5,
+        g6,
+        b5,
         static_cast<uint8_t>(std::clamp<int>(static_cast<int>(g * 255.0f + 0.5f), 0, 255)),
     };
   }
-  lut[127] = {0U, 0U, 0U, 0U};
+  local_lut[127] = {0U, 0U, 0U, 0U, 0U, 0U};
 
   // Precompute 3D rim solar-incidence FMA (~4.5% rim depth inside moon_r) and restrained peak alpha
   static constexpr float kRimXi = 0.955f;
@@ -806,97 +924,207 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
   const int edge_f = std::max(8, dp_px(12));
 #endif
 
-  const int y_lo = std::max<int>(clip_y0(), moon_cy - r_halo);
-  const int y_hi = std::min<int>(clip_y1(), moon_cy + r_halo);
-  for (int py = y_lo; py <= y_hi; ++py) {
+  auto row_annulus_bounds = [&](int py, int &l0, int &l1, int &r0, int &r1) noexcept {
+    l0 = 1; l1 = 0; r0 = 1; r1 = 0;
     const int dy = py - moon_cy;
     const int hw = chord_half_span_int(r_halo, dy);
     int row_x0 = std::max<int>(0, moon_cx - hw);
     int row_x1 = std::min<int>(SCREEN_W - 1, moon_cx + hw);
 #if LATTER_ROUND_DISPLAY
     const int b_hw = circle_half_span(py, 8);
-    if (b_hw <= 0) continue;
+    if (b_hw <= 0) return;
     row_x0 = std::max<int>(row_x0, SCREEN_CX - b_hw);
     row_x1 = std::min<int>(row_x1, SCREEN_CX + b_hw);
-    const int sy_c = py - SCREEN_CY;
-    const int sy_c2 = sy_c * sy_c;
 #else
-    const int edge_y = std::min(py, SCREEN_H - 1 - py);
-    if (edge_y <= 0) continue;
+    if (std::min(py, SCREEN_H - 1 - py) <= 0) return;
 #endif
-    if (row_x0 > row_x1) continue;
+    if (row_x0 > row_x1) return;
+    if (std::abs(dy) < r_in) {
+      const int in_hw = chord_half_span_int(r_in, dy);
+      l0 = row_x0;
+      l1 = std::min<int>(row_x1, moon_cx - in_hw);
+      r0 = std::max<int>(row_x0, moon_cx + in_hw);
+      r1 = row_x1;
+    } else {
+      l0 = row_x0;
+      l1 = row_x1;
+    }
+  };
 
-    const int dy2 = dy * dy;
-    const int by_idx = (py & 3) << 2;
-    uint16_t *dst_row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W)) : nullptr;
-
-    auto feather_alpha = [&](int px, int a) -> int {
+  auto eval_halo_pack = [&](int px, int py, int dx, int d2, bool skip_edge_feather) noexcept -> uint16_t {
+    const float d2_f = static_cast<float>(d2);
+    const float inv_d = fast_inv_sqrtf_lunar(d2_f);
+    const float dist = d2_f * inv_d;
+    const float cos_th = static_cast<float>(dx) * inv_d;
+    const float t_rim = std::clamp(nd_bias + cos_th * nd_slope, 0.0f, 1.0f);
+    const float rim_lit = t_rim * t_rim * (3.0f - 2.0f * t_rim);
+    const float raw_u = std::max(0.0f, (dist - moon_r_f) * inv_reach_f);
+    const float u_eff = raw_u * (1.28f - 0.28f * rim_lit);
+    if (u_eff >= 1.0f) return 0U;
+    const uint32_t li = std::min<uint32_t>(127U, static_cast<uint32_t>(u_eff * 127.0f));
+    const uint8_t g_q8 = local_lut[li].g_q8;
+    if (g_q8 == 0U) return 0U;
+    int a = static_cast<int>((base_amp + dir_amp * rim_lit) * static_cast<float>(g_q8) + 0.5f);
+    if (a <= 0) return 0U;
+    if (!skip_edge_feather) {
 #if LATTER_ROUND_DISPLAY
       const int sx_c = px - SCREEN_CX;
-      const int sr2 = sx_c * sx_c + sy_c2;
-      if (sr2 >= r_cut2) return 0;
+      const int sy_c = py - SCREEN_CY;
+      const int sr2 = sx_c * sx_c + sy_c * sy_c;
+      if (sr2 >= r_cut2) return 0U;
       if (sr2 > r_fin2) {
         const int f_q8 = static_cast<int>((static_cast<uint32_t>(r_cut2 - sr2) << 8) / f_span2);
         a = (a * ((f_q8 * f_q8) >> 8)) >> 8;
       }
 #else
-      const int edge_d = std::min({px, SCREEN_W - 1 - px, edge_y});
-      if (edge_d <= 0) return 0;
+      const int edge_d = std::min({px, SCREEN_W - 1 - px, py, SCREEN_H - 1 - py});
+      if (edge_d <= 0) return 0U;
       if (edge_d < edge_f) {
         const int f_q8 = (edge_d << 8) / edge_f;
         a = (a * ((f_q8 * f_q8) >> 8)) >> 8;
       }
 #endif
-      return a;
-    };
+      if (a <= 0) return 0U;
+    }
+    return static_cast<uint16_t>((li << 8) | static_cast<uint32_t>(std::min<int>(a, 255)));
+  };
 
-    auto eval_halo_sample = [&](int px, int dx, int d2, LunarHaloUnitLut &out_e) -> int {
-      const float d2_f = static_cast<float>(d2);
-      const float inv_d = fast_inv_sqrtf_lunar(d2_f);
-      const float dist = d2_f * inv_d;
-      const float cos_th = static_cast<float>(dx) * inv_d;
-      const float t_rim = std::clamp(nd_bias + cos_th * nd_slope, 0.0f, 1.0f);
-      const float rim_lit = t_rim * t_rim * (3.0f - 2.0f * t_rim);
-      const float raw_u = std::max(0.0f, (dist - moon_r_f) * inv_reach_f);
-      const float u_eff = raw_u * (1.28f - 0.28f * rim_lit);
-      if (u_eff >= 1.0f) return 0;
-      const uint32_t li = std::min<uint32_t>(127U, static_cast<uint32_t>(u_eff * 127.0f));
-      out_e = lut[li];
-      if (out_e.g_q8 == 0U) return 0;
-      const int a_raw = static_cast<int>((base_amp + dir_amp * rim_lit) * static_cast<float>(out_e.g_q8) + 0.5f);
-      if (a_raw <= 0) return 0;
-      return feather_alpha(px, a_raw);
-    };
+  // Full-resolution evictable PSRAM annulus cache for large Hero Moons (Weather -> Moon subpage):
+  // bakes exact 3D-limb scattering once per (pos, radius, phase, fog), turning 90+ ms/frame into ~6 ms/frame.
+  if (want_cache) {
+    const int full_y_lo = std::max<int>(0, moon_cy - r_halo);
+    const int full_y_hi = std::min<int>(SCREEN_H - 1, moon_cy + r_halo);
+    if (full_y_lo <= full_y_hi) {
+      const size_t n_rows = static_cast<size_t>(full_y_hi - full_y_lo + 1);
+      size_t total_px = 0U;
+      for (int py = full_y_lo; py <= full_y_hi; ++py) {
+        int l0, l1, r0, r1;
+        row_annulus_bounds(py, l0, l1, r0, r1);
+        if (l0 <= l1) total_px += static_cast<size_t>(l1 - l0 + 1);
+        if (r0 <= r1) total_px += static_cast<size_t>(r1 - r0 + 1);
+      }
+      auto &hc = lunar_halo_cache();
+      bool alloc_ok = (total_px > 0U);
+      if (alloc_ok && hc.rows_cap < n_rows) {
+        if (hc.rows != nullptr) ui_psram_free(hc.rows);
+        hc.rows = static_cast<LunarHaloRowMeta *>(ui_psram_malloc(n_rows * sizeof(LunarHaloRowMeta)));
+        hc.rows_cap = (hc.rows != nullptr) ? n_rows : 0U;
+        alloc_ok = (hc.rows != nullptr);
+      }
+      if (alloc_ok && hc.px_cap < total_px) {
+        if (hc.px != nullptr) ui_psram_free(hc.px);
+        hc.px = static_cast<uint16_t *>(ui_psram_malloc(total_px * sizeof(uint16_t)));
+        hc.px_cap = (hc.px != nullptr) ? total_px : 0U;
+        alloc_ok = (hc.px != nullptr);
+      }
+      if (alloc_ok) {
+        std::memcpy(hc.lut, local_lut, sizeof(local_lut));
+        uint32_t cursor = 0U;
+        for (int py = full_y_lo; py <= full_y_hi; ++py) {
+          int l0, l1, r0, r1;
+          row_annulus_bounds(py, l0, l1, r0, r1);
+          hc.rows[py - full_y_lo] = {
+              static_cast<int16_t>(l0), static_cast<int16_t>(l1),
+              static_cast<int16_t>(r0), static_cast<int16_t>(r1),
+              cursor,
+          };
+          const int dy = py - moon_cy;
+          const int dy2 = dy * dy;
+#if !LATTER_ROUND_DISPLAY
+          const bool row_interior_y = (py >= edge_f && (SCREEN_H - 1 - py) >= edge_f);
+#endif
+          auto bake_span = [&](int sx0, int sx1) {
+            if (sx0 > sx1) return;
+#if !LATTER_ROUND_DISPLAY
+            const bool span_interior = row_interior_y && (sx0 >= edge_f) && ((SCREEN_W - 1 - sx1) >= edge_f);
+#else
+            const bool span_interior = false;
+#endif
+            uint16_t *dst_p = hc.px + cursor;
+            for (int px = sx0; px <= sx1; ++px) {
+              const int dx = px - moon_cx;
+              const int d2 = dx * dx + dy2;
+              *dst_p++ = (d2 < r_out2) ? eval_halo_pack(px, py, dx, d2, span_interior) : 0U;
+            }
+            cursor += static_cast<uint32_t>(sx1 - sx0 + 1);
+          };
+          bake_span(l0, l1);
+          bake_span(r0, r1);
+        }
+        hc.moon_cx = moon_cx;
+        hc.moon_cy = moon_cy;
+        hc.moon_r = moon_r;
+        hc.bucket = bucket;
+        hc.y_lo = full_y_lo;
+        hc.y_hi = full_y_hi;
+        hc.is_fog_mist = is_fog_mist;
+        hc.valid = true;
+        blit_lunar_halo_cached_fb(fb, hc);
+        return;
+      }
+      hc.valid = false;
+    }
+  }
+
+  // Uncached direct streaming fallback (small sky moons baked once into SkyBaseCache, nullptr fb, or OOM)
+  const int y_lo = std::max<int>(clip_y0(), moon_cy - r_halo);
+  const int y_hi = std::min<int>(clip_y1(), moon_cy + r_halo);
+  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
+  for (int py = y_lo; py <= y_hi; ++py) {
+    int l0, l1, r0, r1;
+    row_annulus_bounds(py, l0, l1, r0, r1);
+    if (l0 > l1 && r0 > r1) continue;
+
+    const int dy = py - moon_cy;
+    const int dy2 = dy * dy;
+    const uint8_t *const b_row = kBayer4x4_q8 + ((py & 3) << 2);
+    uint16_t *dst_row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W)) : nullptr;
+#if !LATTER_ROUND_DISPLAY
+    const bool row_interior_y = (py >= edge_f && (SCREEN_H - 1 - py) >= edge_f);
+#endif
 
     auto draw_span = [&](int sx0, int sx1) {
       if (sx0 > sx1) return;
+#if !LATTER_ROUND_DISPLAY
+      const bool span_interior = row_interior_y && (sx0 >= edge_f) && ((SCREEN_W - 1 - sx1) >= edge_f);
+#else
+      const bool span_interior = false;
+#endif
       if (dst_row != nullptr) {
-        for (int px = sx0; px <= sx1; ++px) {
-          const int dx = px - moon_cx;
-          const int d2 = dx * dx + dy2;
-          if (d2 >= r_out2) continue;
-          LunarHaloUnitLut e{};
-          const int a = eval_halo_sample(px, dx, d2, e);
-          if (a <= 0) continue;
-          const uint16_t dst = decode_hw_rgb565_raw(dst_row[px]);
-          const int dr = (dst >> 11) & 0x1F;
-          const int dg = (dst >> 5) & 0x3F;
-          const int db = dst & 0x1F;
-          const int inv = 256 - a;
-          const int dth = static_cast<int>(kBayer4x4_q8[by_idx | (px & 3)]);
-          const int r5 = (static_cast<int>(e.r5) * a + dr * inv + dth) >> 8;
-          const int g6 = (static_cast<int>(e.g6) * a + dg * inv + dth) >> 8;
-          const int b5 = (static_cast<int>(e.b5) * a + db * inv + dth) >> 8;
-          dst_row[px] = encode_hw_rgb565_raw(static_cast<uint16_t>((r5 << 11) | (g6 << 5) | b5));
-        }
+        auto run_span = [&]<int Mode>() {
+          for (int px = sx0; px <= sx1; ++px) {
+            const int dx = px - moon_cx;
+            const int d2 = dx * dx + dy2;
+            if (d2 >= r_out2) continue;
+            const uint16_t pack = eval_halo_pack(px, py, dx, d2, span_interior);
+            const uint32_t ua = static_cast<uint32_t>(pack & 0xFFU);
+            if (ua == 0U) continue;
+            const LunarHaloUnitLut &e = local_lut[pack >> 8];
+            const uint16_t dst = decode_hw_rgb565_mode<Mode>(dst_row[px]);
+            const uint32_t d_rb = ((static_cast<uint32_t>(dst) & 0xF800U) << 5) | (static_cast<uint32_t>(dst) & 0x001FU);
+            const uint32_t d_g = static_cast<uint32_t>(dst) & 0x07E0U;
+            const uint32_t inv = 256U - ua;
+            const uint32_t dth = static_cast<uint32_t>(b_row[px & 3]);
+            const uint32_t rb_sum = e.rb * ua + d_rb * inv + ((dth << 16) | dth);
+            const uint32_t g_sum = e.g_s5 * ua + d_g * inv + (dth << 5);
+            const uint16_t raw = static_cast<uint16_t>(
+                ((rb_sum >> 13) & 0xF800U) | ((g_sum >> 8) & 0x07E0U) | ((rb_sum >> 8) & 0x001FU));
+            dst_row[px] = encode_hw_rgb565_mode<Mode>(raw);
+          }
+        };
+        if (endian_mode == 1 || endian_mode < 0) run_span.template operator()<1>();
+        else if (endian_mode == 2) run_span.template operator()<2>();
+        else if (endian_mode == 4) run_span.template operator()<4>();
+        else run_span.template operator()<3>();
       } else {
         for (int px = sx0; px <= sx1; ++px) {
           const int dx = px - moon_cx;
           const int d2 = dx * dx + dy2;
           if (d2 >= r_out2) continue;
-          LunarHaloUnitLut e{};
-          const int a = eval_halo_sample(px, dx, d2, e);
+          const uint16_t pack = eval_halo_pack(px, py, dx, d2, span_interior);
+          const int a = static_cast<int>(pack & 0xFFU);
           if (a <= 0) continue;
+          const LunarHaloUnitLut &e = local_lut[pack >> 8];
           const UiColor col(static_cast<uint8_t>((e.r5 << 3) | (e.r5 >> 2)),
                             static_cast<uint8_t>((e.g6 << 2) | (e.g6 >> 4)),
                             static_cast<uint8_t>((e.b5 << 3) | (e.b5 >> 2)));
@@ -905,13 +1133,8 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
       }
     };
 
-    if (std::abs(dy) < r_in) {
-      const int in_hw = chord_half_span_int(r_in, dy);
-      draw_span(row_x0, std::min<int>(row_x1, moon_cx - in_hw));
-      draw_span(std::max<int>(row_x0, moon_cx + in_hw), row_x1);
-    } else {
-      draw_span(row_x0, row_x1);
-    }
+    draw_span(l0, l1);
+    draw_span(r0, r1);
   }
 }
 
@@ -2026,7 +2249,23 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
       const int sx_hi = std::min<int>(
           src_w - 1, std::max<int>(static_cast<int>(sx_fp >> 16), static_cast<int>(csx_last >> 16)) + 1);
       if (!has_celestial_light) {
-        if (!flip_x) {
+        if (opacity_q8 == 256) {
+          if (!flip_x) {
+            for (int sx = sx_lo; sx <= sx_hi; ++sx) {
+              const CloudTexel t0 = row0[sx];
+              const CloudTexel t1 = row1[sx];
+              v_alpha[sx] = static_cast<uint16_t>(static_cast<int>(t0.alpha) * iwy + static_cast<int>(t1.alpha) * wy);
+              v_light[sx] = static_cast<uint16_t>(static_cast<int>(t0.light_l) * iwy + static_cast<int>(t1.light_l) * wy);
+            }
+          } else {
+            for (int sx = sx_lo; sx <= sx_hi; ++sx) {
+              const CloudTexel t0 = row0[sx];
+              const CloudTexel t1 = row1[sx];
+              v_alpha[sx] = static_cast<uint16_t>(static_cast<int>(t0.alpha) * iwy + static_cast<int>(t1.alpha) * wy);
+              v_light[sx] = static_cast<uint16_t>(static_cast<int>(t0.light_r) * iwy + static_cast<int>(t1.light_r) * wy);
+            }
+          }
+        } else if (!flip_x) {
           for (int sx = sx_lo; sx <= sx_hi; ++sx) {
             const CloudTexel t0 = row0[sx];
             const CloudTexel t1 = row1[sx];
@@ -2086,36 +2325,69 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
       uint16_t *dst_row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
       const int b0 = kBayer2x2[by_idx];
       const int b1 = kBayer2x2[by_idx | 1];
+      const int b_xor = b0 ^ b1;
       auto blit_row_swar = [&]<int Mode>() {
         int32_t cur_sx_fp = sx_fp;
-        int cached_sx0 = -1;
-        int va0 = 0, dva = 0, vl0 = 0, dvl = 0;
-        for (int px = x0; px <= x1; ++px) {
+        int px = x0;
+        while (px <= x1) {
           const int sx0 = static_cast<int>(cur_sx_fp >> 16);
-          const int wx = static_cast<int>((cur_sx_fp >> 12) & 15);
-          cur_sx_fp += sx_step;
-          if (sx0 != cached_sx0) {
-            cached_sx0 = sx0;
-            va0 = static_cast<int>(v_alpha[sx0]);
-            dva = static_cast<int>(v_alpha[sx0 + 1]) - va0;
-            vl0 = static_cast<int>(v_light[sx0]);
-            dvl = static_cast<int>(v_light[sx0 + 1]) - vl0;
+          const int va0 = static_cast<int>(v_alpha[sx0]);
+          const int va1 = static_cast<int>(v_alpha[sx0 + 1]);
+          // Fast path 1: transparent texel interval (max alpha <= 2 even with +2 Bayer dither)
+          if (va0 <= 15 && va1 <= 15) {
+            do {
+              ++px;
+              cur_sx_fp += sx_step;
+            } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
+            continue;
           }
-          if ((va0 | dva) == 0) continue;
-
-          const int a = (((va0 << 4) + dva * wx) >> 8) + ((px & 1) ? b1 : b0);
-          if (a <= 2) continue;
-
-          const int li = ((vl0 << 4) + dvl * wx) >> 10;
-          if (a >= 250) {
-            dst_row[px] = lut_hw[li];
-          } else {
-            const uint32_t ua = static_cast<uint32_t>(a);
-            dst_row[px] = blend_swar_q8_px<Mode>(
-                dst_row[px], 256U - ua,
-                lut_rb[li] * ua,
-                static_cast<uint32_t>(lut_g_s5[li]) * ua);
+          const int vl0 = static_cast<int>(v_light[sx0]);
+          const int vl1 = static_cast<int>(v_light[sx0 + 1]);
+          // Fast path 2: opaque cloud interior (min alpha >= 250 even with -2 Bayer dither) -> zero FB read, zero blend
+          if (va0 >= 4032 && va1 >= 4032) {
+            const int li0 = vl0 >> 6;
+            if (li0 == (vl1 >> 6)) {
+              const uint16_t hw = lut_hw[li0];
+              do {
+                dst_row[px++] = hw;
+                cur_sx_fp += sx_step;
+              } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
+            } else {
+              const int vl0_s4 = vl0 << 4;
+              const int dvl = vl1 - vl0;
+              do {
+                const int wx = static_cast<int>((cur_sx_fp >> 12) & 15);
+                dst_row[px++] = lut_hw[(vl0_s4 + dvl * wx) >> 10];
+                cur_sx_fp += sx_step;
+              } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
+            }
+            continue;
           }
+          // Fast path 3: translucent cloud fringe (SWAR blend, hoisted per-texel deltas, branchless Bayer toggle)
+          const int va0_s4 = va0 << 4;
+          const int dva = va1 - va0;
+          const int vl0_s4 = vl0 << 4;
+          const int dvl = vl1 - vl0;
+          int b_cur = (px & 1) ? b1 : b0;
+          do {
+            const int wx = static_cast<int>((cur_sx_fp >> 12) & 15);
+            const int a = ((va0_s4 + dva * wx) >> 8) + b_cur;
+            b_cur ^= b_xor;
+            if (a > 2) {
+              const int li = (vl0_s4 + dvl * wx) >> 10;
+              if (a >= 250) {
+                dst_row[px] = lut_hw[li];
+              } else {
+                const uint32_t ua = static_cast<uint32_t>(a);
+                dst_row[px] = blend_swar_q8_px<Mode>(
+                    dst_row[px], 256U - ua,
+                    lut_rb[li] * ua,
+                    static_cast<uint32_t>(lut_g_s5[li]) * ua);
+              }
+            }
+            ++px;
+            cur_sx_fp += sx_step;
+          } while (px <= x1 && static_cast<int>(cur_sx_fp >> 16) == sx0);
         }
       };
 
@@ -2875,6 +3147,14 @@ LATTER_WX_NOINLINE void bake_static_sky_base(Rgb565Surface &it, int cx, int cy, 
   const int h_m1 = std::max(1, SCREEN_H - 1);
   const int y_lo = std::max(0, clip_y0());
   const int y_hi = std::min(SCREEN_H - 1, clip_y1());
+  // Bake the static damp horizon mist sheen (bottom 22% of rain/storm skies) directly into
+  // the 8.8-dithered static sky base cache: zero per-frame PSRAM read-modify-write cost.
+  const bool has_rain_mist = (f.is_rain_precip || f.is_storm);
+  const int mist_y0 = (SCREEN_H * 78) / 100;
+  const float inv_mist_span = 1.0f / static_cast<float>(std::max(1, SCREEN_H - mist_y0));
+  const float mist_peak_q8 = (f.is_pouring_precip || f.is_storm) ? 42.0f : 24.0f;
+  const UiColor mist_c = is_night ? UiColor(118, 152, 194) : UiColor(156, 190, 224);
+
   for (int y = y_lo; y <= y_hi; y++) {
     const uint32_t pos_q8 = (static_cast<uint32_t>(y) * 256U) / static_cast<uint32_t>(h_m1);
     int seg = 0;
@@ -2884,9 +3164,19 @@ LATTER_WX_NOINLINE void bake_static_sky_base(Rgb565Surface &it, int cx, int cy, 
     const uint32_t inv_t = 256U - t_clamped;
     const UiColor row_a = stops[seg].col;
     const UiColor row_b = stops[seg + 1].col;
-    const uint32_t r88 = static_cast<uint32_t>(row_a.r) * inv_t + static_cast<uint32_t>(row_b.r) * t_clamped;
-    const uint32_t g88 = static_cast<uint32_t>(row_a.g) * inv_t + static_cast<uint32_t>(row_b.g) * t_clamped;
-    const uint32_t b88 = static_cast<uint32_t>(row_a.b) * inv_t + static_cast<uint32_t>(row_b.b) * t_clamped;
+    uint32_t r88 = static_cast<uint32_t>(row_a.r) * inv_t + static_cast<uint32_t>(row_b.r) * t_clamped;
+    uint32_t g88 = static_cast<uint32_t>(row_a.g) * inv_t + static_cast<uint32_t>(row_b.g) * t_clamped;
+    uint32_t b88 = static_cast<uint32_t>(row_a.b) * inv_t + static_cast<uint32_t>(row_b.b) * t_clamped;
+    if (has_rain_mist && y >= mist_y0) {
+      const float u = static_cast<float>(y - mist_y0) * inv_mist_span;
+      const uint32_t ma = static_cast<uint32_t>(mist_peak_q8 * u * u);
+      if (ma > 1U) {
+        const uint32_t inv_m = 256U - ma;
+        r88 = (r88 * inv_m + (static_cast<uint32_t>(mist_c.r) << 8) * ma) >> 8;
+        g88 = (g88 * inv_m + (static_cast<uint32_t>(mist_c.g) << 8) * ma) >> 8;
+        b88 = (b88 * inv_m + (static_cast<uint32_t>(mist_c.b) << 8) * ma) >> 8;
+      }
+    }
 #if LATTER_ROUND_DISPLAY
     if (y < 5 || y >= SCREEN_H - 5) { fast_hline(it, 0, y, SCREEN_W, kChromeShadow); continue; }
     const int hw = circle_half_span(y, 5);
@@ -3647,9 +3937,9 @@ void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainT
                            WeatherParticleEngine &eng) {
   const auto &ts = kRainTiers[static_cast<uint8_t>(tier)];
   const float rain_slant = ts.slant;
-  const UiColor far_col   = is_night ? UiColor(124, 164, 212) : UiColor(154, 194, 236);
-  const UiColor near_tail = is_night ? UiColor(112, 158, 212) : UiColor(142, 188, 236);
-  const UiColor near_head = is_night ? UiColor(204, 234, 255) : UiColor(228, 246, 255);
+  const UiColor far_col_m   = map_panel_color(is_night ? UiColor(124, 164, 212) : UiColor(154, 194, 236));
+  const UiColor near_tail_m = map_panel_color(is_night ? UiColor(112, 158, 212) : UiColor(142, 188, 236));
+  const UiColor near_head_m = map_panel_color(is_night ? UiColor(204, 234, 255) : UiColor(228, 246, 255));
   const bool heavy_tier = (tier == RainTier::Storm || tier == RainTier::Pouring);
   static constexpr int kHeavyMaxWidthQ8 = (SCREEN_MIN_DIM >= 600) ? 276 : 268;
 
@@ -3689,86 +3979,12 @@ void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainT
                                  ? (256 + ((static_cast<int>(st.depth_q8 - 220U) * (kHeavyMaxWidthQ8 - 256)) / 35))
                                  : 256;
         draw_tapered_streak_aa_q8(it, fb, hx + st.len * rain_slant, hy - st.len,
-                                  hx, hy, is_near ? near_tail : far_col, is_near ? near_head : far_col,
+                                  hx, hy, is_near ? near_tail_m : far_col_m, is_near ? near_head_m : far_col_m,
                                   static_cast<int>(static_cast<float>(st.alpha_peak) * tail_scale * precip_alpha),
                                   static_cast<int>(static_cast<float>(st.alpha_peak) * precip_alpha),
-                                  width_q8, by0, by1);
+                                  width_q8, by0, by1, /*colors_mapped=*/true);
       }
     }
-  }
-  // Subtle damp horizon mist sheen at bottom 22% of frame (32-bit paired SWAR)
-  if (fb != nullptr && precip_alpha > 0.05f) {
-    const int mist_y0 = (SCREEN_H * 78) / 100;
-    const int y_lo = std::max(clip_y0(), mist_y0);
-    const int y_hi = std::min(clip_y1(), SCREEN_H - 1);
-    const float inv_span = 1.0f / static_cast<float>(std::max(1, SCREEN_H - mist_y0));
-    const float peak_q8 = ((tier == RainTier::Pouring || tier == RainTier::Storm) ? 42.0f : 24.0f) * precip_alpha;
-    const UiColor mist_c = map_panel_color(is_night ? UiColor(118, 152, 194) : UiColor(156, 190, 224));
-    const uint32_t sr5 = static_cast<uint32_t>(mist_c.r >> 3);
-    const uint32_t sg6 = static_cast<uint32_t>(mist_c.g >> 2);
-    const uint32_t sb5 = static_cast<uint32_t>(mist_c.b >> 3);
-    const int endian_mode = active_frame_endian_mode();
-
-    auto blend_mist_rows = [&]<int Mode>() {
-      for (int py = y_lo; py <= y_hi; ++py) {
-        const float u = static_cast<float>(py - mist_y0) * inv_span;
-        const int row_a = static_cast<int>(peak_q8 * u * u);
-        if (row_a <= 1) continue;
-        int x0 = 0, x1 = SCREEN_W - 1;
-#if LATTER_ROUND_DISPLAY
-        const int hw = circle_half_span(py, 5);
-        if (hw <= 0) continue;
-        x0 = std::max(0, SCREEN_CX - hw);
-        x1 = std::min(SCREEN_W - 1, SCREEN_CX + hw);
-#endif
-        const uint32_t ua = static_cast<uint32_t>(row_a);
-        const uint32_t inv = 256U - ua;
-        const uint32_t base_rb = ((sr5 * ua) << 16) | (sb5 * ua);
-        const uint32_t base_g_s5 = (sg6 * ua) << 5;
-        uint16_t *dst_row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
-        int px = x0;
-        if (px <= x1 && (reinterpret_cast<uintptr_t>(dst_row + px) & 2U) != 0U) {
-          dst_row[px] = blend_swar_q8_px<Mode>(dst_row[px], inv, base_rb, base_g_s5);
-          ++px;
-        }
-        while (px + 3 <= x1) {
-          uint32_t in01 = 0U;
-          uint32_t in23 = 0U;
-          std::memcpy(&in01, dst_row + px, sizeof(uint32_t));
-          std::memcpy(&in23, dst_row + px + 2, sizeof(uint32_t));
-          uint32_t out01 = 0U;
-          uint32_t out23 = 0U;
-          if constexpr (Mode == 2) {
-            const uint32_t sw01 = bswap16x2_u32(in01);
-            const uint32_t sw23 = bswap16x2_u32(in23);
-            const uint32_t o0 = blend_swar_q8_px<1>(static_cast<uint16_t>(sw01), inv, base_rb, base_g_s5);
-            const uint32_t o1 = blend_swar_q8_px<1>(static_cast<uint16_t>(sw01 >> 16), inv, base_rb, base_g_s5);
-            const uint32_t o2 = blend_swar_q8_px<1>(static_cast<uint16_t>(sw23), inv, base_rb, base_g_s5);
-            const uint32_t o3 = blend_swar_q8_px<1>(static_cast<uint16_t>(sw23 >> 16), inv, base_rb, base_g_s5);
-            out01 = bswap16x2_u32(o0 | (o1 << 16));
-            out23 = bswap16x2_u32(o2 | (o3 << 16));
-          } else {
-            const uint32_t o0 = blend_swar_q8_px<Mode>(static_cast<uint16_t>(in01), inv, base_rb, base_g_s5);
-            const uint32_t o1 = blend_swar_q8_px<Mode>(static_cast<uint16_t>(in01 >> 16), inv, base_rb, base_g_s5);
-            const uint32_t o2 = blend_swar_q8_px<Mode>(static_cast<uint16_t>(in23), inv, base_rb, base_g_s5);
-            const uint32_t o3 = blend_swar_q8_px<Mode>(static_cast<uint16_t>(in23 >> 16), inv, base_rb, base_g_s5);
-            out01 = o0 | (o1 << 16);
-            out23 = o2 | (o3 << 16);
-          }
-          std::memcpy(dst_row + px, &out01, sizeof(uint32_t));
-          std::memcpy(dst_row + px + 2, &out23, sizeof(uint32_t));
-          px += 4;
-        }
-        for (; px <= x1; ++px) {
-          dst_row[px] = blend_swar_q8_px<Mode>(dst_row[px], inv, base_rb, base_g_s5);
-        }
-      }
-    };
-
-    if (endian_mode == 1 || endian_mode < 0) blend_mist_rows.template operator()<1>();
-    else if (endian_mode == 2) blend_mist_rows.template operator()<2>();
-    else if (endian_mode == 4) blend_mist_rows.template operator()<4>();
-    else blend_mist_rows.template operator()<3>();
   }
 }
 

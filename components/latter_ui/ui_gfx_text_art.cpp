@@ -1584,7 +1584,8 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
       const bool fb_aligned64 =
           ((reinterpret_cast<uintptr_t>(fb_tgt) & static_cast<uintptr_t>(kPsramCacheLineAlign - 1U)) == 0U) &&
           ((frame_bytes & 511U) == 0U);
-      const bool scale_sync_m2c = (uni_mul == 256) || !fb_aligned64;
+      const bool scale_sync_m2c =
+          !fb_aligned64 || (uni_mul == 256 && (out_psram_coherent == nullptr || mirror_fb == nullptr));
       if (ppa_srm_scale_rgb565(fb_tgt, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
                                src_data, src_w, src_h, crop_x0, crop_y0, crop_w, crop_h,
                                scale_sync_m2c)) {
@@ -1592,8 +1593,10 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
         if (uni_mul == 256) {
           if (out_path_tag != nullptr) *out_path_tag = "ppa_scale";
           if (out_psram_coherent != nullptr) {
-            *out_psram_coherent = fb_aligned64;
-          } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
+            *out_psram_coherent = !scale_sync_m2c;
+          }
+          if ((out_psram_coherent == nullptr || scale_sync_m2c) &&
+              mirror_fb != nullptr && mirror_fb != fb_tgt) {
             for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
               const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
               std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
@@ -1818,7 +1821,94 @@ ArtRect art_standard_rect(int cx, int src_w, int src_h, bool show_metadata, bool
   return {cx - w / 2, art_cy - h / 2, w, h};
 }
 
+#if LATTER_PANEL_IPS && \
+    ((defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4)) || \
+     (defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))) && \
+    !LATTER_ROUND_DISPLAY
+#define LATTER_ART_PPA_PREGRADE_IPS 1
+#else
+#define LATTER_ART_PPA_PREGRADE_IPS 0
+#endif
+
+#if LATTER_ART_PPA_PREGRADE_IPS
+struct IpsGradedArtSource {
+  uint16_t *px{nullptr};  // 64-byte aligned PSRAM copy of IPS-graded source art for PPA SRM input
+  size_t cap_px{0U};
+  const void *src_data{nullptr};
+  int16_t w{0};
+  int16_t h{0};
+  uint32_t sample{0U};
+  bool valid{false};
+};
+
+IpsGradedArtSource &ips_graded_art_source() noexcept {
+  static IpsGradedArtSource st{};
+  return st;
+}
+
+void ips_graded_art_source_drop() noexcept {
+  auto &st = ips_graded_art_source();
+  if (st.px != nullptr) {
+    ui_psram_free(st.px);
+    st.px = nullptr;
+  }
+  st.cap_px = 0U;
+  st.src_data = nullptr;
+  st.w = 0;
+  st.h = 0;
+  st.sample = 0U;
+  st.valid = false;
+}
+
+const uint16_t *ensure_ips_pregraded_art_source(const uint16_t *src_data, int src_w, int src_h,
+                                                uint32_t sample, const uint16_t *ips_lut) noexcept {
+  if (src_data == nullptr || ips_lut == nullptr || src_w <= 0 || src_h <= 0) return nullptr;
+  static const bool s_evictor_reg = register_psram_cache_evictor(&ips_graded_art_source_drop, true);
+  (void)s_evictor_reg;
+  auto &st = ips_graded_art_source();
+  if (st.valid && st.px != nullptr && st.src_data == src_data &&
+      st.w == src_w && st.h == src_h && st.sample == sample) {
+    return st.px;
+  }
+  const size_t n_px = static_cast<size_t>(src_w) * static_cast<size_t>(src_h);
+  if (st.cap_px < n_px) {
+    if (st.px != nullptr) ui_psram_free(st.px);
+    st.px = static_cast<uint16_t *>(ui_psram_aligned_calloc(n_px, sizeof(uint16_t)));
+    st.cap_px = (st.px != nullptr) ? n_px : 0U;
+    if (st.px == nullptr) {
+      st.valid = false;
+      return nullptr;
+    }
+  }
+  size_t i = 0U;
+  while (i + 1U < n_px) {
+    uint32_t in2 = 0U;
+    std::memcpy(&in2, src_data + i, sizeof(uint32_t));
+    const uint32_t out2 =
+        static_cast<uint32_t>(ips_lut[in2 & 0xFFFFU]) |
+        (static_cast<uint32_t>(ips_lut[in2 >> 16]) << 16);
+    std::memcpy(st.px + i, &out2, sizeof(uint32_t));
+    i += 2U;
+  }
+  if (i < n_px) {
+    st.px[i] = ips_lut[src_data[i]];
+  }
+  ui_psram_cache_writeback(st.px, n_px * sizeof(uint16_t));
+  st.src_data = src_data;
+  st.w = static_cast<int16_t>(src_w);
+  st.h = static_cast<int16_t>(src_h);
+  st.sample = sample;
+  st.valid = true;
+  return st.px;
+}
+#endif
+
 void art_canvas_drop(const void *data) {
+#if LATTER_ART_PPA_PREGRADE_IPS
+  if (data != nullptr && ips_graded_art_source().src_data == data) {
+    ips_graded_art_source_drop();
+  }
+#endif
   if (g_art_canvas_entries == nullptr || data == nullptr) return;
   for (int i = 0; i < kArtCacheActiveSlots; i++) {
     ArtCanvasCache &e = g_art_canvas_entries[i];
@@ -1833,6 +1923,9 @@ void art_canvas_drop(const void *data) {
 }
 
 void art_canvas_trim_to_one() noexcept {
+#if LATTER_ART_PPA_PREGRADE_IPS
+  ips_graded_art_source_drop();
+#endif
   if (g_art_canvas_entries == nullptr || kArtCacheActiveSlots <= 1) return;
   int keep_idx = -1;
   uint32_t best_use = 0;
@@ -1858,6 +1951,9 @@ void art_canvas_trim_to_one() noexcept {
 }
 
 void art_canvas_drop_all() noexcept {
+#if LATTER_ART_PPA_PREGRADE_IPS
+  ips_graded_art_source_drop();
+#endif
   if (g_art_canvas_entries == nullptr) return;
   for (int i = 0; i < kArtCacheActiveSlots; i++) {
     ArtCanvasCache &e = g_art_canvas_entries[i];
@@ -2239,24 +2335,45 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
     active_frame_buf16() = victim->px;
     // On a full-bleed miss, mirror each L1-hot scanline directly to fb to avoid a cold PSRAM read-back
     // unless P4 PPA hardware wrote the scaled/dimmed target directly into PSRAM (or IPS bake-time LUT mirrors).
+    const uint64_t miss_t0_us = profiler_enabled() ? prof_now_us() : 0ULL;
+    const uint16_t *draw_src = src_data;
 #if LATTER_PANEL_IPS
-    const uint16_t *const ips_lut = ensure_ips_rgb565_lut(active_frame_endian_mode());
-    uint16_t *const mirror_dst = (ips_lut == nullptr && full_bleed && y_hi >= y_lo) ? fb : nullptr;
+    bool ips_pregraded = false;
+    const int cur_endian = active_frame_endian_mode();
+    const uint16_t *const ips_lut = ensure_ips_rgb565_lut(cur_endian);
+#if LATTER_ART_PPA_PREGRADE_IPS
+    // On P4 IPS panels with upscaled full-bleed art (e.g. 360x360 -> 720x720), grade the smaller
+    // source once into an evictable PSRAM cache so PPA SRM + Blend run directly on IPS-calibrated
+    // pixels (4x fewer CPU LUT lookups on track change, 0 CPU LUT work on dim/scrim transitions).
+    if (full_bleed && ips_lut != nullptr && cur_endian == 1 &&
+        src_w > 0 && src_h > 0 &&
+        (static_cast<size_t>(src_w) * static_cast<size_t>(src_h) < px_count)) {
+      if (const uint16_t *pre = ensure_ips_pregraded_art_source(src_data, src_w, src_h, sample, ips_lut)) {
+        draw_src = pre;
+        ips_pregraded = true;
+      }
+    }
+#endif
+    uint16_t *const mirror_dst =
+        ((ips_lut == nullptr || ips_pregraded) && full_bleed && y_hi >= y_lo) ? fb : nullptr;
 #else
     uint16_t *const mirror_dst = (full_bleed && y_hi >= y_lo) ? fb : nullptr;
 #endif
     bool psram_coherent = false;
-    const uint64_t miss_t0_us = profiler_enabled() ? prof_now_us() : 0ULL;
     const char *path_tag = "other";
-    draw_album_art(it, src_data, src_w, src_h, cx, is_standard, is_letterbox, apply_scrim, show_metadata, dim_level,
+    draw_album_art(it, draw_src, src_w, src_h, cx, is_standard, is_letterbox, apply_scrim, show_metadata, dim_level,
                    mirror_dst, y_lo, y_hi, &psram_coherent, &path_tag);
     active_frame_buf16() = fb;
     set_clip_y_band(saved_cy0, saved_cy1);
     art_canvas_spans(*victim, cx, src_w, src_h, is_standard, is_letterbox, apply_scrim, show_metadata);
     bool lut_mirrored = false;
 #if LATTER_PANEL_IPS
-    if (ips_lut != nullptr) {
+    if (ips_lut != nullptr && !ips_pregraded) {
+#if LATTER_FB_PPA && !LATTER_ROUND_DISPLAY
+      uint16_t *const lut_mirror = nullptr;
+#else
       uint16_t *const lut_mirror = (full_bleed && y_hi >= y_lo) ? fb : nullptr;
+#endif
       apply_ips_rgb565_lut_art_region(victim->px, ips_lut, victim, cx, src_w, src_h,
                                       is_standard, is_letterbox, apply_scrim, show_metadata,
                                       0, SCREEN_H - 1, lut_mirror, y_lo, y_hi);

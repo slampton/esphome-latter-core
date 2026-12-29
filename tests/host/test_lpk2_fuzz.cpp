@@ -582,13 +582,14 @@ int main() {
       LATTER_CHECK(pad_fb[static_cast<size_t>(i)] == kSentinel);
     }
 
-    // Unaligned render_album_art_canvas_view via PPA: leading & trailing sentinels untouched and zero unaligned M2C
+    // Unaligned render_album_art_canvas_view via PPA: leading & trailing sentinels untouched,
+    // zero unaligned M2C, and un-dimmed IPS-graded pixels mirrored cleanly into unaligned fb.
     const int art_w = 128;
     const int art_h = 128;
     auto *art_px = static_cast<uint16_t *>(ui_psram_calloc(static_cast<size_t>(art_w * art_h), sizeof(uint16_t)));
     LATTER_CHECK(art_px != nullptr);
-    const uint16_t art_c = encode_hw_rgb565(UiColor{40, 180, 220});
-    std::fill_n(art_px, static_cast<size_t>(art_w * art_h), art_c);
+    const uint16_t art_raw = encode_hw_rgb565_unmapped(UiColor{40, 180, 220});
+    std::fill_n(art_px, static_cast<size_t>(art_w * art_h), art_raw);
     ArtImageView av{art_px, art_w, art_h};
     ppa_host_mock_reset();
     Rgb565Surface unaligned_surf = bind_host_surface(pad_fb + 16, SCREEN_W, SCREEN_H, 1);
@@ -596,6 +597,7 @@ int main() {
     art_canvas_drop_all();
     LATTER_CHECK(render_album_art_canvas_view(unaligned_surf, av, SCREEN_CX, false, false, false, false, 0));
     LATTER_CHECK(ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+    LATTER_CHECK(pad_fb[16U + fb_px / 2U] == map_panel_rgb565(art_raw));
     for (int i = 0; i < 16; ++i) {
       LATTER_CHECK(pad_fb[static_cast<size_t>(i)] == kSentinel);
       LATTER_CHECK(pad_fb[16U + fb_px + static_cast<size_t>(i)] == kSentinel);
@@ -604,6 +606,59 @@ int main() {
     ui_psram_free(art_px);
     ui_psram_free(pad_fb);
     surf = bind_host_surface(fb, SCREEN_W, SCREEN_H, 1);
+
+    // 5. P4 IPS pre-scale art grading cache: grades smaller source (half-res -> full-res) before
+    //    PPA SRM + Blend, reuses across dim/scrim modes, and invalidates on pixel change.
+    {
+      const int sw = SCREEN_W / 2;
+      const int sh = SCREEN_H / 2;
+      auto *src_px = static_cast<uint16_t *>(ui_psram_aligned_calloc(static_cast<size_t>(sw * sh), sizeof(uint16_t)));
+      LATTER_CHECK(src_px != nullptr);
+      const uint16_t raw_cyan = encode_hw_rgb565_unmapped(UiColor{40, 175, 225});
+      const uint16_t expected_cyan = map_panel_rgb565(raw_cyan);
+#if LATTER_PANEL_IPS
+      LATTER_CHECK(expected_cyan != raw_cyan);
+#endif
+      std::fill_n(src_px, static_cast<size_t>(sw * sh), raw_cyan);
+      ArtImageView sv{src_px, sw, sh};
+
+      art_canvas_drop_all();
+      std::fill_n(fb, fb_px, uint16_t{0U});
+      ppa_host_mock_reset();
+      frame_base_begin();
+      LATTER_CHECK(render_album_art_canvas_view(surf, sv, SCREEN_CX, false, false, false, false, 0));
+      LATTER_CHECK(ppa_host_mock_stats().srm_calls >= 1U);
+      LATTER_CHECK(ppa_host_mock_stats().blend_calls >= 1U);
+      LATTER_CHECK(ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+      LATTER_CHECK(fb[fb_px / 2U] == expected_cyan);
+
+      // Subsequent dim/scrim transitions reuse the pre-graded source over hardware PPA SRM + Blend.
+      for (int dim : {kArtDimMusicHud, kArtDimMenu, kArtDimLyrics}) {
+        std::fill_n(fb, fb_px, uint16_t{0U});
+        ppa_host_mock_reset();
+        frame_base_begin();
+        LATTER_CHECK(render_album_art_canvas_view(surf, sv, SCREEN_CX, false, false, true, true, dim));
+        LATTER_CHECK(ppa_host_mock_stats().srm_calls >= 1U);
+        LATTER_CHECK(ppa_host_mock_stats().blend_calls >= 1U);
+        LATTER_CHECK(ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+        const uint16_t got = fb[fb_px / 2U];
+        LATTER_CHECK(got != 0U && got != expected_cyan);
+      }
+
+      // Mutating pixels at the same pointer invalidates via art_sample_hash() and re-grades cleanly.
+      const uint16_t raw_warm = encode_hw_rgb565_unmapped(UiColor{235, 130, 35});
+      const uint16_t expected_warm = map_panel_rgb565(raw_warm);
+      std::fill_n(src_px, static_cast<size_t>(sw * sh), raw_warm);
+      std::fill_n(fb, fb_px, uint16_t{0U});
+      ppa_host_mock_reset();
+      frame_base_begin();
+      LATTER_CHECK(render_album_art_canvas_view(surf, sv, SCREEN_CX, false, false, false, false, 0));
+      LATTER_CHECK(ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+      LATTER_CHECK(fb[fb_px / 2U] == expected_warm);
+
+      art_canvas_drop_all();
+      ui_psram_free(src_px);
+    }
 
     // B4: Speculative between-frames fb_clear_start() suppressed when ui_anim_poller is idle
     int dummy_owner2 = 2;

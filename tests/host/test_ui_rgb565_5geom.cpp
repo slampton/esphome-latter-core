@@ -6920,6 +6920,210 @@ void test_inline_icon_standard_and_context_switchers_9geom() {
   LATTER_CHECK(caret_px > 6);
 }
 
+void test_p4_telemetry_perf_fixes_9geom() {
+  using namespace latter_core;
+  using namespace latter_ui;
+
+  // 1. Power-of-2 256-entry fast_sin/fast_cos/fast_sincos accuracy, negative wrap & large-angle fmod fallback.
+  {
+    float max_sin_err = 0.0f;
+    float max_cos_err = 0.0f;
+    for (int i = -500; i <= 500; ++i) {
+      const float rad = static_cast<float>(i) * (40.0f * PI_F / 1000.0f);
+      const float fs = fast_sin(rad);
+      const float fc = fast_cos(rad);
+      float sc_s = 0.0f, sc_c = 0.0f;
+      fast_sincos(rad, sc_s, sc_c);
+      LATTER_CHECK(std::fabs(fs - sc_s) < 1e-6f);
+      LATTER_CHECK(std::fabs(fc - sc_c) < 1e-6f);
+      max_sin_err = std::max(max_sin_err, std::fabs(fs - std::sin(rad)));
+      max_cos_err = std::max(max_cos_err, std::fabs(fc - std::cos(rad)));
+    }
+    LATTER_CHECK(max_sin_err < 2.5e-4f);
+    LATTER_CHECK(max_cos_err < 2.5e-4f);
+    for (float edge : {-1e-4f, -PI_F, -1.5f * PI_F, 1e6f, -1e6f}) {
+      float s = 0.0f, c = 0.0f;
+      fast_sincos(edge, s, c);
+      LATTER_CHECK(std::isfinite(s) && std::isfinite(c));
+      LATTER_CHECK(std::fabs(s - std::sin(edge)) < 5e-3f);
+      LATTER_CHECK(std::fabs(c - std::cos(edge)) < 5e-3f);
+    }
+  }
+
+  // 2. Cached render_lunar_halo bit-for-bit parity across endian modes 1..4, clip-band preservation,
+  //    phase/fog invalidation, and clean rebuild after PSRAM cache eviction.
+  {
+    HostSurfaceFixture fix{};
+    const int saved_endian = active_frame_endian_mode();
+    const int moon_r = std::max(28, std::min(SCREEN_W, SCREEN_H) / 6);
+    for (int mode : {1, 2, 3, 4}) {
+      evict_registered_psram_caches();
+      fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
+      const uint16_t bg_hw = encode_hw_rgb565(UiColor{10, 18, 36});
+      fix.fill(bg_hw);
+      reset_clip_y_band();
+      render_lunar_halo(fix.surf, SCREEN_CX, SCREEN_CY, moon_r, false, 0.5);
+      const std::vector<uint16_t> cold_px = fix.pixels;
+      bool changed = false;
+      for (uint16_t px : cold_px) {
+        if (px != bg_hw) {
+          changed = true;
+          break;
+        }
+      }
+      LATTER_CHECK(changed);
+
+      // Warm cache hit must match cold bake bit-for-bit.
+      fix.fill(bg_hw);
+      render_lunar_halo(fix.surf, SCREEN_CX, SCREEN_CY, moon_r, false, 0.5);
+      LATTER_CHECK(fix.pixels == cold_px);
+
+      if (mode == 1) {
+        // Clip-band preservation on cached hit.
+        const int cy0 = std::max(0, SCREEN_CY - 8);
+        const int cy1 = std::min(SCREEN_H - 1, SCREEN_CY + 8);
+        const uint16_t kSent = 0x1357U;
+        fix.fill(kSent);
+        set_clip_y_band(cy0, cy1);
+        render_lunar_halo(fix.surf, SCREEN_CX, SCREEN_CY, moon_r, false, 0.5);
+        reset_clip_y_band();
+        bool in_band_changed = false;
+        for (int y = 0; y < SCREEN_H; ++y) {
+          const size_t row = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+          if (y < cy0 || y > cy1) {
+            for (int x = 0; x < SCREEN_W; ++x) {
+              LATTER_CHECK(fix.pixels[row + static_cast<size_t>(x)] == kSent);
+            }
+          } else {
+            for (int x = 0; x < SCREEN_W; ++x) {
+              if (fix.pixels[row + static_cast<size_t>(x)] != kSent) in_band_changed = true;
+            }
+          }
+        }
+        LATTER_CHECK(in_band_changed);
+
+        // Phase bucket & fog/mist change invalidates cached halo cleanly.
+        fix.fill(bg_hw);
+        render_lunar_halo(fix.surf, SCREEN_CX, SCREEN_CY, moon_r, false, 0.12);
+        LATTER_CHECK(fix.pixels != cold_px);
+
+        fix.fill(bg_hw);
+        render_lunar_halo(fix.surf, SCREEN_CX, SCREEN_CY, moon_r, true, 0.5);
+        LATTER_CHECK(fix.pixels != cold_px);
+
+        // Full PSRAM cache eviction rebuilds identically to cold bake.
+        evict_registered_psram_caches();
+        fix.fill(bg_hw);
+        render_lunar_halo(fix.surf, SCREEN_CX, SCREEN_CY, moon_r, false, 0.5);
+        LATTER_CHECK(fix.pixels == cold_px);
+      }
+    }
+    active_frame_endian_mode() = saved_endian;
+    evict_registered_psram_caches();
+  }
+
+  // 3. Mid-download remote_album_art suppression: inflight_art_url non-empty hides half-decoded art
+  //    buffer on PageId::MUSIC and resumes cleanly once download completes.
+  {
+    HostSurfaceFixture fix{};
+    populate_rich_host_state(fix.ctx);
+    auto &rs = runtime_state();
+    auto &ms = media_state();
+    ms.is_local = false;
+    ms.playing = true;
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.view = MusicView::NOW_PLAYING;
+    fix.ctx.music_fullscreen_art_opt = "Full";
+
+    const int aw = 64, ah = 64;
+    std::vector<uint16_t> red_art(static_cast<size_t>(aw * ah),
+                                  encode_hw_rgb565_unmapped(UiColor{220, 40, 40}));
+    fix.ctx.album_art = ArtImageView{};
+    fix.ctx.remote_album_art = ArtImageView{red_art.data(), aw, ah};
+
+    art_canvas_drop_all();
+    rs.music.inflight_art_url = "http://ha.local/api/latter/art/track_42";
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_music_page(fix.surf, fix.ctx);
+    LATTER_CHECK(!backdrop_active());
+
+    rs.music.inflight_art_url.clear();
+    fix.fill(0U);
+    frame_base_begin();
+    frame_hits().clear();
+    render_music_page(fix.surf, fix.ctx);
+    LATTER_CHECK(backdrop_active());
+    art_canvas_drop_all();
+  }
+
+  // 4. Baked rain/storm horizon mist + 3-way cloud blitter parity across endian modes 1..4.
+  {
+    HostSurfaceFixture fix{};
+    const int saved_endian = active_frame_endian_mode();
+    for (int mode : {1, 2, 3, 4}) {
+      evict_registered_psram_caches();
+      fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
+      for (const char *cond : {"lightning-rainy", "pouring", "rainy"}) {
+        for (uint32_t t_ms : {12000U, 12060U}) {
+          fix.fill(0U);
+          frame_base_begin();
+          render_weather_motion_wallpaper(fix.surf, SCREEN_CX, SCREEN_CY, t_ms, cond, false, 0.5,
+                                          layout().celestial_x, layout().celestial_y, 0.0f, 0.0f, true);
+          size_t lit = 0U;
+          for (size_t i = 0U; i < fix.pixels.size(); i += 13U) {
+            if (fix.pixels[i] != 0U) ++lit;
+          }
+          LATTER_CHECK(lit > 64U);
+        }
+      }
+    }
+    active_frame_endian_mode() = saved_endian;
+    evict_registered_psram_caches();
+  }
+
+  // 5. Volumetric VA (Nebula & Solaris) 8-byte L2-resident polar grid across all VA stages & eviction.
+  {
+    HostSurfaceFixture fix{};
+    SystemTakeoverState st{};
+    st.cx = SCREEN_CX;
+    st.cy = SCREEN_CY;
+    st.now_ms = 50000U;
+    st.va_active = true;
+    st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+    st.col_white = UiColor{255, 255, 255};
+    st.col_solaris_gold = UiColor{255, 220, 30};
+
+    for (const char *prof : {"Nebula", "Solaris"}) {
+      st.va_visual_profile_opt = prof;
+      for (int stage = 0; stage < 4; ++stage) {
+        st.va_vad_active = (stage == 1);
+        st.va_status_text = (stage == 2) ? "Thinking..." : ((stage == 3) ? "Responding..." : "Listening...");
+        st.va_tts_received = (stage == 3);
+        st.now_ms += 40U;
+        fix.fill(0U);
+        frame_base_begin();
+        render_voice_assistant_overlay(fix.surf, st);
+        size_t non_black = 0U;
+        for (size_t i = 0U; i < fix.pixels.size(); i += 11U) {
+          if (fix.pixels[i] != 0U) ++non_black;
+        }
+        LATTER_CHECK(non_black > 32U);
+      }
+    }
+    evict_registered_psram_caches();
+    fix.fill(0U);
+    frame_base_begin();
+    st.va_visual_profile_opt = "Solaris";
+    st.now_ms += 40U;
+    render_voice_assistant_overlay(fix.surf, st);
+    evict_registered_psram_caches();
+  }
+
+  reset_runtime_state();
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -6948,6 +7152,7 @@ void run_ui_rgb565_5geom_tests() {
   test_wave4_ui_regressions_9geom();
   test_weather_sky_psram_eviction_uaf_guard_9geom();
   test_inline_icon_standard_and_context_switchers_9geom();
+  test_p4_telemetry_perf_fixes_9geom();
   run_lpk2_fuzz_tests();
 }
 

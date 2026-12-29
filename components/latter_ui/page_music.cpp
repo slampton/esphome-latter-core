@@ -79,9 +79,11 @@ inline ResolvedTrackStrings resolve_track_strings(const UiFrameContext &ctx) {
 
 inline ArtImageView select_music_art(const UiFrameContext &ctx) {
   const auto &ms = media_state();
-  if (!ms.is_local && ctx.remote_album_art.valid()) return ctx.remote_album_art;
+  const ArtImageView remote =
+      runtime_state().music.inflight_art_url.empty() ? ctx.remote_album_art : ArtImageView{};
+  if (!ms.is_local && remote.valid()) return remote;
   if (ms.is_local && ctx.album_art.valid()) return ctx.album_art;
-  return ctx.remote_album_art.valid() ? ctx.remote_album_art : ctx.album_art;
+  return remote.valid() ? remote : ctx.album_art;
 }
 
 inline void render_music_art_or_wallpaper_base(Rgb565Surface &it, const UiFrameContext &ctx,

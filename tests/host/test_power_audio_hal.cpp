@@ -3631,6 +3631,44 @@ void test_pocket_telemetry_va_rpc_and_usb_soc_slew() {
   }
 }
 
+void test_pwm_prof_log_throttle() {
+  using namespace latter_core;
+
+  constexpr uint32_t kMaxDuty = 4095U;
+  int64_t last_on = -1;
+  uint32_t last_ms = 0U;
+
+  // 1. Simulate a 28-step Ambient Light ramp (2043 -> 1989 over 432 ms at 16 ms ticks):
+  //    collapses 28 spam lines down to 2 (initial emit + >=350 ms cadence).
+  int ramp_logs = 0;
+  for (uint32_t i = 0U; i < 28U; ++i) {
+    const uint32_t duty = 2043U - i * 2U;
+    const uint32_t t_ms = 1000U + i * 16U;
+    if (hal_pwm_prof_should_log(duty, kMaxDuty, t_ms, last_on, last_ms)) {
+      ++ramp_logs;
+    }
+  }
+  LATTER_CHECK(ramp_logs == 2);
+
+  // 2. Small step under 350 ms stays silent; >=5% jump (>= 204 ticks) emits immediately.
+  LATTER_CHECK(!hal_pwm_prof_should_log(1995U, kMaxDuty, last_ms + 16U, last_on, last_ms));
+  LATTER_CHECK(hal_pwm_prof_should_log(2205U, kMaxDuty, last_ms + 32U, last_on, last_ms));
+  LATTER_CHECK(last_on == 2205);
+
+  // 3. Off<->on transitions always emit immediately regardless of step size or elapsed time.
+  last_on = 1;
+  LATTER_CHECK(hal_pwm_prof_should_log(0U, kMaxDuty, last_ms + 16U, last_on, last_ms));
+  LATTER_CHECK(last_on == 0);
+  LATTER_CHECK(hal_pwm_prof_should_log(1U, kMaxDuty, last_ms + 16U, last_on, last_ms));
+  LATTER_CHECK(last_on == 1);
+
+  // 4. Unsigned 32-bit millis() wraparound after 49.7 days triggers cleanly once >=350 ms elapsed.
+  last_on = 2000;
+  last_ms = 0xFFFFFFF0U;
+  LATTER_CHECK(!hal_pwm_prof_should_log(2005U, kMaxDuty, 0x00000100U, last_on, last_ms));
+  LATTER_CHECK(hal_pwm_prof_should_log(2005U, kMaxDuty, 0x00000160U, last_on, last_ms));
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -3649,6 +3687,7 @@ void run_power_audio_hal_tests() {
   test_wave3_audio_intercom_and_screenoff_hardening();
   test_wave4_touch_hal_stuck_and_wake_gate();
   test_pocket_telemetry_va_rpc_and_usb_soc_slew();
+  test_pwm_prof_log_throttle();
 }
 
 }  // namespace latter_test

@@ -120,25 +120,82 @@ inline bool is_inside_bezel(int x, int y, int inset = 5) {
       x, y, SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, inset, LATTER_CORNER_R);
 }
 
-inline float fast_sin(float rad) {
-  if (rad < -64.0f || rad > 64.0f) {
-    rad = std::fmod(rad, 2.0f * PI_F);
+// 256-step power-of-2 sine table (+wrap sentinel at [256]) for division-free fast_sin/fast_cos/fast_sincos.
+static constexpr float kFastSin256[257] = {
+   0.0000000f,  0.0245412f,  0.0490677f,  0.0735646f,  0.0980171f,  0.1224107f,  0.1467305f,  0.1709619f,
+   0.1950903f,  0.2191012f,  0.2429802f,  0.2667128f,  0.2902847f,  0.3136817f,  0.3368899f,  0.3598950f,
+   0.3826834f,  0.4052413f,  0.4275551f,  0.4496113f,  0.4713967f,  0.4928982f,  0.5141027f,  0.5349976f,
+   0.5555702f,  0.5758082f,  0.5956993f,  0.6152316f,  0.6343933f,  0.6531728f,  0.6715590f,  0.6895405f,
+   0.7071068f,  0.7242471f,  0.7409511f,  0.7572088f,  0.7730105f,  0.7883464f,  0.8032075f,  0.8175848f,
+   0.8314696f,  0.8448536f,  0.8577286f,  0.8700870f,  0.8819213f,  0.8932243f,  0.9039893f,  0.9142098f,
+   0.9238795f,  0.9329928f,  0.9415441f,  0.9495282f,  0.9569403f,  0.9637761f,  0.9700313f,  0.9757021f,
+   0.9807853f,  0.9852776f,  0.9891765f,  0.9924795f,  0.9951847f,  0.9972905f,  0.9987955f,  0.9996988f,
+   1.0000000f,  0.9996988f,  0.9987955f,  0.9972905f,  0.9951847f,  0.9924795f,  0.9891765f,  0.9852776f,
+   0.9807853f,  0.9757021f,  0.9700313f,  0.9637761f,  0.9569403f,  0.9495282f,  0.9415441f,  0.9329928f,
+   0.9238795f,  0.9142098f,  0.9039893f,  0.8932243f,  0.8819213f,  0.8700870f,  0.8577286f,  0.8448536f,
+   0.8314696f,  0.8175848f,  0.8032075f,  0.7883464f,  0.7730105f,  0.7572088f,  0.7409511f,  0.7242471f,
+   0.7071068f,  0.6895405f,  0.6715590f,  0.6531728f,  0.6343933f,  0.6152316f,  0.5956993f,  0.5758082f,
+   0.5555702f,  0.5349976f,  0.5141027f,  0.4928982f,  0.4713967f,  0.4496113f,  0.4275551f,  0.4052413f,
+   0.3826834f,  0.3598950f,  0.3368899f,  0.3136817f,  0.2902847f,  0.2667128f,  0.2429802f,  0.2191012f,
+   0.1950903f,  0.1709619f,  0.1467305f,  0.1224107f,  0.0980171f,  0.0735646f,  0.0490677f,  0.0245412f,
+   0.0000000f, -0.0245412f, -0.0490677f, -0.0735646f, -0.0980171f, -0.1224107f, -0.1467305f, -0.1709619f,
+  -0.1950903f, -0.2191012f, -0.2429802f, -0.2667128f, -0.2902847f, -0.3136817f, -0.3368899f, -0.3598950f,
+  -0.3826834f, -0.4052413f, -0.4275551f, -0.4496113f, -0.4713967f, -0.4928982f, -0.5141027f, -0.5349976f,
+  -0.5555702f, -0.5758082f, -0.5956993f, -0.6152316f, -0.6343933f, -0.6531728f, -0.6715590f, -0.6895405f,
+  -0.7071068f, -0.7242471f, -0.7409511f, -0.7572088f, -0.7730105f, -0.7883464f, -0.8032075f, -0.8175848f,
+  -0.8314696f, -0.8448536f, -0.8577286f, -0.8700870f, -0.8819213f, -0.8932243f, -0.9039893f, -0.9142098f,
+  -0.9238795f, -0.9329928f, -0.9415441f, -0.9495282f, -0.9569403f, -0.9637761f, -0.9700313f, -0.9757021f,
+  -0.9807853f, -0.9852776f, -0.9891765f, -0.9924795f, -0.9951847f, -0.9972905f, -0.9987955f, -0.9996988f,
+  -1.0000000f, -0.9996988f, -0.9987955f, -0.9972905f, -0.9951847f, -0.9924795f, -0.9891765f, -0.9852776f,
+  -0.9807853f, -0.9757021f, -0.9700313f, -0.9637761f, -0.9569403f, -0.9495282f, -0.9415441f, -0.9329928f,
+  -0.9238795f, -0.9142098f, -0.9039893f, -0.8932243f, -0.8819213f, -0.8700870f, -0.8577286f, -0.8448536f,
+  -0.8314696f, -0.8175848f, -0.8032075f, -0.7883464f, -0.7730105f, -0.7572088f, -0.7409511f, -0.7242471f,
+  -0.7071068f, -0.6895405f, -0.6715590f, -0.6531728f, -0.6343933f, -0.6152316f, -0.5956993f, -0.5758082f,
+  -0.5555702f, -0.5349976f, -0.5141027f, -0.4928982f, -0.4713967f, -0.4496113f, -0.4275551f, -0.4052413f,
+  -0.3826834f, -0.3598950f, -0.3368899f, -0.3136817f, -0.2902847f, -0.2667128f, -0.2429802f, -0.2191012f,
+  -0.1950903f, -0.1709619f, -0.1467305f, -0.1224107f, -0.0980171f, -0.0735646f, -0.0490677f, -0.0245412f,
+   0.0000000f
+};
+
+inline float fast_sin(float rad) noexcept {
+  constexpr float kScale = 256.0f / (2.0f * PI_F);
+  float idx_f = rad * kScale;
+  if (idx_f < -1048576.0f || idx_f > 1048576.0f) {
+    idx_f = static_cast<float>(std::fmod(static_cast<double>(rad), 6.2831853071795864769)) * kScale;
   }
-  const float idx_f = rad * (60.0f / (2.0f * PI_F));
-  int idx_i = static_cast<int>(idx_f);
-  if (idx_f < 0.0f && static_cast<float>(idx_i) != idx_f) idx_i--;
+  int32_t idx_i = static_cast<int32_t>(idx_f);
+  if (idx_f < static_cast<float>(idx_i)) --idx_i;
   const float frac = idx_f - static_cast<float>(idx_i);
-  int i0 = idx_i % 60;
-  if (i0 < 0) i0 += 60;
-  const int i1 = (i0 + 1 == 60) ? 0 : (i0 + 1);
-  return DIAL_SIN[i0] + (DIAL_SIN[i1] - DIAL_SIN[i0]) * frac;
+  const uint32_t i0 = static_cast<uint32_t>(idx_i) & 255U;
+  return kFastSin256[i0] + (kFastSin256[i0 + 1U] - kFastSin256[i0]) * frac;
 }
 
-inline float fast_cos(float rad) { return fast_sin(rad + (PI_F * 0.5f)); }
+inline float fast_cos(float rad) noexcept {
+  constexpr float kScale = 256.0f / (2.0f * PI_F);
+  float idx_f = rad * kScale;
+  if (idx_f < -1048576.0f || idx_f > 1048576.0f) {
+    idx_f = static_cast<float>(std::fmod(static_cast<double>(rad), 6.2831853071795864769)) * kScale;
+  }
+  int32_t idx_i = static_cast<int32_t>(idx_f);
+  if (idx_f < static_cast<float>(idx_i)) --idx_i;
+  const float frac = idx_f - static_cast<float>(idx_i);
+  const uint32_t i0 = (static_cast<uint32_t>(idx_i) + 64U) & 255U;
+  return kFastSin256[i0] + (kFastSin256[i0 + 1U] - kFastSin256[i0]) * frac;
+}
 
-inline void fast_sincos(float rad, float &out_s, float &out_c) {
-  out_s = fast_sin(rad);
-  out_c = fast_cos(rad);
+inline void fast_sincos(float rad, float &out_s, float &out_c) noexcept {
+  constexpr float kScale = 256.0f / (2.0f * PI_F);
+  float idx_f = rad * kScale;
+  if (idx_f < -1048576.0f || idx_f > 1048576.0f) {
+    idx_f = static_cast<float>(std::fmod(static_cast<double>(rad), 6.2831853071795864769)) * kScale;
+  }
+  int32_t idx_i = static_cast<int32_t>(idx_f);
+  if (idx_f < static_cast<float>(idx_i)) --idx_i;
+  const float frac = idx_f - static_cast<float>(idx_i);
+  const uint32_t is = static_cast<uint32_t>(idx_i) & 255U;
+  const uint32_t ic = (is + 64U) & 255U;
+  out_s = kFastSin256[is] + (kFastSin256[is + 1U] - kFastSin256[is]) * frac;
+  out_c = kFastSin256[ic] + (kFastSin256[ic + 1U] - kFastSin256[ic]) * frac;
 }
 
 struct Vec3 {
