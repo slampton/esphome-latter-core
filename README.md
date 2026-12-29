@@ -86,9 +86,9 @@ If you're evaluating the firmware or porting another ESP32-S3/P4 board, these ar
 These five boards are meant to be a starting point, not a ceiling. Latter Core is organized around three zero-cycle compiled C++20 PlatformIO components (`latter_core`, `latter_ui`, `latter_beacon`) with coarse component/header boundaries, so you can port other ESP32-S3 or ESP32-P4 touch-display + audio boards without forking the OS:
 
 ```text
-components/  Compiled C++20 components: latter_core (state, HAL, sync, RPC, audio/power), latter_ui (compiled C++20 UI), latter_beacon (internal raw-HCI BLE)
-boards/      Board HAL + facts ledger: pins, buses, codecs, PMU, IMU, RTC, and typed latter_core: schema
-modules/     Core OS YAML: system_{core,ui_sync}, gui.yaml, power_policy, sleep_lifecycle, battery_service, motion_service, audio/voice/display pipelines, and latter_display_firmware
+components/  Compiled C++20 components: latter_core (LatterRuntime, pluggable HAL, state, RPC, audio/power), latter_ui (LatterUiBridge & compiled C++20 UI), latter_beacon (internal raw-HCI BLE)
+boards/      Single-source board facts ledger (boards/facts/*.json) synced into boards/*.yaml typed latter_core: blocks
+modules/     Slim declarative OS YAML: system_core, gui, battery_service, audio/voice/display pipelines, hal/*, and latter_display_firmware
 devices/     Turnkey product configs combining one board HAL with latter_display_firmware.yaml
 ```
 

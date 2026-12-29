@@ -559,7 +559,7 @@ void test_frame_cadence_and_typed_prefs() {
 
   const std::string sys_yaml = read_repo_files({
       "../../modules/system_core.yaml",
-      "../../modules/system_ui_sync.yaml",
+      "../../components/latter_core/latter_runtime.cpp",
   });
   LATTER_CHECK(sys_yaml.find("rt.get_select") == std::string::npos);
   LATTER_CHECK(sys_yaml.find("rt.toggle_switch") == std::string::npos);
@@ -2028,19 +2028,20 @@ void test_aa_font_live_fb_blending_no_halo() {
     rs.nav.is_hibernating = false;
     rs.nav.gui_page = latter_core::PageId::TIME;
     rs.nav.time_subpage = TimeSubpage::CLOCK;
-    latter_core::ProtoReduceContext rctx{};
-    rctx.now_ms = 6000U;
-    (void)latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
+    reset_test_spies();
+    latter_core::proto_domain_reducer().reduce("device_runtime_config", 6000U);
 
     ac.config_rev = 2U;
     rs.nav.time_subpage = TimeSubpage::ALARMS;
-    const auto eff_alarms = latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
-    LATTER_CHECK(!eff_alarms.mark_dirty_full && !eff_alarms.schedule_disp_update);
+    reset_test_spies();
+    latter_core::proto_domain_reducer().reduce("device_runtime_config", 6000U);
+    LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls == 0 && spy_ui_bridge().schedule_disp_calls == 0);
 
     ac.config_rev = 3U;
     rs.nav.time_subpage = TimeSubpage::TIMERS;
-    const auto eff_timers = latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
-    LATTER_CHECK(!eff_timers.mark_dirty_full && !eff_timers.schedule_disp_update);
+    reset_test_spies();
+    latter_core::proto_domain_reducer().reduce("device_runtime_config", 6000U);
+    LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls == 0 && spy_ui_bridge().schedule_disp_calls == 0);
 
     ac.config_rev = 4U;
     rs.nav.time_subpage = TimeSubpage::CLOCK;
@@ -2048,8 +2049,9 @@ void test_aa_font_live_fb_blending_no_halo() {
     ac.local_tz_info = "PST";
     const uint32_t clk_sig_pst = compute_idle_state_signature(ctx);
     LATTER_CHECK(clk_sig_pst != clk_sig_utc);
-    const auto eff_clock = latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
-    LATTER_CHECK(eff_clock.schedule_disp_update);
+    reset_test_spies();
+    latter_core::proto_domain_reducer().reduce("device_runtime_config", 6000U);
+    LATTER_CHECK(spy_ui_bridge().schedule_disp_calls > 0);
 
     rs.nav.time_subpage = TimeSubpage::ALARMS;
     const uint32_t alm_sig_pst = compute_idle_state_signature(ctx);
@@ -2092,21 +2094,25 @@ void test_aa_font_live_fb_blending_no_halo() {
       rs.nav.is_hibernating = false;
       rs.nav.gui_page = latter_core::PageId::AREA;
       rs.nav.area_subpage = 0;
-      (void)latter_core::proto_domain_reducer().reduce("area_telemetry", rctx);
+      reset_test_spies();
+      latter_core::proto_domain_reducer().reduce("area_telemetry", 25000U);
       const uint32_t sig_ar0 = compute_idle_state_signature(ctx);
 
       ac2.config_epoch = 1U;
       ac2.config_rev = 11U;
       ac2.local_tz_info = "EST";
       ac2.world_clocks_summary = "NYC|UTC-5";
-      const auto eff_ar_noop = latter_core::proto_domain_reducer().reduce("device_runtime_config", rctx);
-      LATTER_CHECK(!eff_ar_noop.schedule_disp_update && !eff_ar_noop.mark_dirty_full);
+      reset_test_spies();
+      latter_core::proto_domain_reducer().reduce("device_runtime_config", 25000U);
+      LATTER_CHECK(spy_ui_bridge().schedule_disp_calls == 0 &&
+                   spy_ui_bridge().mark_dirty_full_calls == 0);
       LATTER_CHECK(compute_idle_state_signature(ctx) == sig_ar0);
 
       ac2.telemetry_rev = 12U;
       ac2.area_temp = 74.0f;
-      const auto eff_ar_temp = latter_core::proto_domain_reducer().reduce("area_telemetry", rctx);
-      LATTER_CHECK(eff_ar_temp.schedule_disp_update);
+      reset_test_spies();
+      latter_core::proto_domain_reducer().reduce("area_telemetry", 25000U);
+      LATTER_CHECK(spy_ui_bridge().schedule_disp_calls > 0);
       LATTER_CHECK(compute_idle_state_signature(ctx) != sig_ar0);
 
       latter_core::area_ctx_state() = saved_ac;
@@ -2217,20 +2223,28 @@ void test_horizontal_slider_dirty_bands() {
     LATTER_CHECK(!dirty_band().is_full());
     LATTER_CHECK(dirty_band().band_y0() == ab_y0 && dirty_band().band_y1() == ab_y1);
 
-    // evaluate_device_prefs_effects marks brightness-only redraw vs non-brightness prefs.
+    // apply_device_prefs_effects_now dispatches brightness-only Quick Actions band vs full redraw.
     uint32_t eff = 0U;
     device_prefs_state().last_effects = 0U;
+    rs.nav.quick_actions_open = true;
     LATTER_CHECK(record_local_pref_edit(PrefKey::MANUAL_BRIGHTNESS, "55", 8100U, eff));
     device_prefs_state().last_effects |= eff;
-    const auto bri_plan = evaluate_device_prefs_effects(8100U, 8000U, true);
-    LATTER_CHECK(bri_plan.schedule_disp && bri_plan.brightness_only_redraw);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    apply_device_prefs_effects_now(8100U);
+    LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0 &&
+                 spy_ui_bridge().schedule_quick_actions_bri_band_calls == 1 &&
+                 spy_ui_bridge().schedule_disp_calls == 0);
 
     eff = 0U;
     device_prefs_state().last_effects = 0U;
     LATTER_CHECK(record_local_pref_edit(PrefKey::DO_NOT_DISTURB, "true", 8200U, eff));
     device_prefs_state().last_effects |= eff;
-    const auto dnd_plan = evaluate_device_prefs_effects(8200U, 8000U, true);
-    LATTER_CHECK(dnd_plan.schedule_disp && !dnd_plan.brightness_only_redraw);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    apply_device_prefs_effects_now(8200U);
+    LATTER_CHECK(spy_ui_bridge().schedule_disp_calls > 0 &&
+                 spy_ui_bridge().schedule_quick_actions_bri_band_calls == 0);
 
     // Occluded background Protocol v1 domain updates (active_media, calendar_agenda) must not force
     // full-screen redraws while Quick Actions covers the page; closing Quick Actions restores them.
@@ -2238,8 +2252,6 @@ void test_horizontal_slider_dirty_bands() {
       auto &ms_qa = media_state();
       const auto saved_ms_qa = ms_qa;
       proto_domain_reducer().reset();
-      ProtoReduceContext rctx{};
-      rctx.now_ms = 8300U;
       ms_qa = MediaState{};
       ms_qa.title = "Track A";
       ms_qa.state = "playing";
@@ -2247,18 +2259,23 @@ void test_horizontal_slider_dirty_bands() {
       rs.nav.is_hibernating = false;
       rs.nav.gui_page = PageId::HOME;
       rs.nav.quick_actions_open = true;
-      (void)proto_domain_reducer().reduce("active_media", rctx);
+      reset_test_spies();
+      proto_domain_reducer().reduce("active_media", 8300U);
 
       ms_qa.title = "Track B";
-      const auto eff_qa_media = proto_domain_reducer().reduce("active_media", rctx);
-      LATTER_CHECK(!eff_qa_media.throttled_disp_update && !eff_qa_media.schedule_disp_update);
-      const auto eff_qa_cal = proto_domain_reducer().reduce("calendar_agenda", rctx);
-      LATTER_CHECK(!eff_qa_cal.schedule_disp_update);
+      reset_test_spies();
+      proto_domain_reducer().reduce("active_media", 8300U);
+      LATTER_CHECK(spy_runtime().schedule_throttled_disp_update_calls == 0 &&
+                   spy_ui_bridge().schedule_disp_calls == 0);
+      reset_test_spies();
+      proto_domain_reducer().reduce("calendar_agenda", 8300U);
+      LATTER_CHECK(spy_ui_bridge().schedule_disp_calls == 0);
 
       rs.nav.quick_actions_open = false;
       ms_qa.title = "Track C";
-      const auto eff_home_media = proto_domain_reducer().reduce("active_media", rctx);
-      LATTER_CHECK(eff_home_media.throttled_disp_update);
+      reset_test_spies();
+      proto_domain_reducer().reduce("active_media", 8300U);
+      LATTER_CHECK(spy_runtime().schedule_throttled_disp_update_calls > 0);
       ms_qa = saved_ms_qa;
       proto_domain_reducer().reset();
     }

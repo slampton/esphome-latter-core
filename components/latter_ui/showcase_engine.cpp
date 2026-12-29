@@ -243,22 +243,6 @@ inline uint8_t find_next_eligible_reel_step(uint8_t start_step,
   return 0U;
 }
 
-inline void merge_effects(DeviceUiCommandEffects &dst, const DeviceUiCommandEffects &src) noexcept {
-  dst.handled |= src.handled;
-  dst.wake_display |= src.wake_display;
-  dst.apply_theme |= src.apply_theme;
-  dst.sync_brightness |= src.sync_brightness;
-  dst.apply_power |= src.apply_power;
-  dst.enter_screensaver |= src.enter_screensaver;
-  dst.refresh_screensaver_in_place |= src.refresh_screensaver_in_place;
-  dst.turn_screen_off |= src.turn_screen_off;
-  dst.fetch_screensaver_photo |= src.fetch_screensaver_photo;
-  dst.dismiss_notification |= src.dismiss_notification;
-  dst.ensure_anim_poller |= src.ensure_anim_poller;
-  dst.schedule_disp |= src.schedule_disp;
-  dst.mark_dirty_full |= src.mark_dirty_full;
-}
-
 struct SavedShowcaseTimerSlot0 {
   bool valid = false;
   bool paused = false;
@@ -293,12 +277,57 @@ inline void reset_showcase_timer_slot0() {
   sync_multi_timer_state();
 }
 
-inline DeviceUiCommandEffects apply_reel_step(TouchGestureEngine &eng,
-                                              uint8_t step,
-                                              uint32_t now_ms) {
+inline void finish_showcase_effects(uint32_t now_ms,
+                                    bool wake_display,
+                                    bool turn_screen_off,
+                                    bool enter_screensaver,
+                                    bool refresh_screensaver_in_place,
+                                    bool apply_theme,
+                                    bool sync_brightness,
+                                    bool apply_power,
+                                    bool fetch_screensaver_photo,
+                                    bool dismiss_notification,
+                                    bool ensure_anim_poller,
+                                    bool do_mark_dirty_full,
+                                    bool schedule_disp) noexcept {
+  auto &rt = latter_runtime();
+  auto &ui = ui_bridge();
+  if (dismiss_notification) {
+    rt.dismiss_notification(now_ms);
+  }
+  if (apply_theme) {
+    ui.apply_theme_preset(now_ms);
+  }
+  if (do_mark_dirty_full) {
+    mark_dirty_full();
+  }
+  const auto &rs = runtime_state();
+  if (turn_screen_off) {
+    rt.turn_screen_off();
+  } else if (enter_screensaver) {
+    rt.enter_screensaver(true, false);
+  } else if (wake_display) {
+    rt.note_wake_reason(WakeReason::NOTIFY);
+    rt.wake_to_active();
+  } else if (refresh_screensaver_in_place && rs.nav.display_power_state == 1) {
+    rt.enter_screensaver(true, true);
+  } else {
+    if (apply_power) rt.apply_power_policy();
+    if (sync_brightness) rt.sync_display_brightness(false);
+    if (fetch_screensaver_photo) rt.fetch_screensaver_photo_now();
+    if (ensure_anim_poller && rs.nav.display_power_state == 0) {
+      rt.ensure_ui_anim_poller();
+    }
+    if (schedule_disp && rs.nav.display_power_state != 2) {
+      ui.schedule_disp_update();
+    }
+  }
+}
+
+inline bool apply_reel_step(TouchGestureEngine &eng,
+                            uint8_t step,
+                            uint32_t now_ms) {
   auto &rs = runtime_state();
-  DeviceUiCommandEffects eff{};
-  eff.handled = true;
 
   // Steps 0..11 are active-screen highlights; clear transient clock/screensaver overrides when leaving them.
   if (step != 2U) rs.showcase.clock_face_override = -1;
@@ -306,55 +335,55 @@ inline DeviceUiCommandEffects apply_reel_step(TouchGestureEngine &eng,
 
   switch (step) {
     case 0:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:home", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:home", now_ms, true);
       break;
     case 1:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:weather:forecast", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:weather:forecast", now_ms, true);
       break;
     case 2:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:clock:Chronograph", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("showcase:clock:Chronograph", now_ms, true);
       break;
     case 3:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:va:cycle:Nebula", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("showcase:va:cycle:Nebula", now_ms, true);
       break;
     case 4:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:app:music", now_ms, true));
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:music_hud:on", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:app:music", now_ms, true);
+      (void)eng.execute_device_ui_command_impl_("nav:music_hud:on", now_ms, true);
       break;
     case 5:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:app:area", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:app:area", now_ms, true);
       break;
     case 6:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:home_hub:thermostat", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:home_hub:thermostat", now_ms, true);
       break;
     case 7:
-      merge_effects(eff, eng.execute_device_ui_command_impl_(
-                             (count_configured_cameras() > 1) ? "nav:cameras:grid" : "nav:cameras:single",
-                             now_ms, true));
+      (void)eng.execute_device_ui_command_impl_(
+          (count_configured_cameras() > 1) ? "nav:cameras:grid" : "nav:cameras:single",
+          now_ms, true);
       break;
     case 8:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:app:remote", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:app:remote", now_ms, true);
       break;
     case 9:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:calendar:overview", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:calendar:overview", now_ms, true);
       break;
     case 10:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:time:timers", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:time:timers", now_ms, true);
       if (!rs.timers.running) {
-        merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:timer:300", now_ms, true));
+        (void)eng.execute_device_ui_command_impl_("showcase:timer:300", now_ms, true);
       }
       break;
     case 11:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("nav:quick_actions", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("nav:quick_actions", now_ms, true);
       break;
     case 12:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:screensaver:Aurora", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:Aurora", now_ms, true);
       break;
     case 13:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:screensaver:Starfield", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:Starfield", now_ms, true);
       break;
     case 14:
-      merge_effects(eff, eng.execute_device_ui_command_impl_("showcase:screensaver:Fireworks", now_ms, true));
+      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:Fireworks", now_ms, true);
       break;
     default:
       break;
@@ -364,7 +393,7 @@ inline DeviceUiCommandEffects apply_reel_step(TouchGestureEngine &eng,
   rs.showcase.reel_active = true;
   rs.showcase.reel_step_idx = step;
   rs.showcase.reel_last_step_ms = now_ms;
-  return eff;
+  return true;
 }
 
 }  // namespace
@@ -386,7 +415,7 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
     rs.showcase.silent_alarm = false;
     if (rs.alert.active) {
       rs.alert.active = false;
-      rt_.cmd(UiHostCmd::DISMISS_NOTIFICATION);
+      latter_runtime().dismiss_notification(now_ms);
     }
   };
 
@@ -444,7 +473,9 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
       (void)anim.step_window(new_start, now_ms);
     }
     touch_gesture().last_touch_ms = now_ms;
-    rt_.cmd(UiHostCmd::ENSURE_UI_ANIM_POLLER);
+    if (rs.nav.display_power_state == 0) {
+      latter_runtime().ensure_ui_anim_poller();
+    }
     rt_.schedule_band_disp(dock_dirty_band_y0(), SCREEN_H - 1);
     rt_.schedule_disp();
     return true;
@@ -494,12 +525,11 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
   return true;
 }
 
-DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms, bool return_to_start_on_reel) {
+bool TouchGestureEngine::clear_showcase(uint32_t now_ms, bool return_to_start_on_reel,
+                                        bool apply_runtime_effects) {
   ScopedRemoteSessionSync remote_sync_guard(*this);
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
-  DeviceUiCommandEffects eff{};
-  eff.handled = true;
 
   const bool had_weather_sim = (rs.showcase.weather_sim_override >= 0);
   const bool had_timer = rs.showcase.timer_owned;
@@ -535,38 +565,46 @@ DeviceUiCommandEffects TouchGestureEngine::clear_showcase(uint32_t now_ms, bool 
   }
 
   display_lifecycle().note_activity(now_ms);
-  eff.apply_theme = true;
-  eff.sync_brightness = true;
-  eff.apply_power = true;
-  eff.mark_dirty_full = true;
-  eff.schedule_disp = (rs.nav.display_power_state != 2);
+  if (!apply_runtime_effects) {
+    return true;
+  }
+
+  bool turn_off = false;
+  bool wake_disp = false;
+  bool refresh_ss = false;
+  bool fetch_photo = false;
+  bool sched_disp = (rs.nav.display_power_state != 2);
   if (had_ss_override && rs.nav.display_power_state == 1) {
     const auto exit_act = evaluate_persisted_screensaver_exit_action(
         prefs, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected);
     if (exit_act == ScreensaverExitAction::TURN_SCREEN_OFF) {
-      eff.turn_screen_off = true;
-      eff.schedule_disp = false;
+      turn_off = true;
+      sched_disp = false;
     } else if (exit_act == ScreensaverExitAction::WAKE_TO_ACTIVE) {
-      eff.wake_display = true;
+      wake_disp = true;
     } else {
-      eff.refresh_screensaver_in_place = true;
+      refresh_ss = true;
       if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) == "Photo Frame") {
         display_lifecycle().refresh_standby_entered_ms(now_ms, rs.nav.standby_entered_ms);
         if (!area_ctx_state().screensaver_photo_url.empty()) {
           rs.music.screensaver_photo_failed = false;
-          eff.fetch_screensaver_photo = true;
+          fetch_photo = true;
         }
       }
     }
   }
-  return eff;
+  finish_showcase_effects(
+      now_ms, wake_disp, turn_off, false, refresh_ss,
+      /*apply_theme=*/true, /*sync_brightness=*/true, /*apply_power=*/true,
+      fetch_photo, /*dismiss_notification=*/false, /*ensure_anim_poller=*/false,
+      /*do_mark_dirty_full=*/true, sched_disp);
+  return true;
 }
 
-DeviceUiCommandEffects TouchGestureEngine::tick_showcase(uint32_t now_ms) {
+bool TouchGestureEngine::tick_showcase(uint32_t now_ms) {
   ScopedRemoteSessionSync remote_sync_guard(*this);
   auto &rs = runtime_state();
-  DeviceUiCommandEffects eff{};
-  if (!rs.showcase.active) return eff;
+  if (!rs.showcase.active) return false;
 
   if (rs.showcase.is_expired(now_ms)) {
     return clear_showcase(now_ms);
@@ -583,20 +621,19 @@ DeviceUiCommandEffects TouchGestureEngine::tick_showcase(uint32_t now_ms) {
       return apply_reel_step(*this, next_step, now_ms);
     }
   }
-  return eff;
+  return false;
 }
 
-DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command(std::string_view cmd, uint32_t now_ms) {
+bool TouchGestureEngine::execute_device_ui_command(std::string_view cmd, uint32_t now_ms) {
   ScopedRemoteSessionSync remote_sync_guard(*this);
   return execute_device_ui_command_impl_(cmd, now_ms, false);
 }
 
-DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
-                                                                           uint32_t now_ms,
-                                                                           bool from_reel) {
-  DeviceUiCommandEffects eff{};
+bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
+                                                         uint32_t now_ms,
+                                                         bool from_reel) {
   cmd = trim_ascii_ws(cmd);
-  if (cmd.empty()) return eff;
+  if (cmd.empty()) return false;
 
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
@@ -605,39 +642,37 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
   if (starts_with(cmd, "nav:") || starts_with(cmd, "nav_silent:")) {
     const bool silent = starts_with(cmd, "nav_silent:");
     const std::string_view route = trim_ascii_ws(cmd.substr(silent ? 11U : 4U));
-    eff.handled = true;
 
     const bool had_alert = rs.alert.active;
     if (!navigate_route(route, now_ms)) {
-      return eff;
+      return true;
     }
     if (!from_reel) {
       rs.showcase.reel_active = false;
     }
-    if (had_alert && !rs.alert.active) {
-      eff.dismiss_notification = true;
-    }
-    if (should_wake_for_nav(silent, rs, prefs, now_ms, rt_.panel_is_on)) {
-      eff.wake_display = true;
-    } else if (rs.nav.display_power_state == 0 && rt_.panel_is_on) {
+    const bool wake_disp = should_wake_for_nav(silent, rs, prefs, now_ms, rt_.panel_is_on);
+    bool dirty_full = false;
+    bool sched_disp = false;
+    if (!wake_disp && rs.nav.display_power_state == 0 && rt_.panel_is_on) {
       display_lifecycle().note_activity(now_ms);
-      eff.mark_dirty_full = true;
-      eff.schedule_disp = true;
+      dirty_full = true;
+      sched_disp = true;
     }
-    if (starts_with(route, "dock:")) {
-      eff.ensure_anim_poller = true;
-    }
-    eff.apply_power = true;
-    return eff;
+    finish_showcase_effects(
+        now_ms, wake_disp, false, false, false,
+        false, false, /*apply_power=*/true, false,
+        /*dismiss_notification=*/(had_alert && !rs.alert.active),
+        /*ensure_anim_poller=*/starts_with(route, "dock:"),
+        dirty_full, sched_disp);
+    return true;
   }
 
   // 1b. Settings PIN unlock response: settings_unlock:<ok|denied|locked|no_pin>
   if (starts_with(cmd, "settings_unlock:")) {
     const std::string_view status = trim_ascii_ws(cmd.substr(16U));
-    eff.handled = true;
     if (status == "ok") {
       if (rs.nav.pending_settings_route == RouteId::NONE) {
-        return eff;
+        return true;
       }
       rs.nav.settings_pin_unlocked = true;
       const RouteId target = rs.nav.pending_settings_route;
@@ -646,12 +681,12 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
       rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
       ui::pin_pad_scrub();
       TouchGestureEngine::enter_settings_route_(target, origin, rs, rt_, now_ms);
-      eff.mark_dirty_full = true;
-      eff.schedule_disp = true;
-      return eff;
+      finish_showcase_effects(now_ms, false, false, false, false, false, false, false,
+                              false, false, false, true, true);
+      return true;
     }
     if (rs.nav.pending_settings_route == RouteId::NONE && !ui::pin_pad_state().open) {
-      return eff;
+      return true;
     }
     const char *err = "Incorrect PIN";
     if (status == "locked") err = "Too many attempts";
@@ -666,18 +701,18 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     std::snprintf(pp.error_msg, sizeof(pp.error_msg), "%s", err);
     pp.error_ms = (now_ms == 0U) ? 1U : now_ms;
     pp.last_activity_ms = (now_ms == 0U) ? 1U : now_ms;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = true;
-    return eff;
+    finish_showcase_effects(now_ms, false, false, false, false, false, false, false,
+                            false, false, false, true, true);
+    return true;
   }
 
   // 2. Volatile Showcase / Filming Engine: showcase:<subcmd>
   if (!starts_with(cmd, "showcase:")) {
-    return eff;
+    return false;
   }
 
   const std::string_view sub = trim_ascii_ws(cmd.substr(9U));
-  if (sub.empty()) return eff;
+  if (sub.empty()) return false;
 
   if (ascii_ieq(sub, "off")) {
     return clear_showcase(now_ms);
@@ -687,19 +722,16 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
   if (ascii_ieq(sub, "on") || starts_with(sub, "on:")) {
     uint32_t dur_sec = ShowcaseState::kDefaultKeepAwakeSec;
     if (starts_with(sub, "on:")) {
-      if (!parse_uint_sv(sub.substr(3U), dur_sec)) return eff;
+      if (!parse_uint_sv(sub.substr(3U), dur_sec)) return false;
     }
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.arm(now_ms, dur_sec);
     display_lifecycle().note_activity(now_ms);
-    if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-      eff.wake_display = true;
-    }
-    eff.apply_power = true;
-    eff.ensure_anim_poller = true;
-    eff.schedule_disp = true;
-    return eff;
+    const bool wake_disp = (rs.nav.display_power_state != 0 || !rt_.panel_is_on);
+    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
+                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
+                            false, /*schedule_disp=*/true);
+    return true;
   }
 
   // showcase:va:<stage>[:<profile>]
@@ -719,16 +751,15 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     } else if (ascii_ieq(stage_sv, "cycle")) {
       stage_val = static_cast<uint8_t>(ShowcaseVaStage::CYCLE);
     } else {
-      return eff;
+      return false;
     }
 
     int prof_idx = -1;
     if (!prof_sv.empty()) {
       prof_idx = match_va_profile_idx(prof_sv);
-      if (prof_idx < 0) return eff;
+      if (prof_idx < 0) return false;
     }
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     rs.showcase.va_stage = stage_val;
@@ -736,26 +767,26 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     if (prof_idx >= 0) {
       rs.showcase.va_profile_override = static_cast<int8_t>(prof_idx);
     }
+    bool wake_disp = false;
+    bool anim_poll = false;
     if (stage_val != 0U) {
       rs.showcase.silent_find_my = false;
       rs.showcase.silent_alarm = false;
       if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-        eff.wake_display = true;
+        wake_disp = true;
       }
-      eff.ensure_anim_poller = true;
+      anim_poll = true;
     }
-    eff.apply_power = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = true;
-    return eff;
+    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
+                            /*apply_power=*/true, false, false, anim_poll, true, true);
+    return true;
   }
 
   // showcase:screensaver:<style>
   if (starts_with(sub, "screensaver:")) {
     const int style_idx = match_screensaver_style_idx(sub.substr(12U));
-    if (style_idx < 0) return eff;
+    if (style_idx < 0) return false;
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     rs.showcase.va_stage = 0U;
@@ -765,69 +796,65 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     rs.showcase.screensaver_style_override = static_cast<int8_t>(style_idx);
 
     const bool is_photo = (style_idx == find_pref_option_index(kPrefOptsScreensaverStyle, "Photo Frame"));
+    bool enter_ss = false;
+    bool refresh_ss = false;
     if (rs.nav.display_power_state == 1) {
-      eff.refresh_screensaver_in_place = true;
+      refresh_ss = true;
       if (is_photo) {
         display_lifecycle().refresh_standby_entered_ms(now_ms, rs.nav.standby_entered_ms);
       }
     } else {
       display_lifecycle().on_enter_screensaver(
           now_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, true);
-      eff.enter_screensaver = true;
+      enter_ss = true;
     }
+    bool fetch_photo = false;
     if (is_photo && !area_ctx_state().screensaver_photo_url.empty()) {
       rs.music.screensaver_photo_failed = false;
-      eff.fetch_screensaver_photo = true;
+      fetch_photo = true;
     }
-    eff.apply_power = true;
-    eff.sync_brightness = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = true;
-    return eff;
+    finish_showcase_effects(now_ms, false, false, enter_ss, refresh_ss, false,
+                            /*sync_brightness=*/true, /*apply_power=*/true,
+                            fetch_photo, false, false, true, true);
+    return true;
   }
 
   // showcase:weather:<condition>
   if (starts_with(sub, "weather:")) {
     const int cond_idx = match_weather_sim_idx(sub.substr(8U));
-    if (cond_idx < 0) return eff;
+    if (cond_idx < 0) return false;
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     rs.showcase.weather_sim_override = static_cast<int8_t>(cond_idx);
     weather_sim_dirty() = true;
     record_ambient_frame_ms(0);
-    eff.ensure_anim_poller = true;
-    eff.apply_power = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = (rs.nav.display_power_state != 2);
-    return eff;
+    finish_showcase_effects(now_ms, false, false, false, false, false, false,
+                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
+                            true, rs.nav.display_power_state != 2);
+    return true;
   }
 
   // showcase:clock:<style>
   if (starts_with(sub, "clock:")) {
     const int face_idx = match_clock_face_idx(sub.substr(6U));
-    if (face_idx < 0) return eff;
+    if (face_idx < 0) return false;
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     rs.showcase.clock_face_override = static_cast<int8_t>(face_idx);
     (void)navigate_route("app:clock", now_ms);
-    if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-      eff.wake_display = true;
-    }
-    eff.ensure_anim_poller = true;
-    eff.apply_power = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = true;
-    return eff;
+    const bool wake_disp = (rs.nav.display_power_state != 0 || !rt_.panel_is_on);
+    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
+                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
+                            true, true);
+    return true;
   }
 
   // showcase:theme:<preset|#RRGGBB>
   if (starts_with(sub, "theme:")) {
     const std::string_view arg = trim_ascii_ws(sub.substr(6U));
-    if (arg.empty()) return eff;
+    if (arg.empty()) return false;
 
     uint8_t mode = 0U;
     uint32_t rgb = rs.showcase.theme_override_rgb;
@@ -844,10 +871,9 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     } else if (ascii_ieq(arg, "off") || ascii_ieq(arg, "default") || ascii_ieq(arg, "reset")) {
       mode = static_cast<uint8_t>(ShowcaseThemeMode::NONE);
     } else {
-      return eff;
+      return false;
     }
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     rs.showcase.theme_override_mode = mode;
@@ -857,49 +883,46 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     if (rt_.theme_primary != nullptr) {
       apply_effective_theme_slots(rs, prefs, now_ms, rt_.theme_primary);
     }
-    eff.apply_theme = true;
-    eff.apply_power = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = (rs.nav.display_power_state != 2);
-    return eff;
+    finish_showcase_effects(now_ms, false, false, false, false, /*apply_theme=*/true, false,
+                            /*apply_power=*/true, false, false, false, true,
+                            rs.nav.display_power_state != 2);
+    return true;
   }
 
   // showcase:brightness:<1..100|0>
   if (starts_with(sub, "brightness:")) {
     uint32_t pct = 0U;
-    if (!parse_uint_sv(sub.substr(11U), pct)) return eff;
+    if (!parse_uint_sv(sub.substr(11U), pct)) return false;
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     rs.showcase.brightness_override_pct = (pct == 0U) ? 0U : static_cast<uint8_t>(std::clamp<uint32_t>(pct, 1U, 100U));
-    eff.sync_brightness = true;
-    eff.apply_power = true;
-    return eff;
+    finish_showcase_effects(now_ms, false, false, false, false, false,
+                            /*sync_brightness=*/true, /*apply_power=*/true,
+                            false, false, false, false, false);
+    return true;
   }
 
   // showcase:timer:<sec|off>
   if (starts_with(sub, "timer:")) {
     const std::string_view arg = trim_ascii_ws(sub.substr(6U));
     if (ascii_ieq(arg, "off")) {
-      eff.handled = true;
       if (!from_reel) rs.showcase.reel_active = false;
       rs.showcase.touch_keep_awake(now_ms);
       if (rs.showcase.timer_owned) {
         rs.showcase.timer_owned = false;
         reset_showcase_timer_slot0();
       }
-      eff.apply_power = true;
-      eff.mark_dirty_full = true;
-      eff.schedule_disp = (rs.nav.display_power_state != 2);
-      return eff;
+      finish_showcase_effects(now_ms, false, false, false, false, false, false,
+                              /*apply_power=*/true, false, false, false, true,
+                              rs.nav.display_power_state != 2);
+      return true;
     }
 
     uint32_t raw_sec = 0U;
-    if (!parse_uint_sv(arg, raw_sec)) return eff;
+    if (!parse_uint_sv(arg, raw_sec)) return false;
     const int sec = static_cast<int>(std::clamp<uint32_t>(raw_sec, 5U, 3600U));
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     auto &s0 = timer_slots()[0];
@@ -919,17 +942,16 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     s0.name.clear();
     rs.showcase.timer_owned = true;
     sync_multi_timer_state();
-    eff.apply_power = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = (rs.nav.display_power_state != 2);
-    return eff;
+    finish_showcase_effects(now_ms, false, false, false, false, false, false,
+                            /*apply_power=*/true, false, false, false, true,
+                            rs.nav.display_power_state != 2);
+    return true;
   }
 
   // showcase:stopwatch:<start|stop|reset>
   if (starts_with(sub, "stopwatch:")) {
     const std::string_view arg = trim_ascii_ws(sub.substr(10U));
     if (ascii_ieq(arg, "start")) {
-      eff.handled = true;
       if (!from_reel) rs.showcase.reel_active = false;
       rs.showcase.touch_keep_awake(now_ms);
       if (!rs.stopwatch.running) {
@@ -939,14 +961,12 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
             (rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::STOPWATCH);
       }
       rs.showcase.stopwatch_owned = true;
-      eff.ensure_anim_poller = true;
-      eff.apply_power = true;
-      eff.mark_dirty_full = true;
-      eff.schedule_disp = (rs.nav.display_power_state != 2);
-      return eff;
+      finish_showcase_effects(now_ms, false, false, false, false, false, false,
+                              /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
+                              true, rs.nav.display_power_state != 2);
+      return true;
     }
     if (ascii_ieq(arg, "stop")) {
-      eff.handled = true;
       if (!from_reel) rs.showcase.reel_active = false;
       rs.showcase.touch_keep_awake(now_ms);
       if (rs.stopwatch.running) {
@@ -954,28 +974,26 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
         rs.stopwatch.running = false;
       }
       rs.showcase.stopwatch_owned = true;
-      eff.apply_power = true;
-      eff.mark_dirty_full = true;
-      eff.schedule_disp = (rs.nav.display_power_state != 2);
-      return eff;
+      finish_showcase_effects(now_ms, false, false, false, false, false, false,
+                              /*apply_power=*/true, false, false, false, true,
+                              rs.nav.display_power_state != 2);
+      return true;
     }
     if (ascii_ieq(arg, "reset")) {
-      eff.handled = true;
       if (!from_reel) rs.showcase.reel_active = false;
       rs.showcase.touch_keep_awake(now_ms);
       rs.stopwatch.reset();
       rs.showcase.stopwatch_owned = false;
-      eff.apply_power = true;
-      eff.mark_dirty_full = true;
-      eff.schedule_disp = (rs.nav.display_power_state != 2);
-      return eff;
+      finish_showcase_effects(now_ms, false, false, false, false, false, false,
+                              /*apply_power=*/true, false, false, false, true,
+                              rs.nav.display_power_state != 2);
+      return true;
     }
-    return eff;
+    return false;
   }
 
   // showcase:roll (silent Dice roll or Coin flip animation — zero speaker SFX)
   if (ascii_ieq(sub, "roll")) {
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     if (rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::COIN_FLIP) {
@@ -986,14 +1004,11 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
       }
       trigger_dice_roll(now_ms, next_showcase_rng(now_ms), next_showcase_rng(now_ms ^ 0x9E3779B9U));
     }
-    if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-      eff.wake_display = true;
-    }
-    eff.ensure_anim_poller = true;
-    eff.apply_power = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = true;
-    return eff;
+    const bool wake_disp = (rs.nav.display_power_state != 0 || !rt_.panel_is_on);
+    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
+                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
+                            true, true);
+    return true;
   }
 
   // showcase:find_my:<on|off>
@@ -1001,24 +1016,22 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     const std::string_view arg = trim_ascii_ws(sub.substr(8U));
     const bool turn_on = ascii_ieq(arg, "on");
     const bool turn_off = ascii_ieq(arg, "off");
-    if (!turn_on && !turn_off) return eff;
+    if (!turn_on && !turn_off) return false;
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     rs.showcase.silent_find_my = turn_on;
+    bool wake_disp = false;
     if (turn_on) {
       rs.showcase.silent_alarm = false;
       rs.showcase.va_stage = 0U;
       if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-        eff.wake_display = true;
+        wake_disp = true;
       }
-      eff.ensure_anim_poller = true;
     }
-    eff.apply_power = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = true;
-    return eff;
+    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
+                            /*apply_power=*/true, false, false, turn_on, true, true);
+    return true;
   }
 
   // showcase:alarm:<on|off>
@@ -1026,31 +1039,29 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     const std::string_view arg = trim_ascii_ws(sub.substr(6U));
     const bool turn_on = ascii_ieq(arg, "on");
     const bool turn_off = ascii_ieq(arg, "off");
-    if (!turn_on && !turn_off) return eff;
+    if (!turn_on && !turn_off) return false;
 
-    eff.handled = true;
     if (!from_reel) rs.showcase.reel_active = false;
     rs.showcase.touch_keep_awake(now_ms);
     rs.showcase.silent_alarm = turn_on;
+    bool wake_disp = false;
     if (turn_on) {
       rs.showcase.silent_find_my = false;
       rs.showcase.va_stage = 0U;
       if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-        eff.wake_display = true;
+        wake_disp = true;
       }
-      eff.ensure_anim_poller = true;
     }
-    eff.apply_power = true;
-    eff.mark_dirty_full = true;
-    eff.schedule_disp = true;
-    return eff;
+    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
+                            /*apply_power=*/true, false, false, turn_on, true, true);
+    return true;
   }
 
   // showcase:reel or showcase:reel:<sec>
   if (ascii_ieq(sub, "reel") || starts_with(sub, "reel:")) {
     uint32_t dwell_sec = ShowcaseState::kDefaultReelDwellSec;
     if (starts_with(sub, "reel:")) {
-      if (!parse_uint_sv(sub.substr(5U), dwell_sec)) return eff;
+      if (!parse_uint_sv(sub.substr(5U), dwell_sec)) return false;
     }
     const uint8_t clamped_dwell = static_cast<uint8_t>(std::clamp<uint32_t>(
         dwell_sec, ShowcaseState::kMinReelDwellSec, ShowcaseState::kMaxReelDwellSec));
@@ -1061,7 +1072,7 @@ DeviceUiCommandEffects TouchGestureEngine::execute_device_ui_command_impl_(std::
     return apply_reel_step(*this, first_step, now_ms);
   }
 
-  return eff;
+  return false;
 }
 
 }  // namespace latter_ui

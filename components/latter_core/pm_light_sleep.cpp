@@ -1,7 +1,9 @@
 #if __has_include("hal_sleep_pm.h")
 #include "hal_sleep_pm.h"
+#include "hal_battery.h"
 #else
 #include "../../include/hal_sleep_pm.h"
+#include "../../include/hal_battery.h"
 #endif
 
 #if __has_include("esphome/core/defines.h")
@@ -703,6 +705,88 @@ PmLpclkRegs pm_lpclk_regs() noexcept {
 
 int pm_lpclk_is_xtal() noexcept {
   return pm_lpclk_regs().is_xtal;
+}
+
+namespace {
+
+class Esp32PowerSleepHal final : public hal::IPowerSleepHal {
+ public:
+  const char *name() const noexcept override {
+#if LATTER_PM_AUTO_SLEEP
+    return "esp32_s3_light_sleep";
+#elif LATTER_PM_QUIET_LOOP_ONLY
+    return "esp32_p4_quiet_loop";
+#else
+    return "esp32_generic";
+#endif
+  }
+
+  void init() noexcept override { pm_init(); }
+
+  void apply(bool stay_awake, uint32_t wake_mask) noexcept override {
+    pm_apply(stay_awake, wake_mask);
+  }
+
+  void poll_loop(uint32_t now_ms) noexcept override { pm_poll_loop(now_ms); }
+
+  void arm_wake_grace(uint32_t now_ms) noexcept override { pm_wake_grace_arm(now_ms); }
+
+  void configure_hibernate_holds(const hal::HibernateHoldPin *pins, size_t count) noexcept override {
+    hold_count_ = 0U;
+    if (pins == nullptr || count == 0U) return;
+    const size_t n = (count < hal::kMaxHibernateHoldPins) ? count : hal::kMaxHibernateHoldPins;
+    for (size_t i = 0U; i < n; ++i) {
+      if (pins[i].gpio >= 0) {
+        holds_[hold_count_++] = pins[i];
+      }
+    }
+  }
+
+  void release_deep_sleep_holds() noexcept override {
+    if (hold_count_ == 0U) return;
+#if !LATTER_CHIP_P4
+    gpio_deep_sleep_hold_dis();
+#endif
+    for (size_t i = 0U; i < hold_count_; ++i) {
+      if (holds_[i].gpio >= 0) {
+        gpio_hold_dis(static_cast<gpio_num_t>(holds_[i].gpio));
+      }
+    }
+  }
+
+  void apply_deep_sleep_holds() noexcept override {
+    if (hold_count_ == 0U) return;
+    for (size_t i = 0U; i < hold_count_; ++i) {
+      if (holds_[i].gpio >= 0) {
+        const auto pin = static_cast<gpio_num_t>(holds_[i].gpio);
+        gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+        gpio_set_level(pin, holds_[i].level ? 1 : 0);
+        gpio_hold_en(pin);
+      }
+    }
+#if !LATTER_CHIP_P4
+    gpio_deep_sleep_hold_en();
+#endif
+  }
+
+  void release_pwr_key_wake_pad() noexcept override {
+    hal_release_pwr_key_wake_pad();
+  }
+
+  void note_imu(bool armed, uint32_t events) noexcept override {
+    pm_note_imu(armed, events);
+  }
+
+ private:
+  hal::HibernateHoldPin holds_[hal::kMaxHibernateHoldPins]{};
+  size_t hold_count_{0U};
+};
+
+}  // namespace
+
+void register_esp32_power_sleep_hal() noexcept {
+  static Esp32PowerSleepHal s_hal{};
+  hal::hal_registry().set_power_sleep(&s_hal);
 }
 
 }  // namespace latter_core

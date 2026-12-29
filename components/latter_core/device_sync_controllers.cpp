@@ -41,172 +41,177 @@ bool parse_bench_uint(std::string_view sv, int max_clamp, int &out_val) noexcept
 
 }  // namespace
 
-DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
-                                              uint32_t now_ms,
-                                              bool panel_is_on,
-                                              bool ble_active,
-                                              const char *device_name,
-                                              int screen_w,
-                                              int screen_h,
-                                              bool time_valid,
-                                              int time_hour) {
-  DeviceCommandDispatch out{};
+void execute_device_command(std::string_view sv_cmd, uint32_t now_ms) {
   auto &r = runtime_state();
+  auto &rt = latter_runtime();
+  auto &ui = ui_bridge();
 
   if (sv_cmd == "restart") {
-    out.restart = true;
+    rt.restart_device();
   } else if (sv_cmd == "find_my") {
-    out.toggle_find_my = true;
+    rt.toggle_find_my(now_ms);
   } else if (sv_cmd == "activate_screensaver") {
     invalidate_published_display_state(r);
-    out.activate_screensaver = true;
+    rt.enter_screensaver(true, false);
   } else if (sv_cmd == "deactivate_screensaver") {
     invalidate_published_display_state(r);
     if (r.nav.display_power_state != 0) {
       note_wake_reason(WakeReason::NOTIFY);
-      out.wake_to_active = true;
+      rt.wake_to_active();
     } else {
-      out.publish_display_state = true;
+      rt.publish_display_state();
     }
   } else if (sv_cmd == "wake_screen") {
     invalidate_published_display_state(r);
-    if (r.nav.display_power_state != 0 || !panel_is_on) {
+    if (r.nav.display_power_state != 0 || !rt.panel_is_on()) {
       note_wake_reason(WakeReason::NOTIFY);
-      out.wake_to_active = true;
+      rt.wake_to_active();
     } else {
-      out.sync_brightness = true;
-      out.publish_display_state = true;
+      rt.sync_display_brightness(false);
+      rt.publish_display_state();
     }
   } else if (sv_cmd == "screen_off") {
     invalidate_published_display_state(r);
-    out.turn_screen_off = true;
+    rt.turn_screen_off();
   } else if (sv_cmd.starts_with("set_screen_bri:")) {
+    const auto now_t = rt.current_time();
     bool need_wake = false;
-    if (apply_remote_screen_brightness_cmd(sv_cmd, now_ms, panel_is_on, need_wake, time_valid, time_hour)) {
+    if (apply_remote_screen_brightness_cmd(sv_cmd, now_ms, rt.panel_is_on(), need_wake,
+                                           now_t.valid, now_t.valid ? now_t.hour : 12)) {
       if (need_wake) {
         note_wake_reason(WakeReason::NOTIFY);
-        out.wake_to_active = true;
+        rt.wake_to_active();
       } else {
-        out.sync_brightness = true;
+        rt.sync_display_brightness(false);
       }
-      out.publish_display_state = true;
+      rt.publish_display_state();
     }
   } else if (sv_cmd.size() > 8U && sv_cmd.starts_with("bri_raw:")) {
     const std::string_view arg = sv_cmd.substr(8U);
     if (arg == "off") {
       r.nav.bench_raw_bri = -1;
-      out.sync_brightness = true;
+      rt.sync_display_brightness(false);
     } else {
       int parsed_raw = 0;
       if (parse_bench_uint(arg, 1000, parsed_raw)) {
         r.nav.bench_raw_bri = static_cast<int16_t>(parsed_raw);
-        if (r.nav.display_power_state != 0 || !panel_is_on) {
+        if (r.nav.display_power_state != 0 || !rt.panel_is_on()) {
           note_wake_reason(WakeReason::NOTIFY);
-          out.wake_to_active = true;
+          rt.wake_to_active();
         } else {
-          out.sync_brightness = true;
+          rt.sync_display_brightness(false);
         }
       }
     }
   } else if (sv_cmd == "set_profiler_on") {
     const bool already_on = profiler_enabled();
     profiler_start(now_ms);
-    out.set_ble_prof_log = true;
-    out.ble_prof_log_val = true;
+    rt.set_ble_profile_logging(true);
     if (!already_on) {
       reset_flight_recorder_window(now_ms);
       LATTER_PROF_LOGI("[PROF:START] Telemetry Profiler on for '%s' (screen=%dx%d, auto_off=24h)",
-                       (device_name != nullptr) ? device_name : "", screen_w, screen_h);
+                       rt.device_name(), ui.screen_w(), ui.screen_h());
       log_boot_summary();
       (void)link_report_log_line(now_ms, last_reset_reason());
       log_heap_summary();
       log_power_and_mem_profile(
           "PROFILER_ON", r.nav.display_power_state, r.hw_usb_connected, r.hw_batt_charging,
-          r.hw_batt_level, r.hw_batt_voltage, r.audio.speaker_enabled(),
-          r.audio.mww_running(), r.voice.active,
-          r.audio.local_mp_playing(),
-          ble_active, r.nav.active_game, r.nav.sleep_start_time);
+          r.hw_batt_level, r.hw_batt_voltage, rt.is_speaker_enabled(),
+          rt.is_mww_running(), r.voice.active, rt.is_local_mp_playing(),
+          rt.ble_active(), r.nav.active_game, r.nav.sleep_start_time);
       profiler_mark_power_logged(now_ms, r.nav.display_power_state);
     }
-    out.publish_device_telemetry = true;
+    rt.publish_device_telemetry();
   } else if (sv_cmd == "set_profiler_off") {
     LATTER_PROF_LOGI("[PROF:STOP] Telemetry Profiler off");
     profiler_stop();
-    out.set_ble_prof_log = true;
-    out.ble_prof_log_val = false;
-    out.publish_device_telemetry = true;
+    rt.set_ble_profile_logging(false);
+    rt.publish_device_telemetry();
   } else if (sv_cmd == "request_telemetry") {
     invalidate_published_display_state(r);
-    out.publish_device_telemetry = true;
-    out.publish_display_state = true;
+    rt.publish_device_telemetry();
+    rt.publish_display_state();
   } else if (sv_cmd == "trigger_va") {
-    out.start_va = true;
+    rt.start_va();
   } else if (sv_cmd == "dismiss_ringing") {
     if (r.alert.active) {
-      out.dismiss_notification = true;
+      rt.dismiss_notification(now_ms);
     }
     const auto eff = handle_device_cmd_dismiss_ringing(now_ms);
-    out.stop_alarm_sound = eff.stop_sound;
-    out.sync_brightness = eff.sync_brightness;
-    out.apply_power_policy = eff.apply_power;
+    if (eff.stop_sound) rt.stop_alarm_sound();
+    if (eff.sync_brightness) rt.sync_display_brightness(false);
+    if (eff.apply_power) rt.apply_power_policy();
     display_lifecycle().note_activity(now_ms);
     if (r.nav.display_power_state != 2) {
-      out.mark_dirty_full = eff.mark_dirty_full;
-      out.schedule_disp = true;
+      if (eff.mark_dirty_full) ui.mark_dirty_full();
+      ui.schedule_disp_update();
     }
   } else if (sv_cmd == "cancel_timer") {
     const auto eff = handle_device_cmd_cancel_timer(now_ms);
-    out.stop_alarm_sound = eff.stop_sound;
-    out.sync_brightness = eff.sync_brightness;
-    out.apply_power_policy = eff.apply_power;
+    if (eff.stop_sound) rt.stop_alarm_sound();
+    if (eff.sync_brightness) rt.sync_display_brightness(false);
+    if (eff.apply_power) rt.apply_power_policy();
     if (r.nav.display_power_state != 2) {
-      out.mark_dirty_full = eff.mark_dirty_full;
-      out.schedule_disp = true;
+      if (eff.mark_dirty_full) ui.mark_dirty_full();
+      ui.schedule_disp_update();
     }
   } else if (sv_cmd == "reset_stopwatch") {
     const auto eff = handle_device_cmd_reset_stopwatch(now_ms);
-    out.apply_power_policy = eff.apply_power;
+    if (eff.apply_power) rt.apply_power_policy();
     if (r.nav.display_power_state != 2) {
-      out.mark_dirty_full = eff.mark_dirty_full;
-      out.schedule_disp = true;
+      if (eff.mark_dirty_full) ui.mark_dirty_full();
+      ui.schedule_disp_update();
     }
   } else if ((sv_cmd.size() > 4U && sv_cmd.starts_with("nav:")) ||
              (sv_cmd.size() > 11U && sv_cmd.starts_with("nav_silent:")) ||
              (sv_cmd.size() > 9U && sv_cmd.starts_with("showcase:")) ||
              (sv_cmd.size() > 16U && sv_cmd.starts_with("settings_unlock:"))) {
-    out.forward_ui_cmd = true;
+    ui.execute_device_ui_command(sv_cmd, now_ms);
   }
-
-  return out;
 }
 
-DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
-                                                     uint32_t last_touch_ms,
-                                                     bool on_anchor_root) {
-  DevicePrefsEffectsPlan plan{};
+void apply_device_prefs_effects_now(uint32_t now_ms) {
   const uint32_t eff = device_prefs_state().last_effects;
   device_prefs_state().last_effects = 0U;
   auto &rs = runtime_state();
   const auto &p = persisted_prefs();
+  auto &rt = latter_runtime();
+  auto &ui = ui_bridge();
+
+  bool did_sync_ww = false;
+  bool did_apply_power = false;
+  bool did_sync_bri = false;
+  bool did_fetch_ss_photo = false;
+  bool did_sync_cam = false;
+  bool did_fetch_cam = false;
+  bool did_rel_cam = false;
+  bool did_wake = false;
+  bool did_mark_full = false;
 
   if (eff & kPrefEffectWakeWordSync) {
-    plan.sync_wake_word = true;
+    did_sync_ww = true;
+    rt.sync_audio_hw(kHwHintNone);
     if (std::string_view(pref_wake_word_mode_cstr(p)) == "Disabled" &&
-        !rs.audio.local_mp_playing() && !rs.voice.active) {
-      plan.media_idle_finish = true;
+        !rt.is_local_mp_playing() && !rs.voice.active) {
+      rt.media_idle_finish();
     }
   }
   if (eff & kPrefEffectWakeWordSens) {
-    plan.apply_ww_sens = true;
+    rt.apply_wake_word_sensitivities();
   }
   if (eff & kPrefEffectThemePreset) {
-    plan.apply_theme_preset = true;
+    ui.apply_theme_preset(now_ms);
   }
   if (eff & kPrefEffectBrightness) {
     rs.nav.ambient_bri_override_pct = -1;
     rs.nav.bench_raw_bri = -1;
-    plan.sync_display_brightness = true;
+    did_sync_bri = true;
   }
+
+  bool want_turn_off = false;
+  bool want_enter_standby = false;
+  bool want_schedule_disp = false;
+
   if (eff & kPrefEffectScreensaverChange) {
     if (rs.nav.display_power_state == 1 && !is_bedtime_standby_screensaver(p, rs, now_ms)) {
       const bool keep_manual_preview =
@@ -215,67 +220,73 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
           !screensaver_allowed_for_power(
               p.screensaver_mode, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected)) {
 #if LATTER_IS_STATIONARY
-        plan.wake_to_active = true;
+        did_wake = true;
 #else
-        plan.turn_screen_off = true;
+        want_turn_off = true;
 #endif
       } else {
-        plan.apply_power_policy = true;
-        plan.sync_display_brightness = true;
+        did_apply_power = true;
+        did_sync_bri = true;
         const auto &ac = area_ctx_state();
         const auto &cs = cameras_state();
         const std::string_view eff_ss_style(effective_screensaver_style_cstr(p, rs, now_ms));
         if (eff_ss_style == "Photo Frame" && !ac.screensaver_photo_url.empty()) {
           rs.music.screensaver_photo_failed = false;
-          plan.fetch_screensaver_photo = true;
+          did_fetch_ss_photo = true;
         }
         if (is_screensaver_camera_active(rs, p, cs, now_ms)) {
-          plan.sync_camera_stream = true;
+          did_sync_cam = true;
           if (screensaver_camera_uses_snapshots(rs, p, cs)) {
             rs.cameras.loaded_snapshot_entity.clear();
             rs.cameras.loaded_snapshot_is_grid = false;
-            plan.fetch_on_demand_camera = true;
+            did_fetch_cam = true;
           }
         } else {
-          plan.sync_camera_stream = true;
-          plan.release_camera_snapshot_art = true;
+          did_sync_cam = true;
+          did_rel_cam = true;
         }
-        plan.mark_dirty_full = true;
-        plan.schedule_disp = true;
+        did_mark_full = true;
+        want_schedule_disp = true;
       }
     }
   }
+
   if (eff & kPrefEffectBedtime) {
-    plan.sync_wake_word = true;
+    if (!did_sync_ww) {
+      did_sync_ww = true;
+      rt.sync_audio_hw(kHwHintNone);
+    }
     if (p.bedtime_active) {
       if (rs.nav.display_power_state == 1) {
         const bool bt_clock_allowed =
             ((LATTER_IS_STATIONARY != 0) || rs.hw_usb_connected) &&
             (std::string_view(pref_bedtime_display_cstr(p)) == "Ambient Clock");
         if (!bt_clock_allowed) {
-          plan.turn_screen_off = true;
+          want_turn_off = true;
         } else {
           display_lifecycle().manual_screensaver = false;
-          plan.apply_power_policy = true;
-          plan.sync_camera_stream = true;
-          plan.release_camera_snapshot_art = true;
-          plan.sync_display_brightness = true;
-          plan.mark_dirty_full = true;
-          plan.schedule_disp = true;
+          did_apply_power = true;
+          did_sync_cam = true;
+          did_rel_cam = true;
+          did_sync_bri = true;
+          did_mark_full = true;
+          want_schedule_disp = true;
         }
       } else if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating && !rs.nav.ota_in_progress) {
-        plan.sync_display_brightness = true;
+        did_sync_bri = true;
+        const uint32_t last_touch_ms = ui.last_touch_ms();
         const bool untouched_15s =
             (last_touch_ms == 0U) || (now_ms - last_touch_ms >= kBedtimeIdleTimeoutMs);
         const bool busy_now =
-            rs.voice.active || rs.audio.va_running() || rs.voice.tts_received ||
+            rs.voice.active || rt.is_va_running() || rs.voice.tts_received ||
             rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
             rs.alert.active || rs.stopwatch.running || (rs.nav.active_game != 0) ||
             is_camera_view_active(rs) ||
             (rs.nav.gui_page == PageId::TOOLS &&
-             (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT || rs.nav.tools_subpage == ToolsSubpage::LEVEL));
+             (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT ||
+              rs.nav.tools_subpage == ToolsSubpage::LEVEL));
         if (untouched_15s && !busy_now) {
-          plan.enter_standby = true;
+          want_enter_standby = true;
         } else {
           display_lifecycle().note_activity(now_ms);
         }
@@ -283,32 +294,32 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
     } else {
 #if LATTER_IS_STATIONARY
       if (rs.nav.display_power_state != 0 && !rs.nav.ota_in_progress) {
-        plan.wake_to_active = true;
+        did_wake = true;
       } else {
-        plan.sync_display_brightness = true;
+        did_sync_bri = true;
       }
 #else
       if (rs.nav.display_power_state != 2 && !rs.nav.is_hibernating) {
         if (rs.nav.display_power_state == 1 &&
             !screensaver_allowed_for_power(
                 p.screensaver_mode, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected)) {
-          plan.turn_screen_off = true;
+          want_turn_off = true;
         } else {
-          plan.apply_power_policy = true;
-          plan.sync_display_brightness = true;
+          did_apply_power = true;
+          did_sync_bri = true;
           const auto &ac = area_ctx_state();
           const auto &cs = cameras_state();
           if (rs.nav.display_power_state == 1 &&
               std::string_view(effective_screensaver_style_cstr(p, rs, now_ms)) == "Photo Frame" &&
               !ac.screensaver_photo_url.empty()) {
             rs.music.screensaver_photo_failed = false;
-            plan.fetch_screensaver_photo = true;
+            did_fetch_ss_photo = true;
           } else if (is_screensaver_camera_active(rs, p, cs, now_ms)) {
-            plan.sync_camera_stream = true;
+            did_sync_cam = true;
             if (screensaver_camera_uses_snapshots(rs, p, cs)) {
               rs.cameras.loaded_snapshot_entity.clear();
               rs.cameras.loaded_snapshot_is_grid = false;
-              plan.fetch_on_demand_camera = true;
+              did_fetch_cam = true;
             }
           }
         }
@@ -316,99 +327,132 @@ DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
 #endif
     }
   }
+
   if (eff & kPrefEffectSleepTimer) {
     if (rs.nav.display_power_state == 0) {
       display_lifecycle().note_activity(now_ms);
     }
   }
   if (eff & kPrefEffectPowerPolicy) {
-    plan.apply_power_policy = true;
+    did_apply_power = true;
   }
+
+  bool want_nav_start = false;
   if (eff & kPrefEffectNavPolicy) {
     if (p.settings_access_policy_enum() != SettingsAccessPolicy::Open) {
       rs.nav.settings_pin_unlocked = false;
     }
     const bool cam_busy =
         cam_call_active() || cam_listen_active() || cam_intercom_ptt_active();
-    if (!p.home_screen_enabled && !cam_busy && !on_anchor_root) {
-      plan.navigate_to_start_screen = true;
+    if (!p.home_screen_enabled && !cam_busy && !ui.is_on_anchor_root()) {
+      want_nav_start = true;
     } else {
-      plan.mark_dirty_full = true;
+      did_mark_full = true;
     }
   }
+
+  bool want_weather_dirty = false;
+  bool want_ensure_anim = false;
+  bool brightness_only_redraw = false;
   if ((eff & kPrefEffectRedraw) && rs.nav.display_power_state != 2 && !rs.nav.is_hibernating) {
     const auto &cs_r = cameras_state();
     if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
-      plan.sync_camera_stream = true;
+      did_sync_cam = true;
     } else if (is_screensaver_camera_active(rs, p, cs_r, now_ms)) {
-      plan.apply_power_policy = true;
-      plan.sync_camera_stream = true;
+      did_apply_power = true;
+      did_sync_cam = true;
       if (screensaver_camera_uses_snapshots(rs, p, cs_r)) {
         rs.cameras.loaded_snapshot_entity.clear();
         rs.cameras.loaded_snapshot_is_grid = false;
-        plan.fetch_on_demand_camera = true;
+        did_fetch_cam = true;
       }
     }
-    if (eff & kPrefEffectWeatherSky) {
-      plan.weather_sim_dirty = true;
-    }
-    if (rs.nav.display_power_state == 0) {
-      plan.ensure_anim_poller = true;
-    }
-    plan.brightness_only_redraw =
+    if (eff & kPrefEffectWeatherSky) want_weather_dirty = true;
+    if (rs.nav.display_power_state == 0) want_ensure_anim = true;
+    brightness_only_redraw =
         ((eff & ~(kPrefEffectBrightness | kPrefEffectRedraw)) == 0U) &&
-        ((eff & kPrefEffectBrightness) != 0U) &&
-        !plan.mark_dirty_full;
-    plan.schedule_disp = true;
+        ((eff & kPrefEffectBrightness) != 0U) && !did_mark_full;
+    want_schedule_disp = true;
   }
 
-  return plan;
+  // Execute coalesced actuators in canonical order
+  if (did_wake) rt.wake_to_active();
+  if (want_turn_off) rt.turn_screen_off();
+  if (want_enter_standby) rt.enter_screensaver(false, false);
+  if (did_apply_power) rt.apply_power_policy();
+  if (did_sync_bri) rt.sync_display_brightness(false);
+  if (did_fetch_ss_photo) rt.fetch_screensaver_photo_now();
+  if (want_nav_start) ui.navigate_to_start_screen(now_ms);
+  {
+    const int rem_act_p =
+        (rs.nav.gui_page == PageId::REMOTE && !rs.nav.is_hibernating) ? 1 : 0;
+    if (rem_act_p != rs.nav.last_pub_remote_active) {
+      rt.publish_display_state();
+    }
+  }
+  if (did_sync_cam) rt.sync_camera_stream();
+  if (did_fetch_cam) rt.fetch_on_demand_camera();
+  if (did_rel_cam) rt.release_hidden_camera();
+  if (want_weather_dirty) {
+    ui.set_weather_sim_dirty();
+    ui.record_ambient_frame_ms(0U);
+  }
+  if (want_ensure_anim) rt.ensure_ui_anim_poller();
+  if (did_mark_full) ui.mark_dirty_full();
+  if (want_schedule_disp) {
+    if (brightness_only_redraw && rs.nav.quick_actions_open) {
+      ui.schedule_quick_actions_bri_band();
+    } else if (!hello_sync_state().post_hello_settled && !did_wake) {
+      ui.schedule_coalesced_disp_update();
+    } else {
+      ui.schedule_disp_update();
+    }
+  }
 }
 
-DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
-                                                       bool time_valid,
-                                                       int hour,
-                                                       bool photo_frame_art_active,
-                                                       bool cur_panel_on,
-                                                       float cur_panel_bri) {
+DisplayBrightnessSyncPlan evaluate_display_brightness_sync(
+    uint32_t now_ms, bool time_valid, int hour, bool art_active,
+    bool cur_panel_on, float cur_panel_bri) noexcept {
   constexpr float kPanelBriDeadband = 0.0005f;
-  DisplayBrightnessPlan plan{};
   auto &rs = runtime_state();
-  const auto &prefs = persisted_prefs();
-  const auto &ac = area_ctx_state();
   const bool smooth_ramp = rs.nav.ambient_bri_ramp_pending;
   rs.nav.ambient_bri_ramp_pending = false;
   const int16_t cur_bench = rs.nav.bench_raw_bri;
   const bool bench_changed = (cur_bench != rs.nav.last_applied_bench_raw_bri);
+
+  DisplayBrightnessSyncPlan plan{};
+  plan.target_bri = cur_panel_bri;
+
   if (rs.nav.ota_in_progress) {
     constexpr float kOtaPanelBri = 0.90f;
     plan.target_bri = kOtaPanelBri;
     rs.nav.last_applied_bench_raw_bri = cur_bench;
     if (!cur_panel_on || std::fabs(cur_panel_bri - kOtaPanelBri) >= kPanelBriDeadband) {
       plan.apply_call = true;
-      plan.transition_ms = 0U;
     } else if (bench_changed && cur_panel_on) {
       plan.apply_hal_direct = true;
     }
     return plan;
   }
-  const auto bri_tgt = resolve_active_brightness_target(
-      prefs, weather_state().sun_state, time_valid, time_valid ? hour : 12,
-      ac.area_ambient_pct, rs.nav.ambient_bri_override_pct);
-  float b_target = static_cast<float>(bri_tgt.pct) * 0.01f;
-  if ((rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT) ||
-      rs.alarms.find_my_active) {
-    b_target = 1.00f;
-  }
+
   if (rs.nav.display_power_state == 0 || rs.nav.display_power_state == 1) {
-    const float target_bri = resolve_effective_panel_brightness(
-        rs, prefs, b_target, photo_frame_art_active, now_ms,
+    const auto &prefs = persisted_prefs();
+    const auto bri_tgt = resolve_active_brightness_target(
+        prefs, weather_state().sun_state, time_valid, time_valid ? hour : 12,
+        area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+    float b_target = static_cast<float>(bri_tgt.pct) * 0.01f;
+    if ((rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT) ||
+        rs.alarms.find_my_active) {
+      b_target = 1.00f;
+    }
+    plan.target_bri = resolve_effective_panel_brightness(
+        rs, prefs, b_target, art_active, now_ms,
         is_screensaver_camera_active(rs, prefs, cameras_state(), now_ms));
-    plan.target_bri = target_bri;
     rs.nav.last_applied_bench_raw_bri = cur_bench;
-    if (!cur_panel_on || std::fabs(cur_panel_bri - target_bri) >= kPanelBriDeadband) {
+    if (!cur_panel_on || std::fabs(cur_panel_bri - plan.target_bri) >= kPanelBriDeadband) {
       plan.apply_call = true;
-      plan.transition_ms = (smooth_ramp && cur_panel_on && rs.nav.display_power_state == 0) ? 600U : 0U;
+      plan.transition_ms =
+          (smooth_ramp && cur_panel_on && rs.nav.display_power_state == 0) ? 600U : 0U;
     } else if (bench_changed && cur_panel_on) {
       plan.apply_hal_direct = true;
     }
@@ -465,47 +509,58 @@ bool publish_display_state_if_changed(bool time_valid, int hour) {
   return true;
 }
 
-DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms) {
-  DismissAlertOutcome out{};
+void dismiss_active_alert_banner(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto &ab = rs.alert;
+  auto &rt = latter_runtime();
+  auto &ui = ui_bridge();
   const bool was_live_popup = rs.cameras.doorbell_live_popup_active;
   if (!is_camera_view_active(rs) &&
       (cam_call_active() || cam_listen_active() || cam_intercom_ptt_active())) {
     intercom_session().stop_call_with_hw(now_ms);
   }
   if (ab.advance_next(now_ms)) {
-    out.advanced_next = true;
     const bool next_live = is_p4_live_doorbell_popup_enabled(persisted_prefs(), cameras_state(), ab);
     rs.cameras.doorbell_live_popup_active = next_live;
     if (next_live) {
-      out.resync_camera_stream = true;
+      rt.sync_camera_stream();
     } else {
       if (was_live_popup) video_client().stop();
+      ui.release_camera_snapshot_art();
       if (!ab.camera_url.empty()) {
-        out.fetch_next_camera = true;
+        rt.fetch_camera_snapshot();
       }
     }
     display_lifecycle().note_activity(now_ms);
-    return out;
+    ui.mark_dirty_full();
+    ui.schedule_disp_update();
+    return;
   }
 
   ab.priority = "normal";
   ab.priority_level = AlertPriority::Normal;
   rs.cameras.doorbell_live_popup_active = false;
+  bool resync_cam = false;
   if (!is_camera_view_active(rs) &&
       !is_screensaver_camera_active(rs, persisted_prefs(), cameras_state(), now_ms)) {
     video_client().stop();
   } else if (was_live_popup ||
              is_screensaver_camera_active(rs, persisted_prefs(), cameras_state(), now_ms)) {
-    out.resync_camera_stream = true;
+    resync_cam = true;
   }
-  out.resume_music =
+  const bool resume_music =
       rs.voice.resume_music_after && !rs.voice.active && !rs.voice.tts_received &&
       !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active;
   audio_arbitrator().arm_media_idle_debounce(now_ms);
   display_lifecycle().note_activity(now_ms);
-  return out;
+
+  if (resume_music) rt.resume_music_after_va();
+  ui.release_camera_snapshot_art();
+  rt.sync_audio_hw(kHwHintNone);
+  if (resync_cam) rt.sync_camera_stream();
+  rt.apply_power_policy();
+  ui.mark_dirty_full();
+  ui.schedule_disp_update();
 }
 
 void commit_menu_scroll_target() {

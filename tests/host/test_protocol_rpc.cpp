@@ -295,26 +295,39 @@ void test_proto_domain_reducer_and_timer_alarm() {
   rt.nav.gui_page = 6;
   rt.nav.area_subpage = 1;
 
-  ProtoReduceContext rctx{};
-  rctx.now_ms = 5000U;
-  rctx.friendly_name = "Kitchen Display";
-  auto eff = proto_domain_reducer().reduce("area_telemetry", rctx);
-  LATTER_CHECK(eff.mark_dirty_full);
-  LATTER_CHECK(eff.fetch_area_browse);
+  reset_test_spies();
+  spy_runtime().friendly = "Kitchen Display";
+  {
+    MockRpcOutbox abox{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    bind_test_rpc_outbox(&abox);
+    proto_domain_reducer().reduce("area_telemetry", 5000U);
+    reset_test_rpc_outbox();
+    bool saw_area_browse = false;
+    for (const auto &f : abox.published) {
+      if (f.find("\"area_browse\"") != std::string::npos) saw_area_browse = true;
+    }
+    LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0);
+    LATTER_CHECK(saw_area_browse);
+  }
   LATTER_CHECK(rt.area.active_area_id == "kitchen");
   LATTER_CHECK(rt.nav.area_subpage == 0);
   LATTER_CHECK(rt.area.domain_filter == "light");
 
-  eff = proto_domain_reducer().reduce("device_runtime_config", rctx);
+  reset_test_spies();
+  proto_domain_reducer().reduce("device_runtime_config", 5000U);
   LATTER_CHECK(latter_site_id() == "example_site");
 
-  eff = proto_domain_reducer().reduce("device_media_urls", rctx);
-  LATTER_CHECK(eff.fetch_wallpaper);
+  reset_test_spies();
+  proto_domain_reducer().reduce("device_media_urls", 5000U);
+  LATTER_CHECK(spy_runtime().fetch_wallpaper_debounced_calls > 0);
 
   ac.wallpaper_url.clear();
   rt.music.loaded_wallpaper_url = "/api/latter/wp.jpg";
-  eff = proto_domain_reducer().reduce("device_media_urls", rctx);
-  LATTER_CHECK(eff.stop_wallpaper_fetch && eff.release_wallpaper_art);
+  reset_test_spies();
+  proto_domain_reducer().reduce("device_media_urls", 5000U);
+  LATTER_CHECK(spy_runtime().stop_wallpaper_fetch_calls > 0 &&
+               spy_ui_bridge().release_home_wallpaper_art_calls > 0);
 
   // Dedicated semantic alert chimes: Doorbell > NotifyUrgent > Notify
   LATTER_CHECK(resolve_alert_chime(true, "critical") == AlertChimeId::Doorbell);
@@ -329,17 +342,17 @@ void test_proto_domain_reducer_and_timer_alarm() {
                                     false, rt.alert, "", true, &alert_act));
   LATTER_CHECK(alert_act && rt.alert.active && rt.alert.is_critical());
   LATTER_CHECK(resolve_alert_chime(!rt.alert.camera_entity.empty(), rt.alert.priority) == AlertChimeId::NotifyUrgent);
-  (void)dismiss_active_alert_banner(5100U);
+  dismiss_active_alert_banner(5100U);
 
   LATTER_CHECK(trigger_alert_banner("Front Door", "Someone rang the doorbell", "critical", 15, "", 2, 5200U,
                                     false, rt.alert, "camera.front_door", true, &alert_act));
   LATTER_CHECK(alert_act && resolve_alert_chime(!rt.alert.camera_entity.empty(), rt.alert.priority) == AlertChimeId::Doorbell);
-  (void)dismiss_active_alert_banner(5300U);
+  dismiss_active_alert_banner(5300U);
 
   LATTER_CHECK(trigger_alert_banner("Laundry Done", "Washer finished", "normal", 15, "", 3, 5400U,
                                     false, rt.alert, "", true, &alert_act));
   LATTER_CHECK(alert_act && resolve_alert_chime(!rt.alert.camera_entity.empty(), rt.alert.priority) == AlertChimeId::Notify);
-  (void)dismiss_active_alert_banner(5500U);
+  dismiss_active_alert_banner(5500U);
 
   rt.nav.gui_page = 2;
   auto &ms = media_state();
@@ -352,11 +365,12 @@ void test_proto_domain_reducer_and_timer_alarm() {
   ms.has_volume = true;
   ms.volume = 0.65f;
   ms.art_url = "/api/latter/art1.jpg";
-  eff = proto_domain_reducer().reduce("active_media", rctx);
+  reset_test_spies();
+  proto_domain_reducer().reduce("active_media", 5000U);
   LATTER_CHECK(rt.music.active_speaker_name == "Living Room Sonos");
   LATTER_CHECK(remote_vol_pct() == 65);
-  LATTER_CHECK(eff.fetch_remote_art);
-  LATTER_CHECK(eff.throttled_disp_update);
+  LATTER_CHECK(spy_runtime().fetch_remote_art_debounced_calls > 0);
+  LATTER_CHECK(spy_runtime().schedule_throttled_disp_update_calls > 0);
 
   // FW-08: local speakers honor the local volume tap holdoff window.
   rt.music.loaded_art_url = ms.art_url;
@@ -366,18 +380,19 @@ void test_proto_domain_reducer_and_timer_alarm() {
   remote_vol_pct() = 80;
   ms.volume = 0.40f;
   ms.position = 0.5f;
-  rctx.now_ms = 5500U;
-  eff = proto_domain_reducer().reduce("active_media", rctx);
+  reset_test_spies();
+  proto_domain_reducer().reduce("active_media", 5500U);
   LATTER_CHECK(remote_vol_pct() == 80 && rt.music.has_local_vol_tap);
 
   ms.position = 1.0f;
-  rctx.now_ms = 6000U;
-  eff = proto_domain_reducer().reduce("active_media", rctx);
-  LATTER_CHECK(!eff.throttled_disp_update);
+  reset_test_spies();
+  proto_domain_reducer().reduce("active_media", 6000U);
+  LATTER_CHECK(spy_runtime().schedule_throttled_disp_update_calls == 0);
 
   ms.position = 45.0f;
-  eff = proto_domain_reducer().reduce("active_media", rctx);
-  LATTER_CHECK(eff.throttled_disp_update);
+  reset_test_spies();
+  proto_domain_reducer().reduce("active_media", 6000U);
+  LATTER_CHECK(spy_runtime().schedule_throttled_disp_update_calls > 0);
 
   // FW-08: remote speakers accept HA volume immediately without local holdoff even if
   // local tap flags were armed.
@@ -386,42 +401,48 @@ void test_proto_domain_reducer_and_timer_alarm() {
   rt.music.has_local_vol_tap = true;
   remote_vol_pct() = 80;
   ms.volume = 0.40f;
-  rctx.now_ms = 6200U;
-  eff = proto_domain_reducer().reduce("active_media", rctx);
+  reset_test_spies();
+  proto_domain_reducer().reduce("active_media", 6200U);
   LATTER_CHECK(remote_vol_pct() == 40 && !rt.music.has_local_vol_tap);
 
   weather_state().sun_state = "below_horizon";
-  eff = proto_domain_reducer().reduce("weather_forecast", rctx);
-  LATTER_CHECK(eff.sync_display_brightness && eff.weather_sim_dirty);
-  eff = proto_domain_reducer().reduce("weather_forecast", rctx);
-  LATTER_CHECK(!eff.sync_display_brightness);
+  reset_test_spies();
+  proto_domain_reducer().reduce("weather_forecast", 6200U);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0 && spy_ui_bridge().set_weather_sim_dirty_calls > 0);
+  reset_test_spies();
+  proto_domain_reducer().reduce("weather_forecast", 6200U);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls == 0);
 
   reset_runtime_state();
   auto &tc = timer_alarm_controller();
 
-  auto va_eff = tc.on_va_timer_started("t1", "Pasta", 180, 2, true, 1000U);
+  reset_test_spies();
+  tc.on_va_timer_started("t1", "Pasta", 180, 2, true, 1000U);
   LATTER_CHECK(rt.timers.running);
   LATTER_CHECK(timer_slots()[0].duration_sec == 180);
-  LATTER_CHECK(va_eff.schedule_disp);
+  LATTER_CHECK(spy_ui_bridge().schedule_disp_calls > 0);
 
-  auto t_eff = tc.tick_timers_250ms(3100U);
-  LATTER_CHECK(t_eff.any_expired);
+  reset_test_spies();
+  tc.tick_timers_250ms(3100U);
+  LATTER_CHECK(spy_runtime().play_alarm_sound_calls > 0);
   LATTER_CHECK(rt.timers.ringing);
   LATTER_CHECK(!timer_slots()[0].running);
   LATTER_CHECK(timer_slots()[0].remaining_sec == 180);
 
-  t_eff = tc.tick_timers_250ms(303099U);
-  LATTER_CHECK(!t_eff.auto_silenced && rt.timers.ringing);
-  t_eff = tc.tick_timers_250ms(303100U);
-  LATTER_CHECK(t_eff.auto_silenced && !rt.timers.ringing);
+  reset_test_spies();
+  tc.tick_timers_250ms(303099U);
+  LATTER_CHECK(spy_runtime().stop_alarm_sound_calls == 0 && rt.timers.ringing);
+  tc.tick_timers_250ms(303100U);
+  LATTER_CHECK(spy_runtime().stop_alarm_sound_calls > 0 && !rt.timers.ringing);
 
   prefs.alarms[0].enabled = true;
   prefs.alarms[0].hour = 7;
   prefs.alarms[0].minute = 30;
   prefs.alarms[0].recurrence = 3;
-  auto a_eff = tc.tick_alarms_1s(true, 1700004600U, 7, 30, 5, 2, 10000U);
-  LATTER_CHECK(a_eff.triggered_idx == 1);
-  LATTER_CHECK(a_eff.prefs_saved);
+  reset_test_spies();
+  spy_runtime().now_snap = RuntimeTimeSnapshot{true, 2026, 1, 1, 7, 30, 5, 2, 1700004600U};
+  tc.tick_alarms_1s(10000U);
+  LATTER_CHECK(spy_runtime().play_alarm_sound_calls > 0);
   LATTER_CHECK(!prefs.alarms[0].enabled);
   LATTER_CHECK(rt.alarms.ringing);
 
@@ -429,10 +450,14 @@ void test_proto_domain_reducer_and_timer_alarm() {
   LATTER_CHECK(!rt.alarms.ringing);
   LATTER_CHECK(rt.alarms.snooze_until == 1700004900U);
 
-  a_eff = tc.tick_alarms_1s(true, 1700004900U, 7, 35, 0, 2, 310000U);
-  LATTER_CHECK(a_eff.snooze_fired && rt.alarms.ringing);
-  a_eff = tc.tick_alarms_1s(true, 1700005200U, 7, 40, 0, 2, 610000U);
-  LATTER_CHECK(a_eff.auto_silenced && !rt.alarms.ringing);
+  reset_test_spies();
+  spy_runtime().now_snap = RuntimeTimeSnapshot{true, 2026, 1, 1, 7, 35, 0, 2, 1700004900U};
+  tc.tick_alarms_1s(310000U);
+  LATTER_CHECK(spy_runtime().play_alarm_sound_calls > 0 && rt.alarms.ringing);
+  reset_test_spies();
+  spy_runtime().now_snap = RuntimeTimeSnapshot{true, 2026, 1, 1, 7, 40, 0, 2, 1700005200U};
+  tc.tick_alarms_1s(610000U);
+  LATTER_CHECK(spy_runtime().stop_alarm_sound_calls > 0 && !rt.alarms.ringing);
 
   remote_vol_pct() = 12;
   latter_site_id() = "mutated_site";
@@ -516,33 +541,37 @@ void test_proto_domain_reducer_and_timer_alarm() {
       }
     }
     LATTER_CHECK(saw_cancel);
-    auto late_fin = tctrl.on_va_timer_finished("01J_ADOPT", "", 15000U);
-    LATTER_CHECK(!late_fin.fire_alert && !rts.timers.ringing);
+    reset_test_spies();
+    tctrl.on_va_timer_finished("01J_ADOPT", "", 15000U);
+    LATTER_CHECK(spy_runtime().play_alarm_sound_calls == 0 && !rts.timers.ringing);
 
     // 5. Locally paused slot suppresses phantom ring on late on_va_timer_finished
-    (void)tctrl.on_va_timer_started("01J_PAU", "Eggs", 180, 180, true, 20000U);
+    tctrl.on_va_timer_started("01J_PAU", "Eggs", 180, 180, true, 20000U);
     tctrl.toggle_slot_run(0, 21000U);  // Pause
     LATTER_CHECK(ts[0].paused && !ts[0].running && ts[0].id == "01J_PAU");
-    auto paused_fin = tctrl.on_va_timer_finished("01J_PAU", "Eggs", 22000U);
-    LATTER_CHECK(!paused_fin.fire_alert && !rts.timers.ringing && ts[0].id.empty());
+    reset_test_spies();
+    tctrl.on_va_timer_finished("01J_PAU", "Eggs", 22000U);
+    LATTER_CHECK(spy_runtime().play_alarm_sound_calls == 0 && !rts.timers.ringing && ts[0].id.empty());
 
     // 6. Local tick_timers_250ms expiration suppresses duplicate ring on trailing on_va_timer_finished within 5s
-    (void)tctrl.on_va_timer_started("01J_DUP", "Steep", 5, 2, true, 30000U);
-    auto loc_exp = tctrl.tick_timers_250ms(32100U);
-    LATTER_CHECK(loc_exp.any_expired && rts.timers.ringing && ts[0].id.empty());
+    tctrl.on_va_timer_started("01J_DUP", "Steep", 5, 2, true, 30000U);
+    reset_test_spies();
+    tctrl.tick_timers_250ms(32100U);
+    LATTER_CHECK(spy_runtime().play_alarm_sound_calls > 0 && rts.timers.ringing && ts[0].id.empty());
     LATTER_CHECK(tctrl.dismiss_ringing() && !rts.timers.ringing);
-    auto dup_fin = tctrl.on_va_timer_finished("01J_DUP", "Steep", 32500U);
-    LATTER_CHECK(!dup_fin.fire_alert && !rts.timers.ringing);
+    reset_test_spies();
+    tctrl.on_va_timer_finished("01J_DUP", "Steep", 32500U);
+    LATTER_CHECK(spy_runtime().play_alarm_sound_calls == 0 && !rts.timers.ringing);
 
     // 7. Two simultaneous voice timers with the same name occupy distinct slots without overwriting
     reset_runtime_state();
-    (void)tctrl.on_va_timer_started("01J_TEA1", "Tea", 180, 180, true, 40000U);
-    (void)tctrl.on_va_timer_started("01J_TEA2", "Tea", 300, 300, true, 40100U);
+    tctrl.on_va_timer_started("01J_TEA1", "Tea", 180, 180, true, 40000U);
+    tctrl.on_va_timer_started("01J_TEA2", "Tea", 300, 300, true, 40100U);
     LATTER_CHECK(ts[0].id == "01J_TEA1" && ts[0].duration_sec == 180 && ts[0].running);
     LATTER_CHECK(ts[1].id == "01J_TEA2" && ts[1].duration_sec == 300 && ts[1].running);
 
     // Cancelling TEA1 by id must NOT touch TEA2 even though both are named "Tea"
-    (void)tctrl.on_va_timer_cancelled("01J_TEA1", "Tea", 41000U);
+    tctrl.on_va_timer_cancelled("01J_TEA1", "Tea", 41000U);
     LATTER_CHECK(ts[0].id.empty() && !ts[0].running);
     LATTER_CHECK(ts[1].id == "01J_TEA2" && ts[1].running);
 
@@ -751,18 +780,19 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     ms_v.active_speaker = "media_player.test_music";
     ms_v.has_volume = true;
     ms_v.volume = 0.58f;
-    ProtoReduceContext vctx{};
-    vctx.now_ms = 10000U;
-    vctx.local_mp_volume = 0.58f;
-    auto veff = vol_red.reduce("active_media", vctx);
-    LATTER_CHECK(!veff.sync_local_volume);
+    reset_test_spies();
+    spy_runtime().local_mp_vol = 0.58f;
+    vol_red.reduce("active_media", 10000U);
+    LATTER_CHECK(spy_runtime().set_local_volume_calls == 0);
     ms_v.volume = 0.72f;
-    veff = vol_red.reduce("active_media", vctx);
-    LATTER_CHECK(veff.sync_local_volume);
-    LATTER_CHECK(std::fabs(veff.local_volume_0_to_1 - 0.72f) < 0.0001f);
-    vctx.local_mp_volume = NAN;
-    veff = vol_red.reduce("active_media", vctx);
-    LATTER_CHECK(veff.sync_local_volume);
+    reset_test_spies();
+    spy_runtime().local_mp_vol = 0.58f;
+    vol_red.reduce("active_media", 10000U);
+    LATTER_CHECK(spy_runtime().set_local_volume_calls == 1);
+    reset_test_spies();
+    spy_runtime().local_mp_vol = NAN;
+    vol_red.reduce("active_media", 10000U);
+    LATTER_CHECK(spy_runtime().set_local_volume_calls == 1);
     media_state() = saved_ms;
     last_local_vol_tap_ms() = saved_tap_ms;
   }
@@ -945,14 +975,11 @@ void test_sram_psram_budget_and_http_stall_guards() {
       "../../components/latter_ui/ui_widgets.cpp",
       "../../components/latter_ui/ui_widgets_icons_chrome.cpp",
   });
-  const std::string pm_yaml = read_repo_files({
-      "../../modules/power_policy.yaml",
-      "../../modules/sleep_lifecycle.yaml",
-  });
+  const std::string pm_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
   const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
   LATTER_CHECK(gfx_src.find("sample_surface ? sample_glass_mean(") != std::string::npos);
   LATTER_CHECK(wid_src.find("resolve_styled_glass(") != std::string::npos);
-  LATTER_CHECK(pm_yaml.find("defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)") != std::string::npos);
+  LATTER_CHECK(pm_cpp.find("defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)") != std::string::npos);
   LATTER_CHECK(sys_core_yaml.find("update_interval: 300s") == std::string::npos);
   LATTER_CHECK(wth_src.find("art_canvas_drop_all()") != std::string::npos);
   LATTER_CHECK(dp_yaml.find("timeout: 15s") == std::string::npos);
@@ -1094,16 +1121,16 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(cams[1].unlock_entity == "lock.back_gate");
   }
 
-  // 8. modules/base.yaml fold & removed hook pointers / set_pin_key zero-legacy source invariants
+  // 8. Native LatterRuntime migration & zero-legacy source invariants
   {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
-    const std::string sys_sync = read_repo_file("../../modules/system_ui_sync.yaml");
-    const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122803L") != std::string::npos);
+    const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+    const std::string batt_cpp = read_repo_file("../../components/latter_core/power_battery.cpp");
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122901L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
-    LATTER_CHECK(sys_core.find("send_device_hello") != std::string::npos);
+    LATTER_CHECK(rt_cpp.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
-    LATTER_CHECK(sys_core.find("refresh_pin_session_key_from_api") != std::string::npos);
+    LATTER_CHECK(rt_cpp.find("refresh_pin_session_key_from_api") != std::string::npos);
     LATTER_CHECK(sys_core.find("try_handle_pin_session_key_command") == std::string::npos);
     LATTER_CHECK(sys_core.find("set_pin_key") == std::string::npos);
     LATTER_CHECK(sys_core.find("latter_rpc_outbox") == std::string::npos);
@@ -1111,13 +1138,10 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(sys_core.find("on_proto_domain_pushed") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_device_command") == std::string::npos);
     LATTER_CHECK(sys_core.find("on_hello_sent") == std::string::npos);
-    LATTER_CHECK(sys_sync.find("on_proto_domain_pushed") == std::string::npos);
-    LATTER_CHECK(sys_sync.find("on_device_command") == std::string::npos);
-    LATTER_CHECK(sys_sync.find("STOP_HA_MUSIC") == std::string::npos);
-    LATTER_CHECK(sys_sync.find("media_stop_playback") == std::string::npos);
-    LATTER_CHECK(sys_sync.find("apply_device_ui_command_effects") != std::string::npos);
-    LATTER_CHECK(pmu_yaml.find("hw_wait_pwr_key_release") == std::string::npos);
-    LATTER_CHECK(pmu_yaml.find("hal_wait_pwr_key_release") == std::string::npos);
+    LATTER_CHECK(rt_cpp.find("STOP_HA_MUSIC") == std::string::npos);
+    LATTER_CHECK(rt_cpp.find("media_stop_playback") == std::string::npos);
+    LATTER_CHECK(batt_cpp.find("hw_wait_pwr_key_release") == std::string::npos);
+    LATTER_CHECK(batt_cpp.find("hal_wait_pwr_key_release") == std::string::npos);
   }
 
   // 9. Compiled YAML-offload helpers & out-of-line RPC default sink parity
@@ -1191,21 +1215,37 @@ void test_proto_wire_escaping_and_base_fold() {
     auto &dp = persisted_prefs();
     dp = PersistedDevicePrefs{};
 
-    const auto cmd_rst = evaluate_device_command("restart", 7000U, true, false, "test", 466, 466);
-    LATTER_CHECK(cmd_rst.restart);
-    const auto cmd_nav = evaluate_device_command("nav:music", 7100U, true, false, "test", 466, 466);
-    LATTER_CHECK(cmd_nav.forward_ui_cmd);
-    const auto cmd_prof_on = evaluate_device_command("set_profiler_on", 7200U, true, true, "test", 466, 466);
-    LATTER_CHECK(cmd_prof_on.set_ble_prof_log && cmd_prof_on.ble_prof_log_val && profiler_enabled());
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    execute_device_command("restart", 7000U);
+    LATTER_CHECK(spy_runtime().restart_device_calls == 1);
+
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    execute_device_command("nav:music", 7100U);
+    LATTER_CHECK(spy_ui_bridge().execute_device_ui_command_calls == 1 &&
+                 spy_ui_bridge().last_ui_cmd == "nav:music");
+
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_runtime().wifi_up = true;
+    execute_device_command("set_profiler_on", 7200U);
+    LATTER_CHECK(spy_runtime().set_ble_profile_logging_calls == 1 &&
+                 spy_runtime().last_ble_prof_log && profiler_enabled());
     LATTER_CHECK(profiler_timer_state().last_10s_log_ms == 7200U);
     LATTER_CHECK(profiler_timer_state().last_logged_pwr_state == rs.nav.display_power_state);
     // Re-sending set_profiler_on while already active refreshes timer without duplicating startup burst
     profiler_mark_power_logged(7100U, 2);
-    const auto cmd_prof_on_again = evaluate_device_command("set_profiler_on", 7250U, true, true, "test", 466, 466);
-    LATTER_CHECK(cmd_prof_on_again.publish_device_telemetry && profiler_enabled());
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    execute_device_command("set_profiler_on", 7250U);
+    LATTER_CHECK(spy_runtime().publish_device_telemetry_calls == 1 && profiler_enabled());
     LATTER_CHECK(profiler_timer_state().last_10s_log_ms == 7100U);
-    const auto cmd_prof_off = evaluate_device_command("set_profiler_off", 7300U, true, true, "test", 466, 466);
-    LATTER_CHECK(cmd_prof_off.set_ble_prof_log && !cmd_prof_off.ble_prof_log_val && !profiler_enabled());
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    execute_device_command("set_profiler_off", 7300U);
+    LATTER_CHECK(spy_runtime().set_ble_profile_logging_calls == 1 &&
+                 !spy_runtime().last_ble_prof_log && !profiler_enabled());
     LATTER_CHECK(profiler_timer_state().last_logged_pwr_state == -1);
 
     // Atomic single-packet device_telemetry & uint32_t seq wraparound (0xFFFFFFFF -> 1)
@@ -1246,8 +1286,14 @@ void test_proto_wire_escaping_and_base_fold() {
     rs.nav.gui_page = PageId::HOME;
     dp.bedtime_active = true;
     device_prefs_state().last_effects = kPrefEffectBedtime | kPrefEffectThemePreset | kPrefEffectRedraw;
-    const auto fx = evaluate_device_prefs_effects(25000U, 5000U, true);
-    LATTER_CHECK(fx.apply_theme_preset && fx.sync_display_brightness && fx.enter_standby && fx.schedule_disp);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 5000U;
+    apply_device_prefs_effects_now(25000U);
+    LATTER_CHECK(spy_ui_bridge().apply_theme_preset_calls > 0 &&
+                 spy_runtime().sync_display_brightness_calls > 0 &&
+                 (spy_runtime().enter_screensaver_calls > 0 || spy_runtime().turn_screen_off_calls > 0) &&
+                 (spy_ui_bridge().schedule_disp_calls > 0 || spy_ui_bridge().schedule_coalesced_disp_calls > 0));
     LATTER_CHECK(device_prefs_state().last_effects == 0U);
 
     rs.nav.ambient_bri_ramp_pending = true;
@@ -1262,8 +1308,9 @@ void test_proto_wire_escaping_and_base_fold() {
 
     rs.alert.active = true;
     rs.voice.resume_music_after = true;
-    const auto dismiss_out = dismiss_active_alert_banner(27000U);
-    LATTER_CHECK(dismiss_out.resume_music && !dismiss_out.resync_camera_stream);
+    reset_test_spies();
+    dismiss_active_alert_banner(27000U);
+    LATTER_CHECK(spy_runtime().resume_music_after_va_calls == 1 && spy_runtime().sync_camera_stream_calls == 0);
     LATTER_CHECK(!rs.alert.active);
 
     rs.nav.gui_page = 4;
@@ -1511,9 +1558,8 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute | kRemVolHasLevel;
     rem_st.remote_caps = kRemCapTextInput;
 
-    ProtoReduceContext rem_ctx{};
-    rem_ctx.now_ms = 5000U;
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    reset_test_spies();
+    proto_domain_reducer().reduce("remote_live", 5000U);
     LATTER_CHECK(remote_vol_target_name() == "Marantz AVR");
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
@@ -1526,12 +1572,11 @@ void test_area_light_color_slots_and_rpc() {
     start_remote_dictation(5050U);
     runtime_state().voice.intercom_turn = true;
     rem_st.remote_caps = 0U;
-    rem_ctx.now_ms = 5100U;
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 5100U);
     LATTER_CHECK(!remote_dictation_active() && !runtime_state().voice.intercom_turn);
     LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 3);
     rem_st.remote_caps = kRemCapTextInput;
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 5100U);
 
     // now_ms == 0U is preserved faithfully and protected by has_local_vol_tap
     set_remote_local_volume(50, 0U);
@@ -1541,23 +1586,20 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
     LATTER_CHECK(remote_has_local_vol_tap());
 
-    // Optimistic guard remains active at ctx.now_ms = 0U and up to 3000U, then syncs at 3001U
+    // Optimistic guard remains active at now_ms = 0U and up to 3000U, then syncs at 3001U
     rem_st.vol_pct = 35;
     rem_st.vol_muted = false;
-    rem_ctx.now_ms = 0U;
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 0U);
     LATTER_CHECK(remote_target_vol_pct() == 50);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
-    rem_ctx.now_ms = 3000U;  // 3000 - 0 == 3000 <= 3000 -> protected
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 3000U);  // 3000 - 0 == 3000 <= 3000 -> protected
     LATTER_CHECK(remote_target_vol_pct() == 50);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
-    rem_ctx.now_ms = 3001U;  // 3001 - 0 == 3001 > 3000 -> synced and guard disarmed
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 3001U);  // 3001 - 0 == 3001 > 3000 -> synced and guard disarmed
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1568,20 +1610,17 @@ void test_area_light_color_slots_and_rpc() {
     LATTER_CHECK(remote_last_local_vol_tap_ms() == 0xFFFFFF00U);
     LATTER_CHECK(remote_has_local_vol_tap());
 
-    rem_ctx.now_ms = 0U;  // 0U - 0xFFFFFF00U == 256U <= 3000U -> protected
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 0U);  // 0U - 0xFFFFFF00U == 256U <= 3000U -> protected
     LATTER_CHECK(remote_target_vol_pct() == 66);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
-    rem_ctx.now_ms = 2744U;  // 2744U - 0xFFFFFF00U == 3000U <= 3000U -> protected
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 2744U);  // 2744U - 0xFFFFFF00U == 3000U <= 3000U -> protected
     LATTER_CHECK(remote_target_vol_pct() == 66);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_has_local_vol_tap());
 
-    rem_ctx.now_ms = 2745U;  // 2745U - 0xFFFFFF00U == 3001U > 3000U -> synced and guard disarmed
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 2745U);  // 2745U - 0xFFFFFF00U == 3001U > 3000U -> synced and guard disarmed
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1594,14 +1633,12 @@ void test_area_light_color_slots_and_rpc() {
 
     rem_st.vol_pct = 35;
     rem_st.vol_muted = false;
-    rem_ctx.now_ms = 8200U;  // 8200 - 5200 == 3000 <= 3000 -> protected
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 8200U);  // 8200 - 5200 == 3000 <= 3000 -> protected
     LATTER_CHECK(remote_target_vol_pct() == 72);
     LATTER_CHECK(remote_vol_muted());
 
     // After > 3000ms, server state resumes
-    rem_ctx.now_ms = 8201U;  // 8201 - 5200 == 3001 > 3000 -> synced
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 8201U);  // 8201 - 5200 == 3001 > 3000 -> synced
     LATTER_CHECK(remote_target_vol_pct() == 35);
     LATTER_CHECK(!remote_vol_muted());
     LATTER_CHECK(!remote_has_local_vol_tap());
@@ -1613,8 +1650,7 @@ void test_area_light_color_slots_and_rpc() {
     rem_st.vol_target_name = "Primary Area TV";
     rem_st.vol_pct = 20;
     rem_st.vol_muted = false;
-    rem_ctx.now_ms = 9100U;
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 9100U);
     LATTER_CHECK(remote_vol_target_name() == "Primary Area TV");
     LATTER_CHECK(remote_target_vol_pct() == 20);
     LATTER_CHECK(!remote_vol_muted());
@@ -1624,8 +1660,7 @@ void test_area_light_color_slots_and_rpc() {
     // Follow-up remote_live push on the new slot within 3000ms of prior slot's tap is NOT suppressed
     rem_st.vol_pct = 28;
     rem_st.vol_muted = true;
-    rem_ctx.now_ms = 9400U;
-    proto_domain_reducer().reduce("remote_live", rem_ctx);
+    proto_domain_reducer().reduce("remote_live", 9400U);
     LATTER_CHECK(remote_target_vol_pct() == 28);
     LATTER_CHECK(remote_vol_muted());
     LATTER_CHECK(remote_last_local_vol_tap_ms() == 0U);
@@ -1653,29 +1688,28 @@ void test_area_light_color_slots_and_rpc() {
     rem_boot.active_slot = 0;
     rem_boot.configured_count = 1;
     rem_boot.catalog_slots = {{"remote.apple_tv", "Apple TV", true}};
-    ProtoReduceContext early_ctx{};
-    early_ctx.now_ms = 500U;
-    const auto eff_early = proto_domain_reducer().reduce("remote_catalog", early_ctx);
-    LATTER_CHECK(eff_early.mark_dirty_full);
-    LATTER_CHECK(eff_early.schedule_disp_update);
-    LATTER_CHECK(eff_early.ensure_anim_poller);
+    reset_test_spies();
+    proto_domain_reducer().reduce("remote_catalog", 500U);
+    LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0);
+    LATTER_CHECK(spy_ui_bridge().schedule_disp_calls > 0);
+    LATTER_CHECK(spy_runtime().ensure_ui_anim_poller_calls > 0);
     LATTER_CHECK(hibernate_snapshot_sync_state().dirty);
 
     // Steady-state remote volume change on Home keeps home_dock_page intact without redundant redraw
     home_dock_page() = 1;
     rem_boot.vol_pct = 55;
-    early_ctx.now_ms = 4500U;
-    const auto eff_steady = proto_domain_reducer().reduce("remote_live", early_ctx);
+    reset_test_spies();
+    proto_domain_reducer().reduce("remote_live", 4500U);
     LATTER_CHECK(home_dock_page() == 1);
-    LATTER_CHECK(!eff_steady.mark_dirty_full);
-    LATTER_CHECK(!eff_steady.schedule_disp_update);
+    LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls == 0);
+    LATTER_CHECK(spy_ui_bridge().schedule_disp_calls == 0);
 
     // On PageId::REMOTE, steady-state updates still redraw immediately even at now_ms < 3000
     rs_boot.nav.gui_page = PageId::REMOTE;
-    early_ctx.now_ms = 1200U;
-    const auto eff_rem_pg = proto_domain_reducer().reduce("remote_live", early_ctx);
-    LATTER_CHECK(eff_rem_pg.mark_dirty_full);
-    LATTER_CHECK(eff_rem_pg.schedule_disp_update);
+    reset_test_spies();
+    proto_domain_reducer().reduce("remote_live", 1200U);
+    LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0);
+    LATTER_CHECK(spy_ui_bridge().schedule_disp_calls > 0);
 
     reset_hibernate_snapshot_for_test();
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
@@ -1855,15 +1889,21 @@ void test_protocol_and_optimistic_sync() {
     p = PersistedDevicePrefs{};
     p.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
     p.manual_brightness = 50U;
-    const auto cmd_m = evaluate_device_command("set_screen_bri:75", 1000U, true, false, "Desk", 480, 480, true, 14);
-    LATTER_CHECK(cmd_m.sync_brightness && p.manual_brightness == 75U);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_runtime().now_snap = RuntimeTimeSnapshot{true, 2026, 1, 1, 14, 0, 0, 2, 1700000000U};
+    execute_device_command("set_screen_bri:75", 1000U);
+    LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0 && p.manual_brightness == 75U);
     LATTER_CHECK(rs.nav.ambient_bri_override_pct == -1);
 
     // Ambient Light with active lux -> volatile override only (does not corrupt manual_brightness)
     p.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::AmbientLight);
     ac.area_ambient_pct = 40;
-    const auto cmd_a = evaluate_device_command("set_screen_bri:88", 2000U, true, false, "Desk", 480, 480, true, 14);
-    LATTER_CHECK(cmd_a.sync_brightness && rs.nav.ambient_bri_override_pct == 88);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_runtime().now_snap = RuntimeTimeSnapshot{true, 2026, 1, 1, 14, 0, 0, 2, 1700000000U};
+    execute_device_command("set_screen_bri:88", 2000U);
+    LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0 && rs.nav.ambient_bri_override_pct == 88);
     LATTER_CHECK(p.manual_brightness == 75U);
   }
 
@@ -1918,14 +1958,11 @@ void test_protocol_and_optimistic_sync() {
 
     // HA echo of 1 native step (50 -> 51) is adopted immediately without 3000ms holdoff suppression
     proto_domain_reducer().reset();
-    ProtoReduceContext vctx{};
-    vctx.now_ms = 3900U;
     ms.volume = 0.50f;
     ms.has_volume = true;
-    (void)proto_domain_reducer().reduce("active_media", vctx);
+    proto_domain_reducer().reduce("active_media", 3900U);
     LATTER_CHECK(parse_proto_media_payload(build_proto_json_packet(1U, 3U, make_media("51", false)), ms, 4200U));
-    vctx.now_ms = 4200U;
-    (void)proto_domain_reducer().reduce("active_media", vctx);
+    proto_domain_reducer().reduce("active_media", 4200U);
     LATTER_CHECK(rs.music.remote_vol_pct == 51 && !rs.music.has_local_vol_tap);
 
     // Step down emits native "down" without overriding remote_vol_pct
@@ -1941,8 +1978,7 @@ void test_protocol_and_optimistic_sync() {
     rs.music.has_local_vol_tap = true;
     last_local_vol_tap_ms() = 7000U;
     LATTER_CHECK(parse_proto_media_payload(build_proto_json_packet(1U, 4U, make_media("54", true)), ms, 7300U));
-    vctx.now_ms = 7300U;
-    (void)proto_domain_reducer().reduce("active_media", vctx);
+    proto_domain_reducer().reduce("active_media", 7300U);
     LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
     LATTER_CHECK(!rs.music.expire_optimistic_holdoffs(ms, 10000U));
     LATTER_CHECK(rs.music.remote_vol_pct == 50 && rs.music.has_local_vol_tap);
@@ -1972,25 +2008,27 @@ void test_protocol_and_optimistic_sync() {
       const int hcaps = static_cast<int>(kMediaCapVolumeSet | kMediaCapVolumeMute | kMediaCapVolumeHalfStep);
       LATTER_CHECK(parse_proto_media_payload(
           build_proto_json_packet(1U, 5U, make_media("62.0", false, false, hcaps)), ms, 15000U));
-      vctx.now_ms = 15000U;
-      (void)proto_domain_reducer().reduce("active_media", vctx);
+      reset_test_spies();
+      proto_domain_reducer().reduce("active_media", 15000U);
       LATTER_CHECK(rs.music.remote_vol_pct == 62 && rs.music.remote_vol_half_pct == 124);
 
       // Stepping 62.0 -> 61.5 keeps rounded int pct at 62, yet changes remote_vol_half_pct (124 -> 123)
       // and triggers an immediate volume-band redraw without waiting on throttled_disp_update.
       LATTER_CHECK(parse_proto_media_payload(
           build_proto_json_packet(1U, 6U, make_media("61.5", false, false, hcaps)), ms, 15100U));
-      vctx.now_ms = 15100U;
-      const auto eff_half = proto_domain_reducer().reduce("active_media", vctx);
+      reset_test_spies();
+      proto_domain_reducer().reduce("active_media", 15100U);
       LATTER_CHECK(rs.music.remote_vol_half_pct == 123);
-      LATTER_CHECK(eff_half.schedule_music_vol_band && !eff_half.throttled_disp_update);
+      LATTER_CHECK(spy_ui_bridge().schedule_music_vol_band_calls > 0 &&
+                   spy_runtime().schedule_throttled_disp_update_calls == 0);
 
       // Mute toggle while volume popover is open schedules immediate full redraw (not throttled)
       LATTER_CHECK(parse_proto_media_payload(
           build_proto_json_packet(1U, 7U, make_media("61.5", false, true, hcaps)), ms, 15200U));
-      vctx.now_ms = 15200U;
-      const auto eff_mute = proto_domain_reducer().reduce("active_media", vctx);
-      LATTER_CHECK(ms.muted && eff_mute.schedule_disp_update && !eff_mute.throttled_disp_update);
+      reset_test_spies();
+      proto_domain_reducer().reduce("active_media", 15200U);
+      LATTER_CHECK(ms.muted && spy_ui_bridge().schedule_disp_calls > 0 &&
+                   spy_runtime().schedule_throttled_disp_update_calls == 0);
       rs.music.takeover = MusicTakeover::NONE;
     }
 
@@ -2324,10 +2362,9 @@ void test_wave5_comm_layer_hardening() {
          {"configured_count", "2"},
          {"slot_states", "11"},
          {"session_active", "1"}})));
-    ProtoReduceContext rctx{};
-    rctx.now_ms = 5000U;
-    const auto eff_pop = proto_domain_reducer().reduce("remote_live", rctx);
-    LATTER_CHECK(!eff_pop.navigate_home_from_remote);
+    reset_test_spies();
+    proto_domain_reducer().reduce("remote_live", 5000U);
+    LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0);
     LATTER_CHECK(has_any_configured_remote());
     LATTER_CHECK(rs.remote.active_slot == 1);
 
@@ -2341,28 +2378,23 @@ void test_wave5_comm_layer_hardening() {
          {"configured_count", "0"},
          {"slot_states", ""},
          {"session_active", "0"}})));
-    rctx.now_ms = 6000U;
-    const auto eff_unacked = proto_domain_reducer().reduce("remote_live", rctx);
-    LATTER_CHECK(!eff_unacked.navigate_home_from_remote);
+    reset_test_spies();
+    proto_domain_reducer().reduce("remote_live", 6000U);
+    LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0);
     LATTER_CHECK(has_any_configured_remote());
     LATTER_CHECK(rs.remote.active_slot == 1);
 
     // Leaving PageId::REMOTE via TouchGestureEngine::navigate_home reconciles held empty slots
-    // and emits UiHostCmd::PUBLISH_DISPLAY_STATE
-    static int s_pub_display_cmds = 0;
-    s_pub_display_cmds = 0;
+    // and invokes latter_runtime().publish_display_state()
     auto &eng = latter_ui::touch_engine();
-    const auto saved_exec = eng.runtime().exec_cmd;
-    eng.runtime().exec_cmd = +[](latter_ui::UiHostCmd cmd, int, int) {
-      if (cmd == latter_ui::UiHostCmd::PUBLISH_DISPLAY_STATE) {
-        ++s_pub_display_cmds;
-        (void)publish_display_state_if_changed(true, 12);
-      }
+    reset_test_spies();
+    spy_runtime().on_publish_display_state = []() {
+      (void)publish_display_state_if_changed(true, 12);
     };
     eng.navigate_home(7000U);
     LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
     LATTER_CHECK(!has_any_configured_remote());
-    LATTER_CHECK(s_pub_display_cmds == 1);
+    LATTER_CHECK(spy_runtime().publish_display_state_calls == 1);
 
     // Re-populate and enter PageId::REMOTE via navigate_route; Studio deletion (session_active=1 + empty) exits to Home
     LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_json_packet(
@@ -2375,13 +2407,13 @@ void test_wave5_comm_layer_hardening() {
          {"configured_count", "1"},
          {"slot_states", "1"},
          {"session_active", "0"}})));
-    (void)proto_domain_reducer().reduce("remote_catalog", rctx);
+    proto_domain_reducer().reduce("remote_catalog", 6000U);
     LATTER_CHECK(has_any_configured_remote());
 
-    s_pub_display_cmds = 0;
+    spy_runtime().publish_display_state_calls = 0;
     LATTER_CHECK(eng.navigate_route("app:remote", 8000U));
     LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE);
-    LATTER_CHECK(s_pub_display_cmds == 1);
+    LATTER_CHECK(spy_runtime().publish_display_state_calls == 1);
 
     LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_json_packet(
         10, 4, R"({"chunk_index":0,"chunk_count":1,"total_count":0,"slots_meta":[]})")));
@@ -2392,12 +2424,11 @@ void test_wave5_comm_layer_hardening() {
          {"configured_count", "0"},
          {"slot_states", ""},
          {"session_active", "1"}})));
-    rctx.now_ms = 9000U;
-    const auto eff_deleted = proto_domain_reducer().reduce("remote_live", rctx);
-    LATTER_CHECK(eff_deleted.navigate_home_from_remote);
+    reset_test_spies();
+    proto_domain_reducer().reduce("remote_live", 9000U);
+    LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 1);
     LATTER_CHECK(!has_any_configured_remote());
 
-    eng.runtime().exec_cmd = saved_exec;
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   }
 }
@@ -2644,27 +2675,29 @@ void test_domain_split_and_dynamic_caps() {
     auto &rs = runtime_state();
     rs.nav.display_power_state = 0;
     rs.nav.gui_page = PageId::HOME_HUB;
-    ProtoReduceContext rctx{};
-    rctx.now_ms = 10000U;
-    (void)proto_domain_reducer().reduce("area_telemetry", rctx);
-    (void)proto_domain_reducer().reduce("home_hub_live", rctx);
-    (void)proto_domain_reducer().reduce("cameras_catalog", rctx);
+    reset_test_spies();
+    proto_domain_reducer().reduce("area_telemetry", 10000U);
+    proto_domain_reducer().reduce("home_hub_live", 10000U);
+    proto_domain_reducer().reduce("cameras_catalog", 10000U);
 
     area_ctx_state().area_temp = 75.0f;
     area_ctx_state().telemetry_rev += 1U;
-    const auto eff_ac_on_hub = proto_domain_reducer().reduce("area_telemetry", rctx);
-    LATTER_CHECK(!eff_ac_on_hub.schedule_disp_update && !eff_ac_on_hub.sync_camera_stream);
+    reset_test_spies();
+    proto_domain_reducer().reduce("area_telemetry", 10000U);
+    LATTER_CHECK(spy_ui_bridge().schedule_disp_calls == 0 && spy_runtime().sync_camera_stream_calls == 0);
 
     home_hub_state().alarms[0].state = "armed_home";
     home_hub_state().live_rev += 1U;
-    const auto eff_hh_on_hub = proto_domain_reducer().reduce("home_hub_live", rctx);
-    LATTER_CHECK(eff_hh_on_hub.schedule_disp_update && !eff_hh_on_hub.sync_camera_stream);
+    reset_test_spies();
+    proto_domain_reducer().reduce("home_hub_live", 10000U);
+    LATTER_CHECK(spy_ui_bridge().schedule_disp_calls > 0 && spy_runtime().sync_camera_stream_calls == 0);
 
     rs.nav.gui_page = PageId::CAMERAS;
     cameras_state().records = {CameraRecord{"camera.c1", "Cam 1", "yard", 9U, ""}};
     cameras_state().catalog_rev += 1U;
-    const auto eff_cam_on_cams = proto_domain_reducer().reduce("cameras_catalog", rctx);
-    LATTER_CHECK(eff_cam_on_cams.schedule_disp_update && eff_cam_on_cams.sync_camera_stream);
+    reset_test_spies();
+    proto_domain_reducer().reduce("cameras_catalog", 10000U);
+    LATTER_CHECK(spy_ui_bridge().schedule_disp_calls > 0 && spy_runtime().sync_camera_stream_calls > 0);
   }
 
   // 5. Incremental device_prefs_patch + 256-bit PrefMask + 8-slot AlertBannerState queue
@@ -2728,12 +2761,12 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(act && rs.alert.title == "Smoke" && rs.alert.total_count() == 3);
     LATTER_CHECK(rs.alert.queue[0].title == "Info 1" && rs.alert.queue[1].title == "Info 2 Updated");
     // Dismiss advances Smoke -> Info 1 -> Info 2 Updated -> closed
-    const auto d1 = dismiss_active_alert_banner(1300U);
-    LATTER_CHECK(d1.advanced_next && rs.alert.active && rs.alert.title == "Info 1" && rs.alert.total_count() == 2);
-    const auto d2 = dismiss_active_alert_banner(1400U);
-    LATTER_CHECK(d2.advanced_next && rs.alert.active && rs.alert.title == "Info 2 Updated" && rs.alert.total_count() == 1);
-    const auto d3 = dismiss_active_alert_banner(1500U);
-    LATTER_CHECK(!d3.advanced_next && !rs.alert.active && rs.alert.total_count() == 0);
+    dismiss_active_alert_banner(1300U);
+    LATTER_CHECK(rs.alert.active && rs.alert.title == "Info 1" && rs.alert.total_count() == 2);
+    dismiss_active_alert_banner(1400U);
+    LATTER_CHECK(rs.alert.active && rs.alert.title == "Info 2 Updated" && rs.alert.total_count() == 1);
+    dismiss_active_alert_banner(1500U);
+    LATTER_CHECK(!rs.alert.active && rs.alert.total_count() == 0);
 
     // FrameHitTable::dropped_max tracks high-water overflow across frames
     latter_ui::FrameHitTable ht{};

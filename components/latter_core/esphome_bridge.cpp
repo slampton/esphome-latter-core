@@ -65,6 +65,12 @@ struct MipiDsiBufferTag {
   friend constexpr type bridge_get(MipiDsiBufferTag);
 };
 template struct BridgeRob<MipiDsiBufferTag, &esphome::mipi_dsi::MipiDsi::buffer_>;
+
+struct MipiDsiMarkDirtyTag {
+  using type = void (esphome::mipi_dsi::MipiDsi::*)(int, int, int, int);
+  friend constexpr type bridge_get(MipiDsiMarkDirtyTag);
+};
+template struct BridgeRob<MipiDsiMarkDirtyTag, &esphome::mipi_dsi::MipiDsi::mark_dirty_>;
 #endif
 
 }  // namespace
@@ -238,6 +244,12 @@ void cycle_primary_wake_word(esphome::voice_assistant::VoiceAssistant *va,
 #if defined(USE_ESP32_VARIANT_ESP32P4) && __has_include("esphome/components/mipi_dsi/mipi_dsi.h")
 uint8_t *get_mipi_dsi_buffer(esphome::mipi_dsi::MipiDsi *d) {
   return (d != nullptr) ? (d->*bridge_get(MipiDsiBufferTag{})) : nullptr;
+}
+
+void mark_mipi_dsi_dirty_rect(esphome::mipi_dsi::MipiDsi *d, int x, int y, int w, int h) {
+  if (d != nullptr && w > 0 && h > 0) {
+    (d->*bridge_get(MipiDsiMarkDirtyTag{}))(x, y, w, h);
+  }
 }
 #endif
 

@@ -1,4 +1,5 @@
 #include "hal_battery.h"
+#include "latter_runtime_iface.h"
 #include "state/device_runtime_state.h"
 
 #include <cmath>
@@ -457,9 +458,7 @@ void hal_init_axp2101(esphome::i2c::I2CBus *bus) {
         if (bm.vraw_mv > 0) {
           rs.hw_batt_voltage = static_cast<float>(bm.vraw_mv) / 1000.0f;
         }
-        if (rs.hw_update_batt_level != nullptr) {
-          rs.hw_update_batt_level();
-        }
+        latter_runtime().update_battery_level_sensor();
       }
     }
 #endif
@@ -569,6 +568,217 @@ bool hal_rtc_sync_from_system_clock(esphome::i2c::I2CBus *bus) {
 #else
   (void)bus;
   return false;
+#endif
+}
+
+namespace {
+
+#if LATTER_DRV_PMU_AXP2101
+class Axp2101PmuDriver final : public hal::IBatteryPmu {
+ public:
+  void bind(esphome::i2c::I2CBus *bus) noexcept { bus_ = bus; }
+
+  const char *name() const noexcept override { return "axp2101"; }
+  bool present() const noexcept override { return bus_ != nullptr; }
+
+  void boot_battery_check() noexcept override {
+    if (bus_ != nullptr) {
+      hal_axp2101_boot_battery_check(bus_);
+    }
+  }
+
+  void init() noexcept override {
+    if (bus_ != nullptr) {
+      hal_init_axp2101(bus_);
+    }
+  }
+
+  void poll_1s(uint32_t now_ms, bool voice_active, bool audio_load,
+               int display_power_state) noexcept override {
+#ifdef USE_ESP32
+    if (bus_ == nullptr) return;
+    auto &rs = runtime_state();
+    auto &bm = battery_model();
+    const bool near_cutoff =
+        !rs.hw_usb_connected &&
+        (bm.cutoff_below_count > 0 || (bm.has_sample && bm.vrest_mv <= BatteryModel::kFastSampleMv));
+    if (voice_active && !near_cutoff) return;
+    const bool quiet = !rs.hw_usb_connected && (display_power_state == 2) && !audio_load;
+
+    bool vbus = rs.hw_usb_connected;
+    if (!quiet || last_stat0_ms_ == 0U || (now_ms - last_stat0_ms_) >= 5000U) {
+      last_stat0_ms_ = (now_ms == 0U) ? 1U : now_ms;
+      uint8_t stat0 = 0;
+      if (axp_rd(bus_, 0x00, &stat0, 1)) {
+        const bool vbus_good = (stat0 & 0x20U) != 0U;
+        bat_present_ = (stat0 & 0x08U) != 0U;
+        // Powered via UART USB-C with no LiPo attached (bat_present == false) => USB 5V power.
+        vbus = vbus_good || !bat_present_;
+        if (!usb_seeded_ || rs.hw_usb_connected != vbus) {
+          usb_seeded_ = true;
+          rs.hw_usb_connected = vbus;
+          latter_runtime().on_usb_power_changed(vbus, now_ms);
+        }
+      }
+    }
+
+    uint8_t chg_state = static_cast<uint8_t>(ChargePhase::IDLE);
+    bool is_charging = false;
+    bool stat1_valid = !vbus;
+    if (vbus) {
+      uint8_t stat1 = 0;
+      if (axp_rd(bus_, 0x01, &stat1, 1)) {
+        stat1_valid = true;
+        chg_state = stat1 & 0x07U;
+        is_charging = (((stat1 >> 5) & 0x03U) == 1U) && (chg_state < 4U);
+        if ((stat1 & 0x67U) != last_stat1_) {
+          last_stat1_ = stat1 & 0x67U;
+          if (!bm.fault && profiler_enabled()) {
+            uint8_t r0 = 0, r50 = 0, r48 = 0, r36 = 0, r37 = 0;
+            axp_rd(bus_, 0x00, &r0, 1);
+            axp_rd(bus_, 0x50, &r50, 1);
+            axp_rd(bus_, 0x48, &r48, 1);
+            axp_rd(bus_, 0x36, &r36, 1);
+            axp_rd(bus_, 0x37, &r37, 1);
+            LATTER_PROF_LOGI(
+                "[PROF:POWER] trig=CHG_STATE stat0=0x%02X stat1=0x%02X phase=%u dir=%u "
+                "ts_cfg=0x%02X ts_raw=%u temp_irq=0x%X",
+                r0, stat1, static_cast<unsigned>(chg_state),
+                static_cast<unsigned>((stat1 >> 5) & 0x03U), r50,
+                static_cast<unsigned>(((r36 & 0x3F) << 8) | r37),
+                static_cast<unsigned>(r48 & 0x0F));
+          }
+        }
+      } else {
+        is_charging = rs.hw_batt_charging;
+      }
+    } else {
+      last_stat1_ = 0xFFU;
+    }
+
+    if (bat_present_ && stat1_valid) {
+      bm.note_charger_phase(vbus, static_cast<ChargePhase>(chg_state), now_ms);
+    }
+    if (bm.fault && !fault_logged_) {
+      ESP_LOGW("PROF", "[PROF:POWER] trig=BATT_FAULT vraw=%dmV cycles=%u", bm.vraw_mv,
+               static_cast<unsigned>(bm.rapid_done_cycles));
+    }
+    fault_logged_ = bm.fault;
+
+    if (stat1_valid) {
+      hal_axp2101_thermal_charge_foldback(bus_, is_charging);
+      const bool pub_charging = is_charging && !bm.fault;
+      rs.hw_batt_charging = pub_charging;
+      const char *chg_text =
+          bat_present_ ? battery_charge_state_text(!vbus, chg_state, bm.fault) : "No Battery";
+      latter_runtime().on_battery_status_updated(pub_charging, chg_text, now_ms);
+    }
+
+    if (bat_present_ && bm.sample_due(now_ms, quiet)) {
+      uint8_t vbuf[2] = {0, 0};
+      if (axp_rd(bus_, 0x34, vbuf, 2)) {
+        const int vbat_mv = ((vbuf[0] & 0x3F) << 8) | vbuf[1];
+        if (profiler_enabled()) {
+          const int hw_gauge = hal_axp2101_read_gauge_pct(bus_);
+          if (hw_gauge >= 0) {
+            pmu_telemetry().gauge_raw = hw_gauge;
+          }
+        }
+        BattLoad load = BattLoad::QUIET;
+        if (audio_load) {
+          load = BattLoad::AUDIO;
+        } else if (display_power_state != 2) {
+          load = BattLoad::SCREEN;
+        }
+        // Pass -1 for hw_gauge_pct: AXP2101 REG A4 OTP gauge is uncalibrated telemetry only.
+        const bool cutoff = bm.update(
+            vbat_mv, !vbus, static_cast<ChargePhase>(chg_state),
+            load, now_ms, -1, kBattCapacityMah, pmu_telemetry().icc_ma);
+        hal_battery_save_rtc_snapshot(bm);
+        rs.hw_batt_level = std::isnan(bm.soc_display) ? NAN : std::round(bm.soc_display);
+        if (bm.vraw_mv > 0) {
+          rs.hw_batt_voltage = static_cast<float>(bm.vraw_mv) / 1000.0f;
+        }
+        latter_runtime().on_battery_sample_updated(cutoff, now_ms);
+      }
+    }
+#else
+    (void)now_ms;
+    (void)voice_active;
+    (void)audio_load;
+    (void)display_power_state;
+#endif
+  }
+
+  bool read_die_temp_c(float &out_temp_c) noexcept override {
+    bool ok = false;
+    out_temp_c = hal_axp2101_read_die_temp_c(bus_, ok);
+    return ok;
+  }
+
+  int read_gauge_pct() noexcept override {
+    return hal_axp2101_read_gauge_pct(bus_);
+  }
+
+  void enter_hibernate_or_alarm_sleep(int32_t sec_until_alarm) noexcept override {
+    enter_axp2101_hibernate_or_alarm_sleep(bus_, sec_until_alarm);
+  }
+
+ private:
+  esphome::i2c::I2CBus *bus_{nullptr};
+  uint32_t last_stat0_ms_{0U};
+  uint8_t last_stat1_{0xFFU};
+  bool bat_present_{true};
+  bool usb_seeded_{false};
+  bool fault_logged_{false};
+};
+#endif  // LATTER_DRV_PMU_AXP2101
+
+#if LATTER_DRV_RTC_PCF85063
+class Pcf85063RtcDriver final : public hal::IRtcDriver {
+ public:
+  void bind(esphome::i2c::I2CBus *bus) noexcept { bus_ = bus; }
+
+  const char *name() const noexcept override { return "pcf85063"; }
+  bool present() const noexcept override { return bus_ != nullptr; }
+
+  bool restore_system_clock() noexcept override {
+    return hal_rtc_restore_system_clock(bus_);
+  }
+
+  bool sync_from_system_clock() noexcept override {
+    return hal_rtc_sync_from_system_clock(bus_);
+  }
+
+ private:
+  esphome::i2c::I2CBus *bus_{nullptr};
+};
+#endif  // LATTER_DRV_RTC_PCF85063
+
+}  // namespace
+
+void register_axp2101_pmu(esphome::i2c::I2CBus *bus) noexcept {
+#if LATTER_DRV_PMU_AXP2101
+  static Axp2101PmuDriver s_drv{};
+  s_drv.bind(bus);
+  hal::hal_registry().set_battery_pmu(&s_drv);
+  auto &rs = runtime_state();
+  rs.hw_usb_connected = false;
+  rs.hw_batt_charging = false;
+  rs.hw_batt_level = NAN;
+  rs.hw_batt_voltage = NAN;
+#else
+  (void)bus;
+#endif
+}
+
+void register_pcf85063_rtc(esphome::i2c::I2CBus *bus) noexcept {
+#if LATTER_DRV_RTC_PCF85063
+  static Pcf85063RtcDriver s_drv{};
+  s_drv.bind(bus);
+  hal::hal_registry().set_rtc(&s_drv);
+#else
+  (void)bus;
 #endif
 }
 #endif  // USE_I2C

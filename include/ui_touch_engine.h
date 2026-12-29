@@ -524,58 +524,9 @@ inline void step_music_lyrics_auto_scroll(
 }
 
 // ==============================================================================
-// 3. Host Hardware / Entity Bridge Enums & TouchGestureEngine
+// 3. Touch Runtime Snapshot & TouchGestureEngine
 // ==============================================================================
-enum class UiHostCmd : uint8_t {
-  SCHEDULE_DISP_UPDATE = 0,
-  SCHEDULE_BAND_DISP_UPDATE,
-  WAKE_TO_ACTIVE,
-  APPLY_POWER_POLICY,
-  START_VOICE_ASSISTANT,
-  CANCEL_VOICE_ASSISTANT,
-  ABORT_VOICE_ASSISTANT,
-  CYCLE_PRIMARY_WAKE_WORD,
-  SYNC_AUDIO_HW_STATE,
-  DISMISS_NOTIFICATION,
-  STOP_ALARM_SOUND,
-  SYNC_DISPLAY_BRIGHTNESS,
-  PAUSE_LOCAL_MEDIA_PLAYER,
-  TOGGLE_HA_MUSIC,
-  CLEAR_HA_MUSIC_QUEUE,
-  MUSIC_STEP_VOLUME,
-  PLAY_MUSIC_SLOT,
-  FETCH_REMOTE_ART_DEBOUNCED,
-  SPEAKER_TRANSFER_TO_TARGET,
-  SPEAKER_CONTROL_TARGET,
-  SPEAKER_JOIN_TARGET,
-  SPEAKER_UNJOIN_TARGET,
-  TRIGGER_SCREENSAVER_NOW,
-  START_INSTANT_HIBERNATION,
-  TURN_SCREEN_OFF,
-  RESTART_DEVICE,
-  CHECK_FIRMWARE_UPDATE,
-  TRIGGER_FIRMWARE_UPDATE,
-  APPLY_THEME_PRESET,
-  MENU_SCROLL_TRANSITION,
-  FETCH_ON_DEMAND_CAMERA,
-  RELEASE_CAMERA_ART,
-  SYNC_CAMERA_STREAM,
-  STOP_CAMERA_STREAM,
-  START_DOORBELL_PTT,
-  START_CALENDAR_DICTATION,
-  START_BROADCAST_DICTATION,
-  START_REMOTE_DICTATION,
-  APPLY_DEVICE_PREFS_EFFECTS,
-  SET_LOCAL_SPEAKER_VOL_PCT,
-  ENSURE_UI_ANIM_POLLER,
-  PUBLISH_DISPLAY_STATE,
-};
-
 struct UiTouchRuntime {
-  using ExecCmdFn = void (*)(UiHostCmd cmd, int arg0, int arg1);
-
-  ExecCmdFn exec_cmd{nullptr};
-
   const char *friendly_name{""};
   const char *fw_version{""};
   std::string fw_latest_version{};
@@ -598,24 +549,27 @@ struct UiTouchRuntime {
 
   UiThemeSlot theme_primary{};
 
-  void cmd(UiHostCmd c, int a = 0, int b = 0) const {
-    if (exec_cmd != nullptr) exec_cmd(c, a, b);
+  void schedule_disp() const { latter_core::ui_bridge().schedule_disp_update(); }
+  void schedule_band_disp(int y0, int y1) const {
+    latter_core::ui_bridge().schedule_band_disp_update(y0, y1);
   }
-  void schedule_disp() const { cmd(UiHostCmd::SCHEDULE_DISP_UPDATE); }
-  void schedule_band_disp(int y0, int y1) const { cmd(UiHostCmd::SCHEDULE_BAND_DISP_UPDATE, y0, y1); }
   void schedule_slider_band_disp(const HitRegion &sl) const {
     const int by0 = std::max(0, static_cast<int>(sl.y0) - 2);
     const int by1 = std::min(SCREEN_H - 1, static_cast<int>(sl.y1) + 2);
     schedule_band_disp(by0, by1);
   }
+  void sync_display_brightness(bool preview_skip_publish = false) const {
+    latter_core::runtime_state().nav.bench_raw_bri = -1;
+    latter_core::latter_runtime().sync_display_brightness(preview_skip_publish);
+  }
   void sync_remote_session_if_changed(const latter_core::DeviceRuntimeState &rs) const {
     const int rem_act =
         (rs.nav.gui_page == latter_core::PageId::REMOTE && !rs.nav.is_hibernating) ? 1 : 0;
     if (rem_act != rs.nav.last_pub_remote_active) {
-      cmd(UiHostCmd::PUBLISH_DISPLAY_STATE);
+      latter_core::latter_runtime().publish_display_state();
     }
   }
-  void apply_power_policy() const { cmd(UiHostCmd::APPLY_POWER_POLICY); }
+  void apply_power_policy() const { latter_core::latter_runtime().apply_power_policy(); }
 
   std::string_view select_opt(latter_core::PrefKey pk) const noexcept;
   void set_select_opt(latter_core::PrefKey pk, std::string_view opt) const;
@@ -676,22 +630,6 @@ inline void apply_effective_theme_slots(const latter_core::DeviceRuntimeState &r
   out_primary.assign(p);
 }
 
-struct DeviceUiCommandEffects {
-  bool handled{false};
-  bool wake_display{false};
-  bool turn_screen_off{false};
-  bool apply_theme{false};
-  bool sync_brightness{false};
-  bool apply_power{false};
-  bool enter_screensaver{false};
-  bool refresh_screensaver_in_place{false};
-  bool fetch_screensaver_photo{false};
-  bool dismiss_notification{false};
-  bool ensure_anim_poller{false};
-  bool schedule_disp{false};
-  bool mark_dirty_full{false};
-};
-
 void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms, bool immediate_fetch = false);
 void enter_music_drilldown(latter_core::MusicView tab, latter_core::MusicDrilldown drill, uint32_t now_ms);
 
@@ -700,6 +638,7 @@ class TouchGestureEngine {
   UiTouchRuntime &runtime() { return rt_; }
   const UiTouchRuntime &runtime() const { return rt_; }
 
+  void on_touch_frame(const latter_core::TouchFrame &frame);
   void on_touch_down(int tx, int ty, uint32_t now_ms);
   void on_touch_move(int tx, int ty, uint32_t now_ms);
   void on_touch_up(uint32_t now_ms);
@@ -707,9 +646,10 @@ class TouchGestureEngine {
   void navigate_home(uint32_t now_ms);
   void navigate_to_start_screen(uint32_t now_ms);
   bool navigate_route(std::string_view token, uint32_t now_ms);
-  DeviceUiCommandEffects execute_device_ui_command(std::string_view cmd, uint32_t now_ms);
-  DeviceUiCommandEffects clear_showcase(uint32_t now_ms, bool return_to_start_on_reel = true);
-  DeviceUiCommandEffects tick_showcase(uint32_t now_ms);
+  bool execute_device_ui_command(std::string_view cmd, uint32_t now_ms);
+  bool clear_showcase(uint32_t now_ms, bool return_to_start_on_reel = true,
+                      bool apply_runtime_effects = true);
+  bool tick_showcase(uint32_t now_ms);
   void clear_game_drag_state() noexcept {
     blocks_drag_active_ = false;
     blocks_drag_stepped_ = false;
@@ -718,7 +658,7 @@ class TouchGestureEngine {
 
   // Internal cross-TU helpers (implemented in touch_engine.cpp / touch_dispatch_*.cpp / showcase_engine.cpp)
   void teardown_before_remote_nav_(latter_core::DeviceRuntimeState &rs, uint32_t now_ms, bool target_is_camera);
-  DeviceUiCommandEffects execute_device_ui_command_impl_(std::string_view cmd, uint32_t now_ms, bool from_reel);
+  bool execute_device_ui_command_impl_(std::string_view cmd, uint32_t now_ms, bool from_reel);
   bool try_commit_long_press_(uint32_t now_ms);
   bool try_commit_home_swipe_only_(bool is_release, uint32_t now_ms);
   bool try_commit_kinematic_swipe_(bool is_release, uint32_t now_ms);
@@ -755,11 +695,7 @@ class TouchGestureEngine {
     ~ScopedRemoteSessionSync() {
       if (--eng.remote_sync_depth_ == 0U) {
         const auto &rs = latter_core::runtime_state();
-        const bool now_active =
-            (rs.nav.gui_page == latter_core::PageId::REMOTE && !rs.nav.is_hibernating);
-        if (now_active != eng.remote_sync_entry_active_) {
-          eng.rt_.sync_remote_session_if_changed(rs);
-        }
+        eng.rt_.sync_remote_session_if_changed(rs);
       }
     }
   };

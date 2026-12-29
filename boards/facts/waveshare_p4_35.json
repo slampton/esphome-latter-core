@@ -39,6 +39,14 @@
     "LATTER_BACKLIGHT_DUTY_MIN_PM": 1, "LATTER_BACKLIGHT_DUTY_MAX_PM": 1000,
     "LATTER_TOUCH_INT_PIN": 50, "LATTER_TOUCH_RST_PIN": 29
   },
+  "drivers": {"pmu": "axp2101", "rtc": "none", "imu": "none", "audio_codec": "es8311"},
+  "hibernate_holds": [
+    {"pin": 53, "level": 0},
+    {"pin": 28, "level": 0},
+    {"pin": 23, "level": 1},
+    {"pin": 27, "level": 0},
+    {"pin": 29, "level": 0}
+  ],
   "pins": [
     {"gpio": 6, "role": "c6_io2_host_wake", "confidence": "M", "note": "LP-capable; unused"},
     {"gpio": 7, "role": "i2c_sda", "confidence": "H"},

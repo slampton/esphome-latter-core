@@ -1,4 +1,4 @@
-"""Latter UI component: stages C++20 UI headers and compiles the Latter display UI."""
+"""Latter UI component: stages C++20 UI headers, compiles UI, and wires LatterUiBridge."""
 
 from __future__ import annotations
 
@@ -7,12 +7,20 @@ from typing import Any
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.core import CORE
+from esphome.const import CONF_ID
+from esphome.core import CORE, CoroPriority, coroutine_with_priority
 
 CODEOWNERS = ["@slampton"]
 DEPENDENCIES = ["latter_core"]
 
-CONFIG_SCHEMA = cv.Schema({})
+latter_ui_ns = cg.global_ns.namespace("latter_ui")
+LatterUiBridge = latter_ui_ns.class_("LatterUiBridge", cg.Component)
+
+CONFIG_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(LatterUiBridge),
+    }
+).extend(cv.COMPONENT_SCHEMA)
 
 # All Latter UI C++20 headers staged into ESPHome's build src/ tree.
 STAGED_HEADERS: tuple[str, ...] = (
@@ -113,11 +121,52 @@ def _stage_ui_headers() -> None:
         cg.add_global(cg.RawStatement(f'#include "{hdr}"'))
 
 
+def _find_ui_id(full_cfg: dict[str, Any], section: str, target_id: str) -> Any:
+    entries = full_cfg.get(section)
+    if entries is None:
+        return None
+    items = [entries] if isinstance(entries, dict) else (list(entries) if isinstance(entries, list) else [])
+    for entry in items:
+        if isinstance(entry, dict):
+            cid = entry.get(CONF_ID)
+            if cid is not None and str(cid) == target_id:
+                return cid
+    return None
+
+
+@coroutine_with_priority(getattr(CoroPriority, "LATE", -100.0))
+async def _wire_latter_ui_bridge(bridge: Any) -> None:
+    """Bind disp1, theme_primary, online images & optional fallback touchscreen into LatterUiBridge."""
+    full_cfg = CORE.config or {}
+    if (disp_id := _find_ui_id(full_cfg, "display", "disp1")) is not None:
+        disp = await cg.get_variable(disp_id)
+        cg.add(bridge.bind_display(disp))
+    if (theme_id := _find_ui_id(full_cfg, "color", "theme_primary")) is not None:
+        theme = await cg.get_variable(theme_id)
+        cg.add(bridge.bind_theme_primary(cg.RawExpression(f"&{theme}")))
+    for slot_idx, img_name in enumerate(
+        ("remote_album_art", "home_wallpaper_art", "screensaver_photo_art", "camera_snapshot_art")
+    ):
+        if (img_id := _find_ui_id(full_cfg, "image", img_name)) is not None:
+            img_var = await cg.get_variable(img_id)
+            cg.add(bridge.bind_online_image_release(slot_idx, img_var))
+    if (ts_id := _find_ui_id(full_cfg, "touchscreen", "touch_screen")) is not None:
+        ts_var = await cg.get_variable(ts_id)
+        cg.add(bridge.bind_fallback_touchscreen(ts_var))
+
+
 async def to_code(config: dict[str, Any]) -> None:
     """ESPHome component code generation hook."""
-    del config
     _stage_ui_headers()
     if CORE.is_esp32:
         from esphome.components import esp32
 
         esp32.add_src_cmake(_HOT_UI_OPT_CMAKE)
+
+    if "display" in (CORE.config or {}):
+        cg.add_global(
+            cg.RawStatement('#include "esphome/components/latter_ui/latter_ui_bridge.h"')
+        )
+        bridge = cg.new_Pvariable(config[CONF_ID])
+        await cg.register_component(bridge, config)
+        CORE.add_job(_wire_latter_ui_bridge, bridge)

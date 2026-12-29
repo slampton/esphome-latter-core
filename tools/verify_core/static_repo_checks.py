@@ -299,7 +299,9 @@ def _check_cpp_hygiene_file(path: Path, rel: str, failures: list[str]) -> None:
         failures.append(
             f"[PHANTOM RPC] {rel} references retired 'hangup' doorbell action (use 'listen_stop')"
         )
-    if rel == "include/ui_gfx.h" and re.search(r"#\s*if\s+!?\s*LATTER_CHIP_P4\b", clean_cpp):
+    if rel in ("include/ui_gfx.h", "components/latter_ui/latter_ui_bridge.cpp") and re.search(
+        r"#\s*if\s+!?\s*LATTER_CHIP_P4\b", clean_cpp
+    ):
         failures.append(
             f"[CAPABILITY TRAIT] {rel} branches PSRAM budgeting on LATTER_CHIP_P4 (use LATTER_PSRAM_MB < 16)"
         )
@@ -334,10 +336,6 @@ def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
             failures.append(
                 f"[DANGLING HA SENSOR] {rel} subscribes {sec} via platform: homeassistant (use Protocol v1)"
             )
-    if rel == "modules/timers_and_fetchers.yaml" and re.search(r"#\s*if\s+!?\s*LATTER_CHIP_P4\b", yclean):
-        failures.append(
-            f"[CAPABILITY TRAIT] {rel} branches PSRAM budgeting on LATTER_CHIP_P4 (use LATTER_PSRAM_MB < 16)"
-        )
 
 
 def verify_terminology_and_yaml_globals(failures: list[str]) -> None:
@@ -725,12 +723,19 @@ def _verify_core_schema_macro_parity(failures: list[str]) -> None:
                             if isinstance(arg0, ast.Name):
                                 keys.add(conf_values.get(arg0.id, arg0.id))
                     schema_keys[sec] = keys
+    non_macro_keys: dict[str, set[str]] = {"power": {"hibernate_holds"}}
     for sec, expected_keys in schema_keys.items():
+        extra_non_macro = non_macro_keys.get(sec, set())
+        if not extra_non_macro.issubset(expected_keys):
+            failures.append(
+                f"[CORE SCHEMA PARITY] components/latter_core/__init__.py {sec!r} missing expected "
+                f"non-macro key(s): {sorted(extra_non_macro - expected_keys)}"
+            )
         mapped_keys = set(CORE_SECTION_FLAG_MAP.get(sec, ()))
-        if mapped_keys != expected_keys:
+        if mapped_keys != (expected_keys - extra_non_macro):
             failures.append(
                 f"[CORE SCHEMA PARITY] CORE_SECTION_FLAG_MAP[{sec!r}] ({sorted(mapped_keys)}) "
-                f"!= components/latter_core/__init__.py ({sorted(expected_keys)})"
+                f"!= components/latter_core/__init__.py ({sorted(expected_keys - extra_non_macro)})"
             )
 
 

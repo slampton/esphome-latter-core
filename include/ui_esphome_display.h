@@ -44,6 +44,7 @@ namespace latter_ui {
 template <typename DispT, bool IsFinal = std::is_final_v<DispT>>
 struct DispBufferAccessor {
   static uint8_t *get(DispT *) { return nullptr; }
+  static bool mark_dirty_rect(DispT *, int, int, int, int) { return false; }
 };
 
 template <typename DispT>
@@ -55,6 +56,33 @@ struct DispBufferAccessor<DispT, false> : DispT {
       return nullptr;
     }
   }
+
+  static bool mark_dirty_rect(DispT *d, int x0, int y0, int x1, int y1) {
+    if (d == nullptr || x1 < x0 || y1 < y0) return false;
+    if constexpr (requires {
+                    &DispBufferAccessor::x_low_;
+                    &DispBufferAccessor::y_low_;
+                    &DispBufferAccessor::x_high_;
+                    &DispBufferAccessor::y_high_;
+                  }) {
+      auto &xl = d->*(&DispBufferAccessor::x_low_);
+      auto &yl = d->*(&DispBufferAccessor::y_low_);
+      auto &xh = d->*(&DispBufferAccessor::x_high_);
+      auto &yh = d->*(&DispBufferAccessor::y_high_);
+      using CoordT = std::decay_t<decltype(xl)>;
+      const auto cx0 = static_cast<CoordT>(std::max(0, x0));
+      const auto cy0 = static_cast<CoordT>(std::max(0, y0));
+      const auto cx1 = static_cast<CoordT>(std::max(0, x1));
+      const auto cy1 = static_cast<CoordT>(std::max(0, y1));
+      if (cx0 < xl) xl = cx0;
+      if (cy0 < yl) yl = cy0;
+      if (cx1 > xh) xh = cx1;
+      if (cy1 > yh) yh = cy1;
+      return true;
+    } else {
+      return false;
+    }
+  }
 };
 
 #if defined(USE_ESP32_VARIANT_ESP32P4) && __has_include("esphome/components/mipi_dsi/mipi_dsi.h")
@@ -62,6 +90,11 @@ template <>
 struct DispBufferAccessor<esphome::mipi_dsi::MipiDsi, true> {
   static uint8_t *get(esphome::mipi_dsi::MipiDsi *d) {
     return ::latter_core::get_mipi_dsi_buffer(d);
+  }
+  static bool mark_dirty_rect(esphome::mipi_dsi::MipiDsi *d, int x0, int y0, int x1, int y1) {
+    if (d == nullptr || x1 < x0 || y1 < y0) return false;
+    ::latter_core::mark_mipi_dsi_dirty_rect(d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    return true;
   }
 };
 #endif
@@ -127,12 +160,12 @@ struct DisplayUpdateScheduler {
   }
 
   static inline uint32_t compute_weather_post_idle_ms_() noexcept {
-    const auto &rs = latter_core::runtime_state();
-    const bool spk_busy = rs.audio.speaker_busy();
+    const auto &rt = latter_core::latter_runtime();
+    const bool spk_busy = rt.is_speaker_busy();
 #if LATTER_CHIP_P4
     return spk_busy ? 20U : (LATTER_DSI_IRAM_SAFE ? 8U : 12U);
 #else
-    const bool mww_busy = !spk_busy && rs.audio.mww_running();
+    const bool mww_busy = !spk_busy && rt.is_mww_running();
     return spk_busy ? 32U : (mww_busy ? 20U : 14U);
 #endif
   }
@@ -411,44 +444,6 @@ inline void sync_ctx_link_health(UiFrameContext &ctx) {
   ctx.ha_disconnect_ms = ls.last_ha_disconnect_ms;
 }
 
-inline void sync_touch_runtime_fast(bool panel_is_on) noexcept {
-  const auto &rs = latter_core::runtime_state();
-  auto &rt = touch_engine().runtime();
-  rt.usb_connected = rs.hw_usb_connected;
-  rt.panel_is_on = panel_is_on;
-  rt.local_mp_playing = rs.audio.local_mp_playing();
-  rt.local_mp_volume = rs.audio.local_mp_volume_or(0.0f);
-}
-
-template <typename TimeT>
-inline void sync_touch_runtime_snapshot(const char *friendly_name,
-                                        const char *fw_version,
-                                        std::string fw_latest,
-                                        bool panel_is_on,
-                                        const TimeT &now_t) {
-  const auto &rs = latter_core::runtime_state();
-  auto &rt = touch_engine().runtime();
-  rt.friendly_name = friendly_name;
-  rt.fw_version = fw_version;
-  rt.fw_latest_version = std::move(fw_latest);
-  rt.usb_connected = rs.hw_usb_connected;
-  rt.panel_is_on = panel_is_on;
-  rt.local_mp_playing = rs.audio.local_mp_playing();
-  rt.local_mp_volume = rs.audio.local_mp_volume_or(0.0f);
-  rt.album_art_w = rs.audio.local_album_art_w();
-  rt.track_title = rs.music.last_sendspin_title;
-  rt.track_artist = rs.music.last_sendspin_artist;
-  rt.track_album = rs.music.last_sendspin_album;
-  rt.time_valid = now_t.is_valid();
-  rt.time_year = rt.time_valid ? now_t.year : 2026;
-  rt.time_month = rt.time_valid ? now_t.month : 1;
-  rt.time_day = rt.time_valid ? now_t.day_of_month : 1;
-  rt.time_hour = rt.time_valid ? now_t.hour : -1;
-  rt.time_minute = rt.time_valid ? now_t.minute : -1;
-  rt.time_day_of_week = rt.time_valid ? now_t.day_of_week : -1;
-  rt.time_epoch = rt.time_valid ? static_cast<uint32_t>(now_t.timestamp) : 0U;
-}
-
 // Thin Display& convenience overloads forwarding to Rgb565Surface
 inline bool render_system_takeovers(esphome::display::Display &it, const UiFrameContext &ctx,
                                     const SystemTakeoverState &st) {
@@ -615,74 +610,6 @@ inline void sync_disp_poller_for_anim(DispT *const *disp_ptr, bool anim_active) 
   if (disp_ptr != nullptr) sync_disp_poller_for_anim(*disp_ptr, anim_active);
 }
 
-template <typename DispT, typename TickT, typename EnableSpkFn, typename PlaySfxFn>
-inline void dispatch_cadence_20ms(uint32_t now_ms, DispT *disp, TickT *anim_tick,
-                                  bool panel_on, bool wallpaper_loaded,
-                                  bool mww_running, bool va_running,
-                                  bool tts_audio_active, bool speaker_audio_busy,
-                                  uint32_t rotate_period_ms,
-                                  EnableSpkFn &&enable_spk_fn, PlaySfxFn &&play_sfx_fn) {
-  const auto act = frame_cadence().step_20ms(
-      now_ms, panel_on, wallpaper_loaded, mww_running, va_running,
-      tts_audio_active, speaker_audio_busy, rotate_period_ms);
-  if (act.enable_game_audio_path) {
-    enable_spk_fn();
-  }
-  if (act.play_game_sfx_id > 0) {
-    play_sfx_fn(act.play_game_sfx_id);
-  }
-  if (act.va_transition_holdoff) {
-    sync_disp_poller_for_anim(disp, true);
-    return;
-  }
-  if (act.schedule_activity_rotate) {
-    schedule_activity_rotate_disp_update(disp, act.activity_rotate_delay_ms, act.band_y0, act.band_y1);
-  } else if (act.schedule_band_now) {
-    schedule_band_disp_update(disp, act.band_y0, act.band_y1);
-  } else if (act.schedule_disp_now) {
-    schedule_disp_update(disp);
-  }
-  if (act.record_ambient_ms) {
-    record_ambient_frame_ms(now_ms);
-  }
-  if (act.schedule_anim_band) {
-    schedule_anim_band_disp_update(disp, act.band_y0, act.band_y1);
-  } else if (act.schedule_anim_full) {
-    schedule_anim_disp_update(disp);
-  }
-  if (act.sync_disp_poller) {
-    sync_disp_poller_for_anim(disp, act.sync_disp_poller_val);
-  }
-  if (act.stop_anim_poller) {
-    sync_disp_poller_for_anim(disp, false);
-    latter_core::set_ui_anim_poller(anim_tick, false);
-  }
-}
-
-template <typename DispT, typename TickT, typename FetchWallFn>
-inline void dispatch_cadence_250ms(uint32_t now_ms, DispT *disp, TickT *anim_tick,
-                                   bool wallpaper_loaded, bool va_running,
-                                   std::string_view latest_fw_version,
-                                   uint32_t rotate_period_ms,
-                                   FetchWallFn &&fetch_wall_fn) {
-  const auto act = frame_cadence().step_250ms(
-      now_ms, wallpaper_loaded, va_running, latest_fw_version, rotate_period_ms);
-  if (act.ensure_anim_poller) {
-    latter_core::ensure_ui_anim_poller(anim_tick);
-  }
-  if (act.schedule_activity_rotate) {
-    schedule_activity_rotate_disp_update(disp, act.activity_rotate_delay_ms, act.band_y0, act.band_y1);
-  } else if (act.schedule_band_now) {
-    schedule_band_disp_update(disp, act.band_y0, act.band_y1);
-  }
-  if (act.schedule_disp_now || act.fw_version_changed) {
-    schedule_disp_update(disp);
-  }
-  if (act.fetch_wallpaper) {
-    fetch_wall_fn();
-  }
-}
-
 template <typename DispT>
 inline void dispatch_cadence_screensaver_20ms(uint32_t now_ms, DispT *disp,
                                               bool speaker_audio_busy, bool mww_running) {
@@ -715,13 +642,17 @@ inline void render_esphome_display_frame(DispT *disp, esphome::display::Display 
       return;
     }
 
-    // Latch full-width 2px-aligned horizontal dirty band [band_y0, band_y1] across MipiDsi and
-    // MipiSpiBuffer so MipiSpi always takes its contiguous full-width DMA fast path.
-    const esphome::Color bg_c(ctx.col_bg.r, ctx.col_bg.g, ctx.col_bg.b);
-    it.draw_pixel_at(0, plan.band_y0, esphome::Color(8, 8, 8));
-    it.draw_pixel_at(0, plan.band_y0, bg_c);
-    it.draw_pixel_at(SCREEN_W - 1, plan.band_y1, esphome::Color(8, 8, 8));
-    it.draw_pixel_at(SCREEN_W - 1, plan.band_y1, bg_c);
+    // Mark full-width 2px-aligned horizontal dirty band [band_y0, band_y1] cleanly via
+    // MipiSpiBuffer::x_low_/y_low_/x_high_/y_high_ or MipiDsi::mark_dirty_() so MipiSpi always
+    // takes its contiguous full-width DMA fast path without synthetic corner pixel pokes.
+    const bool rect_marked =
+        (it.get_rotation() == esphome::display::DISPLAY_ROTATION_0_DEGREES) &&
+        DispBufferAccessor<DispT>::mark_dirty_rect(disp, 0, plan.band_y0, SCREEN_W - 1, plan.band_y1);
+    if (!rect_marked) {
+      const esphome::Color bg_c(ctx.col_bg.r, ctx.col_bg.g, ctx.col_bg.b);
+      it.draw_pixel_at(0, plan.band_y0, bg_c);
+      it.draw_pixel_at(SCREEN_W - 1, plan.band_y1, bg_c);
+    }
 
     Rgb565Surface surf = bind_frame_buffer(disp, it);
     frame_base_begin();

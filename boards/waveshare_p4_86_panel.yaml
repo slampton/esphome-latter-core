@@ -59,6 +59,7 @@ substitutions:
   i2s_din_pin: GPIO11
   i2s_dout_pin: GPIO9
 
+# BEGIN GENERATED: tools/new_board.py --sync-boards (do not edit by hand)
 latter_core:
   board_id: waveshare_p4_86_panel
   ble_minor: 5
@@ -84,7 +85,7 @@ latter_core:
     subfloor_toe_pct: 15
     subfloor_min_q8: 42
   power:
-    c6_reset_pin: 54  # C6 CHIP_PU (esp32_hosted reset_pin)
+    c6_reset_pin: 54
   audio:
     out_rate: 48000
     out_channels: 1
@@ -97,10 +98,11 @@ latter_core:
     stationary: true
     wearable: false
   drivers:
-    pmu_axp2101: false
-    rtc_pcf85063: false
-    imu_qmi8658: false
-    codec_es8311: true
+    pmu: none
+    rtc: none
+    imu: none
+    audio_codec: es8311_es7210
+# END GENERATED: tools/new_board.py
 
 esp32:
   flash_size: 32MB
@@ -164,13 +166,3 @@ touchscreen:
     address: 0x5D
     active_poll_interval: 8ms
     update_interval: 12ms
-
-script:
-  - id: hal_release_deep_sleep_holds
-    mode: restart
-    then:
-      - lambda: 'return;'
-  - id: hal_enter_hardware_hibernate
-    mode: restart
-    then:
-      - lambda: 'return;'

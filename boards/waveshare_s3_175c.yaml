@@ -54,6 +54,7 @@ substitutions:
   i2s_din_pin: GPIO10
   i2s_dout_pin: GPIO8
 
+# BEGIN GENERATED: tools/new_board.py --sync-boards (do not edit by hand)
 latter_core:
   board_id: waveshare_s3_175c
   ble_minor: 1
@@ -71,18 +72,20 @@ latter_core:
     touch_int_pin: 11
     touch_rst_pin: 2
   power:
-    # Fitted cell (boards/facts power.battery_mah): the charge profile, state of charge and cutoff derive
-    # from it (include/hal_battery.h)
     battery_mah: 500
     pwr_key_pin: 3
     pwr_key_active_high: true
     pwr_key_deep_sleep_wake: true
-    # Light-sleep wake pins (include/hal_sleep_pm.h): side action button, touch INT, QMI8658 INT1
     action_btn_pin: 0
     imu_int1_pin: 21
     pmu_ts_disable: true
     pmu_dcdc_keep_mask: 0x01
     pmu_ldo_keep_mask: 0x001
+    hibernate_holds:
+      - {pin: 46, level: 0}
+      - {pin: 12, level: 1}
+      - {pin: 1, level: 0}
+      - {pin: 2, level: 0}
   audio:
     out_rate: 48000
     out_channels: 1
@@ -95,10 +98,11 @@ latter_core:
     stationary: false
     wearable: false
   drivers:
-    pmu_axp2101: true
-    rtc_pcf85063: false
-    imu_qmi8658: true
-    codec_es8311: true
+    pmu: axp2101
+    rtc: none
+    imu: qmi8658
+    audio_codec: es8311_es7210
+# END GENERATED: tools/new_board.py
 
 esp32:
   flash_size: 32MB  # esptool flash_id on hardware (2026-11-09): GigaDevice c8/4019 (GD25Q256), 32 MB; the schematic's 16 MB part is not what ships
@@ -128,7 +132,6 @@ packages:
   latter_chip: !include ../modules/hal/chip_esp32s3.yaml
   latter_audio_hal: !include ../modules/hal/audio_es8311_es7210_duplex.yaml
   latter_imu: !include ../modules/hal/imu_qmi8658.yaml
-  latter_pmu: !include ../modules/hal/pmu_axp2101.yaml
   latter_battery_service: !include ../modules/battery_service.yaml
 
 i2s_audio:
@@ -163,7 +166,7 @@ binary_sensor:
     internal: true
 
   # PWR key state (AXP PWRON -> BSS138 -> SYS_OUT -> GPIO3, HIGH while pressed). Press timing lives
-  # in modules/hal/pmu_axp2101.yaml. GPIO3 is an RTC GPIO, so it also arms the ext0 deep-sleep wake.
+  # in LatterRuntime (wired via modules/battery_service.yaml). GPIO3 is an RTC GPIO, so it also arms ext0 wake.
   - platform: gpio
     id: pwr_key
     name: "Power Key"
@@ -215,53 +218,3 @@ touchscreen:
     transform:
       mirror_x: true
       mirror_y: true
-
-
-# Board-Level Hardware Abstraction Scripts (pad holds & hibernate)
-script:
-  - id: hal_release_deep_sleep_holds
-    mode: restart
-    then:
-      - lambda: |-
-          gpio_deep_sleep_hold_dis();
-          gpio_hold_dis(GPIO_NUM_1);
-          gpio_hold_dis(GPIO_NUM_2);
-          gpio_hold_dis(GPIO_NUM_46);
-          gpio_hold_dis(GPIO_NUM_12);
-
-  - id: hal_enter_hardware_hibernate
-    mode: restart
-    then:
-      - lambda: |-
-          latter_core::hal_power_down_audio_and_imu_for_hibernate(id(bus_internal), true, true);
-
-          // Force Speaker Power Amplifier Enable (GPIO46) firmly LOW and hold
-          gpio_set_direction(GPIO_NUM_46, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_46, 0);
-          gpio_hold_en(GPIO_NUM_46);
-
-          // Force Display CS (GPIO12) firmly HIGH (deselected) and hold
-          gpio_set_direction(GPIO_NUM_12, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_12, 1);
-          gpio_hold_en(GPIO_NUM_12);
-
-          // Put Display Controller (CO5300) into Hardware Reset (GPIO1 LOW) and hold
-          gpio_set_direction(GPIO_NUM_1, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_1, 0);
-          gpio_hold_en(GPIO_NUM_1);
-
-          // Put Touch Controller (CST9217) into Hardware Reset (GPIO2 LOW) and hold
-          gpio_set_direction(GPIO_NUM_2, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_2, 0);
-          gpio_hold_en(GPIO_NUM_2);
-
-          gpio_deep_sleep_hold_en();
-          global_preferences->sync();
-
-          const auto &rs = latter_core::runtime_state();
-          const auto &prefs = latter_core::persisted_prefs();
-          int32_t sec_to_alarm = latter_core::seconds_until_next_armed_alarm(
-              id(ha_time).now().is_valid() ? id(ha_time).now() : id(sntp_time).now(),
-              rs.alarms.snooze_until,
-              prefs.alarms, std::min<size_t>(prefs.alarm_count, latter_core::kMaxAlarms));
-          latter_core::enter_axp2101_hibernate_or_alarm_sleep(id(bus_internal), sec_to_alarm);

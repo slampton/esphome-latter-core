@@ -7,10 +7,12 @@
 // TouchGestureEngine reads frame_hits() directly.
 // ==============================================================================
 
+#include "latter_touch_types.h"
 #include "ui_panel_metrics.h"
 #include "ui_widget_ids.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace latter_ui {
@@ -154,6 +156,16 @@ struct TouchGestureState {
   bool repeat_armed = false;
   bool repeat_fired = false;
   GestureAxisLock axis_lock = GestureAxisLock::None;
+  uint8_t active_points = 0U;
+  latter_core::TouchFrame current_frame{};
+  bool pinch_active = false;
+  int16_t pinch_start_cx = 0;
+  int16_t pinch_start_cy = 0;
+  int16_t pinch_cx = 0;
+  int16_t pinch_cy = 0;
+  float pinch_start_dist = 0.0f;
+  float pinch_dist = 0.0f;
+  float pinch_scale = 1.0f;
 
   void begin(int tx, int ty, uint32_t now_ms, int page_id, int ctx_id) noexcept {
     start_x = tx;
@@ -179,6 +191,44 @@ struct TouchGestureState {
     repeat_armed = false;
     repeat_fired = false;
     axis_lock = GestureAxisLock::None;
+    pinch_active = false;
+    pinch_start_dist = 0.0f;
+    pinch_dist = 0.0f;
+    pinch_scale = 1.0f;
+  }
+
+  void update_multitouch(const latter_core::TouchFrame &frame) noexcept {
+    current_frame = frame;
+    active_points = frame.count;
+    if (frame.count >= 2U && frame.has_point(0U) && frame.has_point(1U)) {
+      const float dx = static_cast<float>(frame.points[1].x - frame.points[0].x);
+      const float dy = static_cast<float>(frame.points[1].y - frame.points[0].y);
+      const float dist = std::sqrt(dx * dx + dy * dy);
+      const int16_t cx = static_cast<int16_t>((frame.points[0].x + frame.points[1].x) / 2);
+      const int16_t cy = static_cast<int16_t>((frame.points[0].y + frame.points[1].y) / 2);
+      if (!pinch_active) {
+        pinch_active = true;
+        pinch_start_cx = cx;
+        pinch_start_cy = cy;
+        pinch_start_dist = (dist > 1.0f) ? dist : 1.0f;
+        pinch_dist = dist;
+        pinch_scale = 1.0f;
+        tap_cancelled = true;
+        long_press_armed = false;
+        repeat_armed = false;
+        pressed_wid = 0U;
+      } else {
+        pinch_dist = dist;
+        pinch_scale = (pinch_start_dist > 1.0f) ? (dist / pinch_start_dist) : 1.0f;
+      }
+      pinch_cx = cx;
+      pinch_cy = cy;
+    } else {
+      pinch_active = false;
+      pinch_start_dist = 0.0f;
+      pinch_dist = 0.0f;
+      pinch_scale = 1.0f;
+    }
   }
 
   void arm_long_press(uint16_t wid, int16_t param = 0) noexcept {

@@ -14,6 +14,8 @@
 //   constant voltage  4.20 V (standard LiPo; no fitted cell is a 4.35 V HV type)
 // ==============================================================================
 
+#include "latter_runtime_iface.h"
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +31,7 @@
 #include "esphome/components/i2c/i2c_bus.h"
 #endif
 
+#include "hal/hal_registry.h"
 #include "hal_manifest.h"
 #include "latter_prof.h"
 #include "latter_traits.h"
@@ -181,7 +184,7 @@ inline float ocv_to_soc_for_capacity(float mv, int capacity_mah = kBattCapacityM
   return ocv_lookup(kOcvCurveMedium, sizeof(kOcvCurveMedium) / sizeof(kOcvCurveMedium[0]), mv);
 }
 
-enum class HibernateReason : uint8_t { OTHER = 0, CRITICAL = 1, IDLE = 2, KEY = 3, BUTTON = 4 };
+// HibernateReason is canonically defined in latter_runtime_iface.h (pure leaf).
 inline const char *hibernate_reason_name(uint8_t r) {
   static const char *const kNames[5] = {"other", "critical", "idle", "key", "button"};
   return r < 5 ? kNames[r] : "other";
@@ -658,6 +661,8 @@ void hal_axp2101_thermal_charge_foldback(esphome::i2c::I2CBus *bus, bool is_char
 int hal_axp2101_read_gauge_pct(esphome::i2c::I2CBus *bus);
 bool hal_rtc_restore_system_clock(esphome::i2c::I2CBus *bus);
 bool hal_rtc_sync_from_system_clock(esphome::i2c::I2CBus *bus);
+void register_axp2101_pmu(esphome::i2c::I2CBus *bus) noexcept;
+void register_pcf85063_rtc(esphome::i2c::I2CBus *bus) noexcept;
 #else
 template <typename BusT>
 inline bool hal_rtc_restore_system_clock(BusT &&) {

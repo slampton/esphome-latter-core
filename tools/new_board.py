@@ -9,10 +9,12 @@ Usage:
   python tools/new_board.py <board_id> --out DIR           # write to custom output root
   python tools/new_board.py <board_id> --repo owner/repo   # custom GitHub repo for device YAML
   python tools/new_board.py <board_id> --force             # overwrite existing files
+  python tools/new_board.py --sync-boards                  # sync latter_core: blocks in boards/*.yaml
+  python tools/new_board.py --check-boards                 # fail if boards/*.yaml drifted from facts
   python tools/new_board.py --bringup                      # (re)generate examples/bringup/*.yaml
   python tools/new_board.py --bringup --check              # fail if bring-up probes are stale
 
-Never overwrites an existing file without --force (the --bringup mode owns its files).
+Never overwrites an existing file without --force (the --bringup and --sync-boards modes own their blocks).
 """
 
 from __future__ import annotations
@@ -31,24 +33,19 @@ if _TOOLS_DIR not in sys.path:
 from verify_core.common import CORE_SECTION_FLAG_MAP  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
+BOARDS_DIR = REPO / "boards"
 FACTS_DIR = REPO / "boards" / "facts"
 BRINGUP_DIR = REPO / "examples" / "bringup"
 BANNER = "# " + "=" * 78
 DEFAULT_LATTER_REPO = "slampton/esphome-latter-core"
+BOARD_SYNC_BEGIN = (
+    "# BEGIN GENERATED: tools/new_board.py --sync-boards (do not edit by hand)"
+)
+BOARD_SYNC_END = "# END GENERATED: tools/new_board.py"
 
 INPUT_ROLES = {"pwr_key", "touch_int", "imu_int1", "imu_int2", "rtc_int"}
 SWITCH_ROLES = {"speaker_pa", "haptic_motor", "backlight_enable", "sd_power_gate"}
 PWM_ROLES = {"backlight_pwm", "backlight_analog_dim"}
-BOARD_LIFECYCLE_SCRIPTS = (
-    (
-        "hal_release_deep_sleep_holds",
-        "Release GPIO holds at boot (LatterTouchscreen owns touch reset)",
-    ),
-    (
-        "hal_enter_hardware_hibernate",
-        "Hold pins and cut power (called after state is saved)",
-    ),
-)
 _SOC_CHIP_MAP = {
     "ESP32-P4": "esp32p4",
     "ESP32-S3": "esp32s3",
@@ -78,8 +75,16 @@ def _yaml_bool(val: bool) -> str:
     return "true" if val else "false"
 
 
-def detect_drivers(facts: dict[str, Any]) -> dict[str, bool]:
-    """Derive explicit LATTER_DRV_* driver-identity booleans from hardware facts."""
+def detect_drivers(facts: dict[str, Any]) -> dict[str, str]:
+    """Derive typed HAL driver identifiers (`pmu`, `rtc`, `imu`, `audio_codec`) from hardware facts."""
+    explicit = facts.get("drivers")
+    if isinstance(explicit, dict):
+        return {
+            "pmu": str(explicit.get("pmu", "none")),
+            "rtc": str(explicit.get("rtc", "none")),
+            "imu": str(explicit.get("imu", "none")),
+            "audio_codec": str(explicit.get("audio_codec", "none")),
+        }
     i2c_devs = facts.get("i2c_devices", [])
     parts = [str(d.get("part", "")).lower() for d in i2c_devs]
     has_pcf85063 = any(
@@ -87,11 +92,18 @@ def detect_drivers(facts: dict[str, Any]) -> dict[str, bool]:
         and "pcf85063" in str(d.get("part", "")).lower()
         for d in i2c_devs
     )
+    has_es8311 = any("es8311" in p for p in parts)
+    has_es7210 = any("es7210" in p for p in parts)
+    codec = (
+        "es8311_es7210"
+        if (has_es8311 and has_es7210)
+        else ("es8311" if has_es8311 else "none")
+    )
     return {
-        "pmu_axp2101": facts.get("power", {}).get("pmu") == "AXP2101",
-        "rtc_pcf85063": has_pcf85063,
-        "imu_qmi8658": any("qmi8658" in p for p in parts),
-        "codec_es8311": any("es8311" in p for p in parts),
+        "pmu": "axp2101" if facts.get("power", {}).get("pmu") == "AXP2101" else "none",
+        "rtc": "pcf85063" if has_pcf85063 else "none",
+        "imu": "qmi8658" if any("qmi8658" in p for p in parts) else "none",
+        "audio_codec": codec,
     }
 
 
@@ -205,7 +217,7 @@ def _render_core_section(
     return [f"  {section}:", *entries] if entries else []
 
 
-def _render_latter_core_block(facts: dict[str, Any], drivers: dict[str, bool]) -> list[str]:
+def _render_latter_core_block(facts: dict[str, Any], drivers: dict[str, str]) -> list[str]:
     bid = facts["board_id"]
     flags = facts["latter_flags"]
     chip = _SOC_CHIP_MAP.get(facts["silicon"]["soc"], "esp32s3")
@@ -224,7 +236,17 @@ def _render_latter_core_block(facts: dict[str, Any], drivers: dict[str, bool]) -
         always_emit={"width", "height", "ppi", "round", "ips"},
     )
     lines += _render_core_section("backlight", flags)
-    lines += _render_core_section("power", flags, emit_false_bools=True)
+    power_lines = _render_core_section("power", flags, emit_false_bools=True)
+    hib_holds = facts.get("hibernate_holds") or []
+    if hib_holds:
+        if not power_lines:
+            power_lines = ["  power:"]
+        power_lines.append("    hibernate_holds:")
+        for hold in hib_holds:
+            power_lines.append(
+                f"      - {{pin: {int(hold['pin'])}, level: {int(hold['level'])}}}"
+            )
+    lines += power_lines
     lines += _render_core_section(
         "audio",
         flags,
@@ -238,10 +260,30 @@ def _render_latter_core_block(facts: dict[str, Any], drivers: dict[str, bool]) -
         emit_false_bools=True,
     )
     lines.append("  drivers:")
-    for drv_key in CORE_SECTION_FLAG_MAP["drivers"]:
-        lines.append(f"    {drv_key}: {_yaml_bool(drivers[drv_key])}")
+    for drv_key in ("pmu", "rtc", "imu", "audio_codec"):
+        lines.append(f"    {drv_key}: {drivers[drv_key]}")
     lines += _render_core_section("diagnostics", flags, emit_false_bools=True)
     return lines
+
+
+def render_latter_core_synced_block(facts: dict[str, Any]) -> str:
+    """Render the marker-wrapped single-source `latter_core:` block for a board YAML."""
+    drivers = detect_drivers(facts)
+    return "\n".join([BOARD_SYNC_BEGIN, *_render_latter_core_block(facts, drivers), BOARD_SYNC_END]) + "\n"
+
+
+def splice_board_core_block(existing: str, generated: str) -> str:
+    """Replace the generated `latter_core:` block inside an existing `boards/<id>.yaml`."""
+    if BOARD_SYNC_BEGIN in existing and BOARD_SYNC_END in existing:
+        head = existing.split(BOARD_SYNC_BEGIN, 1)[0]
+        tail = existing.split(BOARD_SYNC_END, 1)[1].removeprefix("\n")
+        return head + generated + tail
+    m = re.search(r"(?m)^latter_core:\n(?:(?:[ \t]+.*|)\n)*", existing)
+    if not m:
+        raise ValueError("latter_core: block not found in board YAML")
+    tail = existing[m.end() :]
+    sep = "\n" if tail and not tail.startswith("\n") else ""
+    return existing[: m.start()] + generated + sep + tail
 
 
 def render_bringup(facts: dict[str, Any]) -> str:
@@ -320,7 +362,7 @@ def render_bringup(facts: dict[str, Any]) -> str:
             "    scan: false",
             "",
         ]
-    pmu = drivers["pmu_axp2101"]
+    pmu = drivers["pmu"] == "axp2101"
 
     lines += ["script:", "  - id: bringup_probe", "    then:", "      - lambda: |-"]
     if sda is not None and addrs:
@@ -333,7 +375,7 @@ def render_bringup(facts: dict[str, Any]) -> str:
         )
     if pmu:
         lines.append("          latter_bringup::log_axp2101(id(bus_internal));")
-    if sda is not None and drivers["rtc_pcf85063"]:
+    if sda is not None and drivers["rtc"] == "pcf85063":
         lines += [
             "          uint8_t rtc_reg = 0x04, rtc_buf[7] = {};",
             (
@@ -466,7 +508,7 @@ def render_bringup(facts: dict[str, Any]) -> str:
 
 
 def _render_board_packages(
-    facts: dict[str, Any], flags: dict[str, Any], drivers: dict[str, bool]
+    facts: dict[str, Any], flags: dict[str, Any], drivers: dict[str, str]
 ) -> list[str]:
     chip_pkg = "chip_esp32p4" if is_p4(facts) else "chip_esp32s3"
     pkg_lines = [
@@ -485,14 +527,15 @@ def _render_board_packages(
     i2s_pins = [
         pin_of(facts, r) for r in ("i2s_ws", "i2s_bclk", "i2s_mclk", "i2s_din", "i2s_dout")
     ]
-    if drivers["codec_es8311"] and all(p is not None for p in i2s_pins):
-        has_es7210 = any("es7210" in str(d.get("part", "")).lower() for d in facts.get("i2c_devices", []))
-        audio_pkg = "audio_es8311_es7210_duplex.yaml" if has_es7210 else "audio_es8311_duplex.yaml"
+    if drivers["audio_codec"] in ("es8311", "es8311_es7210") and all(p is not None for p in i2s_pins):
+        audio_pkg = (
+            "audio_es8311_es7210_duplex.yaml"
+            if drivers["audio_codec"] == "es8311_es7210"
+            else "audio_es8311_duplex.yaml"
+        )
         pkg_lines.append(f"  latter_audio_hal: !include ../modules/hal/{audio_pkg}")
-    if drivers["imu_qmi8658"]:
+    if drivers["imu"] == "qmi8658":
         pkg_lines.append("  latter_imu: !include ../modules/hal/imu_qmi8658.yaml")
-    if drivers["pmu_axp2101"]:
-        pkg_lines.append("  latter_pmu: !include ../modules/hal/pmu_axp2101.yaml")
     if _flag_bool(flags, "LATTER_HAS_BATTERY"):
         pkg_lines.append("  latter_battery_service: !include ../modules/battery_service.yaml")
     return pkg_lines
@@ -605,7 +648,9 @@ def render_board(facts: dict[str, Any]) -> str:
         ]
     body += [
         "",
+        BOARD_SYNC_BEGIN,
         *_render_latter_core_block(facts, drivers),
+        BOARD_SYNC_END,
         "",
         *esp32_override,
         "",
@@ -633,16 +678,7 @@ def render_board(facts: dict[str, Any]) -> str:
             "speaker_enable switch (audio_es8311_*.yaml owns codec scripts)."
         ),
         "# BRINGUP-STEP binary_sensor: boot_button (and pwr_key on battery PMU boards).",
-        "",
-        "script:",
     ]
-    for sid, purpose in BOARD_LIFECYCLE_SCRIPTS:
-        body += [
-            f"  - id: {sid}",
-            "    mode: restart",
-            "    then:",
-            f"      - lambda: '(void)0;  // BRINGUP-STEP: {purpose}'",
-        ]
     return "\n".join(hdr + body).rstrip("\n") + "\n"
 
 
@@ -761,6 +797,16 @@ def main() -> int:
     )
     ap.add_argument("--force", action="store_true", help="overwrite existing files")
     ap.add_argument(
+        "--sync-boards",
+        action="store_true",
+        help="sync marker-wrapped latter_core: blocks in boards/*.yaml from boards/facts/*.json",
+    )
+    ap.add_argument(
+        "--check-boards",
+        action="store_true",
+        help="fail if any boards/*.yaml latter_core: block drifted from boards/facts/*.json",
+    )
+    ap.add_argument(
         "--bringup",
         action="store_true",
         help="generate examples/bringup/<id>.yaml for every board",
@@ -769,6 +815,34 @@ def main() -> int:
         "--check", action="store_true", help="with --bringup: fail on stale probes"
     )
     args = ap.parse_args()
+
+    if args.sync_boards or args.check_boards:
+        stale_boards: list[str] = []
+        for f in sorted(FACTS_DIR.glob("*.json")):
+            if f.name == "schema.json":
+                continue
+            facts = json.loads(f.read_text(encoding="utf-8"))
+            target = BOARDS_DIR / f"{facts['board_id']}.yaml"
+            if not target.exists():
+                stale_boards.append(f"{target.relative_to(REPO)} (missing)")
+                continue
+            existing = target.read_text(encoding="utf-8")
+            generated = render_latter_core_synced_block(facts)
+            updated = splice_board_core_block(existing, generated)
+            if args.check_boards:
+                if BOARD_SYNC_BEGIN not in existing or updated != existing:
+                    stale_boards.append(str(target.relative_to(REPO)))
+            elif updated != existing:
+                target.write_text(updated, encoding="utf-8", newline="\n")
+                print(f"synced {target.relative_to(REPO)}")
+        if stale_boards:
+            print(
+                "ERROR stale board descriptors "
+                "(run python tools/new_board.py --sync-boards): "
+                + ", ".join(stale_boards)
+            )
+            return 1
+        return 0
 
     if args.bringup:
         stale = []
@@ -796,7 +870,9 @@ def main() -> int:
         return 0
 
     if not args.board_id and args.facts is None:
-        ap.error("board_id (or --facts) is required unless --bringup is given")
+        ap.error(
+            "board_id (or --facts) is required unless --bringup, --sync-boards, or --check-boards is given"
+        )
     facts = load_facts(args.board_id or "", args.facts)
     bid = str(facts["board_id"])
     out = args.out.resolve()

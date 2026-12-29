@@ -20,10 +20,7 @@ from .common import (
     strip_cpp_strings_and_comments_cached,
     strip_yaml_comments,
 )
-from .subprocess_gates import HOST_GEOM_CONFIGS
 
-MIN_LATCH_CALLS: Final[int] = 2
-MAX_LATCH_CALLS: Final[int] = 5  # 2..4 DMA band latch calls + 1 probe_frame_buffer_endian call
 CARD_BOX_RAD_ARG_IDX: Final[int] = 7
 MIN_CONTRAST_RATIO: Final[float] = 4.5
 MIN_SMALL_FONT_MM: Final[float] = 1.95
@@ -237,20 +234,22 @@ def _check_gui_yaml_and_fast_primitives(gui_uncommented: str, failures: list[str
     if "render_esphome_display_frame(" not in gui_uncommented:
         failures.append("[DISPLAY PIPELINE] modules/gui.yaml must call render_esphome_display_frame(")
     disp_bridge, pipeline = _read_display_pipeline(gui_uncommented)
-    draw_pix_calls = re.findall(r"(?<![\w.>])it\.draw_pixel_at\s*\(", gui_uncommented + "\n" + disp_bridge)
     if (
         "dirty_band()" not in pipeline
         or ".begin_frame(" not in pipeline
         or "frame_base_begin()" not in pipeline
         or "render_system_takeovers(" not in pipeline
         or "touch_engine()" not in pipeline
-        or not (MIN_LATCH_CALLS <= len(draw_pix_calls) <= MAX_LATCH_CALLS)
+        or "mark_dirty_rect(" not in disp_bridge
+        or "mark_mipi_dsi_dirty_rect(" not in disp_bridge
     ):
         failures.append(
             "[DIRTY BAND / COMPOSITOR] Display pipeline (gui.yaml + ui_esphome_display.h + ui_compositor.cpp) "
             "must wire dirty_band().begin_frame, frame_base_begin(), render_system_takeovers, touch_engine(), "
-            f"and {MIN_LATCH_CALLS}..{MAX_LATCH_CALLS} it.draw_pixel_at latch/probe calls"
+            "and DispBufferAccessor::mark_dirty_rect / mark_mipi_dsi_dirty_rect"
         )
+    if "Color(8, 8, 8)" in disp_bridge:
+        failures.append("[DIRTY BAND] ui_esphome_display.h must not use retired Color(8, 8, 8) pixel-poke latch")
     if not (ROOT / "components" / "latter_ui" / "touch_engine.cpp").is_file():
         failures.append("[TOUCH ENGINE] components/latter_ui/touch_engine.cpp missing")
 
@@ -501,135 +500,23 @@ def _load_python_auto_font_fn(failures: list[str]) -> Callable[..., dict[str, in
     return fn
 
 
-def _parse_cpp_auto_font_constants(failures: list[str]) -> dict[str, int] | None:
+def _check_single_source_auto_fonts(failures: list[str]) -> None:
+    init_py = ROOT / "components" / "latter_core" / "__init__.py"
     scale_h = ROOT / "include" / "ui_scale.h"
-    if not scale_h.is_file():
-        failures.append("[FONT PARITY] include/ui_scale.h missing")
-        return None
-    clean = strip_cpp_comments(scale_h.read_text(encoding="utf-8"))
-    pats: dict[str, str] = {
-        "s_min_stat": r"s_min\s*=\s*\(is_stationary\s*\|\|\s*eff_vs\s*>=\s*120\)\s*\?\s*(\d+)\s*:",
-        "s_min_hand": r"s_min\s*=\s*\(is_stationary\s*\|\|\s*eff_vs\s*>=\s*120\)\s*\?\s*\d+\s*:\s*(\d+);",
-        "s_num": r"raw\s*=\s*\(eff_ppi\s*\*\s*eff_vs\s*\*\s*(\d+)\s*\+",
-        "s_bias": r"raw\s*=\s*\(eff_ppi\s*\*\s*eff_vs\s*\*\s*\d+\s*\+\s*(\d+)\)\s*/",
-        "s_den": r"raw\s*=\s*\(eff_ppi\s*\*\s*eff_vs\s*\*\s*\d+\s*\+\s*\d+\)\s*/\s*(\d+);",
-        "vp_bias": r"vp_floor\s*=\s*\(is_stationary\s*&&\s*min_dim\s*>\s*0\)\s*\?\s*\(\(min_dim\s*\*\s*1000\s*\+\s*(\d+)\)\s*/",
-        "vp_den": r"vp_floor\s*=\s*\(is_stationary\s*&&\s*min_dim\s*>\s*0\)\s*\?\s*\(\(min_dim\s*\*\s*1000\s*\+\s*\d+\)\s*/\s*(\d+)\)",
-        "micro_dp": r"raw_micro\s*=\s*dp_px_for\((\d+),\s*s\);",
-        "micro_mm_num": r"floor_micro\s*=\s*\((\d+)\s*\*\s*eff_ppi\s*\+",
-        "micro_mm_bias": r"floor_micro\s*=\s*\(\d+\s*\*\s*eff_ppi\s*\+\s*(\d+)\)\s*/",
-        "micro_mm_den": r"floor_micro\s*=\s*\(\d+\s*\*\s*eff_ppi\s*\+\s*\d+\)\s*/\s*(\d+);",
-        "micro_min": r"micro\s*=\s*std::max\((\d+),",
-        "small_dp": r"raw_small\s*=\s*dp_px_for\((\d+),\s*s\);",
-        "small_mm": r"floor_small\s*=\s*mm_ceil_px_for\((\d+),\s*eff_ppi\);",
-        "small_min": r"small\s*=\s*std::max\((\d+),",
-        "btn_cap_pm": r"cap_btn\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
-        "btn_dp": r"raw_btn\s*=\s*dp_px_for\((\d+),\s*s\);",
-        "btn_step": r"btn_bold\s*=\s*std::max\(small\s*\+\s*(\d+),",
-        "date_dp_glance": r"date_dp\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
-        "date_dp_hand": r"date_dp\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
-        "date_h_pm": r"raw_date_h\s*=\s*glanceable\s*\?\s*\(\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000\)\s*:\s*0;",
-        "date_w_pm_glance": r"date_w_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
-        "date_w_pm_hand": r"date_w_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
-        "date_cap_bias": r"cap_date\s*=\s*\(eff_w\s*\*\s*date_w_pm\s*\+\s*(\d+)\)\s*/\s*1000;",
-        "date_step": r"date\s*=\s*std::max\(btn_bold\s*\+\s*(\d+),",
-        "chrono_cap_pm": r"cap_chrono\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
-        "chrono_dp": r"raw_chrono\s*=\s*dp_px_for\((\d+),\s*s\);",
-        "chrono_step": r"chrono\s*=\s*std::max\(date\s*\+\s*(\d+),",
-        "time_dp_glance": r"time_dp\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
-        "time_dp_hand": r"time_dp\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
-        "time_h_pm": r"raw_time_h\s*=\s*glanceable\s*\?\s*\(\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000\)\s*:\s*0;",
-        "time_w_pm_glance": r"clock_w_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
-        "time_w_pm_round": r"clock_w_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*\(spec\.is_round\s*\?\s*(\d+)\s*:",
-        "time_w_pm_rect": r"clock_w_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*\(spec\.is_round\s*\?\s*\d+\s*:\s*(\d+)\);",
-        "time_h_cap_glance": r"clock_h_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
-        "time_h_cap_hand": r"clock_h_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
-        "time_cap_bias": r"cap_time_w\s*=\s*\(eff_w\s*\*\s*clock_w_pm\s*\+\s*(\d+)\)\s*/\s*1000;",
-        "time_step": r"time_px\s*=\s*std::max\(chrono\s*\+\s*(\d+),",
-        "amb_t_w_round": r"amb_t_w_pm\s*=\s*spec\.is_round\s*\?\s*(\d+)\s*:",
-        "amb_t_w_rect": r"amb_t_w_pm\s*=\s*spec\.is_round\s*\?\s*\d+\s*:\s*(\d+);",
-        "amb_t_h_pm": r"amb_t_h\s*=\s*\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000;",
-        "amb_t_step": r"ambient_time\s*=\s*std::max\(time_px\s*\+\s*(\d+),",
-        "amb_d_t_glance": r"amb_d_t_pm\s*=\s*glanceable\s*\?\s*(\d+)\s*:",
-        "amb_d_t_hand": r"amb_d_t_pm\s*=\s*glanceable\s*\?\s*\d+\s*:\s*(\d+);",
-        "amb_d_w_pm": r"amb_d_w\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
-        "amb_d_h_pm": r"amb_d_h\s*=\s*\(eff_h\s*\*\s*(\d+)\)\s*/\s*1000;",
-        "amb_d_step": r"ambient_date\s*=\s*std::max\(date\s*\+\s*(\d+),",
-        "home_w_pct": r"raw_home_w\s*=\s*\(date\s*\*\s*(\d+)\s*\+\s*50\)\s*/\s*100;",
-        "home_w_cap_pm": r"cap_home_w\s*=\s*\(eff_w\s*\*\s*(\d+)\)\s*/\s*1000;",
-        "home_w_step": r"home_weather\s*=\s*std::max\(date\s*\+\s*(\d+),",
-    }
-    out: dict[str, int] = {}
-    for key, pat in pats.items():
-        m = re.search(pat, clean)
-        if not m:
-            failures.append(f"[FONT PARITY] include/ui_scale.h missing expected auto-font constant '{key}'")
-            return None
-        out[key] = int(m.group(1))
-    return out
-
-
-def _eval_cpp_auto_font_sizes(
-    c: dict[str, int],
-    width: int,
-    height: int,
-    ppi: int,
-    view_scale_pct: int,
-    is_stationary: bool,
-    is_round: bool,
-) -> dict[str, int]:
-    eff_w = width if width > 120 else 466
-    eff_h = height if height > 120 else 466
-    eff_ppi = ppi if ppi > 50 else 266
-    eff_vs = max(75, min(200, view_scale_pct)) if view_scale_pct > 0 else (145 if is_stationary else 100)
-    s_min = c["s_min_stat"] if (is_stationary or eff_vs >= 120) else c["s_min_hand"]
-    min_dim = min(eff_w, eff_h)
-    vp_floor = (min_dim * 1000 + c["vp_bias"]) // c["vp_den"] if is_stationary else 0
-    s = max(s_min, vp_floor, (eff_ppi * eff_vs * c["s_num"] + c["s_bias"]) // c["s_den"])
-
-    def _dp(v: int) -> int:
-        return (v * s + 500) // 1000
-
-    micro = max(c["micro_min"], (c["micro_mm_num"] * eff_ppi + c["micro_mm_bias"]) // c["micro_mm_den"], _dp(c["micro_dp"]))
-    small = max(c["small_min"], (c["small_mm"] * eff_ppi + 253) // 254, _dp(c["small_dp"]))
-    btn_bold = max(small + c["btn_step"], min(_dp(c["btn_dp"]), (eff_w * c["btn_cap_pm"]) // 1000))
-    glanceable = eff_vs >= 120
-    date_dp = c["date_dp_glance"] if glanceable else c["date_dp_hand"]
-    raw_date_h = (eff_h * c["date_h_pm"]) // 1000 if glanceable else 0
-    raw_date = max(_dp(date_dp), raw_date_h)
-    date_w_pm = c["date_w_pm_glance"] if glanceable else c["date_w_pm_hand"]
-    date = max(btn_bold + c["date_step"], min(raw_date, (eff_w * date_w_pm + c["date_cap_bias"]) // 1000))
-    chrono = max(date + c["chrono_step"], min(_dp(c["chrono_dp"]), (eff_w * c["chrono_cap_pm"]) // 1000))
-    time_dp = c["time_dp_glance"] if glanceable else c["time_dp_hand"]
-    raw_time_h = (eff_h * c["time_h_pm"]) // 1000 if glanceable else 0
-    raw_time = max(_dp(time_dp), raw_time_h)
-    clock_w_pm = c["time_w_pm_glance"] if glanceable else (c["time_w_pm_round"] if is_round else c["time_w_pm_rect"])
-    clock_h_pm = c["time_h_cap_glance"] if glanceable else c["time_h_cap_hand"]
-    cap_time = min((eff_w * clock_w_pm + c["time_cap_bias"]) // 1000, (eff_h * clock_h_pm) // 1000)
-    time_px = max(chrono + c["time_step"], min(raw_time, cap_time))
-    amb_t_w_pm = c["amb_t_w_round"] if is_round else c["amb_t_w_rect"]
-    ambient_time = max(time_px + c["amb_t_step"], min((eff_w * amb_t_w_pm) // 1000, (eff_h * c["amb_t_h_pm"]) // 1000))
-    amb_d_t_pm = c["amb_d_t_glance"] if glanceable else c["amb_d_t_hand"]
-    ambient_date = max(
-        date + c["amb_d_step"],
-        min((ambient_time * amb_d_t_pm) // 1000, (eff_w * c["amb_d_w_pm"]) // 1000, (eff_h * c["amb_d_h_pm"]) // 1000),
-    )
-    home_weather = max(
-        date + c["home_w_step"],
-        min((date * c["home_w_pct"] + 50) // 100, (eff_w * c["home_w_cap_pm"]) // 1000, ambient_date),
-    )
-    return {
-        "font_time": time_px,
-        "font_chrono_time": chrono,
-        "font_date": date,
-        "font_btn_bold": btn_bold,
-        "font_small": small,
-        "font_micro": micro,
-        "font_games_title": chrono,
-        "font_ambient_time": ambient_time,
-        "font_ambient_date": ambient_date,
-        "font_home_weather": home_weather,
-    }
+    init_txt = _read_opt(init_py)
+    scale_txt = strip_cpp_comments(_read_opt(scale_h))
+    if "latter_board_config.h" not in init_txt or "LATTER_FONT_HOME_WEATHER" not in init_txt:
+        failures.append(
+            "[FONT PARITY] components/latter_core/__init__.py must emit latter_board_config.h with LATTER_FONT_* macros"
+        )
+    if "latter_board_config.h" not in scale_txt or "LATTER_FONT_HOME_WEATHER" not in scale_txt:
+        failures.append(
+            "[FONT PARITY] include/ui_scale.h must consume single-source LATTER_FONT_* macros from latter_board_config.h"
+        )
+    if "kComputedAutoFontsCheck" not in scale_txt or "static_assert" not in scale_txt:
+        failures.append(
+            "[FONT PARITY] include/ui_scale.h must static_assert single-source LATTER_FONT_* macros against compute_auto_font_sizes()"
+        )
 
 
 def _check_board_auto_font_parity(
@@ -668,33 +555,12 @@ def _check_board_auto_font_parity(
                 failures.append(f"[FONT PARITY] {bf.name}: compute_auto_font_sizes() invalid '{fn_key}'")
 
 
-def _check_geom_auto_font_parity(
-    auto_font_fn: Callable[..., dict[str, int]],
-    cpp_consts: dict[str, int],
-    failures: list[str],
-) -> None:
-    for geom_lbl, defs in HOST_GEOM_CONFIGS:
-        kv = dict(d.split("=", 1) for d in defs if "=" in d)
-        w = int(kv["LATTER_SCREEN_W"])
-        h = int(kv["LATTER_SCREEN_H"])
-        ppi = int(kv["LATTER_PANEL_PPI"])
-        vs = int(kv.get("LATTER_VIEW_SCALE_PCT", "0"))
-        stat = int(kv.get("LATTER_IS_STATIONARY", "0")) != 0
-        is_round = int(kv.get("LATTER_ROUND_DISPLAY", "0")) != 0
-        py_res = auto_font_fn(w, h, ppi, view_scale_pct=vs, is_stationary=stat, is_round=is_round)
-        cpp_res = _eval_cpp_auto_font_sizes(cpp_consts, w, h, ppi, vs, stat, is_round)
-        if py_res != cpp_res:
-            failures.append(f"[FONT PARITY] {geom_lbl}: Python {py_res} != C++ ui_scale.h {cpp_res}")
-
-
 def _check_auto_font_python_parity(failures: list[str]) -> None:
     auto_font_fn = _load_python_auto_font_fn(failures)
     if auto_font_fn is None:
         return
     _check_board_auto_font_parity(auto_font_fn, failures)
-    cpp_consts = _parse_cpp_auto_font_constants(failures)
-    if cpp_consts is not None:
-        _check_geom_auto_font_parity(auto_font_fn, cpp_consts, failures)
+    _check_single_source_auto_fonts(failures)
 
 
 RAW_NUMERIC_PAGE_RE: Final[re.Pattern[str]] = re.compile(
@@ -992,14 +858,14 @@ def _check_post_wave8_invariants(failures: list[str]) -> None:
             )
 
     audio_pipe = strip_yaml_comments(_read_opt(ROOT / "modules" / "audio_pipeline.yaml"))
-    audio_scripts = strip_yaml_comments(_read_opt(ROOT / "modules" / "audio_scripts.yaml"))
+    runtime_cpp = _read_opt(ROOT / "components" / "latter_core" / "latter_runtime.cpp")
     defined_sfx = sorted({int(m.group(1)) for m in re.finditer(r"\bid:\s*sound_sfx_(\d+)\b", audio_pipe)})
     if not defined_sfx:
         failures.append("[GAME SFX PC-04] No sound_sfx_<N> entries found in modules/audio_pipeline.yaml")
         return
-    if "audio-file://sound_sfx_" not in audio_scripts or f"sfx_id <= {max(defined_sfx)}" not in audio_scripts:
+    if '"audio-file://sound_sfx_"' not in runtime_cpp or f"<= {max(defined_sfx)}" not in runtime_cpp:
         failures.append(
-            f"[GAME SFX PC-04] modules/audio_scripts.yaml missing audio-file://sound_sfx_ dispatch or sfx_id <= {max(defined_sfx)}"
+            f"[GAME SFX PC-04] components/latter_core/latter_runtime.cpp missing audio-file://sound_sfx_ dispatch or <= {max(defined_sfx)} bound"
         )
     game_src = "\n".join(
         strip_cpp_strings_and_comments_cached(ROOT / "components" / "latter_ui" / fn)

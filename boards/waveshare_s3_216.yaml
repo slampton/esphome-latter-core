@@ -54,6 +54,7 @@ substitutions:
   i2s_din_pin: GPIO10
   i2s_dout_pin: GPIO8
 
+# BEGIN GENERATED: tools/new_board.py --sync-boards (do not edit by hand)
 latter_core:
   board_id: waveshare_s3_216
   ble_minor: 3
@@ -62,29 +63,29 @@ latter_core:
   display:
     width: 480
     height: 480
-    # Waveshare outline drawing: 38.99 x 38.99 mm active area for 480 x 480 = 312.7 ppi (2.17" diagonal)
     ppi: 313
     round: false
     ips: false
     dcs_sleep: true
-    # Waveshare 2D CAD (ESP32-S3-Touch-AMOLED-2.16-2D-20260209.dxf): VA corner spline cuts 21.85 px at 45 deg
     corner_r: 76
     view_scale: 1.00
     touch_int_pin: 11
     touch_rst_pin: 40
   power:
-    # Fitted cell (boards/facts power.battery_mah): the charge profile, state of charge and cutoff derive
-    # from it (include/hal_battery.h)
     battery_mah: 1000
     pwr_key_pin: 16
     pwr_key_active_high: true
     pwr_key_deep_sleep_wake: true
-    # Light-sleep wake pins (include/hal_sleep_pm.h): Key3 action button, touch INT, QMI8658 INT1
     action_btn_pin: 18
     imu_int1_pin: 17
     pmu_ts_disable: true
     pmu_dcdc_keep_mask: 0x01
     pmu_ldo_keep_mask: 0x001
+    hibernate_holds:
+      - {pin: 46, level: 0}
+      - {pin: 12, level: 1}
+      - {pin: 39, level: 0}
+      - {pin: 40, level: 0}
   audio:
     out_rate: 48000
     out_channels: 1
@@ -97,10 +98,11 @@ latter_core:
     stationary: false
     wearable: false
   drivers:
-    pmu_axp2101: true
-    rtc_pcf85063: true
-    imu_qmi8658: true
-    codec_es8311: true
+    pmu: axp2101
+    rtc: pcf85063
+    imu: qmi8658
+    audio_codec: es8311_es7210
+# END GENERATED: tools/new_board.py
 
 esp32:
   flash_size: 16MB
@@ -129,7 +131,6 @@ packages:
   latter_chip: !include ../modules/hal/chip_esp32s3.yaml
   latter_audio_hal: !include ../modules/hal/audio_es8311_es7210_duplex.yaml
   latter_imu: !include ../modules/hal/imu_qmi8658.yaml
-  latter_pmu: !include ../modules/hal/pmu_axp2101.yaml
   latter_battery_service: !include ../modules/battery_service.yaml
 
 i2s_audio:
@@ -159,7 +160,7 @@ binary_sensor:
     internal: true
 
   # PWR key state (AXP PWRON -> BSS138 -> SYS_OUT -> GPIO16, HIGH while pressed). Press timing lives
-  # in modules/hal/pmu_axp2101.yaml. GPIO16 is an RTC GPIO, so it also arms the ext0 deep-sleep wake.
+  # in LatterRuntime (wired via modules/battery_service.yaml). GPIO16 is an RTC GPIO, so it also arms ext0 wake.
   - platform: gpio
     id: pwr_key
     name: "Power Key"
@@ -200,47 +201,3 @@ touchscreen:
     reset_pin: GPIO40
     active_poll_interval: 16ms
     update_interval: never
-
-script:
-  - id: hal_release_deep_sleep_holds
-    mode: restart
-    then:
-      - lambda: |-
-          gpio_deep_sleep_hold_dis();
-          gpio_hold_dis(GPIO_NUM_39);
-          gpio_hold_dis(GPIO_NUM_40);
-          gpio_hold_dis(GPIO_NUM_46);
-          gpio_hold_dis(GPIO_NUM_12);
-
-  - id: hal_enter_hardware_hibernate
-    mode: restart
-    then:
-      - lambda: |-
-          latter_core::hal_power_down_audio_and_imu_for_hibernate(id(bus_internal), true, true);
-
-          gpio_set_direction(GPIO_NUM_46, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_46, 0);
-          gpio_hold_en(GPIO_NUM_46);
-
-          gpio_set_direction(GPIO_NUM_12, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_12, 1);
-          gpio_hold_en(GPIO_NUM_12);
-
-          gpio_set_direction(GPIO_NUM_39, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_39, 0);
-          gpio_hold_en(GPIO_NUM_39);
-
-          gpio_set_direction(GPIO_NUM_40, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_40, 0);
-          gpio_hold_en(GPIO_NUM_40);
-
-          gpio_deep_sleep_hold_en();
-          global_preferences->sync();
-
-          const auto &rs = latter_core::runtime_state();
-          const auto &prefs = latter_core::persisted_prefs();
-          int32_t sec_to_alarm = latter_core::seconds_until_next_armed_alarm(
-              id(ha_time).now().is_valid() ? id(ha_time).now() : id(sntp_time).now(),
-              rs.alarms.snooze_until,
-              prefs.alarms, std::min<size_t>(prefs.alarm_count, latter_core::kMaxAlarms));
-          latter_core::enter_axp2101_hibernate_or_alarm_sleep(id(bus_internal), sec_to_alarm);

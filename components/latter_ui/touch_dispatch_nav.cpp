@@ -76,7 +76,7 @@ void leave_active_app(DeviceRuntimeState &rs,
                       bool force_stop_intercom) {
   const int prev_page = rs.nav.gui_page;
   if ((rs.nav.active_game > 0 || prev_page == PageId::GAMES) && next_page != PageId::GAMES) {
-    rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
+    latter_runtime().stop_alarm_sound();
     teardown_active_game_session();
     touch_engine().clear_game_drag_state();
   }
@@ -119,7 +119,7 @@ void leave_active_app(DeviceRuntimeState &rs,
     const int prev_tool = rs.nav.tools_subpage;
     rs.nav.tools_subpage = 0;
     if (prev_tool == ToolsSubpage::FLASHLIGHT) {
-      rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+      rt.sync_display_brightness();
     }
     if (prev_tool == ToolsSubpage::LEVEL) {
       rt.apply_power_policy();
@@ -287,7 +287,7 @@ void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs
     const auto &ms = media_state();
     if (rt.select_opt(PrefKey::ALBUM_ART_STYLE) != "None" &&
         (!ms.is_local || rt.album_art_w == 0) && ms.art_url != rs.music.loaded_art_url) {
-      rt.cmd(UiHostCmd::FETCH_REMOTE_ART_DEBOUNCED);
+      latter_runtime().fetch_remote_art_debounced();
     }
   } else if (chosen_app == PageId::TIME) {
     rs.nav.time_subpage = TimeSubpage::CLOCK;
@@ -612,7 +612,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       else if (route_id == RouteId::TOOLS_DICE) sub = ToolsSubpage::DICE;
       else if (route_id == RouteId::TOOLS_COIN_FLIP) sub = ToolsSubpage::COIN_FLIP;
       rs.nav.tools_subpage = sub;
-      if (sub == ToolsSubpage::FLASHLIGHT) rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+      if (sub == ToolsSubpage::FLASHLIGHT) rt.sync_display_brightness();
       else if (sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
       rt.apply_power_policy();
       mark_dirty_full();
@@ -649,7 +649,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       game_input().clear();
       audio_arbitrator().cancel_media_idle_debounce();
       if (rt.local_mp_playing) {
-        rt.cmd(UiHostCmd::PAUSE_LOCAL_MEDIA_PLAYER);
+        latter_runtime().pause_local_mp();
         audio_arbitrator().cancel_media_idle_debounce();
       }
       mark_dirty_full();
@@ -716,7 +716,7 @@ void TouchGestureEngine::teardown_before_remote_nav_(DeviceRuntimeState &rs,
   rs.showcase.music_hud_lock = false;
   if (rs.alert.active) {
     rs.alert.active = false;
-    rt_.cmd(UiHostCmd::DISMISS_NOTIFICATION);
+    latter_runtime().dismiss_notification(now_ms);
   }
   reset_common_nav_fields(rs, now_ms);
 }
@@ -749,8 +749,8 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     if (rs.alarms.find_my_active) {
       (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
       last_screen_wake_ms() = now_ms;
-      rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
-      rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+      latter_runtime().stop_alarm_sound();
+      rt.sync_display_brightness();
       mark_dirty_full();
       rt.schedule_disp();
       return true;
@@ -761,7 +761,7 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
             rt.time_epoch > 0, rt.time_epoch, now_ms);
         latter_core::check_and_emit_timer_alarm_state(now_ms);
         last_screen_wake_ms() = now_ms;
-        rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
+        latter_runtime().stop_alarm_sound();
         mark_dirty_full();
         rt.schedule_disp();
         return true;
@@ -769,8 +769,8 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
       if (t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN) {
         (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
         last_screen_wake_ms() = now_ms;
-        rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
-        rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+        latter_runtime().stop_alarm_sound();
+        rt.sync_display_brightness();
         mark_dirty_full();
         rt.schedule_disp();
       }
@@ -779,8 +779,8 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     if (rs.timers.ringing && t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN) {
       (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
       last_screen_wake_ms() = now_ms;
-      rt.cmd(UiHostCmd::STOP_ALARM_SOUND);
-      rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+      latter_runtime().stop_alarm_sound();
+      rt.sync_display_brightness();
       rt.apply_power_policy();
       mark_dirty_full();
       rt.schedule_disp();
@@ -823,7 +823,7 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
                                  rs.cameras.doorbell_live_popup_active)) {
     gest.active = false;
     last_screen_wake_ms() = now_ms;
-    rt.cmd(UiHostCmd::CANCEL_VOICE_ASSISTANT);
+    latter_runtime().cancel_va();
     return true;
   }
 
@@ -922,14 +922,16 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
     rs.nav.qa_hib_drag_armed = false;
     if (rs.nav.qa_hib_slide_q8 >= 210U) {
       rs.nav.clear_quick_actions();
-      rt.cmd(UiHostCmd::START_INSTANT_HIBERNATION);
+      latter_runtime().start_instant_hibernation(HibernateReason::KEY);
       return;
     }
     if (rs.nav.qa_hib_slide_q8 > 0U) {
       rs.nav.qa_hib_release_q8 = rs.nav.qa_hib_slide_q8;
       rs.nav.qa_hib_slide_q8 = 0U;
       rs.nav.qa_hib_release_ms = (now_rel != 0U) ? now_rel : 1U;
-      rt.cmd(UiHostCmd::ENSURE_UI_ANIM_POLLER);
+      if (rs.nav.display_power_state == 0) {
+        latter_runtime().ensure_ui_anim_poller();
+      }
       mark_dirty_full();
       rt.schedule_disp();
       return;
@@ -955,7 +957,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
         const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
         rt.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
       }
-      rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+      rt.sync_display_brightness();
       if (entering_override) {
         rt.schedule_disp();
       } else {
@@ -1036,7 +1038,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
       rt.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
     }
-    rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+    rt.sync_display_brightness();
     if (entering_override) {
       rt.schedule_disp();
     } else {
@@ -1056,22 +1058,22 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
   } else if (wid == WidgetId::QUICK_ASSIST_BTN &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rs.nav.clear_quick_actions();
-    rt.cmd(UiHostCmd::START_VOICE_ASSISTANT);
+    latter_runtime().start_va();
     mark_dirty_full();
     rt.schedule_disp();
   } else if (wid == WidgetId::QUICK_SCREEN_OFF_BTN &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rs.nav.clear_quick_actions();
-    rt.cmd(UiHostCmd::TURN_SCREEN_OFF);
+    latter_runtime().turn_screen_off();
   } else if (wid == WidgetId::QUICK_SCREENSAVER_BTN &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rs.nav.clear_quick_actions();
-    rt.cmd(UiHostCmd::TRIGGER_SCREENSAVER_NOW);
+    latter_runtime().enter_screensaver(true, false);
   } else if (wid == WidgetId::BACK_BUTTON &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rs.nav.clear_quick_actions();
     if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
-      rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+      latter_runtime().sync_camera_stream();
     }
     mark_dirty_full();
     rt.schedule_disp();
@@ -1089,9 +1091,9 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
 
   // Live PTT banner tap during P4 live doorbell popup sends reply immediately without dismissing popup
   if (rs.voice.intercom_turn && nwid == WidgetId::CAM_PTT_BANNER_STOP) {
-    rt.cmd(UiHostCmd::ABORT_VOICE_ASSISTANT);
+    latter_runtime().abort_va();
     intercom_session().resume_listen(now_ms);
-    rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+    latter_runtime().sync_camera_stream();
     rt.apply_power_policy();
     mark_dirty_full();
     rt.schedule_disp();
@@ -1105,7 +1107,7 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       } else {
         intercom_session().start_listen(now_ms);
       }
-      rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+      latter_runtime().sync_camera_stream();
       mark_dirty_full();
       rt.schedule_disp();
       return;
@@ -1114,8 +1116,8 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       if (!cam_call_active()) {
         intercom_session().start_call_ptt(now_ms);
       }
-      rt.cmd(UiHostCmd::START_DOORBELL_PTT);
-      rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+      latter_runtime().start_doorbell_ptt();
+      latter_runtime().sync_camera_stream();
       mark_dirty_full();
       rt.schedule_disp();
       return;
@@ -1126,11 +1128,11 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       rs.cameras.doorbell_live_popup_active = false;
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
       leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
-      rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
+      latter_runtime().sync_audio_hw(kHwHintNone);
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
       rs.cameras.quick_reply_open = true;
       rs.cameras.quick_reply_page = 0;
-      rt.cmd(UiHostCmd::SYNC_CAMERA_STREAM);
+      latter_runtime().sync_camera_stream();
       mark_dirty_full();
       rt.schedule_disp();
       return;
@@ -1145,7 +1147,7 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       rs.cameras.doorbell_live_popup_active = false;
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
       leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
-      rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
+      latter_runtime().sync_audio_hw(kHwHintNone);
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
       mark_dirty_full();
       rt.schedule_disp();
@@ -1156,8 +1158,8 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
         intercom_session().stop_call_with_hw(now_ms);
       }
-      rt.cmd(UiHostCmd::STOP_CAMERA_STREAM);
-      rt.cmd(UiHostCmd::DISMISS_NOTIFICATION);
+      latter_runtime().stop_camera_stream();
+      latter_runtime().dismiss_notification(now_ms);
     }
     return;
   }
@@ -1170,15 +1172,15 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
     rs.cameras.doorbell_live_popup_active = false;
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
     leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
-    rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
+    latter_runtime().sync_audio_hw(kHwHintNone);
     enter_cameras_app(CamerasTab::SINGLE, focus_ent, want_listen, rs, rt, now_ms);
     mark_dirty_full();
     rt.schedule_disp();
     return;
   }
   rs.cameras.doorbell_live_popup_active = false;
-  rt.cmd(UiHostCmd::STOP_CAMERA_STREAM);
-  rt.cmd(UiHostCmd::DISMISS_NOTIFICATION);
+  latter_runtime().stop_camera_stream();
+  latter_runtime().dismiss_notification(now_ms);
 }
 
 bool TouchGestureEngine::handle_tap_nav_and_takeovers_(

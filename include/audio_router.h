@@ -22,6 +22,7 @@
 #include "esphome/components/i2c/i2c_bus.h"
 #endif
 
+#include "hal/hal_registry.h"
 #include "hal_manifest.h"
 #include "latter_prof.h"
 
@@ -535,17 +536,6 @@ struct AudioHwDesiredState {
   int volume_mode_hint{0};  // 0=auto, 1=voice, 2=alert_chime
 };
 
-struct AudioHwSyncScratch {
-  AudioHwDesiredState desired{};
-  uint8_t duck_cmd{0U};
-  int8_t last_ducked{-1};
-};
-
-inline AudioHwSyncScratch &audio_hw_sync_scratch() noexcept {
-  static AudioHwSyncScratch s{};
-  return s;
-}
-
 AudioHwSnapshot capture_audio_hw_snapshot() noexcept;
 AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
                                            const AudioHwSnapshot &hw,
@@ -568,17 +558,11 @@ WakeWordCutoffs resolve_wake_word_cutoffs(bool server_verified = false) noexcept
 bool should_wake_word_run(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept;
 bool should_audio_codecs_standby(bool usb_connected, bool local_audio_busy) noexcept;
 
-struct Audio1sSupervisorActions {
-  bool init_ww{false};
-  bool sync_ww{false};
-  bool cancel_va_watchdog{false};
-};
-
 class Audio1sSupervisorController {
  public:
   void reset() noexcept { *this = Audio1sSupervisorController{}; }
   void mark_ww_initialized() noexcept { ww_model_initialized_ = true; }
-  Audio1sSupervisorActions step_1s(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept;
+  void step_1s(uint32_t now_ms, const AudioHwSnapshot &hw) noexcept;
 
  private:
   bool ww_model_initialized_{false};
@@ -623,10 +607,7 @@ bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept;
 void cancel_va_session_state(bool clear_radio_boost) noexcept;
 
 bool can_finish_media_idle(const AudioHwSnapshot &hw) noexcept;
-struct MediaIdleFinishActions {
-  bool fetch_wallpaper{false};
-};
-MediaIdleFinishActions apply_media_idle_finish_state(uint32_t now_ms) noexcept;
+void apply_media_idle_finish_state(uint32_t now_ms) noexcept;
 
 bool prepare_pause_all_music_for_va(bool local_mp_playing, uint32_t now_ms) noexcept;
 ResumeMusicBranch prepare_resume_music_after_va(bool local_mp_playing, uint32_t now_ms) noexcept;
@@ -658,6 +639,12 @@ void hal_configure_es8311_soft_ramp(esphome::i2c::I2CBus *bus);
 void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool has_es7210 = true, int i2s_port = -1);
 void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210 = true);
 void hal_power_down_audio_and_imu_for_hibernate(esphome::i2c::I2CBus *bus, bool has_imu, bool has_es7210 = true);
+
+using DacMuteFn = void (*)(void *ctx, bool muted);
+void register_es8311_audio_codec(esphome::i2c::I2CBus *bus,
+                                 void *dac_ctx,
+                                 DacMuteFn dac_mute_fn,
+                                 bool has_es7210) noexcept;
 #endif  // USE_I2C
 
 }  // namespace latter_core

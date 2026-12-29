@@ -301,11 +301,9 @@ void test_battery_model_and_power_policy() {
       "../../components/latter_ui/ui_compositor.cpp",
       "../../components/latter_ui/overlay_takeover.cpp",
   });
-  const std::string timers_yaml = read_repo_file("../../modules/timers_and_fetchers.yaml");
-  const std::string pwr_yaml = read_repo_files({
-      "../../modules/power_policy.yaml",
-      "../../modules/sleep_lifecycle.yaml",
-  });
+  const std::string ui_bridge_h = read_repo_file("../../components/latter_ui/latter_ui_bridge.h");
+  const std::string ui_bridge_cpp = read_repo_file("../../components/latter_ui/latter_ui_bridge.cpp");
+  const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
   const std::string weather_cpp = read_repo_files({
       "../../components/latter_ui/page_weather.cpp",
       "../../components/latter_ui/weather_sky_fx.cpp",
@@ -313,9 +311,9 @@ void test_battery_model_and_power_policy() {
 
   LATTER_CHECK(gfx_cpp.find("last_ambient_anim_ms() = start_m") != std::string::npos);
   LATTER_CHECK(comp_h.find("sync_disp_poller_for_anim(") != std::string::npos);
-  LATTER_CHECK(timers_yaml.find("dispatch_cadence_20ms(") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("dispatch_cadence_screensaver_20ms(") != std::string::npos);
-  LATTER_CHECK(timers_yaml.find("au.speaker_busy()") != std::string::npos);
+  LATTER_CHECK(ui_bridge_h.find("frame_cadence().step_20ms(") != std::string::npos);
+  LATTER_CHECK(ui_bridge_h.find("dispatch_cadence_screensaver_20ms(") != std::string::npos);
+  LATTER_CHECK(ui_bridge_h.find("rt.is_speaker_busy()") != std::string::npos);
   LATTER_CHECK(comp_cpp.find("app_weather_active") != std::string::npos);
   LATTER_CHECK(comp_cpp.find("mww_running") != std::string::npos);
   LATTER_CHECK(weather_cpp.find("ensure_cumulus_sprite(") != std::string::npos);
@@ -332,13 +330,10 @@ void test_battery_model_and_power_policy() {
   LATTER_CHECK(pmu_cpp.find("step_thermal_foldback_policy") != std::string::npos);
   LATTER_CHECK(pmu_cpp.find("!can_wake_for_on_battery_alarm()") != std::string::npos);
   LATTER_CHECK(pmu_cpp.find("kBattCapacityMah, tel.icc_ma") != std::string::npos);
-  const std::string axp_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
-  LATTER_CHECK(axp_yaml.find("latter_core::kBattCapacityMah") != std::string::npos);
-  const std::string va_yaml = read_repo_file("../../modules/voice_assistant.yaml");
   const std::string gfx_h = read_repo_file("../../include/ui_gfx.h");
-  LATTER_CHECK(va_yaml.find("trim_psram_for_va_session()") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("trim_psram_for_va_session()") != std::string::npos);
   LATTER_CHECK(gfx_h.find("art_canvas_drop_all()") != std::string::npos);
-  LATTER_CHECK(timers_yaml.find("art_canvas_drop_all()") != std::string::npos);
+  LATTER_CHECK(ui_bridge_cpp.find("art_canvas_drop_all()") != std::string::npos);
   LATTER_CHECK(latter_core::kWeakLinkEnterDbm == -82);
   LATTER_CHECK(latter_core::kWeakLinkClearDbm == -78);
   LATTER_CHECK(link_h.find("LATTER_WEAK_LINK_ENTER_DBM") != std::string::npos);
@@ -641,17 +636,16 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
                                          false, 250000U, true, false, false);
       LATTER_CHECK(!restart_ble.is_active() && !restart_ble.is_transport_up() && restart_ble.disables == dis_before + 1);
     }
-    const std::string pwr_policy_yaml = read_repo_file("../../modules/power_policy.yaml");
-    const std::string sys_core_yaml_pol = read_repo_file("../../modules/system_core.yaml");
+    const std::string rt_cpp_pol = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+    const std::string rt_h_pol = read_repo_file("../../components/latter_core/latter_runtime.h");
     const std::string radio_policy_h = read_repo_file("../../include/hal_radio_policy.h");
-    LATTER_CHECK(pwr_policy_yaml.find("ha_link_settling_active(") != std::string::npos);
-    LATTER_CHECK(pwr_policy_yaml.find("beacon_yield_for_ha_sync(") != std::string::npos);
-    LATTER_CHECK(pwr_policy_yaml.find("ble_beacon_logically_active(") != std::string::npos);
-    LATTER_CHECK(sys_core_yaml_pol.find("ble_beacon_logically_active(") != std::string::npos);
-    LATTER_CHECK(pwr_policy_yaml.find("ha_link_settling ||") != std::string::npos);
-    LATTER_CHECK(pwr_policy_yaml.find("hello_sync_active ||") != std::string::npos);
-    LATTER_CHECK(pwr_policy_yaml.find("weak_link ||") != std::string::npos);
-    LATTER_CHECK(pwr_policy_yaml.find("(rs.nav.display_power_state == 0) ||") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("ha_link_settling_active(") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("beacon_yield_for_ha_sync(") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("ble_beacon_logically_active(") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("ha_link_settling ||") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("hello_sync_active ||") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("weak_link ||") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("(rs.nav.display_power_state == 0) ||") != std::string::npos);
     LATTER_CHECK(radio_policy_h.find("now_ms > 6000U") == std::string::npos);
     LATTER_CHECK(radio_policy_h.find("if (now_ms > kOffsiteScanGateMs)") != std::string::npos);
 
@@ -700,9 +694,9 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(pm_tel_cpp.find("log_wifi_ap_profile();") != std::string::npos);
     const std::string weak_link_cpp = read_repo_file("../../components/latter_core/weak_link_policy.cpp");
     LATTER_CHECK(weak_link_cpp.find("[PROF:WIFI]") != std::string::npos);
-    LATTER_CHECK(pwr_policy_yaml.find("rs.nav.is_hibernating || rs.nav.is_restarting") != std::string::npos);
-    LATTER_CHECK(pwr_policy_yaml.find("rs.nav.is_restarting ||") != std::string::npos);
-    LATTER_CHECK(sys_core_yaml_pol.find("nav.is_restarting = true;") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("rs.nav.is_hibernating || rs.nav.is_restarting") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("rs.nav.is_restarting ||") != std::string::npos);
+    LATTER_CHECK(rt_cpp_pol.find("nav.is_restarting = true;") != std::string::npos);
 
     // apply_wifi_power_policy() must never overwrite set_power_save_mode(base) while hp_held is true,
     // must synchronously re-apply WIFI_PS_NONE via wifi_sync_ps_none_now() after BT teardown / OTA,
@@ -795,20 +789,18 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
       LATTER_CHECK(!latter_core::wifi_power_state().ota_active);
       guard.bind(nullptr, nullptr);
 
-      // Structural wiring invariants across LatterLoopProbe, system_core.yaml, and power_policy.yaml.
-      const std::string loop_probe_h = read_repo_file("../../components/latter_core/latter_core.h");
-      LATTER_CHECK(loop_probe_h.find("ota_handshake_wake().poll(") != std::string::npos);
-      LATTER_CHECK(loop_probe_h.find("WiFiPowerSaveListener") != std::string::npos);
-      LATTER_CHECK(loop_probe_h.find("add_power_save_listener(this)") != std::string::npos);
-      LATTER_CHECK(loop_probe_h.find("handle_wifi_power_save_changed(mode)") != std::string::npos);
-      LATTER_CHECK(pwr_policy_yaml.find("ble_link_yield, weak_link);") != std::string::npos);
-      LATTER_CHECK(sys_core_yaml_pol.find("id(ota_esphome).is_in_loop_state()") != std::string::npos);
-      LATTER_CHECK(pwr_policy_yaml.find("const bool ota_hs_wake = latter_core::ota_handshake_wake().active(now_p);") !=
+      // Structural wiring invariants in LatterRuntime (replaces LatterLoopProbe + power_policy.yaml).
+      LATTER_CHECK(rt_cpp_pol.find("ota_handshake_wake().poll(") != std::string::npos);
+      LATTER_CHECK(rt_h_pol.find("WiFiPowerSaveListener") != std::string::npos);
+      LATTER_CHECK(rt_cpp_pol.find("add_power_save_listener(this)") != std::string::npos);
+      LATTER_CHECK(rt_h_pol.find("handle_wifi_power_save_changed(mode)") != std::string::npos);
+      LATTER_CHECK(rt_cpp_pol.find("ble_link_yield, weak_link);") != std::string::npos);
+      LATTER_CHECK(rt_h_pol.find("is_in_loop_state()") != std::string::npos);
+      LATTER_CHECK(rt_cpp_pol.find("const bool ota_hs_wake = ota_handshake_wake().active(now_p);") !=
                    std::string::npos);
-      LATTER_CHECK(pwr_policy_yaml.find("ota_hs_wake || latter_core::beacon_yield_for_ha_sync(") != std::string::npos);
-      LATTER_CHECK(pwr_policy_yaml.find("ota_hs_wake ||\n              rs.hw_usb_connected ||") != std::string::npos);
-      LATTER_CHECK(pwr_policy_yaml.find("rs.nav.ota_in_progress || ota_hs_wake") != std::string::npos);
-      LATTER_CHECK(pwr_policy_yaml.find("ota_hs_wake || ha_link_settling ||") != std::string::npos);
+      LATTER_CHECK(rt_cpp_pol.find("ota_hs_wake || beacon_yield_for_ha_sync(") != std::string::npos);
+      LATTER_CHECK(rt_cpp_pol.find("rs.nav.ota_in_progress || ota_hs_wake") != std::string::npos);
+      LATTER_CHECK(rt_cpp_pol.find("ota_hs_wake || ha_link_settling ||") != std::string::npos);
     }
   }
 
@@ -825,57 +817,54 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     pol.reset();
     LATTER_CHECK(pol.attempts == 0U && !pol.should_attempt(false, 2500U));
 
-    static int s_slp = -1;
-    static uint32_t s_rec_ms = 0U;
-    static int s_rst = 0;
-    s_slp = -1;
-    s_rec_ms = 0U;
-    s_rst = 0;
-    latter_core::touch_control_bridge().bind(
-        nullptr,
-        +[](void *, bool s) { s_slp = s ? 1 : 0; },
-        +[](void *, uint32_t ms) { s_rec_ms = ms; },
-        +[](void *) { ++s_rst; });
+    struct MockTouchCtrl final : public latter_core::hal::ITouchDriver {
+      int slp{-1};
+      uint32_t rec_ms{0U};
+      int rst{0};
+      const char *name() const noexcept override { return "mock_touch_ctrl"; }
+      uint8_t max_points() const noexcept override { return 5U; }
+      bool is_ready() const noexcept override { return true; }
+      void pump() noexcept override {}
+      void set_sleep_mode(bool s) noexcept override { slp = s ? 1 : 0; }
+      void recover_if_failed(uint32_t ms) noexcept override { rec_ms = ms; }
+      void prepare_for_restart() noexcept override { ++rst; }
+      latter_core::TouchFrame last_frame() const noexcept override { return latter_core::TouchFrame{}; }
+    };
+    MockTouchCtrl mtc{};
+    latter_core::hal::hal_registry().set_touch(&mtc);
     latter_core::hal_touch_set_sleep_mode(true);
     latter_core::hal_touch_recover_if_failed(2500U);
     latter_core::hal_touch_prepare_for_restart();
-    LATTER_CHECK(s_slp == 1 && s_rec_ms == 2500U && s_rst == 1);
-    latter_core::touch_control_bridge().reset();
+    LATTER_CHECK(mtc.slp == 1 && mtc.rec_ms == 2500U && mtc.rst == 1);
+    latter_core::hal::hal_registry().set_touch(nullptr);
   }
 
   const std::string touch_eng_cpp = read_repo_file("../../components/latter_ui/touch_engine.cpp");
   const std::string touch_all_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
   const std::string touch_h = read_repo_file("../../include/hal_touch.h");
   const std::string touch_hal_cpp = read_repo_file("../../components/latter_core/touch_hal.cpp");
-  const std::string sys_yaml = read_repo_files({
-      "../../modules/system_core.yaml",
-      "../../modules/system_ui_sync.yaml",
-  });
-  const std::string pwr_yaml = read_repo_files({
-      "../../modules/power_policy.yaml",
-      "../../modules/sleep_lifecycle.yaml",
-  });
+  const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string pwr_cpp = read_repo_file("../../components/latter_core/pm_light_sleep.cpp");
 
   const auto on_up_pos = touch_eng_cpp.find("void TouchGestureEngine::on_touch_up(");
   LATTER_CHECK(on_up_pos != std::string::npos);
-  LATTER_CHECK(touch_eng_cpp.substr(0, on_up_pos).find("UiHostCmd::RESTART_DEVICE") == std::string::npos);
+  LATTER_CHECK(touch_eng_cpp.substr(0, on_up_pos).find("restart_device()") == std::string::npos);
   LATTER_CHECK(touch_eng_cpp.substr(0, on_up_pos).find("handle_tap_system_tools_(") == std::string::npos);
-  LATTER_CHECK(touch_all_cpp.find("UiHostCmd::RESTART_DEVICE") != std::string::npos);
+  LATTER_CHECK(touch_all_cpp.find("restart_device()") != std::string::npos);
 
-  const std::string gui_yaml = read_repo_file("../../modules/gui.yaml");
   LATTER_CHECK(touch_h.find("hal_touch_prepare_for_restart()") != std::string::npos);
   LATTER_CHECK(touch_h.find("hal_touch_recover_if_failed(") != std::string::npos);
   LATTER_CHECK(touch_h.find("hal_touch_set_sleep_mode(") != std::string::npos);
   LATTER_CHECK(touch_hal_cpp.find("is_known_focaltech_chip_id(") != std::string::npos);
-  LATTER_CHECK(sys_yaml.find("hal_touch_prepare_for_restart()") != std::string::npos);
-  LATTER_CHECK(sys_yaml.find("pm_wake_loop_from_isr") != std::string::npos);
-  LATTER_CHECK(sys_yaml.find("flush_persisted_prefs_if_dirty()") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("hal_touch_recover_if_failed(") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("hal_touch_set_sleep_mode(") != std::string::npos);
-  LATTER_CHECK(gui_yaml.find("on_touch_down(") != std::string::npos);
-  LATTER_CHECK(sys_yaml.find("emit_device_telemetry(") != std::string::npos);
-  LATTER_CHECK(sys_yaml.find("nav.is_hibernating") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("publish_device_telemetry") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("hal_touch_prepare_for_restart()") != std::string::npos);
+  LATTER_CHECK(pwr_cpp.find("pm_wake_loop_from_isr") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("flush_persisted_prefs_if_dirty()") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("hal_touch_recover_if_failed(") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("hal_touch_set_sleep_mode(") != std::string::npos);
+  LATTER_CHECK(touch_hal_cpp.find("ui_bridge().on_touch_frame(") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("emit_device_telemetry(") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("nav.is_hibernating") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("publish_device_telemetry") != std::string::npos);
 
   // Explicit driver-identity I2C guards, FocalTech 0x38 chip-ID filter, ImuPowerMode,
   // backlight en_inverted / custom callback, and #ifdef USE_WIFI guards.
@@ -934,7 +923,6 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   const std::string chip_p4_yaml = read_repo_file("../../modules/hal/chip_esp32p4.yaml");
   const std::string radio_c6_yaml = read_repo_file("../../modules/hal/radio_esp32c6_sdio.yaml");
   const std::string imu_yaml = read_repo_file("../../modules/hal/imu_qmi8658.yaml");
-  const std::string pmu_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
 
   LATTER_CHECK(audio_cpp.find("#if LATTER_DRV_CODEC_ES8311") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("#if LATTER_DRV_IMU_QMI8658") != std::string::npos);
@@ -948,14 +936,10 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(radio_c6_yaml.find("esp32_hosted:") != std::string::npos);
   LATTER_CHECK(imu_yaml.find("latter_ui::") == std::string::npos);
   LATTER_CHECK(imu_yaml.find("coin_state") == std::string::npos);
-  LATTER_CHECK(pmu_yaml.find("latter_ui::") == std::string::npos);
-  LATTER_CHECK(pmu_yaml.find("gui_page") == std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("Mode::WakeOnMotion") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("0x80") == std::string::npos);
+  LATTER_CHECK(rt_cpp.find("ImuPowerMode::WakeOnMotion") != std::string::npos);
 
   // Single-owner DAC output volume, audio hardware arbiter & zero announcement_mixing_input ducking invariants
   const std::string audio_pipe_yaml = read_repo_file("../../modules/audio_pipeline.yaml");
-  const std::string audio_scr_yaml = read_repo_file("../../modules/audio_scripts.yaml");
   const std::string va_yaml = read_repo_file("../../modules/voice_assistant.yaml");
   const std::string disp_pipe_yaml = read_repo_file("../../modules/display_pipeline.yaml");
   const std::string audio_sess_cpp = read_repo_file("../../components/latter_core/audio_session.cpp");
@@ -968,101 +952,69 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     }
     return count;
   };
-  const size_t phys_set_vol_count =
-      count_substr(audio_pipe_yaml, "physical_speaker).set_volume(") +
-      count_substr(audio_scr_yaml, "physical_speaker).set_volume(") +
-      count_substr(va_yaml, "physical_speaker).set_volume(");
-  LATTER_CHECK(phys_set_vol_count == 1U);
-  LATTER_CHECK(audio_scr_yaml.find("resolve_output_dac_volume(") != std::string::npos);
+  LATTER_CHECK(count_substr(audio_pipe_yaml, "physical_speaker).set_volume(") == 0U);
+  LATTER_CHECK(count_substr(va_yaml, "physical_speaker).set_volume(") == 0U);
+  LATTER_CHECK(count_substr(rt_cpp, "phys_spk_.set_volume_fn(") == 1U);
+  LATTER_CHECK(rt_cpp.find("resolve_output_dac_volume(") != std::string::npos);
   LATTER_CHECK(audio_pipe_yaml.find("safe_media_dac_volume") == std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("safe_media_dac_volume") == std::string::npos);
+  LATTER_CHECK(rt_cpp.find("safe_media_dac_volume") == std::string::npos);
   LATTER_CHECK(va_yaml.find("safe_media_dac_volume") == std::string::npos);
-  LATTER_CHECK(audio_pipe_yaml.find("sync_output_volume") != std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("sync_output_volume") != std::string::npos);
-  LATTER_CHECK(va_yaml.find("begin_va_tts_response") != std::string::npos);
-  for (const std::string *mod : {&audio_pipe_yaml, &audio_scr_yaml, &va_yaml}) {
-    size_t duck_pos = 0;
-    while ((duck_pos = mod->find("mixer_speaker.apply_ducking:", duck_pos)) != std::string::npos) {
-      const std::string window = mod->substr(duck_pos, 120U);
-      LATTER_CHECK(window.find("announcement_mixing_input") == std::string::npos);
-      duck_pos += 28U;
-    }
+  LATTER_CHECK(rt_cpp.find("sync_output_volume") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("begin_va_tts_response") != std::string::npos);
+  for (const std::string *mod : {&audio_pipe_yaml, &va_yaml}) {
+    LATTER_CHECK(mod->find("mixer_speaker.apply_ducking:") == std::string::npos);
   }
-  // Single-owner audio hardware invariants (sync_audio_hw_state + resolve_audio_hw_state)
-  LATTER_CHECK(audio_scr_yaml.find("- id: sync_audio_hw_state") != std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("resolve_audio_hw_state(") != std::string::npos);
-  LATTER_CHECK(count_substr(audio_scr_yaml, "hal_set_dac_mute") <= 2U);
+  // Single-owner audio hardware invariants inside LatterRuntime
+  LATTER_CHECK(rt_cpp.find("resolve_audio_hw_state(") != std::string::npos);
+  LATTER_CHECK(count_substr(rt_cpp, "hal_audio_codec().set_dac_mute(") <= 3U);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "hal_set_dac_mute") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "hal_set_dac_mute") == 0U);
-  LATTER_CHECK(count_substr(audio_scr_yaml, "switch.turn_on: speaker_enable") == 1U);
-  LATTER_CHECK(count_substr(audio_scr_yaml, "speaker_enable).turn_off()") <= 2U);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "speaker_enable") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "speaker_enable") == 0U);
-  LATTER_CHECK(count_substr(audio_scr_yaml, "hal_set_audio_codecs_standby") == 1U);
+  LATTER_CHECK(count_substr(rt_cpp, "hal_audio_codec().set_standby(") == 1U);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "hal_set_audio_codecs_standby") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "hal_set_audio_codecs_standby") == 0U);
-  LATTER_CHECK(count_substr(audio_scr_yaml, "latter_mic).set_mute_state(") == 1U);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "latter_mic).set_mute_state(") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "latter_mic).set_mute_state(") == 0U);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "apply_ducking") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "apply_ducking") == 0U);
   LATTER_CHECK(count_substr(va_yaml, "screen_is_off_standby() =") == 0U);
   LATTER_CHECK(count_substr(disp_pipe_yaml, "sync_wake_word") == 0U);
-  const size_t alert_chime_pos = audio_scr_yaml.find("- id: play_alert_chime");
-  const size_t game_sfx_pos = audio_scr_yaml.find("- id: play_game_sfx", alert_chime_pos);
-  LATTER_CHECK(alert_chime_pos != std::string::npos);
-  LATTER_CHECK(game_sfx_pos != std::string::npos && game_sfx_pos > alert_chime_pos);
-  const std::string alert_chime_block =
-      audio_scr_yaml.substr(alert_chime_pos, game_sfx_pos - alert_chime_pos);
-  const size_t player_playing_pos =
-      alert_chime_block.find("media_player.is_playing: latter_sound_player");
-  const size_t played_out_pos =
-      alert_chime_block.find("sound_mixing_input).is_played_out()");
-  LATTER_CHECK(player_playing_pos != std::string::npos);
-  LATTER_CHECK(played_out_pos != std::string::npos);
-  LATTER_CHECK(player_playing_pos < played_out_pos);
-  LATTER_CHECK(audio_scr_yaml.find("audio-file://sound_doorbell") != std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("audio-file://sound_timer") != std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("- id: start_dictation") != std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("- id: start_calendar_dictation") == std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("- id: start_broadcast_dictation") == std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("- id: start_remote_dictation") == std::string::npos);
+  LATTER_CHECK(rt_cpp.find("audio-file://sound_doorbell") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("audio-file://sound_timer") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("LatterRuntime::start_dictation(") != std::string::npos);
   const size_t step1s_pos = audio_sess_cpp.find("Audio1sSupervisorController::step_1s(");
   LATTER_CHECK(step1s_pos != std::string::npos);
   LATTER_CHECK(audio_sess_cpp.find("should_wake_word_run(now_ms, hw)", step1s_pos) != std::string::npos);
   const std::string audio_hal_es7210_yaml = read_repo_file("../../modules/hal/audio_es8311_es7210_duplex.yaml");
   const std::string audio_hal_es8311_yaml = read_repo_file("../../modules/hal/audio_es8311_duplex.yaml");
-  LATTER_CHECK(audio_hal_es7210_yaml.find("i2s_shared_bus).get_port()") != std::string::npos);
-  LATTER_CHECK(audio_hal_es8311_yaml.find("i2s_shared_bus).get_port()") != std::string::npos);
-  LATTER_CHECK(audio_hal_es7210_yaml.find("hal_set_i2s_clock_pins_low_emi(") != std::string::npos);
-  LATTER_CHECK(audio_hal_es8311_yaml.find("hal_set_i2s_clock_pins_low_emi(") != std::string::npos);
-  LATTER_CHECK(audio_hal_es7210_yaml.find("hal_configure_es8311_soft_ramp(") != std::string::npos);
-  LATTER_CHECK(audio_hal_es8311_yaml.find("hal_configure_es8311_soft_ramp(") != std::string::npos);
+  LATTER_CHECK(audio_hal_es7210_yaml.find("id: i2s_shared_bus") != std::string::npos);
+  LATTER_CHECK(audio_hal_es8311_yaml.find("id: i2s_shared_bus") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("hal_set_i2s_clock_pins_low_emi(") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("hal_configure_es8311_soft_ramp(") != std::string::npos);
   LATTER_CHECK(audio_pipe_yaml.find("audio_dac_vol_min: \"48%\"") != std::string::npos);
   LATTER_CHECK(audio_pipe_yaml.find("audio_dac_vol_max: \"80%\"") != std::string::npos);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "volume_min: ${audio_dac_vol_min}") == 2U);
   LATTER_CHECK(count_substr(audio_pipe_yaml, "volume_max: ${audio_dac_vol_max}") == 2U);
   LATTER_CHECK(audio_pipe_yaml.find("volume_initial: 100%") == std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("cam_listen_active()") != std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("!id(physical_speaker).has_buffered_data()") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("cam_listen_active()") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("GPIO_DRIVE_CAP_0") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("esp_rom_gpio_connect_out_signal") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("SIG_GPIO_OUT_IDX") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("mck_out_sig") != std::string::npos);
   LATTER_CHECK(audio_cpp.find("i2s_ll_tx_disable_clock") == std::string::npos);
   LATTER_CHECK(audio_cpp.find("i2s_ll_rx_disable_clock") == std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("!id(physical_speaker).is_stopped()") != std::string::npos);
-  LATTER_CHECK(audio_scr_yaml.find("!latter_core::audio_codec_wake_retry_pending()") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("!audio_codec_wake_retry_pending()") != std::string::npos);
   const size_t ss_mp_pos = audio_pipe_yaml.find("id: sendspin_group_media_player");
   const size_t local_mp_pos = audio_pipe_yaml.find("id: latter_media_player", ss_mp_pos);
   LATTER_CHECK(ss_mp_pos != std::string::npos && local_mp_pos != std::string::npos);
   const std::string ss_block = audio_pipe_yaml.substr(ss_mp_pos, local_mp_pos - ss_mp_pos);
   LATTER_CHECK(ss_block.find("if (id(mww).is_running())") == std::string::npos);
-  LATTER_CHECK(ss_block.find("id(sync_audio_hw_state).execute(latter_core::kHwHintNone)") != std::string::npos);
+  LATTER_CHECK(ss_block.find("on_sendspin_group_state()") != std::string::npos);
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026122803L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026122901L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1175,13 +1127,10 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   LATTER_CHECK(latter_core::area_ctx_state().wallpaper_url.empty());
   LATTER_CHECK(latter_core::weather_state().sun_state.empty());
 
-  const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
-  const std::string pwr_pol_yaml = read_repo_file("../../modules/power_policy.yaml");
-  LATTER_CHECK(sys_core_yaml.find("latter_core::save_hibernate_snapshot();") != std::string::npos);
-  LATTER_CHECK(sys_core_yaml.find("reconcile_bedtime_schedule_hour(") != std::string::npos);
-  LATTER_CHECK(pwr_pol_yaml.find("reconcile_bedtime_schedule_hour(") != std::string::npos);
-  LATTER_CHECK(sys_core_yaml.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
-  LATTER_CHECK(pwr_pol_yaml.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
+  const std::string rt_cpp_hb = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  LATTER_CHECK(rt_cpp_hb.find("save_hibernate_snapshot();") != std::string::npos);
+  LATTER_CHECK(rt_cpp_hb.find("reconcile_bedtime_schedule_hour(") != std::string::npos);
+  LATTER_CHECK(rt_cpp_hb.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
 
   // HibernateSnapshot v4: cold-boot Remote & Cameras dock hydration, offline re-hibernate
   // preservation, live override, hash-deduped writes, and debounced flush.
@@ -1549,20 +1498,12 @@ void test_phase4_audio_session_and_music_pause_timeout() {
   ctrl.preempt_for_alert(520000U);
   LATTER_CHECK(ctrl.phase() == AudioSessionPhase::AlertRinging);
 
-  const std::string audio_yaml = read_repo_files({
-      "../../modules/audio_pipeline.yaml",
-      "../../modules/audio_scripts.yaml",
-      "../../modules/voice_assistant.yaml",
-  });
-  const std::string timers_yaml = read_repo_file("../../modules/timers_and_fetchers.yaml");
+  const std::string rt_cpp_av = read_repo_file("../../components/latter_core/latter_runtime.cpp");
   const std::string home_cpp = read_repo_file("../../components/latter_ui/page_home.cpp");
   const std::string touch_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
   const std::string comp_cpp = read_repo_file("../../components/latter_ui/ui_compositor.cpp");
 
-  LATTER_CHECK(audio_yaml.find("- id: preempt_va_for_alert") != std::string::npos);
-  LATTER_CHECK(audio_yaml.find("- script.execute: preempt_va_for_alert") != std::string::npos);
-  LATTER_CHECK(timers_yaml.find("preempt_va_for_alert_now()") != std::string::npos);
-  LATTER_CHECK(timers_yaml.find("cancel_voice_assistant") == std::string::npos);
+  LATTER_CHECK(rt_cpp_av.find("LatterRuntime::preempt_va_for_alert(") != std::string::npos);
   LATTER_CHECK(comp_cpp.find("paused_music_expiry_due_ms(") != std::string::npos);
   LATTER_CHECK(touch_cpp.find("set_play_intent(MusicPlayIntent::HomeQuickToggle") != std::string::npos);
   LATTER_CHECK(home_cpp.find("is_music_visible_on_home_activity(") != std::string::npos);
@@ -1601,17 +1542,13 @@ void test_panel_dcs_timeout_isolation_and_wake_grace() {
   grace.arm(0xFFFFFFFFU - 599U, 600U);
   LATTER_CHECK(grace.until_ms == 1U && grace.active(0xFFFFFFFFU) && grace.active(0U) && !grace.active(1U));
 
-  const std::string pm_yaml = read_repo_files({
-      "../../modules/power_policy.yaml",
-      "../../modules/sleep_lifecycle.yaml",
-  });
-  const std::string batt_svc_yaml = read_repo_file("../../modules/battery_service.yaml");
-  const std::string core_h = read_repo_file("../../components/latter_core/latter_core.h");
+  const std::string rt_cpp_dcs = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string rt_h_dcs = read_repo_file("../../components/latter_core/latter_runtime.h");
   const std::string pm_cpp = read_repo_glob("../../components/latter_core", "pm_", ".cpp");
 
-  LATTER_CHECK(pm_yaml.find("latter_core::hal_panel_dcs_poll(&id(disp1));") != std::string::npos);
-  LATTER_CHECK(batt_svc_yaml.find("latter_core::PanelDcsState::AWAKE") != std::string::npos);
-  LATTER_CHECK(core_h.find("pm_poll_loop(now);") != std::string::npos);
+  LATTER_CHECK(rt_h_dcs.find("hal_panel_dcs_poll(") != std::string::npos);
+  LATTER_CHECK(rt_cpp_dcs.find("PanelDcsState::AWAKE") != std::string::npos);
+  LATTER_CHECK(rt_cpp_dcs.find("hal::hal_power_sleep().poll_loop(now);") != std::string::npos);
   LATTER_CHECK(pm_cpp.find("PmWakeGraceWindow grace") != std::string::npos);
 }
 
@@ -1772,8 +1709,10 @@ void test_display_lifecycle_controller() {
     rs_w2.nav.display_power_state = 2;
     rs_w2.nav.last_pub_display_power_state = 2;
     rs_w2.nav.last_pub_display_bri_pct = 80;
-    const auto cmd_act = evaluate_device_command("activate_screensaver", 5000U, false, false, "Desk", 480, 480);
-    LATTER_CHECK(cmd_act.activate_screensaver);
+    reset_test_spies();
+    spy_runtime().panel_on = false;
+    execute_device_command("activate_screensaver", 5000U);
+    LATTER_CHECK(spy_runtime().enter_screensaver_calls == 1 && spy_runtime().last_ss_manual);
     LATTER_CHECK(rs_w2.nav.last_pub_display_power_state == -1 && rs_w2.nav.last_pub_display_bri_pct == -1);
     LATTER_CHECK(publish_display_state_if_changed(true, 12));
     link_state().ha_connected = false;
@@ -1881,29 +1820,23 @@ void test_display_lifecycle_controller() {
       }
       return cnt;
     };
-    const std::string w2_sleep = read_repo_file("../../modules/sleep_lifecycle.yaml");
     const std::string w2_sys = read_repo_file("../../modules/system_core.yaml");
-    const std::string w2_sync = read_repo_file("../../modules/system_ui_sync.yaml");
-    const std::string w2_pwr = read_repo_file("../../modules/power_policy.yaml");
     const std::string w2_batt = read_repo_file("../../modules/battery_service.yaml");
     const std::string w2_va = read_repo_file("../../modules/voice_assistant.yaml");
     const std::string w2_ap = read_repo_file("../../modules/audio_pipeline.yaml");
-    const std::string w2_as = read_repo_file("../../modules/audio_scripts.yaml");
-    const std::string w2_tf = read_repo_file("../../modules/timers_and_fetchers.yaml");
+    const std::string w2_dp = read_repo_file("../../modules/display_pipeline.yaml");
+    const std::string w2_rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
     const std::string w2_bridge = read_repo_file("../../include/esphome_bridge.h");
     const std::string w2_touch_h = read_repo_file("../../include/ui_touch_engine.h");
-    const std::string w2_all_mods =
-        w2_sleep + w2_sys + w2_sync + w2_pwr + w2_batt + w2_va + w2_ap + w2_as + w2_tf;
+    const std::string w2_all_mods = w2_sys + w2_batt + w2_va + w2_ap + w2_dp;
 
-    // Sole display_brightness turn_on() owner: sync_display_brightness in system_ui_sync.yaml
-    LATTER_CHECK(count_substr(w2_sync, "id(display_brightness).turn_on()") == 1U);
-    LATTER_CHECK(count_substr(w2_all_mods, "id(display_brightness).turn_on()") == 1U);
+    // Zero direct display_brightness turn_on()/turn_off() in YAML modules — owned strictly by LatterRuntime
+    LATTER_CHECK(w2_all_mods.find("id(display_brightness).turn_on()") == std::string::npos);
     LATTER_CHECK(w2_all_mods.find("light.turn_on: display_brightness") == std::string::npos);
-
-    // Sole display_brightness turn_off() owner: panel_prepare_power_down in sleep_lifecycle.yaml
-    LATTER_CHECK(count_substr(w2_sleep, "id(display_brightness).turn_off()") == 1U);
-    LATTER_CHECK(count_substr(w2_all_mods, "id(display_brightness).turn_off()") == 1U);
+    LATTER_CHECK(w2_all_mods.find("id(display_brightness).turn_off()") == std::string::npos);
     LATTER_CHECK(w2_all_mods.find("light.turn_off: display_brightness") == std::string::npos);
+    LATTER_CHECK(count_substr(w2_rt_cpp, "light_.turn_on_fn(") == 1U);
+    LATTER_CHECK(count_substr(w2_rt_cpp, "light_.turn_off_fn(") == 1U);
 
     // Zero direct display_power_state / sleep_start_time mutations in YAML modules, esphome_bridge, or audio_session
     const std::string w2_audio_sess = read_repo_file("../../components/latter_core/audio_session.cpp");
@@ -1913,26 +1846,16 @@ void test_display_lifecycle_controller() {
     LATTER_CHECK(w2_bridge.find(".sleep_start_time = ") == std::string::npos);
     LATTER_CHECK(w2_audio_sess.find(".sleep_start_time = ") == std::string::npos);
 
-    // D-096 stationary guard removed from sleep_lifecycle.yaml
-    LATTER_CHECK(w2_sleep.find("#if !LATTER_IS_STATIONARY") == std::string::npos);
-
     // FLASHLIGHT_FULL_BRIGHTNESS retired cleanly
     LATTER_CHECK(w2_touch_h.find("FLASHLIGHT_FULL_BRIGHTNESS") == std::string::npos);
-    LATTER_CHECK(w2_sync.find("FLASHLIGHT_FULL_BRIGHTNESS") == std::string::npos);
+    LATTER_CHECK(w2_rt_cpp.find("FLASHLIGHT_FULL_BRIGHTNESS") == std::string::npos);
 
     // Single bedtime schedule evaluator across all YAML modules
     LATTER_CHECK(w2_all_mods.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
 
-    // screensaver_photo_art teardown consolidated to release_screensaver_photo_art (+ boot & hidden async guard)
-    LATTER_CHECK(count_substr(w2_sleep, "release_art(id(screensaver_photo_art))") == 1U);
-    LATTER_CHECK(count_substr(w2_sys, "release_art(id(screensaver_photo_art))") == 1U);
-    LATTER_CHECK(count_substr(w2_tf, "release_art(id(screensaver_photo_art))") == 1U);
-    LATTER_CHECK(w2_sync.find("release_art(id(screensaver_photo_art))") == std::string::npos);
-
-    // PSRAM eviction ladders consolidated to ui_gfx helpers
-    LATTER_CHECK(count_substr(w2_tf, "prepare_online_art_psram_if_cold(") == 5U);
-    LATTER_CHECK(w2_va.find("trim_psram_for_va_session()") != std::string::npos);
-    LATTER_CHECK(w2_as.find("trim_psram_for_va_session()") != std::string::npos);
+    // PSRAM eviction ladders consolidated to ui_bridge() helpers
+    LATTER_CHECK(w2_rt_cpp.find("prepare_online_art_psram_if_cold(") != std::string::npos);
+    LATTER_CHECK(w2_rt_cpp.find("trim_psram_for_va_session()") != std::string::npos);
   }
 }
 
@@ -2061,14 +1984,14 @@ void test_audio_path_and_intercom_arbitrator() {
 
   const std::string av_yaml = read_repo_files({
       "../../modules/audio_pipeline.yaml",
-      "../../modules/audio_scripts.yaml",
       "../../modules/voice_assistant.yaml",
   });
+  const std::string rt_cpp_ic = read_repo_file("../../components/latter_core/latter_runtime.cpp");
   LATTER_CHECK(av_yaml.find("id: va_echo_gate") == std::string::npos);
   LATTER_CHECK(av_yaml.find("id: send_doorbell_intercom_cmd") == std::string::npos);
   LATTER_CHECK(av_yaml.find("codecs: [FLAC, PCM]") != std::string::npos);
   LATTER_CHECK(av_yaml.find("timeout: 600ms") != std::string::npos);
-  LATTER_CHECK(av_yaml.find("in_explicit_pause_window(") != std::string::npos);
+  LATTER_CHECK(rt_cpp_ic.find("in_explicit_pause_window(") != std::string::npos);
   const std::string art_cpp = read_repo_file("../../components/latter_ui/ui_gfx_text_art.cpp");
   LATTER_CHECK(art_cpp.find("uni_mul == 256 && active_frame_endian_mode() == 1") != std::string::npos);
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
@@ -2142,14 +2065,9 @@ void test_profiler_timer_and_logging_policy() {
   const std::string prof_h = read_repo_file("../../include/latter_prof.h");
   const std::string disp_fw_yaml = read_repo_file("../../modules/latter_display_firmware.yaml");
   const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
-  const std::string sys_ui_sync_yaml = read_repo_file("../../modules/system_ui_sync.yaml");
-  const std::string sys_sync_src = read_repo_files({
-      "../../modules/system_ui_sync.yaml",
-      "../../components/latter_core/device_sync_controllers.cpp",
-  });
-  const std::string pwr_yaml = read_repo_file("../../modules/power_policy.yaml");
-  const std::string sleep_yaml = read_repo_file("../../modules/sleep_lifecycle.yaml");
-  const std::string axp_yaml = read_repo_file("../../modules/hal/pmu_axp2101.yaml");
+  const std::string rt_cpp_prof = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string dev_sync_cpp = read_repo_file("../../components/latter_core/device_sync_controllers.cpp");
+  const std::string pwr_batt_cpp = read_repo_file("../../components/latter_core/power_battery.cpp");
   const std::string batt_svc_yaml = read_repo_file("../../modules/battery_service.yaml");
   const std::string s3_chip_yaml = read_repo_file("../../modules/hal/chip_esp32s3.yaml");
   const std::string c6_radio_yaml = read_repo_file("../../modules/hal/radio_esp32c6_sdio.yaml");
@@ -2162,14 +2080,12 @@ void test_profiler_timer_and_logging_policy() {
   LATTER_CHECK(disp_fw_yaml.find("logger:") != std::string::npos);
   LATTER_CHECK(disp_fw_yaml.find("safe_mode:") != std::string::npos);
   LATTER_CHECK(disp_fw_yaml.find("!include gui.yaml") != std::string::npos);
-  LATTER_CHECK(sys_ui_sync_yaml.find("kCardSlotsPerPage") != std::string::npos);
-  LATTER_CHECK(sys_ui_sync_yaml.find("LATTER_CARD_SLOT_COUNT") == std::string::npos);
-  LATTER_CHECK(sys_sync_src.find("profiler_start(") != std::string::npos);
-  LATTER_CHECK(sys_sync_src.find("log_heap_summary()") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("profiler_is_expired(") != std::string::npos);
-  LATTER_CHECK(pwr_yaml.find("profiler_stop()") != std::string::npos);
-  LATTER_CHECK(sleep_yaml.find("Entering hibernate (reason=%s") != std::string::npos);
-  LATTER_CHECK(sys_core_yaml.find("900000U") != std::string::npos);
+  LATTER_CHECK(dev_sync_cpp.find("profiler_start(") != std::string::npos);
+  LATTER_CHECK(dev_sync_cpp.find("log_heap_summary()") != std::string::npos);
+  LATTER_CHECK(rt_cpp_prof.find("profiler_is_expired(") != std::string::npos);
+  LATTER_CHECK(rt_cpp_prof.find("profiler_stop()") != std::string::npos);
+  LATTER_CHECK(rt_cpp_prof.find("Entering hibernate (reason=%s") != std::string::npos);
+  LATTER_CHECK(rt_cpp_prof.find("900000U") != std::string::npos);
   LATTER_CHECK(sys_core_yaml.find("platform: wifi_signal") == std::string::npos);
   LATTER_CHECK(sys_core_yaml.find("platform: wifi_info") == std::string::npos);
   LATTER_CHECK(s3_chip_yaml.find("delta: 2.0") != std::string::npos);
@@ -2177,7 +2093,7 @@ void test_profiler_timer_and_logging_policy() {
   LATTER_CHECK(c6_radio_yaml.find("delta: 2.0") != std::string::npos);
   LATTER_CHECK(c6_radio_yaml.find("latter_ip_address") != std::string::npos);
   LATTER_CHECK(batt_svc_yaml.find("delta: 0.01") != std::string::npos);
-  LATTER_CHECK(axp_yaml.find("!bm.fault && latter_core::profiler_enabled()") != std::string::npos);
+  LATTER_CHECK(pwr_batt_cpp.find("!bm.fault && profiler_enabled()") != std::string::npos);
 
   // Main-loop stall guard OTA pre-begin threshold & cross-core ordering invariants.
   static_assert(kStallAbortMs == 30000U);
@@ -2209,7 +2125,7 @@ void test_profiler_timer_and_logging_policy() {
   LATTER_CHECK(start_fn_pos != std::string::npos && loop_task_pos != std::string::npos &&
                boot_log_pos != std::string::npos && boot_log_pos < loop_task_pos);
   LATTER_CHECK(stall_cpp.find("s_stall_rtc_record.magic != kStallLivePersistedMagic") != std::string::npos);
-  LATTER_CHECK(sys_core_yaml.find("latter_core::clear_persisted_fault_breadcrumbs();") != std::string::npos);
+  LATTER_CHECK(rt_cpp_prof.find("clear_persisted_fault_breadcrumbs();") != std::string::npos);
 
   // Persisted TWDT / stall / light-sleep fault breadcrumbs survive soft reboots/OTA until drained by log viewer
   {
@@ -2303,21 +2219,24 @@ void test_compiled_camera_and_power_supervisors() {
   rs.cameras.hud_active = true;
   rs.cameras.hud_timer = 1000U;
   cameras_state().camera_stream_url = "http://127.0.0.1/mjpeg";
-  const auto c_act = camera_supervisor_controller().step_250ms(7500U, false);
+  reset_test_spies();
+  camera_supervisor_controller().step_250ms(7500U);
   LATTER_CHECK(!rs.cameras.hud_active);
-  LATTER_CHECK(c_act.mark_dirty_full && c_act.schedule_disp && c_act.sync_stream);
+  LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0 &&
+               spy_ui_bridge().schedule_disp_calls > 0 &&
+               spy_runtime().sync_camera_stream_calls > 0);
 
   // Power supervisor 1s: forgotten game exits after 3 min untouched
   rs.nav.gui_page = PageId::GAMES;
   rs.nav.active_game = 1;
   rs.nav.sleep_start_time = 1000U;
   last_screen_wake_ms() = 1000U;
-  PowerSupervisor1sInputs p_in{};
-  p_in.panel_brightness_on = true;
-  p_in.last_touch_ms = 1000U;
-  const auto p_act = evaluate_power_supervisor_1s(182000U, p_in);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  spy_ui_bridge().last_touch_override = 1000U;
+  run_power_supervisor_1s(182000U);
   LATTER_CHECK(rs.nav.active_game == 0);
-  LATTER_CHECK(p_act.stop_alarm_sound && p_act.note_activity);
+  LATTER_CHECK(spy_runtime().stop_alarm_sound_calls > 0 && spy_ui_bridge().teardown_active_game_calls > 0);
 
   // Video client connect timeout budget (D-068) decoupled from teardown wait
   LATTER_CHECK(kVideoHttpConnectTimeoutMs == 8000U);
@@ -2342,20 +2261,34 @@ void test_compiled_camera_and_power_supervisors() {
   display_lifecycle().on_boot_active(1000U, rs.nav.display_power_state, rs.nav.sleep_start_time,
                                      rs.nav.standby_entered_ms);
   rs.hw_usb_connected = true;
-  const auto cam_usb_act = evaluate_power_supervisor_1s(306000U, p_in);
-  LATTER_CHECK(!cam_usb_act.navigate_home && !cam_usb_act.enter_standby && !cam_usb_act.turn_screen_off);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  spy_ui_bridge().last_touch_override = 1000U;
+  run_power_supervisor_1s(306000U);
+  LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0 &&
+               spy_runtime().enter_screensaver_calls == 0 &&
+               spy_runtime().turn_screen_off_calls == 0);
   LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::SINGLE &&
                rs.cameras.selected_idx == 2);
 #if !LATTER_IS_STATIONARY
   rs.hw_usb_connected = false;
   display_lifecycle().on_boot_active(1000U, rs.nav.display_power_state, rs.nav.sleep_start_time,
                                      rs.nav.standby_entered_ms);
-  const auto cam_batt_mid = evaluate_power_supervisor_1s(125000U, p_in);
-  LATTER_CHECK(!cam_batt_mid.navigate_home && !cam_batt_mid.enter_standby);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  spy_ui_bridge().last_touch_override = 1000U;
+  run_power_supervisor_1s(125000U);
+  LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0 &&
+               spy_runtime().enter_screensaver_calls == 0 &&
+               spy_runtime().turn_screen_off_calls == 0);
   display_lifecycle().on_boot_active(1000U, rs.nav.display_power_state, rs.nav.sleep_start_time,
                                      rs.nav.standby_entered_ms);
-  const auto cam_batt_cap = evaluate_power_supervisor_1s(306000U, p_in);
-  LATTER_CHECK(!cam_batt_cap.navigate_home && cam_batt_cap.enter_standby);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  spy_ui_bridge().last_touch_override = 1000U;
+  run_power_supervisor_1s(306000U);
+  LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0 &&
+               (spy_runtime().enter_screensaver_calls > 0 || spy_runtime().turn_screen_off_calls > 0));
   LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::SINGLE &&
                rs.cameras.selected_idx == 2);
 #endif
@@ -2432,15 +2365,20 @@ void test_compiled_camera_and_power_supervisors() {
     LATTER_CHECK(!should_wake_word_run(11000U, hw));  // <12s boot holdoff
     LATTER_CHECK(should_wake_word_run(13000U, hw));
 
-    const auto a_init = audio_1s_supervisor().step_1s(13000U, hw);
-    LATTER_CHECK(a_init.init_ww && !a_init.cancel_va_watchdog);
-    const auto a_sync = audio_1s_supervisor().step_1s(14000U, hw);
-    LATTER_CHECK(a_sync.sync_ww && !a_sync.cancel_va_watchdog);
+    reset_test_spies();
+    audio_1s_supervisor().step_1s(13000U, hw);
+    LATTER_CHECK(spy_runtime().apply_wake_word_sensitivities_calls == 1 && spy_runtime().cancel_va_calls == 0);
+    reset_test_spies();
+    audio_1s_supervisor().step_1s(14000U, hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 1 && spy_runtime().cancel_va_calls == 0);
 
     // Stuck VA watchdog (>35s idle with va_running == false)
     r_au.voice.active = true;
-    LATTER_CHECK(!audio_1s_supervisor().step_1s(15000U, hw).cancel_va_watchdog);
-    LATTER_CHECK(audio_1s_supervisor().step_1s(51000U, hw).cancel_va_watchdog);
+    reset_test_spies();
+    audio_1s_supervisor().step_1s(15000U, hw);
+    LATTER_CHECK(spy_runtime().cancel_va_calls == 0);
+    audio_1s_supervisor().step_1s(51000U, hw);
+    LATTER_CHECK(spy_runtime().cancel_va_calls == 1);
     r_au.voice.active = false;
   }
 
@@ -2600,8 +2538,11 @@ void test_compiled_camera_and_power_supervisors() {
     AudioHwSnapshot dict_hw{};
     dict_hw.wifi_connected = true;
     dict_hw.mww_running = false;
-    (void)audio_1s_supervisor().step_1s(22200U, dict_hw);  // init_ww
-    LATTER_CHECK(!audio_1s_supervisor().step_1s(23200U, dict_hw).sync_ww);
+    reset_test_spies();
+    audio_1s_supervisor().step_1s(22200U, dict_hw);  // init_ww
+    reset_test_spies();
+    audio_1s_supervisor().step_1s(23200U, dict_hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 0);
     // Finish dictation -> speaker path & DAC immediately recover for playing local music
     (void)handle_va_stt_end_dictation("hello", 23300U);
     d = resolve_audio_hw_state(23300U, hw);
@@ -2656,17 +2597,30 @@ void test_compiled_camera_and_power_supervisors() {
     Audio1sSupervisorController sup_dma{};
     AudioHwSnapshot dma_hw{};
     dma_hw.wifi_connected = true;
-    (void)sup_dma.step_1s(13000U, dma_hw);  // init_ww
+    reset_test_spies();
+    sup_dma.step_1s(13000U, dma_hw);  // init_ww
     dma_hw.phys_spk_running = true;
-    LATTER_CHECK(!sup_dma.step_1s(14000U, dma_hw).sync_ww);
+    reset_test_spies();
+    sup_dma.step_1s(14000U, dma_hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 0);
     dma_hw.phys_spk_running = false;
-    LATTER_CHECK(sup_dma.step_1s(15000U, dma_hw).sync_ww);
-    LATTER_CHECK(!sup_dma.step_1s(16000U, dma_hw).sync_ww);
+    reset_test_spies();
+    sup_dma.step_1s(15000U, dma_hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 1);
+    reset_test_spies();
+    sup_dma.step_1s(16000U, dma_hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 0);
     dma_hw.mic_running = true;
-    LATTER_CHECK(!sup_dma.step_1s(17000U, dma_hw).sync_ww);
+    reset_test_spies();
+    sup_dma.step_1s(17000U, dma_hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 0);
     dma_hw.mic_running = false;
-    LATTER_CHECK(sup_dma.step_1s(18000U, dma_hw).sync_ww);
-    LATTER_CHECK(!sup_dma.step_1s(19000U, dma_hw).sync_ww);
+    reset_test_spies();
+    sup_dma.step_1s(18000U, dma_hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 1);
+    reset_test_spies();
+    sup_dma.step_1s(19000U, dma_hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 0);
 
     // 6. Multi-turn echo gate mutes mic & restores AudioSessionPhase::VaListening after SettleUnmute
     rs_hw.voice.active = true;
@@ -2822,9 +2776,12 @@ void test_compiled_camera_and_power_supervisors() {
       Audio1sSupervisorController sup_retry{};
       AudioHwSnapshot retry_hw{};
       retry_hw.wifi_connected = true;
-      (void)sup_retry.step_1s(13000U, retry_hw);  // init_ww
+      reset_test_spies();
+      sup_retry.step_1s(13000U, retry_hw);  // init_ww
       rs_hw.voice.active = true;
-      LATTER_CHECK(sup_retry.step_1s(14000U, retry_hw).sync_ww);
+      reset_test_spies();
+      sup_retry.step_1s(14000U, retry_hw);
+      LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 1);
       rs_hw.voice.active = false;
 
       // Subsequent standby call while failed wake retained last_stby==1 must NOT overwrite saved snapshots.
@@ -2864,19 +2821,15 @@ void test_compiled_camera_and_power_supervisors() {
     // 12. Track 3.3 + ESPHome 2026.12 platform upgrades: is_played_out(), wake_word_audio, task_core,
     // on_client_synced, api_keepalive, and single-key ESPPreferenceObject::sync()
     {
-      const std::string audio_scripts_yaml = read_repo_file("../../modules/audio_scripts.yaml");
+      const std::string rt_cpp_t33 = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+      const std::string rt_h_t33 = read_repo_file("../../components/latter_core/latter_runtime.h");
       const std::string audio_pipe_yaml_chk = read_repo_file("../../modules/audio_pipeline.yaml");
       const std::string va_yaml_chk = read_repo_file("../../modules/voice_assistant.yaml");
       const std::string sys_core_chk = read_repo_file("../../modules/system_core.yaml");
       const std::string nvs_snap_cpp = read_repo_file("../../components/latter_core/state_nvs_snapshot.cpp");
-      LATTER_CHECK(audio_scripts_yaml.find("script.wait: pause_all_music") != std::string::npos);
-      LATTER_CHECK(audio_scripts_yaml.find("script.stop: pause_all_music") != std::string::npos);
-      LATTER_CHECK(audio_scripts_yaml.find("id(media_mixing_input).is_stopped() || id(media_mixing_input).is_played_out()") != std::string::npos);
-      LATTER_CHECK(audio_scripts_yaml.find("id(va).is_wake_word_audio_active()") != std::string::npos);
-      LATTER_CHECK(audio_scripts_yaml.find("script.wait: sync_audio_hw_state") != std::string::npos);
-      LATTER_CHECK(audio_scripts_yaml.find("delay: 40ms") == std::string::npos);
-      LATTER_CHECK(audio_pipe_yaml_chk.find("is_played_out()") != std::string::npos);
-      LATTER_CHECK(va_yaml_chk.find("script.wait: pause_all_music") != std::string::npos);
+      LATTER_CHECK(rt_h_t33.find("is_played_out()") != std::string::npos);
+      LATTER_CHECK(rt_h_t33.find("is_wake_word_audio_active()") != std::string::npos);
+      LATTER_CHECK(audio_pipe_yaml_chk.find("on_play:") != std::string::npos);
       LATTER_CHECK(va_yaml_chk.find("delay: 150ms") == std::string::npos);
       LATTER_CHECK(va_yaml_chk.find("task_core: 1") != std::string::npos);
       LATTER_CHECK(va_yaml_chk.find("wake_word_audio:") != std::string::npos);
@@ -2888,6 +2841,7 @@ void test_compiled_camera_and_power_supervisors() {
       LATTER_CHECK(nvs_snap_cpp.find("nvs_commit(nvs)") != std::string::npos);
       LATTER_CHECK(nvs_snap_cpp.find("global_preferences->sync()") == std::string::npos);
       LATTER_CHECK(va_yaml_chk.find("delay: 200ms") == std::string::npos);
+      LATTER_CHECK(rt_cpp_t33.find("AudioHwStage::") != std::string::npos);
     }
 
     // 13. Pre-v0.9.0 Batch 1A regression checks: silent wake_word_verifying, IntercomSessionController
@@ -3048,15 +3002,16 @@ void test_video_fetchers_and_intercom() {
     LATTER_CHECK(grid_url.find("v=12345") != std::string::npos);
   }
 
-  // 6. dismiss_active_alert_banner requests resync_camera_stream when live popup closes on CAMERAS
+  // 6. dismiss_active_alert_banner invokes sync_camera_stream() when live popup closes on CAMERAS
   {
     reset_runtime_state();
+    reset_test_spies();
     auto &rs = runtime_state();
     rs.nav.gui_page = PageId::CAMERAS;
     rs.alert.active = true;
     rs.cameras.doorbell_live_popup_active = true;
-    const auto out = dismiss_active_alert_banner(5000U);
-    LATTER_CHECK(out.resync_camera_stream);
+    dismiss_active_alert_banner(5000U);
+    LATTER_CHECK(spy_runtime().sync_camera_stream_calls == 1);
     LATTER_CHECK(!rs.alert.active && !rs.cameras.doorbell_live_popup_active);
   }
 
@@ -3136,24 +3091,40 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
     uint32_t eff = 0U;
     LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Digital Rain", chg, eff));
     device_prefs_state().last_effects = eff;
-    const auto plan = evaluate_device_prefs_effects(11000U, 1000U, true);
-    LATTER_CHECK(!plan.turn_screen_off && !plan.wake_to_active);
-    LATTER_CHECK(plan.apply_power_policy && plan.mark_dirty_full && plan.schedule_disp);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 1000U;
+    apply_device_prefs_effects_now(11000U);
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 && spy_runtime().wake_to_active_calls == 0);
+    LATTER_CHECK(spy_runtime().apply_power_policy_calls > 0 &&
+                 spy_ui_bridge().mark_dirty_full_calls > 0 &&
+                 spy_ui_bridge().schedule_disp_calls > 0);
   }
   {
     PrefMask chg{};
     uint32_t eff = 0U;
     LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Clock Face", chg, eff));
     device_prefs_state().last_effects = eff;
-    const auto plan1 = evaluate_device_prefs_effects(11500U, 1000U, true);
-    LATTER_CHECK(!plan1.turn_screen_off && !plan1.wake_to_active && plan1.schedule_disp);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 1000U;
+    apply_device_prefs_effects_now(11500U);
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 &&
+                 spy_runtime().wake_to_active_calls == 0 &&
+                 spy_ui_bridge().schedule_disp_calls > 0);
 
     chg = PrefMask{};
     eff = 0U;
     LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_CLOCK_FACE, "Hybrid Ring", chg, eff));
     device_prefs_state().last_effects = eff;
-    const auto plan2 = evaluate_device_prefs_effects(12000U, 1000U, true);
-    LATTER_CHECK(!plan2.turn_screen_off && !plan2.wake_to_active && plan2.apply_power_policy && plan2.schedule_disp);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 1000U;
+    apply_device_prefs_effects_now(12000U);
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 &&
+                 spy_runtime().wake_to_active_calls == 0 &&
+                 spy_runtime().apply_power_policy_calls > 0 &&
+                 spy_ui_bridge().schedule_disp_calls > 0);
   }
 
   // 2. Explicitly setting screensaver_mode to "Never" exits preview cleanly on all boards
@@ -3162,11 +3133,14 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
     uint32_t eff = 0U;
     LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_MODE, "Never", chg, eff));
     device_prefs_state().last_effects = eff;
-    const auto plan = evaluate_device_prefs_effects(13000U, 1000U, true);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 1000U;
+    apply_device_prefs_effects_now(13000U);
 #if LATTER_IS_STATIONARY
-    LATTER_CHECK(plan.wake_to_active);
+    LATTER_CHECK(spy_runtime().wake_to_active_calls > 0);
 #else
-    LATTER_CHECK(plan.turn_screen_off);
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls > 0);
 #endif
   }
 
@@ -3181,8 +3155,11 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
     uint32_t eff = 0U;
     LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Orbital Orrery", chg, eff));
     device_prefs_state().last_effects = eff;
-    const auto plan = evaluate_device_prefs_effects(15000U, 1000U, true);
-    LATTER_CHECK(plan.turn_screen_off);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 1000U;
+    apply_device_prefs_effects_now(15000U);
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls > 0);
   }
 #endif
 
@@ -3255,9 +3232,14 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
     uint32_t eff = 0U;
     LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Starfield", chg, eff));
     device_prefs_state().last_effects = eff;
-    const auto edit_plan = evaluate_device_prefs_effects(21000U, 1000U, true);
-    LATTER_CHECK(!edit_plan.turn_screen_off && !edit_plan.wake_to_active);
-    LATTER_CHECK(edit_plan.apply_power_policy && edit_plan.sync_display_brightness && edit_plan.schedule_disp);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 1000U;
+    apply_device_prefs_effects_now(21000U);
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 && spy_runtime().wake_to_active_calls == 0);
+    LATTER_CHECK(spy_runtime().apply_power_policy_calls > 0 &&
+                 spy_runtime().sync_display_brightness_calls > 0 &&
+                 spy_ui_bridge().schedule_disp_calls > 0);
 
     // Waking clears manual_screensaver; subsequent automatic Idle Bedtime uses Ambient Clock at 0.35x dim
     bool wake_greet = false;
@@ -3333,8 +3315,9 @@ void test_hibernate_wake_boot_sync_gate_and_timing() {
                                          hello_sync_state().post_hello_settled_ms,
                                          kBleColdBootStaggerMs));
   LATTER_CHECK(should_wake_word_run(3600U, hw));
-  const auto early_act = audio_1s_supervisor().step_1s(3600U, hw);
-  LATTER_CHECK(early_act.init_ww);
+  reset_test_spies();
+  audio_1s_supervisor().step_1s(3600U, hw);
+  LATTER_CHECK(spy_runtime().apply_wake_word_sensitivities_calls == 1);
 
   // 2. First-write-wins latch: a mid-session reconnect must never clobber boot milestones.
   apply_api_ha_connected_state(45000U);
@@ -3413,10 +3396,12 @@ void test_wave3_audio_intercom_and_screenoff_hardening() {
     hw.wifi_connected = true;
     hw.mww_running = false;
     rs.nav.active_game = 1;
-    (void)audio_1s_supervisor().step_1s(20000U, hw);
+    reset_test_spies();
+    audio_1s_supervisor().step_1s(20000U, hw);
     rs.nav.active_game = 0;
-    const auto act = audio_1s_supervisor().step_1s(21000U, hw);
-    LATTER_CHECK(act.sync_ww);
+    reset_test_spies();
+    audio_1s_supervisor().step_1s(21000U, hw);
+    LATTER_CHECK(spy_runtime().sync_audio_hw_calls == 1);
   }
 
   // 3. B1: should_audio_codecs_standby works uniformly (including stationary panels) when WW is Disabled / Bedtime-muted
@@ -3449,7 +3434,7 @@ void test_wave3_audio_intercom_and_screenoff_hardening() {
     rs.cameras.doorbell_live_popup_active = true;
     intercom_session().start_listen(30000U);
     LATTER_CHECK(cam_listen_active());
-    (void)dismiss_active_alert_banner(30500U);
+    dismiss_active_alert_banner(30500U);
     LATTER_CHECK(!cam_listen_active() && !cam_call_active() && stop_hw_calls == 1);
     intercom_session().bind_host_stop_hw(nullptr);
   }
@@ -3727,6 +3712,293 @@ void test_ota_progress_redraw_cadence() {
   reset_runtime_state();
 }
 
+void test_phase3_hal_registry_and_multitouch_decoders() {
+  using namespace latter_core;
+  using namespace latter_core::hal;
+
+  // 1. HalRegistry: default Null* safety, mock virtual dispatch across all 6 HAL slots, nullptr & reset fallback.
+  {
+    struct MockCodec final : public IAudioCodec {
+      int init_calls{0}, ramp_calls{0}, mute_calls{0}, standby_calls{0}, csm_calls{0}, hib_calls{0}, reset_calls{0};
+      bool last_mute{false}, last_standby{false};
+      const char *name() const noexcept override { return "mock_es8311"; }
+      bool has_separate_adc() const noexcept override { return true; }
+      void init_low_emi(int, int, int, int) noexcept override { ++init_calls; }
+      void configure_soft_ramp() noexcept override { ++ramp_calls; }
+      void set_dac_mute(bool m) noexcept override { ++mute_calls; last_mute = m; }
+      void set_standby(bool s) noexcept override { ++standby_calls; last_standby = s; }
+      void latch_adc_csm() noexcept override { ++csm_calls; }
+      void hibernate() noexcept override { ++hib_calls; }
+      void reset_standby_state() noexcept override { ++reset_calls; }
+    };
+    struct MockPmu final : public IBatteryPmu {
+      int boot_calls{0}, init_calls{0}, poll_calls{0}, hib_calls{0};
+      int32_t last_alarm_sec{-2};
+      const char *name() const noexcept override { return "mock_axp2101"; }
+      bool present() const noexcept override { return true; }
+      void boot_battery_check() noexcept override { ++boot_calls; }
+      void init() noexcept override { ++init_calls; }
+      void poll_1s(uint32_t, bool, bool, int) noexcept override { ++poll_calls; }
+      bool read_die_temp_c(float &out) noexcept override { out = 41.5f; return true; }
+      int read_gauge_pct() noexcept override { return 83; }
+      void enter_hibernate_or_alarm_sleep(int32_t s) noexcept override { ++hib_calls; last_alarm_sec = s; }
+    };
+    struct MockRtc final : public IRtcDriver {
+      int restore_calls{0}, sync_calls{0};
+      const char *name() const noexcept override { return "mock_pcf85063"; }
+      bool present() const noexcept override { return true; }
+      bool restore_system_clock() noexcept override { ++restore_calls; return true; }
+      bool sync_from_system_clock() noexcept override { ++sync_calls; return true; }
+    };
+    struct MockImu final : public IImuDriver {
+      int mode_calls{0}, wom_calls{0}, hib_calls{0};
+      ImuPowerMode last_mode{ImuPowerMode::Off};
+      const char *name() const noexcept override { return "mock_qmi8658"; }
+      bool present() const noexcept override { return true; }
+      void set_power_mode(ImuPowerMode m, uint32_t, bool) noexcept override { ++mode_calls; last_mode = m; }
+      bool on_wom_interrupt(uint32_t) noexcept override { ++wom_calls; return true; }
+      void hibernate() noexcept override { ++hib_calls; }
+    };
+    struct MockPowerSleep final : public IPowerSleepHal {
+      int init_calls{0}, apply_calls{0}, poll_calls{0}, grace_calls{0}, holds_cfg_calls{0};
+      int release_holds_calls{0}, apply_holds_calls{0}, release_key_calls{0}, note_imu_calls{0};
+      size_t last_hold_count{0};
+      const char *name() const noexcept override { return "mock_esp32s3_pm"; }
+      void init() noexcept override { ++init_calls; }
+      void apply(bool, uint32_t) noexcept override { ++apply_calls; }
+      void poll_loop(uint32_t) noexcept override { ++poll_calls; }
+      void arm_wake_grace(uint32_t) noexcept override { ++grace_calls; }
+      void configure_hibernate_holds(const HibernateHoldPin *, size_t n) noexcept override {
+        ++holds_cfg_calls;
+        last_hold_count = n;
+      }
+      void release_deep_sleep_holds() noexcept override { ++release_holds_calls; }
+      void apply_deep_sleep_holds() noexcept override { ++apply_holds_calls; }
+      void release_pwr_key_wake_pad() noexcept override { ++release_key_calls; }
+      void note_imu(bool, uint32_t) noexcept override { ++note_imu_calls; }
+    };
+    struct MockTouch final : public ITouchDriver {
+      int pump_calls{0}, sleep_calls{0}, recover_calls{0}, restart_calls{0};
+      bool last_sleep{false};
+      TouchFrame frame{};
+      const char *name() const noexcept override { return "mock_gt911"; }
+      uint8_t max_points() const noexcept override { return 5U; }
+      bool is_ready() const noexcept override { return true; }
+      void pump() noexcept override { ++pump_calls; }
+      void set_sleep_mode(bool s) noexcept override { ++sleep_calls; last_sleep = s; }
+      void recover_if_failed(uint32_t) noexcept override { ++recover_calls; }
+      void prepare_for_restart() noexcept override { ++restart_calls; }
+      TouchFrame last_frame() const noexcept override { return frame; }
+    };
+
+    auto &reg = hal_registry();
+    reg.reset_to_defaults();
+    LATTER_CHECK(std::string_view(hal_audio_codec().name()) == "none" && !hal_audio_codec().has_separate_adc());
+    LATTER_CHECK(std::string_view(hal_battery_pmu().name()) == "none" && !hal_battery_pmu().present());
+    float tmp_c = 99.0f;
+    LATTER_CHECK(!hal_battery_pmu().read_die_temp_c(tmp_c) && tmp_c == 0.0f && hal_battery_pmu().read_gauge_pct() == -1);
+    LATTER_CHECK(std::string_view(hal_rtc().name()) == "none" && !hal_rtc().present() && !hal_rtc().restore_system_clock());
+    LATTER_CHECK(std::string_view(hal_imu().name()) == "none" && !hal_imu().present() && !hal_imu().on_wom_interrupt(100U));
+    LATTER_CHECK(std::string_view(hal_power_sleep().name()) == "none");
+    LATTER_CHECK(std::string_view(hal_touch().name()) == "none" && hal_touch().max_points() == 0U && !hal_touch().is_ready());
+    LATTER_CHECK(hal_touch().last_frame().empty());
+
+    MockCodec codec{};
+    MockPmu pmu{};
+    MockRtc rtc{};
+    MockImu imu{};
+    MockPowerSleep pm{};
+    MockTouch touch{};
+    touch.frame.count = 2U;
+    touch.frame.points[0] = TouchPointState{0U, 100, 120, true};
+    touch.frame.points[1] = TouchPointState{1U, 200, 220, true};
+
+    reg.set_audio_codec(&codec);
+    reg.set_battery_pmu(&pmu);
+    reg.set_rtc(&rtc);
+    reg.set_imu(&imu);
+    reg.set_power_sleep(&pm);
+    reg.set_touch(&touch);
+
+    LATTER_CHECK(std::string_view(hal_audio_codec().name()) == "mock_es8311" && hal_audio_codec().has_separate_adc());
+    hal_audio_codec().init_low_emi(16, 41, 45, 0);
+    hal_audio_codec().configure_soft_ramp();
+    hal_audio_codec().set_dac_mute(true);
+    hal_audio_codec().set_standby(true);
+    hal_audio_codec().latch_adc_csm();
+    hal_audio_codec().hibernate();
+    hal_audio_codec().reset_standby_state();
+    LATTER_CHECK(codec.init_calls == 1 && codec.ramp_calls == 1 && codec.mute_calls == 1 && codec.last_mute &&
+                 codec.standby_calls == 1 && codec.last_standby && codec.csm_calls == 1 && codec.hib_calls == 1 &&
+                 codec.reset_calls == 1);
+
+    LATTER_CHECK(std::string_view(hal_battery_pmu().name()) == "mock_axp2101" && hal_battery_pmu().present());
+    hal_battery_pmu().boot_battery_check();
+    hal_battery_pmu().init();
+    hal_battery_pmu().poll_1s(5000U, false, false, 0);
+    LATTER_CHECK(hal_battery_pmu().read_die_temp_c(tmp_c) && std::fabs(tmp_c - 41.5f) < 0.01f);
+    LATTER_CHECK(hal_battery_pmu().read_gauge_pct() == 83);
+    hal_battery_pmu().enter_hibernate_or_alarm_sleep(900);
+    LATTER_CHECK(pmu.boot_calls == 1 && pmu.init_calls == 1 && pmu.poll_calls == 1 &&
+                 pmu.hib_calls == 1 && pmu.last_alarm_sec == 900);
+
+    LATTER_CHECK(hal_rtc().present() && hal_rtc().restore_system_clock() && hal_rtc().sync_from_system_clock());
+    LATTER_CHECK(rtc.restore_calls == 1 && rtc.sync_calls == 1);
+
+    LATTER_CHECK(hal_imu().present());
+    hal_imu().set_power_mode(ImuPowerMode::WakeOnMotion, 6000U, false);
+    LATTER_CHECK(hal_imu().on_wom_interrupt(6100U));
+    hal_imu().hibernate();
+    LATTER_CHECK(imu.mode_calls == 1 && imu.last_mode == ImuPowerMode::WakeOnMotion &&
+                 imu.wom_calls == 1 && imu.hib_calls == 1);
+
+    const HibernateHoldPin holds[2] = {{46, 0U}, {12, 1U}};
+    hal_power_sleep().init();
+    hal_power_sleep().apply(true, 1U);
+    hal_power_sleep().poll_loop(7000U);
+    hal_power_sleep().arm_wake_grace(7100U);
+    hal_power_sleep().configure_hibernate_holds(holds, 2U);
+    hal_power_sleep().release_deep_sleep_holds();
+    hal_power_sleep().apply_deep_sleep_holds();
+    hal_power_sleep().release_pwr_key_wake_pad();
+    hal_power_sleep().note_imu(true, 3U);
+    LATTER_CHECK(pm.init_calls == 1 && pm.apply_calls == 1 && pm.poll_calls == 1 && pm.grace_calls == 1 &&
+                 pm.holds_cfg_calls == 1 && pm.last_hold_count == 2U && pm.release_holds_calls == 1 &&
+                 pm.apply_holds_calls == 1 && pm.release_key_calls == 1 && pm.note_imu_calls == 1);
+
+    LATTER_CHECK(hal_touch().max_points() == 5U && hal_touch().is_ready());
+    hal_touch_pump();
+    hal_touch_set_sleep_mode(true);
+    hal_touch_recover_if_failed(8000U);
+    hal_touch_prepare_for_restart();
+    const TouchFrame tf = hal_touch().last_frame();
+    LATTER_CHECK(tf.count == 2U && tf.find_id(1U) != nullptr && tf.find_id(1U)->x == 200 &&
+                 tf.find_id(9U) == nullptr);
+    LATTER_CHECK(touch.pump_calls == 1 && touch.sleep_calls == 1 && touch.last_sleep &&
+                 touch.recover_calls == 1 && touch.restart_calls == 1);
+
+    // nullptr sets revert safely to Null* defaults, and reset_to_defaults() restores every slot.
+    reg.set_touch(nullptr);
+    LATTER_CHECK(std::string_view(hal_touch().name()) == "none" && !hal_touch().is_ready());
+    reg.reset_to_defaults();
+    LATTER_CHECK(std::string_view(hal_audio_codec().name()) == "none");
+    LATTER_CHECK(std::string_view(hal_battery_pmu().name()) == "none");
+    LATTER_CHECK(std::string_view(hal_rtc().name()) == "none");
+    LATTER_CHECK(std::string_view(hal_imu().name()) == "none");
+    LATTER_CHECK(std::string_view(hal_power_sleep().name()) == "none");
+  }
+
+  // 2. Multi-touch TouchFrame[5] decoders across all 4 controller families in include/hal_touch.h
+  {
+    // 2a. FocalTech FT5x06 / FT6336 / FT3168 (REG 0x02: count + up to 5 x 6-byte records)
+    LATTER_CHECK(decode_focaltech_multitouch(nullptr, 5U).kind == TouchSampleKind::Invalid);
+    const uint8_t ft_short[4] = {0x01U, 0x00U, 0x10U, 0x00U};
+    LATTER_CHECK(decode_focaltech_multitouch(ft_short, 4U).kind == TouchSampleKind::Invalid);
+    const uint8_t ft_cnt0[5] = {0x00U, 0U, 0U, 0U, 0U};
+    LATTER_CHECK(decode_focaltech_multitouch(ft_cnt0, 5U).kind == TouchSampleKind::Released);
+    const uint8_t ft_cnt6[5] = {0x06U, 0U, 0U, 0U, 0U};
+    LATTER_CHECK(decode_focaltech_multitouch(ft_cnt6, 5U).kind == TouchSampleKind::Invalid);
+
+    // 5-point full FocalTech frame (press=0x00, contact=0x80)
+    uint8_t ft5[31]{};
+    ft5[0] = 0x05U;
+    for (uint8_t i = 0U; i < 5U; ++i) {
+      const uint16_t x = static_cast<uint16_t>(100U + i * 75U);
+      const uint16_t y = static_cast<uint16_t>(50U + i * 60U);
+      const uint8_t ev = (i % 2U == 0U) ? 0x00U : 0x80U;
+      const size_t off = 1U + static_cast<size_t>(i) * 6U;
+      ft5[off] = static_cast<uint8_t>(ev | ((x >> 8U) & 0x0FU));
+      ft5[off + 1U] = static_cast<uint8_t>(x & 0xFFU);
+      ft5[off + 2U] = static_cast<uint8_t>((i << 4U) | ((y >> 8U) & 0x0FU));
+      ft5[off + 3U] = static_cast<uint8_t>(y & 0xFFU);
+    }
+    const auto r_ft5 = decode_focaltech_multitouch(ft5, sizeof(ft5));
+    LATTER_CHECK(r_ft5.kind == TouchSampleKind::Contact && r_ft5.count == 5U && !r_ft5.ack_buffer);
+    for (uint8_t i = 0U; i < 5U; ++i) {
+      LATTER_CHECK(r_ft5.points[i].id == i &&
+                   r_ft5.points[i].raw_x == static_cast<int16_t>(100 + i * 75) &&
+                   r_ft5.points[i].raw_y == static_cast<int16_t>(50 + i * 60));
+    }
+
+    // 2-point FocalTech frame where pt0 is Lift (event_flag=0x01 -> 0x40) and pt1 is Contact (0x80)
+    uint8_t ft_lift[13]{};
+    ft_lift[0] = 0x02U;
+    ft_lift[1] = 0x40U; ft_lift[2] = 0x10U; ft_lift[3] = 0x00U; ft_lift[4] = 0x20U;
+    ft_lift[7] = 0x81U; ft_lift[8] = 0x2CU; ft_lift[9] = 0x30U; ft_lift[10] = 0xF0U;  // id=3, x=300, y=240
+    const auto r_ft_lift = decode_focaltech_multitouch(ft_lift, sizeof(ft_lift));
+    LATTER_CHECK(r_ft_lift.kind == TouchSampleKind::Contact && r_ft_lift.count == 1U &&
+                 r_ft_lift.points[0].id == 3U && r_ft_lift.points[0].raw_x == 300 &&
+                 r_ft_lift.points[0].raw_y == 240);
+    ft_lift[7] = 0x41U;  // Both lifted -> Released
+    LATTER_CHECK(decode_focaltech_multitouch(ft_lift, sizeof(ft_lift)).kind == TouchSampleKind::Released);
+
+    // 2b. Goodix GT911 (status 0x814E + 8 bytes/point at 0x814F)
+    const auto r_gt_nr = decode_gt911_multitouch(0x02U, nullptr, 0U);
+    LATTER_CHECK(r_gt_nr.kind == TouchSampleKind::NotReady && !r_gt_nr.ack_buffer);
+    const auto r_gt_rel = decode_gt911_multitouch(0x80U, nullptr, 0U);
+    LATTER_CHECK(r_gt_rel.kind == TouchSampleKind::Released && r_gt_rel.ack_buffer);
+    const auto r_gt_inv = decode_gt911_multitouch(0x86U, nullptr, 0U);
+    LATTER_CHECK(r_gt_inv.kind == TouchSampleKind::Invalid && r_gt_inv.ack_buffer);
+
+    uint8_t gt5[40]{};
+    for (uint8_t i = 0U; i < 5U; ++i) {
+      const uint16_t x = static_cast<uint16_t>(120U + i * 110U);
+      const uint16_t y = static_cast<uint16_t>(80U + i * 95U);
+      const size_t off = static_cast<size_t>(i) * 8U;
+      gt5[off] = static_cast<uint8_t>(i + 1U);
+      gt5[off + 1U] = static_cast<uint8_t>(x & 0xFFU);
+      gt5[off + 2U] = static_cast<uint8_t>(x >> 8U);
+      gt5[off + 3U] = static_cast<uint8_t>(y & 0xFFU);
+      gt5[off + 4U] = static_cast<uint8_t>(y >> 8U);
+    }
+    const auto r_gt5 = decode_gt911_multitouch(0x85U, gt5, sizeof(gt5));
+    LATTER_CHECK(r_gt5.kind == TouchSampleKind::Contact && r_gt5.ack_buffer && r_gt5.count == 5U);
+    for (uint8_t i = 0U; i < 5U; ++i) {
+      LATTER_CHECK(r_gt5.points[i].id == static_cast<uint8_t>(i + 1U) &&
+                   r_gt5.points[i].raw_x == static_cast<int16_t>(120 + i * 110) &&
+                   r_gt5.points[i].raw_y == static_cast<int16_t>(80 + i * 95));
+    }
+
+    // 2c. Hynitron CST9217 (7-byte header + optional 5 bytes/point extra_pts; sync byte 0xAB)
+    auto pack_cst_pt = [](uint8_t dst[5], uint8_t id, uint8_t ev, uint16_t x, uint16_t y) {
+      dst[0] = static_cast<uint8_t>((id << 4U) | (ev & 0x0FU));
+      dst[1] = static_cast<uint8_t>((x >> 4U) & 0xFFU);
+      dst[2] = static_cast<uint8_t>((y >> 4U) & 0xFFU);
+      dst[3] = static_cast<uint8_t>(((x & 0x0FU) << 4U) | (y & 0x0FU));
+      dst[4] = 0x20U;
+    };
+    uint8_t cst_hdr[7]{};
+    cst_hdr[6] = 0x00U;  // missing 0xAB sync -> NotReady
+    LATTER_CHECK(decode_cst9217_multitouch(cst_hdr).kind == TouchSampleKind::NotReady);
+    cst_hdr[5] = 0x00U;
+    cst_hdr[6] = 0xABU;  // 0 fingers -> Released
+    LATTER_CHECK(decode_cst9217_multitouch(cst_hdr).kind == TouchSampleKind::Released);
+
+    // 5-point CST9217 frame with num_touches=7 clamped cleanly to 5
+    pack_cst_pt(cst_hdr, 0U, 0x06U, 372U, 466U);
+    cst_hdr[5] = 0x07U;
+    cst_hdr[6] = 0xABU;
+    uint8_t cst_extra[20]{};
+    for (uint8_t i = 1U; i < 5U; ++i) {
+      pack_cst_pt(cst_extra + static_cast<size_t>(i - 1U) * 5U, i, 0x06U,
+                  static_cast<uint16_t>(100U + i * 50U), static_cast<uint16_t>(200U + i * 40U));
+    }
+    const auto r_cst5 = decode_cst9217_multitouch(cst_hdr, cst_extra, sizeof(cst_extra));
+    LATTER_CHECK(r_cst5.kind == TouchSampleKind::Contact && r_cst5.count == 5U);
+    LATTER_CHECK(r_cst5.points[0].id == 0U && r_cst5.points[0].raw_x == 372 && r_cst5.points[0].raw_y == 466);
+    LATTER_CHECK(r_cst5.points[4].id == 4U && r_cst5.points[4].raw_x == 300 && r_cst5.points[4].raw_y == 360);
+
+    // 2d. Hynitron CST816S (1-point hardware wrapped into TouchDecodedMultiFrame)
+    LATTER_CHECK(decode_cst816s_multitouch(nullptr).kind == TouchSampleKind::Invalid);
+    const uint8_t c816_pt[6] = {0x00U, 0x01U, 0x80U, 0xFAU, 0x01U, 0x04U};
+    const auto r_816 = decode_cst816s_multitouch(c816_pt);
+    LATTER_CHECK(r_816.kind == TouchSampleKind::Contact && r_816.count == 1U &&
+                 r_816.points[0].id == 0U && r_816.points[0].raw_x == 250 && r_816.points[0].raw_y == 260);
+    const uint8_t c816_rel[6] = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU};
+    LATTER_CHECK(decode_cst816s_multitouch(c816_rel).kind == TouchSampleKind::Released);
+  }
+}
+
 }  // namespace
 
 void run_power_audio_hal_tests() {
@@ -3747,6 +4019,7 @@ void run_power_audio_hal_tests() {
   test_pocket_telemetry_va_rpc_and_usb_soc_slew();
   test_pwm_prof_log_throttle();
   test_ota_progress_redraw_cadence();
+  test_phase3_hal_registry_and_multitouch_decoders();
 }
 
 }  // namespace latter_test

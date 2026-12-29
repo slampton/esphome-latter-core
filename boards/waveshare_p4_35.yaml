@@ -46,6 +46,7 @@ substitutions:
   i2s_din_pin: GPIO11
   i2s_dout_pin: GPIO9
 
+# BEGIN GENERATED: tools/new_board.py --sync-boards (do not edit by hand)
 latter_core:
   board_id: waveshare_p4_35
   ble_minor: 4
@@ -70,15 +71,19 @@ latter_core:
     duty_min_pm: 1
     duty_max_pm: 1000
   power:
-    # Fitted cell (boards/facts power.battery_mah): the charge profile, state of charge and cutoff derive
-    # from it (include/hal_battery.h)
     battery_mah: 500
     pwr_key_pin: 49
     pwr_key_active_high: true
-    c6_reset_pin: 54  # C6 CHIP_PU (esp32_hosted reset_pin; R25 10k pull-up): held low in alarm-sleep
+    c6_reset_pin: 54
     pmu_ts_disable: true
     pmu_dcdc_keep_mask: 0x01
     pmu_ldo_keep_mask: 0x001
+    hibernate_holds:
+      - {pin: 53, level: 0}
+      - {pin: 28, level: 0}
+      - {pin: 23, level: 1}
+      - {pin: 27, level: 0}
+      - {pin: 29, level: 0}
   audio:
     out_rate: 48000
     out_channels: 1
@@ -91,10 +96,11 @@ latter_core:
     stationary: false
     wearable: false
   drivers:
-    pmu_axp2101: true
-    rtc_pcf85063: false
-    imu_qmi8658: false
-    codec_es8311: true
+    pmu: axp2101
+    rtc: none
+    imu: none
+    audio_codec: es8311
+# END GENERATED: tools/new_board.py
 
 esp32:
   flash_size: 16MB
@@ -125,7 +131,6 @@ packages:
   latter_chip: !include ../modules/hal/chip_esp32p4.yaml
   latter_radio: !include ../modules/hal/radio_esp32c6_sdio.yaml
   latter_audio_hal: !include ../modules/hal/audio_es8311_duplex.yaml
-  latter_pmu: !include ../modules/hal/pmu_axp2101.yaml
   latter_battery_service: !include ../modules/battery_service.yaml
 
 switch:
@@ -148,7 +153,7 @@ binary_sensor:
     internal: true
 
   # PWR key state (K1 -> BSS138 inverter -> GPIO49, HIGH while pressed). Press timing lives in
-  # modules/hal/pmu_axp2101.yaml. GPIO49 is not an LP GPIO, so it cannot wake the P4 from deep sleep (alarm-sleep
+  # LatterRuntime (wired via modules/battery_service.yaml). GPIO49 is not an LP GPIO, so it cannot wake the P4 from deep sleep (alarm-sleep
   # wakes on its timer). Wake from hibernate needs no GPIO: hibernate powers the AXP2101 off, and K1 also
   # drives AXP PWRON, which powers the rails back up and cold-boots the P4 (bench-verified 2026-11-09).
   - platform: gpio
@@ -208,52 +213,3 @@ touchscreen:
     reset_pin: GPIO29
     active_poll_interval: 10ms
     update_interval: never
-
-script:
-  - id: hal_release_deep_sleep_holds
-    mode: restart
-    then:
-      - lambda: |-
-          gpio_hold_dis(GPIO_NUM_23);
-          gpio_hold_dis(GPIO_NUM_27);
-          gpio_hold_dis(GPIO_NUM_28);
-          gpio_hold_dis(GPIO_NUM_29);
-          gpio_hold_dis(GPIO_NUM_53);
-  - id: hal_enter_hardware_hibernate
-    mode: restart
-    then:
-      - lambda: |-
-          latter_core::hal_power_down_audio_and_imu_for_hibernate(id(bus_internal), false, false);
-
-          // Force Speaker Power Amplifier (GPIO53) and Backlight (GPIO28) LOW and hold
-          latter_core::hal_set_display_brightness_f(&id(disp1), 0.0f);
-          gpio_set_direction(GPIO_NUM_53, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_53, 0);
-          gpio_hold_en(GPIO_NUM_53);
-
-          gpio_set_direction(GPIO_NUM_28, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_28, 0);
-          gpio_hold_en(GPIO_NUM_28);
-
-          // Deselect Display CS (GPIO23 HIGH) and hold Display/Touch in Reset (GPIO27/29 LOW)
-          gpio_set_direction(GPIO_NUM_23, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_23, 1);
-          gpio_hold_en(GPIO_NUM_23);
-
-          gpio_set_direction(GPIO_NUM_27, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_27, 0);
-          gpio_hold_en(GPIO_NUM_27);
-
-          gpio_set_direction(GPIO_NUM_29, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_29, 0);
-          gpio_hold_en(GPIO_NUM_29);
-
-          global_preferences->sync();
-
-          const auto &rs = latter_core::runtime_state();
-          const auto &prefs = latter_core::persisted_prefs();
-          int32_t sec_to_alarm = latter_core::seconds_until_next_armed_alarm(
-              id(ha_time).now().is_valid() ? id(ha_time).now() : id(sntp_time).now(),
-              rs.alarms.snooze_until,
-              prefs.alarms, std::min<size_t>(prefs.alarm_count, latter_core::kMaxAlarms));
-          latter_core::enter_axp2101_hibernate_or_alarm_sleep(id(bus_internal), sec_to_alarm);

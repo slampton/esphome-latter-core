@@ -77,7 +77,7 @@ YAML_FULL_LAMBDA_PREAMBLE: Final[str] = """\
 #include "hal_link_report.h"
 #include "hal_touch.h"
 #include "hal_video_stream.h"
-#include "latter_core.h"
+#include "latter_runtime.h"
 #include "latter_beacon.h"
 #include "ui_esphome_display.h"
 
@@ -232,9 +232,9 @@ inline esphome::latter_beacon::LatterBeacon &beacon_id_singleton() {
   static esphome::latter_beacon::LatterBeacon b(u);
   return b;
 }
-inline ::latter_core::LatterLoopProbe &loop_probe_singleton() {
-  static ::latter_core::LatterLoopProbe p;
-  return p;
+inline ::latter_core::LatterRuntime &runtime_comp_singleton() {
+  static ::latter_core::LatterRuntime r;
+  return r;
 }
 inline esphome::i2c::I2CBus &i2c_bus_singleton() { static esphome::i2c::I2CBus b; return b; }
 inline esphome::wifi::WiFiComponent &wifi_comp_singleton() { static esphome::wifi::WiFiComponent w; return w; }
@@ -866,7 +866,7 @@ def write_yaml_full_lambdas_syntax_harness(out_cpp: Path, *, include_hal_boards:
     for yf in yaml_files:
         if yf.is_file():
             fn_idx = _append_full_lambdas_from_yaml(yf, chunks, fn_idx)
-    chunks.append("int main() { (void)loop_probe_singleton(); return 0; }")
+    chunks.append("int main() { (void)runtime_comp_singleton(); return 0; }")
     out_cpp.write_text("\n".join(chunks) + "\n", encoding="utf-8")
     return fn_idx
 

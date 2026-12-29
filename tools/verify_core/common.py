@@ -405,10 +405,10 @@ CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool, bool]]]] = {
         "hw_jpeg": ("LATTER_HAS_HW_JPEG", True, False),
     },
     "drivers": {
-        "pmu_axp2101": ("LATTER_DRV_PMU_AXP2101", True, False),
-        "rtc_pcf85063": ("LATTER_DRV_RTC_PCF85063", True, False),
-        "imu_qmi8658": ("LATTER_DRV_IMU_QMI8658", True, False),
-        "codec_es8311": ("LATTER_DRV_CODEC_ES8311", True, False),
+        "pmu": ("LATTER_DRV_PMU_AXP2101", False, False),
+        "rtc": ("LATTER_DRV_RTC_PCF85063", False, False),
+        "imu": ("LATTER_DRV_IMU_QMI8658", False, False),
+        "audio_codec": ("LATTER_DRV_CODEC_ES8311", False, False),
     },
     "diagnostics": {
         "nvs_guard": ("LATTER_DIAG_NVS_GUARD", True, False),
@@ -434,6 +434,7 @@ def parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
     pins: set[int] = set()
     in_core = False
     section: str | None = None
+    in_hib_holds = False
     saw_core = False
 
     for raw_line in code.splitlines():
@@ -444,12 +445,14 @@ def parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
         if indent == 0:
             in_core = stripped == "latter_core:"
             section = None
+            in_hib_holds = False
             if in_core:
                 saw_core = True
             continue
         if not in_core:
             continue
         if indent == 2:
+            in_hib_holds = False
             if stripped.endswith(":") and ":" not in stripped[:-1]:
                 section = stripped[:-1].strip()
                 continue
@@ -467,7 +470,18 @@ def parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
                 flags["LATTER_CHIP_P4"] = "1" if val_clean.lower() == "esp32p4" else "0"
             elif key == "psram_mb":
                 flags["LATTER_PSRAM_MB"] = val_clean
-        elif indent >= 4 and section in CORE_SECTION_FLAG_MAP and ":" in stripped:
+        elif indent >= 4 and section == "power" and (in_hib_holds or stripped.startswith("hibernate_holds:")):
+            if stripped.startswith("hibernate_holds:"):
+                in_hib_holds = not stripped.endswith("[]")
+                continue
+            if indent == 4 and not stripped.startswith("-"):
+                in_hib_holds = False
+            else:
+                m_pin = re.search(r"\bpin\s*:\s*(\d+)\b", stripped)
+                if m_pin:
+                    pins.add(int(m_pin.group(1), 10))
+                continue
+        if indent >= 4 and section in CORE_SECTION_FLAG_MAP and ":" in stripped:
             key, val = stripped.split(":", 1)
             k_clean = key.strip()
             spec = CORE_SECTION_FLAG_MAP[section].get(k_clean)
@@ -475,6 +489,18 @@ def parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
                 continue
             macro, is_bool, is_pin = spec
             norm_v = norm_core_val(val, is_bool)
+            if section == "drivers":
+                low = norm_v.lower()
+                if k_clean == "pmu":
+                    flags["LATTER_DRV_PMU_AXP2101"] = "1" if low == "axp2101" else "0"
+                elif k_clean == "rtc":
+                    flags["LATTER_DRV_RTC_PCF85063"] = "1" if low == "pcf85063" else "0"
+                elif k_clean == "imu":
+                    flags["LATTER_DRV_IMU_QMI8658"] = "1" if low == "qmi8658" else "0"
+                elif k_clean == "audio_codec":
+                    flags["LATTER_DRV_CODEC_ES8311"] = "1" if low in ("es8311", "es8311_es7210") else "0"
+                    flags["LATTER_DRV_CODEC_ES7210"] = "1" if low == "es8311_es7210" else "0"
+                continue
             if section == "display" and k_clean == "view_scale":
                 norm_v = str(round(float(norm_v) * 100.0))
             elif section == "audio" and k_clean in {"dac_vol_min", "dac_vol_max"}:
@@ -494,6 +520,11 @@ def parse_latter_core_block(code: str) -> tuple[dict[str, str], set[int]]:
         flags.setdefault("LATTER_HAS_RTC", "0")
         flags.setdefault("LATTER_IS_STATIONARY", "0")
         flags.setdefault("LATTER_IS_WEARABLE", "0")
+        flags.setdefault("LATTER_DRV_PMU_AXP2101", "0")
+        flags.setdefault("LATTER_DRV_RTC_PCF85063", "0")
+        flags.setdefault("LATTER_DRV_IMU_QMI8658", "0")
+        flags.setdefault("LATTER_DRV_CODEC_ES8311", "0")
+        flags.setdefault("LATTER_DRV_CODEC_ES7210", "0")
 
     return flags, pins
 

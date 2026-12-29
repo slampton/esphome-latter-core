@@ -1,10 +1,9 @@
 # ==============================================================================
-# Latter Core Module: System Boot, Native API, Protocol v1 Dispatch & OTA
+# Latter Core Module: Declarative System Boot, Native API, Time & OTA Hooks
 # (modules/system_core.yaml)
-# Unified core foundation: substitutions, Native API (batch_delay: 0ms, Noise
-# encryption, outgoing_connection), time sync, send_device_hello, RPC outbox,
-# Protocol v1 dispatch, OTA hooks, and diagnostics.
-# Zero YAML globals: reads/writes latter_core::runtime_state() & persisted_prefs().
+# Pure declarative ESPHome component declarations + 1-line delegation into the
+# compiled C++20 LatterRuntime component (components/latter_core/latter_runtime.cpp).
+# Zero YAML globals, zero YAML intervals, zero YAML scripts.
 # ==============================================================================
 
 substitutions:
@@ -20,38 +19,7 @@ esphome:
   on_boot:
     - priority: 800
       then:
-        - lambda: |-
-            latter_core::boot_timing_note(latter_core::BootMilestone::BOOT_EARLY, millis());
-            auto &rs = latter_core::runtime_state();
-            // A battery past the cutoff powers straight back off before anything else starts (no-op on USB or
-            // without a PMU).
-            if (rs.hw_boot_battery_check != nullptr) {
-              rs.hw_boot_battery_check();
-            }
-            latter_core::load_persisted_prefs();
-            latter_core::seed_default_prefs_if_needed();
-            // Light-sleep awake lock (created held), wake pins and sleep pad config; no-op without light sleep.
-            latter_core::pm_init();
-            id(hal_release_deep_sleep_holds).execute();
-            latter_core::touch_wake_bridge().bind(
-                +[]() -> bool { return latter_core::runtime_state().nav.display_power_state != 0; },
-                +[](uint32_t now_ms) { latter_core::pm_wake_grace_arm(now_ms); },
-                &latter_core::pm_wake_loop_from_isr,
-                +[]() -> bool {
-                  const auto &r = latter_core::runtime_state();
-                  return latter_core::is_screen_off_touch_wake_blocked(
-                      r.nav.display_power_state,
-                      latter_core::pref_tap_to_wake_cstr(latter_core::persisted_prefs()),
-                      r.hw_usb_connected);
-                });
-            latter_core::hal_release_pwr_key_wake_pad();
-            latter_core::display_lifecycle().on_boot_active(
-                millis(), rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms);
-            rs.nav.wake_greeting_pending = true;
-            rs.nav.is_hibernating = false;
-            rs.nav.is_restarting = false;
-            rs.music.active_speaker_name = "${friendly_name}";
-            rs.music_slots()[0].name = "${friendly_name}";
+        - lambda: 'latter_core::latter_runtime_component().on_boot_early();'
 
     - priority: -100
       then:
@@ -59,80 +27,16 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026122803L;
+            constexpr long LATTER_YAML_REV = 2026122901L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
                           "(docs/flashing.md) and rebuild.");
-            latter_core::boot_timing_note(latter_core::BootMilestone::BOOT_LATE, millis());
-            latter_core::ensure_persisted_prefs_loaded();
-            latter_rpc::bind_sink(nullptr, &latter_core::emit_api_rpc_event_sink);
-            latter_core::refresh_pin_session_key_from_api();
-            #ifdef USE_LATTER_BEACON
-            {
-              char beacon_uuid_buf[37] = {};
-              id(ble_ctrl).format_uuid_cstr(beacon_uuid_buf);
-              latter_core::set_manifest_beacon_uuid(beacon_uuid_buf);
-            }
-            #endif
-            ESP_LOGI("latter", "Latter v%s ready (core_rev %ld, reset: %s)", "${version}", (long)LATTER_CORE_REV,
-                     latter_core::last_reset_reason());
-            latter_core::start_stall_guard();
-            latter_core::link_report_init();
-            latter_core::ota_handshake_wake().bind(
-                +[]() -> bool { return id(ota_esphome).is_in_loop_state(); },
-                +[]() { id(apply_power_policy).execute(); });
-            auto &rs = latter_core::runtime_state();
-            if (rs.hw_init_pmu != nullptr) {
-              rs.hw_init_pmu();
-            }
-            if (latter_core::load_hibernate_snapshot_if_cold()) {
-              const auto &ac = latter_core::area_ctx_state();
-              if (!ac.area_name.empty()) {
-                latter_core::latter_area_label() = ac.area_name;
-              }
-            }
-            latter_core::hal_rtc_restore_system_clock(id(bus_internal));
-            {
-              auto now_boot = id(ha_time).now();
-              if (!now_boot.is_valid()) {
-                now_boot = id(sntp_time).now();
-              }
-              (void)latter_core::reconcile_bedtime_schedule_hour(
-                  now_boot.is_valid(), now_boot.is_valid() ? now_boot.hour : 0, millis(), false);
-              if (latter_core::persisted_prefs().bedtime_active) {
-                rs.nav.wake_greeting_pending = false;
-              }
-            }
-            rs.remote.active_slot = latter_core::resolve_active_remote_slot(rs.remote.active_slot);
-            rs.audio.run_boot_init();
-        - lambda: 'latter_ui::release_art(id(remote_album_art));'
-        - lambda: 'latter_ui::release_art(id(home_wallpaper_art));'
-        - lambda: 'latter_ui::release_art(id(screensaver_photo_art));'
-        - lambda: 'latter_ui::release_art(id(camera_snapshot_art));'
-        - lambda: |-
-            auto &rs = latter_core::runtime_state();
-            rs.music.loaded_art_url = "";
-            rs.music.loaded_wallpaper_url = "";
-            rs.music.loaded_screensaver_photo_url = "";
-            rs.alert.loaded_camera_url = "";
-        - script.execute: sync_ui_touch_runtime
-        - script.execute: apply_default_start_page
-        - script.execute: apply_theme_preset
-        - lambda: |-
-            auto &rs = latter_core::runtime_state();
-            if (rs.hw_update_batt_level != nullptr) {
-              rs.hw_update_batt_level();
-            }
-        - script.execute: sync_display_brightness
-        - lambda: 'latter_core::display_lifecycle().note_activity(millis());'
-        - script.execute: apply_power_policy
+            latter_core::latter_runtime_component().on_boot_late();
 
 # Client-initiated dial-back (outgoing_connection -> HA TCP :6054, Noise PSK verified on both sides):
-# ESPHome 2026.11 only skips the 60 s default delay under USE_DEEP_SLEEP, whereas Latter battery
-# hibernation calls esp_deep_sleep_start() / PMU power-off directly. Battery boards set api_outgoing_delay
-# to "1s" to bypass HA's 10-60 s reconnect backoff right after hibernate wake; stationary panels use "10s"
-# so normal LAN mDNS inbound connects take precedence while still dialing well inside ha_link_settling.
+# Battery boards set api_outgoing_delay to "1s" to bypass HA's 10-60 s reconnect backoff right after
+# hibernate wake; stationary panels use "10s" so normal LAN mDNS inbound connects take precedence.
 api:
   reboot_timeout: ${api_reboot_timeout}
   keepalive: ${api_keepalive}
@@ -143,81 +47,18 @@ api:
     delay: ${api_outgoing_delay}
   on_client_connected:
     then:
-      - lambda: |-
-          const uint32_t now_ms = millis();
-          const bool is_ha = client_info.find("Home Assistant") != std::string::npos;
-          if (is_ha) {
-            latter_core::apply_api_ha_connected_state(now_ms);
-            latter_core::refresh_pin_session_key_from_api();
-          }
-          latter_core::link_report_api_connected(is_ha, now_ms);
-          auto &r = latter_core::runtime_state();
-          r.audio.notify_api_client_authenticated(
-              client_info.empty() ? std::string_view{} : std::string_view(client_info.c_str(), client_info.size()),
-              client_address.empty() ? std::string_view{} : std::string_view(client_address.c_str(), client_address.size()));
-          if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
-            latter_ui::schedule_disp_update(&id(disp1));
-          }
-          id(apply_power_policy).execute();  // holds the light-sleep awake lock while the link settles
-          if (!is_ha) {
-            id(log_client_boot_replay).execute();
-          }
+      - lambda: 'latter_core::latter_runtime_component().on_api_client_connected(client_info, client_address);'
   on_client_synced:
     then:
-      - if:
-          condition:
-            lambda: 'return client_info.find("Home Assistant") != std::string::npos;'
-          then:
-            - lambda: |-
-                latter_core::mark_api_ha_actions_ready();
-                latter_core::refresh_pin_session_key_from_api();
-            - script.execute: send_device_hello
+      - lambda: 'latter_core::latter_runtime_component().on_api_client_synced(client_info);'
   on_client_disconnected:
     then:
-      - lambda: |-
-          const uint32_t now_ms = millis();
-          const bool is_ha = client_info.find("Home Assistant") != std::string::npos;
-          latter_core::apply_api_ha_disconnected_state(is_ha, now_ms);
-          auto &r = latter_core::runtime_state();
-          if (!latter_core::link_state().ha_connected) {
-            latter_ui::touch_engine().scrub_security_modals(false);
-            if (latter_core::cam_call_active() || latter_core::cam_listen_active() ||
-                latter_core::cam_intercom_ptt_active()) {
-              latter_core::intercom_session().stop_call_with_hw(now_ms);
-            }
-            if (r.voice.active || r.voice.wake_word_verifying || r.voice.tts_received ||
-                latter_core::is_any_dictation_or_ptt_active()) {
-              id(cancel_voice_assistant).execute();
-            }
-          }
-          if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
-            latter_ui::schedule_disp_update(&id(disp1));
-          }
-          id(apply_power_policy).execute();  // a dropped link takes the awake lock back to reconnect
+      - lambda: 'latter_core::latter_runtime_component().on_api_client_disconnected(client_info);'
   actions:
     - action: latter_ping
       id: latter_ping_action
       then:
-        - logger.log:
-            level: DEBUG
-            format: "Latter companion connected"
-        # Latter pings every bound Device once its RPC outbox listener is attached: answer with a fresh hello
-        # unless on_client_synced already has send_device_hello in flight or just completed with clean prefs.
-        - if:
-            condition:
-              lambda: |-
-                latter_core::mark_api_ha_actions_ready();
-                const uint32_t now_ms = millis();
-                if (!latter_core::should_trigger_hello_on_ping(
-                        now_ms,
-                        latter_core::persisted_prefs().dirty_mask,
-                        latter_core::device_prefs_state().local_edit_seq)) {
-                  return false;
-                }
-                latter_core::mark_hello_in_flight(true, now_ms);
-                return true;
-            then:
-              - script.execute: send_device_hello
+        - lambda: 'latter_core::latter_runtime_component().on_api_ping();'
 
     - action: latter_push_v1
       id: latter_push_v1_action
@@ -225,56 +66,25 @@ api:
         domain: string
         payload: string
       then:
-        - lambda: |-
-            const std::string_view sv_dom(domain.c_str(), domain.size());
-            const std::string_view sv_pay(payload.c_str(), payload.size());
-            if (latter_core::dispatch_proto_domain_push(sv_dom, sv_pay, ::esphome::millis())) {
-              id(handle_proto_domain_pushed).execute(std::string(sv_dom));
-            }
+        - lambda: 'latter_core::latter_runtime_component().on_api_push_v1(domain, payload);'
 
     - action: latter_device_command
       id: latter_device_command_action
       variables:
         command: string
       then:
-        - lambda: |-
-            const std::string_view sv_cmd(command.c_str(), command.size());
-            id(handle_device_command).execute(std::string(sv_cmd));
+        - lambda: 'latter_core::latter_runtime_component().on_api_device_command(command);'
 
-    # Reset to defaults (Latter Studio / latter.reset_device). Same panel hand-off as Restart Device:
-    # AMOLED panels left awake across a reboot don't come back from their next DCS sleep.
     - action: latter_factory_reset
       then:
-        - logger.log:
-            level: WARN
-            format: "Reset to defaults requested by Latter: erasing saved settings and rebooting"
-        - lambda: |-
-            latter_core::runtime_state().nav.is_restarting = true;
-            latter_core::video_client().stop();
-        - script.execute: apply_power_policy
-        - script.execute:
-            id: panel_prepare_power_down
-            update_lifecycle: false
-            wait_dcs_sleep: true
-        - lambda: 'latter_core::hal_touch_prepare_for_restart();'
-        - delay: 20ms
-        - button.press: internal_factory_reset
+        - lambda: 'latter_core::latter_runtime().factory_reset_device();'
 
     - action: latter_set_beacon_uuid
       id: latter_set_beacon_uuid_action
       variables:
         uuid: string
       then:
-        - lambda: |-
-            #ifdef USE_LATTER_BEACON
-            if (id(ble_ctrl).set_uuid_hex(std::string_view(uuid.c_str(), uuid.size()))) {
-              char beacon_uuid_buf[37] = {};
-              id(ble_ctrl).format_uuid_cstr(beacon_uuid_buf);
-              latter_core::set_manifest_beacon_uuid(beacon_uuid_buf);
-            }
-            #else
-            (void)uuid;
-            #endif
+        - lambda: 'latter_core::latter_runtime_component().on_api_set_beacon_uuid(uuid);'
 
     - action: latter_set_slots
       variables:
@@ -287,19 +97,9 @@ api:
         total_pages: int
         slots: string
       then:
-        - lambda: |-
-            bool slots_changed = false;
-            if (latter_core::apply_slots_action(
-                    req_id, push_seq,
-                    std::string_view(area_id.c_str(), area_id.size()),
-                    std::string_view(mode.c_str(), mode.size()),
-                    page, total_pages, std::string_view(slots.c_str(), slots.size()),
-                    millis(), is_area_slots, latter_core::runtime_state(), &slots_changed)) {
-              const auto &rs = latter_core::runtime_state();
-              if (slots_changed && rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
-                latter_ui::schedule_disp_update(&id(disp1));
-              }
-            }
+        - lambda: >-
+            latter_core::latter_runtime_component().on_api_set_slots(
+                is_area_slots, req_id, push_seq, area_id, mode, page, total_pages, slots);
 
     - action: latter_set_music_lyrics
       variables:
@@ -311,27 +111,9 @@ api:
         synced: bool
         lines: string
       then:
-        - lambda: |-
-            if (latter_core::apply_music_lyrics_action(
-                    req_id, push_seq, chunk_index, chunk_count,
-                    std::string_view(track_key.c_str(), track_key.size()),
-                    synced,
-                    std::string_view(lines.c_str(), lines.size()))) {
-              const auto auto_res = latter_core::reconcile_lyrics_auto_view();
-              const auto &rs = latter_core::runtime_state();
-              if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
-                if (auto_res.fetch_remote_art &&
-                    (!latter_core::media_state().is_local || rs.audio.local_album_art_w() == 0)) {
-                  id(fetch_remote_art_debounced).execute();
-                }
-                if (rs.nav.gui_page == latter_core::PageId::MUSIC &&
-                    rs.music.view == latter_core::MusicView::LYRICS) {
-                  latter_core::ensure_ui_anim_poller(id(ui_anim_tick));
-                }
-                latter_ui::mark_dirty_full();
-                latter_ui::schedule_disp_update(&id(disp1));
-              }
-            }
+        - lambda: >-
+            latter_core::latter_runtime_component().on_api_set_music_lyrics(
+                req_id, push_seq, chunk_index, chunk_count, track_key, synced, lines);
 
     - action: latter_set_calendar_view
       variables:
@@ -343,18 +125,9 @@ api:
         window_end: string
         events: string
       then:
-        - lambda: |-
-            if (latter_core::apply_calendar_view_action(
-                    req_id, push_seq, chunk_index, chunk_count,
-                    std::string_view(window_start.c_str(), window_start.size()),
-                    std::string_view(window_end.c_str(), window_end.size()),
-                    std::string_view(events.c_str(), events.size()))) {
-              const auto &rs = latter_core::runtime_state();
-              if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
-                latter_ui::mark_dirty_full();
-                latter_ui::schedule_disp_update(&id(disp1));
-              }
-            }
+        - lambda: >-
+            latter_core::latter_runtime_component().on_api_set_calendar_view(
+                req_id, push_seq, chunk_index, chunk_count, window_start, window_end, events);
 
     - action: latter_show_notification
       variables:
@@ -367,120 +140,58 @@ api:
         camera_entity: string
         alert_id: int
       then:
-        - lambda: |-
-            auto &rs = latter_core::runtime_state();
-            const auto &prefs = latter_core::persisted_prefs();
-            const std::string_view prio_sv(priority.c_str(), priority.size());
-            const auto prio_lvl = latter_core::parse_alert_priority(prio_sv);
-            const bool is_doorbell = !camera_entity.empty() || !camera_url.empty();
-            const bool dnd_suppress = latter_core::should_suppress_alert_in_dnd(
-                prefs.do_not_disturb, static_cast<int>(prio_lvl), is_doorbell,
-                prefs.dnd_allow_critical);
-            const bool bt_suppress = latter_core::should_suppress_alert_in_bedtime(
-                prefs.bedtime_active, prio_lvl);
-            const bool wake_blocked =
-                (rs.nav.display_power_state != 0) &&
-                !latter_core::should_wake_display_for_alert(
-                    prefs.notify_wake_policy, prio_lvl, is_doorbell);
-            if (dnd_suppress || wake_blocked || (bt_suppress && rs.nav.display_power_state != 0)) {
-              if (alert_id > rs.alert.last_seen_alert_id) rs.alert.last_seen_alert_id = alert_id;
-              return;
-            }
-            bool activated = false;
-            if (!latter_core::trigger_alert_banner(
-                    std::string_view(title.c_str(), title.size()),
-                    std::string_view(message.c_str(), message.size()),
-                    prio_sv,
-                    duration,
-                    std::string_view(camera_url.c_str(), camera_url.size()),
-                    alert_id, millis(), false, rs.alert,
-                    std::string_view(camera_entity.c_str(), camera_entity.size()),
-                    chime, &activated)) {
-              return;
-            }
-            if (!activated) {
-              latter_ui::mark_dirty_full();
-              latter_ui::schedule_disp_update(&id(disp1));
-              return;
-            }
-            rs.audio.preempt_va_for_alert_now();
-            latter_core::note_wake_reason(latter_core::WakeReason::NOTIFY);
-            id(wake_to_active_state).execute();
-            const bool dnd_chime_suppress = latter_core::should_suppress_alert_chime_in_dnd(
-                prefs.do_not_disturb, static_cast<int>(rs.alert.priority_level), is_doorbell,
-                prefs.dnd_allow_critical);
-            if (chime && !bt_suppress && !dnd_chime_suppress && !rs.voice.active && !rs.voice.tts_received) {
-              rs.audio.play_chime(latter_core::resolve_alert_chime(is_doorbell, rs.alert.priority));
-            }
-            if (latter_core::is_p4_live_doorbell_popup_enabled(
-                    latter_core::persisted_prefs(), latter_core::cameras_state(), rs.alert)) {
-              rs.cameras.doorbell_live_popup_active = true;
-              id(sync_camera_stream).execute();
-            } else {
-              rs.cameras.doorbell_live_popup_active = false;
-              if (!rs.alert.camera_url.empty()) {
-                id(fetch_camera_snapshot).execute();
-              } else {
-                rs.alert.loaded_camera_url = "";
-                latter_ui::release_art(id(camera_snapshot_art));
-              }
-            }
-            latter_ui::mark_dirty_full();
-            latter_ui::schedule_disp_update(&id(disp1));
+        - lambda: >-
+            latter_core::latter_runtime_component().on_api_show_notification(
+                title, message, priority, duration, chime, camera_url, camera_entity, alert_id);
 
-# Both OTA paths share the display wake, progress takeover, and light-sleep awake-lock hooks.
 ota:
   - platform: http_request
     id: ota_http
     on_begin:
       then:
-        - script.execute: ota_on_begin
+        - lambda: 'latter_core::latter_runtime_component().on_ota_begin();'
     on_progress:
       then:
-        - lambda: 'latter_core::handle_ota_progress(&id(disp1), x, millis());'
+        - lambda: 'latter_core::latter_runtime_component().on_ota_progress(x);'
     on_end:
       then:
-        - lambda: 'latter_core::handle_ota_end(&id(disp1));'
+        - lambda: 'latter_core::latter_runtime_component().on_ota_end();'
     on_error:
       then:
-        - script.execute: ota_on_error_or_abort
+        - lambda: 'latter_core::latter_runtime_component().on_ota_error_or_abort();'
     on_abort:
       then:
-        - script.execute: ota_on_error_or_abort
+        - lambda: 'latter_core::latter_runtime_component().on_ota_error_or_abort();'
 
   - platform: esphome
     id: ota_esphome
     on_begin:
       then:
-        - script.execute: ota_on_begin
+        - lambda: 'latter_core::latter_runtime_component().on_ota_begin();'
     on_progress:
       then:
-        - lambda: 'latter_core::handle_ota_progress(&id(disp1), x, millis());'
+        - lambda: 'latter_core::latter_runtime_component().on_ota_progress(x);'
     on_end:
       then:
-        - lambda: 'latter_core::handle_ota_end(&id(disp1));'
+        - lambda: 'latter_core::latter_runtime_component().on_ota_end();'
     on_error:
       then:
-        - script.execute: ota_on_error_or_abort
+        - lambda: 'latter_core::latter_runtime_component().on_ota_error_or_abort();'
     on_abort:
       then:
-        - script.execute: ota_on_error_or_abort
+        - lambda: 'latter_core::latter_runtime_component().on_ota_error_or_abort();'
 
 time:
   - platform: homeassistant
     id: ha_time
     on_time_sync:
       then:
-        - script.execute:
-            id: handle_time_sync
-            from_ha: true
+        - lambda: 'latter_core::latter_runtime_component().on_time_sync(true);'
   - platform: sntp
     id: sntp_time
     on_time_sync:
       then:
-        - script.execute:
-            id: handle_time_sync
-            from_ha: false
+        - lambda: 'latter_core::latter_runtime_component().on_time_sync(false);'
 
 button:
   - platform: restart
@@ -500,255 +211,10 @@ button:
     icon: "mdi:restart"
     entity_category: config
     on_press:
-      - lambda: |-
-          latter_core::runtime_state().nav.is_restarting = true;
-          latter_core::video_client().stop();
-          latter_core::flush_persisted_prefs_if_dirty();
-          latter_core::save_hibernate_snapshot();
-          latter_core::hal_rtc_sync_from_system_clock(id(bus_internal));
-      - script.execute: apply_power_policy
-      - script.execute:
-          id: panel_prepare_power_down
-          update_lifecycle: false
-          wait_dcs_sleep: true
-      - lambda: 'latter_core::hal_touch_prepare_for_restart();'
-      - delay: 20ms
-      - button.press: internal_restart
+      - lambda: 'latter_core::latter_runtime().restart_device();'
 
 binary_sensor:
   - id: !extend boot_button
     on_press:
       then:
-        - lambda: |-
-            static uint32_t last_btn_press = 0;
-            uint32_t now = millis();
-            if (now - last_btn_press < 150) return;
-            last_btn_press = now;
-        - if:
-            condition:
-              lambda: |-
-                const auto &rs = latter_core::runtime_state();
-                return rs.alarms.find_my_active || rs.timers.ringing || rs.alarms.ringing || rs.alert.active;
-            then:
-              - lambda: |-
-                  auto &rs = latter_core::runtime_state();
-                  if (rs.alert.active) {
-                    id(dismiss_notification).execute();
-                    return;
-                  }
-                  const uint32_t now_ms = millis();
-                  (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
-                  rs.audio.stop_alarm();
-                  id(sync_display_brightness).execute();
-                  latter_ui::mark_dirty_full();
-                  latter_ui::schedule_disp_update(&id(disp1));
-                  latter_core::display_lifecycle().note_activity(now_ms);
-            else:
-              - if:
-                  condition:
-                    lambda: 'return latter_core::runtime_state().nav.active_game > 0;'
-                  then:
-                    - lambda: 'latter_core::runtime_state().nav.game_btn_pressed = true;'
-                  else:
-                    - lambda: 'latter_core::runtime_state().audio.toggle_va_now();'
-
-interval:
-  - interval: 60s
-    then:
-      - lambda: |-
-          const uint32_t now_60s_ms = millis();
-          latter_core::link_report_init();
-          latter_core::link_report_sample();
-          if (latter_core::profiler_enabled()) {
-            (void)latter_core::link_report_log_line(now_60s_ms, latter_core::last_reset_reason());
-          }
-          if (latter_core::link_state().ha_rpc_ready()) {
-            const auto &rs = latter_core::runtime_state();
-            static uint32_t last_tel_pub_ms = 0U;
-            static uint32_t last_seen_ha_conn_ms = 0U;
-            const uint32_t ha_conn_ms = latter_core::link_state().last_ha_connect_ms;
-            if (last_tel_pub_ms == 0U || (ha_conn_ms != 0U && ha_conn_ms != last_seen_ha_conn_ms)) {
-              last_seen_ha_conn_ms = ha_conn_ms;
-              last_tel_pub_ms = (ha_conn_ms != 0U) ? ha_conn_ms : ((now_60s_ms != 0U) ? now_60s_ms : 1U);
-            }
-            const bool batt_quiet = (LATTER_HAS_BATTERY != 0) && !rs.hw_usb_connected &&
-                                    (rs.nav.display_power_state == 2);
-            if (latter_core::profiler_enabled()) {
-              last_tel_pub_ms = (now_60s_ms != 0U) ? now_60s_ms : 1U;
-              id(publish_device_telemetry).execute();
-            } else if (!batt_quiet && (now_60s_ms - last_tel_pub_ms >= 900000U)) {
-              last_tel_pub_ms = (now_60s_ms != 0U) ? now_60s_ms : 1U;
-              id(publish_device_telemetry).execute();
-            }
-          }
-
-script:
-  # Emit device_hello over native esphome.latter_rpc event once Home Assistant has subscribed
-  # (zero allow_service_calls privilege and zero entity/recorder overhead).
-  - id: send_device_hello
-    mode: restart
-    then:
-      - lambda: 'latter_core::mark_hello_in_flight(true, millis());'
-      - if:
-          condition:
-            api.connected:
-              state_subscription_only: true
-          then:
-            - lambda: |-
-                const uint32_t now_ms = millis();
-                latter_core::mark_api_ha_actions_ready();
-                latter_core::invalidate_published_display_state(latter_core::runtime_state());
-                const uint32_t hello_seq = latter_core::emit_device_hello();
-                latter_core::check_and_emit_timer_alarm_state(now_ms, true);
-                id(publish_device_telemetry).execute();
-                id(publish_display_state).execute();
-                latter_core::mark_hello_sent(now_ms, latter_core::persisted_prefs().dirty_mask, hello_seq);
-                if (latter_core::try_settle_boot_sync(now_ms)) {
-                  id(on_boot_sync_settled).execute();
-                }
-          else:
-            - lambda: 'latter_core::mark_hello_in_flight(false);'
-
-  # Fired once per HA connect as soon as core Protocol v1 hydration (+ cold wallpaper fetch) settles:
-  # releases BLE sync yield and wake-word boot holdoff immediately instead of waiting on fixed timers.
-  - id: on_boot_sync_settled
-    mode: single
-    then:
-      - lambda: |-
-          const auto &au = latter_core::runtime_state().audio;
-          latter_core::audio_1s_supervisor().mark_ww_initialized();
-          au.apply_ww_sensitivities();
-          au.sync_audio_hw_now(latter_core::kHwHintNone);
-          id(apply_power_policy).execute();
-
-  - id: ota_on_begin
-    mode: restart
-    then:
-      - lambda: |-
-          auto &rs = latter_core::runtime_state();
-          rs.nav.ota_in_progress = true;
-          latter_core::reset_transient_display_ui_state(rs);
-          latter_ui::touch_engine().scrub_security_modals(false);
-          latter_ui::teardown_active_game_session();
-          (void)latter_core::video_client().stop_and_wait();
-      - script.execute:
-          id: stop_and_release_all_fetchers
-          keep_wallpaper: false
-      - lambda: |-
-          auto &rs = latter_core::runtime_state();
-          latter_ui::art_canvas_drop_all();
-          latter_ui::evict_registered_psram_caches();
-          latter_core::flush_persisted_prefs_if_dirty();
-          latter_core::save_hibernate_snapshot();
-          latter_core::handle_ota_begin(&id(disp1), rs);
-      - script.execute: sync_display_brightness
-      - script.execute: apply_power_policy
-      - component.update: disp1
-
-  - id: ota_on_error_or_abort
-    mode: restart
-    then:
-      - lambda: 'latter_core::handle_ota_error(&id(disp1), millis());'
-      - script.execute: sync_display_brightness
-      - script.execute: apply_power_policy
-      - lambda: 'latter_core::display_lifecycle().note_activity(millis());'
-
-  - id: handle_time_sync
-    mode: single
-    parameters:
-      from_ha: bool
-    then:
-      - lambda: |-
-          latter_core::hal_rtc_sync_from_system_clock(id(bus_internal));
-          if (from_ha) {
-            latter_core::note_global_tz_synced(millis());
-          }
-          auto now_ts = id(ha_time).now();
-          if (!now_ts.is_valid()) {
-            now_ts = id(sntp_time).now();
-          }
-          if (latter_core::reconcile_bedtime_schedule_hour(
-                  now_ts.is_valid(), now_ts.is_valid() ? now_ts.hour : 0, millis())) {
-            id(apply_device_prefs_effects).execute();
-          }
-          auto &n = latter_core::runtime_state().nav;
-          n.ambient_bri_ramp_pending = (n.display_power_state == 0);
-          id(sync_display_brightness).execute();
-          if (n.display_power_state != 2 && !n.is_hibernating) {
-            latter_ui::record_ambient_frame_ms(0);
-            latter_ui::mark_dirty_full();
-            latter_ui::schedule_disp_update(&id(disp1));
-          }
-
-  # Replay the 1 kB boot ringbuffer and any boot-fault warnings (plus [PROF:BOOT] when the profiler is on)
-  # only when a log-viewer client (esphome logs / Device Builder) connects. Home Assistant connects with
-  # subscribe_logs: false and receives boot/crash forensics via device_telemetry and device_hello, so skipping
-  # replay on HA connects avoids a ~120 ms loop stall during initial v1 hydration and avoids re-dumping stale
-  # @...ms boot errors into open viewers.
-  - id: log_client_boot_replay
-    mode: restart
-    then:
-      - delay: 3s
-      - logger.replay_boot_logs:
-      - lambda: |-
-          latter_core::log_boot_summary();
-          latter_core::clear_persisted_fault_breadcrumbs();
-
-  - id: toggle_find_my_device
-    mode: restart
-    then:
-      - lambda: |-
-          auto &rs = latter_core::runtime_state();
-          if (!rs.alarms.find_my_active) {
-            latter_ui::touch_engine().scrub_security_modals(false);
-            rs.audio.preempt_va_for_alert_now();
-            rs.alarms.find_my_active = true;
-            rs.alarms.find_my_start_ms = millis();
-            latter_core::note_wake_reason(latter_core::WakeReason::ALERT);
-            id(wake_to_active_state).execute();
-            rs.audio.play_alarm();
-            latter_ui::schedule_disp_update(&id(disp1));
-          } else {
-            rs.alarms.find_my_active = false;
-            rs.audio.stop_alarm();
-            id(sync_display_brightness).execute();
-            latter_ui::schedule_disp_update(&id(disp1));
-            latter_core::display_lifecycle().note_activity(millis());
-          }
-
-  - id: publish_device_telemetry
-    mode: restart
-    then:
-      - lambda: |-
-          if (!latter_core::link_state().ha_rpc_ready()) return;
-          latter_core::link_report_init();
-          const std::string link_j = latter_core::link_report_json(
-              millis(), latter_core::last_reset_reason(),
-              latter_core::runtime_state().nav.is_hibernating);
-          const int int_free_kb = static_cast<int>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024U);
-          const int int_min_kb = static_cast<int>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024U);
-          const int int_largest_kb = static_cast<int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024U);
-          const int psram_min_kb = static_cast<int>(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024U);
-          #ifdef USE_LATTER_BEACON
-          const bool ble_active = latter_core::ble_beacon_logically_active(id(ble_ctrl).is_active());
-          #else
-          const bool ble_active = false;
-          #endif
-          latter_core::emit_device_telemetry(
-              link_j, int_free_kb, int_min_kb, int_largest_kb, psram_min_kb,
-              ble_active, latter_core::profiler_enabled());
-
-  - id: trigger_firmware_update
-    mode: restart
-    then:
-      - update.perform:
-          id: latter_firmware_update
-      - lambda: |-
-          latter_core::runtime_state().nav.system_menu_mode = 5;
-          latter_ui::schedule_disp_update(&id(disp1));
-
-  - id: check_firmware_update
-    mode: restart
-    then:
-      - update.check:
-          id: latter_firmware_update
+        - lambda: 'latter_core::latter_runtime_component().on_boot_button_press();'

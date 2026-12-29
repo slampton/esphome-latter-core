@@ -2078,7 +2078,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
       rs.nav.gui_page == PageId::MUSIC) {
     const auto &ms = media_state();
     const bool music_playing = is_music_playing_effective(
-        !ms.is_local, rs.audio.local_mp_playing(), ms.state, now_ms);
+        !ms.is_local, latter_runtime().is_local_mp_playing(), ms.state, now_ms);
     if (rs.music.hud_active &&
         !touch_gesture().active &&
         touch_gesture().start_page == PageId::MUSIC &&
@@ -2159,8 +2159,8 @@ Cadence250msActions FrameCadenceController::step_250ms(
         any_dock_anim_active(rs.nav.gui_page, rs.nav.home_subpage, now_ms) ||
         any_vert_bounce_active(rs.nav.gui_page, now_ms) ||
         any_page_horiz_bounce_active(rs.nav.gui_page, rs.nav.home_subpage, now_ms) ||
-        is_music_lyrics_anim_active(now_ms, rs.audio.local_mp_playing()) ||
-        is_music_lyrics_sync_imminent(now_ms, rs.audio.local_mp_playing()) ||
+        is_music_lyrics_anim_active(now_ms, latter_runtime().is_local_mp_playing()) ||
+        is_music_lyrics_sync_imminent(now_ms, latter_runtime().is_local_mp_playing()) ||
         rs.nav.menu_scroll_active || weather_sim_dirty();
   }
 
@@ -2223,8 +2223,9 @@ void populate_frame_context_state(UiFrameContext &ctx) {
   ctx.rs_ptr = &rs;
   ctx.prefs_ptr = &prefs;
 
-  ctx.local_media_playing = rs.audio.local_mp_playing();
-  ctx.spk_vol_pct = static_cast<int>(std::round(rs.audio.local_mp_volume_or(0.0f) * 100.0f));
+  const float mp_vol = latter_runtime().local_mp_volume();
+  ctx.local_media_playing = latter_runtime().is_local_mp_playing();
+  ctx.spk_vol_pct = static_cast<int>(std::round((std::isnan(mp_vol) ? 0.0f : mp_vol) * 100.0f));
   ctx.alert_vol_pct = (prefs.alert_volume < 20) ? kPrefDefaultAlertVolume
                                                 : static_cast<int>(prefs.alert_volume);
 
@@ -2550,7 +2551,7 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
         }
         const bool usb_or_stat = (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY ||
                                  rs_ss.hw_usb_connected || rs_ss.showcase.is_active(ctx.now_ms);
-        const bool spk_busy = rs_ss.audio.speaker_busy();
+        const bool spk_busy = latter_runtime().is_speaker_busy();
         const uint32_t ss_gap = FrameCadenceController::screensaver_frame_gap_for(
             LATTER_CHIP_P4 != 0, usb_or_stat, spk_busy, plan.alert_ringing);
         if (is_clock_ss &&
@@ -2590,8 +2591,8 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
     if (act_sliding_now) {
       out.anim_full = true;
     } else if (plan.weather_sky_stepping) {
-      const bool spk_busy = rs.audio.speaker_busy();
-      const bool mww_busy = !spk_busy && !LATTER_CHIP_P4 && rs.audio.mww_running();
+      const bool spk_busy = latter_runtime().is_speaker_busy();
+      const bool mww_busy = !spk_busy && !LATTER_CHIP_P4 && latter_runtime().is_mww_running();
       const uint32_t target_gap_ms = min_ambient_frame_gap_ms(spk_busy, false, false, mww_busy);
       out.weather_gap_ms = weather_sky_frame_gap_ms(target_gap_ms, plan.w_has_fast_motion);
       out.record_ambient_ms = true;
@@ -2609,8 +2610,8 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
   } else if (rs.nav.gui_page == PageId::CLOCK && !plan.va_visible && !plan.alert_ringing) {
     const uint8_t clk_face = effective_clock_face(ctx.prefs(), rs, ctx.now_ms);
     if (clock_face_needs_live_anim(clk_face, ctx.prefs(), rs, ctx.now_ms, false)) {
-      const bool spk_busy = rs.audio.speaker_busy();
-      const bool mww_busy = !spk_busy && !LATTER_CHIP_P4 && rs.audio.mww_running();
+      const bool spk_busy = latter_runtime().is_speaker_busy();
+      const bool mww_busy = !spk_busy && !LATTER_CHIP_P4 && latter_runtime().is_mww_running();
       const uint32_t target_gap_ms = min_ambient_frame_gap_ms(spk_busy, false, false, mww_busy);
       if (clk_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
         const auto &ws_clk = weather_state();

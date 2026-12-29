@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
+import functools
 import os
 import re
 import shutil
@@ -40,6 +42,7 @@ ESP32_ONLY_CORE_TUS: Final[frozenset[str]] = frozenset(
         "audio_es8311.cpp",
         "esphome_bridge.cpp",
         "imu_qmi8658.cpp",
+        "latter_runtime.cpp",
         "touch_hal.cpp",
     }
 )
@@ -349,7 +352,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
-            "USE_LATTER_LOOP_PROBE",
+            "USE_LATTER_RUNTIME",
             "CONFIG_IDF_TARGET_ESP32S3=1",
             "CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=1",
             "CONFIG_PM_ENABLE=1",
@@ -365,6 +368,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_DRV_PMU_AXP2101=1",
             "LATTER_DRV_IMU_QMI8658=1",
             "LATTER_DRV_CODEC_ES8311=1",
+            "LATTER_DRV_CODEC_ES7210=1",
             "LATTER_PWR_KEY_PIN=16",
             "LATTER_PWR_KEY_ACTIVE_HIGH=1",
             "LATTER_PWR_KEY_DEEP_SLEEP_WAKE=1",
@@ -382,7 +386,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
-            "USE_LATTER_LOOP_PROBE",
+            "USE_LATTER_RUNTIME",
             "CONFIG_IDF_TARGET_ESP32S3=1",
             "CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=1",
             "CONFIG_PM_ENABLE=1",
@@ -399,6 +403,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_DRV_RTC_PCF85063=1",
             "LATTER_DRV_IMU_QMI8658=1",
             "LATTER_DRV_CODEC_ES8311=1",
+            "LATTER_DRV_CODEC_ES7210=1",
             "LATTER_PWR_KEY_PIN=10",
             "LATTER_PWR_KEY_ACTIVE_HIGH=1",
             "LATTER_PWR_KEY_DEEP_SLEEP_WAKE=1",
@@ -416,7 +421,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
-            "USE_LATTER_LOOP_PROBE",
+            "USE_LATTER_RUNTIME",
             "CONFIG_IDF_TARGET_ESP32P4=1",
             "CONFIG_ESP_TIMER_IN_IRAM=1",
             "USE_ESP32_VARIANT_ESP32P4=1",
@@ -433,6 +438,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_HAS_RTC=0",
             "LATTER_IS_STATIONARY=0",
             "LATTER_DRV_CODEC_ES8311=1",
+            "LATTER_DRV_CODEC_ES7210=0",
         ),
     ),
     (
@@ -450,7 +456,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
-            "USE_LATTER_LOOP_PROBE",
+            "USE_LATTER_RUNTIME",
             "CONFIG_IDF_TARGET_ESP32P4=1",
             "CONFIG_ESP_TIMER_IN_IRAM=1",
             "USE_ESP32_VARIANT_ESP32P4=1",
@@ -467,6 +473,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_HAS_RTC=0",
             "LATTER_IS_STATIONARY=1",
             "LATTER_DRV_CODEC_ES8311=1",
+            "LATTER_DRV_CODEC_ES7210=1",
         ),
     ),
 )
@@ -516,6 +523,48 @@ def parse_geom_shard(spec: str) -> tuple[int, int]:
     return shard_idx, shard_total
 
 
+@functools.lru_cache(maxsize=1)
+def _load_auto_font_solver():
+    init_py = ROOT / "components" / "latter_core" / "__init__.py"
+    tree = ast.parse(init_py.read_text(encoding="utf-8"), filename=str(init_py))
+    fn_node = next(
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "compute_auto_font_sizes"
+    )
+    mod = ast.Module(body=[fn_node], type_ignores=[])
+    ast.fix_missing_locations(mod)
+    ns: dict[str, object] = {}
+    exec(compile(mod, str(init_py), "exec"), ns)  # noqa: S102, RUF100
+    return ns["compute_auto_font_sizes"]
+
+
+def _with_auto_font_defs(defs: tuple[str, ...]) -> tuple[str, ...]:
+    kv = dict(d.split("=", 1) for d in defs if "=" in d)
+    if not all(k in kv for k in ("LATTER_SCREEN_W", "LATTER_SCREEN_H", "LATTER_PANEL_PPI")):
+        return defs
+    solver = _load_auto_font_solver()
+    fonts = solver(
+        int(kv["LATTER_SCREEN_W"]),
+        int(kv["LATTER_SCREEN_H"]),
+        int(kv["LATTER_PANEL_PPI"]),
+        view_scale_pct=int(kv.get("LATTER_VIEW_SCALE_PCT", "0")),
+        is_stationary=int(kv.get("LATTER_IS_STATIONARY", "0")) != 0,
+        is_round=int(kv.get("LATTER_ROUND_DISPLAY", "0")) != 0,
+    )
+    extra = (
+        f"LATTER_FONT_TIME={fonts['font_time']}",
+        f"LATTER_FONT_CHRONO_TIME={fonts['font_chrono_time']}",
+        f"LATTER_FONT_DATE={fonts['font_date']}",
+        f"LATTER_FONT_BTN_BOLD={fonts['font_btn_bold']}",
+        f"LATTER_FONT_SMALL={fonts['font_small']}",
+        f"LATTER_FONT_MICRO={fonts['font_micro']}",
+        f"LATTER_FONT_GAMES_TITLE={fonts['font_games_title']}",
+        f"LATTER_FONT_AMBIENT_TIME={fonts['font_ambient_time']}",
+        f"LATTER_FONT_AMBIENT_DATE={fonts['font_ambient_date']}",
+        f"LATTER_FONT_HOME_WEATHER={fonts['font_home_weather']}",
+    )
+    return (*defs, *extra)
+
+
 def _select_host_targets(
     rel_sources: tuple[str, ...],
     geom_shard: tuple[int, int] | None,
@@ -524,10 +573,10 @@ def _select_host_targets(
     suite_filter: str | None = None,
 ) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...], bool], ...]:
     """Return `(label, defs, sources, apply_filter)` across geometries + standalone PPA mock, uniformly sharded."""
-    base_geoms = (
-        tuple(cfg for cfg in HOST_GEOM_CONFIGS if cfg[0] in QUICK_GEOM_LABELS)
-        if quick_geoms
-        else HOST_GEOM_CONFIGS
+    base_geoms = tuple(
+        (geom_lbl, _with_auto_font_defs(defs))
+        for geom_lbl, defs in HOST_GEOM_CONFIGS
+        if not quick_geoms or geom_lbl in QUICK_GEOM_LABELS
     )
     targets: list[tuple[str, tuple[str, ...], tuple[str, ...], bool]] = [
         (geom_lbl, defs, rel_sources, True) for geom_lbl, defs in base_geoms
@@ -544,6 +593,7 @@ def _run_py_tool_gates(failures: list[str]) -> None:
     py_tools = (
         ("PROTOCOL CODEGEN", ["tools/gen_protocol.py", "--check"]),
         ("PROTOCOL USAGE", ["tools/check_protocol_usage.py"]),
+        ("BOARD SYNC", ["tools/new_board.py", "--check-boards"]),
         ("BOARD FACTS", ["tools/check_boards.py", "--check-docs"]),
         ("BRINGUP PROBES", ["tools/new_board.py", "--bringup", "--check"]),
         ("SOUND FILES", ["tools/gen_sounds.py", "--check"]),

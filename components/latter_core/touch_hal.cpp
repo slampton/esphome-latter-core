@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "latter_prof.h"
+#include "latter_runtime_iface.h"
 
 namespace latter_core {
 using namespace ::esphome;
@@ -62,12 +63,9 @@ void LatterTouchscreen::setup() {
   this->detected_chip_id_ = 0U;
   this->last_sleep_mode_ = -1;
   this->focaltech_id_verified_ = false;
+  this->last_frame_ = TouchFrame{};
 
-  touch_control_bridge().bind(
-      this,
-      +[](void *ctx, bool sleep) { static_cast<LatterTouchscreen *>(ctx)->set_sleep_mode(sleep); },
-      +[](void *ctx, uint32_t now_ms) { static_cast<LatterTouchscreen *>(ctx)->recover_if_failed(now_ms); },
-      +[](void *ctx) { static_cast<LatterTouchscreen *>(ctx)->prepare_for_restart(); });
+  hal::hal_registry().set_touch(this);
 
   if (this->reset_pin_ != nullptr) {
     this->reset_pin_->setup();
@@ -136,7 +134,7 @@ void LatterTouchscreen::finish_cst9217_setup_() {
   // Hynitron CST9217 / CST9220 post-cmd-mode verify:
   //   2. Verify firmware check code at 0xD1FC == 0xCACA
   //   3. Read native X/Y resolution at 0xD1F8 and chip ID at 0xD204 (0x9220 or 0x9217)
-  //   4. Do NOT write 0xD109 or ack 0xD000 (controller serves 7-byte reports at 0xD000 directly)
+  //   4. Do NOT write 0xD109 or ack 0xD000 (controller serves 7-byte+ reports at 0xD000 directly)
   uint8_t chk[4]{};
   if (this->read_register16(0xD1FC, chk, 4) != i2c::ERROR_OK) {
     this->mark_failed();
@@ -206,17 +204,17 @@ void LatterTouchscreen::complete_setup_ready_() {
     this->stop_poller();
   }
 
-  touch_pump_bridge().bind(
-      this, +[](void *ctx) { static_cast<LatterTouchscreen *>(ctx)->pump_from_host(); });
+  hal::hal_registry().set_touch(this);
   this->setup_complete_ = true;
 
-  ESP_LOGD(TAG, "Touch HAL ready: proto=%s chip=0x%04X addr=0x%02X mode=%s poll=%ums raw=%dx%d",
+  ESP_LOGD(TAG, "Touch HAL ready: proto=%s chip=0x%04X addr=0x%02X mode=%s poll=%ums max_pts=%u raw=%dx%d",
            touch_hal_protocol_name(this->protocol_),
            static_cast<unsigned>(this->detected_chip_id_), this->address_,
            (this->interrupt_pin_ != nullptr)
                ? (this->irq_active_high_ ? "irq_high+poll" : "irq_low+poll")
                : "polled",
            static_cast<unsigned>(this->active_poll_ms_),
+           static_cast<unsigned>(this->max_points()),
            static_cast<int>(this->x_raw_max_), static_cast<int>(this->y_raw_max_));
 }
 
@@ -242,6 +240,30 @@ uint16_t LatterTouchscreen::effective_poll_ms_() const noexcept {
   return (upd_ms > this->active_poll_ms_ && upd_ms <= 100U)
              ? static_cast<uint16_t>(upd_ms)
              : kDefaultIdlePollMs;
+}
+
+void LatterTouchscreen::emit_ui_touch_frame_(uint32_t now, bool force_release) noexcept {
+  TouchFrame frame{};
+  frame.ts_ms = now;
+  if (!force_release) {
+    for (const auto &tp : this->touches_) {
+      if (frame.count >= TouchFrame::kMaxPoints) break;
+      const int8_t st = tp.second.state;
+      if (st == touchscreen::STATE_PRESSED || st == touchscreen::STATE_UPDATED) {
+        frame.points[frame.count++] = TouchPointState{
+            tp.second.id,
+            static_cast<int16_t>(tp.second.x),
+            static_cast<int16_t>(tp.second.y),
+            true,
+        };
+      }
+    }
+  }
+  const bool had_points = (this->last_frame_.count > 0U);
+  this->last_frame_ = frame;
+  if (frame.count > 0U || had_points || force_release) {
+    ui_bridge().on_touch_frame(frame);
+  }
 }
 
 void LatterTouchscreen::pump_from_host() {
@@ -316,7 +338,7 @@ void LatterTouchscreen::loop() {
   }
 }
 
-void LatterTouchscreen::set_sleep_mode(bool sleep) {
+void LatterTouchscreen::set_sleep_mode(bool sleep) noexcept {
   using P = TouchHalProtocol;
   if (!this->setup_complete_ || this->is_failed() || this->in_service_) return;
   if (this->protocol_ != P::FT6336 && this->protocol_ != P::FT3168) return;
@@ -341,7 +363,7 @@ void LatterTouchscreen::set_sleep_mode(bool sleep) {
   }
 }
 
-void LatterTouchscreen::recover_if_failed(uint32_t now_ms) {
+void LatterTouchscreen::recover_if_failed(uint32_t now_ms) noexcept {
   if (this->recovery_policy_.should_attempt(this->is_failed(), now_ms)) {
     ESP_LOGW(TAG, "Touch HAL (%s @ 0x%02X) failed at boot; re-running setup (attempt %u)",
              touch_hal_protocol_name(this->protocol_), this->address_,
@@ -357,7 +379,7 @@ void LatterTouchscreen::recover_if_failed(uint32_t now_ms) {
   }
 }
 
-void LatterTouchscreen::prepare_for_restart() {
+void LatterTouchscreen::prepare_for_restart() noexcept {
   this->cancel_timeout(kResetAssertTimeoutId);
   this->cancel_timeout(kResetReleaseTimeoutId);
   this->cancel_timeout(kPostResetSettleTimeoutId);
@@ -489,6 +511,7 @@ void LatterTouchscreen::service_once_(uint32_t now) {
         this->irq_store_.hf_active.store(false, std::memory_order_relaxed);
       }
       this->send_touches_();
+      this->emit_ui_touch_frame_(now, /*force_release=*/true);
       for (auto &tp : this->touches_) {
         tp.second.state = touchscreen::STATE_RELEASED;
       }
@@ -523,6 +546,7 @@ void LatterTouchscreen::service_once_(uint32_t now) {
   }
 
   this->send_touches_();
+  this->emit_ui_touch_frame_(now, /*force_release=*/false);
 
   if (this->wake_pulse_active_) {
     this->wake_pulse_active_ = false;
@@ -542,6 +566,7 @@ void LatterTouchscreen::service_once_(uint32_t now) {
       }
     }
     this->send_touches_();
+    this->emit_ui_touch_frame_(now, /*force_release=*/true);
     for (auto &tp : this->touches_) {
       tp.second.state = touchscreen::STATE_RELEASED;
     }
@@ -556,18 +581,27 @@ void LatterTouchscreen::update_touches() {
   auto &tel = touch_hal_telemetry();
   tel.i2c_reads++;
 
-  TouchDecodedSample dec{};
+  TouchDecodedMultiFrame dec{};
 
   switch (this->protocol_) {
     case P::FT6336:
     case P::FT3168: {
-      uint8_t buf[5]{};
+      // Fast-path 5-byte single-point read (0x02..0x06); only read extra points (0x07..0x1E) when count > 1.
+      uint8_t buf[29]{};
       if (!this->read_bytes(0x02, buf, 5)) {
         tel.i2c_errors++;
         this->skip_update_ = true;
         return;
       }
-      dec = decode_focaltech_frame(buf);
+      size_t valid_len = 5U;
+      const uint8_t raw_cnt = static_cast<uint8_t>(buf[0] & 0x0FU);
+      if (raw_cnt > 1U && raw_cnt <= TouchDecodedMultiFrame::kMaxPoints) {
+        const uint8_t extra_bytes = static_cast<uint8_t>((raw_cnt - 1U) * 6U);
+        if (this->read_bytes(0x07, buf + 5U, extra_bytes)) {
+          valid_len = 5U + static_cast<size_t>(extra_bytes);
+        }
+      }
+      dec = decode_focaltech_multitouch(buf, valid_len);
       break;
     }
 
@@ -583,17 +617,19 @@ void LatterTouchscreen::update_touches() {
         return;
       }
       const uint8_t ack_814e[3] = {0x81, 0x4E, 0x00};
-      uint8_t pt[4]{};
-      const uint8_t cnt = static_cast<uint8_t>(status & 0x07U);
-      if (cnt >= 1U && cnt <= 5U) {
-        if (this->read_register16(0x8150, pt, 4) != i2c::ERROR_OK) {
+      uint8_t pts[TouchDecodedMultiFrame::kMaxPoints * 8U]{};
+      const uint8_t cnt = static_cast<uint8_t>(status & 0x0FU);
+      size_t pts_len = 0U;
+      if (cnt >= 1U && cnt <= TouchDecodedMultiFrame::kMaxPoints) {
+        pts_len = static_cast<size_t>(cnt) * 8U;
+        if (this->read_register16(0x814F, pts, pts_len) != i2c::ERROR_OK) {
           tel.i2c_errors++;
           (void) this->write(ack_814e, 3);
           this->skip_update_ = true;
           return;
         }
       }
-      dec = decode_gt911_frame(status, (cnt >= 1U && cnt <= 5U) ? pt : nullptr);
+      dec = decode_gt911_multitouch(status, (pts_len > 0U) ? pts : nullptr, pts_len);
       if (dec.ack_buffer) {
         (void) this->write(ack_814e, 3);
       }
@@ -601,14 +637,29 @@ void LatterTouchscreen::update_touches() {
     }
 
     case P::CST9217: {
-      // 7-byte report at 0xD000: 5 bytes point 0 + finger_count (0xD005) + 0xAB sync marker (0xD006).
-      uint8_t buf[7]{};
-      if (this->read_register16(0xD000, buf, 7) != i2c::ERROR_OK) {
+      // Fast-path 7-byte header at 0xD000..0xD006 (zero latency cost for single-finger drags);
+      // read extra 5-byte point slots at 0xD007..0xD01A only when sync == 0xAB && count > 1.
+      uint8_t hdr[7]{};
+      if (this->read_register16(0xD000, hdr, 7) != i2c::ERROR_OK) {
         tel.i2c_errors++;
         this->skip_update_ = true;
         return;
       }
-      dec = decode_cst9217_frame(buf);
+      uint8_t extra[(TouchDecodedMultiFrame::kMaxPoints - 1U) * 5U]{};
+      size_t extra_len = 0U;
+      if (hdr[6] == 0xABU) {
+        const uint8_t num = static_cast<uint8_t>(hdr[5] & 0x7FU);
+        if (num > 1U) {
+          const uint8_t clamped = (num > TouchDecodedMultiFrame::kMaxPoints)
+                                      ? TouchDecodedMultiFrame::kMaxPoints
+                                      : num;
+          const size_t need = static_cast<size_t>(clamped - 1U) * 5U;
+          if (this->read_register16(0xD007, extra, need) == i2c::ERROR_OK) {
+            extra_len = need;
+          }
+        }
+      }
+      dec = decode_cst9217_multitouch(hdr, (extra_len > 0U) ? extra : nullptr, extra_len);
       break;
     }
 
@@ -619,7 +670,7 @@ void LatterTouchscreen::update_touches() {
         this->skip_update_ = true;
         return;
       }
-      dec = decode_cst816s_frame(buf);
+      dec = decode_cst816s_multitouch(buf);
       break;
     }
   }
@@ -629,8 +680,10 @@ void LatterTouchscreen::update_touches() {
     return;
   }
 
-  if (dec.kind == K::Contact) {
-    this->add_raw_touch_position_(0, dec.raw_x, dec.raw_y);
+  if (dec.kind == K::Contact && dec.count > 0U) {
+    for (uint8_t i = 0U; i < dec.count && i < TouchDecodedMultiFrame::kMaxPoints; ++i) {
+      this->add_raw_touch_position_(dec.points[i].id, dec.points[i].raw_x, dec.points[i].raw_y);
+    }
     return;
   }
 

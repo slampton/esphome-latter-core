@@ -182,7 +182,7 @@ inline bool handle_tile_grid_chevron_tap(uint16_t wid,
                                          int &cur_page_ref,
                                          int total_pages,
                                          latter_core::DeviceRuntimeState &rs,
-                                         const UiTouchRuntime &rt) {
+                                         const UiTouchRuntime &) {
   if (wid != WidgetId::CHEVRON_LEFT && wid != WidgetId::CHEVRON_RIGHT) {
     return false;
   }
@@ -196,7 +196,7 @@ inline bool handle_tile_grid_chevron_tap(uint16_t wid,
       rs.nav.menu_scroll_active = true;
       rs.nav.menu_scroll_dir = (target_pg > cur_pg) ? 1 : -1;
       rs.nav.menu_scroll_target_page = target_pg;
-      rt.cmd(UiHostCmd::MENU_SCROLL_TRANSITION);
+      latter_core::latter_runtime().menu_scroll_transition(now_ms);
     }
   }
   return true;
@@ -206,9 +206,9 @@ inline void stop_dictation_common_(latter_core::DeviceRuntimeState &rs,
                                    const UiTouchRuntime &rt) {
   latter_core::audio_arbitrator().cancel_echo_gate();
   rs.voice.intercom_turn = false;
-  rt.cmd(UiHostCmd::ABORT_VOICE_ASSISTANT);
+  latter_core::latter_runtime().abort_va();
   rt.apply_power_policy();
-  rt.cmd(UiHostCmd::SYNC_AUDIO_HW_STATE);
+  latter_core::latter_runtime().sync_audio_hw(latter_core::kHwHintNone);
 }
 
 // System & Tools helpers (touch_dispatch_system_tools.cpp)

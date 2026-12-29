@@ -311,18 +311,24 @@ def load_facts() -> dict[str, dict[str, Any]]:
 def _check_driver_identity_parity(
     facts: dict[str, Any], scan: dict[str, Any], err: Any
 ) -> None:
-    """Ensure explicit LATTER_DRV_* macros match the board's real hardware facts."""
+    """Ensure explicit LATTER_DRV_* macros and facts.drivers match the board's real hardware facts."""
     i2c_devs = facts.get("i2c_devices", [])
     parts = [str(d.get("part", "")).lower() for d in i2c_devs]
+    has_axp = facts.get("power", {}).get("pmu") == "AXP2101"
+    has_rtc = any(
+        str(d.get("address", "")).lower() == "0x51"
+        and "pcf85063" in str(d.get("part", "")).lower()
+        for d in i2c_devs
+    )
+    has_imu = any("qmi8658" in p for p in parts)
+    has_es8311 = any("es8311" in p for p in parts)
+    has_es7210 = any("es7210" in p for p in parts)
     expected = {
-        "LATTER_DRV_PMU_AXP2101": facts.get("power", {}).get("pmu") == "AXP2101",
-        "LATTER_DRV_RTC_PCF85063": any(
-            str(d.get("address", "")).lower() == "0x51"
-            and "pcf85063" in str(d.get("part", "")).lower()
-            for d in i2c_devs
-        ),
-        "LATTER_DRV_IMU_QMI8658": any("qmi8658" in p for p in parts),
-        "LATTER_DRV_CODEC_ES8311": any("es8311" in p for p in parts),
+        "LATTER_DRV_PMU_AXP2101": has_axp,
+        "LATTER_DRV_RTC_PCF85063": has_rtc,
+        "LATTER_DRV_IMU_QMI8658": has_imu,
+        "LATTER_DRV_CODEC_ES8311": has_es8311,
+        "LATTER_DRV_CODEC_ES7210": has_es7210,
     }
     for macro, want in expected.items():
         actual = scan["flags"].get(macro, "0")
@@ -332,6 +338,24 @@ def _check_driver_identity_parity(
                 f"{macro}={actual} in the HAL disagrees with hardware facts "
                 f"(expected {want_s})"
             )
+    fact_drvs = facts.get("drivers")
+    if isinstance(fact_drvs, dict):
+        want_drvs = {
+            "pmu": "axp2101" if has_axp else "none",
+            "rtc": "pcf85063" if has_rtc else "none",
+            "imu": "qmi8658" if has_imu else "none",
+            "audio_codec": (
+                "es8311_es7210"
+                if (has_es8311 and has_es7210)
+                else ("es8311" if has_es8311 else "none")
+            ),
+        }
+        for k, want_val in want_drvs.items():
+            if fact_drvs.get(k) != want_val:
+                err(
+                    f"facts.drivers.{k}={fact_drvs.get(k)!r} disagrees with "
+                    f"i2c_devices/power.pmu (expected {want_val!r})"
+                )
 
 
 def _check_flagship_wiring(
@@ -729,10 +753,24 @@ def check_board(
                         f"include/hal_battery.h derives from {mah} mAh"
                     )
         if (
-            "pmu_axp2101.yaml" not in strip_comments(scan["text"])
-            and power.get("pmu") == "AXP2101"
+            power.get("pmu") == "AXP2101"
+            and scan["flags"].get("LATTER_DRV_PMU_AXP2101") != "1"
         ):
-            err("AXP2101 battery board does not include modules/hal/pmu_axp2101.yaml")
+            err("AXP2101 battery board must set latter_core.drivers.pmu: axp2101")
+        if "battery_service.yaml" not in strip_comments(scan["text"]):
+            err("battery board must include modules/battery_service.yaml")
+
+    for hold in facts.get("hibernate_holds", []):
+        if not isinstance(hold, dict):
+            err(f"malformed hibernate_holds entry: {hold!r}")
+            continue
+        hg = _safe_int(hold.get("pin"))
+        hl = _safe_int(hold.get("level"))
+        if hg is None or hl not in (0, 1):
+            err(f"hibernate_holds entry requires integer pin and level 0|1: {hold!r}")
+            continue
+        if hg not in pins_by_gpio:
+            err(f"hibernate_holds pin GPIO{hg} has no entry in facts.pins")
 
     # 9. Flagship repo wiring.
     _check_flagship_wiring(board_id, facts, scan, err)

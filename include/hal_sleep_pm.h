@@ -9,8 +9,10 @@
 #include "esphome/core/defines.h"
 #endif
 
+#include "hal/hal_registry.h"
 #include "hal_manifest.h"
 #include "latter_prof.h"
+#include "latter_runtime_iface.h"
 
 #include <atomic>
 #include <cmath>
@@ -289,6 +291,7 @@ bool pm_sleep_stats(PmSleepStats &out, uint32_t now_ms);
 bool pm_take_profile_snapshot(PmProfileSnapshot &out, bool clear_dump_pending) noexcept;
 void pm_log_profile();
 void pm_log_wake_profile();
+void register_esp32_power_sleep_hal() noexcept;
 #else
 inline FlashWriteStats g_flash_write_stats{};
 inline PmCrumb &pm_previous_crumb() {
@@ -311,6 +314,7 @@ inline bool pm_take_profile_snapshot(PmProfileSnapshot & /*out*/, bool /*clear_d
 }
 inline void pm_log_profile() {}
 inline void pm_log_wake_profile() {}
+inline void register_esp32_power_sleep_hal() noexcept {}
 #endif
 
 // ------------------------------------------------------------------------------
@@ -354,7 +358,7 @@ inline int32_t seconds_until_next_armed_alarm(const TimeT &now, uint32_t snooze_
 // ------------------------------------------------------------------------------
 // 4. Wake Attribution, Raise-to-Wake & Screen-Off Double-Tap
 // ------------------------------------------------------------------------------
-enum class WakeReason : uint8_t { TOUCH = 0, RAISE, CROWN, VOICE, NOTIFY, ALERT, MEDIA, OTHER, COUNT };
+// WakeReason is canonically defined in latter_runtime_iface.h (pure leaf).
 
 inline const char *wake_reason_name(WakeReason r) {
   switch (r) {

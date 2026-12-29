@@ -23,186 +23,22 @@
 #include "state/state_time_alarms.h"
 #include "state/state_alerts_intercom.h"
 #if __has_include("hal_display_lifecycle.h")
+#include "hal/imu_driver.h"
 #include "hal_display_lifecycle.h"
 #include "latter_prof.h"
+#include "latter_runtime_iface.h"
 #else
+#include "../hal/imu_driver.h"
 #include "../hal_display_lifecycle.h"
 #include "../latter_prof.h"
+#include "../latter_runtime_iface.h"
 #endif
 
 #include <cmath>
 
 namespace latter_core {
 
-enum class ImuPowerMode : uint8_t {
-  Off = 0,
-  AccelOnly = 1,
-  AccelAndGyro = 2,
-  WakeOnMotion = 3,
-};
-
 struct AudioHwSnapshot;
-
-struct AudioRuntimeHooks {
-  bool (*is_mww_running)() = nullptr;
-  bool (*is_va_running)() = nullptr;
-  bool (*is_local_mp_playing)() = nullptr;
-  bool (*is_local_mp_paused)() = nullptr;
-  bool (*is_local_mp_announcing)() = nullptr;
-  bool (*is_local_mp_not_idle)() = nullptr;
-  float (*local_mp_volume)() = nullptr;
-  bool (*is_speaker_enabled)() = nullptr;
-  bool (*is_speaker_busy)() = nullptr;
-  bool (*is_tts_active)() = nullptr;
-  bool (*is_announcement_running)() = nullptr;
-  bool (*is_busy_for_pm)() = nullptr;
-  bool (*is_resume_music_running)() = nullptr;
-  bool (*get_local_album_art)(const uint16_t *&data, int &w, int &h) = nullptr;
-  std::string (*primary_wake_word)() = nullptr;
-
-  void (*on_api_client_authenticated)(std::string_view client_info, std::string_view client_address) = nullptr;
-  void (*on_clean_disconnect_hibernate)() = nullptr;
-  void (*on_boot_init)() = nullptr;
-  void (*on_prepare_hibernate)() = nullptr;
-  void (*apply_wake_word_sensitivities)() = nullptr;
-  void (*stop_mww)() = nullptr;
-  void (*cycle_primary_wake_word)() = nullptr;
-  void (*start_va)() = nullptr;
-  void (*toggle_va)() = nullptr;
-  void (*cancel_va)() = nullptr;
-  void (*abort_va)() = nullptr;
-  void (*preempt_va_for_alert)() = nullptr;
-  void (*play_alarm_sound)() = nullptr;
-  void (*stop_alarm_sound)() = nullptr;
-  void (*play_alert_chime)(int chime_id) = nullptr;
-  void (*play_game_sfx)(int sfx_id) = nullptr;
-  void (*resume_music_after_va)() = nullptr;
-  void (*media_idle_finish)() = nullptr;
-  void (*set_local_volume)(float vol_0_to_1, bool update_player, bool un_duck) = nullptr;
-  void (*pause_local_mp)() = nullptr;
-  void (*stop_local_mp)() = nullptr;
-  void (*clear_local_track_meta)() = nullptr;
-  void (*stop_doorbell_audio)() = nullptr;
-  void (*start_doorbell_ptt)() = nullptr;
-  void (*start_dictation)(int target) = nullptr;
-  void (*tick_1s_supervisor)(uint32_t now_ms, bool wifi_connected) = nullptr;
-  void (*fill_hw_snapshot)(AudioHwSnapshot *out_snap) = nullptr;
-  void (*sync_audio_hw)(int flags) = nullptr;
-
-  bool mww_running() const { return is_mww_running != nullptr && is_mww_running(); }
-  bool va_running() const { return is_va_running != nullptr && is_va_running(); }
-  bool local_mp_playing() const { return is_local_mp_playing != nullptr && is_local_mp_playing(); }
-  bool local_mp_paused() const { return is_local_mp_paused != nullptr && is_local_mp_paused(); }
-  bool local_mp_announcing() const { return is_local_mp_announcing != nullptr && is_local_mp_announcing(); }
-  bool local_mp_not_idle() const { return is_local_mp_not_idle != nullptr && is_local_mp_not_idle(); }
-  float local_mp_volume_or(float fallback = 0.0f) const {
-    return (local_mp_volume != nullptr) ? local_mp_volume() : fallback;
-  }
-  bool speaker_enabled() const { return is_speaker_enabled != nullptr && is_speaker_enabled(); }
-  bool speaker_busy() const { return is_speaker_busy != nullptr && is_speaker_busy(); }
-  bool tts_active() const { return is_tts_active != nullptr && is_tts_active(); }
-  bool announcement_running() const { return is_announcement_running != nullptr && is_announcement_running(); }
-  bool busy_for_pm() const { return is_busy_for_pm != nullptr && is_busy_for_pm(); }
-  bool resume_music_running() const { return is_resume_music_running != nullptr && is_resume_music_running(); }
-  bool read_local_album_art(const uint16_t *&data, int &w, int &h) const {
-    if (get_local_album_art == nullptr) {
-      data = nullptr;
-      w = 0;
-      h = 0;
-      return false;
-    }
-    return get_local_album_art(data, w, h);
-  }
-  int local_album_art_w() const {
-    const uint16_t *d = nullptr;
-    int w = 0, h = 0;
-    return read_local_album_art(d, w, h) ? w : 0;
-  }
-  std::string primary_wake_word_str() const {
-    return (primary_wake_word != nullptr) ? primary_wake_word() : std::string("None");
-  }
-
-  void notify_api_client_authenticated(std::string_view ci, std::string_view ca) const {
-    if (on_api_client_authenticated != nullptr) on_api_client_authenticated(ci, ca);
-  }
-  void run_boot_init() const {
-    if (on_boot_init != nullptr) on_boot_init();
-  }
-  void prepare_hibernate_audio() const {
-    if (on_prepare_hibernate != nullptr) on_prepare_hibernate();
-  }
-  void apply_ww_sensitivities() const {
-    if (apply_wake_word_sensitivities != nullptr) apply_wake_word_sensitivities();
-  }
-  void stop_mww_now() const {
-    if (stop_mww != nullptr) stop_mww();
-  }
-  void cycle_primary_ww() const {
-    if (cycle_primary_wake_word != nullptr) cycle_primary_wake_word();
-  }
-  void start_va_now() const {
-    if (start_va != nullptr) start_va();
-  }
-  void toggle_va_now() const {
-    if (toggle_va != nullptr) toggle_va();
-  }
-  void cancel_va_now() const {
-    if (cancel_va != nullptr) cancel_va();
-  }
-  void abort_va_now() const {
-    if (abort_va != nullptr) abort_va();
-  }
-  void preempt_va_for_alert_now() const {
-    if (preempt_va_for_alert != nullptr) preempt_va_for_alert();
-  }
-  void play_alarm() const {
-    if (play_alarm_sound != nullptr) play_alarm_sound();
-  }
-  void stop_alarm() const {
-    if (stop_alarm_sound != nullptr) stop_alarm_sound();
-  }
-  void play_chime(AlertChimeId chime_id) const {
-    if (play_alert_chime != nullptr && chime_id != AlertChimeId::None) {
-      play_alert_chime(static_cast<int>(chime_id));
-    }
-  }
-  void play_sfx(int sfx_id) const {
-    if (play_game_sfx != nullptr) play_game_sfx(sfx_id);
-  }
-  void resume_music_after_va_now() const {
-    if (resume_music_after_va != nullptr) resume_music_after_va();
-  }
-  void media_idle_finish_now() const {
-    if (media_idle_finish != nullptr) media_idle_finish();
-  }
-  void sync_local_volume(float vol_0_to_1, bool update_player, bool un_duck) const {
-    if (set_local_volume != nullptr) set_local_volume(vol_0_to_1, update_player, un_duck);
-  }
-  void pause_local_mp_now() const {
-    if (pause_local_mp != nullptr) pause_local_mp();
-  }
-  void stop_local_mp_now() const {
-    if (stop_local_mp != nullptr) stop_local_mp();
-  }
-  void clear_local_track_meta_now() const {
-    if (clear_local_track_meta != nullptr) clear_local_track_meta();
-  }
-  void stop_doorbell_audio_now() const {
-    if (stop_doorbell_audio != nullptr) stop_doorbell_audio();
-  }
-  void start_doorbell_ptt_now() const {
-    if (start_doorbell_ptt != nullptr) start_doorbell_ptt();
-  }
-  void start_dictation_now(int target) const {
-    if (start_dictation != nullptr) start_dictation(target);
-  }
-  void tick_1s(uint32_t now_ms, bool wifi_connected) const {
-    if (tick_1s_supervisor != nullptr) tick_1s_supervisor(now_ms, wifi_connected);
-  }
-  void sync_audio_hw_now(int flags = 0) const {
-    if (sync_audio_hw != nullptr) sync_audio_hw(flags);
-  }
-};
 
 struct DeviceRuntimeState {
   static constexpr size_t kSlotChannelCount = static_cast<size_t>(latter_rpc::SlotChannel::COUNT);
@@ -233,9 +69,8 @@ struct DeviceRuntimeState {
   HelloSyncState hello_sync{};
   ShowcaseState showcase{};
 
-  // Live hardware telemetry & optional peripheral hooks (populated by board HALs, battery_service,
-  // motion_service, and audio_pipeline/audio_scripts; safe defaults so mains-only and IMU-less
-  // builds and host tests compile cleanly).
+  // Live hardware telemetry & optional third-party custom backlight callback
+  // (populated by board HALs & LatterRuntime; safe defaults for mains-only, IMU-less, and host builds).
   bool hw_usb_connected = true;
   bool hw_batt_charging = false;
   bool hw_pickup_detected = false;
@@ -248,26 +83,7 @@ struct DeviceRuntimeState {
   float hw_imu_pitch = 0.0f;
   float hw_imu_temp = 30.0f;
   float hw_motion_mag = 0.0f;
-  void (*hw_boot_battery_check)() = nullptr;
-  void (*hw_init_pmu)() = nullptr;
-  void (*hw_poll_pmu_1s)() = nullptr;
-  bool (*hw_pwr_key_pressed)() = nullptr;
-  void (*hw_update_batt_level)() = nullptr;
-  void (*hw_set_imu_power_mode)(ImuPowerMode mode) = nullptr;
   void (*hw_set_backlight_level)(uint8_t pct) = nullptr;
-
-  // Generic OS service callbacks bound by battery_service.yaml & motion_service.yaml so chip HALs
-  // under modules/hal/ stay 100% free of Universal GUI pages, widgets, and display/audio IDs.
-  void (*on_pwr_key_press)() = nullptr;
-  void (*on_pwr_key_release)() = nullptr;
-  void (*on_usb_power_changed)(bool usb_connected) = nullptr;
-  void (*on_battery_status_updated)(bool is_charging, const char *chg_text) = nullptr;
-  void (*on_battery_sample_updated)(bool cutoff_tripped) = nullptr;
-  void (*on_motion_poller_changed)(bool active) = nullptr;
-  void (*on_imu_wom_wake)(uint32_t now_ms) = nullptr;
-
-  // Optional audio subsystem hooks bound by modules/audio_pipeline.yaml + audio_scripts.yaml
-  AudioRuntimeHooks audio{};
 
   DeviceRuntimeState() {
     for (size_t i = 0; i < kSlotsPerPage; ++i) {
@@ -1233,49 +1049,6 @@ inline std::string &latter_area_label() { return runtime_state().area.area_label
 // Compiled Protocol v1 Domain Reducer & Timer/Alarm Controller Declarations
 // (Implemented in components/latter_core/runtime_controllers.cpp)
 // ==============================================================================
-struct ProtoReduceContext {
-  uint32_t now_ms{0U};
-  const char *friendly_name{""};
-  bool local_mp_playing{false};
-  bool local_mp_paused{false};
-  float local_mp_volume{NAN};
-  int local_album_art_w{0};
-  bool remote_art_fetch_running{false};
-  uint32_t last_touch_ms{0U};
-  bool pin_pad_open{false};
-};
-
-struct ProtoDomainEffects {
-  bool mark_dirty_full{false};
-  bool fetch_area_browse{false};
-  bool fetch_on_demand_camera{false};
-  bool sync_camera_stream{false};
-  bool stop_wallpaper_fetch{false};
-  bool release_wallpaper_art{false};
-  bool fetch_wallpaper{false};
-  bool release_screensaver_photo_art{false};
-  bool fetch_screensaver_photo{false};
-  bool weather_sim_dirty{false};
-  bool reset_ambient_frame_ms{false};
-  bool ensure_anim_poller{false};
-  bool schedule_disp_update{false};
-  bool schedule_music_vol_band{false};
-  bool schedule_qa_vol_band{false};
-  bool throttled_disp_update{false};
-  bool sync_local_volume{false};
-  float local_volume_0_to_1{0.0f};
-  bool stop_remote_art_fetch{false};
-  bool release_remote_art{false};
-  bool fetch_remote_art{false};
-  bool fetch_music_lyrics{false};
-  bool wake_from_screensaver{false};
-  bool navigate_home_from_remote{false};
-  bool navigate_start_screen_remote{false};
-  bool sync_display_brightness{false};
-  bool sync_display_brightness_smooth{false};
-  bool apply_device_prefs_effects{false};
-};
-
 struct MusicAutoOpenResult {
   bool opened{false};
   bool wake_from_screensaver{false};
@@ -1308,18 +1081,17 @@ class ProtoDomainReducer {
  public:
   void reset();
   void sync_remote_availability(bool has_remote) noexcept;
-  ProtoDomainEffects reduce(std::string_view domain, const ProtoReduceContext &ctx);
+  void reduce(std::string_view domain, uint32_t now_ms);
 
  private:
-  LATTER_NOINLINE void reduce_area_telemetry_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
-  LATTER_NOINLINE void reduce_device_media_urls_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
-  LATTER_NOINLINE void reduce_device_runtime_config_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
-  LATTER_NOINLINE void reduce_home_hub_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
-  LATTER_NOINLINE void reduce_cameras_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
-  LATTER_NOINLINE void reduce_active_media_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
-  LATTER_NOINLINE void reduce_remote_(const ProtoReduceContext &ctx, ProtoDomainEffects &eff);
-  LATTER_NOINLINE void reduce_other_domains_(std::string_view sv_dom, const ProtoReduceContext &ctx,
-                                             ProtoDomainEffects &eff);
+  LATTER_NOINLINE void reduce_area_telemetry_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_device_media_urls_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_device_runtime_config_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_home_hub_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_cameras_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_active_media_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_remote_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_other_domains_(std::string_view sv_dom, uint32_t now_ms);
 
   std::string prev_area_icon_{};
   std::string prev_area_ambient_light_{};
@@ -1363,25 +1135,6 @@ class ProtoDomainReducer {
 
 ProtoDomainReducer &proto_domain_reducer() noexcept;
 
-struct TimerTickEffects {
-  bool any_expired{false};
-  bool sec_changed{false};
-  bool auto_silenced{false};
-};
-
-struct AlarmTickEffects {
-  bool snooze_fired{false};
-  int triggered_idx{0};
-  bool prefs_saved{false};
-  bool auto_silenced{false};
-};
-
-struct VaTimerEffects {
-  bool fire_alert{false};
-  bool stop_sound{false};
-  bool schedule_disp{false};
-};
-
 class TimerAlarmController {
  public:
   static constexpr uint32_t kAutoSilenceMs = 300000U;
@@ -1390,26 +1143,20 @@ class TimerAlarmController {
 
   void reset() noexcept { *this = TimerAlarmController{}; }
 
-  TimerTickEffects tick_timers_250ms(uint32_t now_ms);
-  AlarmTickEffects tick_alarms_1s(bool time_valid, uint32_t now_epoch,
-                                  int hour, int minute, int second, int day_of_week,
-                                  uint32_t now_ms);
+  void tick_timers_250ms(uint32_t now_ms);
+  void tick_alarms_1s(uint32_t now_ms);
 
   void toggle_slot_run(int slot_idx, uint32_t now_ms);
   void add_time_to_slot(int slot_idx, int delta_sec, uint32_t now_ms);
   void reset_or_cancel_slot(int slot_idx, uint32_t now_ms);
   void note_cancelled_va_id(std::string_view id) noexcept;
 
-  VaTimerEffects on_va_timer_started(const std::string &id, const std::string &name,
-                                     int total_sec, int left_sec, bool is_active,
-                                     uint32_t now_ms);
-  VaTimerEffects on_va_timer_updated(const std::string &id, const std::string &name,
-                                     int total_sec, int left_sec, bool is_active,
-                                     uint32_t now_ms);
-  VaTimerEffects on_va_timer_cancelled(const std::string &id, const std::string &name,
-                                       uint32_t now_ms);
-  VaTimerEffects on_va_timer_finished(const std::string &id, const std::string &name,
-                                      uint32_t now_ms);
+  void on_va_timer_started(const std::string &id, const std::string &name,
+                           int total_sec, int left_sec, bool is_active, uint32_t now_ms);
+  void on_va_timer_updated(const std::string &id, const std::string &name,
+                           int total_sec, int left_sec, bool is_active, uint32_t now_ms);
+  void on_va_timer_cancelled(const std::string &id, const std::string &name, uint32_t now_ms);
+  void on_va_timer_finished(const std::string &id, const std::string &name, uint32_t now_ms);
 
   bool snooze_active_alarm(bool time_valid, uint32_t now_epoch, uint32_t now_ms) noexcept;
   bool dismiss_ringing() noexcept;
@@ -1553,130 +1300,39 @@ bool apply_remote_screen_brightness_cmd(std::string_view sv_cmd,
 // 250 ms Camera/Doorbell Supervisor & 1 s Power Supervisor Controllers
 // (Implemented in components/latter_core/runtime_controllers.cpp)
 // ==============================================================================
-struct CameraSupervisorActions {
-  bool stop_video{false};
-  bool sync_stream{false};
-  bool release_snapshot_art{false};
-  bool fetch_snapshot{false};
-  bool mark_dirty_full{false};
-  bool schedule_disp{false};
-};
-
 class CameraSupervisorController {
  public:
   void reset() noexcept {}
-  CameraSupervisorActions step_250ms(uint32_t now_ms, bool touch_active, bool pin_pad_open = false);
+  void step_250ms(uint32_t now_ms);
 };
 
 CameraSupervisorController &camera_supervisor_controller() noexcept;
 
-struct PowerSupervisor1sInputs {
-  bool panel_brightness_on{true};
-  uint32_t last_touch_ms{0U};
-  bool touch_active{false};
-};
-
-struct PowerSupervisor1sActions {
-  bool stop_alarm_sound{false};
-  bool sync_brightness{false};
-  bool note_activity{false};
-  bool navigate_home{false};
-  bool dismiss_quick_actions{false};
-  bool apply_power_policy{false};
-  bool turn_screen_off{false};
-  bool enter_standby{false};
-  bool start_hibernate_countdown{false};
-};
-
-PowerSupervisor1sActions evaluate_power_supervisor_1s(uint32_t now_ms,
-                                                      const PowerSupervisor1sInputs &in);
+void run_power_supervisor_1s(uint32_t now_ms);
 
 // ==============================================================================
-// Compiled Device Command, Prefs-Effects, Brightness, Alert & Scroll Controllers
+// Compiled Device Command, Prefs-Effects, Alert & Scroll Controllers
 // (Implemented in components/latter_core/device_sync_controllers.cpp)
 // ==============================================================================
-struct DeviceCommandDispatch {
-  bool restart{false};
-  bool toggle_find_my{false};
-  bool activate_screensaver{false};
-  bool wake_to_active{false};
-  bool turn_screen_off{false};
-  bool sync_brightness{false};
-  bool publish_display_state{false};
-  bool publish_device_telemetry{false};
-  bool set_ble_prof_log{false};
-  bool ble_prof_log_val{false};
-  bool start_va{false};
-  bool dismiss_notification{false};
-  bool stop_alarm_sound{false};
-  bool apply_power_policy{false};
-  bool mark_dirty_full{false};
-  bool schedule_disp{false};
-  bool forward_ui_cmd{false};
-};
+void execute_device_command(std::string_view sv_cmd, uint32_t now_ms);
+void apply_device_prefs_effects_now(uint32_t now_ms);
 
-DeviceCommandDispatch evaluate_device_command(std::string_view sv_cmd,
-                                              uint32_t now_ms,
-                                              bool panel_is_on,
-                                              bool ble_active,
-                                              const char *device_name,
-                                              int screen_w,
-                                              int screen_h,
-                                              bool time_valid = false,
-                                              int time_hour = 12);
-
-struct DevicePrefsEffectsPlan {
-  bool sync_wake_word{false};
-  bool media_idle_finish{false};
-  bool apply_ww_sens{false};
-  bool apply_theme_preset{false};
-  bool sync_display_brightness{false};
-  bool wake_to_active{false};
-  bool turn_screen_off{false};
-  bool enter_standby{false};
-  bool apply_power_policy{false};
-  bool fetch_screensaver_photo{false};
-  bool navigate_to_start_screen{false};
-  bool sync_camera_stream{false};
-  bool fetch_on_demand_camera{false};
-  bool release_camera_snapshot_art{false};
-  bool weather_sim_dirty{false};
-  bool ensure_anim_poller{false};
-  bool mark_dirty_full{false};
-  bool brightness_only_redraw{false};
-  bool schedule_disp{false};
-};
-
-DevicePrefsEffectsPlan evaluate_device_prefs_effects(uint32_t now_ms,
-                                                     uint32_t last_touch_ms,
-                                                     bool on_anchor_root);
-
-struct DisplayBrightnessPlan {
+struct DisplayBrightnessSyncPlan {
   bool apply_call{false};
   bool apply_hal_direct{false};
-  float target_bri{1.0f};
+  float target_bri{0.0f};
   uint32_t transition_ms{0U};
 };
 
-DisplayBrightnessPlan evaluate_display_brightness_sync(uint32_t now_ms,
-                                                       bool time_valid,
-                                                       int hour,
-                                                       bool photo_frame_art_active,
-                                                       bool cur_panel_on,
-                                                       float cur_panel_bri);
-
-struct DismissAlertOutcome {
-  bool resume_music{false};
-  bool resync_camera_stream{false};
-  bool advanced_next{false};
-  bool fetch_next_camera{false};
-};
+DisplayBrightnessSyncPlan evaluate_display_brightness_sync(
+    uint32_t now_ms, bool time_valid, int hour, bool art_active,
+    bool cur_panel_on, float cur_panel_bri) noexcept;
 
 bool publish_display_state_if_changed(bool time_valid, int hour);
 void reconcile_deferred_remote_config_on_exit(uint32_t now_ms);
 bool reconcile_bedtime_schedule_hour(bool time_valid, int hour, uint32_t now_ms,
                                      bool queue_prefs_effects = true);
-DismissAlertOutcome dismiss_active_alert_banner(uint32_t now_ms);
+void dismiss_active_alert_banner(uint32_t now_ms);
 void commit_menu_scroll_target();
 
 struct CoreStoreFootprint {

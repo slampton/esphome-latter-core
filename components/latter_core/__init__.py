@@ -1,4 +1,4 @@
-"""Latter Core component: validated board schema, HAL drivers, Protocol v1 state, RPC outbox & actions."""
+"""Latter Core component: validated board schema, HAL drivers, native runtime & Protocol v1."""
 
 from __future__ import annotations
 
@@ -68,6 +68,8 @@ CONF_C6_RESET_PIN = "c6_reset_pin"
 CONF_PMU_TS_DISABLE = "pmu_ts_disable"
 CONF_PMU_DCDC_KEEP_MASK = "pmu_dcdc_keep_mask"
 CONF_PMU_LDO_KEEP_MASK = "pmu_ldo_keep_mask"
+CONF_HIBERNATE_HOLDS = "hibernate_holds"
+CONF_LEVEL = "level"
 
 # Audio keys
 CONF_OUT_RATE = "out_rate"
@@ -87,11 +89,9 @@ CONF_VIDEO_STREAM = "video_stream"
 CONF_VIDEO_MAX_DIM = "video_max_dim"
 CONF_HW_JPEG = "hw_jpeg"
 
-# Optional peripheral driver-identity keys
-CONF_PMU_AXP2101 = "pmu_axp2101"
-CONF_RTC_PCF85063 = "rtc_pcf85063"
-CONF_IMU_QMI8658 = "imu_qmi8658"
-CONF_CODEC_ES8311 = "codec_es8311"
+# Typed HAL driver-selection keys
+CONF_PMU = "pmu"
+CONF_AUDIO_CODEC = "audio_codec"
 
 # Diagnostics keys
 CONF_NVS_GUARD = "nvs_guard"
@@ -102,7 +102,7 @@ _VALID_CHIPS = ("esp32p4", "esp32s3")
 
 # Top-level ::latter_core namespace (never esphome::latter_core) to avoid ambiguity under `using namespace esphome;`.
 latter_core_ns = cg.global_ns.namespace("latter_core")
-LatterLoopProbe = latter_core_ns.class_("LatterLoopProbe", cg.Component)
+LatterRuntime = latter_core_ns.class_("LatterRuntime", cg.Component)
 
 
 def _validate_board_id(value: Any) -> str:
@@ -115,6 +115,13 @@ def _validate_board_id(value: Any) -> str:
 
 
 _GPIO_NUM = cv.int_range(min=0, max=63)
+
+_HIBERNATE_HOLD_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_PIN): _GPIO_NUM,
+        cv.Required(CONF_LEVEL): cv.one_of(0, 1, int=True),
+    }
+)
 
 _DISPLAY_SCHEMA = cv.Schema(
     {
@@ -164,6 +171,9 @@ _POWER_SCHEMA = cv.Schema(
         cv.Optional(CONF_PMU_TS_DISABLE, default=False): cv.boolean,
         cv.Optional(CONF_PMU_DCDC_KEEP_MASK): cv.int_range(min=0, max=0xFF),
         cv.Optional(CONF_PMU_LDO_KEEP_MASK): cv.int_range(min=0, max=0xFFF),
+        cv.Optional(CONF_HIBERNATE_HOLDS, default=[]): cv.All(
+            cv.ensure_list(_HIBERNATE_HOLD_SCHEMA), cv.Length(max=12)
+        ),
     }
 )
 
@@ -177,6 +187,7 @@ _AUDIO_SCHEMA = cv.Schema(
         cv.Optional(CONF_DAC_VOL_MAX, default=0.80): cv.float_range(min=0.40, max=0.85),
     }
 )
+
 
 def _validate_video_max_dim(value: Any) -> int:
     dim = int(cv.int_range(min=256, max=1280)(value))
@@ -202,10 +213,12 @@ _CAPABILITIES_SCHEMA = cv.Schema(
 
 _DRIVERS_SCHEMA = cv.Schema(
     {
-        cv.Optional(CONF_PMU_AXP2101, default=False): cv.boolean,
-        cv.Optional(CONF_RTC_PCF85063, default=False): cv.boolean,
-        cv.Optional(CONF_IMU_QMI8658, default=False): cv.boolean,
-        cv.Optional(CONF_CODEC_ES8311, default=False): cv.boolean,
+        cv.Optional(CONF_PMU, default="none"): cv.one_of("none", "axp2101", lower=True),
+        cv.Optional(CONF_RTC, default="none"): cv.one_of("none", "pcf85063", lower=True),
+        cv.Optional(CONF_IMU, default="none"): cv.one_of("none", "qmi8658", lower=True),
+        cv.Optional(CONF_AUDIO_CODEC, default="none"): cv.one_of(
+            "none", "es8311", "es8311_es7210", lower=True
+        ),
     }
 )
 
@@ -226,7 +239,7 @@ def compute_auto_font_sizes(
     is_stationary: bool = False,
     is_round: bool = False,
 ) -> dict[str, int]:
-    """Deterministic integer 10-font ramp mirroring include/ui_scale.h compute_auto_font_sizes()."""
+    """Single-source deterministic integer 10-font ramp (emitted into latter_board_config.h & YAML)."""
     eff_w = width if width > 120 else 466
     eff_h = height if height > 120 else 466
     eff_ppi = ppi if ppi > 50 else 266
@@ -269,7 +282,10 @@ def compute_auto_font_sizes(
     amb_t_w_pm = 240 if is_round else 290
     ambient_time = max(time_px + 10, min((eff_w * amb_t_w_pm) // 1000, (eff_h * 275) // 1000))
     amb_d_t_pm = 310 if glanceable else 370
-    ambient_date = max(date + 4, min((ambient_time * amb_d_t_pm) // 1000, (eff_w * 105) // 1000, (eff_h * 100) // 1000))
+    ambient_date = max(
+        date + 4,
+        min((ambient_time * amb_d_t_pm) // 1000, (eff_w * 105) // 1000, (eff_h * 100) // 1000),
+    )
     raw_home_w = (date * 118 + 50) // 100
     cap_home_w = (eff_w * 96) // 1000
     home_weather = max(date + 2, min(raw_home_w, cap_home_w, ambient_date))
@@ -285,6 +301,24 @@ def compute_auto_font_sizes(
         "font_ambient_date": ambient_date,
         "font_home_weather": home_weather,
     }
+
+
+def _auto_fonts_for_config(config: dict[str, Any]) -> dict[str, int]:
+    caps = config.get(CONF_CAPABILITIES) or {}
+    disp = config.get(CONF_DISPLAY) or {}
+    vs_pct = (
+        round(float(disp[CONF_VIEW_SCALE]) * 100.0)
+        if CONF_VIEW_SCALE in disp
+        else (145 if bool(caps.get(CONF_STATIONARY, False)) else 100)
+    )
+    return compute_auto_font_sizes(
+        int(disp.get(CONF_WIDTH, 466)),
+        int(disp.get(CONF_HEIGHT, 466)),
+        int(disp.get(CONF_PPI, 266)),
+        view_scale_pct=vs_pct,
+        is_stationary=bool(caps.get(CONF_STATIONARY, False)),
+        is_round=bool(disp.get(CONF_ROUND, False)),
+    )
 
 
 def _sync_audio_dac_volume_bounds(
@@ -343,21 +377,7 @@ def _final_validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
     _validate_esp32_variant_and_wake(config)
     full_cfg = fv.full_config.get(None) or CORE.config or {}
     _sync_audio_dac_volume_bounds(config, full_cfg)
-    caps = config.get(CONF_CAPABILITIES) or {}
-    disp = config.get(CONF_DISPLAY) or {}
-    vs_pct = (
-        round(float(disp[CONF_VIEW_SCALE]) * 100.0)
-        if CONF_VIEW_SCALE in disp
-        else (145 if bool(caps.get(CONF_STATIONARY, False)) else 100)
-    )
-    auto_fonts = compute_auto_font_sizes(
-        int(disp.get(CONF_WIDTH, 466)),
-        int(disp.get(CONF_HEIGHT, 466)),
-        int(disp.get(CONF_PPI, 266)),
-        view_scale_pct=vs_pct,
-        is_stationary=bool(caps.get(CONF_STATIONARY, False)),
-        is_round=bool(disp.get(CONF_ROUND, False)),
-    )
+    auto_fonts = _auto_fonts_for_config(config)
     for font_entry in full_cfg.get("font") or ():
         if not isinstance(font_entry, dict):
             continue
@@ -456,7 +476,7 @@ def _consume_latter_sockets(config: dict[str, Any]) -> dict[str, Any]:
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
-            cv.GenerateID(): cv.declare_id(LatterLoopProbe),
+            cv.GenerateID(): cv.declare_id(LatterRuntime),
             cv.Required(CONF_BOARD_ID): _validate_board_id,
             cv.Optional(CONF_BLE_MINOR, default=1): cv.int_range(min=0, max=65535),
             cv.Optional(CONF_CHIP): cv.one_of(*_VALID_CHIPS, lower=True),
@@ -480,6 +500,15 @@ STAGED_HEADERS: tuple[str, ...] = (
     "latter_prof.h",
     "latter_traits.h",
     "hal_manifest.h",
+    "latter_touch_types.h",
+    "latter_runtime_iface.h",
+    "hal/touch_driver.h",
+    "hal/audio_codec.h",
+    "hal/battery_pmu.h",
+    "hal/rtc_driver.h",
+    "hal/imu_driver.h",
+    "hal/power_sleep.h",
+    "hal/hal_registry.h",
     "latter_protocol.h",
     "latter_tlv.h",
     "latter_prefs_codec.h",
@@ -511,10 +540,10 @@ STAGED_HEADERS: tuple[str, ...] = (
     "latter_actions.h",
 )
 
-# Minimal DAG roots emitted into generated main.cpp; transitively pull every staged core header
-# needed by YAML lambdas without polluting main.cpp with 29 redundant top-level #include lines.
+# Minimal DAG roots emitted into generated main.cpp for slimmed YAML hooks.
 GLOBAL_YAML_INCLUDES: tuple[str, ...] = (
     "esphome_bridge.h",
+    "latter_runtime_iface.h",
     "latter_actions.h",
     "state/state_nvs_snapshot.h",
     "audio_router.h",
@@ -557,6 +586,14 @@ def _copy_if_changed(src_file: Path, dst_file: Path) -> None:
         return
     dst_file.parent.mkdir(parents=True, exist_ok=True)
     dst_file.write_bytes(src_bytes)
+
+
+def _write_if_changed(dst_file: Path, content: str) -> None:
+    raw = content.encode("utf-8")
+    if dst_file.is_file() and dst_file.read_bytes() == raw:
+        return
+    dst_file.parent.mkdir(parents=True, exist_ok=True)
+    dst_file.write_bytes(raw)
 
 
 def _add_bool_define(name: str, value: bool) -> None:
@@ -686,15 +723,38 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
     if CONF_HW_JPEG in caps:
         _add_bool_define("LATTER_HAS_HW_JPEG", bool(caps[CONF_HW_JPEG]))
 
-    # Optional driver flags (consumed by modular HAL drivers)
-    _add_bool_define("LATTER_DRV_PMU_AXP2101", bool(drivers[CONF_PMU_AXP2101]))
-    _add_bool_define("LATTER_DRV_RTC_PCF85063", bool(drivers[CONF_RTC_PCF85063]))
-    _add_bool_define("LATTER_DRV_IMU_QMI8658", bool(drivers[CONF_IMU_QMI8658]))
-    _add_bool_define("LATTER_DRV_CODEC_ES8311", bool(drivers[CONF_CODEC_ES8311]))
+    # Typed HAL driver flags
+    codec_drv = str(drivers[CONF_AUDIO_CODEC])
+    _add_bool_define("LATTER_DRV_PMU_AXP2101", drivers[CONF_PMU] == "axp2101")
+    _add_bool_define("LATTER_DRV_RTC_PCF85063", drivers[CONF_RTC] == "pcf85063")
+    _add_bool_define("LATTER_DRV_IMU_QMI8658", drivers[CONF_IMU] == "qmi8658")
+    _add_bool_define("LATTER_DRV_CODEC_ES8311", codec_drv in ("es8311", "es8311_es7210"))
+    _add_bool_define("LATTER_DRV_CODEC_ES7210", codec_drv == "es8311_es7210")
 
     # Diagnostics toggles
     _add_bool_define("LATTER_DIAG_NVS_GUARD", bool(diag[CONF_NVS_GUARD]))
     _add_bool_define("LATTER_DIAG_TWDT_BREADCRUMB", bool(diag[CONF_TWDT_BREADCRUMB]))
+
+
+def _emit_board_config_header(config: dict[str, Any]) -> None:
+    """Generate single-source auto-font header consumed directly by include/ui_scale.h."""
+    fonts = _auto_fonts_for_config(config)
+    lines = [
+        "#pragma once",
+        "// Auto-generated by components/latter_core/__init__.py — DO NOT EDIT.",
+        f"#define LATTER_FONT_TIME {fonts['font_time']}",
+        f"#define LATTER_FONT_CHRONO_TIME {fonts['font_chrono_time']}",
+        f"#define LATTER_FONT_DATE {fonts['font_date']}",
+        f"#define LATTER_FONT_BTN_BOLD {fonts['font_btn_bold']}",
+        f"#define LATTER_FONT_SMALL {fonts['font_small']}",
+        f"#define LATTER_FONT_MICRO {fonts['font_micro']}",
+        f"#define LATTER_FONT_GAMES_TITLE {fonts['font_games_title']}",
+        f"#define LATTER_FONT_AMBIENT_TIME {fonts['font_ambient_time']}",
+        f"#define LATTER_FONT_AMBIENT_DATE {fonts['font_ambient_date']}",
+        f"#define LATTER_FONT_HOME_WEATHER {fonts['font_home_weather']}",
+        "",
+    ]
+    _write_if_changed(Path(CORE.relative_src_path("latter_board_config.h")), "\n".join(lines))
 
 
 def _stage_core_headers(config: dict[str, Any]) -> None:
@@ -709,6 +769,7 @@ def _stage_core_headers(config: dict[str, Any]) -> None:
     dst_src_dir.mkdir(parents=True, exist_ok=True)
 
     _emit_board_defines(config)
+    _emit_board_config_header(config)
 
     for hdr in STAGED_HEADERS:
         src_file = comp_dir / hdr
@@ -727,16 +788,7 @@ def _stage_core_headers(config: dict[str, Any]) -> None:
 
 @coroutine_with_priority(CoroPriority.WORKAROUNDS)
 async def _reapply_user_sdkconfig_options() -> None:
-    """Re-apply YAML esp32.framework.sdkconfig_options after priority-0 components.
-
-    ESPHome 2026.12 runs esp32.to_code, psram.to_code, and esp32_power_management.to_code
-    at default priority 0.0 in CORE.config key order. Because esp32: precedes psram: and
-    power_management:, those components unconditionally overwrite user sdkconfig_options
-    (such as CONFIG_SPIRAM_USE_CAPS_ALLOC="n") via
-    add_idf_sdkconfig_option(). Re-applying YAML options at CoroPriority.WORKAROUNDS (-999)
-    restores user precedence after every component to_code() and before FINAL (-1000)
-    reconcile jobs.
-    """
+    """Re-apply YAML esp32.framework.sdkconfig_options after priority-0 components."""
     from esphome.components import esp32
 
     sdk_opts = (
@@ -751,9 +803,153 @@ async def _reapply_user_sdkconfig_options() -> None:
         esp32.add_idf_sdkconfig_option(name, esp32.RawSdkconfigValue(str(value)))
 
 
-# Unused ESP-IDF 6.x peripheral drivers not yet in ESPHome's DEFAULT_EXCLUDED_IDF_COMPONENTS.
-# ESP-IDF requirement expansion re-adds any excluded component automatically if required by another
-# IDF component; esp_driver_tsens is excluded separately only when no internal_temperature sensor exists.
+def _find_component_id(full_cfg: dict[str, Any], section: str, target_id: str | None = None) -> Any:
+    """Locate an ESPHome component ID object in CORE.config (including nested speaker/image entries)."""
+    entries = full_cfg.get(section)
+    if entries is None:
+        return None
+    items = [entries] if isinstance(entries, dict) else (list(entries) if isinstance(entries, list) else [])
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        cid = entry.get(CONF_ID)
+        if cid is not None and (target_id is None or str(cid) == target_id):
+            return cid
+        if target_id is not None:
+            for nested_key in ("source_speakers", "current_image"):
+                nested = entry.get(nested_key)
+                if isinstance(nested, dict):
+                    nid = nested.get(CONF_ID)
+                    if nid is not None and str(nid) == target_id:
+                        return nid
+                elif isinstance(nested, list):
+                    for sub in nested:
+                        if isinstance(sub, dict):
+                            nid = sub.get(CONF_ID)
+                            if nid is not None and str(nid) == target_id:
+                                return nid
+    return None
+
+
+async def _maybe_get_var(full_cfg: dict[str, Any], section: str, target_id: str | None = None) -> Any:
+    cid = _find_component_id(full_cfg, section, target_id)
+    if cid is None:
+        return None
+    return await cg.get_variable(cid)
+
+
+@coroutine_with_priority(getattr(CoroPriority, "LATE", -100.0))
+async def _wire_latter_runtime(rt: Any, config: dict[str, Any]) -> None:
+    """Bind all configured ESPHome components & HAL drivers into LatterRuntime after component creation."""
+    full_cfg = CORE.config or {}
+
+    if (disp := await _maybe_get_var(full_cfg, "display", "disp1")) is not None:
+        cg.add(rt.bind_display(disp))
+    if (ble := await _maybe_get_var(full_cfg, "latter_beacon", "ble_ctrl")) is not None:
+        cg.add(rt.bind_ble_beacon(ble))
+    if (bl_light := await _maybe_get_var(full_cfg, "light", "display_brightness")) is not None:
+        cg.add(rt.bind_backlight_light(bl_light))
+    if (ha_t := await _maybe_get_var(full_cfg, "time", "ha_time")) is not None:
+        cg.add(rt.bind_time_source(True, ha_t))
+    if (sntp_t := await _maybe_get_var(full_cfg, "time", "sntp_time")) is not None:
+        cg.add(rt.bind_time_source(False, sntp_t))
+    if (fw_u := await _maybe_get_var(full_cfg, "update", "latter_firmware_update")) is not None:
+        cg.add(rt.bind_firmware_update(fw_u))
+    if (ota_e := await _maybe_get_var(full_cfg, "ota", "ota_esphome")) is not None:
+        cg.add(rt.bind_ota_esphome(ota_e))
+    if (sm := await _maybe_get_var(full_cfg, "safe_mode", None)) is not None:
+        cg.add(rt.bind_safe_mode(sm))
+    if (btn_r := await _maybe_get_var(full_cfg, "button", "internal_restart")) is not None:
+        cg.add(rt.bind_internal_button(False, btn_r))
+    if (btn_f := await _maybe_get_var(full_cfg, "button", "internal_factory_reset")) is not None:
+        cg.add(rt.bind_internal_button(True, btn_f))
+
+    online_img_slots = (
+        ("remote_album_art", "::latter_core::OnlineImgSlot::RemoteAlbum"),
+        ("home_wallpaper_art", "::latter_core::OnlineImgSlot::HomeWallpaper"),
+        ("screensaver_photo_art", "::latter_core::OnlineImgSlot::ScreensaverPhoto"),
+        ("camera_snapshot_art", "::latter_core::OnlineImgSlot::CameraSnapshot"),
+    )
+    for img_id, slot_expr in online_img_slots:
+        if (img_var := await _maybe_get_var(full_cfg, "image", img_id)) is not None:
+            cg.add(rt.bind_online_image(cg.RawExpression(slot_expr), img_var))
+    if (alb_art := await _maybe_get_var(full_cfg, "image", "album_art")) is not None:
+        cg.add(rt.bind_local_album_art(alb_art))
+
+    mp_slots = (
+        ("latter_media_player", "::latter_core::MediaPlayerSlot::Local"),
+        ("latter_sound_player", "::latter_core::MediaPlayerSlot::Sound"),
+        ("sendspin_group_media_player", "::latter_core::MediaPlayerSlot::SendspinGroup"),
+    )
+    for mp_id, slot_expr in mp_slots:
+        if (mp_var := await _maybe_get_var(full_cfg, "media_player", mp_id)) is not None:
+            cg.add(rt.bind_media_player(cg.RawExpression(slot_expr), mp_var))
+
+    if (phys_spk := await _maybe_get_var(full_cfg, "speaker", "physical_speaker")) is not None:
+        cg.add(rt.bind_physical_speaker(phys_spk))
+    mixer_slots = (
+        ("media_mixing_input", "::latter_core::MixerSlot::Media"),
+        ("announcement_mixing_input", "::latter_core::MixerSlot::Announcement"),
+        ("sound_mixing_input", "::latter_core::MixerSlot::Sound"),
+    )
+    for mix_id, slot_expr in mixer_slots:
+        if (mix_var := await _maybe_get_var(full_cfg, "speaker", mix_id)) is not None:
+            cg.add(rt.bind_mixer_source(cg.RawExpression(slot_expr), mix_var))
+
+    if (mic_raw := await _maybe_get_var(full_cfg, "microphone", "latter_mic_i2s")) is not None:
+        cg.add(rt.bind_microphone(True, mic_raw))
+    if (mic_res := await _maybe_get_var(full_cfg, "microphone", "latter_mic")) is not None:
+        cg.add(rt.bind_microphone(False, mic_res))
+    if (spk_sw := await _maybe_get_var(full_cfg, "switch", "speaker_enable")) is not None:
+        cg.add(rt.bind_speaker_enable(spk_sw))
+    if (mww_var := await _maybe_get_var(full_cfg, "micro_wake_word", "mww")) is not None:
+        cg.add(rt.bind_mww(mww_var))
+    if (va_var := await _maybe_get_var(full_cfg, "voice_assistant", "va")) is not None:
+        cg.add(rt.bind_va(va_var))
+
+    meta_slots = (
+        ("track_title", "::latter_core::TrackMetaSlot::Title"),
+        ("track_artist", "::latter_core::TrackMetaSlot::Artist"),
+        ("track_album", "::latter_core::TrackMetaSlot::Album"),
+    )
+    for ts_id, slot_expr in meta_slots:
+        if (ts_var := await _maybe_get_var(full_cfg, "text_sensor", ts_id)) is not None:
+            cg.add(rt.bind_track_meta(cg.RawExpression(slot_expr), ts_var))
+
+    if (rssi := await _maybe_get_var(full_cfg, "sensor", "latter_wifi_signal")) is not None:
+        cg.add(rt.bind_wifi_signal(rssi))
+    if (ip_s := await _maybe_get_var(full_cfg, "text_sensor", "latter_ip_address")) is not None:
+        cg.add(rt.bind_wifi_ip(ip_s))
+
+    for slot_idx, bs_id in enumerate(("usb_connected", "batt_charging", "batt_low", "pwr_key")):
+        if (bs_var := await _maybe_get_var(full_cfg, "binary_sensor", bs_id)) is not None:
+            cg.add(rt.bind_battery_binary_sensor(slot_idx, bs_var))
+    for slot_idx, fs_id in enumerate(("batt_level", "batt_voltage")):
+        if (fs_var := await _maybe_get_var(full_cfg, "sensor", fs_id)) is not None:
+            cg.add(rt.bind_battery_float_sensor(slot_idx, fs_var))
+    if (chg_ts := await _maybe_get_var(full_cfg, "text_sensor", "batt_charge_state")) is not None:
+        cg.add(rt.bind_battery_charge_state(chg_ts))
+
+    # Pluggable I2C HAL drivers (registered directly via typed drivers: declarations)
+    bus = await _maybe_get_var(full_cfg, "i2c", "bus_internal")
+    drivers = config[CONF_DRIVERS]
+    if bus is not None:
+        if drivers[CONF_AUDIO_CODEC] in ("es8311", "es8311_es7210"):
+            dac = await _maybe_get_var(full_cfg, "audio_dac", "es8311_dac")
+            i2s = await _maybe_get_var(full_cfg, "i2s_audio", "i2s_shared_bus")
+            if dac is not None and i2s is not None:
+                has_es7210 = drivers[CONF_AUDIO_CODEC] == "es8311_es7210"
+                cg.add(rt.bind_audio_codec_hw(bus, dac, i2s, has_es7210))
+        if drivers[CONF_PMU] == "axp2101":
+            cg.add(rt.bind_pmu_axp2101(bus))
+        if drivers[CONF_RTC] == "pcf85063":
+            cg.add(rt.bind_rtc_pcf85063(bus))
+        if drivers[CONF_IMU] == "qmi8658":
+            imu_var = await _maybe_get_var(full_cfg, "motion", "imu")
+            if imu_var is not None:
+                cg.add(rt.bind_imu_qmi8658(bus, imu_var))
+
+
 _UNUSED_IDF_DRIVERS: tuple[str, ...] = (
     "esp_driver_isp",
     "esp_driver_parlio",
@@ -773,21 +969,14 @@ def _uses_internal_temperature_sensor(core_cfg: dict[str, Any]) -> bool:
 
 def _configure_idf_components(config: dict[str, Any], esp32: Any) -> None:
     """Explicitly include required IDF drivers and exclude unused IDF 6.x drivers."""
-    # Boards with a PWM backlight pin use ESP-IDF LEDC directly in hal_panel_power.h;
-    # re-include esp_driver_ledc explicitly since ESPHome excludes it by default.
     if CONF_PIN in config[CONF_BACKLIGHT]:
         esp32.include_builtin_idf_component("esp_driver_ledc")
 
-    # video_client_esp.cpp uses esp_http_client directly; request it explicitly so
-    # latter_core stays self-contained under ESPHome 2026.12's default IDF exclusions.
     caps = config[CONF_CAPABILITIES]
     has_video = bool(caps.get(CONF_VIDEO_STREAM, True))
     if has_video:
         esp32.request_http_client()
 
-    # Pin ESP32-P4 hardware accelerators explicitly so future ESPHome exclusion-list
-    # expansions cannot silently fall back video_decoder.cpp's __has_include(<driver/jpeg_decode.h>)
-    # to software JPEGDEC or break ui_gfx.cpp's <driver/ppa.h> include.
     is_p4 = config.get(CONF_CHIP) == "esp32p4" or (
         CONF_CHIP not in config
         and getattr(esp32, "get_esp32_variant", lambda: "")() == "ESP32P4"
@@ -798,7 +987,6 @@ def _configure_idf_components(config: dict[str, Any], esp32: Any) -> None:
     if is_p4:
         esp32.include_builtin_idf_component("esp_driver_ppa")
 
-    # Skip unused ESP-IDF 6.x drivers not in ESPHome's default exclusion list.
     for driver_comp in _UNUSED_IDF_DRIVERS:
         esp32.exclude_builtin_idf_component(driver_comp)
     if not _uses_internal_temperature_sensor(CORE.config or {}):
@@ -806,23 +994,20 @@ def _configure_idf_components(config: dict[str, Any], esp32: Any) -> None:
 
 
 async def to_code(config: dict[str, Any]) -> None:
-    """Stage Latter Core headers and register ESP32 linker/sdkconfig/power hooks."""
+    """Stage Latter Core headers, register ESP32 hooks, and instantiate LatterRuntime."""
     _stage_core_headers(config)
 
     if CORE.is_esp32:
         from esphome.components import esp32
 
-        # Required by pm_telemetry_stall.cpp (eTaskGetState in stall_loop_state).
         esp32.add_idf_sdkconfig_option("CONFIG_FREERTOS_USE_TRACE_FACILITY", True)
         CORE.add_job(_reapply_user_sdkconfig_options)
         _configure_idf_components(config, esp32)
 
-        # Flash-write counters for System: Link Report (pm_telemetry_stall.cpp).
         if config[CONF_DIAGNOSTICS][CONF_NVS_GUARD]:
             cg.add_build_flag("-Wl,--wrap=nvs_set_blob")
             cg.add_build_flag("-Wl,--wrap=esp_flash_erase_region")
 
-        # Clamp sendspin-cpp LOG_LOCAL_LEVEL to ESP_LOG_WARN unless DEBUG/VERBOSE.
         logger_cfg = CORE.config.get("logger", {})
         logger_level = str(logger_cfg.get("level", "DEBUG")).upper()
         sendspin_tag_level = str(
@@ -846,8 +1031,38 @@ async def to_code(config: dict[str, Any]) -> None:
         cg.add_define("USE_API_HOMEASSISTANT_SERVICES")
 
     cg.add_global(
-        cg.RawStatement('#include "esphome/components/latter_core/latter_core.h"')
+        cg.RawStatement('#include "esphome/components/latter_core/latter_runtime.h"')
     )
-    probe = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(probe, config)
-    cg.add_define("USE_LATTER_LOOP_PROBE")
+    rt = cg.new_Pvariable(config[CONF_ID])
+    await cg.register_component(rt, config)
+    cg.add_define("USE_LATTER_RUNTIME")
+
+    full_cfg = CORE.config or {}
+    esphome_cfg = full_cfg.get("esphome") or {}
+    subs = full_cfg.get("substitutions") or {}
+    dev_name = str(esphome_cfg.get("name") or subs.get("name") or "latter-device")
+    friendly = str(esphome_cfg.get("friendly_name") or subs.get("friendly_name") or dev_name)
+    fw_ver = str(subs.get("version") or "0.9.0")
+    if hasattr(cg, "add") and hasattr(rt, "set_device_identity"):
+        cg.add(rt.set_device_identity(dev_name, friendly, fw_ver))
+        ann_buf_s = int(str(subs.get("announcement_buffer_s") or "1").strip() or "1")
+        cg.add(rt.set_announcement_buffer_s(max(1, ann_buf_s)))
+
+        holds = config[CONF_POWER].get(CONF_HIBERNATE_HOLDS) or []
+        if holds:
+            elems = ", ".join(
+                f"{{{int(h[CONF_PIN])}, {int(h[CONF_LEVEL])}U}}" for h in holds
+            )
+            cg.add(
+                cg.RawStatement(
+                    f"static constexpr ::latter_core::hal::HibernateHoldPin "
+                    f"kLatterHibHolds[] = {{{elems}}};"
+                )
+            )
+            cg.add(
+                rt.configure_hibernate_holds(
+                    cg.RawExpression("kLatterHibHolds"), len(holds)
+                )
+            )
+
+    CORE.add_job(_wire_latter_runtime, rt, config)

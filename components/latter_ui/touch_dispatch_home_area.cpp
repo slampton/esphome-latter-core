@@ -62,7 +62,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
     } else if (kind == 3) {
       const uint32_t intent_ts = TouchGestureEngine::now_or_hal_ms_(now_ms);
       audio_session().set_play_intent(MusicPlayIntent::HomeQuickToggle, intent_ts);
-      rt.cmd(UiHostCmd::TOGGLE_HA_MUSIC);
+      latter_runtime().toggle_ha_music(now_ms);
     } else if (kind == 4) {
       const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
       if (s_idx == 0) {
@@ -86,7 +86,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
       }
       if (rs.voice.intercom_turn) {
         rs.voice.intercom_turn = false;
-        rt.cmd(UiHostCmd::CANCEL_VOICE_ASSISTANT);
+        latter_runtime().cancel_va();
       }
     }
     rt.schedule_disp();
@@ -131,7 +131,7 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
     const auto &ms = media_state();
     if (rt.select_opt(PrefKey::ALBUM_ART_STYLE) != "None" &&
         (!ms.is_local || rt.album_art_w == 0) && ms.art_url != rs.music.loaded_art_url) {
-      rt.cmd(UiHostCmd::FETCH_REMOTE_ART_DEBOUNCED);
+      latter_runtime().fetch_remote_art_debounced();
     }
   } else if (kind == 4) {
     const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
@@ -629,7 +629,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
             if (spk_id != cur_spk && spk_id.rfind("media_player.", 0) == 0) {
               rs.music.target_speaker_id = spk_id;
               rs.music.target_speaker_name = spk_name;
-              rt_.cmd(UiHostCmd::SPEAKER_CONTROL_TARGET);
+              latter_runtime().speaker_activate_target(/*transfer_queue=*/false, now_rel);
             }
           } else {
             rs.area.target_entity_id = sl.id;
@@ -736,7 +736,7 @@ bool TouchGestureEngine::handle_tap_home_area_(
         stop_broadcast_dictation_if_active(rs, rt_, now_rel, "Cancelled");
       } else {
         start_broadcast_dictation(now_rel, rs);
-        rt_.cmd(UiHostCmd::START_BROADCAST_DICTATION);
+        latter_runtime().start_dictation(DictationTarget::Broadcast);
       }
       mark_dirty_full();
       rt_.schedule_disp();

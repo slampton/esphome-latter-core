@@ -15,6 +15,10 @@
 
 #include "ui_panel_traits.h"
 
+#if __has_include("latter_board_config.h")
+#include "latter_board_config.h"
+#endif
+
 #include <algorithm>
 #include <cstdint>
 
@@ -263,7 +267,38 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   return AutoFontSizes{micro, small, btn_bold, date, chrono, chrono, time_px, ambient_date, ambient_time, home_weather};
 }
 
+#if defined(LATTER_FONT_MICRO) && defined(LATTER_FONT_SMALL) && defined(LATTER_FONT_BTN_BOLD) && \
+    defined(LATTER_FONT_DATE) && defined(LATTER_FONT_CHRONO_TIME) && defined(LATTER_FONT_GAMES_TITLE) && \
+    defined(LATTER_FONT_TIME) && defined(LATTER_FONT_AMBIENT_DATE) && defined(LATTER_FONT_AMBIENT_TIME) && \
+    defined(LATTER_FONT_HOME_WEATHER)
+inline constexpr AutoFontSizes kAutoFonts{
+    LATTER_FONT_MICRO,
+    LATTER_FONT_SMALL,
+    LATTER_FONT_BTN_BOLD,
+    LATTER_FONT_DATE,
+    LATTER_FONT_CHRONO_TIME,
+    LATTER_FONT_GAMES_TITLE,
+    LATTER_FONT_TIME,
+    LATTER_FONT_AMBIENT_DATE,
+    LATTER_FONT_AMBIENT_TIME,
+    LATTER_FONT_HOME_WEATHER,
+};
+inline constexpr AutoFontSizes kComputedAutoFontsCheck = compute_auto_font_sizes(current_display_spec());
+static_assert(kAutoFonts.micro == kComputedAutoFontsCheck.micro &&
+                  kAutoFonts.small == kComputedAutoFontsCheck.small &&
+                  kAutoFonts.btn_bold == kComputedAutoFontsCheck.btn_bold &&
+                  kAutoFonts.date == kComputedAutoFontsCheck.date &&
+                  kAutoFonts.chrono == kComputedAutoFontsCheck.chrono &&
+                  kAutoFonts.games == kComputedAutoFontsCheck.games &&
+                  kAutoFonts.time == kComputedAutoFontsCheck.time &&
+                  kAutoFonts.ambient_date == kComputedAutoFontsCheck.ambient_date &&
+                  kAutoFonts.ambient_time == kComputedAutoFontsCheck.ambient_time &&
+                  kAutoFonts.home_weather == kComputedAutoFontsCheck.home_weather,
+              "Single-source LATTER_FONT_* macros (latter_board_config.h / latter_core/__init__.py) "
+              "must match compute_auto_font_sizes(current_display_spec())");
+#else
 inline constexpr AutoFontSizes kAutoFonts = compute_auto_font_sizes(current_display_spec());
+#endif
 
 // ==============================================================================
 // SafeFrame: Exact Radial SDF Safe-Canvas & Content Column Helper

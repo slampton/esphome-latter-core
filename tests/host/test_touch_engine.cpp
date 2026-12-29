@@ -176,40 +176,56 @@ void test_quick_actions_d074() {
     auto &pr_g = persisted_prefs();
     const auto saved_rt = rt_g;
     const auto saved_pr = pr_g;
+    const uint32_t saved_wake_ms = last_screen_wake_ms();
     rt_g = DeviceRuntimeState{};
     pr_g = PersistedDevicePrefs{};
     pr_g.home_screen_enabled = true;
     pr_g.return_to_home_timeout = 1U;  // 30s
     rt_g.nav.gui_page = PageId::AREA;
     rt_g.nav.quick_actions_open = true;
-    PowerSupervisor1sInputs in{};
-    in.last_touch_ms = 10000U;  // 40s idle at 50000U
-    in.panel_brightness_on = true;
-    in.touch_active = true;
-    const auto act_held = evaluate_power_supervisor_1s(50000U, in);
-    LATTER_CHECK(!act_held.navigate_home && !act_held.dismiss_quick_actions && rt_g.nav.quick_actions_open);
-    in.touch_active = false;
-    const auto act_rth = evaluate_power_supervisor_1s(50000U, in);
-    LATTER_CHECK(act_rth.navigate_home && !act_rth.dismiss_quick_actions);
+    last_screen_wake_ms() = 10000U;
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 10000U;  // 40s idle at 50000U
+    spy_ui_bridge().touch_active_override = true;
+    run_power_supervisor_1s(50000U);
+    LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0 && rt_g.nav.quick_actions_open);
+
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 10000U;
+    spy_ui_bridge().touch_active_override = false;
+    run_power_supervisor_1s(50000U);
+    LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 1 && spy_runtime().apply_power_policy_calls == 1);
 
     // 2. On HOME, CAMERAS, REMOTE, or RTH=="Never" -> dismiss_quick_actions closes overlay after 30s.
     for (int pg : {static_cast<int>(PageId::HOME), static_cast<int>(PageId::CAMERAS), static_cast<int>(PageId::REMOTE)}) {
       rt_g = DeviceRuntimeState{};
       rt_g.nav.gui_page = pg;
       rt_g.nav.quick_actions_open = true;
-      const auto act_wait = evaluate_power_supervisor_1s(39000U, in);  // 29s idle -> still open
-      LATTER_CHECK(!act_wait.dismiss_quick_actions && rt_g.nav.quick_actions_open);
-      const auto act_close = evaluate_power_supervisor_1s(41000U, in);  // 31s idle -> auto-dismissed
-      LATTER_CHECK(act_close.dismiss_quick_actions && !act_close.navigate_home && !rt_g.nav.quick_actions_open);
+      reset_test_spies();
+      spy_runtime().panel_on = true;
+      spy_ui_bridge().last_touch_override = 10000U;
+      run_power_supervisor_1s(39000U);  // 29s idle -> still open
+      LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0 && rt_g.nav.quick_actions_open);
+      run_power_supervisor_1s(41000U);  // 31s idle -> auto-dismissed
+      LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0 &&
+                   spy_ui_bridge().schedule_disp_calls >= 1 && !rt_g.nav.quick_actions_open);
     }
     pr_g.return_to_home_timeout = 6U;  // Never -> 30s Quick Actions fallback
     LATTER_CHECK(quick_actions_idle_timeout_ms(pr_g) == 30000U);
     rt_g = DeviceRuntimeState{};
     rt_g.nav.gui_page = PageId::AREA;
     rt_g.nav.quick_actions_open = true;
-    const auto act_never = evaluate_power_supervisor_1s(41000U, in);
-    LATTER_CHECK(act_never.dismiss_quick_actions && !act_never.navigate_home && !rt_g.nav.quick_actions_open);
+    reset_test_spies();
+    spy_runtime().panel_on = true;
+    spy_ui_bridge().last_touch_override = 10000U;
+    run_power_supervisor_1s(41000U);
+    LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 0 &&
+                 spy_ui_bridge().schedule_disp_calls >= 1 && !rt_g.nav.quick_actions_open);
 
+    reset_test_spies();
+    last_screen_wake_ms() = saved_wake_ms;
     rt_g = saved_rt;
     pr_g = saved_pr;
   }
@@ -333,8 +349,7 @@ void test_live_touch_engine_end_to_end_5geom() {
   touch_router() = TouchRouter{};
 
   auto &eng = touch_engine();
-  static std::vector<UiHostCmd> s_cmds;
-  s_cmds.clear();
+  reset_test_spies();
   eng.runtime() = UiTouchRuntime{};
   eng.runtime().panel_is_on = true;
   eng.runtime().time_valid = true;
@@ -343,7 +358,6 @@ void test_live_touch_engine_end_to_end_5geom() {
   eng.runtime().time_day = 21;
   eng.runtime().time_hour = 14;
   eng.runtime().time_minute = 35;
-  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) { s_cmds.push_back(cmd); };
 
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
@@ -426,12 +440,12 @@ void test_live_touch_engine_end_to_end_5geom() {
   eng.on_touch_up(6890U);
   LATTER_CHECK(prefs.do_not_disturb);
 
-  // Assist tile dismisses Quick Actions and invokes START_VOICE_ASSISTANT
-  s_cmds.clear();
+  // Assist tile dismisses Quick Actions and invokes start_va()
+  reset_test_spies();
   eng.on_touch_down(ast_hit->cx(), ast_hit->cy(), 6940U);
   eng.on_touch_up(6970U);
   LATTER_CHECK(!rs.nav.quick_actions_open);
-  LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_VOICE_ASSISTANT) != s_cmds.end());
+  LATTER_CHECK(spy_runtime().start_va_calls == 1);
   rs.nav.quick_actions_open = true;
 
   // 2d. Power Stage (D-141: labeled Screen Off pill + safety gap + compact Slide-to-Hibernate)
@@ -445,23 +459,23 @@ void test_live_touch_engine_end_to_end_5geom() {
     LATTER_CHECK(qag.pwr_gap > qag.tile_gap);
     LATTER_CHECK(scr_off_hit->x1 < hib_hit->x0);
 
-    // Tapping near the right edge of Screen Off must NOT arm Hibernate and must fire TURN_SCREEN_OFF
-    s_cmds.clear();
+    // Tapping near the right edge of Screen Off must NOT arm Hibernate and must fire turn_screen_off()
+    reset_test_spies();
     eng.on_touch_down(scr_off_hit->x1 - 2, scr_off_hit->cy(), 7100U);
     LATTER_CHECK(!rs.nav.qa_hib_drag_armed);
     eng.on_touch_up(7140U);
     LATTER_CHECK(!rs.nav.quick_actions_open);
-    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::TURN_SCREEN_OFF) != s_cmds.end());
-    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) == s_cmds.end());
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 1);
+    LATTER_CHECK(spy_runtime().start_instant_hibernation_calls == 0);
     rs.nav.quick_actions_open = true;
 
-    s_cmds.clear();
+    reset_test_spies();
     // Right-side tap on Hibernate track must NOT arm or trigger hibernate
     eng.on_touch_down(qag.hib_thumb_max_x, hib_hit->cy(), 7260U);
     LATTER_CHECK(!rs.nav.qa_hib_drag_armed);
     eng.on_touch_up(7300U);
     LATTER_CHECK(rs.nav.quick_actions_open);
-    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) == s_cmds.end());
+    LATTER_CHECK(spy_runtime().start_instant_hibernation_calls == 0);
 
     // Partial slide (< 210/255) snaps back without hibernating
     eng.on_touch_down(qag.hib_thumb_min_x, hib_hit->cy(), 7400U);
@@ -473,15 +487,16 @@ void test_live_touch_engine_end_to_end_5geom() {
     LATTER_CHECK(rs.nav.quick_actions_open);
     LATTER_CHECK(is_qa_hib_snapback_active(rs, 7520U));
     LATTER_CHECK(!is_qa_hib_snapback_active(rs, 7750U));
-    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) == s_cmds.end());
+    LATTER_CHECK(spy_runtime().start_instant_hibernation_calls == 0);
 
-    // Full slide (>= 210/255) commits START_INSTANT_HIBERNATION and clears Quick Actions
+    // Full slide (>= 210/255) commits start_instant_hibernation(KEY) and clears Quick Actions
     eng.on_touch_down(qag.hib_thumb_min_x, hib_hit->cy(), 7800U);
     eng.on_touch_move(qag.hib_thumb_max_x, hib_hit->cy(), 7860U);
     LATTER_CHECK(rs.nav.qa_hib_slide_q8 >= 210U);
     eng.on_touch_up(7880U);
     LATTER_CHECK(!rs.nav.quick_actions_open);
-    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::START_INSTANT_HIBERNATION) != s_cmds.end());
+    LATTER_CHECK(spy_runtime().start_instant_hibernation_calls == 1 &&
+                 spy_runtime().last_hibernate_reason == HibernateReason::KEY);
     rs.nav.quick_actions_open = true;
   }
 #endif
@@ -619,8 +634,6 @@ void test_live_touch_engine_end_to_end_5geom() {
     // ProtoDomainReducer refreshes Quick Actions cleanly on remote media volume & playback changes
     {
       ProtoDomainReducer red{};
-      ProtoReduceContext rctx{};
-      rctx.now_ms = 9900U;
       auto push_media = [&](const char *st_str, float vol_0_1, uint32_t t_ms) {
         ms.state = st_str;
         ms.playing = (std::string_view(st_str) == "playing");
@@ -631,16 +644,16 @@ void test_live_touch_engine_end_to_end_5geom() {
         ms.has_volume = true;
         ms.volume = vol_0_1;
         ms.media_caps = kMediaCapDefault;
-        rctx.now_ms = t_ms;
-        return red.reduce("active_media", rctx);
+        reset_test_spies();
+        red.reduce("active_media", t_ms);
       };
-      ProtoDomainEffects eff1 = push_media("playing", 0.45f, 9900U);
-      LATTER_CHECK(eff1.mark_dirty_full && eff1.schedule_disp_update);
-      ProtoDomainEffects eff2 = push_media("playing", 0.55f, 9950U);
-      LATTER_CHECK(eff2.schedule_qa_vol_band);
-      LATTER_CHECK(!eff2.mark_dirty_full);
-      ProtoDomainEffects eff3 = push_media("paused", 0.55f, 10000U);
-      LATTER_CHECK(eff3.mark_dirty_full && eff3.schedule_disp_update);
+      push_media("playing", 0.45f, 9900U);
+      LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0 && spy_ui_bridge().schedule_disp_calls > 0);
+      push_media("playing", 0.55f, 9950U);
+      LATTER_CHECK(spy_ui_bridge().schedule_quick_actions_vol_band_calls > 0);
+      LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls == 0);
+      push_media("paused", 0.55f, 10000U);
+      LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0 && spy_ui_bridge().schedule_disp_calls > 0);
     }
 
     rs.nav.clear_quick_actions();
@@ -704,7 +717,7 @@ void test_live_touch_engine_end_to_end_5geom() {
 
   // 5. Music Lyrics tap-to-wake transport overlay (Play/Pause, Prev, Next) & scroll guard (D-079)
   {
-    s_cmds.clear();
+    reset_test_spies();
     MockRpcOutbox lyr_box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     bind_test_rpc_outbox(&lyr_box);
@@ -832,15 +845,15 @@ void test_live_touch_engine_end_to_end_5geom() {
     LATTER_CHECK(next_r->cx() == lg_chk.next_cx && next_r->cy() == lg_chk.transport_cy);
 
     // Tap Play/Pause with a small vertical finger wobble (> drag_start, < tap_max):
-    // must NOT start lyrics scroll and must fire TOGGLE_HA_MUSIC cleanly.
+    // must NOT start lyrics scroll and must fire toggle_ha_music() cleanly.
     const int scroll_before = rs.music.lyrics.scroll_px;
+    reset_test_spies();
     eng.on_touch_down(play_r->cx(), play_r->cy(), 13260U);
     eng.on_touch_move(play_r->cx(), play_r->cy() + wobble_dy, 13280U);
     eng.on_touch_up(13300U);
     LATTER_CHECK(rs.music.hud_active);
     LATTER_CHECK(rs.music.lyrics.scroll_px == scroll_before);
-    LATTER_CHECK(!s_cmds.empty() &&
-                 std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::TOGGLE_HA_MUSIC) != s_cmds.end());
+    LATTER_CHECK(spy_runtime().toggle_ha_music_calls == 1);
 
     // Tap Next Track and Previous Track -> emit canonical media_command RPCs
     eng.on_touch_down(next_r->cx(), next_r->cy(), 13440U);
@@ -1431,17 +1444,14 @@ void test_live_touch_engine_end_to_end_5geom() {
       const HitRegion *vol_mt = frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN);
       LATTER_CHECK(pop_vol_up != nullptr && pop_vol_dn != nullptr && vol_mt != nullptr);
 
-      const size_t step_before = std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME);
+      reset_test_spies();
       eng.on_touch_down(pop_vol_up->cx(), pop_vol_up->cy(), 26200U);
-      LATTER_CHECK(std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME) ==
-                   static_cast<std::ptrdiff_t>(step_before + 1U));
+      LATTER_CHECK(spy_runtime().step_music_local_volume_pct_calls == 1);
       LATTER_CHECK(!media_state().muted);
       eng.tick(26200U + 320U);
-      LATTER_CHECK(std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME) ==
-                   static_cast<std::ptrdiff_t>(step_before + 2U));
+      LATTER_CHECK(spy_runtime().step_music_local_volume_pct_calls == 2);
       eng.tick(26200U + 320U + 140U);
-      LATTER_CHECK(std::count(s_cmds.begin(), s_cmds.end(), UiHostCmd::MUSIC_STEP_VOLUME) ==
-                   static_cast<std::ptrdiff_t>(step_before + 3U));
+      LATTER_CHECK(spy_runtime().step_music_local_volume_pct_calls == 3);
       eng.on_touch_up(26200U + 500U);
 
       // Tap Mute orb inside popover toggles muted state and keeps popover open.
@@ -1471,7 +1481,6 @@ void test_live_touch_engine_end_to_end_5geom() {
 
     reset_test_rpc_outbox();
   }
-  eng.runtime().exec_cmd = nullptr;
 }
 
 void test_rotary_navigation_and_glass_style_display_setting() {
@@ -1480,6 +1489,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
 
   reset_runtime_state();
   reset_all_proto_rev_guards();
+  reset_test_spies();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   prefs = PersistedDevicePrefs{};
@@ -1487,7 +1497,6 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   prefs.glass_style = static_cast<uint8_t>(GlassStyle::Auto);
 
   auto &eng = touch_engine();
-  eng.runtime().exec_cmd = [](UiHostCmd, int, int) {};
 
   // 1. Touch hit regions on pagination chevrons, back button, Home Dock pages, mode-bar, VA cancel
   std::vector<uint16_t> fb(static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H), 0U);
@@ -1617,7 +1626,7 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   }
 
   reset_test_rpc_outbox();
-  eng.runtime().exec_cmd = nullptr;
+  reset_test_spies();
 }
 
 void test_area_media_player_switches_active_speaker() {
@@ -1643,8 +1652,7 @@ void test_area_media_player_switches_active_speaker() {
   rs.music.active_speaker_name = ms.speaker_name;
   rs.music.loaded_art_url = ms.art_url;
 
-  static std::vector<UiHostCmd> s_area_cmds;
-  s_area_cmds.clear();
+  reset_test_spies();
   MockRpcOutbox rpc_box{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&rpc_box);
@@ -1652,11 +1660,8 @@ void test_area_media_player_switches_active_speaker() {
 
   auto &eng = touch_engine();
   eng.runtime().local_mp_playing = false;
-  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
-    s_area_cmds.push_back(cmd);
-    if (cmd == UiHostCmd::SPEAKER_CONTROL_TARGET) {
-      (void)latter_core::speaker_activate_selected(false, false, false, 1500U);
-    }
+  spy_runtime().on_speaker_activate_target = [](bool transfer) {
+    (void)latter_core::speaker_activate_selected(transfer, false, false, 1500U);
   };
 
   // Render Area Control with Living Room media_player slot
@@ -1716,16 +1721,15 @@ void test_area_media_player_switches_active_speaker() {
   LATTER_CHECK(ms.title.empty());
   LATTER_CHECK(ms.state == "idle");
   LATTER_CHECK(rs.music.action_feedback == "Controlling: Living Room TV");
-  LATTER_CHECK(std::find(s_area_cmds.begin(), s_area_cmds.end(), UiHostCmd::SPEAKER_CONTROL_TARGET) !=
-               s_area_cmds.end());
+  LATTER_CHECK(spy_runtime().speaker_activate_target_calls == 1 && !spy_runtime().last_speaker_transfer);
   std::string wire;
   for (const auto &f : rpc_box.published) wire += f;
   LATTER_CHECK(wire.find("\"s\":\"set_active_speaker\"") != std::string::npos);
   LATTER_CHECK(wire.find("\"entity_id\":\"media_player.living_room_tv\"") != std::string::npos);
   LATTER_CHECK(wire.find("\"transfer_queue\":\"false\"") != std::string::npos);
 
-  // 2. Tapping the already-active media_player opens Music without re-issuing SPEAKER_CONTROL_TARGET
-  s_area_cmds.clear();
+  // 2. Tapping the already-active media_player opens Music without re-issuing speaker_activate_target
+  spy_runtime().speaker_activate_target_calls = 0;
   rpc_box.published.clear();
   ms.title = "TV Movie Audio";
   ms.state = "playing";
@@ -1738,8 +1742,7 @@ void test_area_media_player_switches_active_speaker() {
   eng.on_touch_up(2240U);
   drain_rpc(2300U);
   LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC);
-  LATTER_CHECK(std::find(s_area_cmds.begin(), s_area_cmds.end(), UiHostCmd::SPEAKER_CONTROL_TARGET) ==
-               s_area_cmds.end());
+  LATTER_CHECK(spy_runtime().speaker_activate_target_calls == 0);
   LATTER_CHECK(rpc_box.published.empty());
   LATTER_CHECK(ms.title == "TV Movie Audio");
 
@@ -1773,7 +1776,7 @@ void test_area_media_player_switches_active_speaker() {
   LATTER_CHECK(speaker_activate_selected(/*transfer_queue=*/true, /*local_mp_playing=*/true, false, 4100U));
 
   reset_test_rpc_outbox();
-  eng.runtime().exec_cmd = nullptr;
+  reset_test_spies();
 }
 
 void test_home_screen_customizability_and_settings() {
@@ -1960,13 +1963,9 @@ void test_phase1_touch_unification_and_bugfixes() {
   prefs = PersistedDevicePrefs{};
   auto &eng = touch_engine();
 
-  static int s_wake_calls = 0;
-  s_wake_calls = 0;
+  reset_test_spies();
   eng.runtime().panel_is_on = true;
   eng.runtime().usb_connected = false;
-  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
-    if (cmd == UiHostCmd::WAKE_TO_ACTIVE) s_wake_calls++;
-  };
 
   // 1. B4: Visible Screensaver (display_power_state == 1) ALWAYS wakes on a single tap,
   //    even when tap_to_wake == Disabled or Double Tap; Screen Off (== 2) stays gated!
@@ -1974,13 +1973,13 @@ void test_phase1_touch_unification_and_bugfixes() {
   rs.nav.display_power_state = 1;
   eng.on_touch_down(SCREEN_CX, SCREEN_H / 2, 1000U);
   eng.on_touch_up(1040U);
-  LATTER_CHECK(s_wake_calls == 1);
+  LATTER_CHECK(spy_runtime().wake_to_active_calls == 1);
 
-  s_wake_calls = 0;
+  spy_runtime().wake_to_active_calls = 0;
   rs.nav.display_power_state = 2;
   eng.on_touch_down(SCREEN_CX, SCREEN_H / 2, 1500U);
   eng.on_touch_up(1540U);
-  LATTER_CHECK(s_wake_calls == 0);
+  LATTER_CHECK(spy_runtime().wake_to_active_calls == 0);
 
   // 2. Calculator Pass-2 halo hit dispatches cleanly via wid - CALC_KEY_BASE.
   reset_calculator_state();
@@ -2066,8 +2065,6 @@ void test_phase1_touch_unification_and_bugfixes() {
     LATTER_CHECK(rs.nav.menu_scroll_active && rs.nav.menu_scroll_target_page == 2);
   }
   rs.nav.menu_scroll_active = false;
-
-  eng.runtime().exec_cmd = nullptr;
 }
 
 void test_area_light_inspector_color_sync_and_wheel_dispatch() {
@@ -2755,10 +2752,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
   // 6. Dynamic 4th Mic mode-bar slot [Back(0), Home(1), Mic(2), Volume(3)] (zero scrolling on all panels),
   //    dictation start/cancel, VA preemption
   {
-    static std::vector<UiHostCmd> s_rem_cmds;
-    s_rem_cmds.clear();
-    const auto prev_exec = eng.runtime().exec_cmd;
-    eng.runtime().exec_cmd = [](UiHostCmd c, int, int) { s_rem_cmds.push_back(c); };
+    reset_test_spies();
 
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
@@ -2780,22 +2774,22 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     LATTER_CHECK(mic_hit != nullptr);
     LATTER_CHECK(find_mode_slot(3) != nullptr);
 
-    // Tapping Mic starts remote dictation on DPAD and emits START_REMOTE_DICTATION
-    s_rem_cmds.clear();
+    // Tapping Mic starts remote dictation on DPAD and invokes start_dictation(Remote)
+    reset_test_spies();
     box.frames.clear();
     eng.on_touch_down(mic_hit->cx(), mic_hit->cy(), enter_t + 7000U);
     eng.on_touch_up(enter_t + 7040U);
     LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
     LATTER_CHECK(rs.remote.dictation_active);
     LATTER_CHECK(rs.remote.action_feedback == "Listening...");
-    LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::START_REMOTE_DICTATION) !=
-                 s_rem_cmds.end());
+    LATTER_CHECK(spy_runtime().start_dictation_calls == 1 &&
+                 spy_runtime().last_dictation_target == DictationTarget::Remote);
 
-    // Re-tapping Mic cancels dictation locally (no RPC) and emits ABORT_VOICE_ASSISTANT
+    // Re-tapping Mic cancels dictation locally (no RPC) and invokes abort_va()
     render_remote(enter_t + 7100U);
     mic_hit = find_mode_slot(2);
     LATTER_CHECK(mic_hit != nullptr);
-    s_rem_cmds.clear();
+    reset_test_spies();
     box.frames.clear();
     eng.on_touch_down(mic_hit->cx(), mic_hit->cy(), enter_t + 7200U);
     eng.on_touch_up(enter_t + 7240U);
@@ -2803,8 +2797,7 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     LATTER_CHECK(!rs.remote.dictation_active);
     LATTER_CHECK(rs.remote.action_feedback == "Cancelled");
     LATTER_CHECK(box.frames.empty());
-    LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::ABORT_VOICE_ASSISTANT) !=
-                 s_rem_cmds.end());
+    LATTER_CHECK(spy_runtime().abort_va_calls == 1);
 
     // Tapping Back while dictating cancels dictation locally without sending TV-Back RPC
     eng.on_touch_down(mic_hit->cx(), mic_hit->cy(), enter_t + 7500U);
@@ -2814,25 +2807,21 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     const HitRegion *back_cancel = find_mode_slot(0);
     LATTER_CHECK(back_cancel != nullptr);
     box.frames.clear();
-    s_rem_cmds.clear();
+    reset_test_spies();
     eng.on_touch_down(back_cancel->cx(), back_cancel->cy(), enter_t + 7900U);
     eng.on_touch_up(enter_t + 7940U);
     drain_rpc(enter_t + 7950U);
     LATTER_CHECK(!rs.remote.dictation_active);
     LATTER_CHECK(rs.remote.action_feedback == "Cancelled");
     LATTER_CHECK(box.frames.empty());
-    LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::ABORT_VOICE_ASSISTANT) !=
-                 s_rem_cmds.end());
+    LATTER_CHECK(spy_runtime().abort_va_calls == 1);
 
     // Navigating Home while dictating stops dictation cleanly
     start_remote_dictation(enter_t + 8000U);
-    s_rem_cmds.clear();
+    reset_test_spies();
     eng.navigate_home(enter_t + 8100U);
     LATTER_CHECK(!rs.remote.dictation_active);
-    LATTER_CHECK(std::find(s_rem_cmds.begin(), s_rem_cmds.end(), UiHostCmd::ABORT_VOICE_ASSISTANT) !=
-                 s_rem_cmds.end());
-
-    eng.runtime().exec_cmd = prev_exec;
+    LATTER_CHECK(spy_runtime().abort_va_calls == 1);
   }
 
   reset_test_rpc_outbox();
@@ -3008,13 +2997,7 @@ void test_cameras_overhaul_d097() {
   rs.nav.display_power_state = 0;
 
   TouchGestureEngine eng{};
-  static int s_sync_stream_calls = 0;
-  s_sync_stream_calls = 0;
-  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
-    if (cmd == UiHostCmd::SYNC_CAMERA_STREAM) {
-      ++s_sync_stream_calls;
-    }
-  };
+  reset_test_spies();
 
   // 1. cameras:pinned route enters CamerasTab::PINNED and resolves pinned camera without mutating selected_idx
   rs.cameras.selected_idx = 0;
@@ -3022,7 +3005,7 @@ void test_cameras_overhaul_d097() {
   LATTER_CHECK(rs.nav.gui_page == PageId::CAMERAS);
   LATTER_CHECK(rs.cameras.tab == CamerasTab::PINNED);
   LATTER_CHECK(rs.cameras.selected_idx == 0);
-  LATTER_CHECK(s_sync_stream_calls >= 1);
+  LATTER_CHECK(spy_runtime().sync_camera_stream_calls >= 1);
   LATTER_CHECK(resolve_active_carousel_camera_id(cs.records, cs.camera_snapshot_url) == "camera.nursery");
 
   // 2. Horizontal swipe on PINNED is locked (both hidden-HUD and visible-HUD — D-112)
@@ -3091,19 +3074,20 @@ void test_cameras_overhaul_d097() {
   // 3. CameraSupervisorController wakes hidden HUD when camera_hud_timeout switches to Always On (3)
   rs.cameras.hud_active = false;
   prefs.camera_hud_timeout = 3U;  // Always On -> 0ms
-  const auto sup_act = camera_supervisor_controller().step_250ms(2000U, false);
+  reset_test_spies();
+  camera_supervisor_controller().step_250ms(2000U);
   LATTER_CHECK(rs.cameras.hud_active);
-  LATTER_CHECK(sup_act.mark_dirty_full && sup_act.schedule_disp);
+  LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0 && spy_ui_bridge().schedule_disp_calls > 0);
 
   // 5. ProtoDomainReducer::reduce("cameras_catalog") triggers sync_camera_stream on live change & clamps removed pin
   proto_domain_reducer().reset();
-  ProtoReduceContext vctx{};
-  vctx.now_ms = 2500U;
-  (void)proto_domain_reducer().reduce("cameras_catalog", vctx);
+  reset_test_spies();
+  proto_domain_reducer().reduce("cameras_catalog", 2500U);
   cs.records[1].caps = 9U;  // pin cleared
-  const auto eff = proto_domain_reducer().reduce("cameras_catalog", vctx);
-  LATTER_CHECK(eff.sync_camera_stream);
-  LATTER_CHECK(eff.mark_dirty_full);
+  reset_test_spies();
+  proto_domain_reducer().reduce("cameras_catalog", 2500U);
+  LATTER_CHECK(spy_runtime().sync_camera_stream_calls > 0);
+  LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0);
   LATTER_CHECK(rs.cameras.tab == CamerasTab::SINGLE);
 
   reset_runtime_state();
@@ -3116,6 +3100,7 @@ void test_app_architecture_unification_d101() {
 
   reset_runtime_state();
   reset_all_proto_rev_guards();
+  reset_test_spies();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   auto &ac = area_ctx_state();
@@ -3126,7 +3111,6 @@ void test_app_architecture_unification_d101() {
   touch_gesture() = TouchGestureState{};
   touch_router() = TouchRouter{};
   auto &eng = touch_engine();
-  eng.runtime().exec_cmd = [](UiHostCmd, int, int) {};
 
   // 1. kAppDescriptors covers every PageId 0..13 with consistent traits & single can_go_home/is_on_anchor_root
   LATTER_CHECK(kAppDescriptors.size() == 14U);
@@ -3477,7 +3461,6 @@ void test_app_architecture_unification_d101() {
   reset_runtime_state();
   touch_gesture() = TouchGestureState{};
   touch_router() = TouchRouter{};
-  eng.runtime().exec_cmd = nullptr;
 }
 
 void test_security_touch_and_compositor() {
@@ -3556,14 +3539,10 @@ void test_security_touch_and_compositor() {
   // 4. Remote Back tap cancels active remote dictation
   {
     reset_runtime_state();
+    reset_test_spies();
     auto &rs = runtime_state();
     auto &eng = touch_engine();
     eng.runtime().panel_is_on = true;
-    static int s_w5_abort_cnt = 0;
-    s_w5_abort_cnt = 0;
-    eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
-      if (cmd == UiHostCmd::ABORT_VOICE_ASSISTANT) ++s_w5_abort_cnt;
-    };
     rs.nav.gui_page = PageId::REMOTE;
     rs.nav.remote_subpage = RemoteSubpage::DPAD;
     start_remote_dictation(1000U, rs);
@@ -3574,8 +3553,7 @@ void test_security_touch_and_compositor() {
                             kHitTap | kHitCircle, 0);
     eng.on_touch_down(120, 120, 1500U);
     eng.on_touch_up(1520U);
-    LATTER_CHECK(!remote_dictation_active(rs) && s_w5_abort_cnt == 1);
-    eng.runtime().exec_cmd = nullptr;
+    LATTER_CHECK(!remote_dictation_active(rs) && spy_runtime().abort_va_calls == 1);
   }
 
   // 5. Remote DPAD keeps idle_state_sig stable, ALARMS snooze ticks & guards >86400s,
@@ -3608,14 +3586,10 @@ void test_security_touch_and_compositor() {
     fix.ctx.now.year = 0;  // invalid wall clock -> now_epoch falls back to now_ms/1000 (5s), diff > 86400s
     LATTER_CHECK(!compute_live_sec_active(fix.ctx));
 
-    // Rotary select hits PIN pad before alert banner when both active
+    // Touch hits PIN pad before alert banner when both active
     auto &eng = touch_engine();
+    reset_test_spies();
     eng.runtime().panel_is_on = true;
-    static int s_w5_dismiss_cnt = 0;
-    s_w5_dismiss_cnt = 0;
-    eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
-      if (cmd == UiHostCmd::DISMISS_NOTIFICATION) ++s_w5_dismiss_cnt;
-    };
     rs.alert.active = true;
     ui::pin_pad_open(ui::PinPadTargetKind::SETTINGS_UNLOCK, "PIN", 6000U);
     frame_hits().clear();
@@ -3623,10 +3597,9 @@ void test_security_touch_and_compositor() {
                                    kHitTap, 5);
     eng.on_touch_down(120, 120, 6200U);
     eng.on_touch_up(6240U);
-    LATTER_CHECK(s_w5_dismiss_cnt == 0);
+    LATTER_CHECK(spy_runtime().dismiss_notification_calls == 0);
     LATTER_CHECK(ui::pin_pad_state().len == 1 && ui::pin_pad_state().digits[0] == '5');
     ui::pin_pad_scrub();
-    eng.runtime().exec_cmd = nullptr;
     reset_runtime_state();
   }
 }
@@ -3636,6 +3609,7 @@ void test_d122_home_swipe_reliability() {
   using namespace latter_core;
 
   reset_runtime_state();
+  reset_test_spies();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   prefs.home_screen_enabled = true;
@@ -3658,7 +3632,6 @@ void test_d122_home_swipe_reliability() {
   ms.playing = true;
   auto &eng = touch_engine();
   eng.runtime().panel_is_on = true;
-  eng.runtime().exec_cmd = nullptr;
   last_screen_wake_ms() = 0U;
   touch_gesture().last_swipe_ms = 0U;
 
@@ -3830,7 +3803,6 @@ void test_d123_cameras_swipe_and_video_holdoff() {
   prefs.home_screen_enabled = true;
   prefs.camera_hud_timeout = 0U;  // 3 s auto-hide so hud_active=false makes is_camera_hud_visible() false
   eng.runtime().panel_is_on = true;
-  eng.runtime().exec_cmd = nullptr;
   last_screen_wake_ms() = 0U;
   touch_gesture().last_swipe_ms = 0U;
   rs.nav.display_power_state = 0;
@@ -3928,10 +3900,14 @@ void test_d123_cameras_swipe_and_video_holdoff() {
   rs.cameras.quick_reply_open = false;
   rs.cameras.carousel_last_advance_ms = 1000U;
   const uint32_t dwell_due_ms = 1000U + prefs.camera_carousel_interval_ms() + 100U;
-  const auto act_held = camera_supervisor_controller().step_250ms(dwell_due_ms, /*touch_active=*/true, false);
-  LATTER_CHECK(rs.cameras.carousel_idx == 0 && !act_held.sync_stream);
-  const auto act_idle = camera_supervisor_controller().step_250ms(dwell_due_ms, /*touch_active=*/false, false);
-  LATTER_CHECK(rs.cameras.carousel_idx == 1 && act_idle.sync_stream);
+  reset_test_spies();
+  spy_ui_bridge().touch_active_override = true;
+  camera_supervisor_controller().step_250ms(dwell_due_ms);
+  LATTER_CHECK(rs.cameras.carousel_idx == 0 && spy_runtime().sync_camera_stream_calls == 0);
+  reset_test_spies();
+  spy_ui_bridge().touch_active_override = false;
+  camera_supervisor_controller().step_250ms(dwell_due_ms);
+  LATTER_CHECK(rs.cameras.carousel_idx == 1 && spy_runtime().sync_camera_stream_calls == 1);
 
   // 5. Floating Music Volume HUD popover (MusicTakeover::VOLUME) permits bottom-edge swipe-up-to-Home
   //    (reproducing Pocket log start=(262,460)->(320,258)), keeps hardware "back" local dismiss, and
@@ -3981,30 +3957,24 @@ void test_wave4_lifecycle_and_dirty_sig() {
   auto &eng = touch_engine();
   eng.runtime().panel_is_on = true;
 
-  // 1. A5: Leaving Tools::FLASHLIGHT clears tools_subpage BEFORE SYNC_DISPLAY_BRIGHTNESS,
-  //    and leaving Tools::LEVEL calls APPLY_POWER_POLICY.
-  static int s_bri_subpage_at_call = -1;
-  static int s_power_policy_calls = 0;
-  s_bri_subpage_at_call = -1;
-  s_power_policy_calls = 0;
-  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) {
-    if (cmd == UiHostCmd::SYNC_DISPLAY_BRIGHTNESS) {
-      s_bri_subpage_at_call = runtime_state().nav.tools_subpage;
-    } else if (cmd == UiHostCmd::APPLY_POWER_POLICY) {
-      s_power_policy_calls++;
-    }
+  // 1. A5: Leaving Tools::FLASHLIGHT clears tools_subpage BEFORE sync_display_brightness(),
+  //    and leaving Tools::LEVEL calls apply_power_policy().
+  int bri_subpage_at_call = -1;
+  reset_test_spies();
+  spy_runtime().on_sync_display_brightness = [&]() {
+    bri_subpage_at_call = runtime_state().nav.tools_subpage;
   };
 
   rs.nav.gui_page = PageId::TOOLS;
   rs.nav.tools_subpage = ToolsSubpage::FLASHLIGHT;
   eng.navigate_home(1000U);
-  LATTER_CHECK(s_bri_subpage_at_call == 0);
+  LATTER_CHECK(bri_subpage_at_call == 0);
   LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
 
   rs.nav.gui_page = PageId::TOOLS;
   rs.nav.tools_subpage = ToolsSubpage::LEVEL;
   eng.navigate_home(2000U);
-  LATTER_CHECK(s_power_policy_calls >= 1);
+  LATTER_CHECK(spy_runtime().apply_power_policy_calls >= 1);
   LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
 
   // 2. A5: Mid-game evict_heavy_psram_caches() must NOT drop an active game's arena,
@@ -4054,7 +4024,7 @@ void test_wave4_lifecycle_and_dirty_sig() {
     LATTER_CHECK(sig2 != sig1);
   }
 
-  eng.runtime().exec_cmd = nullptr;
+  reset_test_spies();
   prefs = PersistedDevicePrefs{};
   reset_runtime_state();
 }
@@ -4065,14 +4035,12 @@ void test_d139_thumb_roll_capture_and_dense_row_halos() {
 
   HostSurfaceFixture fix{};
   reset_runtime_state();
+  reset_test_spies();
   touch_router() = TouchRouter{};
 
   auto &eng = touch_engine();
-  static std::vector<UiHostCmd> s_cmds;
-  s_cmds.clear();
   eng.runtime() = UiTouchRuntime{};
   eng.runtime().panel_is_on = true;
-  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) { s_cmds.push_back(cmd); };
 
   MockRpcOutbox box{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
@@ -4151,7 +4119,7 @@ void test_d139_thumb_roll_capture_and_dense_row_halos() {
 
   // 3. Cross-button roll (start on MUSIC_NEXT_BTN, release on MUSIC_PLAY_PAUSE) must NOT fire either button
   {
-    s_cmds.clear();
+    reset_test_spies();
     const int sx = next_r->x0 + 2;
     const int sy = next_r->cy();
     const int ex = play_r->x1 - 2;
@@ -4165,7 +4133,7 @@ void test_d139_thumb_roll_capture_and_dense_row_halos() {
     std::string wire;
     for (const auto &f : box.published) wire += f;
     LATTER_CHECK(wire.find("\"command\":\"next\"") == std::string::npos);
-    LATTER_CHECK(std::find(s_cmds.begin(), s_cmds.end(), UiHostCmd::TOGGLE_HA_MUSIC) == s_cmds.end());
+    LATTER_CHECK(spy_runtime().toggle_ha_music_calls == 0);
     box.published.clear();
   }
 
@@ -4246,7 +4214,165 @@ void test_d139_thumb_roll_capture_and_dense_row_halos() {
   }
 
   reset_test_rpc_outbox();
-  eng.runtime().exec_cmd = nullptr;
+  reset_test_spies();
+  reset_runtime_state();
+}
+
+void test_phase3_multitouch_frame_and_pinch_suppression() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  HostSurfaceFixture fix{};
+  reset_runtime_state();
+  reset_test_spies();
+  touch_router() = TouchRouter{};
+  touch_gesture() = TouchGestureState{};
+
+  auto &eng = touch_engine();
+  eng.runtime() = UiTouchRuntime{};
+  eng.runtime().panel_is_on = true;
+
+  MockRpcOutbox box{};
+  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+  bind_test_rpc_outbox(&box);
+  link_state().ha_connected = true;
+
+  auto &rs = runtime_state();
+  auto &ms = media_state();
+  ms = MediaState{};
+  ms.playing = true;
+  ms.state = "playing";
+  ms.title = "Starlight";
+  ms.artist = "Muse";
+  ms.active_speaker = "media_player.studio";
+  ms.speaker_name = "Studio";
+  ms.duration = 240.0f;
+  ms.position = 30.0f;
+  ms.position_updated_ms = 25000U;
+
+  rs.nav.gui_page = PageId::MUSIC;
+  rs.music.view = MusicView::NOW_PLAYING;
+  rs.music.drilldown = MusicDrilldown::NONE;
+  rs.music.takeover = MusicTakeover::NONE;
+  rs.music.hud_active = true;
+  rs.music.hud_timer = 25000U;
+
+  fix.ctx.now_ms = 25000U;
+  dirty_band() = DirtyBandTracker{};
+  (void)dirty_band().begin_frame(PageId::MUSIC, compute_active_subpage_id(), 0U, true);
+  frame_hits().clear();
+  render_active_page(fix.surf, fix.ctx);
+
+  const HitRegion *next_r = frame_hits().find_by_id(WidgetId::MUSIC_NEXT_BTN);
+  const HitRegion *play_r = frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE);
+  LATTER_CHECK(next_r != nullptr && play_r != nullptr);
+
+  auto make_frame = [](uint32_t ts, std::initializer_list<TouchPointState> pts) {
+    TouchFrame f{};
+    f.ts_ms = ts;
+    for (const auto &pt : pts) {
+      if (f.count < TouchFrame::kMaxPoints) {
+        f.points[f.count++] = pt;
+      }
+    }
+    return f;
+  };
+
+  // 1. Single-finger TouchFrame press -> slight move -> release routes identically to on_touch_down/move/up.
+  {
+    box.published.clear();
+    eng.on_touch_frame(make_frame(26000U, {{0U, static_cast<int16_t>(next_r->cx()), static_cast<int16_t>(next_r->cy()), true}}));
+    LATTER_CHECK(touch_gesture().active && touch_gesture().active_points == 1U && !touch_gesture().pinch_active);
+    eng.on_touch_frame(make_frame(26020U, {{0U, static_cast<int16_t>(next_r->cx() + 1), static_cast<int16_t>(next_r->cy()), true}}));
+    LATTER_CHECK(touch_gesture().active && touch_gesture().active_points == 1U);
+    eng.on_touch_frame(make_frame(26040U, {}));
+    LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 0U);
+    std::string wire;
+    for (const auto &f : box.published) wire += f;
+    LATTER_CHECK(wire.find("\"command\":\"next\"") != std::string::npos);
+    box.published.clear();
+  }
+
+  // 2. Physical contact-edge rejection hold safety:
+  //    On screen-off with tap_to_wake == Disabled, a held finger must NOT re-trigger on_touch_down
+  //    across subsequent frames while active_points > 0, and must clear cleanly on release (count == 0).
+  {
+    auto &prefs = persisted_prefs();
+    prefs.tap_to_wake = static_cast<uint8_t>(find_pref_option_index(kPrefOptsTapToWake, "Disabled"));
+    rs.nav.display_power_state = 2;
+    eng.runtime().panel_is_on = false;
+    reset_test_spies();
+    spy_runtime().panel_on = false;
+
+    eng.on_touch_frame(make_frame(30000U, {{0U, static_cast<int16_t>(SCREEN_CX), static_cast<int16_t>(SCREEN_CY), true}}));
+    LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 1U);
+    LATTER_CHECK(spy_runtime().wake_to_active_calls == 0);
+
+    // Even if screen state flips while the rejected finger is still held, had_contact prevents spurious re-down.
+    rs.nav.display_power_state = 0;
+    eng.runtime().panel_is_on = true;
+    spy_runtime().panel_on = true;
+    for (uint32_t t = 30020U; t <= 30060U; t += 20U) {
+      eng.on_touch_frame(make_frame(t, {{0U, static_cast<int16_t>(SCREEN_CX + 2), static_cast<int16_t>(SCREEN_CY), true}}));
+      LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 1U);
+    }
+
+    // Release clears physical contact; the next fresh touch-down is accepted cleanly.
+    eng.on_touch_frame(make_frame(30080U, {}));
+    LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 0U);
+    eng.on_touch_frame(make_frame(30200U, {{0U, static_cast<int16_t>(play_r->cx()), static_cast<int16_t>(play_r->cy()), true}}));
+    LATTER_CHECK(touch_gesture().active && touch_gesture().active_points == 1U);
+    eng.on_touch_frame(make_frame(30220U, {}));
+    LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 0U);
+  }
+
+  // 3. 2-finger pinch tracking + complete tap/long-press/swipe suppression across 1->2->1->0 transition.
+  {
+    reset_test_spies();
+    box.published.clear();
+    const int16_t pcx = static_cast<int16_t>(play_r->cx());
+    const int16_t pcy = static_cast<int16_t>(play_r->cy());
+
+    // Finger 0 touches down on Play/Pause button
+    eng.on_touch_frame(make_frame(32000U, {{0U, pcx, pcy, true}}));
+    LATTER_CHECK(touch_gesture().active && !touch_gesture().pinch_active);
+
+    // Finger 1 joins: 2-finger pinch starts at dist=60, centroid=(pcx, pcy), tap immediately cancelled
+    eng.on_touch_frame(make_frame(32020U, {
+        {0U, static_cast<int16_t>(pcx - 30), pcy, true},
+        {1U, static_cast<int16_t>(pcx + 30), pcy, true},
+    }));
+    LATTER_CHECK(touch_gesture().pinch_active && touch_gesture().active_points == 2U);
+    LATTER_CHECK(std::fabs(touch_gesture().pinch_scale - 1.0f) < 0.01f);
+    LATTER_CHECK(touch_gesture().pinch_cx == pcx && touch_gesture().pinch_cy == pcy);
+    LATTER_CHECK(touch_gesture().tap_cancelled && !touch_gesture().long_press_armed);
+
+    // Spread fingers to dist=120 -> pinch_scale ~= 2.0, centroid shifted +10 on Y
+    eng.on_touch_frame(make_frame(32060U, {
+        {0U, static_cast<int16_t>(pcx - 60), static_cast<int16_t>(pcy + 10), true},
+        {1U, static_cast<int16_t>(pcx + 60), static_cast<int16_t>(pcy + 10), true},
+    }));
+    LATTER_CHECK(touch_gesture().pinch_active);
+    LATTER_CHECK(std::fabs(touch_gesture().pinch_scale - 2.0f) < 0.05f);
+    LATTER_CHECK(touch_gesture().pinch_cx == pcx && touch_gesture().pinch_cy == pcy + 10);
+
+    // Drop back to 1 finger without full lift -> stays suppressed (no spurious swipe or tap)
+    eng.on_touch_frame(make_frame(32100U, {
+        {0U, static_cast<int16_t>(pcx - 60), static_cast<int16_t>(pcy + 10), true},
+    }));
+    LATTER_CHECK(!touch_gesture().pinch_active && touch_gesture().active_points == 1U);
+    LATTER_CHECK(touch_gesture().tap_cancelled && touch_gesture().swipe_committed);
+
+    // Lift last finger -> clean idle, ZERO Play/Pause or RPC side effects
+    eng.on_touch_frame(make_frame(32140U, {}));
+    LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 0U && !touch_gesture().pinch_active);
+    LATTER_CHECK(spy_runtime().toggle_ha_music_calls == 0);
+    LATTER_CHECK(box.published.empty());
+  }
+
+  reset_test_rpc_outbox();
+  reset_test_spies();
+  touch_gesture() = TouchGestureState{};
   reset_runtime_state();
 }
 
@@ -4271,6 +4397,7 @@ void run_touch_engine_tests() {
   test_d123_cameras_swipe_and_video_holdoff();
   test_wave4_lifecycle_and_dirty_sig();
   test_d139_thumb_roll_capture_and_dense_row_halos();
+  test_phase3_multitouch_frame_and_pinch_suppression();
 }
 
 }  // namespace latter_test

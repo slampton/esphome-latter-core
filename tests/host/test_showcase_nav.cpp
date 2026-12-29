@@ -4,14 +4,9 @@ namespace latter_test {
 
 namespace {
 
-std::vector<latter_ui::UiHostCmd> &recorded_host_cmds() {
-  static std::vector<latter_ui::UiHostCmd> s_cmds;
-  return s_cmds;
-}
-
 void bind_showcase_test_runtime(latter_ui::TouchGestureEngine &eng,
                                 latter_ui::UiColor &primary) {
-  recorded_host_cmds().clear();
+  reset_test_spies();
   auto &rt = eng.runtime();
   rt = latter_ui::UiTouchRuntime{};
   rt.panel_is_on = true;
@@ -25,16 +20,6 @@ void bind_showcase_test_runtime(latter_ui::TouchGestureEngine &eng,
   rt.time_day_of_week = 1;
   rt.time_epoch = 1795357800U;
   rt.theme_primary = &primary;
-  rt.exec_cmd = +[](latter_ui::UiHostCmd cmd, int, int) {
-    recorded_host_cmds().push_back(cmd);
-  };
-}
-
-bool has_host_cmd(latter_ui::UiHostCmd target) {
-  for (const auto c : recorded_host_cmds()) {
-    if (c == target) return true;
-  }
-  return false;
 }
 
 void seed_full_nav_fixture() {
@@ -96,15 +81,16 @@ void test_nav_all_routes_and_trait_gating() {
     eng.runtime().panel_is_on = false;
 
     const std::string cmd = std::string("nav:") + spec.token;
-    const auto eff = eng.execute_device_ui_command(cmd, t);
-    LATTER_CHECK(eff.handled);
+    reset_test_spies();
+    const bool handled = eng.execute_device_ui_command(cmd, t);
+    LATTER_CHECK(handled);
 
     const bool expected_ok = is_route_supported_on_board(spec.id);
     if (!expected_ok) {
-      LATTER_CHECK(!eff.wake_display);
+      LATTER_CHECK(spy_runtime().wake_to_active_calls == 0);
       LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
     } else {
-      LATTER_CHECK(eff.wake_display);
+      LATTER_CHECK(spy_runtime().wake_to_active_calls > 0);
       if (spec.id == RouteId::SETTINGS_SYSTEM) {
         LATTER_CHECK(rs.nav.gui_page == PageId::SYSTEM &&
                      rs.nav.system_menu_mode == SystemMenuMode::SYSTEM);
@@ -124,20 +110,17 @@ void test_nav_all_routes_and_trait_gating() {
   rs.nav.display_power_state = 0;
   eng.runtime().panel_is_on = true;
   {
-    const auto eff = eng.execute_device_ui_command("nav:app:settings", 20000U);
-    LATTER_CHECK(eff.handled);
+    LATTER_CHECK(eng.execute_device_ui_command("nav:app:settings", 20000U));
     LATTER_CHECK(rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 0);
   }
   {
-    const auto eff = eng.execute_device_ui_command("nav:home", 20100U);
-    LATTER_CHECK(eff.handled);
+    LATTER_CHECK(eng.execute_device_ui_command("nav:home", 20100U));
     LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == 0);
   }
   {
     (void)eng.execute_device_ui_command("nav:weather:moon", 20200U);
     LATTER_CHECK(rs.nav.gui_page == PageId::WEATHER && rs.nav.sky_weather_subpage == 3);
-    const auto eff = eng.execute_device_ui_command("nav:app:home", 20300U);
-    LATTER_CHECK(eff.handled);
+    LATTER_CHECK(eng.execute_device_ui_command("nav:app:home", 20300U));
     LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == 0);
   }
 
@@ -150,15 +133,15 @@ void test_nav_all_routes_and_trait_gating() {
     shortcut_confirm_state().open = true;
     ui::pin_pad_state().open = true;
 
-    const auto eff = eng.execute_device_ui_command("nav:quick_actions", 20500U);
-    LATTER_CHECK(eff.handled);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("nav:quick_actions", 20500U));
     LATTER_CHECK(rs.nav.quick_actions_open);
     LATTER_CHECK(rs.showcase.va_stage == 0U);
     LATTER_CHECK(!rs.showcase.silent_find_my);
     LATTER_CHECK(!rs.alert.active);
     LATTER_CHECK(!shortcut_confirm_state().open);
     LATTER_CHECK(!ui::pin_pad_state().open);
-    LATTER_CHECK(eff.dismiss_notification);
+    LATTER_CHECK(spy_runtime().dismiss_notification_calls > 0);
   }
 
   // Test nav:dock:<0..5> smoothly animates on Home and no-ops off Home
@@ -167,11 +150,11 @@ void test_nav_all_routes_and_trait_gating() {
     home_dock_anim().reset();
     home_dock_page() = 0;
 
-    const auto eff = eng.execute_device_ui_command("nav:dock:1", 21100U);
-    LATTER_CHECK(eff.handled);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("nav:dock:1", 21100U));
     LATTER_CHECK(home_dock_page() == 1);
     LATTER_CHECK(home_dock_anim().is_animating());
-    LATTER_CHECK(eff.ensure_anim_poller);
+    LATTER_CHECK(spy_runtime().ensure_ui_anim_poller_calls > 0);
 
     // Clamping high index (dock:5 clamps to last available dock page)
     (void)eng.execute_device_ui_command("nav:dock:5", 21200U);
@@ -230,9 +213,9 @@ void test_bedtime_and_silent_nav() {
   rs.nav.display_power_state = 2;
   eng.runtime().panel_is_on = false;
   {
-    const auto eff = eng.execute_device_ui_command("nav_silent:weather:forecast", 10000U);
-    LATTER_CHECK(eff.handled);
-    LATTER_CHECK(!eff.wake_display);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("nav_silent:weather:forecast", 10000U));
+    LATTER_CHECK(spy_runtime().wake_to_active_calls == 0);
     LATTER_CHECK(rs.nav.gui_page == PageId::WEATHER && rs.nav.sky_weather_subpage == 1);
     LATTER_CHECK(rs.nav.display_power_state == 2);
   }
@@ -242,9 +225,9 @@ void test_bedtime_and_silent_nav() {
   rs.nav.display_power_state = 1;
   eng.runtime().panel_is_on = true;
   {
-    const auto eff = eng.execute_device_ui_command("nav:calendar:overview", 11000U);
-    LATTER_CHECK(eff.handled);
-    LATTER_CHECK(!eff.wake_display);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("nav:calendar:overview", 11000U));
+    LATTER_CHECK(spy_runtime().wake_to_active_calls == 0);
     LATTER_CHECK(rs.nav.gui_page == PageId::CALENDAR && rs.cal.subpage == CalendarSubpage::OVERVIEW);
   }
 
@@ -252,9 +235,9 @@ void test_bedtime_and_silent_nav() {
   (void)eng.execute_device_ui_command("showcase:on:120", 12000U);
   rs.nav.display_power_state = 1;
   {
-    const auto eff = eng.execute_device_ui_command("nav:time:timers", 12100U);
-    LATTER_CHECK(eff.handled);
-    LATTER_CHECK(eff.wake_display);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("nav:time:timers", 12100U));
+    LATTER_CHECK(spy_runtime().wake_to_active_calls > 0);
     LATTER_CHECK(rs.nav.gui_page == PageId::TIME && rs.nav.time_subpage == TimeSubpage::TIMERS);
   }
 }
@@ -282,8 +265,7 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
 
   // Default arm duration = 900s (15 min)
   {
-    const auto eff = eng.execute_device_ui_command("showcase:on", 10000U);
-    LATTER_CHECK(eff.handled);
+    LATTER_CHECK(eng.execute_device_ui_command("showcase:on", 10000U));
     LATTER_CHECK(rs.showcase.is_active(10000U));
     LATTER_CHECK(rs.showcase.keep_awake_dur_sec == 900U);
     LATTER_CHECK(rs.showcase.expires_at_ms == 910000U);
@@ -356,8 +338,11 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
     LATTER_CHECK(std::memcmp(&prefs_snapshot, &prefs, sizeof(PersistedDevicePrefs)) == 0);
 
     // showcase:off atomically restores everything
-    const auto off_eff = eng.execute_device_ui_command("showcase:off", 41000U);
-    LATTER_CHECK(off_eff.handled && off_eff.apply_theme && off_eff.sync_brightness && off_eff.apply_power);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("showcase:off", 41000U));
+    LATTER_CHECK(spy_ui_bridge().apply_theme_preset_calls > 0 &&
+                 spy_runtime().sync_display_brightness_calls > 0 &&
+                 spy_runtime().apply_power_policy_calls > 0);
     LATTER_CHECK(!rs.showcase.active);
     LATTER_CHECK(rs.showcase.brightness_override_pct == 0U);
     LATTER_CHECK(rs.showcase.va_stage == 0U);
@@ -377,12 +362,14 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
     LATTER_CHECK(rs.showcase.active && rs.showcase.expires_at_ms == 950000U);
     LATTER_CHECK(pri.r == 168 && pri.g == 120 && pri.b == 132);
 
-    const auto mid_eff = eng.tick_showcase(949000U);
-    LATTER_CHECK(!mid_eff.handled);
+    LATTER_CHECK(!eng.tick_showcase(949000U));
     LATTER_CHECK(rs.showcase.active);
 
-    const auto exp_eff = eng.tick_showcase(950000U);
-    LATTER_CHECK(exp_eff.handled && exp_eff.apply_theme && exp_eff.sync_brightness && exp_eff.apply_power);
+    reset_test_spies();
+    LATTER_CHECK(eng.tick_showcase(950000U));
+    LATTER_CHECK(spy_ui_bridge().apply_theme_preset_calls > 0 &&
+                 spy_runtime().sync_display_brightness_calls > 0 &&
+                 spy_runtime().apply_power_policy_calls > 0);
     LATTER_CHECK(!rs.showcase.active);
     LATTER_CHECK(pri.r == 66 && pri.g == 116 && pri.b == 83);
   }
@@ -399,8 +386,9 @@ void test_showcase_va_cycle_and_rendering() {
   bind_showcase_test_runtime(eng, pri);
   auto &rs = runtime_state();
 
-  const auto eff = eng.execute_device_ui_command("showcase:va:cycle:rim_aura", 10000U);
-  LATTER_CHECK(eff.handled && eff.ensure_anim_poller);
+  reset_test_spies();
+  LATTER_CHECK(eng.execute_device_ui_command("showcase:va:cycle:rim_aura", 10000U));
+  LATTER_CHECK(spy_runtime().ensure_ui_anim_poller_calls > 0);
   // Zero real voice session mutation!
   LATTER_CHECK(!rs.voice.active);
   LATTER_CHECK(rs.voice.status_text.empty());
@@ -437,10 +425,10 @@ void test_showcase_va_cycle_and_rendering() {
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19000U)) == "Solaris");
   (void)eng.execute_device_ui_command("showcase:va:thinking:Reticle", 19100U);
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19100U)) == "Reticle");
-  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Aether", 19125U).handled);
-  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Rings", 19150U).handled);
-  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Light Bar", 19200U).handled);
-  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Dot Wave", 19300U).handled);
+  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Aether", 19125U));
+  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Rings", 19150U));
+  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Light Bar", 19200U));
+  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Dot Wave", 19300U));
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19300U)) == "Reticle");
 
   // Cadence controller keeps 20ms anim poller alive for VA preview
@@ -519,8 +507,9 @@ void test_showcase_live_triggers_and_screensavers() {
   // 1. Silent timer slot 0 loops on expiration without ringing
   (void)eng.execute_device_ui_command("showcase:timer:10", 10000U);
   LATTER_CHECK(timer_slots()[0].running && timer_slots()[0].duration_sec == 10 && rs.showcase.timer_owned);
-  const auto tick_exp = timer_alarm_controller().tick_timers_250ms(20500U);
-  LATTER_CHECK(!tick_exp.any_expired);
+  reset_test_spies();
+  timer_alarm_controller().tick_timers_250ms(20500U);
+  LATTER_CHECK(spy_runtime().play_alarm_sound_calls == 0);
   LATTER_CHECK(!rs.timers.ringing);
   LATTER_CHECK(timer_slots()[0].running && timer_slots()[0].remaining_sec == 10);
   (void)eng.execute_device_ui_command("showcase:timer:off", 21000U);
@@ -570,14 +559,15 @@ void test_showcase_live_triggers_and_screensavers() {
   LATTER_CHECK(!rs.showcase.silent_alarm);
 
   // 5. Screensaver entry and in-place Photo Frame refresh
-  const auto ss1 = eng.execute_device_ui_command("showcase:screensaver:Aurora", 30000U);
-  LATTER_CHECK(ss1.handled && ss1.enter_screensaver);
+  reset_test_spies();
+  LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:Aurora", 30000U));
+  LATTER_CHECK(spy_runtime().enter_screensaver_calls == 1 && !spy_runtime().last_ss_refresh_only);
   LATTER_CHECK(rs.nav.display_power_state == 1);
   LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(persisted_prefs(), rs, 30000U)) == "Aurora");
 
-  const auto ss2 = eng.execute_device_ui_command("showcase:screensaver:Photo Frame", 30500U);
-  LATTER_CHECK(ss2.handled && !ss2.enter_screensaver && ss2.refresh_screensaver_in_place);
-  LATTER_CHECK(ss2.fetch_screensaver_photo && ss2.apply_power && ss2.sync_brightness);
+  reset_test_spies();
+  LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:Photo Frame", 30500U));
+  LATTER_CHECK(spy_runtime().enter_screensaver_calls == 1 && spy_runtime().last_ss_refresh_only);
   LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(persisted_prefs(), rs, 30500U)) == "Photo Frame");
 }
 
@@ -606,12 +596,12 @@ void test_showcase_touch_rules_and_reel() {
   const HitRegion *va_btn = frame_hits().find_by_id(WidgetId::VA_CANCEL_BTN);
   LATTER_CHECK(va_btn != nullptr);
 
-  recorded_host_cmds().clear();
+  reset_test_spies();
   eng.on_touch_down(va_btn->cx(), va_btn->cy(), 11000U);
   LATTER_CHECK(rs.showcase.va_stage == 0U);
   LATTER_CHECK(rs.showcase.is_active(11000U));
   LATTER_CHECK(rs.showcase.brightness_override_pct == 70U);
-  LATTER_CHECK(!has_host_cmd(UiHostCmd::CANCEL_VOICE_ASSISTANT));
+  LATTER_CHECK(spy_runtime().cancel_va_calls == 0);
 
   // 2. HA-directed showcase:find_my:on -> tapping ALERT_DISMISS_BTN clears ONLY silent_find_my
   (void)eng.execute_device_ui_command("showcase:find_my:on", 12000U);
@@ -650,8 +640,8 @@ void test_showcase_touch_rules_and_reel() {
 
   (void)eng.execute_device_ui_command("showcase:theme:Pink", 20000U);
   (void)eng.execute_device_ui_command("showcase:brightness:60", 20050U);
-  const auto r0 = eng.execute_device_ui_command("showcase:reel:3", 20100U);
-  LATTER_CHECK(r0.handled && rs.showcase.reel_active && rs.showcase.reel_dwell_sec == 3U);
+  LATTER_CHECK(eng.execute_device_ui_command("showcase:reel:3", 20100U));
+  LATTER_CHECK(rs.showcase.reel_active && rs.showcase.reel_dwell_sec == 3U);
   LATTER_CHECK(rs.showcase.reel_step_idx == 0U && rs.nav.gui_page == PageId::HOME);
 
   // Step 0 -> 1 (Weather Forecast)
@@ -672,26 +662,26 @@ void test_showcase_touch_rules_and_reel() {
 
   // First physical touch exits reel, clears volatile overrides, restores theme/brightness/power,
   // and leaves the user on the current screen (PageId::CALENDAR)!
-  recorded_host_cmds().clear();
+  reset_test_spies();
   eng.on_touch_down(SCREEN_CX, SCREEN_CY, 33000U);
   LATTER_CHECK(!rs.showcase.reel_active);
   LATTER_CHECK(!rs.showcase.active);
   LATTER_CHECK(rs.showcase.brightness_override_pct == 0U);
   LATTER_CHECK(rs.showcase.theme_override_mode == 0U);
   LATTER_CHECK(rs.nav.gui_page == PageId::CALENDAR);
-  LATTER_CHECK(has_host_cmd(UiHostCmd::APPLY_THEME_PRESET));
-  LATTER_CHECK(has_host_cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS));
-  LATTER_CHECK(has_host_cmd(UiHostCmd::APPLY_POWER_POLICY));
+  LATTER_CHECK(spy_ui_bridge().apply_theme_preset_calls > 0);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0);
+  LATTER_CHECK(spy_runtime().apply_power_policy_calls > 0);
 
   // Touch exit during a screensaver step of showcase:reel also wakes the display!
   (void)eng.execute_device_ui_command("showcase:reel:3", 40000U);
   (void)eng.execute_device_ui_command("showcase:screensaver:Aurora", 40100U);
   rs.showcase.reel_active = true;
   LATTER_CHECK(rs.nav.display_power_state == 1);
-  recorded_host_cmds().clear();
+  reset_test_spies();
   eng.on_touch_down(SCREEN_CX, SCREEN_CY, 41000U);
   LATTER_CHECK(!rs.showcase.reel_active && !rs.showcase.active);
-  LATTER_CHECK(has_host_cmd(UiHostCmd::WAKE_TO_ACTIVE));
+  LATTER_CHECK(spy_runtime().wake_to_active_calls > 0);
 }
 
 void test_showcase_verifier_regressions() {
@@ -707,13 +697,12 @@ void test_showcase_verifier_regressions() {
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
 
-  // Regression #1 & #7b: Static source guards in YAML modules
+  // Regression #1 & #7b: Static source guards in LatterRuntime (replaces power_policy & timers_and_fetchers YAML)
   {
-    const std::string pp_yaml = read_repo_file("../../modules/power_policy.yaml");
-    LATTER_CHECK(pp_yaml.find("sync_disp_poller_for_anim(&id(disp1), false)") != std::string::npos);
-    const std::string tf_yaml = read_repo_file("../../modules/timers_and_fetchers.yaml");
-    LATTER_CHECK(tf_yaml.find("!latter_core::can_fetch_online_art_now(rs, true)") != std::string::npos);
-    LATTER_CHECK(tf_yaml.find("rs.cameras.inflight_snapshot_url.empty()") != std::string::npos);
+    const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+    LATTER_CHECK(rt_cpp.find("sync_disp_poller_for_anim(false)") != std::string::npos);
+    LATTER_CHECK(rt_cpp.find("!can_fetch_online_art_now(rs, true)") != std::string::npos);
+    LATTER_CHECK(rt_cpp.find("rs.cameras.inflight_snapshot_url.empty()") != std::string::npos);
   }
 
   // Regression #2: Persisted screensaver eligibility matrix & clear_showcase() exit actions
@@ -748,8 +737,11 @@ void test_showcase_verifier_regressions() {
     prefs.bedtime_display = 0U;
     (void)eng.execute_device_ui_command("showcase:screensaver:Aurora", 10000U);
     LATTER_CHECK(rs.nav.display_power_state == 1);
-    const auto off_bt = eng.execute_device_ui_command("showcase:off", 10500U);
-    LATTER_CHECK(off_bt.turn_screen_off && !off_bt.schedule_disp && !off_bt.wake_display);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("showcase:off", 10500U));
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 1 &&
+                 spy_ui_bridge().schedule_disp_calls == 0 &&
+                 spy_runtime().wake_to_active_calls == 0);
 
     // Live clear_showcase() under screensaver_mode=Never -> wake on stationary, turn_screen_off on portable
     prefs = PersistedDevicePrefs{};
@@ -757,23 +749,25 @@ void test_showcase_verifier_regressions() {
     rs.hw_usb_connected = false;
     rs.nav.display_power_state = 0;
     (void)eng.execute_device_ui_command("showcase:screensaver:Starfield", 11000U);
-    const auto off_nev = eng.execute_device_ui_command("showcase:off", 11500U);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("showcase:off", 11500U));
 #if LATTER_IS_STATIONARY
-    LATTER_CHECK(off_nev.wake_display && !off_nev.turn_screen_off);
+    LATTER_CHECK(spy_runtime().wake_to_active_calls == 1 && spy_runtime().turn_screen_off_calls == 0);
 #else
-    LATTER_CHECK(off_nev.turn_screen_off && !off_nev.wake_display);
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 1 && spy_runtime().wake_to_active_calls == 0);
 #endif
 
-    // Live clear_showcase() reverting to allowed Photo Frame -> stamps standby_entered_ms & fetches photo
+    // Live clear_showcase() reverting to allowed Photo Frame -> stamps standby_entered_ms & refreshes screensaver
     prefs = PersistedDevicePrefs{};
     prefs.screensaver_mode = 1U;   // Always
     prefs.screensaver_style = 1U;  // Photo Frame
     rs.nav.display_power_state = 0;
     (void)eng.execute_device_ui_command("showcase:screensaver:Aurora", 12000U);
     rs.nav.standby_entered_ms = 12000U;
-    const auto off_pf = eng.execute_device_ui_command("showcase:off", 20000U);
-    LATTER_CHECK(!off_pf.turn_screen_off && !off_pf.wake_display);
-    LATTER_CHECK(off_pf.refresh_screensaver_in_place && off_pf.fetch_screensaver_photo);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("showcase:off", 20000U));
+    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 && spy_runtime().wake_to_active_calls == 0);
+    LATTER_CHECK(spy_runtime().enter_screensaver_calls == 1 && spy_runtime().last_ss_refresh_only);
     LATTER_CHECK(rs.nav.standby_entered_ms == 20000U);
   }
 
@@ -861,8 +855,9 @@ void test_showcase_verifier_regressions() {
     LATTER_CHECK(rs.nav.display_power_state == 1 && rs.nav.standby_entered_ms == 50000U);
 
     // 10s later (past 2500ms initial grace window), switch in-place to Photo Frame
-    const auto pf_eff = eng.execute_device_ui_command("showcase:screensaver:Photo Frame", 60000U);
-    LATTER_CHECK(pf_eff.refresh_screensaver_in_place && pf_eff.fetch_screensaver_photo);
+    reset_test_spies();
+    LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:Photo Frame", 60000U));
+    LATTER_CHECK(spy_runtime().enter_screensaver_calls == 1 && spy_runtime().last_ss_refresh_only);
     LATTER_CHECK(rs.nav.standby_entered_ms == 60000U);
     LATTER_CHECK(is_photo_frame_initial_load_pending(
         1U << 3, UiStrView("Photo Frame"), area_ctx_state().screensaver_photo_url,
@@ -909,11 +904,11 @@ void test_showcase_verifier_regressions() {
 
     (void)eng.execute_device_ui_command("showcase:reel:3", 80000U);
     LATTER_CHECK(rs.showcase.reel_active);
-    const auto bad_eff = eng.execute_device_ui_command("showcase:not_a_real_cmd", 80500U);
-    LATTER_CHECK(!bad_eff.handled && rs.showcase.reel_active);
+    LATTER_CHECK(!eng.execute_device_ui_command("showcase:not_a_real_cmd", 80500U));
+    LATTER_CHECK(rs.showcase.reel_active);
 
-    const auto man_eff = eng.execute_device_ui_command("nav:weather:moon", 81000U);
-    LATTER_CHECK(man_eff.handled && !rs.showcase.reel_active);
+    LATTER_CHECK(eng.execute_device_ui_command("nav:weather:moon", 81000U));
+    LATTER_CHECK(!rs.showcase.reel_active);
     LATTER_CHECK(rs.nav.gui_page == PageId::WEATHER && rs.nav.sky_weather_subpage == 3);
 
     // Advancing past dwell time does NOT overwrite the manual command
@@ -939,8 +934,9 @@ void test_showcase_verifier_regressions() {
     LATTER_CHECK(rs.showcase.timer_owned && s0.running && s0.duration_sec == 5);
 
     // Showcase timer reaches 0: must NEVER ring or trigger alert banner
-    const auto tick_eff = timer_alarm_controller().tick_timers_250ms(106000U);
-    LATTER_CHECK(!tick_eff.any_expired && !rs.timers.ringing && !rs.alert.active);
+    reset_test_spies();
+    timer_alarm_controller().tick_timers_250ms(106000U);
+    LATTER_CHECK(spy_runtime().play_alarm_sound_calls == 0 && !rs.timers.ringing && !rs.alert.active);
 
     // showcase:off cleanly restores user's original Slot 0 timer!
     (void)eng.execute_device_ui_command("showcase:off", 106100U);

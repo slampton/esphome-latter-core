@@ -37,6 +37,8 @@
     "LATTER_BACKLIGHT_DUTY_MIN_PM": 478, "LATTER_BACKLIGHT_DUTY_MAX_PM": 1000,
     "LATTER_BACKLIGHT_SUBFLOOR_TOE_PCT": 15, "LATTER_BACKLIGHT_SUBFLOOR_MIN_Q8": 42, "LATTER_DSI_IRAM_SAFE": 1
   },
+  "drivers": {"pmu": "none", "rtc": "none", "imu": "none", "audio_codec": "es8311_es7210"},
+  "hibernate_holds": [],
   "pins": [
     {"gpio": 6, "role": "c6_io2_host_wake", "confidence": "M", "note": "LP-capable; unused"},
     {"gpio": 7, "role": "i2c_sda", "confidence": "H"},

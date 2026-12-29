@@ -1,7 +1,7 @@
 #pragma once
 
 // ==============================================================================
-// Latter First-Party Touch HAL: Protocol Decoders, Telemetry & Driver Interface
+// Latter First-Party Multi-Touch HAL: Protocol Decoders, Telemetry & Driver
 // (include/hal_touch.h)
 // ==============================================================================
 // Thread affinity:
@@ -9,13 +9,15 @@
 //     `edge_count`) is written in IRAM GPIO ISR context and consumed on the main
 //     ESPHome loop(); `wake_isr_fn` is bound before attaching the interrupt.
 //   - Main-loop only: `LatterTouchscreen` methods, `TouchHalTelemetry`, and
-//     `touch_pump_bridge()` / `touch_control_bridge()` / `touch_wake_bridge()`.
+//     `hal_registry().touch()` / `touch_wake_bridge()`.
 // ------------------------------------------------------------------------------
 // Unifies FocalTech (FT6336 / FT3168), Goodix (GT911), and Hynitron (CST9217 /
-// CST816S) capacitive touch controllers behind one deterministic state machine:
+// CST816S) capacitive touch controllers behind one deterministic multi-touch
+// state machine delivering TouchFrame[5] directly into IUiBridge:
 //   - Trigger-pulse init (FT REG 0xA4=0x01, 0x88=0x06) + post-sleep restore
 //   - Zero idle I2C traffic on interrupt-wired boards
 //   - High-rate 8-10 ms active-finger tracking while pressed (even on level-hold INT)
+//   - Multi-point TouchFrame[5] reads (fast-path single-finger reads on CST9217/FT)
 //   - Hardware-verified finger lift (0 ms touch_timeout -> zero +120 ms lag)
 //   - Race-free GT911 0x814E ack (never clears 0x814E when status & 0x80 == 0)
 //   - Strictly IRAM-safe atomic GPIO ISR + wake_pulse latch for <40 ms taps
@@ -33,6 +35,9 @@
 #include <esp_attr.h>
 #endif
 
+#include "hal/hal_registry.h"
+#include "latter_touch_types.h"
+
 namespace latter_core {
 
 enum class TouchHalProtocol : uint8_t {
@@ -45,7 +50,7 @@ enum class TouchHalProtocol : uint8_t {
 
 enum class TouchSampleKind : uint8_t {
   NotReady = 0,   // No new scan frame ready yet (keep current finger state; do NOT ack)
-  Contact = 1,    // Active finger contact at (raw_x, raw_y)
+  Contact = 1,    // Active finger contact(s)
   Released = 2,   // Hardware-verified finger lift (count == 0 or lift flag)
   Invalid = 3,    // Bus NACK or corrupt frame trailer (skip update safely)
 };
@@ -57,31 +62,117 @@ struct TouchDecodedSample {
   bool ack_buffer{false};
 };
 
-// FocalTech FT5x06 / FT6336 / FT3168 5-byte frame starting at REG 0x02:
-//   buf[0] = TD_STATUS (bits [3:0] = touch point count 0..5)
-//   buf[1] = P1_XH (bits [7:6] = Event Flag: 00=Press, 01=Lift, 10=Contact, 11=Reserved; bits [3:0] = X[11:8])
-//   buf[2] = P1_XL (X[7:0])
-//   buf[3] = P1_YH (bits [7:4] = Touch ID; bits [3:0] = Y[11:8])
-//   buf[4] = P1_YL (Y[7:0])
-inline constexpr TouchDecodedSample decode_focaltech_frame(const uint8_t buf[5]) noexcept {
-  const uint8_t count = static_cast<uint8_t>(buf[0] & 0x0FU);
-  if (count > 5U) {
-    return TouchDecodedSample{TouchSampleKind::Invalid, 0, 0, false};
+struct TouchDecodedPoint {
+  uint8_t id{0U};
+  int16_t raw_x{0};
+  int16_t raw_y{0};
+};
+
+struct TouchDecodedMultiFrame {
+  static constexpr uint8_t kMaxPoints = TouchFrame::kMaxPoints;
+
+  TouchSampleKind kind{TouchSampleKind::NotReady};
+  TouchDecodedPoint points[kMaxPoints]{};
+  uint8_t count{0U};
+  bool ack_buffer{false};
+};
+
+inline constexpr uint8_t touch_protocol_max_points(TouchHalProtocol p) noexcept {
+  switch (p) {
+    case TouchHalProtocol::FT6336:  return 2U;
+    case TouchHalProtocol::FT3168:  return 5U;
+    case TouchHalProtocol::GT911:   return 5U;
+    case TouchHalProtocol::CST9217: return 5U;
+    case TouchHalProtocol::CST816S: return 1U;
   }
-  if (count == 0U) {
-    return TouchDecodedSample{TouchSampleKind::Released, 0, 0, false};
-  }
-  const uint8_t event_flag = static_cast<uint8_t>((buf[1] >> 6U) & 0x03U);
-  if (event_flag != 0x00U && event_flag != 0x02U) {
-    return TouchDecodedSample{TouchSampleKind::Released, 0, 0, false};
-  }
-  const int16_t x = static_cast<int16_t>(((static_cast<uint16_t>(buf[1] & 0x0FU)) << 8U) | buf[2]);
-  const int16_t y = static_cast<int16_t>(((static_cast<uint16_t>(buf[3] & 0x0FU)) << 8U) | buf[4]);
-  return TouchDecodedSample{TouchSampleKind::Contact, x, y, false};
+  return 1U;
 }
 
-// Goodix GT911 status byte (0x814E) + optional first-point 4-byte coordinates (0x8150..0x8153).
+// FocalTech FT5x06 / FT6336 / FT3168 multi-touch frame starting at REG 0x02:
+//   buf[0] = TD_STATUS (bits [3:0] = touch point count 0..5)
+//   point i (i = 0..4) at offset (1 + i * 6), 4 active bytes + 2 weight/misc bytes:
+//     XH (bits [7:6] = Event Flag: 00=Press, 01=Lift, 10=Contact, 11=Reserved; bits [3:0] = X[11:8])
+//     XL (X[7:0])
+//     YH (bits [7:4] = Touch ID; bits [3:0] = Y[11:8])
+//     YL (Y[7:0])
+inline constexpr TouchDecodedMultiFrame decode_focaltech_multitouch(const uint8_t *buf,
+                                                                    size_t len) noexcept {
+  TouchDecodedMultiFrame out{};
+  if (buf == nullptr || len < 5U) {
+    out.kind = TouchSampleKind::Invalid;
+    return out;
+  }
+  const uint8_t count = static_cast<uint8_t>(buf[0] & 0x0FU);
+  if (count > TouchDecodedMultiFrame::kMaxPoints) {
+    out.kind = TouchSampleKind::Invalid;
+    return out;
+  }
+  if (count == 0U) {
+    out.kind = TouchSampleKind::Released;
+    return out;
+  }
+  for (uint8_t i = 0U; i < count; ++i) {
+    const size_t off = 1U + static_cast<size_t>(i) * 6U;
+    if (off + 4U > len) break;
+    const uint8_t xh = buf[off];
+    const uint8_t xl = buf[off + 1U];
+    const uint8_t yh = buf[off + 2U];
+    const uint8_t yl = buf[off + 3U];
+    const uint8_t event_flag = static_cast<uint8_t>((xh >> 6U) & 0x03U);
+    if (event_flag != 0x00U && event_flag != 0x02U) continue;
+    const uint8_t id = static_cast<uint8_t>((yh >> 4U) & 0x0FU);
+    const int16_t x = static_cast<int16_t>(((static_cast<uint16_t>(xh & 0x0FU)) << 8U) | xl);
+    const int16_t y = static_cast<int16_t>(((static_cast<uint16_t>(yh & 0x0FU)) << 8U) | yl);
+    out.points[out.count++] = TouchDecodedPoint{id, x, y};
+  }
+  out.kind = (out.count > 0U) ? TouchSampleKind::Contact : TouchSampleKind::Released;
+  return out;
+}
+
+inline constexpr TouchDecodedSample decode_focaltech_frame(const uint8_t buf[5]) noexcept {
+  const auto mf = decode_focaltech_multitouch(buf, 5U);
+  if (mf.kind == TouchSampleKind::Contact && mf.count > 0U) {
+    return TouchDecodedSample{TouchSampleKind::Contact, mf.points[0].raw_x, mf.points[0].raw_y, false};
+  }
+  return TouchDecodedSample{mf.kind, 0, 0, false};
+}
+
+// Goodix GT911 status byte (0x814E) + point records starting at 0x814F (8 bytes/point):
+//   off+0: track_id, off+1..2: X (LE16), off+3..4: Y (LE16), off+5..6: size, off+7: reserved.
 // CRITICAL: When bit 7 (buffer_status) is 0, ack_buffer MUST be false so 0x814E is never cleared mid-scan.
+inline constexpr TouchDecodedMultiFrame decode_gt911_multitouch(uint8_t status_814e,
+                                                                const uint8_t *pts_814f,
+                                                                size_t pts_len) noexcept {
+  TouchDecodedMultiFrame out{};
+  if ((status_814e & 0x80U) == 0U) {
+    out.kind = TouchSampleKind::NotReady;
+    out.ack_buffer = false;
+    return out;
+  }
+  out.ack_buffer = true;
+  const uint8_t count = static_cast<uint8_t>(status_814e & 0x0FU);
+  if (count > TouchDecodedMultiFrame::kMaxPoints) {
+    out.kind = TouchSampleKind::Invalid;
+    return out;
+  }
+  if (count == 0U || pts_814f == nullptr) {
+    out.kind = TouchSampleKind::Released;
+    return out;
+  }
+  for (uint8_t i = 0U; i < count; ++i) {
+    const size_t off = static_cast<size_t>(i) * 8U;
+    if (off + 5U > pts_len) break;
+    const uint8_t id = pts_814f[off];
+    const int16_t x = static_cast<int16_t>(static_cast<uint16_t>(pts_814f[off + 1U]) |
+                                           (static_cast<uint16_t>(pts_814f[off + 2U]) << 8U));
+    const int16_t y = static_cast<int16_t>(static_cast<uint16_t>(pts_814f[off + 3U]) |
+                                           (static_cast<uint16_t>(pts_814f[off + 4U]) << 8U));
+    out.points[out.count++] = TouchDecodedPoint{id, x, y};
+  }
+  out.kind = (out.count > 0U) ? TouchSampleKind::Contact : TouchSampleKind::Released;
+  return out;
+}
+
 inline constexpr TouchDecodedSample decode_gt911_frame(uint8_t status_814e,
                                                        const uint8_t *pt_8150_4bytes) noexcept {
   if ((status_814e & 0x80U) == 0U) {
@@ -101,33 +192,58 @@ inline constexpr TouchDecodedSample decode_gt911_frame(uint8_t status_814e,
   return TouchDecodedSample{TouchSampleKind::Contact, x, y, true};
 }
 
-// Hynitron CST9217 / CST9220 7-byte single-point report starting at 0xD000 (cstxxx::report_size(1) == 7):
-//   buf[0] = (id << 4) | event (event == 0x06 -> TOUCH_EVENT_DOWN)
-//   buf[1] = X[11:4], buf[2] = Y[11:4], buf[3] = (X[3:0] << 4) | Y[3:0], buf[4] = Z (pressure)
-//   buf[5] = FINGER_COUNT (0xD005, bits [6:0]; 0 -> all fingers lifted)
-//   buf[6] = SYNC_BYTE (0xD006, must equal 0xAB; writing an ack back corrupts long presses, so ack_buffer = false)
-inline constexpr TouchDecodedSample decode_cst9217_frame(const uint8_t buf[7]) noexcept {
-  if (buf[6] != 0xABU) {
-    return TouchDecodedSample{TouchSampleKind::NotReady, 0, 0, false};
+// Hynitron CST9217 / CST9220 multi-touch report starting at 0xD000:
+//   hdr_7[0..4] = point 0: (id << 4) | event (0x06 == TOUCH_EVENT_DOWN), X[11:4], Y[11:4], (X[3:0]<<4)|Y[3:0], Z
+//   hdr_7[5]    = FINGER_COUNT (0xD005, bits [6:0]; 0 -> all fingers lifted)
+//   hdr_7[6]    = SYNC_BYTE (0xD006, must equal 0xAB; writing an ack back corrupts long presses)
+//   extra_pts   = optional (min(num, 5) - 1) * 5 bytes starting at 0xD007 (points 1..4, 5 bytes each)
+inline constexpr TouchDecodedMultiFrame decode_cst9217_multitouch(const uint8_t hdr_7[7],
+                                                                  const uint8_t *extra_pts = nullptr,
+                                                                  size_t extra_len = 0U) noexcept {
+  TouchDecodedMultiFrame out{};
+  if (hdr_7 == nullptr || hdr_7[6] != 0xABU) {
+    out.kind = TouchSampleKind::NotReady;
+    return out;
   }
-  const uint8_t num_touches = static_cast<uint8_t>(buf[5] & 0x7FU);
-  if (num_touches == 0U || (buf[0] & 0x0FU) != 0x06U) {
-    return TouchDecodedSample{TouchSampleKind::Released, 0, 0, false};
+  const uint8_t num_touches = static_cast<uint8_t>(hdr_7[5] & 0x7FU);
+  if (num_touches == 0U) {
+    out.kind = TouchSampleKind::Released;
+    return out;
   }
-  const int16_t x = static_cast<int16_t>((static_cast<uint16_t>(buf[1]) << 4U) |
-                                         ((static_cast<uint16_t>(buf[3]) >> 4U) & 0x0FU));
-  const int16_t y = static_cast<int16_t>((static_cast<uint16_t>(buf[2]) << 4U) |
-                                         (static_cast<uint16_t>(buf[3]) & 0x0FU));
-  return TouchDecodedSample{TouchSampleKind::Contact, x, y, false};
+  const uint8_t clamped = (num_touches > TouchDecodedMultiFrame::kMaxPoints)
+                              ? TouchDecodedMultiFrame::kMaxPoints
+                              : num_touches;
+  auto parse_pt = [&](const uint8_t p[5]) noexcept {
+    if ((p[0] & 0x0FU) != 0x06U) return;
+    if (out.count >= TouchDecodedMultiFrame::kMaxPoints) return;
+    const uint8_t id = static_cast<uint8_t>((p[0] >> 4U) & 0x0FU);
+    const int16_t x = static_cast<int16_t>((static_cast<uint16_t>(p[1]) << 4U) |
+                                           ((static_cast<uint16_t>(p[3]) >> 4U) & 0x0FU));
+    const int16_t y = static_cast<int16_t>((static_cast<uint16_t>(p[2]) << 4U) |
+                                           (static_cast<uint16_t>(p[3]) & 0x0FU));
+    out.points[out.count++] = TouchDecodedPoint{id, x, y};
+  };
+  parse_pt(hdr_7);
+  if (clamped > 1U && extra_pts != nullptr) {
+    for (uint8_t i = 1U; i < clamped; ++i) {
+      const size_t off = static_cast<size_t>(i - 1U) * 5U;
+      if (off + 5U > extra_len) break;
+      parse_pt(extra_pts + off);
+    }
+  }
+  out.kind = (out.count > 0U) ? TouchSampleKind::Contact : TouchSampleKind::Released;
+  return out;
 }
 
-// Hynitron CST816S / CST816D / CST820 / CST826 6-byte report starting at REG 0x01:
-//   buf[0] = GESTURE_ID (0x01)
-//   buf[1] = FINGER_NUM (0x02, low nibble 0..2; some CST8xx report all-0xFF when idle)
-//   buf[2] = XPOS_H (0x03, bits [7:6] = 00 Down, 01 Lift, 10 Contact, 11 Reserved; bits [3:0] = X[11:8])
-//   buf[3] = XPOS_L (0x04, X[7:0])
-//   buf[4] = YPOS_H (0x05, bits [3:0] = Y[11:8])
-//   buf[5] = YPOS_L (0x06, Y[7:0])
+inline constexpr TouchDecodedSample decode_cst9217_frame(const uint8_t buf[7]) noexcept {
+  const auto mf = decode_cst9217_multitouch(buf, nullptr, 0U);
+  if (mf.kind == TouchSampleKind::Contact && mf.count > 0U) {
+    return TouchDecodedSample{TouchSampleKind::Contact, mf.points[0].raw_x, mf.points[0].raw_y, false};
+  }
+  return TouchDecodedSample{mf.kind, 0, 0, false};
+}
+
+// Hynitron CST816S / CST816D / CST820 / CST826 6-byte report starting at REG 0x01 (single-point hardware).
 inline constexpr TouchDecodedSample decode_cst816s_frame(const uint8_t buf[6]) noexcept {
   const int16_t x = static_cast<int16_t>(((static_cast<uint16_t>(buf[2] & 0x0FU)) << 8U) | buf[3]);
   const int16_t y = static_cast<int16_t>(((static_cast<uint16_t>(buf[4] & 0x0FU)) << 8U) | buf[5]);
@@ -146,6 +262,21 @@ inline constexpr TouchDecodedSample decode_cst816s_frame(const uint8_t buf[6]) n
     return TouchDecodedSample{TouchSampleKind::Invalid, 0, 0, false};
   }
   return TouchDecodedSample{TouchSampleKind::Contact, x, y, false};
+}
+
+inline constexpr TouchDecodedMultiFrame decode_cst816s_multitouch(const uint8_t buf[6]) noexcept {
+  TouchDecodedMultiFrame out{};
+  if (buf == nullptr) {
+    out.kind = TouchSampleKind::Invalid;
+    return out;
+  }
+  const auto s = decode_cst816s_frame(buf);
+  out.kind = s.kind;
+  if (s.kind == TouchSampleKind::Contact) {
+    out.points[0] = TouchDecodedPoint{0U, s.raw_x, s.raw_y};
+    out.count = 1U;
+  }
+  return out;
 }
 
 inline constexpr const char *touch_hal_protocol_name(TouchHalProtocol p) noexcept {
@@ -319,71 +450,20 @@ inline TouchHalTelemetry &touch_hal_telemetry() noexcept {
   return s_tel;
 }
 
-using TouchPumpFn = void (*)(void *ctx);
-
-struct TouchPumpBridge {
-  void *ctx{nullptr};
-  TouchPumpFn fn{nullptr};
-
-  void bind(void *c, TouchPumpFn f) noexcept {
-    ctx = c;
-    fn = f;
-  }
-};
-
-inline TouchPumpBridge &touch_pump_bridge() noexcept {
-  static TouchPumpBridge s_bridge{};
-  return s_bridge;
-}
-
 inline void hal_touch_pump() noexcept {
-  const auto &b = touch_pump_bridge();
-  if (b.fn != nullptr) b.fn(b.ctx);
-}
-
-using TouchSleepModeFn = void (*)(void *ctx, bool sleep);
-using TouchRecoverFn = void (*)(void *ctx, uint32_t now_ms);
-using TouchPrepareRestartFn = void (*)(void *ctx);
-
-struct TouchControlBridge {
-  void *ctx{nullptr};
-  TouchSleepModeFn sleep_mode_fn{nullptr};
-  TouchRecoverFn recover_fn{nullptr};
-  TouchPrepareRestartFn prepare_restart_fn{nullptr};
-
-  void bind(void *c, TouchSleepModeFn sm, TouchRecoverFn rec, TouchPrepareRestartFn rst) noexcept {
-    ctx = c;
-    sleep_mode_fn = sm;
-    recover_fn = rec;
-    prepare_restart_fn = rst;
-  }
-
-  void reset() noexcept {
-    ctx = nullptr;
-    sleep_mode_fn = nullptr;
-    recover_fn = nullptr;
-    prepare_restart_fn = nullptr;
-  }
-};
-
-inline TouchControlBridge &touch_control_bridge() noexcept {
-  static TouchControlBridge s_bridge{};
-  return s_bridge;
+  hal::hal_touch().pump();
 }
 
 inline void hal_touch_set_sleep_mode(bool sleep) noexcept {
-  const auto &b = touch_control_bridge();
-  if (b.sleep_mode_fn != nullptr) b.sleep_mode_fn(b.ctx, sleep);
+  hal::hal_touch().set_sleep_mode(sleep);
 }
 
 inline void hal_touch_recover_if_failed(uint32_t now_ms) noexcept {
-  const auto &b = touch_control_bridge();
-  if (b.recover_fn != nullptr) b.recover_fn(b.ctx, now_ms);
+  hal::hal_touch().recover_if_failed(now_ms);
 }
 
 inline void hal_touch_prepare_for_restart() noexcept {
-  const auto &b = touch_control_bridge();
-  if (b.prepare_restart_fn != nullptr) b.prepare_restart_fn(b.ctx);
+  hal::hal_touch().prepare_for_restart();
 }
 
 using TouchIsStandbyFn = bool (*)();
@@ -459,21 +539,30 @@ static_assert(sizeof(LatterTouchIrqStore::wake_isr_fn) <= 4U,
               "LatterTouchIrqStore::wake_isr_fn must stay <=4 B on 32-bit ESP32 for IRAM ISR access");
 #endif
 
-class LatterTouchscreen : public ::esphome::touchscreen::Touchscreen, public ::esphome::i2c::I2CDevice {
+class LatterTouchscreen : public ::esphome::touchscreen::Touchscreen,
+                          public ::esphome::i2c::I2CDevice,
+                          public hal::ITouchDriver {
  public:
   void set_protocol(TouchHalProtocol proto);
   void set_interrupt_pin(::esphome::InternalGPIOPin *pin) { this->interrupt_pin_ = pin; }
   void set_reset_pin(::esphome::GPIOPin *pin) { this->reset_pin_ = pin; }
   void set_active_poll_ms(uint16_t ms);
 
+  // hal::ITouchDriver implementation
+  const char *name() const noexcept override { return touch_hal_protocol_name(this->protocol_); }
+  uint8_t max_points() const noexcept override { return touch_protocol_max_points(this->protocol_); }
+  bool is_ready() const noexcept override { return this->setup_complete_ && !this->is_failed(); }
+  void pump() noexcept override { this->pump_from_host(); }
+  void set_sleep_mode(bool sleep) noexcept override;
+  void recover_if_failed(uint32_t now_ms) noexcept override;
+  void prepare_for_restart() noexcept override;
+  TouchFrame last_frame() const noexcept override { return this->last_frame_; }
+
   float get_setup_priority() const override;
   void setup() override;
   void update() override;
   void loop() override;
   void pump_from_host();
-  void set_sleep_mode(bool sleep);
-  void recover_if_failed(uint32_t now_ms);
-  void prepare_for_restart();
 
  protected:
   void finish_setup_();
@@ -482,6 +571,7 @@ class LatterTouchscreen : public ::esphome::touchscreen::Touchscreen, public ::e
   bool init_controller_();
   void consume_edge_delta_(uint32_t now);
   uint16_t effective_poll_ms_() const noexcept;
+  void emit_ui_touch_frame_(uint32_t now, bool force_release = false) noexcept;
   void service_once_(uint32_t now);
   void update_touches() override;
 
@@ -492,6 +582,7 @@ class LatterTouchscreen : public ::esphome::touchscreen::Touchscreen, public ::e
   ::esphome::HighFrequencyLoopRequester touch_hf_{};
   TouchRecoveryPolicy recovery_policy_{};
   TouchStuckContactGuard stuck_guard_{};
+  TouchFrame last_frame_{};
   uint32_t last_edge_snapshot_{0};
   uint32_t last_service_ms_{0};
   uint32_t last_release_ms_{0};

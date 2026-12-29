@@ -308,11 +308,9 @@ void test_tile_grid_render_and_horizontal_touch() {
   edge_bounce().clear();
 
   auto &eng = touch_engine();
-  static std::vector<UiHostCmd> s_cmds;
-  s_cmds.clear();
+  reset_test_spies();
   eng.runtime() = UiTouchRuntime{};
   eng.runtime().panel_is_on = true;
-  eng.runtime().exec_cmd = +[](UiHostCmd cmd, int, int) { s_cmds.push_back(cmd); };
 
   auto &rs = runtime_state();
   auto &sc = shortcuts_state();
@@ -380,7 +378,7 @@ void test_tile_grid_render_and_horizontal_touch() {
   // 2. Horizontal swipe RIGHT on page 0 -> boundary edge bounce (Horizontal) & full-frame bounce flag!
   const int swipe_dx = KinematicMetrics::for_ppi(LATTER_PANEL_PPI).swipe_live_px + 14;
   edge_bounce().clear();
-  s_cmds.clear();
+  reset_test_spies();
   eng.on_touch_down(SCREEN_CX - swipe_dx / 2, SCREEN_CY, 12000U);
   eng.on_touch_move(SCREEN_CX + swipe_dx / 2 + 4, SCREEN_CY, 12040U);
   eng.on_touch_up(12060U);
@@ -389,15 +387,15 @@ void test_tile_grid_render_and_horizontal_touch() {
   LATTER_CHECK(any_page_horiz_bounce_active(PageId::PINNED, 0, 12080U));
   LATTER_CHECK(!any_dock_anim_active(PageId::PINNED, 0, 12080U));
 
-  // 3. Horizontal swipe LEFT on page 0 -> advances to page 1 via MENU_SCROLL_TRANSITION!
-  s_cmds.clear();
+  // 3. Horizontal swipe LEFT on page 0 -> advances to page 1 via menu_scroll_transition!
+  reset_test_spies();
   eng.on_touch_down(SCREEN_CX + swipe_dx / 2, SCREEN_CY, 13000U);
   eng.on_touch_move(SCREEN_CX - swipe_dx / 2 - 4, SCREEN_CY, 13040U);
   eng.on_touch_up(13060U);
   LATTER_CHECK(rs.nav.menu_scroll_active);
   LATTER_CHECK(rs.nav.menu_scroll_dir == 1);
   LATTER_CHECK(rs.nav.menu_scroll_target_page == 1);
-  LATTER_CHECK(!s_cmds.empty() && s_cmds.back() == UiHostCmd::MENU_SCROLL_TRANSITION);
+  LATTER_CHECK(spy_runtime().menu_scroll_transition_calls == 1);
 
   // Render mid-scroll horizontal transition cleanly without crashes
   rs.nav.menu_scroll_start_ms = 13060U;
@@ -418,7 +416,7 @@ void test_tile_grid_render_and_horizontal_touch() {
 
   const HitRegion *chev_l = frame_hits().find_by_id(WidgetId::CHEVRON_LEFT);
   LATTER_CHECK(chev_l != nullptr);
-  s_cmds.clear();
+  reset_test_spies();
   eng.on_touch_down(chev_l->cx(), chev_l->cy(), 14100U);
   eng.on_touch_up(14135U);
   LATTER_CHECK(rs.nav.menu_scroll_active);
@@ -514,7 +512,7 @@ void test_tile_grid_render_and_horizontal_touch() {
 
   // Horizontal swipe RIGHT on page 0 -> boundary edge bounce (Horizontal) & full-frame bounce flag
   edge_bounce().clear();
-  s_cmds.clear();
+  reset_test_spies();
   eng.on_touch_down(SCREEN_CX - swipe_dx / 2, SCREEN_CY, 18000U);
   eng.on_touch_move(SCREEN_CX + swipe_dx / 2 + 4, SCREEN_CY, 18040U);
   eng.on_touch_up(18060U);
@@ -524,7 +522,7 @@ void test_tile_grid_render_and_horizontal_touch() {
 
   if (sys_total_pages > 1) {
     // Horizontal swipe LEFT on page 0 -> advances to page 1 via MENU_SCROLL_TRANSITION
-    s_cmds.clear();
+    reset_test_spies();
     eng.on_touch_down(SCREEN_CX + swipe_dx / 2, SCREEN_CY, 19000U);
     eng.on_touch_move(SCREEN_CX - swipe_dx / 2 - 4, SCREEN_CY, 19040U);
     eng.on_touch_up(19060U);

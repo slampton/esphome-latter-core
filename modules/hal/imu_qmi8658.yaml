@@ -1,19 +1,10 @@
 # ==============================================================================
 # Latter Board HAL Submodule: QMI8658 6-Axis IMU Hardware Driver
 # (modules/hal/imu_qmi8658.yaml)
-# Pure chip HAL — zero Universal GUI, audio, or UX coupling.
-# Maps generic latter_core::ImuPowerMode onto QMI8658 CTRL7 / WoM registers.
+# Pure declarative sensor + WoM GPIO declaration. Power-mode switching and WoM
+# handling run natively in Qmi8658ImuDriver wired via latter_core.drivers.imu: qmi8658.
 # Included by boards with a physical QMI8658 IMU @ 0x6B (1.75C, 2.06, 2.16).
 # ==============================================================================
-
-esphome:
-  on_boot:
-    - priority: 850
-      then:
-        - lambda: |-
-            latter_core::runtime_state().hw_set_imu_power_mode = +[](latter_core::ImuPowerMode mode) {
-              id(hal_set_imu_power_mode).execute(static_cast<int>(mode));
-            };
 
 motion:
   - platform: qmi8658
@@ -90,82 +81,4 @@ binary_sensor:
         pulldown: true
     on_state:
       then:
-        - lambda: |-
-            if (!latter_core::imu_wom().armed) return;
-            if (!latter_core::hal_imu_wom_event(id(bus_internal))) return;
-            const uint32_t now_wom = millis();
-            auto &wom = latter_core::imu_wom();
-            wom.events++;
-            latter_core::pm_note_imu(wom.armed, wom.events);
-            // Poll orientation at 50 ms for a short window so RaiseToWakeDetector confirms fast pickups (< 200 ms).
-            wom.qualify_until_ms = (now_wom + 2500U) | 1U;
-            LATTER_PROF_LOGI("[PROF:IMU] wom=event n=%u", static_cast<unsigned>(wom.events));
-            id(hal_set_imu_power_mode).execute(static_cast<int>(latter_core::ImuPowerMode::AccelOnly));
-            if (auto fn = latter_core::runtime_state().on_imu_wom_wake; fn != nullptr) {
-              fn(now_wom);
-            }
-
-script:
-  - id: hal_set_imu_power_mode
-    mode: restart
-    parameters:
-      mode_id: int
-    then:
-      - lambda: |-
-          // Maps generic latter_core::ImuPowerMode onto QMI8658 CTRL7 (REG 0x08) or hardware
-          // Wake-on-Motion on INT1 (falls back to AccelOnly if the CTRL9 handshake ever fails).
-          using Mode = latter_core::ImuPowerMode;
-          static int last_mode = -1;
-          static uint32_t last_imu_ms = 100U;
-          Mode mode = static_cast<Mode>(mode_id);
-          const uint32_t now_imu_ms = millis();
-          if (mode == Mode::WakeOnMotion && latter_core::imu_wom_in_backoff(now_imu_ms)) {
-            mode = Mode::AccelOnly;
-          }
-          const bool polled = (mode == Mode::AccelOnly || mode == Mode::AccelAndGyro);
-          const uint32_t want_imu_ms =
-              (polled && latter_core::imu_wom_qualifying(now_imu_ms)) ? 50U : 100U;
-          if (polled && want_imu_ms != last_imu_ms) {
-            last_imu_ms = want_imu_ms;
-            id(imu).set_update_interval(want_imu_ms);
-            if (static_cast<int>(mode) == last_mode) {
-              id(imu).start_poller();
-            }
-          }
-          if (static_cast<int>(mode) == last_mode) return;
-          auto &rs = latter_core::runtime_state();
-          if (mode == Mode::WakeOnMotion) {
-            rs.hw_motion_mag = 0.0f;
-            id(imu).stop_poller();
-            if (rs.on_motion_poller_changed != nullptr) {
-              rs.on_motion_poller_changed(false);
-            }
-            float thresh = latter_core::get_pickup_motion_threshold(false);
-            if (rs.audio.speaker_enabled() && thresh < 0.22f) thresh = 0.22f;
-            if (latter_core::hal_imu_wom_enter(id(bus_internal), latter_core::imu_wom_threshold_mg(thresh))) {
-              last_mode = static_cast<int>(Mode::WakeOnMotion);
-              return;
-            }
-            mode = Mode::AccelOnly;
-          }
-          latter_core::hal_imu_wom_exit(id(bus_internal));
-          if (mode != Mode::Off) {
-            if (want_imu_ms != last_imu_ms) {
-              last_imu_ms = want_imu_ms;
-              id(imu).set_update_interval(want_imu_ms);
-            }
-            id(imu).start_poller();
-            if (rs.on_motion_poller_changed != nullptr) {
-              rs.on_motion_poller_changed(true);
-            }
-          } else {
-            rs.hw_motion_mag = 0.0f;
-            id(imu).stop_poller();
-            if (rs.on_motion_poller_changed != nullptr) {
-              rs.on_motion_poller_changed(false);
-            }
-          }
-          uint8_t qmi_ctrl7[2] = {0x08, latter_core::qmi8658_ctrl7_for_power_mode(mode)};
-          if (id(bus_internal).write(0x6B, qmi_ctrl7, 2) == esphome::i2c::ERROR_OK) {
-            last_mode = static_cast<int>(mode);
-          }
+        - lambda: 'latter_core::hal::hal_imu().on_wom_interrupt(millis());'

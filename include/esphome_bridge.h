@@ -41,7 +41,7 @@ static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 3),
 #include "state/device_runtime_state.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026122803L
+#define LATTER_CORE_REV 2026122901L
 #endif
 
 namespace esphome {
@@ -101,8 +101,10 @@ inline void cycle_primary_wake_word(esphome::voice_assistant::VoiceAssistant *,
 
 #if defined(USE_ESP32_VARIANT_ESP32P4) && __has_include("esphome/components/mipi_dsi/mipi_dsi.h")
 uint8_t *get_mipi_dsi_buffer(esphome::mipi_dsi::MipiDsi *d);
+void mark_mipi_dsi_dirty_rect(esphome::mipi_dsi::MipiDsi *d, int x, int y, int w, int h);
 #else
 inline uint8_t *get_mipi_dsi_buffer(esphome::mipi_dsi::MipiDsi *) { return nullptr; }
+inline void mark_mipi_dsi_dirty_rect(esphome::mipi_dsi::MipiDsi *, int, int, int, int) {}
 #endif
 
 template <typename UpdT>

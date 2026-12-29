@@ -486,7 +486,9 @@ void TouchGestureEngine::do_music_step_volume_(int dir, const UiTouchRuntime &rt
     rt.local_mp_volume = new_vol;
     sync_pct = std::clamp(static_cast<int>(std::lround(new_vol * 100.0f)), 0, 100);
   }
-  rt.cmd(UiHostCmd::MUSIC_STEP_VOLUME, dir, sync_pct);
+  if (sync_pct >= 0) {
+    latter_runtime().step_music_local_volume_pct(sync_pct);
+  }
   if (unmuted) {
     mark_dirty_full();
     if (!from_render_frame) rt.schedule_disp();
@@ -617,7 +619,7 @@ bool TouchGestureEngine::handle_tap_music_(
             m.feedback_timer = now_rel;
             latter_core::emit_media_queue_play(qid, spk);
           } else if (m.action_sheet_slot >= 0) {
-            rt_.cmd(UiHostCmd::PLAY_MUSIC_SLOT, m.action_sheet_slot + 1);
+            latter_runtime().play_music_slot(m.action_sheet_slot + 1, now_rel);
           }
           return_now_playing_dirty();
         } else if ((wid == WidgetId::MUSIC_ACTION_PLAY_NEXT ||
@@ -732,7 +734,7 @@ bool TouchGestureEngine::handle_tap_music_(
         m.action_feedback = was_playing ? "Paused" : "Playing";
         m.feedback_timer = now_rel;
         m.hud_timer = now_rel;
-        rt_.cmd(UiHostCmd::TOGGLE_HA_MUSIC);
+        latter_runtime().toggle_ha_music(now_rel);
         rt_.schedule_disp();
       }
       return true;
@@ -901,14 +903,17 @@ bool TouchGestureEngine::handle_tap_music_(
     if (m.drilldown == MusicDrilldown::SPEAKER_ACTIONS && !m.target_speaker_id.empty()) {
       if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         if (wid == WidgetId::MUSIC_SPK_CONTROL_BTN) {
-          rt_.cmd(UiHostCmd::SPEAKER_CONTROL_TARGET);
+          latter_runtime().speaker_activate_target(/*transfer_queue=*/false, now_rel);
           return_now_playing_dirty();
         } else if (wid == WidgetId::MUSIC_SPK_TRANSFER_BTN) {
-          rt_.cmd(UiHostCmd::SPEAKER_TRANSFER_TO_TARGET);
+          latter_runtime().speaker_activate_target(/*transfer_queue=*/true, now_rel);
           return_now_playing_dirty();
         } else if (wid == WidgetId::MUSIC_SPK_GROUP_BTN) {
-          rt_.cmd(m.target_speaker_grouped ? UiHostCmd::SPEAKER_UNJOIN_TARGET
-                                           : UiHostCmd::SPEAKER_JOIN_TARGET);
+          if (m.target_speaker_grouped) {
+            latter_runtime().speaker_unjoin_target(now_rel);
+          } else {
+            latter_runtime().speaker_join_target(now_rel);
+          }
           return_now_playing_dirty();
         }
       }
@@ -956,7 +961,7 @@ bool TouchGestureEngine::handle_tap_music_(
       rt_.schedule_disp();
     } else if (wid == WidgetId::MUSIC_QUEUE_CLEAR &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      rt_.cmd(UiHostCmd::CLEAR_HA_MUSIC_QUEUE);
+      latter_runtime().clear_ha_music_queue(now_rel);
       reset_music_loading_slots(rs, "Queue Cleared");
       rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC) = 1;
       music_queue_cleared() = true;
@@ -979,7 +984,7 @@ bool TouchGestureEngine::handle_tap_music_(
         latter_core::emit_media_queue_play(sl.queue_item_id, spk);
         return_now_playing_dirty();
       } else if (!sl.id.empty() && sl.type != "text") {
-        rt_.cmd(UiHostCmd::PLAY_MUSIC_SLOT, si + 1);
+        latter_runtime().play_music_slot(si + 1, now_rel);
         return_now_playing_dirty();
       }
     }

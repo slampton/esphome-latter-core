@@ -111,7 +111,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(full_manifest.find("\"proto_rev\":1") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"proto_caps\":" + std::to_string(latter_core::kFirmwareProtoCapsMask)) !=
                std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122803") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122901") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -406,11 +406,10 @@ void test_universal_shortcuts_and_pinned_app() {
   auto &rt = runtime_state();
   rt.nav.gui_page = PageId::PINNED;
   rt.nav.pinned_menu_page = 25;
-  ProtoReduceContext rctx{};
-  rctx.now_ms = 9000U;
-  const auto eff = proto_domain_reducer().reduce("shortcuts", rctx);
+  reset_test_spies();
+  proto_domain_reducer().reduce("shortcuts", 9000U);
   LATTER_CHECK(rt.nav.pinned_menu_page == expected_pages - 1);
-  LATTER_CHECK(eff.mark_dirty_full && eff.schedule_disp_update);
+  LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0 && spy_ui_bridge().schedule_disp_calls > 0);
 
   std::string title, l1, l2, verb;
   bool danger = false;
@@ -528,10 +527,9 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(std::string_view(persisted_prefs().games_items) == "blocks,bricks,marbles,archery");
   LATTER_CHECK(device_prefs_state().nvs_save_pending);
 
-  ProtoReduceContext rctx{};
-  rctx.now_ms = 1200U;
-  const auto red_eff = proto_domain_reducer().reduce("device_prefs", rctx);
-  LATTER_CHECK(red_eff.apply_device_prefs_effects);
+  reset_test_spies();
+  proto_domain_reducer().reduce("device_prefs", 1200U);
+  LATTER_CHECK(spy_runtime().apply_device_prefs_effects_calls > 0);
   LATTER_CHECK(rt.nav.game_carousel_idx == (LATTER_HAS_IMU ? 2 : 1));
   LATTER_CHECK(rt.nav.tools_menu_page == 0);
 
@@ -798,7 +796,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
 
   const std::string sys_yaml = read_repo_files({
       "../../modules/system_core.yaml",
-      "../../modules/system_ui_sync.yaml",
+      "../../components/latter_core/latter_runtime.cpp",
       "../../components/latter_core/device_sync_controllers.cpp",
   });
   const std::string tools_cpp = read_repo_file("../../components/latter_ui/page_tools.cpp");
@@ -1168,8 +1166,12 @@ void test_full_spectrum_brightness_d065() {
   runtime_state().nav.bench_raw_bri = -1;
   runtime_state().nav.last_applied_bench_raw_bri = -1;
   runtime_state().nav.subfloor_gain_q8 = 256U;
-  const auto bri_raw_set = evaluate_device_command("bri_raw:480", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 480 && bri_raw_set.sync_brightness && !bri_raw_set.wake_to_active);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  execute_device_command("bri_raw:480", 1000U);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 480 &&
+               spy_runtime().sync_display_brightness_calls > 0 &&
+               spy_runtime().wake_to_active_calls == 0);
   const auto plan_bench_apply = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
   LATTER_CHECK(!plan_bench_apply.apply_call && plan_bench_apply.apply_hal_direct);
   const auto plan_bench_noop = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
@@ -1178,25 +1180,37 @@ void test_full_spectrum_brightness_d065() {
   const auto plan_subpct = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.014f);
   LATTER_CHECK(plan_subpct.apply_call && std::fabs(plan_subpct.target_bri - 0.01f) < 1e-4f);
   // Non-canonical `bri_raw:clear` and retired `bri_ctrl:` / `bri_hz:` are rejected; `bri_raw:off` clears cleanly
-  (void)evaluate_device_command("bri_raw:clear", 1000U, true, false, "test", 720, 720);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  execute_device_command("bri_raw:clear", 1000U);
   LATTER_CHECK(runtime_state().nav.bench_raw_bri == 480);
-  const auto retired_ctrl = evaluate_device_command("bri_ctrl:50:25000", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(!retired_ctrl.sync_brightness && !retired_ctrl.wake_to_active);
-  const auto retired_hz = evaluate_device_command("bri_hz:200", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(!retired_hz.sync_brightness && !retired_hz.wake_to_active);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  execute_device_command("bri_ctrl:50:25000", 1000U);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls == 0 && spy_runtime().wake_to_active_calls == 0);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  execute_device_command("bri_hz:200", 1000U);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls == 0 && spy_runtime().wake_to_active_calls == 0);
   runtime_state().nav.display_power_state = 2;
-  const auto bri_raw_wake = evaluate_device_command("bri_raw:478", 1000U, false, false, "test", 720, 720);
-  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 478 && bri_raw_wake.wake_to_active);
+  reset_test_spies();
+  spy_runtime().panel_on = false;
+  execute_device_command("bri_raw:478", 1000U);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == 478 && spy_runtime().wake_to_active_calls > 0);
   runtime_state().nav.display_power_state = 0;
-  const auto bri_raw_off = evaluate_device_command("bri_raw:off", 1000U, true, false, "test", 720, 720);
-  LATTER_CHECK(runtime_state().nav.bench_raw_bri == -1 && bri_raw_off.sync_brightness);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  execute_device_command("bri_raw:off", 1000U);
+  LATTER_CHECK(runtime_state().nav.bench_raw_bri == -1 && spy_runtime().sync_display_brightness_calls > 0);
   const auto plan_bench_clear = evaluate_display_brightness_sync(1000U, true, 12, false, true, 0.01f);
   LATTER_CHECK(!plan_bench_clear.apply_call && plan_bench_clear.apply_hal_direct);
   // Studio / HA preference brightness update also clears volatile bri_raw override
   runtime_state().nav.bench_raw_bri = 480;
   device_prefs_state().last_effects = kPrefEffectBrightness;
-  const auto prefs_bri_plan = evaluate_device_prefs_effects(1100U, 0U, true);
-  LATTER_CHECK(prefs_bri_plan.sync_display_brightness && runtime_state().nav.bench_raw_bri == -1);
+  reset_test_spies();
+  spy_runtime().panel_on = true;
+  apply_device_prefs_effects_now(1100U);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0 && runtime_state().nav.bench_raw_bri == -1);
   runtime_state().nav.last_applied_bench_raw_bri = -1;
   runtime_state().nav.subfloor_gain_q8 = 256U;
 
@@ -1324,25 +1338,27 @@ void test_ambient_light_brightness_d075() {
     return build_proto_kv_packet(1U, rev, {{"area_id", area_id}, {"area_ambient_light", amb}});
   };
 
-  ProtoReduceContext rctx{};
-  rctx.now_ms = 5000U;
   LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(1U, "living_room", "58|5.6"),
                                                   area_ctx_state(), home_hub_state()));
   LATTER_CHECK(area_ctx_state().area_ambient_pct == 58);
-  const auto eff1 = proto_domain_reducer().reduce("area_telemetry", rctx);
-  LATTER_CHECK(eff1.sync_display_brightness && eff1.sync_display_brightness_smooth);
+  reset_test_spies();
+  proto_domain_reducer().reduce("area_telemetry", 5000U);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0 && runtime_state().nav.ambient_bri_ramp_pending);
   LATTER_CHECK(runtime_state().area.active_area_id == "living_room");
   LATTER_CHECK(runtime_state().nav.ambient_bri_override_pct == -1);
 
+  runtime_state().nav.ambient_bri_ramp_pending = false;
   LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(2U, "living_room", "58|5.6"),
                                                   area_ctx_state(), home_hub_state()));
-  const auto eff2 = proto_domain_reducer().reduce("area_telemetry", rctx);
-  LATTER_CHECK(!eff2.sync_display_brightness);
+  reset_test_spies();
+  proto_domain_reducer().reduce("area_telemetry", 5000U);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls == 0);
 
   LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(3U, "living_room", "82|18"),
                                                   area_ctx_state(), home_hub_state()));
-  const auto eff3 = proto_domain_reducer().reduce("area_telemetry", rctx);
-  LATTER_CHECK(eff3.sync_display_brightness && eff3.sync_display_brightness_smooth);
+  reset_test_spies();
+  proto_domain_reducer().reduce("area_telemetry", 5000U);
+  LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0 && runtime_state().nav.ambient_bri_ramp_pending);
   LATTER_CHECK(area_ctx_state().area_ambient_pct == 82);
 }
 
@@ -1384,10 +1400,16 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
     LATTER_CHECK(p.music_auto_open == 0U && p.music_auto_open_enum() == MusicAutoOpenMode::NowPlaying);
   }
 
+  struct MediaReduceObs {
+    bool mark_dirty_full{false};
+    bool fetch_remote_art{false};
+    bool wake_from_screensaver{false};
+    bool fetch_music_lyrics{false};
+  };
   auto push_media = [](uint32_t rev, std::string_view st, std::string_view title,
                        std::string_view artist, std::string_view mtype, std::string_view spk,
                        bool is_def, std::string_view art_url, uint32_t now_ms,
-                       bool pin_open = false) -> ProtoDomainEffects {
+                       bool pin_open = false) -> MediaReduceObs {
     LATTER_CHECK(parse_proto_media_payload(
         build_proto_kv_packet(100U, rev,
                               {{"state", st},
@@ -1400,10 +1422,23 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
                                {"is_local", "0"},
                                {"is_default_speaker", is_def ? "1" : "0"}}),
         media_state(), now_ms));
-    ProtoReduceContext ctx{};
-    ctx.now_ms = now_ms;
-    ctx.pin_pad_open = pin_open;
-    return proto_domain_reducer().reduce("active_media", ctx);
+    reset_test_spies();
+    spy_ui_bridge().pin_pad_open_override = pin_open;
+    MockRpcOutbox lyr_box{};
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    bind_test_rpc_outbox(&lyr_box);
+    proto_domain_reducer().reduce("active_media", now_ms);
+    reset_test_rpc_outbox();
+    bool saw_lyrics_rpc = false;
+    for (const auto &f : lyr_box.published) {
+      if (f.find("lyrics_fetch") != std::string::npos) saw_lyrics_rpc = true;
+    }
+    return MediaReduceObs{
+        spy_ui_bridge().mark_dirty_full_calls > 0,
+        spy_runtime().fetch_remote_art_debounced_calls > 0,
+        spy_runtime().wake_to_active_calls > 0,
+        saw_lyrics_rpc,
+    };
   };
 
   auto &rs = runtime_state();
@@ -1455,7 +1490,8 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
   LATTER_CHECK(rs.nav.gui_page == PageId::MUSIC);
   LATTER_CHECK(rs.music.view == MusicView::LYRICS);
   LATTER_CHECK(rs.music.lyrics_auto_managed && !rs.music.lyrics_auto_fallback);
-  LATTER_CHECK(eff_wake.wake_from_screensaver && eff_wake.fetch_music_lyrics && eff_wake.fetch_remote_art);
+  // wake_to_active() owns the remote art fetch on screensaver wake (no redundant double-fetch).
+  LATTER_CHECK(eff_wake.wake_from_screensaver && eff_wake.fetch_music_lyrics && !eff_wake.fetch_remote_art);
 
   // 6. Lyrics -> Now Playing auto-fallback when empty lyrics arrive, then auto-return on next track with lyrics
   rs.nav.display_power_state = 0;  // Awake after wake_to_active_state

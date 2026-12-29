@@ -428,7 +428,7 @@ void test_music_app_v3_d059() {
     const std::string lay_src = read_repo_file("../../include/ui_layout.h");
     const std::string sys_yaml = read_repo_files({
         "../../modules/system_core.yaml",
-        "../../modules/system_ui_sync.yaml",
+        "../../components/latter_core/latter_runtime.cpp",
         "../../components/latter_core/device_sync_controllers.cpp",
     });
 
@@ -951,6 +951,7 @@ std::string build_verify_wire_dump() {
 int run_verify_wire_cli() {
   using namespace latter_ui;
   using namespace latter_core;
+  reset_test_spies();
   reset_runtime_state();
   reset_all_proto_rev_guards();
   reset_calendar_window_store();
@@ -990,14 +991,13 @@ int run_verify_wire_cli() {
       (void)json_get_string(line, "payload", payload);
       const uint32_t now_ms = static_cast<uint32_t>(json_get_int(line, "now_ms", 1000));
       const bool parsed = dispatch_proto_domain_push(domain, payload, now_ms);
-      ProtoDomainEffects eff{};
+      reset_test_spies();
       if (parsed) {
-        ProtoReduceContext rctx{};
-        rctx.now_ms = now_ms;
-        eff = proto_domain_reducer().reduce(domain, rctx);
+        proto_domain_reducer().reduce(domain, now_ms);
       }
+      const bool sync_bri = (spy_runtime().sync_display_brightness_calls > 0);
       std::cout << "{\"ok\":true,\"parsed\":" << (parsed ? "true" : "false")
-                << ",\"sync_brightness\":" << (eff.sync_display_brightness ? "true" : "false")
+                << ",\"sync_brightness\":" << (sync_bri ? "true" : "false")
                 << ",\"mismatch_warns\":" << proto_mismatch_warn_count()
                 << ",\"proto_truncated_records\":" << proto_truncated_records() << "}\n"
                 << std::flush;
@@ -1229,6 +1229,7 @@ int main(int argc, char **argv) {
   int ran_count = 0;
   for (const auto &s : kSuites) {
     if (latter_test::suite_matches_filter(s.name, filter_csv)) {
+      latter_test::reset_test_spies();
       s.fn();
       ++ran_count;
     }

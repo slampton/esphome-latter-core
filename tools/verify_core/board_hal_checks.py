@@ -38,8 +38,11 @@ from .common import (
 DEFAULT_WIFI_BA_WIN: Final[int] = 16
 EXPECTED_OTA_HOOK_CALLS: Final[int] = 2
 PROF_WINDOW_CHARS: Final[int] = 260
-ALLOWED_PM_APPLY_OWNERS: Final[frozenset[str]] = frozenset(
-    {"modules/power_policy.yaml", "modules/sleep_lifecycle.yaml"}
+ALLOWED_PM_APPLY_CPP_OWNERS: Final[frozenset[str]] = frozenset(
+    {"components/latter_core/pm_light_sleep.cpp"}
+)
+ALLOWED_HAL_POWER_APPLY_OWNERS: Final[frozenset[str]] = frozenset(
+    {"components/latter_core/latter_runtime.cpp"}
 )
 _DEFINES_CACHE: dict[Path, bool] = {}
 _DEFINES_CACHE_LOCK = threading.Lock()
@@ -469,14 +472,19 @@ def _verify_ota_and_api_security(failures: list[str]) -> None:
         failures.append(
             "[OTA SECURITY] modules/system_*.yaml must define both ota http_request and esphome (id: ota_esphome)"
         )
+    rt_h = read_text_cached(ROOT / "components" / "latter_core" / "latter_runtime.h")
+    rt_cpp = read_text_cached(ROOT / "components" / "latter_core" / "latter_runtime.cpp")
     if (
-        len(re.findall(r"\bscript\.execute\s*:\s*ota_on_begin\b", sys_uncommented)) != EXPECTED_OTA_HOOK_CALLS
-        or len(re.findall(r"\bhandle_ota_begin\s*\(", sys_uncommented)) != 1
-        or len(re.findall(r"\bhandle_ota_progress\s*\(", sys_uncommented)) != EXPECTED_OTA_HOOK_CALLS
+        len(re.findall(r"\bon_ota_begin\s*\(\s*\)", sys_uncommented)) != EXPECTED_OTA_HOOK_CALLS
+        or len(re.findall(r"\bon_ota_progress\s*\(\s*x\s*\)", sys_uncommented)) != EXPECTED_OTA_HOOK_CALLS
+        or "handle_ota_begin" not in rt_h
+        or "handle_ota_progress" not in rt_h
+        or "ota_begin_fn" not in rt_cpp
+        or "ota_progress_fn" not in rt_cpp
     ):
         failures.append(
-            "[OTA SECURITY] modules/system_*.yaml must wire ota_on_begin (calling handle_ota_begin) "
-            "and handle_ota_progress on both OTA platforms"
+            "[OTA SECURITY] modules/system_*.yaml must wire on_ota_begin()/on_ota_progress(x) "
+            "on both OTA platforms and LatterRuntime must delegate to handle_ota_begin/handle_ota_progress"
         )
     val_txt = (ROOT / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
     if not re.search(r"(?m)^\s*ota:\s*\n\s*-\s*id:\s*!extend\s+ota_esphome\s*\n\s*encryption:\s*$", val_txt):
@@ -561,17 +569,40 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
     if "continue_conversation_" in strip_cpp_comments(bridge_combined):
         failures.append("[VOICE LIFECYCLE] esphome_bridge must never mutate continue_conversation_")
 
-    pm_callers = [
+    yaml_pm_callers = [
         yp.relative_to(ROOT).as_posix()
         for yp in iter_repo_files(ROOT / "modules") + iter_repo_files(ROOT / "boards")
         if yp.suffix.lower() == ".yaml"
         and "pm_apply" in read_text_cached(yp)
         and re.search(r"\bpm_apply\s*\(", strip_cpp_comments(strip_yaml_comments_cached(yp)))
     ]
-    if len(pm_callers) != 1 or pm_callers[0] not in ALLOWED_PM_APPLY_OWNERS:
+    if yaml_pm_callers:
         failures.append(
-            f"[AWAKE LOCK OWNER] pm_apply() must be called from one power module {sorted(ALLOWED_PM_APPLY_OWNERS)} "
-            f"(found: {pm_callers})"
+            f"[AWAKE LOCK OWNER] YAML modules must never call pm_apply() directly (found: {yaml_pm_callers})"
+        )
+    cpp_pm_callers = [
+        cp.relative_to(ROOT).as_posix()
+        for cp in iter_repo_files(ROOT / "components")
+        if cp.suffix.lower() == ".cpp"
+        and "pm_apply" in read_text_cached(cp)
+        and re.search(r"(?<![A-Za-z0-9_])pm_apply\s*\(", strip_cpp_comments_cached(cp))
+    ]
+    if set(cpp_pm_callers) != ALLOWED_PM_APPLY_CPP_OWNERS:
+        failures.append(
+            f"[AWAKE LOCK OWNER] pm_apply() must live strictly in {sorted(ALLOWED_PM_APPLY_CPP_OWNERS)} "
+            f"(found: {cpp_pm_callers})"
+        )
+    hal_apply_callers = [
+        cp.relative_to(ROOT).as_posix()
+        for cp in iter_repo_files(ROOT / "components")
+        if cp.suffix.lower() == ".cpp"
+        and "hal_power_sleep" in read_text_cached(cp)
+        and re.search(r"\bhal_power_sleep\s*\(\s*\)\s*\.\s*apply\s*\(", strip_cpp_comments_cached(cp))
+    ]
+    if set(hal_apply_callers) != ALLOWED_HAL_POWER_APPLY_OWNERS:
+        failures.append(
+            f"[AWAKE LOCK OWNER] hal_power_sleep().apply() must have one owner {sorted(ALLOWED_HAL_POWER_APPLY_OWNERS)} "
+            f"(found: {hal_apply_callers})"
         )
 
     for path in iter_repo_files(ROOT / "include") + iter_repo_files(ROOT / "components"):
@@ -601,8 +632,11 @@ def verify_board_hal_and_security(failures: list[str]) -> None:
         failures.append("[SOUND FILES] modules/audio_*.yaml must reference sounds/${audio_out_rate}/*.flac (no .wav)")
     if "rtttl:" in audio_combined:
         failures.append("[NO RTTTL] modules/audio_*.yaml + voice_assistant.yaml must not declare rtttl")
-    if "play_alarm_sound" not in audio_combined or "resume_music_after_va" not in audio_combined:
-        failures.append("[VOICE LIFECYCLE] audio/voice modules missing play_alarm_sound or resume_music_after_va")
+    rt_cpp_txt = read_text_cached(ROOT / "components" / "latter_core" / "latter_runtime.cpp")
+    if "play_alarm_sound" not in rt_cpp_txt or "resume_music_after_va" not in rt_cpp_txt:
+        failures.append(
+            "[VOICE LIFECYCLE] components/latter_core/latter_runtime.cpp missing play_alarm_sound or resume_music_after_va"
+        )
 
     board_files = sorted((ROOT / "boards").glob("*.yaml"))
     for bf in board_files:
@@ -696,10 +730,11 @@ def _parse_yaml_scalar(raw: str) -> Any:
 
 
 def _parse_latter_core_dict(yaml_text: str) -> dict[str, Any]:
-    """Parse the 2-level typed `latter_core:` block from a board YAML file."""
+    """Parse the typed `latter_core:` block (including `power.hibernate_holds` lists) from a board YAML."""
     cfg: dict[str, Any] = {}
     in_core = False
     section: str | None = None
+    in_list_key: str | None = None
     for raw_line in strip_yaml_comments(yaml_text).splitlines():
         if not raw_line.strip():
             continue
@@ -708,10 +743,12 @@ def _parse_latter_core_dict(yaml_text: str) -> dict[str, Any]:
         if indent == 0:
             in_core = stripped == "latter_core:"
             section = None
+            in_list_key = None
             continue
         if not in_core:
             continue
         if indent == 2:
+            in_list_key = None
             if stripped.endswith(":") and ":" not in stripped[:-1]:
                 section = stripped[:-1].strip()
                 cfg.setdefault(section, {})
@@ -719,9 +756,35 @@ def _parse_latter_core_dict(yaml_text: str) -> dict[str, Any]:
                 section = None
                 k, v = stripped.split(":", 1)
                 cfg[k.strip()] = _parse_yaml_scalar(v)
-        elif indent >= 4 and section is not None and ":" in stripped:
-            k, v = stripped.split(":", 1)
-            cfg[section][k.strip()] = _parse_yaml_scalar(v)
+        elif indent == 4 and section is not None:
+            in_list_key = None
+            if stripped.endswith(":") and ":" not in stripped[:-1]:
+                in_list_key = stripped[:-1].strip()
+                cfg[section][in_list_key] = []
+            elif ":" in stripped:
+                k, v = stripped.split(":", 1)
+                val_s = v.strip()
+                cfg[section][k.strip()] = [] if val_s == "[]" else _parse_yaml_scalar(val_s)
+        elif indent >= 6 and section is not None and in_list_key is not None:
+            items = cfg[section][in_list_key]
+            m_inline = re.match(r"^-\s*\{([^}]+)\}\s*$", stripped)
+            if m_inline:
+                entry: dict[str, Any] = {}
+                for part in m_inline.group(1).split(","):
+                    if ":" in part:
+                        ek, ev = part.split(":", 1)
+                        entry[ek.strip()] = _parse_yaml_scalar(ev)
+                items.append(entry)
+            elif stripped.startswith("- "):
+                rest = stripped[2:].strip()
+                entry = {}
+                if ":" in rest:
+                    ek, ev = rest.split(":", 1)
+                    entry[ek.strip()] = _parse_yaml_scalar(ev)
+                items.append(entry)
+            elif ":" in stripped and items and isinstance(items[-1], dict):
+                ek, ev = stripped.split(":", 1)
+                items[-1][ek.strip()] = _parse_yaml_scalar(ev)
     return cfg
 
 
@@ -825,12 +888,36 @@ def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleT
 
         return _v
 
+    def _ensure_list(*validators: Any) -> Any:
+        def _v(val: Any) -> list[Any]:
+            if val is None:
+                return []
+            seq = val if isinstance(val, list) else [val]
+            out: list[Any] = []
+            for item in seq:
+                cur = item
+                for fn in validators:
+                    cur = fn(cur)
+                out.append(cur)
+            return out
+
+        return _v
+
+    def _length(min: int | None = None, max: int | None = None) -> Any:
+        def _v(val: Any) -> Any:
+            n = len(val)
+            if (min is not None and n < min) or (max is not None and n > max):
+                raise _Invalid(f"length {n} out of range [{min}, {max}]")
+            return val
+
+        return _v
+
     cv_mod = types.ModuleType("esphome.config_validation")
     cv_mod.Invalid = _Invalid  # type: ignore[attr-defined]
     cv_mod.Schema = _Schema  # type: ignore[attr-defined]
     cv_mod.Required = lambda k: _Key(k, required=True)  # type: ignore[attr-defined]
     cv_mod.Optional = lambda k, default=_UNSET: _Key(k, default=default)  # type: ignore[attr-defined]
-    cv_mod.GenerateID = lambda: _Key("id", default="latter_core_probe")  # type: ignore[attr-defined]
+    cv_mod.GenerateID = lambda: _Key("id", default="latter_core_runtime")  # type: ignore[attr-defined]
     cv_mod.declare_id = lambda _cls: lambda v: str(v)  # type: ignore[attr-defined]
     cv_mod.string_strict = lambda v: v if isinstance(v, str) else (_ for _ in ()).throw(_Invalid("expected str"))  # type: ignore[attr-defined]
     cv_mod.boolean = _boolean  # type: ignore[attr-defined]
@@ -838,9 +925,18 @@ def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleT
     cv_mod.float_range = _float_range  # type: ignore[attr-defined]
     cv_mod.one_of = _one_of  # type: ignore[attr-defined]
     cv_mod.All = _all  # type: ignore[attr-defined]
+    cv_mod.ensure_list = _ensure_list  # type: ignore[attr-defined]
+    cv_mod.Length = _length  # type: ignore[attr-defined]
     cv_mod.COMPONENT_SCHEMA = _Schema({})  # type: ignore[attr-defined]
     cv_mod.only_on_esp32 = lambda v: v  # type: ignore[attr-defined]
     cv_mod.only_with_framework = lambda _fw: lambda v: v  # type: ignore[attr-defined]
+
+    class _MockVar:
+        def __init__(self, name: str) -> None:
+            self._name = name
+
+        def __getattr__(self, _attr: str) -> Any:
+            return lambda *_a, **_kw: None
 
     class _Ns:
         def namespace(self, _name: str) -> _Ns:
@@ -852,15 +948,21 @@ def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleT
     async def _register_component(_var: Any, _cfg: Any) -> None:
         return None
 
+    async def _get_variable(cid: Any) -> _MockVar:
+        return _MockVar(str(cid))
+
     cg_mod = types.ModuleType("esphome.codegen")
     cg_mod.global_ns = _Ns()  # type: ignore[attr-defined]
     cg_mod.Component = object  # type: ignore[attr-defined]
     cg_mod.RawStatement = lambda s: s  # type: ignore[attr-defined]
+    cg_mod.RawExpression = lambda s: s  # type: ignore[attr-defined]
+    cg_mod.add = lambda _stmt: None  # type: ignore[attr-defined]
     cg_mod.add_define = lambda name, value=True: state["defines"].__setitem__(name, value)  # type: ignore[attr-defined]
     cg_mod.add_global = lambda _stmt: None  # type: ignore[attr-defined]
     cg_mod.add_build_flag = lambda _flag: None  # type: ignore[attr-defined]
-    cg_mod.new_Pvariable = lambda id_: id_  # type: ignore[attr-defined]
+    cg_mod.new_Pvariable = lambda id_: _MockVar(str(id_))  # type: ignore[attr-defined]
     cg_mod.register_component = _register_component  # type: ignore[attr-defined]
+    cg_mod.get_variable = _get_variable  # type: ignore[attr-defined]
 
     const_mod = types.ModuleType("esphome.const")
     const_mod.CONF_HEIGHT = "height"  # type: ignore[attr-defined]
@@ -873,11 +975,11 @@ def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleT
         is_esp32=True,
         config={"wifi": {}, "sendspin": {}, "logger": {"level": "INFO"}},
         relative_src_path=lambda rel: str(src_root / rel) if rel else str(src_root),
-        add_job=lambda _fn: None,
+        add_job=lambda *_a, **_kw: None,
     )
     core_mod = types.ModuleType("esphome.core")
     core_mod.CORE = core_obj  # type: ignore[attr-defined]
-    core_mod.CoroPriority = types.SimpleNamespace(WORKAROUNDS=-999)  # type: ignore[attr-defined]
+    core_mod.CoroPriority = types.SimpleNamespace(WORKAROUNDS=-999, LATE=-100.0)  # type: ignore[attr-defined]
     core_mod.coroutine_with_priority = lambda _prio: lambda fn: fn  # type: ignore[attr-defined]
 
     fv_mod = types.ModuleType("esphome.final_validate")
@@ -1046,6 +1148,9 @@ def _verify_latter_core_to_code(board_files: list[Path], failures: list[str]) ->
                     failures.append(f"[CODEGEN] {bf.name} (non-P4) must not include P4-only jpeg/ppa IDF components")
                 if "esp_driver_isp" not in state["excluded_idf"] or "esp_driver_tsens" not in state["excluded_idf"]:
                     failures.append(f"[CODEGEN] {bf.name} must exclude unused IDF drivers (esp_driver_isp/tsens)")
+                bcfg_hdr = Path(tmpdir) / "latter_board_config.h"
+                if not bcfg_hdr.is_file() or "LATTER_FONT_HOME_WEATHER" not in bcfg_hdr.read_text(encoding="utf-8"):
+                    failures.append(f"[CODEGEN] {bf.name} to_code() must emit latter_board_config.h with auto-font macros")
             if sample_cfg is not None:
                 _run_to_code_edge_cases(mod, state, invalid_exc, sample_cfg, failures)
         finally:

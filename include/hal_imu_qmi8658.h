@@ -14,6 +14,7 @@
 #include "esphome/components/i2c/i2c_bus.h"
 #endif
 
+#include "hal/hal_registry.h"
 #include "hal_manifest.h"
 #include "latter_prof.h"
 #include "state/device_runtime_state.h"
@@ -70,6 +71,16 @@ bool hal_imu_wom_enter(esphome::i2c::I2CBus *bus, uint8_t threshold_mg);
 void hal_imu_wom_exit(esphome::i2c::I2CBus *bus);
 bool hal_imu_wom_event(esphome::i2c::I2CBus *bus);
 void hal_imu_qmi8658_hibernate(esphome::i2c::I2CBus *bus);
+
+using ImuPollerStartFn = void (*)(void *ctx);
+using ImuPollerStopFn = void (*)(void *ctx);
+using ImuPollerSetIntervalFn = void (*)(void *ctx, uint32_t interval_ms);
+
+void register_qmi8658_imu(esphome::i2c::I2CBus *bus,
+                          void *poller_ctx = nullptr,
+                          ImuPollerStartFn start_fn = nullptr,
+                          ImuPollerStopFn stop_fn = nullptr,
+                          ImuPollerSetIntervalFn set_interval_fn = nullptr) noexcept;
 #endif  // USE_I2C
 
 }  // namespace latter_core

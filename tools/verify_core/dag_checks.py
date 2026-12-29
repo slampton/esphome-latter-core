@@ -167,10 +167,15 @@ def _check_core_to_ui_inversion(failures: list[str]) -> None:
                 failures.append(
                     f"[DAG INVERSION] {rel} includes UI header '{match.group(1)}' (latter_core/latter_beacon must not depend on latter_ui)"
                 )
-        if re.search(r"\bvoid\s+mark_dirty_(?:full|band)\s*\(|\blatter_ui::mark_dirty_(?:full|band)\s*\(", clean):
+        if rel == "include/latter_runtime_iface.h":
+            if re.search(r"\blatter_ui::", clean):
+                failures.append(
+                    f"[DAG INVERSION] {rel} references latter_ui:: directly (must remain a pure core interface)"
+                )
+        elif re.search(r"\bvoid\s+mark_dirty_(?:full|band)\s*\(|\blatter_ui::mark_dirty_(?:full|band)\s*\(", clean):
             failures.append(
                 f"[DAG INVERSION] {rel} forward-declares or calls latter_ui::mark_dirty_* "
-                "(use state.nav.ui_dirty_full / DeviceCommandEffects::mark_dirty_full)"
+                "(use ui_bridge().mark_dirty_full())"
             )
         if re.search(r"\bnamespace\s+latter_ui\b", clean):
             failures.append(

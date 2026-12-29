@@ -355,7 +355,7 @@ void pm_log_wake_profile() {
     for (int i = 0; i < 5; i++) p_req[i] = snap.req[i];
   }
 
-#ifdef USE_LATTER_LOOP_PROBE
+#ifdef USE_LATTER_RUNTIME
   {
     static LoopProbeStats prev{};
     const LoopProbeStats &lp = loop_probe_stats();

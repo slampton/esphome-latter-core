@@ -2,9 +2,9 @@
 # Latter Core Umbrella Module: Full Display + Audio + Touch Firmware
 # (modules/latter_display_firmware.yaml)
 # Single entry point included by devices/*.yaml. Composes logger, safe_mode,
-# system_core, system_ui_sync, power_policy, sleep_lifecycle, motion_service,
-# display_pipeline, timers_and_fetchers, full-duplex audio, Voice Assistant,
-# and modules/gui.yaml (display compositor + capacitive touch bindings).
+# declarative entity/bus/pipeline modules, and modules/gui.yaml. All runtime
+# orchestration, power policy, audio arbitration, and fetchers run natively in
+# components/latter_core/latter_runtime.cpp and components/latter_ui/.
 # ==============================================================================
 
 # Board-specific substitutions (art_resize, sendspin_art_resize,
@@ -27,13 +27,7 @@ safe_mode:
 
 packages:
   latter_system:          !include system_core.yaml
-  latter_system_ui_sync:  !include system_ui_sync.yaml
-  latter_power_policy:    !include power_policy.yaml
-  latter_sleep_lifecycle: !include sleep_lifecycle.yaml
-  latter_motion_service:  !include motion_service.yaml
   latter_pipeline:        !include display_pipeline.yaml
-  latter_timers:          !include timers_and_fetchers.yaml
   latter_gui:             !include gui.yaml
   latter_audio_pipeline:  !include audio_pipeline.yaml
   latter_voice_assistant: !include voice_assistant.yaml
-  latter_audio_scripts:   !include audio_scripts.yaml

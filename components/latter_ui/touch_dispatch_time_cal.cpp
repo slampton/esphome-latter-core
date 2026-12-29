@@ -620,7 +620,7 @@ bool TouchGestureEngine::handle_tap_time_cal_(
         stop_calendar_dictation_if_active(rs, rt_, now_rel, "Cancelled");
       } else {
         start_calendar_dictation(target_f, now_rel, rs);
-        rt_.cmd(UiHostCmd::START_CALENDAR_DICTATION);
+        latter_runtime().start_dictation(DictationTarget::Calendar);
       }
       rt_.schedule_disp();
     } else if ((wid == WidgetId::CAL_ADD_TITLE_BTN || wid == WidgetId::CAL_ADD_LOC_BTN ||

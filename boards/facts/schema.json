@@ -95,6 +95,28 @@
       }
     },
     "latter_flags": {"type": "object", "additionalProperties": {"type": ["string", "integer"]}},
+    "drivers": {
+      "type": "object",
+      "required": ["pmu", "rtc", "imu", "audio_codec"],
+      "properties": {
+        "pmu": {"enum": ["none", "axp2101"]},
+        "rtc": {"enum": ["none", "pcf85063"]},
+        "imu": {"enum": ["none", "qmi8658"]},
+        "audio_codec": {"enum": ["none", "es8311", "es8311_es7210"]}
+      }
+    },
+    "hibernate_holds": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": ["pin", "level"],
+        "properties": {
+          "pin": {"type": "integer", "minimum": 0, "maximum": 63},
+          "level": {"type": "integer", "enum": [0, 1]}
+        }
+      }
+    },
     "pins": {
       "type": "array",
       "items": {

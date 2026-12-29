@@ -946,9 +946,7 @@ bool should_audio_codecs_standby(bool usb_connected, bool local_audio_busy) noex
 
 AudioHwSnapshot capture_audio_hw_snapshot() noexcept {
   AudioHwSnapshot hw{};
-  if (runtime_state().audio.fill_hw_snapshot != nullptr) {
-    runtime_state().audio.fill_hw_snapshot(&hw);
-  }
+  latter_runtime().fill_audio_hw_snapshot(hw);
   return hw;
 }
 
@@ -1012,10 +1010,10 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
   return out;
 }
 
-Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
+void Audio1sSupervisorController::step_1s(
     uint32_t now_ms, const AudioHwSnapshot &hw) noexcept {
-  Audio1sSupervisorActions act{};
   const auto &rs = runtime_state();
+  auto &rt = latter_runtime();
 
   const bool phys_audio_running = hw.phys_spk_running || hw.phys_spk_buffered || hw.mic_running;
   const bool phys_audio_just_stopped = prev_phys_audio_running_ && !phys_audio_running;
@@ -1027,13 +1025,14 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
 
   if (!ww_model_initialized_ && (boot_sync_settled_for_audio() || now_ms > 12000U) && hw.wifi_connected) {
     ww_model_initialized_ = true;
-    act.init_ww = true;
+    rt.apply_wake_word_sensitivities();
+    rt.sync_audio_hw(kHwHintNone);
   } else if (audio_codec_wake_retry_pending()) {
-    act.sync_ww = true;
+    rt.sync_audio_hw(kHwHintNone);
   } else if (!rs.voice.active && !rs.voice.wake_word_verifying && !rs.voice.tts_received) {
     if (phys_audio_just_stopped || game_just_stopped ||
         ((boot_sync_settled_for_audio() || now_ms > 12500U) && (should_wake_word_run(now_ms, hw) != hw.mww_running))) {
-      act.sync_ww = true;
+      rt.sync_audio_hw(kHwHintNone);
     }
   }
 
@@ -1046,13 +1045,11 @@ Audio1sSupervisorActions Audio1sSupervisorController::step_1s(
                !hw.va_running && !hw.ann_mix_running) {
       ESP_LOGW("va", "Voice Assistant watchdog triggered (>35s idle): resetting session & mic");
       va_stuck_since_ms_ = 0U;
-      act.cancel_va_watchdog = true;
+      rt.cancel_va();
     }
   } else {
     va_stuck_since_ms_ = 0U;
   }
-
-  return act;
 }
 
 Audio1sSupervisorController &audio_1s_supervisor() noexcept {
@@ -1406,20 +1403,21 @@ bool can_finish_media_idle(const AudioHwSnapshot &hw) noexcept {
          (rs.nav.active_game == 0);
 }
 
-MediaIdleFinishActions apply_media_idle_finish_state(uint32_t now_ms) noexcept {
+void apply_media_idle_finish_state(uint32_t now_ms) noexcept {
   auto &rs = runtime_state();
+  auto &rt = latter_runtime();
   audio_arbitrator().clear_explicit_pause();
   audio_session().note_local_playback_stopped();
-  MediaIdleFinishActions act{};
   display_lifecycle().on_standby_idle_anchor(
       now_ms, rs.nav.display_power_state, rs.hw_usb_connected, rs.nav.sleep_start_time);
+  rt.sync_audio_hw(kHwHintNone);
   const auto &ac = area_ctx_state();
   if (rs.nav.display_power_state == 0 &&
       !ac.wallpaper_url.empty() &&
       ac.wallpaper_url != rs.music.loaded_wallpaper_url) {
-    act.fetch_wallpaper = true;
+    rt.fetch_wallpaper_debounced();
   }
-  return act;
+  rt.apply_power_policy();
 }
 
 bool prepare_pause_all_music_for_va(bool local_mp_playing, uint32_t now_ms) noexcept {

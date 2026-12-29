@@ -1,9 +1,8 @@
 # ==============================================================================
 # Latter Core Module: Audio Pipeline, Mixing Speaker, Sendspin & Media Players
 # (modules/audio_pipeline.yaml)
+# Pure declarative audio pipeline + 1-line delegation into LatterRuntime.
 # Hardware I2S & Codecs defined in boards/*.yaml + modules/hal/audio_*.yaml.
-# Zero YAML globals: reads/writes latter_core::runtime_state() and calls typed RPC
-# helpers in latter_actions.h.
 # ==============================================================================
 
 substitutions:
@@ -11,57 +10,6 @@ substitutions:
   # Default DAC volume bounds (overridden at codegen by latter_core.audio.{dac_vol_min,dac_vol_max}).
   audio_dac_vol_min: "48%"
   audio_dac_vol_max: "80%"
-
-esphome:
-  on_boot:
-    - priority: 600
-      then:
-        - lambda: |-
-            latter_core::audio_arbitrator().bind_host_driver(+[](uint32_t now_ms) {
-              latter_core::AudioArbitratorInputs in{};
-              auto spk_unplayed = [](const speaker::Speaker *s) -> bool {
-                return s->has_buffered_data() || (s->is_running() && !s->is_played_out());
-              };
-              in.ann_has_buffered = spk_unplayed(id(announcement_mixing_input));
-              in.snd_has_buffered = spk_unplayed(id(sound_mixing_input));
-              in.phys_spk_has_buffered = spk_unplayed(id(physical_speaker));
-              in.media_mixer_running =
-                  id(media_mixing_input).is_running() && !id(media_mixing_input).is_played_out();
-              in.mp_announcing =
-                  (id(latter_media_player).state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
-              const auto out = latter_core::audio_arbitrator().step(now_ms, in);
-              if (out.mute_speaker_path || out.unmute_mic) {
-                id(sync_audio_hw_state).execute(latter_core::kHwHintCaptureMute);
-              } else if (out.clear_expired_dma_mute) {
-                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
-              }
-              if (out.run_media_idle_finish) {
-                id(media_idle_finish).execute();
-              }
-              if (out.log_announce_stall) {
-                auto st = [](speaker::Speaker *s) -> const char * {
-                  return s->is_running() ? "run" : (s->is_stopped() ? "stop" : "trans");
-                };
-                ESP_LOGW("PROF", "[PROF:AUDIO_STALL] announcing 6s, no buffered audio: ann=%s snd=%s media=%s "
-                         "spk=%s spk_buf=%d vol=%.2f va=%d mic_mute=%d",
-                         st(id(announcement_mixing_input)), st(id(sound_mixing_input)), st(id(media_mixing_input)),
-                         st(id(physical_speaker)), static_cast<int>(id(physical_speaker).has_buffered_data()),
-                         id(physical_speaker).get_volume(), static_cast<int>(id(va).is_running()),
-                         static_cast<int>(id(latter_mic).get_mute_state()));
-              }
-            });
-            latter_core::intercom_session().bind_host_stop_hw(+[](uint32_t /*now_ms*/) {
-              id(start_doorbell_ptt).stop();
-              latter_core::runtime_state().voice.intercom_turn = false;
-              latter_core::abort_voice_assistant(id(va));
-              id(stop_doorbell_audio).execute();
-              id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
-              if (latter_core::is_camera_stream_visible(
-                      latter_core::runtime_state(), latter_ui::ui::pin_pad_state().open)) {
-                id(sync_camera_stream).execute();
-              }
-              latter_ui::schedule_disp_update(&id(disp1));
-            });
 
 # FLAC decoder (microFLAC) buffers in PSRAM
 audio:
@@ -91,10 +39,6 @@ speaker:
 # sample_rate, the speaker_source pipelines' preferred format for Home Assistant, the sounds rendered
 # per rate by tools/gen_sounds.py), and the mixer folds stereo to the panel's ${audio_out_channels}
 # channel(s). The full-duplex speaker accepts no other format.
-#
-# Sounds are embedded lossless FLAC files for this board's ${audio_out_rate} (decoded in PSRAM via
-# microFLAC, which is already linked for TTS and Sendspin). ESPHome's rtttl synthesizes at a fixed
-# 16 kHz, so it cannot feed a 48 kHz mixer.
 audio_file:
   - id: sound_doorbell
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/doorbell.flac
@@ -129,10 +73,6 @@ audio_file:
   - id: sound_sfx_10
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/sfx_10.flac
 
-# Internal RAM is the scarce resource on the S3 boards (measured with System: Log Memory Report), so the
-# Sendspin hub's protocol, artwork and HTTP-server stacks live in PSRAM: they stay allocated whenever
-# Music Assistant is connected, even when nothing plays. The wake-word and I2S speaker tasks keep their
-# internal stacks for timing.
 sendspin:
   id: sendspin_hub
   manufacturer: "Latter"
@@ -149,16 +89,7 @@ image:
     current_image:
       id: album_art
     on_image_display:
-      - lambda: |-
-          auto &rs = latter_core::runtime_state();
-          if (latter_core::media_state().is_local && id(remote_album_art).get_width() > 0) {
-            latter_ui::release_art(id(remote_album_art));
-            rs.music.loaded_art_url = "";
-          }
-          if (rs.nav.gui_page == 2) {
-            latter_ui::mark_dirty_full();
-            id(throttled_disp_update).execute();
-          }
+      - lambda: 'latter_core::latter_runtime_component().on_local_album_art_display();'
 
 media_source:
   - platform: audio_http
@@ -182,7 +113,6 @@ media_source:
 media_player:
   # Internal player for the embedded sounds. Declared before latter_media_player: every speaker_source
   # player applies its volume to physical_speaker at setup, and the music volume must be the one left.
-  # Each sound path sets the DAC level itself before playing.
   - platform: speaker_source
     id: latter_sound_player
     internal: true
@@ -198,34 +128,16 @@ media_player:
         - sound_file_source
     on_play:
       then:
-        - lambda: 'id(sync_output_volume).execute(0);'
+        - lambda: 'latter_core::latter_runtime_component().on_sound_player_play();'
     on_idle:
       then:
-        - lambda: |-
-            if (!id(play_alert_chime).is_running()) {
-              latter_core::runtime_state().alert.chime_active = false;
-            }
-            id(sync_output_volume).execute(0);
+        - lambda: 'latter_core::latter_runtime_component().on_sound_player_idle();'
 
   - platform: sendspin
     id: sendspin_group_media_player
     on_state:
       then:
-        - lambda: |-
-            static int last_ss_state = -1;
-            int cur_ss = static_cast<int>(id(sendspin_group_media_player).state);
-            if (cur_ss == static_cast<int>(media_player::MEDIA_PLAYER_STATE_PLAYING)) {
-              if (last_ss_state != cur_ss) {
-                latter_core::audio_arbitrator().cancel_media_idle_debounce();
-                id(sync_audio_hw_state).execute(latter_core::kHwHintNone);
-              }
-            } else if (last_ss_state == static_cast<int>(media_player::MEDIA_PLAYER_STATE_PLAYING)) {
-              const auto &v = latter_core::runtime_state().voice;
-              if (!v.active && !v.tts_received) {
-                latter_core::audio_arbitrator().arm_media_idle_debounce(millis());
-              }
-            }
-            last_ss_state = cur_ss;
+        - lambda: 'latter_core::latter_runtime_component().on_sendspin_group_state();'
 
   - platform: speaker_source
     id: latter_media_player
@@ -250,227 +162,19 @@ media_player:
     volume_max: ${audio_dac_vol_max}
     on_state:
       then:
-        - lambda: |-
-            auto &rs = latter_core::runtime_state();
-            static int last_mp_state = -1;
-            static float last_mp_vol = -1.0f;
-            int cur_st = static_cast<int>(id(latter_media_player).state);
-            float v = id(latter_media_player).volume;
-            bool vol_valid = !std::isnan(v) && v >= 0.0f;
-            bool state_changed = (cur_st != last_mp_state);
-            bool vol_changed = vol_valid && (last_mp_vol < 0.0f || std::fabs(v - last_mp_vol) >= 0.005f);
-            if (vol_valid) {
-              id(sync_output_volume).execute(0);
-            }
-            if (vol_changed && latter_core::speaker_volume_boot_synced()) {
-              float pct = std::clamp(std::round(v * 100.0f), 0.0f, 100.0f);
-              const uint8_t pct_u8 = static_cast<uint8_t>(std::lround(pct));
-              if (latter_core::persisted_prefs().speaker_volume_pct != pct_u8) {
-                latter_core::persisted_prefs().speaker_volume_pct = pct_u8;
-                latter_core::schedule_persisted_prefs_save(millis());
-              }
-              if (pct_u8 > 0U) {
-                rs.nav.pre_mute_volume_pct = pct_u8;
-              }
-              const uint32_t now_v_ms = millis();
-              if (last_mp_vol >= 0.0f && latter_core::media_state().is_local &&
-                  (now_v_ms - rs.music.feedback_timer > 150U)) {
-                rs.music.action_feedback = (pct_u8 == 0U)
-                    ? std::string("Volume: Muted")
-                    : ("Volume: " + std::to_string(static_cast<int>(pct_u8)) + "%");
-                rs.music.feedback_timer = now_v_ms;
-              }
-            }
-            if (state_changed) {
-              latter_core::sync_audio_session_media_observation(
-                  cur_st == static_cast<int>(media_player::MEDIA_PLAYER_STATE_PLAYING),
-                  cur_st == static_cast<int>(media_player::MEDIA_PLAYER_STATE_PAUSED),
-                  millis());
-            }
-            if (state_changed || vol_changed) {
-              last_mp_state = cur_st;
-              if (vol_valid) last_mp_vol = v;
-              if ((rs.nav.gui_page == 2 || rs.nav.quick_actions_open ||
-                   (state_changed && rs.nav.gui_page == 1)) &&
-                  rs.nav.display_power_state == 0 && !rs.voice.active) {
-                if (!state_changed && vol_changed && rs.nav.quick_actions_open) {
-                  const uint32_t now_qa_ms = millis();
-                  if (!latter_core::quick_actions_controls_remote_volume(rs, latter_core::media_state(), now_qa_ms)) {
-                    int qy0 = 0, qy1 = 0;
-                    latter_ui::quick_actions_row_dirty_band(latter_ui::kQuickActionsVolRowIdx, qy0, qy1, now_qa_ms);
-                    latter_ui::schedule_anim_band_disp_update(&id(disp1), qy0, qy1);
-                  }
-                } else if (!state_changed && vol_changed && !rs.nav.quick_actions_open &&
-                           rs.nav.gui_page == latter_core::PageId::MUSIC &&
-                           rs.music.takeover == latter_core::MusicTakeover::VOLUME) {
-                  int vy0 = 0, vy1 = 0;
-                  latter_ui::music_volume_dirty_band(vy0, vy1);
-                  latter_ui::schedule_anim_band_disp_update(&id(disp1), vy0, vy1);
-                } else {
-                  id(throttled_disp_update).execute();
-                }
-              }
-            }
+        - lambda: 'latter_core::latter_runtime_component().on_local_mp_state();'
     on_announcement:
       then:
-        - if:
-            condition:
-              lambda: 'return latter_core::is_any_dictation_or_ptt_active();'
-            then:
-              - media_player.stop:
-                  id: latter_media_player
-                  announcement: true
-            else:
-              - lambda: |-
-                  latter_core::audio_arbitrator().cancel_media_idle_debounce();
-                  latter_core::audio_arbitrator().cancel_echo_gate();
-                  latter_core::display_lifecycle().disarm_idle();
-              - if:
-                  condition:
-                    lambda: |-
-                      return !latter_core::runtime_state().voice.active &&
-                             id(media_mixing_input).is_running() &&
-                             !id(media_mixing_input).is_played_out() &&
-                             latter_core::needs_pre_boost_dma_drain_mute(
-                                 id(latter_media_player).volume, 80.0f, false);
-                  then:
-                    - lambda: |-
-                        latter_core::audio_arbitrator().arm_dma_drain_mute(millis());
-                        id(sync_audio_hw_state).execute(
-                            latter_core::kHwHintForceSpeaker | latter_core::kHwHintVoiceVol);
-                    # Flush 250 ms I2S DMA FIFO transit window while ducked music keeps physical_speaker fed (has_buffered_data stays true).
-                    - delay: 300ms
-                    - lambda: 'latter_core::audio_arbitrator().clear_dma_drain_mute();'
-              - lambda: |-
-                  auto &rs = latter_core::runtime_state();
-                  if (!latter_core::cam_call_active() && !latter_core::cam_listen_active()) {
-                    rs.voice.tts_received = true;
-                  }
-                  if (rs.voice.active) {
-                    rs.voice.vad_active = false;
-                    rs.voice.status_text = "Responding...";
-                  }
-                  latter_core::audio_arbitrator().arm_announce_stall_check(millis());
-                  id(sync_audio_hw_state).execute(
-                      latter_core::kHwHintForceSpeaker | latter_core::kHwHintVoiceVol);
-              - script.wait: sync_audio_hw_state
-              - script.execute: throttled_disp_update
-              - if:
-                  condition:
-                    lambda: |-
-                      return !latter_core::runtime_state().voice.active &&
-                             !latter_core::cam_call_active() &&
-                             !latter_core::cam_listen_active();
-                  then:
-                    - script.execute: finish_announcement
+        - lambda: 'latter_core::latter_runtime_component().on_local_mp_announcement();'
     on_play:
       then:
-        - if:
-            condition:
-              lambda: |-
-                const auto &v = latter_core::runtime_state().voice;
-                return !v.active && !v.tts_received;
-            then:
-              - lambda: |-
-                  auto &rs = latter_core::runtime_state();
-                  const uint32_t now_play_ms = millis();
-                  rs.music.pos_sync_time = now_play_ms;
-                  if (latter_core::media_state().is_local) {
-                    latter_core::media_state().state = "playing";
-                  }
-                  latter_core::sync_audio_session_media_observation(true, false, now_play_ms);
-                  const auto ao = latter_core::try_auto_open_music_on_playback_start(
-                      rs, latter_core::media_state(), latter_core::persisted_prefs(), now_play_ms,
-                      latter_ui::ui::pin_pad_state().open, id(album_art).get_width(),
-                      /*is_local_play_event=*/true, latter_ui::touch_gesture().last_touch_ms);
-                  if (ao.wake_from_screensaver) {
-                    latter_core::note_wake_reason(latter_core::WakeReason::MEDIA);
-                    id(wake_to_active_state).execute();
-                  }
-                  if (ao.fetch_remote_art && !ao.wake_from_screensaver) {
-                    id(fetch_remote_art_debounced).execute();
-                  }
-                  if (ao.fetch_music_lyrics) {
-                    latter_core::emit_music_lyrics_fetch("", "", now_play_ms);
-                  }
-                  if (ao.mark_dirty_full) {
-                    latter_ui::mark_dirty_full();
-                  }
-                  latter_core::audio_arbitrator().cancel_media_idle_debounce();
-                  latter_core::audio_arbitrator().cancel_echo_gate();
-                  id(sync_audio_hw_state).execute(latter_core::kHwHintForceSpeaker);
-              - script.wait: sync_audio_hw_state
-              - lambda: |-
-                  const auto &rs = latter_core::runtime_state();
-                  if (rs.nav.display_power_state == 0) {
-                    const std::string &art_u = latter_core::media_state().art_url;
-                    if (rs.nav.gui_page == 2 &&
-                        (!latter_core::media_state().is_local || id(album_art).get_width() == 0) &&
-                        !art_u.empty() &&
-                        art_u != rs.music.loaded_art_url) {
-                      id(fetch_remote_art_debounced).execute();
-                    }
-                    latter_core::display_lifecycle().note_activity(millis());
-                    id(throttled_disp_update).execute();
-                  }
+        - lambda: 'latter_core::latter_runtime_component().on_local_mp_play();'
     on_pause:
       then:
-        - lambda: |-
-            auto &rs = latter_core::runtime_state();
-            const uint32_t now_pause_ms = millis();
-            latter_core::audio_session().note_local_playback_stopped();
-            if (latter_core::media_state().is_local &&
-                (latter_core::media_state().state == "playing" || latter_core::media_state().state == "buffering")) {
-              latter_core::media_state().state = "paused";
-            }
-            latter_core::sync_audio_session_media_observation(false, true, now_pause_ms);
-            if (rs.music.pos_sync_time > 0) {
-              rs.music.pos_base += (now_pause_ms - rs.music.pos_sync_time) / 1000.0f;
-              rs.music.pos_sync_time = 0;
-            }
-            if (rs.nav.display_power_state == 0) {
-              latter_core::display_lifecycle().note_activity(now_pause_ms);
-            }
-            latter_core::audio_arbitrator().arm_media_pause_settle(now_pause_ms);
-        - speaker.stop: media_mixing_input
+        - lambda: 'latter_core::latter_runtime_component().on_local_mp_pause();'
     on_idle:
       then:
-        - if:
-            condition:
-              lambda: 'return latter_core::should_drain_va_on_media_idle();'
-            then:
-              - script.execute: va_tts_drain_and_finish
-              - lambda: |-
-                  const uint32_t now_idle_ms = millis();
-                  const auto &ms = latter_core::media_state();
-                  if (!ms.is_local ||
-                      (ms.state != "playing" && ms.state != "buffering" &&
-                       id(sendspin_group_media_player).state != media_player::MEDIA_PLAYER_STATE_PLAYING)) {
-                    latter_core::audio_session().note_local_playback_stopped();
-                  }
-                  latter_core::sync_audio_session_media_observation(false, false, now_idle_ms);
-            else:
-              - if:
-                  condition:
-                    lambda: 'return latter_core::audio_arbitrator().in_explicit_pause_window(millis());'
-                  then:
-                    - speaker.stop: media_mixing_input
-              - lambda: |-
-                  const uint32_t now_idle_ms = millis();
-                  const auto &ms = latter_core::media_state();
-                  if (!ms.is_local ||
-                      (ms.state != "playing" && ms.state != "buffering" &&
-                       id(sendspin_group_media_player).state != media_player::MEDIA_PLAYER_STATE_PLAYING)) {
-                    latter_core::audio_session().note_local_playback_stopped();
-                  }
-                  latter_core::sync_audio_session_media_observation(false, false, now_idle_ms);
-                  const auto &rs = latter_core::runtime_state();
-                  if (!rs.voice.active && !rs.voice.wake_word_verifying) {
-                    if (rs.nav.display_power_state == 0) {
-                      latter_core::display_lifecycle().note_activity(now_idle_ms);
-                    }
-                    latter_core::audio_arbitrator().arm_media_idle_debounce(now_idle_ms);
-                  }
+        - lambda: 'latter_core::latter_runtime_component().on_local_mp_idle();'
 
 text_sensor:
   - platform: sendspin
@@ -480,41 +184,7 @@ text_sensor:
     internal: true
     on_value:
       then:
-        - lambda: |-
-            auto &rs = latter_core::runtime_state();
-            if (x != rs.music.last_sendspin_artist) {
-              rs.music.last_sendspin_artist = x;
-              const auto &ms = latter_core::media_state();
-              if (ms.is_local) {
-                if (!x.empty() &&
-                    rs.nav.display_power_state == 0 &&
-                    rs.nav.gui_page == 2 &&
-                    id(album_art).get_width() == 0 &&
-                    !ms.art_url.empty() &&
-                    ms.art_url != rs.music.loaded_art_url) {
-                  id(fetch_remote_art_debounced).execute();
-                }
-                if (rs.nav.gui_page == 2) {
-                  id(throttled_disp_update).execute();
-                } else if (rs.nav.display_power_state == 0 && !rs.voice.active &&
-                           rs.nav.gui_page == 1 && rs.nav.home_subpage == 0) {
-                  int act_n = 0, act_y0 = 0, act_y1 = 0;
-                  const auto *act_items = latter_ui::home_activity_rendered_items(act_n);
-                  bool music_in_card = false;
-                  for (int i = 0; i < act_n; ++i) {
-                    if (act_items[i].kind == 3 && act_items[i].in_deck) {
-                      music_in_card = true;
-                      break;
-                    }
-                  }
-                  if (music_in_card && latter_ui::home_activity_band(act_y0, act_y1)) {
-                    latter_ui::schedule_anim_band_disp_update(&id(disp1), act_y0, act_y1);
-                  } else {
-                    id(throttled_disp_update).execute();
-                  }
-                }
-              }
-            }
+        - lambda: 'latter_core::latter_runtime_component().on_track_meta_changed(latter_core::TrackMetaSlot::Artist, x);'
 
   - platform: sendspin
     type: title
@@ -523,44 +193,7 @@ text_sensor:
     internal: true
     on_value:
       then:
-        - lambda: |-
-            auto &rs = latter_core::runtime_state();
-            if (x != rs.music.last_sendspin_title) {
-              rs.music.last_sendspin_title = x;
-              if (!x.empty()) {
-                latter_core::music_queue_cleared() = false;
-              }
-              const auto &ms = latter_core::media_state();
-              if (ms.is_local) {
-                if (!x.empty() &&
-                    rs.nav.display_power_state == 0 &&
-                    rs.nav.gui_page == 2 &&
-                    id(album_art).get_width() == 0 &&
-                    !ms.art_url.empty() &&
-                    ms.art_url != rs.music.loaded_art_url) {
-                  id(fetch_remote_art_debounced).execute();
-                }
-                if (rs.nav.gui_page == 2) {
-                  id(throttled_disp_update).execute();
-                } else if (rs.nav.display_power_state == 0 && !rs.voice.active &&
-                           rs.nav.gui_page == 1 && rs.nav.home_subpage == 0) {
-                  int act_n = 0, act_y0 = 0, act_y1 = 0;
-                  const auto *act_items = latter_ui::home_activity_rendered_items(act_n);
-                  bool music_in_card = false;
-                  for (int i = 0; i < act_n; ++i) {
-                    if (act_items[i].kind == 3 && act_items[i].in_deck) {
-                      music_in_card = true;
-                      break;
-                    }
-                  }
-                  if (music_in_card && !x.empty() && latter_ui::home_activity_band(act_y0, act_y1)) {
-                    latter_ui::schedule_anim_band_disp_update(&id(disp1), act_y0, act_y1);
-                  } else {
-                    id(throttled_disp_update).execute();
-                  }
-                }
-              }
-            }
+        - lambda: 'latter_core::latter_runtime_component().on_track_meta_changed(latter_core::TrackMetaSlot::Title, x);'
 
   - platform: sendspin
     type: album
@@ -569,22 +202,4 @@ text_sensor:
     internal: true
     on_value:
       then:
-        - lambda: |-
-            auto &rs = latter_core::runtime_state();
-            if (x != rs.music.last_sendspin_album) {
-              rs.music.last_sendspin_album = x;
-              const auto &ms = latter_core::media_state();
-              if (ms.is_local) {
-                if (!x.empty() &&
-                    rs.nav.display_power_state == 0 &&
-                    rs.nav.gui_page == 2 &&
-                    id(album_art).get_width() == 0 &&
-                    !ms.art_url.empty() &&
-                    ms.art_url != rs.music.loaded_art_url) {
-                  id(fetch_remote_art_debounced).execute();
-                }
-                if (rs.nav.gui_page == 2) {
-                  id(throttled_disp_update).execute();
-                }
-              }
-            }
+        - lambda: 'latter_core::latter_runtime_component().on_track_meta_changed(latter_core::TrackMetaSlot::Album, x);'

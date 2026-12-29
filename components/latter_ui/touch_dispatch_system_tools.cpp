@@ -244,7 +244,7 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
         } else if (rs.nav.update_check_state == 0) {
           rs.nav.update_check_state = 1;
           rs.nav.update_check_timer = now_ms;
-          rt.cmd(UiHostCmd::CHECK_FIRMWARE_UPDATE);
+          latter_runtime().check_firmware_update();
           rt.schedule_disp();
         }
       }
@@ -253,7 +253,7 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
     if (mode == SystemMenuMode::COLOR_WHEEL) {
       if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
-        rt.cmd(UiHostCmd::APPLY_THEME_PRESET);
+        ui_bridge().apply_theme_preset(now_ms);
         mark_dirty_full();
         rt.schedule_disp();
         return true;
@@ -261,7 +261,7 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
       if (wid == WidgetId::COLOR_WHEEL_SAVE && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
         uint32_t color_effects = 0;
         latter_core::record_local_custom_color_save(prefs.custom_theme_rgb, now_ms, color_effects);
-        rt.cmd(UiHostCmd::APPLY_THEME_PRESET);
+        ui_bridge().apply_theme_preset(now_ms);
         rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
         mark_dirty_full();
         rt.schedule_disp();
@@ -439,7 +439,7 @@ bool TouchGestureEngine::handle_down_system_tools_(TouchGestureEngine &eng, int 
     if (ty <= ly.top_edge_zone_y()) return true;
     if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.nav.tools_subpage = 0;
-      rt.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+      rt.sync_display_brightness();
       if (!TouchGestureEngine::return_from_shortcut_origin_(rs, rt, now_ms)) {
         mark_dirty_full();
         rt.schedule_disp();
@@ -565,7 +565,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
           rs.nav.menu_scroll_active = true;
           rs.nav.menu_scroll_dir = (target_pg > cur_pg) ? 1 : -1;
           rs.nav.menu_scroll_target_page = target_pg;
-          rt_.cmd(UiHostCmd::MENU_SCROLL_TRANSITION);
+          latter_runtime().menu_scroll_transition(now_rel);
         }
       } else if (mode == SystemMenuMode::POWER &&
                  wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
@@ -629,7 +629,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
             const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
             rt_.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
           }
-          rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+          rt_.sync_display_brightness();
           rt_.schedule_disp();
         } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots) {
           const auto row_id = static_cast<SysDisplayRowId>(hit->param);
@@ -640,7 +640,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
                   {"Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"});
               rs.nav.ambient_bri_override_pct = -1;
               rt_.set_select_opt(PrefKey::AUTO_BRIGHTNESS_MODE, next_m);
-              rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+              rt_.sync_display_brightness();
               break;
             }
             case SysDisplayRowId::BRIGHTNESS:
@@ -745,7 +745,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
             break;
           case SysAudioRowId::WAKE_WORD:
             if (rt_.select_opt(PrefKey::WAKE_WORD_MODE) != "Disabled") {
-              rt_.cmd(UiHostCmd::CYCLE_PRIMARY_WAKE_WORD);
+              latter_runtime().cycle_primary_wake_word();
             }
             break;
           case SysAudioRowId::ALERT_VOL:
@@ -798,9 +798,11 @@ bool TouchGestureEngine::handle_tap_system_tools_(
         mark_dirty_full();
         rt_.schedule_disp();
       } else if (wid == WidgetId::CONFIRM_ACCEPT && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        rt_.cmd((mode == SystemMenuMode::CONFIRM_RESTART)
-                    ? UiHostCmd::RESTART_DEVICE
-                    : UiHostCmd::TRIGGER_FIRMWARE_UPDATE);
+        if (mode == SystemMenuMode::CONFIRM_RESTART) {
+          latter_runtime().restart_device();
+        } else {
+          latter_runtime().trigger_firmware_update();
+        }
       }
     }
     return true;
@@ -897,7 +899,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
               rs.nav.remote_subpage = RemoteSubpage::DPAD;
               rs.remote.vol_subpage_enter_ms = 0U;
               start_remote_dictation(now_rel, rs);
-              rt_.cmd(UiHostCmd::START_REMOTE_DICTATION);
+              latter_runtime().start_dictation(DictationTarget::Remote);
               mark_dirty_full();
               rt_.schedule_disp();
             }
@@ -999,7 +1001,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
       const int target_sub = hit->param;
       if (target_sub > 0) {
         rs.nav.tools_subpage = target_sub;
-        if (target_sub == ToolsSubpage::FLASHLIGHT) rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+        if (target_sub == ToolsSubpage::FLASHLIGHT) rt_.sync_display_brightness();
         else if (target_sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
         rt_.apply_power_policy();
         mark_dirty_full();
@@ -1009,7 +1011,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
   } else if (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT &&
              touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
     rs.nav.tools_subpage = 0;
-    rt_.cmd(UiHostCmd::SYNC_DISPLAY_BRIGHTNESS);
+    rt_.sync_display_brightness();
     if (!TouchGestureEngine::return_from_shortcut_origin_(rs, rt_, now_rel)) {
       mark_dirty_full();
       rt_.schedule_disp();
