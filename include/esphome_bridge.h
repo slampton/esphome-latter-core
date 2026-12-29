@@ -26,8 +26,8 @@
 #endif
 
 #if defined(ESPHOME_VERSION_CODE) && defined(VERSION_CODE)
-static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 2),
-              "Latter requires ESPHome 2026.12.2 or newer (devices/*.yaml min_version).");
+static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 3),
+              "Latter requires ESPHome 2026.12.3 or newer (devices/*.yaml min_version).");
 #endif
 
 #ifdef USE_ESP32

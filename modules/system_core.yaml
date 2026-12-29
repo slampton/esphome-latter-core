@@ -468,12 +468,16 @@ time:
     id: ha_time
     on_time_sync:
       then:
-        - script.execute: handle_time_sync
+        - script.execute:
+            id: handle_time_sync
+            from_ha: true
   - platform: sntp
     id: sntp_time
     on_time_sync:
       then:
-        - script.execute: handle_time_sync
+        - script.execute:
+            id: handle_time_sync
+            from_ha: false
 
 button:
   - platform: restart
@@ -648,10 +652,14 @@ script:
 
   - id: handle_time_sync
     mode: single
+    parameters:
+      from_ha: bool
     then:
       - lambda: |-
           latter_core::hal_rtc_sync_from_system_clock(id(bus_internal));
-          latter_core::note_global_tz_synced(millis());
+          if (from_ha) {
+            latter_core::note_global_tz_synced(millis());
+          }
           auto now_ts = id(ha_time).now();
           if (!now_ts.is_valid()) {
             now_ts = id(sntp_time).now();

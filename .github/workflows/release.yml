@@ -95,21 +95,21 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .esphome/idf-cache
-          key: idf-release-docker-${{ matrix.device.chip }}-esphome-2026.12.2
+          key: idf-release-docker-${{ matrix.device.chip }}-esphome-2026.12.3
 
       - name: Restore downloaded remote files
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: '**/.esphome/external_files'
-          key: external-files-esphome-2026.12.2-${{ hashFiles('modules/**/*.yaml', 'examples/**/*.yaml') }}
+          key: external-files-esphome-2026.12.3-${{ hashFiles('modules/**/*.yaml', 'examples/**/*.yaml') }}
           restore-keys: |
-            external-files-esphome-2026.12.2-
+            external-files-esphome-2026.12.3-
 
       - name: Prepare release ESP-IDF cache directory
         run: mkdir -p .esphome/idf-cache
 
       - name: Compile ${{ matrix.device.slug }} with ESPHome
-        uses: docker://ghcr.io/esphome/esphome:2026.12.2@sha256:fdb7390acb8882e11648b96b1fb40c0dff3955ae49ff3c589e111bec717ca122
+        uses: docker://ghcr.io/esphome/esphome:2026.12.3@sha256:ea612bdd139049795a2198cf11535867a393342de2e4c131d3d776be808cfa22
         env:
           ESPHOME_ESP_IDF_PREFIX: /github/workspace/.esphome/idf-cache
           IDF_CCACHE_ENABLE: "0"
