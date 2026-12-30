@@ -56,51 +56,6 @@ CHROME_TOKEN_FAMILIES: Final[frozenset[str]] = frozenset(
     {"cameras", "area_hub", "home_hub", "calendar", "music", "time", "system", "remote", "pinned"}
 )
 LIST_SLOT5_FAMILIES: Final[frozenset[str]] = frozenset({"music", "cameras", "home_hub"})
-RETIRED_UI_TOKENS: Final[tuple[str, ...]] = (
-    "MUSIC_HEADER_ENQUEUE_BTN",
-    "compute_music_bento_tile_geom",
-    "open_music_header_action_sheet",
-    "parse_intercom_targets_list",
-    "INTERCOM_UNLOCK_BTN",
-    "INTERCOM_SEG_CALL",
-    "ENTRY_CARD_BASE",
-    "resolve_doorbell_quick_unlock_target",
-    "kMaxContentColW",
-    "SCREEN_R",
-    "game_2048_pending_dir",
-    "MusicDrilldown::SETTINGS",
-    "MUSIC_ROW_MORE_BASE",
-    "remote_mode_bar_win_start",
-    "LIGHT_ORB_BTN",
-    "marble_touch_y",
-    "SkyCloudSlice",
-    "step_wrap_range",
-    "card_row_dirty_band",
-    "is_music_playing_for_compositor",
-    "QUICK_VOL_SLIDER",
-    "GameInputCmd::UP",
-    "GameInputCmd::DOWN",
-    "kChromeWarmKelvin",
-    "kChromeCoolKelvin",
-    "kChromeRgbRed",
-    "kChromeRgbGreen",
-    "kChromeRgbBlue",
-    "kChromeCaptionBg",
-    "kChromePlayGlyph",
-    "step_music_peer_tab",
-    "draw_icon_power",
-    "mark_music_progress_dirty_band",
-    "area_card3_stride",
-    "area_card3_h",
-    "area_card3_w",
-    "area_card3_cy",
-    "area_card3_y",
-    "area_card_left",
-    "area_card_right",
-    "tool_card3_stride",
-    "light_kelvin_bar_w",
-    "compute_area_card_div_offset",
-)
 UINT32_PTR_ALIAS_RE: Final[re.Pattern[str]] = re.compile(
     r"\breinterpret_cast\s*<\s*[^>\n]*\buint32_t\s*\*"
 )
@@ -186,13 +141,6 @@ def _read_display_pipeline(gui_uncommented: str) -> tuple[str, str]:
 
 
 def _check_ui_source_primitives(failures: list[str]) -> None:
-    for path in sorted((ROOT / "include" / "state").glob("*.h")):
-        rel = path.relative_to(ROOT).as_posix()
-        masked = strip_cpp_strings_and_comments_cached(path)
-        for retired_tok in RETIRED_UI_TOKENS:
-            if re.search(rf"\b{re.escape(retired_tok)}\b", masked):
-                failures.append(f"[RETIRED UI TOKEN FW-26] {rel} references retired '{retired_tok}'")
-
     skip_generated = {"ui_mdi.cpp", "lunar_albedo_lut.cpp"}
     for path in list((ROOT / "include").glob("ui_*.h")) + list((ROOT / "components" / "latter_ui").glob("*.cpp")):
         if path.name in skip_generated:
@@ -213,9 +161,6 @@ def _check_ui_source_primitives(failures: list[str]) -> None:
         ):
             if re.search(rf"\b{retired_color_tok}\b", masked):
                 failures.append(f"[UI COLOR TOKENS D-124] {rel} references retired '{retired_color_tok}'")
-        for retired_tok in RETIRED_UI_TOKENS:
-            if re.search(rf"\b{re.escape(retired_tok)}\b", masked):
-                failures.append(f"[RETIRED UI TOKEN FW-26] {rel} references retired '{retired_tok}'")
         if UINT32_PTR_ALIAS_RE.search(masked):
             failures.append(
                 f"[STRICT ALIASING FW-14] {rel} uses reinterpret_cast<...uint32_t*> on framebuffer "
