@@ -648,12 +648,17 @@ void ProtoDomainReducer::reduce_intercom_call_(uint32_t now_ms) {
   auto &rt = latter_runtime();
   auto &ui = ui_bridge();
 
+  const bool was_ringing_in = (prev_intercom_call_state_ == "ringing_in");
   const bool became_ringing_in =
       ic.is_ringing_in() &&
-      (prev_intercom_call_state_ != "ringing_in" || prev_intercom_call_id_ != ic.call_id);
+      (!was_ringing_in || prev_intercom_call_id_ != ic.call_id);
   const bool became_idle = ic.is_idle() && (prev_intercom_call_state_ != "idle");
   prev_intercom_call_state_ = ic.state;
   prev_intercom_call_id_ = ic.call_id;
+
+  if (was_ringing_in && !ic.is_ringing_in()) {
+    rt.stop_alert_chime();
+  }
 
   intercom_session().sync_from_call_state(now_ms);
   rt.sync_intercom_call_audio(now_ms);

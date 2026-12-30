@@ -172,6 +172,7 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   int play_alarm_sound_calls{0};
   int stop_alarm_sound_calls{0};
   int play_alert_chime_calls{0};
+  int stop_alert_chime_calls{0};
   latter_core::AlertChimeId last_chime_id{latter_core::AlertChimeId::Notify};
   int play_game_sfx_calls{0};
   int last_sfx_id{0};
@@ -321,6 +322,7 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
     ++play_alert_chime_calls;
     last_chime_id = cid;
   }
+  void stop_alert_chime() noexcept override { ++stop_alert_chime_calls; }
   void play_game_sfx(int sfx_id) noexcept override {
     ++play_game_sfx_calls;
     last_sfx_id = sfx_id;

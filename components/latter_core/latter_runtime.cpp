@@ -154,7 +154,8 @@ void LatterRuntime::loop() {
       (this->audio_hw_stage_ != AudioHwStage::Idle) ||
       (this->va_drain_stage_ != VaDrainStage::Idle) ||
       (this->va_flow_stage_ != VaFlowStage::Idle) ||
-      (this->sound_stage_ != SoundStage::Idle) ||
+      (this->sound_stage_ != SoundStage::Idle &&
+       this->sound_stage_ != SoundStage::ChimeIntercomGap) ||
       (this->power_stage_ == PowerStage::RestartDelay) ||
       (this->power_stage_ == PowerStage::FactoryResetDelay) ||
       (this->power_stage_ == PowerStage::HibPreDisconnectDelay) ||
@@ -408,6 +409,7 @@ void LatterRuntime::on_api_client_disconnected_sv_(std::string_view client_info)
   if (!link_state().ha_connected) {
     ui_bridge().scrub_security_modals(false);
     if (intercom_call_busy()) {
+      this->stop_alert_chime();
       intercom_session().stop_call_with_hw(now_ms);
     }
     if (r.voice.active || r.voice.wake_word_verifying || r.voice.tts_received ||
@@ -870,6 +872,7 @@ void LatterRuntime::on_sound_player_idle() noexcept {
       (this->sound_stage_ == SoundStage::ChimePreBoostMute) ||
       (this->sound_stage_ == SoundStage::ChimeWaitPlayStart) ||
       (this->sound_stage_ == SoundStage::ChimeWaitClipEnd) ||
+      (this->sound_stage_ == SoundStage::ChimeIntercomGap) ||
       (this->sound_stage_ == SoundStage::ChimeWaitMixerDrain) ||
       (this->sound_stage_ == SoundStage::ChimeTailDrain) ||
       (this->audio_hw_cont_ == AudioHwCont::StartChimeClip);
@@ -2428,6 +2431,11 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
       break;
     }
     case AudioHwCont::StartChimeClip: {
+      if (this->pending_chime_ == AlertChimeId::Intercom &&
+          !intercom_call_state().is_ringing_in()) {
+        this->stop_alert_chime();
+        break;
+      }
       auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
       if (sp.play_media_fn != nullptr) {
         std::string url = "audio-file://sound_notify";
@@ -2705,6 +2713,34 @@ void LatterRuntime::play_alert_chime(AlertChimeId chime_id) noexcept {
                              AudioHwCont::StartChimeClip);
 }
 
+void LatterRuntime::stop_alert_chime() noexcept {
+  const bool in_chime_stage =
+      (this->sound_stage_ == SoundStage::ChimePreBoostMute) ||
+      (this->sound_stage_ == SoundStage::ChimeWaitPlayStart) ||
+      (this->sound_stage_ == SoundStage::ChimeWaitClipEnd) ||
+      (this->sound_stage_ == SoundStage::ChimeIntercomGap) ||
+      (this->sound_stage_ == SoundStage::ChimeWaitMixerDrain) ||
+      (this->sound_stage_ == SoundStage::ChimeTailDrain);
+  const bool pending_chime_cont = (this->audio_hw_cont_ == AudioHwCont::StartChimeClip);
+  if (!in_chime_stage && !pending_chime_cont && !runtime_state().alert.chime_active) {
+    return;
+  }
+  const uint32_t now_ms = ::esphome::millis();
+  auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
+  if (sp.command_fn != nullptr) sp.command_fn(sp.ctx, kMpCmdStop, false);
+  if (in_chime_stage) this->sound_stage_ = SoundStage::Idle;
+  if (pending_chime_cont) this->audio_hw_cont_ = AudioHwCont::None;
+  this->pending_chime_ = AlertChimeId::None;
+  runtime_state().alert.chime_active = false;
+  if (this->sound_stage_ == SoundStage::Idle) {
+    audio_arbitrator().clear_dma_drain_mute();
+  }
+  this->sync_audio_hw(kHwHintNone);
+  if (!intercom_call_state().is_active() && !ui_bridge().active_app_needs_audio_path()) {
+    audio_arbitrator().arm_media_idle_debounce(now_ms);
+  }
+}
+
 void LatterRuntime::play_game_sfx(int sfx_id) noexcept {
   const auto &rs = runtime_state();
   if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active || rs.alert.chime_active) {
@@ -2936,12 +2972,14 @@ void LatterRuntime::intercom_call_doorbell(bool listen_only, uint32_t now_ms) no
 }
 
 void LatterRuntime::intercom_answer_call(uint32_t now_ms) noexcept {
+  this->stop_alert_chime();
   intercom_session().answer_call(now_ms, LatterIntercomClient::aec_runtime_available());
   this->apply_power_policy();
   ui_bridge().schedule_disp_update();
 }
 
 void LatterRuntime::intercom_decline_call(uint32_t now_ms) noexcept {
+  this->stop_alert_chime();
   intercom_session().decline_call(now_ms);
   this->sync_intercom_call_audio(now_ms);
   this->apply_power_policy();
@@ -2949,6 +2987,7 @@ void LatterRuntime::intercom_decline_call(uint32_t now_ms) noexcept {
 }
 
 void LatterRuntime::intercom_hangup_call(uint32_t now_ms) noexcept {
+  this->stop_alert_chime();
   intercom_session().stop_call_with_hw(now_ms);
 }
 
@@ -2988,7 +3027,8 @@ void LatterRuntime::sync_intercom_call_audio(uint32_t /*now_ms*/) noexcept {
     return;
   }
 
-  // Active call: stop MWW, abort any VA turn, pause local music cleanly, power on speaker/mic
+  // Active call: silence any lingering intercom ring, stop MWW, abort any VA turn, pause local music cleanly
+  if (this->pending_chime_ == AlertChimeId::Intercom) this->stop_alert_chime();
   if (this->is_mww_running()) this->stop_mww();
   if (this->is_va_running()) {
     this->abort_va();
@@ -4104,6 +4144,11 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       }
       return;
     case SoundStage::ChimePreBoostMute:
+      if (this->pending_chime_ == AlertChimeId::Intercom &&
+          !intercom_call_state().is_ringing_in()) {
+        this->stop_alert_chime();
+        return;
+      }
       if (now_ms - this->sound_stage_ms_ < 300U) return;
       this->sound_stage_ = SoundStage::Idle;
       audio_arbitrator().clear_dma_drain_mute();
@@ -4111,17 +4156,53 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
                                  AudioHwCont::StartChimeClip);
       return;
     case SoundStage::ChimeWaitPlayStart:
+      if (this->pending_chime_ == AlertChimeId::Intercom &&
+          !intercom_call_state().is_ringing_in()) {
+        this->stop_alert_chime();
+        return;
+      }
       if (sp_playing || (now_ms - this->sound_stage_ms_ >= 500U)) {
         this->sound_stage_ = SoundStage::ChimeWaitClipEnd;
         this->sound_stage_ms_ = now_ms;
       }
       return;
     case SoundStage::ChimeWaitClipEnd:
+      if (this->pending_chime_ == AlertChimeId::Intercom &&
+          !intercom_call_state().is_ringing_in()) {
+        this->stop_alert_chime();
+        return;
+      }
       if (!sp_playing || (now_ms - this->sound_stage_ms_ >= 5000U)) {
+        const auto &prefs = persisted_prefs();
+        const auto &rs = runtime_state();
+        if (this->pending_chime_ == AlertChimeId::Intercom &&
+            intercom_call_state().is_ringing_in() &&
+            !prefs.do_not_disturb && !prefs.bedtime_active &&
+            !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active) {
+          this->sound_stage_ = SoundStage::ChimeIntercomGap;
+          this->sound_stage_ms_ = now_ms;
+          return;
+        }
         this->sound_stage_ = SoundStage::ChimeWaitMixerDrain;
         this->sound_stage_ms_ = now_ms;
       }
       return;
+    case SoundStage::ChimeIntercomGap: {
+      const auto &prefs = persisted_prefs();
+      const auto &rs = runtime_state();
+      if (this->pending_chime_ != AlertChimeId::Intercom ||
+          !intercom_call_state().is_ringing_in() ||
+          prefs.do_not_disturb || prefs.bedtime_active ||
+          rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active) {
+        this->sound_stage_ = SoundStage::ChimeWaitMixerDrain;
+        this->sound_stage_ms_ = now_ms;
+        return;
+      }
+      // 1.42 s intercom chime + 1.6 s breath -> ~3.0 s telephone-style ring cadence
+      if (now_ms - this->sound_stage_ms_ < 1600U) return;
+      this->run_audio_hw_cont_(AudioHwCont::StartChimeClip);
+      return;
+    }
     case SoundStage::ChimeWaitMixerDrain:
       if (!spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]) ||
           (now_ms - this->sound_stage_ms_ >= 1500U)) {

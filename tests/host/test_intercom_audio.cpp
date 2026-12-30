@@ -322,6 +322,7 @@ void test_intercom_protocol_and_session_fsm() {
   LATTER_CHECK(spy_runtime().play_alert_chime_calls == prev_chimes + 1);
   LATTER_CHECK(spy_runtime().last_chime_id == AlertChimeId::Intercom);
 
+  const int prev_stop_chimes = spy_runtime().stop_alert_chime_calls;
   LATTER_CHECK(dispatch_proto_domain_push(
       "intercom_call",
       build_proto_kv_packet(10, 2, {{"call_id", "ic_100"},
@@ -333,8 +334,41 @@ void test_intercom_protocol_and_session_fsm() {
                                     {"ws_url", "ws://10.0.20.10:8123/api/latter/intercom/ws/desk?sig=xyz"}}),
       3000U));
   proto_domain_reducer().reduce("intercom_call", 3000U);
+  LATTER_CHECK(spy_runtime().stop_alert_chime_calls == prev_stop_chimes + 1);
   LATTER_CHECK(intercom_call_state().is_active() && intercom_call_state().local_active_since_ms == 3000U);
   LATTER_CHECK(intercom_session().phase() == IntercomPhase::TwoWayActive);
+
+  // Incoming ring cancelled/timed out before pickup also stops the repeating chime immediately
+  LATTER_CHECK(dispatch_proto_domain_push(
+      "intercom_call",
+      build_proto_kv_packet(10, 3, {{"call_id", "ic_101"},
+                                    {"state", "ringing_in"},
+                                    {"kind", "device"},
+                                    {"peer_id", "kitchen-desk"},
+                                    {"peer_name", "Kitchen Desk"},
+                                    {"duplex", "full"}}),
+      3100U));
+  proto_domain_reducer().reduce("intercom_call", 3100U);
+  LATTER_CHECK(spy_runtime().play_alert_chime_calls == prev_chimes + 2);
+  LATTER_CHECK(dispatch_proto_domain_push(
+      "intercom_call",
+      build_proto_kv_packet(10, 4, {{"call_id", ""}, {"state", "idle"}}),
+      3200U));
+  proto_domain_reducer().reduce("intercom_call", 3200U);
+  LATTER_CHECK(spy_runtime().stop_alert_chime_calls == prev_stop_chimes + 2);
+
+  // Restore active call state for session controller RPC checks below
+  LATTER_CHECK(dispatch_proto_domain_push(
+      "intercom_call",
+      build_proto_kv_packet(10, 5, {{"call_id", "ic_100"},
+                                    {"state", "active"},
+                                    {"kind", "device"},
+                                    {"peer_id", "kitchen-desk"},
+                                    {"peer_name", "Kitchen Desk"},
+                                    {"duplex", "full"},
+                                    {"ws_url", "ws://10.0.20.10:8123/api/latter/intercom/ws/desk?sig=xyz"}}),
+      3300U));
+  proto_domain_reducer().reduce("intercom_call", 3300U);
 
   // 3. Session controller RPC outputs
   struct FakeOutbox {

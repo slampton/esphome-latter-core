@@ -911,6 +911,7 @@ class LatterRuntime final : public ILatterRuntime,
   void play_alarm_sound() noexcept override;
   void stop_alarm_sound() noexcept override;
   void play_alert_chime(AlertChimeId chime_id) noexcept override;
+  void stop_alert_chime() noexcept override;
   void play_game_sfx(int sfx_id) noexcept override;
   void resume_music_after_va() noexcept override;
   void media_idle_finish() noexcept override;
@@ -1043,6 +1044,7 @@ class LatterRuntime final : public ILatterRuntime,
     ChimePreBoostMute,
     ChimeWaitPlayStart,
     ChimeWaitClipEnd,
+    ChimeIntercomGap,
     ChimeWaitMixerDrain,
     ChimeTailDrain,
     StopAlarmWaitMixer,

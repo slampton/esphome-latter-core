@@ -131,6 +131,7 @@ class ILatterRuntime {
   virtual void play_alarm_sound() noexcept = 0;
   virtual void stop_alarm_sound() noexcept = 0;
   virtual void play_alert_chime(AlertChimeId chime_id) noexcept = 0;
+  virtual void stop_alert_chime() noexcept = 0;
   virtual void play_game_sfx(int sfx_id) noexcept = 0;
   virtual void resume_music_after_va() noexcept = 0;
   virtual void media_idle_finish() noexcept = 0;
@@ -354,6 +355,7 @@ class NullLatterRuntime : public ILatterRuntime {
   void play_alarm_sound() noexcept override {}
   void stop_alarm_sound() noexcept override {}
   void play_alert_chime(AlertChimeId) noexcept override {}
+  void stop_alert_chime() noexcept override {}
   void play_game_sfx(int) noexcept override {}
   void resume_music_after_va() noexcept override {}
   void media_idle_finish() noexcept override {}
