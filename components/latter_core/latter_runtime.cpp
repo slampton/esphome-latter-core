@@ -4155,17 +4155,20 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       this->start_sync_audio_hw_(kHwHintForceSpeaker | kHwHintAlertChimeVol,
                                  AudioHwCont::StartChimeClip);
       return;
-    case SoundStage::ChimeWaitPlayStart:
+    case SoundStage::ChimeWaitPlayStart: {
       if (this->pending_chime_ == AlertChimeId::Intercom &&
           !intercom_call_state().is_ringing_in()) {
         this->stop_alert_chime();
         return;
       }
-      if (sp_playing || (now_ms - this->sound_stage_ms_ >= 500U)) {
+      const bool sound_active =
+          sp_playing || spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]);
+      if (sound_active || (now_ms - this->sound_stage_ms_ >= 1500U)) {
         this->sound_stage_ = SoundStage::ChimeWaitClipEnd;
         this->sound_stage_ms_ = now_ms;
       }
       return;
+    }
     case SoundStage::ChimeWaitClipEnd:
       if (this->pending_chime_ == AlertChimeId::Intercom &&
           !intercom_call_state().is_ringing_in()) {
@@ -4173,6 +4176,18 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         return;
       }
       if (!sp_playing || (now_ms - this->sound_stage_ms_ >= 5000U)) {
+        this->sound_stage_ = SoundStage::ChimeWaitMixerDrain;
+        this->sound_stage_ms_ = now_ms;
+      }
+      return;
+    case SoundStage::ChimeWaitMixerDrain:
+      if (this->pending_chime_ == AlertChimeId::Intercom &&
+          !intercom_call_state().is_ringing_in()) {
+        this->stop_alert_chime();
+        return;
+      }
+      if (!spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]) ||
+          (now_ms - this->sound_stage_ms_ >= 2500U)) {
         const auto &prefs = persisted_prefs();
         const auto &rs = runtime_state();
         if (this->pending_chime_ == AlertChimeId::Intercom &&
@@ -4183,7 +4198,7 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
           this->sound_stage_ms_ = now_ms;
           return;
         }
-        this->sound_stage_ = SoundStage::ChimeWaitMixerDrain;
+        this->sound_stage_ = SoundStage::ChimeTailDrain;
         this->sound_stage_ms_ = now_ms;
       }
       return;
@@ -4194,22 +4209,15 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
           !intercom_call_state().is_ringing_in() ||
           prefs.do_not_disturb || prefs.bedtime_active ||
           rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active) {
-        this->sound_stage_ = SoundStage::ChimeWaitMixerDrain;
+        this->sound_stage_ = SoundStage::ChimeTailDrain;
         this->sound_stage_ms_ = now_ms;
         return;
       }
-      // 1.42 s intercom chime + 1.6 s breath -> ~3.0 s telephone-style ring cadence
-      if (now_ms - this->sound_stage_ms_ < 1600U) return;
+      // 1.42 s intercom chime (fully drained out of mixer) + 2.4 s quiet pause between rings
+      if (now_ms - this->sound_stage_ms_ < 2400U) return;
       this->run_audio_hw_cont_(AudioHwCont::StartChimeClip);
       return;
     }
-    case SoundStage::ChimeWaitMixerDrain:
-      if (!spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]) ||
-          (now_ms - this->sound_stage_ms_ >= 1500U)) {
-        this->sound_stage_ = SoundStage::ChimeTailDrain;
-        this->sound_stage_ms_ = now_ms;
-      }
-      return;
     case SoundStage::ChimeTailDrain:
       if (this->is_local_mp_playing()) {
         if (now_ms - this->sound_stage_ms_ < 260U) return;
