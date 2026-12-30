@@ -150,7 +150,6 @@ struct VoiceSessionState {
   bool tts_received = false;
   bool resume_music_after = false;
   bool was_cancelled = false;
-  bool intercom_turn = false;
   int return_page = 0;
   std::string status_text = "";
   std::string last_detected_wake_word = "";

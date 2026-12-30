@@ -308,6 +308,22 @@ void LatterRuntime::on_boot_late() noexcept {
   if (this->mic_i2s_.add_echo_cb_fn != nullptr) {
     this->mic_i2s_.add_echo_cb_fn(this->mic_i2s_.ctx);
   }
+  if (this->mic_resampled_.add_intercom_cb_fn != nullptr) {
+    this->mic_resampled_.add_intercom_cb_fn(this->mic_resampled_.ctx);
+  }
+  {
+    auto &ic_mix = this->mixers_[static_cast<size_t>(MixerSlot::Intercom)];
+    if (ic_mix.play_fn != nullptr) {
+      intercom_audio_client().bind_speaker_sink(
+          +[](void *ctx, const uint8_t *data, size_t len, uint32_t timeout_ms) -> size_t {
+            auto *spk = static_cast<SpeakerAdapter *>(ctx);
+            return (spk != nullptr && spk->play_fn != nullptr)
+                       ? spk->play_fn(spk->ctx, data, len, timeout_ms)
+                       : 0U;
+          },
+          &ic_mix, static_cast<uint8_t>(LATTER_AUDIO_OUT_CH));
+    }
+  }
   this->pause_local_mp();
   {
     const float sv = static_cast<float>(persisted_prefs().speaker_volume_pct);
@@ -391,7 +407,7 @@ void LatterRuntime::on_api_client_disconnected_sv_(std::string_view client_info)
   const auto &r = runtime_state();
   if (!link_state().ha_connected) {
     ui_bridge().scrub_security_modals(false);
-    if (cam_call_active() || cam_listen_active() || cam_intercom_ptt_active()) {
+    if (intercom_call_busy()) {
       intercom_session().stop_call_with_hw(now_ms);
     }
     if (r.voice.active || r.voice.wake_word_verifying || r.voice.tts_received ||
@@ -570,6 +586,10 @@ void LatterRuntime::on_ota_begin() noexcept {
   reset_transient_display_ui_state(rs);
   ui.scrub_security_modals(false);
   ui.teardown_active_app_for_sleep();
+  if (intercom_call_busy() || intercom_audio_client().is_running()) {
+    intercom_session().stop_call_with_hw(::esphome::millis());
+  }
+  this->stop_doorbell_audio_blocking_(300U);
   (void)video_client().stop_and_wait();
   this->stop_and_release_all_fetchers(false);
   ui.art_canvas_drop_all();
@@ -1159,7 +1179,6 @@ void LatterRuntime::on_va_listening() noexcept {
   ui_bridge().trim_psram_for_va_session();
   this->apply_power_policy();
   if (!is_any_dictation_or_ptt_active()) {
-    rs.voice.intercom_turn = false;
     if (!rs.voice.active) {
       rs.voice.return_page = rs.nav.gui_page;
       rs.voice.active = true;
@@ -1253,7 +1272,7 @@ void LatterRuntime::on_va_stt_end_sv_(std::string_view stt_text) noexcept {
 
 void LatterRuntime::on_va_intent_progress_sv_(std::string_view text) noexcept {
   if (text.empty()) return;
-  if (runtime_state().voice.intercom_turn) {
+  if (is_any_dictation_or_ptt_active()) {
     auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
     if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
     return;
@@ -1262,13 +1281,13 @@ void LatterRuntime::on_va_intent_progress_sv_(std::string_view text) noexcept {
 }
 
 void LatterRuntime::on_va_tts_start() noexcept {
-  if (runtime_state().voice.intercom_turn) return;
+  if (is_any_dictation_or_ptt_active()) return;
   log_audio_profile("VA_TTS_START");
   this->begin_va_tts_response_();
 }
 
 void LatterRuntime::on_va_tts_end_sv_(std::string_view url) noexcept {
-  if (runtime_state().voice.intercom_turn) {
+  if (is_any_dictation_or_ptt_active()) {
     auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
     if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
     return;
@@ -1478,7 +1497,9 @@ bool LatterRuntime::is_speaker_busy() const noexcept {
   return this->is_local_mp_playing() || this->is_local_mp_announcing() || ss_play ||
          spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Media)]) ||
          spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]) ||
-         spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]);
+         spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]) ||
+         spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Intercom)]) ||
+         intercom_audio_client().is_running();
 }
 
 bool LatterRuntime::is_tts_active() const noexcept {
@@ -1497,7 +1518,8 @@ bool LatterRuntime::is_audio_busy_for_pm() const noexcept {
          (this->va_drain_stage_ != VaDrainStage::Idle) ||
          (this->va_flow_stage_ != VaFlowStage::Idle) ||
          (this->sound_stage_ != SoundStage::Idle) ||
-         this->is_local_mp_playing() || this->is_local_mp_announcing();
+         this->is_local_mp_playing() || this->is_local_mp_announcing() ||
+         intercom_call_busy() || intercom_audio_client().is_running();
 }
 
 bool LatterRuntime::is_resume_music_running() const noexcept { return this->resume_music_active_; }
@@ -1549,6 +1571,9 @@ void LatterRuntime::fill_audio_hw_snapshot(AudioHwSnapshot &hw) const noexcept {
   hw.ann_mix_running =
       spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]);
   hw.snd_mix_running = spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]);
+  hw.intercom_mix_running =
+      spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Intercom)]) ||
+      intercom_audio_client().is_running();
   const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
   hw.sound_player_playing = sp.state_fn != nullptr && sp.state_fn(sp.ctx) == kMpPlaying;
   hw.phys_spk_running =
@@ -1594,7 +1619,7 @@ void LatterRuntime::wake_to_active() noexcept {
   const uint32_t rth_ms = return_to_home_timeout_ms(persisted_prefs());
   const bool media_playing_wake =
       this->is_local_mp_playing() || (media_state().state == "playing");
-  const bool cam_busy_wake = cam_call_active() || cam_listen_active() || cam_intercom_ptt_active();
+  const bool cam_busy_wake = intercom_call_busy();
   if (rth_ms > 0U && wake_now_ms > prev_user_act_ms &&
       (wake_now_ms - prev_user_act_ms >= rth_ms) &&
       should_return_to_home_on_idle(rs, persisted_prefs(), media_playing_wake, cam_busy_wake)) {
@@ -1680,7 +1705,7 @@ void LatterRuntime::turn_screen_off() noexcept {
   this->panel_prepare_power_down_(true, false);
   this->publish_display_state();
 
-  if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+  if (intercom_call_busy()) {
     intercom_session().stop_call_with_hw(now_off_ms);
   }
   video_client().stop();
@@ -1721,7 +1746,7 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
       ui.teardown_active_app_for_sleep();
       this->sync_audio_hw(kHwHintNone);
     }
-    if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+    if (intercom_call_busy()) {
       intercom_session().stop_call_with_hw(now_ss_ms);
     }
     video_client().stop();
@@ -1829,12 +1854,12 @@ void LatterRuntime::apply_power_policy() noexcept {
   const bool va_running = this->is_va_running();
   const bool va_radio_priority =
       radio_boost_active(now_p) || rs.voice.active || rs.voice.wake_word_verifying ||
-      va_running || rs.voice.tts_received;
+      va_running || rs.voice.tts_received || intercom_call_busy();
   const bool high_tput_needed =
       ota_hs_wake || rs.hw_usb_connected || sc_active_p || va_radio_priority ||
       ha_link_settling || hello_sync_active || weak_link || (rs.nav.display_power_state == 0) ||
       this->is_announcement_running() || this->is_local_mp_playing() ||
-      this->is_local_mp_announcing() || cam_call_active() || cam_listen_active();
+      this->is_local_mp_announcing() || intercom_call_busy();
 
   const bool ble_sw = (this->ble_.ctx != nullptr) && prefs.ble_beacon_enabled;
   evaluate_radio_policy(
@@ -2037,6 +2062,7 @@ void LatterRuntime::prepare_hibernation_teardown_(int countdown_sec) noexcept {
   this->resume_music_active_ = false;
   this->stop_mww();
   this->abort_va();
+  this->stop_doorbell_audio_blocking_(300U);
   intercom_session().reset();
   (void)handle_device_cmd_dismiss_ringing(::esphome::millis());
   audio_arbitrator().clear_dma_drain_mute();
@@ -2115,6 +2141,7 @@ void LatterRuntime::enter_hardware_hibernate_() noexcept {
 
 void LatterRuntime::restart_device() noexcept {
   runtime_state().nav.is_restarting = true;
+  this->stop_doorbell_audio_blocking_(150U);
   video_client().stop();
   flush_persisted_prefs_if_dirty();
   save_hibernate_snapshot();
@@ -2129,6 +2156,7 @@ void LatterRuntime::restart_device() noexcept {
 void LatterRuntime::factory_reset_device() noexcept {
   ESP_LOGW("latter", "Reset to defaults requested by Latter: erasing saved settings and rebooting");
   runtime_state().nav.is_restarting = true;
+  this->stop_doorbell_audio_blocking_(150U);
   video_client().stop();
   this->apply_power_policy();
   this->panel_prepare_power_down_(false, true);
@@ -2251,7 +2279,10 @@ void LatterRuntime::start_sync_audio_hw_(int hint_flags, AudioHwCont cont) noexc
   this->audio_hw_desired_ = d;
   this->audio_hw_flags_ = hint_flags;
   this->audio_hw_cont_ = merge_audio_hw_cont(this->audio_hw_cont_, cont, AudioHwCont::None);
-  if (cont == AudioHwCont::None && this->audio_hw_stage_ == AudioHwStage::WaitPaBiasSettle &&
+  if (cont == AudioHwCont::None &&
+      (this->audio_hw_stage_ == AudioHwStage::WaitPaBiasSettle ||
+       this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicReady ||
+       this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicRunning) &&
       d.speaker_path_on) {
     return;
   }
@@ -2344,7 +2375,6 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
     case AudioHwCont::None:
       break;
     case AudioHwCont::StartVaNow:
-    case AudioHwCont::StartDoorbellPttVa:
     case AudioHwCont::StartDictationVa:
       if (this->va_.start_fn != nullptr) this->va_.start_fn(this->va_.ctx, nullptr);
       break;
@@ -2430,6 +2460,16 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
       this->resume_music_after_va();
       this->arm_va_restore_display_(now_ms);
       break;
+    case AudioHwCont::StartIntercomMic: {
+      const auto &ic = intercom_call_state();
+      const IntercomDuplexMode mode = parse_intercom_duplex_mode(ic.duplex);
+      if (ic.is_active() && !ic.ws_url.empty() &&
+          mode != IntercomDuplexMode::Listen && mode != IntercomDuplexMode::Idle) {
+        this->audio_hw_stage_ = AudioHwStage::WaitIntercomMicReady;
+        this->audio_hw_stage_ms_ = now_ms;
+      }
+      break;
+    }
   }
 }
 
@@ -2833,28 +2873,164 @@ void LatterRuntime::speaker_unjoin_target(uint32_t now_ms) noexcept {
 }
 
 void LatterRuntime::stop_doorbell_audio() noexcept {
-  auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-  if (mp.command_fn != nullptr) {
-    mp.command_fn(mp.ctx, kMpCmdStop, false);
-    mp.command_fn(mp.ctx, kMpCmdStop, true);
+  if (this->audio_hw_cont_ == AudioHwCont::StartIntercomMic) {
+    this->audio_hw_cont_ = AudioHwCont::None;
+  }
+  if (this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicReady ||
+      this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicRunning) {
+    this->audio_hw_stage_ = AudioHwStage::Idle;
+  }
+  intercom_audio_client().stop();
+  auto &ic_mix = this->mixers_[static_cast<size_t>(MixerSlot::Intercom)];
+  if (ic_mix.stop_fn != nullptr) ic_mix.stop_fn(ic_mix.ctx);
+  if (this->intercom_mic_owned_) {
+    this->intercom_mic_owned_ = false;
+    if (!this->is_mww_running() && !this->is_va_running() && this->mic_resampled_.stop_fn != nullptr) {
+      this->mic_resampled_.stop_fn(this->mic_resampled_.ctx);
+    }
+  }
+  if (this->intercom_paused_music_) {
+    this->intercom_paused_music_ = false;
+    const auto &rs = runtime_state();
+    if (!rs.nav.is_hibernating && !rs.nav.ota_in_progress && !rs.nav.is_restarting &&
+        !this->is_local_mp_playing()) {
+      auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
+      if (mp.command_fn != nullptr) {
+        mp.command_fn(mp.ctx, kMpCmdPlay, false);
+      }
+    }
   }
 }
 
-void LatterRuntime::start_doorbell_ptt() noexcept {
-  const uint32_t now_ms = ::esphome::millis();
-  const bool ok = intercom_session().begin_ptt(now_ms, this->va_has_api_connection());
+void LatterRuntime::stop_doorbell_audio_blocking_(uint32_t wait_ms) noexcept {
+  this->stop_doorbell_audio();
+  intercom_audio_client().stop_and_wait(wait_ms);
+}
+
+void LatterRuntime::intercom_call_device(std::string_view target_slug, uint32_t now_ms) noexcept {
+  const bool aec_ok = LatterIntercomClient::aec_runtime_available();
+  intercom_session().call_device(target_slug, now_ms, aec_ok);
+  this->apply_power_policy();
   ui_bridge().schedule_disp_update();
-  if (!ok) return;
-  this->cancel_va_subflows_();
+}
+
+void LatterRuntime::intercom_call_area(std::string_view area_id, uint32_t now_ms) noexcept {
+  const bool aec_ok = LatterIntercomClient::aec_runtime_available();
+  intercom_session().call_area(area_id, now_ms, aec_ok);
+  this->apply_power_policy();
+  ui_bridge().schedule_disp_update();
+}
+
+void LatterRuntime::intercom_call_doorbell(bool listen_only, uint32_t now_ms) noexcept {
+  if (listen_only) {
+    intercom_session().start_listen(now_ms);
+  } else {
+    intercom_session().start_call(now_ms, LatterIntercomClient::aec_runtime_available());
+  }
+  this->sync_camera_stream();
+  this->apply_power_policy();
+  ui_bridge().schedule_disp_update();
+}
+
+void LatterRuntime::intercom_answer_call(uint32_t now_ms) noexcept {
+  intercom_session().answer_call(now_ms, LatterIntercomClient::aec_runtime_available());
+  this->apply_power_policy();
+  ui_bridge().schedule_disp_update();
+}
+
+void LatterRuntime::intercom_decline_call(uint32_t now_ms) noexcept {
+  intercom_session().decline_call(now_ms);
+  this->sync_intercom_call_audio(now_ms);
+  this->apply_power_policy();
+  ui_bridge().schedule_disp_update();
+}
+
+void LatterRuntime::intercom_hangup_call(uint32_t now_ms) noexcept {
+  intercom_session().stop_call_with_hw(now_ms);
+}
+
+void LatterRuntime::intercom_toggle_mute(uint32_t now_ms) noexcept {
+  intercom_session().toggle_mute(now_ms);
+  const auto &ic = intercom_call_state();
+  intercom_audio_client().update_controls(
+      parse_intercom_duplex_mode(ic.duplex), ic.muted, ic.talking);
+  ui_bridge().schedule_disp_update();
+}
+
+void LatterRuntime::intercom_set_ptt(bool talking, uint32_t now_ms) noexcept {
+  intercom_session().set_ptt(talking, now_ms);
+  const auto &ic = intercom_call_state();
+  intercom_audio_client().update_controls(
+      parse_intercom_duplex_mode(ic.duplex), ic.muted, ic.talking);
+  ui_bridge().schedule_disp_update();
+}
+
+void LatterRuntime::intercom_quick_reply(std::string_view message, uint32_t now_ms) noexcept {
+  intercom_session().send_quick_reply(message, now_ms);
+  ui_bridge().schedule_disp_update();
+}
+
+void LatterRuntime::sync_intercom_call_audio(uint32_t /*now_ms*/) noexcept {
+  const auto &ic = intercom_call_state();
+  if (!ic.is_active() || ic.ws_url.empty()) {
+    const bool mic_starting =
+        this->audio_hw_cont_ == AudioHwCont::StartIntercomMic ||
+        this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicReady ||
+        this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicRunning;
+    if (intercom_audio_client().is_running() || this->intercom_mic_owned_ || mic_starting) {
+      this->stop_doorbell_audio();
+      this->sync_audio_hw(kHwHintNone);
+      this->apply_power_policy();
+    }
+    return;
+  }
+
+  // Active call: stop MWW, abort any VA turn, pause local music cleanly, power on speaker/mic
+  if (this->is_mww_running()) this->stop_mww();
   if (this->is_va_running()) {
     this->abort_va();
     cancel_va_session_state(true);
   }
-  this->stop_doorbell_audio();
-  runtime_state().voice.intercom_turn = true;
-  this->sync_camera_stream();
+  if (this->is_local_mp_playing()) {
+    this->pause_local_mp();
+    this->intercom_paused_music_ = true;
+  }
+
+  auto &ic_mix = this->mixers_[static_cast<size_t>(MixerSlot::Intercom)];
+  if (ic_mix.start_with_info_fn != nullptr) {
+    ic_mix.start_with_info_fn(ic_mix.ctx, static_cast<uint8_t>(LATTER_AUDIO_OUT_BITS),
+                              static_cast<uint8_t>(LATTER_AUDIO_OUT_CH),
+                              static_cast<uint32_t>(LATTER_AUDIO_OUT_RATE));
+  }
+  const IntercomDuplexMode mode = parse_intercom_duplex_mode(ic.duplex);
+  if (mode != IntercomDuplexMode::Listen && mode != IntercomDuplexMode::Idle) {
+    const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
+                         this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
+    if (this->intercom_mic_owned_ && mic_run && !this->is_mww_running() && !this->is_va_running()) {
+      this->sync_audio_hw(kHwHintForceSpeaker);
+    } else {
+      // Wait for async MWW/VA teardown and ES7210 settle via AudioHwFSM before starting mic
+      this->start_sync_audio_hw_(kHwHintForceSpeaker, AudioHwCont::StartIntercomMic);
+    }
+  } else {
+    if (this->audio_hw_cont_ == AudioHwCont::StartIntercomMic) {
+      this->audio_hw_cont_ = AudioHwCont::None;
+    }
+    if (this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicReady ||
+        this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicRunning) {
+      this->audio_hw_stage_ = AudioHwStage::Idle;
+    }
+    if (this->intercom_mic_owned_) {
+      this->intercom_mic_owned_ = false;
+      if (!this->is_mww_running() && !this->is_va_running() &&
+          this->mic_resampled_.stop_fn != nullptr) {
+        this->mic_resampled_.stop_fn(this->mic_resampled_.ctx);
+      }
+    }
+    this->sync_audio_hw(kHwHintForceSpeaker);
+  }
+  intercom_audio_client().start(ic.ws_url, mode, ic.muted, ic.talking);
   this->apply_power_policy();
-  this->start_sync_audio_hw_(kHwHintCaptureMute, AudioHwCont::StartDoorbellPttVa);
 }
 
 void LatterRuntime::start_dictation(DictationTarget target) noexcept {
@@ -3212,8 +3388,7 @@ void LatterRuntime::sync_camera_stream() noexcept {
   const bool is_round = (LATTER_ROUND_DISPLAY != 0);
   const bool low_bw = (prefs.camera_stream_mode == 1U);
   const bool on_battery = (LATTER_HAS_BATTERY != 0) && !rs.hw_usb_connected;
-  const bool audio_busy = cam_call_active() || cam_listen_active() || cam_intercom_ptt_active() ||
-                          rs.voice.intercom_turn;
+  const bool audio_busy = intercom_call_busy();
   const int sw = ui.screen_w();
   const int sh = ui.screen_h();
   uint16_t req_w = 0, req_h = 0;
@@ -3667,6 +3842,50 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
       }
       return;
     }
+    case AudioHwStage::WaitIntercomMicReady: {
+      const auto &ic = intercom_call_state();
+      const IntercomDuplexMode mode = parse_intercom_duplex_mode(ic.duplex);
+      if (!ic.is_active() || ic.ws_url.empty() ||
+          mode == IntercomDuplexMode::Listen || mode == IntercomDuplexMode::Idle) {
+        this->audio_hw_stage_ = AudioHwStage::Idle;
+        return;
+      }
+      const uint32_t elapsed = now_ms - this->audio_hw_stage_ms_;
+      if ((this->is_mww_running() || this->is_va_running()) && elapsed < 300U) {
+        return;
+      }
+      if (audio_codecs_just_woke() && elapsed < 25U) {
+        return;
+      }
+      audio_codecs_just_woke() = false;
+      if (this->mic_resampled_.set_mute_fn != nullptr) {
+        this->mic_resampled_.set_mute_fn(this->mic_resampled_.ctx, false);
+      }
+      const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
+                           this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
+      if (!mic_run && this->mic_resampled_.start_fn != nullptr) {
+        this->mic_resampled_.start_fn(this->mic_resampled_.ctx);
+      }
+      this->intercom_mic_owned_ = true;
+      this->audio_hw_stage_ = AudioHwStage::WaitIntercomMicRunning;
+      this->audio_hw_stage_ms_ = now_ms;
+      return;
+    }
+    case AudioHwStage::WaitIntercomMicRunning: {
+      const auto &ic = intercom_call_state();
+      const IntercomDuplexMode mode = parse_intercom_duplex_mode(ic.duplex);
+      if (!ic.is_active() || ic.ws_url.empty() ||
+          mode == IntercomDuplexMode::Listen || mode == IntercomDuplexMode::Idle) {
+        this->audio_hw_stage_ = AudioHwStage::Idle;
+        return;
+      }
+      const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
+                           this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
+      if (!mic_run && (now_ms - this->audio_hw_stage_ms_ < 100U)) return;
+      hal::hal_audio_codec().latch_adc_csm();
+      this->audio_hw_stage_ = AudioHwStage::Idle;
+      return;
+    }
   }
 }
 
@@ -4066,13 +4285,9 @@ void LatterRuntime::tick_audio_arbitrator_(uint32_t now_ms) noexcept {
 }
 
 void LatterRuntime::stop_doorbell_audio_and_hw_(uint32_t /*now_ms*/) noexcept {
-  if (this->audio_hw_cont_ == AudioHwCont::StartDoorbellPttVa) {
-    this->audio_hw_cont_ = AudioHwCont::None;
-  }
-  runtime_state().voice.intercom_turn = false;
-  this->abort_va();
   this->stop_doorbell_audio();
   this->sync_audio_hw(kHwHintNone);
+  this->apply_power_policy();
   if (is_camera_stream_visible(runtime_state(), ui_bridge().is_pin_pad_open())) {
     this->sync_camera_stream();
   }
@@ -4198,8 +4413,7 @@ void LatterRuntime::tick_250ms_(uint32_t now_ms) noexcept {
   camera_supervisor_controller().step_250ms(now_ms);
 
   if (rs.alert.active) {
-    const bool doorbell_talk_busy =
-        cam_call_active() || cam_listen_active() || rs.voice.intercom_turn;
+    const bool doorbell_talk_busy = intercom_call_busy();
     if (!doorbell_talk_busy && (now_ms - rs.alert.start_ms >= rs.alert.duration_ms)) {
       this->dismiss_notification(now_ms);
     }

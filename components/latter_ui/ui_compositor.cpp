@@ -177,7 +177,9 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
   st.va_status_text = rs.voice.status_text;
   st.va_tts_received = rs.voice.tts_received;
   st.va_vad_active = rs.voice.vad_active;
-  st.va_intercom_turn = rs.voice.intercom_turn;
+  st.inline_dictation_active = cal_dictation_active(rs) || broadcast_dictation_active(rs) ||
+                               remote_dictation_active(rs);
+  st.intercom_call_active = intercom_call_takeover_active();
   if (!rs.voice.active && rs.voice.status_text.empty()) {
     const uint8_t sc_va = rs.showcase.effective_va_phase(ctx.now_ms);
     if (sc_va != 0U) {
@@ -568,6 +570,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     sig |= (1U << 27);
   }
   sig ^= (mdi_dynamic_cache_rev() * 0x9E3779B1U);
+  sig ^= ((intercom_call_state().state_rev + 1U) * 0x85EBCA6BU);
+  sig ^= ((intercom_peers_state().state_rev + 1U) * 0xC2B2AE35U);
 
   // Per-app monotonic state revision owned by each page's IApp singleton (D-101)
   sig ^= (app_module(rs.nav.gui_page).state_rev(ctx) | 1U);
@@ -576,6 +580,9 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
 
 bool compute_live_sec_active(const UiFrameContext &ctx) {
   const auto &rs = ctx.state();
+  if (intercom_call_takeover_active() && intercom_call_state().is_active()) {
+    return true;
+  }
   static int s_last_qa_vol_pct = -1;
   static int s_last_qa_bri_pct = -1;
   static int s_last_light_kelvin = -1;
@@ -879,8 +886,7 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
     return true;
   }
   if (is_camera_view_active(rs)) {
-    return rs.voice.intercom_turn ||
-           (rs.cameras.tab == CamerasTab::CAROUSEL && !rs.cameras.carousel_paused);
+    return (rs.cameras.tab == CamerasTab::CAROUSEL && !rs.cameras.carousel_paused);
   }
   if (rs.nav.gui_page == PageId::HOME_HUB) {
     const auto &hub = home_hub_state();
@@ -1923,9 +1929,10 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
 
   out.alert_ringing = rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
                       rs.showcase.has_silent_alert(ctx.now_ms);
+  const bool inline_dict = cal_dictation_active(rs) || broadcast_dictation_active(rs) ||
+                           remote_dictation_active(rs);
   out.va_visible = should_va_takeover_preempt(
-      rs.voice.active, !rs.voice.status_text.empty(), rs.voice.intercom_turn,
-      rs.nav.gui_page, rs.cameras.doorbell_live_popup_active) ||
+      rs.voice.active, !rs.voice.status_text.empty(), inline_dict, rs.nav.gui_page) ||
       rs.showcase.has_va_preview(ctx.now_ms);
 
   const bool cam_ss_ready =
@@ -1940,9 +1947,11 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
         !screensaver_clock_needs_anim_tick(prefs, rs, ctx.now_ms)));
   const bool qa_hib_anim = is_qa_hib_snapback_active(rs, ctx.now_ms);
   const bool quick_actions_only = (out.takeover_sig == (1U << 11)) && !qa_hib_anim;
+  const bool intercom_call_steady =
+      (out.takeover_sig == (1U << 12)) && intercom_call_state().is_active();
   const bool anim_or_scroll =
-      ((out.takeover_sig != 0U) && !static_screensaver_only && !quick_actions_only) ||
-      (!static_screensaver_only && !quick_actions_only &&
+      ((out.takeover_sig != 0U) && !static_screensaver_only && !quick_actions_only && !intercom_call_steady) ||
+      (!static_screensaver_only && !quick_actions_only && !intercom_call_steady &&
        (weather_sky_full_hint ||
         clock_sweep_hint ||
         time_sw_hint ||
@@ -2040,12 +2049,11 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
          (rs.cameras.tab == CamerasTab::SINGLE ||
           rs.cameras.tab == CamerasTab::CAROUSEL ||
           rs.cameras.tab == CamerasTab::PINNED) &&
-         ((!rs.cameras.hud_active && persisted_prefs().camera_hud_timeout_ms() != 0U) ||
-          rs.voice.intercom_turn) &&
-         !rs.intercom.cam_call_active && !rs.intercom.cam_listen_active);
+         (!rs.cameras.hud_active && persisted_prefs().camera_hud_timeout_ms() != 0U) &&
+         !intercom_call_busy());
     const bool show_home_pill =
         !rs.nav.is_hibernating && !rs.nav.ota_in_progress && !plan.va_visible &&
-        !cam_hud_hidden && !rs.voice.intercom_turn &&
+        !cam_hud_hidden &&
         rs.nav.display_power_state == 0 &&
         can_go_home(rs, persisted_prefs(), plan.alert_ringing) &&
         !music_art_only(rs.nav.gui_page, ctx.music_overlay_style_opt == "Always Visible",

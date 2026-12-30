@@ -101,33 +101,43 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       render_sub_header(it, cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.col_silver);
     }
 
-    // Live PTT talk banner keeps video 100% visible during talk!
-    if (rs.voice.intercom_turn) {
-      const int ptt_y = SCREEN_H - dp_px(LATTER_ROUND_DISPLAY ? 76 : 62);
-      const int ptt_top = std::max(1, ptt_y - ly.min_hit_px() / 2 - dp_px(8));
-      frame_hits().add_rect(0, 0, SCREEN_W, ptt_top, WidgetId::NOTIF_EXPAND_BTN, kHitTap, 1);
-      render_doorbell_ptt_banner(it, ctx, ptt_y);
-      return;
-    }
-
     // Interactive action rows directly on P4 Live Popup (D-070 canonical action_pill_row)
     const int btn_h = std::max(38, dp_px(40));
     const int row2_y = SCREEN_H - dp_px(LATTER_ROUND_DISPLAY ? 54 : 38);
     const int row1_y = row2_y - btn_h - dp_px(12);
     const int gap = dp_px(8);
 
+    const auto &ic = intercom_call_state();
+    const bool db_busy = ic.is_busy() && ic.is_doorbell();
+    const bool db_listen = (db_busy && ic.is_listen_only()) || cam_listen_active();
+    const bool db_twoway = (db_busy && !ic.is_listen_only()) || cam_call_active();
+
     ui::ActionPillSpec r1[4]{};
     int r1_cnt = 0;
-    if (can_audio) {
-      const bool act = cam_listen_active() || cam_call_active();
-      r1[r1_cnt++] = {act ? "Mute" : "Listen", WidgetId::NOTIF_ANSWER_BTN,
-                      act ? ctx.theme_primary : ui::chrome_card_brd_on(),
-                      act ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
+    if (can_audio || db_listen || db_twoway) {
+      const bool active = db_listen || db_twoway;
+      const char *lbl = db_twoway ? "End" : (db_listen ? "Stop" : "Listen");
+      r1[r1_cnt++] = {lbl, WidgetId::NOTIF_ANSWER_BTN,
+                      active ? ctx.col_red : ui::chrome_card_brd_on(),
+                      active ? ui::chrome_danger_bg() : ui::chrome_card_bg_off(),
                       st.col_white, 0, nullptr};
     }
     if (can_talk) {
-      r1[r1_cnt++] = {"Talk", WidgetId::NOTIF_TALK_BTN, ctx.theme_primary,
-                      ui::chrome_card_bg_on(), st.col_white, 0, nullptr};
+      const char *talk_lbl = "Talk";
+      UiColor talk_brd = ctx.theme_primary;
+      UiColor talk_bg = ui::chrome_card_bg_on();
+      if (db_twoway) {
+        if (ic.is_full_duplex()) {
+          talk_lbl = ic.muted ? "Unmute" : "Mute";
+          talk_brd = ic.muted ? ctx.col_gold : ctx.theme_primary;
+          talk_bg = ic.muted ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off();
+        } else {
+          talk_lbl = ic.talking ? "Speaking" : "Speak";
+          talk_brd = ic.talking ? ctx.col_red : ctx.theme_primary;
+          talk_bg = ic.talking ? ui::chrome_danger_bg() : ui::chrome_card_bg_on();
+        }
+      }
+      r1[r1_cnt++] = {talk_lbl, WidgetId::NOTIF_TALK_BTN, talk_brd, talk_bg, st.col_white, 0, nullptr};
     }
     if (can_reply && r1_cnt < 4) {
       r1[r1_cnt++] = {"Reply", WidgetId::NOTIF_REPLY_BTN, ui::chrome_card_brd_on(),
@@ -219,11 +229,11 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     frame_hits().add_rect(snap_vp.x0, snap_vp.y0, snap_vp.w, snap_tap_h,
                           WidgetId::NOTIF_VIEW_BTN, kHitTap, 1);
 
-    // Bottom buttons: Answer (if audio/talkback) | View | Dismiss (D-070 canonical action_pill_row)
+    // Bottom buttons: Answer/Listen (if audio/talkback) | View | Dismiss (D-070 canonical action_pill_row)
     ui::ActionPillSpec sb[3]{};
     int sb_cnt = 0;
     if (can_audio) {
-      sb[sb_cnt++] = {"Answer", WidgetId::NOTIF_ANSWER_BTN, ctx.theme_primary,
+      sb[sb_cnt++] = {can_talk ? "Answer" : "Listen", WidgetId::NOTIF_ANSWER_BTN, ctx.theme_primary,
                       ui::chrome_card_bg_on(), st.col_white, 0, nullptr};
     }
     sb[sb_cnt++] = {"View", WidgetId::NOTIF_VIEW_BTN, ctx.theme_primary,

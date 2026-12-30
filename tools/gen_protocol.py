@@ -938,7 +938,7 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
         lines.append(f"inline constexpr uint32_t {ident} = (1U << {int(bit)}U);")
     lines.append(
         "inline constexpr uint32_t kFirmwareProtoCapsMask = "
-        "kProtoCapJsonV1 | kProtoCapHkdfPin | kProtoCapIconCache | kProtoCapMultiTouch;"
+        "kProtoCapJsonV1 | kProtoCapHkdfPin | kProtoCapIconCache | kProtoCapMultiTouch | kProtoCapTwoWayAudio;"
     )
     lines.append("")
 

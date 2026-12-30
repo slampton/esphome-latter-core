@@ -10,8 +10,8 @@
 namespace latter_core {
 
 static constexpr int kProtocolContractVersion = 1;
-static constexpr int kProtocolRev = 1;
-static constexpr int kMinProtocolRev = 1;
+static constexpr int kProtocolRev = 2;
+static constexpr int kMinProtocolRev = 2;
 
 // Protocol capability bitmasks (advertised in device_hello manifest['proto_caps'])
 inline constexpr uint32_t kProtoCapJsonV1 = (1U << 0U);
@@ -21,7 +21,7 @@ inline constexpr uint32_t kProtoCapMultiTouch = (1U << 3U);
 inline constexpr uint32_t kProtoCapCameraRoi = (1U << 4U);
 inline constexpr uint32_t kProtoCapTwoWayAudio = (1U << 5U);
 inline constexpr uint32_t kProtoCapGames = (1U << 6U);
-inline constexpr uint32_t kFirmwareProtoCapsMask = kProtoCapJsonV1 | kProtoCapHkdfPin | kProtoCapIconCache | kProtoCapMultiTouch;
+inline constexpr uint32_t kFirmwareProtoCapsMask = kProtoCapJsonV1 | kProtoCapHkdfPin | kProtoCapIconCache | kProtoCapMultiTouch | kProtoCapTwoWayAudio;
 
 // Single-source wire & firmware contract limits (protocol/latter_v1.json['limits'])
 inline constexpr int kLimitRpcMaxPayloadBytes = 16384;
@@ -100,6 +100,9 @@ inline constexpr int kLimitNotifyTitleMaxBytes = 64;
 inline constexpr int kLimitNotifyMessageMaxBytes = 160;
 inline constexpr int kLimitIconPackChunkSize = 16;
 inline constexpr int kLimitIconPackMaxBytes = 1024;
+inline constexpr int kLimitIntercomPeersMax = 32;
+inline constexpr int kLimitIntercomPeerNameMaxBytes = 32;
+inline constexpr int kLimitIntercomCallIdMaxBytes = 24;
 inline constexpr size_t kLimitWorldClocksSpecMinBytes = 328U;  // exact worst-case 4-clock wire length + NUL
 inline constexpr size_t kLimitWorldClocksSpecBufBytes = 328U;  // 4-byte aligned NVS POD buffer
 
@@ -110,7 +113,8 @@ inline constexpr size_t kDomainMaxPayloadBytesDeviceRuntimeConfig = 4096U;
 inline constexpr size_t kDomainMaxPayloadBytesHomeHubCatalog = 8192U;
 inline constexpr size_t kDomainMaxPayloadBytesHomeHubLive = 4096U;
 inline constexpr size_t kDomainMaxPayloadBytesCamerasCatalog = 8192U;
-inline constexpr size_t kDomainMaxPayloadBytesCamerasLive = 512U;
+inline constexpr size_t kDomainMaxPayloadBytesIntercomCall = 1024U;
+inline constexpr size_t kDomainMaxPayloadBytesIntercomPeers = 4096U;
 inline constexpr size_t kDomainMaxPayloadBytesActiveMedia = 4096U;
 inline constexpr size_t kDomainMaxPayloadBytesRemoteCatalog = 8192U;
 inline constexpr size_t kDomainMaxPayloadBytesRemoteLive = 2048U;
@@ -376,9 +380,26 @@ enum class CamerasCatalogField : size_t {
   COUNT = 7
 };
 
-// Domain: cameras_live
-enum class CamerasLiveField : size_t {
-  DOORBELL_TALK_STATE = 0,  // doorbell_talk_state (string)
+// Domain: intercom_call
+enum class IntercomCallField : size_t {
+  CALL_ID = 0,  // call_id (string)
+  STATE = 1,  // state (string)
+  KIND = 2,  // kind (string)
+  PEER_ID = 3,  // peer_id (string)
+  PEER_NAME = 4,  // peer_name (string)
+  PEER_AREA = 5,  // peer_area (string)
+  CAMERA_ENTITY = 6,  // camera_entity (entity_id)
+  DUPLEX = 7,  // duplex (string)
+  MUTED = 8,  // muted (bool)
+  TALKING = 9,  // talking (bool)
+  WS_URL = 10,  // ws_url (url)
+  STARTED_AT = 11,  // started_at (u32)
+  COUNT = 12
+};
+
+// Domain: intercom_peers
+enum class IntercomPeersField : size_t {
+  PEERS = 0,  // peers (array)
   COUNT = 1
 };
 

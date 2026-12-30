@@ -12,7 +12,8 @@ uint32_t compute_takeover_signature(bool ota_in_progress, bool is_hibernating, b
                                     int display_power_state, bool alert_ringing, bool va_active,
                                     bool pin_pad_open, bool notif_active,
                                     bool shortcut_confirm_open,
-                                    bool quick_actions_open) {
+                                    bool quick_actions_open,
+                                    bool intercom_call) {
   uint32_t sig = 0U;
   if (ota_in_progress) sig |= (1U << 0);
   if (is_hibernating) sig |= (1U << 1);
@@ -24,6 +25,7 @@ uint32_t compute_takeover_signature(bool ota_in_progress, bool is_hibernating, b
   if (notif_active) sig |= (1U << 9);
   if (shortcut_confirm_open) sig |= (1U << 10);
   if (quick_actions_open) sig |= (1U << 11);
+  if (intercom_call) sig |= (1U << 12);
   return sig;
 }
 
@@ -170,6 +172,170 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                            WidgetId::ALERT_DISMISS_BTN, kHitTap, 0);
 }
 
+void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
+                                  const SystemTakeoverState &st) {
+  const auto &ic = intercom_call_state();
+  const auto &ly = layout();
+  const bool pulse = ((st.now_ms / 280U) % 2U) != 0U;
+  const int cta_h = action_pill_std_h(kUiScaleMilli);
+  const int hdr_y = ly.hdr_y;
+  const ContentBand band = ly.takeover_band(/*has_header=*/true);
+
+  const std::string peer_label = !ic.peer_name.empty() ? ic.peer_name : std::string("Intercom");
+  const int title_h = std::max(dp_px(26), kAutoFonts.date);
+  const int sub_h = std::max(dp_px(18), kAutoFonts.small);
+
+  if (ic.is_ringing_in()) {
+    const UiColor ring_c = pulse ? ctx.col_green : ctx.theme_primary;
+    render_bezel_alert_border(it, st.cx, st.cy, ring_c);
+    ui::shadow_print(it, st.cx, hdr_y, ctx.font_small,
+                     pulse ? ctx.col_green : st.col_white, UiTextAlign::CENTER, "INCOMING CALL");
+
+    const int icon_r = ui::hero_icon_r(dp_px(56));
+    const int icon_h = 2 * icon_r;
+    const VStackItem items[4] = {
+        {icon_h, 0, -1},
+        {title_h, dp_px(kGapRelatedDp), dp_px(4)},
+        {sub_h, dp_px(kGapTightDp), dp_px(2)},
+        {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
+    };
+    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
+
+    ui::draw_icon_intercom_handset(it, st.cx, vs.cy[0], icon_r,
+                                   pulse ? ctx.col_green : ctx.col_white, true);
+
+    const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], title_h, dp_px(18)));
+    const UiFontView name_font = ui::pick_fitting_font(
+        peer_label.c_str(), name_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+    const std::string fit_name = fit_text_to_width_font(peer_label, name_max_w, name_font);
+    ui::shadow_print(it, st.cx, vs.cy[1], name_font, st.col_white, UiTextAlign::CENTER, fit_name.c_str());
+
+    const std::string sub_txt = !ic.peer_area.empty()
+                                    ? ic.peer_area
+                                    : (ic.kind == "area" ? std::string("Area Intercom") : std::string("Two-Way Intercom"));
+    const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], sub_h, dp_px(18)));
+    const std::string fit_sub = fit_text_to_width_font(sub_txt, sub_max_w, ctx.font_small);
+    ui::shadow_print(it, st.cx, vs.cy[2], ctx.font_small, ctx.col_silver, UiTextAlign::CENTER, fit_sub.c_str());
+
+    const ui::ActionPillSpec btns[2] = {
+        {"Answer", WidgetId::CALL_ANSWER_BTN, ctx.col_green, ui::chrome_card_bg_on(),
+         st.col_white, 0, nullptr},
+        {"Decline", WidgetId::CALL_DECLINE_BTN, ctx.col_red, ui::chrome_danger_bg(),
+         st.col_white, 0, nullptr},
+    };
+    const int row_max_w = std::min({ly.max_content_w(340), ly.band_safe_span(vs.cy[3], cta_h, dp_px(16)), dp_px(320)});
+    ui::action_pill_row(it, vs.cy[3], cta_h, row_max_w, dp_px(148), dp_px(10),
+                        btns, 2, ctx.font_small, dp_px(14));
+    return;
+  }
+
+  if (ic.is_ringing_out()) {
+    const UiColor ring_c = pulse ? ctx.theme_primary : st.col_dark_gray;
+    render_bezel_alert_border(it, st.cx, st.cy, ring_c);
+    ui::shadow_print(it, st.cx, hdr_y, ctx.font_small,
+                     pulse ? ctx.theme_primary : st.col_white, UiTextAlign::CENTER, "CALLING");
+
+    const int icon_r = ui::hero_icon_r(dp_px(56));
+    const int icon_h = 2 * icon_r;
+    const VStackItem items[4] = {
+        {icon_h, 0, -1},
+        {title_h, dp_px(kGapRelatedDp), dp_px(4)},
+        {sub_h, dp_px(kGapTightDp), dp_px(2)},
+        {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
+    };
+    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
+
+    ui::draw_icon_intercom_handset(it, st.cx, vs.cy[0], icon_r,
+                                   pulse ? ctx.theme_primary : ctx.col_silver, true);
+
+    const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], title_h, dp_px(18)));
+    const UiFontView name_font = ui::pick_fitting_font(
+        peer_label.c_str(), name_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+    const std::string fit_name = fit_text_to_width_font(peer_label, name_max_w, name_font);
+    ui::shadow_print(it, st.cx, vs.cy[1], name_font, st.col_white, UiTextAlign::CENTER, fit_name.c_str());
+
+    const std::string sub_txt = (ic.kind == "area")
+                                    ? std::string("Ringing Area...")
+                                    : (!ic.peer_area.empty() ? (ic.peer_area + " \xC2\xB7 Ringing...") : std::string("Ringing..."));
+    const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], sub_h, dp_px(18)));
+    const std::string fit_sub = fit_text_to_width_font(sub_txt, sub_max_w, ctx.font_small);
+    ui::shadow_print(it, st.cx, vs.cy[2], ctx.font_small, ctx.col_silver, UiTextAlign::CENTER, fit_sub.c_str());
+
+    const int max_btn_w = std::min({ly.max_content_w(), ly.band_safe_span(vs.cy[3], cta_h, dp_px(18)), dp_px(216)});
+    const int btn_w = ui::action_pill_fit_w("Cancel", ctx.font_small, max_btn_w);
+    ui::action_pill_centered(it, st.cx, btn_w, vs.cy[3], cta_h,
+                             ctx.col_red, ui::chrome_danger_bg(),
+                             "Cancel", st.col_white, ctx.font_small,
+                             WidgetId::CALL_HANGUP_BTN, kHitTap, 0);
+    return;
+  }
+
+  // Active two-way call (full-duplex hands-free or PTT)
+  const bool talking_ptt = ic.is_ptt() && ic.talking;
+  const UiColor ring_c = ic.muted ? ctx.col_gold : (talking_ptt ? ctx.col_red : ctx.col_green);
+  render_bezel_alert_border(it, st.cx, st.cy, ring_c);
+
+  const char *hdr_txt = ic.is_full_duplex()
+                            ? "HANDS-FREE CALL"
+                            : (talking_ptt ? "SPEAKING" : "INTERCOM CALL");
+  ui::shadow_print(it, st.cx, hdr_y, ctx.font_small, st.col_white, UiTextAlign::CENTER, hdr_txt);
+
+  const uint32_t elapsed_s =
+      (ic.local_active_since_ms > 0U && st.now_ms >= ic.local_active_since_ms)
+          ? ((st.now_ms - ic.local_active_since_ms) / 1000U)
+          : 0U;
+  char dur_buf[16];
+  std::snprintf(dur_buf, sizeof(dur_buf), "%02u:%02u",
+                static_cast<unsigned>(elapsed_s / 60U),
+                static_cast<unsigned>(elapsed_s % 60U));
+
+  const int dur_h = std::max(dp_px(34), kAutoFonts.chrono);
+  const VStackItem items[4] = {
+      {title_h, 0, -1},
+      {dur_h, dp_px(kGapTightDp), dp_px(4)},
+      {sub_h, dp_px(kGapTightDp), dp_px(2)},
+      {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
+  };
+  const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
+
+  const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], title_h, dp_px(18)));
+  const UiFontView name_font = ui::pick_fitting_font(
+      peer_label.c_str(), name_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+  const std::string fit_name = fit_text_to_width_font(peer_label, name_max_w, name_font);
+  ui::shadow_print(it, st.cx, vs.cy[0], name_font, st.col_white, UiTextAlign::CENTER, fit_name.c_str());
+
+  ui::shadow_print(it, st.cx, vs.cy[1], ctx.font_chrono_time, ring_c, UiTextAlign::CENTER, dur_buf);
+
+  const char *mode_sub = ic.muted
+                             ? "Microphone Muted"
+                             : (ic.is_full_duplex()
+                                    ? "Live Two-Way Audio"
+                                    : (talking_ptt ? "Live Mic \xC2\xB7 Tap to Listen" : "Tap Speak to Talk"));
+  const UiColor sub_c = ic.muted ? ctx.col_gold : (talking_ptt ? ctx.col_red : ctx.col_silver);
+  const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], sub_h, dp_px(18)));
+  const std::string fit_sub = fit_text_to_width_font(mode_sub, sub_max_w, ctx.font_small);
+  ui::shadow_print(it, st.cx, vs.cy[2], ctx.font_small, sub_c, UiTextAlign::CENTER, fit_sub.c_str());
+
+  ui::ActionPillSpec btns[2]{};
+  if (ic.is_full_duplex()) {
+    btns[0] = {ic.muted ? "Unmute" : "Mute", WidgetId::CALL_MUTE_BTN,
+               ic.muted ? ctx.col_gold : ctx.theme_primary,
+               ic.muted ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
+               st.col_white, 0, nullptr};
+  } else {
+    btns[0] = {talking_ptt ? "Speaking" : "Speak", WidgetId::CALL_PTT_BTN,
+               talking_ptt ? ctx.col_red : ctx.theme_primary,
+               talking_ptt ? ui::chrome_danger_bg() : ui::chrome_card_bg_on(),
+               st.col_white, 0, nullptr};
+  }
+  btns[1] = {"End", WidgetId::CALL_HANGUP_BTN, ctx.col_red, ui::chrome_danger_bg(),
+             st.col_white, 0, nullptr};
+
+  const int row_max_w = std::min({ly.max_content_w(340), ly.band_safe_span(vs.cy[3], cta_h, dp_px(16)), dp_px(320)});
+  ui::action_pill_row(it, vs.cy[3], cta_h, row_max_w, dp_px(148), dp_px(10),
+                      btns, 2, ctx.font_small, dp_px(14));
+}
+
 bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
                              const SystemTakeoverState &st) {
   // 1. OTA Firmware Update In Progress
@@ -294,17 +460,23 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
     return true;
   }
 
-  // 4. ALARM / TIMER RINGING TAKEOVER (Highest Active Priority — always above Voice Assistant!)
+  // 4. ALARM / TIMER RINGING TAKEOVER (Highest Active Priority — always above Call & Voice Assistant!)
   if (st.alarm_ringing || st.timer_ringing || st.find_my_active) {
     frame_base(it, st.col_bg);
     render_alert_ringing_overlay(it, ctx, st);
     return true;
   }
 
-  // 5. VOICE ASSISTANT TAKEOVER (exempt during live doorbell PTT reply — D-066!)
+  // 4b. INTERCOM CALL TAKEOVER (Device / Area Incoming, Outgoing, Active Call)
+  if (st.intercom_call_active) {
+    frame_base(it, st.col_bg);
+    render_intercom_call_overlay(it, ctx, st);
+    return true;
+  }
+
+  // 5. VOICE ASSISTANT TAKEOVER (exempt during inline STT dictation)
   if (should_va_takeover_preempt(st.va_active, !st.va_status_text.empty(),
-                                 st.va_intercom_turn, runtime_state().nav.gui_page,
-                                 runtime_state().cameras.doorbell_live_popup_active)) {
+                                 st.inline_dictation_active, runtime_state().nav.gui_page)) {
     frame_base(it, st.col_bg);
     render_voice_assistant_overlay(it, st);
     return true;

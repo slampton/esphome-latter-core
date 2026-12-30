@@ -19,7 +19,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026122904L
+#define LATTER_CORE_REV 2026122905L
 #endif
 
 #ifndef LATTER_NOINLINE
@@ -128,11 +128,12 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
       !LATTER_HAS_VIDEO_STREAM ? 0 : (LATTER_HAS_HW_JPEG ? (LATTER_HAS_BATTERY ? 12 : 15) : 5);
   const int video_grid_fps =
       !LATTER_HAS_VIDEO_STREAM ? 0 : (LATTER_HAS_HW_JPEG ? (LATTER_HAS_BATTERY ? 6 : 8) : 2);
-  char audio_buf[96];
+  char audio_buf[112];
   std::snprintf(audio_buf, sizeof(audio_buf),
-                "{\"out_rate\":%d,\"out_ch\":%d,\"out_bits\":%d,\"in_rate\":%d}",
+                "{\"out_rate\":%d,\"out_ch\":%d,\"out_bits\":%d,\"in_rate\":%d,\"aec\":%d}",
                 static_cast<int>(LATTER_AUDIO_OUT_RATE), static_cast<int>(LATTER_AUDIO_OUT_CH),
-                static_cast<int>(LATTER_AUDIO_OUT_BITS), static_cast<int>(LATTER_AUDIO_IN_RATE));
+                static_cast<int>(LATTER_AUDIO_OUT_BITS), static_cast<int>(LATTER_AUDIO_IN_RATE),
+                static_cast<int>(LATTER_HAS_AEC != 0));
   char beacon_buf[144];
 #if defined(USE_LATTER_BEACON)
   std::snprintf(beacon_buf, sizeof(beacon_buf),

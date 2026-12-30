@@ -103,9 +103,7 @@ MusicAutoOpenResult try_auto_open_music_on_playback_start(
   const bool overlay_busy =
       pin_pad_open || rs.nav.shortcut_confirm.open || rs.nav.quick_actions_open;
   const bool game_busy = ui_bridge().active_app_keeps_awake();
-  const bool cam_busy =
-      rs.intercom.cam_call_active || rs.intercom.cam_listen_active ||
-      rs.intercom.cam_intercom_ptt_active;
+  const bool cam_busy = intercom_call_busy();
   const bool cal_busy =
       (rs.nav.gui_page == PageId::CALENDAR &&
        (rs.cal.drilldown >= CalDrilldown::ADD_STEP1 || rs.cal.dictation_field != 0U ||
@@ -568,11 +566,9 @@ void ProtoDomainReducer::reduce_cameras_(uint32_t now_ms) {
       (live_cams_hash != prev_cameras_catalog_hash_) ||
       (cs.camera_stream_url != prev_camera_stream_url_);
   const bool ss_cams_changed = (cs.screensaver_cameras != prev_screensaver_cameras_);
-  const bool talk_changed = (cs.doorbell_talk_state != prev_doorbell_talk_state_);
   prev_cameras_catalog_hash_ = live_cams_hash;
   prev_camera_stream_url_ = cs.camera_stream_url;
   prev_screensaver_cameras_ = cs.screensaver_cameras;
-  prev_doorbell_talk_state_ = cs.doorbell_talk_state;
 
   bool mark_full = false;
   bool fetch_cam = false;
@@ -617,8 +613,6 @@ void ProtoDomainReducer::reduce_cameras_(uint32_t now_ms) {
     sched_disp = true;
   }
 
-  intercom_session().sync_from_area_context(cs.doorbell_talk_state);
-
   const bool now_has_cameras = (count_configured_cameras(cs) > 0);
   const bool cameras_avail_changed = first_cameras || (now_has_cameras != prev_has_cameras_);
   prev_has_cameras_ = now_has_cameras;
@@ -635,7 +629,7 @@ void ProtoDomainReducer::reduce_cameras_(uint32_t now_ms) {
   if (r.nav.display_power_state == 0 && !r.nav.is_hibernating && !r.nav.quick_actions_open) {
     const int gp = r.nav.gui_page;
     if (cameras_avail_changed && gp == PageId::HOME) mark_full = true;
-    if (gp == PageId::CAMERAS || (gp == PageId::HOME && (cameras_avail_changed || talk_changed))) {
+    if (gp == PageId::CAMERAS || (gp == PageId::HOME && cameras_avail_changed)) {
       if (gp == PageId::HOME && r.nav.home_subpage == 0) ensure_anim = true;
       sched_disp = true;
     }
@@ -646,6 +640,49 @@ void ProtoDomainReducer::reduce_cameras_(uint32_t now_ms) {
   if (sync_cam || (r.alert.active && r.cameras.doorbell_live_popup_active)) rt.sync_camera_stream();
   if (ensure_anim) rt.ensure_ui_anim_poller();
   if (sched_disp) ui.schedule_coalesced_disp_update();
+}
+
+void ProtoDomainReducer::reduce_intercom_call_(uint32_t now_ms) {
+  const auto &prefs = persisted_prefs();
+  const auto &ic = intercom_call_state();
+  auto &rt = latter_runtime();
+  auto &ui = ui_bridge();
+
+  const bool became_ringing_in =
+      ic.is_ringing_in() &&
+      (prev_intercom_call_state_ != "ringing_in" || prev_intercom_call_id_ != ic.call_id);
+  const bool became_idle = ic.is_idle() && (prev_intercom_call_state_ != "idle");
+  prev_intercom_call_state_ = ic.state;
+  prev_intercom_call_id_ = ic.call_id;
+
+  intercom_session().sync_from_call_state(now_ms);
+  rt.sync_intercom_call_audio(now_ms);
+
+  if (became_ringing_in) {
+    rt.preempt_va_for_alert();
+    note_wake_reason(WakeReason::ALERT);
+    rt.wake_to_active();
+    if (!prefs.do_not_disturb && !prefs.bedtime_active) {
+      rt.play_alert_chime(AlertChimeId::Doorbell);
+    }
+  }
+  if (ic.is_busy() || became_idle) {
+    display_lifecycle().note_activity(now_ms);
+    ui.mark_dirty_full();
+    rt.ensure_ui_anim_poller();
+    ui.schedule_disp_update();
+  }
+}
+
+void ProtoDomainReducer::reduce_intercom_peers_(uint32_t now_ms) {
+  (void)now_ms;
+  auto &r = runtime_state();
+  auto &ui = ui_bridge();
+  if (r.nav.display_power_state == 0 && !r.nav.is_hibernating && !r.nav.quick_actions_open &&
+      r.nav.gui_page == PageId::HOME_HUB) {
+    ui.mark_dirty_full();
+    ui.schedule_coalesced_disp_update();
+  }
 }
 
 void ProtoDomainReducer::reduce_active_media_(uint32_t now_ms) {
@@ -981,7 +1018,6 @@ void ProtoDomainReducer::reduce_remote_(uint32_t now_ms) {
   if (r.remote.dictation_active && (slot_changed || !remote_has_mic_slot(r))) {
     cancel_remote_dictation("", now_ms, r);
     audio_arbitrator().cancel_echo_gate();
-    r.voice.intercom_turn = false;
     rt.abort_va();
     rt.sync_audio_hw(kHwHintNone);
   }
@@ -1139,8 +1175,12 @@ void ProtoDomainReducer::reduce(std::string_view sv_dom, uint32_t now_ms) {
     reduce_device_runtime_config_(now_ms);
   } else if (sv_dom == "home_hub_catalog" || sv_dom == "home_hub_live") {
     reduce_home_hub_(now_ms);
-  } else if (sv_dom == "cameras_catalog" || sv_dom == "cameras_live") {
+  } else if (sv_dom == "cameras_catalog") {
     reduce_cameras_(now_ms);
+  } else if (sv_dom == "intercom_call") {
+    reduce_intercom_call_(now_ms);
+  } else if (sv_dom == "intercom_peers") {
+    reduce_intercom_peers_(now_ms);
   } else if (sv_dom == "active_media") {
     reduce_active_media_(now_ms);
   } else if (sv_dom == "remote_catalog" || sv_dom == "remote_live") {
@@ -1683,6 +1723,8 @@ void reset_runtime_state(bool preserve_hooks) {
   reinit_in_place(home_hub_state());
   reinit_in_place(area_ctx_state());
   reinit_in_place(cameras_state());
+  reinit_in_place(intercom_call_state());
+  reinit_in_place(intercom_peers_state());
   reinit_in_place(media_state());
   reinit_in_place(remote_state());
   reinit_in_place(weather_state());
@@ -1894,8 +1936,7 @@ void CameraSupervisorController::step_250ms(uint32_t now_ms) {
           sched_disp = true;
         }
       } else if (rs.cameras.hud_active && !rs.cameras.quick_reply_open &&
-                 !cam_call_active() && !cam_listen_active() &&
-                 !rs.voice.intercom_turn && !touch_active &&
+                 !intercom_call_busy() && !touch_active &&
                  (now_ms - rs.cameras.hud_timer >= cam_hud_ms)) {
         rs.cameras.hud_active = false;
         mark_full = true;
@@ -2026,8 +2067,7 @@ void run_power_supervisor_1s(uint32_t now_ms) {
       display_lifecycle().note_activity(now_ms);
       want_note_act = true;
     }
-    const bool popup_intercom_active =
-        rs.alert.active && (cam_call_active() || cam_listen_active() || cam_intercom_ptt_active());
+    const bool popup_intercom_active = rs.alert.active && intercom_call_busy();
     if (!rs.hw_usb_connected &&
         ((rs.nav.gui_page == PageId::TOOLS &&
           (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT ||
@@ -2049,8 +2089,7 @@ void run_power_supervisor_1s(uint32_t now_ms) {
   const uint32_t rth_ms = return_to_home_timeout_ms(prefs);
   const bool media_playing_1s =
       rt.is_local_mp_playing() || (media_state().state == "playing");
-  const bool cam_busy_1s =
-      cam_call_active() || cam_listen_active() || cam_intercom_ptt_active();
+  const bool cam_busy_1s = intercom_call_busy();
   if (!touch_active && rs.nav.display_power_state != 2 && rth_ms > 0U &&
       touch_idle_ms >= rth_ms &&
       should_return_to_home_on_idle(rs, prefs, media_playing_1s, cam_busy_1s)) {

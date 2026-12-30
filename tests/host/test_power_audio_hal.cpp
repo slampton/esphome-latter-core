@@ -1014,7 +1014,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026122904L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026122905L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1969,16 +1969,15 @@ void test_audio_path_and_intercom_arbitrator() {
   ic.reset();
   cameras_state().records = {CameraRecord{"camera.front_door", "Front Door", "porch", 0U, ""}};
   runtime_state().cameras.selected_idx = 0;
-  ic.start_call(20000U);
-  LATTER_CHECK(ic.phase() == IntercomPhase::TwoWayListening && cam_call_active());
-  LATTER_CHECK(ic.begin_ptt(20200U, true));
-  LATTER_CHECK(!ic.finish_ptt_stt("", 20500U));
-  LATTER_CHECK(ic.begin_ptt(21000U, true));
+  ic.start_call(20000U, true);
+  LATTER_CHECK(ic.phase() == IntercomPhase::TwoWayActive && cam_call_active());
+  LATTER_CHECK(!outbox.frames.empty() && outbox.frames.back().find("\"intercom_call\"") != std::string::npos);
+  LATTER_CHECK(outbox.frames.back().find("\"call_doorbell\"") != std::string::npos);
   outbox.frames.clear();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&outbox);
-  LATTER_CHECK(ic.finish_ptt_stt("Leave it on the porch", 21500U));
-  LATTER_CHECK(!outbox.frames.empty() && outbox.frames.back().find("talk_message") != std::string::npos);
+  ic.send_quick_reply("Leave it on the porch", 21500U);
+  LATTER_CHECK(!outbox.frames.empty() && outbox.frames.back().find("\"quick_reply\"") != std::string::npos);
   ic.reset();
   arb.reset();
 
@@ -2482,12 +2481,15 @@ void test_compiled_camera_and_power_supervisors() {
   (void)apply_media_idle_finish_state(67000U);
   LATTER_CHECK(r_au.nav.sleep_start_time == 67000U);
   LATTER_CHECK(!begin_dictation_session_state(DictationTarget::Broadcast, false, 68000U));
-  LATTER_CHECK(begin_dictation_session_state(DictationTarget::Broadcast, true, 69000U) && r_au.voice.intercom_turn);
+  start_broadcast_dictation(69000U, r_au);
+  LATTER_CHECK(begin_dictation_session_state(DictationTarget::Broadcast, true, 69000U) &&
+               r_au.intercom.broadcast_dictation_active);
   start_remote_dictation(69500U);
   LATTER_CHECK(!begin_dictation_session_state(DictationTarget::Remote, false, 69500U));
   LATTER_CHECK(!r_au.remote.dictation_active && r_au.remote.action_feedback == "Assist pipeline offline");
   start_remote_dictation(70000U);
-  LATTER_CHECK(begin_dictation_session_state(DictationTarget::Remote, true, 70000U) && r_au.voice.intercom_turn);
+  LATTER_CHECK(begin_dictation_session_state(DictationTarget::Remote, true, 70000U) &&
+               r_au.remote.dictation_active);
   LATTER_CHECK(r_au.remote.dictation_active && r_au.remote.action_feedback == "Listening...");
   LATTER_CHECK(preempt_va_for_alert_state(70500U, true));
   LATTER_CHECK(!r_au.remote.dictation_active);
@@ -2641,16 +2643,14 @@ void test_compiled_camera_and_power_supervisors() {
     hw.mp_announcing = false;
     rs_hw.voice.active = false;
 
-    // 7. D-066: Doorbell live listen keeps speaker ON + ducks music; PTT mutes speaker
+    // 7. True two-way intercom call keeps speaker ON + ducks music + stops MWW + unmutes mic
+    intercom_call_state().state = "active";
+    intercom_call_state().duplex = "full";
     cam_call_active() = true;
-    cam_listen_active() = true;
     d = resolve_audio_hw_state(27000U, hw);
-    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked);
-    cam_intercom_ptt_active() = true;
-    d = resolve_audio_hw_state(27100U, hw, kHwHintCaptureMute);
-    LATTER_CHECK(!d.speaker_path_on && d.dac_muted);
-    cam_intercom_ptt_active() = false;
-    cam_listen_active() = false;
+    LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked && !d.mww_should_run && !d.mic_muted);
+    intercom_call_state().state = "idle";
+    intercom_call_state().duplex.clear();
     cam_call_active() = false;
 
     // 8. Self-expiring dma_drain_mute holds DAC muted while speaker path remains enabled
@@ -2861,13 +2861,15 @@ void test_compiled_camera_and_power_supervisors() {
       intercom_session().reset();
       intercom_session().start_listen(10000U);
       LATTER_CHECK(cam_listen_active());
-      // Unrelated area_context push before HA confirms "listening" must NOT clobber optimistic cam_listen_active.
-      intercom_session().sync_from_area_context("idle");
-      LATTER_CHECK(cam_listen_active());
-      // HA confirms "listening", then later transitions to "idle" -> clears cam_listen_active cleanly.
-      intercom_session().sync_from_area_context("listening");
-      LATTER_CHECK(cam_listen_active());
-      intercom_session().sync_from_area_context("idle");
+      // Server confirms active listen_only call, then transitions to idle -> clears cleanly.
+      intercom_call_state().state = "active";
+      intercom_call_state().kind = "doorbell";
+      intercom_call_state().duplex = "listen";
+      intercom_session().sync_from_call_state(10200U);
+      LATTER_CHECK(cam_listen_active() && intercom_session().phase() == IntercomPhase::LiveListenOnly);
+      intercom_call_state().state = "idle";
+      intercom_call_state().duplex.clear();
+      intercom_session().sync_from_call_state(10500U);
       LATTER_CHECK(!cam_listen_active() && intercom_session().phase() == IntercomPhase::Idle);
 
       std::vector<CameraRecord> cams;
@@ -3016,8 +3018,7 @@ void test_video_fetchers_and_intercom() {
     LATTER_CHECK(!rs.alert.active && !rs.cameras.doorbell_live_popup_active);
   }
 
-  // 7. 1-tap Talk (start_call_ptt -> finish_ptt_stt emits resume_listen=true without premature listen_start)
-  //    + active_audio_cam_entity pinned across camera switches
+  // 7. Unified two-way doorbell call + instant listen->talk upgrade + active_audio_cam_entity pinned
   {
     reset_runtime_state();
     auto &rs = runtime_state();
@@ -3037,26 +3038,28 @@ void test_video_fetchers_and_intercom() {
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     bind_test_rpc_outbox(&outbox);
 
-    intercom_session().start_call_ptt(1000U);
-    LATTER_CHECK(outbox.frames.empty());  // No premature listen_start during active PTT mic capture!
-    LATTER_CHECK(cam_call_active() && cam_intercom_ptt_active() && !cam_listen_active());
+    intercom_session().start_listen(1000U);
+    LATTER_CHECK(outbox.frames.size() == 1U);
+    LATTER_CHECK(outbox.frames[0].find("\"intercom_call\"") != std::string::npos);
+    LATTER_CHECK(outbox.frames[0].find("\"listen_doorbell\"") != std::string::npos);
+    LATTER_CHECK(cam_listen_active() && !cam_call_active());
     LATTER_CHECK(rs.intercom.active_audio_cam_entity == "camera.front");
 
-    // Simulate camera switch before PTT finishes: active_audio_cam_entity stays pinned to camera.front
+    // Upgrade to full 2-way call; active_audio_cam_entity stays pinned across camera switch
     rs.cameras.selected_idx = 1;
-    LATTER_CHECK(intercom_session().finish_ptt_stt("Leave it at the door", 1500U));
-    LATTER_CHECK(outbox.frames.size() == 1U);
-    LATTER_CHECK(outbox.frames[0].find("\"doorbell_intercom\"") != std::string::npos);
-    LATTER_CHECK(outbox.frames[0].find("\"talk_message\"") != std::string::npos);
-    LATTER_CHECK(outbox.frames[0].find("\"camera.front\"") != std::string::npos);
-    LATTER_CHECK(outbox.frames[0].find("\"resume_listen\":\"true\"") != std::string::npos);
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    bind_test_rpc_outbox(&outbox);
+    intercom_session().start_call(1500U, false);
+    LATTER_CHECK(outbox.frames.size() == 2U);
+    LATTER_CHECK(outbox.frames[1].find("\"call_doorbell\"") != std::string::npos);
+    LATTER_CHECK(outbox.frames[1].find("\"aec_available\":\"0\"") != std::string::npos);
+    LATTER_CHECK(cam_call_active() && cam_listen_active());
 
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     bind_test_rpc_outbox(&outbox);
     intercom_session().stop_call(2000U);
-    LATTER_CHECK(outbox.frames.size() == 2U);
-    LATTER_CHECK(outbox.frames[1].find("\"listen_stop\"") != std::string::npos);
-    LATTER_CHECK(outbox.frames[1].find("\"camera.front\"") != std::string::npos);
+    LATTER_CHECK(outbox.frames.size() == 3U);
+    LATTER_CHECK(outbox.frames[2].find("\"hangup\"") != std::string::npos);
     LATTER_CHECK(rs.intercom.active_audio_cam_entity.empty());
 
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};

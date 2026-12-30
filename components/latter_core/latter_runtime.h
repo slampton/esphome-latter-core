@@ -21,6 +21,7 @@
 #include "hal_battery.h"
 #include "hal_display_lifecycle.h"
 #include "hal_imu_qmi8658.h"
+#include "hal_intercom_audio.h"
 #include "hal_link_report.h"
 #include "hal_panel_power.h"
 #include "hal_radio_policy.h"
@@ -87,7 +88,8 @@ enum class MixerSlot : uint8_t {
   Media = 0,
   Announcement = 1,
   Sound = 2,
-  COUNT = 3,
+  Intercom = 3,
+  COUNT = 4,
 };
 
 enum class MediaPlayerSlot : uint8_t {
@@ -189,6 +191,7 @@ struct SpeakerAdapter {
   float (*get_volume_fn)(void *){nullptr};
   void (*set_volume_fn)(void *, float){nullptr};
   void (*start_with_info_fn)(void *, uint8_t, uint8_t, uint32_t){nullptr};
+  size_t (*play_fn)(void *, const uint8_t *, size_t, uint32_t){nullptr};
   void (*stop_fn)(void *){nullptr};
   void (*duck_fn)(void *, uint8_t, uint32_t){nullptr};
 };
@@ -199,7 +202,10 @@ struct MicAdapter {
   bool (*is_stopped_fn)(void *){nullptr};
   bool (*get_mute_fn)(void *){nullptr};
   void (*set_mute_fn)(void *, bool){nullptr};
+  void (*start_fn)(void *){nullptr};
+  void (*stop_fn)(void *){nullptr};
   void (*add_echo_cb_fn)(void *){nullptr};
+  void (*add_intercom_cb_fn)(void *){nullptr};
 };
 
 struct MwwAdapter {
@@ -488,6 +494,22 @@ class LatterRuntime final : public ILatterRuntime,
     a.is_stopped_fn = +[](void *c) -> bool { return static_cast<SrcT *>(c)->is_stopped(); };
     a.is_played_out_fn = +[](void *c) -> bool { return static_cast<SrcT *>(c)->is_played_out(); };
     a.has_buffered_fn = +[](void *c) -> bool { return static_cast<SrcT *>(c)->has_buffered_data(); };
+    a.start_with_info_fn = +[](void *c, uint8_t bits, uint8_t ch, uint32_t rate) {
+      auto *s = static_cast<SrcT *>(c);
+      using StreamInfoT = std::remove_cvref_t<decltype(s->get_audio_stream_info())>;
+      s->set_audio_stream_info(StreamInfoT(bits, ch, rate));
+      if (s->is_stopped()) {
+        s->start();
+      }
+    };
+    a.play_fn = +[](void *c, const uint8_t *data, size_t len, uint32_t timeout_ms) -> size_t {
+#ifdef USE_ESP32
+      return static_cast<SrcT *>(c)->play(data, len, pdMS_TO_TICKS(timeout_ms));
+#else
+      (void)timeout_ms;
+      return static_cast<SrcT *>(c)->play(data, len);
+#endif
+    };
     a.stop_fn = +[](void *c) { static_cast<SrcT *>(c)->stop(); };
     a.duck_fn = +[](void *c, uint8_t db, uint32_t dur_ms) {
       if constexpr (requires(SrcT *s) { s->apply_ducking(db, dur_ms); }) {
@@ -505,11 +527,24 @@ class LatterRuntime final : public ILatterRuntime,
     a.is_stopped_fn = +[](void *c) -> bool { return static_cast<MicT *>(c)->is_stopped(); };
     a.get_mute_fn = +[](void *c) -> bool { return static_cast<MicT *>(c)->get_mute_state(); };
     a.set_mute_fn = +[](void *c, bool m) { static_cast<MicT *>(c)->set_mute_state(m); };
+    a.start_fn = +[](void *c) { static_cast<MicT *>(c)->start(); };
+    a.stop_fn = +[](void *c) { static_cast<MicT *>(c)->stop(); };
     if (is_i2s_raw) {
       a.add_echo_cb_fn = +[](void *c) {
         static_cast<MicT *>(c)->add_data_callback([](const auto &cap) {
           if (cap.stream_info.get_bits_per_sample() == 16) {
             echo_meter_feed(cap.data.data(), cap.data.size());
+          }
+        });
+      };
+    } else {
+      a.add_intercom_cb_fn = +[](void *c) {
+        static_cast<MicT *>(c)->add_data_callback([](const auto &cap) {
+          if (cap.stream_info.get_bits_per_sample() == 16 &&
+              cap.stream_info.get_channels() == 1 && !cap.data.empty()) {
+            intercom_audio_client().on_mic_pcm16(
+                reinterpret_cast<const int16_t *>(cap.data.data()),
+                cap.data.size() / sizeof(int16_t));
           }
         });
       };
@@ -892,7 +927,16 @@ class LatterRuntime final : public ILatterRuntime,
   void speaker_join_target(uint32_t now_ms) noexcept override;
   void speaker_unjoin_target(uint32_t now_ms) noexcept override;
   void stop_doorbell_audio() noexcept override;
-  void start_doorbell_ptt() noexcept override;
+  void intercom_call_device(std::string_view target_slug, uint32_t now_ms) noexcept override;
+  void intercom_call_area(std::string_view area_id, uint32_t now_ms) noexcept override;
+  void intercom_call_doorbell(bool listen_only, uint32_t now_ms) noexcept override;
+  void intercom_answer_call(uint32_t now_ms) noexcept override;
+  void intercom_decline_call(uint32_t now_ms) noexcept override;
+  void intercom_hangup_call(uint32_t now_ms) noexcept override;
+  void intercom_toggle_mute(uint32_t now_ms) noexcept override;
+  void intercom_set_ptt(bool talking, uint32_t now_ms) noexcept override;
+  void intercom_quick_reply(std::string_view message, uint32_t now_ms) noexcept override;
+  void sync_intercom_call_audio(uint32_t now_ms) noexcept override;
   void start_dictation(DictationTarget target) noexcept override;
 
   void fetch_remote_art_debounced() noexcept override;
@@ -951,13 +995,14 @@ class LatterRuntime final : public ILatterRuntime,
     WaitPaBiasSettle,
     WaitMwwAdcSettle,
     WaitMicRunning,
+    WaitIntercomMicReady,
+    WaitIntercomMicRunning,
   };
 
   enum class AudioHwCont : uint8_t {
     None = 0,
     StartVaNow,
     StartVaWakeWord,
-    StartDoorbellPttVa,
     StartDictationVa,
     FinishBeginVaTts,
     FinishLocalPlay,
@@ -966,6 +1011,7 @@ class LatterRuntime final : public ILatterRuntime,
     StartChimeClip,
     StartGameSfxClip,
     ResumeMusicAfterDrain,
+    StartIntercomMic,
   };
 
   enum class VaDrainStage : uint8_t {
@@ -1046,6 +1092,7 @@ class LatterRuntime final : public ILatterRuntime,
   void tick_motion_200ms_(uint32_t now_ms) noexcept;
   void tick_audio_arbitrator_(uint32_t now_ms) noexcept;
   void stop_doorbell_audio_and_hw_(uint32_t now_ms) noexcept;
+  void stop_doorbell_audio_blocking_(uint32_t wait_ms) noexcept;
 
   static bool spk_unplayed_(const SpeakerAdapter &s) noexcept;
   static bool spk_running_unplayed_(const SpeakerAdapter &s) noexcept;
@@ -1162,6 +1209,9 @@ class LatterRuntime final : public ILatterRuntime,
 
   PowerStage power_stage_{PowerStage::Idle};
   uint32_t power_stage_ms_{0U};
+
+  bool intercom_mic_owned_{false};
+  bool intercom_paused_music_{false};
 };
 
 LatterRuntime *&global_latter_runtime_ptr() noexcept;

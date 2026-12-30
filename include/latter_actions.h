@@ -125,12 +125,14 @@ void emit_calendar_delete_event_impl(std::string_view calendar_entity,
                                      std::string_view uid,
                                      std::string_view recurrence_id);
 void emit_intercom_broadcast_impl(std::string_view message);
-void emit_doorbell_intercom_impl(std::string_view action,
-                                 std::string_view camera_entity,
-                                 int camera_index,
-                                 std::string_view message,
-                                 std::string_view noise_reduction,
-                                 bool resume_listen = false);
+void emit_intercom_call_impl(std::string_view action,
+                             std::string_view call_id,
+                             std::string_view target_id,
+                             std::string_view camera_entity,
+                             int camera_index,
+                             std::string_view message,
+                             std::string_view noise_reduction,
+                             bool aec_available);
 void emit_save_custom_color_impl(std::string_view hex_color, uint32_t client_seq = 0);
 void emit_save_custom_color_rgb_impl(uint32_t rgb24, uint32_t client_seq = 0);
 bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32_t &out_effects);
@@ -371,15 +373,17 @@ inline void emit_intercom_broadcast(std::string_view message) {
   detail::emit_intercom_broadcast_impl(message);
 }
 
-// 13. doorbell_intercom
-inline void emit_doorbell_intercom(std::string_view action,
-                                   std::string_view camera_entity,
-                                   int camera_index = 0,
-                                   std::string_view message = "",
-                                   std::string_view noise_reduction = "strong",
-                                   bool resume_listen = false) {
-  detail::emit_doorbell_intercom_impl(
-      action, camera_entity, camera_index, message, noise_reduction, resume_listen);
+// 13. intercom_call (unified Device/Area/Doorbell two-way audio + quick reply)
+inline void emit_intercom_call(std::string_view action,
+                               std::string_view call_id = "",
+                               std::string_view target_id = "",
+                               std::string_view camera_entity = "",
+                               int camera_index = -1,
+                               std::string_view message = "",
+                               std::string_view noise_reduction = "strong",
+                               bool aec_available = false) {
+  detail::emit_intercom_call_impl(action, call_id, target_id, camera_entity, camera_index,
+                                  message, noise_reduction, aec_available);
 }
 
 // 14. save_custom_color

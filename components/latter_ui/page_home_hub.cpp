@@ -49,7 +49,7 @@ void draw_home_hub_tab_glyph(Rgb565Surface &it, int tab_id,
 const char *home_hub_more_tile_label(int tab_id) noexcept {
   switch (tab_id) {
     case HomeHubTab::ALARM:      return "Security";
-    case HomeHubTab::INTERCOM:   return "Broadcast";
+    case HomeHubTab::INTERCOM:   return "Intercom";
     case HomeHubTab::THERMOSTAT: return "Thermostat";
     case HomeHubTab::ENTRY:      return "Entry";
     case HomeHubTab::VACUUM:
@@ -278,16 +278,114 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   const bool show_fb = dictating ||
                        is_feedback_active(ctx.now_ms, rs.intercom.broadcast_feedback_ms,
                                           kBroadcastFeedbackDurationMs, rs.intercom.broadcast_feedback);
+  const auto &peers = intercom_peers_state().peers;
+  const bool has_peers = !peers.empty();
+  const bool is_broadcast = (rs.intercom.subtab != 0) || dictating || !has_peers;
+
   if (show_fb && !rs.intercom.broadcast_feedback.empty()) {
     const std::string fit_fb = fit_text_to_width_font(
         rs.intercom.broadcast_feedback, safe_span(layout().hdr_y, 16), ctx.font_small);
     render_page_header(it, cx, fit_fb, ctx.font_small);
   } else {
-    render_page_header(it, cx, "BROADCAST", ctx.font_small);
+    render_page_header(it, cx, has_peers ? "INTERCOM" : "BROADCAST", ctx.font_small);
   }
 
   const auto &ly = layout();
+  if (has_peers) {
+    const int seg_h = home_hub_intercom_seg_h();
+    const int seg_hit_h = std::max(seg_h, ly.min_row_hit_px());
+    const int seg_cy = content_top + seg_hit_h / 2;
+    const int seg_w = std::min({ly.list_card_w, ly.band_safe_span(seg_cy, seg_hit_h, dp_px(16)), dp_px(280)});
+    ui::segmented_toggle(it, cx, seg_cy, seg_w, seg_h,
+                         "Call", "Broadcast", is_broadcast,
+                         ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate,
+                         WidgetId::HUB_INTERCOM_TAB_CALL, WidgetId::HUB_INTERCOM_TAB_BROADCAST,
+                         /*row_hit_tier=*/true);
+  }
+
+  const int list_top = home_hub_intercom_list_top(has_mode_bar, has_peers);
   const int min_hit = UiLayout::mm_to_px(7.0f);
+  const int bounce_y = edge_bounce().offset_px(
+      PageId::HOME_HUB, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
+
+  if (!is_broadcast) {
+    const int peer_cnt = static_cast<int>(peers.size());
+    if (peer_cnt <= 0) {
+      runtime_state().intercom.peer_page = 0;
+      render_empty_state(it, cx, (list_top + content_bot) / 2,
+                         "No Devices available to call", ctx.font_small, ctx.col_slate);
+      return;
+    }
+
+    const int per_pg = home_hub_intercom_peers_per_page(has_mode_bar);
+    const int total_pages = std::max(1, (peer_cnt + per_pg - 1) / per_pg);
+    const int pips_inset = (total_pages > 1) ? 24 : 14;
+    int &cur_pg = runtime_state().intercom.peer_page;
+    cur_pg = std::clamp(cur_pg, 0, total_pages - 1);
+    const int base_idx = cur_pg * per_pg;
+    const int vis_cnt = std::min(per_pg, peer_cnt - base_idx);
+
+    const int rows_avail = std::max(40, content_bot - list_top);
+    const int min_gap = std::max(4, dp_px(6));
+    const int max_row_h = (rows_avail - std::max(0, per_pg - 1) * min_gap) / per_pg;
+    const int min_card_h = std::max(34, std::min(ly.min_row_hit_px(), ly.slot5_h));
+    const int card_h = std::clamp(std::min(ly.slot5_h, max_row_h), min_card_h, dp_px(62));
+    const int std_gap = std::max(min_gap, ly.slot5_stride - ly.slot5_h);
+    const int eff_gap = (vis_cnt > 1)
+                            ? std::clamp((rows_avail - vis_cnt * card_h) / (vis_cnt - 1), min_gap, std_gap)
+                            : 0;
+    const int block_h = vis_cnt * card_h + std::max(0, vis_cnt - 1) * eff_gap;
+    const int start_y0 = list_top + std::max(0, (rows_avail - block_h) / 2);
+    const int top_cy = start_y0 + card_h / 2;
+    const int bot_cy = start_y0 + std::max(0, vis_cnt - 1) * (card_h + eff_gap) + card_h / 2;
+    const int stack_w = std::min({ly.list_card_w,
+                                  ly.band_safe_span(top_cy, card_h, dp_px(pips_inset)),
+                                  ly.band_safe_span(bot_cy, card_h, dp_px(pips_inset))});
+
+    const int draw_cnt = std::min(vis_cnt, kMaxIntercomRowHitSlots);
+    for (int i = 0; i < draw_cnt; ++i) {
+      const int g_idx = base_idx + i;
+      const auto &p = peers[static_cast<size_t>(g_idx)];
+      const int cy_r = start_y0 + i * (card_h + eff_gap) + card_h / 2 + bounce_y;
+      const bool ready = p.is_callable();
+      const char *sub_txt = p.is_area()
+                                ? "Area"
+                                : (!p.area.empty() ? p.area.c_str() : nullptr);
+      const char *badge = nullptr;
+      UiColor badge_c = ctx.col_slate;
+      if (!ready) {
+        if (p.status == 'b') {
+          badge = "Busy";
+          badge_c = ctx.col_warm_gold;
+        } else if (p.status == 'd') {
+          badge = "DND";
+          badge_c = ctx.col_slate;
+        } else {
+          badge = "Offline";
+          badge_c = ctx.col_gray;
+        }
+      }
+      const char *mdi = p.is_area()
+                            ? "mdi:home-group"
+                            : (ready ? "mdi:phone" : "mdi:phone-off");
+      ui::list_row(it, cx, cy_r, stack_w, card_h,
+                   p.name.empty() ? p.id.c_str() : p.name.c_str(), sub_txt,
+                   ui::chrome_card_bg_off(),
+                   ready ? ui::chrome_card_brd_on() : ui::chrome_card_brd_off(),
+                   ready ? ctx.col_white : ctx.col_slate,
+                   ctx.col_slate, ctx.font_small,
+                   static_cast<uint16_t>(WidgetId::INTERCOM_PEER_BASE + i),
+                   kHitTap, static_cast<int16_t>(g_idx),
+                   mdi, badge, badge_c);
+    }
+    if (total_pages > 1) {
+      render_vertical_page_pips(it, cur_pg > 0, cur_pg + 1 < total_pages,
+                                ctx.col_bg, ctx.theme_primary,
+                                has_mode_bar ? ly.mode_bar_zone_top() : (SCREEN_H - dp_px(16)));
+    }
+    return;
+  }
+
   const auto &phrases = hub.broadcast_phrase_list;
   const int total_cnt = static_cast<int>(phrases.size());
 
@@ -301,7 +399,7 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
   const Color speak_bg = dictating ? ui::chrome_danger_bg() : ui::chrome_card_bg_off();
   const char *speak_mdi = dictating ? "mdi:microphone-off" : "mdi:microphone";
 
-  const int per_pg = home_hub_broadcast_per_page(has_mode_bar);
+  const int per_pg = home_hub_broadcast_per_page(has_mode_bar, has_peers);
   const int total_pages = std::max(1, (total_cnt + per_pg - 1) / per_pg);
   const int pips_inset = (total_pages > 1) ? 24 : 14;
   const int speak_cy = content_bot - speak_h / 2 - std::max(2, dp_px(4));
@@ -309,7 +407,7 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
 
   if (total_cnt <= 0) {
     home_hub_broadcast_page() = 0;
-    const int empty_cy = (content_top + rows_bot) / 2;
+    const int empty_cy = (list_top + rows_bot) / 2;
     render_empty_state(it, cx, empty_cy,
                        "No Quick Phrases configured", ctx.font_small, ctx.col_slate);
     const int speak_w = std::min({std_speak_w, ly.band_safe_span(speak_cy, speak_h, dp_px(14))});
@@ -320,7 +418,7 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
     return;
   }
 
-  const int rows_avail = std::max(40, rows_bot - content_top);
+  const int rows_avail = std::max(40, rows_bot - list_top);
   const int min_gap = std::max(4, dp_px(6));
   const int max_row_h = (rows_avail - std::max(0, per_pg - 1) * min_gap) / per_pg;
   const int min_card_h = std::max(34, std::min(ly.min_row_hit_px(), ly.slot5_h));
@@ -335,14 +433,12 @@ LATTER_NOINLINE void render_intercom_tab(Rgb565Surface &it, const UiFrameContext
                           ? std::clamp((rows_avail - vis_cnt * card_h) / (vis_cnt - 1), min_gap, std_gap)
                           : 0;
   const int block_h = vis_cnt * card_h + std::max(0, vis_cnt - 1) * eff_gap;
-  const int start_y0 = content_top + std::max(0, (rows_avail - block_h) / 2);
+  const int start_y0 = list_top + std::max(0, (rows_avail - block_h) / 2);
   const int top_cy = start_y0 + card_h / 2;
   const int bot_cy = start_y0 + std::max(0, vis_cnt - 1) * (card_h + eff_gap) + card_h / 2;
   const int stack_w = std::min({ly.list_card_w,
                                 ly.band_safe_span(top_cy, card_h, dp_px(pips_inset)),
                                 ly.band_safe_span(bot_cy, card_h, dp_px(pips_inset))});
-  const int bounce_y = edge_bounce().offset_px(
-      PageId::HOME_HUB, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
 
   const int draw_cnt = std::min(vis_cnt, kMaxIntercomRowHitSlots);
   for (int i = 0; i < draw_cnt; ++i) {
@@ -910,14 +1006,16 @@ class HomeHubAppModule final : public IApp {
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.thermostat_idx + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.entry_page + 1)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.broadcast_page + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.intercom.subtab + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.intercom.peer_page + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ (intercom_peers_state().state_rev + 1U)) * 16777619U;
+    hh_sig = (hh_sig ^ (intercom_call_state().state_rev + 1U)) * 16777619U;
     hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.vacuum_idx + 1)) * 16777619U;
     hh_sig = (hh_sig ^ hh.local_mutation_seq) * 16777619U;
     const uint32_t flags =
         (rs.intercom.cam_call_active ? 1U : 0U) |
         (rs.intercom.cam_listen_active ? 2U : 0U) |
-        (rs.intercom.cam_intercom_ptt_active ? 4U : 0U) |
         (!rs.intercom.cam_intercom_status.empty() ? 16U : 0U) |
-        (rs.voice.intercom_turn ? 128U : 0U) |
         (rs.voice.vad_active ? 256U : 0U) |
         (rs.intercom.broadcast_dictation_active ? (1U << 17) : 0U) |
         (hh.more_open ? (1U << 20) : 0U) |
@@ -939,12 +1037,22 @@ class HomeHubAppModule final : public IApp {
     const int swipe_bot_y = hh_has_bar ? ly.mode_bar_zone_top() : SCREEN_H;
     if (home_hub_tab() == HomeHubTab::INTERCOM &&
         !broadcast_dictation_active(rs) && ev.v_dir != 0 && ev.start_y < swipe_bot_y) {
-      const int total_cnt = home_hub_state().broadcast_phrase_count();
-      const int per_pg = home_hub_broadcast_per_page(hh_has_bar);
-      const int tot_pg = std::max(1, (total_cnt + per_pg - 1) / per_pg);
-      bool changed = false;
-      home_hub_broadcast_page() = touch_detail::step_v_pager_swipe(
-          home_hub_broadcast_page(), 0, tot_pg - 1, ev.v_dir, false, PageId::HOME_HUB, ev.now_ms, changed);
+      const bool has_peers = !intercom_peers_state().peers.empty();
+      if (has_peers && rs.intercom.subtab == 0) {
+        const int peer_cnt = static_cast<int>(intercom_peers_state().peers.size());
+        const int per_pg = home_hub_intercom_peers_per_page(hh_has_bar);
+        const int tot_pg = std::max(1, (peer_cnt + per_pg - 1) / per_pg);
+        bool changed = false;
+        rs.intercom.peer_page = touch_detail::step_v_pager_swipe(
+            rs.intercom.peer_page, 0, tot_pg - 1, ev.v_dir, false, PageId::HOME_HUB, ev.now_ms, changed);
+      } else {
+        const int total_cnt = home_hub_state().broadcast_phrase_count();
+        const int per_pg = home_hub_broadcast_per_page(hh_has_bar, has_peers);
+        const int tot_pg = std::max(1, (total_cnt + per_pg - 1) / per_pg);
+        bool changed = false;
+        home_hub_broadcast_page() = touch_detail::step_v_pager_swipe(
+            home_hub_broadcast_page(), 0, tot_pg - 1, ev.v_dir, false, PageId::HOME_HUB, ev.now_ms, changed);
+      }
       ev.rt->schedule_disp();
       return true;
     }

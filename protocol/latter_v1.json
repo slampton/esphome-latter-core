@@ -1,8 +1,8 @@
 {
   "contract_version": 1,
   "wire_encoding": "json",
-  "protocol_rev": 1,
-  "min_protocol_rev": 1,
+  "protocol_rev": 2,
+  "min_protocol_rev": 2,
   "capabilities": {
     "json_v1": 0,
     "hkdf_pin": 1,
@@ -111,7 +111,10 @@
     "notify_title_max_bytes": 64,
     "notify_message_max_bytes": 160,
     "icon_pack_chunk_size": 16,
-    "icon_pack_max_bytes": 1024
+    "icon_pack_max_bytes": 1024,
+    "intercom_peers_max": 32,
+    "intercom_peer_name_max_bytes": 32,
+    "intercom_call_id_max_bytes": 24
   },
   "wake_word_presets": [
     {
@@ -484,17 +487,97 @@
         }
       ]
     },
-    "cameras_live": {
-      "cpp_enum_name": "CamerasLiveField",
-      "max_fields": 6,
-      "max_payload_bytes": 512,
-      "description": "Fast-tick doorbell talkback state",
+    "intercom_call": {
+      "cpp_enum_name": "IntercomCallField",
+      "max_fields": 14,
+      "max_payload_bytes": 1024,
+      "description": "Fast-tick active or ringing two-way intercom or doorbell audio call state",
       "fields": [
         {
-          "name": "doorbell_talk_state",
-          "cpp_enum": "DOORBELL_TALK_STATE",
+          "name": "call_id",
+          "cpp_enum": "CALL_ID",
           "type": "string",
-          "description": "Doorbell talkback state (idle|listening|talking)"
+          "description": "Active or ringing call session identifier; empty when idle"
+        },
+        {
+          "name": "state",
+          "cpp_enum": "STATE",
+          "type": "string",
+          "description": "Call lifecycle state (idle|ringing_in|ringing_out|active)"
+        },
+        {
+          "name": "kind",
+          "cpp_enum": "KIND",
+          "type": "string",
+          "description": "Call kind (device|area|doorbell); empty when idle"
+        },
+        {
+          "name": "peer_id",
+          "cpp_enum": "PEER_ID",
+          "type": "string",
+          "description": "Remote peer device slug, Area ID, or camera entity ID; empty when idle"
+        },
+        {
+          "name": "peer_name",
+          "cpp_enum": "PEER_NAME",
+          "type": "string",
+          "description": "Friendly display name of the remote peer, Area, or doorbell camera"
+        },
+        {
+          "name": "peer_area",
+          "cpp_enum": "PEER_AREA",
+          "type": "string",
+          "description": "Friendly Area name of the remote peer; empty when not applicable"
+        },
+        {
+          "name": "camera_entity",
+          "cpp_enum": "CAMERA_ENTITY",
+          "type": "entity_id",
+          "description": "Doorbell camera entity ID when kind is doorbell; empty otherwise"
+        },
+        {
+          "name": "duplex",
+          "cpp_enum": "DUPLEX",
+          "type": "string",
+          "description": "Negotiated audio duplex mode (full|ptt|listen); empty when idle"
+        },
+        {
+          "name": "muted",
+          "cpp_enum": "MUTED",
+          "type": "bool",
+          "description": "1 if this Device's call microphone is muted, else 0"
+        },
+        {
+          "name": "talking",
+          "cpp_enum": "TALKING",
+          "type": "bool",
+          "description": "1 if this Device is actively transmitting voice audio, else 0"
+        },
+        {
+          "name": "ws_url",
+          "cpp_enum": "WS_URL",
+          "type": "url",
+          "description": "Signed LAN-only WebSocket URL for 16 kHz PCM16 binary audio frames when state is active; empty otherwise"
+        },
+        {
+          "name": "started_at",
+          "cpp_enum": "STARTED_AT",
+          "type": "u32",
+          "description": "Unix epoch seconds when the call entered active state (0 when idle or ringing)"
+        }
+      ]
+    },
+    "intercom_peers": {
+      "cpp_enum_name": "IntercomPeersField",
+      "max_fields": 4,
+      "max_payload_bytes": 4096,
+      "description": "Callable Latter Devices and Areas directory with live availability status",
+      "fields": [
+        {
+          "name": "peers",
+          "cpp_enum": "PEERS",
+          "type": "array",
+          "description": "JSON array of callable intercom targets [{id,n,a,k,s}] (id, name, area/count, kind d|a, status r|b|d|o; up to 32)"
         }
       ]
     },
@@ -2179,15 +2262,17 @@
         "message"
       ]
     },
-    "doorbell_intercom": {
-      "description": "Doorbell talkback and live audio actions (listen_start, listen_stop, talk_message, quick_reply)",
+    "intercom_call": {
+      "description": "Unified two-way intercom and doorbell call control (call_device, call_area, call_doorbell, listen_doorbell, answer, decline, hangup, mute, unmute, ptt_start, ptt_stop, quick_reply)",
       "fields": [
         "action",
+        "call_id",
+        "target_id",
         "camera_entity",
         "camera_index",
         "message",
         "noise_reduction",
-        "resume_listen"
+        "aec_available"
       ]
     },
     "save_custom_color": {

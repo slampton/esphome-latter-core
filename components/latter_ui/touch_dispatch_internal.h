@@ -205,8 +205,8 @@ inline bool handle_tile_grid_chevron_tap(uint16_t wid,
 
 inline void stop_dictation_common_(latter_core::DeviceRuntimeState &rs,
                                    const UiTouchRuntime &rt) {
+  (void)rs;
   latter_core::audio_arbitrator().cancel_echo_gate();
-  rs.voice.intercom_turn = false;
   latter_core::latter_runtime().abort_va();
   rt.apply_power_policy();
   latter_core::latter_runtime().sync_audio_hw(latter_core::kHwHintNone);

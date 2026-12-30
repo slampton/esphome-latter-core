@@ -908,8 +908,10 @@ std::string build_verify_wire_dump() {
   out += std::to_string(cs.records.size());
   out += ",\"doorbell_reply_count\":";
   out += std::to_string(cs.reply_phrases.size());
-  out += ",\"doorbell_talk_state\":";
-  json_append_escaped(out, cs.doorbell_talk_state);
+  out += ",\"intercom_call_state\":";
+  json_append_escaped(out, intercom_call_state().state);
+  out += ",\"intercom_peer_count\":";
+  out += std::to_string(intercom_peers_state().peers.size());
   out += "}";
 
   out += ",\"shortcuts\":{\"dock_count\":";
@@ -1203,6 +1205,7 @@ int main(int argc, char **argv) {
       {"games", latter_test::run_games_tests},
       {"tile_grid", latter_test::run_tile_grid_tests},
       {"music_v3", latter_test::test_music_app_v3_d059},
+      {"intercom_audio", latter_test::run_intercom_audio_tests},
   };
 
   std::string filter_csv;

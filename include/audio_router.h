@@ -457,13 +457,14 @@ class AudioPathArbitrator {
 AudioPathArbitrator &audio_arbitrator() noexcept;
 
 // ------------------------------------------------------------------------------
-// IntercomSessionController: Deterministic Doorbell Call, Live Listen & PTT FSM
+// IntercomSessionController: Unified Device/Area/Doorbell Two-Way Audio FSM
 // ------------------------------------------------------------------------------
 enum class IntercomPhase : uint8_t {
   Idle = 0,
-  LiveListenOnly = 1,
-  TwoWayListening = 2,
-  TwoWayPttTx = 3,
+  RingingOut = 1,
+  RingingIn = 2,
+  LiveListenOnly = 3,
+  TwoWayActive = 4,
 };
 
 class IntercomSessionController {
@@ -475,21 +476,21 @@ class IntercomSessionController {
 
   IntercomPhase phase() const noexcept { return phase_; }
 
-  void emit_current_cmd();
+  void call_device(std::string_view target_slug, uint32_t now_ms, bool aec_available);
+  void call_area(std::string_view area_id, uint32_t now_ms, bool aec_available);
   void start_listen(uint32_t now_ms);
-  void start_call(uint32_t now_ms);
-  void start_call_ptt(uint32_t now_ms);
+  void start_call(uint32_t now_ms, bool aec_available);
+  void answer_call(uint32_t now_ms, bool aec_available);
+  void decline_call(uint32_t now_ms);
   void stop_call(uint32_t now_ms);
   void stop_call_with_hw(uint32_t now_ms);
-  bool resume_listen(uint32_t now_ms);
-  bool begin_ptt(uint32_t now_ms, bool api_connected);
-  // Returns true if stt_text was non-empty and talk_message was emitted; false if resumed listen.
-  bool finish_ptt_stt(std::string_view stt_text, uint32_t now_ms);
-  void sync_from_area_context(std::string_view talk_state) noexcept;
+  void toggle_mute(uint32_t now_ms);
+  void set_ptt(bool talking, uint32_t now_ms);
+  void send_quick_reply(std::string_view message, uint32_t now_ms);
+  void sync_from_call_state(uint32_t now_ms) noexcept;
 
  private:
   IntercomPhase phase_{IntercomPhase::Idle};
-  bool last_remote_talk_listening_{false};
   HostStopHwFn host_stop_hw_{nullptr};
 };
 
@@ -543,6 +544,7 @@ struct AudioHwSnapshot {
   bool media_mix_running{false};
   bool ann_mix_running{false};
   bool snd_mix_running{false};
+  bool intercom_mix_running{false};
   bool sound_player_playing{false};
   bool phys_spk_running{false};
   bool phys_spk_buffered{false};

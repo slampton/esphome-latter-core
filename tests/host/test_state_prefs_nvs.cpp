@@ -9,9 +9,10 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
   LATTER_CHECK(sizeof(latter_core::PrefMask) == 32U);
   LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 90U);
-  LATTER_CHECK(latter_core::kProtocolRev == 1 && latter_core::kMinProtocolRev == 1);
+  LATTER_CHECK(latter_core::kProtocolRev == 2 && latter_core::kMinProtocolRev == 2);
   LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapJsonV1) != 0U);
   LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapHkdfPin) != 0U);
+  LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapTwoWayAudio) != 0U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 94U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsPatchField::COUNT) == 4U);
   LATTER_CHECK(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT) == 11U);
@@ -20,7 +21,8 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(static_cast<size_t>(latter_core::HomeHubCatalogField::COUNT) == 8U);
   LATTER_CHECK(static_cast<size_t>(latter_core::HomeHubLiveField::COUNT) == 6U);
   LATTER_CHECK(static_cast<size_t>(latter_core::CamerasCatalogField::COUNT) == 7U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::CamerasLiveField::COUNT) == 1U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::IntercomCallField::COUNT) == 12U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::IntercomPeersField::COUNT) == 1U);
   LATTER_CHECK(static_cast<size_t>(latter_core::RemoteCatalogField::COUNT) == 4U);
   LATTER_CHECK(static_cast<size_t>(latter_core::RemoteLiveField::COUNT) == 10U);
   LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 6U);
@@ -108,14 +110,16 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"proto_rev\":1") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"proto_rev\":2") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"aec\":" + std::to_string(LATTER_HAS_AEC ? 1 : 0)) !=
+               std::string::npos);
   const uint32_t exp_proto_caps =
       latter_core::kFirmwareProtoCapsMask | (LATTER_HAS_GAMES ? latter_core::kProtoCapGames : 0U);
   LATTER_CHECK(full_manifest.find("\"proto_caps\":" + std::to_string(exp_proto_caps)) !=
                std::string::npos);
   LATTER_CHECK(full_manifest.find("\"games\":" + std::to_string(LATTER_HAS_GAMES ? 1 : 0)) !=
                std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122904") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122905") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);

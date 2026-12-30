@@ -342,8 +342,7 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
     if (p.settings_access_policy_enum() != SettingsAccessPolicy::Open) {
       rs.nav.settings_pin_unlocked = false;
     }
-    const bool cam_busy =
-        cam_call_active() || cam_listen_active() || cam_intercom_ptt_active();
+    const bool cam_busy = intercom_call_busy();
     if (!p.home_screen_enabled && !cam_busy && !ui.is_on_anchor_root()) {
       want_nav_start = true;
     } else {
@@ -516,7 +515,8 @@ void dismiss_active_alert_banner(uint32_t now_ms) {
   auto &ui = ui_bridge();
   const bool was_live_popup = rs.cameras.doorbell_live_popup_active;
   if (!is_camera_view_active(rs) &&
-      (cam_call_active() || cam_listen_active() || cam_intercom_ptt_active())) {
+      (cam_listen_active() || cam_call_active() ||
+       (intercom_call_state().is_doorbell() && intercom_call_busy()))) {
     intercom_session().stop_call_with_hw(now_ms);
   }
   if (ab.advance_next(now_ms)) {

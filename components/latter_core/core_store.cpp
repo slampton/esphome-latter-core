@@ -39,6 +39,8 @@ MediaState g_media_state LATTER_CORE_INIT_EARLY{};
 HomeHubState g_home_hub_state LATTER_CORE_INIT_EARLY{};
 AreaContextState g_area_ctx_state LATTER_CORE_INIT_EARLY{};
 CamerasState g_cameras_state LATTER_CORE_INIT_EARLY{};
+IntercomCallState g_intercom_call_state LATTER_CORE_INIT_EARLY{};
+IntercomPeersState g_intercom_peers_state LATTER_CORE_INIT_EARLY{};
 RemoteState g_remote_state LATTER_CORE_INIT_EARLY{};
 WeatherState g_weather_state LATTER_CORE_INIT_EARLY{};
 CalendarState g_calendar_state LATTER_CORE_INIT_EARLY{};
@@ -54,6 +56,7 @@ CoreStoreFootprint core_store_footprint() noexcept {
   constexpr size_t dyn = sizeof(g_runtime_state) + sizeof(g_media_state) +
                        sizeof(g_home_hub_state) + sizeof(g_area_ctx_state) +
                        sizeof(g_cameras_state) +
+                       sizeof(g_intercom_call_state) + sizeof(g_intercom_peers_state) +
                        sizeof(g_remote_state) + sizeof(g_weather_state) +
                        sizeof(g_calendar_state) + sizeof(g_shortcuts_state);
   return CoreStoreFootprint{pod, dyn, pod + dyn};

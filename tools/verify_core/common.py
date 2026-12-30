@@ -393,6 +393,7 @@ CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool, bool]]]] = {
         "in_rate": ("LATTER_AUDIO_IN_RATE", False, False),
         "dac_vol_min": ("LATTER_AUDIO_DAC_VOL_MIN_PM", False, False),
         "dac_vol_max": ("LATTER_AUDIO_DAC_VOL_MAX_PM", False, False),
+        "aec": ("LATTER_HAS_AEC", True, False),
     },
     "capabilities": {
         "imu": ("LATTER_HAS_IMU", True, False),

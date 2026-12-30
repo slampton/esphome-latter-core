@@ -178,6 +178,16 @@
 #ifndef LATTER_AUDIO_IN_RATE
 #define LATTER_AUDIO_IN_RATE 16000
 #endif
+#ifndef LATTER_HAS_TWO_WAY_AUDIO
+#define LATTER_HAS_TWO_WAY_AUDIO 1
+#endif
+#ifndef LATTER_HAS_AEC
+#if LATTER_CHIP_P4
+#define LATTER_HAS_AEC 1
+#else
+#define LATTER_HAS_AEC 0
+#endif
+#endif
 #ifndef LATTER_AUDIO_DAC_VOL_MIN_PM
 #define LATTER_AUDIO_DAC_VOL_MIN_PM 480
 #endif

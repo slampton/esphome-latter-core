@@ -1067,8 +1067,11 @@ bool dispatch_proto_domain_push(std::string_view domain, std::string_view payloa
   if (domain == "cameras_catalog") {
     return parse_proto_cameras_catalog_payload(payload, cameras_state());
   }
-  if (domain == "cameras_live") {
-    return parse_proto_cameras_live_payload(payload, cameras_state());
+  if (domain == "intercom_call") {
+    return parse_proto_intercom_call_payload(payload, now_ms, intercom_call_state());
+  }
+  if (domain == "intercom_peers") {
+    return parse_proto_intercom_peers_payload(payload, intercom_peers_state());
   }
   if (domain == "active_media") {
     return parse_proto_media_payload(payload, media_state(), now_ms);

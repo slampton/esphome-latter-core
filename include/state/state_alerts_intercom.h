@@ -220,20 +220,84 @@ struct IntercomRuntimeState {
   std::string broadcast_message = "Dinner is ready";
   std::string broadcast_feedback = "";
   uint32_t broadcast_feedback_ms = 0;
-  std::string cam_action = "listen_start";
+  int subtab = 0;          // 0 = Call (2-way peers), 1 = Broadcast (1-way TTS)
+  int peer_page = 0;
+  std::string cam_action = "listen_doorbell";
   std::string cam_message = "Please leave it at the door.";
   std::string active_audio_cam_entity = "";
-  bool cam_resume_listen = false;
   uint32_t cam_status_ms = 0;
   bool broadcast_dictation_active = false;
   bool cam_call_active = false;
   bool cam_listen_active = false;
-  bool cam_intercom_ptt_active = false;
   std::string cam_intercom_status = "";
   uint32_t last_cam_live_fetch_ms = 0;
   uint32_t cam_error_backoff_until_ms = 0;
   bool cam_download_in_progress = false;
 };
+
+struct IntercomPeerRecord {
+  std::string id{};
+  std::string name{};
+  std::string area{};
+  char kind{'d'};    // 'd' = Device, 'a' = Area
+  char status{'r'};  // 'r' = ready, 'b' = busy, 'd' = dnd/bedtime, 'o' = offline
+
+  constexpr bool is_area() const noexcept { return kind == 'a'; }
+  constexpr bool is_callable() const noexcept { return status == 'r'; }
+};
+
+struct IntercomPeersState {
+  uint32_t epoch = 0;
+  uint32_t rev = 0;
+  uint32_t state_rev = 0;
+  std::vector<IntercomPeerRecord> peers{};
+};
+
+struct IntercomCallState {
+  uint32_t epoch = 0;
+  uint32_t rev = 0;
+  uint32_t state_rev = 0;
+  std::string call_id{};
+  std::string state = "idle";  // idle | ringing_in | ringing_out | active
+  std::string kind{};          // "" | device | area | doorbell
+  std::string peer_id{};
+  std::string peer_name{};
+  std::string peer_area{};
+  std::string camera_entity{};
+  std::string duplex{};        // "" | full | ptt | listen
+  bool muted = false;
+  bool talking = false;
+  std::string ws_url{};
+  uint32_t started_at = 0;
+  uint32_t local_active_since_ms = 0;
+
+  bool is_idle() const noexcept { return state.empty() || state == "idle"; }
+  bool is_ringing_in() const noexcept { return state == "ringing_in"; }
+  bool is_ringing_out() const noexcept { return state == "ringing_out"; }
+  bool is_active() const noexcept { return state == "active"; }
+  bool is_busy() const noexcept { return !is_idle(); }
+  bool is_doorbell() const noexcept { return kind == "doorbell"; }
+  bool is_full_duplex() const noexcept { return duplex == "full"; }
+  bool is_ptt() const noexcept { return duplex == "ptt"; }
+  bool is_listen_only() const noexcept { return duplex == "listen"; }
+};
+
+extern IntercomCallState g_intercom_call_state;
+extern IntercomPeersState g_intercom_peers_state;
+
+inline IntercomCallState &intercom_call_state() noexcept {
+  return g_intercom_call_state;
+}
+
+inline IntercomPeersState &intercom_peers_state() noexcept {
+  return g_intercom_peers_state;
+}
+
+bool parse_proto_intercom_call_payload(std::string_view payload,
+                                       uint32_t now_ms = 0U,
+                                       IntercomCallState &st = intercom_call_state());
+bool parse_proto_intercom_peers_payload(std::string_view payload,
+                                        IntercomPeersState &st = intercom_peers_state());
 
 
 struct CamerasRuntimeState {
@@ -312,7 +376,6 @@ struct CamerasState {
 
   std::string camera_snapshot_url = "";
   std::string camera_stream_url = "";
-  std::string doorbell_talk_state = "";
   std::string screensaver_cameras = "";
   std::vector<CameraRecord> records{};
   std::vector<std::string> reply_phrases{};
@@ -338,7 +401,6 @@ inline CamerasState &cameras_state() noexcept {
 }
 
 bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState &st = cameras_state());
-bool parse_proto_cameras_live_payload(std::string_view payload, CamerasState &st = cameras_state());
 
 inline int append_cameras_records(std::string_view raw, std::vector<CameraRecord> &out,
                                   int max_slots = MAX_CAMERA_SLOTS) {

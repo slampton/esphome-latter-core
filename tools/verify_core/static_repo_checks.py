@@ -295,9 +295,11 @@ def _check_cpp_hygiene_file(path: Path, rel: str, failures: list[str]) -> None:
             "(false on ESP32-S3 + PSRAM under ESP-IDF -mdisable-hardware-atomics; "
             "assert sizeof(...) <= 4 instead)"
         )
-    if re.search(r'"hangup"', clean_cpp):
+    m_retired_db = re.search(r'"(listen_start|listen_stop|talk_message|doorbell_intercom)"', clean_cpp)
+    if m_retired_db:
         failures.append(
-            f"[PHANTOM RPC] {rel} references retired 'hangup' doorbell action (use 'listen_stop')"
+            f"[PHANTOM RPC] {rel} references retired doorbell action {m_retired_db.group(1)!r} "
+            "(use canonical intercom_call actions)"
         )
     if rel in ("include/ui_gfx.h", "components/latter_ui/latter_ui_bridge.cpp") and re.search(
         r"#\s*if\s+!?\s*LATTER_CHIP_P4\b", clean_cpp

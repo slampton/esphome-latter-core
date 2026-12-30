@@ -105,6 +105,7 @@ struct HomeActivitiesMemoKey {
   std::string cal_raw{};
   bool intercom_on{false};
   std::string doorbell_st{};
+  std::string intercom_peer{};
   bool operator==(const HomeActivitiesMemoKey &) const = default;
 };
 
@@ -384,12 +385,7 @@ bool is_wake_greeting_fading(uint32_t now_ms, bool enabled) {
 }
 
 bool is_doorbell_or_intercom_active() {
-  const auto &cs = cameras_state();
-  const auto &rs = runtime_state();
-  const bool db_live = !cs.doorbell_talk_state.empty() && cs.doorbell_talk_state != "idle" &&
-                       cs.doorbell_talk_state != "off" && cs.doorbell_talk_state != "unavailable" &&
-                       cs.doorbell_talk_state != "unknown";
-  return db_live || rs.voice.intercom_turn || cam_call_active() || cam_listen_active();
+  return intercom_call_busy();
 }
 
 bool is_home_activity_carousel_animating(uint32_t now_ms) {
@@ -477,13 +473,12 @@ int collect_home_activities(
   };
 
   if (is_doorbell_or_intercom_active() && count < kMaxHomeActivity) {
-    const auto &cs = cameras_state();
+    const auto &ic = intercom_call_state();
     std::string lbl = "Intercom • Live";
-    if (cam_call_active() || cam_listen_active() ||
-        (!cs.doorbell_talk_state.empty() && cs.doorbell_talk_state != "idle" &&
-         cs.doorbell_talk_state != "off" && cs.doorbell_talk_state != "unavailable" &&
-         cs.doorbell_talk_state != "unknown")) {
+    if (ic.is_doorbell() || cam_call_active() || cam_listen_active()) {
       lbl = "Doorbell • Live";
+    } else if (!ic.peer_name.empty()) {
+      lbl = ic.peer_name + " • Live";
     }
     push_item({6, 0, true, true, true, std::move(lbl)});
   }
@@ -682,7 +677,8 @@ LATTER_NOINLINE const HomeActivityItem *collect_home_activities_cached(
   cur_key.src_mask = activity_source_mask();
   cur_key.cal_raw = cs.summary;
   cur_key.intercom_on = is_doorbell_or_intercom_active();
-  cur_key.doorbell_st = cameras_state().doorbell_talk_state;
+  cur_key.doorbell_st = intercom_call_state().state;
+  cur_key.intercom_peer = intercom_call_state().peer_name;
 
   if (s_memo_count < 0 || !(s_memo_key == cur_key)) {
     s_memo_count = collect_home_activities(

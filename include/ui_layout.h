@@ -246,7 +246,8 @@ inline bool can_go_home(const latter_core::DeviceRuntimeState &rt = latter_core:
                         bool extra_alert_ringing = false) {
   if (rt.nav.gui_page == latter_core::PageId::HOME ||
       rt.nav.gui_page == latter_core::PageId::CLOCK ||
-      extra_alert_ringing || rt.alarms.ringing || rt.timers.ringing || rt.alarms.find_my_active) {
+      extra_alert_ringing || rt.alarms.ringing || rt.timers.ringing ||
+      rt.alarms.find_my_active || latter_core::intercom_call_takeover_active()) {
     return false;
   }
   if (rt.nav.shortcut_confirm.open || rt.nav.quick_actions_open) return false;

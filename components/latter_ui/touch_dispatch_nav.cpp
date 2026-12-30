@@ -83,11 +83,11 @@ void leave_active_app(DeviceRuntimeState &rs,
   if (next_page != PageId::CAMERAS) {
     if (is_camera_view_active(rs) || rs.cameras.doorbell_live_popup_active) {
       leave_home_hub_cameras_if_active(rs, rt, now_ms);
-    } else if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+    } else if (intercom_call_busy() && intercom_call_state().is_doorbell()) {
       intercom_session().stop_call_with_hw(now_ms);
     }
-  } else if (force_stop_intercom &&
-             (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active())) {
+  }
+  if (force_stop_intercom && intercom_call_busy()) {
     intercom_session().stop_call_with_hw(now_ms);
   }
   stop_calendar_dictation_if_active(rs, rt, now_ms);
@@ -817,10 +817,47 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     }
   }
 
-  // Priority 2: Voice Assistant Takeover (exempt during live doorbell PTT reply — D-066!)
+  // Priority 1b: Intercom Call Takeover (Device / Area Incoming, Outgoing, Active Call)
+  if (intercom_call_takeover_active()) {
+    gest.active = false;
+    last_screen_wake_ms() = now_ms;
+    const HitRegion *c_hit = frame_hits().hit_test(tx, ty, kHitTap);
+    const uint16_t cwid = (c_hit != nullptr) ? c_hit->widget_id : WidgetId::NONE;
+    const uint32_t tkey = make_tap_target_key(253, cwid, 0);
+    if (cwid == WidgetId::CALL_ANSWER_BTN &&
+        touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      latter_runtime().intercom_answer_call(now_ms);
+      mark_dirty_full();
+      rt.schedule_disp();
+    } else if (cwid == WidgetId::CALL_DECLINE_BTN &&
+               touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      latter_runtime().intercom_decline_call(now_ms);
+      mark_dirty_full();
+      rt.schedule_disp();
+    } else if (cwid == WidgetId::CALL_HANGUP_BTN &&
+               touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      latter_runtime().intercom_hangup_call(now_ms);
+      mark_dirty_full();
+      rt.schedule_disp();
+    } else if (cwid == WidgetId::CALL_MUTE_BTN &&
+               touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      latter_runtime().intercom_toggle_mute(now_ms);
+      mark_dirty_full();
+      rt.schedule_disp();
+    } else if (cwid == WidgetId::CALL_PTT_BTN &&
+               touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      latter_runtime().intercom_set_ptt(!intercom_call_state().talking, now_ms);
+      mark_dirty_full();
+      rt.schedule_disp();
+    }
+    return true;
+  }
+
+  // Priority 2: Voice Assistant Takeover (exempt during inline STT dictation)
+  const bool inline_dict = cal_dictation_active(rs) || broadcast_dictation_active(rs) ||
+                           remote_dictation_active(rs);
   if (should_va_takeover_preempt(rs.voice.active, !rs.voice.status_text.empty(),
-                                 rs.voice.intercom_turn, rs.nav.gui_page,
-                                 rs.cameras.doorbell_live_popup_active)) {
+                                 inline_dict, rs.nav.gui_page)) {
     gest.active = false;
     last_screen_wake_ms() = now_ms;
     latter_runtime().cancel_va();
@@ -1089,23 +1126,20 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
   const uint16_t nwid = (n_hit != nullptr) ? n_hit->widget_id : WidgetId::NONE;
   const bool is_cam_notif = !rs.alert.camera_url.empty() || !rs.alert.camera_entity.empty();
 
-  // Live PTT banner tap during P4 live doorbell popup sends reply immediately without dismissing popup
-  if (rs.voice.intercom_turn && nwid == WidgetId::CAM_PTT_BANNER_STOP) {
-    latter_runtime().abort_va();
-    intercom_session().resume_listen(now_ms);
-    latter_runtime().sync_camera_stream();
-    rt.apply_power_policy();
-    mark_dirty_full();
-    rt.schedule_disp();
-    return;
-  }
-
   if (is_cam_notif && rs.cameras.doorbell_live_popup_active) {
+    const auto &ic = intercom_call_state();
+    const bool db_busy = ic.is_busy() && ic.is_doorbell();
+    const bool db_twoway = (db_busy && !ic.is_listen_only()) || cam_call_active();
+    const bool db_listen = (db_busy && ic.is_listen_only()) || cam_listen_active();
     if (nwid == WidgetId::NOTIF_ANSWER_BTN) {
-      if (cam_call_active() || cam_listen_active()) {
-        intercom_session().stop_call_with_hw(now_ms);
+      if (!touch_router().allow_tap(
+              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
+        return;
+      }
+      if (db_twoway || db_listen) {
+        latter_runtime().intercom_hangup_call(now_ms);
       } else {
-        intercom_session().start_listen(now_ms);
+        latter_runtime().intercom_call_doorbell(/*listen_only=*/true, now_ms);
       }
       latter_runtime().sync_camera_stream();
       mark_dirty_full();
@@ -1113,10 +1147,17 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       return;
     }
     if (nwid == WidgetId::NOTIF_TALK_BTN) {
-      if (!cam_call_active()) {
-        intercom_session().start_call_ptt(now_ms);
+      if (!touch_router().allow_tap(
+              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
+        return;
       }
-      latter_runtime().start_doorbell_ptt();
+      if (!db_twoway) {
+        latter_runtime().intercom_call_doorbell(/*listen_only=*/false, now_ms);
+      } else if (ic.is_full_duplex()) {
+        latter_runtime().intercom_toggle_mute(now_ms);
+      } else {
+        latter_runtime().intercom_set_ptt(!ic.talking, now_ms);
+      }
       latter_runtime().sync_camera_stream();
       mark_dirty_full();
       rt.schedule_disp();
@@ -1155,8 +1196,8 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
     }
     if (nwid == WidgetId::NOTIF_DISMISS_BTN) {
       rs.cameras.doorbell_live_popup_active = false;
-      if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
-        intercom_session().stop_call_with_hw(now_ms);
+      if (intercom_call_busy()) {
+        latter_runtime().intercom_hangup_call(now_ms);
       }
       latter_runtime().stop_camera_stream();
       latter_runtime().dismiss_notification(now_ms);

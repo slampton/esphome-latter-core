@@ -342,7 +342,8 @@ struct SystemTakeoverState {
   UiStrView va_status_text{};
   bool va_tts_received{false};
   bool va_vad_active{false};
-  bool va_intercom_turn{false};
+  bool inline_dictation_active{false};
+  bool intercom_call_active{false};
   UiStrView va_visual_profile_opt{};
   bool notif_active{false};
   int notif_queue_total{1};

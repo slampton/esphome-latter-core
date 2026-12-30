@@ -2759,8 +2759,8 @@ void test_remote_overhaul_m3_touch_and_mode_bar() {
     rs.remote.remote_caps = 0U;
     LATTER_CHECK(remote_mode_bar_count(rs) == 3);
     LATTER_CHECK(remote_vol_slot_index(rs) == 2);
-    LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::REMOTE, false));
-    LATTER_CHECK(should_va_takeover_preempt(true, true, false, PageId::REMOTE, false));
+    LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::REMOTE));
+    LATTER_CHECK(should_va_takeover_preempt(true, true, false, PageId::REMOTE));
 
     rs.remote.remote_caps = kRemCapTextInput;
     LATTER_CHECK(remote_has_mic_slot(rs));
@@ -4408,7 +4408,6 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
     rs.nav.gui_page = PageId::CAMERAS;
     rs.cameras.tab = CamerasTab::SINGLE;
     rs.cameras.quick_reply_open = false;
-    rs.voice.intercom_turn = false;
     prefs.camera_framing = 0U;      // Uncropped
     prefs.camera_stream_mode = 0U;  // Auto / live stream
     cameras_state().camera_stream_url = "http://10.0.0.1/api/latter/camera_stream";

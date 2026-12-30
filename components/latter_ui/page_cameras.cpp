@@ -343,15 +343,6 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
     render_camera_video_placeholder(it, ctx, vp, cam_title, sub, ctx.col_slate);
   }
 
-  // Live Doorbell PTT Banner (D-066): NEVER hide live video during talk!
-  if (rs.voice.intercom_turn) {
-    const int banner_y = SCREEN_H - dp_px(LATTER_ROUND_DISPLAY ? 76 : 60);
-    const int tap_h = std::max(1, banner_y - ly.min_hit_px() / 2 - dp_px(8));
-    frame_hits().add_rect(0, 0, SCREEN_W, tap_h, WidgetId::CAM_VIDEO_TAP, kHitTap);
-    render_doorbell_ptt_banner(it, ctx, banner_y);
-    return;
-  }
-
   // Configurable auto-hiding HUD (0 = Always On; keep HUD visible while talking/listening)
   const bool show_hud = is_camera_hud_visible(rs, prefs);
   if (!show_hud) {
@@ -386,23 +377,42 @@ void render_cameras_single_or_pinned_tab(Rgb565Surface &it, const UiFrameContext
   const bool can_reply = (cam != nullptr) && cam->show_reply();
   const bool can_unlock = (cam != nullptr) && cam->has_unlock();
 
+  const auto &ic = intercom_call_state();
+  const bool db_busy = ic.is_busy() && ic.is_doorbell();
+  const bool db_listen = (db_busy && ic.is_listen_only()) || cam_listen_active();
+  const bool db_twoway = (db_busy && !ic.is_listen_only()) || cam_call_active();
+
   ui::ActionPillSpec btns[4]{};
   int btn_cnt = 0;
-  if (can_listen) {
-    const bool act = cam_listen_active() || cam_call_active();
+  if (can_listen || db_listen || db_twoway) {
+    const bool active = db_listen || db_twoway;
+    const char *lbl = db_twoway ? "End" : (db_listen ? "Stop" : "Listen");
     btns[btn_cnt++] = {
-        act ? "Mute" : "Listen", WidgetId::CAM_LISTEN_BTN,
-        act ? ctx.theme_primary : ui::chrome_card_brd_on(),
-        act ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
-        ctx.col_white, 0, act ? "mdi:volume-off" : "mdi:volume-high"};
+        lbl, WidgetId::CAM_LISTEN_BTN,
+        active ? ctx.col_red : ui::chrome_card_brd_on(),
+        active ? ui::chrome_danger_bg() : ui::chrome_card_bg_off(),
+        ctx.col_white, 0, active ? "mdi:phone-hangup" : "mdi:volume-high"};
   }
   if (can_talk) {
-    const bool act = cam_intercom_ptt_active();
+    const char *talk_lbl = "Talk";
+    UiColor talk_brd = ctx.theme_primary;
+    UiColor talk_bg = ui::chrome_card_bg_on();
+    const char *talk_mdi = "mdi:microphone";
+    if (db_twoway) {
+      if (ic.is_full_duplex()) {
+        talk_lbl = ic.muted ? "Unmute" : "Mute";
+        talk_brd = ic.muted ? ctx.col_gold : ctx.theme_primary;
+        talk_bg = ic.muted ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off();
+        talk_mdi = ic.muted ? "mdi:microphone-off" : "mdi:microphone";
+      } else {
+        talk_lbl = ic.talking ? "Speaking" : "Speak";
+        talk_brd = ic.talking ? ctx.col_red : ctx.theme_primary;
+        talk_bg = ic.talking ? ui::chrome_danger_bg() : ui::chrome_card_bg_on();
+        talk_mdi = ic.talking ? "mdi:microphone" : "mdi:microphone-outline";
+      }
+    }
     btns[btn_cnt++] = {
-        act ? "Stop" : "Talk", WidgetId::CAM_PTT_BTN,
-        act ? ctx.col_red : ctx.theme_primary,
-        act ? ui::chrome_danger_bg() : ui::chrome_card_bg_on(),
-        ctx.col_white, 0, act ? "mdi:microphone-off" : "mdi:microphone"};
+        talk_lbl, WidgetId::CAM_PTT_BTN, talk_brd, talk_bg, ctx.col_white, 0, talk_mdi};
   }
   if (can_reply && btn_cnt < 4) {
     btns[btn_cnt++] = {"Reply", WidgetId::CAM_REPLY_MENU_BTN,
@@ -777,33 +787,6 @@ bool blit_rgb565_fitted_frame(Rgb565Surface &it, const uint16_t *src,
   return true;
 }
 
-void render_doorbell_ptt_banner(Rgb565Surface &it, const UiFrameContext &ctx,
-                                int center_y) {
-  const auto &rs = runtime_state();
-  const auto &ly = layout();
-  const int bh = std::max(dp_px(44), ly.min_hit_px());
-  const int bw = ui::compute_uniform_stack_w(center_y, center_y, bh, std::min(ly.max_content_w(340), dp_px(340)), dp_px(16));
-  const int bx0 = ctx.cx - bw / 2;
-  const int by0 = center_y - bh / 2;
-  const UiColor brd = rs.voice.vad_active ? ctx.col_green : ctx.col_gold;
-
-  render_card_box(it, bx0, by0, bw, bh, ui::chrome_card_bg_on(), brd, bh / 2, GlassVariant::Clear);
-
-  // Live VAD pulse indicator on left
-  const int dot_x = bx0 + dp_px(20);
-  const bool pulse_hi = ((ctx.now_ms / 240U) % 2U) == 0U;
-  const int dot_r = std::max(4, dp_px(rs.voice.vad_active && pulse_hi ? 7 : 5));
-  fast_filled_circle_aa(it, dot_x, center_y, dot_r, brd);
-
-  const char *msg = (ly.frame.w_dp < 380) ? "Listening... Tap"
-                                          : "Listening... (Tap to send)";
-  const std::string fit_msg = fit_text_to_width_font(msg, std::max(40, bw - dp_px(46)), ctx.font_small);
-  ui::shadow_print(it, bx0 + dp_px(34), center_y, ctx.font_small, ctx.col_white,
-                   TextAlign::CENTER_LEFT, fit_msg.c_str());
-
-  frame_hits().add_rect(bx0, by0, bw, bh, WidgetId::CAM_PTT_BANNER_STOP, kHitTap);
-}
-
 // ==============================================================================
 // Page 13: Dedicated Cameras App (Grid / Single / Carousel / Optional Pinned)
 // ==============================================================================
@@ -876,15 +859,17 @@ class CamerasAppModule final : public IApp {
     cm_sig = (cm_sig ^ static_cast<uint32_t>(video_client().state())) * 16777619U;
     cm_sig = (cm_sig ^ static_cast<uint32_t>(ctx.camera_snapshot_art.width)) * 16777619U;
     cm_sig = (cm_sig ^ static_cast<uint32_t>(ctx.camera_snapshot_art.height)) * 16777619U;
+    const auto &ic = intercom_call_state();
+    cm_sig = (cm_sig ^ (ic.state_rev + 1U)) * 16777619U;
     const uint32_t flags =
         (rs.intercom.cam_call_active ? 1U : 0U) |
         (rs.intercom.cam_listen_active ? 2U : 0U) |
-        (rs.intercom.cam_intercom_ptt_active ? 4U : 0U) |
+        (ic.muted ? 4U : 0U) |
         (rs.cameras.landscape_mode ? 8U : 0U) |
         (!rs.intercom.cam_intercom_status.empty() ? 16U : 0U) |
         (rs.cameras.hud_active ? 32U : 0U) |
         (rs.cameras.carousel_paused ? 64U : 0U) |
-        (rs.voice.intercom_turn ? 128U : 0U) |
+        (ic.talking ? 128U : 0U) |
         (rs.voice.vad_active ? 256U : 0U) |
         (static_cast<uint32_t>(prefs.camera_default_view & 3U) << 9) |
         (static_cast<uint32_t>(prefs.camera_carousel_interval & 3U) << 11) |
@@ -902,7 +887,7 @@ class CamerasAppModule final : public IApp {
   bool on_swipe(const SwipeEvent &ev) override {
     auto &rs = runtime_state();
     const auto &ly = layout();
-    if (rs.voice.intercom_turn || ev.rt == nullptr) return false;
+    if (ev.rt == nullptr) return false;
     const auto &cs = cameras_state();
     const auto &cams = resolved_camera_records(cs);
     const int c_total = static_cast<int>(cams.size());
@@ -964,7 +949,7 @@ class CamerasAppModule final : public IApp {
       }
       if (rs.cameras.tab == CamerasTab::SINGLE) {
         touch_detail::commit_swipe_gesture(ev.now_ms);
-        if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+        if (intercom_call_busy()) {
           intercom_session().stop_call_with_hw(ev.now_ms);
         }
         rs.cameras.selected_idx = step_wrap(rs.cameras.selected_idx, ev.h_dir, c_total);
@@ -980,7 +965,7 @@ class CamerasAppModule final : public IApp {
         const int car_cnt = collect_carousel_camera_indices(cams.data(), c_total, car);
         if (car_cnt > 1) {
           touch_detail::commit_swipe_gesture(ev.now_ms);
-          if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+          if (intercom_call_busy()) {
             intercom_session().stop_call_with_hw(ev.now_ms);
           }
           rs.cameras.carousel_idx = step_wrap(rs.cameras.carousel_idx, ev.h_dir, car_cnt);
@@ -1003,7 +988,7 @@ class CamerasAppModule final : public IApp {
     }
     auto &rs = runtime_state();
     if (pinch_latched_ || ev.rt == nullptr ||
-        rs.cameras.quick_reply_open || rs.voice.intercom_turn ||
+        rs.cameras.quick_reply_open ||
         rs.cameras.tab == CamerasTab::GRID) {
       return false;
     }

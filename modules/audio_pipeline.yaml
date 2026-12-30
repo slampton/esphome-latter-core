@@ -34,6 +34,10 @@ speaker:
       - id: sound_mixing_input
         buffer_duration: 500ms
         timeout: 500ms
+      # Live low-latency two-way intercom & doorbell audio (16->48 kHz upsampled in intercom_client_esp.cpp).
+      - id: intercom_mixing_input
+        buffer_duration: 120ms
+        timeout: 200ms
 
 # No sample-rate conversion on the device: every source arrives at ${audio_out_rate} (Sendspin's
 # sample_rate, the speaker_source pipelines' preferred format for Home Assistant, the sounds rendered

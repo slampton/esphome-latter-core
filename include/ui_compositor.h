@@ -17,18 +17,15 @@
 
 namespace latter_ui {
 
-// Pure-C++20 VA takeover precedence check (D-066): during doorbell PTT talk
-// (`intercom_turn == true`), keep live camera video visible instead of hiding
-// it behind the full-screen Voice Assistant orb!
+// Pure-C++20 VA takeover precedence check: during inline STT dictation
+// (Broadcast, Calendar event entry, Remote text input), keep the host app
+// visible instead of covering it with the full-screen Voice Assistant orb.
 inline constexpr bool should_va_takeover_preempt(bool va_active, bool has_status_text,
-                                                 bool intercom_turn, int gui_page,
-                                                 bool live_popup_active) noexcept {
+                                                 bool inline_dictation, int gui_page) noexcept {
   if (!va_active && !has_status_text) return false;
-  if (intercom_turn && (gui_page == latter_core::PageId::CAMERAS ||
-                        gui_page == latter_core::PageId::HOME_HUB ||
-                        gui_page == latter_core::PageId::CALENDAR ||
-                        gui_page == latter_core::PageId::REMOTE ||
-                        live_popup_active)) {
+  if (inline_dictation && (gui_page == latter_core::PageId::HOME_HUB ||
+                           gui_page == latter_core::PageId::CALENDAR ||
+                           gui_page == latter_core::PageId::REMOTE)) {
     return false;
   }
   return true;
@@ -38,14 +35,15 @@ uint32_t compute_takeover_signature(bool ota_in_progress, bool is_hibernating, b
                                     int display_power_state, bool alert_ringing, bool va_active,
                                     bool pin_pad_open, bool notif_active,
                                     bool shortcut_confirm_open = false,
-                                    bool quick_actions_open = false);
+                                    bool quick_actions_open = false,
+                                    bool intercom_call = false);
 
 inline uint32_t compute_takeover_signature(
     const SystemTakeoverState &st,
     const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) {
   const bool va_preempt = should_va_takeover_preempt(
-      st.va_active, !st.va_status_text.empty(), st.va_intercom_turn,
-      rs.nav.gui_page, rs.cameras.doorbell_live_popup_active);
+      st.va_active, !st.va_status_text.empty(), st.inline_dictation_active,
+      rs.nav.gui_page);
   return compute_takeover_signature(
       st.ota_in_progress, st.is_hibernating, st.panel_is_on,
       st.display_power_state,
@@ -53,15 +51,19 @@ inline uint32_t compute_takeover_signature(
       va_preempt,
       ui::pin_pad_state().open, st.notif_active,
       rs.nav.shortcut_confirm.open,
-      st.quick_actions_open);
+      st.quick_actions_open,
+      st.intercom_call_active);
 }
 
 inline int compute_active_subpage_id(
     const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) {
+  const int ic_pg = (rs.intercom.subtab == 0) ? rs.intercom.peer_page
+                                              : latter_core::home_hub_state().broadcast_page;
   const int hub_drill = (rs.intercom.broadcast_dictation_active ? 4 : 0) |
                         (latter_core::home_hub_state().more_open ? 2 : 0) |
+                        (rs.intercom.subtab & 1) |
                         ((latter_core::home_hub_tab() == latter_core::HomeHubTab::INTERCOM
-                              ? latter_core::home_hub_state().broadcast_page
+                              ? ic_pg
                               : latter_core::home_hub_state().entry_page) << 3);
   int cal_vert_pg = rs.cal.overview_page;
   if (rs.cal.drilldown >= latter_core::CalDrilldown::PICK_TITLE) {
@@ -111,6 +113,8 @@ bool compute_live_sec_active(const UiFrameContext &ctx);
 // System takeover overlay renderers (implemented in overlay_takeover.cpp)
 void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                   const SystemTakeoverState &st);
+void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
+                                  const SystemTakeoverState &st);
 void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState &st);
 void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                  const SystemTakeoverState &st);
@@ -120,8 +124,9 @@ void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
                                const SystemTakeoverState &st);
 
 // Renders all system-owned global takeovers in strict priority order:
-//   OTA -> Hibernation -> Panel Off -> Alarm/Timer/Find-My -> Voice Assistant ->
-//   PIN Pad Modal -> Push Notification -> Shortcut Confirm -> Quick Actions -> Docked Screensaver.
+//   OTA -> Hibernation -> Panel Off -> Alarm/Timer/Find-My -> Intercom Call ->
+//   Voice Assistant -> PIN Pad Modal -> Push Notification -> Shortcut Confirm ->
+//   Quick Actions -> Docked Screensaver.
 bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
                              const SystemTakeoverState &st);
 

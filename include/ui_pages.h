@@ -74,12 +74,10 @@ void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_calendar_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx);
 
-// Shared live-video blitter & translucent doorbell PTT overlay
+// Shared live-video blitter & camera placeholder
 bool blit_rgb565_fitted_frame(Rgb565Surface &it, const uint16_t *src,
                               int src_w, int src_h, const CameraRect &dst_rect,
                               bool fill, bool clip_round_bezel = false);
-void render_doorbell_ptt_banner(Rgb565Surface &it, const UiFrameContext &ctx,
-                                int center_y);
 void render_camera_video_placeholder(Rgb565Surface &it, const UiFrameContext &ctx,
                                      const CameraRect &vp, const char *title, const char *subtitle,
                                      UiColor icon_col);
@@ -201,14 +199,39 @@ inline constexpr ui::ColorWheelGeom area_light_insp_wheel_geom(uint16_t raw_caps
   return ui::area_color_wheel_geom(show_seg, true);
 }
 
-inline constexpr int home_hub_broadcast_per_page(bool has_mode_bar) noexcept {
+inline constexpr int home_hub_intercom_seg_h() noexcept {
+  return std::max(32, dp_px(36));
+}
+
+inline constexpr int home_hub_intercom_list_top(bool has_mode_bar, bool show_seg = true) noexcept {
   const auto ly = layout();
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  if (!show_seg) return cb.top;
+  const int seg_h = home_hub_intercom_seg_h();
+  const int seg_hit_h = std::max(seg_h, ly.min_row_hit_px());
+  return cb.top + seg_hit_h + std::max(4, dp_px(6));
+}
+
+inline constexpr int home_hub_intercom_peers_per_page(bool has_mode_bar) noexcept {
+  const auto ly = layout();
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  const int list_top = home_hub_intercom_list_top(has_mode_bar, true);
+  const int avail = std::max(40, cb.bot - list_top);
+  const int row_h = std::max(34, std::min(ly.min_row_hit_px(), ly.slot5_h));
+  const int min_gap = std::max(4, dp_px(6));
+  const int rows = (avail + min_gap) / (row_h + min_gap);
+  return std::clamp(rows, 1, 5);
+}
+
+inline constexpr int home_hub_broadcast_per_page(bool has_mode_bar, bool show_seg = false) noexcept {
+  const auto ly = layout();
+  const ContentBand cb = ly.content_band(/*has_mode_bar=*/has_mode_bar, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
+  const int list_top = home_hub_intercom_list_top(has_mode_bar, show_seg);
   const int speak_h = action_pill_std_h(kUiScaleMilli);
   const int speak_hit_h = std::max(speak_h, UiLayout::mm_to_px(7.0f));
   const int speak_cy = cb.bot - speak_h / 2 - std::max(2, dp_px(4));
   const int rows_bot = speak_cy - speak_hit_h / 2 - std::max(4, dp_px(6));
-  const int avail = std::max(40, rows_bot - cb.top);
+  const int avail = std::max(40, rows_bot - list_top);
   const int row_h = std::max(34, std::min(ly.min_row_hit_px(), ly.slot5_h));
   const int min_gap = std::max(4, dp_px(6));
   const int rows = (avail + min_gap) / (row_h + min_gap);

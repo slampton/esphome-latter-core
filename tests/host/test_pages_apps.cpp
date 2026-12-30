@@ -308,7 +308,7 @@ void test_calendar_app_d058() {
   rt.cal.drilldown = CalDrilldown::ADD_STEP1;
   start_calendar_dictation(1U, 5000U, rt);
   LATTER_CHECK(cal_dictation_active(rt));
-  LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::CALENDAR, false));
+  LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::CALENDAR));
   LATTER_CHECK(finish_calendar_dictation("  dentist appointment. ", 5800U, rt));
   LATTER_CHECK(rt.cal.draft_title == "Dentist appointment");
 
@@ -538,8 +538,8 @@ void test_cameras_app_and_live_video_d066() {
     LATTER_CHECK(rth_rs.cameras.selected_idx == 1);
   }
 
-  LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::CAMERAS, false));
-  LATTER_CHECK(should_va_takeover_preempt(true, true, false, PageId::CAMERAS, false));
+  LATTER_CHECK(!should_va_takeover_preempt(true, true, true, PageId::HOME_HUB));
+  LATTER_CHECK(should_va_takeover_preempt(true, true, false, PageId::CAMERAS));
 }
 
 void test_compiled_compositor_and_frame_ctx() {

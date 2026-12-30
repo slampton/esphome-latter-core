@@ -215,6 +215,9 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          wid == WidgetId::QUICK_SCREENSAVER_BTN ||
          wid == WidgetId::QUICK_HIBERNATE_BTN ||
          (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxListSlots) ||
+         (wid >= WidgetId::INTERCOM_PEER_BASE && wid < WidgetId::INTERCOM_PEER_BASE + kMaxListSlots) ||
+         wid == WidgetId::HUB_INTERCOM_TAB_CALL ||
+         wid == WidgetId::HUB_INTERCOM_TAB_BROADCAST ||
          wid == WidgetId::REMOTE_PRIMARY_PWR ||
          wid == WidgetId::REMOTE_MENU_BTN ||
          (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 9) ||
@@ -1391,13 +1394,14 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026122904L, "LATTER_CORE_REV must match 2026122904L");
-  static_assert(kProtocolRev == 1 && kMinProtocolRev == 1);
+  static_assert(LATTER_CORE_REV == 2026122905L, "LATTER_CORE_REV must match 2026122905L");
+  static_assert(kProtocolRev == 2 && kMinProtocolRev == 2);
   static_assert(static_cast<size_t>(AreaTelemetryField::COUNT) == 11U);
   static_assert(static_cast<size_t>(HomeHubCatalogField::COUNT) == 8U);
   static_assert(static_cast<size_t>(HomeHubLiveField::COUNT) == 6U);
   static_assert(static_cast<size_t>(CamerasCatalogField::COUNT) == 7U);
-  static_assert(static_cast<size_t>(CamerasLiveField::COUNT) == 1U);
+  static_assert(static_cast<size_t>(IntercomCallField::COUNT) == 12U);
+  static_assert(static_cast<size_t>(IntercomPeersField::COUNT) == 1U);
 
   reset_runtime_state();
 

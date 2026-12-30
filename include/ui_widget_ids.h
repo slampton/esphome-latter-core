@@ -43,7 +43,11 @@ namespace WidgetId {
   static constexpr uint16_t NOTIF_REPLY_BTN     = 59;
   static constexpr uint16_t NOTIF_UNLOCK_BTN    = 60;
   static constexpr uint16_t NOTIF_EXPAND_BTN    = 61;
-  static constexpr uint16_t CAM_PTT_BANNER_STOP = 62;
+  static constexpr uint16_t CALL_ANSWER_BTN     = 62;
+  static constexpr uint16_t CALL_DECLINE_BTN    = 63;
+  static constexpr uint16_t CALL_HANGUP_BTN     = 64;
+  static constexpr uint16_t CALL_MUTE_BTN       = 65;
+  static constexpr uint16_t CALL_PTT_BTN        = 66;
 
   // Quick Actions Control Shade (Priority 9 Takeover — D-074 / D-134 / D-141 / D-142)
   static constexpr uint16_t QUICK_VOL_TARGET_BTN  = 69;
@@ -176,6 +180,8 @@ namespace WidgetId {
   static constexpr uint16_t CAL_TODAY_BTN       = 797;
   static constexpr uint16_t CAL_ADD_BTN         = 798;
   static constexpr uint16_t CAL_DELETE_BTN      = 800;
+  static constexpr uint16_t HUB_INTERCOM_TAB_CALL      = 806;
+  static constexpr uint16_t HUB_INTERCOM_TAB_BROADCAST = 807;
   static constexpr uint16_t INTERCOM_ROW_BASE   = 810;  // 810..817 (param = phrase idx)
   static constexpr uint16_t INTERCOM_SPEAK_BTN  = 818;
   static constexpr uint16_t CAM_PREV_BTN        = 820;
@@ -186,6 +192,7 @@ namespace WidgetId {
   static constexpr uint16_t CAM_ORIENT_BTN      = 826;
   static constexpr uint16_t CAM_UNLOCK_BTN      = 828;
   static constexpr uint16_t CAM_REPLY_BASE      = 830;  // 830..835 (param = reply idx)
+  static constexpr uint16_t INTERCOM_PEER_BASE  = 840;  // 840..847 (param = peer idx)
 
   // Dedicated Calendar App (Page 12)
   static constexpr uint16_t CAL_WEEK_DAY_BASE    = 850;  // 850..856 (param = day offset 0..6)

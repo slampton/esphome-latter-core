@@ -628,21 +628,22 @@ int compute_touch_context(const DeviceRuntimeState &rs) noexcept {
   if (rs.nav.shortcut_confirm.open) {
     drill = (drill & 0x7F) | 0x80;
   }
-  int ctx = ((gp & 0xFF) << 16) | ((sub & 0xFF) << 8) | (drill & 0xFF);
-  if (rs.nav.quick_actions_open) ctx |= (1 << 24);
-  if (rs.nav.display_power_state != 0) ctx |= (1 << 25);
-  if (rs.nav.ota_in_progress || rs.nav.is_hibernating) ctx |= (1 << 26);
+  uint32_t uctx = static_cast<uint32_t>(((gp & 0xFF) << 16) | ((sub & 0xFF) << 8) | (drill & 0xFF));
+  if (rs.nav.quick_actions_open) uctx |= (1U << 24);
+  if (rs.nav.display_power_state != 0) uctx |= (1U << 25);
+  if (rs.nav.ota_in_progress || rs.nav.is_hibernating) uctx |= (1U << 26);
   if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
       (rs.showcase.active && (rs.showcase.silent_alarm || rs.showcase.silent_find_my))) {
-    ctx |= (1 << 27);
+    uctx |= (1U << 27);
   }
   if (rs.voice.active || rs.voice.tts_received || !rs.voice.status_text.empty() ||
       (rs.showcase.active && rs.showcase.va_stage != 0U)) {
-    ctx |= (1 << 28);
+    uctx |= (1U << 28);
   }
-  if (ui::pin_pad_state().open) ctx |= (1 << 29);
-  if (rs.alert.active) ctx |= (1 << 30);
-  return ctx;
+  if (ui::pin_pad_state().open) uctx |= (1U << 29);
+  if (rs.alert.active) uctx |= (1U << 30);
+  if (intercom_call_takeover_active()) uctx |= (1U << 31);
+  return static_cast<int>(uctx);
 }
 
 void arm_remote_dpad_repeat_timeout() noexcept {
@@ -1513,13 +1514,15 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
   }
 
   // 1b. Universal Top-Edge Swipe-Down -> Quick Actions Overlay (D-074)
+  const bool inline_dict_qa = cal_dictation_active(rs) || broadcast_dictation_active(rs) ||
+                              remote_dictation_active(rs);
   if (!rs.nav.ota_in_progress && !rs.nav.is_hibernating &&
       rs.nav.display_power_state == 0 && rt_.panel_is_on &&
       !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active &&
+      !intercom_call_takeover_active() &&
       !rs.alert.active && !ui::pin_pad_state().open && !shortcut_confirm_state().open &&
       !should_va_takeover_preempt(rs.voice.active, !rs.voice.status_text.empty(),
-                                  rs.voice.intercom_turn, rs.nav.gui_page,
-                                  rs.cameras.doorbell_live_popup_active) &&
+                                  inline_dict_qa, rs.nav.gui_page) &&
       rs.nav.active_game == 0 &&
       gest.start_y <= ly.top_edge_zone_y() && v_dir < 0 &&
       frame_hits().hit_test(gest.start_x, gest.start_y, kHitHorizSlider | kHitVertSlider) == nullptr) {

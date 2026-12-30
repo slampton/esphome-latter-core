@@ -22,7 +22,7 @@ namespace touch_detail {
 
 void leave_home_hub_cameras_if_active(DeviceRuntimeState &rs, const UiTouchRuntime &,
                                       uint32_t now_ms) {
-  if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+  if (intercom_call_busy() && intercom_call_state().is_doorbell()) {
     intercom_session().stop_call_with_hw(now_ms);
   }
   rs.cameras.quick_reply_open = false;
@@ -85,7 +85,11 @@ void enter_cameras_app(int target_tab, std::string_view focus_entity, bool start
   mode_bar_anim().snap(0, rs.cameras.tab);
 
   if (start_listen) {
-    intercom_session().start_call(now_ms);
+    bool cam_has_talk = false;
+    if (rs.cameras.selected_idx >= 0 && rs.cameras.selected_idx < cam_cnt) {
+      cam_has_talk = cams[static_cast<size_t>(rs.cameras.selected_idx)].has_talkback();
+    }
+    latter_runtime().intercom_call_doorbell(/*listen_only=*/!cam_has_talk, now_ms);
   }
 
   cam_error_backoff_until_ms() = 0;
@@ -210,17 +214,6 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
       rs.cameras.hud_timer = now_ms;
     }
     const uint32_t tkey = make_tap_target_key(PageId::CAMERAS, wid, 0);
-    if (rs.voice.intercom_turn && wid == WidgetId::CAM_PTT_BANNER_STOP &&
-        touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      gest.active = false;
-      latter_runtime().abort_va();
-      intercom_session().resume_listen(now_ms);
-      latter_runtime().sync_camera_stream();
-      rt.apply_power_policy();
-      mark_dirty_full();
-      rt.schedule_disp();
-      return true;
-    }
     if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       gest.active = false;
       if (rs.cameras.quick_reply_open) {
@@ -326,7 +319,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
   const bool snap_only = (prefs.camera_stream_mode == 2U) || cs.camera_stream_url.empty();
 
   auto stop_active_audio_on_switch = [&]() {
-    if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
+    if (intercom_call_busy() && intercom_call_state().is_doorbell()) {
       intercom_session().stop_call_with_hw(now_rel);
     }
   };
@@ -373,7 +366,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
         rs.intercom.cam_message = replies[static_cast<size_t>(r_idx)];
         cam_intercom_status() = "REPLY SENT";
         rs.intercom.cam_status_ms = now_rel;
-        intercom_session().emit_current_cmd();
+        latter_runtime().intercom_quick_reply(rs.intercom.cam_message, now_rel);
         latter_runtime().sync_camera_stream();
         mark_dirty_full();
         rt_.schedule_disp();
@@ -481,10 +474,10 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
     } else if (wid == WidgetId::CAM_LISTEN_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.hud_timer = now_rel;
-      if (cam_call_active() || cam_listen_active()) {
-        intercom_session().stop_call_with_hw(now_rel);
+      if (intercom_call_busy()) {
+        latter_runtime().intercom_hangup_call(now_rel);
       } else {
-        intercom_session().start_listen(now_rel);
+        latter_runtime().intercom_call_doorbell(/*listen_only=*/true, now_rel);
       }
       latter_runtime().sync_camera_stream();
       mark_dirty_full();
@@ -492,23 +485,18 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
     } else if (wid == WidgetId::CAM_PTT_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.hud_timer = now_rel;
-      if (!cam_call_active()) {
-        intercom_session().start_call_ptt(now_rel);
-        latter_runtime().start_doorbell_ptt();
-        latter_runtime().sync_camera_stream();
-        mark_dirty_full();
-        rt_.schedule_disp();
-      } else if (cam_intercom_ptt_active()) {
-        latter_runtime().abort_va();
-        intercom_session().resume_listen(now_rel);
-        latter_runtime().sync_camera_stream();
-        rt_.apply_power_policy();
-        mark_dirty_full();
-        rt_.schedule_disp();
+      const auto &ic = intercom_call_state();
+      const bool db_twoway = (ic.is_busy() && ic.is_doorbell() && !ic.is_listen_only()) || cam_call_active();
+      if (!db_twoway) {
+        latter_runtime().intercom_call_doorbell(/*listen_only=*/false, now_rel);
+      } else if (ic.is_full_duplex()) {
+        latter_runtime().intercom_toggle_mute(now_rel);
       } else {
-        latter_runtime().start_doorbell_ptt();
-        latter_runtime().sync_camera_stream();
+        latter_runtime().intercom_set_ptt(!ic.talking, now_rel);
       }
+      latter_runtime().sync_camera_stream();
+      mark_dirty_full();
+      rt_.schedule_disp();
     } else if (wid == WidgetId::CAM_REPLY_MENU_BTN &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.quick_reply_open = true;

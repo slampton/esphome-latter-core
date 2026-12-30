@@ -797,6 +797,7 @@ def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleT
         "ledc_calls": 0,
         "included_idf": set(),
         "excluded_idf": set(),
+        "idf_components": [],
     }
 
     class _Invalid(Exception):
@@ -994,6 +995,9 @@ def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleT
     )
     esp32_mod.exclude_builtin_idf_component = lambda name: state["excluded_idf"].add(name)  # type: ignore[attr-defined]
     esp32_mod.request_http_client = lambda: state.__setitem__("http_client_calls", state["http_client_calls"] + 1)  # type: ignore[attr-defined]
+    esp32_mod.request_tls = lambda: state["included_idf"].add("esp-tls")  # type: ignore[attr-defined]
+    esp32_mod.require_certificate_bundle = lambda: state["included_idf"].add("crt_bundle")  # type: ignore[attr-defined]
+    esp32_mod.add_idf_component = lambda *, name="", ref="", **_kw: state["idf_components"].append((name, ref))  # type: ignore[attr-defined]
     esp32_mod.add_src_cmake = lambda _s: None  # type: ignore[attr-defined]
 
     socket_mod = types.ModuleType("esphome.components.socket")
@@ -1045,23 +1049,50 @@ def _run_to_code_edge_cases(
         state["socket_calls"].clear()
         state["included_idf"].clear()
         state["excluded_idf"].clear()
+        state["idf_components"].clear()
 
-    # 1. video_stream: False skips request_http_client, esp_driver_jpeg, and socket reservation
-    cfg_no_vid = {**base_cfg, "chip": "esp32p4", "capabilities": {**base_cfg.get("capabilities", {}), "video_stream": False}}
+    # 1. video_stream: False (+ audio.aec: False) skips request_http_client, video socket, and esp_driver_jpeg
+    cfg_no_vid = {
+        **base_cfg,
+        "chip": "esp32p4",
+        "audio": {**base_cfg.get("audio", {}), "aec": False},
+        "capabilities": {**base_cfg.get("capabilities", {}), "video_stream": False},
+    }
     _reset()
     validated = mod.CONFIG_SCHEMA(cfg_no_vid)
     asyncio.run(mod.to_code(validated))
     if (
         state["http_client_calls"] != 0
-        or state["socket_calls"]
+        or state["socket_calls"] != [(1, "latter_intercom")]
         or state["defines"].get("LATTER_HAS_VIDEO_STREAM") != 0
+        or state["defines"].get("LATTER_HAS_AEC") != 0
         or "esp_driver_jpeg" in state["included_idf"]
         or "esp_driver_ppa" not in state["included_idf"]
+        or "tcp_transport" not in state["included_idf"]
+        or "esp-tls" not in state["included_idf"]
+        or "crt_bundle" not in state["included_idf"]
     ):
         failures.append(
-            "[CODEGEN] video_stream: False must skip request_http_client/socket/esp_driver_jpeg "
-            "while still pinning esp_driver_ppa on P4"
+            "[CODEGEN] video_stream: False (aec: False) must skip request_http_client/video-socket/esp_driver_jpeg "
+            "while pinning esp_driver_ppa, tcp_transport, esp-tls, and 1 intercom socket on P4"
         )
+
+    # 1a. P4 defaults audio.aec=True (espressif/esp-sr ^3.0.0 + spiffs), S3 defaults audio.aec=False
+    cfg_p4_aec = {**base_cfg, "chip": "esp32p4", "audio": {k: v for k, v in base_cfg.get("audio", {}).items() if k != "aec"}}
+    _reset()
+    asyncio.run(mod.to_code(mod.CONFIG_SCHEMA(cfg_p4_aec)))
+    if (
+        state["defines"].get("LATTER_HAS_AEC") != 1
+        or ("espressif/esp-sr", "^3.0.0") not in state["idf_components"]
+        or "spiffs" not in state["included_idf"]
+    ):
+        failures.append("[CODEGEN] esp32p4 must default audio.aec=True with espressif/esp-sr ^3.0.0 + spiffs")
+
+    cfg_s3_no_aec = {**base_cfg, "chip": "esp32s3", "audio": {k: v for k, v in base_cfg.get("audio", {}).items() if k != "aec"}}
+    _reset()
+    asyncio.run(mod.to_code(mod.CONFIG_SCHEMA(cfg_s3_no_aec)))
+    if state["defines"].get("LATTER_HAS_AEC") != 0 or state["idf_components"]:
+        failures.append("[CODEGEN] esp32s3 must default audio.aec=False without espressif/esp-sr")
 
     # 1b. internal_temperature sensor keeps esp_driver_tsens unexcluded
     core_cfg = mod.CORE.config

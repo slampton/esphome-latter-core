@@ -77,16 +77,8 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
         latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
       }
     } else if (kind == 6) {
-      auto &cs = cameras_state();
-      if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active() ||
-          (!cs.doorbell_talk_state.empty() && cs.doorbell_talk_state != "idle" &&
-           cs.doorbell_talk_state != "off")) {
-        intercom_session().stop_call_with_hw(now_ms);
-        cs.doorbell_talk_state = "idle";
-      }
-      if (rs.voice.intercom_turn) {
-        rs.voice.intercom_turn = false;
-        latter_runtime().cancel_va();
+      if (intercom_call_busy()) {
+        latter_runtime().intercom_hangup_call(now_ms);
       }
     }
     rt.schedule_disp();
@@ -149,17 +141,13 @@ void TouchGestureEngine::handle_home_activity_action_(const HomeActivityItem *it
     mode_bar_anim().snap(0, rs.cal.subpage);
     return;
   } else if (kind == 6) {
-    const auto &cs = cameras_state();
-    const bool db_live = !cs.doorbell_talk_state.empty() &&
-                         cs.doorbell_talk_state != "idle" &&
-                         cs.doorbell_talk_state != "off" &&
-                         cs.doorbell_talk_state != "unavailable" &&
-                         cs.doorbell_talk_state != "unknown";
+    const auto &ic = intercom_call_state();
     rs.nav.shortcut_origin = ShortcutOrigin::NONE;
-    if (db_live || cam_call_active() || cam_listen_active()) {
+    if (ic.is_doorbell() || cam_call_active() || cam_listen_active()) {
       const std::string focus_ent =
-          !rs.intercom.active_audio_cam_entity.empty() ? rs.intercom.active_audio_cam_entity
-                                                       : rs.alert.camera_entity;
+          !ic.camera_entity.empty() ? ic.camera_entity
+          : (!rs.intercom.active_audio_cam_entity.empty() ? rs.intercom.active_audio_cam_entity
+                                                          : rs.alert.camera_entity);
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
     } else {
       TouchGestureEngine::enter_home_hub_tab_(HomeHubTab::INTERCOM, rs, rt, now_ms);
@@ -730,8 +718,42 @@ bool TouchGestureEngine::handle_tap_home_area_(
       gate_or_dispatch_alarm_action(kAlarmActs[mode_i], now_rel, kAlarmFb[mode_i]);
     }
   } else if (home_hub_tab() == HomeHubTab::INTERCOM) {
-    if (wid == WidgetId::INTERCOM_SPEAK_BTN &&
+    if (wid == WidgetId::HUB_INTERCOM_TAB_CALL &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      stop_broadcast_dictation_if_active(rs, rt_, now_rel);
+      rs.intercom.subtab = 0;
+      mark_dirty_full();
+      rt_.schedule_disp();
+    } else if (wid == WidgetId::HUB_INTERCOM_TAB_BROADCAST &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      rs.intercom.subtab = 1;
+      mark_dirty_full();
+      rt_.schedule_disp();
+    } else if (wid >= WidgetId::INTERCOM_PEER_BASE &&
+               wid < WidgetId::INTERCOM_PEER_BASE + kMaxIntercomRowHitSlots &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const auto &peers = intercom_peers_state().peers;
+      const int peer_idx = (hit != nullptr) ? static_cast<int>(hit->param) : -1;
+      if (peer_idx >= 0 && peer_idx < static_cast<int>(peers.size())) {
+        const auto &p = peers[static_cast<size_t>(peer_idx)];
+        if (p.is_callable()) {
+          if (p.is_area()) {
+            latter_runtime().intercom_call_area(p.id, now_rel);
+          } else {
+            latter_runtime().intercom_call_device(p.id, now_rel);
+          }
+          mark_dirty_full();
+          rt_.schedule_disp();
+        } else {
+          rs.intercom.broadcast_feedback =
+              (p.status == 'b') ? "Device Busy" : ((p.status == 'd') ? "Do Not Disturb" : "Device Offline");
+          rs.intercom.broadcast_feedback_ms = now_rel;
+          mark_dirty_full();
+          rt_.schedule_disp();
+        }
+      }
+    } else if (wid == WidgetId::INTERCOM_SPEAK_BTN &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       if (broadcast_dictation_active(rs)) {
         stop_broadcast_dictation_if_active(rs, rt_, now_rel, "Cancelled");
       } else {
@@ -743,11 +765,20 @@ bool TouchGestureEngine::handle_tap_home_area_(
     } else if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
                !broadcast_dictation_active(rs) &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      const int total_cnt = home_hub_state().broadcast_phrase_count();
-      const int per_pg = home_hub_broadcast_per_page(hh_tab_cnt > 1);
-      const int max_pg = std::max(0, (total_cnt - 1) / per_pg);
-      home_hub_broadcast_page() = std::clamp(
-          home_hub_broadcast_page() + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
+      const bool has_peers = !intercom_peers_state().peers.empty();
+      if (has_peers && rs.intercom.subtab == 0) {
+        const int peer_cnt = static_cast<int>(intercom_peers_state().peers.size());
+        const int per_pg = home_hub_intercom_peers_per_page(hh_tab_cnt > 1);
+        const int max_pg = std::max(0, (peer_cnt - 1) / per_pg);
+        rs.intercom.peer_page = std::clamp(
+            rs.intercom.peer_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
+      } else {
+        const int total_cnt = home_hub_state().broadcast_phrase_count();
+        const int per_pg = home_hub_broadcast_per_page(hh_tab_cnt > 1, has_peers);
+        const int max_pg = std::max(0, (total_cnt - 1) / per_pg);
+        home_hub_broadcast_page() = std::clamp(
+            home_hub_broadcast_page() + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
+      }
       rt_.schedule_disp();
     } else if (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {

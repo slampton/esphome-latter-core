@@ -1,0 +1,731 @@
+// ==============================================================================
+// Latter Core: Pure C++20 Intercom Audio Codec, RFC 6455 Framing, Resampler & AEC
+// (components/latter_core/intercom_audio.cpp)
+// ==============================================================================
+
+#if __has_include("hal_intercom_audio.h")
+#include "hal_intercom_audio.h"
+#else
+#include "../../include/hal_intercom_audio.h"
+#endif
+
+#if __has_include("latter_traits.h")
+#include "latter_traits.h"
+#else
+#include "../../include/latter_traits.h"
+#endif
+
+#if __has_include("latter_prof.h")
+#include "latter_prof.h"
+#else
+#include "../../include/latter_prof.h"
+#endif
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST) && LATTER_HAS_AEC && \
+    __has_include(<esp_aec.h>) && __has_include(<esp_heap_caps.h>)
+#define LATTER_INTERCOM_ESP_SR_AEC 1
+#include <esp_aec.h>
+#include <esp_heap_caps.h>
+#if __has_include(<esp_ns.h>)
+#include <esp_ns.h>
+#define LATTER_INTERCOM_ESP_SR_NS 1
+#else
+#define LATTER_INTERCOM_ESP_SR_NS 0
+#endif
+#else
+#define LATTER_INTERCOM_ESP_SR_AEC 0
+#define LATTER_INTERCOM_ESP_SR_NS 0
+#endif
+
+namespace latter_core {
+
+namespace {
+
+inline void write_u16_le(uint8_t *p, uint16_t v) noexcept {
+  p[0] = static_cast<uint8_t>(v & 0xFFU);
+  p[1] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
+}
+
+inline void write_u32_le(uint8_t *p, uint32_t v) noexcept {
+  p[0] = static_cast<uint8_t>(v & 0xFFU);
+  p[1] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
+  p[2] = static_cast<uint8_t>((v >> 16U) & 0xFFU);
+  p[3] = static_cast<uint8_t>((v >> 24U) & 0xFFU);
+}
+
+inline uint16_t read_u16_le(const uint8_t *p) noexcept {
+  return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8U);
+}
+
+inline uint32_t read_u32_le(const uint8_t *p) noexcept {
+  return static_cast<uint32_t>(p[0]) |
+         (static_cast<uint32_t>(p[1]) << 8U) |
+         (static_cast<uint32_t>(p[2]) << 16U) |
+         (static_cast<uint32_t>(p[3]) << 24U);
+}
+
+inline uint32_t sha1_rol(uint32_t v, unsigned bits) noexcept {
+  return (v << bits) | (v >> (32U - bits));
+}
+
+// Compact pure-C++20 SHA-1 for RFC 6455 Sec-WebSocket-Accept (zero mbedTLS SHA-1 dependency).
+void sha1_compute(const uint8_t *data, size_t len, uint8_t digest[20]) noexcept {
+  uint32_t h0 = 0x67452301U;
+  uint32_t h1 = 0xEFCDAB89U;
+  uint32_t h2 = 0x98BADCFEU;
+  uint32_t h3 = 0x10325476U;
+  uint32_t h4 = 0xC3D2E1F0U;
+
+  const uint64_t bit_len = static_cast<uint64_t>(len) * 8ULL;
+  const size_t total_len = ((len + 9U + 63U) / 64U) * 64U;
+
+  uint8_t block[64];
+  uint32_t w[80];
+  for (size_t off = 0U; off < total_len; off += 64U) {
+    std::memset(block, 0, sizeof(block));
+    if (off < len) {
+      const size_t cp = std::min<size_t>(64U, len - off);
+      std::memcpy(block, data + off, cp);
+    }
+    if (len >= off && len < off + 64U) {
+      block[len - off] = 0x80U;
+    }
+    if (off + 64U == total_len) {
+      for (int i = 0; i < 8; ++i) {
+        block[56 + i] = static_cast<uint8_t>((bit_len >> (56 - i * 8)) & 0xFFU);
+      }
+    }
+    for (int i = 0; i < 16; ++i) {
+      w[i] = (static_cast<uint32_t>(block[i * 4]) << 24U) |
+             (static_cast<uint32_t>(block[i * 4 + 1]) << 16U) |
+             (static_cast<uint32_t>(block[i * 4 + 2]) << 8U) |
+             static_cast<uint32_t>(block[i * 4 + 3]);
+    }
+    for (int i = 16; i < 80; ++i) {
+      w[i] = sha1_rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1U);
+    }
+    uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (int i = 0; i < 80; ++i) {
+      uint32_t f = 0U;
+      uint32_t k = 0U;
+      if (i < 20) {
+        f = (b & c) | ((~b) & d);
+        k = 0x5A827999U;
+      } else if (i < 40) {
+        f = b ^ c ^ d;
+        k = 0x6ED9EBA1U;
+      } else if (i < 60) {
+        f = (b & c) | (b & d) | (c & d);
+        k = 0x8F1BBCDCU;
+      } else {
+        f = b ^ c ^ d;
+        k = 0xCA62C1D6U;
+      }
+      const uint32_t tmp = sha1_rol(a, 5U) + f + e + k + w[i];
+      e = d;
+      d = c;
+      c = sha1_rol(b, 30U);
+      b = a;
+      a = tmp;
+    }
+    h0 += a;
+    h1 += b;
+    h2 += c;
+    h3 += d;
+    h4 += e;
+  }
+  const uint32_t hs[5] = {h0, h1, h2, h3, h4};
+  for (int i = 0; i < 5; ++i) {
+    digest[i * 4] = static_cast<uint8_t>((hs[i] >> 24U) & 0xFFU);
+    digest[i * 4 + 1] = static_cast<uint8_t>((hs[i] >> 16U) & 0xFFU);
+    digest[i * 4 + 2] = static_cast<uint8_t>((hs[i] >> 8U) & 0xFFU);
+    digest[i * 4 + 3] = static_cast<uint8_t>(hs[i] & 0xFFU);
+  }
+}
+
+std::string base64_encode(const uint8_t *data, size_t len) {
+  static constexpr char kTbl[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve(((len + 2U) / 3U) * 4U);
+  for (size_t i = 0U; i < len; i += 3U) {
+    const uint32_t b0 = data[i];
+    const uint32_t b1 = (i + 1U < len) ? data[i + 1U] : 0U;
+    const uint32_t b2 = (i + 2U < len) ? data[i + 2U] : 0U;
+    const uint32_t tri = (b0 << 16U) | (b1 << 8U) | b2;
+    out.push_back(kTbl[(tri >> 18U) & 0x3FU]);
+    out.push_back(kTbl[(tri >> 12U) & 0x3FU]);
+    out.push_back((i + 1U < len) ? kTbl[(tri >> 6U) & 0x3FU] : '=');
+    out.push_back((i + 2U < len) ? kTbl[tri & 0x3FU] : '=');
+  }
+  return out;
+}
+
+bool ascii_istarts_with(std::string_view hay, std::string_view prefix) noexcept {
+  if (hay.size() < prefix.size()) return false;
+  for (size_t i = 0U; i < prefix.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(hay[i])) !=
+        std::tolower(static_cast<unsigned char>(prefix[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+inline int16_t clamp_i16(int32_t v) noexcept {
+  if (v > 32767) return 32767;
+  if (v < -32768) return -32768;
+  return static_cast<int16_t>(v);
+}
+
+// 4-point Catmull-Rom interpolation at t = 1/3 (k=1) and t = 2/3 (k=2) in integer arithmetic.
+// Avoids floating point in audio inner loops while staying smooth up to 7.5 kHz.
+inline int16_t catmull_third(int32_t p0, int32_t p1, int32_t p2, int32_t p3) noexcept {
+  // t = 1/3: weights = [-4/54, 42/54, 18/54, -2/54] -> [-2, 21, 9, -1] / 27
+  const int32_t num = (-2 * p0 + 21 * p1 + 9 * p2 - p3);
+  return clamp_i16((num >= 0 ? (num + 13) : (num - 13)) / 27);
+}
+
+inline int16_t catmull_two_thirds(int32_t p0, int32_t p1, int32_t p2, int32_t p3) noexcept {
+  // t = 2/3: symmetric weights = [-1, 9, 21, -2] / 27
+  const int32_t num = (-p0 + 9 * p1 + 21 * p2 - 2 * p3);
+  return clamp_i16((num >= 0 ? (num + 13) : (num - 13)) / 27);
+}
+
+}  // namespace
+
+size_t pack_intercom_audio_frame(uint8_t *dst,
+                                 size_t dst_cap,
+                                 const int16_t *pcm,
+                                 size_t sample_count,
+                                 uint16_t seq,
+                                 uint32_t ts_ms,
+                                 uint8_t flags) noexcept {
+  const size_t pcm_bytes = sample_count * sizeof(int16_t);
+  const size_t total = kIntercomFrameHeaderBytes + pcm_bytes;
+  if (dst == nullptr || (pcm == nullptr && pcm_bytes > 0U) || dst_cap < total) {
+    return 0U;
+  }
+  dst[0] = kIntercomAudioMagic;
+  dst[1] = static_cast<uint8_t>(((kIntercomAudioVersion & 0x0FU) << 4U) | (flags & 0x0FU));
+  write_u16_le(dst + 2U, seq);
+  write_u32_le(dst + 4U, ts_ms);
+  if (pcm_bytes > 0U) {
+    std::memcpy(dst + kIntercomFrameHeaderBytes, pcm, pcm_bytes);
+  }
+  return total;
+}
+
+bool unpack_intercom_audio_frame(const uint8_t *src,
+                                 size_t src_len,
+                                 uint8_t &out_flags,
+                                 uint16_t &out_seq,
+                                 uint32_t &out_ts_ms,
+                                 const uint8_t *&out_pcm_bytes,
+                                 size_t &out_sample_count) noexcept {
+  if (src == nullptr || src_len <= kIntercomFrameHeaderBytes) return false;
+  if (src[0] != kIntercomAudioMagic) return false;
+  if (((src[1] >> 4U) & 0x0FU) != kIntercomAudioVersion) return false;
+  const size_t pcm_bytes = src_len - kIntercomFrameHeaderBytes;
+  if ((pcm_bytes & 1U) != 0U) return false;
+  out_flags = static_cast<uint8_t>(src[1] & 0x0FU);
+  out_seq = read_u16_le(src + 2U);
+  out_ts_ms = read_u32_le(src + 4U);
+  out_pcm_bytes = src + kIntercomFrameHeaderBytes;
+  out_sample_count = pcm_bytes / sizeof(int16_t);
+  return true;
+}
+
+ParsedWsUrl parse_ws_url(std::string_view url) {
+  ParsedWsUrl out{};
+  std::string_view rest;
+  if (ascii_istarts_with(url, "wss://")) {
+    out.use_tls = true;
+    out.port = 443U;
+    rest = url.substr(6U);
+  } else if (ascii_istarts_with(url, "ws://")) {
+    out.use_tls = false;
+    out.port = 80U;
+    rest = url.substr(5U);
+  } else if (ascii_istarts_with(url, "https://")) {
+    out.use_tls = true;
+    out.port = 443U;
+    rest = url.substr(8U);
+  } else if (ascii_istarts_with(url, "http://")) {
+    out.use_tls = false;
+    out.port = 80U;
+    rest = url.substr(7U);
+  } else {
+    return out;
+  }
+
+  const size_t slash = rest.find('/');
+  const std::string_view authority = (slash == std::string_view::npos) ? rest : rest.substr(0U, slash);
+  out.path = (slash == std::string_view::npos) ? "/" : std::string(rest.substr(slash));
+  if (authority.empty()) return out;
+
+  if (authority.front() == '[') {
+    const size_t rb = authority.find(']');
+    if (rb == std::string_view::npos || rb <= 1U) return out;
+    out.host = std::string(authority.substr(1U, rb - 1U));
+    if (rb + 1U < authority.size()) {
+      if (authority[rb + 1U] != ':') return out;
+      const std::string_view psv = authority.substr(rb + 2U);
+      uint32_t port_acc = 0U;
+      if (psv.empty()) return out;
+      for (char ch : psv) {
+        if (ch < '0' || ch > '9') return out;
+        port_acc = port_acc * 10U + static_cast<uint32_t>(ch - '0');
+        if (port_acc > 65535U) return out;
+      }
+      if (port_acc == 0U) return out;
+      out.port = static_cast<uint16_t>(port_acc);
+    }
+  } else {
+    const size_t colon = authority.rfind(':');
+    if (colon != std::string_view::npos) {
+      out.host = std::string(authority.substr(0U, colon));
+      const std::string_view psv = authority.substr(colon + 1U);
+      uint32_t port_acc = 0U;
+      if (psv.empty()) return out;
+      for (char ch : psv) {
+        if (ch < '0' || ch > '9') return out;
+        port_acc = port_acc * 10U + static_cast<uint32_t>(ch - '0');
+        if (port_acc > 65535U) return out;
+      }
+      if (port_acc == 0U) return out;
+      out.port = static_cast<uint16_t>(port_acc);
+    } else {
+      out.host = std::string(authority);
+    }
+  }
+  out.valid = !out.host.empty() && !out.path.empty();
+  return out;
+}
+
+std::string ws_encode_client_key(const uint8_t nonce16[16]) {
+  return base64_encode(nonce16, 16U);
+}
+
+std::string ws_compute_accept_key(std::string_view client_key_b64) {
+  static constexpr std::string_view kWsGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+  std::string combined;
+  combined.reserve(client_key_b64.size() + kWsGuid.size());
+  combined.append(client_key_b64);
+  combined.append(kWsGuid);
+  uint8_t digest[20]{};
+  sha1_compute(reinterpret_cast<const uint8_t *>(combined.data()), combined.size(), digest);
+  return base64_encode(digest, sizeof(digest));
+}
+
+std::string ws_build_upgrade_request(const ParsedWsUrl &url, std::string_view client_key_b64) {
+  std::string req;
+  req.reserve(256U + url.path.size() + url.host.size());
+  req += "GET ";
+  req += url.path;
+  req += " HTTP/1.1\r\nHost: ";
+  const bool ipv6 = (url.host.find(':') != std::string::npos);
+  if (ipv6) req.push_back('[');
+  req += url.host;
+  if (ipv6) req.push_back(']');
+  const uint16_t def_port = url.use_tls ? 443U : 80U;
+  if (url.port != def_port) {
+    req.push_back(':');
+    req += std::to_string(url.port);
+  }
+  req += "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ";
+  req.append(client_key_b64);
+  req += "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+  return req;
+}
+
+bool ws_validate_upgrade_response(std::string_view response_headers,
+                                  std::string_view expected_accept) noexcept {
+  if (response_headers.empty() || expected_accept.empty()) return false;
+  const size_t first_eol = response_headers.find("\r\n");
+  if (first_eol == std::string_view::npos) return false;
+  const std::string_view status_line = response_headers.substr(0U, first_eol);
+  if (status_line.find(" 101") == std::string_view::npos) return false;
+
+  size_t pos = first_eol + 2U;
+  while (pos < response_headers.size()) {
+    const size_t eol = response_headers.find("\r\n", pos);
+    const std::string_view line =
+        (eol == std::string_view::npos) ? response_headers.substr(pos)
+                                        : response_headers.substr(pos, eol - pos);
+    if (line.empty()) break;
+    if (ascii_istarts_with(line, "sec-websocket-accept:")) {
+      std::string_view val = line.substr(21U);
+      while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) val.remove_prefix(1U);
+      while (!val.empty() && (val.back() == ' ' || val.back() == '\t')) val.remove_suffix(1U);
+      return val == expected_accept;
+    }
+    if (eol == std::string_view::npos) break;
+    pos = eol + 2U;
+  }
+  return false;
+}
+
+size_t ws_encode_client_frame(uint8_t *dst,
+                              size_t dst_cap,
+                              WsOpcode opcode,
+                              const uint8_t *payload,
+                              size_t payload_len,
+                              uint32_t mask_key) noexcept {
+  if (dst == nullptr || (payload == nullptr && payload_len > 0U) || payload_len > 65535U) {
+    return 0U;
+  }
+  const size_t hdr_len = (payload_len < 126U) ? 6U : 8U;
+  if (dst_cap < hdr_len + payload_len) return 0U;
+
+  dst[0] = static_cast<uint8_t>(0x80U | (static_cast<uint8_t>(opcode) & 0x0FU));
+  size_t off = 2U;
+  if (payload_len < 126U) {
+    dst[1] = static_cast<uint8_t>(0x80U | payload_len);
+  } else {
+    dst[1] = static_cast<uint8_t>(0x80U | 126U);
+    dst[2] = static_cast<uint8_t>((payload_len >> 8U) & 0xFFU);
+    dst[3] = static_cast<uint8_t>(payload_len & 0xFFU);
+    off = 4U;
+  }
+  const uint8_t mask[4] = {
+      static_cast<uint8_t>(mask_key & 0xFFU),
+      static_cast<uint8_t>((mask_key >> 8U) & 0xFFU),
+      static_cast<uint8_t>((mask_key >> 16U) & 0xFFU),
+      static_cast<uint8_t>((mask_key >> 24U) & 0xFFU),
+  };
+  std::memcpy(dst + off, mask, 4U);
+  off += 4U;
+  for (size_t i = 0U; i < payload_len; ++i) {
+    dst[off + i] = static_cast<uint8_t>(payload[i] ^ mask[i & 3U]);
+  }
+  return off + payload_len;
+}
+
+bool WsFrameDecoder::feed(const uint8_t *data, size_t n) noexcept {
+  if (data == nullptr || n == 0U) return true;
+  if (len_ + n > kBufCap) {
+    protocol_error_ = true;
+    return false;
+  }
+  std::memcpy(buf_ + len_, data, n);
+  len_ += n;
+  return true;
+}
+
+bool WsFrameDecoder::next_frame(WsDecodedFrame &out, size_t &out_frame_total_bytes) noexcept {
+  if (len_ < 2U) return false;
+  const uint8_t b0 = buf_[0];
+  const uint8_t b1 = buf_[1];
+  const bool fin = (b0 & 0x80U) != 0U;
+  const auto opcode = static_cast<WsOpcode>(b0 & 0x0FU);
+  const bool masked = (b1 & 0x80U) != 0U;
+  uint64_t plen = static_cast<uint64_t>(b1 & 0x7FU);
+  size_t hdr_len = 2U;
+
+  if (plen == 126U) {
+    if (len_ < 4U) return false;
+    plen = (static_cast<uint64_t>(buf_[2]) << 8U) | static_cast<uint64_t>(buf_[3]);
+    hdr_len = 4U;
+  } else if (plen == 127U) {
+    if (len_ < 10U) return false;
+    plen = 0ULL;
+    for (size_t i = 0U; i < 8U; ++i) {
+      plen = (plen << 8U) | static_cast<uint64_t>(buf_[2U + i]);
+    }
+    hdr_len = 10U;
+  }
+
+  if (plen > kIntercomMaxWsPayloadBytes) {
+    protocol_error_ = true;
+    return false;
+  }
+  const size_t mask_len = masked ? 4U : 0U;
+  const size_t total = hdr_len + mask_len + static_cast<size_t>(plen);
+  if (len_ < total) return false;
+
+  if (masked) {
+    const uint8_t *mask = buf_ + hdr_len;
+    uint8_t *pay = buf_ + hdr_len + 4U;
+    for (size_t i = 0U; i < static_cast<size_t>(plen); ++i) {
+      pay[i] ^= mask[i & 3U];
+    }
+  }
+  out.opcode = opcode;
+  out.fin = fin;
+  out.payload = buf_ + hdr_len + mask_len;
+  out.length = static_cast<size_t>(plen);
+  out_frame_total_bytes = total;
+  return true;
+}
+
+void WsFrameDecoder::consume(size_t frame_total_bytes) noexcept {
+  if (frame_total_bytes >= len_) {
+    len_ = 0U;
+    return;
+  }
+  const size_t rem = len_ - frame_total_bytes;
+  std::memmove(buf_, buf_ + frame_total_bytes, rem);
+  len_ = rem;
+}
+
+size_t IntercomUpsampler3x::process(const int16_t *in_pcm,
+                                    size_t in_samples,
+                                    int16_t *out_pcm,
+                                    uint8_t out_channels,
+                                    int32_t target_gain_q15) noexcept {
+  if (in_pcm == nullptr || out_pcm == nullptr || in_samples == 0U) return 0U;
+  const uint8_t ch = (out_channels >= 2U) ? 2U : 1U;
+  const int32_t clamped_tgt = std::clamp<int32_t>(target_gain_q15, 0, 32768);
+
+  size_t out_idx = 0U;
+  auto emit_sample = [&](int16_t s) noexcept {
+    // Smooth gain ramp (~256 samples ≈ 5 ms @ 48 kHz) prevents audible click on ducking toggles.
+    if (gain_q15_ != clamped_tgt) {
+      const int32_t diff = clamped_tgt - gain_q15_;
+      const int32_t step = (diff > 128) ? 128 : ((diff < -128) ? -128 : diff);
+      gain_q15_ += step;
+    }
+    const int16_t scaled = (gain_q15_ == 32768)
+                               ? s
+                               : clamp_i16((static_cast<int32_t>(s) * gain_q15_) >> 15);
+    out_pcm[out_idx++] = scaled;
+    if (ch == 2U) {
+      out_pcm[out_idx++] = scaled;
+    }
+  };
+
+  for (size_t i = 0U; i < in_samples; ++i) {
+    const int32_t p0 = hist_[0];
+    const int32_t p1 = hist_[1];
+    const int32_t p2 = hist_[2];
+    const int32_t p3 = in_pcm[i];
+
+    emit_sample(static_cast<int16_t>(p1));
+    emit_sample(catmull_third(p0, p1, p2, p3));
+    emit_sample(catmull_two_thirds(p0, p1, p2, p3));
+
+    hist_[0] = hist_[1];
+    hist_[1] = hist_[2];
+    hist_[2] = in_pcm[i];
+  }
+  return out_idx;
+}
+
+void EchoRefDelayLine::push_far_end(const int16_t *pcm, size_t count) noexcept {
+  if (pcm == nullptr || count == 0U) return;
+  // When far-end audio starts/resumes after silence, restore the calibrated acoustic
+  // speaker-to-mic delay floor so linear AEC stays time-aligned instead of collapsing to 0 ms.
+  if (!rx_active_ && filled_ < delay_samples_) {
+    const size_t pad = delay_samples_ - filled_;
+    for (size_t i = 0U; i < pad; ++i) {
+      buf_[write_pos_] = 0;
+      write_pos_ = (write_pos_ + 1U) % kCap;
+      ++filled_;
+    }
+  }
+  rx_active_ = true;
+  for (size_t i = 0U; i < count; ++i) {
+    buf_[write_pos_] = pcm[i];
+    write_pos_ = (write_pos_ + 1U) % kCap;
+    if (filled_ < kCap) {
+      ++filled_;
+    } else {
+      read_pos_ = (read_pos_ + 1U) % kCap;
+    }
+  }
+}
+
+void EchoRefDelayLine::pop_reference(int16_t *out_ref, size_t count) noexcept {
+  if (out_ref == nullptr || count == 0U) return;
+  for (size_t i = 0U; i < count; ++i) {
+    if (filled_ > 0U) {
+      out_ref[i] = buf_[read_pos_];
+      read_pos_ = (read_pos_ + 1U) % kCap;
+      --filled_;
+    } else {
+      out_ref[i] = 0;
+    }
+  }
+  if (filled_ == 0U) {
+    rx_active_ = false;
+  }
+}
+
+// ------------------------------------------------------------------------------
+// On-Device AEC + NS Processor (ESP-SR 3.0 when LATTER_HAS_AEC=1 on ESP32)
+// ------------------------------------------------------------------------------
+IntercomAecProcessor::~IntercomAecProcessor() {
+  deinit();
+}
+
+bool IntercomAecProcessor::runtime_available() noexcept {
+#if LATTER_INTERCOM_ESP_SR_AEC
+  // Strict memory floor gate (protects S3 SRAM >= 40 KB and PSRAM >= 400 KB post-alloc).
+  const size_t int_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return int_free >= (64U * 1024U) && psram_free >= (550U * 1024U);
+#else
+  return false;
+#endif
+}
+
+bool IntercomAecProcessor::init() noexcept {
+  deinit();
+#if LATTER_INTERCOM_ESP_SR_AEC
+  if (!runtime_available()) {
+    return false;
+  }
+  aec_config_t cfg{};
+  cfg.mic_num = 1;
+  cfg.ref_num = 1;
+  cfg.out_num = 1;
+  cfg.filter_length = 4;
+  cfg.sample_rate = static_cast<int>(kIntercomSampleRate);
+  cfg.caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  cfg.mode = AEC_MODE_FD_LOW_COST;
+  cfg.nlp_level = AEC_NLP_LEVEL_AGGR;
+  cfg.dr_filter_length = 0;
+  cfg.dr_delay = 0;
+  cfg.dr_mode = AEC_DR_MODE_AEC_ONLY;
+
+  aec_handle_t *aec = aec_create_from_config(&cfg);
+  if (aec == nullptr) {
+    return false;
+  }
+  const int chunk = aec_get_chunksize(aec);
+  if (chunk <= 0 || chunk > 512) {
+    aec_destroy(aec);
+    return false;
+  }
+  chunk_samples_ = static_cast<size_t>(chunk);
+  const size_t buf_bytes = chunk_samples_ * sizeof(int16_t);
+  aec_in_buf_ = static_cast<int16_t *>(
+      heap_caps_aligned_alloc(16U, buf_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  aec_ref_buf_ = static_cast<int16_t *>(
+      heap_caps_aligned_alloc(16U, buf_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  aec_out_buf_ = static_cast<int16_t *>(
+      heap_caps_aligned_alloc(16U, buf_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (aec_in_buf_ == nullptr || aec_ref_buf_ == nullptr || aec_out_buf_ == nullptr) {
+    aec_destroy(aec);
+    deinit();
+    return false;
+  }
+  aec_handle_ = aec;
+#if LATTER_INTERCOM_ESP_SR_NS
+  ns_handle_ = ns_create(10);  // 10 ms = 160 samples @ 16 kHz
+#endif
+  accum_in_ = 0U;
+  accum_out_read_ = 0U;
+  accum_out_avail_ = 0U;
+  active_ = true;
+  return true;
+#else
+  return false;
+#endif
+}
+
+void IntercomAecProcessor::deinit() noexcept {
+  active_ = false;
+#if LATTER_INTERCOM_ESP_SR_AEC
+  if (aec_handle_ != nullptr) {
+    aec_destroy(static_cast<aec_handle_t *>(aec_handle_));
+    aec_handle_ = nullptr;
+  }
+#if LATTER_INTERCOM_ESP_SR_NS
+  if (ns_handle_ != nullptr) {
+    ns_destroy(ns_handle_);
+    ns_handle_ = nullptr;
+  }
+#endif
+  if (aec_in_buf_ != nullptr) {
+    heap_caps_free(aec_in_buf_);
+    aec_in_buf_ = nullptr;
+  }
+  if (aec_ref_buf_ != nullptr) {
+    heap_caps_free(aec_ref_buf_);
+    aec_ref_buf_ = nullptr;
+  }
+  if (aec_out_buf_ != nullptr) {
+    heap_caps_free(aec_out_buf_);
+    aec_out_buf_ = nullptr;
+  }
+#endif
+  accum_in_ = 0U;
+  accum_out_read_ = 0U;
+  accum_out_avail_ = 0U;
+}
+
+void IntercomAecProcessor::process(const int16_t *mic_in,
+                                   const int16_t *ref_in,
+                                   int16_t *out,
+                                   size_t count) noexcept {
+  if (mic_in == nullptr || out == nullptr || count == 0U) return;
+#if LATTER_INTERCOM_ESP_SR_AEC
+  if (!active_ || aec_handle_ == nullptr) {
+    std::memcpy(out, mic_in, count * sizeof(int16_t));
+    return;
+  }
+  auto *aec = static_cast<const aec_handle_t *>(aec_handle_);
+  size_t idx = 0U;
+  while (idx < count) {
+    const size_t need = chunk_samples_ - accum_in_;
+    const size_t take = std::min<size_t>(need, count - idx);
+    std::memcpy(aec_in_buf_ + accum_in_, mic_in + idx, take * sizeof(int16_t));
+    if (ref_in != nullptr) {
+      std::memcpy(aec_ref_buf_ + accum_in_, ref_in + idx, take * sizeof(int16_t));
+    } else {
+      std::memset(aec_ref_buf_ + accum_in_, 0, take * sizeof(int16_t));
+    }
+    accum_in_ += take;
+    idx += take;
+
+    if (accum_in_ == chunk_samples_) {
+      aec_process(aec, aec_in_buf_, aec_ref_buf_, aec_out_buf_);
+      accum_in_ = 0U;
+      // Append AEC output into linear FIFO (recompact first if needed).
+      if (accum_out_read_ + accum_out_avail_ + chunk_samples_ > 1024U) {
+        if (accum_out_avail_ > 0U && accum_out_read_ > 0U) {
+          std::memmove(out_fifo_, out_fifo_ + accum_out_read_,
+                       accum_out_avail_ * sizeof(int16_t));
+        }
+        accum_out_read_ = 0U;
+      }
+      if (accum_out_avail_ + chunk_samples_ <= 1024U) {
+        std::memcpy(out_fifo_ + accum_out_read_ + accum_out_avail_, aec_out_buf_,
+                    chunk_samples_ * sizeof(int16_t));
+        accum_out_avail_ += chunk_samples_;
+      }
+    }
+  }
+  if (accum_out_avail_ >= count) {
+    std::memcpy(out, out_fifo_ + accum_out_read_, count * sizeof(int16_t));
+    accum_out_read_ += count;
+    accum_out_avail_ -= count;
+    if (accum_out_avail_ == 0U) accum_out_read_ = 0U;
+  } else {
+    // Prime latency on very first chunk (16 ms) -> silence rather than echo burst.
+    std::memset(out, 0, count * sizeof(int16_t));
+  }
+#if LATTER_INTERCOM_ESP_SR_NS
+  if (ns_handle_ != nullptr && count == 320U) {
+    int16_t ns_tmp[160];
+    ns_process(ns_handle_, out, ns_tmp);
+    std::memcpy(out, ns_tmp, sizeof(ns_tmp));
+    ns_process(ns_handle_, out + 160U, ns_tmp);
+    std::memcpy(out + 160U, ns_tmp, sizeof(ns_tmp));
+  }
+#endif
+#else
+  (void)ref_in;
+  std::memcpy(out, mic_in, count * sizeof(int16_t));
+#endif
+}
+
+}  // namespace latter_core

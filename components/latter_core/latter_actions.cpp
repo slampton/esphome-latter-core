@@ -565,21 +565,25 @@ void emit_intercom_broadcast_impl(std::string_view message) {
   });
 }
 
-// 13. doorbell_intercom
-void emit_doorbell_intercom_impl(std::string_view action,
-                                 std::string_view camera_entity,
-                                 int camera_index,
-                                 std::string_view message,
-                                 std::string_view noise_reduction,
-                                 bool resume_listen) {
-  const std::string idx_str = std::to_string(std::max(0, camera_index));
-  latter_rpc::emit("doorbell_intercom", {
+// 13. intercom_call
+void emit_intercom_call_impl(std::string_view action,
+                             std::string_view call_id,
+                             std::string_view target_id,
+                             std::string_view camera_entity,
+                             int camera_index,
+                             std::string_view message,
+                             std::string_view noise_reduction,
+                             bool aec_available) {
+  const std::string idx_str = (camera_index >= 0) ? std::to_string(camera_index) : std::string{};
+  latter_rpc::emit("intercom_call", {
     {"action", action},
-    {"camera_entity", camera_entity},
-    {"camera_index", idx_str},
-    {"message", message},
-    {"noise_reduction", noise_reduction},
-    {"resume_listen", "true", resume_listen},
+    {"call_id", call_id, !call_id.empty()},
+    {"target_id", target_id, !target_id.empty()},
+    {"camera_entity", camera_entity, !camera_entity.empty()},
+    {"camera_index", idx_str, !idx_str.empty()},
+    {"message", message, !message.empty()},
+    {"noise_reduction", noise_reduction, !noise_reduction.empty()},
+    {"aec_available", aec_available ? "1" : "0"},
   });
 }
 

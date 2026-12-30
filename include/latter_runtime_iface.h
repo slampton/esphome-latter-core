@@ -147,7 +147,16 @@ class ILatterRuntime {
   virtual void speaker_join_target(uint32_t now_ms) noexcept = 0;
   virtual void speaker_unjoin_target(uint32_t now_ms) noexcept = 0;
   virtual void stop_doorbell_audio() noexcept = 0;
-  virtual void start_doorbell_ptt() noexcept = 0;
+  virtual void intercom_call_device(std::string_view target_slug, uint32_t now_ms) noexcept = 0;
+  virtual void intercom_call_area(std::string_view area_id, uint32_t now_ms) noexcept = 0;
+  virtual void intercom_call_doorbell(bool listen_only, uint32_t now_ms) noexcept = 0;
+  virtual void intercom_answer_call(uint32_t now_ms) noexcept = 0;
+  virtual void intercom_decline_call(uint32_t now_ms) noexcept = 0;
+  virtual void intercom_hangup_call(uint32_t now_ms) noexcept = 0;
+  virtual void intercom_toggle_mute(uint32_t now_ms) noexcept = 0;
+  virtual void intercom_set_ptt(bool talking, uint32_t now_ms) noexcept = 0;
+  virtual void intercom_quick_reply(std::string_view message, uint32_t now_ms) noexcept = 0;
+  virtual void sync_intercom_call_audio(uint32_t now_ms) noexcept = 0;
   virtual void start_dictation(DictationTarget target) noexcept = 0;
 
   // Online art & camera fetchers
@@ -361,7 +370,16 @@ class NullLatterRuntime : public ILatterRuntime {
   void speaker_join_target(uint32_t) noexcept override {}
   void speaker_unjoin_target(uint32_t) noexcept override {}
   void stop_doorbell_audio() noexcept override {}
-  void start_doorbell_ptt() noexcept override {}
+  void intercom_call_device(std::string_view, uint32_t) noexcept override {}
+  void intercom_call_area(std::string_view, uint32_t) noexcept override {}
+  void intercom_call_doorbell(bool, uint32_t) noexcept override {}
+  void intercom_answer_call(uint32_t) noexcept override {}
+  void intercom_decline_call(uint32_t) noexcept override {}
+  void intercom_hangup_call(uint32_t) noexcept override {}
+  void intercom_toggle_mute(uint32_t) noexcept override {}
+  void intercom_set_ptt(bool, uint32_t) noexcept override {}
+  void intercom_quick_reply(std::string_view, uint32_t) noexcept override {}
+  void sync_intercom_call_audio(uint32_t) noexcept override {}
   void start_dictation(DictationTarget) noexcept override {}
 
   void fetch_remote_art_debounced() noexcept override {}

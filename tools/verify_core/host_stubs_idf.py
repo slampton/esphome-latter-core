@@ -187,7 +187,16 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "inline int64_t esp_timer_get_next_alarm_for_wake_up() { return 1000000; }\n"
         "inline esp_err_t esp_timer_dump(FILE *) { return ESP_OK; }\n"
     ),
-    "esp_random.h": "#pragma once\n#include <cstdint>\ninline uint32_t esp_random() { return 42; }\n",
+    "esp_random.h": (
+        "#pragma once\n"
+        "#include <cstddef>\n"
+        "#include <cstdint>\n"
+        "inline uint32_t esp_random() { return 42; }\n"
+        "inline void esp_fill_random(void *buf, size_t len) {\n"
+        "  auto *p = static_cast<uint8_t *>(buf);\n"
+        "  for (size_t i = 0; p && i < len; ++i) p[i] = static_cast<uint8_t>(i + 1U);\n"
+        "}\n"
+    ),
     "esp_sleep.h": (
         "#pragma once\n"
         "#include <cstdint>\n"
@@ -645,6 +654,86 @@ HOST_IDF_STUBS: Final[dict[str, str]] = {
         "inline bool esp_http_client_is_complete_data_received(esp_http_client_handle_t) { return true; }\n"
         "inline esp_err_t esp_http_client_close(esp_http_client_handle_t) { return ESP_OK; }\n"
         "inline esp_err_t esp_http_client_cleanup(esp_http_client_handle_t) { return ESP_OK; }\n"
+    ),
+    "esp_transport.h": (
+        "#pragma once\n"
+        "#include <cstdint>\n"
+        "#include \"esp_err.h\"\n"
+        "typedef struct esp_transport_item_t *esp_transport_handle_t;\n"
+        "inline int esp_transport_connect(esp_transport_handle_t, const char *, int, int) { return 0; }\n"
+        "inline int esp_transport_read(esp_transport_handle_t, char *, int, int) { return 0; }\n"
+        "inline int esp_transport_write(esp_transport_handle_t, const char *, int, int) { return 0; }\n"
+        "inline int esp_transport_poll_read(esp_transport_handle_t, int) { return 0; }\n"
+        "inline int esp_transport_poll_write(esp_transport_handle_t, int) { return 1; }\n"
+        "inline int esp_transport_close(esp_transport_handle_t) { return 0; }\n"
+        "inline esp_err_t esp_transport_destroy(esp_transport_handle_t) { return ESP_OK; }\n"
+    ),
+    "esp_transport_tcp.h": (
+        "#pragma once\n"
+        "#include \"esp_transport.h\"\n"
+        "inline esp_transport_handle_t esp_transport_tcp_init(void) {\n"
+        "  return reinterpret_cast<esp_transport_handle_t>(1);\n"
+        "}\n"
+    ),
+    "esp_transport_ssl.h": (
+        "#pragma once\n"
+        "#include \"esp_transport.h\"\n"
+        "#include \"esp_err.h\"\n"
+        "inline esp_transport_handle_t esp_transport_ssl_init(void) {\n"
+        "  return reinterpret_cast<esp_transport_handle_t>(1);\n"
+        "}\n"
+        "inline void esp_transport_ssl_crt_bundle_attach(esp_transport_handle_t, esp_err_t (*)(void *)) {}\n"
+    ),
+    "esp_crt_bundle.h": (
+        "#pragma once\n"
+        "#include \"esp_err.h\"\n"
+        "inline esp_err_t esp_crt_bundle_attach(void *) { return ESP_OK; }\n"
+    ),
+    "esp_aec.h": (
+        "#pragma once\n"
+        "#include <cstdint>\n"
+        "typedef enum {\n"
+        "  AEC_MODE_SR_LOW_COST = 0,\n"
+        "  AEC_MODE_FD_LOW_COST = 5,\n"
+        "} aec_mode_t;\n"
+        "typedef enum {\n"
+        "  AEC_NLP_LEVEL_OFF = 0,\n"
+        "  AEC_NLP_LEVEL_MOD = 1,\n"
+        "  AEC_NLP_LEVEL_AGGR = 2,\n"
+        "} aec_nlp_level_t;\n"
+        "typedef enum {\n"
+        "  AEC_DR_MODE_ENABLED = 0,\n"
+        "  AEC_DR_MODE_DR_ONLY = 1,\n"
+        "  AEC_DR_MODE_AEC_ONLY = 2,\n"
+        "} aec_dr_mode_t;\n"
+        "typedef struct {\n"
+        "  int mic_num;\n"
+        "  int ref_num;\n"
+        "  int out_num;\n"
+        "  int filter_length;\n"
+        "  int sample_rate;\n"
+        "  uint32_t caps;\n"
+        "  aec_mode_t mode;\n"
+        "  aec_nlp_level_t nlp_level;\n"
+        "  int dr_filter_length;\n"
+        "  int dr_delay;\n"
+        "  aec_dr_mode_t dr_mode;\n"
+        "} aec_config_t;\n"
+        "typedef struct aec_handle_t { int dummy; } aec_handle_t;\n"
+        "inline aec_handle_t *aec_create_from_config(const aec_config_t *) {\n"
+        "  return reinterpret_cast<aec_handle_t *>(1);\n"
+        "}\n"
+        "inline int aec_get_chunksize(const aec_handle_t *) { return 256; }\n"
+        "inline void aec_process(const aec_handle_t *, int16_t *, int16_t *, int16_t *) {}\n"
+        "inline void aec_destroy(aec_handle_t *) {}\n"
+    ),
+    "esp_ns.h": (
+        "#pragma once\n"
+        "#include <cstdint>\n"
+        "typedef void *ns_handle_t;\n"
+        "inline ns_handle_t ns_create(int) { return reinterpret_cast<ns_handle_t>(1); }\n"
+        "inline void ns_process(ns_handle_t, int16_t *, int16_t *) {}\n"
+        "inline void ns_destroy(ns_handle_t) {}\n"
     ),
     "driver/jpeg_decode.h": (
         "#pragma once\n"

@@ -233,9 +233,13 @@ inline void reset_all_proto_rev_guards() {
   auto &cs = cameras_state();
   cs.catalog_epoch = 0;
   cs.catalog_rev = 0;
-  cs.live_epoch = 0;
-  cs.live_rev = 0;
   cs.clear_catalog_staging();
+  auto &ic = intercom_call_state();
+  ic.epoch = 0;
+  ic.rev = 0;
+  auto &ip = intercom_peers_state();
+  ip.epoch = 0;
+  ip.rev = 0;
   media_state().epoch = 0;
   media_state().rev = 0;
   auto &rem = remote_state();
@@ -1093,6 +1097,8 @@ class ProtoDomainReducer {
   LATTER_NOINLINE void reduce_device_runtime_config_(uint32_t now_ms);
   LATTER_NOINLINE void reduce_home_hub_(uint32_t now_ms);
   LATTER_NOINLINE void reduce_cameras_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_intercom_call_(uint32_t now_ms);
+  LATTER_NOINLINE void reduce_intercom_peers_(uint32_t now_ms);
   LATTER_NOINLINE void reduce_active_media_(uint32_t now_ms);
   LATTER_NOINLINE void reduce_remote_(uint32_t now_ms);
   LATTER_NOINLINE void reduce_other_domains_(std::string_view sv_dom, uint32_t now_ms);
@@ -1132,7 +1138,8 @@ class ProtoDomainReducer {
   uint64_t prev_cameras_catalog_hash_{0ULL};
   std::string prev_camera_stream_url_{};
   std::string prev_screensaver_cameras_{};
-  std::string prev_doorbell_talk_state_{};
+  std::string prev_intercom_call_state_{};
+  std::string prev_intercom_call_id_{};
   uint64_t prev_calendars_meta_hash_{0ULL};
   bool prev_dns_wallpaper_{false};
 };
@@ -1195,8 +1202,17 @@ void reset_runtime_state(bool preserve_hooks = false);
 
 inline bool &cam_call_active() { return runtime_state().intercom.cam_call_active; }
 inline bool &cam_listen_active() { return runtime_state().intercom.cam_listen_active; }
-inline bool &cam_intercom_ptt_active() { return runtime_state().intercom.cam_intercom_ptt_active; }
 inline std::string &cam_intercom_status() { return runtime_state().intercom.cam_intercom_status; }
+inline bool intercom_call_busy() noexcept {
+  return intercom_call_state().is_busy() || cam_call_active() || cam_listen_active();
+}
+inline bool intercom_call_audio_active() noexcept {
+  return intercom_call_state().is_active() || cam_call_active() || cam_listen_active();
+}
+inline bool intercom_call_takeover_active() noexcept {
+  const auto &ic = intercom_call_state();
+  return ic.is_busy() && !ic.is_doorbell();
+}
 inline bool &cam_landscape_mode() { return runtime_state().cameras.landscape_mode; }
 inline uint32_t &last_cam_live_fetch_ms() { return runtime_state().intercom.last_cam_live_fetch_ms; }
 inline uint32_t &cam_error_backoff_until_ms() { return runtime_state().intercom.cam_error_backoff_until_ms; }

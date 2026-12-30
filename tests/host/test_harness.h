@@ -194,7 +194,19 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   int speaker_join_target_calls{0};
   int speaker_unjoin_target_calls{0};
   int stop_doorbell_audio_calls{0};
-  int start_doorbell_ptt_calls{0};
+  int intercom_call_device_calls{0};
+  std::string last_intercom_target{};
+  int intercom_call_area_calls{0};
+  int intercom_call_doorbell_calls{0};
+  bool last_intercom_listen_only{false};
+  int intercom_answer_call_calls{0};
+  int intercom_decline_call_calls{0};
+  int intercom_hangup_call_calls{0};
+  int intercom_toggle_mute_calls{0};
+  int intercom_set_ptt_calls{0};
+  bool last_intercom_ptt_talking{false};
+  int intercom_quick_reply_calls{0};
+  int sync_intercom_call_audio_calls{0};
   int start_dictation_calls{0};
   latter_core::DictationTarget last_dictation_target{latter_core::DictationTarget::Calendar};
 
@@ -338,7 +350,30 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   void speaker_join_target(uint32_t) noexcept override { ++speaker_join_target_calls; }
   void speaker_unjoin_target(uint32_t) noexcept override { ++speaker_unjoin_target_calls; }
   void stop_doorbell_audio() noexcept override { ++stop_doorbell_audio_calls; }
-  void start_doorbell_ptt() noexcept override { ++start_doorbell_ptt_calls; }
+  void intercom_call_device(std::string_view target_slug, uint32_t) noexcept override {
+    ++intercom_call_device_calls;
+    last_intercom_target = std::string(target_slug);
+  }
+  void intercom_call_area(std::string_view area_id, uint32_t) noexcept override {
+    ++intercom_call_area_calls;
+    last_intercom_target = std::string(area_id);
+  }
+  void intercom_call_doorbell(bool listen_only, uint32_t) noexcept override {
+    ++intercom_call_doorbell_calls;
+    last_intercom_listen_only = listen_only;
+  }
+  void intercom_answer_call(uint32_t) noexcept override { ++intercom_answer_call_calls; }
+  void intercom_decline_call(uint32_t) noexcept override { ++intercom_decline_call_calls; }
+  void intercom_hangup_call(uint32_t) noexcept override { ++intercom_hangup_call_calls; }
+  void intercom_toggle_mute(uint32_t) noexcept override { ++intercom_toggle_mute_calls; }
+  void intercom_set_ptt(bool talking, uint32_t) noexcept override {
+    ++intercom_set_ptt_calls;
+    last_intercom_ptt_talking = talking;
+  }
+  void intercom_quick_reply(std::string_view, uint32_t) noexcept override {
+    ++intercom_quick_reply_calls;
+  }
+  void sync_intercom_call_audio(uint32_t) noexcept override { ++sync_intercom_call_audio_calls; }
   void start_dictation(latter_core::DictationTarget target) noexcept override {
     ++start_dictation_calls;
     last_dictation_target = target;
@@ -729,5 +764,6 @@ void run_showcase_nav_tests();
 void run_mdi_plus_tests();
 void run_games_tests();
 void run_tile_grid_tests();
+void run_intercom_audio_tests();
 
 }  // namespace latter_test

@@ -78,6 +78,7 @@ CONF_OUT_BITS = "out_bits"
 CONF_IN_RATE = "in_rate"
 CONF_DAC_VOL_MIN = "dac_vol_min"
 CONF_DAC_VOL_MAX = "dac_vol_max"
+CONF_AEC = "aec"
 
 # Capability keys
 CONF_IMU = "imu"
@@ -186,6 +187,7 @@ _AUDIO_SCHEMA = cv.Schema(
         cv.Optional(CONF_IN_RATE, default=16000): cv.int_range(min=8000, max=48000),
         cv.Optional(CONF_DAC_VOL_MIN, default=0.48): cv.float_range(min=0.05, max=0.70),
         cv.Optional(CONF_DAC_VOL_MAX, default=0.80): cv.float_range(min=0.40, max=0.85),
+        cv.Optional(CONF_AEC): cv.boolean,
     }
 )
 
@@ -475,12 +477,13 @@ def _validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _consume_latter_sockets(config: dict[str, Any]) -> dict[str, Any]:
-    """Reserve 1 TCP socket for live MJPEG camera streaming (video_client_esp.cpp)."""
+    """Reserve TCP sockets for live MJPEG camera streaming and full-duplex intercom WebSocket."""
+    from esphome.components import socket
+
     caps = config[CONF_CAPABILITIES]
     if bool(caps.get(CONF_VIDEO_STREAM, True)):
-        from esphome.components import socket
-
         socket.consume_sockets(1, "latter_video")(config)
+    socket.consume_sockets(1, "latter_intercom")(config)
     return config
 
 
@@ -547,6 +550,7 @@ STAGED_HEADERS: tuple[str, ...] = (
     "hal_touch.h",
     "hal_link_report.h",
     "hal_video_stream.h",
+    "hal_intercom_audio.h",
     "esphome_bridge.h",
     "latter_actions.h",
 )
@@ -563,6 +567,7 @@ GLOBAL_YAML_INCLUDES: tuple[str, ...] = (
     "hal_link_report.h",
     "hal_touch.h",
     "hal_video_stream.h",
+    "hal_intercom_audio.h",
 )
 
 _SENDSPIN_QUIET_CMAKE = """\
@@ -720,6 +725,10 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
         "LATTER_AUDIO_DAC_VOL_MAX_PM",
         round(float(audio[CONF_DAC_VOL_MAX]) * 1000.0),
     )
+    if CONF_AEC in audio:
+        _add_bool_define("LATTER_HAS_AEC", bool(audio[CONF_AEC]))
+    elif CONF_CHIP in config:
+        _add_bool_define("LATTER_HAS_AEC", config[CONF_CHIP] == "esp32p4")
 
     # Capability flags
     _add_bool_define("LATTER_HAS_IMU", bool(caps[CONF_IMU]))
@@ -903,6 +912,7 @@ async def _wire_latter_runtime(rt: Any, config: dict[str, Any]) -> None:
         ("media_mixing_input", "::latter_core::MixerSlot::Media"),
         ("announcement_mixing_input", "::latter_core::MixerSlot::Announcement"),
         ("sound_mixing_input", "::latter_core::MixerSlot::Sound"),
+        ("intercom_mixing_input", "::latter_core::MixerSlot::Intercom"),
     )
     for mix_id, slot_expr in mixer_slots:
         if (mix_var := await _maybe_get_var(full_cfg, "speaker", mix_id)) is not None:
@@ -988,6 +998,10 @@ def _configure_idf_components(config: dict[str, Any], esp32: Any) -> None:
     has_video = bool(caps.get(CONF_VIDEO_STREAM, True))
     if has_video:
         esp32.request_http_client()
+    # Full-duplex intercom WebSocket runs over ESP-IDF tcp_transport (+ esp-tls for wss://)
+    esp32.include_builtin_idf_component("tcp_transport")
+    esp32.request_tls()
+    esp32.require_certificate_bundle()
 
     is_p4 = config.get(CONF_CHIP) == "esp32p4" or (
         CONF_CHIP not in config
@@ -998,6 +1012,20 @@ def _configure_idf_components(config: dict[str, Any], esp32: Any) -> None:
         esp32.include_builtin_idf_component("esp_driver_jpeg")
     if is_p4:
         esp32.include_builtin_idf_component("esp_driver_ppa")
+
+    audio = config[CONF_AUDIO]
+    has_aec = bool(audio.get(CONF_AEC, is_p4))
+    if has_aec:
+        esp32.add_idf_component(name="espressif/esp-sr", ref="^3.0.0")
+        esp32.include_builtin_idf_component("spiffs")
+        esp32.include_builtin_idf_component("esp_driver_jpeg")
+        esp32.include_builtin_idf_component("esp_driver_ppa")
+        # Keep esp-sr strictly on lightweight WebRTC NS + standalone AEC (zero neural model partitions)
+        esp32.add_idf_sdkconfig_option("CONFIG_SR_NSN_WEBRTC", True)
+        esp32.add_idf_sdkconfig_option("CONFIG_SR_VADN_WEBRTC", True)
+        esp32.add_idf_sdkconfig_option("CONFIG_SR_AECN_NONE", True)
+        esp32.add_idf_sdkconfig_option("CONFIG_SR_MN_CN_NONE", True)
+        esp32.add_idf_sdkconfig_option("CONFIG_SR_MN_EN_NONE", True)
 
     for driver_comp in _UNUSED_IDF_DRIVERS:
         esp32.exclude_builtin_idf_component(driver_comp)

@@ -1126,7 +1126,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
     const std::string batt_cpp = read_repo_file("../../components/latter_core/power_battery.cpp");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122904L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122905L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(rt_cpp.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
@@ -1570,10 +1570,9 @@ void test_area_light_color_slots_and_rpc() {
 
     // Active remote dictation cancels automatically when capability drops
     start_remote_dictation(5050U);
-    runtime_state().voice.intercom_turn = true;
     rem_st.remote_caps = 0U;
     proto_domain_reducer().reduce("remote_live", 5100U);
-    LATTER_CHECK(!remote_dictation_active() && !runtime_state().voice.intercom_turn);
+    LATTER_CHECK(!remote_dictation_active());
     LATTER_CHECK(remote_caps() == 0U && remote_mode_bar_count() == 3);
     rem_st.remote_caps = kRemCapTextInput;
     proto_domain_reducer().reduce("remote_live", 5100U);
@@ -2487,7 +2486,7 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(collect_other_remote_slots(0, other_slots) == 63);
   }
 
-  // 2. Chunked cameras_catalog (64 max across 6 chunks of 12) + 32 doorbell replies + cameras_live
+  // 2. Chunked cameras_catalog (64 max across 6 chunks of 12) + 32 doorbell replies + intercom_call
   {
     const uint32_t trunc_before = proto_truncated_records();
     for (int ch = 0; ch < 6; ++ch) {
@@ -2529,9 +2528,16 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(cameras_state().reply_phrases.back() == "Reply 32");
     LATTER_CHECK(proto_truncated_records() > trunc_before);  // 4 extra reply phrases recorded as truncated
 
-    LATTER_CHECK(parse_proto_cameras_live_payload(
-        build_proto_kv_packet(50, 1, {{"doorbell_talk_state", "talking"}})));
-    LATTER_CHECK(cameras_state().doorbell_talk_state == "talking");
+    LATTER_CHECK(parse_proto_intercom_call_payload(
+        build_proto_kv_packet(50, 1, {{"call_id", "ic_01"},
+                                      {"state", "active"},
+                                      {"kind", "doorbell"},
+                                      {"duplex", "full"},
+                                      {"peer_name", "Front Door"},
+                                      {"ws_url", "ws://10.0.20.10:8123/api/latter/intercom/ws/desk?sig=1"}}),
+        1000U));
+    LATTER_CHECK(intercom_call_state().is_active() && intercom_call_state().is_doorbell() &&
+                 intercom_call_state().is_full_duplex());
   }
 
   // 3. Chunked home_hub_catalog (8 alarms, 32 thermostats, 32 locks + 16 garages, 16 vacuums, 32 phrases)

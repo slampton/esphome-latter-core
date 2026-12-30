@@ -32,6 +32,7 @@ HOST_LAMBDA_HEADERS: Final[tuple[str, ...]] = (
     "hal_sleep_pm.h",
     "hal_radio_policy.h",
     "hal_display_lifecycle.h",
+    "hal_intercom_audio.h",
     "hal_video_stream.h",
     "hal_touch.h",
     "ui_hit_table.h",
@@ -74,6 +75,7 @@ YAML_FULL_LAMBDA_PREAMBLE: Final[str] = """\
 #include "audio_router.h"
 #include "hal_battery.h"
 #include "hal_imu_qmi8658.h"
+#include "hal_intercom_audio.h"
 #include "hal_link_report.h"
 #include "hal_touch.h"
 #include "hal_video_stream.h"
@@ -142,7 +144,11 @@ enum MediaPlayerCommand {
 }  // namespace media_player
 
 namespace microphone {
-struct StreamInfo { int get_bits_per_sample() const { return 16; } };
+struct StreamInfo {
+  uint8_t get_bits_per_sample() const { return 16; }
+  uint8_t get_channels() const { return 1; }
+  uint32_t get_sample_rate() const { return 16000; }
+};
 struct AudioCapture { StreamInfo stream_info; std::vector<uint8_t> data; };
 }  // namespace microphone
 
@@ -198,6 +204,7 @@ struct AnyId : esphome::display::Display, esphome::display::BaseImage, esphome::
   template <typename... Args> void execute(Args &&...) {}
   void stop() {}
   void start() {}
+  size_t play(const uint8_t *, size_t len, uint32_t = 0) { return len; }
   void press() {}
   void update() {}
   template <typename... Args> void publish_state(Args &&...) {}

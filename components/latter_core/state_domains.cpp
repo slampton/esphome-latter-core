@@ -1187,16 +1187,22 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
   return true;
 }
 
-// Parse Protocol v1 JSON cameras_live payload
-bool parse_proto_cameras_live_payload(std::string_view payload, CamerasState &st) {
+// Parse Protocol v1 JSON intercom_call payload
+bool parse_proto_intercom_call_payload(std::string_view payload,
+                                       uint32_t now_ms,
+                                       IntercomCallState &st) {
   uint32_t epoch = 0U, rev = 0U;
   std::string_view data_obj;
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.live_epoch, st.live_rev, epoch, rev)) return false;
+  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
 
-  std::string talk_state;
+  std::string call_id, state, kind, peer_id, peer_name, peer_area, cam_ent, duplex, ws_url;
+  bool muted = false;
+  bool talking = false;
+  uint32_t started_at = 0U;
+
   JsonCursor cur(data_obj);
   JsonObjectIter obj{};
   if (!cur.enter_object(obj)) return false;
@@ -1204,15 +1210,133 @@ bool parse_proto_cameras_live_payload(std::string_view payload, CamerasState &st
   std::string key_scratch;
   while (cur.next_key(obj, key, key_scratch)) {
     bool ok = true;
-    if (key == "doorbell_talk_state") {
-      ok = cur.read_string_or_null(talk_state);
+    if (key == "call_id") {
+      ok = cur.read_string_or_null(call_id);
+    } else if (key == "state") {
+      ok = cur.read_string_or_null(state);
+    } else if (key == "kind") {
+      ok = cur.read_string_or_null(kind);
+    } else if (key == "peer_id") {
+      ok = cur.read_string_or_null(peer_id);
+    } else if (key == "peer_name") {
+      ok = cur.read_string_or_null(peer_name);
+    } else if (key == "peer_area") {
+      ok = cur.read_string_or_null(peer_area);
+    } else if (key == "camera_entity") {
+      ok = cur.read_string_or_null(cam_ent);
+    } else if (key == "duplex") {
+      ok = cur.read_string_or_null(duplex);
+    } else if (key == "muted") {
+      ok = cur.read_bool_or(muted, false);
+    } else if (key == "talking") {
+      ok = cur.read_bool_or(talking, false);
+    } else if (key == "ws_url") {
+      ok = cur.read_string_or_null(ws_url);
+    } else if (key == "started_at") {
+      ok = cur.read_u32_or(started_at, 0U);
     } else {
       ok = cur.skip_value();
     }
     if (!ok) return false;
   }
   if (!cur.ok()) return false;
-  st.doorbell_talk_state = std::move(talk_state);
+
+  const bool was_active = st.is_active() && (st.call_id == call_id);
+  st.call_id = std::move(call_id);
+  st.state = state.empty() ? std::string("idle") : std::move(state);
+  st.kind = std::move(kind);
+  st.peer_id = std::move(peer_id);
+  st.peer_name = std::move(peer_name);
+  st.peer_area = std::move(peer_area);
+  st.camera_entity = std::move(cam_ent);
+  st.duplex = std::move(duplex);
+  st.muted = muted;
+  st.talking = talking;
+  st.ws_url = std::move(ws_url);
+  st.started_at = started_at;
+  if (st.is_active()) {
+    if (!was_active || st.local_active_since_ms == 0U) {
+      st.local_active_since_ms = (now_ms == 0U) ? 1U : now_ms;
+    }
+  } else {
+    st.local_active_since_ms = 0U;
+  }
+  ++st.state_rev;
+  return true;
+}
+
+// Parse Protocol v1 JSON intercom_peers payload
+bool parse_proto_intercom_peers_payload(std::string_view payload,
+                                        IntercomPeersState &st) {
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
+    return false;
+  }
+  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+
+  std::vector<IntercomPeerRecord> parsed_peers{};
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "peers") {
+      if (cur.peek_type() == JsonType::Array) {
+        JsonArrayIter arr{};
+        ok = cur.enter_array(arr);
+        std::string item_key_scratch;
+        uint32_t dropped = 0U;
+        while (ok && cur.next_elem(arr)) {
+          if (cur.peek_type() != JsonType::Object) {
+            ok = cur.skip_value();
+            continue;
+          }
+          if (static_cast<int>(parsed_peers.size()) >= kLimitIntercomPeersMax) {
+            ++dropped;
+            ok = cur.skip_value();
+            continue;
+          }
+          JsonObjectIter item_obj{};
+          if (!cur.enter_object(item_obj)) {
+            ok = false;
+            break;
+          }
+          IntercomPeerRecord rec{};
+          std::string kind_s, status_s;
+          std::string_view ik;
+          while (cur.next_key(item_obj, ik, item_key_scratch)) {
+            if (ik == "id") ok = cur.read_string_or_null(rec.id);
+            else if (ik == "n") ok = cur.read_string_or_null(rec.name);
+            else if (ik == "a") ok = cur.read_string_or_null(rec.area);
+            else if (ik == "k") ok = cur.read_string_or_null(kind_s);
+            else if (ik == "s") ok = cur.read_string_or_null(status_s);
+            else ok = cur.skip_value();
+            if (!ok) break;
+          }
+          if (ok && !rec.id.empty()) {
+            rec.kind = (kind_s == "a") ? 'a' : 'd';
+            rec.status = (!status_s.empty()) ? status_s[0] : 'r';
+            if (rec.name.empty()) rec.name = rec.id;
+            parsed_peers.push_back(std::move(rec));
+          }
+        }
+        if (dropped > 0U) {
+          note_proto_truncated_records("intercom_peers", dropped);
+        }
+      } else {
+        ok = cur.skip_value();
+      }
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  if (!cur.ok()) return false;
+  st.peers = std::move(parsed_peers);
+  ++st.state_rev;
   return true;
 }
 

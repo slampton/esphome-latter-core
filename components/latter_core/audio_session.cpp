@@ -331,29 +331,33 @@ AudioPathArbitrator &audio_arbitrator() noexcept {
 
 void IntercomSessionController::reset() noexcept {
   runtime_state().intercom.active_audio_cam_entity.clear();
-  runtime_state().intercom.cam_resume_listen = false;
   const HostStopHwFn saved_stop = host_stop_hw_;
   *this = IntercomSessionController{};
   host_stop_hw_ = saved_stop;
 }
 
-void IntercomSessionController::emit_current_cmd() {
+void IntercomSessionController::call_device(std::string_view target_slug,
+                                            uint32_t now_ms,
+                                            bool aec_available) {
+  if (target_slug.empty()) return;
   auto &rs = runtime_state();
-  auto &ic = rs.intercom;
-  const auto &cs = cameras_state();
-  const std::string fallback_ent =
-      (rs.alert.active && !rs.alert.camera_entity.empty())
-          ? rs.alert.camera_entity
-          : resolve_active_carousel_camera_id(cs.records, cs.camera_snapshot_url);
-  const std::string &cam_ent =
-      (!ic.active_audio_cam_entity.empty() && ic.cam_action != "quick_reply")
-          ? ic.active_audio_cam_entity
-          : fallback_ent;
-  const bool resume_flag = ic.cam_resume_listen;
-  ic.cam_resume_listen = false;
-  latter_core::emit_doorbell_intercom(
-      ic.cam_action, cam_ent, rs.cameras.selected_idx,
-      ic.cam_message, kDefaultCamNoiseReduction, resume_flag);
+  phase_ = IntercomPhase::RingingOut;
+  cam_intercom_status() = "CALLING...";
+  rs.intercom.cam_status_ms = now_ms;
+  latter_core::emit_intercom_call(
+      "call_device", "", target_slug, "", -1, "", "", aec_available);
+}
+
+void IntercomSessionController::call_area(std::string_view area_id,
+                                          uint32_t now_ms,
+                                          bool aec_available) {
+  if (area_id.empty()) return;
+  auto &rs = runtime_state();
+  phase_ = IntercomPhase::RingingOut;
+  cam_intercom_status() = "CALLING AREA...";
+  rs.intercom.cam_status_ms = now_ms;
+  latter_core::emit_intercom_call(
+      "call_area", "", area_id, "", -1, "", "", aec_available);
 }
 
 void IntercomSessionController::start_listen(uint32_t now_ms) {
@@ -366,13 +370,16 @@ void IntercomSessionController::start_listen(uint32_t now_ms) {
           : resolve_active_carousel_camera_id(cs.records, cs.camera_snapshot_url);
   phase_ = IntercomPhase::LiveListenOnly;
   cam_listen_active() = true;
+  cam_call_active() = false;
   cam_intercom_status() = "DOOR AUDIO ON";
   ic.cam_status_ms = now_ms;
-  ic.cam_action = "listen_start";
-  emit_current_cmd();
+  ic.cam_action = "listen_doorbell";
+  latter_core::emit_intercom_call(
+      "listen_doorbell", "", "", ic.active_audio_cam_entity,
+      rs.cameras.selected_idx, "", kDefaultCamNoiseReduction, false);
 }
 
-void IntercomSessionController::start_call(uint32_t now_ms) {
+void IntercomSessionController::start_call(uint32_t now_ms, bool aec_available) {
   auto &rs = runtime_state();
   auto &ic = rs.intercom;
   const auto &cs = cameras_state();
@@ -380,46 +387,52 @@ void IntercomSessionController::start_call(uint32_t now_ms) {
       (rs.alert.active && !rs.alert.camera_entity.empty())
           ? rs.alert.camera_entity
           : resolve_active_carousel_camera_id(cs.records, cs.camera_snapshot_url);
-  phase_ = IntercomPhase::TwoWayListening;
+  phase_ = IntercomPhase::TwoWayActive;
   cam_call_active() = true;
   cam_listen_active() = true;
-  cam_intercom_ptt_active() = false;
-  cam_intercom_status() = "DOORBELL CALL";
+  cam_intercom_status() = aec_available ? "DOORBELL CALL" : "TAP SPEAK TO TALK";
   ic.cam_status_ms = now_ms;
-  ic.cam_action = "listen_start";
-  emit_current_cmd();
+  ic.cam_action = "call_doorbell";
+  latter_core::emit_intercom_call(
+      "call_doorbell", "", "", ic.active_audio_cam_entity,
+      rs.cameras.selected_idx, "", kDefaultCamNoiseReduction, aec_available);
 }
 
-void IntercomSessionController::start_call_ptt(uint32_t now_ms) {
-  auto &rs = runtime_state();
-  auto &ic = rs.intercom;
-  const auto &cs = cameras_state();
-  ic.active_audio_cam_entity =
-      (rs.alert.active && !rs.alert.camera_entity.empty())
-          ? rs.alert.camera_entity
-          : resolve_active_carousel_camera_id(cs.records, cs.camera_snapshot_url);
-  phase_ = IntercomPhase::TwoWayPttTx;
-  cam_call_active() = true;
-  cam_listen_active() = false;
-  cam_intercom_ptt_active() = true;
-  cam_intercom_status() = "CALL \xE2\x80\xA2 SPEAK NOW";
-  ic.cam_status_ms = now_ms;
-  ic.cam_resume_listen = false;
+void IntercomSessionController::answer_call(uint32_t now_ms, bool aec_available) {
+  auto &cs = intercom_call_state();
+  phase_ = IntercomPhase::TwoWayActive;
+  runtime_state().intercom.cam_status_ms = now_ms;
+  latter_core::emit_intercom_call(
+      "answer", cs.call_id, "", "", -1, "", "", aec_available);
+}
+
+void IntercomSessionController::decline_call(uint32_t now_ms) {
+  auto &cs = intercom_call_state();
+  const std::string cid = cs.call_id;
+  phase_ = IntercomPhase::Idle;
+  cs.state = "idle";
+  cs.ws_url.clear();
+  ++cs.state_rev;
+  runtime_state().intercom.cam_status_ms = now_ms;
+  latter_core::emit_intercom_call("decline", cid);
 }
 
 void IntercomSessionController::stop_call(uint32_t now_ms) {
   auto &rs = runtime_state();
+  auto &cs = intercom_call_state();
+  const std::string cid = cs.call_id;
   phase_ = IntercomPhase::Idle;
   cam_call_active() = false;
-  cam_intercom_ptt_active() = false;
   cam_listen_active() = false;
-  rs.voice.intercom_turn = false;
+  cs.state = "idle";
+  cs.ws_url.clear();
+  cs.local_active_since_ms = 0U;
+  ++cs.state_rev;
   audio_arbitrator().cancel_echo_gate();
   cam_intercom_status() = "CALL ENDED";
   rs.intercom.cam_status_ms = now_ms;
-  rs.intercom.cam_action = "listen_stop";
-  rs.intercom.cam_resume_listen = false;
-  emit_current_cmd();
+  rs.intercom.cam_action = "hangup";
+  latter_core::emit_intercom_call("hangup", cid);
   rs.intercom.active_audio_cam_entity.clear();
   audio_arbitrator().arm_media_idle_debounce(now_ms);
 }
@@ -431,86 +444,70 @@ void IntercomSessionController::stop_call_with_hw(uint32_t now_ms) {
   }
 }
 
-bool IntercomSessionController::resume_listen(uint32_t now_ms) {
-  cam_intercom_ptt_active() = false;
-  radio_boost_until_ms() = 0;
-  if (cam_call_active()) {
-    phase_ = IntercomPhase::TwoWayListening;
-    auto &ic = runtime_state().intercom;
-    cam_listen_active() = true;
-    cam_intercom_status() = "DOORBELL CALL";
-    ic.cam_status_ms = now_ms;
-    ic.cam_action = "listen_start";
-    emit_current_cmd();
-    return true;
-  }
-  phase_ = cam_listen_active() ? IntercomPhase::LiveListenOnly : IntercomPhase::Idle;
-  return false;
+void IntercomSessionController::toggle_mute(uint32_t now_ms) {
+  auto &cs = intercom_call_state();
+  if (!cs.is_active()) return;
+  cs.muted = !cs.muted;
+  if (cs.muted) cs.talking = false;
+  else if (cs.is_full_duplex()) cs.talking = true;
+  ++cs.state_rev;
+  runtime_state().intercom.cam_status_ms = now_ms;
+  latter_core::emit_intercom_call(cs.muted ? "mute" : "unmute", cs.call_id);
 }
 
-bool IntercomSessionController::begin_ptt(uint32_t now_ms, bool api_connected) {
-  auto &ic = runtime_state().intercom;
-  if (!api_connected) {
-    cam_intercom_status() = "NOT CONNECTED";
-    ic.cam_status_ms = now_ms;
-    return false;
-  }
-  audio_arbitrator().cancel_echo_gate();
-  audio_arbitrator().cancel_announce_stall_check();
-  phase_ = IntercomPhase::TwoWayPttTx;
-  cam_intercom_ptt_active() = true;
-  cam_intercom_status() = "CALL • SPEAK NOW";
-  ic.cam_status_ms = now_ms;
-  audio_session().note_va_phase(AudioSessionPhase::DoorbellIntercom);
-  return true;
+void IntercomSessionController::set_ptt(bool talking, uint32_t now_ms) {
+  auto &cs = intercom_call_state();
+  if (!cs.is_active() || cs.is_listen_only()) return;
+  cs.talking = talking && !cs.muted;
+  ++cs.state_rev;
+  cam_intercom_status() = cs.talking ? "SPEAKING..." : "LISTENING";
+  runtime_state().intercom.cam_status_ms = now_ms;
+  latter_core::emit_intercom_call(cs.talking ? "ptt_start" : "ptt_stop", cs.call_id);
 }
 
-bool IntercomSessionController::finish_ptt_stt(std::string_view stt_text, uint32_t now_ms) {
+void IntercomSessionController::send_quick_reply(std::string_view message, uint32_t now_ms) {
   auto &rs = runtime_state();
-  audio_arbitrator().cancel_echo_gate();
-  rs.voice.intercom_turn = false;
-  rs.voice.active = false;
-  rs.voice.status_text.clear();
-  if (stt_text.empty()) {
-    resume_listen(now_ms);
-    return false;
-  }
-  cam_intercom_ptt_active() = false;
-  const bool should_resume = cam_call_active();
-  phase_ = should_resume ? IntercomPhase::TwoWayListening : IntercomPhase::Idle;
-  if (should_resume) {
-    cam_listen_active() = true;
-  }
-  rs.intercom.cam_action = "talk_message";
-  rs.intercom.cam_message.assign(stt_text.data(), stt_text.size());
-  rs.intercom.cam_resume_listen = should_resume;
-  cam_intercom_status() = "SENT TO DOORBELL";
-  rs.intercom.cam_status_ms = now_ms;
-  emit_current_cmd();
-  radio_boost_until_ms() = 0;
-  return true;
+  auto &ic = rs.intercom;
+  const auto &cams = cameras_state();
+  const std::string cam_ent =
+      (rs.alert.active && !rs.alert.camera_entity.empty())
+          ? rs.alert.camera_entity
+          : resolve_active_carousel_camera_id(cams.records, cams.camera_snapshot_url);
+  ic.cam_message.assign(message.data(), message.size());
+  cam_intercom_status() = "REPLY SENT";
+  ic.cam_status_ms = now_ms;
+  latter_core::emit_intercom_call(
+      "quick_reply", "", "", cam_ent, rs.cameras.selected_idx, message,
+      kDefaultCamNoiseReduction, false);
 }
 
-void IntercomSessionController::sync_from_area_context(std::string_view talk_state) noexcept {
-  const bool remote_listening = (talk_state == "listening");
-  if (phase_ == IntercomPhase::TwoWayPttTx) {
-    last_remote_talk_listening_ = remote_listening;
-    return;
-  }
-  if (remote_listening) {
-    last_remote_talk_listening_ = true;
-    cam_listen_active() = true;
-    if (phase_ == IntercomPhase::Idle) {
-      phase_ = IntercomPhase::LiveListenOnly;
-    }
-    return;
-  }
-  if (last_remote_talk_listening_ || phase_ == IntercomPhase::Idle) {
-    last_remote_talk_listening_ = false;
+void IntercomSessionController::sync_from_call_state(uint32_t now_ms) noexcept {
+  const auto &cs = intercom_call_state();
+  if (cs.is_idle()) {
+    phase_ = IntercomPhase::Idle;
+    cam_call_active() = false;
     cam_listen_active() = false;
-    if (phase_ == IntercomPhase::LiveListenOnly) {
-      phase_ = IntercomPhase::Idle;
-    }
+    return;
+  }
+  if (cs.is_ringing_in()) {
+    phase_ = IntercomPhase::RingingIn;
+    return;
+  }
+  if (cs.is_ringing_out()) {
+    phase_ = IntercomPhase::RingingOut;
+    return;
+  }
+  if (cs.is_doorbell()) {
+    cam_listen_active() = true;
+    cam_call_active() = !cs.is_listen_only();
+    phase_ = cs.is_listen_only() ? IntercomPhase::LiveListenOnly : IntercomPhase::TwoWayActive;
+    cam_intercom_status() = cs.is_listen_only()
+                                ? "DOOR AUDIO ON"
+                                : (cs.is_full_duplex() ? "DOORBELL CALL"
+                                                       : (cs.talking ? "SPEAKING..." : "TAP SPEAK TO TALK"));
+    runtime_state().intercom.cam_status_ms = now_ms;
+  } else {
+    phase_ = IntercomPhase::TwoWayActive;
   }
 }
 
@@ -872,7 +869,7 @@ bool is_alert_or_tool_busy_for_ww(bool include_dictation) noexcept {
   const auto &rs = runtime_state();
   if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
       ui_bridge().active_app_needs_audio_path() ||
-      cam_call_active() || cam_listen_active() || cam_intercom_ptt_active()) {
+      intercom_call_busy()) {
     return true;
   }
   if (include_dictation && (cal_dictation_active() || broadcast_dictation_active() || remote_dictation_active())) {
@@ -958,8 +955,7 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
   const bool alert_ringing = rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active;
   const bool any_dictation = cal_dictation_active(rs) || broadcast_dictation_active(rs) ||
                              remote_dictation_active(rs);
-  const bool cam_ptt = cam_intercom_ptt_active();
-  const bool cam_listen = cam_call_active() || cam_listen_active();
+  const bool ic_active = intercom_call_audio_active() || hw.intercom_mix_running;
   const bool force_capture = (hint_flags & kHwHintCaptureMute) != 0;
   const bool force_speaker = (hint_flags & kHwHintForceSpeaker) != 0;
   const bool chime_hint = (hint_flags & kHwHintAlertChimeVol) != 0;
@@ -974,9 +970,9 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
       rs.voice.tts_received || hw.mp_announcing || hw.ann_mix_running || voice_hint;
   const bool sfx_or_sound = hw.sound_player_playing || hw.snd_mix_running || chime_active;
   const bool va_capturing =
-      !alert_ringing &&
+      !alert_ringing && !ic_active &&
       (force_capture ||
-       ((rs.voice.active || (hw.va_running && !rs.voice.wake_word_verifying) || any_dictation || cam_ptt) &&
+       ((rs.voice.active || (hw.va_running && !rs.voice.wake_word_verifying) || any_dictation) &&
         !tts_or_ann));
   const auto echo_st = audio_arbitrator().echo_stage();
   const bool echo_draining_spk =
@@ -986,26 +982,27 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
   const bool app_audio_needed = ui_bridge().active_app_needs_audio_path();
   const bool speaker_needed =
       alert_ringing || sfx_or_sound || tts_or_ann || hw.mp_playing || hw.media_mix_running ||
-      cam_listen || app_audio_needed || force_speaker;
+      ic_active || app_audio_needed || force_speaker;
 
   AudioHwDesiredState out{};
   out.speaker_path_on =
       !hibernating && !force_mute && ((!va_capturing && speaker_needed) || echo_draining_spk);
   out.dac_muted = hibernating || !out.speaker_path_on || force_dma_mute;
   out.media_ducked =
-      !hibernating && (alert_ringing || chime_active || rs.voice.active || tts_or_ann || cam_listen || va_capturing);
+      !hibernating && (alert_ringing || chime_active || rs.voice.active || tts_or_ann || ic_active || va_capturing);
   out.duck_duration_ms =
       out.media_ducked ? ((alert_ringing || chime_active) ? 50U : 100U) : (slow_unduck ? 1000U : 200U);
-  out.mic_muted = !hibernating && (audio_arbitrator().echo_gate_active() ||
-                                   (rs.voice.active && (hw.mp_announcing || hw.ann_mix_running)));
+  out.mic_muted = !hibernating && !ic_active &&
+                  (audio_arbitrator().echo_gate_active() ||
+                   (rs.voice.active && (hw.mp_announcing || hw.ann_mix_running)));
   out.mww_should_run =
-      !hibernating && !force_capture && !force_speaker && should_wake_word_run(now_ms, hw);
+      !hibernating && !force_capture && !force_speaker && !ic_active && should_wake_word_run(now_ms, hw);
 
   const bool local_audio_busy =
       out.speaker_path_on || out.mww_should_run || va_capturing || alert_ringing ||
       sfx_or_sound || tts_or_ann || hw.va_running || hw.mww_running || hw.mic_running ||
       hw.phys_spk_running || hw.phys_spk_buffered || hw.mp_playing || hw.sendspin_playing ||
-      hw.media_mix_running || cam_listen || cam_ptt || any_dictation || app_audio_needed;
+      hw.media_mix_running || ic_active || any_dictation || app_audio_needed;
   out.codecs_standby = !hibernating && should_audio_codecs_standby(rs.hw_usb_connected, local_audio_busy);
   out.volume_mode_hint = chime_active ? 2 : (voice_hint ? 1 : 0);
   return out;
@@ -1060,8 +1057,7 @@ Audio1sSupervisorController &audio_1s_supervisor() noexcept {
 
 bool is_any_dictation_or_ptt_active() noexcept {
   const auto &rs = runtime_state();
-  return cam_intercom_ptt_active() || cal_dictation_active(rs) ||
-         broadcast_dictation_active(rs) || remote_dictation_active(rs);
+  return cal_dictation_active(rs) || broadcast_dictation_active(rs) || remote_dictation_active(rs);
 }
 
 bool should_pause_music_for_va(bool local_mp_playing) noexcept {
@@ -1073,13 +1069,6 @@ bool should_pause_music_for_va(bool local_mp_playing) noexcept {
 
 VaListeningDictationOutcome handle_va_listening_dictation_ui(uint32_t now_ms) {
   auto &rs = runtime_state();
-  if (cam_intercom_ptt_active()) {
-    rs.voice.intercom_turn = true;
-    audio_session().note_va_phase(AudioSessionPhase::DoorbellIntercom);
-    rs.voice.status_text.clear();
-    cam_intercom_status() = "CALL • SPEAK NOW";
-    return {true, true};
-  }
   if (cal_dictation_active(rs)) {
     rs.voice.status_text.clear();
     rs.cal.feedback_text = "Listening — speak now...";
@@ -1104,10 +1093,6 @@ VaListeningDictationOutcome handle_va_listening_dictation_ui(uint32_t now_ms) {
 bool handle_va_vad_dictation_ui(bool vad_start, uint32_t now_ms) {
   auto &rs = runtime_state();
   rs.voice.vad_active = vad_start;
-  if (cam_intercom_ptt_active()) {
-    cam_intercom_status() = vad_start ? "CAPTURING VOICE..." : "PROCESSING AUDIO...";
-    return true;
-  }
   if (cal_dictation_active(rs)) {
     rs.cal.feedback_text = vad_start ? "Capturing voice..." : "Transcribing...";
     rs.cal.feedback_ms = now_ms;
@@ -1136,13 +1121,11 @@ DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint3
   auto &rs = runtime_state();
   rs.voice.vad_active = false;
   if (cal_dictation_active(rs)) {
-    rs.voice.intercom_turn = false;
     audio_arbitrator().cancel_echo_gate();
     finish_calendar_dictation(stt_text, now_ms);
     return {true, false};
   }
   if (broadcast_dictation_active(rs)) {
-    rs.voice.intercom_turn = false;
     audio_arbitrator().cancel_echo_gate();
     if (finish_broadcast_dictation(stt_text, now_ms)) {
       emit_intercom_broadcast(rs.intercom.broadcast_message);
@@ -1150,7 +1133,6 @@ DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint3
     return {true, false};
   }
   if (remote_dictation_active(rs)) {
-    rs.voice.intercom_turn = false;
     audio_arbitrator().cancel_echo_gate();
     if (finish_remote_dictation(stt_text, now_ms)) {
       const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
@@ -1161,11 +1143,6 @@ DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint3
     }
     return {true, false};
   }
-  if (cam_intercom_ptt_active() || cam_call_active()) {
-    intercom_session().finish_ptt_stt(stt_text, now_ms);
-    rs.voice.intercom_turn = false;
-    return {true, true};
-  }
   return {false, false};
 }
 
@@ -1174,7 +1151,6 @@ VaErrorOutcome handle_va_error_state(uint32_t now_ms) {
   audio_arbitrator().cancel_echo_gate();
   rs.voice.wake_word_verifying = false;
   if (is_any_dictation_or_ptt_active()) {
-    rs.voice.intercom_turn = false;
     rs.voice.vad_active = false;
     if (cal_dictation_active(rs)) {
       cancel_calendar_dictation("Voice capture failed", now_ms);
@@ -1188,8 +1164,7 @@ VaErrorOutcome handle_va_error_state(uint32_t now_ms) {
       cancel_remote_dictation("Voice capture failed", now_ms);
       return {false};
     }
-    intercom_session().resume_listen(now_ms);
-    return {true};
+    return {false};
   }
   cancel_va_session_state(true);
   audio_session().note_va_phase(AudioSessionPhase::Idle);
@@ -1200,7 +1175,6 @@ VaErrorOutcome handle_va_error_state(uint32_t now_ms) {
 
 bool handle_va_end_dictation_cleanup(uint32_t now_ms) {
   auto &rs = runtime_state();
-  rs.voice.intercom_turn = false;
   bool cleaned = false;
   if (cal_dictation_active(rs)) {
     cancel_calendar_dictation("Didn't catch that", now_ms);
@@ -1212,10 +1186,6 @@ bool handle_va_end_dictation_cleanup(uint32_t now_ms) {
   }
   if (remote_dictation_active(rs)) {
     cancel_remote_dictation("Didn't catch that", now_ms);
-    cleaned = true;
-  }
-  if (cam_intercom_ptt_active()) {
-    intercom_session().resume_listen(now_ms);
     cleaned = true;
   }
   if (cleaned) {
@@ -1339,7 +1309,6 @@ bool preempt_va_for_alert_state(uint32_t now_ms, bool va_running) noexcept {
   if (rs.voice.active || rs.voice.wake_word_verifying || va_running || rs.voice.tts_received ||
       !rs.voice.status_text.empty()) {
     const bool had_ui_session = rs.voice.active || !rs.voice.status_text.empty() || rs.voice.tts_received;
-    rs.voice.intercom_turn = false;
     rs.voice.was_cancelled = true;
     rs.voice.wake_word_verifying = false;
     rs.voice.status_text.clear();
@@ -1365,7 +1334,6 @@ void cancel_va_session_state(bool clear_radio_boost) noexcept {
     audio_session().note_va_phase(AudioSessionPhase::Idle);
   }
   const bool had_ui_session = rs.voice.active || !rs.voice.status_text.empty() || rs.voice.tts_received;
-  rs.voice.intercom_turn = false;
   rs.voice.was_cancelled = true;
   rs.voice.wake_word_verifying = false;
   rs.voice.status_text.clear();
@@ -1396,8 +1364,8 @@ bool can_finish_media_idle(const AudioHwSnapshot &hw) noexcept {
          !rs.voice.wake_word_verifying &&
          !rs.voice.tts_received &&
          !hw.ann_mix_running &&
-         !cam_call_active() &&
-         !cam_listen_active() &&
+         !hw.intercom_mix_running &&
+         !intercom_call_busy() &&
          !rs.alarms.ringing &&
          !rs.timers.ringing &&
          !rs.alarms.find_my_active &&
@@ -1480,7 +1448,6 @@ bool begin_dictation_session_state(DictationTarget target, bool va_ready, uint32
     }
     return false;
   }
-  runtime_state().voice.intercom_turn = true;
   request_radio_boost(now_ms, 12000U);
   return true;
 }
