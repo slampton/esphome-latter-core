@@ -46,6 +46,8 @@ speaker:
 audio_file:
   - id: sound_doorbell
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/doorbell.flac
+  - id: sound_intercom
+    file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/intercom.flac
   - id: sound_timer
     file: https://raw.githubusercontent.com/slampton/esphome-latter-core/${latter_ref}/sounds/${audio_out_rate}/timer.flac
   - id: sound_alarm

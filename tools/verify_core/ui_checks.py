@@ -55,7 +55,8 @@ MODE_BAR_FAMILIES: Final[frozenset[str]] = frozenset(
 CHROME_TOKEN_FAMILIES: Final[frozenset[str]] = frozenset(
     {"cameras", "area_hub", "home_hub", "calendar", "music", "time", "system", "remote", "pinned"}
 )
-LIST_SLOT5_FAMILIES: Final[frozenset[str]] = frozenset({"music", "cameras", "home_hub"})
+LIST_SLOT5_FAMILIES: Final[frozenset[str]] = frozenset({"music", "cameras"})
+CONTROL_GRID_FAMILIES: Final[frozenset[str]] = frozenset({"area_hub", "home_hub", "time", "remote"})
 UINT32_PTR_ALIAS_RE: Final[re.Pattern[str]] = re.compile(
     r"\breinterpret_cast\s*<\s*[^>\n]*\buint32_t\s*\*"
 )
@@ -306,6 +307,10 @@ def _check_pages_d070_d072(failures: list[str]) -> None:
         combined = "\n".join(family_blobs.get(fam, ()))
         if "list_card_w" not in combined or "slot5_h" not in combined:
             failures.append(f"[UI LIST STANDARD] page_{fam} family must size 1-line lists via list_card_w & slot5_h")
+    for fam in sorted(CONTROL_GRID_FAMILIES):
+        combined = "\n".join(family_blobs.get(fam, ()))
+        if "render_control_tile_grid(" not in combined:
+            failures.append(f"[UI TILE GRID STANDARD] page_{fam} family must render tile grids via ui::render_control_tile_grid()")
 
 
 def _check_contrast_fonts_and_ui_doc(gui_uncommented: str, failures: list[str]) -> None:

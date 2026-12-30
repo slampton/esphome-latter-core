@@ -4,8 +4,8 @@
 // Latter UI Unified Multi-Column Control Tile Grid Engine
 // (include/ui_control_grid.h)
 // Pure C++20 UI header — zero ESPHome or HAL includes.
-// Shared across Area Controls, Select Area, Time (Timers & Alarms), Home Hub Entry,
-// Remote Devices, and Music (Library & Speakers) (D-114).
+// Shared across Area Controls, Select Area, Time (Timers & Alarms), Home Hub Entry &
+// Intercom (Call & Broadcast), Remote Devices, and Music (Library & Speakers) (D-114).
 // ==============================================================================
 
 #include "state/state_tile_grid.h"
@@ -61,6 +61,44 @@ inline constexpr int time_tile_grid_rows() noexcept {
 
 inline constexpr int time_tile_grid_per_page() noexcept {
   return std::clamp(control_tile_grid_cols() * time_tile_grid_rows(), 2, 9);
+}
+
+// Home Hub -> Intercom Call reserves a top [ Call | Broadcast ] segmented toggle above the
+// tile grid (plus mode bar below); cap non-round sub-640 px displays to 2 rows so tiles
+// always meet D-019 physical hit-target floors while Desk (720x720) & Tablets keep 6..9 tiles.
+inline constexpr int intercom_call_grid_rows() noexcept {
+  const int base_rows = control_tile_grid_rows();
+  if (LATTER_ROUND_DISPLAY && SCREEN_H < 400) {
+    return 1;
+  }
+  if (!LATTER_ROUND_DISPLAY && SCREEN_H < 640) {
+    return std::min(base_rows, 2);
+  }
+  return base_rows;
+}
+
+inline constexpr int intercom_call_grid_per_page() noexcept {
+  return std::clamp(control_tile_grid_cols() * intercom_call_grid_rows(), 1, 9);
+}
+
+// Home Hub -> Intercom Broadcast reserves a bottom Speak action pill above the mode bar,
+// plus the top [ Call | Broadcast ] segmented toggle when peer devices exist.
+inline constexpr int intercom_broadcast_grid_rows(bool show_seg) noexcept {
+  const int base_rows = control_tile_grid_rows();
+  if (LATTER_ROUND_DISPLAY && SCREEN_H < 400) {
+    return 1;
+  }
+  if (show_seg && (LATTER_ROUND_DISPLAY || layout().frame.h_dp < 450)) {
+    return 1;
+  }
+  if (!LATTER_ROUND_DISPLAY && SCREEN_H < 640) {
+    return std::min(base_rows, 2);
+  }
+  return base_rows;
+}
+
+inline constexpr int intercom_broadcast_grid_per_page(bool show_seg) noexcept {
+  return std::clamp(control_tile_grid_cols() * intercom_broadcast_grid_rows(show_seg), 1, 9);
 }
 
 namespace ui {

@@ -132,7 +132,7 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
   const bool center_sparse = (spec.total_pages <= 1) && (spec.cur_page <= 0) &&
                              (valid_cnt > 0) && (valid_cnt < card_slots) && !has_text_only;
 
-  const int avail_h = std::max(72, spec.grid_bot - spec.grid_top);
+  const int avail_h = std::max((grid_rows == 1) ? 40 : 72, spec.grid_bot - spec.grid_top);
   const int row_gap = (!LATTER_ROUND_DISPLAY && SCREEN_H >= 480)
                           ? std::clamp(dp_px(14), 10, 22)
                           : std::clamp(dp_px(10), 6, 14);
@@ -169,7 +169,9 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
   const int card_bounce_x = edge_bounce().offset_px(
       spec.page_id, GestureAxisLock::Horizontal, ctx.now_ms, LATTER_PANEL_PPI);
   const int card_max_pad = std::max(0, (r_stride - r_card_h - 1) / 2);
-  const int card_hit_pad = std::min(card_max_pad, std::max(0, (ly.min_hit_px() - r_card_h + 1) / 2));
+  const int outer_slack = std::max(0, (spec.grid_bot - spec.grid_top - used_stack_h) / 2);
+  const int card_hit_pad = std::min({card_max_pad, outer_slack,
+                                     std::max(0, (ly.min_hit_px() - r_card_h + 1) / 2)});
 
   int vis_idx = 0;
   for (int idx = 0; idx < count; ++idx) {

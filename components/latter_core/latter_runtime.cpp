@@ -2433,6 +2433,8 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
         std::string url = "audio-file://sound_notify";
         if (this->pending_chime_ == AlertChimeId::Doorbell) {
           url = "audio-file://sound_doorbell";
+        } else if (this->pending_chime_ == AlertChimeId::Intercom) {
+          url = "audio-file://sound_intercom";
         } else if (this->pending_chime_ == AlertChimeId::NotifyUrgent) {
           url = "audio-file://sound_notify_urgent";
         }

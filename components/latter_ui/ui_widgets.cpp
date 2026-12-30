@@ -448,7 +448,7 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
   }
 
   const int hit_h = row_hit_tier
-      ? std::max(eff_h, ly.min_row_hit_px())
+      ? std::max(eff_h, std::min(ly.min_row_hit_px(), ly.slot5_h))
       : (ly.is_round
              ? std::max(eff_h, std::min(ly.min_hit_px(), std::max(ly.slot5_h, eff_h + dp_px(10))))
              : std::max(eff_h, ly.min_hit_px()));

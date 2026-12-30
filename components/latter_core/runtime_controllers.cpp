@@ -663,7 +663,7 @@ void ProtoDomainReducer::reduce_intercom_call_(uint32_t now_ms) {
     note_wake_reason(WakeReason::ALERT);
     rt.wake_to_active();
     if (!prefs.do_not_disturb && !prefs.bedtime_active) {
-      rt.play_alert_chime(AlertChimeId::Doorbell);
+      rt.play_alert_chime(AlertChimeId::Intercom);
     }
   }
   if (ic.is_busy() || became_idle) {

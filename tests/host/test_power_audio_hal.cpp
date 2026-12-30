@@ -981,6 +981,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(count_substr(va_yaml, "screen_is_off_standby() =") == 0U);
   LATTER_CHECK(count_substr(disp_pipe_yaml, "sync_wake_word") == 0U);
   LATTER_CHECK(rt_cpp.find("audio-file://sound_doorbell") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("audio-file://sound_intercom") != std::string::npos);
   LATTER_CHECK(rt_cpp.find("audio-file://sound_timer") != std::string::npos);
   LATTER_CHECK(rt_cpp.find("LatterRuntime::start_dictation(") != std::string::npos);
   const size_t step1s_pos = audio_sess_cpp.find("Audio1sSupervisorController::step_1s(");
@@ -1014,7 +1015,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026123001L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026123002L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();

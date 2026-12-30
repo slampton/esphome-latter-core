@@ -390,7 +390,7 @@ def _master(
 
 
 # ==============================================================================
-# System Chime & Alarm Recipes (6 dedicated flagship sounds)
+# System Chime & Alarm Recipes (7 dedicated flagship sounds)
 # ==============================================================================
 
 _TUBULAR_CHIME_PARTIALS_DING: tuple[PartialSpec, ...] = (
@@ -453,6 +453,48 @@ def _render_doorbell(rate: int) -> list[int]:
     _add_early_reflections(buf, rate, _HALLWAY_TAPS)
     return _master(
         buf, rate, target_peak=0.89, hpf_hz=260.0, fade_out_ms=25.0, lookahead_gain_db=4.0
+    )
+
+
+def _render_intercom(rate: int) -> list[int]:
+    """Classic warm ascending two-pulse intercom attention chime (E5 -> A5, E5 -> A5).
+
+    Distinct from the descending tubular doorbell (E5 -> C5) in melodic direction, timbre
+    (warm mellow vibraphone/tone-bar harmonics instead of bright bronze tubular overtones),
+    and double-cadence calling rhythm so internal intercom calls are unmistakable across a room.
+    """
+    buf = [0.0] * int(1.42 * rate)
+    bar_parts: tuple[PartialSpec, ...] = (
+        (1.0000, 1.00, 0.24),
+        (1.0018, 0.16, 0.22),
+        (2.0000, 0.34, 0.14),
+        (3.0000, 0.10, 0.075),
+        (4.0000, 0.04, 0.045),
+    )
+    tail_parts: tuple[PartialSpec, ...] = (
+        (1.0000, 1.00, 0.42),
+        (1.0018, 0.18, 0.39),
+        (2.0000, 0.36, 0.21),
+        (3.0000, 0.11, 0.11),
+        (4.0000, 0.045, 0.06),
+    )
+    # Cadence 1: soft ascending fourth E5 -> A5
+    _add_noise_burst(buf, rate, 0.00, 0.009, 0.15, 2200.0, 1.7, 0.0025, seed=151)
+    _add_partials(buf, rate, 0.00, _E5, 0.80, bar_parts, attack_ms=2.8, schroeder_phase=True)
+    _add_noise_burst(buf, rate, 0.14, 0.009, 0.17, 2600.0, 1.7, 0.0025, seed=152)
+    _add_partials(buf, rate, 0.14, _A5, 0.92, bar_parts, attack_ms=2.6, schroeder_phase=True)
+    # Cadence 2: matching ascending fourth E5 -> A5 with warm sustaining bloom + octave sheen
+    _add_noise_burst(buf, rate, 0.54, 0.009, 0.16, 2200.0, 1.7, 0.0025, seed=153)
+    _add_partials(buf, rate, 0.54, _E5, 0.84, bar_parts, attack_ms=2.8, schroeder_phase=True)
+    _add_noise_burst(buf, rate, 0.68, 0.010, 0.19, 2600.0, 1.7, 0.0025, seed=154)
+    _add_partials(buf, rate, 0.68, _A5, 1.00, tail_parts, attack_ms=2.5, schroeder_phase=True)
+    _add_partials(
+        buf, rate, 0.68, _E6, 0.24, tail_parts,
+        attack_ms=3.2, schroeder_phase=True, base_phase=0.9,
+    )
+    _add_early_reflections(buf, rate, _STUDIO_TAPS)
+    return _master(
+        buf, rate, target_peak=0.88, hpf_hz=260.0, fade_out_ms=28.0, lookahead_gain_db=3.5
     )
 
 
@@ -709,6 +751,7 @@ def _render_sfx_10_lose(rate: int) -> list[int]:
 
 SOUNDS: dict[str, Callable[[int], list[int]]] = {
     "doorbell": _render_doorbell,
+    "intercom": _render_intercom,
     "timer": _render_timer,
     "alarm": _render_alarm,
     "find_my": _render_find_my,

@@ -20,6 +20,7 @@ enum class AlertChimeId : uint8_t {
   Notify = 1,
   NotifyUrgent = 2,
   Doorbell = 3,
+  Intercom = 4,
 };
 
 inline constexpr AlertChimeId resolve_alert_chime(bool is_doorbell, std::string_view priority) noexcept {

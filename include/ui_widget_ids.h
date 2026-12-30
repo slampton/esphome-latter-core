@@ -182,8 +182,8 @@ namespace WidgetId {
   static constexpr uint16_t CAL_DELETE_BTN      = 800;
   static constexpr uint16_t HUB_INTERCOM_TAB_CALL      = 806;
   static constexpr uint16_t HUB_INTERCOM_TAB_BROADCAST = 807;
-  static constexpr uint16_t INTERCOM_ROW_BASE   = 810;  // 810..817 (param = phrase idx)
-  static constexpr uint16_t INTERCOM_SPEAK_BTN  = 818;
+  static constexpr uint16_t INTERCOM_ROW_BASE   = 810;  // 810..818 (9 tile slots; param = phrase idx)
+  static constexpr uint16_t INTERCOM_SPEAK_BTN  = 819;
   static constexpr uint16_t CAM_PREV_BTN        = 820;
   static constexpr uint16_t CAM_NEXT_BTN        = 821;
   static constexpr uint16_t CAM_LISTEN_BTN      = 822;
@@ -192,7 +192,7 @@ namespace WidgetId {
   static constexpr uint16_t CAM_ORIENT_BTN      = 826;
   static constexpr uint16_t CAM_UNLOCK_BTN      = 828;
   static constexpr uint16_t CAM_REPLY_BASE      = 830;  // 830..835 (param = reply idx)
-  static constexpr uint16_t INTERCOM_PEER_BASE  = 840;  // 840..847 (param = peer idx)
+  static constexpr uint16_t INTERCOM_PEER_BASE  = 840;  // 840..848 (9 tile slots; param = peer idx)
 
   // Dedicated Calendar App (Page 12)
   static constexpr uint16_t CAL_WEEK_DAY_BASE    = 850;  // 850..856 (param = day offset 0..6)
@@ -274,7 +274,7 @@ namespace WidgetId {
 }  // namespace WidgetId
 
 inline constexpr int kMaxMusicLyricHitSlots = 16;
-inline constexpr int kMaxIntercomRowHitSlots = 8;
+inline constexpr int kMaxIntercomRowHitSlots = 9;
 inline constexpr int kMaxCamReplyHitSlots = 6;
 
 }  // namespace latter_ui

@@ -214,8 +214,9 @@ bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
          wid == WidgetId::QUICK_SCREEN_OFF_BTN ||
          wid == WidgetId::QUICK_SCREENSAVER_BTN ||
          wid == WidgetId::QUICK_HIBERNATE_BTN ||
-         (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxListSlots) ||
-         (wid >= WidgetId::INTERCOM_PEER_BASE && wid < WidgetId::INTERCOM_PEER_BASE + kMaxListSlots) ||
+         (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots) ||
+         (wid >= WidgetId::INTERCOM_PEER_BASE && wid < WidgetId::INTERCOM_PEER_BASE + kMaxIntercomRowHitSlots) ||
+         wid == WidgetId::INTERCOM_SPEAK_BTN ||
          wid == WidgetId::HUB_INTERCOM_TAB_CALL ||
          wid == WidgetId::HUB_INTERCOM_TAB_BROADCAST ||
          wid == WidgetId::REMOTE_PRIMARY_PWR ||
@@ -314,6 +315,8 @@ int sibling_family_key(uint16_t wid) noexcept {
   if (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE && wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8) return 21;
   if (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 9) return 24;
   if (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 9) return 25;
+  if (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots) return 26;
+  if (wid >= WidgetId::INTERCOM_PEER_BASE && wid < WidgetId::INTERCOM_PEER_BASE + kMaxIntercomRowHitSlots) return 27;
   return 0;
 }
 
@@ -1394,7 +1397,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026123001L, "LATTER_CORE_REV must match 2026123001L");
+  static_assert(LATTER_CORE_REV == 2026123002L, "LATTER_CORE_REV must match 2026123002L");
   static_assert(kProtocolRev == 2 && kMinProtocolRev == 2);
   static_assert(static_cast<size_t>(AreaTelemetryField::COUNT) == 11U);
   static_assert(static_cast<size_t>(HomeHubCatalogField::COUNT) == 8U);
@@ -5702,26 +5705,34 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   LATTER_CHECK(sp_empty->y1 < mb0->y0);
   LATTER_CHECK(sp_empty->cy() > layout().cy);
 
-  // (b) 2 phrases: quick phrases on top, Speak strictly below last phrase and above mode bar
+  // (b) 2 phrases: ControlTileGrid cards on top, Speak strictly below last tile and above mode bar
+  intercom_peers_state().peers.clear();
+  rs.intercom.subtab = 1;
   render_bcast(R"(["Dinner is ready","Time for bed"])", "D122_BCAST_2PHRASES");
   const HitRegion *r0 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 0);
   const HitRegion *r1 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 1);
   mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
   LATTER_CHECK(r0 != nullptr && mb0 != nullptr);
-  if (home_hub_broadcast_per_page(true) >= 2) {
-    LATTER_CHECK(r1 != nullptr && r0->y1 < r1->y0);
+  if (intercom_broadcast_grid_per_page(false) >= 2) {
+    LATTER_CHECK(r1 != nullptr);
+    if (control_tile_grid_cols() >= 2) {
+      LATTER_CHECK(r0->x1 < r1->x0);
+    } else {
+      LATTER_CHECK(r0->y1 < r1->y0);
+    }
   }
   const HitRegion *sp2 = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
-  const int last_row2_y1 = (r1 != nullptr) ? static_cast<int>(r1->y1) : static_cast<int>(r0->y1);
+  const int last_row2_y1 = (r1 != nullptr) ? std::max(static_cast<int>(r0->y1), static_cast<int>(r1->y1))
+                                           : static_cast<int>(r0->y1);
   LATTER_CHECK(sp2 != nullptr);
   LATTER_CHECK(sp2->y0 > last_row2_y1);
   LATTER_CHECK(sp2->y1 < mb0->y0);
 
-  // (c) 6 phrases (multi-page vertical pips + bottom Speak pill)
-  render_bcast(R"(["Dinner is ready","Time for bed","Heading out","Come downstairs","Package arrived","Movie night"])",
-               "D122_BCAST_6PHRASES");
+  // (c) 10 phrases (multi-page horizontal ControlTileGrid + bottom Speak pill)
+  render_bcast(R"(["Dinner is ready","Time for bed","Heading out","Come downstairs","Package arrived","Movie night","Lunch time","Door unlocked","Call me","All done"])",
+               "D122_BCAST_10PHRASES");
   int last_row_y1 = -1;
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < kMaxIntercomRowHitSlots; ++i) {
     const HitRegion *ri = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::INTERCOM_ROW_BASE + i));
     if (ri != nullptr) last_row_y1 = std::max(last_row_y1, static_cast<int>(ri->y1));
   }
@@ -5731,6 +5742,41 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   LATTER_CHECK(sp6 != nullptr);
   LATTER_CHECK(sp6->y0 > last_row_y1);
   LATTER_CHECK(sp6->y1 < mb0->y0);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) != nullptr);
+
+  // (d) With peers present: Call ControlTileGrid (10 peers, multi-page + segmented toggle)
+  //     and Broadcast ControlTileGrid (segmented toggle + phrases + Speak pill)
+  intercom_peers_state().peers.clear();
+  for (int pi = 0; pi < 10; ++pi) {
+    intercom_peers_state().peers.push_back(IntercomPeerRecord{
+        "peer_" + std::to_string(pi), "Panel " + std::to_string(pi + 1),
+        (pi % 2 == 0) ? "Office" : "Garage", (pi == 9) ? 'a' : 'd', (pi == 8) ? 'o' : 'r'});
+  }
+  intercom_peers_state().state_rev = 77U;
+  rs.intercom.subtab = 0;
+  rs.intercom.peer_page = 0;
+  fix.fill(0U);
+  frame_base_begin();
+  frame_hits().clear();
+  render_home_hub_page(fix.surf, fix.ctx);
+  assert_rendered_frame_invariants(fix, "D122_INTERCOM_CALL_10PEERS");
+  const HitRegion *seg_call = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_CALL);
+  const HitRegion *peer0 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE + 0);
+  LATTER_CHECK(seg_call != nullptr && peer0 != nullptr && peer0->y0 > seg_call->y1);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) != nullptr);
+
+  rs.intercom.subtab = 1;
+  render_bcast(R"(["Dinner is ready","Time for bed","Heading out","Come downstairs","Package arrived","Movie night","Lunch time","Door unlocked","Call me","All done"])",
+               "D122_BCAST_WITH_PEERS_10PHRASES");
+  const HitRegion *seg_bc = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_BROADCAST);
+  const HitRegion *bc0 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 0);
+  const HitRegion *sp_wp = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
+  LATTER_CHECK(seg_bc != nullptr && bc0 != nullptr && sp_wp != nullptr);
+  LATTER_CHECK(bc0->y0 > seg_bc->y1 && sp_wp->y0 > bc0->y1);
+  if (!(LATTER_ROUND_DISPLAY && SCREEN_H < 400)) {
+    LATTER_CHECK(sp_wp->height() + 2 * static_cast<int>(sp_wp->hit_pad) >= layout().min_hit_px());
+  }
+  intercom_peers_state().peers.clear();
 }
 
 void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {

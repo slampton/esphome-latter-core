@@ -762,23 +762,23 @@ bool TouchGestureEngine::handle_tap_home_area_(
       }
       mark_dirty_full();
       rt_.schedule_disp();
-    } else if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+    } else if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
                !broadcast_dictation_active(rs) &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       const bool has_peers = !intercom_peers_state().peers.empty();
+      const int delta = (wid == WidgetId::CHEVRON_LEFT) ? -1 : 1;
       if (has_peers && rs.intercom.subtab == 0) {
         const int peer_cnt = static_cast<int>(intercom_peers_state().peers.size());
-        const int per_pg = home_hub_intercom_peers_per_page(hh_tab_cnt > 1);
+        const int per_pg = intercom_call_grid_per_page();
         const int max_pg = std::max(0, (peer_cnt - 1) / per_pg);
-        rs.intercom.peer_page = std::clamp(
-            rs.intercom.peer_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
+        rs.intercom.peer_page = std::clamp(rs.intercom.peer_page + delta, 0, max_pg);
       } else {
         const int total_cnt = home_hub_state().broadcast_phrase_count();
-        const int per_pg = home_hub_broadcast_per_page(hh_tab_cnt > 1, has_peers);
+        const int per_pg = intercom_broadcast_grid_per_page(has_peers);
         const int max_pg = std::max(0, (total_cnt - 1) / per_pg);
-        home_hub_broadcast_page() = std::clamp(
-            home_hub_broadcast_page() + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
+        home_hub_broadcast_page() = std::clamp(home_hub_broadcast_page() + delta, 0, max_pg);
       }
+      mark_dirty_full();
       rt_.schedule_disp();
     } else if (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots &&
                touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {

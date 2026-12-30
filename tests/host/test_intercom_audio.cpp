@@ -5,6 +5,7 @@
 
 #include "test_harness.h"
 #include "hal_intercom_audio.h"
+#include "ui_control_grid.h"
 #include "ui_pages.h"
 
 #include <cmath>
@@ -314,9 +315,12 @@ void test_intercom_protocol_and_session_fsm() {
                                     {"peer_area", "Kitchen"},
                                     {"duplex", "full"}}),
       2000U));
+  const int prev_chimes = spy_runtime().play_alert_chime_calls;
   proto_domain_reducer().reduce("intercom_call", 2000U);
   LATTER_CHECK(intercom_call_state().is_ringing_in());
   LATTER_CHECK(intercom_call_takeover_active());
+  LATTER_CHECK(spy_runtime().play_alert_chime_calls == prev_chimes + 1);
+  LATTER_CHECK(spy_runtime().last_chime_id == AlertChimeId::Intercom);
 
   LATTER_CHECK(dispatch_proto_domain_push(
       "intercom_call",
@@ -500,26 +504,56 @@ void test_intercom_call_and_hub_ui_9geom() {
   const HitRegion *tab_call = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_CALL);
   const HitRegion *tab_bc = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_BROADCAST);
   const HitRegion *peer0 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
-  const HitRegion *peer1 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE + 1U);
-  LATTER_CHECK(tab_call != nullptr && tab_bc != nullptr && peer0 != nullptr && peer1 != nullptr);
+  LATTER_CHECK(tab_call != nullptr && tab_bc != nullptr && peer0 != nullptr);
 
   eng.on_touch_down(peer0->cx(), peer0->cy(), 17100U);
   eng.on_touch_up(17150U);
   LATTER_CHECK(spy_runtime().intercom_call_device_calls == 1 &&
                spy_runtime().last_intercom_target == "kitchen-desk");
 
+  const HitRegion *peer1 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE + 1U);
+  if (intercom_call_grid_per_page() < 2) {
+    const HitRegion *next_p = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
+    LATTER_CHECK(next_p != nullptr);
+    eng.on_touch_down(next_p->cx(), next_p->cy(), 17250U);
+    eng.on_touch_up(17300U);
+    render_at(17350U);
+    peer1 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
+    tab_bc = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_BROADCAST);
+  }
+  LATTER_CHECK(peer1 != nullptr && tab_bc != nullptr);
+
   eng.on_touch_down(peer1->cx(), peer1->cy(), 17400U);
   eng.on_touch_up(17450U);
   LATTER_CHECK(spy_runtime().intercom_call_area_calls == 1 &&
                spy_runtime().last_intercom_target == "office");
 
-  // Switch to Broadcast subtab -> renders quick phrases + Speak button
+  // Switch to Broadcast subtab -> renders ControlTileGrid quick phrases + Speak button
   eng.on_touch_down(tab_bc->cx(), tab_bc->cy(), 17800U);
   eng.on_touch_up(17850U);
   LATTER_CHECK(rs.intercom.subtab == 1);
   render_at(18000U);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE) != nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN) != nullptr);
+
+  // Multi-page Call tile grid -> header < > chevrons page cleanly
+  rs.intercom.subtab = 0;
+  rs.intercom.peer_page = 0;
+  intercom_peers_state().peers.clear();
+  for (int pi = 0; pi < 10; ++pi) {
+    intercom_peers_state().peers.push_back(IntercomPeerRecord{
+        "peer_" + std::to_string(pi), "Panel " + std::to_string(pi + 1), "Area", 'd', 'r'});
+  }
+  intercom_peers_state().state_rev = 6U;
+  render_at(18200U);
+  const HitRegion *pg_next = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
+  LATTER_CHECK(pg_next != nullptr);
+  eng.on_touch_down(pg_next->cx(), pg_next->cy(), 18250U);
+  eng.on_touch_up(18300U);
+  LATTER_CHECK(rs.intercom.peer_page == 1);
+  render_at(18400U);
+  const HitRegion *pg2_peer0 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
+  LATTER_CHECK(pg2_peer0 != nullptr && pg2_peer0->param == intercom_call_grid_per_page());
 
   // 6. Cameras Single Doorbell Live 2-Way buttons (Listen/Talk)
   rs.nav.gui_page = PageId::CAMERAS;
