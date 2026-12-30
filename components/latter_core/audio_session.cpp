@@ -1004,7 +1004,7 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
       hw.phys_spk_running || hw.phys_spk_buffered || hw.mp_playing || hw.sendspin_playing ||
       hw.media_mix_running || ic_active || any_dictation || app_audio_needed;
   out.codecs_standby = !hibernating && should_audio_codecs_standby(rs.hw_usb_connected, local_audio_busy);
-  out.volume_mode_hint = chime_active ? 2 : (voice_hint ? 1 : 0);
+  out.volume_mode_hint = chime_active ? 2 : ((voice_hint || ic_active) ? 1 : 0);
   return out;
 }
 

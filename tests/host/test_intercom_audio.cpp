@@ -177,6 +177,88 @@ void test_intercom_dsp_rings_and_upsampler() {
 
   IntercomAecProcessor aec_stub;
   aec_stub.flush_fifo();  // Safe no-op on host / uninitialized AEC
+
+  // 4. Linear TX pre-gain (2x / +6 dB matching micro_wake_word & voice_assistant gain_factor)
+  int16_t pg_buf[4] = {1000, -1000, 20000, -25000};
+  apply_intercom_mic_pregain(pg_buf, 4U, 2);
+  LATTER_CHECK(pg_buf[0] == 2000 && pg_buf[1] == -2000 &&
+               pg_buf[2] == 32767 && pg_buf[3] == -32768);
+
+  // 5. Speech-Gated TX AGC + 80 Hz HPF + Soft-Clip Limiter
+  IntercomSpeechAgc agc;
+  agc.reset();
+  int16_t frame[kIntercomFrameSamples]{};
+
+  // Pure silence -> exact 0 RMS, nominal gain preserved
+  LATTER_CHECK(agc.process(frame, kIntercomFrameSamples) == 0U);
+  LATTER_CHECK(std::fabs(agc.current_gain() - IntercomSpeechAgc::kNominalGain) < 0.01f);
+
+  // Idle room noise floor (rms ~ 5 < kSpeechGateRms) must NEVER ramp gain up
+  for (int f = 0; f < 40; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+      frame[i] = static_cast<int16_t>((i & 1U) ? 5 : -5);
+    }
+    const uint16_t out_rms = agc.process(frame, kIntercomFrameSamples);
+    LATTER_CHECK(out_rms < 80U);
+  }
+  LATTER_CHECK(agc.current_gain() <= IntercomSpeechAgc::kNominalGain + 0.1f);
+
+  // Conversational ES7210 speech (~660 RMS post-2x pre-gain) converges near target ~4200 RMS
+  agc.reset();
+  uint16_t conv_rms = 0U;
+  for (int f = 0; f < 25; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+      const float phase = 2.0f * 3.14159265f * 440.0f * static_cast<float>(f * kIntercomFrameSamples + i) / 16000.0f;
+      frame[i] = static_cast<int16_t>(std::lround(940.0f * std::sin(phase)));  // ~665 RMS
+    }
+    conv_rms = agc.process(frame, kIntercomFrameSamples);
+  }
+  LATTER_CHECK(conv_rms >= 3400U && conv_rms <= 4800U);
+
+  // Far-field quiet speech (~85 RMS post-2x pre-gain) boosts cleanly (>1000 RMS) up to kMaxGain
+  agc.reset();
+  uint16_t far_rms = 0U;
+  for (int f = 0; f < 30; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+      const float phase = 2.0f * 3.14159265f * 500.0f * static_cast<float>(f * kIntercomFrameSamples + i) / 16000.0f;
+      frame[i] = static_cast<int16_t>(std::lround(120.0f * std::sin(phase)));  // ~85 RMS
+    }
+    far_rms = agc.process(frame, kIntercomFrameSamples);
+  }
+  LATTER_CHECK(far_rms >= 1000U && agc.current_gain() >= 12.0f && agc.current_gain() <= IntercomSpeechAgc::kMaxGain + 0.01f);
+
+  // Loud close-mic speech -> soft limiter keeps peaks <= kHardCeiling (zero int16 wrap) & fast attack reduces gain
+  agc.reset();
+  for (int f = 0; f < 10; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+      const float phase = 2.0f * 3.14159265f * 600.0f * static_cast<float>(f * kIntercomFrameSamples + i) / 16000.0f;
+      frame[i] = static_cast<int16_t>(std::lround(26000.0f * std::sin(phase)));
+    }
+    (void)agc.process(frame, kIntercomFrameSamples);
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+      LATTER_CHECK(frame[i] <= 32000 && frame[i] >= -32000);
+    }
+  }
+  LATTER_CHECK(agc.current_gain() < 1.0f && agc.current_gain() >= IntercomSpeechAgc::kMinGain - 0.01f);
+
+  // DC offset removal via 80 Hz HPF
+  agc.reset();
+  uint16_t dc_rms = 0U;
+  for (int f = 0; f < 20; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) frame[i] = 4000;
+    dc_rms = agc.process(frame, kIntercomFrameSamples);
+  }
+  LATTER_CHECK(dc_rms < 50U);
+
+  // 6. Active intercom call selects voice-floor DAC mode (volume_mode_hint == 1)
+  reset_runtime_state();
+  intercom_call_state().state = "active";
+  intercom_call_state().ws_url = "ws://10.0.0.1/api/latter/intercom/ws/desk?call_id=c1&sig=1.a";
+  AudioHwSnapshot ic_hw{};
+  ic_hw.wifi_connected = true;
+  const AudioHwDesiredState ic_des = resolve_audio_hw_state(5000U, ic_hw, kHwHintForceSpeaker);
+  LATTER_CHECK(ic_des.speaker_path_on && !ic_des.dac_muted && ic_des.volume_mode_hint == 1);
+  reset_runtime_state();
 }
 
 void test_intercom_protocol_and_session_fsm() {
@@ -335,7 +417,13 @@ void test_intercom_call_and_hub_ui_9geom() {
   eng.on_touch_up(11150U);
   LATTER_CHECK(spy_runtime().intercom_hangup_call_calls == 1);
 
-  // 3. Active Full-Duplex Call -> Mute + End pills
+  // 3. Active Full-Duplex Call -> Mute + End pills, steady cadence occlusion & dirty-band 1 Hz timer
+  rs.nav.gui_page = PageId::HOME;
+  rs.nav.home_subpage = HomeSubpage::MAIN;
+  persisted_prefs().weather_background = true;
+  weather_state().condition = "rainy";
+  weather_state().sun_state = "above_horizon";
+  weather_state().temperature = 68.0f;
   ic.state = "active";
   ic.duplex = "full";
   ic.local_active_since_ms = 11500U;
@@ -344,9 +432,45 @@ void test_intercom_call_and_hub_ui_9geom() {
   const HitRegion *mute_r = frame_hits().find_by_id(WidgetId::CALL_MUTE_BTN);
   const HitRegion *end_r = frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN);
   LATTER_CHECK(mute_r != nullptr && end_r != nullptr);
+  // Active call occludes Home Live Weather Sky (stops 8 FPS background anim poller)
+  frame_cadence().reset();
+  const auto cad_active = frame_cadence().step_20ms(
+      15600U, true, false, false, false, false, true, 8000U);
+  LATTER_CHECK(!cad_active.anim_driving_disp);
+
+  // Same-second tick -> idle skip (zero wasted redraws)
+  {
+    fix.ctx.now_ms = 15800U;
+    FrameRenderPlan skip_plan{};
+    LATTER_CHECK(!prepare_frame_plan(fix.ctx, skip_plan));
+  }
+  // Next-second tick (00:04 -> 00:05) -> localized dirty-band redraw ONLY, preserving all pill hits!
+  {
+    int want_y0 = 0, want_y1 = SCREEN_H - 1;
+    intercom_call_duration_dirty_band(want_y0, want_y1);
+    LATTER_CHECK(want_y1 > want_y0 && (want_y1 - want_y0 + 1) < (SCREEN_H / 2));
+    fix.ctx.now_ms = 16600U;
+    FrameRenderPlan band_plan{};
+    LATTER_CHECK(prepare_frame_plan(fix.ctx, band_plan));
+    LATTER_CHECK(!dirty_band().is_full());
+    LATTER_CHECK(band_plan.band_y0 == want_y0 && band_plan.band_y1 == want_y1);
+    render_composed_frame(fix.surf, fix.ctx, band_plan);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CALL_MUTE_BTN) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN) != nullptr);
+  }
   eng.on_touch_down(mute_r->cx(), mute_r->cy(), 15600U);
   eng.on_touch_up(15650U);
   LATTER_CHECK(spy_runtime().intercom_toggle_mute_calls == 1);
+
+  // Ringing call keeps anim poller alive for smooth bezel pulse even over static Home Hub
+  rs.nav.gui_page = PageId::HOME_HUB;
+  ic.state = "ringing_in";
+  ic.state_rev = 30U;
+  frame_cadence().reset();
+  const auto cad_ring = frame_cadence().step_20ms(
+      15900U, true, false, false, false, false, false, 8000U);
+  LATTER_CHECK(cad_ring.anim_driving_disp);
+  ic.state = "active";
 
   // 4. Active PTT Call -> Speak + End pills
   ic.duplex = "ptt";

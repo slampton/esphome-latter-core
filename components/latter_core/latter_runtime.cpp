@@ -2252,6 +2252,7 @@ void LatterRuntime::sync_output_volume(int mode_hint) noexcept {
   const auto &rs = runtime_state();
   const bool mp_announcing = this->is_local_mp_announcing();
   const bool cam_listen = cam_call_active() || cam_listen_active();
+  const bool ic_active = intercom_call_state().is_active();
   const bool media_draining_for_unsolicited_ann =
       !rs.voice.active && mp_announcing && !rs.voice.tts_received && !cam_listen &&
       spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Media)]);
@@ -2262,7 +2263,7 @@ void LatterRuntime::sync_output_volume(int mode_hint) noexcept {
   in.alarm_or_timer_ringing = rs.alarms.ringing || rs.timers.ringing;
   in.alert_chime_active = (mode_hint == 2) || rs.alert.chime_active;
   in.voice_output_active =
-      (mode_hint == 1) ||
+      (mode_hint == 1) || ic_active ||
       (!cam_listen && !media_draining_for_unsolicited_ann &&
        (rs.voice.tts_received || mp_announcing || this->is_announcement_running()));
   this->phys_spk_.set_volume_fn(this->phys_spk_.ctx, resolve_output_dac_volume(in));
@@ -3007,10 +3008,10 @@ void LatterRuntime::sync_intercom_call_audio(uint32_t /*now_ms*/) noexcept {
     const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
                          this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
     if (this->intercom_mic_owned_ && mic_run && !this->is_mww_running() && !this->is_va_running()) {
-      this->sync_audio_hw(kHwHintForceSpeaker);
+      this->sync_audio_hw(kHwHintForceSpeaker | kHwHintVoiceVol);
     } else {
       // Wait for async MWW/VA teardown and ES7210 settle via AudioHwFSM before starting mic
-      this->start_sync_audio_hw_(kHwHintForceSpeaker, AudioHwCont::StartIntercomMic);
+      this->start_sync_audio_hw_(kHwHintForceSpeaker | kHwHintVoiceVol, AudioHwCont::StartIntercomMic);
     }
   } else {
     if (this->audio_hw_cont_ == AudioHwCont::StartIntercomMic) {
@@ -3027,7 +3028,7 @@ void LatterRuntime::sync_intercom_call_audio(uint32_t /*now_ms*/) noexcept {
         this->mic_resampled_.stop_fn(this->mic_resampled_.ctx);
       }
     }
-    this->sync_audio_hw(kHwHintForceSpeaker);
+    this->sync_audio_hw(kHwHintForceSpeaker | kHwHintVoiceVol);
   }
   intercom_audio_client().start(ic.ws_url, mode, ic.muted, ic.talking);
   this->apply_power_policy();

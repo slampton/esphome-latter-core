@@ -172,6 +172,37 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                            WidgetId::ALERT_DISMISS_BTN, kHitTap, 0);
 }
 
+namespace {
+
+VStackLayout compute_intercom_active_call_vstack(int &out_title_h, int &out_dur_h,
+                                                 int &out_sub_h, int &out_cta_h) noexcept {
+  const auto &ly = layout();
+  out_cta_h = action_pill_std_h(kUiScaleMilli);
+  out_title_h = std::max(dp_px(26), kAutoFonts.date);
+  out_dur_h = std::max(dp_px(34), kAutoFonts.chrono);
+  out_sub_h = std::max(dp_px(18), kAutoFonts.small);
+  const ContentBand band = ly.takeover_band(/*has_header=*/true);
+  const VStackItem items[4] = {
+      {out_title_h, 0, -1},
+      {out_dur_h, dp_px(kGapTightDp), dp_px(4)},
+      {out_sub_h, dp_px(kGapTightDp), dp_px(2)},
+      {out_cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
+  };
+  return solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
+}
+
+}  // namespace
+
+void intercom_call_duration_dirty_band(int &out_y0, int &out_y1) noexcept {
+  int title_h = 0, dur_h = 0, sub_h = 0, cta_h = 0;
+  const VStackLayout vs = compute_intercom_active_call_vstack(title_h, dur_h, sub_h, cta_h);
+  const int half_h = (dur_h / 2) + dp_px(6);
+  const int y0 = std::max(0, vs.cy[1] - half_h);
+  const int y1 = std::min(SCREEN_H - 1, vs.cy[1] + half_h);
+  out_y0 = y0 & ~1;
+  out_y1 = std::min(SCREEN_H - 1, y1 | 1);
+}
+
 void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                   const SystemTakeoverState &st) {
   const auto &ic = intercom_call_state();
@@ -289,16 +320,11 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                 static_cast<unsigned>(elapsed_s / 60U),
                 static_cast<unsigned>(elapsed_s % 60U));
 
-  const int dur_h = std::max(dp_px(34), kAutoFonts.chrono);
-  const VStackItem items[4] = {
-      {title_h, 0, -1},
-      {dur_h, dp_px(kGapTightDp), dp_px(4)},
-      {sub_h, dp_px(kGapTightDp), dp_px(2)},
-      {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
-  };
-  const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
+  int act_title_h = 0, dur_h = 0, act_sub_h = 0, act_cta_h = 0;
+  const VStackLayout vs =
+      compute_intercom_active_call_vstack(act_title_h, dur_h, act_sub_h, act_cta_h);
 
-  const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], title_h, dp_px(18)));
+  const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], act_title_h, dp_px(18)));
   const UiFontView name_font = ui::pick_fitting_font(
       peer_label.c_str(), name_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
   const std::string fit_name = fit_text_to_width_font(peer_label, name_max_w, name_font);
@@ -312,7 +338,7 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                     ? "Live Two-Way Audio"
                                     : (talking_ptt ? "Live Mic \xC2\xB7 Tap to Listen" : "Tap Speak to Talk"));
   const UiColor sub_c = ic.muted ? ctx.col_gold : (talking_ptt ? ctx.col_red : ctx.col_silver);
-  const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], sub_h, dp_px(18)));
+  const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], act_sub_h, dp_px(18)));
   const std::string fit_sub = fit_text_to_width_font(mode_sub, sub_max_w, ctx.font_small);
   ui::shadow_print(it, st.cx, vs.cy[2], ctx.font_small, sub_c, UiTextAlign::CENTER, fit_sub.c_str());
 
@@ -331,8 +357,8 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   btns[1] = {"End", WidgetId::CALL_HANGUP_BTN, ctx.col_red, ui::chrome_danger_bg(),
              st.col_white, 0, nullptr};
 
-  const int row_max_w = std::min({ly.max_content_w(340), ly.band_safe_span(vs.cy[3], cta_h, dp_px(16)), dp_px(320)});
-  ui::action_pill_row(it, vs.cy[3], cta_h, row_max_w, dp_px(148), dp_px(10),
+  const int row_max_w = std::min({ly.max_content_w(340), ly.band_safe_span(vs.cy[3], act_cta_h, dp_px(16)), dp_px(320)});
+  ui::action_pill_row(it, vs.cy[3], act_cta_h, row_max_w, dp_px(148), dp_px(10),
                       btns, 2, ctx.font_small, dp_px(14));
 }
 

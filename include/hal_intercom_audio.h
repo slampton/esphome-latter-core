@@ -336,6 +336,50 @@ class IntercomAecProcessor {
 };
 
 // ------------------------------------------------------------------------------
+// Speech-Gated TX AGC, 80 Hz DC/Rumble HPF & Soft-Clip Limiter (Pure C++20)
+// ------------------------------------------------------------------------------
+// Runs post-AEC/NS on every 16 kHz TX frame (both P4 Full-Duplex and S3 PTT)
+// so conservatively gained hardware ADCs (e.g. ES7210 24 dB) deliver crisp,
+// TTS-matched speech loudness (~-18 dBFS) without pumping room silence.
+class IntercomSpeechAgc {
+ public:
+  static constexpr float kTargetRms = 4200.0f;       // ~-17.8 dBFS conversational voice target
+  static constexpr float kNominalGain = 5.0f;        // +14 dB idle ready gain (first syllable loud)
+  static constexpr float kMinGain = 0.5f;            // -6 dB close-mic attenuation
+  static constexpr float kMaxGain = 16.0f;           // +24 dB far-field makeup gain (+30 dB w/ 2x pre-gain)
+  static constexpr float kSpeechGateRms = 36.0f;     // -59 dBFS speech threshold (above idle floor)
+  static constexpr uint8_t kHangoverFrames = 30U;    // 600 ms @ 20 ms/frame inter-word gain hold
+  static constexpr float kSoftKnee = 24000.0f;       // Transparent linear below -2.7 dBFS
+  static constexpr float kHardCeiling = 32000.0f;    // Asymptotic soft-limiter ceiling
+
+  void reset() noexcept {
+    hpf_prev_x_ = 0.0f;
+    hpf_prev_y_ = 0.0f;
+    gain_ = kNominalGain;
+    hangover_ = 0U;
+  }
+
+  // Process `count` 16 kHz mono PCM16 samples in-place. Returns post-AGC frame RMS.
+  uint16_t process(int16_t *pcm, size_t count) noexcept;
+
+  float current_gain() const noexcept { return gain_; }
+  uint16_t gain_x10() const noexcept {
+    const float scaled = gain_ * 10.0f + 0.5f;
+    return (scaled < 0.0f) ? 0U : static_cast<uint16_t>(scaled);
+  }
+
+ private:
+  float hpf_prev_x_{0.0f};
+  float hpf_prev_y_{0.0f};
+  float gain_{kNominalGain};
+  uint8_t hangover_{0U};
+};
+
+// Apply linear pre-gain (e.g. 2x / +6 dB matching micro_wake_word & voice_assistant gain_factor)
+// with int16 saturation before AEC/NS so linear echo estimation stays strictly time-invariant.
+void apply_intercom_mic_pregain(int16_t *pcm, size_t count, int32_t gain_factor = 2) noexcept;
+
+// ------------------------------------------------------------------------------
 // Full-Duplex Binary WebSocket Audio Client (pImpl: ESP32 task vs host stub)
 // ------------------------------------------------------------------------------
 struct IntercomAudioStats {
@@ -347,8 +391,10 @@ struct IntercomAudioStats {
   uint32_t rx_drops{0U};
   uint32_t mic_drops{0U};
   uint32_t reconnects{0U};
+  uint16_t last_raw_mic_rms{0U};
   uint16_t last_mic_rms{0U};
   uint16_t last_spk_rms{0U};
+  uint16_t last_agc_gain_x10{50U};
 };
 
 using IntercomSpeakerWriteFn = size_t (*)(void *ctx,

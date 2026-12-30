@@ -525,6 +525,24 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.glass_style & 0x03U)) * 16777619U;
     return qa_sig;
   }
+  if (intercom_call_takeover_active() && rs.nav.display_power_state == 0 &&
+      !rs.nav.ota_in_progress && !rs.nav.is_hibernating &&
+      !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active) {
+    const auto &ic = intercom_call_state();
+    uint32_t ic_sig = 2166136261U;
+    ic_sig = (ic_sig ^ (ic.state_rev + 1U)) * 16777619U;
+    ic_sig = (ic_sig ^ ((ic.muted ? 1U : 0U) | (ic.talking ? 2U : 0U))) * 16777619U;
+    for (unsigned char c : ic.state) ic_sig = (ic_sig ^ c) * 16777619U;
+    for (unsigned char c : ic.duplex) ic_sig = (ic_sig ^ c) * 16777619U;
+    for (unsigned char c : ic.peer_name) ic_sig = (ic_sig ^ c) * 16777619U;
+    for (unsigned char c : ic.peer_area) ic_sig = (ic_sig ^ c) * 16777619U;
+    const uint32_t theme_rgb = (static_cast<uint32_t>(ctx.theme_primary.r) << 16) |
+                               (static_cast<uint32_t>(ctx.theme_primary.g) << 8) |
+                               static_cast<uint32_t>(ctx.theme_primary.b);
+    ic_sig = (ic_sig ^ theme_rgb) * 16777619U;
+    ic_sig = (ic_sig ^ static_cast<uint32_t>(prefs.glass_style & 0x03U)) * 16777619U;
+    return ic_sig;
+  }
   uint32_t sig = batt_u8 | (static_cast<uint32_t>(prefs.glass_style & 0x03U) << 29);
   {
     const bool sky_backdrop_candidate =
@@ -580,8 +598,30 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
 
 bool compute_live_sec_active(const UiFrameContext &ctx) {
   const auto &rs = ctx.state();
-  if (intercom_call_takeover_active() && intercom_call_state().is_active()) {
-    return true;
+  static uint32_t s_last_ic_elapsed_sec = 0xFFFFFFFFU;
+  const bool ic_active_overlay =
+      (rs.nav.display_power_state == 0) && !rs.nav.ota_in_progress && !rs.nav.is_hibernating &&
+      !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active &&
+      intercom_call_takeover_active() && intercom_call_state().is_active();
+  if (!ic_active_overlay) {
+    s_last_ic_elapsed_sec = 0xFFFFFFFFU;
+  } else {
+    const auto &ic = intercom_call_state();
+    const uint32_t elapsed_s =
+        (ic.local_active_since_ms > 0U && ctx.now_ms >= ic.local_active_since_ms)
+            ? ((ctx.now_ms - ic.local_active_since_ms) / 1000U)
+            : 0U;
+    if (dirty_band().last_overlay_sig != (1U << 12) || s_last_ic_elapsed_sec == 0xFFFFFFFFU) {
+      s_last_ic_elapsed_sec = elapsed_s;
+      return false;
+    }
+    if (elapsed_s != s_last_ic_elapsed_sec) {
+      s_last_ic_elapsed_sec = elapsed_s;
+      int iy0 = 0, iy1 = SCREEN_H - 1;
+      intercom_call_duration_dirty_band(iy0, iy1);
+      mark_dirty_band(iy0, iy1);
+    }
+    return false;
   }
   static int s_last_qa_vol_pct = -1;
   static int s_last_qa_bri_pct = -1;
@@ -1452,8 +1492,11 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.dock_y0 = dock_dirty_band_y0();
   in.dock_y1 = SCREEN_H - 1;
   in.find_my_active = rs.alarms.find_my_active || (sc_on && rs.showcase.silent_find_my);
+  const bool intercom_ringing_overlay =
+      intercom_call_takeover_active() && !intercom_call_state().is_active();
   in.ringing_or_critical =
       rs.alarms.find_my_active || rs.alarms.ringing || rs.timers.ringing ||
+      intercom_ringing_overlay ||
       (sc_on && (rs.showcase.silent_find_my || rs.showcase.silent_alarm)) ||
       (rs.alert.active && rs.alert.is_critical());
   in.va_visible = va_visible;
@@ -1499,7 +1542,8 @@ Cadence20msActions FrameCadenceController::step_20ms(
   const bool qa_static_occluding =
       rs.nav.quick_actions_open && !is_qa_hib_snapback_active(rs, now_ms);
   in.overlay_occludes_page =
-      qa_static_occluding || rs.nav.ota_in_progress || rs.nav.is_hibernating ||
+      qa_static_occluding || intercom_call_takeover_active() ||
+      rs.nav.ota_in_progress || rs.nav.is_hibernating ||
       rs.voice.wake_word_verifying;
 
   const bool home_or_weather_page =
@@ -1701,8 +1745,11 @@ Cadence250msActions FrameCadenceController::step_250ms(
   }
 
   in.va_busy = va_visible || (va_running && !rs.voice.wake_word_verifying) || rs.voice.tts_received;
+  const bool intercom_ringing_250 =
+      intercom_call_takeover_active() && !intercom_call_state().is_active();
   in.alert_or_critical_busy =
       rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
+      intercom_ringing_250 ||
       (sc_on && (rs.showcase.silent_find_my || rs.showcase.silent_alarm)) ||
       (rs.alert.active && rs.alert.is_critical());
   in.pending_wallpaper_fetch =
@@ -1713,7 +1760,8 @@ Cadence250msActions FrameCadenceController::step_250ms(
   const bool qa_static_occluding_250 =
       rs.nav.quick_actions_open && !is_qa_hib_snapback_active(rs, now_ms);
   in.overlay_occludes_page =
-      qa_static_occluding_250 || rs.nav.ota_in_progress || rs.nav.is_hibernating ||
+      qa_static_occluding_250 || intercom_call_takeover_active() ||
+      rs.nav.ota_in_progress || rs.nav.is_hibernating ||
       rs.voice.wake_word_verifying;
   in.latest_fw_version = latest_fw_version;
 
@@ -1975,7 +2023,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       (rs.nav.gui_page == PageId::HOME) &&
       (rs.nav.home_subpage == HomeSubpage::MAIN) &&
       !prefs.home_show_date && !prefs.home_show_time;
-  const int hhmm_key = (photo_frame_no_clock || cam_ss_no_clock || home_no_clock_or_date)
+  const int hhmm_key = (photo_frame_no_clock || cam_ss_no_clock || home_no_clock_or_date || intercom_call_steady)
                            ? -1
                            : compute_hhmm_key(ctx.now);
   const uint32_t idle_state_sig = compute_idle_state_signature(ctx);

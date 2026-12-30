@@ -558,6 +558,76 @@ void EchoRefDelayLine::pop_reference(int16_t *out_ref, size_t count) noexcept {
   }
 }
 
+void apply_intercom_mic_pregain(int16_t *pcm, size_t count, int32_t gain_factor) noexcept {
+  if (pcm == nullptr || count == 0U || gain_factor == 1) return;
+  const int32_t g = std::clamp<int32_t>(gain_factor, 0, 8);
+  for (size_t i = 0U; i < count; ++i) {
+    pcm[i] = clamp_i16(static_cast<int32_t>(pcm[i]) * g);
+  }
+}
+
+uint16_t IntercomSpeechAgc::process(int16_t *pcm, size_t count) noexcept {
+  if (pcm == nullptr || count == 0U) return 0U;
+
+  // Pass 1: 1st-order ~80 Hz DC/rumble-blocking HPF (pole = 0.96875 @ 16 kHz)
+  // and measure pre-AGC frame RMS.
+  double sum_sq = 0.0;
+  float px = hpf_prev_x_;
+  float py = hpf_prev_y_;
+  for (size_t i = 0U; i < count; ++i) {
+    const float x = static_cast<float>(pcm[i]);
+    const float y = (x - px) + 0.96875f * py;
+    px = x;
+    py = y;
+    const int16_t clamped = clamp_i16(static_cast<int32_t>(std::lround(y)));
+    pcm[i] = clamped;
+    const double d = static_cast<double>(clamped);
+    sum_sq += d * d;
+  }
+  hpf_prev_x_ = px;
+  hpf_prev_y_ = py;
+
+  const float frame_rms = static_cast<float>(std::sqrt(sum_sq / static_cast<double>(count)));
+  const float prev_gain = gain_;
+  float next_gain = prev_gain;
+
+  if (frame_rms >= kSpeechGateRms) {
+    hangover_ = kHangoverFrames;
+    const float desired = std::clamp(kTargetRms / frame_rms, kMinGain, kMaxGain);
+    // Fast attack on loud transients (~40 ms), smooth release when raising quiet speech (~140 ms).
+    const float alpha = (desired < prev_gain) ? 0.45f : 0.14f;
+    next_gain = prev_gain + alpha * (desired - prev_gain);
+  } else if (hangover_ > 0U) {
+    --hangover_;
+  } else {
+    // Extended silence: gently relax toward nominal ready gain instead of amplifying room floor.
+    next_gain = prev_gain + 0.03f * (kNominalGain - prev_gain);
+  }
+  next_gain = std::clamp(next_gain, kMinGain, kMaxGain);
+  gain_ = next_gain;
+
+  // Pass 2: Per-sample smoothed gain ramp + transparent soft-clip limiter above kSoftKnee.
+  const float gain_step = (next_gain - prev_gain) / static_cast<float>(count);
+  constexpr float kHeadroom = kHardCeiling - kSoftKnee;  // 8000.0f
+  double out_sq = 0.0;
+  for (size_t i = 0U; i < count; ++i) {
+    const float g = prev_gain + gain_step * static_cast<float>(i);
+    float s = static_cast<float>(pcm[i]) * g;
+    const float abs_s = std::fabs(s);
+    if (abs_s > kSoftKnee) {
+      const float excess = abs_s - kSoftKnee;
+      const float limited = kSoftKnee + (kHeadroom * excess) / (kHeadroom + excess);
+      s = (s < 0.0f) ? -limited : limited;
+    }
+    const int16_t out_v = clamp_i16(static_cast<int32_t>(std::lround(s)));
+    pcm[i] = out_v;
+    const double d = static_cast<double>(out_v);
+    out_sq += d * d;
+  }
+  const double out_rms = std::sqrt(out_sq / static_cast<double>(count));
+  return static_cast<uint16_t>(std::min<double>(32767.0, out_rms));
+}
+
 // ------------------------------------------------------------------------------
 // On-Device AEC + NS Processor (ESP-SR 3.0 when LATTER_HAS_AEC=1 on ESP32)
 // ------------------------------------------------------------------------------
