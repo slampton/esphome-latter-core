@@ -3,11 +3,11 @@
 #include "state/device_runtime_state.h"
 
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/version.h"
 
 #include <cstring>
-#include <vector>
 
 #if defined(ESPHOME_VERSION_CODE) && defined(VERSION_CODE)
 static_assert(ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 3),
@@ -235,8 +235,11 @@ void cycle_primary_wake_word(esphome::voice_assistant::VoiceAssistant *va,
     if (n <= 2) return;
     next = (next + 1) % n;
   }
-  std::vector<std::string> active{models[next]->get_id()};
-  if (second != n && second != next) active.push_back(models[second]->get_id());
+  const bool has_second = (second != n && second != next);
+  esphome::FixedVector<std::string> active;
+  active.init(has_second ? 2U : 1U);
+  active.push_back(models[next]->get_id());
+  if (has_second) active.push_back(models[second]->get_id());
   va->on_set_configuration(active);
 }
 #endif
