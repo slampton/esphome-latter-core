@@ -1001,28 +1001,36 @@ class CamerasAppModule final : public IApp {
       pinch_latched_ = false;
       return false;
     }
-    const auto &rs = runtime_state();
+    auto &rs = runtime_state();
     if (pinch_latched_ || ev.rt == nullptr ||
         rs.cameras.quick_reply_open || rs.voice.intercom_turn ||
         rs.cameras.tab == CamerasTab::GRID) {
       return false;
     }
     const auto &prefs = persisted_prefs();
+    const char *next_opt = nullptr;
     if (ev.scale >= 1.25f && prefs.camera_framing == 0U) {
-      pinch_latched_ = true;
-      ev.rt->set_select_opt(PrefKey::CAMERA_FRAMING, "Fill");
-      mark_dirty_full();
-      ev.rt->schedule_disp();
-      return true;
+      next_opt = "Fill";
+    } else if (ev.scale <= 0.78f && prefs.camera_framing == 1U) {
+      next_opt = "Uncropped";
     }
-    if (ev.scale <= 0.78f && prefs.camera_framing == 1U) {
-      pinch_latched_ = true;
-      ev.rt->set_select_opt(PrefKey::CAMERA_FRAMING, "Uncropped");
-      mark_dirty_full();
-      ev.rt->schedule_disp();
-      return true;
+    if (next_opt == nullptr) {
+      return false;
     }
-    return false;
+    pinch_latched_ = true;
+    ev.rt->set_select_opt(PrefKey::CAMERA_FRAMING, next_opt);
+    latter_runtime().sync_camera_stream();
+    if (persisted_prefs().camera_stream_mode == 2U || cameras_state().camera_stream_url.empty()) {
+      ui_bridge().release_camera_snapshot_art();
+      rs.alert.loaded_camera_url.clear();
+      rs.cameras.loaded_snapshot_entity.clear();
+      cam_error_backoff_until_ms() = 0U;
+      last_cam_live_fetch_ms() = ev.now_ms;
+      latter_runtime().fetch_on_demand_camera();
+    }
+    mark_dirty_full();
+    ev.rt->schedule_disp();
+    return true;
   }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&

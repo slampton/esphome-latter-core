@@ -4403,13 +4403,16 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
   LATTER_CHECK(app_module(PageId::GAMES).required_caps() == kProtoCapGames);
 
   // 2. CamerasAppModule::on_pinch toggles CAMERA_FRAMING (Uncropped <-> Fill) on SINGLE live view,
-  //    latches once per pinch gesture, unlatches on release, and ignores GRID view.
+  //    resyncs live MJPEG stream + snapshot fallback immediately, latches once per gesture, and ignores GRID.
   {
     rs.nav.gui_page = PageId::CAMERAS;
     rs.cameras.tab = CamerasTab::SINGLE;
     rs.cameras.quick_reply_open = false;
     rs.voice.intercom_turn = false;
-    prefs.camera_framing = 0U;  // Uncropped
+    prefs.camera_framing = 0U;      // Uncropped
+    prefs.camera_stream_mode = 0U;  // Auto / live stream
+    cameras_state().camera_stream_url = "http://10.0.0.1/api/latter/camera_stream";
+    reset_test_spies();
 
     auto make_frame = [](uint32_t ts, std::initializer_list<TouchPointState> pts) {
       TouchFrame f{};
@@ -4422,7 +4425,7 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
     const int16_t pcx = static_cast<int16_t>(SCREEN_W / 2);
     const int16_t pcy = static_cast<int16_t>(SCREEN_H / 2);
 
-    // Spread from dist=60 -> dist=90 (scale=1.5 >= 1.25) -> Fill (1)
+    // Spread from dist=60 -> dist=90 (scale=1.5 >= 1.25) -> Fill (1) + immediate sync_camera_stream()
     eng.on_touch_frame(make_frame(50000U, {{0U, static_cast<int16_t>(pcx - 30), pcy, true}}));
     eng.on_touch_frame(make_frame(50020U, {
         {0U, static_cast<int16_t>(pcx - 30), pcy, true},
@@ -4433,9 +4436,13 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
         {1U, static_cast<int16_t>(pcx + 45), pcy, true},
     }));
     LATTER_CHECK(prefs.camera_framing == 1U);
+    LATTER_CHECK(spy_runtime().sync_camera_stream_calls == 1);
+    LATTER_CHECK(spy_runtime().fetch_on_demand_camera_calls == 0);
     eng.on_touch_frame(make_frame(50100U, {}));
 
-    // Squeeze from dist=100 -> dist=60 (scale=0.6 <= 0.78) -> Uncropped (0)
+    // Squeeze in snapshot-only mode (stream_mode=2) -> Uncropped (0) + stream sync + snapshot refresh
+    prefs.camera_stream_mode = 2U;
+    rs.cameras.loaded_snapshot_entity = "camera.front_door";
     eng.on_touch_frame(make_frame(50200U, {{0U, static_cast<int16_t>(pcx - 50), pcy, true}}));
     eng.on_touch_frame(make_frame(50220U, {
         {0U, static_cast<int16_t>(pcx - 50), pcy, true},
@@ -4446,9 +4453,13 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
         {1U, static_cast<int16_t>(pcx + 30), pcy, true},
     }));
     LATTER_CHECK(prefs.camera_framing == 0U);
+    LATTER_CHECK(spy_runtime().sync_camera_stream_calls == 2);
+    LATTER_CHECK(spy_ui_bridge().release_camera_snapshot_art_calls == 1);
+    LATTER_CHECK(spy_runtime().fetch_on_demand_camera_calls == 1);
+    LATTER_CHECK(rs.cameras.loaded_snapshot_entity.empty());
     eng.on_touch_frame(make_frame(50300U, {}));
 
-    // GRID tab ignores pinch
+    // GRID tab ignores pinch with zero stream or snapshot calls
     rs.cameras.tab = CamerasTab::GRID;
     eng.on_touch_frame(make_frame(50400U, {{0U, static_cast<int16_t>(pcx - 30), pcy, true}}));
     eng.on_touch_frame(make_frame(50420U, {
@@ -4460,6 +4471,8 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
         {1U, static_cast<int16_t>(pcx + 60), pcy, true},
     }));
     LATTER_CHECK(prefs.camera_framing == 0U);
+    LATTER_CHECK(spy_runtime().sync_camera_stream_calls == 2);
+    LATTER_CHECK(spy_runtime().fetch_on_demand_camera_calls == 1);
     eng.on_touch_frame(make_frame(50500U, {}));
   }
 

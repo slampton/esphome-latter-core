@@ -172,6 +172,8 @@ _PREF_EFFECTS_CPP: Final[dict[str, str]] = {
     "screensaver_clock_face": "kPrefEffectScreensaverChange",
     "screensaver_camera_layout": "kPrefEffectScreensaverChange",
     "screensaver_camera_clock": "kPrefEffectScreensaverChange",
+    "camera_framing": "kPrefEffectRedraw",
+    "camera_stream_mode": "kPrefEffectRedraw",
     "theme_color_hex": "kPrefEffectThemePreset",
 }
 
