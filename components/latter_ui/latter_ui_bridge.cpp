@@ -2,6 +2,7 @@
 
 #if __has_include("esphome/components/display/display.h")
 
+#include "ui_app_module.h"
 #include "ui_pages.h"
 #include "ui_touch_engine.h"
 
@@ -181,8 +182,22 @@ void LatterUiBridge::scrub_security_modals(bool schedule_redraw) noexcept {
   touch_engine().scrub_security_modals(schedule_redraw);
 }
 
-void LatterUiBridge::teardown_active_game_session() noexcept {
-  ::latter_ui::teardown_active_game_session();
+void LatterUiBridge::teardown_active_app_for_sleep() noexcept {
+  for (size_t i = 0U; i < kAppModuleCount; ++i) {
+    app_module(static_cast<int>(i)).on_sleep_teardown();
+  }
+}
+
+bool LatterUiBridge::on_hardware_button(::latter_core::HardwareButtonKind kind,
+                                        uint32_t now_ms) noexcept {
+  const auto &rs = ::latter_core::runtime_state();
+  const HardwareButtonEvent ev{kind, now_ms};
+  return active_app_module(rs).on_hardware_button(ev);
+}
+
+bool LatterUiBridge::install_dynamic_mdi_icon(uint32_t hash, const uint8_t *bytecode,
+                                              size_t len) noexcept {
+  return ::latter_ui::mdi_install_dynamic_icon(hash, bytecode, len);
 }
 
 void LatterUiBridge::release_screensaver_heavy_buffers() noexcept {
@@ -300,8 +315,30 @@ bool LatterUiBridge::screensaver_clock_needs_anim_tick(uint32_t now_ms) const no
       ::latter_core::persisted_prefs(), ::latter_core::runtime_state(), now_ms);
 }
 
-bool LatterUiBridge::active_game_needs_anim(uint32_t now_ms) const noexcept {
-  return ::latter_ui::active_game_needs_anim(now_ms);
+bool LatterUiBridge::active_app_needs_anim(uint32_t now_ms) const noexcept {
+  const auto &rs = ::latter_core::runtime_state();
+  return active_app_module(rs).needs_anim(rs, now_ms);
+}
+
+bool LatterUiBridge::active_app_keeps_awake() const noexcept {
+  const auto &rs = ::latter_core::runtime_state();
+  return active_app_module(rs).keeps_awake(rs);
+}
+
+bool LatterUiBridge::active_app_needs_imu_gyro() const noexcept {
+  const auto &rs = ::latter_core::runtime_state();
+  return active_app_module(rs).needs_imu_gyro(rs);
+}
+
+bool LatterUiBridge::active_app_needs_audio_path() const noexcept {
+  const auto &rs = ::latter_core::runtime_state();
+  return active_app_module(rs).needs_audio_path(rs);
+}
+
+bool LatterUiBridge::check_active_app_idle_timeout(uint32_t touch_idle_ms,
+                                                   uint32_t now_ms) noexcept {
+  auto &rs = ::latter_core::runtime_state();
+  return active_app_module(rs).check_idle_timeout(rs, touch_idle_ms, now_ms);
 }
 
 bool LatterUiBridge::any_dock_or_bounce_anim_active(uint32_t now_ms) const noexcept {

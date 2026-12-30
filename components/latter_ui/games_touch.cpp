@@ -10,7 +10,7 @@
 namespace latter_ui {
 using namespace latter_core;
 
-#if !LATTER_HAS_IMU
+#if LATTER_HAS_GAMES && !LATTER_HAS_IMU
 // ==============================================================================
 // 5. Touch-Native Games (Blocks & Drop Four — Stationary / No-IMU Boards)
 // ==============================================================================
@@ -155,7 +155,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         high_score_blocks = st.score;
         st.is_new_high = true;
       }
-      if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
+      if (st.is_new_high) schedule_game_high_scores_save(now_ms);
       pending_game_sfx() = 10;
     }
   };
@@ -249,7 +249,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         if (st.score > high_score_blocks) {
           high_score_blocks = st.score;
           st.is_new_high = true;
-          schedule_persisted_prefs_save(now_ms);
+          schedule_game_high_scores_save(now_ms);
         }
       }
       spawn_piece(pop_bag_piece());
@@ -307,7 +307,7 @@ void render_game_blocks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         if (st.score > high_score_blocks) {
           high_score_blocks = st.score;
           st.is_new_high = true;
-          schedule_persisted_prefs_save(now_ms);
+          schedule_game_high_scores_save(now_ms);
         }
         lock_current_piece();
         break;
@@ -739,7 +739,7 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
               if (st.streak_score > high_score_drop_four) {
                 high_score_drop_four = st.streak_score;
                 st.is_new_high = true;
-                schedule_persisted_prefs_save(now_ms);
+                schedule_game_high_scores_save(now_ms);
               }
               pending_game_sfx() = 1;
             } else {
@@ -1261,6 +1261,6 @@ int drop4_choose_ai_col(const uint8_t board[6][7], int streak, uint32_t &rng_sta
   return best_col;
 }
 
-#endif  // !LATTER_HAS_IMU
+#endif  // LATTER_HAS_GAMES && !LATTER_HAS_IMU
 
 }  // namespace latter_ui

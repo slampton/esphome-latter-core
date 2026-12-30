@@ -1242,17 +1242,6 @@ bool TouchGestureEngine::handle_tap_nav_and_takeovers_(
     return true;
   }
 
-  if (rs.nav.gui_page == PageId::WEATHER) {
-    (void)handle_mode_bar_tap(wid, hit, now_rel, PageId::WEATHER, 4,
-                              rs.nav.sky_weather_subpage, nullptr, rt_,
-                              [&](int target_sub) {
-                                rs.nav.sky_weather_subpage = target_sub;
-                                mark_dirty_full();
-                                rt_.schedule_disp();
-                              });
-    return true;
-  }
-
   return false;
 }
 

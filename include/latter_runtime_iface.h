@@ -29,6 +29,7 @@ namespace latter_core {
 enum class AlertChimeId : uint8_t;
 enum class HibernateReason : uint8_t { OTHER = 0, CRITICAL = 1, IDLE = 2, KEY = 3, BUTTON = 4 };
 enum class WakeReason : uint8_t { TOUCH = 0, RAISE, CROWN, VOICE, NOTIFY, ALERT, MEDIA, OTHER, COUNT };
+enum class HardwareButtonKind : uint8_t { Action = 0, CrownShort = 1 };
 enum class DictationTarget : uint8_t;
 struct AudioHwSnapshot;
 
@@ -208,7 +209,9 @@ class IUiBridge {
   virtual void execute_device_ui_command(std::string_view cmd, uint32_t now_ms) noexcept = 0;
   virtual void tick_showcase(uint32_t now_ms) noexcept = 0;
   virtual void scrub_security_modals(bool schedule_redraw) noexcept = 0;
-  virtual void teardown_active_game_session() noexcept = 0;
+  virtual void teardown_active_app_for_sleep() noexcept = 0;
+  virtual bool on_hardware_button(HardwareButtonKind kind, uint32_t now_ms) noexcept = 0;
+  virtual bool install_dynamic_mdi_icon(uint32_t hash, const uint8_t *bytecode, size_t len) noexcept = 0;
 
   // PSRAM / art buffer management
   virtual void release_screensaver_heavy_buffers() noexcept = 0;
@@ -241,7 +244,11 @@ class IUiBridge {
   virtual void set_last_touch_ms(uint32_t ms) noexcept = 0;
   virtual bool is_on_anchor_root() const noexcept = 0;
   virtual bool screensaver_clock_needs_anim_tick(uint32_t now_ms) const noexcept = 0;
-  virtual bool active_game_needs_anim(uint32_t now_ms) const noexcept = 0;
+  virtual bool active_app_needs_anim(uint32_t now_ms) const noexcept = 0;
+  virtual bool active_app_keeps_awake() const noexcept = 0;
+  virtual bool active_app_needs_imu_gyro() const noexcept = 0;
+  virtual bool active_app_needs_audio_path() const noexcept = 0;
+  virtual bool check_active_app_idle_timeout(uint32_t touch_idle_ms, uint32_t now_ms) noexcept = 0;
   virtual bool any_dock_or_bounce_anim_active(uint32_t now_ms) const noexcept = 0;
   virtual bool has_screensaver_photo_frame_art(bool ss_loaded, bool wp_loaded) const noexcept = 0;
   virtual bool can_reuse_wallpaper_for_photo_frame(std::string_view ss_url,
@@ -406,7 +413,9 @@ class NullUiBridge : public IUiBridge {
   void execute_device_ui_command(std::string_view, uint32_t) noexcept override {}
   void tick_showcase(uint32_t) noexcept override {}
   void scrub_security_modals(bool) noexcept override {}
-  void teardown_active_game_session() noexcept override {}
+  void teardown_active_app_for_sleep() noexcept override {}
+  bool on_hardware_button(HardwareButtonKind, uint32_t) noexcept override { return false; }
+  bool install_dynamic_mdi_icon(uint32_t, const uint8_t *, size_t) noexcept override { return false; }
   void release_screensaver_heavy_buffers() noexcept override {}
   void evict_heavy_psram_caches() noexcept override {}
   void evict_registered_psram_caches() noexcept override {}
@@ -433,7 +442,11 @@ class NullUiBridge : public IUiBridge {
   void set_last_touch_ms(uint32_t) noexcept override {}
   bool is_on_anchor_root() const noexcept override { return true; }
   bool screensaver_clock_needs_anim_tick(uint32_t) const noexcept override { return false; }
-  bool active_game_needs_anim(uint32_t) const noexcept override { return false; }
+  bool active_app_needs_anim(uint32_t) const noexcept override { return false; }
+  bool active_app_keeps_awake() const noexcept override { return false; }
+  bool active_app_needs_imu_gyro() const noexcept override { return false; }
+  bool active_app_needs_audio_path() const noexcept override { return false; }
+  bool check_active_app_idle_timeout(uint32_t, uint32_t) noexcept override { return false; }
   bool any_dock_or_bounce_anim_active(uint32_t) const noexcept override { return false; }
   bool has_screensaver_photo_frame_art(bool ss, bool wp) const noexcept override { return ss || wp; }
   bool can_reuse_wallpaper_for_photo_frame(std::string_view, std::string_view, bool) const noexcept override {

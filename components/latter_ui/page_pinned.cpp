@@ -1,5 +1,7 @@
 #include "ui_pages.h"
+#include "ui_app_module.h"
 #include "ui_tile_grid.h"
+#include "touch_dispatch_internal.h"
 
 #include <algorithm>
 #include <string>
@@ -128,6 +130,55 @@ void render_pinned_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   spec.entries = entries;
   spec.entry_count = entry_count;
   ui::render_tile_grid_page(it, ctx, spec);
+}
+
+namespace {
+
+class PinnedAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::PINNED; }
+  const char *route() const noexcept override { return "app:pinned"; }
+  bool uses_wallpaper_backdrop() const noexcept override { return true; }
+  bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
+    return rs.nav.pinned_return_page < 0;
+  }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    uint32_t sig = (shortcuts_state().rev * 0xBF58476DU) ^ (compute_shortcuts_ui_sig() | 1U);
+    sig ^= (static_cast<uint32_t>(rs.nav.pinned_menu_page + 1) * 2654435761U);
+    sig ^= (static_cast<uint32_t>(rs.nav.pinned_return_page + 2) * 2246822519U);
+    return sig | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_pinned_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+    auto &rs = runtime_state();
+    if (!rs.nav.menu_scroll_active && ev.h_dir != 0 && ev.rt != nullptr) {
+      const int total_pages = pinned_total_pages();
+      rs.nav.pinned_menu_page = std::clamp(rs.nav.pinned_menu_page, 0, total_pages - 1);
+      if (total_pages > 1) {
+        const int next_pg = std::clamp(rs.nav.pinned_menu_page + ev.h_dir, 0, total_pages - 1);
+        if (next_pg != rs.nav.pinned_menu_page) {
+          rs.nav.pinned_return_page = -1;
+        }
+      }
+      return touch_detail::step_anim_h_pager_swipe(
+          rs.nav.pinned_menu_page, 0, total_pages - 1, ev.h_dir, PageId::PINNED, ev.now_ms, *ev.rt);
+    }
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+};
+
+}  // namespace
+
+IApp &pinned_app_module() noexcept {
+  static PinnedAppModule s_mod{};
+  return s_mod;
 }
 
 }  // namespace latter_ui

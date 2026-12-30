@@ -1,7 +1,9 @@
 #include "ui_pages.h"
+#include "ui_app_module.h"
 #include "ui_control_grid.h"
 #include "ui_touch_engine.h"
 #include "ui_touch_recognizer.h"
+#include "touch_dispatch_internal.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -430,6 +432,110 @@ void render_tv_remote_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
   render_remote_dpad_subpage(it, ctx, rs, spec, rem_name, is_fb, is_dictating, remote_action_feedback,
                              RemoteSubpage::DPAD, /*register_hits=*/true, /*draw_mode_bar=*/true);
+}
+
+namespace {
+
+class RemoteAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::REMOTE; }
+  const char *route() const noexcept override { return "app:remote"; }
+  bool has_mode_bar() const noexcept override { return true; }
+  bool uses_wallpaper_backdrop() const noexcept override { return true; }
+  bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
+    return rs.nav.remote_subpage == RemoteSubpage::DPAD ||
+           rs.nav.remote_subpage == RemoteSubpage::VOLUME;
+  }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &rem = remote_state();
+    const auto &tg = touch_gesture();
+    uint32_t rm_sig = 2166136261U;
+    auto hash_rm_sv = [&](std::string_view sv) {
+      for (unsigned char c : sv) rm_sig = (rm_sig ^ c) * 16777619U;
+      rm_sig = (rm_sig ^ 0xFFU) * 16777619U;
+    };
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.nav.remote_subpage)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.active_slot)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.control_page)) * 16777619U;
+    if (!mode_bar_anim().is_animating()) {
+      rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.mode_bar_win_start)) * 16777619U;
+    }
+    rm_sig = (rm_sig ^ (rem.catalog_rev ^ rem.live_rev) ^ static_cast<uint32_t>(rem.configured_count)) * 16777619U;
+    const int rem_vol_sig_src = ((rs.remote.vol_caps & kRemVolHalfStep) != 0U)
+                                    ? remote_target_vol_half_pct()
+                                    : remote_target_vol_pct();
+    const uint32_t vol_sig_val = (rs.nav.remote_subpage == RemoteSubpage::VOLUME)
+                                     ? ((remote_target_vol_pct() >= 0) ? 1U : 0U)
+                                     : static_cast<uint32_t>(rem_vol_sig_src);
+    rm_sig = (rm_sig ^ vol_sig_val) * 16777619U;
+    rm_sig = (rm_sig ^ (rs.remote.vol_muted ? 1U : 0U)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.vol_caps)) * 16777619U;
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.remote_caps)) * 16777619U;
+    rm_sig = (rm_sig ^ (rs.remote.dictation_active ? 1U : 0U)) * 16777619U;
+    if (rs.nav.remote_subpage == RemoteSubpage::DEVICES || rs.remote.dictation_active) {
+      rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.pressed_wid)) * 16777619U;
+      rm_sig = (rm_sig ^ static_cast<uint32_t>(tg.long_press_wid)) * 16777619U;
+      const bool fb_vis = !rs.remote.action_feedback.empty() &&
+                          (rs.remote.dictation_active ||
+                           is_feedback_active(ctx.now_ms, rs.remote.feedback_timer,
+                                              kRemoteFeedbackDurationMs, rs.remote.action_feedback));
+      rm_sig = (rm_sig ^ (fb_vis ? 1U : 0U)) * 16777619U;
+      if (fb_vis) hash_rm_sv(rs.remote.action_feedback);
+    }
+    hash_rm_sv(rs.remote.vol_target_name);
+    rm_sig = (rm_sig ^ static_cast<uint32_t>(rs.remote.slots.size())) * 16777619U;
+    for (const auto &slot : rs.remote.slots) {
+      hash_rm_sv(slot.entity_id);
+      hash_rm_sv(slot.name);
+      rm_sig = (rm_sig ^ (slot.is_on ? 1U : 0U)) * 16777619U;
+    }
+    return rm_sig | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_tv_remote_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+    auto &rs = runtime_state();
+    const auto &ly = layout();
+    const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
+    const int bar_count = remote_mode_bar_count(rs);
+    if (ev.h_dir != 0 && bar_count > vis_cap && ev.start_y >= ly.mode_bar_zone_top()) {
+      touch_detail::commit_swipe_gesture(ev.now_ms);
+      step_mode_bar_window_page(rs.remote.mode_bar_win_start, ev.h_dir, bar_count, vis_cap);
+      if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
+        rs.remote.vol_subpage_enter_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
+      }
+      if (ev.rt != nullptr) ev.rt->schedule_disp();
+      return true;
+    }
+    if (rs.nav.remote_subpage == RemoteSubpage::DEVICES &&
+        ev.h_dir != 0 && ev.start_y < ly.back_y - dp_px(20)) {
+      std::vector<int> other_slots;
+      const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
+      const int other_count = collect_other_remote_slots(act_slot, other_slots);
+      const int per_pg = remote_devices_grid_per_page();
+      bool changed = false;
+      remote_control_page() = touch_detail::step_h_pager_swipe(
+          remote_control_page(), 0, std::max(1, (other_count + per_pg - 1) / per_pg) - 1,
+          ev.h_dir, false, PageId::REMOTE, ev.now_ms, changed);
+      if (changed) mark_dirty_full();
+      if (ev.rt != nullptr) ev.rt->schedule_disp();
+      return true;
+    }
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_system_tools_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+};
+
+}  // namespace
+
+IApp &remote_app_module() noexcept {
+  static RemoteAppModule s_mod{};
+  return s_mod;
 }
 
 }  // namespace latter_ui

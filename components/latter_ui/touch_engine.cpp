@@ -679,6 +679,22 @@ bool step_remote_volume_auto_return(uint32_t now_ms, bool touch_active) noexcept
   return true;
 }
 
+namespace touch_detail {
+
+int fetch_music_browse_for_current_view(const DeviceRuntimeState &rs, uint32_t now_ms) {
+  return TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_ms);
+}
+
+void fetch_area_entities_browse() {
+  TouchGestureEngine::do_fetch_area_browse_();
+}
+
+void fetch_area_list_browse() {
+  TouchGestureEngine::do_fetch_area_list_browse_();
+}
+
+}  // namespace touch_detail
+
 TouchGestureEngine &touch_engine() {
   static TouchGestureEngine s_engine;
   return s_engine;
@@ -690,8 +706,18 @@ void TouchGestureEngine::on_touch_frame(const TouchFrame &frame) {
   const bool was_active = gest.active;
   const bool was_pinch = gest.pinch_active;
 
+  auto dispatch_pinch = [&](bool ended) {
+    const PinchEvent pev{
+        gest.pinch_start_cx, gest.pinch_start_cy, gest.pinch_cx, gest.pinch_cy,
+        gest.pinch_scale, frame.ts_ms, ended, &rt_};
+    (void)active_app_module(runtime_state()).on_pinch(pev);
+  };
+
   if (frame.count == 0U) {
     gest.update_multitouch(frame);
+    if (was_pinch) {
+      dispatch_pinch(true);
+    }
     if (was_active) {
       on_touch_up(frame.ts_ms);
     }
@@ -706,6 +732,7 @@ void TouchGestureEngine::on_touch_frame(const TouchFrame &frame) {
     if (gest.pinch_active) {
       cancel_core_timeout(kTimeoutTouchLongPressId);
       cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
+      dispatch_pinch(false);
     }
     return;
   }
@@ -721,10 +748,12 @@ void TouchGestureEngine::on_touch_frame(const TouchFrame &frame) {
     }
     last_user_touch_ms() = frame.ts_ms;
     gest.last_touch_ms = frame.ts_ms;
+    dispatch_pinch(false);
     return;
   }
   if (was_pinch) {
     // Dropped from 2+ fingers back to 1 finger without full lift: suppress tap/swipe until lift.
+    dispatch_pinch(true);
     gest.tap_cancelled = true;
     gest.swipe_committed = true;
     gest.last_touch_ms = frame.ts_ms;
@@ -1335,12 +1364,9 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
                             ? std::clamp(tp.y, static_cast<int>(roll_hit->y0), static_cast<int>(roll_hit->y1))
                             : tp.y;
       const uint16_t wid = (hit != nullptr) ? hit->widget_id : WidgetId::NONE;
+      const HitEvent hev{tap_x, tap_y, now_rel, hit, wid, false, this};
       (void)(handle_tap_nav_and_takeovers_(tap_x, tap_y, now_rel, hit, wid) ||
-             handle_tap_music_(tap_x, tap_y, now_rel, hit, wid) ||
-             handle_tap_home_area_(tap_x, tap_y, now_rel, hit, wid) ||
-             handle_tap_time_cal_(tap_x, tap_y, now_rel, hit, wid) ||
-             handle_tap_system_tools_(tap_x, tap_y, now_rel, hit, wid) ||
-             handle_tap_cameras_games_(tap_x, tap_y, now_rel, hit, wid));
+             active_app_module(rs).on_hit(hev));
     }
   } else if (allow_home_swipe_on_ctx_drift(rs, gest)) {
     (void)try_commit_home_swipe_only_(true, now_rel);
@@ -1449,7 +1475,6 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
   }
 
   auto &rs = runtime_state();
-  const auto &prefs = persisted_prefs();
   const auto &ly = layout();
   const int dx = gest.last_x - gest.start_x;
   const int dy = gest.last_y - gest.start_y;
@@ -1458,43 +1483,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
   const int h_dir = eval_kinematic_horiz_swipe(dx, dy, dur_ms, is_release, LATTER_PANEL_PPI, gest.axis_lock);
 
   auto commit_swipe = [&]() {
-    gest.swipe_committed = true;
-    gest.tap_cancelled = true;
-    gest.last_swipe_ms = now_ms;
-  };
-  auto step_v_pager = [&](int cur, int lo, int hi, bool wrap, int page_id, bool &changed) {
-    commit_swipe();
-    return step_pager_index(cur, lo, hi, v_dir, wrap, GestureAxisLock::Vertical, page_id, now_ms, changed);
-  };
-  auto step_anim_v_pager = [&](int cur, int lo, int hi, int page_id) {
-    bool changed = false;
-    const int target_pg = step_v_pager(cur, lo, hi, false, page_id, changed);
-    if (changed) {
-      rs.nav.menu_scroll_active = true;
-      rs.nav.menu_scroll_dir = (target_pg > cur) ? 1 : -1;
-      rs.nav.menu_scroll_target_page = target_pg;
-      latter_runtime().menu_scroll_transition(now_ms);
-    } else {
-      rt_.schedule_disp();
-    }
-    return true;
-  };
-  auto step_h_pager = [&](int cur, int lo, int hi, bool wrap, int page_id, bool &changed) {
-    commit_swipe();
-    return step_pager_index(cur, lo, hi, h_dir, wrap, GestureAxisLock::Horizontal, page_id, now_ms, changed);
-  };
-  auto step_anim_h_pager = [&](int cur, int lo, int hi, int page_id) {
-    bool changed = false;
-    const int target_pg = step_h_pager(cur, lo, hi, false, page_id, changed);
-    if (changed) {
-      rs.nav.menu_scroll_active = true;
-      rs.nav.menu_scroll_dir = (target_pg > cur) ? 1 : -1;
-      rs.nav.menu_scroll_target_page = target_pg;
-      latter_runtime().menu_scroll_transition(now_ms);
-    } else {
-      rt_.schedule_disp();
-    }
-    return true;
+    touch_detail::commit_swipe_gesture(now_ms);
   };
 
   // 0. Quick Actions Overlay Takeover: bottom-edge swipe-up dismisses; block all underlying swipes
@@ -1544,619 +1533,11 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
     return true;
   }
 
-  // 2. Page 1: Home (Full-Canvas App Dock Horizontal Swipe & Active Items Vertical Paging)
-  if (rs.nav.gui_page == PageId::HOME) {
-    if (rs.nav.home_subpage == 0) {
-      if (h_dir != 0) {
-        commit_swipe();
-        ShortcutItem *dock_items = dock_items_scratch();
-        const int dock_cnt = collect_effective_dock_items(dock_items, kMaxEffectiveDockItems);
-        const int dock_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-        const int dock_pages = std::max(1, (dock_cnt + dock_cap - 1) / dock_cap);
-        bool changed = false;
-        home_dock_page() = step_pager_index(
-            home_dock_page(), 0, dock_pages - 1, h_dir, false,
-            GestureAxisLock::Horizontal, PageId::HOME, now_ms, changed);
-        if (changed) rt_.schedule_disp();
-        else rt_.schedule_band_disp(dock_dirty_band_y0(), SCREEN_H - 1);
-        return true;
-      }
-      return false;
-    }
-    if (rs.nav.home_subpage == 2 && v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-      int act_cnt = 0;
-      (void)home_activity_rendered_items(act_cnt);
-      const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
-      bool changed = false;
-      home_activity_overlay_page() = step_v_pager(
-          home_activity_overlay_page(), 0, std::max(0, (act_cnt - 1) / per_pg), false, PageId::HOME, changed);
-      rt_.schedule_disp();
-      return true;
-    }
-    return false;
-  }
-
-  // 3. Page 2: Clean-Sheet Music App (Peer Tab Swipe + List Paging — D-059 / D-060)
-  if (rs.nav.gui_page == PageId::MUSIC) {
-    if (rs.music.takeover != MusicTakeover::NONE) return false;
-    auto step_music_slots = [&](bool wrap, bool touch_hud) {
-      music_scroll_tap_lockout_until_ms() = now_ms + 160U;
-      int &b_page = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
-      const int b_tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC));
-      bool changed = false;
-      const int next_pg = step_v_pager(b_page, 1, b_tot, wrap, PageId::MUSIC, changed);
-      if (touch_hud) rs.music.hud_timer = now_ms;
-      if (changed) {
-        b_page = next_pg;
-        last_music_page_req_ms() = now_ms;
-        TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_ms);
-      }
-      rt_.schedule_disp();
-      return true;
-    };
-    if (rs.music.drilldown == MusicDrilldown::NONE) {
-      if (h_dir != 0) {
-        const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-        const bool always_vis = (rt_.select_opt(PrefKey::MUSIC_OVERLAY_STYLE) == "Always Visible");
-        const bool mode_bar_visible =
-            (rs.music.view != MusicView::NOW_PLAYING && rs.music.view != MusicView::LYRICS &&
-             rs.music.view != MusicView::SPEAKERS) ||
-            rs.music.hud_active ||
-            (rs.music.view == MusicView::NOW_PLAYING && always_vis);
-        if (mode_bar_visible && kMusicPeerTabCount > vis_cap && gest.start_y >= ly.mode_bar_zone_top()) {
-          commit_swipe();
-          step_mode_bar_window_page(rs.music.mode_bar_win_start, h_dir, kMusicPeerTabCount, vis_cap);
-          rs.music.hud_timer = now_ms;
-          rt_.schedule_disp();
-          return true;
-        }
-        if (rs.music.view == MusicView::LIBRARY && gest.start_y < ly.mode_bar_zone_top()) {
-          music_scroll_tap_lockout_until_ms() = now_ms + 160U;
-          const int per_pg = control_tile_grid_per_page();
-          const int max_pg = std::max(1, (8 + per_pg - 1) / per_pg);
-          bool changed = false;
-          rs.music.category_page = step_h_pager(
-              std::clamp(rs.music.category_page, 1, max_pg), 1, max_pg, false, PageId::MUSIC, changed);
-          rs.music.hud_timer = now_ms;
-          if (changed) mark_dirty_full();
-          rt_.schedule_disp();
-          return true;
-        }
-        if (rs.music.view == MusicView::SPEAKERS && gest.start_y < ly.back_y - dp_px(20)) {
-          music_scroll_tap_lockout_until_ms() = now_ms + 160U;
-          int &b_page = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
-          const int b_tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC));
-          bool changed = false;
-          const int next_pg = step_h_pager(b_page, 1, b_tot, false, PageId::MUSIC, changed);
-          rs.music.hud_timer = now_ms;
-          if (changed) {
-            b_page = next_pg;
-            last_music_page_req_ms() = now_ms;
-            TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_ms);
-            mark_dirty_full();
-          }
-          rt_.schedule_disp();
-          return true;
-        }
-        return false;
-      }
-      return false;
-    }
-    if ((rs.music.drilldown == MusicDrilldown::TRACK_QUEUE ||
-         rs.music.drilldown == MusicDrilldown::TRACK_ALBUM) &&
-        v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-      return step_music_slots(false, false);
-    }
-    if (rs.music.drilldown == MusicDrilldown::LIB_LIST && v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-      return step_music_slots(
-          rs.music.selected_category_mode == "artist" || rs.music.selected_category_mode == "album", false);
-    }
-    return false;
-  }
-
-  // 4. Page 3: Games Carousel & Blocks Board Swipes
-  if (rs.nav.gui_page == PageId::GAMES) {
-    if (rs.nav.active_game == 0 && !rs.nav.menu_scroll_active && h_dir != 0) {
-      commit_swipe();
-      const int game_cnt = active_games_launcher_count(persisted_prefs());
-      if (game_cnt > 1) {
-        const int cur_slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
-        rs.nav.game_carousel_idx = cur_slot;
-        rs.nav.menu_scroll_active = true;
-        rs.nav.menu_scroll_dir = h_dir;
-        rs.nav.menu_scroll_target_page = step_wrap(cur_slot, h_dir, game_cnt);
-        latter_runtime().menu_scroll_transition(now_ms);
-      } else {
-        bool changed = false;
-        (void)step_pager_index(0, 0, 0, h_dir, false, GestureAxisLock::Horizontal, PageId::GAMES, now_ms, changed);
-        rt_.schedule_disp();
-      }
-      return true;
-    }
-    if (rs.nav.active_game == GameId::BLOCKS &&
-        game_input().held_cmd == GameInputCmd::NONE && !blocks_drag_stepped_) {
-      const HitRegion *start_hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
-      const bool on_board = (start_hit == nullptr || start_hit->widget_id == WidgetId::GAME_BOARD_TAP);
-      if (on_board) {
-        if (h_dir != 0) {
-          commit_swipe();
-          game_input().push((h_dir < 0) ? GameInputCmd::RIGHT : GameInputCmd::LEFT);
-          rt_.schedule_disp();
-          return true;
-        }
-        if (v_dir < 0) {
-          commit_swipe();
-          game_input().push(GameInputCmd::HARD_DROP);
-          rt_.schedule_disp();
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  // 5. Page 4: Settings Root Tile-Grid Horizontal Paging & Animated Vertical Submenus (Display, Power)
-  if (rs.nav.gui_page == PageId::SYSTEM && !rs.nav.menu_scroll_active &&
-      rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD && h_dir != 0) {
-    const int total_pages = std::max(1, system_dashboard_page_count());
-    rs.nav.system_dashboard_page = std::clamp(rs.nav.system_dashboard_page, 0, total_pages - 1);
-    return step_anim_h_pager(rs.nav.system_dashboard_page, 0, total_pages - 1, PageId::SYSTEM);
-  }
-  if (rs.nav.gui_page == PageId::SYSTEM && !rs.nav.menu_scroll_active &&
-      (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY ||
-       rs.nav.system_menu_mode == SystemMenuMode::INTERFACE ||
-       rs.nav.system_menu_mode == SystemMenuMode::POWER) &&
-      v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-    const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
-    int total_rows = 0;
-    if (rs.nav.system_menu_mode == SystemMenuMode::POWER) {
-      SysPowerRowId p_rows[6]{};
-      total_rows = collect_system_power_rows(p_rows);
-    } else if (rs.nav.system_menu_mode == SystemMenuMode::INTERFACE) {
-      SysInterfaceRowId i_rows[5]{};
-      total_rows = collect_system_interface_rows(i_rows);
-    } else {
-      SysDisplayRowId d_rows[6]{};
-      total_rows = collect_system_display_rows(prefs, d_rows);
-    }
-    const int cur_pg = (rs.nav.system_menu_mode == SystemMenuMode::POWER)
-                           ? rs.nav.power_menu_page
-                           : ((rs.nav.system_menu_mode == SystemMenuMode::INTERFACE)
-                                  ? rs.nav.interface_menu_page
-                                  : rs.nav.display_menu_page);
-    const int max_pg = std::max(1, (total_rows + per_pg - 1) / per_pg);
-    return step_anim_v_pager(cur_pg, 1, max_pg, PageId::SYSTEM);
-  }
-
-  // 6. Page 5: Weather & Sky (4-tab bottom mode bar; canvas swipe never switches tabs — D-112)
-
-  // 7. Page 6: Area Control (Picker Grid, More Categories, Horizontal Entity Paging + Overflow Mode-Bar Scroll)
-  if (rs.nav.gui_page == PageId::AREA) {
-    if (rs.nav.area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
-      if (h_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
-        const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST));
-        if (tot > 1) {
-          const int next_pg = std::clamp(pg + h_dir, 1, tot);
-          commit_swipe();
-          if (next_pg != pg) {
-            pg = next_pg;
-            TouchGestureEngine::do_fetch_area_list_browse_();
-            mark_dirty_full();
-          } else {
-            edge_bounce().trigger(GestureAxisLock::Horizontal, h_dir, PageId::AREA, now_ms);
-          }
-          rt_.schedule_disp();
-          return true;
-        }
-      }
-      return false;
-    }
-    if (rs.nav.area_subpage == AreaSubpage::MORE_CATEGORIES) {
-      if (h_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-        std::string cats[8];
-        const int cat_cnt = collect_area_categories(cats);
-        const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
-        const bool use_more_menu =
-            (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-        const int start_i = (use_more_menu && cat_cnt > max_bar_slots) ? (max_bar_slots - 1) : 0;
-        const int over_cnt = std::max(0, cat_cnt - start_i);
-        const int cols = effective_tile_grid_cols();
-        const int rows = effective_tile_grid_rows();
-        const int tot_pg = std::max(1, (over_cnt + std::max(1, cols * rows) - 1) / std::max(1, cols * rows));
-        if (tot_pg > 1) {
-          const int next_pg = std::clamp(rs.area.more_cat_page + h_dir, 0, tot_pg - 1);
-          commit_swipe();
-          if (next_pg != rs.area.more_cat_page) {
-            rs.area.more_cat_page = next_pg;
-            mark_dirty_full();
-          } else {
-            edge_bounce().trigger(GestureAxisLock::Horizontal, h_dir, PageId::AREA, now_ms);
-          }
-          rt_.schedule_disp();
-          return true;
-        }
-      }
-      return false;
-    }
-    if (rs.nav.area_subpage == AreaSubpage::OVERVIEW && h_dir != 0) {
-      std::string cats[8];
-      const int cat_cnt = collect_area_categories(cats);
-      const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
-      const bool use_more_menu =
-          (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-      const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
-      if (cat_cnt > 1 && !has_more_overflow &&
-          handle_mode_bar_scroll_swipe(h_dir, gest.start_y, cat_cnt,
-                                       &area_cat_dock_page(), rt_, commit_swipe)) {
-        return true;
-      }
-      const int swipe_bot_y = ly.mode_bar_zone_top();
-      if (gest.start_y < swipe_bot_y) {
-        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-        const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES));
-        if (tot > 1) {
-          bool changed = false;
-          const int next_pg = step_h_pager(pg, 1, tot, false, PageId::AREA, changed);
-          if (changed) {
-            pg = next_pg;
-            TouchGestureEngine::do_fetch_area_browse_();
-            mark_dirty_full();
-          }
-          rt_.schedule_disp();
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  // 8. Page 7: Remote Mode-Bar Horizontal Paging & Devices Vertical List
-  if (rs.nav.gui_page == PageId::REMOTE) {
-    const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-    const int bar_count = remote_mode_bar_count(rs);
-    if (h_dir != 0 && bar_count > vis_cap && gest.start_y >= ly.mode_bar_zone_top()) {
-      commit_swipe();
-      step_mode_bar_window_page(rs.remote.mode_bar_win_start, h_dir, bar_count, vis_cap);
-      if (rs.nav.remote_subpage == RemoteSubpage::VOLUME) {
-        rs.remote.vol_subpage_enter_ms = (now_ms == 0U) ? 1U : now_ms;
-      }
-      rt_.schedule_disp();
-      return true;
-    }
-    if (rs.nav.remote_subpage == RemoteSubpage::DEVICES &&
-        h_dir != 0 && gest.start_y < ly.back_y - dp_px(20)) {
-      std::vector<int> other_slots;
-      const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
-      const int other_count = collect_other_remote_slots(act_slot, other_slots);
-      const int per_pg = remote_devices_grid_per_page();
-      bool changed = false;
-      remote_control_page() = step_h_pager(
-          remote_control_page(), 0, std::max(1, (other_count + per_pg - 1) / per_pg) - 1,
-          false, PageId::REMOTE, changed);
-      if (changed) mark_dirty_full();
-      rt_.schedule_disp();
-      return true;
-    }
-    return false;
-  }
-
-  // 9. Page 8: Tools Launcher Tile-Grid Horizontal Paging (D-086)
-  if (rs.nav.gui_page == PageId::TOOLS) {
-    if (rs.nav.tools_subpage == ToolsSubpage::LAUNCHER && !rs.nav.menu_scroll_active && h_dir != 0) {
-      const int total_pages = std::max(1, active_tools_launcher_page_count(persisted_prefs()));
-      rs.nav.tools_menu_page = std::clamp(rs.nav.tools_menu_page, 0, total_pages - 1);
-      return step_anim_h_pager(rs.nav.tools_menu_page, 0, total_pages - 1, PageId::TOOLS);
-    }
-    return false;
-  }
-
-  // 10. Page 9: Home Hub (5-Tab Whole-Home Controls)
-  if (rs.nav.gui_page == PageId::HOME_HUB) {
-    if (home_hub_state().more_open) {
-      return false;
-    }
-    int hh_tabs[kMaxHomeHubTabs]{};
-    const int hh_cnt = collect_home_hub_tabs(hh_tabs);
-    const bool hh_has_bar = (hh_cnt > 1);
-    const int swipe_bot_y = hh_has_bar ? ly.mode_bar_zone_top() : SCREEN_H;
-    if (home_hub_tab() == HomeHubTab::INTERCOM &&
-        !broadcast_dictation_active(rs) && v_dir != 0 && gest.start_y < swipe_bot_y) {
-      const int total_cnt = home_hub_state().broadcast_phrase_count();
-      const int per_pg = home_hub_broadcast_per_page(hh_has_bar);
-      const int tot_pg = std::max(1, (total_cnt + per_pg - 1) / per_pg);
-      bool changed = false;
-      home_hub_broadcast_page() = step_v_pager(
-          home_hub_broadcast_page(), 0, tot_pg - 1, false, PageId::HOME_HUB, changed);
-      rt_.schedule_disp();
-      return true;
-    }
-    if (h_dir != 0) {
-      const int hh_max_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
-      const bool hh_use_more =
-          (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-      const bool hh_has_more = hh_use_more && (hh_cnt > hh_max_slots);
-      if (hh_has_bar && !hh_has_more &&
-          handle_mode_bar_scroll_swipe(h_dir, gest.start_y, hh_cnt,
-                                       &home_hub_mode_bar_page(), rt_, commit_swipe)) {
-        return true;
-      }
-      if (gest.start_y < swipe_bot_y) {
-        auto &hub = home_hub_state();
-        if (home_hub_tab() == HomeHubTab::ENTRY && !hub.entries.empty()) {
-          const int per_pg = control_tile_grid_per_page();
-          bool changed = false;
-          home_hub_entry_page() = step_h_pager(
-              home_hub_entry_page(), 0, std::max(1, (hub.entry_count() + per_pg - 1) / per_pg) - 1,
-              false, PageId::HOME_HUB, changed);
-          if (changed) {
-            ++hub.local_mutation_seq;
-            mark_dirty_full();
-          }
-          rt_.schedule_disp();
-          return true;
-        }
-        if (home_hub_tab() == HomeHubTab::ALARM && hub.alarm_count() > 1) {
-          commit_swipe();
-          hub.alarm_idx = step_wrap(std::clamp(hub.alarm_idx, 0, hub.alarm_count() - 1),
-                                    h_dir, hub.alarm_count());
-          if (const auto *ap = hub.active_alarm()) {
-            rs.area.alarm_state = ap->state;
-          }
-          mark_dirty_full();
-          rt_.schedule_disp();
-          return true;
-        }
-        if (home_hub_tab() == HomeHubTab::THERMOSTAT && hub.thermostat_count() > 1) {
-          commit_swipe();
-          hub.thermostat_idx = step_wrap(std::clamp(hub.thermostat_idx, 0, hub.thermostat_count() - 1),
-                                         h_dir, hub.thermostat_count());
-          mark_dirty_full();
-          rt_.schedule_disp();
-          return true;
-        }
-        if (home_hub_tab() == HomeHubTab::VACUUM && hub.vacuum_count() > 1) {
-          commit_swipe();
-          hub.vacuum_idx = step_wrap(std::clamp(hub.vacuum_idx, 0, hub.vacuum_count() - 1),
-                                     h_dir, hub.vacuum_count());
-          mark_dirty_full();
-          rt_.schedule_disp();
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  // 10b. Page 13: Dedicated Cameras App (Grid / Single / Carousel / Optional Pinned)
-  if (rs.nav.gui_page == PageId::CAMERAS) {
-    if (rs.voice.intercom_turn) return false;
-    const auto &cs = cameras_state();
-    const auto &cams = resolved_camera_records(cs);
-    const int c_total = static_cast<int>(cams.size());
-    const int pinned_idx = find_pinned_camera_index(cams.data(), c_total);
-    if (rs.cameras.quick_reply_open) {
-      if (v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-        std::vector<std::string> replies;
-        const int reply_cnt = resolved_doorbell_reply_phrases(cs, replies);
-        const int active_cam_idx =
-            (rs.cameras.tab == CamerasTab::PINNED && pinned_idx >= 0)
-                ? pinned_idx
-                : std::clamp(rs.cameras.selected_idx, 0, std::max(0, c_total - 1));
-        const CameraRecord *cur_cam = (c_total > 0) ? &cams[static_cast<size_t>(active_cam_idx)] : nullptr;
-        const int total_rows = reply_cnt + ((cur_cam != nullptr && cur_cam->has_unlock()) ? 1 : 0);
-        const int per_pg = camera_quick_reply_per_page();
-        const int max_pg = std::max(0, (total_rows - 1) / per_pg);
-        bool changed = false;
-        rs.cameras.quick_reply_page = step_v_pager(rs.cameras.quick_reply_page, 0, max_pg, false, PageId::CAMERAS, changed);
-        if (changed) mark_dirty_full();
-        rt_.schedule_disp();
-        return true;
-      }
-      return false;
-    }
-    if (h_dir != 0) {
-      const bool hud_vis = is_camera_hud_visible(rs, persisted_prefs());
-      if (c_total <= 1 || gest.start_y >= home_swipe_start_y(rs, ly)) {
-        return false;
-      }
-      auto trigger_swipe_snap_refresh = [&]() {
-        if (persisted_prefs().camera_stream_mode == 2U || cs.camera_stream_url.empty()) {
-          ui_bridge().release_camera_snapshot_art();
-          rs.alert.loaded_camera_url.clear();
-          rs.cameras.loaded_snapshot_entity.clear();
-          cam_error_backoff_until_ms() = 0;
-          last_cam_live_fetch_ms() = now_ms;
-          latter_runtime().fetch_on_demand_camera();
-        }
-      };
-      if (rs.cameras.tab == CamerasTab::GRID) {
-        const int total_pg = std::max(1, (c_total + 3) / 4);
-        if (total_pg > 1) {
-          bool changed = false;
-          rs.cameras.grid_page = step_h_pager(rs.cameras.grid_page, 0, total_pg - 1, false, PageId::CAMERAS, changed);
-          if (changed) {
-            latter_runtime().sync_camera_stream();
-            trigger_swipe_snap_refresh();
-            mark_dirty_full();
-          }
-          rt_.schedule_disp();
-          return true;
-        }
-        return false;
-      }
-      if (rs.cameras.tab == CamerasTab::PINNED) {
-        return false;
-      }
-      if (rs.cameras.tab == CamerasTab::SINGLE) {
-        commit_swipe();
-        if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
-          intercom_session().stop_call_with_hw(now_ms);
-        }
-        rs.cameras.selected_idx = step_wrap(rs.cameras.selected_idx, h_dir, c_total);
-        if (hud_vis) rs.cameras.hud_timer = now_ms;
-        latter_runtime().sync_camera_stream();
-        trigger_swipe_snap_refresh();
-        mark_dirty_full();
-        rt_.schedule_disp();
-        return true;
-      }
-      if (rs.cameras.tab == CamerasTab::CAROUSEL) {
-        std::vector<int> car;
-        const int car_cnt = collect_carousel_camera_indices(cams.data(), c_total, car);
-        if (car_cnt > 1) {
-          commit_swipe();
-          if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
-            intercom_session().stop_call_with_hw(now_ms);
-          }
-          rs.cameras.carousel_idx = step_wrap(rs.cameras.carousel_idx, h_dir, car_cnt);
-          rs.cameras.carousel_last_advance_ms = now_ms;
-          if (hud_vis) rs.cameras.hud_timer = now_ms;
-          latter_runtime().sync_camera_stream();
-          trigger_swipe_snap_refresh();
-          mark_dirty_full();
-          rt_.schedule_disp();
-          return true;
-        }
-        return false;
-      }
-    }
-    return false;
-  }
-
-  // 11. Page 10: Time App (Unified Horizontal Paging across Clock/Timers/Alarms — D-114)
-  if (rs.nav.gui_page == PageId::TIME) {
-    const int sub = std::clamp(rs.nav.time_subpage, 0, 3);
-    const bool in_drilldown =
-        (sub == TimeSubpage::TIMERS && timer_view_slot() != 0) ||
-        (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx != 0);
-    if (!in_drilldown && h_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
-      if (sub == TimeSubpage::CLOCK) {
-        WorldClockEntry *wc_entries = world_clock_entries_scratch();
-        const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
-        const int wc_per_pg = time_world_clock_per_page();
-        bool changed = false;
-        rs.nav.world_clock_page = step_h_pager(
-            rs.nav.world_clock_page, 0, std::max(1, (tot_wc + wc_per_pg - 1) / wc_per_pg) - 1,
-            false, PageId::TIME, changed);
-        if (changed) mark_dirty_full();
-        rt_.schedule_disp();
-        return true;
-      }
-      if (sub == TimeSubpage::TIMERS) {
-        const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
-        const int per_pg = time_tile_grid_per_page();
-        bool changed = false;
-        rs.nav.timer_page = step_h_pager(
-            rs.nav.timer_page, 0, std::max(1, (t_cnt + per_pg - 1) / per_pg) - 1,
-            false, PageId::TIME, changed);
-        if (changed) mark_dirty_full();
-        rt_.schedule_disp();
-        return true;
-      }
-      if (sub == TimeSubpage::ALARMS) {
-        const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
-        const int per_pg = time_tile_grid_per_page();
-        bool changed = false;
-        rs.nav.alarm_page = step_h_pager(
-            rs.nav.alarm_page, 0, std::max(1, (std::max(1, a_cnt) + per_pg - 1) / per_pg) - 1,
-            false, PageId::TIME, changed);
-        if (changed) mark_dirty_full();
-        rt_.schedule_disp();
-        return true;
-      }
-    }
-    return false;
-  }
-
-  // 12. Page 11: Pinned App Tile-Grid Horizontal Paging (D-086)
-  if (rs.nav.gui_page == PageId::PINNED) {
-    if (!rs.nav.menu_scroll_active && h_dir != 0) {
-      const int total_pages = pinned_total_pages();
-      rs.nav.pinned_menu_page = std::clamp(rs.nav.pinned_menu_page, 0, total_pages - 1);
-      if (total_pages > 1) {
-        const int next_pg = std::clamp(rs.nav.pinned_menu_page + h_dir, 0, total_pages - 1);
-        if (next_pg != rs.nav.pinned_menu_page) {
-          rs.nav.pinned_return_page = -1;
-        }
-      }
-      return step_anim_h_pager(rs.nav.pinned_menu_page, 0, total_pages - 1, PageId::PINNED);
-    }
-    return false;
-  }
-
-  // 13. Page 12: Calendar App (4-Tab Swipe & Vertical Event/Picker Paging)
-  if (rs.nav.gui_page == PageId::CALENDAR) {
-    if (rs.cal.delete_confirm_open) return false;
-    if (rs.cal.drilldown >= CalDrilldown::PICK_TITLE &&
-        rs.cal.drilldown <= CalDrilldown::PICK_REPEAT &&
-        v_dir != 0 && gest.start_y < ly.chin_guard_y()) {
-      int opt_cnt = 10;
-      if (rs.cal.drilldown == CalDrilldown::PICK_LOCATION) {
-        std::string locs[kMaxCalendarLocations]{};
-        opt_cnt = 1 + parse_calendar_locations_catalog(calendar_state().locations_catalog, locs);
-      } else if (rs.cal.drilldown == CalDrilldown::PICK_CALENDAR) {
-        opt_cnt = std::max(1, collect_writable_calendar_sources(calendar_state().calendars_meta, nullptr, nullptr));
-      } else if (rs.cal.drilldown == CalDrilldown::PICK_REPEAT) {
-        opt_cnt = 7;
-      }
-      bool changed = false;
-      rs.cal.picker_page = step_v_pager(
-          rs.cal.picker_page, 0, std::max(0, (opt_cnt - 1) / 5), false, PageId::CALENDAR, changed);
-      rt_.schedule_disp();
-      return true;
-    }
-    if (rs.cal.drilldown != CalDrilldown::NONE) return false;
-    if (h_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
-      const bool touch_time_ok = rt_.time_valid && rt_.time_year >= 2020;
-      const int32_t today_ymd = TouchGestureEngine::resolve_touch_today_ymd_(rt_);
-      sync_calendar_today_anchor(rs.cal, today_ymd, touch_time_ok);
-      if (step_calendar_period(rs, prefs, today_ymd, h_dir, /*include_overview=*/false)) {
-        commit_swipe();
-        mark_dirty_full();
-        rt_.schedule_disp();
-        return true;
-      }
-    }
-    if (v_dir != 0 && gest.start_y < ly.mode_bar_zone_top()) {
-      const int per_page = ly.cal_events_per_page(
-          !ly.cal_wide_layout() && rs.cal.subpage == CalendarSubpage::WEEK);
-      const auto &store = calendar_window_store();
-      const int32_t today_ymd = TouchGestureEngine::resolve_touch_today_ymd_(rt_);
-      const int now_min = (rt_.time_valid && rt_.time_hour >= 0) ? (rt_.time_hour * 60 + rt_.time_minute) : -1;
-      int idxs[kMaxCalendarWindowEvents]{};
-      auto step_cal_pg = [&](int &pg_ref, int cnt) {
-        bool changed = false;
-        pg_ref = step_v_pager(pg_ref, 0, std::max(0, (std::max(1, cnt) - 1) / per_page), false, PageId::CALENDAR, changed);
-        rt_.schedule_disp();
-        return true;
-      };
-      if (rs.cal.subpage == CalendarSubpage::OVERVIEW) {
-        const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
-                                     ? rs.nav.session_calendar_lookahead_days
-                                     : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
-        return step_cal_pg(rs.cal.overview_page, collect_calendar_overview_events(
-            today_ymd, now_min, eff_days,
-            idxs, kMaxCalendarWindowEvents, store));
-      }
-      if (rs.cal.subpage == CalendarSubpage::DAY) {
-        return step_cal_pg(rs.cal.day_page, collect_calendar_day_events(
-            rs.cal.selected_ymd, idxs, kMaxCalendarWindowEvents, store));
-      }
-      if (!ly.cal_wide_layout()) {
-        if (rs.cal.subpage == CalendarSubpage::WEEK) {
-          const int32_t ws = start_of_week_ymd(rs.cal.selected_ymd, prefs.calendar_week_start == 1U);
-          const int32_t we = add_days_ymd(ws, 6);
-          int wcnt = 0;
-          for (int i = 0; i < store.count && wcnt < kMaxCalendarWindowEvents; ++i) {
-            if (store.events[i].end_ymd >= ws && store.events[i].start_ymd <= we) wcnt++;
-          }
-          return step_cal_pg(rs.cal.week_page, wcnt);
-        }
-      }
-    }
-  }
-  return false;
+  // 2. Per-app kinematic swipe dispatch owned by each page's IApp singleton (D-101)
+  const SwipeEvent sev{
+      gest.start_x, gest.start_y, dx, dy, h_dir, v_dir,
+      now_ms, is_release, blocks_drag_stepped_, &rt_};
+  return active_app_module(rs).on_swipe(sev);
 }
 
 void TouchGestureEngine::on_touch_move(int tx, int ty, uint32_t now_u) {

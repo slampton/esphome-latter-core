@@ -267,19 +267,23 @@ void blit_text_spans_mode(uint16_t *fb, const TextSpan *spans, int span_count,
   const uint32_t cg6 = (static_cast<uint32_t>(color.g) * 63U + 127U) / 255U;
   const uint32_t cb5 = (static_cast<uint32_t>(color.b) * 31U + 127U) / 255U;
 
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
+  if (cx1 < cx0) return;
+
   for (int i = 0; i < span_count; ++i) {
     const TextSpan &sp = spans[i];
     const int py = y_start + sp.y;
     if (py < eff_cy0 || py > eff_cy1) continue;
     int px = x_start + sp.x;
     int len = sp.len;
-    if (px >= SCREEN_W || len <= 0) continue;
-    if (px < 0) {
-      len += px;
-      px = 0;
+    if (px > cx1 || len <= 0) continue;
+    if (px < cx0) {
+      len -= (cx0 - px);
+      px = cx0;
     }
     if (len <= 0) continue;
-    if (len > SCREEN_W - px) len = SCREEN_W - px;
+    if (px + len - 1 > cx1) len = cx1 - px + 1;
     uint16_t *const dst = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(px);
 
     if (full_text_alpha && sp.alpha >= 255U) {
@@ -377,7 +381,7 @@ void rasterize_glyph_pixels(uint16_t *fb, const UiFontView &font, const char *te
           }
           if (pixel != 0 && row != nullptr) {
             const int px = gx0 + gx;
-            if (px >= 0 && px < SCREEN_W) {
+            if (px >= clip_x0() && px <= clip_x1()) {
               put_px(row[static_cast<size_t>(px)], pixel);
             }
           }

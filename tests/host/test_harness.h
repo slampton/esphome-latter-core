@@ -42,6 +42,7 @@
 #include "../../include/hal/hal_registry.h"
 #include "../../include/state/device_runtime_state.h"
 #include "../../include/state/state_nvs_snapshot.h"
+#include "../../include/ui_app_module.h"
 #include "../../include/ui_cadence.h"
 #include "../../include/ui_color.h"
 #include "../../include/ui_compositor.h"
@@ -382,7 +383,8 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
   int execute_device_ui_command_calls{0};
   std::string last_ui_cmd{};
   int scrub_security_modals_calls{0};
-  int teardown_active_game_calls{0};
+  int teardown_active_app_calls{0};
+  int install_dynamic_mdi_icon_calls{0};
   int set_weather_sim_dirty_calls{0};
   int cancel_ambient_weather_step_calls{0};
   int release_remote_album_art_calls{0};
@@ -425,7 +427,41 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
     last_ui_cmd.assign(cmd.data(), cmd.size());
   }
   void scrub_security_modals(bool) noexcept override { ++scrub_security_modals_calls; }
-  void teardown_active_game_session() noexcept override { ++teardown_active_game_calls; }
+  void teardown_active_app_for_sleep() noexcept override {
+    ++teardown_active_app_calls;
+    for (size_t i = 0U; i < latter_ui::kAppModuleCount; ++i) {
+      latter_ui::app_module(static_cast<int>(i)).on_sleep_teardown();
+    }
+  }
+  bool install_dynamic_mdi_icon(uint32_t hash, const uint8_t *bytecode, size_t len) noexcept override {
+    ++install_dynamic_mdi_icon_calls;
+    return latter_ui::mdi_install_dynamic_icon(hash, bytecode, len);
+  }
+  bool on_hardware_button(latter_core::HardwareButtonKind kind, uint32_t now_ms) noexcept override {
+    const auto &rs = latter_core::runtime_state();
+    return latter_ui::active_app_module(rs).on_hardware_button(
+        latter_ui::HardwareButtonEvent{kind, now_ms});
+  }
+  bool active_app_needs_anim(uint32_t now_ms) const noexcept override {
+    const auto &rs = latter_core::runtime_state();
+    return latter_ui::active_app_module(rs).needs_anim(rs, now_ms);
+  }
+  bool active_app_keeps_awake() const noexcept override {
+    const auto &rs = latter_core::runtime_state();
+    return latter_ui::active_app_module(rs).keeps_awake(rs);
+  }
+  bool active_app_needs_imu_gyro() const noexcept override {
+    const auto &rs = latter_core::runtime_state();
+    return latter_ui::active_app_module(rs).needs_imu_gyro(rs);
+  }
+  bool active_app_needs_audio_path() const noexcept override {
+    const auto &rs = latter_core::runtime_state();
+    return latter_ui::active_app_module(rs).needs_audio_path(rs);
+  }
+  bool check_active_app_idle_timeout(uint32_t touch_idle_ms, uint32_t now_ms) noexcept override {
+    auto &rs = latter_core::runtime_state();
+    return latter_ui::active_app_module(rs).check_idle_timeout(rs, touch_idle_ms, now_ms);
+  }
   void set_weather_sim_dirty() noexcept override { ++set_weather_sim_dirty_calls; }
   void cancel_ambient_weather_step() noexcept override { ++cancel_ambient_weather_step_calls; }
   void release_remote_album_art() noexcept override { ++release_remote_album_art_calls; }

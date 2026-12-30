@@ -256,13 +256,6 @@ struct PersistedDevicePrefs {
   PrefMask dirty_mask{};
   uint32_t custom_theme_rgb = 0x3898FFU;
 
-  // Game high scores (all 5 games contiguous)
-  int32_t high_score_marbles = 0;
-  int32_t high_score_archery = 0;
-  int32_t high_score_bricks = 0;
-  int32_t high_score_blocks = 0;
-  int32_t high_score_drop_four = 0;
-
   // Scheduled alarms (0..6 dynamic slots)
   PersistedAlarmPref alarms[kMaxAlarms] = {
       {7, 0, false, 1},
@@ -996,6 +989,13 @@ inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_pref
       find_pref_option_index(std::span<const std::string_view>{kPrefOptsBatteryHibernateTimeout}, "Disabled"));
   p.battery_hibernate_timeout = kHibernateDisabledIdx;  // Disabled
 #endif
+#if !LATTER_HAS_GAMES
+  constexpr uint8_t kGamesStartIdx = static_cast<uint8_t>(
+      find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "Games"));
+  if (p.start_screen == kGamesStartIdx) {
+    p.start_screen = kPrefDefaultStartScreenIdx;
+  }
+#endif
 }
 
 inline void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p, bool is_stationary,
@@ -1093,6 +1093,11 @@ bool flush_persisted_prefs_if_dirty();
 bool tick_persisted_prefs_flush(uint32_t now_ms, uint32_t debounce_ms = 1500U);
 
 void seed_default_prefs_if_needed(PersistedDevicePrefs &p = persisted_prefs());
+bool nvs_load_private_blob(const char *key, std::vector<uint8_t> &out);
+bool nvs_save_private_blob(const char *key, const uint8_t *data, size_t len);
+#ifndef USE_ESP32
+void nvs_clear_private_blobs_for_test();
+#endif
 
 inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT)> kPrefKeyDeviceFields = {{
     DevicePrefsField::WAKE_WORD_MODE,

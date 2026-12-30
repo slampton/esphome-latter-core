@@ -149,8 +149,18 @@ inline float fast_exp_neg(float x) noexcept {
 }
 
 // ------------------------------------------------------------------------------
-// 2. Row-Major RGB565 Fast Drawing Primitives, Active Y-Band Scissor & Bayer Dither
+// 2. Row-Major RGB565 Fast Drawing Primitives, Active X+Y Scissor & Bayer Dither
 // ------------------------------------------------------------------------------
+inline int &active_clip_x0_ref() {
+  static int x0 = 0;
+  return x0;
+}
+
+inline int &active_clip_x1_ref() {
+  static int x1 = SCREEN_W - 1;
+  return x1;
+}
+
 inline int &active_clip_y0_ref() {
   static int y0 = 0;
   return y0;
@@ -161,23 +171,43 @@ inline int &active_clip_y1_ref() {
   return y1;
 }
 
+inline int clip_x0() { return active_clip_x0_ref(); }
+inline int clip_x1() { return active_clip_x1_ref(); }
 inline int clip_y0() { return active_clip_y0_ref(); }
 inline int clip_y1() { return active_clip_y1_ref(); }
 
-inline void set_clip_y_band(int y0, int y1) {
-  const int lo = std::max(0, std::min(SCREEN_H - 1, y0));
-  const int hi = std::max(-1, std::min(SCREEN_H - 1, y1));
-  active_clip_y0_ref() = lo;
-  active_clip_y1_ref() = hi;
+inline void set_clip_rect(int x0, int y0, int x1, int y1) {
+  const int lx = std::max(0, std::min(SCREEN_W - 1, x0));
+  const int hx = std::max(-1, std::min(SCREEN_W - 1, x1));
+  const int ly = std::max(0, std::min(SCREEN_H - 1, y0));
+  const int hy = std::max(-1, std::min(SCREEN_H - 1, y1));
+  active_clip_x0_ref() = lx;
+  active_clip_x1_ref() = hx;
+  active_clip_y0_ref() = ly;
+  active_clip_y1_ref() = hy;
 }
 
-inline void reset_clip_y_band() {
+inline void reset_clip_rect() {
+  active_clip_x0_ref() = 0;
+  active_clip_x1_ref() = SCREEN_W - 1;
   active_clip_y0_ref() = 0;
   active_clip_y1_ref() = SCREEN_H - 1;
 }
 
+inline void set_clip_y_band(int y0, int y1) {
+  set_clip_rect(0, y0, SCREEN_W - 1, y1);
+}
+
+inline void reset_clip_y_band() {
+  reset_clip_rect();
+}
+
 inline bool row_in_clip_band(int y) {
   return y >= active_clip_y0_ref() && y <= active_clip_y1_ref();
+}
+
+inline bool col_in_clip_rect(int x) {
+  return x >= active_clip_x0_ref() && x <= active_clip_x1_ref();
 }
 
 static constexpr uint8_t kBayer4[4][4] = {
@@ -218,7 +248,7 @@ void apply_subfloor_gain_rgb565_band(uint16_t *fb, int y0, int y1, uint16_t gain
 
 template <typename DisplayT>
 inline void fast_pixel(DisplayT &it, int x, int y, UiColor c) {
-  if (x < 0 || x >= SCREEN_W || !row_in_clip_band(y)) return;
+  if (!col_in_clip_rect(x) || !row_in_clip_band(y)) return;
   uint16_t *fb = active_frame_buf16();
   if (fb != nullptr) {
     fb[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] = encode_hw_rgb565(c);
@@ -255,12 +285,14 @@ inline void fill_hw16_span(uint16_t *dst, int len, uint16_t hw) noexcept {
 template <typename DisplayT>
 inline void fast_hline(DisplayT &it, int x, int y, int w, UiColor c) {
   if (w <= 0 || !row_in_clip_band(y)) return;
-  if (x < 0) {
-    w += x;
-    x = 0;
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
+  if (x < cx0) {
+    w -= (cx0 - x);
+    x = cx0;
   }
-  if (x + w > SCREEN_W) {
-    w = SCREEN_W - x;
+  if (x + w - 1 > cx1) {
+    w = cx1 - x + 1;
   }
   if (w <= 0) return;
   uint16_t *fb = active_frame_buf16();
@@ -284,7 +316,7 @@ inline void fill_rect_row_major(DisplayT &it, int x, int y, int w, int h, UiColo
 
 template <typename DisplayT>
 inline void fast_vline(DisplayT &it, int x, int y, int h, UiColor c) {
-  if (h <= 0 || x < 0 || x >= SCREEN_W) return;
+  if (h <= 0 || !col_in_clip_rect(x)) return;
   const int cy0 = std::max(y, clip_y0());
   const int cy1 = std::min(y + h - 1, clip_y1());
   if (cy1 < cy0) return;
@@ -343,11 +375,13 @@ template <typename DisplayT>
 inline void fast_circle(DisplayT &it, int cx, int cy, int r, UiColor c) {
   if (r < 0 || cy + r < clip_y0() || cy - r > clip_y1()) return;
   uint16_t *fb = active_frame_buf16();
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
   const int cy0 = clip_y0();
   const int cy1 = clip_y1();
   const uint16_t px = (fb != nullptr) ? encode_hw_rgb565(c) : 0;
   auto put = [&](int x, int y) {
-    if (static_cast<unsigned>(x) < static_cast<unsigned>(SCREEN_W) && y >= cy0 && y <= cy1) {
+    if (x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1) {
       if (fb != nullptr) fb[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] = px;
       else it.draw_pixel_at(x, y, c);
     }
@@ -388,12 +422,14 @@ inline void fast_line(DisplayT &it, int x1, int y1, int x2, int y2, UiColor c) {
     return;
   }
   uint16_t *fb = active_frame_buf16();
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
   const uint16_t px = (fb != nullptr) ? encode_hw_rgb565(c) : 0;
   const int32_t dx = std::abs(x2 - x1), sx = x1 < x2 ? 1 : -1;
   const int32_t dy = -std::abs(y2 - y1), sy = y1 < y2 ? 1 : -1;
   int32_t err = dx + dy;
   while (true) {
-    if (static_cast<unsigned>(x1) < static_cast<unsigned>(SCREEN_W) && y1 >= cy0 && y1 <= cy1) {
+    if (x1 >= cx0 && x1 <= cx1 && y1 >= cy0 && y1 <= cy1) {
       if (fb != nullptr) fb[static_cast<size_t>(y1) * SCREEN_W + static_cast<size_t>(x1)] = px;
       else it.draw_pixel_at(x1, y1, c);
     }
@@ -430,6 +466,8 @@ inline void fast_filled_flat_side_triangle(DisplayT &it, int x1, int y1, int x2,
                                            UiColor c) {
   uint16_t *const fb = active_frame_buf16();
   const uint16_t px = (fb != nullptr) ? encode_hw_rgb565(c) : 0U;
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
   const int cy0 = clip_y0();
   const int cy1 = clip_y1();
   auto draw_span = [&](int x_a, int x_b, int y) noexcept {
@@ -437,8 +475,8 @@ inline void fast_filled_flat_side_triangle(DisplayT &it, int x1, int y1, int x2,
     int lx = (x_a <= x_b) ? x_a : x_b;
     int rx = (x_a <= x_b) ? x_b : x_a;
     if (fb != nullptr) {
-      if (lx < 0) lx = 0;
-      if (rx >= SCREEN_W) rx = SCREEN_W - 1;
+      if (lx < cx0) lx = cx0;
+      if (rx > cx1) rx = cx1;
       if (lx <= rx) {
         fill_hw16_span(fb + static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(lx), rx - lx + 1, px);
       }
@@ -540,11 +578,13 @@ inline uint16_t dither_rgb565(uint32_t r88, uint32_t g88, uint32_t b88, int t) {
 template <typename DisplayT>
 inline void fast_hline_dither(DisplayT &it, int x, int y, int w, uint32_t r88, uint32_t g88, uint32_t b88) {
   if (w <= 0 || !row_in_clip_band(y)) return;
-  if (x < 0) {
-    w += x;
-    x = 0;
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
+  if (x < cx0) {
+    w -= (cx0 - x);
+    x = cx0;
   }
-  if (x + w > SCREEN_W) w = SCREEN_W - x;
+  if (x + w - 1 > cx1) w = cx1 - x + 1;
   if (w <= 0) return;
   uint16_t *fb = active_frame_buf16();
   if (fb == nullptr) {
@@ -588,7 +628,7 @@ inline void fast_hline_dither(DisplayT &it, int x, int y, int w, uint32_t r88, u
 
 template <typename DisplayT>
 inline void fast_pixel_blend(DisplayT &it, int x, int y, UiColor c, int a) {
-  if (a <= 0 || x < 0 || x >= SCREEN_W || !row_in_clip_band(y)) return;
+  if (a <= 0 || !col_in_clip_rect(x) || !row_in_clip_band(y)) return;
   uint16_t *fb = active_frame_buf16();
   if (fb == nullptr) {
     if (a >= 128) fast_pixel(it, x, y, c);
@@ -920,13 +960,16 @@ template <typename DisplayT>
 inline void blit_rgb565_scanline(DisplayT &it, int start_x, int y, int span_w,
                                  const uint16_t *row_buf) {
   if (span_w <= 0 || !row_in_clip_band(y) || row_buf == nullptr) return;
-  if (start_x < 0) {
-    row_buf -= start_x;
-    span_w += start_x;
-    start_x = 0;
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
+  if (start_x < cx0) {
+    const int skip = cx0 - start_x;
+    row_buf += skip;
+    span_w -= skip;
+    start_x = cx0;
   }
-  if (start_x + span_w > SCREEN_W) {
-    span_w = SCREEN_W - start_x;
+  if (start_x + span_w - 1 > cx1) {
+    span_w = cx1 - start_x + 1;
   }
   if (span_w <= 0) return;
 

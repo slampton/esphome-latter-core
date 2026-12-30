@@ -7,7 +7,7 @@
 // ==============================================================================
 
 #include "state/device_runtime_state.h"
-#include "ui_app_registry.h"
+#include "ui_app_module.h"
 #include "ui_color.h"
 #include "ui_panel_traits.h"
 #include "ui_surface.h"
@@ -94,14 +94,14 @@ enum class BackdropMode : uint8_t {
   DayNightSky = 3,
 };
 
-constexpr BackdropMode resolve_backdrop_mode(int gui_page, int home_subpage,
-                                             bool home_weather_bg,
-                                             bool weather_app_bg,
-                                             bool weather_sim_active,
-                                             bool has_custom_wallpaper,
-                                             bool has_day_night_sky = false,
-                                             bool tools_full_bleed = false,
-                                             bool music_art_none = false) noexcept {
+inline BackdropMode resolve_backdrop_mode(int gui_page, int home_subpage,
+                                          bool home_weather_bg,
+                                          bool weather_app_bg,
+                                          bool weather_sim_active,
+                                          bool has_custom_wallpaper,
+                                          bool has_day_night_sky = false,
+                                          bool tools_full_bleed = false,
+                                          bool music_art_none = false) noexcept {
   const BackdropMode fallback_wall =
       has_day_night_sky
           ? BackdropMode::DayNightSky
@@ -124,7 +124,7 @@ constexpr BackdropMode resolve_backdrop_mode(int gui_page, int home_subpage,
   if (gui_page == latter_core::PageId::MUSIC) {
     return music_art_none ? fallback_wall : BackdropMode::SolidBlack;
   }
-  if (is_valid_page_id(gui_page) && app_descriptor(gui_page).uses_wallpaper_backdrop) {
+  if (is_valid_page_id(gui_page) && app_module(gui_page).uses_wallpaper_backdrop()) {
     const bool suppress_for_full_bleed =
         tools_full_bleed &&
         (gui_page == latter_core::PageId::TOOLS || gui_page == latter_core::PageId::HOME_HUB ||

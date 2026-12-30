@@ -249,6 +249,19 @@ UI_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
         ),
     ),
     (
+        "RECT_WALL_NO_GAMES_HOST",
+        (
+            "LATTER_SCREEN_W=720",
+            "LATTER_SCREEN_H=720",
+            "LATTER_PANEL_PPI=254",
+            "LATTER_ROUND_DISPLAY=0",
+            "LATTER_HAS_BATTERY=0",
+            "LATTER_HAS_IMU=0",
+            "LATTER_HAS_GAMES=0",
+            "LATTER_IS_STATIONARY=1",
+        ),
+    ),
+    (
         "S3_ESP32",
         (
             "USE_ESP32",
@@ -471,6 +484,42 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_HAS_BATTERY=0",
             "LATTER_HAS_IMU=0",
             "LATTER_HAS_RTC=0",
+            "LATTER_IS_STATIONARY=1",
+            "LATTER_DRV_CODEC_ES8311=1",
+            "LATTER_DRV_CODEC_ES7210=1",
+        ),
+    ),
+    (
+        "CORE_P4_WALL_NO_GAMES",
+        (
+            "USE_ESP32",
+            "ESP_PLATFORM",
+            "USE_I2C",
+            "USE_TOUCHSCREEN",
+            "USE_API",
+            "USE_NOISE",
+            "USE_API_NOISE",
+            "USE_WIFI",
+            "USE_WIFI_RUNTIME_ROAMING_SUPPRESSION",
+            "USE_VOICE_ASSISTANT",
+            "USE_MICRO_WAKE_WORD",
+            "USE_MICROPHONE",
+            "USE_LATTER_RUNTIME",
+            "CONFIG_IDF_TARGET_ESP32P4=1",
+            "CONFIG_ESP_TIMER_IN_IRAM=1",
+            "USE_ESP32_VARIANT_ESP32P4=1",
+            "LATTER_CHIP_P4=1",
+            "LATTER_PANEL_IPS=1",
+            "LATTER_BACKLIGHT_PIN=26",
+            "LATTER_DSI_IRAM_SAFE=1",
+            "LATTER_SCREEN_W=720",
+            "LATTER_SCREEN_H=720",
+            "LATTER_PANEL_PPI=254",
+            "LATTER_C6_RESET_PIN=54",
+            "LATTER_HAS_BATTERY=0",
+            "LATTER_HAS_IMU=0",
+            "LATTER_HAS_RTC=0",
+            "LATTER_HAS_GAMES=0",
             "LATTER_IS_STATIONARY=1",
             "LATTER_DRV_CODEC_ES8311=1",
             "LATTER_DRV_CODEC_ES7210=1",
@@ -1130,7 +1179,10 @@ def _extra_matrix_specs(
     p4_entry = next(((lbl, defs) for lbl, defs in selected_geoms if lbl == "GEOM_720x720_DESK"), None)
     if p4_entry is not None and "tests/host/test_lpk2_fuzz.cpp" in rel_sources:
         ppa_sources = tuple(
-            s for s in rel_sources if not s.startswith("tests/host/") or s == "tests/host/test_lpk2_fuzz.cpp"
+            s
+            for s in rel_sources
+            if not s.startswith("tests/host/")
+            or s in ("tests/host/test_lpk2_fuzz.cpp", "tests/host/host_ppa_backend.cpp")
         )
         specs.append(("P4_PPA_MOCK", (*p4_entry[1], "LATTER_FB_PPA=1", "LATTER_PPA_STANDALONE_MAIN=1"), ppa_sources))
     return specs

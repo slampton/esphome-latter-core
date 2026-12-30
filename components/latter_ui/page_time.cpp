@@ -1,6 +1,9 @@
 #include "ui_pages.h"
+#include "ui_app_module.h"
 #include "ui_control_grid.h"
 #include "ui_touch_recognizer.h"
+#include "touch_dispatch_internal.h"
+#include "hal_display_lifecycle.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1029,6 +1032,142 @@ void render_time_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   if (!in_drilldown) {
     render_time_mode_bar(it, ctx, sub);
   }
+}
+
+namespace {
+
+class TimeAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::TIME; }
+  const char *route() const noexcept override { return "app:time"; }
+  bool has_mode_bar() const noexcept override { return true; }
+  bool uses_wallpaper_backdrop() const noexcept override { return true; }
+  bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
+    return rs.timers.view_slot == 0 && rs.alarms.edit_idx == 0;
+  }
+  bool shows_hhmm(int subpage) const noexcept override {
+    return (subpage & 0x0F) == TimeSubpage::ALARMS;
+  }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &prefs = ctx.prefs();
+    uint32_t th = 2166136261U;
+    const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    th = (th ^ static_cast<uint32_t>(a_cnt)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(t_cnt)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(rs.nav.world_clock_page + 1)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(rs.nav.timer_page + 1)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(rs.nav.alarm_page + 1)) * 16777619U;
+    for (int i = 0; i < a_cnt; ++i) {
+      th = (th ^ prefs.alarms[i].hour) * 16777619U;
+      th = (th ^ prefs.alarms[i].minute) * 16777619U;
+      th = (th ^ (prefs.alarms[i].enabled ? 1U : 0U)) * 16777619U;
+      th = (th ^ prefs.alarms[i].recurrence) * 16777619U;
+    }
+    th = (th ^ static_cast<uint32_t>(rs.nav.alarm_edit_field)) * 16777619U;
+    th = (th ^ rs.alarms.snooze_until) * 16777619U;
+    th = (th ^ (prefs.show_utc_clock ? 1U : 0U)) * 16777619U;
+    for (const char *p = prefs.local_clock_label; *p != '\0'; ++p) th = (th ^ static_cast<unsigned char>(*p)) * 16777619U;
+    th = (th ^ 0xFFU) * 16777619U;
+    for (const char *p = prefs.world_clocks_spec; *p != '\0'; ++p) th = (th ^ static_cast<unsigned char>(*p)) * 16777619U;
+    if (rs.nav.time_subpage == TimeSubpage::CLOCK) {
+      for (const char *p = area_ctx_state().local_tz_info.c_str(); *p != '\0'; ++p) {
+        th = (th ^ static_cast<unsigned char>(*p)) * 16777619U;
+      }
+    }
+    th = (th ^ rs.stopwatch.elapsed_ms ^ (static_cast<uint32_t>(rs.stopwatch.lap_count) << 24)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(timer_view_slot() + 1)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(rs.timers.duration_sec)) * 16777619U;
+    th = (th ^ static_cast<uint32_t>(rs.timers.remaining_sec)) * 16777619U;
+    th = (th ^ ((rs.timers.running ? 1U : 0U) | (rs.timers.paused ? 2U : 0U))) * 16777619U;
+    for (int i = 0; i < t_cnt; ++i) {
+      const auto &ts = rs.timers.slots[i];
+      th = (th ^ static_cast<uint32_t>(ts.duration_sec)) * 16777619U;
+      th = (th ^ static_cast<uint32_t>(ts.remaining_sec)) * 16777619U;
+      th = (th ^ ((ts.running ? 1U : 0U) | (ts.paused ? 2U : 0U))) * 16777619U;
+    }
+    return th | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_time_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &ly = layout();
+    if (ev.rt == nullptr) return false;
+    const int sub = std::clamp(rs.nav.time_subpage, 0, 3);
+    const bool in_drilldown =
+        (sub == TimeSubpage::TIMERS && timer_view_slot() != 0) ||
+        (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx != 0);
+    if (!in_drilldown && ev.h_dir != 0 && ev.start_y < ly.mode_bar_zone_top()) {
+      if (sub == TimeSubpage::CLOCK) {
+        WorldClockEntry *wc_entries = world_clock_entries_scratch();
+        const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
+        const int wc_per_pg = time_world_clock_per_page();
+        bool changed = false;
+        rs.nav.world_clock_page = touch_detail::step_h_pager_swipe(
+            rs.nav.world_clock_page, 0, std::max(1, (tot_wc + wc_per_pg - 1) / wc_per_pg) - 1,
+            ev.h_dir, false, PageId::TIME, ev.now_ms, changed);
+        if (changed) mark_dirty_full();
+        ev.rt->schedule_disp();
+        return true;
+      }
+      if (sub == TimeSubpage::TIMERS) {
+        const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+        const int per_pg = time_tile_grid_per_page();
+        bool changed = false;
+        rs.nav.timer_page = touch_detail::step_h_pager_swipe(
+            rs.nav.timer_page, 0, std::max(1, (t_cnt + per_pg - 1) / per_pg) - 1,
+            ev.h_dir, false, PageId::TIME, ev.now_ms, changed);
+        if (changed) mark_dirty_full();
+        ev.rt->schedule_disp();
+        return true;
+      }
+      if (sub == TimeSubpage::ALARMS) {
+        const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+        const int per_pg = time_tile_grid_per_page();
+        bool changed = false;
+        rs.nav.alarm_page = touch_detail::step_h_pager_swipe(
+            rs.nav.alarm_page, 0, std::max(1, (std::max(1, a_cnt) + per_pg - 1) / per_pg) - 1,
+            ev.h_dir, false, PageId::TIME, ev.now_ms, changed);
+        if (changed) mark_dirty_full();
+        ev.rt->schedule_disp();
+        return true;
+      }
+    }
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_time_cal_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+  bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
+    auto &rs = runtime_state();
+    if (ev.kind == HardwareButtonKind::CrownShort && rs.nav.time_subpage == TimeSubpage::STOPWATCH) {
+      display_lifecycle().note_activity(ev.now_ms);
+      if (!rs.stopwatch.running) {
+        rs.stopwatch.running = true;
+        rs.stopwatch.started_in_analog = false;
+        rs.stopwatch.start_time_ms = ev.now_ms - rs.stopwatch.elapsed_ms;
+        latter_runtime().ensure_ui_anim_poller();
+      } else {
+        rs.stopwatch.running = false;
+        rs.stopwatch.elapsed_ms = ev.now_ms - rs.stopwatch.start_time_ms;
+      }
+      ui_bridge().schedule_disp_update();
+      return true;
+    }
+    return false;
+  }
+};
+
+}  // namespace
+
+IApp &time_app_module() noexcept {
+  static TimeAppModule s_mod{};
+  return s_mod;
 }
 
 }  // namespace latter_ui

@@ -1,6 +1,8 @@
 #include "ui_pages.h"
+#include "ui_app_module.h"
 #include "ui_control_grid.h"
 #include "ui_tile_grid.h"
+#include "touch_dispatch_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -887,6 +889,132 @@ void render_climate_controls_deck(Rgb565Surface &it,
         ctx.font_small, WidgetId::NONE);
   }
   register_home_hub_pill_deck_hits(frame_hits(), WidgetId::CLIMATE_MODE_BASE, codes, geoms, geom_cnt);
+}
+
+namespace {
+
+class HomeHubAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::HOME_HUB; }
+  const char *route() const noexcept override { return "app:home_hub"; }
+  bool has_mode_bar() const noexcept override { return true; }
+  bool uses_wallpaper_backdrop() const noexcept override { return true; }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &prefs = ctx.prefs();
+    const auto &hh = home_hub_state();
+    uint32_t hh_sig = 2166136261U;
+    hh_sig = (hh_sig ^ (hh.catalog_rev ^ hh.live_rev)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(effective_alarm_caps(hh))) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.alarm_idx + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.thermostat_idx + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.entry_page + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.broadcast_page + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.vacuum_idx + 1)) * 16777619U;
+    hh_sig = (hh_sig ^ hh.local_mutation_seq) * 16777619U;
+    const uint32_t flags =
+        (rs.intercom.cam_call_active ? 1U : 0U) |
+        (rs.intercom.cam_listen_active ? 2U : 0U) |
+        (rs.intercom.cam_intercom_ptt_active ? 4U : 0U) |
+        (!rs.intercom.cam_intercom_status.empty() ? 16U : 0U) |
+        (rs.voice.intercom_turn ? 128U : 0U) |
+        (rs.voice.vad_active ? 256U : 0U) |
+        (rs.intercom.broadcast_dictation_active ? (1U << 17) : 0U) |
+        (hh.more_open ? (1U << 20) : 0U) |
+        (static_cast<uint32_t>(prefs.nav_bar_overflow & 1U) << 21);
+    hh_sig = (hh_sig ^ flags) * 16777619U;
+    return hh_sig | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_home_hub_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &ly = layout();
+    if (home_hub_state().more_open || ev.rt == nullptr) return false;
+    int hh_tabs[kMaxHomeHubTabs]{};
+    const int hh_cnt = collect_home_hub_tabs(hh_tabs);
+    const bool hh_has_bar = (hh_cnt > 1);
+    const int swipe_bot_y = hh_has_bar ? ly.mode_bar_zone_top() : SCREEN_H;
+    if (home_hub_tab() == HomeHubTab::INTERCOM &&
+        !broadcast_dictation_active(rs) && ev.v_dir != 0 && ev.start_y < swipe_bot_y) {
+      const int total_cnt = home_hub_state().broadcast_phrase_count();
+      const int per_pg = home_hub_broadcast_per_page(hh_has_bar);
+      const int tot_pg = std::max(1, (total_cnt + per_pg - 1) / per_pg);
+      bool changed = false;
+      home_hub_broadcast_page() = touch_detail::step_v_pager_swipe(
+          home_hub_broadcast_page(), 0, tot_pg - 1, ev.v_dir, false, PageId::HOME_HUB, ev.now_ms, changed);
+      ev.rt->schedule_disp();
+      return true;
+    }
+    if (ev.h_dir != 0) {
+      const int hh_max_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
+      const bool hh_use_more = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+      const bool hh_has_more = hh_use_more && (hh_cnt > hh_max_slots);
+      auto commit_fn = [&]() { touch_detail::commit_swipe_gesture(ev.now_ms); };
+      if (hh_has_bar && !hh_has_more &&
+          touch_detail::handle_mode_bar_scroll_swipe(ev.h_dir, ev.start_y, hh_cnt,
+                                                     &home_hub_mode_bar_page(), *ev.rt, commit_fn)) {
+        return true;
+      }
+      if (ev.start_y < swipe_bot_y) {
+        auto &hub = home_hub_state();
+        if (home_hub_tab() == HomeHubTab::ENTRY && !hub.entries.empty()) {
+          const int per_pg = control_tile_grid_per_page();
+          bool changed = false;
+          home_hub_entry_page() = touch_detail::step_h_pager_swipe(
+              home_hub_entry_page(), 0, std::max(1, (hub.entry_count() + per_pg - 1) / per_pg) - 1,
+              ev.h_dir, false, PageId::HOME_HUB, ev.now_ms, changed);
+          if (changed) {
+            ++hub.local_mutation_seq;
+            mark_dirty_full();
+          }
+          ev.rt->schedule_disp();
+          return true;
+        }
+        if (home_hub_tab() == HomeHubTab::ALARM && hub.alarm_count() > 1) {
+          touch_detail::commit_swipe_gesture(ev.now_ms);
+          hub.alarm_idx = step_wrap(std::clamp(hub.alarm_idx, 0, hub.alarm_count() - 1),
+                                    ev.h_dir, hub.alarm_count());
+          if (const auto *ap = hub.active_alarm()) {
+            rs.area.alarm_state = ap->state;
+          }
+          mark_dirty_full();
+          ev.rt->schedule_disp();
+          return true;
+        }
+        if (home_hub_tab() == HomeHubTab::THERMOSTAT && hub.thermostat_count() > 1) {
+          touch_detail::commit_swipe_gesture(ev.now_ms);
+          hub.thermostat_idx = step_wrap(std::clamp(hub.thermostat_idx, 0, hub.thermostat_count() - 1),
+                                         ev.h_dir, hub.thermostat_count());
+          mark_dirty_full();
+          ev.rt->schedule_disp();
+          return true;
+        }
+        if (home_hub_tab() == HomeHubTab::VACUUM && hub.vacuum_count() > 1) {
+          touch_detail::commit_swipe_gesture(ev.now_ms);
+          hub.vacuum_idx = step_wrap(std::clamp(hub.vacuum_idx, 0, hub.vacuum_count() - 1),
+                                     ev.h_dir, hub.vacuum_count());
+          mark_dirty_full();
+          ev.rt->schedule_disp();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+};
+
+}  // namespace
+
+IApp &home_hub_app_module() noexcept {
+  static HomeHubAppModule s_mod{};
+  return s_mod;
 }
 
 }  // namespace latter_ui

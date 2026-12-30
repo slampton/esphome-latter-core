@@ -557,14 +557,21 @@ void test_blocks_logic_and_e2e() {
   game_input().push(GameInputCmd::ROTATE);
   render_games_frame(fix, 20520U);
 
-  // Swipe down on board -> HARD_DROP (scores 2 * drop_rows, updates high_score_blocks & schedules NVS save)
+  // Swipe down on board -> HARD_DROP (scores 2 * drop_rows, updates private latter_games NVS without dirtying core prefs)
   device_prefs_state().nvs_save_pending = false;
+  reset_game_high_scores_for_test();
+  nvs_clear_private_blobs_for_test();
   eng.on_touch_down(r_board->cx(), r_board->cy() - 40, 20600U);
   eng.on_touch_move(r_board->cx(), r_board->cy() + 40, 20640U);
   eng.on_touch_up(20660U);
   render_games_frame(fix, 20680U);
-  LATTER_CHECK(prefs.high_score_blocks > 0);
-  LATTER_CHECK(device_prefs_state().nvs_save_pending);
+  const int32_t blocks_hi = get_game_high_score(GameId::BLOCKS);
+  LATTER_CHECK(blocks_hi > 0);
+  LATTER_CHECK(!device_prefs_state().nvs_save_pending);
+  LATTER_CHECK(flush_game_high_scores_if_dirty());
+  // Verify private latter_games CRC-32 TLV blob reloads intact on cold boot
+  reset_game_high_scores_for_test();
+  LATTER_CHECK(get_game_high_score(GameId::BLOCKS) == blocks_hi);
 
   // Hard-drop repeatedly until stack reaches top -> game over + PLAY_AGAIN resets
   uint32_t t = 20750U;
@@ -738,7 +745,7 @@ void test_drop_four_logic_and_e2e() {
 
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) != nullptr);
   // 2P win MUST NOT inflate AI high_score_drop_four!
-  LATTER_CHECK(prefs.high_score_drop_four == 0);
+  LATTER_CHECK(get_game_high_score(GameId::DROP_FOUR) == 0);
   // Once 1.2 s win highlight settles, Drop Four drops back to 0 FPS idle
   LATTER_CHECK(!active_game_needs_anim(t + 1300U));
   assert_all_hits_valid_7mm(fix);

@@ -1,5 +1,7 @@
 #include "weather_sky_internal.h"
 #include "ui_pages.h"
+#include "ui_app_module.h"
+#include "touch_dispatch_internal.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1089,5 +1091,51 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   render_weather_subpage_icons(it, sky_weather_subpage, theme_primary, col_white);
 }
 
+namespace {
+
+class WeatherAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::WEATHER; }
+  const char *route() const noexcept override { return "app:weather"; }
+  bool has_mode_bar() const noexcept override { return true; }
+  bool owns_live_backdrop() const noexcept override { return true; }
+  void evict_psram() noexcept override {
+    sky_base_cache_drop();
+    weather_cloud_cache_drop();
+  }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    uint32_t wh = 2166136261U;
+    wh = (wh ^ weather_state().rev) * 16777619U;
+    wh = (wh ^ static_cast<uint32_t>(rs.nav.sky_weather_subpage + 1)) * 16777619U;
+    const std::string_view sim_sv = effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms);
+    for (char c : sim_sv) wh = (wh ^ static_cast<unsigned char>(c)) * 16777619U;
+    return wh | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_weather_page(it, ctx);
+  }
+  bool on_hit(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    (void)touch_detail::handle_mode_bar_tap(
+        ev.widget_id, ev.hit, ev.now_ms, PageId::WEATHER, 4,
+        rs.nav.sky_weather_subpage, nullptr, rt,
+        [&](int target_sub) {
+          rs.nav.sky_weather_subpage = target_sub;
+          mark_dirty_full();
+          rt.schedule_disp();
+        });
+    return true;
+  }
+};
+
+}  // namespace
+
+IApp &weather_app_module() noexcept {
+  static WeatherAppModule s_mod{};
+  return s_mod;
+}
 
 }  // namespace latter_ui

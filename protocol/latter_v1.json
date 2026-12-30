@@ -9,7 +9,8 @@
     "icon_cache": 2,
     "multi_touch": 3,
     "camera_roi": 4,
-    "two_way_audio": 5
+    "two_way_audio": 5,
+    "games": 6
   },
   "nvs_tlv": {
     "format_version": 1,
@@ -21,12 +22,7 @@
       "custom_theme_rgb": 5,
       "ble_beacon_enabled": 6,
       "tools_items": 7,
-      "games_items": 8,
-      "high_score_marbles": 16,
-      "high_score_archery": 17,
-      "high_score_bricks": 18,
-      "high_score_blocks": 19,
-      "high_score_drop_four": 20
+      "games_items": 8
     }
   },
   "absent_value": "A field with no value is the empty string, never a placeholder (none, NONE, None, unknown, unavailable, Idle, Unassigned) or a made-up number. A state field carries only the values its description lists.",
@@ -113,7 +109,9 @@
     "notify_duration_max_s": 60,
     "notify_duration_default_s": 8,
     "notify_title_max_bytes": 64,
-    "notify_message_max_bytes": 160
+    "notify_message_max_bytes": 160,
+    "icon_pack_chunk_size": 16,
+    "icon_pack_max_bytes": 1024
   },
   "wake_word_presets": [
     {
@@ -1509,6 +1507,20 @@
           "cpp_enum": "PINNED_PAGE_TITLES",
           "type": "object",
           "description": "JSON object mapping logical page index string ('0'..'31') to optional custom Pinned page title (sent on chunk_index == 0, up to 32 entries)"
+        }
+      ]
+    },
+    "icon_pack": {
+      "cpp_enum_name": "IconPackField",
+      "max_fields": 4,
+      "max_payload_bytes": 16384,
+      "description": "On-demand Material Design Icon 24x24 Bezier bytecode bundles for non-core icons referenced by active Areas, shortcuts, or browse slots",
+      "fields": [
+        {
+          "name": "icons",
+          "cpp_enum": "ICONS",
+          "type": "object",
+          "description": "JSON object mapping 8-hex lowercase FNV-1a icon hash ('a1b2c3d4') to standard base64-encoded 24x24 Bezier bytecode (<= 16 icons per frame, <= 1024 raw bytes per icon)"
         }
       ]
     }

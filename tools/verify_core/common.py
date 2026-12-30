@@ -400,6 +400,7 @@ CORE_SECTION_FLAG_MAP: Final[dict[str, dict[str, tuple[str, bool, bool]]]] = {
         "rtc": ("LATTER_HAS_RTC", True, False),
         "stationary": ("LATTER_IS_STATIONARY", True, False),
         "wearable": ("LATTER_IS_WEARABLE", True, False),
+        "games": ("LATTER_HAS_GAMES", True, False),
         "video_stream": ("LATTER_HAS_VIDEO_STREAM", True, False),
         "video_max_dim": ("LATTER_VIDEO_MAX_VIEWPORT_DIM", False, False),
         "hw_jpeg": ("LATTER_HAS_HW_JPEG", True, False),

@@ -701,6 +701,9 @@ bool apply_slots_action(int req_id,
   }
   rt.slot_page_for(ch) = new_page;
   rt.slot_total_pages_for(ch) = total_pages;
+  if (changed) {
+    ++rt.slot_rev_for(ch);
+  }
   if (ch == latter_rpc::SlotChannel::AREA_ENTITIES) {
     rt.area.browse_mode = new_browse_mode;
     if (rt.nav.gui_page == PageId::AREA &&
@@ -1096,6 +1099,9 @@ bool dispatch_proto_domain_push(std::string_view domain, std::string_view payloa
   }
   if (domain == "shortcuts") {
     return parse_proto_shortcuts_payload(payload, shortcuts_state());
+  }
+  if (domain == "icon_pack") {
+    return parse_proto_icon_pack_payload(payload);
   }
   return false;
 }

@@ -652,6 +652,98 @@ void test_home_dock_custom_shortcut_adaptive_glass() {
   reset_all_proto_rev_guards();
 }
 
+void test_dynamic_mdi_cache_and_icon_pack_protocol() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_test_spies();
+  reset_runtime_state();
+  mdi_dynamic_cache_clear();
+
+  // Core vs exotic icon distinction
+  LATTER_CHECK(has_core_mdi_icon("mdi:lightbulb"));
+  LATTER_CHECK(has_core_mdi_icon("mdi:lightbulb-outline"));
+  LATTER_CHECK(!has_core_mdi_icon("mdi:abacus"));
+  LATTER_CHECK(!has_mdi_icon("mdi:abacus"));
+
+  // Valid minimal square bytecode on 24x24 canvas (10x scale):
+  // kOpMove(251) 40 40, kOpHLine(252) 200, kOpVLine(253) 200, kOpHLine(252) 40, kOpClose(255)
+  static constexpr uint8_t kSquareBc[] = {
+      251, 40, 40,
+      252, 200,
+      253, 200,
+      252, 40,
+      255,
+  };
+  LATTER_CHECK(mdi_validate_bytecode(kSquareBc, sizeof(kSquareBc)));
+  // Malformed bytecodes must be rejected strictly
+  LATTER_CHECK(!mdi_validate_bytecode(nullptr, 0U));
+  static constexpr uint8_t kOutOfRangeCoord[] = {251, 255, 10};
+  LATTER_CHECK(!mdi_validate_bytecode(kOutOfRangeCoord, sizeof(kOutOfRangeCoord)));
+  static constexpr uint8_t kTruncMove[] = {251, 40};
+  LATTER_CHECK(!mdi_validate_bytecode(kTruncMove, sizeof(kTruncMove)));
+  static constexpr uint8_t kTruncCubic[] = {254, 1, 2, 3, 4};
+  LATTER_CHECK(!mdi_validate_bytecode(kTruncCubic, sizeof(kTruncCubic)));
+
+  // Direct dynamic install -> lookup + rasterization + pixel render
+  const uint32_t abacus_h = mdi_icon_hash("mdi:abacus");
+  LATTER_CHECK(abacus_h != 0U);
+  const uint32_t rev0 = mdi_dynamic_cache_rev();
+  LATTER_CHECK(mdi_install_dynamic_icon(abacus_h, kSquareBc, sizeof(kSquareBc)));
+  LATTER_CHECK(mdi_dynamic_cache_rev() == rev0 + 1U);
+  LATTER_CHECK(mdi_dynamic_cache_count() == 1U);
+  LATTER_CHECK(has_mdi_icon("mdi:abacus"));
+  LATTER_CHECK(!has_core_mdi_icon("mdi:abacus"));
+  {
+    HostSurfaceFixture fix{};
+    fix.fill(0U);
+    render_mdi_icon(fix.surf, "mdi:abacus", SCREEN_CX, SCREEN_CY, 36, UiColor{255, 255, 255}, true);
+    LATTER_CHECK(count_nonzero_pixels(fix.pixels) > 100U);
+  }
+
+  // Idempotent re-install of identical bytecode succeeds cleanly without duplicating slots
+  LATTER_CHECK(mdi_install_dynamic_icon(abacus_h, kSquareBc, sizeof(kSquareBc)));
+  LATTER_CHECK(mdi_dynamic_cache_count() == 1U);
+
+  // Bounded 64-slot LRU eviction: install 70 synthetic hashes -> count capped at 64, oldest evicted, newest present
+  for (uint32_t i = 1U; i <= 70U; ++i) {
+    const uint32_t syn_h = 0x90000000U + i;
+    LATTER_CHECK(mdi_install_dynamic_icon(syn_h, kSquareBc, sizeof(kSquareBc)));
+  }
+  LATTER_CHECK(mdi_dynamic_cache_count() <= kDynamicMdiSlots);
+  LATTER_CHECK(!has_mdi_icon("mdi:abacus"));  // Evicted by 70 newer installs
+  LATTER_CHECK(mdi_install_dynamic_icon(0x90000046U, kSquareBc, sizeof(kSquareBc)));  // Still valid
+
+  // End-to-end Protocol v1 `icon_pack` JSON frame -> base64 decode -> IUiBridge -> PSRAM cache
+  mdi_dynamic_cache_clear();
+  LATTER_CHECK(mdi_dynamic_cache_count() == 0U);
+  LATTER_CHECK(!has_mdi_icon("mdi:abacus"));
+
+  // Exact base64 of kSquareBc (fb 28 28 fc c8 fd c8 fc 28 ff) = "+ygo/Mj9yPwo/w=="
+  char hex_key[16]{};
+  std::snprintf(hex_key, sizeof(hex_key), "%08x", static_cast<unsigned>(abacus_h));
+  const std::string data_json =
+      std::string(R"({"icons":{")") + hex_key + R"(":"+ygo/Mj9yPwo/w==","deadbeef":"!!!invalid!!!","nothex":"ACgo"}})";
+  const std::string frame = build_proto_json_packet(1U, 2U, data_json);
+  uint32_t installed_cnt = 0U;
+  LATTER_CHECK(parse_proto_icon_pack_payload(frame, &installed_cnt));
+  LATTER_CHECK(installed_cnt == 1U);
+  LATTER_CHECK(has_mdi_icon("mdi:abacus"));
+  LATTER_CHECK(spy_ui_bridge().install_dynamic_mdi_icon_calls >= 1);
+
+  // Dispatch through canonical router + reducer triggers coalesced redraw when awake
+  runtime_state().nav.display_power_state = 0;
+  runtime_state().nav.is_hibernating = false;
+  runtime_state().nav.quick_actions_open = false;
+  const int prev_disp = spy_ui_bridge().schedule_coalesced_disp_calls;
+  LATTER_CHECK(dispatch_proto_domain_push("icon_pack", frame, 5000U));
+  proto_domain_reducer().reduce("icon_pack", 5000U);
+  LATTER_CHECK(spy_ui_bridge().schedule_coalesced_disp_calls == prev_disp + 1);
+
+  mdi_dynamic_cache_clear();
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_mdi_plus_tests() {
@@ -660,6 +752,7 @@ void run_mdi_plus_tests() {
   test_shortcut_record_parsing_and_ui_sig();
   test_outline_solid_helpers_and_5geom_shortcut_rendering();
   test_home_dock_custom_shortcut_adaptive_glass();
+  test_dynamic_mdi_cache_and_icon_pack_protocol();
 }
 
 }  // namespace latter_test

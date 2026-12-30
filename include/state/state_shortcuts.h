@@ -166,6 +166,13 @@ inline constexpr const ShortcutRouteSpec *shortcut_route_spec(RouteId id) noexce
 inline constexpr bool is_route_supported_on_board(RouteId id) noexcept {
   if (id == RouteId::NONE) return false;
   if (id == RouteId::SETTINGS_ROOT) return true;
+#if !LATTER_HAS_GAMES
+  if (id == RouteId::APP_GAMES || id == RouteId::GAMES_MARBLES ||
+      id == RouteId::GAMES_ARCHERY || id == RouteId::GAMES_BRICKS ||
+      id == RouteId::GAMES_BLOCKS || id == RouteId::GAMES_DROP_FOUR) {
+    return false;
+  }
+#endif
   const auto *spec = shortcut_route_spec(id);
   if (spec == nullptr) return false;
   if (spec->cap == ShortcutRouteCap::ROUND && !LATTER_ROUND_DISPLAY) return false;

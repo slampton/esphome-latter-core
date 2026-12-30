@@ -148,6 +148,7 @@ struct FrameRenderPlan {
   SystemTakeoverState takeover_st{};
   int band_y0{0};
   int band_y1{0};
+  DirtyRectList dirty_rects{};
 };
 
 struct PostFrameSchedule {

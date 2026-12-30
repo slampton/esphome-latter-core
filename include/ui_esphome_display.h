@@ -43,12 +43,14 @@ namespace latter_ui {
 
 template <typename DispT, bool IsFinal = std::is_final_v<DispT>>
 struct DispBufferAccessor {
+  static constexpr bool kSupportsMultiRect = false;
   static uint8_t *get(DispT *) { return nullptr; }
   static bool mark_dirty_rect(DispT *, int, int, int, int) { return false; }
 };
 
 template <typename DispT>
 struct DispBufferAccessor<DispT, false> : DispT {
+  static constexpr bool kSupportsMultiRect = false;
   static uint8_t *get(DispT *d) {
     if constexpr (requires { &DispBufferAccessor::buffer_; }) {
       return reinterpret_cast<uint8_t *>(d->*(&DispBufferAccessor::buffer_));
@@ -88,6 +90,7 @@ struct DispBufferAccessor<DispT, false> : DispT {
 #if defined(USE_ESP32_VARIANT_ESP32P4) && __has_include("esphome/components/mipi_dsi/mipi_dsi.h")
 template <>
 struct DispBufferAccessor<esphome::mipi_dsi::MipiDsi, true> {
+  static constexpr bool kSupportsMultiRect = true;
   static uint8_t *get(esphome::mipi_dsi::MipiDsi *d) {
     return ::latter_core::get_mipi_dsi_buffer(d);
   }
@@ -669,12 +672,28 @@ inline void render_esphome_display_frame(DispT *disp, esphome::display::Display 
     }
 
     // Bind direct RGB565 framebuffer first (triggering lazy buffer allocation on Frame #1 if
-    // unallocated), then mark the full-width 2px-aligned horizontal dirty band [band_y0, band_y1]
-    // cleanly via MipiSpiBuffer::x_low_/y_low_/x_high_/y_high_ or MipiDsi::mark_dirty_().
+    // unallocated), then flush dirty regions: per-rect on P4 MipiDsi, or full-width 2px-aligned
+    // vertical union strip [0, band_y0 .. SCREEN_W-1, band_y1] on SPI/QSPI panels.
     Rgb565Surface surf = bind_frame_buffer(disp, it);
-    const bool rect_marked =
-        (it.get_rotation() == esphome::display::DISPLAY_ROTATION_0_DEGREES) &&
-        DispBufferAccessor<DispT>::mark_dirty_rect(disp, 0, plan.band_y0, SCREEN_W - 1, plan.band_y1);
+    bool rect_marked = false;
+    if (it.get_rotation() == esphome::display::DISPLAY_ROTATION_0_DEGREES) {
+      if constexpr (DispBufferAccessor<DispT>::kSupportsMultiRect) {
+        if (plan.dirty_rects.count > 0U) {
+          rect_marked = true;
+          for (uint8_t ri = 0U; ri < plan.dirty_rects.count; ++ri) {
+            const DirtyRect &dr = plan.dirty_rects.rects[ri];
+            if (dr.valid()) {
+              rect_marked = DispBufferAccessor<DispT>::mark_dirty_rect(
+                                disp, dr.x0, dr.y0, dr.x1, dr.y1) && rect_marked;
+            }
+          }
+        }
+      }
+      if (!rect_marked) {
+        rect_marked = DispBufferAccessor<DispT>::mark_dirty_rect(
+            disp, 0, plan.band_y0, SCREEN_W - 1, plan.band_y1);
+      }
+    }
     if (!rect_marked) {
       const esphome::Color bg_c(ctx.col_bg.r, ctx.col_bg.g, ctx.col_bg.b);
       it.draw_pixel_at(0, plan.band_y0, bg_c);

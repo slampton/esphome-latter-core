@@ -3112,28 +3112,29 @@ void test_app_architecture_unification_d101() {
   touch_router() = TouchRouter{};
   auto &eng = touch_engine();
 
-  // 1. kAppDescriptors covers every PageId 0..13 with consistent traits & single can_go_home/is_on_anchor_root
-  LATTER_CHECK(kAppDescriptors.size() == 14U);
+  // 1. kAppModules covers every PageId 0..13 with consistent traits & single can_go_home/is_on_anchor_root
+  LATTER_CHECK(kAppModuleCount == 14U);
   for (int p = 0; p < 14; ++p) {
     LATTER_CHECK(is_valid_page_id(p));
-    LATTER_CHECK(app_descriptor(p).page_id == p);
+    LATTER_CHECK(app_module(p).id() == p);
+    LATTER_CHECK(app_module(p).route() != nullptr && app_module(p).route()[0] != '\0');
   }
   LATTER_CHECK(!is_valid_page_id(-1) && !is_valid_page_id(14));
-  LATTER_CHECK(app_descriptor(PageId::WEATHER).has_mode_bar);
-  LATTER_CHECK(app_descriptor(PageId::TIME).has_mode_bar);
-  LATTER_CHECK(app_descriptor(PageId::CALENDAR).has_mode_bar);
-  LATTER_CHECK(app_descriptor(PageId::AREA).has_mode_bar);
-  LATTER_CHECK(app_descriptor(PageId::HOME_HUB).has_mode_bar);
-  LATTER_CHECK(app_descriptor(PageId::MUSIC).has_mode_bar);
-  LATTER_CHECK(app_descriptor(PageId::CAMERAS).has_mode_bar);
-  LATTER_CHECK(app_descriptor(PageId::REMOTE).has_mode_bar);
-  LATTER_CHECK(!app_descriptor(PageId::HOME).has_mode_bar);
-  LATTER_CHECK(!app_descriptor(PageId::PINNED).has_mode_bar);
-  LATTER_CHECK(!app_descriptor(PageId::TOOLS).has_mode_bar);
-  LATTER_CHECK(!app_descriptor(PageId::SYSTEM).has_mode_bar);
-  LATTER_CHECK(!app_descriptor(PageId::HOME).compositor_paints_backdrop);
-  LATTER_CHECK(!app_descriptor(PageId::MUSIC).compositor_paints_backdrop);
-  LATTER_CHECK(app_descriptor(PageId::WEATHER).owns_live_backdrop);
+  LATTER_CHECK(app_module(PageId::WEATHER).has_mode_bar());
+  LATTER_CHECK(app_module(PageId::TIME).has_mode_bar());
+  LATTER_CHECK(app_module(PageId::CALENDAR).has_mode_bar());
+  LATTER_CHECK(app_module(PageId::AREA).has_mode_bar());
+  LATTER_CHECK(app_module(PageId::HOME_HUB).has_mode_bar());
+  LATTER_CHECK(app_module(PageId::MUSIC).has_mode_bar());
+  LATTER_CHECK(app_module(PageId::CAMERAS).has_mode_bar());
+  LATTER_CHECK(app_module(PageId::REMOTE).has_mode_bar());
+  LATTER_CHECK(!app_module(PageId::HOME).has_mode_bar());
+  LATTER_CHECK(!app_module(PageId::PINNED).has_mode_bar());
+  LATTER_CHECK(!app_module(PageId::TOOLS).has_mode_bar());
+  LATTER_CHECK(!app_module(PageId::SYSTEM).has_mode_bar());
+  LATTER_CHECK(!app_module(PageId::HOME).compositor_paints_backdrop());
+  LATTER_CHECK(!app_module(PageId::MUSIC).compositor_paints_backdrop());
+  LATTER_CHECK(app_module(PageId::WEATHER).owns_live_backdrop());
 
   // AREA unassigned anchor-root picker edge case
   prefs.home_screen_enabled = false;
@@ -4376,6 +4377,149 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
   reset_runtime_state();
 }
 
+void test_phase4_iapp_polymorphism_pinch_and_buttons() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  reset_test_spies();
+  touch_gesture() = TouchGestureState{};
+  touch_router() = TouchRouter{};
+
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  auto &eng = touch_engine();
+
+  // 1. All 14 IApp singletons have unique routes and match PageId 1:1
+  LATTER_CHECK(kAppModuleCount == 14U);
+  for (int i = 0; i < static_cast<int>(kAppModuleCount); ++i) {
+    const IApp &m = app_module(i);
+    LATTER_CHECK(m.id() == i);
+    LATTER_CHECK(m.route() != nullptr && m.route()[0] != '\0');
+    for (int j = i + 1; j < static_cast<int>(kAppModuleCount); ++j) {
+      LATTER_CHECK(std::string_view(m.route()) != std::string_view(app_module(j).route()));
+    }
+  }
+  LATTER_CHECK(app_module(PageId::GAMES).required_caps() == kProtoCapGames);
+
+  // 2. CamerasAppModule::on_pinch toggles CAMERA_FRAMING (Uncropped <-> Fill) on SINGLE live view,
+  //    latches once per pinch gesture, unlatches on release, and ignores GRID view.
+  {
+    rs.nav.gui_page = PageId::CAMERAS;
+    rs.cameras.tab = CamerasTab::SINGLE;
+    rs.cameras.quick_reply_open = false;
+    rs.voice.intercom_turn = false;
+    prefs.camera_framing = 0U;  // Uncropped
+
+    auto make_frame = [](uint32_t ts, std::initializer_list<TouchPointState> pts) {
+      TouchFrame f{};
+      f.ts_ms = ts;
+      for (const auto &pt : pts) {
+        if (f.count < TouchFrame::kMaxPoints) f.points[f.count++] = pt;
+      }
+      return f;
+    };
+    const int16_t pcx = static_cast<int16_t>(SCREEN_W / 2);
+    const int16_t pcy = static_cast<int16_t>(SCREEN_H / 2);
+
+    // Spread from dist=60 -> dist=90 (scale=1.5 >= 1.25) -> Fill (1)
+    eng.on_touch_frame(make_frame(50000U, {{0U, static_cast<int16_t>(pcx - 30), pcy, true}}));
+    eng.on_touch_frame(make_frame(50020U, {
+        {0U, static_cast<int16_t>(pcx - 30), pcy, true},
+        {1U, static_cast<int16_t>(pcx + 30), pcy, true},
+    }));
+    eng.on_touch_frame(make_frame(50060U, {
+        {0U, static_cast<int16_t>(pcx - 45), pcy, true},
+        {1U, static_cast<int16_t>(pcx + 45), pcy, true},
+    }));
+    LATTER_CHECK(prefs.camera_framing == 1U);
+    eng.on_touch_frame(make_frame(50100U, {}));
+
+    // Squeeze from dist=100 -> dist=60 (scale=0.6 <= 0.78) -> Uncropped (0)
+    eng.on_touch_frame(make_frame(50200U, {{0U, static_cast<int16_t>(pcx - 50), pcy, true}}));
+    eng.on_touch_frame(make_frame(50220U, {
+        {0U, static_cast<int16_t>(pcx - 50), pcy, true},
+        {1U, static_cast<int16_t>(pcx + 50), pcy, true},
+    }));
+    eng.on_touch_frame(make_frame(50260U, {
+        {0U, static_cast<int16_t>(pcx - 30), pcy, true},
+        {1U, static_cast<int16_t>(pcx + 30), pcy, true},
+    }));
+    LATTER_CHECK(prefs.camera_framing == 0U);
+    eng.on_touch_frame(make_frame(50300U, {}));
+
+    // GRID tab ignores pinch
+    rs.cameras.tab = CamerasTab::GRID;
+    eng.on_touch_frame(make_frame(50400U, {{0U, static_cast<int16_t>(pcx - 30), pcy, true}}));
+    eng.on_touch_frame(make_frame(50420U, {
+        {0U, static_cast<int16_t>(pcx - 30), pcy, true},
+        {1U, static_cast<int16_t>(pcx + 30), pcy, true},
+    }));
+    eng.on_touch_frame(make_frame(50460U, {
+        {0U, static_cast<int16_t>(pcx - 60), pcy, true},
+        {1U, static_cast<int16_t>(pcx + 60), pcy, true},
+    }));
+    LATTER_CHECK(prefs.camera_framing == 0U);
+    eng.on_touch_frame(make_frame(50500U, {}));
+  }
+
+  // 3. Hardware button dispatch through IUiBridge -> active_app_module().on_hardware_button()
+  {
+    rs.nav.gui_page = PageId::GAMES;
+    rs.nav.active_game = 0;
+    rs.nav.game_btn_pressed = false;
+    LATTER_CHECK(!ui_bridge().on_hardware_button(HardwareButtonKind::Action, 60000U));
+    LATTER_CHECK(!rs.nav.game_btn_pressed);
+
+    rs.nav.active_game = GameId::BRICKS;
+    LATTER_CHECK(ui_bridge().on_hardware_button(HardwareButtonKind::Action, 60050U));
+    LATTER_CHECK(rs.nav.game_btn_pressed);
+
+    // evict_all_app_psram_caches() must never clobber an active game (A5 invariant)
+    evict_all_app_psram_caches();
+    LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
+    rs.nav.active_game = 0;
+    evict_all_app_psram_caches();
+
+    // Time Stopwatch CrownShort toggle
+    rs.nav.gui_page = PageId::TIME;
+    rs.nav.time_subpage = TimeSubpage::STOPWATCH;
+    rs.stopwatch = StopwatchRuntimeState{};
+    LATTER_CHECK(ui_bridge().on_hardware_button(HardwareButtonKind::CrownShort, 61000U));
+    LATTER_CHECK(rs.stopwatch.running && !rs.stopwatch.started_in_analog);
+    LATTER_CHECK(ui_bridge().on_hardware_button(HardwareButtonKind::CrownShort, 61500U));
+    LATTER_CHECK(!rs.stopwatch.running && rs.stopwatch.elapsed_ms == 500U);
+
+    // Tools Stopwatch CrownShort toggle (round-only)
+    rs.nav.gui_page = PageId::TOOLS;
+    rs.nav.tools_subpage = ToolsSubpage::STOPWATCH;
+    rs.stopwatch = StopwatchRuntimeState{};
+    const bool tools_handled = ui_bridge().on_hardware_button(HardwareButtonKind::CrownShort, 62000U);
+#if LATTER_ROUND_DISPLAY
+    LATTER_CHECK(tools_handled && rs.stopwatch.running && rs.stopwatch.started_in_analog);
+#else
+    LATTER_CHECK(!tools_handled && !rs.stopwatch.running);
+#endif
+  }
+
+  // 4. notify_active_app_transition() & slot_rev_for() invalidation on Area state_rev
+  {
+    notify_active_app_transition(PageId::HOME, PageId::AREA, 63000U);
+    HostSurfaceFixture fix{};
+    rs.nav.gui_page = PageId::AREA;
+    rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+    rs.area.browse_mode = "entities";
+    const uint32_t rev0 = app_module(PageId::AREA).state_rev(fix.ctx);
+    ++rs.slot_rev_for(latter_rpc::SlotChannel::AREA_ENTITIES);
+    const uint32_t rev1 = app_module(PageId::AREA).state_rev(fix.ctx);
+    LATTER_CHECK(rev0 != rev1);
+  }
+
+  reset_test_spies();
+  touch_gesture() = TouchGestureState{};
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -4398,6 +4542,7 @@ void run_touch_engine_tests() {
   test_wave4_lifecycle_and_dirty_sig();
   test_d139_thumb_roll_capture_and_dense_row_halos();
   test_phase3_multitouch_frame_and_pinch_suppression();
+  test_phase4_iapp_polymorphism_pinch_and_buttons();
 }
 
 }  // namespace latter_test

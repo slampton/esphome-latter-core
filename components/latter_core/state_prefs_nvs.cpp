@@ -234,26 +234,6 @@ bool apply_internal_tlv_tag(uint16_t tag, const uint8_t *val, uint16_t len,
       if (len != 1U) return false;
       loaded.speaker_volume_pct = val[0];
       return true;
-    case NvsPrefTag::HIGH_SCORE_MARBLES:
-      if (len != 4U) return false;
-      loaded.high_score_marbles = tlv_read_i32_le(val);
-      return true;
-    case NvsPrefTag::HIGH_SCORE_ARCHERY:
-      if (len != 4U) return false;
-      loaded.high_score_archery = tlv_read_i32_le(val);
-      return true;
-    case NvsPrefTag::HIGH_SCORE_BRICKS:
-      if (len != 4U) return false;
-      loaded.high_score_bricks = tlv_read_i32_le(val);
-      return true;
-    case NvsPrefTag::HIGH_SCORE_BLOCKS:
-      if (len != 4U) return false;
-      loaded.high_score_blocks = tlv_read_i32_le(val);
-      return true;
-    case NvsPrefTag::HIGH_SCORE_DROP_FOUR:
-      if (len != 4U) return false;
-      loaded.high_score_drop_four = tlv_read_i32_le(val);
-      return true;
     default:
       return false;
   }
@@ -265,11 +245,6 @@ bool is_internal_only_tag(uint16_t tag) noexcept {
     case NvsPrefTag::PREFS_SEQ:
     case NvsPrefTag::DIRTY_MASK:
     case NvsPrefTag::SPEAKER_VOLUME_PCT:
-    case NvsPrefTag::HIGH_SCORE_MARBLES:
-    case NvsPrefTag::HIGH_SCORE_ARCHERY:
-    case NvsPrefTag::HIGH_SCORE_BRICKS:
-    case NvsPrefTag::HIGH_SCORE_BLOCKS:
-    case NvsPrefTag::HIGH_SCORE_DROP_FOUR:
       return true;
     default:
       return false;
@@ -321,11 +296,6 @@ std::vector<uint8_t> encode_persisted_prefs_tlv(const PersistedDevicePrefs &p) {
     w.put_bytes(static_cast<uint16_t>(NvsPrefTag::DIRTY_MASK), mask_bytes, sizeof(mask_bytes));
   }
   w.put_u8(static_cast<uint16_t>(NvsPrefTag::SPEAKER_VOLUME_PCT), p.speaker_volume_pct);
-  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_MARBLES), p.high_score_marbles);
-  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_ARCHERY), p.high_score_archery);
-  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_BRICKS), p.high_score_bricks);
-  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_BLOCKS), p.high_score_blocks);
-  w.put_i32(static_cast<uint16_t>(NvsPrefTag::HIGH_SCORE_DROP_FOUR), p.high_score_drop_four);
 
   // All 90 code-generated PrefKey entries
   for (const auto &row : kPrefCodecTable) {
@@ -518,6 +488,80 @@ bool tick_persisted_prefs_flush(uint32_t now_ms, uint32_t debounce_ms) {
   if (!st.nvs_save_pending) return false;
   if (static_cast<uint32_t>(now_ms - st.nvs_dirty_since_ms) < debounce_ms) return false;
   return save_persisted_prefs();
+}
+
+#ifndef USE_ESP32
+namespace {
+struct HostPrivateNvsEntry {
+  std::string key{};
+  std::vector<uint8_t> blob{};
+};
+std::vector<HostPrivateNvsEntry> &host_private_nvs_store() {
+  static std::vector<HostPrivateNvsEntry> s{};
+  return s;
+}
+}  // namespace
+
+void nvs_clear_private_blobs_for_test() {
+  host_private_nvs_store().clear();
+}
+#endif
+
+bool nvs_load_private_blob(const char *key, std::vector<uint8_t> &out) {
+  out.clear();
+  if (key == nullptr || key[0] == '\0') return false;
+#ifdef USE_ESP32
+  nvs_handle_t nvs = 0;
+  if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READONLY, &nvs) != ESP_OK) return false;
+  size_t blob_len = 0U;
+  const esp_err_t sz_err = nvs_get_blob(nvs, key, nullptr, &blob_len);
+  bool ok = false;
+  if (sz_err == ESP_OK && blob_len > 0U && blob_len <= kNvsPrefsMaxBlobBytes) {
+    out.resize(blob_len);
+    if (nvs_get_blob(nvs, key, out.data(), &blob_len) == ESP_OK && blob_len == out.size()) {
+      ok = true;
+    } else {
+      out.clear();
+    }
+  }
+  nvs_close(nvs);
+  return ok;
+#else
+  for (const auto &entry : host_private_nvs_store()) {
+    if (entry.key == key) {
+      out = entry.blob;
+      return !out.empty();
+    }
+  }
+  return false;
+#endif
+}
+
+bool nvs_save_private_blob(const char *key, const uint8_t *data, size_t len) {
+  if (key == nullptr || key[0] == '\0' || data == nullptr || len == 0U ||
+      len > kNvsPrefsMaxBlobBytes) {
+    return false;
+  }
+#ifdef USE_ESP32
+  nvs_handle_t nvs = 0;
+  if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READWRITE, &nvs) != ESP_OK) return false;
+  esp_err_t err = nvs_set_blob(nvs, key, data, len);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+  return err == ESP_OK;
+#else
+  auto &store = host_private_nvs_store();
+  for (auto &entry : store) {
+    if (entry.key == key) {
+      entry.blob.assign(data, data + len);
+      return true;
+    }
+  }
+  store.push_back(HostPrivateNvsEntry{std::string(key), std::vector<uint8_t>(data, data + len)});
+  return true;
+#endif
 }
 
 void seed_default_prefs_if_needed(PersistedDevicePrefs &p) {

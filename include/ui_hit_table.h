@@ -58,13 +58,17 @@ struct FrameHitTable {
   static constexpr uint8_t kMaxRegions = 128;
   HitRegion regions[kMaxRegions]{};
   uint8_t count{0};
+  bool frozen{false};
   uint16_t dropped_count{0};
   uint16_t dropped_max{0};
 
   void clear() {
     count = 0;
+    frozen = false;
     dropped_count = 0;
   }
+
+  void set_frozen(bool f) noexcept { frozen = f; }
 
   void reset_stats() noexcept {
     dropped_count = 0;

@@ -871,7 +871,7 @@ bool is_media_busy_for_ww(const AudioHwSnapshot &hw) noexcept {
 bool is_alert_or_tool_busy_for_ww(bool include_dictation) noexcept {
   const auto &rs = runtime_state();
   if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
-      (rs.nav.active_game > 0) ||
+      ui_bridge().active_app_needs_audio_path() ||
       cam_call_active() || cam_listen_active() || cam_intercom_ptt_active()) {
     return true;
   }
@@ -983,9 +983,10 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
       !alert_ringing &&
       (echo_st == EchoGateStage::DrainSources || echo_st == EchoGateStage::QuietSpeaker) &&
       (hw.phys_spk_buffered || hw.ann_mix_running || hw.snd_mix_running);
+  const bool app_audio_needed = ui_bridge().active_app_needs_audio_path();
   const bool speaker_needed =
       alert_ringing || sfx_or_sound || tts_or_ann || hw.mp_playing || hw.media_mix_running ||
-      cam_listen || (rs.nav.active_game > 0) || force_speaker;
+      cam_listen || app_audio_needed || force_speaker;
 
   AudioHwDesiredState out{};
   out.speaker_path_on =
@@ -1004,7 +1005,7 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
       out.speaker_path_on || out.mww_should_run || va_capturing || alert_ringing ||
       sfx_or_sound || tts_or_ann || hw.va_running || hw.mww_running || hw.mic_running ||
       hw.phys_spk_running || hw.phys_spk_buffered || hw.mp_playing || hw.sendspin_playing ||
-      hw.media_mix_running || cam_listen || cam_ptt || any_dictation || (rs.nav.active_game > 0);
+      hw.media_mix_running || cam_listen || cam_ptt || any_dictation || app_audio_needed;
   out.codecs_standby = !hibernating && should_audio_codecs_standby(rs.hw_usb_connected, local_audio_busy);
   out.volume_mode_hint = chime_active ? 2 : (voice_hint ? 1 : 0);
   return out;
@@ -1019,7 +1020,7 @@ void Audio1sSupervisorController::step_1s(
   const bool phys_audio_just_stopped = prev_phys_audio_running_ && !phys_audio_running;
   prev_phys_audio_running_ = phys_audio_running;
 
-  const bool game_active = rs.nav.active_game > 0;
+  const bool game_active = ui_bridge().active_app_needs_audio_path();
   const bool game_just_stopped = prev_game_active_ && !game_active;
   prev_game_active_ = game_active;
 
@@ -1400,7 +1401,7 @@ bool can_finish_media_idle(const AudioHwSnapshot &hw) noexcept {
          !rs.alarms.ringing &&
          !rs.timers.ringing &&
          !rs.alarms.find_my_active &&
-         (rs.nav.active_game == 0);
+         !ui_bridge().active_app_needs_audio_path();
 }
 
 void apply_media_idle_finish_state(uint32_t now_ms) noexcept {

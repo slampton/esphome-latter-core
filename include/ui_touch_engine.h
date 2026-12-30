@@ -677,6 +677,9 @@ class TouchGestureEngine {
   bool handle_tap_time_cal_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
   bool handle_tap_system_tools_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
   bool handle_tap_cameras_games_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
+  static int fetch_music_browse_for_current_view_(const latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
+  static void do_fetch_area_browse_();
+  static void do_fetch_area_list_browse_();
 
  private:
   friend struct UiTouchRuntime;
@@ -778,7 +781,6 @@ class TouchGestureEngine {
                                         bool radio_mode, latter_core::DeviceRuntimeState &rs,
                                         uint32_t now_ms);
   static std::string resolve_music_speaker_entity_(const latter_core::DeviceRuntimeState &rs);
-  static int fetch_music_browse_for_current_view_(const latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
   static bool open_music_row_action_sheet_(int slot_idx, latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
   static bool handle_music_back_step_(latter_core::DeviceRuntimeState &rs, const UiTouchRuntime &rt,
                                       uint32_t now_ms);
@@ -786,8 +788,6 @@ class TouchGestureEngine {
                                     uint32_t now_ms, bool from_render_frame = false);
   static void do_music_toggle_mute_(const UiTouchRuntime &rt,
                                     uint32_t now_ms, bool from_popover);
-  static void do_fetch_area_browse_();
-  static void do_fetch_area_list_browse_();
   static void enter_home_hub_tab_(int target_tab, latter_core::DeviceRuntimeState &rs,
                                   const UiTouchRuntime &rt, uint32_t now_ms);
   static const HomeActivityItem *resolve_home_activities_(

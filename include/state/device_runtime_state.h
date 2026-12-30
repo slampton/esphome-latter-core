@@ -52,6 +52,7 @@ struct DeviceRuntimeState {
   int slot_page[kSlotChannelCount] = {1, 1, 1, 1};
   int slot_total_pages[kSlotChannelCount] = {1, 1, 1, 1};
   int slot_last_push_seq[kSlotChannelCount] = {0, 0, 0, 0};
+  uint32_t slot_rev[kSlotChannelCount] = {0U, 0U, 0U, 0U};
   uint32_t last_music_page_req_ms = 0;
 
   AlertBannerState alert{};
@@ -115,6 +116,8 @@ struct DeviceRuntimeState {
   int slot_page_for(latter_rpc::SlotChannel ch) const { return slot_page[static_cast<size_t>(ch)]; }
   int &slot_total_pages_for(latter_rpc::SlotChannel ch) { return slot_total_pages[static_cast<size_t>(ch)]; }
   int slot_total_pages_for(latter_rpc::SlotChannel ch) const { return slot_total_pages[static_cast<size_t>(ch)]; }
+  uint32_t &slot_rev_for(latter_rpc::SlotChannel ch) noexcept { return slot_rev[static_cast<size_t>(ch)]; }
+  uint32_t slot_rev_for(latter_rpc::SlotChannel ch) const noexcept { return slot_rev[static_cast<size_t>(ch)]; }
 };
 
 extern DeviceRuntimeState g_runtime_state;
@@ -427,6 +430,7 @@ inline void cancel_remote_dictation(const char *msg,
 
 
 size_t parse_proto_slots_payload(std::string_view slots_blob, BrowseSlotItem *out_slots, size_t max_slots);
+bool parse_proto_icon_pack_payload(std::string_view payload, uint32_t *out_installed = nullptr);
 
 template <typename StrT, typename = decltype(std::declval<const StrT &>().c_str())>
 inline size_t parse_proto_slots_payload(const StrT &slots_blob, BrowseSlotItem *out_slots, size_t max_slots) {

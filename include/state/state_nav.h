@@ -133,24 +133,13 @@ inline int collect_enabled_games(int *out_game_ids,
 }
 
 inline int active_games_launcher_count(const PersistedDevicePrefs &p = persisted_prefs()) noexcept {
+#if !LATTER_HAS_GAMES
+  (void)p;
+  return 0;
+#else
   int ids[kMaxGamesLauncherItems]{};
   return collect_enabled_games(ids, p, kMaxGamesLauncherItems);
-}
-
-
-// Unified 5-game high-score accessors:
-// 1=Marbles (IMU), 2=Archery (IMU), 3=Bricks (universal),
-// 4=Blocks (non-IMU), 5=Drop Four (non-IMU).
-inline int get_game_high_score(int game_id) {
-  const auto &p = persisted_prefs();
-  switch (game_id) {
-    case GameId::MARBLES: return p.high_score_marbles;
-    case GameId::ARCHERY: return p.high_score_archery;
-    case GameId::BRICKS: return p.high_score_bricks;
-    case GameId::BLOCKS: return p.high_score_blocks;
-    case GameId::DROP_FOUR: return p.high_score_drop_four;
-    default: return 0;
-  }
+#endif
 }
 
 

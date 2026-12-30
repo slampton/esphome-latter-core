@@ -20,7 +20,8 @@ inline constexpr uint32_t kProtoCapIconCache = (1U << 2U);
 inline constexpr uint32_t kProtoCapMultiTouch = (1U << 3U);
 inline constexpr uint32_t kProtoCapCameraRoi = (1U << 4U);
 inline constexpr uint32_t kProtoCapTwoWayAudio = (1U << 5U);
-inline constexpr uint32_t kFirmwareProtoCapsMask = kProtoCapJsonV1 | kProtoCapHkdfPin;
+inline constexpr uint32_t kProtoCapGames = (1U << 6U);
+inline constexpr uint32_t kFirmwareProtoCapsMask = kProtoCapJsonV1 | kProtoCapHkdfPin | kProtoCapIconCache | kProtoCapMultiTouch;
 
 // Single-source wire & firmware contract limits (protocol/latter_v1.json['limits'])
 inline constexpr int kLimitRpcMaxPayloadBytes = 16384;
@@ -97,6 +98,8 @@ inline constexpr int kLimitNotifyDurationMaxS = 60;
 inline constexpr int kLimitNotifyDurationDefaultS = 8;
 inline constexpr int kLimitNotifyTitleMaxBytes = 64;
 inline constexpr int kLimitNotifyMessageMaxBytes = 160;
+inline constexpr int kLimitIconPackChunkSize = 16;
+inline constexpr int kLimitIconPackMaxBytes = 1024;
 inline constexpr size_t kLimitWorldClocksSpecMinBytes = 328U;  // exact worst-case 4-clock wire length + NUL
 inline constexpr size_t kLimitWorldClocksSpecBufBytes = 328U;  // 4-byte aligned NVS POD buffer
 
@@ -116,6 +119,7 @@ inline constexpr size_t kDomainMaxPayloadBytesCalendarAgenda = 4096U;
 inline constexpr size_t kDomainMaxPayloadBytesDevicePrefs = 8192U;
 inline constexpr size_t kDomainMaxPayloadBytesDevicePrefsPatch = 2048U;
 inline constexpr size_t kDomainMaxPayloadBytesShortcuts = 16384U;
+inline constexpr size_t kDomainMaxPayloadBytesIconPack = 16384U;
 
 // Canonical per-model micro_wake_word sensitivity presets (protocol/latter_v1.json['wake_word_presets'])
 struct WakeWordPresetCutoffs {
@@ -574,6 +578,12 @@ enum class ShortcutsField : size_t {
   PINNED_ITEMS = 4,  // pinned_items (array)
   PINNED_PAGE_TITLES = 5,  // pinned_page_titles (object)
   COUNT = 6
+};
+
+// Domain: icon_pack
+enum class IconPackField : size_t {
+  ICONS = 0,  // icons (object)
+  COUNT = 1
 };
 
 enum class PrefContractDomain : uint8_t {

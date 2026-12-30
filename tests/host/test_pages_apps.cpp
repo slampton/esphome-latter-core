@@ -157,7 +157,7 @@ void test_phase3_weather_sky_backdrop_and_home_scene() {
   LATTER_CHECK(home_cpp.find("register_home_activity_hit_regions(") != std::string::npos);
   LATTER_CHECK(gui_yaml.find("resolve_backdrop_mode(") != std::string::npos);
   LATTER_CHECK(comp_cpp.find("weather_sky_motion_stepping(") != std::string::npos);
-  LATTER_CHECK(latter_ui::mdi_catalog_count() == 7447U);
+  LATTER_CHECK(latter_ui::mdi_catalog_count() >= 300U && latter_ui::mdi_catalog_count() <= 700U);
 }
 
 void test_home_activity_card_d045() {

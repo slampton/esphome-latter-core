@@ -1,6 +1,9 @@
 #include "games_internal.h"
+#include "latter_tlv.h"
 #include "ui_pages.h"
+#include "ui_app_module.h"
 #include "ui_touch_engine.h"
+#include "touch_dispatch_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,18 +11,150 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace latter_ui {
 using namespace latter_core;
 
 namespace {
 
+#if LATTER_HAS_GAMES
+inline constexpr const char *kGamesNvsKey = "latter_games";
+inline constexpr uint32_t kGamesNvsMagic = 0x4C475456U;  // "LGTV"
+inline constexpr uint16_t kGamesNvsVersion = 1U;
+
+struct GamesHighScoresStore {
+  bool loaded{false};
+  bool dirty{false};
+  uint32_t dirty_since_ms{0U};
+  uint32_t saved_crc{0U};
+  bool has_saved{false};
+  int32_t scores[GameId::COUNT]{};  // index = game_id - 1
+};
+
+GamesHighScoresStore &games_scores_store() noexcept {
+  static GamesHighScoresStore s{};
+  return s;
+}
+
+void ensure_game_high_scores_loaded() noexcept {
+  auto &st = games_scores_store();
+  if (st.loaded) return;
+  st.loaded = true;
+  std::vector<uint8_t> blob;
+  if (!nvs_load_private_blob(kGamesNvsKey, blob) || blob.size() < kTlvHeaderBytes) {
+    return;
+  }
+  uint32_t stored_crc = 0U;
+  TlvReader r(blob.data(), blob.size());
+  if (!r.validate_header(kGamesNvsMagic, kGamesNvsVersion, nullptr, &stored_crc)) {
+    return;
+  }
+  uint16_t tag = 0U;
+  uint16_t vlen = 0U;
+  const uint8_t *vptr = nullptr;
+  while (r.next(tag, vptr, vlen)) {
+    if (tag >= 1U && tag <= static_cast<uint16_t>(GameId::COUNT) && vlen == 4U) {
+      const int32_t v = tlv_read_i32_le(vptr);
+      if (v >= 0) st.scores[tag - 1U] = v;
+    }
+  }
+  st.saved_crc = stored_crc;
+  st.has_saved = true;
+}
+
+bool save_game_high_scores_now() noexcept {
+  auto &st = games_scores_store();
+  ensure_game_high_scores_loaded();
+  st.dirty = false;
+  std::vector<uint8_t> buf;
+  buf.reserve(64U);
+  TlvWriter w(buf);
+  w.begin(kGamesNvsMagic, kGamesNvsVersion, 0U);
+  for (int i = 0; i < GameId::COUNT; ++i) {
+    w.put_i32(static_cast<uint16_t>(i + 1), st.scores[i]);
+  }
+  w.finalize();
+  if (buf.size() < kTlvHeaderBytes) return false;
+  const uint32_t crc = tlv_read_u32_le(buf.data() + 8);
+  if (st.has_saved && st.saved_crc == crc) return true;
+  if (nvs_save_private_blob(kGamesNvsKey, buf.data(), buf.size())) {
+    st.saved_crc = crc;
+    st.has_saved = true;
+    return true;
+  }
+  return false;
+}
+
+int32_t &game_high_score_slot(int game_id) noexcept {
+  ensure_game_high_scores_loaded();
+  const int idx = std::clamp(game_id, 1, GameId::COUNT) - 1;
+  return games_scores_store().scores[idx];
+}
+
 GameArena *&game_arena_slot() noexcept {
   static GameArena *s_ptr = nullptr;
   return s_ptr;
 }
+#endif
 
 }  // namespace
+
+int32_t get_game_high_score(int game_id) noexcept {
+#if LATTER_HAS_GAMES
+  if (game_id < 1 || game_id > GameId::COUNT) return 0;
+  ensure_game_high_scores_loaded();
+  return games_scores_store().scores[game_id - 1];
+#else
+  (void)game_id;
+  return 0;
+#endif
+}
+
+void set_game_high_score(int game_id, int32_t score) noexcept {
+#if LATTER_HAS_GAMES
+  if (game_id < 1 || game_id > GameId::COUNT) return;
+  ensure_game_high_scores_loaded();
+  const int32_t clamped = std::max<int32_t>(0, score);
+  auto &slot = games_scores_store().scores[game_id - 1];
+  if (slot != clamped) {
+    slot = clamped;
+    games_scores_store().dirty = true;
+  }
+#else
+  (void)game_id;
+  (void)score;
+#endif
+}
+
+void schedule_game_high_scores_save(uint32_t now_ms) noexcept {
+#if LATTER_HAS_GAMES
+  auto &st = games_scores_store();
+  if (!st.dirty) {
+    st.dirty = true;
+    st.dirty_since_ms = now_ms;
+  }
+#else
+  (void)now_ms;
+#endif
+}
+
+bool flush_game_high_scores_if_dirty() noexcept {
+#if LATTER_HAS_GAMES
+  if (!games_scores_store().dirty) return false;
+  return save_game_high_scores_now();
+#else
+  return false;
+#endif
+}
+
+void reset_game_high_scores_for_test() noexcept {
+#if LATTER_HAS_GAMES
+  games_scores_store() = GamesHighScoresStore{};
+#endif
+}
+
+#if LATTER_HAS_GAMES
 
 GameArena *acquire_game_arena() noexcept {
   auto *&ptr = game_arena_slot();
@@ -607,6 +742,7 @@ void teardown_active_game_session() noexcept {
   s_prev_active_game = 0;
   game_input().clear();
   game_arena_drop();
+  (void)flush_game_high_scores_if_dirty();
   flush_persisted_prefs_if_dirty();
 }
 
@@ -616,7 +752,6 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   auto &rs = runtime_state();
-  auto &prefs = persisted_prefs();
 
   if (rs.nav.active_game <= 0) {
     if (s_prev_active_game != 0) {
@@ -671,31 +806,35 @@ void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     case GameId::BRICKS:
       render_game_bricks(it, ctx, *arena, game_just_entered, roll_delta,
                          rs.nav.game_action_pending, rs.nav.game_btn_pressed,
-                         prefs.high_score_bricks);
+                         game_high_score_slot(GameId::BRICKS));
       break;
 #if LATTER_HAS_IMU
     case GameId::MARBLES:
       render_game_marbles(it, ctx, *arena, game_just_entered, roll_delta, pitch_delta,
-                          rs.nav.game_btn_pressed, prefs.high_score_marbles);
+                          rs.nav.game_btn_pressed, game_high_score_slot(GameId::MARBLES));
       break;
     case GameId::ARCHERY:
       render_game_archery(it, ctx, *arena, game_just_entered, roll_delta, pitch_delta,
                           rs.nav.game_action_pending, rs.nav.game_btn_pressed,
-                          prefs.high_score_archery);
+                          game_high_score_slot(GameId::ARCHERY));
       break;
 #else
     case GameId::BLOCKS:
-      render_game_blocks(it, ctx, *arena, game_just_entered, prefs.high_score_blocks);
+      render_game_blocks(it, ctx, *arena, game_just_entered, game_high_score_slot(GameId::BLOCKS));
       break;
     case GameId::DROP_FOUR:
-      render_game_drop_four(it, ctx, *arena, game_just_entered, prefs.high_score_drop_four);
+      render_game_drop_four(it, ctx, *arena, game_just_entered, game_high_score_slot(GameId::DROP_FOUR));
       break;
 #endif
     default:
       render_game_bricks(it, ctx, *arena, game_just_entered, roll_delta,
                          rs.nav.game_action_pending, rs.nav.game_btn_pressed,
-                         prefs.high_score_bricks);
+                         game_high_score_slot(GameId::BRICKS));
       break;
+  }
+  auto &sc = games_scores_store();
+  if (sc.dirty && (ctx.now_ms - sc.dirty_since_ms >= 1500U || active_game_is_round_over())) {
+    (void)save_game_high_scores_now();
   }
 }
 
@@ -905,6 +1044,182 @@ void drop4_clear_hover() noexcept {
     arena->drop4.hover_col = -1;
   }
 #endif
+}
+
+#else  // !LATTER_HAS_GAMES
+
+void game_arena_drop() noexcept {}
+void teardown_active_game_session() noexcept {
+  auto &rs = runtime_state();
+  rs.nav.active_game = 0;
+  rs.nav.game_action_pending = false;
+  rs.nav.game_btn_pressed = false;
+}
+void render_games_page(Rgb565Surface &it, const UiFrameContext &ctx) {
+  if (!frame_base_state().painted) {
+    frame_base(it, ctx.col_bg);
+  }
+  render_page_header(it, ctx.cx, "GAMES", ctx.font_small);
+  render_empty_state(it, ctx.cx, ctx.cy, "Games disabled on this build", ctx.font_small, ctx.col_slate);
+}
+bool active_game_needs_anim(uint32_t) noexcept { return false; }
+uint32_t active_game_idle_sig() noexcept { return 0U; }
+bool active_game_is_round_over() noexcept { return false; }
+bool bricks_touch_slider_event(int, int, bool) noexcept { return false; }
+int blocks_drag_cell_px() noexcept { return 18; }
+bool drop4_update_hover(int, int) noexcept { return false; }
+bool drop4_commit_hover() noexcept { return false; }
+void drop4_clear_hover() noexcept {}
+
+#endif  // LATTER_HAS_GAMES
+
+namespace {
+
+class GamesAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::GAMES; }
+  const char *route() const noexcept override { return "app:games"; }
+  uint32_t required_caps() const noexcept override { return kProtoCapGames; }
+  bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
+    return rs.nav.active_game == 0;
+  }
+  bool keeps_awake(const DeviceRuntimeState &rs) const noexcept override {
+#if LATTER_HAS_GAMES
+    return rs.nav.active_game > 0;
+#else
+    (void)rs;
+    return false;
+#endif
+  }
+  bool needs_imu_gyro(const DeviceRuntimeState &rs) const noexcept override {
+#if LATTER_HAS_GAMES
+    return game_uses_imu_tilt(rs.nav.active_game);
+#else
+    (void)rs;
+    return false;
+#endif
+  }
+  bool needs_audio_path(const DeviceRuntimeState &rs) const noexcept override {
+#if LATTER_HAS_GAMES
+    return rs.nav.active_game > 0;
+#else
+    (void)rs;
+    return false;
+#endif
+  }
+  bool needs_anim(const DeviceRuntimeState &rs, uint32_t now_ms) const noexcept override {
+#if LATTER_HAS_GAMES
+    return rs.nav.active_game > 0 && active_game_needs_anim(now_ms);
+#else
+    (void)rs;
+    (void)now_ms;
+    return false;
+#endif
+  }
+  bool check_idle_timeout(DeviceRuntimeState &rs, uint32_t touch_idle_ms,
+                          uint32_t) noexcept override {
+#if LATTER_HAS_GAMES
+    if (rs.nav.active_game > 0 && touch_idle_ms >= 180000U) {
+      rs.nav.active_game = 0;
+      return true;
+    }
+#else
+    (void)rs;
+    (void)touch_idle_ms;
+#endif
+    return false;
+  }
+  void on_sleep_teardown() noexcept override {
+    teardown_active_game_session();
+  }
+  void evict_psram() noexcept override {
+#if LATTER_HAS_GAMES
+    if (runtime_state().nav.active_game == 0) {
+      game_arena_drop();
+    }
+#endif
+  }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &prefs = ctx.prefs();
+    uint32_t gm_sig = 2166136261U;
+    for (unsigned char c : effective_games_items_sv(prefs)) gm_sig = (gm_sig ^ c) * 16777619U;
+    gm_sig = (gm_sig ^ static_cast<uint32_t>(rs.nav.game_carousel_idx)) * 16777619U;
+    gm_sig = (gm_sig ^ active_game_idle_sig()) * 16777619U;
+    return gm_sig | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_games_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+#if LATTER_HAS_GAMES
+    auto &rs = runtime_state();
+    if (ev.rt == nullptr) return false;
+    if (rs.nav.active_game == 0 && !rs.nav.menu_scroll_active && ev.h_dir != 0) {
+      touch_detail::commit_swipe_gesture(ev.now_ms);
+      const int game_cnt = active_games_launcher_count(persisted_prefs());
+      if (game_cnt > 1) {
+        const int cur_slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
+        rs.nav.game_carousel_idx = cur_slot;
+        rs.nav.menu_scroll_active = true;
+        rs.nav.menu_scroll_dir = ev.h_dir;
+        rs.nav.menu_scroll_target_page = step_wrap(cur_slot, ev.h_dir, game_cnt);
+        latter_runtime().menu_scroll_transition(ev.now_ms);
+      } else {
+        bool changed = false;
+        (void)step_pager_index(0, 0, 0, ev.h_dir, false, GestureAxisLock::Horizontal,
+                               PageId::GAMES, ev.now_ms, changed);
+        ev.rt->schedule_disp();
+      }
+      return true;
+    }
+    if (rs.nav.active_game == GameId::BLOCKS &&
+        game_input().held_cmd == GameInputCmd::NONE && !ev.blocks_drag_stepped) {
+      const HitRegion *start_hit = frame_hits().hit_test(ev.start_x, ev.start_y, kHitTap);
+      const bool on_board = (start_hit == nullptr || start_hit->widget_id == WidgetId::GAME_BOARD_TAP);
+      if (on_board) {
+        if (ev.h_dir != 0) {
+          touch_detail::commit_swipe_gesture(ev.now_ms);
+          game_input().push((ev.h_dir < 0) ? GameInputCmd::RIGHT : GameInputCmd::LEFT);
+          ev.rt->schedule_disp();
+          return true;
+        }
+        if (ev.v_dir < 0) {
+          touch_detail::commit_swipe_gesture(ev.now_ms);
+          game_input().push(GameInputCmd::HARD_DROP);
+          ev.rt->schedule_disp();
+          return true;
+        }
+      }
+    }
+#else
+    (void)ev;
+#endif
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_cameras_games_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+  bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
+#if LATTER_HAS_GAMES
+    auto &rs = runtime_state();
+    if (ev.kind == HardwareButtonKind::Action && rs.nav.active_game > 0) {
+      rs.nav.game_btn_pressed = true;
+      return true;
+    }
+#else
+    (void)ev;
+#endif
+    return false;
+  }
+};
+
+}  // namespace
+
+IApp &games_app_module() noexcept {
+  static GamesAppModule s_mod{};
+  return s_mod;
 }
 
 }  // namespace latter_ui

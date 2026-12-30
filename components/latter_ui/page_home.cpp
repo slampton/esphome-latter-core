@@ -1,4 +1,6 @@
 #include "ui_pages.h"
+#include "ui_app_module.h"
+#include "touch_dispatch_internal.h"
 
 #include <algorithm>
 #include <array>
@@ -1566,6 +1568,170 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 #endif
   home_lap.mark(ProfSect::HOME_DOCK);
+}
+
+namespace {
+
+class HomeAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::HOME; }
+  const char *route() const noexcept override { return "app:home"; }
+  bool compositor_paints_backdrop() const noexcept override { return false; }
+  bool shows_hhmm(int subpage) const noexcept override {
+    return (subpage & 0xFF) == HomeSubpage::ACTIVITY_OVERLAY;
+  }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &prefs = ctx.prefs();
+    uint32_t sig = (static_cast<uint32_t>(rs.nav.home_subpage + 1) * 0x517CC1B7U);
+    const uint32_t home_prefs_bits =
+        (prefs.home_show_date ? (1U << 0) : 0U) |
+        (prefs.home_show_time ? (1U << 1) : 0U) |
+        (prefs.home_show_weather ? (1U << 2) : 0U) |
+        (prefs.home_show_battery ? (1U << 3) : 0U) |
+        (prefs.weather_background ? (1U << 4) : 0U) |
+        (prefs.weather_app_background ? (1U << 5) : 0U) |
+        (prefs.home_sun ? (1U << 6) : 0U) |
+        (prefs.home_moon ? (1U << 7) : 0U) |
+        (prefs.wake_greeting ? (1U << 8) : 0U) |
+        ((static_cast<uint32_t>(prefs.home_clock_tap_action) & 0x03U) << 9) |
+        ((static_cast<uint32_t>(prefs.home_date_tap_action) & 0x03U) << 11) |
+        ((static_cast<uint32_t>(prefs.home_weather_tap_action) & 0x03U) << 13);
+    sig ^= (home_prefs_bits * 0x9E3779B1U);
+    if ((rs.nav.wake_greeting_pending && ctx.now.is_valid()) ||
+        is_wake_greeting_visible(ctx.now_ms, ctx.home_wake_greeting)) {
+      sig ^= 0x5A17C3E9U ^ (ctx.now_ms << 3);
+    }
+    {
+      const auto &ac = area_ctx_state();
+      uint32_t ah = 2166136261U ^ ac.telemetry_rev;
+      for (unsigned char c : ac.area_id) ah = (ah ^ c) * 16777619U;
+      for (unsigned char c : ac.area_icon) ah = (ah ^ c) * 16777619U;
+      sig ^= (ah | 1U);
+    }
+    uint32_t act_mask = 0U;
+    if (is_doorbell_or_intercom_active()) act_mask |= (1U << 0);
+    const auto &ms = media_state();
+    const bool is_playing_eff =
+        is_music_playing_effective(!ms.is_local, ctx.local_media_playing, ms.state, ctx.now_ms);
+    const bool is_paused_st = is_music_paused_effective(is_playing_eff, ms.is_local, ms.state);
+    const bool has_track_title = !ms.title.empty() || !ctx.track_title.empty();
+    if ((is_playing_eff || !music_queue_cleared()) &&
+        audio_session().is_music_visible_on_home_activity(
+            is_playing_eff, is_paused_st, has_track_title, ctx.now_ms)) {
+      act_mask |= (1U << 1);
+    }
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    bool any_t_paused = rs.timers.paused;
+    bool any_t_running = rs.timers.running;
+    for (int i = 0; i < t_cnt; ++i) {
+      if (rs.timers.slots[i].paused) any_t_paused = true;
+      if (rs.timers.slots[i].running) any_t_running = true;
+    }
+    if (any_t_paused) act_mask |= (1U << 2);
+    if (any_t_running) act_mask |= (1U << 13);
+    if (!rs.stopwatch.running && rs.stopwatch.elapsed_ms > 0U) act_mask |= (1U << 12);
+    if (rs.stopwatch.running) act_mask |= (1U << 14);
+    const int snoozed_slot = (rs.alarms.snooze_until > 0) ? snoozed_alarm_slot() : -1;
+    if (rs.alarms.snooze_until > 0) act_mask |= (1U << 3);
+    uint32_t alarm_act_bits = 0U;
+    if (rs.alarms.snooze_until == 0 || snoozed_slot >= 1) {
+      const int cur_h = ctx.now.is_valid() ? ctx.now.hour : -1;
+      const int cur_m = ctx.now.is_valid() ? ctx.now.minute : -1;
+      const int cur_dow = ctx.now.is_valid() ? ctx.now.day_of_week : -1;
+      const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+      for (int ai = 0; ai < a_cnt; ++ai) {
+        if (rs.alarms.snooze_until > 0 && (ai + 1) == snoozed_slot) continue;
+        const auto &ap = prefs.alarms[ai];
+        const int mins_u = next_alarm_minutes_until(
+            ap.hour, ap.minute, ap.enabled, ap.recurrence, cur_h, cur_m, cur_dow);
+        if (mins_u > 0 && mins_u <= kUpcomingAlarmDeckMinutes) alarm_act_bits |= (1U << (ai * 2));
+        if (mins_u > 0 && mins_u <= kUpcomingAlarmPinMinutes) alarm_act_bits |= (1U << (ai * 2 + 1));
+      }
+    }
+    if (calendar_state().count > 0 && !calendar_state().summary.empty()) act_mask |= (1U << 4);
+    if (is_home_activity_fading_out(ctx.now_ms) ||
+        home_activity_slide_active(ctx.now_ms) ||
+        has_pending_home_activity_fade_settle(ctx.now_ms)) {
+      act_mask |= (1U << 5);
+    }
+    if (is_playing_eff) act_mask |= (1U << 6);
+    if (is_paused_st) act_mask |= (1U << 7);
+    sig ^= (act_mask * 0x27D4EB2FU);
+    sig ^= (alarm_act_bits * 0x9E3779B9U);
+    sig ^= (calendar_state().rev * 0x6C8E9CF5U);
+    sig ^= (weather_state().rev * 0x3C6EF372U);
+    sig ^= (ms.rev * 0x94D049BBU);
+    {
+      uint32_t mh = 2166136261U;
+      const std::string_view eff_t =
+          !ms.title.empty() ? std::string_view(ms.title)
+                            : std::string_view(ctx.track_title.data(), ctx.track_title.size());
+      const std::string_view eff_a =
+          !ms.artist.empty() ? std::string_view(ms.artist)
+                             : std::string_view(ctx.track_artist.data(), ctx.track_artist.size());
+      for (char c : eff_t) mh = (mh ^ static_cast<unsigned char>(c)) * 16777619U;
+      mh = (mh ^ 0xFFU) * 16777619U;
+      for (char c : eff_a) mh = (mh ^ static_cast<unsigned char>(c)) * 16777619U;
+      sig ^= (mh | 1U);
+    }
+    sig ^= (shortcuts_state().rev * 0xBF58476DU);
+    sig ^= (compute_shortcuts_ui_sig() | 1U);
+    const uint32_t dock_vis_bits =
+        (has_effective_remote_available() ? 1U : 0U) |
+        (has_effective_cameras_available() ? 2U : 0U);
+    sig ^= (dock_vis_bits * 0x85EBCA6BU);
+    return sig | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_home_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+    const auto &rs = runtime_state();
+    const auto &ly = layout();
+    if (rs.nav.home_subpage == 0) {
+      if (ev.h_dir != 0) {
+        touch_detail::commit_swipe_gesture(ev.now_ms);
+        ShortcutItem *dock_items = dock_items_scratch();
+        const int dock_cnt = collect_effective_dock_items(dock_items, kMaxEffectiveDockItems);
+        const int dock_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
+        const int dock_pages = std::max(1, (dock_cnt + dock_cap - 1) / dock_cap);
+        bool changed = false;
+        home_dock_page() = step_pager_index(
+            home_dock_page(), 0, dock_pages - 1, ev.h_dir, false,
+            GestureAxisLock::Horizontal, PageId::HOME, ev.now_ms, changed);
+        if (ev.rt != nullptr) {
+          if (changed) ev.rt->schedule_disp();
+          else ev.rt->schedule_band_disp(dock_dirty_band_y0(), SCREEN_H - 1);
+        }
+        return true;
+      }
+      return false;
+    }
+    if (rs.nav.home_subpage == 2 && ev.v_dir != 0 && ev.start_y < ly.chin_guard_y()) {
+      int act_cnt = 0;
+      (void)home_activity_rendered_items(act_cnt);
+      const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
+      bool changed = false;
+      home_activity_overlay_page() = touch_detail::step_v_pager_swipe(
+          home_activity_overlay_page(), 0, std::max(0, (act_cnt - 1) / per_pg),
+          ev.v_dir, false, PageId::HOME, ev.now_ms, changed);
+      if (ev.rt != nullptr) ev.rt->schedule_disp();
+      return true;
+    }
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+};
+
+}  // namespace
+
+IApp &home_app_module() noexcept {
+  static HomeAppModule s_mod{};
+  return s_mod;
 }
 
 }  // namespace latter_ui

@@ -109,9 +109,13 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"proto_rev\":1") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"proto_caps\":" + std::to_string(latter_core::kFirmwareProtoCapsMask)) !=
+  const uint32_t exp_proto_caps =
+      latter_core::kFirmwareProtoCapsMask | (LATTER_HAS_GAMES ? latter_core::kProtoCapGames : 0U);
+  LATTER_CHECK(full_manifest.find("\"proto_caps\":" + std::to_string(exp_proto_caps)) !=
                std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122903") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"games\":" + std::to_string(LATTER_HAS_GAMES ? 1 : 0)) !=
+               std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026122904") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -533,15 +537,22 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(rt.nav.game_carousel_idx == (LATTER_HAS_IMU ? 2 : 1));
   LATTER_CHECK(rt.nav.tools_menu_page == 0);
 
-  // High score fields + exact sizeof(PersistedDevicePrefs) NVS compatibility
-  persisted_prefs().high_score_blocks = 12400;
-  persisted_prefs().high_score_bricks = 320;
-  persisted_prefs().high_score_drop_four = 740;
-  LATTER_CHECK(get_game_high_score(GameId::BLOCKS) == 12400);
-  LATTER_CHECK(get_game_high_score(GameId::BRICKS) == 320);
-  LATTER_CHECK(get_game_high_score(GameId::DROP_FOUR) == 740);
-  persisted_prefs().high_score_drop_four = 890;
-  LATTER_CHECK(get_game_high_score(GameId::DROP_FOUR) == 890);
+  // Private latter_games CRC-32 TLV NVS high scores (decoupled from PersistedDevicePrefs)
+  latter_ui::reset_game_high_scores_for_test();
+  nvs_clear_private_blobs_for_test();
+  latter_ui::set_game_high_score(GameId::BLOCKS, 12400);
+  latter_ui::set_game_high_score(GameId::BRICKS, 320);
+  latter_ui::set_game_high_score(GameId::DROP_FOUR, 740);
+  LATTER_CHECK(latter_ui::get_game_high_score(GameId::BLOCKS) == 12400);
+  LATTER_CHECK(latter_ui::get_game_high_score(GameId::BRICKS) == 320);
+  LATTER_CHECK(latter_ui::get_game_high_score(GameId::DROP_FOUR) == 740);
+  latter_ui::set_game_high_score(GameId::DROP_FOUR, 890);
+  LATTER_CHECK(latter_ui::get_game_high_score(GameId::DROP_FOUR) == 890);
+  LATTER_CHECK(latter_ui::flush_game_high_scores_if_dirty());
+  latter_ui::reset_game_high_scores_for_test();
+  LATTER_CHECK(latter_ui::get_game_high_score(GameId::BLOCKS) == 12400);
+  LATTER_CHECK(latter_ui::get_game_high_score(GameId::BRICKS) == 320);
+  LATTER_CHECK(latter_ui::get_game_high_score(GameId::DROP_FOUR) == 890);
 
   // Scoped kPrefEffectWeatherSky fires only on weather sky / sim preferences, not unrelated toggles.
   {
@@ -564,19 +575,15 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(decode_persisted_prefs_tlv(raw_nvs.data(), raw_nvs.size(), restored));
   LATTER_CHECK(std::string_view(restored.tools_items) == "dice,flashlight");
   LATTER_CHECK(std::string_view(restored.games_items) == "blocks,bricks,marbles,archery");
-  LATTER_CHECK(restored.high_score_blocks == 12400);
-  LATTER_CHECK(restored.high_score_bricks == 320);
-  LATTER_CHECK(restored.high_score_drop_four == 890);
 
   // Truncated TLV blob is cleanly rejected; full TLV blob restores intact
   PersistedDevicePrefs prefix_dst{};
-  prefix_dst.high_score_drop_four = 999;
+  prefix_dst.manual_brightness = 99U;
   LATTER_CHECK(!load_persisted_prefs_from_buffer(raw_nvs.data(), raw_nvs.size() / 2U, prefix_dst));
-  LATTER_CHECK(prefix_dst.high_score_drop_four == 999);
+  LATTER_CHECK(prefix_dst.manual_brightness == 99U);
   LATTER_CHECK(load_persisted_prefs_from_buffer(raw_nvs.data(), raw_nvs.size(), prefix_dst));
-  LATTER_CHECK(prefix_dst.high_score_blocks == 12400);
-  LATTER_CHECK(prefix_dst.high_score_bricks == 320);
-  LATTER_CHECK(prefix_dst.high_score_drop_four == 890);
+  LATTER_CHECK(std::string_view(prefix_dst.tools_items) == "dice,flashlight");
+  LATTER_CHECK(std::string_view(prefix_dst.games_items) == "blocks,bricks,marbles,archery");
 
   PersistedDevicePrefs empty_nvs{};
   empty_nvs.tools_items[0] = '\0';

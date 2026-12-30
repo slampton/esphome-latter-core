@@ -1,0 +1,180 @@
+#pragma once
+
+// ==============================================================================
+// Latter Polymorphic Zero-Heap On-Device App Module Registry (D-101)
+// (include/ui_app_module.h)
+// Pure C++20 UI header — zero ESPHome, HAL, or sibling ui_* includes so the
+// coarse include DAG stays strictly acyclic.
+// Every on-device page_*.cpp registers a static zero-heap IApp singleton
+// owning its render(), state_rev(), on_swipe(), on_hit(), on_pinch(),
+// on_hardware_button(), on_enter()/on_exit(), and evict_psram().
+// ==============================================================================
+
+#include "state/device_runtime_state.h"
+#include "ui_types.h"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace latter_ui {
+
+struct Rgb565Surface;
+struct UiFrameContext;
+struct HitRegion;
+struct UiTouchRuntime;
+class TouchGestureEngine;
+
+struct SwipeEvent {
+  int start_x{0};
+  int start_y{0};
+  int dx{0};
+  int dy{0};
+  int h_dir{0};
+  int v_dir{0};
+  uint32_t now_ms{0U};
+  bool is_release{false};
+  bool blocks_drag_stepped{false};
+  const UiTouchRuntime *rt{nullptr};
+};
+
+struct HitEvent {
+  int tx{0};
+  int ty{0};
+  uint32_t now_ms{0U};
+  const HitRegion *hit{nullptr};
+  uint16_t widget_id{0U};
+  bool is_long_press{false};
+  TouchGestureEngine *engine{nullptr};
+};
+
+struct PinchEvent {
+  int16_t start_cx{0};
+  int16_t start_cy{0};
+  int16_t cx{0};
+  int16_t cy{0};
+  float scale{1.0f};
+  uint32_t now_ms{0U};
+  bool ended{false};
+  const UiTouchRuntime *rt{nullptr};
+};
+
+struct HardwareButtonEvent {
+  latter_core::HardwareButtonKind kind{latter_core::HardwareButtonKind::Action};
+  uint32_t now_ms{0U};
+};
+
+class IApp {
+ public:
+  virtual ~IApp() = default;
+
+  // Identity & capability metadata
+  virtual int id() const noexcept = 0;
+  virtual const char *route() const noexcept = 0;
+  virtual uint32_t required_caps() const noexcept { return 0U; }
+  virtual uint8_t min_role_mask() const noexcept { return 0xFFU; }
+
+  // Archetype & compositor chrome traits
+  virtual bool has_mode_bar() const noexcept { return false; }
+  virtual bool compositor_paints_backdrop() const noexcept { return true; }
+  virtual bool owns_live_backdrop() const noexcept { return false; }
+  virtual bool uses_wallpaper_backdrop() const noexcept { return false; }
+  virtual bool is_at_root(const latter_core::DeviceRuntimeState &rs,
+                          const latter_core::PersistedDevicePrefs &p) const noexcept {
+    (void)rs;
+    (void)p;
+    return true;
+  }
+  virtual bool shows_hhmm(int subpage) const noexcept {
+    (void)subpage;
+    return false;
+  }
+
+  // Runtime power, sensor, audio, cadence & lifecycle hooks
+  virtual bool keeps_awake(const latter_core::DeviceRuntimeState &rs) const noexcept {
+    (void)rs;
+    return false;
+  }
+  virtual bool needs_imu_gyro(const latter_core::DeviceRuntimeState &rs) const noexcept {
+    (void)rs;
+    return false;
+  }
+  virtual bool needs_audio_path(const latter_core::DeviceRuntimeState &rs) const noexcept {
+    (void)rs;
+    return false;
+  }
+  virtual bool needs_anim(const latter_core::DeviceRuntimeState &rs,
+                          uint32_t now_ms) const noexcept {
+    (void)rs;
+    (void)now_ms;
+    return false;
+  }
+  virtual uint16_t cadence_ms(const latter_core::DeviceRuntimeState &rs) const noexcept {
+    (void)rs;
+    return 0U;
+  }
+  virtual bool check_idle_timeout(latter_core::DeviceRuntimeState &rs,
+                                  uint32_t touch_idle_ms,
+                                  uint32_t now_ms) noexcept {
+    (void)rs;
+    (void)touch_idle_ms;
+    (void)now_ms;
+    return false;
+  }
+  virtual void on_enter(uint32_t now_ms) noexcept { (void)now_ms; }
+  virtual void on_exit(uint32_t now_ms) noexcept { (void)now_ms; }
+  virtual void on_sleep_teardown() noexcept {}
+  virtual void evict_psram() noexcept {}
+
+  // Per-app monotonic state revision & rendering
+  virtual uint32_t state_rev(const UiFrameContext &ctx) const noexcept = 0;
+  virtual void render(Rgb565Surface &it, const UiFrameContext &ctx) = 0;
+
+  // Per-app input dispatch
+  virtual bool on_hit(const HitEvent &ev) {
+    (void)ev;
+    return false;
+  }
+  virtual bool on_swipe(const SwipeEvent &ev) {
+    (void)ev;
+    return false;
+  }
+  virtual bool on_pinch(const PinchEvent &ev) {
+    (void)ev;
+    return false;
+  }
+  virtual bool on_hardware_button(const HardwareButtonEvent &ev) noexcept {
+    (void)ev;
+    return false;
+  }
+};
+
+inline constexpr size_t kAppModuleCount = 14U;
+
+inline constexpr bool is_valid_page_id(int page_id) noexcept {
+  return page_id >= 0 && page_id < static_cast<int>(kAppModuleCount);
+}
+
+// Static zero-heap module singletons (each defined in its owning page_*.cpp TU)
+IApp &clock_app_module() noexcept;
+IApp &home_app_module() noexcept;
+IApp &music_app_module() noexcept;
+IApp &games_app_module() noexcept;
+IApp &system_app_module() noexcept;
+IApp &weather_app_module() noexcept;
+IApp &area_app_module() noexcept;
+IApp &remote_app_module() noexcept;
+IApp &tools_app_module() noexcept;
+IApp &home_hub_app_module() noexcept;
+IApp &time_app_module() noexcept;
+IApp &pinned_app_module() noexcept;
+IApp &calendar_app_module() noexcept;
+IApp &cameras_app_module() noexcept;
+
+// Static table lookup & lifecycle routing (implemented in page_router.cpp)
+IApp &app_module(int page_id) noexcept;
+IApp &active_app_module(
+    const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) noexcept;
+void notify_active_app_transition(int prev_page, int next_page, uint32_t now_ms) noexcept;
+void evict_all_app_psram_caches() noexcept;
+
+}  // namespace latter_ui

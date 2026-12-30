@@ -1014,7 +1014,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026122903L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026122904L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -2236,7 +2236,7 @@ void test_compiled_camera_and_power_supervisors() {
   spy_ui_bridge().last_touch_override = 1000U;
   run_power_supervisor_1s(182000U);
   LATTER_CHECK(rs.nav.active_game == 0);
-  LATTER_CHECK(spy_runtime().stop_alarm_sound_calls > 0 && spy_ui_bridge().teardown_active_game_calls > 0);
+  LATTER_CHECK(spy_runtime().stop_alarm_sound_calls > 0 && spy_ui_bridge().teardown_active_app_calls > 0);
 
   // Video client connect timeout budget (D-068) decoupled from teardown wait
   LATTER_CHECK(kVideoHttpConnectTimeoutMs == 8000U);
@@ -2574,6 +2574,7 @@ void test_compiled_camera_and_power_supervisors() {
     LATTER_CHECK(d.speaker_path_on && !d.dac_muted && d.media_ducked &&
                  d.duck_duration_ms == 50U && d.volume_mode_hint == 2);
     rs_hw.alert.chime_active = false;
+    rs_hw.nav.gui_page = PageId::GAMES;
     rs_hw.nav.active_game = 1;
     d = resolve_audio_hw_state(25040U, hw, kHwHintForceSpeaker);
     LATTER_CHECK(d.speaker_path_on && !d.dac_muted && !d.media_ducked && d.volume_mode_hint == 0);
@@ -3395,6 +3396,7 @@ void test_wave3_audio_intercom_and_screenoff_hardening() {
     AudioHwSnapshot hw{};
     hw.wifi_connected = true;
     hw.mww_running = false;
+    rs.nav.gui_page = PageId::GAMES;
     rs.nav.active_game = 1;
     reset_test_spies();
     audio_1s_supervisor().step_1s(20000U, hw);

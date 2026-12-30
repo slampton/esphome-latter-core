@@ -1999,6 +1999,120 @@ bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st)
   return true;
 }
 
+namespace {
+
+bool parse_hex_u32_exact(std::string_view sv, uint32_t &out) noexcept {
+  if (sv.empty() || sv.size() > 8U) return false;
+  uint32_t val = 0U;
+  for (char ch : sv) {
+    uint32_t nib = 0U;
+    if (ch >= '0' && ch <= '9') nib = static_cast<uint32_t>(ch - '0');
+    else if (ch >= 'a' && ch <= 'f') nib = static_cast<uint32_t>(ch - 'a' + 10);
+    else if (ch >= 'A' && ch <= 'F') nib = static_cast<uint32_t>(ch - 'A' + 10);
+    else return false;
+    val = (val << 4) | nib;
+  }
+  out = val;
+  return val != 0U;
+}
+
+int b64_val_(char ch) noexcept {
+  if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+  if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+  if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+  if (ch == '+') return 62;
+  if (ch == '/') return 63;
+  return -1;
+}
+
+bool decode_base64_bounded_(std::string_view in, uint8_t *out, size_t out_cap, size_t &out_len) noexcept {
+  out_len = 0U;
+  if (in.empty() || (in.size() & 3U) != 0U || out == nullptr) return false;
+  const size_t n = in.size();
+  size_t w = 0U;
+  for (size_t i = 0U; i < n; i += 4U) {
+    const int v0 = b64_val_(in[i]);
+    const int v1 = b64_val_(in[i + 1U]);
+    if (v0 < 0 || v1 < 0) return false;
+    const bool pad2 = (in[i + 2U] == '=');
+    const bool pad3 = (in[i + 3U] == '=');
+    if ((pad2 && !pad3) || ((pad2 || pad3) && (i + 4U != n))) return false;
+    const int v2 = pad2 ? 0 : b64_val_(in[i + 2U]);
+    const int v3 = pad3 ? 0 : b64_val_(in[i + 3U]);
+    if (v2 < 0 || v3 < 0) return false;
+
+    if (w >= out_cap) return false;
+    out[w++] = static_cast<uint8_t>((v0 << 2) | (v1 >> 4));
+    if (!pad2) {
+      if (w >= out_cap) return false;
+      out[w++] = static_cast<uint8_t>(((v1 & 0x0F) << 4) | (v2 >> 2));
+      if (!pad3) {
+        if (w >= out_cap) return false;
+        out[w++] = static_cast<uint8_t>(((v2 & 0x03) << 6) | v3);
+      }
+    }
+  }
+  out_len = w;
+  return w > 0U;
+}
+
+LATTER_NOINLINE bool decode_and_install_icon_b64_(uint32_t hash, std::string_view b64) noexcept {
+  uint8_t raw[kLimitIconPackMaxBytes];
+  size_t raw_len = 0U;
+  if (!decode_base64_bounded_(b64, raw, sizeof(raw), raw_len)) {
+    return false;
+  }
+  return ui_bridge().install_dynamic_mdi_icon(hash, raw, raw_len);
+}
+
+}  // namespace
+
+// Parse Protocol v1 JSON `icon_pack` payload (`{"icons":{"<hex_hash>":"<base64>",...}}`).
+// Stateless idempotent PSRAM LRU cache fill (zero flash/SRAM growth).
+bool parse_proto_icon_pack_payload(std::string_view payload, uint32_t *out_installed) {
+  if (out_installed != nullptr) *out_installed = 0U;
+  uint32_t epoch = 0U, rev = 0U;
+  std::string_view data_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
+    return false;
+  }
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+
+  uint32_t installed = 0U;
+  std::string_view key;
+  std::string key_scratch;
+  std::string b64_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    if (key == "icons" && cur.peek_type() == JsonType::Object) {
+      JsonObjectIter icons_obj{};
+      if (!cur.enter_object(icons_obj)) return false;
+      std::string_view ikey;
+      std::string ikey_scratch;
+      int seen = 0;
+      while (cur.next_key(icons_obj, ikey, ikey_scratch)) {
+        if (seen >= kLimitIconPackChunkSize || cur.peek_type() != JsonType::String) {
+          if (!cur.skip_value()) return false;
+          continue;
+        }
+        ++seen;
+        if (!cur.read_string(b64_scratch)) return false;
+        uint32_t hash = 0U;
+        if (parse_hex_u32_exact(ikey, hash) &&
+            decode_and_install_icon_b64_(hash, b64_scratch)) {
+          ++installed;
+        }
+      }
+    } else {
+      if (!cur.skip_value()) return false;
+    }
+  }
+  if (!cur.ok()) return false;
+  if (out_installed != nullptr) *out_installed = installed;
+  return installed > 0U;
+}
+
 void build_shortcut_confirm_copy(const ShortcutItem &item,
                                  std::string &out_title,
                                  std::string &out_line1,

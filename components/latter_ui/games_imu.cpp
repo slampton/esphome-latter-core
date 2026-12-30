@@ -11,6 +11,8 @@
 namespace latter_ui {
 using namespace latter_core;
 
+#if LATTER_HAS_GAMES
+
 #if LATTER_HAS_IMU
 // ==============================================================================
 // 3. Game 1: Marbles (IMU-Only — Pure 3D Motion Tilt)
@@ -104,7 +106,7 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
         high_score_marbles = st.game_score;
         st.is_new_high = true;
       }
-      if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
+      if (st.is_new_high) schedule_game_high_scores_save(now_ms);
     }
   }
   int time_remaining = static_cast<int>(std::ceil(st.time_left_f));
@@ -192,7 +194,7 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
         if (st.game_score > high_score_marbles) {
           high_score_marbles = st.game_score;
           st.is_new_high = true;
-          schedule_persisted_prefs_save(now_ms);
+          schedule_game_high_scores_save(now_ms);
         }
         st.popup_pts = pts;
         st.popup_combo = st.combo_streak;
@@ -386,7 +388,7 @@ void render_game_marbles(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
         if (st.game_score > high_score_marbles) {
           high_score_marbles = st.game_score;
           st.is_new_high = true;
-          schedule_persisted_prefs_save(now_ms);
+          schedule_game_high_scores_save(now_ms);
         }
       }
     }
@@ -728,7 +730,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
       if (st.arch_score > high_score_archery) {
         high_score_archery = st.arch_score;
         st.is_new_high = true;
-        schedule_persisted_prefs_save(now_ms);
+        schedule_game_high_scores_save(now_ms);
       }
 
       if (st.arrows_left <= 0) {
@@ -737,7 +739,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
           if (st.arch_score > high_score_archery) {
             high_score_archery = st.arch_score;
             st.is_new_high = true;
-            schedule_persisted_prefs_save(now_ms);
+            schedule_game_high_scores_save(now_ms);
           }
           st.round_num++;
           st.round_pts = 0;
@@ -746,7 +748,7 @@ void render_game_archery(Rgb565Surface &it, const UiFrameContext &ctx, GameArena
         } else {
           st.round_over = true;
           st.over_since_ms = now_ms;
-          if (st.is_new_high) schedule_persisted_prefs_save(now_ms);
+          if (st.is_new_high) schedule_game_high_scores_save(now_ms);
         }
       }
     }
@@ -1281,7 +1283,7 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
           if (st.bricks_score > high_score_bricks) {
             high_score_bricks = st.bricks_score;
             st.is_new_high = true;
-            schedule_persisted_prefs_save(now_ms);
+            schedule_game_high_scores_save(now_ms);
           }
           st.popup_x = bricks[b].x;
           st.popup_y = bricks[b].y;
@@ -1327,7 +1329,7 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
         if (st.bricks_score > high_score_bricks) {
           high_score_bricks = st.bricks_score;
           st.is_new_high = true;
-          schedule_persisted_prefs_save(now_ms);
+          schedule_game_high_scores_save(now_ms);
         }
         st.wave_num++;
         if (st.lives_left < 3) st.lives_left++;
@@ -1347,7 +1349,7 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
           if (st.bricks_score > high_score_bricks) {
             high_score_bricks = st.bricks_score;
             st.is_new_high = true;
-            schedule_persisted_prefs_save(now_ms);
+            schedule_game_high_scores_save(now_ms);
           }
         }
       }
@@ -1541,5 +1543,7 @@ void render_game_bricks(Rgb565Surface &it, const UiFrameContext &ctx, GameArena 
                         ctx.theme_primary, ctx.col_white, ctx.col_gold, ctx.col_slate, WidgetId::GAME_OVER_CTA);
   }
 }
+
+#endif  // LATTER_HAS_GAMES
 
 }  // namespace latter_ui

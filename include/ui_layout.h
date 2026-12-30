@@ -6,7 +6,7 @@
 // ==============================================================================
 
 #include "state/device_runtime_state.h"
-#include "ui_app_registry.h"
+#include "ui_app_module.h"
 #include "ui_gfx.h"
 #include "ui_hit_table.h"
 #include "ui_touch_recognizer.h"
@@ -237,7 +237,7 @@ inline bool is_on_anchor_root(const latter_core::DeviceRuntimeState &rt = latter
                               const latter_core::PersistedDevicePrefs &p = latter_core::persisted_prefs()) {
   const int anchor = latter_core::resolve_anchor_dock_app(p);
   if (rt.nav.gui_page != anchor || !is_valid_page_id(anchor)) return false;
-  return app_descriptor(anchor).is_at_root(rt, p);
+  return app_module(anchor).is_at_root(rt, p);
 }
 
 // Single go-home predicate shared by compositor and TouchGestureEngine ([HOME PREDICATE]).
@@ -251,7 +251,7 @@ inline bool can_go_home(const latter_core::DeviceRuntimeState &rt = latter_core:
   }
   if (rt.nav.shortcut_confirm.open || rt.nav.quick_actions_open) return false;
   if (!is_valid_page_id(rt.nav.gui_page)) return false;
-  if (!app_descriptor(rt.nav.gui_page).is_at_root(rt, p)) return false;
+  if (!app_module(rt.nav.gui_page).is_at_root(rt, p)) return false;
   if (!p.home_screen_enabled && is_on_anchor_root(rt, p)) return false;
   return true;
 }
@@ -450,7 +450,7 @@ inline bool any_dock_anim_active(int gui_page = -1, int home_subpage = 0, uint32
       home_dock_anim().win_animating = false;
       home_dock_anim().act_animating = false;
     }
-    if (!is_valid_page_id(gui_page) || !app_descriptor(gui_page).has_mode_bar) {
+    if (!is_valid_page_id(gui_page) || !app_module(gui_page).has_mode_bar()) {
       mode_bar_anim().win_animating = false;
       mode_bar_anim().act_animating = false;
     }

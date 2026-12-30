@@ -157,6 +157,89 @@ struct MdiRasterCache {
   MdiSpan spans[kRasterCacheSlots][kMaxCachedSpans]{};
 };
 
+struct DynamicMdiSlot {
+  uint32_t hash = 0;
+  uint32_t stamp = 0;
+  uint16_t offset = 0;
+  uint16_t len = 0;
+};
+
+struct MdiDynamicCache {
+  DynamicMdiSlot slots[kDynamicMdiSlots]{};
+  uint32_t stamp = 0;
+  uint32_t rev = 0;
+  uint16_t used_bytes = 0;
+  uint8_t arena[kDynamicMdiArenaBytes]{};
+};
+
+#if defined(USE_ESP32) || defined(ESP_PLATFORM)
+MdiDynamicCache *&mdi_dynamic_cache_ptr() noexcept {
+  static MdiDynamicCache *s_ptr = nullptr;
+  return s_ptr;
+}
+#else
+MdiDynamicCache &mdi_dynamic_cache_host() noexcept {
+  static MdiDynamicCache s_host{};
+  return s_host;
+}
+#endif
+
+MdiDynamicCache *mdi_dynamic_cache_peek() noexcept {
+#if defined(USE_ESP32) || defined(ESP_PLATFORM)
+  return mdi_dynamic_cache_ptr();
+#else
+  return &mdi_dynamic_cache_host();
+#endif
+}
+
+MdiDynamicCache *mdi_dynamic_cache_acquire() noexcept {
+#if defined(USE_ESP32) || defined(ESP_PLATFORM)
+  MdiDynamicCache *&s_ptr = mdi_dynamic_cache_ptr();
+  if (s_ptr == nullptr) {
+"""
+    "    void *p = heap_caps_calloc("
+    "1, sizeof(MdiDynamicCache), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);\n"
+    r"""    s_ptr = static_cast<MdiDynamicCache *>(p);
+  }
+  return s_ptr;
+#else
+  return &mdi_dynamic_cache_host();
+#endif
+}
+
+int find_dynamic_mdi_slot(MdiDynamicCache *dc, uint32_t hash) noexcept {
+  if (dc == nullptr || hash == 0U) return -1;
+  for (std::size_t i = 0; i < kDynamicMdiSlots; ++i) {
+    if (dc->slots[i].hash == hash && dc->slots[i].len > 0U) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
+void evict_dynamic_mdi_slot(MdiDynamicCache &dc, std::size_t idx) noexcept {
+  if (idx >= kDynamicMdiSlots) return;
+  const uint16_t rem_off = dc.slots[idx].offset;
+  const uint16_t rem_len = dc.slots[idx].len;
+  dc.slots[idx] = DynamicMdiSlot{};
+  if (rem_len == 0U || rem_off >= dc.used_bytes) return;
+  const uint16_t tail_start = static_cast<uint16_t>(rem_off + rem_len);
+  if (tail_start < dc.used_bytes) {
+    const std::size_t tail_bytes = static_cast<std::size_t>(dc.used_bytes - tail_start);
+    for (std::size_t k = 0; k < tail_bytes; ++k) {
+      dc.arena[rem_off + k] = dc.arena[tail_start + k];
+    }
+    for (std::size_t i = 0; i < kDynamicMdiSlots; ++i) {
+      if (dc.slots[i].len > 0U && dc.slots[i].offset > rem_off) {
+        dc.slots[i].offset = static_cast<uint16_t>(dc.slots[i].offset - rem_len);
+      }
+    }
+  }
+  dc.used_bytes = (dc.used_bytes >= rem_len)
+                      ? static_cast<uint16_t>(dc.used_bytes - rem_len)
+                      : 0U;
+}
+
 #if defined(USE_ESP32) || defined(ESP_PLATFORM)
 MdiRuntimeScratch *&mdi_scratch_ptr() noexcept {
   static MdiRuntimeScratch *s_ptr = nullptr;
@@ -210,6 +293,36 @@ MdiRasterCache *mdi_raster_cache() noexcept {
 #else
   return &mdi_raster_cache_host();
 #endif
+}
+
+void invalidate_mdi_caches_for_hash(uint32_t hash) noexcept {
+  if (hash == 0U) return;
+#if defined(USE_ESP32) || defined(ESP_PLATFORM)
+  MdiRuntimeScratch *sc = mdi_scratch_ptr();
+  MdiRasterCache *rc = mdi_raster_cache_ptr();
+#else
+  MdiRuntimeScratch *sc = mdi_scratch();
+  MdiRasterCache *rc = &mdi_raster_cache_host();
+#endif
+  if (sc != nullptr) {
+    for (auto &slot : sc->cache) {
+      if (slot.hash == hash) {
+        slot.hash = 0;
+        slot.stamp = 0;
+        slot.len = 0;
+      }
+    }
+  }
+  if (rc != nullptr) {
+    for (std::size_t i = 0; i < kRasterCacheSlots; ++i) {
+      if (rc->hashes[i] == hash) {
+        rc->hashes[i] = 0;
+        rc->stamps[i] = 0;
+        rc->sizes[i] = 0;
+        rc->counts[i] = 0;
+      }
+    }
+  }
 }
 
 int find_mdi_icon_id(uint32_t hash) noexcept {
@@ -321,21 +434,33 @@ const DecodedMdiEntry *get_or_decode_mdi(uint32_t hash) noexcept {
       return &slot;
     }
   }
+  const uint8_t *bc = nullptr;
+  std::size_t bc_len = 0U;
   const int icon_id = find_mdi_icon_id(hash);
-  if (icon_id < 0) return nullptr;
+  if (icon_id >= 0) {
+    const std::size_t u_id = static_cast<std::size_t>(icon_id);
+    const std::size_t bucket_idx = u_id / kMdiBucketIcons;
+    std::size_t bucket_len = 0;
+    if (!lzss_decode_bucket(bucket_idx, sc->bucket, sizeof(sc->bucket), bucket_len)) {
+      return nullptr;
+    }
 
-  const std::size_t u_id = static_cast<std::size_t>(icon_id);
-  const std::size_t bucket_idx = u_id / kMdiBucketIcons;
-  std::size_t bucket_len = 0;
-  if (!lzss_decode_bucket(bucket_idx, sc->bucket, sizeof(sc->bucket), bucket_len)) {
-    return nullptr;
+    std::size_t off = 0;
+    const std::size_t base_id = bucket_idx * kMdiBucketIcons;
+    for (std::size_t id = base_id; id < u_id; ++id) off += kMdiIconByteLengths[id];
+    bc_len = kMdiIconByteLengths[u_id];
+    if (off + bc_len > bucket_len) return nullptr;
+    bc = sc->bucket + off;
+  } else {
+    MdiDynamicCache *dc = mdi_dynamic_cache_peek();
+    const int dyn_idx = find_dynamic_mdi_slot(dc, hash);
+    if (dyn_idx < 0) return nullptr;
+    auto &slot = dc->slots[static_cast<std::size_t>(dyn_idx)];
+    slot.stamp = ++dc->stamp;
+    if (static_cast<std::size_t>(slot.offset) + slot.len > kDynamicMdiArenaBytes) return nullptr;
+    bc = dc->arena + slot.offset;
+    bc_len = slot.len;
   }
-
-  std::size_t off = 0;
-  const std::size_t base_id = bucket_idx * kMdiBucketIcons;
-  for (std::size_t id = base_id; id < u_id; ++id) off += kMdiIconByteLengths[id];
-  const std::size_t bc_len = kMdiIconByteLengths[u_id];
-  if (off + bc_len > bucket_len) return nullptr;
 
   std::size_t victim = 0;
   for (std::size_t i = 1; i < kCacheSlots; ++i) {
@@ -346,7 +471,6 @@ const DecodedMdiEntry *get_or_decode_mdi(uint32_t hash) noexcept {
   dst.stamp = ++sc->stamp;
   dst.len = 0;
 
-  const uint8_t *bc = sc->bucket + off;
   std::size_t i = 0;
   uint8_t cx = 5, cy = 5, sx = 5, sy = 5;
   bool in_contour = false;
@@ -407,8 +531,144 @@ std::size_t mdi_catalog_count() noexcept {
   return kMdiIconCount;
 }
 
+bool has_core_mdi_hash(uint32_t hash) noexcept {
+  return find_mdi_icon_id(hash) >= 0;
+}
+
+bool has_core_mdi_icon(std::string_view name) noexcept {
+  return has_core_mdi_hash(mdi_icon_hash(name));
+}
+
+bool mdi_validate_bytecode(const uint8_t *bytecode, std::size_t len) noexcept {
+  if (bytecode == nullptr || len == 0U || len > kDynamicMdiMaxBytecode) return false;
+  std::size_t i = 0U;
+  while (i < len) {
+    const uint8_t op = bytecode[i];
+    if (op == kOpMove) {
+      if (i + 2U >= len || bytecode[i + 1U] > 250U || bytecode[i + 2U] > 250U) return false;
+      i += 3U;
+    } else if (op == kOpHLine || op == kOpVLine) {
+      if (i + 1U >= len || bytecode[i + 1U] > 250U) return false;
+      i += 2U;
+    } else if (op == kOpCubic) {
+      if (i + 6U >= len) return false;
+      for (std::size_t k = 1U; k <= 6U; ++k) {
+        if (bytecode[i + k] > 250U) return false;
+      }
+      i += 7U;
+    } else if (op == kOpClose) {
+      i += 1U;
+    } else {
+      if (i + 1U >= len || op > 250U || bytecode[i + 1U] > 250U) return false;
+      i += 2U;
+    }
+  }
+  return true;
+}
+
+bool mdi_install_dynamic_icon(uint32_t hash, const uint8_t *bytecode, std::size_t len) noexcept {
+  if (hash == 0U || !mdi_validate_bytecode(bytecode, len)) return false;
+  if (find_mdi_icon_id(hash) >= 0) return true;
+  MdiDynamicCache *dc = mdi_dynamic_cache_acquire();
+  if (dc == nullptr) return false;
+
+  const int existing = find_dynamic_mdi_slot(dc, hash);
+  if (existing >= 0) {
+    auto &slot = dc->slots[static_cast<std::size_t>(existing)];
+    if (slot.len == len) {
+      bool same = true;
+      for (std::size_t k = 0; k < len; ++k) {
+        if (dc->arena[slot.offset + k] != bytecode[k]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        slot.stamp = ++dc->stamp;
+        return true;
+      }
+    }
+    evict_dynamic_mdi_slot(*dc, static_cast<std::size_t>(existing));
+  }
+
+  auto find_free_slot = [&]() noexcept -> int {
+    for (std::size_t i = 0; i < kDynamicMdiSlots; ++i) {
+      if (dc->slots[i].len == 0U) return static_cast<int>(i);
+    }
+    return -1;
+  };
+  auto evict_oldest = [&]() noexcept -> bool {
+    int victim = -1;
+    uint32_t best_stamp = 0xFFFFFFFFU;
+    for (std::size_t i = 0; i < kDynamicMdiSlots; ++i) {
+      if (dc->slots[i].len > 0U && dc->slots[i].stamp <= best_stamp) {
+        best_stamp = dc->slots[i].stamp;
+        victim = static_cast<int>(i);
+      }
+    }
+    if (victim < 0) return false;
+    const uint32_t old_hash = dc->slots[static_cast<std::size_t>(victim)].hash;
+    evict_dynamic_mdi_slot(*dc, static_cast<std::size_t>(victim));
+    invalidate_mdi_caches_for_hash(old_hash);
+    return true;
+  };
+
+  while (find_free_slot() < 0 ||
+         (static_cast<std::size_t>(dc->used_bytes) + len > kDynamicMdiArenaBytes)) {
+    if (!evict_oldest()) return false;
+  }
+  const int free_idx = find_free_slot();
+  if (free_idx < 0 || static_cast<std::size_t>(dc->used_bytes) + len > kDynamicMdiArenaBytes) {
+    return false;
+  }
+  const uint16_t off = dc->used_bytes;
+  for (std::size_t k = 0; k < len; ++k) {
+    dc->arena[off + k] = bytecode[k];
+  }
+  dc->used_bytes = static_cast<uint16_t>(off + len);
+  dc->slots[static_cast<std::size_t>(free_idx)] = DynamicMdiSlot{
+      hash, ++dc->stamp, off, static_cast<uint16_t>(len)};
+  invalidate_mdi_caches_for_hash(hash);
+  if (++dc->rev == 0U) dc->rev = 1U;
+  return true;
+}
+
+uint32_t mdi_dynamic_cache_rev() noexcept {
+  MdiDynamicCache *dc = mdi_dynamic_cache_peek();
+  return (dc != nullptr) ? dc->rev : 0U;
+}
+
+std::size_t mdi_dynamic_cache_count() noexcept {
+  MdiDynamicCache *dc = mdi_dynamic_cache_peek();
+  if (dc == nullptr) return 0U;
+  std::size_t cnt = 0U;
+  for (std::size_t i = 0; i < kDynamicMdiSlots; ++i) {
+    if (dc->slots[i].len > 0U) ++cnt;
+  }
+  return cnt;
+}
+
+void mdi_dynamic_cache_clear() noexcept {
+#if defined(USE_ESP32) || defined(ESP_PLATFORM)
+  MdiDynamicCache *&s_ptr = mdi_dynamic_cache_ptr();
+  if (s_ptr != nullptr) {
+    heap_caps_free(s_ptr);
+    s_ptr = nullptr;
+  }
+#else
+  auto &dc = mdi_dynamic_cache_host();
+  for (auto &slot : dc.slots) slot = DynamicMdiSlot{};
+  dc.stamp = 0;
+  dc.rev = 0;
+  dc.used_bytes = 0;
+#endif
+}
+
 bool has_mdi_icon(std::string_view name) noexcept {
-  return find_mdi_icon_id(mdi_icon_hash(name)) >= 0;
+  const uint32_t h = mdi_icon_hash(name);
+  if (h == 0U) return false;
+  if (find_mdi_icon_id(h) >= 0) return true;
+  return find_dynamic_mdi_slot(mdi_dynamic_cache_peek(), h) >= 0;
 }
 
 void mdi_raster_cache_drop() noexcept {

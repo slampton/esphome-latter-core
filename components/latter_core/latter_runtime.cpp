@@ -569,7 +569,7 @@ void LatterRuntime::on_ota_begin() noexcept {
   rs.nav.ota_in_progress = true;
   reset_transient_display_ui_state(rs);
   ui.scrub_security_modals(false);
-  ui.teardown_active_game_session();
+  ui.teardown_active_app_for_sleep();
   (void)video_client().stop_and_wait();
   this->stop_and_release_all_fetchers(false);
   ui.art_canvas_drop_all();
@@ -643,8 +643,7 @@ void LatterRuntime::on_boot_button_press() noexcept {
     display_lifecycle().note_activity(now);
     return;
   }
-  if (rs.nav.active_game > 0) {
-    rs.nav.game_btn_pressed = true;
+  if (ui_bridge().on_hardware_button(HardwareButtonKind::Action, now)) {
     return;
   }
   this->toggle_va();
@@ -1671,7 +1670,7 @@ void LatterRuntime::turn_screen_off() noexcept {
   this->va_restore_pending_ = false;
   reset_transient_display_ui_state(rs);
   ui.scrub_security_modals(false);
-  ui.teardown_active_game_session();
+  ui.teardown_active_app_for_sleep();
   rs.nav.ambient_bri_override_pct = -1;
   rs.nav.bench_raw_bri = -1;
   rs.nav.last_applied_bench_raw_bri = -1;
@@ -1718,8 +1717,8 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
       return;
     }
     if (plan.outcome == StandbyOutcome::KeepCurrent) return;
-    if (rs.nav.active_game > 0 || rs.nav.gui_page == PageId::GAMES) {
-      ui.teardown_active_game_session();
+    if (ui.active_app_keeps_awake() || ui.active_app_needs_audio_path()) {
+      ui.teardown_active_app_for_sleep();
       this->sync_audio_hw(kHwHintNone);
     }
     if (cam_call_active() || cam_intercom_ptt_active() || cam_listen_active()) {
@@ -1870,9 +1869,7 @@ void LatterRuntime::apply_power_policy() noexcept {
                      : (imu_wom_qualifying(now_p) ? ImuPowerMode::AccelOnly
                                                   : ImuPowerMode::WakeOnMotion);
     } else {
-      const bool need_gyro =
-          (rs.nav.gui_page == PageId::GAMES && game_uses_imu_tilt(rs.nav.active_game)) ||
-          (rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::LEVEL);
+      const bool need_gyro = ui.active_app_needs_imu_gyro();
       const bool need_accel =
           pw_allowed ||
           (rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == 0) ||
@@ -1919,8 +1916,7 @@ void LatterRuntime::apply_power_policy() noexcept {
     this->set_ui_anim_poller(false);
   } else if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
              rs.alert.active || sc_silent_alert_p ||
-             (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0 &&
-              ui.active_game_needs_anim(now_p)) ||
+             ui.active_app_needs_anim(now_p) ||
              (rs.stopwatch.running &&
               ((rs.nav.gui_page == PageId::TIME && rs.nav.time_subpage == 3) ||
                (rs.nav.gui_page == PageId::TOOLS &&
@@ -1946,7 +1942,7 @@ void LatterRuntime::apply_power_policy() noexcept {
       imu_wom_qualifying(now_p) || rs.nav.display_power_state != 2 || rs.hw_usb_connected ||
       rs.nav.is_hibernating || rs.nav.is_restarting || rs.nav.ota_in_progress || audio_busy ||
       va_ui_busy || rs.voice.wake_word_verifying || va_running || rs.voice.tts_received ||
-      radio_boost_active(now_p) || (rs.nav.active_game > 0) || rs.alarms.ringing ||
+      radio_boost_active(now_p) || ui.active_app_keeps_awake() || rs.alarms.ringing ||
       rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active || cam_call_active() ||
       cam_listen_active() || !video_client().is_quiesced();
 
@@ -2021,7 +2017,7 @@ void LatterRuntime::prepare_hibernation_teardown_(int countdown_sec) noexcept {
   auto &ui = ui_bridge();
   reset_transient_display_ui_state(rs);
   ui.scrub_security_modals(false);
-  ui.teardown_active_game_session();
+  ui.teardown_active_app_for_sleep();
   display_lifecycle().on_prepare_hibernate(rs.nav.display_power_state, rs.nav.sleep_start_time);
   this->set_ui_anim_poller(false);
   if (this->disp_.sync_poller_fn != nullptr) this->disp_.sync_poller_fn(this->disp_.ctx, true);
@@ -2416,6 +2412,7 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
       break;
     }
     case AudioHwCont::StartGameSfxClip: {
+#if LATTER_HAS_GAMES
       auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
       if (sp.play_media_fn != nullptr) {
         const int n = (this->pending_sfx_id_ >= 1 && this->pending_sfx_id_ <= 10)
@@ -2423,9 +2420,10 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
                           : 1;
         sp.play_media_fn(sp.ctx, "audio-file://sound_sfx_" + std::to_string(n));
       }
-      if (runtime_state().nav.active_game == 0) {
+      if (!ui_bridge().active_app_needs_audio_path()) {
         audio_arbitrator().arm_media_idle_debounce(now_ms);
       }
+#endif
       break;
     }
     case AudioHwCont::ResumeMusicAfterDrain:
@@ -3464,20 +3462,7 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
     ui.schedule_disp_update();
     return;
   }
-  if ((rs.nav.gui_page == PageId::TIME && rs.nav.time_subpage == 3) ||
-      (LATTER_ROUND_DISPLAY && rs.nav.gui_page == PageId::TOOLS &&
-       rs.nav.tools_subpage == ToolsSubpage::STOPWATCH)) {
-    display_lifecycle().note_activity(now_c);
-    if (!rs.stopwatch.running) {
-      rs.stopwatch.running = true;
-      rs.stopwatch.started_in_analog = (rs.nav.gui_page == PageId::TOOLS);
-      rs.stopwatch.start_time_ms = now_c - rs.stopwatch.elapsed_ms;
-      this->ensure_ui_anim_poller();
-    } else {
-      rs.stopwatch.running = false;
-      rs.stopwatch.elapsed_ms = now_c - rs.stopwatch.start_time_ms;
-    }
-    ui.schedule_disp_update();
+  if (ui.on_hardware_button(HardwareButtonKind::CrownShort, now_c)) {
     return;
   }
   this->turn_screen_off();
@@ -3931,7 +3916,7 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       this->sound_stage_ = SoundStage::Idle;
       runtime_state().alert.chime_active = false;
       this->sync_audio_hw(kHwHintNone);
-      if (runtime_state().nav.active_game == 0) {
+      if (!ui_bridge().active_app_needs_audio_path()) {
         audio_arbitrator().arm_media_idle_debounce(now_ms);
       }
       return;

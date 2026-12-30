@@ -1,6 +1,9 @@
 #include "ui_pages.h"
+#include "ui_app_module.h"
 #include "ui_tile_grid.h"
 #include "ui_touch_recognizer.h"
+#include "touch_dispatch_internal.h"
+#include "hal_display_lifecycle.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1014,5 +1017,90 @@ void render_tools_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 }
 
+namespace {
+
+class ToolsAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::TOOLS; }
+  const char *route() const noexcept override { return "app:tools"; }
+  bool uses_wallpaper_backdrop() const noexcept override { return true; }
+  bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
+    return rs.nav.tools_subpage == ToolsSubpage::LAUNCHER;
+  }
+  bool needs_imu_gyro(const DeviceRuntimeState &rs) const noexcept override {
+    return rs.nav.tools_subpage == ToolsSubpage::LEVEL;
+  }
+  bool needs_anim(const DeviceRuntimeState &rs, uint32_t) const noexcept override {
+    return rs.nav.tools_subpage == ToolsSubpage::COIN_FLIP && coin_state().anim_active;
+  }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &prefs = ctx.prefs();
+    uint32_t tl_sig = 2166136261U;
+    for (unsigned char c : effective_tools_items_sv(prefs)) tl_sig = (tl_sig ^ c) * 16777619U;
+    tl_sig = (tl_sig ^ static_cast<uint32_t>(rs.nav.tools_subpage + 1)) * 16777619U;
+    tl_sig = (tl_sig ^ static_cast<uint32_t>(rs.nav.tools_menu_page + 1)) * 16777619U;
+    tl_sig = (tl_sig ^ rs.stopwatch.elapsed_ms ^ (static_cast<uint32_t>(rs.stopwatch.lap_count) << 24)) * 16777619U;
+    if (rs.nav.tools_subpage == ToolsSubpage::CALCULATOR) {
+      tl_sig = (tl_sig ^ calculator_state_sig()) * 16777619U;
+    } else if (rs.nav.tools_subpage == ToolsSubpage::DICE) {
+      const auto &ds = dice_state();
+      tl_sig = (tl_sig ^ static_cast<uint32_t>((ds.val_1 & 0x0F) | ((ds.val_2 & 0x0F) << 4) |
+                                               (ds.anim_active ? 0x100 : 0))) * 16777619U;
+    } else if (rs.nav.tools_subpage == ToolsSubpage::COIN_FLIP) {
+      const auto &cs = coin_state();
+      tl_sig = (tl_sig ^ static_cast<uint32_t>((cs.side & 0x03) | (cs.anim_active ? 0x04 : 0))) * 16777619U;
+    }
+    return tl_sig | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_tools_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+    auto &rs = runtime_state();
+    if (rs.nav.tools_subpage == ToolsSubpage::LAUNCHER &&
+        !rs.nav.menu_scroll_active && ev.h_dir != 0 && ev.rt != nullptr) {
+      const int total_pages = std::max(1, active_tools_launcher_page_count(persisted_prefs()));
+      rs.nav.tools_menu_page = std::clamp(rs.nav.tools_menu_page, 0, total_pages - 1);
+      return touch_detail::step_anim_h_pager_swipe(
+          rs.nav.tools_menu_page, 0, total_pages - 1, ev.h_dir, PageId::TOOLS, ev.now_ms, *ev.rt);
+    }
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_system_tools_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+  bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
+#if LATTER_ROUND_DISPLAY
+    auto &rs = runtime_state();
+    if (ev.kind == HardwareButtonKind::CrownShort &&
+        rs.nav.tools_subpage == ToolsSubpage::STOPWATCH) {
+      display_lifecycle().note_activity(ev.now_ms);
+      if (!rs.stopwatch.running) {
+        rs.stopwatch.running = true;
+        rs.stopwatch.started_in_analog = true;
+        rs.stopwatch.start_time_ms = ev.now_ms - rs.stopwatch.elapsed_ms;
+        latter_runtime().ensure_ui_anim_poller();
+      } else {
+        rs.stopwatch.running = false;
+        rs.stopwatch.elapsed_ms = ev.now_ms - rs.stopwatch.start_time_ms;
+      }
+      ui_bridge().schedule_disp_update();
+      return true;
+    }
+#else
+    (void)ev;
+#endif
+    return false;
+  }
+};
+
+}  // namespace
+
+IApp &tools_app_module() noexcept {
+  static ToolsAppModule s_mod{};
+  return s_mod;
+}
 
 }  // namespace latter_ui

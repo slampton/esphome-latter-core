@@ -102,7 +102,7 @@ MusicAutoOpenResult try_auto_open_music_on_playback_start(
   const bool va_busy = rs.voice.active || rs.voice.tts_received;
   const bool overlay_busy =
       pin_pad_open || rs.nav.shortcut_confirm.open || rs.nav.quick_actions_open;
-  const bool game_busy = (rs.nav.gui_page == PageId::GAMES && rs.nav.active_game > 0);
+  const bool game_busy = ui_bridge().active_app_keeps_awake();
   const bool cam_busy =
       rs.intercom.cam_call_active || rs.intercom.cam_listen_active ||
       rs.intercom.cam_intercom_ptt_active;
@@ -1122,6 +1122,11 @@ void ProtoDomainReducer::reduce_other_domains_(std::string_view sv_dom, uint32_t
     if (note_boot_sync_domain_pushed(sv_dom, false, now_ms)) {
       rt.on_boot_sync_settled(now_ms);
     }
+  } else if (sv_dom == "icon_pack") {
+    if (r.nav.display_power_state == 0 && !r.nav.is_hibernating && !r.nav.quick_actions_open) {
+      ui.mark_dirty_full();
+      ui.schedule_coalesced_disp_update();
+    }
   }
 }
 
@@ -2007,7 +2012,7 @@ void run_power_supervisor_1s(uint32_t now_ms) {
   const uint32_t touch_idle_ms = (now_ms > last_user_act_ms) ? (now_ms - last_user_act_ms) : 0U;
 
   bool want_stop_alarm = false;
-  bool want_teardown_game = false;
+  bool want_teardown_app = false;
   bool want_sync_bri = false;
   bool want_note_act = false;
   bool want_nav_home = false;
@@ -2015,11 +2020,9 @@ void run_power_supervisor_1s(uint32_t now_ms) {
   bool want_apply_power = false;
 
   if (rs.nav.display_power_state == 0 && !showcase_active_1s && touch_idle_ms > 0U) {
-    if (rs.nav.active_game > 0 && touch_idle_ms >= 180000U) {
-      ESP_LOGD("power", "Game untouched for 3 min: exiting to launcher so screen can sleep");
-      rs.nav.active_game = 0;
+    if (ui.check_active_app_idle_timeout(touch_idle_ms, now_ms)) {
       want_stop_alarm = true;
-      want_teardown_game = true;
+      want_teardown_app = true;
       display_lifecycle().note_activity(now_ms);
       want_note_act = true;
     }
@@ -2082,12 +2085,13 @@ void run_power_supervisor_1s(uint32_t now_ms) {
   const bool alert_or_stopwatch_busy =
       rs.stopwatch.running || rs.timers.ringing || rs.alarms.ringing ||
       rs.alarms.find_my_active || rs.alert.active;
+  const bool app_keeps_awake = ui.active_app_keeps_awake();
   const bool hibernate_blocked =
       rs.nav.is_hibernating || rs.hw_usb_connected || rs.nav.ota_in_progress ||
       showcase_active_1s || rt.is_local_mp_playing() ||
       rs.stopwatch.running || rs.timers.running || rs.timers.ringing ||
       rs.alarms.ringing || rs.alarms.find_my_active || voice_or_announce_busy ||
-      cam_busy_1s || (rs.nav.active_game > 0);
+      cam_busy_1s || app_keeps_awake;
 
   DisplaySupervisorInputs dl_in{};
   dl_in.is_stationary = (LATTER_IS_STATIONARY != 0);
@@ -2109,7 +2113,7 @@ void run_power_supervisor_1s(uint32_t now_ms) {
   dl_in.alert_or_stopwatch_busy = alert_or_stopwatch_busy;
   dl_in.in_hand_hold = in_hand_hold;
   dl_in.active_tool_awake = active_tool_awake;
-  dl_in.active_game_running = (rs.nav.active_game != 0);
+  dl_in.active_game_running = app_keeps_awake;
   dl_in.hibernate_blocked = hibernate_blocked;
   dl_in.showcase_active = showcase_active_1s;
 
@@ -2118,8 +2122,8 @@ void run_power_supervisor_1s(uint32_t now_ms) {
       rs.nav.standby_entered_ms, rs.nav.wake_greeting_pending);
 
   if (want_stop_alarm) rt.stop_alarm_sound();
-  if (want_teardown_game) {
-    ui.teardown_active_game_session();
+  if (want_teardown_app) {
+    ui.teardown_active_app_for_sleep();
     ui.mark_dirty_full();
     ui.schedule_disp_update();
   }

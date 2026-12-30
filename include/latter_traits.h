@@ -88,6 +88,9 @@
 #ifndef LATTER_IS_WEARABLE
 #define LATTER_IS_WEARABLE 0
 #endif
+#ifndef LATTER_HAS_GAMES
+#define LATTER_HAS_GAMES 1
+#endif
 #ifndef LATTER_HAS_VIDEO_STREAM
 #define LATTER_HAS_VIDEO_STREAM 1
 #endif

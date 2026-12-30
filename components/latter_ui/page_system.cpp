@@ -1,5 +1,7 @@
 #include "ui_pages.h"
+#include "ui_app_module.h"
 #include "ui_tile_grid.h"
+#include "touch_dispatch_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -710,6 +712,112 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                              WidgetId::COLOR_WHEEL_SAVE, kHitTap);
     draw_back();
   }
+}
+
+namespace {
+
+class SystemAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::SYSTEM; }
+  const char *route() const noexcept override { return "app:settings"; }
+  bool uses_wallpaper_backdrop() const noexcept override { return true; }
+  bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
+    return rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD;
+  }
+  bool shows_hhmm(int) const noexcept override { return true; }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &prefs = ctx.prefs();
+    const auto &tg_sys = touch_gesture();
+    const bool sys_slider_drag =
+        tg_sys.active && (tg_sys.axis_lock == GestureAxisLock::Slider) &&
+        (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY ||
+         rs.nav.system_menu_mode == SystemMenuMode::AUDIO);
+    uint32_t sy_sig = 2166136261U;
+    sy_sig = (sy_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
+    sy_sig = (sy_sig ^ (prefs.do_not_disturb ? 2U : 0U)) * 16777619U;
+    sy_sig = (sy_sig ^ static_cast<uint32_t>(prefs.nav_bar_overflow & 1U)) * 16777619U;
+    sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.nav.interface_menu_page + 1)) * 16777619U;
+    sy_sig = (sy_sig ^ device_prefs_state().rev) * 16777619U;
+    if (!sys_slider_drag) {
+      sy_sig = (sy_sig ^ prefs.prefs_seq) * 16777619U;
+    }
+    if (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY) {
+      const auto &ac_sys = area_ctx_state();
+      const auto bri = resolve_active_brightness_target(
+          prefs, weather_state().sun_state, ctx.now.is_valid(),
+          ctx.now.is_valid() ? ctx.now.hour : 12,
+          ac_sys.area_ambient_pct, rs.nav.ambient_bri_override_pct);
+      sy_sig = (sy_sig ^ static_cast<uint32_t>(ac_sys.area_ambient_pct + 2)) * 16777619U;
+      if (!sys_slider_drag) {
+        sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.nav.ambient_bri_override_pct + 2)) * 16777619U;
+        sy_sig = (sy_sig ^ static_cast<uint32_t>(bri.pct)) * 16777619U;
+      }
+      sy_sig = (sy_sig ^ static_cast<uint32_t>(bri.kind)) * 16777619U;
+    } else if (rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
+      const int rssi_i = std::isnan(ctx.wifi_rssi) ? 0 : static_cast<int>(std::round(ctx.wifi_rssi));
+      const int mv_c = std::isnan(rs.hw_batt_voltage) ? 0 : static_cast<int>(std::round(rs.hw_batt_voltage * 100.0f));
+      const int imu_t = std::isnan(rs.hw_imu_temp) ? 0 : static_cast<int>(std::round(rs.hw_imu_temp * 10.0f));
+      sy_sig = (sy_sig ^ static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF))) * 16777619U;
+      sy_sig = (sy_sig ^ static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
+                                               (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28))) * 16777619U;
+    }
+    return sy_sig | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_system_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &ly = layout();
+    if (ev.rt == nullptr) return false;
+    if (!rs.nav.menu_scroll_active &&
+        rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD && ev.h_dir != 0) {
+      const int total_pages = std::max(1, system_dashboard_page_count());
+      rs.nav.system_dashboard_page = std::clamp(rs.nav.system_dashboard_page, 0, total_pages - 1);
+      return touch_detail::step_anim_h_pager_swipe(
+          rs.nav.system_dashboard_page, 0, total_pages - 1, ev.h_dir, PageId::SYSTEM, ev.now_ms, *ev.rt);
+    }
+    if (!rs.nav.menu_scroll_active &&
+        (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY ||
+         rs.nav.system_menu_mode == SystemMenuMode::INTERFACE ||
+         rs.nav.system_menu_mode == SystemMenuMode::POWER) &&
+        ev.v_dir != 0 && ev.start_y < ly.chin_guard_y()) {
+      const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
+      int total_rows = 0;
+      if (rs.nav.system_menu_mode == SystemMenuMode::POWER) {
+        SysPowerRowId p_rows[6]{};
+        total_rows = collect_system_power_rows(p_rows);
+      } else if (rs.nav.system_menu_mode == SystemMenuMode::INTERFACE) {
+        SysInterfaceRowId i_rows[5]{};
+        total_rows = collect_system_interface_rows(i_rows);
+      } else {
+        SysDisplayRowId d_rows[6]{};
+        total_rows = collect_system_display_rows(prefs, d_rows);
+      }
+      const int cur_pg = (rs.nav.system_menu_mode == SystemMenuMode::POWER)
+                             ? rs.nav.power_menu_page
+                             : ((rs.nav.system_menu_mode == SystemMenuMode::INTERFACE)
+                                    ? rs.nav.interface_menu_page
+                                    : rs.nav.display_menu_page);
+      const int max_pg = std::max(1, (total_rows + per_pg - 1) / per_pg);
+      return touch_detail::step_anim_v_pager_swipe(
+          cur_pg, 1, max_pg, ev.v_dir, PageId::SYSTEM, ev.now_ms, *ev.rt);
+    }
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_system_tools_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+};
+
+}  // namespace
+
+IApp &system_app_module() noexcept {
+  static SystemAppModule s_mod{};
+  return s_mod;
 }
 
 }  // namespace latter_ui

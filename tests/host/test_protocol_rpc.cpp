@@ -1126,7 +1126,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
     const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
     const std::string batt_cpp = read_repo_file("../../components/latter_core/power_battery.cpp");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122903L") != std::string::npos);
+    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026122904L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
     LATTER_CHECK(rt_cpp.find("send_device_hello") != std::string::npos);
     LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);

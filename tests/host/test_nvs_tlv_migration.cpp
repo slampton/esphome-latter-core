@@ -55,11 +55,6 @@ void test_prefs_tlv_full_roundtrip_and_table_parity() {
   src.dirty_mask = PrefMask{0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL, 0x1111ULL, 0x8000ULL};
   src.custom_theme_rgb = 0x38BDF8U;
   src.speaker_volume_pct = 73U;
-  src.high_score_marbles = 111;
-  src.high_score_archery = 222;
-  src.high_score_bricks = 333;
-  src.high_score_blocks = 444;
-  src.high_score_drop_four = 555;
   src.alarm_count = 3U;
   src.alarms[0] = {6, 15, true, 1};
   src.alarms[1] = {8, 45, false, 2};
@@ -93,7 +88,6 @@ void test_prefs_tlv_full_roundtrip_and_table_parity() {
   LATTER_CHECK(dst.dirty_mask == src.dirty_mask);
   LATTER_CHECK(dst.custom_theme_rgb == 0x38BDF8U);
   LATTER_CHECK(dst.speaker_volume_pct == 73U);
-  LATTER_CHECK(dst.high_score_marbles == 111 && dst.high_score_drop_four == 555);
   LATTER_CHECK(dst.alarm_count == 3U && dst.alarms[2].hour == 21 && dst.alarms[2].minute == 30);
   LATTER_CHECK(dst.manual_brightness == 64U && dst.glass_style == 2U);
   LATTER_CHECK(dst.do_not_disturb && !dst.dnd_allow_critical && !dst.show_clock_seconds);

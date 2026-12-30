@@ -211,7 +211,9 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
   void execute_device_ui_command(std::string_view cmd, uint32_t now_ms) noexcept override;
   void tick_showcase(uint32_t now_ms) noexcept override;
   void scrub_security_modals(bool schedule_redraw) noexcept override;
-  void teardown_active_game_session() noexcept override;
+  void teardown_active_app_for_sleep() noexcept override;
+  bool on_hardware_button(::latter_core::HardwareButtonKind kind, uint32_t now_ms) noexcept override;
+  bool install_dynamic_mdi_icon(uint32_t hash, const uint8_t *bytecode, size_t len) noexcept override;
   void release_screensaver_heavy_buffers() noexcept override;
   void evict_heavy_psram_caches() noexcept override;
   void evict_registered_psram_caches() noexcept override;
@@ -238,7 +240,11 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
   void set_last_touch_ms(uint32_t ms) noexcept override;
   bool is_on_anchor_root() const noexcept override;
   bool screensaver_clock_needs_anim_tick(uint32_t now_ms) const noexcept override;
-  bool active_game_needs_anim(uint32_t now_ms) const noexcept override;
+  bool active_app_needs_anim(uint32_t now_ms) const noexcept override;
+  bool active_app_keeps_awake() const noexcept override;
+  bool active_app_needs_imu_gyro() const noexcept override;
+  bool active_app_needs_audio_path() const noexcept override;
+  bool check_active_app_idle_timeout(uint32_t touch_idle_ms, uint32_t now_ms) noexcept override;
   bool any_dock_or_bounce_anim_active(uint32_t now_ms) const noexcept override;
   bool has_screensaver_photo_frame_art(bool ss_loaded, bool wp_loaded) const noexcept override;
   bool can_reuse_wallpaper_for_photo_frame(std::string_view ss_url, std::string_view wp_url,

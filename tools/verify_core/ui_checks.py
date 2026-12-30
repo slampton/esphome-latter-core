@@ -570,21 +570,29 @@ RAW_NUMERIC_PAGE_RE: Final[re.Pattern[str]] = re.compile(
 
 def _check_app_registry_entries(failures: list[str]) -> None:
     common_h = ROOT / "include" / "state" / "state_common.h"
-    reg_h = ROOT / "include" / "ui_app_registry.h"
-    if not reg_h.is_file():
-        failures.append("[APP REGISTRY D-101] include/ui_app_registry.h missing")
+    mod_h = ROOT / "include" / "ui_app_module.h"
+    router_cpp = ROOT / "components" / "latter_ui" / "page_router.cpp"
+    if not mod_h.is_file():
+        failures.append("[APP REGISTRY D-101] include/ui_app_module.h missing")
+        return
+    if not router_cpp.is_file():
+        failures.append("[APP REGISTRY D-101] components/latter_ui/page_router.cpp missing")
         return
     common_clean = strip_cpp_comments(_read_opt(common_h))
     m_ns = re.search(r"\bnamespace\s+PageId\s*\{([^}]+)\}", common_clean)
     page_names = re.findall(r"\bstatic\s+constexpr\s+int\s+([A-Z0-9_]+)\s*=\s*\d+\s*;", m_ns.group(1)) if m_ns else []
-    reg_clean = strip_cpp_comments(reg_h.read_text(encoding="utf-8"))
-    if "kAppDescriptors" not in reg_clean:
-        failures.append("[APP REGISTRY D-101] include/ui_app_registry.h missing kAppDescriptors")
+    mod_clean = strip_cpp_comments(mod_h.read_text(encoding="utf-8"))
+    router_clean = strip_cpp_comments(router_cpp.read_text(encoding="utf-8"))
+    if "class IApp" not in mod_clean:
+        failures.append("[APP REGISTRY D-101] include/ui_app_module.h missing class IApp")
+        return
+    if "kAppModules" not in router_clean:
+        failures.append("[APP REGISTRY D-101] components/latter_ui/page_router.cpp missing kAppModules")
         return
     failures.extend(
-        f"[APP REGISTRY D-101] include/ui_app_registry.h missing descriptor for PageId::{pname}"
+        f"[APP REGISTRY D-101] components/latter_ui/page_router.cpp missing module entry for PageId::{pname}"
         for pname in page_names
-        if f"PageId::{pname}" not in reg_clean
+        if f"PageId::{pname}" not in router_clean
     )
 
 

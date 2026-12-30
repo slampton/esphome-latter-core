@@ -1,6 +1,8 @@
 #include "ui_pages.h"
+#include "ui_app_module.h"
 #include "ui_control_grid.h"
 #include "ui_tile_grid.h"
+#include "touch_dispatch_internal.h"
 
 #include <algorithm>
 #include <cctype>
@@ -994,6 +996,193 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 
   render_area_overview_subpage(it, ctx, rs, ac, cats, cat_count, has_mode_bar, has_more_overflow, max_bar_slots);
+}
+
+namespace {
+
+class AreaAppModule final : public IApp {
+ public:
+  int id() const noexcept override { return PageId::AREA; }
+  const char *route() const noexcept override { return "app:area"; }
+  bool has_mode_bar() const noexcept override { return true; }
+  bool uses_wallpaper_backdrop() const noexcept override { return true; }
+  bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &p) const noexcept override {
+    if (rs.nav.area_subpage == AreaSubpage::OVERVIEW &&
+        rs.area.browse_mode != "areas") {
+      return true;
+    }
+    return !p.home_screen_enabled &&
+           resolve_anchor_dock_app(p) == PageId::AREA &&
+           rs.area.active_area_id.empty() &&
+           (rs.nav.area_subpage == AreaSubpage::PICKER ||
+            rs.area.browse_mode == "areas");
+  }
+  uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &prefs = ctx.prefs();
+    const auto &ac = area_ctx_state();
+    uint32_t ar_sig = 2166136261U ^ ac.telemetry_rev;
+    auto hash_ar = [&](std::string_view sv) {
+      for (unsigned char c : sv) ar_sig = (ar_sig ^ c) * 16777619U;
+      ar_sig = (ar_sig ^ 0xFFU) * 16777619U;
+    };
+    hash_ar(rs.area.active_area_id);
+    hash_ar(rs.area.active_area_name);
+    hash_ar(rs.area.domain_filter);
+    hash_ar(rs.area.browse_mode);
+    hash_ar(area_available_domains_csv());
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(ac.area_climates_hash & 0xFFFFFFFFULL)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(ac.area_climates_hash >> 32)) * 16777619U;
+    for (const auto &cl : home_hub_state().area_climates) {
+      hash_ar(cl.entity_id);
+      hash_ar(cl.mode);
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(cl.target_temp)) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(cl.current_temp * 10.0f))) * 16777619U;
+    }
+    const int qt = std::isnan(ac.area_temp) ? 0x7FFF : static_cast<int>(std::lround(ac.area_temp * 10.0f));
+    const int qh = std::isnan(ac.area_humidity) ? 0x7FFF : static_cast<int>(std::lround(ac.area_humidity * 10.0f));
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(qt)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(qh)) * 16777619U;
+    ar_sig = (ar_sig ^ home_hub_state().local_mutation_seq) * 16777619U;
+    const bool on_light_detail = (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
+    const bool is_light_sliders = on_light_detail && (rs.area.light_insp_domain == "light");
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_mode + 1)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_active ? 1 : 0)) * 16777619U;
+    if (!is_light_sliders) {
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_kelvin)) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_bri_pct + 10)) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(rs.area.light_insp_hue_deg * 10.0f))) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(std::lround(rs.area.light_insp_sat * 100.0f))) * 16777619U;
+    }
+    hash_ar(rs.area.light_insp_entity_id);
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(prefs.nav_bar_overflow & 1U)) * 16777619U;
+    ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.more_cat_page + 1)) * 16777619U;
+    if (!mode_bar_anim().is_animating()) {
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(area_cat_dock_page() + 1)) * 16777619U;
+    }
+    if (is_feedback_active(ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback)) {
+      hash_ar(rs.area.action_feedback);
+    }
+    if (!on_light_detail) {
+      const bool show_areas = (rs.nav.area_subpage == AreaSubpage::PICKER) || (rs.area.browse_mode == "areas");
+      const auto ch = show_areas ? latter_rpc::SlotChannel::AREA_LIST : latter_rpc::SlotChannel::AREA_ENTITIES;
+      const size_t max_slots =
+          show_areas ? DeviceRuntimeState::kListSlotsPerPage : DeviceRuntimeState::kCardSlotsPerPage;
+      ar_sig = (ar_sig ^ rs.slot_rev_for(ch)) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.slot_page_for(ch) + 1)) * 16777619U;
+      ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.slot_total_pages_for(ch) + 1)) * 16777619U;
+      const BrowseSlotItem *slots = rs.slots_for(ch);
+      for (size_t si = 0; si < max_slots; ++si) {
+        hash_ar(slots[si].id);
+        hash_ar(slots[si].name);
+        hash_ar(slots[si].type);
+        hash_ar(slots[si].icon);
+        hash_ar(slots[si].subtitle);
+        ar_sig = (ar_sig ^ static_cast<uint32_t>((slots[si].active ? 1 : 0) | ((slots[si].level + 2) << 1))) *
+                 16777619U;
+        ar_sig = (ar_sig ^ (slots[si].has_color ? (slots[si].color_rgb | (1U << 24)) : 0U)) * 16777619U;
+        ar_sig = (ar_sig ^ static_cast<uint32_t>(slots[si].kelvin)) * 16777619U;
+        ar_sig = (ar_sig ^ static_cast<uint32_t>(slots[si].caps)) * 16777619U;
+      }
+    }
+    return ar_sig | 1U;
+  }
+  void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
+    render_area_control_page(it, ctx);
+  }
+  bool on_swipe(const SwipeEvent &ev) override {
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &ly = layout();
+    if (ev.rt == nullptr) return false;
+    if (rs.nav.area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
+      if (ev.h_dir != 0 && ev.start_y < ly.chin_guard_y()) {
+        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
+        const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST));
+        if (tot > 1) {
+          const int next_pg = std::clamp(pg + ev.h_dir, 1, tot);
+          touch_detail::commit_swipe_gesture(ev.now_ms);
+          if (next_pg != pg) {
+            pg = next_pg;
+            touch_detail::fetch_area_list_browse();
+            mark_dirty_full();
+          } else {
+            edge_bounce().trigger(GestureAxisLock::Horizontal, ev.h_dir, PageId::AREA, ev.now_ms);
+          }
+          ev.rt->schedule_disp();
+          return true;
+        }
+      }
+      return false;
+    }
+    if (rs.nav.area_subpage == AreaSubpage::MORE_CATEGORIES) {
+      if (ev.h_dir != 0 && ev.start_y < ly.chin_guard_y()) {
+        std::string cats[8];
+        const int cat_cnt = collect_area_categories(cats);
+        const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
+        const bool use_more_menu = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+        const int start_i = (use_more_menu && cat_cnt > max_bar_slots) ? (max_bar_slots - 1) : 0;
+        const int over_cnt = std::max(0, cat_cnt - start_i);
+        const int cols = effective_tile_grid_cols();
+        const int rows = effective_tile_grid_rows();
+        const int tot_pg = std::max(1, (over_cnt + std::max(1, cols * rows) - 1) / std::max(1, cols * rows));
+        if (tot_pg > 1) {
+          const int next_pg = std::clamp(rs.area.more_cat_page + ev.h_dir, 0, tot_pg - 1);
+          touch_detail::commit_swipe_gesture(ev.now_ms);
+          if (next_pg != rs.area.more_cat_page) {
+            rs.area.more_cat_page = next_pg;
+            mark_dirty_full();
+          } else {
+            edge_bounce().trigger(GestureAxisLock::Horizontal, ev.h_dir, PageId::AREA, ev.now_ms);
+          }
+          ev.rt->schedule_disp();
+          return true;
+        }
+      }
+      return false;
+    }
+    if (rs.nav.area_subpage == AreaSubpage::OVERVIEW && ev.h_dir != 0) {
+      std::string cats[8];
+      const int cat_cnt = collect_area_categories(cats);
+      const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
+      const bool use_more_menu = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+      const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
+      auto commit_fn = [&]() { touch_detail::commit_swipe_gesture(ev.now_ms); };
+      if (cat_cnt > 1 && !has_more_overflow &&
+          touch_detail::handle_mode_bar_scroll_swipe(ev.h_dir, ev.start_y, cat_cnt,
+                                                     &area_cat_dock_page(), *ev.rt, commit_fn)) {
+        return true;
+      }
+      if (ev.start_y < ly.mode_bar_zone_top()) {
+        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
+        const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES));
+        if (tot > 1) {
+          bool changed = false;
+          const int next_pg = touch_detail::step_h_pager_swipe(
+              pg, 1, tot, ev.h_dir, false, PageId::AREA, ev.now_ms, changed);
+          if (changed) {
+            pg = next_pg;
+            touch_detail::fetch_area_entities_browse();
+            mark_dirty_full();
+          }
+          ev.rt->schedule_disp();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  bool on_hit(const HitEvent &ev) override {
+    return ev.engine != nullptr &&
+           ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+};
+
+}  // namespace
+
+IApp &area_app_module() noexcept {
+  static AreaAppModule s_mod{};
+  return s_mod;
 }
 
 }  // namespace latter_ui

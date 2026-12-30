@@ -31,6 +31,7 @@
 #elif defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0)
 #undef LATTER_FB_PPA
 #define LATTER_FB_PPA 1
+#include "host_ppa_backend.h"
 #else
 #undef LATTER_FB_PPA
 #define LATTER_FB_PPA 0
@@ -41,267 +42,6 @@ using namespace latter_core;
 
 namespace {
 #if LATTER_FB_PPA
-#if defined(LATTER_HOST_TEST) && !defined(USE_ESP32)
-using esp_err_t = int;
-inline constexpr esp_err_t ESP_OK = 0;
-inline constexpr esp_err_t ESP_ERR_INVALID_ARG = -1;
-#ifndef IRAM_ATTR
-#define IRAM_ATTR
-#endif
-inline constexpr int ESP_CACHE_MSYNC_FLAG_DIR_C2M = 1;
-inline constexpr int ESP_CACHE_MSYNC_FLAG_DIR_M2C = 2;
-
-enum ppa_operation_t { PPA_OPERATION_SRM = 0, PPA_OPERATION_BLEND = 1, PPA_OPERATION_FILL = 2 };
-enum ppa_trans_mode_t { PPA_TRANS_MODE_BLOCKING = 0, PPA_TRANS_MODE_NON_BLOCKING = 1 };
-enum ppa_fill_color_mode_t { PPA_FILL_COLOR_MODE_RGB565 = 0 };
-enum ppa_srm_color_mode_t { PPA_SRM_COLOR_MODE_RGB565 = 0 };
-enum ppa_srm_rotation_angle_t { PPA_SRM_ROTATION_ANGLE_0 = 0 };
-enum ppa_blend_color_mode_t {
-  PPA_BLEND_COLOR_MODE_RGB565 = 0,
-  PPA_BLEND_COLOR_MODE_A8 = 1,
-  PPA_BLEND_COLOR_MODE_A4 = 2
-};
-enum ppa_alpha_update_mode_t {
-  PPA_ALPHA_NO_CHANGE = 0,
-  PPA_ALPHA_FIX_VALUE = 1,
-  PPA_ALPHA_SCALE = 2
-};
-
-struct ppa_client_t;
-using ppa_client_handle_t = ppa_client_t *;
-
-struct ppa_event_data_t {
-  int dummy = 0;
-};
-using ppa_event_cb_t = bool (*)(ppa_client_handle_t, ppa_event_data_t *, void *);
-struct ppa_event_callbacks_t {
-  ppa_event_cb_t on_trans_done = nullptr;
-};
-struct ppa_client_config_t {
-  ppa_operation_t oper_type = PPA_OPERATION_SRM;
-  uint32_t max_pending_trans_num = 1U;
-};
-struct ppa_out_pic_blk_config_t {
-  void *buffer = nullptr;
-  uint32_t buffer_size = 0U;
-  uint32_t pic_w = 0U;
-  uint32_t pic_h = 0U;
-  uint32_t block_offset_x = 0U;
-  uint32_t block_offset_y = 0U;
-  int fill_cm = 0;
-  int srm_cm = 0;
-  int blend_cm = 0;
-};
-struct ppa_in_pic_blk_config_t {
-  const void *buffer = nullptr;
-  uint32_t pic_w = 0U;
-  uint32_t pic_h = 0U;
-  uint32_t block_w = 0U;
-  uint32_t block_h = 0U;
-  uint32_t block_offset_x = 0U;
-  uint32_t block_offset_y = 0U;
-  int srm_cm = 0;
-  int blend_cm = 0;
-};
-struct ppa_fill_argb_t {
-  uint32_t val = 0U;
-};
-struct ppa_fill_oper_config_t {
-  ppa_out_pic_blk_config_t out{};
-  uint32_t fill_block_w = 0U;
-  uint32_t fill_block_h = 0U;
-  ppa_fill_argb_t fill_argb_color{};
-  ppa_trans_mode_t mode = PPA_TRANS_MODE_BLOCKING;
-};
-struct ppa_srm_oper_config_t {
-  ppa_in_pic_blk_config_t in{};
-  ppa_out_pic_blk_config_t out{};
-  ppa_srm_rotation_angle_t rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
-  float scale_x = 1.0f;
-  float scale_y = 1.0f;
-  ppa_alpha_update_mode_t alpha_update_mode = PPA_ALPHA_NO_CHANGE;
-  ppa_trans_mode_t mode = PPA_TRANS_MODE_BLOCKING;
-};
-struct ppa_rgb_val_t {
-  uint8_t r = 0U;
-  uint8_t g = 0U;
-  uint8_t b = 0U;
-};
-struct ppa_blend_oper_config_t {
-  ppa_in_pic_blk_config_t in_bg{};
-  ppa_in_pic_blk_config_t in_fg{};
-  ppa_out_pic_blk_config_t out{};
-  ppa_alpha_update_mode_t bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
-  uint32_t bg_alpha_fix_val = 255U;
-  ppa_alpha_update_mode_t fg_alpha_update_mode = PPA_ALPHA_NO_CHANGE;
-  uint32_t fg_alpha_fix_val = 0U;
-  float fg_alpha_scale_ratio = 1.0f;
-  ppa_rgb_val_t fg_fix_rgb_val{};
-  ppa_trans_mode_t mode = PPA_TRANS_MODE_BLOCKING;
-};
-struct ppa_client_t {
-  ppa_operation_t oper_type = PPA_OPERATION_SRM;
-  ppa_event_callbacks_t cbs{};
-};
-
-PpaHostMockStats &host_ppa_stats_mut() noexcept {
-  static PpaHostMockStats s{0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, true};
-  return s;
-}
-
-inline int64_t esp_timer_get_time() noexcept {
-  static int64_t tick = 1000LL;
-  tick += 50LL;
-  return tick;
-}
-inline void esp_rom_delay_us(uint32_t) noexcept {}
-
-inline esp_err_t esp_cache_msync(void *addr, size_t size, int flags) noexcept {
-  if (addr == nullptr || size == 0U) return ESP_ERR_INVALID_ARG;
-  if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_C2M) != 0) ++host_ppa_stats_mut().writeback_calls;
-  if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_M2C) != 0) {
-    auto &st = host_ppa_stats_mut();
-    ++st.invalidate_calls;
-    const uintptr_t lo = reinterpret_cast<uintptr_t>(addr);
-    const uintptr_t hi = lo + size;
-    constexpr uintptr_t kAlignMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
-    if ((lo & kAlignMask) != 0U || (size & kAlignMask) != 0U) ++st.m2c_unaligned_calls;
-    st.last_m2c_lo = lo;
-    st.last_m2c_hi = hi;
-  }
-  return ESP_OK;
-}
-
-inline esp_err_t ppa_register_client(const ppa_client_config_t *cfg, ppa_client_handle_t *out) noexcept {
-  if (cfg == nullptr || out == nullptr) return ESP_ERR_INVALID_ARG;
-  auto *c = new ppa_client_t{};
-  c->oper_type = cfg->oper_type;
-  *out = c;
-  return ESP_OK;
-}
-
-inline esp_err_t ppa_client_register_event_callbacks(ppa_client_handle_t handle,
-                                                   const ppa_event_callbacks_t *cbs) noexcept {
-  if (handle == nullptr || cbs == nullptr) return ESP_ERR_INVALID_ARG;
-  handle->cbs = *cbs;
-  return ESP_OK;
-}
-
-inline esp_err_t ppa_do_fill(ppa_client_handle_t handle, const ppa_fill_oper_config_t *cfg) noexcept {
-  if (handle == nullptr || cfg == nullptr || cfg->out.buffer == nullptr) return ESP_ERR_INVALID_ARG;
-  ++host_ppa_stats_mut().fill_calls;
-  const uint32_t v = cfg->fill_argb_color.val;
-  const uint16_t r5 = static_cast<uint16_t>((v >> 19) & 0x1FU);
-  const uint16_t g6 = static_cast<uint16_t>((v >> 10) & 0x3FU);
-  const uint16_t b5 = static_cast<uint16_t>((v >> 3) & 0x1FU);
-  const uint16_t rgb565 = static_cast<uint16_t>((r5 << 11) | (g6 << 5) | b5);
-  auto *dst = static_cast<uint16_t *>(cfg->out.buffer);
-  const size_t max_px = static_cast<size_t>(cfg->out.buffer_size) / sizeof(uint16_t);
-  for (uint32_t y = 0U; y < cfg->fill_block_h; ++y) {
-    const size_t row_off = static_cast<size_t>(cfg->out.block_offset_y + y) * static_cast<size_t>(cfg->out.pic_w) +
-                           static_cast<size_t>(cfg->out.block_offset_x);
-    if (row_off + cfg->fill_block_w > max_px) return ESP_ERR_INVALID_ARG;
-    for (uint32_t x = 0U; x < cfg->fill_block_w; ++x) dst[row_off + x] = rgb565;
-  }
-  if (cfg->mode == PPA_TRANS_MODE_NON_BLOCKING && handle->cbs.on_trans_done != nullptr) {
-    ppa_event_data_t ev{};
-    (void)handle->cbs.on_trans_done(handle, &ev, nullptr);
-  }
-  return ESP_OK;
-}
-
-inline esp_err_t ppa_do_scale_rotate_mirror(ppa_client_handle_t handle,
-                                            const ppa_srm_oper_config_t *cfg) noexcept {
-  if (handle == nullptr || cfg == nullptr || cfg->in.buffer == nullptr || cfg->out.buffer == nullptr) {
-    return ESP_ERR_INVALID_ARG;
-  }
-  constexpr uintptr_t kCacheMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
-  if (((reinterpret_cast<uintptr_t>(cfg->in.buffer) |
-        reinterpret_cast<uintptr_t>(cfg->out.buffer)) & kCacheMask) != 0U) {
-    return ESP_ERR_INVALID_ARG;
-  }
-  if (cfg->scale_x <= 0.0f || cfg->scale_y <= 0.0f) return ESP_ERR_INVALID_ARG;
-  ++host_ppa_stats_mut().srm_calls;
-  const auto *src = static_cast<const uint16_t *>(cfg->in.buffer);
-  auto *dst = static_cast<uint16_t *>(cfg->out.buffer);
-  const uint32_t new_w = static_cast<uint32_t>(static_cast<float>(cfg->in.block_w) * cfg->scale_x + 1e-4f);
-  const uint32_t new_h = static_cast<uint32_t>(static_cast<float>(cfg->in.block_h) * cfg->scale_y + 1e-4f);
-  const size_t max_dst_px = static_cast<size_t>(cfg->out.buffer_size) / sizeof(uint16_t);
-  for (uint32_t dy = 0U; dy < new_h; ++dy) {
-    const uint32_t sy = std::min<uint32_t>(
-        cfg->in.block_h - 1U, static_cast<uint32_t>(static_cast<float>(dy) / cfg->scale_y));
-    const size_t src_row = static_cast<size_t>(cfg->in.block_offset_y + sy) * static_cast<size_t>(cfg->in.pic_w) +
-                           static_cast<size_t>(cfg->in.block_offset_x);
-    const size_t dst_row = static_cast<size_t>(cfg->out.block_offset_y + dy) * static_cast<size_t>(cfg->out.pic_w) +
-                           static_cast<size_t>(cfg->out.block_offset_x);
-    if (dst_row + new_w > max_dst_px) return ESP_ERR_INVALID_ARG;
-    for (uint32_t dx = 0U; dx < new_w; ++dx) {
-      const uint32_t sx = std::min<uint32_t>(
-          cfg->in.block_w - 1U, static_cast<uint32_t>(static_cast<float>(dx) / cfg->scale_x));
-      dst[dst_row + dx] = src[src_row + sx];
-    }
-  }
-  return ESP_OK;
-}
-
-inline esp_err_t ppa_do_blend(ppa_client_handle_t handle, const ppa_blend_oper_config_t *cfg) noexcept {
-  if (handle == nullptr || cfg == nullptr || cfg->in_bg.buffer == nullptr ||
-      cfg->in_fg.buffer == nullptr || cfg->out.buffer == nullptr) {
-    return ESP_ERR_INVALID_ARG;
-  }
-  constexpr uintptr_t kCacheMask = static_cast<uintptr_t>(kPsramCacheLineAlign - 1U);
-  if (((reinterpret_cast<uintptr_t>(cfg->in_bg.buffer) | reinterpret_cast<uintptr_t>(cfg->in_fg.buffer) |
-        reinterpret_cast<uintptr_t>(cfg->out.buffer)) & kCacheMask) != 0U) {
-    return ESP_ERR_INVALID_ARG;
-  }
-  ++host_ppa_stats_mut().blend_calls;
-  const auto *bg = static_cast<const uint16_t *>(cfg->in_bg.buffer);
-  const auto *fg_a = static_cast<const uint8_t *>(cfg->in_fg.buffer);
-  auto *dst = static_cast<uint16_t *>(cfg->out.buffer);
-  const uint32_t bw = cfg->in_bg.block_w;
-  const uint32_t bh = cfg->in_bg.block_h;
-  const uint32_t fr8 = cfg->fg_fix_rgb_val.r;
-  const uint32_t fg8 = cfg->fg_fix_rgb_val.g;
-  const uint32_t fb8 = cfg->fg_fix_rgb_val.b;
-  for (uint32_t y = 0U; y < bh; ++y) {
-    const size_t bg_row = static_cast<size_t>(cfg->in_bg.block_offset_y + y) * static_cast<size_t>(cfg->in_bg.pic_w) +
-                          static_cast<size_t>(cfg->in_bg.block_offset_x);
-    const size_t fg_row = static_cast<size_t>(cfg->in_fg.block_offset_y + y) * static_cast<size_t>(cfg->in_fg.pic_w) +
-                          static_cast<size_t>(cfg->in_fg.block_offset_x);
-    const size_t out_row = static_cast<size_t>(cfg->out.block_offset_y + y) * static_cast<size_t>(cfg->out.pic_w) +
-                           static_cast<size_t>(cfg->out.block_offset_x);
-    for (uint32_t x = 0U; x < bw; ++x) {
-      uint32_t a8 = 0U;
-      if (cfg->fg_alpha_update_mode == PPA_ALPHA_FIX_VALUE) {
-        a8 = std::min<uint32_t>(255U, cfg->fg_alpha_fix_val);
-      } else {
-        uint8_t raw_a = 255U;
-        if (cfg->in_fg.blend_cm == PPA_BLEND_COLOR_MODE_A8) {
-          raw_a = fg_a[fg_row + x];
-        } else if (cfg->in_fg.blend_cm == PPA_BLEND_COLOR_MODE_A4) {
-          const size_t idx = fg_row + x;
-          const uint8_t byte = fg_a[idx >> 1];
-          const uint8_t nib = ((idx & 1U) == 0U) ? (byte & 0x0FU) : (byte >> 4);
-          raw_a = static_cast<uint8_t>((nib << 4) | nib);
-        }
-        a8 = (cfg->fg_alpha_update_mode == PPA_ALPHA_SCALE)
-                 ? std::min<uint32_t>(255U, static_cast<uint32_t>(static_cast<float>(raw_a) * cfg->fg_alpha_scale_ratio + 0.5f))
-                 : raw_a;
-      }
-      const uint16_t px = bg[bg_row + x];
-      const uint32_t br8 = ((px >> 11) & 0x1FU) << 3;
-      const uint32_t bg8 = ((px >> 5) & 0x3FU) << 2;
-      const uint32_t bb8 = (px & 0x1FU) << 3;
-      const uint32_t inv = 255U - a8;
-      const uint32_t or8 = (br8 * inv + fr8 * a8 + 127U) / 255U;
-      const uint32_t og8 = (bg8 * inv + fg8 * a8 + 127U) / 255U;
-      const uint32_t ob8 = (bb8 * inv + fb8 * a8 + 127U) / 255U;
-      dst[out_row + x] = static_cast<uint16_t>(((or8 >> 3) << 11) | ((og8 >> 2) << 5) | (ob8 >> 3));
-    }
-  }
-  return ESP_OK;
-}
-#endif
 inline constexpr size_t align_up_psram(size_t bytes) noexcept {
   return (bytes + (kPsramCacheLineAlign - 1U)) & ~(kPsramCacheLineAlign - 1U);
 }
@@ -873,31 +613,6 @@ void set_fb_speculative_clear_allowed(bool allowed) noexcept {
 bool fb_speculative_clear_allowed() noexcept {
   return fb_clear_state().speculative_clear_allowed;
 }
-
-#ifdef LATTER_HOST_TEST
-PpaHostMockStats ppa_host_mock_stats() noexcept {
-#if LATTER_FB_PPA && !defined(USE_ESP32)
-  return host_ppa_stats_mut();
-#else
-  return PpaHostMockStats{};
-#endif
-}
-
-void ppa_host_mock_reset() noexcept {
-#if LATTER_FB_PPA && !defined(USE_ESP32)
-  auto &s = host_ppa_stats_mut();
-  s.writeback_calls = 0U;
-  s.invalidate_calls = 0U;
-  s.fill_calls = 0U;
-  s.srm_calls = 0U;
-  s.blend_calls = 0U;
-  s.m2c_unaligned_calls = 0U;
-  s.last_m2c_lo = 0U;
-  s.last_m2c_hi = 0U;
-  s.active = true;
-#endif
-}
-#endif
 
 namespace {
 
@@ -3255,9 +2970,11 @@ inline void glass_mix_px_mode(uint16_t &dst, uint32_t tr, uint32_t tg, uint32_t 
 template <int Mode>
 void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, float rad,
                                 UiColor tint, int a_top, int a_bot, int hole) {
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
   const int ys = std::max(clip_y0(), y0);
   const int ye = std::min(clip_y1() + 1, y0 + h);
-  if (ye <= ys) return;
+  if (ye <= ys || (x0 + w - 1) < cx0 || x0 > cx1) return;
   AaRoundRect o;
   o.init(x0, y0, w, h, rad);
   AaRoundRect in;
@@ -3270,8 +2987,8 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
   if constexpr (Mode == 1 || Mode == 3) {
     if (hole == 0 && (a_top > 0 || a_bot > 0)) {
       const int r_ceil = static_cast<int>(std::ceil(o.rad));
-      ppa_x0 = std::max(0, x0 + r_ceil + 1);
-      ppa_x1 = std::min(SCREEN_W - 1, x0 + w - 2 - r_ceil);
+      ppa_x0 = std::max(cx0, x0 + r_ceil + 1);
+      ppa_x1 = std::min(cx1, x0 + w - 2 - r_ceil);
       ppa_y0 = std::max(ys, y0 + 1);
       ppa_y1 = std::min(ye - 1, y0 + h - 2);
       if (ppa_x1 >= ppa_x0 && ppa_y1 >= ppa_y0) {
@@ -3329,10 +3046,10 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
     const uint8_t *th = kBayer4[py & 3];
     uint16_t *row = fb + static_cast<size_t>(py) * SCREEN_W;
     if (hole == 1 && has_hole && dy == 0.0f && py > y0 && py < (y0 + h - 1)) {
-      if (x0 >= 0 && x0 < SCREEN_W) {
+      if (x0 >= cx0 && x0 <= cx1) {
         glass_mix_px_mode<Mode>(row[x0], tr, tg, tb, a, th[x0 & 3] * 16 + 8);
       }
-      if (o.x_last >= 0 && o.x_last < SCREEN_W && o.x_last != x0) {
+      if (o.x_last >= cx0 && o.x_last <= cx1 && o.x_last != x0) {
         glass_mix_px_mode<Mode>(row[o.x_last], tr, tg, tb, a, th[o.x_last & 3] * 16 + 8);
       }
       continue;
@@ -3345,19 +3062,19 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
     uint32_t base_rb[4], base_g_s5[4];
     build_bayer_row_bases(th, tr_a, tg_a, tb_a, base_rb, base_g_s5);
     auto span = [&](int xa, int xb) {
-      xa = std::max(xa, 0);
-      xb = std::min(xb, SCREEN_W - 1);
+      xa = std::max(xa, cx0);
+      xb = std::min(xb, cx1);
       if (xa <= xb) blend_swar_q8_span<Mode>(row, row, xa, xb, ia, base_rb, base_g_s5);
     };
     auto edge = [&](int px) {
-      if (px < 0 || px >= SCREEN_W) return;
+      if (px < cx0 || px > cx1) return;
       const int cov = o.coverage(px, dy);
       if (cov <= 0) return;
       const int ae = (a * (cov + (cov >> 7)) + 128) >> 8;
       if (ae > 0) glass_mix_px_mode<Mode>(row[px], tr, tg, tb, std::min(256, ae), th[px & 3] * 16 + 8);
     };
     auto inner_edge = [&](int px, float idy) {
-      if (px < 0 || px >= SCREEN_W) return;
+      if (px < cx0 || px > cx1) return;
       const int cov = 255 - in.coverage(px, idy);
       if (cov <= 0) return;
       const int ae = (a * (cov + (cov >> 7)) + 128) >> 8;
@@ -3399,9 +3116,11 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
                                        UiColor rim_tint, int rim_top, int rim_bot,
                                        UiColor fill_tint, int fill_top, int fill_bot,
                                        float rad_in_override) {
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
   const int ys = std::max(clip_y0(), y0);
   const int ye = std::min(clip_y1() + 1, y0 + h);
-  if (ye <= ys) return;
+  if (ye <= ys || (x0 + w - 1) < cx0 || x0 > cx1) return;
 
   AaRoundRect o;
   o.init(x0, y0, w, h, rad);
@@ -3427,8 +3146,8 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
   if constexpr (Mode == 1 || Mode == 3) {
     if (has_in && (fill_top > 0 || fill_bot > 0)) {
       const int r_ceil = static_cast<int>(std::ceil(in_fill.rad));
-      ppa_x0 = std::max(0, ix0 + r_ceil + 1);
-      ppa_x1 = std::min(SCREEN_W - 1, ix0 + iw - 2 - r_ceil);
+      ppa_x0 = std::max(cx0, ix0 + r_ceil + 1);
+      ppa_x1 = std::min(cx1, ix0 + iw - 2 - r_ceil);
       ppa_y0 = std::max(std::max(ys, iy0 + 1), iy0);
       ppa_y1 = std::min(ye - 1, iy0 + ih - 2);
       if (ppa_x1 >= ppa_x0 && ppa_y1 >= ppa_y0) {
@@ -3451,8 +3170,8 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
   const int r_straight = static_cast<int>(std::ceil(max_r - 0.5f)) + 1;
   const int clear_rimmed = std::min(r_straight, kMaxCornerCacheRows);
   for (int i = 0; i < clear_rimmed; ++i) corner_cache[i].valid = false;
-  const int x_fill_lo = std::max(0, ix0);
-  const int x_fill_hi = std::min(SCREEN_W - 1, ix0 + iw - 1);
+  const int x_fill_lo = std::max(cx0, ix0);
+  const int x_fill_hi = std::min(cx1, ix0 + iw - 1);
 
   for (int py = ys; py < ye; ++py) {
     const int a_rim = std::clamp((h > 1) ? (rim_top + ((rim_bot - rim_top) * (py - y0)) / (h - 1)) : rim_top, 0, 256);
@@ -3467,10 +3186,10 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
 
     if (k_sym >= r_straight && py > y0 && py < (y0 + h - 1)) {
       if (a_rim > 0) {
-        if (x0 >= 0 && x0 < SCREEN_W) {
+        if (x0 >= cx0 && x0 <= cx1) {
           glass_mix_px_mode<Mode>(row[x0], rr, rg, rb, a_rim, th[x0 & 3] * 16 + 8);
         }
-        if (o.x_last >= 0 && o.x_last < SCREEN_W && o.x_last != x0) {
+        if (o.x_last >= cx0 && o.x_last <= cx1 && o.x_last != x0) {
           glass_mix_px_mode<Mode>(row[o.x_last], rr, rg, rb, a_rim, th[o.x_last & 3] * 16 + 8);
         }
       }
@@ -3533,10 +3252,10 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
 
     if (cr->o_hit && a_rim > 0) {
       if (has_in && cr->dy == 0.0f && py > y0 && py < (y0 + h - 1)) {
-        if (x0 >= 0 && x0 < SCREEN_W) {
+        if (x0 >= cx0 && x0 <= cx1) {
           glass_mix_px_mode<Mode>(row[x0], rr, rg, rb, a_rim, th[x0 & 3] * 16 + 8);
         }
-        if (o.x_last >= 0 && o.x_last < SCREEN_W && o.x_last != x0) {
+        if (o.x_last >= cx0 && o.x_last <= cx1 && o.x_last != x0) {
           glass_mix_px_mode<Mode>(row[o.x_last], rr, rg, rb, a_rim, th[o.x_last & 3] * 16 + 8);
         }
       } else {
@@ -3545,12 +3264,12 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
         uint32_t r_base_rb[4], r_base_g_s5[4];
         build_bayer_row_bases(th, (rr * ua) >> 8, (rg * ua) >> 8, (rb * ua) >> 8, r_base_rb, r_base_g_s5);
         auto r_span = [&](int xa, int xb) {
-          xa = std::max(xa, 0);
-          xb = std::min(xb, SCREEN_W - 1);
+          xa = std::max(xa, cx0);
+          xb = std::min(xb, cx1);
           if (xa <= xb) blend_swar_q8_span<Mode>(row, row, xa, xb, ia, r_base_rb, r_base_g_s5);
         };
         auto r_edge = [&](int px) {
-          if (px < 0 || px >= SCREEN_W) return;
+          if (px < cx0 || px > cx1) return;
           const int cov = o.coverage(px, cr->dy);
           if (cov <= 0) return;
           const int ae = (a_rim * (cov + (cov >> 7)) + 128) >> 8;
@@ -3577,12 +3296,12 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
       uint32_t f_base_rb[4], f_base_g_s5[4];
       build_bayer_row_bases(th, (fr * ua) >> 8, (fg * ua) >> 8, (fb_c * ua) >> 8, f_base_rb, f_base_g_s5);
       auto f_span = [&](int xa, int xb) {
-        xa = std::max(xa, 0);
-        xb = std::min(xb, SCREEN_W - 1);
+        xa = std::max(xa, cx0);
+        xb = std::min(xb, cx1);
         if (xa <= xb) blend_swar_q8_span<Mode>(row, row, xa, xb, ia, f_base_rb, f_base_g_s5);
       };
       auto f_edge = [&](int px) {
-        if (px < 0 || px >= SCREEN_W) return;
+        if (px < cx0 || px > cx1) return;
         const int cov = in_fill.coverage(px, cr->fdy);
         if (cov <= 0) return;
         const int ae = (a_fill * (cov + (cov >> 7)) + 128) >> 8;
@@ -3612,8 +3331,10 @@ template <int Mode>
 inline void blend_icon_span_mode(uint16_t *fb, int x0, int x1_excl, int y, int cy0, int cy1,
                                  uint32_t r5, uint32_t g6, uint32_t b5, uint32_t a_q8) noexcept {
   if (a_q8 == 0U || y < cy0 || y > cy1) return;
-  if (x0 < 0) x0 = 0;
-  if (x1_excl > SCREEN_W) x1_excl = SCREEN_W;
+  const int cx0 = clip_x0();
+  const int cx1_excl = clip_x1() + 1;
+  if (x0 < cx0) x0 = cx0;
+  if (x1_excl > cx1_excl) x1_excl = cx1_excl;
   if (x0 >= x1_excl) return;
   uint16_t *const dst = fb + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
   const uint32_t inv = 256U - a_q8;
@@ -3665,8 +3386,10 @@ void render_mdi_icon_mode(uint16_t *fb, std::string_view eff_name, int cx, int c
     const auto &c = *static_cast<const IconSpanCtx *>(u);
     if (a == 255U) {
       if (y < c.cy0 || y > c.cy1) return;
-      if (x0 < 0) x0 = 0;
-      if (x1_excl > SCREEN_W) x1_excl = SCREEN_W;
+      const int cx0 = clip_x0();
+      const int cx1_excl = clip_x1() + 1;
+      if (x0 < cx0) x0 = cx0;
+      if (x1_excl > cx1_excl) x1_excl = cx1_excl;
       if (x0 < x1_excl) {
         fill_hw16_span(c.fb + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + x0,
                        x1_excl - x0, c.full_hw);
@@ -3687,6 +3410,8 @@ void render_mdi_icon_spans_mode(uint16_t *fb, MdiSpanListView sv, int cx, int cy
                                 bool drop_shadow) noexcept {
   const int n = static_cast<int>(sv.count);
   const MdiSpan *const spans = sv.spans;
+  const int cx0 = clip_x0();
+  const int cx1_excl = clip_x1() + 1;
   if (drop_shadow) {
     const int x0_sh = (cx + 1) - (size_px / 2);
     const int y0_sh = (cy + 1) - (size_px / 2);
@@ -3700,8 +3425,8 @@ void render_mdi_icon_spans_mode(uint16_t *fb, MdiSpanListView sv, int cx, int cy
       const uint32_t inv = 256U - a_q8;
       int xs = x0_sh + static_cast<int>(s.x0);
       int xe = x0_sh + static_cast<int>(s.x1);
-      if (xs < 0) xs = 0;
-      if (xe > SCREEN_W) xe = SCREEN_W;
+      if (xs < cx0) xs = cx0;
+      if (xe > cx1_excl) xe = cx1_excl;
       if (xs >= xe) continue;
       uint16_t *const dst = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
       for (int px = xs; px < xe; ++px) {
@@ -3720,8 +3445,8 @@ void render_mdi_icon_spans_mode(uint16_t *fb, MdiSpanListView sv, int cx, int cy
     if (py < cy0 || py > cy1) continue;
     int xs = x0_fg + static_cast<int>(s.x0);
     int xe = x0_fg + static_cast<int>(s.x1);
-    if (xs < 0) xs = 0;
-    if (xe > SCREEN_W) xe = SCREEN_W;
+    if (xs < cx0) xs = cx0;
+    if (xe > cx1_excl) xe = cx1_excl;
     if (xs >= xe) continue;
     if (s.alpha == 255U) {
       fill_hw16_span(fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W) + xs, xe - xs, full_hw);
@@ -3750,12 +3475,14 @@ void blend_solid_span_q8_mode(uint16_t *dst_row, int x0, int x1, UiColor c, int 
 
 void fast_hline_blend_impl(Rgb565Surface &it, int x0, int w, int y, UiColor color, int alpha_255) {
   if (w <= 0 || alpha_255 <= 0 || !row_in_clip_band(y)) return;
-  if (x0 < 0) {
-    w += x0;
-    x0 = 0;
+  const int cx0 = clip_x0();
+  const int cx1 = clip_x1();
+  if (x0 < cx0) {
+    w -= (cx0 - x0);
+    x0 = cx0;
   }
-  if (x0 + w > SCREEN_W) {
-    w = SCREEN_W - x0;
+  if (x0 + w - 1 > cx1) {
+    w = cx1 - x0 + 1;
   }
   if (w <= 0) return;
   if (alpha_255 >= 255) {
@@ -3928,7 +3655,12 @@ void frame_base_begin() {
   backdrop_active() = false;
   backdrop_max_lum_q8() = 256;
   invalidate_backdrop_strip_luma_cache();
-  set_clip_y_band(dirty_band().band_y0(), dirty_band().band_y1());
+  const auto &dr = dirty_band().rects();
+  if (dr.count == 1U && dr.rects[0].valid()) {
+    set_clip_rect(dr.rects[0].x0, dr.rects[0].y0, dr.rects[0].x1, dr.rects[0].y1);
+  } else {
+    set_clip_y_band(dirty_band().band_y0(), dirty_band().band_y1());
+  }
 }
 
 void frame_base_skip() { frame_base_state().painted = true; }
@@ -3942,22 +3674,22 @@ bool frame_base_impl(Rgb565Surface &it, UiColor c) {
   st.color_hw = hw;
   const bool full = dirty_band().is_full();
   st.has_color = full;
-  if (fb_clear_consume(hw)) return true;
+  if (full && fb_clear_consume(hw)) return true;
 
   const uint64_t t0 = profiler_enabled() ? prof_now_us() : 0;
-  const int y0 = full ? 0 : std::max(0, dirty_band().band_y0());
-  const int y1 = full ? (SCREEN_H - 1) : std::min(SCREEN_H - 1, dirty_band().band_y1());
-  const int cy0 = std::max(y0, clip_y0());
-  const int cy1 = std::min(y1, clip_y1());
-  if (cy1 >= cy0) {
+  const int cx0 = full ? 0 : std::max(0, clip_x0());
+  const int cx1 = full ? (SCREEN_W - 1) : std::min(SCREEN_W - 1, clip_x1());
+  const int cy0 = full ? 0 : std::max(0, clip_y0());
+  const int cy1 = full ? (SCREEN_H - 1) : std::min(SCREEN_H - 1, clip_y1());
+  if (cx1 >= cx0 && cy1 >= cy0) {
     uint16_t *const fb = active_frame_buf16();
     const bool byte_uniform = ((hw & 0xFFU) == ((hw >> 8) & 0xFFU));
     if (fb != nullptr) {
 #if LATTER_ROUND_DISPLAY
       for (int y = cy0; y <= cy1; ++y) {
         const int hw_span = circle_half_span(y, 0) + 2;
-        const int x0 = std::max(0, SCREEN_CX - hw_span);
-        const int x1 = std::min(SCREEN_W - 1, SCREEN_CX + hw_span);
+        const int x0 = std::max(cx0, SCREEN_CX - hw_span);
+        const int x1 = std::min(cx1, SCREEN_CX + hw_span);
         if (x0 > x1) continue;
         const int len = x1 - x0 + 1;
         uint16_t *const row_dst =
@@ -3969,19 +3701,32 @@ bool frame_base_impl(Rgb565Surface &it, UiColor c) {
         }
       }
 #else
-      if (byte_uniform) {
+      const bool full_width = (cx0 == 0 && cx1 == (SCREEN_W - 1));
+      if (full_width) {
         const size_t off = static_cast<size_t>(cy0) * static_cast<size_t>(SCREEN_W);
-        const size_t nbytes =
-            static_cast<size_t>(cy1 - cy0 + 1) * static_cast<size_t>(SCREEN_W) * sizeof(uint16_t);
-        std::memset(fb + off, static_cast<int>(hw & 0xFFU), nbytes);
+        if (byte_uniform) {
+          const size_t nbytes =
+              static_cast<size_t>(cy1 - cy0 + 1) * static_cast<size_t>(SCREEN_W) * sizeof(uint16_t);
+          std::memset(fb + off, static_cast<int>(hw & 0xFFU), nbytes);
+        } else {
+          const int npx = (cy1 - cy0 + 1) * SCREEN_W;
+          fill_hw16_span(fb + off, npx, hw);
+        }
       } else {
-        const size_t off = static_cast<size_t>(cy0) * static_cast<size_t>(SCREEN_W);
-        const int npx = (cy1 - cy0 + 1) * SCREEN_W;
-        fill_hw16_span(fb + off, npx, hw);
+        const int span_w = cx1 - cx0 + 1;
+        for (int y = cy0; y <= cy1; ++y) {
+          uint16_t *const row_dst =
+              fb + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(cx0);
+          if (byte_uniform) {
+            std::memset(row_dst, static_cast<int>(hw & 0xFFU), static_cast<size_t>(span_w) * sizeof(uint16_t));
+          } else {
+            fill_hw16_span(row_dst, span_w, hw);
+          }
+        }
       }
 #endif
     } else {
-      fill_rect_row_major(it, 0, cy0, SCREEN_W, cy1 - cy0 + 1, c);
+      fill_rect_row_major(it, cx0, cy0, cx1 - cx0 + 1, cy1 - cy0 + 1, c);
     }
   }
   if (t0 != 0) prof_sect_us()[static_cast<size_t>(ProfSect::BASE)] += static_cast<uint32_t>(prof_now_us() - t0);

@@ -19,7 +19,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026122903L
+#define LATTER_CORE_REV 2026122904L
 #endif
 
 #ifndef LATTER_NOINLINE
@@ -148,7 +148,7 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
       "{\"v\":1,\"fw\":\"0.9.0\",\"board\":\"%s\",\"boot_id\":%lu,"
       "\"w\":%d,\"h\":%d,\"shape\":\"%s\",\"ppi\":%d,\"corner_r\":%d,\"art_edge\":%d,"
       "\"audio\":%s,"
-      "\"imu\":%d,\"battery\":%d,\"has_rtc\":%d,\"stationary\":%d,\"wearable\":%d,"
+      "\"imu\":%d,\"battery\":%d,\"has_rtc\":%d,\"stationary\":%d,\"wearable\":%d,\"games\":%d,"
       "\"ips\":%d,\"chip\":\"%s\",\"psram_mb\":%d,"
       "\"video\":{\"hw_jpeg\":%d,\"max_w\":%d,\"max_h\":%d,\"max_fps\":%d,\"grid_fps\":%d},"
       "\"slot_count\":%d,\"card_slot_count\":%d,"
@@ -161,12 +161,15 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
       audio_buf,
       static_cast<int>(LATTER_HAS_IMU), static_cast<int>(LATTER_HAS_BATTERY), static_cast<int>(LATTER_HAS_RTC),
       static_cast<int>(LATTER_IS_STATIONARY), static_cast<int>(LATTER_IS_WEARABLE),
+      static_cast<int>(LATTER_HAS_GAMES),
       static_cast<int>(LATTER_PANEL_IPS), chip, psram_mb,
       video_hw_jpeg, video_max_w, video_max_h, video_max_fps, video_grid_fps,
       static_cast<int>(LATTER_SLOT_COUNT), effective_card_slot_count(),
       grid_cols, grid_rows,
       beacon_buf,
-      kProtocolRev, static_cast<unsigned long>(kFirmwareProtoCapsMask),
+      kProtocolRev,
+      static_cast<unsigned long>(kFirmwareProtoCapsMask |
+                                 (LATTER_HAS_GAMES ? kProtoCapGames : 0U)),
       static_cast<long>(LATTER_CORE_REV), last_reset_reason(),
       static_cast<int>(crash_record_present()), static_cast<int>(firmware_rolled_back()));
   if (len < 0 || static_cast<size_t>(len) >= sizeof(buf)) {

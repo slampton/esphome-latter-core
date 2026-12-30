@@ -7,6 +7,7 @@
 // ==============================================================================
 
 #include "ui_touch_engine.h"
+#include "ui_touch_recognizer.h"
 #include "audio_router.h"
 
 #include <algorithm>
@@ -295,5 +296,68 @@ void enter_cameras_app(int target_tab,
                        latter_core::DeviceRuntimeState &rs,
                        const UiTouchRuntime &rt,
                        uint32_t now_ms);
+
+// Shared IApp swipe/pager & browse fetch helpers (used by page_*.cpp on_swipe / on_hit)
+inline void commit_swipe_gesture(uint32_t now_ms) noexcept {
+  auto &gest = touch_gesture();
+  gest.swipe_committed = true;
+  gest.tap_cancelled = true;
+  gest.last_swipe_ms = now_ms;
+}
+
+inline int step_v_pager_swipe(int cur, int lo, int hi, int v_dir, bool wrap,
+                              int page_id, uint32_t now_ms, bool &changed) noexcept {
+  commit_swipe_gesture(now_ms);
+  return step_pager_index(cur, lo, hi, v_dir, wrap, GestureAxisLock::Vertical, page_id, now_ms, changed);
+}
+
+inline bool step_anim_v_pager_swipe(int cur, int lo, int hi, int v_dir, int page_id,
+                                    uint32_t now_ms, const UiTouchRuntime &rt) {
+  bool changed = false;
+  const int target_pg = step_v_pager_swipe(cur, lo, hi, v_dir, false, page_id, now_ms, changed);
+  auto &rs = latter_core::runtime_state();
+  if (changed) {
+    rs.nav.menu_scroll_active = true;
+    rs.nav.menu_scroll_dir = (target_pg > cur) ? 1 : -1;
+    rs.nav.menu_scroll_target_page = target_pg;
+    latter_core::latter_runtime().menu_scroll_transition(now_ms);
+  } else {
+    rt.schedule_disp();
+  }
+  return true;
+}
+
+inline int step_h_pager_swipe(int cur, int lo, int hi, int h_dir, bool wrap,
+                              int page_id, uint32_t now_ms, bool &changed) noexcept {
+  commit_swipe_gesture(now_ms);
+  return step_pager_index(cur, lo, hi, h_dir, wrap, GestureAxisLock::Horizontal, page_id, now_ms, changed);
+}
+
+inline bool step_anim_h_pager_swipe(int cur, int lo, int hi, int h_dir, int page_id,
+                                    uint32_t now_ms, const UiTouchRuntime &rt) {
+  bool changed = false;
+  const int target_pg = step_h_pager_swipe(cur, lo, hi, h_dir, false, page_id, now_ms, changed);
+  auto &rs = latter_core::runtime_state();
+  if (changed) {
+    rs.nav.menu_scroll_active = true;
+    rs.nav.menu_scroll_dir = (target_pg > cur) ? 1 : -1;
+    rs.nav.menu_scroll_target_page = target_pg;
+    latter_core::latter_runtime().menu_scroll_transition(now_ms);
+  } else {
+    rt.schedule_disp();
+  }
+  return true;
+}
+
+inline int32_t resolve_touch_today_ymd(const UiTouchRuntime &rt) noexcept {
+  if (rt.time_valid && rt.time_year >= 2020) {
+    return latter_core::make_ymd(rt.time_year, rt.time_month, rt.time_day);
+  }
+  return 20260101;
+}
+
+int fetch_music_browse_for_current_view(const latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
+void fetch_area_entities_browse();
+void fetch_area_list_browse();
 
 }  // namespace latter_ui::touch_detail

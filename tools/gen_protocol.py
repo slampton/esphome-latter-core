@@ -525,11 +525,6 @@ def _validate_nvs_tlv(schema: dict[str, Any]) -> tuple[int, dict[str, int]]:
         "ble_beacon_enabled",
         "tools_items",
         "games_items",
-        "high_score_marbles",
-        "high_score_archery",
-        "high_score_bricks",
-        "high_score_blocks",
-        "high_score_drop_four",
     )
     for req in required_internal:
         if req not in out:
@@ -940,7 +935,8 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
         ident = _assert_cpp_ident(f"kProtoCap{_pascal_case(cap_key)}", f"capabilities.{cap_key}")
         lines.append(f"inline constexpr uint32_t {ident} = (1U << {int(bit)}U);")
     lines.append(
-        "inline constexpr uint32_t kFirmwareProtoCapsMask = kProtoCapJsonV1 | kProtoCapHkdfPin;"
+        "inline constexpr uint32_t kFirmwareProtoCapsMask = "
+        "kProtoCapJsonV1 | kProtoCapHkdfPin | kProtoCapIconCache | kProtoCapMultiTouch;"
     )
     lines.append("")
 

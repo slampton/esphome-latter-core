@@ -85,6 +85,7 @@ CONF_BATTERY = "battery"
 CONF_RTC = "rtc"
 CONF_STATIONARY = "stationary"
 CONF_WEARABLE = "wearable"
+CONF_GAMES = "games"
 CONF_VIDEO_STREAM = "video_stream"
 CONF_VIDEO_MAX_DIM = "video_max_dim"
 CONF_HW_JPEG = "hw_jpeg"
@@ -205,6 +206,7 @@ _CAPABILITIES_SCHEMA = cv.Schema(
         cv.Optional(CONF_RTC, default=False): cv.boolean,
         cv.Optional(CONF_STATIONARY, default=False): cv.boolean,
         cv.Optional(CONF_WEARABLE, default=False): cv.boolean,
+        cv.Optional(CONF_GAMES, default=True): cv.boolean,
         cv.Optional(CONF_VIDEO_STREAM, default=True): cv.boolean,
         cv.Optional(CONF_VIDEO_MAX_DIM): _validate_video_max_dim,
         cv.Optional(CONF_HW_JPEG): cv.boolean,
@@ -376,6 +378,15 @@ def _validate_esp32_variant_and_wake(config: dict[str, Any]) -> None:
 def _final_validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
     _validate_esp32_variant_and_wake(config)
     full_cfg = fv.full_config.get(None) or CORE.config or {}
+    caps = config.get(CONF_CAPABILITIES) or {}
+    if not bool(caps.get(CONF_GAMES, True)):
+        audio_files = full_cfg.get("audio_file")
+        if isinstance(audio_files, list):
+            full_cfg["audio_file"] = [
+                af
+                for af in audio_files
+                if not (isinstance(af, dict) and str(af.get(CONF_ID, "")).startswith("sound_sfx_"))
+            ]
     _sync_audio_dac_volume_bounds(config, full_cfg)
     auto_fonts = _auto_fonts_for_config(config)
     for font_entry in full_cfg.get("font") or ():
@@ -716,6 +727,7 @@ def _emit_board_defines(config: dict[str, Any]) -> None:
     _add_bool_define("LATTER_HAS_RTC", bool(caps[CONF_RTC]))
     _add_bool_define("LATTER_IS_STATIONARY", bool(caps[CONF_STATIONARY]))
     _add_bool_define("LATTER_IS_WEARABLE", bool(caps[CONF_WEARABLE]))
+    _add_bool_define("LATTER_HAS_GAMES", bool(caps[CONF_GAMES]))
     if CONF_VIDEO_STREAM in caps:
         _add_bool_define("LATTER_HAS_VIDEO_STREAM", bool(caps[CONF_VIDEO_STREAM]))
     if CONF_VIDEO_MAX_DIM in caps:

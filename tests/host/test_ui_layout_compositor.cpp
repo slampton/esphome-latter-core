@@ -3355,6 +3355,113 @@ void test_screensaver_and_clock_minute_rollover() {
   }
 }
 
+void test_dirty_rect_list_and_xy_scissor() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. 2px alignment + cascading overlap/adjacency merge + 5th-rect minimal-waste merge
+  {
+    DirtyRectList dl{};
+    LATTER_CHECK(dl.empty());
+    dl.add_raw(5, 7, 20, 22, 400, 400);
+    LATTER_CHECK(dl.count == 1U);
+    LATTER_CHECK(dl.rects[0].x0 == 4 && dl.rects[0].y0 == 6 && dl.rects[0].x1 == 21 && dl.rects[0].y1 == 23);
+
+    // Adjacent rect merges cleanly
+    dl.add_raw(22, 6, 40, 23, 400, 400);
+    LATTER_CHECK(dl.count == 1U);
+    LATTER_CHECK(dl.rects[0].x0 == 4 && dl.rects[0].x1 == 41);
+
+    // Add 3 more disjoint rects -> count == 4
+    dl.add_raw(100, 100, 120, 120, 400, 400);
+    dl.add_raw(200, 200, 220, 220, 400, 400);
+    dl.add_raw(300, 300, 320, 320, 400, 400);
+    LATTER_CHECK(dl.count == 4U);
+
+    // Add 5th rect very close to rect (100..120) -> merges with nearest to minimize wasted area, count stays <= 4
+    dl.add_raw(124, 100, 140, 120, 400, 400);
+    LATTER_CHECK(dl.count <= DirtyRectList::kMaxRects);
+    LATTER_CHECK(dl.intersects(125, 105, 135, 115));
+    LATTER_CHECK(!dl.intersects(250, 10, 270, 30));
+    LATTER_CHECK(dl.contains_row(110));
+    LATTER_CHECK(!dl.contains_row(60));
+    const DirtyRect u = dl.bounding_union();
+    LATTER_CHECK(u.x0 == 4 && u.y0 == 6 && u.x1 == 321 && u.y1 == 321);
+  }
+
+  // 2. X+Y scissor enforcement: draws outside clip_x0..clip_x1 & clip_y0..clip_y1 leave sentinel pixels untouched
+  {
+    HostSurfaceFixture fix{};
+    const uint16_t sentinel = encode_hw_rgb565(UiColor(12, 34, 56));
+    fix.fill(sentinel);
+    const int rx0 = 24;
+    const int ry0 = 32;
+    const int rx1 = std::min(SCREEN_W - 24, 143);
+    const int ry1 = std::min(SCREEN_H - 32, 111);
+    set_clip_rect(rx0, ry0, rx1, ry1);
+
+    // Attempt full-screen primitive draws: hline, vline, rect, glass, icon, text
+    fill_rect_row_major(fix.surf, 0, 0, SCREEN_W, SCREEN_H, UiColor(240, 80, 40));
+    fast_hline_blend(fix.surf, 0, SCREEN_W, (ry0 + ry1) / 2, UiColor(0, 200, 255), 180);
+    render_mdi_icon(fix.surf, "mdi:home", rx0, (ry0 + ry1) / 2, 48, UiColor(255, 255, 255), true);
+    fast_print(fix.surf, rx0, (ry0 + ry1) / 2, fix.ctx.font_small, UiColor(255, 255, 255),
+               UiTextAlign::CENTER, "SCISSOR TEST");
+
+    int inside_changed = 0;
+    for (int y = 0; y < SCREEN_H; ++y) {
+      for (int x = 0; x < SCREEN_W; ++x) {
+        const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
+        const bool inside = (x >= rx0 && x <= rx1 && y >= ry0 && y <= ry1);
+        if (inside) {
+          if (px != sentinel) ++inside_changed;
+        } else {
+          LATTER_CHECK(px == sentinel);
+        }
+      }
+    }
+    LATTER_CHECK(inside_changed > 200);
+    reset_clip_rect();
+  }
+
+  // 3. Multi-rect DirtyBandTracker + compositor pass freezes FrameHitTable after pass 0
+  {
+    HostSurfaceFixture fix{};
+    reset_runtime_state();
+    dirty_band() = DirtyBandTracker{};
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::SYSTEM;
+    rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+    populate_frame_context_state(fix.ctx);
+
+    // Prime full frame first
+    FrameRenderPlan plan{};
+    LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
+    LATTER_CHECK(dirty_band().is_full());
+    fix.fill(0U);
+    render_composed_frame(fix.surf, fix.ctx, plan);
+    const uint8_t full_hits = frame_hits().count;
+    LATTER_CHECK(full_hits > 0U);
+
+    // Mark 2 disjoint rects -> prepare_frame_plan yields count == 2, render_composed_frame preserves hits & clips
+    const uint16_t sentinel = encode_hw_rgb565(UiColor(77, 11, 99));
+    std::fill(fix.pixels.begin(), fix.pixels.end(), sentinel);
+    mark_dirty_rect(10, 10, 70, 50);
+    mark_dirty_rect(SCREEN_W - 80, SCREEN_H - 60, SCREEN_W - 12, SCREEN_H - 12);
+    LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
+    LATTER_CHECK(!dirty_band().is_full());
+    LATTER_CHECK(plan.dirty_rects.count == 2U);
+    render_composed_frame(fix.surf, fix.ctx, plan);
+    LATTER_CHECK(frame_hits().count == full_hits);
+    LATTER_CHECK(!frame_hits().frozen);
+    // Center pixel outside both rects must remain untouched sentinel
+    const uint16_t mid_px = fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_CX)];
+    LATTER_CHECK(mid_px == sentinel);
+
+    dirty_band() = DirtyBandTracker{};
+    reset_runtime_state();
+  }
+}
+
 }  // namespace
 
 void run_ui_layout_compositor_tests() {
@@ -3373,6 +3480,7 @@ void run_ui_layout_compositor_tests() {
   test_remote_mode_bar_and_shared_geoms_m2();
   test_remote_compositor_invalidation_and_5s_auto_return();
   test_screensaver_and_clock_minute_rollover();
+  test_dirty_rect_list_and_xy_scissor();
 }
 
 }  // namespace latter_test

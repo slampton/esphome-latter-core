@@ -1,10 +1,11 @@
 #pragma once
 
 // ==============================================================================
-// Latter Material Design Icons (MDI) 1:1 Vector Catalog & Scanline Rasterizer
+// Latter Material Design Icons (MDI) Core Vector Pack & Dynamic PSRAM LRU Cache
 // (include/ui_mdi.h)
-// Pure C++20 (zero ESPHome headers) so host unit tests verify all 7,447 icons
-// standalone. Backed by LZSS-bucketed 24x24 Bezier bytecode in ui_mdi.cpp.
+// Pure C++20 (zero ESPHome headers) so host unit tests verify both the curated
+// baked core pack (~400 icons, ~45 KB .rodata) and the bounded 64-icon PSRAM
+// LRU cache for on-demand exotic MDI bytecode pushed via Protocol v1 `icon_pack`.
 // ==============================================================================
 
 #include <cstddef>
@@ -53,7 +54,18 @@ constexpr uint32_t mdi_icon_hash(std::string_view name) noexcept {
   return any ? h : 0U;
 }
 
+inline constexpr std::size_t kDynamicMdiSlots = 64U;
+inline constexpr std::size_t kDynamicMdiArenaBytes = 24576U;
+inline constexpr std::size_t kDynamicMdiMaxBytecode = 1024U;
+
 std::size_t mdi_catalog_count() noexcept;
+bool has_core_mdi_hash(uint32_t hash) noexcept;
+bool has_core_mdi_icon(std::string_view name) noexcept;
+bool mdi_validate_bytecode(const uint8_t *bytecode, std::size_t len) noexcept;
+bool mdi_install_dynamic_icon(uint32_t hash, const uint8_t *bytecode, std::size_t len) noexcept;
+uint32_t mdi_dynamic_cache_rev() noexcept;
+std::size_t mdi_dynamic_cache_count() noexcept;
+void mdi_dynamic_cache_clear() noexcept;
 bool has_mdi_icon(std::string_view name) noexcept;
 bool rasterize_mdi_icon(std::string_view name, int cx, int cy, int size_px,
                         MdiSpanEmitFn emit_fn, void *user) noexcept;
