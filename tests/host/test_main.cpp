@@ -2,6 +2,7 @@
 
 #include <iostream>
 
+#ifndef LATTER_NO_GAMES_SMOKE_MAIN
 namespace latter_test {
 
 namespace {
@@ -1195,6 +1196,7 @@ bool suite_matches_filter(std::string_view suite_name, std::string_view filter_c
 }  // namespace
 
 }  // namespace latter_test
+#endif  // !LATTER_NO_GAMES_SMOKE_MAIN
 
 int main(int argc, char **argv) {
 #ifdef LATTER_NO_GAMES_SMOKE_MAIN
