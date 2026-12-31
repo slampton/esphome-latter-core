@@ -10,6 +10,7 @@
 #endif
 
 #include "hal_manifest.h"
+#include "latter_prof.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -32,7 +33,7 @@ static constexpr uint32_t kBedtimeIdleTimeoutMs = 15000U;
 inline constexpr bool poll_anchored_tick(uint32_t &anchor_ms, uint32_t now_ms,
                                          uint32_t period_ms) noexcept {
   if (period_ms == 0U) return false;
-  const uint32_t elapsed = now_ms - anchor_ms;
+  const uint32_t elapsed = monotonic_elapsed_ms(now_ms, anchor_ms);
   if (elapsed < period_ms) return false;
   if (anchor_ms == 0U || elapsed >= (period_ms * 2U)) {
     anchor_ms = now_ms;
@@ -51,7 +52,7 @@ inline constexpr bool is_inflight_download_busy(std::string_view inflight_url,
                                                 uint32_t timeout_ms = 15000U) noexcept {
   if (inflight_url.empty()) return false;
   if (started_ms == 0U) return true;
-  return (now_ms - started_ms) < timeout_ms;
+  return monotonic_elapsed_ms(now_ms, started_ms) < timeout_ms;
 }
 
 constexpr bool screensaver_allowed_for_power(uint8_t screensaver_mode,

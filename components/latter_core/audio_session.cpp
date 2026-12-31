@@ -45,7 +45,7 @@ void AudioSessionController::set_play_intent(MusicPlayIntent intent, uint32_t no
 
 MusicPlayIntent AudioSessionController::active_play_intent(uint32_t now_ms) const noexcept {
   if (intent_set_ms_ != 0U &&
-      static_cast<uint32_t>(now_ms - intent_set_ms_) <= kPlayIntentWindowMs) {
+      monotonic_elapsed_ms(now_ms, intent_set_ms_) <= kPlayIntentWindowMs) {
     return play_intent_;
   }
   return MusicPlayIntent::ExternalOrUserExplicit;
@@ -156,14 +156,14 @@ bool AudioSessionController::is_music_visible_on_home_activity(bool is_effective
   if (is_effectively_playing) return true;
   if (paused_for_va_) return true;
   if (is_paused_state && last_live_pause_ms_ != 0U) {
-    return static_cast<uint32_t>(now_ms - last_live_pause_ms_) < kRecentPausedMusicTimeoutMs;
+    return monotonic_elapsed_ms(now_ms, last_live_pause_ms_) < kRecentPausedMusicTimeoutMs;
   }
   return false;
 }
 
 uint32_t AudioSessionController::paused_music_expiry_due_ms(uint32_t now_ms) const noexcept {
   if (paused_for_va_ || last_live_pause_ms_ == 0U) return 0U;
-  const uint32_t el = static_cast<uint32_t>(now_ms - last_live_pause_ms_);
+  const uint32_t el = monotonic_elapsed_ms(now_ms, last_live_pause_ms_);
   return (el < kRecentPausedMusicTimeoutMs) ? (kRecentPausedMusicTimeoutMs - el) : 0U;
 }
 
@@ -249,17 +249,16 @@ AudioArbitratorActions AudioPathArbitrator::step(uint32_t now_ms,
 
   // 1. Acoustic Echo Gate multi-stage drain -> speaker mute -> 30ms settle -> mic unmute
   if (echo_stage_ == EchoGateStage::DrainSources) {
-    const uint32_t elapsed = static_cast<uint32_t>(now_ms - echo_stage_start_ms_);
+    const uint32_t elapsed = monotonic_elapsed_ms(now_ms, echo_stage_start_ms_);
     if ((!in.ann_has_buffered && !in.snd_has_buffered) || elapsed >= echo_source_timeout_ms_) {
       echo_stage_ = EchoGateStage::QuietSpeaker;
       echo_stage_start_ms_ = non_zero_ms_(now_ms);
     }
   }
   if (echo_stage_ == EchoGateStage::QuietSpeaker) {
-    const uint32_t elapsed = static_cast<uint32_t>(now_ms - echo_stage_start_ms_);
+    const uint32_t elapsed = monotonic_elapsed_ms(now_ms, echo_stage_start_ms_);
     const uint32_t last_loud = echo_last_loud_ms().load(std::memory_order_relaxed);
-    const uint32_t raw_quiet = static_cast<uint32_t>(now_ms - last_loud);
-    const uint32_t quiet_ms = (raw_quiet < 0x80000000U) ? raw_quiet : 0U;
+    const uint32_t quiet_ms = monotonic_elapsed_ms(now_ms, last_loud);
     if (!in.phys_spk_has_buffered ||
         quiet_ms > kEchoQuietSilenceGapMs ||
         elapsed >= kEchoQuietSpeakerTimeoutMs) {
@@ -268,7 +267,7 @@ AudioArbitratorActions AudioPathArbitrator::step(uint32_t now_ms,
       echo_stage_start_ms_ = non_zero_ms_(now_ms);
     }
   } else if (echo_stage_ == EchoGateStage::SettleUnmute) {
-    const uint32_t elapsed = static_cast<uint32_t>(now_ms - echo_stage_start_ms_);
+    const uint32_t elapsed = monotonic_elapsed_ms(now_ms, echo_stage_start_ms_);
     if (elapsed >= kEchoSettleUnmuteMs) {
       echo_stage_ = EchoGateStage::Inactive;
       echo_stage_start_ms_ = 0U;
@@ -283,7 +282,7 @@ AudioArbitratorActions AudioPathArbitrator::step(uint32_t now_ms,
 
   // 2. Media Pause Settle (<=500ms mixer drain -> media_idle_finish)
   if (pause_settle_start_ms_ != 0U) {
-    const uint32_t elapsed = static_cast<uint32_t>(now_ms - pause_settle_start_ms_);
+    const uint32_t elapsed = monotonic_elapsed_ms(now_ms, pause_settle_start_ms_);
     if (!in.media_mixer_running || elapsed >= kPauseSettleTimeoutMs) {
       pause_settle_start_ms_ = 0U;
       out.run_media_idle_finish = true;
@@ -292,7 +291,7 @@ AudioArbitratorActions AudioPathArbitrator::step(uint32_t now_ms,
 
   // 3. Media Idle Debounce (default 1200ms -> media_idle_finish)
   if (idle_debounce_start_ms_ != 0U) {
-    const uint32_t elapsed = static_cast<uint32_t>(now_ms - idle_debounce_start_ms_);
+    const uint32_t elapsed = monotonic_elapsed_ms(now_ms, idle_debounce_start_ms_);
     if (elapsed >= idle_debounce_delay_ms_) {
       idle_debounce_start_ms_ = 0U;
       out.run_media_idle_finish = true;
@@ -301,7 +300,7 @@ AudioArbitratorActions AudioPathArbitrator::step(uint32_t now_ms,
 
   // 4. Announcement 6s Stall Watchdog ([PROF:AUDIO_STALL])
   if (stall_check_start_ms_ != 0U) {
-    const uint32_t elapsed = static_cast<uint32_t>(now_ms - stall_check_start_ms_);
+    const uint32_t elapsed = monotonic_elapsed_ms(now_ms, stall_check_start_ms_);
     if (elapsed >= kAnnounceStallTimeoutMs) {
       stall_check_start_ms_ = 0U;
       if (in.mp_announcing && !in.ann_has_buffered) {

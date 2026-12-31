@@ -984,6 +984,46 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   LATTER_CHECK(rt_cpp.find("audio-file://sound_intercom") != std::string::npos);
   LATTER_CHECK(rt_cpp.find("SoundStage::ChimeIntercomGap") != std::string::npos);
   LATTER_CHECK(rt_cpp.find("LatterRuntime::stop_alert_chime(") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("this->step_sound_fsm_(::esphome::millis())") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("this->step_audio_hw_fsm_(::esphome::millis())") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("this->step_va_drain_fsm_(::esphome::millis())") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("this->step_va_flow_fsm_(::esphome::millis())") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("this->step_power_fsm_(::esphome::millis())") != std::string::npos);
+  LATTER_CHECK(rt_cpp.find("monotonic_elapsed_ms(now_ms, this->sound_stage_ms_)") != std::string::npos);
+
+  // Wrap-safe monotonic elapsed duration & stale-loop-timestamp underflow protection
+  {
+    static_assert(latter_core::monotonic_elapsed_ms(1050U, 1000U) == 50U);
+    static_assert(latter_core::monotonic_elapsed_ms(1000U, 1000U) == 0U);
+    // Stale cached loop timestamp trailing a fresher FSM continuation millis() must clamp to 0 (never 0xFFFFFFFF)
+    static_assert(latter_core::monotonic_elapsed_ms(1000U, 1001U) == 0U);
+    static_assert(latter_core::monotonic_elapsed_ms(1000U, 1050U) == 0U);
+    // 49.7-day uint32_t wraparound stays exact in both directions
+    static_assert(latter_core::monotonic_elapsed_ms(10U, 0xFFFFFFF0U) == 26U);
+    static_assert(latter_core::monotonic_elapsed_ms(0xFFFFFFF0U, 10U) == 0U);
+
+    uint32_t anchor = 1005U;
+    LATTER_CHECK(!latter_core::poll_anchored_tick(anchor, 1000U, 200U));
+    LATTER_CHECK(anchor == 1005U);
+    LATTER_CHECK(latter_core::poll_anchored_tick(anchor, 1205U, 200U));
+    LATTER_CHECK(anchor == 1205U);
+    LATTER_CHECK(latter_core::is_inflight_download_busy("http://x", 1005U, 1000U, 15000U));
+
+    latter_core::MwwStartGuard mww_g{};
+    mww_g.note_started(1005U);
+    LATTER_CHECK(!mww_g.can_start(false, 1000U));
+    LATTER_CHECK(mww_g.can_start(false, 1505U));
+
+    auto &arb = latter_core::audio_arbitrator();
+    arb.reset();
+    arb.arm_echo_gate(1005U, 1500U);
+    latter_core::AudioArbitratorInputs in_busy{};
+    in_busy.snd_has_buffered = true;
+    const auto stale_act = arb.step(1000U, in_busy);
+    LATTER_CHECK(!stale_act.mute_speaker_path && !stale_act.unmute_mic);
+    LATTER_CHECK(arb.echo_stage() == latter_core::EchoGateStage::DrainSources);
+    arb.reset();
+  }
   LATTER_CHECK(rt_cpp.find("audio-file://sound_timer") != std::string::npos);
   LATTER_CHECK(rt_cpp.find("LatterRuntime::start_dictation(") != std::string::npos);
   const size_t step1s_pos = audio_sess_cpp.find("Audio1sSupervisorController::step_1s(");
@@ -1017,7 +1057,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026123004L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026123005L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();

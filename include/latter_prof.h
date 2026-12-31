@@ -75,6 +75,15 @@ inline uint32_t hal_millis_now() {
 #endif
 }
 
+// Wrap-safe monotonic elapsed duration across 49.7-day uint32_t millis() rollover.
+// Clamps to 0 when `now_ms` slightly trails `start_ms` (e.g., an earlier FSM step, callback,
+// or worker thread stamped a fresher millis() than a cached loop timestamp), preventing
+// 0xFFFFFFFF (4.29e9 ms) underflow from falsely firing timeout guards.
+inline constexpr uint32_t monotonic_elapsed_ms(uint32_t now_ms, uint32_t start_ms) noexcept {
+  const uint32_t diff = static_cast<uint32_t>(now_ms - start_ms);
+  return (diff < 0x80000000U) ? diff : 0U;
+}
+
 inline constexpr uint32_t kProfilerDefaultTimeoutMs = 24UL * 3600UL * 1000UL;
 
 struct ProfilerTimerState {
@@ -124,14 +133,14 @@ inline bool profiler_is_expired(uint32_t now_ms) {
   const auto &st = profiler_timer_state();
   if (!st.armed) return false;
   if (st.timeout_ms == 0U) return true;
-  return static_cast<uint32_t>(now_ms - st.started_ms) >= st.timeout_ms;
+  return monotonic_elapsed_ms(now_ms, st.started_ms) >= st.timeout_ms;
 }
 
 inline uint32_t profiler_remaining_sec(uint32_t now_ms) {
   if (!profiler_enabled()) return 0U;
   const auto &st = profiler_timer_state();
   if (!st.armed) return 0U;
-  const uint32_t elapsed = static_cast<uint32_t>(now_ms - st.started_ms);
+  const uint32_t elapsed = monotonic_elapsed_ms(now_ms, st.started_ms);
   if (elapsed >= st.timeout_ms) return 0U;
   const uint32_t rem = st.timeout_ms - elapsed;
   return (rem / 1000U) + ((rem % 1000U) != 0U ? 1U : 0U);

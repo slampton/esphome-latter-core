@@ -163,7 +163,7 @@ struct MwwStartGuard {
       pending = false;
       return false;
     }
-    if (pending && (now_ms - started_ms < kPendingTimeoutMs)) {
+    if (pending && (monotonic_elapsed_ms(now_ms, started_ms) < kPendingTimeoutMs)) {
       return false;
     }
     pending = false;
@@ -403,7 +403,7 @@ class AudioPathArbitrator {
   void clear_explicit_pause() noexcept { explicit_pause_ms_ = 0U; }
   bool in_explicit_pause_window(uint32_t now_ms) const noexcept {
     return explicit_pause_ms_ != 0U &&
-           static_cast<uint32_t>(now_ms - explicit_pause_ms_) <= kExplicitPauseFastIdleWindowMs;
+           monotonic_elapsed_ms(now_ms, explicit_pause_ms_) <= kExplicitPauseFastIdleWindowMs;
   }
   bool media_idle_debounce_active() const noexcept {
     return idle_debounce_start_ms_ != 0U || pause_settle_start_ms_ != 0U;

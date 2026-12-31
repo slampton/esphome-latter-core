@@ -163,7 +163,7 @@ void LatterRuntime::loop() {
   ota_handshake_wake().poll(now);
   hal::hal_power_sleep().poll_loop(now);
   if (s.last_ms != 0U) {
-    const uint32_t gap = now - s.last_ms;
+    const uint32_t gap = monotonic_elapsed_ms(now, s.last_ms);
     const int b = gap < 20U ? 0 : gap < 50U ? 1 : gap < 200U ? 2 : gap < 1000U ? 3 : 4;
     s.gaps[b]++;
   }
@@ -171,14 +171,16 @@ void LatterRuntime::loop() {
   s.passes++;
   if (::esphome::HighFrequencyLoopRequester::is_high_frequency()) s.hf_passes++;
 
-  // Fast non-blocking audio & power FSMs
-  audio_arbitrator().poll_loop(now);
-  if (this->audio_hw_stage_ != AudioHwStage::Idle) this->step_audio_hw_fsm_(now);
-  if (this->va_drain_stage_ != VaDrainStage::Idle) this->step_va_drain_fsm_(now);
-  if (this->va_flow_stage_ != VaFlowStage::Idle) this->step_va_flow_fsm_(now);
-  if (this->sound_stage_ != SoundStage::Idle) this->step_sound_fsm_(now);
-  if (this->power_stage_ != PowerStage::Idle) this->step_power_fsm_(now);
-  if (this->remote_art_wait_stage_ != 0U) this->step_remote_art_wait_(now);
+  // Fast non-blocking audio & power FSMs — each stepper reads a fresh millis() so an
+  // earlier FSM continuation (e.g., I2C codec unmute -> StartChimeClip) never hands a
+  // downstream stepper a stale timestamp older than the stage_ms_ it just stamped.
+  audio_arbitrator().poll_loop(::esphome::millis());
+  if (this->audio_hw_stage_ != AudioHwStage::Idle) this->step_audio_hw_fsm_(::esphome::millis());
+  if (this->va_drain_stage_ != VaDrainStage::Idle) this->step_va_drain_fsm_(::esphome::millis());
+  if (this->va_flow_stage_ != VaFlowStage::Idle) this->step_va_flow_fsm_(::esphome::millis());
+  if (this->sound_stage_ != SoundStage::Idle) this->step_sound_fsm_(::esphome::millis());
+  if (this->power_stage_ != PowerStage::Idle) this->step_power_fsm_(::esphome::millis());
+  if (this->remote_art_wait_stage_ != 0U) this->step_remote_art_wait_(::esphome::millis());
 
   // High-frequency loop requester while fast audio/power FSMs or VA wake-word/mic streaming
   // need sub-16ms stepping (keeps ESPHome VoiceAssistant & APIServer draining audio cleanly).
@@ -206,51 +208,53 @@ void LatterRuntime::loop() {
     this->audio_hf_held_ = false;
   }
 
+  const uint32_t tick_now = ::esphome::millis();
+
   // UI animation & live video frame consumer (15 ms gate aligns cleanly with ESPHome's 16 ms
   // Phase-B loop tick without 2x aliasing to 32/64 ms; FrameCadenceController enforces exact gaps)
-  if (ui_anim_poller_running() && (now - this->last_anim_20ms_ >= 15U)) {
-    this->last_anim_20ms_ = now;
+  if (ui_anim_poller_running() && (monotonic_elapsed_ms(tick_now, this->last_anim_20ms_) >= 15U)) {
+    this->last_anim_20ms_ = tick_now;
     auto &ui = ui_bridge();
-    ui.step_cadence_20ms(now);
-    if (!ui.should_defer_video_frame_for_touch(now) && video_client().consume_frame_dirty()) {
+    ui.step_cadence_20ms(tick_now);
+    if (!ui.should_defer_video_frame_for_touch(tick_now) && video_client().consume_frame_dirty()) {
       const auto &rs = runtime_state();
-      if (is_camera_stream_visible(rs, ui.is_pin_pad_open(), now)) {
+      if (is_camera_stream_visible(rs, ui.is_pin_pad_open(), tick_now)) {
         ui.schedule_video_band_disp_update(rs.cameras.video_y0, rs.cameras.video_y1);
       }
     }
   }
 
   // Screensaver animation cadence (15 ms gate matches ESPHome 16 ms Phase-B cadence)
-  if (this->ss_anim_on_ && (now - this->last_ss_anim_20ms_ >= 15U)) {
-    this->last_ss_anim_20ms_ = now;
-    ui_bridge().step_cadence_screensaver_20ms(now);
+  if (this->ss_anim_on_ && (monotonic_elapsed_ms(tick_now, this->last_ss_anim_20ms_) >= 15U)) {
+    this->last_ss_anim_20ms_ = tick_now;
+    ui_bridge().step_cadence_screensaver_20ms(tick_now);
   }
 
   // 200 ms IMU motion / raise-to-wake / shake tool detector
 #if LATTER_HAS_IMU
-  if (this->motion_poller_active_ && poll_anchored_tick(this->last_motion_200ms_, now, 200U)) {
-    this->tick_motion_200ms_(now);
+  if (this->motion_poller_active_ && poll_anchored_tick(this->last_motion_200ms_, tick_now, 200U)) {
+    this->tick_motion_200ms_(tick_now);
   }
 #endif
 
   // 250 ms / 1000 ms adaptive fast UI supervisor
   if (this->fast_tick_interval_ms_ > 0U &&
-      poll_anchored_tick(this->last_fast_tick_ms_, now, this->fast_tick_interval_ms_)) {
-    this->tick_250ms_(now);
+      poll_anchored_tick(this->last_fast_tick_ms_, tick_now, this->fast_tick_interval_ms_)) {
+    this->tick_250ms_(tick_now);
   }
 
   // 1 s universal power, PMU, alarm & audio supervisor
-  if (poll_anchored_tick(this->last_1s_ms_, now, 1000U)) {
-    this->tick_1s_(now);
+  if (poll_anchored_tick(this->last_1s_ms_, tick_now, 1000U)) {
+    this->tick_1s_(tick_now);
   }
 
   // 60 s link report & telemetry heartbeat
-  if (poll_anchored_tick(this->last_60s_ms_, now, 60000U)) {
-    this->tick_60s_(now);
+  if (poll_anchored_tick(this->last_60s_ms_, tick_now, 60000U)) {
+    this->tick_60s_(tick_now);
   }
 
   // 5 min periodic display brightness sync (sun/schedule drift guard)
-  if (poll_anchored_tick(this->last_5min_ms_, now, 300000U)) {
+  if (poll_anchored_tick(this->last_5min_ms_, tick_now, 300000U)) {
     if (runtime_state().nav.display_power_state != 2) {
       this->sync_display_brightness(false);
     }
@@ -912,7 +916,7 @@ void LatterRuntime::on_sound_player_play() noexcept {
     const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
     log_chime_prof_("CHIME_SP_PLAY", static_cast<int>(this->pending_chime_),
                     static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
-                    ::esphome::millis() - this->sound_stage_ms_, sp_st,
+                    monotonic_elapsed_ms(::esphome::millis(), this->sound_stage_ms_), sp_st,
                     this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_);
   }
   this->sync_output_volume(0);
@@ -932,7 +936,7 @@ void LatterRuntime::on_sound_player_idle() noexcept {
     const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
     log_chime_prof_("CHIME_SP_IDLE", static_cast<int>(this->pending_chime_),
                     static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
-                    ::esphome::millis() - this->sound_stage_ms_, sp_st,
+                    monotonic_elapsed_ms(::esphome::millis(), this->sound_stage_ms_), sp_st,
                     this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
                     chime_running ? 1 : 0);
   }
@@ -2801,7 +2805,7 @@ void LatterRuntime::stop_alert_chime() noexcept {
   const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
   log_chime_prof_("CHIME_STOP", static_cast<int>(this->pending_chime_),
                   static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
-                  now_ms - this->sound_stage_ms_, sp_st,
+                  monotonic_elapsed_ms(now_ms, this->sound_stage_ms_), sp_st,
                   this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
                   pending_chime_cont ? 1 : 0);
   if (sp.command_fn != nullptr) sp.command_fn(sp.ctx, kMpCmdStop, false);
@@ -3216,12 +3220,13 @@ void LatterRuntime::execute_remote_art_fetch_check_() noexcept {
 
 void LatterRuntime::step_remote_art_wait_(uint32_t now_ms) noexcept {
   if (this->remote_art_wait_stage_ == 1U) {
-    if (!this->is_local_mp_playing() || (now_ms - this->remote_art_wait_ms_ >= 2500U)) {
+    if (!this->is_local_mp_playing() ||
+        (monotonic_elapsed_ms(now_ms, this->remote_art_wait_ms_) >= 2500U)) {
       this->remote_art_wait_stage_ = 2U;
       this->remote_art_wait_ms_ = now_ms;
     }
   } else if (this->remote_art_wait_stage_ == 2U) {
-    if (now_ms - this->remote_art_wait_ms_ >= 250U) {
+    if (monotonic_elapsed_ms(now_ms, this->remote_art_wait_ms_) >= 250U) {
       this->remote_art_wait_stage_ = 0U;
       this->fetch_remote_art_pending_ = false;
       const auto &rs = runtime_state();
@@ -3904,14 +3909,14 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
       const bool spk_run =
           this->phys_spk_.is_running_fn != nullptr &&
           this->phys_spk_.is_running_fn(this->phys_spk_.ctx);
-      if (spk_run || (now_ms - this->audio_hw_stage_ms_ >= 200U)) {
+      if (spk_run || (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) >= 200U)) {
         this->audio_hw_stage_ = AudioHwStage::WaitPaBiasSettle;
         this->audio_hw_stage_ms_ = now_ms;
       }
       return;
     }
     case AudioHwStage::WaitPaBiasSettle:
-      if (now_ms - this->audio_hw_stage_ms_ < 30U) return;
+      if (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) < 30U) return;
       this->audio_hw_desired_ =
           resolve_audio_hw_state(now_ms, capture_audio_hw_snapshot(), this->audio_hw_flags_);
       if (!audio_codec_wake_retry_pending() && this->audio_hw_desired_.speaker_path_on) {
@@ -3924,7 +3929,7 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
       this->finish_audio_hw_mww_stage_(now_ms);
       return;
     case AudioHwStage::WaitMwwAdcSettle:
-      if (now_ms - this->audio_hw_stage_ms_ < 25U) return;
+      if (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) < 25U) return;
       this->apply_wake_word_sensitivities();
       if (this->mww_start_guard_.can_start(this->is_mww_running(), now_ms) &&
           should_wake_word_run(now_ms, capture_audio_hw_snapshot())) {
@@ -3946,7 +3951,7 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
     case AudioHwStage::WaitMicRunning: {
       const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
                            this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
-      if (!mic_run && (now_ms - this->audio_hw_stage_ms_ < 100U)) return;
+      if (!mic_run && (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) < 100U)) return;
       hal::hal_audio_codec().latch_adc_csm();
       boot_timing_note(BootMilestone::MWW_ARMED, now_ms);
       if (audio_session().phase() == AudioSessionPhase::Idle) {
@@ -3970,7 +3975,7 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
         this->audio_hw_stage_ = AudioHwStage::Idle;
         return;
       }
-      const uint32_t elapsed = now_ms - this->audio_hw_stage_ms_;
+      const uint32_t elapsed = monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_);
       if ((this->is_mww_running() || this->is_va_running()) && elapsed < 300U) {
         return;
       }
@@ -4001,7 +4006,7 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
       }
       const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
                            this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
-      if (!mic_run && (now_ms - this->audio_hw_stage_ms_ < 100U)) return;
+      if (!mic_run && (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) < 100U)) return;
       hal::hal_audio_codec().latch_adc_csm();
       this->audio_hw_stage_ = AudioHwStage::Idle;
       return;
@@ -4015,7 +4020,8 @@ void LatterRuntime::step_va_drain_fsm_(uint32_t now_ms) noexcept {
     case VaDrainStage::Idle:
       return;
     case VaDrainStage::WaitAnnounceStart:
-      if (this->is_local_mp_announcing() || (now_ms - this->va_drain_stage_ms_ >= 3000U)) {
+      if (this->is_local_mp_announcing() ||
+          (monotonic_elapsed_ms(now_ms, this->va_drain_stage_ms_) >= 3000U)) {
         if (!v.active && !cam_call_active() && !cam_listen_active()) {
           this->va_drain_stage_ = VaDrainStage::WaitNotAnnouncing;
           this->va_drain_stage_ms_ = now_ms;
@@ -4026,7 +4032,7 @@ void LatterRuntime::step_va_drain_fsm_(uint32_t now_ms) noexcept {
       return;
     case VaDrainStage::WaitNotAnnouncing:
       if (!this->is_local_mp_announcing() || (!v.active && !v.tts_received) ||
-          (now_ms - this->va_drain_stage_ms_ >= 60000U)) {
+          (monotonic_elapsed_ms(now_ms, this->va_drain_stage_ms_) >= 60000U)) {
         this->va_drain_stage_ = VaDrainStage::WaitAnnMixerDrain;
         this->va_drain_stage_ms_ = now_ms;
       }
@@ -4034,14 +4040,18 @@ void LatterRuntime::step_va_drain_fsm_(uint32_t now_ms) noexcept {
     case VaDrainStage::WaitAnnMixerDrain: {
       const uint32_t timeout_ms = (this->announcement_buffer_s_ + 2U) * 1000U;
       if (!spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]) ||
-          (!v.active && !v.tts_received) || (now_ms - this->va_drain_stage_ms_ >= timeout_ms)) {
+          (!v.active && !v.tts_received) ||
+          (monotonic_elapsed_ms(now_ms, this->va_drain_stage_ms_) >= timeout_ms)) {
         this->va_drain_stage_ = VaDrainStage::WaitPhysSpkDrain;
         this->va_drain_stage_ms_ = now_ms;
       }
       return;
     }
     case VaDrainStage::WaitPhysSpkDrain:
-      if (spk_unplayed_(this->phys_spk_) && (now_ms - this->va_drain_stage_ms_ < 350U)) return;
+      if (spk_unplayed_(this->phys_spk_) &&
+          (monotonic_elapsed_ms(now_ms, this->va_drain_stage_ms_) < 350U)) {
+        return;
+      }
       this->va_drain_stage_ = VaDrainStage::Idle;
       {
         const bool start_pending =
@@ -4069,7 +4079,10 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
       return;
     case VaFlowStage::PauseWaitMixer: {
       const auto &mm = this->mixers_[static_cast<size_t>(MixerSlot::Media)];
-      if (spk_running_unplayed_(mm) && (now_ms - this->va_flow_stage_ms_ < 200U)) return;
+      if (spk_running_unplayed_(mm) &&
+          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 200U)) {
+        return;
+      }
       if (!media_state().is_local && media_state().state == "playing") {
         this->va_flow_stage_ = VaFlowStage::PauseWaitRemoteEcho;
         this->va_flow_stage_ms_ = now_ms;
@@ -4086,7 +4099,7 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
       return;
     }
     case VaFlowStage::PauseWaitRemoteEcho:
-      if (now_ms - this->va_flow_stage_ms_ < 150U) return;
+      if (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 150U) return;
       this->va_flow_stage_ = VaFlowStage::Idle;
       {
         const AudioHwCont c = this->va_pause_cont_;
@@ -4099,7 +4112,10 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
       }
       return;
     case VaFlowStage::CancelWaitIdle:
-      if (this->is_local_mp_not_idle() && (now_ms - this->va_flow_stage_ms_ < 450U)) return;
+      if (this->is_local_mp_not_idle() &&
+          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 450U)) {
+        return;
+      }
       this->va_flow_stage_ = VaFlowStage::Idle;
       this->abort_va();
       cancel_va_session_state(true);
@@ -4109,7 +4125,10 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
       this->start_sync_audio_hw_(kHwHintNone, AudioHwCont::ResumeMusicAfterDrain);
       return;
     case VaFlowStage::ResumeWaitPhysDrain:
-      if (spk_unplayed_(this->phys_spk_) && (now_ms - this->va_flow_stage_ms_ < 350U)) return;
+      if (spk_unplayed_(this->phys_spk_) &&
+          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 350U)) {
+        return;
+      }
       this->resume_music_active_ = false;
       this->va_flow_stage_ =
           this->va_restore_pending_ ? VaFlowStage::VaRestoreDelay : VaFlowStage::Idle;
@@ -4122,7 +4141,8 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
         this->va_flow_stage_ = VaFlowStage::Idle;
         return;
       }
-      if (!this->resume_music_active_ || (now_ms - this->va_flow_stage_ms_ >= 4000U)) {
+      if (!this->resume_music_active_ ||
+          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) >= 4000U)) {
         this->va_flow_stage_ = VaFlowStage::VaRestoreDelay;
         this->va_flow_stage_ms_ = now_ms;
       }
@@ -4132,7 +4152,7 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
         this->va_flow_stage_ = VaFlowStage::Idle;
         return;
       }
-      if (now_ms - this->va_flow_stage_ms_ < 1500U) return;
+      if (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 1500U) return;
       this->va_restore_pending_ = false;
       this->va_flow_stage_ = VaFlowStage::Idle;
       {
@@ -4156,7 +4176,10 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
       }
       return;
     case VaFlowStage::VaEndWaitStop:
-      if (this->is_va_running() && (now_ms - this->va_flow_stage_ms_ < 25000U)) return;
+      if (this->is_va_running() &&
+          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 25000U)) {
+        return;
+      }
       this->va_flow_stage_ = VaFlowStage::Idle;
       if (!this->is_va_running()) {
         if (handle_va_end_dictation_cleanup(now_ms)) {
@@ -4177,7 +4200,7 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
       }
       return;
     case VaFlowStage::AnnPreBoostMute:
-      if (now_ms - this->va_flow_stage_ms_ < 300U) return;
+      if (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 300U) return;
       this->va_flow_stage_ = VaFlowStage::Idle;
       audio_arbitrator().clear_dma_drain_mute();
       this->finish_announcement_after_mute_(now_ms);
@@ -4192,25 +4215,25 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
     case SoundStage::Idle:
       return;
     case SoundStage::AlarmPreBoostMute:
-      if (now_ms - this->sound_stage_ms_ < 300U) return;
+      if (monotonic_elapsed_ms(now_ms, this->sound_stage_ms_) < 300U) return;
       this->sound_stage_ = SoundStage::Idle;
       audio_arbitrator().clear_dma_drain_mute();
       this->start_sync_audio_hw_(kHwHintForceSpeaker, AudioHwCont::StartAlarmClip);
       return;
     case SoundStage::AlarmWaitPlayStart:
-      if (sp_playing || (now_ms - this->sound_stage_ms_ >= 500U)) {
+      if (sp_playing || (monotonic_elapsed_ms(now_ms, this->sound_stage_ms_) >= 500U)) {
         this->sound_stage_ = SoundStage::AlarmWaitClipEnd;
         this->sound_stage_ms_ = now_ms;
       }
       return;
     case SoundStage::AlarmWaitClipEnd:
-      if (!sp_playing || (now_ms - this->sound_stage_ms_ >= 8000U)) {
+      if (!sp_playing || (monotonic_elapsed_ms(now_ms, this->sound_stage_ms_) >= 8000U)) {
         this->sound_stage_ = SoundStage::AlarmInterClipGap;
         this->sound_stage_ms_ = now_ms;
       }
       return;
     case SoundStage::AlarmInterClipGap:
-      if (now_ms - this->sound_stage_ms_ < 800U) return;
+      if (monotonic_elapsed_ms(now_ms, this->sound_stage_ms_) < 800U) return;
       {
         const auto &rs = runtime_state();
         if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active) {
@@ -4226,7 +4249,7 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         this->stop_alert_chime();
         return;
       }
-      if (now_ms - this->sound_stage_ms_ < 300U) return;
+      if (monotonic_elapsed_ms(now_ms, this->sound_stage_ms_) < 300U) return;
       this->sound_stage_ = SoundStage::Idle;
       audio_arbitrator().clear_dma_drain_mute();
       this->start_sync_audio_hw_(kHwHintForceSpeaker | kHwHintAlertChimeVol,
@@ -4240,7 +4263,7 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       }
       const auto &snd_mix = this->mixers_[static_cast<size_t>(MixerSlot::Sound)];
       const bool sound_active = sp_playing || spk_running_unplayed_(snd_mix);
-      const uint32_t dt = now_ms - this->sound_stage_ms_;
+      const uint32_t dt = monotonic_elapsed_ms(now_ms, this->sound_stage_ms_);
       if (sound_active || (dt >= 1500U)) {
         const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
         log_chime_prof_("CHIME_WAIT_START_DONE", static_cast<int>(this->pending_chime_),
@@ -4258,7 +4281,7 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         this->stop_alert_chime();
         return;
       }
-      const uint32_t dt = now_ms - this->sound_stage_ms_;
+      const uint32_t dt = monotonic_elapsed_ms(now_ms, this->sound_stage_ms_);
       if (!sp_playing || (dt >= 5000U)) {
         const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
         log_chime_prof_("CHIME_CLIP_END", static_cast<int>(this->pending_chime_),
@@ -4279,7 +4302,7 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       }
       const auto &snd_mix = this->mixers_[static_cast<size_t>(MixerSlot::Sound)];
       const bool mix_busy = spk_running_unplayed_(snd_mix);
-      const uint32_t dt = now_ms - this->sound_stage_ms_;
+      const uint32_t dt = monotonic_elapsed_ms(now_ms, this->sound_stage_ms_);
       if (!mix_busy || (dt >= 2500U)) {
         const auto &prefs = persisted_prefs();
         const auto &rs = runtime_state();
@@ -4315,7 +4338,7 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         return;
       }
       // 1.42 s intercom chime (fully drained out of mixer) + 2.4 s quiet pause between rings
-      const uint32_t dt = now_ms - this->sound_stage_ms_;
+      const uint32_t dt = monotonic_elapsed_ms(now_ms, this->sound_stage_ms_);
       if (dt < 2400U) return;
       const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
       log_chime_prof_("CHIME_GAP_FIRE", static_cast<int>(this->pending_chime_),
@@ -4325,19 +4348,18 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       this->run_audio_hw_cont_(AudioHwCont::StartChimeClip);
       return;
     }
-    case SoundStage::ChimeTailDrain:
+    case SoundStage::ChimeTailDrain: {
+      const uint32_t dt = monotonic_elapsed_ms(now_ms, this->sound_stage_ms_);
       if (this->is_local_mp_playing()) {
-        if (now_ms - this->sound_stage_ms_ < 260U) return;
+        if (dt < 260U) return;
       } else {
-        if (spk_unplayed_(this->phys_spk_) && (now_ms - this->sound_stage_ms_ < 300U)) return;
+        if (spk_unplayed_(this->phys_spk_) && (dt < 300U)) return;
       }
-      {
-        const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
-        log_chime_prof_("CHIME_TAIL_DONE", static_cast<int>(this->pending_chime_),
-                        static_cast<int>(this->audio_hw_stage_),
-                        static_cast<int>(this->sound_stage_), now_ms - this->sound_stage_ms_, sp_st,
-                        this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_);
-      }
+      const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+      log_chime_prof_("CHIME_TAIL_DONE", static_cast<int>(this->pending_chime_),
+                      static_cast<int>(this->audio_hw_stage_),
+                      static_cast<int>(this->sound_stage_), dt, sp_st,
+                      this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_);
       this->sound_stage_ = SoundStage::Idle;
       runtime_state().alert.chime_active = false;
       this->sync_audio_hw(kHwHintNone);
@@ -4345,15 +4367,16 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         audio_arbitrator().arm_media_idle_debounce(now_ms);
       }
       return;
+    }
     case SoundStage::StopAlarmWaitMixer:
       if (!spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]) ||
-          (now_ms - this->sound_stage_ms_ >= 1500U)) {
+          (monotonic_elapsed_ms(now_ms, this->sound_stage_ms_) >= 1500U)) {
         this->sound_stage_ = SoundStage::StopAlarmDmaFlush;
         this->sound_stage_ms_ = now_ms;
       }
       return;
     case SoundStage::StopAlarmDmaFlush:
-      if (now_ms - this->sound_stage_ms_ < 300U) return;
+      if (monotonic_elapsed_ms(now_ms, this->sound_stage_ms_) < 300U) return;
       this->sound_stage_ = SoundStage::Idle;
       audio_arbitrator().clear_dma_drain_mute();
       this->sync_audio_hw(kHwHintNone);
@@ -4372,7 +4395,7 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
         this->power_stage_ = PowerStage::Idle;
         return;
       }
-      if (now_ms - this->power_stage_ms_ < 1000U) return;
+      if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 1000U) return;
       this->power_stage_ms_ = now_ms;
       if (rs.nav.hibernate_countdown_val > 1) {
         rs.nav.hibernate_countdown_val--;
@@ -4383,7 +4406,7 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       this->enter_deep_sleep();
       return;
     case PowerStage::HibPreSleepDelay:
-      if (now_ms - this->power_stage_ms_ < 1000U) return;
+      if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 1000U) return;
       hibernate_ui_prepared() = false;
       this->power_stage_ = PowerStage::HibWaitPwrKeyRelease;
       this->power_stage_ms_ = now_ms;
@@ -4391,7 +4414,7 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
     case PowerStage::HibWaitPwrKeyRelease: {
       const auto &pk = this->batt_bs_[3];
       const bool pk_pressed = pk.state_fn != nullptr && pk.state_fn(pk.ctx);
-      if (pk_pressed && (now_ms - this->power_stage_ms_ < 3000U)) return;
+      if (pk_pressed && (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 3000U)) return;
       rs.nav.is_hibernating = true;
       this->panel_prepare_power_down_(true, true);
       flush_persisted_prefs_if_dirty();
@@ -4413,7 +4436,7 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       return;
     }
     case PowerStage::HibPreDisconnectDelay:
-      if (now_ms - this->power_stage_ms_ < 60U) return;
+      if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 60U) return;
       if (this->va_.clean_disconnect_fn != nullptr) {
         this->va_.clean_disconnect_fn(this->va_.ctx);
       } else {
@@ -4428,7 +4451,7 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       this->power_stage_ms_ = now_ms;
       return;
     case PowerStage::HibPostDisconnectDelay:
-      if (now_ms - this->power_stage_ms_ < 200U) return;
+      if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 200U) return;
       this->power_stage_ = PowerStage::Idle;
       if (this->safe_mode_mark_ok_fn_ != nullptr) {
         this->safe_mode_mark_ok_fn_(this->safe_mode_ctx_);
@@ -4436,12 +4459,12 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       this->enter_hardware_hibernate_();
       return;
     case PowerStage::RestartDelay:
-      if (now_ms - this->power_stage_ms_ < 20U) return;
+      if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 20U) return;
       this->power_stage_ = PowerStage::Idle;
       if (this->btn_restart_.press_fn != nullptr) this->btn_restart_.press_fn(this->btn_restart_.ctx);
       return;
     case PowerStage::FactoryResetDelay:
-      if (now_ms - this->power_stage_ms_ < 20U) return;
+      if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 20U) return;
       this->power_stage_ = PowerStage::Idle;
       if (this->btn_factory_reset_.press_fn != nullptr) {
         this->btn_factory_reset_.press_fn(this->btn_factory_reset_.ctx);
